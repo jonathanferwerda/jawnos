@@ -6,6 +6,8 @@
    05_events.js
    06_grid.js
    07_formula.js
+   08_writer.js
+   09_docx.js
 [[/js-split]] */
 // The Office app. Phase 1 previews Word and spreadsheet files read-only. A PDF
 // is drawn by PDF.js and can be marked up, have its form fields filled, and have
@@ -13,16 +15,18 @@
 // and never changes the original. A presentation shows a placeholder until the
 // Presentation surface lands.
 
-var officeVendor = { writer: '', sheet: '', pdf: '', pdflib: '' };
-var officeVendorWait = { writer: [], sheet: [], pdf: [], pdflib: [] };
+var officeVendor = { writer: '', sheet: '', pdf: '', pdflib: '', zip: '' };
+var officeVendorWait = { writer: [], sheet: [], pdf: [], pdflib: [], zip: [] };
 var officeSelected = null;
 var officeSurfaceFilter = '';
+var officeAppointmentUuid = '';
 
 $(document).on('click', '#office_toggle, .office_toggle', function() {
 	officeOpener();
 });
 
 function officeOpener(timestamp) {
+	officeAppointmentUuid = '';
 	if (!timestamp) { timestamp = Date.now(); }
 	$.ajax({
 		url: '/manager/office_app',
@@ -47,9 +51,11 @@ function officeOpener(timestamp) {
 
 // The lazy entry the IDE and Folders call. An open Office window previews the
 // file in place; otherwise the route draws a fresh window with the file picked.
-function officeOpenFile(file, type, surface) {
+function officeOpenFile(file, type, surface, appointmentUuid) {
 	if (!file) { return; }
+	officeAppointmentUuid = appointmentUuid || '';
 	if ($('#office').length) {
+		$('#office').attr('data-appointment_uuid', officeAppointmentUuid);
 		var row = $('.office_file_row').filter(function() {
 			return $(this).attr('data-file') === file;
 		}).first();
@@ -91,6 +97,7 @@ function officeBind() {
 		size: root.attr('data-size') || ''
 	};
 	officeSurfaceFilter = officeSelected.surface || '';
+	root.attr('data-appointment_uuid', officeAppointmentUuid || '');
 	officeTabsPaint();
 	officeFileFilter();
 	officeHeaderPaint();
@@ -158,6 +165,7 @@ function officePreviewBody() {
 function officePreviewLoad(file, type, surface, name, size) {
 	officePdfRelease();
 	if (typeof officeGridClose == 'function') { officeGridClose(); }
+	if (typeof officeWriterClose == 'function') { officeWriterClose(); }
 	officeSelected = {
 		file: file || '',
 		type: type || 'office',

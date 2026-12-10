@@ -37,6 +37,25 @@ function officeEnsureWriter(ok, fail) {
 	});
 }
 
+function officeEnsureZip(ok, fail) {
+	if (window.JSZip) { ok(); return; }
+	officeVendorWait.zip.push({ ok: ok, fail: fail });
+	if (officeVendor.zip === 'loading') { return; }
+	officeVendor.zip = 'loading';
+	officeLoadScript('/js/office/vendor/jszip.min.js', function() {
+		officeVendor.zip = 'ready';
+		var wait = officeVendorWait.zip;
+		officeVendorWait.zip = [];
+		if (window.JSZip) { wait.forEach(function(entry) { entry.ok(); }); }
+		else { wait.forEach(function(entry) { entry.fail(); }); }
+	}, function() {
+		officeVendor.zip = '';
+		var wait = officeVendorWait.zip;
+		officeVendorWait.zip = [];
+		wait.forEach(function(entry) { entry.fail(); });
+	});
+}
+
 function officeEnsureSheet(ok, fail) {
 	if (window.XLSX) { ok(); return; }
 	officeVendorWait.sheet.push({ ok: ok, fail: fail });

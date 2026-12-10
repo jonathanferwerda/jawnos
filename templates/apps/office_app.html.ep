@@ -142,6 +142,36 @@
 	.office_sheet_variable_chip { border: 1px solid var(--line); background: var(--panel-2, var(--panel)); color: var(--ink); border-radius: 6px; padding: 3px 8px; font: inherit; cursor: var(--jawnos-cursor-pointer, pointer); }
 	.office_sheet_variable_chip:hover { border-color: var(--accent, #3b7ddd); }
 	.office_sheet_variable_value { margin-left: 6px; font-size: 12px; opacity: .72; }
+	#office .office_writer_toolbar_preview { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; padding: 4px; background: var(--panel); border-bottom: 1px solid var(--line); }
+	#office .office_writer_toolbar_preview button, #office .office_writer_toolbar button { border: 1px solid var(--line); background: var(--panel-2, var(--panel)); color: var(--ink); border-radius: 6px; padding: 3px 8px; font: inherit; cursor: var(--jawnos-cursor-pointer, pointer); }
+	#office .office_writer_toolbar_preview button:hover, #office .office_writer_toolbar button:hover { border-color: var(--accent, #3b7ddd); }
+	#office .office_writer_toolbar_preview button:disabled, #office .office_writer_toolbar button:disabled { opacity: .45; cursor: var(--jawnos-cursor-default, default); }
+	#office .office_writer_toolbar_preview select.office_writer_docs, #office .office_writer_toolbar select.office_writer_style { font: inherit; border: 1px solid var(--line); background: var(--panel-2, var(--panel)); color: var(--ink); border-radius: 6px; padding: 3px 6px; max-width: 16em; }
+	#office #office_writer_mount { display: flex; flex-direction: column; align-items: center; min-height: 100%; box-sizing: border-box; background: var(--panel-2, var(--panel)); }
+	#office .office_writer_toolbar { position: sticky; top: 0; z-index: 5; display: flex; gap: 4px; flex-wrap: wrap; align-items: center; padding: 4px; background: var(--panel); border-bottom: 1px solid var(--line); width: 100%; box-sizing: border-box; }
+	#office .office_writer_page { background: #fff; color: #111; box-shadow: 0 1px 6px rgba(0,0,0,.25); margin: 12px auto; box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; line-height: 1.5; }
+	#office .office_writer_header, #office .office_writer_footer { color: #555; font-size: .85em; }
+	#office .office_writer_footer { margin-top: 2em; }
+	#office .office_writer_p { margin: 0 0 .5em; }
+	#office .office_writer_page h1, #office .office_writer_page h2, #office .office_writer_page h3, #office .office_writer_page h4, #office .office_writer_page h5, #office .office_writer_page h6 { margin: .6em 0 .3em; line-height: 1.25; }
+	#office .office_writer_page h1 { font-size: 1.7em; }
+	#office .office_writer_page h2 { font-size: 1.45em; }
+	#office .office_writer_page h3 { font-size: 1.25em; }
+	#office .office_writer_page h4 { font-size: 1.1em; }
+	#office .office_writer_quote { margin: 0 0 .5em; padding-left: 1em; border-left: 3px solid #999; color: #333; font-style: italic; }
+	#office .office_writer_code { margin: 0 0 .5em; padding: 6px 8px; background: #f4f4f4; color: #111; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; white-space: pre-wrap; }
+	#office .office_writer_list { margin: 0 0 .5em; padding-left: 1.6em; }
+	#office .office_writer_page strong { font-weight: bold; }
+	#office .office_writer_page em { font-style: italic; }
+	#office .office_writer_page u { text-decoration: underline; }
+	#office .office_writer_page s { text-decoration: line-through; }
+	#office .office_writer_page a { color: #1a4f9c; }
+	#office table.office_writer_table { border-collapse: collapse; margin: 0 0 .5em; }
+	#office table.office_writer_table th, #office table.office_writer_table td { border: 1px solid #bbb; padding: 4px 6px; vertical-align: top; }
+	#office .office_writer_image { max-width: 100%; }
+	#office .office_writer_placeholder { color: #777; font-style: italic; margin: 0 0 .5em; }
+	#office .office_writer_break { text-align: center; color: #888; font-size: .85em; margin: .8em 0; }
+	#office .office_writer_page [contenteditable="true"] { outline: 1px dashed var(--accent, #3b7ddd); outline-offset: 2px; }
 	#office .office_unavailable { padding: 18px; max-width: 46em; line-height: 1.5; }
 	#office .office_side {
 		flex: 0 0 250px; min-width: 0; display: flex; flex-direction: column; gap: 4px;

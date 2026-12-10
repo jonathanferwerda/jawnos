@@ -1,0 +1,1081 @@
+// --- the Writer surface: edit a house writer document on the page ---------
+// The model is the server's {schema:1, page:{...}, header:[], footer:[],
+// blocks:[...]} (see 09_docx.js for the pure parser/exporter). officeWriter-
+// Render draws it with createElement/textContent only (never innerHTML from
+// the model); a click makes one block (or list item, or a table cell's first
+// block) contenteditable, and blur/Escape commits it back to runs. Saves are
+// version-checked and single-flight like the grid: edits mark the state
+// dirty, an autosave follows a couple of seconds later (10s max-wait), and a
+// 409 latches a conflict until Reload. Export DOCX builds the bytes locally
+// (09_docx.js) after flushing a dirty save.
+
+var officeWriterEdit = null; // {uuid, version, title, model, dirty, saving, queued, queuedDirty, conflict, dirtySince, saveTimer, activeBlockId, exporting}
+var officeWriterEditing = null; // {el, blockId, itemIndex}
+var officeWriterPendingSaveCallbacks = [];
+
+function officeWriterMm(value, fallback, allowZero) {
+	var n = Number(value);
+	if (!isFinite(n)) { return fallback; }
+	if (allowZero ? n < 0 : n <= 0) { return fallback; }
+	return n;
+}
+
+function officeWriterLinkAllowed(href) {
+	var h = String(href === undefined || href === null ? '' : href).trim();
+	return /^(https?:|mailto:|#)/i.test(h);
+}
+
+function officeWriterClose() {
+	if (officeWriterEdit && officeWriterEdit.saveTimer) {
+		clearTimeout(officeWriterEdit.saveTimer);
+	}
+	officeWriterEditing = null;
+	officeWriterPendingSaveCallbacks = [];
+	officeWriterEdit = null;
+}
+
+function officeWriterLoadDocument(uuid, onDone) {
+	var done = (typeof onDone == 'function') ? onDone : function() {};
+	if (!uuid) {
+		officeStatus(jawnosT('The saved document could not be loaded.'), true);
+		done(false);
+		return;
+	}
+	$.ajax({
+		url: '/manager/office_app/document',
+		type: 'GET',
+		dataType: 'json',
+		data: { uuid: uuid },
+		success: function(response) {
+			var doc = (response && response.document) || {};
+			var model = response && response.model;
+			if (!response || (response.status && response.status !== 'ok') || !model || !Array.isArray(model.blocks)) {
+				officeStatus((response && response.error) || jawnosT('The saved document could not be loaded.'), true);
+				done(false);
+				return;
+			}
+			if (!model.page || typeof model.page != 'object') { model.page = {}; }
+			if (!Array.isArray(model.header)) { model.header = []; }
+			if (!Array.isArray(model.footer)) { model.footer = []; }
+			// A fresh document replaces any writer state (and its timers).
+			officeWriterClose();
+			officeWriterEdit = {
+				uuid: doc.uuid || uuid,
+				version: doc.version !== undefined ? doc.version : (response.version !== undefined ? response.version : ''),
+				title: doc.title || '',
+				model: model,
+				dirty: false,
+				saving: false,
+				queued: false,
+				queuedDirty: false,
+				conflict: false,
+				dirtySince: null,
+				saveTimer: null,
+				activeBlockId: null,
+				exporting: false
+			};
+			var picker = $('.office_writer_docs');
+			if (picker.length) { picker.val(officeWriterEdit.uuid); }
+			done(true);
+		},
+		error: function(xhr) {
+			var message = (xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The saved document could not be loaded.');
+			officeStatus(message, true);
+			done(false);
+		}
+	});
+}
+
+// --- canonical runs ---------------------------------------------------------
+
+function officeWriterCanonicalRun(run) {
+	var t = (run && run.t !== undefined && run.t !== null) ? String(run.t) : '';
+	var out = { t: t };
+	if (run && run.b) { out.b = true; }
+	if (run && run.i) { out.i = true; }
+	if (run && run.u) { out.u = true; }
+	if (run && run.s) { out.s = true; }
+	if (run && run.sup) { out.sup = true; }
+	if (run && run.sub) { out.sub = true; }
+	if (run && typeof run.link == 'string' && run.link) { out.link = run.link; }
+	return out;
+}
+
+function officeWriterCanonicalRuns(runs) {
+	var list = Array.isArray(runs) ? runs : [];
+	return JSON.stringify(list.map(officeWriterCanonicalRun));
+}
+
+function officeWriterRunsEqual(a, b) {
+	return officeWriterCanonicalRuns(a) === officeWriterCanonicalRuns(b);
+}
+
+// --- finding blocks ---------------------------------------------------------
+
+function officeWriterSearchBlocks(blocks, id) {
+	if (!Array.isArray(blocks)) { return null; }
+	for (var i = 0; i < blocks.length; i++) {
+		var block = blocks[i];
+		if (!block || typeof block != 'object') { continue; }
+		if (block.id !== undefined && block.id !== null && String(block.id) === String(id)) { return block; }
+		if (block.type === 'table' && Array.isArray(block.rows)) {
+			for (var r = 0; r < block.rows.length; r++) {
+				var row = block.rows[r];
+				if (!Array.isArray(row)) { continue; }
+				for (var c = 0; c < row.length; c++) {
+					var cell = row[c];
+					if (cell && Array.isArray(cell.blocks)) {
+						var found = officeWriterSearchBlocks(cell.blocks, id);
+						if (found) { return found; }
+					}
+				}
+			}
+		}
+	}
+	return null;
+}
+
+function officeWriterFindBlockById(id) {
+	var state = officeWriterEdit;
+	if (!state || !state.model || id === null || id === undefined || id === '') { return null; }
+	var containers = [state.model.blocks, state.model.header, state.model.footer];
+	for (var i = 0; i < containers.length; i++) {
+		var found = officeWriterSearchBlocks(containers[i], id);
+		if (found) { return found; }
+	}
+	return null;
+}
+
+// --- rendering --------------------------------------------------------------
+
+function officeWriterWrapRun(node, tag) {
+	var el = document.createElement(tag);
+	el.appendChild(node);
+	return el;
+}
+
+function officeWriterRenderRuns(container, runs) {
+	var list = Array.isArray(runs) ? runs : [];
+	var hasText = false;
+	list.forEach(function(run) {
+		var runObj = run || {};
+		var text = (runObj.t !== undefined && runObj.t !== null) ? String(runObj.t) : '';
+		if (text) { hasText = true; }
+		var node = document.createTextNode(text);
+		if (runObj.b) { node = officeWriterWrapRun(node, 'strong'); }
+		if (runObj.i) { node = officeWriterWrapRun(node, 'em'); }
+		if (runObj.u) { node = officeWriterWrapRun(node, 'u'); }
+		if (runObj.s) { node = officeWriterWrapRun(node, 's'); }
+		if (runObj.sup) { node = officeWriterWrapRun(node, 'sup'); }
+		if (runObj.sub) { node = officeWriterWrapRun(node, 'sub'); }
+		if (typeof runObj.link == 'string' && runObj.link && officeWriterLinkAllowed(runObj.link)) {
+			var anchor = document.createElement('a');
+			anchor.setAttribute('href', String(runObj.link).trim());
+			anchor.appendChild(node);
+			node = anchor;
+		}
+		else if (typeof runObj.link == 'string' && runObj.link) {
+			node = officeWriterWrapRun(node, 'span');
+		}
+		container.appendChild(node);
+	});
+	if (!hasText) {
+		container.appendChild(document.createElement('br'));
+	}
+}
+
+function officeWriterClampLevel(level) {
+	var n = Math.round(Number(level));
+	if (!isFinite(n)) { return 0; }
+	if (n < 0) { return 0; }
+	if (n > 8) { return 8; }
+	return n;
+}
+
+function officeWriterRenderListItems(rootEl, block, editable) {
+	var items = Array.isArray(block.items) ? block.items : [];
+	if (!items.length) {
+		var emptyLi = document.createElement('li');
+		emptyLi.appendChild(document.createElement('br'));
+		rootEl.appendChild(emptyLi);
+		return;
+	}
+	var rootLevel = officeWriterClampLevel(items[0] && items[0].level);
+	var stack = [{ el: rootEl, level: rootLevel, lastLi: null }];
+	items.forEach(function(item, idx) {
+		var entry = (item && typeof item == 'object') ? item : {};
+		var lvl = Math.max(rootLevel, officeWriterClampLevel(entry.level));
+		while (stack.length > 1 && stack[stack.length - 1].level > lvl) { stack.pop(); }
+		while (stack[stack.length - 1].level < lvl) {
+			var parentFrame = stack[stack.length - 1];
+			var nested = document.createElement(block.ordered ? 'ol' : 'ul');
+			nested.className = 'office_writer_list';
+			if (parentFrame.lastLi) { parentFrame.lastLi.appendChild(nested); }
+			else { parentFrame.el.appendChild(nested); }
+			stack.push({ el: nested, level: stack[stack.length - 1].level + 1, lastLi: null });
+		}
+		var frame = stack[stack.length - 1];
+		var li = document.createElement('li');
+		var span = document.createElement('span');
+		span.className = 'office_writer_item_content';
+		if (block.id !== undefined && block.id !== null) { span.setAttribute('data-block-id', String(block.id)); }
+		span.setAttribute('data-item-index', String(idx));
+		if (editable) { span.setAttribute('data-editable', '1'); }
+		officeWriterRenderRuns(span, entry.runs || []);
+		li.appendChild(span);
+		frame.el.appendChild(li);
+		frame.lastLi = li;
+	});
+}
+
+function officeWriterColMm(entry) {
+	if (typeof entry == 'number') { return officeWriterMm(entry, 0); }
+	if (entry && typeof entry == 'object') {
+		if (entry.wMm !== undefined) { return officeWriterMm(entry.wMm, 0); }
+		if (entry.width !== undefined) { return officeWriterMm(entry.width, 0); }
+	}
+	return 0;
+}
+
+function officeWriterRenderTable(block, editable) {
+	var table = document.createElement('table');
+	table.className = 'office_writer_table';
+	if (block.id !== undefined && block.id !== null) { table.setAttribute('data-block-id', String(block.id)); }
+	if (Array.isArray(block.cols) && block.cols.length) {
+		var group = document.createElement('colgroup');
+		block.cols.forEach(function(entry) {
+			var col = document.createElement('col');
+			var mm = officeWriterColMm(entry);
+			if (mm > 0) { col.style.width = (mm * 3.7795) + 'px'; }
+			group.appendChild(col);
+		});
+		table.appendChild(group);
+	}
+	var rowsSpec = [];
+	var sourceRows = Array.isArray(block.rows) ? block.rows : [];
+	var header = block.header;
+	if (Array.isArray(header) && header.length) {
+		if (Array.isArray(header[0])) {
+			header.forEach(function(row) { rowsSpec.push({ cells: row, isHeader: true }); });
+		}
+		else if (header[0] && typeof header[0] == 'object' && Array.isArray(header[0].blocks)) {
+			rowsSpec.push({ cells: header, isHeader: true });
+		}
+	}
+	else if (header === true || (typeof header == 'number' && header > 0)) {
+		var count = (header === true) ? 1 : Math.min(Math.floor(header), sourceRows.length);
+		for (var h = 0; h < count; h++) { rowsSpec.push({ cells: sourceRows[h], isHeader: true }); }
+		sourceRows = sourceRows.slice(count);
+	}
+	sourceRows.forEach(function(row) { rowsSpec.push({ cells: row, isHeader: false }); });
+	rowsSpec.forEach(function(spec) {
+		var tr = document.createElement('tr');
+		var cells = Array.isArray(spec.cells) ? spec.cells : [];
+		cells.forEach(function(cell, cellIndex) {
+			var td = document.createElement(spec.isHeader ? 'th' : 'td');
+			td.className = 'office_writer_cell';
+			if (cell && typeof cell == 'object' && Array.isArray(cell.blocks) && cell.blocks.length) {
+				cell.blocks.forEach(function(cellBlock, blockIndex) {
+					var firstEditable = editable && blockIndex === 0 && !!cellBlock
+						&& (cellBlock.type === 'p' || /^h[1-6]$/.test(String(cellBlock.type || '')));
+					td.appendChild(officeWriterRenderBlock(cellBlock, firstEditable));
+				});
+			}
+			else if (cell && typeof cell == 'object' && Array.isArray(cell.runs)) {
+				td.appendChild(officeWriterRenderBlock(cell, editable && cellIndex === 0));
+			}
+			else if (cell !== null && cell !== undefined && typeof cell != 'object') {
+				td.appendChild(document.createTextNode(String(cell)));
+			}
+			else if (cell && cell.text !== undefined) {
+				td.appendChild(document.createTextNode(String(cell.text)));
+			}
+			tr.appendChild(td);
+		});
+		table.appendChild(tr);
+	});
+	return table;
+}
+
+function officeWriterRenderBlock(block, editable) {
+	var entry = (block && typeof block == 'object') ? block : { type: 'p', runs: [] };
+	var type = String(entry.type || 'p');
+	var el = null;
+	if (type === 'p' || /^h[1-6]$/.test(type) || type === 'quote' || type === 'code') {
+		var tag = 'div';
+		var cls = 'office_writer_p';
+		if (/^h[1-6]$/.test(type)) { tag = type; cls = 'office_writer_heading office_writer_' + type; }
+		else if (type === 'quote') { tag = 'blockquote'; cls = 'office_writer_quote'; }
+		else if (type === 'code') { tag = 'div'; cls = 'office_writer_code'; }
+		el = document.createElement(tag);
+		el.className = cls;
+		if (entry.id !== undefined && entry.id !== null) { el.setAttribute('data-block-id', String(entry.id)); }
+		if (editable) { el.setAttribute('data-editable', '1'); }
+		if (entry.align === 'left' || entry.align === 'center' || entry.align === 'right' || entry.align === 'justify') {
+			el.style.textAlign = entry.align;
+		}
+		officeWriterRenderRuns(el, entry.runs || []);
+		return el;
+	}
+	if (type === 'list') {
+		el = document.createElement(entry.ordered ? 'ol' : 'ul');
+		el.className = 'office_writer_list';
+		if (entry.id !== undefined && entry.id !== null) { el.setAttribute('data-block-id', String(entry.id)); }
+		officeWriterRenderListItems(el, entry, editable);
+		return el;
+	}
+	if (type === 'table') {
+		return officeWriterRenderTable(entry, editable);
+	}
+	if (type === 'image') {
+		el = document.createElement('div');
+		el.className = 'office_writer_placeholder office_writer_image_placeholder';
+		if (entry.id !== undefined && entry.id !== null) { el.setAttribute('data-block-id', String(entry.id)); }
+		if (typeof entry.src == 'string' && entry.src) {
+			var img = document.createElement('img');
+			img.className = 'office_writer_image';
+			img.setAttribute('src', entry.src);
+			img.setAttribute('alt', (entry.alt !== undefined && entry.alt !== null) ? String(entry.alt) : '');
+			el.appendChild(img);
+		}
+		else if (entry.dropped || entry.src === '') {
+			el.textContent = jawnosT('[Image dropped on import: ') + ((entry.alt !== undefined && entry.alt !== null) ? String(entry.alt) : '') + ']';
+		}
+		else {
+			el.textContent = jawnosT('[Image]');
+		}
+		return el;
+	}
+	if (type === 'break') {
+		el = document.createElement('div');
+		el.className = 'office_writer_break';
+		if (entry.id !== undefined && entry.id !== null) { el.setAttribute('data-block-id', String(entry.id)); }
+		el.textContent = jawnosT('— page break —');
+		return el;
+	}
+	if (type === 'placeholder') {
+		el = document.createElement('div');
+		el.className = 'office_writer_placeholder';
+		if (entry.id !== undefined && entry.id !== null) { el.setAttribute('data-block-id', String(entry.id)); }
+		el.textContent = (entry.text !== undefined && entry.text !== null) ? String(entry.text) : (entry.kind ? String(entry.kind) : '');
+		return el;
+	}
+	// Unknown block with runs: draw it as a paragraph rather than dropping it.
+	el = document.createElement('div');
+	el.className = 'office_writer_p';
+	if (entry.id !== undefined && entry.id !== null) { el.setAttribute('data-block-id', String(entry.id)); }
+	if (editable && Array.isArray(entry.runs)) { el.setAttribute('data-editable', '1'); }
+	officeWriterRenderRuns(el, entry.runs || []);
+	return el;
+}
+
+function officeWriterPageOf(model) {
+	var page = (model && model.page && typeof model.page == 'object') ? model.page : {};
+	var margins = (page.marginMm && typeof page.marginMm == 'object') ? page.marginMm : {};
+	return {
+		wMm: officeWriterMm(page.wMm, 210),
+		hMm: officeWriterMm(page.hMm, 297),
+		marginMm: {
+			t: officeWriterMm(margins.t, 20, true),
+			r: officeWriterMm(margins.r, 20, true),
+			b: officeWriterMm(margins.b, 20, true),
+			l: officeWriterMm(margins.l, 20, true)
+		}
+	};
+}
+
+function officeWriterToolbarButton(cls, label) {
+	var btn = document.createElement('button');
+	btn.type = 'button';
+	btn.className = 'hover ' + cls;
+	btn.textContent = jawnosT(label);
+	return btn;
+}
+
+function officeWriterRenderToolbar() {
+	var bar = document.createElement('div');
+	bar.className = 'office_writer_toolbar';
+	bar.appendChild(officeWriterToolbarButton('office_writer_mode_preview', 'Preview'));
+	var select = document.createElement('select');
+	select.className = 'office_writer_style';
+	select.setAttribute('aria-label', jawnosT('Style'));
+	[['p', 'Paragraph'], ['h1', 'Heading 1'], ['h2', 'Heading 2'], ['h3', 'Heading 3'], ['quote', 'Quote'], ['code', 'Code'], ['list', 'List']].forEach(function(pair) {
+		var option = document.createElement('option');
+		option.value = pair[0];
+		option.textContent = jawnosT(pair[1]);
+		select.appendChild(option);
+	});
+	select.value = 'p';
+	bar.appendChild(select);
+	bar.appendChild(officeWriterToolbarButton('office_writer_bold', 'Bold'));
+	bar.appendChild(officeWriterToolbarButton('office_writer_italic', 'Italic'));
+	bar.appendChild(officeWriterToolbarButton('office_writer_underline', 'Underline'));
+	bar.appendChild(officeWriterToolbarButton('office_writer_save', 'Save'));
+	var reload = officeWriterToolbarButton('office_writer_reload', 'Reload');
+	if (!(officeWriterEdit && officeWriterEdit.conflict)) { reload.style.display = 'none'; }
+	bar.appendChild(reload);
+	bar.appendChild(officeWriterToolbarButton('office_writer_export', 'Export DOCX'));
+	bar.appendChild(officeWriterToolbarButton('office_writer_attach', 'Attach to email'));
+	return bar;
+}
+
+function officeWriterSyncToolbar() {
+	var state = officeWriterEdit;
+	var select = $('#office_writer_mount .office_writer_style');
+	if (select.length && state && state.activeBlockId) {
+		var block = officeWriterFindBlockById(state.activeBlockId);
+		if (block) {
+			var value = (block.type === 'list') ? 'list' : String(block.type || 'p');
+			if (select.find('option').filter(function() { return $(this).val() === value; }).length) {
+				select.val(value);
+			}
+		}
+	}
+	$('#office_writer_mount .office_writer_save').prop('disabled', !state || !!state.saving);
+	$('#office_writer_mount .office_writer_export, #office_writer_mount .office_writer_attach')
+		.prop('disabled', !state || !!state.exporting);
+	$('#office_writer_mount .office_writer_bold, #office_writer_mount .office_writer_italic, #office_writer_mount .office_writer_underline')
+		.prop('disabled', !officeWriterEditing);
+	$('#office_writer_mount .office_writer_reload').toggle(!!(state && state.conflict));
+}
+
+function officeWriterRender() {
+	var state = officeWriterEdit;
+	var mount = $('#office_writer_mount');
+	if (!mount.length || !state || !state.model) { return; }
+	officeWriterEditing = null;
+	var body = officePreviewBody();
+	var scrollTop = body.length ? (body.scrollTop() || 0) : 0;
+	var scrollLeft = body.length ? (body.scrollLeft() || 0) : 0;
+	var model = state.model;
+	var pageInfo = officeWriterPageOf(model);
+	var page = document.createElement('div');
+	page.className = 'office_writer_page';
+	page.style.width = (pageInfo.wMm * 3.7795) + 'px';
+	page.style.minWidth = '280px';
+	page.style.minHeight = (pageInfo.hMm * 3.7795) + 'px';
+	page.style.padding = (pageInfo.marginMm.t * 3.7795) + 'px '
+		+ (pageInfo.marginMm.r * 3.7795) + 'px '
+		+ (pageInfo.marginMm.b * 3.7795) + 'px '
+		+ (pageInfo.marginMm.l * 3.7795) + 'px';
+	if (Array.isArray(model.header) && model.header.length) {
+		var header = document.createElement('div');
+		header.className = 'office_writer_header';
+		model.header.forEach(function(block) { header.appendChild(officeWriterRenderBlock(block, false)); });
+		page.appendChild(header);
+	}
+	var bodyEl = document.createElement('div');
+	bodyEl.className = 'office_writer_body';
+	var blocks = Array.isArray(model.blocks) ? model.blocks : [];
+	blocks.forEach(function(block) { bodyEl.appendChild(officeWriterRenderBlock(block, true)); });
+	if (!blocks.length && !(Array.isArray(model.header) && model.header.length) && !(Array.isArray(model.footer) && model.footer.length)) {
+		var empty = document.createElement('div');
+		empty.className = 'office_writer_placeholder';
+		empty.textContent = jawnosT('This document is empty.');
+		bodyEl.appendChild(empty);
+	}
+	page.appendChild(bodyEl);
+	if (Array.isArray(model.footer) && model.footer.length) {
+		var footer = document.createElement('div');
+		footer.className = 'office_writer_footer';
+		model.footer.forEach(function(block) { footer.appendChild(officeWriterRenderBlock(block, false)); });
+		page.appendChild(footer);
+	}
+	mount.empty().append(officeWriterRenderToolbar()).append(page);
+	officeWriterSyncToolbar();
+	if (body.length) {
+		body.scrollTop(scrollTop);
+		body.scrollLeft(scrollLeft);
+	}
+}
+
+// --- editing ----------------------------------------------------------------
+
+function officeWriterPushRun(out, flags, text) {
+	if (!text) { return; }
+	var run = { t: text };
+	if (flags.b) { run.b = true; }
+	if (flags.i) { run.i = true; }
+	if (flags.u) { run.u = true; }
+	if (flags.s) { run.s = true; }
+	if (flags.sup) { run.sup = true; }
+	if (flags.sub) { run.sub = true; }
+	if (flags.link) { run.link = flags.link; }
+	var last = out.length ? out[out.length - 1] : null;
+	if (last
+		&& !!last.b == !!run.b && !!last.i == !!run.i && !!last.u == !!run.u && !!last.s == !!run.s
+		&& !!last.sup == !!run.sup && !!last.sub == !!run.sub
+		&& (last.link || '') == (run.link || '')) {
+		last.t += run.t;
+		return;
+	}
+	out.push(run);
+}
+
+function officeWriterRunsFromElement(el) {
+	if (!el) { return []; }
+	if (el.childNodes.length === 1 && el.childNodes[0].nodeType === 1 && el.childNodes[0].tagName === 'BR') { return []; }
+	var out = [];
+	var walk = function(node, flags) {
+		if (node.nodeType === 3) {
+			officeWriterPushRun(out, flags, node.nodeValue || '');
+			return;
+		}
+		if (node.nodeType !== 1) { return; }
+		var f = {};
+		Object.keys(flags).forEach(function(key) { f[key] = flags[key]; });
+		var tag = node.tagName;
+		if (tag === 'STRONG' || tag === 'B') { f.b = true; }
+		if (tag === 'EM' || tag === 'I') { f.i = true; }
+		if (tag === 'U') { f.u = true; }
+		if (tag === 'S' || tag === 'STRIKE' || tag === 'DEL') { f.s = true; }
+		if (tag === 'SUP') { f.sup = true; }
+		if (tag === 'SUB') { f.sub = true; }
+		if (tag === 'A') {
+			var href = node.getAttribute('href') || '';
+			if (officeWriterLinkAllowed(href)) { f.link = href.trim(); }
+			else { delete f.link; }
+		}
+		if (node.style) {
+			var weight = String(node.style.fontWeight || '');
+			if (weight === 'bold' || weight === 'bolder' || (isFinite(Number(weight)) && Number(weight) >= 600)) { f.b = true; }
+			var styleName = String(node.style.fontStyle || '');
+			if (styleName === 'italic' || styleName === 'oblique') { f.i = true; }
+			var decoration = String(node.style.textDecorationLine || node.style.textDecoration || '');
+			if (decoration.indexOf('line-through') !== -1) { f.s = true; }
+			if (decoration.indexOf('underline') !== -1) { f.u = true; }
+			if (node.style.verticalAlign === 'super') { f.sup = true; }
+			if (node.style.verticalAlign === 'sub') { f.sub = true; }
+		}
+		if (tag === 'BR') {
+			officeWriterPushRun(out, f, '\n');
+			return;
+		}
+		for (var i = 0; i < node.childNodes.length; i++) { walk(node.childNodes[i], f); }
+	};
+	for (var i = 0; i < el.childNodes.length; i++) { walk(el.childNodes[i], {}); }
+	while (out.length) {
+		var lastRun = out[out.length - 1];
+		var trimmed = String(lastRun.t).replace(/\n+$/, '');
+		if (trimmed === String(lastRun.t)) { break; }
+		if (trimmed) { lastRun.t = trimmed; break; }
+		out.pop();
+	}
+	return out;
+}
+
+function officeWriterMoveCaretToEnd(el) {
+	if (!el) { return; }
+	try { el.focus(); } catch (e) { return; }
+	try {
+		var range = document.createRange();
+		range.selectNodeContents(el);
+		range.collapse(false);
+		var selection = window.getSelection();
+		if (selection) {
+			selection.removeAllRanges();
+			selection.addRange(range);
+		}
+	}
+	catch (e) {}
+}
+
+function officeWriterCommitActive() {
+	if (!officeWriterEditing) { return false; }
+	var ed = officeWriterEditing;
+	var el = ed.el;
+	officeWriterEditing = null;
+	if (!el) { return false; }
+	var changed = false;
+	var block = officeWriterFindBlockById(ed.blockId);
+	if (block) {
+		var newRuns = officeWriterRunsFromElement(el);
+		if (ed.itemIndex >= 0 && block.type === 'list' && Array.isArray(block.items) && block.items[ed.itemIndex]) {
+			if (!officeWriterRunsEqual(block.items[ed.itemIndex].runs || [], newRuns)) {
+				block.items[ed.itemIndex].runs = newRuns;
+				changed = true;
+			}
+		}
+		else if (block.type !== 'list') {
+			if (!officeWriterRunsEqual(block.runs || [], newRuns)) {
+				block.runs = newRuns;
+				changed = true;
+			}
+		}
+	}
+	el.setAttribute('contenteditable', 'false');
+	if (changed) { officeWriterMarkDirty(); }
+	officeWriterSyncToolbar();
+	return changed;
+}
+
+function officeWriterBeginEdit(el) {
+	var state = officeWriterEdit;
+	if (!state || !el) { return; }
+	officeWriterCommitActive();
+	var itemIndexRaw = parseInt(el.getAttribute('data-item-index') || '-1', 10);
+	officeWriterEditing = {
+		el: el,
+		blockId: el.getAttribute('data-block-id') || '',
+		itemIndex: isFinite(itemIndexRaw) ? itemIndexRaw : -1
+	};
+	el.setAttribute('contenteditable', 'true');
+	state.activeBlockId = officeWriterEditing.blockId;
+	officeWriterMoveCaretToEnd(el);
+	officeWriterSyncToolbar();
+}
+
+function officeWriterApplyStyle(type) {
+	var state = officeWriterEdit;
+	if (!state) { return; }
+	officeWriterCommitActive();
+	var block = state.activeBlockId ? officeWriterFindBlockById(state.activeBlockId) : null;
+	if (!block) { officeWriterSyncToolbar(); return; }
+	var changed = false;
+	if (type === 'list') {
+		if (block.type === 'p') {
+			block.type = 'list';
+			block.items = [{ level: 0, runs: block.runs || [] }];
+			delete block.runs;
+			changed = true;
+		}
+	}
+	else if (/^(p|h[1-6]|quote|code)$/.test(String(type || ''))) {
+		if ((block.type === 'p' || /^h[1-6]$/.test(String(block.type || '')) || block.type === 'quote' || block.type === 'code') && block.type !== type) {
+			block.type = type;
+			changed = true;
+		}
+	}
+	if (changed) {
+		officeWriterMarkDirty();
+		officeWriterRender();
+	}
+	else {
+		officeWriterSyncToolbar();
+	}
+}
+
+$(document).on('click', '#office_writer_mount a', function(e) {
+	e.preventDefault();
+});
+
+$(document).on('click', '#office_writer_mount [data-editable="1"]', function(e) {
+	if (officeWriterEditing && officeWriterEditing.el === this) { return; }
+	officeWriterBeginEdit(this);
+});
+
+$(document).on('focusout', '#office_writer_mount [contenteditable="true"]', function() {
+	if (officeWriterEditing && officeWriterEditing.el === this) { officeWriterCommitActive(); }
+});
+
+$(document).on('keydown', '#office_writer_mount [contenteditable="true"]', function(e) {
+	if (e.key === 'Escape' || e.keyCode === 27) {
+		e.preventDefault();
+		officeWriterCommitActive();
+		try { this.blur(); } catch (err) {}
+		return;
+	}
+	if (e.key === 'Enter' || e.keyCode === 13) {
+		e.preventDefault();
+		var current = this;
+		officeWriterCommitActive();
+		var editables = $('#office_writer_mount [data-editable="1"]').toArray();
+		var idx = editables.indexOf(current);
+		if (idx >= 0 && idx + 1 < editables.length) { officeWriterBeginEdit(editables[idx + 1]); }
+	}
+});
+
+$(document).on('change', '#office_writer_mount .office_writer_style', function() {
+	officeWriterApplyStyle($(this).val());
+});
+
+$(document).on('mousedown', '#office_writer_mount .office_writer_toolbar .office_writer_bold, #office_writer_mount .office_writer_toolbar .office_writer_italic, #office_writer_mount .office_writer_toolbar .office_writer_underline', function(e) {
+	e.preventDefault();
+	if (!officeWriterEditing) { return; }
+	var command = $(this).hasClass('office_writer_bold') ? 'bold'
+		: ($(this).hasClass('office_writer_italic') ? 'italic' : 'underline');
+	try { document.execCommand(command, false, null); } catch (err) {}
+});
+
+$(document).on('click', '#office_writer_mount .office_writer_save', function() {
+	officeWriterCommitActive();
+	officeWriterSave(true);
+});
+
+$(document).on('click', '#office_writer_mount .office_writer_reload', function() {
+	officeWriterCommitActive();
+	officeWriterReload();
+});
+
+$(document).on('click', '#office_writer_mount .office_writer_export', function() {
+	officeWriterExportDocx();
+});
+
+$(document).on('click', '#office_writer_mount .office_writer_attach', function() {
+	officeWriterAttachEmail();
+});
+
+$(document).on('click', '#office_writer_mount .office_writer_mode_preview', function() {
+	officeWriterCommitActive();
+	var state = officeWriterEdit;
+	if (state && state.dirty && !state.conflict) { officeWriterSave(false); }
+	var body = officePreviewBody();
+	body.find('#office_writer_mount').hide();
+	body.find('.office_writer_preview_holder').show();
+	body.find('.office_writer_toolbar_preview').show();
+});
+
+// --- saving (mirrors the grid) ----------------------------------------------
+
+function officeWriterClearSaveTimer(state) {
+	if (state && state.saveTimer) {
+		clearTimeout(state.saveTimer);
+		state.saveTimer = null;
+	}
+}
+
+function officeWriterScheduleSave() {
+	var state = officeWriterEdit;
+	if (!state || state.conflict || state.saving || !state.dirty) { return; }
+	officeWriterClearSaveTimer(state);
+	if (state.dirtySince && Date.now() - state.dirtySince >= 10000) {
+		officeWriterSave(false);
+		return;
+	}
+	state.saveTimer = setTimeout(function() {
+		if (officeWriterEdit === state) {
+			state.saveTimer = null;
+			officeWriterSave(false);
+		}
+	}, 2000);
+}
+
+function officeWriterMarkDirty() {
+	var state = officeWriterEdit;
+	if (!state) { return; }
+	state.dirty = true;
+	if (state.saving) {
+		state.queued = true;
+		state.queuedDirty = true;
+		return;
+	}
+	if (!state.dirtySince) { state.dirtySince = Date.now(); }
+	if (state.conflict) { return; }
+	officeWriterScheduleSave();
+}
+
+function officeWriterSaveButton(enabled) {
+	$('#office_writer_mount .office_writer_save').prop('disabled', !enabled);
+}
+
+function officeWriterCallSaveCallbacks(callbacks, value) {
+	(callbacks || []).forEach(function(cb) {
+		try { cb(value); } catch (e) {}
+	});
+}
+
+function officeWriterSaveFailed(state, callbacks, message, isConflict) {
+	state.saving = false;
+	state.queued = false;
+	state.queuedDirty = false;
+	if (isConflict) {
+		state.conflict = true;
+		officeWriterClearSaveTimer(state);
+		$('#office_writer_mount .office_writer_reload').show();
+	}
+	officeWriterSaveButton(true);
+	officeStatus(message, true);
+	officeWriterCallSaveCallbacks(callbacks, false);
+}
+
+// Save the live model as the next version. manual is true for the Save button
+// and for a flush before Export; an autosave (manual false) on a clean
+// document is a no-op that still answers its callback. A caller arriving
+// while a save is in flight is queued behind it (and behind the follow-up
+// save its edits ask for) rather than answered early.
+function officeWriterSave(manual, onDone) {
+	if (typeof manual == 'function') { onDone = manual; manual = true; }
+	if (manual === undefined) { manual = true; }
+	var done = (typeof onDone == 'function') ? onDone : function() {};
+	var state = officeWriterEdit;
+	if (!state) { done(false); return; }
+	if (state.conflict) { done(false); return; }
+	if (state.saving) {
+		officeWriterPendingSaveCallbacks.push(done);
+		if (state.dirty) { state.queued = true; state.queuedDirty = true; }
+		return;
+	}
+	if (!manual && !state.dirty) { done(true); return; }
+	var callbacks = officeWriterPendingSaveCallbacks;
+	officeWriterPendingSaveCallbacks = [];
+	callbacks.push(done);
+	var modelJson = '';
+	try {
+		modelJson = JSON.stringify(state.model);
+	}
+	catch (e) {
+		officeStatus(jawnosT('The document could not be saved.'), true);
+		officeWriterCallSaveCallbacks(callbacks, false);
+		return;
+	}
+	if (new Blob([modelJson]).size > 7.5 * 1024 * 1024) {
+		officeStatus(jawnosT('The document is too large to save.'), true);
+		officeWriterCallSaveCallbacks(callbacks, false);
+		return;
+	}
+	state.saving = true;
+	state.queued = false;
+	officeWriterSaveButton(false);
+	$.ajax({
+		url: '/manager/office_app/document',
+		type: 'POST',
+		dataType: 'json',
+		data: {
+			uuid: state.uuid,
+			version: state.version,
+			kind: 'writer',
+			title: state.title || '',
+			model: modelJson,
+			summary: 'writer save'
+		},
+		success: function(response) {
+			if (officeWriterEdit !== state) {
+				officeWriterCallSaveCallbacks(callbacks.concat(officeWriterPendingSaveCallbacks), false);
+				officeWriterPendingSaveCallbacks = [];
+				return;
+			}
+			if (response && response.status === 'conflict') {
+				var all = callbacks.concat(officeWriterPendingSaveCallbacks);
+				officeWriterPendingSaveCallbacks = [];
+				officeWriterSaveFailed(state, all, response.error || jawnosT('This document changed elsewhere; reload to fetch the saved version.'), true);
+				return;
+			}
+			if (!response || (response.status && response.status !== 'ok')) {
+				var failed = callbacks.concat(officeWriterPendingSaveCallbacks);
+				officeWriterPendingSaveCallbacks = [];
+				officeWriterSaveFailed(state, failed, (response && response.error) || jawnosT('The document could not be saved.'), false);
+				return;
+			}
+			state.version = response.version !== undefined ? response.version : state.version;
+			state.saving = false;
+			var queuedDirty = !!state.queuedDirty;
+			state.queued = false;
+			state.queuedDirty = false;
+			var waiting = callbacks.concat(officeWriterPendingSaveCallbacks);
+			officeWriterPendingSaveCallbacks = [];
+			officeWriterSaveButton(true);
+			officeStatus(jawnosT('Saved.'));
+			if (queuedDirty) {
+				state.dirty = true;
+				officeWriterPendingSaveCallbacks = waiting;
+				officeWriterScheduleSave();
+			}
+			else {
+				state.dirty = false;
+				state.dirtySince = null;
+				officeWriterCallSaveCallbacks(waiting, true);
+			}
+		},
+		error: function(xhr) {
+			if (officeWriterEdit !== state) {
+				officeWriterCallSaveCallbacks(callbacks.concat(officeWriterPendingSaveCallbacks), false);
+				officeWriterPendingSaveCallbacks = [];
+				return;
+			}
+			var data = xhr && xhr.responseJSON;
+			var all = callbacks.concat(officeWriterPendingSaveCallbacks);
+			officeWriterPendingSaveCallbacks = [];
+			if ((xhr && xhr.status === 409) || (data && data.status === 'conflict')) {
+				officeWriterSaveFailed(state, all, (data && data.error) || jawnosT('This document changed elsewhere; reload to fetch the saved version.'), true);
+			}
+			else {
+				officeWriterSaveFailed(state, all, (data && data.error) || jawnosT('The document could not be saved.'), false);
+			}
+		}
+	});
+}
+
+function officeWriterReload() {
+	var state = officeWriterEdit;
+	if (!state) { return; }
+	officeWriterLoadDocument(state.uuid, function(ok) {
+		if (!ok) { return; }
+		$('#office_writer_mount .office_writer_reload').hide();
+		officeWriterRender();
+		officeStatus(jawnosT('Reloaded the saved version.'));
+	});
+}
+
+// --- export / attach ----------------------------------------------------------
+
+function officeWriterDocxFilename(title) {
+	var out = String(title || '').replace(/[\x00-\x1f\/\\]/g, '').trim();
+	if (!out) { out = 'document'; }
+	return out + '.docx';
+}
+
+function officeWriterExportNote(report) {
+	var parts = [];
+	if (report && report.imagesDropped > 0) { parts.push(report.imagesDropped + ' ' + jawnosT('images dropped')); }
+	if (report && report.linksFlattened > 0) { parts.push(report.linksFlattened + ' ' + jawnosT('links flattened')); }
+	if (!parts.length) { return ''; }
+	return ' ' + jawnosT('Some features were dropped:') + ' ' + parts.join(', ') + '.';
+}
+
+// Commit, flush a dirty save (unless conflicted, where the local model is
+// exported as-is), then build DOCX bytes via 09_docx.js. onDone(bytes, report).
+function officeWriterBuildDocxBytes(onDone) {
+	var done = (typeof onDone == 'function') ? onDone : function() {};
+	officeWriterCommitActive();
+	var state = officeWriterEdit;
+	if (!state || !state.model) {
+		officeStatus(jawnosT('The document could not be exported.'), true);
+		done(null, null);
+		return;
+	}
+	var proceed = function() {
+		var live = officeWriterEdit;
+		if (!live || !live.model) {
+			officeStatus(jawnosT('The document could not be exported.'), true);
+			done(null, null);
+			return;
+		}
+		if (typeof officeDocxBuildBytes != 'function') {
+			officeStatus(jawnosT('The document could not be exported.'), true);
+			done(null, null);
+			return;
+		}
+		officeEnsureZip(function() {
+			try {
+				officeDocxBuildBytes(live.model, live.title || '', window.JSZip, function(bytes, report) {
+					if (!bytes) {
+						officeStatus(jawnosT('The document could not be exported.'), true);
+					}
+					done(bytes || null, report || null);
+				});
+			}
+			catch (e) {
+				officeStatus(jawnosT('The document could not be exported.'), true);
+				done(null, null);
+			}
+		}, function() {
+			officeStatus(jawnosT('The ZIP library did not load.'), true);
+			done(null, null);
+		});
+	};
+	var current = officeWriterEdit;
+	if (current && current.dirty && !current.conflict) {
+		officeWriterSave(true, function() { proceed(); });
+	}
+	else {
+		proceed();
+	}
+}
+
+function officeWriterSetExporting(on) {
+	var state = officeWriterEdit;
+	if (state) { state.exporting = !!on; }
+	officeWriterSyncToolbar();
+}
+
+function officeWriterExportDocx() {
+	var state = officeWriterEdit;
+	if (!state || state.exporting) { return; }
+	officeWriterSetExporting(true);
+	officeWriterBuildDocxBytes(function(bytes, report) {
+		officeWriterSetExporting(false);
+		if (!bytes) { return; }
+		var blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+		var link = document.createElement('a');
+		link.href = URL.createObjectURL(blob);
+		link.download = officeWriterDocxFilename(state.title || '');
+		document.body.appendChild(link);
+		link.click();
+		link.remove();
+		setTimeout(function() { URL.revokeObjectURL(link.href); }, 0);
+		officeStatus(jawnosT('Exported DOCX.') + officeWriterExportNote(report));
+	});
+}
+
+function officeWriterAttachEmail() {
+	var state = officeWriterEdit;
+	if (!state || state.exporting) { return; }
+	officeWriterSetExporting(true);
+	officeWriterBuildDocxBytes(function(bytes, report) {
+		if (!bytes) {
+			officeWriterSetExporting(false);
+			return;
+		}
+		var mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+		var filename = officeWriterDocxFilename(state.title || '');
+		var blobFile = null;
+		try {
+			blobFile = new File([bytes], filename, { type: mime });
+		}
+		catch (e) {
+			officeStatus(jawnosT('The document could not be attached to an email.'), true);
+			officeWriterSetExporting(false);
+			return;
+		}
+		var form = new FormData();
+		form.append('blob', blobFile);
+		form.append('app', 'office_app');
+		form.append('timestamp', String(Date.now()));
+		form.append('type', 'writer');
+		$.ajax({
+			url: '/manager/upload_file',
+			type: 'POST',
+			data: form,
+			dataType: 'json',
+			processData: false,
+			contentType: false,
+			success: function(response) {
+				var fileUuid = '';
+				try {
+					var entries = (response && response.file) ? JSON.parse(response.file) : [];
+					if (Array.isArray(entries) && entries.length && entries[0]) { fileUuid = entries[0].uuid || ''; }
+					else if (entries && entries.uuid) { fileUuid = entries.uuid; }
+				}
+				catch (e) { fileUuid = ''; }
+				if (!fileUuid) {
+					officeStatus((response && response.error) || jawnosT('The document could not be attached to an email.'), true);
+					officeWriterSetExporting(false);
+					return;
+				}
+				var email = '';
+				try { email = localStorage.getItem('mail_email') || localStorage.mail_email || ''; }
+				catch (e) { email = ''; }
+				$.ajax({
+					url: '/manager/office_app/email_compose',
+					type: 'GET',
+					dataType: 'json',
+					data: {
+						appt_uuid: response.uuid,
+						file_uuid: fileUuid,
+						doc_uuid: state.uuid,
+						email: email
+					},
+					success: function(composeResponse) {
+						officeWriterSetExporting(false);
+						var note = officeWriterExportNote(report);
+						if (note) { officeStatus(jawnosT('Exported DOCX.') + note); }
+						if (typeof windowDrawerOpener == 'function' && composeResponse && composeResponse.html) {
+							windowDrawerOpener('office_app', composeResponse.html);
+						}
+						else {
+							officeStatus((composeResponse && composeResponse.error) || jawnosT('The email could not be composed.'), true);
+						}
+					},
+					error: function(xhr) {
+						officeWriterSetExporting(false);
+						officeStatus((xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The email could not be composed.'), true);
+					}
+				});
+			},
+			error: function(xhr) {
+				officeWriterSetExporting(false);
+				officeStatus((xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The document could not be attached to an email.'), true);
+			}
+		});
+	});
+}

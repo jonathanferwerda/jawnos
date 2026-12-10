@@ -8,8 +8,8 @@ virtualised grid has landed on top, its Group A formula engine (with SUMIF/SUMIF
 of that, text/date functions with number formats, a cell context menu and
 textarea-upgrader variables on top of those, lookups, variable formula operands and
 XLSX import/export (download or attach to email) on top of those, and cell styles, merged
-cells, freeze panes and column widths on top of those. The PPTX preview is
-Phase 4.
+cells, freeze panes and column widths on top of those, and the Writer block model with
+DOCX import/edit/export on top of those. The PPTX preview is Phase 4.
 **Entry point:** `docs/roadmap.md`.
 **Working rule:** this document is updated in the same landing as any Office work. A change that
 moves a phase, a trust rule, the file map or a landing note edits this file before it is queued.
@@ -645,6 +645,29 @@ phone grid meets the budget.
 
 ### Phase 3 — Writer
 
+**First slice in the tree (2026-12-10): block model, DOCX import/edit/export.** A pure,
+host-free module (`public/js/manager/office/09_docx.js`) imports `.docx`/`.dotx` with its own
+XML parser — heading styles by outline level, bold/italic/underline/strike/super/sub runs,
+hyperlinks, grouped bullet/decimal lists with levels, tables with header rows and column
+widths, inline images (data URLs under per-image/total caps, oversize ones become named
+placeholders), text boxes spliced in, tracked insertions kept and deletions dropped,
+equations as bracketed text, comments/footnotes as document notes, and page setup with
+headers/footers — while counting converted/dropped features into the model’s import report.
+Macro-enabled files are refused (preview-only, as before). The page view
+(`08_writer.js`) edits one block at a time (style select, Bold/Italic/Underline), saves
+through the same debounced version-checked route as the grid, and reopens from the Saved
+documents picker; appointment-attached files import with their appointment link when the
+opener passes one. Export builds a fresh minimal OOXML package (ordered emitters, static
+styles/numbering, deduped hyperlink rels, inline images, table grid normalised to text
+width) and downloads it or attaches it to a composed email through the generalised
+99971 compose route. Server-side, writer models are shape-checked only (block/run/image
+caps beside the sheet caps); nothing is evaluated. `t/office-writer.t` drives the importer
+and exporter against a hand-built fixture workbook in a bare node vm; opening the export in
+real Word/LibreOffice remains a manual check (none on this box). Still open in Phase 3:
+**Replace attachment** as a confirmed action, asset-backed images (`office_asset` upload
+path), worker-side parsing, and the remaining fidelity edges (floating images stay inline,
+comments are read-only notes).
+
 - The block document model and page view.
 - `.docx` import and export under the fidelity contract.
 - Paragraph styles, inline runs, lists, tables, images, links, page setup, headers/footers.
@@ -776,7 +799,8 @@ t/office-revisions.t                     version checks and conflicts
 3. **Phase 2's document core, CSV round-trip, editable grid, formula engine (Group A,
    text/date, lookups), number formats, cell menu, XLSX import/export and grid features
    (styles, merges, freeze, column widths) are in the tree** (see the Phase 2 slice notes).
-   Next: Writer (Phase 3) under the fidelity contract; charts/pivots remain open.
+   Next: Writer's remaining Phase 3 edges (Replace attachment, asset-backed images);
+   charts/pivots remain open.
 
 The first landing is safe on its own: a person with a `.docx` in Folders gets a read-only notice
 instead of mojibake, and Save cannot write it.

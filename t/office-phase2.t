@@ -340,6 +340,7 @@ sub sheet_model {
 	return encode_json({ schema => 2, sheets => [ { name => 'S', rows => $rows, @extra } ] });
 }
 my $json_true = do { require JSON::PP; JSON::PP::true; };
+my $json_false = do { require JSON::PP; JSON::PP::false; };
 my $styled = office_call(99964, {
 	uuid => '', kind => 'sheet', title => 'Styled',
 	model => sheet_model(
@@ -390,6 +391,53 @@ is( office_call(99964, { uuid => '', kind => 'sheet', title => 'x',
 is( office_call(99964, { uuid => '', kind => 'sheet', title => 'x',
 	model => sheet_model([ [ 'a' ] ], colWidths => [ map { 100 } 1 .. 501 ]) })->{'status'},
 	413, 'more than five hundred column widths is refused' );
+
+# --- writer documents ------------------------------------------------------------
+sub writer_model {
+	my ($blocks, @extra) = @_;
+	return encode_json({ schema => 1, blocks => $blocks, @extra });
+}
+my $writer_ok = office_call(99964, {
+	uuid => '', kind => 'writer', title => 'Memo',
+	model => writer_model([
+		{ id => 'b1', type => 'h1', runs => [ { t => 'Title' } ] },
+		{ id => 'b2', type => 'p', runs => [ { t => 'Bold ', b => $json_true }, { t => 'link', link => 'https://example.test/' } ] },
+		{ id => 'b3', type => 'list', ordered => $json_false, items => [ { level => 0, runs => [ { t => 'one' } ] } ] },
+		{ id => 'b4', type => 'table', header => 1, cols => [ 50, 50 ], rows => [ [ { blocks => [ { id => 'c1', type => 'p', runs => [ { t => 'H' } ] } ] } ] ] },
+		{ id => 'b5', type => 'image', src => 'data:image/png;base64,iVBORw0KGgo=', alt => 'dot' },
+		{ id => 'b6', type => 'break' },
+		{ id => 'b7', type => 'placeholder', kind => 'chart', text => '[Chart]' },
+	]),
+});
+is( $writer_ok->{'json'}->{'status'}, 'ok', 'a writer document with every block kind saves' );
+my $writer_bad = sub {
+	my ($model) = @_;
+	return office_call(99964, { uuid => '', kind => 'writer', title => 'x', model => $model })->{'status'};
+};
+is( $writer_bad->(encode_json({ schema => 1 })), 400, 'a writer model without blocks is refused' );
+is( $writer_bad->(writer_model([ { type => 'banana', runs => [] } ])), 400, 'an unknown block type is refused' );
+is( $writer_bad->(writer_model([ { type => 'p', runs => 'nope' } ])), 400, 'runs that are not a list are refused' );
+is( $writer_bad->(writer_model([ { type => 'p', runs => [ { t => 'x', b => 'yes' } ] } ])), 400, 'a string run flag is refused' );
+is( $writer_bad->(writer_model([ { type => 'p', align => 'sideways', runs => [] } ])), 400, 'an unknown alignment is refused' );
+is( $writer_bad->(writer_model([ { type => 'image', src => 'https://example.test/x.png' } ])), 400, 'a remote image source is refused' );
+is( $writer_bad->(writer_model([ { type => 'image' } ])), 400, 'an image without a source is refused' );
+is( $writer_bad->(writer_model([ map { { id => "b$_", type => 'p', runs => [] } } 1 .. 10001 ])), 413, 'over ten thousand blocks is refused' );
+my $deep_p = { type => 'p', runs => [] };
+my $deep_t4 = { type => 'table', rows => [ [ { blocks => [ $deep_p ] } ] ] };
+my $deep_t3 = { type => 'table', rows => [ [ { blocks => [ $deep_t4 ] } ] ] };
+my $deep_t2 = { type => 'table', rows => [ [ { blocks => [ $deep_t3 ] } ] ] };
+my $deep = { type => 'table', rows => [ [ { blocks => [ $deep_t2 ] } ] ] };
+is( $writer_bad->(writer_model([ $deep ])), 400, 'blocks nested past depth three are refused' );
+is( $writer_bad->(writer_model([ { type => 'table', rows => 'nope' } ])), 400, 'a table without rows is refused' );
+
+my $writer_attach = office_call(99964, {
+	uuid => '', kind => 'writer', title => 'Attached', source => 'attachment', appointment_uuid => 'appt123',
+	model => writer_model([ { type => 'p', runs => [ { t => 'hi' } ] } ]),
+});
+is( $writer_attach->{'json'}->{'status'}, 'ok', 'an attachment-sourced writer document saves' );
+my $attached_doc = JawnOS::Office::Store::office_document_get($writer_attach->{'json'}->{'uuid'});
+is( $attached_doc->{'source'}, 'attachment', 'and keeps its source' );
+is( $attached_doc->{'appointment_uuid'}, 'appt123', 'linked to its appointment' );
 
 {
 	no warnings 'redefine';
@@ -451,6 +499,22 @@ is( office_call(99964, { uuid => '', kind => 'sheet', title => 'x',
 	is( $compose_args->{'email'}, 'email_test', 'preset to the given address' );
 	is( office_call(99971, { appt_uuid => 'appttest999', file_uuid => 'no-such-file' })->{'status'}, 400,
 		'an unknown upload file is refused' );
+
+	my $docx_file = "$dir/memo.docx";
+	write_file($docx_file, "PK\x03\x04fake-docx");
+	&subs::db_insert('appointments', {
+		uuid => 'apptdocx999', app => 'office_app', type => 'file',
+		file => encode_json([ { f => $docx_file, uuid => 'docxuuid999', type => 'software' } ]),
+	});
+	my $docx_compose = office_call(99971, {
+		appt_uuid => 'apptdocx999', file_uuid => 'docxuuid999',
+		doc_uuid => $var_doc->{'json'}->{'uuid'}, email => 'email_test',
+	});
+	my $docx_args = $docx_compose->{'template_args'} || {};
+	is( $docx_args->{'attachments'}->[0]->{'file'}->{'of'}, 'Letter.docx',
+		'a docx compose names the attachment for the document title' );
+	is( office_call(99971, { appt_uuid => 'apptdocx999', file_uuid => 'docxuuid9992' })->{'status'}, 400,
+		'a docx compose with an unknown file is refused' );
 }
 
 # --- the client, routes, schema and help pin the slice --------------------------
@@ -496,7 +560,7 @@ for my $control (qw(Preview Edit Save Reload)) {
 }
 like( read_file("$root/perl/help/topics_apps.pl"), qr/'Saved sheets'/,
 	'the help topic names the saved-sheets picker' );
-for my $control (qw(Import_XLSX Export_XLSX)) {
+for my $control (qw(Import_XLSX Export_XLSX Export_DOCX)) {
 	my $label = $control;
 	$label =~ s/_/ /g;
 	like( read_file("$root/perl/help/topics_apps.pl"), qr/'$label'/,

@@ -615,6 +615,272 @@ sub action_99964 {
 			}
 		}
 	}
+	if ($effective_kind eq 'writer') {
+		# Writer models are byte-stored verbatim (docs/office-roadmap.md): the
+		# server shape-checks only and never renders or evaluates them, so
+		# unknown keys pass for forward compatibility. One recursive pass
+		# enforces the per-value shapes and the document-wide caps.
+		unless (ref $model->{'blocks'} eq 'ARRAY') {
+			$office_fail->($c, 400, 'invalid', 'a writer model needs a blocks list');
+			return;
+		}
+		my %writer_types = map { $_ => 1 } qw(p h1 h2 h3 h4 h5 h6 quote code list table image break placeholder);
+		my %writer_aligns = map { $_ => 1 } qw(left center right justify);
+		my $total_blocks = 0;
+		my $total_runs = 0;
+		my $total_text_len = 0;
+		my $table_cells = 0;
+		my $image_count = 0;
+		my $writer_failed = 0;
+		my $fail_writer = sub {
+			my ($code, $message) = @_;
+			$office_fail->($c, $code, $code == 413 ? 'too_large' : 'invalid', $message);
+			$writer_failed = 1;
+			return 0;
+		};
+		my $check_runs = sub {
+			my ($runs) = @_;
+			unless (ref $runs eq 'ARRAY') {
+				return $fail_writer->(400, 'writer runs must be a list');
+			}
+			if (scalar @{ $runs } > 1000) {
+				return $fail_writer->(413, 'the writer document is over the save cap');
+			}
+			for my $run (@{ $runs }) {
+				unless (ref $run eq 'HASH') {
+					return $fail_writer->(400, 'a writer run must be an object');
+				}
+				if (++$total_runs > 100000) {
+					return $fail_writer->(413, 'the writer document is over the save cap');
+				}
+				if (exists $run->{'t'}) {
+					my $t = $run->{'t'};
+					unless (defined $t && !ref $t && length $t <= 65536) {
+						return $fail_writer->(400, 'writer run text is too long');
+					}
+					$total_text_len += length $t;
+					if ($total_text_len > 4 * 1024 * 1024) {
+						return $fail_writer->(413, 'the writer document is over the save cap');
+					}
+				}
+				# Parenthesize ref(): bare 'ref $x =~ /Boolean/' parses as
+				# ref($x =~ /Boolean/) and never matches.
+				for my $flag (qw(b i u s sup sub)) {
+					if (exists $run->{$flag}) {
+						my $v = $run->{$flag};
+						unless (defined $v && (((ref $v) =~ /Boolean/) || (!ref $v && $v =~ /^[01]$/))) {
+							return $fail_writer->(400, 'a writer run flag must be true or false');
+						}
+					}
+				}
+				if (exists $run->{'link'}) {
+					my $link = $run->{'link'};
+					unless (defined $link && !ref $link && $link =~ /^[\x20-\x7e]{1,2048}$/) {
+						return $fail_writer->(400, 'a writer link is not recognised');
+					}
+				}
+			}
+			return 1;
+		};
+		my $walk;
+		$walk = sub {
+			my ($block, $depth) = @_;
+			unless (ref $block eq 'HASH') {
+				return $fail_writer->(400, 'a writer block must be an object');
+			}
+			if ($depth > 3) {
+				return $fail_writer->(400, 'a writer block is nested too deeply');
+			}
+			if (++$total_blocks > 10000) {
+				return $fail_writer->(413, 'the writer document is over the save cap');
+			}
+			my $type = $block->{'type'};
+			unless (defined $type && !ref $type && $writer_types{$type}) {
+				return $fail_writer->(400, 'a writer block has an unknown type');
+			}
+			if (exists $block->{'id'}) {
+				my $id = $block->{'id'};
+				unless (defined $id && !ref $id && $id =~ /^[\x20-\x7e]{1,64}$/) {
+					return $fail_writer->(400, 'a writer block id is not recognised');
+				}
+			}
+			if (exists $block->{'align'}) {
+				my $align = $block->{'align'};
+				unless (defined $align && !ref $align && $writer_aligns{$align}) {
+					return $fail_writer->(400, 'a writer block alignment is not recognised');
+				}
+			}
+			if (exists $block->{'runs'}) {
+				return 0 unless $check_runs->($block->{'runs'});
+			}
+			if ($type eq 'list') {
+				my @list_sources = ($block);
+				if (exists $block->{'list'}) {
+					unless (ref $block->{'list'} eq 'HASH') {
+						return $fail_writer->(400, 'writer list items must be a list');
+					}
+					push @list_sources, $block->{'list'};
+				}
+				for my $src (@list_sources) {
+					if (exists $src->{'ordered'}) {
+						my $ord = $src->{'ordered'};
+						unless (defined $ord && (((ref $ord) =~ /Boolean/) || (!ref $ord && $ord =~ /^[01]$/))) {
+							return $fail_writer->(400, 'a writer list order flag must be true or false');
+						}
+					}
+					if (exists $src->{'items'}) {
+						unless (ref $src->{'items'} eq 'ARRAY') {
+							return $fail_writer->(400, 'writer list items must be a list');
+						}
+						for my $item (@{ $src->{'items'} }) {
+							unless (ref $item eq 'HASH') {
+								return $fail_writer->(400, 'a writer list item must be an object');
+							}
+							if (exists $item->{'level'}) {
+								my $lvl = $item->{'level'};
+								unless (defined $lvl && !ref $lvl && $lvl =~ /^\d+$/ && $lvl <= 8) {
+									return $fail_writer->(400, 'a writer list level is out of range');
+								}
+							}
+							if (exists $item->{'runs'}) {
+								return 0 unless $check_runs->($item->{'runs'});
+							}
+						}
+					}
+				}
+			}
+			elsif ($type eq 'table') {
+				my @table_sources = ($block);
+				if (exists $block->{'table'}) {
+					unless (ref $block->{'table'} eq 'HASH') {
+						return $fail_writer->(400, 'a writer table needs rows');
+					}
+					push @table_sources, $block->{'table'};
+				}
+				my $seen_rows = 0;
+				for my $src (@table_sources) {
+					if (exists $src->{'header'}) {
+						my $hdr = $src->{'header'};
+						unless (defined $hdr && (((ref $hdr) =~ /Boolean/) || (!ref $hdr && $hdr =~ /^[01]$/))) {
+							return $fail_writer->(400, 'a writer table header flag must be true or false');
+						}
+					}
+					if (exists $src->{'cols'}) {
+						unless (ref $src->{'cols'} eq 'ARRAY') {
+							return $fail_writer->(400, 'a writer table cols must be a list');
+						}
+						if (scalar @{ $src->{'cols'} } > 100) {
+							return $fail_writer->(413, 'the writer document is over the save cap');
+						}
+					}
+					next unless exists $src->{'rows'};
+					$seen_rows = 1;
+					unless (ref $src->{'rows'} eq 'ARRAY') {
+						return $fail_writer->(400, 'a writer table needs rows');
+					}
+					if (scalar @{ $src->{'rows'} } > 1000) {
+						return $fail_writer->(413, 'the writer document is over the save cap');
+					}
+					for my $row (@{ $src->{'rows'} }) {
+						unless (ref $row eq 'ARRAY') {
+							return $fail_writer->(400, 'a writer table row must be a cells list');
+						}
+						if (scalar @{ $row } > 100) {
+							return $fail_writer->(400, 'a writer table row is too wide');
+						}
+						$table_cells += scalar @{ $row };
+						if ($table_cells > 10000) {
+							return $fail_writer->(413, 'the writer document is over the save cap');
+						}
+						for my $cell (@{ $row }) {
+							my @cell_blocks;
+							if (ref $cell eq 'ARRAY') {
+								@cell_blocks = @{ $cell };
+							}
+							elsif (ref $cell eq 'HASH' && ref $cell->{'blocks'} eq 'ARRAY') {
+								@cell_blocks = @{ $cell->{'blocks'} };
+							}
+							else {
+								return $fail_writer->(400, 'a writer table cell must be a blocks list');
+							}
+							for my $cell_block (@cell_blocks) {
+								return 0 unless $walk->($cell_block, $depth + 1);
+							}
+						}
+					}
+				}
+				unless ($seen_rows) {
+					return $fail_writer->(400, 'a writer table needs rows');
+				}
+			}
+			elsif ($type eq 'image') {
+				my %img;
+				for my $key (qw(src asset alt)) {
+					$img{$key} = $block->{$key} if exists $block->{$key};
+				}
+				if (exists $block->{'image'}) {
+					unless (ref $block->{'image'} eq 'HASH') {
+						return $fail_writer->(400, 'a writer image needs a source');
+					}
+					for my $key (qw(src asset alt)) {
+						$img{$key} = $block->{'image'}->{$key} if exists $block->{'image'}->{$key};
+					}
+				}
+				my $has_src = exists $img{'src'} && defined $img{'src'} && (ref $img{'src'} || length $img{'src'});
+				my $has_asset = exists $img{'asset'} && defined $img{'asset'} && (ref $img{'asset'} || length $img{'asset'});
+				unless ((($has_src ? 1 : 0) + ($has_asset ? 1 : 0)) == 1) {
+					return $fail_writer->(400, 'a writer image needs a source');
+				}
+				if ($has_src) {
+					my $src = $img{'src'};
+					unless (!ref $src && $src =~ /^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+\/=]+$/) {
+						return $fail_writer->(400, 'a writer image source is not recognised');
+					}
+					if (length $src > 2 * 1024 * 1024) {
+						return $fail_writer->(413, 'the writer document is over the save cap');
+					}
+				}
+				else {
+					my $asset = $img{'asset'};
+					unless (!ref $asset && $asset =~ /^[A-Za-z0-9_-]{1,64}$/) {
+						return $fail_writer->(400, 'a writer image source is not recognised');
+					}
+				}
+				if (exists $img{'alt'}) {
+					my $alt = $img{'alt'};
+					unless (defined $alt && !ref $alt && length $alt <= 512) {
+						return $fail_writer->(400, 'a writer image alt text is too long');
+					}
+				}
+				if (++$image_count > 100) {
+					return $fail_writer->(413, 'the writer document is over the save cap');
+				}
+			}
+			elsif ($type eq 'placeholder') {
+				my @placeholder_sources = ($block);
+				if (exists $block->{'placeholder'}) {
+					if (ref $block->{'placeholder'} eq 'HASH') {
+						push @placeholder_sources, $block->{'placeholder'};
+					}
+					elsif (ref $block->{'placeholder'}) {
+						return $fail_writer->(400, 'a writer block field must be text');
+					}
+				}
+				for my $src (@placeholder_sources) {
+					for my $field (qw(text kind)) {
+						if (exists $src->{$field} && ref $src->{$field}) {
+							return $fail_writer->(400, 'a writer block field must be text');
+						}
+					}
+				}
+			}
+			return 1;
+		};
+		for my $block (@{ $model->{'blocks'} }) {
+			$walk->($block, 0);
+			return if $writer_failed;
+		}
+	}
 	unless (length $uuid) {
 		my $source = $c->param('source') // '';
 		$source = 'new' unless !ref $source && $source =~ /^(?:new|file|attachment|email|import)$/;
@@ -1037,8 +1303,8 @@ sub action_99970 {
 	});
 }
 
-# GET /manager/office_app/email_compose — a new mail carrying an xlsx upload
-# from an appointment, opened from a house spreadsheet being sent.
+# GET /manager/office_app/email_compose — a new mail carrying an office
+# (xlsx/docx) upload from an appointment, opened from a house document being sent.
 sub action_99971 {
 	my $c = shift;
 	unless (eval { require JawnOS::Office::Store; 1 }) {
@@ -1076,12 +1342,17 @@ sub action_99971 {
 		last;
 	}
 	my $f = $entry ? $entry->{'f'} : undef;
-	unless (defined $f && !ref $f && $f =~ /\.xlsx$/i && -f $f && &subs::media_path_allowed($f)) {
-		$office_fail->($c, 400, 'invalid', 'that file is not an xlsx upload');
+	my $ext;
+	if (defined $f && !ref $f) {
+		($ext) = $f =~ /\.(xlsx|docx)\z/i;
+	}
+	unless (defined $f && !ref $f && defined $ext && length $ext && -f $f && &subs::media_path_allowed($f)) {
+		$office_fail->($c, 400, 'invalid', 'that file is not an office upload');
 		return;
 	}
+	$ext = lc($ext);
 	my $base = (split '/', $f)[-1] // '';
-	$base =~ s/\.xlsx\z//i;
+	$base =~ s/\.(?:xlsx|docx)\z//i;
 	$base =~ s/[\x00-\x1f\/\\]//g;
 	$base = substr($base, 0, 255);
 	my $title = '';
@@ -1094,7 +1365,7 @@ sub action_99971 {
 		}
 	}
 	$title = $base unless length $title;
-	$title = 'spreadsheet' unless length $title;
+	$title = ($ext eq 'docx' ? 'document' : 'spreadsheet') unless length $title;
 	my $attachment = {
 		uuid => $file_uuid,
 		src => '/images/decipherable/file.png',
@@ -1102,7 +1373,7 @@ sub action_99971 {
 			f => $f,
 			uuid => $file_uuid,
 			type => 'software',
-			of => $title . '.xlsx',
+			of => $title . '.' . lc($ext),
 		},
 	};
 	my $draft = {};
