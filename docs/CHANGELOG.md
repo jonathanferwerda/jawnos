@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5176 - thejawn: go home whenever the usual spot is clear
 - v0.1.5175 - coding: a larger turn budget and JawnOS notes as IDE threads on the nightly
 - v0.1.5174 - thejawn: three usual spots, clear of controls, bubble on click
 - v0.1.5173 - deck: the listener never re-arms on its own ack beep

@@ -15,8 +15,9 @@
 #            and a visual-viewport step above a phone's soft keyboard. Plus the
 #            audit fix it shipped with: more than one example pair now reaches the
 #            persona block. The companion also learns up to three usual spots from
-#            a drop and returns to one when it is clear, keeps clear of text,
-#            buttons and inputs where it can, and a drag never opens the bubble.
+#            a drop and returns to the most-used one whenever it is clear, even
+#            when he was not displaced, keeps clear of text, buttons and inputs
+#            where it can, and a drag never opens the bubble.
 
 use strict;
 use warnings;
@@ -95,6 +96,9 @@ like($companion, qr/^function thejawnCompanionRememberArea\s*\(/m, 'a drop joins
 like($companion, qr/^function thejawnCompanionAreaHome\s*\(/m, 'a clear usual spot is the way back');
 like($companion, qr/^function thejawnCompanionControls\s*\(/m, 'controls and desktop text are read too');
 like($companion, qr/thejawnCompanionDisplaced/, 'a step aside is remembered for the return');
+like($companion, qr/thejawnCompanionHomeSpot/, 'the home spot is kept independently of a step aside');
+like($companion, qr/if \(thejawnCompanionHomeSpot\s*\n\s*&& thejawnCompanionFreeSpot\(thejawnCompanionHomeSpot, geometry\)\)/,
+	'a clear home is returned to even without a displacement');
 like($companion, qr/state\.opts\.gaze/, 'the pointer aim reaches the face rig');
 like($companion, qr/'annoyed'/, 'a rapid shake lifts him to annoyed');
 like($companion, qr/thejawn_companion_angry/, 'the anger also shakes the companion');

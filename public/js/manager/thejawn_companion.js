@@ -24,6 +24,7 @@ var thejawnCompanionControlMargin = 4;
 var thejawnCompanionSuppressClickUntil = 0;
 var thejawnCompanionDisplaced = false;
 var thejawnCompanionReturnSpot = null;
+var thejawnCompanionHomeSpot = null;
 var thejawnCompanionAreas = [];
 
 /* A finite number, or the fallback. Mirrors the face module's clamp. */
@@ -535,17 +536,21 @@ function thejawnCompanionRestore(el) {
 		margin: thejawnCompanionAvoidMargin,
 		controlMargin: thejawnCompanionControlMargin
 	};
-	/* The best usual spot that is clear now; otherwise the best one anyway, and
-	   the avoidance step will move him aside until it clears. */
-	var spot = thejawnCompanionAreaHome(thejawnCompanionAreas, o)
-		|| thejawnCompanionAreaBest(thejawnCompanionAreas)
-		|| stored.spot;
+	/* The most-used spot is the home he wants to stand in; the clear-spot pick
+	   only decides where he starts when that home is covered. The avoidance step
+	   then moves him home as soon as it is clear, displaced or not. */
+	var best = thejawnCompanionAreaBest(thejawnCompanionAreas) || stored.spot;
+	var spot = thejawnCompanionAreaHome(thejawnCompanionAreas, o) || best;
 	if (spot) {
 		var placed = thejawnCompanionPlace(el, spot);
+		thejawnCompanionHomeSpot = best
+			? { left: Math.round(Number(best.left)), top: Math.round(Number(best.top)) }
+			: { left: placed.left, top: placed.top };
 		thejawnCompanionReturnSpot = { left: placed.left, top: placed.top };
 		return placed;
 	}
 	var fallback = thejawnCompanionPlace(el, thejawnCompanionDefaultPos(g.w, g.h, g.vw, g.vh, g.limit, g.bar));
+	thejawnCompanionHomeSpot = { left: fallback.left, top: fallback.top };
 	thejawnCompanionReturnSpot = { left: fallback.left, top: fallback.top };
 	return fallback;
 }
@@ -568,6 +573,7 @@ function thejawnCompanionRecordArea(el) {
 		thejawnCompanionAreas, { left: left, top: top }, Date.now(),
 		thejawnCompanionAreaRadius, thejawnCompanionAreaMax);
 	thejawnCompanionReturnSpot = { left: Math.round(left), top: Math.round(top) };
+	thejawnCompanionHomeSpot = { left: Math.round(left), top: Math.round(top) };
 	thejawnCompanionDisplaced = false;
 	thejawnCompanionSave(el);
 }
@@ -1451,14 +1457,28 @@ function thejawnCompanionAvoid() {
 		margin: thejawnCompanionAvoidMargin, controlMargin: thejawnCompanionControlMargin
 	};
 	if (!blocked) {
-		if (!thejawnCompanionDisplaced) { return false; }
-		var home = thejawnCompanionFreeSpot(thejawnCompanionReturnSpot, geometry)
-			|| thejawnCompanionAreaHome(thejawnCompanionAreas, geometry);
-		if (!home) { return false; }
+		var target = null;
+		if (thejawnCompanionHomeSpot
+			&& thejawnCompanionFreeSpot(thejawnCompanionHomeSpot, geometry)) {
+			target = thejawnCompanionHomeSpot;
+		}
+		else if (thejawnCompanionDisplaced) {
+			target = thejawnCompanionFreeSpot(thejawnCompanionReturnSpot, geometry)
+				|| thejawnCompanionAreaHome(thejawnCompanionAreas, geometry);
+		}
+		if (!target) { return false; }
+		/* Already home (or at the clear fallback): nothing to do, and a displaced
+		   flag has served its purpose. */
+		if (isFinite(left) && isFinite(top)
+			&& Math.abs(target.left - left) < 2 && Math.abs(target.top - top) < 2) {
+			thejawnCompanionDisplaced = false;
+			thejawnCompanionReturnSpot = { left: Math.round(left), top: Math.round(top) };
+			return false;
+		}
 		el.addClass('thejawn_companion_moving');
-		thejawnCompanionPlace(el, home);
+		thejawnCompanionPlace(el, target);
 		thejawnCompanionSave(el);
-		thejawnCompanionReturnSpot = { left: home.left, top: home.top };
+		thejawnCompanionReturnSpot = { left: target.left, top: target.top };
 		thejawnCompanionDisplaced = false;
 		if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
 		setTimeout(function () { el.removeClass('thejawn_companion_moving'); }, 340);
@@ -1624,6 +1644,7 @@ function thejawnCompanionSet(on) {
 		thejawnCompanionDodgeTo = null;
 		thejawnCompanionDisplaced = false;
 		thejawnCompanionReturnSpot = null;
+		thejawnCompanionHomeSpot = null;
 		thejawnCompanionSuppressClickUntil = 0;
 		thejawnCompanionControlsCache = { at: 0, boxes: [] };
 		var svg = el.find('svg')[0];
