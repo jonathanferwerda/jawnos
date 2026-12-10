@@ -881,6 +881,7 @@ Before the Stage page, land the decisions in §2.2:
 | **v0.1.4992** | Search index names every start-menu app (Stage included) and the Mixer page fits its window (checklist 0b). |
 | **v0.1.4999** | Remote pill: right-hand handset sending through the watch, online Toshiba/Polaroid code library, and the Pico learn capture flow (checklist 0c). |
 | **v0.1.5011** | Remote code store: `stage_code_source`/`stage_remote_code` tables, brand lookup across LIRC/IRDB, pasted code files, and the phone-BLE `relay_host` fallback (checklist 0c/0d). |
+| **v0.1.5020** | The watch relay runs: `remote_relay_send` no longer guards on lazy `defined &` subs (a fresh worker skipped every relay); live proof `Polaroid Power` -> `ir_result ok:1`. |
 
 ### Phase 0 — Inventory and contract (1 week)
 
@@ -1097,12 +1098,17 @@ T-Watch, and everything hosted on a `remote_machines` peer. The pill shell, Mixe
 the tree (`v0.1.4932`/`v0.1.4944`), the dock/start-menu search now names every app the start-menu
 grid draws, Stage included (2026-12-09), the Remote pill's code store searches or pastes any
 brand/type and its handset and Pico learn bench are in the tree (2026-12-09), and the phone-BLE
-relay is in the tree (2026-12-09). The `toshiba_tv` row is configured with the watch id/address and
-the `Phone, Laptop, Table` relay hosts, and the Toshiba code set (45 remotes) is imported. At the
-first live check the direct LAN address was not routable from the lab box and all three named BLE
-bridges refused the relay, so the watch must be connected/awake on one of them (and the `/relay`
-image staged) before a Power send lands. The Polaroid's video driver is next. Receivers, lighting
-and other vendor adapters wait until a scene changes one of those real outputs.
+relay is in the tree and proven live (2026-12-10). The `toshiba_tv` row is configured with the
+watch id/address and the `Phone, Laptop, Table` relay hosts, and the Toshiba code set (45 remotes)
+is imported. The watch is paired to the Laptop; the direct LAN address is not routable from the
+lab box, so the send takes the signed relay to the Laptop's BLE bridge, and `Polaroid Power`
+reached the watch (`ir_result ok:1`, 34 symbols at 38 kHz). The first checks failed because the
+Laptop's peer roster was crash-damaged (the `dev` and `Phone` rows held a sync payload's bytes)
+and its bridge refused the signed envelope; the database was rebuilt with `.recover` and the rows
+repaired. The sender also guarded on lazy `defined &` subs, which skipped every relay in a fresh
+worker; it now calls the resolver and falls back to the peer list (`t/775`). The Polaroid's video
+driver is next. Receivers, lighting and other vendor adapters wait until a scene changes one of
+those real outputs.
 
 The remaining work, in order (check an item when it lands):
 
@@ -1123,6 +1129,9 @@ The remaining work, in order (check an item when it lands):
 - [x] **0d. Phone-BLE relay (2026-12-09).** A watch paired to the phone instead of the LAN is reached
   by posting the same signed BLE relay envelope to the named `relay_host` (`Phone`); the sender
   tries the direct address first and reports a relayed send as `via => relay`.
+  Live proof (2026-12-10): `Polaroid Power` relayed to the Laptop's bridge and the watch answered
+  `ir_result ok:1`; the earlier refusals were the Laptop's crash-damaged peer rows and a lazy
+  `defined &` guard in `remote_relay_send`.
 - [ ] **1. Device inventory and records.** The first two rows and the `watch_tv` scene are in the
   live store; the control data is not.
   - [x] Characterise the watch: a T-Watch S3 remote deck; its IR blaster is the intended TV endpoint.
@@ -1135,10 +1144,10 @@ The remaining work, in order (check an item when it lands):
   - [x] Configure the watch endpoint row: the chip id/LAN address, `port` 3000, `edt` watch, the
         `Phone, Laptop, Table` relay hosts, and the Toshiba code set (45 remotes) imported through the
         Stage routes.
-  - [ ] Connect the watch to the phone (or laptop/table) and flash/stage the `/relay` image, then
-        confirm a Power send reaches the set. At the first live check the direct address was not
-        routable from the lab box and all three named BLE bridges refused the relay, so the watch was
-        not connected/awake on them.
+  - [x] Connect the watch to its homebase and confirm a Power send reaches the set (2026-12-10).
+        The watch is paired to the Laptop, not the phone; the direct address is not routable from
+        the lab box, so the send uses the signed relay to the Laptop's bridge. `Polaroid Power`
+        reached the watch (`ir_result ok:1`), so the `/relay` flash is not needed for this path.
   - [x] Add the first `stage_device` rows: `polaroid_tv` (`screen` on `Table`, `video`) and
         `toshiba_tv` (`power`/`input`/`volume`, `ir`, host `T-Watch S3`), through
         `POST /manager/stage/device`.

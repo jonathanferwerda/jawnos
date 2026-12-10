@@ -308,7 +308,12 @@ tries the direct `address`/`port` first, then posts one signed BLE relay
 envelope to that peer's `/manager/ble/relay` with the watch's `ir` message. The
 watch unwraps the envelope and emits on GPIO 2; a relay the peer accepted is
 `sent` (the watch heard the bridge, so the step stays assumed). More than one
-host may be named, in the order to try them.
+host may be named, in the order to try them. The peer must be the machine the
+watch is paired to (its homebase); another machine's bridge refuses the
+envelope. Resolve the named host by calling the Manager resolver, never by
+testing `defined &...`: the manager and domain packages are lazy loaders, so
+those subs stay undefined until something calls them, and a `defined &` guard
+silently skips every relay.
 
 The Pico bench is the complement for a code no source carries. A receiver
 endpoint (`irrx` pins from the board's operator door or pins report) starts a
@@ -512,9 +517,13 @@ network driver when a set answers), then the peer-hosted endpoints named by host
 (`docs/stage-roadmap.md` §2.3). The Remote pill's code store and the Pico learn
 bench fill the watch's named remotes; the `toshiba_tv` row is configured with
 the watch id/address and the `Phone, Laptop, Table` relay hosts, and 45 Toshiba
-codes are imported. The remaining check is the live BLE link (the direct LAN
-address was not routable from the lab box, and all three named bridges refused
-the relay at the first check) and the `/relay` flash. The next engine-shaped
+codes are imported. The live BLE link is proven (2026-12-10): the watch is
+paired to the Laptop, the direct LAN address is still not routable from the lab
+box, and the signed relay to the Laptop's bridge delivered `Polaroid Power` (the
+watch answered `ir_result ok:1`, 34 symbols at 38 kHz). The first checks failed
+because the Laptop's peer roster had been torn by a crash (its `dev` and `Phone`
+rows held a sync payload's bytes), so its bridge refused the signed request; the
+database was rebuilt with `.recover` and the two rows repaired. The next engine-shaped
 changes are PWM/light cues and another vendor adapter behind the same contract. The `stage_device`
 table and its delete/tombstone path have landed; the alias index and the IR
 driver do not need to move.
