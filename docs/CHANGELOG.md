@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5126 - handbook agents ledger; health: the Guide notes stated feelings, and Now drops the portrait
 - v0.1.5125 - firmware: honour the sender preload, retry the reply fetch, header auth
 - v0.1.5124 - padlock: drop the message text from the app windows' padlocks
 - v0.1.5123 - handbook: communication metadata, who and how often

@@ -79,6 +79,7 @@ my $body = {
 	persona_grants => [],
 	persona_principal => 'jon_ferwerda',
 	coding_feel => 0,
+	guide_feel => 1,
 	feel_coding => [],
 	guide_monitor => { turns => 2, surfaces => [ { surface => 'guide', turns => 2, ok => 1, latency_ms => 120, model => 'test-model' } ] },
 };
@@ -101,6 +102,9 @@ like($html // '', qr/data-pill="mood"/, 'the Mood pill is drawn');
 like($html // '', qr/id="health_mood"/, 'the Mood panel is drawn');
 like($html // '', qr/data-pill="guide"/, 'the Guide pill is drawn');
 like($html // '', qr/id="health_guide"/, 'the Guide panel is drawn');
+like($html // '', qr/id="health_guide_feel"[^>]*checked/, 'the Guide mood switch is drawn and starts checked');
+like($html // '', qr/id="health_guide_face"/, 'the Guide pill keeps its portrait');
+unlike($html // '', qr/id="health_thejawn"/, 'the duplicate portrait is gone from Now');
 like($html // '', qr/id="persona_name"[^>]*value="Jawn"/, 'the persona name is editable');
 like($html // '', qr/id="persona_self_description"/, 'the self description is editable');
 like($html // '', qr/id="persona_temperament"/, 'the temperament is editable');

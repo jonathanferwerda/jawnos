@@ -275,6 +275,7 @@
 				<label class="handbook_today_journal_learn"><input type="checkbox" id="handbook_today_learn_appointments"<% if ($t->{'journal_learn_appointments'}) { %> checked<% } %>> <%= &subs::ui('Let the Guide read your appointments and how long they ran') %></label>
 				<label class="handbook_today_journal_learn"><input type="checkbox" id="handbook_today_learn_money"<% if ($t->{'journal_learn_money'}) { %> checked<% } %>> <%= &subs::ui('Let the Guide read your budget, buys and store sales') %></label>
 				<label class="handbook_today_journal_learn"><input type="checkbox" id="handbook_today_learn_communication"<% if ($t->{'journal_learn_communication'}) { %> checked<% } %>> <%= &subs::ui('Let the Guide read who you talk with and how often') %></label>
+				<label class="handbook_today_journal_learn"><input type="checkbox" id="handbook_today_learn_agents"<% if ($t->{'journal_learn_agents'}) { %> checked<% } %>> <%= &subs::ui('Let the Guide read what the house\'s agents have been doing') %></label>
 			</div>
 		</div>
 		<% if (scalar @{$t->{'journal'}}) { %>
@@ -313,8 +314,8 @@
 						</li>
 					<% } %>
 					<% if (ref $profile->{'house'} eq 'HASH') { %>
-						<% my %house_label = ( appointments => &subs::ui('Appointments'), money => &subs::ui('Budget and store'), communication => &subs::ui('Communication') ); %>
-						<% foreach my $house_key (qw(appointments money communication)) { %>
+						<% my %house_label = ( appointments => &subs::ui('Appointments'), money => &subs::ui('Budget and store'), communication => &subs::ui('Communication'), agents => &subs::ui('Agents') ); %>
+						<% foreach my $house_key (qw(appointments money communication agents)) { %>
 							<% if (ref $profile->{'house'}->{$house_key} eq 'HASH') { %>
 								<% foreach my $house_line ( @{$profile->{'house'}->{$house_key}->{'lines'} || []} ) { %>
 									<li class="handbook_today_row">

@@ -213,11 +213,13 @@ like($js, qr/setProperty\('--thejawn-valence'/, 'the apply path exposes CSS cust
 unlike($js, qr/^\s*(?:import|export)\b/m, 'the module has no import/export dependency');
 
 # --- the Health portrait -----------------------------------------------------
-like($health, qr/id="health_thejawn"/, 'Health carries the portrait container');
-like($health, qr/include 'persona\/face'/, 'Health includes the face partial');
-like($health_js, qr/function healthPersonaInit/, 'health.js mounts the portrait');
-like($health_js, qr/thejawnFaceMount\(/, 'health.js calls the face mount');
-like($health_js, qr/healthPersonaInit\(\);/, 'health.js calls the mount while drawing the figure');
+# The portrait lives on the Guide pill only: the duplicate at the top of Now is
+# gone.
+unlike($health, qr/id="health_thejawn"/, 'Now no longer carries the duplicate portrait');
+like($health, qr/id="health_guide_face"/, 'the Guide pill carries the portrait');
+like($health, qr/include 'persona\/face'/, 'Health includes the face partial for the Guide pill');
+unlike($health_js, qr/function healthPersonaInit/, 'health.js no longer mounts a Now portrait');
+unlike($health_js, qr/#health_thejawn\s+svg/, 'nothing mounts the removed portrait');
 
 # --- the bundle / lazy maps --------------------------------------------------
 # The face module is core since the desktop companion (t/777): he mounts the

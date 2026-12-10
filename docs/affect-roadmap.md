@@ -119,9 +119,9 @@ controller asks for them at the point of use (`t/738` pins this).
 
 ## Reading the person from the work — the IDE and coding agent (first slice built)
 
-Today the person's mood has three inputs: the words typed into Health, the acoustic half of the
-voice, and a kept call's recording. The IDE's Agent mode (`docs/agentic-mode-roadmap.md`) is a
-fourth, and one the person will use daily.
+Today the person's mood has several inputs: the words typed into Health, the acoustic half of the
+voice, a kept call's recording, the coding agent's runs (below), and the person's own words to the
+Guide (below).
 
 **What is already there to read.** The IDE agent keeps a conversation thread
 (`/manager/agents/thread`, `{role: user|assistant, content}`), a small run snapshot
@@ -159,6 +159,15 @@ frustration or praise, never the task text), and writes one `source=coding` feel
 per day, carrying `followups`, `frustration`, `praise`, `outcome` and `hour` as `signals` on the row.
 The Mood panel has the switch and the chart draws the coding readings as a dashed Work line on the
 valence lane.
+
+**Built (the Guide conversation).** The Guide window is the fifth input, on unless the person turns
+it off (`health/guide_feel`, the switch beside the coding one). At each completed Guide turn
+(`guide_turn_open`, surface `act`), `health_guide_feel` reads only the person's own words for a
+stated feeling — a small rule set for tired, stressed, anxious, sad, frustrated, happy and a
+physical complaint — and writes one `source=guide` feel row per feeling per conversation per day.
+It never reads the Guide's reply, never infers a mood from a task or a silence, and makes no model
+call: this is the same explicit self-report the Health window and the voice path already write.
+The Health Guide panel's portrait stays; the duplicate portrait at the top of Now is gone.
 
 **Behaviour-only friction (built).** A run with no emotional words can still be rough. The same call
 keeps a bounded per-conversation history (`health/coding_friction`, seven days, twenty entries) of

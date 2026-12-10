@@ -787,14 +787,15 @@ sub handbook_journal_learn {
 }
 
 # --- deterministic house adapters -------------------------------------------
-# Three model-free readers over house records, each behind its own remembered
+# Four model-free readers over house records, each behind its own remembered
 # opt-in tick (Handbook) and the same padlock/principal/relevance doors as the
 # journal profile: appointments and how long they ran, the budget (money
-# out/in, biggest outflows) with store sales, and communication metadata (who
-# the house wrote to or heard from, how often, by email, text or call). Each
-# returns a few bounded plain lines over the last 30 days; the cache in the
-# profile keeps a Guide turn from re-aggregating the month, refreshed at most
-# every six hours.
+# out/in, biggest outflows) with store sales, communication metadata (who the
+# house wrote to or heard from, how often, by email, text or call), and the
+# agents' own turn ledgers (the Guide's answers and the coding agent's
+# conversations). Each returns a few bounded plain lines over the last 30 days;
+# the cache in the profile keeps a Guide turn from re-aggregating the month,
+# refreshed at most every six hours.
 
 sub handbook_house_learn_enabled {
 	my ($setting) = @_;
@@ -1009,6 +1010,81 @@ sub handbook_house_facts_communication {
 	return \@lines;
 }
 
+# The house's own agents, from the ledgers they already keep: the Guide's turns
+# (guide_turn) and the coding agent's conversation turns (agent_turn). Counts,
+# outcomes and timing only - never a question, an answer, a task or a file.
+# Evaluation keeps no turn ledger of its own, so it is not claimed here.
+my %agent_surface_label = (
+	act => 'the Guide window', voice => 'voice', embedded => 'an embedded panel',
+	ask => 'the Help search', legacy => 'an older Help window',
+);
+sub handbook_house_facts_agents {
+	my $now = eval { &subs::rightNow() } || 0;
+	return [] unless $now;
+	my $from = $now - 30 * 86_400_000;
+	my $until = $now + 86_400_000;
+	my $turns = eval {
+		&subs::db_query(
+			'select surface,outcome,verdict,action_ok,model,latency_ms from guide_turn'
+				. ' where cast(timestamp as integer) >= ? and cast(timestamp as integer) < ? limit 5000',
+			$from, $until,
+		)->hashes;
+	} || [];
+	my ($total, $landed, $failed, $staged, $liked, $disliked) = (0, 0, 0, 0, 0, 0);
+	my (%surface, %model);
+	my ($latency_sum, $latency_n) = (0, 0);
+	foreach my $row (@{$turns}) {
+		$total++;
+		my $surface = $journal_profile_clean->($row->{'surface'} || '', 40);
+		$surface{$surface}++ if length $surface;
+		my $model = $journal_profile_clean->($row->{'model'} || '', 60);
+		$model{$model}++ if length $model;
+		my $outcome = $row->{'outcome'} || '';
+		$landed++ if $outcome =~ /^(?:ran|worked|verified)$/ || ($row->{'action_ok'} // '') eq '1';
+		$failed++ if $outcome eq 'failed';
+		$staged++ if $outcome eq 'staged';
+		$liked++ if ($row->{'verdict'} // '') eq '1';
+		$disliked++ if ($row->{'verdict'} // '') eq '0';
+		if (defined $row->{'latency_ms'} && $row->{'latency_ms'} =~ /^\d+$/) {
+			$latency_sum += $row->{'latency_ms'};
+			$latency_n++;
+		}
+	}
+	my $coding = eval {
+		&subs::db_query(
+			"select count(distinct conversation_uuid) as conversations, count(*) as turns,"
+				. " sum(case when role = 'user' then 1 else 0 end) as from_person"
+				. " from agent_turn where kind = 'coding'"
+				. ' and cast(created_at as integer) >= ? and cast(created_at as integer) < ?',
+			$from, $until,
+		)->hashes->[0];
+	} || {};
+	my @lines;
+	if ($total) {
+		push @lines, sprintf('In the last 30 days the Guide answered %d turns: %d landed, %d failed, %d staged waiting.',
+			$total, $landed, $failed, $staged);
+		my @top = sort { $surface{$b} <=> $surface{$a} || $a cmp $b } keys %surface;
+		@top = @top[0 .. 2] if scalar @top > 3;
+		if (@top) {
+			push @lines, 'Most on ' . join(', ', map { ($agent_surface_label{$_} // $journal_profile_clean->($_, 40)) . ' (' . $surface{$_} . ')' } @top) . '.';
+		}
+		my @models = sort { $model{$b} <=> $model{$a} || $a cmp $b } keys %model;
+		push @lines, 'Most answers came from ' . $journal_profile_clean->($models[0], 60) . ' (' . $model{$models[0]} . ').' if @models;
+		if ($latency_n >= 5) {
+			push @lines, 'Average answer time ' . &subs::duration_sayer(int($latency_sum / $latency_n / 1000)) . ' over ' . $latency_n . ' timed turns.';
+		}
+		my $rated = $liked + $disliked;
+		if ($rated) {
+			push @lines, sprintf('Rated %d turns: %d liked, %d disliked.', $rated, $liked, $disliked);
+		}
+	}
+	if (ref $coding eq 'HASH' && ($coding->{'turns'} || 0) > 0) {
+		push @lines, sprintf('The coding agent held %d conversations with %d turns, %d of them from the person.',
+			0 + ($coding->{'conversations'} || 0), 0 + $coding->{'turns'}, 0 + ($coding->{'from_person'} || 0));
+	}
+	return \@lines;
+}
+
 # Refresh whichever house sections are opted in and stale (six hours), inside
 # the same sealed profile as the journal summary, and return the profile.
 # A section whose tick has been turned off keeps its cached lines in store
@@ -1022,6 +1098,7 @@ sub handbook_house_facts_refresh {
 		[ appointments  => 'guide_learn_appointments',  \&handbook_house_facts_appointments ],
 		[ money         => 'guide_learn_money',         \&handbook_house_facts_money ],
 		[ communication => 'guide_learn_communication', \&handbook_house_facts_communication ],
+		[ agents        => 'guide_learn_agents',        \&handbook_house_facts_agents ],
 	) {
 		my ($key, $setting, $build) = @{$section};
 		next unless &handbook_house_learn_enabled($setting);
@@ -1055,7 +1132,8 @@ sub handbook_journal_profile_block {
 	$time_turn = 1 if $question =~ /\b(?:appointments?|sessions?|how long)\b/i;
 	my $money_turn = $question =~ /\b(?:spend\w*|budget|buy|bought|money|cost|paid|bills?|income|earn\w*|sell|sold|sales|store|expensive|cheap|price)\b/i ? 1 : 0;
 	my $comms_turn = $question =~ /\b(?:who (?:have|did|do) i (?:talk|text|email|call|message|speak|contact|hear)|talk(?:ed|ing)? (?:to|with)|speak(?:ing)? (?:to|with)|contact(?:ed)?|communicat\w*|(?:texts?|emails?|calls?|messages?)|hear from|reach(?:ed)? out|keep in touch)\b/i ? 1 : 0;
-	return '' unless $feeling_turn || $identity_turn || $time_turn || $money_turn || $comms_turn;
+	my $agents_turn = $question =~ /\b(?:the (?:house'?s )?agents?|coding agent|agent_?turn|your (?:turns|answers|success|ledger|record)|how (?:often|many times) (?:do|did) you (?:answer|run)|what have you been (?:doing|up to)|how have you been (?:doing|getting on)|how busy have you been)\b/i ? 1 : 0;
+	return '' unless $feeling_turn || $identity_turn || $time_turn || $money_turn || $comms_turn || $agents_turn;
 	my $now = eval { &subs::rightNow() } || 0;
 	my $day_of = sub {
 		my ($ts) = @_;
@@ -1095,7 +1173,8 @@ sub handbook_journal_profile_block {
 	my $want_appointments = ($time_turn && &handbook_house_learn_enabled('guide_learn_appointments')) ? 1 : 0;
 	my $want_money = ($money_turn && &handbook_house_learn_enabled('guide_learn_money')) ? 1 : 0;
 	my $want_comms = ($comms_turn && &handbook_house_learn_enabled('guide_learn_communication')) ? 1 : 0;
-	if ($want_appointments || $want_money || $want_comms) {
+	my $want_agents = ($agents_turn && &handbook_house_learn_enabled('guide_learn_agents')) ? 1 : 0;
+	if ($want_appointments || $want_money || $want_comms || $want_agents) {
 		my $house = eval { &handbook_house_facts_refresh() } || $profile;
 		my @lines;
 		if ($want_appointments && ref $house eq 'HASH' && ref $house->{'house'} eq 'HASH' && ref $house->{'house'}->{'appointments'} eq 'HASH') {
@@ -1112,6 +1191,12 @@ sub handbook_journal_profile_block {
 		}
 		if ($want_comms && ref $house eq 'HASH' && ref $house->{'house'} eq 'HASH' && ref $house->{'house'}->{'communication'} eq 'HASH') {
 			foreach my $line (@{ $house->{'house'}->{'communication'}->{'lines'} || []}) {
+				my $clean = $journal_profile_clean->($line, 300);
+				push @lines, $clean if length $clean;
+			}
+		}
+		if ($want_agents && ref $house eq 'HASH' && ref $house->{'house'} eq 'HASH' && ref $house->{'house'}->{'agents'} eq 'HASH') {
+			foreach my $line (@{ $house->{'house'}->{'agents'}->{'lines'} || []}) {
 				my $clean = $journal_profile_clean->($line, 300);
 				push @lines, $clean if length $clean;
 			}

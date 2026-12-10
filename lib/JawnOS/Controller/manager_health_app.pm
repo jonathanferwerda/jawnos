@@ -97,6 +97,14 @@ sub _health_coding_feel_on {
 	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
 }
 
+# The Guide conversation is the fifth input, on unless the person turns it off:
+# it notes only a feeling stated in their own words, never an inferred mood.
+sub _health_guide_feel_on {
+	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_feel', device => 'all' }) };
+	return 1 unless defined $value && !ref $value && length $value;
+	return ($value eq 'on') ? 1 : 0;
+}
+
 # The coding lane on the Mood chart: the polarity of each source=coding feeling
 # in the window, oldest first, as [epoch_ms, polarity]. Read from the same feel
 # rows the valence track uses, so the two agree.
@@ -439,6 +447,7 @@ sub action_92311 {
 		prosody_sources => ($permissive ? _health_prosody_sources_current() : [ @health_prosody_source_ids ]),
 		initiative_voice => ($permissive ? _health_initiative_voice_on() : 1),
 		coding_feel => ($permissive ? _health_coding_feel_on() : 0),
+		guide_feel => ($permissive ? _health_guide_feel_on() : 0),
 		feel_coding => ($permissive ? _health_feel_coding($mood_since) : []),
 		thejawn_companion => ($permissive ? _health_thejawn_companion_on() : 0),
 		thejawn_companion_size => ($permissive ? _health_thejawn_companion_size() : 'medium'),
@@ -868,6 +877,13 @@ sub action_92331 {
 	if ($op eq 'coding_feel') {
 		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
 		&subs::setting_setter({ app => 'health', setting => 'coding_feel', value => $value, device => 'all' });
+		$c->render(json => { ok => 1, value => $value });
+		return;
+	}
+	# The Guide conversation's reading is on until the person turns it off.
+	if ($op eq 'guide_feel') {
+		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
+		&subs::setting_setter({ app => 'health', setting => 'guide_feel', value => $value, device => 'all' });
 		$c->render(json => { ok => 1, value => $value });
 		return;
 	}

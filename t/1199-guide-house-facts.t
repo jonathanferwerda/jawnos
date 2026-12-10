@@ -2,9 +2,10 @@
 # covers:    phase 2 of the Guide learning from the journal and house records:
 #            a venting entry counts as feeling only (no facts from a rant),
 #            and the deterministic adapters - appointments/durations,
-#            budget/store aggregates, and communication metadata (who, how
-#            often, by which road, never a body) - behind their own opt-in
-#            ticks, the padlock/principal doors, and per-question relevance.
+#            budget/store aggregates, communication metadata (who, how often,
+#            by which road, never a body), and the agents' own turn ledgers -
+#            behind their own opt-in ticks, the padlock/principal doors, and
+#            per-question relevance.
 
 use strict;
 use warnings;
@@ -33,6 +34,7 @@ require(root() . '/lib/JawnOS/Manager/Part26.pm');
 ok(Manager->can('handbook_house_facts_appointments'), 'the appointments adapter is loaded from Part26');
 ok(Manager->can('handbook_house_facts_money'), 'the budget/store adapter is loaded from Part26');
 ok(Manager->can('handbook_house_facts_communication'), 'the communication adapter is loaded from Part26');
+ok(Manager->can('handbook_house_facts_agents'), 'the agent-ledger adapter is loaded from Part26');
 
 my $NOW = 1_800_000_000_000;
 local $subs::device = 'house-facts-test';
@@ -185,6 +187,55 @@ subtest 'the communication adapter counts who, how often and by which road' => s
 	is(Manager::handbook_journal_profile_block('who have I been talking to?', 1), '', 'unticking stops the read at once');
 };
 
+subtest 'the agent-ledger adapter reads the Guide and coding ledgers' => sub {
+	local *subs::rightNow = sub { $NOW };
+	my $seed_guide = sub {
+		my ($surface, $outcome, $verdict, $action_ok, $model, $latency, $days_ago) = @_;
+		subs::db_insert('guide_turn', {
+			uuid => 'seed-guide-' . $surface . '-' . $outcome . '-' . $days_ago,
+			timestamp => '' . $at->($days_ago), device => 'house-facts-test',
+			surface => $surface, outcome => $outcome, verdict => $verdict,
+			action_ok => $action_ok, model => $model, latency_ms => '' . $latency,
+			question => 'SEED QUESTION', answer => 'SEED ANSWER',
+		});
+	};
+	$seed_guide->('act',   'ran',    '1',  '1', 'test-model',  1200, 1);
+	$seed_guide->('act',   'failed', '0',  '0', 'test-model',  2000, 2);
+	$seed_guide->('act',   'staged', '',   '',  'test-model',  1500, 3);
+	$seed_guide->('act',   '',       '',   '1', 'other-model', 1000, 4);
+	$seed_guide->('voice', 'ran',    '',   '1', 'other-model', 1300, 5);
+	my $seed_turn = sub {
+		my ($conversation, $role, $days_ago) = @_;
+		subs::db_insert('agent_turn', {
+			uuid => 'seed-coding-' . $conversation . '-' . $role . '-' . $days_ago,
+			conversation_uuid => $conversation, kind => 'coding', name => 'terminal',
+			role => $role, content => 'SEED CODE', created_at => '' . $at->($days_ago),
+		});
+	};
+	$seed_turn->('coding-c1', 'user', 1);
+	$seed_turn->('coding-c1', 'assistant', 1);
+	$seed_turn->('coding-c2', 'user', 2);
+
+	my $lines = Manager::handbook_house_facts_agents();
+	my $text = join("\n", @{$lines});
+	like($text, qr/answered 5 turns: 3 landed, 1 failed, 1 staged waiting/, 'turns and outcomes are counted');
+	like($text, qr/Most on the Guide window \(4\), voice \(1\)/, 'the surfaces are named in plain words');
+	like($text, qr/Most answers came from test-model \(3\)/, 'the newest model leads');
+	like($text, qr/Average answer time 1s over 5 timed turns/, 'the average latency is stated');
+	like($text, qr/Rated 2 turns: 1 liked, 1 disliked/, 'thumbs are split');
+	like($text, qr/coding agent held 2 conversations with 3 turns, 2 of them from the person/, 'the coding ledger is counted');
+	unlike($text, qr/SEED QUESTION|SEED ANSWER|SEED CODE/, 'no question, answer or turn content is read');
+
+	subs::db_query('delete from settings where app = ?', 'handbook');
+	is(Manager::handbook_journal_profile_block('what have you been doing?', 1), '', 'agent tick off: no lines');
+	subs::setting_setter({ app => 'handbook', setting => 'guide_learn_agents', value => 'on' });
+	my $block = Manager::handbook_journal_profile_block('what have you been doing?', 1);
+	like($block, qr/the Guide window/, 'tick on: the ledger reaches an agent question');
+	is(Manager::handbook_journal_profile_block('what did I spend this month?', 1), '', 'a money question does not read the agents');
+	subs::setting_setter({ app => 'handbook', setting => 'guide_learn_agents', value => 'off' });
+	is(Manager::handbook_journal_profile_block('what have you been doing?', 1), '', 'unticking stops the read at once');
+};
+
 subtest 'a venting entry is feeling evidence only, never identity facts' => sub {
 	local *subs::rightNow = sub { $NOW };
 	local *subs::ai_role_thinking_effective = sub { 0 };
@@ -224,6 +275,7 @@ subtest 'the ticks, script and topic are wired together' => sub {
 	like($template, qr/id="handbook_today_learn_appointments"/, 'the appointments tick is on the Journal card');
 	like($template, qr/id="handbook_today_learn_money"/, 'the budget tick is beside it');
 	like($template, qr/id="handbook_today_learn_communication"/, 'and the communication tick');
+	like($template, qr/id="handbook_today_learn_agents"/, 'and the agent-ledger tick');
 	like($template, qr/\$t->\{'journal_learn_appointments'\}/, 'and each starts from its remembered tick');
 
 	my $js = read_file("$root/public/js/manager/manager/08_handbook.js");
@@ -231,15 +283,18 @@ subtest 'the ticks, script and topic are wired together' => sub {
 	like($js, qr/guide_learn_appointments/, 'with the appointments setting');
 	like($js, qr/guide_learn_money/, 'and the budget setting');
 	like($js, qr/guide_learn_communication/, 'and the communication setting');
+	like($js, qr/guide_learn_agents/, 'and the agent-ledger setting');
 
 	my $part27 = read_file("$root/lib/JawnOS/Manager/Part27.pm");
 	like($part27, qr/journal_learn_appointments => /, 'Today carries the appointments tick');
 	like($part27, qr/journal_learn_money => /, 'and the budget tick');
 	like($part27, qr/journal_learn_communication => /, 'and the communication tick');
+	like($part27, qr/journal_learn_agents => /, 'and the agent-ledger tick');
 
 	my $topic = read_file("$root/perl/help/topics_configure.pl");
 	like($topic, qr/Let the Guide read your appointments and how long they ran/, 'the Handbook topic names the read');
 	like($topic, qr/Let the Guide read who you talk with and how often/, 'and the communication read');
+	like($topic, qr/Let the Guide read what the house..s agents have been doing/, 'and the agent-ledger read');
 	like($topic, qr/mood in the moment, not your settled view/, 'and says how venting is read');
 };
 

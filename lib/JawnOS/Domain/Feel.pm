@@ -357,9 +357,20 @@ my $CODING_FEEL_DAY_MAX = 50;
 
 # The source switch. Absent reads off: a new input never starts reading a person
 # without them choosing it.
+# The coding agent is a fourth affect input, off until the person turns it on.
 sub health_coding_feel_on {
 	my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'coding_feel', device => 'all' }) };
 	return (defined $raw && !ref $raw && $raw eq 'on') ? 1 : 0;
+}
+
+# The Guide conversation is a fifth input, and it starts on: it only notes a
+# feeling the person states in their own words, the same self-report the Health
+# window and the voice path write. It never infers a mood from a task, an answer
+# or a silence, and turning it off stops it at once.
+sub health_guide_feel_on {
+	my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_feel', device => 'all' }) };
+	return 1 unless defined $raw && !ref $raw && length $raw;
+	return ($raw eq 'on') ? 1 : 0;
 }
 
 # The pure read: the conversation's messages and the run's outcome in, a feeling
@@ -683,6 +694,118 @@ sub health_coding_feel {
 	return { ok => 0, skipped => 'write failed' } unless ref $r eq 'HASH' && $r->{'ok'};
 	&_coding_feel_day_mark($conversation, $day);
 	return { ok => 1, feeling => $read->{'feeling'}, basis => $basis, appointment => $r->{'appointment'} };
+}
+
+# The Guide conversation as an input. A person talking to the Guide says how
+# they feel in ordinary words ("it's been a long day", "I'm so stressed"), and
+# that is a self-report, not a derived reading: note it in Health the way the
+# Health window and the voice path already do. Only explicit words in the
+# person's own turn count - the Guide's reply is never read, nothing is
+# inferred from a task or a silence, and one row per feeling per conversation
+# per day keeps a long chat from flooding the chart.
+my @guide_feel_rules = (
+	{ feeling => 'tired', subtype => 'emotional', intensity => 55, polarity => 35,
+	  re => qr/\b(?:long|rough|hard|tough|busy|full) day\b|\b(?:exhausted|wiped|drained|knackered|tired|worn out|sleepy|beat)\b/i },
+	{ feeling => 'stressed', subtype => 'emotional', intensity => 58, polarity => 32,
+	  re => qr/\b(?:stressed|stress|overwhelmed|overloaded|swamped|too much|under pressure)\b/i },
+	{ feeling => 'anxious', subtype => 'emotional', intensity => 58, polarity => 30,
+	  re => qr/\b(?:anxious|anxiety|nervous|worried|on edge|panick\w*)\b/i },
+	{ feeling => 'sad', subtype => 'emotional', intensity => 55, polarity => 25,
+	  re => qr/\b(?:sad|depressed|depression|miserable|heartbroken|lonely|feeling down|feeling low)\b/i },
+	{ feeling => 'frustrated', subtype => 'emotional', intensity => 58, polarity => 28,
+	  re => qr/\b(?:frustrated|frustrating|annoyed|angry|irritated|fed up|pissed)\b/i },
+	{ feeling => 'happy', subtype => 'emotional', intensity => 60, polarity => 80,
+	  re => qr/\b(?:happy|glad|excited|hopeful|proud|relieved|grateful|content|feeling good)\b/i },
+	{ feeling => 'sore', subtype => 'physical', intensity => 55, polarity => 30,
+	  re => qr/\b(?:sore|ache|aching|pain|hurts?|headache|migraine|nauseous|unwell|sick)\b/i },
+);
+my $GUIDE_FEEL_DAY_KEEP_MS = 7 * 24 * 3600 * 1000;
+my $GUIDE_FEEL_DAY_MAX = 100;
+
+my $guide_feel_day_map = sub {
+	my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_feel_day', device => 'all' }) };
+	my $map = (defined $raw && !ref $raw && length $raw) ? eval { decode_json($raw) } : undef;
+	return ref $map eq 'HASH' ? $map : {};
+};
+
+sub _guide_feel_day_key {
+	my ($now) = @_;
+	my @t = localtime(defined $now && "$now" =~ /^\d+$/ ? int($now / 1000) : time);
+	return sprintf('%04d-%02d-%02d', $t[5] + 1900, $t[4] + 1, $t[3]);
+}
+
+sub _guide_feel_day_taken {
+	my ($conversation, $day, $feeling) = @_;
+	my $map = $guide_feel_day_map->();
+	my $entry = $map->{$conversation};
+	return 0 unless ref $entry eq 'HASH' && ($entry->{'day'} // '') eq $day;
+	my $seen = ref $entry->{'seen'} eq 'HASH' ? $entry->{'seen'} : {};
+	return $seen->{$feeling} ? 1 : 0;
+}
+
+sub _guide_feel_day_mark {
+	my ($conversation, $day, $feeling, $now) = @_;
+	my $map = $guide_feel_day_map->();
+	my %keep;
+	foreach my $key ( keys %{$map} ) {
+		my $entry = $map->{$key};
+		next unless ref $entry eq 'HASH' && defined $entry->{'at'} && "$entry->{'at'}" =~ /^\d+$/;
+		next if $now - (0 + $entry->{'at'}) > $GUIDE_FEEL_DAY_KEEP_MS;
+		$keep{$key} = $entry;
+	}
+	my $entry = (ref $keep{$conversation} eq 'HASH' && ($keep{$conversation}->{'day'} // '') eq $day)
+		? $keep{$conversation} : { day => $day, seen => {} };
+	$entry->{'seen'} = {} unless ref $entry->{'seen'} eq 'HASH';
+	$entry->{'seen'}->{$feeling} = 1;
+	$entry->{'at'} = $now;
+	$keep{$conversation} = $entry;
+	if (scalar keys %keep > $GUIDE_FEEL_DAY_MAX) {
+		my @conv = sort { (0 + ($keep{$b}->{'at'} || 0)) <=> (0 + ($keep{$a}->{'at'} || 0)) } keys %keep;
+		splice(@conv, $GUIDE_FEEL_DAY_MAX);
+		%keep = map { $_ => $keep{$_} } @conv;
+	}
+	my $json = eval { encode_json(\%keep) };
+	eval { &subs::setting_setter({ app => 'health', setting => 'guide_feel_day', device => 'all', value => $json }) } if defined $json;
+	return 1;
+}
+
+sub health_guide_feel {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	return { ok => 0, skipped => 'off' } unless &health_guide_feel_on();
+	my $question = _feel_text($opts->{'question'} // '', 1000);
+	return { ok => 0, skipped => 'empty' } unless length $question;
+	my @found;
+	foreach my $rule (@guide_feel_rules) {
+		push @found, $rule if $question =~ $rule->{'re'};
+		last if scalar @found >= 3;
+	}
+	return { ok => 0, skipped => 'no-feeling' } unless @found;
+	my $now = &subs::rightNow();
+	$now = time * 1000 unless defined $now && "$now" =~ /^\d+$/;
+	my $day = _guide_feel_day_key($now);
+	my $conversation = _feel_text($opts->{'conversation'} // '', 120);
+	$conversation = 'guide' unless length $conversation;
+	my $surface = _feel_text($opts->{'surface'} // 'act', 25);
+	my @written;
+	foreach my $rule (@found) {
+		next if &_guide_feel_day_taken($conversation, $day, $rule->{'feeling'});
+		my $r = eval {
+			&health_feel_write(&subs::controller_builder(), {
+				feeling => $rule->{'feeling'},
+				subtype => $rule->{'subtype'},
+				intensity => $rule->{'intensity'},
+				polarity => $rule->{'polarity'},
+				notes => 'said to the Guide: ' . $rule->{'feeling'},
+				source => 'guide',
+				signals => { basis => 'words', surface => $surface },
+			});
+		};
+		next unless ref $r eq 'HASH' && $r->{'ok'};
+		&_guide_feel_day_mark($conversation, $day, $rule->{'feeling'}, $now);
+		push @written, $rule->{'feeling'};
+	}
+	return { ok => @written ? 1 : 0, skipped => @written ? '' : 'already', feelings => \@written };
 }
 
 my $PROSODY_LOG_MAX = 240;

@@ -728,15 +728,18 @@ out and in, biggest outflows and largest single outflow, plus till sales
 (`type=sale` appointments: count, total, items); *communication metadata*
 summarises the same month of email, texts and calls by person — how often,
 by which road, and the most recent contact — from the appointment rows the
-Mail, Chat and Phone apps write, never a message's words. `handbook_house_facts_*`
+Mail, Chat and Phone apps write, never a message's words; *the agents' own
+turn ledgers* summarise the Guide's answers (count, landed, failed, staged,
+ratings, average latency and model) and the coding agent's conversations.
+`handbook_house_facts_*`
 (Manager Part26) produces the bounded lines, cached six-hourly inside the
 same sealed profile under `house`, shown on Today, and forgotten with it.
 The profile block builder reads a section only while its tick is on, the
 padlock is open, the speaker is the principal, and the question is about
-time, money or communication — reverting a tick stops the read at once even
-though cached lines remain in store. Sorting across adapters is still plain
-bounded lines, not datalog rules yet; the datalog fact store below remains
-the design for when the family grows past a handful of sections.
+time, money, communication or the agents — reverting a tick stops the read
+at once even though cached lines remain in store. Sorting across adapters is
+still plain bounded lines, not datalog rules yet; the datalog fact store
+below remains the design for when the family grows past a handful of sections.
 
 **The long haul.** The journal is the first of a family of input adapters, one
 per kind of input the person gives the house: where they are (place fixes and
@@ -754,12 +757,12 @@ stuffing raw records into prompts. These gates carry to every adapter:
 per-source opt-in, remembered; house padlock; principal only; relevance at
 the prompt; and a visible, per-source forget. The grounding line (clock,
 place, next appointment, steps) is the seed of the deterministic adapters.
-Appointment/duration, ledger/store and communication-metadata adapters are
-built (phase 2 above).
-Next by privacy risk: the agents' own turn ledgers, then any further
-free-text source through the journal's bounded-extraction shape (with its
-venting rule). Place beyond the grounding seed can join the deterministic
-family whenever its read is bounded the same way.
+Appointment/duration, ledger/store, communication-metadata and agent-turn
+ledger adapters are built (phase 2 above).
+Next by privacy risk: any further free-text source through the journal's
+bounded-extraction shape (with its venting rule), then place beyond the
+grounding seed. Place can join the deterministic family whenever its read is
+bounded the same way.
 
 ## Open questions
 

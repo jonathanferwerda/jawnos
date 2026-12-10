@@ -1408,6 +1408,18 @@ sub guide_turn_open {
 	);
 	my $inserted = &subs::db_insert('guide_turn', \%row);
 	return undef unless $inserted;
+	# A feeling the person states to the Guide is a self-report, noted in Health
+	# the way the window and the voice path write one. Only the Guide window's
+	# own turns: the voice path already records its spoken feelings, and an
+	# embedded panel is a different surface with its own person.
+	if (($row{'surface'} // '') eq 'act') {
+		eval { &subs::health_guide_feel({
+			question => $row{'question'},
+			conversation => $row{'conversation'},
+			surface => $row{'surface'},
+			timestamp => $row{'timestamp'},
+		}) };
+	}
 	# The ledger row is the archive; this little object is the prompt's view of
 	# it. Update it after the row lands, so a failed insert leaves no focus.
 	my %note = %{$turn};

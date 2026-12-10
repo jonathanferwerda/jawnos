@@ -206,10 +206,6 @@
 	padding: 2px 4px 8px 4px;
 }
 #health .health_panel[hidden] { display: none; }
-/* The persona's portrait is a fixed block at the top of Now, so the pills and
-   the rest of the panel flow exactly as they did before. */
-#health .health_thejawn { width: 74px; height: 89px; margin: 0 auto 2px auto; }
-#health .health_thejawn svg { display: block; width: 100%; height: 100%; }
 /* The Guide pill: the character as a person, its read-only monitor and the
    draft/active editor. Kept compact so the panel fits beside the body. */
 #health .health_guide_person { display: flex; gap: 10px; align-items: center; margin-bottom: 6px; }
@@ -376,9 +372,6 @@
 		<div class="health_zone_hint" id="health_zone_hint"></div>
 	</div>
 	<div id="health_now" class="health_panel">
-		<div id="health_thejawn" class="health_thejawn" data-mood="calm">
-			<%= include 'persona/face' %>
-		</div>
 		<div class="health_note"><%= &subs::ui('What you are feeling now.') %></div>
 		<div id="health_now_list" class="health_list"></div>
 		<div class="health_note"><%= &subs::ui('Wearing now') %></div>
@@ -511,6 +504,10 @@
 		<label class="health_source_toggle" for="health_coding_feel">
 			<input type="checkbox" id="health_coding_feel"<% if ($coding_feel) { %> checked<% } %>>
 			<%= &subs::ui('Read my mood from the coding agent') %>
+		</label>
+		<label class="health_source_toggle" for="health_guide_feel">
+			<input type="checkbox" id="health_guide_feel"<% if ($guide_feel) { %> checked<% } %>>
+			<%= &subs::ui('Read my mood from the Guide') %>
 		</label>
 		<div class="health_source_pick">
 			<span class="health_note"><%= &subs::ui('Unprompted lines a day') %>: <span id="health_initiative_budget"><%= ref $initiative_budget eq 'HASH' ? $initiative_budget->{daily} : 1 %></span></span>

@@ -95,7 +95,8 @@ like($healthep, qr/id="health_guide_room_face"/, 'the large face stands in the r
 like($healthep, qr/clothesline\.png/, 'the room carries the screensaver clothesline prop');
 like($healthep, qr/decipherable\/watch\.png/, 'the room carries the screensaver watch prop');
 my $face_includes = scalar(() = $healthep =~ /include 'persona\/face'/g);
-cmp_ok($face_includes, '>=', 3, 'Health mounts the face in Now, the Guide panel and the room');
+cmp_ok($face_includes, '==', 2, 'Health mounts the face on the Guide pill and in the room only');
+unlike($healthep, qr/id="health_thejawn"/, 'the duplicate portrait is gone from Now');
 like($healthjs, qr/health_guide_room/, 'the pill switch moves the room in and out');
 like($healthjs, qr/visibility.*hidden/s, 'the body rests hidden on the Guide pill, not un-drawn');
 like($topic, qr/different outfit each day/, 'the Health topic explains the daily outfit');

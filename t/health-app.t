@@ -49,6 +49,8 @@ like($controller, qr/^sub action_92319\b/m, 'the appearance action is defined');
 like($controller, qr/^sub action_92323\b/m, 'the wardrobe action is defined');
 like($controller, qr/^sub action_92327\b/m, 'the search action is defined');
 like($controller, qr/^sub action_92331\b/m, 'the appointment action is defined');
+like($controller, qr/sub _health_guide_feel_on\b/, 'the Guide mood read has its gate');
+like($controller, qr/op eq 'guide_feel'/, 'and the switch is saved through the same route');
 my $gate_uses = () = $controller =~ /media_unlock_open\(\$c,\s*'health'\)/g;
 cmp_ok($gate_uses, '>=', 6, 'every write action checks the media grant for health');
 
@@ -100,6 +102,9 @@ like($template, qr/data-pill="wardrobe"/, 'the Wardrobe pill exists');
 like($template, qr/data-pill="appointments"/, 'the Appointments pill exists');
 like($template, qr/data-pill="mood"/, 'the Mood pill exists');
 like($template, qr/id="health_mood"/, 'the Mood panel exists');
+like($template, qr/id="health_guide_feel"/, 'the Mood panel carries the Guide mood switch');
+like($template, qr/id="health_guide_face"/, 'the Guide pill keeps its portrait');
+unlike($template, qr/id="health_thejawn"/, 'the duplicate portrait is gone from Now');
 like($template, qr/id="health_prosody"/, 'the prosody log reaches the browser');
 like($template, qr/id="health_body"/, 'the body is drawn into an SVG');
 like($template, qr/id="health_experiences"/, 'the record reaches the browser');
@@ -123,6 +128,8 @@ like($health_js, qr/shoulders_cm/, 'the shoulders shape the outline');
 like($health_js, qr/pant_length_cm/, 'the pant length shapes the legs');
 like($health_js, qr/function healthRenderMood\b/, 'the mood chart draws');
 like($health_js, qr/healthLoadProsody/, 'the page loads the prosody log');
+like($health_js, qr/#health_guide_feel/, 'the page posts the Guide mood switch');
+unlike($health_js, qr/#health_thejawn\s+svg/, 'the removed Now portrait is not mounted');
 
 # --- registry, start menu and help -------------------------------------------
 my $labels = slurp('perl/gb/02_labels_and_collectives.pl');
@@ -136,6 +143,7 @@ my $topics = slurp('perl/help/topics_apps.pl');
 like($topics, qr/\$topic\{'health'\}\s*=/, 'the help topic exists');
 like($topics, qr/title => 'Health'/, 'the help topic is named Health');
 like($topics, qr/category => 'apps', app => 'health'/, 'the topic is filed as the Health app');
+like($topics, qr/Read my mood from the Guide/, 'the topic names the Guide mood switch');
 like($topics, qr/'Wardrobe'/, 'the help names the Wardrobe pill');
 ok(-e "$root/templates/apps/health.html.ep", 'the named template exists');
 
