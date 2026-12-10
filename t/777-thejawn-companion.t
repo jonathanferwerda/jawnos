@@ -16,10 +16,11 @@
 #            to his usual spot when it closes. Plus the
 #            audit fix it shipped with: more than one example pair now reaches the
 #            persona block. The companion also learns up to three usual spots from
-#            a drop, ranked by the drops in the last week; the highest-ranked
-#            clear spot is the home, then the second and third, and he moves up
-#            when a higher one clears. It keeps clear of text, buttons and inputs
-#            where it can, and a drag never opens the bubble.
+#            a clear drop, ranked by the drops in the last week; a drop over a
+#            window or control only saves the position and does not vote. The
+#            highest-ranked clear spot is the home, then the second and third, and
+#            he moves up when a higher one clears. It keeps clear of text, buttons
+#            and inputs where it can, and a drag never opens the bubble.
 
 use strict;
 use warnings;
@@ -99,6 +100,10 @@ like($companion, qr/^function thejawnCompanionAreaHome\s*\(/m, 'a clear usual sp
 like($companion, qr/^function thejawnCompanionControls\s*\(/m, 'controls and desktop text are read too');
 like($companion, qr/thejawnCompanionWeekMs/, 'the ranking counts the drops in the last week');
 like($companion, qr/var target = thejawnCompanionAreaHome\(thejawnCompanionAreas, geometry\);/, 'the highest clear usual spot is the target');
+my ($record_area) = $companion =~ /(function thejawnCompanionRecordArea\b.*?\n\})/s;
+ok(defined $record_area, 'the drop recorder is readable');
+like($record_area, qr/thejawnCompanionFreeSpot\(/, 'a drop is checked for clear space');
+like($record_area, qr/if \(clear\) \{[\s\S]*thejawnCompanionRememberArea/, 'only a clear drop joins the usual spots');
 like($companion, qr/state\.opts\.gaze/, 'the pointer aim reaches the face rig');
 like($companion, qr/'annoyed'/, 'a rapid shake lifts him to annoyed');
 like($companion, qr/thejawn_companion_angry/, 'the anger also shakes the companion');

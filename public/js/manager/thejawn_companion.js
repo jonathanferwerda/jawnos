@@ -588,14 +588,26 @@ function thejawnCompanionSave(el) {
 	}));
 }
 
-/* A person's drop is a usual spot; programmatic steps (a window, a keyboard)
-   are not. This is the only caller that grows the three spots. */
+/* A person's drop is a usual spot only when it lands on clear space:
+   dragging him out of a window's way on a full screen is not a vote for that
+   spot. The position is always saved; only a clear drop joins the three spots.
+   Programmatic steps (a window, a keyboard) never reach here. */
 function thejawnCompanionRecordArea(el) {
 	var left = parseFloat(el.css('left')), top = parseFloat(el.css('top'));
 	if (!isFinite(left) || !isFinite(top)) { return; }
-	thejawnCompanionAreas = thejawnCompanionRememberArea(
-		thejawnCompanionAreas, { left: left, top: top }, Date.now(),
-		thejawnCompanionAreaRadius, thejawnCompanionAreaMax, thejawnCompanionWeekMs);
+	var g = thejawnCompanionGlass(el);
+	var clear = thejawnCompanionFreeSpot({ left: left, top: top }, {
+		w: g.w, h: g.h, vw: g.vw, vh: g.vh, limit: g.limit, bar: g.bar,
+		windows: thejawnCompanionWindows(),
+		controls: thejawnCompanionControls(true),
+		margin: thejawnCompanionAvoidMargin,
+		controlMargin: thejawnCompanionControlMargin
+	});
+	if (clear) {
+		thejawnCompanionAreas = thejawnCompanionRememberArea(
+			thejawnCompanionAreas, { left: left, top: top }, Date.now(),
+			thejawnCompanionAreaRadius, thejawnCompanionAreaMax, thejawnCompanionWeekMs);
+	}
 	thejawnCompanionSave(el);
 }
 
