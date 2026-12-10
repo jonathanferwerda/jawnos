@@ -10,9 +10,9 @@
 // edits title/text/notes as textareas that write the model on input, and
 // saves version-checked like the grid and Writer (a 409 latches a conflict
 // until Reload). Present mode shows the active slide full-stage with
-// Previous/Next (and arrow keys / Escape). Loose .pptx files still preview
-// read-only here: house decks are the editable unit; .pptx import is a later
-// slice (docs/office-roadmap.md Phase 4).
+// Previous/Next (and arrow keys / Escape). A loose .pptx imports into a house
+// deck (Import PPTX, 11_pptx.js) and a deck exports back to .pptx here;
+// macro and legacy files stay preview-only.
 
 var officeSlidesEdit = null; // {uuid, version, title, model, activeSlide, dirty, saving, queued, queuedDirty, conflict, dirtySince, saveTimer, presenting, markerOpen, markerCache, markerLoaded}
 var officeSlidesPendingSaveCallbacks = [];
@@ -292,6 +292,7 @@ function officeSlidesLoadDocument(uuid, onDone) {
 				dirtySince: null,
 				saveTimer: null,
 				presenting: false,
+				exporting: false,
 				markerOpen: false,
 				markerCache: null,
 				markerLoaded: false
@@ -325,14 +326,25 @@ function officeSlidesOpen(uuid, onDone) {
 	});
 }
 
-// A loose .pptx file: read-only for now, with the saved decks one press away
-// and the way to a blank editable deck (New) said plainly.
+// A loose .pptx file previews read-only; Import PPTX makes an editable house
+// deck from it (11_pptx.js parses; macro and legacy files stay preview-only),
+// and the Saved presentations picker reopens one. Editing happens in
+// #office_slides_mount, as with Writer.
 function officeSlidesPreview(file) {
 	officeSlidesClose();
 	var body = officePreviewBody();
 	body.empty();
 	var bar = document.createElement('div');
 	bar.className = 'office_slides_toolbar';
+	var ext = ((String(file || '').match(/\.([A-Za-z0-9]+)$/) || [])[1] || '').toLowerCase();
+	var importButton = officeSlidesButton('office_slides_import', jawnosT('Import PPTX'));
+	if (!/^pptx$/.test(ext)) {
+		importButton.disabled = true;
+		importButton.setAttribute('title', /pptm/i.test(ext)
+			? jawnosT('Macro PowerPoint files cannot be imported.')
+			: jawnosT('Only .pptx files can be imported.'));
+	}
+	bar.appendChild(importButton);
 	var picker = document.createElement('select');
 	picker.className = 'office_slides_docs';
 	picker.setAttribute('aria-label', jawnosT('Saved presentations'));
@@ -345,7 +357,7 @@ function officeSlidesPreview(file) {
 	body.append(bar);
 	var note = document.createElement('p');
 	note.className = 'office_unavailable';
-	note.textContent = jawnosT('This presentation file is read-only here for now. Press New for a blank deck you can edit, add slides and Marker images to, and present — or open a saved presentation from the picker above. Download the file or open it with another app to view this deck as it is.');
+	note.textContent = jawnosT('This presentation file is read-only here. Press Import PPTX to make an editable house deck from it — slides, text, pictures and speaker notes carry over, and anything dropped is reported when the import finishes (macro and legacy files stay preview-only). Press New for a blank deck instead, or open a saved presentation from the picker.');
 	body.append(note);
 	$.ajax({
 		url: '/manager/office_app/documents',
@@ -371,6 +383,138 @@ function officeSlidesPreview(file) {
 		if (!uuid) { return; }
 		officeSlidesOpen(uuid);
 	});
+
+	function importPptx() {
+		if (typeof officePptxParse != 'function') {
+			officeStatus(jawnosT('The presentation could not be imported.'), true);
+			return;
+		}
+		officeFetch(file, function(buffer) {
+			if (typeof officeEnsureZip != 'function') {
+				officeStatus(jawnosT('The ZIP library did not load.'), true);
+				return;
+			}
+			officeEnsureZip(function() {
+				if (!window.JSZip) {
+					officeStatus(jawnosT('The ZIP library did not load.'), true);
+					return;
+				}
+				var loadPromise = null;
+				try { loadPromise = window.JSZip.loadAsync(buffer); }
+				catch (e) { loadPromise = null; }
+				if (!loadPromise || typeof loadPromise.then != 'function') {
+					officeStatus(jawnosT('The presentation could not be imported.'), true);
+					return;
+				}
+				loadPromise.then(function(zip) {
+					var parsedPromise = null;
+					try { parsedPromise = officePptxParse(zip); }
+					catch (e) { parsedPromise = null; }
+					if (!parsedPromise || typeof parsedPromise.then != 'function') {
+						officeStatus(jawnosT('The presentation could not be imported.'), true);
+						return;
+					}
+					parsedPromise.then(function(parsed) {
+						if (!parsed || parsed.error || parsed.refused || !parsed.model) {
+							var message = (parsed && typeof parsed.error == 'string' && parsed.error)
+								? parsed.error
+								: jawnosT('The presentation could not be imported.');
+							officeStatus(message, true);
+							return;
+						}
+						var model = parsed.model;
+						var countText = function(value, fallbackLabel) {
+							if (typeof value == 'number' && value > 0) { return value + ' ' + fallbackLabel; }
+							if (Array.isArray(value) && value.length) { return value.join(', '); }
+							if (value && typeof value == 'object') {
+								var parts = [];
+								Object.keys(value).forEach(function(key) {
+									var n = Number(value[key]);
+									if (isFinite(n) && n > 0) { parts.push(n + ' ' + key); }
+								});
+								return parts.join(', ');
+							}
+							return '';
+						};
+						var importReport = model.importReport || {};
+						var convertedText = countText(importReport.converted, jawnosT('features converted'));
+						var droppedText = countText(importReport.dropped, jawnosT('features dropped'));
+						var importText = jawnosT('Imported into Office as a house document.');
+						if (convertedText) { importText += ' ' + jawnosT('Converted:') + ' ' + convertedText + '.'; }
+						if (droppedText) { importText += ' ' + jawnosT('Some features were dropped:') + ' ' + droppedText + '.'; }
+						var modelJson = '';
+						try { modelJson = JSON.stringify(model); }
+						catch (e) {
+							officeStatus(jawnosT('The presentation could not be imported.'), true);
+							return;
+						}
+						if (new Blob([modelJson]).size > 8 * 1024 * 1024) {
+							officeStatus(jawnosT('That presentation is over the import size limits.'), true);
+							return;
+						}
+						var base = String(file || '').split(/[\\/]/).pop() || '';
+						base = base.replace(/\.[^.]*$/, '');
+						if (!base) { base = 'presentation'; }
+						var appointmentUuid = $('#office').attr('data-appointment_uuid')
+							|| ((typeof officeAppointmentUuid !== 'undefined') ? officeAppointmentUuid : '') || '';
+						var data = {
+							uuid: '',
+							kind: 'slides',
+							title: base,
+							model: modelJson,
+							source: appointmentUuid ? 'attachment' : 'import'
+						};
+						if (appointmentUuid) { data.appointment_uuid = appointmentUuid; }
+						$.ajax({
+							url: '/manager/office_app/document',
+							type: 'POST',
+							dataType: 'json',
+							data: data,
+							success: function(response) {
+								if (!response || response.status !== 'ok') {
+									officeStatus((response && response.error) || jawnosT('The presentation could not be imported.'), true);
+									return;
+								}
+								var newUuid = response.uuid || '';
+								if (!newUuid || typeof officeSlidesOpen != 'function') {
+									officeStatus(jawnosT('The saved presentation could not be loaded.'), true);
+									return;
+								}
+								officeSlidesOpen(newUuid, function(ok) {
+									if (!ok) { return; }
+									var existing = $(picker).find('option').filter(function() {
+										return $(this).val() === newUuid;
+									});
+									if (!existing.length) {
+										var label = base;
+										if (response.version !== undefined) { label += ' (v' + response.version + ')'; }
+										var option = document.createElement('option');
+										option.value = newUuid;
+										option.textContent = label;
+										picker.appendChild(option);
+									}
+									officeStatus(importText);
+								});
+							},
+							error: function(xhr) {
+								var message = (xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The presentation could not be imported.');
+								officeStatus(message, true);
+							}
+						});
+					}).catch(function() {
+						officeStatus(jawnosT('The presentation could not be imported.'), true);
+					});
+				}).catch(function() {
+					officeStatus(jawnosT('The presentation could not be imported.'), true);
+				});
+			}, function() {
+				officeStatus(jawnosT('The ZIP library did not load.'), true);
+			});
+		}, function() {
+			officeStatus(jawnosT('The file could not be read.'), true);
+		});
+	}
+	importButton.addEventListener('click', importPptx);
 	officeStatus('');
 }
 
@@ -593,6 +737,12 @@ function officeSlidesRender() {
 		toolbar.appendChild(layout);
 		toolbar.appendChild(officeSlidesButton('office_slides_marker_toggle', jawnosT('Insert Marker image')));
 		toolbar.appendChild(officeSlidesButton('office_slides_present', jawnosT('Present')));
+		var exportBtn = officeSlidesButton('office_slides_export', jawnosT('Export PPTX'));
+		exportBtn.disabled = !!state.exporting;
+		toolbar.appendChild(exportBtn);
+		var attachBtn = officeSlidesButton('office_slides_attach', jawnosT('Attach to email'));
+		attachBtn.disabled = !!state.exporting;
+		toolbar.appendChild(attachBtn);
 	}
 	else {
 		toolbar.appendChild(officeSlidesButton('office_slides_exit_present', jawnosT('Exit presentation')));
@@ -968,6 +1118,248 @@ function officeSlidesSave(manual, onDone) {
 		}
 	});
 }
+
+// --- export / attach ----------------------------------------------------------
+// PPTX export builds a fresh package from the house model (11_pptx.js).
+// Marker images are resolved to data URLs first (the builder embeds src
+// pictures only): a session thumbnail already is one; a gallery drawing is
+// fetched through its /file_open picture URL. Anything that cannot be
+// fetched is left as a marker shape and counted dropped by the builder.
+
+function officeSlidesPptxFilename(title) {
+	var out = String(title || '').replace(/[\x00-\x1f\/\\]/g, '').trim();
+	if (!out) { out = 'presentation'; }
+	return out + '.pptx';
+}
+
+function officeSlidesExportNote(report) {
+	var parts = [];
+	if (report && report.imagesDropped > 0) { parts.push(report.imagesDropped + ' ' + jawnosT('images dropped')); }
+	if (!parts.length) { return ''; }
+	return ' ' + jawnosT('Some features were dropped:') + ' ' + parts.join(', ') + '.';
+}
+
+function officeSlidesFetchDataUrl(url, onDone) {
+	var request = new XMLHttpRequest();
+	request.open('GET', url, true);
+	request.responseType = 'blob';
+	request.onload = function() {
+		if (request.status !== 200 || !request.response) { onDone(null); return; }
+		var reader = new FileReader();
+		reader.onload = function() { onDone(typeof reader.result === 'string' ? reader.result : null); };
+		reader.onerror = function() { onDone(null); };
+		try { reader.readAsDataURL(request.response); }
+		catch (e) { onDone(null); }
+	};
+	request.onerror = function() { onDone(null); };
+	request.send();
+}
+
+function officeSlidesResolveMarkerImages(model, onDone) {
+	var targets = [];
+	(model.slides || []).forEach(function(slide) {
+		(slide.shapes || []).forEach(function(shape) {
+			if (shape && shape.type === 'image' && shape.marker && typeof shape.marker.image === 'string' && shape.marker.image) {
+				targets.push(shape);
+			}
+		});
+	});
+	var step = function(index) {
+		if (index >= targets.length) { onDone(); return; }
+		var shape = targets[index];
+		var image = shape.marker.image;
+		if (/^data:/i.test(image)) {
+			shape.src = image;
+			delete shape.marker;
+			step(index + 1);
+			return;
+		}
+		officeSlidesFetchDataUrl(image, function(dataUrl) {
+			if (dataUrl && /^data:image\//i.test(dataUrl) && dataUrl.length <= 2 * 1024 * 1024) {
+				shape.src = dataUrl;
+				delete shape.marker;
+			}
+			step(index + 1);
+		});
+	};
+	step(0);
+}
+
+// Commit, flush a dirty save (unless conflicted, where the local model is
+// exported as-is), resolve Marker images on a copy, then build PPTX bytes
+// via 11_pptx.js. onDone(bytes, report).
+function officeSlidesBuildPptxBytes(onDone) {
+	var done = (typeof onDone == 'function') ? onDone : function() {};
+	var state = officeSlidesEdit;
+	if (!state || !state.model) {
+		officeStatus(jawnosT('The presentation could not be exported.'), true);
+		done(null, null);
+		return;
+	}
+	var proceed = function() {
+		var live = officeSlidesEdit;
+		if (!live || !live.model) {
+			officeStatus(jawnosT('The presentation could not be exported.'), true);
+			done(null, null);
+			return;
+		}
+		if (typeof officePptxBuildBytes != 'function') {
+			officeStatus(jawnosT('The presentation could not be exported.'), true);
+			done(null, null);
+			return;
+		}
+		var modelCopy = null;
+		try { modelCopy = JSON.parse(JSON.stringify(live.model)); }
+		catch (e) { modelCopy = null; }
+		if (!modelCopy) {
+			officeStatus(jawnosT('The presentation could not be exported.'), true);
+			done(null, null);
+			return;
+		}
+		officeSlidesResolveMarkerImages(modelCopy, function() {
+			officeEnsureZip(function() {
+				try {
+					officePptxBuildBytes(modelCopy, live.title || '', window.JSZip, function(bytes, report) {
+						if (!bytes) {
+							officeStatus(jawnosT('The presentation could not be exported.'), true);
+						}
+						done(bytes || null, report || null);
+					});
+				}
+				catch (e) {
+					officeStatus(jawnosT('The presentation could not be exported.'), true);
+					done(null, null);
+				}
+			}, function() {
+				officeStatus(jawnosT('The ZIP library did not load.'), true);
+				done(null, null);
+			});
+		});
+	};
+	var current = officeSlidesEdit;
+	if (current && current.dirty && !current.conflict) {
+		officeSlidesSave(true, function() { proceed(); });
+	}
+	else {
+		proceed();
+	}
+}
+
+function officeSlidesSetExporting(on) {
+	var state = officeSlidesEdit;
+	if (state) { state.exporting = !!on; }
+	officeSlidesRender();
+}
+
+function officeSlidesExportPptx() {
+	var state = officeSlidesEdit;
+	if (!state || state.exporting) { return; }
+	officeSlidesSetExporting(true);
+	officeSlidesBuildPptxBytes(function(bytes, report) {
+		officeSlidesSetExporting(false);
+		if (!bytes) { return; }
+		var blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' });
+		var link = document.createElement('a');
+		link.href = URL.createObjectURL(blob);
+		link.download = officeSlidesPptxFilename(state.title || '');
+		document.body.appendChild(link);
+		link.click();
+		link.remove();
+		setTimeout(function() { URL.revokeObjectURL(link.href); }, 0);
+		officeStatus(jawnosT('Exported PPTX.') + officeSlidesExportNote(report));
+	});
+}
+
+function officeSlidesAttachEmail() {
+	var state = officeSlidesEdit;
+	if (!state || state.exporting) { return; }
+	officeSlidesSetExporting(true);
+	officeSlidesBuildPptxBytes(function(bytes, report) {
+		if (!bytes) {
+			officeSlidesSetExporting(false);
+			return;
+		}
+		var mime = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+		var filename = officeSlidesPptxFilename(state.title || '');
+		var blobFile = null;
+		try {
+			blobFile = new File([bytes], filename, { type: mime });
+		}
+		catch (e) {
+			officeStatus(jawnosT('The presentation could not be attached to an email.'), true);
+			officeSlidesSetExporting(false);
+			return;
+		}
+		var form = new FormData();
+		form.append('blob', blobFile);
+		form.append('app', 'office_app');
+		form.append('timestamp', String(Date.now()));
+		form.append('type', 'slides');
+		$.ajax({
+			url: '/manager/upload_file',
+			type: 'POST',
+			data: form,
+			dataType: 'json',
+			processData: false,
+			contentType: false,
+			success: function(response) {
+				var fileUuid = '';
+				try {
+					var entries = (response && response.file) ? JSON.parse(response.file) : [];
+					if (Array.isArray(entries) && entries.length && entries[0]) { fileUuid = entries[0].uuid || ''; }
+					else if (entries && entries.uuid) { fileUuid = entries.uuid; }
+				}
+				catch (e) { fileUuid = ''; }
+				if (!fileUuid) {
+					officeStatus((response && response.error) || jawnosT('The presentation could not be attached to an email.'), true);
+					officeSlidesSetExporting(false);
+					return;
+				}
+				var email = '';
+				try { email = localStorage.getItem('mail_email') || localStorage.mail_email || ''; }
+				catch (e) { email = ''; }
+				$.ajax({
+					url: '/manager/office_app/email_compose',
+					type: 'GET',
+					dataType: 'json',
+					data: {
+						appt_uuid: response.uuid,
+						file_uuid: fileUuid,
+						doc_uuid: state.uuid,
+						email: email
+					},
+					success: function(composeResponse) {
+						officeSlidesSetExporting(false);
+						var note = officeSlidesExportNote(report);
+						if (note) { officeStatus(jawnosT('Exported PPTX.') + note); }
+						if (typeof windowDrawerOpener == 'function' && composeResponse && composeResponse.html) {
+							windowDrawerOpener('office_app', composeResponse.html);
+						}
+						else {
+							officeStatus((composeResponse && composeResponse.error) || jawnosT('The email could not be composed.'), true);
+						}
+					},
+					error: function(xhr) {
+						officeSlidesSetExporting(false);
+						officeStatus((xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The email could not be composed.'), true);
+					}
+				});
+			},
+			error: function(xhr) {
+				officeStatus((xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The presentation could not be attached to an email.'), true);
+				officeSlidesSetExporting(false);
+			}
+		});
+	});
+}
+
+$(document).on('click', '#office_slides_mount .office_slides_export', function() {
+	officeSlidesExportPptx();
+});
+
+$(document).on('click', '#office_slides_mount .office_slides_attach', function() {
+	officeSlidesAttachEmail();
+});
 
 function officeSlidesReload() {
 	var state = officeSlidesEdit;

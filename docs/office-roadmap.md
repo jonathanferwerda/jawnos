@@ -11,8 +11,9 @@ XLSX import/export (download or attach to email) on top of those, and cell style
 cells, freeze panes and column widths on top of those, and the Writer block model with
 DOCX import/edit/export on top of those. Phase 4's first slice — the house deck editor
 (title/text/image slides, speaker notes, present mode, images inserted from the Marker
-app by reference) — is in the tree on top of those; loose `.pptx` import/export is still
-to come. The ribbon's New makes a blank document on the surface on screen, and a plain
+app by reference) — is in the tree on top of those, and loose `.pptx` now imports into a
+house deck and exports back out (tables become text lines; charts and other dropped
+features are reported). The ribbon's New makes a blank document on the surface on screen, and a plain
 open starts on a blank page of the surface last used (remembered server-side).
 **Entry point:** `docs/roadmap.md`.
 **Working rule:** this document is updated in the same landing as any Office work. A change that
@@ -704,10 +705,23 @@ image}}` — the `/file_open` picture URL or the session thumbnail — never cop
 server shape-checks that source on save alongside `src` data-URL and `asset` images. The ribbon
 (New, the surface tabs, Saved documents, Save) is the one toolbar for all three surfaces, every
 control carries its Help label, and a plain open starts on a blank page of the remembered surface
-(`last_surface`/`last_document` settings; an untouched blank is reused). Still open in Phase 4:
-`.pptx` import/export, image placement beyond the stacked layout, tables/charts on slides, and
-PDF export from a deck. `t/office-slides.t` pins the model helpers and the Marker feed;
-`t/office-phase2.t` pins the server-side deck validation and the remember route.
+(`last_surface`/`last_document` settings; an untouched blank is reused). `t/office-slides.t` pins
+the model helpers and the Marker feed; `t/office-phase2.t` pins the server-side deck validation
+and the remember route.
+
+**PPTX import/export slice (2026-12-10).** A loose `.pptx` now imports in the browser like DOCX
+does (`11_pptx.js`, riding on `09_docx.js`'s XML parser, zip caps and rels readers): slide order
+from `sldIdLst`, title/body placeholders to shapes, tables to pipe-joined text, pictures to
+data-URL image shapes under the import caps (oversize/unsupported become bracketed placeholders),
+speaker notes, slide size from `sldSz`, and a preserved/converted/dropped report in the status
+line; macro packages (`vbaProject.bin` or macroEnabled content types) are refused. Export builds
+a fresh minimal package (master, blank layout, theme, notes master when notes exist) from the
+house model — Marker images are resolved to bytes by the caller first — and downloads it or
+attaches it to a composed email (the compose route now accepts `.pptx`). `t/office-pptx.t` drives
+import → export → reparse against a hand-built fixture; opening the export in real
+PowerPoint/LibreOffice remains a manual check (none on this box). Still open in Phase 4: image
+placement beyond the stacked layout, tables/charts as real slide objects, and PDF export from a
+deck.
 
 **Done when:** a `.pptx` fixture round-trips under the contract; a PDF pages offline on desktop and
 phone; a marked-up PDF saves a second copy with the marks and form values, and the original is
@@ -820,8 +834,8 @@ t/office-revisions.t                     version checks and conflicts
    text/date, lookups), number formats, cell menu, XLSX import/export and grid features
    (styles, merges, freeze, column widths) are in the tree** (see the Phase 2 slice notes).
    Next: Writer's remaining Phase 3 edges (Replace attachment, asset-backed images);
-   charts/pivots remain open. Phase 4's deck editor first slice (above) is also in the tree;
-   next there is `.pptx` import/export.
+   charts/pivots remain open. Phase 4's deck editor and `.pptx` import/export slices (above)
+   are also in the tree; next there are real slide tables/charts and PDF export from a deck.
 
 The first landing is safe on its own: a person with a `.docx` in Folders gets a read-only notice
 instead of mojibake, and Save cannot write it.

@@ -515,6 +515,20 @@ is( $attached_doc->{'appointment_uuid'}, 'appt123', 'linked to its appointment' 
 		'a docx compose names the attachment for the document title' );
 	is( office_call(99971, { appt_uuid => 'apptdocx999', file_uuid => 'docxuuid9992' })->{'status'}, 400,
 		'a docx compose with an unknown file is refused' );
+
+	my $pptx_file = "$dir/deck.pptx";
+	write_file($pptx_file, "PK\x03\x04fake-pptx");
+	&subs::db_insert('appointments', {
+		uuid => 'apptpptx999', app => 'office_app', type => 'file',
+		file => encode_json([ { f => $pptx_file, uuid => 'pptuuid999', type => 'software' } ]),
+	});
+	my $pptx_compose = office_call(99971, {
+		appt_uuid => 'apptpptx999', file_uuid => 'pptuuid999',
+		doc_uuid => $var_doc->{'json'}->{'uuid'}, email => 'email_test',
+	});
+	my $pptx_args = $pptx_compose->{'template_args'} || {};
+	is( $pptx_args->{'attachments'}->[0]->{'file'}->{'of'}, 'Letter.pptx',
+		'a pptx compose names the attachment for the document title' );
 }
 
 # --- presentation decks: shape-checked saves and the Marker feed ----------------
@@ -565,6 +579,44 @@ is( $deck_two_sources->{'status'}, 400, 'an image shape with two sources is refu
 my $deck_long_text = office_call(99964, { uuid => '', kind => 'slides', title => 'x',
 	model => office_slides_model([ { shapes => [ { type => 'text', text => 'x' x 10001 } ] } ]) });
 is( $deck_long_text->{'status'}, 400, 'over-long slide text is refused' );
+
+# --- a working Writer document through the routes --------------------------------
+# The blank page New makes, opened, typed in and saved again: the server half
+# of the Writer working-document path (the page half is t/office-writer.t).
+sub office_writer_model {
+	my ($blocks) = @_;
+	return encode_json({ schema => 1,
+		page => { wMm => 210, hMm => 297, marginMm => { t => 20, r => 20, b => 20, l => 20 } },
+		header => [], footer => [], blocks => $blocks });
+}
+my $letter = office_call(99964, {
+	uuid => '', kind => 'writer', title => 'Testing letter',
+	model => office_writer_model([ { id => 'b1', type => 'p', runs => [] } ]),
+});
+is( $letter->{'json'}->{'status'}, 'ok', 'a blank Writer document creates' );
+my $letter_uuid = $letter->{'json'}->{'uuid'} || '';
+ok( length $letter_uuid, 'the Writer create mints a uuid' );
+is( &subs::setting_grabber({ app => 'office_app', setting => 'last_document' }), $letter_uuid,
+	'and remembers itself as the last document' );
+my $letter_read = office_call(99963, { uuid => $letter_uuid });
+is( $letter_read->{'json'}->{'model'}->{'blocks'}->[0]->{'type'}, 'p', 'the blank page reads back' );
+my $letter_saved = office_call(99964, {
+	uuid => $letter_uuid, version => 1, kind => 'writer', title => 'Testing letter',
+	model => office_writer_model([
+		{ id => 'b1', type => 'h1', runs => [ { t => 'Dear Ada' } ] },
+		{ id => 'b2', type => 'p', runs => [ { t => 'Hello ' }, { t => 'there', b => 1 }, { t => '.' } ] },
+	]),
+});
+is( $letter_saved->{'json'}->{'status'}, 'ok', 'a typed Writer document saves' );
+is( $letter_saved->{'json'}->{'version'}, 2, 'at the next version' );
+my $letter_reread = office_call(99963, { uuid => $letter_uuid });
+is( $letter_reread->{'json'}->{'model'}->{'blocks'}->[1]->{'runs'}->[1]->{'t'}, 'there',
+	'and the typed runs read back intact' );
+my $letter_stale = office_call(99964, {
+	uuid => $letter_uuid, version => 1, kind => 'writer', title => 'Testing letter',
+	model => office_writer_model([ { id => 'b1', type => 'p', runs => [ { t => 'stale' } ] } ]),
+});
+is( $letter_stale->{'status'}, 409, 'a stale Writer save is refused as a conflict' );
 
 # --- remember: where the person left off -----------------------------------------
 my $bad_surface = office_call(99972, { surface => 'banana' });

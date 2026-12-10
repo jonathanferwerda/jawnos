@@ -1504,7 +1504,7 @@ sub action_99970 {
 }
 
 # GET /manager/office_app/email_compose — a new mail carrying an office
-# (xlsx/docx) upload from an appointment, opened from a house document being sent.
+# (xlsx/docx/pptx) upload from an appointment, opened from a house document being sent.
 sub action_99971 {
 	my $c = shift;
 	unless (eval { require JawnOS::Office::Store; 1 }) {
@@ -1544,7 +1544,7 @@ sub action_99971 {
 	my $f = $entry ? $entry->{'f'} : undef;
 	my $ext;
 	if (defined $f && !ref $f) {
-		($ext) = $f =~ /\.(xlsx|docx)\z/i;
+		($ext) = $f =~ /\.(xlsx|docx|pptx)\z/i;
 	}
 	unless (defined $f && !ref $f && defined $ext && length $ext && -f $f && &subs::media_path_allowed($f)) {
 		$office_fail->($c, 400, 'invalid', 'that file is not an office upload');
@@ -1552,7 +1552,7 @@ sub action_99971 {
 	}
 	$ext = lc($ext);
 	my $base = (split '/', $f)[-1] // '';
-	$base =~ s/\.(?:xlsx|docx)\z//i;
+	$base =~ s/\.(?:xlsx|docx|pptx)\z//i;
 	$base =~ s/[\x00-\x1f\/\\]//g;
 	$base = substr($base, 0, 255);
 	my $title = '';
@@ -1565,7 +1565,7 @@ sub action_99971 {
 		}
 	}
 	$title = $base unless length $title;
-	$title = ($ext eq 'docx' ? 'document' : 'spreadsheet') unless length $title;
+	$title = ($ext eq 'docx' ? 'document' : $ext eq 'pptx' ? 'presentation' : 'spreadsheet') unless length $title;
 	my $attachment = {
 		uuid => $file_uuid,
 		src => '/images/decipherable/file.png',

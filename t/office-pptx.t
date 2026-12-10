@@ -1,0 +1,226 @@
+# tests-for: public/js/manager/office/11_pptx.js public/js/manager/office/09_docx.js public/js/manager/office/10_slides.js public/js/manager/office.js lib/JawnOS/Controller/manager_office.pm perl/help/topics_apps.pl
+# covers:    Office Presentation Phase 4 import/export: a hand-built .pptx
+#            fixture (slides in sldIdLst order, title/body text, an embedded
+#            PNG, a table, a chart, speaker notes) parses to the house deck
+#            model with an import report; a macro package is refused; and a
+#            deck builds back to .pptx bytes that reparse to the same slides.
+#            Fixture bytes are built in Perl with the same python zipfile
+#            writer t/office-writer.t uses; the harness loads the vendored
+#            JSZip plus 09_docx.js (shared helpers) and 11_pptx.js in a bare
+#            node vm context (no DOM). Opening the export in real
+#            PowerPoint/LibreOffice remains a manual check (none here).
+
+use strict;
+use warnings;
+
+use FindBin;
+use File::Slurp qw(read_file write_file);
+use File::Temp qw(tempfile);
+use Test::More;
+use IO::Compress::Zip qw(zip $ZipError);
+use JSON::PP ();
+use MIME::Base64 ();
+
+my $root = "$FindBin::Bin/..";
+
+my $node = `command -v node 2>/dev/null`;
+chomp $node if defined $node;
+plan skip_all => 'node is needed to run the pptx module' unless $node && -x $node;
+
+my $pptx_js = read_file("$root/public/js/manager/office/11_pptx.js");
+like( $pptx_js, qr/function officePptxParse\(/, 'the importer entry exists' );
+like( $pptx_js, qr/function officePptxBuildBytes\(/, 'the exporter entry exists' );
+unlike( $pptx_js, qr/\beval\s*\(|new Function/, 'the pptx module never evaluates code' );
+like( read_file("$root/public/js/manager/office/10_slides.js"), qr/officePptxParse/,
+	'the slides preview imports through the pptx parser' );
+like( read_file("$root/public/js/manager/office.js"), qr/11_pptx\.js/,
+	'the pptx part is in the bundle split after the docx helpers' );
+
+my $tiny_png_b64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+my $tiny_png = MIME::Base64::decode_base64($tiny_png_b64);
+my $decl = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+my $P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
+my $A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+my $R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+my $REL = 'http://schemas.openxmlformats.org/package/2006/relationships';
+my $CT = 'application/vnd.openxmlformats-officedocument.presentationml';
+
+sub sp_shape {
+	my ($ph, $name, $text) = @_;
+	my $phxml = $ph ? qq{<p:ph type="$ph"/>} : '';
+	my $paras = join '', map { qq{<a:p><a:r><a:t>$_</a:t></a:r></a:p>} } split /\n/, $text;
+	return qq{<p:sp><p:nvSpPr><p:cNvPr id="2" name="$name"/><p:cNvSpPr/><p:nvPr>$phxml</p:nvPr></p:nvSpPr><p:txBody><a:bodyPr/><a:lstStyle/>$paras</p:txBody></p:sp>};
+}
+sub tc {
+	my ($text) = @_;
+	return qq{<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>$text</a:t></a:r></a:p></a:txBody></a:tc>};
+}
+
+my %parts = (
+	'[Content_Types].xml' => $decl . qq{<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">}
+		. qq{<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>}
+		. qq{<Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/>}
+		. qq{<Override PartName="/ppt/presentation.xml" ContentType="$CT.presentation.main+xml"/>}
+		. qq{<Override PartName="/ppt/slides/slide1.xml" ContentType="$CT.slide+xml"/>}
+		. qq{<Override PartName="/ppt/slides/slide2.xml" ContentType="$CT.slide+xml"/>}
+		. qq{<Override PartName="/ppt/notesSlides/notesSlide1.xml" ContentType="$CT.notesSlide+xml"/></Types>},
+	'_rels/.rels' => $decl . qq{<Relationships xmlns="$REL"><Relationship Id="rId1" Type="$R/officeDocument" Target="ppt/presentation.xml"/></Relationships>},
+	'ppt/presentation.xml' => $decl . qq{<p:presentation xmlns:p="$P" xmlns:r="$R"><p:sldIdLst>}
+		. qq{<p:sldId id="256" r:id="rId5"/><p:sldId id="257" r:id="rId6"/></p:sldIdLst>}
+		. qq{<p:sldSz cx="12192000" cy="6858000"/></p:presentation>},
+	'ppt/_rels/presentation.xml.rels' => $decl . qq{<Relationships xmlns="$REL">}
+		. qq{<Relationship Id="rId5" Type="$R/slide" Target="slides/slide2.xml"/>}
+		. qq{<Relationship Id="rId6" Type="$R/slide" Target="slides/slide1.xml"/></Relationships>},
+	'ppt/slides/slide2.xml' => $decl . qq{<p:sld xmlns:p="$P" xmlns:a="$A" xmlns:r="$R"><p:cSld><p:spTree>}
+		. qq{<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>}
+		. sp_shape('title', 'Title 1', 'Quarterly launch')
+		. sp_shape('body', 'Text 2', "First point\nSecond point")
+		. qq{<p:pic><p:nvPicPr><p:cNvPr id="5" name="Picture 1" descr="Cover sketch"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId2"/></p:blipFill><p:spPr/></p:pic>}
+		. qq{</p:spTree></p:cSld></p:sld>},
+	'ppt/slides/_rels/slide2.xml.rels' => $decl . qq{<Relationships xmlns="$REL">}
+		. qq{<Relationship Id="rId2" Type="$R/image" Target="../media/image1.png"/>}
+		. qq{<Relationship Id="rId3" Type="$R/notesSlide" Target="../notesSlides/notesSlide1.xml"/></Relationships>},
+	'ppt/slides/slide1.xml' => $decl . qq{<p:sld xmlns:p="$P" xmlns:a="$A" xmlns:r="$R"><p:cSld><p:spTree>}
+		. qq{<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>}
+		. qq{<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="3" name="Table 1"/></p:nvGraphicFramePr>}
+		. qq{<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl>}
+		. qq{<a:tr>} . tc('Region') . tc('Sales') . qq{</a:tr><a:tr>} . tc('North') . tc('42') . qq{</a:tr>}
+		. qq{</a:tbl></a:graphicData></a:graphic></p:graphicFrame>}
+		. qq{<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="Chart 1"/></p:nvGraphicFramePr>}
+		. qq{<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId9"/></a:graphicData></a:graphic></p:graphicFrame>}
+		. qq{</p:spTree></p:cSld></p:sld>},
+	'ppt/slides/_rels/slide1.xml.rels' => $decl . qq{<Relationships xmlns="$REL"/>},
+	'ppt/notesSlides/notesSlide1.xml' => $decl . qq{<p:notes xmlns:p="$P" xmlns:a="$A" xmlns:r="$R"><p:cSld><p:spTree>}
+		. sp_shape('body', 'Notes', 'Say hello to Ada')
+		. qq{</p:spTree></p:cSld></p:notes>},
+	'ppt/media/image1.png' => $tiny_png,
+);
+
+my ($fh, $fixture) = tempfile(SUFFIX => '.pptx', UNLINK => 0);
+close $fh;
+sub write_pptx {
+	my ($out, $extra) = @_;
+	my ($pfh, $pfile) = tempfile(SUFFIX => '.json', UNLINK => 0);
+	close $pfh;
+	my %all = %parts;
+	$all{'ppt/vbaProject.bin'} = 'fake-vba' if $extra;
+	write_file($pfile, JSON::PP::encode_json(\%all));
+	my $script = 'import sys,json,zipfile; d=json.load(open(sys.argv[1])); z=zipfile.ZipFile(sys.argv[2],"w",zipfile.ZIP_DEFLATED); [z.writestr(k,v) for k,v in d.items()]; z.close()';
+	system('python3', '-c', $script, $pfile, $out) == 0 or die "python zip fixture failed";
+	unlink $pfile;
+	return 1;
+}
+write_pptx($fixture);
+my $macro_fixture = $fixture . '-macro.pptx';
+write_pptx($macro_fixture, 1);
+END { unlink $fixture, $macro_fixture; }
+
+my ($hfh, $harness) = tempfile(SUFFIX => '.js', UNLINK => 1);
+print $hfh <<'JS';
+var fs = require('fs'), vm = require('vm');
+var zipPath = process.argv[2], docxPath = process.argv[3], pptxPath = process.argv[4],
+	fixturePath = process.argv[5], macroPath = process.argv[6];
+var JSZip = require(zipPath);
+var src = fs.readFileSync(docxPath, 'utf8') + '\n' + fs.readFileSync(pptxPath, 'utf8');
+var ctx = { console: console, Math: Math, JSON: JSON, Date: Date,
+	setTimeout: setTimeout, clearTimeout: clearTimeout, setImmediate: setImmediate,
+	window: {}, document: undefined };
+vm.createContext(ctx);
+vm.runInContext(src, ctx);
+var fail = 0;
+function ok(cond, label) { console.log((cond ? 'ok   ' : 'FAIL ') + label); if (!cond) fail++; }
+function eq(a, b, label) { ok(a === b, label + ' (' + JSON.stringify(a) + ' === ' + JSON.stringify(b) + ')'); }
+function shapeOf(slide, type, n) {
+	var found = slide.shapes.filter(function (s) { return s.type === type; });
+	return found[n || 0] || null;
+}
+
+async function run() {
+	var buf = fs.readFileSync(fixturePath);
+	var zip = await JSZip.loadAsync(new Uint8Array(buf));
+	var res = await ctx.officePptxParse(zip);
+	ok(!res.error, 'the fixture parses: ' + (res.error || ''));
+	if (res.error) { throw new Error(res.error); }
+	var m = res.model;
+	eq(m.slides.length, 2, 'two slides import');
+	eq(m.size.w, 1280, 'slide width carries over (12192000 EMU at 96dpi)');
+	eq(m.size.h, 720, 'slide height carries over');
+	var s1 = m.slides[0];
+	eq(shapeOf(s1, 'title') && shapeOf(s1, 'title').text, 'Quarterly launch', 'sldIdLst order wins (slide2 first) and its title placeholder maps to a title shape');
+	eq(shapeOf(s1, 'text') && shapeOf(s1, 'text').text, 'First point\nSecond point', 'body paragraphs join with newlines');
+	var img = shapeOf(s1, 'image');
+	ok(img && typeof img.src === 'string' && img.src.indexOf('data:image/png;base64,') === 0, 'the embedded picture becomes a data URL image shape');
+	eq(img && img.alt, 'Cover sketch', 'the picture descr rides as alt text');
+	eq(s1.notes, 'Say hello to Ada', 'speaker notes import');
+	var s2 = m.slides[1];
+	eq(shapeOf(s2, 'text', 0) && shapeOf(s2, 'text', 0).text, 'Region | Sales\nNorth | 42', 'a table converts to pipe-joined text');
+	eq(shapeOf(s2, 'text', 1) && shapeOf(s2, 'text', 1).text, '[Chart dropped on import]', 'a chart becomes a labelled placeholder, not silent loss');
+	var rep = m.importReport || {};
+	ok(rep.converted && rep.converted.slides === 2, 'the report counts converted slides');
+	ok(rep.converted && rep.converted.images === 1, 'and the embedded image');
+	ok(rep.converted && rep.converted.notes === 1, 'and the notes');
+	ok(rep.dropped && rep.dropped.charts === 1, 'and the dropped chart');
+	var ids = [];
+	m.slides.forEach(function (s) { ids.push(s.id); s.shapes.forEach(function (sh) { ids.push(sh.id); }); });
+	eq(new Set(ids).size, ids.length, 'imported ids are unique');
+
+	// macro packages refuse
+	var mbuf = fs.readFileSync(macroPath);
+	var mzip = await JSZip.loadAsync(new Uint8Array(mbuf));
+	var mres = await ctx.officePptxParse(mzip);
+	ok(mres.refused && /macro/i.test(mres.error || ''), 'a macro package is refused: ' + (mres.error || ''));
+
+	// export round-trip: titles, text, image and notes survive
+	var built = await new Promise(function (resolve) {
+		ctx.officePptxBuildBytes(m, 'Quarterly deck', JSZip, function (bytes, report) { resolve({ bytes: bytes, report: report }); });
+	});
+	ok(built.bytes && built.bytes.length > 1000, 'export builds pptx bytes');
+	eq(built.report.imagesEmbedded, 1, 'export embeds the picture');
+	eq(built.report.notesWritten, 1, 'export writes the notes slide');
+	var zip2 = await JSZip.loadAsync(built.bytes);
+	var res2 = await ctx.officePptxParse(zip2);
+	ok(!res2.error, 'the export reparses: ' + (res2.error || ''));
+	if (!res2.error) {
+		var m2 = res2.model;
+		eq(m2.slides.length, 2, 'round-trip keeps both slides');
+		eq(shapeOf(m2.slides[0], 'title') && shapeOf(m2.slides[0], 'title').text, 'Quarterly launch', 'round-trip keeps the title as a title');
+		eq(shapeOf(m2.slides[0], 'text') && shapeOf(m2.slides[0], 'text').text, 'First point\nSecond point', 'round-trip keeps body text');
+		ok(shapeOf(m2.slides[0], 'image'), 'round-trip keeps the picture');
+		eq(m2.slides[0].notes, 'Say hello to Ada', 'round-trip keeps the notes');
+		eq(shapeOf(m2.slides[1], 'text', 0) && shapeOf(m2.slides[1], 'text', 0).text, 'Region | Sales\nNorth | 42', 'round-trip keeps the table text');
+	}
+
+	// a marker shape the builder cannot resolve is counted, not crashed on
+	var markerModel = { schema: 1, slides: [ { id: 's1', layout: 'title-body', notes: '', shapes: [
+		{ id: 'x1', type: 'image', alt: 'Sketch', marker: { file_uuid: 'f1', image: '/file_open?file=%2Ftmp%2Fx.png' } } ] } ] };
+	var built2 = await new Promise(function (resolve) {
+		ctx.officePptxBuildBytes(markerModel, 'Markers', JSZip, function (bytes, report) { resolve({ bytes: bytes, report: report }); });
+	});
+	ok(built2.bytes, 'a marker-only deck still builds');
+	eq(built2.report.imagesDropped, 1, 'the unresolved marker image is counted dropped');
+	eq(built2.report.imagesEmbedded, 0, 'and nothing pretends to embed');
+
+	console.log(fail ? ('FAILURES ' + fail) : 'ALL OK');
+	process.exit(fail ? 1 : 0);
+}
+run().catch(function (e) { console.log('FAIL harness: ' + (e && e.stack || e)); process.exit(1); });
+JS
+close $hfh;
+
+my $out = `$node $harness "$root/public/js/office/vendor/jszip.min.js" "$root/public/js/manager/office/09_docx.js" "$root/public/js/manager/office/11_pptx.js" "$fixture" "$macro_fixture" 2>&1`;
+my $code = $? >> 8;
+my @lines = grep { length $_ } split /\n/, $out;
+for my $line (@lines) {
+	if ($line =~ /^ok\s+(.*)$/) {
+		ok(1, $1);
+	}
+	elsif ($line =~ /^FAIL\s+(.*)$/) {
+		ok(0, $line);
+	}
+	elsif ($line =~ /^ALL OK$/) {
+		pass('the pptx node harness passes');
+	}
+}
+is($code, 0, 'the pptx node harness exits cleanly') or diag($out);
+
+done_testing();
