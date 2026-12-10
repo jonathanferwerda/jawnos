@@ -790,6 +790,14 @@ impl Drop for MjpegEncoder {
 fn read_mjpeg_stream(mut stdout: impl Read, sender: SyncSender<Vec<u8>>) {
     let mut buffer: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 16 * 1024];
+    // First index in `buffer` not yet ruled out as the `FF` of the current
+    // JPEG's EOI. A failed search leaves only the trailing byte unverified
+    // (it may be the `FF` half of an EOI straddling the next chunk), so the
+    // search resumes at `len - 1` instead of rescanning a large JPEG from
+    // its start on every chunk. Reset whenever bytes leave the front of the
+    // buffer (an emitted JPEG, drained garbage, an oversized clear), since
+    // those drains shift every index.
+    let mut eoi_search_from: usize = 2;
     loop {
         match stdout.read(&mut chunk) {
             Ok(0) => break,
@@ -802,19 +810,26 @@ fn read_mjpeg_stream(mut stdout: impl Read, sender: SyncSender<Vec<u8>>) {
                 // Keep a trailing FF: it may be the first half of the next SOI.
                 let keep = buffer.last().map_or(0, |byte| usize::from(*byte == 0xFF));
                 buffer.drain(..buffer.len() - keep);
+                eoi_search_from = 2;
                 break;
             };
             if start > 0 {
                 buffer.drain(..start);
+                eoi_search_from = 2;
             }
-            let Some(end) = find_jpeg_marker(&buffer, 2, 0xD9) else {
+            let search_from = eoi_search_from.max(2).min(buffer.len());
+            let Some(end) = find_jpeg_marker(&buffer, search_from, 0xD9) else {
                 if buffer.len() > MJPEG_MAX_JPEG_BYTES {
                     buffer.clear();
+                    eoi_search_from = 2;
+                } else {
+                    eoi_search_from = buffer.len().saturating_sub(1);
                 }
                 break;
             };
             let jpeg: Vec<u8> = buffer[..end + 2].to_vec();
             buffer.drain(..end + 2);
+            eoi_search_from = 2;
             // The sink is behind if the channel is full; drop this image.
             let _ = sender.try_send(jpeg);
         }
@@ -2842,6 +2857,71 @@ mod tests {
         assert_eq!(BroadcastFormat::from_wire("JVID"), None);
         assert_eq!(BroadcastFormat::Jvid.as_str(), "jvid");
         assert_eq!(BroadcastFormat::Mjpeg.as_str(), "mjpeg");
+    }
+
+    /// A reader that hands out at most `step` bytes per read, so marker pairs
+    /// straddle read boundaries exactly as a pipe read can split them.
+    struct ChunkReader {
+        data: Vec<u8>,
+        pos: usize,
+        step: usize,
+    }
+
+    impl std::io::Read for ChunkReader {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            let remaining = &self.data[self.pos..];
+            let count = remaining.len().min(self.step).min(out.len());
+            out[..count].copy_from_slice(&remaining[..count]);
+            self.pos += count;
+            Ok(count)
+        }
+    }
+
+    fn read_jpegs(data: Vec<u8>, step: usize) -> Vec<Vec<u8>> {
+        let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+        let reader = ChunkReader { data, pos: 0, step };
+        let handle = std::thread::spawn(move || read_mjpeg_stream(reader, sender));
+        let jpegs: Vec<Vec<u8>> = receiver.iter().collect();
+        handle.join().expect("the MJPEG reader thread");
+        jpegs
+    }
+
+    #[test]
+    fn the_mjpeg_reader_frames_jpegs_at_every_chunk_split() {
+        // Garbage (ending in a lone FF), two JPEGs — the first carrying a
+        // lone FF 00 inside — and a trailing incomplete JPEG that must not
+        // be emitted.
+        let mut stream = vec![0x41, 0x42, 0xFF];
+        let mut first = vec![0xFF, 0xD8, 0x11, 0xFF, 0x00, 0x22];
+        first.extend_from_slice(&[0xFF, 0xD9]);
+        let mut second = vec![0xFF, 0xD8, 0x33];
+        second.extend_from_slice(&[0xFF, 0xD9]);
+        stream.extend_from_slice(&first);
+        stream.extend_from_slice(&second);
+        stream.extend_from_slice(&[0xFF, 0xD8, 0x44]);
+
+        // Every split point, including FF|D9 for an EOI and FF|D8 for an SOI.
+        for step in 1..=9 {
+            assert_eq!(
+                read_jpegs(stream.clone(), step),
+                vec![first.clone(), second.clone()],
+                "step {step}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_mjpeg_reader_resumes_its_eoi_search_in_a_large_jpeg() {
+        let mut jpeg = vec![0xFF, 0xD8];
+        jpeg.extend_from_slice(&vec![0x11u8; 100_000]);
+        jpeg.extend_from_slice(&[0xFF, 0xD9]);
+        for step in [7, 1024, 16 * 1024] {
+            assert_eq!(
+                read_jpegs(jpeg.clone(), step),
+                vec![jpeg.clone()],
+                "step {step}"
+            );
+        }
     }
 
     /// A 16x16 frame with a little structure, big enough to survive the MJPEG

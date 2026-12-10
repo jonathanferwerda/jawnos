@@ -65,6 +65,16 @@ const MAX_DECODER_RESTARTS: u32 = 3;
 /// cannot spin the loop.
 const DECODER_RESTART_PAUSE_MS: u64 = 50;
 
+/// How long `stop` waits for the worker to join before giving up for now.
+///
+/// Under the Perl clients' 5s reply timeout: a wedged worker must not wedge
+/// the single-threaded control loop with it. On timeout the handle goes back
+/// and a later `stop` retries.
+const STOP_JOIN_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// How often `stop` re-checks a joining worker.
+const STOP_POLL_INTERVAL: Duration = Duration::from_millis(10);
+
 /// A switch request the control thread hands to the worker.
 #[derive(Clone, Debug)]
 struct SwitchRequest {
@@ -1048,11 +1058,35 @@ fn start_command(engine: &mut Engine) -> String {
 ///
 /// Idempotent: stopping a stopped engine answers `ok:1` and `running:false`.
 fn stop_command(engine: &mut Engine) -> String {
+    stop_command_within(engine, STOP_JOIN_TIMEOUT)
+}
+
+/// Stop with an explicit join deadline (the wire `stop` uses
+/// [`STOP_JOIN_TIMEOUT`]; tests pass a short one for a wedged worker).
+///
+/// The join is bounded: this control loop is single-threaded, so an unbounded
+/// join would let one wedged worker block `status`/`pause` forever. On
+/// timeout the handle goes back into `engine.worker`, `running` stays true,
+/// and the reply is `ok:0` — a later `stop` sets the flag again and retries
+/// the join, and `status` keeps reporting the worker as running meanwhile.
+fn stop_command_within(engine: &mut Engine, timeout: Duration) -> String {
     engine.stop.store(true, Ordering::SeqCst);
-    engine.armed_record = None;
     if let Some(handle) = engine.worker.take() {
-        let _ = handle.join();
+        let deadline = Instant::now() + timeout;
+        loop {
+            if handle.is_finished() {
+                let _ = handle.join();
+                break;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                engine.worker = Some(handle);
+                return error_line("the video worker did not stop in time");
+            }
+            thread::sleep(STOP_POLL_INTERVAL.min(deadline - now));
+        }
     }
+    engine.armed_record = None;
     {
         let mut inner = lock(&engine.shared);
         inner.running = false;
@@ -1690,9 +1724,11 @@ fn parse_source(
             let width = optional_u32(source, "width")?.unwrap_or(320);
             let height = optional_u32(source, "height")?.unwrap_or(240);
             let fps = optional_fps(source)?.unwrap_or(FrameRate::hz(30));
-            // The design's default: a finite pattern is easier to reason about
-            // than an endless one, and a caller can say how many it wants.
-            let frames = optional_u64(source, "frames")?.or(Some(30));
+            // No `frames` means open-ended: a bare `{kind:"test"}` preview
+            // (Studio's default) must keep producing frames until stopped,
+            // not hit EOF after a second. A caller that wants a finite
+            // pattern says how many frames it wants.
+            let frames = optional_u64(source, "frames")?;
             validate_dimensions(width, height)?;
             Ok(SourceSpec::Test {
                 width,
@@ -1712,6 +1748,10 @@ fn parse_source(
             let config = publish.get(id).ok_or_else(|| {
                 format!("unknown publish source {id:?}; name it in the plan's \"sources\"")
             })?;
+            // The catalog was validated when the plan named it; re-check the
+            // copied shape here too, so a catalog built any other way cannot
+            // smuggle oversized dimensions into a source.
+            validate_dimensions(config.width, config.height)?;
             Ok(SourceSpec::Publish {
                 id: id.to_string(),
                 width: config.width,
@@ -1965,7 +2005,6 @@ fn parse_publish_sources(plan: &Map<String, Value>) -> Result<PublishCatalog, St
         let height = optional_u32(object, "height")?
             .ok_or_else(|| format!("publish source {id:?} needs a \"height\""))?;
         let fps = optional_fps(object)?.unwrap_or(FrameRate::hz(30));
-        validate_dimensions(width, height)?;
         let mut source_plan = parse_inserts(object)?;
         source_plan.geometry = parse_geometry(object)?;
         source_plan.repair();
@@ -1976,15 +2015,17 @@ fn parse_publish_sources(plan: &Map<String, Value>) -> Result<PublishCatalog, St
                 ));
             }
         }
-        catalog.insert(
-            id.clone(),
-            PublishConfig {
-                width,
-                height,
-                fps,
-                plan: source_plan,
-            },
-        );
+        let config = PublishConfig {
+            width,
+            height,
+            fps,
+            plan: source_plan,
+        };
+        // Validate the built config itself, so every catalog entry carries a
+        // bounded shape before a listener or a source is built from it.
+        validate_dimensions(config.width, config.height)
+            .map_err(|error| format!("publish source {id:?}: {error}"))?;
+        catalog.insert(id.clone(), config);
     }
     Ok(catalog)
 }
@@ -2488,13 +2529,35 @@ fn value_to_bool(value: &Value) -> Result<bool, String> {
     Err("\"bypass\" must be a boolean or 0/1".to_string())
 }
 
-/// Reject a zero dimension before a source is built.
+/// The largest width or height a source may name: geometry's own cap.
+const MAX_SOURCE_DIMENSION: u32 = 16_384;
+
+/// The most pixels a source frame may carry: 67,108,864 pixels is a 256 MiB
+/// RGBA frame at 4 bytes per pixel — already generous, and bounded.
+const MAX_SOURCE_PIXELS: u64 = 67_108_864;
+
+/// Reject a zero or oversized dimension before a source is built, so a
+/// crafted header or plan cannot force a giant allocation downstream.
 fn validate_dimensions(width: u32, height: u32) -> Result<(), String> {
     if width == 0 || height == 0 {
-        Err("the source needs a non-zero width and height".to_string())
-    } else {
-        Ok(())
+        return Err("the source needs a non-zero width and height".to_string());
     }
+    if width > MAX_SOURCE_DIMENSION || height > MAX_SOURCE_DIMENSION {
+        return Err(format!(
+            "the source width and height must each be at most {MAX_SOURCE_DIMENSION} pixels (got {width}x{height})"
+        ));
+    }
+    let pixels = u64::from(width)
+        .checked_mul(u64::from(height))
+        .ok_or_else(|| {
+            format!("the source dimensions {width}x{height} overflow the pixel limit")
+        })?;
+    if pixels > MAX_SOURCE_PIXELS {
+        return Err(format!(
+            "the source is too large: {width}x{height} is {pixels} pixels, over the {MAX_SOURCE_PIXELS} pixel limit"
+        ));
+    }
+    Ok(())
 }
 
 // --- reply helpers ----------------------------------------------------------
@@ -4141,6 +4204,49 @@ mod tests {
     }
 
     #[test]
+    fn a_stop_that_times_out_keeps_the_worker_for_a_retry() {
+        let mut engine = Engine::new();
+        {
+            let mut inner = lock(&engine.shared);
+            inner.running = true;
+        }
+        // A wedged worker: it only finishes when the test releases it.
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        engine.worker = Some(thread::spawn(move || {
+            let _ = released.recv();
+        }));
+
+        let refused = reply(&stop_command_within(
+            &mut engine,
+            Duration::from_millis(100),
+        ));
+        assert_eq!(refused["ok"], 0, "timed-out stop: {refused}");
+        assert!(refused["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("did not stop in time"));
+        assert!(engine.worker.is_some(), "the handle goes back for a retry");
+        {
+            let inner = lock(&engine.shared);
+            assert!(inner.running, "still running while the worker is wedged");
+        }
+        assert!(engine.is_running());
+        let status = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"status"}"#,
+        ));
+        assert_eq!(status["running"], true, "status stays truthful: {status}");
+
+        // Released, a retry stops it on the fast path, exactly as before.
+        release.send(()).expect("release the wedged worker");
+        let stopped = reply(&stop_command_within(&mut engine, Duration::from_secs(2)));
+        assert_eq!(stopped["ok"], 1, "retry stop: {stopped}");
+        assert_eq!(stopped["running"], false);
+        assert!(engine.worker.is_none(), "the joined handle is gone");
+        assert!(!lock(&engine.shared).running);
+    }
+
+    #[test]
     fn a_param_clamps_and_bypass_moves() {
         let dir = temp_dir("param");
         let mut engine = Engine::new();
@@ -4234,6 +4340,101 @@ mod tests {
             .as_str()
             .unwrap_or("")
             .contains("max_height"));
+    }
+
+    #[test]
+    fn a_test_source_without_frames_is_open_ended() {
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {"source": {"kind": "test", "width": 4, "height": 4, "fps": 30}}
+        })
+        .to_string();
+        let planned = reply(&handle_line(&mut engine, &plan));
+        assert_eq!(planned["ok"], 1, "plan reply: {planned}");
+        match engine.source.as_ref() {
+            Some(SourceSpec::Test { frames, .. }) => {
+                assert_eq!(*frames, None, "no frames field means open-ended");
+            }
+            other => panic!("expected a test source: {other:?}"),
+        }
+
+        // An explicit count stays finite, unchanged.
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {"source": {"kind": "test", "width": 4, "height": 4, "fps": 30, "frames": 7}}
+        })
+        .to_string();
+        assert_eq!(reply(&handle_line(&mut engine, &plan))["ok"], 1);
+        match engine.source.as_ref() {
+            Some(SourceSpec::Test { frames, .. }) => assert_eq!(*frames, Some(7)),
+            other => panic!("expected a test source: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn oversized_source_dimensions_are_refused() {
+        // The ceiling itself, at and over each edge.
+        assert!(validate_dimensions(1, 1).is_ok());
+        assert!(
+            validate_dimensions(16_384, 4_096).is_ok(),
+            "exactly the cap"
+        );
+        assert!(
+            validate_dimensions(8_192, 8_192).is_ok(),
+            "exactly the pixels"
+        );
+        assert!(validate_dimensions(0, 10).is_err());
+        let side = validate_dimensions(16_385, 10).expect_err("width over the side cap");
+        assert!(side.contains("16384"), "side error names the cap: {side}");
+        assert!(
+            validate_dimensions(10, 16_385).is_err(),
+            "height over the side cap"
+        );
+        let pixels = validate_dimensions(16_384, 4_097).expect_err("one row over");
+        assert!(
+            pixels.contains("pixel"),
+            "pixel error explains itself: {pixels}"
+        );
+        assert!(
+            validate_dimensions(u32::MAX, u32::MAX).is_err(),
+            "the largest header is refused, not wrapped"
+        );
+
+        // Every entry path goes through the same ceiling.
+        let mut engine = Engine::new();
+        for (label, plan) in [
+            (
+                "test",
+                json!({"cmd": "video", "action": "plan", "plan": {
+                    "source": {"kind": "test", "width": 16385, "height": 2, "frames": 1}
+                }}),
+            ),
+            (
+                "ffmpeg",
+                json!({"cmd": "video", "action": "plan", "plan": {
+                    "source": {"kind": "ffmpeg", "path": "/nonexistent/clip.mp4",
+                               "width": 16384, "height": 8192, "fps": 30}
+                }}),
+            ),
+            (
+                "publish",
+                json!({"cmd": "video", "action": "plan", "plan": {
+                    "sources": {"cam": {"kind": "publish", "width": 16384, "height": 8192}},
+                    "source": {"kind": "test", "width": 4, "height": 4, "frames": 1}
+                }}),
+            ),
+        ] {
+            let refused = reply(&handle_line(&mut engine, &plan.to_string()));
+            assert_eq!(refused["ok"], 0, "{label}: {refused}");
+            let error = refused["error"].as_str().unwrap_or("");
+            assert!(
+                error.contains("16384") || error.contains("pixel"),
+                "{label} error names the limit: {error}"
+            );
+        }
     }
 
     #[test]
@@ -5424,24 +5625,24 @@ mod tests {
         }
         assert!(before >= 1, "the worker wrote {before} frame(s)");
 
-        // Dimensions no frame can hold fail in `FfmpegSource::new` before it
-        // spawns, so the failure is deterministic and needs no ffmpeg.
-        let switch = json!({
-            "cmd": "video",
-            "action": "switch",
-            "source": {
-                "kind": "ffmpeg",
-                "path": "/nonexistent/switch.mp4",
-                "width": 4_294_967_295u32,
-                "height": 4_294_967_295u32,
-                "fps": 30
-            },
-            "transition": {"kind": "cut"}
-        })
-        .to_string();
-        let replied = reply(&handle_line(&mut engine, &switch));
-        assert_eq!(replied["ok"], 1, "switch reply: {replied}");
-        assert_eq!(replied["queued"], true);
+        // A target that passes parsing but fails to build in the worker: a
+        // publish id the hub has not bound. Queued directly, exactly as the
+        // worker takes it, so the failure is deterministic and needs no
+        // ffmpeg. (Oversized dimensions are refused at parse time instead;
+        // see `oversized_source_dimensions_are_refused`.)
+        {
+            let mut inner = lock(&engine.shared);
+            inner.switch_request = Some(SwitchRequest {
+                source: SourceSpec::Publish {
+                    id: "missing-cam".to_string(),
+                    width: 4,
+                    height: 4,
+                    fps: FrameRate::hz(30),
+                },
+                transition: SwitchTransition::cut(),
+                at_end: false,
+            });
+        }
 
         let deadline = Instant::now() + Duration::from_secs(3);
         let mut saw_error = false;
