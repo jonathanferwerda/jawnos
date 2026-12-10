@@ -375,6 +375,30 @@ subs::db_query('delete from guide_turn');
 		'my birthday counts from the saved date');
 }
 
+# ---- the speech voice --------------------------------------------------------
+{
+	local *subs::say_voices = sub {
+		return (
+			{ value => 'piper-libritts', label => 'LibriTTS-R - US' },
+			{ value => 'piper-ljspeech', label => 'LJSpeech - US female' },
+			{ value => 'piper-alba', label => 'Alba - UK female' },
+		);
+	};
+	my $got = help::speech_voice_plan('change the speech back to aura2 or libritts');
+	is($got && $got->{'action'}, 'set_speech_voice',
+		'a known voice later in the spoken list is picked');
+	is($got && $got->{'value'}, 'piper-libritts', 'libritts names the LibriTTS voice');
+	$got = help::speech_voice_plan('switch the voice to alba');
+	is($got && $got->{'value'}, 'piper-alba', 'the voice shape reads too');
+	$got = help::speech_voice_plan('change the speech to aura2');
+	is($got && $got->{'action'}, 'say', 'an unknown voice is answered, not guessed');
+	like($got && $got->{'text'}, qr/LibriTTS-R/, 'and the answer names the voices there are');
+	is(help::speech_voice_plan('turn the volume up'), undef,
+		'a volume turn is not a voice turn');
+	is(help::speech_voice_plan('what is the weather'), undef,
+		'an unrelated question stays with the model');
+}
+
 # A general analytical question never takes the timeofday-only branch.
 {
 	local *subs::data_catalog_table = sub { undef };

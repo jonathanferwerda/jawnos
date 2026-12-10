@@ -502,12 +502,17 @@ function helpDoAction(a, cb, turn, panel) {
 		return;
 	}
 	if (a.action === 'close_windows') {
-		// The window agent implements appWindowsCloseAll; a build without it
-		// declines rather than pretending a window was shut.
-		if (typeof appWindowsCloseAll === 'function') {
+		// The stack helper is jawnAppWindowsCloseAll(app): an empty app
+		// closes every window in the tab. (appWindowsCloseAll is the console
+		// command's name, not a global; checking it made this verb always
+		// decline.) A build without the helper declines rather than
+		// pretending a window was shut.
+		if (typeof jawnAppWindowsCloseAll === 'function') {
+			var target = a.all ? '' : (a.app || '');
 			var closed = a.all ? 'the open windows' : (a.app ? ('the ' + a.app + ' window') : 'the window');
 			try {
-				appWindowsCloseAll(a.app || '', !!a.all);
+				var presses = jawnAppWindowsCloseAll(target);
+				if (!presses) { cb('There is no such window to close.', '', { ok: false }); return; }
 				cb('Closed ' + closed + '.', 'Done — I closed ' + closed + '.', { ok: true });
 			} catch (e) { cb('I could not close that window.', '', { ok: false }); }
 			return;

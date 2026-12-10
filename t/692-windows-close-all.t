@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/windows/03_stack.js public/js/manager/websocket/00_console_router.js public/js/manager/manager/05_start_menu.js
+# tests-for: public/js/manager/windows/03_stack.js public/js/manager/websocket/00_console_router.js public/js/manager/manager/05_start_menu.js public/js/manager/help.js
 # covers:    Closing every window at once, and opening the start menu, from the
 #           console. jawnAppWindowsCloseAll() takes the open .wind set before the
 #           first press and closes each by its own close button, named by
@@ -48,6 +48,15 @@ my ($close_cmd) = $router =~ /(appWindowsCloseAll:\s*function.*?\n\t\})/s;
 ok($close_cmd, 'the console close-all action body is found');
 like($close_cmd, qr/jawnAppWindowsCloseAll\(/, 'it calls the stack helper');
 like($router, qr/appWindowCloser:\s*function/, 'the single-window console action is intact');
+
+# The Guide's close_windows verb calls the same stack helper. It used to
+# check for a global appWindowsCloseAll (the console command's name, never a
+# function), so the verb always declined and the model narrated a refusal.
+my $help_js = source('public/js/manager/help.js');
+like($help_js, qr/typeof jawnAppWindowsCloseAll === 'function'/,
+	'the guide close_windows verb looks for the stack helper');
+like($help_js, qr/jawnAppWindowsCloseAll\(target\)/,
+	'and calls it with the window to close');
 
 # startMenuToggle is a global function; the console now names it too so a
 # spoken or scripted turn can open the menu.

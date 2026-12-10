@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5040 - guide: twin timer dedupe, a working close_windows, and the speech voice switch
+- guide: deterministic answers for today's usual-time, dining-out and birthday turns
 - v0.1.5039 - engines: retry a timed-out video stop once, gate publish frame sizes, abort takes on a gone disk writer, and follow stopped seeks in the preview
 - v0.1.5038 - Stage video: write every mvo alias, including the uuid
 - v0.1.5037 - voice: show the fallback voice, log a cloud failure, and clear the trunk gate

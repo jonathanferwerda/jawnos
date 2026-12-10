@@ -134,6 +134,26 @@ is($out->[0]{'ends_at'}, $NOW + 120_000, 'from now');
 is($notes_out->[0]{'silent'}, 1, 'the start route keeps silent');
 is($notes_out->[0]{'kind'}, 'notification', 'and keeps the notification kind');
 
+# --- a twin start reuses the running row ---------------------------------------
+# The Guide asked for the same shower reminder twice in one breath and both
+# fired; the second start now finds the first row and writes nothing new.
+{
+	my $existing = subs::clock_normalize_timer({
+		uuid => 'already-there', label => 'Tea', seconds => 30, silent => 1,
+		kind => 'notification', state => 'running',
+		started_at => $NOW, ends_at => $NOW + 30_000, machines => [],
+	});
+	my ($st, $timers_out, $notes2) = run_route(
+		{ seconds => 30, silent => '1', kind => 'notification' }, [], [ $existing ]);
+	is($st->{'ok'}, 1, 'a twin notification start still succeeds');
+	is(scalar @{$notes2}, 0, '...but writes nothing new: the running row already there is the twin');
+
+	($st, $timers_out, $notes2) = run_route(
+		{ seconds => 30, silent => '1', kind => 'notification', label => 'Coffee' },
+		[], [ $existing ]);
+	is(scalar @{$notes2}, 2, 'a different label still starts its own notification');
+}
+
 # --- restore recomputes ends_at but keeps silent and kind --------------------
 my $done = subs::clock_normalize_timer({
 	uuid => 'restore-me', label => 'Stretch', seconds => 120, state => 'done',

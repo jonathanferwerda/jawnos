@@ -3321,6 +3321,61 @@ sub _volume_intent_plan {
 	return undef;
 }
 
+# ---- the speech voice --------------------------------------------------------
+# "change the speech back to libritts", "switch the voice to alba" are a
+# closed shape over the house's own voice list (subs::say_voices, picked by
+# the misc say_voice setting Configure writes). The model answered one such
+# turn by saying no switch exists, although LibriTTS is in the list. A
+# candidate the house does not hold ("aura2") still gets a said answer -
+# naming the voices there are - rather than silence or a guessed set. The
+# write itself is the controller's, like the birthday save; this plan only
+# names the voice.
+sub speech_voice_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $norm = _data_plan_normal($question);
+	return undef unless length $norm;
+	return undef unless $norm =~ /(?<![a-z0-9])(?:change|switch|set|put)\s+(?:the\s+|my\s+)?(?:speech(?:\s+voice)?|voice)\s+(?:back\s+)?to\s+(.+)$/;
+	my $rest = $1;
+	$rest =~ s/^\s+|\s+$//g;
+	$rest =~ s/\s+please$//;
+	return undef unless length $rest;
+	my @voices = sort { ($a->{'value'} // '') cmp ($b->{'value'} // '') }
+		grep { ref $_ eq 'HASH' && length($_->{'value'} // '') }
+		eval { &subs::say_voices() };
+	return undef unless @voices;
+	# The person's own separators first, then the voice list's own words, so
+	# "aura2 or libritts" tries each name in the order spoken.
+	my @candidates = grep { length $_ }
+		map { my $c = lc $_; $c =~ s/^\s+|\s+$//g; $c =~ s/^(?:the|a|an)\s+//; $c }
+		split /\s+(?:or|,)\s+|\s*\/\s*/, $rest;
+	my $match_voice = sub {
+		my ($cand) = @_;
+		foreach my $v (@voices) {
+			my $value = lc($v->{'value'});
+			my $label = lc($v->{'label'} // '');
+			return $v if index($cand, $value) >= 0;
+			# A bare engine word names its voice only when one voice carries
+			# it ("libritts" for piper-libritts; "us" alone is too thin).
+			my ($base) = $value =~ /-([^-\s]+)$/;
+			return $v if defined $base && length($base) >= 4 && index($cand, $base) >= 0;
+			return $v if length $label && index("$cand", substr($label, 0, 8)) == 0;
+		}
+		return undef;
+	};
+	foreach my $cand (@candidates) {
+		my $v = $match_voice->($cand);
+		next unless ref $v eq 'HASH';
+		return { action => 'set_speech_voice', value => $v->{'value'}, label => ($v->{'label'} // $v->{'value'}), final => 1 };
+	}
+	my @labels = map { $_->{'label'} } @voices;
+	return {
+		action => 'say', final => 1,
+		text => 'There is no speech voice called "' . $candidates[0] . '" here. The speech voices are: '
+			. join('; ', @labels) . '.',
+	};
+}
+
 # ---- transport -------------------------------------------------------------
 # A bare control ("play", "pause", "resume"/"unpause", "stop", "next",
 # "previous") is the player's transport step, not a search. "next/previous

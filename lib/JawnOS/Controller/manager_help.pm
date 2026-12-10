@@ -767,6 +767,69 @@ sub action_34818 {
 			});
 			return;
 		}
+		# A speech voice change is a setting write on this machine, not a
+		# browser action: save it here and answer in words, so a model turn
+		# cannot claim there is no switch (or claim one it did not flip).
+		my $voice_plan = eval { &help::speech_voice_plan($question) };
+		if (ref $voice_plan eq 'HASH' && ($voice_plan->{'action'} // '') eq 'set_speech_voice'
+			&& length($voice_plan->{'value'} // '')) {
+			my $saved = eval { &subs::setting_setter({
+				app => 'misc', setting => 'say_voice', value => $voice_plan->{'value'},
+			}) };
+			if ($saved) {
+				my $text = 'Speech voice set to ' . ($voice_plan->{'label'} // $voice_plan->{'value'}) . '.';
+				my $turn = &subs::guide_turn_open({
+					surface => 'act',
+					path => 'intent',
+					device => $device,
+					person => $person,
+					conversation => $conversation,
+					topic => $topic,
+					window_app => $window_app,
+					question => $question,
+					answer => $text,
+					model => 'intent',
+					latency_ms => &subs::rightNow() - $started,
+					action => 'say',
+					action_ok => 1,
+					outcome => 'ran',
+				});
+				&subs::guide_turn_prune() if int(rand(25)) == 0;
+				$c->render(json => {
+					action => { action => 'say', text => $text },
+					turn => $turn,
+					final => 1,
+				});
+				return;
+			}
+		}
+		elsif (ref $voice_plan eq 'HASH' && ($voice_plan->{'action'} // '') eq 'say'
+			&& length($voice_plan->{'text'} // '')) {
+			my $text = $voice_plan->{'text'};
+			my $turn = &subs::guide_turn_open({
+				surface => 'act',
+				path => 'intent',
+				device => $device,
+				person => $person,
+				conversation => $conversation,
+				topic => $topic,
+				window_app => $window_app,
+				question => $question,
+				answer => $text,
+				model => 'intent',
+				latency_ms => &subs::rightNow() - $started,
+				action => 'say',
+				action_ok => 1,
+				outcome => 'ran',
+			});
+			&subs::guide_turn_prune() if int(rand(25)) == 0;
+			$c->render(json => {
+				action => { action => 'say', text => $text },
+				turn => $turn,
+				final => 1,
+			});
+			return;
+		}
 		# A last-time or a span read runs its own query and answers with a said
 		# line. It sits before the cache and the learned fast path so a stale
 		# cached failure or a learned recall cannot preempt the deterministic read.

@@ -653,6 +653,20 @@ sub action_23058 {
 				machines => $machines,
 				created => $now,
 			});
+			# The Guide's step loop can ask for the same start twice in one
+			# breath (today's shower reminder arrived twice, a second apart,
+			# and both fired): an identical running row in the same list is
+			# already started, so reuse it instead of pushing a twin - and
+			# do not start its linked appointment a second time either.
+			my $pool = ($timer->{'kind'} || '') eq 'notification' ? $notifications : $timers;
+			my $machines_key = join("\x1f", sort @{ $timer->{'machines'} || [] });
+			my ($twin) = grep {
+				($_->{'state'} || '') eq 'running'
+				&& lc($_->{'label'} || '') eq lc($timer->{'label'} || '')
+				&& abs(($_->{'ends_at'} || 0) - ($timer->{'ends_at'} || 0)) <= 2000
+				&& join("\x1f", sort @{ $_->{'machines'} || [] }) eq $machines_key
+			} @{$pool};
+			$app = '' if $twin;
 			# A regular timer starts its linked appointment with the countdown. A
 			# notification only carries the app and starts it when the notice fires
 			# (clock_timer_finish), so it stores no appt_uuid here.
@@ -671,7 +685,10 @@ sub action_23058 {
 					$timer->{'appt_uuid'} = $started->{'uuid'} if $started->{'uuid'};
 				}
 			}
-			if (($timer->{'kind'} || '') eq 'notification') {
+			if ($twin) {
+				$timer = $twin;
+			}
+			elsif (($timer->{'kind'} || '') eq 'notification') {
 				push @{$notifications}, $timer;
 				$notifications_changed = 1;
 			}
