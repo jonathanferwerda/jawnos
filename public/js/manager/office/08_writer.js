@@ -12,6 +12,23 @@
 var officeWriterEdit = null; // {uuid, version, title, model, dirty, saving, queued, queuedDirty, conflict, dirtySince, saveTimer, activeBlockId, exporting}
 var officeWriterEditing = null; // {el, blockId, itemIndex}
 var officeWriterPendingSaveCallbacks = [];
+var officeWriterZoom = 1;
+var officeWriterVariables = { list: [], tokens: {} };
+
+// Ctrl+wheel / pinch zoom on the page (officeAttachPinchZoom, office.js):
+// scales the page width in place, no re-render, so caret and scroll hold.
+function officeWriterSetZoom(zoom) {
+	var z = Math.max(0.4, Math.min(3, Number(zoom) || 1));
+	z = Math.round(z * 1000) / 1000;
+	if (z === officeWriterZoom) { return; }
+	officeWriterZoom = z;
+	var page = document.querySelector('#office_writer_mount .office_writer_page');
+	if (page) {
+		var baseW = Number(page.getAttribute('data-base-w')) || 794;
+		page.style.width = (baseW * z) + 'px';
+		page.style.minWidth = (280 * z) + 'px';
+	}
+}
 
 function officeWriterMm(value, fallback, allowZero) {
 	var n = Number(value);
@@ -77,6 +94,16 @@ function officeWriterLoadDocument(uuid, onDone) {
 			var picker = $('.office_writer_docs');
 			if (picker.length) { picker.val(officeWriterEdit.uuid); }
 			if (typeof officeRemember == 'function') { officeRemember('writer', officeWriterEdit.uuid); }
+			officeWriterVariables = { list: [], tokens: {} };
+			if (typeof officeFetchVariables == 'function') {
+				var loadedUuid = officeWriterEdit.uuid;
+				officeFetchVariables(loadedUuid, function(vars) {
+					officeWriterVariables = vars;
+					if (officeWriterEdit && officeWriterEdit.uuid === loadedUuid) {
+						officeWriterRender();
+					}
+				});
+			}
 			done(true);
 		},
 		error: function(xhr) {
@@ -192,12 +219,17 @@ function officeWriterWrapRun(node, tag) {
 	return el;
 }
 
-function officeWriterRenderRuns(container, runs) {
+// Display shows $variables resolved; raw=true (the edit surface) shows the
+// stored tokens, so committing an edit can never bake a value over a token.
+function officeWriterRenderRuns(container, runs, raw) {
 	var list = Array.isArray(runs) ? runs : [];
 	var hasText = false;
 	list.forEach(function(run) {
 		var runObj = run || {};
 		var text = (runObj.t !== undefined && runObj.t !== null) ? String(runObj.t) : '';
+		if (!raw && typeof officeVarResolveText == 'function') {
+			text = officeVarResolveText(text, (typeof officeWriterVariables !== 'undefined' && officeWriterVariables) ? officeWriterVariables.tokens : {});
+		}
 		if (text) { hasText = true; }
 		var node = document.createTextNode(text);
 		if (runObj.b) { node = officeWriterWrapRun(node, 'strong'); }
@@ -457,8 +489,64 @@ function officeWriterRenderToolbar() {
 	bar.appendChild(reload);
 	bar.appendChild(officeWriterToolbarButton('office_writer_export', jawnosT('Export DOCX')));
 	bar.appendChild(officeWriterToolbarButton('office_writer_attach', jawnosT('Attach to email')));
+	bar.appendChild(officeWriterToolbarButton('office_writer_variables', jawnosT('Variables')));
+	var variablesPanel = document.createElement('div');
+	variablesPanel.className = 'office_writer_variables_panel office_sheet_variables_panel';
+	variablesPanel.style.display = 'none';
+	variablesPanel.style.flex = '1 1 100%';
+	bar.appendChild(variablesPanel);
 	return bar;
 }
+
+function officeWriterVariablesPopulate() {
+	var panel = $('#office_writer_mount .office_writer_variables_panel').first();
+	if (!panel.length) { return; }
+	panel.empty();
+	var list = (officeWriterVariables && Array.isArray(officeWriterVariables.list)) ? officeWriterVariables.list : [];
+	list.forEach(function(item) {
+		if (!item || typeof item.name !== 'string' || !item.name) { return; }
+		var chip = document.createElement('button');
+		chip.type = 'button';
+		chip.className = 'hover office_sheet_variable_chip';
+		chip.setAttribute('data-name', item.name);
+		chip.textContent = item.name;
+		if (item.value) {
+			chip.setAttribute('title', String(item.value));
+			var val = document.createElement('span');
+			val.className = 'office_sheet_variable_value';
+			val.textContent = String(item.value);
+			chip.appendChild(val);
+		}
+		panel.append(chip);
+	});
+	if (!list.length) {
+		var empty = document.createElement('p');
+		empty.className = 'office_note';
+		empty.textContent = jawnosT('No variables are available for this document.');
+		panel.append(empty);
+	}
+}
+
+function officeWriterInsertVariable(name) {
+	if (!officeWriterEditing || !officeWriterEditing.el) {
+		officeStatus(jawnosT('Click some text first, then insert the variable.'), true);
+		return;
+	}
+	try { document.execCommand('insertText', false, String(name || '')); }
+	catch (e) {}
+	officeWriterSyncToolbar();
+}
+
+$(document).on('click', '#office_writer_mount .office_writer_variables', function() {
+	var panel = $('#office_writer_mount .office_writer_variables_panel').first();
+	if (!panel.length) { return; }
+	officeWriterVariablesPopulate();
+	panel.toggle();
+});
+
+$(document).on('click', '#office_writer_mount .office_sheet_variable_chip', function() {
+	officeWriterInsertVariable($(this).attr('data-name') || '');
+});
 
 function officeWriterSyncToolbar() {
 	var state = officeWriterEdit;
@@ -492,8 +580,10 @@ function officeWriterRender() {
 	var pageInfo = officeWriterPageOf(model);
 	var page = document.createElement('div');
 	page.className = 'office_writer_page';
-	page.style.width = (pageInfo.wMm * 3.7795) + 'px';
-	page.style.minWidth = '280px';
+	var basePageW = pageInfo.wMm * 3.7795;
+	page.setAttribute('data-base-w', String(basePageW));
+	page.style.width = (basePageW * officeWriterZoom) + 'px';
+	page.style.minWidth = (280 * officeWriterZoom) + 'px';
 	page.style.minHeight = (pageInfo.hMm * 3.7795) + 'px';
 	page.style.padding = (pageInfo.marginMm.t * 3.7795) + 'px '
 		+ (pageInfo.marginMm.r * 3.7795) + 'px '
@@ -523,6 +613,10 @@ function officeWriterRender() {
 		page.appendChild(footer);
 	}
 	mount.empty().append(officeWriterRenderToolbar()).append(page);
+	if (typeof officeAttachPinchZoom == 'function' && mount[0] && !mount[0].dataset.zoomWired) {
+		mount[0].dataset.zoomWired = '1';
+		officeAttachPinchZoom(mount[0], function(factor) { officeWriterSetZoom(officeWriterZoom * factor); });
+	}
 	officeWriterSyncToolbar();
 	if (body.length) {
 		body.scrollTop(scrollTop);
@@ -660,6 +754,17 @@ function officeWriterBeginEdit(el) {
 		blockId: el.getAttribute('data-block-id') || '',
 		itemIndex: isFinite(itemIndexRaw) ? itemIndexRaw : -1
 	};
+	// Show the stored tokens while editing (the page showed them resolved).
+	var editBlock = officeWriterFindBlockById(officeWriterEditing.blockId);
+	if (editBlock) {
+		el.textContent = '';
+		if (officeWriterEditing.itemIndex >= 0 && editBlock.type === 'list' && Array.isArray(editBlock.items) && editBlock.items[officeWriterEditing.itemIndex]) {
+			officeWriterRenderRuns(el, editBlock.items[officeWriterEditing.itemIndex].runs || [], true);
+		}
+		else if (editBlock.type !== 'list') {
+			officeWriterRenderRuns(el, editBlock.runs || [], true);
+		}
+	}
 	el.setAttribute('contenteditable', 'true');
 	state.activeBlockId = officeWriterEditing.blockId;
 	officeWriterMoveCaretToEnd(el);

@@ -14,6 +14,14 @@ $(document).on('click', '.office_tab', function() {
 	officeOpenStartFor(kind);
 });
 
+// The loose-files list lives in the ribbon now: hidden until Files is
+// pressed, then shown as a panel over the preview; choosing a file closes it.
+$(document).on('click', '#office_files_toggle', function() {
+	var root = $('#office');
+	var open = root.toggleClass('files_open').hasClass('files_open');
+	$(this).attr('aria-expanded', open ? 'true' : 'false');
+});
+
 $(document).on('click', '#office_new', function() {
 	officeNewBlank(officeSurfaceFilter || officeActiveKind());
 });
@@ -48,6 +56,8 @@ $(document).on('click', '#office_save', function() {
 
 $(document).on('click', '.office_file_row', function() {
 	var row = $(this);
+	$('#office').removeClass('files_open');
+	$('#office_files_toggle').attr('aria-expanded', 'false');
 	officePreviewLoad(
 		row.attr('data-file'),
 		row.attr('data-type') || 'office',

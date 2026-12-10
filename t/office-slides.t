@@ -83,6 +83,8 @@ var chartAddSeries = ctx.officeSlidesChartAddSeries;
 var chartDeleteCategory = ctx.officeSlidesChartDeleteCategory;
 var chartDeleteSeries = ctx.officeSlidesChartDeleteSeries;
 var chartSetValue = ctx.officeSlidesChartSetValue;
+var varResolve = ctx.officeVarResolveText;
+var varCanonical = ctx.officeVarCanonical;
 
 var fail = 0;
 function ok(cond, label) { console.log((cond ? 'ok   ' : 'FAIL ') + label); if (!cond) fail++; }
@@ -248,6 +250,15 @@ var posSan = sanitize({ slides: [ { shapes: [ { type: 'text', text: 'hi', pos: {
 	{ type: 'text', text: 'bye', pos: { x: 'a', y: 0, w: 1, h: 1 } } ] } ] });
 eq(posSan.slides[0].shapes[0].pos.x, 0.5, 'sanitize clamps an out-of-range pos');
 ok(!posSan.slides[0].shapes[1].pos, 'and drops a non-numeric pos');
+
+// variables display resolution (Writer/Presentation share these helpers)
+eq(varCanonical('$Cigarette', 'duration'), '$cigarette->duration', 'canonical app is unformatted like the server');
+eq(varCanonical('${Self}', 'name'), '$self->name', 'braced self canonicalises');
+var varTokens = { '$cigarette->duration': '5 minutes', '$self->name': 'Ada' };
+eq(varResolve('Lasts $cigarette->duration; today', varTokens), 'Lasts 5 minutes today', 'a token resolves in prose');
+eq(varResolve('Dear ${Self}->name;', varTokens), 'Dear Ada', 'braced mixed-case tokens resolve too');
+eq(varResolve('Costs $unknown->thing;', varTokens), 'Costs $unknown->thing;', 'an unknown token stays verbatim');
+eq(varResolve('plain text', varTokens), 'plain text', 'text without tokens is untouched');
 
 console.log(fail ? ('FAILURES ' + fail) : 'ALL OK');
 process.exit(fail ? 1 : 0);

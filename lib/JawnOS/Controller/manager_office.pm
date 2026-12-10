@@ -1530,8 +1530,11 @@ sub action_99969 {
 	$c->render(json => { status => 'ok', documents => $documents });
 }
 
-# GET /manager/office_app/variables — the variable names a document's sheet
-# text can say in its context, plus the cells whose text resolves there.
+# GET /manager/office_app/variables — the variable names a document's text
+# can say in its context, plus the tokens (and sheet cells) whose text
+# resolves there. Writer and Presentation documents scan their text for
+# tokens the same way sheet formulas do, so $app->setting; displays resolved
+# on every surface while the stored model keeps the token.
 sub action_99970 {
 	my $c = shift;
 	unless (eval { require JawnOS::Office::Store; 1 }) {
@@ -1549,9 +1552,11 @@ sub action_99970 {
 		return;
 	}
 	my $appointment_uuid = $doc->{'appointment_uuid'};
+	my $doc_kind = ($doc->{'kind'} || '');
+	$doc_kind = 'sheet' unless $doc_kind =~ /^(?:writer|sheet|slides)$/;
 	my $context_string = (defined $appointment_uuid && !ref $appointment_uuid && length $appointment_uuid)
 		? 'document:' . $appointment_uuid
-		: 'template:sheet';
+		: 'template:' . $doc_kind;
 	my $parsed_context = &text_area_context($context_string);
 	my $rows = &text_editor_variables($parsed_context);
 	my @variables;
@@ -1567,6 +1572,27 @@ sub action_99970 {
 	my %cells;
 	my %tokens;
 	my %seen_tokens;
+	# One token scan shared by sheet formulas and Writer/Slides prose: find
+	# $app->setting tokens, canonicalise the app the way the sheet path does,
+	# and resolve each unseen token once in this document's context.
+	my $scan_tokens = sub {
+		my ($text) = @_;
+		return unless defined $text && !ref $text && index($text, '->') >= 0;
+		while ($text =~ /(\$\{[^}&\n]+\}|\$?[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)->([A-Za-z0-9_]+);?/g) {
+			my ($raw_app, $setting) = ($1, $2);
+			my $app = $raw_app;
+			$app =~ s/^\$\{//;
+			$app =~ s/\}$//;
+			$app =~ s/^\$//;
+			my $canonical_app = &subs::unformat_name($app);
+			my $canonical = '$' . $canonical_app . '->' . $setting;
+			next if $seen_tokens{$canonical}++;
+			my ($resolved, $found) = eval { &text_area_magic($canonical . ';', $parsed_context, { plain => 1 }) };
+			next if $@;
+			next unless $found;
+			$tokens{$canonical} = defined $resolved ? "$resolved" : '';
+		}
+	};
 	my $model = $doc->{'model'};
 	if (ref $model eq 'HASH' && ref $model->{'sheets'} eq 'ARRAY') {
 		for my $sheet_idx (0 .. $#{ $model->{'sheets'} }) {
@@ -1580,20 +1606,7 @@ sub action_99970 {
 					if (ref $cell eq 'HASH' && defined $cell->{'f'} && !ref $cell->{'f'}) {
 						my $masked = $cell->{'f'};
 						$masked =~ s/"(?:[^"]|"")*"/""/g;
-						while ($masked =~ /(\$\{[^}&\n]+\}|\$?[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)->([A-Za-z0-9_]+);?/g) {
-							my ($raw_app, $setting) = ($1, $2);
-							my $app = $raw_app;
-							$app =~ s/^\$\{//;
-							$app =~ s/\}$//;
-							$app =~ s/^\$//;
-							my $canonical_app = &subs::unformat_name($app);
-							my $canonical = '$' . $canonical_app . '->' . $setting;
-							next if $seen_tokens{$canonical}++;
-							my ($resolved, $found) = eval { &text_area_magic($canonical . ';', $parsed_context, { plain => 1 }) };
-							next if $@;
-							next unless $found;
-							$tokens{$canonical} = defined $resolved ? "$resolved" : '';
-						}
+						$scan_tokens->($masked);
 					}
 					my $text;
 					if (!ref $cell) {
@@ -1611,6 +1624,28 @@ sub action_99970 {
 				}
 			}
 		}
+	}
+	# Writer blocks and slide shapes carry their text in runs/cells/notes:
+	# walk every string in the model (depth-capped) for tokens to resolve.
+	if (($doc_kind eq 'writer' || $doc_kind eq 'slides') && ref $model eq 'HASH') {
+		my $scanned = 0;
+		my $walk;
+		$walk = sub {
+			my ($value, $depth) = @_;
+			return if $depth > 12 || $scanned > 20000;
+			if (ref $value eq 'ARRAY') {
+				$walk->($_, $depth + 1) for @{ $value };
+				return;
+			}
+			if (ref $value eq 'HASH') {
+				$walk->($value->{$_}, $depth + 1) for keys %{ $value };
+				return;
+			}
+			return if ref $value || !defined $value;
+			$scanned++;
+			$scan_tokens->("$value");
+		};
+		$walk->($model, 0);
 	}
 	$c->render(json => {
 		status    => 'ok',

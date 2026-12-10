@@ -30,17 +30,12 @@
 	data-folder="<%= $folder || '' %>">
 <style>
 	#office {
+		position: relative;
 		box-sizing: border-box; width: 100%; height: 100%; min-height: 0;
 		display: flex; flex-direction: column; gap: 8px; padding: 10px;
 		background: var(--panel); color: var(--ink); font-size: 14px;
 	}
-	#office .office_head {
-		display: flex; align-items: flex-start; justify-content: space-between;
-		gap: 10px; flex-wrap: wrap; flex: 0 0 auto;
-	}
-	#office .office_title { min-width: 0; }
-	#office .office_title h2 { margin: 0 0 2px; font-size: 18px; }
-	#office .office_trust { font-size: 12px; opacity: .72; }
+	#office .office_ribbon_icon { height: 16px; width: 16px; vertical-align: -3px; margin-right: 4px; }
 	#office .office_actions { display: flex; gap: 6px; flex: 0 0 auto; }
 	#office .office_actions button, #office .office_tab, #office .office_file_row {
 		border: 1px solid var(--line); background: var(--panel-2, var(--panel));
@@ -225,7 +220,8 @@
 	#office .office_writer_toolbar_preview button:hover, #office .office_writer_toolbar button:hover { border-color: var(--accent, #3b7ddd); }
 	#office .office_writer_toolbar_preview button:disabled, #office .office_writer_toolbar button:disabled { opacity: .45; cursor: var(--jawnos-cursor-default, default); }
 	#office .office_writer_toolbar_preview select.office_writer_docs, #office .office_writer_toolbar select.office_writer_style { font: inherit; border: 1px solid var(--line); background: var(--panel-2, var(--panel)); color: var(--ink); border-radius: 6px; padding: 3px 6px; max-width: 16em; }
-	#office #office_writer_mount { display: flex; flex-direction: column; align-items: center; min-height: 100%; box-sizing: border-box; background: var(--panel-2, var(--panel)); }
+	#office #office_writer_mount { display: flex; flex-direction: column; align-items: center; min-height: 100%; box-sizing: border-box; background: var(--panel-2, var(--panel)); touch-action: pan-y; }
+	#office .office_slides_stage_wrap { touch-action: pan-y; }
 	#office .office_writer_toolbar { position: sticky; top: 0; z-index: 5; display: flex; gap: 4px; flex-wrap: wrap; align-items: center; padding: 4px; background: var(--panel); border-bottom: 1px solid var(--line); width: 100%; box-sizing: border-box; }
 	#office .office_writer_page { background: #fff; color: #111; box-shadow: 0 1px 6px rgba(0,0,0,.25); margin: 12px auto; box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; line-height: 1.5; }
 	#office .office_writer_header, #office .office_writer_footer { color: #555; font-size: .85em; }
@@ -252,8 +248,14 @@
 	#office .office_writer_page [contenteditable="true"] { outline: 1px dashed var(--accent, #3b7ddd); outline-offset: 2px; }
 	#office .office_unavailable { padding: 18px; max-width: 46em; line-height: 1.5; }
 	#office .office_side {
-		flex: 0 0 250px; min-width: 0; display: flex; flex-direction: column; gap: 4px;
-		border-left: 1px solid var(--line); padding-left: 10px; overflow: auto;
+		display: none; min-width: 0; flex-direction: column; gap: 4px;
+	}
+	#office.files_open .office_side {
+		display: flex; position: absolute; top: 58px; right: 10px; z-index: 60;
+		width: 280px; max-height: 72%; overflow: auto;
+		background: var(--panel); border: 1px solid var(--line);
+		border-radius: calc(var(--jawnos-corner, 12px) * .6);
+		box-shadow: 0 6px 22px rgba(0,0,0,.28); padding: 10px;
 	}
 	#office .office_folder { font-size: 12px; opacity: .72; padding: 2px 0 4px; }
 	#office #office_files { display: flex; flex-direction: column; gap: 3px; }
@@ -266,24 +268,19 @@
 		#office .office_side { flex: 0 0 auto; max-height: 34%; border-left: 0; border-top: 1px solid var(--line); padding: 6px 0 0; }
 	}
 </style>
-	<div class="office_head">
-		<div class="office_title">
-			<h2><%= &subs::ui('Office') %></h2>
-			<div class="office_trust"><%= &subs::ui('Previews are read-only. A PDF can be marked up; Save writes a new copy and never changes this file. New makes a blank document on the surface you choose, and Office reopens on the surface you last used.') %></div>
-		</div>
-	</div>
 	<div class="office_ribbon" role="toolbar" aria-label="<%= &subs::ui('Office') %>">
-		<button id="office_new" class="hover office_ribbon_new" hint="<%= &subs::ui('New blank document') %>"><%= &subs::ui('New') %></button>
-		<button class="office_tab hover" data-surface="writer" hint="<%= &subs::ui('Writer') %>"><%= &subs::ui('Writer') %></button>
-		<button class="office_tab hover" data-surface="sheet" hint="<%= &subs::ui('Spreadsheet') %>"><%= &subs::ui('Spreadsheet') %></button>
-		<button class="office_tab hover" data-surface="slides" hint="<%= &subs::ui('Presentation') %>"><%= &subs::ui('Presentation') %></button>
+		<button id="office_new" class="hover office_ribbon_new" hint="<%= &subs::ui('New blank document') %>"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/plus.png') %>" alt=""><%= &subs::ui('New') %></button>
+		<button class="office_tab hover" data-surface="writer" hint="<%= &subs::ui('Writer') %>"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/note.png') %>" alt=""><%= &subs::ui('Writer') %></button>
+		<button class="office_tab hover" data-surface="sheet" hint="<%= &subs::ui('Spreadsheet') %>"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/spreadsheet.png') %>" alt=""><%= &subs::ui('Spreadsheet') %></button>
+		<button class="office_tab hover" data-surface="slides" hint="<%= &subs::ui('Presentation') %>"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/monitor.png') %>" alt=""><%= &subs::ui('Presentation') %></button>
 		<select id="office_saved_open" class="office_saved_open hover" aria-label="<%= &subs::ui('Saved documents') %>" hint="<%= &subs::ui('Saved documents') %>">
 			<option value=""><%= &subs::ui('Saved documents…') %></option>
 		</select>
-		<button id="office_save" class="hover" hint="<%= &subs::ui('Save') %>"><%= &subs::ui('Save') %></button>
+		<button id="office_save" class="hover" hint="<%= &subs::ui('Save') %>"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/diskette.png') %>" alt=""><%= &subs::ui('Save') %></button>
+		<button id="office_files_toggle" class="hover office_files_toggle" hint="<%= &subs::ui('Files') %>" aria-expanded="false"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/folder.png') %>" alt=""><%= &subs::ui('Files') %></button>
 		<span class="office_ribbon_spacer"></span>
-		<button id="office_download" class="hover" hint="<%= &subs::ui('Download') %>"><%= &subs::ui('Download') %></button>
-		<button id="office_open_with" class="hover" hint="<%= &subs::ui('Open with') %>"><%= &subs::ui('Open with') %></button>
+		<button id="office_download" class="hover" hint="<%= &subs::ui('Download') %>"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/download.png') %>" alt=""><%= &subs::ui('Download') %></button>
+		<button id="office_open_with" class="hover" hint="<%= &subs::ui('Open with') %>"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/windows.png') %>" alt=""><%= &subs::ui('Open with') %></button>
 	</div>
 	<% if (defined $error && length $error) { %>
 		<p class="office_error"><%= &subs::ui($error) %></p>

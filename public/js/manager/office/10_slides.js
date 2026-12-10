@@ -15,6 +15,7 @@
 // macro and legacy files stay preview-only.
 
 var officeSlidesEdit = null; // {uuid, version, title, model, activeSlide, dirty, saving, queued, queuedDirty, conflict, dirtySince, saveTimer, presenting, markerOpen, markerCache, markerLoaded}
+var officeSlidesVariables = { list: [], tokens: {} };
 var officeSlidesPendingSaveCallbacks = [];
 
 // --- pure model helpers (pinned by t/office-slides.t) -------------------------
@@ -546,11 +547,23 @@ function officeSlidesLoadDocument(uuid, onDone) {
 				saveTimer: null,
 				presenting: false,
 				exporting: false,
+				zoom: 1,
+				variablesOpen: false,
 				markerOpen: false,
 				markerCache: null,
 				markerLoaded: false
 			};
 			if (typeof officeRemember == 'function') { officeRemember('slides', officeSlidesEdit.uuid); }
+			officeSlidesVariables = { list: [], tokens: {} };
+			if (typeof officeFetchVariables == 'function') {
+				var loadedUuid = officeSlidesEdit.uuid;
+				officeFetchVariables(loadedUuid, function(vars) {
+					officeSlidesVariables = vars;
+					if (officeSlidesEdit && officeSlidesEdit.uuid === loadedUuid) {
+						officeSlidesRender();
+					}
+				});
+			}
 			done(true);
 		},
 		error: function(xhr) {
@@ -784,6 +797,14 @@ function officeSlidesButton(cls, label, hint) {
 	return btn;
 }
 
+// Present/chart rendering shows $variables resolved; editable textareas
+// keep the stored tokens (see officeWriterRenderRuns for the same rule).
+function officeSlidesResolve(text) {
+	return (typeof officeVarResolveText == 'function')
+		? officeVarResolveText(text, officeSlidesVariables.tokens)
+		: String(text === null || text === undefined ? '' : text);
+}
+
 function officeSlidesShapeImageSrc(shape) {
 	if (!shape) { return ''; }
 	if (shape.marker && typeof shape.marker.image === 'string') { return shape.marker.image; }
@@ -885,7 +906,7 @@ function officeSlidesRenderChart(shape, editable, box) {
 	var svg = officeSlidesSvgEl('svg', { viewBox: '0 0 640 360', role: 'img', 'aria-label': jawnosT('Chart') });
 	if (shape.title) {
 		var titleText = officeSlidesSvgEl('text', { x: 320, y: 22, 'text-anchor': 'middle', 'font-size': 18, 'font-weight': 700, fill: 'currentColor' });
-		titleText.textContent = String(shape.title);
+		titleText.textContent = officeSlidesResolve(shape.title);
 		svg.appendChild(titleText);
 	}
 	else if (editable) {
@@ -941,7 +962,7 @@ function officeSlidesRenderChart(shape, editable, box) {
 	}
 	cats.forEach(function(cat, ci) {
 		var label = officeSlidesSvgEl('text', { x: plotX + slotW * (ci + 0.5), y: baseY + 18, 'text-anchor': 'middle', 'font-size': 11, fill: 'currentColor' });
-		var text = String(cat === null || cat === undefined ? '' : cat);
+		var text = officeSlidesResolve(cat === null || cat === undefined ? '' : cat);
 		label.textContent = text.length > 12 ? text.slice(0, 11) + '…' : text;
 		svg.appendChild(label);
 	});
@@ -955,7 +976,7 @@ function officeSlidesRenderChart(shape, editable, box) {
 			dot.className = 'office_slides_chart_dot';
 			dot.style.background = officeSlidesChartColours[si % officeSlidesChartColours.length];
 			chip.appendChild(dot);
-			chip.appendChild(document.createTextNode(String(ser.name || '')));
+			chip.appendChild(document.createTextNode(officeSlidesResolve(ser.name || '')));
 			legend.appendChild(chip);
 		});
 		holder.appendChild(legend);
@@ -1097,6 +1118,10 @@ function officeSlidesRenderStage(stageWrap, editable) {
 	var background = slide.background || (state.model.theme && state.model.theme.background) || '#ffffff';
 	canvas.style.background = officeSlidesIsColour(background) ? background : '#ffffff';
 	canvas.style.color = (state.model.theme && officeSlidesIsColour(state.model.theme.ink)) ? state.model.theme.ink : '#111827';
+	if (state.zoom && state.zoom !== 1) {
+		canvas.style.width = (960 * state.zoom) + 'px';
+		canvas.style.maxWidth = 'none';
+	}
 	if (slide.layout !== 'blank') {
 		var shapes = Array.isArray(slide.shapes) ? slide.shapes : [];
 		shapes.forEach(function(shape) {
@@ -1124,7 +1149,7 @@ function officeSlidesRenderStage(stageWrap, editable) {
 				else {
 					var para = document.createElement('p');
 					para.className = shape.type === 'title' ? 'office_slides_title_text' : 'office_slides_body_text';
-					para.textContent = String(shape.text || '');
+					para.textContent = officeSlidesResolve(shape.text || '');
 					holder.appendChild(para);
 				}
 				if (editable) { officeSlidesAttachShapeHandles(holder, shape); }
@@ -1173,7 +1198,7 @@ function officeSlidesRenderStage(stageWrap, editable) {
 							td.appendChild(cellArea);
 						}
 						else {
-							td.textContent = String((cell && cell.text) || '');
+							td.textContent = officeSlidesResolve((cell && cell.text) || '');
 						}
 						tr.appendChild(td);
 					});
@@ -1192,6 +1217,22 @@ function officeSlidesRenderStage(stageWrap, editable) {
 		});
 	}
 	stageWrap.appendChild(canvas);
+	if (typeof officeAttachPinchZoom == 'function') {
+		officeAttachPinchZoom(stageWrap, function(factor) {
+			var live = officeSlidesEdit;
+			if (!live) { return; }
+			var z = Math.max(0.4, Math.min(3, (live.zoom || 1) * factor));
+			live.zoom = Math.round(z * 1000) / 1000;
+			if (live.zoom === 1) {
+				canvas.style.width = '';
+				canvas.style.maxWidth = '';
+			}
+			else {
+				canvas.style.width = (960 * live.zoom) + 'px';
+				canvas.style.maxWidth = 'none';
+			}
+		});
+	}
 	if (editable) {
 		officeSlidesRenderChartEditors(stageWrap, slide);
 	}
@@ -1338,6 +1379,7 @@ function officeSlidesRender() {
 		layout.value = layoutsValue(slide.layout);
 		toolbar.appendChild(layout);
 		toolbar.appendChild(officeSlidesButton('office_slides_marker_toggle', jawnosT('Insert Marker image')));
+		toolbar.appendChild(officeSlidesButton('office_slides_variables_toggle', jawnosT('Variables')));
 		toolbar.appendChild(officeSlidesButton('office_slides_present', jawnosT('Present')));
 		var exportBtn = officeSlidesButton('office_slides_export', jawnosT('Export PPTX'));
 		exportBtn.disabled = !!state.exporting;
@@ -1395,6 +1437,41 @@ function officeSlidesRender() {
 		panel.appendChild(grid);
 		mount.append(panel);
 		officeSlidesMarkerPaint();
+	}
+
+	if (!presenting && state.variablesOpen) {
+		var varPanel = document.createElement('div');
+		varPanel.className = 'office_slides_marker_panel office_slides_variables_panel';
+		var varHeading = document.createElement('h3');
+		varHeading.textContent = jawnosT('Variables');
+		varPanel.appendChild(varHeading);
+		var varGrid = document.createElement('div');
+		varGrid.className = 'office_slides_marker_grid';
+		var varList = (officeSlidesVariables && Array.isArray(officeSlidesVariables.list)) ? officeSlidesVariables.list : [];
+		if (!varList.length) {
+			var varEmpty = document.createElement('p');
+			varEmpty.className = 'office_note';
+			varEmpty.textContent = jawnosT('No variables are available for this document.');
+			varGrid.appendChild(varEmpty);
+		}
+		varList.forEach(function(item) {
+			if (!item || typeof item.name !== 'string' || !item.name) { return; }
+			var chip = document.createElement('button');
+			chip.type = 'button';
+			chip.className = 'hover office_sheet_variable_chip office_slides_variable_chip';
+			chip.setAttribute('data-name', item.name);
+			chip.textContent = item.name;
+			if (item.value) {
+				chip.setAttribute('title', String(item.value));
+				var chipVal = document.createElement('span');
+				chipVal.className = 'office_sheet_variable_value';
+				chipVal.textContent = String(item.value);
+				chip.appendChild(chipVal);
+			}
+			varGrid.appendChild(chip);
+		});
+		varPanel.appendChild(varGrid);
+		mount.append(varPanel);
 	}
 }
 
@@ -1654,6 +1731,37 @@ $(document).on('change', '#office_slides_mount .office_slides_layout', function(
 	officeSlidesEnsureLayoutShapes(state.model, slide);
 	officeSlidesMarkDirty();
 	officeSlidesRender();
+});
+
+$(document).on('click', '#office_slides_mount .office_slides_variables_toggle', function() {
+	var state = officeSlidesEdit;
+	if (!state) { return; }
+	state.variablesOpen = !state.variablesOpen;
+	officeSlidesRender();
+});
+
+// Insert the token at the caret of the focused slide text box (title, text,
+// table cell, chart title or notes). The input event writes it to the model
+// through the existing delegated handlers, tokens and all.
+$(document).on('click', '#office_slides_mount .office_slides_variable_chip', function() {
+	var name = String($(this).attr('data-name') || '');
+	if (!name) { return; }
+	var el = document.activeElement;
+	var inMount = el && document.querySelector('#office_slides_mount') &&
+		document.querySelector('#office_slides_mount').contains(el) &&
+		(el.tagName === 'TEXTAREA' || el.tagName === 'INPUT');
+	if (!inMount) {
+		officeStatus(jawnosT('Click a text box first, then insert the variable.'), true);
+		return;
+	}
+	try {
+		el.setRangeText(name, el.selectionStart || 0, el.selectionEnd || 0, 'end');
+	}
+	catch (e) {
+		el.value = String(el.value || '') + name;
+	}
+	el.dispatchEvent(new Event('input', { bubbles: true }));
+	el.focus();
 });
 
 $(document).on('click', '#office_slides_mount .office_slides_marker_toggle', function() {

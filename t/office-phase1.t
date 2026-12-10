@@ -202,8 +202,10 @@ is( $bad_save->{'status'}, 400, 'the save route refuses a non-PDF body' );
 # --- the window is a read-only shell with a list and a preview --------------
 my $template = read_file("$root/templates/apps/office_app.html.ep");
 like( $template, qr/id="office"/, 'the window has the Office root' );
-like( $template, qr/Previews are read-only/, 'the window says previews are read-only' );
-like( $template, qr/Save writes a new copy/, 'the window says a PDF save writes a copy' );
+unlike( $template, qr/class="office_head"/, 'the contents carry no Office heading or description block' );
+like( $template, qr/id="office_files_toggle"/, 'the ribbon carries the Files toggle for the file list' );
+like( $template, qr/subs::icon_for\('\/images\/decipherable\/plus\.png'\)/, 'ribbon buttons take their icons from the icon set' );
+like( $template, qr/subs::icon_for\('\/images\/decipherable\/folder\.png'\)/, 'the Files button takes the folder icon from the icon set' );
 like( $template, qr/class="office_tab[^"]*" data-surface="writer"/, 'there is a Writer tab' );
 like( $template, qr/data-surface="sheet"/, 'there is a Spreadsheet tab' );
 like( $template, qr/data-surface="slides"/, 'there is a Presentation tab' );

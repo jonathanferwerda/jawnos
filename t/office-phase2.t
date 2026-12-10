@@ -468,6 +468,27 @@ is( $attached_doc->{'appointment_uuid'}, 'appt123', 'linked to its appointment' 
 	ok( !exists $vars->{'json'}->{'cells'}->{'0:0:1'}, 'a plain cell without a token is not resolved' );
 	is( office_call(99970, { uuid => 'no-such-document' })->{'status'}, 404, 'variables for an unknown document is 404' );
 
+	my $writer_var_doc = office_call(99964, {
+		uuid => '', kind => 'writer', title => 'Var letter',
+		model => encode_json({ schema => 1, page => {}, header => [], footer => [],
+			blocks => [ { id => 'b1', type => 'p', runs => [ { t => 'Dear $self->name;' } ] } ] }),
+	});
+	is( $writer_var_doc->{'json'}->{'status'}, 'ok', 'the writer variables document is created' );
+	my $writer_vars = office_call(99970, { uuid => $writer_var_doc->{'json'}->{'uuid'} });
+	is( $writer_vars->{'json'}->{'tokens'}->{'$self->name'}, 'Ada', 'a token in Writer runs resolves in the tokens map' );
+	is( $seen_context, 'template:writer', 'an unlinked Writer document resolves in the writer template context' );
+
+	my $slides_var_doc = office_call(99964, {
+		uuid => '', kind => 'slides', title => 'Var deck',
+		model => encode_json({ schema => 1, slides => [ { id => 's1', layout => 'title-body', shapes => [
+			{ id => 'x1', type => 'title', text => 'Hello $self->name;' },
+			{ id => 'x2', type => 'table', rows => [ [ { text => 'Dear $self->name;' } ] ] } ] } ] }),
+	});
+	is( $slides_var_doc->{'json'}->{'status'}, 'ok', 'the slides variables document is created' );
+	my $slides_vars = office_call(99970, { uuid => $slides_var_doc->{'json'}->{'uuid'} });
+	is( $slides_vars->{'json'}->{'tokens'}->{'$self->name'}, 'Ada', 'a token in slide text and table cells resolves in the tokens map' );
+	is( $seen_context, 'template:slides', 'an unlinked deck resolves in the slides template context' );
+
 	my $exported_vars = office_call(99968, { uuid => $var_doc->{'json'}->{'uuid'}, format => 'csv' });
 	is( $exported_vars->{'json'}->{'data'}, "Hello Ada,plain\n42,Dear \$self->name;\n",
 		'CSV export resolves plain tokens and leaves formula values verbatim' );

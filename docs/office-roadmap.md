@@ -741,8 +741,23 @@ save route): drag its Move grip to place it or Resize grip to resize it in the e
 same box drives the PPTX export (`spPr`/`xfrm` offsets, pictures aspect-fitted inside the box),
 the PDF export and PPTX import (`xfrm` becomes `pos` again). Unpositioned shapes keep the band
 layout above, excluding positioned siblings. Validated in LibreOffice on the table machine
-with a placed title/table/line-chart deck rendering exactly as placed. Still open in Phase 4:
-pie/scatter charts and group shapes.
+with a placed title/table/line-chart deck rendering exactly as placed.
+
+**Ribbon, variables, zoom and grid mouse slice (2026-12-10).** The window contents drop the
+Office heading/description block (the window title bar still says Office); the ribbon carries
+icon-set icons (`subs::icon_for`) on New/surfaces/Save/Download/Open with, and the loose-files
+list moved behind a **Files** ribbon toggle (hidden by default, shown as an overlay panel), so
+the document surface gets the whole window. `$variables` now work in Writer and Presentation
+as in the sheet: the variables route scans their text for tokens (context `template:writer` /
+`template:slides` for unlinked documents), display shows values while the stored model keeps
+tokens (Writer restores raw tokens when a block goes editable; slides textareas always edit
+raw, Present mode and charts resolve), and a Variables chip panel inserts a token at the caret
+in both surfaces. Ctrl+wheel/trackpad-pinch zooms the Writer page and the slide canvas (shared
+`officeAttachPinchZoom` helper). Spreadsheet mouse tools repaired and completed: blank
+row/column extension with a minimum clickable grid (a trimmed save no longer strands mouse
+users in column A), pointer drag range selection (Shift+arrows too) with range copy/cut/paste/
+delete, touch long-press cell menu, and right-click while editing (the menu handler also
+accepts the editor overlay). Still open in Phase 4: pie/scatter charts and group shapes.
 
 **Done when:** a `.pptx` fixture round-trips under the contract; a PDF pages offline on desktop and
 phone; a marked-up PDF saves a second copy with the marks and form values, and the original is

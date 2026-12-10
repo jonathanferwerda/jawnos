@@ -380,6 +380,102 @@ function officeSavedPopulate() {
 	});
 }
 
+// Pinch zoom for a surface element: Ctrl+wheel (a trackpad pinch arrives
+// the same way in Chromium) and a two-pointer touch pinch both report a
+// multiplicative factor to onFactor, which clamps and applies. Listeners are
+// native and non-passive so the page itself does not browser-zoom instead.
+// The element needs `touch-action: pan-y` (CSS) so the browser leaves the
+// pinch to these pointer events while vertical scrolling still works.
+function officeAttachPinchZoom(el, onFactor) {
+	if (!el || typeof onFactor !== 'function' || !el.addEventListener) { return; }
+	el.addEventListener('wheel', function(e) {
+		if (!e.ctrlKey && !e.metaKey) { return; }
+		e.preventDefault();
+		var factor = Math.exp(-(Number(e.deltaY) || 0) * 0.0015);
+		if (factor < 0.8) { factor = 0.8; }
+		if (factor > 1.25) { factor = 1.25; }
+		onFactor(factor);
+	}, { passive: false });
+	var pointers = {};
+	var pinchDist = 0;
+	var distance = function() {
+		var ids = Object.keys(pointers);
+		if (ids.length < 2) { return 0; }
+		var a = pointers[ids[0]];
+		var b = pointers[ids[1]];
+		var dx = a.x - b.x;
+		var dy = a.y - b.y;
+		return Math.sqrt(dx * dx + dy * dy);
+	};
+	el.addEventListener('pointerdown', function(e) {
+		pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+		if (Object.keys(pointers).length === 2) { pinchDist = distance(); }
+	});
+	el.addEventListener('pointermove', function(e) {
+		if (!pointers[e.pointerId]) { return; }
+		pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+		if (Object.keys(pointers).length >= 2 && pinchDist > 0) {
+			var d = distance();
+			if (d > 0) {
+				var ratio = d / pinchDist;
+				if (ratio < 0.8) { ratio = 0.8; }
+				if (ratio > 1.25) { ratio = 1.25; }
+				onFactor(ratio);
+				pinchDist = d;
+			}
+		}
+	});
+	var release = function(e) {
+		delete pointers[e.pointerId];
+		if (Object.keys(pointers).length < 2) { pinchDist = 0; }
+	};
+	el.addEventListener('pointerup', release);
+	el.addEventListener('pointercancel', release);
+}
+
+// Variables on every surface: $app->setting; tokens display resolved (the
+// stored model always keeps the token, exactly like sheet cells). The
+// canonical key mirrors the server's unformat_name app casing so a token
+// typed any-case finds the value the variables route resolved.
+function officeVarCanonical(rawApp, setting) {
+	var app = String(rawApp || '');
+	app = app.replace(/^\$\{/, '').replace(/\}$/, '').replace(/^\$/, '');
+	app = app.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+	return '$' + app + '->' + String(setting || '');
+}
+
+function officeVarResolveText(text, tokens) {
+	var value = String(text === null || text === undefined ? '' : text);
+	if (!tokens || !value) { return value; }
+	return value.replace(/(\$\{[^}&\n]+\}|\$?[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)->([A-Za-z0-9_]+);?/g, function(match, rawApp, setting) {
+		var key = officeVarCanonical(rawApp, setting);
+		return (key in tokens) ? String(tokens[key]) : match;
+	});
+}
+
+// Fetch one document's variable list + resolved token map (99970).
+function officeFetchVariables(uuid, onDone) {
+	var done = (typeof onDone == 'function') ? onDone : function() {};
+	if (!uuid) { done({ list: [], tokens: {} }); return; }
+	$.ajax({
+		url: '/manager/office_app/variables',
+		type: 'GET',
+		dataType: 'json',
+		data: { uuid: uuid },
+		success: function(response) {
+			if (!response || (response.status && response.status !== 'ok')) {
+				done({ list: [], tokens: {} });
+				return;
+			}
+			done({
+				list: Array.isArray(response.variables) ? response.variables : [],
+				tokens: (response.tokens && typeof response.tokens === 'object') ? response.tokens : {}
+			});
+		},
+		error: function() { done({ list: [], tokens: {} }); }
+	});
+}
+
 function officeSize(bytes) {
 	var n = Number(bytes) || 0;
 	if (n >= 1048576) { return (n / 1048576).toFixed(1) + ' MB'; }
