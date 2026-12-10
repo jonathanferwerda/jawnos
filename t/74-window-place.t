@@ -133,8 +133,12 @@ like($stack, qr/windowDeckByApp\[app\] !== undefined\) \{ return windowDeckByApp
 	'which a window that lost its own attribute reads');
 like($stack, qr/var limit = windowStackVisible \* view\.height/,
 	'and it is full when its bars take a third of the glass, six on a phone');
-like($stack, qr/if \(changed\) \{\s*\$\(stacked\)\.each/,
+like($stack, qr/if \(changed\) \{\s*\$\(layered\)\.each/,
 	'a re-cascade that changes no order leaves z alone');
+like($stack, qr/var layered = stacked\.slice\(\);/,
+	'the phone cascade layers a free associate in at its worn z, as the desk lays out free members');
+like($stack, qr/\$\('\.assistant_view'\)\.filter\('\:visible'\)\.toArray\(\)/,
+	'a visible associate is collected for the phone layering');
 like($windows, qr/windowPhoneCascadePlace\(null, win, deck_keep\)[\s\S]{0,300}win\.attr\('deck'/, 'which the open takes');
 like($windows, qr/deck_plan\.top \+ deck_plan\.slot \* vAdvance/,
 	'and it lands at its own step in the deck, not at the deck\'s top');
@@ -1153,6 +1157,164 @@ JS
 	my $rc = $? >> 8;
 	diag($out) if $rc;
 	is($rc, 0, 'an anchored window does not take a slot in the tile');
+}
+
+# --- a phone cascade keeps a free associate in the pile's z order ------------
+# The phone's re-cascade renumbers the windows from the raise counter. A
+# restored associate wears its saved z (and the counter was pulled up to it),
+# so without a layer of its own in the renumber every window lands over it:
+# the associate left on top of the pile comes back hiding under it, as on
+# the desk before windowTiledFront learned free layers.
+SKIP: {
+	skip 'node is needed to play the phone cascade', 1 unless $node && -x $node;
+
+	my ($fh2, $phone_file) = tempfile(SUFFIX => '.js', UNLINK => 1);
+	print $fh2 <<'JS';
+'use strict';
+const fs = require('fs');
+const vm = require('vm');
+const source = fs.readFileSync(process.argv[2], 'utf8');
+
+function numeral(value) {
+	const n = parseFloat(value);
+	return { format: function () { return String(isNaN(n) ? 0 : n); }, value: function () { return isNaN(n) ? 0 : n; } };
+}
+
+let dom = [];
+function El(id, attrs, style, classes) {
+	this.id = id;
+	this.attrs = Object.assign({ id: id }, attrs || {});
+	this.style = Object.assign({ left: '0px', top: '0px', width: '400px', height: '300px' }, style || {});
+	this.classes = classes || ['wind'];
+}
+El.prototype.attr = function (k, v) {
+	if (v === undefined) { return this.attrs[k]; }
+	this.attrs[k] = v; return this;
+};
+El.prototype.css = function (k, v) {
+	if (typeof k === 'object') { Object.assign(this.style, k); return this; }
+	if (v === undefined) { return this.style[k] === undefined ? '' : String(this.style[k]); }
+	this.style[k] = v; return this;
+};
+El.prototype.find = function (sel) {
+	if (sel === '.top_navbar') { return { outerHeight: function () { return 40; }, css: function () { return '0px'; } }; }
+	return { val: function () { return this; }, css: function () { return '0px'; }, outerHeight: function () { return 0; }, attr: function () { return this; }, show: function () { return this; }, hide: function () { return this; } };
+};
+El.prototype.show = function () { return this; };
+
+function J(els) {
+	els = els || [];
+	const j = { length: els.length, __jq: 1 };
+	els.forEach(function (el, i) { j[i] = el; });
+	j.each = function (fn) { els.forEach(function (el, i) { fn.call(el, i, el); }); return j; };
+	j.on = function () { return j; };
+	j.resizable = function () { return j; };
+	j.filter = function (sel) {
+		if (sel === ':visible') { return J(els.filter(function (el) { return el.style && el.style.display !== 'none'; })); }
+		return J(els.slice());
+	};
+	j.sort = function (fn) { els.sort(fn); return j; };
+	j.toArray = function () { return els.slice(); };
+	j.get = function (i) { return els[i]; };
+	j.attr = function (k, v) { return els[0] ? els[0].attr(k, v) : undefined; };
+	j.css = function (k, v) { return els[0] ? els[0].css(k, v) : j; };
+	j.find = function (sel) { return els[0] ? J([els[0].find(sel)]) : J([]); };
+	j.outerHeight = function () { return (els[0] && els[0].outerHeight) ? els[0].outerHeight() : 0; };
+	j.show = function () { return j; };
+	j.hide = function () { return j; };
+	return j;
+}
+
+const documentStub = { getElementById: function () { return null; } };
+
+function matches(sel, el) {
+	const m = sel.match(/^([.#]?[\w-]+)(?:\[([\w-]+)="([^"]*)"\])?$/);
+	if (!m) { return false; }
+	if (m[1].charAt(0) === '.') { if ((el.classes || []).indexOf(m[1].slice(1)) < 0) { return false; } }
+	else if (m[1].charAt(0) === '#') { if (el.id !== m[1].slice(1)) { return false; } }
+	if (m[2] && el.attrs[m[2]] !== m[3]) { return false; }
+	return true;
+}
+
+function $(arg) {
+	if (arg && arg.__jq) { return arg; }
+	if (arg === documentStub) { return J([documentStub]); }
+	if (typeof arg === 'string') { return J(dom.filter(function (el) { return matches(arg, el); })); }
+	if (Array.isArray(arg)) { return J(arg.slice()); }
+	if (arg instanceof El) { return J([arg]); }
+	return J([]);
+}
+$.each = function (list, fn) { (list || []).forEach(function (v, i) { fn.call(v, i, v); }); };
+
+const ctx = {
+	$: $, jQuery: $, document: documentStub, console: console, JSON: JSON, Math: Math, Date: Date,
+	numeral: numeral,
+	windowPhoneChecker: function () { return true; },
+	windowTopLimit: function () { return 40; },
+	top_level_now: 100,
+	setTimeout: function () {}, clearTimeout: function () {}, setInterval: function () { return 0; }, clearInterval: function () {}
+};
+vm.createContext(ctx);
+vm.runInContext(source, ctx);
+
+let failures = 0;
+function eq(actual, want, label) {
+	if (actual === want) { console.log('ok ' + label); }
+	else { failures++; console.log('not ok ' + label + ': got ' + actual + ', want ' + want); }
+}
+function zOf(el) { return Number(el.style['z-index']); }
+function desk(assoc_z, counter) {
+	ctx.windowDeckTouch = {};
+	ctx.top_level_now = counter;
+	const a = new El('window_a', { app: 'a', deck: '0' }, { 'z-index': 400, top: '40px' });
+	const b = new El('window_b', { app: 'b', deck: '0' }, { 'z-index': 401, top: '80px' });
+	dom = [a, b];
+	let assoc = null;
+	if (assoc_z !== null && assoc_z !== undefined) {
+		assoc = new El('assistant_view', { conversation: 'assistant' }, { 'z-index': assoc_z, top: '123px' }, ['assistant_view']);
+		dom.push(assoc);
+	}
+	return { a: a, b: b, assoc: assoc };
+}
+
+// over the pile: the counter stands at the associate's saved z, as the
+// restore's panel-place restore leaves it
+let d = desk(900, 900);
+ctx.windowStacker();
+eq(zOf(d.b) > zOf(d.a), true, 'phone: the windows keep their pile order');
+eq(zOf(d.assoc) > zOf(d.b), true, 'phone: an associate over the pile stays over it through a re-cascade');
+eq(d.assoc.style.top, '123px', 'phone: the associate keeps its own place, only its z is laid out');
+
+// under the pile
+d = desk(10, 401);
+ctx.windowStacker();
+eq(zOf(d.assoc) < zOf(d.a), true, 'phone: an associate under the pile stays under it');
+
+// between the windows
+d = desk(450, 100);
+d.b.style['z-index'] = 500;
+ctx.windowStacker();
+eq(zOf(d.assoc) > zOf(d.a) && zOf(d.assoc) < zOf(d.b), true, 'phone: an associate between two windows stays between them');
+
+// no associate: the pile renumbers as it always did
+d = desk(null, 100);
+ctx.windowStacker();
+eq(zOf(d.a) < zOf(d.b), true, 'phone: no associate, the pile order is kept');
+
+// a hidden associate is not a layer
+d = desk(900, 900);
+d.assoc.style.display = 'none';
+ctx.windowStacker();
+eq(zOf(d.assoc), 900, 'phone: a hidden associate is left alone');
+
+process.exit(failures ? 1 : 0);
+JS
+	close $fh2;
+
+	my $out2 = `$node "$phone_file" "$root/public/js/manager/windows/03_stack.js" 2>&1`;
+	my $rc2 = $? >> 8;
+	diag($out2) if $rc2;
+	is($rc2, 0, 'a phone re-cascade renumbers a free associate in place');
 }
 
 # --- the view poll must not rebuild an idle taskbar -------------------------

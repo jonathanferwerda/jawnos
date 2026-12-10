@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/windows.js public/js/manager/windows/01_storage.js public/js/manager/windows/02_fit.js public/js/manager/manager.js public/js/manager/manager/01_assistant_conversation.js public/js/manager/manager/09_app_back.js public/js/manager/taskbar_edit/01_window_events.js perl/help/topics_functions.pl perl/help/topics_devices.pl
+# tests-for: public/js/manager/windows.js public/js/manager/windows/01_storage.js public/js/manager/windows/02_fit.js public/js/manager/windows/03_stack.js public/js/manager/manager.js public/js/manager/manager/01_assistant_conversation.js public/js/manager/manager/09_app_back.js public/js/manager/taskbar_edit/01_window_events.js perl/help/topics_functions.pl perl/help/topics_devices.pl
 # covers:    The Guide associate is a tile member, not only a floating panel.
 #            It joins a pile when dropped over a window or another associate,
 #            starts a pile on a free one, reorders by its bar, walks to the foot
@@ -15,6 +15,8 @@
 #            free member is a layer at its own z when the piles are laid out
 #            again, the pile map carries each pile's depth on the z scale, and
 #            a press or scroll sees an associate over a window as not-front.
+#            A phone keeps the same order: its cascade layers a visible
+#            associate in at the z it wears, without moving its place.
 #            Its bar is a window top_navbar in
 #            the Help window's own theme colour, and its drag crosses the desk
 #            edges like a window's rather than pinning the whole panel inside
@@ -146,6 +148,14 @@ like($stackjs, qr/function windowIsFront\(win\) \{[\s\S]*?\$\('\.wind, \.assista
 	'a window an associate covers is not at the front');
 like($stackjs, qr/\$\('\.wind, \.assistant_view'\)\.each\(function\(i,v\) \{[\s\S]{0,200}if \(z > top_level_now\)/,
 	'a window press keeps the counter step with the associates too');
+like($stackjs, qr/var layered = stacked\.slice\(\);/,
+	'a phone cascade layers its windows with the associates');
+like($stackjs, qr/\$\('\.assistant_view'\)\.filter\('\:visible'\)\.toArray\(\)/,
+	'a visible associate joins the phone cascade as a layer');
+like($stackjs, qr/layered\.splice\(pos, 0, el\);/,
+	'an associate takes its place in the phone order at the z it wears');
+like($stackjs, qr/top_level_now = top_level_now \+ layered\.length;/,
+	'the phone counter advances over the layered associates too');
 
 # ------------------------------------------------------------- the words
 like($help, qr/drag it over a window or another associate and it joins that pile/,

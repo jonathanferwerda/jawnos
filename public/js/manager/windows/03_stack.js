@@ -62,8 +62,28 @@ function windowStacker(app, raise) {
 	decks.forEach(function (d) {
 		$(order).each(function () { if (windowDeckOf(this) === d) { stacked.push(this); } });
 	});
+	// A free associate on the phone shares the pile's z order, as it does on
+	// the desk: it is a layer between the windows at the z it wears (its
+	// restored z on a reload), so re-cascading renumbers it in place instead
+	// of lifting every window over it. Only its z is laid out here - its
+	// place is its own spot, never a step in the cascade.
+	var entry_z = [];
+	$.each(stacked, function(i, el) { entry_z.push(parseInt($(el).css('z-index'), 10) || 0); });
+	var layered = stacked.slice();
+	var associates = $('.assistant_view').filter(':visible').toArray();
+	associates.sort(function (a, b) {
+		return (parseInt($(a).css('z-index'), 10) || 0) - (parseInt($(b).css('z-index'), 10) || 0);
+	});
+	$.each(associates, function(i, el) {
+		var az = parseInt($(el).css('z-index'), 10) || 0;
+		var pos = layered.length;
+		for (var k = 0; k < stacked.length; k++) {
+			if (entry_z[k] > az) { pos = layered.indexOf(stacked[k]); break; }
+		}
+		layered.splice(pos, 0, el);
+	});
 	var changed = false;
-	$(stacked).each(function (i) {
+	$(layered).each(function (i) {
 		if ($(this).attr('always_on_top') == 'yes') { return; }
 		if ((parseInt($(this).css('z-index'), 10) || 0) !== (top_level_now + i + 1)) { changed = true; }
 	});
@@ -71,11 +91,11 @@ function windowStacker(app, raise) {
 	// the taskbar pins churn on every restore timer). An on-top window keeps its
 	// own band, so it is left out of the count and the assignment.
 	if (changed) {
-		$(stacked).each(function (slot) {
+		$(layered).each(function (slot) {
 			if ($(this).attr('always_on_top') == 'yes') { return; }
 			$(this).css({ 'z-index': top_level_now + slot + 1 });
 		});
-		top_level_now = top_level_now + stacked.length;
+		top_level_now = top_level_now + layered.length;
 	}
 	order = stacked;
 
