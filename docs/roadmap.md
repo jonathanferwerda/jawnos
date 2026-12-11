@@ -84,6 +84,7 @@ below owns the decision; the other document links to it instead of restating or 
 | Prolog/logic engine | `docs/affect-roadmap.md` | Stage §10.7 still uses the hand-written decision table; it does not call the Datalog evaluator |
 | Persona, temperament and the Guide's character | `docs/personality-roadmap.md` | `docs/affect-roadmap.md` supplies feelings and prosody; this doc owns the character and its face |
 | House-shared workspaces | `docs/workspaces-house.md` | `docs/remote-desktop-protocol.md` (window picture and input) |
+| Page refreshes after a code update | `docs/refresh-roadmap.md` | `docs/AGENTS-restart.md` owns when a landing restarts the tree; this file owns how few landings still make a refresh |
 | Deferred operational items | `docs/AGENTS-roadmap.md` | handoff links here for the house key |
 
 ## Documents, by status
@@ -101,6 +102,7 @@ below owns the decision; the other document links to it instead of restating or 
 | `docs/infrastructure-roadmap.md` | **active but off-path** | hub/VPS/tailnet move |
 | `docs/studio-audio-roadmap.md` | **under way** | the native audio engine and the house patchbay |
 | `docs/stage-roadmap.md` | **under way** | the Stage AV console: page, `run_scene`, table-backed stores with delete/tombstone, IR/Sound/network/Yamaha/pin drivers, receiver presets, opt-in engine DSP with next-transport arming and the patchbay master rack, alias; PWM/light cues, lighting engine, shows and other vendors open |
+| `docs/refresh-roadmap.md` | **active** | driving the marginal page-refresh rate under 0.1%: the metric, the 13-commit shell floor, the extraction stages and the shell-purity gate |
 | `docs/it-strip-roadmap.md` | **deferred** | the USB strip idea |
 | `docs/platform-p0.md`, `docs/platform-go-no-go.md` | **historical** | the measured P0 record |
 
