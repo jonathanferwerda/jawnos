@@ -1988,6 +1988,14 @@ sub coding_run_job {
 		# to be the clock; that moved to the instruction beside the history, so the
 		# prefix every turn sends is byte-identical and a provider can cache it.
 		my $system = &Manager::coding_system_prompt($conversation) . $child_note;
+		# Automatic retrieval: with the code index on, the task's likely hunks are
+		# in the prompt from turn one, so the agent does not have to choose a
+		# search tool. An empty block (off, no index, no match) leaves the old
+		# prompt unchanged.
+		if (eval { &subs::code_index_enabled() }) {
+			my $hint = eval { &subs::code_index_context($task, { repo => $subs::coding_repo_override, limit => 4 }) };
+			$system .= "\n" . $hint if defined $hint && length $hint;
+		}
 		my $remembered = &Manager::coding_conversation_load($conversation);
 		my @lines;
 		# The store keeps up to 200 turns; the prompt only needs the recent thread,

@@ -209,7 +209,8 @@ sub code_index_build {
 		}
 	}
 
-	my $dim = 0;
+	my ($old_dim) = $dbh->selectrow_array('select v from meta where k = ?', undef, 'dim');
+	my $dim = int($old_dim // 0);
 	if (@need) {
 		my $batch = int($opts->{'batch'} // 32);
 		$batch = 1 if $batch < 1;
@@ -301,6 +302,40 @@ sub code_index_query {
 	@scored = sort { $b->{'score'} <=> $a->{'score'} || $a->{'id'} cmp $b->{'id'} } @scored;
 	@scored = @scored[0 .. $limit - 1] if @scored > $limit;
 	return { ok => 1, model => $model, dim => scalar @query, matches => \@scored };
+}
+
+# The top hunks for a task, as a block for the system prompt: the agent does not
+# have to choose a search tool, and the code is in context from the first turn.
+# Reads the range from the repo so the block is the code as it stands. Never
+# dies; an empty string means no block.
+sub code_index_context {
+	my ($text, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	return '' unless defined $text && length $text;
+	return '' unless &code_index_enabled();
+	my $repo = (defined $opts->{'repo'} && length $opts->{'repo'}) ? $opts->{'repo'} : &coding_repo();
+	my $found = eval { &code_index_query($text, { limit => ($opts->{'limit'} // 4) }) };
+	return '' unless ref $found eq 'HASH' && $found->{'ok'};
+	my $rows = $found->{'matches'};
+	return '' unless ref $rows eq 'ARRAY' && @$rows;
+	my $max_chars = int($opts->{'max_chars'} // 1200);
+	my @out;
+	foreach my $row ( @$rows ) {
+		my $path = $row->{'path'} // '';
+		my $start = int($row->{'start'} // 0);
+		my $end = int($row->{'end'} // 0);
+		next unless length $path && $start > 0 && $end >= $start;
+		my $abs = $repo . '/' . $path;
+		next unless -f $abs;
+		my $file = eval { File::Slurp::read_file($abs) } // '';
+		my $range = &coding_read_range($file, $start, $end - $start + 1);
+		next unless defined $range && length $range;
+		$range = substr($range, 0, $max_chars) . "\n... [trimmed]" if length $range > $max_chars;
+		push @out, $path . ':' . $start . '-' . $end . ' ' . ($row->{'name'} // '') . "\n" . $range;
+	}
+	return '' unless @out;
+	return "Likely code for this task (from the code index; read the range before you change it):\n"
+		. join("\n\n", @out) . "\n";
 }
 
 sub code_index_report {

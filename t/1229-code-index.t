@@ -10,7 +10,9 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/../lib";
-use File::Slurp qw(read_file);
+use File::Path qw(make_path);
+use File::Slurp qw(read_file write_file);
+use File::Temp qw(tempdir);
 use Test::More;
 
 my $root = "$FindBin::Bin/..";
@@ -20,7 +22,7 @@ require JawnOS::Domain::CodeIndex;
 my @subs = qw(
 	code_index_path code_index_model code_index_enabled code_index_text_hash
 	code_index_chunk_file code_index_chunks code_index_build code_index_query
-	code_index_report _code_index_git_head _code_index_db _code_index_cosine
+	code_index_context code_index_report _code_index_git_head _code_index_db _code_index_cosine
 );
 is_deeply(
 	[ grep { !subs::provides($_) } @subs ],
@@ -65,5 +67,23 @@ is(subs::_code_index_cosine([1, 0], [0, 1]), 0, 'orthogonal vectors score 0');
 }
 
 like(read_file("$root/scripts/code_index.pl"), qr/'build'/, 'the CLI can build the index');
+
+# --- the automatic retrieval block -----------------------------------------
+{
+	my $tmp = tempdir(CLEANUP => 1);
+	make_path("$tmp/lib");
+	write_file("$tmp/lib/Thing.pm", "line one\nline two\nline three\n");
+	local *subs::code_index_enabled = sub { 1 };
+	local *subs::code_index_query = sub {
+		return { ok => 1, model => 'granite', matches => [
+			{ path => 'lib/Thing.pm', start => 2, end => 3, name => 'thing', kind => 'sub', score => 0.9 },
+		] };
+	};
+	my $ctx = subs::code_index_context('where is thing', { repo => $tmp, limit => 1 });
+	like($ctx, qr/lib\/Thing\.pm:2-3/, 'the block names the hunk');
+	like($ctx, qr/line two/, 'and includes the code');
+	local *subs::code_index_enabled = sub { 0 };
+	is(subs::code_index_context('where is thing', { repo => $tmp }), '', 'off means no block');
+}
 
 done_testing();

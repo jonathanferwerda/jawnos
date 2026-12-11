@@ -303,6 +303,7 @@ my $domain = source('lib/JawnOS/Domain/Coding.pm');
 like($domain, qr/'coding_run_'\s*\.\s*\$id/, 'a run is a per-device setting keyed by id');
 like($domain, qr/on_delta => \$sink, run => \$id/, 'the main model calls carry the run id');
 like($domain, qr/run => \$opt->\{'run'\}/, 'the subagent model call carries the run id');
+like($domain, qr/code_index_context\(\$task/, 'the system prompt carries the automatic retrieval');
 like($domain, qr/coding-queue\.db/, 'the queue has a file the master reload does not wipe');
 	like($domain, qr/JAWNOS_MASTER_PID/, 'a run stops when the master that owns it is gone');
 	like($domain, qr/sub coding_reasoning_view\b/, 'the model\'s reasoning is trimmed for the panel');
