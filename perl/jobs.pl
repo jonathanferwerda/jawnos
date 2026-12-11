@@ -823,9 +823,22 @@ sub job_video_supervisor {
 	require './perl/Video.pl';
 }
 
+# The local embedding server's supervisor (perl/Embed.pl). The binary is
+# optional; this job owns its one child on a machine that has llama-server and
+# a nomic GGUF staged. The port follows the configured local URL, so a setting
+# on 11436 is served there rather than the default 11435.
+sub job_embed_supervisor {
+	$ENV{PURPOSE} = 'embed';
+	require './perl/Embed.pl';
+	my $url = eval { &subs::ai_embedding_url() } || '';
+	local @ARGV = ('--port', Embed::port_from_url($url));
+	Embed::main();
+}
+
 %JOB = (
 	'audio supervisor' => \&job_audio_supervisor,
 	'video supervisor' => \&job_video_supervisor,
+	'embed supervisor' => \&job_embed_supervisor,
 	'app release sync' => \&job_app_release_sync,
 	'slow loops' => \&job_slow_loops,
 	'utility functions' => \&job_utility_functions,

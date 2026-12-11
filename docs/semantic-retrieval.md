@@ -92,6 +92,23 @@ JAWNOS_OLLAMA_EMBED_URL=http://localhost:11434/api/embed \
   perl scripts/semantic_index.pl --build --index-backend ollama --model nomic-embed-text
 ```
 
+A local **llama.cpp** server is the second local option. It serves an
+OpenAI-compatible `/v1/embeddings` endpoint; `Ai2.pm` accepts
+`data[].embedding` as well as Ollama's `embeddings`, so the setting can point
+straight at it with no proxy:
+
+```sh
+JAWNOS_OLLAMA_EMBED_URL=http://127.0.0.1:11435/v1/embeddings \
+  perl scripts/semantic_index.pl --build --index-backend ollama --model nomic-embed-text
+```
+
+On a machine with `~/llama/llama-server` and `~/llama/nomic.gguf`, President
+starts `perl/Embed.pl` when the embedding URL is a loopback `/v1/embeddings`
+endpoint. The supervisor owns the one server, writes
+`~/.president/embed.json`, and `perl perl/Embed.pl --check` reports whether it
+is alive. A missing binary or model is not fatal: the configured hub or Ollama
+endpoint stays the fallback.
+
 A slow machine can cold-load the model for longer than a query may wait. A build
 has its own knobs: `--batch N` (texts per request; default 32) and
 `--build-timeout N` (seconds one request may take; default 300). A tablet that
@@ -173,6 +190,16 @@ tests (the models need Ollama).
 | `nomic-embed-text` | 137M | 768 | **93.6 s** (358 s Table, scheduled) | **23/24** | 32/56 |
 | `granite-embedding:278m` | 278M | 768 | **47.5 s** | 17/24 | **33/56** |
 | `mxbai-embed-large` | 334M | 1024 | 185.8 s | 16/24 | 27/56 |
+
+On the **phone** (arm64, 4 threads, llama.cpp with the nomic f16 GGUF), the
+first local build of the same 147-document index took **801.6 s (13m22s)**.
+The next build, with one changed document, took **12.57 s**, and an unchanged
+build took **0.68 s**. A local embedding call averaged **0.20 s**; the cold CLI
+query averaged **0.62 s**. The same phone against the hub took **159.4 s** for
+the first build, **3.47 s** for one changed document, **0.99 s** unchanged,
+**1.13 s** per embedding call and **1.89 s** per cold CLI query. The local model
+is about five times faster per query and removes the network dependency; the
+trade is the one-time 13-minute build.
 
 `nomic-embed-text` is the best on the simple set; `granite-embedding:278m`
 builds in half the time and is slightly better on the hard set, mostly by

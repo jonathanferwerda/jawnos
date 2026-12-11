@@ -67,6 +67,7 @@ our %WARRANTY = (
 	'SCO Gateway'                    => 'forever',
 	'audio supervisor'               => 'forever',
 	'video supervisor'               => 'forever',
+	'embed supervisor'               => 'forever',
 	# Re-arms the gateway between calls; a caller waiting to speak is not a job.
 	'Phone Reception'                => 'forever',
 	'Watch Server'                   => 'forever',
@@ -322,6 +323,7 @@ sub subprocessor_heartbeat_for {
 # normal machine, so its death must not recover the tree.
 our %OPTIONAL_RESIDENT = (
 	'ollama serve' => 1,
+	'embed supervisor' => 1,
 );
 sub subprocessor_resident {
 	my ($name) = @_;

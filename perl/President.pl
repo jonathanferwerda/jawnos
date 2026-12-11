@@ -971,6 +971,18 @@ sub manager_starter() {
 		&subs::subprocessor(\&jobs::job_video_supervisor,
 			{ name => 'video supervisor', fork => 1 });
 	}
+
+	# The local embedding server (llama.cpp) on a machine that has one staged
+	# and a loopback `/v1/embeddings` setting. The runtime is optional: a
+	# machine without it pays nothing, and the hub or Ollama path is unchanged.
+	# The supervisor owns its child, so a restart stops the server with the
+	# master instead of leaving a detached process behind.
+	my $embed_url = eval { &subs::ai_embedding_url() } || '';
+	my $embed_module = eval { require './perl/Embed.pl'; 1 } ? 1 : 0;
+	if ($embed_module && Embed::ready() && Embed::wanted($embed_url, 1)) {
+		&subs::subprocessor(\&jobs::job_embed_supervisor,
+			{ name => 'embed supervisor', fork => 1 });
+	}
 	my $f_status = read_file($status_file);
 	my $socket_watch = &socket_watch($dump_dir . '/memory');
 	if (-e $status_file) {

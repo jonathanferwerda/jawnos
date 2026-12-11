@@ -229,15 +229,22 @@ Apply through `/manager/setting_setter` (the Configure route; never a raw write)
 | --- | --- | --- |
 | `all` | `http://100.64.0.2:11434/api/embed` | the hub token |
 | `computer` | `http://127.0.0.1:11434/api/embed` | empty |
-| `mobile` | `http://100.64.0.2:11434/api/embed` | the hub token |
+| `mobile` | `http://127.0.0.1:11435/v1/embeddings` | empty |
 | `controller` | `http://100.64.0.2:11434/api/embed` | the hub token |
 | `server` | `http://127.0.0.1:11435/api/embed` | empty |
 
-The measured single-query latency was 40-100 ms local on the Table versus
-~90 ms to ~1 s through the hub, so the `computer` row stays local for the
-desk/laptop/Table; the phone and controller use the hub. Set the `computer`
-row to the hub URL if you want the build compute offloaded. The `all` row is
-the fallback for any device class without its own row.
+The `mobile` row is local only when the phone has the optional llama.cpp
+runtime (`~/llama/llama-server` and `~/llama/nomic.gguf`); President starts it
+through `perl/Embed.pl`. A phone without that runtime should keep the hub row
+and its token.
+
+The measured single-query latency was ~0.10 s local on the dev box, ~0.15 s
+local on the Table, ~0.20 s on the phone's llama.cpp server, and ~1.13 s from
+the phone through the hub. The `computer` row stays local for the
+desk/laptop/Table. The phone uses its own llama.cpp server when that runtime is
+installed; otherwise it keeps the hub row. The controller uses the hub. Set the
+`computer` row to the hub URL if you want the build compute offloaded. The
+`all` row is the fallback for any device class without its own row.
 
 Do not replace `ollama_key` with the hub token: the cloud chat uses that key.
 The hub token goes in `ollama_embed_key`; the settings route seals it with the

@@ -1120,6 +1120,20 @@ sub ai_embedding_key {
 	return $all;
 }
 
+# The two response shapes a local embedder may answer with: Ollama's
+# `/api/embed` uses `embeddings`, while llama.cpp's OpenAI-compatible
+# `/v1/embeddings` uses `data[].embedding`. The request body is the same
+# (`model` and `input`), so one helper keeps the choice at the endpoint.
+sub ai_embedding_vectors {
+	my ($body) = @_;
+	return undef unless ref $body eq 'HASH';
+	my $ollama = $body->{'embeddings'};
+	return $ollama if ref $ollama eq 'ARRAY';
+	my $openai = $body->{'data'};
+	return undef unless ref $openai eq 'ARRAY';
+	return [ map { ref $_ eq 'HASH' ? $_->{'embedding'} : undef } @{$openai} ];
+}
+
 sub ai_embedding_texts {
 	my ($texts, $model, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -1178,7 +1192,7 @@ my @out;
 				: ($code ? ('embeddings HTTP ' . $code) : 'the embedding service did not answer')) };
 		}
 		my $body = eval { $res->json };
-		my $vectors = ref $body eq 'HASH' ? $body->{'embeddings'} : undef;
+		my $vectors = &ai_embedding_vectors($body);
 		return { ok => 0, error => 'the embedding service returned no vectors' }
 			unless ref $vectors eq 'ARRAY' && @{$vectors} == @batch;
 		push @out, @{$vectors};
