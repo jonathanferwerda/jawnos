@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5400 - downloads: the app release names 0.118.406 (jawnos-app-1404-0.118.406.apk)
 - v0.1.5399 - give the desktop Jawn a context-menu number 1 position, so a hand-pinned spot leads his usual places
 - v0.1.5398 - docs: note the Android native-lib requirement for the local embedder
 - v0.1.5397 - embed: own a local llama.cpp server and read its OpenAI response
