@@ -31,6 +31,13 @@
 			<path id="thejawn-mouth" data-cx="93" data-cy="170"
 			      d="M 73 170 Q 93 156 113 170 Q 93 184 73 170 Z" fill="#000"/>
 		</mask>
+		<%# Torso outfits are clipped to the one body path, so a coat panel
+		    or scarf tail can never hang past the J's hooked silhouette on
+		    either side. Hats sit outside that clip on purpose: they are
+		    worn on top of the J, not cut by it. %>
+		<clipPath id="thejawn-body-clip" clipPathUnits="userSpaceOnUse">
+			<use href="#thejawn-body-path"/>
+		</clipPath>
 		<%# Each eye is clipped so the upper lid can slide down without painting on the J. %>
 		<clipPath id="thejawn-eye-clip-left" clipPathUnits="userSpaceOnUse">
 			<ellipse cx="86" cy="103" rx="8" ry="11"/>
@@ -146,7 +153,7 @@
 			<g data-outfit="plain" style="display:none"></g>
 			<%# The sweater: the coat's panels in the accent colour, cream
 			    trim down the opening and a pocket, no instruments. %>
-			<g data-outfit="sweater" style="display:none">
+			<g data-outfit="sweater" clip-path="url(#thejawn-body-clip)" style="display:none">
 				<path d="M 24 166 C 12 196 24 228 54 235 L 78 235 C 65 219 63 198 70 180 C 55 187 37 181 24 166 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
 				<path d="M 145 166 C 146 186 138 204 128 216 C 120 224 112 230 106 233 L 102 235 C 115 219 117 198 110 180 C 125 187 143 181 145 166 Z"
@@ -162,7 +169,7 @@
 			    and chestpiece centre on x94 - the mouth's centre, a touch
 			    left of the canvas centre, where the J's clothes have
 			    always sat. %>
-			<g data-outfit="doctor">
+			<g data-outfit="doctor" clip-path="url(#thejawn-body-clip)">
 				<path d="M 78 194 L 110 194 L 104 218 L 94 224 L 84 218 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
 				<path d="M 34 166 C 22 196 34 228 64 235 L 88 235 C 75 219 73 198 80 180 C 65 187 47 181 34 166 Z"
@@ -204,7 +211,7 @@
 			</g>
 			<%# The scarf: a low cowl band clear of the mouth, and a tail
 			    down the front right. %>
-			<g data-outfit="scarf" style="display:none">
+			<g data-outfit="scarf" clip-path="url(#thejawn-body-clip)" style="display:none">
 				<path d="M 52 198 C 84 189 118 189 148 198 L 146 214 C 118 206 84 206 54 214 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
 				<path d="M 58 207 C 88 200 116 200 144 207"
@@ -217,7 +224,7 @@
 			</g>
 			<%# The suit: a dark jacket, white shirt and a tie, open
 			    below the mouth, with a pocket square. %>
-			<g data-outfit="suit" style="display:none">
+			<g data-outfit="suit" clip-path="url(#thejawn-body-clip)" style="display:none">
 				<path d="M 28 166 C 18 190 24 216 46 228 L 76 228 L 74 196 L 64 178 Z"
 				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
 				<path d="M 145 166 C 146 186 138 204 128 216 C 120 224 112 230 106 233 L 112 228 L 114 196 L 124 178 Z"
@@ -226,23 +233,28 @@
 				      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
 				<path d="M 88 190 L 100 190 L 98 200 L 90 200 Z M 90 200 L 98 200 L 101 224 L 94 232 L 87 224 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="1.8" stroke-linejoin="round"/>
-				<path d="M 124 214 L 130 204 L 137 213 Z"
+				<path d="M 112 224 L 118 214 L 124 223 Z"
 				      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="1.3" stroke-linejoin="round"/>
-				<path d="M 121 215 L 139 215" stroke="var(--thejawn-ink)" stroke-width="1.6" stroke-linecap="round"/>
+				<path d="M 110 225 L 126 225" stroke="var(--thejawn-ink)" stroke-width="1.6" stroke-linecap="round"/>
 			</g>
-			<%# Jeans: a waistband and two denim legs, below the mouth. %>
-			<g data-outfit="jeans" style="display:none">
-				<path d="M 52 181 Q 94 175 136 181 L 136 192 Q 94 186 52 192 Z"
+			<%# Jeans: a waistband below the mouth and two denim legs that
+			    follow the curve of the J's foot, with cuffs and pockets. %>
+			<g data-outfit="jeans" clip-path="url(#thejawn-body-clip)" style="display:none">
+				<path d="M 56 204 L 92 204 L 90 236 L 66 236 C 58 228 54 216 56 204 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 54 190 L 90 190 L 88 235 L 72 235 Z M 98 190 L 134 190 C 126 212 114 226 102 235 L 100 235 Z"
+				<path d="M 96 204 L 132 204 C 136 216 132 228 122 236 L 98 236 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 94 190 L 94 207 M 90 190 Q 94 200 98 190"
-				      fill="none" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linecap="round"/>
-				<path d="M 62 193 Q 70 198 78 195 M 126 193 Q 118 198 110 195"
+				<path d="M 54 196 Q 94 190 134 196 L 134 206 Q 94 200 54 206 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 94 204 L 94 218" fill="none" stroke="var(--thejawn-ink)" stroke-width="1.6" stroke-linecap="round"/>
+				<circle cx="94" cy="199" r="2" fill="var(--thejawn-yellow, #fbea00)" stroke="var(--thejawn-ink)" stroke-width="1.2"/>
+				<path d="M 62 199 Q 70 205 78 200 M 126 199 Q 118 205 110 200"
 				      fill="none" stroke="var(--thejawn-yellow, #fbea00)" stroke-width="1.5" stroke-dasharray="3 2" stroke-linecap="round"/>
+				<path d="M 57 224 L 91 224 M 97 224 C 110 228 122 228 130 222"
+				      fill="none" stroke="var(--thejawn-ink)" stroke-width="1.5" stroke-linecap="round" opacity="0.6"/>
 			</g>
 			<%# The leather jacket: dark panels with side collars, a zip and a belt. %>
-			<g data-outfit="leather_jacket" style="display:none">
+			<g data-outfit="leather_jacket" clip-path="url(#thejawn-body-clip)" style="display:none">
 				<path d="M 30 168 C 22 190 28 214 48 224 L 78 224 L 76 196 L 68 180 Z"
 				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
 				<path d="M 145 168 C 146 186 138 204 128 216 C 120 224 110 230 104 231 L 110 224 L 112 196 L 120 180 Z"

@@ -162,6 +162,8 @@ like($face, qr/data-motion=/, "Jawn's own rig has secondary motion");
 like($face, qr/id="thejawn-face-detail"/, 'Jawn has a nose and blush detail');
 like($face, qr/data-motion="stethoscope"/, "Jawn's doctor coat keeps its stethoscope over the scrubs");
 unlike($face, qr/thejawn-mouth-fill/, 'Jawn keeps the hole mouth - the logo is the only counter');
+like($face, qr/id="thejawn-body-clip"/, "Jawn's torso outfits are clipped to the J silhouette");
+like($face, qr/data-outfit="doctor"[^>]*clip-path="url\(#thejawn-body-clip\)"/, 'so no coat panel hangs past either side');
 like($face, qr/circle cx="94" cy="234"/, "Jawn's chestpiece sits on the mouth centre, left of canvas centre");
 
 # --- the speaking persona ----------------------------------------------------
