@@ -569,6 +569,16 @@ function frame(fill, opts) {
 	return '<rect x="' + inset + '" y="' + inset + '" width="' + w + '" height="' + w + '" rx="' + rx + '" fill="' + fill + '"' + stroke + '/>';
 }
 
+// Hues 15..210 (orange through cyan-blue) carry far more luminance at a given
+// lightness than red/blue/purple, so a white or pale glyph on them needs a
+// deeper plate to stay legible. hiLumDrop(h, drop) is the extra lightness to
+// subtract in that sector; outside it a style's own lightness stands, which
+// keeps each plate's character for the hues that already contrast.
+const hiLumDrop = (h, drop) => {
+	const hh = ((h % 360) + 360) % 360;
+	return (hh >= 15 && hh <= 210) ? drop : 0;
+};
+
 // --- jog wheels ----------------------------------------------------------------
 // The two jog-wheel pictures are round controls, not square buttons. They are
 // drawn as a full-bleed disc in the set's own palette - rim, grip notches,
@@ -627,12 +637,12 @@ function jogWheel(h, is_dark, opts) {
 // One wheel per style, built from the same colours the style uses for its tiles.
 const JOG_WHEELS = {
 	cartoon: (h, is_dark) => jogWheel(h, is_dark, {
-		rim: hsl(h, 0.85, is_dark ? 0.24 : 0.63),
+		rim: hsl(h, 0.85, is_dark ? 0.24 : 0.63 - hiLumDrop(h, 0.28)),
 		rimEdge: is_dark ? hsl(h, 0.5, 0.42) : '#1b1b1b', rimWidth: 16,
 		face: is_dark ? hsl(h, 0.3, 0.95) : '#ffffff',
 		faceEdge: '#1b1b1b', faceWidth: 8,
 		detail: is_dark ? 'rgba(0,0,0,0.5)' : 'rgba(0,0,0,0.35)',
-		hub: hsl(h, 0.85, is_dark ? 0.24 : 0.63), hubEdge: '#1b1b1b', hubWidth: 8,
+		hub: hsl(h, 0.85, is_dark ? 0.24 : 0.63 - hiLumDrop(h, 0.28)), hubEdge: '#1b1b1b', hubWidth: 8,
 		marker: hsl(h, 0.95, is_dark ? 0.55 : 0.35),
 		notchWidth: 9, notchOpacity: 0.8, grooveOpacity: 0.35,
 	}),
@@ -659,15 +669,15 @@ const JOG_WHEELS = {
 		marker: hsl(h, 0.7, is_dark ? 0.55 : 0.45), notchOpacity: 0.35,
 	}),
 	outline: (h, is_dark) => jogWheel(h, is_dark, {
-		rim: 'none', rimEdge: hsl(h, 0.6, is_dark ? 0.78 : 0.45), rimWidth: 9,
-		face: 'none', faceEdge: hsl(h, 0.6, is_dark ? 0.78 : 0.45), faceWidth: 6,
-		detail: hsl(h, 0.7, is_dark ? 0.54 : 0.72),
-		hub: 'none', hubEdge: hsl(h, 0.7, is_dark ? 0.6 : 0.5), hubWidth: 6,
-		cap: hsl(h, 0.7, is_dark ? 0.6 : 0.5),
-		marker: hsl(h, 0.8, is_dark ? 0.6 : 0.55), notchOpacity: 0.9, grooveOpacity: 0.55,
+		rim: 'none', rimEdge: hsl(h, 0.62, is_dark ? 0.78 : 0.34), rimWidth: 9,
+		face: 'none', faceEdge: hsl(h, 0.62, is_dark ? 0.78 : 0.34), faceWidth: 6,
+		detail: hsl(h, 0.7, is_dark ? 0.54 : 0.62),
+		hub: 'none', hubEdge: hsl(h, 0.7, is_dark ? 0.6 : 0.42), hubWidth: 6,
+		cap: hsl(h, 0.7, is_dark ? 0.6 : 0.42),
+		marker: hsl(h, 0.8, is_dark ? 0.6 : 0.45), notchOpacity: 0.9, grooveOpacity: 0.55,
 	}),
 	windows: (h, is_dark) => {
-		const top = hsl(h, 0.66, is_dark ? 0.32 : 0.58), bot = hsl(h, 0.68, is_dark ? 0.18 : 0.42);
+		const top = hsl(h, 0.66, is_dark ? 0.32 : 0.58 - hiLumDrop(h, 0.20)), bot = hsl(h, 0.68, is_dark ? 0.18 : 0.42 - hiLumDrop(h, 0.10));
 		return jogWheel(h, is_dark, {
 			defs: '<defs><linearGradient id="jogBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + top + '"/><stop offset="1" stop-color="' + bot + '"/></linearGradient></defs>',
 			rim: 'url(#jogBg)',
@@ -678,9 +688,9 @@ const JOG_WHEELS = {
 		});
 	},
 	mac: (h, is_dark) => {
-		const top = hsl(h, 0.78, is_dark ? 0.36 : 0.68), bot = hsl(h, 0.82, is_dark ? 0.2 : 0.46);
+		const top = hsl(h, 0.78, is_dark ? 0.36 - hiLumDrop(h, 0.05) : 0.68 - hiLumDrop(h, 0.32)), bot = hsl(h, 0.82, is_dark ? 0.2 : 0.46 - hiLumDrop(h, 0.11));
 		const defs = '<defs><linearGradient id="jogBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + top + '"/><stop offset="1" stop-color="' + bot + '"/></linearGradient>'
-			+ '<linearGradient id="jogSheen" x1="0" y1="0" x2="0.4" y2="1"><stop offset="0" stop-color="rgba(255,255,255,' + (is_dark ? '0.24' : '0.55') + ')"/><stop offset="0.55" stop-color="rgba(255,255,255,' + (is_dark ? '0.05' : '0.06') + ')"/><stop offset="1" stop-color="rgba(255,255,255,0)"/></linearGradient></defs>';
+			+ '<linearGradient id="jogSheen" x1="0" y1="0" x2="0.4" y2="1"><stop offset="0" stop-color="rgba(255,255,255,' + (is_dark ? '0.16' : '0.32') + ')"/><stop offset="0.55" stop-color="rgba(255,255,255,' + (is_dark ? '0.05' : '0.06') + ')"/><stop offset="1" stop-color="rgba(255,255,255,0)"/></linearGradient></defs>';
 		const sheen = '<path d="M-40 540 L232 -40 L342 -40 L70 540 Z" fill="url(#jogSheen)"/>';
 		return jogWheel(h, is_dark, {
 			defs, rim: 'url(#jogBg)', rimArt: sheen,
@@ -691,17 +701,17 @@ const JOG_WHEELS = {
 		});
 	},
 	gnome: (h, is_dark) => {
-		const top = hsl(h, 0.34, is_dark ? 0.28 : 0.93), bot = hsl(h, 0.4, is_dark ? 0.18 : 0.8);
+		const top = hsl(h, 0.34, is_dark ? 0.22 : 0.93), bot = hsl(h, 0.4, is_dark ? 0.13 : 0.8);
 		return jogWheel(h, is_dark, {
 			defs: '<defs><linearGradient id="jogBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + top + '"/><stop offset="1" stop-color="' + bot + '"/></linearGradient></defs>',
 			rim: 'url(#jogBg)',
-			rimEdge: is_dark ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.12)', rimWidth: 3,
+			rimEdge: is_dark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.2)', rimWidth: 3,
 			face: is_dark ? hsl(h, 0.3, 0.18) : 'rgba(255,255,255,0.55)',
 			faceEdge: is_dark ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.1)', faceWidth: 3,
-			detail: is_dark ? hsl(h, 0.5, 0.86) : hsl(h, 0.6, 0.36),
+			detail: is_dark ? hsl(h, 0.5, 0.86) : hsl(h, 0.6, 0.22),
 			hub: is_dark ? hsl(h, 0.34, 0.3) : 'rgba(255,255,255,0.7)',
-			hubEdge: is_dark ? hsl(h, 0.5, 0.86) : hsl(h, 0.6, 0.36), hubWidth: 4,
-			marker: is_dark ? hsl(h, 0.6, 0.7) : hsl(h, 0.7, 0.4), notchOpacity: 0.3,
+			hubEdge: is_dark ? hsl(h, 0.5, 0.86) : hsl(h, 0.6, 0.22), hubWidth: 4,
+			marker: is_dark ? hsl(h, 0.6, 0.7) : hsl(h, 0.7, 0.32), notchOpacity: 0.3,
 		});
 	},
 	neon: (h, is_dark) => jogWheel(h, is_dark, {
@@ -710,14 +720,15 @@ const JOG_WHEELS = {
 		rimEdge: hsl(h, 1, is_dark ? 0.5 : 0.6), rimWidth: 4,
 		face: is_dark ? '#07090d' : '#0c0f14',
 		faceEdge: hsl(h, 1, is_dark ? 0.5 : 0.6), faceWidth: 3,
-		detail: hsl(h, 1, is_dark ? 0.56 : 0.62),
+		detail: hsl(h, 1, 0.74),
 		hub: is_dark ? '#07090d' : '#0c0f14', hubEdge: hsl(h, 1, is_dark ? 0.5 : 0.6), hubWidth: 3,
 		marker: hsl(h, 1, is_dark ? 0.7 : 0.75), glow: true, notchOpacity: 0.75, grooveOpacity: 0.5,
 	}),
 	pastel: (h, is_dark) => jogWheel(h, is_dark, {
-		rim: is_dark ? hsl(h, 0.32, 0.24) : hsl(h, 0.6, 0.85),
+		rim: is_dark ? hsl(h, 0.32, 0.24) : hsl(h, 0.6, 0.8),
+		rimEdge: hsl(h, 0.45, is_dark ? 0.48 : 0.62), rimWidth: 3,
 		face: is_dark ? hsl(h, 0.3, 0.18) : '#ffffff',
-		detail: is_dark ? hsl(h, 0.4, 0.9) : hsl(h, 0.35, 0.34),
+		detail: is_dark ? hsl(h, 0.4, 0.9) : hsl(h, 0.45, 0.3),
 		hub: is_dark ? hsl(h, 0.32, 0.28) : hsl(h, 0.6, 0.92),
 		marker: is_dark ? hsl(h, 0.6, 0.6) : hsl(h, 0.5, 0.45), notchOpacity: 0.4,
 	}),
@@ -730,15 +741,15 @@ const JOG_WHEELS = {
 	}),
 	sunburst: (h, is_dark) => {
 		const defs = '<defs><path id="jogRay" d="M256 256 L' + polar(500, -7) + ' L' + polar(500, 7) + ' Z"/>'
-			+ '<radialGradient id="jogBg" cx="0.5" cy="0.4" r="0.8"><stop offset="0" stop-color="' + hsl(h, 0.95, is_dark ? 0.32 : 0.6) + '"/><stop offset="1" stop-color="' + hsl(h + 24, 0.9, is_dark ? 0.2 : 0.44) + '"/></radialGradient></defs>';
+			+ '<radialGradient id="jogBg" cx="0.5" cy="0.4" r="0.8"><stop offset="0" stop-color="' + hsl(h, 0.95, is_dark ? 0.32 - hiLumDrop(h, 0.04) : 0.6 - hiLumDrop(h, 0.26)) + '"/><stop offset="1" stop-color="' + hsl(h + 24, 0.9, is_dark ? 0.2 : 0.44 - hiLumDrop(h + 24, 0.10)) + '"/></radialGradient></defs>';
 		let rays = '';
 		for (let i = 0; i < 18; i++) {
-			rays += '<use href="#jogRay" transform="rotate(' + (i * 20) + ' 256 256)" fill="rgba(255,255,255,' + (is_dark ? 0.1 : 0.22) + ')"/>';
+			rays += '<use href="#jogRay" transform="rotate(' + (i * 20) + ' 256 256)" fill="rgba(255,255,255,' + (is_dark ? 0.08 : 0.12) + ')"/>';
 		}
 		return jogWheel(h, is_dark, {
 			defs, rim: 'url(#jogBg)', rimArt: rays,
 			rimEdge: is_dark ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.22)', rimWidth: 8,
-			face: hsl(h, 0.9, is_dark ? 0.22 : 0.42), faceEdge: 'rgba(255,255,255,0.4)', faceWidth: 4,
+			face: hsl(h, 0.9, is_dark ? 0.22 : 0.42 - hiLumDrop(h, 0.06)), faceEdge: 'rgba(255,255,255,0.4)', faceWidth: 4,
 			detail: '#ffffff', hub: 'rgba(255,255,255,0.18)', hubEdge: '#ffffff', hubWidth: 5,
 			marker: '#ffffff', notchOpacity: 0.35,
 		});
@@ -747,10 +758,10 @@ const JOG_WHEELS = {
 		const offs = [0, 0.22, 0.45, 0.68, 1];
 		let stops = '';
 		for (let i = 0; i < offs.length; i++) {
-			stops += '<stop offset="' + offs[i] + '" stop-color="' + hsl(h - 50 + i * 64, 0.95, is_dark ? (i % 2 ? 0.44 : 0.3) : (i % 2 ? 0.72 : 0.56)) + '"/>';
+			stops += '<stop offset="' + offs[i] + '" stop-color="' + hsl(h - 50 + i * 64, 0.95, is_dark ? (i % 2 ? 0.44 : 0.3) - hiLumDrop(h - 50 + i * 64, 0.12) : (i % 2 ? 0.58 : 0.44) - hiLumDrop(h - 50 + i * 64, 0.26)) + '"/>';
 		}
 		const defs = '<defs><linearGradient id="jogBg" x1="0" y1="0" x2="1" y2="1">' + stops + '</linearGradient>'
-			+ '<linearGradient id="jogSheen" x1="0" y1="0" x2="0.4" y2="1"><stop offset="0" stop-color="rgba(255,255,255,' + (is_dark ? '0.2' : '0.4') + ')"/><stop offset="1" stop-color="rgba(255,255,255,0)"/></linearGradient></defs>';
+			+ '<linearGradient id="jogSheen" x1="0" y1="0" x2="0.4" y2="1"><stop offset="0" stop-color="rgba(255,255,255,' + (is_dark ? '0.12' : '0.24') + ')"/><stop offset="1" stop-color="rgba(255,255,255,0)"/></linearGradient></defs>';
 		const sheen = '<path d="M-40 540 L232 -40 L342 -40 L70 540 Z" fill="url(#jogSheen)"/>';
 		return jogWheel(h, is_dark, {
 			defs, rim: 'url(#jogBg)', rimArt: sheen,
@@ -768,7 +779,7 @@ const JOG_WHEELS = {
 		return jogWheel(h, is_dark, {
 			shadow: [7, 9, 'rgba(0,0,0,0.2)'],
 			rim: '#ffffff', rimEdge: 'rgba(0,0,0,0.12)', rimWidth: 3,
-			face: hsl(h, 0.95, is_dark ? 0.38 : 0.58), faceEdge: '#ffffff', faceWidth: 12,
+			face: hsl(h, 0.95, is_dark ? 0.38 - hiLumDrop(h, 0.07) : 0.58 - hiLumDrop(h, 0.24)), faceEdge: '#ffffff', faceWidth: 12,
 			faceArt: grip, detail: '#ffffff', notches: false,
 			hub: 'rgba(0,0,0,0.18)', hubEdge: '#ffffff', hubWidth: 10,
 			marker: '#ffffff', grooveOpacity: 0.3,
@@ -791,20 +802,20 @@ const JOG_WHEELS = {
 		return jogWheel(h, is_dark, {
 			defs, rim: hsl(h, 0.92, is_dark ? 0.22 : 0.46), rimArt: bands,
 			face: 'rgba(0,0,0,0.08)', faceEdge: 'rgba(255,255,255,0.3)', faceWidth: 3,
-			detail: is_dark ? hsl(h + 200, 0.6, 0.86) : hsl(h + 200, 0.5, 0.12),
+			detail: is_dark ? hsl(h + 200, 0.6, 0.9) : hsl(h + 200, 0.55, 0.11),
 			hub: is_dark ? hsl(h + 200, 0.5, 0.3) : hsl(h + 200, 0.5, 0.2),
-			hubEdge: is_dark ? hsl(h + 200, 0.6, 0.86) : hsl(h + 200, 0.5, 0.12), hubWidth: 5,
-			marker: is_dark ? '#ffffff' : hsl(h + 200, 0.5, 0.12), grooves: false, notchOpacity: 0.4,
+			hubEdge: is_dark ? hsl(h + 200, 0.6, 0.9) : hsl(h + 200, 0.55, 0.11), hubWidth: 5,
+			marker: is_dark ? '#ffffff' : hsl(h + 200, 0.55, 0.11), grooves: false, notchOpacity: 0.4,
 		});
 	},
 	kaleidoscope: (h, is_dark) => {
 		const defs = '<defs><path id="jogWedge" d="M256 256 L' + polar(500, -0.7) + ' L' + polar(500, 30.7) + ' Z"/>'
 			+ '<path id="jogLead" d="M256 256 L' + polar(500, 0) + '"/>'
-			+ '<radialGradient id="jogShine" cx="0.32" cy="0.26" r="1"><stop offset="0" stop-color="#ffffff" stop-opacity="' + (is_dark ? 0.26 : 0.55) + '"/><stop offset="0.6" stop-color="#ffffff" stop-opacity="0"/></radialGradient></defs>';
+			+ '<radialGradient id="jogShine" cx="0.32" cy="0.26" r="1"><stop offset="0" stop-color="#ffffff" stop-opacity="' + (is_dark ? 0.18 : 0.3) + '"/><stop offset="0.6" stop-color="#ffffff" stop-opacity="0"/></radialGradient></defs>';
 		let facets = '';
 		for (let i = 0; i < 12; i++) {
-			facets += '<use href="#jogWedge" transform="rotate(' + (i * 30) + ' 256 256)" fill="' + hsl(h + i * 14, 0.92, is_dark ? (i % 2 ? 0.34 : 0.22) : (i % 2 ? 0.48 : 0.64)) + '"/>'
-				+ '<use href="#jogLead" transform="rotate(' + (i * 30) + ' 256 256)" stroke="rgba(255,255,255,' + (is_dark ? 0.24 : 0.4) + ')" stroke-width="5"/>';
+			facets += '<use href="#jogWedge" transform="rotate(' + (i * 30) + ' 256 256)" fill="' + hsl(h + i * 14, 0.92, is_dark ? (i % 2 ? 0.34 : 0.22) - hiLumDrop(h + i * 14, 0.08) : (i % 2 ? 0.42 : 0.58) - hiLumDrop(h + i * 14, 0.24)) + '"/>'
+				+ '<use href="#jogLead" transform="rotate(' + (i * 30) + ' 256 256)" stroke="rgba(255,255,255,' + (is_dark ? 0.2 : 0.28) + ')" stroke-width="5"/>';
 		}
 		return jogWheel(h, is_dark, {
 			defs, rim: hsl(h, 0.92, is_dark ? 0.24 : 0.55), rimArt: facets,
@@ -828,7 +839,7 @@ const JOG_WHEELS = {
 			+ '</pattern></defs>';
 		return jogWheel(h, is_dark, {
 			defs, rim: 'url(#jogBg)',
-			rimArt: '<rect x="-80" y="-80" width="672" height="672" fill="url(#jogHazard)" opacity="' + (is_dark ? 0.38 : 0.6) + '"/>',
+			rimArt: '<rect x="-80" y="-80" width="672" height="672" fill="url(#jogHazard)" opacity="' + (is_dark ? 0.32 : 0.45) + '"/>',
 			rimEdge: is_dark ? '#f2f2f2' : '#000000', rimWidth: 16,
 			face: hsl(h + 50, 1, dim(0.62)), faceEdge: '#ffffff', faceWidth: 8,
 			detail: '#ffffff', hub: '#ffffff', hubEdge: '#000000', hubWidth: 8, cap: '#000000',
@@ -884,11 +895,11 @@ const xmlText = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').repl
 
 const HARDWARE = {
 	cartoon: (h, d) => ({
-		rim: hsl(h, 0.85, d ? 0.24 : 0.63),
+		rim: hsl(h, 0.85, d ? 0.24 : 0.63 - hiLumDrop(h, 0.28)),
 		rimEdge: d ? hsl(h, 0.5, 0.42) : '#1b1b1b', edgeW: 14,
 		face: d ? hsl(h, 0.3, 0.95) : '#ffffff', faceEdge: '#1b1b1b', faceW: 8,
 		detail: d ? 'rgba(0,0,0,0.5)' : 'rgba(0,0,0,0.35)',
-		hub: hsl(h, 0.85, d ? 0.24 : 0.63), hubEdge: '#1b1b1b', hubW: 8,
+		hub: hsl(h, 0.85, d ? 0.24 : 0.63 - hiLumDrop(h, 0.28)), hubEdge: '#1b1b1b', hubW: 8,
 		marker: hsl(h, 0.95, d ? 0.55 : 0.35), text: '#111111', notchOpacity: 0.8,
 	}),
 	dark: (h, d) => {
@@ -913,15 +924,15 @@ const HARDWARE = {
 		};
 	},
 	outline: (h, d) => {
-		const c = hsl(h, 0.6, d ? 0.78 : 0.45), v = hsl(h, 0.7, d ? 0.54 : 0.72);
+		const c = hsl(h, 0.62, d ? 0.78 : 0.34), v = hsl(h, 0.7, d ? 0.54 : 0.62);
 		return {
 			rim: 'none', rimEdge: c, edgeW: 9, face: 'none', faceEdge: c, faceW: 6,
-			detail: v, hub: 'none', hubEdge: hsl(h, 0.7, d ? 0.6 : 0.5), hubW: 6,
-			marker: hsl(h, 0.8, d ? 0.6 : 0.55), text: v, notchOpacity: 0.9,
+			detail: v, hub: 'none', hubEdge: hsl(h, 0.7, d ? 0.6 : 0.42), hubW: 6,
+			marker: hsl(h, 0.8, d ? 0.6 : 0.45), text: v, notchOpacity: 0.9,
 		};
 	},
 	windows: (h, d) => {
-		const top = hsl(h, 0.66, d ? 0.32 : 0.58), bot = hsl(h, 0.68, d ? 0.18 : 0.42);
+		const top = hsl(h, 0.66, d ? 0.32 : 0.58 - hiLumDrop(h, 0.20)), bot = hsl(h, 0.68, d ? 0.18 : 0.42 - hiLumDrop(h, 0.10));
 		return {
 			defs: '<defs><linearGradient id="hwBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + top + '"/><stop offset="1" stop-color="' + bot + '"/></linearGradient></defs>',
 			rim: 'url(#hwBg)', rimEdge: d ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.35)', edgeW: 3,
@@ -931,9 +942,9 @@ const HARDWARE = {
 		};
 	},
 	mac: (h, d) => {
-		const top = hsl(h, 0.78, d ? 0.36 : 0.68), bot = hsl(h, 0.82, d ? 0.2 : 0.46);
+		const top = hsl(h, 0.78, d ? 0.36 - hiLumDrop(h, 0.05) : 0.68 - hiLumDrop(h, 0.32)), bot = hsl(h, 0.82, d ? 0.2 : 0.46 - hiLumDrop(h, 0.11));
 		const defs = '<defs><linearGradient id="hwBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + top + '"/><stop offset="1" stop-color="' + bot + '"/></linearGradient>'
-			+ '<linearGradient id="hwSheen" x1="0" y1="0" x2="0.4" y2="1"><stop offset="0" stop-color="rgba(255,255,255,' + (d ? '0.24' : '0.55') + ')"/><stop offset="0.55" stop-color="rgba(255,255,255,' + (d ? '0.05' : '0.06') + ')"/><stop offset="1" stop-color="rgba(255,255,255,0)"/></linearGradient></defs>';
+			+ '<linearGradient id="hwSheen" x1="0" y1="0" x2="0.4" y2="1"><stop offset="0" stop-color="rgba(255,255,255,' + (d ? '0.16' : '0.32') + ')"/><stop offset="0.55" stop-color="rgba(255,255,255,' + (d ? '0.05' : '0.06') + ')"/><stop offset="1" stop-color="rgba(255,255,255,0)"/></linearGradient></defs>';
 		return {
 			defs, rim: 'url(#hwBg)', art: '<path d="M-40 540 L232 -40 L342 -40 L70 540 Z" fill="url(#hwSheen)"/>',
 			rimEdge: 'rgba(255,255,255,' + (d ? 0.32 : 0.5) + ')', edgeW: 3,
@@ -942,27 +953,27 @@ const HARDWARE = {
 		};
 	},
 	gnome: (h, d) => {
-		const top = hsl(h, 0.34, d ? 0.28 : 0.93), bot = hsl(h, 0.4, d ? 0.18 : 0.8);
-		const detail = d ? hsl(h, 0.5, 0.86) : hsl(h, 0.6, 0.36);
+		const top = hsl(h, 0.34, d ? 0.22 : 0.93), bot = hsl(h, 0.4, d ? 0.13 : 0.8);
+		const detail = d ? hsl(h, 0.5, 0.86) : hsl(h, 0.6, 0.22);
 		return {
 			defs: '<defs><linearGradient id="hwBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + top + '"/><stop offset="1" stop-color="' + bot + '"/></linearGradient></defs>',
-			rim: 'url(#hwBg)', rimEdge: d ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.12)', edgeW: 3,
+			rim: 'url(#hwBg)', rimEdge: d ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.2)', edgeW: 3,
 			face: d ? hsl(h, 0.3, 0.18) : 'rgba(255,255,255,0.55)', faceEdge: d ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.1)', faceW: 3,
 			detail, hub: d ? hsl(h, 0.34, 0.3) : 'rgba(255,255,255,0.7)', hubEdge: detail, hubW: 4,
-			marker: d ? hsl(h, 0.6, 0.7) : hsl(h, 0.7, 0.4), text: detail, notchOpacity: 0.3,
+			marker: d ? hsl(h, 0.6, 0.7) : hsl(h, 0.7, 0.32), text: detail, notchOpacity: 0.3,
 		};
 	},
 	neon: (h, d) => ({
 		defs: '<defs><filter id="hwGlow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="7" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>',
 		rim: d ? '#07090d' : '#0c0f14', rimEdge: hsl(h, 1, d ? 0.5 : 0.6), edgeW: 4,
 		face: d ? '#07090d' : '#0c0f14', faceEdge: hsl(h, 1, d ? 0.5 : 0.6), faceW: 3,
-		detail: hsl(h, 1, d ? 0.56 : 0.62), hub: d ? '#07090d' : '#0c0f14', hubEdge: hsl(h, 1, d ? 0.5 : 0.6), hubW: 3,
-		marker: hsl(h, 1, d ? 0.7 : 0.75), text: hsl(h, 1, d ? 0.56 : 0.62), glow: true, notchOpacity: 0.75,
+		detail: hsl(h, 1, 0.74), hub: d ? '#07090d' : '#0c0f14', hubEdge: hsl(h, 1, d ? 0.5 : 0.6), hubW: 3,
+		marker: hsl(h, 1, d ? 0.7 : 0.75), text: hsl(h, 1, 0.74), glow: true, notchOpacity: 0.75,
 	}),
 	pastel: (h, d) => {
-		const detail = d ? hsl(h, 0.4, 0.9) : hsl(h, 0.35, 0.34);
+		const detail = d ? hsl(h, 0.4, 0.9) : hsl(h, 0.45, 0.3);
 		return {
-			rim: d ? hsl(h, 0.32, 0.24) : hsl(h, 0.6, 0.85), face: d ? hsl(h, 0.3, 0.18) : '#ffffff',
+			rim: d ? hsl(h, 0.32, 0.24) : hsl(h, 0.6, 0.8), rimEdge: hsl(h, 0.45, d ? 0.48 : 0.62), edgeW: 3, face: d ? hsl(h, 0.3, 0.18) : '#ffffff',
 			detail, hub: d ? hsl(h, 0.32, 0.28) : hsl(h, 0.6, 0.92),
 			marker: d ? hsl(h, 0.6, 0.6) : hsl(h, 0.5, 0.45), text: detail, notchOpacity: 0.4,
 		};
@@ -975,14 +986,14 @@ const HARDWARE = {
 	}),
 	sunburst: (h, d) => {
 		const defs = '<defs><path id="hwRay" d="M256 256 L' + polar(500, -7) + ' L' + polar(500, 7) + ' Z"/>'
-			+ '<radialGradient id="hwBg" cx="0.5" cy="0.4" r="0.8"><stop offset="0" stop-color="' + hsl(h, 0.95, d ? 0.32 : 0.6) + '"/><stop offset="1" stop-color="' + hsl(h + 24, 0.9, d ? 0.2 : 0.44) + '"/></radialGradient></defs>';
+			+ '<radialGradient id="hwBg" cx="0.5" cy="0.4" r="0.8"><stop offset="0" stop-color="' + hsl(h, 0.95, d ? 0.32 - hiLumDrop(h, 0.04) : 0.6 - hiLumDrop(h, 0.26)) + '"/><stop offset="1" stop-color="' + hsl(h + 24, 0.9, d ? 0.2 : 0.44 - hiLumDrop(h + 24, 0.10)) + '"/></radialGradient></defs>';
 		let rays = '';
 		for (let i = 0; i < 18; i++) {
-			rays += '<use href="#hwRay" transform="rotate(' + (i * 20) + ' 256 256)" fill="rgba(255,255,255,' + (d ? 0.1 : 0.22) + ')"/>';
+			rays += '<use href="#hwRay" transform="rotate(' + (i * 20) + ' 256 256)" fill="rgba(255,255,255,' + (d ? 0.08 : 0.12) + ')"/>';
 		}
 		return {
 			defs, rim: 'url(#hwBg)', art: rays, rimEdge: d ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.22)', edgeW: 8,
-			face: hsl(h, 0.9, d ? 0.22 : 0.42), faceOpacity: 0.8, faceEdge: 'rgba(255,255,255,0.4)', faceW: 4,
+			face: hsl(h, 0.9, d ? 0.22 : 0.42 - hiLumDrop(h, 0.06)), faceOpacity: 0.8, faceEdge: 'rgba(255,255,255,0.4)', faceW: 4,
 			detail: '#ffffff', hub: 'rgba(255,255,255,0.18)', hubEdge: '#ffffff', hubW: 5,
 			marker: '#ffffff', text: '#ffffff', notchOpacity: 0.35,
 		};
@@ -991,10 +1002,10 @@ const HARDWARE = {
 		const offs = [0, 0.22, 0.45, 0.68, 1];
 		let stops = '';
 		for (let i = 0; i < offs.length; i++) {
-			stops += '<stop offset="' + offs[i] + '" stop-color="' + hsl(h - 50 + i * 64, 0.95, d ? (i % 2 ? 0.44 : 0.3) : (i % 2 ? 0.72 : 0.56)) + '"/>';
+			stops += '<stop offset="' + offs[i] + '" stop-color="' + hsl(h - 50 + i * 64, 0.95, d ? (i % 2 ? 0.44 : 0.3) - hiLumDrop(h - 50 + i * 64, 0.12) : (i % 2 ? 0.58 : 0.44) - hiLumDrop(h - 50 + i * 64, 0.26)) + '"/>';
 		}
 		const defs = '<defs><linearGradient id="hwBg" x1="0" y1="0" x2="1" y2="1">' + stops + '</linearGradient>'
-			+ '<linearGradient id="hwSheen" x1="0" y1="0" x2="0.4" y2="1"><stop offset="0" stop-color="rgba(255,255,255,' + (d ? '0.2' : '0.4') + ')"/><stop offset="1" stop-color="rgba(255,255,255,0)"/></linearGradient></defs>';
+			+ '<linearGradient id="hwSheen" x1="0" y1="0" x2="0.4" y2="1"><stop offset="0" stop-color="rgba(255,255,255,' + (d ? '0.12' : '0.24') + ')"/><stop offset="1" stop-color="rgba(255,255,255,0)"/></linearGradient></defs>';
 		return {
 			defs, rim: 'url(#hwBg)', art: '<path d="M-40 540 L232 -40 L342 -40 L70 540 Z" fill="url(#hwSheen)"/>',
 			rimEdge: 'rgba(255,255,255,' + (d ? 0.34 : 0.55) + ')', edgeW: 6,
@@ -1004,9 +1015,9 @@ const HARDWARE = {
 	},
 	sticker: (h, d) => ({
 		rim: '#ffffff', rimEdge: 'rgba(0,0,0,0.12)', edgeW: 3,
-		face: hsl(h, 0.95, d ? 0.38 : 0.58), faceEdge: '#ffffff', faceW: 12,
+		face: hsl(h, 0.95, d ? 0.38 - hiLumDrop(h, 0.07) : 0.58 - hiLumDrop(h, 0.24)), faceEdge: '#ffffff', faceW: 12,
 		detail: 'rgba(0,0,0,0.45)', hub: 'rgba(0,0,0,0.18)', hubEdge: '#ffffff', hubW: 10,
-		marker: '#ffffff', text: d ? '#ffffff' : 'rgba(0,0,0,0.6)', notchOpacity: 0.4,
+		marker: '#ffffff', text: '#ffffff', notchOpacity: 0.4,
 	}),
 	psychedelic: (h, d) => {
 		let ring = '';
@@ -1022,22 +1033,22 @@ const HARDWARE = {
 			const R = 250 - i * 27;
 			bands += '<use href="#hwRing" transform="translate(256,256) scale(' + (R / 100).toFixed(3) + ') rotate(' + (i * 17) + ')" fill="' + hsl(h + hues[i % hues.length], 0.92, d ? (i % 2 ? 0.32 : 0.22) : (i % 2 ? 0.62 : 0.46)) + '"/>';
 		}
-		const detail = d ? hsl(h + 200, 0.6, 0.86) : hsl(h + 200, 0.5, 0.12);
+		const detail = d ? hsl(h + 200, 0.6, 0.9) : hsl(h + 200, 0.55, 0.11);
 		return {
 			defs, rim: hsl(h, 0.92, d ? 0.22 : 0.46), art: bands, rimEdge: 'rgba(255,255,255,0.3)', edgeW: 3,
 			face: 'rgba(0,0,0,0.18)', faceOpacity: 0.85, detail,
 			hub: d ? hsl(h + 200, 0.5, 0.3) : hsl(h + 200, 0.5, 0.2), hubEdge: detail, hubW: 5,
-			marker: d ? '#ffffff' : hsl(h + 200, 0.5, 0.12), text: detail, notchOpacity: 0.4,
+			marker: d ? '#ffffff' : hsl(h + 200, 0.55, 0.11), text: detail, notchOpacity: 0.4,
 		};
 	},
 	kaleidoscope: (h, d) => {
 		const defs = '<defs><path id="hwWedge" d="M256 256 L' + polar(500, -0.7) + ' L' + polar(500, 30.7) + ' Z"/>'
 			+ '<path id="hwLead" d="M256 256 L' + polar(500, 0) + '"/>'
-			+ '<radialGradient id="hwShine" cx="0.32" cy="0.26" r="1"><stop offset="0" stop-color="#ffffff" stop-opacity="' + (d ? 0.26 : 0.55) + '"/><stop offset="0.6" stop-color="#ffffff" stop-opacity="0"/></radialGradient></defs>';
+			+ '<radialGradient id="hwShine" cx="0.32" cy="0.26" r="1"><stop offset="0" stop-color="#ffffff" stop-opacity="' + (d ? 0.18 : 0.3) + '"/><stop offset="0.6" stop-color="#ffffff" stop-opacity="0"/></radialGradient></defs>';
 		let facets = '';
 		for (let i = 0; i < 12; i++) {
-			facets += '<use href="#hwWedge" transform="rotate(' + (i * 30) + ' 256 256)" fill="' + hsl(h + i * 14, 0.92, d ? (i % 2 ? 0.34 : 0.22) : (i % 2 ? 0.48 : 0.64)) + '"/>'
-				+ '<use href="#hwLead" transform="rotate(' + (i * 30) + ' 256 256)" stroke="rgba(255,255,255,' + (d ? 0.24 : 0.4) + ')" stroke-width="5"/>';
+			facets += '<use href="#hwWedge" transform="rotate(' + (i * 30) + ' 256 256)" fill="' + hsl(h + i * 14, 0.92, d ? (i % 2 ? 0.34 : 0.22) - hiLumDrop(h + i * 14, 0.08) : (i % 2 ? 0.42 : 0.58) - hiLumDrop(h + i * 14, 0.24)) + '"/>'
+				+ '<use href="#hwLead" transform="rotate(' + (i * 30) + ' 256 256)" stroke="rgba(255,255,255,' + (d ? 0.2 : 0.28) + ')" stroke-width="5"/>';
 		}
 		return {
 			defs, rim: hsl(h, 0.92, d ? 0.24 : 0.55), art: facets, rimEdge: 'rgba(255,255,255,0.3)', edgeW: 4,
@@ -1059,7 +1070,7 @@ const HARDWARE = {
 			+ '<rect x="32" width="32" height="64" fill="' + hsl(h + 310, 1, dim(0.6)) + '"/>'
 			+ '</pattern></defs>';
 		return {
-			defs, rim: 'url(#hwBg)', art: '<rect x="-80" y="-80" width="672" height="672" fill="url(#hwHazard)" opacity="' + (d ? 0.38 : 0.6) + '"/>',
+			defs, rim: 'url(#hwBg)', art: '<rect x="-80" y="-80" width="672" height="672" fill="url(#hwHazard)" opacity="' + (d ? 0.32 : 0.45) + '"/>',
 			rimEdge: d ? '#f2f2f2' : '#000000', edgeW: 16,
 			face: hsl(h + 50, 1, dim(0.62)), faceOpacity: 0.85, faceEdge: '#ffffff', faceW: 8,
 			detail: '#ffffff', hub: '#ffffff', hubEdge: '#000000', hubW: 8,
@@ -1143,7 +1154,7 @@ const STYLES = {
 	// bright, thick black outline, sticker-ish
 	cartoon: {
 		label: 'Cartoon',
-		render: (h, inner, state, is_dark) => svgWrap(frame(is_dark ? hsl(h, 0.68, 0.24) : hsl(h, 0.85, 0.63), { inset: 34, rx: 112, stroke: is_dark ? hsl(h, 0.5, 0.42) : '#1b1b1b', sw: 16 }) + wrap(sub(inner, is_dark ? hsl(h, 0.3, 0.95) : '#ffffff', is_dark ? 'rgba(0,0,0,0.5)' : 'rgba(0,0,0,0.35)'))),
+		render: (h, inner, state, is_dark) => svgWrap(frame(is_dark ? hsl(h, 0.68, 0.24) : hsl(h, 0.85, 0.63 - hiLumDrop(h, 0.28)), { inset: 34, rx: 112, stroke: is_dark ? hsl(h, 0.5, 0.42) : '#1b1b1b', sw: 16 }) + wrap(sub(inner, is_dark ? hsl(h, 0.3, 0.95) : '#ffffff', is_dark ? 'rgba(0,0,0,0.5)' : 'rgba(0,0,0,0.35)'))),
 	},
 	// near-black gradient, soft light glyph
 	dark: {
@@ -1164,7 +1175,7 @@ const STYLES = {
 	// no background at all, just a coloured glyph (dark cut: a lighter glyph)
 	outline: {
 		label: 'Outline',
-		render: (h, inner, state, is_dark) => svgWrap(wrap(sub(inner, hsl(h, 0.6, is_dark ? 0.78 : 0.45), hsl(h, 0.7, is_dark ? 0.54 : 0.72)))),
+		render: (h, inner, state, is_dark) => svgWrap(wrap(sub(inner, hsl(h, 0.62, is_dark ? 0.78 : 0.34), hsl(h, 0.7, is_dark ? 0.34 : 0.62)))),
 	},
 	// --- the desktop looks: the shapes Jawndows, Cuperjawno and GNOME users know ---
 	// Jawndows Fluent: a flat rounded square with a soft vertical lift, a light
@@ -1172,11 +1183,11 @@ const STYLES = {
 	windows: {
 		label: 'Jawndows',
 		render: (h, inner, state, is_dark) => {
-			const top = hsl(h, 0.66, is_dark ? 0.32 : 0.58), bot = hsl(h, 0.68, is_dark ? 0.18 : 0.42);
+			const top = hsl(h, 0.66, is_dark ? 0.32 : 0.58 - hiLumDrop(h, 0.20)), bot = hsl(h, 0.68, is_dark ? 0.18 : 0.42 - hiLumDrop(h, 0.10));
 			const defs = '<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + top + '"/><stop offset="1" stop-color="' + bot + '"/></linearGradient></defs>';
 			return svgWrap(defs
 				+ frame('url(#bg)', { inset: 26, rx: 80, stroke: is_dark ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.35)', sw: 3 })
-				+ glyphWithShadow(inner, 12, '#ffffff', 'rgba(0,0,0,0.14)', is_dark ? 'rgba(0,0,0,0.4)' : 'rgba(0,0,0,0.22)', 0, 5));
+				+ glyphWithShadow(inner, 12, '#ffffff', 'rgba(0,0,0,0.45)', is_dark ? 'rgba(0,0,0,0.45)' : 'rgba(0,0,0,0.35)', 0, 6));
 		},
 	},
 	// Cuperjawno: a glossy squircle - a strong vertical gradient, a diagonal
@@ -1184,10 +1195,10 @@ const STYLES = {
 	mac: {
 		label: 'Cuperjawno',
 		render: (h, inner, state, is_dark) => {
-			const top = hsl(h, 0.78, is_dark ? 0.36 : 0.68), bot = hsl(h, 0.82, is_dark ? 0.2 : 0.46);
+			const top = hsl(h, 0.78, is_dark ? 0.36 - hiLumDrop(h, 0.05) : 0.68 - hiLumDrop(h, 0.32)), bot = hsl(h, 0.82, is_dark ? 0.2 : 0.46 - hiLumDrop(h, 0.11));
 			const defs = '<defs>'
 				+ '<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + top + '"/><stop offset="1" stop-color="' + bot + '"/></linearGradient>'
-				+ '<linearGradient id="sheen" x1="0" y1="0" x2="0.4" y2="1"><stop offset="0" stop-color="rgba(255,255,255,' + (is_dark ? '0.24' : '0.55') + ')"/><stop offset="0.55" stop-color="rgba(255,255,255,' + (is_dark ? '0.05' : '0.06') + ')"/><stop offset="1" stop-color="rgba(255,255,255,0)"/></linearGradient>'
+				+ '<linearGradient id="sheen" x1="0" y1="0" x2="0.4" y2="1"><stop offset="0" stop-color="rgba(255,255,255,' + (is_dark ? '0.16' : '0.32') + ')"/><stop offset="0.55" stop-color="rgba(255,255,255,' + (is_dark ? '0.05' : '0.06') + ')"/><stop offset="1" stop-color="rgba(255,255,255,0)"/></linearGradient>'
 				+ '<clipPath id="plate"><rect x="22" y="22" width="468" height="468" rx="118"/></clipPath>'
 				+ '</defs>';
 			return svgWrap(defs
@@ -1196,7 +1207,7 @@ const STYLES = {
 				+ '<rect x="22" y="22" width="468" height="250" fill="url(#sheen)"/>'
 				+ '</g>'
 				+ frame('none', { inset: 22, rx: 118, stroke: 'rgba(255,255,255,' + (is_dark ? 0.32 : 0.5) + ')', sw: 3 })
-				+ glyphWithShadow(inner, 12, '#ffffff', 'rgba(0,0,0,0.18)', is_dark ? 'rgba(0,0,0,0.4)' : 'rgba(0,0,0,0.22)', 3, 6));
+				+ glyphWithShadow(inner, 12, '#ffffff', 'rgba(0,0,0,0.45)', is_dark ? 'rgba(0,0,0,0.45)' : 'rgba(0,0,0,0.35)', 3, 6));
 		},
 	},
 	// GNOME Adwaita: a flat, muted tile with a gentle top-to-bottom lift and a
@@ -1204,11 +1215,11 @@ const STYLES = {
 	gnome: {
 		label: 'GNOME',
 		render: (h, inner, state, is_dark) => {
-			const top = hsl(h, 0.34, is_dark ? 0.28 : 0.93), bot = hsl(h, 0.40, is_dark ? 0.18 : 0.80);
+			const top = hsl(h, 0.34, is_dark ? 0.22 : 0.93), bot = hsl(h, 0.40, is_dark ? 0.13 : 0.80);
 			const defs = '<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + top + '"/><stop offset="1" stop-color="' + bot + '"/></linearGradient></defs>';
 			return svgWrap(defs
-				+ frame('url(#bg)', { inset: 30, rx: 90, stroke: is_dark ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.12)', sw: 3 })
-				+ wrap(sub(inner, is_dark ? hsl(h, 0.5, 0.86) : hsl(h, 0.6, 0.36), is_dark ? hsl(h, 0.42, 0.52) : hsl(h, 0.45, 0.58))));
+				+ frame('url(#bg)', { inset: 30, rx: 90, stroke: is_dark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.2)', sw: 3 })
+				+ wrap(sub(inner, is_dark ? hsl(h, 0.5, 0.86) : hsl(h, 0.6, 0.22), is_dark ? hsl(h, 0.48, 0.46) : hsl(h, 0.45, 0.47))));
 		},
 	},
 	// dark panel with a glowing neon glyph
@@ -1217,14 +1228,14 @@ const STYLES = {
 		render: (h, inner, state, is_dark) => {
 			const defs = '<defs><filter id="glow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="7" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>';
 			const bg = frame(is_dark ? '#07090d' : '#0c0f14', { stroke: hsl(h, 1, is_dark ? 0.5 : 0.6), sw: 4, rx: 92 });
-			const glyph = '<g filter="url(#glow)">' + wrap(sub(inner, hsl(h, 1, is_dark ? 0.56 : 0.62), hsl(h, 1, 0.34))) + '</g>';
+			const glyph = '<g filter="url(#glow)">' + wrap(sub(inner, hsl(h, 1, 0.74), hsl(h, 0.5, 0.46))) + '</g>';
 			return svgWrap(defs + bg + glyph);
 		},
 	},
 	// soft pastel background, dark glyph (dark cut: a muted plate, light glyph)
 	pastel: {
 		label: 'Pastel',
-		render: (h, inner, state, is_dark) => svgWrap(frame(is_dark ? hsl(h, 0.32, 0.24) : hsl(h, 0.6, 0.85), { rx: 104 }) + wrap(sub(inner, is_dark ? hsl(h, 0.4, 0.9) : hsl(h, 0.35, 0.34), is_dark ? hsl(h, 0.32, 0.3) : '#ffffff'))),
+		render: (h, inner, state, is_dark) => svgWrap(frame(is_dark ? hsl(h, 0.32, 0.24) : hsl(h, 0.6, 0.8), { stroke: hsl(h, 0.45, is_dark ? 0.48 : 0.62), sw: 3, rx: 104 }) + wrap(sub(inner, is_dark ? hsl(h, 0.4, 0.9) : hsl(h, 0.45, 0.3), is_dark ? hsl(h, 0.32, 0.5) : '#ffffff'))),
 	},
 	// high-contrast black & white. The time machine's pair still answers the
 	// state in colour - the third argument marks a state tile - or the state
@@ -1247,17 +1258,17 @@ const STYLES = {
 				+ '<path id="ray" d="M256 256 L' + polar(480, -7.5) + ' L' + polar(480, 7.5) + ' Z"/>'
 				+ '<clipPath id="plate"><rect x="10" y="10" width="492" height="492" rx="128"/></clipPath>'
 				+ '<radialGradient id="glow" cx="0.5" cy="0.4" r="0.8">'
-				+ '<stop offset="0" stop-color="' + hsl(h, 0.95, is_dark ? 0.32 : 0.6) + '"/>'
-				+ '<stop offset="1" stop-color="' + hsl(h + 24, 0.9, is_dark ? 0.2 : 0.44) + '"/>'
+				+ '<stop offset="0" stop-color="' + hsl(h, 0.95, is_dark ? 0.32 - hiLumDrop(h, 0.04) : 0.6 - hiLumDrop(h, 0.26)) + '"/>'
+				+ '<stop offset="1" stop-color="' + hsl(h + 24, 0.9, is_dark ? 0.2 : 0.44 - hiLumDrop(h + 24, 0.10)) + '"/>'
 				+ '</radialGradient></defs>';
 			let rays = '';
 			for (let i = 0; i < 18; i++) {
-				rays += '<use href="#ray" transform="rotate(' + (i * 20) + ' 256 256)" fill="rgba(255,255,255,' + (is_dark ? 0.1 : 0.22) + ')"/>';
+				rays += '<use href="#ray" transform="rotate(' + (i * 20) + ' 256 256)" fill="rgba(255,255,255,' + (is_dark ? 0.08 : 0.12) + ')"/>';
 			}
 			return svgWrap(defs
 				+ '<g clip-path="url(#plate)">' + frame('url(#glow)', { inset: 10, rx: 128 }) + rays + '</g>'
 				+ frame('none', { inset: 10, rx: 128, stroke: is_dark ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.22)', sw: 8 })
-				+ glyphWithShadow(inner, 15, '#ffffff', 'rgba(0,0,0,0.32)', is_dark ? 'rgba(0,0,0,0.45)' : 'rgba(0,0,0,0.28)', 7, 9));
+				+ glyphWithShadow(inner, 15, '#ffffff', 'rgba(0,0,0,0.45)', is_dark ? 'rgba(0,0,0,0.5)' : 'rgba(0,0,0,0.38)', 7, 9));
 		},
 	},
 	// iridescent foil sweeping through the wheel, with a glossy diagonal sheen
@@ -1267,18 +1278,18 @@ const STYLES = {
 			const offs = [0, 0.22, 0.45, 0.68, 1];
 			let stops = '';
 			for (let i = 0; i < offs.length; i++) {
-				stops += '<stop offset="' + offs[i] + '" stop-color="' + hsl(h - 50 + i * 64, 0.95, is_dark ? (i % 2 ? 0.44 : 0.3) : (i % 2 ? 0.72 : 0.56)) + '"/>';
+				stops += '<stop offset="' + offs[i] + '" stop-color="' + hsl(h - 50 + i * 64, 0.95, is_dark ? (i % 2 ? 0.44 : 0.3) - hiLumDrop(h - 50 + i * 64, 0.12) : (i % 2 ? 0.58 : 0.44) - hiLumDrop(h - 50 + i * 64, 0.26)) + '"/>';
 			}
 			const defs = '<defs>'
 				+ '<clipPath id="plate"><rect x="10" y="10" width="492" height="492" rx="128"/></clipPath>'
 				+ '<linearGradient id="foil" x1="0" y1="0" x2="1" y2="1">' + stops + '</linearGradient>'
 				+ '</defs>';
-			const sheen = '<path d="M-60 560 L240 -60 L340 -60 L40 560 Z" fill="rgba(255,255,255,' + (is_dark ? '0.16' : '0.30') + ')"/>'
-				+ '<path d="M150 560 L420 -60 L455 -60 L185 560 Z" fill="rgba(255,255,255,' + (is_dark ? '0.08' : '0.16') + ')"/>';
+			const sheen = '<path d="M-60 560 L240 -60 L340 -60 L40 560 Z" fill="rgba(255,255,255,' + (is_dark ? '0.10' : '0.18') + ')"/>'
+				+ '<path d="M150 560 L420 -60 L455 -60 L185 560 Z" fill="rgba(255,255,255,' + (is_dark ? '0.05' : '0.08') + ')"/>';
 			return svgWrap(defs
 				+ '<g clip-path="url(#plate)">' + frame('url(#foil)', { inset: 10, rx: 128 }) + sheen + '</g>'
 				+ frame('none', { inset: 10, rx: 128, stroke: 'rgba(255,255,255,' + (is_dark ? '0.34' : '0.55') + ')', sw: 6 })
-				+ glyphWithShadow(inner, 15, '#ffffff', 'rgba(30,0,50,0.4)', is_dark ? 'rgba(0,0,0,0.45)' : 'rgba(30,0,50,0.4)', 6, 8));
+				+ glyphWithShadow(inner, 15, '#ffffff', 'rgba(20,0,40,0.55)', is_dark ? 'rgba(0,0,0,0.5)' : 'rgba(20,0,40,0.5)', 6, 8));
 		},
 	},
 	// die-cut sticker: white border, saturated core, tossed onto the tile
@@ -1289,10 +1300,10 @@ const STYLES = {
 			const plate = '<g transform="' + tilt + '">'
 				+ '<g transform="translate(7,9)">' + frame('rgba(0,0,0,0.20)', { inset: 20, rx: 128 }) + '</g>'
 				+ frame('#ffffff', { inset: 20, rx: 128 })
-				+ frame(hsl(h, 0.95, is_dark ? 0.38 : 0.58), { inset: 58, rx: 98 })
+				+ frame(hsl(h, 0.95, is_dark ? 0.38 - hiLumDrop(h, 0.07) : 0.58 - hiLumDrop(h, 0.24)), { inset: 58, rx: 98 })
 				+ '</g>';
 			return svgWrap(plate
-				+ '<g transform="' + tilt + '">' + glyphWithShadow(inner, 14, '#ffffff', 'rgba(0,0,0,0.3)', is_dark ? 'rgba(0,0,0,0.4)' : 'rgba(0,0,0,0.3)', 4, 6) + '</g>');
+				+ '<g transform="' + tilt + '">' + glyphWithShadow(inner, 14, '#ffffff', 'rgba(0,0,0,0.4)', is_dark ? 'rgba(0,0,0,0.45)' : 'rgba(0,0,0,0.38)', 4, 6) + '</g>');
 		},
 	},
 	// hypnotic tie-dye: wobbling concentric bands, dark glyph riding on top
@@ -1319,7 +1330,7 @@ const STYLES = {
 			return svgWrap(defs
 				+ '<g clip-path="url(#plate)">' + bands + '</g>'
 				+ frame('none', { inset: 10, rx: 128, stroke: is_dark ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.18)', sw: 6 })
-				+ glyphWithShadow(inner, 14, is_dark ? hsl(h + 200, 0.6, 0.86) : hsl(h + 200, 0.5, 0.16), is_dark ? hsl(h + 200, 0.5, 0.55) : hsl(h + 200, 0.45, 0.34), is_dark ? 'rgba(0,0,0,0.55)' : 'rgba(255,255,255,0.55)', 3, 4));
+				+ glyphWithShadow(inner, 14, is_dark ? hsl(h + 200, 0.6, 0.9) : hsl(h + 200, 0.55, 0.11), is_dark ? hsl(h + 200, 0.55, 0.42) : hsl(h + 200, 0.5, 0.44), is_dark ? 'rgba(0,0,0,0.65)' : 'rgba(255,255,255,0.7)', 4, 5));
 		},
 	},
 	// stained glass: twelve bright facets with lead lines and a big white glyph
@@ -1330,17 +1341,17 @@ const STYLES = {
 				+ '<path id="wedge" d="M256 256 L' + polar(520, -0.7) + ' L' + polar(520, 30.7) + ' Z"/>'
 				+ '<path id="lead" d="M256 256 L' + polar(520, 0) + '"/>'
 				+ '<clipPath id="plate"><rect x="10" y="10" width="492" height="492" rx="128"/></clipPath>'
-				+ '<radialGradient id="shine" cx="0.32" cy="0.26" r="1"><stop offset="0" stop-color="#ffffff" stop-opacity="' + (is_dark ? 0.26 : 0.55) + '"/><stop offset="0.6" stop-color="#ffffff" stop-opacity="0"/></radialGradient>'
+				+ '<radialGradient id="shine" cx="0.32" cy="0.26" r="1"><stop offset="0" stop-color="#ffffff" stop-opacity="' + (is_dark ? 0.18 : 0.3) + '"/><stop offset="0.6" stop-color="#ffffff" stop-opacity="0"/></radialGradient>'
 				+ '</defs>';
 			let facets = '';
 			for (let i = 0; i < 12; i++) {
-				facets += '<use href="#wedge" transform="rotate(' + (i * 30) + ' 256 256)" fill="' + hsl(h + i * 14, 0.92, is_dark ? (i % 2 ? 0.34 : 0.22) : (i % 2 ? 0.48 : 0.64)) + '"/>'
-					+ '<use href="#lead" transform="rotate(' + (i * 30) + ' 256 256)" stroke="rgba(255,255,255,' + (is_dark ? 0.24 : 0.4) + ')" stroke-width="5"/>';
+				facets += '<use href="#wedge" transform="rotate(' + (i * 30) + ' 256 256)" fill="' + hsl(h + i * 14, 0.92, is_dark ? (i % 2 ? 0.34 : 0.22) - hiLumDrop(h + i * 14, 0.08) : (i % 2 ? 0.42 : 0.58) - hiLumDrop(h + i * 14, 0.24)) + '"/>'
+					+ '<use href="#lead" transform="rotate(' + (i * 30) + ' 256 256)" stroke="rgba(255,255,255,' + (is_dark ? 0.2 : 0.28) + ')" stroke-width="5"/>';
 			}
 			return svgWrap(defs
 				+ '<g clip-path="url(#plate)">' + facets + frame('url(#shine)', { inset: 10, rx: 128 }) + '</g>'
 				+ frame('none', { inset: 10, rx: 128, stroke: is_dark ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.2)', sw: 6 })
-				+ glyphWithShadow(inner, 15, '#ffffff', 'rgba(0,0,0,0.3)', is_dark ? 'rgba(0,0,0,0.45)' : 'rgba(0,0,0,0.3)', 6, 8));
+				+ glyphWithShadow(inner, 15, '#ffffff', 'rgba(0,0,0,0.4)', is_dark ? 'rgba(0,0,0,0.5)' : 'rgba(0,0,0,0.38)', 6, 8));
 		},
 	},
 	// the dare, at full tilt: clashing rainbow slabs whose bands rotate their
@@ -1388,8 +1399,8 @@ const STYLES = {
 				+ '<circle cx="66" cy="66" r="13" fill="' + hsl(h + 24, 1, dim(0.7)) + '"/>'
 				+ '</pattern>'
 				+ '<linearGradient id="glyph" x1="0" y1="0" x2="1" y2="1">'
-				+ '<stop offset="0" stop-color="' + hsl(h + 70, 1, dim(0.78)) + '"/>'
-				+ '<stop offset="1" stop-color="' + hsl(h + 250, 1, dim(0.42)) + '"/>'
+				+ '<stop offset="0" stop-color="' + hsl(h + 70, 1, dim(0.32)) + '"/>'
+				+ '<stop offset="1" stop-color="' + hsl(h + 250, 1, dim(0.18)) + '"/>'
 				+ '</linearGradient>'
 				+ '</defs>';
 			// the stars twinkle on independent clocks, so the set never settles:
@@ -1414,15 +1425,15 @@ const STYLES = {
 			];
 			const plate = '<g clip-path="url(#plate)">'
 				+ frame('url(#slab)', { inset: 10, rx: 120 })
-				+ '<g><animateTransform attributeName="transform" type="rotate" from="' + wob + ' 256 256" to="' + (wob + 360) + ' 256 256" dur="' + spin + 's" repeatCount="indefinite"/><rect x="-160" y="-160" width="832" height="832" fill="url(#hazard)" opacity="' + (is_dark ? 0.38 : 0.6) + '"/></g>'
-				+ '<g><animateTransform attributeName="transform" type="rotate" from="' + (-wob) + ' 256 256" to="' + (-wob - 360) + ' 256 256" dur="' + (spin + 4) + 's" repeatCount="indefinite"/><rect x="-160" y="-160" width="832" height="832" fill="url(#dots)" opacity="' + (is_dark ? 0.34 : 0.55) + '"/></g>'
+				+ '<g><animateTransform attributeName="transform" type="rotate" from="' + wob + ' 256 256" to="' + (wob + 360) + ' 256 256" dur="' + spin + 's" repeatCount="indefinite"/><rect x="-160" y="-160" width="832" height="832" fill="url(#hazard)" opacity="' + (is_dark ? 0.32 : 0.45) + '"/></g>'
+				+ '<g><animateTransform attributeName="transform" type="rotate" from="' + (-wob) + ' 256 256" to="' + (-wob - 360) + ' 256 256" dur="' + (spin + 4) + 's" repeatCount="indefinite"/><rect x="-160" y="-160" width="832" height="832" fill="url(#dots)" opacity="' + (is_dark ? 0.28 : 0.42) + '"/></g>'
 				+ twinkles.map(t => sparkle(...t)).join('')
 				+ '</g>';
 			const glyph = '<g>'
 				+ '<animateTransform attributeName="transform" type="rotate" values="-4.5 256 256;4.5 256 256;-4.5 256 256" dur="' + wobble.toFixed(1) + 's" repeatCount="indefinite"/>'
 				+ '<g transform="translate(10,12)">' + wrapAt(sub(inner, '#000000', '#000000'), 15) + '</g>'
 				+ '<g transform="translate(5,7)">' + wrapAt(sub(inner, '#ffffff', '#ffffff'), 15) + '</g>'
-				+ wrapAt(sub(inner, 'url(#glyph)', 'rgba(0,0,0,0.85)'), 15)
+				+ wrapAt(sub(inner, 'url(#glyph)', '#ffffff'), 15)
 				+ '</g>';
 			const border = '<rect x="10" y="10" width="492" height="492" rx="120" fill="none" stroke="' + (is_dark ? '#f2f2f2' : '#000000') + '" stroke-width="18">'
 				+ '<animate attributeName="stroke-width" values="18;10;18" dur="' + pulse.toFixed(1) + 's" repeatCount="indefinite"/>'
