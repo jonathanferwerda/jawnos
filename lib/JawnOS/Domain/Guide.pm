@@ -550,6 +550,13 @@ sub guide_resolve_action {
 			next if !defined $v || ref $v || !length "$v";
 			$action->{'title'} = $v;
 		}
+		# "text" is the title only when it is not a claim that the write already
+		# happened ("Appointment ... has been scheduled").
+		if ((!defined $action->{'title'} || ref $action->{'title'} || !length "$action->{'title'}")
+			&& defined $action->{'text'} && !ref $action->{'text'} && length "$action->{'text'}"
+			&& $action->{'text'} !~ /\b(?:created|saved|scheduled|booked|added|made|confirmed)\b/i) {
+			$action->{'title'} = $action->{'text'};
+		}
 		# A multi-word "type" is not an appointment type: the model sometimes
 		# puts the person or title there ("type":"brian coulbeck").
 		if (defined $action->{'type'} && !ref $action->{'type'} && $action->{'type'} =~ /\s/) {

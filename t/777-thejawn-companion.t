@@ -65,6 +65,9 @@ like($companion, qr{url:\s*'/manager/help/act'}, 'the bubble runs the Guide acti
 like($companion, qr/helpDoAction\(a,/, 'and executes it through the shared whitelist');
 unlike($companion, qr{url:\s*'/manager/help/ask'}, 'the bubble no longer stops at the prose answer');
 like($companion, qr/thejawn_bubble_chat/, 'the bubble carries an in-place chat');
+like($companion, qr/conversation:\s*'thejawn_bubble'/, 'the bubble keeps its own conversation, not the associate thread');
+like($companion, qr/function thejawnBubbleResolveStaged\s*\(/, 'a confirmation is resolved by the bubble');
+like($companion, qr/thejawnBubbleAffirmative\(said\)/, 'an affirmative promotes the staged proposal');
 like($companion, qr/A new line is not answered yet/, 'a new line clears the previous answer before asking');
 like($companion, qr/function thejawnBubbleChatReply\s*\(/, 'the answer is written into the bubble');
 unlike($companion, qr/assistantAsk\(panel\)/, 'the bubble no longer opens the associate to send');

@@ -1081,10 +1081,8 @@ function thejawnBubbleChatClear(bubble) {
 	bubble = bubble || thejawnBubbleEl();
 	thejawnBubbleChatOpen = false;
 	thejawnBubbleChatSeq++;
-	// A fresh bubble is a fresh subject: drop the last thread and the proposal
-	// it was holding, so an unprompted line never inherits them.
-	thejawnBubbleThread = [];
-	thejawnBubbleStore = {};
+	// The visible chat clears, but the thread and the staged proposal stay: the
+	// person may hide the bubble and come back to finish the same thought.
 	if (!bubble || !bubble.length) { return; }
 	var chat = bubble.find('.thejawn_bubble_chat');
 	if (chat.length) {
@@ -1158,7 +1156,32 @@ function thejawnBubbleWindow() {
 function thejawnBubbleAsk(said, seq) {
 	thejawnBubbleThread.push({ role: 'user', content: String(said || '') });
 	thejawnBubbleThread.splice(0, Math.max(0, thejawnBubbleThread.length - 60));
+	// A confirmation is answered here, not by the model: the proposal is already
+	// staged with a uuid, and a weak model could stage it again or lose the
+	// thread entirely. "yes" promotes it, "no" discards it.
+	if (typeof helpDoAction === 'function' && thejawnBubbleStore['staged']) {
+		if (thejawnBubbleAffirmative(said)) { thejawnBubbleResolveStaged('promote', seq); return; }
+		if (thejawnBubbleNegative(said)) { thejawnBubbleResolveStaged('discard', seq); return; }
+	}
 	thejawnBubbleStep(0, seq, null);
+}
+
+function thejawnBubbleAffirmative(text) {
+	return /^\s*(?:yes|yeah|yep|yup|ok|okay|sure|please|please do|do it|go ahead|save it|save|confirm|book it|that'?s right)\b/i.test(String(text || ''));
+}
+
+function thejawnBubbleNegative(text) {
+	return /^\s*(?:no|nope|don'?t|do not|cancel|discard|forget it)\b/i.test(String(text || ''));
+}
+
+function thejawnBubbleResolveStaged(action, seq) {
+	var turn = thejawnBubbleStore['turn'] || null;
+	helpDoAction({ action: action }, function (obs, friendly, result) {
+		if (seq !== thejawnBubbleChatSeq) { return; }
+		thejawnBubbleThread.push({ role: 'tool', content: obs || '' });
+		if (friendly) { thejawnBubbleThread.push({ role: 'assistant', content: friendly }); }
+		thejawnBubbleChatReply(friendly || obs || (action === 'promote' ? 'Saved.' : 'Discarded.'));
+	}, turn, thejawnBubblePanel);
 }
 
 function thejawnBubbleStep(n, seq, run) {
@@ -1182,7 +1205,7 @@ function thejawnBubbleStep(n, seq, run) {
 			transcript: JSON.stringify(thejawnBubbleWindow()),
 			context: JSON.stringify(context || {}),
 			topic: '',
-			conversation: 'assistant',
+			conversation: 'thejawn_bubble',
 			model: model,
 			unlock: (context || {}).unlock || ''
 		},
@@ -1208,6 +1231,7 @@ function thejawnBubbleStep(n, seq, run) {
 				if (seq !== thejawnBubbleChatSeq) { return; }
 				result = result || { ok: false };
 				obs = obs || '';
+				if (result.staged && r && r.turn) { thejawnBubbleStore['turn'] = r.turn; }
 				thejawnBubbleThread.push({ role: 'tool', content: obs });
 				if (friendly) {
 					thejawnBubbleThread.push({ role: 'assistant', content: friendly });

@@ -158,6 +158,18 @@ subs::preload($_) for qw(
 	});
 	is($b->{'app'}, 'music', 'a title that is not a whole person name leaves the app alone');
 
+	my $tx = &subs::guide_resolve_action({
+		action => 'create', app => 'appointments', text => 'Brian Coulbeck',
+		when => '2027-01-14T15:00',
+	});
+	is($tx->{'title'}, 'Brian Coulbeck', 'text becomes the title');
+	is($tx->{'app'}, 'brian_coulbeck', 'and the container app yields to the person');
+
+	my $claim = &subs::guide_resolve_action({
+		action => 'create', app => '', text => 'Appointment with Brian Coulbeck has been scheduled.',
+	});
+	ok(!length($claim->{'title'} // ''), 'a prose claim is not taken as the title');
+
 	# The model nests the args under params: lift the moment and title out.
 	my $p = &subs::guide_resolve_action({
 		action => 'create', app => 'appointment',
