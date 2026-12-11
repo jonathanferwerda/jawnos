@@ -133,7 +133,7 @@ sub run_feel {
 # ---------------------------------------------------------------- the window
 my $js = read_file("$root/public/js/manager/health.js");
 like($js, qr/var healthFeelContext = '';/, 'the window remembers the earlier words');
-like($js, qr/data\.context = healthFeelContext/, 'the follow-up posts the context');
+like($js, qr/data\.context = st\.healthFeelContext/, 'the follow-up posts the context');
 like($js, qr/if \(r && r\.ask\)/, 'an ask is handled before a success clears the box');
 like($js, qr/#health_feel_note/, 'the window has a note area for the question');
 like($js, qr/note\.text\(r\.ask\)/, 'the question is shown in that note');

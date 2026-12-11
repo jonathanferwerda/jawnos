@@ -7,29 +7,96 @@ $(document).on('click', '#weather_toggle', function() {
 	weatherMaker();
 });
 
-var weatherLastLocation = null;
-var weatherHistoryData = null;
-var weatherAccuracyData = null;
-var weatherHistoryLoaded = false;
-var weatherAccuracyLoaded = false;
-var weatherLoading = false;
-var weatherAlertOpen = {};
-var weatherSpaceAt = 0;
+// One Weather window, one view slot. Every entry point resolves its `.wind`
+// and keeps the window's own view/poll state here, keyed by that window id;
+// the first window's slot starts with the defaults the old globals had, so a
+// single window behaves exactly as before. The server's readings, the saved
+// places and the person's settings stay shared: this keys the view, not a
+// second copy of the record.
+var weatherWindows = {};
+var weatherWindowCurrent = '';
+
+function weatherNewState() {
+	return {
+		id: '',
+		bound: false,
+		weatherLastLocation: null,
+		weatherHistoryData: null,
+		weatherAccuracyData: null,
+		weatherHistoryLoaded: false,
+		weatherAccuracyLoaded: false,
+		weatherLoading: false,
+		weatherAlertOpen: {},
+		weatherSpaceAt: 0,
+		weatherHistoryPrecipSeq: 0,
+		weatherAutomationLoaded: false,
+		weatherAutomationData: null,
+		weatherAutomationView: '',
+		weatherMeasurementData: null,
+		weatherSourcesData: null,
+		weatherSourcesKeyCleared: false,
+		weatherPickerMap: null,
+		weatherPickerPicked: null,
+		radar: null
+	};
+}
+
+// Resolve the `.wind` a call belongs to: the element (or its nearest `.wind`),
+// a window id, the window last resolved, else the last Weather window on the
+// page. It never falls back to a bare `#weather`, because two windows repeat
+// that inner id on purpose.
+function weatherWind(el) {
+	var $w = $();
+	if (el && el.jquery) { $w = el; }
+	else if (el && el.nodeType) { $w = $(el); }
+	else if (typeof el === 'string' && el) {
+		$w = /^\d+$/.test(el) ? $('#window_' + el) : $('#' + el);
+	}
+	if ($w.length) {
+		if ($w.hasClass('wind')) { return $w.first(); }
+		var owner = $w.closest('.wind');
+		if (owner.length) { return owner.first(); }
+	}
+	if (weatherWindowCurrent) {
+		var $c = $('#' + weatherWindowCurrent);
+		if ($c.length) { return $c; }
+	}
+	return $('.wind[app="weather"]').last();
+}
+
+function weatherWindow(el) {
+	var $w = weatherWind(el);
+	var id = $w.length ? String($w.attr('id') || '') : '';
+	if (!id) { return { id: '', win: $w, state: null }; }
+	if (!weatherWindows[id]) {
+		weatherWindows[id] = weatherNewState();
+		weatherWindows[id].id = id;
+	}
+	weatherWindowCurrent = id;
+	return { id: id, win: $w, state: weatherWindows[id] };
+}
+
+// The slot for the window an element or argument belongs to.
+function weatherState(el) {
+	var w = weatherWindow(el);
+	return w.state;
+}
 
 $(document).on('click', '.weather_tab', function() {
-	weatherShowTab($(this).attr('data-tab'));
+	weatherShowTab($(this).attr('data-tab'), this);
 });
 $(document).on('change', '#weather_history_source, #weather_history_range', function() {
-	weatherHistoryLoad();
+	weatherHistoryLoad(false, this);
 });
 $(document).on('click', '#weather_history_backfill', function() {
-	weatherHistoryBackfill();
+	weatherHistoryBackfill(this);
 });
 $(document).on('change', '#weather_accuracy_source, #weather_accuracy_range', function() {
-	weatherAccuracyLoad(true);
+	weatherAccuracyLoad(true, this);
 });
 $(document).on('change', '#weather_accuracy_lead', function() {
-	if (weatherAccuracyData) { weatherAccuracyDetailRender(weatherAccuracyData); }
+	var st = weatherState(this);
+	if (st && st.weatherAccuracyData) { weatherAccuracyDetailRender(st.weatherAccuracyData, this); }
 });
 // The statement body is an accordion: the title toggles it, and its open
 // state survives a refresh of the same alert.
@@ -46,39 +113,50 @@ function weatherMaker(timestamp) {
 		success: function(response) {
 			if (!response) { return; }
 			windowMaker(response);
-			weatherBind();
-			weatherLoad();
+			// window_maker names the window `window_<timestamp>`; resolve that id
+			// so a restore renders into the window it was handed, not the last one.
+			var $win = $('#window_' + timestamp);
+			if (!$win.length) { $win = $('.wind[app="weather"]').last(); }
+			weatherBind($win);
+			weatherLoad(undefined, $win);
 		}
 	});
 }
 
-function weatherBind() {
-	var $w = $('.wind[app="weather"]');
-	if (!$w.length || $w.data('weather_bound')) { return; }
-	$w.data('weather_bound', 1);
-	weatherDeleteState();
+function weatherBind(el) {
+	if (el === undefined) {
+		// A background re-render asks with no element: bind every window that is
+		// not bound yet and leave the ready ones alone.
+		$('.wind[app="weather"]').each(function() { weatherBind(this); });
+		return;
+	}
+	var w = weatherWindow(el);
+	var $w = w.win, st = w.state;
+	if (!$w.length || !st || st.bound) { return; }
+	st.bound = true;
+	weatherDeleteState($w);
 	$w.on('change', '#weather_device', function() {
 		$w.find('#weather_lat').val('');
 		$w.find('#weather_lon').val('');
 		$w.find('#weather_source').val('');
-		weatherAlertOpen = {};
-		weatherHistoryLoaded = false;
-		weatherAccuracyLoaded = false;
-		weatherDeleteState();
+		st.weatherAlertOpen = {};
+		st.weatherHistoryLoaded = false;
+		st.weatherAccuracyLoaded = false;
+		weatherDeleteState($w);
 		// The Automations tab is scoped to this picker: a new place has its own
 		// list, so reload rather than keep the previous place's rules on screen.
-		if (typeof weatherAutomationLoad === 'function' && weatherAutomationLoaded) { weatherAutomationLoad(); }
-		weatherLoad(true);
+		if (typeof weatherAutomationLoad === 'function' && st.weatherAutomationLoaded) { weatherAutomationLoad(undefined, $w); }
+		weatherLoad(true, $w);
 	});
 	$w.on('click', '#weather_location_delete', function() {
-		weatherLocationDelete($w.find('#weather_device').val(), this, '#weather_status');
+		weatherLocationDelete($w.find('#weather_device').val(), this, '#weather_status', $w);
 	});
 	$w.on('click', '#weather_location_anchor', function() {
-		weatherLocationAnchor($w.find('#weather_device').val(), this, '#weather_status');
+		weatherLocationAnchor($w.find('#weather_device').val(), this, '#weather_status', $w);
 	});
-	$w.on('click', '#weather_refresh', function() { weatherLoad(true); });
-	$w.on('click', '#weather_browser', function() { weatherBrowser(); });
-	$w.on('click', '#weather_check_here', function() { weatherCheckHere(); });
+	$w.on('click', '#weather_refresh', function() { weatherLoad(true, $w); });
+	$w.on('click', '#weather_browser', function() { weatherBrowser($w); });
+	$w.on('click', '#weather_check_here', function() { weatherCheckHere($w); });
 	$w.on('click', '#weather_daily .weather_day_toggle', function() { weatherDayToggle(this); });
 	$w.on('keydown', '#weather_daily .weather_day_toggle', function(e) {
 		if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
@@ -105,8 +183,8 @@ function weatherLocationDeleteConfirm(button, action) {
 	}, 5000));
 }
 
-function weatherLocationDelete(uuid, button, statusSelector) {
-	var $w = $('.wind[app="weather"]').last();
+function weatherLocationDelete(uuid, button, statusSelector, el) {
+	var $w = weatherWind(el || button);
 	uuid = uuid || '';
 	statusSelector = statusSelector || '#weather_status';
 	if (uuid.indexOf('loc:') !== 0) {
@@ -133,13 +211,13 @@ function weatherLocationDelete(uuid, button, statusSelector) {
 				var $home = $w.find('#weather_device option[data-home="1"]');
 				if ($home.length && $home.val() === uuid) { $home.remove(); }
 				if (typeof weatherAutomationLoad === 'function' && $w.find('#weather_automation_list').length) {
-					weatherAutomationLoad();
+					weatherAutomationLoad(undefined, $w);
 				}
 				if (!($w.find('#weather_device').val() || '')) {
 					$w.find('#weather_device option').first().prop('selected', true);
-					weatherLoad(true);
+					weatherLoad(true, $w);
 				}
-				weatherDeleteState();
+				weatherDeleteState($w);
 				var n = response.deleted_readings || 0;
 				$w.find(statusSelector).text(n
 					? jawnosT('Location and its readings deleted.')
@@ -154,8 +232,8 @@ function weatherLocationDelete(uuid, button, statusSelector) {
 
 // Anchor keeps the place recording after the phone leaves. It is a fact on the
 // place record, so the scheduled pass reads it even when no device is there.
-function weatherLocationAnchor(uuid, button, statusSelector) {
-	var $w = $('.wind[app="weather"]').last();
+function weatherLocationAnchor(uuid, button, statusSelector, el) {
+	var $w = weatherWind(el || button);
 	uuid = uuid || '';
 	statusSelector = statusSelector || '#weather_status';
 	if (uuid.indexOf('loc:') !== 0) {
@@ -175,7 +253,7 @@ function weatherLocationAnchor(uuid, button, statusSelector) {
 				return;
 			}
 			$opt.attr('data-anchor', response.anchor ? 1 : 0);
-			weatherDeleteState();
+			weatherDeleteState($w);
 			$w.find(statusSelector).text(response.anchor
 				? jawnosT('Recording here even when you leave.')
 				: jawnosT('Only checked when you ask.'));
@@ -186,8 +264,8 @@ function weatherLocationAnchor(uuid, button, statusSelector) {
 	});
 }
 
-function weatherDeleteState() {
-	var $w = $('.wind[app="weather"]').last();
+function weatherDeleteState(el) {
+	var $w = weatherWind(el);
 	var value = $w.find('#weather_device').val() || '';
 	$w.find('#weather_location_delete').prop('disabled', value.indexOf('loc:') !== 0);
 	$w.find('#weather_location_sources').prop('disabled', !value.length);
@@ -204,13 +282,20 @@ function weatherDeleteState() {
 	});
 }
 
-function weatherLoad(force) {
-	var $w = $('.wind[app="weather"]');
-	if (!$w.length) { return; }
+function weatherLoad(force, el) {
+	if (el === undefined) {
+		// No element (a background re-render): refresh every Weather window, each
+		// with its own slot and its own request.
+		$('.wind[app="weather"]').each(function() { weatherLoad(force, this); });
+		return;
+	}
+	var w = weatherWindow(el);
+	var $w = w.win, st = w.state;
+	if (!$w.length || !st) { return; }
 	// A refresh and the window manager can both ask at once; the second is the
 	// same reading, so let the first finish. A stuck request times out.
-	if (weatherLoading) { return; }
-	weatherLoading = true;
+	if (st.weatherLoading) { return; }
+	st.weatherLoading = true;
 	var data = {
 		device: $w.find('#weather_device').val() || 'me',
 		timestamp: Date.now()
@@ -231,15 +316,15 @@ function weatherLoad(force) {
 		data: data,
 		dataType: 'json',
 		timeout: 20000,
-		success: function(response) { weatherLoading = false; weatherRender(response); },
-		error: function() { weatherLoading = false; weatherError(jawnosT('Weather is unavailable right now.')); }
+		success: function(response) { st.weatherLoading = false; weatherRender(response, $w); },
+		error: function() { st.weatherLoading = false; weatherError(jawnosT('Weather is unavailable right now.'), $w); }
 	});
 }
 
-function weatherBrowser() {
-	var $w = $('.wind[app="weather"]');
+function weatherBrowser(el) {
+	var $w = weatherWind(el);
 	if (!navigator.geolocation) {
-		weatherError(jawnosT('This browser cannot report a location.'));
+		weatherError(jawnosT('This browser cannot report a location.'), $w);
 		return;
 	}
 	$w.find('#weather_status').text(jawnosT('Asking this browser…'));
@@ -247,17 +332,17 @@ function weatherBrowser() {
 		$w.find('#weather_lat').val(pos.coords.latitude);
 		$w.find('#weather_lon').val(pos.coords.longitude);
 		$w.find('#weather_source').val(jawnosT('Browser location'));
-		weatherLoad(true);
+		weatherLoad(true, $w);
 	}, function() {
-		weatherError(jawnosT('This browser did not share a location.'));
+		weatherError(jawnosT('This browser did not share a location.'), $w);
 	}, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
 }
 
 // The hourly pass keeps the home plate, not the phone. Away from every saved
 // place the page offers one check at the fix instead of quietly saving the
 // drive as a place; the reading is kept and the new place joins the picker.
-function weatherCheckHere() {
-	var $w = $('.wind[app="weather"]').last();
+function weatherCheckHere(el) {
+	var $w = weatherWind(el);
 	if (!$w.length) { return; }
 	var value = $w.find('#weather_device').val() || 'me';
 	var lat = $w.find('#weather_lat').val();
@@ -292,7 +377,7 @@ function weatherCheckHere() {
 			}
 			$w.find('#weather_check_here').hide();
 			$w.find('#weather_status').text(jawnosT('Reading kept.'));
-			weatherLoad(true);
+			weatherLoad(true, $w);
 		},
 		error: function() {
 			$w.find('#weather_status').text(jawnosT('The weather could not be checked.'));
@@ -303,8 +388,8 @@ function weatherCheckHere() {
 // The provider names the place it read for. Put that name in the picker so the
 // house reads places, not devices: a saved place the person named keeps its
 // name, while a group shown as "This device" becomes its city once we know it.
-function weatherPlaceLabel(data) {
-	var $w = $('.wind[app="weather"]').last();
+function weatherPlaceLabel(data, el) {
+	var $w = weatherWind(el);
 	if (!data || !data.location_name) { return; }
 	var $option = $w.find('#weather_device option:selected');
 	if (!$option.length) { return; }
@@ -326,26 +411,28 @@ function weatherPlaceText(data) {
 	return source ? (place ? (place + ' · ' + source) : source) : place;
 }
 
-function weatherRender(data) {
-	var $w = $('.wind[app="weather"]');
+function weatherRender(data, el) {
+	var w = weatherWindow(el);
+	var $w = w.win, st = w.state;
+	if (!$w.length || !st) { return; }
 	if (!data || data.error) {
-		weatherError((data && data.error) || jawnosT('Weather is unavailable right now.'));
+		weatherError((data && data.error) || jawnosT('Weather is unavailable right now.'), $w);
 		return;
 	}
 	$w.find('#weather_error').hide();
 	var cur = data.current || {};
 	if (data.lat !== undefined && data.lon !== undefined) {
-		weatherLastLocation = { lat: data.lat, lon: data.lon, city: data.location_name || '', region: data.location_region || data.region || '', location: data.source_location || '' };
-		if (typeof weatherRadarRecenter === 'function') { weatherRadarRecenter(data.lat, data.lon); }
+		st.weatherLastLocation = { lat: data.lat, lon: data.lon, city: data.location_name || '', region: data.location_region || data.region || '', location: data.source_location || '' };
+		if (typeof weatherRadarRecenter === 'function') { weatherRadarRecenter(data.lat, data.lon, $w); }
 		// The History tab is scoped to the place on screen: when it is open, its
 		// charts and rainfall follow the new place instead of staying behind.
 		if (typeof weatherHistoryLoad === 'function' && $w.find('#weather_history_panel').is(':visible')) {
-			weatherHistoryLoad();
+			weatherHistoryLoad(undefined, $w);
 		}
 	}
 	$w.find('#weather_place').text(weatherPlaceText(data));
 	$w.find('#weather_check_here').toggle(!!data.needs_place);
-	weatherPlaceLabel(data);
+	weatherPlaceLabel(data, $w);
 	$w.find('#weather_temp').text(weatherTemp(cur.temperature));
 	$w.find('#weather_cond').text(cur.condition || '');
 	$w.find('#weather_glyph').text(cur.glyph || '🌡️');
@@ -381,10 +468,10 @@ function weatherRender(data) {
 	}
 	add('Observed', weatherObserved(cur));
 	$w.find('#weather_stats').html(stats.join(''));
-	weatherSourceDetail(data);
-	weatherAlerts(data.alerts || []);
-	weatherHours(data.hourly || []);
-	weatherDays(data.daily || [], data.hourly || []);
+	weatherSourceDetail(data, $w);
+	weatherAlerts(data.alerts || [], $w);
+	weatherHours(data.hourly || [], $w);
+	weatherDays(data.daily || [], data.hourly || [], $w);
 	var status = data.provider_label || '';
 	if (data.forecast_provider_label) {
 		status += ' · ' + jawnosT('Forecast from') + ' ' + data.forecast_provider_label;
@@ -395,15 +482,15 @@ function weatherRender(data) {
 	if (data.hourly_provider) { status += ' · ' + jawnosT('Hourly from') + ' ' + (data.hourly_provider_label || data.hourly_provider); }
 	if (data.daily_provider) { status += ' · ' + jawnosT('Later days from') + ' ' + (data.daily_provider_label || data.daily_provider); }
 	$w.find('#weather_status').text(status);
-	weatherMoonRender(data.moon);
-	weatherSpaceLoad(false);
+	weatherMoonRender(data.moon, $w);
+	weatherSpaceLoad(false, $w);
 }
 
 // The moon's phase is a shape, not a glyph: the illuminated limb and the
 // terminator ellipse are drawn from the percentage the server computed. The
 // lit side is the right while waxing, mirrored in the southern hemisphere.
-function weatherMoonRender(moon) {
-	var $m = $('.wind[app="weather"]').last().find('#weather_moon');
+function weatherMoonRender(moon, el) {
+	var $m = weatherWind(el).find('#weather_moon');
 	if (!$m.length) { return; }
 	if (!moon || moon.illumination === undefined) { $m.hide(); return; }
 	var illumination = Math.max(0, Math.min(100, Number(moon.illumination) || 0));
@@ -444,11 +531,13 @@ function weatherMoonSvg(illumination, flip) {
 
 // Space weather arrives on its own request so a slow NOAA never holds the
 // forecast shut. A quiet failure hides the card; the weather still draws.
-function weatherSpaceLoad(force) {
+function weatherSpaceLoad(force, el) {
+	var $w = weatherWind(el);
+	var st = weatherState($w);
+	if (!$w.length || !st) { return; }
 	var now = Date.now();
-	if (!force && weatherSpaceAt && now - weatherSpaceAt < 10 * 60 * 1000) { return; }
-	weatherSpaceAt = now;
-	var $w = $('.wind[app="weather"]').last();
+	if (!force && st.weatherSpaceAt && now - st.weatherSpaceAt < 10 * 60 * 1000) { return; }
+	st.weatherSpaceAt = now;
 	var data = force ? { force: 1 } : {};
 	var lat = $w.find('#weather_lat').val();
 	var lon = $w.find('#weather_lon').val();
@@ -466,13 +555,14 @@ function weatherSpaceLoad(force) {
 		// The fetch makes several NOAA/USGS requests; the card should wait for it
 		// rather than abort halfway through and hide a usable reading.
 		timeout: 30000,
-		success: function(response) { weatherSpaceRender((response && response.space_weather) || {}); },
-		error: function() { $('.wind[app="weather"]').last().find('#weather_space').hide(); }
+		success: function(response) { weatherSpaceRender((response && response.space_weather) || {}, $w); },
+		error: function() { $w.find('#weather_space').hide(); }
 	});
 }
 
-function weatherSpaceRender(space) {
-	var $w = $('.wind[app="weather"]').last();
+function weatherSpaceRender(space, el) {
+	var $w = weatherWind(el);
+	var st = weatherState($w) || { weatherAlertOpen: {} };
 	var $card = $w.find('#weather_space');
 	if (!$card.length) { return; }
 	if (!space || (space.error && space.kp === undefined)) { $card.hide(); return; }
@@ -524,7 +614,7 @@ function weatherSpaceRender(space) {
 				+ (a.text ? '<div class="weather_alert_text">' + weatherEsc(a.text) + '</div>' : '')
 				+ (meta.length ? '<div class="weather_alert_meta">' + meta.join(' · ') + '</div>' : '');
 			var id = 'weather_space_alert_body_' + i;
-			var open = !!weatherAlertOpen['space:' + i];
+			var open = !!st.weatherAlertOpen['space:' + i];
 			return '<div class="weather_alert weather_space_alert">'
 				+ '<button type="button" class="weather_alert_toggle" data-alert-index="' + i + '" data-alert-group="space" aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="' + id + '">'
 				+ '<span class="weather_alert_title">' + weatherEsc(a.title || a.id || jawnosT('Space weather alert')) + '</span>'
@@ -538,8 +628,8 @@ function weatherSpaceRender(space) {
 	$card.show();
 }
 
-function weatherSourceDetail(data) {
-	var $w = $('.wind[app="weather"]').last();
+function weatherSourceDetail(data, el) {
+	var $w = weatherWind(el);
 	var parts = [];
 	function line(label, station) {
 		if (!station) { return; }
@@ -576,8 +666,9 @@ function weatherAlertLabel(a) {
 	return first;
 }
 
-function weatherAlerts(alerts) {
-	var $w = $('.wind[app="weather"]');
+function weatherAlerts(alerts, el) {
+	var $w = weatherWind(el);
+	var st = weatherState($w) || { weatherAlertOpen: {} };
 	var html = '';
 	for (var i = 0; i < alerts.length; i++) {
 		var a = alerts[i] || {};
@@ -597,7 +688,7 @@ function weatherAlerts(alerts) {
 		var label = weatherEsc(weatherAlertLabel(a));
 		if (hasBody) {
 			var id = 'weather_alert_body_' + Date.now() + '_' + i;
-			var open = !!weatherAlertOpen[i];
+			var open = !!st.weatherAlertOpen[i];
 			html += '<div class="weather_alert">'
 				+ '<button type="button" class="weather_alert_toggle" data-alert-index="' + i + '" title="' + title + '" aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="' + id + '">'
 				+ '<span class="weather_alert_title">' + label + '</span>'
@@ -615,17 +706,19 @@ function weatherAlerts(alerts) {
 
 function weatherAlertToggle(button) {
 	var $b = $(button);
+	var $w = weatherWind($b);
+	var st = weatherState($w);
 	var open = $b.attr('aria-expanded') !== 'true';
 	var id = $b.attr('aria-controls') || '';
 	var index = $b.attr('data-alert-index') || '';
 	var group = $b.attr('data-alert-group') || '';
 	$b.attr('aria-expanded', open ? 'true' : 'false');
-	$('#' + id).toggleClass('open', open);
-	if (index !== '') { weatherAlertOpen[group ? group + ':' + index : index] = open; }
+	$w.find('#' + id).toggleClass('open', open);
+	if (st && index !== '') { st.weatherAlertOpen[group ? group + ':' + index : index] = open; }
 }
 
-function weatherHours(hours) {
-	var $w = $('.wind[app="weather"]');
+function weatherHours(hours, el) {
+	var $w = weatherWind(el);
 	var next = weatherHoursNext(hours || []);
 	if (!next.length) {
 		$w.find('#weather_hourly').html('<span class="weather_muted">' + weatherEsc(jawnosT('Hourly forecast is unavailable for this location.')) + '</span>');
@@ -691,8 +784,8 @@ function weatherHoursNext(hours) {
 	return out;
 }
 
-function weatherDays(days, hours) {
-	var $w = $('.wind[app="weather"]');
+function weatherDays(days, hours, el) {
+	var $w = weatherWind(el);
 	var byDate = weatherHoursByDate(hours || []);
 	var html = '';
 	for (var i = 0; i < days.length && i < 14; i++) {
@@ -918,8 +1011,8 @@ function weatherDayToggle(row) {
 	$row.attr('aria-expanded', open ? 'true' : 'false');
 }
 
-function weatherError(message) {
-	var $w = $('.wind[app="weather"]');
+function weatherError(message, el) {
+	var $w = weatherWind(el);
 	$w.find('#weather_status').text('');
 	$w.find('#weather_error').text(message || jawnosT('Weather is unavailable right now.')).show();
 }

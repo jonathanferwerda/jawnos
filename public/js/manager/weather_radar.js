@@ -8,37 +8,56 @@
 //   winds - Open-Meteo arrows on a small grid over the view
 // The provider picker mirrors the Travel one; the house vector basemap is left
 // out because this app does not load MapLibre or the PMTiles reader.
+//
+// The map, the layers on it, the frame timeline and its timers belong to one
+// Weather window, so they live on that window's slot (weatherRadarState). The
+// fetched frames are server readings, but the working set is for this window's
+// place and its own position on the timeline; the routes and records stay shared.
 
-var weatherRadarMap = null;
-var weatherRadarContinent = null;
-var weatherRadarCentered = false;
-var weatherRadarLayers = { precipitation: true };
-var weatherRadarFrames = null;
-var weatherRadarFramesAt = 0;
-var weatherRadarAurora = null;
-var weatherRadarAuroraAt = 0;
-var weatherRadarWind = null;
-var weatherRadarWindAt = 0;
-var weatherRadarWindKey = '';
-var weatherRadarWindTimer = null;
-var weatherRadarTileCache = {};
-var weatherRadarTileCount = 0;
-var weatherRadarTimeline = [];
-var weatherRadarFrameIndex = -1;
-var weatherRadarPlayTimer = null;
-var weatherRadarFramesLoading = false;
-var weatherRadarArchive = null;
-var weatherRadarLiveFrames = [];
-var weatherRadarArchiveAt = 0;
-var weatherRadarArchiveNote = '';
-var weatherRadarRadarFrames = [];
-var weatherRadarModel = null;
-var weatherRadarModelFrame = null;
-var weatherRadarModelNote = '';
-var weatherRadarModelKey = '';
-var weatherRadarModelAt = 0;
-var weatherRadarModelLoading = false;
-var weatherRadarModelSeq = 0;
+function weatherRadarNewState() {
+	return {
+		win: null,
+		map: null,
+		continent: null,
+		centered: false,
+		layers: { precipitation: true },
+		frames: null,
+		framesAt: 0,
+		aurora: null,
+		auroraAt: 0,
+		wind: null,
+		windAt: 0,
+		windKey: '',
+		windTimer: null,
+		tileCache: {},
+		tileCount: 0,
+		timeline: [],
+		frameIndex: -1,
+		playTimer: null,
+		framesLoading: false,
+		archive: null,
+		liveFrames: [],
+		archiveAt: 0,
+		archiveNote: '',
+		radarFrames: [],
+		model: null,
+		modelFrame: null,
+		modelNote: '',
+		modelKey: '',
+		modelAt: 0,
+		modelLoading: false,
+		modelSeq: 0
+	};
+}
+
+// One Radar view per Weather window, kept on that window's state slot.
+function weatherRadarState(el) {
+	var w = weatherWindow(el);
+	if (!w.state) { return null; }
+	if (!w.state.radar) { w.state.radar = weatherRadarNewState(); }
+	w.state.radar.win = w.win;
+	return w.state.radar;
+}
 
 function weatherRadarGibs(layer, level) {
 	return 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/' + layer
@@ -55,87 +74,101 @@ var WEATHER_RADAR_LAYERS = {
 	winds:         { wind: true }
 };
 
-function weatherRadarStart() {
-	var $w = $('.wind[app="weather"]').last();
-	if (!$w.length || !window.jawnosMap) { return; }
-	var canvas = document.getElementById('weather_radar_canvas');
+function weatherRadarStart(el) {
+	var R = weatherRadarState(el);
+	if (!R || !R.win.length || !window.jawnosMap) { return; }
+	var $w = R.win;
+	// The template repeats `#weather_radar_canvas` in every Weather window; the
+	// scoping class keeps the lookup inside this one, and the engine is handed a
+	// temporary unique id because it resolves the canvas by its id.
+	var $canvas = $w.find('#weather_radar_canvas, .weather_radar_canvas').first();
+	var canvas = $canvas[0];
 	if (!canvas) { return; }
-	if (!weatherRadarMap || weatherRadarMap.canvas !== canvas) {
-		weatherRadarMap = window.jawnosMap.create('weather_radar_canvas', {
-			lat: (weatherLastLocation && weatherLastLocation.lat !== undefined) ? Number(weatherLastLocation.lat) : 43,
-			lon: (weatherLastLocation && weatherLastLocation.lon !== undefined) ? Number(weatherLastLocation.lon) : -81.94,
+	$canvas.addClass('weather_radar_canvas');
+	var st = weatherState($w);
+	var loc = st && st.weatherLastLocation;
+	if (!R.map || R.map.canvas !== canvas) {
+		var map_id = 'weather_radar_canvas_' + String($w.attr('id') || 'win').replace(/[^A-Za-z0-9_]/g, '_');
+		var keep_id = canvas.id;
+		canvas.id = map_id;
+		R.map = window.jawnosMap.create(map_id, {
+			lat: (loc && loc.lat !== undefined) ? Number(loc.lat) : 43,
+			lon: (loc && loc.lon !== undefined) ? Number(loc.lon) : -81.94,
 			z: 8,
-			width: function() { return $('#weather_radar_canvas').parent().width() || 340; },
+			width: function() { return $canvas.parent().width() || 340; },
 			height: function() { return 340; }
 		});
-		weatherRadarMap.onDraw(weatherRadarDrawOverlays);
-		weatherRadarMap.onChange(weatherRadarMoved);
-		weatherRadarCentered = false;
+		canvas.id = keep_id;
+		R.map.onDraw(function() { weatherRadarDrawOverlays(R); });
+		R.map.onChange(function() { weatherRadarMoved(R); });
+		R.centered = false;
 		// The map engine registers this canvas's draw with the shared canvas
 		// watcher when it is created, so a panel or window resize redraws the
 		// radar without a second observer here.
-		weatherRadarBasemapLoad($w);
-		setTimeout(function() { if (weatherRadarMap) { weatherRadarMap.draw(); } }, 250);
+		weatherRadarBasemapLoad(R);
+		setTimeout(function() { if (R.map) { R.map.draw(); } }, 250);
 	}
-	weatherRadarRecenter(weatherLastLocation && weatherLastLocation.lat, weatherLastLocation && weatherLastLocation.lon);
-	if (weatherRadarLayers.precipitation) { weatherRadarTimelineLoad(false); }
-	if (weatherRadarLayers.magnetic) { weatherRadarAuroraLoad(false); }
-	if (weatherRadarLayers.winds) { weatherRadarWindLoad(false); }
-	weatherRadarTimelineRefresh();
-	weatherRadarLegend();
+	weatherRadarRecenter(loc && loc.lat, loc && loc.lon, $w);
+	if (R.layers.precipitation) { weatherRadarTimelineLoad(false, R); }
+	if (R.layers.magnetic) { weatherRadarAuroraLoad(false, R); }
+	if (R.layers.winds) { weatherRadarWindLoad(false, R); }
+	weatherRadarTimelineRefresh(R);
+	weatherRadarLegend(R);
 }
 
-function weatherRadarRecenter(lat, lon) {
-	if (!weatherRadarMap) { return; }
+function weatherRadarRecenter(lat, lon, el) {
+	var R = weatherRadarState(el);
+	if (!R || !R.map) { return; }
 	var la = Number(lat), lo = Number(lon);
 	if (!isFinite(la) || !isFinite(lo)) { return; }
-	weatherRadarMap.center(la, lo);
-	weatherRadarMap.setPosition({ lat: la, lon: lo, label: jawnosT('Weather here') });
-	if ($('.wind[app="weather"]').last().find('#weather_radar_panel').is(':visible')) {
-		weatherRadarForecastLoad(false);
+	R.map.center(la, lo);
+	R.map.setPosition({ lat: la, lon: lo, label: jawnosT('Weather here') });
+	if (R.win.find('#weather_radar_panel').is(':visible')) {
+		weatherRadarForecastLoad(false, R);
 	}
 	// The first time the tab opens, frame the place rather than whatever zoom
 	// the freshly built engine happened to start with.
-	if (!weatherRadarCentered) {
-		weatherRadarMap.setZoom(8);
-		weatherRadarCentered = true;
+	if (!R.centered) {
+		R.map.setZoom(8);
+		R.centered = true;
 	}
-	weatherRadarMap.draw();
+	R.map.draw();
 }
 
-function weatherRadarDraw() {
-	if (weatherRadarMap) { weatherRadarMap.draw(); }
+function weatherRadarDraw(R) {
+	if (R && R.map) { R.map.draw(); }
 }
 
-function weatherRadarSafeDraw() {
-	if (weatherRadarMap) { weatherRadarMap.draw(); }
+function weatherRadarSafeDraw(R) {
+	if (R && R.map) { R.map.draw(); }
 }
 
-function weatherRadarMoved() {
-	if (!weatherRadarMap || !weatherRadarLayers.winds) { return; }
-	if (weatherRadarWindTimer) { clearTimeout(weatherRadarWindTimer); }
-	weatherRadarWindTimer = setTimeout(function() { weatherRadarWindLoad(false); }, 450);
+function weatherRadarMoved(R) {
+	if (!R || !R.map || !R.layers.winds) { return; }
+	if (R.windTimer) { clearTimeout(R.windTimer); }
+	R.windTimer = setTimeout(function() { weatherRadarWindLoad(false, R); }, 450);
 }
 
 // ---- the map under the layers ------------------------------------------------
 
-function weatherRadarBasemapLoad($w) {
+function weatherRadarBasemapLoad(R) {
 	$.ajax({
 		url: '/manager/travel/continent',
 		type: 'GET',
 		dataType: 'json',
 		success: function(response) {
-			weatherRadarContinent = response || {};
-			weatherRadarBasemapFill($w, weatherRadarContinent);
+			R.continent = response || {};
+			weatherRadarBasemapFill(R, R.continent);
 		},
 		error: function() {
-			weatherRadarContinent = {};
-			weatherRadarBasemapFill($w, {});
+			R.continent = {};
+			weatherRadarBasemapFill(R, {});
 		}
 	});
 }
 
-function weatherRadarBasemapFill($w, data) {
+function weatherRadarBasemapFill(R, data) {
+	var $w = R.win;
 	var select = $w.find('#weather_radar_basemap');
 	if (!select.length || !window.jawnosMap) { return; }
 	var fallback = '';
@@ -179,15 +212,16 @@ function weatherRadarBasemapFill($w, data) {
 		}
 		select.val(provider);
 	}
-	weatherRadarApplyProvider($w, data || weatherRadarContinent || {});
+	weatherRadarApplyProvider(R, data || R.continent || {});
 	if (fallback) { $w.find('#weather_radar_status').text(fallback); }
 }
 
-function weatherRadarApplyProvider($w, data) {
-	if (!weatherRadarMap) { return; }
+function weatherRadarApplyProvider(R, data) {
+	if (!R || !R.map) { return; }
+	var $w = R.win;
 	var key = $w.find('#weather_radar_basemap').val() || 'none';
 	data = data || {};
-	weatherRadarMap.setProvider(key, data.custom_url || '', data.keys || {});
+	R.map.setProvider(key, data.custom_url || '', data.keys || {});
 	var p = window.jawnosMap.providers[key] || {};
 	var needs = p.needs;
 	var note = '';
@@ -211,36 +245,36 @@ function weatherRadarLatTileY(lat, n) {
 	return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n;
 }
 
-function weatherRadarImage(url) {
+function weatherRadarImage(url, R) {
 	if (!url) { return null; }
-	var image = weatherRadarTileCache[url];
+	var image = R.tileCache[url];
 	if (image !== undefined) { return image; }
-	if (weatherRadarTileCount > 240) {
-		weatherRadarTileCache = {};
-		weatherRadarTileCount = 0;
+	if (R.tileCount > 240) {
+		R.tileCache = {};
+		R.tileCount = 0;
 	}
 	image = new Image();
-	weatherRadarTileCache[url] = image;
-	weatherRadarTileCount++;
-	image.onload = function() { weatherRadarSafeDraw(); };
-	image.onerror = function() { weatherRadarTileCache[url] = null; };
+	R.tileCache[url] = image;
+	R.tileCount++;
+	image.onload = function() { weatherRadarSafeDraw(R); };
+	image.onerror = function() { R.tileCache[url] = null; };
 	image.src = url;
 	return image;
 }
 
-function weatherRadarRadarUrl(z, x, y) {
-	if (!weatherRadarFrames) { return ''; }
-	if (weatherRadarFrames.local) {
-		return '/radar/' + weatherRadarFrames.time + '/' + z + '/' + x + '/' + y + '.png';
+function weatherRadarRadarUrl(z, x, y, R) {
+	if (!R || !R.frames) { return ''; }
+	if (R.frames.local) {
+		return '/radar/' + R.frames.time + '/' + z + '/' + x + '/' + y + '.png';
 	}
-	return weatherRadarFrames.host + weatherRadarFrames.path + '/256/' + z + '/' + x + '/' + y + '/2/1_1.png';
+	return R.frames.host + R.frames.path + '/256/' + z + '/' + x + '/' + y + '/2/1_1.png';
 }
 
-function weatherRadarDrawTileLayer(ctx, map, spec) {
+function weatherRadarDrawTileLayer(ctx, map, spec, R) {
 	var view = map.view();
 	var z = Math.min(Math.round(view.z), spec.maxZ || 12);
-	if (spec.radar && weatherRadarFrames && weatherRadarFrames.local) {
-		z = weatherRadarFrames.z || spec.maxZ || 7;
+	if (spec.radar && R.frames && R.frames.local) {
+		z = R.frames.z || spec.maxZ || 7;
 	}
 	var n = Math.pow(2, z);
 	var bounds = map.viewBounds();
@@ -258,9 +292,9 @@ function weatherRadarDrawTileLayer(ctx, map, spec) {
 		if (ty < 0 || ty >= n) { continue; }
 		for (var tx = x0; tx <= x1; tx++) {
 			var wx = ((tx % n) + n) % n;
-			var url = spec.radar ? weatherRadarRadarUrl(z, wx, ty)
+			var url = spec.radar ? weatherRadarRadarUrl(z, wx, ty, R)
 				: spec.url.replace('{z}', z).replace('{x}', wx).replace('{y}', ty);
-			var image = weatherRadarImage(url);
+			var image = weatherRadarImage(url, R);
 			if (!image || !image.complete || !image.naturalWidth) { continue; }
 			var lonW = tx / n * 360 - 180;
 			var lonE = (tx + 1) / n * 360 - 180;
@@ -281,16 +315,16 @@ function weatherRadarDrawTileLayer(ctx, map, spec) {
 // two hours and its short nowcast, and hourly model rain from Open-Meteo for the
 // forecast part. Live frames win over a recorded frame at the same time because
 // they cover the whole view, not only the recorded window.
-function weatherRadarTimelineLoad(force) {
-	if (!weatherRadarLayers.precipitation) { return; }
+function weatherRadarTimelineLoad(force, R) {
+	if (!R.layers.precipitation) { return; }
 	var now = Date.now();
-	if (!force && weatherRadarTimeline.length && now - weatherRadarFramesAt < 10 * 60 * 1000) { return; }
-	weatherRadarFramesLoading = true;
+	if (!force && R.timeline.length && now - R.framesAt < 10 * 60 * 1000) { return; }
+	R.framesLoading = true;
 	var pending = 2;
 	var finished = function() {
 		if (--pending > 0) { return; }
-		weatherRadarFramesLoading = false;
-		weatherRadarMergeRadarFrames();
+		R.framesLoading = false;
+		weatherRadarMergeRadarFrames(R);
 	};
 	$.ajax({
 		url: '/manager/weather/radar_frames',
@@ -298,14 +332,14 @@ function weatherRadarTimelineLoad(force) {
 		dataType: 'json',
 		timeout: 15000,
 		success: function(state) {
-			weatherRadarArchive = state || {};
-			weatherRadarArchiveAt = Date.now();
-			if (weatherRadarArchive.forecast) { weatherRadarForecastLoad(false); }
+			R.archive = state || {};
+			R.archiveAt = Date.now();
+			if (R.archive.forecast) { weatherRadarForecastLoad(false, R); }
 			finished();
 		},
 		error: function() {
-			weatherRadarArchive = { frames: [], z: 7 };
-			weatherRadarForecastLoad(false);
+			R.archive = { frames: [], z: 7 };
+			weatherRadarForecastLoad(false, R);
 			finished();
 		}
 	});
@@ -315,11 +349,11 @@ function weatherRadarTimelineLoad(force) {
 		dataType: 'json',
 		timeout: 15000,
 		success: function(response) {
-			weatherRadarLiveFrames = weatherRadarLiveFramesFrom(response);
+			R.liveFrames = weatherRadarLiveFramesFrom(response);
 			finished();
 		},
 		error: function() {
-			weatherRadarLiveFrames = [];
+			R.liveFrames = [];
 			finished();
 		}
 	});
@@ -343,29 +377,31 @@ function weatherRadarLiveFramesFrom(response) {
 	return frames;
 }
 
-function weatherRadarMergeRadarFrames() {
+function weatherRadarMergeRadarFrames(R) {
 	var frames = [];
 	var seen = {};
-	(weatherRadarLiveFrames || []).forEach(function(frame) {
+	(R.liveFrames || []).forEach(function(frame) {
 		if (!frame || seen[frame.time]) { return; }
 		seen[frame.time] = 1;
 		frames.push(frame);
 	});
-	var archive = (weatherRadarArchive && weatherRadarArchive.frames) || [];
-	var z = (weatherRadarArchive && weatherRadarArchive.z) || 7;
+	var archive = (R.archive && R.archive.frames) || [];
+	var z = (R.archive && R.archive.z) || 7;
 	// The archive is recorded around the home plate. A place far from it would
 	// draw the wrong ground for old frames, so it gets its live two hours only.
-	weatherRadarArchiveNote = '';
+	R.archiveNote = '';
 	var useArchive = true;
-	if (archive.length && weatherRadarArchive.center && typeof weatherLastLocation !== 'undefined' && weatherLastLocation) {
-		var dlat = Math.abs(Number(weatherLastLocation.lat) - Number(weatherRadarArchive.center.lat));
-		var dlon = Math.abs(Number(weatherLastLocation.lon) - Number(weatherRadarArchive.center.lon));
+	var st = weatherState(R.win);
+	var loc = st && st.weatherLastLocation;
+	if (archive.length && R.archive.center && loc) {
+		var dlat = Math.abs(Number(loc.lat) - Number(R.archive.center.lat));
+		var dlon = Math.abs(Number(loc.lon) - Number(R.archive.center.lon));
 		if (dlon > 180) { dlon = 360 - dlon; }
 		useArchive = dlat <= 6 && dlon <= 6;
 	}
 	if (!useArchive) {
 		archive = [];
-		weatherRadarArchiveNote = jawnosT('The recorded day is around the home plate; this place shows the live two hours.');
+		R.archiveNote = jawnosT('The recorded day is around the home plate; this place shows the live two hours.');
 	}
 	archive.forEach(function(frame) {
 		if (!frame || !frame.time || seen[frame.time]) { return; }
@@ -373,24 +409,24 @@ function weatherRadarMergeRadarFrames() {
 		frames.push({ time: Number(frame.time), local: true, z: z, forecast: false });
 	});
 	frames.sort(function(a, b) { return a.time - b.time; });
-	weatherRadarRadarFrames = frames;
-	weatherRadarTimelineBuild();
+	R.radarFrames = frames;
+	weatherRadarTimelineBuild(R);
 }
 
-function weatherRadarTimelineBuild() {
-	var frames = (weatherRadarRadarFrames || []).slice();
+function weatherRadarTimelineBuild(R) {
+	var frames = (R.radarFrames || []).slice();
 	var lastRadar = frames.length ? frames[frames.length - 1].time : 0;
-	var model = (weatherRadarModel && weatherRadarModel.frames) || [];
+	var model = (R.model && R.model.frames) || [];
 	model.forEach(function(frame) {
 		var time = Date.parse(String(frame.time) + 'Z') / 1000;
 		if (!isFinite(time) || time <= lastRadar) { return; }
 		frames.push({ time: time, model: true, values: frame.values, forecast: true });
 	});
 	frames.sort(function(a, b) { return a.time - b.time; });
-	var keep = weatherRadarModelFrame ? weatherRadarModelFrame.time
-		: (weatherRadarFrames ? weatherRadarFrames.time : null);
-	weatherRadarTimeline = frames;
-	weatherRadarFramesAt = Date.now();
+	var keep = R.modelFrame ? R.modelFrame.time
+		: (R.frames ? R.frames.time : null);
+	R.timeline = frames;
+	R.framesAt = Date.now();
 	var index = -1;
 	if (keep !== null) {
 		for (var i = 0; i < frames.length; i++) {
@@ -404,25 +440,27 @@ function weatherRadarTimelineBuild() {
 		}
 		if (index < 0) { index = 0; }
 	}
-	weatherRadarFrameSelect(index, true);
-	weatherRadarTimelineRefresh();
-	weatherRadarLegend();
-	weatherRadarSafeDraw();
+	weatherRadarFrameSelect(index, true, R);
+	weatherRadarTimelineRefresh(R);
+	weatherRadarLegend(R);
+	weatherRadarSafeDraw(R);
 }
 
-function weatherRadarForecastLoad(force) {
-	if (!weatherRadarLayers.precipitation) { return; }
-	if (weatherRadarArchive && weatherRadarArchive.forecast === 0) { return; }
-	if (typeof weatherLastLocation === 'undefined' || !weatherLastLocation) { return; }
-	var lat = Number(weatherLastLocation.lat);
-	var lon = Number(weatherLastLocation.lon);
+function weatherRadarForecastLoad(force, R) {
+	if (!R.layers.precipitation) { return; }
+	if (R.archive && R.archive.forecast === 0) { return; }
+	var st = weatherState(R.win);
+	var loc = st && st.weatherLastLocation;
+	if (!loc) { return; }
+	var lat = Number(loc.lat);
+	var lon = Number(loc.lon);
 	if (!isFinite(lat) || !isFinite(lon)) { return; }
 	var key = lat.toFixed(3) + ',' + lon.toFixed(3);
-	if (weatherRadarModelLoading && !force && key === weatherRadarModelKey) { return; }
-	if (!force && key === weatherRadarModelKey && weatherRadarModel && Date.now() - weatherRadarModelAt < 30 * 60 * 1000) { return; }
-	weatherRadarModelKey = key;
-	weatherRadarModelLoading = true;
-	var seq = ++weatherRadarModelSeq;
+	if (R.modelLoading && !force && key === R.modelKey) { return; }
+	if (!force && key === R.modelKey && R.model && Date.now() - R.modelAt < 30 * 60 * 1000) { return; }
+	R.modelKey = key;
+	R.modelLoading = true;
+	var seq = ++R.modelSeq;
 	$.ajax({
 		url: '/manager/weather/radar_forecast',
 		type: 'GET',
@@ -430,61 +468,61 @@ function weatherRadarForecastLoad(force) {
 		dataType: 'json',
 		timeout: 30000,
 		success: function(response) {
-			if (seq !== weatherRadarModelSeq) { return; }
-			weatherRadarModelLoading = false;
-			weatherRadarModel = response || null;
-			weatherRadarModelAt = Date.now();
-			weatherRadarModelNote = (response && response.note) || '';
-			weatherRadarModelFrame = null;
-			weatherRadarTimelineBuild();
+			if (seq !== R.modelSeq) { return; }
+			R.modelLoading = false;
+			R.model = response || null;
+			R.modelAt = Date.now();
+			R.modelNote = (response && response.note) || '';
+			R.modelFrame = null;
+			weatherRadarTimelineBuild(R);
 		},
 		error: function() {
-			if (seq !== weatherRadarModelSeq) { return; }
-			weatherRadarModelLoading = false;
-			weatherRadarModel = null;
-			weatherRadarModelNote = jawnosT('The model rain forecast is unavailable right now.');
-			weatherRadarTimelineBuild();
+			if (seq !== R.modelSeq) { return; }
+			R.modelLoading = false;
+			R.model = null;
+			R.modelNote = jawnosT('The model rain forecast is unavailable right now.');
+			weatherRadarTimelineBuild(R);
 		}
 	});
 }
 
-function weatherRadarFrameSelect(index, quiet) {
-	if (!weatherRadarTimeline.length) { return; }
-	index = Math.max(0, Math.min(weatherRadarTimeline.length - 1, parseInt(index, 10) || 0));
-	var frame = weatherRadarTimeline[index];
-	weatherRadarFrameIndex = index;
+function weatherRadarFrameSelect(index, quiet, R) {
+	if (!R.timeline.length) { return; }
+	index = Math.max(0, Math.min(R.timeline.length - 1, parseInt(index, 10) || 0));
+	var frame = R.timeline[index];
+	R.frameIndex = index;
 	if (frame.model) {
-		weatherRadarFrames = null;
-		weatherRadarModelFrame = frame;
+		R.frames = null;
+		R.modelFrame = frame;
 	}
 	else {
-		weatherRadarModelFrame = null;
-		weatherRadarFrames = {
+		R.modelFrame = null;
+		R.frames = {
 			host: frame.host, path: frame.path, time: frame.time,
 			forecast: !!frame.forecast, local: !!frame.local, z: frame.z
 		};
 	}
-	var $w = $('.wind[app="weather"]').last();
+	var $w = R.win;
 	var label = weatherTime(frame.time * 1000)
 		+ (frame.model ? ' · ' + jawnosT('Model forecast') : (frame.forecast ? ' · ' + jawnosT('Forecast') : ''));
 	$w.find('#weather_radar_time').val(index).attr('aria-valuetext', label);
 	$w.find('#weather_radar_time_label').text(label);
 	if (!quiet) {
-		weatherRadarLegend();
-		weatherRadarSafeDraw();
+		weatherRadarLegend(R);
+		weatherRadarSafeDraw(R);
 	}
 }
 
-function weatherRadarTimelineRefresh() {
-	var $w = $('.wind[app="weather"]').last();
-	var frames = weatherRadarTimeline || [];
+function weatherRadarTimelineRefresh(R) {
+	var $w = R.win;
+	var frames = R.timeline || [];
 	var n = frames.length;
 	$w.find('#weather_radar_time').attr('max', n ? n - 1 : 0).prop('disabled', n < 2);
 	$w.find('#weather_radar_play').prop('disabled', n < 2);
 	$w.find('#weather_radar_timeline, #weather_radar_range_note')
-		.toggleClass('weather_radar_hidden', !weatherRadarLayers.precipitation);
+		.toggleClass('weather_radar_hidden', !R.layers.precipitation);
 	if (!n) {
-		$w.find('#weather_radar_range_note').text(weatherRadarFramesLoading
+		$w.find('#weather_radar_range_note').text(R.framesLoading
 			? jawnosT('Loading radar…')
 			: jawnosT('Rain radar is unavailable right now.'));
 		return;
@@ -512,44 +550,46 @@ function weatherRadarTimelineRefresh() {
 	else if (forecast.length) {
 		bits.push(jawnosT('Forecast {0} min', minutes(forecast)));
 	}
-	else if (weatherRadarModelNote) {
-		bits.push(weatherRadarModelNote);
+	else if (R.modelNote) {
+		bits.push(R.modelNote);
 	}
 	else {
 		bits.push(jawnosT('No forecast frames from this source right now.'));
 	}
-	if (weatherRadarArchiveNote) { bits.push(weatherRadarArchiveNote); }
+	if (R.archiveNote) { bits.push(R.archiveNote); }
 	$w.find('#weather_radar_range_note').text(bits.join(' · '));
 }
 
-function weatherRadarStopPlay() {
-	if (weatherRadarPlayTimer) { clearInterval(weatherRadarPlayTimer); weatherRadarPlayTimer = null; }
-	$('.wind[app="weather"]').last().find('#weather_radar_play').text(jawnosT('Play'));
+function weatherRadarStopPlay(el) {
+	var R = weatherRadarState(el);
+	if (!R) { return; }
+	if (R.playTimer) { clearInterval(R.playTimer); R.playTimer = null; }
+	R.win.find('#weather_radar_play').text(jawnosT('Play'));
 }
 
 // ---- the aurora grid --------------------------------------------------------
 
-function weatherRadarAuroraLoad(force) {
-	if (!weatherRadarLayers.magnetic) { return; }
-	if (!force && weatherRadarAurora && Date.now() - weatherRadarAuroraAt < 30 * 60 * 1000) { return; }
+function weatherRadarAuroraLoad(force, R) {
+	if (!R.layers.magnetic) { return; }
+	if (!force && R.aurora && Date.now() - R.auroraAt < 30 * 60 * 1000) { return; }
 	$.ajax({
 		url: 'https://services.swpc.noaa.gov/json/ovation_aurora_latest.json',
 		type: 'GET',
 		dataType: 'json',
 		timeout: 20000,
 		success: function(response) {
-			weatherRadarAuroraBuild(response);
-			weatherRadarAuroraAt = Date.now();
-			weatherRadarLegend();
-			weatherRadarSafeDraw();
+			weatherRadarAuroraBuild(response, R);
+			R.auroraAt = Date.now();
+			weatherRadarLegend(R);
+			weatherRadarSafeDraw(R);
 		},
 		error: function() {
-			weatherRadarLegend(jawnosT('The aurora forecast is unavailable right now.'));
+			weatherRadarLegend(R, jawnosT('The aurora forecast is unavailable right now.'));
 		}
 	});
 }
 
-function weatherRadarAuroraBuild(response) {
+function weatherRadarAuroraBuild(response, R) {
 	var coords = (response && response.coordinates) || [];
 	if (!coords.length) { return; }
 	var canvas = document.createElement('canvas');
@@ -573,11 +613,11 @@ function weatherRadarAuroraBuild(response) {
 		image.data[at + 3] = Math.max(0, Math.min(210, Math.round(value * 3.5)));
 	}
 	ctx.putImageData(image, 0, 0);
-	weatherRadarAurora = canvas;
+	R.aurora = canvas;
 }
 
-function weatherRadarDrawAurora(ctx, map) {
-	var image = weatherRadarAurora;
+function weatherRadarDrawAurora(ctx, map, R) {
+	var image = R.aurora;
 	if (!image) { return; }
 	var height = map.canvas.height;
 	var left = map.project(0, -180)[0];
@@ -600,9 +640,9 @@ function weatherRadarDrawAurora(ctx, map) {
 
 // ---- wind arrows ------------------------------------------------------------
 
-function weatherRadarWindLoad(force) {
-	if (!weatherRadarLayers.winds || !weatherRadarMap) { return; }
-	var bounds = weatherRadarMap.viewBounds();
+function weatherRadarWindLoad(force, R) {
+	if (!R.layers.winds || !R.map) { return; }
+	var bounds = R.map.viewBounds();
 	var latNorth = Math.min(80, bounds.nw.lat);
 	var latSouth = Math.max(-80, bounds.se.lat);
 	var lonWest = bounds.nw.lon;
@@ -619,8 +659,8 @@ function weatherRadarWindLoad(force) {
 		}
 	}
 	var key = points.map(function(p) { return p.lat.toFixed(2) + ',' + p.lon.toFixed(2); }).join(';');
-	if (!force && key === weatherRadarWindKey && Date.now() - weatherRadarWindAt < 10 * 60 * 1000) { return; }
-	weatherRadarWindKey = key;
+	if (!force && key === R.windKey && Date.now() - R.windAt < 10 * 60 * 1000) { return; }
+	R.windKey = key;
 	var lats = points.map(function(p) { return p.lat.toFixed(3); }).join(',');
 	var lons = points.map(function(p) { return p.lon.toFixed(3); }).join(',');
 	$.ajax({
@@ -642,22 +682,22 @@ function weatherRadarWindLoad(force) {
 					direction: Number(current.wind_direction_10m)
 				});
 			}
-			weatherRadarWind = { points: out, at: Date.now() };
-			weatherRadarWindAt = Date.now();
-			weatherRadarLegend();
-			weatherRadarSafeDraw();
+			R.wind = { points: out, at: Date.now() };
+			R.windAt = Date.now();
+			weatherRadarLegend(R);
+			weatherRadarSafeDraw(R);
 		},
 		error: function() {
-			weatherRadarLegend(jawnosT('The wind arrows are unavailable right now.'));
+			weatherRadarLegend(R, jawnosT('The wind arrows are unavailable right now.'));
 		}
 	});
 }
 
-function weatherRadarDrawWinds(ctx, map) {
-	if (!weatherRadarWind) { return; }
+function weatherRadarDrawWinds(ctx, map, R) {
+	if (!R.wind) { return; }
 	var width = map.canvas.width, height = map.canvas.height;
-	for (var i = 0; i < weatherRadarWind.points.length; i++) {
-		var point = weatherRadarWind.points[i];
+	for (var i = 0; i < R.wind.points.length; i++) {
+		var point = R.wind.points[i];
 		var screen = map.project(point.lat, point.lon);
 		if (screen[0] < -20 || screen[0] > width + 20 || screen[1] < -20 || screen[1] > height + 20) { continue; }
 		var speed = isFinite(point.speed) ? point.speed : 0;
@@ -690,9 +730,9 @@ function weatherRadarDrawWinds(ctx, map) {
 // The model field is a coarse heat field, not radar tiles: one soft circle for
 // each grid point, coloured by millimetres per hour. The grid is 17x17 at a
 // quarter degree, so it covers the view around the weather place.
-function weatherRadarDrawModel(ctx, map) {
-	var grid = weatherRadarModel;
-	var frame = weatherRadarModelFrame;
+function weatherRadarDrawModel(ctx, map, R) {
+	var grid = R.model;
+	var frame = R.modelFrame;
 	if (!grid || !frame || !grid.center || !frame.values) { return; }
 	var max = Number(grid.max) || 0;
 	if (!(max > 0)) { return; }
@@ -723,88 +763,97 @@ function weatherRadarDrawModel(ctx, map) {
 	}
 }
 
-function weatherRadarDrawOverlays() {
-	if (!weatherRadarMap) { return; }
-	var ctx = weatherRadarMap.canvas.getContext('2d');
+function weatherRadarDrawOverlays(R) {
+	if (!R || !R.map) { return; }
+	var map = R.map;
+	var ctx = map.canvas.getContext('2d');
 	var order = ['snow', 'temperature', 'smoke', 'clouds', 'precipitation'];
 	for (var i = 0; i < order.length; i++) {
 		var name = order[i];
-		if (!weatherRadarLayers[name]) { continue; }
+		if (!R.layers[name]) { continue; }
 		var spec = WEATHER_RADAR_LAYERS[name];
 		if (spec.radar) {
-			if (weatherRadarModelFrame) { weatherRadarDrawModel(ctx, weatherRadarMap); }
-			else if (weatherRadarFrames) { weatherRadarDrawTileLayer(ctx, weatherRadarMap, spec); }
+			if (R.modelFrame) { weatherRadarDrawModel(ctx, map, R); }
+			else if (R.frames) { weatherRadarDrawTileLayer(ctx, map, spec, R); }
 			continue;
 		}
-		weatherRadarDrawTileLayer(ctx, weatherRadarMap, spec);
+		weatherRadarDrawTileLayer(ctx, map, spec, R);
 	}
-	if (weatherRadarLayers.magnetic) { weatherRadarDrawAurora(ctx, weatherRadarMap); }
-	if (weatherRadarLayers.winds) { weatherRadarDrawWinds(ctx, weatherRadarMap); }
+	if (R.layers.magnetic) { weatherRadarDrawAurora(ctx, map, R); }
+	if (R.layers.winds) { weatherRadarDrawWinds(ctx, map, R); }
 }
 
 // ---- the switches -----------------------------------------------------------
 
 $(document).on('change', '#weather_radar_layers input', function() {
+	var R = weatherRadarState(this);
+	if (!R) { return; }
 	var name = $(this).attr('data-layer') || '';
-	weatherRadarLayers[name] = this.checked;
+	R.layers[name] = this.checked;
 	if (this.checked) {
-		if (name === 'precipitation') { weatherRadarTimelineLoad(false); }
-		if (name === 'magnetic') { weatherRadarAuroraLoad(false); }
-		if (name === 'winds') { weatherRadarWindLoad(false); }
+		if (name === 'precipitation') { weatherRadarTimelineLoad(false, R); }
+		if (name === 'magnetic') { weatherRadarAuroraLoad(false, R); }
+		if (name === 'winds') { weatherRadarWindLoad(false, R); }
 	}
 	else if (name === 'precipitation') {
-		weatherRadarStopPlay();
+		weatherRadarStopPlay(R.win);
 	}
-	weatherRadarTimelineRefresh();
-	weatherRadarLegend();
-	weatherRadarDraw();
+	weatherRadarTimelineRefresh(R);
+	weatherRadarLegend(R);
+	weatherRadarDraw(R);
 });
 
 $(document).on('input change', '#weather_radar_time', function() {
-	weatherRadarStopPlay();
-	weatherRadarFrameSelect(parseInt(this.value, 10));
+	var R = weatherRadarState(this);
+	if (!R) { return; }
+	weatherRadarStopPlay(R.win);
+	weatherRadarFrameSelect(parseInt(this.value, 10), false, R);
 });
 
 $(document).on('click', '#weather_radar_play', function() {
-	if (weatherRadarPlayTimer) { weatherRadarStopPlay(); return; }
-	if (weatherRadarTimeline.length < 2) { return; }
+	var R = weatherRadarState(this);
+	if (!R) { return; }
+	if (R.playTimer) { weatherRadarStopPlay(R.win); return; }
+	if (R.timeline.length < 2) { return; }
 	$(this).text(jawnosT('Pause'));
-	weatherRadarPlayTimer = setInterval(function() {
-		if (weatherRadarTimeline.length < 2 || !document.getElementById('weather_radar_canvas')) { weatherRadarStopPlay(); return; }
-		weatherRadarFrameSelect((weatherRadarFrameIndex + 1) % weatherRadarTimeline.length);
+	R.playTimer = setInterval(function() {
+		if (R.timeline.length < 2 || !R.win.find('.weather_radar_canvas').length) { weatherRadarStopPlay(R.win); return; }
+		weatherRadarFrameSelect((R.frameIndex + 1) % R.timeline.length, false, R);
 	}, 520);
 });
 
 $(document).on('change', '#weather_radar_basemap', function() {
-	var $w = $('.wind[app="weather"]').last();
-	weatherRadarApplyProvider($w, weatherRadarContinent || {});
+	var R = weatherRadarState(this);
+	if (!R) { return; }
+	weatherRadarApplyProvider(R, R.continent || {});
 });
 
-function weatherRadarLegend(message) {
-	var $w = $('.wind[app="weather"]').last();
+function weatherRadarLegend(R, message) {
+	if (!R) { return; }
+	var $w = R.win;
 	var bits = [];
 	if (message) { bits.push(message); }
 	else {
-		if (weatherRadarLayers.precipitation) {
-			if (weatherRadarModelFrame) {
-				var modelMax = Number(weatherRadarModel && weatherRadarModel.max) || 0;
-				bits.push(jawnosT('Model rain {0}', weatherTime(weatherRadarModelFrame.time * 1000))
+		if (R.layers.precipitation) {
+			if (R.modelFrame) {
+				var modelMax = Number(R.model && R.model.max) || 0;
+				bits.push(jawnosT('Model rain {0}', weatherTime(R.modelFrame.time * 1000))
 					+ (modelMax > 0 ? ' · ' + jawnosT('up to {0} mm/h', modelMax) : ''));
 			}
 			else {
 				var label = '';
-				if (weatherRadarFrames) {
-					label = weatherTime(weatherRadarFrames.time * 1000) + (weatherRadarFrames.forecast ? ' · ' + jawnosT('Forecast') : '');
+				if (R.frames) {
+					label = weatherTime(R.frames.time * 1000) + (R.frames.forecast ? ' · ' + jawnosT('Forecast') : '');
 				}
-				bits.push(weatherRadarFrames ? jawnosT('Radar {0}', label) : jawnosT('Loading radar\u2026'));
+				bits.push(R.frames ? jawnosT('Radar {0}', label) : jawnosT('Loading radar\u2026'));
 			}
 		}
-		if (weatherRadarLayers.clouds) { bits.push(jawnosT('Cloud fraction')); }
-		if (weatherRadarLayers.temperature) { bits.push(jawnosT('Land surface temperature')); }
-		if (weatherRadarLayers.snow) { bits.push(jawnosT('Snow cover')); }
-		if (weatherRadarLayers.smoke) { bits.push(jawnosT('Aerosol (smoke and haze)')); }
-		if (weatherRadarLayers.magnetic) { bits.push(jawnosT('Aurora probability')); }
-		if (weatherRadarLayers.winds) { bits.push(jawnosT('Wind arrows')); }
+		if (R.layers.clouds) { bits.push(jawnosT('Cloud fraction')); }
+		if (R.layers.temperature) { bits.push(jawnosT('Land surface temperature')); }
+		if (R.layers.snow) { bits.push(jawnosT('Snow cover')); }
+		if (R.layers.smoke) { bits.push(jawnosT('Aerosol (smoke and haze)')); }
+		if (R.layers.magnetic) { bits.push(jawnosT('Aurora probability')); }
+		if (R.layers.winds) { bits.push(jawnosT('Wind arrows')); }
 	}
 	$w.find('#weather_radar_legend').text(bits.join(' \u00b7 '));
 }

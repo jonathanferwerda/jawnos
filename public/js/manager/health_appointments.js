@@ -7,30 +7,31 @@
 var healthAppointments = [];
 var healthAppointmentZones = {};
 var healthPrivateOpen = false;
-var healthAssignUuid = '';
 
-function healthAppointmentsInit() {
-	var root = $('#health');
+function healthAppointmentsInit(win) {
+	var w = healthWind(win);
+	var root = healthSelect(w, '#health');
 	if (!root.length) { return; }
 	healthPrivateOpen = (root.attr('data-private-open') || '0') === '1';
-	healthAppointments = healthAppointmentsJson('#health_appointments', []);
-	healthAppointmentZones = healthAppointmentsJson('#health_appointment_zones', {});
+	healthAppointments = healthAppointmentsJson(w, '#health_appointments', []);
+	healthAppointmentZones = healthAppointmentsJson(w, '#health_appointment_zones', {});
 	if (!$.isArray(healthAppointments)) { healthAppointments = []; }
 	if (!healthAppointmentZones || typeof healthAppointmentZones !== 'object' || $.isArray(healthAppointmentZones)) {
 		healthAppointmentZones = {};
 	}
-	healthAssignUuid = '';
+	var st = healthState(w);
+	if (st) { st.healthAssignUuid = ''; }
 	healthAppointmentsMarkers();
-	healthRenderAppointments();
+	healthRenderAppointments(w);
 }
 
-function healthAppointmentsShow() {
-	healthRenderAppointments();
-	if (typeof healthDrawFigure === 'function') { healthDrawFigure(); }
+function healthAppointmentsShow(win) {
+	healthRenderAppointments(win);
+	if (typeof healthDrawFigure === 'function') { healthDrawFigure(win); }
 }
 
-function healthAppointmentsJson(selector, fallback) {
-	var el = $(selector);
+function healthAppointmentsJson(win, selector, fallback) {
+	var el = healthSelect(win, selector);
 	if (!el.length) { return fallback; }
 	var raw = el.text();
 	if (!raw) { return fallback; }
@@ -80,9 +81,16 @@ function healthAppointmentsTruncate(text, max) {
 	return text.slice(0, max - 1).replace(/\s+$/, '') + '\u2026';
 }
 
-function healthRenderAppointments() {
-	var list = $('#health_appointments_list');
+function healthRenderAppointments(win) {
+	if (win === undefined || win === null) {
+		var all = $('.wind[app="health"]');
+		if (all.length > 1) { all.each(function() { healthRenderAppointments(this); }); return; }
+		win = healthWindowFor();
+	}
+	var w = healthWind(win);
+	var list = healthSelect(w, '#health_appointments_list');
 	if (!list.length) { return; }
+	var st = healthState(w) || healthScratchState();
 	list.empty();
 	if (!healthAppointments.length) {
 		list.append($('<div class="health_note"></div>').text(healthT(
@@ -92,7 +100,7 @@ function healthRenderAppointments() {
 			var row = healthAppointments[i] || {};
 			var zone = healthAppointmentZone(row.uuid);
 			var line = $('<div class="health_row"></div>');
-			if (healthAssignUuid && healthAssignUuid === row.uuid) { line.addClass('health_row_on'); }
+			if (st.healthAssignUuid && st.healthAssignUuid === row.uuid) { line.addClass('health_row_on'); }
 			var when = healthAppointmentDate(row.timestamp);
 			if (when) { line.append($('<span class="health_time"></span>').text(when)); }
 			line.append($('<span class="health_label"></span>').text(row.title || row.app || ''));
@@ -105,7 +113,7 @@ function healthRenderAppointments() {
 			var place = $('<button type="button" class="health_place"></button>')
 				.attr('data-uuid', row.uuid)
 				.text(healthT(zone ? 'Move' : 'Place'));
-			if (healthAssignUuid === row.uuid) { place.addClass('health_place_on'); }
+			if (st.healthAssignUuid === row.uuid) { place.addClass('health_place_on'); }
 			line.append(place);
 			if (zone) {
 				line.append($('<button type="button" class="health_place health_place_on" aria-label="Clear placement"></button>')
@@ -116,9 +124,9 @@ function healthRenderAppointments() {
 			if (note) { list.append($('<div class="health_note"></div>').text(note)); }
 		}
 	}
-	var hint = $('#health_assign_hint');
+	var hint = healthSelect(w, '#health_assign_hint');
 	if (hint.length) {
-		hint.text(healthAssignUuid
+		hint.text(st.healthAssignUuid
 			? healthT('Tap a body part to place the appointment.')
 			: healthT('Press Place on an appointment, then tap a body part.'));
 	}
@@ -126,28 +134,29 @@ function healthRenderAppointments() {
 
 // Placing or clearing goes through the appointment route so the server saves the
 // placement and starts or stops that appointment's session.
-function healthAppointmentPost(op, uuid, zone, cb) {
+function healthAppointmentPost(op, uuid, zone, cb, win) {
+	var w = healthWindowFor(win);
 	var payload = {
 		op: op,
 		uuid: uuid,
 		zone: zone || '',
-		unlock: $('#health').attr('unlock') || '',
+		unlock: healthSelect(w, '#health').attr('unlock') || '',
 		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
 		browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
 	};
 	$.post('/manager/wellness/appointments', payload, function(r) {
 		if (!r || !r.ok) { return; }
-		healthAppointmentApplied(r, uuid, zone);
+		healthAppointmentApplied(r, uuid, zone, w);
 		if (typeof cb === 'function') { cb(r); }
 	}, 'json');
 }
 
-function healthAppointmentApplied(r, uuid, zone) {
+function healthAppointmentApplied(r, uuid, zone, win) {
 	healthAppointmentZones = r.zones || {};
 	healthAppointmentSetZone(uuid, zone);
 	healthAppointmentsMarkers();
-	healthRenderAppointments();
-	if (typeof healthDrawFigure === 'function') { healthDrawFigure(); }
+	healthRenderAppointments(win);
+	if (typeof healthDrawFigure === 'function') { healthDrawFigure(win); }
 }
 
 function healthAppointmentSetZone(uuid, zone) {
@@ -161,25 +170,31 @@ function healthAppointmentSetZone(uuid, zone) {
 
 // Selecting an appointment arms the next body tap; Clear drops its placement.
 $(document).on('click', '#health_appointments [data-uuid]', function() {
+	var win = healthWindowFor(this);
+	var st = healthState(win) || healthScratchState();
 	var uuid = $(this).attr('data-uuid') || '';
-	healthAssignUuid = (healthAssignUuid === uuid) ? '' : uuid;
-	healthRenderAppointments();
-	if (healthAssignUuid) { $('#health_zone_hint').text(healthT('Tap a body part to place the appointment.')); }
+	st.healthAssignUuid = (st.healthAssignUuid === uuid) ? '' : uuid;
+	healthRenderAppointments(win);
+	if (st.healthAssignUuid) { healthSelect(win, '#health_zone_hint').text(healthT('Tap a body part to place the appointment.')); }
 });
 
 $(document).on('click', '#health_appointments [data-clear]', function() {
-	healthAssignUuid = '';
-	healthAppointmentPost('unplace', $(this).attr('data-clear') || '', '');
+	var win = healthWindowFor(this);
+	var st = healthState(win) || healthScratchState();
+	st.healthAssignUuid = '';
+	healthAppointmentPost('unplace', $(this).attr('data-clear') || '', '', null, win);
 });
 
 // The main script's zone handler only acts on Designate, so this one places an
 // appointment when the Appointments pill has one armed.
 $(document).on('click', '#health .health_hit', function() {
-	if (healthPill !== 'appointments' || !healthAssignUuid) { return; }
+	var win = healthWindowFor(this);
+	var st = healthState(win) || healthScratchState();
+	if (st.healthPill !== 'appointments' || !st.healthAssignUuid) { return; }
 	var zone = $(this).attr('data-zone') || '';
 	if (!zone) { return; }
-	healthAppointmentPost('place', healthAssignUuid, zone, function() {
-		healthAssignUuid = '';
-		healthRenderAppointments();
-	});
+	healthAppointmentPost('place', st.healthAssignUuid, zone, function() {
+		st.healthAssignUuid = '';
+		healthRenderAppointments(win);
+	}, win);
 });

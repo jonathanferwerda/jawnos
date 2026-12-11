@@ -286,9 +286,9 @@ sub house_utc {
 	my $js = read_file("$root/public/js/manager/health.js");
 	like($js, qr/#health_initiative_machine/, 'the script listens to the machine picker');
 	like($js, qr/op:\s*'initiative_voice_machine'/, 'and posts the machine op');
-	like($js, qr/person:\s*\$\('#health_subject'\)\.val\(\)/, 'the post carries the current person');
+	like($js, qr/person:\s*healthSelect\(win, '#health_subject'\)\.val\(\)/, 'the post carries the current person');
 	like($js, qr/machine:\s*\$\(this\)\.val\(\)/, 'and the chosen machine');
-	like($js, qr/#health_subject[\s\S]{0,400}healthFetch\(\)/, 'a person change redraws the machine choice');
+	like($js, qr/#health_subject[\s\S]{0,400}healthFetch\(win\)/, 'a person change redraws the machine choice');
 
 	my $help = read_file("$root/perl/help/topics_apps.pl");
 	like($help, qr/Machine that speaks the rest hint/, 'the help names the picker');

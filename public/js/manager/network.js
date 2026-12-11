@@ -10,10 +10,120 @@
 // reads its JSON. When the Android app exposes window.JawnNetwork, the Android
 // section calls it directly and the Linux paths stay untouched.
 
+// One window per copy. A Network desk may hold several Network windows; each
+// owns its view state (the active tab, its scroll place, its polling clock and
+// its rendered lists), keyed by the `.wind` id. Shared truth stays shared: the
+// status reading, the Wi-Fi scan and its cache (the taskbar keeps one), the
+// public relay and the remote roster. Two windows render that truth; they do
+// not run two scans or own two connections.
+var networkWindows = {};
+var networkWindowSeeded = false;
+var networkWindowCurrent = '';
 var network_poll_timer = null;
+// The last reading and scan are shared caches of one machine's network.
 var network_last_wifi = null;
 var network_last_scan = null;
 var network_last_connected = null;
+
+// ---- resolving the `.wind` -------------------------------------------------
+function networkWind(el) {
+	var node = null;
+	if (el && el.jquery) { node = el[0] || null; }
+	else if (el && el.nodeType) { node = el; }
+	else if (typeof el === 'string' && el) {
+		var by_id = document.getElementById(el) || document.getElementById('window_' + el);
+		if (by_id) { node = by_id; }
+	}
+	if (node) {
+		if (node.classList && node.classList.contains('wind')) { return $(node); }
+		var owner = node.closest ? node.closest('.wind') : null;
+		if (owner) { return $(owner); }
+	}
+	var script = document.currentScript;
+	if (script && script.closest) {
+		var own = script.closest('.wind');
+		if (own) { return $(own); }
+	}
+	return $();
+}
+
+function networkFrontWindow() {
+	var pick = $();
+	var z = -Infinity;
+	$('.wind[app="network"]').each(function() {
+		var v = $(this);
+		if (typeof jawnosWindowOnScreen === 'function' && !jawnosWindowOnScreen(this)) { return; }
+		var n = parseInt(v.css('z-index'), 10);
+		if (isNaN(n)) { n = 0; }
+		if (!pick.length || n >= z) { z = n; pick = v; }
+	});
+	return pick.length ? pick : $('.wind[app="network"]').last();
+}
+
+function networkResolveWindow(el) {
+	var w = networkWind(el);
+	if (w.length) { return w; }
+	if (el === undefined && networkWindowCurrent) {
+		var current = document.getElementById(networkWindowCurrent);
+		if (current) { return $(current); }
+	}
+	return networkFrontWindow();
+}
+
+function networkWindowId(el) {
+	var w = networkResolveWindow(el);
+	return w.length ? String(w.attr('id') || '') : '';
+}
+
+function networkWindowSlot(id) {
+	id = String(id || '');
+	if (!Object.prototype.hasOwnProperty.call(networkWindows, id)) {
+		networkWindows[id] = { id: id, pendingScroll: null, scrollKey: '', timer: null, tabTimer: null, controllerTimer: null };
+	}
+	return networkWindows[id];
+}
+
+function networkWindowFor(el) {
+	var id = networkWindowId(el);
+	return id ? networkWindowSlot(id) : null;
+}
+
+// Make `win` the window the scoped helpers read. Every entry point (a press,
+// a poll tick, an AJAX success) binds before it renders; the `.wind` id key is
+// what keeps two windows' render targets apart.
+function networkWindowBind(win) {
+	var w = networkResolveWindow(win);
+	networkWindowCurrent = w.length ? String(w.attr('id') || '') : '';
+	return w;
+}
+
+function networkPick(win, selector) {
+	var w = (win && win.jquery) ? win : networkWind(win);
+	if (!w.length && typeof win === 'string' && win) { w = $('#' + win); }
+	if (!w.length) { return $(); }
+	var scoped = String(selector || '').replace(/#([A-Za-z0-9_\-]+)/g, '[id="$1"]');
+	return w.find(scoped);
+}
+
+// A scoped lookup for the current window. An id is rewritten to an attribute
+// selector so a second window carrying the same inner id is not confused.
+function networkDom(selector) {
+	return networkPick(networkWindowCurrent, selector);
+}
+
+// The Network window already on this desk; a press there raises it, and a
+// press on another desk opens that desk its own copy.
+function networkWindowOnActiveDesk() {
+	var found = $();
+	var desk = (typeof jawnosWorkspaceActiveId === 'function') ? jawnosWorkspaceActiveId() : '';
+	$('.wind[app="network"]').each(function() {
+		if (found.length) { return; }
+		var win = $(this);
+		var here = (typeof jawnosWorkspaceWindowOn === 'function') ? jawnosWorkspaceWindowOn(win, desk) : true;
+		if (here) { found = win; }
+	});
+	return found;
+}
 
 function networkT(text) {
 	var args = Array.prototype.slice.call(arguments);
@@ -26,7 +136,7 @@ function networkT(text) {
 }
 
 function networkLabel(name, fallback) {
-	var value = $('#network_app').attr('data-' + name);
+	var value = networkDom('#network_app').attr('data-' + name);
 	return (value && value.length) ? value : networkT(fallback);
 }
 
@@ -56,7 +166,7 @@ function networkDerpSelected(select) {
 // the status route. Add only ids the template did not draw, so a server-drawn
 // list and a later answer do not double an option.
 function networkDerpRegionsFill(choices) {
-	var select = $('#network_derp_regions');
+	var select = networkDom('#network_derp_regions');
 	if (!select.length || !choices || !choices.length) { return; }
 	var have = {};
 	select.find('option').each(function() { have[String($(this).val())] = 1; });
@@ -72,7 +182,7 @@ function networkDerpRegionsFill(choices) {
 }
 
 function networkRenderDerpRegions(regions) {
-	var select = $('#network_derp_regions');
+	var select = networkDom('#network_derp_regions');
 	if (!select.length) { return; }
 	var wanted = networkDerpRegionsParse(regions);
 	var all = wanted.length === 1 && wanted[0] === 'all';
@@ -85,7 +195,7 @@ function networkRenderDerpRegions(regions) {
 }
 
 function networkDerpRegionsValue() {
-	var select = $('#network_derp_regions');
+	var select = networkDom('#network_derp_regions');
 	if (!select.length) { return 'all'; }
 	var picked = networkDerpSelected(select);
 	if (!picked.length || picked.indexOf('all') >= 0) { return 'all'; }
@@ -97,7 +207,7 @@ function networkDerpRegionsValue() {
 }
 
 function networkRenderDerp(state, regions, choices) {
-	var button = $('#network_derp_toggle');
+	var button = networkDom('#network_derp_toggle');
 	if (!button.length) { return; }
 	if (choices) { networkDerpRegionsFill(choices); }
 	var known = (state === 'on' || state === 'off');
@@ -164,21 +274,27 @@ function networkPost(path, data, done) {
 // long above the section they were reading. Save the visible section and its
 // place in the scroller, and put it back after the paint. The same anchor goes
 // to sessionStorage before a request, so a full reload can restore it on the
-// page that comes back.
+// page that comes back. The place belongs to one window, so the key carries
+// the `.wind` id when more than one Network window is open.
 var network_scroll_key = 'jawnos_network_scroll';
-var network_pending_scroll = null;
+
+function networkScrollStorageKey(win) {
+	var id = networkWindowId(win);
+	return ($('.wind[app="network"]').length > 1 && id) ? (network_scroll_key + '_' + id) : network_scroll_key;
+}
 
 function networkScrollBox() {
-	var box = $('.wind[app="network"] .network_app');
+	var box = networkDom('.network_app');
 	if (!box.length) { box = $('.network_app'); }
 	return box.first();
 }
 
-function networkScrollAnchor(sectionSelector) {
+function networkScrollAnchor(sectionSelector, win) {
+	if (win !== undefined) { networkWindowBind(win); }
 	var box = networkScrollBox();
 	if (!box.length) { return null; }
 	var anchor = { scroll: box.scrollTop() || 0, at: Date.now() };
-	var target = sectionSelector ? $(sectionSelector) : $();
+	var target = sectionSelector ? networkDom(sectionSelector) : $();
 	if (target.length) {
 		anchor.section = target.attr('id') || '';
 		anchor.offset = target[0].getBoundingClientRect().top - box[0].getBoundingClientRect().top;
@@ -195,11 +311,12 @@ function networkScrollAnchor(sectionSelector) {
 	return anchor;
 }
 
-function networkScrollRestore(anchor) {
+function networkScrollRestore(anchor, win) {
 	if (!anchor) { return; }
+	if (win !== undefined) { networkWindowBind(win); }
 	var box = networkScrollBox();
 	if (!box.length) { return; }
-	var section = anchor.section ? $(document.getElementById(anchor.section)) : $();
+	var section = anchor.section ? networkDom('#' + anchor.section) : $();
 	if (section.length) {
 		var now = section[0].getBoundingClientRect().top - box[0].getBoundingClientRect().top;
 		box.scrollTop((box.scrollTop() || 0) + (now - (anchor.offset || 0)));
@@ -208,22 +325,23 @@ function networkScrollRestore(anchor) {
 	box.scrollTop(anchor.scroll || 0);
 }
 
-function networkScrollRestoreSoon(anchor) {
+function networkScrollRestoreSoon(anchor, win) {
 	if (!anchor) { return; }
-	networkScrollRestore(anchor);
-	setTimeout(function() { networkScrollRestore(anchor); }, 60);
+	networkScrollRestore(anchor, win);
+	setTimeout(function() { networkScrollRestore(anchor, win); }, 60);
 }
 
-function networkScrollRemember(anchor) {
+function networkScrollRemember(anchor, win) {
 	if (!anchor) { return; }
-	try { sessionStorage.setItem(network_scroll_key, JSON.stringify(anchor)); } catch (e) { }
+	try { sessionStorage.setItem(networkScrollStorageKey(win), JSON.stringify(anchor)); } catch (e) { }
 }
 
-function networkScrollRecall() {
+function networkScrollRecall(win) {
 	try {
-		var raw = sessionStorage.getItem(network_scroll_key);
+		var key = networkScrollStorageKey(win);
+		var raw = sessionStorage.getItem(key);
 		if (!raw) { return null; }
-		sessionStorage.removeItem(network_scroll_key);
+		sessionStorage.removeItem(key);
 		var anchor = JSON.parse(raw);
 		if (!anchor || !anchor.at || Date.now() - anchor.at > 120000) { return null; }
 		return anchor;
@@ -232,12 +350,14 @@ function networkScrollRecall() {
 
 // Read the house's state and the public map's regions. A cold cache is filled
 // by this request, so the page itself never waits on the map.
-function networkRefreshDerp() {
-	if (!$('#network_app').length) { return; }
+function networkRefreshDerp(win) {
+	var w = networkWindowBind(win);
+	if (!networkDom('#network_app').length) { return; }
 	networkGet('derp_public', {}, function(response) {
 		if (!response || response.ok === 0) { return; }
+		networkWindowBind(w);
 		var state = response.public === 1 ? 'on' : (response.public === 0 ? 'off' : '');
-		var section = $('#network_derp_section');
+		var section = networkDom('#network_derp_section');
 		var regions = response.regions || section.attr('data-regions') || 'all';
 		networkRenderDerp(state, regions, response.choices || null);
 	});
@@ -246,7 +366,7 @@ function networkRefreshDerp() {
 // ---------------------------------------------------------------- interfaces
 
 function networkRenderInterfaces(list) {
-	var body = $('#network_interfaces_body').empty();
+	var body = networkDom('#network_interfaces_body').empty();
 	if (!list || !list.length) {
 		body.append($('<tr>').append($('<td>').attr('colspan', '7').addClass('network_empty').text(networkT('No interfaces found.'))));
 		return;
@@ -371,10 +491,10 @@ function networkRenderWifi(wifi) {
 	wifi = wifi || {};
 	var interfaces = wifi.interfaces || [];
 	var first = interfaces.length ? interfaces[0] : null;
-	$('#network_wifi_hint')
+	networkDom('#network_wifi_hint')
 		.text(first ? (networkT('Interface') + ': ' + first.name) : networkT('No wireless interface found.'))
 		.attr('data-iface', first ? first.name : '');
-	var radio = $('#network_radio_toggle');
+	var radio = networkDom('#network_radio_toggle');
 	if (wifi.can_connect) {
 		radio.prop('disabled', false)
 			.attr('aria-pressed', wifi.radio_powered ? 'true' : 'false')
@@ -384,10 +504,10 @@ function networkRenderWifi(wifi) {
 	else {
 		radio.prop('disabled', true).removeClass('network_off').attr('aria-pressed', 'false').text(networkT('Radio'));
 	}
-	if (!wifi.can_connect && first) { $('#network_wifi_hint').text(networkT('No Wi-Fi tool is installed (iwctl or nmcli).')); }
-	$('#network_wifi_scan').prop('disabled', !first || !wifi.can_connect);
-	$('#network_wifi_disconnect').prop('disabled', !first || !wifi.can_connect);
-	var wifi_list = $('#network_wifi_list');
+	if (!wifi.can_connect && first) { networkDom('#network_wifi_hint').text(networkT('No Wi-Fi tool is installed (iwctl or nmcli).')); }
+	networkDom('#network_wifi_scan').prop('disabled', !first || !wifi.can_connect);
+	networkDom('#network_wifi_disconnect').prop('disabled', !first || !wifi.can_connect);
+	var wifi_list = networkDom('#network_wifi_list');
 	if (!wifi_list.attr('data-ready')) {
 		wifi_list.attr('data-ready', '1').empty();
 		var opening = networkT('No wireless interface found.');
@@ -412,7 +532,7 @@ function networkRenderWifi(wifi) {
 	}
 	network_last_connected = connected;
 
-	var state_box = $('#network_wifi_state').empty();
+	var state_box = networkDom('#network_wifi_state').empty();
 	for (var i = 0; i < interfaces.length; i++) {
 		var iface = interfaces[i] || {};
 		var row = $('<div>').addClass('network_wifi_row');
@@ -422,7 +542,7 @@ function networkRenderWifi(wifi) {
 		state_box.append(row);
 	}
 
-	var saved_box = $('#network_saved_list');
+	var saved_box = networkDom('#network_saved_list');
 	var saved = wifi.saved || [];
 	// The status poll runs every fifteen seconds. Rebuilding an unchanged list
 	// would close an Options panel the person is filling in, so only rebuild
@@ -453,12 +573,12 @@ function networkRenderWifi(wifi) {
 function networkRenderScan(networks) {
 	networks = networks || [];
 	network_last_scan = networks;
-	var box = $('#network_wifi_list').empty();
+	var box = networkDom('#network_wifi_list').empty();
 	if (!networks.length) {
 		box.append($('<div>').addClass('network_empty').text(networkT('No networks found.')));
 		return;
 	}
-	var iface = $('#network_wifi_hint').attr('data-iface') || '';
+	var iface = networkDom('#network_wifi_hint').attr('data-iface') || '';
 	var connected = networkConnectedSsid();
 	var ordered = networkScanOrder(networks, connected);
 	for (var i = 0; i < ordered.length; i++) {
@@ -490,11 +610,13 @@ function networkRenderScan(networks) {
 	}
 }
 
-function networkScan() {
-	var iface = $('#network_wifi_hint').attr('data-iface') || '';
-	var box = $('#network_wifi_list').empty();
+function networkScan(win) {
+	var w = networkWindowBind(win);
+	var iface = networkDom('#network_wifi_hint').attr('data-iface') || '';
+	var box = networkDom('#network_wifi_list').empty();
 	box.append($('<div>').addClass('network_empty').text(networkT('Scanning…')));
 	networkPost('wifi_scan', { interface: iface }, function(response) {
+		networkWindowBind(w);
 		if (response.ok) {
 			var networks = response.networks || [];
 			networkScanCachePut(iface, networks);
@@ -505,20 +627,23 @@ function networkScan() {
 	});
 }
 
-function networkRefreshAll() {
-	if (!$('#network_app').length) { return; }
-	if (!network_pending_scroll) { network_pending_scroll = networkScrollAnchor(); }
+function networkRefreshAll(win) {
+	var w = networkWindowBind(win);
+	var st = networkWindowFor(w);
+	if (!w.length || !st) { return; }
+	if (!st.pendingScroll) { st.pendingScroll = networkScrollAnchor(undefined, w); }
 	networkGet('status', {}, function(data) {
-		if (data.error) { $('#network_status_line').text(data.error); }
-		else { $('#network_status_line').text(new Date().toLocaleTimeString()); }
+		networkWindowBind(w);
+		if (data.error) { networkDom('#network_status_line').text(data.error); }
+		else { networkDom('#network_status_line').text(new Date().toLocaleTimeString()); }
 		networkRenderManager(data);
 		networkRenderInterfaces(data.interfaces || []);
 		networkRenderWifi(data.wifi || {});
 		networkRenderVpn(data.vpn || {});
 		networkRenderAndroid();
-		var anchor = network_pending_scroll;
-		network_pending_scroll = null;
-		networkScrollRestoreSoon(anchor);
+		var anchor = st.pendingScroll;
+		st.pendingScroll = null;
+		networkScrollRestoreSoon(anchor, w);
 	});
 }
 
@@ -540,10 +665,10 @@ function networkManagerNames(list) {
 function networkRenderManager(data) {
 	var config = (data && data.config) || {};
 	var manage = !!config.manage;
-	$('#network_manage').prop('checked', manage);
-	$('#network_apply').prop('disabled', !manage);
+	networkDom('#network_manage').prop('checked', manage);
+	networkDom('#network_apply').prop('disabled', !manage);
 	networkRenderProfiles(data);
-	var note = $('#network_manager_note').empty();
+	var note = networkDom('#network_manager_note').empty();
 	if (!manage) {
 		note.text(networkT('JawnOS does not manage networking.'));
 		return;
@@ -645,7 +770,7 @@ function networkProfileRow(kind, key, interface_name, label, profile, stored) {
 // block. The status poll runs often, so an open editor (or an unchanged list)
 // keeps the current DOM.
 function networkRenderProfiles(data) {
-	var box = $('#network_profiles_list');
+	var box = networkDom('#network_profiles_list');
 	if (!box.length) { return; }
 	var config = (data && data.config) || {};
 	var profiles = config.profiles || {};
@@ -708,7 +833,7 @@ function networkVpnUnitCard(kind, label, entry) {
 
 function networkRenderVpn(vpn) {
 	vpn = vpn || {};
-	var box = $('#network_vpn_content').empty();
+	var box = networkDom('#network_vpn_content').empty();
 	var any = false;
 
 	var tailscale = vpn.tailscale || {};
@@ -774,13 +899,13 @@ function networkAndroidLine(label, value) {
 }
 
 function networkRenderAndroid() {
-	var section = $('#network_android_section');
+	var section = networkDom('#network_android_section');
 	if (!networkAndroidAvailable()) { section.hide(); return; }
 	section.show();
 
 	var status = networkAndroidCall('status') || {};
 	var vpn = networkAndroidCall('vpn') || {};
-	var box = $('#network_android_status').empty();
+	var box = networkDom('#network_android_status').empty();
 	if (status.error) {
 		box.append($('<div>').addClass('network_empty').text(status.error));
 		return;
@@ -808,7 +933,7 @@ function networkRenderAndroid() {
 }
 
 function networkRenderAndroidNetworks(networks) {
-	var box = $('#network_android_networks').empty();
+	var box = networkDom('#network_android_networks').empty();
 	if (!networks || !networks.length) {
 		box.append($('<div>').addClass('network_empty').text(networkT('No networks found.')));
 		return;
@@ -830,12 +955,16 @@ function networkRenderAndroidNetworks(networks) {
 // ------------------------------------------------------------------ listeners
 
 $(document).on('click', '#network_toggle', function() {
-	var open = $('.wind[app="network"]');
+	var open = networkWindowOnActiveDesk();
 	if (open.length) {
 		if (typeof topLevelNow === 'function') { topLevelNow(open); }
 		return;
 	}
 	var timestamp = Date.now();
+	// Name the desk this copy is for, so a press on another desk opens its own.
+	if (typeof windowTiledOpenDeskApp !== 'undefined' && typeof jawnosWorkspaceActiveId === 'function') {
+		windowTiledOpenDeskApp['network'] = jawnosWorkspaceActiveId();
+	}
 	$.ajax({
 		url: '/manager/network',
 		type: 'GET',
@@ -845,26 +974,30 @@ $(document).on('click', '#network_toggle', function() {
 			browser_tab_id: (typeof bti !== 'undefined' ? bti : '')
 		},
 		success: function(response) {
-			if (typeof windowMaker === 'function') { windowMaker(response); }
-			networkRefreshAll();
+			var id = (typeof windowMaker === 'function') ? windowMaker(response) : '';
+			var win = id ? $('#' + id) : networkResolveWindow();
+			networkWindowBind(win);
+			networkRefreshAll(win);
 		}
 	});
 });
 
 $(document).on('click', '#network_refresh', function() {
-	networkRefreshAll();
+	networkRefreshAll(networkWind(this));
 });
 
 $(document).on('click', '.network_interface_toggle', function() {
+	var win = networkWindowBind(networkWind(this));
 	var button = $(this);
 	var name = button.attr('data-name') || '';
 	var action = button.attr('data-action') || '';
 	if (!name || !action) { return; }
 	button.prop('disabled', true);
 	networkPost('interface', { name: name, action: action }, function(response) {
+		networkWindowBind(win);
 		button.prop('disabled', false);
-		if (response.error) { $('#network_status_line').text(response.error); }
-		networkRefreshAll();
+		if (response.error) { networkDom('#network_status_line').text(response.error); }
+		networkRefreshAll(win);
 	});
 });
 
@@ -872,7 +1005,7 @@ $(document).on('click', '#network_wifi_scan, #network_android_scan', function() 
 	if (this.id === 'network_android_scan') {
 		var answer = networkAndroidCall('scan');
 		if (!answer || answer.error) {
-			$('#network_android_networks').empty().append($('<div>').addClass('network_empty').text((answer && answer.error) || networkT('The scan failed.')));
+			networkDom('#network_android_networks').empty().append($('<div>').addClass('network_empty').text((answer && answer.error) || networkT('The scan failed.')));
 			return;
 		}
 		networkRenderAndroidNetworks(answer.networks || []);
@@ -905,16 +1038,16 @@ $(document).on('click', '#network_derp_toggle', function() {
 	var anchor = networkScrollAnchor('#network_derp_section');
 	networkScrollRemember(anchor);
 	button.prop('disabled', true).text(networkT('Working…'));
-	$('#network_status_line').text(networkT('Changing the public relay…'));
+	networkDom('#network_status_line').text(networkT('Changing the public relay…'));
 	networkPost('derp_public', { state: state, regions: regions }, function(response) {
 		if (response && response.ok) {
 			var on = !!response.public;
 			networkRenderDerp(on ? 'on' : 'off', response.regions || regions);
-			$('#network_status_line').text(on ? networkT('The public relay is on.') : networkT('The public relay is off.'));
+			networkDom('#network_status_line').text(on ? networkT('The public relay is on.') : networkT('The public relay is off.'));
 		}
 		else {
 			networkRenderDerp(current, regions);
-			$('#network_status_line').text((response && response.error) || networkT('The public relay could not be changed.'));
+			networkDom('#network_status_line').text((response && response.error) || networkT('The public relay could not be changed.'));
 		}
 		networkScrollRestoreSoon(anchor);
 	});
@@ -940,23 +1073,23 @@ $(document).on('change', '#network_derp_regions', function() {
 	var before = select.attr('data-regions') || 'all';
 	var regions = networkDerpRegionsValue();
 	if (regions === before) { return; }
-	var state = $('#network_derp_toggle').attr('data-state') || 'off';
+	var state = networkDom('#network_derp_toggle').attr('data-state') || 'off';
 	var anchor = networkScrollAnchor('#network_derp_section');
 	networkScrollRemember(anchor);
 	select.prop('disabled', true);
-	$('#network_status_line').text(networkT('Saving the relay regions…'));
+	networkDom('#network_status_line').text(networkT('Saving the relay regions…'));
 	networkPost('derp_public', { state: state, regions: regions }, function(response) {
 		select.prop('disabled', false);
 		if (response && response.ok) {
 			var on = !!response.public;
 			networkRenderDerp(on ? 'on' : 'off', response.regions || regions);
-			$('#network_status_line').text(state === 'on'
+			networkDom('#network_status_line').text(state === 'on'
 				? (on ? networkT('The public relay is on.') : networkT('The public relay is off.'))
 				: networkT('The relay regions are saved.'));
 		}
 		else {
 			networkRenderDerp(state, before);
-			$('#network_status_line').text((response && response.error) || networkT('The relay regions could not be saved.'));
+			networkDom('#network_status_line').text((response && response.error) || networkT('The relay regions could not be saved.'));
 		}
 		networkScrollRestoreSoon(anchor);
 	});
@@ -966,7 +1099,7 @@ $(document).on('change', '#network_derp_regions', function() {
 // the saved anchor to the refresh the part's ready block starts, so its repaint
 // lands on the same section instead of the top.
 $(document).ready(function() {
-	if (!$('#network_app').length) { return; }
+	if (!networkDom('#network_app').length) { return; }
 	var anchor = networkScrollRecall();
 	if (anchor) { network_pending_scroll = anchor; }
 	networkRefreshDerp();
@@ -980,7 +1113,7 @@ $(document).on('change', '#network_manage', function() {
 		box.prop('disabled', false);
 		if (response.error || response.ok === 0) {
 			box.prop('checked', !on);
-			$('#network_status_line').text(response.error || networkT('The setting could not be saved.'));
+			networkDom('#network_status_line').text(response.error || networkT('The setting could not be saved.'));
 			return;
 		}
 		networkRefreshAll();
@@ -994,7 +1127,7 @@ $(document).on('click', '#network_apply', function() {
 	networkPost('apply', {}, function(response) {
 		button.prop('disabled', false);
 		if (response.error || response.ok === 0) {
-			$('#network_status_line').text(response.error || networkT('The saved network could not be applied.'));
+			networkDom('#network_status_line').text(response.error || networkT('The saved network could not be applied.'));
 		}
 		networkRefreshAll();
 	});
@@ -1037,10 +1170,10 @@ $(document).on('click', '.network_profile_save', function() {
 	networkPost('profile', payload, function(response) {
 		button.prop('disabled', false);
 		if (response.error || response.ok === 0) {
-			$('#network_status_line').text(response.error || networkT('The profile could not be saved.'));
+			networkDom('#network_status_line').text(response.error || networkT('The profile could not be saved.'));
 			return;
 		}
-		$('#network_profiles_list').removeAttr('data-profiles');
+		networkDom('#network_profiles_list').removeAttr('data-profiles');
 		networkRefreshAll();
 	});
 });
@@ -1052,7 +1185,7 @@ $(document).on('click', '.network_profile_apply', function() {
 	networkPost('apply', { kind: row.attr('data-kind') || '', key: row.attr('data-key') || '' }, function(response) {
 		button.prop('disabled', false);
 		if (response.error || response.ok === 0) {
-			$('#network_status_line').text(response.error || networkT('The saved network could not be applied.'));
+			networkDom('#network_status_line').text(response.error || networkT('The saved network could not be applied.'));
 		}
 		networkRefreshAll();
 	});
@@ -1069,10 +1202,10 @@ $(document).on('click', '.network_profile_remove', function() {
 	}, function(response) {
 		button.prop('disabled', false);
 		if (response.error || response.ok === 0) {
-			$('#network_status_line').text(response.error || networkT('The profile could not be removed.'));
+			networkDom('#network_status_line').text(response.error || networkT('The profile could not be removed.'));
 			return;
 		}
-		$('#network_profiles_list').removeAttr('data-profiles');
+		networkDom('#network_profiles_list').removeAttr('data-profiles');
 		networkRefreshAll();
 	});
 });

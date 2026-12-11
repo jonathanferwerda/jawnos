@@ -29,7 +29,7 @@
 <% my $logic_view = ref $health_logic eq 'HASH'
 	? &subs::health_logic_projection('health', { derived => $health_logic })
 	: undef; %>
-<div id="health" unlock="<%= $unlock %>" data-profile='<%= $profile_json %>' data-now="<%= $now %>" data-private-open="<%= $private_open %>" class="<%= $locked ? 'health_is_locked' : '' %>">
+<div id="health" unlock="<%= $unlock %>" data-profile='<%= $profile_json %>' data-now="<%= $now %>" data-private-open="<%= $private_open %>" class="health_root <%= $locked ? 'health_is_locked' : '' %>">
 <style>
 /* The window is a column: pills, then the stage, then the tab's panel. The
    stage holds the ambient scene behind the outline so the figure never moves. */

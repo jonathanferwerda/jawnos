@@ -1,29 +1,30 @@
 // ---- the location map -------------------------------------------------------
 // Add opens the same canvas map Travel uses, with its provider and measured
 // maps. A tap drops the flag; Save stores the coordinate on the Weather app's
-// location list, and Cancel returns to the view that was open.
-var weatherPickerMap = null;
-var weatherPickerPicked = null;
+// location list, and Cancel returns to the view that was open. The map object
+// and the dropped flag belong to the window (see the slot in weather.js); the
+// saved location records stay shared.
 
 $(document).on('click', '#weather_location_add', function() {
-	weatherPickerOpen();
+	weatherPickerOpen(this);
 });
 $(document).on('click', '#weather_map_cancel', function() {
-	weatherPickerClose();
+	weatherPickerClose(this);
 });
 $(document).on('click', '#weather_map_save', function() {
-	weatherPickerSave();
+	weatherPickerSave(this);
 });
 
-function weatherPickerOpen() {
-	var $w = $('.wind[app="weather"]').last();
-	if (!$w.length) { return; }
-	if (typeof weatherSourcesClose === 'function') { weatherSourcesClose(); }
+function weatherPickerOpen(el) {
+	var $w = weatherWind(el);
+	var st = weatherState($w);
+	if (!$w.length || !st) { return; }
+	if (typeof weatherSourcesClose === 'function') { weatherSourcesClose($w); }
 	if (!window.jawnosMap) {
 		$w.find('#weather_status').text(jawnosT('The map is unavailable.'));
 		return;
 	}
-	weatherPickerPicked = null;
+	st.weatherPickerPicked = null;
 	$w.find('#weather_map_name').val('');
 	$w.find('#weather_map_anchor').prop('checked', false);
 	$w.find('#weather_map_save').prop('disabled', true);
@@ -35,37 +36,48 @@ function weatherPickerOpen() {
 }
 
 function weatherPickerStart($w) {
+	var st = weatherState($w) || {};
 	var $option = $w.find('#weather_device option:selected');
 	var lat = parseFloat($option.attr('data-lat'));
 	var lon = parseFloat($option.attr('data-lon'));
 	if (isFinite(lat) && isFinite(lon)) { return { lat: lat, lon: lon }; }
-	if (weatherLastLocation && weatherLastLocation.lat !== undefined && weatherLastLocation.lon !== undefined) {
-		return { lat: Number(weatherLastLocation.lat), lon: Number(weatherLastLocation.lon) };
+	if (st.weatherLastLocation && st.weatherLastLocation.lat !== undefined && st.weatherLastLocation.lon !== undefined) {
+		return { lat: Number(st.weatherLastLocation.lat), lon: Number(st.weatherLastLocation.lon) };
 	}
 	return { lat: 43.0, lon: -81.94 };
 }
 
 function weatherPickerBuild($w, start) {
-	var canvas = document.getElementById('weather_map_canvas');
+	var st = weatherState($w);
+	if (!st) { return; }
+	// The template repeats `#weather_map_canvas` in every Weather window; the
+	// scoping class keeps the lookup inside this one, and the engine is handed
+	// a temporary unique id because it resolves the canvas by its id.
+	var $canvas = $w.find('#weather_map_canvas, .weather_map_canvas').first();
+	var canvas = $canvas[0];
 	if (!canvas) { return; }
-	if (!weatherPickerMap || weatherPickerMap.canvas !== canvas) {
-		weatherPickerMap = window.jawnosMap.create('weather_map_canvas', {
+	$canvas.addClass('weather_map_canvas');
+	if (!st.weatherPickerMap || st.weatherPickerMap.canvas !== canvas) {
+		var map_id = 'weather_map_canvas_' + String(st.id || 'win').replace(/[^A-Za-z0-9_]/g, '_');
+		var keep_id = canvas.id;
+		canvas.id = map_id;
+		st.weatherPickerMap = window.jawnosMap.create(map_id, {
 			lat: start.lat,
 			lon: start.lon,
 			z: 12,
-			width: function() { return $('#weather_map_canvas').parent().width() || 640; },
+			width: function() { return $canvas.parent().width() || 640; },
 			height: function() {
-				var h = $('#weather_map_view').height() || 0;
+				var h = $w.find('#weather_map_view').height() || 0;
 				return Math.max(300, Math.round((h || $(window).height() * 0.55) - 90));
 			}
 		});
-		weatherPickerMap.onMapClick(function(lat, lon) {
-			weatherPickerPicked = { lat: lat, lon: lon };
-			var $w = $('.wind[app="weather"]').last();
+		canvas.id = keep_id;
+		st.weatherPickerMap.onMapClick(function(lat, lon) {
+			st.weatherPickerPicked = { lat: lat, lon: lon };
 			$w.find('#weather_map_save').prop('disabled', false);
-			weatherPickerMap.draw();
+			st.weatherPickerMap.draw();
 		});
-		weatherPickerMap.onDraw(weatherPickerFlag);
+		st.weatherPickerMap.onDraw(function() { weatherPickerFlag(st); });
 	}
 	$.ajax({
 		url: '/manager/travel/continent',
@@ -73,23 +85,26 @@ function weatherPickerBuild($w, start) {
 		dataType: 'json',
 		success: function(response) {
 			response = response || {};
-			weatherPickerMap.setProvider(response.provider || 'none', response.custom_url || '', response.keys || {});
-			weatherPickerMap.setMaps(response.maps || []);
-			weatherPickerMap.focusOn(start.lat, start.lon, 0.05);
-			weatherPickerMap.draw();
+			st.weatherPickerMap.setProvider(response.provider || 'none', response.custom_url || '', response.keys || {});
+			st.weatherPickerMap.setMaps(response.maps || []);
+			st.weatherPickerMap.focusOn(start.lat, start.lon, 0.05);
+			st.weatherPickerMap.draw();
 		},
 		error: function() {
-			weatherPickerMap.setProvider('none', '', {});
-			weatherPickerMap.focusOn(start.lat, start.lon, 0.05);
-			weatherPickerMap.draw();
+			st.weatherPickerMap.setProvider('none', '', {});
+			st.weatherPickerMap.focusOn(start.lat, start.lon, 0.05);
+			st.weatherPickerMap.draw();
 		}
 	});
 }
 
-function weatherPickerFlag() {
-	if (!weatherPickerPicked || !weatherPickerMap || !weatherPickerMap.canvas) { return; }
-	var ctx = weatherPickerMap.canvas.getContext('2d');
-	var s = weatherPickerMap.project(weatherPickerPicked.lat, weatherPickerPicked.lon);
+function weatherPickerFlag(st) {
+	st = st || weatherState();
+	if (!st || !st.weatherPickerPicked || !st.weatherPickerMap || !st.weatherPickerMap.canvas) { return; }
+	var map = st.weatherPickerMap;
+	var picked = st.weatherPickerPicked;
+	var ctx = map.canvas.getContext('2d');
+	var s = map.project(picked.lat, picked.lon);
 	ctx.save();
 	ctx.strokeStyle = '#c0392b';
 	ctx.lineWidth = 2;
@@ -110,18 +125,20 @@ function weatherPickerFlag() {
 	ctx.restore();
 }
 
-function weatherPickerClose() {
-	var $w = $('.wind[app="weather"]').last();
+function weatherPickerClose(el) {
+	var $w = weatherWind(el);
+	var st = weatherState($w);
 	$w.find('#weather').removeClass('weather_choosing');
 	$w.find('#weather_map_view').removeClass('open');
 	$w.find('#weather_map_status').text('');
-	weatherPickerPicked = null;
+	if (st) { st.weatherPickerPicked = null; }
 }
 
-function weatherPickerSave() {
-	var $w = $('.wind[app="weather"]').last();
+function weatherPickerSave(el) {
+	var $w = weatherWind(el);
+	var st = weatherState($w);
 	var button = $w.find('#weather_map_save');
-	if (!weatherPickerPicked || button.prop('disabled')) { return; }
+	if (!st || !st.weatherPickerPicked || button.prop('disabled')) { return; }
 	button.prop('disabled', true);
 	$w.find('#weather_map_status').text(jawnosT('Saving…'));
 	$.ajax({
@@ -129,8 +146,8 @@ function weatherPickerSave() {
 		type: 'POST',
 		data: {
 			name: $.trim($w.find('#weather_map_name').val() || ''),
-			lat: weatherPickerPicked.lat,
-			lon: weatherPickerPicked.lon,
+			lat: st.weatherPickerPicked.lat,
+			lon: st.weatherPickerPicked.lon,
 			anchor: $w.find('#weather_map_anchor').prop('checked') ? 1 : '',
 			timestamp: Date.now()
 		},
@@ -142,7 +159,7 @@ function weatherPickerSave() {
 				return;
 			}
 			weatherLocationOptions($w, response.locations || [], response.labels || {});
-			weatherPickerClose();
+			weatherPickerClose($w);
 			$w.find('#weather_status').text(jawnosT('Location saved.'));
 		},
 		error: function() {
@@ -182,5 +199,5 @@ function weatherLocationOptions($w, locations, labels) {
 			.text(labels[loc.uuid] || loc.name || ''));
 	}
 	if (current) { select.val(current); }
-	if (typeof weatherDeleteState === 'function') { weatherDeleteState(); }
+	if (typeof weatherDeleteState === 'function') { weatherDeleteState($w); }
 }

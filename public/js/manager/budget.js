@@ -9,12 +9,159 @@
 
 var budgetConfigTimeout;
 var timeStops = [];
+var budgetChartResponse = null;
+var budgetChartHover = -1;
+
+// The money records belong to the server and stay page-wide: two Budget windows
+// read the same accounts, journals and settings. What belongs to one window - 
+// its chart stops, the account lines it hid, the settings panel and its scroll -
+// is kept in budgetWindows under that window's `.wind` id. The first window
+// adopts the old globals, so a single window behaves exactly as it did.
+var budgetWindows = {};
+var budgetWindowsSeeded = false;
+
+function budgetNewState() {
+	return {
+		id: '',
+		configTimeout: null,
+		chartResponse: null,
+		hover: -1,
+		timeStops: [],
+		settingsOpen: false,
+		scrollTop: 0
+	};
+}
+
+function budgetWind(el) {
+	var node = null;
+	if (el && el.jquery) { node = el[0] || null; }
+	else if (el && el.nodeType) { node = el; }
+	else if (typeof el === 'string' || typeof el === 'number') {
+		var key = String(el);
+		node = document.getElementById(key) || document.getElementById('window_' + key);
+	}
+	if (node) {
+		if (node.classList && node.classList.contains('wind')) { return $(node); }
+		var owner = node.closest ? node.closest('.wind') : null;
+		if (owner) { return $(owner); }
+	}
+	var script = document.currentScript;
+	if (script && script.closest) {
+		var own = script.closest('.wind');
+		if (own) { return $(own); }
+	}
+	return $();
+}
+
+function budgetFrontWindow() {
+	var pick = $();
+	var z = -Infinity;
+	$('.wind[app="budget"]').each(function() {
+		var v = $(this);
+		if (typeof jawnosWindowOnScreen === 'function' && !jawnosWindowOnScreen(this)) { return; }
+		var n = parseInt(v.css('z-index'), 10);
+		if (isNaN(n)) { n = 0; }
+		if (!pick.length || n >= z) { z = n; pick = v; }
+	});
+	return pick.length ? pick : $('.wind[app="budget"]').last();
+}
+
+function budgetWindowFor(el) {
+	var w = budgetWind(el);
+	if (w.length) { return w; }
+	var active = document.activeElement;
+	if (active) {
+		w = budgetWind(active);
+		if (w.length) { return w; }
+	}
+	return budgetFrontWindow();
+}
+
+function budgetState(win) {
+	var w = budgetWind(win);
+	var id = w.length ? (w.attr('id') || '') : '';
+	if (!id) { return null; }
+	if (!budgetWindows[id]) {
+		var st = budgetNewState();
+		if (!budgetWindowsSeeded) {
+			st.configTimeout = budgetConfigTimeout;
+			st.chartResponse = budgetChartResponse;
+			st.hover = budgetChartHover;
+			st.timeStops = timeStops;
+			budgetWindowsSeeded = true;
+		}
+		st.id = id;
+		budgetWindows[id] = st;
+	}
+	return budgetWindows[id];
+}
+
+var budgetScratch = null;
+function budgetScratchState() {
+	if (!budgetScratch) { budgetScratch = budgetNewState(); }
+	return budgetScratch;
+}
+
+// A selector inside the window. A leading `#` uses the window's own
+// querySelectorAll, because a bare id selector would reach the first copy on
+// the page (two windows repeat the inner ids on purpose).
+function budgetSelect(win, selector) {
+	var w = budgetWind(win);
+	if (!w.length) { return $(); }
+	if (selector.charAt(0) === '#') {
+		return $(w[0].querySelectorAll(selector));
+	}
+	return w.find(selector);
+}
+
+// The app's inner root is #budget_<timestamp>; the window's stamp names it.
+function budgetRoot(win) {
+	var w = budgetWind(win);
+	if (!w.length) { return $(); }
+	var stamp = w.attr('timestamp') || '';
+	var root = stamp ? budgetSelect(w, '#budget_' + stamp) : $();
+	return root.length ? root : w.find('[id^="budget_"]').first();
+}
+
+function budgetResponseWindow(response) {
+	var html = (response && typeof response === 'object' && response.html) ? response.html : response;
+	var id = '';
+	try {
+		var template = document.createElement('template');
+		template.innerHTML = String(html || '');
+		var kids = template.content.children;
+		for (var i = 0; i < kids.length; i++) {
+			if (kids[i].classList && kids[i].classList.contains('wind')) {
+				id = kids[i].getAttribute('id') || '';
+				break;
+			}
+		}
+	}
+	catch (e) { id = ''; }
+	var found = id ? document.getElementById(id) : null;
+	return found ? $(found) : $();
+}
+
 $(document).on('click', '#budget, #budget_refresh', function() {
-	budgetInit()
+	// The start-menu icon opens a fresh window; a refresh inside one stays there.
+	if (this.id == 'budget') { budgetInit(null, null, { fresh: true }); }
+	else { budgetInit(null, this); }
 });
 
-function budgetInit(data) {
-	if (typeof data == 'undefined') { data = {}; }
+function budgetInit(data, win, opts) {
+	data = data || {};
+	opts = opts || {};
+	var source = budgetWind(win) || (data.window ? budgetWind(data.window) : $());
+	if (!source.length && !opts.fresh) { source = budgetWindowFor(); }
+	if (opts.fresh) { source = $(); }
+	var sourceState = source.length ? budgetState(source) : null;
+	var root = source.length ? budgetRoot(source) : $();
+	var settingsVisibility = root.length ? budgetSelect(source, '#budget_settings').is(':visible') : false;
+	var scrollTop = root.length ? root.scrollTop() : 0;
+	if (sourceState) {
+		sourceState.settingsOpen = settingsVisibility;
+		sourceState.scrollTop = scrollTop;
+	}
 	var new_settings = data['new_settings'] || {};
 	var jnew_settings = JSON.stringify(new_settings);
 	var adata = deloreanBringer();
@@ -26,20 +173,22 @@ function budgetInit(data) {
 		adata['period_start'] = Math.round(data.period.start);
 		adata['period_end'] = Math.round(data.period.end);
 	}
-	var settingsVisibility = $('#budget_settings').is(':visible');
 	$.ajax({
 		url: '/manager/budget',
 		type: 'GET',
 		data: adata,
 		success: function(response) {
 			windowMaker(response.html);
+			var target = budgetResponseWindow(response.html);
+			if (!target.length) { target = source.length ? source : budgetWindowFor(); }
+			var st = budgetState(target) || budgetScratchState();
 			var jdata = JSON.stringify(response);
-			$('#budget_json_data').text(jdata);
-			if (settingsVisibility) {
-				$('#budget_settings').show();
-			}
-			budgetAccountCanvasWriter(response);
-			budgetRunwayWriter(response);
+			budgetSelect(target, '#budget_json_data').text(jdata);
+			if (settingsVisibility || st.settingsOpen) { budgetSelect(target, '#budget_settings').show(); }
+			budgetAccountCanvasWriter(response, target);
+			if (typeof budgetRunwayWriter === 'function') { budgetRunwayWriter(response); }
+			var newRoot = budgetRoot(target);
+			if (newRoot.length && scrollTop) { newRoot.scrollTop(scrollTop); }
 		}
 	});
 }
@@ -56,8 +205,6 @@ function budgetInit(data) {
 // ---------------------------------------------------------------------------
 
 var budgetChartPad = { left: 62, right: 14, top: 14, bottom: 24 };
-var budgetChartResponse = null;
-var budgetChartHover = -1;
 
 function budgetChartInk() {
 	var css = window.getComputedStyle(document.body);
@@ -162,8 +309,8 @@ function budgetChartIndex(canvas, event, count) {
 }
 
 // Keep a tip inside the window, on whichever side of the pointer has room.
-function budgetTipShow(selector, html, point) {
-	var tip = $(selector);
+function budgetTipShow(win, selector, html, point) {
+	var tip = budgetSelect(win, selector);
 	tip.html(html).show();
 	var wide = tip.outerWidth();
 	var tall = tip.outerHeight();
@@ -176,28 +323,31 @@ function budgetTipShow(selector, html, point) {
 	tip.css({ left: left, top: top });
 }
 
-function budgetAccountCanvasWriter(response) {
+function budgetAccountCanvasWriter(response, win) {
 	if (!response || !response.accounts) { return; }
-	var g = document.getElementById('budget_account_canvas');
+	var w = budgetWindowFor(win);
+	var g = budgetSelect(w, '#budget_account_canvas')[0];
 	if (!g || !g.getContext) { return; }
-	budgetChartResponse = response;
+	var st = budgetState(w) || budgetScratchState();
+	st.chartResponse = response;
 
-	var increments = Math.round(numeral($('.budget_config[config="increments"]').val()).value() || 30);
+	var increments = Math.round(numeral(budgetSelect(w, '.budget_config[config="increments"]').val()).value() || 30);
 	if (!(increments > 0)) { increments = 30; }
 	var start = numeral(response.start).value() || 0;
 	var end = numeral(response.end).value() || 0;
 	var allotment = (end - start) / increments;
 	if (!(allotment > 0)) { $(g).hide(); return; }
 
-	timeStops = [];
+	st.timeStops = [];
 	for (var i = 0; i < increments; i++) {
-		timeStops.push({
+		st.timeStops.push({
 			uuid: 'budget-stop-' + i,
 			start: start + allotment * i,
 			end: start + allotment * (i + 1) - 1,
 			series: {}
 		});
 	}
+	var timeStops = st.timeStops;
 
 	var series = [];
 	var low = 0;

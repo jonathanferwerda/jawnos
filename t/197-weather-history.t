@@ -414,7 +414,7 @@ ok(length subs::weather_day_key(1700000000000), 'a timestamp has a day key');
 	like($radar_js, qr{/manager/weather/radar_frames}, 'the recorded archive is read from the house');
 	like($radar_js, qr{/manager/weather/radar_forecast}, 'and the model forecast is its own request');
 	like($radar_js, qr/weatherRadarDrawModel/, 'the model field has its own draw');
-	like($radar_js, qr/weatherRadarFrames\.local/, 'recorded frames use the house tiles');
+	like($radar_js, qr/R\.frames\.local/, 'recorded frames use the house tiles');
 	like($radar_js, qr/provider === 'none'/, 'Travel set to no map falls back to a tile service');
 	like($radar_js, qr/showing OpenStreetMap here/, 'and says so rather than leaving a white box');
 	my $history_js = read_file("$root/public/js/manager/weather_history.js");

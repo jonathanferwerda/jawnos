@@ -12,7 +12,7 @@ $(document).on('change', '.network_wifi_method', function() {
 });
 
 function networkWifiJoin(row, button, ssid, passphrase) {
-	var iface = row.attr('data-interface') || $('#network_wifi_hint').attr('data-iface') || '';
+	var iface = row.attr('data-interface') || networkDom('#network_wifi_hint').attr('data-iface') || '';
 	if (!iface || !ssid) { return; }
 	var message = row.find('.network_wifi_msg').text(networkT('Working…'));
 	button.prop('disabled', true);
@@ -56,7 +56,7 @@ $(document).on('click', '.network_wifi_connect', function() {
 $(document).on('click', '.network_wifi_row_disconnect', function() {
 	var row = $(this).closest('.network_wifi_row');
 	var button = $(this);
-	var iface = row.attr('data-interface') || $('#network_wifi_hint').attr('data-iface') || '';
+	var iface = row.attr('data-interface') || networkDom('#network_wifi_hint').attr('data-iface') || '';
 	if (!iface) { return; }
 	var message = row.find('.network_wifi_msg').text(networkT('Working…'));
 	button.prop('disabled', true);
@@ -73,7 +73,7 @@ $(document).on('click', '.network_wifi_row_disconnect', function() {
 });
 
 $(document).on('click', '#network_wifi_disconnect', function() {
-	var iface = $('#network_wifi_hint').attr('data-iface') || '';
+	var iface = networkDom('#network_wifi_hint').attr('data-iface') || '';
 	if (!iface) { return; }
 	var button = $(this);
 	button.prop('disabled', true);
@@ -167,7 +167,7 @@ $(document).on('click', '.network_android_connect', function() {
 
 $(document).on('click', '#network_android_disconnect', function() {
 	var answer = networkAndroidCall('disconnect');
-	var box = $('#network_android_networks').empty();
+	var box = networkDom('#network_android_networks').empty();
 	if (answer && answer.message) { box.append($('<div>').addClass('network_empty').text(answer.message)); }
 	if (!answer || answer.ok) { networkRenderAndroid(); }
 });
@@ -181,9 +181,9 @@ $(document).on('click', '#network_android_vpn_settings', function() {
 });
 
 $(document).ready(function() {
-	if ($('#network_app').length) { networkRefreshAll(); }
+	if (networkDom('#network_app').length) { networkRefreshAll(); }
 	if (network_poll_timer) { clearInterval(network_poll_timer); }
 	network_poll_timer = setInterval(function() {
-		if ($('#network_app').length) { networkRefreshAll(); }
+		if (networkDom('#network_app').length) { networkRefreshAll(); }
 	}, 15000);
 });

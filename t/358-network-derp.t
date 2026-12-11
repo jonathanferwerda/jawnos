@@ -171,7 +171,7 @@ like($js, qr/#network_derp_regions/, 'the script handles a change of regions');
 like($js, qr/networkPost\('derp_public'/, 'the press posts to the toggle route');
 like($js, qr/networkScrollAnchor/, 'the script saves the scroller before a repaint');
 like($js, qr/networkScrollRestoreSoon/, 'and restores it after');
-like($js, qr/sessionStorage\.setItem\(network_scroll_key/, 'the anchor survives a full reload');
+like($js, qr/sessionStorage\.setItem\(networkScrollStorageKey\(win\)/, 'the anchor survives a full reload');
 
 my $help = slurp("$root/perl/help/topics_web.pl");
 like($help, qr/Tailnet relay is the public-relay switch/, 'the help topic explains the control');

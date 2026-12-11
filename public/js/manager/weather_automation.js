@@ -1,73 +1,74 @@
 // ---- weather automations ----------------------------------------------------
 // The old weather web-measure app kept rules such as "condition contains rain
 // -> start raining". The Weather app now records the condition for the house's
-// own coordinate, and this tab edits the same rule list.
-var weatherAutomationLoaded = false;
-var weatherAutomationData = null;
-// The rule-location key the tab is showing (the place the toolbar is on).
-var weatherAutomationView = '';
+// own coordinate, and this tab edits the same rule list. The rule records are
+// shared; which place a window's tab is showing is its own state (see
+// weatherAutomationView on the window's slot in weather.js).
 
-function weatherAutomationDevice() {
-	var $w = $('.wind[app="weather"]').last();
+function weatherAutomationDevice($w) {
+	$w = weatherWind($w);
 	return $w.find('#weather_device').val() || 'me';
 }
 
 $(document).on('click', '#weather_automation_add', function() {
-	weatherAutomationFormOpen();
+	weatherAutomationFormOpen(undefined, this);
 });
 $(document).on('click', '#weather_automation_cancel', function() {
-	weatherAutomationFormClose();
+	weatherAutomationFormClose(this);
 });
 $(document).on('click', '#weather_automation_save', function() {
-	weatherAutomationSave();
+	weatherAutomationSave(this);
 });
 $(document).on('click', '#weather_automation_check', function() {
-	weatherAutomationCheck();
+	weatherAutomationCheck(this);
 });
 $(document).on('click', '.weather_automation_edit', function() {
-	weatherAutomationEdit($(this).attr('data-uuid'));
+	weatherAutomationEdit($(this).attr('data-uuid'), this);
 });
 $(document).on('click', '.weather_automation_remove', function() {
-	weatherAutomationRemove($(this).attr('data-uuid'));
+	weatherAutomationRemove($(this).attr('data-uuid'), this);
 });
 $(document).on('click', '.weather_location_delete', function() {
-	var $w = $('.wind[app="weather"]').last();
+	var $w = weatherWind(this);
 	var target = $(this).attr('data-target') || '';
 	var uuid = $w.find('#' + target).val() || '';
 	var status = target === 'weather_measure_location' ? '#weather_measure_status' : '#weather_automation_status';
-	weatherLocationDelete(uuid, this, status);
+	weatherLocationDelete(uuid, this, status, $w);
 });
 $(document).on('change', '#weather_automation_location, #weather_measure_location', function() {
-	if (typeof weatherDeleteState === 'function') { weatherDeleteState(); }
+	if (typeof weatherDeleteState === 'function') { weatherDeleteState(this); }
 });
 
-function weatherAutomationLoad(message) {
-	var $w = $('.wind[app="weather"]').last();
-	if (!$w.length) { return; }
+function weatherAutomationLoad(message, el) {
+	var $w = weatherWind(el);
+	var st = weatherState($w);
+	if (!$w.length || !st) { return; }
 	$w.find('#weather_automation_status').text(jawnosT('Loading…'));
 	$.ajax({
 		url: '/manager/weather/automations',
 		type: 'GET',
-		data: { device: weatherAutomationDevice() },
+		data: { device: weatherAutomationDevice($w) },
 		dataType: 'json',
 		success: function(response) {
 			if (!response || response.error) {
-				weatherAutomationError((response && response.error) || jawnosT('Automations are unavailable.'));
+				weatherAutomationError((response && response.error) || jawnosT('Automations are unavailable.'), $w);
 				return;
 			}
-			weatherAutomationRender(response, message);
+			weatherAutomationRender(response, message, $w);
 		},
-		error: function() { weatherAutomationError(jawnosT('Automations are unavailable.')); }
+		error: function() { weatherAutomationError(jawnosT('Automations are unavailable.'), $w); }
 	});
 }
 
-function weatherAutomationRender(data, message) {
-	var $w = $('.wind[app="weather"]').last();
-	weatherAutomationLoaded = true;
-	weatherAutomationData = data;
-	if (data.view_location !== undefined) { weatherAutomationView = data.view_location || ''; }
-	weatherAutomationLocations(data);
-	if (typeof weatherDeleteState === 'function') { weatherDeleteState(); }
+function weatherAutomationRender(data, message, el) {
+	var $w = weatherWind(el);
+	var st = weatherState($w);
+	if (!st) { return; }
+	st.weatherAutomationLoaded = true;
+	st.weatherAutomationData = data;
+	if (data.view_location !== undefined) { st.weatherAutomationView = data.view_location || ''; }
+	weatherAutomationLocations(data, $w);
+	if (typeof weatherDeleteState === 'function') { weatherDeleteState($w); }
 	var condition = data.condition_text || weatherAutomationWords(data.condition || '');
 	var at = data.condition_at ? ' · ' + jawnosT('checked') + ' ' + weatherTime(data.condition_at) : '';
 	$w.find('#weather_automation_condition').text(condition ? (condition + at) : jawnosT('No reading yet.'));
@@ -98,17 +99,17 @@ function weatherAutomationRender(data, message) {
 		$seen.append($('<option>').val(weatherAutomationKey(text)).text(text));
 	}
 	$w.find('#weather_automation_status').text(message || (rules.length + ' ' + jawnosT('automations')));
-	weatherMeasurementRender(data);
+	weatherMeasurementRender(data, $w);
 }
 
-function weatherAutomationError(message) {
-	var $w = $('.wind[app="weather"]').last();
+function weatherAutomationError(message, el) {
+	var $w = weatherWind(el);
 	$w.find('#weather_automation_status').text(message || '');
 }
 
 // The location picker and the app suggestions are the same for both rule forms.
-function weatherAutomationLocations(data) {
-	var $w = $('.wind[app="weather"]').last();
+function weatherAutomationLocations(data, el) {
+	var $w = weatherWind(el);
 	var locations = data.locations || [];
 	function fill(selector) {
 		var $select = $w.find(selector);
@@ -133,8 +134,8 @@ function weatherAutomationLocations(data) {
 // A rule can name a place the picker no longer lists (the device has not
 // reported a fix lately). Keep that value selectable so saving an edit does
 // not silently move the rule back to "Any location".
-function weatherAutomationLocationSet(selector, value, label) {
-	var $w = $('.wind[app="weather"]').last();
+function weatherAutomationLocationSet(selector, value, label, el) {
+	var $w = weatherWind(el);
 	var $select = $w.find(selector);
 	value = value || '';
 	if (value && $select.find('option').filter(function() { return this.value === value; }).length === 0) {
@@ -143,11 +144,12 @@ function weatherAutomationLocationSet(selector, value, label) {
 	$select.val(value);
 }
 
-function weatherAutomationFormOpen(rule) {
-	var $w = $('.wind[app="weather"]').last();
+function weatherAutomationFormOpen(rule, el) {
+	var $w = weatherWind(el);
+	var st = weatherState($w) || { weatherAutomationView: '' };
 	$w.find('#weather_automation_uuid').val(rule ? (rule.uuid || '') : '');
-	weatherAutomationLocationSet('#weather_automation_location', rule ? (rule.location || '') : weatherAutomationView, rule ? (rule.location_label || '') : '');
-	if (typeof weatherDeleteState === 'function') { weatherDeleteState(); }
+	weatherAutomationLocationSet('#weather_automation_location', rule ? (rule.location || '') : st.weatherAutomationView, rule ? (rule.location_label || '') : '', $w);
+	if (typeof weatherDeleteState === 'function') { weatherDeleteState($w); }
 	$w.find('#weather_automation_match').val(rule ? (rule.match || '') : '');
 	$w.find('#weather_automation_app').val(rule ? (rule.app || '') : '');
 	$w.find('#weather_automation_action').val(rule && rule.action === 'record' ? 'record' : 'start');
@@ -155,8 +157,8 @@ function weatherAutomationFormOpen(rule) {
 	$w.find('#weather_automation_match').trigger('focus');
 }
 
-function weatherAutomationFormClose() {
-	var $w = $('.wind[app="weather"]').last();
+function weatherAutomationFormClose(el) {
+	var $w = weatherWind(el);
 	$w.find('#weather_automation_form').hide();
 	$w.find('#weather_automation_uuid').val('');
 	$w.find('#weather_automation_match').val('');
@@ -164,19 +166,20 @@ function weatherAutomationFormClose() {
 	$w.find('#weather_automation_action').val('start');
 }
 
-function weatherAutomationEdit(uuid) {
-	var rules = (weatherAutomationData && weatherAutomationData.rules) || [];
+function weatherAutomationEdit(uuid, el) {
+	var st = weatherState(el);
+	var rules = (st && st.weatherAutomationData && st.weatherAutomationData.rules) || [];
 	for (var i = 0; i < rules.length; i++) {
-		if ((rules[i].uuid || '') === uuid) { weatherAutomationFormOpen(rules[i]); return; }
+		if ((rules[i].uuid || '') === uuid) { weatherAutomationFormOpen(rules[i], el); return; }
 	}
 }
 
-function weatherAutomationSave() {
-	var $w = $('.wind[app="weather"]').last();
+function weatherAutomationSave(el) {
+	var $w = weatherWind(el);
 	var match = $.trim($w.find('#weather_automation_match').val() || '');
 	var app = $.trim($w.find('#weather_automation_app').val() || '');
 	if (!match || !app) {
-		weatherAutomationError(jawnosT('A rule needs a condition and an app.'));
+		weatherAutomationError(jawnosT('A rule needs a condition and an app.'), $w);
 		return;
 	}
 	$w.find('#weather_automation_status').text(jawnosT('Saving…'));
@@ -185,7 +188,7 @@ function weatherAutomationSave() {
 		type: 'POST',
 		data: {
 			uuid: $w.find('#weather_automation_uuid').val() || '',
-			device: weatherAutomationDevice(),
+			device: weatherAutomationDevice($w),
 			location: $w.find('#weather_automation_location').val() || '',
 			match: match,
 			app: app,
@@ -195,50 +198,51 @@ function weatherAutomationSave() {
 		dataType: 'json',
 		success: function(response) {
 			if (!response || response.error) {
-				weatherAutomationError((response && response.error) || jawnosT('The automation was not saved.'));
+				weatherAutomationError((response && response.error) || jawnosT('The automation was not saved.'), $w);
 				return;
 			}
-			weatherAutomationFormClose();
-			weatherAutomationRender(response);
+			weatherAutomationFormClose($w);
+			weatherAutomationRender(response, undefined, $w);
 			$w.find('#weather_automation_status').text(jawnosT('Saved.'));
 		},
-		error: function() { weatherAutomationError(jawnosT('The automation was not saved.')); }
+		error: function() { weatherAutomationError(jawnosT('The automation was not saved.'), $w); }
 	});
 }
 
-function weatherAutomationRemove(uuid) {
+function weatherAutomationRemove(uuid, el) {
 	if (!uuid) { return; }
-	var $w = $('.wind[app="weather"]').last();
+	var $w = weatherWind(el);
 	$w.find('#weather_automation_status').text(jawnosT('Removing…'));
 	$.ajax({
 		url: '/manager/weather/automation',
 		type: 'POST',
-		data: { uuid: uuid, device: weatherAutomationDevice(), remove: 1, timestamp: Date.now() },
+		data: { uuid: uuid, device: weatherAutomationDevice($w), remove: 1, timestamp: Date.now() },
 		dataType: 'json',
 		success: function(response) {
 			if (!response || response.error) {
-				weatherAutomationError((response && response.error) || jawnosT('The automation was not removed.'));
+				weatherAutomationError((response && response.error) || jawnosT('The automation was not removed.'), $w);
 				return;
 			}
-			weatherAutomationRender(response);
+			weatherAutomationRender(response, undefined, $w);
 			$w.find('#weather_automation_status').text(jawnosT('Removed.'));
 		},
-		error: function() { weatherAutomationError(jawnosT('The automation was not removed.')); }
+		error: function() { weatherAutomationError(jawnosT('The automation was not removed.'), $w); }
 	});
 }
 
-function weatherAutomationCheck() {
-	var $w = $('.wind[app="weather"]').last();
+function weatherAutomationCheck(el) {
+	var $w = weatherWind(el);
+	var st = weatherState($w);
 	var button = $w.find('#weather_automation_check');
 	if (button.prop('disabled')) { return; }
 	button.prop('disabled', true);
 	$w.find('#weather_automation_status').text(jawnosT('Checking…'));
 	var data = { timestamp: Date.now() };
-	if (weatherLastLocation && weatherLastLocation.lat !== undefined && weatherLastLocation.lon !== undefined) {
-		data.lat = weatherLastLocation.lat;
-		data.lon = weatherLastLocation.lon;
+	if (st && st.weatherLastLocation && st.weatherLastLocation.lat !== undefined && st.weatherLastLocation.lon !== undefined) {
+		data.lat = st.weatherLastLocation.lat;
+		data.lon = st.weatherLastLocation.lon;
 	}
-	if (weatherLastLocation && weatherLastLocation.location) { data.location = weatherLastLocation.location; }
+	if (st && st.weatherLastLocation && st.weatherLastLocation.location) { data.location = st.weatherLastLocation.location; }
 	$.ajax({
 		url: '/manager/weather/observe',
 		type: 'POST',
@@ -246,7 +250,7 @@ function weatherAutomationCheck() {
 		dataType: 'json',
 		success: function(response) {
 			if (!response || response.error) {
-				weatherAutomationError((response && response.error) || jawnosT('The weather could not be checked.'));
+				weatherAutomationError((response && response.error) || jawnosT('The weather could not be checked.'), $w);
 				return;
 			}
 			if (response.skipped === 'no rules') {
@@ -258,7 +262,7 @@ function weatherAutomationCheck() {
 				return;
 			}
 			if (response.leader === 0) {
-				weatherAutomationLoad(jawnosT('Recorded here. The house server runs the automations.'));
+				weatherAutomationLoad(jawnosT('Recorded here. The house server runs the automations.'), $w);
 				return;
 			}
 			var text = response.condition ? weatherAutomationWords(response.condition) : '';
@@ -281,9 +285,9 @@ function weatherAutomationCheck() {
 				}
 				message = (text ? (text + ' — ') : '') + done.join(', ');
 			}
-			weatherAutomationLoad(message);
+			weatherAutomationLoad(message, $w);
 		},
-		error: function() { weatherAutomationError(jawnosT('The weather could not be checked.')); },
+		error: function() { weatherAutomationError(jawnosT('The weather could not be checked.'), $w); },
 		complete: function() { button.prop('disabled', false); }
 	});
 }
@@ -301,19 +305,20 @@ function weatherAutomationKey(text) {
 }
 
 // ---- measurement rules ------------------------------------------------------
-var weatherMeasurementData = null;
 
-$(document).on('click', '#weather_measure_add', function() { weatherMeasureFormOpen(); });
-$(document).on('click', '#weather_measure_condition_add', function() { weatherMeasureConditionAdd(null); });
-$(document).on('click', '#weather_measure_save', function() { weatherMeasureSave(); });
-$(document).on('click', '#weather_measure_cancel', function() { weatherMeasureFormClose(); });
-$(document).on('change', '#weather_measure_action', function() { weatherMeasureActionFields(); });
-$(document).on('click', '.weather_measure_edit', function() { weatherMeasureEdit($(this).attr('data-uuid')); });
-$(document).on('click', '.weather_measure_remove', function() { weatherMeasureRemove($(this).attr('data-uuid')); });
+$(document).on('click', '#weather_measure_add', function() { weatherMeasureFormOpen(undefined, this); });
+$(document).on('click', '#weather_measure_condition_add', function() { weatherMeasureConditionAdd(null, this); });
+$(document).on('click', '#weather_measure_save', function() { weatherMeasureSave(this); });
+$(document).on('click', '#weather_measure_cancel', function() { weatherMeasureFormClose(this); });
+$(document).on('change', '#weather_measure_action', function() { weatherMeasureActionFields(this); });
+$(document).on('click', '.weather_measure_edit', function() { weatherMeasureEdit($(this).attr('data-uuid'), this); });
+$(document).on('click', '.weather_measure_remove', function() { weatherMeasureRemove($(this).attr('data-uuid'), this); });
 
-function weatherMeasurementRender(data) {
-	var $w = $('.wind[app="weather"]').last();
-	weatherMeasurementData = data;
+function weatherMeasurementRender(data, el) {
+	var $w = weatherWind(el);
+	var st = weatherState($w);
+	if (!st) { return; }
+	st.weatherMeasurementData = data;
 	var values = data.values || {};
 	var catalog = data.measures || [];
 	var parts = [];
@@ -336,7 +341,7 @@ function weatherMeasurementRender(data) {
 		for (var j = 0; j < rules.length; j++) {
 			var rule = rules[j] || {};
 			var html = '<div class="weather_automation_rule">'
-				+ '<span class="weather_automation_text">' + weatherEsc(weatherMeasureSentence(rule)) + '</span>'
+				+ '<span class="weather_automation_text">' + weatherEsc(weatherMeasureSentence(rule, $w)) + '</span>'
 				+ '<span class="weather_automation_actions">'
 				+ '<button type="button" class="weather_measure_edit" data-uuid="' + weatherEsc(rule.uuid || '') + '">' + jawnosT('Edit') + '</button>'
 				+ '<button type="button" class="weather_measure_remove" data-uuid="' + weatherEsc(rule.uuid || '') + '">' + jawnosT('Remove') + '</button>'
@@ -347,8 +352,9 @@ function weatherMeasurementRender(data) {
 	$w.find('#weather_measure_status').text(rules.length + ' ' + jawnosT('measurement rules'));
 }
 
-function weatherMeasureDef(key) {
-	var catalog = (weatherMeasurementData && weatherMeasurementData.measures) || [];
+function weatherMeasureDef(key, el) {
+	var st = weatherState(el);
+	var catalog = (st && st.weatherMeasurementData && st.weatherMeasurementData.measures) || [];
 	for (var i = 0; i < catalog.length; i++) {
 		if ((catalog[i].key || '') === key) { return catalog[i]; }
 	}
@@ -372,12 +378,12 @@ function weatherMeasureDurationText(ms) {
 	return Math.round(ms / 60000) + ' ' + jawnosT('minutes');
 }
 
-function weatherMeasureSentence(rule) {
+function weatherMeasureSentence(rule, el) {
 	var when = rule.when || [];
 	var parts = [];
 	for (var i = 0; i < when.length; i++) {
 		var condition = when[i] || {};
-		var def = weatherMeasureDef(condition.measure);
+		var def = weatherMeasureDef(condition.measure, el);
 		var label = def ? jawnosT(def.label) : (condition.measure || '');
 		var op = condition.op === 'from' || condition.op === 'is' || condition.op === 'contains' ? jawnosT(condition.op) : weatherMeasureOpText(condition.op);
 		parts.push(label + ' ' + op + ' ' + weatherMeasureValueText(condition.value, def));
@@ -398,11 +404,12 @@ function weatherMeasureSentence(rule) {
 	return where + (rule.name ? (rule.name + ': ') : '') + sentence + '.';
 }
 
-function weatherMeasureFormOpen(rule) {
-	var $w = $('.wind[app="weather"]').last();
+function weatherMeasureFormOpen(rule, el) {
+	var $w = weatherWind(el);
+	var st = weatherState($w) || { weatherAutomationView: '' };
 	$w.find('#weather_measure_uuid').val(rule ? (rule.uuid || '') : '');
-	weatherAutomationLocationSet('#weather_measure_location', rule ? (rule.location || '') : weatherAutomationView, rule ? (rule.location_label || '') : '');
-	if (typeof weatherDeleteState === 'function') { weatherDeleteState(); }
+	weatherAutomationLocationSet('#weather_measure_location', rule ? (rule.location || '') : st.weatherAutomationView, rule ? (rule.location_label || '') : '', $w);
+	if (typeof weatherDeleteState === 'function') { weatherDeleteState($w); }
 	$w.find('#weather_measure_name').val(rule ? (rule.name || '') : '');
 	var forMs = rule ? (rule.for_ms || 0) : 0;
 	if (forMs && forMs % 3600000 === 0) {
@@ -423,28 +430,31 @@ function weatherMeasureFormOpen(rule) {
 	$w.find('#weather_measure_command').val(rule ? (rule.command || '') : '');
 	$w.find('#weather_measure_conditions').empty();
 	var conditions = rule && rule.when ? rule.when : [null];
-	for (var i = 0; i < conditions.length; i++) { weatherMeasureConditionAdd(conditions[i]); }
-	weatherMeasureActionFields();
+	for (var i = 0; i < conditions.length; i++) { weatherMeasureConditionAdd(conditions[i], $w); }
+	weatherMeasureActionFields($w);
 	$w.find('#weather_measure_form').show();
-	document.getElementById('weather_measure_form').scrollIntoView({ block: 'nearest' });
+	var form = $w.find('#weather_measure_form')[0];
+	if (form && form.scrollIntoView) { form.scrollIntoView({ block: 'nearest' }); }
 }
 
-function weatherMeasureFormClose() {
-	var $w = $('.wind[app="weather"]').last();
+function weatherMeasureFormClose(el) {
+	var $w = weatherWind(el);
 	$w.find('#weather_measure_form').hide();
 	$w.find('#weather_measure_conditions').empty();
 }
 
-function weatherMeasureEdit(uuid) {
-	var rules = (weatherMeasurementData && weatherMeasurementData.measure_rules) || [];
+function weatherMeasureEdit(uuid, el) {
+	var st = weatherState(el);
+	var rules = (st && st.weatherMeasurementData && st.weatherMeasurementData.measure_rules) || [];
 	for (var i = 0; i < rules.length; i++) {
-		if ((rules[i].uuid || '') === uuid) { weatherMeasureFormOpen(rules[i]); return; }
+		if ((rules[i].uuid || '') === uuid) { weatherMeasureFormOpen(rules[i], el); return; }
 	}
 }
 
-function weatherMeasureConditionAdd(condition) {
-	var $w = $('.wind[app="weather"]').last();
-	var catalog = (weatherMeasurementData && weatherMeasurementData.measures) || [];
+function weatherMeasureConditionAdd(condition, el) {
+	var $w = weatherWind(el);
+	var st = weatherState($w);
+	var catalog = (st && st.weatherMeasurementData && st.weatherMeasurementData.measures) || [];
 	var $row = $('<div class="weather_measure_condition"></div>');
 	var $measure = $('<select class="weather_measure_measure"></select>');
 	for (var i = 0; i < catalog.length; i++) {
@@ -458,13 +468,13 @@ function weatherMeasureConditionAdd(condition) {
 	$row.append($measure).append($op).append($value).append($direction).append($unit).append($remove);
 	$w.find('#weather_measure_conditions').append($row);
 	if (condition && condition.measure) { $measure.val(condition.measure); }
-	weatherMeasureConditionSync($row, condition);
-	$measure.on('change', function() { weatherMeasureConditionSync($row, null); });
+	weatherMeasureConditionSync($row, condition, $w);
+	$measure.on('change', function() { weatherMeasureConditionSync($row, null, $w); });
 	$remove.on('click', function() { $row.remove(); });
 }
 
-function weatherMeasureConditionSync($row, condition) {
-	var def = weatherMeasureDef($row.find('.weather_measure_measure').val());
+function weatherMeasureConditionSync($row, condition, el) {
+	var def = weatherMeasureDef($row.find('.weather_measure_measure').val(), el);
 	var $op = $row.find('.weather_measure_op').empty();
 	var ops = def ? (def.ops || []) : [];
 	for (var i = 0; i < ops.length; i++) { $op.append($('<option>').val(ops[i]).text(weatherMeasureOpText(ops[i]))); }
@@ -488,20 +498,20 @@ function weatherMeasureConditionSync($row, condition) {
 	if (condition && condition.op) { $op.val(condition.op); }
 }
 
-function weatherMeasureActionFields() {
-	var $w = $('.wind[app="weather"]').last();
+function weatherMeasureActionFields(el) {
+	var $w = weatherWind(el);
 	var run = ($w.find('#weather_measure_action').val() || 'start') === 'run';
 	$w.find('#weather_measure_command').toggle(run);
 	$w.find('#weather_measure_app').toggle(!run);
 }
 
-function weatherMeasureSave() {
-	var $w = $('.wind[app="weather"]').last();
+function weatherMeasureSave(el) {
+	var $w = weatherWind(el);
 	var conditions = [];
 	$w.find('.weather_measure_condition').each(function() {
 		var key = $(this).find('.weather_measure_measure').val();
 		var op = $(this).find('.weather_measure_op').val();
-		var def = weatherMeasureDef(key);
+		var def = weatherMeasureDef(key, $w);
 		var value;
 		if (def && def.type === 'direction') { value = $(this).find('.weather_measure_direction').val(); }
 		else { value = $.trim($(this).find('.weather_measure_value').val() || ''); }
@@ -532,7 +542,7 @@ function weatherMeasureSave() {
 		type: 'POST',
 		data: {
 			uuid: $w.find('#weather_measure_uuid').val() || '',
-			device: weatherAutomationDevice(),
+			device: weatherAutomationDevice($w),
 			name: $w.find('#weather_measure_name').val() || '',
 			location: $w.find('#weather_measure_location').val() || '',
 			when: JSON.stringify(conditions),
@@ -549,28 +559,28 @@ function weatherMeasureSave() {
 				$w.find('#weather_measure_status').text((response && response.error) || jawnosT('The measurement rule was not saved.'));
 				return;
 			}
-			weatherMeasureFormClose();
-			weatherAutomationRender(response, jawnosT('Saved.'));
+			weatherMeasureFormClose($w);
+			weatherAutomationRender(response, jawnosT('Saved.'), $w);
 		},
 		error: function() { $w.find('#weather_measure_status').text(jawnosT('The measurement rule was not saved.')); }
 	});
 }
 
-function weatherMeasureRemove(uuid) {
+function weatherMeasureRemove(uuid, el) {
 	if (!uuid) { return; }
-	var $w = $('.wind[app="weather"]').last();
+	var $w = weatherWind(el);
 	$w.find('#weather_measure_status').text(jawnosT('Removing…'));
 	$.ajax({
 		url: '/manager/weather/measure_rule',
 		type: 'POST',
-		data: { uuid: uuid, device: weatherAutomationDevice(), remove: 1, timestamp: Date.now() },
+		data: { uuid: uuid, device: weatherAutomationDevice($w), remove: 1, timestamp: Date.now() },
 		dataType: 'json',
 		success: function(response) {
 			if (!response || response.error) {
 				$w.find('#weather_measure_status').text((response && response.error) || jawnosT('The measurement rule was not removed.'));
 				return;
 			}
-			weatherAutomationRender(response, jawnosT('Removed.'));
+			weatherAutomationRender(response, jawnosT('Removed.'), $w);
 		},
 		error: function() { $w.find('#weather_measure_status').text(jawnosT('The measurement rule was not removed.')); }
 	});

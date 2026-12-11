@@ -13,14 +13,12 @@ $(document).on('click', '#health_toggle', function() {
 	healthMaker();
 });
 
+// The records themselves are the server's own truth and stay page-wide: two
+// Health windows read the same experiences, appointments, wardrobe and mood
+// logs. What belongs to one window - the pill, the body side, the span, the
+// draft kind, the History playhead, the armed appointment and the scroll - is
+// kept in healthWindows under that window's `.wind` id.
 var healthExperiences = [];
-var healthDraftKind = 'pain';
-var healthSpan = 'day';
-var healthView = 'front';
-var healthPill = 'now';
-// The History animation points this at the experiences up to its playhead; a
-// null provider means the body shows every current experience.
-var healthGlowProvider = null;
 var healthClothing = [];
 var healthWardrobe = { articles: [], worn: [] };
 var healthAppointmentMarkers = [];
@@ -28,9 +26,22 @@ var healthProsody = [];
 var healthProsodySummary = {};
 var healthFeelWeek = [];
 var healthFeelCoding = [];
+
+// The old page-wide view globals. The first window adopts them, so a single
+// window behaves exactly as it did; every later window starts from defaults.
+var healthDraftKind = 'pain';
+var healthSpan = 'day';
+var healthView = 'front';
+var healthPill = 'now';
+// The History animation points this at the experiences up to its playhead; a
+// null provider means the body shows every current experience.
+var healthGlowProvider = null;
 // The earlier words of a feeling the window asked a follow-up about, so the
 // answer is read together with what the person first said.
 var healthFeelContext = '';
+
+var healthWindows = {};
+var healthWindowsSeeded = false;
 
 var healthKind = {
 	pain:        { label: 'Pain',        color: '#e23b3b' },
@@ -74,6 +85,158 @@ var healthSpanMs = {
 	year: 365 * 24 * 60 * 60 * 1000
 };
 
+function healthNewState() {
+	return {
+		id: '',
+		healthDraftKind: 'pain',
+		healthSpan: 'day',
+		healthView: 'front',
+		healthPill: 'now',
+		healthGlowProvider: null,
+		healthFeelContext: '',
+		healthAnimTimer: null,
+		healthAnimPlaying: false,
+		healthAnimPlayhead: null,
+		healthAnimFrom: 0,
+		healthAnimTo: 0,
+		healthAnimStartedAt: 0,
+		healthAnimLastSig: null,
+		scroll: {}
+	};
+}
+
+// Resolve the `.wind` a node lives in, or the window a timestamp / window id
+// names. A bare `#health` is ambiguous once two windows are open, so no helper
+// here ever falls back to the document for it.
+function healthWind(el) {
+	var node = null;
+	if (el && el.jquery) { node = el[0] || null; }
+	else if (el && el.nodeType) { node = el; }
+	else if (typeof el === 'string' || typeof el === 'number') {
+		var key = String(el);
+		node = document.getElementById(key) || document.getElementById('window_' + key);
+	}
+	if (node) {
+		if (node.classList && node.classList.contains('wind')) { return $(node); }
+		var owner = node.closest ? node.closest('.wind') : null;
+		if (owner) { return $(owner); }
+	}
+	var script = document.currentScript;
+	if (script && script.closest) {
+		var own = script.closest('.wind');
+		if (own) { return $(own); }
+	}
+	return $();
+}
+
+// The window in front among the Health windows, for entry points handed no
+// element at all (a keyboard shortcut, an unlock refresh).
+function healthFrontWindow() {
+	var pick = $();
+	var z = -Infinity;
+	$('.wind[app="health"]').each(function() {
+		var v = $(this);
+		if (typeof jawnosWindowOnScreen === 'function' && !jawnosWindowOnScreen(this)) { return; }
+		var n = parseInt(v.css('z-index'), 10);
+		if (isNaN(n)) { n = 0; }
+		if (!pick.length || n >= z) { z = n; pick = v; }
+	});
+	return pick.length ? pick : $('.wind[app="health"]').last();
+}
+
+function healthWindowFor(el) {
+	var w = healthWind(el);
+	if (w.length) { return w; }
+	var active = document.activeElement;
+	if (active) {
+		w = healthWind(active);
+		if (w.length) { return w; }
+	}
+	return healthFrontWindow();
+}
+
+function healthState(win) {
+	var w = healthWind(win);
+	var id = w.length ? (w.attr('id') || '') : '';
+	if (!id) { return null; }
+	if (!healthWindows[id]) {
+		var st = healthNewState();
+		if (!healthWindowsSeeded) {
+			st.healthDraftKind = healthDraftKind;
+			st.healthSpan = healthSpan;
+			st.healthView = healthView;
+			st.healthPill = healthPill;
+			st.healthGlowProvider = healthGlowProvider;
+			st.healthFeelContext = healthFeelContext;
+			healthWindowsSeeded = true;
+		}
+		st.id = id;
+		healthWindows[id] = st;
+	}
+	return healthWindows[id];
+}
+
+var healthScratch = null;
+function healthScratchState() {
+	if (!healthScratch) { healthScratch = healthNewState(); }
+	return healthScratch;
+}
+
+// A selector inside the window. A leading `#` is resolved with the element's
+// own querySelectorAll, because a bare id selector would otherwise reach the
+// first copy on the page (two windows repeat the inner ids on purpose).
+function healthSelect(win, selector) {
+	var w = healthWind(win);
+	if (!w.length) { return $(); }
+	if (selector.charAt(0) === '#') {
+		return $(w[0].querySelectorAll(selector));
+	}
+	return w.find(selector);
+}
+
+// The window a server response was rendered into: its `.wind` id is unique, so
+// this is the one lookup that may safely use the id.
+function healthResponseWindow(response) {
+	var html = (response && typeof response === 'object' && response.html) ? response.html : response;
+	var id = '';
+	try {
+		var template = document.createElement('template');
+		template.innerHTML = String(html || '');
+		var kids = template.content.children;
+		for (var i = 0; i < kids.length; i++) {
+			if (kids[i].classList && kids[i].classList.contains('wind')) {
+				id = kids[i].getAttribute('id') || '';
+				break;
+			}
+		}
+	}
+	catch (e) { id = ''; }
+	var found = id ? document.getElementById(id) : null;
+	return found ? $(found) : $();
+}
+
+function healthScrollSave(win) {
+	var st = healthState(win);
+	if (!st) { return; }
+	healthSelect(win, '.health_bar').each(function() { st.scroll['bar'] = this.scrollLeft; });
+	healthSelect(win, '.health_panel').each(function() {
+		var id = this.id || '';
+		if (id) { st.scroll[id] = this.scrollTop; }
+	});
+}
+
+function healthScrollRestore(win) {
+	var st = healthState(win);
+	if (!st) { return; }
+	healthSelect(win, '.health_bar').each(function() {
+		if (st.scroll['bar'] !== undefined) { this.scrollLeft = st.scroll['bar']; }
+	});
+	healthSelect(win, '.health_panel').each(function() {
+		var id = this.id || '';
+		if (id && st.scroll[id] !== undefined) { this.scrollTop = st.scroll[id]; }
+	});
+}
+
 function healthT(text) {
 	return (typeof jawnosT === 'function') ? jawnosT(text) : text;
 }
@@ -100,18 +263,24 @@ function healthMaker(timestamp) {
 		success: function(response) {
 			if (!response) { return; }
 			windowMaker(response);
-			healthBind();
+			healthBind(healthResponseWindow(response) || ('window_' + timestamp));
 		}
 	});
 }
 
 // Re-draw in place after an unlock, a lock or another tab's change. It is the
 // only path the media padlock needs: the token is on #health, so the same
-// request carries it and the server answers with the tab's own view.
-function healthFetch() {
-	var w = $('.wind[app="health"]');
-	if (!w.length) { healthMaker(); return; }
-	var unlock = $('#health').attr('unlock') || '';
+// request carries it and the server answers with the window's own view. With
+// no window named, every Health window is refreshed (an unlock is app-wide).
+function healthFetch(win) {
+	var w = healthWind(win);
+	if (!w.length) {
+		var all = $('.wind[app="health"]');
+		if (all.length) { all.each(function() { healthFetch(this); }); return; }
+		healthMaker();
+		return;
+	}
+	var unlock = healthSelect(w, '#health').attr('unlock') || '';
 	$.ajax({
 		url: '/manager/wellness',
 		type: 'GET',
@@ -124,40 +293,46 @@ function healthFetch() {
 		},
 		success: function(response) {
 			if (!response) { return; }
+			healthScrollSave(w);
 			var doc = $('<div>').html(response);
 			var fresh = doc.find('#health');
-			if (fresh.length && $('#health').length) { $('#health').replaceWith(fresh); }
+			var root = healthSelect(w, '#health');
+			if (fresh.length && root.length) { root.replaceWith(fresh); }
 			else { windowMaker(response); }
-			healthBind();
+			var target = healthResponseWindow(response) || w;
+			healthBind(target);
+			healthScrollRestore(target);
 		}
 	});
 }
 
-function healthBind() {
-	var root = $('#health');
+function healthBind(win) {
+	var w = healthWindowFor(win);
+	var root = healthSelect(w, '#health');
 	if (!root.length) { return; }
-	healthLoadExperiences();
-	healthLoadProsody();
-	healthLoadFeelWeek();
-	healthLoadFeelCoding();
-	healthSourcesInit();
-	healthSubjectInit();
+	healthLoadExperiences(w);
+	healthLoadProsody(w);
+	healthLoadFeelWeek(w);
+	healthLoadFeelCoding(w);
+	healthSourcesInit(w);
+	healthSubjectInit(w);
 	if (typeof healthWearInit === 'function') { healthWearInit(); }
 	if (typeof healthWardrobeInit === 'function') { healthWardrobeInit(); }
-	if (typeof healthAppointmentsInit === 'function') { healthAppointmentsInit(); }
+	if (typeof healthAppointmentsInit === 'function') { healthAppointmentsInit(w); }
 	if (typeof healthSearchInit === 'function') { healthSearchInit(); }
-	healthSyncViewChips();
-	healthDrawFigure();
-	healthRenderNow();
-	healthRenderHistory();
-	healthRenderDesignate();
-	healthRenderMood();
-	var on = $('#health .health_pill_on').attr('data-pill') || 'now';
-	healthShowPill(on);
+	healthSyncViewChips(w);
+	healthDrawFigure(w);
+	healthRenderNow(w);
+	healthRenderHistory(w);
+	healthRenderDesignate(w);
+	healthRenderMood(w);
+	var on = healthSelect(w, '#health .health_pill_on').attr('data-pill') || 'now';
+	healthShowPill(on, w);
+	healthScrollRestore(w);
 }
 
-function healthLoadExperiences() {
-	var el = $('#health_experiences');
+function healthLoadExperiences(win) {
+	var el = healthSelect(win, '#health_experiences');
 	var raw = el.length ? el.text() : '[]';
 	healthExperiences = [];
 	if (!raw) { return; }
@@ -165,22 +340,22 @@ function healthLoadExperiences() {
 	if (!$.isArray(healthExperiences)) { healthExperiences = []; }
 }
 
-function healthLoadProsody() {
-	var el = $('#health_prosody');
+function healthLoadProsody(win) {
+	var el = healthSelect(win, '#health_prosody');
 	healthProsody = [];
 	if (el.length && el.text()) {
 		try { healthProsody = JSON.parse(el.text()) || []; } catch (e) { healthProsody = []; }
 	}
 	if (!$.isArray(healthProsody)) { healthProsody = []; }
-	var sum = $('#health_prosody_summary');
+	var sum = healthSelect(win, '#health_prosody_summary');
 	healthProsodySummary = {};
 	if (sum.length && sum.text()) {
 		try { healthProsodySummary = JSON.parse(sum.text()) || {}; } catch (e) { healthProsodySummary = {}; }
 	}
 }
 
-function healthLoadFeelWeek() {
-	var el = $('#health_feel_week');
+function healthLoadFeelWeek(win) {
+	var el = healthSelect(win, '#health_feel_week');
 	healthFeelWeek = [];
 	if (el.length && el.text()) {
 		try { healthFeelWeek = JSON.parse(el.text()) || []; } catch (e) { healthFeelWeek = []; }
@@ -191,8 +366,8 @@ function healthLoadFeelWeek() {
 // The Work lane: the polarity of each source=coding feeling, as [ts, polarity].
 // It is a separate series so the chart can be read as work and life together or
 // apart; the self-reported words remain their own line.
-function healthLoadFeelCoding() {
-	var el = $('#health_feel_coding');
+function healthLoadFeelCoding(win) {
+	var el = healthSelect(win, '#health_feel_coding');
 	healthFeelCoding = [];
 	if (el.length && el.text()) {
 		try { healthFeelCoding = JSON.parse(el.text()) || []; } catch (e) { healthFeelCoding = []; }
@@ -205,20 +380,20 @@ function healthLoadFeelCoding() {
 // is the source of truth for the actual keys, so this never keeps a second copy.
 var healthProsodySources = [];
 
-function healthActualSourceKeys() {
+function healthActualSourceKeys(win) {
 	var keys = [];
-	$('#health_prosody_sources option').each(function() {
+	healthSelect(win, '#health_prosody_sources option').each(function() {
 		var v = $(this).val();
 		if (v && v !== 'none' && v !== 'always') { keys.push(v); }
 	});
 	return keys;
 }
 
-function healthSelectSources(list) {
-	var sel = $('#health_prosody_sources');
+function healthSelectSources(list, win) {
+	var sel = healthSelect(win, '#health_prosody_sources');
 	if (!sel.length) { return; }
 	list = $.isArray(list) ? list : [];
-	var actual = healthActualSourceKeys();
+	var actual = healthActualSourceKeys(win);
 	var wanted = {}, keys = [];
 	for (var i = 0; i < list.length; i++) {
 		var k = String(list[i]);
@@ -236,15 +411,15 @@ function healthSelectSources(list) {
 	}
 }
 
-function healthSourcesInit() {
-	var el = $('#health_prosody_sources_json');
+function healthSourcesInit(win) {
+	var el = healthSelect(win, '#health_prosody_sources_json');
 	var list = [];
 	if (el.length && el.text()) {
 		try { list = JSON.parse(el.text()) || []; } catch (e) { list = []; }
 	}
 	if (!$.isArray(list)) { list = []; }
 	healthProsodySources = list;
-	healthSelectSources(healthProsodySources);
+	healthSelectSources(healthProsodySources, win);
 }
 
 // A calendar day key and its M/D label, in the reader's own zone. The server's
@@ -280,10 +455,10 @@ function healthMoodDaily(ts, values) {
 	return out;
 }
 
-function healthRenderMood() {
-	var box = $('#health_mood_chart');
+function healthRenderMood(win) {
+	var box = healthSelect(win, '#health_mood_chart');
 	if (!box.length) { return; }
-	var note = $('#health_mood_summary');
+	var note = healthSelect(win, '#health_mood_summary');
 	var voiceRows = healthProsody || [];
 	var feelRows = [];
 	for (var fi = 0; fi < (healthFeelWeek || []).length; fi++) {
@@ -459,8 +634,8 @@ function healthRenderMood() {
 	}
 }
 
-function healthProfile() {
-	var raw = $('#health').attr('data-profile') || '{}';
+function healthProfile(win) {
+	var raw = healthSelect(win, '#health').attr('data-profile') || '{}';
 	try { return JSON.parse(raw) || {}; } catch (e) { return {}; }
 }
 
@@ -748,15 +923,22 @@ function healthMood(list) {
 	return 'calm';
 }
 
-function healthDrawFigure() {
-	var root = $('#health');
-	var svg = $('#health_body');
+function healthDrawFigure(win) {
+	if (win === undefined || win === null) {
+		var all = $('.wind[app="health"]');
+		if (all.length > 1) { all.each(function() { healthDrawFigure(this); }); return; }
+		win = healthWindowFor();
+	}
+	var w = healthWind(win);
+	var root = healthSelect(w, '#health');
+	var svg = healthSelect(w, '#health_body');
 	if (!root.length || !svg.length) { return; }
-	var profile = healthProfile();
+	var st = healthState(w) || healthScratchState();
+	var profile = healthProfile(w);
 	var g = healthGeom(profile);
-	var anchors = healthZoneAnchors(g, healthView);
-	svg.html(healthFigure(profile, healthView, healthClothing));
-	var glow = (typeof healthGlowProvider === 'function') ? healthGlowProvider() : healthExperiences;
+	var anchors = healthZoneAnchors(g, st.healthView);
+	svg.html(healthFigure(profile, st.healthView, healthClothing));
+	var glow = (typeof st.healthGlowProvider === 'function') ? st.healthGlowProvider(w) : healthExperiences;
 	$.each(glow, function(i, e) {
 		var a = anchors[e.zone];
 		var k = healthKind[e.kind];
@@ -806,8 +988,14 @@ function healthWornRow(a) {
 		+ '<button type="button" class="health_remove" data-unwear="' + a.id + '" aria-label="' + healthT('Remove') + '">\u00d7</button></div>';
 }
 
-function healthRenderNow() {
-	var list = $('#health_now_list');
+function healthRenderNow(win) {
+	if (win === undefined || win === null) {
+		var all = $('.wind[app="health"]');
+		if (all.length > 1) { all.each(function() { healthRenderNow(this); }); return; }
+		win = healthWindowFor();
+	}
+	var w = healthWind(win);
+	var list = healthSelect(w, '#health_now_list');
 	if (!list.length) { return; }
 	if (!healthExperiences.length) {
 		list.html('<div class="health_note">' + healthT('Nothing recorded. Use Designate to add what you feel.') + '</div>');
@@ -816,7 +1004,7 @@ function healthRenderNow() {
 		$.each(healthExperiences, function(i, e) { html += healthRow(e, i); });
 		list.html(html);
 	}
-	var worn = $('#health_now_worn');
+	var worn = healthSelect(w, '#health_now_worn');
 	if (worn.length) {
 		var acts = [];
 		$.each((healthWardrobe && healthWardrobe.articles) || [], function(i, a) {
@@ -832,11 +1020,18 @@ function healthRenderNow() {
 	}
 }
 
-function healthRenderHistory() {
-	var list = $('#health_history_list');
+function healthRenderHistory(win) {
+	if (win === undefined || win === null) {
+		var all = $('.wind[app="health"]');
+		if (all.length > 1) { all.each(function() { healthRenderHistory(this); }); return; }
+		win = healthWindowFor();
+	}
+	var w = healthWind(win);
+	var list = healthSelect(w, '#health_history_list');
 	if (!list.length) { return; }
-	var now = parseInt($('#health').attr('data-now') || '0', 10) || Date.now();
-	var since = now - (healthSpanMs[healthSpan] || healthSpanMs.day);
+	var st = healthState(w) || healthScratchState();
+	var now = parseInt(healthSelect(w, '#health').attr('data-now') || '0', 10) || Date.now();
+	var since = now - (healthSpanMs[st.healthSpan] || healthSpanMs.day);
 	var rows = $.grep(healthExperiences, function(e) {
 		return (parseFloat(e.ts) || 0) >= since;
 	});
@@ -858,56 +1053,72 @@ function healthRenderHistory() {
 	list.html(html);
 }
 
-function healthRenderDesignate() {
-	var box = $('#health_kinds');
+function healthRenderDesignate(win) {
+	if (win === undefined || win === null) {
+		var all = $('.wind[app="health"]');
+		if (all.length > 1) { all.each(function() { healthRenderDesignate(this); }); return; }
+		win = healthWindowFor();
+	}
+	var w = healthWind(win);
+	var box = healthSelect(w, '#health_kinds');
 	if (!box.length) { return; }
+	var st = healthState(w) || healthScratchState();
 	if (box.data('health_built')) {
 		box.find('.health_chip').removeClass('health_chip_on')
-			.filter('[data-kind="' + healthDraftKind + '"]').addClass('health_chip_on');
+			.filter('[data-kind="' + st.healthDraftKind + '"]').addClass('health_chip_on');
 		return;
 	}
 	var html = '';
 	$.each(healthKindOrder, function(i, key) {
-		html += '<button type="button" class="health_chip' + (key === healthDraftKind ? ' health_chip_on' : '')
+		html += '<button type="button" class="health_chip' + (key === st.healthDraftKind ? ' health_chip_on' : '')
 			+ '" data-kind="' + key + '">' + healthT(healthKind[key].label) + '</button>';
 	});
 	box.html(html).data('health_built', 1);
 }
 
-function healthSyncViewChips() {
-	$('#health [data-view]').removeClass('health_chip_on')
-		.filter('[data-view="' + healthView + '"]').addClass('health_chip_on');
+function healthSyncViewChips(win) {
+	var w = healthWind(win);
+	var st = healthState(w) || healthScratchState();
+	healthSelect(w, '#health [data-view]').removeClass('health_chip_on')
+		.filter('[data-view="' + st.healthView + '"]').addClass('health_chip_on');
 }
 
-function healthShowPill(pill) {
+function healthShowPill(pill, win) {
+	var w = healthWind(win);
+	if (!w.length) { return; }
+	var st = healthState(w);
+	if (!st) { return; }
 	var allowed = { now: 1, history: 1, designate: 1, wardrobe: 1, appointments: 1, mood: 1, guide: 1 };
 	if (!allowed[pill]) { pill = 'now'; }
-	healthPill = pill;
-	$('#health .health_pill').removeClass('health_pill_on')
+	healthScrollSave(w);
+	st.healthPill = pill;
+	healthSelect(w, '#health .health_pill').removeClass('health_pill_on')
 		.filter('[data-pill="' + pill + '"]').addClass('health_pill_on');
-	$('#health_now, #health_history, #health_designate, #health_wardrobe, #health_appointments, #health_mood, #health_guide').attr('hidden', 'hidden');
-	$('#health_' + pill).removeAttr('hidden');
+	healthSelect(w, '#health_now, #health_history, #health_designate, #health_wardrobe, #health_appointments, #health_mood, #health_guide').attr('hidden', 'hidden');
+	healthSelect(w, '#health_' + pill).removeAttr('hidden');
 	// The Guide pill's stage is his room, not the body outline: the figure
 	// rests (hidden, not un-drawn, so its geometry survives) and the large
 	// face stands in the screensaver house scene instead.
 	var guideStage = (pill === 'guide');
-	$('#health_body, #health .health_scene, #health .health_view_chips, #health_zone_hint').css('visibility', guideStage ? 'hidden' : '');
-	if (guideStage) { $('#health_guide_room').removeAttr('hidden'); }
-	else { $('#health_guide_room').attr('hidden', 'hidden'); }
-	if (typeof healthPillChanged === 'function') { healthPillChanged(pill); }
-	if (pill === 'history') { healthRenderHistory(); }
-	if (pill === 'designate') { healthRenderDesignate(); }
-	if (pill === 'wardrobe' && typeof healthWardrobeShow === 'function') { healthWardrobeShow(); }
-	if (pill === 'appointments' && typeof healthAppointmentsShow === 'function') { healthAppointmentsShow(); }
-	if (pill === 'mood') { healthRenderMood(); }
+	healthSelect(w, '#health_body, #health .health_scene, #health .health_view_chips, #health_zone_hint').css('visibility', guideStage ? 'hidden' : '');
+	if (guideStage) { healthSelect(w, '#health_guide_room').removeAttr('hidden'); }
+	else { healthSelect(w, '#health_guide_room').attr('hidden', 'hidden'); }
+	if (typeof healthPillChanged === 'function') { healthPillChanged(pill, w); }
+	if (pill === 'history') { healthRenderHistory(w); }
+	if (pill === 'designate') { healthRenderDesignate(w); }
+	if (pill === 'wardrobe' && typeof healthWardrobeShow === 'function') { healthWardrobeShow(w); }
+	if (pill === 'appointments' && typeof healthAppointmentsShow === 'function') { healthAppointmentsShow(w); }
+	if (pill === 'mood') { healthRenderMood(w); }
 	if (pill === 'guide' && typeof personaEditorInit === 'function') { personaEditorInit(); }
+	healthScrollRestore(w);
 }
 
-function healthSave(options) {
+function healthSave(options, win) {
 	options = options || {};
+	var w = healthWindowFor(win);
 	var payload = {
 		experiences: JSON.stringify(healthExperiences),
-		unlock: $('#health').attr('unlock') || '',
+		unlock: healthSelect(w, '#health').attr('unlock') || '',
 		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
 		browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
 	};
@@ -925,14 +1136,15 @@ function healthSave(options) {
 // The person picker and the "how are you feeling" prompt share the wellness
 // write route: a change of person remembers the choice, and a recorded feeling
 // becomes a pos=feel appointment for that person's window.
-function healthSubjectInit() {
-	var sel = $('#health_subject');
+function healthSubjectInit(win) {
+	var sel = healthSelect(win, '#health_subject');
 	if (sel.length && !sel.val()) { sel.val(sel.find('option').first().val() || ''); }
 }
 
-function healthWellnessPost(data, done) {
+function healthWellnessPost(data, done, win) {
+	var w = healthWindowFor(win);
 	$.extend(data, {
-		unlock: $('#health').attr('unlock') || '',
+		unlock: healthSelect(w, '#health').attr('unlock') || '',
 		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
 		browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
 	});
@@ -942,40 +1154,43 @@ function healthWellnessPost(data, done) {
 }
 
 $(document).on('change', '#health_subject', function() {
-	healthFeelContext = '';
-	$('#health_feel_note').text('');
+	var win = healthWindowFor(this);
+	var st = healthState(win) || healthScratchState();
+	st.healthFeelContext = '';
+	healthSelect(win, '#health_feel_note').text('');
 	healthWellnessPost({ op: 'subject', person: $(this).val() || '' }, function() {
 		// The machine choice belongs to the person, so redraw the window with
 		// the new subject's saved choice selected.
-		healthFetch();
-	});
+		healthFetch(win);
+	}, win);
 });
 
 // The Mood panel's two switches share the wellness write route. Save is one
 // call; the selector is redrawn from the normalised list the server returns.
 $(document).on('change', '#health_prosody_sources', function() {
+	var win = healthWindowFor(this);
 	var selected = $(this).val();
 	if (!$.isArray(selected)) { selected = selected ? [selected] : []; }
 	healthWellnessPost({ op: 'prosody_sources', sources: JSON.stringify(selected) }, function(r) {
 		if (r && r.ok) {
 			healthProsodySources = $.isArray(r.sources) ? r.sources : [];
-			healthSelectSources(healthProsodySources);
+			healthSelectSources(healthProsodySources, win);
 		}
-	});
+	}, win);
 });
 
 $(document).on('change', '#health_initiative_voice', function() {
-	healthWellnessPost({ op: 'initiative_voice', value: $(this).is(':checked') ? 'on' : 'off' });
+	healthWellnessPost({ op: 'initiative_voice', value: $(this).is(':checked') ? 'on' : 'off' }, null, healthWindowFor(this));
 });
 
 // The coding agent's reading is opt-in; the server stores it house-wide and the
 // worker checks it before it writes a feeling.
 $(document).on('change', '#health_coding_feel', function() {
-	healthWellnessPost({ op: 'coding_feel', value: $(this).is(':checked') ? 'on' : 'off' });
+	healthWellnessPost({ op: 'coding_feel', value: $(this).is(':checked') ? 'on' : 'off' }, null, healthWindowFor(this));
 });
 
 $(document).on('change', '#health_guide_feel', function() {
-	healthWellnessPost({ op: 'guide_feel', value: $(this).is(':checked') ? 'on' : 'off' });
+	healthWellnessPost({ op: 'guide_feel', value: $(this).is(':checked') ? 'on' : 'off' }, null, healthWindowFor(this));
 });
 
 // The Guide pill's companion switch. The setting is house-wide, so every
@@ -984,7 +1199,7 @@ $(document).on('change', '#health_thejawn_companion', function() {
 	var on = $(this).is(':checked');
 	healthWellnessPost({ op: 'thejawn_companion', value: on ? 'on' : 'off' }, function(r) {
 		if (r && r.ok && typeof thejawnCompanionSet === 'function') { thejawnCompanionSet(on); }
-	});
+	}, healthWindowFor(this));
 });
 
 // How big he is drawn on the desktop. House-wide like the switch; this tab
@@ -993,18 +1208,19 @@ $(document).on('change', '#health_thejawn_size', function() {
 	var size = $(this).val() || 'medium';
 	healthWellnessPost({ op: 'thejawn_companion_size', value: size }, function(r) {
 		if (r && r.ok && typeof thejawnCompanionSize === 'function') { thejawnCompanionSize(r.value || size); }
-	});
+	}, healthWindowFor(this));
 });
 
 // The Guide's avatar. The choice is house-wide, so this tab swaps the two
 // Guide faces and the desktop companion at once; the server returns the
 // rendered rig, so the swap needs no reload.
 $(document).on('change', '#health_guide_character', function() {
+	var win = healthWindowFor(this);
 	var id = $(this).val() || 'jawn';
 	healthWellnessPost({ op: 'guide_character', value: id }, function(r) {
 		if (!r || !r.ok || !r.html) { return; }
-		$('#health_guide_face').html(r.html);
-		$('#health_guide_room_face').html(r.html);
+		healthSelect(win, '#health_guide_face').html(r.html);
+		healthSelect(win, '#health_guide_room_face').html(r.html);
 		var companion = $('#thejawn_companion');
 		if (companion.length) {
 			var svg = companion.find('svg').first();
@@ -1013,33 +1229,36 @@ $(document).on('change', '#health_guide_character', function() {
 			if (typeof thejawnCompanionMountFace === 'function') { thejawnCompanionMountFace(companion); }
 		}
 		if (typeof personaEditorFace === 'function') {
-			personaEditorFace($('#health_guide_face').attr('data-mood') || 'calm');
+			personaEditorFace(healthSelect(win, '#health_guide_face').attr('data-mood') || 'calm');
 		}
-	});
+	}, win);
 });
 
 // The person's machine choice for the once-a-day hint. The server normalises the
 // person and the machine name, saves the house-wide map and returns it.
 $(document).on('change', '#health_initiative_machine', function() {
+	var win = healthWindowFor(this);
 	healthWellnessPost({
 		op: 'initiative_voice_machine',
-		person: $('#health_subject').val() || '',
+		person: healthSelect(win, '#health_subject').val() || '',
 		machine: $(this).val() || ''
-	});
+	}, null, win);
 });
 
 // The learned budget for the unprompted line. The server returns the new daily
 // cap, which the number beside the buttons shows; a dismissal can reach zero.
 $(document).on('click', '#health_initiative_more', function() {
+	var win = healthWindowFor(this);
 	healthWellnessPost({ op: 'initiative_ack', value: 'accept' }, function(r) {
-		if (r && r.ok) { $('#health_initiative_budget').text(r.daily); }
-	});
+		if (r && r.ok) { healthSelect(win, '#health_initiative_budget').text(r.daily); }
+	}, win);
 });
 
 $(document).on('click', '#health_initiative_less', function() {
+	var win = healthWindowFor(this);
 	healthWellnessPost({ op: 'initiative_ack', value: 'dismiss' }, function(r) {
-		if (r && r.ok) { $('#health_initiative_budget').text(r.daily); }
-	});
+		if (r && r.ok) { healthSelect(win, '#health_initiative_budget').text(r.daily); }
+	}, win);
 });
 
 // The soft keyboard's microphone choice. The server normalises it and stores it
@@ -1049,88 +1268,100 @@ $(document).on('change', '#health_dictate_mic', function() {
 	var el = this;
 	healthWellnessPost({ op: 'dictate_mic', value: $(this).val() || 'auto' }, function(r) {
 		if (r && r.ok) { $(el).val(r.value || 'auto'); }
-	});
+	}, healthWindowFor(this));
 });
 
 $(document).on('click', '#health_feel_save', function() {
-	var box = $('#health_feel_text');
-	var note = $('#health_feel_note');
+	var win = healthWindowFor(this);
+	var st = healthState(win) || healthScratchState();
+	var box = healthSelect(win, '#health_feel_text');
+	var note = healthSelect(win, '#health_feel_note');
 	var text = (box.val() || '').replace(/^\s+|\s+$/g, '');
 	if (!text) { return; }
 	var data = {
 		op: 'feel', feeling: text, notes: text, source: 'self',
-		person: $('#health_subject').val() || ''
+		person: healthSelect(win, '#health_subject').val() || ''
 	};
-	if (healthFeelContext) { data.context = healthFeelContext; }
+	if (st.healthFeelContext) { data.context = st.healthFeelContext; }
 	healthWellnessPost(data, function(r) {
 		if (r && r.ask) {
 			// The words were too vague to name a feeling: keep them, remember
 			// what was said, and show the one question. The next Record posts
 			// the answer with these earlier words as its context.
-			healthFeelContext = r.context || healthFeelContext || text;
+			st.healthFeelContext = r.context || st.healthFeelContext || text;
 			note.text(r.ask);
 			box.focus().select();
 			return;
 		}
 		if (r && r.ok) {
-			healthFeelContext = '';
+			st.healthFeelContext = '';
 			note.text('');
 			box.val('');
-			healthFetch();
+			healthFetch(win);
 		}
-	});
+	}, win);
 });
 
 // A pill press, a kind press, a span press, a view press and a zone press are
 // all delegated from the document, so a re-render never leaves a stale handler.
 $(document).on('click', '#health .health_pill', function() {
-	healthShowPill($(this).attr('data-pill'));
+	healthShowPill($(this).attr('data-pill'), healthWindowFor(this));
 });
 
 $(document).on('click', '#health_history [data-span]', function() {
-	healthSpan = $(this).attr('data-span') || 'day';
-	$('#health_history [data-span]').removeClass('health_chip_on')
-		.filter('[data-span="' + healthSpan + '"]').addClass('health_chip_on');
-	healthRenderHistory();
+	var win = healthWindowFor(this);
+	var st = healthState(win) || healthScratchState();
+	st.healthSpan = $(this).attr('data-span') || 'day';
+	healthSelect(win, '#health_history [data-span]').removeClass('health_chip_on')
+		.filter('[data-span="' + st.healthSpan + '"]').addClass('health_chip_on');
+	healthRenderHistory(win);
 });
 
 $(document).on('click', '#health [data-view]', function() {
+	var win = healthWindowFor(this);
+	var st = healthState(win) || healthScratchState();
 	var v = $(this).attr('data-view');
-	healthView = (v === 'back') ? 'back' : 'front';
-	healthSyncViewChips();
-	healthDrawFigure();
-	healthRenderNow();
+	st.healthView = (v === 'back') ? 'back' : 'front';
+	healthSyncViewChips(win);
+	healthDrawFigure(win);
+	healthRenderNow(win);
 });
 
 $(document).on('click', '#health [data-kind]', function() {
+	var win = healthWindowFor(this);
+	var st = healthState(win) || healthScratchState();
 	var kind = $(this).attr('data-kind');
 	if (!healthKind[kind]) { return; }
-	healthDraftKind = kind;
-	$('#health [data-kind]').removeClass('health_chip_on')
+	st.healthDraftKind = kind;
+	healthSelect(win, '#health [data-kind]').removeClass('health_chip_on')
 		.filter('[data-kind="' + kind + '"]').addClass('health_chip_on');
 });
 
 $(document).on('mouseover', '#health .health_hit', function() {
-	var hint = $('#health_zone_hint');
+	var win = healthWindowFor(this);
+	var hint = healthSelect(win, '#health_zone_hint');
 	if (hint.length) { hint.text(healthZoneLabel($(this).attr('data-zone'))); }
 });
 
 $(document).on('mouseout', '#health .health_hit', function() {
-	var hint = $('#health_zone_hint');
+	var win = healthWindowFor(this);
+	var hint = healthSelect(win, '#health_zone_hint');
 	if (hint.length) { hint.text(''); }
 });
 
 $(document).on('click', '#health .health_hit', function() {
-	if ($('#health_designate').is(':hidden')) { return; }
+	var win = healthWindowFor(this);
+	if (healthSelect(win, '#health_designate').is(':hidden')) { return; }
 	// A picked appointment owns the next body tap; health_search.js places it.
 	if (typeof healthSearchPick !== 'undefined' && healthSearchPick) { return; }
+	var st = healthState(win) || healthScratchState();
 	var zone = $(this).attr('data-zone');
-	if (!zone || !healthKind[healthDraftKind]) { return; }
+	if (!zone || !healthKind[st.healthDraftKind]) { return; }
 	var uuid = 'e' + Date.now() + Math.floor(Math.random() * 1000000);
-	healthExperiences.push({ uuid: uuid, zone: zone, kind: healthDraftKind, severity: 0.6, ts: Date.now() });
+	healthExperiences.push({ uuid: uuid, zone: zone, kind: st.healthDraftKind, severity: 0.6, ts: Date.now() });
 	healthDrawFigure();
 	healthRenderNow();
-	healthSave({ start_uuid: uuid });
+	healthSave({ start_uuid: uuid }, win);
 });
 
 $(document).on('click', '#health_now [data-remove]', function(e) {
@@ -1140,7 +1371,7 @@ $(document).on('click', '#health_now [data-remove]', function(e) {
 	healthExperiences.splice(at, 1);
 	healthDrawFigure();
 	healthRenderNow();
-	healthSave();
+	healthSave(undefined, healthWindowFor(this));
 });
 
 $(document).on('click', '#health_now [data-unwear]', function(e) {
@@ -1150,7 +1381,7 @@ $(document).on('click', '#health_now [data-unwear]', function(e) {
 });
 
 $(document).on('click', '#health_record', function() {
-	healthSave();
+	healthSave(undefined, healthWindowFor(this));
 });
 
 $(document).on('click', '#health_clear', function() {
@@ -1158,5 +1389,5 @@ $(document).on('click', '#health_clear', function() {
 	healthDrawFigure();
 	healthRenderNow();
 	healthRenderHistory();
-	healthSave();
+	healthSave(undefined, healthWindowFor(this));
 });

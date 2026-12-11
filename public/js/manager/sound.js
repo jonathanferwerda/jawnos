@@ -13,10 +13,21 @@
 //
 // The taskbar widget is core (taskbar_sound.js); this file is the lazy chunk
 // the window loads. The walkboy panel stays the media picker for now.
-var soundTimer = null;
+//
+// One window per copy. A Sound desk may hold several Sound windows; each owns
+// its view state (the chosen section, the Apps and Patchbay clocks, the render
+// caches and the patchbay draft), keyed by the `.wind` id. The first window
+// adopts the old module globals, so a single window behaves exactly as before.
+// Shared truth stays shared: one machine reading (`soundStatusData`), one set
+// of default devices, one engine selection (`soundAudio`) and the browser's
+// device labels. Two windows render that truth; they do not own two outputs.
+var soundWindows = {};
+var soundWindowSeeded = false;
+var soundWindowCurrent = '';
 var soundStatusData = null;
+var soundStatusWindow = '';
+// The browser's device labels are one enumerateDevices() answer for the page.
 var soundBrowserLabels = { output: '', input: '' };
-var soundProfilesSignature = null;
 // A wheel notch over a volume slider moves it a step, and a two-finger trackpad
 // swipe sends the same wheel events. The readout moves at once; one write goes
 // out after the scroll settles, through the change handler a drag already uses,
@@ -24,10 +35,113 @@ var soundProfilesSignature = null;
 var soundWheelDelay = 150;
 
 $(document).on('click', '#sound_toggle, .sound_toggle', function() {
-	soundOpener();
+	soundOpener(undefined, this);
 });
 
-function soundOpener(timestamp) {
+// ---- resolving the `.wind` -------------------------------------------------
+// An element, a jQuery object, a `window_<stamp>` id or a bare stamp all name
+// the same window. The `.wind` id is unique for the page's life, so it is the
+// key every per-window slot below uses.
+function soundWind(el) {
+	var node = null;
+	if (el && el.jquery) { node = el[0] || null; }
+	else if (el && el.nodeType) { node = el; }
+	else if (typeof el === 'string' && el) {
+		var by_id = document.getElementById(el) || document.getElementById('window_' + el);
+		if (by_id) { node = by_id; }
+	}
+	if (node) {
+		if (node.classList && node.classList.contains('wind')) { return $(node); }
+		var owner = node.closest ? node.closest('.wind') : null;
+		if (owner) { return $(owner); }
+	}
+	// A template script runs while the server's markup is being appended; the
+	// element carrying it is the fastest way back to the window being drawn.
+	var script = document.currentScript;
+	if (script && script.closest) {
+		var own = script.closest('.wind');
+		if (own) { return $(own); }
+	}
+	return $();
+}
+
+function soundFrontWindow() {
+	var pick = $();
+	var z = -Infinity;
+	$('.wind[app="sound"]').each(function() {
+		var v = $(this);
+		if (typeof jawnosWindowOnScreen === 'function' && !jawnosWindowOnScreen(this)) { return; }
+		var n = parseInt(v.css('z-index'), 10);
+		if (isNaN(n)) { n = 0; }
+		if (!pick.length || n >= z) { z = n; pick = v; }
+	});
+	return pick.length ? pick : $('.wind[app="sound"]').last();
+}
+
+// A restore appends the window and then calls the opener; prefer a Sound window
+// that has not been bound yet, then the one in front.
+function soundResolveWindow(el) {
+	var w = soundWind(el);
+	if (w.length) { return w; }
+	// No element: the window the last entry point resolved (a restore or a
+	// press that just bound one) is the one to carry the call.
+	if (el === undefined && soundWindowCurrent) {
+		var current = document.getElementById(soundWindowCurrent);
+		if (current) { return $(current); }
+	}
+	var unready = $('.wind[app="sound"]').filter(function() {
+		return $(this).find('[id="sound"]').length && !$(this).data('sound_bound');
+	});
+	if (unready.length) { return unready.last(); }
+	return soundFrontWindow();
+}
+
+function soundWindowId(el) {
+	var w = soundResolveWindow(el);
+	return w.length ? String(w.attr('id') || '') : '';
+}
+
+function soundNewPlan() {
+	return { sources: [], buses: [], sinks: [], routes: [], master: [] };
+}
+
+// The slot for one window. The first window adopts the old globals (the live
+// timer, render cache and draft); every later window starts fresh.
+function soundWindowSlot(id) {
+	id = String(id || '');
+	if (!Object.prototype.hasOwnProperty.call(soundWindows, id)) {
+		var first = !soundWindowSeeded;
+		soundWindows[id] = {
+			id: id,
+			profiles: first ? null : null,
+			timer: first ? (typeof soundTimer !== 'undefined' ? soundTimer : null) : null,
+			appsTimer: first ? (typeof soundAppsTimer !== 'undefined' ? soundAppsTimer : null) : null,
+			patchTimer: first ? (typeof soundPatchTimer !== 'undefined' ? soundPatchTimer : null) : null,
+			patchShown: first ? (typeof soundPatchShownLevel !== 'undefined' ? soundPatchShownLevel : {}) : {},
+			faderTimers: first ? (typeof soundPatchFaderTimers !== 'undefined' ? soundPatchFaderTimers : {}) : {},
+			faderErrorShown: first ? (typeof soundPatchFaderErrorShown !== 'undefined' ? soundPatchFaderErrorShown : false) : false,
+			plan: first ? (typeof soundPlan !== 'undefined' ? soundPlan : soundNewPlan()) : soundNewPlan()
+		};
+		soundWindowSeeded = true;
+	}
+	return soundWindows[id];
+}
+
+function soundWindowFor(el) {
+	var id = soundWindowId(el);
+	return id ? soundWindowSlot(id) : null;
+}
+
+// Scope a lookup to the window. The id is rewritten to an attribute selector so
+// a second window carrying the same inner id is not confused with the first.
+function soundPick(win, selector) {
+	var w = (win && win.jquery) ? win : soundWind(win);
+	if (!w.length) { return $(); }
+	var scoped = String(selector || '').replace(/#([A-Za-z0-9_\-]+)/g, '[id="$1"]');
+	return w.find(scoped);
+}
+
+function soundOpener(timestamp, el) {
 	if (!timestamp) { timestamp = Date.now(); }
 	$.ajax({
 		url: '/manager/sound',
@@ -35,21 +149,22 @@ function soundOpener(timestamp) {
 		data: { timestamp: timestamp, user_agent: navigator.userAgent },
 		success: function(response) {
 			if (!response) { return; }
-			windowMaker(response.window || response);
-			soundBind();
+			var id = (typeof windowMaker === 'function') ? windowMaker(response.window || response) : '';
+			var win = id ? $('#' + id) : soundResolveWindow();
+			soundBind(win);
 			if (typeof jawnosSoundTaskbarMusicMount === 'function') {
-				jawnosSoundTaskbarMusicMount($('#sound_remote_music'));
+				jawnosSoundTaskbarMusicMount(soundPick(win, '#sound_remote_music'));
 			}
 			soundSectionRestore();
 			if (typeof soundAppsPoll == 'function') { soundAppsPoll(); }
-			soundPatchLoad();
-			soundBrowserRefresh().then(soundLoad);
+			soundPatchLoad(win);
+			soundBrowserRefresh().then(function() { soundLoad(win); });
 		}
 	});
 }
 
-function soundNote(text) {
-	$('#sound_note').text(text || '');
+function soundNote(text, win) {
+	soundPick(win, '#sound_note').text(text || '');
 }
 
 function soundSelected(kind) {
@@ -107,8 +222,9 @@ function soundBrowserRefresh() {
 // The browser's own inputs and outputs, the list the old Walkboy panel drew:
 // what a recording or a call captures and plays through (jp.js reads these
 // picks through jawnosDevicePickGet). A press toggles one device per kind.
-function soundMediaRender() {
-	var box = $('#sound_media_list');
+function soundMediaRender(win) {
+	var w = soundResolveWindow(win);
+	var box = soundPick(w, '#sound_media_list');
 	if (!box.length) { return; }
 	if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) {
 		box.html('<p class="sound_empty">' + jawnosT('sound_not_available') + '</p>');
@@ -138,57 +254,61 @@ function soundMediaRender() {
 	});
 }
 
-function soundRender(status) {
+function soundRender(status, win) {
+	var w = soundResolveWindow(win);
+	var st = soundWindowSlot(soundWindowId(w));
+	// The reading is one machine's truth; the render target is this window.
 	soundStatusData = status;
+	soundStatusWindow = st ? st.id : '';
 	var output = (status && status.output) || null;
 	var input = (status && status.input) || null;
 	var input_supported = !!(status && status.input_supported);
 
-	$('#sound_output_list').replaceWith(soundRows((status && status.outputs) || [], 'output'));
-	$('#sound_input_list').replaceWith(soundRows((status && status.inputs) || [], 'input'));
+	soundPick(w, '#sound_output_list').replaceWith(soundRows((status && status.outputs) || [], 'output'));
+	soundPick(w, '#sound_input_list').replaceWith(soundRows((status && status.inputs) || [], 'input'));
 
-	$('#sound_browser_output').text(soundBrowserLabels.output || '—');
-	$('#sound_browser_input').text(soundBrowserLabels.input || '—');
+	soundPick(w, '#sound_browser_output').text(soundBrowserLabels.output || '—');
+	soundPick(w, '#sound_browser_input').text(soundBrowserLabels.input || '—');
 
 	if (!status || !status.ok) {
-		soundNote(jawnosT('sound_not_available'));
+		soundNote(jawnosT('sound_not_available'), w);
 	}
 	else if (!output) {
-		soundNote(jawnosT('sound_no_devices'));
+		soundNote(jawnosT('sound_no_devices'), w);
 	}
 	else {
-		soundNote('');
+		soundNote('', w);
 	}
 
 	var out_volume = output ? Math.max(0, Math.min(100, parseInt(output.volume, 10) || 0)) : 0;
-	var out_slider = $('#sound_output_volume');
+	var out_slider = soundPick(w, '#sound_output_volume');
 	if (!out_slider.is('[data-sound-wheel-pending]')) {
 		out_slider.val(out_volume);
-		$('#sound_output_volume_value').text(out_volume + '%');
+		soundPick(w, '#sound_output_volume_value').text(out_volume + '%');
 	}
 	out_slider.prop('disabled', !output);
-	var out_mute = $('#sound_output_mute');
+	var out_mute = soundPick(w, '#sound_output_mute');
 	var can_mute = !!(output && status.output_mute);
 	out_mute.prop('disabled', !can_mute);
 	out_mute.text(output && output.muted ? jawnosT('sound_muted') : jawnosT('sound_mute'));
 
 	var in_volume = input ? Math.max(0, Math.min(100, parseInt(input.volume, 10) || 0)) : 0;
 	var in_ok = !!(input && input_supported);
-	var in_slider = $('#sound_input_volume');
+	var in_slider = soundPick(w, '#sound_input_volume');
 	if (!in_slider.is('[data-sound-wheel-pending]')) {
 		in_slider.val(in_volume);
-		$('#sound_input_volume_value').text(in_volume + '%');
+		soundPick(w, '#sound_input_volume_value').text(in_volume + '%');
 	}
 	in_slider.prop('disabled', !in_ok);
-	var in_mute = $('#sound_input_mute');
+	var in_mute = soundPick(w, '#sound_input_mute');
 	in_mute.prop('disabled', !in_ok || !(status && status.input_mute));
 	in_mute.text(input && input.muted ? jawnosT('sound_muted') : jawnosT('sound_mute'));
-	$('section[data-kind="input"]').attr('data-unsupported', input_supported ? '0' : '1');
-	soundLevelRender(status);
+	soundPick(w, 'section[data-kind="input"]').attr('data-unsupported', input_supported ? '0' : '1');
+	soundLevelRender(status, w);
 	var profile_signature = JSON.stringify((status && status.profiles) || []);
-	if (profile_signature !== soundProfilesSignature) {
-		soundProfilesSignature = profile_signature;
-		soundProfilesRender(status);
+	if (st && profile_signature !== st.profiles) {
+		st.profiles = profile_signature;
+		soundProfilesRender(status, w);
 	}
 }
 
@@ -203,27 +323,28 @@ function jawnosSoundLevelLabel(level) {
 // would write: an app's profile can hold the house at Silence while the base is
 // Sound, and a dropdown reading "Sound" then would hide the reason the machine
 // is quiet. The base and the app holding the level are named beside it.
-function soundLevelRender(status) {
+function soundLevelRender(status, win) {
+	var w = soundResolveWindow(win);
 	var level = (status && status.level) || 'sound';
 	var house = (status && status.house_level) || level;
 	var override = (status && status.override) || null;
-	var select = $('#sound_level');
+	var select = soundPick(w, '#sound_level');
 	if (select.length && !select.is(':focus')) { select.val(house); }
-	$('#sound_house_level').text(jawnosSoundLevelLabel(house));
-	var by = $('#sound_level_override');
+	soundPick(w, '#sound_house_level').text(jawnosSoundLevelLabel(house));
+	var by = soundPick(w, '#sound_level_override');
 	if (by.length) {
 		by.toggle(!!override);
-		$('#sound_level_override_app').text(override && override.app ? override.app : '');
+		soundPick(w, '#sound_level_override_app').text(override && override.app ? override.app : '');
 	}
-	var base = $('#sound_level_base');
+	var base = soundPick(w, '#sound_level_base');
 	if (base.length) {
 		base.toggle(level !== house);
-		$('#sound_house_setting').text(jawnosSoundLevelLabel(level));
+		soundPick(w, '#sound_house_setting').text(jawnosSoundLevelLabel(level));
 	}
 }
 
-function soundProfilesRender(status) {
-	var box = $('#sound_profiles_list');
+function soundProfilesRender(status, win) {
+	var box = soundPick(win, '#sound_profiles_list');
 	if (!box.length) { return; }
 	box.empty();
 	$.each((status && status.profiles) || [], function(i, profile) {
@@ -243,14 +364,15 @@ function soundProfilesRender(status) {
 	});
 }
 
-function soundLoad() {
-	if (!$('.wind[app="sound"]').length) { return; }
+function soundLoad(win) {
+	var w = soundResolveWindow(win);
+	if (!w.length) { return; }
 	$.ajax({
 		url: '/manager/sound_status',
 		type: 'GET',
 		cache: false,
-		success: soundRender,
-		error: function() { soundNote(jawnosT('sound_not_available')); }
+		success: function(status) { soundRender(status, w); },
+		error: function() { soundNote(jawnosT('sound_not_available'), w); }
 	});
 }
 
@@ -307,74 +429,81 @@ function soundWheelAdjust(input, delta) {
 	}, soundWheelDelay));
 }
 
-function soundSetVolume(kind, volume) {
+function soundSetVolume(kind, volume, win) {
+	var w = soundResolveWindow(win);
 	var device = soundSelected(kind);
 	if (!device) { return; }
 	$.ajax({
 		url: '/manager/sound/volume',
 		type: 'POST',
 		data: { kind: kind, id: device.id, volume: volume },
-		success: soundRender
+		success: function(status) { soundRender(status, w); }
 	});
 }
 
-function soundToggleMute(kind) {
+function soundToggleMute(kind, win) {
+	var w = soundResolveWindow(win);
 	var device = soundSelected(kind);
 	if (!device) { return; }
 	$.ajax({
 		url: '/manager/sound/mute',
 		type: 'POST',
 		data: { kind: kind, id: device.id, mute: device.muted ? 0 : 1 },
-		success: soundRender
+		success: function(status) { soundRender(status, w); }
 	});
 }
 
-function soundSetDefault(kind, id) {
+function soundSetDefault(kind, id, win) {
+	var w = soundResolveWindow(win);
 	$.ajax({
 		url: '/manager/sound/default',
 		type: 'POST',
 		data: { kind: kind, id: id },
-		success: soundRender
+		success: function(status) { soundRender(status, w); }
 	});
 }
 
-function soundSetLevel(level) {
+function soundSetLevel(level, win) {
+	var w = soundResolveWindow(win);
 	$.ajax({
 		url: '/manager/sound/level',
 		type: 'POST',
 		data: { level: level },
-		success: soundRender
+		success: function(status) { soundRender(status, w); }
 	});
 }
 
-function soundSetProfile(app, level) {
+function soundSetProfile(app, level, win) {
 	if (!app) { return; }
+	var w = soundResolveWindow(win);
 	$.ajax({
 		url: '/manager/sound/profile',
 		type: 'POST',
 		data: { app: app, level: level },
-		success: soundRender
+		success: function(status) { soundRender(status, w); }
 	});
 }
 
-function soundBind() {
-	var window_box = $('.wind[app="sound"]');
+function soundBind(win) {
+	var window_box = soundResolveWindow(win);
 	if (!window_box.length || window_box.data('sound_bound')) { return; }
 	window_box.data('sound_bound', 1);
+	soundWindowCurrent = String(window_box.attr('id') || '');
+	var slot = soundWindowFor(window_box);
 	window_box.on('click', '.sound_section_pill', function() {
-		soundSectionShow($(this).attr('data-section'), true);
+		soundSectionShow($(this).attr('data-section'), true, window_box);
 	});
 	window_box.on('input', '#sound_output_volume', function() {
-		$('#sound_output_volume_value').text($(this).val() + '%');
+		soundPick(window_box, '#sound_output_volume_value').text($(this).val() + '%');
 	});
 	window_box.on('change', '#sound_output_volume', function() {
-		soundSetVolume('output', $(this).val());
+		soundSetVolume('output', $(this).val(), window_box);
 	});
 	window_box.on('input', '#sound_input_volume', function() {
-		$('#sound_input_volume_value').text($(this).val() + '%');
+		soundPick(window_box, '#sound_input_volume_value').text($(this).val() + '%');
 	});
 	window_box.on('change', '#sound_input_volume', function() {
-		soundSetVolume('input', $(this).val());
+		soundSetVolume('input', $(this).val(), window_box);
 	});
 	// IO's two sliders and every Apps row carry .sound_slider (the builder adds it),
 	// so one wheel handler serves them all and row rebuilds keep it. A plain class
@@ -384,83 +513,79 @@ function soundBind() {
 		soundWheelEvent(e, $(this));
 	});
 	window_box.on('click', '#sound_output_mute', function() {
-		soundToggleMute('output');
+		soundToggleMute('output', window_box);
 	});
 	window_box.on('click', '#sound_input_mute', function() {
-		soundToggleMute('input');
+		soundToggleMute('input', window_box);
 	});
 	window_box.on('click', '.sound_default', function() {
-		soundSetDefault($(this).attr('data-kind'), $(this).attr('data-id'));
+		soundSetDefault($(this).attr('data-kind'), $(this).attr('data-id'), window_box);
 	});
 	window_box.on('change', '#sound_level', function() {
-		soundSetLevel($(this).val());
+		soundSetLevel($(this).val(), window_box);
 	});
 	window_box.on('change', '#sound_profiles_list .sound_profile_level', function() {
 		var row = $(this).closest('.sound_profile_row');
-		soundSetProfile(row.attr('data-app'), $(this).val());
+		soundSetProfile(row.attr('data-app'), $(this).val(), window_box);
 	});
 	window_box.on('click', '#sound_profile_add', function() {
-		var app = ($('#sound_profile_app').val() || '').replace(/^\s+|\s+$/g, '');
+		var app = (soundPick(window_box, '#sound_profile_app').val() || '').replace(/^\s+|\s+$/g, '');
 		if (!app) { return; }
-		soundSetProfile(app, $('#sound_profile_new_level').val());
-		$('#sound_profile_app').val('');
+		soundSetProfile(app, soundPick(window_box, '#sound_profile_new_level').val(), window_box);
+		soundPick(window_box, '#sound_profile_app').val('');
 	});
 	window_box.on('change', '#sound_manage', function() {
-		soundPatchManage(this.checked);
+		soundPatchManage(this.checked, window_box);
 	});
 	window_box.on('click', '#sound_engine_device_apply', function() {
-		soundPatchDeviceApply();
+		soundPatchDeviceApply(window_box);
 	});
 	window_box.on('click', '#sound_patch_save', function() {
-		soundPatchSave();
+		soundPatchSave(window_box);
 	});
 	window_box.on('click', '#sound_source_add', function() {
-		var id = ($('#sound_source_id').val() || '').replace(/^\s+|\s+$/g, '');
-		var channel = parseInt($('#sound_source_channel').val(), 10);
-		var machine = ($('#sound_source_machine').val() || '').replace(/^\s+|\s+$/g, '');
+		var id = (soundPick(window_box, '#sound_source_id').val() || '').replace(/^\s+|\s+$/g, '');
+		var channel = parseInt(soundPick(window_box, '#sound_source_channel').val(), 10);
+		var machine = (soundPick(window_box, '#sound_source_machine').val() || '').replace(/^\s+|\s+$/g, '');
 		soundPatchAddNode('sources', id, {
-			id: id, label: id, kind: $('#sound_source_kind').val() || 'input',
+			id: id, label: id, kind: soundPick(window_box, '#sound_source_kind').val() || 'input',
 			channel: isNaN(channel) || channel < 0 ? 0 : channel,
 			machine: machine,
 			rate: 48000, channels: 1, latency_ms: 0
-		});
-		$('#sound_source_id').val('');
+		}, window_box);
+		soundPick(window_box, '#sound_source_id').val('');
 	});
 	window_box.on('click', '#sound_sink_add', function() {
-		var id = ($('#sound_sink_id').val() || '').replace(/^\s+|\s+$/g, '');
-		var channel = parseInt($('#sound_sink_channel').val(), 10);
-		var machine = ($('#sound_sink_machine').val() || '').replace(/^\s+|\s+$/g, '');
+		var id = (soundPick(window_box, '#sound_sink_id').val() || '').replace(/^\s+|\s+$/g, '');
+		var channel = parseInt(soundPick(window_box, '#sound_sink_channel').val(), 10);
+		var machine = (soundPick(window_box, '#sound_sink_machine').val() || '').replace(/^\s+|\s+$/g, '');
 		soundPatchAddNode('sinks', id, {
-			id: id, label: id, kind: $('#sound_sink_kind').val() || 'interface',
+			id: id, label: id, kind: soundPick(window_box, '#sound_sink_kind').val() || 'interface',
 			channel: isNaN(channel) || channel < 0 ? 0 : channel,
 			machine: machine,
 			rate: 48000, channels: 2, latency_ms: 0
-		});
-		$('#sound_sink_id').val('');
+		}, window_box);
+		soundPick(window_box, '#sound_sink_id').val('');
 	});
 	window_box.on('click', '#sound_bus_add', function() {
-		var id = ($('#sound_bus_id').val() || '').replace(/^\s+|\s+$/g, '');
-		soundPatchAddNode('buses', id, { id: id, label: id });
-		$('#sound_bus_id').val('');
+		var id = (soundPick(window_box, '#sound_bus_id').val() || '').replace(/^\s+|\s+$/g, '');
+		soundPatchAddNode('buses', id, { id: id, label: id }, window_box);
+		soundPick(window_box, '#sound_bus_id').val('');
 	});
 	window_box.on('click', '#sound_route_add', function() {
-		var from = $('#sound_route_from').val();
-		var to = $('#sound_route_to').val();
-		if (!from || !to || from == to) {
-			soundPatchNote(jawnosT('A route needs two different nodes'));
-			return;
-		}
-		soundPlan.routes = soundPlan.routes || [];
-		soundPlan.routes.push({ from: from, to: to, gain: 1, pan: 0, mute: 0, delay_ms: 0 });
-		soundPatchRender();
+		var from = soundPick(window_box, '#sound_route_from').val();
+		var to = soundPick(window_box, '#sound_route_to').val();
+		soundPatchRouteAdd(from, to, window_box);
 	});
-	if (soundTimer) { clearInterval(soundTimer); }
-	soundTimer = setInterval(function() {
-		if (!window_box.length || !window_box.is(':visible')) {
-			clearInterval(soundTimer);
-			soundTimer = null;
-			return;
-		}
-		soundLoad();
-	}, 20000);
+	if (slot && slot.timer) { clearInterval(slot.timer); }
+	if (slot) {
+		slot.timer = setInterval(function() {
+			if (!$.contains(document.documentElement, window_box[0]) || !window_box.is(':visible')) {
+				clearInterval(slot.timer);
+				slot.timer = null;
+				return;
+			}
+			soundLoad(window_box);
+		}, 20000);
+	}
 }

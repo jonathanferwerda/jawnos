@@ -619,8 +619,8 @@ write_file($log, '');
 
 	my $sections_js = read_file("$root/public/js/manager/sound/02_sections.js");
 	like($sections_js, qr/function soundSectionShow\(/, 'the pills are switched in one place');
-	like($sections_js, qr/localStorage\.setItem\(soundSectionKey, name\)/, 'the chosen section is remembered');
-	like($sections_js, qr/localStorage\.getItem\(soundSectionKey\)/, 'and read back on open');
+	like($sections_js, qr/localStorage\.setItem\(soundSectionStorageKey\(w\), name\)/, 'the chosen section is remembered');
+	like($sections_js, qr/localStorage\.getItem\(soundSectionStorageKey\(w\)\)/, 'and read back on open');
 	like($sections_js, qr/jawnosSoundTaskbarMusicLoad/, 'the Remote pill refreshes its machine list');
 	like(read_file("$root/public/js/manager/sound.js"), qr/soundSectionRestore\(\);/, 'opening Sound restores it');
 	like(read_file("$root/perl/help/topics_apps.pl"), qr/switch tracks from its short queue list/, 'the Sound topic names the Remote list');

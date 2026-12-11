@@ -67,7 +67,7 @@ function networkControllerBeatStop() {
 }
 
 function networkBluetoothError(text) {
-	$('#network_bluetooth_error').text(text || '');
+	networkDom('#network_bluetooth_error').text(text || '');
 }
 
 function networkBluetoothButton(action, label, address) {
@@ -117,10 +117,10 @@ function networkBluetoothRenderList(selector, devices, emptyText) {
 
 function networkRenderBluetooth(data) {
 	data = data || {};
-	var power = $('#network_bluetooth_power');
+	var power = networkDom('#network_bluetooth_power');
 	if (!data.ok) {
 		networkBluetoothError(data.error || networkT('The Bluetooth status could not be read.'));
-		$('#network_bluetooth_status').text('');
+		networkDom('#network_bluetooth_status').text('');
 		power.prop('disabled', true).attr('aria-pressed', 'false');
 		networkBluetoothRenderList('#network_bluetooth_connected', [], networkT('No Bluetooth device is connected.'));
 		networkBluetoothRenderList('#network_bluetooth_paired', [], networkT('No paired Bluetooth devices.'));
@@ -132,11 +132,11 @@ function networkRenderBluetooth(data) {
 	var present = !!adapter.present;
 	var powered = !!adapter.powered;
 	if (!present) {
-		$('#network_bluetooth_status').text(networkT('No Bluetooth adapter found.'));
+		networkDom('#network_bluetooth_status').text(networkT('No Bluetooth adapter found.'));
 	}
 	else {
 		var name = adapter.name || adapter.address || '';
-		$('#network_bluetooth_status').text(
+		networkDom('#network_bluetooth_status').text(
 			networkT('Adapter') + ': ' + name + ' — ' + (powered ? networkT('Powered') : networkT('Off'))
 		);
 	}
@@ -145,7 +145,7 @@ function networkRenderBluetooth(data) {
 		.toggleClass('network_off', present && !powered)
 		.attr('title', powered ? networkT('Turn the adapter off') : networkT('Turn the adapter on'))
 		.text(powered ? networkT('Adapter on') : networkT('Adapter off'));
-	$('#network_bluetooth_scan').prop('disabled', !present || !powered);
+	networkDom('#network_bluetooth_scan').prop('disabled', !present || !powered);
 	networkBluetoothRenderList('#network_bluetooth_connected', data.connected || [],
 		networkT('No Bluetooth device is connected.'));
 	networkBluetoothRenderList('#network_bluetooth_paired', data.paired || [],
@@ -155,13 +155,13 @@ function networkRenderBluetooth(data) {
 }
 
 function networkBluetoothRefresh() {
-	if (!$('#network_app').length || !$('#network_panel_bluetooth').length) { return; }
+	if (!networkDom('#network_app').length || !networkDom('#network_panel_bluetooth').length) { return; }
 	networkGet('bluetooth/status', {}, function(data) { networkRenderBluetooth(data); });
 }
 
 function networkBluetoothMaybeRefresh() {
-	if (!$('#network_app').length || !$('#network_panel_bluetooth').length) { return; }
-	if ($('#network_panel_bluetooth').prop('hidden')) { return; }
+	if (!networkDom('#network_app').length || !networkDom('#network_panel_bluetooth').length) { return; }
+	if (networkDom('#network_panel_bluetooth').prop('hidden')) { return; }
 	networkBluetoothRefresh();
 }
 
@@ -271,7 +271,7 @@ $(document).on('click', '.network_remote_toggle', function (e) {
 });
 
 $(document).ready(function() {
-	if (!$('#network_app').length) { return; }
+	if (!networkDom('#network_app').length) { return; }
 	var tab = 'network';
 	try { tab = localStorage.getItem(network_tab_storage) || 'network'; } catch (error) { tab = 'network'; }
 	networkTabShow(networkTabValid(tab) ? tab : 'network', false);

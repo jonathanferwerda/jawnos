@@ -1,28 +1,30 @@
 // ---- tabs -------------------------------------------------------------------
-function weatherShowTab(name) {
-	var $w = $('.wind[app="weather"]').last();
-	if (!$w.length) { return; }
+function weatherShowTab(name, el) {
+	var $w = weatherWind(el);
+	var st = weatherState($w);
+	if (!$w.length || !st) { return; }
 	$w.find('.weather_tab').removeClass('active').filter('[data-tab="' + name + '"]').addClass('active');
 	$w.find('.weather_panel').hide();
 	$w.find('#weather_' + name + '_panel').show();
-	if (name === 'history' && !weatherHistoryLoaded) { weatherHistoryLoad(); }
+	if (name === 'history' && !st.weatherHistoryLoaded) { weatherHistoryLoad(undefined, $w); }
 	if (name === 'radar' && typeof weatherRadarStart === 'function') {
 		// the canvas needs a laid-out parent; the panel was just shown
-		setTimeout(function() { weatherRadarStart(); }, 30);
+		setTimeout(function() { weatherRadarStart($w); }, 30);
 	}
-	if (name !== 'radar' && typeof weatherRadarStopPlay === 'function') { weatherRadarStopPlay(); }
-	if (name === 'accuracy' && !weatherAccuracyLoaded) { weatherAccuracyLoad(); }
-	if (name === 'automations' && !weatherAutomationLoaded) { weatherAutomationLoad(); }
+	if (name !== 'radar' && typeof weatherRadarStopPlay === 'function') { weatherRadarStopPlay($w); }
+	if (name === 'accuracy' && !st.weatherAccuracyLoaded) { weatherAccuracyLoad(undefined, $w); }
+	if (name === 'automations' && !st.weatherAutomationLoaded) { weatherAutomationLoad(undefined, $w); }
 }
 
 // ---- history ----------------------------------------------------------------
-function weatherHistoryLoad(force) {
-	var $w = $('.wind[app="weather"]').last();
-	if (!$w.length) { return; }
+function weatherHistoryLoad(force, el) {
+	var $w = weatherWind(el);
+	var st = weatherState($w);
+	if (!$w.length || !st) { return; }
 	var range = $w.find('#weather_history_range').val() || '30';
 	var source = $w.find('#weather_history_source').val() || '';
-	var city = weatherLastLocation ? (weatherLastLocation.city || '') : '';
-	var region = weatherLastLocation ? (weatherLastLocation.region || '') : '';
+	var city = st.weatherLastLocation ? (st.weatherLastLocation.city || '') : '';
+	var region = st.weatherLastLocation ? (st.weatherLastLocation.region || '') : '';
 	$w.find('#weather_history_status').text(jawnosT('Loading history…'));
 	$.ajax({
 		url: '/manager/weather/history',
@@ -31,40 +33,42 @@ function weatherHistoryLoad(force) {
 		dataType: 'json',
 		success: function(response) {
 			if (!response || response.error) {
-				weatherHistoryError((response && response.error) || jawnosT('History is unavailable.'));
+				weatherHistoryError((response && response.error) || jawnosT('History is unavailable.'), $w);
 				return;
 			}
-			weatherHistoryRender(response);
+			weatherHistoryRender(response, $w);
 		},
-		error: function() { weatherHistoryError(jawnosT('History is unavailable.')); }
+		error: function() { weatherHistoryError(jawnosT('History is unavailable.'), $w); }
 	});
 }
 
-function weatherHistoryError(message) {
-	var $w = $('.wind[app="weather"]').last();
+function weatherHistoryError(message, el) {
+	var $w = weatherWind(el);
 	$w.find('#weather_history_status').text('');
 	$w.find('#weather_history_note').text(message || '').addClass('weather_warn');
 }
 
-function weatherHistoryRender(data) {
-	var $w = $('.wind[app="weather"]').last();
-	weatherHistoryLoaded = true;
-	weatherHistoryData = data;
+function weatherHistoryRender(data, el) {
+	var $w = weatherWind(el);
+	var st = weatherState($w);
+	if (!st) { return; }
+	st.weatherHistoryLoaded = true;
+	st.weatherHistoryData = data;
 	var days = data.days || [];
 	weatherHistorySourceOptions($w, '#weather_history_source', data.sources || [], data.source || '');
 	var status = data.hours ? (data.hours.length + ' ' + jawnosT('hours')) : (days.length + ' ' + jawnosT('days'));
 	if (data.built_at) { status += ' · ' + jawnosT('Built') + ' ' + weatherTime(data.built_at); }
 	$w.find('#weather_history_status').text(status);
 	$w.find('#weather_history_note').text(data.note || '').removeClass('weather_warn');
-	weatherHistoryPrecipLoad();
-	weatherHistorySpaceChart(data.space_weather || {});
+	weatherHistoryPrecipLoad($w);
+	weatherHistorySpaceChart(data.space_weather || {}, $w);
 	if (data.hours) {
-		weatherHistoryHourChart(data.hours);
-		weatherHistoryHourTable(data.hours);
+		weatherHistoryHourChart(data.hours, $w);
+		weatherHistoryHourTable(data.hours, $w);
 	}
 	else {
-		weatherHistoryChart(days);
-		weatherHistoryTable(days);
+		weatherHistoryChart(days, $w);
+		weatherHistoryTable(days, $w);
 	}
 }
 
@@ -82,8 +86,8 @@ function weatherHistorySourceOptions($w, selector, sources, selected) {
 	if (!select.val() && select.find('option').length) { select.val(select.find('option').first().val()); }
 }
 
-function weatherHistoryChart(days) {
-	var $w = $('.wind[app="weather"]').last();
+function weatherHistoryChart(days, el) {
+	var $w = weatherWind(el);
 	var $chart = $w.find('#weather_history_chart');
 	if (!days || days.length < 2) {
 		$chart.html('<div class="weather_muted" style="padding:8px;">' + weatherEsc(jawnosT('At least two days are needed to draw the history.')) + '</div>');
@@ -132,20 +136,21 @@ function weatherHistoryChart(days) {
 // screen, and this fills in when Open-Meteo answers. A change of range or place
 // supersedes the answer still in flight, so a slow old request cannot paint over
 // the new one.
-var weatherHistoryPrecipSeq = 0;
-function weatherHistoryPrecipLoad() {
-	var $w = $('.wind[app="weather"]').last();
+function weatherHistoryPrecipLoad(el) {
+	var $w = weatherWind(el);
+	var st = weatherState($w);
+	if (!st) { return; }
 	var $chart = $w.find('#weather_history_precip_chart');
 	var $snow = $w.find('#weather_history_snow_chart');
 	if (!$chart.length) { return; }
-	var lat = weatherLastLocation && weatherLastLocation.lat !== undefined ? weatherLastLocation.lat : '';
-	var lon = weatherLastLocation && weatherLastLocation.lon !== undefined ? weatherLastLocation.lon : '';
+	var lat = st.weatherLastLocation && st.weatherLastLocation.lat !== undefined ? st.weatherLastLocation.lat : '';
+	var lon = st.weatherLastLocation && st.weatherLastLocation.lon !== undefined ? st.weatherLastLocation.lon : '';
 	if (lat === '' || lon === '') {
-		weatherHistoryPrecipChart({ days: [], note: jawnosT('Load the current weather first so the rainfall place is known.') });
-		weatherHistorySnowChart({ days: [], snow_note: jawnosT('Load the current weather first so the snowfall place is known.') });
+		weatherHistoryPrecipChart({ days: [], note: jawnosT('Load the current weather first so the rainfall place is known.') }, $w);
+		weatherHistorySnowChart({ days: [], snow_note: jawnosT('Load the current weather first so the snowfall place is known.') }, $w);
 		return;
 	}
-	var seq = ++weatherHistoryPrecipSeq;
+	var seq = ++st.weatherHistoryPrecipSeq;
 	$snow.html('<div class="weather_chart_title">' + weatherEsc(jawnosT('Snowfall')) + ' (cm)</div>'
 		+ '<div class="weather_muted" style="padding:8px;">' + weatherEsc(jawnosT('Loading snowfall\u2026')) + '</div>');
 	$chart.html('<div class="weather_chart_title">' + weatherEsc(jawnosT('Rainfall')) + ' (mm)</div>'
@@ -156,22 +161,22 @@ function weatherHistoryPrecipLoad() {
 		data: { lat: lat, lon: lon, range: $w.find('#weather_history_range').val() || '30' },
 		dataType: 'json',
 		success: function(response) {
-			if (seq !== weatherHistoryPrecipSeq) { return; }
-			weatherHistoryPrecipChart(response || {});
-			weatherHistorySnowChart(response || {});
+			if (seq !== st.weatherHistoryPrecipSeq) { return; }
+			weatherHistoryPrecipChart(response || {}, $w);
+			weatherHistorySnowChart(response || {}, $w);
 		},
 		error: function() {
-			if (seq !== weatherHistoryPrecipSeq) { return; }
-			weatherHistoryPrecipChart({ days: [], note: jawnosT('Rainfall is unavailable right now.') });
-			weatherHistorySnowChart({ days: [], snow_note: jawnosT('Snowfall is unavailable right now.') });
+			if (seq !== st.weatherHistoryPrecipSeq) { return; }
+			weatherHistoryPrecipChart({ days: [], note: jawnosT('Rainfall is unavailable right now.') }, $w);
+			weatherHistorySnowChart({ days: [], snow_note: jawnosT('Snowfall is unavailable right now.') }, $w);
 		}
 	});
 }
 
 // Rainfall is drawn from Open-Meteo's daily grid (the old pages never kept a
 // gauge), with the chance of rain as a line where the endpoint supplies it.
-function weatherHistoryPrecipChart(precip) {
-	var $w = $('.wind[app="weather"]').last();
+function weatherHistoryPrecipChart(precip, el) {
+	var $w = weatherWind(el);
 	var $chart = $w.find('#weather_history_precip_chart');
 	if (!$chart.length) { return; }
 	var days = (precip && precip.days) || [];
@@ -225,8 +230,8 @@ function weatherHistoryPrecipChart(precip) {
 // Snowfall is the same Open-Meteo answer as rainfall: a daily snowfall total in
 // centimetres. It has its own chart because rain and snow are different events,
 // and a day can carry both (sleet) or neither.
-function weatherHistorySnowChart(precip) {
-	var $w = $('.wind[app="weather"]').last();
+function weatherHistorySnowChart(precip, el) {
+	var $w = weatherWind(el);
 	var $chart = $w.find('#weather_history_snow_chart');
 	if (!$chart.length) { return; }
 	var days = (precip && precip.days) || [];
@@ -269,8 +274,8 @@ function weatherHistorySnowChart(precip) {
 
 // The daily Kp and Dst rows Astronomy already records. Kp is the 0-9 planetary
 // index on the left, Dst the ring-current strength in nT on the right.
-function weatherHistorySpaceChart(space) {
-	var $w = $('.wind[app="weather"]').last();
+function weatherHistorySpaceChart(space, el) {
+	var $w = weatherWind(el);
 	var $chart = $w.find('#weather_history_space_chart');
 	if (!$chart.length) { return; }
 	var days = (space && space.days) || [];
@@ -322,8 +327,8 @@ function weatherHistorySpaceChart(space) {
 	$chart.html(title + svg + legend + note);
 }
 
-function weatherHistoryTable(days) {
-	var $w = $('.wind[app="weather"]').last();
+function weatherHistoryTable(days, el) {
+	var $w = weatherWind(el);
 	var $table = $w.find('#weather_history_table');
 	if (!days || !days.length) {
 		$table.html('<div class="weather_muted" style="padding:8px;">' + weatherEsc(jawnosT('No history yet. Press Backfill history.')) + '</div>');
@@ -349,8 +354,8 @@ function weatherHistoryTable(days) {
 	$table.html(html);
 }
 
-function weatherHistoryHourChart(hours) {
-	var $w = $('.wind[app="weather"]').last();
+function weatherHistoryHourChart(hours, el) {
+	var $w = weatherWind(el);
 	var $chart = $w.find('#weather_history_chart');
 	if (!hours || hours.length < 2) {
 		$chart.html('<div class="weather_muted" style="padding:8px;">' + weatherEsc(jawnosT('No hourly readings in the last day.')) + '</div>');
@@ -395,8 +400,8 @@ function weatherHistoryHourChart(hours) {
 	$chart.html(svg);
 }
 
-function weatherHistoryHourTable(hours) {
-	var $w = $('.wind[app="weather"]').last();
+function weatherHistoryHourTable(hours, el) {
+	var $w = weatherWind(el);
 	var $table = $w.find('#weather_history_table');
 	if (!hours || !hours.length) {
 		$table.html('<div class="weather_muted" style="padding:8px;">' + weatherEsc(jawnosT('No hourly readings in the last day.')) + '</div>');
@@ -415,8 +420,9 @@ function weatherHistoryHourTable(hours) {
 	$table.html(html);
 }
 
-function weatherHistoryBackfill() {
-	var $w = $('.wind[app="weather"]').last();
+function weatherHistoryBackfill(el) {
+	var $w = weatherWind(el);
+	var st = weatherState($w);
 	var button = $w.find('#weather_history_backfill');
 	if (button.prop('disabled')) { return; }
 	button.prop('disabled', true);
@@ -426,28 +432,30 @@ function weatherHistoryBackfill() {
 		type: 'POST',
 		data: { timestamp: Date.now() },
 		dataType: 'json',
-		success: function(response) {
+			success: function(response) {
 			if (!response || !response.ok) {
-				weatherHistoryError((response && response.error) || jawnosT('The backfill failed.'));
+				weatherHistoryError((response && response.error) || jawnosT('The backfill failed.'), $w);
 				return;
 			}
 			var n = 0;
 			var sources = response.sources || [];
 			for (var i = 0; i < sources.length; i++) { n += sources[i].days || 0; }
 			$w.find('#weather_history_status').text(jawnosT('Backfilled') + ' ' + n + ' ' + jawnosT('days') + '.');
-			weatherHistoryLoaded = false;
-			weatherHistoryLoad();
+			if (st) { st.weatherHistoryLoaded = false; }
+			weatherHistoryLoad(undefined, $w);
 		},
-		error: function() { weatherHistoryError(jawnosT('The backfill failed.')); },
+		error: function() { weatherHistoryError(jawnosT('The backfill failed.'), $w); },
 		complete: function() { button.prop('disabled', false); }
 	});
 }
 
 // ---- forecast accuracy ------------------------------------------------------
-function weatherAccuracyLoad(force) {
-	var $w = $('.wind[app="weather"]').last();
-	if (!weatherLastLocation || weatherLastLocation.lat === undefined || weatherLastLocation.lon === undefined) {
-		weatherAccuracyError(jawnosT('Load the current weather first so the forecast location is known.'));
+function weatherAccuracyLoad(force, el) {
+	var $w = weatherWind(el);
+	var st = weatherState($w);
+	if (!st) { return; }
+	if (!st.weatherLastLocation || st.weatherLastLocation.lat === undefined || st.weatherLastLocation.lon === undefined) {
+		weatherAccuracyError(jawnosT('Load the current weather first so the forecast location is known.'), $w);
 		return;
 	}
 	var range = $w.find('#weather_accuracy_range').val() || '30';
@@ -459,35 +467,37 @@ function weatherAccuracyLoad(force) {
 		data: {
 			range: range,
 			source: source,
-			city: weatherLastLocation.city || '',
-			region: weatherLastLocation.region || '',
-			lat: weatherLastLocation.lat,
-			lon: weatherLastLocation.lon
+			city: st.weatherLastLocation.city || '',
+			region: st.weatherLastLocation.region || '',
+			lat: st.weatherLastLocation.lat,
+			lon: st.weatherLastLocation.lon
 		},
 		dataType: 'json',
 		success: function(response) {
 			if (!response || response.error) {
-				weatherAccuracyError((response && response.error) || jawnosT('Accuracy is unavailable.'));
+				weatherAccuracyError((response && response.error) || jawnosT('Accuracy is unavailable.'), $w);
 				return;
 			}
-			weatherAccuracyRender(response);
+			weatherAccuracyRender(response, $w);
 		},
-		error: function() { weatherAccuracyError(jawnosT('Accuracy is unavailable.')); }
+		error: function() { weatherAccuracyError(jawnosT('Accuracy is unavailable.'), $w); }
 	});
 }
 
-function weatherAccuracyError(message) {
-	var $w = $('.wind[app="weather"]').last();
+function weatherAccuracyError(message, el) {
+	var $w = weatherWind(el);
 	$w.find('#weather_accuracy_status').text('');
 	$w.find('#weather_accuracy_note').text(message || '').addClass('weather_warn');
 	$w.find('#weather_accuracy_summary').empty();
 	$w.find('#weather_accuracy_detail').empty();
 }
 
-function weatherAccuracyRender(data) {
-	var $w = $('.wind[app="weather"]').last();
-	weatherAccuracyLoaded = true;
-	weatherAccuracyData = data;
+function weatherAccuracyRender(data, el) {
+	var $w = weatherWind(el);
+	var st = weatherState($w);
+	if (!st) { return; }
+	st.weatherAccuracyLoaded = true;
+	st.weatherAccuracyData = data;
 	weatherAccuracySourceOptions($w, data.sources || [], data.source || '');
 	var status = (data.forecast_days || 0) + ' ' + jawnosT('dates compared');
 	$w.find('#weather_accuracy_status').text(status);
@@ -514,7 +524,7 @@ function weatherAccuracyRender(data) {
 	}
 	html += '</tbody></table>';
 	$w.find('#weather_accuracy_summary').html(html);
-	weatherAccuracyDetailRender(data);
+	weatherAccuracyDetailRender(data, $w);
 }
 
 function weatherAccuracySourceOptions($w, sources, selected) {
@@ -530,8 +540,8 @@ function weatherAccuracySourceOptions($w, sources, selected) {
 	if (!select.val() && select.find('option').length) { select.val(select.find('option').first().val()); }
 }
 
-function weatherAccuracyDetailRender(data) {
-	var $w = $('.wind[app="weather"]').last();
+function weatherAccuracyDetailRender(data, el) {
+	var $w = weatherWind(el);
 	var $detail = $w.find('#weather_accuracy_detail');
 	var lead = $w.find('#weather_accuracy_lead').val() || '1';
 	var rows = (data.detail || []).filter(function(r) { return r.forecasts && r.forecasts[lead]; });

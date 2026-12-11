@@ -1,0 +1,78 @@
+# One window per app, across the house
+
+**Status:** the window layer already lets one desk hold its own copy of an app (the desk is part of
+the window's identity, save key and restore key). The remaining work is per-app: each app's state
+must be keyed to its window, not the page. Gallery, the IDE, the Editor and the coding chat are done;
+Music has per-window view state but one player. This file tracks the rest.
+
+## The recipe
+
+Every app is converted the same way; a change is one app (or a small sibling group) at a time.
+
+1. **Resolve the window.** Every entry point takes (or finds) the `.wind` element: an element, a
+   jQuery object, the window id `window_<timestamp>`, or the opener's `timestamp`. A
+   `window_<timestamp>` id is unique for the page's life.
+2. **Key the state.** Move module-level state for that app into a map keyed by the `.wind` id
+   (`galleryWindows`, `ideStates`, `editorStates`, `musicWindows`). The first window may adopt the
+   old globals so a single window behaves exactly as before.
+3. **Scope the DOM.** Replace `document.getElementById('app')` and `$('#app')` with a lookup inside
+   the window (`$win.find('.app_root')`), adding a scoping class in the template if the id is not
+   enough. Two windows may carry the same inner id; the scoped query is what keeps them apart.
+4. **Leave the shared truth shared.** Server records, a person's settings, a global unlock grant and
+   one audio/network connection stay page-wide; say so in a comment. The goal is independent
+   *windows/views*, not two edits to one record.
+5. **Preserve the restore.** A window restored from a saved record is opened by
+   `appWindowOpenerNow` with its desk and timestamp; the opener must pass that through so the app
+   resolves the right window. A bespoke opener that mints its own window id is fine as long as it
+   uses the stamp it was handed.
+6. **Test it.** `perl scripts/tests_for.pl <files> --run`; the app's existing tests must stay green.
+   Add an assertion that the app keys state by the window and scopes its lookups.
+
+## Done
+
+| App | Key | Notes |
+| --- | --- | --- |
+| Terminal, Folders, Now | own instance id | several windows already |
+| Marker | canvas | resets when the canvas changes |
+| Gallery | `galleryWindows[win id]` | `public/js/images.js` |
+| IDE, Editor, coding chat | `ideStates` / `editorStates` | agent chat rail kept trunk (singleton) |
+| Music | `musicWindows` | view/scroll only; one player |
+
+## Inventory (start menu order)
+
+`terminal folders clock calendar notes tasks weather health budget market measures travel mailbox email chat pen store warehouse people gallery music ide editor marker studio stage sound power network security intelligence help handbook embedded configure notifications console keyboard calculator camera scan browser office packages controllers relational cards twirl minesweeper pipedream synth display phone remote_control`
+
+Status: `done`, `batch 1`, `batch 2`, `batch 3`, `todo`, or `stateless` (a window with almost no
+client state, so nothing to key).
+
+| App | Files (JS / template) | Status |
+| --- | --- | --- |
+| weather | `manager/weather*.js`, `apps/weather*` | done |
+| power | `manager/power.js`, `apps/power*` | todo (not started) |
+| sound | `manager/sound.js`, `apps/sound*` | done |
+| network | `manager/network.js`, `apps/network*` | done |
+| health | `manager/health*.js`, `apps/health*` | done |
+| budget | `manager/budget*.js`, `apps/budget*` | done |
+| travel | `travel.js`, `apps/travel*` | batch 2 |
+| measures | `manager/measures.js` | batch 2 |
+| market | `manager/market.js`, `apps/market*` | batch 3 |
+| store | `manager/stored.js`, `apps/store*` | batch 3 |
+| warehouse | `manager/warehouse.js` | batch 3 |
+| people | `manager/people*.js` | batch 3 |
+| notes | `manager/notes.js` | batch 3 |
+| tasks | `manager/tasks.js` | batch 3 |
+| mailbox/email/chat/pen | `mail*.js` | batch 4 |
+| phone | `manager/phone.js` | batch 4 |
+| clock/calendar | `manager/clock*.js` | batch 4 |
+| studio/stage | `manager/studio.js`, `stage*.js` | batch 5 |
+| cards/twirl/minesweeper/pipedream | games | batch 5 |
+| camera/scan/browser/office | capture/embed | batch 5 |
+| synth/display/relational | | batch 5 |
+| terminal/folders/marker/gallery/ide/editor/music | | done |
+| security/help/handbook/embedded/configure/notifications/console/keyboard/calculator/packages/controllers/intelligence | | stateless or one-shot; verify only |
+
+## Batching
+
+Three disjoint batches run in parallel per landing, one subagent per batch, then the scoped picker
+and the landing queue. A batch owns its app JS and templates only; it never edits `windows.js`,
+`shell_workspaces.js` or another app's files. After each landing, flip the status in this table.

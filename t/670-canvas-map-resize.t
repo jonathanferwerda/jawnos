@@ -45,7 +45,7 @@ like($engine, qr/if \(canvas\.width !== w\)/, 'the width is only reassigned when
 like($engine, qr/if \(canvas\.height !== h\)/, 'the height is only reassigned when it changes');
 
 # ---- the consumers draw through that engine ---------------------------------
-like($picker, qr/window\.jawnosMap\.create\('weather_map_canvas'/, 'the weather picker uses the engine');
+like($picker, qr/window\.jawnosMap\.create\(map_id/, 'the weather picker uses the engine');
 like($distance, qr/window\.jawnosMap\.create\(canvas\.id/, 'appointment distance uses the engine');
 like($home, qr/window\.jawnosMap\.create\(canvas\.id/, 'the home plate map uses the engine');
 like($travel, qr/window\.jawnosMap\.create\('travel_campus'/, 'travel uses the engine');
@@ -56,8 +56,8 @@ like($home, qr/homePlateTraceWater\(\{ canvas: st\.map\.canvas/, 'the editor han
 # ---- the radar's second path is gone ----------------------------------------
 unlike($radar, qr/new ResizeObserver/, 'the radar no longer installs a second observer');
 unlike($radar, qr/resize\.weatherRadar/, 'the radar no longer has its own window resize handler');
-like($radar, qr/window\.jawnosMap\.create\('weather_radar_canvas'/, 'the radar canvas is the engine canvas the watcher covers');
-like($radar, qr/function weatherRadarSafeDraw\(\)/, 'the radar keeps safe draw for its tile/layer callbacks');
+like($radar, qr/window\.jawnosMap\.create\(map_id/, 'the radar canvas is the engine canvas the watcher covers');
+like($radar, qr/function weatherRadarSafeDraw\(R\)/, 'the radar keeps safe draw for its tile/layer callbacks');
 
 # ---- the picker's container-derived height cannot feed back -----------------
 like($style, qr/#weather_map_canvas\s*\{[^}]*height:\s*0;/s,

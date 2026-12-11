@@ -6,8 +6,11 @@
 // Playing now says so. The section refreshes every two seconds only while it is
 // the visible pill, and a slider posts once it is released, or once the wheel
 // over it settles.
+//
+// The mixer is one house reading, but each Sound window draws and polls its own
+// copy: the Apps clock is kept on the window's slot and every lookup is scoped
+// to that window, so two windows do not share a list or a timer.
 
-var soundAppsTimer = null;
 var soundAppsLevelStops = ['passive', 'sound', 'quiet', 'mute', 'silence'];
 
 function soundAppsClamp(value) {
@@ -113,7 +116,8 @@ function soundAppsGroup(box, rows, emptyText) {
 	soundAppsFill(box, rows);
 }
 
-function soundAppsRender(data) {
+function soundAppsRender(data, win) {
+	var w = soundResolveWindow(win);
 	data = data || {};
 	var channels = data.channels || {};
 	var channelRows = [];
@@ -126,7 +130,7 @@ function soundAppsRender(data) {
 				channel.volume, channel.muted ? 1 : 0, { name: name })
 		});
 	});
-	soundAppsGroup($('#sound_apps_channels'), channelRows, 'No house channels');
+	soundAppsGroup(soundPick(w, '#sound_apps_channels'), channelRows, 'No house channels');
 
 	var appRows = [];
 	$.each(data.apps || [], function(i, app) {
@@ -138,7 +142,7 @@ function soundAppsRender(data) {
 				soundAppsSliderFromLevel(level), null, { name: app.name, level: level })
 		});
 	});
-	soundAppsGroup($('#sound_apps_apps'), appRows, 'No apps have a window open on this machine');
+	soundAppsGroup(soundPick(w, '#sound_apps_apps'), appRows, 'No apps have a window open on this machine');
 
 	var playbackRows = [];
 	$.each(data.playback || [], function(i, stream) {
@@ -157,7 +161,7 @@ function soundAppsRender(data) {
 				stream.volume, stream.mute ? 1 : 0, { id: stream.id })
 		});
 	});
-	soundAppsGroup($('#sound_apps_playback'), playbackRows, 'Nothing is playing');
+	soundAppsGroup(soundPick(w, '#sound_apps_playback'), playbackRows, 'Nothing is playing');
 
 	var recordingRows = [];
 	$.each(data.recording || [], function(i, stream) {
@@ -175,65 +179,70 @@ function soundAppsRender(data) {
 				stream.volume, stream.mute ? 1 : 0, { id: stream.id })
 		});
 	});
-	soundAppsGroup($('#sound_apps_recording'), recordingRows, 'Nothing is recording');
+	soundAppsGroup(soundPick(w, '#sound_apps_recording'), recordingRows, 'Nothing is recording');
 }
 
-function soundAppsNote(text) {
-	var box = $('#sound_apps_note');
+function soundAppsNote(text, win) {
+	var box = soundPick(win, '#sound_apps_note');
 	if (box.length) { box.text(text || ''); }
 }
 
-function soundAppsSectionActive() {
-	var section = $('#sound_section_apps');
-	return section.length > 0 && section.hasClass('is-active')
-		&& $('.wind[app="sound"]').is(':visible');
+function soundAppsSectionActive(win) {
+	var w = soundResolveWindow(win);
+	var section = soundPick(w, '#sound_section_apps');
+	return section.length > 0 && section.hasClass('is-active') && w.is(':visible');
 }
 
-function soundAppsLoad() {
-	if (!soundAppsSectionActive()) { return; }
+function soundAppsLoad(win) {
+	var w = soundResolveWindow(win);
+	if (!soundAppsSectionActive(w)) { return; }
 	$.ajax({
 		url: '/manager/sound/apps',
 		type: 'GET',
 		cache: false,
 		success: function(response) {
-			soundAppsNote('');
-			soundAppsRender(response || {});
+			soundAppsNote('', w);
+			soundAppsRender(response || {}, w);
 		},
-		error: function() { soundAppsNote(jawnosT('sound_not_available')); }
+		error: function() { soundAppsNote(jawnosT('sound_not_available'), w); }
 	});
 }
 
 // The two-second clock belongs to the Apps pill. Leaving the pill or closing
 // the window stops it on the next tick, so a hidden section costs no requests.
-function soundAppsPoll() {
-	if (soundAppsTimer) { clearInterval(soundAppsTimer); soundAppsTimer = null; }
-	if (!soundAppsSectionActive()) { return; }
-	soundAppsLoad();
-	soundAppsTimer = setInterval(function() {
-		if (!soundAppsSectionActive()) { soundAppsPoll(); return; }
-		soundAppsLoad();
+// Each window keeps its own clock on its slot.
+function soundAppsPoll(win) {
+	var w = soundResolveWindow(win);
+	var st = soundWindowFor(w);
+	if (st && st.appsTimer) { clearInterval(st.appsTimer); st.appsTimer = null; }
+	if (!st || !soundAppsSectionActive(w)) { return; }
+	soundAppsLoad(w);
+	st.appsTimer = setInterval(function() {
+		if (!soundAppsSectionActive(w)) { soundAppsPoll(w); return; }
+		soundAppsLoad(w);
 	}, 2000);
 }
 
-function soundAppsPost(payload) {
+function soundAppsPost(payload, win) {
+	var w = soundResolveWindow(win);
 	$.ajax({
 		url: '/manager/sound/app',
 		type: 'POST',
 		data: payload,
 		success: function(response) {
 			if (response && response.ok === 0) {
-				soundAppsNote(response.error || jawnosT('sound_not_available'));
+				soundAppsNote(response.error || jawnosT('sound_not_available'), w);
 				return;
 			}
-			soundAppsNote('');
+			soundAppsNote('', w);
 			if (response && (response.channels || response.apps || response.playback || response.recording)) {
-				soundAppsRender(response);
+				soundAppsRender(response, w);
 			}
 			else {
-				soundAppsLoad();
+				soundAppsLoad(w);
 			}
 		},
-		error: function() { soundAppsNote(jawnosT('sound_not_available')); }
+		error: function() { soundAppsNote(jawnosT('sound_not_available'), w); }
 	});
 }
 
@@ -245,7 +254,8 @@ function soundAppsRowTarget(row) {
 }
 
 $(document).on('click', '.wind[app="sound"] .sound_section_pill', function() {
-	setTimeout(soundAppsPoll, 0);
+	var win = soundWind(this);
+	setTimeout(function() { soundAppsPoll(win); }, 0);
 });
 
 $(document).on('input', '.sound_apps_slider', function() {
@@ -266,12 +276,12 @@ $(document).on('change', '.sound_apps_slider', function() {
 	var payload = soundAppsRowTarget(row);
 	payload.volume = value;
 	if (payload.kind == 'app') { payload.level = soundAppsLevelFromSlider(value); }
-	soundAppsPost(payload);
+	soundAppsPost(payload, soundWind(this));
 });
 
 $(document).on('click', '#sound_section_apps .sound_apps_mute', function() {
 	var row = $(this).closest('.sound_apps_row');
 	var payload = soundAppsRowTarget(row);
 	payload.muted = row.attr('data-muted') == '1' ? 0 : 1;
-	soundAppsPost(payload);
+	soundAppsPost(payload, soundWind(this));
 });

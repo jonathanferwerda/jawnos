@@ -29,22 +29,24 @@ function healthProfileNote(profile) {
 }
 
 $(document).on('click', '#health_profile_save', function() {
+	var win = healthWindowFor(this);
+	var root = healthSelect(win, '#health');
 	var current = {};
-	try { current = JSON.parse($('#health').attr('data-profile') || '{}') || {}; } catch (e) { current = {}; }
+	try { current = JSON.parse(root.attr('data-profile') || '{}') || {}; } catch (e) { current = {}; }
 	var units = current.units || {};
 	var profile = {
 		kind: 'profile',
-		sex: $('#health_profile_sex').val() || 'neutral',
-		age: $('#health_profile_age').val() || '',
-		height: $('#health_profile_height').val() || '',
-		weight: $('#health_profile_weight').val() || '',
-		shoulders: $('#health_profile_shoulders').val() || '',
-		hips: $('#health_profile_hips').val() || '',
-		pant_length: $('#health_profile_pant_length').val() || '',
+		sex: healthSelect(win, '#health_profile_sex').val() || 'neutral',
+		age: healthSelect(win, '#health_profile_age').val() || '',
+		height: healthSelect(win, '#health_profile_height').val() || '',
+		weight: healthSelect(win, '#health_profile_weight').val() || '',
+		shoulders: healthSelect(win, '#health_profile_shoulders').val() || '',
+		hips: healthSelect(win, '#health_profile_hips').val() || '',
+		pant_length: healthSelect(win, '#health_profile_pant_length').val() || '',
 		height_unit: units.height || '',
 		weight_unit: units.weight || '',
 		length_unit: units.length || '',
-		unlock: $('#health').attr('unlock') || '',
+		unlock: root.attr('unlock') || '',
 		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
 		browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
 	};
@@ -52,15 +54,15 @@ $(document).on('click', '#health_profile_save', function() {
 		if (!r || !r.ok || !r.profile) { return; }
 		var p = r.profile;
 		var d = p.display || {};
-		$('#health').attr('data-profile', JSON.stringify(p));
-		$('#health_profile_sex').val(p.sex);
-		$('#health_profile_age').val(p.age);
-		$('#health_profile_height').val(d.height || '');
-		$('#health_profile_weight').val(d.weight || '');
-		$('#health_profile_shoulders').val(d.shoulders || '');
-		$('#health_profile_hips').val(d.hips || '');
-		$('#health_profile_pant_length').val(d.pant_length || '');
-		$('#health_profile_source').text(healthProfileNote(p));
-		if (typeof healthDrawFigure === 'function') { healthDrawFigure(); }
+		root.attr('data-profile', JSON.stringify(p));
+		healthSelect(win, '#health_profile_sex').val(p.sex);
+		healthSelect(win, '#health_profile_age').val(p.age);
+		healthSelect(win, '#health_profile_height').val(d.height || '');
+		healthSelect(win, '#health_profile_weight').val(d.weight || '');
+		healthSelect(win, '#health_profile_shoulders').val(d.shoulders || '');
+		healthSelect(win, '#health_profile_hips').val(d.hips || '');
+		healthSelect(win, '#health_profile_pant_length').val(d.pant_length || '');
+		healthSelect(win, '#health_profile_source').text(healthProfileNote(p));
+		if (typeof healthDrawFigure === 'function') { healthDrawFigure(win); }
 	}, 'json');
 });

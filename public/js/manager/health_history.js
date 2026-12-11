@@ -1,57 +1,63 @@
 /* History animation for Health. health.js calls healthPillChanged on every pill
-   change and reads healthGlowProvider when it draws the body; this file fills
-   both.
+   change and reads the window's glow provider when it draws the body; this file
+   fills both.
 
    The History pill gets a play/pause button, a scrub slider and a time label.
-   While its playhead runs, healthGlowProvider returns only the experiences the
+   While its playhead runs, the provider returns only the experiences the
    playhead has reached, so the glows accumulate across the selected span.
+   Every piece of that playback - the timer, the playhead, the last visible
+   signature - belongs to one window and lives in its healthState() under the
+   `.wind` id. The experiences themselves are the server's record and stay
+   page-wide.
 
    The whole template is re-rendered on an unlock, so the controls are rebuilt
    from healthPillChanged whenever they are missing; every handler is delegated
    from the document so a rebuild never leaves a stale one behind. */
 
-// The playhead is an absolute timestamp (ms). A null playhead means "show every
-// experience", which is what a non-History pill wants.
-var healthAnimTimer = null;
-var healthAnimPlaying = false;
-var healthAnimPlayhead = null;
-var healthAnimFrom = 0;
-var healthAnimTo = 0;
-var healthAnimStartedAt = 0;
-var healthAnimLastSig = null;
 // A full span takes about eight seconds, whatever the span is.
 var healthAnimDurationMs = 8000;
 var healthAnimTickMs = 60;
 
-function healthAnimEnabled() {
-	return $('#health').length > 0;
+function healthAnimState(win) {
+	return healthState(healthWindowFor(win)) || healthScratchState();
+}
+
+function healthAnimEnabled(win) {
+	var w = healthWind(win);
+	return w.length > 0 && healthSelect(w, '#health').length > 0;
 }
 
 // The page's "now" is fixed by the server on data-now; fall back to the clock
 // only if it is missing.
-function healthAnimNow() {
-	var root = $('#health');
+function healthAnimNow(win) {
+	var root = healthSelect(win, '#health');
 	if (!root.length) { return 0; }
 	return parseInt(root.attr('data-now') || '0', 10) || Date.now();
 }
 
-function healthAnimRange() {
-	var now = healthAnimNow();
-	var span = healthSpanMs[healthSpan] || healthSpanMs.day;
+function healthAnimRange(win) {
+	var now = healthAnimNow(win);
+	var st = healthAnimState(win);
+	var span = healthSpanMs[st.healthSpan] || healthSpanMs.day;
 	return { start: now - span, end: now };
 }
 
-function healthAnimStopTimer() {
-	if (healthAnimTimer) { clearInterval(healthAnimTimer); healthAnimTimer = null; }
+function healthAnimStopTimer(win) {
+	var st = healthState(healthWind(win));
+	if (st && st.healthAnimTimer) {
+		clearInterval(st.healthAnimTimer);
+		st.healthAnimTimer = null;
+	}
 }
 
 // The experiences inside the selected span that the playhead has reached. The
 // lower bound keeps an old record from showing up before the span begins; the
 // upper bound is the playhead itself.
-function healthAnimVisible() {
-	var ph = healthAnimPlayhead;
+function healthAnimVisible(win) {
+	var st = healthAnimState(win);
+	var ph = st.healthAnimPlayhead;
 	if (ph === null || ph === undefined) { return healthExperiences.slice(); }
-	var r = healthAnimRange();
+	var r = healthAnimRange(win);
 	var out = [];
 	$.each(healthExperiences, function(i, e) {
 		var ts = parseFloat(e.ts) || 0;
@@ -61,9 +67,9 @@ function healthAnimVisible() {
 }
 
 // healthDrawFigure calls this instead of reading healthExperiences directly.
-function healthAnimProvider() {
-	if (!healthAnimEnabled()) { return []; }
-	return healthAnimVisible();
+function healthAnimProvider(win) {
+	if (!healthAnimEnabled(win)) { return []; }
+	return healthAnimVisible(win);
 }
 
 function healthAnimSignature(list) {
@@ -76,39 +82,41 @@ function healthAnimSignature(list) {
 
 // Redraw only when crossing an experience changes the visible set, not on every
 // animation frame.
-function healthAnimRedrawIfChanged() {
-	if (!healthAnimEnabled()) { return; }
-	var sig = healthAnimSignature(healthAnimVisible());
-	if (sig === healthAnimLastSig) { return; }
-	healthAnimLastSig = sig;
-	healthDrawFigure();
+function healthAnimRedrawIfChanged(win) {
+	if (!healthAnimEnabled(win)) { return; }
+	var st = healthAnimState(win);
+	var sig = healthAnimSignature(healthAnimVisible(win));
+	if (sig === st.healthAnimLastSig) { return; }
+	st.healthAnimLastSig = sig;
+	healthDrawFigure(win);
 }
 
-function healthAnimSyncUi() {
-	if (!healthAnimEnabled()) { return; }
-	if (healthAnimPlayhead !== null && healthAnimPlayhead !== undefined) {
-		var r = healthAnimRange();
-		var range = $('#health_playhead');
+function healthAnimSyncUi(win) {
+	if (!healthAnimEnabled(win)) { return; }
+	var st = healthAnimState(win);
+	if (st.healthAnimPlayhead !== null && st.healthAnimPlayhead !== undefined) {
+		var r = healthAnimRange(win);
+		var range = healthSelect(win, '#health_playhead');
 		if (range.length && r.end > r.start) {
-			var frac = (healthAnimPlayhead - r.start) / (r.end - r.start);
+			var frac = (st.healthAnimPlayhead - r.start) / (r.end - r.start);
 			range.val(Math.round(healthClamp(frac, 0, 1) * 1000));
 		}
-		var time = $('#health_anim_time');
+		var time = healthSelect(win, '#health_anim_time');
 		if (time.length) {
 			var when = '';
-			try { when = new Date(parseInt(healthAnimPlayhead, 10)).toLocaleString(); } catch (e) {}
+			try { when = new Date(parseInt(st.healthAnimPlayhead, 10)).toLocaleString(); } catch (e) {}
 			time.text(when);
 		}
 	}
-	var play = $('#health_play');
-	if (play.length) { play.text(healthAnimPlaying ? healthT('Pause') : healthT('Play')); }
+	var play = healthSelect(win, '#health_play');
+	if (play.length) { play.text(st.healthAnimPlaying ? healthT('Pause') : healthT('Play')); }
 }
 
 // Build the controls if a re-render (or the first visit) left them missing.
-function healthAnimEnsureControls() {
-	var panel = $('#health_history');
+function healthAnimEnsureControls(win) {
+	var panel = healthSelect(win, '#health_history');
 	if (!panel.length) { return false; }
-	if ($('#health_anim').length) { return true; }
+	if (healthSelect(win, '#health_anim').length) { return true; }
 	var bar = $('<div class="health_actions" id="health_anim"></div>');
 	bar.attr('style', 'align-items:center;flex-wrap:nowrap');
 	var play = $('<button type="button" class="health_action" id="health_play"></button>');
@@ -118,51 +126,57 @@ function healthAnimEnsureControls() {
 	range.attr('aria-label', healthT('Time playhead'));
 	var time = $('<span class="health_time" id="health_anim_time"></span>');
 	bar.append(play).append(range).append(time);
-	var list = panel.find('#health_history_list');
+	var list = healthSelect(win, '#health_history_list');
 	if (list.length) { bar.insertBefore(list); }
 	else { panel.append(bar); }
 	return true;
 }
 
-function healthAnimStart() {
-	if (!healthAnimEnabled()) { healthAnimStopTimer(); return; }
-	var r = healthAnimRange();
+function healthAnimStart(win) {
+	var w = healthWind(win);
+	if (!healthAnimEnabled(w)) { healthAnimStopTimer(w); return; }
+	var st = healthAnimState(w);
+	var r = healthAnimRange(w);
 	// Starting from the end (the default) replays the span from its beginning;
 	// starting mid-span resumes from the playhead.
-	if (healthAnimPlayhead === null || healthAnimPlayhead === undefined
-		|| healthAnimPlayhead >= r.end) {
-		healthAnimPlayhead = r.start;
+	if (st.healthAnimPlayhead === null || st.healthAnimPlayhead === undefined
+		|| st.healthAnimPlayhead >= r.end) {
+		st.healthAnimPlayhead = r.start;
 	}
-	healthAnimFrom = healthAnimPlayhead;
-	healthAnimTo = r.end;
-	healthAnimStartedAt = Date.now();
-	healthAnimPlaying = true;
-	healthAnimLastSig = null;
-	healthAnimSyncUi();
-	healthAnimRedrawIfChanged();
-	healthAnimStopTimer();
-	healthAnimTimer = setInterval(healthAnimTick, healthAnimTickMs);
+	st.healthAnimFrom = st.healthAnimPlayhead;
+	st.healthAnimTo = r.end;
+	st.healthAnimStartedAt = Date.now();
+	st.healthAnimPlaying = true;
+	st.healthAnimLastSig = null;
+	healthAnimSyncUi(w);
+	healthAnimRedrawIfChanged(w);
+	healthAnimStopTimer(w);
+	st.healthAnimTimer = setInterval(function() { healthAnimTick(w); }, healthAnimTickMs);
 }
 
-function healthAnimPause() {
-	healthAnimStopTimer();
-	healthAnimPlaying = false;
-	healthAnimSyncUi();
+function healthAnimPause(win) {
+	var w = healthWind(win);
+	var st = healthAnimState(w);
+	healthAnimStopTimer(w);
+	st.healthAnimPlaying = false;
+	healthAnimSyncUi(w);
 }
 
-function healthAnimTick() {
+function healthAnimTick(win) {
+	var w = healthWind(win);
 	// The window may have closed while the timer ran.
-	if (!healthAnimEnabled()) { healthAnimPause(); return; }
-	var r = healthAnimRange();
+	if (!healthAnimEnabled(w)) { healthAnimPause(w); return; }
+	var st = healthAnimState(w);
+	var r = healthAnimRange(w);
 	var span = r.end - r.start;
-	if (span <= 0) { healthAnimPause(); return; }
+	if (span <= 0) { healthAnimPause(w); return; }
 	var rate = span / healthAnimDurationMs;
-	var ph = healthAnimFrom + (Date.now() - healthAnimStartedAt) * rate;
-	if (ph > healthAnimTo) { ph = healthAnimTo; }
-	healthAnimPlayhead = ph;
-	healthAnimSyncUi();
-	healthAnimRedrawIfChanged();
-	if (ph >= healthAnimTo) { healthAnimPause(); }
+	var ph = st.healthAnimFrom + (Date.now() - st.healthAnimStartedAt) * rate;
+	if (ph > st.healthAnimTo) { ph = st.healthAnimTo; }
+	st.healthAnimPlayhead = ph;
+	healthAnimSyncUi(w);
+	healthAnimRedrawIfChanged(w);
+	if (ph >= st.healthAnimTo) { healthAnimPause(w); }
 }
 
 // health.js calls this on every pill change. History installs the animation and
@@ -171,54 +185,64 @@ function healthAnimTick() {
 //
 // Nothing here starts playback on its own: prefers-reduced-motion users are
 // never auto-played, and the slider works for them (and everyone) regardless.
-function healthPillChanged(pill) {
+function healthPillChanged(pill, win) {
+	var w = healthWindowFor(win);
+	if (!w.length) { return; }
+	var st = healthState(w);
+	if (!st) { return; }
 	if (pill === 'history') {
-		if (!healthAnimEnabled()) { healthAnimStopTimer(); return; }
-		if (!healthAnimEnsureControls()) { healthAnimStopTimer(); return; }
-		var r = healthAnimRange();
-		if (!healthAnimPlaying) { healthAnimPlayhead = r.end; }
-		healthGlowProvider = healthAnimProvider;
-		healthAnimLastSig = null;
-		healthAnimSyncUi();
-		healthDrawFigure();
+		if (!healthAnimEnabled(w)) { healthAnimStopTimer(w); return; }
+		if (!healthAnimEnsureControls(w)) { healthAnimStopTimer(w); return; }
+		var r = healthAnimRange(w);
+		if (!st.healthAnimPlaying) { st.healthAnimPlayhead = r.end; }
+		st.healthGlowProvider = healthAnimProvider;
+		st.healthAnimLastSig = null;
+		healthAnimSyncUi(w);
+		healthDrawFigure(w);
 		return;
 	}
-	healthAnimStopTimer();
-	healthAnimPlaying = false;
-	healthGlowProvider = null;
-	if (healthAnimEnabled()) { healthDrawFigure(); }
+	healthAnimStopTimer(w);
+	st.healthAnimPlaying = false;
+	st.healthGlowProvider = null;
+	if (healthAnimEnabled(w)) { healthDrawFigure(w); }
 }
 
 // Play / pause.
 $(document).on('click', '#health_play', function() {
-	if (healthAnimPlaying) { healthAnimPause(); }
-	else { healthAnimStart(); }
+	var win = healthWindowFor(this);
+	var st = healthAnimState(win);
+	if (st.healthAnimPlaying) { healthAnimPause(win); }
+	else { healthAnimStart(win); }
 });
 
 // Scrubbing stops playback and draws the body at the chosen moment.
 $(document).on('input change', '#health_playhead', function() {
-	if (!healthAnimEnabled()) { healthAnimStopTimer(); return; }
-	healthAnimStopTimer();
-	healthAnimPlaying = false;
-	var r = healthAnimRange();
+	var win = healthWindowFor(this);
+	if (!healthAnimEnabled(win)) { healthAnimStopTimer(win); return; }
+	var st = healthAnimState(win);
+	healthAnimStopTimer(win);
+	st.healthAnimPlaying = false;
+	var r = healthAnimRange(win);
 	var frac = (parseFloat($(this).val()) || 0) / 1000;
-	healthAnimPlayhead = r.start + healthClamp(frac, 0, 1) * (r.end - r.start);
-	healthAnimLastSig = null;
-	healthAnimSyncUi();
-	healthDrawFigure();
+	st.healthAnimPlayhead = r.start + healthClamp(frac, 0, 1) * (r.end - r.start);
+	st.healthAnimLastSig = null;
+	healthAnimSyncUi(win);
+	healthDrawFigure(win);
 });
 
 // A span chip restarts the animation from the span's beginning. health.js also
-// listens for this click and updates healthSpan; read the chip rather than the
-// global so order does not matter, then redraw at that span's start.
+// listens for this click and updates the window's span; read the chip rather
+// than the state so order does not matter, then redraw at that span's start.
 $(document).on('click', '#health_history [data-span]', function() {
-	if (!healthAnimEnabled()) { healthAnimStopTimer(); return; }
+	var win = healthWindowFor(this);
+	if (!healthAnimEnabled(win)) { healthAnimStopTimer(win); return; }
+	var st = healthAnimState(win);
 	var span = $(this).attr('data-span') || 'day';
 	var spanMs = healthSpanMs[span] || healthSpanMs.day;
-	healthAnimStopTimer();
-	healthAnimPlaying = false;
-	healthAnimPlayhead = healthAnimNow() - spanMs;
-	healthAnimLastSig = null;
-	healthAnimSyncUi();
-	healthDrawFigure();
+	healthAnimStopTimer(win);
+	st.healthAnimPlaying = false;
+	st.healthAnimPlayhead = healthAnimNow(win) - spanMs;
+	st.healthAnimLastSig = null;
+	healthAnimSyncUi(win);
+	healthDrawFigure(win);
 });

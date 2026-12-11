@@ -3,15 +3,16 @@
 // §8). The page edits it in memory and saves it whole; the engine on the
 // machine that holds the interface compiles it. A node this machine cannot
 // bind (a peer, a zone) stays in the plan and simply contributes nothing here.
+//
+// The engine's reading is one machine's truth (`soundAudio`, the same one the
+// taskbar reads); the plan in the editor is a draft, so each Sound window keeps
+// its own copy on its window slot and Save writes that copy to the shared
+// record. Every lookup and clock is scoped to the window.
 
-var soundPlan = { sources: [], buses: [], sinks: [], routes: [], master: [] };
 var soundAudio = null;
-var soundPatchFaderTimers = {};
-var soundPatchFaderErrorShown = false;
-var soundPatchTimer = null;
+
 // The fraction each graph meter is showing, so silence lets a bar fall
-// instead of snapping between polls.
-var soundPatchShownLevel = {};
+// instead of snapping between polls. This one is kept on the window slot.
 
 // The master rack is the house's fixed five-slot output chain. A person arms
 // the slots here; Stage's mode map then moves their knobs on a running patch.
@@ -24,22 +25,29 @@ var soundMasterNeutral = {
 	master_limiter: { ceiling: 0, release: 100 }
 };
 
+// The draft this window is editing.
+function soundPatchPlan(win) {
+	var st = soundWindowFor(win);
+	return st ? st.plan : soundNewPlan();
+}
+
 function soundMasterSlot(name) {
 	var controls = soundMasterNeutral[name] || {};
 	return { name: name, bypass: 0, controls: $.extend({}, controls) };
 }
 
-function soundPatchNodeIds() {
+function soundPatchNodeIds(win) {
+	var plan = soundPatchPlan(win);
 	var ids = [];
 	$.each(['sources', 'buses', 'sinks'], function(i, kind) {
-		$.each(soundPlan[kind] || [], function(j, node) {
+		$.each(plan[kind] || [], function(j, node) {
 			if (node && node.id && $.inArray(node.id, ids) < 0) { ids.push(node.id); }
 		});
 	});
 	return ids;
 }
 
-function soundPatchNote(text) { $('#sound_patch_note').text(text || ''); }
+function soundPatchNote(text, win) { soundPick(win, '#sound_patch_note').text(text || ''); }
 // The picker's choices come from the manager as `devices` (each ALSA card,
 // then the PipeWire profiles that card offers, then plain PipeWire and null)
 // and `engine_device` (the saved choice). The running engine's backend/device
@@ -55,8 +63,8 @@ function soundPatchDeviceValue(choice) {
 	return value;
 }
 
-function soundPatchDeviceRender() {
-	var select = $('#sound_engine_device');
+function soundPatchDeviceRender(win) {
+	var select = soundPick(win, '#sound_engine_device');
 	if (!select.length) { return; }
 	var devices = (soundAudio && soundAudio.devices) || [];
 	var saved = (soundAudio && soundAudio.engine_device) || {};
@@ -90,11 +98,12 @@ function soundPatchDeviceRender() {
 	else if (saved.backend === 'pipewire' && saved.profile && active && active !== chosen) {
 		note = jawnosT('The card is on another profile') + '; ' + jawnosT('apply to switch');
 	}
-	$('#sound_engine_device_note').text(note);
+	soundPick(win, '#sound_engine_device_note').text(note);
 }
 
-function soundPatchDeviceApply() {
-	var parts = ($('#sound_engine_device').val() || '').split('|');
+function soundPatchDeviceApply(win) {
+	var w = soundResolveWindow(win);
+	var parts = (soundPick(w, '#sound_engine_device').val() || '').split('|');
 	if (parts.length < 2 || !parts[0] || !parts[1]) { return; }
 	var data = { backend: parts[0], device: parts[1] };
 	if (parts.length >= 4 && parts[2] && parts[3]) {
@@ -108,13 +117,13 @@ function soundPatchDeviceApply() {
 		success: function(result) {
 			result = result || {};
 			if (!result.ok) {
-				soundPatchNote(result.error || jawnosT('The engine device could not be saved'));
+				soundPatchNote(result.error || jawnosT('The engine device could not be saved'), w);
 				return;
 			}
-			soundPatchNote(jawnosT('Device saved; the engine is restarting'));
-			setTimeout(soundPatchLoad, 1500);
+			soundPatchNote(jawnosT('Device saved; the engine is restarting'), w);
+			setTimeout(function() { soundPatchLoad(w); }, 1500);
 		},
-		error: function() { soundPatchNote(jawnosT('The engine device could not be saved')); }
+		error: function() { soundPatchNote(jawnosT('The engine device could not be saved'), w); }
 	});
 }
 
@@ -123,8 +132,8 @@ function soundPatchDeviceApply() {
 // says whether an uplink is configured (`uplink.state`) and how the patch treats
 // a peer (`peer`: off, pending or capturing); the saved address is what the
 // field shows, so a value that has not reached the engine reads back too.
-function soundPatchUplinkRender() {
-	var field = $('#sound_uplink');
+function soundPatchUplinkRender(win) {
+	var field = soundPick(win, '#sound_uplink');
 	if (!field.length) { return; }
 	if (!field.is(':focus')) {
 		field.val((soundAudio && soundAudio.uplink) || '');
@@ -144,11 +153,12 @@ function soundPatchUplinkRender() {
 	if (engine.peer) {
 		state += ' \u00b7 ' + jawnosT('peer') + ' ' + engine.peer;
 	}
-	$('#sound_uplink_state').text(state);
+	soundPick(win, '#sound_uplink_state').text(state);
 }
 
-function soundPatchUplinkSave() {
-	var value = ($('#sound_uplink').val() || '').replace(/^\s+|\s+$/g, '');
+function soundPatchUplinkSave(win) {
+	var w = soundResolveWindow(win);
+	var value = (soundPick(w, '#sound_uplink').val() || '').replace(/^\s+|\s+$/g, '');
 	$.ajax({
 		url: '/manager/sound/plan',
 		type: 'POST',
@@ -156,24 +166,24 @@ function soundPatchUplinkSave() {
 		success: function(result) {
 			result = result || {};
 			if (!result.ok) {
-				soundPatchNote(result.error || jawnosT('The uplink could not be saved'));
+				soundPatchNote(result.error || jawnosT('The uplink could not be saved'), w);
 				return;
 			}
 			var applied = result.applied;
 			if (applied && applied.ok && !applied.skipped) {
-				soundPatchNote(jawnosT('Uplink saved; the engine is restarting'));
-				setTimeout(soundPatchLoad, 1500);
+				soundPatchNote(jawnosT('Uplink saved; the engine is restarting'), w);
+				setTimeout(function() { soundPatchLoad(w); }, 1500);
 			}
 			else {
-				soundPatchNote(jawnosT('Uplink saved'));
-				soundPatchLoad();
+				soundPatchNote(jawnosT('Uplink saved'), w);
+				soundPatchLoad(w);
 			}
 		},
-		error: function() { soundPatchNote(jawnosT('The uplink could not be saved')); }
+		error: function() { soundPatchNote(jawnosT('The uplink could not be saved'), w); }
 	});
 }
 
-$(document).on('click', '#sound_uplink_save', function() { soundPatchUplinkSave(); });
+$(document).on('click', '#sound_uplink_save', function() { soundPatchUplinkSave(soundWind(this)); });
 
 function soundPatchSelect(ids, value) {
 	var select = $('<select></select>');
@@ -185,35 +195,41 @@ function soundPatchSelect(ids, value) {
 // A live fader trims the running patch without re-arming it. The slider's
 // `input` updates the local route at once, then this debounces one POST per
 // route+name (120 ms) so a drag is a handful of engine commands, not one per
-// pixel. A muted route never posts, and a failure shows at most one note.
-function soundPatchFader(routeIndex, name, value) {
+// pixel. A muted route never posts, and a failure shows at most one note. The
+// timers live on the window slot so two windows cannot cancel each other.
+function soundPatchFader(routeIndex, name, value, win) {
+	var w = soundResolveWindow(win);
+	var st = soundWindowFor(w);
 	if (!soundAudio || !soundAudio.manage || !soundAudio.engine_available) { return; }
+	if (!st) { return; }
 	var key = routeIndex + ':' + name;
-	if (soundPatchFaderTimers[key]) { clearTimeout(soundPatchFaderTimers[key]); }
-	soundPatchFaderTimers[key] = setTimeout(function() {
+	if (st.faderTimers[key]) { clearTimeout(st.faderTimers[key]); }
+	st.faderTimers[key] = setTimeout(function() {
 		$.ajax({
 			url: '/manager/sound/param',
 			type: 'POST',
 			data: { route: routeIndex, name: name, value: value },
 			success: function(result) {
 				result = result || {};
-				if (result.ok) { soundPatchFaderErrorShown = false; }
-				else if (!soundPatchFaderErrorShown) {
-					soundPatchFaderErrorShown = true;
-					soundPatchNote(result.error || jawnosT('The fader could not be set'));
+				if (result.ok) { st.faderErrorShown = false; }
+				else if (!st.faderErrorShown) {
+					st.faderErrorShown = true;
+					soundPatchNote(result.error || jawnosT('The fader could not be set'), w);
 				}
 			},
 			error: function() {
-				if (!soundPatchFaderErrorShown) {
-					soundPatchFaderErrorShown = true;
-					soundPatchNote(jawnosT('The fader could not be set'));
+				if (!st.faderErrorShown) {
+					st.faderErrorShown = true;
+					soundPatchNote(jawnosT('The fader could not be set'), w);
 				}
 			}
 		});
 	}, 120);
 }
 
-function soundPatchNodeRow(kind, node, index, latency) {
+function soundPatchNodeRow(kind, node, index, latency, win) {
+	var w = soundResolveWindow(win);
+	var plan = soundPatchPlan(w);
 	var row = $('<div class="sound_patch_node"></div>');
 	row.append($('<span class="sound_patch_node_id"></span>').text(node.label || node.id || ''));
 	var facts = (node.kind || '') + (node.channel ? ' ch' + node.channel : '');
@@ -232,11 +248,11 @@ function soundPatchNodeRow(kind, node, index, latency) {
 			var value = Number(raw);
 			if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw) || value < 0 || value > 2000) {
 				peer_latency.val(node.latency_ms == null ? 0 : node.latency_ms);
-				soundPatchNote(jawnosT('A peer\'s latency is a number of milliseconds from 0 to 2000'));
+				soundPatchNote(jawnosT('A peer\'s latency is a number of milliseconds from 0 to 2000'), w);
 				return;
 			}
 			node.latency_ms = value;
-			soundPatchNote(jawnosT('Held in the plan; it applies when the plan is saved and the engine patches the peer source'));
+			soundPatchNote(jawnosT('Held in the plan; it applies when the plan is saved and the engine patches the peer source'), w);
 		});
 		var field = $('<label class="sound_patch_node_latency"></label>');
 		field.append($('<span></span>').text(jawnosT('Peer latency')));
@@ -255,11 +271,11 @@ function soundPatchNodeRow(kind, node, index, latency) {
 			var value = Number(raw);
 			if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw) || value < 85 || value > 2000) {
 				peer_buffer.val(node.buffer_ms == null ? 85 : node.buffer_ms);
-				soundPatchNote(jawnosT('A peer\'s buffer is a number of milliseconds from 85 to 2000'));
+				soundPatchNote(jawnosT('A peer\'s buffer is a number of milliseconds from 85 to 2000'), w);
 				return;
 			}
 			node.buffer_ms = value;
-			soundPatchNote(jawnosT('Held in the plan; it applies when the plan is saved and the engine patches the peer source'));
+			soundPatchNote(jawnosT('Held in the plan; it applies when the plan is saved and the engine patches the peer source'), w);
 		});
 		var buffer_field = $('<label class="sound_patch_node_buffer"></label>');
 		buffer_field.append($('<span></span>').text(jawnosT('Peer buffer')));
@@ -269,33 +285,35 @@ function soundPatchNodeRow(kind, node, index, latency) {
 	}
 	var remove = $('<button type="button"></button>').text(jawnosT('Remove'));
 	remove.on('click', function() {
-		soundPlan[kind].splice(index, 1);
-		soundPlan.routes = $.grep(soundPlan.routes || [], function(route) {
+		plan[kind].splice(index, 1);
+		plan.routes = $.grep(plan.routes || [], function(route) {
 			return route.from != node.id && route.to != node.id;
 		});
-		soundPatchRender();
+		soundPatchRender(undefined, w);
 	});
 	row.append(remove);
 	return row;
 }
 
-function soundPatchGroup(kind, title, latency) {
+function soundPatchGroup(kind, title, latency, win) {
+	var plan = soundPatchPlan(win);
 	var box = $('<div class="sound_patch_group"></div>');
 	box.append($('<h4></h4>').text(title));
-	var list = soundPlan[kind] || [];
+	var list = plan[kind] || [];
 	if (!list.length) { box.append($('<p class="sound_empty"></p>').text(jawnosT('none yet'))); }
 	$.each(list, function(index, node) {
 		box.append(soundPatchNodeRow(kind, node, index,
-			kind == 'sinks' && latency ? latency[node.id] : 0));
+			kind == 'sinks' && latency ? latency[node.id] : 0, win));
 	});
 	return box;
 }
 
-function soundPatchMasterGroup() {
+function soundPatchMasterGroup(win) {
+	var plan = soundPatchPlan(win);
 	var box = $('<div class="sound_patch_group"></div>');
 	box.append($('<h4></h4>').text(jawnosT('Master rack')));
 	box.append($('<p class="sound_level_hint"></p>').text(jawnosT('The house\'s output chain. A Stage mode moves these knobs on a running patch; a slot that is off is not built.')));
-	var rack = soundPlan.master || [];
+	var rack = plan.master || [];
 	$.each(soundMasterNames, function(i, name) {
 		var slot = null;
 		$.each(rack, function(j, entry) {
@@ -304,12 +322,12 @@ function soundPatchMasterGroup() {
 		var label = $('<label class="sound_patch_master_slot"></label>');
 		var check = $('<input type="checkbox">').prop('checked', !!slot);
 		check.on('change', function() {
-			var next = $.grep(soundPlan.master || [], function(entry) {
+			var next = $.grep(plan.master || [], function(entry) {
 				return !(entry && entry.name == name);
 			});
 			if (this.checked) { next.push(soundMasterSlot(name)); }
-			soundPlan.master = next;
-			soundPatchRender();
+			plan.master = next;
+			soundPatchRender(undefined, win);
 		});
 		label.append(check).append(document.createTextNode(' ' + name));
 		box.append(label);
@@ -317,7 +335,8 @@ function soundPatchMasterGroup() {
 	return box;
 }
 
-function soundPatchRouteRow(route, index, ids) {
+function soundPatchRouteRow(route, index, ids, win) {
+	var plan = soundPatchPlan(win);
 	var row = $('<tr></tr>');
 	var from = soundPatchSelect(ids, route.from);
 	from.on('change', function() { route.from = $(this).val(); });
@@ -326,17 +345,17 @@ function soundPatchRouteRow(route, index, ids) {
 	var gain = $('<input type="range" min="0" max="1" step="0.01">').val(route.gain == null ? 1 : route.gain);
 	gain.on('input', function() {
 		route.gain = parseFloat(this.value);
-		if (!route.mute) { soundPatchFader(index, 'gain', route.gain); }
+		if (!route.mute) { soundPatchFader(index, 'gain', route.gain, win); }
 	});
 	var pan = $('<input type="range" min="-1" max="1" step="0.01">').val(route.pan == null ? 0 : route.pan);
 	pan.on('input', function() {
 		route.pan = parseFloat(this.value);
-		if (!route.mute) { soundPatchFader(index, 'pan', route.pan); }
+		if (!route.mute) { soundPatchFader(index, 'pan', route.pan, win); }
 	});
 	var mute = $('<input type="checkbox">').prop('checked', !!route.mute);
 	mute.on('change', function() { route.mute = this.checked ? 1 : 0; });
 	var remove = $('<button type="button"></button>').text(jawnosT('Remove'));
-	remove.on('click', function() { soundPlan.routes.splice(index, 1); soundPatchRender(); });
+	remove.on('click', function() { plan.routes.splice(index, 1); soundPatchRender(undefined, win); });
 	row.append($('<td></td>').append(from));
 	row.append($('<td></td>').append(to));
 	row.append($('<td></td>').append(gain));
@@ -382,7 +401,8 @@ function soundPatchGraphColumn(title, kind, nodes) {
 	return column;
 }
 
-function soundPatchGraph() {
+function soundPatchGraph(win) {
+	var plan = soundPatchPlan(win);
 	var graph = $('<div class="sound_patch_graph"></div>');
 	var head = $('<div class="sound_patch_graph_head"></div>');
 	head.append($('<span></span>').text(jawnosT('Live levels from the engine')));
@@ -390,27 +410,30 @@ function soundPatchGraph() {
 	head.append(soundPatchLevelBar('output', 0));
 	graph.append(head);
 	var columns = $('<div class="sound_patch_graph_cols"></div>');
-	columns.append(soundPatchGraphColumn(jawnosT('Sources'), 'source', soundPlan.sources || []));
-	columns.append(soundPatchGraphColumn(jawnosT('Buses'), 'bus', soundPlan.buses || []));
-	columns.append(soundPatchGraphColumn(jawnosT('Sinks'), 'sink', soundPlan.sinks || []));
+	columns.append(soundPatchGraphColumn(jawnosT('Sources'), 'source', plan.sources || []));
+	columns.append(soundPatchGraphColumn(jawnosT('Buses'), 'bus', plan.buses || []));
+	columns.append(soundPatchGraphColumn(jawnosT('Sinks'), 'sink', plan.sinks || []));
 	graph.append(columns);
 	var edges = $('<div class="sound_patch_graph_edges"></div>');
-	$.each(soundPlan.routes || [], function(index, route) {
+	$.each(plan.routes || [], function(index, route) {
 		if (!route) { return; }
 		var edge = $('<span class="sound_patch_graph_edge"></span>');
 		edge.append(document.createTextNode((route.from || '') + ' \u2192 ' + (route.to || '')));
 		edge.append(soundPatchLevelBar('route', index));
 		edges.append(edge);
 	});
-	if ((soundPlan.routes || []).length) { graph.append(edges); }
+	if ((plan.routes || []).length) { graph.append(edges); }
 	return graph;
 }
 
 // The engine's peaks, by plan order, onto the graph's bars. A stage the
-// engine does not report decays to silence with the rest.
-function soundPatchApplyLevels(levels) {
-	var box = $('#sound_patch_matrix');
-	if (!box.length || !levels) { return; }
+// engine does not report decays to silence with the rest. Each window keeps its
+// own decay state so a hidden window cannot make a visible one jump.
+function soundPatchApplyLevels(levels, win) {
+	var w = soundResolveWindow(win);
+	var st = soundWindowFor(w);
+	var box = soundPick(w, '#sound_patch_matrix');
+	if (!box.length || !levels || !st) { return; }
 	var byKind = {
 		source: levels.sources || [],
 		route: levels.routes || [],
@@ -430,8 +453,8 @@ function soundPatchApplyLevels(levels) {
 		}
 		var key = kind + ':' + index;
 		var shown = Math.max(0, Math.min(1, value));
-		shown = Math.max(shown, (soundPatchShownLevel[key] || 0) * 0.75);
-		soundPatchShownLevel[key] = shown;
+		shown = Math.max(shown, (st.patchShown[key] || 0) * 0.75);
+		st.patchShown[key] = shown;
 		fill.css('width', (shown * 100).toFixed(1) + '%');
 	});
 }
@@ -477,8 +500,8 @@ function soundPatchEngineStateText() {
 	return state;
 }
 
-function soundPatchSectionActive() {
-	var section = $('#sound_section_patchbay');
+function soundPatchSectionActive(win) {
+	var section = soundPick(win, '#sound_section_patchbay');
 	return !!section.length && section.hasClass('is-active');
 }
 
@@ -487,12 +510,14 @@ function soundPatchSectionActive() {
 // after the person leaves it. A tick moves only the engine's live word -
 // the state line, the uplink line and the graph's bars. The plan in the
 // editor is unsaved work and a poll must never overwrite it, so the reading's
-// plan is deliberately not taken here.
-function soundPatchPoll() {
-	if (soundPatchTimer) { clearInterval(soundPatchTimer); soundPatchTimer = null; }
-	if (!soundPatchSectionActive()) { return; }
-	soundPatchTimer = setInterval(function() {
-		if (!soundPatchSectionActive()) { soundPatchPoll(); return; }
+// plan is deliberately not taken here. Each window keeps its own clock.
+function soundPatchPoll(win) {
+	var w = soundResolveWindow(win);
+	var st = soundWindowFor(w);
+	if (st && st.patchTimer) { clearInterval(st.patchTimer); st.patchTimer = null; }
+	if (!st || !soundPatchSectionActive(w)) { return; }
+	st.patchTimer = setInterval(function() {
+		if (!soundPatchSectionActive(w)) { soundPatchPoll(w); return; }
 		$.ajax({
 			url: '/manager/sound/plan',
 			type: 'GET',
@@ -503,107 +528,116 @@ function soundPatchPoll() {
 				soundAudio.engine = audio.engine || null;
 				soundAudio.engine_available = audio.engine_available;
 				soundAudio.manage = audio.manage;
-				$('#sound_manage').prop('checked', !!audio.manage);
-				$('#sound_engine_state').text(soundPatchEngineStateText());
-				soundPatchUplinkRender();
+				soundPick(w, '#sound_manage').prop('checked', !!audio.manage);
+				soundPick(w, '#sound_engine_state').text(soundPatchEngineStateText());
+				soundPatchUplinkRender(w);
 				if (audio.engine && audio.engine.levels) {
-					soundPatchApplyLevels(audio.engine.levels);
+					soundPatchApplyLevels(audio.engine.levels, w);
 				}
 			}
 		});
 	}, 1000);
 }
 
-function soundPatchRender(audio) {
+function soundPatchRender(audio, win) {
+	var w = soundResolveWindow(win);
+	var st = soundWindowFor(w);
+	if (!st) { return; }
 	if (audio) {
+		// The engine reading is shared; the plan is this window's draft.
 		soundAudio = audio;
-		if (audio.plan) { soundPlan = audio.plan; }
-		soundPlan.master = soundPlan.master || [];
+		if (audio.plan) { st.plan = audio.plan; }
+		st.plan.master = st.plan.master || [];
 		var machine = audio.machine || '';
-		$('#sound_source_machine').val(machine);
-		$('#sound_sink_machine').val(machine);
+		soundPick(w, '#sound_source_machine').val(machine);
+		soundPick(w, '#sound_sink_machine').val(machine);
 	}
-	var box = $('#sound_patch_matrix');
+	var box = soundPick(w, '#sound_patch_matrix');
 	if (!box.length) { return; }
 	box.empty();
 	var latency = (soundAudio && soundAudio.latency) || {};
-	box.append(soundPatchGraph());
-	box.append(soundPatchGroup('sources', jawnosT('Sources')));
-	box.append(soundPatchGroup('buses', jawnosT('Buses')));
-	box.append(soundPatchGroup('sinks', jawnosT('Sinks'), latency));
-	box.append(soundPatchMasterGroup());
+	box.append(soundPatchGraph(w));
+	box.append(soundPatchGroup('sources', jawnosT('Sources'), undefined, w));
+	box.append(soundPatchGroup('buses', jawnosT('Buses'), undefined, w));
+	box.append(soundPatchGroup('sinks', jawnosT('Sinks'), latency, w));
+	box.append(soundPatchMasterGroup(w));
 
-	var ids = soundPatchNodeIds();
+	var ids = soundPatchNodeIds(w);
 	var table = $('<table class="sound_patch_routes"></table>');
 	var head = $('<tr></tr>');
 	$.each([jawnosT('From'), jawnosT('To'), jawnosT('Gain'), jawnosT('Pan'), jawnosT('Mute'), ''], function(i, label) {
 		head.append($('<th></th>').text(label));
 	});
 	table.append(head);
-	$.each(soundPlan.routes || [], function(index, route) {
-		table.append(soundPatchRouteRow(route, index, ids));
+	$.each(st.plan.routes || [], function(index, route) {
+		table.append(soundPatchRouteRow(route, index, ids, w));
 	});
 	box.append(table);
 
-	$('#sound_route_from').empty();
-	$('#sound_route_to').empty();
+	var from = soundPick(w, '#sound_route_from').empty();
+	var to = soundPick(w, '#sound_route_to').empty();
 	$.each(ids, function(i, id) {
-		$('#sound_route_from').append($('<option></option>').attr('value', id).text(id));
-		$('#sound_route_to').append($('<option></option>').attr('value', id).text(id));
+		from.append($('<option></option>').attr('value', id).text(id));
+		to.append($('<option></option>').attr('value', id).text(id));
 	});
 
-	$('#sound_manage').prop('checked', !!(soundAudio && soundAudio.manage));
-	$('#sound_engine_state').text(soundPatchEngineStateText());
-	soundPatchDeviceRender();
-	soundPatchUplinkRender();
+	soundPick(w, '#sound_manage').prop('checked', !!(soundAudio && soundAudio.manage));
+	soundPick(w, '#sound_engine_state').text(soundPatchEngineStateText());
+	soundPatchDeviceRender(w);
+	soundPatchUplinkRender(w);
 	var engine_now = (soundAudio && soundAudio.engine) || null;
-	if (engine_now && engine_now.levels) { soundPatchApplyLevels(engine_now.levels); }
+	if (engine_now && engine_now.levels) { soundPatchApplyLevels(engine_now.levels, w); }
 }
 
-function soundPatchLoad() {
-	if (!$('.wind[app="sound"]').length) { return; }
+function soundPatchLoad(win) {
+	var w = soundResolveWindow(win);
+	if (!w.length) { return; }
 	$.ajax({
 		url: '/manager/sound/plan',
 		type: 'GET',
 		cache: false,
-		success: soundPatchRender,
-		error: function() { soundPatchNote(jawnosT('The plan could not be read')); }
+		success: function(audio) { soundPatchRender(audio, w); },
+		error: function() { soundPatchNote(jawnosT('The plan could not be read'), w); }
 	});
 }
 
-function soundPatchSave() {
+function soundPatchSave(win) {
+	var w = soundResolveWindow(win);
+	var plan = soundPatchPlan(w);
 	$.ajax({
 		url: '/manager/sound/plan',
 		type: 'POST',
-		data: { plan: JSON.stringify(soundPlan) },
+		data: { plan: JSON.stringify(plan) },
 		success: function(result) {
 			result = result || {};
-			if (result.plan) { soundPlan = result.plan; }
-			soundPatchRender();
+			var st = soundWindowFor(w);
+			if (result.plan && st) { st.plan = result.plan; }
+			soundPatchRender(undefined, w);
 			if (!result.ok) {
-				soundPatchNote(result.error || jawnosT('The plan could not be saved'));
+				soundPatchNote(result.error || jawnosT('The plan could not be saved'), w);
 				return;
 			}
 			var applied = result.applied;
 			if (applied && applied.ok) {
-				soundPatchNote(jawnosT('Saved; the engine is running the plan'));
+				soundPatchNote(jawnosT('Saved; the engine is running the plan'), w);
 			}
 			else if (applied && applied.skipped) {
-				soundPatchNote(jawnosT('Saved; the engine does not own this machine'));
+				soundPatchNote(jawnosT('Saved; the engine does not own this machine'), w);
 			}
 			else if (applied && applied.error) {
-				soundPatchNote(jawnosT('Saved, but the engine did not apply it:') + ' ' + applied.error);
+				soundPatchNote(jawnosT('Saved, but the engine did not apply it:') + ' ' + applied.error, w);
 			}
 			else {
-				soundPatchNote(jawnosT('Saved'));
+				soundPatchNote(jawnosT('Saved'), w);
 			}
-			soundPatchLoad();
+			soundPatchLoad(w);
 		},
-		error: function() { soundPatchNote(jawnosT('The plan could not be saved')); }
+		error: function() { soundPatchNote(jawnosT('The plan could not be saved'), w); }
 	});
 }
 
-function soundPatchManage(on) {
+function soundPatchManage(on, win) {
+	var w = soundResolveWindow(win);
 	$.ajax({
 		url: '/manager/sound/manage',
 		type: 'POST',
@@ -620,20 +654,35 @@ function soundPatchManage(on) {
 				// handed the machine back. Say so rather than pretend nothing happened.
 				note = jawnosT('The switch is off; the mix was still in place without its record, and the machine has its output back');
 			}
-			soundPatchNote(note);
-			soundPatchLoad();
+			soundPatchNote(note, w);
+			soundPatchLoad(w);
 		},
-		error: function() { soundPatchNote(jawnosT('The switch could not be saved')); }
+		error: function() { soundPatchNote(jawnosT('The switch could not be saved'), w); }
 	});
 }
 
-function soundPatchAddNode(kind, id, node) {
-	if (!id) { soundPatchNote(jawnosT('A node needs a name')); return; }
-	if ($.inArray(id, soundPatchNodeIds()) >= 0) {
-		soundPatchNote(jawnosT('That name is already in the plan'));
+function soundPatchAddNode(kind, id, node, win) {
+	if (!id) { soundPatchNote(jawnosT('A node needs a name'), win); return; }
+	if ($.inArray(id, soundPatchNodeIds(win)) >= 0) {
+		soundPatchNote(jawnosT('That name is already in the plan'), win);
 		return;
 	}
-	soundPlan[kind] = soundPlan[kind] || [];
-	soundPlan[kind].push(node);
-	soundPatchRender();
+	var plan = soundPatchPlan(win);
+	plan[kind] = plan[kind] || [];
+	plan[kind].push(node);
+	soundPatchRender(undefined, win);
+}
+
+// A route joins two existing nodes. Checked here so the Add route button and
+// the matrix share one rule and one note.
+function soundPatchRouteAdd(from, to, win) {
+	var w = soundResolveWindow(win);
+	if (!from || !to || from == to) {
+		soundPatchNote(jawnosT('A route needs two different nodes'), w);
+		return;
+	}
+	var plan = soundPatchPlan(w);
+	plan.routes = plan.routes || [];
+	plan.routes.push({ from: from, to: to, gain: 1, pan: 0, mute: 0, delay_ms: 0 });
+	soundPatchRender(undefined, w);
 }
