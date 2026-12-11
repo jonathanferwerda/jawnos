@@ -996,6 +996,28 @@ $(document).on('change', '#health_thejawn_size', function() {
 	});
 });
 
+// The Guide's avatar. The choice is house-wide, so this tab swaps the two
+// Guide faces and the desktop companion at once; the server returns the
+// rendered rig, so the swap needs no reload.
+$(document).on('change', '#health_guide_character', function() {
+	var id = $(this).val() || 'jawn';
+	healthWellnessPost({ op: 'guide_character', value: id }, function(r) {
+		if (!r || !r.ok || !r.html) { return; }
+		$('#health_guide_face').html(r.html);
+		$('#health_guide_room_face').html(r.html);
+		var companion = $('#thejawn_companion');
+		if (companion.length) {
+			var svg = companion.find('svg').first();
+			if (svg.length) { svg.replaceWith(r.html); }
+			else { companion.prepend(r.html); }
+			if (typeof thejawnCompanionMountFace === 'function') { thejawnCompanionMountFace(companion); }
+		}
+		if (typeof personaEditorFace === 'function') {
+			personaEditorFace($('#health_guide_face').attr('data-mood') || 'calm');
+		}
+	});
+});
+
 // The person's machine choice for the once-a-day hint. The server normalises the
 // person and the machine name, saves the house-wide map and returns it.
 $(document).on('change', '#health_initiative_machine', function() {

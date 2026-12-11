@@ -158,6 +158,14 @@ sub _health_thejawn_companion_size {
 	return "$value";
 }
 
+# Which avatar the Guide wears: a house-wide choice from the make-believe cast.
+# Jawn is the default and the hand-written rig; the others render from their
+# data file. An unknown or unreadable id falls back to Jawn.
+sub _health_guide_character {
+	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_character', device => 'all' }) };
+	return &subs::guide_character_normalize($value);
+}
+
 # The once-a-day hint's machine choice per person: a house-wide JSON map of
 # person app -> machine name. Absent, or an empty entry, means any speaker
 # machine. The save is house data, so read that row first and fall back to a
@@ -481,6 +489,16 @@ sub action_92311 {
 	my $voice_state = $permissive
 		? _health_voice_state()
 		: { ready => 0, why => '', look => 1, profiles => [] };
+	# The avatar chosen in Health -> Guide -> Guide character. Jawn keeps the
+	# hand-written face partial; the make-believe cast renders from its data
+	# file. One rendered markup goes to both Guide faces.
+	my $guide_character = $permissive ? _health_guide_character() : 'jawn';
+	my $guide_partial = &subs::guide_character_partial($guide_character);
+	my $guide_data = &subs::guide_character_data($guide_character);
+	my $guide_face_html = $c->render_to_string(
+		template => $guide_partial,
+		($guide_data && $guide_partial eq 'persona/character') ? (character => $guide_data) : ()
+	);
 	my $content = $c->render_to_string(
 		template => 'apps/health',
 		locked => ($permissive ? 0 : 1),
@@ -504,6 +522,9 @@ sub action_92311 {
 		feel_coding => ($permissive ? _health_feel_coding($mood_since) : []),
 		thejawn_companion => ($permissive ? _health_thejawn_companion_on() : 0),
 		thejawn_companion_size => ($permissive ? _health_thejawn_companion_size() : 'medium'),
+		guide_character => $guide_character,
+		guide_characters => &subs::guide_characters_list(),
+		guide_face_html => $guide_face_html,
 		initiative_budget => ($permissive ? &subs::health_initiative_budget(&subs::rightNow()) : { daily => 1, until => 0, accepts => 0, dismissals => 0, active => 0 }),
 		initiative_machines => $initiative_machines,
 		initiative_machine => $initiative_machine,
@@ -1054,6 +1075,21 @@ sub action_92331 {
 			|| $value eq 'gigantic' || $value eq 'humungous';
 		&subs::setting_setter({ app => 'health', setting => 'thejawn_companion_size', value => $value });
 		$c->render(json => { ok => 1, value => $value });
+		return;
+	}
+	# Which avatar the Guide wears. House-wide: every face and the desktop
+	# companion change together. The reply carries the rendered rig so this tab
+	# can swap it without a reload.
+	if ($op eq 'guide_character') {
+		my $value = &subs::guide_character_normalize($c->param('value'));
+		&subs::setting_setter({ app => 'health', setting => 'guide_character', value => $value, device => 'all' });
+		my $partial = &subs::guide_character_partial($value);
+		my $data = &subs::guide_character_data($value);
+		my $html = $c->render_to_string(
+			template => $partial,
+			($data && $partial eq 'persona/character') ? (character => $data) : ()
+		);
+		$c->render(json => { ok => 1, value => $value, html => $html });
 		return;
 	}
 	# The learned budget: "More like this" raises the daily cap, "Less often"

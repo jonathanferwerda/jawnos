@@ -37,15 +37,18 @@ function personaEditorNote(text) {
 function personaEditorFace(mood) {
 	if (typeof thejawnFaceMount !== 'function') { return; }
 	mood = mood || 'calm';
-	/* Both Guide faces wear the day's outfit (persona_face.js rotation):
-	   the small portrait in the panel and the large one standing in his
-	   room on the stage. The Now portrait keeps the doctor — he is with
+	/* Both Guide faces wear the chosen character's outfit: Jawn rotates one a
+	   day, every other character wears one of its own (persona_face.js
+	   thejawnFaceOutfitFor). The Now portrait keeps the doctor - he is with
 	   the patient there. */
-	var outfit = (typeof thejawnOutfitToday === 'function') ? thejawnOutfitToday() : 'doctor';
 	var svgs = ['#health_guide_face svg', '#health_guide_room_face svg'];
 	for (var i = 0; i < svgs.length; i++) {
 		var svg = document.querySelector(svgs[i]);
 		if (!svg) { continue; }
+		var character = svg.getAttribute('data-character') || 'jawn';
+		var outfit = (character === 'jawn')
+			? ((typeof thejawnOutfitToday === 'function') ? thejawnOutfitToday() : 'doctor')
+			: ((typeof thejawnFaceOutfitFor === 'function') ? thejawnFaceOutfitFor(svg) : (svg.getAttribute('data-default-outfit') || 'plain'));
 		if (!svg.__thejawnFace) {
 			thejawnFaceMount(svg, { mood: mood, outfit: outfit });
 		} else if (svg.__thejawnFace.setMood) {

@@ -126,6 +126,31 @@ function thejawnOutfitToday() {
 	return thejawnOutfitForDay(day);
 }
 
+/* The outfit a rig should wear. Jawn rotates a coat a day; every other
+   character carries its own list in data-outfits (the keys of its clothes
+   object), so a character drawn with two outfits changes like Jawn does. */
+function thejawnFaceDayIndex() {
+	var now = new Date();
+	return Math.floor(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86400000);
+}
+
+function thejawnFaceOutfitFor(svg) {
+	var character = (svg && svg.getAttribute) ? (svg.getAttribute('data-character') || '') : '';
+	if (!character || character === 'jawn') {
+		return (typeof thejawnOutfitToday === 'function') ? thejawnOutfitToday() : 'plain';
+	}
+	var raw = (svg && svg.getAttribute) ? (svg.getAttribute('data-outfits') || '') : '';
+	var parts = raw.split(',');
+	var outfits = [];
+	for (var i = 0; i < parts.length; i++) {
+		var name = String(parts[i]).replace(/^\s+|\s+$/g, '');
+		if (name) { outfits.push(name); }
+	}
+	var fallback = (svg && svg.getAttribute) ? (svg.getAttribute('data-default-outfit') || '') : '';
+	if (!outfits.length) { return fallback || 'plain'; }
+	return outfits[Math.abs(thejawnFaceDayIndex()) % outfits.length];
+}
+
 function thejawnFaceClamp(value, low, high) {
 	var n = Number(value);
 	if (!isFinite(n)) { return low; }
@@ -563,6 +588,9 @@ function thejawnFaceApply(svg, params, opts) {
 function thejawnFaceMount(svg, opts) {
 	if (!svg) { return null; }
 	opts = opts || {};
+	/* Every caller wants a dressed face, and a character with data-outfits
+	   changes clothes by the day even when the caller forgets to ask. */
+	if (!opts.outfit) { opts.outfit = thejawnFaceOutfitFor(svg); }
 	var reduced;
 	if (typeof opts.reducedMotion === 'boolean') {
 		reduced = opts.reducedMotion;

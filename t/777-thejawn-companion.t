@@ -338,7 +338,8 @@ else {
 
 # ------------------------------------------------------------ the shell page
 like($manager_ep, qr/id="thejawn_companion"/, 'the manager shell ships the companion element');
-like($manager_ep, qr/include 'persona\/face'/, 'the companion wears the persona face rig');
+like($manager_ep, qr/include \$companion_part/, 'the companion wears the chosen character rig');
+like($manager_ep, qr/guide_character_partial/, 'the shell resolves the chosen character');
 like($manager_ep, qr/setting\s*=>\s*'thejawn_companion'/, 'the shell reads the companion setting');
 like($manager_ep, qr/setting\s*=>\s*'thejawn_companion'\s*\}\)/, 'the shell reads the switch for this machine');
 like($manager_ep, qr/setting\s*=>\s*'thejawn_companion_size'\s*\}\)/, 'the shell reads the size for this machine');

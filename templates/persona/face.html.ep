@@ -15,7 +15,8 @@
     mouth code. %>
 <svg id="thejawn-face" class="thejawn-face" viewBox="0 0 200 240"
      role="img" aria-label="Jawn" data-mood="calm"
-     data-outfit="doctor" preserveAspectRatio="xMidYMid meet"
+     data-outfit="doctor" data-character="jawn" data-default-outfit="doctor"
+     preserveAspectRatio="xMidYMid meet"
      xmlns="http://www.w3.org/2000/svg"
      style="--thejawn-yellow:#fbea00;--thejawn-ink:#141414;--thejawn-white:#ffffff"><%# #fbea00 is the yellow sampled from logo1.png; the fallback keeps the face right if a theme drops the token. %>
 	<defs>

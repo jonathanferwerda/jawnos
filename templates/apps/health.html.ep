@@ -374,7 +374,7 @@
 			<img class="health_guide_prop health_guide_prop_right" src="<%= &subs::icon_for('/images/decipherable/watch.png') %>" alt="">
 			<div class="health_guide_rug"></div>
 			<div id="health_guide_room_face" class="health_guide_room_face" data-mood="calm">
-				<%= include 'persona/face' %>
+<% if (defined $guide_face_html && length $guide_face_html) { %><%== $guide_face_html %><% } else { %><%= include 'persona/face' %><% } %>
 			</div>
 		</div>
 		<div class="health_view_chips">
@@ -563,7 +563,7 @@
 %>
 		<div class="health_guide_person">
 			<div id="health_guide_face" class="health_guide_face" data-mood="<%= $gmood %>">
-				<%= include 'persona/face' %>
+<% if (defined $guide_face_html && length $guide_face_html) { %><%== $guide_face_html %><% } else { %><%= include 'persona/face' %><% } %>
 			</div>
 			<div class="health_guide_words">
 				<div class="health_guide_name" id="health_guide_name"><%= $gname %></div>
@@ -571,6 +571,15 @@
 				<div class="health_guide_doing" id="health_guide_doing"><%= $gdoing %></div>
 			</div>
 		</div>
+		<label class="health_persona_field"><span><%= &subs::ui('Guide character') %></span>
+			<select id="health_guide_character" class="health_input">
+<% my $gchars = ref $guide_characters eq 'ARRAY' ? $guide_characters : [ { id => 'jawn', name => 'Jawn' } ];
+   my $gsel = (defined $guide_character && !ref $guide_character && length $guide_character) ? $guide_character : 'jawn';
+   foreach my $gc ( @{$gchars} ) { next unless ref $gc eq 'HASH'; %>
+				<option value="<%= $gc->{id} || '' %>"<%= (($gc->{id} || '') eq $gsel) ? ' selected' : '' %>><%= $gc->{name} || $gc->{id} || '' %></option>
+<% } %>
+			</select>
+		</label>
 		<label class="health_source_toggle" for="health_thejawn_companion">
 			<input type="checkbox" id="health_thejawn_companion"<% if ($thejawn_companion) { %> checked<% } %>>
 			<%= &subs::ui('Show Jawn on the desktop') %>

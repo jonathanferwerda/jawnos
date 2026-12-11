@@ -894,9 +894,13 @@ function thejawnCompanionMountFace(el) {
 	thejawnCompanionHomeMood = el.attr('data-mood') || svg.getAttribute('data-mood') || 'calm';
 	if (typeof thejawnFaceMount != 'function') { return; }
 	if (!svg.__thejawnFace) {
-		/* A different coat a day, shared with the Guide pill's faces: the
-		   calendar day alone decides, so every surface agrees. */
-		var outfit = (typeof thejawnOutfitForDay == 'function') ? thejawnOutfitForDay(thejawnDayIndex()) : undefined;
+		/* A different coat a day, shared with the Guide pill's faces. Jawn
+		   rotates his wardrobe; another character rotates its own outfits
+		   (persona_face.js thejawnFaceOutfitFor). */
+		var character = svg.getAttribute('data-character') || 'jawn';
+		var outfit = (character === 'jawn' && typeof thejawnOutfitForDay == 'function')
+			? thejawnOutfitForDay(thejawnDayIndex())
+			: ((typeof thejawnFaceOutfitFor === 'function') ? thejawnFaceOutfitFor(svg) : (svg.getAttribute('data-default-outfit') || undefined));
 		thejawnFaceMount(svg, { mood: thejawnCompanionHomeMood, outfit: outfit });
 	}
 }

@@ -1,0 +1,171 @@
+<%# A Guide character drawn on the same rig as Jawn's face. Jawn keeps
+    templates/persona/face.html.ep; every other character arrives as data
+    (lib/JawnOS/Domain/Characters/<id>.json) and this one partial renders it.
+
+    The contract persona_face.js relies on is fixed here, not in the data:
+    the mouth counter at data-cx/data-cy, the eyes at 86/104,103, the brows at
+    y 88, the arm pivots at 58/166 and 142/166, and the rig ids the apply step
+    looks up. A character supplies its silhouette (body_path), its palette, its
+    face details (decor), and one or more outfits keyed by data-outfit. Its
+    clothes must leave the mouth (around x 93, y 170) clear.
+
+    Direct hex colours, not theme tokens: the art is the character, and the
+    preview converter has no CSS variable resolver. The custom properties are
+    still set for a host that wants to style around the face. %>
+<% my $ch = ref $character eq 'HASH' ? $character : {};
+   my $pal = ref $ch->{palette} eq 'HASH' ? $ch->{palette} : {};
+   my $body = defined $ch->{body_path} && !ref $ch->{body_path} ? $ch->{body_path} : '';
+   my $color = defined $pal->{body} && !ref $pal->{body} ? $pal->{body} : '#fbea00';
+   my $skin  = defined $pal->{skin} && !ref $pal->{skin} ? $pal->{skin} : $color;
+   my $ink   = defined $pal->{ink} && !ref $pal->{ink} ? $pal->{ink} : '#141414';
+   my $white = defined $pal->{sclera} && !ref $pal->{sclera} ? $pal->{sclera} : '#ffffff';
+   my $accent = defined $pal->{accent} && !ref $pal->{accent} ? $pal->{accent} : '#2a7fa0';
+   my $cx = defined $ch->{mouth_cx} && !ref $ch->{mouth_cx} ? $ch->{mouth_cx} : 93;
+   my $cy = defined $ch->{mouth_cy} && !ref $ch->{mouth_cy} ? $ch->{mouth_cy} : 170;
+   my $default = defined $ch->{default_outfit} && !ref $ch->{default_outfit} ? $ch->{default_outfit} : 'plain';
+   my $clothes = ref $ch->{clothes} eq 'HASH' ? $ch->{clothes} : {};
+   my $accessories = ref $ch->{accessories} eq 'HASH' ? $ch->{accessories} : {};
+   my @outfits = sort keys %{$clothes};
+   my $outfits_attr = join(',', @outfits);
+   my $name = defined $ch->{name} && !ref $ch->{name} ? $ch->{name} : 'Jawn';
+   my $cid = defined $ch->{id} && !ref $ch->{id} ? $ch->{id} : 'jawn';
+   my $decor = defined $ch->{decor} && !ref $ch->{decor} ? $ch->{decor} : '';
+   my $mouth = 'M ' . ($cx - 20) . ' ' . $cy
+       . ' Q ' . $cx . ' ' . ($cy - 14) . ' ' . ($cx + 20) . ' ' . $cy
+       . ' Q ' . $cx . ' ' . ($cy + 14) . ' ' . ($cx - 20) . ' ' . $cy . ' Z';
+%>
+<svg id="thejawn-face" class="thejawn-face" viewBox="0 0 200 240"
+     role="img" aria-label="<%= $name %>" data-mood="calm"
+     data-outfit="<%= $default %>" data-character="<%= $cid %>"
+     data-default-outfit="<%= $default %>" data-outfits="<%= $outfits_attr %>"
+     preserveAspectRatio="xMidYMid meet"
+     xmlns="http://www.w3.org/2000/svg"
+     xmlns:xlink="http://www.w3.org/1999/xlink"
+     style="--thejawn-yellow:<%= $color %>;--thejawn-body:<%= $color %>;--thejawn-skin:<%= $skin %>;--thejawn-ink:<%= $ink %>;--thejawn-white:<%= $white %>;--accent:<%= $accent %>">
+	<defs>
+		<path id="thejawn-body-path" d="<%= $body %>"/>
+		<mask id="thejawn-mouth-mask" maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse"
+		      x="0" y="0" width="200" height="240" color-interpolation="sRGB">
+			<rect x="0" y="0" width="200" height="240" fill="#fff"/>
+			<path id="thejawn-mouth" data-cx="<%= $cx %>" data-cy="<%= $cy %>"
+			      d="<%= $mouth %>" fill="#000"/>
+		</mask>
+		<clipPath id="thejawn-eye-clip-left" clipPathUnits="userSpaceOnUse">
+			<ellipse cx="86" cy="103" rx="8" ry="11"/>
+		</clipPath>
+		<clipPath id="thejawn-eye-clip-right" clipPathUnits="userSpaceOnUse">
+			<ellipse cx="104" cy="103" rx="8" ry="11"/>
+		</clipPath>
+		<linearGradient id="thejawn-body-shade" x1="0" y1="0" x2="1" y2="1">
+			<stop offset="0" stop-color="#000000" stop-opacity="0"/>
+			<stop offset="0.52" stop-color="#000000" stop-opacity="0"/>
+			<stop offset="1" stop-color="#000000" stop-opacity="0.30"/>
+		</linearGradient>
+		<radialGradient id="thejawn-body-sheen" cx="0.30" cy="0.18" r="0.48">
+			<stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/>
+			<stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+		</radialGradient>
+		<radialGradient id="thejawn-ground-shade" cx="0.5" cy="0.5" r="0.5">
+			<stop offset="0" stop-color="#000000" stop-opacity="0.26"/>
+			<stop offset="1" stop-color="#000000" stop-opacity="0"/>
+		</radialGradient>
+	</defs>
+
+	<ellipse id="thejawn-ground" cx="100" cy="232" rx="54" ry="7"
+	         fill="url(#thejawn-ground-shade)" pointer-events="none"/>
+
+	<g id="thejawn-rig">
+		<%# 1. The character's silhouette. The mask cuts the mouth counter through it. %>
+		<use id="thejawn-body" href="#thejawn-body-path" xlink:href="#thejawn-body-path"
+		     fill="<%= $color %>" stroke="<%= $ink %>" stroke-width="3"
+		     stroke-linejoin="round" mask="url(#thejawn-mouth-mask)"/>
+		<%# 2. The character's own face details: ears, rays, spots, hair, a nose. %>
+<%== $decor %>
+		<%# 3. Colour-temperature wash and depth, cut to the silhouette. %>
+		<use id="thejawn-warm" href="#thejawn-body-path" xlink:href="#thejawn-body-path" fill="#e0a030"
+		     stroke="none" mask="url(#thejawn-mouth-mask)" opacity="0" pointer-events="none"/>
+		<use id="thejawn-cool" href="#thejawn-body-path" xlink:href="#thejawn-body-path" fill="#5a6a80"
+		     stroke="none" mask="url(#thejawn-mouth-mask)" opacity="0" pointer-events="none"/>
+		<use id="thejawn-shade" href="#thejawn-body-path" xlink:href="#thejawn-body-path" fill="url(#thejawn-body-shade)"
+		     stroke="none" mask="url(#thejawn-mouth-mask)" pointer-events="none"/>
+		<use id="thejawn-sheen" href="#thejawn-body-path" xlink:href="#thejawn-body-path" fill="url(#thejawn-body-sheen)"
+		     stroke="none" mask="url(#thejawn-mouth-mask)" pointer-events="none"/>
+		<%# 4. The mouth rim follows the same counter, so the hole keeps its ink line. %>
+		<path id="thejawn-mouth-rim" data-cx="<%= $cx %>" data-cy="<%= $cy %>"
+		      d="<%= $mouth %>" fill="none" stroke="<%= $ink %>" stroke-width="3" stroke-linejoin="round"/>
+
+		<%# 5. Eyes: sclera, pupil on a gaze target, upper lid, brow. %>
+		<g id="thejawn-eyes">
+			<g class="thejawn-eye" id="thejawn-eye-left">
+				<ellipse id="thejawn-sclera-left" class="thejawn-sclera" cx="86" cy="103" rx="8" ry="11"
+				         fill="<%= $white %>"/>
+				<g clip-path="url(#thejawn-eye-clip-left)">
+					<g id="thejawn-pupil-left">
+						<circle id="thejawn-pupil-dot-left" cx="86" cy="103" r="4.5" fill="<%= $ink %>"/>
+						<circle cx="84" cy="100.5" r="1.5" fill="<%= $white %>"/>
+					</g>
+					<rect id="thejawn-lid-left" x="76" y="81" width="20" height="34"
+					      fill="<%= $skin %>" transform="translate(0 -34)"/>
+				</g>
+				<ellipse id="thejawn-sclera-outline-left" class="thejawn-sclera-outline" cx="86" cy="103" rx="8" ry="11"
+				         fill="none" stroke="<%= $ink %>" stroke-width="2"/>
+				<path id="thejawn-brow-left" d="M 79 88 Q 86 84 93 88"
+				      fill="none" stroke="<%= $ink %>" stroke-width="2.5"
+				      stroke-linecap="round" opacity="0.35"/>
+			</g>
+			<g class="thejawn-eye" id="thejawn-eye-right">
+				<ellipse id="thejawn-sclera-right" class="thejawn-sclera" cx="104" cy="103" rx="8" ry="11"
+				         fill="<%= $white %>"/>
+				<g clip-path="url(#thejawn-eye-clip-right)">
+					<g id="thejawn-pupil-right">
+						<circle id="thejawn-pupil-dot-right" cx="104" cy="103" r="4.5" fill="<%= $ink %>"/>
+						<circle cx="102" cy="100.5" r="1.5" fill="<%= $white %>"/>
+					</g>
+					<rect id="thejawn-lid-right" x="94" y="81" width="20" height="34"
+					      fill="<%= $skin %>" transform="translate(0 -34)"/>
+				</g>
+				<ellipse id="thejawn-sclera-outline-right" class="thejawn-sclera-outline" cx="104" cy="103" rx="8" ry="11"
+				         fill="none" stroke="<%= $ink %>" stroke-width="2"/>
+				<path id="thejawn-brow-right" d="M 97 88 Q 104 84 111 88"
+				      fill="none" stroke="<%= $ink %>" stroke-width="2.5"
+				      stroke-linecap="round" opacity="0.35"/>
+			</g>
+		</g>
+
+		<%# 6. The clothes. One group per outfit, keyed by data-outfit, so the rig
+		    can rotate them exactly as it rotates Jawn's wardrobe. The default is
+		    drawn; the rest stay hidden until the apply step dresses him. %>
+		<g id="thejawn-outfit">
+<% for my $outfit (@outfits) { %>
+			<g data-outfit="<%= $outfit %>"<%== $outfit eq $default ? '' : ' style="display:none"' %>><%== $clothes->{$outfit} %></g>
+<% } %>
+		</g>
+
+		<%# 7. Accessories, shown when their name is in the accessory list. %>
+		<g id="thejawn-accessories">
+<% for my $accessory (sort keys %{$accessories}) { %>
+			<g data-accessory="<%= $accessory %>" style="display:none"><%== $accessories->{$accessory} %></g>
+<% } %>
+		</g>
+
+		<%# 8. Arms, slung down at rest and raised together by persona_face.js. %>
+		<g id="thejawn-arms" opacity="0" pointer-events="none">
+			<g id="thejawn-arm-left">
+				<path d="M 58 166 C 46 178 42 192 46 204" fill="none"
+				      stroke="<%= $ink %>" stroke-width="19" stroke-linecap="round"/>
+				<path d="M 58 166 C 46 178 42 192 46 204" fill="none"
+				      stroke="<%= $skin %>" stroke-width="15" stroke-linecap="round"/>
+				<circle cx="46" cy="204" r="9" fill="<%= $skin %>"
+				        stroke="<%= $ink %>" stroke-width="3"/>
+			</g>
+			<g id="thejawn-arm-right">
+				<path d="M 142 166 C 154 178 158 192 154 204" fill="none"
+				      stroke="<%= $ink %>" stroke-width="19" stroke-linecap="round"/>
+				<path d="M 142 166 C 154 178 158 192 154 204" fill="none"
+				      stroke="<%= $skin %>" stroke-width="15" stroke-linecap="round"/>
+				<circle cx="154" cy="204" r="9" fill="<%= $skin %>"
+				        stroke="<%= $ink %>" stroke-width="3"/>
+			</g>
+		</g>
+	</g>
+</svg>

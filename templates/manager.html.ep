@@ -149,6 +149,15 @@
 		: (small => [56, 67], medium => [72, 86], large => [96, 115], xl => [128, 154],
 			gigantic => [192, 230], humungous => [256, 307]); %>
 	<% my $companion_dim = $companion_dims{$companion_size}; %>
+	<%# The avatar chosen in Health's Guide pill. Jawn keeps the hand-written
+	    face partial; every other character renders from its data file, so the
+	    desktop companion is the same character as the pill's portrait. %>
+	<% my $companion_character = eval {
+		&subs::guide_character_normalize(&subs::setting_grabber({ app => 'health', setting => 'guide_character', device => 'all' }));
+	} || 'jawn'; %>
+	<% my $companion_part = eval { &subs::guide_character_partial($companion_character) } || 'persona/face'; %>
+	<% my $companion_data = eval { &subs::guide_character_data($companion_character) }; %>
+	<% my %companion_face_args = ($companion_part eq 'persona/character' && $companion_data) ? (character => $companion_data) : (); %>
 	<style>
 	#thejawn_companion { cursor: var(--jawnos-cursor-grab, grab); touch-action: none; user-select: none; -webkit-user-select: none; }
 	#thejawn_companion.thejawn_companion_dragging { cursor: var(--jawnos-cursor-grabbing, grabbing); }
@@ -262,7 +271,7 @@
 		data-on="<%= $companion_on ? 'on' : 'off' %>" data-mood="<%= $companion_mood %>" data-size="<%= $companion_size %>"
 		data-compact="<%= $companion_compact %>"
 		style="position:fixed;right:16px;bottom:64px;width:<%= $companion_dim->[0] %>px;height:<%= $companion_dim->[1] %>px;z-index:990000;display:<%= $companion_on ? '' : 'none' %>;">
-		<%= include 'persona/face' %>
+		<%= include $companion_part, %companion_face_args %>
 		<div class="thejawn_bubble" hidden>
 			<div class="thejawn_bubble_text"></div>
 			<div class="thejawn_bubble_chat" hidden>

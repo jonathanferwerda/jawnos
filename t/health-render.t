@@ -55,6 +55,12 @@ my $body = {
 	initiative_voice => 1,
 	thejawn_companion => 0,
 	thejawn_companion_size => 'medium',
+	guide_character => 'jawn',
+	guide_characters => [
+		{ id => 'jawn', name => 'Jawn' },
+		{ id => 'froggoli', name => 'Froggoli' },
+	],
+	guide_face_html => '',
 	initiative_budget => { daily => 1 },
 	initiative_machines => [ 'Laptop', 'Kitchen' ],
 	initiative_machine => 'Kitchen',
@@ -110,6 +116,8 @@ like($html // '', qr/data-pill="guide"/, 'the Guide pill is drawn');
 like($html // '', qr/id="health_guide"/, 'the Guide panel is drawn');
 like($html // '', qr/id="health_guide_feel"[^>]*checked/, 'the Guide mood switch is drawn and starts checked');
 like($html // '', qr/id="health_guide_face"/, 'the Guide pill keeps its portrait');
+like($html // '', qr/id="health_guide_character"/, 'the Guide character picker is drawn');
+like($html // '', qr/<option value="froggoli"/, 'the cast is listed in the picker');
 like($html // '', qr/id="health_voice_record"/, 'the voice enrol button is drawn');
 like($html // '', qr/id="health_voice_person"/, 'with the person picker');
 like($html // '', qr/id="health_voice_look"[^>]*checked/, 'and the naming switch starts checked');
