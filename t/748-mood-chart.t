@@ -87,6 +87,8 @@ my $body = {
 	guide_character => 'jawn',
 	guide_characters => [ { id => 'jawn', name => 'Jawn' }, { id => 'froggoli', name => 'Froggoli' } ],
 	guide_face_html => '',
+	guide_speaking_name => 'Jawn',
+	guide_character_role => '',
 	initiative_budget => { daily => 1 },
 	initiative_machines => [ 'Laptop', 'Kitchen' ],
 	initiative_machine => 'Kitchen',

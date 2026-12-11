@@ -548,6 +548,8 @@
 <% my $gp = ref $persona eq 'HASH' ? $persona : {};
    my $gm = ref $guide_monitor eq 'HASH' ? $guide_monitor : { turns => 0, surfaces => [] };
    my $gname = (defined $gp->{name} && length $gp->{name}) ? $gp->{name} : 'Jawn';
+   my $gspeaking = (defined $guide_speaking_name && !ref $guide_speaking_name && length $guide_speaking_name) ? $guide_speaking_name : $gname;
+   my $grole = (defined $guide_character_role && !ref $guide_character_role) ? $guide_character_role : '';
    my $gdoing = (defined $persona_doing && length $persona_doing) ? $persona_doing : ($gp->{self_description} || '');
    my $gmood = (defined $persona_mood && length $persona_mood) ? $persona_mood : 'calm';
    my $gaxes = ref $gp->{axes} eq 'HASH' ? $gp->{axes} : {};
@@ -566,9 +568,11 @@
 <% if (defined $guide_face_html && length $guide_face_html) { %><%== $guide_face_html %><% } else { %><%= include 'persona/face' %><% } %>
 			</div>
 			<div class="health_guide_words">
-				<div class="health_guide_name" id="health_guide_name"><%= $gname %></div>
+				<div class="health_guide_name" id="health_guide_name"><%= $gspeaking %></div>
 				<div class="health_guide_mood"><%= &subs::ui('Mood') %>: <span id="health_guide_mood"><%= $gmood %></span></div>
 				<div class="health_guide_doing" id="health_guide_doing"><%= $gdoing %></div>
+				<div class="health_guide_doing" id="health_guide_role"<%= length $grole ? '' : ' hidden' %>><% if (length $grole) { %><%= &subs::ui('Helps with') %>: <%= $grole %><% } %></div>
+				<span id="health_guide_speaking_name" style="display:none;"><%= $gspeaking %></span>
 			</div>
 		</div>
 		<label class="health_persona_field"><span><%= &subs::ui('Guide character') %></span>
@@ -649,6 +653,8 @@
 			<div class="health_note"><%= &subs::ui('No Guide turns recorded yet.') %></div>
 <% } %>
 		</div>
+<% my $gchar_now = (defined $guide_character && !ref $guide_character && length $guide_character) ? $guide_character : 'jawn'; %>
+		<div class="health_note" id="health_guide_persona_hint"<%= $gchar_now eq 'jawn' ? ' hidden' : '' %>><%= &subs::ui('The editor tunes the House persona. The selected character adds its own voice and role.') %></div>
 		<div class="health_note"><%= &subs::ui('Tune the character. Save a draft, preview it on each surface, then promote it. Revert restores an earlier version. Only the owner who unlocks Health may do this.') %></div>
 		<div class="health_guide_editor" id="health_guide_editor">
 			<label class="health_persona_field"><span><%= &subs::ui('Name') %></span>

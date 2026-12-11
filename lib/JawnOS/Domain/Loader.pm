@@ -231,10 +231,10 @@ $DOMAIN_MODULE{$_} = 'JawnOS::Domain::Feel' for qw(health_feel_write health_pers
 
 # The House persona: one character resolved once and projected to every
 # surface, with a bounded block and a house-wide settings override.
-	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::TheJawn' for qw(the_jawn_defaults the_jawn_persona the_jawn_relation_for the_jawn_block the_jawn_mirror the_jawn_persona_versions the_jawn_persona_save_draft the_jawn_persona_promote the_jawn_persona_revert the_jawn_persona_preview the_jawn_grants_read the_jawn_grants_write the_jawn_grant_for the_jawn_grant_add the_jawn_grant_revoke the_jawn_may);
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::TheJawn' for qw(the_jawn_defaults the_jawn_persona the_jawn_speaking_persona the_jawn_relation_for the_jawn_block the_jawn_mirror the_jawn_persona_versions the_jawn_persona_save_draft the_jawn_persona_promote the_jawn_persona_revert the_jawn_persona_preview the_jawn_grants_read the_jawn_grants_write the_jawn_grant_for the_jawn_grant_add the_jawn_grant_revoke the_jawn_may);
 # The Guide's cast: Jawn plus the make-believe characters selected in Health's
 # Guide pill. One JSON data file per character; a broken file falls back to Jawn.
-	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::GuideCharacters' for qw(guide_characters_list guide_character_normalize guide_character_name guide_character_data guide_character_partial _guide_character_file _guide_character_read);
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::GuideCharacters' for qw(guide_characters_list guide_character_normalize guide_character_name guide_character_data guide_character_partial guide_character_voice guide_character_role _guide_character_file _guide_character_read);
 # The persona's bounded mood: pure transition functions plus the one settings
 # row the Guide events feed. The voice setting reads the mapped profile.
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::TheJawnMood' for qw(the_jawn_mood_neutral the_jawn_mood_normalize the_jawn_mood_decay the_jawn_mood_step the_jawn_mood_name the_jawn_mood_voice_for the_jawn_mood_words_for the_jawn_mood_hour_bias the_jawn_mood_read the_jawn_mood_write the_jawn_mood_event the_jawn_mood_voice the_jawn_mood_words the_jawn_speech_tint the_jawn_speech_tint_live);

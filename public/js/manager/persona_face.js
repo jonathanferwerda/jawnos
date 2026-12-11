@@ -572,16 +572,30 @@ function thejawnFaceApply(svg, params, opts) {
 		}
 	}
 
-	/* The arms open from their resting sling to a small hug as `arms` rises. */
+	/* The arms open from their resting sling to a small hug as `arms` rises.
+	   Each character supplies its own pivot and open angle, so a head-only
+	   character raises arms from its shoulders rather than its neck. */
 	var arms = thejawnFaceClamp(Number(params.arms) || 0, 0, 1);
 	var armsGroup = thejawnFaceById(svg, 'thejawn-arms');
 	if (armsGroup) {
 		armsGroup.setAttribute('opacity', arms.toFixed(3));
 		armsGroup.setAttribute('transform', 'translate(0 ' + (-5 * arms).toFixed(2) + ')');
-		var armLeft = thejawnFaceById(svg, 'thejawn-arm-left');
-		if (armLeft) { armLeft.setAttribute('transform', 'rotate(' + (145 * arms).toFixed(2) + ' 58 166)'); }
-		var armRight = thejawnFaceById(svg, 'thejawn-arm-right');
-		if (armRight) { armRight.setAttribute('transform', 'rotate(' + (-145 * arms).toFixed(2) + ' 142 166)'); }
+		var armSides = [ [ 'left', 1 ], [ 'right', -1 ] ];
+		for (var as = 0; as < armSides.length; as++) {
+			var armSide = armSides[as][0];
+			var armDir = armSides[as][1];
+			var armEl = thejawnFaceById(svg, 'thejawn-arm-' + armSide);
+			if (!armEl) { continue; }
+			var armPivot = (armEl.getAttribute('data-arm-pivot') || (armSide === 'left' ? '58 166' : '142 166')).replace(/^\s+|\s+$/g, '').split(/\s+/);
+			var armPx = Number(armPivot[0]);
+			var armPy = Number(armPivot[1]);
+			if (!isFinite(armPx)) { armPx = armSide === 'left' ? 58 : 142; }
+			if (!isFinite(armPy)) { armPy = 166; }
+			var armOpen = Number(armEl.getAttribute('data-arm-open'));
+			if (!isFinite(armOpen) || armOpen <= 0) { armOpen = 145; }
+			armEl.setAttribute('transform',
+				'rotate(' + (armDir * armOpen * arms).toFixed(2) + ' ' + armPx + ' ' + armPy + ')');
+		}
 	}
 
 	var outfit = opts.outfit || params.outfit || 'doctor';

@@ -115,7 +115,7 @@
 		<%# The persona the greeting speaks in (thejawn_companion.js
 		    thejawnGreetingLine): name, self line and agenda, shipped with the
 		    panel so a first-open greeting is his words, never a stock hello. %>
-		<% my $assistant_persona = eval { &subs::the_jawn_persona({}) } || {}; %>
+		<% my $assistant_persona = eval { &subs::the_jawn_speaking_persona({}) } || {}; %>
 		<% my $assistant_persona_name = (ref $assistant_persona eq 'HASH' && defined $assistant_persona->{'name'} && length $assistant_persona->{'name'}) ? $assistant_persona->{'name'} : 'Jawn'; %>
 		<% my $assistant_persona_self = (ref $assistant_persona eq 'HASH' && defined $assistant_persona->{'self_description'} && !ref $assistant_persona->{'self_description'}) ? $assistant_persona->{'self_description'} : ''; %>
 		<% my $assistant_persona_agenda = (ref $assistant_persona eq 'HASH' && ref $assistant_persona->{'agenda'} eq 'ARRAY') ? encode_json($assistant_persona->{'agenda'}) : '[]'; $assistant_persona_agenda =~ s{<}{\\u003c}g; %>
@@ -133,7 +133,7 @@
 	<% $companion_on_value = &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion', device => 'all' }) unless defined $companion_on_value && !ref $companion_on_value && length $companion_on_value; %>
 	<% my $companion_on = (defined $companion_on_value && !ref $companion_on_value && $companion_on_value eq 'on') ? 1 : 0; %>
 	<% my $companion_mood = eval { &subs::the_jawn_mood_name(&subs::the_jawn_mood_read()) } || 'calm'; %>
-	<% my $companion_name = eval { &subs::the_jawn_persona({})->{'name'} } || 'Jawn'; %>
+	<% my $companion_name = eval { &subs::the_jawn_speaking_persona({})->{'name'} } || 'Jawn'; %>
 	<%# How big he is drawn on this machine, from the Guide pill's size choice
 	    (closed set, medium default — the same map thejawnCompanionSizePx carries).
 	    A phone's sizes are one step down, so Medium is the old Small. %>
@@ -279,7 +279,7 @@
 				<div class="thejawn_bubble_reply"></div>
 			</div>
 			<div class="thejawn_bubble_row">
-				<input type="text" class="thejawn_bubble_input" placeholder="<%= &subs::ui('Ask') %> <%= $companion_name %>…" aria-label="<%= &subs::ui('Ask Jawn') %>">
+				<input type="text" class="thejawn_bubble_input" placeholder="<%= &subs::ui('Ask') %> <%= $companion_name %>…" aria-label="<%= &subs::ui('Ask') %> <%= $companion_name %>">
 				<button type="button" class="thejawn_bubble_open" aria-label="<%= &subs::ui('Open the Guide chat') %>" hint="<%= &subs::ui('Open the Guide chat') %>">⤢</button>
 			</div>
 			<div class="thejawn_bubble_actions">

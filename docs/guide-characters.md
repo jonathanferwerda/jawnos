@@ -39,7 +39,25 @@ broken one.
   "clothes": {
     "plain": "<path d=\"...\" fill=\"#2a7fa0\" stroke=\"#141414\" stroke-width=\"2.5\"/>"
   },
-  "accessories": {}
+  "accessories": {},
+  "role": "quick errands, reminders, and getting a small thing done now",
+  "voice": {
+    "name": "Froggoli",
+    "self_description": "I am the hopper: quick, cheerful, and already halfway to the thing you asked for.",
+    "temperament": "Eager and plain-spoken. Short sentences, a little bounce, no ceremony.",
+    "axes": { "warmth": 0.8, "directness": 0.85, "humor": 0.5,
+              "formality": 0.1, "verbosity": 0.25, "initiative": 0.8 },
+    "examples": [ { "yes": "Right - I have got it. One hop and it is done.",
+                    "no": "Certainly! Allow me to outline a comprehensive plan in twelve parts." } ]
+  },
+  "arms": {
+    "left":  { "path": "M 50 190 C 40 202 36 214 40 226", "pivot": "50 190",
+               "hand": "40 226", "color": "#8fc76a", "outline": "#141414",
+               "width": 15, "hand_color": "#ece4a6", "open": 85 },
+    "right": { "path": "M 150 190 C 160 202 164 214 160 226", "pivot": "150 190",
+               "hand": "160 226", "color": "#8fc76a", "outline": "#141414",
+               "width": 15, "hand_color": "#ece4a6", "open": 85 }
+  }
 }
 ```
 
@@ -93,6 +111,42 @@ by the canvas, and the vector version must draw what the crop hid:
 - **Mr. President** — a head only. Add the suit and tie.
 - **Strawbeery** — the PNG is opaque and fills its frame. Redraw the whole
   character (long strawberry-orange hair) and give her clothes.
+
+## Voice and part
+
+`role` is one short phrase for what the character is for. It rides in the Guide's
+prompt as `Your part in the House: ...` and is shown in Health as
+`Helps with: ...`. It is guidance, not a new tool: the character leans toward
+that work and never claims an ability it does not have.
+
+`voice` is the character's own speaking persona: `name`, `self_description`,
+`temperament`, an `axes` object and up to two example pairs. When the character
+is selected, `the_jawn_speaking_persona` lays that voice over the House persona.
+The House **charter** never moves: the safety rules stay Jawn's. Jawn has no
+`voice` or `role`; he is the House persona itself. The Health editor still tunes
+the House persona, and the selected character adds its name and voice on top.
+
+## Arms
+
+`arms.left` and `arms.right` describe the two sleeves. The template draws each
+as a thick outline under a coloured stroke, with a hand circle at `hand`; the
+engine rotates it about `pivot` by `open * arms` (left positive, right negative)
+when the character raises its arms for a stretch, yawn, dance, hover or a
+curious mood.
+
+| field | meaning |
+| --- | --- |
+| `path` | the arm centre line, starting at the shoulder and ending at the hand |
+| `pivot` | the shoulder/side point it rotates around - never the neck |
+| `hand` | the hand circle's centre |
+| `color` / `outline` | the sleeve colour and its ink outline |
+| `width` | the sleeve stroke width (the outline is 4 wider) |
+| `hand_color` / `hand_r` | the hand's fill and radius |
+| `open` | how far it swings up at full raise, in degrees |
+
+Preview the arms with `perl scripts/guide_character_check.pl <id> --act=stretch
+--t=1.0` and read `<id>-pose.png`. They must leave the body at a shoulder or a
+side, not the neck, and must stay inside the canvas.
 
 ## Secondary motion
 

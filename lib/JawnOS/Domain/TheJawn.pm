@@ -253,6 +253,64 @@ sub the_jawn_persona {
 	return $the_jawn_merge->($raw);
 }
 
+# The voice the Guide actually speaks in: the House persona, with the selected
+# make-believe character's voice laid over it. Jawn is the House persona itself.
+# The charter (the safety rules) is always the House's and never moves; only the
+# name, self line, temperament, axes and example pairs come from the character.
+# A preview (opts->persona) and an explicit character read bypass the setting.
+sub the_jawn_speaking_persona {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $persona = &the_jawn_persona($opts);
+	return $persona if ref $opts->{'persona'} eq 'HASH';
+	my $id = exists $opts->{'character'} ? $opts->{'character'} : eval {
+		&subs::setting_grabber({ app => 'health', setting => 'guide_character', device => 'all' })
+	};
+	$id = eval { &subs::guide_character_normalize($id) } // 'jawn';
+	return $persona if !defined $id || $id eq 'jawn';
+	my $voice = eval { &subs::guide_character_voice($id) };
+	return $persona unless ref $voice eq 'HASH';
+	my $role = eval { &subs::guide_character_role($id) };
+	$role = '' unless defined $role && !ref $role;
+	my $out = {
+		%{$persona},
+		axes => { %{ (ref $persona->{'axes'} eq 'HASH') ? $persona->{'axes'} : {} } },
+		examples => [ @{ (ref $persona->{'examples'} eq 'ARRAY') ? $persona->{'examples'} : [] } ],
+		charter => [ @{ (ref $persona->{'charter'} eq 'ARRAY') ? $persona->{'charter'} : [] } ],
+		agenda => [ @{ (ref $persona->{'agenda'} eq 'ARRAY') ? $persona->{'agenda'} : [] } ],
+	};
+	for my $key (qw(name self_description temperament)) {
+		next unless defined $voice->{$key} && !ref $voice->{$key} && length "$voice->{$key}";
+		$out->{$key} = "$voice->{$key}";
+	}
+	if (ref $voice->{'axes'} eq 'HASH') {
+		for my $axis (sort keys %{ $out->{'axes'} }) {
+			next unless exists $voice->{'axes'}{$axis};
+			my $value = $voice->{'axes'}{$axis};
+			next if !defined $value || ref $value;
+			next unless "$value" =~ /\A-?(?:\d+(?:\.\d*)?|\.\d+)\z/;
+			my $n = $value + 0;
+			$n = 0 if $n < 0;
+			$n = 1 if $n > 1;
+			$out->{'axes'}{$axis} = $n;
+		}
+	}
+	if (ref $voice->{'examples'} eq 'ARRAY') {
+		my @examples;
+		for my $e (@{ $voice->{'examples'} }) {
+			next unless ref $e eq 'HASH';
+			my $yes = (defined $e->{'yes'} && !ref $e->{'yes'} && length "$e->{'yes'}") ? "$e->{'yes'}" : '';
+			my $no  = (defined $e->{'no'}  && !ref $e->{'no'}  && length "$e->{'no'}")  ? "$e->{'no'}"  : '';
+			next unless length $yes && length $no;
+			push @examples, { yes => $yes, no => $no };
+		}
+		$out->{'examples'} = \@examples if @examples;
+	}
+	$out->{'character'} = $id;
+	$out->{'role'} = $role if length $role;
+	return $out;
+}
+
 my $the_jawn_relation_from_privilege = sub {
 	my ($privilege) = @_;
 	return undef unless defined $privilege && !ref $privilege && length $privilege;
@@ -332,6 +390,7 @@ my $the_jawn_core = sub {
 	my $self = (defined $persona->{'self_description'} && !ref $persona->{'self_description'}) ? "$persona->{'self_description'}" : '';
 	my $temp = (defined $persona->{'temperament'} && !ref $persona->{'temperament'}) ? "$persona->{'temperament'}" : '';
 	my $speech = $the_jawn_speech_line->($persona->{'axes'});
+	my $role = (defined $persona->{'role'} && !ref $persona->{'role'}) ? "$persona->{'role'}" : '';
 	my @charter = grep { defined $_ && !ref $_ && length "$_" } @{ (ref $persona->{'charter'} eq 'ARRAY') ? $persona->{'charter'} : [] };
 	# Up to two example pairs ride in the block: one pair is a mannerism, two
 	# are a voice. The editor has always allowed more, but only the first ever
@@ -353,6 +412,11 @@ my $the_jawn_core = sub {
 		push @lines, $self if length $self;
 		push @lines, $temp if length $temp;
 		push @lines, $speech;
+		if (length $role) {
+			my $role_line = $role;
+			$role_line .= '.' if $role_line !~ /[.!?]\z/;
+			push @lines, 'Your part in the House: ' . $role_line;
+		}
 		if (@charter) {
 			push @lines, 'Never:';
 			push @lines, map { '- ' . $_ } @charter;
@@ -388,7 +452,7 @@ my $the_jawn_core = sub {
 sub the_jawn_block {
 	my ($surface, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
-	my $persona = &the_jawn_persona($opts);
+	my $persona = &the_jawn_speaking_persona($opts);
 	my $relation = &the_jawn_relation_for($opts);
 	my $relation_line = $the_jawn_relation_line{$relation} // $the_jawn_relation_line{'unknown'};
 	my $register = '';

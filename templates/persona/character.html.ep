@@ -37,6 +37,32 @@
    my $decor = defined $ch->{decor} && !ref $ch->{decor} ? $ch->{decor} : '';
    my $decor_back = defined $ch->{decor_back} && !ref $ch->{decor_back} ? $ch->{decor_back} : '';
    my $decor_front = defined $ch->{decor_front} && !ref $ch->{decor_front} ? $ch->{decor_front} : '';
+   my $arm_data = ref $ch->{arms} eq 'HASH' ? $ch->{arms} : {};
+   my %arm;
+   for my $side (qw(left right)) {
+       my $a = ref $arm_data->{$side} eq 'HASH' ? $arm_data->{$side} : {};
+       my $def_path = $side eq 'left' ? 'M 58 166 C 46 178 42 192 46 204' : 'M 142 166 C 154 178 158 192 154 204';
+       my $def_pivot = $side eq 'left' ? '58 166' : '142 166';
+       my $def_hand = $side eq 'left' ? '46 204' : '154 204';
+       my $path = (defined $a->{path} && !ref $a->{path} && length $a->{path}) ? $a->{path} : $def_path;
+       my $pivot = (defined $a->{pivot} && !ref $a->{pivot} && length $a->{pivot}) ? $a->{pivot} : $def_pivot;
+       my $hand = (defined $a->{hand} && !ref $a->{hand} && length $a->{hand}) ? $a->{hand} : $def_hand;
+       my @pv = split /\s+/, $pivot;
+       my @hv = split /\s+/, $hand;
+       $arm{$side} = {
+           path => $path,
+           pivot_x => (defined $pv[0] && length $pv[0]) ? $pv[0] : ($side eq 'left' ? 58 : 142),
+           pivot_y => (defined $pv[1] && length $pv[1]) ? $pv[1] : 166,
+           hand_x => (defined $hv[0] && length $hv[0]) ? $hv[0] : ($side eq 'left' ? 46 : 154),
+           hand_y => (defined $hv[1] && length $hv[1]) ? $hv[1] : 204,
+           color => (defined $a->{color} && !ref $a->{color}) ? $a->{color} : $skin,
+           outline => (defined $a->{outline} && !ref $a->{outline}) ? $a->{outline} : $ink,
+           width => (defined $a->{width} && !ref $a->{width} && $a->{width} =~ /^\d+(?:\.\d+)?$/ && $a->{width} > 0) ? $a->{width} : 15,
+           hand_color => (defined $a->{hand_color} && !ref $a->{hand_color}) ? $a->{hand_color} : ((defined $a->{color} && !ref $a->{color}) ? $a->{color} : $skin),
+           hand_r => (defined $a->{hand_r} && !ref $a->{hand_r} && $a->{hand_r} =~ /^\d+(?:\.\d+)?$/ && $a->{hand_r} > 0) ? $a->{hand_r} : 9,
+           open => (defined $a->{open} && !ref $a->{open} && $a->{open} =~ /^\d+(?:\.\d+)?$/ && $a->{open} > 0) ? $a->{open} : 145,
+       };
+   }
    my $mouth = 'M ' . ($cx - 20) . ' ' . $cy
        . ' Q ' . $cx . ' ' . ($cy - 14) . ' ' . ($cx + 20) . ' ' . $cy
        . ' Q ' . $cx . ' ' . ($cy + 14) . ' ' . ($cx - 20) . ' ' . $cy . ' Z';
@@ -159,24 +185,20 @@
 <% } %>
 		</g>
 
-		<%# 8. Arms, slung down at rest and raised together by persona_face.js. %>
+		<%# 8. Arms, slung down at rest and raised together by persona_face.js.
+		    Each character supplies its own sleeve path, pivot, open angle and
+		    colours; the defaults are the original Jawn arms. %>
 		<g id="thejawn-arms" opacity="0" pointer-events="none">
-			<g id="thejawn-arm-left">
-				<path d="M 58 166 C 46 178 42 192 46 204" fill="none"
-				      stroke="<%= $ink %>" stroke-width="19" stroke-linecap="round"/>
-				<path d="M 58 166 C 46 178 42 192 46 204" fill="none"
-				      stroke="<%= $skin %>" stroke-width="15" stroke-linecap="round"/>
-				<circle cx="46" cy="204" r="9" fill="<%= $skin %>"
-				        stroke="<%= $ink %>" stroke-width="3"/>
+<% for my $side (qw(left right)) { my $a = $arm{$side}; %>
+			<g id="thejawn-arm-<%= $side %>" data-arm-pivot="<%= $a->{pivot_x} %> <%= $a->{pivot_y} %>" data-arm-open="<%= $a->{open} %>">
+				<path d="<%= $a->{path} %>" fill="none"
+				      stroke="<%= $a->{outline} %>" stroke-width="<%= $a->{width} + 4 %>" stroke-linecap="round"/>
+				<path d="<%= $a->{path} %>" fill="none"
+				      stroke="<%= $a->{color} %>" stroke-width="<%= $a->{width} %>" stroke-linecap="round"/>
+				<circle cx="<%= $a->{hand_x} %>" cy="<%= $a->{hand_y} %>" r="<%= $a->{hand_r} %>" fill="<%= $a->{hand_color} %>"
+				        stroke="<%= $a->{outline} %>" stroke-width="3"/>
 			</g>
-			<g id="thejawn-arm-right">
-				<path d="M 142 166 C 154 178 158 192 154 204" fill="none"
-				      stroke="<%= $ink %>" stroke-width="19" stroke-linecap="round"/>
-				<path d="M 142 166 C 154 178 158 192 154 204" fill="none"
-				      stroke="<%= $skin %>" stroke-width="15" stroke-linecap="round"/>
-				<circle cx="154" cy="204" r="9" fill="<%= $skin %>"
-				        stroke="<%= $ink %>" stroke-width="3"/>
-			</g>
+<% } %>
 		</g>
 	</g>
 </svg>

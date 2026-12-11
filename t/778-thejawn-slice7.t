@@ -77,7 +77,7 @@ like($managerjs, qr/thejawnGreetingLine\(\{/, 'the associate greeting is compose
 like($managerjs, qr/thejawn_persona_agenda/, 'the greeting reads the shipped agenda');
 like($managerjs, qr/thejawnDayIndex/, 'the greeting rotation shares the day index');
 like($managerep, qr/thejawn_persona_agenda/, 'the shell ships the agenda with the panel');
-like($managerep, qr/the_jawn_persona\(\{\}\)/, 'the shell resolves the persona for the greeting');
+like($managerep, qr/the_jawn_speaking_persona\(\{\}\)/, 'the shell resolves the speaking persona for the greeting');
 
 like($face_js, qr/THEJAWN_OUTFITS/, 'the wardrobe pool is declared');
 like($face_js, qr/^function thejawnOutfitForDay\s*\(/m, 'the day rotation is a top-level function');

@@ -1227,7 +1227,23 @@ $(document).on('change', '#health_guide_character', function() {
 			if (svg.length) { svg.replaceWith(r.html); }
 			else { companion.prepend(r.html); }
 			if (typeof thejawnCompanionMountFace === 'function') { thejawnCompanionMountFace(companion); }
+			if (r.name) {
+				companion.attr('aria-label', r.name);
+				companion.find('.thejawn_persona_name').text(r.name);
+				companion.find('.thejawn_bubble_input').attr('placeholder', healthT('Ask') + ' ' + r.name + '…');
+			}
 		}
+		if (r.name) {
+			healthSelect(win, '#health_guide_name').text(r.name);
+			healthSelect(win, '#health_guide_speaking_name').text(r.name);
+		}
+		var role = healthSelect(win, '#health_guide_role');
+		if (role.length) {
+			if (r.role) { role.text(healthT('Helps with') + ': ' + r.role).removeAttr('hidden'); }
+			else { role.text('').attr('hidden', 'hidden'); }
+		}
+		if ((r.value || id) === 'jawn') { healthSelect(win, '#health_guide_persona_hint').attr('hidden', 'hidden'); }
+		else { healthSelect(win, '#health_guide_persona_hint').removeAttr('hidden'); }
 		if (typeof personaEditorFace === 'function') {
 			personaEditorFace(healthSelect(win, '#health_guide_face').attr('data-mood') || 'calm');
 		}

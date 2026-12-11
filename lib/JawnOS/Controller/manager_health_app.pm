@@ -499,6 +499,7 @@ sub action_92311 {
 		template => $guide_partial,
 		($guide_data && $guide_partial eq 'persona/character') ? (character => $guide_data) : ()
 	);
+	my $guide_speaking = eval { &subs::the_jawn_speaking_persona({ character => $guide_character }) } || {};
 	my $content = $c->render_to_string(
 		template => 'apps/health',
 		locked => ($permissive ? 0 : 1),
@@ -525,6 +526,8 @@ sub action_92311 {
 		guide_character => $guide_character,
 		guide_characters => &subs::guide_characters_list(),
 		guide_face_html => $guide_face_html,
+		guide_speaking_name => (ref $guide_speaking eq 'HASH' && defined $guide_speaking->{'name'} && !ref $guide_speaking->{'name'}) ? $guide_speaking->{'name'} : undef,
+		guide_character_role => (ref $guide_speaking eq 'HASH' && defined $guide_speaking->{'role'} && !ref $guide_speaking->{'role'}) ? $guide_speaking->{'role'} : '',
 		initiative_budget => ($permissive ? &subs::health_initiative_budget(&subs::rightNow()) : { daily => 1, until => 0, accepts => 0, dismissals => 0, active => 0 }),
 		initiative_machines => $initiative_machines,
 		initiative_machine => $initiative_machine,
@@ -1089,7 +1092,10 @@ sub action_92331 {
 			template => $partial,
 			($data && $partial eq 'persona/character') ? (character => $data) : ()
 		);
-		$c->render(json => { ok => 1, value => $value, html => $html });
+		my $speaking = eval { &subs::the_jawn_speaking_persona({ character => $value }) } || {};
+		my $name = (ref $speaking eq 'HASH' && defined $speaking->{'name'} && !ref $speaking->{'name'}) ? $speaking->{'name'} : &subs::guide_character_name($value);
+		my $role = (ref $speaking eq 'HASH' && defined $speaking->{'role'} && !ref $speaking->{'role'}) ? $speaking->{'role'} : '';
+		$c->render(json => { ok => 1, value => $value, html => $html, name => $name, role => $role });
 		return;
 	}
 	# The learned budget: "More like this" raises the daily cap, "Less often"

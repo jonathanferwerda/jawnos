@@ -97,6 +97,26 @@ sub guide_character_data {
 	return _guide_character_read($id);
 }
 
+# The character's own voice overlay, or undef for Jawn (the House persona).
+sub guide_character_voice {
+	my ($id) = @_;
+	$id = guide_character_normalize($id);
+	return undef if $id eq 'jawn';
+	my $data = _guide_character_read($id);
+	return undef unless ref $data eq 'HASH' && ref $data->{voice} eq 'HASH';
+	return $data->{voice};
+}
+
+# What the character is for, in one short phrase, or '' for Jawn.
+sub guide_character_role {
+	my ($id) = @_;
+	$id = guide_character_normalize($id);
+	return '' if $id eq 'jawn';
+	my $data = _guide_character_read($id);
+	return '' unless ref $data eq 'HASH' && defined $data->{role} && !ref $data->{role};
+	return "$data->{role}";
+}
+
 # The template to render for a character: Jawn keeps the original face partial.
 sub guide_character_partial {
 	my ($id) = @_;

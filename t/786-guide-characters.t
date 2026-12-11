@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/GuideCharacters.pm lib/JawnOS/Domain/Characters/froggoli.json lib/JawnOS/Domain/Characters/shrobbes.json lib/JawnOS/Domain/Characters/pillow.json lib/JawnOS/Domain/Characters/president.json lib/JawnOS/Domain/Characters/sun.json lib/JawnOS/Domain/Characters/strawbeery.json templates/persona/character.html.ep templates/persona/face.html.ep templates/apps/health.html.ep templates/manager.html.ep public/js/manager/persona_face.js public/js/manager/persona_editor.js public/js/manager/thejawn_companion.js public/js/manager/health.js lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Domain/Loader.pm perl/help/topics_apps.pl scripts/guide_character_check.pl docs/guide-characters.md
+# tests-for: lib/JawnOS/Domain/GuideCharacters.pm lib/JawnOS/Domain/TheJawn.pm lib/JawnOS/Domain/Characters/froggoli.json lib/JawnOS/Domain/Characters/shrobbes.json lib/JawnOS/Domain/Characters/pillow.json lib/JawnOS/Domain/Characters/president.json lib/JawnOS/Domain/Characters/sun.json lib/JawnOS/Domain/Characters/strawbeery.json templates/persona/character.html.ep templates/persona/face.html.ep templates/apps/health.html.ep templates/manager.html.ep public/js/manager/persona_face.js public/js/manager/persona_editor.js public/js/manager/thejawn_companion.js public/js/manager/health.js lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Domain/Loader.pm perl/help/topics_apps.pl scripts/guide_character_check.pl docs/guide-characters.md
 # covers:    The Guide's cast: Jawn plus the six make-believe characters. Every
 #            data file renders on the one rig persona_face.js animates (body,
 #            mouth, eyes, arms, an outfit); the loader registers the cast and
@@ -25,6 +25,7 @@ use JawnOSTest;
 
 require JawnOS::Domain::Loader;
 require JawnOS::Domain::GuideCharacters;
+require JawnOS::Domain::TheJawn;
 
 my $root = JawnOSTest::root();
 my @cast = qw(froggoli shrobbes pillow president sun strawbeery);
@@ -105,6 +106,33 @@ for my $id (@cast) {
 	if ($id eq 'sun') {
 		like($svg, qr/data-gesture=["']spin["']/, 'the sun rays spin');
 	}
+	ok(length($data->{role} || ''), "$id has a part in the House");
+	is(ref $data->{voice}, 'HASH', "$id has a voice");
+	is($data->{voice}{name} || '', $data->{name}, "${id}'s voice uses its name");
+	ok(length($data->{voice}{self_description} || ''), "${id}'s voice has a self line");
+	ok(ref $data->{voice}{axes} eq 'HASH', "${id}'s voice has axes");
+	is(ref $data->{arms}, 'HASH', "$id has arms");
+	for my $side (qw(left right)) {
+		is(ref $data->{arms}{$side}, 'HASH', "$id has a $side arm");
+		ok(length($data->{arms}{$side}{path} || ''), "${id}'s $side arm has a path");
+		ok(length($data->{arms}{$side}{pivot} || ''), "${id}'s $side arm has a pivot");
+		ok(length($data->{arms}{$side}{hand} || ''), "${id}'s $side arm has a hand");
+	}
+	like($svg, qr/data-arm-pivot=/, "${id}'s arms carry a pivot");
+	like($svg, qr/data-arm-open=/, "${id}'s arms carry an open angle");
+	if ($id eq 'president') {
+		my ($pivot_y) = (($data->{arms}{left}{pivot} || '') =~ /^\s*\S+\s+([0-9.]+)/);
+		cmp_ok($pivot_y || 0, '>=', 190, 'Mr. President arms leave the suit shoulders, not the neck');
+	}
+	my %tail_swing = ( shrobbes => 18, pillow => 16 );
+	if ($tail_swing{$id}) {
+		my @swing = ($svg =~ /data-motion=["']tail["'][^>]*?data-swing=["']([0-9.]+)/g);
+		ok(@swing && $swing[0] >= $tail_swing{$id}, "${id}'s tail wag is bolder");
+	}
+	if ($id eq 'sun') {
+		my @spin = ($svg =~ /data-motion=["']rays["'][^>]*?data-spin=["']([0-9.]+)/g);
+		ok(@spin && $spin[0] >= 5, 'the sun rays spin faster');
+	}
 }
 
 # --- Jawn's own rig identifies itself ----------------------------------------
@@ -114,28 +142,58 @@ like($face, qr/data-default-outfit="doctor"/, 'and keeps its doctor default');
 like($face, qr/data-motion=/, "Jawn's own rig has secondary motion");
 like($face, qr/id="thejawn-face-detail"/, 'Jawn has a nose and blush detail');
 
+# --- the speaking persona ----------------------------------------------------
+my $house = subs::the_jawn_persona({});
+is($house->{name}, 'Jawn', 'the House persona is still Jawn');
+for my $id (@cast) {
+	my $data = subs::guide_character_data($id);
+	my $speaking = subs::the_jawn_speaking_persona({ character => $id });
+	is($speaking->{name}, $data->{name}, "$id speaks under its own name");
+	like($speaking->{role} || '', qr/\S/, "$id has a part in the House");
+	is_deeply($speaking->{charter}, $house->{charter}, "$id keeps the House charter");
+	my $block = subs::the_jawn_block('guide', { character => $id });
+	like($block, qr/you are \Q$data->{name}\E/i, "${id}'s prompt names the character");
+	like($block, qr/Your part in the House:/, "${id}'s prompt carries its part");
+}
+my $jawn_speaking = subs::the_jawn_speaking_persona({ character => 'jawn' });
+is($jawn_speaking->{name}, 'Jawn', 'Jawn remains the House persona');
+ok(!$jawn_speaking->{role}, 'Jawn has no separate part line');
+my $draft = subs::the_jawn_speaking_persona({ persona => { name => 'Draft' } });
+is($draft->{name}, 'Draft', 'a persona preview is not overlaid by the avatar');
+
 # --- Health's Guide pill -----------------------------------------------------
 my $health = read_file("$root/templates/apps/health.html.ep");
 like($health, qr/id="health_guide_character"/, 'the Guide pill offers a character picker');
 like($health, qr/guide_face_html/, 'the two faces render the chosen character');
 like($health, qr/include 'persona\/face'/, 'the face partial stays the fallback');
 like($health, qr/health_guide_room_face/, 'the room face is still on the stage');
+like($health, qr/id="health_guide_speaking_name"/, 'the pill carries the speaking name');
+like($health, qr/id="health_guide_role"/, 'the pill shows the character role');
+like($health, qr/id="health_guide_persona_hint"/, 'the editor explains the House persona');
+like($health, qr/guide_speaking_name/, 'the page receives the speaking name');
+like($health, qr/guide_character_role/, 'and the role');
 
 my $controller = read_file("$root/lib/JawnOS/Controller/manager_health_app.pm");
 like($controller, qr/sub _health_guide_character\b/, 'the controller reads the choice');
 like($controller, qr/op eq 'guide_character'/, 'and saves it through the wellness route');
 like($controller, qr/guide_face_html/, 'the page carries the rendered rig');
 like($controller, qr/setting => 'guide_character'[^\n]*device => 'all'/, 'the choice is house-wide');
+like($controller, qr/guide_speaking_name/, 'the controller reads the speaking name');
+like($controller, qr/guide_character_role/, 'and the role');
+like($controller, qr/name => \$name/, 'the picker reply names the character');
 
 my $health_js = read_file("$root/public/js/manager/health.js");
 like($health_js, qr/#health_guide_character/, 'the picker has its change handler');
 like($health_js, qr/op: 'guide_character'/, 'the handler posts the choice');
 like($health_js, qr/r\.html/, 'the reply supplies the rendered rig');
 like($health_js, qr/thejawnCompanionMountFace/, 'the desktop companion is re-mounted after a swap');
+like($health_js, qr/#health_guide_speaking_name/, 'the picker updates the speaking name');
+like($health_js, qr/r\.role/, 'and the role line');
 
 my $manager = read_file("$root/templates/manager.html.ep");
 like($manager, qr/companion_part/, 'the companion resolves the chosen partial');
 like($manager, qr/include \$companion_part/, 'and renders that character');
+like($manager, qr/the_jawn_speaking_persona/, 'the companion resolves the speaking persona');
 
 # --- the shared animation engine learns the cast -----------------------------
 my $face_js = read_file("$root/public/js/manager/persona_face.js");
@@ -147,10 +205,13 @@ like($face_js, qr/^function thejawnFaceMotionPulse/m, 'the gesture pulse is top-
 like($face_js, qr/^function thejawnFaceMotionAngle/m, 'the sway helper is top-level');
 like($face_js, qr/querySelectorAll\('\[data-motion\]'\)/, 'the apply step finds motion groups');
 like($face_js, qr/motionEnergy/, 'the state carries a motion energy');
+like($face_js, qr/data-arm-pivot/, 'the arm apply reads the pivot');
+like($face_js, qr/data-arm-open/, 'and the open angle');
 
 my $editor = read_file("$root/public/js/manager/persona_editor.js");
 like($editor, qr/data-character/, 'the Guide faces read their character');
 like($editor, qr/thejawnFaceOutfitFor/, 'and use the shared outfit helper');
+like($editor, qr/#health_guide_speaking_name/, 'the editor keeps the character name');
 
 my $companion = read_file("$root/public/js/manager/thejawn_companion.js");
 like($companion, qr/data-character/, 'the desktop companion reads its character');
@@ -161,7 +222,11 @@ my $help = read_file("$root/perl/help/topics_apps.pl");
 like($help, qr/Guide character chooses the avatar/, 'the Health topic names the picker');
 like($help, qr/\bFroggoli\b/, 'and the cast');
 like($help, qr/\bStrawbeery\b/, 'including the last of them');
+like($help, qr/own voice and has a part/, 'the Health topic names the voices and parts');
 ok(-f "$root/docs/guide-characters.md", 'the authoring guide is committed');
+my $guide_doc = read_file("$root/docs/guide-characters.md");
+like($guide_doc, qr/## Voice and part/, 'the guide documents the voice overlay');
+like($guide_doc, qr/## Arms/, 'and the per-character arms');
 ok(-f "$root/scripts/guide_character_check.pl", 'the art check script is committed');
 like(read_file("$root/scripts/guide_character_check.pl"), qr/--t=SECONDS|--t/, 'the art check can render a motion frame');
 

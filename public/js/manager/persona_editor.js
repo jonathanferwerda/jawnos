@@ -144,7 +144,11 @@ function personaEditorPost(path, data, done) {
 function personaEditorWords(state) {
 	if (!state || typeof state !== 'object') { return; }
 	var persona = (state.persona && typeof state.persona === 'object') ? state.persona : {};
-	if (persona.name) { $('#health_guide_name').text(persona.name); }
+	/* A selected character wears its own name; the editor still tunes the House
+	   persona underneath it. */
+	var speaking = $('#health_guide_speaking_name').text();
+	if (speaking) { $('#health_guide_name').text(speaking); }
+	else if (persona.name) { $('#health_guide_name').text(persona.name); }
 	if (state.mood) {
 		$('#health_guide_mood').text(state.mood);
 		$('#health_guide_face').attr('data-mood', state.mood);

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5226 - Give the Guide cast voices, roles and real arms
 - v0.1.5225 - music: seek the video engine from the transport and the wheel
 - v0.1.5224 - Guide: record a ledger transaction as an intent, not the front window's app
 - v0.1.5223 - Guide: keep thejawn clear of the search row's buttons
