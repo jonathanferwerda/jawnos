@@ -589,6 +589,17 @@
 	padding-bottom: 4px;
 }
 
+/* an unticked row is a preset, not a room member: its settings still save */
+.pen_cast_table tr:has(> td > .pen_participant:not(:checked)),
+.pen_cast_table tr:has(> td > .pen_custom_on:not(:checked)) {
+	opacity: .55;
+}
+
+.pen_cast_table tr:has(> td > .pen_participant:not(:checked)) + tr.pen_participant_notes_row,
+.pen_cast_table tr:has(> td > .pen_custom_on:not(:checked)) + tr.pen_custom_notes_row {
+	opacity: .55;
+}
+
 /* a Pen conversation row whose round is still taking its turns */
 @keyframes penSpin {
 	to { transform: rotate(360deg); }

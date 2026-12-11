@@ -206,6 +206,8 @@ my $room = $conversations->{'room-a'};
 	is_deeply($parts->[1]{'media'}, ['image'], 'and its media kinds');
 	is($parts->[2]{'system_message'}, 'Misunderstand one word per reply.', 'and its own system notes');
 	is_deeply(subs::pen_room_participants({}), [], 'no participants is solo Pen');
+	is_deeply(subs::pen_room_participants({ participant_presets => [ { character => 'froggoli', model => 'x' } ] }), [],
+		'presets for unticked rows are not room members');
 	is_deeply(subs::pen_room_participants($conversations->{'room-a'}), $parts, 'normalising is repeatable');
 }
 
@@ -580,6 +582,11 @@ my $room = $conversations->{'room-a'};
 
 	my $sections = read_file("$root/templates/mail/pen_sections.html.ep");
 	like($sections, qr/pen_participant_model/, 'the sidebar offers each character its own model');
+	like($sections, qr/participant_presets/, 'unticked rows render from their saved presets, so edits stick');
+	like(read_file("$root/public/js/manager/pen.js"), qr/participant_presets = presets/,
+		'and every cast row saves as a preset whether ticked in or not');
+	like(read_file("$root/public/js/manager/pen.js"), qr/pen_custom_on'\)\.prop\('checked', true\)/,
+		'a named custom row ticks itself in');
 	like($sections, qr/pen_cast_table/, 'the roster is an even-spaced table');
 	like($sections, qr/pen_cast_all_media/, 'with header select-alls per media column');
 	like($sections, qr/pen_cast_model_all/, 'and a room-model picker applied to every character');

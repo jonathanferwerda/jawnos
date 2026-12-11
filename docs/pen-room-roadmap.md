@@ -107,6 +107,10 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       Model / Image / Audio / Video / See, one notes row under each, and
       header select-alls — everyone in, a room-model picker applied to
       every character, and a whole Image/Audio/Video/See column on or off.
+      Every row's settings also save as a **preset** (`participant_presets`)
+      whether ticked In or not — unticked rows dim — so preparing a
+      character's model/media before inviting them sticks instead of
+      reverting on the reload; ticking In applies the preset live.
 
 ## Later — needs a decision
 

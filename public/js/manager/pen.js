@@ -19,29 +19,36 @@ function penRoomSave(el) {
 	var data = {};
 	try { data = JSON.parse(mailQuery(el, '#pen_chatbot_data').text() || '{}'); } catch (e) { data = {}; }
 	if (!data[uuid]) { data[uuid] = {}; }
-	var existing = {};
-	$.each((data[uuid].participants || []), function (_, p) { if (p && p.character) { existing[p.character] = p; } });
+	// Every cast row saves its settings as a preset, ticked In or not: the
+	// row is the editor for that character's next entrance, and a model or
+	// media change on an unticked row must stick instead of reverting on
+	// the reload. The checked rows additionally become the live roster.
 	var participants = [];
-	block.find('.pen_participant:checked').each(function () {
+	var presets = [];
+	block.find('.pen_participant').each(function () {
 		var cid = $(this).attr('character');
 		var entry = { character: cid };
-		var old = existing[cid] || {};
-		var model = block.find('.pen_participant_model[character="' + cid + '"]').val() || old.model || '';
+		var model = block.find('.pen_participant_model[character="' + cid + '"]').val() || '';
 		if (model) { entry.model = model; }
 		var notes = block.find('.pen_participant_text[character="' + cid + '"]').val() || '';
 		if ($.trim(notes)) { entry.system_message = notes; }
-		else if (old.system_message) { entry.system_message = old.system_message; }
 		var kinds = [];
 		block.find('.pen_participant_media[character="' + cid + '"]:checked').each(function () { kinds.push($(this).attr('kind')); });
 		if (kinds.length && kinds.length < 3) { entry.media = kinds; }
 		if (block.find('.pen_participant_vision[character="' + cid + '"]').is(':checked')) { entry.vision = 1; }
-		participants.push(entry);
+		presets.push(entry);
+		if ($(this).is(':checked')) { participants.push($.extend({}, entry)); }
 	});
+	if (presets.length) { data[uuid].participant_presets = presets; }
+	else { delete data[uuid].participant_presets; }
 	var customNotes = block.find('.pen_custom_text');
 	block.find('.pen_custom_row').each(function (idx) {
 		var row = $(this);
-		if (!row.find('.pen_custom_on').is(':checked')) { return; }
 		var name = $.trim(row.find('.pen_custom_name').val() || '');
+		// a named custom row is meant: ticking it in is part of naming it,
+		// so its model/media edits stick instead of reverting
+		if (name && !row.find('.pen_custom_on').is(':checked')) { row.find('.pen_custom_on').prop('checked', true); }
+		if (!row.find('.pen_custom_on').is(':checked')) { return; }
 		if (!name) { return; }
 		var entry = { name: name };
 		var cmodel = row.find('.pen_custom_model').val() || '';
