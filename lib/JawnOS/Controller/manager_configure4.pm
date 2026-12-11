@@ -518,6 +518,12 @@ sub action_19179 {
 		refresh_rate_enabled => &subs::refresh_rate_enabled(),
 		refresh_rate_cadence => &subs::refresh_rate_cadence(),
 		refresh_rate_next => &subs::refresh_rate_next(),
+		semantic_index => &subs::semantic_index_report(),
+		semantic_index_enabled => &subs::semantic_index_enabled(),
+		semantic_index_cadence => &subs::semantic_index_cadence(),
+		semantic_index_next => &subs::semantic_index_next(),
+		semantic_index_batch => &subs::semantic_index_batch(),
+		semantic_index_timeout => &subs::semantic_index_timeout(),
 		engines => &subs::engine_status_report(),
 		settings => $settings,
 		last_restart => $last_restart,
@@ -882,6 +888,24 @@ sub action_19403 {
 		marginal     => $report->{'marginal'} || 0,
 		rate_product => $report->{'rate_product'} || 0,
 		error        => $report->{'error'} || '',
+	});
+}
+
+# POST /manager/configure/semantic_index/run
+sub action_19404 {
+	my $c = shift;
+	my $ok = &subs::semantic_index_run({ reason => 'button' });
+	my $report = &subs::semantic_index_report();
+	return $c->render(json => {
+		ok      => $ok ? 1 : 0,
+		at      => $report->{'at'} || 0,
+		count   => $report->{'count'} || 0,
+		backend => $report->{'backend'} || '',
+		model   => $report->{'model'} || '',
+		learned => $report->{'learned'} || 0,
+		stale   => $report->{'stale'} || 0,
+		seconds => $report->{'seconds'} || 0,
+		error   => $report->{'error'} || '',
 	});
 }
 

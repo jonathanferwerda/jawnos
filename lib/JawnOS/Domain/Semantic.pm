@@ -34,6 +34,13 @@ our $SEMANTIC_VERSION = 2;
 our $SEMANTIC_DIM = 512;
 our $SEMANTIC_THRESHOLD = 0.04;
 our $SEMANTIC_MARGIN = 0.01;
+# The learned layer: successful guide_turn rows become extra documents, so a
+# phrase the person actually used and that worked ranks toward its action. The
+# window and the cap keep the index bounded; the weight keeps one learned turn
+# from outranking the help page it belongs to.
+our $SEMANTIC_LEARNED_DAYS = 90;
+our $SEMANTIC_LEARNED_LIMIT = 400;
+our $SEMANTIC_LEARNED_WEIGHT = 0.6;
 our $HAVE_PDL;
 our $PDL_CHECKED = 0;
 our %SEMANTIC_CACHE;
@@ -220,6 +227,100 @@ sub semantic_documents {
 	return \@docs;
 }
 
+# The documents an index build actually reads: the help catalogue, plus the
+# learned turns when a caller asks for them. A test or a bare build keeps the
+# catalogue alone, so the vectors never depend on this machine's conversation
+# history by accident; the scheduled rebuild and the CLI ask for the learned
+# layer explicitly.
+sub semantic_index_documents {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $docs = ref $opts->{'documents'} eq 'ARRAY' ? $opts->{'documents'} : &semantic_documents();
+	my @all = @{$docs};
+	push @all, @{ &semantic_learned_documents($opts) || [] } if $opts->{'learned'};
+	return \@all;
+}
+
+# Successful acting turns from the Guide's own ledger, one document per distinct
+# question shape and action. Only a turn that worked is a label: a bad verdict,
+# a failed or undone outcome, or a turn with no action teaches nothing. The
+# question is the text (so the person's own words become a vector), the action
+# and app are the head, and nothing from action_args, an error or an answer is
+# ever read.
+sub semantic_learned_documents {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $days = int($opts->{'days'} // $SEMANTIC_LEARNED_DAYS);
+	$days = 1 if $days < 1;
+	my $limit = int($opts->{'limit'} // $SEMANTIC_LEARNED_LIMIT);
+	$limit = 1 if $limit < 1;
+	$limit = 2000 if $limit > 2000;
+	my $since = int(time() * 1000) - $days * 86400 * 1000;
+	my $rs = eval {
+		&subs::db_query(
+			'select uuid, question, action, action_app, window_app from guide_turn'
+			. " where action is not null and action <> '' and timestamp >= ?"
+			. ' and (verdict = ? or outcome in (?, ?))'
+			. ' and (verdict is null or verdict <> ?)'
+			. ' and (outcome is null or outcome not in (?, ?))'
+			. ' order by cast(timestamp as integer) desc limit ' . $limit,
+			"$since", '1', 'confirmed', 'verified', '0', 'failed', 'undone');
+	};
+	return [] unless $rs;
+	# Mojo::SQLite::Results->hashes is a blessed arrayref, not a plain one.
+	my $rows = eval { $rs->hashes } || [];
+	return [] unless ref $rows;
+	my @docs;
+	my %seen;
+	foreach my $row (@{$rows}) {
+		next unless ref $row eq 'HASH';
+		my $question = $row->{'question'} // '';
+		next unless length $question;
+		my $action = $row->{'action'} // '';
+		next unless length $action;
+		my $app = $row->{'action_app'} // '';
+		$app = $row->{'window_app'} // '' unless length $app;
+		next unless length $app;
+		my @qtok = sort keys %{ &semantic_tokens($question) };
+		next unless @qtok;
+		my $key = $action . "\x1f" . $app . "\x1f" . join(' ', @qtok);
+		next if $seen{$key}++;
+		my %head;
+		$head{$_} += 2 for keys %{ &semantic_tokens(join(' ', split(/_/, $action), $app)) };
+		my %body;
+		$body{$_} += 1 for keys %{ &semantic_tokens($question) };
+		my $title = join(' ', map { ucfirst } split(/_/, $action));
+		push @docs, {
+			id => 'learned:' . ($row->{'uuid'} // $key),
+			app => $app,
+			title => $title,
+			kind => 'learned',
+			action => $action,
+			head => \%head,
+			body => \%body,
+			text => join(' ', $title, $app, $question),
+			weight => $SEMANTIC_LEARNED_WEIGHT,
+		};
+	}
+	return \@docs;
+}
+
+# The help topic that owns an app, for a learned hit that names an action rather
+# than a page. The app's own topic wins over a second page that mentions it.
+sub semantic_topic_for_app {
+	my ($app) = @_;
+	return '' unless defined $app && length $app;
+	my $docs = &semantic_documents();
+	my $pick = '';
+	foreach my $doc (@{$docs}) {
+		next unless ref $doc eq 'HASH';
+		next unless ($doc->{'app'} // '') eq $app;
+		my $id = $doc->{'id'} // '';
+		$pick = $id if !length $pick || $id eq $app;
+	}
+	return $pick;
+}
+
 # A hash of the documents' own words. The index carries it, so --if-stale can
 # tell whether the catalogue changed since the vectors were built.
 sub semantic_source_hash {
@@ -296,7 +397,7 @@ sub _semantic_embed {
 sub semantic_build {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
-	my $docs = ref $opts->{'documents'} eq 'ARRAY' ? $opts->{'documents'} : &semantic_documents();
+	my $docs = &semantic_index_documents($opts);
 	return { ok => 0, error => 'no documents to index' } unless @{$docs};
 	my $path = &semantic_index_path($opts->{'path'});
 	my $backend = lc($opts->{'backend'} // 'hashed');
@@ -305,16 +406,36 @@ sub semantic_build {
 	if ($backend ne 'hashed') {
 		my $model = $opts->{'model'} // 'nomic-embed-text';
 		my @texts = map { substr($_->{'text'} // ($_->{'title'} // ''), 0, 4000) } @{$docs};
-		my $emb = &_semantic_embed(\@texts, $model, { connect_timeout => 8, request_timeout => 120 });
+		# A slow machine can cold-load the model for longer than a query may wait:
+		# a build takes its own batch size and timeout, set by the caller or the
+		# settings the scheduled rebuild uses.
+		my $batch = int($opts->{'batch'} // 32);
+		$batch = 1 if $batch < 1;
+		$batch = 256 if $batch > 256;
+		my $connect_timeout = int($opts->{'connect_timeout'} // 8);
+		$connect_timeout = 1 if $connect_timeout < 1;
+		my $request_timeout = int($opts->{'request_timeout'} // 120);
+		$request_timeout = 5 if $request_timeout < 5;
+		my $emb = &_semantic_embed(\@texts, $model, {
+			connect_timeout => $connect_timeout,
+			request_timeout => $request_timeout,
+			batch => $batch,
+		});
 		return $emb unless $emb->{'ok'};
 		my @rows;
 		for my $i (0 .. $#{$docs}) {
 			my @vector = map { 0 + $_ } @{ $emb->{'embeddings'}[$i] || [] };
 			&_semantic_normalize(\@vector);
+			my $weight = $docs->[$i]{'weight'} // 1;
+			if ($weight != 1) {
+				$_ *= $weight for @vector;
+			}
 			push @rows, {
 				id => ($docs->[$i]{'id'} // ''),
 				app => ($docs->[$i]{'app'} // ''),
 				title => ($docs->[$i]{'title'} // ''),
+				kind => ($docs->[$i]{'kind'} // ''),
+				action => ($docs->[$i]{'action'} // ''),
 				vector => \@vector,
 			};
 		}
@@ -359,10 +480,16 @@ sub semantic_build {
 		}
 		&_semantic_normalize(\@head_vec);
 		&_semantic_normalize(\@body_vec);
+		my $weight = $docs->[$i]{'weight'} // 1;
+		if ($weight != 1) {
+			$_ *= $weight for @head_vec, @body_vec;
+		}
 		push @rows, {
 			id => ($docs->[$i]{'id'} // ''),
 			app => ($docs->[$i]{'app'} // ''),
 			title => ($docs->[$i]{'title'} // ''),
+			kind => ($docs->[$i]{'kind'} // ''),
+			action => ($docs->[$i]{'action'} // ''),
 			head => \@head_vec,
 			body => \@body_vec,
 		};
@@ -484,6 +611,8 @@ sub semantic_query {
 			id => ($doc->{'id'} // ''),
 			app => ($doc->{'app'} // ''),
 			title => ($doc->{'title'} // ''),
+			kind => ($doc->{'kind'} // ''),
+			action => ($doc->{'action'} // ''),
 			score => $scores[$i] + 0,
 		};
 	}
@@ -509,15 +638,49 @@ sub semantic_scope {
 	return { ok => 0, matches => $query->{'matches'} } if $top->{'score'} < $threshold;
 	return { ok => 0, matches => $query->{'matches'}, ambiguous => 1 }
 		if $top->{'score'} - $second < $margin;
-	my $scope = eval {
-		&voice_funnel_scope_for($top->{'id'}, { score => $top->{'score'}, why => 'semantic' })
-	};
-	return { ok => 0, matches => $query->{'matches'} }
-		unless ref $scope eq 'HASH' && $scope->{'ok'};
+	# A learned document names an action the person already used successfully.
+	# It has no help topic of its own, so the scope is the topic that owns its
+	# app, with the action carried alongside for the prompt and the executor.
+	my $scope;
+	if (($top->{'kind'} // '') eq 'learned') {
+		my $app = $top->{'app'} // '';
+		my $topic = &semantic_topic_for_app($app);
+		$scope = $topic ? eval {
+			&voice_funnel_scope_for($topic, { score => $top->{'score'}, why => 'semantic-learned' })
+		} : undef;
+		if (!(ref $scope eq 'HASH' && $scope->{'ok'})) {
+			$scope = {
+				ok => 1,
+				id => $app,
+				app => $app,
+				title => ($top->{'title'} // $app),
+				summary => '',
+				briefing => '',
+				verbs => {},
+				score => $top->{'score'},
+				why => 'semantic-learned',
+				confidence => '',
+			};
+		}
+		$scope->{'why'} = 'semantic-learned';
+		$scope->{'learned'} = {
+			action => ($top->{'action'} // ''),
+			app => $app,
+			score => $top->{'score'},
+		};
+	}
+	else {
+		$scope = eval {
+			&voice_funnel_scope_for($top->{'id'}, { score => $top->{'score'}, why => 'semantic' })
+		};
+		return { ok => 0, matches => $query->{'matches'} }
+			unless ref $scope eq 'HASH' && $scope->{'ok'};
+	}
 	$scope->{'semantic'} = {
 		backend => $query->{'backend'},
 		score => $top->{'score'},
 		id => $top->{'id'},
+		kind => ($top->{'kind'} // ''),
 	};
 	return $scope;
 }
@@ -529,7 +692,7 @@ sub semantic_index_stale {
 	$opts = {} unless ref $opts eq 'HASH';
 	my $index = &semantic_load($opts->{'path'});
 	return 1 unless ref $index eq 'HASH';
-	my $want = &semantic_source_hash();
+	my $want = &semantic_source_hash(&semantic_index_documents($opts));
 	return (($index->{'source_hash'} // '') ne $want) ? 1 : 0;
 }
 

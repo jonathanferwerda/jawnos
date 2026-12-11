@@ -345,6 +345,63 @@
 		</div>
 	</details>
 
+	<%# The semantic index: the local vector index over the help catalogue and the
+	   Guide's successful turns. Unlike the audits, the index is machine-local, so
+	   this panel reports and rebuilds this machine's own file. %>
+	<details class="cfg-acc" data-acc="sys-semantic-index">
+		<summary><%= &subs::ui('Semantic index') %></summary>
+		<div class="cfg-card">
+			<p class="cfg-note">
+			<%= &subs::ui('A local vector index of the help catalogue and the Guide turns that worked, used when the words of a request do not match a topic exactly.') %>
+			<%= &subs::ui('Each machine builds its own index; the report below is this machine\'s.') %>
+			</p>
+			<p class="cfg-note">
+			<label class="cfg-note" hint="<%= &subs::ui('Off pauses the scheduled rebuild; Run now still works, and the index that exists keeps answering.') %>"><input type="checkbox" class="semantic_index_enabled" data-reading="configure.system.semantic_index_enabled"<% if ($semantic_index_enabled) { %> checked<% } %>> <%= &subs::ui('Butler on') %></label>
+			<label><%= &subs::ui('Run on its own') %>
+				<select class="semantic_index_cadence" data-reading="configure.system.semantic_index_cadence" hint="<%= &subs::ui('How often this machine rebuilds its index. Off leaves it to the button.') %>">
+				<% foreach my $c (qw/off hourly daily weekly monthly/) { %>
+					<option value="<%= $c %>"<% if ((($semantic_index_cadence || 'daily') eq $c)) { %> selected<% } %>><%= &subs::format_name($c) %></option>
+				<% } %>
+				</select>
+			</label>
+			<label><%= &subs::ui('Batch') %>
+				<select class="semantic_index_batch" data-reading="configure.system.semantic_index_batch" hint="<%= &subs::ui('Texts per embedding request. A slow machine that cold-loads the model wants a smaller batch.') %>">
+				<% foreach my $b (qw/8 16 32 64/) { %>
+					<option value="<%= $b %>"<% if (($semantic_index_batch || 32) == $b) { %> selected<% } %>><%= $b %></option>
+				<% } %>
+				</select>
+			</label>
+			<label><%= &subs::ui('Timeout') %>
+				<select class="semantic_index_timeout" data-reading="configure.system.semantic_index_timeout" hint="<%= &subs::ui('Seconds one embedding request may take. Give a slow machine more time for the first cold request.') %>">
+				<% foreach my $t (qw/30 60 120 300 600/) { %>
+					<option value="<%= $t %>"<% if (($semantic_index_timeout || 120) == $t) { %> selected<% } %>><%= $t %>s</option>
+				<% } %>
+				</select>
+			</label>
+			<button type="button" class="button semantic_index_run"><%= &subs::ui('Run now') %></button>
+			<% if ($semantic_index_enabled && $semantic_index_next) { %>
+				<span class="cfg-note"><%= &subs::ui('Next run') %> <span class="time" timestamp="<%= $semantic_index_next %>"></span></span>
+			<% } %>
+			</p>
+			<% my $si = $semantic_index || {}; %>
+			<% if ($si->{'at'}) { %>
+				<p class="cfg-note">
+				<%= &subs::ui('Last run') %> <span class="time" timestamp="<%= $si->{'at'} %>"></span>
+				<% if (!$si->{'ok'}) { %> &middot; <%= &subs::ui('failed') %>: <%= $si->{'error'} || '' %><% } %>
+				</p>
+				<p class="cfg-note">
+				<%= &subs::ui('topics') %> <%= $si->{'count'} || 0 %> &middot;
+				<%= &subs::ui('learned turns') %> <%= $si->{'learned'} || 0 %> &middot;
+				<%= &subs::ui('built by') %> <%= $si->{'backend'} || '' %><% if ($si->{'model'}) { %>:<%= $si->{'model'} %><% } %> &middot;
+				<%= &subs::ui('seconds') %> <%= $si->{'seconds'} || 0 %> &middot;
+				<%= &subs::ui('stale') %> <%= $si->{'stale'} ? &subs::ui('yes') : &subs::ui('no') %>
+				</p>
+			<% } else { %>
+				<p class="cfg-note"><%= &subs::ui('No rebuild has run yet.') %></p>
+			<% } %>
+		</div>
+	</details>
+
 	<%# The engine supervisors: what perl/Audio.pl and perl/Video.pl last wrote
 	    to ~/.president/audio.json and video.json. Read-only, from those files
 	    alone - no socket probe - so a wedged engine cannot hold the panel open,

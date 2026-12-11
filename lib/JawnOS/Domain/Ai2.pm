@@ -1128,10 +1128,15 @@ sub ai_embedding_texts {
 	my $connect_timeout = (ref $opts eq 'HASH' && $opts->{'connect_timeout'}) ? $opts->{'connect_timeout'} : 4;
 	my $request_timeout = (ref $opts eq 'HASH' && $opts->{'request_timeout'}) ? $opts->{'request_timeout'} : 10;
 	$ua->connect_timeout($connect_timeout)->inactivity_timeout($request_timeout)->request_timeout($request_timeout);
-	my @out;
-	# Batch to keep one request bounded; Ollama answers one vector per input.
-	for (my $i = 0; $i < @{$texts}; $i += 32) {
-		my $last = $i + 31 < $#{$texts} ? $i + 31 : $#{$texts};
+my @out;
+	# Batch to keep one request bounded; Ollama answers one vector per input. A
+	# slow machine can ask for a smaller batch so one request finishes inside
+	# its own timeout instead of timing out the whole build.
+	my $batch_size = (ref $opts eq 'HASH' && $opts->{'batch'}) ? int($opts->{'batch'}) : 32;
+	$batch_size = 1 if $batch_size < 1;
+	$batch_size = 256 if $batch_size > 256;
+	for (my $i = 0; $i < @{$texts}; $i += $batch_size) {
+		my $last = $i + $batch_size - 1 < $#{$texts} ? $i + $batch_size - 1 : $#{$texts};
 		my @batch = @{$texts}[$i .. $last];
 		my $tx = eval {
 			$ua->post($url => $headers => json => {

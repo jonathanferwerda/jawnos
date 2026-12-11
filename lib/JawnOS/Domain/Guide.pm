@@ -2225,7 +2225,7 @@ sub _guide_learn_predict_perceptron {
 # earlier answer or any action_args, so a hint cannot leak a private value.
 # With eight or more labelled acting turns over at least two actions the
 # perceptron predicts; below that the bounded weighted memory is the fallback.
-sub guide_turn_action_hint {
+sub _guide_turn_action_hint_lexical {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
 	return '' unless @{ &_guide_learn_tokens($opts->{'question'}) };
@@ -2247,6 +2247,25 @@ sub guide_turn_action_hint {
 	return '' unless $ranked;
 	return '' if $ranked->{'score'} < 0.40 || $ranked->{'margin'} < 0.05;
 	return 'A similar request that worked used the action "' . $ranked->{'action'}
+		. '"; prefer it when it fits.';
+}
+
+# The shared learned hint: the ledger's own words first, then the semantic
+# index's learned layer. A question that paraphrases a successful turn has no
+# lexical overlap, but its vector can still name the action that worked. Both
+# surfaces (the typed Guide and the voice) call this, so they learn together.
+sub guide_turn_action_hint {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $hint = &_guide_turn_action_hint_lexical($opts);
+	return $hint if defined $hint && length $hint;
+	my $question = defined $opts->{'question'} ? "$opts->{'question'}" : '';
+	return '' unless length $question;
+	my $sem = eval { &subs::semantic_scope($question) };
+	my $learned = ref $sem eq 'HASH' ? ($sem->{'learned'} || {}) : {};
+	my $action = $learned->{'action'} // '';
+	return '' unless length $action;
+	return 'A similar request that worked used the action "' . $action
 		. '"; prefer it when it fits.';
 }
 

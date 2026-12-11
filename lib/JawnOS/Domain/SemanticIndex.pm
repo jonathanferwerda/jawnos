@@ -1,0 +1,166 @@
+package subs;
+
+# SemanticIndex: the scheduled rebuild of this machine's semantic index.
+#
+# The index is machine-local and derived (run/semantic_index.json), so unlike
+# the Guide audit this tick runs on every machine, not only the house
+# dispatcher: each device rebuilds its own vectors from the same help catalogue
+# and its own successful turns. The cadence is a house setting, the report is
+# this machine's own `__president` setting, and a failed build leaves the
+# previous index in place and is not retried every minute.
+use strict;
+use warnings;
+use utf8;
+use JSON::PP ();
+use Mojo::JSON qw(encode_json);
+use Time::HiRes qw(time);
+
+# Off pauses the scheduled rebuild without losing the cadence; Run now still
+# works, and the index that exists keeps answering.
+sub semantic_index_enabled {
+	my $v = &subs::setting_grabber({ app => '__president', setting => 'semantic_index_enabled' });
+	return 1 unless defined $v && length $v;
+	return 0 if $v =~ /^(?:0|off|no|false|disabled)$/i;
+	return 1;
+}
+
+sub semantic_index_cadence {
+	my $c = &subs::setting_grabber({ app => '__president', setting => 'semantic_index_cadence' });
+	return $c if defined $c && grep { $_ eq $c } qw/off hourly daily weekly monthly/;
+	return 'daily';
+}
+
+sub semantic_index_interval {
+	my ($cadence) = @_;
+	$cadence = '' unless defined $cadence;
+	return 3600 * 1000 if $cadence eq 'hourly';
+	return 86400 * 1000 if $cadence eq 'daily';
+	return 7 * 86400000 if $cadence eq 'weekly';
+	return 30 * 86400000 if $cadence eq 'monthly';
+	return 0;
+}
+
+# How the build talks to the embedding service. A slow machine (a tablet that
+# cold-loads the model) wants a small batch and a long request; a fast one can
+# send 32 at a time. Zero or absent falls back to the module's own default.
+sub semantic_index_batch {
+	my $b = int(&subs::setting_grabber({ app => '__president', setting => 'semantic_index_batch' }) // 0);
+	return 32 unless $b;
+	return 1 if $b < 1;
+	return 256 if $b > 256;
+	return $b;
+}
+
+sub semantic_index_timeout {
+	my $t = int(&subs::setting_grabber({ app => '__president', setting => 'semantic_index_timeout' }) // 0);
+	return 120 unless $t;
+	return 5 if $t < 5;
+	return 900 if $t > 900;
+	return $t;
+}
+
+# Read this machine's stored report. Settings carry the machine in `device`, so
+# a peer's report never replaces this machine's copy.
+sub semantic_index_report {
+	my $me = &ai_house_me() || 'me';
+	my $raw = &subs::setting_grabber({
+		app => '__president', setting => 'semantic_index_report',
+		device => $me,
+	});
+	return {} unless defined $raw && length $raw;
+	my $report = eval { JSON::PP->new->utf8->decode($raw) };
+	return {} unless ref $report eq 'HASH';
+	$report->{'machine'} = $me if defined $me && length $me;
+	return $report;
+}
+
+sub semantic_index_bank {
+	my ($report) = @_;
+	return 0 unless ref $report eq 'HASH';
+	my $me = &ai_house_me() || 'me';
+	my $saved = eval {
+		&subs::setting_setter({
+			app => '__president',
+			setting => 'semantic_index_report',
+			device => $me,
+			value => encode_json($report),
+		});
+	};
+	return $saved ? 1 : 0;
+}
+
+sub semantic_index_next {
+	return 0 unless &semantic_index_enabled();
+	my $interval = &semantic_index_interval(&semantic_index_cadence());
+	return 0 unless $interval;
+	my $at = (&semantic_index_report()->{'at'} || 0) + 0;
+	return $at ? $at + $interval : 0;
+}
+
+sub semantic_index_due {
+	return 0 unless &semantic_index_enabled();
+	my $interval = &semantic_index_interval(&semantic_index_cadence());
+	return 0 unless $interval;
+	my $report  = &semantic_index_report();
+	my $at      = ($report->{'at'} || 0) + 0;
+	my $attempt = ($report->{'attempt'} || 0) + 0;
+	my $now     = &subs::rightNow();
+	# A failed run leaves `at` where it was; the attempt marker keeps the tick
+	# from retrying a broken build every minute.
+	return 0 if $attempt && !$report->{'ok'} && ($now - $attempt) < 5 * 60 * 1000;
+	return 1 unless $at;
+	return $now >= $at + $interval ? 1 : 0;
+}
+
+sub semantic_index_tick {
+	return 0 unless &semantic_index_due();
+	return &semantic_index_run({ reason => 'schedule' }) ? 1 : 0;
+}
+
+# Rebuild in kind: a model index stays a model index (same backend and model),
+# and a hashed index stays hashed. The learned turns are folded in, so a phrase
+# that worked becomes part of the next rebuild. The build writes atomically and
+# a failure leaves the old file untouched.
+sub semantic_index_run {
+	my ($opt) = @_;
+	$opt = {} unless ref $opt eq 'HASH';
+	my $started = time();
+	my $current = &subs::semantic_load();
+	my $backend = ($current && ($current->{'backend'} // '') ne '') ? $current->{'backend'} : 'hashed';
+	my $model = ($current && length($current->{'model'} // '')) ? $current->{'model'} : 'nomic-embed-text';
+	my $result = eval {
+		&subs::semantic_build({
+			backend => $backend,
+			model => $model,
+			learned => 1,
+			batch => &semantic_index_batch(),
+			request_timeout => &semantic_index_timeout(),
+		});
+	};
+	$result = { ok => 0, error => ($@ || 'the build failed') } unless ref $result eq 'HASH';
+	my $now = &subs::rightNow();
+	my $ok = $result->{'ok'} ? 1 : 0;
+	my $report = {
+		at       => $ok ? $now : (&semantic_index_report()->{'at'} || 0),
+		attempt  => $now,
+		ok       => $ok,
+		count    => $result->{'count'} || 0,
+		dim      => $result->{'dim'} || 0,
+		backend  => $result->{'backend'} || $backend,
+		model    => $result->{'model'} || ($backend ne 'hashed' ? $model : ''),
+		learned  => &semantic_index_learned_count(),
+		stale    => eval { &subs::semantic_index_stale({ learned => 1 }) } ? 1 : 0,
+		seconds  => 0 + sprintf('%.2f', time() - $started),
+		reason   => ($opt->{'reason'} // ''),
+		error    => ($ok ? '' : ($result->{'error'} // 'unknown error')),
+	};
+	&semantic_index_bank($report);
+	return $ok ? 1 : 0;
+}
+
+sub semantic_index_learned_count {
+	my $docs = eval { &subs::semantic_learned_documents() };
+	return ref $docs eq 'ARRAY' ? scalar @{$docs} : 0;
+}
+
+1;

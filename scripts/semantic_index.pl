@@ -2,6 +2,8 @@
 # semantic_index.pl - the local vector index over the help catalogue.
 #
 #   perl scripts/semantic_index.pl --build [--dim N] [--path FILE]
+#   perl scripts/semantic_index.pl --build --index-backend ollama [--batch N]
+#       [--build-timeout SECONDS] [--no-learned] [--path FILE]
 #   perl scripts/semantic_index.pl --if-stale [--dim N] [--path FILE]
 #   perl scripts/semantic_index.pl --query "sold a tablet for $275" [--scope]
 #   perl scripts/semantic_index.pl --report [--json]
@@ -32,7 +34,8 @@ use JSON::PP ();
 my $ROOT = File::Spec->rel2abs("$Bin/..");
 chdir $ROOT or die "semantic_index: cannot enter $ROOT: $!\n";
 
-my ($build, $if_stale, $query, $report, $scope, $json, $path, $dim, $limit, $threshold, $margin, $backend, $index_backend, $model, $help);
+my ($build, $if_stale, $query, $report, $scope, $json, $path, $dim, $limit, $threshold, $margin, $backend, $index_backend, $model, $batch, $build_timeout, $learned, $help);
+$learned = 1;
 GetOptions(
 	'build'     => \$build,
 	'if-stale'  => \$if_stale,
@@ -48,6 +51,9 @@ GetOptions(
 	'backend=s' => \$backend,
 	'index-backend=s' => \$index_backend,
 	'model=s'   => \$model,
+	'batch=i'   => \$batch,
+	'build-timeout=i' => \$build_timeout,
+	'learned!'  => \$learned,
 	'help|h'    => \$help,
 ) or die "semantic_index: bad options\n";
 
@@ -65,6 +71,9 @@ semantic_index.pl - build and query the local help vector index
   --dim N            vector width for a hashed build (default 512, 64..4096)
   --index-backend N  hashed (default) or ollama for a build
   --model NAME       the embedding model for ollama (default nomic-embed-text)
+  --batch N          texts per embedding request for a model build (default 32)
+  --build-timeout N  seconds one embedding request may take (default 120)
+  --learned          fold successful Guide turns in (default); --no-learned out
   --limit N          how many query matches to print (default 5)
   --threshold F      minimum cosine for --scope (default 0.04)
   --margin F         minimum lead over second place for --scope (default 0.01)
@@ -99,6 +108,9 @@ sub _build_index {
 	$opts{'dim'} = $dim if defined $dim && $dim > 0;
 	$opts{'backend'} = $index_backend if defined $index_backend && length $index_backend;
 	$opts{'model'} = $model if defined $model && length $model;
+	$opts{'batch'} = $batch if defined $batch && $batch > 0;
+	$opts{'request_timeout'} = $build_timeout if defined $build_timeout && $build_timeout > 0;
+	$opts{'learned'} = $learned ? 1 : 0;
 	my $result = subs::semantic_build(\%opts);
 	if ($json) { _print_json($result); return $result; }
 	if (!$result->{'ok'}) {
@@ -117,6 +129,7 @@ if ($build || $if_stale) {
 	if ($if_stale && !$build) {
 		my %opts;
 		$opts{'path'} = $path if defined $path && length $path;
+		$opts{'learned'} = $learned ? 1 : 0;
 		if (!subs::semantic_index_stale(\%opts)) {
 			if ($json) { _print_json({ ok => 1, stale => 0, path => subs::semantic_index_path($path) }); }
 			else { print 'semantic index is current' . "\n"; }
@@ -148,7 +161,7 @@ if ($report) {
 		pdl_available => $pdl ? 1 : 0,
 		source_hash => $index->{'source_hash'},
 		built_at => $index->{'built_at'},
-		stale => subs::semantic_index_stale({ path => $path }) ? 1 : 0,
+		stale => subs::semantic_index_stale({ path => $path, learned => $learned }) ? 1 : 0,
 	};
 	if ($json) { _print_json($report); }
 	else {

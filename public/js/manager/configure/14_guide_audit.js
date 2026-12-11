@@ -74,3 +74,38 @@ $(document).on('change', '.refresh_rate_enabled', function() {
 	settingSetter({ app: '__president', setting: 'refresh_rate_enabled', value: box.is(':checked') ? 'on' : 'off' });
 	$('#system_setting_lister').trigger('click');
 });
+
+// The semantic index: the same run-now and cadence pattern, plus the two build
+// knobs a slow machine needs. Each machine rebuilds its own index.
+$(document).on('click', '.semantic_index_run', function() {
+	var b = $(this);
+	var text = b.text();
+	b.prop('disabled', true).text('... ' + text);
+	$.post('/manager/configure/semantic_index/run', function() {
+		b.prop('disabled', false).text(text);
+		$('#system_setting_lister').trigger('click');
+	}).fail(function() {
+		b.prop('disabled', false).text(text);
+	});
+});
+
+$(document).on('change', '.semantic_index_cadence', function() {
+	var pick = $(this);
+	settingSetter({ app: '__president', setting: 'semantic_index_cadence', value: pick.val() });
+});
+
+$(document).on('change', '.semantic_index_enabled', function() {
+	var box = $(this);
+	settingSetter({ app: '__president', setting: 'semantic_index_enabled', value: box.is(':checked') ? 'on' : 'off' });
+	$('#system_setting_lister').trigger('click');
+});
+
+$(document).on('change', '.semantic_index_batch', function() {
+	var pick = $(this);
+	settingSetter({ app: '__president', setting: 'semantic_index_batch', value: pick.val() });
+});
+
+$(document).on('change', '.semantic_index_timeout', function() {
+	var pick = $(this);
+	settingSetter({ app: '__president', setting: 'semantic_index_timeout', value: pick.val() });
+});

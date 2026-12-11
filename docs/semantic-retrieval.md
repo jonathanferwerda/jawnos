@@ -22,6 +22,7 @@ index version is 2; a version 1 file is ignored and rebuilt.
 perl scripts/semantic_index.pl --build          # write run/semantic_index.json
 perl scripts/semantic_index.pl --if-stale       # rebuild only when help text changed
 perl scripts/semantic_index.pl --report         # count, width, source hash, staleness
+perl scripts/semantic_index.pl --build --no-learned   # catalogue only, ignore the ledger
 perl scripts/semantic_index.pl --query "i sold a tablet for 275 and paid no tax"
 perl scripts/semantic_index.pl --query "..." --scope
 ```
@@ -30,7 +31,25 @@ The index is machine-local and gitignored. A missing index is not an error: the
 Guide keeps its lexical answer until a build runs. `--if-stale` is the intended
 hook for a slow-loop tick or a post-update step.
 
-## Where it is used
+## The learned layer
+
+Successful Guide turns are a second document source. One `guide_turn` row that
+carried an action and worked (a good verdict, or a confirmed/verified outcome;
+never a thumbs-down, a failure or an undone write) becomes a document whose text
+is the person's own question and whose head is the action and its app. The row
+contributes the question only - never `action_args`, an error or an answer - and
+duplicates of the same question shape and action collapse to one. Learned
+documents carry `kind => 'learned'` and a lower weight than a help page, so one
+turn cannot outrank the topic it belongs to.
+
+A learned hit has no help topic of its own. `semantic_scope` scopes it to the
+topic that owns its app and attaches `learned => { action, app, score }`; the
+shared `guide_turn_action_hint` then names that action for both the typed Guide
+and the voice. The catalogue alone is still the default for a bare build or a
+test, so test vectors never depend on the conversation history; the CLI and the
+scheduled rebuild ask for the learned layer explicitly.
+
+
 
 `voice_funnel_scope` falls back to `subs::semantic_scope` when the lexical match
 is empty, below its confidence floor, or tied between different apps. The Guide
@@ -65,6 +84,13 @@ JAWNOS_OLLAMA_EMBED_URL=http://localhost:11434/api/embed \
   perl scripts/semantic_index.pl --build --index-backend ollama --model nomic-embed-text
 ```
 
+A slow machine can cold-load the model for longer than a query may wait. A build
+has its own knobs: `--batch N` (texts per request; default 32) and
+`--build-timeout N` (seconds one request may take; default 120). A tablet that
+timed out at the default build succeeded with `--batch 8 --build-timeout 300`.
+The timeout sets both the request and inactivity timers, because Mojo's default
+inactivity timeout fires first.
+
 The live server reads the machine setting `mail/ollama_embed_url` when the
 environment variable is absent. Set it once to the local endpoint and the Guide
 and the CLI agree without a shell export.
@@ -88,10 +114,26 @@ The index carries `version`, `dim`, `backend` and `source_hash`. Bump
 `$SEMANTIC_VERSION` when the hashing or vector meaning changes; an old file is
 then ignored rather than read with the wrong meaning.
 
-## Current state and next step
+## The scheduled rebuild
 
-The hashed backend and the model backend are both shipped. `--if-stale` is the
-build a slow-loop tick or a post-update step should run; the Guide never builds
-on a hot turn. The next step is to schedule that tick and, if the person wants
-it, expose the backend/model choice in Configure rather than only on the command
-line.
+`lib/JawnOS/Domain/SemanticIndex.pm` runs on the slow loop
+(`semantic_index_tick` once a minute) on **every** machine, because the index is
+machine-local. The cadence defaults to daily and can be off/hourly/daily/
+weekly/monthly; a failed build keeps the previous index and `at`, and the
+attempt marker stops a broken build retrying every minute. The rebuild keeps the
+kind it finds: a model index is rebuilt with the same backend and model, a
+hashed index stays hashed. It folds the learned turns in every time, so a phrase
+that worked becomes part of the next build.
+
+Configure -> System has the card: Butler on, Run now, cadence, and the Batch and
+Timeout knobs (the settings `__president/semantic_index_batch` and
+`semantic_index_timeout`). The report is banked per machine in
+`__president/semantic_index_report`, so the panel shows that machine's own
+count, learned turns, backend/model, seconds and staleness.
+
+## Current state
+
+The hashed backend, the model backend, the learned layer and the scheduled
+rebuild are shipped. `--if-stale` remains the manual hook; the Guide never builds
+on a hot turn. The next lever is the embedding model itself: a better model
+changes understanding, while PDL only changes the arithmetic.
