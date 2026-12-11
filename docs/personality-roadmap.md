@@ -429,8 +429,9 @@ still open.
    action and plain-answer prompts — clock, clothesline place on a fresh continent fix, the week's
    top Guide app from the ledger, the next non-private appointment, the watch's steps today. Five
    outfits rotate by calendar day on the desktop companion and the Guide faces (Now keeps the
-   doctor), and the Guide pill's stage is his screensaver house room with the large Jawn in it,
-   the body outline resting hidden. Detail under the audit's slice-7 note (`t/778`).
+   doctor), and the Guide pill's stage is the character's place for the day - at first his
+   screensaver house room with the large Jawn in it, now one of each cast member's three
+   environments - the body outline resting hidden. Detail under the audit's slice-7 note (`t/778`).
 8. **He keeps himself informed, and occasionally speaks first. — built.** A slow-loop utility job
    refreshes the grounding cache every 15 minutes; registry speech gets his mood tint at the one
    dispatch site; his drawn size is a Guide-pill choice; and the initiative tick's line also
@@ -585,9 +586,12 @@ prompt and the plain-answer prompt. The mapping it joins:
 (`thejawnOutfitForDay`): desktop companion and both Guide-pill faces wear the day's, the Now
 portrait keeps the doctor. The suit brings a tie. No stored state — the day number is the state.
 
-**His room.** The Guide pill's stage no longer draws the body outline: a large Jawn stands in
-the cartoon screensaver's house scene rebuilt in static CSS (striped wallpaper, board floor,
-night window, lamp, rug, clothesline and watch props from the screensaver's own prop lists).
+**His room - now everyone's places.** The Guide pill's stage no longer draws the body outline: a large figure stands in
+the chosen character's place for the day (Jawn's room was the first: the cartoon screensaver's house scene rebuilt in static CSS (striped wallpaper, board floor,
+night window, lamp, rug, clothesline and watch props from the screensaver's own prop lists)).
+Each of the cast now has three environments of its own in
+`public/js/character_environments.js`, and the same data drives the cartoon screensaver's
+2d walk and 3d look-around, the character bouncing through its own places.
 On the desktop his eyes follow the pointer; a rapid shake over him draws a moment of annoyance,
 and a window that opens or moves onto him sends him to the nearest clear spot, or the quietest
 one when the desktop is full.

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5295 - Give every cast member three environments of its own
 - v0.1.5294 - Semantic: load the embedding helper in the index CLI
 - v0.1.5293 - workspaces: a remote machine's windows are a switcher pool, not bar tiles
 - v0.1.5292 - Guide character Shuffle (12-hour slots); Health remembers its pill

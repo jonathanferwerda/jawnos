@@ -311,6 +311,8 @@ Manager::app->hook(before_dispatch => sub {
 		$path eq '/js/universal.js' ||
 		$path =~ m{^/js/universal/} ||
 		$path eq '/js/screensaver.js' ||
+		# the cast's environments ride with the screensaver on the locked page
+		$path eq '/js/character_environments.js' ||
 		$path eq '/manifest.json' ||
 		# the service worker script is fetched with no session cookie (the
 		# register fetch is not a document request), so gating it would answer

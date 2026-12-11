@@ -1,10 +1,15 @@
 // The padlock screensaver. Three looks, picked in Configure -> Misc:
 //
 //   cartoon    a side-scrolling cartoon world made from the house's own
-//              hand-drawn pictures. It visits four scenes for a minute each -
-//              outdoors, a cave, underwater and a house - bouncing along with
-//              logo2 or the doctor, zooming in and out, and every so often
-//              stepping into the logo's own eyes for a first-person look around.
+//              hand-drawn pictures. It visits each cast member's three
+//              environments (public/js/character_environments.js) for a
+//              minute each - the painter family (outdoors, a cave,
+//              underwater, a house), the palette, the props and the landmark
+//              all belong to the character whose world it is - bouncing
+//              along as that character, zooming in and out, and every so
+//              often stepping into their eyes for a first-person look
+//              around the same place. Without the environments file it
+//              falls back to the four old shared scenes.
 //   art        the older drifting colour-blobs with the house logo.
 //   slideshow  free-licensed photographs from every wallpaper group, one at a
 //              time, with a short crossfade every ninety seconds. It draws only
@@ -46,8 +51,10 @@
 	var SLIDESHOW_FADE = 1;
 
 	// The props each world reaches for. Every file is a real picture in
-	// public/images; a missing one is simply skipped.
-	var SCENES = [
+	// public/images; a missing one is simply skipped. These four are the
+	// fallback worlds the cartoon ran before each character had places of
+	// its own; the environments file below replaces them when it is loaded.
+	var FALLBACK_SCENES = [
 		{
 			key: 'outdoors',
 			props: [
@@ -113,6 +120,14 @@
 		['jbutton', 'doctor.png']
 	];
 
+	// One character's places, when character_environments.js is loaded:
+	// each environment is a scene (its kind is the painter family, its prop
+	// list fills both the side view and the look-around, and its character
+	// is the one bouncing through the side view).
+	var SCENES = (typeof window !== 'undefined' && typeof window.JawnCharacterEnvironmentScenes === 'function')
+		? window.JawnCharacterEnvironmentScenes() : [];
+	if (!SCENES.length) { SCENES = FALLBACK_SCENES; }
+
 	var images = {};
 	var preloaded = false;
 
@@ -136,6 +151,8 @@
 		for (i = 0; i < SCENES.length; i++) {
 			defs = SCENES[i].props;
 			for (j = 0; j < defs.length; j++) { image(defs[j][0], defs[j][1]); }
+			if (SCENES[i].charImg) { image(SCENES[i].charImg[0], SCENES[i].charImg[1]); }
+			if (SCENES[i].landmark) { image(SCENES[i].landmark[0], SCENES[i].landmark[1]); }
 		}
 		for (i = 0; i < CHARACTERS.length; i++) { image(CHARACTERS[i][0], CHARACTERS[i][1]); }
 	}
@@ -462,18 +479,20 @@
 			charImg = image(c[0], c[1]);
 		}
 
-		function buildParticles(key) {
+		function buildParticles(def) {
+			// An environment names its own drift; a legacy scene drifts by kind.
+			var kind = def ? (def.particles || def.key) : '';
 			clouds = [];
 			bubbles = [];
 			motes = [];
 			fish = [];
 			var i;
-			if (key === 'outdoors') {
+			if (kind === 'outdoors' || kind === 'clouds') {
 				for (i = 0; i < 7; i++) {
 					clouds.push({ x: Math.random(), y: 0.08 + Math.random() * 0.28, s: 0.5 + Math.random() * 1.1 });
 				}
 			}
-			if (key === 'underwater') {
+			if (kind === 'underwater' || kind === 'bubbles') {
 				for (i = 0; i < 38; i++) {
 					bubbles.push({ x: Math.random(), y: Math.random(), r: 0.003 + Math.random() * 0.012, speed: 0.012 + Math.random() * 0.035 });
 				}
@@ -481,7 +500,7 @@
 					fish.push({ x: Math.random(), y: 0.16 + Math.random() * 0.62, s: 0.35 + Math.random() * 0.8, speed: 0.01 + Math.random() * 0.03 });
 				}
 			}
-			if (key === 'cave') {
+			if (kind === 'cave' || kind === 'motes') {
 				for (i = 0; i < 30; i++) {
 					motes.push({ x: Math.random(), y: Math.random(), r: 0.001 + Math.random() * 0.003, speed: 0.004 + Math.random() * 0.01 });
 				}
@@ -492,8 +511,12 @@
 			scene = i;
 			defs = SCENES[i].props;
 			side = buildSide(defs);
-			three = build3D(defs, SCENES[i].key);
-			buildParticles(SCENES[i].key);
+			three = build3D(defs, SCENES[i].key, SCENES[i]);
+			buildParticles(SCENES[i]);
+			// The character whose place this is bounces through the side view;
+			// a legacy scene keeps the old random walkers.
+			if (SCENES[i].charImg) { charImg = image(SCENES[i].charImg[0], SCENES[i].charImg[1]); }
+			else { chooseCharacter(); }
 		}
 
 		function buildSide(list) {
@@ -514,7 +537,7 @@
 			return out;
 		}
 
-		function build3D(list, key) {
+		function build3D(list, key, def) {
 			var out = [];
 			var i;
 			for (i = 0; i < 110; i++) {
@@ -534,8 +557,13 @@
 					phase: Math.random() * Math.PI * 2
 				});
 			}
-			// a landmark to turn toward once per revolution
-			if (key === 'outdoors') {
+			// a landmark to turn toward once per revolution: the environment's
+			// own, or the painter family's old one for a legacy scene
+			if (def && def.landmark) {
+				var lm = def.landmark;
+				out.push({ img: image(lm[0], lm[1]), x: lm[2], z: lm[3], y: lm[4] || 0, size: lm[5], sky: lm[6] ? 1 : 0 });
+			}
+			else if (key === 'outdoors') {
 				out.push({ img: image('make', 'Mr. Sun.png'), x: 55, z: -26, y: 7.5, size: 5, sky: 1 });
 				out.push({ img: image('make', 'church.png'), x: 70, z: 24, size: 3.2 });
 			}
@@ -556,10 +584,35 @@
 
 		// ---- side-scrolling world ----
 
-		function drawSun(x, y, r) {
+		// The painter family's colours, with an environment's own stops laid
+		// over them. A legacy scene carries no stops, so it paints exactly as
+		// it always did; a character's place repaints the same family in its
+		// own light, in both views.
+		function scenePalette(def) {
+			var pal = { sky: '#7cc8ff', sky2: '#eef9ff', hill: '#8fd08a', hill2: '#6fbb6b', ground: '#76c45b', ground2: '#3d7f2a', accent: '#ffe86b' };
+			var kind = def ? def.key : '';
+			if (kind === 'cave') {
+				pal = { sky: '#2b2232', sky2: '#1c1522', hill: '#3d2f40', hill2: '#241c2a', ground: '#241c2a', ground2: '#1c1522', accent: '#ffc35a' };
+			}
+			else if (kind === 'underwater') {
+				pal = { sky: '#0b6ea8', sky2: '#052c4d', hill: '#0a4f7f', hill2: '#1c5d72', ground: '#1c5d72', ground2: '#0a2e3a', accent: '#bfe9ff' };
+			}
+			else if (kind === 'house') {
+				pal = { sky: '#d9cdb6', sky2: '#d9cdb6', hill: '#d9cdb6', hill2: '#9c6d3f', ground: '#9c6d3f', ground2: '#6d4728', accent: '#ffe9a6' };
+			}
+			if (def) {
+				var fields = ['sky', 'sky2', 'hill', 'hill2', 'ground', 'ground2', 'accent'];
+				for (var i = 0; i < fields.length; i++) {
+					if (def[fields[i]]) { pal[fields[i]] = def[fields[i]]; }
+				}
+			}
+			return pal;
+		}
+
+		function drawSun(x, y, r, colour) {
 			ctx.save();
 			ctx.globalAlpha = 0.9;
-			ctx.fillStyle = '#ffe86b';
+			ctx.fillStyle = colour || '#ffe86b';
 			ctx.beginPath();
 			ctx.arc(x, y, r, 0, Math.PI * 2);
 			ctx.fill();
@@ -616,27 +669,41 @@
 			ctx.restore();
 		}
 
-		function drawSideBackground(key, camX, t) {
+		function drawSideBackground(def, camX, t) {
+			var key = def ? def.key : '';
+			var pal = scenePalette(def);
 			var horizon = h * 0.61;
 			var ground = h * 0.79;
 			var g;
 			if (key === 'outdoors') {
 				g = ctx.createLinearGradient(0, 0, 0, horizon + h * 0.1);
-				g.addColorStop(0, '#7cc8ff');
-				g.addColorStop(0.7, '#c9ecff');
-				g.addColorStop(1, '#eef9ff');
+				g.addColorStop(0, pal.sky);
+				g.addColorStop(0.7, pal.sky2);
+				g.addColorStop(1, pal.sky2);
 				ctx.fillStyle = g;
 				ctx.fillRect(0, 0, w, horizon + h * 0.1);
-				drawSun(w * 0.78 + Math.sin(t * 0.04) * 14, h * 0.16, Math.min(w, h) * 0.075);
+				var orb = def.orb || 'sun';
+				if (orb === 'sun') {
+					drawSun(w * 0.78 + Math.sin(t * 0.04) * 14, h * 0.16, Math.min(w, h) * 0.075, pal.accent);
+				}
+				else if (orb === 'moon') {
+					ctx.save();
+					ctx.globalAlpha = 0.92;
+					ctx.fillStyle = pal.accent;
+					ctx.beginPath();
+					ctx.arc(w * 0.78 + Math.sin(t * 0.04) * 14, h * 0.16, Math.min(w, h) * 0.055, 0, Math.PI * 2);
+					ctx.fill();
+					ctx.restore();
+				}
 				for (var i = 0; i < clouds.length; i++) {
 					var cx = wrap(clouds[i].x * (w + 220) - camX * 0.08, w + 220) - 110;
 					drawCloud(cx, clouds[i].y * h, clouds[i].s);
 				}
-				drawHills(camX, '#8fd08a', h * 0.045, horizon - h * 0.02, 0.12, 0.0);
-				drawHills(camX, '#6fbb6b', h * 0.06, horizon + h * 0.015, 0.24, 1.7);
+				drawHills(camX, pal.hill, h * 0.045, horizon - h * 0.02, 0.12, 0.0);
+				drawHills(camX, pal.hill2, h * 0.06, horizon + h * 0.015, 0.24, 1.7);
 				g = ctx.createLinearGradient(0, horizon, 0, h);
-				g.addColorStop(0, '#76c45b');
-				g.addColorStop(1, '#3d7f2a');
+				g.addColorStop(0, pal.ground);
+				g.addColorStop(1, pal.ground2);
 				ctx.fillStyle = g;
 				ctx.fillRect(0, horizon, w, h - horizon);
 				for (var tr = 0; tr < 6; tr++) {
@@ -656,13 +723,13 @@
 			}
 			else if (key === 'cave') {
 				g = ctx.createLinearGradient(0, 0, 0, h);
-				g.addColorStop(0, '#2b2232');
-				g.addColorStop(0.55, '#3d2f40');
-				g.addColorStop(1, '#1c1522');
+				g.addColorStop(0, pal.sky);
+				g.addColorStop(0.55, pal.hill);
+				g.addColorStop(1, pal.sky2);
 				ctx.fillStyle = g;
 				ctx.fillRect(0, 0, w, h);
 				// ceiling
-				ctx.fillStyle = '#3a2e3c';
+				ctx.fillStyle = pal.hill;
 				ctx.beginPath();
 				ctx.moveTo(0, 0);
 				for (var cx2 = 0; cx2 <= w; cx2 += 22) {
@@ -683,7 +750,7 @@
 					ctx.fill();
 				}
 				// floor
-				ctx.fillStyle = '#241c2a';
+				ctx.fillStyle = pal.ground;
 				ctx.beginPath();
 				ctx.moveTo(0, h);
 				for (var fx = 0; fx <= w; fx += 26) {
@@ -702,7 +769,7 @@
 					rg.addColorStop(1, 'rgba(255,90,20,0)');
 					ctx.fillStyle = rg;
 					ctx.fillRect(tx2 - Math.min(w, h) * 0.23, ty - Math.min(w, h) * 0.23, Math.min(w, h) * 0.46, Math.min(w, h) * 0.46);
-					ctx.fillStyle = '#ffc35a';
+					ctx.fillStyle = pal.accent;
 					ctx.beginPath();
 					ctx.arc(tx2, ty, 7, 0, Math.PI * 2);
 					ctx.fill();
@@ -724,9 +791,9 @@
 			}
 			else if (key === 'underwater') {
 				g = ctx.createLinearGradient(0, 0, 0, h);
-				g.addColorStop(0, '#0b6ea8');
-				g.addColorStop(0.55, '#0a4f7f');
-				g.addColorStop(1, '#052c4d');
+				g.addColorStop(0, pal.sky);
+				g.addColorStop(0.55, pal.hill);
+				g.addColorStop(1, pal.sky2);
 				ctx.fillStyle = g;
 				ctx.fillRect(0, 0, w, h);
 				// light shafts
@@ -746,8 +813,8 @@
 				}
 				// seabed
 				g = ctx.createLinearGradient(0, horizon + h * 0.06, 0, h);
-				g.addColorStop(0, '#1c5d72');
-				g.addColorStop(1, '#0a2e3a');
+				g.addColorStop(0, pal.ground);
+				g.addColorStop(1, pal.ground2);
 				ctx.fillStyle = g;
 				ctx.beginPath();
 				ctx.moveTo(0, h);
@@ -796,7 +863,7 @@
 				}
 			}
 			else { // house
-				ctx.fillStyle = '#d9cdb6';
+				ctx.fillStyle = pal.sky;
 				ctx.fillRect(0, 0, w, h * 0.8);
 				// wallpaper stripes
 				var stripe = Math.max(42, w * 0.045);
@@ -807,8 +874,8 @@
 				}
 				// floor
 				g = ctx.createLinearGradient(0, horizon, 0, h);
-				g.addColorStop(0, '#9c6d3f');
-				g.addColorStop(1, '#6d4728');
+				g.addColorStop(0, pal.ground);
+				g.addColorStop(1, pal.ground2);
 				ctx.fillStyle = g;
 				ctx.fillRect(0, horizon, w, h - horizon);
 				ctx.strokeStyle = 'rgba(70,42,22,0.35)';
@@ -840,7 +907,7 @@
 				ctx.moveTo(winx, h * 0.27);
 				ctx.lineTo(winx + w * 0.2, h * 0.27);
 				ctx.stroke();
-				ctx.fillStyle = '#ffe9a6';
+				ctx.fillStyle = pal.accent;
 				ctx.beginPath();
 				ctx.arc(winx + w * 0.14, h * 0.21, Math.min(w, h) * 0.018, 0, Math.PI * 2);
 				ctx.fill();
@@ -940,7 +1007,19 @@
 		function drawSide(t, sceneT) {
 			var camX = (sceneT * 74) % WORLD_W;
 			var zoom = 1 + 0.20 * Math.sin(t * 0.30);
-			drawSideBackground(SCENES[scene].key, camX, t);
+			drawSideBackground(SCENES[scene], camX, t);
+			// Motes in a place that is not a cave (a night outdoors, say) have
+			// no painter branch of their own; the cave branch draws its own.
+			if (SCENES[scene].particles === 'motes' && SCENES[scene].key !== 'cave') {
+				for (var mi = 0; mi < motes.length; mi++) {
+					var mmx = wrap(motes[mi].x * w + Math.sin(t * 0.2 + mi) * 20, w);
+					var mmy = wrap(motes[mi].y * h - t * motes[mi].speed * h, h);
+					ctx.fillStyle = 'rgba(255,255,255,0.30)';
+					ctx.beginPath();
+					ctx.arc(mmx, mmy, motes[mi].r * Math.min(w, h), 0, Math.PI * 2);
+					ctx.fill();
+				}
+			}
 			ctx.save();
 			ctx.translate(w / 2, h / 2);
 			ctx.scale(zoom, zoom);
@@ -970,17 +1049,19 @@
 			return a;
 		}
 
-		function draw3DBackground(key, yaw, camX, t) {
+		function draw3DBackground(def, yaw, camX, t) {
+			var key = def ? def.key : '';
+			var pal = scenePalette(def);
 			var horizon = h * 0.5 + Math.sin(t * 0.9) * h * 0.012;
 			var g, i;
 			if (key === 'outdoors') {
 				g = ctx.createLinearGradient(0, 0, 0, horizon);
-				g.addColorStop(0, '#5fb7ee');
-				g.addColorStop(1, '#d9f2ff');
+				g.addColorStop(0, pal.sky);
+				g.addColorStop(1, pal.sky2);
 				ctx.fillStyle = g;
 				ctx.fillRect(0, 0, w, horizon);
 				// a wavy horizon of distant hills that turns with the camera
-				ctx.fillStyle = '#84c97f';
+				ctx.fillStyle = pal.hill;
 				ctx.beginPath();
 				ctx.moveTo(0, horizon + 2);
 				for (var x = 0; x <= w + 16; x += 16) {
@@ -991,16 +1072,16 @@
 				ctx.closePath();
 				ctx.fill();
 				g = ctx.createLinearGradient(0, horizon, 0, h);
-				g.addColorStop(0, '#6cbb53');
-				g.addColorStop(1, '#2f6b22');
+				g.addColorStop(0, pal.ground);
+				g.addColorStop(1, pal.ground2);
 				ctx.fillStyle = g;
 				ctx.fillRect(0, horizon, w, h - horizon);
 			}
 			else if (key === 'cave') {
 				g = ctx.createLinearGradient(0, 0, 0, h);
-				g.addColorStop(0, '#140f16');
-				g.addColorStop(0.5, '#2a1d2c');
-				g.addColorStop(1, '#0c090e');
+				g.addColorStop(0, pal.sky2);
+				g.addColorStop(0.5, pal.hill);
+				g.addColorStop(1, pal.sky2);
 				ctx.fillStyle = g;
 				ctx.fillRect(0, 0, w, h);
 				// rotating stalactites
@@ -1015,7 +1096,7 @@
 					ctx.closePath();
 					ctx.fill();
 				}
-				ctx.fillStyle = '#1e1624';
+				ctx.fillStyle = pal.ground;
 				ctx.fillRect(0, horizon + h * 0.04, w, h - horizon);
 				for (i = 0; i < 5; i++) {
 					var gx = wrap((i * (w / 4) + 80 - yaw * w * 0.12), w + 200) - 100;
@@ -1033,9 +1114,9 @@
 			}
 			else if (key === 'underwater') {
 				g = ctx.createLinearGradient(0, 0, 0, h);
-				g.addColorStop(0, '#0c74ae');
-				g.addColorStop(0.5, '#0a4a78');
-				g.addColorStop(1, '#04243d');
+				g.addColorStop(0, pal.sky);
+				g.addColorStop(0.5, pal.hill);
+				g.addColorStop(1, pal.sky2);
 				ctx.fillStyle = g;
 				ctx.fillRect(0, 0, w, h);
 				for (i = 0; i < 8; i++) {
@@ -1053,13 +1134,13 @@
 					ctx.restore();
 				}
 				g = ctx.createLinearGradient(0, horizon + h * 0.03, 0, h);
-				g.addColorStop(0, '#155365');
-				g.addColorStop(1, '#072936');
+				g.addColorStop(0, pal.ground);
+				g.addColorStop(1, pal.ground2);
 				ctx.fillStyle = g;
 				ctx.fillRect(0, horizon + h * 0.03, w, h - horizon);
 			}
 			else { // house
-				ctx.fillStyle = '#d9cdb6';
+				ctx.fillStyle = pal.sky;
 				ctx.fillRect(0, 0, w, horizon);
 				var stripe = Math.max(52, w * 0.05);
 				var shift = wrap(yaw * w * 0.45, stripe * 2);
@@ -1071,8 +1152,8 @@
 				ctx.fillStyle = 'rgba(255,255,255,0.35)';
 				ctx.fillRect(0, horizon - h * 0.14, w, 3);
 				g = ctx.createLinearGradient(0, horizon, 0, h);
-				g.addColorStop(0, '#9c6d3f');
-				g.addColorStop(1, '#5d3c22');
+				g.addColorStop(0, pal.ground);
+				g.addColorStop(1, pal.ground2);
 				ctx.fillStyle = g;
 				ctx.fillRect(0, horizon, w, h - horizon);
 				ctx.strokeStyle = 'rgba(60,36,18,0.36)';
@@ -1098,7 +1179,7 @@
 			var camX = u * 6;
 			var camY = 1.55 + Math.sin(u * Math.PI * 8) * 0.025;
 			var horizon = h * 0.5 + Math.sin(t * 0.9) * h * 0.012;
-			horizon = draw3DBackground(key, yaw, camX, t);
+			horizon = draw3DBackground(SCENES[scene], yaw, camX, t);
 
 			var f = h * 0.95;
 			var cos = Math.cos(yaw), sin = Math.sin(yaw);
@@ -1142,8 +1223,10 @@
 				ctx.restore();
 			}
 
-			// bubbles and motes carry into the first-person view
-			if (key === 'underwater') {
+			// bubbles and motes carry into the first-person view, whichever
+			// family the place belongs to
+			var drift = SCENES[scene].particles || key;
+			if (drift === 'underwater' || drift === 'bubbles') {
 				for (i = 0; i < bubbles.length; i++) {
 					var bxx = wrap(bubbles[i].x * w + Math.sin(t * 0.7 + i) * 18, w);
 					var byy = wrap(bubbles[i].y * h - t * bubbles[i].speed * h, h);
@@ -1154,7 +1237,7 @@
 					ctx.stroke();
 				}
 			}
-			if (key === 'cave') {
+			if (drift === 'cave' || drift === 'motes') {
 				for (i = 0; i < motes.length; i++) {
 					var mx = wrap(motes[i].x * w + Math.sin(t * 0.2 + i) * 20, w);
 					var my = wrap(motes[i].y * h - t * motes[i].speed * h, h);

@@ -29,6 +29,7 @@
 		<% for my $script (&subs::js_script_urls('public/js/universal.js')) { %>
 			<script src="<%= $script %>?string=<%= &subs::jawn_version() %>"></script>
 		<% } %>
+		<script src="/js/character_environments.js?string=<%= &subs::jawn_version() %>"></script>
 		<script src="/js/screensaver.js?string=<%= &subs::jawn_version() %>"></script>
 		<style>
 			html, body {

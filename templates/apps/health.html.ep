@@ -87,18 +87,26 @@
 	overflow: hidden;
 	border-radius: 10px;
 }
-/* The Guide pill's stage: his room, from the cartoon screensaver's house
-   scene (public/js/screensaver.js) — striped wallpaper, board floor, a
-   night window with its moon, the rug. Static CSS, no canvas: he stands in
-   it large while the body outline rests. */
+/* The Guide pill's stage: the chosen character's place for the day, from
+   the shared environments (public/js/character_environments.js - the same
+   places the cartoon screensaver walks through). healthGuideStageEnvironment
+   in health.js sets the palette as CSS variables, the edge props and the
+   painter family (data-kind); the defaults below are Jawn's room, from the
+   screensaver's house scene - striped wallpaper, board floor, a night
+   window with its moon, the rug. Static CSS, no canvas: he stands in it
+   large while the body outline rests. */
 #health .health_guide_room {
 	position: absolute;
 	inset: 0;
 	z-index: 1;
+	background: linear-gradient(var(--env-sky, #d9cdb6) 0%, var(--env-sky2, #d9cdb6) 72%, var(--env-ground, #9c6d3f) 72%, var(--env-grounddeep, #6d4728) 100%);
+}
+#health .health_guide_room[data-kind="house"] {
 	background:
 		repeating-linear-gradient(90deg, rgba(180,160,130,0.20) 0 26px, rgba(255,255,255,0.13) 26px 52px),
-		linear-gradient(#d9cdb6 0%, #d9cdb6 72%, #9c6d3f 72%, #6d4728 100%);
+		linear-gradient(var(--env-sky, #d9cdb6) 0%, var(--env-sky2, #d9cdb6) 72%, var(--env-ground, #9c6d3f) 72%, var(--env-grounddeep, #6d4728) 100%);
 }
+#health .health_guide_window[hidden], #health .health_guide_lamp[hidden] { display: none; }
 #health .health_guide_room[hidden] { display: none; }
 #health .health_guide_window {
 	position: absolute;
@@ -114,7 +122,7 @@
 	right: 18%; top: 16%;
 	width: 14px; height: 14px;
 	border-radius: 50%;
-	background: #ffe9a6;
+	background: var(--env-accent, #ffe9a6);
 }
 #health .health_guide_window::after {
 	content: "";
@@ -139,7 +147,8 @@
 	transform: translateX(-50%);
 	width: 62%; height: 12%;
 	border-radius: 50%;
-	background: rgba(150,70,60,0.5);
+	background: var(--env-accent, rgba(150,70,60,0.5));
+	opacity: 0.45;
 }
 #health .health_guide_room_face {
 	position: absolute;
@@ -376,7 +385,7 @@
 	<div class="health_stage">
 		<div class="health_scene" data-mood="calm"></div>
 		<svg id="health_body" viewBox="0 0 220 460" preserveAspectRatio="xMidYMid meet" aria-label="<%= &subs::ui('Body') %>"></svg>
-		<div id="health_guide_room" class="health_guide_room" hidden>
+		<div id="health_guide_room" class="health_guide_room" data-kind="house" hidden>
 			<div class="health_guide_window"></div>
 			<div class="health_guide_lamp"></div>
 			<img class="health_guide_prop health_guide_prop_left" src="<%= &subs::icon_for('/images/decipherable/clothesline.png') %>" alt="">

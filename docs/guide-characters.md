@@ -12,8 +12,9 @@ breathing and blinking, the eyes following the pointer, `look`, `stretch`,
 
 The chosen character is a house-wide setting, `health/guide_character`, picked
 in **Health → Guide → Guide character**. The same avatar is drawn on the Guide
-pill's portrait, in the large room scene on the Guide stage, and on the desktop
-companion. Changing it swaps all three at once. The picker also offers
+pill's portrait, in the large scene on the Guide stage, and on the desktop
+companion. Changing it swaps all three at once, and the stage behind the
+large figure becomes that character's place for the day (see Environments). The picker also offers
 **Shuffle**: the setting value `shuffle` resolves by twelve-hour UTC slots
 through the whole cast order (`guide_character_shuffle_id` in
 `GuideCharacters.pm`), so the avatar changes twice a day with nothing
@@ -210,6 +211,37 @@ is selected, `the_jawn_speaking_persona` lays that voice over the House persona.
 The House **charter** never moves: the safety rules stay Jawn's. Jawn has no
 `voice` or `role`; he is the House persona itself. The Health editor still tunes
 the House persona, and the selected character adds its name and voice on top.
+
+## Environments
+
+Every character has three places of its own, in the one data file both
+surfaces that draw a world read: `public/js/character_environments.js`.
+Jawn's are the worlds he already had - his room, the underground and the
+outdoors; the cast's follow their parts (Froggoli's pond bank and errand
+lane, Shrobbes' pantry, Pillow's bedroom, Mr. President's office and vault
+of records, Mr. Sun's sunrise hill, Strawbeery's kitchen, and so on).
+
+An environment is a screensaver scene, so it works both ways the cartoon
+world works: `kind` picks the painter family (`outdoors`, `house`, `cave`,
+`underwater`), `sky`/`sky2`/`hill`/`hill2`/`ground`/`ground2`/`accent`
+repaint that family's stops in the place's own light, `particles` says what
+drifts (`clouds`, `bubbles`, `motes`, `none`), `orb` is an outdoors sun, moon
+or none, and `props` - `[folder, file]` pairs from the house's own pictures,
+the screensaver's folders - fill the 2d side-scrolling walk and the 3d
+look-around alike, with `landmark` (`[folder, file, x, z, y, size, sky?]`)
+the one thing worth turning toward in the round view. The character whose
+place it is bounces through the side view.
+
+The cartoon screensaver visits all fifty-one places a minute each, in cast
+order. The Guide pill stage takes the day's place for the chosen character
+(calendar day, like the outfits): `healthGuideStageEnvironment` in
+`public/js/manager/health.js` sets the palette as the `--env-*` CSS
+variables on `#health_guide_room`, swaps its two edge props for the place's
+first pictures, and shows the window and lamp only in a house (the lamp
+also in a cave). With no environments file loaded, the screensaver keeps
+its four older shared scenes and the stage keeps Jawn's room.
+`t/1224-character-environments.t` pins the shape: three valid places per
+character, every picture real, no two prop lists alike.
 
 ## Arms
 

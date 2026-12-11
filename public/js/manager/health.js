@@ -1188,6 +1188,53 @@ function healthSyncViewChips(win) {
 		.filter('[data-view="' + st.healthView + '"]').addClass('health_chip_on');
 }
 
+// Dress the Guide pill's stage as the drawn character's place for the day:
+// one of its three environments (public/js/character_environments.js, the
+// same data the cartoon screensaver walks through), picked by calendar day
+// like the outfits. The palette becomes the room's CSS variables, its first
+// props stand at the edges, and the window and lamp only belong to a house
+// or a cave. Without the environments file the stage keeps Jawn's room.
+function healthGuideStageEnvironment(win) {
+	var w = healthWind(win);
+	var room = healthSelect(w, '#health_guide_room');
+	if (!room.length || !room[0]) { return; }
+	var envFor = (typeof window !== 'undefined' && typeof window.JawnCharacterEnvironmentFor === 'function')
+		? window.JawnCharacterEnvironmentFor
+		: ((typeof JawnCharacterEnvironmentFor === 'function') ? JawnCharacterEnvironmentFor : null);
+	if (!envFor) { return; }
+	var id = healthSelect(w, '#health_guide_room_face svg').attr('data-character')
+		|| healthSelect(w, '#health_guide_character').val() || 'jawn';
+	if (id === 'shuffle') { id = 'jawn'; }
+	var day = (typeof thejawnFaceDayIndex === 'function')
+		? thejawnFaceDayIndex()
+		: Math.floor(Date.UTC(new Date().getFullYear(), new Date().getMonth(), new Date().getDate()) / 86400000);
+	var env = envFor(id, day);
+	if (!env) { return; }
+	var vars = {
+		'--env-sky': env.sky, '--env-sky2': env.sky2 || env.sky,
+		'--env-ground': env.ground, '--env-grounddeep': env.ground2 || env.ground,
+		'--env-accent': env.accent
+	};
+	for (var name in vars) {
+		var value = vars[name];
+		if (value && /^#[0-9a-f]{6}$/i.test(value)) { room[0].style.setProperty(name, value); }
+	}
+	var kind = env.kind || 'house';
+	room.attr('data-kind', kind);
+	if (env.name) { room.attr('title', env.name); }
+	var winEl = healthSelect(w, '#health_guide_room .health_guide_window');
+	var lampEl = healthSelect(w, '#health_guide_room .health_guide_lamp');
+	if (kind === 'house') { winEl.removeAttr('hidden'); } else { winEl.attr('hidden', 'hidden'); }
+	if (kind === 'house' || kind === 'cave') { lampEl.removeAttr('hidden'); } else { lampEl.attr('hidden', 'hidden'); }
+	if (typeof JawnCharacterEnvironmentPropUrl === 'function' && env.props && env.props.length) {
+		var left = JawnCharacterEnvironmentPropUrl(env.props[0]);
+		if (left) { healthSelect(w, '#health_guide_room .health_guide_prop_left').attr('src', left); }
+		var rightProp = env.props[1] || env.props[0];
+		var right = JawnCharacterEnvironmentPropUrl(rightProp);
+		if (right) { healthSelect(w, '#health_guide_room .health_guide_prop_right').attr('src', right); }
+	}
+}
+
 function healthShowPill(pill, win) {
 	var w = healthWind(win);
 	if (!w.length) { return; }
@@ -1202,12 +1249,12 @@ function healthShowPill(pill, win) {
 		.filter('[data-pill="' + pill + '"]').addClass('health_pill_on');
 	healthSelect(w, '#health_now, #health_history, #health_designate, #health_wardrobe, #health_appointments, #health_mood, #health_guide').attr('hidden', 'hidden');
 	healthSelect(w, '#health_' + pill).removeAttr('hidden');
-	// The Guide pill's stage is his room, not the body outline: the figure
-	// rests (hidden, not un-drawn, so its geometry survives) and the large
-	// face stands in the screensaver house scene instead.
+	// The Guide pill's stage is the character's place for the day, not the
+	// body outline: the figure rests (hidden, not un-drawn, so its geometry
+	// survives) and the large face stands in its environment instead.
 	var guideStage = (pill === 'guide');
 	healthSelect(w, '#health_body, #health .health_scene, #health .health_view_chips, #health_zone_hint').css('visibility', guideStage ? 'hidden' : '');
-	if (guideStage) { healthSelect(w, '#health_guide_room').removeAttr('hidden'); }
+	if (guideStage) { healthSelect(w, '#health_guide_room').removeAttr('hidden'); healthGuideStageEnvironment(w); }
 	else { healthSelect(w, '#health_guide_room').attr('hidden', 'hidden'); }
 	if (typeof healthPillChanged === 'function') { healthPillChanged(pill, w); }
 	if (pill === 'history') { healthRenderHistory(w); }
@@ -1327,6 +1374,7 @@ $(document).on('change', '#health_guide_character', function() {
 		if (!r || !r.ok || !r.html) { return; }
 		healthSelect(win, '#health_guide_face').html(r.html);
 		healthSelect(win, '#health_guide_room_face').html(r.html);
+		healthGuideStageEnvironment(win);
 		var companion = $('#thejawn_companion');
 		if (companion.length) {
 			var svg = companion.find('svg').first();

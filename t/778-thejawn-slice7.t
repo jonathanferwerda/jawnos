@@ -103,7 +103,7 @@ unlike($healthep, qr/id="health_thejawn"/, 'the duplicate portrait is gone from 
 like($healthjs, qr/health_guide_room/, 'the pill switch moves the room in and out');
 like($healthjs, qr/visibility.*hidden/s, 'the body rests hidden on the Guide pill, not un-drawn');
 like($topic, qr/different outfit each day/, 'the Health topic explains the daily outfit');
-like($topic, qr/stage is his room/, 'the Health topic explains the room stage');
+like($topic, qr/stage is the character/, 'the Health topic explains the per-character stage');
 
 # ------------------------------------------------------------- pure helpers
 my $node = `command -v node 2>/dev/null`;
