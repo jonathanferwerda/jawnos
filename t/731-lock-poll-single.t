@@ -1,9 +1,13 @@
-# tests-for: public/js/universal/04_padlock_prompts_approvals.js templates/locked_screen/script.html.ep
+# tests-for: public/js/chunks/padlock.js templates/locked_screen/script.html.ep
+# tests-for: public/js/universal.js templates/layouts/locked.html.ep
 # covers:    The locked page used to poll /manager/security/padlock_state twice
 #            in parallel: its interval called jawnPadlockKeyCheck (which fetched
 #            the route) and then fetched it again. jawnPadlockKeyCheck now
 #            returns early on a #locked_screen, and the locked page owns a
-#            single ~5 s poll that reloads when the answer says !locked.
+#            single ~5 s poll that reloads when the answer says !locked. The
+#            helper moved out of universal.js into the manager-only padlock
+#            chunk; the locked page never loads it, and this test still proves
+#            the guard it would honour if it ever did.
 
 use strict;
 use warnings;
@@ -16,8 +20,13 @@ use File::Temp qw(tempfile);
 use RepoSource qw(repo_root);
 
 my $root = repo_root();
-my $universal = read_file("$root/public/js/universal/04_padlock_prompts_approvals.js");
+my $universal = read_file("$root/public/js/chunks/padlock.js");
 my $locked    = read_file("$root/templates/locked_screen/script.html.ep");
+
+# --- the manager helper is no longer a universal part ------------------------
+my $universal_index = read_file("$root/public/js/universal.js");
+unlike($universal_index, qr/04_padlock_prompts_approvals/, 'the universal split no longer names the padlock part');
+ok(!-e "$root/public/js/universal/04_padlock_prompts_approvals.js", 'the universal padlock part is gone');
 
 # --- the universal helper skips the locked page ------------------------------
 my ($fn) = $universal =~ /(function jawnPadlockKeyCheck\(force\) \{.*?\n\})/s;

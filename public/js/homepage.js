@@ -152,3 +152,13 @@ $(document).on('click', '#ticket_request_cancel', function() {
 	clearInterval(ticketRequestTimer);
 	$('#ticket_request_viewer').hide();
 });
+
+// The public download button lives on this homepage only, so its handler does
+// too. It used to sit in universal.js, which every page loads.
+$(document).on('click', '#download_program', function() {
+	var text = $(this).text();
+	$(this).text('hold on...');
+	var timestamp = Date.now();
+	window.location='/download_program?timestamp=' + timestamp;
+	$(this).text(text);
+});

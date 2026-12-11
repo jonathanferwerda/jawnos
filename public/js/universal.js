@@ -3,7 +3,6 @@
      01_inventory_time_readings.js - mouse, names, quality inventory, duration and time readings
      02_settings_ajax_hidden.js - fixed times, day processing, setting writes, ajaxSetup, hidden reload
      03_unlock_requests_media_locks.js - unlock confirmations, app-only access, media padlocks
-     04_padlock_prompts_approvals.js - padlock prompts, signing, Go approvals, the padlock tick
      05_theme_ink_icon_swap.js - theme ink and the icon set swap
      06_biometric_unlock.js - the device's own biometric key
      07_hints_long_press_multiselect.js - hover/touch hints, long press menus, multi-selects
@@ -11,7 +10,9 @@
    Every page loads these through subs::js_script_urls('public/js/universal.js');
    the gate, homepage, public_view, store, music, manager, locked and
    app_required layouts all expand it, and perl/hooks.pl whitelists the whole
-   /js/universal/ folder for a sessionless load.
+   /js/universal/ folder for a sessionless load. The manager's padlock poll and
+   in-place prompt are not here: they are public/js/chunks/padlock.js, loaded on
+   the manager only (the locked page owns its own single poll).
    [[/js-split]] */
 var tree = {};
 var appointment_chronicler;

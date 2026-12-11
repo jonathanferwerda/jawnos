@@ -30,6 +30,125 @@ function jawnosDeviceKeyGet() {
 		r.onerror = function () { rej(r.error); };
 	});
 }
+// ---- the padlock's shared confirm/sign helpers ------------------------------
+// These stay in universal.js (this part) because more than the manager uses
+// them: the locked page's phone button, and the in-app padlocks (gallery, music,
+// folders, health, search), call jawnosBiometricUnlock and fall back to the
+// platform confirm and the device's pairing signature. Only the manager's poll
+// and in-place prompt moved to public/js/chunks/padlock.js.
+function jawnosRandom(n) {
+	var a = new Uint8Array(n);
+	crypto.getRandomValues(a);
+	return a;
+}
+function jawnosB64Bytes(b64) {
+	var s = atob(b64);
+	var a = new Uint8Array(s.length);
+	for (var i = 0; i < s.length; i++) { a[i] = s.charCodeAt(i); }
+	return a;
+}
+
+function jawnPadlockPromptText(text, value) {
+	if (typeof jawnosT === 'function') {
+		return (typeof value === 'undefined') ? jawnosT(text) : jawnosT(text, value);
+	}
+	return (typeof value === 'undefined') ? text : text.replace('{0}', value);
+}
+
+// The padlock's own vocabulary: the Manager screen, or the app whose lock it is.
+function jawnPadlockContext(mode) {
+	if (mode === 'gallery') { return jawnPadlockPromptText('Gallery'); }
+	if (mode === 'music') { return jawnPadlockPromptText('Music'); }
+	if (mode === 'folders') { return jawnPadlockPromptText('Folders'); }
+	if (mode === 'private') { return jawnPadlockPromptText('Private apps'); }
+	return jawnPadlockPromptText('Manager');
+}
+
+// What the person sees in the native fingerprint prompt: what is being opened,
+// where the request came from, and which context asked for it.
+function jawnPadlockUnlockLabel(mode, house, deviceName, sourceHost) {
+	var what = house ? jawnPadlockPromptText('the house') : (deviceName || jawnPadlockPromptText('the locked screen'));
+	var from = sourceHost ? (' — ' + sourceHost) : '';
+	return jawnPadlockPromptText('Unlock') + ' ' + what + from + ' · ' + jawnPadlockContext(mode);
+}
+
+// A local confirmation before the paired key signs. The Android app has a
+// native prompt (window.JawnBiometric); a browser on a hostname uses WebAuthn;
+// over a bare LAN address there is no RP ID, so the button press is the
+// go-ahead - the same rule the unlock page uses.
+function jawnPadlockConfirm(text) {
+	if (window.JawnBiometric && typeof window.JawnBiometric.confirm === 'function') {
+		return new Promise(function (resolve) {
+			window.jawnBiometricResult = function (ok) {
+				window.jawnBiometricResult = null;
+				resolve(ok === 'unavailable' ? true : !!ok);
+			};
+			try { window.JawnBiometric.confirm(text || 'Unlock the house'); }
+			catch (e) { window.jawnBiometricResult = null; resolve(true); }
+		});
+	}
+	var h = location.hostname || '';
+	if (window.PublicKeyCredential && navigator.credentials && window.isSecureContext && !/^\d{1,3}(\.\d{1,3}){3}$/.test(h)) {
+		var id = localStorage.getItem('jawn_padlock_cred') || '';
+		if (!id) {
+			return navigator.credentials.create({ publicKey: {
+				challenge: jawnosRandom(32),
+				rp: { name: 'JawnOS', id: h },
+				user: { id: jawnosRandom(16), name: 'jawnos-unlock', displayName: 'JawnOS unlock' },
+				pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+				authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' },
+				timeout: 60000,
+				attestation: 'none'
+			} }).then(function (cred) {
+				if (cred && cred.rawId) { localStorage.setItem('jawn_padlock_cred', jawnosB64(cred.rawId)); }
+				return true;
+			}).catch(function (e) {
+				if (e && (e.name === 'NotAllowedError' || e.name === 'AbortError')) { return false; }
+				return true;
+			});
+		}
+		return navigator.credentials.get({ publicKey: {
+			challenge: jawnosRandom(32),
+			allowCredentials: [{ type: 'public-key', id: jawnosB64Bytes(id) }],
+			userVerification: 'required',
+			timeout: 60000
+		} }).then(function (a) { return !!a; }).catch(function (e) {
+			if (e && (e.name === 'NotAllowedError' || e.name === 'AbortError')) { return false; }
+			return true;
+		});
+	}
+	return Promise.resolve(true);
+}
+
+// Sign the one-time challenge with this device's pairing key and ask the house
+// to open the target screen (or the whole house when target is empty).
+function jawnPadlockSignOpen(mode, target, status, house) {
+	mode = mode || 'locker';
+	house = !!house;
+	var signedTarget = house ? 'house' : (target || '');
+	var uuid = jawnDeviceUuid();
+	if (!uuid) { return Promise.reject({ error: 'not paired' }); }
+	if (!(window.crypto && crypto.subtle && crypto.subtle.sign)) { return Promise.reject({ error: 'unavailable' }); }
+	var signKey = null;
+	return jawnosDeviceKeyGet().then(function (key) {
+		if (!key) { throw { error: 'not paired' }; }
+		signKey = key;
+		return $.post('/manager/security/padlock_challenge', { device_uuid: uuid });
+	}).then(function (ch) {
+		if (!ch || !ch.ok || !ch.nonce) { throw { error: (ch && ch.error) || 'no challenge' }; }
+		var msg = 'padlock-unlock\n' + uuid + '\n' + (signedTarget ? signedTarget + '\n' : '') + ch.nonce;
+		return crypto.subtle.sign('Ed25519', signKey, new TextEncoder().encode(msg)).then(function (sig) {
+			var body = { device_uuid: uuid, nonce: ch.nonce, signature: jawnosB64(sig), mode: mode };
+			if (house) { body.house = 1; }
+			else if (target) { body.target = target; }
+			return $.post('/manager/security/padlock_unlock', body);
+		});
+	}).then(function (res) {
+		if (!res || !res.ok) { throw { error: (res && res.error) || 'not accepted' }; }
+		return res;
+	});
+}
+
 function jawnosBiometricKeyCall(method, args) {
 	return new Promise(function (resolve, reject) {
 		if (!window.JawnBiometricKey) { reject({ error: 'unavailable' }); return; }

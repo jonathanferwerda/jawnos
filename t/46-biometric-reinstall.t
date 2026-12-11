@@ -1,4 +1,5 @@
 # tests-for: lib/JawnOS/Domain/People.pm public/js/universal.js public/js/universal/
+# tests-for: public/js/chunks/padlock.js
 # covers:    After the Android app was uninstalled and reinstalled (a signature change on 2026-10-31) the OS had deleted th...
 
 use strict;
@@ -24,6 +25,9 @@ use RepoSource;
 # check the manager performs on the result.
 
 my $js = js_source('public/js/universal.js');
+# The Go approval moved to the manager-only padlock chunk; the unlock path
+# stays in the universal biometric part.
+my $chunk = js_source('public/js/chunks/padlock.js');
 
 # 1. the readiness helper exists and only recovers a missing/invalidated key
 like($js, qr/function jawnosBiometricKeyReady\(status\)\s*\{/,
@@ -40,7 +44,7 @@ like($ready // '', qr/jawnosBiometricEnroll\(status\)/,
 # 2. both local signature paths make the key first
 like($js, qr/function jawnosBiometricUnlock\([^)]*\)\s*\{.*?return jawnosBiometricKeyReady\(status\)/s,
 	'an unlock makes the key first');
-like($js, qr/function jawnosBiometricGo\([^)]*\)\s*\{.*?return jawnosBiometricKeyReady\(status\)/s,
+like($chunk, qr/function jawnosBiometricGo\([^)]*\)\s*\{.*?return jawnosBiometricKeyReady\(status\)/s,
 	'a Go approval makes the key first');
 
 # 3. a key that signed but was never registered is registered and retried once;

@@ -137,6 +137,14 @@ $(document).ready(function() {
 	if ($('.assistant_view').length && typeof jawnosLoadApp == 'function') {
 		jawnosLoadApp('assistant');
 	}
+	// The padlock poll and in-place prompt are manager-only now: the locked page
+	// owns its own single poll, so this chunk must load only on the page with a
+	// taskbar. Asking for it here (through the host) keeps a change to it a
+	// `chunks` swap, not a universal.js reload. The widget page has the hidden
+	// #taskbar and ran this poll from universal.js before.
+	if (document.getElementById('taskbar') && typeof jawnosLoadApp == 'function') {
+		jawnosLoadApp('padlock');
+	}
 });
 
 

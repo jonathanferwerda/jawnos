@@ -135,6 +135,7 @@ our @manager_bundle_files = qw(
 	/js/manager/dialog.js
 	/js/manager/manager.js
 	/js/chunks/assistant.js
+	/js/chunks/padlock.js
 	/js/manager/mapengine.js
 	/js/manager/mapmarkers.js
 	/js/manager/artwork.js
@@ -260,6 +261,11 @@ our %manager_app_scripts = (
 	# and the host mounts it, so an edit under public/js/chunks/ swaps in place
 	# instead of reloading the page. Its parts live in public/js/chunks/assistant/.
 	assistant       => [qw(/js/chunks/assistant.js)],
+	# The manager's padlock poll and in-place prompt. Every other page loads
+	# universal.js without it, and the standalone locked page owns its own single
+	# poll; manager.js asks for this chunk at ready on a page with a taskbar. A
+	# change under public/js/chunks/ swaps on a live manager instead of reloading.
+	padlock         => [qw(/js/chunks/padlock.js)],
 	# The desk's wallpaper fallback, the header band, the press that opens a
 	# window and the canvas resize watch are one swappable classic chunk: both
 	# files live under public/js/chunks/, register a factory through the chunk
@@ -324,6 +330,11 @@ our %manager_app_entry = (
 	# canvas resize watch, and a layout printer prints the header. lazy.js installs
 	# a stub for each; the chunk's real definition replaces it.
 	displaypaint    => [qw(backgroundPrinter headerPrinter jawnosCanvasResizeWatch)],
+	# The websocket handler may see a padlock message before the chunk mounts.
+	# Only the void calls are stubbed: a stub defers and replays them after load.
+	# jawnPadlockTargetMatches and jawnosBiometricGo are not here - a stub would
+	# return undefined and break the caller's synchronous test or promise chain.
+	padlock         => [qw(jawnPadlockKeyCheck jawnPadlockKeyShow jawnPadlockPrompt jawnPadlockPromptDismiss jawnPadlockPromptClear jawnosCryptoPaymentPrompt)],
 	synth           => [qw(pianoInit)],
 	studio          => [qw(studioInit)],
 	marker          => [qw(markerInit)],

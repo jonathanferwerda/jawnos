@@ -1,13 +1,21 @@
-// ---- asking a paired device to confirm an unlock -----------------------------
-// A screen locking no longer pulls every phone and laptop onto the unlock page.
-// That navigation added a history entry and left images stale when a phone
-// woke. The person presses Unlock on the locked screen; the house sends an
-// explicit request. A device that is already open shows a fingerprint prompt
-// in place, signs the target screen open, and goes back to what it was doing.
-// The unlock page is still available by hand.
-function jawnMobileHere() {
-	return !!(window.JawnPhone || /Android|iPhone|iPad|iPod|Mobile|Tablet/i.test(navigator.userAgent || ''));
-}
+// ---- the manager's padlock poll and in-place prompts -----------------------
+// This is the manager half of the padlock: the page with a taskbar polls the
+// house for a pending unlock request and shows the in-place confirmation. It is
+// a swappable classic chunk (public/js/chunks/), not part of universal.js,
+// because every other page does not need it - and the standalone locked page
+// owns its own single 5 s poll in templates/locked_screen/script.html.ep, so it
+// must never load this poll. A change here lands as a `chunks` swap on a live
+// manager, never a js reload.
+//
+// The functions stay at top level so the websocket handler can reach them by
+// name (through a %manager_app_entry stub until the chunk mounts); only the
+// bindings belong to mount. Every timer and listener binds through the host's
+// tracked ctx, so a swap tears the old ones down before the new script runs.
+//
+// The confirm/sign primitives (jawnPadlockConfirm, jawnPadlockSignOpen, the
+// prompt text and the unlock label) stay in universal/06_biometric_unlock.js:
+// the locked page and the in-app padlocks use them too. This file calls them as
+// globals.
 
 // A message with no target is the house-wide timeout lock; a target names the
 // one device that was locked from its own taskbar.
@@ -108,30 +116,6 @@ function jawnPadlockPromptDismiss(target) {
 function jawnPadlockPromptClear(requestId) {
 	if (requestId && requestId !== jawnPadlockPromptId) { return; }
 	jawnPadlockPromptDismiss();
-}
-
-function jawnPadlockPromptText(text, value) {
-	if (typeof jawnosT === 'function') {
-		return (typeof value === 'undefined') ? jawnosT(text) : jawnosT(text, value);
-	}
-	return (typeof value === 'undefined') ? text : text.replace('{0}', value);
-}
-
-// The padlock's own vocabulary: the Manager screen, or the app whose lock it is.
-function jawnPadlockContext(mode) {
-	if (mode === 'gallery') { return jawnPadlockPromptText('Gallery'); }
-	if (mode === 'music') { return jawnPadlockPromptText('Music'); }
-	if (mode === 'folders') { return jawnPadlockPromptText('Folders'); }
-	if (mode === 'private') { return jawnPadlockPromptText('Private apps'); }
-	return jawnPadlockPromptText('Manager');
-}
-
-// What the person sees in the native fingerprint prompt: what is being opened,
-// where the request came from, and which context asked for it.
-function jawnPadlockUnlockLabel(mode, house, deviceName, sourceHost) {
-	var what = house ? jawnPadlockPromptText('the house') : (deviceName || jawnPadlockPromptText('the locked screen'));
-	var from = sourceHost ? (' — ' + sourceHost) : '';
-	return jawnPadlockPromptText('Unlock') + ' ' + what + from + ' · ' + jawnPadlockContext(mode);
 }
 
 function jawnPadlockPrompt(mode, target, requestId, deviceName, sourceDevice, sourceHost, house) {
@@ -268,95 +252,6 @@ function jawnPadlockPrompt(mode, target, requestId, deviceName, sourceDevice, so
 	};
 }
 
-function jawnosRandom(n) {
-	var a = new Uint8Array(n);
-	crypto.getRandomValues(a);
-	return a;
-}
-function jawnosB64Bytes(b64) {
-	var s = atob(b64);
-	var a = new Uint8Array(s.length);
-	for (var i = 0; i < s.length; i++) { a[i] = s.charCodeAt(i); }
-	return a;
-}
-
-// A local confirmation before the paired key signs. The Android app has a
-// native prompt (window.JawnBiometric); a browser on a hostname uses WebAuthn;
-// over a bare LAN address there is no RP ID, so the button press is the
-// go-ahead - the same rule the unlock page uses.
-function jawnPadlockConfirm(text) {
-	if (window.JawnBiometric && typeof window.JawnBiometric.confirm === 'function') {
-		return new Promise(function (resolve) {
-			window.jawnBiometricResult = function (ok) {
-				window.jawnBiometricResult = null;
-				resolve(ok === 'unavailable' ? true : !!ok);
-			};
-			try { window.JawnBiometric.confirm(text || 'Unlock the house'); }
-			catch (e) { window.jawnBiometricResult = null; resolve(true); }
-		});
-	}
-	var h = location.hostname || '';
-	if (window.PublicKeyCredential && navigator.credentials && window.isSecureContext && !/^\d{1,3}(\.\d{1,3}){3}$/.test(h)) {
-		var id = localStorage.getItem('jawn_padlock_cred') || '';
-		if (!id) {
-			return navigator.credentials.create({ publicKey: {
-				challenge: jawnosRandom(32),
-				rp: { name: 'JawnOS', id: h },
-				user: { id: jawnosRandom(16), name: 'jawnos-unlock', displayName: 'JawnOS unlock' },
-				pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
-				authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' },
-				timeout: 60000,
-				attestation: 'none'
-			} }).then(function (cred) {
-				if (cred && cred.rawId) { localStorage.setItem('jawn_padlock_cred', jawnosB64(cred.rawId)); }
-				return true;
-			}).catch(function (e) {
-				if (e && (e.name === 'NotAllowedError' || e.name === 'AbortError')) { return false; }
-				return true;
-			});
-		}
-		return navigator.credentials.get({ publicKey: {
-			challenge: jawnosRandom(32),
-			allowCredentials: [{ type: 'public-key', id: jawnosB64Bytes(id) }],
-			userVerification: 'required',
-			timeout: 60000
-		} }).then(function (a) { return !!a; }).catch(function (e) {
-			if (e && (e.name === 'NotAllowedError' || e.name === 'AbortError')) { return false; }
-			return true;
-		});
-	}
-	return Promise.resolve(true);
-}
-
-// Sign the one-time challenge with this device's pairing key and ask the house
-// to open the target screen (or the whole house when target is empty).
-function jawnPadlockSignOpen(mode, target, status, house) {
-	mode = mode || 'locker';
-	house = !!house;
-	var signedTarget = house ? 'house' : (target || '');
-	var uuid = jawnDeviceUuid();
-	if (!uuid) { return Promise.reject({ error: 'not paired' }); }
-	if (!(window.crypto && crypto.subtle && crypto.subtle.sign)) { return Promise.reject({ error: 'unavailable' }); }
-	var signKey = null;
-	return jawnosDeviceKeyGet().then(function (key) {
-		if (!key) { throw { error: 'not paired' }; }
-		signKey = key;
-		return $.post('/manager/security/padlock_challenge', { device_uuid: uuid });
-	}).then(function (ch) {
-		if (!ch || !ch.ok || !ch.nonce) { throw { error: (ch && ch.error) || 'no challenge' }; }
-		var msg = 'padlock-unlock\n' + uuid + '\n' + (signedTarget ? signedTarget + '\n' : '') + ch.nonce;
-		return crypto.subtle.sign('Ed25519', signKey, new TextEncoder().encode(msg)).then(function (sig) {
-			var body = { device_uuid: uuid, nonce: ch.nonce, signature: jawnosB64(sig), mode: mode };
-			if (house) { body.house = 1; }
-			else if (target) { body.target = target; }
-			return $.post('/manager/security/padlock_unlock', body);
-		});
-	}).then(function (res) {
-		if (!res || !res.ok) { throw { error: (res && res.error) || 'not accepted' }; }
-		return res;
-	});
-}
-
 // A payment started on a device with no fingerprint (a laptop, or a tablet with
 // only a PIN) is approved here, on a device whose Keystore key is behind a
 // fingerprint prompt. The signed statement names the request, and the house
@@ -479,53 +374,58 @@ function jawnPadlockTick() {
 	if (typeof jawnPadlockKeyCheck === 'function') { jawnPadlockKeyCheck(true); }
 }
 
-document.addEventListener('visibilitychange', function () {
-	if (document.hidden) { return; }
-	jawnPadlockTick();
-	setTimeout(jawnPadlockTick, 1200);
-});
-// A socket that reconnects after a sleep or a network change has missed
-// whatever the house sent while it was gone. Ask for the pending request on
-// every way a page can come back, not only visibilitychange.
-window.addEventListener('pageshow', jawnPadlockTick);
-window.addEventListener('focus', jawnPadlockTick);
+// ---- the swappable factory -------------------------------------------------
+// The manager is the only page that polls, and the locked page owns its own
+// single poll, so every listener and timer lives here rather than at file
+// scope. mount binds them through the host's tracked ctx; destroy closes an
+// open prompt and lets the ctx clear the timers and listeners, so a `chunks`
+// refresh cannot leave a second poller behind.
+if (typeof jawnosChunkRegister === 'function') {
+	jawnosChunkRegister('padlock', {
+		mount: function (root, ctx, props, state) {
+			ctx.listen(document, 'visibilitychange', function () {
+				if (document.hidden) { return; }
+				jawnPadlockTick();
+				ctx.timeout(jawnPadlockTick, 1200);
+			});
+			// A socket that reconnects after a sleep or a network change has missed
+			// whatever the house sent while it was gone. Ask for the pending request
+			// on every way a page can come back, not only visibilitychange.
+			ctx.listen(window, 'pageshow', jawnPadlockTick);
+			ctx.listen(window, 'focus', jawnPadlockTick);
 
-// The standalone locked page has no manager websocket. Its own template starts
-// the 2.5s poll (locked_screen.html.ep), which also checks pending requests;
-// this file is in the head, where the body does not exist yet.
+			// A manager page has no lock poll of its own. One slow tick catches a
+			// request that arrived while the socket was down (the phone wake), and
+			// lets a page whose session lost its device identity find out that this
+			// screen is locked.
+			ctx.timeout(jawnPadlockTick, 800);
+			ctx.interval(jawnPadlockTick, 15000);
 
-// A manager page has no lock poll of its own. One slow tick catches a request
-// that arrived while the socket was down (the phone wake), and lets a page
-// whose session lost its device identity find out that this screen is locked.
-setTimeout(jawnPadlockTick, 800);
-setInterval(jawnPadlockTick, 15000);
+			// Back must not restore a manager page from before the lock. The
+			// browser's bfcache keeps that DOM (and its clickable windows) without
+			// asking the server; a persisted pageshow reloads it, so the gate answers
+			// with the lock again.
+			ctx.listen(window, 'pageshow', function (e) {
+				if (e.persisted && (document.getElementById('taskbar') || document.getElementById('locked_screen'))) {
+					location.reload();
+				}
+			});
+			// A history move that did not come from the bfcache still gets checked:
+			// if this device is locked, the stale page is replaced with the server's
+			// lock page.
+			ctx.listen(window, 'popstate', function () {
+				if (!document.getElementById('taskbar')) { return; }
+				$.getJSON('/manager/security/padlock_state', { device_uuid: jawnDeviceUuid() }, function (s) {
+					if (s && s.ok && s.locked) { location.reload(); }
+				});
+			});
 
-// Back must not restore a manager page from before the lock. The browser's
-// bfcache keeps that DOM (and its clickable windows) without asking the server;
-// a persisted pageshow reloads it, so the gate answers with the lock again.
-window.addEventListener('pageshow', function (e) {
-	if (e.persisted && (document.getElementById('taskbar') || document.getElementById('locked_screen'))) {
-		location.reload();
-	}
-});
-// A history move that did not come from the bfcache still gets checked: if this
-// device is locked, the stale page is replaced with the server's lock page.
-window.addEventListener('popstate', function () {
-	if (!document.getElementById('taskbar')) { return; }
-	$.getJSON('/manager/security/padlock_state', { device_uuid: jawnDeviceUuid() }, function (s) {
-		if (s && s.ok && s.locked) { location.reload(); }
+			return {
+				destroy: function () {
+					jawnPadlockPromptDismiss();
+					ctx.dispose();
+				}
+			};
+		}
 	});
-});
-
-
-
-$(document).on('click', '#download_program', function() {
-	var text = $(this).text();
-	$(this).text('hold on...');
-	var timestamp = Date.now();
-	window.location='/download_program?timestamp=' + timestamp;
-	$(this).text(text);
-});
-
-var vidControls = {};
-
+}

@@ -38,6 +38,18 @@ function jawnDeviceUuidSave(uuid) {
 	} catch (e) {}
 })();
 
+// A screen locking no longer pulls every phone and laptop onto the unlock page.
+// The locked page uses this to hide the local reader on a phone; it stays with
+// the unlock helpers because every page loads it.
+function jawnMobileHere() {
+	return !!(window.JawnPhone || /Android|iPhone|iPad|iPod|Mobile|Tablet/i.test(navigator.userAgent || ''));
+}
+
+// The video app's chapter positions: music.js and the video partial share this
+// map. It is declared here, in a universal part, because both the manager bundle
+// and the standalone music page read it.
+var vidControls = {};
+
 // ---- app-only access ---------------------------------------------------------
 // The private manager needs a proof from a key the browser cannot hold: the
 // phone's Android Keystore biometric key, or the desktop app's Ed25519 key.
