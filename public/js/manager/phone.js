@@ -3,7 +3,166 @@
 // phone through /manager/phone/dial (termux-telephony-call). In the app it also
 // reads the device's own contacts and live call state from window.JawnContacts,
 // and writes a call appointment as the call happens.
+//
+// One Phone window, one view slot: the pane it is on, the number in its dial pad,
+// the list scroll it left and the IVR flow panels it has open, keyed by the
+// `.wind` id. Shared truth stays shared: a live call and its status are the
+// device's (window.__jawnPhoneEvent), the gateway/transcript poll is one page-wide
+// connection, and the address book, lines, ringtone and flows are the server's
+// records, so two windows see the same call while each keeps its own pane.
+var jawnPhoneWindows = {};
+var jawnPhoneCurrent = '';
+// The bound window's slot; the dial pad reads and writes its `number`.
 var jawnPhoneApp = { number: '' };
+
+function jawnPhoneNewState() {
+	return { id: '', pane: 'known', number: '', scroll: {}, flowOpen: {}, flowDefs: null };
+}
+
+// Resolve the `.wind` a node lives in, or the window an id / timestamp names.
+function jawnPhoneWind(el) {
+	var node = null;
+	if (el && el.jquery) { node = el[0] || null; }
+	else if (el && el.nodeType) { node = el; }
+	else if (typeof el === 'string' || typeof el === 'number') {
+		var key = String(el);
+		node = document.getElementById(key) || document.getElementById('window_' + key);
+	}
+	if (node) {
+		if (node.classList && node.classList.contains('wind')) { return $(node); }
+		var owner = node.closest ? node.closest('.wind') : null;
+		if (owner) { return $(owner); }
+	}
+	var script = document.currentScript;
+	if (script && script.closest) {
+		var own = script.closest('.wind');
+		if (own) { return $(own); }
+	}
+	return $();
+}
+
+// The Phone window in front, for an entry point handed no element.
+function jawnPhoneFrontWindow() {
+	var pick = $();
+	var z = -Infinity;
+	$('.wind[app="phone"]').each(function() {
+		var v = $(this);
+		if (typeof jawnosWindowOnScreen === 'function' && !jawnosWindowOnScreen(this)) { return; }
+		var n = parseInt(v.css('z-index'), 10);
+		if (isNaN(n)) { n = 0; }
+		if (!pick.length || n >= z) { z = n; pick = v; }
+	});
+	return pick.length ? pick : $('.wind[app="phone"]').last();
+}
+
+// A restore appends the window and then calls the opener; prefer a Phone window
+// that has not been bound yet, then the one in front.
+function jawnPhoneUnboundWindow() {
+	var unready = $('.wind[app="phone"]').filter(function() {
+		return $(this).find('.phone_app').length && !$(this).data('phone_ready');
+	});
+	if (unready.length) { return unready.last(); }
+	return jawnPhoneFrontWindow();
+}
+
+function jawnPhoneWindowFor(el) {
+	var w = jawnPhoneWind(el);
+	if (w.length) { return w; }
+	var active = document.activeElement;
+	if (active) { w = jawnPhoneWind(active); if (w.length) { return w; } }
+	if (jawnPhoneCurrent) { w = jawnPhoneWind(jawnPhoneCurrent); if (w.length) { return w; } }
+	return jawnPhoneUnboundWindow();
+}
+
+// The slot for one window, keyed by its `.wind` id.
+function jawnPhoneState(win) {
+	var w = jawnPhoneWind(win);
+	var id = w.length ? String(w.attr('id') || '') : '';
+	if (!id) { return null; }
+	if (!jawnPhoneWindows[id]) {
+		var st = jawnPhoneNewState();
+		st.id = id;
+		jawnPhoneWindows[id] = st;
+	}
+	return jawnPhoneWindows[id];
+}
+
+// Make `win` the window the scoped helpers read, and point the draft and flow
+// editors at its slot.
+function jawnPhoneBind(win) {
+	var w = jawnPhoneWindowFor(win);
+	if (!w.length) { return w; }
+	jawnPhoneCurrent = String(w.attr('id') || '');
+	var st = jawnPhoneState(w);
+	if (!st) { return w; }
+	jawnPhoneApp = st;
+	jawnPhoneFlowDefs = st.flowDefs;
+	jawnPhoneFlowOpen = st.flowOpen;
+	if (!w.data('phone_ready')) {
+		w.data('phone_ready', 1);
+		// One-time wiring for this window: the hidden gateway scalars and the
+		// gateway list's drag order, which used to be set up once for the page.
+		jawnPhoneGatewaysHidden();
+		var list = w.find('#phone_ivr_gateway_list');
+		if (list.length && list.sortable) {
+			list.sortable({ handle: '.phone_app_ivr_gateway_handle', axis: 'y', update: function () { jawnPhoneGatewaysHidden(); } });
+		}
+		// The flow editor is per-window unsaved work, so each window parses the
+		// server's JSON into its own slot the first time it is used.
+		if (!st.flowDefs) { jawnPhoneFlowsInit(); }
+	}
+	return w;
+}
+
+// A lookup inside one window's #phone_app. The selector may still name
+// `#phone_app` (as the handlers always have); the prefix is stripped and the
+// rest is searched inside the resolved window, so two windows don't collide.
+function jawnPhoneFind(selector, win) {
+	var w;
+	if (win !== undefined) { w = jawnPhoneWindowFor(win); }
+	else if (jawnPhoneCurrent) { w = jawnPhoneWind(jawnPhoneCurrent); }
+	if (!w || !w.length) { w = jawnPhoneWindowFor(); }
+	if (!w.length) { return $(); }
+	var app = w.find('.phone_app').first();
+	if (!app.length) { return $(); }
+	var inner = $.trim(String(selector || '').replace(/#phone_app\b/g, ''));
+	if (!inner) { return app; }
+	var out = $();
+	$.each(inner.split(','), function (i, part) {
+		part = $.trim(part);
+		if (part) { out = out.add(app.find(part)); }
+	});
+	return out;
+}
+
+// The same lookup across every open Phone window, for server truth that each
+// window draws (the live gateway status, voicemail and transcript).
+function jawnPhoneFindAll(selector) {
+	var out = $();
+	var inner = $.trim(String(selector || '').replace(/#phone_app\b/g, ''));
+	$('.phone_app').each(function () {
+		var app = $(this);
+		if (!inner) { out = out.add(app); return; }
+		$.each(inner.split(','), function (i, part) {
+			part = $.trim(part);
+			if (part) { out = out.add(app.find(part)); }
+		});
+	});
+	return out;
+}
+
+function jawnPhoneWindowIdFromHtml(html) {
+	var match = /id=["'](window_\d+)["']/.exec(String(html || ''));
+	return match ? match[1] : '';
+}
+
+// Any press in a Phone window makes it the window the helpers read, so a second
+// window's handlers never touch the first one's DOM.
+$(document).on('mousedown click focusin change input', function (e) {
+	var w = jawnPhoneWind(e.target);
+	if (!w.length || String(w.attr('app') || '') !== 'phone') { return; }
+	jawnPhoneBind(w);
+});
 
 // The screening face's Connect me opens this page with ?connect=me. The page is
 // the WebRTC peer, so all that is left here is to press the button once the
@@ -14,8 +173,8 @@ if (jawnPhoneConnectMeWanted) {
 	try { window.history.replaceState({}, '', window.location.pathname); } catch (e) { }
 }
 
-function jawnPhoneAppStatus(text) {
-	$('#phone_app #phone_app_status').text(text || 'Idle');
+function jawnPhoneAppStatus(text, win) {
+	jawnPhoneFind('#phone_app #phone_app_status', win).text(text || 'Idle');
 }
 
 // A millisecond count (the stored duration may be negative) to "3m 12s".
@@ -32,7 +191,7 @@ function jawnPhoneAppHuman(ms) {
 
 // Fill in each recent row's duration beside its clock time.
 function jawnPhoneAppRender() {
-	$('#phone_app .phone_app_row[app]').each(function () {
+	jawnPhoneFindAll('#phone_app .phone_app_row[app]').each(function () {
 		var sub = $(this).find('.phone_app_sub');
 		var d = sub.attr('duration');
 		if (d) {
@@ -46,14 +205,72 @@ function jawnPhoneAppRender() {
 // on Home, so the window's own saved state is gone; this one small preference
 // is what makes the next press land on the same pane (IVR, for one) instead of
 // always starting at Known.
-var jawnPhonePanes = { known: 1, recent: 1, voicemail: 1, blocked: 1, ivr: 1, all: 1, dial: 1, ringtone: 1 };
-function jawnPhonePaneRestore() {
-	if (!$('#phone_app').length) { return; }
-	var pane = '';
-	try { pane = localStorage.getItem('phone_pane') || ''; } catch (e) { pane = ''; }
-	if (!jawnPhonePanes[pane]) { return; }
-	var tab = $('#phone_app .phone_app_tab[pane="' + pane + '"]');
-	if (tab.length && !tab.hasClass('on')) { tab.trigger('click'); }
+var jawnPhonePanes = { known: 1, recent: 1, voicemail: 1, blocked: 1, ivr: 1, all: 1, dial: 1, ringtone: 1, lines: 1 };
+
+// One page-wide key while a single Phone is open; one key per window once a
+// second is open, so two views do not overwrite each other's pane.
+function jawnPhonePaneRemembered(win) {
+	var w = jawnPhoneWind(win);
+	if ($('.wind[app="phone"]').length > 1 && w.length) {
+		try { return localStorage.getItem('phone_pane_' + w.attr('id')) || ''; } catch (e) { return ''; }
+	}
+	try { return localStorage.getItem('phone_pane') || ''; } catch (e) { return ''; }
+}
+
+function jawnPhonePaneRemember(win, pane) {
+	var w = jawnPhoneWind(win);
+	if ($('.wind[app="phone"]').length > 1 && w.length) {
+		try { localStorage.setItem('phone_pane_' + w.attr('id'), pane); } catch (e) {}
+		return;
+	}
+	try { localStorage.setItem('phone_pane', pane); } catch (e) { }
+}
+
+// Save the open pane's scroll and its inner list's before a switch, so a return
+// lands where the person left it.
+function jawnPhoneCaptureScroll(w) {
+	var st = jawnPhoneState(w);
+	if (!st) { return; }
+	var app = w.find('.phone_app').first();
+	app.find('.phone_app_pane.on').each(function () {
+		var pane = $(this).attr('pane') || '';
+		st.scroll[pane] = this.scrollTop;
+		$(this).find('.phone_app_list').each(function () { st.scroll[pane + ':list'] = this.scrollTop; });
+	});
+}
+
+function jawnPhonePaneShow(win, pane) {
+	var w = jawnPhoneBind(win);
+	if (!w.length) { return ''; }
+	if (!jawnPhonePanes[pane]) { pane = 'known'; }
+	jawnPhoneCaptureScroll(w);
+	var st = jawnPhoneState(w);
+	var app = w.find('.phone_app').first();
+	app.find('.phone_app_tab').removeClass('on').filter('[pane="' + pane + '"]').addClass('on');
+	app.find('.phone_app_pane').removeClass('on').filter('[pane="' + pane + '"]').addClass('on');
+	if (st) {
+		st.pane = pane;
+		var active = app.find('.phone_app_pane[pane="' + pane + '"]');
+		active.scrollTop(st.scroll[pane] || 0);
+		active.find('.phone_app_list').each(function () { this.scrollTop = st.scroll[pane + ':list'] || 0; });
+	}
+	jawnPhonePaneRemember(w, pane);
+	return pane;
+}
+
+function jawnPhonePaneRestore(win) {
+	var w = jawnPhoneBind(win || jawnPhoneUnboundWindow());
+	if (!w.length) { return; }
+	var st = jawnPhoneState(w);
+	var pane = (st && st.pane) || jawnPhonePaneRemembered(w);
+	pane = jawnPhonePanes[pane] ? pane : 'known';
+	jawnPhonePaneShow(w, pane);
+	// A restored IVR or Voicemail pane is the one that polls the gateway; a tab
+	// press does the same through the tab handler below.
+	if (pane === 'ivr' || pane === 'voicemail') {
+		jawnPhoneGatewayPoll(true);
+		jawnPhoneGatewayState();
+	}
 }
 
 // ---- live calls -----------------------------------------------------------
@@ -79,9 +296,11 @@ function jawnPhoneAppNumber() {
 
 function jawnPhoneAppOnState(state) {
 	state = (state || '').toUpperCase();
-	if (state === 'RINGING') { jawnPhoneAppStatus('Incoming call…'); }
-	else if (state === 'OFFHOOK') { jawnPhoneAppStatus('On a call'); }
-	else { jawnPhoneAppStatus('Idle'); }
+	var text = 'Idle';
+	if (state === 'RINGING') { text = 'Incoming call…'; }
+	else if (state === 'OFFHOOK') { text = 'On a call'; }
+	// The call is the device's, not a window's: every open Phone says the same.
+	jawnPhoneFindAll('#phone_app #phone_app_status').text(text);
 	jawnPhoneAppCall.prev = state;
 }
 
@@ -113,7 +332,7 @@ function jawnPhoneAppFileCalls(reload) {
 			},
 			success: function (res) {
 				filed++;
-				if (filed === calls.length && reload && $('#phone_app').length) { jawnPhoneAppReload('recent'); }
+				if (filed === calls.length && reload && jawnPhoneFind('#phone_app').length) { jawnPhoneAppReload('recent'); }
 			}
 		});
 	});
@@ -130,49 +349,50 @@ window.__jawnPhoneEvent = function (type, payload) {
 
 // Pull the whole app again and land on a pane: after a block or an unblock the
 // panes a number touches have all changed, and a reload of the window is what
-// keeps every one of them honest.
+// keeps every one of them honest. The refresh belongs to the window it came
+// from, not to whichever Phone happens to be in front.
 function jawnPhoneAppReload(pane) {
 	$.ajax({
 		url: '/manager/phone',
 		type: 'GET',
 		data: { timestamp: Date.now(), window_maker: 'yes' },
 		success: function (response) {
+			var id = jawnPhoneWindowIdFromHtml(response);
 			windowMaker(response);
+			var w = id ? $('#' + id) : jawnPhoneUnboundWindow();
+			if (!w.length) { w = jawnPhoneFrontWindow(); }
+			jawnPhoneBind(w);
 			jawnPhoneAppRender();
 			jawnPhoneAppArm();
-			if (pane) { $('#phone_app .phone_app_tab[pane="' + pane + '"]').trigger('click'); }
-			else { jawnPhonePaneRestore(); }
+			if (pane) { jawnPhonePaneShow(w, pane); }
+			else { jawnPhonePaneRestore(w); }
 		}
 	});
 }
 
 $(document).on('click', '#phone_toggle', function () {
+	jawnPhoneBind(jawnPhoneWindowFor(this));
 	jawnPhoneAppReload();
 });
 
-// tab switching
+// tab switching, in this window only
 $(document).on('click', '#phone_app .phone_app_tab', function () {
-	$('#phone_app .phone_app_tab').removeClass('on');
-	$(this).addClass('on');
-	var pane = $(this).attr('pane');
-	$('#phone_app .phone_app_pane').removeClass('on');
-	$('#phone_app .phone_app_pane[pane="' + pane + '"]').addClass('on');
-	try { localStorage.setItem('phone_pane', pane); } catch (e) { }
+	jawnPhonePaneShow(jawnPhoneWindowFor(this), $(this).attr('pane'));
 });
 
 // The Ringtone pane: the choice belongs to this phone, saved as the house's
 // notifications/<name>.mp3 setting. Play hears it before saving.
 $(document).on('click', '#phone_app #phone_ringtone_preview', function (e) {
 	e.preventDefault();
-	var sound = $('#phone_app #phone_ringtone').val() || 'notifications/ring.mp3';
+	var sound = jawnPhoneFind('#phone_app #phone_ringtone').val() || 'notifications/ring.mp3';
 	try { new Audio('/sounds/' + sound).play(); } catch (err) { }
 });
 // The Lines pane: the numbers this device answers on. The phone finds its own
 // SIM lines by asking the radio, so the rows it writes need no help; a VoIP
 // line - Fongo, TextNow - is typed here, because another app keeps its number
 // to itself and nothing on the phone may read it.
-function phoneLinesPaint(lines) {
-	var list = $('#phone_app #phone_lines_list');
+function phoneLinesPaint(lines, win) {
+	var list = jawnPhoneFind('#phone_app #phone_lines_list', win);
 	if (!list.length) { return; }
 	list.empty();
 	if (!lines || !lines.length) {
@@ -189,9 +409,10 @@ function phoneLinesPaint(lines) {
 }
 $(document).on('click', '#phone_app #phone_line_add', function (e) {
 	e.preventDefault();
-	var status = $('#phone_app #phone_lines_status');
-	var number = $('#phone_app #phone_line_number').val() || '';
-	var label = $('#phone_app #phone_line_label').val() || '';
+	var win = jawnPhoneBind(jawnPhoneWindowFor(this));
+	var status = jawnPhoneFind('#phone_app #phone_lines_status', win);
+	var number = jawnPhoneFind('#phone_app #phone_line_number').val() || '';
+	var label = jawnPhoneFind('#phone_app #phone_line_label').val() || '';
 	status.text(jawnosT('Saving…'));
 	$.ajax({
 		url: '/manager/phone/lines',
@@ -200,8 +421,8 @@ $(document).on('click', '#phone_app #phone_line_add', function (e) {
 		success: function (res) {
 			if (res && res.ok) {
 				status.text(jawnosT('Line saved.'));
-				$('#phone_app #phone_line_number').val('');
-				phoneLinesPaint(res.lines);
+				jawnPhoneFind('#phone_app #phone_line_number').val('');
+				phoneLinesPaint(res.lines, win);
 			}
 			else {
 				status.text(jawnosT('Could not save that line.'));
@@ -212,6 +433,7 @@ $(document).on('click', '#phone_app #phone_line_add', function (e) {
 });
 $(document).on('click', '#phone_app .phone_app_line_remove', function (e) {
 	e.preventDefault();
+	var win = jawnPhoneBind(jawnPhoneWindowFor(this));
 	var label = $(this).attr('label') || '';
 	$.ajax({
 		url: '/manager/phone/lines',
@@ -219,20 +441,20 @@ $(document).on('click', '#phone_app .phone_app_line_remove', function (e) {
 		data: { timestamp: Date.now(), action: 'remove', label: label },
 		success: function (res) {
 			if (res && res.ok) {
-				$('#phone_app #phone_lines_status').text(jawnosT('Line removed.'));
-				phoneLinesPaint(res.lines);
+				jawnPhoneFind('#phone_app #phone_lines_status').text(jawnosT('Line removed.'));
+				phoneLinesPaint(res.lines, win);
 			}
 		}
 	});
 });
 $(document).on('click', '#phone_app #phone_ringtone_save', function (e) {
 	e.preventDefault();
-	var status = $('#phone_app #phone_ringtone_status');
+	var status = jawnPhoneFind('#phone_app #phone_ringtone_status');
 	status.text(jawnosT('Saving…'));
 	$.ajax({
 		url: '/manager/phone/ringtone',
 		type: 'POST',
-		data: { timestamp: Date.now(), ringtone: $('#phone_app #phone_ringtone').val() || '' },
+		data: { timestamp: Date.now(), ringtone: jawnPhoneFind('#phone_app #phone_ringtone').val() || '' },
 		success: function (res) {
 			if (res && res.ok) {
 				status.text(jawnosT('Ringtone saved.'));
@@ -259,8 +481,8 @@ $(document).on('click', '#phone_app .phone_app_row_call', function (e) {
 		return;
 	}
 	jawnPhoneApp.number = number;
-	$('#phone_app #phone_app_display').text(number);
-	$('#phone_app .phone_app_tab[pane="dial"]').trigger('click');
+	jawnPhoneFind('#phone_app #phone_app_display').text(number);
+	jawnPhoneFind('#phone_app .phone_app_tab[pane="dial"]').trigger('click');
 });
 
 // The gateway rows, in the order the pane draws them. The first enabled row is
@@ -268,7 +490,7 @@ $(document).on('click', '#phone_app .phone_app_row_call', function (e) {
 // build) still reads one machine and one Bluetooth name.
 function jawnPhoneGatewaysRead() {
 	var out = [];
-	$('#phone_app .phone_app_ivr_gateway_row').each(function () {
+	jawnPhoneFind('#phone_app .phone_app_ivr_gateway_row').each(function () {
 		var row = $(this);
 		out.push({
 			key: row.attr('data-key') || '',
@@ -281,7 +503,7 @@ function jawnPhoneGatewaysRead() {
 
 function jawnPhoneGatewaysHidden() {
 	var first = null;
-	$('#phone_app .phone_app_ivr_gateway_row').each(function () {
+	jawnPhoneFind('#phone_app .phone_app_ivr_gateway_row').each(function () {
 		var row = $(this);
 		if (row.find('.phone_app_ivr_gateway_enabled').is(':checked')) {
 			first = {
@@ -291,8 +513,8 @@ function jawnPhoneGatewaysHidden() {
 			return false;
 		}
 	});
-	$('#phone_app #phone_ivr_machine').val(first ? first.key : '');
-	$('#phone_app #phone_ivr_bluetooth').val(first ? first.bluetooth : '');
+	jawnPhoneFind('#phone_app #phone_ivr_machine').val(first ? first.key : '');
+	jawnPhoneFind('#phone_app #phone_ivr_bluetooth').val(first ? first.bluetooth : '');
 	jawnPhoneGatewayDuplicates();
 }
 
@@ -301,12 +523,12 @@ function jawnPhoneGatewaysHidden() {
 // configuration error: the phone answers on whichever it bonded first. The rows
 // are read, never remembered, so a name edit or a toggle keeps the warning true.
 function jawnPhoneGatewayDuplicates() {
-	var list = $('#phone_app #phone_ivr_gateway_list');
+	var list = jawnPhoneFind('#phone_app #phone_ivr_gateway_list');
 	if (!list.length) { return; }
 	var seen = {};
 	var folds = [];
 	var has = function (map, key) { return Object.prototype.hasOwnProperty.call(map, key); };
-	$('#phone_app .phone_app_ivr_gateway_row').each(function () {
+	jawnPhoneFind('#phone_app .phone_app_ivr_gateway_row').each(function () {
 		var row = $(this);
 		if (!row.find('.phone_app_ivr_gateway_enabled').is(':checked')) { return; }
 		var typed = (row.find('.phone_app_ivr_gateway_bluetooth').val() || '').trim();
@@ -319,11 +541,11 @@ function jawnPhoneGatewayDuplicates() {
 	$.each(folds, function (i, fold) {
 		if (seen[fold].rows.length > 1) { dupes.push(seen[fold]); }
 	});
-	$('#phone_app .phone_app_ivr_gateway_row').removeClass('phone_app_ivr_gateway_dupe');
+	jawnPhoneFind('#phone_app .phone_app_ivr_gateway_row').removeClass('phone_app_ivr_gateway_dupe');
 	$.each(dupes, function (i, dupe) {
 		$.each(dupe.rows, function (j, row) { row.addClass('phone_app_ivr_gateway_dupe'); });
 	});
-	var warning = $('#phone_app #phone_ivr_gateway_dupe_warn');
+	var warning = jawnPhoneFind('#phone_app #phone_ivr_gateway_dupe_warn');
 	if (!dupes.length) {
 		if (warning.length) { warning.remove(); }
 		return;
@@ -343,9 +565,10 @@ function jawnPhoneGatewayDuplicates() {
 // Ctrl+S saves the pane that has a Save: the IVR flows while they are on
 // screen, or the ringtone when that pane is the one open.
 function phoneSaveShortcut() {
-	var ivr = $('#phone_app #phone_ivr_save');
+	jawnPhoneBind(jawnPhoneWindowFor(document.activeElement));
+	var ivr = jawnPhoneFind('#phone_app #phone_ivr_save');
 	if (ivr.length && ivr.is(':visible')) { ivr.trigger('click'); return; }
-	var ringtone = $('#phone_app #phone_ringtone_save');
+	var ringtone = jawnPhoneFind('#phone_app #phone_ringtone_save');
 	if (ringtone.length && ringtone.is(':visible')) { ringtone.trigger('click'); }
 }
 
@@ -355,10 +578,10 @@ function phoneSaveShortcut() {
 // the receptionist flow, so a machine speaking from those rows agrees.
 $(document).on('click', '#phone_app #phone_ivr_save', function (e) {
 	e.preventDefault();
-	var status = $('#phone_app #phone_ivr_status');
+	var status = jawnPhoneFind('#phone_app #phone_ivr_status');
 	status.text(jawnosT('Saving…'));
 	var flows = {};
-	$('#phone_app .phone_app_ivr_flow').each(function() {
+	jawnPhoneFind('#phone_app .phone_app_ivr_flow').each(function() {
 		flows[$(this).attr('bucket')] = $(this).val();
 	});
 	var defs = jawnPhoneFlowsSync();
@@ -371,9 +594,9 @@ $(document).on('click', '#phone_app #phone_ivr_save', function (e) {
 		type: 'POST',
 		data: {
 			timestamp: Date.now(),
-			enabled: $('#phone_app #phone_ivr_enabled').is(':checked') ? 'yes' : 'no',
-			away: $('#phone_app #phone_ivr_away').is(':checked') ? 'yes' : 'no',
-			away_greeting: $('#phone_app #phone_ivr_away_greeting').val() || '',
+			enabled: jawnPhoneFind('#phone_app #phone_ivr_enabled').is(':checked') ? 'yes' : 'no',
+			away: jawnPhoneFind('#phone_app #phone_ivr_away').is(':checked') ? 'yes' : 'no',
+			away_greeting: jawnPhoneFind('#phone_app #phone_ivr_away_greeting').val() || '',
 			machine: firstGateway ? firstGateway.key : '',
 			voice: receptionist.voice || '',
 			bluetooth: firstGateway ? firstGateway.bluetooth : '',
@@ -386,7 +609,7 @@ $(document).on('click', '#phone_app #phone_ivr_save', function (e) {
 			flows: JSON.stringify(flows),
 			flow_defs: JSON.stringify(defs),
 			flow_order: JSON.stringify(jawnPhoneFlowSaveOrder()),
-			transcription: $('#phone_app #phone_ivr_transcription').val() || ''
+			transcription: jawnPhoneFind('#phone_app #phone_ivr_transcription').val() || ''
 		},
 		success: function (res) {
 			if (res && res.ok) {
@@ -412,16 +635,28 @@ $(document).on('click', '#phone_app #phone_ivr_save', function (e) {
 // music, and what happens after the thanks. The list is drawn from the JSON the
 // template embeds, so adding, renaming and deleting share the render path.
 
+// The flow editors' unsaved work and which panel is open belong to the bound
+// window (`jawnPhoneBind` points these at its slot). The hold library is the
+// gateway's shared list.
 var jawnPhoneFlowDefs = null;
 var jawnPhoneFlowOpen = {};
 var jawnPhoneHoldLibrary = null;
 
-function jawnPhoneFlowsEditor() { return $('#phone_app #phone_ivr_flows_editor'); }
+function jawnPhoneFlowsEditor() { return jawnPhoneFind('#phone_app #phone_ivr_flows_editor'); }
 
-function jawnPhoneFlowsInit() {
+function jawnPhoneFlowsInit(win) {
+	jawnPhoneBind(win);
 	var box = jawnPhoneFlowsEditor();
-	if (!box.length || jawnPhoneFlowDefs) { return; }
+	if (!box.length) { return; }
+	var st = jawnPhoneState(jawnPhoneCurrent);
+	if (jawnPhoneFlowDefs) {
+		if (st) { st.flowDefs = jawnPhoneFlowDefs; }
+		return;
+	}
 	try { jawnPhoneFlowDefs = JSON.parse(box.attr('data-flow-defs') || '{}'); } catch (e) { jawnPhoneFlowDefs = {}; }
+	// The editors are the window's own unsaved work, so the parsed object lives
+	// in that window's slot (a second Phone starts from the server's same JSON).
+	if (st) { st.flowDefs = jawnPhoneFlowDefs; }
 	jawnPhoneFlowsRender();
 }
 
@@ -442,7 +677,7 @@ function jawnPhoneFlowLabel(flow) {
 // An older save still says ivr for the receptionist, so that counts too.
 function jawnPhoneFlowCount(key) {
 	var count = 0;
-	$('#phone_app .phone_app_ivr_flow').each(function () {
+	jawnPhoneFind('#phone_app .phone_app_ivr_flow').each(function () {
 		var action = $(this).val();
 		if (action === key) { count++; }
 		else if (key === 'receptionist' && action === 'ivr') { count++; }
@@ -456,7 +691,7 @@ function jawnPhoneFlowCountText(count) {
 }
 
 function jawnPhoneFlowCountsRefresh() {
-	$('#phone_app .phone_app_ivr_flow_count').each(function () {
+	jawnPhoneFind('#phone_app .phone_app_ivr_flow_count').each(function () {
 		var span = $(this);
 		span.text(jawnPhoneFlowCountText(jawnPhoneFlowCount(span.attr('data-flow'))));
 	});
@@ -471,35 +706,40 @@ function jawnPhoneVoicemail(res) {
 	var list = (res && res.voicemail) || [];
 	var messages = $.map(list, function (m) { return m ? [m] : []; });
 	messages.sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
-	$('#phone_app #phone_ivr_voicemail_count').text(messages.length ? '(' + messages.length + ')' : '');
-	var box = $('#phone_app #phone_voicemail');
-	if (!box.length) { return; }
+	jawnPhoneFindAll('#phone_app #phone_ivr_voicemail_count').text(messages.length ? '(' + messages.length + ')' : '');
+	var boxes = jawnPhoneFindAll('#phone_app #phone_voicemail');
+	if (!boxes.length) { return; }
 	var key = JSON.stringify($.map(messages, function (m) { return (m.name || '') + ':' + (m.at || 0); }));
-	if (box.attr('data-vm') === key) { return; }
-	box.attr('data-vm', key).empty();
-	if (!messages.length) { box.append($('<div class="phone_app_empty"></div>').text(jawnosT('No voicemail messages yet.'))); return; }
-	$.each(messages, function (i, m) {
-		var when = m.at ? new Date(m.at * 1000).toLocaleString() : '';
-		var item = $('<div class="phone_app_vm_item"></div>');
-		var row = $('<div class="phone_app_vm_row"></div>');
-		row.append($('<span class="phone_app_vm_when"></span>').text(when));
-		row.append($('<span class="phone_app_vm_ms"></span>').text(jawnPhoneAppHuman(m.ms)));
-		row.append($('<a class="phone_app_vm_play" hint="Play"></a>')
-			.attr('href', '/manager/sco/recording?name=' + encodeURIComponent(m.name || ''))
-			.attr('target', '_blank')
-			.attr('rel', 'noopener')
-			.text(jawnosT('Play')));
-		if (m.note_uuid) {
-			row.append($('<a class="phone_app_vm_transcript" hint="Transcript"></a>')
-				.attr('href', '#')
-				.attr('data-note', m.note_uuid)
-				.text(jawnosT('Transcript')));
-		}
-		item.append(row);
-		if (m.note_uuid) {
-			item.append($('<div class="phone_app_vm_words" hidden></div>'));
-		}
-		box.append(item);
+	// The voicemail list is the gateway's shared answer, so every open Phone
+	// draws it; each window keeps its own scroll and DOM copy.
+	boxes.each(function () {
+		var box = $(this);
+		if (box.attr('data-vm') === key) { return; }
+		box.attr('data-vm', key).empty();
+		if (!messages.length) { box.append($('<div class="phone_app_empty"></div>').text(jawnosT('No voicemail messages yet.'))); return; }
+		$.each(messages, function (i, m) {
+			var when = m.at ? new Date(m.at * 1000).toLocaleString() : '';
+			var item = $('<div class="phone_app_vm_item"></div>');
+			var row = $('<div class="phone_app_vm_row"></div>');
+			row.append($('<span class="phone_app_vm_when"></span>').text(when));
+			row.append($('<span class="phone_app_vm_ms"></span>').text(jawnPhoneAppHuman(m.ms)));
+			row.append($('<a class="phone_app_vm_play" hint="Play"></a>')
+				.attr('href', '/manager/sco/recording?name=' + encodeURIComponent(m.name || ''))
+				.attr('target', '_blank')
+				.attr('rel', 'noopener')
+				.text(jawnosT('Play')));
+			if (m.note_uuid) {
+				row.append($('<a class="phone_app_vm_transcript" hint="Transcript"></a>')
+					.attr('href', '#')
+					.attr('data-note', m.note_uuid)
+					.text(jawnosT('Transcript')));
+			}
+			item.append(row);
+			if (m.note_uuid) {
+				item.append($('<div class="phone_app_vm_words" hidden></div>'));
+			}
+			box.append(item);
+		});
 	});
 }
 
@@ -847,7 +1087,7 @@ function jawnPhoneFlowItem(key, flow) {
 // does not throw away edits made in the other open flows.
 function jawnPhoneFlowsSync() {
 	if (!jawnPhoneFlowDefs) { jawnPhoneFlowDefs = {}; }
-	$('#phone_app .phone_app_ivr_flow_item').each(function () {
+	jawnPhoneFind('#phone_app .phone_app_ivr_flow_item').each(function () {
 		var key = $(this).attr('flow');
 		if (!key) { return; }
 		var flow = jawnPhoneFlowDefs[key] || {};
@@ -884,7 +1124,7 @@ function jawnPhoneFlowSaveOrder() {
 
 function jawnPhoneFlowValues(key) {
 	var values = {};
-	$('#phone_app .phone_app_ivr_flow_item').filter(function () { return $(this).attr('flow') === key; }).find('[field]').each(function () {
+	jawnPhoneFind('#phone_app .phone_app_ivr_flow_item').filter(function () { return $(this).attr('flow') === key; }).find('[field]').each(function () {
 		values[$(this).attr('field')] = $(this).val() || '';
 	});
 	return values;
@@ -959,7 +1199,7 @@ function jawnPhoneFlowsBucketsRender() {
 	var defs = jawnPhoneFlowDefs || {};
 	var keys = jawnPhoneFlowKeys();
 	var fallback = jawnPhoneFlowDefaults();
-	$('#phone_app .phone_app_ivr_flow').each(function () {
+	jawnPhoneFind('#phone_app .phone_app_ivr_flow').each(function () {
 		var sel = $(this);
 		var current = sel.val();
 		if (!current || (current !== 'ring' && current !== 'reject' && !defs[current])) {
@@ -976,7 +1216,7 @@ function jawnPhoneFlowsBucketsRender() {
 }
 
 function jawnPhoneFlowsRender() {
-	var list = $('#phone_app #phone_ivr_flow_list');
+	var list = jawnPhoneFind('#phone_app #phone_ivr_flow_list');
 	if (!list.length) { return; }
 	jawnPhoneFlowsSync();
 	list.empty();
@@ -1006,7 +1246,7 @@ $(document).on('click', '#phone_app .phone_app_ivr_flow_head', function () {
 	var open = edit.prop('hidden');
 	// an accordion: opening one flow folds the others, so the list stays short
 	if (open) {
-		$('#phone_app .phone_app_ivr_flow_item').each(function () {
+		jawnPhoneFind('#phone_app .phone_app_ivr_flow_item').each(function () {
 			var other = $(this);
 			if (other.is(item)) { return; }
 			other.find('.phone_app_ivr_flow_edit').prop('hidden', true);
@@ -1149,7 +1389,7 @@ $(document).on('click', '#phone_app .phone_app_ivr_caller_number_add', function 
 	});
 	flow.callers.push({ kind: 'number', value: value, label: raw });
 	if (flowKey) {
-		$('#phone_app #phone_ivr_status').text(jawnosT('A number belongs to one flow; the later save kept it:') + ' ' + value + ' → ' + jawnPhoneFlowLabel(flow));
+		jawnPhoneFind('#phone_app #phone_ivr_status').text(jawnosT('A number belongs to one flow; the later save kept it:') + ' ' + value + ' → ' + jawnPhoneFlowLabel(flow));
 	}
 	jawnPhoneFlowOpen[key] = true;
 	jawnPhoneFlowsRender();
@@ -1241,8 +1481,9 @@ function jawnPhoneGreetingIdle() {
 		jawnPhoneGreetingStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
 		jawnPhoneGreetingStream = null;
 	}
-	$('#phone_app .phone_app_ivr_greeting_record, #phone_app #phone_ivr_away_record').prop('hidden', false);
-	$('#phone_app .phone_app_ivr_greeting_stop, #phone_app #phone_ivr_away_stop').prop('hidden', true);
+	// The recorder is one page-wide resource, so every open Phone returns to idle.
+	jawnPhoneFindAll('#phone_app .phone_app_ivr_greeting_record, #phone_app #phone_ivr_away_record').prop('hidden', false);
+	jawnPhoneFindAll('#phone_app .phone_app_ivr_greeting_stop, #phone_app #phone_ivr_away_stop').prop('hidden', true);
 }
 
 function jawnPhoneGreetingStop() {
@@ -1361,13 +1602,13 @@ $(document).on('click', '#phone_app .phone_app_ivr_greeting_remove', function (e
 // so there is no separate Save. Play asks the same audio route, and Remove
 // clears the stored file (away=clear) and falls back to the typed words.
 function jawnPhoneAwayStatus(text) {
-	$('#phone_app #phone_ivr_away_greeting_note').text(text || '');
+	jawnPhoneFind('#phone_app #phone_ivr_away_greeting_note').text(text || '');
 }
 
 function jawnPhoneAwayGreeting(path) {
 	path = path || '';
-	$('#phone_app #phone_ivr_away_greeting_file').val(path);
-	$('#phone_app #phone_ivr_away_play, #phone_app #phone_ivr_away_remove').prop('disabled', !path);
+	jawnPhoneFind('#phone_app #phone_ivr_away_greeting_file').val(path);
+	jawnPhoneFind('#phone_app #phone_ivr_away_play, #phone_app #phone_ivr_away_remove').prop('disabled', !path);
 	jawnPhoneAwayStatus(path ? jawnosT('A recorded greeting is in use.') : jawnosT('The typed words are used.'));
 }
 
@@ -1423,8 +1664,8 @@ $(document).on('click', '#phone_app #phone_ivr_away_record', function (e) {
 			jawnPhoneAwayUpload(kind);
 		};
 		rec.start();
-		$('#phone_app #phone_ivr_away_record').prop('hidden', true);
-		$('#phone_app #phone_ivr_away_stop').prop('hidden', false);
+		jawnPhoneFind('#phone_app #phone_ivr_away_record').prop('hidden', true);
+		jawnPhoneFind('#phone_app #phone_ivr_away_stop').prop('hidden', false);
 		// a greeting is a minute at most; the route refuses anything longer
 		jawnPhoneGreetingTimer = setTimeout(function () { jawnPhoneGreetingStop(); }, 60000);
 	}).catch(function () {
@@ -1442,7 +1683,7 @@ $(document).on('click', '#phone_app #phone_ivr_away_stop', function (e) {
 $(document).on('click', '#phone_app #phone_ivr_away_play', function (e) {
 	e.preventDefault();
 	e.stopPropagation();
-	var path = $('#phone_app #phone_ivr_away_greeting_file').val() || '';
+	var path = jawnPhoneFind('#phone_app #phone_ivr_away_greeting_file').val() || '';
 	if (!path) { jawnPhoneAwayStatus(jawnosT('There is no recorded greeting.')); return; }
 	try {
 		if (!jawnPhoneGreetingAudio) { jawnPhoneGreetingAudio = new Audio(); }
@@ -1469,13 +1710,15 @@ $(document).on('click', '#phone_app #phone_ivr_away_remove', function (e) {
 
 // dial pad
 $(document).on('click', '#phone_app .phone_app_key', function () {
+	var win = jawnPhoneBind(jawnPhoneWindowFor(this));
 	jawnPhoneApp.number += $(this).attr('key');
-	$('#phone_app #phone_app_display').text(jawnPhoneApp.number);
+	jawnPhoneFind('#phone_app #phone_app_display', win).text(jawnPhoneApp.number);
 });
 $(document).on('click', '#phone_app .phone_app_dial_btn', function () {
+	var win = jawnPhoneBind(jawnPhoneWindowFor(this));
 	var n = jawnPhoneApp.number;
-	if (!n) { jawnPhoneAppStatus('Dial a number first.'); return; }
-	jawnPhoneAppStatus('Calling ' + n + '…');
+	if (!n) { jawnPhoneAppStatus('Dial a number first.', win); return; }
+	jawnPhoneAppStatus('Calling ' + n + '…', win);
 	$.ajax({
 		url: '/manager/phone/dial',
 		type: 'POST',
@@ -1483,13 +1726,13 @@ $(document).on('click', '#phone_app .phone_app_dial_btn', function () {
 		success: function (res) {
 			if (res && res.ok) {
 				jawnPhoneApp.number = '';
-				$('#phone_app #phone_app_display').text('');
-				jawnPhoneAppStatus('Calling ' + n + '…');
+				jawnPhoneFind('#phone_app #phone_app_display', win).text('');
+				jawnPhoneAppStatus('Calling ' + n + '…', win);
 			} else {
-				jawnPhoneAppStatus((res && res.error) || 'Could not dial.');
+				jawnPhoneAppStatus((res && res.error) || 'Could not dial.', win);
 			}
 		},
-		error: function () { jawnPhoneAppStatus('Could not dial.'); }
+		error: function () { jawnPhoneAppStatus('Could not dial.', win); }
 	});
 });
 
@@ -1557,12 +1800,13 @@ $(document).on('click', '#phone_app .phone_app_unblock', function (e) {
 
 // a contact tap fills the dial pad; a recent tap opens the caller's own thread
 $(document).on('click', '#phone_app .phone_app_row', function () {
+	var win = jawnPhoneBind(jawnPhoneWindowFor(this));
 	var number = $(this).attr('number');
 	var app = $(this).attr('app');
 	if (number) {
 		jawnPhoneApp.number = number;
-		$('#phone_app #phone_app_display').text(number);
-		$('#phone_app .phone_app_tab[pane="dial"]').trigger('click');
+		jawnPhoneFind('#phone_app #phone_app_display', win).text(number);
+		jawnPhoneFind('#phone_app .phone_app_tab[pane="dial"]', win).trigger('click');
 	} else if (app && typeof appointmentGrabber === 'function') {
 		appointmentGrabber(app, Date.now());
 	}
@@ -1572,11 +1816,12 @@ $(document).on('click', '#phone_app .phone_app_row', function () {
 // while the row around them still dials the first
 $(document).on('click', '#phone_app .phone_app_line', function (e) {
 	e.stopPropagation();
+	var win = jawnPhoneBind(jawnPhoneWindowFor(this));
 	var n = $(this).attr('dial');
 	if (!n) { return; }
 	jawnPhoneApp.number = n;
-	$('#phone_app #phone_app_display').text(n);
-	$('#phone_app .phone_app_tab[pane="dial"]').trigger('click');
+	jawnPhoneFind('#phone_app #phone_app_display', win).text(n);
+	jawnPhoneFind('#phone_app .phone_app_tab[pane="dial"]', win).trigger('click');
 });
 
 // ---- native (window.JawnContacts) ----------------------------------------
@@ -1598,13 +1843,13 @@ function jawnPhoneAppCallerId() {
 	if (!window.JawnContacts || typeof window.JawnContacts.screeningRole !== 'function') { return; }
 	var held = false;
 	try { held = window.JawnContacts.screeningRole() === 'yes'; } catch (e) { }
-	$('#phone_app .phone_app_callerid').toggle(!held);
-	$('#phone_app .phone_app_callerid_state').text(held ? 'Caller ID is on' : '');
+	jawnPhoneFindAll('#phone_app .phone_app_callerid').toggle(!held);
+	jawnPhoneFindAll('#phone_app .phone_app_callerid_state').text(held ? 'Caller ID is on' : '');
 	// Without the phone role the system dialer answers the call and the house
 	// never sees it, so the reception cannot work until this is on.
 	var dialer = 'yes';
 	try { dialer = (window.JawnPhone && typeof window.JawnPhone.dialerRole === 'function') ? window.JawnPhone.dialerRole() : 'yes'; } catch (e) { }
-	$('#phone_app .phone_app_dialer').toggle(dialer !== 'yes');
+	jawnPhoneFindAll('#phone_app .phone_app_dialer').toggle(dialer !== 'yes');
 }
 $(document).on('click', '#phone_app .phone_app_dialer', function () {
 	if (window.JawnPhone && typeof window.JawnPhone.requestDialer === 'function') {
@@ -1623,7 +1868,7 @@ function jawnPhoneAppNativeContacts() {
 	try {
 		var data = JSON.parse(window.JawnContacts.list(''));
 		if (!data || !data.contacts || !data.contacts.length) return;
-		var pane = $('#phone_app .phone_app_pane[pane="known"]');
+		var panes = jawnPhoneFindAll('#phone_app .phone_app_pane[pane="known"]');
 		var list = $('<div class="phone_app_list"></div>');
 		$.each(data.contacts, function (i, c) {
 			var number = (c.numbers && c.numbers[0] && c.numbers[0].number) || '';
@@ -1634,13 +1879,17 @@ function jawnPhoneAppNativeContacts() {
 			$('<span class="phone_app_sub"></span>').text(number).appendTo(row);
 			list.append(row);
 		});
-		pane.find('.phone_app_list, .phone_app_empty').remove();
-		pane.prepend(list);
+		// The device's own address book is shared truth, so each open Phone draws it.
+		panes.each(function () {
+			var pane = $(this);
+			pane.find('.phone_app_list, .phone_app_empty').remove();
+			pane.prepend(list.clone(true));
+		});
 	} catch (e) { }
 }
 
 $(document).ready(function () {
-	if ($('#phone_app').length) { jawnPhoneAppRender(); jawnPhoneAppArm(); jawnPhonePaneRestore(); }
+	if (jawnPhoneFind('#phone_app').length) { jawnPhoneAppRender(); jawnPhoneAppArm(); jawnPhonePaneRestore(); }
 	// a call that ended while the app was away is still waiting to be filed
 	jawnPhoneAppFileCalls();
 });
@@ -1650,14 +1899,15 @@ $(document).ready(function () {
 // The sheet is one number at a time: the resolved route is fetched when it
 // opens, so "Follow the person" shows what the relationship would do.
 
-function jawnPhoneRouteOpen(number, app) {
-	var sheet = $('#phone_app #phone_route_sheet');
+function jawnPhoneRouteOpen(number, app, win) {
+	win = jawnPhoneBind(win);
+	var sheet = jawnPhoneFind('#phone_app #phone_route_sheet', win);
 	if (!number) { return; }
 	sheet.attr('number', number).attr('app', app || '');
-	$('#phone_app #phone_route_who').text((app ? jawnPhoneRouteName(app) + ' · ' : '') + number);
-	$('#phone_app #phone_route_note').text('');
-	$('#phone_app #phone_route_status').text('');
-	$('#phone_app .phone_route_choice').removeClass('on');
+	jawnPhoneFind('#phone_app #phone_route_who', win).text((app ? jawnPhoneRouteName(app) + ' · ' : '') + number);
+	jawnPhoneFind('#phone_app #phone_route_note', win).text('');
+	jawnPhoneFind('#phone_app #phone_route_status', win).text('');
+	jawnPhoneFind('#phone_app .phone_route_choice', win).removeClass('on');
 	sheet.show();
 	$.ajax({
 		url: '/manager/phone/route',
@@ -1668,14 +1918,14 @@ function jawnPhoneRouteOpen(number, app) {
 			if (!res) { return; }
 			var flow = res.flow || 'ring';
 			var pick = (res.source === 'number') ? flow : 'default';
-			$('#phone_app .phone_route_choice[route="' + pick + '"]').addClass('on');
+			jawnPhoneFind('#phone_app .phone_route_choice[route="' + pick + '"]', win).addClass('on');
 			var source = res.source || '';
 			var note = 'Now: ' + flow;
 			if (source === 'number') { note += ' — set for this number'; }
 			else if (source === 'caller') { note += ' — ' + jawnosT('named in a flow\'s Callers'); }
 			else if (source === 'off') { note += ' — the reception flow is off'; }
 			else if (source) { note += ' — from ' + source; }
-			$('#phone_app #phone_route_note').text(note);
+			jawnPhoneFind('#phone_app #phone_route_note', win).text(note);
 		}
 	});
 }
@@ -1688,18 +1938,20 @@ function jawnPhoneRouteName(app) {
 
 $(document).on('click', '#phone_app .phone_app_row_route', function (e) {
 	e.stopPropagation();
+	var win = jawnPhoneBind(jawnPhoneWindowFor(this));
 	var icon = $(this);
 	var row = icon.closest('.phone_app_row');
 	var number = icon.attr('number') || row.attr('number') || '';
-	jawnPhoneRouteOpen(number, icon.attr('app') || row.attr('app') || '');
+	jawnPhoneRouteOpen(number, icon.attr('app') || row.attr('app') || '', win);
 });
 
 $(document).on('click', '#phone_app #phone_route_close', function () {
-	$('#phone_app #phone_route_sheet').hide();
+	jawnPhoneFind('#phone_app #phone_route_sheet', jawnPhoneWindowFor(this)).hide();
 });
 
 $(document).on('click', '#phone_app .phone_route_choice', function () {
-	var sheet = $('#phone_app #phone_route_sheet');
+	var win = jawnPhoneBind(jawnPhoneWindowFor(this));
+	var sheet = jawnPhoneFind('#phone_app #phone_route_sheet', win);
 	var flow = $(this).attr('route');
 	var number = sheet.attr('number');
 	$.ajax({
@@ -1709,21 +1961,21 @@ $(document).on('click', '#phone_app .phone_route_choice', function () {
 		data: { number: number, flow: flow, timestamp: Date.now() },
 		success: function (res) {
 			if (!res || !res.ok) {
-				$('#phone_app #phone_route_status').text('Could not save.');
+				jawnPhoneFind('#phone_app #phone_route_status', win).text('Could not save.');
 				return;
 			}
-			$('#phone_app .phone_route_choice').removeClass('on');
-			$('#phone_app .phone_route_choice[route="' + flow + '"]').addClass('on');
-			$('#phone_app #phone_route_status').text('Saved.');
+			jawnPhoneFind('#phone_app .phone_route_choice', win).removeClass('on');
+			jawnPhoneFind('#phone_app .phone_route_choice[route="' + flow + '"]', win).addClass('on');
+			jawnPhoneFind('#phone_app #phone_route_status', win).text('Saved.');
 			var saved = (flow === 'default') ? '' : flow;
-			$('#phone_app .phone_app_row_route').filter(function () {
+			jawnPhoneFind('#phone_app .phone_app_row_route', win).filter(function () {
 				return $(this).attr('number') === number;
 			}).attr('route', saved);
 			if (typeof jawnPhoneSync === 'function') { jawnPhoneSync(); }
 			var resolved = res.resolved || {};
-			$('#phone_app #phone_route_note').text(resolved.flow ? ('Now: ' + resolved.flow) : '');
+			jawnPhoneFind('#phone_app #phone_route_note', win).text(resolved.flow ? ('Now: ' + resolved.flow) : '');
 		},
-		error: function () { $('#phone_app #phone_route_status').text('Could not save.'); }
+		error: function () { jawnPhoneFind('#phone_app #phone_route_status', win).text('Could not save.'); }
 	});
 });
 
@@ -1739,33 +1991,38 @@ var jawnPhoneTranscriptCall = '';
 
 function jawnPhoneTranscriptClear() {
 	jawnPhoneTranscriptSeen = 0;
-	$('#phone_app #phone_transcript_lines').empty();
+	jawnPhoneFindAll('#phone_app #phone_transcript_lines').empty();
 }
 
 function jawnPhoneTranscriptLine(line) {
 	if (!line || !line.text) { return; }
-	var box = $('#phone_app #phone_transcript_lines');
-	if (!box.length) { return; }
-	$('<div class="phone_transcript_bubble"></div>')
-		.attr('who', line.who || 'caller')
-		.text(line.text)
-		.appendTo(box);
+	var boxes = jawnPhoneFindAll('#phone_app #phone_transcript_lines');
+	if (!boxes.length) { return; }
+	boxes.each(function () {
+		$('<div class="phone_transcript_bubble"></div>')
+			.attr('who', line.who || 'caller')
+			.text(line.text)
+			.appendTo(this);
+		this.scrollTop = this.scrollHeight;
+	});
 	jawnPhoneTranscriptSeen++;
-	$('#phone_app #phone_transcript').prop('hidden', false);
-	box.scrollTop(box[0].scrollHeight);
+	jawnPhoneFindAll('#phone_app #phone_transcript').prop('hidden', false);
 }
 
 function jawnPhoneTranscriptPartial(text) {
-	var box = $('#phone_app #phone_transcript_lines');
-	if (!box.length) { return; }
-	var partial = box.find('.phone_transcript_bubble.phone_transcript_partial');
-	if (!text) { partial.remove(); return; }
-	if (!partial.length) {
-		partial = $('<div class="phone_transcript_bubble phone_transcript_partial"></div>').appendTo(box);
-	}
-	partial.text(text);
-	$('#phone_app #phone_transcript').prop('hidden', false);
-	box.scrollTop(box[0].scrollHeight);
+	var boxes = jawnPhoneFindAll('#phone_app #phone_transcript_lines');
+	if (!boxes.length) { return; }
+	boxes.each(function () {
+		var box = $(this);
+		var partial = box.find('.phone_transcript_bubble.phone_transcript_partial');
+		if (!text) { partial.remove(); return; }
+		if (!partial.length) {
+			partial = $('<div class="phone_transcript_bubble phone_transcript_partial"></div>').appendTo(box);
+		}
+		partial.text(text);
+		this.scrollTop = this.scrollHeight;
+	});
+	jawnPhoneFindAll('#phone_app #phone_transcript').prop('hidden', false);
 }
 
 // The poll repeats every two seconds; only the lines it has not drawn yet are
@@ -1781,10 +2038,10 @@ function jawnPhoneTranscriptSync(callId, lines, partial, note, caller) {
 		jawnPhoneTranscriptLine(line);
 	});
 	jawnPhoneTranscriptPartial(partial || '');
-	$('#phone_app #phone_transcript_note').text(note || '');
+	jawnPhoneFindAll('#phone_app #phone_transcript_note').text(note || '');
 	var who = caller && (caller.name || caller.number) ? (caller.name || caller.number) : '';
-	$('#phone_app #phone_transcript_title').text(who ? (jawnosT('Call from: ') + who) : jawnosT('Live transcript'));
-	$('#phone_app #phone_transcript').prop('hidden',
+	jawnPhoneFindAll('#phone_app #phone_transcript_title').text(who ? (jawnosT('Call from: ') + who) : jawnosT('Live transcript'));
+	jawnPhoneFindAll('#phone_app #phone_transcript').prop('hidden',
 		!(jawnPhoneTranscriptSeen || partial) && !note);
 }
 
@@ -1852,7 +2109,7 @@ function jawnPhoneGatewayState() {
 			if (res && res.wifi === '2.4') {
 				label = label + ' - ' + jawnosT('this machine is on 2.4 GHz WiFi, so the caller will break up');
 			}
-			$('#phone_app #phone_ivr_gateway_state').text(label);
+			jawnPhoneFindAll('#phone_app #phone_ivr_gateway_state').text(label);
 			// the gateway owns the music library, so it is the one that says
 			// which tracks the dropdown may offer
 			jawnPhoneHoldTracks(res && res.hold_tracks);
@@ -1864,7 +2121,7 @@ function jawnPhoneGatewayState() {
 			}
 		},
 		error: function () {
-			$('#phone_app #phone_ivr_gateway_state').text('Gateway: not answering');
+			jawnPhoneFindAll('#phone_app #phone_ivr_gateway_state').text('Gateway: not answering');
 			jawnPhoneGatewayEveryMs('unreachable');
 		},
 		complete: function () { jawnPhoneGatewayBusy = false; }
@@ -1877,28 +2134,29 @@ function jawnPhoneGatewayState() {
 function jawnPhoneHoldTracks(tracks) {
 	if (!tracks) { return; }
 	jawnPhoneHoldLibrary = tracks;
-	$('#phone_app .phone_app_ivr_flow_edit [field="hold"]').each(function () {
+	jawnPhoneFindAll('#phone_app .phone_app_ivr_flow_edit [field="hold"]').each(function () {
 		jawnPhoneFlowHoldFill($(this), tracks);
 	});
 }
 
 // The IVR pane's one-line count opens the messages themselves.
 $(document).on('click', '#phone_app .phone_app_ivr_vm_link', function () {
-	$('#phone_app .phone_app_tab[pane="voicemail"]').trigger('click');
+	jawnPhoneFind('#phone_app .phone_app_tab[pane="voicemail"]').trigger('click');
 });
 
 $(document).on('click', '#phone_app .phone_app_tab', function () {
 	var pane = $(this).attr('pane');
-	// the voicemail list is in the same gateway status, so both panes poll
-	// while they are the one that is open
-	var polling = (pane === 'ivr' || pane === 'voicemail');
+	// The voicemail list rides the gateway status, so the one shared poll keeps
+	// running while this or any other open Phone window shows IVR or Voicemail.
+	var polling = (pane === 'ivr' || pane === 'voicemail')
+		|| $('.phone_app_pane.on').filter('[pane="ivr"], [pane="voicemail"]').length > 0;
 	jawnPhoneGatewayPoll(polling);
 	if (polling) { jawnPhoneGatewayState(); }
 });
 
 $(document).on('click', '#phone_app #phone_ivr_arm', function (e) {
 	e.preventDefault();
-	var label = $('#phone_app #phone_ivr_gateway_state');
+	var label = jawnPhoneFind('#phone_app #phone_ivr_gateway_state');
 	label.text(jawnosT('Arming…'));
 	jawnPhoneGatewaysHidden();
 	jawnPhoneFlowsInit();
@@ -1912,7 +2170,7 @@ $(document).on('click', '#phone_app #phone_ivr_arm', function (e) {
 		data: {
 			timestamp: Date.now(),
 			voice: receptionist.voice || '',
-			bluetooth: $('#phone_app #phone_ivr_bluetooth').val() || '',
+			bluetooth: jawnPhoneFind('#phone_app #phone_ivr_bluetooth').val() || '',
 			greeting: receptionist.greeting || '',
 			prompt: receptionist.prompt || '',
 			thanks: receptionist.thanks || '',
@@ -1953,10 +2211,10 @@ $(document).on('click', '#phone_app .phone_app_ivr_gateway_remove', function (e)
 });
 $(document).on('click', '#phone_app #phone_ivr_gateway_add', function (e) {
 	e.preventDefault();
-	var select = $('#phone_app #phone_ivr_gateway_add_select');
+	var select = jawnPhoneFind('#phone_app #phone_ivr_gateway_add_select');
 	var key = select.val() || '';
 	if (!key) { return; }
-	if ($('#phone_app .phone_app_ivr_gateway_row[data-key="' + key + '"]').length) { return; }
+	if (jawnPhoneFind('#phone_app .phone_app_ivr_gateway_row[data-key="' + key + '"]').length) { return; }
 	var name = select.find('option:selected').text() || key;
 	var row = $('<div class="phone_app_ivr_gateway_row"></div>').attr('data-key', key);
 	row.append($('<span class="phone_app_ivr_gateway_handle"></span>')
@@ -1968,12 +2226,12 @@ $(document).on('click', '#phone_app #phone_ivr_gateway_add', function (e) {
 	row.append($('<button class="phone_app_ivr_gateway_up"></button>').attr('hint', jawnosT('Move up')).text('↑'));
 	row.append($('<button class="phone_app_ivr_gateway_down"></button>').attr('hint', jawnosT('Move down')).text('↓'));
 	row.append($('<button class="phone_app_ivr_gateway_remove"></button>').attr('hint', jawnosT('Remove gateway')).text('×'));
-	$('#phone_app #phone_ivr_gateway_list').append(row);
+	jawnPhoneFind('#phone_app #phone_ivr_gateway_list').append(row);
 	select.val('');
 	jawnPhoneGatewaysHidden();
 });
 $(function () {
-	var list = $('#phone_app #phone_ivr_gateway_list');
+	var list = jawnPhoneFind('#phone_app #phone_ivr_gateway_list');
 	if (list.length && list.sortable) {
 		list.sortable({ handle: '.phone_app_ivr_gateway_handle', axis: 'y', update: jawnPhoneGatewaysHidden });
 	}
@@ -1986,8 +2244,8 @@ $(function () {
 $(function () {
 	if (!jawnPhoneConnectMeWanted) { return; }
 	setTimeout(function () {
-		if ($('#phone_app').length) {
-			$('#phone_app .phone_app_tab[pane="ivr"]').trigger('click');
+		if (jawnPhoneFind('#phone_app').length) {
+			jawnPhoneFind('#phone_app .phone_app_tab[pane="ivr"]').trigger('click');
 		}
 	}, 400);
 });

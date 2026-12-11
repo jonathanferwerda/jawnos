@@ -4,12 +4,148 @@
 // Stage's browser side: run a stored scene, edit scenes and devices, and send
 // one capability to a device. The stores and the run/save/delete routes are the
 // server's; this file only collects a form, posts it and renders the answer.
+//
+// One window per copy. A Stage desk may hold several Stage windows; each keeps
+// its own view - the pill it is on, its scroll place, the editor it has open,
+// the mixer's scene/channel scroll, and the Remote's chosen emitter, device and
+// search - keyed by the `.wind` id. Shared truth stays shared: the stored scenes
+// and devices are the server's records, the sound plan and patch are one
+// reading of the house, and the IR catalogue is one server-side library. Two
+// windows render that truth; they do not own two copies of it.
+var stageWindows = {};
+var stageWindowCurrent = '';
 
-var stageScenes = [];
-var stageDevices = [];
+function stageNewState() {
+	return {
+		id: '',
+		pill: 'scenes',
+		scroll: 0,
+		editor: null,
+		scene: '',
+		lastRun: null,
+		mixer: { scene: '', notes: '', sourceMute: {}, shownLevel: {}, scroll: 0, timer: null },
+		remote: { target: '', deviceId: null, notes: '', search: '', hpEcho: null, learn: null }
+	};
+}
 
-function stageScope() {
-	return $('#stage').first();
+// ---- resolving the `.wind` -------------------------------------------------
+function stageWind(el) {
+	var node = null;
+	if (el && el.jquery) { node = el[0] || null; }
+	else if (el && el.nodeType) { node = el; }
+	else if (typeof el === 'string' && el) {
+		var by_id = document.getElementById(el) || document.getElementById('window_' + el);
+		if (by_id) { node = by_id; }
+	}
+	if (node) {
+		if (node.classList && node.classList.contains('wind')) { return $(node); }
+		var owner = node.closest ? node.closest('.wind') : null;
+		if (owner) { return $(owner); }
+	}
+	var script = document.currentScript;
+	if (script && script.closest) {
+		var own = script.closest('.wind');
+		if (own) { return $(own); }
+	}
+	return $();
+}
+
+function stageFrontWindow() {
+	var pick = $();
+	var z = -Infinity;
+	$('.wind[app="stage"]').each(function() {
+		var v = $(this);
+		if (typeof jawnosWindowOnScreen === 'function' && !jawnosWindowOnScreen(this)) { return; }
+		var n = parseInt(v.css('z-index'), 10);
+		if (isNaN(n)) { n = 0; }
+		if (!pick.length || n >= z) { z = n; pick = v; }
+	});
+	return pick.length ? pick : $('.wind[app="stage"]').last();
+}
+
+function stageResolveWindow(el) {
+	var w = stageWind(el);
+	if (w.length) { return w; }
+	if (el === undefined && stageWindowCurrent) {
+		var current = document.getElementById(stageWindowCurrent);
+		if (current) { return $(current); }
+	}
+	// A restore appends the window and then calls the opener; prefer a Stage
+	// window that has not been bound yet, then the one in front.
+	var unready = $('.wind[app="stage"]').filter(function() {
+		return $(this).find('[id="stage"]').length && !$(this).data('stage_bound');
+	});
+	if (unready.length) { return unready.last(); }
+	return stageFrontWindow();
+}
+
+function stageWindowId(el) {
+	var w = stageResolveWindow(el);
+	return w.length ? String(w.attr('id') || '') : '';
+}
+
+// The slot for one window. The first window simply starts from these defaults,
+// so a single Stage behaves exactly as it did.
+function stageWindowSlot(id) {
+	id = String(id || '');
+	if (!Object.prototype.hasOwnProperty.call(stageWindows, id)) {
+		var st = stageNewState();
+		st.id = id;
+		stageWindows[id] = st;
+	}
+	return stageWindows[id];
+}
+
+function stageWindowFor(el) {
+	var id = stageWindowId(el);
+	return id ? stageWindowSlot(id) : null;
+}
+
+// Make `win` the window every scoped helper below reads. Every entry point (a
+// press, a poll tick, an AJAX success) binds before it renders; the `.wind` id
+// key is what keeps two windows' paint targets and view state apart.
+function stageWindowBind(win) {
+	var w = stageResolveWindow(win);
+	stageWindowCurrent = w.length ? String(w.attr('id') || '') : '';
+	return w;
+}
+
+// A selector inside one window. An id is rewritten to an attribute selector so
+// a second window carrying the same inner id is not confused with the first.
+function stagePick(win, selector) {
+	var w = stageWind(win);
+	if (!w.length && win && win.jquery) { w = win; }
+	if (!w.length) { return $(); }
+	var scoped = String(selector || '').replace(/#([A-Za-z0-9_\-]+)/g, '[id="$1"]');
+	return w.find(scoped);
+}
+
+function stageBind(win) {
+	var w = stageWindowBind(win);
+	if (!w.length || w.data('stage_bound')) { return w; }
+	w.data('stage_bound', 1);
+	w.on('pointerdown focusin', function() { stageWindowBind(w); });
+	var scope = w.find('#stage').first();
+	if (scope.length) {
+		scope.on('scroll', function() {
+			var st = stageWindowFor(w);
+			if (st) { st.scroll = this.scrollTop; }
+		});
+	}
+	return w;
+}
+
+function stageScope(el) {
+	var w = stageWind(el);
+	if (!w.length) {
+		if (el === undefined && stageWindowCurrent) {
+			var current = document.getElementById(stageWindowCurrent);
+			if (current) { w = $(current); }
+		}
+		if (!w.length) { w = stageResolveWindow(el); }
+	}
+	if (!w.length) { return $('#stage').first(); }
+	return w.find('#stage').first();
 }
 
 function stageT(text) {
@@ -62,7 +198,8 @@ function stageFindDevice(name, room) {
 	return null;
 }
 
-function stageNote(text) {
+function stageNote(text, win) {
+	stageWindowBind(win);
 	stageScope().find('.stage_note').text(text);
 }
 
@@ -72,14 +209,15 @@ function stageNote(text) {
 // their own scripts, so the shell only swaps the pane and asks the matching
 // init to run the first time it is needed. The guards let the page work before
 // those scripts land.
-function stagePillReady() {
-	var scope = stageScope();
+function stagePillReady(win) {
+	var scope = stageScope(win);
 	var ready = scope.data('stage-pill-ready');
 	if (!ready) { ready = {}; scope.data('stage-pill-ready', ready); }
 	return ready;
 }
 
-function stagePillInit(name) {
+function stagePillInit(name, win) {
+	stageWindowBind(win);
 	var ready = stagePillReady();
 	if (name === 'mixer' && !ready.mixer && typeof stageMixerInit === 'function') {
 		ready.mixer = true;
@@ -91,11 +229,14 @@ function stagePillInit(name) {
 	}
 }
 
-function stageShowPill(name) {
-	var scope = stageScope();
+function stageShowPill(name, win) {
+	var w = stageWindowBind(win);
+	var scope = stageScope(w);
 	if (!scope.length) { return; }
 	var pill = scope.find('.stage_pill[data-pill="' + name + '"]');
 	if (!pill.length) { return; }
+	var st = stageWindowFor(w);
+	if (st) { st.pill = name; }
 	scope.find('.stage_pill').removeClass('is-active').attr('aria-selected', 'false');
 	pill.addClass('is-active').attr('aria-selected', 'true');
 	scope.find('.stage_pane').attr('hidden', 'hidden').removeClass('is-active');
@@ -105,25 +246,53 @@ function stageShowPill(name) {
 
 // ------------------------------------------------------------------- loading
 
-function stageLoad() {
-	var scope = stageScope();
+function stageLoad(win) {
+	var w = stageWindowBind(win);
+	var scope = stageScope(w);
 	if (!scope.length) { return; }
+	var pending = 2;
+	function done() {
+		pending--;
+		if (pending <= 0) { stageEditorRestore(w); }
+	}
 	$.ajax({ url: '/manager/stage/scenes', type: 'GET', dataType: 'json' })
 		.done(function (response) {
+			stageWindowBind(w);
 			stageScenes = (response && response.scenes) || [];
 			stageRenderScenes();
 		})
 		.fail(function () {
+			stageWindowBind(w);
 			stageNote(stageT('I could not read the scenes.'));
-		});
+		})
+		.always(done);
 	$.ajax({ url: '/manager/stage/devices', type: 'GET', dataType: 'json' })
 		.done(function (response) {
+			stageWindowBind(w);
 			stageDevices = (response && response.devices) || [];
 			stageRenderDevices();
 		})
 		.fail(function () {
+			stageWindowBind(w);
 			stageNote(stageT('I could not read the devices.'));
-		});
+		})
+		.always(done);
+}
+
+// A window restored from a saved record reopens the editor it had open. Both
+// lists have landed by the time this runs, so a recorded scene or device can be
+// resolved from the shared store.
+function stageEditorRestore(win) {
+	stageWindowBind(win);
+	var st = stageWindowFor(win);
+	if (!st || !st.editor) { return; }
+	var editor = st.editor;
+	if (editor.kind === 'scene') {
+		stageOpenSceneEditor(editor.name ? stageFindScene(editor.name, editor.room) : null);
+	}
+	else if (editor.kind === 'device') {
+		stageOpenDeviceEditor(editor.name ? stageFindDevice(editor.name, editor.room) : null);
+	}
 }
 
 function stageRenderScenes() {

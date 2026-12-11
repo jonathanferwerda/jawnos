@@ -957,16 +957,24 @@ $(document).on('keydown', function (e) {
 
 $(document).on('click', '.channel, .studio_track_panel', function (e) {
 	if ($(e.target).is('input, button, img, canvas, video, .armed')) { return; }
-	$('.channel, .studio_track_panel').removeClass('selected_channel');
+	var w = studioWindowActivate(this);
+	studioPick(w, '.channel, .studio_track_panel').removeClass('selected_channel');
 	$(this).addClass('selected_channel');
 	var ch = ($(this).attr('class') || '').match(/channel_(\d+)/);
-	if (ch) { studioSelectedChannel = ch[1]; }
-	else if ($(this).attr('channel')) { studioSelectedChannel = $(this).attr('channel'); }
+	var pick = ch ? ch[1] : $(this).attr('channel');
+	if (pick) {
+		studioSelectedChannel = pick;
+		studioView(w).selectedChannel = pick;
+	}
 });
 
 $(document).on('click', '.channel_fx_pedal, .channel_fx_text', function () {
+	var w = studioWindowActivate(this);
 	var holder = $(this).closest('.channel_fx');
-	if (holder.attr('channel')) { studioSelectedChannel = holder.attr('channel'); }
+	if (holder.attr('channel')) {
+		studioSelectedChannel = holder.attr('channel');
+		studioView(w).selectedChannel = holder.attr('channel');
+	}
 	var name = $(this).attr('hint');
 	if (name) { studioRevealPedal(name); }
 });

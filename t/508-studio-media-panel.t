@@ -64,7 +64,7 @@ like($media, qr/function studioMediaTime\(seconds\)/, 'a take time is formatted'
 like($media, qr/function studioMediaKind\(take\)/, 'a take kind is classified');
 like($media, qr/function studioMediaTakeName\(ch, take, ir\)/, 'a take gets a readable name');
 like($media, qr/function studioMediaCollect\(\)/, 'the takes are collected into rows');
-like($media, qr/function studioMediaRows\(\)/, 'the rows are rebuilt from the model');
+like($media, qr/function studioMediaRows\(/, 'the rows are rebuilt from the model');
 like($media, qr/mixer\[ch\]\.media\.out|m\.media\.out/,
 	'the collection walks each channel\'s media.out');
 like($media, qr/\/\^\[0-9\]\+\$\//, 'only numeric channel keys are read');
@@ -83,7 +83,7 @@ like($media, qr/take\.videoThumbUrl/, 'a ready video thumbnail URL is used');
 like($media, qr/take\.videoThumb/, 'a thumbnail canvas is used');
 like($media, qr/toDataURL/, 'a canvas is turned into a thumbnail URL');
 like($media, qr/studioVideoThumb\(take, ch\)/, 'the video helper can make a thumbnail');
-like($media, qr/setTimeout\([\s\S]*studioMediaRows\(\)/,
+like($media, qr/setTimeout\([\s\S]*studioMediaRows\([^)]*\)/,
 	'a pending thumbnail asks for one more bounded render');
 like($media, qr/studioMediaThumbAttempts[\s\S]*studioMediaThumbLimit|studioMediaThumbLimit[\s\S]*studioMediaThumbAttempts/,
 	'the thumbnail retries are bounded');
@@ -96,8 +96,8 @@ like($media, qr/\.attr\('data-index', entry\.index\)/, 'a row carries its take i
 like($media, qr/studio_media_thumb/, 'a row has a thumbnail slot');
 like($media, qr/studio_media_kind/, 'a row shows its kind');
 like($media, qr/studio_media_time/, 'a row shows its start, end and duration');
-like($media, qr/studioMediaShow\(\)/, 'the sheet has a show function');
-like($media, qr/studioMediaHide\(\)/, 'the sheet has a hide function');
+like($media, qr/studioMediaShow\(/, 'the sheet has a show function');
+like($media, qr/studioMediaHide\(/, 'the sheet has a hide function');
 like($media, qr/aria-expanded/, 'the button reflects the sheet state');
 like($media, qr/\.focus\(\)/, 'the sheet focuses its first row or Close');
 like($media, qr/studioSelectedChannel = ch/, 'a row selects its channel');
@@ -112,7 +112,7 @@ like($media, qr/#studio_media_refresh/, 'the Refresh button is wired');
 like($media, qr/#studio_media_close/, 'the Close button is wired');
 like($media, qr/#studio_media'/, 'the Media button is wired');
 like($media, qr/e\.key == 'Escape' \|\| e\.keyCode == 27/, 'Escape closes the sheet');
-like($media, qr/pointerdown[\s\S]*studioMediaHide\(\)/, 'an outside press closes the sheet');
+like($media, qr/pointerdown[\s\S]*studioMediaHide\(/, 'an outside press closes the sheet');
 unlike($media, qr/studioOpenDialog/, 'the sheet does not reuse the Open dialog handlers');
 
 # --- the styles --------------------------------------------------------------

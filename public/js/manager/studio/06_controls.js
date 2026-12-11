@@ -389,11 +389,10 @@ function studioTimeDisplay() {
 }
 
 $(document).on('click', '#studio_time_display', function() {
-	if (mixer['time']['display'] == 'beats') {
-		mixer['time']['display'] = 'time';
-	} else {
-		mixer['time']['display'] = 'beats';
-	}
+	var w = studioWindowActivate(this);
+	var view = studioView(w);
+	view.display = (view.display == 'beats') ? 'time' : 'beats';
+	mixer['time']['display'] = view.display;
 });
 
 $(document).on('click', '#studio_metronome', function() {

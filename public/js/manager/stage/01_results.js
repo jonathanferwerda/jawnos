@@ -19,7 +19,8 @@ function stageAppendStep(container, step) {
 	}));
 }
 
-function stageShowRun(response) {
+function stageShowRun(response, win) {
+	stageWindowBind(win);
 	var scope = stageScope();
 	var box = scope.find('.stage_result');
 	box.empty().removeAttr('hidden');
@@ -41,10 +42,13 @@ function stageShowRun(response) {
 	if (response && response.error) {
 		box.append($('<p>', { 'class': 'stage_error', text: response.error }));
 	}
+	var st = stageWindowFor(win);
+	if (st) { st.lastRun = response || null; }
 	stageNote(response && response.ok ? stageT('Last run finished.') : stageT('Last run did not finish.'));
 }
 
-function stageShowCommand(response, device) {
+function stageShowCommand(response, device, win) {
+	stageWindowBind(win);
 	var box = stageScope().find('.stage_result');
 	box.empty().removeAttr('hidden');
 	box.append($('<h4>', { text: stageT('Device command') }));
@@ -52,8 +56,9 @@ function stageShowCommand(response, device) {
 	stageAppendStep(box, response || {});
 }
 
-function stageRunScene(name, room) {
-	var box = stageScope().find('.stage_result');
+function stageRunScene(name, room, win) {
+	var w = stageWindowBind(win);
+	var box = stageScope(w).find('.stage_result');
 	box.empty().removeAttr('hidden');
 	box.append($('<p>', { text: stageT('Running...') }));
 	$.ajax({
@@ -62,14 +67,17 @@ function stageRunScene(name, room) {
 		dataType: 'json',
 		data: { scene: name, room: room || '', timestamp: Date.now() }
 	}).done(function (response) {
-		stageShowRun(response || {});
-		stageLoad();
+		stageWindowBind(w);
+		stageShowRun(response || {}, w);
+		stageLoad(w);
 	}).fail(function () {
+		stageWindowBind(w);
 		box.empty().append($('<p>', { 'class': 'stage_error', text: stageT('The scene could not run.') }));
 	});
 }
 
-function stageCommandDevice(device, room) {
+function stageCommandDevice(device, room, win) {
+	var w = stageWindowBind(win);
 	// The house's own one-line question, not the browser's box: the phone and the
 	// desktop ask the same way, and Cancel leaves the device alone.
 	jawnosPrompt(stageT('Capability (power, input, volume)'), 'power', function (capability) {
@@ -80,17 +88,20 @@ function stageCommandDevice(device, room) {
 				dataType: 'json',
 				data: { device: device, room: room || '', capability: capability, value: value }
 			}).done(function (response) {
-				stageShowCommand(response || {}, device);
-				stageLoad();
+				stageWindowBind(w);
+				stageShowCommand(response || {}, device, w);
+				stageLoad(w);
 			}).fail(function () {
-				stageScope().find('.stage_result').empty().removeAttr('hidden')
+				stageWindowBind(w);
+				stageScope(w).find('.stage_result').empty().removeAttr('hidden')
 					.append($('<p>', { 'class': 'stage_error', text: stageT('The device did not answer.') }));
 			});
 		});
 	});
 }
 
-function stageDelete(kind, name, room) {
+function stageDelete(kind, name, room, win) {
+	var w = stageWindowBind(win);
 	var question = (kind === 'scene') ? stageT('Delete this scene?') : stageT('Delete this device?');
 	// The same house question as the rest of the program: OK deletes, Cancel keeps it.
 	jawnosConfirm(question, function () {
@@ -100,14 +111,16 @@ function stageDelete(kind, name, room) {
 			dataType: 'json',
 			data: { kind: kind, name: name, room: room || '' }
 		}).done(function (response) {
+			stageWindowBind(w);
 			if (response && response.ok) {
 				stageNote(stageT('Deleted.'));
-				stageLoad();
+				stageLoad(w);
 			}
 			else {
 				stageNote((response && response.error) || stageT('The record could not be deleted.'));
 			}
 		}).fail(function () {
+			stageWindowBind(w);
 			stageNote(stageT('The record could not be deleted.'));
 		});
 	});

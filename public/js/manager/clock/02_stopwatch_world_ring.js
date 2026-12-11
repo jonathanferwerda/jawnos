@@ -326,7 +326,7 @@ $(document).on('click', '#clock_nav [data-clock-action="time_machine"]', functio
 function jawnosClockOpenTimeMachine() {
 	if (typeof appWindowOpener == 'function') { appWindowOpener('clock', Date.now(), { visible: 'yes' }); }
 	var show = function () {
-		var tab = $('.wind[app="clock"] .clock_tab[data-clock-tab="machine"]');
+		var tab = jawnosClockApp(jawnosClockWindowFor()).find('.clock_tab[data-clock-tab="machine"]');
 		if (!tab.length) { return false; }
 		tab.trigger('click');
 		return true;

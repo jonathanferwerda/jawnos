@@ -28,9 +28,8 @@ sub body {
 # --- the window gate ---------------------------------------------------------
 my $window = body('studioWindowVisible');
 ok(length $window, 'there is one gate for the window itself');
-like($window, qr/\$\('#studio'\)/, 'the gate asks the Studio element');
-like($window, qr/studio\.is\(':visible'\)/, 'a hidden Studio is not painted');
-like($window, qr/studio\.closest\('\.wind'\)/, 'the gate climbs to the window frame');
+like($window, qr/\.wind\[app="studio"\]/, 'the gate asks every Studio window');
+like($window, qr/own\.is\(':visible'\)/, 'a hidden Studio is not painted');
 like($window, qr/wind\.is\(':visible'\)/, 'a minimized frame (windows.js hides it) is not painted');
 
 my $viewer = body('studioViewerVisible');

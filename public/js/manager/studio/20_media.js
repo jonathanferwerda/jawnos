@@ -132,8 +132,9 @@ function studioMediaThumbClear() {
 	}
 }
 
-function studioMediaRows() {
-	var list = $('#studio_media_list');
+function studioMediaRows(win) {
+	var w = studioWindowBind(win);
+	var list = studioPick(w, '#studio_media_list');
 	if (!list.length) { return 0; }
 	studioMediaThumbClear();
 	list.empty();
@@ -175,36 +176,42 @@ function studioMediaRows() {
 			.text(studioMediaTime(entry.duration)).appendTo(row);
 		row.appendTo(list);
 	});
-	if (pending && $('#studio_media_panel').is(':visible') && studioMediaThumbAttempts < studioMediaThumbLimit) {
+	if (pending && studioPick(w, '#studio_media_panel').is(':visible') && studioMediaThumbAttempts < studioMediaThumbLimit) {
 		studioMediaThumbAttempts += 1;
 		studioMediaThumbTimer = setTimeout(function() {
 			studioMediaThumbTimer = null;
-			studioMediaRows();
+			studioMediaRows(w);
 		}, 500);
 	}
 	return rows.length;
 }
 
-function studioMediaShow() {
-	var panel = $('#studio_media_panel');
+function studioMediaShow(win) {
+	var w = studioWindowBind(win);
+	var panel = studioPick(w, '#studio_media_panel');
 	if (!panel.length) { return; }
 	studioMediaThumbAttempts = 0;
 	panel.show();
-	$('#studio_media').attr('aria-expanded', 'true');
-	studioMediaRows();
+	studioPick(w, '#studio_media').attr('aria-expanded', 'true');
+	var view = studioView(w);
+	view.mediaOpen = true;
+	studioMediaRows(w);
 	var first = panel.find('.studio_media_row').first();
 	if (first.length) { first.focus(); }
-	else { $('#studio_media_close').focus(); }
+	else { studioPick(w, '#studio_media_close').focus(); }
 }
 
-function studioMediaHide() {
-	var panel = $('#studio_media_panel');
+function studioMediaHide(win) {
+	var w = studioWindowBind(win);
+	var panel = studioPick(w, '#studio_media_panel');
 	if (!panel.length || !panel.is(':visible')) { return; }
-	studioMediaPickDisarm();
-	studioMediaPickStatus('');
+	studioMediaPickDisarm(w);
+	studioMediaPickStatus('', '', w);
 	studioMediaThumbClear();
 	panel.hide();
-	$('#studio_media').attr('aria-expanded', 'false');
+	studioPick(w, '#studio_media').attr('aria-expanded', 'false');
+	var view = studioView(w);
+	view.mediaOpen = false;
 }
 
 // --- importing media from another window -----------------------------------
@@ -213,35 +220,41 @@ function studioMediaHide() {
 // the next such file clicked anywhere on the desk is copied into the selected
 // track; the source itself never becomes a channel input.
 
-var studioMediaPick = { armed: false, channel: 1 };
+var studioMediaPick = { armed: false, channel: 1, win: '' };
 
-function studioMediaPickStatus(text, kind) {
-	var line = $('#studio_media_pick_status');
+function studioMediaPickStatus(text, kind, win) {
+	var w = studioWindowBind(win);
+	var line = studioPick(w, '#studio_media_pick_status');
 	if (!line.length) { return; }
 	if (!text) { line.text('').hide().removeAttr('data-kind'); return; }
 	line.text(studioMediaText(text)).attr('data-kind', kind || '').show();
 }
 
-function studioMediaPickArm() {
-	var panel = $('#studio_media_panel');
+function studioMediaPickArm(win) {
+	var w = studioWindowBind(win);
+	var panel = studioPick(w, '#studio_media_panel');
 	if (!panel.length) { return; }
 	studioMediaPick.armed = true;
+	studioMediaPick.win = String(w.attr('id') || '');
 	studioMediaPick.channel = 1;
-	if (typeof studioSelectedChannel !== 'undefined' && /^[0-9]+$/.test(String(studioSelectedChannel))) {
-		studioMediaPick.channel = Number(studioSelectedChannel) || 1;
+	var view = studioView(w);
+	if (/^[0-9]+$/.test(String(view.selectedChannel))) {
+		studioMediaPick.channel = Number(view.selectedChannel) || 1;
 	}
-	$('#studio_media_import').attr('aria-pressed', 'true');
+	studioPick(w, '#studio_media_import').attr('aria-pressed', 'true');
 	panel.addClass('studio_media_picking');
 	$('body').addClass('studio_media_picking');
-	studioMediaPickStatus('Click an audio or video file to import it into Studio', 'pick');
-	studioMediaShow();
+	studioMediaPickStatus('Click an audio or video file to import it into Studio', 'pick', w);
+	studioMediaShow(w);
 }
 
-function studioMediaPickDisarm() {
+function studioMediaPickDisarm(win) {
 	if (!studioMediaPick.armed) { return; }
+	var w = studioWindowBind(win || studioMediaPick.win);
 	studioMediaPick.armed = false;
-	$('#studio_media_import').attr('aria-pressed', 'false');
-	$('#studio_media_panel').removeClass('studio_media_picking');
+	studioMediaPick.win = '';
+	studioPick(w, '#studio_media_import').attr('aria-pressed', 'false');
+	studioPick(w, '#studio_media_panel').removeClass('studio_media_picking');
 	$('body').removeClass('studio_media_picking');
 }
 
@@ -308,22 +321,23 @@ function studioMediaPickSource(target) {
 // Add an imported file as a take on `ch`. The server has already copied it
 // into the recording folder; the take carries `import` until the next Save
 // records its file, and then a portable /file_open URL replaces it.
-function studioMediaAddTake(res, ch) {
+function studioMediaAddTake(res, ch, win) {
 	if (!res || !res.uuid) { return null; }
+	var w = studioWindowBind(win);
 	ch = Number(ch) || 1;
 	if (!mixer[ch]) { mixer[ch] = {}; }
 	if (!mixer[ch].media) { mixer[ch].media = {}; }
 	if (!mixer[ch].media.out) { mixer[ch].media.out = []; }
 	var ir = mixer[ch].media.out.length;
 	var id = 'studio_channel_' + ch + '_' + ir;
-	$('#' + id).remove();
+	studioPick(w, '#' + id).remove();
 	var el = document.createElement('video');
 	el.id = id;
 	el.className = 'studio_video';
 	el.style.display = 'none';
 	el.preload = 'auto';
 	if (res.src) { el.src = res.src; }
-	$('#studio_track_container').append(el);
+	studioPick(w, '#studio_track_container').append(el);
 	var take = {
 		uuid: res.uuid,
 		startTime: (mixer['time'] && mixer['time'].position) || 0,
@@ -341,52 +355,60 @@ function studioMediaAddTake(res, ch) {
 			mixer['time'].duration = Math.max(mixer['time'].duration || 0, take.startTime + take.duration);
 		}
 		if (typeof studioDrawTracks === 'function') { studioDrawTracks(); }
-		studioMediaRows();
+		studioMediaRows(w);
 	});
 	mixer[ch].media.out[ir] = take;
 	if (typeof studioTakeRequestBuffer === 'function') { studioTakeRequestBuffer(take); }
 	if (typeof studioDrawTracks === 'function') { studioDrawTracks(); }
 	if (typeof studioTakesChanged === 'function') { studioTakesChanged(); }
-	studioMediaRows();
+	studioMediaRows(w);
 	return take;
 }
 
 function studioMediaPickImport(source) {
+	var w = studioWindowBind(studioMediaPick.win);
 	var payload = {};
 	if (source.file_uuid) { payload.file_uuid = source.file_uuid; }
 	if (source.path) { payload.path = source.path; }
 	if (source.app) { payload.app = source.app; }
 	if (source.app_uuid) { payload.app_uuid = source.app_uuid; }
-	studioMediaPickStatus('Importing ' + (source.name || 'the file') + '\u2026', 'pick');
+	studioMediaPickStatus('Importing ' + (source.name || 'the file') + '\u2026', 'pick', w);
 	$.ajax({
 		url: '/manager/studio/import',
 		type: 'POST',
 		data: payload,
 		dataType: 'json',
 		success: function(response) {
+			studioWindowBind(w);
 			if (!response || !response.ok || !response.uuid) {
-				studioMediaPickStatus((response && response.error) || 'That file could not be imported', 'error');
-				studioMediaPickDisarm();
+				studioMediaPickStatus((response && response.error) || 'That file could not be imported', 'error', w);
+				studioMediaPickDisarm(w);
 				return;
 			}
 			var ch = studioMediaPick.channel || 1;
-			var take = studioMediaAddTake(response, ch);
+			var take = studioMediaAddTake(response, ch, w);
+			var view = studioView(w);
+			view.selectedChannel = ch;
 			if (typeof studioSelectedChannel !== 'undefined') { studioSelectedChannel = ch; }
-			if (typeof studioSelectedTake !== 'undefined' && take) { studioSelectedTake = { ch: ch, take: take }; }
-			studioMediaRows();
-			studioMediaPickStatus('Imported ' + (response.name || 'the file') + ' into Track ' + ch, 'ok');
+			if (take) {
+				view.selectedTake = { ch: ch, take: take };
+				if (typeof studioSelectedTake !== 'undefined') { studioSelectedTake = view.selectedTake; }
+			}
+			studioMediaRows(w);
+			studioMediaPickStatus('Imported ' + (response.name || 'the file') + ' into Track ' + ch, 'ok', w);
 			// A pick is one file: the Imported line stays, but the armed outline and
 			// button release so the next click on Music, an appointment or Folders
 			// is their own again. Import re-arms, and Escape still cancels first.
-			studioMediaPickDisarm();
+			studioMediaPickDisarm(w);
 		},
 		error: function(xhr) {
+			studioWindowBind(w);
 			var message = 'That file could not be imported';
 			var body = null;
 			try { body = JSON.parse(xhr.responseText); } catch (e) { body = null; }
 			if (body && body.error) { message = body.error; }
-			studioMediaPickStatus(message, 'error');
-			studioMediaPickDisarm();
+			studioMediaPickStatus(message, 'error', w);
+			studioMediaPickDisarm(w);
 		}
 	});
 }
@@ -411,34 +433,38 @@ document.addEventListener('click', function(e) {
 
 $(document).on('click', '#studio_media', function(e) {
 	e.preventDefault();
-	var panel = $('#studio_media_panel');
-	if (panel.length && panel.is(':visible')) { studioMediaHide(); }
-	else { studioMediaShow(); }
+	studioWindowActivate(this);
+	var panel = studioPick(this, '#studio_media_panel');
+	if (panel.length && panel.is(':visible')) { studioMediaHide(this); }
+	else { studioMediaShow(this); }
 });
 
 $(document).on('click', '#studio_media_close', function() {
-	studioMediaHide();
+	studioWindowActivate(this);
+	studioMediaHide(this);
 });
 
 $(document).on('click', '#studio_media_refresh', function() {
+	studioWindowActivate(this);
 	studioMediaThumbAttempts = 0;
-	studioMediaRows();
+	studioMediaRows(this);
 });
 
 $(document).on('click', '#studio_media_import', function(e) {
 	e.preventDefault();
+	studioWindowActivate(this);
 	if (studioMediaPick.armed) {
-		studioMediaPickDisarm();
-		studioMediaPickStatus('');
+		studioMediaPickDisarm(this);
+		studioMediaPickStatus('', '', this);
 	}
-	else { studioMediaPickArm(); }
+	else { studioMediaPickArm(this); }
 });
 
 $(document).on('keydown', function(e) {
 	if (e.key == 'Escape' || e.keyCode == 27) {
 		if (studioMediaPick.armed) {
-			studioMediaPickDisarm();
-			studioMediaPickStatus('');
+			studioMediaPickDisarm(studioMediaPick.win);
+			studioMediaPickStatus('', '', studioMediaPick.win);
 			return;
 		}
 		studioMediaHide();
@@ -451,21 +477,27 @@ $(document).on('keydown', function(e) {
 // being chosen.
 $(document).on('pointerdown', function(e) {
 	if (studioMediaPick.armed) { return; }
-	var panel = $('#studio_media_panel');
+	var w = studioWindowBind(e.target);
+	if (!w.length) { return; }
+	var panel = studioPick(w, '#studio_media_panel');
 	if (!panel.length || !panel.is(':visible')) { return; }
 	if ($(e.target).closest('#studio_media_panel, #studio_media').length) { return; }
-	studioMediaHide();
+	studioMediaHide(w);
 });
 
 // A row selects its take and moves the playhead to the take's start. The tracks
 // panel comes forward so the selection is visible; the Media sheet stays open
 // so the next take is still one press away.
 $(document).on('click', '#studio_media_list .studio_media_row', function() {
+	var w = studioWindowActivate(this);
 	var ch = Number($(this).attr('data-channel'));
 	var index = Number($(this).attr('data-index'));
 	var take = (mixer[ch] && mixer[ch].media && mixer[ch].media.out)
 		? mixer[ch].media.out[index] : null;
 	if (!take) { return; }
+	var view = studioView(w);
+	view.selectedChannel = ch;
+	view.selectedTake = { ch: ch, take: take };
 	if (typeof studioSelectedChannel !== 'undefined') { studioSelectedChannel = ch; }
 	if (typeof studioSelectedTake !== 'undefined') { studioSelectedTake = { ch: ch, take: take }; }
 	if (typeof studioCanSeek === 'function' && studioCanSeek()) {

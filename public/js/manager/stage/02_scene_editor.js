@@ -152,8 +152,15 @@ function stageEditorError(editor, text) {
 	editor.find('.stage_editor_error').text(text || '');
 }
 
-function stageOpenSceneEditor(scene) {
-	var scope = stageScope();
+function stageOpenSceneEditor(scene, win) {
+	var w = stageWindowBind(win);
+	var st = stageWindowFor(w);
+	if (st) {
+		st.editor = scene
+			? { kind: 'scene', name: scene.name || '', room: scene.room || '' }
+			: { kind: 'scene', name: '', room: '' };
+	}
+	var scope = stageScope(w);
 	var editor = scope.find('.stage_scene_editor');
 	scope.find('.stage_device_editor').attr('hidden', 'hidden');
 	editor.removeAttr('hidden');
@@ -172,8 +179,9 @@ function stageOpenSceneEditor(scene) {
 	editor.find('.stage_scene_name_input').trigger('focus');
 }
 
-function stageSaveScene() {
-	var scope = stageScope();
+function stageSaveScene(win) {
+	var w = stageWindowBind(win);
+	var scope = stageScope(w);
 	var editor = scope.find('.stage_scene_editor');
 	var scene = {
 		name: $.trim(editor.find('.stage_scene_name_input').val()),
@@ -199,14 +207,18 @@ function stageSaveScene() {
 		dataType: 'json',
 		data: { scene: JSON.stringify(scene) }
 	}).done(function (response) {
+		stageWindowBind(w);
 		if (!response || !response.ok) {
 			stageEditorError(editor, (response && response.error) || stageT('The scene could not be saved.'));
 			return;
 		}
 		editor.attr('hidden', 'hidden');
+		var st = stageWindowFor(w);
+		if (st) { st.editor = null; }
 		stageNote(stageT('Scene saved.'));
-		stageLoad();
+		stageLoad(w);
 	}).fail(function () {
+		stageWindowBind(w);
 		stageEditorError(editor, stageT('The scene could not be saved.'));
 	});
 }

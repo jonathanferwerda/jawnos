@@ -830,10 +830,14 @@ $(document).on('click', '#studio_ruler_canvas', function (e) {
 // windows.js minimizes the frame by hiding it (view=minimized), so the
 // window's own :visible test is the first gate.
 function studioWindowVisible() {
-	var studio = $('#studio');
-	if (!studio.length || !studio.is(':visible')) { return false; }
-	var wind = studio.closest('.wind');
-	return !wind.length || wind.is(':visible');
+	var visible = false;
+	$('.wind[app="studio"]').each(function() {
+		if (visible) { return; }
+		var wind = $(this);
+		var own = wind.find('[id="studio"]').first();
+		if (own.length && own.is(':visible') && wind.is(':visible')) { visible = true; }
+	});
+	return visible;
 }
 
 function studioViewerVisible() {

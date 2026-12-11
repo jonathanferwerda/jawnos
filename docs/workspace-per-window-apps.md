@@ -39,7 +39,10 @@ Every app is converted the same way; a change is one app (or a small sibling gro
 | Music | `musicWindows` | view/scroll only; one player |
 | Market, Store, Warehouse | `marketWindows` / `storeStates` / `warehouseWindows` | browse/view per window; list, stock, cart and customer shared |
 | People, Notes, Tasks | `peopleWindows` / `notesWindows` / `taskWindows` | selected person/note/task, filter, scroll and open panels per window; server records and one task list setting stay shared |
+| Phone, Clock | `phoneWindows` / `clockWindows` | pane, dial draft, list scroll and open IVR panels per Phone window; face and unfolded alarm per Clock window. One live call, one ring, the time-machine moment, and the server records stay shared. Calendar and the clockface are shared canvas printers, not window apps |
 | Power, Travel, Measures | `powerWindows` / `travelWindows` / `measuresWindows` | poll clock, sleep draft and map/overlay view per window; the machine reading, plans, map settings, maps and measures stay shared |
+| Studio, Stage | `studioWindows` / `stageWindows` | channel/take selection, transport display, Media sheet and scroll per window (Studio); pill, editors, mixer scene/mutes/scroll and Remote emitter/device/search per window (Stage); one Studio engine/mixer/song/transport, and Stage's scene/device records, sound plan and IR catalogue stay shared |
+| Mailbox, Email, Chat, Pen | `mailWindows[win id]` | selected conversation/folder, search, sort, list/rail scroll and open panels per window; the account, the one mail socket, the message/contact records and a send stay shared |
 
 ## Inventory (start menu order)
 
@@ -64,10 +67,10 @@ client state, so nothing to key).
 | people | `manager/people*.js` | done |
 | notes | `manager/notes.js` | done |
 | tasks | `manager/tasks.js` | done |
-| mailbox/email/chat/pen | `mail*.js` | batch 4 |
-| phone | `manager/phone.js` | batch 4 |
-| clock/calendar | `manager/clock*.js` | batch 4 |
-| studio/stage | `manager/studio.js`, `stage*.js` | batch 5 |
+| mailbox/email/chat/pen | `mail*.js` | done (`mailWindows[win id]`; account, socket, records and send shared) |
+| phone | `manager/phone.js` | done (`phoneWindows[win id]`; live call, gateway status and server records shared) |
+| clock/calendar | `manager/clock*.js`, `manager/calendarprinter.js` | done (`clockWindows[win id]`; server alarms/timers, one ring and the time-machine moment shared); calendar and clockface are shared canvas printers |
+| studio/stage | `manager/studio.js`, `stage*.js` | done (`studioWindows` / `stageWindows`; one Studio engine/mixer/song/transport, Stage records and patch shared) |
 | cards/twirl/minesweeper/pipedream | games | batch 5 |
 | camera/scan/browser/office | capture/embed | batch 5 |
 | synth/display/relational | | batch 5 |

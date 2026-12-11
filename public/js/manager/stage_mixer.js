@@ -10,16 +10,22 @@
 // fader sets. The toolbar also runs a scene: a scene's mixer steps move these
 // very faders, and the rack reloads to show where they landed.
 
+// Shared truth: the Sound apps reading and the audio plan are the house's one
+// current state, and the engine's peaks belong to that one engine. What belongs
+// to one window - the scene it picked, its rack scroll, the source mutes it has
+// toggled and the meter levels it is showing - lives in that window's slot.
 var stageMixerReading = null;
 var stageMixerPlan = null;
-var stageMixerNotes = '';
-var stageMixerSourceMute = {};
 var stageMixerKnobDrag = null;
 var stageMixerKnobReadout = null;
-var stageMixerLevelsTimer = null;
-// The fraction each patch strip's meter is showing, so a poll that reports
-// silence lets the LEDs fall instead of snapping off between blocks.
-var stageMixerShownLevel = {};
+
+function stageMixerState(win) {
+	if (typeof stageWindowFor === 'function') {
+		var st = stageWindowFor(win);
+		if (st) { return st.mixer; }
+	}
+	return null;
+}
 
 // The Studio strip's fader is a percentage of its height; the scale is printed
 // beside it. A strip that sets a percentage prints its percentage, a patch gain
@@ -35,10 +41,15 @@ function stageMixerT(text) {
 	return text;
 }
 
-function stageMixerContainer() {
-	var own = $('#stage_mixer');
-	if (own.length) { return own.first(); }
-	var scope = (typeof stageScope === 'function') ? stageScope() : $('#stage').first();
+function stageMixerContainer(win) {
+	var w = (typeof stageWindowBind === 'function') ? stageWindowBind(win) : $();
+	if (w.length) {
+		var own = w.find('#stage_mixer').first();
+		if (own.length) { return own; }
+	}
+	var global = $('#stage_mixer');
+	if (global.length) { return global.first(); }
+	var scope = (typeof stageScope === 'function') ? stageScope(w) : $('#stage').first();
 	return scope.find('#stage_mixer').first();
 }
 
@@ -72,46 +83,52 @@ function stageMixerLevelVolume(level) {
 // ------------------------------------------------------------------- loading
 
 function stageMixerInit() {
-	var container = stageMixerContainer();
+	var w = stageWindowBind();
+	var container = stageMixerContainer(w);
 	if (!container.length) { return; }
 	if (container.data('stageMixerReady')) { return; }
 	container.data('stageMixerReady', true);
 	container.addClass('stage_mixer');
 	container.empty();
 	container.append($('<div>', { 'class': 'stage_mixer_note', text: stageMixerT('Reading the mixer...') }));
-	stageMixerLoad();
-	stageMixerLevelsStart();
+	stageMixerLoad(w);
+	stageMixerLevelsStart(w);
 }
 
-// The live levels clock. It belongs to the Mixer pill: the interval is started
-// once, at init, and each tick first checks the pill is the one on screen, so
-// a hidden mixer costs no requests. A tick only lights LEDs; it never
+// The live levels clock. It belongs to the Mixer pill: one interval per window,
+// started once at init, and each tick first checks its own pill is the one on
+// screen, so a hidden mixer costs no requests. A tick only lights LEDs; it never
 // re-renders the rack, so a fader under the hand is never stolen.
-function stageMixerLevelsStart() {
-	if (stageMixerLevelsTimer) { return; }
-	stageMixerLevelsTimer = setInterval(function () {
-		var container = stageMixerContainer();
+function stageMixerLevelsStart(win) {
+	var w = stageWindowBind(win);
+	var st = stageMixerState(w);
+	if (!st || st.timer) { return; }
+	st.timer = setInterval(function () {
+		stageWindowBind(w);
+		var container = stageMixerContainer(w);
 		if (!container.length) {
-			clearInterval(stageMixerLevelsTimer);
-			stageMixerLevelsTimer = null;
+			clearInterval(st.timer);
+			st.timer = null;
 			return;
 		}
 		var pane = container.closest('.stage_pane');
 		if (pane.length && !pane.hasClass('is-active')) { return; }
 		$.ajax({ url: '/manager/sound/plan', type: 'GET', dataType: 'json', cache: false })
 			.done(function (response) {
+				stageWindowBind(w);
 				var levels = response && response.engine && response.engine.levels;
-				if (levels) { stageMixerApplyLevels(levels); }
+				if (levels) { stageMixerApplyLevels(levels, w); }
 			});
 	}, 800);
 }
 
-function stageMixerShowLevel(strip, fraction) {
+function stageMixerShowLevel(strip, fraction, win) {
 	var key = (strip.attr('data-kind') || '') + ':' + (strip.attr('data-index') || '');
 	var shown = Math.max(0, Math.min(1, stageMixerNumber(fraction, 0)));
-	var previous = stageMixerShownLevel[key] || 0;
+	var st = stageMixerState(win);
+	var previous = (st && st.shownLevel[key]) || 0;
 	shown = Math.max(shown, previous * 0.75);
-	stageMixerShownLevel[key] = shown;
+	if (st) { st.shownLevel[key] = shown; }
 	var lit = Math.round(shown * stageMixerLedCount);
 	strip.find('.stage_mixer_meter .studio_strip_led').each(function () {
 		$(this).toggleClass('lit', Number($(this).attr('data-led')) < lit);
@@ -120,8 +137,8 @@ function stageMixerShowLevel(strip, fraction) {
 
 // The engine's peaks, by plan order: sources[kind=patch_source][index] and
 // routes[kind=route][index]. A strip the plan no longer has decays to silence.
-function stageMixerApplyLevels(levels) {
-	stageMixerContainer()
+function stageMixerApplyLevels(levels, win) {
+	stageMixerContainer(win)
 		.find('.stage_mixer_strip[data-kind="patch_source"], .stage_mixer_strip[data-kind="route"]')
 		.each(function () {
 			var strip = $(this);
@@ -129,25 +146,26 @@ function stageMixerApplyLevels(levels) {
 			var list = strip.attr('data-kind') === 'patch_source'
 				? (levels.sources || []) : (levels.routes || []);
 			stageMixerShowLevel(strip,
-				(index >= 0 && index < list.length) ? list[index] : 0);
+				(index >= 0 && index < list.length) ? list[index] : 0, win);
 		});
 }
 
-function stageMixerLoad() {
-	var container = stageMixerContainer();
+function stageMixerLoad(win) {
+	var w = stageWindowBind(win);
+	var st = stageMixerState(w);
+	var container = stageMixerContainer(w);
 	if (!container.length) { return; }
-	stageMixerNotes = '';
+	if (st) { st.notes = ''; }
 	var pending = 2;
 	function finish() {
 		pending--;
-		if (pending <= 0) { stageMixerRender(); }
+		if (pending <= 0) { stageMixerRender(w); }
 	}
 	$.ajax({ url: '/manager/sound/apps', type: 'GET', dataType: 'json' })
 		.done(function (response) {
 			if (!response || !response.ok) {
 				stageMixerReading = null;
-				stageMixerNotes = (response && response.error)
-					|| stageMixerT('The sound streams could not be read.');
+				if (st) { st.notes = (response && response.error) || stageMixerT('The sound streams could not be read.'); }
 			}
 			else {
 				stageMixerReading = response;
@@ -155,78 +173,85 @@ function stageMixerLoad() {
 		})
 		.fail(function () {
 			stageMixerReading = null;
-			stageMixerNotes = stageMixerT('The sound streams could not be read.');
+			if (st) { st.notes = stageMixerT('The sound streams could not be read.'); }
 		})
 		.always(finish);
 
 	$.ajax({ url: '/manager/sound/plan', type: 'GET', dataType: 'json' })
 		.done(function (response) {
 			stageMixerPlan = response || null;
-			if (response && response.ok === 0 && response.error) {
-				stageMixerNotes = response.error;
+			if (st && response && response.ok === 0 && response.error) {
+				st.notes = response.error;
 			}
-			if (response && response.engine_available === 0) {
-				stageMixerNotes = stageMixerT(
+			if (st && response && response.engine_available === 0) {
+				st.notes = stageMixerT(
 					'The audio engine is off on this machine, so the patch faders cannot be changed.');
 			}
 		})
 		.fail(function () {
 			stageMixerPlan = null;
-			stageMixerNotes = stageMixerT('The house patch could not be read.');
+			if (st) { st.notes = stageMixerT('The house patch could not be read.'); }
 		})
 		.always(finish);
 }
 
 // ------------------------------------------------------------------ writing
 
-function stageMixerWriteApp(kind, name, id, fields) {
+function stageMixerWriteApp(kind, name, id, fields, win) {
 	var data = $.extend({ kind: kind }, fields || {});
 	if (name !== null && name !== undefined) { data.name = name; }
 	if (id !== null && id !== undefined) { data.id = id; }
-	stageMixerPost('/manager/sound/app', data);
+	stageMixerPost('/manager/sound/app', data, win);
 }
 
-function stageMixerWriteParam(params) {
-	stageMixerPost('/manager/sound/param', params || {});
+function stageMixerWriteParam(params, win) {
+	stageMixerPost('/manager/sound/param', params || {}, win);
 }
 
-function stageMixerPost(url, data) {
+function stageMixerPost(url, data, win) {
+	var w = stageWindowBind(win);
 	$.ajax({ url: url, type: 'POST', dataType: 'json', data: data })
 		.done(function (response) {
+			stageWindowBind(w);
 			if (!response || !response.ok) {
 				stageMixerNotice((response && response.error)
-					|| stageMixerT('That change did not take.'));
+					|| stageMixerT('That change did not take.'), w);
 				return;
 			}
-			stageMixerLoad();
+			stageMixerLoad(w);
 		})
 		.fail(function (xhr) {
+			stageWindowBind(w);
 			var message = '';
 			if (xhr && xhr.responseJSON && xhr.responseJSON.error) {
 				message = xhr.responseJSON.error;
 			}
-			stageMixerNotice(message || stageMixerT('That change did not take.'));
+			stageMixerNotice(message || stageMixerT('That change did not take.'), w);
 		});
 }
 
-function stageMixerNotice(text) {
-	var note = stageMixerContainer().find('.stage_mixer_note').first();
+function stageMixerNotice(text, win) {
+	stageWindowBind(win);
+	var note = stageMixerContainer(win).find('.stage_mixer_note').first();
 	if (note.length) {
 		note.addClass('is_error').text(text);
 	}
 	else {
-		stageMixerNotes = text;
+		var st = stageMixerState(win);
+		if (st) { st.notes = text; }
 	}
 }
 
 // The scene picker's choices, from the page's own scene list. Called with the
 // picker while the toolbar is built, and without one when the Scenes pill's
 // list lands after the mixer was already drawn.
-function stageMixerSceneOptions(picker) {
+function stageMixerSceneOptions(picker, win) {
+	var w = stageWindowBind(win);
+	var st = stageMixerState(w);
 	var select = picker && picker.length ? picker
-		: stageMixerContainer().find('.stage_mixer_scene').first();
+		: stageMixerContainer(w).find('.stage_mixer_scene').first();
 	if (!select || !select.length) { return; }
-	var chosen = select.val() || '';
+	var chosen = select.val() || (st ? st.scene : '') || '';
 	var scenes = (typeof stageScenes !== 'undefined' && stageScenes) || [];
 	select.empty();
 	if (!scenes.length) {
@@ -359,15 +384,16 @@ function stageMixerCaptureSteps(reading, planStatus) {
 // the snapshot (its other steps keep their places) and the scene is saved
 // whole through the scene route, version and all. The scene list reloads so
 // the Scenes pill and this picker agree afterwards.
-function stageMixerCapture(sceneName) {
+function stageMixerCapture(sceneName, win) {
+	var w = stageWindowBind(win);
 	var scene = (typeof stageFindScene === 'function') ? stageFindScene(sceneName) : null;
 	if (!scene) {
-		stageMixerNotice(stageMixerT('Choose a scene first.'));
+		stageMixerNotice(stageMixerT('Choose a scene first.'), w);
 		return;
 	}
 	var captured = stageMixerCaptureSteps(stageMixerReading, stageMixerPlan);
 	if (!captured.length) {
-		stageMixerNotice(stageMixerT('There is no mixer to capture yet.'));
+		stageMixerNotice(stageMixerT('There is no mixer to capture yet.'), w);
 		return;
 	}
 	var kept = (scene.steps || []).filter(function (step) {
@@ -389,24 +415,28 @@ function stageMixerCapture(sceneName) {
 		url: '/manager/stage/scene', type: 'POST', dataType: 'json',
 		data: { scene: JSON.stringify(payload) },
 	}).done(function (response) {
+		stageWindowBind(w);
 		if (!response || !response.ok) {
 			stageMixerNotice((response && response.error)
-				|| stageMixerT('That change did not take.'));
+				|| stageMixerT('That change did not take.'), w);
 			return;
 		}
 		stageMixerNotice(stageMixerT('Mixer captured into')
 			+ ' ' + String(sceneName).replace(/_/g, ' ')
-			+ ' (' + captured.length + ').');
-		if (typeof stageLoad === 'function') { stageLoad(); }
+			+ ' (' + captured.length + ').', w);
+		if (typeof stageLoad === 'function') { stageLoad(w); }
 	}).fail(function () {
-		stageMixerNotice(stageMixerT('That change did not take.'));
+		stageWindowBind(w);
+		stageMixerNotice(stageMixerT('That change did not take.'), w);
 	});
 }
 
 // ----------------------------------------------------------------- rendering
 
-function stageMixerRender() {
-	var container = stageMixerContainer();
+function stageMixerRender(win) {
+	var w = stageWindowBind(win);
+	var st = stageMixerState(w);
+	var container = stageMixerContainer(w);
 	if (!container.length) { return; }
 	container.empty();
 	container.addClass('stage_mixer');
@@ -415,7 +445,7 @@ function stageMixerRender() {
 	var refresh = $('<button>', {
 		type: 'button', 'class': 'stage_mixer_refresh', text: stageMixerT('Refresh'),
 	});
-	refresh.on('click', function () { stageMixerLoad(); });
+	refresh.on('click', function () { stageMixerLoad(w); });
 	toolbar.append(refresh);
 
 	// A scene runs from here too: its mixer steps move these faders, and the
@@ -432,19 +462,23 @@ function stageMixerRender() {
 	var capture = $('<button>', {
 		type: 'button', 'class': 'stage_mixer_capture', text: stageMixerT('Capture mixer'),
 	});
-	stageMixerSceneOptions(picker);
+	stageMixerSceneOptions(picker, w);
 	function syncSceneButtons() {
 		var off = !picker.val();
 		run.prop('disabled', off);
 		capture.prop('disabled', off);
 	}
 	syncSceneButtons();
-	picker.on('change', syncSceneButtons);
-	capture.on('click', function () { stageMixerCapture(picker.val()); });
+	picker.on('change', function () {
+		var state = stageMixerState(w);
+		if (state) { state.scene = String(picker.val() || ''); }
+		syncSceneButtons();
+	});
+	capture.on('click', function () { stageMixerCapture(picker.val(), w); });
 	run.on('click', function () {
 		var name = picker.val();
 		if (!name) {
-			stageMixerNotice(stageMixerT('Choose a scene first.'));
+			stageMixerNotice(stageMixerT('Choose a scene first.'), w);
 			return;
 		}
 		var scene = (typeof stageFindScene === 'function') ? stageFindScene(name) : null;
@@ -452,15 +486,17 @@ function stageMixerRender() {
 			url: '/manager/stage/run', type: 'POST', dataType: 'json',
 			data: { scene: name, room: scene ? (scene.room || '') : '' },
 		}).done(function (response) {
-			stageMixerNotice(stageMixerRunSpeech(response, name));
-			stageMixerLoad();
+			stageWindowBind(w);
+			stageMixerNotice(stageMixerRunSpeech(response, name), w);
+			stageMixerLoad(w);
 		}).fail(function () {
-			stageMixerNotice(stageMixerT('That change did not take.'));
+			stageWindowBind(w);
+			stageMixerNotice(stageMixerT('That change did not take.'), w);
 		});
 	});
 	toolbar.append(picker).append(run).append(capture);
 	container.append(toolbar);
-	container.append($('<div>', { 'class': 'stage_mixer_note', text: stageMixerNotes || '' }));
+	container.append($('<div>', { 'class': 'stage_mixer_note', text: (st && st.notes) || '' }));
 
 	var rack = $('<div>', { 'class': 'stage_mixer_rack' });
 	rack.css({
@@ -473,21 +509,21 @@ function stageMixerRender() {
 	var groups = 0;
 
 	if (stageMixerReading) {
-		var channels = stageMixerChannelStrips(stageMixerReading, counter);
+		var channels = stageMixerChannelStrips(stageMixerReading, counter, w);
 		if (channels.length) { rack.append(stageMixerGroup('House channels', channels)); groups++; }
-		var apps = stageMixerAppStrips(stageMixerReading, counter);
+		var apps = stageMixerAppStrips(stageMixerReading, counter, w);
 		if (apps.length) { rack.append(stageMixerGroup('Apps', apps)); groups++; }
-		var playback = stageMixerStreamStrips(stageMixerReading.playback, 'playback', counter);
+		var playback = stageMixerStreamStrips(stageMixerReading.playback, 'playback', counter, w);
 		if (playback.length) { rack.append(stageMixerGroup('Playback', playback)); groups++; }
-		var recording = stageMixerStreamStrips(stageMixerReading.recording, 'recording', counter);
+		var recording = stageMixerStreamStrips(stageMixerReading.recording, 'recording', counter, w);
 		if (recording.length) { rack.append(stageMixerGroup('Recording', recording)); groups++; }
 	}
 
 	if (stageMixerPlan && stageMixerPlan.plan) {
 		var plan = stageMixerPlan.plan || {};
-		var sources = stageMixerSourceStrips(plan.sources || [], counter, engineAvailable);
+		var sources = stageMixerSourceStrips(plan.sources || [], counter, engineAvailable, w);
 		if (sources.length) { rack.append(stageMixerGroup('Patch sources', sources)); groups++; }
-		var routes = stageMixerRouteStrips(plan.routes || [], counter, engineAvailable);
+		var routes = stageMixerRouteStrips(plan.routes || [], counter, engineAvailable, w);
 		if (routes.length) { rack.append(stageMixerGroup('Patch routes', routes)); groups++; }
 	}
 
@@ -499,6 +535,12 @@ function stageMixerRender() {
 	}
 
 	container.append(rack);
+	// The rack's horizontal place belongs to this window.
+	if (st && st.scroll) { rack.scrollLeft(st.scroll); }
+	rack.on('scroll', function () {
+		var state = stageMixerState(w);
+		if (state) { state.scroll = this.scrollLeft; }
+	});
 }
 
 function stageMixerGroup(title, strips) {
@@ -769,7 +811,7 @@ $(document).on('pointerup pointercancel', function () {
 
 // --------------------------------------------------------------- strip data
 
-function stageMixerChannelStrips(reading, counter) {
+function stageMixerChannelStrips(reading, counter, win) {
 	var channels = (reading && reading.channels) || {};
 	var names = ['music', 'phone', 'alarm'];
 	Object.keys(channels).forEach(function (name) {
@@ -790,13 +832,13 @@ function stageMixerChannelStrips(reading, counter) {
 				min: 0, max: 100, step: 1, value: volume,
 				scale: stageMixerPercentScale, label: name,
 				onCommit: function (value) {
-					stageMixerWriteApp('channel', name, null, { volume: Math.round(value) });
+					stageMixerWriteApp('channel', name, null, { volume: Math.round(value) }, win);
 				},
 			},
 			mute: {
 				value: !!channel.muted,
 				onToggle: function (muted) {
-					stageMixerWriteApp('channel', name, null, { muted: muted ? 1 : 0 });
+					stageMixerWriteApp('channel', name, null, { muted: muted ? 1 : 0 }, win);
 				},
 			},
 		}));
@@ -804,7 +846,7 @@ function stageMixerChannelStrips(reading, counter) {
 	return strips;
 }
 
-function stageMixerAppStrips(reading, counter) {
+function stageMixerAppStrips(reading, counter, win) {
 	var apps = (reading && reading.apps) || [];
 	var strips = [];
 	apps.forEach(function (app) {
@@ -823,7 +865,7 @@ function stageMixerAppStrips(reading, counter) {
 				min: 0, max: 100, step: 25, value: volume,
 				scale: stageMixerPercentScale, label: name,
 				onCommit: function (value) {
-					stageMixerWriteApp('app', name, null, { volume: Math.round(value) });
+					stageMixerWriteApp('app', name, null, { volume: Math.round(value) }, win);
 				},
 			},
 		}));
@@ -831,7 +873,7 @@ function stageMixerAppStrips(reading, counter) {
 	return strips;
 }
 
-function stageMixerStreamStrips(streams, kind, counter) {
+function stageMixerStreamStrips(streams, kind, counter, win) {
 	var strips = [];
 	(streams || []).forEach(function (stream) {
 		var id = (stream && stream.id !== undefined && stream.id !== null) ? stream.id : '';
@@ -849,13 +891,13 @@ function stageMixerStreamStrips(streams, kind, counter) {
 				min: 0, max: 100, step: 1, value: volume,
 				scale: stageMixerPercentScale, label: label,
 				onCommit: function (value) {
-					stageMixerWriteApp(kind, null, id, { volume: Math.round(value) });
+					stageMixerWriteApp(kind, null, id, { volume: Math.round(value) }, win);
 				},
 			},
 			mute: {
 				value: !!(stream && stream.mute),
 				onToggle: function (muted) {
-					stageMixerWriteApp(kind, null, id, { muted: muted ? 1 : 0 });
+					stageMixerWriteApp(kind, null, id, { muted: muted ? 1 : 0 }, win);
 				},
 			},
 		}));
@@ -863,8 +905,9 @@ function stageMixerStreamStrips(streams, kind, counter) {
 	return strips;
 }
 
-function stageMixerSourceStrips(sources, counter, engineAvailable) {
+function stageMixerSourceStrips(sources, counter, engineAvailable, win) {
 	var strips = [];
+	var mixState = stageMixerState(win);
 	sources.forEach(function (source, index) {
 		var label = (source && (source.label || source.id))
 			|| (stageMixerT('Source') + ' ' + index);
@@ -884,7 +927,7 @@ function stageMixerSourceStrips(sources, counter, engineAvailable) {
 				onCommit: function (value) {
 					stageMixerWriteParam({
 						target: 'patch_source', source: index, name: 'gain', value: value,
-					});
+					}, win);
 				},
 			},
 			knobs: [{
@@ -893,18 +936,19 @@ function stageMixerSourceStrips(sources, counter, engineAvailable) {
 				onCommit: function (value) {
 					stageMixerWriteParam({
 						target: 'patch_source', source: index, name: 'gain', value: value,
-					});
+					}, win);
 				},
 			}],
 			mute: {
-				value: !!stageMixerSourceMute[key],
+				value: !!(mixState && mixState.sourceMute[key]),
 				disabled: !engineAvailable,
 				onToggle: function (muted) {
-					stageMixerSourceMute[key] = !!muted;
+					var state = stageMixerState(win);
+					if (state) { state.sourceMute[key] = !!muted; }
 					stageMixerWriteParam({
 						target: 'patch_source', source: index, name: 'mute',
 						value: muted ? 1 : 0,
-					});
+					}, win);
 				},
 			},
 		}));
@@ -912,7 +956,7 @@ function stageMixerSourceStrips(sources, counter, engineAvailable) {
 	return strips;
 }
 
-function stageMixerRouteStrips(routes, counter, engineAvailable) {
+function stageMixerRouteStrips(routes, counter, engineAvailable, win) {
 	var strips = [];
 	routes.forEach(function (route, index) {
 		var from = (route && route.from) || '';
@@ -931,7 +975,7 @@ function stageMixerRouteStrips(routes, counter, engineAvailable) {
 				min: 0, max: 1, step: 0.01, value: gain, disabled: !engineAvailable,
 				scale: stageMixerUnitScale, label: stageMixerT('Gain'),
 				onCommit: function (value) {
-					stageMixerWriteParam({ route: index, name: 'gain', value: value });
+					stageMixerWriteParam({ route: index, name: 'gain', value: value }, win);
 				},
 			},
 			knobs: [
@@ -939,14 +983,14 @@ function stageMixerRouteStrips(routes, counter, engineAvailable) {
 					control: 'gain', colour: 'cyan', label: stageMixerT('Gain'),
 					min: 0, max: 1, step: 0.01, value: gain, disabled: !engineAvailable,
 					onCommit: function (value) {
-						stageMixerWriteParam({ route: index, name: 'gain', value: value });
+						stageMixerWriteParam({ route: index, name: 'gain', value: value }, win);
 					},
 				},
 				{
 					control: 'pan', colour: 'blue', label: stageMixerT('Pan'),
 					min: -1, max: 1, step: 0.01, value: panValue, disabled: !engineAvailable,
 					onCommit: function (value) {
-						stageMixerWriteParam({ route: index, name: 'pan', value: value });
+						stageMixerWriteParam({ route: index, name: 'pan', value: value }, win);
 					},
 				},
 			],

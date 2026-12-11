@@ -17,8 +17,15 @@ function stageDeviceAdvanced(device) {
 	return advanced;
 }
 
-function stageOpenDeviceEditor(device) {
-	var scope = stageScope();
+function stageOpenDeviceEditor(device, win) {
+	var w = stageWindowBind(win);
+	var st = stageWindowFor(w);
+	if (st) {
+		st.editor = device
+			? { kind: 'device', name: device.name || '', room: device.room || '' }
+			: { kind: 'device', name: '', room: '' };
+	}
+	var scope = stageScope(w);
 	var editor = scope.find('.stage_device_editor');
 	scope.find('.stage_scene_editor').attr('hidden', 'hidden');
 	editor.removeAttr('hidden');
@@ -39,8 +46,9 @@ function stageOpenDeviceEditor(device) {
 	editor.find('.stage_device_name_input').trigger('focus');
 }
 
-function stageSaveDevice() {
-	var scope = stageScope();
+function stageSaveDevice(win) {
+	var w = stageWindowBind(win);
+	var scope = stageScope(w);
 	var editor = scope.find('.stage_device_editor');
 	var device = {
 		name: $.trim(editor.find('.stage_device_name_input').val()),
@@ -81,19 +89,26 @@ function stageSaveDevice() {
 		dataType: 'json',
 		data: { device: JSON.stringify(payload) }
 	}).done(function (response) {
+		stageWindowBind(w);
 		if (!response || !response.ok) {
 			stageEditorError(editor, (response && response.error) || stageT('The device could not be saved.'));
 			return;
 		}
 		editor.attr('hidden', 'hidden');
+		var st = stageWindowFor(w);
+		if (st) { st.editor = null; }
 		stageNote(stageT('Device saved.'));
-		stageLoad();
+		stageLoad(w);
 	}).fail(function () {
+		stageWindowBind(w);
 		stageEditorError(editor, stageT('The device could not be saved.'));
 	});
 }
 
-function stageCloseEditors() {
+function stageCloseEditors(win) {
+	stageWindowBind(win);
+	var st = stageWindowFor(win);
+	if (st) { st.editor = null; }
 	stageScope().find('.stage_scene_editor, .stage_device_editor').attr('hidden', 'hidden');
 }
 

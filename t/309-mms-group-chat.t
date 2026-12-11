@@ -84,14 +84,14 @@ like( $template, qr/thread="<%= \$rc->\{'thread'\} \|\| '' %>"/, 'the recent row
 
 # ---------------------------------------------------------------- the page
 my $chat_js = read_file("$root/public/js/manager/chat.js");
-like( $chat_js, qr/localStorage\.setItem\('mail_thread', thread\)/, 'opening a row remembers the group' );
+like( $chat_js, qr/mailPickSet\('thread', thread, src\)/, 'opening a row remembers the group' );
 like( $chat_js, qr/data\.mail_thread = thread/, 'and asks the reader for that group' );
-like( $chat_js, qr/localStorage\.setItem\('mail_thread', ''\)/, 'a person\'s appointment clears the group' );
+like( $chat_js, qr/mailPickSet\('thread', '', wind\)/, 'a person\'s appointment clears the group' );
 like( $chat_js, qr/return 'thread:' \+ thread/, 'the road chosen is remembered per group' );
 
 my $mailbox_js = read_file("$root/public/js/mailbox.js");
 like( $mailbox_js, qr/mail_thread: mail_thread/, 'the composer files on the group\'s thread' );
-like( $mailbox_js, qr/mail_thread: localStorage\.getItem\('mail_thread'\)/, 'the socket watches the group' );
+like( $mailbox_js, qr/mail_thread: st \? \(st\.thread \|\| ''\) : \(localStorage\.getItem\('mail_thread'\) \|\| ''\)/, 'the socket watches the group' );
 like( $mailbox_js, qr/if \(mail_thread\) \{/, 'a group\'s sender is a member, not the recipient' );
 
 # ---------------------------------------------------------------- the send

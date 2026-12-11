@@ -126,17 +126,17 @@ like($markup, qr/id="studio_media_import"[^\n]*hint="<%= &subs::ui\('Pick an aud
 	'the button says what it picks');
 like($markup, qr/id="studio_media_pick_status"[^\n]*role="status"/,
 	'the sheet has a live status line');
-like($media, qr/var studioMediaPick = \{ armed: false, channel: 1 \}/,
-	'the pick state has an armed flag and a channel');
-like($media, qr/studioMediaPick\.channel = Number\(studioSelectedChannel\) \|\| 1/,
+like($media, qr/var studioMediaPick = \{ armed: false, channel: 1, win: '' \}/,
+	'the pick state has an armed flag, a channel and its window');
+like($media, qr/studioMediaPick\.channel = Number\(view\.selectedChannel\) \|\| 1/,
 	'arming captures the selected channel');
-like($media, qr/\$\('#studio_media_import'\)\.attr\('aria-pressed', 'true'\)/,
+like($media, qr/studioPick\(w, '#studio_media_import'\)\.attr\('aria-pressed', 'true'\)/,
 	'arming presses the button');
 like($media, qr/panel\.addClass\('studio_media_picking'\)/,
 	'arming marks the sheet as picking');
 like($media, qr/Click an audio or video file to import it into Studio/,
 	'arming shows what to click');
-like($media, qr/\$\('#studio_media_import'\)\.attr\('aria-pressed', 'false'\)/,
+like($media, qr/studioPick\(w, '#studio_media_import'\)\.attr\('aria-pressed', 'false'\)/,
 	'disarming releases the button');
 
 # --- the capture handler ------------------------------------------------------
@@ -169,14 +169,14 @@ like($media, qr/e\.stopImmediatePropagation\(\)/,
 like($media, qr/'\/manager\/studio\/import'/, 'the pick posts to the import route');
 
 # --- the take -----------------------------------------------------------------
-like($media, qr/function studioMediaAddTake\(res, ch\)/, 'the take is added from the answer');
+like($media, qr/function studioMediaAddTake\(res, ch, win\)/, 'the take is added from the answer');
 like($media, qr/el\.className = 'studio_video'/, 'the take is a hidden media element');
 like($media, qr/el\.preload = 'auto'/, 'the element preloads its media');
 like($media, qr/import: \{ f: res\.f, type: res\.type \}/,
 	'the take remembers the file to save');
 like($media, qr/studioTakeRequestBuffer\(take\)/, 'the take asks for its buffer');
 like($media, qr/studioTakesChanged\(\)/, 'the take marks the song changed');
-like($media, qr/studioMediaRows\(\);/, 'the Media list is rebuilt');
+like($media, qr/studioMediaRows\([^)]*\);/, 'the Media list is rebuilt');
 like($media, qr/studioSelectedChannel = ch/, 'the imported take selects its channel');
 like($media, qr/Imported ' \+ \(response\.name \|\| 'the file'\) \+ ' into Track ' \+ ch/,
 	'the status names the imported file and track');
@@ -187,20 +187,20 @@ like($media, qr/Imported ' \+ \(response\.name \|\| 'the file'\) \+ ' into Track
 my ($success_block) = $media =~ /(success: function\(response\) \{[\s\S]*?\n\t\terror: function\(xhr\))/;
 ok(defined $success_block, 'the import success handler was found');
 $success_block = '' unless defined $success_block;
-like($success_block, qr/studioMediaAddTake\(response, ch\);/, 'the success handler adds the take');
-like($success_block, qr/studioMediaRows\(\);/, 'the success handler rebuilds the list');
+like($success_block, qr/studioMediaAddTake\(response, ch, w\);/, 'the success handler adds the take');
+like($success_block, qr/studioMediaRows\(w\);/, 'the success handler rebuilds the list');
 like($success_block, qr/studioMediaPickStatus\('Imported '/, 'the success handler shows the Imported status');
-like($success_block, qr/studioMediaPickStatus\('Imported '[\s\S]*?studioMediaPickDisarm\(\);/,
+like($success_block, qr/studioMediaPickStatus\('Imported '[\s\S]*?studioMediaPickDisarm\(w\);/,
 	'a successful import disarms after the Imported status');
-unlike($success_block, qr/studioMediaPickStatus\(''\)/,
+unlike($success_block, qr/studioMediaPickStatus\('', '', w\)/,
 	'a successful import leaves the Imported status visible');
 
 # --- the sheet stays open and Escape cancels ----------------------------------
 like($media, qr/\$\('body'\)\.addEventListener|pointerdown[\s\S]*?if \(studioMediaPick\.armed\) \{ return; \}/,
 	'an armed pick keeps the sheet open on an outside press');
-like($media, qr/keydown[\s\S]*?if \(studioMediaPick\.armed\) \{[\s\S]*?studioMediaPickDisarm\(\);[\s\S]*?return;[\s\S]*?studioMediaHide\(\);/,
+like($media, qr/keydown[\s\S]*?if \(studioMediaPick\.armed\) \{[\s\S]*?studioMediaPickDisarm\(studioMediaPick\.win\);[\s\S]*?return;[\s\S]*?studioMediaHide\(\);/,
 	'Escape cancels the pick before it hides the sheet');
-like($media, qr/studioMediaPickDisarm\(\);\s*\n\s*studioMediaPickStatus\(''\);\s*\n\s*studioMediaThumbClear\(\)/,
+like($media, qr/studioMediaPickDisarm\(w\);\s*\n\s*studioMediaPickStatus\('', '', w\);\s*\n\s*studioMediaThumbClear\(\)/,
 	'hiding the sheet clears an armed pick');
 
 # --- Save posts imports and adopts their uuids --------------------------------

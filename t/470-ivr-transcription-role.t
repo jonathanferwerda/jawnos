@@ -176,7 +176,7 @@ my $pane = read_file("$repo/templates/apps/phone.html.ep");
 like($pane, qr/id="phone_ivr_transcription"/, 'the IVR pane has the transcription select');
 like($pane, qr/Follow the shared transcription choice/, 'including the shared-choice option');
 my $js = read_file("$repo/public/js/manager/phone.js");
-like($js, qr/transcription:\s*\$\('#phone_app #phone_ivr_transcription'\)\.val\(\)/,
+like($js, qr/transcription:\s*jawnPhoneFind\('#phone_app #phone_ivr_transcription'\)\.val\(\)/,
 	'the pane posts the select with its save');
 like($js, qr{url: '/manager/phone/ivr'}, 'through the same route every IVR field uses');
 

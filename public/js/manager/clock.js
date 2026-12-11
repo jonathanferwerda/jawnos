@@ -8,21 +8,111 @@
 // the taskbar clock. Alarms and timers are server rows (routes under
 // /manager/clock) so they fire even with no window open; the stopwatch and the
 // world-clock list belong to the browser and live in localStorage.
+//
+// One Clock window, one view slot: the face it is on and the alarm it has
+// unfolded, keyed by the `.wind` id. Shared truth stays shared: the alarms and
+// timers are the server's rows, the ring card follows one house-wide ring, and
+// the house's time-machine moment (clothesline.js) is page-wide. Two windows
+// therefore show the same clock and the same ring, each on its own face.
+var jawnosClockWindows = {};
+var jawnosClockWindowCurrent = '';
 
 var jawnosClockOffset = 0;
-var jawnosClockState = null;
-var jawnosClockRinging = [];
-var jawnosClockRingingCurrent = null;
+var jawnosClockState = null;          // the server's shared state
+var jawnosClockRinging = [];          // the house's ring queue, shared
+var jawnosClockRingingCurrent = null; // the one card on screen, shared
 var jawnosClockPollTimer = null;
 var jawnosClockTickTimer = null;
 var jawnosClockObserver = null;
 var jawnosClockObserverTimer = null;
 var jawnosClockSaveTimers = {};
-var jawnosClockStopwatch = null;
-var jawnosClockWorld = null;
+var jawnosClockStopwatch = null;       // one stopwatch per browser, shared
+var jawnosClockWorld = null;           // one world-clock list, shared
 // The little arithmetic gate on the ring card: null when the alarm rings
 // plainly, otherwise { a, b, c, answer, solved }.
 var jawnosClockRingMath = null;
+
+function jawnosClockNewWindowState() {
+	return { id: '', tab: 'alarm', openAlarm: null, hydrated: false };
+}
+
+// Resolve the `.wind` a node lives in, or the window an id / timestamp names.
+function jawnosClockWind(el) {
+	var node = null;
+	if (el && el.jquery) { node = el[0] || null; }
+	else if (el && el.nodeType) { node = el; }
+	else if (typeof el === 'string' || typeof el === 'number') {
+		var key = String(el);
+		node = document.getElementById(key) || document.getElementById('window_' + key);
+	}
+	if (node) {
+		if (node.classList && node.classList.contains('wind')) { return $(node); }
+		var owner = node.closest ? node.closest('.wind') : null;
+		if (owner) { return $(owner); }
+	}
+	var script = document.currentScript;
+	if (script && script.closest) {
+		var own = script.closest('.wind');
+		if (own) { return $(own); }
+	}
+	return $();
+}
+
+// The Clock window in front, for an entry point handed no element.
+function jawnosClockFrontWindow() {
+	var pick = $();
+	var z = -Infinity;
+	$('.wind[app="clock"]').each(function() {
+		var v = $(this);
+		if (typeof jawnosWindowOnScreen === 'function' && !jawnosWindowOnScreen(this)) { return; }
+		var n = parseInt(v.css('z-index'), 10);
+		if (isNaN(n)) { n = 0; }
+		if (!pick.length || n >= z) { z = n; pick = v; }
+	});
+	return pick.length ? pick : $('.wind[app="clock"]').last();
+}
+
+// A restore appends the window and then calls the opener; prefer a Clock window
+// that has not been bound yet, then the one in front.
+function jawnosClockWindowFor(el) {
+	var w = jawnosClockWind(el);
+	if (w.length) { return w; }
+	var active = document.activeElement;
+	if (active) { w = jawnosClockWind(active); if (w.length) { return w; } }
+	var unready = $('.wind[app="clock"]').filter(function() {
+		return $(this).find('.clock_app').length && $(this).attr('data-clock-hydrated') != 'yes';
+	});
+	if (unready.length) { return unready.last(); }
+	return jawnosClockFrontWindow();
+}
+
+// The slot for one window, keyed by its `.wind` id.
+function jawnosClockSlot(win) {
+	var w = jawnosClockWind(win);
+	var id = w.length ? (w.attr('id') || '') : '';
+	if (!id) { return null; }
+	if (!jawnosClockWindows[id]) {
+		var st = jawnosClockNewWindowState();
+		st.id = id;
+		jawnosClockWindows[id] = st;
+	}
+	jawnosClockWindowCurrent = id;
+	return jawnosClockWindows[id];
+}
+
+// A selector inside one window. A leading `#` uses the window element's own
+// query, because two windows repeat the inner ids on purpose.
+function jawnosClockSelect(win, selector) {
+	var w = jawnosClockWind(win);
+	if (!w.length) { return $(); }
+	if (String(selector).charAt(0) === '#') { return $(w[0].querySelectorAll(selector)); }
+	return w.find(selector);
+}
+
+function jawnosClockWindowIdFromHtml(html) {
+	var match = /id=["'](window_\d+)["']/.exec(String(html || ''));
+	return match ? match[1] : '';
+}
 
 function jawnosClockEsc(value) {
 	return $('<div>').text(value === undefined || value === null ? '' : String(value)).html();
@@ -80,30 +170,40 @@ function jawnosClockNow() {
 	return Date.now() + jawnosClockOffset;
 }
 
-function jawnosClockApp() {
+function jawnosClockApp(win) {
+	var w = jawnosClockWind(win);
+	if (w.length) { return w.find('.clock_app'); }
+	if (win !== undefined) { return $(); }
+	// No window named: every open face, which only the render-all paths want.
 	return $('.clock_app');
 }
 
-function jawnosClockActiveTab() {
-	var app = jawnosClockApp().first();
-	return app.length ? (app.attr('data-clock-tab') || 'alarm') : 'alarm';
+function jawnosClockActiveTab(win) {
+	var app = jawnosClockApp(win).first();
+	if (!app.length) {
+		var slot = jawnosClockSlot(win);
+		return slot ? slot.tab : 'alarm';
+	}
+	return app.attr('data-clock-tab') || 'alarm';
 }
 
 // Open the Clock window on one of its four faces. A window already open is
 // brought forward and switched rather than replaced, so the stopwatch keeps
-// running across a visit to the alarm list.
+// running across a visit to the alarm list. The window is resolved by its
+// `.wind` id so two Clock windows each keep their own face.
 function jawnosClockOpen(tab) {
 	tab = tab || 'alarm';
 	var existing = $('.wind[app="clock"]');
 	if (existing.length) {
-		if (existing.attr('visible') != 'yes') {
-			existing.show().attr('visible', 'yes');
-			if (typeof windowDimensionSetter == 'function') { windowDimensionSetter(existing); }
+		var win = jawnosClockWindowFor();
+		if (win.attr('visible') != 'yes') {
+			win.show().attr('visible', 'yes');
+			if (typeof windowDimensionSetter == 'function') { windowDimensionSetter(win); }
 		}
-		if (typeof topLevelNow == 'function') { topLevelNow(existing); }
-		existing.attr('data-clock-explicit', 'yes');
-		jawnosClockTab(tab);
-		jawnosClockFill();
+		if (typeof topLevelNow == 'function') { topLevelNow(win); }
+		jawnosClockApp(win).attr('data-clock-explicit', 'yes');
+		jawnosClockTab(tab, win);
+		jawnosClockFill(win);
 		return;
 	}
 	$.ajax({
@@ -112,41 +212,55 @@ function jawnosClockOpen(tab) {
 		data: { window_maker: 'yes', tab: tab, timestamp: Date.now() },
 		success: function (response) {
 			if (!response) { return; }
+			var id = jawnosClockWindowIdFromHtml(response);
 			windowMaker(response);
-			$('.wind[app="clock"]').attr('data-clock-explicit', 'yes');
-			jawnosClockTab(tab);
-			jawnosClockFill();
+			var win = id ? $('#' + id) : jawnosClockWindowFor();
+			jawnosClockApp(win).attr('data-clock-explicit', 'yes');
+			jawnosClockTab(tab, win);
+			jawnosClockFill(win);
 		}
 	});
 }
 
 // The face a person last used is remembered by this browser, so a window that
 // the manager rebuilds (a timer that starts an appointment redraws it) comes
-// back on the face that was open instead of on Alarm.
-function jawnosClockTabRemembered() {
-	try { return localStorage.getItem('jawnos_clock_tab') || ''; } catch (e) { return ''; }
+// back on the face that was open instead of on Alarm. One page-wide key while a
+// single Clock is open; one key per window once a second is open.
+function jawnosClockTabKey(win) {
+	var w = jawnosClockWind(win);
+	return ($('.wind[app="clock"]').length > 1 && w.length)
+		? 'jawnos_clock_tab_' + w.attr('id') : 'jawnos_clock_tab';
 }
 
-function jawnosClockTabRemember(tab) {
-	try { localStorage.setItem('jawnos_clock_tab', tab || 'alarm'); } catch (e) {}
+function jawnosClockTabRemembered(win) {
+	try { return localStorage.getItem(jawnosClockTabKey(win)) || ''; } catch (e) { return ''; }
 }
 
-function jawnosClockTab(tab) {
+function jawnosClockTabRemember(tab, win) {
+	try { localStorage.setItem(jawnosClockTabKey(win), tab || 'alarm'); } catch (e) {}
+}
+
+function jawnosClockTab(tab, win) {
 	tab = tab || 'alarm';
-	jawnosClockTabRemember(tab);
-	jawnosClockApp().each(function () {
-		var app = $(this);
-		app.attr('data-clock-tab', tab);
-		app.find('.clock_tab').each(function () {
+	var w = jawnosClockWindowFor(win);
+	var app = jawnosClockApp(w);
+	if (!app.length) { return; }
+	var slot = jawnosClockSlot(w);
+	if (slot) { slot.tab = tab; }
+	jawnosClockTabRemember(tab, w);
+	app.each(function () {
+		var face = $(this);
+		face.attr('data-clock-tab', tab);
+		face.find('.clock_tab').each(function () {
 			var selected = $(this).attr('data-clock-tab') == tab;
 			$(this).toggleClass('selected', selected).attr('aria-selected', selected ? 'true' : 'false');
 		});
-		app.find('.clock_panel').each(function () {
+		face.find('.clock_panel').each(function () {
 			$(this).toggleClass('selected', $(this).attr('data-clock-panel') == tab);
 		});
 	});
-	if (tab == 'stopwatch') { jawnosClockRenderStopwatch(); }
-	if (tab == 'world') { jawnosClockRenderWorld(); }
+	if (tab == 'stopwatch') { jawnosClockRenderStopwatch(w); }
+	if (tab == 'world') { jawnosClockRenderWorld(w); }
 }
 
 $(document).on('click', '#clock_toggle, .clock_nav_item[data-clock-open]', function (e) {
@@ -157,34 +271,37 @@ $(document).on('click', '#clock_toggle, .clock_nav_item[data-clock-open]', funct
 });
 
 $(document).on('click', '.clock_tab', function () {
-	jawnosClockTab($(this).attr('data-clock-tab'));
+	jawnosClockTab($(this).attr('data-clock-tab'), jawnosClockWindowFor(this));
 });
 
 // ---------------------------------------------------------------- hydrating
 // A window opened now, or restored from the taskbar, is filled here. The server
 // draws the first pass; this makes the stopwatch and the world clock appear and
-// keeps the live data fresh.
-function jawnosClockFill() {
-	jawnosClockApp().each(function () {
-		var app = $(this);
-		if (app.attr('data-clock-hydrated') == 'yes') { return; }
-		app.attr('data-clock-hydrated', 'yes');
-		var tab = app.attr('data-clock-tab') || 'alarm';
-		// A window the manager built on its own (a reload, or a redraw after an
-		// appointment) has no explicit choice, so it opens on the face last used.
-		if (app.attr('data-clock-explicit') != 'yes') {
-			tab = jawnosClockTabRemembered() || tab;
-		}
-		jawnosClockStopwatchLoad();
-		jawnosClockWorldLoad();
-		jawnosClockTab(tab);
-		jawnosClockRefresh(true);
-	});
+// keeps the live data fresh. Each `.wind` is filled on its own.
+function jawnosClockFill(win) {
+	var w = jawnosClockWindowFor(win);
+	var app = jawnosClockApp(w);
+	if (!app.length) { return; }
+	if (app.attr('data-clock-hydrated') == 'yes') { return; }
+	var slot = jawnosClockSlot(w);
+	app.attr('data-clock-hydrated', 'yes');
+	if (slot) { slot.hydrated = true; }
+	var tab = (slot && slot.tab) || app.attr('data-clock-tab') || 'alarm';
+	// A window the manager built on its own (a reload, or a redraw after an
+	// appointment) has no explicit choice, so it opens on the face last used.
+	if (app.attr('data-clock-explicit') != 'yes') {
+		tab = jawnosClockTabRemembered(w) || tab;
+	}
+	jawnosClockStopwatchLoad();
+	jawnosClockWorldLoad();
+	jawnosClockTab(tab, w);
+	jawnosClockRefresh(true);
 }
 
 function jawnosClockHydrateAll() {
-	jawnosClockApp().each(function () {
-		if ($(this).attr('data-clock-hydrated') != 'yes') { jawnosClockFill(); }
+	$('.clock_app').each(function () {
+		var w = jawnosClockWind(this);
+		if (w.length && $(this).attr('data-clock-hydrated') != 'yes') { jawnosClockFill(w); }
 	});
 }
 
@@ -344,16 +461,18 @@ function jawnosClockAppLabel(app) {
 var jawnosClockApps = [];
 var jawnosClockAppTarget = null;
 
-function jawnosClockAppsMenu() {
-	var menu = $('#clock_app_menu');
+function jawnosClockAppsMenu(win) {
+	var w = jawnosClockWind(win);
+	var menu = w.length ? w.find('#clock_app_menu').first() : $('#clock_app_menu');
 	if (!menu.length) {
-		menu = $('<div id="clock_app_menu" role="listbox"></div>').appendTo(document.body);
+		menu = $('<div id="clock_app_menu" role="listbox"></div>');
+		(w.length ? w : $(document.body)).append(menu);
 	}
 	return menu;
 }
 
 function jawnosClockAppsFill(input) {
-	var menu = jawnosClockAppsMenu();
+	var menu = jawnosClockAppsMenu(input);
 	var term = (input.val() || '').toLowerCase();
 	var chosen = input.attr('data-app') || '';
 	var html = '';
@@ -376,7 +495,7 @@ function jawnosClockAppsShow(input) {
 	if (!input || !input.length) { return; }
 	jawnosClockAppTarget = input;
 	jawnosClockAppsFill(input);
-	var menu = jawnosClockAppsMenu();
+	var menu = jawnosClockAppsMenu(input);
 	menu.addClass('open');
 	var r = input[0].getBoundingClientRect();
 	var room = $(window).height() - r.bottom - 12;
@@ -389,8 +508,9 @@ function jawnosClockAppsShow(input) {
 }
 
 function jawnosClockAppsHide() {
+	var input = jawnosClockAppTarget;
 	jawnosClockAppTarget = null;
-	jawnosClockAppsMenu().removeClass('open');
+	jawnosClockAppsMenu(input).removeClass('open');
 }
 
 $(document).on('focus click', '.clock_alarm_app, .clock_timer_app', function () {
@@ -459,10 +579,10 @@ $(document).on('keydown', '.clock_alarm_app, .clock_timer_app', function (e) {
 });
 
 // ------------------------------------------------------------------ alarms
-// One alarm is open at a time; the header is the strip a person scans - time,
-// name and the machines that carry it - and the body is the editors.
-var jawnosClockOpenAlarm = null;
-
+// One alarm is open in a window at a time; the header is the strip a person
+// scans - time, name and the machines that carry it - and the body is the
+// editors. The open alarm is per window (in its slot), so two Clock windows may
+// unfold different rows.
 function jawnosClockAlarmHeadDevicesHtml(alarm, state) {
 	var machines = alarm.machines || [];
 	var delivered = alarm.delivered || {};
@@ -506,13 +626,13 @@ function jawnosClockNfcVisibility(row, state) {
 	field.find('.clock_alarm_nfc_action').toggle(on);
 }
 
-function jawnosClockAlarmHtml(alarm, state) {
+function jawnosClockAlarmHtml(alarm, state, open_uuid) {
 	var days = alarm.days || [];
 	var has_days = days.length > 0;
 	var enabled = alarm.enabled ? 1 : 0;
 	var snooze_until = parseInt(alarm.snooze_until || 0, 10) || 0;
 	var snoozed = snooze_until > jawnosClockNow();
-	var open = (jawnosClockOpenAlarm && jawnosClockOpenAlarm == alarm.uuid) ? ' open' : '';
+	var open = (open_uuid && open_uuid == alarm.uuid) ? ' open' : '';
 	var letters = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 	var html = '';
 	html += '<div class="clock_alarm' + (enabled ? '' : ' off') + (snoozed ? ' snoozed' : '') + open + '" data-uuid="' + jawnosClockEsc(alarm.uuid) + '" data-enabled="' + enabled + '">';
@@ -588,23 +708,28 @@ function jawnosClockAlarmHtml(alarm, state) {
 }
 
 function jawnosClockRenderAlarms(state) {
-	var app = jawnosClockApp().first();
-	if (!app.length) { return; }
-	var focused = document.activeElement && $(document.activeElement).closest('.clock_app .clock_alarm').length
-		&& /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
-	if (focused) { return; }
-	var list = app.find('.clock_alarm_list');
-	var alarms = state.alarms || [];
-	var html = '';
-	$.each(alarms, function (i, alarm) { html += jawnosClockAlarmHtml(alarm, state); });
-	if (!alarms.length) {
-		html = '<div class="clock_empty">' + jawnosClockEsc(jawnosT('No alarms yet - add one and it will be waiting for you here.')) + '</div>';
-	}
-	list.html(html);
-	list.find('.clock_alarm').each(function () { jawnosClockNfcVisibility($(this), state); });
-	app.find('.clock_count').first().text(alarms.length + '/' + (state.max || 10));
-	var add = app.find('.clock_add_alarm');
-	add.prop('disabled', alarms.length >= (state.max || 10));
+	jawnosClockApp().each(function () {
+		var app = $(this);
+		// Skip only the window whose alarm editor has focus; a second window still
+		// follows the shared state.
+		var focused = document.activeElement && app[0].contains(document.activeElement)
+			&& /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
+		if (focused) { return; }
+		var slot = jawnosClockSlot(jawnosClockWind(app));
+		var open_uuid = slot ? slot.openAlarm : null;
+		var list = app.find('.clock_alarm_list');
+		var alarms = state.alarms || [];
+		var html = '';
+		$.each(alarms, function (i, alarm) { html += jawnosClockAlarmHtml(alarm, state, open_uuid); });
+		if (!alarms.length) {
+			html = '<div class="clock_empty">' + jawnosClockEsc(jawnosT('No alarms yet - add one and it will be waiting for you here.')) + '</div>';
+		}
+		list.html(html);
+		list.find('.clock_alarm').each(function () { jawnosClockNfcVisibility($(this), state); });
+		app.find('.clock_count').first().text(alarms.length + '/' + (state.max || 10));
+		var add = app.find('.clock_add_alarm');
+		add.prop('disabled', alarms.length >= (state.max || 10));
+	});
 }
 
 function jawnosClockAlarmData(row) {

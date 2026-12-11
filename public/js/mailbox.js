@@ -31,6 +31,190 @@ function mailArrival(data) {
 	mailDotSet(data ? data['message'] : '');
 }
 
+// ---- one window, one view ---------------------------------------------------
+// Mailbox, Email, Chat and Pen are four faces of one renderer, so their view
+// state lives here too. Each window's view - the selected conversation, folder,
+// search, sort, scroll and open panels - is kept in a slot keyed by the `.wind`
+// id (`window_<timestamp>`), the only id unique when two windows are open: the
+// inner ids (#mail, #mailbox, #mail_sidebar, ...) repeat in every window, so
+// every lookup is made inside the window the caller resolved. The account and
+// its socket, a message's server record, the contact/person record and the send
+// itself are page-wide and stay shared (see mailPickSet).
+var mailWindows = {};
+var mailCurrent = '';
+
+function mailNewState() {
+	return {
+		id: '', app: '',
+		section: '', folder: 'inbox',
+		contact: '', phone: '', thread: '', picker: '',
+		search: '', sortBy: 'date', sortDir: 'desc',
+		sidebar: null, readerOpen: false, listScroll: 0, topLoad: 0,
+		openPanels: {}, attachments: [], compose: null,
+		loadingMore: 0, selection: {}, dragUuids: [], searchTimer: null,
+		loraLoaded: false, pinned: true, autoScrollUntil: 0
+	};
+}
+
+function mailIsApp(app) {
+	return app == 'mailbox' || app == 'email' || app == 'chat' || app == 'pen';
+}
+
+// The `.wind` a node lives in, or the window an id / timestamp names. Nothing
+// here falls back to the document for an inner id: two windows repeat them.
+function mailWind(el) {
+	var node = null;
+	if (el && el.jquery) { node = el[0] || null; }
+	else if (el && el.nodeType) { node = el; }
+	else if (typeof el === 'string' || typeof el === 'number') {
+		var key = String(el);
+		node = document.getElementById(key) || document.getElementById('window_' + key);
+	}
+	if (node) {
+		if (node.classList && node.classList.contains('wind')) { return $(node); }
+		var owner = node.closest ? node.closest('.wind') : null;
+		if (owner) { return $(owner); }
+	}
+	var script = document.currentScript;
+	if (script && script.closest) {
+		var own = script.closest('.wind');
+		if (own) { return $(own); }
+	}
+	return $();
+}
+
+// The mail window in front, for an entry point handed no element.
+function mailFrontWindow() {
+	var pick = $();
+	var z = -Infinity;
+	$('.wind[app="mailbox"], .wind[app="email"], .wind[app="chat"], .wind[app="pen"]').each(function() {
+		var v = $(this);
+		if (typeof jawnosWindowOnScreen === 'function' && !jawnosWindowOnScreen(this)) { return; }
+		var n = parseInt(v.css('z-index'), 10);
+		if (isNaN(n)) { n = 0; }
+		if (!pick.length || n >= z) { z = n; pick = v; }
+	});
+	return pick.length ? pick : $('.wind[app="mailbox"], .wind[app="email"], .wind[app="chat"], .wind[app="pen"]').last();
+}
+
+function mailWindowFor(el) {
+	var w = mailWind(el);
+	if (w.length) { return mailIsApp(w.attr('app') || '') ? w : $(); }
+	var active = document.activeElement;
+	if (active) {
+		w = mailWind(active);
+		if (w.length && mailIsApp(w.attr('app') || '')) { return w; }
+	}
+	return mailFrontWindow();
+}
+
+// One window's slot. The first read seeds the window's own view from the markup
+// it was rendered with, so one window behaves exactly as before; a second window
+// reads its own markup, never the other's.
+function mailState(win) {
+	var w = mailWind(win);
+	if (!w.length && win === undefined) { w = mailFrontWindow(); }
+	var id = w.length ? (w.attr('id') || '') : '';
+	if (!id) { return null; }
+	if (!mailWindows[id]) {
+		var st = mailNewState();
+		st.id = id;
+		st.app = w.attr('app') || '';
+		var root = $(w[0].querySelector('#mail'));
+		st.section = root.find('.mail_subsection.active').first().attr('section') || (st.app == 'email' ? 'email' : st.app == 'pen' ? 'pen' : '');
+		st.folder = root.find('.email_folder_button.selected').first().attr('button') || 'inbox';
+		st.sortBy = root.find('#email_sort_by').val() || 'date';
+		st.sortDir = root.find('#email_sort_dir').attr('dir') || 'desc';
+		st.search = root.find('#email_search').val() || '';
+		st.contact = localStorage.getItem('mail_contact') || '';
+		st.phone = localStorage.getItem('mail_phone') || '';
+		st.thread = localStorage.getItem('mail_thread') || '';
+		st.picker = localStorage.getItem('mail_picker') || '';
+		var sb = localStorage.getItem(mailChoiceKey('mail_sidebar', w));
+		st.sidebar = (sb == 'on') ? true : (sb == 'off') ? false : null;
+		mailWindows[id] = st;
+	}
+	mailCurrent = id;
+	return mailWindows[id];
+}
+
+// A selector inside one window. A leading `#` uses the window element's own
+// query, because two windows repeat the inner ids on purpose.
+function mailSelect(win, selector) {
+	var w = mailWind(win);
+	if (!w.length) { return $(); }
+	if (selector.charAt(0) === '#') { return $(w[0].querySelectorAll(selector)); }
+	return w.find(selector);
+}
+
+// The window's own #mail, or the standalone homepage/store form (there is no
+// .wind there). Never call $('#mail') directly in the mail family.
+function mailRoot(el) {
+	var w = mailWind(el);
+	if (!w.length && (el === undefined || el === null)) { w = mailFrontWindow(); }
+	if (w.length && mailIsApp(w.attr('app') || '')) { return $(w[0].querySelector('#mail')); }
+	return $('#mail').first();
+}
+
+// A scoped lookup that also serves the standalone homepage/store mailbox.
+function mailQuery(el, selector) {
+	var w = mailWind(el);
+	if (!w.length && (el === undefined || el === null)) { w = mailFrontWindow(); }
+	if (w.length && mailIsApp(w.attr('app') || '')) { return mailSelect(w, selector); }
+	return $('#mail').first().find(selector);
+}
+
+// The window id inside a rendered shell string (window_maker's id is numeric).
+function mailWindowIdFromHtml(html) {
+	var match = /id=["'](window_\d+)["']/.exec(String(html || ''));
+	return match ? match[1] : '';
+}
+
+// A remembered view is one page-wide key while a single window of the app is
+// open, and one key per window once a second is open, so two views never
+// overwrite each other's scroll, search or open panels.
+function mailChoiceKey(base, win) {
+	var w = mailWind(win);
+	var app = w.length ? (w.attr('app') || '') : '';
+	return (app && $('.wind[app="' + app + '"]').length > 1) ? (base + '_' + w.attr('id')) : base;
+}
+
+// A copy of a view for a window born from another (a section switch or a
+// settings change opens a new shell): the shared selection carries over, the
+// ephemeral panels, selection and timers do not.
+function mailCloneState(st, id) {
+	var copy = {};
+	for (var k in st) { if (Object.prototype.hasOwnProperty.call(st, k)) { copy[k] = st[k]; } }
+	copy.id = id || st.id;
+	copy.openPanels = {};
+	copy.selection = {};
+	copy.dragUuids = [];
+	copy.searchTimer = null;
+	copy.compose = null;
+	copy.readerOpen = false;
+	copy.listScroll = 0;
+	copy.topLoad = 0;
+	return copy;
+}
+
+// The selected conversation for the window in hand. The account (mail_email)
+// stays shared - it is the mailbox's own address, not a view - and the socket
+// and the send read the active window's selection.
+function mailPick(field, el) {
+	var st = mailState(mailWindowFor(el));
+	return st ? (st[field] || '') : (localStorage.getItem('mail_' + field) || '');
+}
+
+// Write the selection back to the window AND to the shared keys: one socket and
+// one send serve the page, so they follow the window in hand. The messages and
+// the people themselves are server records and stay shared.
+function mailPickSet(field, value, el) {
+	var st = mailState(mailWindowFor(el));
+	if (st) { st[field] = (value === undefined || value === null) ? '' : value; }
+	if (value === undefined || value === null || value === '') { localStorage.removeItem('mail_' + field); }
+	else { localStorage.setItem('mail_' + field, String(value)); }
+}
+
 // Which mail app's window is open. A panel it rebuilds has to stay that app's:
 // a scoped app carries no section switcher, so losing the scope on a folder
 // switch would hand the umbrella back to the wrong window.
@@ -45,72 +229,104 @@ function mailAppScope() {
 // Where a letter is read: the Email app owns a pane of its own (#mail_reader,
 // opened over the list with a Back button); every other mail window keeps the
 // window drawer. One dispatcher so the handlers below stay app-agnostic.
-function mailReaderOpen(app, html) {
-	if (app == 'email' && typeof emailReaderOpen == 'function' && $('#mail_reader').length) { emailReaderOpen(html); return; }
+function mailReaderOpen(app, html, el) {
+	if (app == 'email' && typeof emailReaderOpen == 'function' && mailQuery(el, '#mail_reader').length) { emailReaderOpen(html, el); return; }
 	windowDrawerOpener(app, html);
 }
-function mailReaderClose(app) {
-	if (app == 'email' && typeof emailReaderClose == 'function' && $('#mail_reader').length) { emailReaderClose(); return; }
+function mailReaderClose(app, el) {
+	if (app == 'email' && typeof emailReaderClose == 'function' && mailQuery(el, '#mail_reader').length) { emailReaderClose(el); return; }
 	windowDrawerCloser(app);
 }
 
-function mailMaker(incomingData, app) {
+function mailMaker(incomingData, app, el) {
 	if (!incomingData) { incomingData = {}; }
 	var jData = JSON.stringify(incomingData);
 	console.log(jData);
 	// The caller passes its app; with none, the umbrella answers. (It cannot be
 	// inferred from mailAppScope(): with both an Email and a Mailbox window open
 	// that returns "email" whichever one is being refreshed.)
+	// A start-menu press names no node: it opens a new window from the shared
+	// selection. A command from inside a window names it, so the render keeps
+	// that window's conversation and section.
+	var win = $();
+	if (el !== undefined && el !== null) {
+		win = mailWindowFor(el);
+		if (win.length) { app = app || (win.attr('app') || ''); }
+	}
+	else if (app) {
+		win = $('.wind[app="' + app + '"]').last();
+	}
 	app = app || '';
 	var url = '/manager/mailbox';
 	if (app == 'email' || app == 'chat' || app == 'pen') { url = '/manager/' + app; }
 	var timestamp = Date.now();
-	var firstMsg = $($('.mailbox_message')[0]);
+	var firstMsg = mailQuery(el, '.mailbox_message').first();
 	if(incomingData['scroll'] == 1) {
 		url = '/manager/mail/scroll';
 		timestamp = firstMsg.attr('timestamp');
 	}
 
-	var picked = localStorage.getItem('mail_picker');
-	var contact_uuid = localStorage.getItem('mail_contact');
-	var mail_phone = localStorage.getItem('mail_phone');
-	var mail_email = localStorage.getItem('mail_email');
+	var st = mailState(win);
+	if (st) {
+		// the section and folder this window is switching to are part of its view
+		$.each(incomingData['settings'] || [], function(i, s) {
+			if (s['setting'] == 'subsection') { st.section = s['value']; }
+			if (s['setting'] == 'email_folder_selection') { st.folder = s['value']; }
+		});
+		if (incomingData['sidebar'] !== undefined) { st.sidebar = incomingData['sidebar'] == 1; }
+	}
+	var picked = st ? st.picker : (localStorage.getItem('mail_picker') || '');
+	var contact_uuid = st ? st.contact : (localStorage.getItem('mail_contact') || '');
+	var mail_phone = st ? st.phone : (localStorage.getItem('mail_phone') || '');
+	// the account is the house's own address, shared by every mail window
+	var mail_email = localStorage.getItem('mail_email') || '';
 	// a group MMS is read by the phone's thread id; without it the refresh would
 	// reopen the one thread of whoever spoke last
-	var mail_thread = localStorage.getItem('mail_thread') || '';
+	var mail_thread = st ? st.thread : (localStorage.getItem('mail_thread') || '');
 	$.ajax({
 		url: url,
 		type: 'GET',
-		data: { window_maker: 'yes', timestamp: timestamp, email: mail_email, phone: mail_phone, mail_contact: contact_uuid, mail_thread: mail_thread, picker: picked, incoming_data: jData, scope: mailAppScope() },
+		data: { window_maker: 'yes', timestamp: timestamp, email: mail_email, phone: mail_phone, mail_contact: contact_uuid, mail_thread: mail_thread, picker: picked, incoming_data: jData, scope: app },
 		success: function(response) {
 			if (incomingData['scroll'] != 1) {
+				var fresh_id = mailWindowIdFromHtml(response);
 				windowMaker(response);
+				var fresh = fresh_id ? $('#' + fresh_id) : $('.wind[app="' + app + '"]').last();
+				// a window born from this one's section switch or settings change
+				// inherits its conversation and folder; a start-menu press starts from
+				// the shared selection the server rendered
+				if (st && fresh.length && fresh_id) { mailWindows[fresh_id] = mailCloneState(st, fresh_id); }
+				mailState(fresh);
 				windowDrawerCloser(app || 'mailbox');
-				mailWebSocketStart();
-				mailScrollBottom('load');
+				mailWebSocketStart(fresh);
+				mailScrollBottom('load', fresh);
 				mailDotClear();
 				// Chat's designed surface: the rail, the transport pill and the
 				// emoji/SMS counter are rebuilt with the window, so let its own
 				// file catch up after the insert.
-				if (typeof chatDressMessages === 'function') { chatDressMessages(); }
-				if (typeof chatTransportOptions === 'function') { chatTransportOptions(); }
-				if (typeof updateChatSmsCount === 'function') { updateChatSmsCount(); }
+				if (typeof chatDressMessages === 'function') { chatDressMessages(fresh); }
+				if (typeof chatTransportOptions === 'function') { chatTransportOptions(fresh); }
+				if (typeof updateChatSmsCount === 'function') { updateChatSmsCount(fresh); }
 			}
 			else {
 				var mb = $(response.contents).find('#mailbox');
 				var nm = mb.html();
-				$('#mailbox').prepend(nm);
+				mailQuery(el, '#mailbox').prepend(nm);
 				if (response.mail.length == 30) {
-					$('#mailbox').scrollTop(firstMsg.position().top + $('#mailbox').height() - firstMsg.height());
+					var box = mailQuery(el, '#mailbox');
+					box.scrollTop(firstMsg.position().top + box.height() - firstMsg.height());
 				}
 			}
-			mailScroll = { topLoad: 0 };
+			if (st) { st.topLoad = 0; }
 			if (incomingData['scroll'] != 1) {
-				if ($('#mail').hasClass('chat_shell') && typeof chatRailApply === 'function') {
-					chatRailApply();
+				var target = fresh_id ? $('#' + fresh_id) : mailWindowFor(el);
+				var root = mailRoot(target);
+				var tst = mailState(target);
+				if (root.hasClass('chat_shell') && typeof chatRailApply === 'function') {
+					chatRailApply(target);
 				}
-				else if (localStorage.getItem('mail_sidebar') == 'on') {
-					$('#mail_hamburger').trigger('click');
+				else if (tst && tst.sidebar) {
+					root.find('#mail_hamburger').trigger('click');
 				}
 			}
 		}, error: function (response) {  }
@@ -118,22 +334,26 @@ function mailMaker(incomingData, app) {
 }
 
 $(document).on('click', '#mail_hamburger', function() {
-	var mh = $(this);
-	var ml = $('#mail_sidebar');
-	var c = $('#conversation');
+	var el = this;
+	var win = mailWindowFor(el);
+	var st = mailState(win);
+	var root = mailRoot(el);
+	var ml = mailQuery(el, '#mail_sidebar');
+	var c = mailQuery(el, '#conversation');
 	var status = 'on';
 
-	if ($('#mail').hasClass('chat_shell')) {
+	if (root.hasClass('chat_shell')) {
 		// Chat is a two-pane app on a wide screen: the hamburger opens and
 		// closes the conversation rail, but never hides the thread itself. On a
 		// phone the rail is a drawer, so the same press puts every list away.
 		var open = !ml.is(':visible');
 		ml.toggle(open);
 		c.show();
-		localStorage.setItem('mail_sidebar', open ? 'on' : 'off');
-		$('#mail_hamburger').attr('aria-expanded', open ? 'true' : 'false');
-		if (open && typeof chatScrollRestore === 'function') { chatScrollRestore(); }
-		mailScrollBottom('load');
+		if (st) { st.sidebar = open; }
+		localStorage.setItem(mailChoiceKey('mail_sidebar', win), open ? 'on' : 'off');
+		root.find('#mail_hamburger').attr('aria-expanded', open ? 'true' : 'false');
+		if (open && typeof chatScrollRestore === 'function') { chatScrollRestore(win); }
+		mailScrollBottom('load', win);
 		return;
 	}
 
@@ -146,40 +366,47 @@ $(document).on('click', '#mail_hamburger', function() {
 		ml.show();
 		c.hide();
 	}
-	localStorage.setItem('mail_sidebar', status);
-	mailScrollBottom('load');
+	if (st) { st.sidebar = (status == 'on'); }
+	localStorage.setItem(mailChoiceKey('mail_sidebar', win), status);
+	mailScrollBottom('load', win);
 });
 
 
 
-function mail_picker() {
+function mail_picker(el) {
 	var picker = {};
-	if ($('.mail_picker').is(':visible')) {
-		$('.mail_picker').each(function(i,v) {
+	var win = mailWindowFor(el);
+	var st = mailState(win);
+	if (mailQuery(el, '.mail_picker').is(':visible')) {
+		mailQuery(el, '.mail_picker').each(function(i,v) {
 			picker[$(v).attr('group')] = $(v).val();
 		});
 		var picked = JSON.stringify(picker);
+		if (st) { st.picker = picked; }
 		localStorage.setItem('mail_picker', picked);
 	}
-	else if ($('.mail_list_picker').is(':visible')) {
-		var uuid = $('.mail_list[chosen="yes"]').attr('uuid');
-		$('.mail_list_selection[uuid="' + uuid +'"]').each(function(i,v) {
+	else if (mailQuery(el, '.mail_list_picker').is(':visible')) {
+		var uuid = mailQuery(el, '.mail_list[chosen="yes"]').attr('uuid');
+		mailQuery(el, '.mail_list_selection[uuid="' + uuid + '"]').each(function(i,v) {
 			picker[$(v).attr('group')] = $(v).attr('sc');
 		});
 		var picked = JSON.stringify(picker);
+		if (st) { st.picker = picked; }
 		localStorage.setItem('mail_picker', picked);
 	}
 	else {
-		picker = JSON.parse(localStorage.getItem('mail_picker')) || {};
+		picker = JSON.parse(st ? (st.picker || 'null') : localStorage.getItem('mail_picker')) || {};
 	}
 	return picker;
 }
 
 $(document).on('click', '#mail_toggle', function() {
-	if (!$('#mail').is(':visible')) {
+	var el = this;
+	var root = mailRoot(el);
+	if (!root.is(':visible')) {
 		$(this).css({ 'border': 'solid', 'border-radius': '10px', 'border-color':'red' });
 		var timestamp = Date.now();
-		var picked = JSON.stringify(mail_picker());
+		var picked = JSON.stringify(mail_picker(el));
 		var cx_uuid = $(this).attr('cx_uuid');
 		$.ajax({
 			url: '/mail/homepage_form',
@@ -188,10 +415,10 @@ $(document).on('click', '#mail_toggle', function() {
 				timestamp: timestamp, picker: picked, mail_contact: cx_uuid
 			},
 			success: function(response) {
-				$('#mail').html(response).show();
+				root.html(response).show();
 				mailWebSocketStart();
 				$('#mail_toggle').css({ 'border': 'none' });
-				$('.mail_contact_input').each(function(i,v) {
+				root.find('.mail_contact_input').each(function(i,v) {
 					var setting = $(v).attr('id');
 					var value = localStorage.getItem(setting);
 					$(this).val(value);
@@ -200,7 +427,7 @@ $(document).on('click', '#mail_toggle', function() {
 		});
 	}
 	else {
-		$('#mail').hide();
+		root.hide();
 	}
 });
 
@@ -239,7 +466,7 @@ $(document).on('click', '.email_config_server_add', function() {
 // has approved the account at the provider.
 $(document).on('click', '.email_oauth_connect', function() {
 	var uuid = $(this).attr('uuid');
-	var status = $('.email_oauth_status[uuid="' + uuid + '"]');
+	var status = mailQuery(this, '.email_oauth_status[uuid="' + uuid + '"]');
 	status.text('asking the provider…');
 	$.post('/manager/mail/email/oauth/start', { uuid: uuid }, function(r) {
 		if (r.result != 'ok') { status.text(r.message || 'could not start'); return; }
@@ -264,7 +491,7 @@ $(document).on('click', '.email_config_server_delete', function() {
 			type: 'POST',
 			data: { uuid: uuid },
 			success: function(response) {
-				$('.email_server_config[uuid="' + uuid + '"]').remove();
+				mailQuery(a, '.email_server_config[uuid="' + uuid + '"]').remove();
 			}
 		});
 	}
@@ -307,7 +534,7 @@ $(document).on('click', '.email_config_template_delete', function() {
 
 $(document).on('click','.email_config_folder_view_toggle', function() {
 	var uuid = $(this).attr('uuid');
-	var folders = $('.email_config_folder_view[uuid="' + uuid + '"]');
+	var folders = mailQuery(this, '.email_config_folder_view[uuid="' + uuid + '"]');
 	if (folders.is(':visible')) {
 		folders.hide();
 	}
@@ -344,7 +571,7 @@ $(document).on('change', '.email_server_setting', function() {
 		type: 'POST',
 		data: { setting: setting, subsetting: subsetting, folder: folder, value: value, uuid: uuid },
 		success: function(response) {
-			$('.email_server_setting[uuid="' + uuid + '"], .email_server_settings[uuid="' + uuid + '"]').each(function(i,v) {
+			mailQuery(set, '.email_server_setting[uuid="' + uuid + '"], .email_server_settings[uuid="' + uuid + '"]').each(function(i,v) {
 				set.attr('uuid', response.uuid);
 			});
 		}
@@ -434,6 +661,7 @@ $(document).on('change', '.email_template_select', function() {
 
 $(document).on('click', '.email_message', function(e) {
 	if (!$(e.target).hasClass('email_deleter') && !$(e.target).hasClass('email_star') && !$(e.target).hasClass('email_check') && !$(e.target).closest('.email_check_cell').length) {
+		var el = this;
 		var uuid = $(this).attr('uuid');
 		var app = $(this).closest('.wind').attr('app');
 		$.ajax({
@@ -441,7 +669,7 @@ $(document).on('click', '.email_message', function(e) {
 			type: 'GET',
 			data: { uuid: uuid },
 			success: function(response) {
-				mailReaderOpen(app, response.html);
+				mailReaderOpen(app, response.html, el);
 			}
 		});
 	}
@@ -457,32 +685,37 @@ $(document).on('click', '#email_receive', function() {
 		data: {},
 		success: function(response) {
 			b.text(button_text);
-			$('#email_configure').replaceWith(response.html);
+			mailQuery(b, '#email_configure').replaceWith(response.html);
 		}
 	});
 });
 
 $(document).on('click', '#email_compose', function() {
 
-	var ec = $(this);
 	var app = $(this).closest('.wind').attr('app');
-	emailCompose(app);
+	emailCompose(app, null, this);
 });
 
 $(document).on('click', '.email_draft_change', function() {
 	var app = $(this).closest('.wind').attr('app');
 	var direction = $(this).attr('direction');
-	emailCompose(app);
+	emailCompose(app, null, this);
 });
 
-function emailCompose(app,draft_selection) {
+function emailCompose(app, draft_selection, el) {
+	// the account is shared; the compose draft is this window's own
 	var email = localStorage.getItem('mail_email');
 	$.ajax({
 		url: '/manager/mail/email/compose',
 		type: 'GET',
 		data: { email: email, app: app, draft_selection: draft_selection },
 		success: function(response) {
-			mailReaderOpen(app, response.html);
+			var st = mailState(mailWindowFor(el));
+			if (st) {
+				st.readerOpen = true;
+				st.compose = $('<div></div>').append(response.html).find('.email_compose_form').attr('uuid') || st.compose;
+			}
+			mailReaderOpen(app, response.html, el);
 		}
 	});
 }
@@ -493,7 +726,9 @@ $(document).on('click', '.email_discard', function() {
 	if (uuid) {
 		mailDeleteMessage(uuid);
 	}
-	mailReaderClose($(this).closest('.wind').attr('app'));
+	var st = mailState(mailWindowFor(this));
+	if (st) { st.compose = null; st.readerOpen = false; }
+	mailReaderClose($(this).closest('.wind').attr('app'), this);
 });
 
 function mailDeleteMessage(uuid) {
@@ -505,11 +740,14 @@ function mailDeleteMessage(uuid) {
 }
 
 $(document).on('keyup, change', '.email_compose_input', function() {
+	var src = this;
 	var input = $(this);
 	var app = $(this).closest('.wind').attr('app');
 	var form = input.closest('.email_compose_form');
+	var st = mailState(mailWindowFor(this));
+	if (st) { clearTimeout(st.composeTimer); }
 	clearTimeout(emailComposeTimeout);
-	emailComposeTimeout = setTimeout(function() {
+	var saveDraft = setTimeout(function() {
 		var browser_tab_id = sessionStorage.getItem('browser_tab_id') || bti;
 		var timestamp = Date.now();
 		var uuid = input.closest('.email_compose_form').attr('uuid');
@@ -555,6 +793,7 @@ $(document).on('keyup, change', '.email_compose_input', function() {
 			}
 		});
 	}, 400);
+	if (st) { st.composeTimer = saveDraft; } else { emailComposeTimeout = saveDraft; }
 });
 
 $(document).on('click', '.delete_email_attachment', function() {
@@ -564,9 +803,9 @@ $(document).on('click', '.delete_email_attachment', function() {
 	var armed = b.attr('armed');
 	if (armed == 'yes') {
 		b.addClass('superactive');
-		$('.email_attachment[uuid="' + uuid + '"]').remove();
-		$('.email_compose_input').trigger('keyup');
-		$('.email_attachment_embed[uuid="' + uuid + '"]').remove();
+		mailQuery(this, '.email_attachment[uuid="' + uuid + '"]').remove();
+		mailQuery(this, '.email_compose_input').trigger('keyup');
+		mailQuery(this, '.email_attachment_embed[uuid="' + uuid + '"]').remove();
 	}
 	else {
 		b.attr('armed', 'yes');
@@ -586,14 +825,15 @@ $(document).on('click', '.email_attachment_toggle', function() {
 	var form = et.closest('.email_compose_form');
 	var d = form.find('.email_attachment_dialog');
 	var app = et.closest('.wind').attr('app');
-	if (!emailAttachmentAdder[app]) {
-		emailAttachmentAdder[app] = {};
+	var win_id = (mailWind(et).attr('id') || app);
+	if (!emailAttachmentAdder[win_id]) {
+		emailAttachmentAdder[win_id] = {};
 	}
 	var selected = et.hasClass('selected');
 
 	if (selected) {
 		et.removeClass('selected');
-		clearInterval(emailAttachmentAdder[app]['interval']);
+		clearInterval(emailAttachmentAdder[win_id]['interval']);
 		d.html('').hide();
 	} else {
 		et.addClass('selected');
@@ -654,6 +894,7 @@ $(document).on('keyup change input', '.email_compose_input', function() {
 });
 
 $(document).on('click', '.email_send', function() {
+	var src = this;
 	var form = $(this).closest('.email_compose_form');
 	var app = $(this).closest('.wind').attr('app');
 	if (form.attr('sending') != 'sending') {
@@ -709,7 +950,9 @@ $(document).on('click', '.email_send', function() {
 					'filter': 'grayscale(0)'
 				});
 				if (response == 'success') {
-					mailReaderClose(app);
+					var st = mailState(mailWindowFor(src));
+					if (st) { st.readerOpen = false; st.compose = null; }
+					mailReaderClose(app, src);
 				}
 			}
 		});
@@ -720,12 +963,12 @@ $(document).on('click', '.email_send', function() {
 });
 
 $(document).on('click', '#send_it', function() {
-	sendIt();
+	sendIt(this);
 });
 
 $(document).on('keyup', '#message', function(e) {
 	if (e.keyCode == 13) {
-		sendIt();
+		sendIt(this);
 	}
 });
 
@@ -789,50 +1032,54 @@ function mailDeleteMessageArmer(b) {
 	}
 }
 
-function sendIt() {
+function sendIt(el) {
 	var timestamp = Date.now();
-	var msg = $('#message').val();
-	var project = $('#mail_project_picker').val() || 'general';
-	var picked = JSON.stringify(mail_picker());
-	var section = $('.mail_subsection.active').attr('section') || '';
+	var win = mailWindowFor(el);
+	var st = mailState(win);
+	var msg = mailQuery(el, '#message').val();
+	var project = mailQuery(el, '#mail_project_picker').val() || 'general';
+	var picked = JSON.stringify(mail_picker(el));
+	var section = mailQuery(el, '.mail_subsection.active').attr('section') || '';
 
 	localStorage.getItem('mail_name');
 	var mail_contact;
 	var phone;
 	var email;
 	var conversation_uuid;
-	var mail_thread = localStorage.getItem('mail_thread') || '';
-	if ($('.mail_subsection.active').attr('section') == 'pen') {
+	var mail_thread = st ? st.thread : (localStorage.getItem('mail_thread') || '');
+	if (section == 'pen') {
 		mail_contact = 'pen';
-		conversation_uuid = $('.chatbot_configure.selected').attr('uuid');
+		conversation_uuid = mailQuery(el, '.chatbot_configure.selected').attr('uuid');
 		picked = {};
 	}
-	else if ($('.mail_subsection.active').attr('section') == 'sms') {
-		phone = localStorage.getItem('mail_phone');
+	else if (section == 'sms') {
+		phone = st ? st.phone : localStorage.getItem('mail_phone');
 		picked = {};
 		mail_contact = undefined;
 	}
-	else if ($('.mail_subsection.active').attr('section') == 'email') {
+	else if (section == 'email') {
+		// the account is the same address every window sends from
 		email = localStorage.getItem('mail_email');
 		picked = {};
 		mail_contact = undefined;
 	}
-	else if ( $('.mail_subsection.active').attr('section') == 'tickets' ) {
-		mail_contact = localStorage.getItem('mail_contact');
+	else if ( section == 'tickets' ) {
+		mail_contact = st ? st.contact : localStorage.getItem('mail_contact');
 		picked = {};
 		
 	}
 	// Chat's transport dropdown: one conversation per person, the transport just
 	// names the road. A message that travels by sms is still filed on the
 	// person's thread; the number only marks which road it took.
-	var transport = ($('#mail_transport').length && $('#mail_transport').is(':visible')) ? $('#mail_transport').val() : '';
+	var transport_el = mailQuery(el, '#mail_transport');
+	var transport = (transport_el.length && transport_el.is(':visible')) ? transport_el.val() : '';
 	if (transport) {
-		mail_contact = localStorage.getItem('mail_contact') || '';
+		mail_contact = (st ? st.contact : localStorage.getItem('mail_contact')) || '';
 		picked = {};
 		if (transport == 'sms') {
 			// a person may keep more than one line: the dropdown offers sms once per
 			// number, and the chosen option names the number this text goes to
-			phone = $('#mail_transport option[value="sms"]:selected').attr('data-line') || localStorage.getItem('mail_phone') || '';
+			phone = transport_el.find('option[value="sms"]:selected').attr('data-line') || (st ? st.phone : localStorage.getItem('mail_phone')) || '';
 		}
 	}
 	// A group MMS belongs to the phone's thread, and goes to everyone on it: the
@@ -854,6 +1101,7 @@ function sendIt() {
 		picked = {};
 	}
 	var browser_tab_id = sessionStorage.getItem('browser_tab_id') || bti;
+	var attachments = st ? st.attachments : mailAttachments;
 	var m = JSON.stringify({
 		msg: msg,
 		mail_contact: mail_contact,
@@ -867,17 +1115,18 @@ function sendIt() {
 		picker: picked,
 		conversation_uuid: conversation_uuid,
 		// the paperclip's files ride the message; on the sms road they go as an MMS
-		attachments: mailAttachments
+		attachments: attachments
 	});
 	mailws.send(m);
-	$('#message').val('');
-	$('#message').trigger('click');
-	mailAttachments = [];
-	$('#mail_attachments').empty();
+	mailQuery(el, '#message').val('');
+	mailQuery(el, '#message').trigger('click');
+	if (st) { st.attachments = []; } else { mailAttachments = []; }
+	mailQuery(el, '#mail_attachments').empty();
 
 }
 
 var mailws = undefined;
+var mailwsWindow = '';
 var mailwsInterval;
 var mailwsLastAnswer = 0;
 var mailwsSignature = '';
@@ -934,9 +1183,11 @@ function mailAttachmentChip(att) {
 		'</span>';
 }
 $(document).on('click', '#mail_paperclip', function() {
-	$('#mail_attachment_input').trigger('click');
+	mailQuery(this, '#mail_attachment_input').trigger('click');
 });
 $(document).on('change', '#mail_attachment_input', function() {
+	var src = this;
+	var st = mailState(mailWindowFor(src));
 	var input = this;
 	$.each(input.files, function(i, f) {
 		var formData = new FormData();
@@ -956,8 +1207,8 @@ $(document).on('change', '#mail_attachment_input', function() {
 				$.each(file, function(i, a) {
 					a.name = f.name;
 					a.mime = f.type;
-					mailAttachments.push(a);
-					$('#mail_attachments').append(mailAttachmentChip(a));
+					if (st) { st.attachments.push(a); } else { mailAttachments.push(a); }
+					mailQuery(src, '#mail_attachments').append(mailAttachmentChip(a));
 				});
 			}
 		});
@@ -966,7 +1217,10 @@ $(document).on('change', '#mail_attachment_input', function() {
 });
 $(document).on('click', '.mail_attachment_remove', function() {
 	var uuid = $(this).closest('.mail_attachment_chip').attr('uuid');
-	mailAttachments = mailAttachments.filter(function(a) { return a.uuid !== uuid; });
+	var st = mailState(mailWindowFor(this));
+	var list = st ? st.attachments : mailAttachments;
+	list = list.filter(function(a) { return a.uuid !== uuid; });
+	if (st) { st.attachments = list; } else { mailAttachments = list; }
 	$(this).closest('.mail_attachment_chip').remove();
 });
 // the echo of each heartbeat is the proof the socket is alive; a dead one
@@ -978,27 +1232,30 @@ var last_mail_message = '';
 // watches a phone number, an email address, a contact, the pen or the social
 // construct chain. A guest has no sections and the server gives those sockets
 // their ticket, so nothing needs to be sent for them.
-function mailAddressGrabber() {
-	var section = $('.mail_subsection.active').attr('section');
+function mailAddressGrabber(el) {
+	var win = mailWindowFor(el);
+	var st = mailState(win);
+	var section = mailQuery(el, '.mail_subsection.active').attr('section');
 	var address = {
 		section: section || 'guest',
-		picker: JSON.stringify(mail_picker()),
+		picker: JSON.stringify(mail_picker(el)),
 		mail_contact: '',
 		phone: '',
+		// the account is the shared mailbox address, not a window's view
 		email: '',
-		mail_thread: localStorage.getItem('mail_thread') || ''
+		mail_thread: st ? (st.thread || '') : (localStorage.getItem('mail_thread') || '')
 	};
 	if (section == 'pen') {
 		address.mail_contact = 'pen';
 	}
 	else if (section == 'sms') {
-		address.phone = localStorage.getItem('mail_phone') || '';
+		address.phone = st ? (st.phone || '') : (localStorage.getItem('mail_phone') || '');
 	}
 	else if (section == 'email') {
 		address.email = localStorage.getItem('mail_email') || '';
 	}
 	else if (section == 'tickets') {
-		address.mail_contact = localStorage.getItem('mail_contact') || '';
+		address.mail_contact = st ? (st.contact || '') : (localStorage.getItem('mail_contact') || '');
 	}
 	else if (section == 'lora') {
 		// the lora thread is a contact of its own, so the socket hears its
@@ -1008,14 +1265,15 @@ function mailAddressGrabber() {
 	}
 	// Chat's transport dropdown: the socket watches the person's thread whatever
 	// the transport, so a reply on any road arrives on the one conversation.
-	var transport = ($('#mail_transport').length && $('#mail_transport').is(':visible')) ? $('#mail_transport').val() : '';
+	var transport_el = mailQuery(el, '#mail_transport');
+	var transport = (transport_el.length && transport_el.is(':visible')) ? transport_el.val() : '';
 	if (transport) {
 		address.section = 'tickets';
-		address.mail_contact = localStorage.getItem('mail_contact') || '';
-		address.phone = (transport == 'sms') ? (localStorage.getItem('mail_phone') || '') : '';
+		address.mail_contact = st ? (st.contact || '') : (localStorage.getItem('mail_contact') || '');
+		address.phone = (transport == 'sms') ? (st ? (st.phone || '') : (localStorage.getItem('mail_phone') || '')) : '';
 		// the group's socket is the phone's thread, so a member's reply lands
 		// in the group and not in their one-to-one thread
-		address.mail_thread = localStorage.getItem('mail_thread') || '';
+		address.mail_thread = st ? (st.thread || '') : (localStorage.getItem('mail_thread') || '');
 		if (section == 'lora' || transport == 'lora') {
 			address.mail_contact = 'lora';
 			address.phone = '';
@@ -1024,10 +1282,15 @@ function mailAddressGrabber() {
 	return address;
 }
 
+// One socket serves the page (step 4 of the recipe): it follows the window in
+// front, and the messages and people it carries are server records, shared.
 function mailWebSocketStart() {
 
 	var timestamp = Date.now();
 	var address = mailAddressGrabber();
+	// the socket serves the window in front; the extraction harness runs this
+	// body with no window layer, so the guard keeps it a pure rule there
+	if (typeof mailFrontWindow === 'function') { mailwsWindow = String((mailFrontWindow().attr('id')) || ''); }
 	var signature = JSON.stringify(address);
 	// A different conversation is a new socket on its own schedule.
 	if (signature != mailwsSignature) {
@@ -1075,7 +1338,7 @@ function mailWebSocketStart() {
 			else {
 
 				var decrypteds = [];
-				$('.mailbox_message[decrypted="no"]').each(function(i,v) {
+				mailQuery(mailwsWindow, '.mailbox_message[decrypted="no"]').each(function(i,v) {
 					decrypteds.push($(v).attr('uuid'));
 				});
 
@@ -1098,17 +1361,17 @@ function mailWebSocketStart() {
 				if (!uuid) {
 					uuid = $('<div>').html(data.envelope).find('.mailbox_message').attr('uuid');
 				}
-				var existing = uuid ? $('.mailbox_message[uuid="' + uuid + '"]') : $();
+				var existing = uuid ? mailQuery(mailwsWindow, '.mailbox_message[uuid="' + uuid + '"]') : $();
 				if (existing.length > 0) {
 					existing.replaceWith(data.envelope);
 				}
 				else {
-					$('#mailbox').append(data.envelope);
+					mailQuery(mailwsWindow, '#mailbox').append(data.envelope);
 				}
 			}
-			if (typeof chatDressMessages === 'function') { chatDressMessages(); }
-			mailScrollBottom();
-			if (typeof chatKeepPinned === 'function') { chatKeepPinned(); }
+			if (typeof chatDressMessages === 'function') { chatDressMessages(mailwsWindow); }
+			mailScrollBottom(undefined, mailwsWindow);
+			if (typeof chatKeepPinned === 'function') { chatKeepPinned(mailwsWindow); }
 			last_mail_message = Date.now();
 			appointment_chron();
 		}
@@ -1117,24 +1380,24 @@ function mailWebSocketStart() {
 			// envelope rendered by the server
 			$.each(data.messages, function(i,v) {
 				if (v.envelope) {
-					$('#mailbox').append(v.envelope);
+					mailQuery(mailwsWindow, '#mailbox').append(v.envelope);
 				}
 				last_mail_message = Date.now();
 			});
-			if (typeof chatDressMessages === 'function') { chatDressMessages(); }
-			mailScrollBottom();
-			if (typeof chatKeepPinned === 'function') { chatKeepPinned(); }
+			if (typeof chatDressMessages === 'function') { chatDressMessages(mailwsWindow); }
+			mailScrollBottom(undefined, mailwsWindow);
+			if (typeof chatKeepPinned === 'function') { chatKeepPinned(mailwsWindow); }
 			appointment_chron();
 		}
 		else if (data.type == 'writing') {
 			console.log(data);
 			
 			if (data['mail_contact'] == 'assistant') {
-				$('.assistant_content[uuid="' + data.uuid + '"]').html(data.all_text);
+				mailQuery(mailwsWindow, '.assistant_content[uuid="' + data.uuid + '"]').html(data.all_text);
 			} else {
-				$('.mailbox_message_contents[uuid="' + data.uuid + '"]').html(data.all_text);
-				mailScrollBottom();
-				if (typeof chatKeepPinned === 'function') { chatKeepPinned(); }
+				mailQuery(mailwsWindow, '.mailbox_message_contents[uuid="' + data.uuid + '"]').html(data.all_text);
+				mailScrollBottom(undefined, mailwsWindow);
+				if (typeof chatKeepPinned === 'function') { chatKeepPinned(mailwsWindow); }
 			}
 		}
 
@@ -1219,75 +1482,86 @@ function mailSocketClose() {
 }
 
 
-function mailScrollBottom(type) {
-	var lastMsg =	$($('.mailbox_message')[$('.mailbox_message').length - 1]);
-	var firstMsg = $($('.mailbox_message')[0]);
-	var currentScroll = $('#mailbox').scrollTop();
-	if ($('#mailbox').is(':visible') && $('.mailbox_message').length > 0) {
-		if (($('#mailbox').height() - lastMsg.position().top) >= -5 || type == 'load') {
-			$('#mailbox').scrollTop(lastMsg.position().top + lastMsg.height() + $('#mailbox').scrollTop() + 40000);
+function mailScrollBottom(type, el) {
+	var msgs = mailQuery(el, '.mailbox_message');
+	var lastMsg = msgs.last();
+	var box = mailQuery(el, '#mailbox');
+	if (box.is(':visible') && msgs.length > 0) {
+		if ((box.height() - lastMsg.position().top) >= -5 || type == 'load') {
+			box.scrollTop(lastMsg.position().top + lastMsg.height() + box.scrollTop() + 40000);
 		}
 	}
 }
 
 $(document).on('mousewheel touchmove scroll', '#mailbox', function() {
-	var lastMsg =	$($('.mailbox_message')[$('.mailbox_message').length - 1]);
-	var firstMsg = $($('.mailbox_message')[0]);
+	var el = this;
+	var win = mailWindowFor(el);
+	var st = mailState(win);
+	var firstMsg = mailQuery(el, '.mailbox_message').first();
 	
-	if (firstMsg.position().top > -1 && firstMsg.position().top < 0.1 && mailScroll['topLoad'] == 0) {
-		mailScroll['topLoad'] = 1;
-		mailMaker({ 'scroll': 1, 'firstTime': firstMsg.attr('timestamp') });
+	if (firstMsg.position().top > -1 && firstMsg.position().top < 0.1 && (!st || st.topLoad == 0)) {
+		if (st) { st.topLoad = 1; } else { mailScroll['topLoad'] = 1; }
+		mailMaker({ 'scroll': 1, 'firstTime': firstMsg.attr('timestamp') }, null, el);
 	}
 });
 
 $(document).on('click', '.mail_contact', function() {
+	var src = this;
 	var timestamp = Date.now();
 	var uuid;
 	uuid = $(this).attr('uuid');
-	if (typeof chatScrollSave === 'function') { chatScrollSave(); }
-	if (typeof chatRailAutoClose === 'function') { chatRailAutoClose(); }
-	localStorage.setItem('mail_contact', uuid);
-	localStorage.removeItem('mail_phone');
+	if (typeof chatScrollSave === 'function') { chatScrollSave(src); }
+	if (typeof chatRailAutoClose === 'function') { chatRailAutoClose(src); }
+	mailPickSet('contact', uuid, src);
+	mailPickSet('phone', '', src);
 
 	var name = $(this).attr('name');
 	var contact_name = $(this).attr('contact_name');
 
-	var picked = JSON.stringify(mail_picker());
+	var picked = JSON.stringify(mail_picker(src));
 	$.ajax({
 		url: '/manager/mail/contact',
 		type: 'GET',
 		data: { timestamp: timestamp, mail_contact: uuid, name: name, uuid: uuid, picker: picked },
 		success: function(response) {
+			var fresh_id = mailWindowIdFromHtml(response.html);
 			windowMaker(response.html);
+			var fresh = fresh_id ? $('#' + fresh_id) : mailWindowFor(src);
+			mailState(fresh);
 			mailWebSocketStop();	
-			$('.mail_contact[uuid="' + uuid + '"]').addClass('active');
-			mailScrollBottom('load');
-			if (typeof chatRailApply === 'function') { chatRailApply(); }
+			mailQuery(fresh, '.mail_contact[uuid="' + uuid + '"]').addClass('active');
+			mailScrollBottom('load', fresh);
+			if (typeof chatRailApply === 'function') { chatRailApply(fresh); }
 		}
 	});
 });
 
 $(document).on('click', '.mail_phone', function() {
+	var src = this;
 	var timestamp = Date.now();
 	var phone = $(this).attr('phone');
-	if (typeof chatScrollSave === 'function') { chatScrollSave(); }
-	if (typeof chatRailAutoClose === 'function') { chatRailAutoClose(); }
+	if (typeof chatScrollSave === 'function') { chatScrollSave(src); }
+	if (typeof chatRailAutoClose === 'function') { chatRailAutoClose(src); }
 	$.ajax({
 		url: '/manager/mail/phone',
 		type: 'GET',
 		data: { phone: phone, timestamp: timestamp },
 		success: function(response) {
+			var fresh_id = mailWindowIdFromHtml(response.html);
 			windowMaker(response.html);
-			localStorage.setItem('mail_phone', phone);
-			mailScrollBottom('load');
-			mailScroll = { topLoad: 0 };
-			if (typeof chatRailApply === 'function') { chatRailApply(); }
+			var fresh = fresh_id ? $('#' + fresh_id) : mailWindowFor(src);
+			mailPickSet('phone', phone, fresh);
+			var st = mailState(fresh);
+			if (st) { st.topLoad = 0; }
+			mailScrollBottom('load', fresh);
+			if (typeof chatRailApply === 'function') { chatRailApply(fresh); }
 			mailWebSocketStop();
 		}
 	});
 });
 
 $(document).on('click', '.mail_email', function() {
+	var src = this;
 	var timestamp = Date.now();
 	var email = $(this).attr('email');
 	$.ajax({
@@ -1295,11 +1569,15 @@ $(document).on('click', '.mail_email', function() {
 		type: 'GET',
 		data: { email: email, timestamp: timestamp },
 		success: function(response) {
+			var fresh_id = mailWindowIdFromHtml(response.html);
 			windowMaker(response.html);
-			localStorage.removeItem('mail_phone');
+			var fresh = fresh_id ? $('#' + fresh_id) : mailWindowFor(src);
+			mailPickSet('phone', '', fresh);
+			// the account itself is shared; the view that follows it is this window's
 			localStorage.setItem('mail_email', email);
-			mailScrollBottom('load');
-			mailScroll = { topLoad: 0 };
+			var st = mailState(fresh);
+			if (st) { st.topLoad = 0; }
+			mailScrollBottom('load', fresh);
 			mailWebSocketStop();
 		}
 	});
@@ -1320,19 +1598,22 @@ function mailSectionOpen(email, timestamp, done) {
 		data: { email: email, timestamp: timestamp },
 		success: function(response) {
 			windowMaker(response.html);
-			localStorage.removeItem('mail_phone');
+			var fresh = $('#window_' + timestamp);
+			mailPickSet('phone', '', fresh);
+			// the account itself is shared
 			localStorage.setItem('mail_email', email);
-			mailScrollBottom('load');
-			mailScroll = { topLoad: 0 };
+			var st = mailState(fresh);
+			if (st) { st.topLoad = 0; }
+			mailScrollBottom('load', fresh);
 			mailWebSocketStop();
-			if (typeof done == 'function') { done(); }
+			if (typeof done == 'function') { done(fresh); }
 		}
 	});
 }
 
 function mailOpener(uuid, email) {
 	var timestamp = Date.now();
-	var reveal = function() { setTimeout(function() { mailMessageReveal(uuid); }, 300); };
+	var reveal = function(fresh) { setTimeout(function() { mailMessageReveal(uuid, fresh); }, 300); };
 	if ($('.wind[app="mailbox"]').length > 0) {
 		mailSectionOpen(email, timestamp, reveal);
 	}
@@ -1351,24 +1632,25 @@ function mailOpener(uuid, email) {
 	}
 }
 
-function mailMessageReveal(uuid) {
+function mailMessageReveal(uuid, el) {
 	if (!uuid) { return; }
-	var m = $('.mailbox_message[uuid="' + uuid + '"]');
+	var m = mailQuery(el, '.mailbox_message[uuid="' + uuid + '"]');
 	if (m.length == 0) { return; }
-	var scroller = $('#mailbox');
+	var scroller = mailQuery(el, '#mailbox');
 	scroller.scrollTop(scroller.scrollTop() + m.position().top - 80);
 	m.stop(true, true).css({ 'background-color': 'yellow' });
 	setTimeout(function() { m.css({ 'background-color': '' }); }, 2500);
 }
 
 $(document).on('change', '.mail_picker', function() {
+	var src = this;
 	var picker = $(this);
 	var val = picker.val();
 	var group = picker.attr('group');
-	localStorage.removeItem('mail_contact');
-	localStorage.removeItem('mail_phone');
-	var picked = JSON.stringify(mail_picker());
-	$('.mail_contact.active').removeClass('active');
+	mailPickSet('contact', '', src);
+	mailPickSet('phone', '', src);
+	var picked = JSON.stringify(mail_picker(src));
+	mailQuery(src, '.mail_contact.active').removeClass('active');
 	var timestamp = Date.now();
 	var idata = { 'sidebar': 1 };
 	var jData = JSON.stringify(idata);
@@ -1377,16 +1659,20 @@ $(document).on('change', '.mail_picker', function() {
 		type: 'GET',
 		data: { timestamp: timestamp, picker: picked, incoming_data: jData },
 		success: function(response) {
+			var fresh_id = mailWindowIdFromHtml(response.html);
 			windowMaker(response.html);
+			var fresh = fresh_id ? $('#' + fresh_id) : mailWindowFor(src);
+			mailState(fresh);
 			mailWebSocketStop();
-			mailScrollBottom('load');
+			mailScrollBottom('load', fresh);
 		}
 	});
 });
 
 $(document).on('click', '#mail_picker_default', function() {
+	var el = this;
 	var lastV;
-	$('.mail_picker').each(function(i,v) {
+	mailQuery(el, '.mail_picker').each(function(i,v) {
 		var value = $(v).find('option[default="yes"]').attr('value');
 		$(v).val(value);
 		lastV = $(v);
@@ -1402,7 +1688,7 @@ $(document).on('click', '#mail_public_toggle', function() {
 	$.ajax({
 		url: '/manager/mail/public_channel',
 		type: 'POST',
-		data: { picker: JSON.stringify(mail_picker()), timestamp: Date.now() },
+		data: { picker: JSON.stringify(mail_picker(this)), timestamp: Date.now() },
 		success: function(response) {
 			if (response && response.public) { b.attr('public', 'yes').text('Advertised'); }
 			else { b.attr('public', 'no').text('Advertise'); }
@@ -1413,17 +1699,17 @@ $(document).on('click', '#mail_public_toggle', function() {
 // Tuning a channel: the picker is remembered first, then the thread is rebuilt
 // for the new address. In the manager the window is remade; on the homepage and
 // the store the mailbox form is fetched into #mail instead.
-function mailDialReload() {
-	if (typeof windowMaker == 'function' && $('#mailbox').is(':visible')) {
-		mailMaker();
+function mailDialReload(el) {
+	if (typeof windowMaker == 'function' && mailQuery(el, '#mailbox').is(':visible')) {
+		mailMaker(null, null, el);
 		return;
 	}
 	$.ajax({
 		url: '/mail/homepage_form',
 		type: 'GET',
-		data: { timestamp: Date.now(), picker: JSON.stringify(mail_picker()), mail_contact: '' },
+		data: { timestamp: Date.now(), picker: JSON.stringify(mail_picker(el)), mail_contact: '' },
 		success: function(response) {
-			$('#mail').html(response).show();
+			mailRoot(el).html(response).show();
 			mailWebSocketStart();
 		}
 	});
@@ -1431,26 +1717,26 @@ function mailDialReload() {
 
 $(document).on('click', '.mail_public_channel', function() {
 	var channel = $(this);
-	localStorage.setItem('mail_picker', channel.attr('picker'));
-	$('.mail_public_channel.active').removeClass('active');
+	mailPickSet('picker', channel.attr('picker'), this);
+	mailQuery(this, '.mail_public_channel.active').removeClass('active');
 	channel.addClass('active');
-	mailDialReload();
+	mailDialReload(this);
 });
 
 $(document).on('dblclick', '#mailbox', function() {
-	mailScrollBottom('load');
+	mailScrollBottom('load', this);
 })
 
 $(document).on('click', '.mail_subsection', function() {
 	var section = $(this).attr('section');
-	if (typeof chatScrollSave === 'function') { chatScrollSave(); }
+	if (typeof chatScrollSave === 'function') { chatScrollSave(this); }
 
 	if (section == 'pen') {
-		localStorage.setItem('mail_contact', 'pen');
+		mailPickSet('contact', 'pen', this);
 	}
 	var sidebar = 0;
 	if (section == 'pen') { sidebar = 1; }
-	mailMaker({ 'sidebar': sidebar, settings: [{ 'setting': 'subsection', 'value': section }] }, $(this).closest('.wind').attr('app'));
+	mailMaker({ 'sidebar': sidebar, settings: [{ 'setting': 'subsection', 'value': section }] }, $(this).closest('.wind').attr('app'), this);
 
 });
 
@@ -1458,24 +1744,28 @@ $(document).on('click', '.mail_list', function(e) {
 	if ($(e.target).hasClass('mail_config_toggle')) {
 		return;
 	}
+	var src = this;
 	var l = $(this);
 	var uuid = l.attr('uuid');
 	settingSetter({ 'app': 'mail', 'setting': 'mail_list', 'value': uuid });
 	l.attr('chosen', 'yes');
 	setTimeout(function() {
-		var picked = JSON.stringify(mail_picker());
+		var picked = JSON.stringify(mail_picker(src));
 		var timestamp = Date.now();
-		$('.mail_list.active').removeClass('active');
+		mailQuery(src, '.mail_list.active').removeClass('active');
 		$.ajax({
 			url: '/manager/mail/picker',
 			type: 'GET',
 			data: { timestamp: timestamp, picker: picked },
 			success: function(response) {
+				var fresh_id = mailWindowIdFromHtml(response.html);
 				windowMaker(response.html);
-				$('.mail_list[uuid="' + uuid + '"]').addClass('active');
+				var fresh = fresh_id ? $('#' + fresh_id) : mailWindowFor(src);
+				mailState(fresh);
+				mailQuery(fresh, '.mail_list[uuid="' + uuid + '"]').addClass('active');
 
 				mailWebSocketStop();
-				mailScrollBottom('load');
+				mailScrollBottom('load', fresh);
 			}
 		});
 	},250);
@@ -1483,7 +1773,7 @@ $(document).on('click', '.mail_list', function(e) {
 
 $(document).on('click', '.mail_config_toggle', function() {
 	var uuid = $(this).attr('uuid');
-	var container = $('.mail_config_container[uuid="' + uuid + '"]');
+	var container = mailQuery(this, '.mail_config_container[uuid="' + uuid + '"]');
 	if (!container.parent().is(':visible')) {
 		$.ajax({
 			url: '/manager/mail/config',
@@ -1502,6 +1792,7 @@ $(document).on('click', '.mail_config_toggle', function() {
 });
 
 $(document).on('change', '.mail_config', function() {
+	var src = this;
 	var value = $(this).val();
 	var setting = $(this).attr('setting');
 	var uuid = $(this).closest('.mail_config_container').attr('uuid');
@@ -1522,9 +1813,12 @@ $(document).on('change', '.mail_config', function() {
 				type: 'GET',
 				data: { timestamp: timestamp,  },
 				success: function(response) {
+					var fresh_id = mailWindowIdFromHtml(response.html);
 					windowMaker(response.html);
-					$('.mail_list[uuid="' + uuid + '"]').addClass('active');
-					var container = $('.mail_config_container[uuid="' + uuid + '"]');
+					var fresh = fresh_id ? $('#' + fresh_id) : mailWindowFor(src);
+					mailState(fresh);
+					mailQuery(fresh, '.mail_list[uuid="' + uuid + '"]').addClass('active');
+					var container = mailQuery(fresh, '.mail_config_container[uuid="' + uuid + '"]');
 					mailWebSocketStop();
 					$.ajax({
 						url: '/manager/mail/config',
@@ -1543,13 +1837,14 @@ $(document).on('change', '.mail_config', function() {
 });
 
 $(document).on('click', '.mail_qr_generator', function() {
+	var src = this;
 	var uuid = $(this).attr('uuid');
 	$.ajax({
 		url: '/manager/mail/qr_generator',
 		type: 'GET',
 		data: { uuid: uuid },
 		success: function(response) {
-			$('.mail_qr[uuid="' + uuid + '"]').attr('src', response.qr_image).show();
+			mailQuery(src, '.mail_qr[uuid="' + uuid + '"]').attr('src', response.qr_image).show();
 		}
 	});
 });
@@ -1562,19 +1857,19 @@ $(document).on('change', '.pen_settings', function() {
 
 	console.log(uuid);
 
-	var data = JSON.parse($('#pen_chatbot_data').text());
+	var data = JSON.parse(mailQuery(this, '#pen_chatbot_data').text());
 
 	if (!data[uuid]) { data[uuid] = {}; }
 	data[uuid][setting] = value;
 	console.log(data);
 	var jdata = JSON.stringify(data);
-	mailMaker({ settings: [{'setting': 'chatbot_conversations', value: jdata }, { 'setting': setting, 'value': value }] });
+	mailMaker({ settings: [{'setting': 'chatbot_conversations', value: jdata }, { 'setting': setting, 'value': value }] }, null, this);
 });
 
 $(document).on('change', '.chatbot_conversation_select', function() {
 	var configure = $(this).closest('.chatbot_configure');
 	var uuid = configure.attr('uuid');
-	mailMaker({ settings: [{'setting': 'chatbot_conversation', value: uuid }] });
+	mailMaker({ settings: [{'setting': 'chatbot_conversation', value: uuid }] }, null, this);
 });
 
 $(document).on('click', '.chatbot_conversation_delete', function() {
@@ -1585,7 +1880,7 @@ $(document).on('click', '.chatbot_conversation_delete', function() {
 		a.attr('armed','no');
 		var obg = a.attr('obg');
 		a.css({'background-color': obg});
-		var data = JSON.parse($('#pen_chatbot_data').text());
+		var data = JSON.parse(mailQuery(this, '#pen_chatbot_data').text());
 		if (!data[uuid]) { data[uuid] = {}; }
 		delete data[uuid];
 		console.log(data);
@@ -1595,7 +1890,7 @@ $(document).on('click', '.chatbot_conversation_delete', function() {
 			type: 'POST',
 			data: { conversation_uuid: uuid },
 			success: function(response) {
-				mailMaker({ settings: [{'setting': 'chatbot_conversations', value: jdata }] });
+				mailMaker({ settings: [{'setting': 'chatbot_conversations', value: jdata }] }, null, a);
 			}
 		});
 	}
@@ -1686,6 +1981,7 @@ $(document).on('click', '#mailbox_lora_toggle', function() {
 });
 
 $(document).on('click', '.delete_mail_conversation', function() {
+	var src = this;
 	var uuid = $(this).attr('uuid');
 	var a = $(this);
 	if (a.attr('armed') == 'yes') {
@@ -1695,8 +1991,8 @@ $(document).on('click', '.delete_mail_conversation', function() {
 			data: { uuid: uuid },
 			success: function(response) {
 				console.log(response);
-				$('.mail_list[uuid="' + uuid + '"]').remove();
-				$('.mail_config_container[uuid="' + uuid + '"]').remove();
+				mailQuery(src, '.mail_list[uuid="' + uuid + '"]').remove();
+				mailQuery(src, '.mail_config_container[uuid="' + uuid + '"]').remove();
 			}
 		});
 	}

@@ -12,22 +12,25 @@
 // their remote name exists on the selected emitter, so an imported or learned
 // button is the only one that presses.
 
+// The endpoint list, the code catalogue and the fetched buttons are server
+// resources shared by every Stage window. What belongs to one window - the
+// emitter it sends through, the device whose face it shows, its search, its
+// learning bench and the heat-pump echo - lives in that window's remote slot.
 var stageRemoteData = null;
 var stageRemoteCatalog = null;
 var stageRemoteFetched = {};
-var stageRemoteTarget = '';
-// The device registry the pill reads for its face and brand, and the device the
-// person chose. `null` means "not chosen yet": the first render picks a default.
+// The device registry the pill reads for its face and brand (shared records).
 var stageRemoteDevices = [];
-var stageRemoteDeviceId = null;
-var stageRemoteLearnState = null;
-var stageRemoteNotes = '';
-var stageRemoteSearchQuery = '';
-// The heat-pump face's own LCD memory: the setpoint, mode and humidity the
-// last successful presses sent, shown until the device reports its state or
-// the person picks another device or emitter. A real climate handset's
-// display is exactly this: what you set, echoed back.
-var stageRemoteHpEcho = null;
+// A no-window fallback keeps the helpers usable in a bare test harness.
+var stageRemoteFallback = { target: '', deviceId: null, notes: '', search: '', hpEcho: null, learn: null };
+
+function stageRemoteView(win) {
+	if (typeof stageWindowFor === 'function') {
+		var st = stageWindowFor(win);
+		if (st) { return st.remote; }
+	}
+	return stageRemoteFallback;
+}
 
 function stageRemoteT(text) {
 	if (typeof stageT === 'function') { return stageT(text); }
@@ -35,10 +38,15 @@ function stageRemoteT(text) {
 	return text;
 }
 
-function stageRemoteContainer() {
-	var own = $('#stage_remote');
-	if (own.length) { return own.first(); }
-	var scope = (typeof stageScope === 'function') ? stageScope() : $('#stage').first();
+function stageRemoteContainer(win) {
+	var w = (typeof stageWindowBind === 'function') ? stageWindowBind(win) : $();
+	if (w.length) {
+		var own = w.find('#stage_remote').first();
+		if (own.length) { return own; }
+	}
+	var global = $('#stage_remote');
+	if (global.length) { return global.first(); }
+	var scope = (typeof stageScope === 'function') ? stageScope(w) : $('#stage').first();
 	return scope.find('#stage_remote').first();
 }
 
@@ -94,8 +102,9 @@ function stageRemoteEndpointById(id) {
 // The emitter the handset and the library write to. A configured watch is the
 // first choice: that is the wrist that sends the signal. A Pico blaster is the
 // fallback when no watch is configured yet.
-function stageRemoteTargetEndpoint() {
-	var chosen = stageRemoteEndpointById(stageRemoteTarget);
+function stageRemoteTargetEndpoint(win) {
+	var view = stageRemoteView(win);
+	var chosen = stageRemoteEndpointById(view.target);
 	if (chosen && chosen.kind === 'blaster') { return chosen; }
 	var blasters = stageRemoteBlasters();
 	var i;
@@ -120,7 +129,8 @@ function stageRemoteStoredNames(endpoint) {
 // ------------------------------------------------------------------- loading
 
 function stageRemoteInit() {
-	var container = stageRemoteContainer();
+	var w = stageWindowBind();
+	var container = stageRemoteContainer(w);
 	if (!container.length) { return; }
 	if (container.data('stageRemoteReady')) { return; }
 	container.data('stageRemoteReady', true);
@@ -133,20 +143,23 @@ function stageRemoteInit() {
 	stageRemoteLoad();
 }
 
-function stageRemoteLoad(onDone) {
-	var container = stageRemoteContainer();
+function stageRemoteLoad(onDone, win) {
+	var w = stageWindowBind(win);
+	var container = stageRemoteContainer(w);
 	if (!container.length) { return; }
 
 	$.ajax({ url: '/manager/stage/ir', type: 'GET', dataType: 'json' })
 		.done(function (response) {
+			stageWindowBind(w);
 			if (!response || !response.ok || !Array.isArray(response.endpoints)) {
 				stageRemoteUnavailable((response && response.error) || '');
 			}
 			else {
 				stageRemoteData = response;
-				if (!stageRemoteTarget) {
-					var target = stageRemoteTargetEndpoint();
-					if (target) { stageRemoteTarget = stageRemoteId(target); }
+				var view = stageRemoteView(w);
+				if (!view.target) {
+					var target = stageRemoteTargetEndpoint(w);
+					if (target) { view.target = stageRemoteId(target); }
 				}
 				stageRemoteLoadCatalog();
 				stageRemoteRender();
@@ -154,6 +167,7 @@ function stageRemoteLoad(onDone) {
 			if (typeof onDone === 'function') { onDone(response); }
 		})
 		.fail(function (xhr) {
+			stageWindowBind(w);
 			if (xhr && (xhr.status === 404 || xhr.status === 405)) {
 				stageRemoteUnavailable('');
 			}
@@ -181,9 +195,11 @@ function stageRemoteLoadCatalog() {
 // enough: a device selects the face and brand, while the emitter still stores
 // and sends the codes. A registry this pill cannot read leaves the generic
 // television face in place; it is not an error worth a note.
-function stageRemoteLoadDevices(onDone) {
+function stageRemoteLoadDevices(onDone, win) {
+	var w = stageWindowBind(win);
 	$.ajax({ url: '/manager/stage/devices', type: 'GET', dataType: 'json' })
 		.done(function (response) {
+			stageWindowBind(w);
 			if (response && response.ok && Array.isArray(response.devices)) {
 				stageRemoteDevices = response.devices;
 				if (stageRemoteData) { stageRemoteRender(); }
@@ -191,6 +207,7 @@ function stageRemoteLoadDevices(onDone) {
 			if (typeof onDone === 'function') { onDone(response); }
 		})
 		.fail(function () {
+			stageWindowBind(w);
 			if (typeof onDone === 'function') { onDone(null); }
 		});
 }
@@ -247,10 +264,11 @@ function stageRemoteDefaultDeviceId(devices) {
 function stageRemoteSelectedDevice() {
 	var devices = stageRemoteCandidateDevices();
 	if (!devices.length) { return null; }
-	if (stageRemoteDeviceId === null) { stageRemoteDeviceId = stageRemoteDefaultDeviceId(devices); }
-	if (!stageRemoteDeviceId) { return null; }
+	var view = stageRemoteView();
+	if (view.deviceId === null) { view.deviceId = stageRemoteDefaultDeviceId(devices); }
+	if (!view.deviceId) { return null; }
 	for (var i = 0; i < devices.length; i++) {
-		if (stageRemoteDeviceKey(devices[i]) === stageRemoteDeviceId) { return devices[i]; }
+		if (stageRemoteDeviceKey(devices[i]) === view.deviceId) { return devices[i]; }
 	}
 	return null;
 }
@@ -316,8 +334,10 @@ function stageRemoteNotice(text) {
 // ------------------------------------------------------------------ writing
 
 function stageRemotePost(url, data, onOk) {
+	var w = stageWindowBind();
 	$.ajax({ url: url, type: 'POST', dataType: 'json', data: data })
 		.done(function (response) {
+			stageWindowBind(w);
 			if (!response || !response.ok || (response.error && response.sent === 0)) {
 				stageRemoteError((response && response.error)
 					|| stageRemoteT('That did not take.'));
@@ -327,6 +347,7 @@ function stageRemotePost(url, data, onOk) {
 			stageRemoteNotice((response && response.speech) || stageRemoteT('Done.'));
 		})
 		.fail(function (xhr) {
+			stageWindowBind(w);
 			var message = '';
 			if (xhr && xhr.responseJSON && xhr.responseJSON.error) {
 				message = xhr.responseJSON.error;
@@ -376,7 +397,7 @@ function stageRemoteRender() {
 		note.text(stageRemoteT('No IR endpoints are attached. Add a blaster or the watch in Setup, then import or learn its buttons below.'));
 	}
 	else {
-		note.text(stageRemoteNotes || stageRemoteT('The handset sends through the chosen emitter; the library and the Pico learn into it.'));
+		note.text(stageRemoteView().notes || stageRemoteT('The handset sends through the chosen emitter; the library and the Pico learn into it.'));
 	}
 
 	container.append(stageRemoteHandset());
@@ -616,8 +637,9 @@ function stageRemoteHandset() {
 			choose.append(option);
 		});
 		choose.on('change', function () {
-			stageRemoteDeviceId = String($(this).val() || '');
-			stageRemoteHpEcho = null;
+			stageWindowBind($(this));
+			stageRemoteView().deviceId = String($(this).val() || '');
+			stageRemoteView().hpEcho = null;
 			stageRemoteRender();
 		});
 		picker.append(choose);
@@ -632,12 +654,13 @@ function stageRemoteHandset() {
 				value: stageRemoteId(blaster),
 				text: stageRemoteLabel(blaster, 0),
 			});
-			if (stageRemoteId(blaster) === stageRemoteTarget) { option.prop('selected', true); }
+			if (stageRemoteId(blaster) === stageRemoteView().target) { option.prop('selected', true); }
 			select.append(option);
 		});
 		select.on('change', function () {
-			stageRemoteTarget = String($(this).val() || '');
-			stageRemoteHpEcho = null;
+			stageWindowBind($(this));
+			stageRemoteView().target = String($(this).val() || '');
+			stageRemoteView().hpEcho = null;
 			stageRemoteRender();
 		});
 		handset.append(select);
@@ -726,11 +749,11 @@ function stageRemoteSpecKey(spec, stored, target, device) {
 
 // The heat-pump face's little LCD. A device that already carries a state shows
 // its mode and setpoint; a successful Temp, Mode, Fan or Humidity press then
-// echoes on the strip (stageRemoteHpEcho) until the device reports again.
+// echoes on the strip (the window's remote `hpEcho`) until the device reports again.
 // With neither, the strip is the idle face, not a reading.
 function stageRemoteDisplay(device) {
 	var state = (device && device.state && typeof device.state === 'object') ? device.state : {};
-	var echo = stageRemoteHpEcho || {};
+	var echo = stageRemoteView().hpEcho || {};
 	var mode = stageRemoteTrim(echo.mode || state.mode || state.hvac_mode);
 	var temp = echo.temp !== undefined && echo.temp !== null
 		? String(echo.temp)
@@ -774,7 +797,7 @@ function stageRemoteHpPress(name, device) {
 		return;
 	}
 	var state = (device && device.state && typeof device.state === 'object') ? device.state : {};
-	var echo = stageRemoteHpEcho || {};
+	var echo = stageRemoteView().hpEcho || {};
 	var modes = ['Auto', 'Cool', 'Dry', 'Fan', 'Heat'];
 	function shownTemp() {
 		if (echo.temp !== undefined && echo.temp !== null) { return Number(echo.temp); }
@@ -800,8 +823,8 @@ function stageRemoteHpPress(name, device) {
 	if (echo.temp !== undefined && echo.temp !== null) {
 		echo.temp = Math.max(10, Math.min(35, Math.round(echo.temp * 10) / 10));
 	}
-	stageRemoteHpEcho = echo;
-	var strip = $('.stage_remote_hp_display').first();
+	stageRemoteView().hpEcho = echo;
+	var strip = stageRemoteContainer().find('.stage_remote_hp_display').first();
 	if (strip.length && device) {
 		strip.replaceWith(stageRemoteDisplay(device));
 	}
@@ -928,7 +951,7 @@ function stageRemoteLibraryPanel() {
 	var query = $('<input>', {
 		type: 'search', 'class': 'stage_remote_search_input',
 		placeholder: stageRemoteT('Brand, model or type (Daikin, heatpump, TV)'),
-		value: stageRemoteSearchQuery,
+		value: stageRemoteView().search,
 	});
 	var find = $('<button>', {
 		type: 'button', 'class': 'stage_remote_search_button', text: stageRemoteT('Search'),
@@ -950,7 +973,7 @@ function stageRemoteLibraryPanel() {
 		stageRemoteRefreshBrand(stageRemoteTrim(query.val()), online);
 	});
 	all.on('click', function () {
-		stageRemoteSearchQuery = '';
+		stageRemoteView().search = '';
 		stageRemoteCatalog = null;
 		stageRemoteLoadCatalog();
 	});
@@ -1084,10 +1107,10 @@ function stageRemoteSetupButton(key, ready) {
 }
 
 function stageRemoteSearch(query) {
-	stageRemoteSearchQuery = query || '';
+	stageRemoteView().search = query || '';
 	$.ajax({
 		url: '/manager/stage/ir/codes', type: 'GET', dataType: 'json',
-		cache: false, data: { search: stageRemoteSearchQuery },
+		cache: false, data: { search: stageRemoteView().search },
 	})
 		.done(function (response) {
 			if (response && response.ok && Array.isArray(response.sources)) {
@@ -1307,10 +1330,10 @@ function stageRemoteSetupRefresh(response, deviceName, text) {
 		pending--;
 		if (pending > 0) { return; }
 		if (stageRemoteTrim(response && response.device)) {
-			stageRemoteDeviceId = stageRemoteTrim(response.device);
+			stageRemoteView().deviceId = stageRemoteTrim(response.device);
 		}
 		else if (deviceName) {
-			stageRemoteDeviceId = deviceName;
+			stageRemoteView().deviceId = deviceName;
 		}
 		var device = stageRemoteSelectedDevice();
 		if (device) {
@@ -1352,7 +1375,7 @@ function stageRemoteLearnPanel() {
 			'class': 'stage_remote_learn_title',
 			text: stageRemoteLabel(endpoint, index),
 		}));
-		var state = stageRemoteLearnState;
+		var state = stageRemoteView().learn;
 		if (state && state.endpoint === id) {
 			if (state.capture) {
 				card.append(stageRemoteLearnCaptureForm(endpoint, state));
@@ -1426,7 +1449,7 @@ function stageRemoteLearnCaptureForm(endpoint, state) {
 			from: state.capture.name,
 			pin: state.capture.pin,
 		}, function () {
-			stageRemoteLearnState = null;
+			stageRemoteView().learn = null;
 			stageRemoteLoad();
 		});
 	});
@@ -1440,7 +1463,7 @@ function stageRemoteLearnCaptureForm(endpoint, state) {
 			endpoint: stageRemoteId(endpoint),
 			name: state.capture.name,
 		}, function () {
-			stageRemoteLearnState = null;
+			stageRemoteView().learn = null;
 			stageRemoteLoad();
 		});
 	});
@@ -1457,7 +1480,7 @@ function stageRemoteLearnStart(endpoint, pin, ms, button) {
 	stageRemotePost('/manager/stage/ir/learn', {
 		endpoint: stageRemoteId(endpoint), pin: pin, ms: ms,
 	}, function () {
-		stageRemoteLearnState = {
+		stageRemoteView().learn = {
 			endpoint: stageRemoteId(endpoint),
 			pin: pin,
 			ms: ms,
@@ -1472,10 +1495,10 @@ function stageRemoteLearnStart(endpoint, pin, ms, button) {
 }
 
 function stageRemoteLearnPoll() {
-	var state = stageRemoteLearnState;
+	var state = stageRemoteView().learn;
 	if (!state || state.capture) { return; }
 	if (Date.now() > state.stopAt) {
-		stageRemoteLearnState = null;
+		stageRemoteView().learn = null;
 		stageRemoteError(stageRemoteT('No signal was heard. Try again.'));
 		stageRemoteRender();
 		return;

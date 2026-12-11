@@ -111,9 +111,9 @@ like($notes, qr/notes_save'\)\.trigger\('click'\);/,
 # --- Phone: save the pane on screen -----------------------------------------
 like($phone, qr/function phoneSaveShortcut\(\) \{/,
 	'Phone has one save shortcut');
-like($phone, qr/var ivr = \$\('#phone_app #phone_ivr_save'\);[\s\S]{0,120}?ivr\.is\(':visible'\)\) \{ ivr\.trigger\('click'\); return; \}/,
+like($phone, qr/var ivr = jawnPhoneFind\('#phone_app #phone_ivr_save'\);[\s\S]{0,120}?ivr\.is\(':visible'\)\) \{ ivr\.trigger\('click'\); return; \}/,
 	'the IVR flows save while that pane is on screen');
-like($phone, qr/var ringtone = \$\('#phone_app #phone_ringtone_save'\);[\s\S]{0,120}?ringtone\.trigger\('click'\);/,
+like($phone, qr/var ringtone = jawnPhoneFind\('#phone_app #phone_ringtone_save'\);[\s\S]{0,120}?ringtone\.trigger\('click'\);/,
 	'the ringtone saves when its pane is the one open');
 
 # --- the help registry and the generated sheet say so ----------------------

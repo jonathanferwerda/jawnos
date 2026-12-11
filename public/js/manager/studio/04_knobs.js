@@ -10,10 +10,8 @@ function studioInit(data) {
 		type: 'GET',
 		data: { window_maker: 'yes', timestamp: timestamp, data: jdata },
 		success: function(response) {
-			windowMaker(response.html);
-			// The previous open's transport timers and take blobs belong to a window
-			// that is being replaced. Release them before `mixer` is reassigned, or the
-			// interval ids become unreachable and tick forever.
+			var id = windowMaker(response.html);
+			var w = studioBind(id ? $('#' + id) : studioResolveWindow());
 			if (typeof studioTeardown === 'function') { studioTeardown(); }
 			var studio_defaults = response.settings || {};
 			mixer = {
@@ -32,20 +30,25 @@ function studioInit(data) {
 				automations: {},
 				monitor: {}
 			};
+			// This window's view drives the shared mixer: its selected channel and
+			// transport display are what the one engine shows while this window is up.
+			var view = studioView(w);
+			studioSelectedChannel = view.selectedChannel;
+			mixer.time.display = view.display || 'time';
 			// fresh channel graphs, but keep the shared AudioContext and its master rack
 			studioFlushSources();
 			studioAudio = { ctx: studioAudio.ctx, master: studioAudio.master, masterAnalyser: studioAudio.masterAnalyser, masterChain: studioAudio.masterChain, channels: {}, sources: [], lookahead: studioAudio.lookahead || 0.12, chunk: 1.0, playSeg: null, schedSeg: null, clickSeg: null };
 			studioSelectedTake = null;
 			studioTakeDrag = null;
 			studioSongCache = null;
-			$('#studio_track_container').html('');
+			studioPick(w, '#studio_track_container').html('');
 
-			var pd = $('#pedalboard');
-			if (!$('#soundroom_sidebar_container').is(':visible')) {
+			var pd = studioPick(w, '#pedalboard');
+			if (!studioPick(w, '#soundroom_sidebar_container').is(':visible')) {
 
-				var width = $('#soundroom_sidebar_container').width();
+				var width = studioPick(w, '#soundroom_sidebar_container').width();
 				width = (width + 30) + 'px';
-				$('#studio').find('.to_sound').each(function(i,v) {
+				studioPick(w, '#studio').find('.to_sound').each(function(i,v) {
 					var channel = $(v).attr('channel') + 1;
 					$('#browser').append($(v).html());
 
@@ -107,18 +110,24 @@ function studioInit(data) {
 			if (typeof studioOutputLoad === 'function') { studioOutputLoad(); }
 			if (typeof studioAudioPathRender === 'function') { studioAudioPathRender(); }
 			studioUpdateKnobHints();
-			if ($('#studio').attr('uuid')) {
+			if (studioPick(w, '#studio').attr('uuid')) {
 				if (!data['uuid']) {
-					data['uuid'] = $('#studio').attr('uuid');
+					data['uuid'] = studioPick(w, '#studio').attr('uuid');
 				}
 				if (data['uuid'] != 'new') {
 					studioLoad(data['uuid']);
 				}
-					
 			}
+			// This window's own view, after the shared song has loaded: the Media
+			// sheet it had open and the scroll place it was reading at.
+			view = studioView(w);
+			if (view.scroll) {
+				var contents = w.find('.window_contents').first();
+				if (contents.length) { contents.scrollTop(view.scroll); }
+			}
+			if (view.mediaOpen) { studioMediaShow(w); }
 		}, error: function (response) {  }
 	});
-	
 }
 
 $(document).on('click', '.studio_close_button', function() {
@@ -460,12 +469,14 @@ $(document).on('input change', '.studio_track_colour', function() {
 // The selection handler skips inputs so a fader drag does not reselect; picking
 // a colour still means picking that track, so the swatch selects it here.
 $(document).on('click', '.studio_track_colour', function() {
+	var w = studioWindowActivate(this);
 	var channel = $(this).attr('channel');
 	if (!/^[0-9]+$/.test(channel)) { return; }
-	$('.channel, .studio_track_panel').removeClass('selected_channel');
-	$('.studio_track_panel[channel="' + channel + '"]').addClass('selected_channel');
-	$('#studio_mixer_strips .channel_' + channel).addClass('selected_channel');
+	studioPick(w, '.channel, .studio_track_panel').removeClass('selected_channel');
+	studioPick(w, '.studio_track_panel[channel="' + channel + '"]').addClass('selected_channel');
+	studioPick(w, '#studio_mixer_strips .channel_' + channel).addClass('selected_channel');
 	studioSelectedChannel = channel;
+	studioView(w).selectedChannel = channel;
 });
 
 $(document).on('click', '#studio_loop', function() {

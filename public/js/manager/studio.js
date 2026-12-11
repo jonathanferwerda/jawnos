@@ -29,6 +29,155 @@
 var mixer = {};
 var studio;
 
+// One window per copy. A Studio desk may hold several Studio windows, but there
+// is still ONE studio: one AudioContext and device, one shared `mixer` (its
+// song, channel graphs and transport), and one server-side transport. What a
+// window owns is its view - the channel and take it has selected, the transport
+// display it shows, the Media sheet, and its scroll place - keyed by the `.wind`
+// id. Pressing a window publishes its view to the shared mixer, so the single
+// engine follows the window in front rather than two engines fighting.
+var studioWindows = {};
+var studioWindowSeeded = false;
+var studioWindowCurrent = '';
+
+function studioNewState() {
+	return {
+		id: '',
+		selectedChannel: 1,
+		selectedTake: null,
+		display: 'time',
+		mediaOpen: false,
+		scroll: 0
+	};
+}
+
+function studioWind(el) {
+	var node = null;
+	if (el && el.jquery) { node = el[0] || null; }
+	else if (el && el.nodeType) { node = el; }
+	else if (typeof el === 'string' && el) {
+		var by_id = document.getElementById(el) || document.getElementById('window_' + el);
+		if (by_id) { node = by_id; }
+	}
+	if (node) {
+		if (node.classList && node.classList.contains('wind')) { return $(node); }
+		var owner = node.closest ? node.closest('.wind') : null;
+		if (owner) { return $(owner); }
+	}
+	var script = document.currentScript;
+	if (script && script.closest) {
+		var own = script.closest('.wind');
+		if (own) { return $(own); }
+	}
+	return $();
+}
+
+function studioFrontWindow() {
+	var pick = $();
+	var z = -Infinity;
+	$('.wind[app="studio"]').each(function() {
+		var v = $(this);
+		if (typeof jawnosWindowOnScreen === 'function' && !jawnosWindowOnScreen(this)) { return; }
+		var n = parseInt(v.css('z-index'), 10);
+		if (isNaN(n)) { n = 0; }
+		if (!pick.length || n >= z) { z = n; pick = v; }
+	});
+	return pick.length ? pick : $('.wind[app="studio"]').last();
+}
+
+function studioResolveWindow(el) {
+	var w = studioWind(el);
+	if (w.length) { return w; }
+	if (el === undefined && studioWindowCurrent) {
+		var current = document.getElementById(studioWindowCurrent);
+		if (current) { return $(current); }
+	}
+	var unready = $('.wind[app="studio"]').filter(function() {
+		return $(this).find('[id="studio"]').length && !$(this).data('studio_bound');
+	});
+	if (unready.length) { return unready.last(); }
+	return studioFrontWindow();
+}
+
+function studioWindowId(el) {
+	var w = studioResolveWindow(el);
+	return w.length ? String(w.attr('id') || '') : '';
+}
+
+// The first window adopts the old page-wide selection, so a single Studio
+// behaves exactly as it did.
+function studioWindowSlot(id) {
+	id = String(id || '');
+	if (!Object.prototype.hasOwnProperty.call(studioWindows, id)) {
+		var st = studioNewState();
+		if (!studioWindowSeeded) {
+			st.selectedChannel = (typeof studioSelectedChannel !== 'undefined') ? studioSelectedChannel : 1;
+			st.selectedTake = (typeof studioSelectedTake !== 'undefined') ? studioSelectedTake : null;
+			st.display = (mixer && mixer.time && mixer.time.display) ? mixer.time.display : 'time';
+			studioWindowSeeded = true;
+		}
+		st.id = id;
+		studioWindows[id] = st;
+	}
+	return studioWindows[id];
+}
+
+function studioView(el) {
+	var w = studioResolveWindow(el);
+	if (!w.length) { return studioWindowSlot('page'); }
+	return studioWindowSlot(String(w.attr('id') || 'page'));
+}
+
+function studioWindowBind(win) {
+	var w = studioResolveWindow(win);
+	studioWindowCurrent = w.length ? String(w.attr('id') || '') : '';
+	return w;
+}
+
+// The window's view follows the pointer: the shared mixer (and the code deep in
+// the DSP that reads `studioSelectedChannel`/`studioSelectedTake`) answers for
+// the window in front, while each window keeps its own copy in its slot.
+function studioWindowActivate(win) {
+	var w = studioWindowBind(win);
+	if (!w.length) { return w; }
+	var st = studioView(w);
+	if (typeof studioSelectedChannel !== 'undefined') { studioSelectedChannel = st.selectedChannel; }
+	if (typeof studioSelectedTake !== 'undefined') { studioSelectedTake = st.selectedTake; }
+	if (mixer && mixer.time) { mixer.time.display = st.display; }
+	return w;
+}
+
+// A selector inside one window. An id is rewritten to an attribute selector so
+// a second window carrying the same inner id is not confused with the first.
+function studioPick(win, selector) {
+	var w = studioWind(win);
+	if (!w.length && win && win.jquery) { w = win; }
+	if (!w.length) { return $(); }
+	var scoped = String(selector || '').replace(/#([A-Za-z0-9_\-]+)/g, '[id="$1"]');
+	return w.find(scoped);
+}
+
+// The current window's lookup, for the view code that runs from an entry point
+// that has already bound its window.
+function studioDom(selector) {
+	return studioPick(studioWindowCurrent, selector);
+}
+
+function studioBind(win) {
+	var w = studioWindowBind(win);
+	if (!w.length || w.data('studio_bound')) { return w; }
+	w.data('studio_bound', 1);
+	w.on('pointerdown focusin', function() { studioWindowActivate(w); });
+	var contents = w.find('.window_contents').first();
+	if (contents.length) {
+		contents.on('scroll', function() {
+			var st = studioView(w);
+			st.scroll = this.scrollTop;
+		});
+	}
+	return w;
+}
+
 // Button artwork follows the selected icon set; the studio window publishes a
 // server-resolved map (see studio/studio.html.ep), falling back to the PNG.
 function jawnosStudioButtonIcon(state, colour) {

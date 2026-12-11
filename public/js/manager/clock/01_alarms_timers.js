@@ -1,9 +1,12 @@
 function jawnosClockAlarmToggle(row) {
 	var open = row.hasClass('open');
-	$('.clock_app .clock_alarm.open').not(row).removeClass('open').children('.clock_alarm_head').attr('aria-expanded', 'false');
+	var w = jawnosClockWind(row);
+	var app = jawnosClockApp(w);
+	app.find('.clock_alarm.open').not(row).removeClass('open').children('.clock_alarm_head').attr('aria-expanded', 'false');
 	row.toggleClass('open', !open);
 	row.children('.clock_alarm_head').attr('aria-expanded', open ? 'false' : 'true');
-	jawnosClockOpenAlarm = open ? null : row.attr('data-uuid');
+	var slot = jawnosClockSlot(w);
+	if (slot) { slot.openAlarm = open ? null : row.attr('data-uuid'); }
 }
 
 // The header is a summary of fields in the body; keep it in step while typing.
@@ -127,8 +130,6 @@ function jawnosClockTimerHtml(timer) {
 }
 
 function jawnosClockRenderTimers(state) {
-	var app = jawnosClockApp().first();
-	if (!app.length) { return; }
 	jawnosClockMachineLabels = {};
 	jawnosClockMachineMe = '';
 	$.each(state.machines || [], function (i, m) {
@@ -136,19 +137,24 @@ function jawnosClockRenderTimers(state) {
 		jawnosClockMachineLabels[m.value] = m.label;
 		if (m.me) { jawnosClockMachineMe = m.value; }
 	});
-	var focused = document.activeElement && $(document.activeElement).closest('.clock_app .clock_timer_new').length;
-	if (focused) { return; }
-	var timers = state.timers || [];
-	var html = '';
-	$.each(timers, function (i, timer) { html += jawnosClockTimerHtml(timer); });
-	if (!timers.length) {
-		html = '<div class="clock_empty">' + jawnosClockEsc(jawnosT('No timers yet - add one above, or press a preset.')) + '</div>';
-	}
-	app.find('.clock_timer_list').html(html);
-	var running = 0;
-	$.each(timers, function (i, timer) { if ((timer.state || '') == 'running') { running++; } });
-	app.find('.clock_panel[data-clock-panel=timer] .clock_count').text(running + '/' + (state.max || 10));
-	app.find('.clock_add_timer').prop('disabled', running >= (state.max || 10));
+	jawnosClockApp().each(function () {
+		var app = $(this);
+		// Skip only the window whose add form has focus.
+		var focused = document.activeElement && app[0].contains(document.activeElement)
+			&& $(document.activeElement).closest('.clock_timer_new').length;
+		if (focused) { return; }
+		var timers = state.timers || [];
+		var html = '';
+		$.each(timers, function (i, timer) { html += jawnosClockTimerHtml(timer); });
+		if (!timers.length) {
+			html = '<div class="clock_empty">' + jawnosClockEsc(jawnosT('No timers yet - add one above, or press a preset.')) + '</div>';
+		}
+		app.find('.clock_timer_list').html(html);
+		var running = 0;
+		$.each(timers, function (i, timer) { if ((timer.state || '') == 'running') { running++; } });
+		app.find('.clock_panel[data-clock-panel=timer] .clock_count').text(running + '/' + (state.max || 10));
+		app.find('.clock_add_timer').prop('disabled', running >= (state.max || 10));
+	});
 }
 
 $(document).on('input', '.clock_timer_volume', function () {
@@ -354,22 +360,25 @@ function jawnosClockNextRefresh() {
 }
 
 function jawnosClockTick() {
-	var app = jawnosClockApp().first();
-	if (!app.length) { return; }
+	if (!jawnosClockApp().length) { return; }
 	jawnosClockNextRefresh();
-	if (document.activeElement && $(document.activeElement).closest('.clock_app').length) {
-		// still animate a running stopwatch while its own controls are in use
-		if (jawnosClockActiveTab() == 'stopwatch') { jawnosClockRenderStopwatch(); }
-		return;
-	}
-	app.find('.clock_timer[data-state=running]').each(function () {
-		var row = $(this);
-		var ends = parseFloat(row.attr('data-ends')) || 0;
-		var remaining = Math.max(0, Math.floor((ends - jawnosClockNow()) / 1000));
-		row.find('.clock_timer_countdown').text(jawnosClockFormatSeconds(remaining));
+	jawnosClockApp().each(function () {
+		var app = $(this);
+		var w = jawnosClockWind(app);
+		if (document.activeElement && app[0].contains(document.activeElement)) {
+			// still animate a running stopwatch while its own controls are in use
+			if (jawnosClockActiveTab(w) == 'stopwatch') { jawnosClockRenderStopwatch(w); }
+			return;
+		}
+		app.find('.clock_timer[data-state=running]').each(function () {
+			var row = $(this);
+			var ends = parseFloat(row.attr('data-ends')) || 0;
+			var remaining = Math.max(0, Math.floor((ends - jawnosClockNow()) / 1000));
+			row.find('.clock_timer_countdown').text(jawnosClockFormatSeconds(remaining));
+		});
+		if (jawnosClockActiveTab(w) == 'stopwatch') { jawnosClockRenderStopwatch(w); }
+		if (jawnosClockActiveTab(w) == 'world') { jawnosClockRenderWorld(w); }
 	});
-	if (jawnosClockActiveTab() == 'stopwatch') { jawnosClockRenderStopwatch(); }
-	if (jawnosClockActiveTab() == 'world') { jawnosClockRenderWorld(); }
 }
 
 // ---------------------------------------------------------------- stopwatch
@@ -403,10 +412,10 @@ function jawnosClockStopwatchText(ms) {
 	return jawnosClockPad(h) + ':' + jawnosClockPad(m) + ':' + jawnosClockPad(s) + '.' + jawnosClockPad(cs);
 }
 
-function jawnosClockRenderStopwatch() {
+function jawnosClockRenderStopwatch(win) {
 	jawnosClockLoadDefaults();
 	var sw = jawnosClockStopwatch;
-	var app = jawnosClockApp().first();
+	var app = jawnosClockApp(win).first();
 	if (!app.length) { return; }
 	app.find('.clock_sw_display').text(jawnosClockStopwatchText(jawnosClockStopwatchElapsed()));
 	app.find('.clock_sw_start').text(sw.running ? jawnosT('stop') : jawnosT('start'));
@@ -436,7 +445,7 @@ $(document).on('click', '.clock_sw_start', function () {
 		sw.running = true;
 	}
 	jawnosClockStopwatchSave();
-	jawnosClockRenderStopwatch();
+	jawnosClockRenderStopwatch(jawnosClockWindowFor(this));
 });
 
 $(document).on('click', '.clock_sw_lap', function () {
@@ -450,13 +459,13 @@ $(document).on('click', '.clock_sw_lap', function () {
 	sw.laps.unshift({ n: sw.laps.length + 1, total: total, split: split });
 	if (sw.laps.length > 100) { sw.laps.length = 100; }
 	jawnosClockStopwatchSave();
-	jawnosClockRenderStopwatch();
+	jawnosClockRenderStopwatch(jawnosClockWindowFor(this));
 });
 
 $(document).on('click', '.clock_sw_reset', function () {
 	jawnosClockStopwatch = { running: false, started: 0, elapsed: 0, laps: [], last_lap: 0 };
 	jawnosClockStopwatchSave();
-	jawnosClockRenderStopwatch();
+	jawnosClockRenderStopwatch(jawnosClockWindowFor(this));
 });
 
 // --------------------------------------------------------------- world clock
@@ -474,15 +483,14 @@ function jawnosClockWorldLoad() {
 	try { saved = JSON.parse(localStorage.getItem('jawnos_clock_world') || 'null'); } catch (e) { saved = null; }
 	if (!saved || !saved.length) { saved = jawnosClockDefaultWorld(); }
 	jawnosClockWorld = saved;
-	jawnosClockWorldZonesFill();
 }
 
 function jawnosClockWorldSave() {
 	try { localStorage.setItem('jawnos_clock_world', JSON.stringify(jawnosClockWorld)); } catch (e) {}
 }
 
-function jawnosClockWorldZonesFill() {
-	var datalist = $('#clock_zones');
+function jawnosClockWorldZonesFill(win) {
+	var datalist = jawnosClockSelect(win, '#clock_zones');
 	if (!datalist.length || datalist.attr('filled') == 'yes') { return; }
 	var zones = [];
 	try {
@@ -542,11 +550,12 @@ function jawnosClockZoneDateKey(zone, date) {
 	return parts.year + '-' + parts.month + '-' + parts.day;
 }
 
-function jawnosClockRenderWorld() {
+function jawnosClockRenderWorld(win) {
 	jawnosClockWorldLoad();
-	var app = jawnosClockApp().first();
+	var app = jawnosClockApp(win).first();
 	if (!app.length) { return; }
-	jawnosClockWorldZonesFill();
+	var w = jawnosClockWind(app);
+	jawnosClockWorldZonesFill(w);
 	var now = new Date();
 	var local_key = jawnosClockLocalDateKey(now);
 	var local = jawnosClockZoneClock(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', now);
@@ -597,7 +606,7 @@ $(document).on('click', '.clock_world_add_button', function () {
 	jawnosClockWorld.push({ zone: zone, name: jawnosClockZoneName(zone) });
 	jawnosClockWorldSave();
 	input.val('');
-	jawnosClockRenderWorld();
+	jawnosClockRenderWorld(jawnosClockWindowFor(this));
 });
 
 $(document).on('click', '.clock_world_delete', function () {
@@ -605,6 +614,6 @@ $(document).on('click', '.clock_world_delete', function () {
 	jawnosClockWorldLoad();
 	jawnosClockWorld = $.grep(jawnosClockWorld, function (entry) { return entry.zone != zone; });
 	jawnosClockWorldSave();
-	jawnosClockRenderWorld();
+	jawnosClockRenderWorld(jawnosClockWindowFor(this));
 });
 
