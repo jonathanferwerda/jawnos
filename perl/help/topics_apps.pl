@@ -107,8 +107,8 @@ $topic{'gallery'} = {
 		templates => [ 'templates/apps/gallery.html.ep', 'public/js/images.js' ],
 		controls => [ 'Albums', 'All photos', 'Search', 'Configure', 'Order', 'Archives', 'Lock', 'Unlock', 'Previous', 'Next', 'Close', 'Full screen', 'File information', 'Set as main image', 'Fetch home', 'Delete' ],
 		verified => '2026-12-07',
-		summary => 'Browse your photos, pictures and videos by album, in a grid, or one at a time.',
-		aliases => [ 'photos', 'pictures', 'album', 'images' ],
+		summary => 'Browse your photos, pictures and videos by album, in a grid, or one at a time, such as a trip or the cottage.',
+		aliases => [ 'photos', 'pictures', 'album', 'images', 'cottage', 'cottage photos', 'cottage pictures' ],
 		body => [
 			'Gallery is the photo browser. It opens on **Albums**: one cover per app that has photos or videos, with the number of items in each. Tap an album to see its photos in a grid, or tap **All photos** to see everything. In the grid, resting the pointer on a video\'s cover plays a tour of it in place: up to ten two-second clips spread evenly across it, or the whole file on a loop when it is shorter than ten seconds.',
 			'Ask the Guide "how many photos do I have?" for the total, or "how many photos from the cottage?" for one album. The answer is read from the same album counts this window shows.',

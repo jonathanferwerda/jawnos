@@ -901,6 +901,17 @@ my $measure = &Manager::help_measure('weight', 'month', '');
 ok($measure->{'text'}, 'weight is answered without a my_name row');
 like($measure->{'text'}, qr/172/, 'the reading comes from the self person');
 
+# A named person's question and a house album resolve through the declared
+# aliases ("who is" on People, "cottage" on Gallery).
+{
+	my $rel = &subs::voice_funnel_scope('who is casey');
+	ok($rel && $rel->{'ok'}, 'who is <name> gets a scope');
+	is($rel->{'app'}, 'people', 'and names the People directory');
+	my $gal = &subs::voice_funnel_scope('picutres from the cottage');
+	ok($gal && $gal->{'ok'}, 'a typo and an album get a scope');
+	is($gal->{'app'}, 'gallery', 'and names Gallery');
+}
+
 # ------------------------------------------------------------ voice_brain wiring
 # The funnel is only useful if voice_brain actually uses it. Stub the model and
 # observe the system prompt: it must carry the matched topic, not the full set

@@ -10,6 +10,7 @@ $topic{'people'} = {
 		controls => [ 'Scan my crest', 'Take picture', 'Upload a photo', 'Download card', 'Save card here', 'Show QR', 'Write to NFC tag', 'Import a crest card', 'Import a crest code', 'I have met this crest', 'Save name', 'Verify a photo', 'Refresh', 'Publish', 'Published', 'Upload a logo', 'Open their page', 'Save roles', 'Save all', 'Add role', 'Delete role', 'Set till PIN', 'Write till tag' ],
 		verified => '2026-12-10',
 		summary => 'The house crest, and the people the house knows.',
+		aliases => [ 'who is', 'who are', 'who was' ],
 		body => [
 			'People holds the house crest: the one hand-drawn picture that names it to other houses. The picture is what a person recognises; it is not the proof. A house key signs a record that pins the drawing\'s hashes, and the short fingerprint on the card is what another house compares. Keep the original drawing - the scan is a copy.',
 			'Scan your own crest on the flatbed, or upload a photograph from a device with no scanner. The scan is normalized, its hash is recorded, and both the colour original and the matching reference are sealed like a photo. Re-scan after the paper ages or creases: the same key signs the new reference, so the house does not change.',
@@ -190,6 +191,7 @@ $topic{'relational'} = {
 		controls => [ 'Filter the library by name', 'Pick a kind; the library shows its cards', 'Name a new construct', 'Add the construct without leaving the board', 'Drop a card here to link it', 'Drag a member here to end the relationship' ],
 		verified => '2026-11-15',
 		summary => 'The social constructs, and the relationships between them.',
+		aliases => [ 'relationship', 'relationships', 'constructs' ],
 		body => [
 			'Relational is where the house\'s social structure is made: people, teams, clubs, communities, projects, institutions, governments, corporations, places, vendors and events. The window is a workspace. The left column is the library of constructs, one tab per kind, with a search and a New name box; the right side is the construct you are working on, with one drop group for each kind it can belong to.',
 			'Adding is deliberately two ways. On a desk, drag a card from the library onto the matching group (a team card onto Teams); on a phone, press the + on the card. Either way the link is written both ways, so the team lists the person and the person wears the team. Remove a link with the x on the member, or drag the member to Drop here to remove.',
