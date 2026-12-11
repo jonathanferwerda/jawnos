@@ -25,6 +25,7 @@ is $plain->{'messages'}[0]{'content'}, 'system text', 'the system prompt is carr
 is $plain->{'messages'}[1]{'content'}, 'hello', 'the wire messages follow';
 ok ref $plain->{'stream'}, 'the local body keeps its false stream marker';
 is $plain->{'options'}{'num_ctx'}, 32768, 'the machine-sized window is still set';
+is $plain->{'options'}{'num_predict'}, 8192, 'the local body carries the output budget';
 
 # A control-surface caller opts in and gets the JSON constraint.
 my $json = &subs::ai_ollama_payload('llama3.2', 'system text', \@wire, 8, 64 * $GB, { json => 1 });
@@ -81,13 +82,15 @@ ok !exists &subs::ai_ollama_payload('m', 's', [], 4, undef, 'not a hash')->{'for
 my $remote = &subs::ai_ollama_remote_payload('llama3.2', 'system text', \@wire, { json => 1 });
 is $remote->{'format'}, 'json', 'a peer body asks for JSON on opt-in';
 is $remote->{'options'}{'num_ctx'}, 32768, 'a peer body carries its window';
+is $remote->{'options'}{'num_predict'}, 8192, 'the peer body carries the output budget';
 ok !exists $remote->{'think'}, 'the base peer body has no thinking field to retry';
 ok !exists &subs::ai_ollama_remote_payload('llama3.2', 'system text', \@wire, undef)->{'format'}, 'a peer body is prose without the opt';
 
-# The hosted body has no local options, and carries the opt-in too.
+# The hosted body has no local machine options, but it carries the output
+# budget: a thinking model needs room for its answer after the reasoning.
 my $cloud = &subs::ai_ollama_cloud_payload('gemma4:cloud', 'system text', \@wire, { json => 1 });
 is $cloud->{'format'}, 'json', 'the hosted body asks for JSON on opt-in';
-ok !exists $cloud->{'options'}, 'the hosted body carries no local options';
+is_deeply $cloud->{'options'}, { num_predict => 8192 }, 'the hosted body carries only the output budget';
 ok !exists &subs::ai_ollama_cloud_payload('gemma4:cloud', 'system text', \@wire, {})->{'format'}, 'the hosted body is prose without the opt';
 
 done_testing();

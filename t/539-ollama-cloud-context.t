@@ -36,6 +36,9 @@ is( subs::ai_ollama_num_ctx('llama3.2',  2 * $GB),   4096, 'a phone-sized 2 GB m
 is( subs::ai_ollama_num_ctx('llama3.2',  undef),    32768, 'a caller that cannot know the memory keeps the 32K ceiling' );
 is( subs::ai_ollama_num_ctx('deepseek-v4.1-flash:cloud', 2 * $GB), 1000000, 'a cloud model keeps 1M whatever the machine has' );
 
+is( subs::ai_ollama_options('llama3.2', 8, 20 * $GB)->{'num_predict'}, 8192,
+	'a thinking turn still has room for its answer after the reasoning' );
+
 # Threads: one is kept for the house, and never fewer than one. nproc-2 asked
 # for -1 on a one-core device and 0 on a two-core one, which Ollama refuses.
 is( subs::ai_ollama_threads(8),      7, '8 logical CPUs leaves one for the house' );
@@ -50,17 +53,17 @@ is( subs::ai_ollama_threads('many'), 1, 'a nonsensical count keeps one thread' )
 # The options a call puts on the wire carry both machine facts together.
 is_deeply(
 	subs::ai_ollama_options('llama3.2', 8, 20 * $GB),
-	{ num_thread => 7, num_ctx => 16384 },
+	{ num_thread => 7, num_ctx => 16384, num_predict => 8192 },
 	'a local call sends the sized window and the floored thread count'
 );
 is_deeply(
 	subs::ai_ollama_options('gemma4:cloud', 8, 2 * $GB),
-	{ num_thread => 7, num_ctx => 1000000 },
+	{ num_thread => 7, num_ctx => 1000000, num_predict => 8192 },
 	'a cloud model keeps its 1M window on a small machine'
 );
 is_deeply(
 	subs::ai_ollama_options('llama3.2', 1, 2 * $GB),
-	{ num_thread => 1, num_ctx => 4096 },
+	{ num_thread => 1, num_ctx => 4096, num_predict => 8192 },
 	'a one-core phone asks for one thread and a 4K window'
 );
 

@@ -1027,12 +1027,18 @@ sub ai_ollama_threads {
 	return $nproc - 1;
 }
 
+our $ai_ollama_num_predict = 8192;
+
 # The options a local daemon is handed. num_thread and num_ctx are facts about
 # the machine that runs the model, so both are worked out here from that machine
 # and never from a caller's idea of another one.
 sub ai_ollama_options {
 	my ($model, $nproc, $avail) = @_;
-	return { num_thread => &ai_ollama_threads($nproc), num_ctx => &ai_ollama_num_ctx($model, $avail) };
+	return {
+		num_thread  => &ai_ollama_threads($nproc),
+		num_ctx     => &ai_ollama_num_ctx($model, $avail),
+		num_predict => $ai_ollama_num_predict,
+	};
 }
 
 # The body a local Ollama daemon is handed. `format: json` constrains the reply
@@ -1059,7 +1065,7 @@ sub ai_ollama_remote_payload {
 		model => $model,
 		messages => [ { role => 'system', content => $system }, @{ $wire || [] } ],
 		stream => \0,
-		options => { num_ctx => &ai_ollama_num_ctx($model) },
+		options => { num_ctx => &ai_ollama_num_ctx($model), num_predict => $ai_ollama_num_predict },
 	};
 	$payload->{'format'} = 'json' if ref $opt eq 'HASH' && $opt->{'json'};
 	return $payload;
@@ -1073,6 +1079,7 @@ sub ai_ollama_cloud_payload {
 		model => $model,
 		messages => [ { role => 'system', content => $system }, @{ $wire || [] } ],
 		stream => \0,
+		options => { num_predict => $ai_ollama_num_predict },
 	};
 	$payload->{'format'} = 'json' if ref $opt eq 'HASH' && $opt->{'json'};
 	return $payload;
