@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5315 - Semantic: a scheduled build waits out a cold model load
 - v0.1.5314 - Pen presets: unticked cast rows keep their model and media settings
 - v0.1.5313 - Semantic: learn from successful Guide turns, and let a slow machine build
 - v0.1.5312 - Refresh in place: setting changes no longer open a second window

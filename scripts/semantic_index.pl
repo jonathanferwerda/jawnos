@@ -72,7 +72,7 @@ semantic_index.pl - build and query the local help vector index
   --index-backend N  hashed (default) or ollama for a build
   --model NAME       the embedding model for ollama (default nomic-embed-text)
   --batch N          texts per embedding request for a model build (default 32)
-  --build-timeout N  seconds one embedding request may take (default 120)
+  --build-timeout N  seconds one embedding request may take (default 300)
   --learned          fold successful Guide turns in (default); --no-learned out
   --limit N          how many query matches to print (default 5)
   --threshold F      minimum cosine for --scope (default 0.04)

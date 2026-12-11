@@ -414,7 +414,7 @@ sub semantic_build {
 		$batch = 256 if $batch > 256;
 		my $connect_timeout = int($opts->{'connect_timeout'} // 8);
 		$connect_timeout = 1 if $connect_timeout < 1;
-		my $request_timeout = int($opts->{'request_timeout'} // 120);
+		my $request_timeout = int($opts->{'request_timeout'} // 300);
 		$request_timeout = 5 if $request_timeout < 5;
 		my $emb = &_semantic_embed(\@texts, $model, {
 			connect_timeout => $connect_timeout,

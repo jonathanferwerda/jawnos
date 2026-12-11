@@ -175,6 +175,7 @@ my @docs = (
 	local *subs::semantic_learned_documents = sub { return [ ( { id => 'x' } ) x 4 ] };
 	local *subs::semantic_index_stale = sub { return 0 };
 
+	is(&subs::semantic_index_timeout(), 300, 'the scheduled build defaults to the cold-load timeout');
 	$store{'semantic_index_batch'} = '8';
 	$store{'semantic_index_timeout'} = '300';
 	my $ok = &subs::semantic_index_run({ reason => 'button' });

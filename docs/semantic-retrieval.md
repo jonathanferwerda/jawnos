@@ -86,7 +86,7 @@ JAWNOS_OLLAMA_EMBED_URL=http://localhost:11434/api/embed \
 
 A slow machine can cold-load the model for longer than a query may wait. A build
 has its own knobs: `--batch N` (texts per request; default 32) and
-`--build-timeout N` (seconds one request may take; default 120). A tablet that
+`--build-timeout N` (seconds one request may take; default 300). A tablet that
 timed out at the default build succeeded with `--batch 8 --build-timeout 300`.
 The timeout sets both the request and inactivity timers, because Mojo's default
 inactivity timeout fires first.

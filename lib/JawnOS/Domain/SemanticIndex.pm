@@ -53,7 +53,9 @@ sub semantic_index_batch {
 
 sub semantic_index_timeout {
 	my $t = int(&subs::setting_grabber({ app => '__president', setting => 'semantic_index_timeout' }) // 0);
-	return 120 unless $t;
+	# A scheduled build runs unattended; give a cold model load the time the
+	# tablet needed (the first request took nearly seven minutes there).
+	return 300 unless $t;
 	return 5 if $t < 5;
 	return 900 if $t > 900;
 	return $t;
