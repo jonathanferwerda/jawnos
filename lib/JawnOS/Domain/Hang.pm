@@ -195,7 +195,7 @@ sub clothesline_open_stats {
 	};
 	my $hangs_known = defined $hang_raw ? 1 : 0;
 	my $hangs = ref $hang_raw eq 'ARRAY' ? $hang_raw : [];
-	my (%rank_shown, %rank_shown_taken);
+	my (%rank_shown, %rank_shown_taken, %rank_shown_app);
 	my $hang_total = 0;
 	foreach my $h ( @{$hangs} ) {
 		next unless ref $h eq 'HASH';
@@ -209,12 +209,16 @@ sub clothesline_open_stats {
 			next unless ref $item eq 'HASH' && defined $item->{'app'} && length $item->{'app'};
 			my $rank = $i + 1;
 			$rank_shown{$rank}++;
+			my $taken = 0;
 			foreach my $pt ( @{ $press{$item->{'app'}} || [] } ) {
 				next if $pt <= $t;
 				last if $pt > $t + $window;
-				$rank_shown_taken{$rank}++;
+				$taken = 1;
 				last;
 			}
+			$rank_shown_taken{$rank} += $taken;
+			$rank_shown_app{$rank}{$item->{'app'}}{'shown'}++;
+			$rank_shown_app{$rank}{$item->{'app'}}{'taken'} += $taken;
 		}
 	}
 	my $total = $count{'head'}{'opens'} + $count{'tail'}{'opens'};
@@ -231,10 +235,28 @@ sub clothesline_open_stats {
 		my $t = $rank_taken{$rank} || 0;
 		my $s = $rank_shown{$rank} || 0;
 		my $st = $rank_shown_taken{$rank} || 0;
+		# The apps that sat in this position, biggest miss first, so the dialog
+		# can name what is being ignored as well as how often.
+		my @apps = map {
+			my $app = $_;
+			{
+				app => $app,
+				shown => $rank_shown_app{$rank}{$app}{'shown'} || 0,
+				taken => $rank_shown_app{$rank}{$app}{'taken'} || 0,
+				rate => $rate->($rank_shown_app{$rank}{$app}{'shown'} || 0, $rank_shown_app{$rank}{$app}{'taken'} || 0),
+			}
+		} keys %{ $rank_shown_app{$rank} || {} };
+		@apps = sort {
+			($b->{'shown'} - $b->{'taken'}) <=> ($a->{'shown'} - $a->{'taken'})
+				|| $b->{'shown'} <=> $a->{'shown'}
+				|| $a->{'app'} cmp $b->{'app'}
+		} @apps;
+		@apps = @apps[0 .. 7] if @apps > 8;
 		push @ranks, {
 			rank => $rank,
 			opens => $n, taken => $t, rate => $rate->($n, $t),
 			shown => $s, shown_taken => $st, shown_rate => $rate->($s, $st),
+			apps => \@apps,
 		};
 	}
 	# How many leading positions still turn into appointments. A position with

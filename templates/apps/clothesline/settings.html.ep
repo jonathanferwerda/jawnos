@@ -38,6 +38,11 @@
 		<tbody>
 			<% foreach my $r ( @rank_rows ) { %>
 			<tr><td><%= $r->{'rank'} %></td><td><%= $r->{'shown'} || 0 %></td><td><% if (defined $r->{'shown_rate'}) { %><%= $r->{'shown_rate'} %>%<% } else { %>&mdash;<% } %></td><td><%= $r->{'opens'} || 0 %></td><td><% if (defined $r->{'rate'}) { %><%= $r->{'rate'} %>%<% } else { %>&mdash;<% } %></td></tr>
+				<% my @missed = grep { $_->{'shown'} > $_->{'taken'} } @{ $r->{'apps'} || [] }; %>
+				<% if (@missed) { %>
+				<% @missed = @missed[0 .. 5] if @missed > 6; %>
+				<tr class="clothes_selftest_missed"><td></td><td colspan="4"><%= &subs::ui('Missed') %>: <%= join(', ', map { &subs::format_name($_->{'app'}) . ' ' . $_->{'taken'} . '/' . $_->{'shown'} } @missed) %></td></tr>
+				<% } %>
 			<% } %>
 		</tbody>
 	</table>
@@ -111,6 +116,7 @@
 	.clothes_selftest_verdict { margin:4px 0; }
 	.clothes_selftest_table { border-collapse:collapse; margin:4px 0 2px; }
 	.clothes_selftest_table th, .clothes_selftest_table td { padding:2px 12px 2px 0; text-align:left; }
+	.clothes_selftest_missed td { font-size:12px; opacity:.8; }
 	.clothes_week { display:flex; flex-wrap:wrap; gap:8px; }
 	.clothes_day_card { flex:1 1 260px; border:1px solid var(--line); border-radius:8px; padding:8px; }
 	.clothes_day_card h4 { margin:0 0 6px; }

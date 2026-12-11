@@ -353,6 +353,9 @@ is($shown1->{'shown'}, 8, 'position one was shown eight times');
 is($shown1->{'shown_rate'}, 100, 'and pressed each time');
 is($shown2->{'shown'}, 8, 'position two was shown eight times');
 is($shown2->{'shown_rate'}, 0, 'and never pressed');
+is($shown2->{'apps'}[0]{'app'}, 'shown_two', 'position two names the app it showed and missed');
+is($shown2->{'apps'}[0]{'shown'}, 8, 'with every showing counted');
+is($shown2->{'apps'}[0]{'taken'}, 0, 'and none taken');
 is($exposed->{'reach'}, 1, 'a position that is shown and ignored ends the head');
 
 # Exposure trims a position the opens alone would keep: both positions were
@@ -398,6 +401,7 @@ like($self_tpl, qr/clothes_selftest_verdict/, 'and draws its verdict');
 like($self_tpl, qr/Position/, 'and counts the first five positions on their own');
 like($self_tpl, qr/Shown/, 'and counts the heads each position was shown in');
 like($self_tpl, qr/Pressed/, 'and how often a press followed');
+like($self_tpl, qr/clothes_selftest_missed/, 'and names the apps behind a missed showing');
 like($self_tpl, qr/\$st->\{'reach'\}/, 'and says where the head stops');
 my $hang_src = read_file("$root/lib/JawnOS/Domain/Hang.pm");
 like($hang_src, qr/clothesline_head_reach\(\)[\s\S]*?\$#head/,
