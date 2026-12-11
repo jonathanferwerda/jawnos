@@ -8,8 +8,8 @@
 #            bubble, and a double-click that opens the existing Guide
 #            associate (slice 9), and the living-desktop manners: the eyes follow
 #            the pointer, a rapid shake near him draws a moment of annoyance, and a window
-#            that covers him sends him to the nearest free spot (or the quietest
-#            one when the desktop is full). Slice 15 adds the living desktop: a
+#            that covers him sends him to the nearest free spot (or the nearest
+#            window spot when the desktop is full). Slice 15 adds the living desktop: a
 #            short conversational hello, a shake judged over a margin around him,
 #            idle acts suspended by hover, eyes that return when the pointer rests,
 #            and a visual-viewport step above a phone's soft keyboard, returning
@@ -115,6 +115,7 @@ like($companion, qr/thejawnCompanionInputSelector/, 'text fields are read apart 
 like($companion, qr/input && !thejawnCompanionFocused\(n\)/, 'an idle text field is not an obstacle');
 like($companion, qr/thejawnCompanionFocused\(n\)/, 'a focused text field becomes hard');
 like($companion, qr/soft: obstacles\.soft/, 'the avoidance carries the soft tier');
+unlike($companion, qr/thejawnCompanionActivityAt|thejawnCompanionActivityBump|thejawnCompanionActivityDecay/, 'the avoid spot no longer reads the pointer-activity grid');
 like($companion, qr/thejawnCompanionObstaclesCache = \{ at: 0, controls: \[\], soft: \[\] \}/, 'a focus change clears the obstacle cache');
 like($companion, qr/thejawnCompanionWeekMs/, 'the ranking counts the drops in the last week');
 like($companion, qr/var target = plan\.spot;/, 'the chooser supplies the target');
@@ -282,9 +283,14 @@ var spot = sandbox.thejawnCompanionAvoidSpot({ pos:{left:700,top:400}, w:72,h:86
 check(spot && spot.free === true, 'a free spot is found when a window covers him');
 check(!(spot.left < 790 && spot.left + 72 > 680 && spot.top < 500 && spot.top + 86 > 380), 'the free spot clears the window');
 check(spot.distance < 200, 'the free spot is near where he stood');
-var quietAct = { cols:4, rows:3, values:[10,10,0,10,10,10,10,10,10,10,10,10] };
-var quiet = sandbox.thejawnCompanionAvoidSpot({ pos:{left:10,top:10}, w:72,h:86,vw:800,vh:600,limit:0,bar:40, windows:[{left:0,top:0,right:800,bottom:600}], activity: quietAct });
-check(quiet && quiet.free === false && quiet.activity === 0, 'a full desktop takes the quietest cell');
+/* a full desktop keeps him near where he is; the pointer's activity used to
+   make him chase the quietest cell as the mouse moved */
+var fullWin = { left: 0, top: 0, right: 800, bottom: 600 };
+var stay = sandbox.thejawnCompanionAvoidSpot({ pos:{left:300,top:300}, w:72,h:86,vw:800,vh:600,limit:0,bar:0, windows:[fullWin] });
+check(stay && stay.free === false, 'a full desktop still finds a window spot');
+check(Math.abs(stay.left - 300) <= 24 && Math.abs(stay.top - 300) <= 24, 'and it stays by him instead of wandering: ' + JSON.stringify(stay));
+var atEdge = sandbox.thejawnCompanionAvoidSpot({ pos:{left:0,top:0}, w:72,h:86,vw:800,vh:600,limit:0,bar:0, windows:[fullWin] });
+check(atEdge && atEdge.left === 0 && atEdge.top === 0, 'a full desktop at the corner keeps the corner: ' + JSON.stringify(atEdge));
 var controlSpot = sandbox.thejawnCompanionAvoidSpot({ pos:{left:100,top:100}, w:72,h:86,vw:800,vh:600,limit:0,bar:40, windows:[], controls:[{left:80,top:80,right:220,bottom:220}] });
 check(controlSpot && controlSpot.free === true, 'a control is avoided like a window');
 check(!(controlSpot.left < 220 && controlSpot.left + 72 > 80 && controlSpot.top < 220 && controlSpot.top + 86 > 80), 'the free spot clears the control');

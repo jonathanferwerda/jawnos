@@ -289,8 +289,6 @@ function thejawnCompanionHomeTarget(manualSpot, areas, o) {
 
 var thejawnCompanionAvoidStep = 24;
 var thejawnCompanionAvoidMargin = 8;
-var thejawnCompanionActivityCols = 16;
-var thejawnCompanionActivityRows = 10;
 var thejawnCompanionAnnoySpeed = 1.0;   /* pixels per millisecond */
 var thejawnCompanionAnnoyBurst = 4;     /* rapid samples before he snaps */
 var thejawnCompanionAnnoyHoldMs = 3200;
@@ -317,17 +315,6 @@ function thejawnCompanionGap(a, b) {
 	return Math.sqrt(dx * dx + dy * dy);
 }
 
-/* The activity count under a point (0 when the grid is empty). */
-function thejawnCompanionActivityAt(activity, x, y, vw, vh) {
-	if (!activity || !activity.values || !activity.values.length) { return 0; }
-	var cols = Math.max(1, Math.round(thejawnCompanionNum(activity.cols, 1)));
-	var rows = Math.max(1, Math.round(thejawnCompanionNum(activity.rows, 1)));
-	var col = Math.min(cols - 1, Math.max(0, Math.floor(thejawnCompanionNum(x, 0) / Math.max(1, thejawnCompanionNum(vw, 1)) * cols)));
-	var row = Math.min(rows - 1, Math.max(0, Math.floor(thejawnCompanionNum(y, 0) / Math.max(1, thejawnCompanionNum(vh, 1)) * rows)));
-	var value = activity.values[row * cols + col];
-	return isFinite(value) ? value : 0;
-}
-
 /* Where to stand when a window, a clickable control or a used text field
    covers him. Four tiers, best first:
 
@@ -336,9 +323,10 @@ function thejawnCompanionActivityAt(activity, x, y, vw, vh) {
    2. soft: no window and no clickable control, but it covers text or a picture.
       Those are allowed when the desktop offers nothing clear.
    3. window: no clickable control, but a window still covers him. Standing on
-      a window is a last resort, the least-active cell winning.
+      a window is a last resort; the nearest cell wins, so a covered desk does
+      not make him wander.
    4. control: only when every cell touches something clickable; then the cell
-      with the fewest clickable controls, then the quietest. He would rather be
+      with the fewest clickable controls, then the nearest. He would rather be
       on a window than on a button, and never calls a clickable spot free.
 
    Always inside the same glass. */
@@ -364,8 +352,8 @@ function thejawnCompanionAvoidSpot(o) {
 	var maxTop = Math.max(limit, vh - h - bar);
 	var bestFree = null, freeClear = -1, freeDist = Infinity;
 	var bestSoft = null, softClear = -1, softDist = Infinity;
-	var bestQuiet = null, quietAct = Infinity, quietClear = -1, quietDist = Infinity;
-	var bestControl = null, controlHits = Infinity, controlAct = Infinity, controlDist = Infinity;
+	var bestQuiet = null, quietClear = -1, quietDist = Infinity;
+	var bestControl = null, controlHits = Infinity, controlDist = Infinity;
 	for (var left = 0; left <= maxLeft + 0.5; left += step) {
 		for (var top = limit; top <= maxTop + 0.5; top += step) {
 			var box = thejawnCompanionBox(left, top, w, h);
@@ -383,7 +371,6 @@ function thejawnCompanionAvoidSpot(o) {
 			}
 			if (!isFinite(clear)) { clear = 0; }
 			var dist = Math.sqrt((left - posLeft) * (left - posLeft) + (top - posTop) * (top - posTop));
-			var act = thejawnCompanionActivityAt(o.activity, left + w / 2, top + h / 2, vw, vh);
 			if (!hitWindow && !hitControl && !hitSoft
 				&& (dist < freeDist - 0.01 || (Math.abs(dist - freeDist) <= 0.01 && clear > freeClear))) {
 				freeClear = clear; freeDist = dist;
@@ -395,18 +382,16 @@ function thejawnCompanionAvoidSpot(o) {
 				bestSoft = { left: left, top: top, free: false, soft: true, clearance: clear, distance: dist };
 			}
 			if (!hitControl
-				&& (act < quietAct - 0.001
-					|| (Math.abs(act - quietAct) <= 0.001 && clear > quietClear + 0.01)
-					|| (Math.abs(act - quietAct) <= 0.001 && Math.abs(clear - quietClear) <= 0.01 && dist < quietDist))) {
-				quietAct = act; quietClear = clear; quietDist = dist;
-				bestQuiet = { left: left, top: top, free: false, soft: hitSoft, activity: act, clearance: clear, distance: dist };
+				&& (clear > quietClear + 0.01
+					|| (Math.abs(clear - quietClear) <= 0.01 && dist < quietDist))) {
+				quietClear = clear; quietDist = dist;
+				bestQuiet = { left: left, top: top, free: false, soft: hitSoft, clearance: clear, distance: dist };
 			}
 			if (hitControl
 				&& (controlCount < controlHits
-					|| (controlCount === controlHits && act < controlAct - 0.001)
-					|| (controlCount === controlHits && Math.abs(act - controlAct) <= 0.001 && dist < controlDist))) {
-				controlHits = controlCount; controlAct = act; controlDist = dist;
-				bestControl = { left: left, top: top, free: false, control: true, activity: act, clearance: clear, distance: dist };
+					|| (controlCount === controlHits && dist < controlDist))) {
+				controlHits = controlCount; controlDist = dist;
+				bestControl = { left: left, top: top, free: false, control: true, clearance: clear, distance: dist };
 			}
 		}
 	}
@@ -1672,7 +1657,6 @@ $(document).on('click', '.thejawn_bubble_close', function (e) {
    touch the DOM, so the pure helpers above carry the decisions and this block
    only reads boxes, writes the mood and moves him. */
 
-var thejawnCompanionActivity = { cols: thejawnCompanionActivityCols, rows: thejawnCompanionActivityRows, values: [] };
 var thejawnCompanionAvoidTimer = null;
 var thejawnCompanionPointer = null;
 var thejawnCompanionJitter = 0;
@@ -1682,30 +1666,9 @@ var thejawnCompanionAnnoyTimer = null;
 var thejawnCompanionLastAnnoy = 0;
 var thejawnCompanionLastMoveAt = 0;
 
-function thejawnCompanionActivityReset() {
-	var n = thejawnCompanionActivityCols * thejawnCompanionActivityRows;
-	thejawnCompanionActivity = { cols: thejawnCompanionActivityCols, rows: thejawnCompanionActivityRows, values: [] };
-	for (var i = 0; i < n; i++) { thejawnCompanionActivity.values.push(0); }
-}
-
 function thejawnCompanionViewport() {
 	var view = thejawnCompanionVisualViewport();
 	return { w: view.w, h: view.h };
-}
-
-function thejawnCompanionActivityBump(x, y) {
-	var a = thejawnCompanionActivity;
-	if (!a.values.length) { thejawnCompanionActivityReset(); a = thejawnCompanionActivity; }
-	var v = thejawnCompanionViewport();
-	var col = Math.min(a.cols - 1, Math.max(0, Math.floor(x / v.w * a.cols)));
-	var row = Math.min(a.rows - 1, Math.max(0, Math.floor(y / v.h * a.rows)));
-	var i = row * a.cols + col;
-	a.values[i] = Math.min(100, (a.values[i] || 0) + 1);
-}
-
-function thejawnCompanionActivityDecay() {
-	var values = thejawnCompanionActivity.values;
-	for (var i = 0; i < values.length; i++) { if (values[i] > 0) { values[i] *= 0.92; } }
 }
 
 /* Visible windows as viewport boxes. `.wind` is the shell's window class. */
@@ -1863,7 +1826,7 @@ function thejawnCompanionAvoid() {
 			var clearSpot = thejawnCompanionAvoidSpot({
 				pos: { left: isFinite(left) ? left : g.vw - g.w - 16, top: isFinite(top) ? top : g.vh - g.h - g.bar - 16 },
 				w: g.w, h: g.h, vw: g.vw, vh: g.vh, limit: g.limit, bar: g.bar,
-				windows: windows, controls: controls, soft: soft, activity: thejawnCompanionActivity
+				windows: windows, controls: controls, soft: soft
 			});
 			if (clearSpot && clearSpot.free) { target = clearSpot; }
 		}
@@ -1887,7 +1850,7 @@ function thejawnCompanionAvoid() {
 	var spot = thejawnCompanionAvoidSpot({
 		pos: { left: isFinite(left) ? left : g.vw - g.w - 16, top: isFinite(top) ? top : g.vh - g.h - g.bar - 16 },
 		w: g.w, h: g.h, vw: g.vw, vh: g.vh, limit: g.limit, bar: g.bar,
-		windows: windows, controls: controls, soft: soft, activity: thejawnCompanionActivity
+		windows: windows, controls: controls, soft: soft
 	});
 	if (!spot) { return false; }
 	/* No fully free spot and he is already at the best partial one: stay put
@@ -1905,7 +1868,6 @@ function thejawnCompanionAvoid() {
 }
 
 function thejawnCompanionAvoidTick() {
-	thejawnCompanionActivityDecay();
 	/* A shake that has stopped decays; a still pointer lets him look back at
 	   the person instead of freezing on the last place it touched. */
 	if (thejawnCompanionJitter > 0
@@ -1927,7 +1889,6 @@ function thejawnCompanionAvoidTick() {
 }
 
 function thejawnCompanionAvoidStart() {
-	thejawnCompanionActivityReset();
 	if (thejawnCompanionAvoidTimer) { return; }
 	thejawnCompanionAvoidTimer = setInterval(thejawnCompanionAvoidTick, 300);
 }
@@ -1964,7 +1925,6 @@ function thejawnCompanionTrackPointer(e) {
 	if (el.hasClass('thejawn_companion_dragging')) { return; }
 	var x = thejawnCompanionNum(e && e.clientX, 0);
 	var y = thejawnCompanionNum(e && e.clientY, 0);
-	thejawnCompanionActivityBump(x, y);
 	thejawnCompanionLastMoveAt = Date.now();
 	var rect = el[0].getBoundingClientRect ? el[0].getBoundingClientRect() : null;
 	if (!rect) { return; }
