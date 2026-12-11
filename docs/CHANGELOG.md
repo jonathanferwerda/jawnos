@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5297 - refresh-rate: schedule the landing replay in Sys with a banked report
 - v0.1.5296 - Semantic: load Mojo::UserAgent in the embedding call
 - v0.1.5295 - Give every cast member three environments of its own
 - v0.1.5294 - Semantic: load the embedding helper in the index CLI

@@ -4,7 +4,7 @@
 > `docs/AGENTS-restart.md` owns *when* a landing restarts the tree and how a connected page follows
 > it; this file owns *how few landings still make a page refresh*, and how that number is kept down.
 
-**Status:** opened 2026-12-10 · **Stages 0–5 and the protection gate landed** at v0.1.5290 · **target reached going forward; the rolling window is aging out.**
+**Status:** opened 2026-12-10 · **Stages 0–6 landed** · **target reached going forward; the rolling window is aging out.**
 **One line:** fewer than **0.1%** of shipped product landings cause a page refresh that a restart
 did not already require.
 
@@ -104,7 +104,7 @@ commits with that stage present.
 | **3** | **Done** — `backgroundprinter`/`printer_common` moved into the `displaypaint` swappable chunk (the two boot values stay in `printer_state.js`), and the console router moved to `public/js/chunks/console_router.js`, loaded on the first command | `public/js/chunks/backgroundprinter.js`, `public/js/chunks/printer_common.js`, `public/js/manager/printer_state.js`, `public/js/chunks/console_router.js`, `websocket/01_message_handler.js` | 4 | 0.48% |
 | **4** | **Done** — the manager padlock poll and prompt moved to `public/js/chunks/padlock.js`; the shared confirm/sign helpers stay universal in `06_biometric_unlock.js`; the locked page's single 5 s poll is unchanged | `public/js/chunks/padlock.js`, `public/js/universal/03_unlock_requests_media_locks.js`, `public/js/universal/06_biometric_unlock.js`, `public/js/manager/manager.js` | 3 | 0.36% |
 | **5** | **Done** — `jawnosWindowTune`/`jawnosWindowTuneText` read CSS custom properties in `public/css/manager.css`; the stored-shell drag reads `data-stored-shell`; pile-snap mode is data; prefetch/emerge timing and offset are CSS | `public/css/manager.css`, `public/js/manager/windows.js`, `windows/02_fit.js`, `00_store.js`, `06_emerge.js`, `07_prefetch.js` | **0** | **0%** |
-| **6** | **Gate done** — shell-purity test `t/1220-shell-purity.t` (shell files may not reference app symbols outside `%ALLOWED`); the rate report on a Configure → System cadence remains | new `t/`, Configure → System card | 0 stays 0 | — |
+| **6** | **Done** — shell-purity test `t/1220-shell-purity.t`, and the rate report on a Configure → System cadence: Butler/cadence/off, Run report now, banked per machine (`lib/JawnOS/Domain/RefreshRate.pm`, `t/1224-refresh-rate-audit.t`) | `lib/JawnOS/Domain/RefreshRate.pm`, `templates/configure/system_setting_list.html.ep`, `public/js/manager/configure/14_guide_audit.js` | 0 stays 0 | — |
 | **7** | Backstop: state-preserving shell reload — serialize desk, windows, scroll and focus, reload, restore — so a change that genuinely must touch the shell reads as a repaint, not a lost session | `public/js/manager/windows/*` | — | — |
 
 **The target is reached from v0.1.5290**: the forward floor is 0, i.e. `<0.1%` literally (zero
@@ -147,8 +147,10 @@ app entry already has a home in `%manager_app_scripts` / `%manager_app_entry`
   fixed and not allowlisted. Tightening the grouped allowances to exact symbols is a later, optional
   maintenance step.
 - **Rate report.** `scripts/refresh_rate.pl` prints the rolling rate and names the landings that
-  counted, `--json` for the machine form, so Configure → System can show it beside the other audits.
-  A report, not a hard gate: history cannot be re-litigated, and a flaky gate is worse than no gate.
+  counted, `--json` for the machine form. Configure → System runs it on a cadence
+  (`lib/JawnOS/Domain/RefreshRate.pm`), banks the report per machine and has a Run report now
+  button. A report, not a hard gate: history cannot be re-litigated, and a flaky gate is worse than
+  no gate.
 - **Registry, not calls.** When shell code must reach into a feature, prefer a registered hook (the
   `jawnosAppTeardown` shape) so the next change to that feature never touches the shell.
 

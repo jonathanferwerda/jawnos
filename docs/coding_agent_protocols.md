@@ -118,6 +118,13 @@ One thread = one task; checkpoint in `.shots/AGENT-CHECKPOINT.md`. Rules: `docs/
   slow loop (`persona_audit_tick`), one run on the house dispatcher, banked in this machine's
   `__president/persona_audit_report`. Configure → System has the card for the cadence, a Run
   audit now button and the banked report.
+- **The refresh rate can be read.** `perl scripts/refresh_rate.pl --count 1000` replays the last
+  1,000 landings and reports how many needed a page refresh that a restart did not already require,
+  the rate and the shell files still responsible — read-only (`--json` for the machine form).
+  `lib/JawnOS/Domain/RefreshRate.pm` schedules it: weekly by default (daily/monthly/off) on the slow
+  loop (`refresh_rate_tick`), one run on the house dispatcher, banked in this machine's
+  `__president/refresh_rate_report`. Configure → System has the card, a Run report now button and
+  the banked report.
 - **Changing the icon set refreshes its WebP mirror.** `public/icons/sets/build.js` (and any
   `icon_set` change) rewrites PNGs under `public/icons`; in the same change run
   `perl scripts/optimize_images.pl --paths public/icons public/images --webp-cache ~/.president/asset_webp --webp-cache-only`.

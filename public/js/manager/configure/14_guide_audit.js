@@ -50,3 +50,27 @@ $(document).on('change', '.persona_audit_enabled', function() {
 	settingSetter({ app: '__president', setting: 'persona_audit_enabled', value: box.is(':checked') ? 'on' : 'off' });
 	$('#system_setting_lister').trigger('click');
 });
+
+// The refresh-rate report: the same run-now and cadence pattern as the audits.
+$(document).on('click', '.refresh_rate_run', function() {
+	var b = $(this);
+	var text = b.text();
+	b.prop('disabled', true).text('... ' + text);
+	$.post('/manager/configure/refresh_rate/run', function() {
+		b.prop('disabled', false).text(text);
+		$('#system_setting_lister').trigger('click');
+	}).fail(function() {
+		b.prop('disabled', false).text(text);
+	});
+});
+
+$(document).on('change', '.refresh_rate_cadence', function() {
+	var pick = $(this);
+	settingSetter({ app: '__president', setting: 'refresh_rate_cadence', value: pick.val() });
+});
+
+$(document).on('change', '.refresh_rate_enabled', function() {
+	var box = $(this);
+	settingSetter({ app: '__president', setting: 'refresh_rate_enabled', value: box.is(':checked') ? 'on' : 'off' });
+	$('#system_setting_lister').trigger('click');
+});

@@ -514,6 +514,10 @@ sub action_19179 {
 		persona_audit_enabled => &subs::persona_audit_enabled(),
 		persona_audit_cadence => &subs::persona_audit_cadence(),
 		persona_audit_next => &subs::persona_audit_next(),
+		refresh_rate => &subs::refresh_rate_report(),
+		refresh_rate_enabled => &subs::refresh_rate_enabled(),
+		refresh_rate_cadence => &subs::refresh_rate_cadence(),
+		refresh_rate_next => &subs::refresh_rate_next(),
 		engines => &subs::engine_status_report(),
 		settings => $settings,
 		last_restart => $last_restart,
@@ -862,6 +866,22 @@ sub action_19402 {
 		neediness => ($report->{'neediness'}{'hits'} || 0),
 		handoffs => ($report->{'handoffs'} || 0),
 		error  => $report->{'error'} || '',
+	});
+}
+
+# POST /manager/configure/refresh_rate/run
+sub action_19403 {
+	my $c = shift;
+	my $ok = &subs::refresh_rate_run({ reason => 'button' });
+	my $report = &subs::refresh_rate_report();
+	return $c->render(json => {
+		ok           => $ok ? 1 : 0,
+		at           => $report->{'at'} || 0,
+		product      => $report->{'product'} || 0,
+		no_server    => $report->{'no_server'} || 0,
+		marginal     => $report->{'marginal'} || 0,
+		rate_product => $report->{'rate_product'} || 0,
+		error        => $report->{'error'} || '',
 	});
 }
 

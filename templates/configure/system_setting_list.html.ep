@@ -291,6 +291,60 @@
 		</div>
 	</details>
 
+	<%# The refresh-rate report: the landing replay from scripts/refresh_rate.pl,
+	   on the same Butler/cadence/banked-report pattern as the two audits. It is
+	   strictly read-only; a run banks only its own report setting. %>
+	<details class="cfg-acc" data-acc="sys-refresh-rate">
+		<summary><%= &subs::ui('Refresh rate') %></summary>
+		<div class="cfg-card">
+			<p class="cfg-note">
+			<%= &subs::ui('Replays the last 1,000 landings and reports how many needed a page refresh that a restart did not already require.') %>
+			<%= &subs::ui('The report is kept with the house, so every machine shows the latest run.') %>
+			</p>
+			<p class="cfg-note">
+			<label class="cfg-note" hint="<%= &subs::ui('Off pauses the scheduled report; Run report now still works.') %>"><input type="checkbox" class="refresh_rate_enabled" data-reading="configure.system.refresh_rate_enabled"<% if ($refresh_rate_enabled) { %> checked<% } %>> <%= &subs::ui('Butler on') %></label>
+			<label><%= &subs::ui('Run on its own') %>
+				<select class="refresh_rate_cadence" data-reading="configure.system.refresh_rate_cadence" hint="<%= &subs::ui('How often the refresh-rate report runs on its own. Off leaves it to the button.') %>">
+				<% foreach my $c (qw/off daily weekly monthly/) { %>
+					<option value="<%= $c %>"<% if ((($refresh_rate_cadence || 'weekly') eq $c)) { %> selected<% } %>><%= &subs::format_name($c) %></option>
+				<% } %>
+				</select>
+			</label>
+			<button type="button" class="button refresh_rate_run"><%= &subs::ui('Run report now') %></button>
+			<% if ($refresh_rate_enabled && $refresh_rate_next) { %>
+				<span class="cfg-note"><%= &subs::ui('Next run') %> <span class="time" timestamp="<%= $refresh_rate_next %>"></span></span>
+			<% } %>
+			</p>
+			<% my $rr = $refresh_rate || {}; %>
+			<% if ($rr->{'at'}) { %>
+				<p class="cfg-note">
+				<%= &subs::ui('Last run') %> <span class="time" timestamp="<%= $rr->{'at'} %>"></span>
+				<% if ($rr->{'machine'}) { %><% my $machine_label = $machine_name{$rr->{'machine'}} || $rr->{'machine'}; %><% my $run_line = &subs::ui('Run on {0}.'); %><% $run_line =~ s/\{0\}/$machine_label/; %> &middot; <%= $run_line %><% } %>
+				<% if (!$rr->{'ok'}) { %> &middot; <%= &subs::ui('failed') %>: <%= $rr->{'error'} || '' %><% } %>
+				</p>
+				<p class="cfg-note">
+				<%= &subs::ui('landings') %> <%= $rr->{'product'} || 0 %> &middot;
+				<%= &subs::ui('asset-only') %> <%= $rr->{'no_server'} || 0 %> &middot;
+				<%= &subs::ui('refreshes') %> <%= $rr->{'marginal'} || 0 %> &middot;
+				<%= &subs::ui('rate') %> <%= $rr->{'rate_product'} || 0 %>%
+				</p>
+				<% my @floor = @{ $rr->{'floor_files'} || [] }; %>
+				<% if (@floor) { %>
+					<p class="cfg-note"><%= &subs::ui('Shell files still responsible, newest first:') %></p>
+					<ul class="cfg-note">
+					<% my $shown = 0; foreach my $ff (@floor) { last if $shown++ >= 5; %>
+						<li><%= $ff->{'file'} %> &middot; <%= $ff->{'landings'} || 0 %> &middot; <%= $ff->{'last_subject'} || '' %></li>
+					<% } %>
+					</ul>
+				<% } else { %>
+					<p class="cfg-note"><%= &subs::ui('No shell-attributable refresh in this window.') %></p>
+				<% } %>
+			<% } else { %>
+				<p class="cfg-note"><%= &subs::ui('No report has run yet.') %></p>
+			<% } %>
+		</div>
+	</details>
+
 	<%# The engine supervisors: what perl/Audio.pl and perl/Video.pl last wrote
 	    to ~/.president/audio.json and video.json. Read-only, from those files
 	    alone - no socket probe - so a wedged engine cannot hold the panel open,
