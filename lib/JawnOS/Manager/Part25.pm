@@ -66,6 +66,19 @@ sub mail_checker($c) {
 		$log->info('setting ' . $ps->{'setting'} . ' to ' . $ps->{'value'} );
 		&subs::setting_setter({ app => 'mail', setting => $ps->{'setting'}, value => $ps->{'value'} });
 	}
+	# A Pen sidebar edit arrives as field ops (penRoomFieldSave), merged into
+	# the current chatbot_conversations here rather than overwriting it with
+	# the sending window's snapshot: subs::pen_room_apply_ops.
+	my $pen_room_ops = $incoming_data->{'pen_room_ops'};
+	if (ref $pen_room_ops eq 'ARRAY' && scalar @{$pen_room_ops}) {
+		my $conversations = eval { return decode_json(&subs::setting_grabber({ app => 'mail', setting => 'chatbot_conversations' }) || '{}') } || {};
+		$conversations = {} unless ref $conversations eq 'HASH';
+		foreach my $batch (@{$pen_room_ops}) {
+			next unless ref $batch eq 'HASH' && defined $batch->{'uuid'} && !ref $batch->{'uuid'} && length $batch->{'uuid'};
+			&subs::pen_room_apply_ops($conversations, $batch->{'uuid'}, $batch->{'ops'});
+		}
+		&subs::setting_setter({ app => 'mail', setting => 'chatbot_conversations', value => encode_json($conversations) });
+	}
 
 	# The Email app owns exactly one section and never shows the umbrella's
 	# conversation, its dials, its friends list or the tickets. Building all of that

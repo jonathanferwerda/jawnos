@@ -238,7 +238,7 @@ function mailReaderClose(app, el) {
 	windowDrawerCloser(app);
 }
 
-function mailMaker(incomingData, app, el) {
+function mailMaker(incomingData, app, el, done) {
 	if (!incomingData) { incomingData = {}; }
 	var jData = JSON.stringify(incomingData);
 	console.log(jData);
@@ -336,7 +336,12 @@ function mailMaker(incomingData, app, el) {
 					root.find('#mail_hamburger').trigger('click');
 				}
 			}
-		}, error: function (response) {  }
+			// A queued saver (penRoomFieldSave) rides each render: it sends
+			// the next batch only once this one has landed.
+			if (typeof done === 'function') { try { done(); } catch (e) {} }
+		}, error: function (response) {
+			if (typeof done === 'function') { try { done(); } catch (e) {} }
+		}
 	});
 }
 
@@ -1868,21 +1873,68 @@ $(document).on('click', '.mail_qr_generator', function() {
 	});
 });
 
+// ---- Pen room field saves -------------------------------------------------
+// A Pen edit (a cast model or media tick here, a room field below) saves
+// only the field that changed: pen_room_ops, merged server-side into the
+// current chatbot_conversations by mail_checker (subs::pen_room_apply_ops).
+// The sending window's render is never uploaded as the new whole setting,
+// so another Pen or Mailbox window holding an older render cannot revert
+// this window's change when it saves (and the reverse). Saves from one
+// window queue and coalesce: one render in flight at a time, and ops made
+// during the flight ride the next one, so rapid ticks cannot land out of
+// order on the server either. The queue is keyed by the window the edit
+// came from, whose node survives in-place re-renders.
+var penFieldSaves = {};
+function penRoomFieldSave(uuid, ops, el, appSettings) {
+	if (!uuid || !ops || !ops.length) { return; }
+	var win = mailWindowFor(el);
+	var wid = (win && win.length) ? (win.attr('id') || '') : '';
+	var key = wid || 'pen-field-save';
+	var st = penFieldSaves[key] || (penFieldSaves[key] = { inflight: false, pending: [], settings: [], app: '' });
+	if (win && win.length) { st.app = win.attr('app') || st.app; }
+	st.pending.push({ uuid: uuid, ops: ops });
+	if (appSettings && appSettings.length) { st.settings = st.settings.concat(appSettings); }
+	penRoomFieldFlush(key);
+}
+function penRoomFieldFlush(key) {
+	var st = penFieldSaves[key];
+	if (!st || st.inflight || !st.pending.length) { return; }
+	st.inflight = true;
+	st.token = (st.token || 0) + 1;
+	var token = st.token;
+	var batches = st.pending; st.pending = [];
+	var appSettings = st.settings; st.settings = [];
+	var incoming = { pen_room_ops: batches };
+	if (appSettings.length) { incoming.settings = appSettings; }
+	// Refresh the window the edit came from, by id: the element that was
+	// edited may have been replaced by the previous render.
+	var winEl = (key && key !== 'pen-field-save') ? document.getElementById(key) : null;
+	var elArg = winEl || null;
+	var appArg = winEl ? null : (st.app || null);
+	var landed = false;
+	var finish = function () {
+		if (landed || st.token !== token) { return; }
+		landed = true;
+		st.inflight = false;
+		penRoomFieldFlush(key);
+	};
+	mailMaker(incoming, appArg, elArg, finish);
+	// mailMaker's done rides its success handler; if anything there throws
+	// first, the queue would wedge with every later save stuck behind it.
+	// A render is seconds at most: if this flight is still marked current
+	// long after, release it and let the pending ops ride the next render.
+	setTimeout(function () {
+		if (st.token === token && st.inflight) { finish(); }
+	}, 20000);
+}
+
 $(document).on('change', '.pen_settings', function() {
 	var setting = $(this).attr('setting');
 	var value = $(this).val();
-	var configure = $(this).closest('.chatbot_configure');
-	var uuid = configure.attr('uuid');
-
-	console.log(uuid);
-
-	var data = JSON.parse(mailQuery(this, '#pen_chatbot_data').text());
-
-	if (!data[uuid]) { data[uuid] = {}; }
-	data[uuid][setting] = value;
-	console.log(data);
-	var jdata = JSON.stringify(data);
-	mailMaker({ settings: [{'setting': 'chatbot_conversations', value: jdata }, { 'setting': setting, 'value': value }] }, null, this);
+	var uuid = $(this).closest('.chatbot_configure').attr('uuid');
+	if (!uuid || !setting) { return; }
+	penRoomFieldSave(uuid, [{ scope: 'conversation', field: setting, value: value }], this,
+		[{ setting: setting, value: value }]);
 });
 
 $(document).on('change', '.chatbot_conversation_select', function() {
@@ -1899,17 +1951,12 @@ $(document).on('click', '.chatbot_conversation_delete', function() {
 		a.attr('armed','no');
 		var obg = a.attr('obg');
 		a.css({'background-color': obg});
-		var data = JSON.parse(mailQuery(this, '#pen_chatbot_data').text());
-		if (!data[uuid]) { data[uuid] = {}; }
-		delete data[uuid];
-		console.log(data);
-		var jdata = JSON.stringify(data);
 		$.ajax({
 			url: '/manager/mail/delete_conversation',
 			type: 'POST',
 			data: { conversation_uuid: uuid },
 			success: function(response) {
-				mailMaker({ settings: [{'setting': 'chatbot_conversations', value: jdata }] }, null, a);
+				penRoomFieldSave(uuid, [{ scope: 'delete_conversation' }], a);
 			}
 		});
 	}

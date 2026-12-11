@@ -117,6 +117,7 @@
 					   my $part = $part_by_key{$cid};
 					   my $cfg = $part || $preset_by_char{$cid} || {};
 					   my @media_have = (ref $cfg eq 'HASH' && ref $cfg->{'media'} eq 'ARRAY') ? @{ $cfg->{'media'} } : ();
+					   my $media_listed = (ref $cfg eq 'HASH' && ref $cfg->{'media'} eq 'ARRAY') ? 1 : 0;
 				%>
 				<tr class="pen_participant_row">
 					<td><input type="checkbox" class="pen_participant" character="<%= $cid %>" <% if ($part) { %>checked="checked"<% } %>></td>
@@ -132,7 +133,7 @@
 						<% } %>
 					</select></td>
 					<% foreach my $kind (qw(image audio video)) { %>
-					<td><input type="checkbox" class="pen_participant_media" character="<%= $cid %>" kind="<%= $kind %>" <% if (!scalar @media_have || grep { $_ eq $kind } @media_have) { %>checked="checked"<% } %>></td>
+					<td><input type="checkbox" class="pen_participant_media" character="<%= $cid %>" kind="<%= $kind %>" <% if (!$media_listed || grep { $_ eq $kind } @media_have) { %>checked="checked"<% } %>></td>
 					<% } %>
 					<td><input type="checkbox" class="pen_participant_vision" character="<%= $cid %>" <% if ($cfg && $cfg->{'vision'}) { %>checked="checked"<% } %>></td>
 				</tr>
@@ -142,10 +143,11 @@
 				   push @customs, undef;
 				   foreach my $custom ( @customs ) {
 					   my @media_have = (ref $custom eq 'HASH' && ref $custom->{'media'} eq 'ARRAY') ? @{ $custom->{'media'} } : ();
+					   my $custom_media_listed = (ref $custom eq 'HASH' && ref $custom->{'media'} eq 'ARRAY') ? 1 : 0;
 				%>
 				<tr class="pen_custom_row">
 					<td><input type="checkbox" class="pen_custom_on" <% if ($custom) { %>checked="checked"<% } %>></td>
-					<td class="pen_cast_name"><input class="pen_custom_name" style="width:92%;" value="<%= ref $custom eq 'HASH' ? &subs::format_name($custom->{'name'}) : '' %>" placeholder="<%= &subs::ui('Custom name') %>"></td>
+					<td class="pen_cast_name"><input class="pen_custom_name" style="width:92%;" data-pen-custom-name="<%= ref $custom eq 'HASH' ? &subs::format_name($custom->{'name'}) : '' %>" value="<%= ref $custom eq 'HASH' ? &subs::format_name($custom->{'name'}) : '' %>" placeholder="<%= &subs::ui('Custom name') %>"></td>
 					<td><select class="pen_custom_model jawnos_model_select" title="<%= &subs::ui('Model for this participant (empty follows the room model)') %>">
 						<option value="" <% if (!length($custom->{'model'} // '')) { %>selected<% } %>>— <%= &subs::ui('room model') %> —</option>
 						<% foreach my $g4 ( @porder ) { %>
@@ -157,7 +159,7 @@
 						<% } %>
 					</select></td>
 					<% foreach my $kind (qw(image audio video)) { %>
-					<td><input type="checkbox" class="pen_custom_media" kind="<%= $kind %>" <% if (!scalar @media_have || grep { $_ eq $kind } @media_have) { %>checked="checked"<% } %>></td>
+					<td><input type="checkbox" class="pen_custom_media" kind="<%= $kind %>" <% if (!$custom_media_listed || grep { $_ eq $kind } @media_have) { %>checked="checked"<% } %>></td>
 					<% } %>
 					<td><input type="checkbox" class="pen_custom_vision" <% if ($custom && $custom->{'vision'}) { %>checked="checked"<% } %>></td>
 				</tr>

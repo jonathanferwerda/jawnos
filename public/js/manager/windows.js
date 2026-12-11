@@ -659,6 +659,14 @@ function windowMaker(response, fragment, refreshWin) {
 					}
 					else {
 						wind_el.find('.window_contents').html(contents_html);
+						// The refresh landed: the window's stamp becomes the
+						// render's, so an older refresh still in flight
+						// fails the comparison above instead of overwriting
+						// this newer one when it arrives out of order. The
+						// outer element is never replaced on a refresh, so
+						// without this its stamp stayed at the first open
+						// and every stale render passed the guard.
+						if (response_timestamp) { v.setAttribute('timestamp', response_timestamp); }
 						$('#' + id).width(ow).height(oh);
 						$('#' + id).css({ 'left': ol, 'top': ot });
 					}

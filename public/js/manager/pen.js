@@ -10,62 +10,125 @@
 // ---- Pen rooms -------------------------------------------------------------
 // The roster editors in the Pen sidebar (templates/mail/pen_sections.html.ep):
 // ticking a character in, choosing its model, media kinds or system notes
-// rewrites that conversation's participants[] in the same chatbot_conversations
-// JSON the plain pen_settings inputs save to.
+// saves only the field that changed (penRoomFieldSave, in mailbox.js), merged
+// server-side into the current chatbot_conversations — never this window's
+// snapshot of it, which a second window's older render could silently undo.
 function penRoomSave(el) {
 	var block = $(el).closest('.chatbot_configure');
 	var uuid = block.attr('uuid');
 	if (!uuid) { return; }
-	var data = {};
-	try { data = JSON.parse(mailQuery(el, '#pen_chatbot_data').text() || '{}'); } catch (e) { data = {}; }
-	if (!data[uuid]) { data[uuid] = {}; }
-	// Every cast row saves its settings as a preset, ticked In or not: the
-	// row is the editor for that character's next entrance, and a model or
-	// media change on an unticked row must stick instead of reverting on
-	// the reload. The checked rows additionally become the live roster.
-	var participants = [];
-	var presets = [];
-	block.find('.pen_participant').each(function () {
-		var cid = $(this).attr('character');
-		var entry = { character: cid };
-		var model = block.find('.pen_participant_model[character="' + cid + '"]').val() || '';
-		if (model) { entry.model = model; }
-		var notes = block.find('.pen_participant_text[character="' + cid + '"]').val() || '';
-		if ($.trim(notes)) { entry.system_message = notes; }
+	var $el = $(el);
+	var ops = [];
+	function castKinds(cid) {
 		var kinds = [];
 		block.find('.pen_participant_media[character="' + cid + '"]:checked').each(function () { kinds.push($(this).attr('kind')); });
-		if (kinds.length && kinds.length < 3) { entry.media = kinds; }
-		if (block.find('.pen_participant_vision[character="' + cid + '"]').is(':checked')) { entry.vision = 1; }
-		presets.push(entry);
-		if ($(this).is(':checked')) { participants.push($.extend({}, entry)); }
-	});
-	if (presets.length) { data[uuid].participant_presets = presets; }
-	else { delete data[uuid].participant_presets; }
-	var customNotes = block.find('.pen_custom_text');
-	block.find('.pen_custom_row').each(function (idx) {
-		var row = $(this);
+		return kinds;
+	}
+	function castIds() {
+		var ids = [];
+		block.find('.pen_participant').each(function () { ids.push($(this).attr('character')); });
+		return ids;
+	}
+	function rowKinds(row) {
+		var kinds = [];
+		row.find('.pen_custom_media:checked').each(function () { kinds.push($(this).attr('kind')); });
+		return kinds;
+	}
+	// A custom row's fields travel under its current name; a named row
+	// being edited ticks itself in, as naming it always meant it was in
+	// the room.
+	function customFieldOps(row, fieldOps) {
 		var name = $.trim(row.find('.pen_custom_name').val() || '');
-		// a named custom row is meant: ticking it in is part of naming it,
-		// so its model/media edits stick instead of reverting
-		if (name && !row.find('.pen_custom_on').is(':checked')) { row.find('.pen_custom_on').prop('checked', true); }
-		if (!row.find('.pen_custom_on').is(':checked')) { return; }
 		if (!name) { return; }
-		var entry = { name: name };
-		var cmodel = row.find('.pen_custom_model').val() || '';
-		if (cmodel) { entry.model = cmodel; }
-		var cnotes = customNotes.eq(idx).val() || '';
-		if ($.trim(cnotes)) { entry.system_message = cnotes; }
-		var ckinds = [];
-		row.find('.pen_custom_media:checked').each(function () { ckinds.push($(this).attr('kind')); });
-		if (ckinds.length && ckinds.length < 3) { entry.media = ckinds; }
-		if (row.find('.pen_custom_vision').is(':checked')) { entry.vision = 1; }
-		participants.push(entry);
-	});
-	if (participants.length) { data[uuid].participants = participants; }
-	else { delete data[uuid].participants; }
-	var jdata = JSON.stringify(data);
-	mailQuery(el, '#pen_chatbot_data').text(jdata);
-	mailMaker({ settings: [{ setting: 'chatbot_conversations', value: jdata }] }, null, $(el));
+		if (!row.find('.pen_custom_on').is(':checked')) {
+			row.find('.pen_custom_on').prop('checked', true);
+			ops.push({ scope: 'custom_tick', name: name, on: 1 });
+		}
+		$.each(fieldOps, function (_, op) { op.name = name; ops.push(op); });
+	}
+	function customRows() {
+		var rows = [];
+		block.find('.pen_custom_row').each(function () { rows.push($(this)); });
+		return rows;
+	}
+	if ($el.hasClass('pen_cast_all_in')) {
+		var on = $el.is(':checked') ? 1 : 0;
+		$.each(castIds(), function (_, cid) { ops.push({ scope: 'tick', character: cid, on: on }); });
+	}
+	else if ($el.hasClass('pen_cast_all_media')) {
+		$.each(castIds(), function (_, cid) { ops.push({ scope: 'character', character: cid, field: 'media', value: castKinds(cid) }); });
+		$.each(customRows(), function (_, row) { customFieldOps(row, [{ scope: 'custom', field: 'media', value: rowKinds(row) }]); });
+	}
+	else if ($el.hasClass('pen_cast_all_vision')) {
+		block.find('.pen_participant_vision').each(function () {
+			ops.push({ scope: 'character', character: $(this).attr('character'), field: 'vision', value: $(this).is(':checked') ? 1 : 0 });
+		});
+		$.each(customRows(), function (_, row) {
+			customFieldOps(row, [{ scope: 'custom', field: 'vision', value: row.find('.pen_custom_vision').is(':checked') ? 1 : 0 }]);
+		});
+	}
+	else if ($el.hasClass('pen_cast_model_all')) {
+		block.find('.pen_participant_model').each(function () {
+			ops.push({ scope: 'character', character: $(this).attr('character'), field: 'model', value: $(this).val() || '' });
+		});
+		$.each(customRows(), function (_, row) {
+			customFieldOps(row, [{ scope: 'custom', field: 'model', value: row.find('.pen_custom_model').val() || '' }]);
+		});
+	}
+	else if ($el.hasClass('pen_custom_name')) {
+		var row = $el.closest('.pen_custom_row');
+		var oldName = $.trim($el.attr('data-pen-custom-name') || '');
+		var newName = $.trim($el.val() || '');
+		if (oldName && newName && oldName !== newName) {
+			ops.push({ scope: 'custom', name: oldName, field: 'name', value: newName });
+		}
+		else if (oldName && !newName) {
+			ops.push({ scope: 'custom_tick', name: oldName, on: 0 });
+		}
+		else if (!oldName && newName) {
+			ops.push({ scope: 'custom_tick', name: newName, on: 1 });
+			row.find('.pen_custom_on').prop('checked', true);
+		}
+		$el.attr('data-pen-custom-name', newName);
+	}
+	else if ($el.hasClass('pen_custom_on')) {
+		var crow = $el.closest('.pen_custom_row');
+		var cname = $.trim(crow.find('.pen_custom_name').val() || '');
+		if (cname) { ops.push({ scope: 'custom_tick', name: cname, on: $el.is(':checked') ? 1 : 0 }); }
+	}
+	else if ($el.hasClass('pen_custom_model')) {
+		customFieldOps($el.closest('.pen_custom_row'), [{ scope: 'custom', field: 'model', value: $el.val() || '' }]);
+	}
+	else if ($el.hasClass('pen_custom_media')) {
+		var mrow = $el.closest('.pen_custom_row');
+		customFieldOps(mrow, [{ scope: 'custom', field: 'media', value: rowKinds(mrow) }]);
+	}
+	else if ($el.hasClass('pen_custom_vision')) {
+		customFieldOps($el.closest('.pen_custom_row'), [{ scope: 'custom', field: 'vision', value: $el.is(':checked') ? 1 : 0 }]);
+	}
+	else if ($el.hasClass('pen_custom_text')) {
+		customFieldOps($el.closest('.pen_custom_row'), [{ scope: 'custom', field: 'system_message', value: $el.val() || '' }]);
+	}
+	else if ($el.hasClass('pen_participant')) {
+		ops.push({ scope: 'tick', character: $el.attr('character'), on: $el.is(':checked') ? 1 : 0 });
+	}
+	else if ($el.hasClass('pen_participant_model')) {
+		ops.push({ scope: 'character', character: $el.attr('character'), field: 'model', value: $el.val() || '' });
+	}
+	else if ($el.hasClass('pen_participant_media')) {
+		ops.push({ scope: 'character', character: $el.attr('character'), field: 'media', value: castKinds($el.attr('character')) });
+	}
+	else if ($el.hasClass('pen_participant_vision')) {
+		ops.push({ scope: 'character', character: $el.attr('character'), field: 'vision', value: $el.is(':checked') ? 1 : 0 });
+	}
+	else if ($el.hasClass('pen_participant_text')) {
+		ops.push({ scope: 'character', character: $el.attr('character'), field: 'system_message', value: $el.val() || '' });
+	}
+	// Only the field that changed travels (merged server-side by
+	// pen_room_apply_ops): this window's whole snapshot is never uploaded,
+	// so a stale second window cannot revert the change, and an unticked
+	// row's edit still sticks as its preset.
+	if (ops.length) { penRoomFieldSave(uuid, ops, el); }
 }
 
 $(document).on('change', '.pen_participant, .pen_participant_model, .pen_participant_media, .pen_participant_vision', function () { penRoomSave(this); });

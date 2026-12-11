@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Sent.pm lib/JawnOS/Domain/People.pm lib/JawnOS/Domain/Crest.pm lib/JawnOS/Controller/mail_ws.pm perl/jobs.pl templates/mail/pen_sections.html.ep templates/mail/message.html.ep templates/apps/pen.html.ep public/js/manager/pen.js perl/help/topics_mail.pl
+# tests-for: lib/JawnOS/Domain/Sent.pm lib/JawnOS/Domain/People.pm lib/JawnOS/Domain/Crest.pm lib/JawnOS/Controller/mail_ws.pm lib/JawnOS/Manager/Part25.pm perl/jobs.pl templates/mail/pen_sections.html.ep templates/mail/message.html.ep templates/apps/pen.html.ep public/js/manager/pen.js public/js/mailbox.js public/js/manager/windows.js perl/help/topics_mail.pl
 # covers:    Pen rooms. A conversation's participants (cast characters with
 #           their own model, system notes and media kinds) normalise to one
 #           shape; @Name/@all/plain addressing schedules a bounded round; a
@@ -25,7 +25,7 @@ use JawnOSTest;
 require JawnOS::Domain::Loader;
 
 subs::preload($_) for qw(
-	pen_message pen_room_participants pen_room_schedule pen_room_media_kinds
+	pen_message pen_room_participants pen_room_schedule pen_room_media_kinds pen_room_apply_ops
 	pen_room_run pen_room_kick pen_room_tick pen_room_schedule_minutes pen_room_chair_key
 	pen_char_memory_note pen_char_memory_block random_string_creator
 	ai_generation_instruction ai_first_json_object
@@ -209,6 +209,85 @@ my $room = $conversations->{'room-a'};
 	is_deeply(subs::pen_room_participants({ participant_presets => [ { character => 'froggoli', model => 'x' } ] }), [],
 		'presets for unticked rows are not room members');
 	is_deeply(subs::pen_room_participants($conversations->{'room-a'}), $parts, 'normalising is repeatable');
+}
+
+# ----------------------------------------------------------------- field saves
+{
+	# Ops merge into the current conversations hash. Two windows saving
+	# different fields of one room in sequence both stick — the whole-blob
+	# snapshot save this replaced reverted the first window's change.
+	my $char_entry = sub {
+		my ($list, $character) = @_;
+		return (grep { ref $_ eq 'HASH' && ($_->{'character'} // '') eq $character } @{$list})[0];
+	};
+	my $custom_entry = sub {
+		my ($list, $name) = @_;
+		return (grep { ref $_ eq 'HASH' && !length($_->{'character'} // '') && ($_->{'name'} // '') eq $name } @{$list})[0];
+	};
+	my $settings = { text_to_image_assistant => 'i', text_to_audio_assistant => 'a', text_to_video_assistant => 'v' };
+	my $convs = {
+		'room-a' => {
+			chatbot_model => 'room-model',
+			participants => [ { character => 'president', model => 'pres-model', media => ['image'] } ],
+			participant_presets => [
+				{ character => 'president', model => 'pres-model', media => ['image'] },
+				{ character => 'froggoli' },
+			],
+		},
+	};
+	subs::pen_room_apply_ops($convs, 'room-a', [ { scope => 'character', character => 'froggoli', field => 'model', value => 'frog-model' } ]);
+	is($char_entry->($convs->{'room-a'}{'participant_presets'}, 'froggoli')->{'model'}, 'frog-model',
+		'a character model op lands on its preset');
+	subs::pen_room_apply_ops($convs, 'room-a', [ { scope => 'character', character => 'froggoli', field => 'vision', value => 1 } ]);
+	my $frog_preset = $char_entry->($convs->{'room-a'}{'participant_presets'}, 'froggoli');
+	is($frog_preset->{'model'}, 'frog-model', 'a later save of another field keeps the model');
+	is($frog_preset->{'vision'}, 1, 'and lands its own field beside it');
+
+	subs::pen_room_apply_ops($convs, 'room-a', [ { scope => 'tick', character => 'froggoli', on => 1 } ]);
+	my $frog_live = $char_entry->($convs->{'room-a'}{'participants'}, 'froggoli');
+	ok($frog_live, 'ticking in joins the room');
+	is($frog_live->{'model'}, 'frog-model', 'with its preset model live');
+	is($frog_live->{'vision'}, 1, 'and its preset vision live');
+	subs::pen_room_apply_ops($convs, 'room-a', [ { scope => 'character', character => 'froggoli', field => 'model', value => 'frog-model-2' } ]);
+	is($frog_live->{'model'}, 'frog-model-2', 'a model edit mirrors onto the live entry');
+
+	subs::pen_room_apply_ops($convs, 'room-a', [ { scope => 'character', character => 'president', field => 'media', value => [] } ]);
+	is_deeply($char_entry->($convs->{'room-a'}{'participant_presets'}, 'president')->{'media'}, [], 'unticking every kind stores an empty list');
+	is_deeply($char_entry->($convs->{'room-a'}{'participants'}, 'president')->{'media'}, [], 'on the live entry too');
+	is_deeply(subs::pen_room_media_kinds($settings, $char_entry->($convs->{'room-a'}{'participants'}, 'president')), [],
+		'and an empty list allows no media kinds');
+	is_deeply(subs::pen_room_media_kinds($settings, {}), ['image', 'audio', 'video'],
+		'while no list at all still allows every configured kind');
+	my $live_parts = subs::pen_room_participants($convs->{'room-a'});
+	my $live_pres = (grep { $_->{'key'} eq 'president' } @{$live_parts})[0];
+	is_deeply($live_pres->{'media'}, [], 'normalising keeps the empty list empty, not all');
+	my $live_frog = (grep { $_->{'key'} eq 'froggoli' } @{$live_parts})[0];
+	ok(!defined $live_frog->{'media'}, 'normalising an entry with no list gives no list');
+
+	subs::pen_room_apply_ops($convs, 'room-a', [ { scope => 'character', character => 'froggoli', field => 'model', value => '' } ]);
+	ok(!exists $char_entry->($convs->{'room-a'}{'participant_presets'}, 'froggoli')->{'model'},
+		'clearing a model removes the key, back to the room model');
+	subs::pen_room_apply_ops($convs, 'room-a', [ { scope => 'conversation', field => 'chatbot_topic', value => 'The rota?' } ]);
+	is($convs->{'room-a'}{'chatbot_topic'}, 'The rota?', 'a room field op lands');
+	is($convs->{'room-a'}{'chatbot_model'}, 'room-model', 'beside the untouched room fields');
+
+	subs::pen_room_apply_ops($convs, 'room-a', [ { scope => 'tick', character => 'president', on => 0 } ]);
+	ok(!$char_entry->($convs->{'room-a'}{'participants'}, 'president'), 'ticking out leaves the room');
+	ok($char_entry->($convs->{'room-a'}{'participant_presets'}, 'president'), 'but keeps its preset for next time');
+
+	subs::pen_room_apply_ops($convs, 'room-a', [ { scope => 'custom_tick', name => 'Moon Guest', on => 1 } ]);
+	subs::pen_room_apply_ops($convs, 'room-a', [ { scope => 'custom', name => 'Moon Guest', field => 'model', value => 'moon-model' } ]);
+	my $guest = $custom_entry->($convs->{'room-a'}{'participants'}, 'Moon Guest');
+	ok($guest, 'a custom tick joins it');
+	is($guest->{'model'}, 'moon-model', 'and its field op lands under its name');
+	subs::pen_room_apply_ops($convs, 'room-a', [ { scope => 'custom', name => 'Moon Guest', field => 'name', value => 'Sun Guest' } ]);
+	ok($custom_entry->($convs->{'room-a'}{'participants'}, 'Sun Guest'), 'renaming a custom row renames its entry');
+	ok(!$custom_entry->($convs->{'room-a'}{'participants'}, 'Moon Guest'), 'under the old name no longer');
+	subs::pen_room_apply_ops($convs, 'room-a', [ { scope => 'custom', name => 'Sun Guest', field => 'name', value => '' } ]);
+	ok(!$custom_entry->($convs->{'room-a'}{'participants'}, 'Sun Guest'), 'clearing the name removes the custom row');
+
+	subs::pen_room_apply_ops($convs, 'room-a', [ { scope => 'delete_conversation' } ]);
+	ok(!exists $convs->{'room-a'}, 'a delete op removes the conversation');
 }
 
 # ---------------------------------------------------------------- the scheduler
@@ -583,8 +662,20 @@ my $room = $conversations->{'room-a'};
 	my $sections = read_file("$root/templates/mail/pen_sections.html.ep");
 	like($sections, qr/pen_participant_model/, 'the sidebar offers each character its own model');
 	like($sections, qr/participant_presets/, 'unticked rows render from their saved presets, so edits stick');
-	like(read_file("$root/public/js/manager/pen.js"), qr/participant_presets = presets/,
-		'and every cast row saves as a preset whether ticked in or not');
+	like(read_file("$root/public/js/manager/pen.js"), qr/penRoomFieldSave\(uuid, ops, el\)/,
+		'and a cast edit saves only its changed field, as an op');
+	unlike(read_file("$root/public/js/manager/pen.js"), qr/setting: 'chatbot_conversations'/,
+		'never the whole conversations snapshot from this window');
+	like($sections, qr/\$media_listed \|\| grep/, 'unticking every media kind renders none ticked, not all');
+	like($sections, qr/data-pen-custom-name/, 'and a custom row carries the name its ops are addressed by');
+	my $mailbox_js = read_file("$root/public/js/mailbox.js");
+	like($mailbox_js, qr/function penRoomFieldSave\(uuid, ops, el, appSettings\)/,
+		'room fields ride the same queued field saves');
+	like($mailbox_js, qr/pen_room_ops: batches/, 'and the queue sends them for mail_checker to merge');
+	like(read_file("$root/lib/JawnOS/Manager/Part25.pm"), qr/pen_room_apply_ops\(\$conversations, \$batch->\{'uuid'\}, \$batch->\{'ops'\}\)/,
+		'mail_checker merges the ops into the current setting before it renders');
+	like(read_file("$root/public/js/manager/windows.js"), qr/v\.setAttribute\('timestamp', response_timestamp\)/,
+		'and a landed refresh advances its window stamp so a stale in-flight render cannot overwrite it');
 	like(read_file("$root/public/js/manager/pen.js"), qr/pen_custom_on'\)\.prop\('checked', true\)/,
 		'a named custom row ticks itself in');
 	like($sections, qr/pen_cast_table/, 'the roster is an even-spaced table');

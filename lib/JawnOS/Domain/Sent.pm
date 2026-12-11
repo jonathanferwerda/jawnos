@@ -506,7 +506,9 @@ sub pen_room_media_kinds {
 	push @configured, 'image' if $settings->{'text_to_image_assistant'};
 	push @configured, 'audio' if $settings->{'text_to_audio_assistant'};
 	push @configured, 'video' if $settings->{'text_to_video_assistant'};
-	return \@configured unless ref $speaker eq 'HASH' && ref $speaker->{'media'} eq 'ARRAY' && scalar @{ $speaker->{'media'} };
+	# No media key on the speaker means every configured kind; an empty
+	# list the person ticked down to nothing means none at all.
+	return \@configured unless ref $speaker eq 'HASH' && ref $speaker->{'media'} eq 'ARRAY';
 	my %allow = map { $_ => 1 } grep { $PEN_MEDIA_KINDS{$_} } @{ $speaker->{'media'} };
 	return [ grep { $allow{$_} } @configured ];
 }
@@ -537,13 +539,19 @@ sub pen_room_participants {
 		next unless length $character || length $name;
 		my $key = length $character ? $character : 'pen-' . do { my $k = lc $name; $k =~ s/[^a-z0-9]+/-/g; $k =~ s/^-+|-+$//g; $k };
 		next if $seen{$key}++;
-		my @media;
+		# media stays undef when the entry carries no list (every kind
+		# allowed) and an arrayref when it does, even an empty one (no
+		# kind allowed): the sidebar ticks and pen_room_media_kinds both
+		# read that distinction, so "none" survives a round trip.
+		my $media;
 		if (ref $p->{'media'} eq 'ARRAY') {
+			my @media;
 			my %have;
 			foreach my $k (@{ $p->{'media'} }) {
 				next unless defined $k && !ref $k && $PEN_MEDIA_KINDS{$k} && !$have{$k}++;
 				push @media, $k;
 			}
+			$media = \@media;
 		}
 		push @out, {
 			key => $key,
@@ -551,11 +559,211 @@ sub pen_room_participants {
 			name => (length $name ? $name : 'Pen'),
 			model => (defined $p->{'model'} && !ref $p->{'model'} ? "$p->{'model'}" : ''),
 			system_message => (defined $p->{'system_message'} && !ref $p->{'system_message'} ? "$p->{'system_message'}" : ''),
-			media => \@media,
+			media => $media,
 			vision => ($p->{'vision'} ? 1 : 0),
 		};
 	}
 	return \@out;
+}
+
+# ---- Pen room field saves ----------------------------------------------
+# A sidebar edit saves only the field it changed, as an op, and the server
+# merges the ops into the current chatbot_conversations here. The old save
+# serialised the whole conversations blob from the sending window's hidden
+# snapshot and overwrote the setting with it, so a second Pen or Mailbox
+# window (or a stale restored copy of one) holding an older render quietly
+# reverted every change the first window had made since. Ops, applied in
+# order against the current hash:
+#   {scope:'conversation', field, value}        a room field (model, topic…)
+#   {scope:'character', character, field, value}
+#       model | system_message | vision | media — media is the ticked kind
+#       list, [] for none; kept on the character's preset and on its live
+#       participant entry when it is in the room
+#   {scope:'tick', character, on}               in/out of the room; ticking
+#       in copies the preset live, ticking out keeps the preset
+#   {scope:'custom', name, field, value}        a custom participant by its
+#       current name; field 'name' renames it ('' removes it)
+#   {scope:'custom_tick', name, on}
+#   {scope:'delete_conversation'}
+my %PEN_ROOM_CONVERSATION_FIELDS = map { $_ => 1 } qw(chatbot_conversation_name chatbot_model chatbot_system_message chatbot_topic pen_max_turns pen_media_max pen_rounds pen_chair pen_schedule);
+my %PEN_ROOM_CHARACTER_FIELDS = map { $_ => 1 } qw(model system_message vision media);
+
+sub pen_room_apply_ops {
+	my ($conversations, $uuid, $ops) = @_;
+	$conversations = {} unless ref $conversations eq 'HASH';
+	return $conversations unless defined $uuid && !ref $uuid && length "$uuid" && ref $ops eq 'ARRAY' && scalar @{$ops};
+
+	my $scalar = sub {
+		my ($v) = @_;
+		return (defined $v && !ref $v) ? "$v" : '';
+	};
+	my $trim = sub {
+		my ($v) = @_;
+		my $s = $scalar->($v);
+		$s =~ s/^\s+|\s+$//g;
+		return $s;
+	};
+	# One character field onto one stored entry: an emptied model, notes or
+	# vision clears its key (the room default reads back); media always
+	# stores its validated list, empty for none.
+	my $set_field = sub {
+		my ($entry, $field, $value) = @_;
+		return unless ref $entry eq 'HASH' && $PEN_ROOM_CHARACTER_FIELDS{$field};
+		if ($field eq 'media') {
+			my @kinds;
+			if (ref $value eq 'ARRAY') {
+				my %have;
+				foreach my $k (@{ $value }) {
+					next unless defined $k && !ref $k && $PEN_MEDIA_KINDS{$k} && !$have{$k}++;
+					push @kinds, $k;
+				}
+			}
+			$entry->{'media'} = [ grep { my $k = $_; grep { $_ eq $k } @kinds } qw(image audio video) ];
+		}
+		elsif ($field eq 'vision') {
+			if ($value) { $entry->{'vision'} = 1; }
+			else { delete $entry->{'vision'}; }
+		}
+		elsif ($field eq 'system_message') {
+			if ($scalar->($value) =~ /\S/) { $entry->{'system_message'} = $scalar->($value); }
+			else { delete $entry->{'system_message'}; }
+		}
+		else {
+			my $v = $scalar->($value);
+			if (length $v) { $entry->{$field} = $v; }
+			else { delete $entry->{$field}; }
+		}
+	};
+	my $find_character = sub {
+		my ($list, $character) = @_;
+		return undef unless ref $list eq 'ARRAY' && length($character // '');
+		foreach my $e (@{$list}) {
+			next unless ref $e eq 'HASH';
+			return $e if ($e->{'character'} // '') eq $character;
+		}
+		return undef;
+	};
+	my $find_custom = sub {
+		my ($list, $name) = @_;
+		return undef unless ref $list eq 'ARRAY' && length($name // '');
+		foreach my $e (@{$list}) {
+			next unless ref $e eq 'HASH' && !length($e->{'character'} // '');
+			return $e if ($e->{'name'} // '') eq $name;
+		}
+		foreach my $e (@{$list}) {
+			next unless ref $e eq 'HASH' && !length($e->{'character'} // '');
+			return $e if lc($e->{'name'} // '') eq lc($name);
+		}
+		return undef;
+	};
+	# A ticked-in roster reads in cast order, customs after it in the order
+	# they were added, whatever order the ticks arrived in.
+	my $order_participants = sub {
+		my ($conv) = @_;
+		return unless ref $conv->{'participants'} eq 'ARRAY';
+		my %cast_order;
+		my $cast = eval { &subs::guide_characters_list() };
+		if (ref $cast eq 'ARRAY') {
+			my $i = 0;
+			$cast_order{ $_->{'id'} } = $i++ foreach grep { ref $_ eq 'HASH' && length($_->{'id'} // '') && $_->{'id'} ne 'shuffle' } @{$cast};
+		}
+		my $i = 0;
+		my @ranked = map { {
+			entry => $_,
+			rank => (exists $cast_order{ $_->{'character'} // '' } ? 0 : (length($_->{'character'} // '') ? 1 : 2)),
+			order => (exists $cast_order{ $_->{'character'} // '' } ? $cast_order{ $_->{'character'} } : 0),
+			seq => $i++,
+		} } grep { ref $_ eq 'HASH' } @{ $conv->{'participants'} };
+		$conv->{'participants'} = [ map { $_->{'entry'} } sort { $a->{'rank'} <=> $b->{'rank'} || $a->{'order'} <=> $b->{'order'} || $a->{'seq'} <=> $b->{'seq'} } @ranked ];
+	};
+
+	foreach my $op (@{$ops}) {
+		next unless ref $op eq 'HASH';
+		my $scope = $scalar->($op->{'scope'});
+		if ($scope eq 'delete_conversation') {
+			delete $conversations->{$uuid};
+			next;
+		}
+		my $conv = $conversations->{$uuid};
+		$conv = {} unless ref $conv eq 'HASH';
+		$conversations->{$uuid} = $conv;
+		if ($scope eq 'conversation') {
+			next unless $PEN_ROOM_CONVERSATION_FIELDS{ $scalar->($op->{'field'}) };
+			$conv->{ $scalar->($op->{'field'}) } = $scalar->($op->{'value'});
+			next;
+		}
+		if ($scope eq 'character' || $scope eq 'tick') {
+			my $character = $scalar->($op->{'character'});
+			next unless length $character;
+			$conv->{'participant_presets'} = [] unless ref $conv->{'participant_presets'} eq 'ARRAY';
+			$conv->{'participants'} = [] unless ref $conv->{'participants'} eq 'ARRAY';
+			my $preset = $find_character->($conv->{'participant_presets'}, $character);
+			my $participant = $find_character->($conv->{'participants'}, $character);
+			if ($scope eq 'tick') {
+				if ($op->{'on'}) {
+					$preset ||= { character => $character };
+					push @{ $conv->{'participant_presets'} }, $preset unless $find_character->($conv->{'participant_presets'}, $character);
+					unless ($participant) {
+						$participant = { character => $character };
+						foreach my $f (qw(model system_message media vision)) {
+							if (exists $preset->{$f}) {
+								$participant->{$f} = (ref $preset->{$f} eq 'ARRAY') ? [ @{ $preset->{$f} } ] : $preset->{$f};
+							}
+						}
+						push @{ $conv->{'participants'} }, $participant;
+					}
+					$order_participants->($conv);
+				}
+				else {
+					$conv->{'participants'} = [ grep { ref $_ ne 'HASH' || ($_->{'character'} // '') ne $character } @{ $conv->{'participants'} } ];
+				}
+				next;
+			}
+			my $field = $scalar->($op->{'field'});
+			next unless $PEN_ROOM_CHARACTER_FIELDS{$field};
+			unless ($preset) {
+				$preset = { character => $character };
+				push @{ $conv->{'participant_presets'} }, $preset;
+			}
+			$set_field->($preset, $field, $op->{'value'});
+			$set_field->($participant, $field, $op->{'value'}) if $participant;
+			next;
+		}
+		if ($scope eq 'custom' || $scope eq 'custom_tick') {
+			my $name = $trim->($op->{'name'});
+			next unless length $name;
+			$conv->{'participants'} = [] unless ref $conv->{'participants'} eq 'ARRAY';
+			my $entry = $find_custom->($conv->{'participants'}, $name);
+			if ($scope eq 'custom_tick') {
+				if ($op->{'on'}) {
+					unless ($entry) {
+						$entry = { name => $name };
+						push @{ $conv->{'participants'} }, $entry;
+					}
+				}
+				elsif ($entry) {
+					$conv->{'participants'} = [ grep { $_ ne $entry } @{ $conv->{'participants'} } ];
+				}
+				next;
+			}
+			my $field = $scalar->($op->{'field'});
+			if ($field eq 'name') {
+				next unless $entry;
+				my $new_name = $trim->($op->{'value'});
+				if (length $new_name) { $entry->{'name'} = $new_name; }
+				else { $conv->{'participants'} = [ grep { $_ ne $entry } @{ $conv->{'participants'} } ]; }
+				next;
+			}
+			next unless $PEN_ROOM_CHARACTER_FIELDS{$field};
+			unless ($entry) {
+				$entry = { name => $name };
+				push @{ $conv->{'participants'} }, $entry;
+			}
+			$set_field->($entry, $field, $op->{'value'});
+			next;
+		}
+	}
+	return $conversations;
 }
 
 # Who speaks for one incoming Pen message. Leading @mentions are read against

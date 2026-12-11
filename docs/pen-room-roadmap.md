@@ -111,6 +111,12 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       whether ticked In or not — unticked rows dim — so preparing a
       character's model/media before inviting them sticks instead of
       reverting on the reload; ticking In applies the preset live.
+      Saves are field ops merged server-side into the current settings
+      (`pen_room_apply_ops`), never a window's whole snapshot uploaded:
+      a second Pen/Mailbox window holding an older render cannot revert
+      a change made in the first, saves from one window queue in order,
+      and unticking every media kind stores an empty list — none at all,
+      where no list means every kind.
 
 ## Later — needs a decision
 
