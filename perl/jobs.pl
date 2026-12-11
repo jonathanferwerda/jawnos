@@ -116,6 +116,10 @@ sub job_slow_loops {
 		# read (place, ledger top app, next appointment, watch steps) so a turn
 		# never has to cluster the continent itself. Throttled inside the tick.
 		{ name => 'thejawn utility', first => 90, every => 900, run => sub { &subs::the_jawn_utility_tick(); } },
+		# Scheduled Pen rooms: any conversation with a schedule (12h/daily/
+		# weekly in its Pen sidebar) that is due and not already running
+		# speaks. The tick owns the due arithmetic; pen_room_tick does it.
+		{ name => 'pen rooms', first => 150, every => 300, run => sub { &subs::pen_room_tick(); } },
 		# An opt-in pass over the house's own liveness: a quiet gap longer than the
 		# card's setting becomes a question, never an automatic budget change.
 		{ name => 'vacation detect', first => 120, every => 600, run => sub { &subs::vacation_detect_tick(); } },

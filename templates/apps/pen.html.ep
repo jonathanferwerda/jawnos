@@ -14,7 +14,7 @@
 	#mail .sender_picture img { width:100%; height:100%; object-fit:cover; display:block; }
 	#mail .sender_face svg { width:26px; height:26px; display:block; }
 </style>
-<div id="mail" style="width:100%;background-color:pink;">
+<div id="mail" style="width:100%;background-color:var(--window,var(--panel));color:var(--ink);">
 	<img src="<%= &subs::icon_for('/images/make believe/burger.png') %>" hint="Menu" class="little_thumb hover" id="mail_hamburger">
 	<span style="font-size:20px;"><%= $main_title %></span>
 	<%# the section marker sendIt and mailAddressGrabber read: this window is the

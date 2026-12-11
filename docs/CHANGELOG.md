@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5309 - Pen rooms grow up: chaired rounds, memory, vision, schedule — and theme
 - v0.1.5308 - Pen rooms: talk with the cast, by name, with faces and a stop
 - v0.1.5307 - workspaces: cache remote rosters, push them live, and let a machine be forgotten
 - v0.1.5306 - Display: bind pills from app script, keep Me/local options in the machine dropdown, open Display through its own opener

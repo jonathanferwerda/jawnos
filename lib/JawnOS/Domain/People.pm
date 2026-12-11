@@ -801,6 +801,26 @@ sub mail_sender_picture {
 	return {} unless ref $m eq 'HASH';
 	return {} if !&mail_message_incoming($m, $me);
 	if (($m->{'contact'} || '') eq 'pen' && defined $m->{'person'} && length $m->{'person'}) {
+		# A custom participant's key is pen-<slug>, not a cast id: it wears
+		# no face, just its name (filed on the row's subject, else the slug
+		# read back as words).
+		my $is_cast = 0;
+		{
+			my $cast = eval { &subs::guide_characters_list() } || [];
+			foreach my $c (@{$cast}) {
+				$is_cast = 1 if ref $c eq 'HASH' && ($c->{'id'} || '') eq $m->{'person'};
+			}
+		}
+		if (!$is_cast) {
+			my $label = (defined $m->{'subject'} && !ref $m->{'subject'}) ? "$m->{'subject'}" : '';
+			if (!length $label) {
+				my $slug = "$m->{'person'}";
+				$slug =~ s/^pen-//;
+				$slug =~ s/-/ /g;
+				$label = join ' ', map { ucfirst($_) } grep { length $_ } split /\s+/, $slug;
+			}
+			return { src => '', label => $label, character => '' };
+		}
 		my $id = eval { &subs::guide_character_normalize($m->{'person'}) };
 		if (defined $id && length $id) {
 			# The pill wears the character's animated rig scaled down, built

@@ -10,7 +10,7 @@ Status key: **done** (shipped), **next** (planned, designed below), **later**
 (idea, needs a decision). Update this file in the same change that ships a
 phase — a roadmap that still says "planned" after the work landed is a defect.
 
-## Phase 1 — rooms, addressing, faces (in progress)
+## Phase 1 — rooms, addressing, faces
 
 - [x] Room data rides the existing Pen conversation entry
       (`chatbot_conversations` JSON): `chatbot_topic`, `participants[]`
@@ -59,32 +59,54 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       the round's length (read at render), and the client keeps the spinner
       (and the Stop button) lit from send until a few seconds' quiet after
       the last reply arrives.
+- [x] Theme: the Pen (and Mailbox) shell was hardcoded pink and its bubbles
+      pastel; both now use the theme's `--window`/`--panel`/`--ink` and the
+      `--chat-bubble-me`/`--chat-bubble-them` tokens in either theme, and
+      the room controls/table carry theme colours throughout.
 - [x] Help topic for Pen updated in the same change (`perl/help/topics_mail.pl`).
 
-## Phase 2 — conversation quality (next)
+## Phase 2 — conversation quality
 
-- [ ] Multiple rounds per message with a chairperson (Mr. President first
-      choice): after a round, the chair may invite one more speaker or close
-      the topic, still under a hard total-turn cap.
-- [ ] Room memory that survives the recent window in multi-speaker rooms:
-      adapt Pen's recall pairing (`Sent.pm` user→assistant pairs) to
-      trigger→following-lines, or summarise closed segments per room.
-- [ ] Reactions to pictures: when the next speaker's model is vision-capable,
-      send the generated image itself (the `images` path `pen_message` already
-      has) instead of the `[generated image: …]` text placeholder.
+- [x] Multiple rounds per message with a chairperson (`pen_rounds`,
+      `pen_chair`; Mr. President is the default when he is in the room):
+      after a round the chair's turn ends with “Invite: @Name” (the next
+      round rotates from that speaker) or “Close.”. Chair turns count inside
+      the same hard `pen_max_turns` budget.
+- [x] Room memory that survives the recent window in multi-speaker rooms:
+      Pen's recall pairing now accumulates consecutive assistant lines into
+      the one answer a room line earns, a room turn's system carries the
+      shared memory's earlier summary + recalled turns (RECENT stays the
+      verbatim labelled window), and `pen_room_run` folds one memory note
+      per message (the transcript rows remain what recall reads back).
+- [x] Reactions to pictures: a participant ticked **See** is sent the room's
+      latest generated images on its turn (the `images` path `pen_message`
+      already had), following the house visual assistant when it has no
+      model of its own; everyone else still gets the
+      `[generated image: …]` text placeholder.
 
-## Phase 3 — mainstays (next)
+## Phase 3 — mainstays
 
-- [ ] Per-character long-term familiarity across rooms: a sealed
-      `pen_memory_<character>` note (who they have talked with, what was
-      settled), read alongside the shared room memory. Costs context per
-      character, so it rides only that character's prompt.
-- [ ] Custom Pen participants beside the cast: a participant with no character
-      id, its own name/model/system text — today's free-text Pen, as a room
-      member.
-- [ ] Autonomous rooms: a topic posted by a schedule (the `jobs.pl` tick
-      pattern) that plays out unattended under the same turn/media caps and
-      files its transcript where the person can find it.
+- [x] Per-character long-term familiarity across rooms: a sealed
+      `pen_char_memory_<character>` note (topic + first line of each turn,
+      bounded) read into that character's prompt as “What you remember
+      from other rooms”, and written by the room runner after its turns.
+- [x] Custom Pen participants beside the cast: a participant with no
+      character id — own name, model, system notes, media kinds and See —
+      rendered as extra rows of the same cast table, addressed by @name,
+      wearing its name (no face) on its pills.
+- [x] Autonomous rooms: a room with a Schedule (12 hours / daily / weekly)
+      is kicked by the `pen rooms` job tick when due and not already
+      running — the topic is filed as the opening line and a round runs
+      under the same turn/media/stop caps, spinner and stamps as a written
+      one. The round loop itself (`pen_room_run`) is shared by the
+      websocket path and the tick.
+
+## The cast table
+
+- [x] Even-spaced table (`pen_cast_table`): fixed columns In / Character /
+      Model / Image / Audio / Video / See, one notes row under each, and
+      header select-alls — everyone in, a room-model picker applied to
+      every character, and a whole Image/Audio/Video/See column on or off.
 
 ## Later — needs a decision
 

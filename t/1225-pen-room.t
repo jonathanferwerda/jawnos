@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Sent.pm lib/JawnOS/Domain/People.pm lib/JawnOS/Domain/Crest.pm lib/JawnOS/Controller/mail_ws.pm templates/mail/pen_sections.html.ep templates/mail/message.html.ep public/js/manager/pen.js perl/help/topics_mail.pl
+# tests-for: lib/JawnOS/Domain/Sent.pm lib/JawnOS/Domain/People.pm lib/JawnOS/Domain/Crest.pm lib/JawnOS/Controller/mail_ws.pm perl/jobs.pl templates/mail/pen_sections.html.ep templates/mail/message.html.ep templates/apps/pen.html.ep public/js/manager/pen.js perl/help/topics_mail.pl
 # covers:    Pen rooms. A conversation's participants (cast characters with
 #           their own model, system notes and media kinds) normalise to one
 #           shape; @Name/@all/plain addressing schedules a bounded round; a
@@ -26,6 +26,8 @@ require JawnOS::Domain::Loader;
 
 subs::preload($_) for qw(
 	pen_message pen_room_participants pen_room_schedule pen_room_media_kinds
+	pen_room_run pen_room_kick pen_room_tick pen_room_schedule_minutes pen_room_chair_key
+	pen_char_memory_note pen_char_memory_block random_string_creator
 	ai_generation_instruction ai_first_json_object
 	memory_new memory_normalize memory_storage_form memory_focus_update
 	memory_window memory_prompt_block memory_rank memory_recall_query
@@ -63,6 +65,7 @@ my %MAIL_SETTINGS = (
 	chatbot_conversation => 'room-a',
 	chatbot_model => 'house-model',
 	chatbot_model_fallback => 'fallback-model',
+	visual_assistant => 'vision-model',
 	text_to_image_assistant => 'img-model',
 	text_to_audio_assistant => 'audio-model',
 	text_to_video_assistant => 'video-model',
@@ -73,6 +76,8 @@ my %MAIL_SETTINGS = (
 			chatbot_model => 'room-model',
 			chatbot_topic => 'Should we keep the washing rota?',
 			chatbot_system_message => 'Be kind.',
+			pen_rounds => 2,
+			pen_chair => 'president',
 			participants => [
 				{ character => 'froggoli' },
 				{ character => 'president', model => 'pres-model', media => ['image'] },
@@ -89,12 +94,13 @@ sub seed_rows {
 }
 
 sub fake_row {
-	my ($uuid, $body, $person, $seq) = @_;
+	my ($uuid, $body, $person, $seq, $attachments) = @_;
 	return {
 		uuid => $uuid, body => $body, person => $person,
 		manager_file => (length($person // '') ? 'pen-reply' : 'jane'),
 		timestamp => $CLOCK + ($seq * 1000), _seq => $seq,
 		contact => 'pen', conversation_uuid => 'room-a', status => 'public',
+		attachments => $attachments,
 	};
 }
 
@@ -336,6 +342,234 @@ my $room = $conversations->{'room-a'};
 
 	my $mine = { contact => 'pen', person => '', manager_file => 'jane', phone => undef, status => 'sent' };
 	is_deeply(subs::mail_sender_picture($mine, 'jane'), {}, 'our own rows wear no sender picture');
+
+	my $custom_row = { uuid => 'c1', contact => 'pen', person => 'pen-jane-doe', subject => 'Jane Doe', manager_file => 'pen-reply', phone => undef, status => 'public' };
+	my $custom_face = subs::mail_sender_picture($custom_row, 'jane');
+	is($custom_face->{'label'}, 'Jane Doe', 'a custom participant\'s pill wears its filed name');
+	is($custom_face->{'character'}, '', 'and no cast face');
+
+	my $cast_list = subs::guide_characters_list();
+	ok((grep { ($_->{'id'} || '') eq 'froggoli' } @{$cast_list}), 'the cast list resolves the pill\'s membership check');
+}
+
+# ---------------------------------------------------------------- custom participants, chair, schedule
+{
+	my $custom = subs::pen_room_participants({ participants => [ { name => 'Jane Doe', model => 'm1', media => ['audio'], vision => 1 } ] });
+	is(scalar @{$custom}, 1, 'a custom participant normalises without a character');
+	is($custom->[0]{'key'}, 'pen-jane-doe', 'keyed by its slugged name');
+	is($custom->[0]{'character'}, '', 'with no cast character');
+	is($custom->[0]{'vision'}, 1, 'and its See choice');
+	my $s = subs::pen_room_schedule('@Jane Doe hello', $custom, {});
+	is($s->{'targets'}[0]{'key'}, 'pen-jane-doe', 'and is addressed by its full name');
+
+	is(subs::pen_room_schedule_minutes({ pen_schedule => 1440 }), 1440, 'a daily schedule reads back');
+	is(subs::pen_room_schedule_minutes({ pen_schedule => 999 }), 0, 'an off-list schedule is never');
+	is(subs::pen_room_schedule_minutes({}), 0, 'and no schedule is never');
+
+	my $parts = subs::pen_room_participants($room);
+	is(subs::pen_room_chair_key({ pen_chair => 'alien' }, $parts), 'alien', 'an explicit chair wins');
+	is(subs::pen_room_chair_key({}, $parts), 'president', 'Mr. President chairs by default when in the room');
+	is(subs::pen_room_chair_key({}, [ $parts->[0] ]), '', 'and nobody chairs a room he is not in');
+}
+
+# ---------------------------------------------------------------- a mainstay's cross-room memory
+{
+	local $subs::log = bless {}, 'TestLog';
+	local *subs::suds_grabber = sub { return 'test-suds' };
+	local *subs::rightNow = sub { return $CLOCK };
+	local *subs::setting_grabber = sub {
+		my ($h) = @_;
+		return $SETTINGS{ ($h->{'app'} // '') . "\x1f" . ($h->{'setting'} // '') };
+	};
+	local *subs::setting_setter = sub {
+		my ($h) = @_;
+		$SETTINGS{ ($h->{'app'} // '') . "\x1f" . ($h->{'setting'} // '') } = $h->{'value'};
+		return { app => $h->{'app'}, setting => $h->{'setting'}, value => $h->{'value'} };
+	};
+	local *subs::note_encrypter = sub { return defined $_[1] ? 'SEALED:' . $_[1] : undef };
+	local *subs::note_decrypter = sub {
+		my $c = $_[1];
+		return '' unless defined $c && length $c;
+		$c =~ s/^SEALED://;
+		return $c;
+	};
+	%SETTINGS = ();
+	ok(subs::pen_char_memory_note('froggoli', 'The rota', 'The rota stands.'), 'a turn is noted for the character');
+	my $block = subs::pen_char_memory_block('froggoli');
+	like($block, qr/\[The rota\] The rota stands\./, 'and read back with its topic');
+	for my $i (2 .. 25) {
+		subs::pen_char_memory_note('froggoli', 'Turns', "turn number $i happened");
+	}
+	$block = subs::pen_char_memory_block('froggoli');
+	like($block, qr/turn number 25 happened/, 'the newest turns are remembered');
+	unlike($block, qr/turn number 1 /, 'the oldest fall out of the bounded note');
+	is(subs::pen_char_memory_block('alien'), '', 'a character who never spoke remembers nothing');
+	%SETTINGS = ();
+	is(subs::pen_char_memory_block('froggoli'), '', 'sealed notes are per character store, cleared with it');
+}
+
+# ---------------------------------------------------------------- vision: See gets the pictures
+{
+	my $set_alien_vision = sub {
+		my ($v) = @_;
+		my $data = decode_json($MAIL_SETTINGS{'chatbot_conversations'});
+		$data->{'room-a'}{'participants'}[2]{'vision'} = $v;
+		$MAIL_SETTINGS{'chatbot_conversations'} = encode_json($data);
+	};
+	seed_rows('room-a', [
+		fake_row('u0', 'Make a pond', '', 1),
+		fake_row('f0', '<img src="/images/generated/pond.png" alt="a frog by a pond" class="chat-generated-img"/><br>', 'froggoli', 2, encode_json([ { name => 'pond.png', src => '/images/generated/pond.png' } ])),
+		fake_row('u1', 'Alien, look at that pond', '', 3),
+	]);
+	$set_alien_vision->(1);
+	$REPLY = 'Wet.';
+	my (undef, undef, $messages, $model) = call_pen('room-a', 'Alien, look at that pond', speaker_key => 'alien', buffered => 1, media_budget => 2);
+	is($model, 'vision-model', 'a Seeing speaker with no own model follows the visual assistant');
+	is_deeply($messages->[-1]{'images'}, ['/images/generated/pond.png'], 'and is sent the picture itself');
+
+	$set_alien_vision->(0);
+	$REPLY = 'Hop.';
+	my (undef, undef, $m2, $model2) = call_pen('room-a', 'Alien, look at that pond', speaker_key => 'froggoli', buffered => 1, media_budget => 2);
+	is($model2, 'room-model', 'a speaker who cannot see keeps the room model');
+	ok(!exists $m2->[-1]{'images'}, 'and gets no image, only the placeholder words');
+}
+
+# ---------------------------------------------------------------- room memory beyond the window
+{
+	my @rows = (
+		fake_row('old-u', 'What did I say about the trip?', '', 1),
+		fake_row('old-f', 'You said the lake.', 'froggoli', 2),
+		fake_row('old-p', 'And the boat.', 'president', 3),
+	);
+	my $seq = 4;
+	for my $i (1 .. 12) {
+		push @rows, fake_row("fill-u$i", "weather filler number $i", '', $seq++);
+		push @rows, fake_row("fill-p$i", "Froggoli filler answer $i.", 'froggoli', $seq++);
+	}
+	push @rows, fake_row('now-u', 'What did I say about the trip?', '', $seq++);
+	seed_rows('room-a', \@rows);
+	$REPLY = 'The lake and the boat.';
+	my (undef, undef, $messages) = call_pen('room-a', 'What did I say about the trip?', speaker_key => 'alien', buffered => 1, media_budget => 2);
+	my $system = $messages->[0]{'content'};
+	like($system, qr/RECALLED/, 'a recall question reaches past the recent window');
+	like($system, qr/You said the lake\./, 'with the first speaker\'s line');
+	like($system, qr/And the boat\./, 'and the second speaker\'s line accumulated into the one answer');
+}
+
+# ---------------------------------------------------------------- pen_room_run: a chaired second round
+{
+	package FakeCtrl;
+	sub render_to_string { return 'ENV'; }
+	package main;
+
+	my @insert_people;
+	my @run_replies = ('Froggoli opens.', 'President rules.', 'Alien observes.', 'Alien again.', 'Froggoli follows.', 'President ends the round.');
+	my @chair_replies = ('Good debate. Invite: @Alien');
+	seed_rows('room-a', [
+		{ uuid => 'u0', body => 'Discuss the rota', person => '', manager_file => 'jane',
+		  timestamp => $CLOCK, _seq => 1, contact => 'pen', conversation_uuid => 'room-a', status => 'sent' },
+	]);
+	%SETTINGS = ();
+
+	local $subs::log = bless {}, 'TestLog';
+	local *subs::settings_grabber = sub { return { %MAIL_SETTINGS } };
+	local *subs::setting_grabber = sub {
+		my ($h) = @_;
+		return $SETTINGS{ ($h->{'app'} // '') . "\x1f" . ($h->{'setting'} // '') };
+	};
+	local *subs::setting_setter = sub {
+		my ($h) = @_;
+		$SETTINGS{ ($h->{'app'} // '') . "\x1f" . ($h->{'setting'} // '') } = $h->{'value'};
+		return { app => $h->{'app'}, setting => $h->{'setting'}, value => $h->{'value'} };
+	};
+	local *subs::database_grabber = sub { return () };
+	local *subs::suds_grabber = sub { return 'test-suds' };
+	local *subs::rightNow = sub { return $CLOCK };
+	local *subs::unix_socket_sender = sub { return 1 };
+	local *subs::random_string_creator = sub { return 'run' . ($CLOCK++) . $_[0] };
+	local *subs::manager_file_maker = sub { return $_[0] eq 'pen' ? 'pen-reply' : 'jane' };
+	local *subs::html_text = sub { return defined $_[0] ? $_[0] : '' };
+	local *subs::note_encrypter = sub { return defined $_[1] ? 'SEALED:' . $_[1] : undef };
+	local *subs::note_decrypter = sub {
+		my $c = $_[1];
+		return '' unless defined $c && length $c;
+		$c =~ s/^SEALED://;
+		return $c;
+	};
+	local *subs::db_insert = sub {
+		my ($table, $row) = @_;
+		push @insert_people, $row->{'person'};
+		$row->{'_seq'} = 1000 + scalar @insert_people;
+		push @{ $MAILBOX{'room-a'} }, { %{$row} };
+		return 1;
+	};
+	local *subs::db_update = sub {
+		my ($table, $set, $where) = @_;
+		foreach my $r (@{ $MAILBOX{'room-a'} || [] }) {
+			next unless ($r->{'uuid'} || '') eq ($where->{'uuid'} || '');
+			$r->{$_} = $set->{$_} for keys %{$set};
+		}
+		return 1;
+	};
+	local *subs::db_query = sub {
+		my ($sql, @bind) = @_;
+		return FakeRows->new([]) if $sql =~ /delete/i;
+		if ($sql =~ /status = \?/) {
+			my ($contact, $conv, $status, $since) = @bind;
+			my @rows = grep {
+				($_->{'contact'} // '') eq $contact && ($_->{'conversation_uuid'} // '') eq $conv
+					&& ($_->{'status'} // '') eq $status && ($_[0] ? 1 : 1)
+			} @{ $MAILBOX{$conv} || [] };
+			@rows = grep { ($_->{'timestamp'} // 0) > $since && ($_->{'uuid'} || '') ne 'u0' } @rows;
+			return FakeRows->new(\@rows);
+		}
+		my ($contact, $conv) = @bind;
+		my @rows = grep {
+			($_->{'contact'} // '') eq ($contact // '')
+				&& ($_->{'conversation_uuid'} // '') eq ($conv // '')
+		} @{ $MAILBOX{ $conv // '' } || [] };
+		@rows = sort { ($b->{'_seq'} // 0) <=> ($a->{'_seq'} // 0) } @rows;
+		my ($limit) = $sql =~ /limit\s+(\d+)/i;
+		splice @rows, $limit if defined $limit && @rows > $limit;
+		return FakeRows->new(\@rows);
+	};
+	local *subs::ai_role_thinking_effective = sub { return 0 };
+	local *subs::ai_chat_parts_with_fallback = sub {
+		my ($model, $fallback, $messages, $thinking, $role, $wire_opts) = @_;
+		my $system = $messages->[0]{'content'} || '';
+		my $reply = ($system =~ /chairing this room/) ? (shift @chair_replies) : (shift @run_replies);
+		$wire_opts->{'on_delta'}->('text', $reply) if $wire_opts && $wire_opts->{'on_delta'};
+		return ([], undef);
+	};
+	local *subs::generate_ai_media = sub { return (undef, undef) };
+	local *Websocket::mail_send = sub { push @MAIL_SENT, { %{ $_[0] || {} } }; return 1 };
+	local *Websocket::send = sub { return 1 };
+	local *Websocket::console_command = sub { return 'console' };
+
+	my $participants = subs::pen_room_participants($room);
+	my $schedule = subs::pen_room_schedule('Discuss the rota', $participants, {});
+	my $result = subs::pen_room_run({
+		conversation_uuid => 'room-a',
+		conversation => $room,
+		participants => $participants,
+		targets => $schedule->{'targets'},
+		msg => 'Discuss the rota',
+		msg_uuid => 'u0',
+		start_stamp => 0,
+		controller => bless({}, 'FakeCtrl'),
+		me => 'jane',
+		max_turns => 10,
+		rounds => 2,
+		chair_key => 'president',
+		media_cap => 0,
+	});
+	is_deeply(\@insert_people, [qw(froggoli president alien president alien froggoli president)],
+		'round one, the chair, then a second round rotating from the invitee');
+	is($result->{'turns'}, 7, 'seven buffered turns in all, chair turns counted');
+	is($result->{'media_used'}, 0, 'no media under a zero cap');
+	is($SETTINGS{"mail\x1fpen_active_room-a"}, '', 'the running stamp clears at the end');
+	ok(defined $SETTINGS{"mail\x1fpen_memory_room-a"}, 'and the round folds into the room memory');
+	like(($SETTINGS{"mail\x1fpen_memory_room-a"} || ''), qr/Discuss the rota/, 'carrying the message that opened it (answers stay in the transcript recall reads)');
 }
 
 # ---------------------------------------------------------------- the wiring is present
@@ -346,6 +580,13 @@ my $room = $conversations->{'room-a'};
 
 	my $sections = read_file("$root/templates/mail/pen_sections.html.ep");
 	like($sections, qr/pen_participant_model/, 'the sidebar offers each character its own model');
+	like($sections, qr/pen_cast_table/, 'the roster is an even-spaced table');
+	like($sections, qr/pen_cast_all_media/, 'with header select-alls per media column');
+	like($sections, qr/pen_cast_model_all/, 'and a room-model picker applied to every character');
+	like($sections, qr/pen_cast_all_in/, 'and an everyone-in toggle');
+	like($sections, qr/pen_custom_row/, 'plus custom participant rows');
+	like($sections, qr/pen_rounds/, 'rounds and chair controls');
+	like($sections, qr/pen_schedule/, 'and the autonomous schedule');
 	like($sections, qr/pen_media_max/, 'and the room media cap');
 	like($sections, qr/pen_roster_data/, 'and feeds the @ autocomplete');
 
@@ -354,8 +595,10 @@ my $room = $conversations->{'room-a'};
 
 	my $ws = read_file("$root/lib/JawnOS/Controller/mail_ws.pm");
 	like($ws, qr/pen_room_schedule/, 'the websocket path schedules the round');
-	like($ws, qr/pen_stop_/, 'and reads the Stop stamp between speakers');
-	like($ws, qr/pen_active_/, 'stamping the conversation while a round runs');
+	like($ws, qr/pen_room_run/, 'and hands the round to the shared runner');
+	my $sent_src = read_file("$root/lib/JawnOS/Domain/Sent.pm");
+	like($sent_src, qr/pen_stop_/, 'the runner reads the Stop stamp between speakers');
+	like($sent_src, qr/pen_active_/, 'stamping the conversation while a round runs');
 
 	my $stop_ctl = read_file("$root/lib/JawnOS/Controller/manager_misc8.pm");
 	like($stop_ctl, qr{sub action_27646}, 'the Stop action exists');
@@ -364,6 +607,18 @@ my $room = $conversations->{'room-a'};
 
 	my $pen_tpl = read_file("$root/templates/apps/pen.html.ep");
 	like($pen_tpl, qr/penRoomInitialise/, 'a fresh Pen window picks up running state');
+	unlike($pen_tpl, qr/background-color:pink/, 'and the Pen shell follows the theme, not pink');
+	like($pen_tpl, qr/var\(--window/, 'on the theme\'s window colour');
+
+	my $mailbox_tpl = read_file("$root/templates/mail/mailbox.html.ep");
+	unlike($mailbox_tpl, qr/background-color:pink/, 'the Mailbox shell the Pen section shares is themed too');
+
+	my $cast_css = read_file("$root/public/css/chat.css");
+	like($cast_css, qr/pen_cast_table/, 'the cast table is styled even-spaced');
+	like($cast_css, qr/--chat-bubble-me|var\(--accent/, 'and pills follow theme tokens');
+
+	my $jobs = read_file("$root/perl/jobs.pl");
+	like($jobs, qr/pen_room_tick/, 'scheduled rooms ride the jobs tick');
 
 	my $composer = read_file("$root/templates/mail/conversation.html.ep");
 	like($composer, qr/pen_stop_button/, 'the composer carries the Stop button');

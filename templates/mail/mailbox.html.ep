@@ -3,7 +3,7 @@
 <style>
 	.mailbox_message[ephemeral="yes"] > span { border-style: dashed; }
 </style>
-<div id="mail" style="width:100%;background-color:pink;">
+<div id="mail" style="width:100%;background-color:var(--window,var(--panel));color:var(--ink);">
 	<img src="<%= &subs::icon_for('/images/make believe/burger.png') %>" hint="Menu" class="little_thumb hover" id="mail_hamburger">
 	<% if ($settings->{'subsection'} eq 'email') { %>
 		<img src="<%= &subs::icon_for('/images/decipherable/file.png') %>" hint="New file" class="little_thumb hover" id="email_compose" style="">

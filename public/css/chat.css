@@ -472,10 +472,10 @@
 }
 
 .chat_shell .chat_out .chat_bubble_inner {
-	border-color: #4f8cff !important;
+	border-color: var(--accent, #4f8cff) !important;
 	border-radius: 18px 18px 5px 18px !important;
-	background: #4f8cff !important;
-	color: #fff;
+	background: var(--accent, #4f8cff) !important;
+	color: var(--accent-ink, #fff);
 }
 
 .chat_shell .chat_time {
@@ -538,6 +538,55 @@
 
 .thejawn_face_mini {
 	animation: penMiniBob 3.4s ease-in-out infinite;
+}
+
+/* the Pen room roster: one even-spaced table per conversation, header
+   select-alls along the top, a notes row under each character */
+.pen_cast_table {
+	width: 100%;
+	border-collapse: collapse;
+	table-layout: fixed;
+	font-size: 12px;
+	color: var(--ink);
+}
+
+.pen_cast_table th, .pen_cast_table td {
+	padding: 2px 3px;
+	text-align: center;
+	vertical-align: middle;
+	overflow: hidden;
+}
+
+.pen_cast_table thead th {
+	border-bottom: 1px solid var(--line);
+	font-weight: 600;
+	white-space: nowrap;
+}
+
+.pen_cast_table .pen_cast_c_in { width: 26px; }
+.pen_cast_table .pen_cast_c_name { width: 30%; }
+.pen_cast_table .pen_cast_c_model { width: 34%; }
+.pen_cast_table .pen_cast_c_kind { width: 9%; }
+
+.pen_cast_table .pen_cast_name, .pen_cast_table .pen_cast_h_name {
+	text-align: left;
+}
+
+.pen_cast_table .pen_cast_name input {
+	max-width: 100%;
+	box-sizing: border-box;
+}
+
+.pen_cast_table select {
+	width: 100%;
+	max-width: 100%;
+	box-sizing: border-box;
+}
+
+.pen_cast_table .pen_participant_notes_row td,
+.pen_cast_table .pen_custom_notes_row td {
+	padding-top: 0;
+	padding-bottom: 4px;
 }
 
 /* a Pen conversation row whose round is still taking its turns */

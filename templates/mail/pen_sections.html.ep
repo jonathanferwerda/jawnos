@@ -44,9 +44,12 @@
 	    </select>
 		<br>
 		<textarea style="width:98%;" class="pen_settings" setting="chatbot_system_message" placeholder="<%= &subs::ui('Room notes (group conversations)') %>"><%= $con->{'chatbot_system_message'} %></textarea>
-		<div class="pen_room_controls" style="font-size:12px;opacity:.9;border:solid;border-radius:6px;padding:6px;margin-top:6px;line-height:1.5;">
+		<div class="pen_room_controls" style="font-size:12px;border:1px solid var(--line);border-radius:6px;padding:6px;margin-top:6px;line-height:1.5;background:var(--panel);color:var(--ink);">
 			<b><%= &subs::ui('Room') %></b><br>
 			<textarea style="width:98%;" class="pen_settings" setting="chatbot_topic" placeholder="<%= &subs::ui('Topic for the room to discuss') %>"><%= $con->{'chatbot_topic'} %></textarea>
+			<% my $parts = eval { &subs::pen_room_participants($con) } || [];
+			   my %part_by_key = map { ($_->{'key'} => $_) } grep { ref $_ eq 'HASH' } @{$parts};
+			   my $chair_now = eval { &subs::pen_room_chair_key($con, $parts) } || ''; %>
 			<label><%= &subs::ui('Speakers per message') %>
 				<select class="pen_settings" setting="pen_max_turns">
 					<% foreach my $cap (2, 4, 6, 8, 12) { my $cur = (defined $con->{'pen_max_turns'} && "$con->{'pen_max_turns'}" =~ /\A\d+\z/) ? $con->{'pen_max_turns'} + 0 : 6; %>
@@ -60,35 +63,106 @@
 					<option value="<%= $cap %>" <% if ($cap == $cur) { %>selected<% } %>><%= $cap %></option>
 					<% } %>
 				</select>
-			</label><br>
-			<%= &subs::ui('Tick who is in this room. An unticked room is solo Pen. Call them with @Name, or @all.') %><br>
-			<% my $parts = eval { &subs::pen_room_participants($con) } || [];
-			   my %part_by_key = map { ($_->{'key'} => $_) } grep { ref $_ eq 'HASH' } @{$parts};
-			   my $cast = eval { &subs::guide_characters_list() } || [];
-			   foreach my $who ( grep { ($_->{'id'} || '') ne 'shuffle' } @{ ref $cast eq 'ARRAY' ? $cast : [] } ) {
-				   my $cid = $who->{'id'} || '';
-				   next unless length $cid;
-				   my $part = $part_by_key{$cid};
-				   my @media_have = (ref $part eq 'HASH' && ref $part->{'media'} eq 'ARRAY') ? @{ $part->{'media'} } : ();
-			%>
-			<span class="pen_participant_row">
-				<label><input type="checkbox" class="pen_participant" character="<%= $cid %>" <% if ($part) { %>checked="checked"<% } %>> <%= &subs::format_name($who->{'name'} || $cid) %></label>
-				<select class="pen_participant_model jawnos_model_select" character="<%= $cid %>" title="<%= &subs::ui('Model for this character (empty follows the room model)') %>">
-					<option value="" <% if (!length($part->{'model'} // '')) { %>selected<% } %>>— <%= &subs::ui('room model') %> —</option>
-					<% foreach my $g2 ( @porder ) { %>
-					<optgroup label="<%= length($g2) ? $g2 : 'Models' %>">
-						<% foreach my $cm2 ( @{$pgroups{$g2} || []} ) { my $mid2 = $cm2->{'model'} // ''; next unless length $mid2; %>
-						<option value="<%= $mid2 %>" <% if ((($part->{'model'} // '') eq $mid2)) { %>selected<% } %>><%= $cm2->{'short'} || $cm2->{'name'} || $mid2 %></option>
-						<% } %>
-					</optgroup>
+			</label>
+			<label><%= &subs::ui('Rounds') %>
+				<select class="pen_settings" setting="pen_rounds">
+					<% foreach my $cap (1, 2, 3) { my $cur = (defined $con->{'pen_rounds'} && "$con->{'pen_rounds'}" =~ /\A\d+\z/) ? $con->{'pen_rounds'} + 0 : 1; %>
+					<option value="<%= $cap %>" <% if ($cap == $cur) { %>selected<% } %>><%= $cap %></option>
 					<% } %>
 				</select>
-				<% foreach my $kind (qw(image audio video)) { %>
-				<label><input type="checkbox" class="pen_participant_media" character="<%= $cid %>" kind="<%= $kind %>" <% if (!scalar @media_have || grep { $_ eq $kind } @media_have) { %>checked="checked"<% } %>> <%= &subs::ui($kind) %></label>
+			</label>
+			<label><%= &subs::ui('Chair') %>
+				<select class="pen_settings" setting="pen_chair">
+					<option value="" <% if (!length $chair_now) { %>selected<% } %>>— <%= &subs::ui('none') %> —</option>
+					<% foreach my $p0 ( grep { ref $_ eq 'HASH' } @{$parts} ) { %>
+					<option value="<%= $p0->{'key'} %>" <% if ($chair_now eq $p0->{'key'}) { %>selected<% } %>><%= &subs::format_name($p0->{'name'}) %></option>
+					<% } %>
+				</select>
+			</label>
+			<label><%= &subs::ui('Schedule') %>
+				<select class="pen_settings" setting="pen_schedule">
+					<% my $sched_now = eval { &subs::pen_room_schedule_minutes($con) } || 0;
+					   foreach my $opt ([0, 'Never'], [720, 'Every 12 hours'], [1440, 'Daily'], [10080, 'Weekly']) { %>
+					<option value="<%= $opt->[0] %>" <% if ($sched_now == $opt->[0]) { %>selected<% } %>><%= &subs::ui($opt->[1]) %></option>
+					<% } %>
+				</select>
+			</label><br>
+			<%= &subs::ui('Tick who is in this room. An unticked room is solo Pen. Call them with @Name, or @all. The header row selects for the whole table: the room-model picker applies to every character, and the Image/Audio/Video/See boxes set that column for everyone.') %><br>
+			<table class="pen_cast_table">
+				<colgroup><col class="pen_cast_c_in"><col class="pen_cast_c_name"><col class="pen_cast_c_model"><col class="pen_cast_c_kind"><col class="pen_cast_c_kind"><col class="pen_cast_c_kind"><col class="pen_cast_c_kind"></colgroup>
+				<thead><tr>
+					<th><input type="checkbox" class="pen_cast_all_in" title="<%= &subs::ui('Everyone in') %>"></th>
+					<th class="pen_cast_h_name"><%= &subs::ui('Character') %></th>
+					<th><select class="pen_cast_model_all" title="<%= &subs::ui('Apply this model to every character (empty follows the room model)') %>">
+						<option value="">— <%= &subs::ui('All: room model') %> —</option>
+						<% foreach my $g3 ( @porder ) { %>
+						<optgroup label="<%= length($g3) ? $g3 : 'Models' %>">
+							<% foreach my $cm3 ( @{$pgroups{$g3} || []} ) { my $mid3 = $cm3->{'model'} // ''; next unless length $mid3; %>
+							<option value="<%= $mid3 %>"><%= $cm3->{'short'} || $cm3->{'name'} || $mid3 %></option>
+							<% } %>
+						</optgroup>
+						<% } %>
+					</select></th>
+					<th><label><input type="checkbox" class="pen_cast_all_media" kind="image" title="<%= &subs::ui('All can make images') %>"> <%= &subs::ui('Image') %></label></th>
+					<th><label><input type="checkbox" class="pen_cast_all_media" kind="audio" title="<%= &subs::ui('All can make audio') %>"> <%= &subs::ui('Audio') %></label></th>
+					<th><label><input type="checkbox" class="pen_cast_all_media" kind="video" title="<%= &subs::ui('All can make video') %>"> <%= &subs::ui('Video') %></label></th>
+					<th><label><input type="checkbox" class="pen_cast_all_vision" title="<%= &subs::ui('All can see pictures made in the room') %>"> <%= &subs::ui('See') %></label></th>
+				</tr></thead>
+				<tbody>
+				<% my $cast = eval { &subs::guide_characters_list() } || [];
+				   foreach my $who ( grep { ($_->{'id'} || '') ne 'shuffle' } @{ ref $cast eq 'ARRAY' ? $cast : [] } ) {
+					   my $cid = $who->{'id'} || '';
+					   next unless length $cid;
+					   my $part = $part_by_key{$cid};
+					   my @media_have = (ref $part eq 'HASH' && ref $part->{'media'} eq 'ARRAY') ? @{ $part->{'media'} } : ();
+				%>
+				<tr class="pen_participant_row">
+					<td><input type="checkbox" class="pen_participant" character="<%= $cid %>" <% if ($part) { %>checked="checked"<% } %>></td>
+					<td class="pen_cast_name"><%= &subs::format_name($who->{'name'} || $cid) %></td>
+					<td><select class="pen_participant_model jawnos_model_select" character="<%= $cid %>" title="<%= &subs::ui('Model for this character (empty follows the room model)') %>">
+						<option value="" <% if (!length($part->{'model'} // '')) { %>selected<% } %>>— <%= &subs::ui('room model') %> —</option>
+						<% foreach my $g2 ( @porder ) { %>
+						<optgroup label="<%= length($g2) ? $g2 : 'Models' %>">
+							<% foreach my $cm2 ( @{$pgroups{$g2} || []} ) { my $mid2 = $cm2->{'model'} // ''; next unless length $mid2; %>
+							<option value="<%= $mid2 %>" <% if ((($part->{'model'} // '') eq $mid2)) { %>selected<% } %>><%= $cm2->{'short'} || $cm2->{'name'} || $mid2 %></option>
+							<% } %>
+						</optgroup>
+						<% } %>
+					</select></td>
+					<% foreach my $kind (qw(image audio video)) { %>
+					<td><input type="checkbox" class="pen_participant_media" character="<%= $cid %>" kind="<%= $kind %>" <% if (!scalar @media_have || grep { $_ eq $kind } @media_have) { %>checked="checked"<% } %>></td>
+					<% } %>
+					<td><input type="checkbox" class="pen_participant_vision" character="<%= $cid %>" <% if ($part && $part->{'vision'}) { %>checked="checked"<% } %>></td>
+				</tr>
+				<tr class="pen_participant_notes_row"><td colspan="7"><textarea style="width:98%;" class="pen_participant_text" character="<%= $cid %>" rows="1" placeholder="<%= &subs::ui('Own system notes for this character') %>"><%= $part->{'system_message'} %></textarea></td></tr>
 				<% } %>
-				<textarea style="width:98%;" class="pen_participant_text" character="<%= $cid %>" rows="1" placeholder="<%= &subs::ui('Own system notes for this character') %>"><%= $part->{'system_message'} %></textarea>
-			</span><br>
-			<% } %>
+				<% my @customs = grep { ref $_ eq 'HASH' && !length($_->{'character'} || '') } @{$parts};
+				   push @customs, undef;
+				   foreach my $custom ( @customs ) {
+					   my @media_have = (ref $custom eq 'HASH' && ref $custom->{'media'} eq 'ARRAY') ? @{ $custom->{'media'} } : ();
+				%>
+				<tr class="pen_custom_row">
+					<td><input type="checkbox" class="pen_custom_on" <% if ($custom) { %>checked="checked"<% } %>></td>
+					<td class="pen_cast_name"><input class="pen_custom_name" style="width:92%;" value="<%= ref $custom eq 'HASH' ? &subs::format_name($custom->{'name'}) : '' %>" placeholder="<%= &subs::ui('Custom name') %>"></td>
+					<td><select class="pen_custom_model jawnos_model_select" title="<%= &subs::ui('Model for this participant (empty follows the room model)') %>">
+						<option value="" <% if (!length($custom->{'model'} // '')) { %>selected<% } %>>— <%= &subs::ui('room model') %> —</option>
+						<% foreach my $g4 ( @porder ) { %>
+						<optgroup label="<%= length($g4) ? $g4 : 'Models' %>">
+							<% foreach my $cm4 ( @{$pgroups{$g4} || []} ) { my $mid4 = $cm4->{'model'} // ''; next unless length $mid4; %>
+							<option value="<%= $mid4 %>" <% if ((($custom->{'model'} // '') eq $mid4)) { %>selected<% } %>><%= $cm4->{'short'} || $cm4->{'name'} || $mid4 %></option>
+							<% } %>
+						</optgroup>
+						<% } %>
+					</select></td>
+					<% foreach my $kind (qw(image audio video)) { %>
+					<td><input type="checkbox" class="pen_custom_media" kind="<%= $kind %>" <% if (!scalar @media_have || grep { $_ eq $kind } @media_have) { %>checked="checked"<% } %>></td>
+					<% } %>
+					<td><input type="checkbox" class="pen_custom_vision" <% if ($custom && $custom->{'vision'}) { %>checked="checked"<% } %>></td>
+				</tr>
+				<tr class="pen_custom_notes_row"><td colspan="7"><textarea style="width:98%;" class="pen_custom_text" rows="1" placeholder="<%= &subs::ui('Own system notes for this participant') %>"><%= ref $custom eq 'HASH' ? $custom->{'system_message'} : '' %></textarea></td></tr>
+				<% } %>
+				</tbody>
+			</table>
 		</div>
 	</div>
 <% } %>

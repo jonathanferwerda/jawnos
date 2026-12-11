@@ -426,22 +426,35 @@ my $_pen_memory_recall = sub {
 		push @older, { role => $role, content => $text, uuid => $uuid, timestamp => $st->{'timestamp'} };
 	}
 	# Pair each user line with the answer that followed it. @older is newest
-	# first, so reverse to chronological, then take user -> next assistant.
+	# first, so reverse to chronological, then take user -> following
+	# assistant lines. A room answers one line with several speakers in a
+	# row, so consecutive assistant lines accumulate into the one answer
+	# rather than all but the first being dropped.
 	@older = reverse @older;
 	my (@pairs, $pending);
 	foreach my $m (@older) {
 		if ($m->{'role'} eq 'user') {
-			$pending = $m;
+			if ($pending && @{ $pending->{'answers'} || [] }) {
+				push @pairs, {
+					uuid => $pending->{'uuid'},
+					timestamp => $pending->{'timestamp'},
+					question => $pending->{'content'},
+					answer => join("\n", @{ $pending->{'answers'} }),
+				};
+			}
+			$pending = { %{$m}, answers => [] };
 		}
 		elsif ($pending) {
-			push @pairs, {
-				uuid => $pending->{'uuid'},
-				timestamp => $pending->{'timestamp'},
-				question => $pending->{'content'},
-				answer => $m->{'content'},
-			};
-			$pending = undef;
+			push @{ $pending->{'answers'} }, $m->{'content'};
 		}
+	}
+	if ($pending && @{ $pending->{'answers'} || [] }) {
+		push @pairs, {
+			uuid => $pending->{'uuid'},
+			timestamp => $pending->{'timestamp'},
+			question => $pending->{'content'},
+			answer => join("\n", @{ $pending->{'answers'} }),
+		};
 	}
 	return [] unless @pairs;
 	return &subs::memory_rank(\@pairs, $query, {
@@ -507,7 +520,9 @@ sub pen_room_participants {
 		next unless ref $p eq 'HASH';
 		my $character = (defined $p->{'character'} && !ref $p->{'character'}) ? "$p->{'character'}" : '';
 		$character =~ s/^\s+|\s+$//g;
-		$character = eval { &subs::guide_character_normalize($character) } || '';
+		# Only a named cast id normalises ('' would become Jawn, which is
+		# exactly what a custom participant is not).
+		$character = length($character) ? (eval { &subs::guide_character_normalize($character) } || '') : '';
 		# Shuffle names a time slot, not a mainstay; a room that lists it
 		# gets Jawn, whose own voice is the house persona.
 		$character = 'jawn' if $character eq 'shuffle';
@@ -537,6 +552,7 @@ sub pen_room_participants {
 			model => (defined $p->{'model'} && !ref $p->{'model'} ? "$p->{'model'}" : ''),
 			system_message => (defined $p->{'system_message'} && !ref $p->{'system_message'} ? "$p->{'system_message'}" : ''),
 			media => \@media,
+			vision => ($p->{'vision'} ? 1 : 0),
 		};
 	}
 	return \@out;
@@ -583,6 +599,94 @@ sub pen_room_schedule {
 	@targets = @{$participants} unless scalar @targets;
 	splice(@targets, $max) if scalar @targets > $max;
 	return { targets => \@targets, addressed => ($addressed ? 1 : 0) };
+}
+
+# How often an autonomous room speaks (minutes), from the closed set the
+# sidebar offers. 0 is never: a room only speaks when the person writes.
+sub pen_room_schedule_minutes {
+	my ($conversation) = @_;
+	return 0 unless ref $conversation eq 'HASH';
+	my $v = $conversation->{'pen_schedule'};
+	return 0 unless defined $v && !ref $v && "$v" =~ /\A\d+\z/;
+	return $v + 0 if grep { $_ == $v } (720, 1440, 10080);
+	return 0;
+}
+
+# Who chairs a multi-round room: the conversation's own chair if it names
+# one, else Mr. President when he is in the room (the cast's chair by
+# temperament), else nobody — the caller may fall back to the first speaker.
+sub pen_room_chair_key {
+	my ($conversation, $participants) = @_;
+	$participants = [] unless ref $participants eq 'ARRAY';
+	my $explicit = (ref $conversation eq 'HASH' && defined $conversation->{'pen_chair'} && !ref $conversation->{'pen_chair'})
+		? "$conversation->{'pen_chair'}" : '';
+	$explicit =~ s/^\s+|\s+$//g;
+	return $explicit if length $explicit;
+	foreach my $p (@{$participants}) {
+		return 'president' if ref $p eq 'HASH' && ($p->{'key'} || '') eq 'president';
+	}
+	return '';
+}
+
+# ---- A mainstay's memory of other rooms ------------------------------------
+# Each cast character keeps a small sealed note of what it has said in rooms
+# elsewhere, keyed by character id beside the per-conversation pen_memory_
+# settings and sealed with the same note cipher. The note is lexical — the
+# topic and the first line of each turn it took, newest last, bounded — so a
+# character carried into a new room knows the people and subjects it has
+# already talked with, without a summary model call per turn.
+my $PEN_CHAR_MEMORY_CAP = 20;
+
+my $_pen_char_memory_load = sub {
+	my ($character, $suds) = @_;
+	$character = (defined $character && !ref $character) ? "$character" : '';
+	return [] unless length $character;
+	$suds ||= eval { &subs::suds_grabber() };
+	my $raw = eval { &subs::setting_grabber({ app => 'mail', setting => 'pen_char_memory_' . $character }) };
+	my $json = (defined $raw && length $raw && defined $suds) ? eval { &subs::note_decrypter($suds, $raw) } : undef;
+	my $list = (defined $json && length $json) ? eval { decode_json $json } : undef;
+	return [] unless ref $list eq 'ARRAY';
+	return [ grep { ref $_ eq 'HASH' && length($_->{'line'} || '') } @{$list} ];
+};
+
+sub pen_char_memory_note {
+	my ($character, $topic, $line) = @_;
+	$character = (defined $character && !ref $character) ? "$character" : '';
+	return 0 unless length $character;
+	$topic = (defined $topic && !ref $topic) ? "$topic" : '';
+	$topic =~ s/<[^>]+>//g;
+	$topic =~ s/\s+/ /g;
+	$topic =~ s/^\s+|\s+$//g;
+	$topic = substr($topic, 0, 80);
+	$line = (defined $line && !ref $line) ? "$line" : '';
+	$line =~ s/<[^>]+>//g;
+	$line =~ s/\s+/ /g;
+	$line =~ s/^\s+|\s+$//g;
+	$line = substr($line, 0, 160);
+	return 0 unless length $line;
+	my $suds = eval { &subs::suds_grabber() };
+	return 0 unless defined $suds && length "$suds";
+	my $list = $_pen_char_memory_load->($character, $suds);
+	push @{$list}, { topic => $topic, line => $line, timestamp => eval { &subs::rightNow() } || 0 };
+	splice(@{$list}, 0, scalar(@{$list}) - $PEN_CHAR_MEMORY_CAP) if scalar @{$list} > $PEN_CHAR_MEMORY_CAP;
+	my $sealed = eval { &subs::note_encrypter($suds, encode_json($list)) };
+	return 0 unless defined $sealed && length $sealed;
+	return eval { &subs::setting_setter({ app => 'mail', setting => 'pen_char_memory_' . $character, value => $sealed }); 1 } ? 1 : 0;
+}
+
+sub pen_char_memory_block {
+	my ($character) = @_;
+	my $list = $_pen_char_memory_load->($character);
+	return '' unless scalar @{$list};
+	my @lines;
+	my $from = scalar(@{$list}) > 10 ? scalar(@{$list}) - 10 : 0;
+	foreach my $e (@{$list}[$from .. $#{$list}]) {
+		my $topic = (defined $e->{'topic'} && !ref $e->{'topic'}) ? $e->{'topic'} : '';
+		push @lines, '- ' . (length $topic ? "[$topic] " : '') . $e->{'line'};
+	}
+	my $block = join "\n", @lines;
+	$block = substr($block, -900) if length($block) > 900;
+	return $block;
 }
 
 sub pen_message {
@@ -696,16 +800,20 @@ sub pen_message {
 			grep { ref $_ eq 'HASH' } @{ (ref $data->{'pen_participants'} eq 'ARRAY') ? $data->{'pen_participants'} : [] };
 		my $rows = eval {
 			&subs::db_query(
-				'select uuid, body, manager_file, person, timestamp from mailbox '
+				'select uuid, body, manager_file, person, attachments, timestamp from mailbox '
 				. 'where contact = ? and conversation_uuid = ? '
 				. 'order by cast(timestamp as integer) desc, rowid desc limit 24',
 				'pen', $conversation_uuid,
 			)->hashes;
 		} || [];
 		my @room_history;
+		my @window_uuids;
+		my @room_images;
+		my $latest_user = '';
 		my $pen_file = eval { &subs::manager_file_maker('pen') } || '';
 		foreach my $st (reverse @{ $rows || [] }) {
 			next if length $skip_uuid && ($st->{'uuid'} // '') eq $skip_uuid;
+			push @window_uuids, $st->{'uuid'} if length($st->{'uuid'} || '');
 			my $text = &subs::note_decrypter($suds, $st->{'body'});
 			next unless defined $text && length $text;
 			my $generated = '';
@@ -720,6 +828,22 @@ sub pen_message {
 			$text =~ s/<[^>]+>//g;
 			$text =~ s/^\s+|\s+$//g;
 			$text = '[generated image: ' . $generated . ']' if !length($text) && length $generated;
+			# A picture made in the room rides along for a speaker who can
+			# see: its attachment src, else the img src in the body.
+			if (length $generated) {
+				my $src = '';
+				my $atts = eval { decode_json($st->{'attachments'} || '') };
+				if (ref $atts eq 'ARRAY') {
+					foreach my $a (@{$atts}) {
+						next unless ref $a eq 'HASH';
+						my $s = $a->{'src'} || $a->{'thumb'} || '';
+						if (length $s) { $src = $s; last; }
+					}
+				}
+				my $raw = eval { &subs::note_decrypter($suds, $st->{'body'}) } || '';
+				$src = $1 if !length($src) && $raw =~ /chat-generated-img[^>]*src="([^"]+)"/i;
+				push @room_images, $src if length $src;
+			}
 			next unless length $text && $text =~ /[A-Za-z0-9\[\]().!?,]/;
 			my $who = (defined $st->{'person'} && !ref $st->{'person'}) ? $st->{'person'} : '';
 			my ($role, $content);
@@ -736,6 +860,7 @@ sub pen_message {
 			}
 			else {
 				($role, $content) = ('user', 'You: ' . $text);
+				$latest_user = $text;
 			}
 			if (@room_history && $room_history[-1]->{'role'} eq $role) {
 				$room_history[-1]->{'content'} .= ($role eq 'assistant' ? "\n\n" : "\n") . $content;
@@ -749,8 +874,38 @@ sub pen_message {
 		}
 		else {
 			$history = [ { role => 'user', content => 'You: ' . (defined $msg ? $msg : '') } ];
+			$latest_user = defined $msg ? "$msg" : '';
 		}
+		# Room memory beyond the window: the shared conversation memory's
+		# earlier summary and any recalled older turns (the verbatim window
+		# above already carries the recent talk, so RECENT stays empty).
+		$memory_question = $latest_user if length $latest_user;
 		$memory_block = '';
+		{
+			my $memory = eval { $_pen_memory_load->($conversation_uuid, $suds) };
+			my $query = eval { &subs::memory_recall_query($memory_question) };
+			my $recalled = [];
+			if (ref $query eq 'HASH' && ($query->{'explicit'} || @{ $query->{'entities'} || [] })) {
+				my %exclude = map { ($_ => 1) } @window_uuids;
+				$recalled = eval { $_pen_memory_recall->($conversation_uuid, $query, \%exclude, $suds) } || [];
+			}
+			my $block = eval {
+				&subs::memory_prompt_block($memory, [], $recalled, { now => &subs::rightNow(), omit_final_guard => 1 });
+			};
+			if (defined $block && $block =~ /\S/ && ((ref $memory eq 'HASH' && ref $memory->{'focus'} eq 'HASH' && %{ $memory->{'focus'} }) || scalar @{$recalled} || $block =~ /EARLIER/)) {
+				$memory_block = $block;
+			}
+		}
+		# A speaker who can see pictures gets the room's latest made images
+		# (at most two) on its newest turn; with no model of its own it
+		# follows the house visual assistant, as solo Pen does.
+		if ($speaker->{'vision'} && scalar @room_images && scalar @{$history}) {
+			my @send = @room_images > 2 ? @room_images[-2 .. -1] : @room_images;
+			$history->[-1]->{'images'} = \@send;
+			if (!length($speaker->{'model'} || '') && $settings->{'visual_assistant'}) {
+				$model = $settings->{'visual_assistant'};
+			}
+		}
 	}
 
 	my $response_text = '';
@@ -792,6 +947,14 @@ sub pen_message {
 			push @parts, 'Room notes: ' . $conversation->{'chatbot_system_message'};
 		}
 		push @parts, $speaker->{'system_message'} if defined $speaker->{'system_message'} && length $speaker->{'system_message'};
+		if (length($speaker->{'character'} || '')) {
+			my $remembered = eval { &pen_char_memory_block($speaker->{'character'}) };
+			push @parts, "What you remember from other rooms:\n" . $remembered if defined $remembered && length $remembered;
+		}
+		if ($data->{'pen_chair_turn'}) {
+			push @parts, 'You are chairing this room. After your contribution, end with exactly one of: '
+				. '"Invite: @Name" naming who should speak next, or "Close." if the topic is settled.';
+		}
 		my $budget = $data->{'pen_media_budget'};
 		if (!defined $budget || $budget > 0) {
 			if (my $gen_hint = &ai_generation_instruction($settings, &pen_room_media_kinds($settings, $speaker))) {
@@ -1019,6 +1182,278 @@ sub pen_message {
 	}
 	return ($response_text,$attachments);
 
+}
+
+# Run one room round (and its chaired follow-on rounds) to completion, one
+# speaker at a time: each turn is buffered whole, attributed in the row's
+# `person` column, and checked against the Stop stamp and any newer message
+# from the person before it is bought. The budget is hard: at most max_turns
+# model calls — chair turns included — and at most media_cap generations
+# across the whole message. Between rounds the chair may invite the next
+# speaker ("Invite: @Name") or close the topic ("Close."). Folds one shared
+# room-memory note per message and one cross-room note per character turn.
+# $opts: conversation_uuid, conversation, participants, targets, msg,
+# msg_uuid, start_stamp, controller (may be undef), me, max_turns, rounds,
+# chair_key, media_cap. Returns {turns, media_used, stopped}.
+sub pen_room_run {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $uuid = (defined $opts->{'conversation_uuid'} && !ref $opts->{'conversation_uuid'}) ? "$opts->{'conversation_uuid'}" : '';
+	return { turns => 0, media_used => 0, stopped => 0 } unless length $uuid;
+	my $conv = ref $opts->{'conversation'} eq 'HASH' ? $opts->{'conversation'} : {};
+	my $participants = ref $opts->{'participants'} eq 'ARRAY' ? $opts->{'participants'} : [];
+	my $controller = $opts->{'controller'};
+	my $me = (defined $opts->{'me'} && !ref $opts->{'me'}) ? "$opts->{'me'}" : '';
+	my $msg = (defined $opts->{'msg'} && !ref $opts->{'msg'}) ? "$opts->{'msg'}" : '';
+	my $msg_uuid = (defined $opts->{'msg_uuid'} && !ref $opts->{'msg_uuid'}) ? "$opts->{'msg_uuid'}" : '';
+	my $start_stamp = (defined $opts->{'start_stamp'} && !ref $opts->{'start_stamp'} && "$opts->{'start_stamp'}" =~ /\A\d+\z/) ? $opts->{'start_stamp'} + 0 : 0;
+	my $pos_int = sub {
+		my ($v, $default) = @_;
+		return (defined $v && !ref $v && "$v" =~ /\A\d+\z/ && $v > 0) ? $v + 0 : $default;
+	};
+	my $budget = $pos_int->($opts->{'max_turns'}, 6);
+	my $rounds = $pos_int->($opts->{'rounds'}, 1);
+	$rounds = 3 if $rounds > 3;
+	my $media_cap = (defined $opts->{'media_cap'} && !ref $opts->{'media_cap'} && "$opts->{'media_cap'}" =~ /\A\d+\z/) ? $opts->{'media_cap'} + 0 : 2;
+	my $label = (defined $conv->{'chatbot_topic'} && length $conv->{'chatbot_topic'}) ? "$conv->{'chatbot_topic'}"
+		: (defined $conv->{'chatbot_conversation_name'} ? "$conv->{'chatbot_conversation_name'}" : '');
+
+	my $chair_speaker = sub {
+		my $key = (defined $opts->{'chair_key'} && !ref $opts->{'chair_key'}) ? "$opts->{'chair_key'}" : '';
+		$key = &pen_room_chair_key($conv, $participants) unless length $key;
+		foreach my $p (@{$participants}) {
+			return $p if ref $p eq 'HASH' && ($p->{'key'} || '') eq $key;
+		}
+		return $participants->[0] if $key eq '' && scalar @{$participants};
+		# A named chair who is not in the roster still chairs, spoken for
+		# by a participant built on the fly from the cast.
+		my $id = eval { &subs::guide_character_normalize($key) };
+		if (defined $id && length $id && $id ne 'jawn') {
+			my $name = eval { &subs::guide_character_name($id) } || $id;
+			return { key => $id, character => $id, name => $name, model => '', system_message => '', media => [], vision => 0 };
+		}
+		return (length $key && scalar @{$participants}) ? $participants->[0] : undef;
+	};
+	my $rotation_from = sub {
+		my ($name) = @_;
+		return [] unless scalar @{$participants};
+		my $start = 0;
+		if (defined $name && length $name) {
+			my $want = lc $name;
+			$want =~ s/^\@//;
+			$want =~ s/[\s.,;:]+$//;
+			foreach my $i (0 .. $#{$participants}) {
+				my $p = $participants->[$i];
+				if (lc($p->{'name'} || '') eq $want || lc($p->{'key'} || '') eq $want) { $start = $i; last; }
+			}
+		}
+		return [ @{ $participants }[$start .. $#{$participants}], @{ $participants }[0 .. $start - 1] ];
+	};
+
+	eval { &subs::setting_setter({ app => 'mail', setting => 'pen_active_' . $uuid, value => &subs::rightNow() }) };
+	my @queue = grep { ref $_ eq 'HASH' } @{ (ref $opts->{'targets'} eq 'ARRAY') ? $opts->{'targets'} : [] };
+	my @replies;
+	my $media_used = 0;
+	my $stopped = 0;
+	my $round = 0;
+	my $chair_pending = 0;
+	while (scalar @queue && $budget > 0) {
+		my $stop_stamp = eval { &subs::setting_grabber({ app => 'mail', setting => 'pen_stop_' . $uuid }) };
+		if (defined $stop_stamp && !ref $stop_stamp && "$stop_stamp" =~ /\A\d+\z/ && $stop_stamp > $start_stamp) {
+			$stopped = 1;
+			last;
+		}
+		my $newer = eval {
+			&subs::db_query(
+				'select uuid from mailbox where contact = ? and conversation_uuid = ? and status = ? and cast(timestamp as integer) > ? order by cast(timestamp as integer) desc limit 1',
+				'pen', $uuid, 'sent', $start_stamp,
+			)->hashes;
+		} || [];
+		if (scalar @{$newer} && ($newer->[0]->{'uuid'} || '') ne $msg_uuid) {
+			$stopped = 1;
+			last;
+		}
+		my $speaker = shift @queue;
+		my $is_chair = $chair_pending ? 1 : 0;
+		$chair_pending = 0;
+		my $mesg = {
+			uuid => &subs::random_string_creator(25),
+			conversation_uuid => $uuid,
+			timestamp => &subs::rightNow(),
+			server_time => &subs::rightNow(),
+			manager_file => &subs::manager_file_maker('pen'),
+			person => $speaker->{'key'},
+			subject => $speaker->{'name'} || '',
+			status => 'public',
+			contact => 'pen',
+		};
+		eval { &subs::db_query('delete from mailbox where contact = ? and conversation_uuid is null', 'pen') };
+		eval { &subs::db_insert('mailbox', $mesg) };
+		my $turn = {
+			msg => $msg,
+			uuid => $mesg->{'uuid'},
+			msg_data => $mesg,
+			mail_contact => 'pen',
+			conversation_uuid => $uuid,
+			type => 'chat',
+			pen_speaker => $speaker,
+			pen_participants => $participants,
+			pen_buffered => 1,
+			pen_media_budget => $media_cap - $media_used,
+			pen_chair_turn => $is_chair,
+		};
+		my ($response_text, $attachments) = eval { &subs::pen_message($turn) };
+		$budget--;
+		$media_used++ if ref $attachments eq 'ARRAY' && scalar @{$attachments};
+		my $plain = defined $response_text ? "$response_text" : '';
+		$plain =~ s/<br\s*\/?>/ /gi;
+		$plain =~ s/<[^>]+>//g;
+		$plain =~ s/^\s+|\s+$//g;
+		if (!length $plain || lc($plain) eq 'pass') {
+			eval { &subs::db_query('delete from mailbox where uuid = ?', $mesg->{'uuid'}) };
+			if ($is_chair) { @queue = (); last; }
+			next;
+		}
+		eval {
+			&subs::db_update('mailbox', {
+				body => $response_text,
+				status => 'public',
+				server_time => &subs::rightNow(),
+				attachments => encode_json $attachments,
+			}, { uuid => $mesg->{'uuid'} });
+		};
+		$mesg->{'body'} = $response_text;
+		$mesg->{'decrypted'} = 'yes';
+		push @replies, { speaker => $speaker, text => $plain };
+		if (length($speaker->{'character'} || '')) {
+			my ($first_line) = split /\s*\n\s*/, $plain;
+			eval { &pen_char_memory_note($speaker->{'character'}, $label, $first_line) };
+		}
+		if (ref $controller) {
+			my $envelope = eval {
+				$controller->render_to_string(
+					template => 'mail/message',
+					'm' => $mesg,
+					'me' => $me,
+				);
+			};
+			if (defined $envelope && length $envelope) {
+				$mesg->{'envelope'} = $envelope;
+				$mesg->{'type'} = 'message';
+				eval { &Websocket::mail_send($mesg) };
+			}
+		}
+		eval { &subs::db_query('delete from mailbox where contact = ? and conversation_uuid is null', 'pen') };
+
+		if ($is_chair) {
+			if ($plain =~ /\bClose\.?\s*$/i) {
+				@queue = ();
+				last;
+			}
+			my $invite = '';
+			$invite = $1 if $plain =~ /Invite:\s*\@([^\n\r]+)/i;
+			@queue = @{ $rotation_from->($invite) };
+			$round++ if (!scalar @queue);
+		}
+		elsif (!scalar @queue && $round + 1 < $rounds) {
+			$round++;
+			my $chair = $chair_speaker->();
+			if (ref $chair eq 'HASH') {
+				push @queue, $chair;
+				$chair_pending = 1;
+			}
+		}
+	}
+	eval { &subs::setting_setter({ app => 'mail', setting => 'pen_active_' . $uuid, value => '' }) };
+	if (scalar @replies) {
+		my $answer = join "\n", map { ($_->{'speaker'}->{'name'} || 'Pen') . ': ' . $_->{'text'} } @replies;
+		$answer = substr($answer, 0, 2000) if length($answer) > 2000;
+		my $suds = eval { &subs::suds_grabber() };
+		eval { $_pen_memory_note->($uuid, $msg, $answer, $msg_uuid, $suds, $label) } if defined $suds;
+	}
+	return { turns => scalar @replies, media_used => $media_used, stopped => $stopped };
+}
+
+# Kick one scheduled room: file the topic as the opening line and run a
+# round under the same caps and stamps as a written one. The tick owns the
+# due arithmetic; this owns the turn.
+sub pen_room_kick {
+	my ($uuid) = @_;
+	$uuid = (defined $uuid && !ref $uuid) ? "$uuid" : '';
+	return 0 unless length $uuid;
+	my $settings = eval { &subs::settings_grabber({ app => 'mail', settings => [ 'chatbot_conversations' ] }) } || {};
+	my $conversations = eval { decode_json($settings->{'chatbot_conversations'} || '{}') } || {};
+	my $conv = (ref $conversations eq 'HASH') ? $conversations->{$uuid} : undef;
+	return 0 unless ref $conv eq 'HASH';
+	my $participants = eval { &pen_room_participants($conv) } || [];
+	return 0 unless scalar @{$participants};
+	my $topic = (defined $conv->{'chatbot_topic'} && length $conv->{'chatbot_topic'}) ? "$conv->{'chatbot_topic'}" : '';
+	my $text = length $topic ? 'Discuss: ' . $topic : 'Continue the room discussion.';
+	my $suds = eval { &subs::suds_grabber() };
+	return 0 unless defined $suds && length "$suds";
+	my $stamp = eval { &subs::rightNow() } || 0;
+	my $row_uuid = &subs::random_string_creator(25);
+	my $me_file = eval { &subs::manager_file_maker('') } || '';
+	my $body = eval { &subs::note_encrypter($suds, $text) };
+	return 0 unless defined $body && length $body;
+	my $inserted = eval {
+		&subs::db_insert('mailbox', {
+			uuid => $row_uuid,
+			timestamp => $stamp,
+			server_time => $stamp,
+			body => $body,
+			manager_file => $me_file,
+			status => 'sent',
+			contact => 'pen',
+			conversation_uuid => $uuid,
+		});
+		1;
+	};
+	return 0 unless $inserted;
+	my $schedule = &pen_room_schedule($text, $participants, { max_turns => $conv->{'pen_max_turns'} });
+	my $controller = eval { &subs::c_maker() };
+	my $result = &pen_room_run({
+		conversation_uuid => $uuid,
+		conversation => $conv,
+		participants => $participants,
+		targets => $schedule->{'targets'},
+		msg => $text,
+		msg_uuid => $row_uuid,
+		start_stamp => $stamp,
+		controller => (ref $controller ? $controller : undef),
+		me => $me_file,
+		max_turns => $conv->{'pen_max_turns'},
+		rounds => $conv->{'pen_rounds'},
+		chair_key => $conv->{'pen_chair'},
+		media_cap => $conv->{'pen_media_max'},
+	});
+	return ($result && $result->{'turns'}) ? $result->{'turns'} + 0 : 0;
+}
+
+# The scheduled-room tick (perl/jobs.pl): every room whose schedule is due
+# and not already running speaks once. The last-run stamp is set before the
+# kick, so a slow round cannot double-fire on the next tick.
+sub pen_room_tick {
+	my $settings = eval { &subs::settings_grabber({ app => 'mail', settings => [ 'chatbot_conversations' ] }) } || {};
+	my $conversations = eval { decode_json($settings->{'chatbot_conversations'} || '{}') } || {};
+	return 0 unless ref $conversations eq 'HASH';
+	my $now = eval { &subs::rightNow() } || 0;
+	return 0 unless $now > 0;
+	my $kicked = 0;
+	foreach my $uuid (sort keys %{$conversations}) {
+		my $conv = $conversations->{$uuid};
+		next unless ref $conv eq 'HASH';
+		my $minutes = &pen_room_schedule_minutes($conv);
+		next unless $minutes > 0;
+		my $last = eval { &subs::setting_grabber({ app => 'mail', setting => 'pen_room_last_' . $uuid }) };
+		$last = 0 unless defined $last && !ref $last && "$last" =~ /\A\d+\z/;
+		next if $last && ($now - $last) < $minutes * 60000;
+		my $active = eval { &subs::setting_grabber({ app => 'mail', setting => 'pen_active_' . $uuid }) };
+		next if defined $active && !ref $active && "$active" =~ /\A\d+\z/ && ($now - $active) < 180000 && ($now - $active) >= 0;
+		eval { &subs::setting_setter({ app => 'mail', setting => 'pen_room_last_' . $uuid, value => $now }) };
+		$kicked++ if eval { &pen_room_kick($uuid) };
+	}
+	return $kicked;
 }
 
 # Pen's picker rows, from the shared catalogue: every chat-capable model from

@@ -34,6 +34,24 @@ function penRoomSave(el) {
 		var kinds = [];
 		block.find('.pen_participant_media[character="' + cid + '"]:checked').each(function () { kinds.push($(this).attr('kind')); });
 		if (kinds.length && kinds.length < 3) { entry.media = kinds; }
+		if (block.find('.pen_participant_vision[character="' + cid + '"]').is(':checked')) { entry.vision = 1; }
+		participants.push(entry);
+	});
+	var customNotes = block.find('.pen_custom_text');
+	block.find('.pen_custom_row').each(function (idx) {
+		var row = $(this);
+		if (!row.find('.pen_custom_on').is(':checked')) { return; }
+		var name = $.trim(row.find('.pen_custom_name').val() || '');
+		if (!name) { return; }
+		var entry = { name: name };
+		var cmodel = row.find('.pen_custom_model').val() || '';
+		if (cmodel) { entry.model = cmodel; }
+		var cnotes = customNotes.eq(idx).val() || '';
+		if ($.trim(cnotes)) { entry.system_message = cnotes; }
+		var ckinds = [];
+		row.find('.pen_custom_media:checked').each(function () { ckinds.push($(this).attr('kind')); });
+		if (ckinds.length && ckinds.length < 3) { entry.media = ckinds; }
+		if (row.find('.pen_custom_vision').is(':checked')) { entry.vision = 1; }
 		participants.push(entry);
 	});
 	if (participants.length) { data[uuid].participants = participants; }
@@ -43,8 +61,37 @@ function penRoomSave(el) {
 	mailMaker({ settings: [{ setting: 'chatbot_conversations', value: jdata }] }, null, $(el));
 }
 
-$(document).on('change', '.pen_participant, .pen_participant_model, .pen_participant_media', function () { penRoomSave(this); });
+$(document).on('change', '.pen_participant, .pen_participant_model, .pen_participant_media, .pen_participant_vision', function () { penRoomSave(this); });
 $(document).on('change', '.pen_participant_text', function () { penRoomSave(this); });
+$(document).on('change', '.pen_custom_on, .pen_custom_model, .pen_custom_media, .pen_custom_vision', function () { penRoomSave(this); });
+$(document).on('change', '.pen_custom_text, .pen_custom_name', function () { penRoomSave(this); });
+
+// The cast table's header select-alls: everyone in or out, a model applied
+// to every character, and a whole Image/Audio/Video/See column on or off.
+$(document).on('change', '.pen_cast_all_in', function () {
+	var on = $(this).is(':checked');
+	$(this).closest('.chatbot_configure').find('.pen_participant').prop('checked', on);
+	penRoomSave(this);
+});
+
+$(document).on('change', '.pen_cast_all_media', function () {
+	var kind = $(this).attr('kind') || '';
+	var on = $(this).is(':checked');
+	$(this).closest('.chatbot_configure').find('.pen_participant_media[kind="' + kind + '"], .pen_custom_media[kind="' + kind + '"]').prop('checked', on);
+	penRoomSave(this);
+});
+
+$(document).on('change', '.pen_cast_all_vision', function () {
+	var on = $(this).is(':checked');
+	$(this).closest('.chatbot_configure').find('.pen_participant_vision, .pen_custom_vision').prop('checked', on);
+	penRoomSave(this);
+});
+
+$(document).on('change', '.pen_cast_model_all', function () {
+	var value = $(this).val() || '';
+	$(this).closest('.chatbot_configure').find('.pen_participant_model, .pen_custom_model').val(value);
+	penRoomSave(this);
+});
 
 // ---- @mention autocomplete ---------------------------------------------------
 // Typing @ in a Pen composer lists @all and the room's roster (the hidden
