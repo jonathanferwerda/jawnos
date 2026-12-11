@@ -204,6 +204,46 @@ my @docs = (
 	ok(!&subs::semantic_index_due(), 'the failure cooldown stops an immediate retry');
 }
 
+# ---------------------------------------------------------------- incremental learned build
+# The learned layer is rebuilt every day, but a stable catalogue and an
+# unchanged learned question must not reach the model again. Only the learned
+# turn whose text changed is embedded.
+{
+	my $path = "$dir/incremental_learned.json";
+	unlink $path;
+	local $subs::SEMANTIC_EMBED_FAIL_UNTIL = 0;
+	my $texts = 0;
+	my @seen;
+	local *subs::ai_embedding_texts = sub {
+		my ($list, $model) = @_;
+		my @in = @{ $list || [] };
+		$texts += scalar @in;
+		push @seen, @in;
+		my @emb = map { [ 1, 0, 0 ] } @in;
+		return { ok => 1, model => ($model // 'test-embed'), dim => 3, embeddings => \@emb };
+	};
+	my $learned = { id => 'learned:one', app => 'budget', title => 'Budget Record Spend',
+		kind => 'learned', action => 'budget_record_spend', text => 'sold a tablet' };
+	local *subs::semantic_learned_documents = sub { return [ $learned ] };
+
+	my $first = &subs::semantic_build({ backend => 'ollama', model => 'test-embed',
+		documents => \@docs, learned => 1, path => $path });
+	ok($first->{'ok'}, 'the learned model index builds');
+	is($texts, 3, 'embedding the catalogue and the learned document');
+
+	# The catalogue is unchanged; only the learned text changes, so only it is
+	# embedded again.
+	$texts = 0;
+	@seen = ();
+	$learned = { %{$learned}, text => 'sold a tablet for cash' };
+	my $second = &subs::semantic_build({ backend => 'ollama', model => 'test-embed',
+		documents => \@docs, learned => 1, path => $path });
+	ok($second->{'ok'}, 'the learned rebuild succeeds');
+	is($texts, 1, 'reusing every unchanged catalogue vector');
+	is($second->{'embedded'}, 1, 'and embedding just the changed learned document');
+	like(join(' ', @seen), qr/cash/, 'the changed learned text is the one embedded');
+}
+
 # ---------------------------------------------------------------- the CLI
 {
 	my $cli = read_file("$FindBin::Bin/../scripts/semantic_index.pl");

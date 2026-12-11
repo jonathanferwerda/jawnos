@@ -120,9 +120,11 @@ sub semantic_index_tick {
 }
 
 # Rebuild in kind: a model index stays a model index (same backend and model),
-# and a hashed index stays hashed. The learned turns are folded in, so a phrase
-# that worked becomes part of the next rebuild. The build writes atomically and
-# a failure leaves the old file untouched.
+# and a hashed index stays hashed. The current index is handed to the build as
+# its cache, so a model rebuild only embeds the new or changed documents. The
+# learned turns are folded in, so a phrase that worked becomes part of the next
+# rebuild. The build writes atomically and a failure leaves the old file
+# untouched.
 sub semantic_index_run {
 	my ($opt) = @_;
 	$opt = {} unless ref $opt eq 'HASH';
@@ -135,6 +137,7 @@ sub semantic_index_run {
 			backend => $backend,
 			model => $model,
 			learned => 1,
+			index => $current,
 			batch => &semantic_index_batch(),
 			request_timeout => &semantic_index_timeout(),
 		});
@@ -151,6 +154,7 @@ sub semantic_index_run {
 		backend  => $result->{'backend'} || $backend,
 		model    => $result->{'model'} || ($backend ne 'hashed' ? $model : ''),
 		learned  => &semantic_index_learned_count(),
+		embedded => $result->{'embedded'} || 0,
 		stale    => eval { &subs::semantic_index_stale({ learned => 1 }) } ? 1 : 0,
 		seconds  => 0 + sprintf('%.2f', time() - $started),
 		reason   => ($opt->{'reason'} // ''),

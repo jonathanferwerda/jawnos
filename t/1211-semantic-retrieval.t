@@ -5,7 +5,10 @@
 #           documents, and voice_funnel_scope uses the semantic scope when the
 #           lexical matcher is empty. The model text leads with the head and its
 #           declared aliases, and the 0.005 margin accepts a 0.007 lead while a
-#           0.004 lead stays ambiguous.
+#           0.004 lead stays ambiguous. A model rebuild is incremental: an
+#           unchanged document is not re-embedded, one changed document is the
+#           only text sent, a model/backend change or a legacy hashless index
+#           rebuilds all, and the cached index still answers.
 
 use strict;
 use warnings;
@@ -16,7 +19,8 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
 use File::Temp qw(tempdir);
-use File::Slurp qw(read_file);
+use File::Slurp qw(read_file write_file);
+use Mojo::JSON qw(encode_json decode_json);
 use JawnOSTest;
 require './perl/gb/03_engines_and_tools.pl';
 require './perl/help.pl';
@@ -127,6 +131,96 @@ my @docs = (
 	my $scope = subs::semantic_scope('i sold a tablet for 275 and paid no tax', { path => $model_path });
 	ok($scope->{'ok'}, 'the model scope is confident');
 	is($scope->{'app'}, 'budget', 'and names Accounting');
+}
+
+# ---------------------------------------------------------------- incremental model build
+# The model is the cost, so a rebuild must reuse every document whose text did
+# not change. This stub counts the texts each build actually sends, so a cached
+# build is provably a zero-text call.
+{
+	my $inc_path = "$dir/incremental_index.json";
+	unlink $inc_path;
+	my $texts = 0;
+	my @last;
+	local $subs::SEMANTIC_EMBED_FAIL_UNTIL = 0;
+	local *subs::ai_embedding_texts = sub {
+		my ($list, $model) = @_;
+		my @in = @{ $list || [] };
+		$texts += scalar @in;
+		@last = @in;
+		my @emb;
+		foreach my $t (@in) {
+			my $flat = lc $t;
+			my @v = (0, 0, 0);
+			$v[0] = 1 if $flat =~ /\b(?:sale|tax|income|expense|ledger|vendor|sold|paid)\b/;
+			$v[1] = 1 if $flat =~ /\b(?:music|play|track|album|jukebox)\b/;
+			$v[2] = 1 if $flat =~ /\b(?:sleep|weight|health)\b/;
+			push @emb, \@v;
+		}
+		return { ok => 1, model => ($model // 'test-embed'), dim => 3, embeddings => \@emb };
+	};
+
+	my @inc = map { { %{$_} } } @docs;
+	my $first = subs::semantic_build({ backend => 'ollama', model => 'test-embed', documents => \@inc, path => $inc_path });
+	ok($first->{'ok'}, 'the incremental model index builds');
+	is($texts, 3, 'the first build embeds every document');
+	is($first->{'embedded'}, 3, 'and reports a full embed');
+
+	# A second build with no change pays no model call at all.
+	$texts = 0;
+	@last = ();
+	my $second = subs::semantic_build({ backend => 'ollama', model => 'test-embed', documents => \@inc, path => $inc_path });
+	ok($second->{'ok'}, 'the unchanged rebuild succeeds');
+	is($texts, 0, 'and embeds zero texts');
+	is($second->{'embedded'}, 0, 'reporting no embedded documents');
+	my $loaded = subs::semantic_load($inc_path);
+	ok($loaded, 'the cached index loads');
+	ok(scalar(grep { defined $_->{'text_hash'} && length $_->{'text_hash'} } @{ $loaded->{'docs'} }),
+		'with a per-document text hash stored');
+	my $cq = subs::semantic_query('i sold a tablet for 275 and paid no tax', { path => $inc_path, limit => 3 });
+	ok($cq->{'ok'}, 'the cached index still answers');
+	is($cq->{'matches'}[0]{'id'}, 'budget', 'and ranks Accounting first');
+
+	# Changing one document embeds only that document.
+	my @changed = map { { %{$_} } } @inc;
+	$changed[1]{'text'} .= ' jukebox';
+	$texts = 0;
+	@last = ();
+	my $third = subs::semantic_build({ backend => 'ollama', model => 'test-embed', documents => \@changed, path => $inc_path });
+	ok($third->{'ok'}, 'the changed rebuild succeeds');
+	is($texts, 1, 'and embeds only the changed document');
+	is($third->{'embedded'}, 1, 'reporting one embedded document');
+	like($last[0] // '', qr/jukebox/, 'the changed text is the one embedded');
+
+	# Changing the model forces a full rebuild.
+	$texts = 0;
+	my $swapped = subs::semantic_build({ backend => 'ollama', model => 'other-embed', documents => \@changed, path => $inc_path });
+	ok($swapped->{'ok'}, 'a model change rebuilds');
+	is($texts, 3, 'embedding every document again');
+	is($swapped->{'embedded'}, 3, 'and reporting a full embed');
+
+	# Changing the backend forces a full rebuild too.
+	my $switch_path = "$dir/switch_index.json";
+	my $hashed = subs::semantic_build({ documents => \@inc, dim => 128, path => $switch_path });
+	ok($hashed->{'ok'}, 'a hashed index builds first');
+	$texts = 0;
+	my $switched = subs::semantic_build({ backend => 'ollama', model => 'test-embed', documents => \@inc, path => $switch_path });
+	ok($switched->{'ok'}, 'switching to the model backend rebuilds');
+	is($texts, 3, 'embedding every document');
+
+	# A legacy index (version 2, no per-document hashes) rebuilds once and
+	# gains them.
+	my $legacy_path = "$dir/legacy_index.json";
+	my $raw = decode_json(read_file($inc_path));
+	delete $_->{'text_hash'} for @{ $raw->{'docs'} };
+	write_file($legacy_path, encode_json($raw));
+	$texts = 0;
+	my $upgraded = subs::semantic_build({ backend => 'ollama', model => 'other-embed', documents => \@changed, path => $legacy_path });
+	ok($upgraded->{'ok'}, 'a legacy index rebuilds');
+	is($texts, 3, 'once, embedding every document');
+	my $legacy_loaded = subs::semantic_load($legacy_path);
+	ok(!(grep { !defined $_->{'text_hash'} } @{ $legacy_loaded->{'docs'} }),
+		'and gains the per-document hashes');
 }
 
 # ---------------------------------------------------------------- the PDL backend

@@ -346,6 +346,61 @@ sub semantic_source_hash {
 	return sha256_hex(join("\x1f", @parts));
 }
 
+# The exact text a model backend embeds for a document. The build truncates at
+# 4000 characters; every path that hashes or embeds a document goes through this
+# one sub, so the stored hash and the embedded text cannot drift apart.
+sub _semantic_embed_text {
+	my ($doc) = @_;
+	$doc = {} unless ref $doc eq 'HASH';
+	return substr($doc->{'text'} // ($doc->{'title'} // ''), 0, 4000);
+}
+
+# A stable hash of a document's embedded text. The index stores it beside the
+# vector, so a rebuild can tell which documents actually changed and reuse the
+# rest without another model call.
+sub _semantic_doc_text_hash {
+	my ($doc) = @_;
+	return sha256_hex(&_semantic_embed_text($doc));
+}
+
+# A model row built from a fresh embedding: normalize, then apply the document's
+# weight (a learned turn is deliberately lighter than a help page).
+sub _semantic_model_row {
+	my ($doc, $vector) = @_;
+	$doc = {} unless ref $doc eq 'HASH';
+	my @vector = map { 0 + $_ } @{ ref $vector eq 'ARRAY' ? $vector : [] };
+	&_semantic_normalize(\@vector);
+	my $weight = $doc->{'weight'} // 1;
+	if ($weight != 1) {
+		$_ *= $weight for @vector;
+	}
+	return {
+		id => ($doc->{'id'} // ''),
+		app => ($doc->{'app'} // ''),
+		title => ($doc->{'title'} // ''),
+		kind => ($doc->{'kind'} // ''),
+		action => ($doc->{'action'} // ''),
+		text_hash => &_semantic_doc_text_hash($doc),
+		vector => \@vector,
+	};
+}
+
+# A model row whose vector is reused from the previous index. It is already
+# normalized and weighted, so it is copied verbatim (never scaled twice).
+sub _semantic_model_row_cached {
+	my ($doc, $vector) = @_;
+	$doc = {} unless ref $doc eq 'HASH';
+	return {
+		id => ($doc->{'id'} // ''),
+		app => ($doc->{'app'} // ''),
+		title => ($doc->{'title'} // ''),
+		kind => ($doc->{'kind'} // ''),
+		action => ($doc->{'action'} // ''),
+		text_hash => &_semantic_doc_text_hash($doc),
+		vector => [ map { 0 + $_ } @{ ref $vector eq 'ARRAY' ? $vector : [] } ],
+	};
+}
+
 # Write one built index atomically and describe it. The result carries the
 # backend and model so the CLI and the report can say what produced the file.
 sub _semantic_write_index {
@@ -373,6 +428,7 @@ sub _semantic_write_index {
 		model => $index->{'model'},
 		pdl => (&semantic_pdl_available() ? 1 : 0),
 		source_hash => $index->{'source_hash'},
+		embedded => ($index->{'embedded'} // 0),
 		bytes => length($json),
 	};
 }
@@ -401,6 +457,10 @@ sub _semantic_embed {
 # The hashed backend reads the document frequency once and writes two fields;
 # the model backend asks the embedding service for one vector per topic. A
 # failed model build returns its error and leaves the previous index in place.
+# A model rebuild is incremental: a document whose text hash is unchanged and
+# whose backend/model still match keeps its stored vector, so only the new or
+# changed documents reach the model. A changed backend or model, a width
+# mismatch, or a legacy index with no per-document hashes embeds them all.
 sub semantic_build {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -412,7 +472,6 @@ sub semantic_build {
 
 	if ($backend ne 'hashed') {
 		my $model = $opts->{'model'} // 'nomic-embed-text';
-		my @texts = map { substr($_->{'text'} // ($_->{'title'} // ''), 0, 4000) } @{$docs};
 		# A slow machine can cold-load the model for longer than a query may wait:
 		# a build takes its own batch size and timeout, set by the caller or the
 		# settings the scheduled rebuild uses.
@@ -423,37 +482,104 @@ sub semantic_build {
 		$connect_timeout = 1 if $connect_timeout < 1;
 		my $request_timeout = int($opts->{'request_timeout'} // 300);
 		$request_timeout = 5 if $request_timeout < 5;
-		my $emb = &_semantic_embed(\@texts, $model, {
+		my $embed_opts = {
 			connect_timeout => $connect_timeout,
 			request_timeout => $request_timeout,
 			batch => $batch,
-		});
-		return $emb unless $emb->{'ok'};
-		my @rows;
-		for my $i (0 .. $#{$docs}) {
-			my @vector = map { 0 + $_ } @{ $emb->{'embeddings'}[$i] || [] };
-			&_semantic_normalize(\@vector);
-			my $weight = $docs->[$i]{'weight'} // 1;
-			if ($weight != 1) {
-				$_ *= $weight for @vector;
+		};
+
+		# The previous index is the cache. The scheduled rebuild hands it in;
+		# the CLI and a bare build read the file beside the path they write.
+		# Reuse needs the same version, backend and model, plus a stored hash
+		# and vector on the old row. A legacy index (no hashes) matches nothing
+		# and so rebuilds once, gaining the hashes.
+		my $prev = ref $opts->{'index'} eq 'HASH' ? $opts->{'index'} : eval { &semantic_load($path) };
+		my %prev_by_id;
+		my $compatible = 0;
+		if (ref $prev eq 'HASH'
+			&& ($prev->{'version'} // 0) == $SEMANTIC_VERSION
+			&& ($prev->{'backend'} // '') eq $backend
+			&& ($prev->{'model'} // '') eq $model
+			&& ref $prev->{'docs'} eq 'ARRAY') {
+			foreach my $row (@{ $prev->{'docs'} }) {
+				next unless ref $row eq 'HASH';
+				my $id = $row->{'id'} // '';
+				next unless length $id;
+				next unless defined $row->{'text_hash'} && length $row->{'text_hash'};
+				next unless ref $row->{'vector'} eq 'ARRAY' && @{ $row->{'vector'} };
+				$prev_by_id{$id} = $row;
 			}
-			push @rows, {
-				id => ($docs->[$i]{'id'} // ''),
-				app => ($docs->[$i]{'app'} // ''),
-				title => ($docs->[$i]{'title'} // ''),
-				kind => ($docs->[$i]{'kind'} // ''),
-				action => ($docs->[$i]{'action'} // ''),
-				vector => \@vector,
-			};
+			$compatible = 1;
+		}
+
+		my %reuse;
+		my (@texts, @embed_idx);
+		for my $i (0 .. $#{$docs}) {
+			my $doc = $docs->[$i];
+			my $hash = &_semantic_doc_text_hash($doc);
+			my $row = $compatible ? $prev_by_id{ $doc->{'id'} // '' } : undef;
+			if ($row && ($row->{'text_hash'} // '') eq $hash) {
+				$reuse{$i} = $row->{'vector'};
+			}
+			else {
+				push @embed_idx, $i;
+				push @texts, &_semantic_embed_text($doc);
+			}
+		}
+
+		my $embedded = scalar @embed_idx;
+		my $dim;
+		my @rows;
+		if (@embed_idx) {
+			my $emb = &_semantic_embed(\@texts, $model, $embed_opts);
+			return $emb unless $emb->{'ok'};
+			$dim = $emb->{'dim'};
+			# The same backend/model name must not silently mix widths. If a
+			# cached vector disagrees with the fresh embedding, the cache is
+			# untrustworthy: embed the whole catalogue again.
+			my $mismatch = 0;
+			foreach my $i (keys %reuse) {
+				$mismatch = 1 if scalar(@{ $reuse{$i} }) != $dim;
+				last if $mismatch;
+			}
+			if ($mismatch) {
+				%reuse = ();
+				my @all = map { &_semantic_embed_text($_) } @{$docs};
+				my $full = &_semantic_embed(\@all, $model, $embed_opts);
+				return $full unless $full->{'ok'};
+				$dim = $full->{'dim'};
+				$embedded = scalar @{$docs};
+				for my $i (0 .. $#{$docs}) {
+					$rows[$i] = &_semantic_model_row($docs->[$i], $full->{'embeddings'}[$i]);
+				}
+			}
+			else {
+				my %fresh;
+				$fresh{ $embed_idx[$_] } = $emb->{'embeddings'}[$_] for 0 .. $#embed_idx;
+				for my $i (0 .. $#{$docs}) {
+					$rows[$i] = exists $reuse{$i}
+						? &_semantic_model_row_cached($docs->[$i], $reuse{$i})
+						: &_semantic_model_row($docs->[$i], $fresh{$i});
+				}
+			}
+		}
+		else {
+			# Every document is cached: no model call at all.
+			$dim = int($prev->{'dim'} // 0);
+			$dim = scalar(@{ $reuse{ (keys %reuse)[0] } }) unless $dim > 0;
+			for my $i (0 .. $#{$docs}) {
+				$rows[$i] = &_semantic_model_row_cached($docs->[$i], $reuse{$i});
+			}
 		}
 		return &_semantic_write_index({
 			version => $SEMANTIC_VERSION,
-			dim => $emb->{'dim'},
+			dim => $dim,
 			backend => $backend,
 			model => $model,
 			pdl => (&semantic_pdl_available() ? 1 : 0),
 			source_hash => &semantic_source_hash($docs),
 			built_at => int(time() * 1000),
+			embedded => $embedded,
 			docs => \@rows,
 		}, $path);
 	}
@@ -497,6 +623,7 @@ sub semantic_build {
 			title => ($docs->[$i]{'title'} // ''),
 			kind => ($docs->[$i]{'kind'} // ''),
 			action => ($docs->[$i]{'action'} // ''),
+			text_hash => &_semantic_doc_text_hash($docs->[$i]),
 			head => \@head_vec,
 			body => \@body_vec,
 		};
@@ -508,6 +635,7 @@ sub semantic_build {
 		pdl => (&semantic_pdl_available() ? 1 : 0),
 		source_hash => &semantic_source_hash($docs),
 		built_at => int(time() * 1000),
+		embedded => 0,
 		idf => \@idf,
 		docs => \@rows,
 	}, $path);

@@ -21,7 +21,8 @@ title, summary and declared/taught aliases, repeated, so the head is not pushed
 off the 4,000-character truncation by a long body. A help topic may declare its
 own `aliases` (the words people use for it), which the funnel catalog merges into
 the head for both backends. The index version is 2; a version 1 file is ignored
-and rebuilt.
+and rebuilt. Each document row also stores the hash of the text that produced
+its vector, so a model rebuild can reuse it (see *Incremental rebuilds*).
 
 ## Build and inspect
 
@@ -102,6 +103,23 @@ The live server reads the machine setting `mail/ollama_embed_url` when the
 environment variable is absent. Set it once to the local endpoint and the Guide
 and the CLI agree without a shell export.
 
+### Incremental rebuilds
+
+The embeddings are the cost, so a model rebuild is incremental. Each document
+row stores `text_hash`, the SHA-256 of the exact text that was embedded, beside
+its vector. A rebuild reuses a row's vector when its text hash matches and the
+index's backend, model and width are unchanged; only the new or changed
+documents are sent to the model. A second build with no changes makes **no**
+embedding call at all. Changing the backend or the model embeds every document
+again; a cached vector whose width disagrees with a fresh embedding is treated
+the same way. An index built before the per-document hashes existed (the shipped
+version 2, without `text_hash`) embeds every document once and gains them.
+
+The scheduled rebuild and the CLI share the cache. `semantic_index_run` passes
+the current index to `semantic_build`; the CLI reads the index beside `--path`.
+The learned layer is not exempt: a learned turn whose question text changed is
+re-embedded, while the unchanged catalogue vectors are reused.
+
 ## PDL
 
 The backend is PDL when it is installed and a pure-Perl loop otherwise. PDL does
@@ -117,9 +135,13 @@ dev box's 104-topic × 512-dimension hashed index, the pure loop measured about
 11 ms/query and the cached PDL path about 1.3 ms/query. The win grows with the
 catalogue and vector width; at the current size either is fast enough.
 
-The index carries `version`, `dim`, `backend` and `source_hash`. Bump
-`$SEMANTIC_VERSION` when the hashing or vector meaning changes; an old file is
-then ignored rather than read with the wrong meaning.
+The index carries `version`, `dim`, `backend`, `model`, `source_hash`, `built_at`
+and `embedded` (how many documents that build sent to the model), and each
+document carries `text_hash` and its vector. Bump `$SEMANTIC_VERSION` when the
+hashing or vector meaning changes; an old file is then ignored rather than read
+with the wrong meaning. The version stays 2 for the per-document hash: the
+vectors mean the same thing, and a hashless version 2 file simply refills the
+hashes on its next build.
 
 ## The scheduled rebuild
 
@@ -164,6 +186,13 @@ aliases, 8.8 s) scored 19/24, not 23/24: the body carries "calendar", "note",
 "photos" and "Casey". Keep the full body. Head-only is the speed experiment to
 revisit only alongside an incremental build, not on its own.
 
+**The daily rebuild is incremental.** The 93.6 s (dev) and 358 s (Table) numbers
+above are first-build costs over the full catalogue. Once a machine holds a
+model index, a rebuild only embeds the topics or learned turns whose text
+changed; an unchanged catalogue costs no model compute at all. A model or
+backend change (or a legacy hashless index) pays the full cost once, then the
+hashes make the next rebuild cheap again.
+
 **The hard set is a direction test.** The 12 slang and 12 typo questions are
 weak for every model; the multi column is the first app the scope picks, not
 whether both tasks run. Multi-intent is the Guide's `program` action, which
@@ -185,6 +214,6 @@ on a hot turn. The comparison says `nomic-embed-text` is the default: it is the
 best on the simple set, and the body is worth its build time.
 `granite-embedding:278m` is the only faster alternative worth a second look,
 mostly for multi-intent turns; the larger and smaller models did not pay. The
-next levers are slang aliases, a typo/fuzzy layer, a proper program test, and an
-incremental build when the daily build cost matters; PDL only changes the
-arithmetic.
+incremental build already keeps the daily model cost to whatever text actually
+changed. The next levers are slang aliases, a typo/fuzzy layer and a proper
+program test; PDL only changes the arithmetic.

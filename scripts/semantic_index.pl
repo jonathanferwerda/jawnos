@@ -18,6 +18,8 @@
 # writes it; --if-stale rebuilds only when the catalogue text changed; the
 # Guide and the voice read it lazily on a lexical miss and never build on a hot
 # turn. A missing index is not an error - it just means no semantic fallback.
+# A model build is incremental: it reads the index beside --path as its cache and
+# re-embeds only the documents whose text (or whose backend/model) changed.
 #
 # Read-only except for the index file: it never opens the database, never calls
 # a model, and never writes a setting.
