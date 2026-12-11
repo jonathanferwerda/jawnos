@@ -154,8 +154,8 @@ like($line, qr{^\Q$prefix/bin/sshd\E }, 'the command line renders for the log');
 		'and leaves the absent session helper to the compiled-in path');
 }
 
-# The login shell is compiled into the sshd binaries; a repaired copy replaces
-# the runtime's symlink, in place and equal length.
+# The patched copies an earlier version wrote are not executable under Android's
+# untrusted_app domain; restore the APK-lib symlinks from the `perl` entry.
 {
 	my $r = tempdir(CLEANUP => 1);
 	my $p = "$r/files/usr";
@@ -163,30 +163,23 @@ like($line, qr{^\Q$prefix/bin/sshd\E }, 'the command line renders for the log');
 	make_path("$p/bin", "$p/libexec", "$p/etc/ssh", $src);
 	open(my $c, '>', "$p/etc/ssh/sshd_config") or die $!;
 	close $c;
-	foreach my $rel (qw(bin/sshd libexec/sshd-session libexec/sshd-auth)) {
-		(my $name = $rel) =~ s{/}{_}g;
-		my $target = "$src/$name";
-		open(my $t, '>:raw', $target) or die $!;
-		print $t "ELF\0/old/prefix/files/usr/bin/bash\0";
+	foreach my $name (qw(libbin_sshd.so libbin_perl.so liblibexec_sshd_session.so liblibexec_sshd_auth.so)) {
+		open(my $t, '>', "$src/$name") or die $!;
 		close $t;
-		symlink($target, "$p/$rel") or die $!;
+	}
+	symlink("$src/libbin_perl.so", "$p/bin/perl") or die $!;
+	foreach my $rel (qw(bin/sshd libexec/sshd-session libexec/sshd-auth)) {
+		open(my $t, '>', "$p/$rel") or die $!;
+		close $t;
 	}
 	local $ENV{'ANDROID_ROOT'} = '/system';
 	local $ENV{'PREFIX'} = $p;
 	local $ENV{'HOME'} = "$r/files/home";
-	is(subs::sshd_repair_prefix('/old/prefix/files', '/new/prefix/files'), 3,
-		'the three sshd binaries are rewritten to the app prefix');
-	foreach my $rel (qw(bin/sshd libexec/sshd-session libexec/sshd-auth)) {
-		ok(!-l "$p/$rel", "$rel is a real file after the repair");
-		open(my $f, '<:raw', "$p/$rel") or die $!;
-		local $/;
-		my $bytes = <$f>;
-		close $f;
-		like($bytes, qr{/new/prefix/files/usr/bin/bash}, "$rel runs the app login shell");
-		unlike($bytes, qr{/old/prefix/files}, "$rel no longer names the old prefix");
-	}
-	is(subs::sshd_repair_prefix('/old/prefix/files', '/new/prefix/files'), 0,
-		'a repaired install is not rewritten again');
+	is(subs::sshd_restore_links(), 3, 'the three sshd entries are restored as symlinks');
+	is(readlink("$p/bin/sshd"), "$src/libbin_sshd.so", 'sshd points at the APK library again');
+	is(readlink("$p/libexec/sshd-session"), "$src/liblibexec_sshd_session.so", 'the session helper too');
+	is(readlink("$p/libexec/sshd-auth"), "$src/liblibexec_sshd_auth.so", 'and the auth helper');
+	is(subs::sshd_restore_links(), 0, 'a restored install is left alone');
 }
 
 # The session environment restores what sshd strips; the person's own lines stay.

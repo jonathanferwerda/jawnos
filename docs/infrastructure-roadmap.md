@@ -504,10 +504,13 @@ route into the house LAN, and it held none of the house SSH keys. Both are fixed
       `-o SshdAuthPath=<app>/files/usr/libexec/sshd-auth` when each helper exists in the app
       prefix (without them sshd exits at startup and 8022 never binds — the phone,
       2026-12-11). The same build embeds the old Termux login shell and home, which no option
-      can override, so `sshd_start` rewrites an equal-length copy of `sshd`, `sshd-session`
-      and `sshd-auth` over the runtime's symlinks, and writes `~/.ssh/environment`
-      (`LD_LIBRARY_PATH`, `PREFIX`, `PATH`) read under `PermitUserEnvironment=yes`; a changed
-      binary or environment stops the old daemon and starts the repaired one.
+      can override: Android's `untrusted_app` cannot execute a file in app data, so a patched
+      copy cannot replace the runtime's symlink into the APK (an earlier runtime repair did
+      exactly that and left sshd unable to start). `sshd_start` therefore restores those
+      symlinks from the `perl` entry and writes `~/.ssh/environment`
+      (`LD_LIBRARY_PATH`, `PREFIX`, `PATH`) read under `PermitUserEnvironment=yes`. The login
+      shell itself needs the native `sshd` binary's prefix rewritten at build time — an APK
+      rebuild, not a tree update.
 - [x] **`.secrets/ssh.txt` checked on each host** — entries are current; nothing from it is recorded here.
 - **Known gap:** the **tablet is LAN-only.** It has no Tailscale client and no `tailscale0`
       interface, so its Headscale node 8 (`192.0.2.8`) is stale and `dev` cannot reach it — `dev`

@@ -746,44 +746,34 @@ sub sshd_launch {
 	return (($? >> 8) == 127 ? 0 : 1);
 }
 
-# OpenSSH's split binaries re-exec each other and run the login shell from paths
-# compiled into them. This build was made for the old Termux prefix, so its
-# login shell and helper paths name /data/data/com.termux even though the app
-# installs under /data/data/com.jawnos. The helper paths are named at exec
-# (SshdSessionPath/SshdAuthPath, in sshd_command); the login shell cannot be, so
-# rewrite an equal-length copy of each binary and stand it in place of the
-# runtime's symlink. Only a symlinked install is touched (a repaired file is a
-# regular file), so the per-tick check is a readlink.
-sub sshd_repair_prefix {
-	my ($old, $new) = @_;
+# Android's untrusted_app domain cannot execute a file in app data (W^X); the
+# runtime therefore ships every executable as a symlink into the APK's library
+# directory, which is executable. An earlier repair replaced those symlinks with
+# patched copies, which the app cannot exec, so restore the symlinks from the
+# `perl` entry that is still a symlink. The compiled login-shell path still needs
+# a rewritten APK binary; this only puts sshd back on an executable file.
+sub sshd_restore_links {
 	return 0 unless &sshd_platform();
 	my ($prefix) = &sshd_paths();
-	return 0 unless defined $prefix && $prefix =~ m{/files/usr$};
-	(my $files = $prefix) =~ s{/usr$}{};
-	$old = '/data/data/com.termux/files' unless defined $old && length $old;
-	$new = $files unless defined $new && length $new;
-	return 0 unless length $old == length $new;
-	my $repaired = 0;
-	foreach my $rel ( 'bin/sshd', 'libexec/sshd-session', 'libexec/sshd-auth' ) {
-		my $path = "$prefix/$rel";
-		next unless -l $path;
-		my $target = readlink($path);
-		next unless defined $target && length $target;
-		open(my $in, '<:raw', $target) or next;
-		local $/;
-		my $bytes = <$in>;
-		close $in;
-		next unless defined $bytes && index($bytes, $old) >= 0;
-		$bytes =~ s/\Q$old\E/$new/g;
-		my $tmp = "$path.repair.$$";
-		open(my $out, '>:raw', $tmp) or next;
-		print $out $bytes;
-		close $out;
-		chmod 0755, $tmp;
-		if (rename($tmp, $path)) { $repaired++ }
-		else { unlink $tmp }
+	return 0 unless defined $prefix && length $prefix;
+	my $anchor = "$prefix/bin/perl";
+	my $target = -l $anchor ? readlink($anchor) : '';
+	return 0 unless defined $target && $target =~ m{^(.*)/libbin_perl\.so$};
+	my $lib = $1;
+	my %want = (
+		"$prefix/bin/sshd" => "$lib/libbin_sshd.so",
+		"$prefix/libexec/sshd-session" => "$lib/liblibexec_sshd_session.so",
+		"$prefix/libexec/sshd-auth" => "$lib/liblibexec_sshd_auth.so",
+	);
+	my $restored = 0;
+	foreach my $path (sort keys %want) {
+		next unless -e $want{$path};
+		my $now = -l $path ? readlink($path) : '';
+		next if defined $now && $now eq $want{$path};
+		unlink $path if -e $path || -l $path;
+		$restored++ if symlink($want{$path}, $path);
 	}
-	return $repaired;
+	return $restored;
 }
 
 # sshd strips the environment it was launched with, so the login shell cannot
@@ -868,7 +858,7 @@ sub sshd_stop {
 # keeps a second caller from racing between its check and its exec.
 sub sshd_start {
 	return 0 unless &sshd_platform();
-	my $repaired = &sshd_repair_prefix();
+	my $restored = &sshd_restore_links();
 	my $env_changed = &sshd_environment();
 	my @cmd = &sshd_command();
 	return 0 unless @cmd;
@@ -876,7 +866,7 @@ sub sshd_start {
 		# A healthy daemon stays; one still running the old binary (or with the
 		# old session environment) is stopped so this call can start the repaired
 		# one with the same options.
-		return 0 unless $repaired || $env_changed;
+		return 0 unless $restored || $env_changed;
 		&sshd_stop();
 	}
 	# The pid file lives in the prefix's tmp, and sshd will not create the
