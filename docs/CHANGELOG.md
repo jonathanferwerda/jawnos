@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5377 - Docs+qa: benchmark five embedders for the code index
 - v0.1.5376 - Desk: keep the app and place menus open
 - v0.1.5375 - runtime: rewrite the Termux prefix in the core archives too
 - v0.1.5374 - display: keep a shuffled picture put, and let text read on it

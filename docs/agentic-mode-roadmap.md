@@ -198,6 +198,22 @@ them together. The shared embed hub (`docs/embed-hub.md`, `ks5`/`hub`) is the
 compute. The semantic effort (hub, incremental re-embed, accuracy tests) owns
 that interface; this phase consumes it and does not change it.
 
+**Hosting (decided 2026-12-11).** Separate indexes; do not merge them.
+
+| Piece | Where | Embeddings | Storage |
+|---|---|---|---|
+| Guide index | each device | the **hub** (`ollama_embed_url`) | `run/semantic_index.json` (unchanged) |
+| Code index | **`dev` only** | `dev`'s local Ollama for the bulk build; the hub only for small increments | `run/code_index.db` (SQLite) |
+| Jobs | separate | `semantic_index_run` vs a new `code_index_run` | separate report/status |
+
+Why: the hub is a serial pipe (`OLLAMA_NUM_PARALLEL: "1"`, one loaded model,
+batch 32). A full code build (10–15k chunks, hours) would queue every Guide
+embedding behind it, and a second code model would force the Guide's model to
+unload/reload (`OLLAMA_MAX_LOADED_MODELS: "1"`). The repo and the coding worker
+are on `dev`, so its index is local and its bulk build uses its own daemon; the
+Guide's small per-device index keeps the hub.
+
+
 **Design.**
 
 1. **Corpus:** tracked source — `lib/` (467 files), `perl/` (91),
@@ -234,6 +250,20 @@ that interface; this phase consumes it and does not change it.
 - Hundreds of commits/day is feasible **only** with the incremental path +
   SQLite. Re-embedding all files per commit, or rewriting a 60–90 MB JSON per
   commit, is not.
+
+**Experiments (done 2026-12-11).** Full results, the gold set and the misses:
+`docs/code-index-embedders.md`; harness `qa/code-index/bench.pl`.
+
+- `[x]` Symbol-chunk the coding surface and compare five embedders on build
+  speed and retrieval (210 chunks, 19 queries): granite-278m **2.66 chunks/s,
+  top-1 15/19, top-3 17/19, 768-d**; all-minilm 4.38/s but 11/19; nomic 1.02/s
+  and 10/19; mxbai 0.59/s, 15/19; qwen3 0.30/s, 15/19.
+- `[x]` Guide index alone vs merged with the code docs: **71 s / 1.58 MB alone,
+  188 s / 4.76 MB merged, 1–2 s unchanged**. Adding code roughly triples the
+  Guide's build and size, so the indexes stay separate.
+- `[x]` A `dev`-local bulk build, not the hub (the hub is `NUM_PARALLEL: "1"`);
+  the hub only for small increments.
+
 
 **Open questions.**
 
@@ -385,3 +415,11 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   Measured on dev: 16 chunks cold in 14 s, a re-run `embedded=0` in 0 s — the
   delta is cheap, the full build is hours. A separate index + SQLite + the hub
   is the shape; the semantic effort owns the embed. Not built.
+
+- 2026-12-11 — Phase 6 experiment run (worktree `agent/code-index-bench`). Five
+  embedders on 210 symbol chunks: granite-278m 2.66 chunks/s, top-1 15/19,
+  top-3 17/19 at 768-d; all-minilm 4.38/s but 11/19; nomic 1.02/s and 10/19;
+  mxbai 0.59/s, 15/19; qwen3 0.30/s, 15/19. Merging the code docs into the
+  Guide index takes it from 71 s / 1.58 MB to 188 s / 4.76 MB (unchanged 1–2 s),
+  so the indexes stay separate: Guide on the hub, code on `dev` local. Results
+  and the gold set: `docs/code-index-embedders.md`. Phase 6 still `[ ]`.
