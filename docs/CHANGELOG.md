@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5356 - Loader: map the incremental semantic helpers
+- Voice funnel: house slang aliases and a bounded typo fallback
 - v0.1.5355 - Docs: plan a source-code index for the Coding agent (Phase 6)
 - v0.1.5354 - sshd: name the session helper beside the app binary
 - v0.1.5353 - docs: shared Ollama embedding hub on ks5
