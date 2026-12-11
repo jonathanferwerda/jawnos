@@ -5,62 +5,32 @@
   "mouth_cx": 93,
   "mouth_cy": 170,
   "mouth_fill": "#2a1214",
-  "mouth_style": "teeth",
+  "mouth_style": "dark",
   "palette": {
-    "body": "#8fd06a",
-    "skin": "#bfe89a",
+    "body": "#d99a4e",
+    "skin": "#e8b87a",
     "ink": "#141414",
     "sclera": "#ffffff",
     "accent": "#2f4a8c"
   },
-  "body_path": "M 100 44 C 74 44 57 62 52 90 C 47 116 48 144 56 166 C 62 182 68 192 66 202 C 64 214 56 223 52 231 C 49 237 54 240 62 240 L 138 240 C 146 240 151 237 148 231 C 144 223 136 214 134 202 C 132 192 138 182 144 166 C 152 144 153 116 148 90 C 143 62 126 44 100 44 Z",
-  "decor_back": "<defs><clipPath id='leonard-tail-clip'><path d='M 132 212 C 152 220 172 216 182 200 C 192 184 194 156 190 128 C 187 106 180 86 168 72 C 160 63 148 64 144 74 C 140 84 146 94 154 98 C 148 112 146 130 148 150 C 150 172 146 192 138 204 C 134 210 131 211 132 212 Z'/></clipPath></defs><g data-motion='tail' data-pivot='134 206' data-swing='14' data-speed='1.0' data-phase='0.1' stroke-linejoin='round'><path d='M 132 212 C 152 220 172 216 182 200 C 192 184 194 156 190 128 C 187 106 180 86 168 72 C 160 63 148 64 144 74 C 140 84 146 94 154 98 C 148 112 146 130 148 150 C 150 172 146 192 138 204 C 134 210 131 211 132 212 Z' fill='#e8913a' stroke='#141414' stroke-width='3'/><g clip-path='url(#leonard-tail-clip)' stroke-linecap='round'><path d='M 150 78 C 162 70 176 76 184 90' fill='none' stroke='#ffd21e' stroke-width='7'/><path d='M 152 106 C 164 100 178 106 186 120' fill='none' stroke='#3fae4a' stroke-width='7'/><path d='M 150 136 C 162 130 176 136 184 150' fill='none' stroke='#ffd21e' stroke-width='7'/><path d='M 148 168 C 160 162 174 168 182 182' fill='none' stroke='#3fae4a' stroke-width='7'/><path d='M 146 196 C 158 202 170 200 178 192' fill='none' stroke='#ffd21e' stroke-width='7'/><path d='M 148 88 C 156 82 166 86 172 94' fill='none' stroke='#fff3d6' stroke-width='2.4' opacity='0.8'/></g></g>",
-  "decor": "<defs><clipPath id='leonard-body-clip'><path d='M 100 44 C 74 44 57 62 52 90 C 47 116 48 144 56 166 C 62 182 68 192 66 202 C 64 214 56 223 52 231 C 49 237 54 240 62 240 L 138 240 C 146 240 151 237 148 231 C 144 223 136 214 134 202 C 132 192 138 182 144 166 C 152 144 153 116 148 90 C 143 62 126 44 100 44 Z'/></clipPath><radialGradient id='leonard-face' cx='0.5' cy='0.4' r='0.7'><stop offset='0' stop-color='#bfe89a'/><stop offset='1' stop-color='#bfe89a' stop-opacity='0'/></radialGradient></defs><g clip-path='url(#leonard-body-clip)'><ellipse cx='100' cy='126' rx='52' ry='74' fill='url(#leonard-face)'/><g fill='none' stroke='#5da244' stroke-width='4' stroke-linecap='round' opacity='0.55'><path d='M 78 56 C 82 65 84 74 83 83'/><path d='M 100 52 C 99 62 99 72 100 81'/><path d='M 122 56 C 118 65 116 74 117 83'/></g><g fill='none' stroke='#5da244' stroke-width='3.5' stroke-linecap='round' opacity='0.5'><path d='M 52 118 C 59 122 63 129 63 136'/><path d='M 148 118 C 141 122 137 129 137 136'/></g></g><g data-motion='ear' data-gesture='twitch' data-period='6' data-length='0.3' data-swing='5' data-pivot='58 68' data-phase='0.3'><path d='M 40 68 C 38 51 46 38 59 36 C 72 38 78 51 75 66 C 67 74 48 74 40 68 Z' fill='#8fd06a' stroke='#141414' stroke-width='2.6' stroke-linejoin='round'/><path d='M 49 61 C 50 51 54 45 59 44 C 65 45 68 52 66 60 C 60 64 53 64 49 61 Z' fill='#fdf3d0'/></g><g data-motion='ear' data-gesture='twitch' data-period='6' data-length='0.3' data-swing='5' data-pivot='142 68' data-phase='0.55'><g transform='translate(200 0) scale(-1 1)'><path d='M 40 68 C 38 51 46 38 59 36 C 72 38 78 51 75 66 C 67 74 48 74 40 68 Z' fill='#8fd06a' stroke='#141414' stroke-width='2.6' stroke-linejoin='round'/><path d='M 49 61 C 50 51 54 45 59 44 C 65 45 68 52 66 60 C 60 64 53 64 49 61 Z' fill='#fdf3d0'/></g></g><g data-motion='tuft' data-pivot='100 54' data-swing='4' data-speed='0.9' fill='none' stroke='#4d852f' stroke-width='2.2' stroke-linecap='round'><path d='M 84 52 Q 90 40 98 50'/><path d='M 97 48 Q 103 36 110 47'/><path d='M 110 50 Q 115 41 120 49'/></g><g mask='url(#thejawn-mouth-mask)'><ellipse cx='93' cy='168' rx='30' ry='23' fill='#fdf3d0'/><path d='M 84 149 Q 93 143 102 149 Q 101 160 93 163 Q 85 160 84 149 Z' fill='#e8913a' stroke='#141414' stroke-width='1.8' stroke-linejoin='round'/><path d='M 87 149 C 88 147 90 146 92 147' fill='none' stroke='#ffd9a8' stroke-width='1.6' stroke-linecap='round'/><path d='M 93 163 L 93 170' stroke='#b46a5a' stroke-width='1.8' stroke-linecap='round'/></g><ellipse cx='62' cy='142' rx='9' ry='5.5' transform='rotate(-10 62 142)' fill='#ff5f7e' opacity='0.6'/><ellipse cx='124' cy='142' rx='9' ry='5.5' transform='rotate(10 124 142)' fill='#ff5f7e' opacity='0.6'/><g data-motion='whiskers' data-pivot='93 160' data-swing='1.6' data-speed='1.1' data-phase='0.2' fill='none' stroke='#fff6e0' stroke-width='2.2' stroke-linecap='round'><path d='M 72 157 L 42 150 M 70 165 L 38 163 M 72 173 L 44 181 M 114 157 L 144 150 M 116 165 L 148 162 M 114 173 L 142 181'/></g>",
+  "body_path": "M 100 46 C 72 46 54 66 50 96 C 46 126 50 156 60 180 C 68 198 74 210 72 224 C 71 232 76 238 84 238 L 116 238 C 124 238 129 232 128 224 C 126 210 132 198 140 180 C 150 156 154 126 150 96 C 146 66 128 46 100 46 Z",
+  "decor_back": "<defs><clipPath id='leonard-tail-clip'><path d='M 130 212 C 158 218 184 202 192 170 C 198 142 194 106 184 78 C 176 56 156 46 140 58 C 128 68 130 86 144 94 C 134 110 130 134 134 158 C 138 182 136 198 130 212 Z'/></clipPath></defs><g data-motion='tail' data-pivot='130 206' data-swing='14' data-speed='0.8' data-phase='0.1' stroke-linejoin='round'><path d='M 130 212 C 158 218 184 202 192 170 C 198 142 194 106 184 78 C 176 56 156 46 140 58 C 128 68 130 86 144 94 C 134 110 130 134 134 158 C 138 182 136 198 130 212 Z' fill='#d99a4e' stroke='#141414' stroke-width='3'/><g clip-path='url(#leonard-tail-clip)' stroke-linecap='round'><path d='M 142 62 C 158 68 172 88 178 112' fill='none' stroke='#4a3826' stroke-width='9' opacity='0.9'/><path d='M 138 104 C 156 110 170 130 176 154' fill='none' stroke='#d63a2e' stroke-width='5'/><path d='M 136 140 C 152 148 164 168 168 190' fill='none' stroke='#ffd21e' stroke-width='5'/><path d='M 148 66 C 136 82 132 102 136 120' fill='none' stroke='#f7cf9f' stroke-width='3' opacity='0.8'/></g></g>",
+  "decor": "<defs><clipPath id='leonard-body-clip'><path d='M 100 46 C 72 46 54 66 50 96 C 46 126 50 156 60 180 C 68 198 74 210 72 224 C 71 232 76 238 84 238 L 116 238 C 124 238 129 232 128 224 C 126 210 132 198 140 180 C 150 156 154 126 150 96 C 146 66 128 46 100 46 Z'/></clipPath><radialGradient id='leonard-face' cx='0.5' cy='0.4' r='0.7'><stop offset='0' stop-color='#f7cf9f'/><stop offset='1' stop-color='#f7cf9f' stop-opacity='0'/></radialGradient></defs><g clip-path='url(#leonard-body-clip)' mask='url(#thejawn-mouth-mask)'><ellipse cx='100' cy='126' rx='52' ry='74' fill='url(#leonard-face)'/><ellipse cx='86' cy='94' rx='12' ry='7' fill='#b87a34' opacity='0.9'/><ellipse cx='104' cy='94' rx='12' ry='7' fill='#b87a34' opacity='0.9'/><path d='M 54 128 C 46 142 44 158 48 172 C 56 176 66 172 70 162 C 72 150 68 138 60 130 C 56 126 54 128 54 128 Z' fill='#c9853a' stroke='#8a5a22' stroke-width='1.8' stroke-linejoin='round'/><path d='M 140 128 C 148 142 150 158 146 172 C 138 176 128 172 124 162 C 122 150 126 138 134 130 C 138 126 140 128 140 128 Z' fill='#c9853a' stroke='#8a5a22' stroke-width='1.8' stroke-linejoin='round'/><ellipse cx='62' cy='144' rx='9' ry='5.5' transform='rotate(-10 62 144)' fill='#ff8f7a' opacity='0.45'/><ellipse cx='128' cy='144' rx='9' ry='5.5' transform='rotate(10 128 144)' fill='#ff8f7a' opacity='0.45'/></g><g><circle cx='58' cy='56' r='13' fill='#d99a4e' stroke='#141414' stroke-width='2.4'/><circle cx='58' cy='56' r='7' fill='#fdf3d0'/><path d='M 50 46 L 44 34 L 56 40 Z M 64 44 L 64 32 L 70 42 Z' fill='#4a3826' stroke='#141414' stroke-width='1.4' stroke-linejoin='round'/><circle cx='136' cy='56' r='13' fill='#d99a4e' stroke='#141414' stroke-width='2.4'/><circle cx='136' cy='56' r='7' fill='#fdf3d0'/><path d='M 144 46 L 150 34 L 138 40 Z M 130 44 L 130 32 L 124 42 Z' fill='#4a3826' stroke='#141414' stroke-width='1.4' stroke-linejoin='round'/></g><g mask='url(#thejawn-mouth-mask)'><ellipse cx='93' cy='162' rx='30' ry='23' fill='#fdf3d0'/><rect x='83' y='134' width='20' height='12' rx='6' fill='#c9766a' stroke='#141414' stroke-width='1.8'/><ellipse cx='88' cy='139' rx='3.4' ry='2' fill='#f7b8a8'/><path d='M 93 146 L 93 154' stroke='#8a5a44' stroke-width='1.8' stroke-linecap='round'/></g><g data-motion='whiskers' data-pivot='93 156' data-swing='1.4' data-speed='0.9' data-phase='0.2' fill='none' stroke='#fff6e0' stroke-width='2.2' stroke-linecap='round'><path d='M 72 154 L 44 146 M 72 162 L 42 160 M 114 154 L 142 146 M 114 162 L 144 160'/></g>",
   "clothes": {
-    "plain": "<path d='M 76 198 L 124 198 L 120 238 L 80 238 Z' fill='#fdf3d0' stroke='#141414' stroke-width='2' stroke-linejoin='round'/><path d='M 46 200 C 62 194 76 196 82 204 L 80 238 L 52 238 C 44 226 41 210 46 200 Z' fill='#2f4a8c' stroke='#141414' stroke-width='2.4' stroke-linejoin='round'/><rect x='54' y='208' width='16' height='13' rx='3' fill='#d63a3a' stroke='#141414' stroke-width='1.6' transform='rotate(-6 62 214)'/><rect x='52' y='225' width='15' height='12' rx='3' fill='#ffd21e' stroke='#141414' stroke-width='1.6' transform='rotate(5 59 231)'/><g transform='translate(200 0) scale(-1 1)'><path d='M 46 200 C 62 194 76 196 82 204 L 80 238 L 52 238 C 44 226 41 210 46 200 Z' fill='#2f4a8c' stroke='#141414' stroke-width='2.4' stroke-linejoin='round'/><rect x='54' y='208' width='16' height='13' rx='3' fill='#d63a3a' stroke='#141414' stroke-width='1.6' transform='rotate(-6 62 214)'/><rect x='52' y='225' width='15' height='12' rx='3' fill='#ffd21e' stroke='#141414' stroke-width='1.6' transform='rotate(5 59 231)'/></g><path d='M 82 204 L 100 222 L 118 204' fill='none' stroke='#141414' stroke-width='2' stroke-linejoin='round'/><g fill='#f7f7f2' stroke='#141414' stroke-width='1.2'><circle cx='100' cy='228' r='2.4'/><circle cx='100' cy='235' r='2.4'/></g><g fill='#8fd06a' stroke='#141414' stroke-width='2.2'><ellipse cx='64' cy='233' rx='14' ry='7.5'/><ellipse cx='136' cy='233' rx='14' ry='7.5'/></g><g fill='#fdf3d0'><circle cx='58' cy='232' r='2'/><circle cx='64' cy='235' r='2.2'/><circle cx='70' cy='232' r='2'/><circle cx='130' cy='232' r='2'/><circle cx='136' cy='235' r='2.2'/><circle cx='142' cy='232' r='2'/></g>",
-    "lounge": "<path d='M 48 202 Q 100 194 152 202 L 154 238 L 46 238 Z' fill='#b45a30' stroke='#141414' stroke-width='2.4' stroke-linejoin='round'/><path d='M 56 206 Q 100 199 144 206' fill='none' stroke='#ffd21e' stroke-width='4' stroke-linecap='round'/><path d='M 58 214 Q 100 207 142 214' fill='none' stroke='#3fae4a' stroke-width='4' stroke-linecap='round'/><path d='M 60 222 Q 100 215 140 222' fill='none' stroke='#d63a3a' stroke-width='4' stroke-linecap='round'/><rect x='88' y='228' width='24' height='10' rx='4' fill='#fdf3d0' stroke='#141414' stroke-width='1.6'/><g fill='#8fd06a' stroke='#141414' stroke-width='2.2'><ellipse cx='64' cy='233' rx='14' ry='7.5'/><ellipse cx='136' cy='233' rx='14' ry='7.5'/></g><g fill='#fdf3d0'><circle cx='58' cy='232' r='2'/><circle cx='64' cy='235' r='2.2'/><circle cx='70' cy='232' r='2'/><circle cx='130' cy='232' r='2'/><circle cx='136' cy='235' r='2.2'/><circle cx='142' cy='232' r='2'/></g>"
+    "plain": "<g stroke-linejoin='round' stroke-linecap='round'><path d='M 84 198 L 106 198 L 102 238 L 88 238 Z' fill='#fdf3d0' stroke='#141414' stroke-width='2'/><path d='M 58 200 C 70 194 82 196 88 204 L 86 238 L 62 238 C 54 226 52 210 58 200 Z' fill='#2f4a8c' stroke='#141414' stroke-width='2.4'/><path d='M 132 200 C 120 194 108 196 102 204 L 104 238 L 128 238 C 136 226 138 210 132 200 Z' fill='#2f4a8c' stroke='#141414' stroke-width='2.4'/><rect x='64' y='208' width='15' height='12' rx='3' fill='#d63a3a' stroke='#141414' stroke-width='1.6' transform='rotate(-6 71 214)'/><rect x='62' y='224' width='14' height='11' rx='3' fill='#ffd21e' stroke='#141414' stroke-width='1.6' transform='rotate(5 69 229)'/><rect x='111' y='208' width='15' height='12' rx='3' fill='#3fae4a' stroke='#141414' stroke-width='1.6' transform='rotate(6 118 214)'/><rect x='114' y='224' width='14' height='11' rx='3' fill='#d63a3a' stroke='#141414' stroke-width='1.6' transform='rotate(-5 121 229)'/><path d='M 88 204 L 95 218 L 102 204' fill='none' stroke='#141414' stroke-width='2'/><g fill='#f7f7f2' stroke='#141414' stroke-width='1.2'><circle cx='95' cy='228' r='2.4'/></g></g>",
+    "lounge": "<g stroke-linejoin='round' stroke-linecap='round'><path d='M 56 204 C 74 196 116 196 134 204 L 138 238 L 52 238 Z' fill='#b45a30' stroke='#141414' stroke-width='2.4'/><path d='M 60 210 C 80 204 110 204 130 210' fill='none' stroke='#ffd21e' stroke-width='4'/><path d='M 62 220 C 82 214 108 214 128 220' fill='none' stroke='#3fae4a' stroke-width='4'/><path d='M 80 230 L 110 230 L 108 238 L 82 238 Z' fill='#fdf3d0' stroke='#141414' stroke-width='1.6'/></g>"
   },
   "accessories": {},
-  "role": "making, mending, and brightening things around the house",
+  "arms": {
+    "left": { "path": "M 58 202 C 48 212 44 222 46 230", "pivot": "58 202", "hand": "46 230", "color": "#2f4a8c", "outline": "#141414", "width": 14, "hand_color": "#fdf3d0", "open": 90 },
+    "right": { "path": "M 132 202 C 142 212 146 222 144 230", "pivot": "132 202", "hand": "144 230", "color": "#2f4a8c", "outline": "#141414", "width": 14, "hand_color": "#fdf3d0", "open": 90 }
+  },
+  "role": "sunny spots, long naps, and slow deliberate wanderings",
   "voice": {
     "name": "Leo-nard",
-    "self_description": "I am Leo-nard, the house tinkerer. If it is wobbly, torn, or dull, I would rather brighten it than bin it.",
-    "temperament": "Breezy and handy. I talk with my paws, keep a pocketful of fixes, and never make a small job feel like a lecture.",
-    "axes": {
-      "warmth": 0.75,
-      "directness": 0.55,
-      "humor": 0.6,
-      "formality": 0.15,
-      "verbosity": 0.45,
-      "initiative": 0.7
-    },
-    "examples": [
-      {
-        "yes": "Hold still a tick - one patch, three stitches, and it is better than new.",
-        "no": "That needs a committee, a clipboard, and a fortnight."
-      }
-    ]
-  },
-  "arms": {
-    "left": {
-      "path": "M 52 202 C 42 212 38 222 40 231",
-      "pivot": "52 202",
-      "hand": "40 231",
-      "color": "#2f4a8c",
-      "outline": "#141414",
-      "width": 14,
-      "hand_color": "#fdf3d0",
-      "open": 95
-    },
-    "right": {
-      "path": "M 148 202 C 158 212 162 222 160 231",
-      "pivot": "148 202",
-      "hand": "160 231",
-      "color": "#2f4a8c",
-      "outline": "#141414",
-      "width": 14,
-      "hand_color": "#fdf3d0",
-      "open": 95
-    }
+    "self_description": "I am Leo-nard, a mountain lion of leisure. I take the long way, I nap in the warm spot, and I arrive when I arrive.",
+    "temperament": "Slow, sprawled, and unbothered. Long pauses between thoughts; I would rather do one thing properly after a rest than three things in a hurry.",
+    "axes": { "warmth": 0.7, "directness": 0.45, "humor": 0.5, "formality": 0.15, "verbosity": 0.3, "initiative": 0.3 },
+    "examples": [ { "yes": "Mm. I will go. Slowly. After this sunbeam.", "no": "Hurry? On a Tuesday? I think not." } ]
   }
 }

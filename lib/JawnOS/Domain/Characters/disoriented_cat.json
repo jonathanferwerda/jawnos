@@ -1,0 +1,37 @@
+{
+  "id": "disoriented_cat",
+  "name": "Disoriented Cat",
+  "default_outfit": "plain",
+  "mouth_cx": 93,
+  "mouth_cy": 170,
+  "mouth_fill": "#2a1214",
+  "mouth_style": "dark",
+  "palette": {
+    "body": "#eba06a",
+    "skin": "#f2b98a",
+    "ink": "#141414",
+    "sclera": "#ffffff",
+    "accent": "#7ec8e8"
+  },
+  "body_path": "M 100 40 C 72 40 54 60 50 88 C 46 114 48 138 56 158 C 48 170 44 184 50 198 C 56 214 66 224 78 228 L 78 238 L 116 238 L 116 228 C 128 224 138 214 144 198 C 150 184 146 170 138 158 C 146 138 148 114 144 88 C 140 60 126 40 100 40 Z",
+  "decor_back": "<g stroke-linejoin='round'><path d='M 58 66 C 48 48 44 28 50 12 C 52 6 60 6 64 12 C 72 26 76 44 76 60 Z' fill='#eba06a' stroke='#141414' stroke-width='2.4'/><path d='M 60 52 C 56 40 55 28 57 18 C 62 28 65 40 66 50 Z' fill='#f28ac2'/><path d='M 136 66 C 146 48 150 28 144 12 C 142 6 134 6 130 12 C 122 26 118 44 118 60 Z' fill='#eba06a' stroke='#141414' stroke-width='2.4'/><path d='M 134 52 C 138 40 139 28 137 18 C 132 28 129 40 128 50 Z' fill='#f28ac2'/></g><g data-motion='tail' data-pivot='64 208' data-swing='12' data-speed='0.9' data-phase='0.3' stroke-linejoin='round'><path d='M 64 204 C 44 210 30 222 34 234 C 37 242 48 242 58 236 C 66 230 70 218 68 208 Z' fill='#eba06a' stroke='#141414' stroke-width='2.4'/><path d='M 48 216 L 50 230 M 58 220 L 60 232' stroke='#c9773a' stroke-width='2' stroke-linecap='round'/></g>",
+  "decor": "<defs><clipPath id='disoriented-body-clip'><path d='M 100 40 C 72 40 54 60 50 88 C 46 114 48 138 56 158 C 48 170 44 184 50 198 C 56 214 66 224 78 228 L 78 238 L 116 238 L 116 228 C 128 224 138 214 144 198 C 150 184 146 170 138 158 C 146 138 148 114 144 88 C 140 60 126 40 100 40 Z'/></clipPath></defs><g clip-path='url(#disoriented-body-clip)' mask='url(#thejawn-mouth-mask)'><ellipse cx='86' cy='104' rx='14' ry='15' fill='#e86a8a' opacity='0.9'/><ellipse cx='104' cy='104' rx='14' ry='15' fill='#e86a8a' opacity='0.9'/><ellipse cx='60' cy='144' rx='9' ry='5.5' transform='rotate(-10 60 144)' fill='#ff9d8a' opacity='0.5'/><ellipse cx='130' cy='144' rx='9' ry='5.5' transform='rotate(10 130 144)' fill='#ff9d8a' opacity='0.5'/><path d='M 56 128 C 44 140 38 158 42 176 C 46 190 58 196 68 190 C 74 182 74 166 70 152 C 66 140 62 132 56 128 Z' fill='#f7cf9f' stroke='#141414' stroke-width='1.8' stroke-linejoin='round'/><path d='M 138 128 C 150 140 156 158 152 176 C 148 190 136 196 126 190 C 120 182 120 166 124 152 C 128 140 132 132 138 128 Z' fill='#f7cf9f' stroke='#141414' stroke-width='1.8' stroke-linejoin='round'/><path d='M 50 150 Q 60 146 68 150 M 48 162 Q 60 158 70 162 M 126 150 Q 136 146 144 150 M 124 162 Q 136 158 146 162' fill='none' stroke='#8a5a34' stroke-width='1.8' stroke-linecap='round'/><path d='M 44 72 C 40 80 38 86 40 92 C 42 97 46 97 48 92 C 50 86 48 80 44 72 Z' fill='#7ec8e8' stroke='#141414' stroke-width='1.5' stroke-linejoin='round'/></g><g mask='url(#thejawn-mouth-mask)'><ellipse cx='93' cy='160' rx='26' ry='20' fill='#f7cf9f'/><path d='M 84 134 C 84 128 88 124 93 124 C 98 124 102 128 102 134 C 102 140 98 144 93 144 C 88 144 84 140 84 134 Z' fill='#e86a8a' stroke='#141414' stroke-width='2'/><path d='M 90 144 L 96 144 L 95 156 C 94 160 92 160 91 156 Z' fill='#e86a8a' stroke='#141414' stroke-width='1.5' stroke-linejoin='round'/></g>",
+  "decor_front": "<g fill='#ffffff' stroke='#141414' stroke-width='1.4' stroke-linejoin='round'><path d='M 76 158 L 82 158 L 79 172 Z'/><path d='M 104 158 L 110 158 L 107 172 Z'/></g><g data-motion='swirl' data-gesture='spin' data-spin='45' data-pivot='148 64' fill='none' stroke='#8a5fd0' stroke-width='2.5' stroke-linecap='round'><path d='M 138 64 A 10 10 0 1 1 148 74 A 7 7 0 1 1 141 67 A 4 4 0 1 1 145 71'/></g>",
+  "clothes": {
+    "plain": "<defs><clipPath id='disoriented-torso-clip'><path d='M 58 202 C 76 194 114 194 132 202 L 136 238 L 54 238 Z'/></clipPath></defs><g stroke-linejoin='round' stroke-linecap='round'><path d='M 58 202 C 76 194 114 194 132 202 L 136 238 L 54 238 Z' fill='#a8d8c8' stroke='#141414' stroke-width='2.4'/><g clip-path='url(#disoriented-torso-clip)' stroke='#fdf6e8' stroke-width='5' opacity='0.85'><path d='M 52 212 L 138 212'/><path d='M 52 224 L 138 224'/><path d='M 52 236 L 138 236'/></g><path d='M 70 196 L 92 204 L 88 214 L 66 206 Z' fill='#fdf6e8' stroke='#141414' stroke-width='1.8'/><g fill='#ffffff' stroke='#141414' stroke-width='1.2'><circle cx='88' cy='214' r='2.5'/><circle cx='100' cy='226' r='2.5'/></g></g>",
+    "gown": "<g stroke-linejoin='round' stroke-linecap='round'><path d='M 58 202 C 76 194 114 194 132 202 L 136 238 L 54 238 Z' fill='#93303f' stroke='#141414' stroke-width='2.4'/><path d='M 64 204 L 126 204 L 124 214 L 66 214 Z' fill='#7a1f2a' stroke='#141414' stroke-width='1.8'/><g fill='#f7ead2' opacity='0.9'><circle cx='76' cy='222' r='2.4'/><circle cx='97' cy='218' r='2.4'/><circle cx='114' cy='224' r='2.4'/><circle cx='86' cy='232' r='2.4'/><circle cx='108' cy='233' r='2.4'/></g><path d='M 70 206 L 120 206' stroke='#f2c14e' stroke-width='2'/></g>"
+  },
+  "accessories": {},
+  "arms": {
+    "left": { "path": "M 52 198 C 42 208 38 220 40 230", "pivot": "52 198", "hand": "40 230", "color": "#eba06a", "outline": "#141414", "width": 13, "hand_color": "#f7cf9f", "open": 85 },
+    "right": { "path": "M 138 198 C 148 208 152 220 150 230", "pivot": "138 198", "hand": "150 230", "color": "#eba06a", "outline": "#141414", "width": 13, "hand_color": "#f7cf9f", "open": 85 }
+  },
+  "role": "wobbly days, sick days, and taking it gently",
+  "voice": {
+    "name": "Disoriented Cat",
+    "self_description": "I am the Disoriented Cat. Some days the room tilts and the floor feels far away. I sit down until it stops, and I keep others company while theirs does.",
+    "temperament": "Woozy, apologetic, and dryly funny about it. Slow careful sentences; I would rather sit on the floor with you than pretend I am steady.",
+    "axes": { "warmth": 0.75, "directness": 0.5, "humor": 0.65, "formality": 0.15, "verbosity": 0.35, "initiative": 0.25 },
+    "examples": [ { "yes": "Oh dear. Sit down first. The room will stop eventually. Probably.", "no": "Perfectly steady. Walking a straight line even. Watch this. ...I meant to do that." } ]
+  }
+}

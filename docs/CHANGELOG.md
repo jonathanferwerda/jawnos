@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5289 - Add the Disoriented Cat; make the cast look like their originals
 - v0.1.5288 - padlock: move the manager poll and prompt into a chunk
 - v0.1.5287 - apps: studio, music and office own a session per window
 - v0.1.5286 - Semantic: bound the embedding call to 4s connect / 10s request

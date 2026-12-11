@@ -1,9 +1,10 @@
 # Guide characters
 
-The Guide wears one of sixteen avatars. Jawn keeps his hand-written rig
+The Guide wears one of seventeen avatars. Jawn keeps his hand-written rig
 (`templates/persona/face.html.ep`); Froggoli, Shrobbes, Pillow, Mr. President,
 Mr. Sun, Strawbeery, Leo-nard, the Appetite Advocate, Alien, Canary,
-Squirrelly, Madam Withdrawal, the Doctor, Scarapy and Lily's boyfriend are data files under
+Squirrelly, Madam Withdrawal, the Doctor, Scarapy, Lily's boyfriend and
+the Disoriented Cat are data files under
 `lib/JawnOS/Domain/Characters/`. Every one of them runs on the same
 `public/js/manager/persona_face.js` engine, so the idle repertoire is identical:
 breathing and blinking, the eyes following the pointer, `look`, `stretch`,
@@ -158,6 +159,22 @@ by the canvas, and the vector version must draw what the crop hid:
   with pink eye patches and a red nose, on a smooth tan nut body.
   The bust keeps the textured cap, the sprout on top (signature sway),
   the nut face with its black open mouth, and a heart on his chest.
+- **Disoriented Cat** — drunkenness or sickness: a ginger cat with huge
+  bulging pink-rimmed eyes, tall ears, droopy jowl cheeks with whisker
+  curves, a melting nose drip, and two fangs in a dark open mouth.
+  The bust keeps all of that, adds a sweat drop and a spinning dizzy
+  swirl (signature), and wears rumpled striped pyjamas with one collar
+  flap askew and its long tail curled along the floor.
+- Uniqueness pass (with the cast above): the Appetite Advocate is a
+  hunched-over rat (pointed cream snout, black nose, long whiskers,
+  round ears, high shoulders sunk over a yellow jacket); Pillow is a
+  fluffy cat (scalloped fur halo, cheek mane, sleepy half-lids, heart
+  pendant and her long tail curling round the front) where Shrobbes is
+  the active tabby (bold stripes, ear tufts, bell collar, tail up);
+  Leo-nard is a lazy mountain lion (golden tan, tufted ears, heavy
+  lids, cheek ruffs, dark-tipped tail with the original's rainbow
+  bands, patch waistcoat); Mr. President is bald again as drawn
+  (wisps only, glasses kept); Froggoli's spots are stronger.
 
 The 2026 cast redraw softened every silhouette, put each outfit inside its
 body (a vest and satchel for Froggoli's errand runs, an apron for Shrobbes'
