@@ -199,22 +199,25 @@ subtest 'locate and help call the repo scripts' => sub {
 		'help refuses a non-app name');
 };
 
-# --- semantic ranks the help catalogue ---------------------------------------
-subtest 'semantic ranks the help catalogue' => sub {
-	my $calls = 0;
-	local *subs::semantic_query = sub {
+# --- semantic ranks the code index -------------------------------------------
+subtest 'semantic ranks the code index' => sub {
+	local *subs::code_index_enabled = sub { 1 };
+	local *subs::code_index_query = sub {
 		my ($q, $o) = @_;
-		$calls++;
-		return { ok => 1, backend => 'ollama',
-			matches => [ { id => 'health', app => 'health', title => 'Health', score => 0.912 } ] };
+		return { ok => 1, model => 'granite-embedding:278m',
+			matches => [ { id => 'lib/JawnOS/Domain/Coding.pm#coding_run_enqueue',
+				path => 'lib/JawnOS/Domain/Coding.pm', start => 382, end => 421,
+				kind => 'sub', name => 'coding_run_enqueue', score => 0.912 } ] };
 	};
-	my $got = act({ action => 'semantic', query => 'where does the companion sit' });
-	like($got, qr/ollama/, 'the answer names the backend');
-	like($got, qr/health/, 'and the topic/app it matched');
-	is($calls, 1, 'the query is asked once');
+	my $got = act({ action => 'semantic', query => 'where a run is queued' });
+	like($got, qr/granite/, 'the answer names the model');
+	like($got, qr/lib\/JawnOS\/Domain\/Coding\.pm:382-421/, 'and returns the hunk it matched');
+	like($got, qr/coding_run_enqueue/, 'with the symbol name');
 	like(act({ action => 'semantic' }), qr/^refused:/, 'semantic needs a query');
-	local *subs::semantic_query = sub { return { ok => 0, error => 'no semantic index' } };
+	local *subs::code_index_query = sub { return { ok => 0, error => 'the code index is not built' } };
 	like(act({ action => 'semantic', query => 'x' }), qr/unavailable/, 'a missing index is a plain answer');
+	local *subs::code_index_enabled = sub { 0 };
+	like(act({ action => 'semantic', query => 'x' }), qr/not enabled/, 'the tool is refused when it is off');
 };
 
 # --- the prompt names the definition of done --------------------------------

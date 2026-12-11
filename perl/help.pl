@@ -4751,8 +4751,10 @@ sub coding_prompt {
 		. "The working folder is named in the system prompt below; every path you give is relative to it. It is usually ~/jawnos.\n"
 		. "Reply with EXACTLY ONE JSON object and nothing else - no prose around it.\n"
 		. "Choose one action:\n\n";
+	my $sem_on = eval { &subs::code_index_enabled() } ? 1 : 0;
 	my $lines = '';
 	foreach my $t ( @gb::coding_tools ) {
+		next if ($t->{'name'} // '') eq 'semantic' && !$sem_on;
 		my $ex = $t->{'example'} || ('{"action":"' . $t->{'name'} . '"}');
 		my $gap = ' ' x (length($ex) < 62 ? (62 - length($ex)) : 2);
 		$lines .= '  ' . $ex . $gap . $t->{'desc'} . "\n";
@@ -4762,10 +4764,7 @@ Rules:
 - Work in small steps: read the file (or just the range where the symbol is),
   patch it, then run "perl -c <file>" (or a test) to check it before you commit.
 - To find where something lives, use locate (scripts/where.pl) and help
-  (scripts/agent_help.pl) before grepping. When you cannot name the symbol or
-  the app at all, use semantic: the house's Ollama embedding index ranks the
-  help catalogue by meaning and names the topic and app, then help or locate it.
-  Use grep only for a literal, a string
+  (scripts/agent_help.pl) before grepping. Use grep only for a literal, a string
   or a comment the indexes do not know. Use git for history (diff, show, blame,
   log). Use tests_for to find which tests observe a path, then test to run them.
   Keep run for a one-file "perl -c" or a script.
@@ -4845,6 +4844,7 @@ Rules:
 - When the work is done and shipped, reply with done and one short sentence.
 - When AGENTS.md is quoted below, follow it: it is the map of this codebase.
 TXT
+	$rules .= "- Use semantic when you cannot name the symbol or the app at all: the\n  code index ranks source symbols by meaning and returns path:start-end; read\n  that range instead of grepping for words you do not know.\n" if $sem_on;
 	return $header . $lines . "\n" . $rules;
 }
 

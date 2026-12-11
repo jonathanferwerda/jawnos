@@ -3132,6 +3132,8 @@ sub coding_execute($c, $action, $touched) {
 		return $out =~ /\S/ ? $out : '(no such app)';
 	}
 	if ($a eq 'semantic') {
+		return 'refused: the code index is not enabled on this machine'
+			unless eval { &subs::code_index_enabled() };
 		my $query = $action->{'query'} // '';
 		$query = &subs::coding_text_chars($query);
 		$query =~ s/[\x00-\x1f\x7f]//g;
@@ -3142,18 +3144,20 @@ sub coding_execute($c, $action, $touched) {
 		$limit = 8 unless defined $limit && $limit =~ /^\d+$/;
 		$limit = 1 if $limit < 1;
 		$limit = 20 if $limit > 20;
-		# The index is the help catalogue, built with the house's Ollama embed.
-		# Query it in process; a missing index or an embed outage is a plain
-		# answer, never a failed turn.
-		my $found = eval { &subs::semantic_query($query, { limit => $limit }) };
-		return 'the semantic index is unavailable here'
-			unless ref $found eq 'HASH' && $found->{'ok'};
+		# The code index ranks source symbols by meaning. Query it in process; a
+		# missing index or an embed outage is a plain answer, never a failed turn.
+		my $found = eval { &subs::code_index_query($query, { limit => $limit }) };
+		unless (ref $found eq 'HASH' && $found->{'ok'}) {
+			my $why = (ref $found eq 'HASH' ? ($found->{'error'} // '') : '');
+			return 'the code index is unavailable here' . (length $why ? ': ' . $why : '');
+		}
 		my $rows = $found->{'matches'};
 		return '(no semantic matches)' unless ref $rows eq 'ARRAY' && @{$rows};
-		my $out = 'semantic (' . ($found->{'backend'} // '') . "):\n";
+		my $out = 'code index (' . ($found->{'model'} // '') . "):\n";
 		foreach my $row ( @{$rows} ) {
-			$out .= sprintf("%.3f  %s  app=%s  %s\n",
-				$row->{'score'} // 0, $row->{'id'} // '', $row->{'app'} // '', $row->{'title'} // '');
+			$out .= sprintf("%.3f  %s:%s-%s  %s %s\n",
+				$row->{'score'} // 0, $row->{'path'} // '', $row->{'start'} // '',
+				$row->{'end'} // '', $row->{'kind'} // '', $row->{'name'} // '');
 		}
 		return $coding_tool_cap->($out);
 	}

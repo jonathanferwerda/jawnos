@@ -113,6 +113,7 @@ sub run_fake_job {
 	my $calls = 0;
 	my $prompt = '';
 	my $note_seen = '';
+	my $run_seen = '';
 	my $job = FakeJob->new;
 	{
 		no warnings 'redefine';
@@ -126,6 +127,8 @@ sub run_fake_job {
 		local *subs::ai_role_thinking_effective = sub { '' };
 		local *subs::ai_chat_parts_with_fallback = sub {
 			my (undef, undef, $messages) = @_;
+			my $opt = $_[5];
+			$run_seen = $opt->{'run'} if ref $opt eq 'HASH';
 			# The run sends the history and its instruction as two user messages so
 			# the history is a stable cache prefix; the checks below read the
 			# history, which is the first of them.
@@ -159,7 +162,7 @@ sub run_fake_job {
 	$data{'note_uuid'} = $note_uuid if defined $note_uuid && length $note_uuid;
 	&subs::coding_run_job($job, \%data);
 		}
-		return ( $state{999} || {}, $job, $calls, $prompt, $note_seen );
+		return ( $state{999} || {}, $job, $calls, $prompt, $note_seen, $run_seen );
 	}
 
 {
@@ -294,6 +297,8 @@ like($worker, qr/jawn_version_forget/, 'and re-reads VERSION instead of its boot
 # --- the run record ---------------------------------------------------------
 my $domain = source('lib/JawnOS/Domain/Coding.pm');
 like($domain, qr/'coding_run_'\s*\.\s*\$id/, 'a run is a per-device setting keyed by id');
+like($domain, qr/on_delta => \$sink, run => \$id/, 'the main model calls carry the run id');
+like($domain, qr/run => \$opt->\{'run'\}/, 'the subagent model call carries the run id');
 like($domain, qr/coding-queue\.db/, 'the queue has a file the master reload does not wipe');
 	like($domain, qr/JAWNOS_MASTER_PID/, 'a run stops when the master that owns it is gone');
 	like($domain, qr/sub coding_reasoning_view\b/, 'the model\'s reasoning is trimmed for the panel');

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5386 - Coding agent: a symbol-level code index, gated, with run-id token attribution
 - v0.1.5385 - display: sample an unlabelled still's tone instead of assuming light
 - v0.1.5384 - Health: deeper close-ups for eyes, teeth, ears and every region
 - v0.1.5383 - display: name each CC0 landscape's light/dark tone

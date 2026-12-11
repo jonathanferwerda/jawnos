@@ -809,7 +809,7 @@ sub coding_run_subagent {
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => join("\n", @lines) },
 				  { role => 'user', content => "Reply with the single next JSON action.\n\n" . &coding_time_line() } ],
-				$opt->{'thinking'}, 'coding_assistant'
+				$opt->{'thinking'}, 'coding_assistant', { run => $opt->{'run'} }
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
 			my $reasoning = &subs::ai_parts_text($parts, 'reasoning');
@@ -2067,7 +2067,7 @@ sub coding_run_job {
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => join("\n", @lines) },
 				  { role => 'user', content => "Reply with the single next JSON action.\n\n" . &coding_time_line() } ],
-				$thinking, 'coding_assistant', { on_delta => $sink }
+				$thinking, 'coding_assistant', { on_delta => $sink, run => $id }
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
 			my $reasoning = &subs::ai_parts_text($parts, 'reasoning');
@@ -2083,7 +2083,7 @@ sub coding_run_job {
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => join("\n", @lines) },
 					  { role => 'user', content => "Reply with the single next JSON action.\n\n" . &coding_time_line() } ],
-					'', 'coding_assistant', { on_delta => $sink }
+					'', 'coding_assistant', { on_delta => $sink, run => $id }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
 				$reasoning = &subs::ai_parts_text($parts, 'reasoning');
@@ -2109,7 +2109,7 @@ sub coding_run_job {
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => join("\n", @lines) },
 					  { role => 'user', content => "Reply with the single next JSON action.\n\n" . &coding_time_line() } ],
-					'', 'coding_assistant', { on_delta => $sink }
+					'', 'coding_assistant', { on_delta => $sink, run => $id }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
 				$reasoning = &subs::ai_parts_text($parts, 'reasoning');
