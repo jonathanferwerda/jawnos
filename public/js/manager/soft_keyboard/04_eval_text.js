@@ -170,7 +170,13 @@ function softKbPress(b) {
 		// the input method's close is Android's own hide, not a slide-down: the
 		// service owns the window and re-shows this page on the next field
 		if (jawnSoftIme && window.JawnIme && typeof window.JawnIme.hide === 'function') { window.JawnIme.hide(); return; }
+		var kb_field = jawnSoftField;
 		softKbHide();
+		// putting the keys away while the handheld search pill's row is open
+		// is leaving that row: the field keeps its caret for an ordinary field,
+		// but the opened row's only job was the typing, so it collapses back
+		// to the pill instead of sitting over the dock until a tap away
+		if (kb_field && kb_field.id == 'search' && typeof jawnosSearchCapsuleOpen == 'function') { jawnosSearchCapsuleOpen(0); }
 		return;
 	}
 	if (b.attr('data-kb_action') == 'clear_history') {

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5325 - Dock search pill: collapse the row when the keyboard is put away
 - v0.1.5324 - display: keep the shuffle wallpaper through the nothing-new poll
 - v0.1.5323 - Model routing: use a cloud model the house holds, and survive a roster blink
 - v0.1.5322 - Guide: normalize a data plan before the typed engine

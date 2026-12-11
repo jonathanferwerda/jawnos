@@ -1,9 +1,10 @@
-# tests-for: public/js/manager/keyboard.js public/js/manager/keyboard/01_side_dock.js public/js/manager/shell_layout.js public/js/manager/taskbar.js public/js/manager/taskbar/01_inputs.js public/css/manager.css templates/pseudonyms.html.ep perl/help/topics_features.pl
+# tests-for: public/js/manager/keyboard.js public/js/manager/keyboard/01_side_dock.js public/js/manager/shell_layout.js public/js/manager/taskbar.js public/js/manager/taskbar/01_inputs.js public/js/manager/soft_keyboard/04_eval_text.js public/css/manager.css templates/pseudonyms.html.ep perl/help/topics_features.pl
 # covers:    on a phone or tablet the search that lives in a row dock is a small
 #            floating pill instead of an always-open input. The pill stays in
 #            reach while the icons tuck, opens the full search row and its
-#            keyboard on a tap, and collapses back when the field is left or the
-#            person taps away. A desk keeps the inline row it had.
+#            keyboard on a tap, and collapses back when the field is left, the
+#            person taps away or the keyboard is put away. A desk keeps the
+#            inline row it had.
 
 use strict;
 use warnings;
@@ -20,6 +21,7 @@ my $side_js   = read_file("$root/public/js/manager/keyboard/01_side_dock.js");
 my $shell_js  = read_file("$root/public/js/manager/shell_layout.js");
 my $bar_js    = read_file("$root/public/js/manager/taskbar.js");
 my $input_js  = read_file("$root/public/js/manager/taskbar/01_inputs.js");
+my $kb_js     = read_file("$root/public/js/manager/soft_keyboard/04_eval_text.js");
 my $css       = read_file("$root/public/css/manager.css");
 my $template  = read_file("$root/templates/pseudonyms.html.ep");
 my $help      = read_file("$root/perl/help/topics_features.pl");
@@ -76,6 +78,26 @@ like($input_js, qr/\$\(document\)\.on\(.focusout., .#search./,
 	'leaving the field closes the row');
 like($input_js, qr/#jawn_soft_keyboard/,
 	'taps on the keyboard are not taps away');
+
+# --- putting the keyboard away collapses the row ----------------------------
+# A keyboard put away by its own close key (or a platform keyboard dismissed
+# with its down key) leaves the field focused, so neither the focusout nor
+# the tap-away above fires and the opened row sat over the dock until a tap
+# on the background.
+my ($kb_press) = $kb_js =~ /function softKbPress\(b\) \{(.*?)\n\}/s;
+ok(defined $kb_press && length $kb_press, 'the keyboard press handler is found');
+like($kb_press, qr/var kb_field = jawnSoftField;[\s\S]*?softKbHide\(\);[\s\S]*?kb_field\.id == 'search'[\s\S]*?jawnosSearchCapsuleOpen\(0\)/,
+	'the keyboard close key collapses the pill row it was typing in');
+like($input_js, qr/window\.visualViewport\.addEventListener\('resize'/,
+	'a platform keyboard shrinking the visual viewport is watched');
+like($input_js, qr/jawnosSearchCapsuleKbDown = 1; jawnosSearchCapsuleKbWidth = vv\.width;/,
+	'and the shrunk viewport at that width is remembered while the row is open');
+like($input_js, qr/vv\.height < window\.innerHeight - 120/,
+	'the shrink is measured against the layout height');
+like($input_js, qr/if \(jawnosSearchCapsuleKbDown && Math\.abs\(vv\.width - jawnosSearchCapsuleKbWidth\) < 2\) \{[\s\S]*?jawnosSearchCapsuleOpen\(0\);/,
+	'the viewport growing back at the same width collapses the row');
+like($help, qr/putting the keyboard away collapses the row back to the pill/,
+	'the dock topic records the keyboard put-away');
 
 # --- the markup and the styling --------------------------------------------
 like($template, qr/<button type="button" id="search_capsule"/,

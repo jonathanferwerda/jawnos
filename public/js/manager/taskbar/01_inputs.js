@@ -50,6 +50,29 @@ $(document).on('click', function (e) {
 	jawnosSearchCapsuleOpen(0);
 });
 
+// A platform keyboard put away with its own down key (or Back) leaves the
+// field focused, so the focusout above never fires: the visual viewport the
+// keyboard shrank growing back is that put-away, and the row collapses to the
+// pill as it does. Only a viewport first seen shrunk while the row is open
+// counts, at the width it shrank at, so the keyboard arriving, a rotation
+// and a pinch zoom never collapse it. The house keyboard overlays the page
+// instead of shrinking the viewport, and its own close key collapses the row
+// where it hides (softKbPress), so it is not this signal.
+var jawnosSearchCapsuleKbDown = 0;
+var jawnosSearchCapsuleKbWidth = 0;
+if (window.visualViewport) {
+	window.visualViewport.addEventListener('resize', function () {
+		if (!$('#pseudonym_home').hasClass('search_capsule_open')) { jawnosSearchCapsuleKbDown = 0; return; }
+		if ($('#jawn_soft_keyboard').is(':visible')) { jawnosSearchCapsuleKbDown = 0; return; }
+		var vv = window.visualViewport;
+		if (vv.height < window.innerHeight - 120) { jawnosSearchCapsuleKbDown = 1; jawnosSearchCapsuleKbWidth = vv.width; return; }
+		if (jawnosSearchCapsuleKbDown && Math.abs(vv.width - jawnosSearchCapsuleKbWidth) < 2) {
+			jawnosSearchCapsuleKbDown = 0;
+			jawnosSearchCapsuleOpen(0);
+		}
+	});
+}
+
 $(document).ready(function () {
 	jawnosBarsApply();
 });
