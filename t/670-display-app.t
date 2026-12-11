@@ -53,6 +53,13 @@ like($landscapes->[0]->{'url'}, qr{^/images/screensavers/landscapes/},
 	'a landscape carries the URL the browser opens');
 is($landscapes->[0]->{'title'}, 'Alone in the unspoilt wilderness',
 	'and its title travels with it');
+# Each of the fifteen CC0 landscapes names its tone, so the backdrop printer need
+# not sample them; the aurora night is the only dark one.
+my %dark_still = map { $_ => 1 } qw(07-lofoten.jpg);
+foreach my $still ( @photos ) {
+	my $want = $dark_still{$still->{'file'} // ''} ? 'dark' : 'light';
+	is($still->{'tone'} // '', $want, ($still->{'file'} // '') . " names a $want tone");
+}
 my ($aurora) = grep { $_->{'file'} eq 'aurora-dark.svg' } @{$landscapes};
 ok($aurora, 'the generated art is in the catalog');
 is($aurora->{'tone'}, 'dark', 'a dark picture says so');
