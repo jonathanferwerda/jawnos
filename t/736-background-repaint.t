@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/backgroundprinter.js
+# tests-for: public/js/chunks/backgroundprinter.js
 # covers:    a same-picture poll leaves the backdrop canvas alone. The painter
 #            used to assign canvas.width/height (which clears the backing store)
 #            before its same-picture early return, so every appointment_viewer
@@ -18,7 +18,7 @@ chomp $node if defined $node;
 plan skip_all => 'node is not installed' unless $node && -x $node;
 
 my $harness = "$FindBin::Bin/736-background-repaint-harness.js";
-my $out = `$node $harness $repo/public/js/manager/backgroundprinter.js 2>&1`;
+my $out = `$node $harness $repo/public/js/chunks/backgroundprinter.js 2>&1`;
 my $result = eval { decode_json($out) };
 ok(ref $result eq 'HASH', 'the harness answered JSON')
 	or diag($out);

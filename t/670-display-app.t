@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Name.pm lib/JawnOS/Domain/Contrast.pm perl/subroutines.pl lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_display_app.pm lib/JawnOS/Routes/manager_display_app.pm lib/JawnOS/Manager/Core1_tables_hooks.pm lib/JawnOS/Routes.pm lib/JawnOS/Controller/manager_misc6.pm templates/apps/display.html.ep templates/display/device_picker.html.ep templates/configure/misc_setting_list.html.ep templates/padlock.html.ep templates/start_menu/start_menu.html.ep public/js/manager/display.js public/js/manager/display/ public/js/manager/backgroundprinter.js public/js/manager/desk.js public/js/screensaver.js public/js/manager/manager/07_timeshift.js public/images/wallpapers/ perl/help/topics_apps.pl perl/help/topics_features.pl
+# tests-for: lib/JawnOS/Domain/Name.pm lib/JawnOS/Domain/Contrast.pm perl/subroutines.pl lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_display_app.pm lib/JawnOS/Routes/manager_display_app.pm lib/JawnOS/Manager/Core1_tables_hooks.pm lib/JawnOS/Routes.pm lib/JawnOS/Controller/manager_misc6.pm templates/apps/display.html.ep templates/display/device_picker.html.ep templates/configure/misc_setting_list.html.ep templates/padlock.html.ep templates/start_menu/start_menu.html.ep public/js/manager/display.js public/js/manager/display/ public/js/chunks/backgroundprinter.js public/js/manager/desk.js public/js/screensaver.js public/js/manager/manager/07_timeshift.js public/images/wallpapers/ perl/help/topics_apps.pl perl/help/topics_features.pl
 # covers:    The Display app: a misc setting reads the device row first, then its
 #            class, then the house row; the wallpaper catalog and pick; and the
 #            route, help, menu and script wiring.
@@ -202,7 +202,7 @@ like($restore_js, qr/MutationObserver/, 'a window inserted later binds when it a
 like($display_js, qr/typeof signatorial/, 'the bind falls back to the page signatorial');
 like($picker_js, qr/find\('option'\).*remove/, 'a rebind clears the old remote options');
 
-my $printer = read_file("$repo/public/js/manager/backgroundprinter.js");
+my $printer = read_file("$repo/public/js/chunks/backgroundprinter.js");
 like($printer, qr{/file_open\?file=}, 'the backdrop painter can draw a house file');
 like($printer, qr{wallpaper\['kind'\]}, 'and reads the wallpaper pick');
 

@@ -2,22 +2,17 @@
 // the header band, the press that opens a window, and the resize watcher a
 // drawn chart registers with so a panel or window resize redraws it.
 //
-// This file stays in the core bundle. The six canvas printers (timeline,
-// calendar, leaderboard, continent, clockface, narrator) load as one lazy
-// chunk, but the desk draws without them: its background fallback paints the
-// header and hangs the clothesline, and the rail's hit test and press live
-// here. So the header band, its height, the hit-area list and the press that
-// opens a window are all where a desk-only page already has them.
-
-// The band above the clothesline is gone - the scope and the desk's birthday
-// went with it - so nothing is reserved there unless a taskbar has taken the
-// top edge; taskbar.js measures that and writes it back here.
-var headerHeight = 0;
-
-// The hit areas the printers push and the clothesline reads: [left, top,
-// right, bottom, row]. The chunk re-initialises it when it loads, before the
-// first draw; a desk page keeps this one and only ever holds clothes.
-var appPosition = [];
+// This is a swappable classic chunk, not core. It registers a factory through
+// jawnosChunkRegister (from backgroundprinter.js, the last file in the chunk)
+// and the host mounts it; a `chunks` revision then tears the old instance down
+// and runs the new one without reloading the page. Everything this file binds
+// goes through the host's tracked ctx, so a swap cannot leave a handler behind.
+//
+// Core code still reaches the functions here before the chunk has loaded
+// (desk.js paints its wallpaper, inventory and budget register a resize watch,
+// the layout printers print the header) through the %manager_app_entry stubs
+// that lazy.js installs. headerHeight and appPosition are the two values core
+// owns outright (printer_state.js); this file reads and fills them.
 
 function headerPrinter(ctx,appts,title) {
 	var canvas = document.getElementById(title.toLowerCase());
@@ -58,10 +53,16 @@ function headerPrinter(ctx,appts,title) {
 	reservedSpots['header'] = Math.max(0, headerHeight - 4);
 }
 
-// The canvas press that opens a window. It lives here, in the core bundle,
-// because the desk draws its rail without ever loading the layout chunk; the
-// printer canvases answer through the same handlers when they are drawn.
-$(document).on('click', '.background', function (e) {
+// ---------------------------------------------------------------------------
+// The canvas press
+//
+// The press that opens a window lives here, not in a printer: the desk draws its
+// rail without ever loading the layout chunk. The handlers are bound by
+// printerBackgroundBind() from the chunk's mount, through the tracked ctx, so a
+// swap removes them before the new script runs.
+// ---------------------------------------------------------------------------
+
+function printerBackgroundClick(e) {
 	// a mouse grab that moved the timeline ends with a click; it is not a
 	// selection of whatever the pointer happened to stop on
 	if (clothesLinePos['dragged']) {
@@ -167,14 +168,14 @@ $(document).on('click', '.background', function (e) {
 
 	$('.search_results').hide();
 
-});
+}
 
-$(document).on('dblclick', '.background', function() {
+function printerBackgroundDblClick() {
 	// back to the present, the same thing the now button does
 	nowResetter();
-});
+}
 
-$(document).on('mousemove', '.background', function(e) {
+function printerBackgroundMouseMove(e) {
 	var scroll = $(document).scrollTop();
 	var x = e.clientX - numeral($(this).css('left')).value();
 	var y = (e.clientY + scroll);
@@ -195,7 +196,22 @@ $(document).on('mousemove', '.background', function(e) {
 	else {
 		$('.background').css({'cursor': 'var(--jawnos-cursor-default, default)'});
 	}
-});
+}
+
+// Bind (or, through ctx, unbind) the three .background handlers the desk and a
+// canvas view both answer. The host passes its tracked ctx; the direct branch is
+// only a harness without one, and a mount is never called twice on one ctx.
+function printerBackgroundBind(ctx) {
+	if (ctx && typeof ctx.on === 'function') {
+		ctx.on(document, 'click', '.background', printerBackgroundClick);
+		ctx.on(document, 'dblclick', '.background', printerBackgroundDblClick);
+		ctx.on(document, 'mousemove', '.background', printerBackgroundMouseMove);
+		return;
+	}
+	$(document).on('click', '.background', printerBackgroundClick);
+	$(document).on('dblclick', '.background', printerBackgroundDblClick);
+	$(document).on('mousemove', '.background', printerBackgroundMouseMove);
+}
 
 // ---------------------------------------------------------------------------
 // Canvas resizes
@@ -208,11 +224,19 @@ $(document).on('mousemove', '.background', function(e) {
 // into the observer - and a window.resize listener covers a browser without one.
 // A redraw is skipped while the panel is hidden and when the CSS size has not
 // changed, so a re-render or a draw that does not resize costs nothing.
+//
+// The observer and the window listener belong to the chunk's tracked ctx, so a
+// swap disconnects them. The chart list itself is carried across the swap as the
+// instance's state (jawnosChunkApply hands it to the next mount), and mount
+// reattaches the observer to every parent still on the page.
 var jawnosCanvasCharts = [];
 var jawnosCanvasParents = [];
 var jawnosCanvasObserver = null;
 var jawnosCanvasResizeTimer = 0;
 var jawnosCanvasWindowWatched = false;
+// The tracked ctx mount installs. Null until the chunk is mounted (the direct
+// fallback above is for a harness), and cleared again by destroy().
+var jawnos_canvas_ctx = null;
 
 function jawnosCanvasMeasure(canvas) {
 	var box = canvas.getBoundingClientRect();
@@ -270,6 +294,26 @@ function jawnosCanvasSchedule() {
 	jawnosCanvasResizeTimer = setTimeout(jawnosCanvasRedraw, 80);
 }
 
+// Attach the observer (and the window fallback) through the tracked ctx the
+// first time a draw needs them.
+function jawnosCanvasWatchStart() {
+	if (typeof ResizeObserver === 'function' && !jawnosCanvasObserver) {
+		jawnosCanvasObserver = new ResizeObserver(function() { jawnosCanvasSchedule(); });
+		if (jawnos_canvas_ctx && typeof jawnos_canvas_ctx.observe === 'function') {
+			jawnos_canvas_ctx.observe(jawnosCanvasObserver);
+		}
+	}
+	if (!jawnosCanvasWindowWatched && window.addEventListener) {
+		if (jawnos_canvas_ctx && typeof jawnos_canvas_ctx.listen === 'function') {
+			jawnos_canvas_ctx.listen(window, 'resize', jawnosCanvasSchedule);
+		}
+		else {
+			window.addEventListener('resize', jawnosCanvasSchedule);
+		}
+		jawnosCanvasWindowWatched = true;
+	}
+}
+
 // A draw calls this with the callback that paints it. The same canvas element
 // keeps one record, so re-rendering a panel never stacks a second observer; the
 // callback is replaced with the latest one, which carries the current data.
@@ -285,19 +329,39 @@ function jawnosCanvasResizeWatch(canvas, draw) {
 	var size = jawnosCanvasMeasure(canvas);
 	chart.wide = size.wide;
 	chart.tall = size.tall;
-	if (typeof ResizeObserver === 'function') {
-		if (!jawnosCanvasObserver) {
-			jawnosCanvasObserver = new ResizeObserver(function() { jawnosCanvasSchedule(); });
-		}
+	jawnosCanvasWatchStart();
+	if (typeof ResizeObserver === 'function' && jawnosCanvasObserver) {
 		var parent = canvas.parentNode;
 		if (parent && jawnosCanvasParents.indexOf(parent) < 0) {
 			jawnosCanvasParents.push(parent);
 			jawnosCanvasObserver.observe(parent);
 		}
 	}
-	if (!jawnosCanvasWindowWatched && window.addEventListener) {
-		window.addEventListener('resize', jawnosCanvasSchedule);
+	jawnosCanvasPrune();
+}
+
+// A swap re-runs this file, so the chart list a mount received from the old
+// instance is put back before anything else draws: every chart whose canvas is
+// still on the page keeps its redraw.
+function jawnosCanvasRestore(ctx, state) {
+	if (!state || !state.charts || !state.charts.length) { return; }
+	jawnosCanvasCharts = state.charts;
+	if (typeof ResizeObserver === 'function') {
+		jawnosCanvasObserver = new ResizeObserver(function() { jawnosCanvasSchedule(); });
+		if (ctx && typeof ctx.observe === 'function') { ctx.observe(jawnosCanvasObserver); }
+		for (var i = 0; i < jawnosCanvasCharts.length; i++) {
+			var chart = jawnosCanvasCharts[i];
+			if (!chart || !jawnosCanvasConnected(chart.canvas)) { continue; }
+			var parent = chart.canvas.parentNode;
+			if (parent && jawnosCanvasParents.indexOf(parent) < 0) {
+				jawnosCanvasParents.push(parent);
+				jawnosCanvasObserver.observe(parent);
+			}
+		}
+	}
+	if (window.addEventListener) {
+		if (ctx && typeof ctx.listen === 'function') { ctx.listen(window, 'resize', jawnosCanvasSchedule); }
+		else { window.addEventListener('resize', jawnosCanvasSchedule); }
 		jawnosCanvasWindowWatched = true;
 	}
-	jawnosCanvasPrune();
 }

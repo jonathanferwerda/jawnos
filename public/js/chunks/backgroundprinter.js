@@ -7,6 +7,11 @@
 // entry), with plain meaning the theme's own paint. Older payloads still carry
 // `__specs.backgrounds` and a random `__specs.background`, which is the house
 // path this file has always drawn.
+//
+// This file is the second half of the swappable displaypaint chunk; the shared
+// header, press and resize watch live in printer_common.js beside it. Core and
+// other chunks reach backgroundPrinter through the %manager_app_entry stub until
+// the chunk mounts.
 
 var currentBackground;
 function backgroundPrinter(appts,respons) {
@@ -175,4 +180,36 @@ function backgroundFallback(ctx, appts, respons, canvas) {
 	backgroundCanvasSize(canvas, false);
 	headerPrinter(ctx, appts, 'background');
 	clotheslineHanger(respons ? respons.clothesline : undefined);
+}
+
+// ---- the swappable factory -------------------------------------------------
+// This painter and printer_common's header, press and resize watch are one
+// classic chunk, so they register one factory. mount() binds the .background
+// handlers through the host's tracked ctx and reattaches the resize watch to any
+// chart a previous instance left behind; destroy() clears the debounce timer and
+// drops the ctx reference. A `chunks` refresh can then run the new script
+// without doubling a handler or losing a chart's redraw.
+//
+// The guard keeps the file runnable on its own (t/736 evals just this file in a
+// fake DOM), where there is no chunk host to register with.
+if (typeof jawnosChunkRegister === 'function') {
+	jawnosChunkRegister('displaypaint', {
+		mount: function (root, ctx, props, state) {
+			jawnos_canvas_ctx = ctx;
+			if (state && typeof state === 'object' && state.background !== undefined) {
+				currentBackground = state.background;
+			}
+			jawnosCanvasRestore(ctx, state);
+			printerBackgroundBind(ctx);
+			return {
+				getState: function () {
+					return { charts: jawnosCanvasCharts, background: currentBackground };
+				},
+				destroy: function () {
+					if (jawnosCanvasResizeTimer) { clearTimeout(jawnosCanvasResizeTimer); jawnosCanvasResizeTimer = 0; }
+					jawnos_canvas_ctx = null;
+				}
+			};
+		}
+	});
 }

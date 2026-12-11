@@ -123,6 +123,7 @@ our @manager_bundle_files = qw(
 	/js/universal.js
 	/js/manager/lazy.js
 	/js/manager/widget_host.js
+	/js/manager/printer_state.js
 	/js/manager/stored.js
 	/js/manager/screen_sources.js
 	/js/manager/game_session.js
@@ -153,13 +154,13 @@ our @manager_bundle_files = qw(
 	/js/manager/chat.js
 	/js/manager/junderground.js
 	/js/manager/pen.js
-	/js/manager/printer_common.js
+	/js/chunks/printer_common.js
 	/js/manager/clockfaceprinter.js
 	/js/manager/leaderboardprinter.js
 	/js/manager/calendarprinter.js
 	/js/manager/continentprinter.js
 	/js/manager/timelineprinter.js
-	/js/manager/backgroundprinter.js
+	/js/chunks/backgroundprinter.js
 	/js/manager/taskbar.js
 	/js/manager/taskbar_edit.js
 	/js/manager/taskbar_panel.js
@@ -259,6 +260,13 @@ our %manager_app_scripts = (
 	# and the host mounts it, so an edit under public/js/chunks/ swaps in place
 	# instead of reloading the page. Its parts live in public/js/chunks/assistant/.
 	assistant       => [qw(/js/chunks/assistant.js)],
+	# The desk's wallpaper fallback, the header band, the press that opens a
+	# window and the canvas resize watch are one swappable classic chunk: both
+	# files live under public/js/chunks/, register a factory through the chunk
+	# host, and bind every handler through its tracked ctx. A `chunks` revision
+	# swaps them in place instead of reloading core. The desk asks for the chunk
+	# at ready (lazy.js); a canvas layout asks for it before the printers run.
+	displaypaint    => [qw(/js/chunks/printer_common.js /js/chunks/backgroundprinter.js)],
 	# Music's Audio drawer reuses the Studio's browser effect builders, so the
 	# rack works on the browser audio path too. Only that part is loaded, and
 	# only when the rack first has an effect on (see musicRackApply).
@@ -311,6 +319,11 @@ our %manager_app_entry = (
 	# page mode, Help's own conversation, the Companion, a start-menu refresh).
 	# lazy.js installs a stub for each; the chunk's real definition replaces it.
 	assistant       => [qw(assistantOpen assistantAsk assistantAskFresh assistantOpenConversation assistantRestoreConversation assistantConversationOn assistantConversationListen assistantSpeak assistantIconInitializer assistantAppOpen assistantChatAdd assistantConfirmRequired assistantConfirmDeleteRequired assistantSpawn assistantTopicFor assistantConversation assistantLastUserLine assistantGrowInput assistantOpenPanel)],
+	# Core and other chunks reach the moved display functions before the chunk
+	# arrives: desk.js paints the wallpaper fallback, inventory/budget register a
+	# canvas resize watch, and a layout printer prints the header. lazy.js installs
+	# a stub for each; the chunk's real definition replaces it.
+	displaypaint    => [qw(backgroundPrinter headerPrinter jawnosCanvasResizeWatch)],
 	synth           => [qw(pianoInit)],
 	studio          => [qw(studioInit)],
 	marker          => [qw(markerInit)],
@@ -373,10 +386,11 @@ our %manager_toggle_apps = (
 # not one of these views, so it never draws with them and must not pay their
 # parse: they arrive as one minified /js/manager/layout.js chunk at boot for a
 # canvas layout, and the first calculator() draw waits for it (see lazy.js).
-# printer_common.js and backgroundprinter.js stay core on purpose - the desk's
-# wallpaper fallback prints the header and hangs the clothesline, and the rail's
-# hit test and window-opening press live there too, all without ever loading
-# this chunk.
+# printer_common.js and backgroundprinter.js are the displaypaint chunk above,
+# not layout files: the desk's wallpaper fallback prints the header and hangs
+# the clothesline, and the rail's hit test and window-opening press live there
+# too, so both sides load that chunk first (jawnosLoadLayout asks for it before
+# the printers run).
 our @manager_layout_files = qw(
 	/js/manager/clockfaceprinter.js
 	/js/manager/leaderboardprinter.js

@@ -1,4 +1,4 @@
-# tests-for: templates/apps/clock/machine.html.ep public/js/manager/keyboard/02_music_and_handlers.js public/js/manager/taskbar.js public/js/manager/printer_common.js public/js/manager/leaderboardprinter.js public/js/manager/clothesline/01_timeline.js lib/JawnOS/Controller/manager_misc6.pm public/js/manager/manager/07_timeshift.js
+# tests-for: templates/apps/clock/machine.html.ep public/js/manager/keyboard/02_music_and_handlers.js public/js/manager/taskbar.js public/js/chunks/printer_common.js public/js/manager/leaderboardprinter.js public/js/manager/clothesline/01_timeline.js lib/JawnOS/Controller/manager_misc6.pm public/js/manager/manager/07_timeshift.js
 # covers:    A fresh browser starts on the desk with the time machine on All,
 #            15 minutes and a 3 s interval, and the header and taskbar clocks
 #            tick every second unless the view is held on one moment.
@@ -29,7 +29,7 @@ my $root    = repo_root();
 my $keyboard = read_file("$root/templates/apps/clock/machine.html.ep");
 my $maker    = read_file("$root/public/js/manager/keyboard/02_music_and_handlers.js");
 my $taskbar  = read_file("$root/public/js/manager/taskbar.js");
-my $header   = read_file("$root/public/js/manager/printer_common.js");
+my $header   = read_file("$root/public/js/chunks/printer_common.js");
 my $board    = read_file("$root/public/js/manager/leaderboardprinter.js");
 my $timeline = read_file("$root/public/js/manager/clothesline/01_timeline.js");
 my $viewer   = read_file("$root/lib/JawnOS/Controller/manager_misc6.pm");
@@ -128,7 +128,7 @@ if ($node && -x $node) {
 	for my $file (qw(
 		public/js/manager/keyboard/02_music_and_handlers.js
 		public/js/manager/taskbar.js
-		public/js/manager/printer_common.js
+		public/js/chunks/printer_common.js
 		public/js/manager/leaderboardprinter.js
 		public/js/manager/clothesline/01_timeline.js
 	)) {

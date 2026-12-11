@@ -1,6 +1,7 @@
-// headerPrinter, headerHeight and appPosition are in printer_common.js: the
-// desk's background fallback and clothesline need them without loading this
-// lazy chunk.
+// headerPrinter lives in the displaypaint chunk (public/js/chunks/
+// printer_common.js) and headerHeight/appPosition in the core printer_state.js:
+// the desk's background fallback and clothesline need the values without
+// loading this lazy chunk.
 function leaderboardPrinter(appts) {
 	appPosition = [];
 	var lineHeight = 30;

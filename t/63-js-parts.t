@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Controller/js_misc.pm lib/JawnOS/Domain/Format.pm lib/JawnOS/Manager.pm lib/JawnOS/Manager/Core1_tables_hooks.pm lib/JawnOS/Manager/Part08.pm lib/JawnOS/Routes/js_misc.pm public/js/manager/ public/js/universal.js templates/
+# tests-for: lib/JawnOS/Controller/js_misc.pm lib/JawnOS/Domain/Format.pm lib/JawnOS/Manager.pm lib/JawnOS/Manager/Core1_tables_hooks.pm lib/JawnOS/Manager/Part08.pm lib/JawnOS/Routes/js_misc.pm public/js/manager/ public/js/chunks/ public/js/universal.js templates/
 # covers:    A big browser script keeps its old path as an index (its first part) and puts the rest in a folder of the same...
 
 use strict;
@@ -348,15 +348,19 @@ like($routes, qr{'/js/manager/layout\.js'.*action_7409}s, 'the layout chunk rout
 
 my %core_set = map { $_ => 1 } @core;
 ok(!$core_set{'/js/manager/timelineprinter.js'}, 'the timeline printer is not in the core bundle');
-ok($core_set{'/js/manager/printer_common.js'}, 'the shared header and hit areas stay core');
-ok($core_set{'/js/manager/backgroundprinter.js'}, 'the desk wallpaper printer stays core');
+ok(!$core_set{'/js/chunks/printer_common.js'},
+	'the shared header and hit areas are a swappable chunk, not core');
+ok(!$core_set{'/js/chunks/backgroundprinter.js'},
+	'the desk wallpaper printer is a swappable chunk, not core');
+ok($core_set{'/js/manager/printer_state.js'},
+	'the two shared canvas values stay core so a desk page can read them at boot');
 
-# The press that opens a window from a canvas control has to be in the core
-# bundle: the desk draws its rail without ever requesting the layout chunk, so a
-# press left in a printer is dead there and the rail's buttons do nothing.
-my $common = read_file("$root/public/js/manager/printer_common.js");
-like($common, qr/\$\(document\)\.on\('click', '\.background'/,
-	'the canvas press that opens a window is core');
+# The press that opens a window from a canvas control moved with the chunk it
+# belongs to. It binds through the host's tracked ctx, so a `chunks` refresh
+# removes the old handlers before the new script runs - no doubled press.
+my $common = read_file("$root/public/js/chunks/printer_common.js");
+like($common, qr/ctx\.on\(document, 'click', '\.background', printerBackgroundClick\)/,
+	'the canvas press that opens a window binds through the chunk ctx');
 like($common, qr/appointmentGrabber\(o\[4\]\['name'\],timestamp,grab_source\);/,
 	'and it reaches the window opener with the source it was given');
 like($common, qr/'clothesline' : undefined/, 'a rail garment names the clothesline source');

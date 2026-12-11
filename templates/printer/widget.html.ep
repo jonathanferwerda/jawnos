@@ -66,6 +66,10 @@
 		var jawnos_clock_timezone = '';
 		var device = '';
 		var signatorial = '';
+		// The manager's lazy-app map. The printers need headerPrinter and the shared
+		// canvas state from the displaypaint chunk, so lazy.js loads that chunk (and
+		// its registered factory) before it injects the layout script.
+		var jawnos_app_scripts = <%== encode_json(\%Manager::manager_app_scripts) %>;
 		window.jawnos_lang = window.jawnos_lang || {};
 		window.jawnos_lang_code = 'en';
 		window.jawnos_lang_dir = 'ltr';

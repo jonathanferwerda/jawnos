@@ -1,4 +1,4 @@
-// Run public/js/manager/backgroundprinter.js in a tiny fake DOM and report how
+// Run public/js/chunks/backgroundprinter.js in a tiny fake DOM and report how
 // many times the backdrop canvas was cleared/drawn on three calls: the first
 // picture, the same picture again, and a different picture. The same-picture
 // call must not clear or redraw: assigning canvas.width/height clears the

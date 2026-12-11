@@ -1,4 +1,4 @@
-# tests-for: database/schema.sql lib/JawnOS/Domain/Migrations.pm lib/JawnOS/Domain/Hang.pm lib/JawnOS/Domain/Sync.pm lib/JawnOS/Controller/manager_misc7.pm public/js/manager/printer_common.js perl/Alarm.pl lib/JawnOS/Domain/Loader.pm scripts/clothesline_audit.pl
+# tests-for: database/schema.sql lib/JawnOS/Domain/Migrations.pm lib/JawnOS/Domain/Hang.pm lib/JawnOS/Domain/Sync.pm lib/JawnOS/Controller/manager_misc7.pm public/js/chunks/printer_common.js perl/Alarm.pl lib/JawnOS/Domain/Loader.pm scripts/clothesline_audit.pl
 # covers:    clothesline_opens records one row per pill opened from the rail: the
 #            app, the moment, and the head position the person was looking at, so
 #            the audit can pair shown with taken (the press is an appointment
@@ -164,7 +164,7 @@ my $controller = read_file("$root/lib/JawnOS/Controller/manager_misc7.pm");
 like($controller, qr/&subs::clothesline_open_record\(/, 'the centre view records a clothesline open');
 like($controller, qr/eq 'clothesline'/, 'only the clothesline source is recorded');
 
-my $js = read_file("$root/public/js/manager/printer_common.js");
+my $js = read_file("$root/public/js/chunks/printer_common.js");
 like($js, qr/'clothesline' : undefined/, 'a clicked garment names the clothesline as its source');
 like($js, qr/appointmentGrabber\(o\[4\]\['name'\],timestamp,grab_source\)/,
 	'and the source reaches the window opener');

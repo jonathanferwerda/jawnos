@@ -59,12 +59,12 @@ function jawnosAppIsChunk(app) {
 	return true;
 }
 
-function jawnosLoadApp(app, callback) {
+function jawnosLoadApp(app, callback, onfail) {
 	if (jawnosAppIsLoaded(app)) {
 		if (typeof callback === 'function') { callback(); }
 		return;
 	}
-	jawnos_load_queue.push({ app: app, callback: callback });
+	jawnos_load_queue.push({ app: app, callback: callback, onfail: onfail });
 	jawnosLoadPump();
 }
 
@@ -100,6 +100,11 @@ function jawnosLoadPump() {
 		jawnos_load_busy = false;
 		delete jawnos_toggle_pending[job.app];
 		console.error('jawnos: could not load scripts for ' + job.app + ' (' + key + ')');
+		// A caller that chains (the layout chunk behind the paint chunk) needs to
+		// know the load failed so it can retry rather than wait forever.
+		if (typeof job.onfail === 'function') {
+			try { job.onfail(); } catch (error) { console.error('jawnos: lazy app fail handler ' + job.app, error); }
+		}
 		jawnosLoadPump();
 	};
 	if (jawnosAppIsChunk(job.app) && typeof jawnosChunkMount === 'function') {
@@ -137,6 +142,11 @@ function jawnosCall(job) {
 // chunk executes after the core has handed the dock and taskbar to the parser.
 // The first calculator() draw waits for it (see the gate below), so no view
 // draws with a printer missing; the desk skips the request entirely.
+//
+// The printers call headerPrinter and share headerHeight/appPosition with the
+// displaypaint chunk, so that chunk is loaded first: on a desk it is the only
+// part asked for, and a canvas layout waits for it before injecting the layout
+// script.
 var jawnos_layout_loaded = false;
 var jawnos_layout_busy = false;
 var jawnos_layout_waiting = [];
@@ -157,6 +167,18 @@ function jawnosLoadLayout(callback) {
 	if (typeof callback === 'function') { jawnos_layout_waiting.push(callback); }
 	if (jawnos_layout_busy) { return; }
 	jawnos_layout_busy = true;
+	// The paint chunk first: its header, press and resize watch are what the
+	// printers below call. A failed load drops the waiters and lets the next poll
+	// (or the calculator gate) try again, exactly like the layout route's own
+	// onerror.
+	jawnosLoadApp('displaypaint', jawnosLoadLayoutScript, function () {
+		jawnos_layout_busy = false;
+		jawnos_layout_waiting = [];
+		console.error('jawnos: could not load the display paint chunk');
+	});
+}
+
+function jawnosLoadLayoutScript() {
 	var script = document.createElement('script');
 	script.src = '/js/manager/layout.js';
 	script.async = true;
@@ -180,14 +202,16 @@ function jawnosLoadLayout(callback) {
 	document.head.appendChild(script);
 }
 
-// Start the chunk as the core bundle runs, so a canvas layout's first draw is a
-// wait for bytes already on their way. A fresh page and the desk start nothing.
-if (jawnosLayoutWanted()) { jawnosLoadLayout(); }
-
 // The first calculator() draw may not run before the printers are here. The
 // wrapper is installed at ready (the core has defined calculator by then) and
 // re-reads the layout on every call, so a page that settles on the desk passes
 // straight through and one that switches to a canvas view loads the chunk first.
+//
+// The same ready pass starts the displaypaint chunk: a canvas layout loads it
+// ahead of the layout script (jawnosLoadLayout does), while a desk page has no
+// layout chunk and asks for the paint chunk itself. That is deliberately at
+// ready, not here - widget_host.js (which owns jawnosChunkMount) is parsed after
+// this file, and the chunk must go through the host to stay swappable.
 (function () {
 	function gate() {
 		var real = window.calculator;
@@ -200,7 +224,11 @@ if (jawnosLayoutWanted()) { jawnosLoadLayout(); }
 		wrapper.jawnos_layout_gate = true;
 		window.calculator = wrapper;
 	}
-	$(function () { gate(); });
+	$(function () {
+		gate();
+		if (jawnosLayoutWanted()) { jawnosLoadLayout(); }
+		else { jawnosPrefetchApp('displaypaint'); }
+	});
 })();
 
 // The first click on a lazy app's icon, before its script is there. Returns the

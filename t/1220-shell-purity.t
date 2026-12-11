@@ -9,7 +9,6 @@
 # tests-for: public/js/manager/clothesline.js public/js/manager/stored.js public/js/manager/screen_sources.js
 # tests-for: public/js/manager/game_session.js public/js/manager/keyboard.js public/js/manager/keyboard/01_side_dock.js
 # tests-for: public/js/manager/remote_input.js public/js/manager/text_editor_variables.js
-# tests-for: public/js/manager/printer_common.js public/js/manager/backgroundprinter.js
 # tests-for: public/js/manager/window_share_host.js public/js/pm.js
 # covers:    The shell boundary from docs/refresh-roadmap.md. A shell file may
 #            not name an app's symbols: a thejawn/assistant identifier, an
@@ -56,8 +55,6 @@ my @SHELL_FILES = qw(
 	public/js/manager/keyboard/01_side_dock.js
 	public/js/manager/remote_input.js
 	public/js/manager/text_editor_variables.js
-	public/js/manager/printer_common.js
-	public/js/manager/backgroundprinter.js
 	public/js/manager/window_share_host.js
 	public/js/pm.js
 );
@@ -161,9 +158,6 @@ my %ALLOWED = (
 	],
 	'public/js/manager/keyboard.js' => [
 		[ qr/\A\.folders_dialog_title\z/, 'keyboard help names the shared folders dialog title' ],
-	],
-	'public/js/manager/printer_common.js' => [
-		[ qr/\Aclock_(?:in_bar|stamp|stationary)\z/, 'not the Clock app: print-time variables and clock-anchor calls' ],
 	],
 );
 

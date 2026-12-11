@@ -757,7 +757,7 @@ $topic{'packages'} = {
 
 $topic{'display'} = {
 		title => 'Display', category => 'apps', app => 'display',
-		templates => [ 'templates/apps/display.html.ep', 'templates/display/device_picker.html.ep', 'public/js/manager/display.js', 'public/js/manager/display/01_device_picker.js', 'public/js/manager/display/02_wallpaper.js', 'public/js/manager/display/03_screensaver.js', 'public/js/manager/display/04_zoom.js', 'public/js/manager/backgroundprinter.js' ],
+		templates => [ 'templates/apps/display.html.ep', 'templates/display/device_picker.html.ep', 'public/js/manager/display.js', 'public/js/manager/display/01_device_picker.js', 'public/js/manager/display/02_wallpaper.js', 'public/js/manager/display/03_screensaver.js', 'public/js/manager/display/04_zoom.js', 'public/js/chunks/backgroundprinter.js' ],
 		controls => [ 'Me', 'Wallpaper', 'Follow theme', 'Plain', 'Shuffle', 'Landscapes', 'Buildings', 'People', 'Cityscapes', 'Underwater', 'Animals', 'Astronomy', 'Paintings', 'Cartoons', 'Technology', 'Wallpapers', 'House', 'Opacity', 'Shuffle changes every', 'Screensaver', 'Screensaver style', 'Screensaver in Manager', 'Preview', 'Zoom', 'This device' ],
 		verified => '2026-12-09',
 		summary => 'Choose the desk picture, the screensaver and the display zoom for this device, a device class, or a remote machine.',

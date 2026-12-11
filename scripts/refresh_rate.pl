@@ -35,8 +35,6 @@ my @SHELL_FILES = qw(
 	/js/manager/dialog.js
 	/js/manager/manager.js
 	/js/manager/windows.js
-	/js/manager/printer_common.js
-	/js/manager/backgroundprinter.js
 	/js/manager/notifications_toast.js
 	/js/manager/shell_layout.js
 	/js/manager/shell_workspaces.js

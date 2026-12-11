@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/printer_common.js public/js/manager/inventory.js public/js/manager/inventory/01_charts_evaluation.js public/js/manager/budget.js public/js/manager/budget/02_runway.js
+# tests-for: public/js/chunks/printer_common.js public/js/manager/inventory.js public/js/manager/inventory/01_charts_evaluation.js public/js/manager/budget.js public/js/manager/budget/02_runway.js
 # covers:    A chart canvas keeps the pixel size it was drawn at, so resizing the
 #            browser window or a panel inside the desk stretched it. The shared
 #            jawnosCanvasResizeWatch helper observes the canvas's parent (never
@@ -16,7 +16,7 @@ use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use RepoSource qw(js_source);
 
-my $shared = js_source('public/js/manager/printer_common.js');
+my $shared = js_source('public/js/chunks/printer_common.js');
 my $inventory = js_source('public/js/manager/inventory.js');
 my $budget = js_source('public/js/manager/budget.js');
 
