@@ -35,20 +35,7 @@
 		color: var(--ink);
 		font-size: 14px;
 	}
-	.display_head { display: flex; flex-direction: column; gap: 2px; }
-	.display_head h2 { margin: 0; font-size: 18px; }
 	.display_device_bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-	.display_device_tabs { margin: 0; padding: 0; }
-	.display_device_tab {
-		border: 1px solid var(--line);
-		background: var(--panel-2, var(--panel));
-		color: var(--ink);
-		border-radius: calc(var(--jawnos-corner, 12px) * .5);
-		padding: 4px 10px;
-		font: inherit;
-		cursor: var(--jawnos-cursor-pointer, pointer);
-	}
-	.display_device_tab.selected { border-color: var(--accent, #3b7ddd); box-shadow: 0 0 0 1px var(--accent, #3b7ddd); font-weight: 600; }
 	.display_device_note { font-size: 12px; opacity: .7; }
 	.display_machine_pick { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 	.display_machine_label { opacity: .8; }
@@ -60,8 +47,18 @@
 		color: var(--ink);
 		font: inherit;
 	}
-	.display_device_bar.display_remote .display_device_tab { opacity: .5; }
 	.display_device_bar.display_remote .display_device_note { opacity: 1; font-weight: 600; }
+	.display_pills { display: flex; flex-wrap: wrap; gap: 6px; }
+	.display_pill {
+		border: 1px solid var(--line);
+		background: var(--panel-2, var(--panel));
+		color: var(--ink);
+		border-radius: 999px;
+		padding: 6px 14px;
+		font: inherit;
+		cursor: var(--jawnos-cursor-pointer, pointer);
+	}
+	.display_pill.selected { border-color: var(--accent, #3b7ddd); box-shadow: 0 0 0 1px var(--accent, #3b7ddd); font-weight: 600; }
 	.display_cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-items: start; }
 	.display_card {
 		border: 1px solid var(--line);
@@ -142,16 +139,17 @@
 	.display_empty { font-size: 12px; opacity: .65; }
 </style>
 
-<div class="display_head">
-	<h2><%= &subs::lang('display.title') %></h2>
-	<p class="display_note"><%= &subs::ui('Choose the desk picture, the screensaver and the zoom for one device. Changes save as you make them.') %></p>
-</div>
-
 <%= include 'display/device_picker', devices => \@devices, signatorial => $me, current => $selected %>
+
+<div class="display_pills" role="tablist">
+	<button type="button" class="display_pill selected" data-pill="wallpaper" role="tab"><%= &subs::lang('display.wallpaper') %></button>
+	<button type="button" class="display_pill" data-pill="screensaver" role="tab"><%= &subs::lang('display.screensaver') %></button>
+	<button type="button" class="display_pill" data-pill="accessibility" role="tab"><%= &subs::ui('Accessibility') %></button>
+</div>
 
 <div class="display_cards">
 
-	<section class="display_card" data-card="wallpaper">
+	<section class="display_card" data-card="wallpaper" data-group="wallpaper">
 		<h3><%= &subs::lang('display.wallpaper') %></h3>
 		<p class="display_note"><%= &subs::ui('Pick the desk picture for this device. Follow theme uses the picture the active theme names (a dark theme names a dark picture); Landscapes are public-domain photographs; Wallpapers are pictures drawn by JawnOS; House shows the pictures in your own background catalog.') %></p>
 
@@ -248,7 +246,7 @@
 		</label>
 	</section>
 
-	<section class="display_card" data-card="screensaver">
+	<section class="display_card" data-card="screensaver" data-group="screensaver" style="display:none">
 		<h3><%= &subs::lang('display.screensaver') %></h3>
 		<p class="display_note"><%= &subs::ui('The look and the wait before the manager\'s screensaver starts. Cartoon world and Drifting logo animate; Photo slideshow shows free-licensed photographs from every wallpaper group with a short fade every ninety seconds.') %></p>
 		<label><b><%= &subs::lang('configure.screensaver_style') %></b>
@@ -267,8 +265,8 @@
 		</div>
 	</section>
 
-	<section class="display_card" data-card="zoom">
-		<h3><%= &subs::lang('display.zoom') %></h3>
+	<section class="display_card" data-card="zoom" data-group="accessibility" style="display:none">
+		<h3><%= &subs::ui('Accessibility') %></h3>
 		<p class="display_note"><%= &subs::ui('Scale the whole manager from 20% to 200%. The change previews as you drag and is saved for this device.') %></p>
 		<div class="display_slider_row">
 			<b><%= &subs::lang('display.zoom') %></b>

@@ -1,26 +1,42 @@
-<%# The Display app's device selector, shared by the three cards. The tabs are
-    the existing per-device pattern - this machine (Me) plus one tab per device
-    class - and the dropdown beside them adds a remote machine. A remote pick
+<%# The Display app's device selector, shared by the three cards. One dropdown
+    lists this machine (Me) plus one row per device class, and the remote
+    machines the server answers with are added to the same list. A remote pick
     leaves the tabs alone: every change on the page is then sent to that machine
     through /manager/display/set_remote instead of this device's own row. When
-    the server has no remote transport yet, only This device is listed. %>
+    the server has no remote transport yet, only the local devices are listed. %>
 <% my $list = $devices || []; %>
 <% my $me = $signatorial || &subs::signatorial_designer(); %>
 <% my $selected = $current || $me; %>
 <div class="display_device_bar">
-	<div class="display_device_tabs cfg-actions">
-	<% foreach my $device ( @{$list} ) { %>
-		<% next unless defined $device && length $device; %>
-		<% my $name = ($device eq $me) ? &subs::ui('Me') : &subs::format_name($device); %>
-		<button type="button" class="display_device_tab<%= $device eq $selected ? ' selected' : '' %>"
-			data-device="<%= &subs::html_text($device) %>"><%= &subs::html_text($name) %></button>
-	<% } %>
-	</div>
 	<label class="display_machine_pick">
 		<span class="display_machine_label"><%= &subs::lang('display.machine') %></span>
 		<select id="display_machine_select">
-			<option value=""><%= &subs::lang('display.this_device') %></option>
+			<% foreach my $device ( @{$list} ) { %>
+				<% next unless defined $device && length $device; %>
+				<% my $name = ($device eq $me) ? &subs::ui('Me') : &subs::format_name($device); %>
+				<option value="<%= &subs::html_text($device) %>"<%= $device eq $selected ? ' selected="selected"' : '' %>><%= &subs::html_text($name) %></option>
+			<% } %>
 		</select>
 	</label>
 	<span id="display_device_note" class="display_device_note"></span>
 </div>
+<script>
+(function () {
+	var root = document.currentScript && document.currentScript.closest('.wind');
+	if (!root) { return; }
+	// Bind once per window: the first pill becomes the painted card.
+	if (root.getAttribute('data-display-pills') === '1') { return; }
+	root.setAttribute('data-display-pills', '1');
+	var pills = root.querySelectorAll('.display_pill');
+	for (var i = 0; i < pills.length; i++) {
+		pills[i].addEventListener('click', function () {
+			var pick = this.getAttribute('data-pill');
+			for (var j = 0; j < pills.length; j++) { pills[j].classList.toggle('selected', pills[j] === this); }
+			var cards = root.querySelectorAll('.display_card[data-group]');
+			for (var k = 0; k < cards.length; k++) {
+				cards[k].style.display = (cards[k].getAttribute('data-group') === pick) ? '' : 'none';
+			}
+		});
+	}
+})();
+</script>

@@ -40,14 +40,14 @@ function displayMachinesInit(win) {
 		var s = displayView(self);
 		if (!s) { return; }
 		var key = $(this).val();
-		if (!key) {
+		var machine = displayMachines[key];
+		if (!machine) {
+			// A local device row in the same dropdown: leave any remote behind.
 			s.remote = null;
 			displaySelect(self, '.display_device_bar').removeClass('display_remote');
-			displayDeviceApply(self, s.device);
+			if (key) { displayDeviceSelect(self, key); }
 			return;
 		}
-		var machine = displayMachines[key];
-		if (!machine) { return; }
 		s.remote = machine;
 		displaySelect(self, '.display_device_bar').addClass('display_remote');
 		displayDeviceNote(self, displayRemoteNote(s));
@@ -177,6 +177,15 @@ function displayDeviceSelect(win, device) {
 		displaySelect(w, '.display_device_bar').removeClass('display_remote');
 	}
 	st.device = device;
+	// The tab list is gone; the device dropdown is the one selector, so it
+	// must show the device a tab pick (or the remote fallback) landed on.
+	var select = displaySelect(w, '#display_machine_select');
+	if (select.length && !select.find('option[value="' + device + '"]').length) {
+		var me = displaySignatorial || '';
+		var name = (device && device === me) ? displayT('Me') : device;
+		$('<option>').val(device).text(name).appendTo(select);
+	}
+	select.val(device);
 	displaySelect(w, '.display_device_tab').each(function() {
 		$(this).toggleClass('selected', $(this).attr('data-device') === device);
 	});
