@@ -420,6 +420,8 @@ our @coding_tools = (
 		desc => 'find where a helper, route, help topic or file lives with scripts/where.pl; "body":true includes the declaration body. Ask this before grepping' },
 	{ name => 'help', example => '{"action":"help","app":"coding"}',
 		desc => 'an app\'s facts from scripts/agent_help.pl: its sources, routes, tables and the tests that claim them' },
+	{ name => 'semantic', example => '{"action":"semantic","query":"where the companion chooses his usual desktop spot"}',
+		desc => 'rank the help catalogue by meaning with the house\'s Ollama embedding index; it names the topic and app a vague request is about, so help or locate the right app instead of grepping for words you do not know. It reads the index, not the code' },
 	{ name => 'write', example => '{"action":"write","path":"help.pl","content":"...the whole file..."}',
 		desc => 'write a whole file inside the repo, replacing it; give the complete new contents, not a diff' },
 	{ name => 'patch', example => '{"action":"patch","path":"help.pl","old":"the exact text","new":"its replacement"}',

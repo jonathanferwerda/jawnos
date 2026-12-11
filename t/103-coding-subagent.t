@@ -194,6 +194,8 @@ sub run_fake_job {
 			return $subagent_max if ref $arg eq 'HASH' && ($arg->{'setting'} // '') eq 'coding_subagents';
 			return 'fake-model';
 		};
+		local *subs::home = sub { my $p = shift; $p = '' unless defined $p; $p =~ s{^~}{$root}; return $p };
+		local *subs::agent_host_for = sub { q(local) };
 		local *subs::ai_role_thinking_effective = sub { '' };
 		local *subs::ai_chat_parts_with_fallback = sub {
 			my ($model, $fallback, $messages, $thinking, $role, $opt) = @_;
@@ -381,6 +383,7 @@ sub run_fake_job {
 		return { task => 'x', scope => 'read', paths => [], steps => [], touched => [] };
 	};
 	local *subs::coding_run_state_load = sub { { cancel => 1 } };
+	local *subs::rightNow = sub { 1000 };
 	my $out = &subs::coding_run_subagents(
 		[ { task => 'a', scope => 'read' }, { task => 'b', scope => 'read' } ],
 		{ run => 5, model => 'm' }
@@ -413,6 +416,8 @@ sub run_fake_job {
 			return 'fake-model';
 		};
 		local *subs::ai_role_thinking_effective = sub { '' };
+		local *subs::home = sub { my $p = shift; $p = '' unless defined $p; $p =~ s{^~}{$root}; return $p };
+		local *subs::agent_host_for = sub { q(local) };
 		local *subs::ai_chat_parts_with_fallback = sub {
 			my ($model, $fallback, $messages, $thinking, $role, $opt) = @_;
 			# The history and the instruction are two messages; a child is told
@@ -509,6 +514,8 @@ sub run_fake_job {
 			return '9' if ref $arg eq 'HASH' && ($arg->{'setting'} // '') eq 'coding_subagents';
 			return 'fake-model';
 		};
+		local *subs::home = sub { my $p = shift; $p = '' unless defined $p; $p =~ s{^~}{$root}; return $p };
+		local *subs::agent_host_for = sub { q(local) };
 		local *subs::ai_role_thinking_effective = sub { '' };
 		local *subs::ai_chat_parts_with_fallback = sub {
 			$calls++;
@@ -610,6 +617,8 @@ like($help, qr/--policy-module-out/, 'and regenerates the policy module');
 
 # --- a child's live state is additive ----------------------------------------
 {
+	no warnings 'redefine';
+	local *subs::rightNow = sub { 1000 };
 	# A finished record may carry the live fields without changing its one-line
 	# summary: the parent's transcript still reads the child's last word.
 	my $record = {

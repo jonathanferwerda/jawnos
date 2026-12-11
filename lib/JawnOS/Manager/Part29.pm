@@ -3131,6 +3131,32 @@ sub coding_execute($c, $action, $touched) {
 		$out = $coding_tool_cap->($out);
 		return $out =~ /\S/ ? $out : '(no such app)';
 	}
+	if ($a eq 'semantic') {
+		my $query = $action->{'query'} // '';
+		$query = &subs::coding_text_chars($query);
+		$query =~ s/[\x00-\x1f\x7f]//g;
+		$query =~ s/^\s+|\s+$//g;
+		return 'refused: semantic needs a "query"' unless length $query;
+		$query = substr($query, 0, 400);
+		my $limit = $action->{'limit'};
+		$limit = 8 unless defined $limit && $limit =~ /^\d+$/;
+		$limit = 1 if $limit < 1;
+		$limit = 20 if $limit > 20;
+		# The index is the help catalogue, built with the house's Ollama embed.
+		# Query it in process; a missing index or an embed outage is a plain
+		# answer, never a failed turn.
+		my $found = eval { &subs::semantic_query($query, { limit => $limit }) };
+		return 'the semantic index is unavailable here'
+			unless ref $found eq 'HASH' && $found->{'ok'};
+		my $rows = $found->{'matches'};
+		return '(no semantic matches)' unless ref $rows eq 'ARRAY' && @{$rows};
+		my $out = 'semantic (' . ($found->{'backend'} // '') . "):\n";
+		foreach my $row ( @{$rows} ) {
+			$out .= sprintf("%.3f  %s  app=%s  %s\n",
+				$row->{'score'} // 0, $row->{'id'} // '', $row->{'app'} // '', $row->{'title'} // '');
+		}
+		return $coding_tool_cap->($out);
+	}
 	if ($a eq 'patch') {
 		my $abs = coding_path($action->{'path'});
 		return 'refused: that path is outside the repo or not allowed' unless $abs;

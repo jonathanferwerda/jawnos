@@ -112,6 +112,8 @@ sub run_fake_job {
 		no warnings 'redefine';
 		local *subs::rightNow = sub { 123 };
 		local *subs::setting_grabber = sub { 'fake-model' };
+		# The job reads the conversation folder, which expands ~ through home().
+		local *subs::home = sub { my $p = shift; $p = '' unless defined $p; $p =~ s{^~}{$root}; return $p };
 		local *subs::agent_host_for = sub { q(local) };
 		local *subs::coding_run_turn_max = sub { $turn_max } if defined $turn_max;
 		local *subs::notes_status_set = sub { $note_seen = $_[0]; return 1 };
@@ -238,7 +240,7 @@ like(source('lib/JawnOS/Domain/Coding.pm'), qr/incomplete JSON action/,
 # --- the turn budget ---------------------------------------------------------
 {
 	local *subs::setting_grabber = sub { my ($a) = @_; return $a->{'setting'} eq 'coding_turns' ? '999' : undef };
-	is(&subs::coding_run_turn_max(), 200, 'a turn budget above two hundred is clamped to two hundred');
+	is(&subs::coding_run_turn_max(), 500, 'a turn budget above five hundred is clamped to five hundred');
 }
 {
 	local *subs::setting_grabber = sub { my ($a) = @_; return $a->{'setting'} eq 'coding_turns' ? '1' : undef };
@@ -507,5 +509,19 @@ like($storage_js, qr/terminalOpener\(\{ 'window_maker': 'yes', 'terminal_id':/,
 
 my $template = source('templates/apps/coding_chat.html.ep');
 like($template, qr/coding_chat_stop/, 'the panel carries the stop control');
+
+# --- the turn budget is capped at 500 --------------------------------------
+{
+	local *subs::setting_grabber = sub {
+		my ($a) = @_;
+		return '9999' if ref $a eq 'HASH' && ($a->{'setting'} // '') eq 'coding_turns';
+		return undef;
+	};
+	is(&subs::coding_run_turn_max(), 500, 'a huge coding_turns is capped at 500');
+}
+{
+	local *subs::setting_grabber = sub { return '80' };
+	is(&subs::coding_run_turn_max(), 80, 'a configured budget under the cap is used');
+}
 
 done_testing();

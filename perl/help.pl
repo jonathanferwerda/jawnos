@@ -4762,7 +4762,10 @@ Rules:
 - Work in small steps: read the file (or just the range where the symbol is),
   patch it, then run "perl -c <file>" (or a test) to check it before you commit.
 - To find where something lives, use locate (scripts/where.pl) and help
-  (scripts/agent_help.pl) before grepping. Use grep only for a literal, a string
+  (scripts/agent_help.pl) before grepping. When you cannot name the symbol or
+  the app at all, use semantic: the house's Ollama embedding index ranks the
+  help catalogue by meaning and names the topic and app, then help or locate it.
+  Use grep only for a literal, a string
   or a comment the indexes do not know. Use git for history (diff, show, blame,
   log). Use tests_for to find which tests observe a path, then test to run them.
   Keep run for a one-file "perl -c" or a script.
@@ -4797,7 +4800,9 @@ Rules:
   conversation runs in its own worktree, so after the commit ship with
   `perl scripts/land_enqueue.pl --trunk working --wait` through run; push and
   restart are refused there, and the lander runs the suite and lands the branch.
-  Commit as the subject "v<version> - <summary>" once bumped.
+  Commit as the subject "v<version> - <summary>" once bumped. Unless the task
+  says to show the change first or not to land, finish by landing it; if it does
+  say so, stop after the change and say what you would commit - do not commit.
 - When a task adds or changes a Guide capability, try jawncode first. An app
   action or a guide tool is source-first: edit perl/gb/app_actions.jawncode or
   perl/gb/guide_tools.jawncode. A cross-cutting policy capability lives in

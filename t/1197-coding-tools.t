@@ -52,7 +52,7 @@ sub must_run {
 }
 
 # --- the tool list -----------------------------------------------------------
-my %want = map { $_ => 1 } qw(grep git tests_for test locate help);
+my %want = map { $_ => 1 } qw(grep git tests_for test locate help semantic);
 my %seen;
 for my $t ( @gb::coding_tools ) {
 	next unless $want{ $t->{'name'} };
@@ -199,6 +199,24 @@ subtest 'locate and help call the repo scripts' => sub {
 		'help refuses a non-app name');
 };
 
+# --- semantic ranks the help catalogue ---------------------------------------
+subtest 'semantic ranks the help catalogue' => sub {
+	my $calls = 0;
+	local *subs::semantic_query = sub {
+		my ($q, $o) = @_;
+		$calls++;
+		return { ok => 1, backend => 'ollama',
+			matches => [ { id => 'health', app => 'health', title => 'Health', score => 0.912 } ] };
+	};
+	my $got = act({ action => 'semantic', query => 'where does the companion sit' });
+	like($got, qr/ollama/, 'the answer names the backend');
+	like($got, qr/health/, 'and the topic/app it matched');
+	is($calls, 1, 'the query is asked once');
+	like(act({ action => 'semantic' }), qr/^refused:/, 'semantic needs a query');
+	local *subs::semantic_query = sub { return { ok => 0, error => 'no semantic index' } };
+	like(act({ action => 'semantic', query => 'x' }), qr/unavailable/, 'a missing index is a plain answer');
+};
+
 # --- the prompt names the definition of done --------------------------------
 # The finish - tests, the help topic, jawncode, the roadmap - used to arrive in
 # a second run; the prompt now states it so one task completes it on its own.
@@ -209,5 +227,7 @@ like($prompt, qr/roadmap, audit, handoff or design doc/, 'a roadmap or doc stays
 like($prompt, qr/app_actions\.jawncode or perl\/gb\/guide_tools\.jawncode/,
 	'a Guide capability edits jawncode');
 like($prompt, qr/tests_for on the changed paths/, 'the scoped tests run before the commit');
+like($prompt, qr/use semantic/i, 'the prompt says when to use semantic');
+like($prompt, qr/finish by landing/i, 'the prompt lands unless told otherwise');
 
 done_testing();

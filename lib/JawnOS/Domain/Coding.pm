@@ -67,7 +67,7 @@ sub coding_run_turn_max {
 	return $coding_run_turns unless defined $n && "$n" =~ /^\d+$/;
 	$n = $n + 0;
 	return 8 if $n < 8;
-	return 200 if $n > 200;
+	return 500 if $n > 500;
 	return $n;
 }
 
