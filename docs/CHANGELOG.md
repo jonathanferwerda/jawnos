@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5367 - clothesline: bank a 90-day second-order next-step model
 - v0.1.5366 - Loader: map the new sshd helpers
 - v0.1.5365 - sshd: repair the Termux prefix in the app binaries and give the session its env
 - v0.1.5364 - Guide: seal the hub embedding key at rest

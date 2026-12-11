@@ -773,7 +773,7 @@ sub basemap_newest {
 # filter the row by its own device.
 sub cache_context_shared {
 	my $context = shift;
-	return (($context // '') =~ /^(?:intro(?:_job)?|subtitle_job|window_share)$/) ? 1 : 0;
+	return (($context // '') =~ /^(?:intro(?:_job)?|subtitle_job|window_share|clothesline_predictor)$/) ? 1 : 0;
 }
 
 

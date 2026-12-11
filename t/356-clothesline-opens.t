@@ -1,4 +1,4 @@
-# tests-for: database/schema.sql lib/JawnOS/Domain/Migrations.pm lib/JawnOS/Domain/Hang.pm lib/JawnOS/Domain/Sync.pm lib/JawnOS/Controller/manager_misc7.pm lib/JawnOS/Controller/manager_misc12.pm templates/apps/clothesline/settings.html.ep public/js/chunks/printer_common.js perl/Alarm.pl lib/JawnOS/Domain/Loader.pm scripts/clothesline_audit.pl
+# tests-for: database/schema.sql lib/JawnOS/Domain/Migrations.pm lib/JawnOS/Domain/Hang.pm lib/JawnOS/Domain/Appointment.pm lib/JawnOS/Domain/Sync.pm lib/JawnOS/Controller/manager_misc7.pm lib/JawnOS/Controller/manager_misc12.pm templates/apps/clothesline/settings.html.ep public/js/chunks/printer_common.js perl/Alarm.pl perl/utility_jobs.pl lib/JawnOS/Domain/Loader.pm scripts/clothesline_audit.pl
 # covers:    clothesline_opens records one row per pill opened from the rail: the
 #            app, the moment, and the head position the person was looking at, so
 #            the audit can pair shown with taken (the press is an appointment
@@ -9,7 +9,9 @@
 #            helper reads the last hung head for the rank, tolerates a missing
 #            table and a blank app, and never dies a request. The anticipatory
 #            settings dialog runs a self-test over the opens and their presses,
-#            and says when the alphabetical rest is doing the work instead.
+#            and says when the alphabetical rest is doing the work instead. The
+#            clothesline utility banks a 90-day second-order predictor and the
+#            press reads that cache.
 
 use strict;
 use warnings;
@@ -252,8 +254,27 @@ is($selftest->{'verdict'}, 'on_target', 'and the head is on target');
 $selftest = &subs::clothesline_self_test(14);
 is($selftest->{'verdict'}, 'too_little', 'a handful of opens cannot judge the head');
 
+# The heavy predictor: the utility banks a 90-day first- and second-order
+# model, and a press reads that cache.
+&selftest_press('heavy_a', $selftest_now - 7200000);
+&selftest_press('heavy_b', $selftest_now - 7130000);
+&selftest_press('heavy_a', $selftest_now - 7060000);
+&selftest_press('heavy_b', $selftest_now - 6990000);
+my $heavy_model = &subs::clothesline_predictor_build(90);
+ok(ref $heavy_model eq 'HASH' && ($heavy_model->{'gtotal'} || 0) > 0,
+	'the heavy 90-day model builds');
+ok(ref $heavy_model->{'trans2'} eq 'HASH' && %{ $heavy_model->{'trans2'} },
+	'and keeps the second-order transitions');
+my $built = &subs::clothesline_predictor_refresh();
+ok(defined $built, 'the utility refresh runs');
+my $banked = &subs::cache_get({ app => '__president', context => 'clothesline_predictor' });
+ok(ref $banked eq 'HASH' && ($banked->{'gtotal'} || 0) > 0,
+	'the utility banks the heavy model for the presses to read');
+
 my $controller12 = read_file("$root/lib/JawnOS/Controller/manager_misc12.pm");
 like($controller12, qr/clothesline_self_test/, 'the anticipatory settings dialog runs the self-test');
+my $utility = read_file("$root/perl/utility_jobs.pl");
+like($utility, qr/clothesline_predictor_refresh/, 'the clothesline utility refreshes the heavy model');
 my $self_tpl = read_file("$root/templates/apps/clothesline/settings.html.ep");
 like($self_tpl, qr/clothes_selftest_verdict/, 'and draws its verdict');
 

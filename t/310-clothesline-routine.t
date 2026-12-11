@@ -31,9 +31,11 @@
 #            by their hour, a typed find box and a routine picker to add a pill,
 #            Reset to learned to put the day back, and the near two months read
 #            once for all seven. An appointment still in the future is not a
-#            step the day has taken. A one-off is not a routine step, a weekly
-#            or monthly step is offered on its due day, and an every-other-day
-#            task or a stale rhythm is not.
+#            step the day has taken. The head's first pill is the step most likely
+#            to follow the last two, from a banked 90-day model or the recent
+#            sessions, and the rest keep their order. A one-off is not a routine
+#            step, a weekly or monthly step is offered on its due day, and an
+#            every-other-day task or a stale rhythm is not.
 
 use strict;
 use warnings;
@@ -1456,14 +1458,36 @@ my $predict_cands = [
 	{ app => 'c', wave => 0 }, { app => 'd', wave => 0 },
 ];
 my $predict_order = subs::clothesline_next_step_order($predict_scan, JawnOSTest::ts(2026, 11, 15, 12, 0),
-	$predict_cands, head => [ { app => 'a', wave => 0 }, { app => 'b', wave => 0 } ]);
+	$predict_cands, head => [ { app => 'a', wave => 0 }, { app => 'b', wave => 0 } ], model => {});
 is($predict_order->[0]{'app'}, 'c', 'after b the next-step predictor leads with c');
 is($predict_order->[1]{'app'}, 'd', 'and the transition to d beats the head prior');
 my $no_history = subs::clothesline_next_step_order(
 	{ sessions => [], last => { app => 'none' } }, JawnOSTest::ts(2026, 11, 15, 12, 0),
-	[ { app => 'x', wave => 0 }, { app => 'y', wave => 0 } ], head => [ { app => 'x', wave => 0 } ]);
+	[ { app => 'x', wave => 0 }, { app => 'y', wave => 0 } ], head => [ { app => 'x', wave => 0 } ], model => {});
 is_deeply([ map { $_->{'app'} } @{$no_history} ], [qw(x y)],
 	'without transitions the learned head order is kept');
+
+# The banked heavy model is second-order: after a -> b, the step that followed
+# that pair most often is the first pill.
+my $heavy_model = {
+	gtotal => 10,
+	trans => { b => { c => 1 } }, from => { b => 1 },
+	global => { c => 1, d => 2 },
+	trans2 => { a => { b => { d => 2 } } }, from2 => { a => { b => 2 } },
+};
+my $heavy_scan = { sessions => [], last_two => [qw(a b)], last => { app => 'b' } };
+my $heavy_order = subs::clothesline_next_step_order($heavy_scan, JawnOSTest::ts(2026, 11, 15, 12, 0),
+	[ { app => 'a', wave => 0 }, { app => 'b', wave => 0 }, { app => 'c', wave => 0 }, { app => 'd', wave => 0 } ],
+	head => [ { app => 'a', wave => 0 }, { app => 'b', wave => 0 } ], model => $heavy_model);
+is($heavy_order->[0]{'app'}, 'd', 'the second-order transition leads after a -> b');
+
+# The scan hands the predictor the last two completed steps it needs.
+my $last_two_scan = subs::clothesline_routine_scan(
+	[ row('first_last', JawnOSTest::ts(2026, 11, 15, 9, 0)),
+	  row('second_last', JawnOSTest::ts(2026, 11, 15, 9, 5)) ],
+	JawnOSTest::ts(2026, 11, 15, 12, 0), pause => 6 * 3600 * 1000);
+is_deeply($last_two_scan->{'last_two'}, [qw(first_last second_last)],
+	'the scan hands the predictor the last two completed steps');
 
 # A rare shape's canonical day is a completed one. Today's partial session is
 # not a day to learn from: when the selected shape has no completed day in the

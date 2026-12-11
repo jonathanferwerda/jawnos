@@ -2487,7 +2487,9 @@ sub clothesline_routine_scan {
 		pause => $selected->{'pause'},
 		start_app => $selected->{'start_app'},
 	} : undef;
-	return { apps => $apps, sessions => \@sessions, current => $current, last => $last_any, done => \%done, done_ms => \%done_ms, start_app => $start_app, running => \%open, pause => $pause, day => $day, profile => $shape };
+	my @last_two = @recent_completed >= 2 ? map { $_->{'app'} } @recent_completed[-2, -1]
+		: @recent_completed ? ($recent_completed[-1]{'app'}) : ();
+	return { apps => $apps, sessions => \@sessions, current => $current, last => $last_any, last_two => \@last_two, done => \%done, done_ms => \%done_ms, start_app => $start_app, running => \%open, pause => $pause, day => $day, profile => $shape };
 }
 
 # The longest run of steps two sequences share in order, which is how alike two
@@ -2682,31 +2684,59 @@ sub clothesline_next_step_order {
 		next unless ref $h eq 'HASH' && defined $h->{'app'};
 		$prior{$h->{'app'}} = $n ? ($n - ++$rank + 1) / $n : 0.05;
 	}
-	my (%trans, %from, %global);
+	# The heavy model is banked by the clothesline utility over the last 90
+	# days. A press reads that cache; a test or the audit may hand a model in.
+	# With no banked model the recent sessions are the light fallback, so the
+	# line still predicts on a machine whose utility is off.
+	my $model = ref $opt{'model'} eq 'HASH' ? $opt{'model'}
+		: eval { &cache_get({ app => '__president', context => 'clothesline_predictor' }) };
+	my (%trans, %from, %global, %trans2, %from2);
 	my $gtotal = 0;
-	foreach my $s ( @{ $scan->{'sessions'} || [] } ) {
-		my @seq = @{ $s->{'seq'} || [] };
-		for my $i ( 0 .. $#seq - 1 ) {
-			my $a = $seq[$i];
-			my $b = $seq[$i+1];
-			next unless defined $a && defined $b;
-			$trans{$a}{$b}++;
-			$from{$a}++;
-			$global{$b}++;
-			$gtotal++;
+	if (ref $model eq 'HASH' && ($model->{'gtotal'} || 0) > 0
+		&& ref $model->{'trans'} eq 'HASH' && ref $model->{'from'} eq 'HASH') {
+		%trans = %{ $model->{'trans'} };
+		%from = %{ $model->{'from'} };
+		%global = ref $model->{'global'} eq 'HASH' ? %{ $model->{'global'} } : ();
+		%trans2 = ref $model->{'trans2'} eq 'HASH' ? %{ $model->{'trans2'} } : ();
+		%from2 = ref $model->{'from2'} eq 'HASH' ? %{ $model->{'from2'} } : ();
+		$gtotal = $model->{'gtotal'};
+	}
+	else {
+		foreach my $s ( @{ $scan->{'sessions'} || [] } ) {
+			my @seq = @{ $s->{'seq'} || [] };
+			for my $i ( 0 .. $#seq - 1 ) {
+				my $a = $seq[$i];
+				my $b = $seq[$i+1];
+				next unless defined $a && defined $b;
+				$trans{$a}{$b}++;
+				$from{$a}++;
+				$global{$b}++;
+				$gtotal++;
+				if ($i > 0) {
+					my $prev = $seq[$i-1];
+					$trans2{$prev}{$a}{$b}++;
+					$from2{$prev}{$a}++;
+				}
+			}
 		}
 	}
-	my $last = (ref $scan->{'last'} eq 'HASH' && defined $scan->{'last'}{'app'}) ? $scan->{'last'}{'app'} : undef;
+	my @last_two = ref $scan->{'last_two'} eq 'ARRAY' ? @{ $scan->{'last_two'} } : ();
+	my $last = @last_two ? $last_two[-1] : ((ref $scan->{'last'} eq 'HASH' && defined $scan->{'last'}{'app'}) ? $scan->{'last'}{'app'} : undef);
+	my $prev = @last_two >= 2 ? $last_two[-2] : undef;
 	my @scored;
 	foreach my $c ( @cands ) {
 		my $app = $c->{'app'};
-		my $m = (defined $last && $from{$last}) ? (($trans{$last}{$app} || 0) / $from{$last}) : 0;
+		my $p1 = (defined $last && $from{$last}) ? (($trans{$last}{$app} || 0) / $from{$last}) : 0;
+		# A second-order transition is the better predictor when it exists; the
+		# first-order one is the backoff that keeps a quiet history usable.
+		my $p2 = (defined $prev && defined $last && $from2{$prev}{$last})
+			? (($trans2{$prev}{$last}{$app} || 0) / $from2{$prev}{$last}) : undef;
 		my $g = $gtotal ? (($global{$app} || 0) / $gtotal) : 0;
-		my $p = defined $prior{$app} ? $prior{$app} : 0.05;
+		my $p = defined $p2 ? $p2 : $p1;
 		push @scored, {
 			app => $app,
 			wave => (defined $c->{'wave'} ? $c->{'wave'} : 0),
-			score => 3 * $m + 0.5 * $g + 0.2 * $p,
+			score => 3 * $p + 0.5 * $g + 0.2 * ($prior{$app} // 0.05),
 		};
 	}
 	return [ sort {
@@ -2714,6 +2744,77 @@ sub clothesline_next_step_order {
 		|| (defined $prior{$a->{'app'}} ? $prior{$a->{'app'}} : 0.05) <=> (defined $prior{$b->{'app'}} ? $prior{$b->{'app'}} : 0.05)
 		|| $a->{'app'} cmp $b->{'app'}
 	} @scored ];
+}
+
+# The heavy predictor model: the last N days of the person's own steps, with
+# first-order and second-order transitions. Recent days weigh more (3x inside
+# two weeks, 2x inside a month, 1x beyond), so a habit that changed is read the
+# way it is now. The clothesline utility refreshes this model; a press only
+# reads it.
+sub clothesline_predictor_build {
+	my ($days) = @_;
+	$days = 90 unless defined $days && $days =~ /^\d+$/ && $days > 0;
+	my $now = &rightNow();
+	my $since = $now - ($days * 86400 * 1000);
+	my $rows = eval {
+		&db_query(q{select app, timestamp from appointments
+			where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ?
+			  and type in (?, ?)
+			  and (lower(coalesce(source,'')) in ('press','nfc','manual')
+			       or (coalesce(source,'') = '' and coalesce(source_uuid,'') = ''))
+			order by cast(timestamp as integer)}, $since, $now, 'usual', 'stop')->hashes->to_array;
+	} || [];
+	my %by_day;
+	foreach my $r ( @{$rows} ) {
+		next unless ref $r eq 'HASH' && defined $r->{'app'} && length $r->{'app'};
+		next unless defined $r->{'timestamp'} && $r->{'timestamp'} =~ /^\d+$/;
+		push @{ $by_day{ &clothesline_day_index($r->{'timestamp'}) } }, { app => $r->{'app'}, ts => 0 + $r->{'timestamp'} };
+	}
+	my (%trans, %from, %global, %trans2, %from2);
+	my $gtotal = 0;
+	foreach my $day ( sort { $a <=> $b } keys %by_day ) {
+		my @steps = sort { $a->{'ts'} <=> $b->{'ts'} } @{ $by_day{$day} };
+		for my $i ( 0 .. $#steps - 1 ) {
+			my $age = ($now - $steps[$i]{'ts'}) / 86400000;
+			my $w = $age <= 14 ? 3 : $age <= 30 ? 2 : 1;
+			my $a = $steps[$i]{'app'};
+			my $b = $steps[$i+1]{'app'};
+			$trans{$a}{$b} += $w;
+			$from{$a} += $w;
+			$global{$b} += $w;
+			$gtotal += $w;
+			if ($i > 0) {
+				my $p = $steps[$i-1]{'app'};
+				$trans2{$p}{$a}{$b} += $w;
+				$from2{$p}{$a} += $w;
+			}
+		}
+	}
+	return {
+		built_at => $now,
+		days => $days,
+		rows => scalar @{$rows},
+		gtotal => $gtotal,
+		trans => \%trans,
+		from => \%from,
+		global => \%global,
+		trans2 => \%trans2,
+		from2 => \%from2,
+	};
+}
+
+# The clothesline utility's refresh: build the heavy model when the banked one
+# is missing or older than six hours. A press never pays this; it reads the
+# cache. Returns 1 when it built and banked a model.
+sub clothesline_predictor_refresh {
+	my $now = &rightNow();
+	my $cached = eval { &cache_get({ app => '__president', context => 'clothesline_predictor' }) };
+	return 0 if ref $cached eq 'HASH' && ($cached->{'gtotal'} || 0) > 0
+		&& ($cached->{'built_at'} || 0) > $now - (6 * 3600 * 1000);
+	my $model = &clothesline_predictor_build(90);
+	return 0 unless ref $model eq 'HASH' && ($model->{'gtotal'} || 0) > 0;
+	eval { &cache_set({ app => '__president', context => 'clothesline_predictor', warranty => '-90d' }, $model); };
+	return 1;
 }
 
 # The next steps of the routine, in the order the most common recent day keeps

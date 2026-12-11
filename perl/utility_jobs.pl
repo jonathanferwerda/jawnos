@@ -653,6 +653,9 @@ sub utility_functions() {
 			eval {
 				if ($gb::clothesline_running == 0) {
 					$gb::clothesline_running = 1;
+					# The heavy 90-day transition model is banked here, once every
+					# six hours; a press only reads the cache.
+					&subs::clothesline_predictor_refresh();
 					&subs::hang_to_dry();
 					$gb::clothesline_running = 0;
 				}

@@ -100,6 +100,9 @@ my $model = &subs::clothesline_day_segments($rows, $live, $now, %opt);
 my $scan = &subs::clothesline_routine_scan($rows, $now, live => $live, %opt);
 my $self_test = eval { &subs::clothesline_self_test($days) } || { ok => 0, days => $days, error => 'self-test' };
 my $anticipation = &subs::clothesline_sequence_anticipate($scan, $now, limit => 8);
+# The heavy model the clothesline utility banks; the audit builds it in memory
+# so the replay measures the same 90-day model without writing the cache.
+my $predictor_model = eval { &subs::clothesline_predictor_build(90) } || {};
 # The same head the rail builds: the learned rhythms and every due habit and
 # registered app as candidates, ranked by the next-step predictor.
 my $head_order = sub {
@@ -116,7 +119,7 @@ my $head_order = sub {
 		next if &subs::clothesline_app_off_line($app);
 		push @{$pool}, { app => $app, wave => ($ant->{'current_wave'} || 0) };
 	}
-	my $ranked = &subs::clothesline_next_step_order($sc, $at, $pool, head => $rhythms);
+	my $ranked = &subs::clothesline_next_step_order($sc, $at, $pool, head => $rhythms, model => $predictor_model);
 	my $top = @{$ranked} > 8 ? 8 : scalar @{$ranked};
 	return $top ? [ @{$ranked}[0 .. $top - 1] ] : [];
 };
