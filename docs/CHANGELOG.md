@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5340 - thejawn companion: a spot belongs to the screen it was made on
+- thejawn companion: keep off the phone taskbar
+- thejawn companion: look before he steps aside
 - v0.1.5339 - Pen: drop the label strip, hamburger inside the window, content fits
 - v0.1.5338 - Coding agent: finish tests, help, jawncode and docs in one change
 - v0.1.5337 - Appointment windows: a press or tab mirror refreshes the open copy

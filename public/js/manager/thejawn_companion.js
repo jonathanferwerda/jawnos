@@ -113,13 +113,45 @@ function thejawnCompanionAreaNormalize(area, now, weekMs) {
 	}
 	return {
 		left: Math.round(Number(area.left)), top: Math.round(Number(area.top)),
+		vw: thejawnCompanionNum(area.vw, 0), vh: thejawnCompanionNum(area.vh, 0),
 		drops: drops,
 		count: drops.length,
 		last: drops.length ? drops[drops.length - 1] : 0
 	};
 }
 
-function thejawnCompanionAreasStored(raw, now, weekMs) {
+/* Whether a viewport recorded with a spot is near enough to this one that its
+   absolute coordinates still mean the same place. A resize within a few percent
+   keeps the spots; a desktop-to-phone move or a rotation does not. A spot with no
+   recorded viewport (the old shape) is judged by whether it lies on this glass. */
+function thejawnCompanionViewportNear(vw, vh, curVw, curVh) {
+	var a = thejawnCompanionNum(vw, 0), b = thejawnCompanionNum(vh, 0);
+	var c = thejawnCompanionNum(curVw, 0), d = thejawnCompanionNum(curVh, 0);
+	if (!(a > 0 && b > 0 && c > 0 && d > 0)) { return true; }
+	var tolW = Math.max(24, c * 0.15), tolH = Math.max(24, d * 0.15);
+	return Math.abs(a - c) <= tolW && Math.abs(b - d) <= tolH;
+}
+
+function thejawnCompanionSpotFits(spot, vw, vh) {
+	if (!thejawnCompanionSpotValid(spot)) { return false; }
+	var cw = thejawnCompanionNum(vw, 0), ch = thejawnCompanionNum(vh, 0);
+	if (!(cw > 0 && ch > 0)) { return true; }
+	if (thejawnCompanionNum(spot.vw, 0) > 0 && thejawnCompanionNum(spot.vh, 0) > 0
+		&& !thejawnCompanionViewportNear(spot.vw, spot.vh, cw, ch)) { return false; }
+	return Number(spot.left) <= cw && Number(spot.top) <= ch;
+}
+
+/* An area is usable when its own viewport (or, for an old area that has none,
+   the payload's) is near this one and its point lies on this glass. */
+function thejawnCompanionAreaFits(area, vw, vh, payloadVw, payloadVh) {
+	if (!thejawnCompanionSpotFits(area, vw, vh)) { return false; }
+	if (thejawnCompanionNum(area.vw, 0) <= 0 || thejawnCompanionNum(area.vh, 0) <= 0) {
+		return thejawnCompanionViewportNear(payloadVw, payloadVh, vw, vh);
+	}
+	return true;
+}
+
+function thejawnCompanionAreasStored(raw, now, weekMs, vw, vh) {
 	var data = raw;
 	if (typeof raw === 'string' && raw.length) {
 		try { data = JSON.parse(raw); } catch (e) { data = null; }
@@ -127,22 +159,23 @@ function thejawnCompanionAreasStored(raw, now, weekMs) {
 	var at = thejawnCompanionNum(now, Date.now());
 	var areas = [], spot = null, manual = null;
 	if (data && typeof data === 'object') {
-		if (thejawnCompanionSpotValid(data.manual)) {
+		var payloadNear = thejawnCompanionViewportNear(data.vw, data.vh, vw, vh);
+		if (thejawnCompanionSpotValid(data.manual) && payloadNear && thejawnCompanionSpotFits(data.manual, vw, vh)) {
 			manual = { left: Math.round(Number(data.manual.left)), top: Math.round(Number(data.manual.top)) };
 		}
 		if (Array.isArray(data.areas)) {
 			for (var i = 0; i < data.areas.length; i++) {
 				var area = thejawnCompanionAreaNormalize(data.areas[i], at, weekMs);
-				if (area) { areas.push(area); }
+				if (area && thejawnCompanionAreaFits(area, vw, vh, data.vw, data.vh)) { areas.push(area); }
 			}
 		}
-		if (thejawnCompanionSpotValid(data)) {
+		if (thejawnCompanionSpotValid(data) && payloadNear && thejawnCompanionSpotFits(data, vw, vh)) {
 			spot = { left: Math.round(Number(data.left)), top: Math.round(Number(data.top)) };
 			if (!areas.length) {
 				var legacy = thejawnCompanionAreaNormalize(
-					{ left: spot.left, top: spot.top, count: 1, last: thejawnCompanionNum(data.last, at) },
+					{ left: spot.left, top: spot.top, vw: data.vw, vh: data.vh, count: 1, last: thejawnCompanionNum(data.last, at) },
 					at, weekMs);
-				if (legacy) { areas.push(legacy); }
+				if (legacy && thejawnCompanionAreaFits(legacy, vw, vh, data.vw, data.vh)) { areas.push(legacy); }
 			}
 		}
 	}
@@ -155,7 +188,7 @@ function thejawnCompanionAreasStored(raw, now, weekMs) {
 	return { areas: areas, spot: spot, manual: manual };
 }
 
-function thejawnCompanionRememberArea(areas, spot, now, radius, max, weekMs) {
+function thejawnCompanionRememberArea(areas, spot, now, radius, max, weekMs, vw, vh) {
 	var at = thejawnCompanionNum(now, Date.now());
 	var list = [];
 	if (Array.isArray(areas)) {
@@ -183,9 +216,15 @@ function thejawnCompanionRememberArea(areas, spot, now, radius, max, weekMs) {
 		}
 		list[best].count = list[best].drops.length;
 		list[best].last = at;
+		if (thejawnCompanionNum(vw, 0) > 0 && thejawnCompanionNum(vh, 0) > 0) {
+			list[best].vw = thejawnCompanionNum(vw, 0);
+			list[best].vh = thejawnCompanionNum(vh, 0);
+		}
 	}
 	else {
-		list.push({ left: point.left, top: point.top, drops: [at], count: 1, last: at });
+		list.push({ left: point.left, top: point.top,
+			vw: thejawnCompanionNum(vw, 0), vh: thejawnCompanionNum(vh, 0),
+			drops: [at], count: 1, last: at });
 	}
 	list.sort(function (a, b) {
 		var d = thejawnCompanionNum(b.count, 0) - thejawnCompanionNum(a.count, 0);
@@ -752,9 +791,11 @@ function thejawnCompanionPlace(el, pos) {
 
 function thejawnCompanionRestore(el) {
 	var raw = (typeof jawnosPanelSpotGet == 'function') ? jawnosPanelSpotGet('thejawn_companion') : null;
-	var stored = thejawnCompanionAreasStored(raw, Date.now(), thejawnCompanionWeekMs);
-	thejawnCompanionAreas = stored.areas;
 	var g = thejawnCompanionGlass(el);
+	/* A spot is a place on a screen: the stored viewport decides whether its
+	   coordinates still mean the same place (see thejawnCompanionSpotFits). */
+	var stored = thejawnCompanionAreasStored(raw, Date.now(), thejawnCompanionWeekMs, g.vw, g.vh);
+	thejawnCompanionAreas = stored.areas;
 	var obstacles = thejawnCompanionObstacles(true);
 	var o = {
 		w: g.w, h: g.h, vw: g.vw, vh: g.vh, limit: g.limit, bar: g.bar,
@@ -788,7 +829,9 @@ function thejawnCompanionSave(el) {
 	if (typeof jawnosPanelSpotSet != 'function') { return; }
 	var left = parseFloat(el.css('left')), top = parseFloat(el.css('top'));
 	if (!isFinite(left) || !isFinite(top)) { return; }
-	var payload = { left: Math.round(left), top: Math.round(top), areas: thejawnCompanionAreas };
+	var g = thejawnCompanionGlass(el);
+	var payload = { left: Math.round(left), top: Math.round(top),
+		vw: Math.round(g.vw), vh: Math.round(g.vh), areas: thejawnCompanionAreas };
 	if (thejawnCompanionManualSpot) { payload.manual = thejawnCompanionManualSpot; }
 	jawnosPanelSpotSet('thejawn_companion', JSON.stringify(payload));
 }
@@ -816,7 +859,8 @@ function thejawnCompanionRecordArea(el) {
 	if (clear) {
 		thejawnCompanionAreas = thejawnCompanionRememberArea(
 			thejawnCompanionAreas, { left: left, top: top }, Date.now(),
-			thejawnCompanionAreaRadius, thejawnCompanionAreaMax, thejawnCompanionWeekMs);
+			thejawnCompanionAreaRadius, thejawnCompanionAreaMax, thejawnCompanionWeekMs,
+			g.vw, g.vh);
 		thejawnCompanionManualSpot = { left: clear.left, top: clear.top };
 	}
 	else {

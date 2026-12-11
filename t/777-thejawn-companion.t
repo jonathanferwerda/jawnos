@@ -28,7 +28,10 @@
 #            A step aside looks before it moves: a usual spot that is clear is
 #            chosen up front so one obstruction costs one move, and the step is
 #            judged from the place he is settling into, not the pixels of the
-#            transition still crossing the window he just left.
+#            transition still crossing the window he just left. A saved spot is a
+#            place on a screen: it records the viewport it was made on, and one
+#            from a materially different screen (a desktop onto a phone, a
+#            rotation) is not carried over and clamped into a strange corner.
 
 use strict;
 use warnings;
@@ -278,6 +281,27 @@ var old = sandbox.thejawnCompanionAreasStored(JSON.stringify({ areas: [
 ] }), 9000 + week - 1, week);
 check(old.areas.length === 2, 'an expired area is still remembered as a fallback');
 check(old.areas[0].left === 300 && old.areas[0].count === 1, 'the area with a recent drop ranks first');
+/* a spot is a place on a screen: the viewport it was saved at decides whether
+   its coordinates still mean the same place */
+check(sandbox.thejawnCompanionViewportNear(1280, 900, 1270, 890) === true, 'a small resize keeps the viewport class');
+check(sandbox.thejawnCompanionViewportNear(1280, 900, 412, 892) === false, 'a desktop to a phone is a new class');
+var widePayload = JSON.stringify({ left: 1136, top: 686, vw: 1280, vh: 900,
+	manual: { left: 1136, top: 686 },
+	areas: [ { left: 1136, top: 686, vw: 1280, vh: 900, drops: [5000], count: 1, last: 5000 } ] });
+var onPhone = sandbox.thejawnCompanionAreasStored(widePayload, 6000, week, 412, 892);
+check(onPhone.areas.length === 0 && onPhone.spot === null && onPhone.manual === null,
+	'a desktop spot is not carried onto a phone');
+var onDesk = sandbox.thejawnCompanionAreasStored(widePayload, 6000, week, 1280, 900);
+check(onDesk.areas.length === 1 && onDesk.spot && onDesk.spot.left === 1136, 'the same viewport keeps its spots');
+var rotated = sandbox.thejawnCompanionAreasStored(JSON.stringify({ vw: 412, vh: 892,
+	areas: [ { left: 300, top: 300, vw: 412, vh: 892, drops: [5000], count: 1, last: 5000 } ] }), 6000, week, 892, 412);
+check(rotated.areas.length === 0, 'a rotation is a new viewport');
+var legacyWide = sandbox.thejawnCompanionAreasStored('{"left":1136,"top":686}', 6000, week, 412, 892);
+check(legacyWide.areas.length === 0 && legacyWide.spot === null, 'a legacy spot off this glass is dropped');
+var legacyNear = sandbox.thejawnCompanionAreasStored('{"left":300,"top":300}', 6000, week, 412, 892);
+check(legacyNear.areas.length === 1 && legacyNear.spot.left === 300, 'a legacy spot that fits is kept');
+var stamped = sandbox.thejawnCompanionRememberArea([], { left: 300, top: 300 }, 1000, 72, 3, week, 412, 892);
+check(stamped.length === 1 && stamped[0].vw === 412 && stamped[0].vh === 892, 'a learned spot remembers its viewport');
 var controlBox = { left: 100, top: 100, right: 180, bottom: 180 };
 check(sandbox.thejawnCompanionFreeSpot({ left: 110, top: 110 }, { w: 72, h: 86, vw: 800, vh: 600, limit: 0, bar: 40, controls: [controlBox] }) === null,
 	'a control under the point makes it taken');
