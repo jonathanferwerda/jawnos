@@ -6,6 +6,62 @@ done; Music now has a per-window player too: each Music window owns its media el
 position and decoded clocks, while the one remote/LiveKit stream, the engine-primary video overlay
 and the server caches follow the window in front. This file tracks the rest.
 
+## Instance policy: one copy per workspace by default
+
+State isolation (the tables below) makes multiple windows *possible*. It does not decide when a
+second window is *wanted*. The recommended house rule is one window per app per workspace: pressing
+the app's start-menu row raises and refreshes the copy already on the desk. A second copy is only for
+apps whose window owns an independent piece of work.
+
+### Multi-instance
+
+| App | Why | Existing key |
+| --- | --- | --- |
+| Terminal | one session per window | `data-terminal-id` |
+| Folders | one folder tree per window; explicit New Window | `data-window-id` |
+| Office | one document and editing session per window | `officeWindows` |
+| Chat | one conversation per window | `mailWindows` |
+| Email | one account/folder view per window | `mailWindows` |
+| Editor, IDE | one document/project per window | `editorStates` / `ideStates` |
+| Browser | sites side by side | `internetWindows` |
+| Notes, Tasks, People | records side by side | `notesWindows` / `taskWindows` / `peopleWindows` |
+
+### Multi on request
+
+Gallery, Relational, Budget, Travel, Measures, Market, Store and Warehouse keep per-window state, so
+a second copy is safe. Default to the open copy; offer New Window for the case that needs two views.
+
+### One per workspace
+
+Everything else. In particular:
+
+- **Music, Pen, Mailbox** — one player, one conversation, one mail umbrella.
+- **Marker** — one canvas.
+- **Studio, Stage, Synth** — one engine/device; a second window is a view of one session, not a second
+  instrument.
+- **Phone, Clock** — one live call and one clock; the world ring already covers time zones.
+- **Weather, Health, Power, Sound, Display, Network, Security, Packages, Controllers, Process Monitor,
+  Embedded, Notifications, Configure, Help, Handbook, Intelligence, Box Office, Library, Camera, Scan,
+  Video, Remote Control** — a status or control panel, one reading.
+- **Cards, Twirl, Minesweeper, Pipedream** — one play session per game.
+- **Citizen, Resident, Guest, Blacklisted** — one person-type page.
+- **Calendar** is a shared canvas printer, not a window app. **Search, Console, Keyboard and
+  Calculator** are overlays, not windows.
+
+### Enforcement
+
+Today the policy is only partly enforced. The apps that name the open window do reuse it (Music, Pen,
+Help, and Folders on a bare press); most bespoke start-menu handlers mint a new stamp and append
+(Weather, Power, Sound, Display, Clock, Health, Network, Mailbox, Chat, Email, …). The tile layer
+raises the open window first, then the opener adds a second beside it.
+
+The enforcement point should be `windowMaker`, not each app: a single `JAWNOS_WINDOW_MULTI` map (the
+list above). When a render names no target, windowMaker adopts the live window of a singleton app on
+this desk. Terminal and Folders carry instance ids, so they bypass the fallback naturally; a
+`new_window: true` opener flag suppresses it for the on-request group. Restore, live-update and
+in-window gestures already name their target (v0.1.5358), so the fallback would cover the start-menu
+press path only.
+
 ## The recipe
 
 Every app is converted the same way; a change is one app (or a small sibling group) at a time.
