@@ -144,6 +144,13 @@ like($companion, qr/var target = plan\.spot;/, 'the chooser supplies the target'
 like($companion, qr/^function thejawnCompanionHomeTarget\s*\(/m, 'the manual-versus-ranking chooser is top-level');
 like($companion, qr/thejawnCompanionManualSpot/, 'a clear manual drop is remembered');
 like($companion, qr/var plan = thejawnCompanionHomeTarget\(thejawnCompanionManualSpot, thejawnCompanionAreas, geometry\)/, 'the avoidance prefers the manual spot');
+like($companion, qr/^function thejawnCompanionPinFirst\s*\(/m, 'the menu can pin a number 1 position');
+like($companion, qr/for \(var d = 0; d < thejawnCompanionDropsMax; d\+\+\)/, 'a pin outranks a few hand drops');
+like($companion, qr/Set as number 1 position/, 'the status menu carries the pin row');
+like($companion, qr/data-pin/, 'the pin row is marked for the menu');
+like($companion, qr/thejawnCompanionManualSpot = spot;/, 'a pinned spot becomes the manual spot the chooser prefers');
+like($companion, qr/list\.unshift\(\{ left: spot\.left/, 'and leads the usual spots ranking too');
+like($companion, qr/^function thejawnCompanionPinActive\s*\(/m, 'the menu can show whether this spot is the pinned one');
 my ($record_area) = $companion =~ /(function thejawnCompanionRecordArea\b.*?\n\})/s;
 ok(defined $record_area, 'the drop recorder is readable');
 like($record_area, qr/thejawnCompanionFreeSpot\(/, 'a drop is checked for clear space');

@@ -2434,6 +2434,58 @@ function thejawnCompanionSetStatus(status) {
    shell's long-press helper dispatches the same contextmenu event). */
 var thejawnCompanionMenu = null;
 
+/* The person's number 1 position: where he should stand by default, chosen by
+   hand from the menu. It is written as the manual spot (which the home target
+   already prefers over the ranking) and as the first usual spot, so it leads
+   the ranking too when the manual spot is covered. Returns true when there was
+   a clear spot to pin. */
+function thejawnCompanionPinFirst() {
+	var el = thejawnCompanionEl();
+	if (!el.length || !el[0]) { return false; }
+	var left = parseFloat(el.css('left')), top = parseFloat(el.css('top'));
+	if (!isFinite(left) || !isFinite(top)) { return false; }
+	var g = thejawnCompanionGlass(el);
+	var obstacles = thejawnCompanionObstacles(true);
+	var clear = thejawnCompanionFreeSpot({ left: left, top: top }, {
+		w: g.w, h: g.h, vw: g.vw, vh: g.vh, limit: g.limit, bar: g.bar,
+		windows: thejawnCompanionWindows(),
+		controls: obstacles.controls,
+		soft: obstacles.soft,
+		margin: thejawnCompanionAvoidMargin,
+		controlMargin: thejawnCompanionControlMargin,
+		softMargin: thejawnCompanionSoftMargin
+	});
+	if (!clear) { return false; }
+	var spot = { left: clear.left, top: clear.top };
+	thejawnCompanionManualSpot = spot;
+	var list = [];
+	for (var i = 0; i < thejawnCompanionAreas.length; i++) {
+		var a = thejawnCompanionAreas[i];
+		if (Math.abs(Number(a.left) - spot.left) <= 2 && Math.abs(Number(a.top) - spot.top) <= 2) { continue; }
+		list.push(a);
+	}
+	var now = Date.now();
+	/* A pinned spot keeps a week's worth of drops at its time, so it stays
+	   ahead of a spot that only gathered a few drops by hand. */
+	var drops = [];
+	for (var d = 0; d < thejawnCompanionDropsMax; d++) { drops.push(now); }
+	list.unshift({ left: spot.left, top: spot.top, vw: g.vw, vh: g.vh,
+		drops: drops, count: drops.length, last: now });
+	if (list.length > thejawnCompanionAreaMax) { list = list.slice(0, thejawnCompanionAreaMax); }
+	thejawnCompanionAreas = list;
+	thejawnCompanionSave(el);
+	return true;
+}
+
+/* Is where he stands now the pinned number 1 spot? */
+function thejawnCompanionPinActive(el) {
+	if (!el || !el.length || !el[0] || !thejawnCompanionManualSpot) { return false; }
+	var left = parseFloat(el.css('left')), top = parseFloat(el.css('top'));
+	if (!isFinite(left) || !isFinite(top)) { return false; }
+	return Math.abs(thejawnCompanionManualSpot.left - left) <= 2
+		&& Math.abs(thejawnCompanionManualSpot.top - top) <= 2;
+}
+
 function thejawnCompanionMenuLabel(text) {
 	return (typeof jawnosT == 'function') ? jawnosT(text) : text;
 }
@@ -2471,9 +2523,25 @@ function thejawnCompanionMenuShow(x, y) {
 		});
 		menu.append(row);
 	}
+	/* Pin number 1: make where he stands now his first position, so the
+	   ranking prefers it even when he is not dropped there very often. */
+	menu.append($('<div class="thejawn_companion_menu_head"></div>').text(thejawnCompanionMenuLabel('Position')));
+	var pinned = thejawnCompanionPinActive(el);
+	var pinRow = $('<button type="button" class="thejawn_companion_menu_row" role="menuitemradio"></button>')
+		.attr('data-pin', '1')
+		.attr('aria-checked', pinned ? 'true' : 'false');
+	pinRow.append($('<span class="thejawn_companion_menu_check" aria-hidden="true"></span>').text(pinned ? '\u2713' : ''));
+	pinRow.append($('<span class="thejawn_companion_menu_name"></span>').text(thejawnCompanionMenuLabel('Set as number 1 position')));
+	pinRow.on('click', function (ev) {
+		ev.preventDefault();
+		ev.stopPropagation();
+		thejawnCompanionPinFirst();
+		thejawnCompanionMenuClose();
+	});
+	menu.append(pinRow);
 	$('body').append(menu);
 	var w = menu.outerWidth() || 160;
-	var h = menu.outerHeight() || 120;
+	var h = menu.outerHeight() || 160;
 	var vw = (typeof window !== 'undefined' && window.innerWidth) ? window.innerWidth : $(window).width();
 	var vh = (typeof window !== 'undefined' && window.innerHeight) ? window.innerHeight : $(window).height();
 	var left = Math.max(8, Math.min(x, vw - w - 8));
