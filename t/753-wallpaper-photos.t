@@ -104,5 +104,24 @@ like($code, qr/--drop/, 'and can remove one');
 like($code, qr/--width/, 'and can stage a wider picture for a high-DPI phone');
 like($code, qr/--max-bytes/, 'with its own byte budget');
 like($code, qr/--restage/, 'and can restage an existing row at a higher width');
+like($code, qr/sub tone_for_mean/, 'the script derives a light/dark tone from the encoded picture');
+like($code, qr/\$tone = tone_for_mean\(\$mean\)/, 'a staged picture takes that tone unless --tone overrides it');
+like($code, qr/\$entry->\{'tone'\} = tone_for_mean\(\$mean\)/, 'and a restage refreshes the row tone it already carried');
+
+# The one function restage shares with stage, run on its own: the 0.45 cut is
+# below the midpoint so a daylight scene with dark ground stays 'light'.
+{
+	my ($fn) = $code =~ /(sub tone_for_mean \{.*?\n\})/s;
+	ok(defined $fn, 'tone_for_mean is a self-contained function');
+	$fn =~ s/tone_for_mean/tone_for_mean_test/ if defined $fn;
+	my $ok = defined $fn && eval "$fn\n1;";
+	ok($ok, 'the function compiles on its own') or diag($@);
+	my $tone = $ok ? \&tone_for_mean_test : undef;
+	is($tone ? $tone->(0.2) : 'missing', 'dark', 'a dark mean gives a dark tone');
+	is($tone ? $tone->(0.44) : 'missing', 'dark', 'just under the cut is dark');
+	is($tone ? $tone->(0.45) : 'missing', 'light', 'the cut itself is light');
+	is($tone ? $tone->(0.8) : 'missing', 'light', 'a bright mean gives a light tone');
+	is($tone ? $tone->('x') : 'missing', 'dark', 'an unreadable mean falls to dark, never a blank tone');
+}
 
 done_testing();

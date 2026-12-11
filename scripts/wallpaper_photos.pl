@@ -106,6 +106,7 @@ categories: buildings people cityscapes underwater animals astronomy paintings c
 --width      rendition width in pixels (default 1600); stage sharper pictures for a phone
 --max-bytes  per-picture byte budget (default 307200); raise it so a wider picture keeps its detail
 --restage    re-fetch an existing row's Commons source at --width, keeping its name
+             and refreshing its light/dark tone
 TEXT
 }
 
@@ -264,6 +265,15 @@ sub next_name {
 	die "cannot find a free file name for $category/$slug\n";
 }
 
+# A staged picture's tone: a dark scene takes light text over it. The 0.45 cut
+# (not the 0.5 midpoint) lets a daylight scene keep 'light' even though its dark
+# ground pulls the mean down. Stage and restage share it so they cannot disagree.
+sub tone_for_mean {
+	my $mean = shift;
+	$mean = 0 unless defined $mean && $mean =~ /^[0-9.]+$/;
+	return $mean < 0.45 ? 'dark' : 'light';
+}
+
 sub stage_photo {
 	die "--category is required\n" unless length $category;
 	die "unknown category '$category' (want @CATEGORIES)\n" unless $CATEGORY{$category};
@@ -309,7 +319,7 @@ sub stage_photo {
 	my ($bytes, $w, $mean) = encode_photo($file, $out, $thumb);
 	$tone = lc $tone if length $tone;
 	die "--tone must be light or dark\n" if length $tone && $tone !~ /^(?:light|dark)$/;
-	$tone = $mean < 0.45 ? 'dark' : 'light' unless length $tone;
+	$tone = tone_for_mean($mean) unless length $tone;
 
 	my $entry = {
 		file     => $name,
@@ -453,7 +463,10 @@ sub restage_one {
 	$entry->{'thumb'} = basename($thumb);
 	$entry->{'width'} = $w + 0;
 	$entry->{'max_bytes'} = $MAX_BYTES + 0;
-	printf "restaged %s at %d px (%d KB, mean %.3f)\n", $name, $w, int($bytes / 1024), $mean;
+	# Refresh the tone from the picture that was actually encoded: an edit or a
+	# wider restage can move it across the light/dark line.
+	$entry->{'tone'} = tone_for_mean($mean);
+	printf "restaged %s at %d px (%d KB, %s, mean %.3f)\n", $name, $w, int($bytes / 1024), $entry->{'tone'}, $mean;
 }
 
 sub write_attribution {
