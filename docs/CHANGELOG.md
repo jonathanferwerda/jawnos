@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5350 - thejawn companion: the start menu is one window, not a pile of obstacles
 - v0.1.5349 - Coding agent: recognise Anthropic-style tool-call tags as an attempted action
 - v0.1.5348 - clothesline: add a self-test to the anticipatory controller
 - v0.1.5347 - docs: record the full-body semantic model comparison

@@ -1960,6 +1960,13 @@ function thejawnCompanionObstacles(force) {
 			   he steps off. Counted as soft, every cell read as soft-covered, so a
 			   clear corner never looked clear and he kept hunting for a spot. */
 			if (n.id === 'background' || n.id === 'desk') { continue; }
+			/* A window's own contents are covered by its box, so they are not
+			   separate obstacles. The start menu is a window too, and its body
+			   scrolls: rows clipped below the sheet still report rects down there,
+			   which made the clear band under an open menu look full of controls.
+			   Skip the sheet's contents and let its box (thejawnCompanionWindows)
+			   stand for the menu. */
+			if (n.closest && n.closest('#start_menu')) { continue; }
 			if (n.closest && n.closest('#thejawn_companion, .thejawn_bubble, .wind')) { continue; }
 			var matches = n.matches || n.msMatchesSelector || n.webkitMatchesSelector;
 			if (!matches) { continue; }
