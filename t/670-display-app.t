@@ -200,7 +200,12 @@ my $restore_js = read_file("$repo/public/js/manager/display/05_restore.js");
 like($restore_js, qr/displayBindIfPresent/, 'a restored Display window binds itself');
 like($restore_js, qr/MutationObserver/, 'a window inserted later binds when it appears');
 like($display_js, qr/typeof signatorial/, 'the bind falls back to the page signatorial');
-like($picker_js, qr/find\('option'\).*remove/, 'a rebind clears the old remote options');
+like($picker_js, qr{find\('option\[data-remote\]'\)\.remove\(\)}, 'a rebind clears only the marked remote options');
+like($picker_js, qr/attr\('data-remote', '1'\)/, 'a fetched remote machine is marked data-remote');
+unlike($picker_js, qr{filter\(function \(\) \{ return this\.value !== ''; \}\)\.remove\(\)},
+	'a rebind keeps the local Me and device-class options');
+like($picker_js, qr/function displayPillsInit/, 'the pills are bound from the app script, not inline');
+unlike(read_file("$repo/templates/display/device_picker.html.ep"), qr/<script>/, 'the include carries no inline script');
 
 my $printer = read_file("$repo/public/js/chunks/backgroundprinter.js");
 like($printer, qr{/file_open\?file=}, 'the backdrop painter can draw a house file');

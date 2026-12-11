@@ -173,6 +173,7 @@ function displayBind(el) {
 	root.off('scroll.display').on('scroll.display', function() { st.scroll = this.scrollTop; });
 	if (st.scroll) { root.scrollTop(st.scroll); }
 	w.data('display_bound', 1);
+	displayPillsInit(w);
 	displayDeviceInit(w);
 	displayMachinesInit(w);
 	displayWallpaperInit(w);

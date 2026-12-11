@@ -1,12 +1,40 @@
-// The Display app's device selector. The tabs are this machine (Me) plus one
-// per device class. The dropdown beside them adds a remote machine the house
-// can reach: choosing one sends every change through
-// /manager/display/set_remote instead of this device's own row. The transport
-// is another owner's; when it is absent the dropdown keeps only This device and
-// says so rather than breaking the local controls.
+// The pills (Wallpaper, Screensaver, Accessibility) are a view of one window:
+// the clicked pill paints its own card group and nothing else. The window's
+// markup is inserted with .html(), so an inline script would never run; the
+// binding lives here, after the window has rendered.
 //
 // The selected tab and the chosen remote are this window's view; the machine
 // list is the server's answer and is shared by every Display window.
+
+function displayPillsInit(win) {
+	var w = displayWind(win);
+	if (!w.length) { return; }
+	var st = displayView(w);
+	if (!st) { return; }
+	if (!st.pill) { st.pill = 'wallpaper'; }
+	w.off('click.display_pills').on('click.display_pills', '.display_pill', function() {
+		var self = displayWind(this);
+		var s = self.length ? displayView(self) : null;
+		if (!s) { return; }
+		s.pill = $(this).attr('data-pill') || 'wallpaper';
+		displayPillsApply(self);
+	});
+	displayPillsApply(w);
+}
+
+function displayPillsApply(win) {
+	var w = displayWind(win);
+	if (!w.length) { return; }
+	var st = displayView(w);
+	if (!st) { return; }
+	var pick = st.pill || 'wallpaper';
+	displaySelect(w, '.display_pill').each(function() {
+		$(this).toggleClass('selected', ($(this).attr('data-pill') || '') === pick);
+	});
+	displaySelect(w, '.display_card[data-group]').each(function() {
+		this.style.display = (($(this).attr('data-group') || '') === pick) ? '' : 'none';
+	});
+}
 
 function displayDeviceInit(win) {
 	var w = displayWind(win);
@@ -33,8 +61,9 @@ function displayMachinesInit(win) {
 	var select = displaySelect(w, '#display_machine_select');
 	if (!select.length) { return; }
 	// A rebind (a restored window, or the opener and the restore both firing)
-	// must not stack a second set of remote options.
-	select.find('option').filter(function () { return this.value !== ''; }).remove();
+	// must not stack a second set of remote options. The local rows (Me and the
+	// device classes) are the template's; only the marked remote rows go.
+	select.find('option[data-remote]').remove();
 	select.off('change.display_machines').on('change.display_machines', function() {
 		var self = displayWind(this);
 		var s = displayView(self);
@@ -42,10 +71,13 @@ function displayMachinesInit(win) {
 		var key = $(this).val();
 		var machine = displayMachines[key];
 		if (!machine) {
-			// A local device row in the same dropdown: leave any remote behind.
+			// A local device row in the same dropdown (Me, or a device class):
+			// leave any remote behind and show that device's own cards.
 			s.remote = null;
 			displaySelect(self, '.display_device_bar').removeClass('display_remote');
-			if (key) { displayDeviceSelect(self, key); }
+			if (!key) { return; }
+			displayDeviceSelect(self, key);
+			if (key === displaySignatorial) { displayDeviceNote(self, displayT('Changes save for Me.')); }
 			return;
 		}
 		s.remote = machine;
@@ -71,7 +103,7 @@ function displayMachinesInit(win) {
 				if (machine.reachable === false) {
 					label += ' (' + displayT('unreachable') + ')';
 				}
-				$('<option>').val(key).text(label).appendTo(select);
+				$('<option>').val(key).attr('data-remote', '1').text(label).appendTo(select);
 			}
 		},
 		error: function(xhr) {

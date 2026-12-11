@@ -472,6 +472,10 @@ function appWindowOpenerNow(i,timestamp,v) {
 		else if (i == 'power') {
 			if (typeof powerOpener === 'function') { powerOpener(timestamp); }
 		}
+		// Display is a shell until its own opener asks for the window JSON.
+		else if (i == 'display') {
+			if (typeof displayOpener === 'function') { displayOpener(timestamp, v); }
+		}
 		// Sound is a shell until its opener asks for a reading, like Power.
 		else if (i == 'sound') {
 			if (typeof soundOpener === 'function') { soundOpener(timestamp); }

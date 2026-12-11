@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5306 - Display: bind pills from app script, keep Me/local options in the machine dropdown, open Display through its own opener
 - v0.1.5305 - docs: record the local embedding URL machine setting
 - v0.1.5304 - Loader: map coding_looks_like_action
 - Semantic: point the embedding call at a local Ollama endpoint

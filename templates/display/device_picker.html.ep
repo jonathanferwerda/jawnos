@@ -20,23 +20,4 @@
 	</label>
 	<span id="display_device_note" class="display_device_note"></span>
 </div>
-<script>
-(function () {
-	var root = document.currentScript && document.currentScript.closest('.wind');
-	if (!root) { return; }
-	// Bind once per window: the first pill becomes the painted card.
-	if (root.getAttribute('data-display-pills') === '1') { return; }
-	root.setAttribute('data-display-pills', '1');
-	var pills = root.querySelectorAll('.display_pill');
-	for (var i = 0; i < pills.length; i++) {
-		pills[i].addEventListener('click', function () {
-			var pick = this.getAttribute('data-pill');
-			for (var j = 0; j < pills.length; j++) { pills[j].classList.toggle('selected', pills[j] === this); }
-			var cards = root.querySelectorAll('.display_card[data-group]');
-			for (var k = 0; k < cards.length; k++) {
-				cards[k].style.display = (cards[k].getAttribute('data-group') === pick) ? '' : 'none';
-			}
-		});
-	}
-})();
-</script>
+
