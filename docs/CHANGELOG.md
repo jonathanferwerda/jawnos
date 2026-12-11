@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5210 - appointments: the details window keeps the appointment's own clock
+- silence: a released house row stops a lagging machine re-engaging
 - v0.1.5209 - Jawn companion: give the bubble its own thread and resolve yes/no itself
 - v0.1.5208 - Search: Enter on an exact app name opens that app
 - v0.1.5207 - thejawn bubble: prefer beside him when it can

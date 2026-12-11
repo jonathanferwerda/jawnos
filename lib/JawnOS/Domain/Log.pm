@@ -318,7 +318,11 @@ sub log_reader {
 		# finds nothing. Cast only when the window is pre-epoch, so the common modern
 		# range keeps its index (the same choice the appointment_viewer makes above).
 		my $pre_epoch = (($t || 0) < 0 || ($t2 || 0) < 0);
-		my $tint = $pre_epoch ? "cast($timestamp_selector as integer)" : $timestamp_selector;
+		# The presence window is the appointment's own clock, whatever the list is
+		# sorted by. Sorting by Server Time (or any other column) must not move the
+		# three tests off `timestamp`: a session written or stopped hours after it
+		# began would vanish from the window the walkman centred on its own start.
+		my $tint = $pre_epoch ? "cast(timestamp as integer)" : 'timestamp';
 		my $stopint = $pre_epoch ? 'cast(stop_timestamp as integer)' : 'stop_timestamp';
 		# Show every appointment that has any presence in the period, using the same
 		# three tests the appointment_viewer draws its bands with: its own moment
