@@ -85,6 +85,12 @@ $dbh->query(q{create table clothesline_hangs (uuid varchar(255) unique, timestam
 my $hang_head = JSON::PP::encode_json([ { app => 'wake_up', wave => 0, rank => 1 }, { app => 'coffee', wave => 0, rank => 2 } ]);
 $dbh->query(q{insert into clothesline_hangs (uuid, timestamp, current_wave, wave_count, source, head, hash) values (?,?,?,?,?,?,?)},
 	'hang-head', $open_ms, 0, 1, 'learned', $hang_head, 'hash-head');
+# A head from earlier the same morning, shown but never pressed: the audit
+# names the apps that account for a position's missed showings.
+my $miss_head = JSON::PP::encode_json([ { app => 'water', wave => 0, rank => 1 }, { app => 'dinner', wave => 0, rank => 2 } ]);
+my $miss_ms = $open_ms - (3 * 3600 * 1000);
+$dbh->query(q{insert into clothesline_hangs (uuid, timestamp, current_wave, wave_count, source, head, hash) values (?,?,?,?,?,?,?)},
+	'hang-miss', $miss_ms, 0, 1, 'learned', $miss_head, 'hash-miss');
 # Leave a clean WAL database: the app's connection only re-issues WAL when the
 # file is not already in it, so this keeps the run a pure read.
 $dbh->query('PRAGMA journal_mode=WAL');
@@ -160,11 +166,13 @@ like($out, qr/2 open\(s\), 1 became a press within 10 min \(50%\)/, 'the shown-t
 like($out, qr/rank1\s+1 open\(s\)\s+100% taken/, 'a rank-1 open that was taken');
 like($out, qr/tail\s+1 open\(s\)\s+0% taken/, 'a tail open that was not');
 like($out, qr/^== HANGS$/m, 'it prints the hangs section');
-like($out, qr/1 head\(s\) hung, 2 pill\(s\) shown/, 'the hung head and its pills are counted');
-like($out, qr/head pills pressed within 10 min: 100% \(2\/2\)/, 'both head pills were taken');
-like($out, qr/position 1: 1 shown, 1 pressed \(100%\)/, 'each position is reported as shown and pressed');
-like($out, qr/position 2: 1 shown, 1 pressed \(100%\)/, 'and the next position too');
-like($out, qr/first pill was the next press: 100% \(1\/1\)/, 'and the first pill led to the next press');
+like($out, qr/2 head\(s\) hung, 4 pill\(s\) shown/, 'the hung heads and their pills are counted');
+like($out, qr/head pills pressed within 10 min: 50% \(2\/4\)/, 'two of the four head pills were taken');
+like($out, qr/position 1: 2 shown, 1 pressed \(50%\)/, 'each position is reported as shown and pressed');
+like($out, qr/missed: water 0\/1/, 'and the app behind the missed showing is named');
+like($out, qr/position 2: 2 shown, 1 pressed \(50%\)/, 'and the next position too');
+like($out, qr/missed: dinner 0\/1/, 'with its own missed app');
+like($out, qr/first pill was the next press: 50% \(1\/2\)/, 'and the first pill led to the next press');
 
 is(db_hash(), $before, 'the text run leaves the database byte-for-byte unchanged');
 
@@ -217,10 +225,14 @@ is($j->{'opens'}{'known'}, 1, 'the opens table is known');
 is($j->{'opens'}{'total'}, 2, 'both opens are in the structure');
 is($j->{'opens'}{'taken'}, 1, 'one became a press');
 is($j->{'hangs'}{'known'}, 1, 'the hangs table is known');
-is($j->{'hangs'}{'total'}, 1, 'the hung head is in the structure');
+is($j->{'hangs'}{'total'}, 2, 'the hung heads are in the structure');
 is($j->{'hangs'}{'pill_taken'}, 2, 'and both of its pills were taken');
-ok(scalar(grep { $_->{'rank'} == 1 && $_->{'shown'} == 1 && $_->{'taken'} == 1 } @{ $j->{'hangs'}{'positions'} || [] }),
+ok(scalar(grep { $_->{'rank'} == 1 && $_->{'shown'} == 2 && $_->{'taken'} == 1 } @{ $j->{'hangs'}{'positions'} || [] }),
 	'the shown-and-pressed positions are in the structure');
+ok(scalar(grep { $_->{'app'} eq 'water' && $_->{'shown'} == 1 && $_->{'taken'} == 0 } @{ $j->{'hangs'}{'positions'}[0]{'apps'} || [] }),
+	'the app behind the missed showings is in the structure');
+ok(scalar(grep { $_->{'app'} eq 'dinner' && $_->{'shown'} == 1 && $_->{'taken'} == 0 } @{ $j->{'hangs'}{'positions'}[1]{'apps'} || [] }),
+	'at each position');
 ok(ref $j->{'hangs'}{'history'} eq 'ARRAY' && @{ $j->{'hangs'}{'history'} }, 'the head history is in the structure');
 is_deeply($j->{'hangs'}{'history'}[0]{'apps'}, ['wake_up', 'coffee'], 'with the head order');
 my @by_lead = @{ $j->{'opens'}{'by_lead'} || [] };

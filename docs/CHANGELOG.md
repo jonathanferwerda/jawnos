@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5394 - clothesline audit: name the apps behind a position's missed showings
 - v0.1.5393 - downloads: the app release names 0.118.405 (jawnos-app-1403-0.118.405.apk)
 - v0.1.5392 - clothesline: judge the head by what it showed, not only what was opened
 - v0.1.5391 - wallpaper photos: restage refreshes the light/dark tone

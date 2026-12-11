@@ -336,7 +336,9 @@ my $opens_out = {
 # The opens table only knows what was clicked. The hangs table keeps the head
 # that was on the rail, so this is the exposure side: every head pill shown, and
 # whether it (or the head's first or first three) became a press within ten
-# minutes. A missing table is an older house, reported as none.
+# minutes. The first five positions also name the apps that were shown and not
+# pressed, so an ignored slot can be traced to the app sitting in it. A missing
+# table is an older house, reported as none.
 my $hang_raw = eval {
 	&subs::db_query(q{select timestamp, day_start, profile, pause, current_wave, wave_count, source, head from clothesline_hangs where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ? order by cast(timestamp as integer)}, $open_since, $now)->hashes->to_array;
 };
@@ -345,7 +347,7 @@ my $hangs = ref $hang_raw eq 'ARRAY' ? $hang_raw : [];
 my ($hang_total, $hang_pills, $hang_pill_taken) = (0, 0, 0);
 my ($hang_top1, $hang_top3, $hang_next, $hang_next_top1, $hang_next_top3) = (0, 0, 0, 0, 0);
 my (%hang_source, @hang_history);
-my (%hang_rank_n, %hang_rank_taken);
+my (%hang_rank_n, %hang_rank_taken, %hang_rank_app);
 foreach my $h ( @{$hangs} ) {
 	next unless ref $h eq 'HASH';
 	my $t = $h->{'timestamp'};
@@ -374,8 +376,11 @@ foreach my $h ( @{$hangs} ) {
 		}
 		$hang_pill_taken++ if $taken;
 		if ($i < 5) {
-			$hang_rank_n{$i + 1}++;
-			$hang_rank_taken{$i + 1}++ if $taken;
+			my $rank = $i + 1;
+			$hang_rank_n{$rank}++;
+			$hang_rank_taken{$rank}++ if $taken;
+			$hang_rank_app{$rank}{$app}{'shown'}++;
+			$hang_rank_app{$rank}{$app}{'taken'}++ if $taken;
 		}
 		$top1 = 1 if $i == 0 && $taken;
 		$top3 = 1 if $i < 3 && $taken;
@@ -396,7 +401,29 @@ foreach my $h ( @{$hangs} ) {
 	$hang_next_top3++ if grep { $_->{'app'} eq $next_app } @items[0 .. ($#items > 2 ? 2 : $#items)];
 }
 my @hang_positions = map {
-	{ rank => $_, shown => $hang_rank_n{$_}, taken => $hang_rank_taken{$_}, rate => $rate->($hang_rank_n{$_}, $hang_rank_taken{$_}) }
+	my $rank = $_;
+	my @apps = map {
+		my $app = $_;
+		{
+			app => $app,
+			shown => $hang_rank_app{$rank}{$app}{'shown'} || 0,
+			taken => $hang_rank_app{$rank}{$app}{'taken'} || 0,
+			rate => $rate->($hang_rank_app{$rank}{$app}{'shown'} || 0, $hang_rank_app{$rank}{$app}{'taken'} || 0),
+		}
+	} keys %{ $hang_rank_app{$rank} || {} };
+	@apps = sort {
+		($b->{'shown'} - $b->{'taken'}) <=> ($a->{'shown'} - $a->{'taken'})
+			|| $b->{'shown'} <=> $a->{'shown'}
+			|| $a->{'app'} cmp $b->{'app'}
+	} @apps;
+	my @top = @apps > 8 ? @apps[0 .. 7] : @apps;
+	{
+		rank => $rank,
+		shown => $hang_rank_n{$rank},
+		taken => $hang_rank_taken{$rank},
+		rate => $rate->($hang_rank_n{$rank}, $hang_rank_taken{$rank}),
+		apps => \@top,
+	}
 } grep { $hang_rank_n{$_} } 1 .. 5;
 my @hang_sources = map { { source => $_, n => $hang_source{$_} } } sort keys %hang_source;
 my @history_out = reverse @hang_history;
@@ -664,6 +691,12 @@ printf "  head pills pressed within %d min: %d%% (%d/%d)\n",
 	int($opens_out->{'window_ms'} / 60000), $hangs_out->{'pill_rate'}, $hangs_out->{'pill_taken'}, $hangs_out->{'pills'};
 foreach my $p ( @{ $hangs_out->{'positions'} || [] } ) {
 	printf "  position %d: %d shown, %d pressed (%d%%)\n", $p->{'rank'}, $p->{'shown'}, $p->{'taken'}, $p->{'rate'};
+	my @missed = grep { $_->{'shown'} > $_->{'taken'} } @{ $p->{'apps'} || [] };
+	if (@missed) {
+		my @say = map { $_->{'app'} . ' ' . $_->{'taken'} . '/' . $_->{'shown'} } @missed;
+		@say = @say[0 .. 5] if @say > 6;
+		print '    missed: ' . join(', ', @say) . "\n";
+	}
 }
 printf "  first pill was the next press: %d%% (%d/%d)\n",
 	$hangs_out->{'top1_rate'}, $hangs_out->{'top1'}, $hangs_out->{'total'};
