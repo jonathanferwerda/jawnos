@@ -141,36 +141,50 @@ count, learned turns, backend/model, seconds and staleness.
 ## Measured: model size and the daily build
 
 The model backend was measured on the Table (4 cores, 7.6 GB) and the dev box
-(8 cores). The 24-question English set is a benchmark: each question names the
-app whose help topic should be picked. It is a direction test, not a CI test
-(the models need Ollama).
+(8 cores). Two English benchmark sets: 24 simple questions, and a 56-question
+hard set (24 simple, 12 slang, 12 typos, 8 multi-intent). Each question names
+the app whose help topic should be picked. These are direction tests, not CI
+tests (the models need Ollama).
 
-| Model | Params | Dim | Index | Build | 24-question score |
+| Model | Params | Dim | Build (dev, full body) | Simple | Hard set |
 |---|---|---|---|---|---|
-| `nomic-embed-text` | 137M | 768 | 1.5 MB | 87-133 s dev; **358 s** Table (scheduled) | 15/24 before the help fixes; **23/24** after |
-| `mxbai-embed-large` | 334M | 1024 | 2.9 MB | **384 s** Table (fresh) | 11/24 (before the help fixes) |
-| `all-minilm` | 23M | 384 | 770 KB | **8.4 s** dev | 16/24 |
-| `snowflake-arctic-embed:33m` | 33M | 384 | 772 KB | **29.5 s** dev | 7/24 |
-| `snowflake-arctic-embed:110m` | 110M | 768 | 1.5 MB | **80.6 s** dev | 11/24 |
+| `nomic-embed-text` | 137M | 768 | **93.6 s** (358 s Table, scheduled) | **23/24** | 32/56 |
+| `granite-embedding:278m` | 278M | 768 | **47.5 s** | 17/24 | **33/56** |
+| `mxbai-embed-large` | 334M | 1024 | 185.8 s | 16/24 | 27/56 |
 
-The Table's daily nomic build is about six minutes; the dev box's is about 86
-seconds. The large model is not a gain on this English catalogue, and the smaller
-models lose too much accuracy. `nomic-embed-text` is the smallest model that
-holds 23/24.
+`nomic-embed-text` is the best on the simple set; `granite-embedding:278m`
+builds in half the time and is slightly better on the hard set, mostly by
+picking a different one of two intents in a multi-intent sentence. The larger
+`mxbai` is slower and worse. Rejected: `all-minilm` (16/24), the
+`snowflake-arctic-embed` 33M/110M pair (7/24, 11/24), `granite-embedding:30m`,
+and `qwen3-embedding:0.6b` (not built; too slow to be practical here).
+
+**The body is worth the build time.** A head-only build (title + summary +
+aliases, 8.8 s) scored 19/24, not 23/24: the body carries "calendar", "note",
+"photos" and "Casey". Keep the full body. Head-only is the speed experiment to
+revisit only alongside an incremental build, not on its own.
+
+**The hard set is a direction test.** The 12 slang and 12 typo questions are
+weak for every model; the multi column is the first app the scope picks, not
+whether both tasks run. Multi-intent is the Guide's `program` action, which
+needs the model, not the semantic scope. The next accuracy levers are house
+slang in the aliases ("damage", "brass", "skint", "lowdown", "box"), a
+typo/fuzzy lexical layer, and a separate program test for the multi statements.
 
 The limiting factor was the help text, not the model. The summaries now carry
-the words people say ("calendar", "steps", "volume", "image", "run out",
-"available balance"), a topic may declare `aliases`, and the model text leads
-with the head twice. The scope margin is now 0.005 (was 0.01): a 0.007 lead is a
-scope, a 0.004 lead is still ambiguous. The one remaining miss is "make an
-image", which is the Guide's `generate` tool rather than an app topic.
+the words people say, a topic may declare `aliases`, and the model text leads
+with the head twice before the body. The scope margin is 0.005 (was 0.01): a
+0.007 lead is a scope, a 0.004 lead is still ambiguous. The one simple miss is
+"make an image", which is the Guide's `generate` tool rather than an app topic.
 
 ## Current state
 
 The hashed backend, the model backend, the learned layer and the scheduled
 rebuild are shipped. `--if-stale` remains the manual hook; the Guide never builds
-on a hot turn. The model comparison above says `nomic-embed-text` is the smallest
-model that holds this catalogue's accuracy: a larger English model did not help
-and the smaller ones lost too much. The next lever is the help text (summaries
-and declared aliases) and the learned layer, not the model size; PDL only changes
-the arithmetic.
+on a hot turn. The comparison says `nomic-embed-text` is the default: it is the
+best on the simple set, and the body is worth its build time.
+`granite-embedding:278m` is the only faster alternative worth a second look,
+mostly for multi-intent turns; the larger and smaller models did not pay. The
+next levers are slang aliases, a typo/fuzzy layer, a proper program test, and an
+incremental build when the daily build cost matters; PDL only changes the
+arithmetic.
