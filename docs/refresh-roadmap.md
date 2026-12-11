@@ -91,7 +91,7 @@ with that stage present.
 | Stage | Change | Key paths | Floor | Rate |
 |---|---|---|---:|---:|
 | **0** | Measure: `scripts/refresh_rate.pl` (replay, `--json`), wired like the other audits; baseline pinned by a test | new script + `t/` | 13 | 1.55% |
-| **1** | **Widget/chunk contract** + a `widgets` revision part separate from `js`, so a widget edit swaps instead of reloading | `public/js/manager/widget_host.js`, `lib/JawnOS/Domain/Generate.pm` (`%ASSET_PART`) | 13 | 1.55% |
+| **1** | **Widget/chunk contract** — **done**: `public/js/manager/widget_host.js` and the `widgets` revision part separate from `js`, so a widget edit swaps instead of reloading | `public/js/manager/widget_host.js`, `lib/JawnOS/Domain/Generate.pm` (`%ASSET_PART`) | 13 | 1.55% |
 | **2** | Assistant out of `manager.js` into a part/lazy chunk; companion hooks out of `taskbar.js` and `windows/03_stack.js` | `manager.js`, `manager/01_assistant_conversation.js`, `taskbar.js`, `windows/03_stack.js` | 8 | 0.95% |
 | **3** | `backgroundprinter` + `printer_common` to the layout/display chunk (keeping the desk's wallpaper fallback), console router lazy | `backgroundprinter.js`, `printer_common.js`, `websocket/00_console_router.js` | 4 | 0.48% |
 | **4** | Padlock poll to a locked-page module | `universal/04_padlock_prompts_approvals.js` | 3 | **0.36%** |

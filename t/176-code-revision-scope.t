@@ -71,6 +71,7 @@ my $dir = tempdir(CLEANUP => 1);
 make_path(
 	"$dir/lib",
 	"$dir/public/js",
+	"$dir/public/js/widgets",
 	"$dir/.worktrees/agent-one/public/js",
 	"$dir/.pio/build",
 	"$dir/releases",
@@ -79,13 +80,14 @@ make_path(
 put("$dir/lib/thing.pm", "package thing; 1;\n");
 put("$dir/VERSION", "1.2.3\n");
 put("$dir/public/js/app.js", "var app = 1;\n");
+put("$dir/public/js/widgets/hello.js", "var hello = 1;\n");
 put("$dir/.worktrees/agent-one/public/js/app.js", "var app = 1;\n");
 put("$dir/.pio/build/firmware.js", "var fw = 1;\n");
 put("$dir/releases/staged.js", "var r = 1;\n");
 put("$dir/jawnos-test-abc123/public/js/app.js", "var t = 1;\n");
 
 my $before = revision_in($dir);
-is(scalar(keys %{ $before->{'parts'} }), 5, 'the revision still reports its five parts');
+is(scalar(keys %{ $before->{'parts'} }), 6, 'the revision still reports its six parts');
 ok($before->{'fingerprint'}, 'and has a fingerprint');
 
 put("$dir/.worktrees/agent-one/public/js/app.js", "var app = 'changed in a worktree';\n");
@@ -104,6 +106,13 @@ isnt($after_source->{'fingerprint'}, $after_worktree->{'fingerprint'},
 	'a real source edit still moves the fingerprint');
 isnt($after_source->{'parts'}{'js'}, $after_worktree->{'parts'}{'js'},
 	'and the js part moves with it');
+
+put("$dir/public/js/widgets/hello.js", "var hello = 'the widget changed';\n");
+my $after_widget = revision_in($dir);
+isnt($after_widget->{'parts'}{'widgets'}, $after_source->{'parts'}{'widgets'},
+	'a widget edit moves the widgets part');
+is($after_widget->{'parts'}{'js'}, $after_source->{'parts'}{'js'},
+	'and a widget edit does not move the js part');
 
 subtest 'an asset-only landing moves only the asset parts' => sub {
 	local $ENV{'JAWNOS_ASSET_REVISION_FILE'} = "$dir/asset-marker";

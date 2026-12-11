@@ -122,6 +122,7 @@ app->hook(after_static => sub {
 our @manager_bundle_files = qw(
 	/js/universal.js
 	/js/manager/lazy.js
+	/js/manager/widget_host.js
 	/js/manager/stored.js
 	/js/manager/screen_sources.js
 	/js/manager/game_session.js

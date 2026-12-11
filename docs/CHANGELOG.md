@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5235 - widgets: swappable widget contract and its own revision part
 - v0.1.5234 - Loader: map the agent store column helper the trunk added
 - Guide: add the local semantic help index (PDL backend, pure-Perl fallback)
 - v0.1.5233 - agent store: add the missing run uuid and migrate a live database

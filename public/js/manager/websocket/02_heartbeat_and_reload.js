@@ -405,13 +405,16 @@ document.addEventListener("visibilitychange", function(e) {
 //           a changed href, so a restyle lands live
 //   views - re-render the open windows from the server, in place
 //   server - the same re-render, and the version label moves
+//   widgets - the widget host imports the new module and swaps each mounted
+//           widget in place, carrying its state across; no reload
 //   js    - cannot be swapped under a running page: the bundle is one classic
 //   shell   concatenated script, and running it again would double every handler
 //           it binds. These ask for one reload: at once when the tab is hidden
 //           and Auto-reload is on, otherwise with a small press-to-update pill.
 //
 // The live parts are applied even when a script change is also waiting, so the
-// windows and styles are current while the person decides to take the scripts.
+// windows, widgets and styles are current while the person decides to take the
+// scripts.
 
 function jawnosPageParts() {
 	var p = window.jawnos_page_parts;
@@ -435,7 +438,18 @@ function jawnosRevisionArrived(parts, version, was) {
 		page = stored;
 	}
 	var moved = function (k) { return (parts[k] || '') !== (page[k] || ''); };
-	var what = { js: moved('js'), shell: moved('shell'), css: moved('css'), views: moved('views'), server: moved('server') };
+	var what = { js: moved('js'), shell: moved('shell'), css: moved('css'), views: moved('views'), widgets: moved('widgets'), server: moved('server') };
+	// A widget is the one script part that swaps without a reload: the host
+	// imports the new module and hands it the old instance's state. Do it before
+	// the css/views re-render so a landing that moves both leaves the widgets
+	// current too; a landing that also moves js reloads afterwards, and the swap
+	// simply did not hurt.
+	var page_moved = false;
+	if (what.widgets) {
+		if (typeof jawnosWidgetsRefresh === 'function') { jawnosWidgetsRefresh(parts.widgets); }
+		page.widgets = parts.widgets;
+		page_moved = true;
+	}
 	if (what.css || what.views || what.server) {
 		jawnosUpdateInPlace(version, what, parts);
 		// These took effect on this page; the next connect must not apply them
@@ -443,9 +457,10 @@ function jawnosRevisionArrived(parts, version, was) {
 		if (what.css) { page.css = parts.css; }
 		if (what.views) { page.views = parts.views; }
 		if (what.server) { page.server = parts.server; }
-		if (page !== jawnosPageParts()) {
-			try { sessionStorage.setItem('jawnos_revision_parts', JSON.stringify(page)); } catch (e) {}
-		}
+		page_moved = true;
+	}
+	if (page_moved && page !== jawnosPageParts()) {
+		try { sessionStorage.setItem('jawnos_revision_parts', JSON.stringify(page)); } catch (e) {}
 	}
 	if (what.js || what.shell) { jawnosUpdateQuietReload(parts, version); return; }
 	// The page is on the build the server is running: an earlier reload attempt
