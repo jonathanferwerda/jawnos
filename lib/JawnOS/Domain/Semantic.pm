@@ -30,9 +30,9 @@ use File::Path ();
 use File::Slurp qw(read_file);
 use Mojo::JSON qw(encode_json decode_json);
 
-our $SEMANTIC_VERSION = 1;
+our $SEMANTIC_VERSION = 2;
 our $SEMANTIC_DIM = 512;
-our $SEMANTIC_THRESHOLD = 0.08;
+our $SEMANTIC_THRESHOLD = 0.04;
 our $SEMANTIC_MARGIN = 0.01;
 our $HAVE_PDL;
 our $PDL_CHECKED = 0;
@@ -126,31 +126,60 @@ sub _semantic_normalize {
 	return;
 }
 
-# One document's weighted tokens. The title weighs most, then the summary and
-# aliases, then the body, so a page about Music is not outranked by a passing
-# mention of music in a long article.
-sub _semantic_doc_tokens {
-	my ($doc) = @_;
-	$doc = {} unless ref $doc eq 'HASH';
-	if (ref $doc->{'tokens'} eq 'HASH') {
-		my %expanded;
-		foreach my $word (keys %{ $doc->{'tokens'} }) {
-			my $weight = $doc->{'tokens'}{$word} || 1;
-			$expanded{$word} += $weight;
-			my $syn = $SEMANTIC_SYNONYM{$word} // '';
-			$expanded{$syn} += $weight if length $syn;
-			my $stem = &_semantic_stem($word);
-			$expanded{$stem} += $weight if length($stem) && $stem ne $word;
-		}
-		return \%expanded;
-	}
-	my $set = &semantic_tokens($doc->{'text'} // '');
-	return { map { $_ => 1 } keys %{$set} };
+sub _semantic_dot {
+	my ($a, $b) = @_;
+	my $sum = 0;
+	my $limit = @{$a} < @{$b} ? @{$a} : @{$b};
+	for my $i (0 .. $limit - 1) { $sum += $a->[$i] * $b->[$i]; }
+	return $sum;
 }
 
-# The help catalogue as documents. voice_funnel_catalog() carries the title,
-# summary and body word sets, so the index is built from the same text the
-# lexical matcher reads; no second copy of the help prose has to be maintained.
+# Expand synonyms and stems once, for a query or a document. The catalogue's
+# own stop list and length rule come from voice_funnel_words.
+sub _semantic_expand {
+	my ($tokens) = @_;
+	my %out;
+	foreach my $word (keys %{ ref $tokens eq 'HASH' ? $tokens : {} }) {
+		my $weight = $tokens->{$word} || 1;
+		$out{$word} += $weight;
+		my $syn = $SEMANTIC_SYNONYM{$word} // '';
+		$out{$syn} += $weight if length $syn;
+		my $stem = &_semantic_stem($word);
+		$out{$stem} += $weight if length($stem) && $stem ne $word;
+	}
+	return \%out;
+}
+
+# A document has two fields. The head is the title, summary and taught aliases;
+# the body is the prose, steps and prompt. They are scored separately, so a
+# long page's passing mention of a word cannot outrank the page whose own title
+# is that word, while a specific word deep in the body still finds its page.
+sub _semantic_doc_fields {
+	my ($doc) = @_;
+	$doc = {} unless ref $doc eq 'HASH';
+	my %head;
+	my %body;
+	if (ref $doc->{'head'} eq 'HASH' || ref $doc->{'body'} eq 'HASH') {
+		$head{$_} += ($doc->{'head'}{$_} || 1) for keys %{ ref $doc->{'head'} eq 'HASH' ? $doc->{'head'} : {} };
+		$body{$_} += ($doc->{'body'}{$_} || 1) for keys %{ ref $doc->{'body'} eq 'HASH' ? $doc->{'body'} : {} };
+	}
+	elsif (ref $doc->{'tokens'} eq 'HASH') {
+		$body{$_} += ($doc->{'tokens'}{$_} || 1) for keys %{ $doc->{'tokens'} };
+	}
+	else {
+		$body{$_} += 1 for keys %{ &semantic_tokens($doc->{'text'} // '') };
+	}
+	unless (%head) {
+		$head{$_} += 1 for keys %{ &semantic_tokens($doc->{'title'} // '') };
+	}
+	return (&_semantic_expand(\%head), &_semantic_expand(\%body));
+}
+
+# The help catalogue as documents. The catalogue's own body_words keep only the
+# first three paragraphs so a generic word in a long page cannot dominate the
+# lexical score; the semantic index can afford the whole page, and the title and
+# summary weights keep a page's own subject ahead of a passing mention. It is
+# the same help topic the lexical matcher reads, never a second copy.
 sub semantic_documents {
 	my @docs;
 	my $catalog = eval { &voice_funnel_catalog() } || [];
@@ -158,20 +187,28 @@ sub semantic_documents {
 		next unless ref $entry eq 'HASH';
 		my $id = $entry->{'id'} // '';
 		next unless length $id;
-		my %tokens;
-		$tokens{$_} += 3 for keys %{ $entry->{'title_words'} || {} };
-		$tokens{$_} += 2 for keys %{ $entry->{'summary_words'} || {} };
-		$tokens{$_} += 1 for keys %{ $entry->{'body_words'} || {} };
+		my $topic = eval { help::get($id) };
+		$topic = {} unless ref $topic eq 'HASH';
+		my $title = $topic->{'title'} // $entry->{'title'} // $id;
+		my $summary = $topic->{'summary'} // $entry->{'summary'} // '';
+		my %head;
+		$head{$_} += 1 for keys %{ &semantic_tokens($title) };
+		$head{$_} += 1 for keys %{ &semantic_tokens($summary) };
 		foreach my $alias (@{ $entry->{'aliases'} || [] }) {
-			my $words = &semantic_tokens($alias);
-			$tokens{$_} += 2 for keys %{$words};
+			$head{$_} += 2 for keys %{ &semantic_tokens($alias) };
 		}
-		next unless %tokens;
+		my %body;
+		foreach my $part (@{ $topic->{'body'} || [] }, @{ $topic->{'steps'} || [] }, ($topic->{'prompt'} // '')) {
+			next unless defined $part && length $part;
+			$body{$_} += 1 for keys %{ &semantic_tokens($part) };
+		}
+		next unless %head || %body;
 		push @docs, {
 			id => $id,
-			app => ($entry->{'app'} // ''),
-			title => ($entry->{'title'} // $id),
-			tokens => \%tokens,
+			app => ($entry->{'app'} // $topic->{'app'} // ''),
+			title => $title,
+			head => \%head,
+			body => \%body,
 		};
 	}
 	return \@docs;
@@ -185,10 +222,10 @@ sub semantic_source_hash {
 	my @parts;
 	foreach my $doc (@{$documents}) {
 		next unless ref $doc eq 'HASH';
-		my $tokens = &_semantic_doc_tokens($doc);
+		my ($head, $body) = &_semantic_doc_fields($doc);
 		push @parts, join("\x1e",
 			$doc->{'id'} // '', $doc->{'app'} // '', $doc->{'title'} // '',
-			join(',', sort keys %{$tokens}),
+			join(',', sort keys %{$head}), join(',', sort keys %{$body}),
 		);
 	}
 	return sha256_hex(join("\x1f", @parts));
@@ -206,30 +243,37 @@ sub semantic_build {
 	$dim = 64 if $dim < 64;
 	$dim = 4096 if $dim > 4096;
 	my @df = (0) x $dim;
-	my @token_sets;
+	my @fields;
 	foreach my $doc (@{$docs}) {
-		my $tokens = &_semantic_doc_tokens($doc);
+		my ($head, $body) = &_semantic_doc_fields($doc);
 		my %features;
-		$features{ &_semantic_hash($_) % $dim } = 1 for keys %{$tokens};
+		$features{ &_semantic_hash($_) % $dim } = 1 for keys %{$head}, keys %{$body};
 		$df[$_]++ for keys %features;
-		push @token_sets, $tokens;
+		push @fields, [ $head, $body ];
 	}
 	my $n = scalar @{$docs};
 	my @idf = map { log(($n + 1) / ($_ + 1)) + 1 } @df;
 	my @rows;
 	for my $i (0 .. $#{$docs}) {
-		my $tokens = $token_sets[$i];
-		my @vector = (0) x $dim;
-		foreach my $word (keys %{$tokens}) {
+		my ($head, $body) = @{ $fields[$i] };
+		my @head_vec = (0) x $dim;
+		my @body_vec = (0) x $dim;
+		foreach my $word (keys %{$head}) {
 			my $slot = &_semantic_hash($word) % $dim;
-			$vector[$slot] += (1 + log($tokens->{$word})) * $idf[$slot];
+			$head_vec[$slot] += (1 + log($head->{$word})) * $idf[$slot];
 		}
-		&_semantic_normalize(\@vector);
+		foreach my $word (keys %{$body}) {
+			my $slot = &_semantic_hash($word) % $dim;
+			$body_vec[$slot] += (1 + log($body->{$word})) * $idf[$slot];
+		}
+		&_semantic_normalize(\@head_vec);
+		&_semantic_normalize(\@body_vec);
 		push @rows, {
 			id => ($docs->[$i]{'id'} // ''),
 			app => ($docs->[$i]{'app'} // ''),
 			title => ($docs->[$i]{'title'} // ''),
-			vector => \@vector,
+			head => \@head_vec,
+			body => \@body_vec,
 		};
 	}
 	my $path = &semantic_index_path($opts->{'path'});
@@ -306,36 +350,38 @@ sub semantic_query {
 		$query[$slot] += (defined $idf->[$slot] ? $idf->[$slot] : 1);
 	}
 	&_semantic_normalize(\@query);
-	my @scores;
+	my (@head_scores, @body_scores);
 	my $backend = 'pure';
 	my $want = lc($opts->{'backend'} // '');
 	if (($want eq '' || $want eq 'pdl') && &semantic_pdl_available()) {
 		$backend = eval {
-			my $matrix = PDL::Core::pdl([ map { $_->{'vector'} } @{ $index->{'docs'} } ]);
+			my $head_matrix = PDL::Core::pdl([ map { $_->{'head'} } @{ $index->{'docs'} } ]);
+			my $body_matrix = PDL::Core::pdl([ map { $_->{'body'} } @{ $index->{'docs'} } ]);
 			my $vector = PDL::Core::pdl(\@query);
-			@scores = ($matrix x $vector)->list;
+			@head_scores = ($head_matrix x $vector)->list;
+			@body_scores = ($body_matrix x $vector)->list;
 			'pdl';
 		} || 'pure';
 	}
-	unless (@scores == @{ $index->{'docs'} }) {
-		@scores = ();
+	unless (@head_scores == @{ $index->{'docs'} } && @body_scores == @{ $index->{'docs'} }) {
+		@head_scores = ();
+		@body_scores = ();
 		foreach my $doc (@{ $index->{'docs'} }) {
-			my $vector = ref $doc->{'vector'} eq 'ARRAY' ? $doc->{'vector'} : [];
-			my $sum = 0;
-			my $limit = @query < @{$vector} ? @query : @{$vector};
-			for my $i (0 .. $limit - 1) { $sum += $vector->[$i] * $query[$i]; }
-			push @scores, $sum;
+			my $head = ref $doc->{'head'} eq 'ARRAY' ? $doc->{'head'} : [];
+			my $body = ref $doc->{'body'} eq 'ARRAY' ? $doc->{'body'} : [];
+			push @head_scores, &_semantic_dot($head, \@query);
+			push @body_scores, &_semantic_dot($body, \@query);
 		}
 		$backend = 'pure';
 	}
 	my @rows;
-	for my $i (0 .. $#scores) {
+	for my $i (0 .. $#head_scores) {
 		my $doc = $index->{'docs'}[$i] || {};
 		push @rows, {
 			id => ($doc->{'id'} // ''),
 			app => ($doc->{'app'} // ''),
 			title => ($doc->{'title'} // ''),
-			score => $scores[$i] + 0,
+			score => 0.65 * ($head_scores[$i] // 0) + 0.35 * ($body_scores[$i] // 0),
 		};
 	}
 	@rows = sort { $b->{'score'} <=> $a->{'score'} || $a->{'id'} cmp $b->{'id'} } @rows;

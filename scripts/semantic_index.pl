@@ -62,7 +62,7 @@ semantic_index.pl - build and query the local help vector index
   --path FILE        a different index file (default run/semantic_index.json)
   --dim N            vector width for a build (default 512, 64..4096)
   --limit N          how many query matches to print (default 5)
-  --threshold F      minimum cosine for --scope (default 0.08)
+  --threshold F      minimum cosine for --scope (default 0.04)
   --margin F         minimum lead over second place for --scope (default 0.01)
   --backend NAME     pdl or pure for a query (default: the best available)
 USAGE
