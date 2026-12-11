@@ -209,6 +209,13 @@ subs::preload($_) for qw(
 		action => 'create', app => 'brian_coulbeck', schedule => '2027-01-14T15:00:00-05:00',
 	});
 	is($sc->{'when'}, '2027-01-14T15:00:00', 'schedule is read as the moment too');
+
+	my $nested = &subs::guide_resolve_action({
+		action => 'create', app => 'meeting',
+		body => { name => 'Brian Coulbeck', start => '2027-01-14T15:00:00-05:00' },
+	});
+	is($nested->{'app'}, 'brian_coulbeck', 'a nested body is flattened and the person wins over a vague app');
+	is($nested->{'when'}, '2027-01-14T15:00:00', 'and its start is lifted');
 }
 
 # ---------------------------------------------------------------- the ISO time

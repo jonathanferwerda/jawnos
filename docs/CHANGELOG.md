@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5206 - Guide: flatten any hash bag (params/body/fields) on a create
 - v0.1.5205 - padlock: black background and white text, no random colour
 - v0.1.5204 - thejawn: hold a manual drop, keep the bubble on the glass
 - v0.1.5203 - Guide: read schedule as the create moment too

@@ -513,12 +513,13 @@ sub guide_resolve_action {
 	# action: the create and remind routes post only "when"/"title", so an unread
 	# field silently landed the appointment at now with no name.
 	if ($a =~ /^(?:create|remind|update)$/) {
-		if (ref $action->{'params'} eq 'HASH') {
-			my $params = delete $action->{'params'};
-			foreach my $key (keys %{$params}) {
-				next if !defined $params->{$key} || ref $params->{$key};
+		foreach my $bag (qw(params body fields)) {
+			next unless ref $action->{$bag} eq 'HASH';
+			my $vals = delete $action->{$bag};
+			foreach my $key (keys %{$vals}) {
+				next if !defined $vals->{$key} || ref $vals->{$key};
 				next if defined $action->{$key} && !ref $action->{$key} && length "$action->{$key}";
-				$action->{$key} = $params->{$key};
+				$action->{$key} = $vals->{$key};
 			}
 		}
 		my $when = $action->{'when'};
