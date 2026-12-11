@@ -204,6 +204,11 @@ subs::preload($_) for qw(
 		when => '2027-01-14T15:00:00',
 	});
 	is($s->{'title'}, 'Brian Coulbeck appointment', 'summary becomes the title');
+
+	my $sc = &subs::guide_resolve_action({
+		action => 'create', app => 'brian_coulbeck', schedule => '2027-01-14T15:00:00-05:00',
+	});
+	is($sc->{'when'}, '2027-01-14T15:00:00', 'schedule is read as the moment too');
 }
 
 # ---------------------------------------------------------------- the ISO time

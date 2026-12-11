@@ -524,7 +524,7 @@ sub guide_resolve_action {
 		my $when = $action->{'when'};
 		$when = undef if ref $when;
 		if (!defined $when || !length "$when") {
-			foreach my $alias (qw(starts_at datetime start at time)) {
+			foreach my $alias (qw(starts_at datetime start schedule scheduled_at starts begins_at at time)) {
 				my $v = $action->{$alias};
 				next if !defined $v || ref $v || !length "$v";
 				$when = $v;
