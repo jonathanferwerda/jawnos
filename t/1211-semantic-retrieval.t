@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Semantic.pm lib/JawnOS/Domain/VoiceFunnel.pm lib/JawnOS/Domain/Loader.pm scripts/semantic_index.pl
+# tests-for: lib/JawnOS/Domain/Semantic.pm lib/JawnOS/Domain/VoiceFunnel.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Ai2.pm scripts/semantic_index.pl
 # covers:    the local vector index over the help catalogue: a paraphrase with
 #           no exact lexical match is ranked to the Accounting topic, the
 #           pure-Perl and PDL backends agree, the source hash follows the
@@ -155,6 +155,8 @@ my @docs = (
 	my $cli = read_file("$FindBin::Bin/../scripts/semantic_index.pl");
 	like($cli, qr{JawnOS/Domain/Loader\.pm}, 'the CLI loads the domain loader');
 	like($cli, qr/preload.*ai_embedding_texts/s, 'and preloads the embedding helper');
+	my $ai2 = read_file("$FindBin::Bin/../lib/JawnOS/Domain/Ai2.pm");
+	like($ai2, qr/require Mojo::UserAgent;/, 'the embedding call loads its user agent');
 }
 
 done_testing();

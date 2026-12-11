@@ -1093,6 +1093,7 @@ sub ai_embedding_texts {
 	my $key = $secret->($settings->{'ollama_key'});
 	return { ok => 0, error => 'no Ollama API key is set' } unless length $key;
 	my $url = $ENV{'JAWNOS_OLLAMA_EMBED_URL'} || 'https://ollama.com/api/embed';
+	require Mojo::UserAgent;
 	my $ua = Mojo::UserAgent->new;
 	# A query miss must not hang the Guide for the chat timeout: the embedding
 	# call is a bounded 4s connect / 10s request. A build sends a few batches and
