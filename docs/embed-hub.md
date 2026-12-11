@@ -1,0 +1,360 @@
+# Shared embedding hub (Ollama on ks5)
+
+A dedicated Ollama container on the `hub` guest of the ks5 Proxmox host serves
+embeddings to the house. The **index stays on each device**; only the model
+compute is shared. Devices stop loading `nomic-embed-text` themselves and ask
+the hub instead.
+
+Verified 2026-12-11. `ks5` is the Proxmox host; `hub` is LXC 101 on it, the
+JawnOS house (`device=server`, `working_port` 45545). The container lives in the
+guest, not on the hypervisor.
+
+## Topology and SSH route
+
+| Name | What | Address |
+| --- | --- | --- |
+| `ks5` | Proxmox host, `jawn` with passwordless sudo | `100.64.0.11:8022` (tailnet) |
+| `hub` | LXC 101, the JawnOS house; `jawn`, no sudo | `100.64.0.2:8022` (tailnet), `10.20.0.20` (LAN) |
+| `dev` | LXC 100, the computer/primary checkout | `100.64.0.4:8022`, `10.20.0.10` (LAN) |
+| `laptop` | the working route from dev to hub | `100.64.0.3:8022` |
+
+On 2026-12-11 the direct TCP path from dev to `ks5` and to `100.64.0.2:8022`
+happened to answer, but dev was **not authorized** on the hub and the laptop's
+`known_hosts` held a stale host key. Both were fixed; the supported route is
+the laptop jump.
+
+### dev: `~/.ssh/config` (0600)
+
+```sshconfig
+Host hub
+	HostName 100.64.0.2
+	Port 8022
+	User jawn
+	IdentityFile ~/.ssh/id_ed25519_github
+	IdentitiesOnly yes
+	ProxyJump laptop
+
+Host ks5
+	HostName 100.64.0.11
+	Port 8022
+	User jawn
+	IdentityFile ~/.ssh/id_ed25519_github
+	IdentitiesOnly yes
+```
+
+`ssh hub` now reaches the guest through the laptop and returns `hostname` =
+`hub`. `ssh ks5` stays the direct Proxmox admin route.
+
+Two trust steps make the jump work:
+
+1. **Laptop trusts the hub's host key.** The laptop's old
+   `[100.64.0.2]:8022` entry no longer matched the guest's host key. Verify the
+   real key inside the guest before accepting it:
+
+   ```sh
+   ssh ks5 'sudo -n pct exec 101 -- ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub'
+   ```
+
+   It is `SHA256:rtccgqKSJkU0JLps7CaJ5eZpvDqpPWsQxt9UEAGjTYo`. On the laptop:
+
+   ```sh
+   ssh-keygen -R '[100.64.0.2]:8022'
+   ssh-keyscan -t ed25519 -p 8022 100.64.0.2 >> ~/.ssh/known_hosts
+   ```
+
+2. **The hub authorizes dev's key.** The hub's `~/.ssh/authorized_keys` already
+   held the laptop's PVE `jawnos-agent` key; dev's `id_ed25519_github` public
+   key was appended (streamed over stdin, never printed) and the file kept
+   `jawn:jawn 0600`. Do not put key material in this doc or a commit.
+
+The hub guest's `jawn` has no `sudo`. Administer the container through the
+Proxmox host:
+
+```sh
+ssh ks5 'sudo -n pct exec 101 -- docker ps'
+```
+
+## The container
+
+Docker 26.1.5 and Compose 2.26.1 run inside the `hub` LXC. The guest was
+already configured for it: `features: nesting=1,keyctl=1`, cgroup v2 with
+`memory`/`pids`, overlay2, `ip_forward=1`. Installed as root through the
+Proxmox host, then `hello-world` passed before the Ollama image was pulled:
+
+```sh
+ssh ks5 'sudo -n pct exec 101 -- env DEBIAN_FRONTEND=noninteractive apt-get install -y docker.io docker-compose'
+```
+
+Do **not** install Docker on the Proxmox host.
+
+The project lives at `/home/jawn/embed` in the guest:
+
+| File | Mode | Contents |
+| --- | --- | --- |
+| `docker-compose.yml` | 0644 | the two services and the named volume |
+| `Caddyfile` | 0644 | bearer-token gate for the public bindings |
+| `.env` | 0600 | `EMBED_TOKEN=<64 hex chars>` |
+
+`docker-compose.yml`:
+
+```yaml
+name: jawnos-embed
+
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: jawnos-embed
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:11435:11434"
+    volumes:
+      - ollama:/root/.ollama
+    environment:
+      OLLAMA_HOST: "0.0.0.0:11434"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_KEEP_ALIVE: "5m"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  proxy:
+    image: caddy:2-alpine
+    container_name: jawnos-embed-proxy
+    restart: unless-stopped
+    depends_on:
+      - ollama
+    ports:
+      - "100.64.0.2:11434:11434"
+      - "10.20.0.20:11434:11434"
+    environment:
+      EMBED_TOKEN: "${EMBED_TOKEN:?set EMBED_TOKEN in .env}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  ollama:
+    name: jawnos-ollama
+```
+
+`Caddyfile`:
+
+```caddyfile
+:11434 {
+	@noauth not header Authorization "Bearer {$EMBED_TOKEN}"
+	respond @noauth 401
+	reverse_proxy ollama:11434
+}
+```
+
+What the bindings mean:
+
+- Ollama itself is published on `127.0.0.1:11435` only, so it is reachable
+  only from the guest. It is never the public face.
+- Caddy is the only listener on `11434`, bound to the tailnet address
+  `100.64.0.2` and the private bridge address `10.20.0.20`. Nothing is bound
+  to the Proxmox host's public interface.
+- Caddy rejects any request whose `Authorization` header is not exactly
+  `Bearer <EMBED_TOKEN>` with `401`, then proxies to Ollama.
+
+Disk at deployment: the guest rootfs was grown online from 20 G to 28 G
+(`pct resize 101 rootfs +8G`, no restart); after the images and both models it
+uses 18 G and has 11 G free.
+
+Models:
+
+```sh
+ssh ks5 'sudo -n pct exec 101 -- docker exec jawnos-embed ollama pull nomic-embed-text'
+ssh ks5 'sudo -n pct exec 101 -- docker exec jawnos-embed ollama pull granite-embedding:278m'
+```
+
+`nomic-embed-text` (274 MB, 768 dimensions) is the client's default. The
+optional `granite-embedding:278m` (562 MB) is installed for experiments; the
+client does not select it unless a caller asks for that model.
+
+### The token
+
+Generated on the hub with `openssl rand -hex 32`; it was never written to a
+tracked file or printed. To hand it to a device setting:
+
+```sh
+ssh hub 'sed -n "s/^EMBED_TOKEN=//p" /home/jawn/embed/.env'
+```
+
+Treat that output as a secret: paste it into the app's key field, not into a
+tracked file, a commit, or a shared shell history. `.env` is `0600`; the
+Compose environment expands `${EMBED_TOKEN}` at start.
+
+## Device settings: per class, not a broadcast
+
+The client reads two `mail` settings:
+
+- `ollama_embed_url` — the endpoint, including `/api/embed`.
+- `ollama_key` — sent as `Authorization: Bearer <key>` for any URL that is not
+  local.
+
+`ai_embedding_url` (`lib/JawnOS/Domain/Ai2.pm:1090-1098`) resolves
+`JAWNOS_OLLAMA_EMBED_URL` first, then the setting, then the hosted fallback
+`https://ollama.com/api/embed`. `ai_embedding_local_url`
+(`Ai2.pm:1081-1085`) treats only `http://localhost`, `http://127.0.0.1` and
+`http://[::1]` as key-free. A tailnet or LAN URL therefore requires a
+non-empty `ollama_key`; `ai_embedding_texts` returns `no Ollama API key is
+set` without one (`Ai2.pm:1115-1121`).
+
+**Resolution is by device class.** `ai_embedding_url` calls
+`setting_grabber` with no device (`Ai2.pm:1093`). `mail` is not in
+`@gb::machine_setting_apps` and `ollama_embed_url` is not in
+`@gb::machine_setting_pairs` (`perl/gb/01_state_and_defaults.pl:233,239`), so
+`setting_grabber` (`lib/JawnOS/Domain/Name.pm:797,820-822`) takes the
+`device_setter()` branch (`lib/JawnOS/Domain/Say.pm:2070-2090`): the configured
+device class, `computer`, `mobile`, `controller` or `server`. The signatorial
+branch (`setting_machine_device()`) applies only to settings flagged as
+machine-owned, which this one is not. `settings_grabber` for `ollama_key`
+behaves the same way (`Name.pm:1306,1319-1320`).
+
+The live row today, on the primary/dev checkout, is:
+
+```
+mail | ollama_embed_url | computer | http://127.0.0.1:11434/api/embed
+mail | ollama_key       | computer | (length 252; ignored while the URL is localhost)
+```
+
+That `computer` row is why the primary keeps using its local endpoint. The hub
+is `device=server`, so the same row does **not** apply there. A `server` row
+applies only to the server; it is not a broadcast. An `all` row is not read by
+`ai_embedding_url` today, because the read does not pass `device => 'all'`.
+
+### The setting plan
+
+Set one row per device class, through the app's settings route (never a raw
+write to `settings`):
+
+| device | `ollama_embed_url` | `ollama_key` |
+| --- | --- | --- |
+| `computer` | `http://100.64.0.2:11434/api/embed` (tailnet) or `http://10.20.0.20:11434/api/embed` (LAN) | the hub token |
+| `mobile` | `http://100.64.0.2:11434/api/embed` | the hub token |
+| `controller` | `http://100.64.0.2:11434/api/embed` | the hub token |
+| `server` | `http://127.0.0.1:11435/api/embed` (key-free) or `http://100.64.0.2:11434/api/embed` | empty, or the hub token |
+
+Replace the existing 252-character `ollama_key` on any class that points at
+the hub. Leaving the existing key in place sends the wrong bearer and Caddy
+answers `401`. The app may encrypt the key at rest and decrypt it on read; a
+plain hex token is accepted.
+
+Use the tailnet URL for portability (phones, tablet, laptop, dev all reach
+`100.64.0.2`). Use the LAN URL only for a box on the same `10.20.0.0/24`
+bridge. The hub itself can use `127.0.0.1:11435` and skip the token.
+
+If one house row is preferred over four class rows, the minimal code change
+is a fallback in `ai_embedding_url` (and the `ollama_key` read) to
+`device => 'all'` when the class row is missing or blank, mirroring
+`ollama_cloud_models` (`Ai2.pm:353-355`) and the role fallback
+(`Ai2.pm:1966-1969`). That change is not made here; it needs its own test.
+
+## Privacy
+
+The `/api/embed` request carries the text being embedded: help-topic text and
+learned documents when an index is built, and the person's query when the
+Guide or voice asks for a semantic scope. With the hub URL those texts go to
+the house's ks5 guest over the tailnet or the private bridge instead of the
+hosted `https://ollama.com/api/embed` fallback.
+
+- The index and its vectors remain on each device. Only the text and the
+  returned vector cross the wire.
+- The port is not public. It is bound to `100.64.0.2` and `10.20.0.20`; the
+  hub's firewall is Tailscale's own rules, and its `10.20.0.20` is the private
+  Proxmox bridge.
+- The bearer token is a credential. Caddy does not log request headers or
+  bodies by default; keep it that way, and do not enable Ollama debug logging
+  on a hub that sees the person's queries.
+- `ks5` is the house's own Proxmox host, not a third-party embedding VPS. If
+  the owner treats ks5 as off-site, the query text leaves the LAN, but it does
+  not go to a model vendor.
+
+## Reliability
+
+- **A failed build keeps the old index.** `semantic_build` returns the error
+  and leaves the previous index in place (`lib/JawnOS/Domain/Semantic.pm:400-404`).
+- **A failed query falls back to lexical.** `semantic_query` returns the error
+  (`Semantic.pm:549-558`); the Guide/voice turn continues with the lexical
+  matcher and no semantic scope (`Semantic.pm:380-383`).
+- **Failure cooldown.** `_semantic_embed` records a failure and answers
+  immediately for the next `$SEMANTIC_EMBED_FAIL_TTL` seconds
+  (`Semantic.pm:48,384-397`). The value in this tree is **60 seconds**, not
+  five minutes. The container's `OLLAMA_KEEP_ALIVE=5m` is a separate idle
+  unload of the model, not the failure cooldown. A down hub therefore costs
+  one failed call per minute per worker, not a timeout on every lexical miss.
+- **Bounded calls.** Connect timeout 4 s, request timeout 10 s, batch size 32
+  (`Ai2.pm:1124-1137`).
+- **Capacity.** One loaded model and one parallel request keep the 14 GiB
+  guest within its existing JawnOS footprint. The guest had 3.3 GiB of RAM
+  available before either embed model loaded; both models are small.
+
+## Verification
+
+All commands below are safe to re-run. They use a neutral string, no private
+data.
+
+```sh
+# 1. The route reaches the guest, not the hypervisor.
+ssh hub 'hostname; whoami'
+# hub
+# jawn
+
+# 2. Both containers are up.
+ssh ks5 'sudo -n pct exec 101 -- docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"'
+
+# 3. The model answers on the guest's loopback (bypasses the token gate).
+ssh hub 'curl -sS -H "Content-Type: application/json" \
+  -d "{\"model\":\"nomic-embed-text\",\"input\":\"neutral house test\"}" \
+  http://127.0.0.1:11435/api/embed'
+# 200, 9,653 bytes, embeddings[0] has 768 floats
+
+# 4. The token gate rejects an anonymous request on both bindings.
+curl -s -o /dev/null -w 'tailnet %{http_code}\n' http://100.64.0.2:11434/api/tags
+curl -s -o /dev/null -w 'LAN     %{http_code}\n' http://10.20.0.20:11434/api/tags
+# tailnet 401
+# LAN     401
+
+# 5. The device path works from dev with the token.
+EMBED_TOKEN=$(ssh hub 'sed -n "s/^EMBED_TOKEN=//p" /home/jawn/embed/.env')
+curl -sS -H "Authorization: Bearer $EMBED_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"nomic-embed-text","input":"neutral house test"}' \
+  http://100.64.0.2:11434/api/embed
+# 200, embeddings[0] has 768 floats
+```
+
+The 2026-12-11 run returned 768 dimensions from both the loopback and the
+tailnet bearer path, and `401` from both bindings without the token.
+
+## Operations
+
+```sh
+# Status, logs, restart, model list.
+ssh ks5 'sudo -n pct exec 101 -- docker ps'
+ssh ks5 'sudo -n pct exec 101 -- docker logs --tail 50 jawnos-embed'
+ssh ks5 'sudo -n pct exec 101 -- docker compose --project-directory /home/jawn/embed restart'
+ssh ks5 'sudo -n pct exec 101 -- docker exec jawnos-embed ollama list'
+
+# Update a model (pull while the old one still answers; Ollama swaps on use).
+ssh ks5 'sudo -n pct exec 101 -- docker exec jawnos-embed ollama pull nomic-embed-text'
+
+# Rebuild after editing the Compose file or Caddyfile.
+ssh ks5 'sudo -n pct exec 101 -- docker compose --project-directory /home/jawn/embed up -d'
+```
+
+Do not restart the JawnOS house to update the embed container. The two are
+independent; a house restart is only for app-source changes, through
+`scripts/restart.pl`.
+
+If Docker ever stops starting inside the guest, check the Proxmox feature
+flags (`nesting=1,keyctl=1`), the cgroup controllers (`memory`, `pids`), and
+`overlay`. All three were present for this deployment.

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5353 - docs: shared Ollama embedding hub on ks5
 - v0.1.5352 - Guide: prove the multi-intent program and say how to split/join
 - v0.1.5351 - Semantic index: re-embed only changed documents
 - v0.1.5350 - thejawn companion: the start menu is one window, not a pile of obstacles
