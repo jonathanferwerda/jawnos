@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5249 - music: drive the seek bar from the pointer, not the range events
 - v0.1.5248 - icons: regenerate all sets after glyph/style legibility redraw, add t/461
 - icons: fix style legibility contrast in build.js palettes
 - icon glyphs C: redraw 31 glyphs, standalone marks in {G} so they survive D~plate styles

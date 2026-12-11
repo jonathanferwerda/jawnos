@@ -24,8 +24,8 @@ like($script, qr/var bar_node = document\.getElementById\(bar_miss \+ '_position
 	'the tick resolves the seek input to a node it can inspect');
 like($script, qr/var bar_scrubbing = bar_node && bar_node\.jawnosScrubbing;/,
 	'and reads the scrub state off it');
-like($script, qr/if \(!bar_scrubbing\) \{/,
-	'the tick does not write the bar while it is being scrubbed');
+like($script, qr/if \(!bar_scrubbing && !bar_holds\) \{/,
+	'the tick does not write the bar while it is being scrubbed or a seek is in flight');
 like($script, qr/var bar_focused = bar_node && bar_node === document\.activeElement;/,
 	'and knows when the keyboard owns the slider');
 like($script, qr/if \(!bar_focused\) \{ \$\('#' \+ bar_miss \+ '_position'\)\.val\(/,

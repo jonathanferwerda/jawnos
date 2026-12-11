@@ -1178,6 +1178,7 @@ Three fixes to the live Music picture, all gated by tests.
   controller state, take the length from `musicVideoDuration()`: the live MSE
   element's own duration is `Infinity`, and a raw read of it made every
   engine-primary film look unseekable (`t/1213`).
+- **The bar maps the press from the pointer.** A range input the engine leaves at its old value, or fires no input/change for, made a click a no-op. The press now maps the pointer's own x (`SeekFraction`) and writes the value, captures the pointer through a drag past the bar, and holds the tick while the engine re-anchors (`t/1214`).
 - **A wheel over a Music panel scrolls the panel.** `vidGestureAllowed` excludes
   `#music_audio_panel`, `#music_remote_panel` and every `.music_cfg_drawer`, and,
   more generally, any ancestor (below the gesture root) whose computed

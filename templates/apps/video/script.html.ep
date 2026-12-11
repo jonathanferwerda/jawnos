@@ -139,13 +139,18 @@
 					var bar_node = document.getElementById(bar_miss + '_position');
 					var bar_scrubbing = bar_node && bar_node.jawnosScrubbing;
 					var bar_focused = bar_node && bar_node === document.activeElement;
+					// A seek just sent the engine to a new second; the overlay is parked
+					// until its fresh source anchors, so the tick must not rewind the thumb.
+					var bar_holds = bar_node && bar_node.jawnosSeekHold
+						&& (Date.now() - bar_node.jawnosSeekHold < 2000)
+						&& (typeof musicVideoPrimary !== 'function' || musicVideoPrimary());
 					// The engine-primary overlay is the media element; #video is parked with
 					// no duration or clock there, so the bar reads the overlay.
 					var bar_clock = (typeof musicVideoClockEl == 'function' && musicVideoClockEl()) || v;
 					// A live MSE stream's own duration is Infinity; the probe knows the
 					// file's length, so the bar uses musicVideoDuration.
 					var bar_dur = (typeof musicVideoDuration == 'function') ? musicVideoDuration() : (bar_clock.duration || 0);
-					if (!bar_scrubbing) {
+					if (!bar_scrubbing && !bar_holds) {
 						if (!bar_focused) { $('#' + bar_miss + '_position').val(bar_dur ? bar_clock.currentTime / bar_dur * 100 : 0); }
 						$('#<%= $id %>_time_display').text(numeral(bar_clock.currentTime).format('00:00:00'));
 					}
@@ -811,6 +816,10 @@
 				if (el.jawnosSeekAt && now - el.jawnosSeekAt < 500 && parseFloat(el.jawnosSeekVal) === percent) { return; }
 				el.jawnosSeekAt = now;
 				el.jawnosSeekVal = percent;
+				// The engine restarts its decoder at the new second and parks the overlay
+				// until the first fragment lands. Keep the tick from pulling the thumb
+				// back to that park while the seek is in flight.
+				if (typeof musicVideoPrimary === 'function' && musicVideoPrimary()) { el.jawnosSeekHold = now; }
 				// A Music window controlling another machine moves that machine's
 				// player, not this hidden element. The percentage is the only
 				// position both players agree on before the remote duration lands.
@@ -840,6 +849,29 @@
 						musicVideoMseSeek(dur * (percent / 100));
 					}
 				}
+			}
+			// Put the thumb where the pointer is, from the pointer's own x. The
+			// engine has no obligation to update a range input's value or fire its
+			// input/change events; when it does not, the press looked like a no-op
+			// because the commit read the old percent. This is the same mapping the
+			// hover preview uses, so the thumb and the frame agree.
+			function <%= $miss %>SeekScrub(el, e) {
+				var ev = e.originalEvent || e || {};
+				if (ev.touches && ev.touches.length) { ev = ev.touches[0]; }
+				var width = $(el).width();
+				if (!(width > 0)) { return; }
+				var x = ev.offsetX;
+				if (!isFinite(x)) {
+					var box = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+					x = (box && isFinite(ev.clientX)) ? (ev.clientX - box.left) : NaN;
+				}
+				if (!isFinite(x)) { return; }
+				var thumb = (isFinite(el.jawnosSeekThumb) && el.jawnosSeekThumb >= 0) ? el.jawnosSeekThumb : 16;
+				var percent = <%= $miss %>SeekFraction(x, width, thumb) * 100;
+				// the input's own step: the value the commit reads is the one under the pointer
+				percent = Math.round(percent * 10) / 10;
+				try { el.value = percent; } catch (err) {}
+				<%= $miss %>SeekClock(el);
 			}
 			// Where a pointer sits on the seek bar, as a 0..1 fraction of the track.
 			// A range input's thumb is inset by half its width at each end, so the
@@ -872,6 +904,10 @@
 				var wasScrubbing = !!el.jawnosScrubbing;
 				el.jawnosScrubbing = false;
 				el.jawnosSeekAt = 0;
+				if (el.releasePointerCapture && el.jawnosSeekPointer != null) {
+					try { el.releasePointerCapture(el.jawnosSeekPointer); } catch (err) {}
+				}
+				el.jawnosSeekPointer = null;
 				// A pointer press focuses a range input. Leave it only for that
 				// gesture, so the tick can follow the element again; a keyboard
 				// focus is kept, and the tick protects its value.
@@ -882,11 +918,23 @@
 			var <%= $miss %>SeekPointer = ('onpointerdown' in window);
 			var <%= $miss %>SeekDown = <%= $miss %>SeekPointer ? 'pointerdown' : 'mousedown touchstart';
 			var <%= $miss %>SeekUp = <%= $miss %>SeekPointer ? 'pointerup pointercancel' : 'mouseup touchend touchcancel';
+			var <%= $miss %>SeekMove = <%= $miss %>SeekPointer ? 'pointermove' : 'mousemove touchmove';
 			vidOn(<%= $miss %>SeekDown, '#<%= $miss %>_position', function(e) {
 				this.jawnosScrubbing = true;
 				this.jawnosSeekAt = 0;
-				// the readout follows the finger while the thumb moves
-				<%= $miss %>SeekClock(this);
+				// the thumb and the readout follow the pointer, whatever the
+				// engine's own range input does with the press
+				<%= $miss %>SeekScrub(this, e);
+				// A drag often leaves the 24px bar; capture keeps the moves and the
+				// release on the input so the scrub and its commit are not lost.
+				var ev = e.originalEvent || {};
+				if (this.setPointerCapture && ev.pointerId != null) {
+					try { this.setPointerCapture(ev.pointerId); this.jawnosSeekPointer = ev.pointerId; } catch (err) {}
+				}
+			});
+			vidOn(<%= $miss %>SeekMove, '#<%= $miss %>_position', function(e) {
+				if (!this.jawnosScrubbing) { return; }
+				<%= $miss %>SeekScrub(this, e);
 			});
 			vidOn('input', '#<%= $miss %>_position', function(e) {
 				<%= $miss %>SeekClock(this);

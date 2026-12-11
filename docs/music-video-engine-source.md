@@ -514,6 +514,7 @@ start takes the engine path.
   player cache/controller state report that same length. The preview keeps the `/play` URL on the parked element
   (`preview_src`) and falls back to the server's ffmpeg frame (both `/play` and `/file_open` answer `&thumb=ya`),
   skipping the hidden browser copy for a container it cannot decode (`templates/apps/video/script.html.ep`).
+- **The bar maps the press from the pointer.** A range input the engine leaves at its old value, or fires no input/change for, made a click a no-op. The press maps the pointer's own x (`SeekFraction`) and writes the value, captures the pointer through a drag past the bar, and holds the tick while the engine re-anchors (`t/1214`).
 - **The overlay's sound is in the Web Audio chain.** A second `MediaElementSource` on the overlay joins the same
   compressor, so the equalizer, normalization and Me level apply, and the remote tap (`remoteGain`) hears the
   overlay too — this closes the two follow-ups named in v0.1.4214. The source is released when the run stops.
