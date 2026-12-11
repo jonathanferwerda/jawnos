@@ -1039,7 +1039,9 @@ sub setting_read_cascade {
 # picker and the desk's painter, so a tile and the picture it applies can never
 # disagree. Each entry carries a `group` (landscape, photo or art), a `category`
 # for the picker's collapsible sections, and a `tone` (light or dark) so a
-# theme's dark cut can name a dark picture.
+# theme's dark cut can name a dark picture. An entry that names no tone keeps
+# '', which asks the backdrop painter to sample the picture rather than assume
+# a daylight scene.
 our $wallpaper_dir = '/images/screensavers/landscapes/';
 
 # The tree holding the manifest. A packaged install answers from install_dir;
@@ -1081,7 +1083,7 @@ sub wallpaper_landscapes {
 				thumb => ($image->{'thumb'} ? $dir . $image->{'thumb'} : $dir . $file),
 				group => ($image->{'group'} // $group),
 				category => ($image->{'category'} // ($image->{'group'} // $group)),
-				tone => ($image->{'tone'} // ($group eq 'art' ? '' : 'light')),
+				tone => ($image->{'tone'} // ''),
 			};
 		}
 	}

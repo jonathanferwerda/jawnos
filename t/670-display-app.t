@@ -65,6 +65,26 @@ ok($aurora, 'the generated art is in the catalog');
 is($aurora->{'tone'}, 'dark', 'a dark picture says so');
 like($aurora->{'url'}, qr{^/images/wallpapers/}, 'and comes from its own directory');
 
+# --- an unlabelled still leaves the tone for the painter to sample ----------
+# The manifest default is no longer a guessed "light": an entry with no tone
+# hands '' through so backgroundprinter samples its pixels.
+require File::Temp;
+require File::Path;
+{
+	my $root = File::Temp::tempdir(CLEANUP => 1);
+	File::Path::make_path("$root/public/images/screensavers/landscapes");
+	open my $fh, '>', "$root/public/images/screensavers/landscapes/manifest.json" or die $!;
+	print $fh encode_json({ dir => '/x/', images => [
+		{ file => 'unlabelled.jpg', title => 't', author => 'a', license => 'CC0', source => 'https://e' },
+		{ file => 'labelled.jpg', title => 't', author => 'a', license => 'CC0', tone => 'dark', source => 'https://e' },
+	] });
+	close $fh;
+	local *subs::wallpaper_asset_root = sub { $root };
+	my %by = map { ($_->{'file'} // '') => $_ } @{ &subs::wallpaper_landscapes() };
+	is($by{'unlabelled.jpg'}->{'tone'} // 'missing', '', 'an unlabelled still leaves its tone empty');
+	is($by{'labelled.jpg'}->{'tone'} // 'missing', 'dark', 'a labelled still keeps its tone');
+}
+
 my %per_category;
 $per_category{ $_->{'category'} // '' }++ for @new;
 is($per_category{$_}, 6, "the $_ group holds six photographs")
