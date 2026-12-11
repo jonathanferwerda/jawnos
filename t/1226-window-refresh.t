@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/windows.js public/js/mailbox.js public/js/manager/chat.js public/js/manager/phone.js public/js/manager/pen.js public/js/manager/budget.js public/js/manager/editor.js public/js/manager/measures.js public/js/manager/folders.js public/js/manager/folders/02_archive_and_keyboard.js public/js/manager/ide.js public/js/manager/embedded.js public/js/manager/notifications.js public/js/manager/travel.js public/js/manager/travel/02_maps_config_guess.js public/js/manager/studio/04_knobs.js public/js/manager/studio/07_layout.js public/js/manager/studio/03_editing.js public/js/manager/studio/06_controls.js public/js/manager/manager/08_handbook.js public/js/manager/manager/03_box_office.js public/js/music.js public/js/manager/windows/01_storage.js public/js/manager/manager/09_app_back.js perl/Music.pl
+# tests-for: public/js/manager/windows.js public/js/mailbox.js public/js/manager/chat.js public/js/manager/phone.js public/js/manager/pen.js public/js/manager/budget.js public/js/manager/editor.js public/js/manager/measures.js public/js/manager/folders.js public/js/manager/folders/02_archive_and_keyboard.js public/js/manager/ide.js public/js/manager/embedded.js public/js/manager/notifications.js public/js/manager/travel.js public/js/manager/travel/02_maps_config_guess.js public/js/manager/studio/04_knobs.js public/js/manager/studio/07_layout.js public/js/manager/studio/03_editing.js public/js/manager/studio/06_controls.js public/js/manager/manager/08_handbook.js public/js/manager/manager/03_box_office.js public/js/music.js public/js/manager/windows/01_storage.js public/js/manager/manager/09_app_back.js public/js/manager/websocket/02_heartbeat_and_reload.js public/js/manager/help.js public/js/manager/search.js perl/Music.pl
 # covers:    a setting change or navigation inside an open window refreshes
 #           that window in place instead of opening a new one. windowMaker
 #           takes a refresh target and restamps the fresh render's
@@ -176,8 +176,8 @@ like($storage_js, qr/centreViewWriter\(response, shell_win\.length \? shell_win 
 	'and names it to the render, so the render lands in the shell instead of beside it');
 like($storage_js, qr/mailMaker\(null, i, restored_shell\.length \? restored_shell : null\);/,
 	'the mail family restore names its shell too (mailMaker mints its own stamp)');
-like($storage_js, qr/if \(!\$\('#window_' \+ v\['timestamp'\]\).length\)/,
-	'windowSaver prunes records whose window is gone (a bare jQuery object is always truthy)');
+like($storage_js, qr/if \(!jawnosWindowRecordLive\(v, i\)\)/,
+	'windowSaver prunes records whose window identity is gone, keeping one a restore restamped');
 my $music_route = read_file("$root/perl/Music.pl");
 like($music_route, qr/\$window_timestamp = \(\(\$c->param\('timestamp'\)/,
 	'the Music route stamps its render with the opener\'s timestamp when one is named');
@@ -212,5 +212,40 @@ like($windows, qr/if \(shell_instance && \(sh\.getAttribute\('data-window-id'\) 
 	'matching that shell by instance and desk, so two windows of one app each land on their own shell');
 like($storage_js, qr/foldersOpener\(\{ window_id: \(v && v\.window_id\) \|\| '' \}\)/,
 	'and the Folders restore passes its record\'s instance, like Terminal passes its session id');
+
+# --- a live update redraws in place instead of opening a second copy ----------
+my $heartbeat = read_file("$root/public/js/manager/websocket/02_heartbeat_and_reload.js");
+like($heartbeat, qr/email: 1, chat: 1, pen: 1/,
+	'the mail family is bespoke on a live update, like Mailbox');
+like($heartbeat, qr/if \(typeof jawnosWindowRefreshTargetSet == 'function'\) \{ jawnosWindowRefreshTargetSet\(this\); \}/,
+	'and every other open app names its window in flight before its opener runs');
+like($windows, qr/function jawnosWindowRefreshTargetSet\(win\)/,
+	'windowMaker keeps a refresh target by app, instance and desk');
+like($windows, qr/var refresh_el = jawnosWindowRefreshTargetTake\(shell_app, shell_terminal, shell_instance, shell_desk\);/,
+	'and adopts it when the render lands, so the update replaces the window instead of appending a second');
+like($windows, qr/function jawnosWindowRestoreStampSet\(app, stamp, v\)/,
+	'a restore names the stamp its render will wear');
+like($windows, qr/var restore_stamp = jawnosWindowRestoreStampTake\(shell_app, shell_terminal, shell_instance, shell_desk, shell_stamp\);/,
+	'and a render that minted its own stamp adopts the restore\'s, landing with the shell');
+like($storage_js, qr/jawnosWindowRestoreStampSet\(i, timestamp, v\);/,
+	'appWindowOpenerNow records that stamp for a restore');
+like($storage_js, qr/jawnosWindowRecordLive\(v, i\)/,
+	'windowSaver keeps a record while a window with its identity is live, even under a restamped id');
+like($windows, qr/function jawnosLastGestureWindow\(app, terminal, instance, desk\)/,
+	'a render asked for from inside a window adopts that window');
+like($windows, qr/var gesture_win = jawnosLastGestureWindow\(shell_app, shell_terminal, shell_instance, shell_desk\);/,
+	'so an in-window setting change refreshes instead of opening another');
+my $help_js = read_file("$root/public/js/manager/help.js");
+like($help_js, qr/var existing = \$\('\.wind\[app="help"\]'\)\.first\(\);/,
+	'Help names the open Help window');
+like($help_js, qr/windowMaker\(response, null, existing\.length \? existing : null\);/,
+	'so a label or topic link shows the new topic there instead of stacking a second Help');
+like($pen, qr/var open_pen = \$\('\.wind\[app="pen"\]'\)\.first\(\);/,
+	'Pen\'s start-menu icon finds the open Pen');
+like($pen, qr/windowMaker\(response, null, target\);/,
+	'and refreshes it instead of stacking a second Pen');
+my $search_js = read_file("$root/public/js/manager/search.js");
+like($search_js, qr/mailMaker\(null, 'pen', \$\('\.wind\[app="pen"\]'\)\.first\(\)\[0\] \|\| null\)/,
+	'the search hand-off to Pen reuses an open Pen too');
 
 done_testing();

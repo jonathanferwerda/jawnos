@@ -528,7 +528,7 @@ function jawnosUpdateInPlace(version, what, parts) {
 // Apps whose openers do more than re-render (they bring a socket, a second
 // session or a viewer with them). They keep their running window and pick the
 // new build up the next time they open; everything else re-draws in place.
-var jawnos_update_bespoke = { gallery: 1, help: 1, handbook: 1, embedded: 1, mailbox: 1, box_office: 1, store: 1, warehouse: 1, market: 1, measures: 1, budget: 1, studio: 1, terminal: 1, folders: 1, process_monitor: 1, music: 1, twirl: 1, cards: 1, marker: 1, editor: 1, synth: 1, ide: 1, relational: 1, travel: 1 };
+var jawnos_update_bespoke = { gallery: 1, help: 1, handbook: 1, embedded: 1, mailbox: 1, email: 1, chat: 1, pen: 1, box_office: 1, store: 1, warehouse: 1, market: 1, measures: 1, budget: 1, studio: 1, terminal: 1, folders: 1, process_monitor: 1, music: 1, twirl: 1, cards: 1, marker: 1, editor: 1, synth: 1, ide: 1, relational: 1, travel: 1 };
 
 function jawnosUpdateWindows() {
 	var active = document.activeElement;
@@ -538,6 +538,10 @@ function jawnosUpdateWindows() {
 		// never yank the window someone is typing in, and leave the bespoke ones be
 		if (!app || this === busy || jawnos_update_bespoke[app]) { return; }
 		if (typeof jawnos_builtin_apps !== 'undefined' && !jawnos_builtin_apps[app]) { return; }
+		// The opener mints its own stamp, so name the window in flight: the
+		// render finds it in windowMaker and replaces it instead of appending
+		// a second copy of the app on every live update.
+		if (typeof jawnosWindowRefreshTargetSet == 'function') { jawnosWindowRefreshTargetSet(this); }
 		if (typeof appWindowOpener === 'function') { appWindowOpener(app, Date.now(), { visible: 'yes' }); }
 	});
 }

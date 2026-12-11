@@ -53,7 +53,8 @@ like($js, qr/#search_app_ai_composer/, 'and moves the field into the bottom comp
 like($js, qr/state\.messages\.length/, 'the layout follows whether there are turns');
 like($js, qr/#search_app_ai_new, #search_app_ai_clear/, 'both controls clear the thread');
 like($js, qr{/manager/search/ai/pen}, 'Send to Pen posts the conversation');
-like($js, qr/mailMaker\(null, 'pen'\)/, 'and opens the Pen on it');
+like($js, qr/mailMaker\(null, 'pen', \$\('\.wind\[app="pen"\]'\)\.first\(\)\[0\] \|\| null\)/,
+	'and opens the Pen on it, reusing an open Pen instead of stacking another');
 
 # --- the route --------------------------------------------------------------
 like($ai, qr/param\('messages'\)/, 'the route reads the earlier turns');

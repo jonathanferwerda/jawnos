@@ -1237,7 +1237,7 @@
 			state.messages = [];
 			renderThread();
 			$('#search_app_input').val('');
-			if (typeof mailMaker === 'function') { mailMaker(null, 'pen'); }
+			if (typeof mailMaker === 'function') { mailMaker(null, 'pen', $('.wind[app="pen"]').first()[0] || null); }
 			else if (typeof jawnosSearchOpen === 'function') { jawnosSearchOpen('pen'); }
 		}).fail(function () {
 			button.prop('disabled', false);

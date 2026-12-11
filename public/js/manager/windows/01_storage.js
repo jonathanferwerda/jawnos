@@ -1,6 +1,31 @@
 
 
 
+// A record is live while a window with its identity is still on the page, even
+// under a new stamp: a restore hands its window a fresh timestamp, so the
+// record's saved stamp is not the id the window wears. Pruning on the stamp
+// alone deleted records mid-restore and lost the window on the next reload.
+function jawnosWindowRecordLive(v, key) {
+	if (!v || v.type != 'window') { return false; }
+	if ($('#window_' + v['timestamp']).length) { return true; }
+	var app = v.app || String(key || '').split('|')[0] || '';
+	if (!app) { return false; }
+	var terminal = v.terminal_id || '';
+	var instance = v.window_id || '';
+	var desk = v.workspace || '';
+	var live = false;
+	$('.wind').each(function () {
+		if ($(this).attr('app') !== app) { return; }
+		if (terminal && ($(this).attr('data-terminal-id') || '') !== terminal) { return; }
+		if (instance && ($(this).attr('data-window-id') || '') !== instance) { return; }
+		var here = $(this).attr('workspace') || '';
+		if (desk && here && here !== desk) { return; }
+		live = true;
+		return false;
+	});
+	return live;
+}
+
 // windowSaver(1) is the heartbeat's copy: the beat tells the server where the
 // windows are, and appActSync() tells it, in a frame of its own, which panels
 // are open. Leaving jopen out is what keeps a panel toggle from re-sending the
@@ -106,11 +131,11 @@ function windowSaver(skip_act) {
 	});
 	$.each(storage,function(i,v) {
 		if (v.type == 'window') {
-			// A jQuery object is always truthy, length or no: without the
-			// length check this prune never fired, and every closed or
-			// moved window left a record behind to be restored again
-			// beside its live self on the next reload.
-			if (!$('#window_' + v['timestamp']).length) {
+			// A record stays while a window with its identity is still
+			// on the page, even under a new stamp a restore gave it;
+			// a closed or moved window's record is dropped instead of
+			// being restored again beside its live self.
+			if (!jawnosWindowRecordLive(v, i)) {
 				delete storage[i];
 			}
 		}
@@ -350,6 +375,11 @@ function appWindowOpenerNow(i,timestamp,v) {
 			if (windowTiledOpenDesk[String(timestamp)] === open_desk) { delete windowTiledOpenDesk[String(timestamp)]; }
 			if (windowTiledOpenDeskApp[i] === open_desk) { delete windowTiledOpenDeskApp[i]; }
 		}, 15000);
+	}
+	// A restore names the stamp its window will wear, so a route that mints its
+	// own still lands on the shell instead of beside it (see windowMaker).
+	if (v.type == 'window' && typeof jawnosWindowRestoreStampSet == 'function') {
+		jawnosWindowRestoreStampSet(i, timestamp, v);
 	}
 	// a restore carries the pile and slot (or the fact that it had been dragged
 	// out of the tile) it held in the last session; hand it to windowReorganizer,
@@ -594,6 +624,7 @@ function appWindowOpenerNow(i,timestamp,v) {
 					// a stored shell is already standing at this stamp, which keeps its place
 					// even when the render fails.
 					if ($('#window_' + timestamp).length) { return; }
+					if (typeof jawnosWindowRestoreStampForget == 'function') { jawnosWindowRestoreStampForget(i, timestamp, v); }
 					if (typeof windowTiledRelease == 'function') {
 						windowTiledRelease(timestamp);
 						windowTiledSettleSoon();
@@ -644,6 +675,7 @@ function appWindowOpenerNow(i,timestamp,v) {
 			error: function(e) {
 				// a stored shell that is already standing keeps its slot
 				if ($('#window_' + timestamp).length) { return; }
+				if (typeof jawnosWindowRestoreStampForget == 'function') { jawnosWindowRestoreStampForget(i, timestamp, v); }
 				if (typeof windowTiledRelease == 'function') {
 					windowTiledRelease(timestamp);
 					windowTiledSettleSoon();

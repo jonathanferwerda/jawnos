@@ -353,8 +353,12 @@ $(document).on('click', '#pen_toggle', function () {
 		data: { timestamp: Date.now(), window_maker: 'yes' },
 		success: function (response) {
 			var fresh_id = mailWindowIdFromHtml(response);
-			windowMaker(response);
-			var fresh = fresh_id ? $('#' + fresh_id) : mailFrontWindow();
+			// Pen is one conversation window: pressing its start-menu icon while
+			// one is open returns to that window instead of stacking a second.
+			var open_pen = $('.wind[app="pen"]').first();
+			var target = open_pen.length ? open_pen : null;
+			windowMaker(response, null, target);
+			var fresh = target ? target : (fresh_id ? $('#' + fresh_id) : mailFrontWindow());
 			var st = mailState(fresh);
 			if (st) { st.section = 'pen'; }
 		}

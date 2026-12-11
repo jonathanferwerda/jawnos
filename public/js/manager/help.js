@@ -35,12 +35,15 @@ var jawnos_help_turn_speaker = null;
 function helpOpener(topic) {
 	var timestamp = Date.now();
 	jawnos_help_topic_current = topic || null;
+	// A label or a topic link asks for Help while it is already open: that is
+	// the window to show the new topic in, not a second Help beside it.
+	var existing = $('.wind[app="help"]').first();
 	$.ajax({
 		url: '/manager/help',
 		type: 'GET',
 		data: { topic: topic || '', timestamp: timestamp, user_agent: navigator.userAgent },
 		success: function (response) {
-			windowMaker(response);
+			windowMaker(response, null, existing.length ? existing : null);
 			setTimeout(helpRefreshContext, 300);
 			// the held writes the Guide is offering, if the card part is loaded
 			if (typeof helpPendingLoad === 'function') { setTimeout(helpPendingLoad, 350); }

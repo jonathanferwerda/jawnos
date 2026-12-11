@@ -31,6 +31,108 @@ function jawnosWindowTimestamp(requested) {
 }
 // [[/window-timestamp]]
 
+// A window's stable identity: app, session or instance, and desk. A restore and
+// a background refresh both need it because the server mints a new stamp on
+// every render, so the id cannot carry a window across the two calls.
+function jawnosWindowRefreshIdentity(app, terminal, instance, desk) {
+	return String(app || '') + '|' + String(terminal || '') + '|' + String(instance || '') + '|' + String(desk || '');
+}
+
+// A live update walks the desk and asks each app's own opener to redraw its
+// window. The opener (and its route) mints a fresh stamp, so the render can
+// only find the window it means here. Entries expire: a refresh that never
+// renders must not capture a later press's window.
+var jawnosWindowRefreshTargets = {};
+function jawnosWindowRefreshTargetSet(win) {
+	var el = (win && win.jquery) ? win[0] : (win && win.nodeType === 1 ? win : null);
+	if (!el || !el.getAttribute) { return false; }
+	var app = el.getAttribute('app') || '';
+	if (!app) { return false; }
+	var key = jawnosWindowRefreshIdentity(app, el.getAttribute('data-terminal-id') || '', el.getAttribute('data-window-id') || '', el.getAttribute('workspace') || '');
+	var list = jawnosWindowRefreshTargets[key] || (jawnosWindowRefreshTargets[key] = []);
+	list.push({ el: el, at: Date.now() });
+	return true;
+}
+function jawnosWindowRefreshTargetTake(app, terminal, instance, desk) {
+	var now = Date.now();
+	var take_key = function (key) {
+		var list = jawnosWindowRefreshTargets[key];
+		if (!list) { return null; }
+		while (list.length) {
+			var row = list.shift();
+			if (!row || now - row.at > 20000) { continue; }
+			if (!row.el || row.el.isConnected === false) { continue; }
+			if (!list.length) { delete jawnosWindowRefreshTargets[key]; }
+			return row.el;
+		}
+		delete jawnosWindowRefreshTargets[key];
+		return null;
+	};
+	var found = take_key(jawnosWindowRefreshIdentity(app, terminal, instance, desk));
+	if (found) { return found; }
+	// A route may mint a stamp that names no desk; take the newest live target
+	// for this app and instance instead.
+	var prefix = String(app || '') + '|' + String(terminal || '') + '|' + String(instance || '') + '|';
+	var best_key = '';
+	var best_at = -1;
+	for (var key in jawnosWindowRefreshTargets) {
+		if (key.indexOf(prefix) !== 0) { continue; }
+		var list = jawnosWindowRefreshTargets[key];
+		if (!list || !list.length) { continue; }
+		var last = list[list.length - 1];
+		if (last && last.at > best_at) { best_at = last.at; best_key = key; }
+	}
+	return best_key ? take_key(best_key) : null;
+}
+
+// A restore names the stamp its window will wear before the server render
+// arrives. The stored shell paints at that stamp; a route that mints its own
+// (mailMaker's Date.now(), a bespoke opener's rightNow()) must adopt it too, or
+// it appends a second window beside the shell. Keyed by identity and cleared
+// when a render wearing a different stamp lands.
+var jawnosWindowRestoreStamp = {};
+function jawnosWindowRestoreStampSet(app, stamp, v) {
+	if (!app || !stamp) { return false; }
+	var terminal = (v && (v.terminal_id || '')) || '';
+	var instance = (v && (v.window_id || '')) || '';
+	var desk = (v && (v.workspace || '')) || '';
+	var key = jawnosWindowRefreshIdentity(app, terminal, instance, desk);
+	jawnosWindowRestoreStamp[key] = { stamp: String(stamp), at: Date.now() };
+	return true;
+}
+function jawnosWindowRestoreStampTake(app, terminal, instance, desk, render_stamp) {
+	var now = Date.now();
+	var key = jawnosWindowRefreshIdentity(app, terminal, instance, desk);
+	var row = jawnosWindowRestoreStamp[key];
+	if (!row) {
+		// the render may not know its desk; the newest match for the app and
+		// instance is the restore's own
+		var prefix = String(app || '') + '|' + String(terminal || '') + '|' + String(instance || '') + '|';
+		for (var k in jawnosWindowRestoreStamp) {
+			if (k.indexOf(prefix) !== 0) { continue; }
+			if (!row || jawnosWindowRestoreStamp[k].at > row.at) { row = jawnosWindowRestoreStamp[k]; key = k; }
+		}
+	}
+	if (!row) { return ''; }
+	if (now - row.at > 30000) { delete jawnosWindowRestoreStamp[key]; return ''; }
+	// The shell painting at the restore's own stamp is not the answer the
+	// entry waits for: leave it for the server's render.
+	if (render_stamp && String(row.stamp) === String(render_stamp)) { return row.stamp; }
+	delete jawnosWindowRestoreStamp[key];
+	return row.stamp;
+}
+function jawnosWindowRestoreStampForget(app, stamp, v) {
+	var terminal = (v && (v.terminal_id || '')) || '';
+	var instance = (v && (v.window_id || '')) || '';
+	var desk = (v && (v.workspace || '')) || '';
+	var key = jawnosWindowRefreshIdentity(app, terminal, instance, desk);
+	var row = jawnosWindowRestoreStamp[key];
+	if (row && String(row.stamp) === String(stamp)) { delete jawnosWindowRestoreStamp[key]; }
+}
+function jawnosWindowRestoreStampClear(app, terminal, instance, desk) {
+	delete jawnosWindowRestoreStamp[jawnosWindowRefreshIdentity(app, terminal, instance, desk)];
+}
+
 var appt_containers = {
 	're_details': 'det',
 	'inventory_details': 'inventory',
@@ -448,7 +550,29 @@ $(document).on('click', '.window_toggle', function() {
 // person is actually looking at. Intentional opens (start menu, centre view,
 // swipes) all come from a gesture, so they always qualify.
 var lastUserGesture = 0;
-$(document).on('mousedown touchstart keydown click', function () { lastUserGesture = Date.now(); });
+// Where that gesture happened. A setting change or navigation inside a window
+// names no window at its opener; the gesture is the only record that the
+// render belongs to that window (see jawnosLastGestureWindow).
+var jawnosLastGestureNode = null;
+$(document).on('mousedown touchstart keydown click', function (ev) {
+	lastUserGesture = Date.now();
+	jawnosLastGestureNode = (ev && ev.target) ? ev.target : null;
+});
+
+// The window the last gesture came from, when it is this app's and instance's.
+// A render asked for from inside a window is that window's refresh, not a new
+// window; a press in the start menu or another app names no such window.
+function jawnosLastGestureWindow(app, terminal, instance, desk) {
+	if (!jawnosLastGestureNode || !app) { return null; }
+	if (Date.now() - lastUserGesture > 60000) { return null; }
+	var el = jawnosLastGestureNode.closest ? jawnosLastGestureNode.closest('.wind') : null;
+	if (!el || (el.getAttribute('app') || '') !== app) { return null; }
+	if (terminal && (el.getAttribute('data-terminal-id') || '') !== terminal) { return null; }
+	if (instance && (el.getAttribute('data-window-id') || '') !== instance) { return null; }
+	var el_desk = el.getAttribute('workspace') || '';
+	if (desk && el_desk && el_desk !== desk) { return null; }
+	return el;
+}
 
 // A rendered window is parsed once as inert DOM and read from there. jQuery
 // used to re-parse the whole response for every attribute it read - ten parses
@@ -574,73 +698,112 @@ function windowMaker(response, fragment, refreshWin) {
 			if (rwEl && rwEl.getAttribute) { refreshId = rwEl.getAttribute('id') || ''; }
 		} catch (e) { refreshId = ''; }
 	}
-	// No window named: a restore's render still has to land on the shell
-	// painted for it. Many bespoke openers mint their own stamp and call
-	// windowMaker bare, and their routes may too, so neither the exact-id
-	// match nor a caller's restamp can find the shell — the render would
-	// append a second window beside it, every reload (Music, Pen). A
-	// still-marked shell for this app, instance and desk is that window:
-	// adopt it as the refresh target and the restamp below does the rest.
-	// The mark is the guard: a live window is unmarked when its render
-	// lands, so an intentional new-window press (no shell standing) still
-	// appends, and a press during the restore burst lands on the shell
-	// that is becoming that app's window anyway.
-	if (!refreshId && typeof response === 'string' && (refresh_given || document.querySelector('.wind[data-stored-shell="1"]'))) {
+	// No window named: infer the window this render belongs to. In order: the
+	// still-marked shell a restore painted, the stamp a restore named before
+	// its shell landed, the window a live update is redrawing, and the window
+	// the last gesture came from. Without this a render that minted its own
+	// stamp (a route answering a restore, an updater re-running an opener)
+	// matched nothing below and appended a duplicate window beside the one
+	// already on the desk.
+	var shell_probe = null;
+	var shell_root = null;
+	if (!refreshId && typeof response === 'string') {
 		try {
-			var shell_probe = fragment || windowResponseFragment(response);
-			var shell_root = windowResponseRoot(shell_probe);
-			var shell_app = shell_root ? String(shell_root.getAttribute('app') || '').replace(/[^A-Za-z0-9_-]/g, '') : '';
-			if (shell_app) {
-				fragment = shell_probe;
-				var shell_terminal = (shell_root.getAttribute('data-terminal-id') || '');
-				var shell_instance = (shell_root.getAttribute('data-window-id') || '');
-				var shell_stamp = String(shell_root.getAttribute('id') || '').replace(/^window_/, '');
-				var shell_desk = '';
-				if (typeof windowTiledOpenDesk != 'undefined' && windowTiledOpenDesk[shell_stamp] !== undefined) { shell_desk = windowTiledOpenDesk[shell_stamp]; }
-				else if (!shell_terminal && !shell_instance && typeof windowTiledOpenDeskApp != 'undefined' && windowTiledOpenDeskApp[shell_app] !== undefined) { shell_desk = windowTiledOpenDeskApp[shell_app]; }
-				var shells = document.querySelectorAll('.wind[app="' + shell_app + '"][data-stored-shell="1"]');
-				for (var si = 0; si < shells.length; si++) {
-					var sh = shells[si];
-					if (shell_terminal && (sh.getAttribute('data-terminal-id') || '') !== shell_terminal) { continue; }
-					if (shell_instance && (sh.getAttribute('data-window-id') || '') !== shell_instance) { continue; }
-					var sh_desk = sh.getAttribute('workspace') || '';
-					if (shell_desk && sh_desk && sh_desk !== shell_desk) { continue; }
-					rwEl = sh;
-					refreshId = sh.getAttribute('id') || '';
-					refreshWin = sh;
-					break;
-				}
-				// The named target died between the call and this render —
-				// a concurrent refresh replaced the very contents the
-				// caller captured its element from (two lockdown refreshes
-				// firing foldersOpener in one tick did exactly this). The
-				// caller asked for a refresh, not a new window: adopt the
-				// live window of this app and instance (its desk if one
-				// matches, else the first) instead of appending beside it.
-				if (!refreshId && refresh_given) {
-					var live_wins = document.querySelectorAll('.wind[app="' + shell_app + '"]');
-					var live_fallback = null;
-					for (var li = 0; li < live_wins.length; li++) {
-						var lw = live_wins[li];
-						if (shell_terminal && (lw.getAttribute('data-terminal-id') || '') !== shell_terminal) { continue; }
-						if (shell_instance && (lw.getAttribute('data-window-id') || '') !== shell_instance) { continue; }
-						if (!live_fallback) { live_fallback = lw; }
-						var lw_desk = lw.getAttribute('workspace') || '';
-						if (shell_desk && lw_desk && lw_desk !== shell_desk) { continue; }
-						rwEl = lw;
-						refreshId = lw.getAttribute('id') || '';
-						refreshWin = lw;
-						live_fallback = null;
-						break;
-					}
-					if (!refreshId && live_fallback) {
-						rwEl = live_fallback;
-						refreshId = live_fallback.getAttribute('id') || '';
-						refreshWin = live_fallback;
-					}
+			shell_probe = fragment || windowResponseFragment(response);
+			shell_root = windowResponseRoot(shell_probe);
+		} catch (e) { shell_probe = null; shell_root = null; }
+	}
+	if (!refreshId && shell_root) {
+		var shell_app = String(shell_root.getAttribute('app') || '').replace(/[^A-Za-z0-9_-]/g, '');
+		if (shell_app) {
+			fragment = shell_probe;
+			var shell_terminal = (shell_root.getAttribute('data-terminal-id') || '');
+			var shell_instance = (shell_root.getAttribute('data-window-id') || '');
+			var shell_stamp = String(shell_root.getAttribute('id') || '').replace(/^window_/, '');
+			var shell_desk = '';
+			var restore_stamp_used = false;
+			if (typeof windowTiledOpenDesk != 'undefined' && windowTiledOpenDesk[shell_stamp] !== undefined) { shell_desk = windowTiledOpenDesk[shell_stamp]; }
+			else if (!shell_terminal && !shell_instance && typeof windowTiledOpenDeskApp != 'undefined' && windowTiledOpenDeskApp[shell_app] !== undefined) { shell_desk = windowTiledOpenDeskApp[shell_app]; }
+			// A still-marked shell for this app, instance and desk is this
+			// restore's window: adopt it and the restamp below lands the render
+			// in place. The mark is the guard, so a press with no shell beside
+			// it still opens a new window.
+			var shells = document.querySelectorAll('.wind[app="' + shell_app + '"][data-stored-shell="1"]');
+			for (var si = 0; si < shells.length; si++) {
+				var sh = shells[si];
+				if (shell_terminal && (sh.getAttribute('data-terminal-id') || '') !== shell_terminal) { continue; }
+				if (shell_instance && (sh.getAttribute('data-window-id') || '') !== shell_instance) { continue; }
+				var sh_desk = sh.getAttribute('workspace') || '';
+				if (shell_desk && sh_desk && sh_desk !== shell_desk) { continue; }
+				rwEl = sh;
+				refreshId = sh.getAttribute('id') || '';
+				refreshWin = sh;
+				break;
+			}
+			// A restore names its stamp before the shell has landed. A route
+			// that mints its own adopts the opener's stamp here, so the render
+			// and the shell are one window however they race.
+			if (!refreshId && typeof jawnosWindowRestoreStampTake == 'function') {
+				var restore_stamp = jawnosWindowRestoreStampTake(shell_app, shell_terminal, shell_instance, shell_desk, shell_stamp);
+				if (restore_stamp) { refreshId = 'window_' + restore_stamp; rwEl = null; restore_stamp_used = true; }
+			}
+			// A live update registers each window it redraws; adopt it so the new
+			// build replaces that window instead of opening a second one.
+			if (!refreshId && typeof jawnosWindowRefreshTargetTake == 'function') {
+				var refresh_el = jawnosWindowRefreshTargetTake(shell_app, shell_terminal, shell_instance, shell_desk);
+				if (refresh_el) {
+					rwEl = refresh_el;
+					refreshId = refresh_el.getAttribute('id') || '';
+					refreshWin = refresh_el;
 				}
 			}
-		} catch (e) { refreshId = ''; }
+			// A setting change or navigation inside an open window names no
+			// window at the opener: the gesture that asked for it does. A render
+			// asked for from inside this app's own window belongs to that window;
+			// a start-menu press or a link in another app still opens a new one.
+			if (!refreshId && typeof jawnosLastGestureWindow == 'function') {
+				var gesture_win = jawnosLastGestureWindow(shell_app, shell_terminal, shell_instance, shell_desk);
+				if (gesture_win) {
+					rwEl = gesture_win;
+					refreshId = gesture_win.getAttribute('id') || '';
+					refreshWin = gesture_win;
+				}
+			}
+			// The named target died between the call and this render —
+			// a concurrent refresh replaced the very contents the
+			// caller captured its element from (two lockdown refreshes
+			// firing foldersOpener in one tick did exactly this). The
+			// caller asked for a refresh, not a new window: adopt the
+			// live window of this app and instance (its desk if one
+			// matches, else the first) instead of appending beside it.
+			if (!refreshId && refresh_given) {
+				var live_wins = document.querySelectorAll('.wind[app="' + shell_app + '"]');
+				var live_fallback = null;
+				for (var li = 0; li < live_wins.length; li++) {
+					var lw = live_wins[li];
+					if (shell_terminal && (lw.getAttribute('data-terminal-id') || '') !== shell_terminal) { continue; }
+					if (shell_instance && (lw.getAttribute('data-window-id') || '') !== shell_instance) { continue; }
+					if (!live_fallback) { live_fallback = lw; }
+					var lw_desk = lw.getAttribute('workspace') || '';
+					if (shell_desk && lw_desk && lw_desk !== shell_desk) { continue; }
+					rwEl = lw;
+					refreshId = lw.getAttribute('id') || '';
+					refreshWin = lw;
+					live_fallback = null;
+					break;
+				}
+				if (!refreshId && live_fallback) {
+					rwEl = live_fallback;
+					refreshId = live_fallback.getAttribute('id') || '';
+					refreshWin = live_fallback;
+				}
+			}
+			// The render found its window; a restore stamp that named the shell
+			// has done its job and must not capture a later press.
+			if (refreshId && !restore_stamp_used && typeof jawnosWindowRestoreStampClear == 'function') {
+				jawnosWindowRestoreStampClear(shell_app, shell_terminal, shell_instance, shell_desk);
+			}
+		}
 	}
 	if (refreshId && typeof response === 'string') {
 		var probe = fragment || windowResponseFragment(response);
@@ -658,6 +821,11 @@ function windowMaker(response, fragment, refreshWin) {
 				// unique) would lose it and leave the shell's stale
 				// contents standing behind a live-looking window.
 				var refreshStamp = (rwEl && rwEl.getAttribute) ? (rwEl.getAttribute('timestamp') || '') : '';
+				// A stamp with no window element behind it is the restore's own
+				// stamp, named before its shell painted: the render must wear it
+				// too, so the shell's later arrival is the same id, not a second
+				// window.
+				if (!refreshStamp) { refreshStamp = String(refreshId).replace(/^window_/, ''); }
 				if (refreshStamp && refreshStamp !== freshStamp) {
 					response = response.split('timestamp="' + freshStamp + '"').join('timestamp="' + refreshStamp + '"');
 				}
