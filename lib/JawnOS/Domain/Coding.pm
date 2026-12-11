@@ -784,6 +784,7 @@ sub coding_run_subagent {
 			# A child outlives nothing: if the process that started it is gone,
 			# it must not keep writing to the tree for a run nobody is watching.
 			die "the parent process is gone\n" if $parent && !kill(0, $parent);
+			my $empty_retry = 0;
 			my ($parts, $err) = &subs::ai_chat_parts_with_fallback(
 				$opt->{'model'}, $opt->{'fallback'},
 				[ { role => 'system', content => $system },
@@ -793,6 +794,21 @@ sub coding_run_subagent {
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
 			my $reasoning = &subs::ai_parts_text($parts, 'reasoning');
+			my $first_reasoning = $reasoning;
+			if (($err || !defined $text || !length $text) && !$empty_retry) {
+				$empty_retry = 1;
+				push @lines, 'INSTRUCTION: The previous reply contained no JSON action. Reply with the single next JSON action object now, and nothing else.';
+				($parts, $err) = &subs::ai_chat_parts_with_fallback(
+					$opt->{'model'}, $opt->{'fallback'},
+					[ { role => 'system', content => $system },
+					  { role => 'user', content => join("\n", @lines) },
+					  { role => 'user', content => "Reply with the single next JSON action.\n\n" . &coding_time_line() } ],
+					'', 'coding_assistant'
+				);
+				$text = &subs::ai_parts_text($parts, 'text');
+				$reasoning = &subs::ai_parts_text($parts, 'reasoning');
+				$reasoning = $first_reasoning if !length $reasoning;
+			}
 			if ($err || !defined $text || !length $text) {
 				die(($err || 'the model returned nothing') . "\n");
 			}
@@ -1995,6 +2011,7 @@ sub coding_run_job {
 				&coding_run_state_save($id, $state);
 				&coding_run_push($id, $conversation, $state);
 			};
+			my $empty_retry = 0;
 			$state->{'current'} = { state => 'thinking', at => &subs::rightNow() };
 			$state->{'updated'} = &subs::rightNow();
 			&coding_run_state_save($id, $state);
@@ -2012,9 +2029,29 @@ sub coding_run_job {
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
 			my $reasoning = &subs::ai_parts_text($parts, 'reasoning');
+			# A thinking model can spend the turn on its reasoning and return no
+			# text. One retry with thinking forced off gives it the chance to land
+			# the JSON action; the first answer's reasoning is kept for the panel.
+			my $first_reasoning = $reasoning;
+			if (($err || !defined $text || !length $text) && !$empty_retry) {
+				$empty_retry = 1;
+				push @lines, 'INSTRUCTION: The previous reply contained no JSON action. Reply with the single next JSON action object now, and nothing else.';
+				($parts, $err) = &subs::ai_chat_parts_with_fallback(
+					$model, $fallback,
+					[ { role => 'system', content => $system },
+					  { role => 'user', content => join("\n", @lines) },
+					  { role => 'user', content => "Reply with the single next JSON action.\n\n" . &coding_time_line() } ],
+					'', 'coding_assistant', { on_delta => $sink }
+				);
+				$text = &subs::ai_parts_text($parts, 'text');
+				$reasoning = &subs::ai_parts_text($parts, 'reasoning');
+				$reasoning = $first_reasoning if !length $reasoning;
+			}
 			if ($err || !defined $text || !length $text) {
 				$error = $err || 'the model returned nothing';
-				push @steps, { action => { action => 'error' }, observation => $error };
+				my $failed = { action => { action => 'error' }, observation => $error };
+				$failed->{'reasoning'} = &coding_reasoning_view($reasoning) if length $reasoning;
+				push @steps, $failed;
 				last;
 			}
 			my $action = &coding_parse_action($text);

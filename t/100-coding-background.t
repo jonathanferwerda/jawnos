@@ -187,6 +187,20 @@ sub run_fake_job {
 	is($note_seen, '', 'a failed run leaves the note open');
 }
 
+{
+	my $n = 0;
+	my ($state, $job, $calls) = run_fake_job(sub {
+		$n++;
+		return $n == 1 ? ('', undef) : ('{"action":"done","text":"retried"}', undef);
+	});
+	is($calls, 2, 'an empty reply is retried once without thinking');
+	is($state->{'state'}, 'finished', 'and the retry finishes the run');
+	is($state->{'final'}, 'retried', 'with the retry answer');
+	ok($job->{'done'}, 'the job is finished');
+}
+like(source('lib/JawnOS/Domain/Coding.pm'), qr/The previous reply contained no JSON action/,
+	'the empty-turn retry is in the job');
+
 # --- the turn budget ---------------------------------------------------------
 {
 	local *subs::setting_grabber = sub { my ($a) = @_; return $a->{'setting'} eq 'coding_turns' ? '999' : undef };
