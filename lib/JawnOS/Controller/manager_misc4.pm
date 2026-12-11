@@ -517,6 +517,11 @@ sub action_13070 {
 		'device' => $device,
 		signatorial => &subs::signatorial_designer(),
 		'ws_url' => $ws_url,
+		# The layout reads these on every page. Only the window-share page sets
+		# them true; an ordinary desk must default them, or the template dies with
+		# an undeclared variable (a 500).
+		ws_remote => 0,
+		ws_remote_app => '',
 		mail_ws_url => $mail_ws_url,
 		paperboy_url => $paperboy_url,
 		advertise_watching => $advertise_watching,

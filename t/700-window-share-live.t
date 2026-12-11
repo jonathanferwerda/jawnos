@@ -173,4 +173,10 @@ SKIP: {
 	is(system($node, '--check', "$root/public/js/manager/websocket/01_message_handler.js"), 0, 'the message handler still parses');
 }
 
+# The layout reads ws_remote/ws_remote_app on every page; the ordinary desk must
+# default them or /manager dies with an undeclared variable.
+my $manager_ctrl = read_file("$root/lib/JawnOS/Controller/manager_misc4.pm");
+like($manager_ctrl, qr/ws_remote => 0,/, 'the ordinary desk defaults ws_remote');
+like($manager_ctrl, qr/ws_remote_app => ''/, 'and ws_remote_app');
+
 done_testing();
