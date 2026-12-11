@@ -282,19 +282,26 @@ function thejawnCompanionHomeTarget(manualSpot, areas, o) {
    Two desktop behaviours live here, and both are pure enough to drive in a
    node sandbox: the eyes follow the pointer, and when a window covers him he
    steps aside. A spot is free when his box, grown by a small margin, touches
-   no visible window. When the desktop has no free spot at all, he takes the
-   quietest place: an activity grid counts pointer motion per cell (decayed
-   every tick), and the least-counted cell wins, with the clearest spot inside
-   it as the tie-break. */
+   no visible window. When the desktop has no free spot at all, the nearest
+   window cell wins, so a covered desk does not make him wander. */
 
 var thejawnCompanionAvoidStep = 24;
 var thejawnCompanionAvoidMargin = 8;
-var thejawnCompanionAnnoySpeed = 1.0;   /* pixels per millisecond */
-var thejawnCompanionAnnoyBurst = 4;     /* rapid samples before he snaps */
-var thejawnCompanionAnnoyHoldMs = 3200;
-var thejawnCompanionAnnoyMargin = 26;  /* a stroke that crosses him counts */
 var thejawnCompanionGazeScale = 1.4;
 var thejawnCompanionGazeIdleMs = 2500;
+
+/* The hover annoyance builds in stages, then he runs; the drag reaction is
+   chosen from the pointer speed and how long the drag has lasted. */
+var THEJAWN_ANNOY_ANGRY_MS = 5000;
+var THEJAWN_ANNOY_RAGE_MS = 10000;
+var THEJAWN_ANNOY_RUN_MS = 20000;
+var THEJAWN_ANNOY_RUN_SETTLE_MS = 10000;
+var THEJAWN_ANNOY_RUN_HOP_MS = 1200;
+var THEJAWN_ANNOY_LEAVE_GRACE_MS = 700;
+var THEJAWN_ANNOY_COOLDOWN_MS = 2500;
+var THEJAWN_DRAG_RAGE_MS = 10000;
+var THEJAWN_DRAG_MEDIUM = 0.25;
+var THEJAWN_DRAG_FAST = 0.80;
 
 function thejawnCompanionBox(left, top, w, h) {
 	return { left: left, top: top, right: left + w, bottom: top + h };
@@ -418,25 +425,25 @@ function thejawnCompanionGaze(rect, px, py, vw, vh) {
 	};
 }
 
-/* A pointer sample fast enough to count as a shake over him. */
-function thejawnCompanionIsRapid(dx, dy, dt, threshold) {
-	var ms = Math.max(1, thejawnCompanionNum(dt, 1));
-	var dist = Math.sqrt(thejawnCompanionNum(dx, 0) * thejawnCompanionNum(dx, 0) + thejawnCompanionNum(dy, 0) * thejawnCompanionNum(dy, 0));
-	return dist > 6 && dist / ms > thejawnCompanionNum(threshold, thejawnCompanionAnnoySpeed);
+/* The hover annoyance in stages: a little perturbed, then angry, then
+   raging, then he gives up and runs. Pure, so the timing is testable. */
+function thejawnCompanionAnnoyStageFor(elapsed) {
+	var ms = thejawnCompanionNum(elapsed, 0);
+	if (ms >= THEJAWN_ANNOY_RUN_MS) { return 'run'; }
+	if (ms >= THEJAWN_ANNOY_RAGE_MS) { return 'raging'; }
+	if (ms >= THEJAWN_ANNOY_ANGRY_MS) { return 'angry'; }
+	return 'perturbed';
 }
 
-/* Near enough to count: a fast mouse stroke that crosses him spends only a few
-   samples inside the small box, so the shake is judged over a margin around him
-   rather than only on top of him. */
-function thejawnCompanionNear(rect, x, y, margin) {
-	if (!rect) { return false; }
-	rect = rect || {};
-	var m = Math.max(0, thejawnCompanionNum(margin, 0));
-	var px = thejawnCompanionNum(x, 0), py = thejawnCompanionNum(y, 0);
-	return px >= thejawnCompanionNum(rect.left, 0) - m
-		&& px <= thejawnCompanionNum(rect.right, thejawnCompanionNum(rect.left, 0)) + m
-		&& py >= thejawnCompanionNum(rect.top, 0) - m
-		&& py <= thejawnCompanionNum(rect.bottom, thejawnCompanionNum(rect.top, 0)) + m;
+/* What a drag does to him: happy when slow, dizzy at a medium pace, sick at
+   speed, and raging once it has lasted ten seconds. Pure. */
+function thejawnCompanionDragReaction(speed, held) {
+	var pxPerMs = thejawnCompanionNum(speed, 0);
+	var ms = thejawnCompanionNum(held, 0);
+	if (ms >= THEJAWN_DRAG_RAGE_MS) { return 'rage'; }
+	if (pxPerMs >= THEJAWN_DRAG_FAST) { return 'puke'; }
+	if (pxPerMs >= THEJAWN_DRAG_MEDIUM) { return 'dizzy'; }
+	return 'happy';
 }
 
 /* True once the pointer has been still long enough that he should stop
@@ -983,15 +990,26 @@ function thejawnCompanionArmDrag(el) {
 		if ($(e.target).closest('.thejawn_bubble').length) { return; }
 		if (e.button !== undefined && e.button !== 0) { return; }
 		var box = el[0].getBoundingClientRect();
+		var started = Date.now();
 		press = {
 			x: e.clientX, y: e.clientY,
+			lastX: e.clientX, lastY: e.clientY, lastT: started, speed: 0,
 			left: box.left, top: box.top,
-			moved: false
+			moved: false, startedAt: started
 		};
 		thejawnCompanionMovedPx = 0;
 		/* A fresh press is a fresh tap: a new pointerdown is the one thing a
 		   synthesised post-drag click never has, so it ends the suppression. */
 		thejawnCompanionSuppressClickUntil = 0;
+		thejawnCompanionDragStartedAt = started;
+		thejawnCompanionDragReactionState = '';
+		thejawnCompanionAnnoyStart = 0;
+		thejawnCompanionAnnoyStage = '';
+		thejawnCompanionAnnoyLeftAt = 0;
+		thejawnCompanionRunUntil = 0;
+		thejawnCompanionRunNext = 0;
+		thejawnCompanionSetFaceAct('');
+		thejawnCompanionSetFaceMood(el, thejawnCompanionHomeMood);
 		el.removeClass('thejawn_companion_moving');
 		thejawnCompanionSetAttentive(el, true);
 		try { el[0].setPointerCapture(e.pointerId); } catch (err) {}
@@ -1006,15 +1024,31 @@ function thejawnCompanionArmDrag(el) {
 			el.addClass('thejawn_companion_dragging');
 		}
 		if (press.moved) {
+			var now = (e.timeStamp && isFinite(e.timeStamp)) ? e.timeStamp : Date.now();
+			var dt = Math.max(1, now - press.lastT);
+			var step = Math.sqrt((e.clientX - press.lastX) * (e.clientX - press.lastX)
+				+ (e.clientY - press.lastY) * (e.clientY - press.lastY));
+			var speed = step / dt;
+			press.speed = press.speed ? (press.speed * 0.65 + speed * 0.35) : speed;
+			press.lastX = e.clientX;
+			press.lastY = e.clientY;
+			press.lastT = now;
 			thejawnCompanionPlace(el, { left: press.left + dx, top: press.top + dy });
+			thejawnCompanionApplyDragReaction(
+				thejawnCompanionDragReaction(press.speed, Date.now() - press.startedAt));
 		}
 	});
 	var finish = function (e) {
 		if (!press) { return; }
 		var wasMoved = press.moved;
 		press = null;
+		thejawnCompanionDragStartedAt = 0;
+		thejawnCompanionDragReactionState = '';
 		el.removeClass('thejawn_companion_dragging');
+		thejawnCompanionSetFaceAct('');
+		thejawnCompanionSetFaceMood(el, thejawnCompanionHomeMood);
 		if (!thejawnCompanionHovering) { thejawnCompanionRefreshAttentive(); }
+		if (thejawnCompanionHovering) { thejawnCompanionAnnoyBegin(); }
 		if (wasMoved) {
 			/* A drop is one of the three usual spots, and it is where he will
 			   return to when a window that covered it moves away. */
@@ -1653,18 +1687,20 @@ $(document).on('click', '.thejawn_bubble_close', function (e) {
 });
 
 /* --- the living desktop ----------------------------------------------------
-   The pointer aim, the annoyed burst and the window-avoidance poll. These
+   The pointer aim, the hover annoyance, the drag reactions and the window-avoidance poll. These
    touch the DOM, so the pure helpers above carry the decisions and this block
    only reads boxes, writes the mood and moves him. */
 
 var thejawnCompanionAvoidTimer = null;
-var thejawnCompanionPointer = null;
-var thejawnCompanionJitter = 0;
-var thejawnCompanionShakeInside = false;
-var thejawnCompanionAnnoyedUntil = 0;
-var thejawnCompanionAnnoyTimer = null;
-var thejawnCompanionLastAnnoy = 0;
 var thejawnCompanionLastMoveAt = 0;
+var thejawnCompanionAnnoyStart = 0;
+var thejawnCompanionAnnoyStage = '';
+var thejawnCompanionAnnoyLeftAt = 0;
+var thejawnCompanionAnnoyCooldownUntil = 0;
+var thejawnCompanionRunUntil = 0;
+var thejawnCompanionRunNext = 0;
+var thejawnCompanionDragStartedAt = 0;
+var thejawnCompanionDragReactionState = '';
 
 function thejawnCompanionViewport() {
 	var view = thejawnCompanionVisualViewport();
@@ -1776,6 +1812,7 @@ function thejawnCompanionSoft(force) {
 function thejawnCompanionAvoid() {
 	var el = thejawnCompanionEl();
 	if (!el.length || !el[0] || el[0].style.display === 'none') { return false; }
+	if (thejawnCompanionRunUntil) { return false; }
 	if (el.hasClass('thejawn_companion_dragging')) { return false; }
 	var rect = el[0].getBoundingClientRect ? el[0].getBoundingClientRect() : null;
 	if (!rect || rect.width < 2 || rect.height < 2) { return false; }
@@ -1868,13 +1905,6 @@ function thejawnCompanionAvoid() {
 }
 
 function thejawnCompanionAvoidTick() {
-	/* A shake that has stopped decays; a still pointer lets him look back at
-	   the person instead of freezing on the last place it touched. */
-	if (thejawnCompanionJitter > 0
-		&& Date.now() - thejawnCompanionLastMoveAt > 400) {
-		thejawnCompanionJitter = Math.max(0, thejawnCompanionJitter - 1);
-		if (!thejawnCompanionJitter) { thejawnCompanionShakeInside = false; }
-	}
 	if (thejawnCompanionGazeIdle(Date.now(), thejawnCompanionLastMoveAt, thejawnCompanionGazeIdleMs)) {
 		var el = thejawnCompanionEl();
 		var svg = el.length ? el.find('svg')[0] : null;
@@ -1885,6 +1915,12 @@ function thejawnCompanionAvoidTick() {
 			if (!gaze || gaze.x !== 0 || gaze.y !== 0) { state.opts.gaze = { x: 0, y: 0 }; }
 		}
 	}
+	var drag_el = thejawnCompanionEl();
+	if (drag_el.length && drag_el.hasClass('thejawn_companion_dragging') && thejawnCompanionDragStartedAt
+		&& Date.now() - thejawnCompanionDragStartedAt >= THEJAWN_DRAG_RAGE_MS) {
+		thejawnCompanionApplyDragReaction('rage');
+	}
+	thejawnCompanionAnnoyTick();
 	thejawnCompanionAvoid();
 }
 
@@ -1897,27 +1933,160 @@ function thejawnCompanionAvoidStop() {
 	if (thejawnCompanionAvoidTimer) { clearInterval(thejawnCompanionAvoidTimer); thejawnCompanionAvoidTimer = null; }
 }
 
-function thejawnCompanionAnnoy(el) {
-	var now = Date.now();
-	if (now < thejawnCompanionAnnoyedUntil || now - thejawnCompanionLastAnnoy < 2500) { return; }
-	thejawnCompanionLastAnnoy = now;
-	thejawnCompanionAnnoyedUntil = now + thejawnCompanionAnnoyHoldMs;
-	thejawnCompanionJitter = 0;
-	thejawnCompanionShakeInside = false;
-	thejawnCompanionSetFaceMood(el, 'annoyed');
-	/* The pointer reaction is his face only: no shake and no bubble. A quick
-	   mouse pass used to shove him and pop a line, which read as avoiding the
-	   pointer; the bubble belongs to a click. */
-	clearTimeout(thejawnCompanionAnnoyTimer);
-	thejawnCompanionAnnoyTimer = setTimeout(function () {
-		thejawnCompanionAnnoyedUntil = 0;
-		thejawnCompanionSetFaceMood(thejawnCompanionEl(), thejawnCompanionHomeMood);
-	}, thejawnCompanionAnnoyHoldMs);
+function thejawnCompanionSetFaceAct(act, loop, speed) {
+	var el = thejawnCompanionEl();
+	var svg = el.length ? el.find('svg')[0] : null;
+	var state = svg && svg.__thejawnFace;
+	if (!state) { return; }
+	state.opts = state.opts || {};
+	if (act) {
+		state.opts.act = act;
+		state.opts.actPhase = 0;
+		state.opts.actLoop = !!loop;
+		state.opts.actSpeed = speed || 1;
+	}
+	else {
+		state.opts.act = '';
+		state.opts.actPhase = 0;
+		state.opts.actLoop = false;
+		delete state.opts.actSpeed;
+	}
 }
 
-/* One pointer sample: bump the activity cell, aim the eyes, and count a shake
-   near him. A fast stroke crosses the small box in only a few samples, so the
-   shake is judged over a margin around him and needs only a few rapid beats. */
+/* The hover annoyance: the mouse entering him starts it; leaving him gives a
+   short grace, then he settles. The stage is driven by the elapsed hover. */
+function thejawnCompanionAnnoyBegin() {
+	var now = Date.now();
+	if (thejawnCompanionRunUntil || now < thejawnCompanionAnnoyCooldownUntil) { return; }
+	if (!thejawnCompanionAnnoyStart) {
+		thejawnCompanionAnnoyStart = now;
+		thejawnCompanionAnnoyStage = '';
+		thejawnCompanionAnnoyLeftAt = 0;
+	}
+}
+
+function thejawnCompanionAnnoyLeave() {
+	if (!thejawnCompanionAnnoyStart || thejawnCompanionRunUntil) { return; }
+	thejawnCompanionAnnoyLeftAt = Date.now();
+}
+
+function thejawnCompanionAnnoyEnd(el) {
+	thejawnCompanionAnnoyStart = 0;
+	thejawnCompanionAnnoyStage = '';
+	thejawnCompanionAnnoyLeftAt = 0;
+	thejawnCompanionSetFaceAct('');
+	thejawnCompanionSetFaceMood(el || thejawnCompanionEl(), thejawnCompanionHomeMood);
+}
+
+function thejawnCompanionRunAway() {
+	var el = thejawnCompanionEl();
+	if (!el.length || !el[0]) { return; }
+	var g = thejawnCompanionGlass(el);
+	var left = Math.round(Math.random() * Math.max(0, g.vw - g.w));
+	var top = Math.round(Math.random() * Math.max(0, g.vh - g.h));
+	el.addClass('thejawn_companion_moving');
+	thejawnCompanionPlace(el, { left: left, top: top });
+	if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
+	setTimeout(function () { el.removeClass('thejawn_companion_moving'); thejawnCompanionSettleBubble(el); }, 340);
+}
+
+function thejawnCompanionReturnHome(el) {
+	if (!el || !el.length) { el = thejawnCompanionEl(); }
+	if (!el.length) { return; }
+	el.addClass('thejawn_companion_moving');
+	thejawnCompanionRestore(el);
+	setTimeout(function () { el.removeClass('thejawn_companion_moving'); thejawnCompanionSettleBubble(el); }, 340);
+}
+
+function thejawnCompanionApplyDragReaction(reaction) {
+	if (!reaction || reaction === thejawnCompanionDragReactionState) { return; }
+	thejawnCompanionDragReactionState = reaction;
+	var el = thejawnCompanionEl();
+	if (!el.length) { return; }
+	if (reaction === 'happy') {
+		thejawnCompanionSetFaceMood(el, 'pleased');
+		thejawnCompanionSetFaceAct('');
+	}
+	else if (reaction === 'dizzy') {
+		thejawnCompanionSetFaceMood(el, 'dizzy');
+		thejawnCompanionSetFaceAct('dizzy', true, 0.9);
+	}
+	else if (reaction === 'puke') {
+		thejawnCompanionSetFaceMood(el, 'concerned');
+		thejawnCompanionSetFaceAct('puke', true, 1.4);
+	}
+	else if (reaction === 'rage') {
+		thejawnCompanionSetFaceMood(el, 'raging');
+		thejawnCompanionSetFaceAct('rage', true, 2.6);
+	}
+}
+
+function thejawnCompanionAnnoyTick() {
+	var el = thejawnCompanionEl();
+	if (!el.length || !el[0] || el[0].style.display === 'none') { return; }
+	var now = Date.now();
+	if (thejawnCompanionRunUntil) {
+		if (now < thejawnCompanionRunUntil) {
+			if (now >= thejawnCompanionRunNext) {
+				thejawnCompanionRunAway();
+				thejawnCompanionRunNext = now + THEJAWN_ANNOY_RUN_HOP_MS;
+			}
+			return;
+		}
+		thejawnCompanionRunUntil = 0;
+		thejawnCompanionRunNext = 0;
+		thejawnCompanionAnnoyStart = 0;
+		thejawnCompanionAnnoyStage = '';
+		thejawnCompanionAnnoyCooldownUntil = now + THEJAWN_ANNOY_COOLDOWN_MS;
+		thejawnCompanionSetFaceAct('');
+		thejawnCompanionSetFaceMood(el, thejawnCompanionHomeMood);
+		thejawnCompanionReturnHome(el);
+		return;
+	}
+	if (!thejawnCompanionAnnoyStart) { return; }
+	if (el.hasClass('thejawn_companion_dragging')) { return; }
+	if (!thejawnCompanionHovering) {
+		if (thejawnCompanionAnnoyLeftAt && now - thejawnCompanionAnnoyLeftAt >= THEJAWN_ANNOY_LEAVE_GRACE_MS) {
+			thejawnCompanionAnnoyEnd(el);
+		}
+		return;
+	}
+	thejawnCompanionAnnoyLeftAt = 0;
+	var stage = thejawnCompanionAnnoyStageFor(now - thejawnCompanionAnnoyStart);
+	if (stage === 'run') {
+		thejawnCompanionAnnoyStage = 'run';
+		thejawnCompanionRunUntil = now + THEJAWN_ANNOY_RUN_SETTLE_MS;
+		thejawnCompanionRunNext = now;
+		thejawnCompanionSetFaceMood(el, 'raging');
+		thejawnCompanionSetFaceAct('rage', true, 3);
+		thejawnCompanionRunAway();
+		thejawnCompanionRunNext = now + THEJAWN_ANNOY_RUN_HOP_MS;
+		return;
+	}
+	if (stage === 'raging') {
+		if (thejawnCompanionAnnoyStage !== 'raging') {
+			thejawnCompanionAnnoyStage = 'raging';
+			thejawnCompanionSetFaceMood(el, 'raging');
+			thejawnCompanionSetFaceAct('rage', true, 2.4);
+		}
+		return;
+	}
+	if (stage === 'angry') {
+		if (thejawnCompanionAnnoyStage !== 'angry') {
+			thejawnCompanionAnnoyStage = 'angry';
+			thejawnCompanionSetFaceMood(el, 'annoyed');
+			thejawnCompanionSetFaceAct('');
+		}
+		return;
+	}
+	if (thejawnCompanionAnnoyStage !== 'perturbed') {
+		thejawnCompanionAnnoyStage = 'perturbed';
+		thejawnCompanionSetFaceMood(el, 'perturbed');
+		thejawnCompanionSetFaceAct('');
+	}
+}
+
+/* One pointer sample: aim the eyes at the pointer. */
 function thejawnCompanionTrackPointer(e) {
 	var el = thejawnCompanionEl();
 	if (!el.length || !el[0] || el[0].style.display === 'none') { return; }
@@ -1935,28 +2104,6 @@ function thejawnCompanionTrackPointer(e) {
 		state.opts = state.opts || {};
 		state.opts.gaze = thejawnCompanionGaze(rect, x, y, v.w, v.h);
 	}
-	var now = (e && typeof e.timeStamp === 'number' && e.timeStamp) ? e.timeStamp : Date.now();
-	var near = thejawnCompanionNear(rect, x, y, thejawnCompanionAnnoyMargin);
-	var inside = x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
-	var last = thejawnCompanionPointer;
-	thejawnCompanionPointer = { x: x, y: y, t: now, near: near };
-	if (!near) {
-		if (thejawnCompanionJitter > 1) { thejawnCompanionJitter--; }
-		else { thejawnCompanionJitter = 0; thejawnCompanionShakeInside = false; }
-		return;
-	}
-	if (last && thejawnCompanionIsRapid(x - last.x, y - last.y, now - last.t, thejawnCompanionAnnoySpeed)) {
-		thejawnCompanionJitter = Math.min(thejawnCompanionAnnoyBurst + 2, thejawnCompanionJitter + 1);
-		if (inside) { thejawnCompanionShakeInside = true; }
-		if (thejawnCompanionJitter >= thejawnCompanionAnnoyBurst && thejawnCompanionShakeInside) {
-			thejawnCompanionAnnoy(el);
-		}
-	} else if (thejawnCompanionJitter > 1) {
-		thejawnCompanionJitter--;
-	} else {
-		thejawnCompanionJitter = 0;
-		thejawnCompanionShakeInside = false;
-	}
 }
 
 /* Show or hide him, live: the Health toggle calls this in the tab it was
@@ -1970,8 +2117,14 @@ function thejawnCompanionSet(on) {
 		el.css('display', '');
 		thejawnCompanionHovering = false;
 		thejawnCompanionLastMoveAt = 0;
-		thejawnCompanionPointer = null;
-		thejawnCompanionJitter = 0;
+		thejawnCompanionAnnoyStart = 0;
+		thejawnCompanionAnnoyStage = '';
+		thejawnCompanionAnnoyLeftAt = 0;
+		thejawnCompanionAnnoyCooldownUntil = 0;
+		thejawnCompanionRunUntil = 0;
+		thejawnCompanionRunNext = 0;
+		thejawnCompanionDragStartedAt = 0;
+		thejawnCompanionDragReactionState = '';
 		thejawnCompanionRestore(el);
 		thejawnCompanionRefreshAttentive();
 		thejawnCompanionNoteActivity();
@@ -1990,6 +2143,14 @@ function thejawnCompanionSet(on) {
 		thejawnCompanionManualSpot = null;
 		thejawnCompanionSuppressClickUntil = 0;
 		thejawnCompanionObstaclesCache = { at: 0, controls: [], soft: [] };
+		thejawnCompanionAnnoyStart = 0;
+		thejawnCompanionAnnoyStage = '';
+		thejawnCompanionAnnoyLeftAt = 0;
+		thejawnCompanionRunUntil = 0;
+		thejawnCompanionRunNext = 0;
+		thejawnCompanionDragStartedAt = 0;
+		thejawnCompanionDragReactionState = '';
+		thejawnCompanionSetFaceAct('');
 		var svg = el.find('svg')[0];
 		if (svg && svg.__thejawnFace && svg.__thejawnFace.stop) { svg.__thejawnFace.stop(); }
 		el.css('display', 'none');
@@ -2045,21 +2206,20 @@ $(document).on('keydown', '#thejawn_companion', function (e) {
 	}
 });
 
-/* He notices you: a hover eases him up to curious with his arms opening, and
-   leaving settles him back to whatever mood the house mood named. The mood
-   blend in persona_face.js is what makes both directions gradual rather than a
-   snap. Attentiveness also suspends the idle repertoire while you are with him. */
+/* A hover starts the annoyance: a little perturbed, then angry, then raging,
+   and after twenty seconds he runs. Leaving him gives a short grace before he
+   settles. Attentiveness still suspends the idle repertoire while you are
+   with him. */
 $(document).on('mouseenter', '#thejawn_companion', function () {
 	thejawnCompanionHovering = thejawnCompanionCanHover();
 	thejawnCompanionRefreshAttentive();
-	if (!thejawnCompanionHovering || Date.now() < thejawnCompanionAnnoyedUntil) { return; }
-	thejawnCompanionSetFaceMood($(this), 'curious');
+	if (!thejawnCompanionHovering) { return; }
+	thejawnCompanionAnnoyBegin();
 });
 $(document).on('mouseleave', '#thejawn_companion', function () {
 	thejawnCompanionHovering = false;
 	thejawnCompanionRefreshAttentive();
-	if (Date.now() < thejawnCompanionAnnoyedUntil) { return; }
-	thejawnCompanionSetFaceMood($(this), thejawnCompanionHomeMood);
+	thejawnCompanionAnnoyLeave();
 });
 
 /* A focused bubble input is the person using him on a phone: keep the bubble
@@ -2099,10 +2259,9 @@ function thejawnCompanionReflow() {
 	thejawnCompanionScheduleDodge();
 }
 
-/* The eyes follow the pointer anywhere on the desktop, and a shake near him is
-   counted here. Any pointer, key, wheel or touch input also re-anchors the idle
-   clock, so the repertoire waits for 30 quiet seconds. One arming with the
-   module. */
+/* The eyes follow the pointer anywhere on the desktop. Any pointer, key, wheel
+   or touch input also re-anchors the idle clock, so the repertoire waits for 30
+   quiet seconds. One arming with the module. */
 $(document).on('pointermove', function (e) {
 	thejawnCompanionNoteActivity();
 	thejawnCompanionTrackPointer(e);

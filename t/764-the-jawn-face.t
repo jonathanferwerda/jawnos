@@ -140,10 +140,10 @@ try {
 	console.log('the module did not evaluate: ' + e.message);
 	process.exit(1);
 }
-var moods = ['calm', 'curious', 'pleased', 'tired', 'concerned', 'focused', 'playful', 'guarded']; 
+var moods = ['calm', 'curious', 'pleased', 'tired', 'concerned', 'focused', 'playful', 'guarded', 'annoyed', 'perturbed', 'raging', 'dizzy']; 
 var keys = ['mood', 'valence', 'arousal', 'openness', 'attention', 'posture', 'tilt',
 	'blink', 'breath', 'bob', 'mouthAperture', 'mouthCurve', 'gaze', 'pupil',
-	'colorTemperature', 'browRaise', 'lidDroop', 'arms', 'sway', 'mouthClose', 'wink',
+	'colorTemperature', 'browRaise', 'lidDroop', 'arms', 'sway', 'armWave', 'mouthClose', 'wink',
 	'browFurrow', 'eyeNarrow', 'act', 'actPhase', 'outfit', 'accessories'];
 var bad = [];
 function check(cond, msg) { if (!cond) { bad.push(msg); } }
@@ -168,6 +168,21 @@ moods.forEach(function (mood) {
 	check(p.mouthCurve >= -1 && p.mouthCurve <= 1, mood + ' curve is out of range');
 	check(p.lidDroop >= 0 && p.lidDroop <= 1, mood + ' lid droop is out of range');
 });
+
+/* host-forced acts play even while attentive, and a looped act cycles */
+var rage = state('calm', 0.25, { act: 'rage', actLoop: true, actSpeed: 1, attentive: true });
+check(rage.act === 'rage', 'a forced rage act plays while attentive');
+check(rage.arms >= 0.9, 'rage raises the arms');
+check(rage.armWave !== 0, 'and waves them');
+check(rage.mouthCurve <= -0.9, 'rage frowns');
+var rageAgain = state('calm', 1.25, { act: 'rage', actLoop: true, actSpeed: 1, attentive: true });
+check(Math.abs(rage.actPhase - rageAgain.actPhase) < 0.001, 'the looped act phase repeats each second');
+var dizzy = state('calm', 0.25, { act: 'dizzy', actLoop: true, actSpeed: 1, attentive: true });
+check(dizzy.act === 'dizzy' && dizzy.lidDroop >= 0.38, 'a dizzy act droops the lids');
+var puke = state('calm', 0.25, { act: 'puke', actLoop: true, actSpeed: 1, attentive: true });
+check(puke.act === 'puke' && puke.mouthAperture >= 0.9 && puke.colorTemperature < -0.3, 'a puke act opens the mouth and drains the colour');
+check(state('perturbed', 2).mouthCurve < state('calm', 2).mouthCurve, 'perturbed is a mild frown');
+check(state('raging', 2).arousal > state('annoyed', 2).arousal, 'raging is stronger than annoyed');
 
 /* reduced motion: still, time-invariant, no blink or bob */
 moods.forEach(function (mood) {

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5245 - Guide: give thejawn hover stages and drag reactions
 - v0.1.5244 - refresh-rate: treat public/js/chunks/ as a swappable chunk
 - v0.1.5243 - apps: cards keeps per-window state
 - v0.1.5242 - shell: announce the search capsule and let features provide window layers

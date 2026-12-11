@@ -29,6 +29,7 @@ var THEJAWN_FACE_DEFAULTS = {
 	lidDroop: 0.1,
 	arms: 0,
 	sway: 0,
+	armWave: 0,
 	mouthClose: 0,
 	wink: 0,
 	browFurrow: 0,
@@ -93,6 +94,25 @@ var THEJAWN_FACE_PRESETS = {
 		posture: -0.05, tilt: -3, mouthAperture: 0.16, mouthCurve: -1.00,
 		gaze: { x: 0.0, y: 0.0 }, pupil: 0.80, colorTemperature: -0.25,
 		browRaise: 0.90, lidDroop: 0.00, browFurrow: 0.90, eyeNarrow: 0.40
+	},
+	perturbed: {
+		valence: -0.25, arousal: 0.35, openness: 0.45, attention: 0.65,
+		posture: 0.0, tilt: -1, mouthAperture: 0.16, mouthCurve: -0.35,
+		gaze: { x: 0.0, y: 0.0 }, pupil: 0.95, colorTemperature: -0.10,
+		browRaise: 0.25, lidDroop: 0.10, browFurrow: 0.30, eyeNarrow: 0.12
+	},
+	raging: {
+		valence: -0.95, arousal: 0.95, openness: 0.05, attention: 1.00,
+		posture: -0.10, tilt: -6, mouthAperture: 0.55, mouthCurve: -1.00,
+		gaze: { x: 0.0, y: 0.0 }, pupil: 0.90, colorTemperature: -0.35,
+		browRaise: 0.95, lidDroop: 0.00, browFurrow: 1.00, eyeNarrow: 0.55,
+		arms: 0.95
+	},
+	dizzy: {
+		valence: 0.05, arousal: 0.40, openness: 0.40, attention: 0.35,
+		posture: 0.0, tilt: 0, mouthAperture: 0.24, mouthCurve: 0.10,
+		gaze: { x: 0.0, y: 0.0 }, pupil: 0.65, colorTemperature: -0.15,
+		browRaise: 0.20, lidDroop: 0.45, arms: 0.30
 	}
 };
 
@@ -350,10 +370,18 @@ function thejawnFaceState(mood, t, opts) {
 	};
 
 	var act = null;
-	if (!reduced && !opts.attentive) {
+	if (!reduced) {
 		if (typeof opts.act === 'string' && opts.act) {
-			act = { name: opts.act, phase: thejawnFaceClamp(opts.actPhase, 0, 1), dir: 1 };
-		} else if (opts.act !== false && idleReady) {
+			/* A host-forced act (a drag reaction, a rage) plays even while the
+			   face is attentive; attentiveness only stills the idle repertoire. */
+			var forcedPhase = thejawnFaceClamp(opts.actPhase, 0, 1);
+			if (opts.actLoop) {
+				var forcedSpeed = Number(opts.actSpeed);
+				if (!isFinite(forcedSpeed) || forcedSpeed <= 0) { forcedSpeed = 1; }
+				forcedPhase = (seconds * forcedSpeed) % 1;
+			}
+			act = { name: opts.act, phase: forcedPhase, dir: 1 };
+		} else if (!opts.attentive && opts.act !== false && idleReady) {
 			act = thejawnFaceActAt(actClock, params.mood);
 		}
 	}
@@ -391,6 +419,43 @@ function thejawnFaceState(mood, t, opts) {
 			params.mouthCurve = Math.max(params.mouthCurve, 0.70);
 			params.mouthAperture = Math.max(params.mouthAperture, 0.25);
 			params.arms = Math.max(params.arms, 0.55 * arc);
+		} else if (act.name === 'rage') {
+			/* Arms up and wailing, the body shaking with them. */
+			var rageBeat = Math.sin(2 * Math.PI * 3 * phase);
+			params.arms = 1;
+			params.armWave = Math.sin(2 * Math.PI * 4 * phase);
+			params.sway = 10 * rageBeat;
+			params.tilt += 5 * rageBeat;
+			params.bob += 2 * Math.abs(rageBeat);
+			params.mouthAperture = Math.max(params.mouthAperture, 0.50);
+			params.mouthCurve = Math.min(params.mouthCurve, -0.95);
+			params.browFurrow = 1;
+			params.browRaise = 0.95;
+			params.eyeNarrow = Math.max(params.eyeNarrow, 0.50);
+		} else if (act.name === 'dizzy') {
+			/* A wobble, a tilt and drooping lids: the room will not stay still. */
+			var dizzyX = Math.sin(2 * Math.PI * phase);
+			var dizzyY = Math.cos(2 * Math.PI * phase);
+			params.sway = 10 * dizzyX;
+			params.tilt += 6 * dizzyY;
+			params.bob += 1.5 * Math.abs(dizzyX);
+			params.pupil = 0.65;
+			params.mouthAperture = Math.max(params.mouthAperture, 0.22);
+			params.mouthCurve = 0.12;
+			params.lidDroop = Math.max(params.lidDroop, 0.38);
+			params.arms = Math.max(params.arms, 0.30);
+		} else if (act.name === 'puke') {
+			/* A heave, the mouth wide, the colour draining out of him. */
+			var heave = Math.sin(2 * Math.PI * 2 * phase);
+			params.bob += 6 * Math.max(0, heave);
+			params.tilt += 5 * heave;
+			params.mouthAperture = 0.95;
+			params.mouthCurve = -0.70;
+			params.browRaise = 0.90;
+			params.browFurrow = 0.40;
+			params.lidDroop = Math.max(params.lidDroop, 0.25);
+			params.arms = Math.max(params.arms, 0.45);
+			params.colorTemperature = -0.45;
 		} else if (act.name === 'doze') {
 			/* A few seconds with the eyes shut, breathing slowly. */
 			params.blink = Math.max(params.blink, thejawnFaceClamp(arc * 1.8, 0, 1));
@@ -593,8 +658,9 @@ function thejawnFaceApply(svg, params, opts) {
 			if (!isFinite(armPy)) { armPy = 166; }
 			var armOpen = Number(armEl.getAttribute('data-arm-open'));
 			if (!isFinite(armOpen) || armOpen <= 0) { armOpen = 145; }
+			var armWave = Number(params.armWave) || 0;
 			armEl.setAttribute('transform',
-				'rotate(' + (armDir * armOpen * arms).toFixed(2) + ' ' + armPx + ' ' + armPy + ')');
+				'rotate(' + (armDir * armOpen * arms + armDir * armWave * 22).toFixed(2) + ' ' + armPx + ' ' + armPy + ')');
 		}
 	}
 

@@ -7,7 +7,7 @@
 #            counts as a click, a click/Enter that toggles his speech
 #            bubble, and a double-click that opens the existing Guide
 #            associate (slice 9), and the living-desktop manners: the eyes follow
-#            the pointer, a rapid shake near him draws a moment of annoyance, and a window
+#            the pointer, a hover builds from perturbed to angry to raging and then he runs, and a window
 #            that covers him sends him to the nearest free spot (or the nearest
 #            window spot when the desktop is full). Slice 15 adds the living desktop: a
 #            short conversational hello, a shake judged over a margin around him,
@@ -96,10 +96,15 @@ unlike($companion, qr/\.on\('dblclick'/, 'native dblclick no longer decides the 
 like($companion, qr/thejawnCompanionClickTimer/, 'a single click waits out the double-click beat');
 like($companion, qr/appWindowOpener\('help'/, 'without an associate it falls back to the Help window');
 like($companion, qr/thejawnFaceMount\(/, 'the face rig is mounted when he shows');
-like($companion, qr/mouseenter.*curious/s, 'a hover lifts him to curious');
+like($companion, qr/mouseenter.*thejawnCompanionAnnoyBegin/s, 'a hover starts the annoyance');
 like($companion, qr/^function thejawnCompanionAvoidSpot\s*\(/m, 'the window-avoidance picker is top-level');
 like($companion, qr/^function thejawnCompanionGaze\s*\(/m, 'the pointer gaze helper is top-level');
-like($companion, qr/^function thejawnCompanionIsRapid\s*\(/m, 'the rapid-shake test is top-level');
+like($companion, qr/^function thejawnCompanionAnnoyStageFor\s*\(/m, 'the annoy stages are a pure helper');
+like($companion, qr/^function thejawnCompanionDragReaction\s*\(/m, 'the drag reaction is a pure helper');
+like($companion, qr/^function thejawnCompanionAnnoyBegin\s*\(/m, 'a hover begins the annoyance');
+like($companion, qr/^function thejawnCompanionRunAway\s*\(/m, 'the runaway is its own step');
+like($companion, qr/^function thejawnCompanionReturnHome\s*\(/m, 'and it finds his place again');
+like($companion, qr/^function thejawnCompanionSetFaceAct\s*\(/m, 'the companion can force an act');
 like($companion, qr/^function thejawnCompanionTrackPointer\s*\(/m, 'the pointer tracker is top-level');
 like($companion, qr/^function thejawnCompanionAvoid\s*\(/m, 'the avoidance step is top-level');
 like($companion, qr/thejawnCompanionAvoidStart\(\)/, 'the avoidance poll starts with him');
@@ -138,7 +143,7 @@ unlike($manager_ep, qr/thejawn_companion_angry|thejawn_companion_shake/, 'the sh
 like($companion, qr/visualViewport/, 'the glass is the visual viewport, keyboard included');
 like($companion, qr/^function thejawnCompanionKeepVisible\s*\(/m, 'he steps clear of a soft keyboard');
 like($companion, qr/^function thejawnCompanionGazeIdle\s*\(/m, 'a still pointer returns his gaze to centre');
-like($companion, qr/^function thejawnCompanionNear\s*\(/m, 'the shake is judged near him, not only on top of him');
+like($companion, qr/thejawnCompanionSetFaceAct\('rage', true/, 'the rage act loops while the hover holds');
 like($companion, qr/^function thejawnCompanionRefreshAttentive\s*\(/m, 'hover or an open bubble suspends the idle repertoire');
 like($companion, qr/state\.opts\.attentive/, 'the idle repertoire listens to attentiveness');
 like($companion, qr/^function thejawnCompanionNoteActivity\s*\(/m, 'screen input re-anchors the idle clock');
@@ -333,13 +338,15 @@ var below = sandbox.thejawnCompanionGaze({left:300,top:200,width:72,height:86}, 
 check(below.y > 0.3, 'a pointer below him makes him look down: ' + JSON.stringify(below));
 var above = sandbox.thejawnCompanionGaze({left:300,top:200,width:72,height:86}, 336, 213, 800, 600);
 check(above.y < -0.3, 'a pointer above him makes him look up: ' + JSON.stringify(above));
-check(sandbox.thejawnCompanionIsRapid(30, 0, 10) === true, 'a fast sample is a shake');
-check(sandbox.thejawnCompanionIsRapid(3, 0, 10) === false, 'a slow sample is not');
-/* a fast stroke that crosses him counts, and a sample far away does not */
-var faceBox = { left: 100, top: 100, right: 172, bottom: 186 };
-check(sandbox.thejawnCompanionNear(faceBox, 92, 140, 26) === true, 'a pointer just beside him is near');
-check(sandbox.thejawnCompanionNear(faceBox, 60, 140, 26) === false, 'a pointer across the glass is not near');
-check(sandbox.thejawnCompanionNear(null, 0, 0, 26) === false, 'a missing box is not near');
+check(sandbox.thejawnCompanionAnnoyStageFor(0) === 'perturbed', 'a fresh hover is perturbed');
+check(sandbox.thejawnCompanionAnnoyStageFor(4999) === 'perturbed', 'just under five seconds is still perturbed');
+check(sandbox.thejawnCompanionAnnoyStageFor(5000) === 'angry', 'five seconds is angry');
+check(sandbox.thejawnCompanionAnnoyStageFor(10000) === 'raging', 'ten seconds is raging');
+check(sandbox.thejawnCompanionAnnoyStageFor(20000) === 'run', 'twenty seconds and he runs');
+check(sandbox.thejawnCompanionDragReaction(0.1, 0) === 'happy', 'a slow drag is happy');
+check(sandbox.thejawnCompanionDragReaction(0.3, 0) === 'dizzy', 'a medium drag is dizzy');
+check(sandbox.thejawnCompanionDragReaction(0.9, 0) === 'puke', 'a fast drag is sick');
+check(sandbox.thejawnCompanionDragReaction(0.1, 10000) === 'rage', 'a ten-second drag is raging');
 /* once the pointer has been still, he looks back at the person */
 check(sandbox.thejawnCompanionGazeIdle(10000, 7000, 2500) === true, 'a still pointer makes him look back');
 check(sandbox.thejawnCompanionGazeIdle(10000, 9000, 2500) === false, 'a recent pointer keeps his eyes on it');
@@ -420,7 +427,9 @@ like($health_js, qr/op:\s*'thejawn_companion'/, 'the switch posts its op');
 like($health_js, qr/thejawnCompanionSet\(on\)/, 'the switch moves him in this tab at once');
 like($help, qr/'Show Jawn on the desktop'/, 'the Health help topic claims the switch');
 like($help, qr/Drag him anywhere on the screen, right to either edge/s, 'the topic explains the full drag range and the click');
-like($help, qr/without moving or speaking/, 'the topic says a pointer sweep no longer shakes him');
+like($help, qr/a little perturbed, then angry, then raging/, 'the topic explains the hover stages');
+like($help, qr/after twenty seconds of it he runs/, 'and the runaway ending');
+like($help, qr/Drag him slowly and he is pleased/, 'the topic explains the drag reactions');
 
 # ------------------------------------- audit fix: a second voice example ------
 require "$root/lib/JawnOS/Domain/TheJawn.pm";

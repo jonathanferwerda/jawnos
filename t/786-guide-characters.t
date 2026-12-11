@@ -207,6 +207,12 @@ like($face_js, qr/querySelectorAll\('\[data-motion\]'\)/, 'the apply step finds 
 like($face_js, qr/motionEnergy/, 'the state carries a motion energy');
 like($face_js, qr/data-arm-pivot/, 'the arm apply reads the pivot');
 like($face_js, qr/data-arm-open/, 'and the open angle');
+like($face_js, qr/perturbed:\s*\{/, 'the shared rig has the perturbed stage');
+like($face_js, qr/raging:\s*\{/, 'and raging');
+like($face_js, qr/dizzy:\s*\{/, 'and dizzy');
+like($face_js, qr/act\.name === 'rage'/, 'the rage act reaches every character');
+like($face_js, qr/act\.name === 'dizzy'/, 'and dizzy');
+like($face_js, qr/act\.name === 'puke'/, 'and puke');
 
 my $editor = read_file("$root/public/js/manager/persona_editor.js");
 like($editor, qr/data-character/, 'the Guide faces read their character');
@@ -216,6 +222,8 @@ like($editor, qr/#health_guide_speaking_name/, 'the editor keeps the character n
 my $companion = read_file("$root/public/js/manager/thejawn_companion.js");
 like($companion, qr/data-character/, 'the desktop companion reads its character');
 like($companion, qr/thejawnFaceOutfitFor/, 'and uses the shared outfit helper');
+like($companion, qr/thejawnCompanionAnnoyStageFor/, 'the companion builds the hover stages');
+like($companion, qr/thejawnCompanionDragReaction/, 'and the drag reactions');
 
 # --- the help and the authoring tools ---------------------------------------
 my $help = read_file("$root/perl/help/topics_apps.pl");
