@@ -1393,15 +1393,35 @@ $(document).on('change', '#health_guide_character', function() {
 	var id = $(this).val() || 'jawn';
 	healthWellnessPost({ op: 'guide_character', value: id }, function(r) {
 		if (!r || !r.ok || !r.html) { return; }
-		healthSelect(win, '#health_guide_face').html(r.html);
-		healthSelect(win, '#health_guide_room_face').html(r.html);
-		healthGuideStageEnvironment(win);
 		var companion = $('#thejawn_companion');
+		// Swap every face to the new character with a transition (the
+		// effects cycle by swap count), remounting each rig as it lands;
+		// without the transition engine this is the old instant replace.
+		var swapCount = (window.__jawnosHealthFaceSwaps || 0) + 1;
+		window.__jawnosHealthFaceSwaps = swapCount;
+		var fx = (typeof THEJAWN_FACE_TRANSITIONS !== 'undefined' && THEJAWN_FACE_TRANSITIONS.length)
+			? THEJAWN_FACE_TRANSITIONS[swapCount % THEJAWN_FACE_TRANSITIONS.length] : 'poof';
+		var moodNow = healthSelect(win, '#health_guide_face svg').attr('data-mood') || 'calm';
+		var swapOpts = { mood: moodNow, daily: true, shuffle: (r.value || id) === 'shuffle' };
+		if (typeof thejawnFaceSwapAndMount === 'function') {
+			healthSelect(win, '#health_guide_face svg, #health_guide_room_face svg').each(function() {
+				thejawnFaceSwapAndMount(this, r.html, fx, swapOpts);
+			});
+			var compSvg = companion.length ? companion.find('svg').first()[0] : null;
+			if (compSvg) { thejawnFaceSwapAndMount(compSvg, r.html, fx, swapOpts); }
+		} else {
+			healthSelect(win, '#health_guide_face').html(r.html);
+			healthSelect(win, '#health_guide_room_face').html(r.html);
+			if (companion.length) {
+				var oldSvg = companion.find('svg').first();
+				if (oldSvg.length) { oldSvg.replaceWith(r.html); }
+				else { companion.prepend(r.html); }
+				if (typeof thejawnCompanionMountFace === 'function') { thejawnCompanionMountFace(companion); }
+			}
+		}
+		if (typeof healthGuideStageEnvironment === 'function') { healthGuideStageEnvironment(win); }
 		if (companion.length) {
-			var svg = companion.find('svg').first();
-			if (svg.length) { svg.replaceWith(r.html); }
-			else { companion.prepend(r.html); }
-			if (typeof thejawnCompanionMountFace === 'function') { thejawnCompanionMountFace(companion); }
+			companion.attr('data-character-choice', r.value || id);
 			if (r.name) {
 				companion.attr('aria-label', r.name);
 				companion.find('.thejawn_persona_name').text(r.name);

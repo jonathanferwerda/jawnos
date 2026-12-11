@@ -463,6 +463,24 @@ sub _health_persona_fields {
 # GET /manager/wellness
 sub action_92311 {
 	my $c = shift;
+	# A read-only rig render for live character swaps (Shuffle's slot
+	# turning, transition effects): the cast art is code, not a private
+	# record, so this needs no unlock. `shuffle` resolves server-side to
+	# this slot's character, exactly as the page render below resolves it.
+	if (defined $c->param('render_character')) {
+		my $value = &subs::guide_character_normalize($c->param('render_character'));
+		my $partial = &subs::guide_character_partial($value);
+		my $data = &subs::guide_character_data($value);
+		my $html = $c->render_to_string(
+			template => $partial,
+			($data && $partial eq 'persona/character') ? (character => $data) : ()
+		);
+		my $speaking = eval { &subs::the_jawn_speaking_persona({ character => $value }) } || {};
+		my $name = (ref $speaking eq 'HASH' && defined $speaking->{'name'} && !ref $speaking->{'name'}) ? $speaking->{'name'} : &subs::guide_character_name($value);
+		my $role = (ref $speaking eq 'HASH' && defined $speaking->{'role'} && !ref $speaking->{'role'}) ? $speaking->{'role'} : '';
+		$c->render(json => { ok => 1, value => $value, id => &subs::_guide_character_resolved($value), html => $html, name => $name, role => $role });
+		return;
+	}
 	my $permissive = media_unlock_open($c, 'health') ? 1 : 0;
 	my $unlock = $permissive ? ($c->param('unlock') || '') : '';
 	# Private records need the window's own fingerprint lock AND the separate

@@ -257,6 +257,7 @@
 	}
 	</style>
 	<div id="thejawn_companion" role="button" tabindex="0" aria-label="<%= $companion_name %>"
+		data-character-choice="<%= $companion_character %>"
 		data-on="<%= $companion_on ? 'on' : 'off' %>" data-mood="<%= $companion_mood %>" data-size="<%= $companion_size %>"
 		data-compact="<%= $companion_compact %>"
 		style="position:fixed;right:16px;bottom:64px;width:<%= $companion_dim->[0] %>px;height:<%= $companion_dim->[1] %>px;z-index:990000;display:<%= $companion_on ? '' : 'none' %>;">

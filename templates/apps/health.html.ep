@@ -404,7 +404,7 @@
 			<img class="health_guide_prop health_guide_prop_left" src="<%= &subs::icon_for('/images/decipherable/clothesline.png') %>" alt="">
 			<img class="health_guide_prop health_guide_prop_right" src="<%= &subs::icon_for('/images/decipherable/watch.png') %>" alt="">
 			<div class="health_guide_rug"></div>
-			<div id="health_guide_room_face" class="health_guide_room_face" data-mood="calm">
+			<div id="health_guide_room_face" class="health_guide_room_face" data-mood="calm" data-character-choice="<%= (defined $guide_character && !ref $guide_character && length $guide_character) ? $guide_character : 'jawn' %>">
 <% if (defined $guide_face_html && length $guide_face_html) { %><%== $guide_face_html %><% } else { %><%= include 'persona/face' %><% } %>
 			</div>
 			<button type="button" id="health_guide_place_next" class="health_guide_place_next"><%= &subs::ui('Next place') %></button>
@@ -596,7 +596,7 @@
    );
 %>
 		<div class="health_guide_person">
-			<div id="health_guide_face" class="health_guide_face" data-mood="<%= $gmood %>">
+			<div id="health_guide_face" class="health_guide_face" data-mood="<%= $gmood %>" data-character-choice="<%= (defined $guide_character && !ref $guide_character && length $guide_character) ? $guide_character : 'jawn' %>">
 <% if (defined $guide_face_html && length $guide_face_html) { %><%== $guide_face_html %><% } else { %><%= include 'persona/face' %><% } %>
 			</div>
 			<div class="health_guide_words">

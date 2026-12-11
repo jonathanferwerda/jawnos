@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5299 - Character transitions: poof, doorway, shrink, features, twirl, bubbles, transporter
 - v0.1.5298 - Let the Guide stage step through a character's places
 - v0.1.5297 - refresh-rate: schedule the landing replay in Sys with a banked report
 - v0.1.5296 - Semantic: load Mojo::UserAgent in the embedding call

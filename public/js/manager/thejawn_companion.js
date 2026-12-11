@@ -967,7 +967,8 @@ function thejawnCompanionMountFace(el) {
 		var outfit = (character === 'jawn' && typeof thejawnOutfitForDay == 'function')
 			? thejawnOutfitForDay(thejawnDayIndex())
 			: ((typeof thejawnFaceOutfitFor === 'function') ? thejawnFaceOutfitFor(svg) : (svg.getAttribute('data-default-outfit') || undefined));
-		thejawnFaceMount(svg, { mood: thejawnCompanionHomeMood, outfit: outfit, daily: true });
+		thejawnFaceMount(svg, { mood: thejawnCompanionHomeMood, outfit: outfit, daily: true,
+			shuffle: (el.attr('data-character-choice') || character) === 'shuffle' });
 	}
 }
 
@@ -2026,6 +2027,10 @@ function thejawnCompanionAvoidTick() {
 	if (drag_el.length && drag_el.hasClass('thejawn_companion_dragging') && thejawnCompanionDragStartedAt
 		&& Date.now() - thejawnCompanionDragStartedAt >= THEJAWN_DRAG_RAGE_MS) {
 		thejawnCompanionApplyDragReaction('rage');
+	}
+	if (drag_el.length && typeof thejawnFaceWatchShuffle === 'function') {
+		var watchSvg = drag_el.find('svg')[0];
+		if (watchSvg) { thejawnFaceWatchShuffle(watchSvg); }
 	}
 	thejawnCompanionAnnoyTick();
 	thejawnCompanionAvoid();

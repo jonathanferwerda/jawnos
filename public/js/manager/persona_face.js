@@ -814,6 +814,8 @@ function thejawnFaceMount(svg, opts) {
 	state.opts = opts;
 	state.dailyOutfit = !!opts.daily || !outfitGiven;
 	state.outfitDay = thejawnFaceDayIndex();
+	state.shuffleSlot = thejawnFaceShuffleSlot();
+	state.shuffleBusy = false;
 	state.reduced = reduced;
 	state.start = (typeof opts.time === 'number') ? opts.time
 		: ((typeof performance !== 'undefined' && performance.now) ? performance.now() / 1000 : Date.now() / 1000);
@@ -859,6 +861,10 @@ function thejawnFaceMount(svg, opts) {
 				state.opts.outfit = thejawnFaceOutfitFor(svg);
 			}
 		}
+		/* Shuffle rollover: at the half-day boundary a shuffle face swaps
+		   character live (the watcher fetches the new slot's rig and swaps
+		   it in with a transition, no reload). */
+		if (state.opts.shuffle) { thejawnFaceWatchShuffle(svg); }
 		var drawOpts = drawOptions();
 		var params = thejawnFaceState(state.mood, seconds, drawOpts);
 		if (state.moodFrom && state.moodAt !== null) {
@@ -913,6 +919,447 @@ function thejawnFaceMount(svg, opts) {
 		svg.setAttribute('data-animated', 'true');
 	}
 	return state;
+}
+
+/* --- character transitions ---------------------------------------------
+   Changing who the face is (Shuffle's slot turning, or a new pick in
+   Health) swaps the rig live, with a little theatre and no reload: the
+   new markup arrives from guide_character_render and is installed under
+   the running face. Six effects rotate deterministically by slot (or by
+   swap count for a manual pick), so every surface performs the same one
+   in the same slot. Reduced motion swaps instantly. */
+var THEJAWN_FACE_TRANSITIONS = ['poof', 'door', 'shrink', 'features', 'twirl', 'bubbles', 'transporter'];
+
+function thejawnFaceShuffleSlot(now) {
+	var t = (typeof now === 'number' && isFinite(now)) ? now : Date.now();
+	return Math.floor(t / 43200000);
+}
+
+function thejawnFaceTransitionForSlot(slot) {
+	var i = Math.floor(Number(slot) || 0) % THEJAWN_FACE_TRANSITIONS.length;
+	if (i < 0) { i += THEJAWN_FACE_TRANSITIONS.length; }
+	return THEJAWN_FACE_TRANSITIONS[i];
+}
+
+function thejawnFaceTween(ms, onFrame, onDone) {
+	var usePerf = (typeof performance !== 'undefined' && performance.now);
+	var start = usePerf ? performance.now() : Date.now();
+	var stopped = false;
+	function frame(now) {
+		if (stopped) { return; }
+		var t = usePerf ? (typeof now === 'number' ? now : performance.now()) : Date.now();
+		var k = ms > 0 ? Math.min(1, Math.max(0, (t - start) / ms)) : 1;
+		onFrame(k);
+		if (k < 1) { requestAnimationFrame(frame); }
+		else { stopped = true; if (onDone) { onDone(); } }
+	}
+	if (typeof requestAnimationFrame === 'function') { requestAnimationFrame(frame); }
+	else { onFrame(1); if (onDone) { onDone(); } }
+	return function () { stopped = true; };
+}
+
+function thejawnFaceEaseInOut(k) { return k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2; }
+function thejawnFaceEaseOutBack(k) {
+	var c = 1.70158;
+	var u = k - 1;
+	return 1 + (c + 1) * u * u * u + c * u * u;
+}
+
+function thejawnFaceParseMarkup(markup) {
+	if (typeof document === 'undefined' || !document.createElement) { return null; }
+	var host = document.createElement('div');
+	host.innerHTML = markup || '';
+	return host.querySelector ? host.querySelector('svg') : null;
+}
+
+function thejawnFaceCopySvgAttrs(svg, from) {
+	['data-character', 'data-outfit', 'data-default-outfit', 'data-outfits', 'data-mood'].forEach(function (key) {
+		var v = from.getAttribute ? from.getAttribute(key) : null;
+		if (v !== null) { svg.setAttribute(key, v); }
+	});
+}
+
+function thejawnFaceInstallMarkup(svg, newSvg) {
+	thejawnFaceCopySvgAttrs(svg, newSvg);
+	svg.innerHTML = newSvg.innerHTML;
+	delete svg.__thejawnFaceMotion;
+}
+
+function thejawnFaceFxGroup(svg) {
+	var g = document.createElementNS(svg.namespaceURI || 'http://www.w3.org/2000/svg', 'g');
+	g.setAttribute('class', 'thejawn_face_fx');
+	g.setAttribute('pointer-events', 'none');
+	svg.appendChild(g);
+	return g;
+}
+
+function thejawnFaceFxCircle(g, cx, cy, r, fill, opacity) {
+	var c = document.createElementNS(g.namespaceURI, 'circle');
+	c.setAttribute('cx', cx);
+	c.setAttribute('cy', cy);
+	c.setAttribute('r', r);
+	c.setAttribute('fill', fill);
+	c.setAttribute('opacity', opacity);
+	g.appendChild(c);
+	return c;
+}
+
+function thejawnFaceSwap(svg, markup, effect, done) {
+	var finish = function (ok) { if (typeof done === 'function') { done(ok); } };
+	if (!svg || !markup) { finish(false); return; }
+	var newSvg = thejawnFaceParseMarkup(markup);
+	if (!newSvg) { finish(false); return; }
+	var reduced = !!(svg.__thejawnFace && svg.__thejawnFace.reduced)
+		|| (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+	if (reduced || typeof requestAnimationFrame !== 'function') {
+		thejawnFaceInstallMarkup(svg, newSvg); finish(true); return;
+	}
+	effect = effect || 'poof';
+	if (effect === 'features') { thejawnFaceSwapFeatures(svg, newSvg, finish); return; }
+	var saved = { transform: svg.style.transform || '', opacity: svg.style.opacity || '', origin: svg.style.transformOrigin || '' };
+	svg.style.transformOrigin = '50% 55%';
+	var overlay = thejawnFaceFxGroup(svg);
+	var cleaned = false;
+	var cleanup = function () {
+		if (cleaned) { return; }
+		cleaned = true;
+		svg.style.transform = saved.transform;
+		svg.style.opacity = saved.opacity;
+		svg.style.transformOrigin = saved.origin;
+		if (overlay && overlay.parentNode) { overlay.parentNode.removeChild(overlay); }
+	};
+	var mid = function () { thejawnFaceInstallMarkup(svg, newSvg); };
+	if (effect === 'door') {
+		var door = document.createElementNS(svg.namespaceURI, 'g');
+		door.setAttribute('transform', 'translate(-210 0)');
+		var panel = document.createElementNS(svg.namespaceURI, 'rect');
+		panel.setAttribute('x', 4); panel.setAttribute('y', 6);
+		panel.setAttribute('width', 192); panel.setAttribute('height', 228);
+		panel.setAttribute('rx', 12); panel.setAttribute('fill', '#8a5a34');
+		panel.setAttribute('stroke', '#141414'); panel.setAttribute('stroke-width', '3');
+		var inner = document.createElementNS(svg.namespaceURI, 'rect');
+		inner.setAttribute('x', 24); inner.setAttribute('y', 28);
+		inner.setAttribute('width', 152); inner.setAttribute('height', 184);
+		inner.setAttribute('rx', 8); inner.setAttribute('fill', '#a06a3a');
+		inner.setAttribute('stroke', '#5a3a1c'); inner.setAttribute('stroke-width', '2');
+		door.appendChild(panel);
+		door.appendChild(inner);
+		door.appendChild(thejawnFaceFxCircle(door, 168, 122, 5, '#ffd21e', '1'));
+		overlay.appendChild(door);
+		thejawnFaceTween(420, function (k) {
+			door.setAttribute('transform', 'translate(' + (-210 + 210 * thejawnFaceEaseInOut(k)).toFixed(1) + ' 0)');
+		}, function () {
+			mid();
+			thejawnFaceTween(420, function (k) {
+				door.setAttribute('transform', 'translate(' + (210 * thejawnFaceEaseInOut(k)).toFixed(1) + ' 0)');
+			}, function () { cleanup(); finish(true); });
+		});
+	} else if (effect === 'shrink') {
+		svg.style.transformOrigin = '50% 100%';
+		thejawnFaceTween(320, function (k) {
+			var e = thejawnFaceEaseInOut(k);
+			svg.style.transform = 'scale(' + (1 - 0.3 * e).toFixed(3) + ' ' + (1 - 0.94 * e).toFixed(3) + ')';
+		}, function () {
+			mid();
+			thejawnFaceTween(460, function (k) {
+				var e = thejawnFaceEaseOutBack(k);
+				svg.style.transform = 'scale(' + (0.7 + 0.3 * Math.min(1, e)).toFixed(3) + ' ' + (0.06 + 0.94 * e).toFixed(3) + ')';
+			}, function () { cleanup(); finish(true); });
+		});
+	} else if (effect === 'twirl') {
+		thejawnFaceTween(300, function (k) {
+			svg.style.transform = 'perspective(700px) rotateY(' + (90 * thejawnFaceEaseInOut(k)).toFixed(1) + 'deg)';
+			svg.style.opacity = String(1 - 0.4 * k);
+		}, function () {
+			mid();
+			thejawnFaceTween(320, function (k) {
+				svg.style.transform = 'perspective(700px) rotateY(' + (90 * (1 - thejawnFaceEaseInOut(k))).toFixed(1) + 'deg)';
+				svg.style.opacity = String(0.6 + 0.4 * k);
+			}, function () { cleanup(); finish(true); });
+		});
+	} else if (effect === 'bubbles') {
+		var bubbles = [];
+		for (var i = 0; i < 9; i++) {
+			bubbles.push(thejawnFaceFxCircle(overlay, 30 + ((i * 53) % 140), 238, 3 + (i % 3) * 2, '#bfe8f7', '0'));
+		}
+		thejawnFaceTween(950, function (k) {
+			for (var j = 0; j < bubbles.length; j++) {
+				var p = (k * 1.3 + j * 0.13) % 1;
+				bubbles[j].setAttribute('cy', (238 - 200 * p).toFixed(1));
+				bubbles[j].setAttribute('opacity', (0.75 * Math.sin(Math.PI * p)).toFixed(2));
+			}
+		}, null);
+		thejawnFaceTween(320, function (k) {
+			svg.style.transform = 'translateY(' + (26 * k).toFixed(1) + 'px)';
+			svg.style.opacity = String(1 - k);
+		}, function () {
+			mid();
+			thejawnFaceTween(380, function (k) {
+				svg.style.transform = 'translateY(' + (26 * (1 - k)).toFixed(1) + 'px)';
+				svg.style.opacity = String(k);
+			}, function () { cleanup(); finish(true); });
+		});
+	} else if (effect === 'transporter') {
+		var sparks = [];
+		var beam = document.createElementNS(svg.namespaceURI, 'rect');
+		beam.setAttribute('x', 58); beam.setAttribute('y', 12);
+		beam.setAttribute('width', 84); beam.setAttribute('height', 220);
+		beam.setAttribute('fill', '#bfe8ff'); beam.setAttribute('opacity', '0');
+		overlay.appendChild(beam);
+		for (var i = 0; i < 26; i++) {
+			var sp = thejawnFaceFxCircle(overlay, 62 + ((i * 37) % 76), 235, 1.5 + (i % 3), '#bfe8ff', '0');
+			sp.setAttribute('stroke', '#7ec8e8');
+			sp.setAttribute('stroke-width', '0.7');
+			sparks.push({ el: sp, off: (i % 7) / 7 });
+		}
+		var sparkFrame = function (k, materialise) {
+			for (var j = 0; j < sparks.length; j++) {
+				var p = (k + sparks[j].off) % 1;
+				var y = materialise ? (14 + 218 * p) : (232 - 218 * p);
+				sparks[j].el.setAttribute('cy', y.toFixed(1));
+				sparks[j].el.setAttribute('opacity', (0.95 * Math.sin(Math.PI * p)).toFixed(2));
+			}
+		};
+		thejawnFaceTween(650, function (k) {
+			sparkFrame(k, false);
+			beam.setAttribute('opacity', (0.28 * Math.sin(Math.PI * k)).toFixed(2));
+			svg.style.opacity = String(1 - 0.92 * k);
+			svg.style.transform = 'scale(' + (1 - 0.06 * k).toFixed(3) + ')';
+		}, function () {
+			mid();
+			thejawnFaceTween(750, function (k) {
+				sparkFrame(k, true);
+				beam.setAttribute('opacity', (0.28 * (1 - k)).toFixed(2));
+				svg.style.opacity = String(0.08 + 0.92 * k);
+				svg.style.transform = 'scale(' + (0.94 + 0.06 * k).toFixed(3) + ')';
+			}, function () { cleanup(); finish(true); });
+		});
+	} else {
+		var puffs = [];
+		for (var i2 = 0; i2 < 10; i2++) {
+			var ang = i2 * Math.PI / 5;
+			puffs.push({ el: thejawnFaceFxCircle(overlay, 100, 125, 6, '#f7ead2', '0.9'), dx: Math.cos(ang), dy: Math.sin(ang) });
+		}
+		var puffFrame = function (range, fade) {
+			return function (k) {
+				for (var j = 0; j < puffs.length; j++) {
+					var d = range[0] + (range[1] - range[0]) * k;
+					puffs[j].el.setAttribute('cx', (100 + puffs[j].dx * d).toFixed(1));
+					puffs[j].el.setAttribute('cy', (125 + puffs[j].dy * d * 0.75).toFixed(1));
+					puffs[j].el.setAttribute('r', (6 + 13 * k).toFixed(1));
+					puffs[j].el.setAttribute('opacity', (0.9 * (1 - fade * k)).toFixed(2));
+				}
+			};
+		};
+		thejawnFaceTween(340, function (k) {
+			var e = thejawnFaceEaseInOut(k);
+			var s = 1 - 0.85 * e;
+			svg.style.transform = 'scale(' + s.toFixed(3) + ')';
+			svg.style.opacity = String(1 - k);
+			puffFrame([18, 70], 0.3)(k);
+		}, function () {
+			mid();
+			thejawnFaceTween(420, function (k) {
+				var s2 = 0.15 + 0.85 * thejawnFaceEaseOutBack(k);
+				svg.style.transform = 'scale(' + s2.toFixed(3) + ')';
+				svg.style.opacity = String(Math.min(1, k * 1.6));
+				puffFrame([70, 110], 1)(k);
+			}, function () { cleanup(); finish(true); });
+		});
+	}
+}
+
+function thejawnFaceFadeSwap(el, swap, next) {
+	if (!el || !el.style) { swap(); if (next) { next(); } return; }
+	el.style.transition = 'opacity 160ms ease';
+	el.style.opacity = '0';
+	setTimeout(function () {
+		swap();
+		el.style.opacity = '1';
+		setTimeout(function () { el.style.transition = ''; if (next) { next(); } }, 175);
+	}, 175);
+}
+
+/* The staged change: clothes first (the new outfit on the old face), then
+   the shape (body path and decor layers), then the features (eyes, mouth
+   dressing, accessories, arms). The rig geometry is shared, so each stage
+   lands cleanly on the last - he is re-dressed, then reshaped, then his
+   face arrives. */
+function thejawnFaceSwapFeatures(svg, newSvg, done) {
+	thejawnFaceCopySvgAttrs(svg, newSvg);
+	var rig = thejawnFaceById(svg, 'thejawn-rig');
+	var newRig = thejawnFaceById(newSvg, 'thejawn-rig');
+	if (!rig || !newRig) { thejawnFaceInstallMarkup(svg, newSvg); done(true); return; }
+	var steps = [
+		function (next) {
+			var oldG = thejawnFaceById(svg, 'thejawn-outfit');
+			var newG = thejawnFaceById(newSvg, 'thejawn-outfit');
+			if (!oldG || !newG || !oldG.parentNode) { next(); return; }
+			thejawnFaceFadeSwap(oldG, function () {
+				oldG.parentNode.replaceChild(newG.cloneNode(true), oldG);
+			}, next);
+		},
+		function (next) {
+			thejawnFaceFadeSwap(rig, function () {
+				var oldPath = thejawnFaceById(svg, 'thejawn-body-path');
+				var newPath = thejawnFaceById(newSvg, 'thejawn-body-path');
+				if (oldPath && newPath) { oldPath.setAttribute('d', newPath.getAttribute('d') || ''); }
+				['thejawn-body', 'thejawn-warm', 'thejawn-cool', 'thejawn-shade', 'thejawn-sheen'].forEach(function (id) {
+					var o = thejawnFaceById(svg, id);
+					var n = thejawnFaceById(newSvg, id);
+					if (o && n) {
+						['fill', 'stroke', 'stroke-width', 'opacity'].forEach(function (a) {
+							var v = n.getAttribute(a);
+							if (v !== null) { o.setAttribute(a, v); } else { o.removeAttribute(a); }
+						});
+					}
+				});
+				var oldDefs = svg.querySelector ? svg.querySelector('defs') : null;
+				var newDefs = newSvg.querySelector ? newSvg.querySelector('defs') : null;
+				if (oldDefs && newDefs) {
+					var keepDefs = { 'thejawn-body-path': 1, 'thejawn-mouth': 1, 'thejawn-eye-clip-left': 1, 'thejawn-eye-clip-right': 1 };
+					var drop = [];
+					for (var i = 0; i < oldDefs.childNodes.length; i++) {
+						var oc = oldDefs.childNodes[i];
+						if (oc.nodeType === 1 && oc.id && !keepDefs[oc.id]) { drop.push(oc); }
+					}
+					drop.forEach(function (n) { if (n.parentNode) { n.parentNode.removeChild(n); } });
+					for (var j = 0; j < newDefs.childNodes.length; j++) {
+						var nc = newDefs.childNodes[j];
+						if (nc.nodeType === 1 && !keepDefs[nc.id]) { oldDefs.appendChild(nc.cloneNode(true)); }
+					}
+				}
+				var keepRig = { 'thejawn-body': 1, 'thejawn-warm': 1, 'thejawn-cool': 1, 'thejawn-shade': 1, 'thejawn-sheen': 1, 'thejawn-mouth-rim': 1, 'thejawn-mouth-fill': 1, 'thejawn-mouth-teeth': 1, 'thejawn-eyes': 1, 'thejawn-outfit': 1, 'thejawn-accessories': 1, 'thejawn-arms': 1, 'thejawn-face-detail': 1 };
+				var decor = [];
+				for (var i2 = 0; i2 < rig.childNodes.length; i2++) {
+					var ch = rig.childNodes[i2];
+					if (ch.nodeType === 1 && !keepRig[ch.id] && ch.tagName !== 'defs') { decor.push(ch); }
+				}
+				decor.forEach(function (n) { if (n.parentNode) { n.parentNode.removeChild(n); } });
+				var rim = thejawnFaceById(rig, 'thejawn-mouth-rim');
+				for (var j2 = 0; j2 < newRig.childNodes.length; j2++) {
+					var nc2 = newRig.childNodes[j2];
+					if (nc2.nodeType === 1 && !keepRig[nc2.id] && nc2.tagName !== 'defs') {
+						var clone = nc2.cloneNode(true);
+						if (rim && rim.parentNode === rig) { rig.insertBefore(clone, rim); } else { rig.appendChild(clone); }
+					}
+				}
+			}, next);
+		},
+		function (next) {
+			var eyes = thejawnFaceById(svg, 'thejawn-eyes');
+			thejawnFaceFadeSwap(eyes || rig, function () {
+				['thejawn-eyes', 'thejawn-accessories', 'thejawn-arms'].forEach(function (id) {
+					var o = thejawnFaceById(svg, id);
+					var n = thejawnFaceById(newSvg, id);
+					if (o && n && o.parentNode) { o.parentNode.replaceChild(n.cloneNode(true), o); }
+					else if (!o && n) { thejawnFaceById(svg, 'thejawn-rig').appendChild(n.cloneNode(true)); }
+					else if (o && !n && o.parentNode) { o.parentNode.removeChild(o); }
+				});
+				var oRim = thejawnFaceById(svg, 'thejawn-mouth-rim');
+				var nRim = thejawnFaceById(newSvg, 'thejawn-mouth-rim');
+				if (oRim && nRim) {
+					['stroke', 'stroke-width'].forEach(function (a) {
+						var v = nRim.getAttribute(a);
+						if (v !== null) { oRim.setAttribute(a, v); }
+					});
+				}
+				var oFill = thejawnFaceById(svg, 'thejawn-mouth-fill');
+				var nFill = thejawnFaceById(newSvg, 'thejawn-mouth-fill');
+				if (oFill && nFill) { oFill.setAttribute('fill', nFill.getAttribute('fill') || ''); }
+				else if (oFill && !nFill && oFill.parentNode) { oFill.parentNode.removeChild(oFill); }
+				else if (!oFill && nFill) {
+					var bodyEl = thejawnFaceById(svg, 'thejawn-body');
+					if (bodyEl && bodyEl.parentNode) { bodyEl.parentNode.insertBefore(nFill.cloneNode(true), bodyEl.nextSibling); }
+				}
+				var oTeeth = thejawnFaceById(svg, 'thejawn-mouth-teeth');
+				var nTeeth = thejawnFaceById(newSvg, 'thejawn-mouth-teeth');
+				if (oTeeth && nTeeth) { oTeeth.parentNode.replaceChild(nTeeth.cloneNode(true), oTeeth); }
+				else if (oTeeth && !nTeeth && oTeeth.parentNode) { oTeeth.parentNode.removeChild(oTeeth); }
+				else if (!oTeeth && nTeeth && oRim && oRim.parentNode) { oRim.parentNode.insertBefore(nTeeth.cloneNode(true), oRim.nextSibling); }
+				var oFd = thejawnFaceById(svg, 'thejawn-face-detail');
+				var nFd = thejawnFaceById(newSvg, 'thejawn-face-detail');
+				if (oFd && nFd) { oFd.parentNode.replaceChild(nFd.cloneNode(true), oFd); }
+				else if (oFd && !nFd && oFd.parentNode) { oFd.parentNode.removeChild(oFd); }
+				else if (!oFd && nFd) {
+					var og = thejawnFaceById(svg, 'thejawn-outfit');
+					if (og && og.parentNode) { og.parentNode.insertBefore(nFd.cloneNode(true), og); }
+				}
+				var oClip = thejawnFaceById(svg, 'thejawn-mouth-fill-clip');
+				var nClip = thejawnFaceById(newSvg, 'thejawn-mouth-fill-clip');
+				if (oClip && nClip) { oClip.setAttribute('d', nClip.getAttribute('d') || ''); }
+				else if (!oClip && nClip && nClip.parentNode) {
+					var defs = svg.querySelector ? svg.querySelector('defs') : null;
+					if (defs) { defs.appendChild(nClip.parentNode.cloneNode(true)); }
+				}
+			}, next);
+		}
+	];
+	var idx = 0;
+	(function step() {
+		if (idx >= steps.length) { delete svg.__thejawnFaceMotion; done(true); return; }
+		var fn = steps[idx++];
+		fn(step);
+	})();
+}
+
+/* Swap the rig in with a transition, then mount the new face fresh (the
+   old loop stops first, so no stale motion cache survives the swap). */
+function thejawnFaceSwapAndMount(svg, markup, effect, opts) {
+	if (!svg || !markup) { return false; }
+	var old = svg.__thejawnFace || null;
+	thejawnFaceSwap(svg, markup, effect, function (ok) {
+		if (!ok) { return; }
+		var mood = (opts && opts.mood) || (old && old.mood) || svg.getAttribute('data-mood') || 'calm';
+		if (old && old.stop) { old.stop(); }
+		if (svg.__thejawnFace === old) { delete svg.__thejawnFace; }
+		delete svg.__thejawnFaceMotion;
+		var next = {};
+		if (opts) {
+			for (var k in opts) {
+				if (Object.prototype.hasOwnProperty.call(opts, k)) { next[k] = opts[k]; }
+			}
+		}
+		next.mood = mood;
+		thejawnFaceMount(svg, next);
+	});
+	return true;
+}
+
+/* Shuffle's half-day watcher. The slot's rig is fetched once per slot
+   (every face on the page shares the cached promise) from the read-only
+   render op, then swapped in with that slot's transition. Called from
+   the draw loop and from host ticks, so reduced-motion faces (drawn
+   once) are covered too. */
+var thejawnFaceShuffleCache = { slot: -1, promise: null, data: null };
+
+function thejawnFaceFetchShuffle(slot) {
+	if (thejawnFaceShuffleCache.slot === slot && thejawnFaceShuffleCache.promise) {
+		return thejawnFaceShuffleCache.promise;
+	}
+	thejawnFaceShuffleCache.slot = slot;
+	thejawnFaceShuffleCache.data = null;
+	thejawnFaceShuffleCache.promise = fetch('/manager/wellness?render_character=shuffle', { credentials: 'same-origin' })
+		.then(function (r) { return r.json(); })
+		.then(function (data) { thejawnFaceShuffleCache.data = data; return data; })
+		.catch(function () { thejawnFaceShuffleCache.promise = null; return null; });
+	return thejawnFaceShuffleCache.promise;
+}
+
+function thejawnFaceWatchShuffle(svg) {
+	if (!svg || typeof fetch !== 'function') { return false; }
+	var state = svg.__thejawnFace;
+	if (!state || !state.opts || !state.opts.shuffle) { return false; }
+	var slot = thejawnFaceShuffleSlot();
+	if (state.shuffleSlot === undefined) { state.shuffleSlot = slot; return false; }
+	if (slot === state.shuffleSlot || state.shuffleBusy) { return false; }
+	state.shuffleSlot = slot;
+	state.shuffleBusy = true;
+	thejawnFaceFetchShuffle(slot).then(function (data) {
+		if (!data || !data.html) { state.shuffleBusy = false; return; }
+		thejawnFaceSwapAndMount(svg, data.html, thejawnFaceTransitionForSlot(slot), { mood: state.mood, daily: true, shuffle: true });
+	});
+	return true;
 }
 
 /* Change the mood of a mounted face, or apply a still frame to an unmounted

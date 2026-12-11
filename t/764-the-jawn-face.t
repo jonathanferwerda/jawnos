@@ -155,6 +155,21 @@ check(JSON.stringify(state('calm', 1.25)) === JSON.stringify(state('calm', 1.25)
 check(JSON.stringify(state('playful', 4.75)) === JSON.stringify(state('playful', 4.75)),
 	'the playful state is not deterministic at a fixed t');
 
+/* the transition rotation and the shuffle slot are pure and cyclic */
+check(Array.isArray(sandbox.THEJAWN_FACE_TRANSITIONS) && sandbox.THEJAWN_FACE_TRANSITIONS.length === 7,
+	'there are seven character transitions');
+check(sandbox.THEJAWN_FACE_TRANSITIONS.indexOf('poof') >= 0
+	&& sandbox.THEJAWN_FACE_TRANSITIONS.indexOf('door') >= 0
+	&& sandbox.THEJAWN_FACE_TRANSITIONS.indexOf('shrink') >= 0
+	&& sandbox.THEJAWN_FACE_TRANSITIONS.indexOf('features') >= 0
+	&& sandbox.THEJAWN_FACE_TRANSITIONS.indexOf('transporter') >= 0,
+	'a poof, a doorway, a shrink, staged features and a transporter are among them');
+check(sandbox.thejawnFaceTransitionForSlot(0) === sandbox.THEJAWN_FACE_TRANSITIONS[0], 'slot zero picks the first transition');
+check(sandbox.thejawnFaceTransitionForSlot(7) === sandbox.THEJAWN_FACE_TRANSITIONS[0], 'the transition rotation wraps after seven');
+check(sandbox.thejawnFaceTransitionForSlot(-1) === sandbox.THEJAWN_FACE_TRANSITIONS[6], 'a negative slot wraps to the last transition');
+check(sandbox.thejawnFaceShuffleSlot(0) === 0 && sandbox.thejawnFaceShuffleSlot(43199999) === 0
+	&& sandbox.thejawnFaceShuffleSlot(43200000) === 1, 'shuffle slots are twelve hours of epoch time');
+
 /* every preset is complete and in range */
 moods.forEach(function (mood) {
 	var p = state(mood, 2);

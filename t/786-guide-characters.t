@@ -292,6 +292,8 @@ like($help, qr/\bScarapy\b/, 'and Scarapy the serpent');
 like($help, qr/boyfriend company and waiting cheerfully/, "and Lily's boyfriend");
 like($help, qr/Disoriented Cat wobbly days/, 'and the Disoriented Cat');
 like($help, qr/Shuffle changes the avatar twice a day/, 'and Shuffle, changing twice a day');
+like($help, qr/poof/, 'and the avatar changes with a transition, no reload');
+like($controller, qr/param\('render_character'\)/, 'the read-only render route serves a rig for live swaps');
 like($help, qr/own voice and has a part/, 'the Health topic names the voices and parts');
 ok(-f "$root/docs/guide-characters.md", 'the authoring guide is committed');
 my $guide_doc = read_file("$root/docs/guide-characters.md");

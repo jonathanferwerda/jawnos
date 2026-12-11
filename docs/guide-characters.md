@@ -245,6 +245,23 @@ starts again at that day's place). With no environments file loaded, the screens
 its four older shared scenes and the stage keeps Jawn's room.
 `t/1224-character-environments.t` pins the shape: three valid places per
 character, every picture real, no two prop lists alike.
+## Transitions
+
+Changing the character never needs a reload. The Health picker already
+returned the new rig; `persona_face.js` now swaps it in through
+`thejawnFaceSwapAndMount`, and Shuffle faces watch the half-day slot in
+their draw loop (the companion tick covers reduced-motion faces) and
+fetch the new slot's rig from the read-only `guide_character_render`
+parameter on the Wellness page route, then swap it in the same way.
+Seven effects rotate deterministically by slot (or by swap count for a
+manual pick): `poof` (shrink into a burst of puffs), `door` (a door
+slides in, the new character walks in behind it), `shrink` (squash to
+nothing and spring back), `features` (staged: clothes first, then the
+shape — body path and decor — then eyes, mouth dressing, accessories
+and arms), `twirl` (a card flip), `bubbles` (sink and rise amid
+bubbles) and `transporter` (a shimmer column dematerialises the old
+form and materialises the new). Reduced motion swaps instantly.
+Every surface in the same slot performs the same effect.
 
 ## Arms
 
