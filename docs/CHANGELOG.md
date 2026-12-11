@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5284 - Semantic: fail fast when the embedding service is down
 - v0.1.5283 - Add Canary, Squirrelly and Madam Withdrawal to the Guide cast
 - v0.1.5282 - Add the Alien to the Guide cast
 - v0.1.5281 - docs: mark stages 0-3 and the protection gate, and record the post-stage-3 floor

@@ -135,4 +135,16 @@ my @docs = (
 	}
 }
 
+# ---------------------------------------------------------------- the failure cooldown
+{
+	local $subs::SEMANTIC_EMBED_FAIL_UNTIL = 0;
+	local $subs::SEMANTIC_EMBED_FAIL_TTL = 60;
+	my $calls = 0;
+	local *subs::ai_embedding_texts = sub { $calls++; return { ok => 0, error => 'down' } };
+	my $one = subs::_semantic_embed(['x'], 'm');
+	my $two = subs::_semantic_embed(['x'], 'm');
+	ok(!$one->{'ok'} && !$two->{'ok'}, 'both calls report the failure');
+	is($calls, 1, 'the cooldown serves the second failure without another request');
+}
+
 done_testing();

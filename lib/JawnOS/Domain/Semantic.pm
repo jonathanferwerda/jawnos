@@ -37,6 +37,8 @@ our $SEMANTIC_MARGIN = 0.01;
 our $HAVE_PDL;
 our $PDL_CHECKED = 0;
 our %SEMANTIC_CACHE;
+our $SEMANTIC_EMBED_FAIL_UNTIL = 0;
+our $SEMANTIC_EMBED_FAIL_TTL = 60;
 
 # The everyday word a person says for a money action, mapped to the word the
 # Accounting topic uses. The catalogue's own synonym map is in VoiceFunnel.pm;
@@ -267,6 +269,26 @@ sub _semantic_write_index {
 	};
 }
 
+# One embedding call, with a short failure cooldown. A model-backed index on a
+# machine whose provider is down must not add an HTTP timeout to every lexical
+# miss: after one failure, the next minute answers immediately with the error
+# and the lexical Guide/voice turn carries on without a semantic scope.
+sub _semantic_embed {
+	my ($texts, $model) = @_;
+	my $now = time;
+	return { ok => 0, error => 'the embedding service is cooling down after a failure' }
+		if $SEMANTIC_EMBED_FAIL_UNTIL > $now;
+	my $r = eval { &ai_embedding_texts($texts, $model) };
+	$r = { ok => 0, error => ($@ || 'the embedding service is unavailable') }
+		unless ref $r eq 'HASH';
+	if (!$r->{'ok'}) {
+		$SEMANTIC_EMBED_FAIL_UNTIL = $now + $SEMANTIC_EMBED_FAIL_TTL;
+		return $r;
+	}
+	$SEMANTIC_EMBED_FAIL_UNTIL = 0;
+	return $r;
+}
+
 # Build the index from the catalogue (or an explicit document list for a test).
 # The hashed backend reads the document frequency once and writes two fields;
 # the model backend asks the embedding service for one vector per topic. A
@@ -283,9 +305,7 @@ sub semantic_build {
 	if ($backend ne 'hashed') {
 		my $model = $opts->{'model'} // 'nomic-embed-text';
 		my @texts = map { substr($_->{'text'} // ($_->{'title'} // ''), 0, 4000) } @{$docs};
-		my $emb = eval { &ai_embedding_texts(\@texts, $model) };
-		$emb = { ok => 0, error => ($@ || 'the embedding backend is unavailable') }
-			unless ref $emb eq 'HASH';
+		my $emb = &_semantic_embed(\@texts, $model);
 		return $emb unless $emb->{'ok'};
 		my @rows;
 		for my $i (0 .. $#{$docs}) {
@@ -393,7 +413,7 @@ sub semantic_query {
 	my $backend = 'pure';
 	my @query;
 	if ($model_backend) {
-		my $emb = eval { &ai_embedding_texts([$text], $index->{'model'}) };
+		my $emb = &_semantic_embed([$text], $index->{'model'});
 		return { ok => 0, error => ((ref $emb eq 'HASH' && ($emb->{'error'} // '')) || 'the embedding service is unavailable') }
 			unless ref $emb eq 'HASH' && $emb->{'ok'};
 		@query = map { 0 + $_ } @{ $emb->{'embeddings'}[0] || [] };
