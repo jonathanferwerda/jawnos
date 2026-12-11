@@ -251,7 +251,7 @@ ctx.jawnosWindowsPublicNow = function (node) {
 	if (node && node.attrs && (node.attrs['data-private'] === 'yes' || node.attrs['data-private-mode'] === 'yes')) { return false; }
 	return true;
 };
-ctx.jawnosWindowsHasWindow = function (id) { return id === 'Open||'; };
+ctx.jawnosWindowsHasWindow = function (id) { return id === 'Open|||'; };
 ctx.jawnosWindowsIndexChanged = function () { changes++; };
 ctx.jawnosEmergeThemeNow = function () { return 'theme1'; };
 ctx.jawnosEmergePreviewSanitize = function (n) { sanitized.push(n); return n; };

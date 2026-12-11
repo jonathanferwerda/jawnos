@@ -361,8 +361,13 @@ sub action_14382 {
 				logo => &subs::setting_grabber({ app => 'me', setting => 'logo' })
 			);
 			my $msg = encode_json { app => 'server', ticket => $ticket, timestamp => $timestamp };
+			# A pass may name one local manager path to open after it is accepted
+			# (the shared-window viewer). Only a plain /manager/ path is honoured;
+			# the value is the visitor's to edit, so it is checked again here.
+			my $next = $c->param('next') || '';
+			$next = '' unless &window_share_next_ok($next);
 			if ($ticket->{'privilege'} eq 'citizen') {
-				$js{'redirector'} = $base_url . '/manager';
+				$js{'redirector'} = $base_url . ($next || '/manager');
 				$js{'debriefer'} = $ticket->{'debriefer'};
 				$js{'js'} = encode_json \%js;
 				$c->render(%js);

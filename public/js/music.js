@@ -1,3 +1,82 @@
+/* ============================================================================
+ * MUSIC STATE MAP: what belongs to a WINDOW vs THE SHARED PLAYER SINGLETON
+ * ----------------------------------------------------------------------------
+ * Today Music is a singleton: `var music`, `tree` and one media element. The
+ * goal is one independent player per window, and a hidden workspace keeps its
+ * own player running. This map is the contract for that split. Anything under
+ * WINDOW must move into a per-window slot (see `musicWindows` below) before two
+ * independent players are possible; anything under SHARED stays one per page
+ * and must be named on `musicShared`.
+ *
+ * WINDOW-OWNED (one copy per Music window; key by the window id):
+ *   queue / position
+ *     tree            songs, past_songs, all_songs, songs_by_key, current_track,
+ *                     seek, song_id, signature, manifest_entries, manifest, files
+ *     tree.sound      the element this window plays (currently the shared #video)
+ *     musicZero / musicAhead / musicBufferCross / musicGapless
+ *                     the per-player decoded clock, read-ahead and gap splice
+ *     musicPicture / music_video_mse.playhead
+ *                     the picture clock and the last presented second
+ *     musicSeekTarget / musicSeekRaf
+ *                     the scrub preview and its frame
+ *   view / scroll
+ *     musicWindowState (offset, total, limit, layout, pitch, columns, seq, busy,
+ *                     frame, ro, restoreView, el, scroller) — the mounted slice
+ *     musicViewLast   the last list view (token, offset, index, top, scrollTop)
+ *     musicShelfAuto / musicShelfWatcher / musicShelfWatchTimer / musicShelfBand
+ *                     the shelf band the person dragged
+ *     musicSearchTimeout, the search box value and the selected library/album/
+ *     artist chips (read from the window's own DOM)
+ *   drawer / per-window UI flags
+ *     musicFullscreenIntent / musicFullscreenRestorePending /
+ *     musicFullscreenExitTimer / musicFullscreenAsking / musicWasFullscreen
+ *     musicChromeGestureAt / musicChromeMoveAt / musicToolTab
+ *     music_remote_local_view, music_video_embed, musicNativeVideo,
+ *     musicPlayerLoading, music_player_loading, music_transport_window_ready
+ *     musicDetailOpen / musicDetailCache / musicDetailPending
+ *   transport intent (queued only until this window's player is ready)
+ *     music_transport_pending / music_transport_timer / music_transport_waits
+ *     music_play_track_pending / _queue / _order / _origin
+ *
+ * SHARED (one per page; stays on the `musicShared` singleton):
+ *   server-side crate / order
+ *     the manifest cache (musicManifest*), #music_queue_data, and the
+ *     /music/window + /music/library routes. The crate and its order are a
+ *     server fact shared by every window; a window only chooses a slice.
+ *   audio output policy
+ *     mao (the output map), music_muted, master_volume, musicChannelGain,
+ *     musicSystemWired / musicSystem*, musicOutputOff, musicLocalVolume /
+ *     musicRemoteVolume / musicVolumeApply / musicAudioGraph, music_equalizer,
+ *     music_audio_fx, music_normalize, music_crossfade, music_gapless_episodes,
+ *     music_video (preset/quality/mvo) — the device's one sound policy.
+ *   remote / LiveKit session
+ *     musicStream / musicStreamTap / musicOpus / music_stream_codec /
+ *     musicSyncStats, music_remote_state / music_remote_* / music_remote_sound,
+ *     music_video_stream / music_video_receiver / music_video_peers /
+ *     music_video_machines, and the single ws['music'] socket.
+ *   device settings
+ *     the same policy objects above (eq, fx, normalize, crossfade, volume,
+ *     sync offset, local delay): saved on the device, shared by every window.
+ *
+ * FIRST SLICE (what is actually per-window right now): the window registry
+ * below keys the VIEW/SCROLL state (`musicWindowState`, `musicViewLast`) by the
+ * window id. This map is the target split, not the current one: queue, position
+ * and every per-player clock object (musicZero / musicAhead / musicBufferCross /
+ * musicGapless) stay on `tree`/`musicShared` because one #video element and one
+ * Web Audio graph cannot serve two players yet; see the blockers recorded in the
+ * landing report.
+ * ==========================================================================*/
+// The shared singleton. One of each of these exists for the page, never per
+// window: the stream/remote session, the single audio output graph and the
+// device's sound settings. The per-window slice must not copy these; a future
+// per-window player has to move them together (see the state map above).
+var musicShared = {
+	stream: null,    // musicStream / musicStreamTap / musicOpus / ws['music']
+	remote: null,    // music_remote_* — the controlling/controlled peer session
+	output: null,    // musicVisual / musicAhead / musicZero — one audio graph
+	video: null,     // music_video / music_video_mse — the single #video engine
+	settings: null   // mao / volume / eq / audio_fx / normalize / crossfade
+};
 var mao = {};
 var misses = {};
 var music_muted = false;
@@ -2595,6 +2674,9 @@ function musicToggle(files, same_order, start_key, remote_uuid) {
 			success: function(response) {
 
 				var window_id = windowMaker(response);
+				// name the window this render belongs to before musicInit resolves
+				// one; a re-render of an existing window carries no new id
+				musicWindowPending = window_id ? String(window_id) : '';
 
 				// a handed-over list (the guide's play, a folder's play) skips the
 				// saved track's restore: musicInit('files') brings the volume, mute
@@ -3595,6 +3677,11 @@ async function musicInit(method) {
 		music_player_loading = false;
 		music_player_loading_timer = 0;
 	}, 20000);
+	// resolve this window and make its view state the working one. The opener
+	// (musicToggle) names the window it just made; otherwise the .wind around
+	// #music supplies the id. A page with no .wind keeps the legacy singleton.
+	musicWindowBind(musicWindowPending || musicWindowResolve());
+	musicWindowPending = '';
 	// a re-render leaves the open drawer on the frame and a fresh hidden shell
 	// in the contents; ask for the live one from here on (see musicConfigSheet)
 	var audio_sheet = musicConfigSheet('music_audio_panel');
@@ -3791,6 +3878,7 @@ async function musicInit(method) {
 		saved_view = (pd.view && typeof pd.view == 'object') ? pd.view : null;
 		// carry it while a hidden list cannot measure one of its own
 		musicViewLast = saved_view;
+		musicWindowSaveView(saved_view);
 		playerCacheSaver();
 		musicVisualApply();
 	}
@@ -4199,6 +4287,73 @@ treeMaker();
 // details panel cannot move the padding that stands in for the unmounted rest.
 // The queue itself is the manifest, so replacing the DOM never changes what
 // plays next.
+// -----------------------------------------------------------------------------
+// The per-window registry. Every Music window owns its view/scroll state here,
+// keyed by the window id (`<div class="wind" id=...>`). `musicWindowState` and
+// `musicViewLast` remain the working variables for the window in focus, so the
+// single-window page behaves exactly as before; `musicWindowBind` swaps them to
+// the slot the caller resolved. Audio, transport and remote stay shared (see
+// the state map at the top of the file).
+var musicWindows = {};
+var musicWindowCurrent = '';
+var musicWindowPending = '';
+var musicWindowSeeded = false;
+function musicWindowNewState() {
+	return {
+		el: null, scroller: null, layout: 'list', offset: 0, total: 0, limit: 60,
+		baseTop: 0, baseBottom: 0, pitch: 0, gap: 0, columns: 1, measuredFor: '',
+		seq: 0, busy: false, frame: 0, ro: null, restoreView: null
+	};
+}
+function musicWindowSlot(id) {
+	id = String(id || '');
+	if (!Object.prototype.hasOwnProperty.call(musicWindows, id)) {
+		musicWindows[id] = { id: id, state: null, viewLast: null };
+	}
+	return musicWindows[id];
+}
+// Resolve the window id from an element (its .wind ancestor), or, with no
+// argument, from the window that opened or is initialising the player.
+function musicWindowResolve(el) {
+	if (el === undefined) {
+		if (musicWindowCurrent) { return String(musicWindowCurrent); }
+		if (typeof $ != 'function') { return ''; }
+		var $m = $('#music').first();
+		if (!$m.length) { return ''; }
+		var $wm = $m.closest('.wind');
+		return String($wm.attr('id') || $wm.attr('data-window-id') || '');
+	}
+	if (typeof $ != 'function') { return String(musicWindowCurrent || ''); }
+	var $el = (el && el.jquery) ? el : $(el);
+	if (!$el.length) { return String(musicWindowCurrent || ''); }
+	var $w = $el.closest('.wind');
+	return String($w.attr('id') || $w.attr('data-window-id') || musicWindowCurrent || '');
+}
+// Point the working state at one window. The first window adopts the legacy
+// singleton object (and any scroller a ready handler already armed); a later
+// window gets a fresh state so its slice never overwrites the first's.
+function musicWindowBind(id) {
+	id = String(id || '');
+	musicWindowCurrent = id;
+	if (!id) { return null; }
+	var slot = musicWindowSlot(id);
+	if (!slot.state) {
+		if (!musicWindowSeeded) { slot.state = musicWindowState; musicWindowSeeded = true; }
+		else { slot.state = musicWindowNewState(); }
+	}
+	musicWindowState = slot.state;
+	musicViewLast = slot.viewLast || null;
+	return slot;
+}
+// Record the view against the window it was measured in.
+function musicWindowSaveView(view) {
+	if (!musicWindowCurrent) { return; }
+	musicWindowSlot(musicWindowCurrent).viewLast = view || null;
+}
+musicShared.stream = musicStream;
+musicShared.remote = music_remote_state;
+musicShared.video = music_video;
+musicShared.settings = music_equalizer;
 var musicWindowState = {
 	el: null, scroller: null, layout: 'list', offset: 0, total: 0, limit: 60,
 	baseTop: 0, baseBottom: 0, pitch: 0, gap: 0, columns: 1, measuredFor: '',
@@ -4289,6 +4444,9 @@ function musicWindowRowAt(count, bottomAt, topY, guess) {
 
 function musicWindowInit(restore) {
 	var el = document.getElementById('music_window');
+	// a ready handler may reach here before musicInit has resolved a window;
+	// bind from the element so the slice lands in this window's own slot
+	musicWindowBind(musicWindowCurrent || musicWindowResolve(el));
 	var s = musicWindowState;
 	if (!el) { s.el = null; return; }
 	s.el = el;
@@ -4592,6 +4750,7 @@ function musicViewOf() {
 	if (!isFinite(scrollTop)) { scrollTop = 0; }
 	var view = { token: token, total: s.total, offset: s.offset, index: index, top: top, scrollTop: scrollTop };
 	musicViewLast = view;
+	musicWindowSaveView(view);
 	return view;
 }
 
@@ -15376,6 +15535,7 @@ var musicVisual = {
 	art: null,
 	st: null
 };
+musicShared.output = musicVisual;
 
 function musicVisualState() {
 	if (!musicVisual.st) {

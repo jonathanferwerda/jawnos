@@ -789,6 +789,7 @@ our %SUB = (
 	'website_preloader'                      => 'JawnOS/Manager/Part11.pm',
 	'websocket_sender'                       => 'JawnOS/Manager/Part37.pm',
 	'window_maker'                           => 'JawnOS/Manager/Part22.pm',
+	'window_share_next_ok'                   => 'JawnOS/Manager/Part12.pm',
 	'ws_plain_auth'                          => 'JawnOS/Manager/Part35.pm',
 	'ws_plain_token'                         => 'JawnOS/Manager/Part35.pm',
 	'ws_url_for'                             => 'JawnOS/Manager/Part35.pm',

@@ -332,26 +332,37 @@ function websocketStart(appt,address) {
 	// already up and leaves it alone.
 	var wappts = ['server','tab','music'];
 	var origin = 'self';
-	if (appt != undefined) {
+	// A watcher page is one socket, keyed to the share it watches and marked
+	// remote so the server holds it in $gb::remote_ws. Both globals are only
+	// set by a page that opts in (the shared-window viewer); an ordinary page
+	// has neither, so its sockets and app list are exactly as before.
+	var remote_page = (typeof ws_remote !== 'undefined' && ws_remote) ? 1 : 0;
+	var remote_key = (typeof ws_remote_app !== 'undefined' && ws_remote_app) ? String(ws_remote_app) : '';
+	if (remote_key) {
+		wappts = [ remote_key ];
+	}
+	else if (appt != undefined) {
 	//	wappts.push(appt);
 		wappts = [appt];
 	}
-	$('.wind').each(function(i,v) {
-		var seen = 0;
-		$.each(wappts, function(ie,ve) {
-			if ($(v).attr('app') == ve) {
-				seen = 1;
+	if (!remote_key) {
+		$('.wind').each(function(i,v) {
+			var seen = 0;
+			$.each(wappts, function(ie,ve) {
+				if ($(v).attr('app') == ve) {
+					seen = 1;
+				}
+			});
+			if (seen == 0) {
+				wappts.push($(v).attr('app'));
 			}
 		});
-		if (seen == 0) {
-			wappts.push($(v).attr('app'));
-		}
-	});
+	}
 	var devices = {};
 	var uA = navigator.userAgent;
 	var browser_tab_id = bti || sessionStorage.getItem('browser_tab_id') ? sessionStorage.getItem('browser_tab_id') : '';
 	var browser_tab = localStorage.getItem('browser_tab') ? localStorage.getItem('browser_tab') : '';
-	if (wsMultiplex && !address) {
+	if (wsMultiplex && !address && !remote_page) {
 		websocketMuxStart(wappts, timestamp, browser_tab_id, browser_tab, uA);
 		return;
 	}
@@ -362,7 +373,7 @@ function websocketStart(appt,address) {
 		var http_escaped = encodeURIComponent(app);
 		// A remote address keeps its own host. Only the local socket takes the
 		// page's origin when the plain listener is gone.
-		var tail = 'timestamp=' + timestamp + '&app=' + app + '&browser_tab_id=' + browser_tab_id + '&browser_tab=' + browser_tab + '&user_agent=' + uA;
+		var tail = 'timestamp=' + timestamp + '&app=' + app + '&browser_tab_id=' + browser_tab_id + '&browser_tab=' + browser_tab + '&user_agent=' + uA + (remote_page ? '&remote=yes' : '');
 		ws[app] = new WebSocket(address || wsSocketUrl(ws_url, tail));
 		ws[app]['stayingAlive'] = Date.now();
 		ws[app]['status'] = 'connect';

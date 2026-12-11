@@ -5,7 +5,32 @@
 // checks the change, and ships it. Each mount keeps its own conversation name, so
 // the terminal and the editor remember their own threads.
 
-function codingChatPanel(mount) { return $('#coding_chat_' + mount); }
+function codingChatPanel(mount) {
+	// A caller that already holds the panel (a click inside it, or an IDE window
+	// resolving its own chat) passes the element, so two windows mounting the same
+	// name cannot steal each other's panel. A bare name keeps the old behaviour
+	// for the standalone coding agent's spawned panels, whose ids are unique.
+	if (mount && mount.jquery) {
+		return mount.hasClass('coding_chat') ? mount : mount.closest('.coding_chat');
+	}
+	if (mount && mount.nodeType) {
+		var el = $(mount);
+		return el.hasClass('coding_chat') ? el : el.closest('.coding_chat');
+	}
+	return $('#coding_chat_' + mount);
+}
+
+// The key a panel's restored log/scroll is kept under. One panel with a mount
+// keeps the old bare key; two windows mounting the same name each get their own.
+function codingChatStorageKey(subject) {
+	var panel = codingChatPanel(subject);
+	if (!panel.length) { return typeof subject === 'string' ? subject : ''; }
+	var base = panel.attr('mount') || '';
+	if (!base) { return ''; }
+	if ($('.coding_chat[mount="' + base + '"]').length < 2) { return base; }
+	var win = panel.closest('.wind');
+	return win.length ? (base + '@' + (win.attr('id') || '')) : base;
+}
 
 // New panel text goes through the interface translator; a page without
 // translate.js simply shows the English.
@@ -209,8 +234,7 @@ function codingChatPoll(mount, run) {
 // only the steps the restored log does not already hold.
 function codingChatReattach(panel) {
 	if (!panel || !panel.length) { return; }
-	var mount = panel.attr('mount');
-	var conv = panel.attr('conversation') || mount;
+	var conv = panel.attr('conversation') || panel.attr('mount');
 	if (!conv) { return; }
 	$.ajax({
 		url: '/manager/coding/run',
@@ -219,7 +243,7 @@ function codingChatReattach(panel) {
 		cache: false,
 		data: { conversation: conv, host: panel.data('coding_host') || 'local' },
 		success: function (r) {
-			var p = codingChatPanel(mount);
+			var p = codingChatPanel(panel);
 			if (!p.length || !r) { return; }
 			var state = r.state || 'none';
 			var steps = r.steps || [];
@@ -227,7 +251,7 @@ function codingChatReattach(panel) {
 				var shown = parseInt(p.data('coding_steps_shown'), 10) || 0;
 				if (shown > steps.length) { shown = 0; }
 				if (steps.length > shown) {
-					codingChatStepsShow(mount, steps.slice(shown));
+					codingChatStepsShow(p, steps.slice(shown));
 					p.data('coding_steps_shown', steps.length);
 				}
 				var run = r.run || p.data('coding_run') || 0;
@@ -235,7 +259,7 @@ function codingChatReattach(panel) {
 					p.data('coding_run', run);
 					p.data('coding_running', 1);
 					codingChatRunning(p);
-					codingChatPoll(mount, run);
+					codingChatPoll(p, run);
 				}
 				return;
 			}
@@ -243,10 +267,10 @@ function codingChatReattach(panel) {
 				// a fresh window shows the result; a restored log already has it
 				var log = p.find('.coding_chat_log');
 				if (log.length && !log.html()) {
-					codingChatStepsShow(mount, steps);
+					codingChatStepsShow(p, steps);
 					p.data('coding_steps_shown', steps.length);
 					p.data('coding_run', r.run || 0);
-					codingChatAdd(mount, 'guide', r.final || codingT('Done — now at version {0}.', (r.version || '?')));
+					codingChatAdd(p, 'guide', r.final || codingT('Done — now at version {0}.', (r.version || '?')));
 					if (r.title) { p.data('title', r.title); }
 				}
 			}
@@ -254,7 +278,14 @@ function codingChatReattach(panel) {
 	});
 }
 
-$(document).on('click', '.coding_chat_toggle', function () { codingChatToggle($(this).attr('mount')); });
+$(document).on('click', '.coding_chat_toggle', function () {
+	// the toolbar button sits beside the panel, so find the panel in that window
+	// rather than taking the first one with this mount name
+	var win = $(this).closest('.wind');
+	var panel = win.length ? win.find('.coding_chat').first() : $(this).closest('.coding_chat');
+	if (panel.length) { codingChatToggle(panel); }
+	else { codingChatToggle($(this).attr('mount')); }
+});
 $(document).on('click', '.coding_chat_close', function () {
 	var panel = $(this).closest('.coding_chat');
 	// a spawned agent was made on a whim: closing it takes it away, while a
@@ -265,7 +296,7 @@ $(document).on('click', '.coding_chat_close', function () {
 	}
 	else { panel.hide(); }
 });
-$(document).on('click', '.coding_chat_send', function () { codingChatSend($(this).closest('.coding_chat').attr('mount')); });
+$(document).on('click', '.coding_chat_send', function () { codingChatSend($(this).closest('.coding_chat')); });
 $(document).on('click', '.coding_chat_stop', function () {
 	var panel = $(this).closest('.coding_chat');
 	// the run stops after the step it is on, so running stays true until the poll
@@ -278,16 +309,15 @@ $(document).on('click', '.coding_chat_stop', function () {
 		success: function () {},
 		error: function () {}
 	});
-	codingChatAdd(panel.attr('mount'), 'step', codingT('Stopping — it stops after the step it is on.'));
+	codingChatAdd(panel, 'step', codingT('Stopping — it stops after the step it is on.'));
 });
 $(document).on('click', '.coding_chat_forget', function () {
 	var panel = $(this).closest('.coding_chat');
-	var mount = panel.attr('mount');
-	$.post('/manager/coding/forget', { conversation: panel.attr('conversation') || mount, host: panel.data('coding_host') || 'local' }, function () {
+	$.post('/manager/coding/forget', { conversation: panel.attr('conversation') || panel.attr('mount'), host: panel.data('coding_host') || 'local' }, function () {
 		panel.find('.coding_chat_log').empty();
-		codingChatAdd(mount, 'step', 'Conversation forgotten.');
+		codingChatAdd(panel, 'step', 'Conversation forgotten.');
 	});
 });
 $(document).on('keydown', '.coding_chat_input', function (e) {
-	if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); codingChatSend($(this).closest('.coding_chat').attr('mount')); }
+	if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); codingChatSend($(this).closest('.coding_chat')); }
 });

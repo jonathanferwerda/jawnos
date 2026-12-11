@@ -5,6 +5,10 @@
 //
 // The languages are the ones this house writes in: perl, javascript, html,
 // and the .html.ep templates, which are html with perl inside it.
+//
+// Each IDE window has its own pair of boxes. Every function here takes the
+// window (or a node inside it) and scopes its lookups to that window, so two
+// open files colour and scroll independently.
 
 function ideCodeEscape(text) {
 	return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -115,20 +119,32 @@ function ideCodeLanguage(file) {
 
 // ---- the editor on the page -------------------------------------------------
 
-function ideCodeRefresh() {
-	var ed = document.getElementById('ide_content');
-	var view = document.getElementById('ide_highlight');
+function ideCodePair(win) {
+	var w = (typeof ideWind === 'function') ? ideWind(win) : $();
+	if (!w.length) { return { win: w, ed: null, view: null }; }
+	return {
+		win: w,
+		ed: w.find('.ide_content')[0] || null,
+		view: w.find('.ide_highlight')[0] || null
+	};
+}
+
+function ideCodeRefresh(win) {
+	var pair = ideCodePair(win);
+	var ed = pair.ed;
+	var view = pair.view;
 	if (!ed || !view) { return; }
 	var code = view.querySelector('code');
 	code.innerHTML = ideCodeHighlight(ed.value, ideCodeLanguage($(ed).attr('file')));
-	ideCodeScroll();
+	ideCodeScroll(pair.win);
 	// scroll does not bubble, so the follower is bound to the editor itself
-	$(ed).off('scroll.ide_code').on('scroll.ide_code', ideCodeScroll);
+	$(ed).off('scroll.ide_code').on('scroll.ide_code', function() { ideCodeScroll(pair.win); });
 }
 
-function ideCodeScroll() {
-	var ed = document.getElementById('ide_content');
-	var view = document.getElementById('ide_highlight');
+function ideCodeScroll(win) {
+	var pair = ideCodePair(win);
+	var ed = pair.ed;
+	var view = pair.view;
 	if (!ed || !view) { return; }
 	view.scrollTop = ed.scrollTop;
 	view.scrollLeft = ed.scrollLeft;
@@ -136,20 +152,24 @@ function ideCodeScroll() {
 
 // typing colours the words a beat later, so a huge file cannot make the keys
 // wait on the highlighter; anything that sets a whole file goes through
-// ideCodeRefresh directly and is coloured at once
-var ideCodeTimer = null;
-
-function ideCodeQueued() {
-	clearTimeout(ideCodeTimer);
-	ideCodeTimer = setTimeout(ideCodeRefresh, 80);
+// ideCodeRefresh directly and is coloured at once. The timer lives on the
+// window, so one window's typing cannot cancel another's pending repaint.
+function ideCodeQueued(win) {
+	var pair = ideCodePair(win);
+	if (!pair.win.length) { return; }
+	var w = pair.win;
+	var timer = w.data('ide_code_timer');
+	clearTimeout(timer);
+	timer = setTimeout(function() { ideCodeRefresh(w); }, 80);
+	w.data('ide_code_timer', timer);
 }
 
-$(document).on('input change', '#ide_content', function () {
-	ideCodeQueued();
+$(document).on('input change', '.ide_content', function () {
+	ideCodeQueued((typeof ideWind === 'function') ? ideWind(this) : $(this).closest('.wind'));
 });
 
 // Tab is a tab in an ide: two spaces, not a jump to the next control
-$(document).on('keydown', '#ide_content', function (e) {
+$(document).on('keydown', '.ide_content', function (e) {
 	if (e.key != 'Tab') { return; }
 	e.preventDefault();
 	var ed = this;

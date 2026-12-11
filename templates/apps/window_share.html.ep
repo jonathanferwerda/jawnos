@@ -1,0 +1,33 @@
+<style>
+	.window_share_view { display:flex; flex-direction:column; gap:8px; width:100%; height:100%; min-width:0; padding:8px 10px 12px; box-sizing:border-box; color:var(--ink); }
+	.window_share_bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+	.window_share_title { font-size:15px; font-weight:700; margin-right:auto; }
+	.window_share_host { font-size:11px; opacity:.75; font-family:var(--mono-font, monospace); }
+	.window_share_button { font:inherit; font-size:12px; padding:4px 10px; cursor:var(--jawnos-cursor-pointer, pointer); color:inherit; border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .4); background:var(--panel); }
+	.window_share_button:hover { background:var(--line); }
+	.window_share_status { font-size:12px; opacity:.8; min-height:1.2em; }
+	.window_share_stage { position:relative; display:flex; justify-content:center; align-items:center; flex:1 1 auto; min-height:200px; min-width:0; border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .55); background:#111; overflow:hidden; }
+	.window_share_canvas { display:block; max-width:100%; max-height:100%; width:auto; height:auto; outline:none; background:#000; touch-action:none; }
+	.window_share_canvas:focus { box-shadow:0 0 0 2px var(--accent, #6a8); }
+	.window_share_placeholder { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; padding:20px; text-align:center; color:#ddd; font-size:13px; pointer-events:none; }
+	.window_share_placeholder[hidden] { display:none !important; }
+</style>
+<div id="window_share_view" class="window_share_view" data-window-share="<%= $share %>" data-window-share-title="<%= $share_title %>" data-window-share-host="<%= $host_name %>">
+	<div class="window_share_bar">
+		<span class="window_share_title"><%= $share_title %></span>
+		<span id="window_share_host" class="window_share_host"><%= $host_name %></span>
+		<button type="button" id="window_share_leave" class="window_share_button" hint="<%= &subs::ui('Stop watching this window and leave the share') %>"><%= &subs::ui('Leave') %></button>
+	</div>
+	<div id="window_share_status" class="window_share_status" role="status" aria-live="polite"></div>
+	<div class="window_share_stage">
+		<canvas id="window_share_canvas" class="window_share_canvas" width="960" height="540" tabindex="0" aria-label="<%= &subs::ui('The shared window\'s picture') %>"></canvas>
+		<div id="window_share_placeholder" class="window_share_placeholder">
+			<strong><%= &subs::ui('Waiting for the picture') %></strong>
+			<span><%= &subs::ui('The other machine is sharing one window with this page. Click the picture before typing; keys and the pointer go to that window.') %></span>
+		</div>
+	</div>
+	<div class="window_share_status"><%= &subs::ui('The picture is a still frame several times a second. Input travels back to the sharing window only. The share ends when the host presses Stop or closes this page.') %></div>
+</div>
+<% for my $script ( &subs::js_script_urls('public/js/manager/window_share_view.js') ) { %>
+<script src="<%= $script %>"></script>
+<% } %>

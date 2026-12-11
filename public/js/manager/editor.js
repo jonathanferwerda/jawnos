@@ -3,22 +3,153 @@
  * An article is a writing surface, not a rack of placeholders: the body is one
  * contenteditable column whose direct children are its blocks, and anything a
  * person drops on it is read for what it is (a picture, a track, a video, a
- * link, text) instead of being declared beforehand. */
+ * link, text) instead of being declared beforehand.
+ *
+ * The surface belongs to one window. Its selected block, the block the grip is
+ * dragging, the dirty flag and the article it is editing are kept under that
+ * window's id; every query is scoped to the window. The article itself is a
+ * server record: two windows may show the same article and share its stored
+ * content, but each keeps its own block, caret and selection. */
 
 $(document).on('click', '#editor_toggle', function() {
-	editorMaker();
+	editorMaker(undefined, $(this).closest('.wind'));
 });
 
-// The block the toolbar acts on, the block the grip is dragging, and the media
-// element a drag started from (a canvas has no pixels in the drag payload, so
-// the live node is what can be read).
-var editor_selected_block = null;
-var editor_grip_block = null;
-var editor_drag_block = null;
+// per-window state, keyed by the `.wind` id
+var editorStates = {};
+// the global document listeners and delegated handlers are bound once
+var editor_document_bound = 0;
+// a media element a drag started from (a canvas has no pixels in the payload)
 var editor_dragged_node = null;
-var editor_dirty_state = 0;
-var editor_bound = 0;
-var editor_close_armed = 0;
+
+function editorWind(el) {
+	var node = null;
+	if (el && el.jquery) { node = el[0] || null; }
+	else if (el && el.nodeType) { node = el; }
+	if (node) {
+		if (node.classList && node.classList.contains('wind')) { return $(node); }
+		var owner = node.closest ? node.closest('.wind') : null;
+		if (owner) { return $(owner); }
+	}
+	var script = document.currentScript;
+	if (script && script.closest) {
+		var own = script.closest('.wind');
+		if (own) { return $(own); }
+	}
+	return $();
+}
+
+function editorSelect(win, selector) {
+	var w = editorWind(win);
+	return w.length ? w.find(selector) : $();
+}
+
+function editorFrontWindow() {
+	var pick = $();
+	var z = -Infinity;
+	$('.wind[app="editor"]').each(function() {
+		var v = $(this);
+		if (typeof jawnosWindowOnScreen === 'function' && !jawnosWindowOnScreen(this)) { return; }
+		var n = parseInt(v.css('z-index'), 10);
+		if (isNaN(n)) { n = 0; }
+		if (!pick.length || n >= z) { z = n; pick = v; }
+	});
+	return pick.length ? pick : $('.wind[app="editor"]').last();
+}
+
+function editorWindowOr(el) {
+	var w = editorWind(el);
+	return w.length ? w : editorFrontWindow();
+}
+
+// A restore pass calls editorInit() with no element, right after it appended the
+// window; prefer an editor window that has not been initialised yet, then the
+// one in front.
+function editorResolveWindow(el) {
+	var w = editorWind(el);
+	if (w.length) { return w; }
+	var unready = $('.wind[app="editor"]').filter(function() {
+		return $(this).find('.editor_surface').length > 0 && !$(this).data('editor_init');
+	});
+	if (unready.length) { return unready.last(); }
+	return editorFrontWindow();
+}
+
+function editorState(win) {
+	var w = editorWind(win);
+	var id = w.length ? (w.attr('id') || '') : '';
+	if (!id) { return null; }
+	if (!editorStates[id]) {
+		var stored = null;
+		try { stored = localStorage.getItem('article_uuid_' + id); } catch (e) { stored = null; }
+		if (stored === null && $('.wind[app="editor"]').length < 2) {
+			try { stored = localStorage.getItem('article_uuid'); } catch (e) { stored = null; }
+		}
+		editorStates[id] = {
+			id: id,
+			selected: null,
+			gripBlock: null,
+			dragBlock: null,
+			dirty: 0,
+			closeArmed: 0,
+			article: stored
+		};
+	}
+	return editorStates[id];
+}
+
+function editorStateFor(win) {
+	var w = editorWindowOr(win);
+	return editorState(w) || {
+		id: '', selected: null, gripBlock: null, dragBlock: null,
+		dirty: 0, closeArmed: 0, article: null
+	};
+}
+
+function editorArticleSet(win, uuid) {
+	var st = editorStateFor(win);
+	st.article = uuid;
+	try {
+		if (st.id) { localStorage.setItem('article_uuid_' + st.id, uuid); }
+		// one window keeps the old shared key, so a single-window open still
+		// starts on the article it left
+		if ($('.wind[app="editor"]').length < 2) { localStorage.setItem('article_uuid', uuid); }
+	}
+	catch (e) { /* remembering the article is a nicety */ }
+}
+
+// The window a server response was rendered into. Its `.wind` id is unique.
+function editorResponseWindow(response) {
+	var html = (response && typeof response === 'object' && response.html) ? response.html : response;
+	var id = '';
+	try {
+		var template = document.createElement('template');
+		template.innerHTML = String(html || '');
+		var kids = template.content.children;
+		for (var i = 0; i < kids.length; i++) {
+			if (kids[i].classList && kids[i].classList.contains('wind')) {
+				id = kids[i].getAttribute('id') || '';
+				break;
+			}
+		}
+	}
+	catch (e) { id = ''; }
+	var found = id ? document.getElementById(id) : null;
+	return found ? $(found) : $();
+}
+
+// Ctrl+S is one shared shortcut and its source is pinned to `#editor_save`, so
+// exactly one editor window owns that id at a time: the window most recently
+// opened or pressed. `$('#editor_save')` then names the window in front.
+function editorClaimSave(win) {
+	var w = editorWind(win);
+	var save = w.find('.editor_save_button');
+	if (!save.length) { return; }
+	$('.editor_save_button').not(save).each(function() {
+		if (this.id === 'editor_save') { this.removeAttribute('id'); }
+	});
+	if (!save.attr('id')) { save.attr('id', 'editor_save'); }
+}
 
 function editorT(key, fallback) {
 	return (typeof jawnosT === 'function') ? jawnosT(key) : fallback;
@@ -30,28 +161,41 @@ function editorSaveShortcut() {
 	$('#editor_save').trigger('click');
 }
 
-function editorMaker(source) {
+function editorMaker(source, win) {
 	var url = '/manager/editor';
+	var w = editorWind(win);
+	var st = w.length ? editorState(w) : null;
 	// a fresh profile has no scope yet; the route defaults it too, but send a
 	// value so the first open does not depend on the server's fallback
 	var scope = localStorage.getItem('scope') || 'day';
 	var timestamp = Date.now();
-	var uuid = localStorage.getItem('article_uuid');
+	var article = st ? st.article : null;
+	if (article === null || typeof article === 'undefined') {
+		try { article = localStorage.getItem('article_uuid'); } catch (e) { article = null; }
+	}
 	$.ajax({
 		url: url,
 		type: 'GET',
-		data: { window_maker: 'yes', timestamp: timestamp, scope: scope, article_uuid: uuid },
+		data: { window_maker: 'yes', timestamp: timestamp, scope: scope, article_uuid: article },
 		success: function(response) {
 			windowMaker(response);
-			editorInit(source);
+			var target = editorResponseWindow(response);
+			if (!target.length) { target = w; }
+			if (!target.length) { target = editorFrontWindow(); }
+			editorInit(source, target);
 		},
 		error: function (response) {}
 	});
 }
 
-function editorInit(source) {
-	var area = document.getElementById('editor_content_area');
-	var stored = document.getElementById('editor_stored_content');
+function editorInit(source, win) {
+	var w = editorResolveWindow(win);
+	if (!w.length) { return; }
+	w.data('editor_init', 1);
+	editorClaimSave(w);
+	var st = editorState(w);
+	var area = editorSelect(w, '.editor_content_area')[0];
+	var stored = editorSelect(w, '.editor_stored_content')[0];
 	if (area) {
 		// stored markup is carried as text in a hidden node, never as live DOM:
 		// a synced row cannot run anything before it has been through the
@@ -59,35 +203,52 @@ function editorInit(source) {
 		area.innerHTML = (source == 'new' || !stored) ? '' : (stored.textContent || '');
 		editorTidy(area);
 	}
-	editor_bound_once();
-	editorFitWindow();
-	editor_dirty_state = 0;
+	editor_bound_once(w);
+	editorFitWindow(w);
+	if (st) { st.dirty = 0; }
 	// the article looks like itself while it is being written
-	var text_colour = document.getElementById('editor_text_colour');
-	var background_colour = document.getElementById('editor_background_colour');
+	var text_colour = editorSelect(w, '.editor_text_colour')[0];
+	var background_colour = editorSelect(w, '.editor_background_colour')[0];
 	if (area && text_colour && text_colour.value) { area.style.color = text_colour.value; }
 	if (area && background_colour && background_colour.value) { area.style.backgroundColor = background_colour.value; }
 	// a save reloads the window; carry the confirmation across that reload
-	if (localStorage.getItem('editor_saved') === '1') {
-		localStorage.removeItem('editor_saved');
-		editorSaved();
+	if (editorSavedFlagTake(st)) {
+		editorSaved(w);
 	}
 	else {
-		$('#editor_save_state').text('').removeClass('editor_save_dirty editor_save_saved');
+		editorSelect(w, '.editor_save_state').text('').removeClass('editor_save_dirty editor_save_saved');
 	}
-	editorEmptyState();
+	editorEmptyState(w);
 	if (source == 'new') {
-		editorAddText();
+		editorAddText(null, w);
 	}
+}
+
+function editorSavedFlagTake(st) {
+	if (!st) { return false; }
+	try {
+		var key = st.id ? ('editor_saved_' + st.id) : '';
+		if (key && localStorage.getItem(key) === '1') {
+			localStorage.removeItem(key);
+			return true;
+		}
+		if ($('.wind[app="editor"]').length < 2 && localStorage.getItem('editor_saved') === '1') {
+			localStorage.removeItem('editor_saved');
+			return true;
+		}
+	}
+	catch (e) { /* a browser that cannot remember simply shows no flash */ }
+	return false;
 }
 
 // A 780x399 window was saved for this app on some machines, which leaves a
 // column of writing three lines tall. The first open after this change gives the
 // editor the room to be a page, sized to the screen it is on, and then leaves the
 // window alone: a person's own resize is kept from the next open onward.
-function editorFitWindow() {
+function editorFitWindow(win) {
 	if (localStorage.getItem('editor_window_fitted') === '1') { return; }
-	var wind = document.querySelector('.wind[app="editor"]');
+	var w = editorWind(win);
+	var wind = w[0];
 	if (!wind) { return; }
 	localStorage.setItem('editor_window_fitted', '1');
 	var view_w = window.innerWidth || document.documentElement.clientWidth || 0;
@@ -101,20 +262,24 @@ function editorFitWindow() {
 	var height = Math.max(Math.round(box.height), want_h);
 	var left = Math.max(0, Math.min(Math.round(box.left), view_w - width));
 	var top = Math.max(0, Math.min(Math.round(box.top), view_h - height));
-	$(wind).css({ width: width + 'px', height: height + 'px', left: left + 'px', top: top + 'px' });
+	w.css({ width: width + 'px', height: height + 'px', left: left + 'px', top: top + 'px' });
 }
 
 // ---------------------------------------------------------------- block model
 
-function editorArea() {
-	return document.getElementById('editor_content_area');
+function editorArea(win) {
+	var w = editorWind(win);
+	return w.length ? (w.find('.editor_content_area')[0] || null) : null;
 }
 
 // The block a node belongs to: the direct child of the writing surface. A bare
 // text node (what the caret makes when someone types on an empty page) is
 // wrapped in a paragraph first, so a block is always an element.
-function editorBlockOf(node) {
-	var area = editorArea();
+function editorBlockOf(node, win) {
+	var w = editorWind(win);
+	if (!w.length) { w = editorWind(node); }
+	var area = w.length ? (w.find('.editor_content_area')[0] || null) : null;
+	if (!area) { return null; }
 	while (node && node !== area && node.parentNode !== area) {
 		node = node.parentNode;
 	}
@@ -128,8 +293,8 @@ function editorBlockOf(node) {
 	return node;
 }
 
-function editorBlocks() {
-	var area = editorArea();
+function editorBlocks(win) {
+	var area = editorArea(win);
 	if (!area) { return []; }
 	var out = [];
 	for (var i = 0; i < area.children.length; i++) { out.push(area.children[i]); }
@@ -158,11 +323,12 @@ function editorTidy(area) {
 		p.textContent = text.nodeValue;
 		area.replaceChild(p, text);
 	});
-	editorEmptyState();
+	editorEmptyState(area);
 }
 
-function editorEmptyState() {
-	var area = editorArea();
+function editorEmptyState(win) {
+	var w = editorWind(win);
+	var area = w.length ? (w.find('.editor_content_area')[0] || null) : null;
 	if (!area) { return; }
 	var has = false;
 	for (var i = 0; i < area.children.length; i++) {
@@ -176,8 +342,9 @@ function editorEmptyState() {
 // ---------------------------------------------------------------- insertion
 
 // A collapsed range where the pointer is, for a drop or a click inside the page.
-function editorRangeAt(x, y) {
-	var area = editorArea();
+function editorRangeAt(x, y, win) {
+	var w = editorWindowOr(win);
+	var area = w.length ? (w.find('.editor_content_area')[0] || null) : null;
 	var range = null;
 	if (typeof x !== 'number' || typeof y !== 'number') {
 		// a paste has no pointer: it lands where the caret is
@@ -201,16 +368,18 @@ function editorRangeAt(x, y) {
 
 // Where a new block goes: before or after the block under the pointer, or at
 // the end when the pointer is past the last block.
-function editorInsertPoint(x, y) {
-	var range = editorRangeAt(x, y);
-	var block = range ? editorBlockOf(range.startContainer) : null;
+function editorInsertPoint(x, y, win) {
+	var range = editorRangeAt(x, y, win);
+	var block = range ? editorBlockOf(range.startContainer, win) : null;
 	if (!block) { return { block: null, after: true }; }
 	var box = block.getBoundingClientRect();
 	return { block: block, after: (y > box.top + box.height / 2) };
 }
 
-function editorInsert(node, at) {
-	var area = editorArea();
+function editorInsert(node, at, win) {
+	var w = editorWind(win);
+	if (!w.length && at && at.block) { w = editorWind(at.block); }
+	var area = w.length ? (w.find('.editor_content_area')[0] || null) : null;
 	if (!area) { return node; }
 	if (at && at.block && at.block.parentNode === area) {
 		area.insertBefore(node, at.after ? at.block.nextSibling : at.block);
@@ -218,7 +387,7 @@ function editorInsert(node, at) {
 	else {
 		area.appendChild(node);
 	}
-	editorEmptyState();
+	editorEmptyState(w);
 	return node;
 }
 
@@ -234,62 +403,71 @@ function editorFocusBlock(block) {
 	sel.addRange(range);
 }
 
-function editorAddText(at) {
-	var area = editorArea();
+function editorAddText(at, win) {
+	var w = editorWindowOr(win);
+	var st = editorState(w);
+	var area = w.length ? (w.find('.editor_content_area')[0] || null) : null;
 	if (!area) { return null; }
 	var p = document.createElement('p');
 	p.appendChild(document.createElement('br'));
-	if (!at) { at = { block: editor_selected_block, after: true }; }
-	editorInsert(p, at);
-	editorDirty();
+	if (!at) { at = { block: st ? st.selected : null, after: true }; }
+	editorInsert(p, at, w);
+	editorDirty(w);
 	editorFocusBlock(p);
-	editor_selected_block = p;
+	if (st) { st.selected = p; }
 	return p;
 }
 
-function editorAddRule(at) {
+function editorAddRule(at, win) {
+	var w = editorWindowOr(win);
+	var st = editorStateFor(w);
 	var hr = document.createElement('hr');
-	editorInsert(hr, at || { block: editor_selected_block, after: true });
-	editorDirty();
+	editorInsert(hr, at || { block: st.selected, after: true }, w);
+	editorDirty(w);
 	return hr;
 }
 
 // ---------------------------------------------------------------- block style
 
-function editorSelectBlock(block) {
-	editor_selected_block = block;
-	$('.editor_style_button').removeClass('editor_style_active');
+function editorSelectBlock(block, win) {
+	var w = win ? editorWind(win) : editorWind(block);
+	if (!w.length) { w = editorWindowOr(win); }
+	var st = editorState(w);
+	if (st) { st.selected = block; }
+	editorSelect(w, '.editor_style_button').removeClass('editor_style_active');
 	if (!block || !block.tagName) { return; }
-	$('.editor_style_button[data-block="' + block.tagName.toLowerCase() + '"]').addClass('editor_style_active');
+	editorSelect(w, '.editor_style_button[data-block="' + block.tagName.toLowerCase() + '"]').addClass('editor_style_active');
 }
 
-function editorSetBlockStyle(tag) {
-	var area = editorArea();
-	var block = editor_selected_block;
+function editorSetBlockStyle(tag, win) {
+	var w = editorWindowOr(win);
+	var st = editorStateFor(w);
+	var area = w.length ? (w.find('.editor_content_area')[0] || null) : null;
+	var block = st.selected;
 	// nothing selected: style the block the caret is in
 	if (!block || !area || block.parentNode !== area) {
 		var sel = window.getSelection();
-		if (sel.rangeCount) { block = editorBlockOf(sel.getRangeAt(0).startContainer); }
+		if (sel.rangeCount) { block = editorBlockOf(sel.getRangeAt(0).startContainer, w); }
 	}
 	if (!block || !block.tagName || block.parentNode !== area) {
 		// an empty article has nothing to restyle: make the block being asked for
-		if (!editorBlocks().length) {
-			block = editorAddText();
-			if (block && tag !== 'p') { editorSetBlockStyle(tag); }
+		if (!editorBlocks(w).length) {
+			block = editorAddText(null, w);
+			if (block && tag !== 'p') { editorSetBlockStyle(tag, w); }
 			return;
 		}
 		return;
 	}
 	if (block.tagName.toLowerCase() === tag) {
-		editorSelectBlock(block);
+		editorSelectBlock(block, w);
 		return;
 	}
 	var replacement = document.createElement(tag);
 	replacement.innerHTML = block.innerHTML;
 	block.parentNode.replaceChild(replacement, block);
-	editorSelectBlock(replacement);
-	editorDirty();
-	editorEmptyState();
+	editorSelectBlock(replacement, w);
+	editorDirty(w);
+	editorEmptyState(w);
 }
 
 // ---------------------------------------------------------------- media
@@ -437,7 +615,7 @@ function editorUpload(file, done) {
 		contentType: false,
 		success: function(response) {
 			var out = response || {};
-			try { out = (typeof out === 'string') ? JSON.parse(out) : out; } catch (e) {}
+			try { out = (typeof out == 'string') ? JSON.parse(out) : out; } catch (e) {}
 			done(out);
 		},
 		error: function() { done({}); }
@@ -445,7 +623,8 @@ function editorUpload(file, done) {
 }
 
 // A file that is not a picture: store it, then link the stored copy.
-function editorNodeFromFile(file, at) {
+function editorNodeFromFile(file, at, win) {
+	var w = editorWindowOr(win);
 	var kind = (file.type || '').toLowerCase();
 	if (kind.indexOf('image/') === 0) {
 		editorImageFromFile(file, function(data_url) {
@@ -454,9 +633,9 @@ function editorNodeFromFile(file, at) {
 			img.className = 'editor_content_component';
 			img.setAttribute('src', data_url);
 			img.setAttribute('alt', file.name || '');
-			editorInsert(img, at);
-			editorDirty();
-			editorAddText({ block: img, after: true });
+			editorInsert(img, at, w);
+			editorDirty(w);
+			editorAddText({ block: img, after: true }, w);
 		});
 		return;
 	}
@@ -489,20 +668,22 @@ function editorNodeFromFile(file, at) {
 			node.textContent = file.name || src;
 		}
 		node.className = 'editor_content_component';
-		editorInsert(node, at);
-		editorDirty();
-		editorAddText({ block: node, after: true });
+		editorInsert(node, at, w);
+		editorDirty(w);
+		editorAddText({ block: node, after: true }, w);
 	});
 }
 
 // The one way anything lands on the page.
-function editorInsertTransfer(data, at) {
+function editorInsertTransfer(data, at, win) {
+	var w = editorWindowOr(win);
+	var st = editorStateFor(w);
 	var handled = 0;
 	// 1. the element the drag started from, if it was media
 	if (editor_dragged_node) {
 		var node = editorNodeFromElement(editor_dragged_node);
 		if (node) {
-			editorInsert(node, at);
+			editorInsert(node, at, w);
 			handled = 1;
 		}
 		editor_dragged_node = null;
@@ -510,7 +691,7 @@ function editorInsertTransfer(data, at) {
 	// 2. real files, which is what a desktop drop carries
 	if (!handled && data.files && data.files.length) {
 		for (var i = 0; i < data.files.length; i++) {
-			editorNodeFromFile(data.files[i], at);
+			editorNodeFromFile(data.files[i], at, w);
 		}
 		handled = 1;
 	}
@@ -524,7 +705,7 @@ function editorInsertTransfer(data, at) {
 			for (var m = 0; m < media.length; m++) {
 				var built = editorNodeFromElement(media[m]);
 				if (built) {
-					editorInsert(built, at);
+					editorInsert(built, at, w);
 					handled = 1;
 				}
 			}
@@ -537,7 +718,7 @@ function editorInsertTransfer(data, at) {
 		if (url && /^(?:https?:|data:|)\/?\S+$/i.test(url.trim()) && url.trim().indexOf('\n') < 0) {
 			var from_url = editorNodeFromUrl(url.trim());
 			if (from_url) {
-				editorInsert(from_url, at);
+				editorInsert(from_url, at, w);
 				handled = 1;
 			}
 		}
@@ -546,7 +727,7 @@ function editorInsertTransfer(data, at) {
 	if (!handled) {
 		var text = (data.getData ? data.getData('text/plain') : '') || '';
 		if (text) {
-			var range = editorRangeAt(at.x, at.y);
+			var range = editorRangeAt(at.x, at.y, w);
 			if (range) {
 				range.deleteContents();
 				range.insertNode(document.createTextNode(text));
@@ -554,47 +735,55 @@ function editorInsertTransfer(data, at) {
 			else {
 				var p = document.createElement('p');
 				p.textContent = text;
-				editorInsert(p, at);
+				editorInsert(p, at, w);
 			}
 			handled = 1;
 		}
 	}
 	if (handled) {
-		editorDirty();
-		editorEmptyState();
+		editorDirty(w);
+		editorEmptyState(w);
 	}
 	return handled;
 }
 
 // ---------------------------------------------------------------- binding
 
-function editor_bound_once() {
-	if (editor_bound) { return; }
-	editor_bound = 1;
+function editor_bound_once(win) {
+	if (editor_document_bound) { return; }
+	editor_document_bound = 1;
 
 	// The grip is one floating handle: it never enters the article, so the
-	// saved markup carries no editor furniture.
+	// saved markup carries no editor furniture. Each window has its own grip;
+	// the pointer shows the one belonging to the article it is over.
 	document.addEventListener('mousemove', function(e) {
-		var area = editorArea();
-		var grip = document.getElementById('editor_block_grip');
-		if (!area || !grip) { return; }
-		if (!area.contains(e.target) || e.target === grip) {
-			if (!editor_drag_block) { grip.style.display = 'none'; }
-			return;
-		}
-		var block = editorBlockOf(e.target);
-		if (!block || block.tagName === 'BR') { return; }
-		editor_grip_block = block;
-		var area_box = area.getBoundingClientRect();
-		var box = block.getBoundingClientRect();
-		grip.style.top = (box.top - area_box.top + area.scrollTop + 2) + 'px';
-		grip.style.display = 'block';
+		var area = (e.target && e.target.closest) ? e.target.closest('.editor_content_area') : null;
+		$('.wind[app="editor"]').each(function() {
+			var w = $(this);
+			var st = editorState(w);
+			var grip = w.find('.editor_block_grip');
+			if (!grip.length) { return; }
+			if (!area || !w[0].contains(area)) {
+				if (!st || !st.dragBlock) { grip.hide(); }
+				return;
+			}
+			if (e.target === grip[0]) { return; }
+			var block = editorBlockOf(e.target, w);
+			if (!block || block.tagName === 'BR') { return; }
+			if (st) { st.gripBlock = block; }
+			var area_box = area.getBoundingClientRect();
+			var box = block.getBoundingClientRect();
+			grip.css('top', (box.top - area_box.top + area.scrollTop + 2) + 'px');
+			grip.show();
+		});
 	});
 
 	document.addEventListener('dragstart', function(e) {
-		var grip = e.target.closest ? e.target.closest('#editor_block_grip') : null;
+		var grip = e.target.closest ? e.target.closest('.editor_block_grip') : null;
 		if (grip) {
-			editor_drag_block = editor_grip_block;
+			var w = editorWind(grip);
+			var st = editorState(w);
+			if (st) { st.dragBlock = st.gripBlock; }
 			if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', 'editor-block'); }
 			return;
 		}
@@ -607,15 +796,20 @@ function editor_bound_once() {
 	}, true);
 
 	document.addEventListener('dragend', function() {
-		editor_drag_block = null;
+		$('.wind[app="editor"]').each(function() {
+			var st = editorState($(this));
+			if (st) { st.dragBlock = null; }
+		});
 		editor_dragged_node = null;
 	});
 
 	$(document).on('dragover', '#editor_content_parent', function(e) {
 		e.preventDefault();
+		var w = editorWind(this);
+		var st = editorStateFor(w);
 		$(this).addClass('editor_is_dropping');
 		if (e.originalEvent && e.originalEvent.dataTransfer) {
-			e.originalEvent.dataTransfer.dropEffect = editor_drag_block ? 'move' : 'copy';
+			e.originalEvent.dataTransfer.dropEffect = st.dragBlock ? 'move' : 'copy';
 		}
 	});
 
@@ -626,39 +820,44 @@ function editor_bound_once() {
 	$(document).on('drop', '#editor_content_parent', function(e) {
 		e.preventDefault();
 		$(this).removeClass('editor_is_dropping');
+		var w = editorWind(this);
+		var st = editorStateFor(w);
 		var event = e.originalEvent || e;
-		var at = editorInsertPoint(event.clientX, event.clientY);
+		var at = editorInsertPoint(event.clientX, event.clientY, w);
 		at.x = event.clientX;
 		at.y = event.clientY;
-		if (editor_drag_block) {
-			var moving = editor_drag_block;
-			editor_drag_block = null;
+		if (st.dragBlock) {
+			var moving = st.dragBlock;
+			st.dragBlock = null;
 			if (!at.block || at.block !== moving) {
-				editorInsert(moving, at);
-				editorDirty();
+				editorInsert(moving, at, w);
+				editorDirty(w);
 			}
 			return;
 		}
-		editorInsertTransfer(event.dataTransfer, at);
+		editorInsertTransfer(event.dataTransfer, at, w);
 	});
 
 	$(document).on('input', '#editor_content_area', function() {
-		editorDirty();
-		editorEmptyState();
-		editorSelectBlock(editorBlockOf(window.getSelection().anchorNode));
+		var w = editorWind(this);
+		editorDirty(w);
+		editorEmptyState(w);
+		editorSelectBlock(editorBlockOf(window.getSelection().anchorNode, w), w);
 	});
 
 	$(document).on('mouseup keyup', '#editor_content_area', function() {
+		var w = editorWind(this);
 		var sel = window.getSelection();
 		if (sel && sel.rangeCount) {
-			editorSelectBlock(editorBlockOf(sel.getRangeAt(0).startContainer));
+			editorSelectBlock(editorBlockOf(sel.getRangeAt(0).startContainer, w), w);
 		}
 	});
 
 	$(document).on('keydown', '#editor_content_area', function(e) {
 		if (!e.altKey) { return; }
 		if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') { return; }
-		var block = editorBlockOf(window.getSelection().anchorNode);
+		var w = editorWind(this);
+		var block = editorBlockOf(window.getSelection().anchorNode, w);
 		if (!block) { return; }
 		e.preventDefault();
 		if (e.key === 'ArrowUp' && block.previousElementSibling) {
@@ -667,34 +866,38 @@ function editor_bound_once() {
 		else if (e.key === 'ArrowDown' && block.nextElementSibling) {
 			block.parentNode.insertBefore(block.nextElementSibling, block);
 		}
-		editorDirty();
+		editorDirty(w);
 		editorFocusBlock(block);
 	});
 
 	$(document).on('click', '.editor_style_button', function() {
-		editorSetBlockStyle($(this).attr('data-block'));
+		editorSetBlockStyle($(this).attr('data-block'), editorWind(this));
 	});
 
 	$(document).on('click', '#editor_add_text', function() {
-		editorAddText();
+		editorAddText(null, editorWind(this));
 	});
 
 	$(document).on('click', '#editor_add_divider', function() {
-		editorAddRule();
-		editorAddText();
+		var w = editorWind(this);
+		editorAddRule(null, w);
+		editorAddText(null, w);
 	});
 
 	$(document).on('click', '#editor_add_media', function(e) {
 		e.preventDefault();
 		// a person asked for media but has nothing to drag: hand them the picker
-		$('#editor_file_picker').trigger('click');
+		var w = editorWind(this);
+		editorSelect(w, '.editor_file_picker').trigger('click');
 	});
 
 	$(document).on('change', '#editor_file_picker', function() {
+		var w = editorWind(this);
+		var st = editorStateFor(w);
 		var files = this.files || [];
-		var at = { block: editor_selected_block, after: true };
+		var at = { block: st.selected, after: true };
 		for (var i = 0; i < files.length; i++) {
-			editorNodeFromFile(files[i], at);
+			editorNodeFromFile(files[i], at, w);
 		}
 		this.value = '';
 	});
@@ -702,6 +905,7 @@ function editor_bound_once() {
 	// A pasted picture (a screenshot is the common one) is media; pasted markup
 	// is kept as words unless it really is a picture.
 	$(document).on('paste', '#editor_content_area', function(e) {
+		var w = editorWind(this);
 		var event = e.originalEvent || e;
 		var data = event.clipboardData;
 		if (!data) { return; }
@@ -714,8 +918,8 @@ function editor_bound_once() {
 			e.preventDefault();
 			var sel = window.getSelection();
 			var at = { block: null, after: true };
-			if (sel && sel.rangeCount) { at.block = editorBlockOf(sel.getRangeAt(0).startContainer); }
-			editorInsertTransfer(data, at);
+			if (sel && sel.rangeCount) { at.block = editorBlockOf(sel.getRangeAt(0).startContainer, w); }
+			editorInsertTransfer(data, at, w);
 			return;
 		}
 		if (data.getData && data.getData('text/html')) {
@@ -727,29 +931,35 @@ function editor_bound_once() {
 	});
 
 	$(document).on('change input', '#editor_category_picker, #editor_status_picker, #editor_timestamp, #editor_warranty', function () {
-		editorDirty();
+		editorDirty(this);
 	});
 
 	$(document).on('change', '#editor_background_colour', function(e) {
-		var target = editor_selected_block || editorArea();
+		var w = editorWind(this);
+		var st = editorStateFor(w);
+		var target = st.selected || editorArea(w);
 		if (target) { $(target).css({ 'background-color': $(this).val() }); }
-		editorDirty();
+		editorDirty(w);
 	});
 
 	$(document).on('change', '#editor_text_colour', function(e) {
-		var target = editor_selected_block || editorArea();
+		var w = editorWind(this);
+		var st = editorStateFor(w);
+		var target = st.selected || editorArea(w);
 		if (target) { $(target).css({ 'color': $(this).val() }); }
-		editorDirty();
+		editorDirty(w);
 	});
 
-	$(document).on('change', '#editor_article_picker', function() {
-		localStorage.setItem('article_uuid', $(this).val());
-		editorMaker();
+	$(document).on('change', '.editor_article_picker', function() {
+		var w = editorWind(this);
+		editorArticleSet(w, $(this).val());
+		editorMaker(undefined, w);
 	});
 
 	$(document).on('click', '#editor_new', function() {
-		localStorage.setItem('article_uuid', 'none');
-		editorMaker('new');
+		var w = editorWind(this);
+		editorArticleSet(w, 'none');
+		editorMaker('new', w);
 	});
 
 	// The window is closed with its own button, so the unsaved guard has to stand
@@ -758,22 +968,33 @@ function editor_bound_once() {
 	// engine as the first.
 	document.addEventListener('click', function(e) {
 		var button = e.target.closest ? e.target.closest('.close_button[app="editor"]') : null;
-		if (!button || !editor_dirty_state) { return; }
-		if (editor_close_armed) { return; }
+		if (!button) { return; }
+		var w = editorWind(button);
+		var st = editorState(w);
+		if (!st || !st.dirty) { return; }
+		if (st.closeArmed) { return; }
 		e.preventDefault();
 		e.stopPropagation();
-		editor_close_armed = 1;
-		$('#editor_save_state')
+		st.closeArmed = 1;
+		editorSelect(w, '.editor_save_state')
 			.text(editorT('Press close again to discard your changes', 'Press close again to discard your changes'))
 			.addClass('editor_save_dirty');
 		setTimeout(function() {
-			editor_close_armed = 0;
-			if (editor_dirty_state) { editorDirty(); }
+			st.closeArmed = 0;
+			if (st.dirty) { editorDirty(w); }
 		}, 3000);
 	}, true);
 
-	$(document).on('click', '#editor_save', function() {
-		var area = editorArea();
+	// the shortcut's own selector names one button; pressing a window makes its
+	// button that one, so Ctrl+S saves the window the person is looking at
+	$(document).on('mousedown', '.wind[app="editor"]', function() {
+		editorClaimSave($(this));
+	});
+
+	$(document).on('click', '.editor_save_button', function() {
+		var w = editorWind(this);
+		var st = editorStateFor(w);
+		var area = editorArea(w);
 		var content = area ? area.innerHTML : '';
 		var headline = area ? area.querySelector('h1, h2, h3') : null;
 		var paragraph = area ? area.querySelector('p') : null;
@@ -787,22 +1008,26 @@ function editor_bound_once() {
 			data: {
 				content: content,
 				title: title,
-				timestamp: $('#editor_timestamp').val(),
-				category: $('#editor_category_picker').val(),
-				text_colour: $('#editor_text_colour').val(),
-				background_colour: $('#editor_background_colour').val(),
-				article_uuid: (localStorage.getItem('article_uuid') || 'none'),
-				status: $('#editor_status_picker').val(),
+				timestamp: editorSelect(w, '.editor_timestamp').val(),
+				category: editorSelect(w, '.editor_category_picker').val(),
+				text_colour: editorSelect(w, '.editor_text_colour').val(),
+				background_colour: editorSelect(w, '.editor_background_colour').val(),
+				article_uuid: (st.article || 'none'),
+				status: editorSelect(w, '.editor_status_picker').val(),
 				scope: localStorage.getItem('scope'),
-				warranty: $('#editor_warranty').val(),
+				warranty: editorSelect(w, '.editor_warranty').val(),
 				image: picture ? picture.getAttribute('src') : '',
 				teaser: paragraph ? paragraph.textContent : ''
 			},
 			success: function(response) {
-				editor_dirty_state = 0;
-				localStorage.setItem('article_uuid', response.uuid);
+				st.dirty = 0;
+				editorArticleSet(w, response.uuid);
 				localStorage.setItem('editor_saved', '1');
-				editorMaker();
+				if (st.id) { localStorage.setItem('editor_saved_' + st.id, '1'); }
+				// a shared key would make another window flash "Saved" on its next
+				// open; when there is more than one, only the per-window key stands
+				if ($('.wind[app="editor"]').length >= 2) { localStorage.removeItem('editor_saved'); }
+				editorMaker(undefined, w);
 			}
 		});
 	});
@@ -811,7 +1036,9 @@ function editor_bound_once() {
 	// clue the old one gave, and it looked the same as a hover.
 	$(document).on('click', '#editor_delete', function() {
 		var button = $(this);
-		var uuid = localStorage.getItem('article_uuid');
+		var w = editorWind(button);
+		var st = editorStateFor(w);
+		var uuid = st.article;
 		if (!button.attr('armed')) {
 			button.attr('armed', 'yes');
 			button.attr('data-label', button.text());
@@ -830,25 +1057,29 @@ function editor_bound_once() {
 			type: 'POST',
 			data: { article_uuid: uuid },
 			success: function() {
-				editor_dirty_state = 0;
-				localStorage.setItem('article_uuid', 'none');
-				editorMaker();
+				st.dirty = 0;
+				editorArticleSet(w, 'none');
+				editorMaker(undefined, w);
 			}
 		});
 	});
 }
 
 function editorDirty() {
-	editor_dirty_state = 1;
-	$('#editor_save_state')
+	var w = editorWindowOr(arguments[0]);
+	var st = editorState(w);
+	if (st) { st.dirty = 1; }
+	editorSelect(w, '.editor_save_state')
 		.text(editorT('Unsaved changes', 'Unsaved changes'))
 		.addClass('editor_save_dirty')
 		.removeClass('editor_save_saved');
 }
 
 function editorSaved() {
-	editor_dirty_state = 0;
-	$('#editor_save_state')
+	var w = editorWindowOr(arguments[0]);
+	var st = editorState(w);
+	if (st) { st.dirty = 0; }
+	editorSelect(w, '.editor_save_state')
 		.text(editorT('Saved', 'Saved'))
 		.addClass('editor_save_saved')
 		.removeClass('editor_save_dirty');

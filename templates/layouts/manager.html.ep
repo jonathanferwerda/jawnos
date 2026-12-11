@@ -41,6 +41,12 @@
 			}
 			var paperboy_url = '<%= $paperboy_url %>';
 			var ws_url = '<%= $ws_url %>';
+			// A watcher page is not a desk: ws_remote marks its socket remote so
+			// the server holds it in $gb::remote_ws, and ws_remote_app keys it to
+			// the one share whose frames it may receive. Both are empty on an
+			// ordinary page, so ordinary pages connect exactly as before.
+			var ws_remote = <%== $ws_remote ? 'true' : 'false' %>;
+			var ws_remote_app = <%== encode_json($ws_remote_app || '') %>;
 			// one socket carries every app when config.json asks for it
 			var ws_multiplex = <%= (&subs::config_reader()->{'ws_multiplex'} ? 'true' : 'false') %>;
 			var mail_ws_url = '<%= $mail_ws_url %>';
@@ -188,8 +194,10 @@
 			var jawnos_app_scripts = <%== encode_json(\%Manager::manager_app_scripts) %>;
 			var jawnos_app_entry = <%== encode_json(\%Manager::manager_app_entry) %>;
 			var jawnos_toggle_apps = <%== encode_json(\%Manager::manager_toggle_apps) %>;
-			// a centre view preloaded into #preload may belong to a lazy app
-			var jawnos_preload_app = <%== encode_json($c->param('app') || '') %>;
+			// a centre view preloaded into #preload may belong to a lazy app. A page
+			// that preloads a window of its own names it in the stash; /manager's
+			// ?app= keeps its old meaning.
+			var jawnos_preload_app = <%== encode_json($c->stash('preload_app') || $c->param('app') || '') %>;
 			// each scheme's window surface, keyed by its manager colour: jawnosApplyInk
 			// reads this so a live scheme change picks the same curated window shade
 			// the server rendered

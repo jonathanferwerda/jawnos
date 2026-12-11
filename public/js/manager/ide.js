@@ -1,45 +1,166 @@
-var ide = {};
+// The IDE as a window, not a page. Everything a person changes here - the
+// unfolded folders, the open files and the active tab, the pane in front, the
+// scroll and the sidebars - belongs to one window, so it is kept under that
+// window's own id. A `.wind` id is unique; every entry point resolves its
+// window from the element it was called on (or `document.currentScript` while
+// the window's template is still parsing) and every query is scoped to it.
+//
+// A few pieces are deliberately house-wide rather than per-window: the file's
+// stored content, the remembered folder/scroll/view settings the server writes
+// so the next open comes back as it was left, and the coding chat's server-side
+// conversation. Those name the record, not the view; two windows reading the
+// same file share the record but keep their own cursor, tab and tree.
 
-var ideSearchTimeout;
+var ideStates = {};
 
-// Which folders are unfolded. This is the single source of truth for the tree's
-// shape: a row is visible when every folder above it is open. It is mirrored in
-// the ide's open_folders setting so the tree returns as it was left, and a
-// folder's children are fetched only when it first unfolds.
-var ideOpen = {};
-var ideSearchActive = false;
-// which pane is showing - the file list or the editor - remembered so a reopen
-// returns to the last one instead of always resetting to the list
-var ideView = 'list';
+// Resolve the `.wind` a node lives in, the one currently parsing its template,
+// or nothing. Never fall back to `$('#ide')`: repeated ids make that the first
+// window on the page.
+function ideWind(el) {
+	var node = null;
+	if (el && el.jquery) { node = el[0] || null; }
+	else if (el && el.nodeType) { node = el; }
+	if (node) {
+		if (node.classList && node.classList.contains('wind')) { return $(node); }
+		var owner = node.closest ? node.closest('.wind') : null;
+		if (owner) { return $(owner); }
+	}
+	var script = document.currentScript;
+	if (script && script.closest) {
+		var own = script.closest('.wind');
+		if (own) { return $(own); }
+	}
+	return $();
+}
 
-function ideOpenInit(list) {
-	ideOpen = {};
+// A selector scoped to the window. Class selectors are used everywhere here,
+// because jQuery resolves a bare `#id` through the document's first match even
+// when the context is an element; two windows repeat those ids on purpose.
+function ideSelect(win, selector) {
+	var w = ideWind(win);
+	return w.length ? w.find(selector) : $();
+}
+
+// The window in front among the IDE windows, for entry points that are handed
+// no element at all (a keyboard shortcut, a restore pass).
+function ideFrontWindow() {
+	var pick = $();
+	var z = -Infinity;
+	$('.wind[app="ide"]').each(function() {
+		var v = $(this);
+		if (typeof jawnosWindowOnScreen === 'function' && !jawnosWindowOnScreen(this)) { return; }
+		var n = parseInt(v.css('z-index'), 10);
+		if (isNaN(n)) { n = 0; }
+		if (!pick.length || n >= z) { z = n; pick = v; }
+	});
+	return pick.length ? pick : $('.wind[app="ide"]').last();
+}
+
+function ideWindowOr(el) {
+	var w = ideWind(el);
+	return w.length ? w : ideFrontWindow();
+}
+
+// The window a server response was rendered into: its `.wind` id is unique, so
+// this is the one lookup that may safely use the id.
+function ideResponseWindow(response) {
+	var html = (response && typeof response === 'object' && response.html) ? response.html : response;
+	var id = '';
+	try {
+		var template = document.createElement('template');
+		template.innerHTML = String(html || '');
+		var kids = template.content.children;
+		for (var i = 0; i < kids.length; i++) {
+			if (kids[i].classList && kids[i].classList.contains('wind')) {
+				id = kids[i].getAttribute('id') || '';
+				break;
+			}
+		}
+	}
+	catch (e) { id = ''; }
+	var found = id ? document.getElementById(id) : null;
+	return found ? $(found) : $();
+}
+
+function ideState(win) {
+	var w = ideWind(win);
+	var id = w.length ? (w.attr('id') || '') : '';
+	if (!id) { return null; }
+	if (!ideStates[id]) {
+		ideStates[id] = {
+			id: id,
+			open: {},
+			searchActive: false,
+			view: 'list',
+			cwd: '',
+			ocwd: '',
+			files: {},
+			listScroll: { x: 0, y: 0 },
+			editorScroll: {},
+			scrollTimer: null,
+			searchTimer: null,
+			bound: 0
+		};
+	}
+	return ideStates[id];
+}
+
+function ideStateFor(win) {
+	var w = ideWindowOr(win);
+	return ideState(w) || {
+		id: '', open: {}, searchActive: false, view: 'list', cwd: '', ocwd: '',
+		files: {}, listScroll: { x: 0, y: 0 }, editorScroll: {}, scrollTimer: null,
+		searchTimer: null, bound: 0
+	};
+}
+
+// The folder this window is working in. The template sets it at boot; a folder
+// change moves it for this window only.
+function ideStateCwd(win, cwd) {
+	var st = ideState(win);
+	if (!st) { return; }
+	st.cwd = cwd || '';
+	st.ocwd = cwd || '';
+}
+
+function ideStateView(win, view) {
+	var st = ideState(win);
+	if (st) { st.view = (view === 'editor') ? 'editor' : 'list'; }
+}
+
+function ideOpenInit(list, win) {
+	var st = ideState(win);
+	if (!st) { return; }
+	st.open = {};
 	if (list && list.length) {
-		for (var i = 0; i < list.length; i++) { ideOpen[list[i]] = true; }
+		for (var i = 0; i < list.length; i++) { st.open[list[i]] = true; }
 	}
 }
 
-function ideRowVisible(location) {
-	if (ideSearchActive || !location) { return true; }
-	var parent = $('.ide_file[type="folder"][file="' + location + '"]');
+function ideRowVisible(location, win) {
+	var st = ideStateFor(win);
+	if (st.searchActive || !location) { return true; }
+	var parent = ideSelect(win, '.ide_file[type="folder"][file="' + location + '"]');
 	if (parent.length < 1) { return true; }
-	if (!ideOpen[location]) { return false; }
-	return ideRowVisible(parent.attr('location'));
+	if (!st.open[location]) { return false; }
+	return ideRowVisible(parent.attr('location'), win);
 }
 
-function ideApplyVisibility() {
-	if (ideSearchActive) { return; }
-	$('.ide_file').each(function() {
+function ideApplyVisibility(win) {
+	var st = ideStateFor(win);
+	if (st.searchActive) { return; }
+	ideSelect(win, '.ide_file').each(function() {
 		var row = $(this);
-		if (ideRowVisible(row.attr('location'))) { row.show(); }
+		if (ideRowVisible(row.attr('location'), win)) { row.show(); }
 		else { row.hide(); }
 	});
 }
 
-function ideFolderSet(file, status, quiet) {
-	if (status == 'open') { ideOpen[file] = true; }
-	else { delete ideOpen[file]; }
-	ideApplyVisibility();
+function ideFolderSet(file, status, quiet, win) {
+	var st = ideStateFor(win);
+	if (status == 'open') { st.open[file] = true; }
+	else { delete st.open[file]; }
+	ideApplyVisibility(win);
 	if (!quiet) {
 		$.ajax({
 			url: '/manager/ide/folder_toggle',
@@ -50,13 +171,16 @@ function ideFolderSet(file, status, quiet) {
 }
 
 function ideFolderExpand(sel, quiet, done) {
+	var win = ideWind(sel);
+	var st = ideState(win);
+	if (!st) { return; }
 	var file = sel.attr('file');
 	sel.attr('status', 'open');
-	idecwd = file;
-	ideFolderSet(file, 'open', quiet);
-	if (sel.attr('loaded') == 'yes' || $('.ide_file[location="' + file + '"]').length > 0) {
+	st.cwd = file;
+	ideFolderSet(file, 'open', quiet, win);
+	if (sel.attr('loaded') == 'yes' || ideSelect(win, '.ide_file[location="' + file + '"]').length > 0) {
 		sel.attr('loaded', 'yes');
-		ideApplyVisibility();
+		ideApplyVisibility(win);
 		if (done) { done(); }
 		return;
 	}
@@ -67,7 +191,7 @@ function ideFolderExpand(sel, quiet, done) {
 		success: function(response) {
 			sel.attr('loaded', 'yes');
 			if (response && response.html) { sel.after(response.html); }
-			ideApplyVisibility();
+			ideApplyVisibility(win);
 			if (done) { done(); }
 		},
 		error: function() { if (done) { done(); } }
@@ -75,23 +199,27 @@ function ideFolderExpand(sel, quiet, done) {
 }
 
 function ideFolderCollapse(sel, quiet) {
+	var win = ideWind(sel);
+	var st = ideState(win);
+	if (!st) { return; }
 	var file = sel.attr('file');
 	var location = sel.attr('location');
 	sel.attr('status', 'closed');
-	idecwd = location || ideocwd;
-	ideFolderSet(file, 'closed', quiet);
+	st.cwd = location || st.ocwd;
+	ideFolderSet(file, 'closed', quiet, win);
 }
 
 // Unfold the remembered folders parent-first, so a child's row exists by the
 // time its own unfold is asked for.
-function ideRestoreFolders() {
-	if (ideSearchActive) { return; }
+function ideRestoreFolders(win) {
+	var st = ideStateFor(win);
+	if (st.searchActive) { return; }
 	var list = [];
-	for (var k in ideOpen) { list.push(k); }
+	for (var k in st.open) { list.push(k); }
 	list.sort(function(a, b) { return a.length - b.length; });
 	(function step(i) {
 		if (i >= list.length) { return; }
-		var sel = $('.ide_file[type="folder"][file="' + list[i] + '"]');
+		var sel = ideSelect(win, '.ide_file[type="folder"][file="' + list[i] + '"]');
 		if (sel.length < 1 || sel.attr('status') == 'open') { step(i + 1); return; }
 		ideFolderExpand(sel, true, function() { step(i + 1); });
 	})(0);
@@ -100,72 +228,90 @@ function ideRestoreFolders() {
 // ---- remembered scroll ---------------------------------------------------
 // The file list's own scroll and each open file's editor scroll come back with
 // the window. Scroll does not bubble, so each element is bound where it is
-// built rather than delegated from the document.
-var ideListScroll = { x: 0, y: 0 };
-var ideEditorScroll = {};
-var ideScrollSaveTimer;
+// built rather than delegated from the document. The copy in hand is per
+// window; the copy the server keeps is house-wide and only seeds the next open.
+var ideScrollStates = {};
 
-function ideScrollInit(list, editor) {
-	ideListScroll = (list && typeof list.x == 'number' && typeof list.y == 'number') ? { x: list.x, y: list.y } : { x: 0, y: 0 };
-	ideEditorScroll = (editor && typeof editor == 'object') ? editor : {};
+function ideScrollBucket(win) {
+	var st = ideStateFor(win);
+	if (!ideScrollStates[st.id]) {
+		ideScrollStates[st.id] = { list: st.listScroll, editor: st.editorScroll, timer: null };
+	}
+	return ideScrollStates[st.id];
 }
 
-function ideScrollPersist() {
-	settingSetter({ app: 'ide', setting: 'list_scroll', value: JSON.stringify(ideListScroll) });
-	settingSetter({ app: 'ide', setting: 'editor_scroll', value: JSON.stringify(ideEditorScroll) });
+function ideScrollInit(list, editor, win) {
+	var st = ideStateFor(win);
+	st.listScroll = (list && typeof list.x == 'number' && typeof list.y == 'number') ? { x: list.x, y: list.y } : { x: 0, y: 0 };
+	st.editorScroll = (editor && typeof editor == 'object') ? editor : {};
+	var bucket = ideScrollBucket(win);
+	bucket.list = st.listScroll;
+	bucket.editor = st.editorScroll;
+	bucket.timer = null;
 }
 
-function ideScrollQueued() {
-	clearTimeout(ideScrollSaveTimer);
-	ideScrollSaveTimer = setTimeout(ideScrollPersist, 700);
+function ideScrollPersist(win) {
+	var st = ideStateFor(win);
+	settingSetter({ app: 'ide', setting: 'list_scroll', value: JSON.stringify(st.listScroll) });
+	settingSetter({ app: 'ide', setting: 'editor_scroll', value: JSON.stringify(st.editorScroll) });
 }
 
-function ideListScrollApply() {
-	var l = $('#ide_list');
-	if (l.length) { l.scrollTop(ideListScroll.y || 0).scrollLeft(ideListScroll.x || 0); }
+function ideScrollQueued(win) {
+	var bucket = ideScrollBucket(win);
+	clearTimeout(bucket.timer);
+	bucket.timer = setTimeout(function() { ideScrollPersist(win); }, 700);
 }
 
-function ideEditorScrollCapture() {
-	var c = $('#ide_content');
+function ideListScrollApply(win) {
+	var st = ideStateFor(win);
+	var l = ideSelect(win, '.ide_list');
+	if (l.length) { l.scrollTop(st.listScroll.y || 0).scrollLeft(st.listScroll.x || 0); }
+}
+
+function ideEditorScrollCapture(win) {
+	var st = ideStateFor(win);
+	var c = ideSelect(win, '.ide_content');
 	var f = c.attr('file');
 	if (!f) { return; }
-	ideEditorScroll[f] = { x: c.scrollLeft() || 0, y: c.scrollTop() || 0 };
+	st.editorScroll[f] = { x: c.scrollLeft() || 0, y: c.scrollTop() || 0 };
 }
 
 // the editor is often still hidden when a file is chosen (the list is showing),
 // and a hidden box has no scroll to set - so this runs again once it is shown
-function ideEditorScrollApply(file) {
+function ideEditorScrollApply(file, win) {
 	if (!file) { return; }
-	var s = ideEditorScroll[file];
+	var st = ideStateFor(win);
+	var s = st.editorScroll[file];
 	if (!s) { return; }
-	var c = $('#ide_content');
+	var c = ideSelect(win, '.ide_content');
 	c.scrollTop(s.y || 0).scrollLeft(s.x || 0);
-	if (typeof ideCodeScroll == 'function') { ideCodeScroll(); }
+	if (typeof ideCodeScroll == 'function') { ideCodeScroll(win); }
 }
 
-function ideScrollBind() {
-	var list = document.getElementById('ide_list');
-	var content = document.getElementById('ide_content');
+function ideScrollBind(win) {
+	var list = ideSelect(win, '.ide_list')[0];
+	var content = ideSelect(win, '.ide_content')[0];
 	if (list && !list.ide_scroll_bound) {
 		list.ide_scroll_bound = 1;
 		list.addEventListener('scroll', function() {
-			ideListScroll = { x: list.scrollLeft || 0, y: list.scrollTop || 0 };
-			ideScrollQueued();
+			var st = ideStateFor(win);
+			st.listScroll = { x: list.scrollLeft || 0, y: list.scrollTop || 0 };
+			ideScrollQueued(win);
 		});
 	}
 	if (content && !content.ide_scroll_bound) {
 		content.ide_scroll_bound = 1;
 		content.addEventListener('scroll', function() {
-			ideEditorScrollCapture();
-			ideScrollQueued();
+			ideEditorScrollCapture(win);
+			ideScrollQueued(win);
 		});
 	}
 }
 
 // ---- sidebar ------------------------------------------------------------
 // The file tree is a sidebar on a wide window and the whole pane on a phone.
-// The menu button hides it on a computer and opens it on a phone; the choice is
-// remembered per browser, so the next visit opens the way this one was left.
+// The menu button hides it on a computer and opens it on a phone. The choice is
+// remembered per browser as a starting point; each window then keeps its own.
 function ideSidebarStored() {
 	try {
 		var v = localStorage.getItem('ide_sidebar_files');
@@ -178,85 +324,95 @@ function ideSidebarNarrow() {
 	return (window.innerWidth || 0) <= 760;
 }
 
-function ideSidebarOpen() {
-	return ($('#ide').attr('data-ide-sidebar') || '') === 'open';
+function ideRoot(win) {
+	return ideSelect(win, '.ide_root').first();
 }
 
-function ideSidebarSet(open) {
+function ideSidebarOpen(win) {
+	return (ideRoot(win).attr('data-ide-sidebar') || '') === 'open';
+}
+
+function ideSidebarSet(open, win) {
 	open = !!open;
-	$('#ide').attr('data-ide-sidebar', open ? 'open' : 'closed');
+	ideRoot(win).attr('data-ide-sidebar', open ? 'open' : 'closed');
 	try { localStorage.setItem('ide_sidebar_files', open ? 'open' : 'closed'); } catch (e) { /* remembering is a nicety */ }
-	if (open) { ideListScrollApply(); }
+	if (open) { ideListScrollApply(win); }
 }
 
-function ideSidebarToggle() {
-	if (typeof ideAgentSidebarToggle === 'function' && $('#ide_agent').length) { ideAgentSidebarToggle(); return; }
-	ideSidebarSet(!ideSidebarOpen());
+function ideSidebarToggle(win) {
+	if (typeof ideAgentSidebarToggle === 'function' && ideSelect(win, '.ide_agent_root').length) { ideAgentSidebarToggle(win); return; }
+	ideSidebarSet(!ideSidebarOpen(win), win);
 }
 
-function ideSidebarInit() {
+function ideSidebarInit(win) {
 	var stored = ideSidebarStored();
 	var open = stored ? (stored === 'open') : !ideSidebarNarrow();
-	$('#ide').attr('data-ide-sidebar', open ? 'open' : 'closed');
+	ideRoot(win).attr('data-ide-sidebar', open ? 'open' : 'closed');
 }
 
-function ideViewShow(which) {
+function ideViewShow(which, win) {
 	// Both panes are in the DOM; the sidebar state decides which is visible.
 	// A phone shows one at a time, a computer shows both unless the tree is hidden.
 	if (which == 'editor') {
-		if (ideSidebarNarrow()) { ideSidebarSet(false); }
-		ideEditorScrollApply($('#ide_content').attr('file'));
+		if (ideSidebarNarrow()) { ideSidebarSet(false, win); }
+		ideEditorScrollApply(ideSelect(win, '.ide_content').attr('file'), win);
 	}
 	else {
-		ideSidebarSet(true);
-		ideListScrollApply();
+		ideSidebarSet(true, win);
+		ideListScrollApply(win);
 	}
 }
 
-function ideViewChoose(which) {
-	ideViewShow(which);
-	if (ideView != which) {
-		ideView = which;
+function ideViewChoose(which, win) {
+	ideViewShow(which, win);
+	var st = ideStateFor(win);
+	if (st.view != which) {
+		st.view = which;
+		// the server's settings name the pane to come back to; it is house-wide,
+		// so the last window to choose owns the next open, not this click
 		settingSetter({ app: 'ide', setting: 'view', value: which });
 	}
 }
 
 // one move in: the words and the file they belong to, so the colours and the
 // caret can never disagree about what is open
-function ideContentSet(text, file) {
-	ideEditorScrollCapture();
-	var c = $('#ide_content');
+function ideContentSet(text, file, win) {
+	var w = ideWindowOr(win);
+	ideEditorScrollCapture(w);
+	var c = ideSelect(w, '.ide_content');
 	c.val(text).attr('file', file || '');
-	ideCodeRefresh();
-	ideEditorScrollApply(file || '');
+	if (typeof ideCodeRefresh == 'function') { ideCodeRefresh(w); }
+	ideEditorScrollApply(file || '', w);
 }
 
 
 
 $(document).on('click', '#ide_toggle', function() {
-	ideFolderSelector();
+	ideFolderSelector(undefined, undefined, ideWindowOr(this));
 });
 
 $(document).on('click', '#ide_hamburger', function() {
-	ideSidebarToggle();
+	ideSidebarToggle(ideWindowOr(this));
 });
 
 $(document).on('click', '.ide_file', function(e) {
 	if (!$(e.target).hasClass('ide_file_delete')) { 
 		var sel = $(this);
+		var win = ideWindowOr(sel);
 		var file = sel.attr('file');
 		var status = sel.attr('status');
 		var location = sel.attr('location');
+		var st = ideStateFor(win);
 		if (sel.attr('type') == 'folder') {
-			if (ideSearchActive) {
+			if (st.searchActive) {
 				// search already drew the whole matching tree; a folder just folds
 				// its branch
 				if (status == 'closed') {
-					$('.ide_file[location="' + file + '"]').show();
+					ideSelect(win, '.ide_file[location="' + file + '"]').show();
 					sel.attr('status','open');
 				}
 				else {
-					$('.ide_file[location="' + file + '"]').hide();
+					ideSelect(win, '.ide_file[location="' + file + '"]').hide();
 					sel.attr('status','closed');
 				}
 			}
@@ -271,7 +427,8 @@ $(document).on('click', '.ide_file', function(e) {
 			ideFileOpen({
 				sel: sel,
 				file: file,
-				location: location
+				location: location,
+				win: win
 			});
 		}
 	}
@@ -283,7 +440,11 @@ function ideFileOpen(data) {
 	var location = data['location'];
 	var timestamp = Date.now();
 	var file = data['file'];
-	$('.ide_sidebar[status="active"]').attr('status', 'closed');
+	var win = data['win'] ? ideWind(data['win']) : (sel ? ideWind(sel) : ideFrontWindow());
+	if (!win.length) { return; }
+	var st = ideState(win);
+	if (!st) { return; }
+	ideSelect(win, '.ide_sidebar[status="active"]').attr('status', 'closed');
 	console.log('ide file open');
 	$.ajax({
 		url: '/manager/ide/file_open',
@@ -309,21 +470,22 @@ function ideFileOpen(data) {
 				}
 			}
 			else {
-				$('.ide_tab.active').removeClass('active');
-				if ($('.ide_tab[file="' + file + '"]').length >= 1) {
-					$('.ide_tab[file="' + file + '"]').addClass('active');
+				ideSelect(win, '.ide_tab.active').removeClass('active');
+				if (ideSelect(win, '.ide_tab[file="' + file + '"]').length >= 1) {
+					ideSelect(win, '.ide_tab[file="' + file + '"]').addClass('active');
 				}
 				else {
-					$('#ide_navbar').append(response['tab']);
+					ideSelect(win, '.ide_navbar').append(response['tab']);
 				}
-				$('#ide_main_window');
-				ideContentSet(response.content, response['file']);
+				ideContentSet(response.content, response['file'], win);
 				if (sel) {
 					sel.attr('status', 'active');
 				}
-				ide[response['file']] = response;
+				st.files[response['file']] = response;
+				// the server's active_tab names the file a future open should restore;
+				// two windows share that one record, not this window's tab strip
 				settingSetter({ 'app': 'ide', 'setting': 'active_tab', 'value': file });
-				ideViewChoose('editor');
+				ideViewChoose('editor', win);
 			}
 		}
 	});
@@ -331,11 +493,12 @@ function ideFileOpen(data) {
 
 $(document).on('change', '#ide_folder_selector', function() {
 	var folder = $(this).val();
-	ideFolderSelector(folder);
+	ideFolderSelector(folder, undefined, ideWindowOr(this));
 });
 
-function ideFolderSelector(folder,search) {
+function ideFolderSelector(folder, search, win) {
 	var timestamp = Date.now();
+	var source = ideWind(win);
 
 	$.ajax({
 		url: '/manager/ide/folder_selector',
@@ -343,38 +506,49 @@ function ideFolderSelector(folder,search) {
 		data: { folder: folder, timestamp: timestamp, search: search },
 		success: function(response) {
 			windowMaker(response.html);
-			ideSearchActive = ($('#ide_search').val() || '') !== '';
-			ideOpenInit(response.open_folders);
-			ideTabPopulator(response);
-			ideScrollBind();
-			ideRestoreFolders();
+			var w = ideResponseWindow(response);
+			if (!w.length) { w = source; }
+			if (!w.length) { w = ideFrontWindow(); }
+			if (!w.length) { return; }
+			var st = ideState(w);
+			if (!st) { return; }
+			st.searchActive = (ideSelect(w, '.ide_search').val() || '') !== '';
+			ideOpenInit(response.open_folders, w);
+			ideTabPopulator(response, w);
+			ideScrollBind(w);
+			ideRestoreFolders(w);
 			// a search or a chosen root shows the list; a plain open returns to
 			// whichever pane was last up
-			if ((typeof folder != 'undefined' && folder !== '') || ideSearchActive) { ideViewChoose('list'); }
-			else { ideViewShow(ideView); }
+			if ((typeof folder != 'undefined' && folder !== '') || st.searchActive) { ideViewChoose('list', w); }
+			else { ideViewShow(st.view, w); }
 		}
 	});
 }
 
-function ideTabPopulator(response) {
+function ideTabPopulator(response, win) {
+	var w = win ? ideWind(win) : ideResponseWindow(response);
+	var st = ideState(w);
+	if (!st) { return; }
 	$.each(response.tabs, function(i,v) {
 		// keep the tab's content in hand before asking the tab to settle: the file
 		// row for it may not be on screen yet (a lazy tree has to unfold to it)
-		ide[v.file] = v;
+		st.files[v.file] = v;
 		if (response.settings.active_tab == i) {
-			$('.ide_tab[file="' + v.file + '"]').trigger('click');
+			ideSelect(w, '.ide_tab[file="' + v.file + '"]').trigger('click');
 		}
 	});
 }
 
 $(document).on('keyup', '#ide_search', function(e) {
+	var win = ideWindowOr(this);
 	var search = $(this).val();
-	var folder = $('#ide_folder_selector').val();
+	var folder = ideSelect(win, '.ide_folder_selector').val();
 	var timestamp = Date.now();
-	clearInterval(ideSearchTimeout);
+	var st = ideStateFor(win);
+	clearInterval(st.searchTimer);
 	if (e.keyCode == 13) {
-		ideFolderSelector(folder,search);
-		$('#ide_search').focus();
+		ideFolderSelector(folder, search, win);
+		ideSelect(win, '.ide_search').focus();
 
 	}
 });
@@ -382,6 +556,7 @@ $(document).on('keyup', '#ide_search', function(e) {
 $(document).on('click', '.ide_file_delete', function() {
 
 	var b = $(this);
+	var win = ideWindowOr(b);
 	var armed = b.attr('armed');
 	var file = b.attr('file');
 	var type = b.attr('type');
@@ -393,8 +568,8 @@ $(document).on('click', '.ide_file_delete', function() {
 			data: { file: file, type: type },
 			success: function(response) {
 				if (response.file) {
-					$('.ide_close_tab[file="' + file + '"]').trigger('click');
-					$('.ide_file[file="' + file + '"]').remove();
+					ideSelect(win, '.ide_close_tab[file="' + file + '"]').trigger('click');
+					ideSelect(win, '.ide_file[file="' + file + '"]').remove();
 				}
 			}
 		});
@@ -414,20 +589,26 @@ $(document).on('click', '.ide_file_delete', function() {
 // input, not keyup: a paste belongs to the file just as much as a keystroke,
 // and the tab written by the keydown below never sees a keyup of its own
 $(document).on('input', '#ide_content', function() {
+	var win = ideWindowOr(this);
+	var st = ideStateFor(win);
 	var t = $(this).val();
 	var file = $(this).attr('file');
-	if (typeof ide[file] != "undefined") {
-		ide[file]["content"] = t;
+	if (typeof st.files[file] != "undefined") {
+		st.files[file]["content"] = t;
 	}
 });
 
 $(document).on('click', '#ide_new', function() {
-	jawnosAlert('<h1>Gonna make a new file!</h1><h4>Folder: ' + idecwd + '</h4><input id="ide_new_file_namer"><button id="ide_new_file_create" class="hover">Create</button>');
+	var win = ideWindowOr(this);
+	var st = ideStateFor(win);
+	jawnosAlert('<h1>Gonna make a new file!</h1><h4>Folder: ' + st.cwd + '</h4><input id="ide_new_file_namer"><button id="ide_new_file_create" class="hover">Create</button>');
 });
 
 $(document).on('click', '#ide_new_file_create', function() {
+	var win = ideFrontWindow();
+	var st = ideStateFor(win);
 	var file = $('#ide_new_file_namer').val();
-	var filename = idecwd + '/' + file;
+	var filename = st.cwd + '/' + file;
 	var timestamp = Date.now();
 	$.ajax({ 
 		url: '/manager/ide/file_create',
@@ -435,11 +616,11 @@ $(document).on('click', '#ide_new_file_create', function() {
 		data: { filename: filename, timestamp: timestamp },
 		success: function(response) {
 			jawnosAlertClose();
-			ideFolderSelector(idecwd);
+			ideFolderSelector(st.cwd, undefined, win);
 			var openerAttempts = 0;
 			var opener = setInterval(function() {
 				openerAttempts++;
-				var f = $('.ide_file[location="' + idecwd + '"][file="' + filename + '"]');
+				var f = ideSelect(win, '.ide_file[location="' + st.cwd + '"][file="' + filename + '"]');
 				if (f.length > 0) {
 					f.trigger('click');
 					clearInterval(opener);
@@ -476,8 +657,15 @@ function ideSaveFile(file, content, done) {
 // Save the open file. With no file open there is nothing to write to, so ask
 // for a name and put the editor's words there in the folder on screen.
 function ideSave(button) {
-	var content = $('#ide_content').val();
-	var file = $('#ide_content').attr('file');
+	// a shortcut is handed no element of its own, and `#ide_save` names the
+	// first save button on the page: save the window in front, which is the one
+	// the shortcut was pressed in
+	var win = ideFrontWindow();
+	if (!win.length && button && button.length) { win = ideWind(button); }
+	var st = ideStateFor(win);
+	var idecwd = st.cwd;
+	var content = ideSelect(win, '.ide_content').val();
+	var file = ideSelect(win, '.ide_content').attr('file');
 	if (!file) {
 		jawnosPrompt(jawnosT('File name'), '', function (name) {
 			if (!name) { return; }
@@ -498,24 +686,30 @@ $(document).on('click', '#ide_save', function() {
 
 $(document).on('click', '.ide_tab', function(e) {
 
+	var win = ideWindowOr(this);
+	var st = ideStateFor(win);
 	var file = $(this).attr('file');
 	if ($(e.target).hasClass('ide_close_tab')) {
 		return;
 	}
-	if (typeof ide[file] != "undefined") {
-		ideContentSet(ide[file]["content"], ide[file]['file']);
+	if (typeof st.files[file] != "undefined") {
+		ideContentSet(st.files[file]["content"], st.files[file]['file'], win);
 	}
 	else {
-		$('.ide_file[file="' + file + '"]').trigger('click');
+		ideSelect(win, '.ide_file[file="' + file + '"]').trigger('click');
 	}
-	$('.ide_tab.active').removeClass('active');
+	ideSelect(win, '.ide_tab.active').removeClass('active');
 	$(this).addClass('active');
+	// the server remembers the active tab for the next open; it is one record,
+	// shared by every window, not this window's strip
 	settingSetter({ 'app': 'ide', 'setting': 'active_tab', 'value': file });
 });
 
 $(document).on('click', '.ide_close_tab', function(e) {
 	var timestamp = Date.now();
 	var b = $(this);
+	var win = ideWindowOr(b);
+	var st = ideStateFor(win);
 	var t = b.closest('.ide_tab');
 	var closing_file = t.attr('file');
 	if (t.hasClass('active')) {
@@ -526,14 +720,14 @@ $(document).on('click', '.ide_close_tab', function(e) {
 		}
 		if (p.length >= 1) {
 			p.addClass('active');
-			ideContentSet(ide[p.attr('file')]["content"], ide[p.attr('file')]['file']);
+			ideContentSet(st.files[p.attr('file')]["content"], st.files[p.attr('file')]['file'], win);
 		}
 		else {
-			ideContentSet('', '');
+			ideContentSet('', '', win);
 		}
 	}
 	t.remove();
-	delete ide[b.attr('file')];
+	delete st.files[b.attr('file')];
 	$.ajax({
 		url: '/manager/ide/file_close',
 		type: 'POST',
@@ -541,8 +735,3 @@ $(document).on('click', '.ide_close_tab', function(e) {
 		success: function(response) {}
 	});
 });
-
-
-
-
-

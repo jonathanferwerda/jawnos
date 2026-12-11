@@ -768,10 +768,12 @@ sub basemap_newest {
 # The intro, intro_job and subtitle_job cache rows are shared across devices:
 # the Minion/detached runner, the HTTP player and a phone all read the same
 # progress row, so a reload, a tree restart or another window still sees a run.
-# Every other cache context stays on its device.
+# window_share is shared for the same reason: the host announces a share from
+# one device and the guest's input POST may arrive from another, so neither may
+# filter the row by its own device.
 sub cache_context_shared {
 	my $context = shift;
-	return (($context // '') =~ /^(?:intro(?:_job)?|subtitle_job)$/) ? 1 : 0;
+	return (($context // '') =~ /^(?:intro(?:_job)?|subtitle_job|window_share)$/) ? 1 : 0;
 }
 
 

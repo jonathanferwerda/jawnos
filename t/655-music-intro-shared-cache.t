@@ -1,7 +1,7 @@
 # tests-for: lib/JawnOS/Domain/File.pm
-# covers:    The intro/intro_job cache contexts are shared across devices, so
-#            the Minion detector, the HTTP player and a phone all read the same
-#            row; every other cache context stays on its device.
+# covers:    The intro/intro_job and window_share cache contexts are shared across
+#            devices, so the Minion detector, the HTTP player and a phone all read
+#            the same row; every other cache context stays on its device.
 
 use strict;
 use warnings;
@@ -57,6 +57,8 @@ is($intro->{'ok'}, 1, 'and carries its value');
 ok(!exists $queries[-1]{'params'}{'device'}, 'the intro read asks every device');
 subs::cache_get({ app => 'music', context => 'subtitle_job', subcontext => 'key' });
 ok(!exists $queries[-1]{'params'}{'device'}, 'the subtitle job read asks every device');
+subs::cache_get({ app => '__president', context => 'window_share', subcontext => 'key' });
+ok(!exists $queries[-1]{'params'}{'device'}, 'the shared-window read asks every device');
 
 subs::cache_get({ app => 'music', context => 'file_information', subcontext => 'key' });
 is($queries[-1]{'params'}{'device'}, 'computer', 'another context stays on this device');
@@ -70,6 +72,8 @@ ok(!exists $queries[-1]{'params'}{'device'}, 'and the lookup is not device-scope
 subs::cache_set({ app => 'music', context => 'subtitle_job', subcontext => 'key', warranty => '-2h' }, { a => 1 });
 ok(!exists $inserts[-1]{'device'}, 'a new subtitle job row has no device');
 ok(!exists $queries[-1]{'params'}{'device'}, 'and its lookup is not device-scoped');
+subs::cache_set({ app => '__president', context => 'window_share', subcontext => 'key', warranty => '-2h' }, { host => 'tab' });
+ok(!exists $inserts[-1]{'device'}, 'a new shared-window row has no device');
 
 # --- update -----------------------------------------------------------------
 @queries = ();
@@ -89,7 +93,7 @@ is($deletes[-1]{'device'}, 'computer', 'another context deletes only this device
 # --- the source contract ----------------------------------------------------
 my $file = read_file("$root/lib/JawnOS/Domain/File.pm");
 like($file, qr/sub cache_context_shared/, 'the shared-context helper exists');
-like($file, qr/\^\(\?:intro\(\?:_job\)\?\|subtitle_job\)\$/, 'it names the intro and subtitle job contexts');
+like($file, qr/\^\(\?:intro\(\?:_job\)\?\|subtitle_job\|window_share\)\$/, 'it names the intro, subtitle job and shared-window contexts');
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 like($loader, qr/cache_context_shared/, 'and the helper is in the domain map');
 

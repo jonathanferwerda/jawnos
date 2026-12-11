@@ -73,30 +73,43 @@ function jawnosWorkspaceWindowTag(win, id) {
 	return id;
 }
 
-// The saved record for a window being restored. A Terminal session or a Folders
-// window is one of several of its app and was saved under its own instance;
-// every other app has one record under its name.
-function jawnosWorkspaceStoredRecord(all, win) {
+// The saved record for a window being restored. The app, its instance (if it is
+// one of several) and the desk together name the record; a record from an older
+// build is matched by app and desk.
+function jawnosWorkspaceStoredRecord(all, win, desk) {
 	var app = win.attr('app') || '';
 	var instance = win.attr('data-terminal-id') || win.attr('data-window-id') || '';
-	return (instance ? all[app + '|' + instance] : null) || all[app] || {};
+	desk = desk || win.attr('workspace') || '';
+	var exact = all[app + '|' + instance + '|' + desk];
+	if (exact) { return exact; }
+	var found = null;
+	$.each(all, function (k, v) {
+		if (!v || v.type != 'window') { return; }
+		if ((v.app || String(k).split('|')[0]) != app) { return; }
+		if (desk && (v.workspace || '') && v.workspace != desk) { return; }
+		if (instance && (v.terminal_id || v.window_id || '') && (v.terminal_id || v.window_id) != instance) { return; }
+		found = v;
+	});
+	return found || {};
 }
 
 // Read the saved record for a window that is being restored. A window opened
 // for the first time has none and takes the desk in front; a saved one carries
 // its desk and its pile, including a legacy main-desk stack that has to be
 // lifted to the desk it is restored into.
-function jawnosWorkspaceWindowNew(win) {
+function jawnosWorkspaceWindowNew(win, desk) {
 	win = (win && win.jquery) ? win : $(win);
 	if (!win.length) { return; }
 	var stored = {};
 	try {
 		var all = JSON.parse(sessionStorage.getItem('window_storage') || '{}') || {};
-		stored = jawnosWorkspaceStoredRecord(all, win);
+		stored = jawnosWorkspaceStoredRecord(all, win, desk);
 	}
 	catch (e) { stored = {}; }
 	var set = jawnosWorkspaceIdsFrom(stored.workspaces);
-	var id = stored.workspace || jawnosWorkspaceActiveId();
+	// The desk this render was for is the truth; the record's own desk is the
+	// fallback for an older save.
+	var id = desk || stored.workspace || jawnosWorkspaceActiveId();
 	// A restored set is the truth: the primary is one of its desks.
 	if (set && $.inArray(String(id), set) < 0) { id = set[0]; }
 	if (stored.stack !== undefined && stored.stack !== null && stored.stack !== ''
@@ -337,7 +350,7 @@ function jawnosWorkspaceRoster(deskId) {
 		var terminal_id = win.attr('data-terminal-id') || '';
 		var window_id = win.attr('data-window-id') || '';
 		var title = $.trim(win.find('.name_text').first().text() || '');
-		list.push({
+		var entry = {
 			key: app + '|' + (terminal_id || window_id || ''),
 			app: app,
 			terminal_id: terminal_id,
@@ -345,7 +358,12 @@ function jawnosWorkspaceRoster(deskId) {
 			title: title.slice(0, 80),
 			visible: win.hasClass('jawnos_ws_away') ? (win.attr('ws_visible') || 'no') : (win.is(':visible') ? 'yes' : 'no'),
 			size: (win.attr('view') == 'max' || win.find('.restore_button').is(':visible')) ? 'max' : 'normal'
-		});
+		};
+		// A window this machine is beaming carries its live-view invite, so a
+		// guest's remote tile can open the picture instead of this machine's Manager.
+		var share = (typeof jawnosWindowShareFor == 'function') ? jawnosWindowShareFor(win.attr('id')) : null;
+		if (share) { entry.share = share.share; entry.share_url = share.url; }
+		list.push(entry);
 	});
 	return list;
 }

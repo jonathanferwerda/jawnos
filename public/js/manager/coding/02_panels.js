@@ -173,7 +173,7 @@ function codingChatOpenConversation(name) {
 }
 
 $(document).on('click', '.coding_chat_new', function () {
-	codingChatSpawn($(this).closest('.coding_chat').attr('mount'));
+	codingChatSpawn($(this).closest('.coding_chat'));
 });
 $(document).on('mousedown', '.coding_chat', function () {
 	// clicked or grabbed, the panel comes forward - several agents, one stack
@@ -933,14 +933,14 @@ codingChatReattach = function (panel) {
 				cache: false,
 				data: { conversation: conv, host: panel.data('coding_host') || 'local' },
 				success: function (r) {
-					var p = codingChatPanel(mount);
+					var p = codingChatPanel(panel);
 					if (!p.length || !r || r.state !== 'awaiting_approval') { return; }
 					var run = parseInt(r.run, 10) || parseInt(p.data('coding_run'), 10) || 0;
 					if (!run) { return; }
 					p.data('coding_run', run);
 					p.data('coding_running', 1);
 					codingChatRunning(p);
-					codingChatPoll(mount, run);
+					codingChatPoll(p, run);
 				}
 			});
 		}
@@ -1089,12 +1089,12 @@ function jawnosCodingRunPushed(id, conversation, frame) {
 		var wait = panel.data('coding_push_timer');
 		if (wait) { clearTimeout(wait); }
 		panel.data('coding_push_timer', setTimeout(function () {
-			var p = codingChatPanel(mount);
+			var p = codingChatPanel(panel);
 			if (!p.length) { return; }
 			p.removeData('coding_push_timer');
 			if ((parseInt(p.data('coding_run'), 10) || 0) !== run) { return; }
 			if (!p.data('coding_poll_timer')) { return; }
-			codingChatPoll(mount, run);
+			codingChatPoll(p, run);
 		}, 120));
 	});
 }

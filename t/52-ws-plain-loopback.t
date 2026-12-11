@@ -56,7 +56,7 @@ like($manager, qr/return 'wss:\/\/' \. \$host \. ':' \. \$ENV\{'PORT_MSG'\} \. \
 my @local = ($manager =~ /'wss:\/\/' \. \$c->req->url->base->host/g);
 is(scalar @local, 0, 'no page builds a wss URL by hand for itself');
 my @calls = ($manager =~ /&ws_url_for\(\$c, '\/(?:manager|mail|observer)\/ws'\)/g);
-is(scalar @calls, 10, 'the three socket URLs are built at all five pages');
+is(scalar @calls, 13, 'the three socket URLs are built at all six pages');
 my @auths = ($manager =~ /^\t&ws_plain_auth\(\$c\);/mg);
 is(scalar @auths, 3, 'the mail, manager and observer sockets accept the token');
 

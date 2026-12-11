@@ -1106,6 +1106,18 @@ sub ticket_peer_signatorial($c) {
 	return &subs::peer_verify($c, $rm) ? $sig : '';
 }
 
+# A ticket's redirect can name one local manager path to open after the pass
+# is accepted: the per-window live view is reached that way. The value is a path
+# only - never a scheme, a host or a protocol-relative `//` - so a crafted ticket
+# cannot turn the box-office door into an open redirect. Both the mint and the
+# redirect check it, because the URL is the visitor's to edit.
+sub window_share_next_ok($value) {
+	return 0 unless defined $value && length $value;
+	return 0 unless length($value) <= 2048;
+	return 0 if $value =~ /[\x00-\x20\x7f\\]/;
+	return $value =~ m{\A/manager/(?![/\\])[A-Za-z0-9._~%/?=&:@+\-]*\z} ? 1 : 0;
+}
+
 sub qrcode_generator($params) {
 	my $timestamp = $params->{'timestamp'} || &subs::rightNow();
 	my $app = $params->{'app'};
@@ -1151,6 +1163,11 @@ sub qrcode_generator($params) {
 		$domain = '127.0.0.1';
 	}
 	else {
+		# A caller that does not name a network device (the in-page invitation)
+		# wants the house's own domain, which is the address a guest on another
+		# machine can actually open.
+		$nic = &subs::config_reader()->{'domain'} unless defined $nic && length $nic;
+		$nic = &subs::local_domain() unless defined $nic && length $nic;
 		if ($nic eq &subs::config_reader()->{'domain'}) {
 			$domain = $nic;
 		}
@@ -1164,6 +1181,12 @@ sub qrcode_generator($params) {
 		$port = 443;
 	}
 	my $url = 'https://' . $domain . ':' . $ENV{'PORT_DOCK'} . '/box_office/' . $sj->{'uuid'} . '?s=' . $secret;
+	# A caller may ask the pass to land on one local manager path (the shared
+	# window viewer). A value that is not a plain /manager/ path is dropped, so a
+	# ticket URL never carries an open redirect.
+	my $next = $params->{'next'} || '';
+	$url .= (($url =~ /\?/) ? '&' : '?') . 'next=' . url_escape($next)
+		if &window_share_next_ok($next);
 	$warranty = $warranty || &subs::setting_grabber({ app => 'box_office', setting => 'warranty' });
 	# the issue form's warranty box is a choice about this ticket, not a new
 	# house default; a request minted in the background must not move it

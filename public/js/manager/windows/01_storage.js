@@ -51,7 +51,10 @@ function windowSaver(skip_act) {
 		// (a Terminal session, a second Folders window): then its own instance keeps
 		// the records apart, so every desk's windows can come back on a reload.
 		var instance = $(v).attr('data-terminal-id') || $(v).attr('data-window-id') || '';
-		var storage_key = instance ? (app + '|' + instance) : app;
+		// The desk is part of the key, so each desk's copy of a single-window app
+		// has its own record and they cannot overwrite one another.
+		var storage_desk = $(v).attr('workspace') || ((typeof jawnosWorkspaceActiveId == 'function') ? jawnosWorkspaceActiveId() : '');
+		var storage_key = app + '|' + instance + '|' + storage_desk;
 		var shown_on = (typeof jawnosWorkspaceWindowIds == 'function') ? jawnosWorkspaceWindowIds($(v)) : null;
 		storage[storage_key] = {
 			type: 'window',
@@ -207,16 +210,25 @@ function windowRetriever(saved) {
 	// still carry one plain record from a build that saved only the last of them;
 	// drop that record rather than restore a duplicate of a window already coming.
 	var instance_apps = {};
+	var desk_keys = {};
 	$.each(storage, function(i,v) {
-		if (v.type == 'window' && String(i).indexOf('|') >= 0) { instance_apps[v.app || String(i).split('|')[0]] = true; }
+		if (v.type != 'window') { return; }
+		var k = String(i);
+		var parts = k.split('|');
+		if (parts.length >= 3) { desk_keys[parts[0] + '|' + parts[1]] = true; }
+		if (k.indexOf('|') >= 0) { instance_apps[v.app || parts[0]] = true; }
 	});
 	$.each(storage, function(i,v) {
 		if (v.type != 'window') { return; }
 		var key = String(i);
+		var parts = key.split('|');
+		// An old app|instance record (two segments) is superseded by the same
+		// app|instance|desk record; restoring both would double the window.
+		if (parts.length < 3 && desk_keys[parts[0] + '|' + (parts[1] || '')]) { return; }
 		if (key.indexOf('|') < 0 && instance_apps[key]) { return; }
 		// A record saved under an instance key names its app itself; a plain one
 		// is keyed by the app. Either way the app, not the key, opens the window.
-		restoring.push({ app: v.app || key.split('|')[0], v: v });
+		restoring.push({ app: v.app || parts[0], v: v });
 	});
 	restoring.sort(function(a, b) {
 		var sa = String(a.v.stack || '0');
@@ -320,19 +332,20 @@ function appWindowOpenerNow(i,timestamp,v) {
 	}
 	v = v || {};
 	timestamp = timestamp || jawnosWindowTimestamp();
-	// A press on an app that is open on another desk goes to that desk; a
-	// restore must not, or every saved window would move the desk in turn.
-	// Terminal, Folders and Now open another window of their own on this desk;
-	// a single-window app that is open elsewhere takes the person there - unless
-	// the same window is already shown on this desk too.
-	var multi = (i == 'terminal' || i == 'folders' || i == 'now');
-	if (!multi && (!v || v.type != 'window') && typeof jawnosWorkspaceActiveId == 'function') {
-		var elsewhere = $('.wind').filter(function() { return $(this).attr('app') === i; }).first();
-		var here = jawnosWorkspaceActiveId();
-		var there = elsewhere.length ? (elsewhere.attr('workspace') || '') : '';
-		var already_here = elsewhere.length && (typeof jawnosWorkspaceWindowOn == 'function')
-			? jawnosWorkspaceWindowOn(elsewhere, here) : (there == here);
-		if (there && !already_here && typeof jawnosShellWorkspaceSet == 'function') { jawnosShellWorkspaceSet(there); }
+	// The desk this window opens on: a restore names its own, a fresh open uses
+	// the desk in front. An app already open on another desk is not a reason to
+	// switch; the press opens a second copy here.
+	var open_desk = (v && v.type == 'window' && v.workspace) ? v.workspace
+		: ((typeof jawnosWorkspaceActiveId == 'function') ? jawnosWorkspaceActiveId() : '');
+	if (typeof windowTiledOpenDesk != 'undefined') {
+		windowTiledOpenDesk[String(timestamp)] = open_desk;
+		windowTiledOpenDeskApp[i] = open_desk;
+		// A render that never arrives (an error, a bespoke opener that reuses an
+		// existing window) must not leave a stale desk behind for a later refresh.
+		setTimeout(function () {
+			if (windowTiledOpenDesk[String(timestamp)] === open_desk) { delete windowTiledOpenDesk[String(timestamp)]; }
+			if (windowTiledOpenDeskApp[i] === open_desk) { delete windowTiledOpenDeskApp[i]; }
+		}, 15000);
 	}
 	// a restore carries the pile and slot (or the fact that it had been dragged
 	// out of the tile) it held in the last session; hand it to windowReorganizer,
@@ -379,7 +392,9 @@ function appWindowOpenerNow(i,timestamp,v) {
 		var mail_contact = localStorage.getItem('mail_contact');
 		var picked = JSON.stringify(mail_picker());
 		if (i == 'gallery') {
-			imageViewer({ 'view': 'load', 'loadImages': 1 });
+			// The restore names the stamp it came for, so the render appends on this
+			// record's desk instead of reusing a Gallery on another desk.
+			imageViewer({ 'view': 'load', 'loadImages': 1, 'window_timestamp': timestamp, 'workspace': open_desk });
 		}
 		else if (i == 'help') {
 			helpOpener();

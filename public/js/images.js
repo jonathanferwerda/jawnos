@@ -5,41 +5,116 @@
 // a stored thumb is served directly, and a missing one answers with a
 // placeholder while one generation runs in the background.
 var images = [];
+// The appointment editor's own viewer still reads these two globals
+// (`10_appointment_edit.js` splices `images` and reopens with
+// `galleryImageDisplayer`). They are a bridge to the window last touched, not
+// per-window state: the Gallery itself reads `st.items` / `st.viewerIndex`.
 var image_number = 0;
-var galleryTargetUuid = '';
-// The file the window was opened for (Folders hands one over): the first fetch
-// opens its viewer, and closing it leaves the folder's own photos behind.
-var galleryTargetFile = '';
 var galleryPlaceholder = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
-function galleryEl(id) { return document.getElementById(id); }
+// One Gallery window, one state slot. `id` is the window element's id
+// (`window_<timestamp>`), the only id that is unique when two Gallery windows
+// are open. `gallery` below points at the slot of the window last resolved, so
+// the external media-unlock shims keep a working `gallery.unlock`; every
+// function that does real work resolves its own slot with `galleryResolve()`.
+var galleryWindows = {};
+var galleryCurrent = '';
+var galleryWindowsSeeded = false;
 
-var gallery = {
-	view: 'albums',
-	app: '',
-	search: '',
-	sort: 'desc',
-	unlock: '',
-	files: null,
-	near: null,
-	items: [],
-	albums: [],
-	total: 0,
-	offset: 0,
-	loading: false,
-	locked: 0,
-	padlock: 0,
-	hidden: 0,
-	archive: 'on',
-	viewerIndex: -1
-};
+function galleryNewState() {
+	return {
+		id: '',
+		view: 'albums',
+		app: '',
+		search: '',
+		sort: 'desc',
+		unlock: '',
+		files: null,
+		near: null,
+		items: [],
+		albums: [],
+		total: 0,
+		offset: 0,
+		loading: false,
+		locked: 0,
+		padlock: 0,
+		hidden: 0,
+		archive: 'on',
+		viewerIndex: -1,
+		queued: 0,
+		targetUuid: '',
+		targetFile: '',
+		lazyObserver: null,
+		lazyPending: false,
+		searchTimer: null,
+		wheelAt: 0,
+		wheelAcc: 0,
+		touchStart: null
+	};
+}
+// The state of the window in focus. The first slot adopts this object, so a
+// single Gallery behaves exactly as the old singleton did (including a token
+// written to `gallery.unlock` by the media-unlock code).
+var gallery = galleryNewState();
 
-var gallerySearchTimer = null;
+// Resolve the target for a call: the `.wind` around `node` (an element, a
+// jQuery object or a bare window id), or - with no node - the window last
+// touched, else the first Gallery window. The first slot adopts the legacy
+// object; a later window gets fresh state so the two never share a view.
+function galleryResolve(node) {
+	var $win = $();
+	if (node === undefined) {
+		if (galleryCurrent) { $win = $('#' + galleryCurrent); }
+		if (!$win.length) { $win = $('.wind[app="gallery"]').first(); }
+	}
+	else {
+		var $node = (node && node.jquery) ? node : $(node);
+		if ($node.length) { $win = $node.closest('.wind'); }
+		if (!$win.length && typeof node === 'string' && /^[A-Za-z0-9_\-]+$/.test(node)) { $win = $('#' + node); }
+	}
+	if (!$win.length) { return null; }
+	var id = String($win.attr('id') || '');
+	if (!id) { return null; }
+	var st = galleryWindows[id];
+	if (!st) {
+		st = galleryWindowsSeeded ? galleryNewState() : gallery;
+		galleryWindowsSeeded = true;
+		st.id = id;
+		galleryWindows[id] = st;
+	}
+	galleryCurrent = id;
+	gallery = st;
+	return { id: id, win: $win, state: st, root: $win.find('#gallery').first() };
+}
+
+// The first Gallery window shown on the desk in front. A Gallery call for a new
+// set of photos uses this desk's window, never another desk's.
+function galleryWindowOnActiveDesk() {
+	var found = $();
+	var desk = (typeof jawnosWorkspaceActiveId === 'function') ? jawnosWorkspaceActiveId() : '';
+	$('.wind[app="gallery"]').each(function() {
+		if (found.length) { return; }
+		var win = $(this);
+		var here = (typeof jawnosWorkspaceWindowOn === 'function') ? jawnosWorkspaceWindowOn(win, desk) : true;
+		if (here) { found = win; }
+	});
+	return found;
+}
+
+// The window id inside a rendered shell string (window_maker's id is numeric).
+function galleryWindowIdFromHtml(html) {
+	var match = /id=["'](window_\d+)["']/.exec(String(html || ''));
+	return match ? match[1] : '';
+}
+
 var galleryUnlockKey = 'jawnos_gallery_unlock';
 
-// The token the padlock mints for this window. It is cleared on Lock, on the
+// The token the padlock mints for this screen. It is cleared on Lock, on the
 // app window closing and on the screen going away; it is deliberately not
-// recalled by a later window, so a reopened gallery asks again.
+// recalled by a later window, so a reopened gallery asks again. The token value
+// is kept per window on each state slot, but this sessionStorage grant is
+// page-wide by design: a lock in one Gallery window is a lock in every window
+// of this browser, so the remembered grant stays shared.
 function galleryUnlockRemember(token) {
 	try {
 		if (token) { sessionStorage.setItem(galleryUnlockKey, token); }
@@ -64,10 +139,9 @@ function galleryDay(ms) {
 
 // ---- lazy tiles -------------------------------------------------------------
 // loading="lazy" still fetched a whole gallery when the grid lived inside a
-// scroll box; observe the real viewport so only what is close to the screen
-// asks /file_open for its thumbnail.
-var galleryLazyObserver = null;
-var galleryLazyPending = false;
+// scroll box; each Gallery window observes its own tiles against the real
+// viewport. The observer and the debounce live on the window's state slot: a
+// shared observer would unsubscribe the other window's tiles.
 
 function galleryLazyLoad(image) {
 	if (!image || !image.getAttribute) { return; }
@@ -94,35 +168,45 @@ function galleryLazyLoad(image) {
 	};
 }
 
-function galleryLazyStart() {
-	var held = document.querySelectorAll('img.gallery_lazy[data-src]');
+function galleryLazyStart(node) {
+	var target = galleryResolve(node);
+	if (!target) { return; }
+	var st = target.state;
+	var held = target.root.find('img.gallery_lazy[data-src]');
 	if (!held.length) { return; }
 	if (!('IntersectionObserver' in window)) {
-		Array.prototype.forEach.call(held, galleryLazyLoad);
+		held.each(function() { galleryLazyLoad(this); });
 		return;
 	}
-	if (!galleryLazyObserver) {
-		galleryLazyObserver = new IntersectionObserver(function(entries) {
+	if (!st.lazyObserver) {
+		st.lazyObserver = new IntersectionObserver(function(entries) {
 			entries.forEach(function(entry) {
 				if (!entry.isIntersecting) { return; }
 				galleryLazyLoad(entry.target);
-				galleryLazyObserver.unobserve(entry.target);
+				st.lazyObserver.unobserve(entry.target);
 			});
 		}, { root: null, rootMargin: '300px' });
 	}
-	Array.prototype.forEach.call(held, function(image) { galleryLazyObserver.observe(image); });
+	held.each(function() { st.lazyObserver.observe(this); });
 }
 
-function galleryLazyQueue() {
-	if (galleryLazyPending) { return; }
-	galleryLazyPending = true;
-	setTimeout(function() { galleryLazyPending = false; galleryLazyStart(); }, 120);
+function galleryLazyQueue(node) {
+	var target = galleryResolve(node);
+	if (!target || target.state.lazyPending) { return; }
+	var st = target.state;
+	var win = target.win;
+	st.lazyPending = true;
+	setTimeout(function() { st.lazyPending = false; galleryLazyStart(win); }, 120);
 }
 
 $(document).ready(function() {
-	galleryLazyStart();
+	$('.wind[app="gallery"]').each(function() { galleryLazyStart(this); });
+	// A tile is appended after a fetch, so every Gallery window queues its own
+	// observer rather than one observer watching the whole document.
 	if (window.MutationObserver) {
-		new MutationObserver(galleryLazyQueue).observe(document.body, { childList: true, subtree: true });
+		new MutationObserver(function() {
+			$('.wind[app="gallery"]').each(function() { galleryLazyQueue(this); });
+		}).observe(document.body, { childList: true, subtree: true });
 	}
 });
 
@@ -275,176 +359,237 @@ $(document).on('mouseenter', '.video_preview_thumb[isa="img"]', function() {
 
 // ---- window and data --------------------------------------------------------
 
-function galleryApplyChrome() {
-	$('#gallery_home_tab').toggleClass('active', gallery.view == 'albums');
-	$('#gallery_all_tab').toggleClass('active', gallery.view == 'grid' && !gallery.app);
-	$('#gallery_sort_select').val(gallery.sort == 'asc' ? 'asc' : 'desc');
+function galleryApplyChrome(target) {
+	var st = target.state, root = target.root;
+	root.find('#gallery_home_tab').toggleClass('active', st.view == 'albums');
+	root.find('#gallery_all_tab').toggleClass('active', st.view == 'grid' && !st.app);
+	root.find('#gallery_sort_select').val(st.sort == 'asc' ? 'asc' : 'desc');
 	// Archives says whether a photo whose local copy is gone is looked for on the
 	// archive drive; the server draws the first state and the toggle keeps it.
-	$('#gallery_archive').attr('status', gallery.archive == 'off' ? 'off' : 'on');
-	var shut = !(gallery.unlock || '');
+	root.find('#gallery_archive').attr('status', st.archive == 'off' ? 'off' : 'on');
+	var shut = !(st.unlock || '');
 	// an album hidden by the visibility rule needs a way in even when this
 	// device's padlock context list does not name the gallery
-	$('#gallery_lock_button').toggle(gallery.padlock == 1 || gallery.hidden > 0);
-	$('#gallery_lock_button').text(shut ? jawnosT('Unlock') : jawnosT('Lock')).attr('hint', shut ? 'Unlock' : 'Lock');
-	if ($('#gallery_search').val() != gallery.search) { $('#gallery_search').val(gallery.search); }
+	root.find('#gallery_lock_button').toggle(st.padlock == 1 || st.hidden > 0);
+	root.find('#gallery_lock_button').text(shut ? jawnosT('Unlock') : jawnosT('Lock')).attr('hint', shut ? 'Unlock' : 'Lock');
+	var $search = root.find('#gallery_search');
+	if ($search.val() != st.search) { $search.val(st.search); }
 }
 
-function galleryInitWindow(response) {
-	var attr = $('#gallery').attr('unlock') || '';
+function galleryInitWindow(response, node) {
+	var target = galleryResolve(node);
+	if (!target) { return null; }
+	var st = target.state, root = target.root;
+	var attr = root.attr('unlock') || '';
 	// A window with no token drawn into it is closed, even when an earlier
 	// window in this tab had been open: the grant belongs to that window.
-	gallery.unlock = (response && typeof response.unlock == 'string' && response.unlock)
+	st.unlock = (response && typeof response.unlock == 'string' && response.unlock)
 		? response.unlock
 		: attr;
-	gallery.padlock = $('#gallery').attr('padlock') == '1' ? 1 : 0;
-	gallery.archive = $('#gallery').attr('archive') == 'off' ? 'off' : 'on';
-	gallery.sort = $('#gallery').attr('sort') == 'asc' ? 'asc' : 'desc';
+	st.padlock = root.attr('padlock') == '1' ? 1 : 0;
+	st.archive = root.attr('archive') == 'off' ? 'off' : 'on';
+	st.sort = root.attr('sort') == 'asc' ? 'asc' : 'desc';
 	if (attr) { galleryUnlockRemember(attr); }
 	// A visible album is theirs to browse without a print; the gate opens when
 	// they ask for the hidden ones (the Lock button), not on every open.
-	if (gallery.unlock) { $('#gallery_lock').hide(); }
-	galleryApplyChrome();
+	if (st.unlock) { root.find('#gallery_lock').hide(); }
+	galleryApplyChrome(target);
 	// a scroll on an element does not bubble, so the listener belongs here and
 	// not on document; off/on keeps one copy across window refreshes
-	$('#gallery_body').off('scroll.gallery').on('scroll.gallery', galleryScrollCheck);
+	root.find('#gallery_body').off('scroll.gallery').on('scroll.gallery', function() {
+		galleryScrollCheck(this);
+	});
+	return target;
 }
 
-function imageViewer(data) {
-	data = data || {};
+// Copy a caller's opening data onto one window. This is the Folders/Travel/Ide
+// handover: a list of files, a ground to show, a photo to open first, or the
+// padlock view.
+function galleryApplyData(target, data) {
+	var st = target.state;
 	if (data.files) {
-		gallery.files = data.files;
-		gallery.view = 'grid';
-		gallery.app = '';
+		st.files = data.files;
+		st.view = 'grid';
+		st.app = '';
 	}
 	// a Gallery opened on the ground Travel is showing (its nearby strip): the
 	// data route filters to what was taken there, so a large set pages normally
-	if (data.near) { gallery.view = 'grid'; gallery.app = ''; }
-	gallery.near = data.near || null;
-	if (typeof data.unlock == 'string' && data.unlock) { gallery.unlock = data.unlock; }
-	if (data.file_uuid) { galleryTargetUuid = data.file_uuid; }
-	if (data.target) { galleryTargetFile = data.target; }
-	if (data.view === 'padlock') {
-		$('#gallery_lock').show();
+	if (data.near) { st.view = 'grid'; st.app = ''; }
+	st.near = data.near || null;
+	if (typeof data.unlock == 'string' && data.unlock) { st.unlock = data.unlock; }
+	if (data.file_uuid) { st.targetUuid = data.file_uuid; }
+	if (data.target) { st.targetFile = data.target; }
+	if (data.view === 'padlock') { target.root.find('#gallery_lock').show(); }
+}
+
+// Which window does this open belong to? An explicit element or window id
+// wins; otherwise this desk's Gallery window, else (for the Gallery's own
+// reopen) any open one. Null means "open a new window".
+function galleryImageTarget(hint, data) {
+	if (hint) { var by_hint = galleryResolve(hint); if (by_hint) { return by_hint; } }
+	if (data && data.window) { var by_node = galleryResolve(data.window); if (by_node) { return by_node; } }
+	if (data && data.window_id) { var by_id = galleryResolve('window_' + data.window_id); if (by_id) { return by_id; } }
+	// A restore names the stamp it came for; it must not reuse a Gallery on
+	// another desk. No such window yet means "append a new one".
+	if (data && data.window_timestamp) {
+		return galleryResolve('window_' + data.window_timestamp) || null;
 	}
-	if (galleryEl('gallery') && !galleryEl('gallery_grid')) {
+	var here = galleryWindowOnActiveDesk();
+	if (here.length) {
+		var on_desk = galleryResolve(here);
+		if (on_desk && on_desk.root.length) { return on_desk; }
+	}
+	// The start menu and the console's media unlock reopen the Gallery; they
+	// reuse whatever is open instead of stacking a duplicate.
+	var own = !data.files && !data.near && !data.target && !data.file_uuid;
+	if (own) {
+		var any = galleryResolve();
+		if (any && any.root.length) { return any; }
+	}
+	return null;
+}
+
+function imageViewer(data, hint) {
+	data = data || {};
+	var target = galleryImageTarget(hint, data);
+	if (target && target.root.length && !target.root.find('#gallery_grid').length) {
 		// a window rendered by the old gallery; replace it with this shell
-		var stale = $('#gallery').closest('.wind');
-		if (stale.length) {
-			var stale_id = stale.attr('id') || '';
-			if (/^window_/.test(stale_id)) { closeWindow(stale_id.replace('window_', '')); }
-			else { stale.remove(); }
-		}
+		var stale_id = target.win.attr('id') || '';
+		if (/^window_/.test(stale_id)) { closeWindow(stale_id.replace('window_', '')); }
+		else { target.win.remove(); }
+		target = null;
 	}
-	if (galleryEl('gallery')) {
-		gallery.unlock = $('#gallery').attr('unlock') || gallery.unlock || '';
-		galleryInitWindow(null);
-		galleryFetch(true);
+	if (target) {
+		galleryApplyData(target, data);
+		target.state.unlock = target.root.attr('unlock') || target.state.unlock || '';
+		galleryInitWindow(null, target.win);
+		galleryFetch(true, target.win);
 		return;
 	}
+	// A second Gallery is a second window: mint a stamp of its own (or use the
+	// one an opener handed over) so window_maker appends instead of re-rendering.
+	var open_timestamp = data.window_timestamp
+		? data.window_timestamp
+		: ((typeof jawnosWindowTimestamp === 'function') ? jawnosWindowTimestamp() : Date.now());
 	$.ajax({
 		url: '/manager/gallery',
 		type: 'GET',
-		data: { timestamp: timestamp, unlock: gallery.unlock || '', device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '', browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : '', user_agent: navigator.userAgent },
+		data: { timestamp: open_timestamp, unlock: data.unlock || gallery.unlock || '', device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '', browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : '', user_agent: navigator.userAgent },
 		success: function(response) {
 			if (!response || !response.window) { return; }
+			var window_id = galleryWindowIdFromHtml(response.window);
 			windowMaker(response.window);
-			galleryInitWindow(response);
-			galleryFetch(true);
+			var $win = window_id ? $('#' + window_id) : $('.wind[app="gallery"]').last();
+			if (!$win.length) { return; }
+			var opened = galleryResolve($win);
+			if (!opened) { return; }
+			galleryApplyData(opened, data);
+			galleryInitWindow(response, $win);
+			galleryFetch(true, $win);
 		}
 	});
 }
 
-function galleryFetch(reset) {
-	if (gallery.loading) {
+function galleryFetch(reset, node) {
+	var target = galleryResolve(node);
+	if (!target) { return; }
+	galleryFetchWindow(target, reset);
+}
+
+function galleryFetchWindow(target, reset) {
+	var st = target.state, root = target.root;
+	if (st.loading) {
 		// a request is in flight: remember that another is wanted instead of
 		// dropping it (a Lock press right after opening would otherwise be lost)
-		gallery.queued = reset ? 1 : (gallery.queued || 0);
+		st.queued = reset ? 1 : (st.queued || 0);
 		return;
 	}
 	if (reset) {
-		gallery.offset = 0;
-		gallery.items = [];
+		st.offset = 0;
+		st.items = [];
 	}
-	gallery.loading = true;
-	$('#gallery_body').css('cursor', 'var(--jawnos-cursor-progress, progress)');
+	st.loading = true;
+	var $body = root.find('#gallery_body');
+	$body.css('cursor', 'var(--jawnos-cursor-progress, progress)');
 	var gdata = {
-		offset: gallery.offset,
+		offset: st.offset,
 		limit: 160,
-		sort: gallery.sort,
-		search: gallery.search,
-		unlock: gallery.unlock || '',
+		sort: st.sort,
+		search: st.search,
+		unlock: st.unlock || '',
 		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
 		browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : '',
-		apps: gallery.app ? JSON.stringify([gallery.app]) : '',
-		files: gallery.files ? JSON.stringify(gallery.files) : ''
+		apps: st.app ? JSON.stringify([st.app]) : '',
+		files: st.files ? JSON.stringify(st.files) : ''
 	};
-	if (gallery.near) {
-		gdata.near_lat = gallery.near.lat;
-		gdata.near_lon = gallery.near.lon;
-		gdata.near_nw_lat = gallery.near.nw_lat;
-		gdata.near_nw_lon = gallery.near.nw_lon;
-		gdata.near_se_lat = gallery.near.se_lat;
-		gdata.near_se_lon = gallery.near.se_lon;
+	if (st.near) {
+		gdata.near_lat = st.near.lat;
+		gdata.near_lon = st.near.lon;
+		gdata.near_nw_lat = st.near.nw_lat;
+		gdata.near_nw_lon = st.near.nw_lon;
+		gdata.near_se_lat = st.near.se_lat;
+		gdata.near_se_lon = st.near.se_lon;
 	}
 	$.ajax({
 		url: '/manager/gallery/data',
 		type: 'GET',
 		data: gdata,
 		success: function(response) {
-			gallery.loading = false;
-			$('#gallery_body').css('cursor', '');
+			st.loading = false;
+			$body.css('cursor', '');
 			if (!response) { return; }
-			gallery.locked = response.locked ? 1 : 0;
-			gallery.hidden = response.hidden || 0;
+			st.locked = response.locked ? 1 : 0;
+			st.hidden = response.hidden || 0;
 			if (typeof response.unlock == 'string' && response.unlock) {
-				gallery.unlock = response.unlock;
-				$('#gallery').attr('unlock', response.unlock);
+				st.unlock = response.unlock;
+				root.attr('unlock', response.unlock);
 				galleryUnlockRemember(response.unlock);
 			}
-			else if (gallery.locked) {
+			else if (st.locked) {
 				// the padlock closed: a remembered token is no longer proof
-				gallery.unlock = '';
+				st.unlock = '';
 				galleryUnlockRemember('');
-				$('#gallery').attr('unlock', '');
+				root.attr('unlock', '');
 			}
-			gallery.albums = response.albums || [];
-			gallery.total = response.total || 0;
-			if (reset) { gallery.items = response.items || []; }
+			st.albums = response.albums || [];
+			st.total = response.total || 0;
+			if (reset) { st.items = response.items || []; }
 			else {
 				var more = response.items || [];
-				gallery.items = gallery.items.concat(more);
+				st.items = st.items.concat(more);
 				// an empty page means the total was stale: stop asking
-				if (!more.length) { gallery.total = gallery.items.length; }
+				if (!more.length) { st.total = st.items.length; }
 			}
-			gallery.offset = gallery.items.length;
-			images = gallery.items;
-			galleryRender();
-			if (galleryTargetUuid || galleryTargetFile) {
+			st.offset = st.items.length;
+			// legacy bridge for the appointment editor's own viewer (see the
+			// globals at the top); the Gallery itself reads `st.items`.
+			images = st.items;
+			galleryRender(target);
+			if (st.targetUuid || st.targetFile) {
 				var chosen = -1;
-				for (var i = 0; i < gallery.items.length; i++) {
-					var item = gallery.items[i];
+				for (var i = 0; i < st.items.length; i++) {
+					var item = st.items[i];
 					if (!item) { continue; }
-					if (galleryTargetUuid && item.uuid == galleryTargetUuid) { chosen = i; break; }
-					if (galleryTargetFile && item.f == galleryTargetFile) { chosen = i; break; }
+					if (st.targetUuid && item.uuid == st.targetUuid) { chosen = i; break; }
+					if (st.targetFile && item.f == st.targetFile) { chosen = i; break; }
 				}
-				galleryTargetUuid = '';
-				galleryTargetFile = '';
-				if (chosen > -1) { galleryOpenViewer(chosen); }
+				st.targetUuid = '';
+				st.targetFile = '';
+				if (chosen > -1) { galleryOpenViewer(chosen, target.win); }
 			}
-			if (gallery.queued) {
-				var queued = gallery.queued;
-				gallery.queued = 0;
-				galleryFetch(queued === 1);
+			if (st.queued) {
+				var queued = st.queued;
+				st.queued = 0;
+				galleryFetchWindow(target, queued === 1);
 			}
 		},
 		error: function() {
-			gallery.loading = false;
-			$('#gallery_body').css('cursor', '');
-			if (gallery.queued) {
-				var queued = gallery.queued;
-				gallery.queued = 0;
-				galleryFetch(queued === 1);
+			st.loading = false;
+			$body.css('cursor', '');
+			if (st.queued) {
+				var queued = st.queued;
+				st.queued = 0;
+				galleryFetchWindow(target, queued === 1);
 			}
 		}
 	});
@@ -452,39 +597,41 @@ function galleryFetch(reset) {
 
 // ---- rendering --------------------------------------------------------------
 
-function galleryRender() {
-	galleryApplyChrome();
-	$('#gallery_albums').toggle(gallery.view == 'albums');
-	$('#gallery_grid').toggle(gallery.view == 'grid');
-	if (gallery.view == 'albums') { galleryRenderAlbums(); }
-	else { galleryRenderGrid(); }
-	var empty = (gallery.view == 'albums') ? gallery.albums.length == 0 : gallery.items.length == 0;
-	$('#gallery_empty').toggle(empty);
-	if (!empty && gallery.view == 'grid' && gallery.items.length < gallery.total) {
-		$('#gallery_grid').append('<div id="gallery_more" style="grid-column:1/-1;text-align:center;padding:14px;color:#888;font-size:12px;">' + jawnosT('Loading…') + '</div>');
+function galleryRender(target) {
+	galleryApplyChrome(target);
+	var st = target.state, root = target.root;
+	root.find('#gallery_albums').toggle(st.view == 'albums');
+	root.find('#gallery_grid').toggle(st.view == 'grid');
+	if (st.view == 'albums') { galleryRenderAlbums(target); }
+	else { galleryRenderGrid(target); }
+	var empty = (st.view == 'albums') ? st.albums.length == 0 : st.items.length == 0;
+	root.find('#gallery_empty').toggle(empty);
+	if (!empty && st.view == 'grid' && st.items.length < st.total) {
+		root.find('#gallery_grid').append('<div class="gallery_more" style="grid-column:1/-1;text-align:center;padding:14px;color:#888;font-size:12px;">' + jawnosT('Loading…') + '</div>');
 	}
-	galleryLazyStart();
+	galleryLazyStart(target.win);
 	// a page shorter than the window would never fire a scroll: ask again so the
 	// grid fills the view before the person has to drag it
-	setTimeout(galleryScrollCheck, 0);
+	var win = target.win;
+	setTimeout(function() { galleryScrollCheck(win); }, 0);
 }
 
-function galleryRenderAlbums() {
+function galleryRenderAlbums(target) {
 	var html = '';
-	gallery.albums.forEach(function(album) {
+	target.state.albums.forEach(function(album) {
 		html += '<div class="gallery_album_card" data-app="' + galleryEscape(album.app) + '">'
 			+ '<img class="gallery_lazy" src="' + galleryPlaceholder + '" data-src="' + galleryEscape(album.cover || '') + '" alt="">'
 			+ '<div class="gallery_album_meta"><div class="gallery_album_name">' + galleryEscape(album.label || album.app) + '</div>'
 			+ '<div class="gallery_album_count">' + album.count + ' ' + (album.count == 1 ? jawnosT('photo') : jawnosT('photos')) + '</div></div>'
 			+ '</div>';
 	});
-	$('#gallery_albums').html(html);
+	target.root.find('#gallery_albums').html(html);
 }
 
-function galleryRenderGrid() {
+function galleryRenderGrid(target) {
 	var html = '';
 	var last_day = '';
-	gallery.items.forEach(function(item, index) {
+	target.state.items.forEach(function(item, index) {
 		var day = galleryDay(item.sort_time || item.server_time);
 		if (day != last_day) {
 			html += '<div class="gallery_day">' + galleryEscape(day) + '</div>';
@@ -495,37 +642,40 @@ function galleryRenderGrid() {
 			+ (item.type == 'video' ? '<span class="gallery_tile_badge">' + jawnosT('Video') + '</span>' : '')
 			+ '</div>';
 	});
-	$('#gallery_grid').html(html);
+	target.root.find('#gallery_grid').html(html);
 }
 
 // ---- viewer -----------------------------------------------------------------
 
-function galleryOpenViewer(index) {
-	if (!gallery.items.length) { return; }
-	if (index < 0) { index = gallery.items.length - 1; }
-	if (index >= gallery.items.length) { index = 0; }
-	gallery.viewerIndex = index;
-	image_number = index;
-	var item = gallery.items[index];
-	var stage = $('#gallery_viewer_stage');
+function galleryOpenViewer(index, node) {
+	var target = galleryResolve(node);
+	if (!target) { return; }
+	var st = target.state, root = target.root;
+	if (!st.items.length) { return; }
+	if (index < 0) { index = st.items.length - 1; }
+	if (index >= st.items.length) { index = 0; }
+	st.viewerIndex = index;
+	image_number = index; // legacy bridge for the appointment editor's viewer
+	var item = st.items[index];
+	var stage = root.find('#gallery_viewer_stage');
 	if (item.type == 'video') {
 		stage.html('<video src="' + galleryEscape(item.file) + '" controls autoplay loop playsinline></video>');
 	}
 	else {
 		stage.html('<img src="' + galleryEscape(item.file) + '" alt="">');
 	}
-	$('#gallery_viewer_label').text((item.label || item.app) + ' · ' + galleryDay(item.sort_time || item.server_time) + ' · ' + item.name);
-	$('.gallery_delete').removeClass('armed').text(jawnosT('Delete'));
-	$('.gallery_main').removeClass('armed').text(jawnosT('Set as main image'));
+	root.find('#gallery_viewer_label').text((item.label || item.app) + ' · ' + galleryDay(item.sort_time || item.server_time) + ' · ' + item.name);
+	root.find('.gallery_delete').removeClass('armed').text(jawnosT('Delete'));
+	root.find('.gallery_main').removeClass('armed').text(jawnosT('Set as main image'));
 	// Fetch home is the archive's way back: it only means anything for a photo
 	// that lives on another machine. A local photo hid nothing to fetch.
-	$('.gallery_fetch').toggle(!!item.remote_uuid);
-	$('#gallery_viewer').show();
+	root.find('.gallery_fetch').toggle(!!item.remote_uuid);
+	root.find('#gallery_viewer').show();
 	// measured after it is shown: a hidden element reports a zero rect, which
 	// would pad the buttons by the whole taskbar every time
-	galleryViewerPad();
-	$('#gallery_body').css('overflow', 'hidden');
-	galleryFullscreenLabel();
+	galleryViewerPad(target.win);
+	root.find('#gallery_body').css('overflow', 'hidden');
+	galleryFullscreenLabel(target.win);
 }
 
 // The manager's taskbar is fixed over the page, so a window that reaches the top
@@ -533,32 +683,50 @@ function galleryOpenViewer(index) {
 // whatever overlap there actually is - none, for a window already below it.
 // The full-screen class goes on the gallery; the browser layer it lives in is
 // raised with it, because the taskbar is a sibling layer above #browser.
-function galleryFullscreenHost() {
-	return $('#gallery');
+function galleryFullscreenHost(node) {
+	var target = galleryResolve(node);
+	return target ? target.root : $();
 }
 
-function galleryIsFullscreen() {
-	return $('#gallery').hasClass('gallery_fullscreen');
+function galleryIsFullscreen(node) {
+	var target = galleryResolve(node);
+	return target ? target.root.hasClass('gallery_fullscreen') : false;
 }
 
-function galleryFullscreenToggle() {
-	var on = !galleryIsFullscreen();
-	$('#gallery').toggleClass('gallery_fullscreen', on);
-	$('#gallery').closest('.wind').toggleClass('gallery_fullscreen_window', on);
-	$('#browser').toggleClass('gallery_fullscreen_host', on);
-	galleryViewerPad();
-	galleryFullscreenLabel();
+// The browser layer rises while any Gallery window is full screen; leaving one
+// must not drop it while another still needs it.
+function galleryFullscreenHostSync() {
+	var any = false;
+	$('.wind[app="gallery"]').each(function() {
+		if ($(this).find('#gallery').hasClass('gallery_fullscreen')) { any = true; }
+	});
+	$('#browser').toggleClass('gallery_fullscreen_host', any);
 }
 
-function galleryFullscreenLabel() {
-	var on = galleryIsFullscreen();
-	$('#gallery_viewer_full').text(on ? '⤡' : '⤢').attr('hint', on ? 'Leave full screen' : 'Full screen');
+function galleryFullscreenToggle(node) {
+	var target = galleryResolve(node);
+	if (!target) { return; }
+	var on = !target.root.hasClass('gallery_fullscreen');
+	target.root.toggleClass('gallery_fullscreen', on);
+	target.win.toggleClass('gallery_fullscreen_window', on);
+	galleryFullscreenHostSync();
+	galleryViewerPad(target.win);
+	galleryFullscreenLabel(target.win);
 }
 
-function galleryViewerPad() {
-	var viewer = document.getElementById('gallery_viewer');
+function galleryFullscreenLabel(node) {
+	var target = galleryResolve(node);
+	if (!target) { return; }
+	var on = target.root.hasClass('gallery_fullscreen');
+	target.root.find('#gallery_viewer_full').text(on ? '⤡' : '⤢').attr('hint', on ? 'Leave full screen' : 'Full screen');
+}
+
+function galleryViewerPad(node) {
+	var target = galleryResolve(node);
+	if (!target) { return; }
+	var viewer = target.root.find('#gallery_viewer')[0];
 	if (!viewer) { return; }
-	if (galleryIsFullscreen()) {
+	if (target.root.hasClass('gallery_fullscreen')) {
 		// it covers the desk, taskbar and all: nothing is over it
 		viewer.style.setProperty('--gallery_viewer_pad', '6px');
 		return;
@@ -574,51 +742,60 @@ function galleryViewerPad() {
 		var r = el.getBoundingClientRect();
 		if (r.height > 0 && r.width > window.innerWidth / 2) { bottom = Math.max(bottom, r.bottom); }
 	});
-	var navbar = $('#gallery').closest('.wind').find('.top_navbar').first();
+	var navbar = target.win.find('.top_navbar').first();
 	if (navbar.length && navbar.is(':visible')) { bottom = Math.max(bottom, navbar[0].getBoundingClientRect().bottom); }
 	var pad = Math.max(6, Math.ceil(bottom - top) + 6);
 	viewer.style.setProperty('--gallery_viewer_pad', pad + 'px');
 }
 
-function galleryCloseViewer() {
-	gallery.viewerIndex = -1;
-	$('#gallery_viewer_stage').empty();
-	$('#gallery').removeClass('gallery_fullscreen');
-	$('#gallery').closest('.wind').removeClass('gallery_fullscreen_window');
-	$('#browser').removeClass('gallery_fullscreen_host');
-	$('#gallery_viewer').hide();
-	$('#gallery_body').css('overflow-y', 'auto');
+function galleryCloseViewer(node) {
+	var target = galleryResolve(node);
+	if (!target) { return; }
+	target.state.viewerIndex = -1;
+	target.root.find('#gallery_viewer_stage').empty();
+	target.root.removeClass('gallery_fullscreen');
+	target.win.removeClass('gallery_fullscreen_window');
+	galleryFullscreenHostSync();
+	target.root.find('#gallery_viewer').hide();
+	target.root.find('#gallery_body').css('overflow-y', 'auto');
 }
 
-function galleryViewerStep(direction) {
-	if (gallery.viewerIndex < 0) { return; }
-	galleryOpenViewer(gallery.viewerIndex + direction);
+function galleryViewerStep(direction, node) {
+	var target = galleryResolve(node);
+	if (!target || target.state.viewerIndex < 0) { return; }
+	galleryOpenViewer(target.state.viewerIndex + direction, target.win);
 }
 
 function galleryImageDisplayer() {
-	if (gallery.viewerIndex >= 0) { galleryOpenViewer(image_number); }
+	var target = galleryResolve();
+	if (target && target.state.viewerIndex >= 0) { galleryOpenViewer(image_number, target.win); }
 }
 
 function imageDiscover() {
-	galleryOpenViewer(image_number);
+	var target = galleryResolve();
+	if (target) { galleryOpenViewer(image_number, target.win); }
 }
 
 // ---- actions ----------------------------------------------------------------
 
-function galleryCurrent() {
-	return gallery.items[gallery.viewerIndex] || null;
+function galleryCurrent(node) {
+	var target = galleryResolve(node);
+	if (!target) { return null; }
+	return target.state.items[target.state.viewerIndex] || null;
 }
 
 $(document).on('click', '.gallery_info', function() {
-	var item = galleryCurrent();
+	var target = galleryResolve(this);
+	if (!target) { return; }
+	var item = galleryCurrent(this);
 	if (!item) { return; }
-	var anchor = $('#gallery_info_anchor');
+	var anchor = target.root.find('#gallery_info_anchor');
 	anchor.attr({ file: item.f, app: item.app, app_uuid: item.app_uuid, file_uuid: item.uuid });
 	anchor.trigger('click');
 });
 
 $(document).on('click', '.gallery_main', function() {
-	var item = galleryCurrent();
+	var item = galleryCurrent(this);
 	if (!item) { return; }
 	var button = $(this);
 	settingSetter({ app: item.app, setting: 'main_image', value: item.f });
@@ -627,7 +804,7 @@ $(document).on('click', '.gallery_main', function() {
 });
 
 $(document).on('click', '.gallery_fetch', function() {
-	var item = galleryCurrent();
+	var item = galleryCurrent(this);
 	if (!item || !item.remote_uuid || !item.f) { return; }
 	$.post('/manager/folders/archive/fetch', { path: item.f, remote_uuid: item.remote_uuid });
 	var button = $(this);
@@ -636,7 +813,9 @@ $(document).on('click', '.gallery_fetch', function() {
 });
 
 $(document).on('click', '.gallery_delete', function() {
-	var item = galleryCurrent();
+	var target = galleryResolve(this);
+	if (!target) { return; }
+	var item = galleryCurrent(this);
 	if (!item) { return; }
 	var button = $(this);
 	if (!button.hasClass('armed')) {
@@ -650,13 +829,14 @@ $(document).on('click', '.gallery_delete', function() {
 		type: 'POST',
 		data: { app_uuid: item.app_uuid, file_uuid: item.uuid, app: item.app },
 		success: function() {
-			var index = gallery.viewerIndex;
-			gallery.items.splice(index, 1);
-			images = gallery.items;
-			gallery.total = Math.max(0, gallery.total - 1);
-			gallery.offset = gallery.items.length;
-			galleryCloseViewer();
-			galleryRender();
+			var st = target.state;
+			var index = st.viewerIndex;
+			st.items.splice(index, 1);
+			images = st.items;
+			st.total = Math.max(0, st.total - 1);
+			st.offset = st.items.length;
+			galleryCloseViewer(target.win);
+			galleryRender(target);
 			button.prop('disabled', false).text(jawnosT('Delete'));
 		},
 		error: function() {
@@ -665,180 +845,233 @@ $(document).on('click', '.gallery_delete', function() {
 	});
 });
 
-$(document).on('click', '#gallery_viewer_close', galleryCloseViewer);
-$(document).on('click', '#gallery_viewer_full', galleryFullscreenToggle);
-$(window).on('resize', function() { if ($('#gallery_viewer').is(':visible')) { galleryViewerPad(); } });
-$(document).on('click', '#gallery_viewer_prev', function() { galleryViewerStep(-1); });
-$(document).on('click', '#gallery_viewer_next', function() { galleryViewerStep(1); });
+$(document).on('click', '#gallery_viewer_close', function() { galleryCloseViewer(this); });
+$(document).on('click', '#gallery_viewer_full', function() { galleryFullscreenToggle(this); });
+$(window).on('resize', function() {
+	$('.wind[app="gallery"]').each(function() {
+		var target = galleryResolve(this);
+		if (target && target.root.find('#gallery_viewer').is(':visible')) { galleryViewerPad(this); }
+	});
+});
+$(document).on('click', '#gallery_viewer_prev', function() { galleryViewerStep(-1, this); });
+$(document).on('click', '#gallery_viewer_next', function() { galleryViewerStep(1, this); });
+
+// The viewer that a document-wide key belongs to: the one under the focused
+// element, else the last Gallery window in the page with an open viewer.
+function galleryActiveViewer() {
+	var active = $(document.activeElement || []);
+	if (active.length) {
+		var focused = galleryResolve(active);
+		if (focused && focused.root.find('#gallery_viewer').is(':visible')) { return focused; }
+	}
+	var best = null;
+	$('.wind[app="gallery"]').each(function() {
+		var target = galleryResolve(this);
+		if (target && target.root.find('#gallery_viewer').is(':visible')) { best = target; }
+	});
+	return best;
+}
 
 $(document).on('keydown', function(e) {
-	if ($('#gallery_viewer').is(':visible')) {
-		if (e.keyCode == 27) { galleryCloseViewer(); }
-		if (e.keyCode == 37) { galleryViewerStep(-1); }
-		if (e.keyCode == 39) { galleryViewerStep(1); }
-	}
+	var target = galleryActiveViewer();
+	if (!target) { return; }
+	if (e.keyCode == 27) { galleryCloseViewer(target.win); }
+	if (e.keyCode == 37) { galleryViewerStep(-1, target.win); }
+	if (e.keyCode == 39) { galleryViewerStep(1, target.win); }
 });
 
-var galleryTouchStart = null;
-var galleryWheelAt = 0;
-var galleryWheelAcc = 0;
 // A trackpad swipe arrives as a horizontal wheel. Step once per gesture rather
-// than once per event, and only when the motion is mostly sideways.
+// than once per event, and only when the motion is mostly sideways. The gesture
+// accumulators live on the state slot so a swipe in one window cannot step the
+// other window's viewer.
 $(document).on('wheel', '#gallery_viewer_stage', function(e) {
+	var target = galleryResolve(this);
+	if (!target) { return; }
 	var ev = e.originalEvent || e;
 	var dx = ev.deltaX || 0;
 	var dy = ev.deltaY || 0;
 	if (Math.abs(dx) <= Math.abs(dy)) { return; }
 	e.preventDefault();
+	var st = target.state;
 	var now = Date.now();
-	if (now - galleryWheelAt < 400) { return; }
-	galleryWheelAcc += dx;
-	if (Math.abs(galleryWheelAcc) < 60) { return; }
-	galleryViewerStep(galleryWheelAcc > 0 ? 1 : -1);
-	galleryWheelAcc = 0;
-	galleryWheelAt = now;
+	if (now - st.wheelAt < 400) { return; }
+	st.wheelAcc += dx;
+	if (Math.abs(st.wheelAcc) < 60) { return; }
+	galleryViewerStep(st.wheelAcc > 0 ? 1 : -1, target.win);
+	st.wheelAcc = 0;
+	st.wheelAt = now;
 });
 $(document).on('touchstart', '#gallery_viewer_stage', function(e) {
+	var target = galleryResolve(this);
+	if (!target) { return; }
 	var touch = e.originalEvent && e.originalEvent.touches ? e.originalEvent.touches[0] : null;
-	galleryTouchStart = touch ? touch.clientX : null;
+	target.state.touchStart = touch ? touch.clientX : null;
 });
 $(document).on('touchend', '#gallery_viewer_stage', function(e) {
-	if (galleryTouchStart === null) { return; }
+	var target = galleryResolve(this);
+	if (!target || target.state.touchStart === null) { return; }
+	var st = target.state;
 	var touch = e.originalEvent && e.originalEvent.changedTouches ? e.originalEvent.changedTouches[0] : null;
-	var end = touch ? touch.clientX : galleryTouchStart;
-	var dx = end - galleryTouchStart;
-	galleryTouchStart = null;
-	if (Math.abs(dx) > 50) { galleryViewerStep(dx > 0 ? -1 : 1); }
+	var end = touch ? touch.clientX : st.touchStart;
+	var dx = end - st.touchStart;
+	st.touchStart = null;
+	if (Math.abs(dx) > 50) { galleryViewerStep(dx > 0 ? -1 : 1, target.win); }
 });
 
 // ---- navigation -------------------------------------------------------------
 
 $(document).on('click', '#gallery_home_tab', function() {
-	gallery.view = 'albums';
-	gallery.app = '';
-	gallery.files = null;
-	galleryTargetUuid = '';
-	galleryTargetFile = '';
+	var target = galleryResolve(this);
+	if (!target) { return; }
+	var st = target.state;
+	st.view = 'albums';
+	st.app = '';
+	st.files = null;
+	st.targetUuid = '';
+	st.targetFile = '';
 	// refetch: the album list in the last response was narrowed to the album
 	// that was open, so rendering it again would show only that one
-	galleryFetch(true);
-	$('#gallery_body').scrollTop(0);
+	galleryFetch(true, target.win);
+	target.root.find('#gallery_body').scrollTop(0);
 });
 
 $(document).on('click', '#gallery_all_tab', function() {
-	gallery.view = 'grid';
-	gallery.app = '';
-	gallery.files = null;
-	galleryTargetUuid = '';
-	galleryTargetFile = '';
-	galleryFetch(true);
-	$('#gallery_body').scrollTop(0);
+	var target = galleryResolve(this);
+	if (!target) { return; }
+	var st = target.state;
+	st.view = 'grid';
+	st.app = '';
+	st.files = null;
+	st.targetUuid = '';
+	st.targetFile = '';
+	galleryFetch(true, target.win);
+	target.root.find('#gallery_body').scrollTop(0);
 });
 
 // The gear opens the gallery's own configuration: Archives and Order. Both are
 // stored on this machine, so a reopened gallery keeps them.
 $(document).on('click', '#gallery_configuration_toggle', function() {
-	$('#gallery_configuration').toggle();
+	var target = galleryResolve(this);
+	if (target) { target.root.find('#gallery_configuration').toggle(); }
 });
 $(document).on('click', '#gallery_configuration_close', function() {
-	$('#gallery_configuration').hide();
+	var target = galleryResolve(this);
+	if (target) { target.root.find('#gallery_configuration').hide(); }
 });
 
 $(document).on('change', '#gallery_sort_select', function() {
-	gallery.sort = $(this).val() == 'asc' ? 'asc' : 'desc';
+	var target = galleryResolve(this);
+	if (!target) { return; }
+	target.state.sort = $(this).val() == 'asc' ? 'asc' : 'desc';
 	$.ajax({
 		url: '/manager/gallery/sort',
 		type: 'POST',
-		data: { sort: gallery.sort, timestamp: Date.now() }
+		data: { sort: target.state.sort, timestamp: Date.now() }
 	});
-	gallery.files = null;
-	galleryFetch(true);
+	target.state.files = null;
+	galleryFetch(true, target.win);
 });
 
 // Archives includes what the drive holds for photos whose local copy is gone.
 // The choice is stored on this machine (like Music's Archives), so a reopened
 // gallery keeps it; the next fetch redraws with or without the archived rows.
 $(document).on('click', '#gallery_archive', function() {
-	var status = gallery.archive == 'off' ? 'on' : 'off';
+	var target = galleryResolve(this);
+	if (!target) { return; }
+	var st = target.state;
+	var status = st.archive == 'off' ? 'on' : 'off';
 	$.ajax({
 		url: '/manager/gallery/archive_toggle',
 		type: 'POST',
 		data: { status: status, timestamp: Date.now() },
 		success: function(response) {
-			gallery.archive = ('' + response).replace(/\s+/g, '') == 'off' ? 'off' : 'on';
-			$('#gallery').attr('archive', gallery.archive);
-			galleryApplyChrome();
-			gallery.files = null;
-			galleryFetch(true);
+			st.archive = ('' + response).replace(/\s+/g, '') == 'off' ? 'off' : 'on';
+			target.root.attr('archive', st.archive);
+			galleryApplyChrome(target);
+			st.files = null;
+			galleryFetch(true, target.win);
 		}
 	});
 });
 
 $(document).on('input', '#gallery_search', function() {
-	var value = $(this).val();
-	gallery.search = value;
-	gallery.app = '';
-	gallery.view = 'grid';
-	gallery.files = null;
-	galleryTargetUuid = '';
-	galleryTargetFile = '';
-	clearTimeout(gallerySearchTimer);
-	gallerySearchTimer = setTimeout(function() { galleryFetch(true); }, 300);
+	var target = galleryResolve(this);
+	if (!target) { return; }
+	var st = target.state;
+	st.search = $(this).val();
+	st.app = '';
+	st.view = 'grid';
+	st.files = null;
+	st.targetUuid = '';
+	st.targetFile = '';
+	clearTimeout(st.searchTimer);
+	st.searchTimer = setTimeout(function() { galleryFetch(true, target.win); }, 300);
 });
 
 $(document).on('keyup', '#gallery_search', function(e) {
-	if (e.keyCode == 13) {
-		clearTimeout(gallerySearchTimer);
-		galleryFetch(true);
-	}
+	if (e.keyCode != 13) { return; }
+	var target = galleryResolve(this);
+	if (!target) { return; }
+	clearTimeout(target.state.searchTimer);
+	galleryFetch(true, target.win);
 });
 
 $(document).on('click', '.gallery_album_card', function() {
-	gallery.app = $(this).attr('data-app') || '';
-	gallery.view = 'grid';
-	gallery.files = null;
-	galleryTargetUuid = '';
-	galleryTargetFile = '';
-	galleryFetch(true);
-	$('#gallery_body').scrollTop(0);
+	var target = galleryResolve(this);
+	if (!target) { return; }
+	var st = target.state;
+	st.app = $(this).attr('data-app') || '';
+	st.view = 'grid';
+	st.files = null;
+	st.targetUuid = '';
+	st.targetFile = '';
+	galleryFetch(true, target.win);
+	target.root.find('#gallery_body').scrollTop(0);
 });
 
 $(document).on('click', '.gallery_tile', function() {
 	var index = parseInt($(this).attr('data-index'), 10);
-	if (!isNaN(index)) { galleryOpenViewer(index); }
+	if (!isNaN(index)) { galleryOpenViewer(index, this); }
 });
 
 $(document).on('click', '.gallery_lock', function() {
+	var target = galleryResolve(this);
+	if (!target) { return; }
+	var root = target.root;
 	// One button, two directions: shut, it asks for the print; open, it closes
 	// the album that was unlocked and refetches without the token.
-	if ($('#gallery').attr('unlock')) {
+	if (root.attr('unlock')) {
 		galleryUnlockRemember('');
-		$('#gallery').attr('unlock', '');
-		gallery.unlock = '';
-		$('#gallery_lock').hide();
+		root.attr('unlock', '');
+		target.state.unlock = '';
+		root.find('#gallery_lock').hide();
 		// the grant is dropped server-side for this screen before the refetch,
 		// so a reopened gallery cannot pick the old token up again
 		if (typeof jawnosMediaLockApp === 'function') {
-			jawnosMediaLockApp('gallery', function () { galleryFetch(true); });
+			jawnosMediaLockApp('gallery', function () { galleryFetch(true, target.win); });
 		}
-		else { galleryFetch(true); }
+		else { galleryFetch(true, target.win); }
 		return;
 	}
-	$('#gallery_lock').show();
+	root.find('#gallery_lock').show();
 	if (typeof padlockAskPhone === 'function') { padlockAskPhone('gallery'); }
 });
 
 $(document).on('click', '#gallery_lock_close', function() {
-	$('#gallery_lock').hide();
+	var target = galleryResolve(this);
+	if (target) { target.root.find('#gallery_lock').hide(); }
 });
 
 // more tiles as the grid nears the bottom of its own scroll box
-function galleryScrollCheck() {
-	if (gallery.view != 'grid' || gallery.loading) { return; }
-	var body = document.getElementById('gallery_body');
+function galleryScrollCheck(node) {
+	var target = galleryResolve(node);
+	if (!target) { return; }
+	var st = target.state;
+	if (st.view != 'grid' || st.loading) { return; }
+	var body = target.root.find('#gallery_body')[0];
 	if (!body) { return; }
 	if (body.scrollTop + body.clientHeight >= body.scrollHeight - 400) {
-		if (gallery.items.length < gallery.total) { galleryFetch(false); }
+		if (st.items.length < st.total) { galleryFetch(false, target.win); }
 	}
 }
 
@@ -894,11 +1127,13 @@ $(document).on('click', '.image_fetch_home', function() {
 
 // Back inside the Gallery's single-app view: a photo closes to its album, and
 // an album closes to the albums page. Once there, the app activity's own Back
-// leaves the app.
+// leaves the app. The handler gets no element, so it uses the window in focus.
 function galleryBack() {
-	if ($('#gallery_viewer').is(':visible')) { galleryCloseViewer(); return true; }
-	if (gallery.view == 'grid') {
-		$('#gallery_home_tab').trigger('click');
+	var target = galleryResolve();
+	if (!target) { return false; }
+	if (target.root.find('#gallery_viewer').is(':visible')) { galleryCloseViewer(target.win); return true; }
+	if (target.state.view == 'grid') {
+		target.root.find('#gallery_home_tab').trigger('click');
 		return true;
 	}
 	return false;

@@ -231,6 +231,26 @@ $topic{'remote'} = {
 		related => [ 'network', 'appointment_windows' ]
 	};
 
+$topic{'window_share'} = {
+		title => 'Shared window', category => 'apps', app => 'window_share',
+		templates => [ 'templates/apps/window_share.html.ep', 'public/js/manager/window_share_view.js', 'public/js/manager/window_share_host.js' ],
+		controls => [ 'Leave' ],
+		verified => '2026-12-10',
+		summary => 'Watch one window from another machine, and send its pointer and keys back.',
+		body => [
+			'The shared window is the smaller half of Remote screen: one window, not the whole screen. The machine that holds the window starts the share and keeps a small Sharing this window bar with a Stop button; the picture it sends is only that window\'s own rectangle, several still frames a second. The guest opens the share\'s link on its own machine and sees that one window in a Manager window. Click the picture before typing, because the keys and the pointer go to the sharing window.',
+			'The share is a random address, and the link that opens it is a one-use citizen pass minted by the host: the pass is spent on the guest machine and lands directly on the shared window instead of the desk. Nothing is shared until the host starts a capture and the browser asks the host to pick what it may capture. Press Stop on the host, close the viewer, or leave with the guest\'s Leave button to end it; the host\'s Stop is the local stop.',
+			'The picture is a JPEG stream, not a video codec, so it costs a little more bandwidth and keeps the same simple transport the house already uses. Input travels back over the guest\'s own Manager socket to the one tab that announced the share; a share cannot name another page. A guest can watch and type, but it cannot reach a window the host did not share.'
+		],
+		steps => [
+			'On the host, start a share for the window you want to show.',
+			'Give the guest the ticket link (or its QR code) the host minted for that share.',
+			'On the guest, open the link, click the picture, then use the pointer, wheel and keyboard.',
+			'Press Stop on the host, Leave on the guest, or close the viewer to end the share.'
+		],
+		related => [ 'remote', 'network' ]
+	};
+
 $topic{'house'} = {
 		title => 'The house state', category => 'apps', app => 'house',
 		'verified' => '2026-12-03',

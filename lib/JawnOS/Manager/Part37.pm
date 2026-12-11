@@ -397,6 +397,9 @@ sub websocket_sender($wsm) {
 			}
 			if ($original_msg->{'remote_only'}) {
 				if ($original_msg->{'remote_only'} eq 'yes' && $count == 0) {
+					# Skip the local registry, but count the pass: the next
+					# one is $gb::remote_ws, and it must not be skipped too.
+					$count++;
 					next;
 				}
 			}

@@ -82,6 +82,11 @@ function jawnosWindowContextBuild(app, timestamp, win) {
 	context.append('<div class="taskbar_context_label">Taskbar</div>');
 	var pinned = jawnosTaskbarAppPinned(app);
 	context.append(row('pin_app', pinned ? 'Unpin from taskbar' : 'Pin to taskbar'));
+	// The host can beam this exact window to another machine; the press is the
+	// gesture getDisplayMedia needs, so it starts the capture directly.
+	if (win.length && !win.hasClass('remote_window_toggle') && typeof jawnosWindowShareHost == 'function') {
+		context.append(row('win_share', 'Share live'));
+	}
 	// The row acts on the bar's own pin list; the dock keeps a separate one.
 	return context;
 }
@@ -353,6 +358,31 @@ $(document).on('click', '.taskbar_context_selection', function () {
 			var shown = (typeof jawnosWorkspaceWindowOn == 'function') ? jawnosWorkspaceWindowOn(wind, desk) : on;
 			$(this).find('.taskbar_context_check').text(shown ? '✓' : '');
 		}
+	}
+	else if (act == 'win_share') {
+		// Start a live view of this window: the click is the gesture the browser
+		// requires, and the invite it mints goes into the desk's roster so a guest's
+		// remote tile opens the picture instead of this machine's Manager.
+		var sharets = $(this).attr('timestamp') || '';
+		var shareapp = $(this).attr('app') || '';
+		var sharewin = ctx_win.length ? ctx_win : (sharets ? $('#window_' + sharets) : $('.wind[app="' + shareapp + '"]').first());
+		if (sharewin.length && typeof jawnosWindowShareHost == 'function') {
+			try {
+				var share = jawnosWindowShareHost(sharewin, null, { title: sharewin.find('.name_text').first().text() });
+				if (share && typeof jawnosWindowShareInvite == 'function') {
+					jawnosWindowShareInvite(share, { name: 'guest' }).then(function (url) {
+						try { if (navigator.clipboard) { navigator.clipboard.writeText(url); } } catch (e) { }
+						if (typeof jawnosRemoteHint == 'function') { jawnosRemoteHint('Live share ready (invite copied): ' + url); }
+						if (typeof windowSaver == 'function') { windowSaver(); }
+						else if (typeof jawnosWorkspaceRosterSync == 'function') { jawnosWorkspaceRosterSync(); }
+					}, function () { });
+				}
+			}
+			catch (e) {
+				if (typeof jawnosRemoteHint == 'function') { jawnosRemoteHint(String(e && e.message ? e.message : e)); }
+			}
+		}
+		jawnosTaskbarContextClose();
 	}
 });
 

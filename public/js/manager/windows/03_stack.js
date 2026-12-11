@@ -277,7 +277,8 @@ function windowCloseTearDown(timestamp, win, done) {
 	// one of several of its app (a Terminal session, a Folders window) was saved
 	// under its instance; drop that record too
 	var instance = win.attr('data-terminal-id') || win.attr('data-window-id') || '';
-	if (instance) { delete open_windows[app + '|' + instance]; }
+	var close_desk = win.attr('workspace') || ((typeof jawnosWorkspaceActiveId == 'function') ? jawnosWorkspaceActiveId() : '');
+	delete open_windows[app + '|' + instance + '|' + close_desk];
 	var new_windows = JSON.stringify(open_windows);
 	sessionStorage.setItem('window_storage', new_windows);
 	$('#window_script_' + timestamp).remove();

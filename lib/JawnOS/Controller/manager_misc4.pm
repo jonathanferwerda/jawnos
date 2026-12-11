@@ -626,6 +626,8 @@ sub action_13872 {
 		# a ticket minted by the peer window must not move the desk's default
 		keep_warranty => $c->param('keep_warranty'),
 		peer_signatorial => $peer_signatorial,
+		# an optional local manager path the pass opens after it is accepted
+		next => $c->param('next'),
 	});
 	&subs::db_insert('tickets', $data);
 	&subs::setting_setter({ app => 'box_office', setting => 'last_privilege', value => $privilege });

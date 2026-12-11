@@ -88,7 +88,8 @@ function window_initializer(id) {
 
 // A window tile's identity, stable enough to keep a dragged order: a dialog's
 // own id, a Terminal's session, a Folders window's id, or the app itself for
-// the single-window apps (which the window maker reuses rather than doubling).
+// the single-window apps. A desk may hold its own copy of a single-window app,
+// so the app key carries the desk too.
 function jawnosTaskbarWindowKey(v) {
 	var el = $(v);
 	var dialog_id = el.attr('data-dialog-id') || '';
@@ -98,7 +99,7 @@ function jawnosTaskbarWindowKey(v) {
 	if (terminal_id) { return 'terminal:' + terminal_id; }
 	var window_id = el.attr('data-window-id') || '';
 	if (window_id) { return 'window:' + window_id; }
-	return 'app:' + app;
+	return 'app:' + app + '@' + (el.attr('workspace') || '');
 }
 
 // When a window entered the list. The server stamps every window with the
@@ -186,7 +187,7 @@ function jawnosTaskbarCheapStamp() {
 			+ (remote.host && (remote.host.online == 1 || remote.host.online === true) ? '1' : '0'));
 		$.each(remote.windows || [], function(i,w) {
 			parts.push('r' + [ (w && w.key) || '', (w && w.app) || '', (w && w.title) || '',
-				(w && w.visible) || '' ].join('\u0001'));
+				(w && w.visible) || '', (w && w.share_url) || '' ].join('\u0001'));
 		});
 	}
 	return parts.join('\u0002');
@@ -269,7 +270,9 @@ function taskbarDisplayer(destination) {
 				.attr('title', rhint).attr('hint', rhint)
 				.attr('data-remote-host', remote.host ? (remote.host.uuid || '') : '')
 				.attr('data-remote-manager', remote.host ? (remote.host.manager || '') : '')
-				.attr('data-remote-hostname', remote_host);
+				.attr('data-remote-hostname', remote_host)
+				// A live-view invite: the host is beaming this window right now.
+				.attr('data-remote-share-url', w.share_url || '');
 			tiles.push({ key: 'remote:' + (w.key || w.app), seq: 9000000000000 + i, index: tiles.length, html: icon.wrap('<span/>').parent().html() });
 		});
 	}
@@ -325,7 +328,8 @@ function taskbarDisplayer(destination) {
 			wrapper.addClass('remote_window_toggle')
 				.attr('data-remote-host', $(v).attr('data-remote-host') || '')
 				.attr('data-remote-manager', $(v).attr('data-remote-manager') || '')
-				.attr('data-remote-hostname', $(v).attr('data-remote-hostname') || '');
+				.attr('data-remote-hostname', $(v).attr('data-remote-hostname') || '')
+				.attr('data-remote-share-url', $(v).attr('data-remote-share-url') || '');
 		}
 		$(v).wrap(wrapper);
 		$('#' + rand).append(' ').append($('<span class="window_toggle_name_text"></span>').text(named));
@@ -354,6 +358,12 @@ $(document).on('click', '.window_toggle', function() {
 	if ($(this).hasClass('remote_window_toggle')) {
 		var remote_uuid = $(this).attr('data-remote-host') || '';
 		var remote_manager = $(this).attr('data-remote-manager') || '';
+		var remote_share = $(this).attr('data-remote-share-url') || '';
+		// The host is beaming this window: open the live picture on the host.
+		if (remote_share && typeof jawnosRemoteManagerWindow == 'function') {
+			jawnosRemoteManagerWindow(remote_share, remote_uuid, $(this).attr('data-remote-hostname') || '', '', remote_manager);
+			return;
+		}
 		if ((remote_uuid || remote_manager) && typeof jawnosRemoteManagerOpen == 'function') {
 			jawnosRemoteManagerOpen(remote_uuid, remote_manager);
 		}
@@ -537,6 +547,16 @@ function windowMaker(response, fragment) {
 	var app = window_app;
 
 	var timestamp = root ? root.getAttribute('timestamp') : undefined;
+	// The desk this render is for. A press or a restore names it; a background
+	// refresh names none and may touch every copy of the app on the page.
+	var open_stamp = String(window_id || '').replace(/^window_/, '');
+	var open_desk = '';
+	if (windowTiledOpenDesk[open_stamp] !== undefined) { open_desk = windowTiledOpenDesk[open_stamp]; }
+	else if (!window_terminal_id && !window_instance_id && windowTiledOpenDeskApp[window_app] !== undefined) { open_desk = windowTiledOpenDeskApp[window_app]; }
+	// A render that already names a window on the page belongs to that one node,
+	// not to every copy of the app: the stored shell is painted for the same id
+	// just before the server's render, and both must land on the same window.
+	var exact_window_id = window_id || '';
 	// $(response).find('.window_contents').html(), read from the same parse
 	var contents_element = fragment.querySelector('.window_contents');
 	var contents_html = contents_element ? contents_element.innerHTML : '';
@@ -560,10 +580,12 @@ function windowMaker(response, fragment) {
 			var app_timestamp = v.getAttribute('timestamp');
 			var existing_terminal_id = v.getAttribute('data-terminal-id') || '';
 			var existing_instance_id = v.getAttribute('data-window-id') || '';
+			if (exact_window_id && v.getAttribute('id') !== exact_window_id) { continue; }
 			// Terminals are several windows of one app, and so are Folders windows.
 			// Only the same session (or the same named window) may refresh a window;
 			// a different one is a new window, not a redraw.
-			if (app_attr == window_app && (!window_terminal_id || !existing_terminal_id || existing_terminal_id == window_terminal_id) && (!window_instance_id || !existing_instance_id || existing_instance_id == window_instance_id)) {
+			if (app_attr == window_app && (!window_terminal_id || !existing_terminal_id || existing_terminal_id == window_terminal_id) && (!window_instance_id || !existing_instance_id || existing_instance_id == window_instance_id)
+				&& (!open_desk || (v.getAttribute('workspace') || '') == open_desk)) {
 				var wind_el = $(v);
 				var ow = wind_el.width();
 				var oh = wind_el.height();
@@ -583,7 +605,8 @@ function windowMaker(response, fragment) {
 					var view_record = view[window_app];
 					if (!view_record) {
 						var view_instance = window_terminal_id || window_instance_id || '';
-						if (view_instance) { view_record = view[window_app + '|' + view_instance]; }
+						var view_desk = v.getAttribute('workspace') || '';
+						view_record = view[window_app + '|' + view_instance + '|' + view_desk];
 					}
 					wind_el.find('script').remove();
 					var blci = wind_el.find('.budget_current_information');
@@ -653,7 +676,7 @@ function windowMaker(response, fragment) {
 			jawnosWindowHistoryRecord('open', app, window_id, made_window ? $(made_window).find('.name_text').first().text() : '');
 			// The desk the window belongs to, and its pile, are set before the
 			// reorganizer lays it into a slot.
-			if (typeof jawnosWorkspaceWindowNew == 'function') { jawnosWorkspaceWindowNew($('#' + window_id)); }
+			if (typeof jawnosWorkspaceWindowNew == 'function') { jawnosWorkspaceWindowNew($('#' + window_id), open_desk); }
 			// A window that is new to this page never inherits a media unlock: the
 			// token belongs to the window that asked for the print. A restored
 			// window (or one opened beside another) draws its locked view.
@@ -803,6 +826,9 @@ function windowMaker(response, fragment) {
 	// give the reserved one back
 	windowTiledRelease(timestamp);
 	windowDimensionSetter($('#' + window_id));
+	// This render has landed; a later frame is a background refresh again.
+	if (open_stamp) { delete windowTiledOpenDesk[open_stamp]; }
+	if (windowTiledOpenDeskApp[window_app] !== undefined) { delete windowTiledOpenDeskApp[window_app]; }
 	// A preview dismissed while this window was on its way (a click on it, or the
 	// same control pressed again) cancels the window too: the press meant "never
 	// mind", not a delayed open. Taken back before the emerge motion would show it.
@@ -980,24 +1006,24 @@ function windowTiledStackRaise(stack) {
 }
 
 // A window's own identity, so a reload can find it again after the server has
-// minted a new timestamp: one window per app, but Terminal sessions and Folders
-// windows are several of one app and are told apart by their instance id.
+// minted a new timestamp: the app, its instance id when it is one of several
+// (a Terminal session, a Folders window), and the desk that holds this copy.
 function windowTiledIdentity(el) {
 	var node = $(el);
 	var associate = node.attr('data-tile-kind') === 'assistant';
 	var app = node.attr('app') || (associate ? 'assistant' : '');
 	var instance = node.attr('data-terminal-id') || node.attr('data-window-id')
 		|| (associate ? (node.attr('conversation') || 'assistant') : '');
-	return app + '|' + instance;
+	return app + '|' + instance + '|' + (node.attr('workspace') || '');
 }
 
 // The key a restore record waits under until its window is laid into a pile.
-// The app alone for a single-window app; app plus the instance for one of
-// several (a Terminal session, a Folders window), so two of them do not take
-// each other's saved place. The window itself computes the same key.
+// It names the app, the instance (if it is one of several), and the desk, so
+// two copies of one app on two desks do not take each other's saved place.
 function jawnosWindowRestoreKey(app, v) {
 	var instance = (v && (v.terminal_id || v.window_id)) || '';
-	return instance ? (String(app) + '|' + String(instance)) : String(app);
+	var desk = (v && v.workspace) || '';
+	return String(app) + '|' + String(instance) + '|' + String(desk);
 }
 
 // A window that joins a pile takes the size a fresh window opens at. The two
@@ -1068,13 +1094,16 @@ function windowNextTileSlot(stack) {
 // while another press's window is still on its way.
 function windowTiledReserve(timestamp, app) {
 	if (!timestamp || !app || windowTiledPending[timestamp]) { return; }
+	var here = (typeof jawnosWorkspaceActiveId == 'function') ? jawnosWorkspaceActiveId() : '';
 	var open = null;
 	$('.wind').each(function() {
 		var el = $(this);
 		// a window that is one of several of its app (a terminal session, a second
 		// folders window) does not answer the press: a new window is made, so the
-		// press reserves a slot instead of walking the one already there
-		if (el.attr('app') === app && !el.attr('data-terminal-id') && !el.attr('data-window-id')) {
+		// press reserves a slot instead of walking the one already there. A copy
+		// on another desk does not answer this desk's press either.
+		if (el.attr('app') === app && !el.attr('data-terminal-id') && !el.attr('data-window-id')
+			&& (typeof jawnosWorkspaceWindowOn != 'function' || jawnosWorkspaceWindowOn(this, here))) {
 			open = this;
 			return false;
 		}
@@ -1164,6 +1193,12 @@ function windowTiledCascadePlace(win, geom) {
 // appWindowOpenerNow hands it over just before the window is rendered, and
 // windowReorganizer consumes it.
 var windowTiledRestore = {};
+// The desk a window being opened belongs to, keyed by the timestamp the opener
+// asked for (and, as a fallback for a bespoke opener that mints its own, by
+// app). windowMaker uses it to refresh only a copy on that desk, and to append
+// a new one when the app is open on another desk instead.
+var windowTiledOpenDesk = {};
+var windowTiledOpenDeskApp = {};
 // A slot held for an app the person has pressed but whose window has not
 // rendered yet, keyed by the timestamp the server will use for its id. A later
 // press's window can arrive first, so the earlier press's place has to be kept
@@ -1923,7 +1958,7 @@ function windowReorganizer(window_id) {
 		// press brings the slot reserved when it was pressed
 		var window_stamp = String(window_id).replace(/^window_/, '');
 		var restore_key = (typeof jawnosWindowRestoreKey == 'function')
-			? jawnosWindowRestoreKey(window_app, { terminal_id: win.attr('data-terminal-id') || '', window_id: win.attr('data-window-id') || '' })
+			? jawnosWindowRestoreKey(window_app, { terminal_id: win.attr('data-terminal-id') || '', window_id: win.attr('data-window-id') || '', workspace: win.attr('workspace') || '' })
 			: window_app;
 		var restored = windowTiledRestore[restore_key];
 		delete windowTiledRestore[restore_key];

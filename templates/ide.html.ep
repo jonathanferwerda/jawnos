@@ -132,8 +132,8 @@
 	}
 </style>
 
-<div id="ide" class="theme_surface" data-ide-mode="<%= $ide_mode %>" data-ide-sidebar="open" data-ide-folder="<%= $settings->{'folder_selector'} %>" style="background-color:<%= $background_colour || 'var(--panel)' %>;">
-	<div id="ide_navbar">
+<div id="ide" class="theme_surface ide_root" data-ide-mode="<%= $ide_mode %>" data-ide-sidebar="open" data-ide-folder="<%= $settings->{'folder_selector'} %>" style="background-color:<%= $background_colour || 'var(--panel)' %>;">
+	<div id="ide_navbar" class="ide_navbar">
 		<span class="ide_tools">
 			<img id="ide_hamburger" class="ide_icon hover" src="<%= &subs::icon_for('/images/make believe/burger.png') %>" hint="Menu">
 			<img class="ide_icon hover" src="<%= &subs::icon_for('/images/decipherable/file.png') %>" hint="New file" id="ide_new">
@@ -142,7 +142,7 @@
 				<img class="ide_icon hover coding_chat_toggle" mount="ide" src="<%= &subs::icon_for('/images/decipherable/code.png') %>" hint="Coding agent">
 			<% } %>
 		</span>
-		<span id="ide_open_tabs">
+		<span id="ide_open_tabs" class="ide_open_tabs">
 			<% if ($ide_mode eq 'files') { %>
 				<% foreach my $t ( keys %{$tabs}) { %>
 					<%== $tabs->{$t}->{'tab'} %>
@@ -156,28 +156,28 @@
 	</div>
 	<% if ($ide_mode eq 'files') { %>
 	<div id="ide_body">
-	<div id="ide_list">
+	<div id="ide_list" class="ide_list">
 		<div class="ide_list_head">
-			<select id="ide_folder_selector" value="<%= $settings->{'folder_selector'} %>">
+			<select id="ide_folder_selector" class="ide_folder_selector" value="<%= $settings->{'folder_selector'} %>">
 				<option value="./">President</option>
 				<% foreach my $f ( sort grep { $_ =~ /location/gi } keys %{$misc_settings->{$device}} ) { %>
 					<option value="<%= &subs::home($misc_settings->{$device}->{$f}) %>" <% if ($settings->{'folder_selector'} eq &subs::home($misc_settings->{$device}->{$f})) { %>selected<% } %>><%= &subs::format_name($f) %></option>
 				<% } %>
 			</select>
-			<input id="ide_search" value="<%= $search %>" placeholder="Search">
+			<input id="ide_search" class="ide_search" value="<%= $search %>" placeholder="Search">
 		</div>
 		<div id="ide_files">
 			<%== include 'apps/ide_files', files => $files %>
 		</div>
 	</div>
-	<div id="ide_main_window">
+	<div id="ide_main_window" class="ide_main_window">
 		<%# the words are the textarea's, the colour is the pre behind it; the two
 		    boxes share every metric and scroll as one, so the caret and the
 		    colours always sit on the same character - see manager.css and
 		    ide_code.js %>
 		<div id="ide_editor">
-			<pre id="ide_highlight" aria-hidden="true"><code></code></pre>
-			<textarea id="ide_content" wrap="off" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" upgradeable="no"></textarea>
+			<pre id="ide_highlight" class="ide_highlight" aria-hidden="true"><code></code></pre>
+			<textarea id="ide_content" class="ide_content" wrap="off" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" upgradeable="no"></textarea>
 		</div>
 	</div>
 	</div>
@@ -188,24 +188,29 @@
 </div>
 <script>
 	var ideMode = '<%= $ide_mode %>';
-	var idecwd = '<%= &subs::home($settings->{'folder_selector'}) %>';
-	var ideocwd = '<%= &subs::home($settings->{'folder_selector'}) %>';
-
-	ideView = <%== $view_json %>;
+	// The window this template is being parsed into. `document.currentScript`
+	// is the one reliable identity while two IDE windows are on the page.
+	var ideWin = (document.currentScript && document.currentScript.closest) ? $(document.currentScript.closest('.wind')) : $();
+	if (!ideWin.length) { ideWin = $('.wind[app="ide"]').last(); }
+	var ideCwd = '<%= &subs::home($settings->{'folder_selector'}) %>';
+	ideStateCwd(ideWin, ideCwd);
+	ideStateView(ideWin, <%== $view_json %>);
 	if (ideMode === 'files') {
-		ideSearchActive = ($('#ide_search').val() || '') !== '';
-		ideSidebarInit();
-		ideScrollInit(<%== $list_scroll_json %>, <%== $editor_scroll_json %>);
-		ideOpenInit(<%== $open_folders_json %>);
-		ideScrollBind();
-		ideRestoreFolders();
-		ideViewShow(ideView);
+		var ideS = ideStateFor(ideWin);
+		ideS.searchActive = (ideWin.find('.ide_search').val() || '') !== '';
+		ideSidebarInit(ideWin);
+		ideScrollInit(<%== $list_scroll_json %>, <%== $editor_scroll_json %>, ideWin);
+		ideOpenInit(<%== $open_folders_json %>, ideWin);
+		ideScrollBind(ideWin);
+		ideRestoreFolders(ideWin);
+		ideViewShow(ideS.view, ideWin);
 	}
 	else {
-		ideSearchActive = false;
-		if (typeof ideAgentBoot === 'function') { ideAgentBoot(); }
+		var ideS = ideStateFor(ideWin);
+		ideS.searchActive = false;
+		if (typeof ideAgentBoot === 'function') { ideAgentBoot(ideWin); }
 	}
 
-	var windHeight = $('#ide').closest('.wind').height();
-	$('#ide').height(windHeight);
+	var windHeight = ideWin.height();
+	ideWin.find('.ide_root').height(windHeight);
 </script>

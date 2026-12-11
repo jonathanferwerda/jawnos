@@ -108,14 +108,14 @@ function codingFixesApply(mount, f, row, result) {
 }
 
 $(document).on('click', '.coding_fixes_toggle', function () {
-	codingFixesShow($(this).closest('.coding_chat').attr('mount'), true);
+	codingFixesShow($(this).closest('.coding_chat'), true);
 });
 $(document).on('click', '.coding_fixes_back', function () {
-	codingFixesShow($(this).closest('.coding_chat').attr('mount'), false);
+	codingFixesShow($(this).closest('.coding_chat'), false);
 });
 $(document).on('click', '.coding_fixes_clear', function () {
-	var mount = $(this).closest('.coding_chat').attr('mount');
-	$.post('/manager/coding/fixes_clear', {}, function () { codingFixesFetch(mount); });
+	var panel = $(this).closest('.coding_chat');
+	$.post('/manager/coding/fixes_clear', {}, function () { codingFixesFetch(panel); });
 });
 $(document).on('click', '.coding_fixes_restart', function () {
 	var el = $(this);

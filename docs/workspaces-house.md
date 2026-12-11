@@ -1,8 +1,9 @@
 # Workspaces across the house
 
-**Status:** the house keeps the desktops and the places of their bars, and each desk carries the
-roster of its windows and the machine that hosts it. A guest shows a hosted desk's windows as remote
-tiles that open the host's Manager; the per-window live view is the next landing.
+**Status:** the house keeps the desktops and the places of their bars; each desk carries the roster
+of its windows and the machine that hosts it. A desk may hold its own copy of a single-window app,
+Gallery/IDE/Editor key their state per window, and a host can beam one window live to another
+machine over `$gb::remote_ws`. Music still keeps one player per page.
 **Entry point:** `docs/roadmap.md`.
 
 ## The goal
@@ -140,50 +141,41 @@ the desk being left and restores their own visible/minimised state when it retur
 (`public/js/manager/shell_workspaces.js`, `jawnosWorkspaceWindowApplyOne`). While the host is
 online, a guest mirrors that set from the roster and the host keeps the windows themselves alive.
 
-## Next landing: the live per-window view
+## The live per-window view
 
-### One window, not the whole Manager
+A window's menu carries **Share live**. The press is the browser gesture `getDisplayMedia` needs;
+the host captures only that window's rectangle, posts JPEG frames to
+`/manager/window_share/frame`, and the server relays them through `$gb::remote_ws` to the guest page
+that joined the share. The guest page (`/manager/window_share?share=...`) is served by the host and
+connects with `remote=yes`; its pointer and key events go back to the host's own `$gb::ws` socket
+and are mapped into the window. The protocol and limits are `docs/workspace-windows-live.md`; the
+picture and input vocabulary are `docs/remote-desktop-protocol.md` sections 3-4.
 
-The peer plumbing is already here. `/manager/remote_manager` resolves a peer's own address and
-mints the ticket that signs the window in, and `jawnosRemoteManagerOpen` opens it
-(`public/js/manager/manager/11_lock_session.js:127`). A guest's remote tile already uses that path,
-which is why a press opens the host's whole Manager. The next landing asks the host for one window
-instead: the same ticket and sign-in, carrying the window's key rather than the whole Manager.
+The share's invite travels in the desk roster (`share_url`), so a guest's remote tile opens the live
+picture while the host is beaming, and the host's Manager otherwise. The guest never stores the
+host's rectangle.
 
-For live pixels, use the house's existing remote-desktop vocabulary rather than a new codec:
-Motion JPEG frames as described in `docs/remote-desktop-protocol.md` §3, cropped to the host
-window's rectangle, and the input events of §4 with their coordinates mapped into that rectangle.
-The host composites and sends only the window's pixels; the guest never stores the host's rect in
-the house row. The existing decoder and the `remote_input_apply` clamps stay the reference.
+## One window per app
 
-## Before the live view: one window per app
+The window layer includes the desk in a window's identity and saved record, and `windowMaker`
+refreshes only a copy on the target desk - or appends a new one when the app is open on another
+desk. A press opens another copy on the desk in front instead of walking to the desk that holds one.
 
-A desk that mirrors its host avoids a second local instance. Duplicating a window onto another
-desk, or adopting a desk on the same machine, does not: two windows of the same app then exist at
-once. Several apps are still page singletons:
-
-- **Gallery** keeps module-level state in `var gallery` and addresses one `#gallery` element
-  (`public/js/images.js:17`, `public/js/images.js:293`).
-- **Music** keeps the player, stream and video state in module-level objects (`mao`, `musicStream`,
-  `music_video`) and one `#music` surface (`public/js/music.js:1`, `:209`, `:226`).
-- **The IDE and Editor** address `#ide` (`templates/ide.html.ep:135`) and `#editor`
-  (`templates/editor.html.ep:1`); the Editor also keeps module-level block and drag state
-  (`public/js/manager/editor.js:16`).
-
-Marker is the pattern to copy: `markerInit` treats a different canvas as a brand-new window and
-starts fresh (`public/js/manager/marker/02_input_panel.js:91`). Each app above needs the same
-thing - state keyed to the window rather than the page - before a desk may hold two of its windows
-or a window may move between machines.
+The app state follows: Gallery, the IDE, the Editor and the coding chat key their view state to the
+window element, so each desk's copy keeps its own files, tabs, scroll and panels. Music is still one
+window and one player in practice: its audio element, stream, remote session and much of its DOM
+addressing stay page-wide, so a per-window Music player is the remaining slice. Marker already
+resets per canvas (`public/js/manager/marker/02_input_panel.js:91`).
 
 ## Limits today
 
 - The house row carries each desk's semantic roster, not pixels. A guest's remote tile opens the
-  host's whole Manager; there is no per-window view and no cropped picture yet.
+  live picture only while the host has pressed Share live; otherwise it opens the host's Manager.
 - `active` is stripped from the house copy by design; there is no house-wide front desk.
 - A host is elected by the last writer. A host that leaves the machine roster is treated as gone,
   and the next machine to switch to the desk claims it.
-- Gallery, Music, the IDE and the Editor are singletons; only Marker resets per canvas, so a desk
-  cannot yet hold two of their windows.
+- Music's audio element, stream and remote session are still one per page, so two Music windows
+  share the player; its view state is per window. Gallery, the IDE and the Editor are per window.
 - The house does not peer-sync `websockets`, which carries `window_storage`
   (`docs/AGENTS-notes.md`), so a window's saved session state stays on its machine until the roster
   carries it.

@@ -47,7 +47,7 @@ like($windows, qr/return 'terminal:' \+ terminal_id;/,
 	'a Terminal keeps its session key');
 like($windows, qr/return 'window:' \+ window_id;/,
 	'a Folders window keeps its instance key');
-like($windows, qr/return 'app:' \+ app;/,
+like($windows, qr/return 'app:' \+ app \+ '@'/,
 	'an ordinary app is keyed by its name');
 like($windows, qr/function jawnosTaskbarWindowSeq\(v\)/,
 	'open order comes from the window timestamp');

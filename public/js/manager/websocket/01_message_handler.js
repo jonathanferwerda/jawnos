@@ -222,6 +222,13 @@ function wsMessageHandler(event) {
 function wsMessageDispatch(raw) {
 	if (isJson(raw)) {
 		var data = JSON.parse(raw);
+		// The per-window live view: a watcher page receives frames and watch
+		// state, and the host page receives the watcher's input and join/leave.
+		// Each page defines its own handler, so an ordinary desk pays nothing.
+		if (data['type'] && String(data['type']).indexOf('window_share_') === 0) {
+			if (typeof jawnosWindowShareViewPushed === 'function') { jawnosWindowShareViewPushed(data); }
+			if (typeof jawnosWindowShareHostPushed === 'function') { jawnosWindowShareHostPushed(data); }
+		}
 		// the machine's code revision arrives on every connect. Storing it first is
 		// the reload loop-guard: the reloaded page compares against what is in
 		// sessionStorage, so a value that is not stored first reloads forever.

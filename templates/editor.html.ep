@@ -1,13 +1,13 @@
 <div id="editor" class="editor_surface">
 	<div class="editor_head">
-		<select id="editor_article_picker" aria-label="<%= &subs::ui('Article') %>" hint="<%= &subs::ui('Article') %>">
+		<select id="editor_article_picker" class="editor_article_picker" aria-label="<%= &subs::ui('Article') %>" hint="<%= &subs::ui('Article') %>">
 			<option value="none" <% if (!($current->{'uuid'} // '') || ($current->{'uuid'} // '') eq 'none') { %>selected<% } %>><%= &subs::ui('New article') %></option>
 			<% foreach my $a ( @{$articles} ) { %>
 				<option <% if (($a->{'uuid'} // '') eq ($current->{'uuid'} // '')) { %>selected <% } %> value="<%= $a->{'uuid'} %>"><%= $a->{'title'} || &subs::ui('Untitled') %></option>
 			<% } %>
 		</select>
 		<button type="button" id="editor_new" class="editor_button" hint="<%= &subs::ui('New article') %>"><%= &subs::ui('New') %></button>
-		<button type="button" id="editor_save" class="editor_button editor_button_primary" hint="<%= &subs::lang('save') %>"><%= &subs::lang('save') %></button>
+		<button type="button" id="editor_save" class="editor_button editor_button_primary editor_save_button" hint="<%= &subs::lang('save') %>"><%= &subs::lang('save') %></button>
 		<button type="button" id="editor_delete" class="editor_button editor_button_quiet" hint="<%= &subs::ui('Delete this article') %>"><%= &subs::ui('Delete') %></button>
 		<span id="editor_save_state" class="editor_save_state" aria-live="polite"></span>
 	</div>
@@ -30,13 +30,13 @@
 
 	<div class="editor_bar editor_bar_fields">
 		<label class="editor_field" for="editor_text_colour"><%= &subs::ui('Text colour') %>
-			<input value="<%= $current->{'text_colour'} || '#000000' %>" type="color" class="editor_colour_picker" id="editor_text_colour">
+			<input value="<%= $current->{'text_colour'} || '#000000' %>" type="color" class="editor_colour_picker editor_text_colour" id="editor_text_colour">
 		</label>
 		<label class="editor_field" for="editor_background_colour"><%= &subs::ui('Background colour') %>
-			<input value="<%= $current->{'background_colour'} || '#ffffff' %>" type="color" class="editor_colour_picker" id="editor_background_colour">
+			<input value="<%= $current->{'background_colour'} || '#ffffff' %>" type="color" class="editor_colour_picker editor_background_colour" id="editor_background_colour">
 		</label>
 		<label class="editor_field" for="editor_category_picker"><%= &subs::ui('Category') %>
-			<select id="editor_category_picker">
+			<select id="editor_category_picker" class="editor_category_picker">
 				<option <% if (($current->{'category'} // '') eq 'promo') { %>selected<% } %> value="promo">Promo</option>
 				<% foreach my $cat ( @{$magazine_categories} ) { %>
 					<option <% if (($current->{'category'} // '') eq lc($cat->{'app'} // '')) { %>selected<% } %> value="<%= lc($cat->{'app'} // '') %>"><%= &subs::format_name($cat->{'app'}) %></option>
@@ -44,17 +44,17 @@
 			</select>
 		</label>
 		<label class="editor_field" for="editor_status_picker"><%= &subs::ui('Status') %>
-			<select id="editor_status_picker">
+			<select id="editor_status_picker" class="editor_status_picker">
 				<% foreach my $status ( qw/draft review publish recanted/ ) { %>
 					<option <% if (($current->{'status'} // 'draft') eq $status) { %>selected<% } %> value="<%= $status %>"><%= &subs::format_name($status) %></option>
 				<% } %>
 			</select>
 		</label>
 		<label class="editor_field" for="editor_timestamp"><%= &subs::ui('Time') %>
-			<input type="text" id="editor_timestamp" class="time" timestamp="<%= $current->{'timestamp'} || (time() * 1000) %>" value="<%= $current->{'timestamp'} %>">
+			<input type="text" id="editor_timestamp" class="time editor_timestamp" timestamp="<%= $current->{'timestamp'} || (time() * 1000) %>" value="<%= $current->{'timestamp'} %>">
 		</label>
 		<label class="editor_field" for="editor_warranty"><%= &subs::ui('Warranty') %>
-			<input type="text" id="editor_warranty" class="time" timestamp="<%= $current->{'warranty'} || (time() * 1000) %>" value="<%= $current->{'warranty'} %>">
+			<input type="text" id="editor_warranty" class="time editor_warranty" timestamp="<%= $current->{'warranty'} || (time() * 1000) %>" value="<%= $current->{'warranty'} %>">
 		</label>
 	</div>
 

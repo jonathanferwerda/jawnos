@@ -229,7 +229,7 @@
 	.ide_agent_empty p { margin: 0; }
 </style>
 
-<div id="ide_agent">
+<div id="ide_agent" class="ide_agent_root">
 	<aside class="ide_agent_rail">
 		<div class="ide_agent_rail_head">
 			<button type="button" class="ide_agent_new hover" hint="New conversation">+ New</button>
@@ -260,7 +260,7 @@
 				<label class="ide_agent_cfg ide_agent_cfg_folder" hint="Folder">Folder
 					<input class="ide_agent_folder" list="ide_agent_folder_list" placeholder="~/jawnos" spellcheck="false" autocomplete="off" hint="Folder">
 				</label>
-				<datalist id="ide_agent_folder_list"></datalist>
+				<datalist id="ide_agent_folder_list" class="ide_agent_folder_list"></datalist>
 				<label class="ide_agent_cfg" hint="Think">Think
 					<select class="ide_agent_think" hint="Think">
 						<option value="off">Off</option>

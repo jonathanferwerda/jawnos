@@ -398,6 +398,7 @@ sub internet_domain_apps;
 sub website_grabber;
 sub web_history_deleter;
 sub window_maker;
+sub window_share_next_ok;
 sub random_card_picker;
 sub card_of_the_day;
 sub card_of_the_week;

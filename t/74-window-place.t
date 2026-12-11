@@ -710,7 +710,7 @@ let arriving = desk([
 ]);
 let late = new El('window_c', { pre_dimensioned: '0' });
 dom.push(late);
-ctx.windowTiledRestore = { window_c: { tile: '1' } };
+ctx.windowTiledRestore = { 'window_c||': { tile: '1' } };
 ctx.windowReorganizer('window_c');
 eq(late.attr('tile'), '1', 'a restored window keeps the slot it held before the reload');
 eq(late.style.top, 40, 'and lands in that step of the cascade');
@@ -807,7 +807,7 @@ let restore_race = desk([
 ]);
 let came_late = new El('window_c', { pre_dimensioned: '0' });
 dom.push(came_late);
-ctx.windowTiledRestore = { window_c: { tile: '1' } };
+ctx.windowTiledRestore = { 'window_c||': { tile: '1' } };
 ctx.windowReorganizer('window_c');
 eq(came_late.attr('tile'), '1', 'a restored window takes the slot it saved');
 eq(came_late.style.top, 40, 'and lands in that step of the cascade');
@@ -956,7 +956,7 @@ pile_head.attr('tile', '0').attr('stack', 's7').attr('stack_at', '1100,300');
 dom.push(pile_head);
 let restored_foot = new El('window_b', { pre_dimensioned: '0' });
 dom.push(restored_foot);
-ctx.windowTiledRestore = { window_b: { tile: '1', stack: 's7', stack_at: '1100,300' } };
+ctx.windowTiledRestore = { 'window_b||': { tile: '1', stack: 's7', stack_at: '1100,300' } };
 ctx.windowReorganizer('window_b');
 eq(restored_foot.attr('stack'), 's7', 'a restored window rejoins its own pile');
 eq(restored_foot.style.left, 1150, 'at the anchor it saved');
@@ -1136,8 +1136,8 @@ let map_x = new El('window_x', { pre_dimensioned: '0' });
 let map_y = new El('window_y', { pre_dimensioned: '0' });
 dom.push(map_a, map_b, map_x, map_y);
 sessionStore['window_storage'] = JSON.stringify({ window_stacks: { piles: [
-	{ id: '0', at: '', members: ['window_a|', 'window_b|'] },
-	{ id: 's1', at: '1200,500', members: ['window_x|', 'window_y|'] }
+	{ id: '0', at: '', members: ['window_a||', 'window_b||'] },
+	{ id: 's1', at: '1200,500', members: ['window_x||', 'window_y||'] }
 ] } });
 ctx.windowTiledStacksPending = true;
 ctx.windowTiledSettle();

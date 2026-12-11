@@ -387,14 +387,14 @@ function jawnosWindowsRowDelete(k) {
 // two ways this codebase tells several windows of one app apart).
 function jawnosWindowsIdentity(app, v) {
 	v = v || {};
-	return String(app || '') + '|' + String(v.terminal_id || '') + '|' + String(v.window_id || '');
+	return String(app || '') + '|' + String(v.terminal_id || '') + '|' + String(v.window_id || '') + '|' + String(v.workspace || '');
 }
 
 function jawnosWindowsIdentityOf(el) {
 	if (!el || !el.getAttribute) { return ''; }
 	var app = el.getAttribute('app') || '';
 	if (!app) { return ''; }
-	return app + '|' + (el.getAttribute('data-terminal-id') || '') + '|' + (el.getAttribute('data-window-id') || '');
+	return app + '|' + (el.getAttribute('data-terminal-id') || '') + '|' + (el.getAttribute('data-window-id') || '') + '|' + (el.getAttribute('workspace') || '');
 }
 
 // Read-modify-write, one at a time, so a header capture and a preview save of
@@ -632,12 +632,14 @@ function jawnosWindowsHasWindow(identity) {
 	var app = parts[0] || '';
 	var terminal = parts[1] || '';
 	var instance = parts[2] || '';
+	var desk = parts[3] || '';
 	if (!app) { return false; }
 	var found = false;
 	$('.wind').each(function () {
 		if ($(this).attr('app') !== app) { return; }
 		if (terminal && ($(this).attr('data-terminal-id') || '') !== terminal) { return; }
 		if (instance && ($(this).attr('data-window-id') || '') !== instance) { return; }
+		if (desk && ($(this).attr('workspace') || '') !== desk) { return; }
 		found = true;
 		return false;
 	});

@@ -20,7 +20,7 @@ function jawnosCodingChatSave() {
 			saved.find('.coding_chat_now').remove();
 			saved.find('.coding_chat_live').remove();
 			saved.find('.coding_chat_review').remove();
-			state[panel.attr('mount')] = {
+			state[codingChatStorageKey(panel)] = {
 				log: saved.html() || '',
 				scroll: log[0] ? log[0].scrollTop : 0,
 				draft: panel.find('.coding_chat_input').val() || '',
@@ -36,7 +36,7 @@ function codingChatRestore(panel) {
 	if (panel.attr('spawned')) { return; }
 	var state = null;
 	try { state = JSON.parse(sessionStorage.getItem('jawnos_coding_chat_state') || 'null'); } catch (e) { state = null; }
-	var mine = state ? state[panel.attr('mount')] : null;
+	var mine = state ? state[codingChatStorageKey(panel)] : null;
 	if (!mine) { return; }
 	// the run and its step count come back too, or a reattach would draw the
 	// lines restored above a second time
@@ -52,7 +52,7 @@ function codingChatRestore(panel) {
 function codingChatRestoreScroll(mount) {
 	var state = null;
 	try { state = JSON.parse(sessionStorage.getItem('jawnos_coding_chat_state') || 'null'); } catch (e) { state = null; }
-	var mine = state ? state[mount] : null;
+	var mine = state ? state[codingChatStorageKey(mount)] : null;
 	if (!mine) { return; }
 	var log = codingChatPanel(mount).find('.coding_chat_log');
 	if (log.length && log[0] && mine.scroll) { log[0].scrollTop = mine.scroll; }

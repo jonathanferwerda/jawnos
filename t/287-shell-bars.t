@@ -168,13 +168,13 @@ like($space, qr/removeAttr\('workspaces'\)/, 'moving it to a desktop leaves that
 like($events, qr/act="win_ws_show"/, 'the window menu offers Show on desktops');
 like($events, qr/jawnosWorkspaceWindowOn\(wind, desk\)/, 'each desk is ticked where the window shows');
 like($storage, qr/workspaces: \(shown_on && shown_on\.length > 1\)/, 'the saved record keeps the set of desks');
-like($storage, qr/var storage_key = instance \? \(app \+ '\|' \+ instance\) : app;/, 'several windows of one app are saved apart');
+like($storage, qr/var storage_key = app \+ '\|' \+ instance \+ '\|' \+ storage_desk;/, 'several windows of one app are saved apart');
 like($storage, qr/window_id: \$\(v\)\.attr\('data-window-id'\)/, 'with the instance that names it');
 like($windows, qr/function jawnosWindowRestoreKey\(app, v\)/, 'a restore record waits under its instance too');
 like($windows, qr/windowTiledRestore\[restore_key\]/, 'the tiler consumes the same key');
 like($storage, qr/restore_key = \(typeof jawnosWindowRestoreKey/, 'a restored window hands its record under that key');
 like($storage, qr/instance_apps\[key\]/, 'a plain record left by an older build is not restored twice');
-like($stack, qr/delete open_windows\[app \+ '\|' \+ instance\]/, 'closing one of several windows drops its own record');
+like($stack, qr/delete open_windows\[app \+ '\|' \+ instance \+ '\|' \+ close_desk\]/, 'closing one of several windows drops its own record');
 like($store, qr/jawnosWindowRestoreKey\(app, v\)/, 'the stored shell is found under the instance key too');
 like($shell, qr/jawnosWorkspaceWindowIds\(win\)/, 'removing a desk drops it from a window set');
 
@@ -241,9 +241,9 @@ like($space, qr/visible: win\.hasClass\('jawnos_ws_away'\)/,
 	'with the state a minimise left it in');
 like($space, qr/size: \(win\.attr\('view'\) == 'max'/,
 	'and whether it was maximised');
-like($space, qr/list\.push\(\{[^}]*?key: app[^}]*?app: app,[^}]*?terminal_id: terminal_id,[^}]*?window_id: window_id,[^}]*?title: [^}]*?visible:[^}]*?size:/,
+like($space, qr/var entry = \{[^}]*?key: app[^}]*?app: app,[^}]*?terminal_id: terminal_id,[^}]*?window_id: window_id,[^}]*?title: [^}]*?visible:[^}]*?size:/,
 	'the whole roster record is key, app, instance, title, state and size');
-unlike($space, qr/list\.push\(\{[^}]*?\b(?:x|y|w|h): /,
+unlike($space, qr/var entry = \{[^}]*?\b(?:x|y|w|h): /,
 	'and it carries no window pixel');
 
 # --- the host writes one desk; the client reads the house row ----------------
@@ -412,5 +412,26 @@ my $dock_body = join(' ', @{ $dock_topic->{body} || [] });
 like($dock_body, qr/Add dock/, 'the dock topic names Add dock');
 like($dock_body, qr/snaps to that edge\'s left, centre or right/, 'and the dock\'s edge anchors');
 like($dock_body, qr/floating box/, 'and its floating box');
+
+# --- each desk may hold its own copy of a single-window app ------------------
+my $share_host = read_file("$root/public/js/manager/window_share_host.js");
+like($windows, qr/var windowTiledOpenDesk = \{\};/, 'a render names the desk it is for');
+like($windows, qr/windowTiledOpenDesk\[open_stamp\]/, 'windowMaker reads the desk it is for');
+like($windows, qr/== open_desk/, 'and refreshes only that desk\'s copy');
+like($windows, qr/jawnosWorkspaceWindowNew\(\$\('#' \+ window_id\), open_desk\)/, 'a new copy is tagged with its desk');
+like($windows, qr/jawnosWorkspaceWindowOn\(this, here\)/, 'a press raises only the copy on this desk');
+like($windows, qr/node\.attr\('workspace'\) \|\| ''/, 'the pile identity carries the desk');
+like($storage, qr/windowTiledOpenDesk\[String\(timestamp\)\] = open_desk/, 'the opener names its desk before the render');
+like($storage, qr/var storage_desk =/, 'and the saved record is keyed by it');
+unlike($storage, qr/jawnosShellWorkspaceSet\(there\)/, 'a press no longer walks to another desk');
+
+# --- a shared window can be beamed live -------------------------------------
+like($share_host, qr/jawnosWindowShareFor/, 'the host reports the share a window offers');
+like($space, qr/entry\.share_url = share\.url/, 'the roster carries the live-view invite');
+like($windows, qr/data-remote-share-url/, 'a guest tile carries the invite');
+like($windows, qr/jawnosRemoteManagerWindow\(remote_share/, 'and opens the live picture');
+like($events, qr/act == 'win_share'/, 'the window menu offers Share live');
+like($events, qr/jawnosWindowShareHost\(sharewin/, 'which starts the capture from the press');
+like($core, qr{/js/manager/window_share_host\.js}, 'the host capture is in the core bundle');
 
 done_testing();
