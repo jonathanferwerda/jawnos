@@ -148,7 +148,11 @@ like($companion, qr/'annoyed'/, 'a rapid shake lifts him to annoyed');
 like($companion, qr/thejawnCompanionSetFaceMood\(el, 'annoyed'\)/, 'a rapid shake changes his face');
 unlike($companion, qr/el\.addClass\('thejawn_companion_angry'\)/, 'but he no longer shudders away from the pointer');
 unlike($companion, qr/thejawnBubbleShowLocal\(line\)/, 'and the pointer no longer opens a bubble');
-like($companion, qr/limit:\s*view\.top,\s*\n\s*bar:\s*0/, 'his glass is the whole visual viewport, from its top to its foot');
+like($companion, qr/limit:\s*Math\.max\(view\.top, edge\.top\)/, 'his glass keeps the taskbar strip out at a top edge');
+like($companion, qr/bar:\s*Math\.max\(0, edge\.bottom\)/, 'and at a bottom edge');
+like($companion, qr/^function thejawnCompanionTaskbarEdge\s*\(/m, 'the taskbar edge is measured once');
+like($companion, qr/\.taskbar_widget, #taskbar_clock, \.window_toggle, \.taskbar_pin/, 'taskbar widgets, clock and window buttons are clickable, so he never stands on them');
+like($companion, qr/n\.id === 'background' \|\| n\.id === 'desk'/, 'the wallpaper and desk canvases are the wall, not soft content');
 like($companion, qr/hasClass\('thejawn_companion_dragging'\)\) \{ return; \}/, 'a drag stops the pointer reaction');
 unlike($manager_ep, qr/thejawn_companion_angry|thejawn_companion_shake/, 'the shake animation is gone from the shell');
 like($companion, qr/visualViewport/, 'the glass is the visual viewport, keyboard included');
@@ -347,6 +351,10 @@ check(sandbox.thejawnCompanionStepSpot(null, fallbackSpot) === fallbackSpot,
 check(sandbox.thejawnCompanionStepSpot(usualSoft, fallbackSpot) === usualSoft,
 	'a usual soft spot beats an arbitrary soft one');
 check(sandbox.thejawnCompanionStepSpot(null, null) === null, 'nothing to stand on is null');
+/* the taskbar edge reserves nothing when there is no bar (the node sandbox has
+   no document): the phone fix must degrade safely */
+var edge = sandbox.thejawnCompanionTaskbarEdge();
+check(edge && edge.top === 0 && edge.bottom === 0, 'no taskbar reserves no strip');
 /* the start toggle is never the landing spot the picker chooses while any
    other cell exists: framed by four boxes, the toggle's own cell is the
    nearest and the only single-control cell, yet the penalty sends him to a

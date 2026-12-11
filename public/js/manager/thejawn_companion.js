@@ -708,16 +708,39 @@ function thejawnCompanionGlass(el) {
 	   at offsetTop, and clamping into a box that starts at 0 would leave him
 	   floating a viewport-offset too high, with empty glass below him. The
 	   height therefore runs from the layout origin to the band's foot, and
-	   the ceiling (`limit`) is the band's top. */
+	   the ceiling (`limit`) is the band's top.
+
+	   The taskbar is furniture he must not cover. A phone's crowded bar carries
+	   the search box and the notification and clock widgets, and landing on it
+	   hid them; the edge it stands on reserves its own strip, so no clamp or
+	   pick can put him there. */
 	var view = thejawnCompanionVisualViewport();
+	var edge = thejawnCompanionTaskbarEdge();
 	return {
 		w: el.outerWidth() || 72,
 		h: el.outerHeight() || 86,
 		vw: view.w + view.left,
 		vh: view.h + view.top,
-		limit: view.top,
-		bar: 0
+		limit: Math.max(view.top, edge.top),
+		bar: Math.max(0, edge.bottom)
 	};
+}
+
+/* The strip the primary taskbar owns at the edge it stands on: `top` is the
+   ceiling a top bar imposes, `bottom` the height a bottom bar owns. A hidden
+   or absent bar reserves nothing, and an added desk bar is not the primary. */
+function thejawnCompanionTaskbarEdge() {
+	if (typeof document === 'undefined' || !document.getElementById) { return { top: 0, bottom: 0 }; }
+	var bar = document.getElementById('taskbar');
+	if (!bar || !bar.getBoundingClientRect) { return { top: 0, bottom: 0 }; }
+	var pos = String(bar.getAttribute('position') || 'bottom');
+	if (pos === 'hidden') { return { top: 0, bottom: 0 }; }
+	/* A display:none bar (the hidden position, full-app mode) has a zero rect. */
+	var r = bar.getBoundingClientRect();
+	if (!r || r.width < 2 || r.height < 2) { return { top: 0, bottom: 0 }; }
+	/* A tucked (auto-hidden) bar still owns its full height, so he never sits
+	   where it will slide back in. */
+	return pos === 'top' ? { top: Math.max(r.bottom, r.height), bottom: 0 } : { top: 0, bottom: r.height };
 }
 
 function thejawnCompanionPlace(el, pos) {
@@ -1856,7 +1879,7 @@ function thejawnCompanionWindows() {
    His own face and bubble are never obstacles. One 700 ms cache keeps the
    300 ms avoidance tick from reading every rect several times a second, and a
    focus change clears it so a field that is picked up is seen at once. */
-var thejawnCompanionClickSelector = 'button, a[href], [role="button"], [role="menuitem"], [role="link"], [role="tab"], [role="option"], [onclick], .jonathan, .desk_file, .folders_file, .start_menu_list, .start_menu_more_item, .manager_search_result, label, input[type="button"], input[type="submit"], input[type="reset"], input[type="checkbox"], input[type="radio"], input[type="file"], input[type="color"], input[type="range"], #search_entanglement';
+var thejawnCompanionClickSelector = 'button, a[href], [role="button"], [role="menuitem"], [role="link"], [role="tab"], [role="option"], [onclick], .jonathan, .desk_file, .folders_file, .start_menu_list, .start_menu_more_item, .manager_search_result, label, input[type="button"], input[type="submit"], input[type="reset"], input[type="checkbox"], input[type="radio"], input[type="file"], input[type="color"], input[type="range"], #search_entanglement, .taskbar_widget, #taskbar_clock, .window_toggle, .taskbar_pin';
 var thejawnCompanionInputSelector = 'input, textarea, select, [contenteditable="true"], [role="textbox"]';
 var thejawnCompanionSoftSelector = 'p, h1, h2, h3, h4, h5, h6, img, picture, figure, canvas, video';
 var thejawnCompanionObstaclesCache = { at: 0, controls: [], soft: [] };
@@ -1889,6 +1912,10 @@ function thejawnCompanionObstacles(force) {
 		for (var i = 0; i < nodes.length; i++) {
 			var n = nodes[i];
 			if (!n || !n.getBoundingClientRect) { continue; }
+			/* The desktop wallpaper and the icon canvas are the wall, not content
+			   he steps off. Counted as soft, every cell read as soft-covered, so a
+			   clear corner never looked clear and he kept hunting for a spot. */
+			if (n.id === 'background' || n.id === 'desk') { continue; }
 			if (n.closest && n.closest('#thejawn_companion, .thejawn_bubble, .wind')) { continue; }
 			var matches = n.matches || n.msMatchesSelector || n.webkitMatchesSelector;
 			if (!matches) { continue; }
