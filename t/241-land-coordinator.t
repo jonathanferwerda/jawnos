@@ -247,6 +247,7 @@ sub coordinator {
 		unless grep { $_ eq '--coalesce' || $_ =~ /^--coalesce=/ } @args;
 	local $ENV{'LAND_TEST_DIR'} = $f->{'marker'};
 	local $ENV{'JAWNOS_QA_ROOT'} = $f->{'qa'};
+	local $ENV{'JAWNOS_ASSET_REVISION_FILE'} = "$f->{'marker'}/asset-revision";
 	my $cwd = getcwd();
 	chdir $f->{'primary'} or die "chdir primary: $!";
 	my ($rc, $out) = sh($^X, 'scripts/land_coordinator.pl', @args);
@@ -423,6 +424,20 @@ subtest 'two branches land in one wave, with one suite and one restart' => sub {
 	my $wave = eval { JSON::PP->new->decode($wave_line // '') } || {};
 	is_deeply($wave->{'tickets'}, [$t1->{'id'}, $t2->{'id'}],
 		'the landed wave names the tickets it landed, not null');
+};
+
+subtest 'an assets-only wave skips the restart and marks the move' => sub {
+	my $f = fixture();
+	commit_file($f->{'wt1'}, 'public/js/app.js', "var app = 2;\n", 'js: restyle the app');
+	my ($c, $o) = enqueue($f, $f->{'wt1'});
+	is($c, 0, 'the branch enqueues') or diag($o);
+
+	my ($rc, $out) = coordinator($f, '--train-size', '1', '--jobs', '1');
+	is($rc, 0, 'the coordinator drains') or diag($out);
+	ok(!-e "$f->{'marker'}/restart", 'an assets-only wave did not restart');
+	ok(-e "$f->{'marker'}/asset-revision", 'the running workers were marked');
+	my (undef, $version) = git($f->{'primary'}, 'show', 'origin/main:VERSION');
+	is($version, '0.1.2', 'the version still moved');
 };
 
 # --- a red wave splits, and the good branch still lands --------------------

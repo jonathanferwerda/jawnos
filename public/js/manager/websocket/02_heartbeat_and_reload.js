@@ -396,51 +396,67 @@ document.addEventListener("visibilitychange", function(e) {
 
 // ---- following a code change without throwing the page away -------------------
 // The server stamps the running code with a fingerprint, grouped part by part
-// (subs::code_revision), and sends it on every socket connect. When it moved
-// since this tab loaded, the quietest correct response depends on WHAT moved:
+// (subs::code_revision), and sends it on every socket connect. A page carries
+// the parts it was rendered with (window.jawnos_page_parts), so the comparison
+// is honest even across a reload: a page served by an old worker still sees the
+// difference instead of trusting a note the previous page wrote.
 //
 //   css   - point every stylesheet link at the new build; the browser re-fetches
 //           a changed href, so a restyle lands live
-//   views - re-render the open windows from the server, in place (wire it the
-//   server  same: a Perl or template change shows when a window re-draws)
+//   views - re-render the open windows from the server, in place
+//   server - the same re-render, and the version label moves
 //   js    - cannot be swapped under a running page: the bundle is one classic
 //   shell   concatenated script, and running it again would double every handler
-//           it binds. These ask for one reload instead, quietly: at once when
-//           the tab is hidden, otherwise with a small press-to-update pill. A
-//           chat left in a coding agent survives the reload (coding.js saves it).
+//           it binds. These ask for one reload: at once when the tab is hidden
+//           and Auto-reload is on, otherwise with a small press-to-update pill.
+//
+// The live parts are applied even when a script change is also waiting, so the
+// windows and styles are current while the person decides to take the scripts.
+
+function jawnosPageParts() {
+	var p = window.jawnos_page_parts;
+	return (p && typeof p === 'object') ? p : null;
+}
 
 function jawnosRevisionArrived(parts, version, was) {
-	var stored = null;
-	try { stored = JSON.parse(sessionStorage.getItem('jawnos_revision_parts') || 'null'); } catch (e) { stored = null; }
-	var remember = function () {
-		if (parts) { sessionStorage.setItem('jawnos_revision_parts', JSON.stringify(parts)); }
-		if (version) { sessionStorage.setItem('jawnos_version', version); }
-	};
-	// the first sight of a revision for this tab: nothing to follow yet, but a
-	// tab that never recorded the parts may still have loaded an older build.
-	// Its own version is in the page; when the house has moved on, one reload
-	// is what puts the current JS and templates in front of the person.
-	if (!was || !parts || !stored || !stored.js) {
-		var page_version = (typeof jawnos_version !== 'undefined') ? String(jawnos_version) : '';
-		// Store before the reload: the page that comes back must have something to
-		// compare, or a tree held at two builds (an update synced, its restart not
-		// yet) reloads this tab on every socket connect. The page and the socket
-		// disagree every time, and with nothing written down neither reading can
-		// settle it.
-		remember();
-		if (version && page_version && String(version) !== page_version) { jawnosUpdateQuietReload(); return; }
-		return;
+	if (!parts) { return; }
+	var page = jawnosPageParts();
+	if (!page) {
+		// A page served before the page carried its own parts (a deploy in
+		// progress): keep the one-reload guard the old code used.
+		var stored = null;
+		try { stored = JSON.parse(sessionStorage.getItem('jawnos_revision_parts') || 'null'); } catch (e) { stored = null; }
+		if (!stored || !stored.js) {
+			var page_version = (typeof jawnos_version !== 'undefined') ? String(jawnos_version) : '';
+			try { sessionStorage.setItem('jawnos_revision_parts', JSON.stringify(parts)); } catch (e) {}
+			if (version && page_version && String(version) !== page_version) { jawnosUpdateQuietReload(parts, version); return; }
+			return;
+		}
+		page = stored;
 	}
-	var moved = function (k) { return (parts[k] || '') !== (stored[k] || ''); };
+	var moved = function (k) { return (parts[k] || '') !== (page[k] || ''); };
 	var what = { js: moved('js'), shell: moved('shell'), css: moved('css'), views: moved('views'), server: moved('server') };
-	remember();
-	if (what.js || what.shell) { jawnosUpdateQuietReload(); return; }
-	if (what.css || what.views || what.server) { jawnosUpdateInPlace(version, what); }
+	if (what.css || what.views || what.server) {
+		jawnosUpdateInPlace(version, what, parts);
+		// These took effect on this page; the next connect must not apply them
+		// again. js and shell stay old until the reload actually lands.
+		if (what.css) { page.css = parts.css; }
+		if (what.views) { page.views = parts.views; }
+		if (what.server) { page.server = parts.server; }
+		if (page !== jawnosPageParts()) {
+			try { sessionStorage.setItem('jawnos_revision_parts', JSON.stringify(page)); } catch (e) {}
+		}
+	}
+	if (what.js || what.shell) { jawnosUpdateQuietReload(parts, version); return; }
+	// The page is on the build the server is running: an earlier reload attempt
+	// has succeeded, so the next move starts clean.
+	try { sessionStorage.removeItem('jawnos_reload_attempts'); } catch (e) {}
+	window.jawnos_update_requested = '';
 }
 
 // The stylesheet links move to the new build, losslessly; the windows re-render
 // themselves. Nothing here reloads the page.
-function jawnosUpdateInPlace(version, what) {
+function jawnosUpdateInPlace(version, what, parts) {
 	// the Configure bar carries the number, so it moves with the code it names
 	if (version && typeof jawnosConfigureVersion === 'function') { jawnosConfigureVersion(version); }
 	// Only a stylesheet move re-points the sheets. A views/server move used to
@@ -450,11 +466,19 @@ function jawnosUpdateInPlace(version, what) {
 	// with no CSS at all: intrinsic-size icons the size of the window and a
 	// dead layout until the app was reopened.
 	if (version && what.css) {
+		// An asset-only landing does not restart the tree, so the version in the
+		// href can be unchanged. The css part is the content's identity: put it
+		// on the URL so the link is really fetched again.
+		var css_rev = (parts && parts.css) ? String(parts.css) : '';
 		$('link[rel="stylesheet"]').each(function () {
 			var old = this;
 			var url = String($(old).attr('href') || '');
 			if (url.indexOf('string=') < 0) { return; }
 			var next = url.replace(/([?&]string=)[^&]*/, '$1' + encodeURIComponent(version));
+			if (css_rev) {
+				if (/[?&]rev=/.test(next)) { next = next.replace(/([?&])rev=[^&]*/, '$1rev=' + encodeURIComponent(css_rev)); }
+				else { next += (next.indexOf('?') < 0 ? '?' : '&') + 'rev=' + encodeURIComponent(css_rev); }
+			}
 			if (next === url) { return; }
 			var swap = function (href, tries) {
 				var fresh = document.createElement('link');
@@ -521,7 +545,12 @@ function jawnosUpdateAutoReload() {
 // in its per-origin pool until it gives up on them (the laptop's "clicks held,
 // then burst" after an update). Rebuild the sockets before raising the pill, so
 // the waiting page is not paying for the update it has not taken.
-function jawnosUpdateQuietReload() {
+function jawnosUpdateQuietReload(parts, version) {
+	// Every beat carries the same parts until the page takes the update, so the
+	// decision must be made once per move, not once per beat.
+	var sig = parts ? [parts.js || '', parts.shell || ''].join('|') : '';
+	if (sig && window.jawnos_update_requested === sig) { return; }
+	window.jawnos_update_requested = sig;
 	var save = function () { if (typeof jawnosCodingChatSave === 'function') { jawnosCodingChatSave(); } };
 	save();
 	var auto = jawnosUpdateAutoReload();
@@ -536,13 +565,14 @@ function jawnosUpdateQuietReload() {
 	var pill = $('<button type="button" id="jawnos_update_pill" hint="A new build has shipped" style="position:fixed;left:12px;bottom:12px;z-index:2147483000;background:var(--panel);border:2px solid var(--line);border-radius:10px;padding:7px 12px;font-family:inherit;font-size:13px;color:inherit;line-height:1.2;-webkit-appearance:none;appearance:none;cursor:var(--jawnos-cursor-pointer, pointer);-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:manipulation;box-shadow:0 6px 18px rgba(0,0,0,.35);">A fix has shipped — <b>press to update</b></button>');
 	pill.on('click', function () { save(); jawnosReloadWhenReady(); });
 	$('body').append(pill);
-	// with Auto-reload on, a note shown in view does not wait if the tab is then
-	// hidden: come back and it is already new. Off leaves the note waiting.
-	if (auto) {
-		$(document).on('visibilitychange.jawnos_update_pill', function () {
-			if (document.hidden && $('#jawnos_update_pill').length) { save(); jawnosReloadWhenReady(); }
-		});
-	}
+	// A note shown in view waits for the press, but a tab that becomes hidden
+	// takes it at once - if Auto-reload is on now. The switch is read when the
+	// event fires, not when the pill was raised, so turning it off after the
+	// pill appeared really does stop the hidden-tab reload, and turning it on
+	// after the pill appeared arms it.
+	$(document).off('visibilitychange.jawnos_update_pill').on('visibilitychange.jawnos_update_pill', function () {
+		if (document.hidden && $('#jawnos_update_pill').length && jawnosUpdateAutoReload()) { save(); jawnosReloadWhenReady(); }
+	});
 }
 
 // Reload, but only once the tree is actually answering WITH THE NEW BUILD. An
@@ -558,9 +588,25 @@ function jawnosUpdateQuietReload() {
 // so a tab is never frozen waiting on a dead tree.
 function jawnosReloadWhenReady(attempt) {
 	attempt = attempt || 0;
-	var go = function () { location.reload(); };
+	var page_parts = jawnosPageParts() || {};
+	var go = function () {
+		var n = 0;
+		try { n = parseInt(sessionStorage.getItem('jawnos_reload_attempts') || '0', 10) || 0; } catch (e) { n = 0; }
+		try { sessionStorage.setItem('jawnos_reload_attempts', String(n + 1)); } catch (e) {}
+		location.reload();
+	};
 	var page_boot = window.jawnosPageBoot || '';
 	var page_version = (typeof jawnos_version !== 'undefined') ? String(jawnos_version) : '';
+	// A tree caught between two builds can serve an old page from a worker that
+	// is still draining. A few honest retries are fine; a loop is not. When the
+	// bound is reached the next beat starts the attempt again.
+	var tries = 0;
+	try { tries = parseInt(sessionStorage.getItem('jawnos_reload_attempts') || '0', 10) || 0; } catch (e) { tries = 0; }
+	if (attempt === 0 && tries >= 4) {
+		jawnosUpdateNote('the server is still starting; this page will update when it answers');
+		window.jawnos_update_requested = '';
+		return;
+	}
 	var again = function () {
 		if (attempt < 40) { setTimeout(function () { jawnosReloadWhenReady(attempt + 1); }, 1000); }
 		else { go(); }
@@ -570,9 +616,15 @@ function jawnosReloadWhenReady(attempt) {
 			h = h || {};
 			var boot = h.boot ? String(h.boot) : '';
 			var version = h.version ? String(h.version) : '';
-			var comparable = (boot && page_boot) || (version && page_version);
+			var hp = h.parts || null;
+			var parts_moved = false;
+			if (hp) {
+				parts_moved = ['js', 'shell'].some(function (k) { return (hp[k] || '') !== (page_parts[k] || ''); });
+			}
+			var comparable = (boot && page_boot) || (version && page_version) || !!hp;
 			var moved = (boot && page_boot && boot !== page_boot)
-				|| (version && page_version && version !== page_version);
+				|| (version && page_version && version !== page_version)
+				|| parts_moved;
 			// an answer carrying neither stamp cannot be compared: take it as
 			// ready, as before, rather than waiting out the bound
 			if (moved || !comparable) { go(); return; }

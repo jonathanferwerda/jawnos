@@ -31,6 +31,12 @@
 			// the code revision: client caches that hold rendered HTML (the music
 			// window contents) key on it, so a template change is never served stale
 			var jawnos_version = '<%= $string %>';
+			// The parts this page was rendered with. A connected tab compares the
+			// socket's parts to these, not to a note it wrote before a reload: that
+			// is how a page that came back on an old worker knows it is old.
+			<% my $jawnos_page_revision = &subs::code_revision(); %>
+			var jawnos_page_parts = <%== encode_json($jawnos_page_revision->{'parts'} || {}) %>;
+			var jawnos_page_revision = '<%= $jawnos_page_revision->{'commit'} || $jawnos_page_revision->{'fingerprint'} || '' %>';
 			// Windows-style display zoom. 100% is the size everything was designed
 			// at; the misc settings' slider runs 25%–200% in 5% steps. Applied on the
 			// root element so fixed-position windows and bars scale with the rest.

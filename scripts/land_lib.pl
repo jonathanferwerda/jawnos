@@ -66,6 +66,59 @@ sub is_generated_path {
 	return 0;
 }
 
+# A landing needs a restart only when it changes code a running process cannot
+# reload. JS, CSS and .ep templates are read from disk per request (the bundle
+# rebuilds from their mtimes, the template loader checks mtimes), so an
+# asset-only landing is marked for the running workers instead. Everything
+# unknown is treated as server code: a new kind of file has to opt in, not out.
+sub path_needs_restart {
+	my ($path) = @_;
+	return 0 unless defined $path && length $path;
+	return 1 if $path eq 'jawn' || $path eq 'config.json';
+	return 1 if $path =~ m{^(?:lib|perl|database)/};
+	return 0 if $path =~ m{^(?:public|templates|docs|qa|t|releases|jt|jw|jp|scripts|desktop)/};
+	return 0 if $path eq 'VERSION' || $path eq 'LICENSE' || $path =~ /\.md$/;
+	return 1;
+}
+
+sub is_runtime_asset_path {
+	my ($path) = @_;
+	return 0 unless defined $path && length $path;
+	return 1 if $path =~ m{^(?:public|templates)/};
+	return 0;
+}
+
+# (needs_restart, has_runtime_asset) for the paths a landing touched.
+sub landing_restart_plan {
+	my ($paths) = @_;
+	my ($restart, $runtime) = (0, 0);
+	for my $p ( @{ $paths || [] } ) {
+		$restart = 1 if path_needs_restart($p);
+		$runtime = 1 if is_runtime_asset_path($p);
+	}
+	return ($restart, $runtime);
+}
+
+# The marker a running worker stats. An asset-only landing touches it after the
+# primary checkout is fast-forwarded; the workers re-hash the asset half of the
+# code revision and push it on the next beat. The path is overridable so a test
+# never writes into the real house.
+sub asset_revision_marker_path {
+	return $ENV{'JAWNOS_ASSET_REVISION_FILE'}
+		if defined $ENV{'JAWNOS_ASSET_REVISION_FILE'} && length $ENV{'JAWNOS_ASSET_REVISION_FILE'};
+	return ($ENV{'HOME'} || '.') . '/.president/asset-revision';
+}
+
+sub touch_asset_revision {
+	my $path = asset_revision_marker_path();
+	my $dir = dirname($path);
+	eval { make_path($dir) } if length $dir && !-d $dir;
+	open(my $fh, '>', $path) or return 0;
+	print {$fh} time . "\n";
+	close $fh;
+	return 1;
+}
+
 sub json { return JSON::PP->new->canonical }
 
 # Git exports GIT_DIR and friends into hooks and pre-commit children. A helper

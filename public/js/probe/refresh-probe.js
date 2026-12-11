@@ -179,6 +179,8 @@
     nav: navType(),
     host: location.hostname,
     version: (typeof jawnos_version !== 'undefined') ? jawnos_version : '',
+    page_revision: (typeof jawnos_page_revision !== 'undefined') ? jawnos_page_revision : '',
+    page_parts: (typeof jawnos_page_parts !== 'undefined') ? jawnos_page_parts : null,
     autoreload: (function () { try { return localStorage.getItem('jawnos_update_autoreload') || 'off'; } catch (e) { return '?'; } })(),
     since_prev_ms: lastT ? (now() - lastT) : null,
     prev_uptime_ms: prev ? (now() - prev.t) : null,
@@ -252,6 +254,15 @@
         if (name === 'jawnosRevisionArrived') {
           extra.parts = arguments[0];
           extra.their_version = arguments[1];
+          extra.page_parts = (typeof window.jawnos_page_parts !== 'undefined') ? window.jawnos_page_parts : null;
+          var p = extra.parts || {}, pp = extra.page_parts || {};
+          extra.what = {
+            js: (p.js || '') !== (pp.js || ''),
+            shell: (p.shell || '') !== (pp.shell || ''),
+            css: (p.css || '') !== (pp.css || ''),
+            views: (p.views || '') !== (pp.views || ''),
+            server: (p.server || '') !== (pp.server || '')
+          };
         }
         send('call:' + name, extra);
         return fn.apply(this, arguments);

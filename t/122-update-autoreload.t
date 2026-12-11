@@ -47,24 +47,33 @@ my $pill_at = index($reload, 'id="jawnos_update_pill"');
 ok($rebuild_at >= 0 && $pill_at >= 0 && $rebuild_at < $pill_at,
 	'the waiting page rebuilds its sockets before the pill is raised');
 
-# --- one move, one reload ---------------------------------------------------
-# A tab that has not recorded a revision yet compares its own version with the
-# one the socket reports. It must write the arrived parts down BEFORE it
-# reloads, because that is what the reloaded page compares against. Without it
-# a tree held at two builds (an update synced, its restart not yet) reloads the
-# tab on every socket connect: the page and the socket disagree every time and
-# neither reading is ever stored.
-my ($first) = $reload =~ /(if \(!was \|\| !parts \|\| !stored \|\| !stored\.js\) \{.*?\n\t\})/s;
-ok($first, 'the no-recorded-parts branch is found');
-my $store_at = defined $first ? index($first, 'remember();') : -1;
-my $reload_at = defined $first ? index($first, 'jawnosUpdateQuietReload()') : -1;
-ok($store_at >= 0 && $reload_at >= 0 && $store_at < $reload_at,
-	'the arrived revision is stored before the reload, so one move reloads once');
+# --- the page carries its own build ---------------------------------------
+# The comparison is against the parts the page was rendered with, not a note
+# the previous page wrote. A reload that lands on a worker still on the old
+# build must see the difference and retry; otherwise the page runs old JS while
+# believing it is current, and the next real move raises another pill.
+like($layout, qr/var jawnos_page_parts = /, 'the layout stamps the page with its own parts');
+like($layout, qr/var jawnos_page_revision = /, 'and its revision');
+like($reload, qr/function jawnosPageParts\(\)/, 'the client has one reader for them');
+like($reload, qr/var page = jawnosPageParts\(\);/, 'and starts from the page, not sessionStorage');
+like($reload, qr/\(parts\[k\] \|\| ''\) !== \(page\[k\] \|\| ''\)/, 'comparing part by part');
+unlike($reload, qr/remember\(\);/, 'it no longer writes the arrived parts before it applies them');
 
-# The visibilitychange listener is registered only when auto is on, so an off
-# device never arms the hidden-tab reload after the pill has appeared.
-like($reload, qr/if \(auto\) \{\s*\n\s*\$\(document\)\.on\('visibilitychange\.jawnos_update_pill'/,
-	'the hidden-tab listener is armed only when Auto-reload is on');
+# Live parts are applied even when a script change is also waiting, so the
+# windows and styles are current while the person decides to take the scripts.
+like($reload, qr/if \(what\.css \|\| what\.views \|\| what\.server\) \{/, 'the live parts are applied in place');
+like($reload, qr/if \(what\.js \|\| what\.shell\) \{ jawnosUpdateQuietReload\(parts, version\); return; \}/,
+	'only js/shell asks for the reload');
+like($reload, qr/sessionStorage\.setItem\('jawnos_reload_attempts'/, 'a reload attempt is recorded');
+like($reload, qr/tries >= 4/, 'and a tree held at two builds stops reloading in a loop');
+
+# The visibilitychange listener is armed once and reads the switch when it
+# fires: turning Auto-reload off after a pill appeared really does stop the
+# hidden-tab reload, and turning it on after the pill appeared arms it.
+like($reload, qr/\$\(document\)\.off\('visibilitychange\.jawnos_update_pill'\)\.on\('visibilitychange\.jawnos_update_pill'/,
+	'the hidden-tab listener is armed once, replacing any earlier copy');
+like($reload, qr/document\.hidden && \$\('#jawnos_update_pill'\)\.length && jawnosUpdateAutoReload\(\)/,
+	'and it re-checks the switch at fire time');
 
 # --- the checkbox writes the choice ----------------------------------------
 like($misc, qr/function jawnosUpdateAutoreloadPaint\(\)/,
@@ -109,6 +118,8 @@ like($reload, qr/one\('error'/, 'a failed fetch keeps the old sheet');
 like($reload, qr/retry=/, 'and retries once for a restart blip');
 unlike($reload, qr/bust\('script\[src\]'/, 'a running page never re-points a script src');
 unlike($reload, qr/\$\(this\)\.attr\(attr, url\.replace/, 'the blind href rewrite is gone');
+like($reload, qr/var css_rev = \(parts && parts\.css\)/, 'the css part is the identity when the version did not move');
+like($reload, qr/rev=/, 'a css-only landing forces the link to be fetched again');
 
 # --- a sheet that fails while the page itself loads ------------------------
 # The in-place swap above only helps a page that is already up. A page that
@@ -135,13 +146,15 @@ ok($listen_at >= 0 && $first_css > $listen_at,
 # health answer with the boot stamp and version this page load began with.
 like($reload, qr/var page_boot = window\.jawnosPageBoot \|\| '';/,
 	'the wait remembers the boot this page load first saw');
+like($reload, qr/var hp = h\.parts \|\| null;/, 'and reads the health parts');
+like($reload, qr/parts_moved = \['js', 'shell'\]/, 'so it can ask whether the script parts moved');
 like($reload, qr/var page_version = \(typeof jawnos_version !== 'undefined'\)/,
 	'and the version the page itself was served');
 like($reload, qr/boot !== page_boot/,
 	'a restart since the page loaded proves the new build is serving');
 like($reload, qr/version !== page_version/,
 	'so does a different version');
-like($reload, qr/var comparable = \(boot && page_boot\) \|\| \(version && page_version\);/,
+like($reload, qr/var comparable = \(boot && page_boot\) \|\| \(version && page_version\) \|\| !!hp;/,
 	'an answer carrying neither stamp is not waited on');
 unlike($reload, qr/\.done\(go\)/, 'a bare 200 is no longer enough to reload');
 like($reload, qr/else \{ go\(\); \}/, 'the bound still reloads, so a tab is never frozen');
@@ -169,8 +182,14 @@ like($loader, qr/JawnOS::Domain::Generate' for qw\([^)]*\bjawn_boot_stamp\b/,
 	'the domain map names the helper, so subs:: finds it');
 like($part35, qr/boot\s+=> &subs::jawn_boot_stamp\(\),/,
 	'the health read carries the stamp');
+like($part35, qr/parts\s+=> \$revision->\{'parts'\},/,
+	'and the parts, so the waiting page can prove it came back new');
 like($ws_route, qr/my \$boot_stamp = &subs::jawn_boot_stamp\(\);/,
 	'and the socket connect answers the same one');
+like($ws_route, qr/jawnos_revision_sig/,
+	'the socket remembers the parts it last sent this connection');
+like($ws_route, qr/revision_parts => \$parts/,
+	'and a beat carries the asset parts when they move without a restart');
 unlike($ws_route, qr/stat\(\$boot_file\)/, 'the socket no longer mints its own copy');
 
 done_testing();

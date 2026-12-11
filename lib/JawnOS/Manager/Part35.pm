@@ -588,6 +588,7 @@ sub health_report {
 		branch         => $revision->{'branch'},
 		dirty          => $revision->{'dirty'} ? 1 : 0,
 		fingerprint    => $revision->{'fingerprint'},
+		parts          => $revision->{'parts'},
 		hostname       => $hostname,
 		device         => &subs::device_setter(),
 		environment    => $config->{'environment'},

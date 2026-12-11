@@ -94,6 +94,7 @@ my @KIND = (
 	[qr/remote sync:/                       => 'remote_sync'],
 	[qr/\[error\]/                          => 'log_error'],
 	[qr/\[warn\]/                           => 'log_warn'],
+	[qr/assets only|no runtime change/i     => 'asset_only'],
 	[qr/revision|code sync|git sync/i       => 'revision'],
 	[qr/restart|shutting down|watchdog|starting .* server/i => 'restart'],
 );
@@ -289,6 +290,22 @@ sub run_report {
 	print "  devices: ", join(' ', map { "$_=" . scalar(@{ $dev{$_} }) } sort keys %dev), "\n" if %dev;
 	print "  events:\n";
 	print "    $_ = $by{$_}\n" foreach sort { $by{$b} <=> $by{$a} } keys %by;
+
+	# How the app followed each move: an in-place update is the seamless path;
+	# a quiet reload is the script path. The parts that moved say why.
+	my (%update_calls, %revision_what);
+	foreach my $r (@browser) {
+		next unless ($r->{'src'} || '') eq 'browser';
+		my $ev = $r->{'ev'} || '';
+		$update_calls{$ev}++ if $ev =~ /^call:(?:jawnosRevisionArrived|jawnosUpdateInPlace|jawnosUpdateQuietReload)$/;
+		if ($ev eq 'call:jawnosRevisionArrived') {
+			my $w = $r->{'what'} || {};
+			my @moved = grep { $w->{$_} } qw(js shell css views server);
+			$revision_what{@moved ? join('+', @moved) : 'none'}++;
+		}
+	}
+	print "  update calls: ", join(', ', map { "$_=$update_calls{$_}" } sort keys %update_calls), "\n" if %update_calls;
+	print "  revision moves: ", join(', ', map { "$_=$revision_what{$_}" } sort keys %revision_what), "\n" if %revision_what;
 
 	foreach my $d (sort keys %dev) {
 		my @r = @{ $dev{$d} };

@@ -241,7 +241,7 @@ if ($opt{'dry'}) {
 	say_step("would bump VERSION, rewrite the tip subject, and push HEAD:refs/heads/$opt{'trunk'}");
 	say_step("would bump the firmware version of every board this landing changed");
 	say_step("would fast-forward the primary checkout at $primary");
-	say_step($opt{'restart'} ? 'would restart the dev server' : 'would not restart (--no-restart)');
+	say_step($opt{'restart'} ? 'would restart the dev server unless the landing changed only assets' : 'would not restart (--no-restart)');
 	say_step($opt{'remove'} ? 'would remove this worktree afterwards' : 'would leave the worktree in place');
 	exit 0;
 }
@@ -378,6 +378,11 @@ sub landing_paths {
 }
 
 my @landing_paths = landing_paths();
+# Asset-only landings do not restart the tree: JS/CSS/.ep are read per request,
+# so the lander fast-forwards the primary and touches the marker the running
+# workers stat. The bundle and template loader pick the files up without a
+# boot, and the marker is what tells an open page the asset parts moved.
+my ($restart_needed, $runtime_assets) = LandQueue::landing_restart_plan(\@landing_paths);
 my ($suite_scope, $suite_tests) = LandQueue::suite_scope_for($root, \@landing_paths, 'release');
 my $untested = ($suite_scope eq 'none');
 
@@ -554,6 +559,23 @@ if (!$opt{'restart'}) {
 	say_step("landed v$new (not restarting: --no-restart)");
 	remove_worktree();
 	finish(0, reason_class => 'landed', version => $new, subject => $subject, restart => 0);
+}
+
+if (!$restart_needed) {
+	# The running tree reads these files from disk, so a fast-forwarded primary
+	# is already serving them. The marker is the only signal an open page gets:
+	# the websocket worker re-hashes the asset parts and pushes them on its next
+	# beat, without a restart.
+	my $marked = 0;
+	$marked = LandQueue::touch_asset_revision() if $runtime_assets;
+	my $what = $runtime_assets
+		? ($marked ? 'assets only: marked for a live update (no restart)'
+		           : 'assets only: no restart (could not write the update marker)')
+		: 'no runtime change: no restart';
+	say_step($what);
+	remove_worktree();
+	finish(0, reason_class => 'landed', version => $new, subject => $subject,
+		restart => 0, restart_skipped => ($runtime_assets ? 'assets' : 'none'));
 }
 
 $reason = "v$new - $subject" unless defined $reason && length $reason;

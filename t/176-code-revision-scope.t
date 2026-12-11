@@ -23,6 +23,7 @@ require "$root/lib/JawnOS/Domain/Generate.pm";
 {
 	no warnings 'redefine';
 	*subs::signatorial_designer = sub { 'test-signatorial' } unless defined &subs::signatorial_designer;
+	*subs::machine_hostname = sub { 'test-host' } unless defined &subs::machine_hostname;
 }
 
 sub put {
@@ -44,6 +45,28 @@ sub revision_in {
 	return $rev;
 }
 
+# The same call without forgetting the cache: this is the path a running worker
+# takes when the lander's asset marker moves.
+sub revision_stay_in {
+	my ($dir) = @_;
+	my $was = getcwd();
+	chdir $dir or die "chdir $dir: $!";
+	my $rev = eval { subs::code_revision() };
+	my $err = $@;
+	chdir $was;
+	die $err if $err;
+	return $rev;
+}
+
+sub version_in {
+	my ($dir) = @_;
+	my $was = getcwd();
+	chdir $dir or die "chdir $dir: $!";
+	my $v = subs::jawn_version();
+	chdir $was;
+	return $v;
+}
+
 my $dir = tempdir(CLEANUP => 1);
 make_path(
 	"$dir/lib",
@@ -54,6 +77,7 @@ make_path(
 	"$dir/jawnos-test-abc123/public/js",
 );
 put("$dir/lib/thing.pm", "package thing; 1;\n");
+put("$dir/VERSION", "1.2.3\n");
 put("$dir/public/js/app.js", "var app = 1;\n");
 put("$dir/.worktrees/agent-one/public/js/app.js", "var app = 1;\n");
 put("$dir/.pio/build/firmware.js", "var fw = 1;\n");
@@ -80,5 +104,25 @@ isnt($after_source->{'fingerprint'}, $after_worktree->{'fingerprint'},
 	'a real source edit still moves the fingerprint');
 isnt($after_source->{'parts'}{'js'}, $after_worktree->{'parts'}{'js'},
 	'and the js part moves with it');
+
+subtest 'an asset-only landing moves only the asset parts' => sub {
+	local $ENV{'JAWNOS_ASSET_REVISION_FILE'} = "$dir/asset-marker";
+	my $before = revision_in($dir);
+	put("$dir/public/js/app.js", "var app = 'asset-only change';\n");
+	put("$dir/VERSION", "1.2.4\n");
+	put("$dir/asset-marker", "1\n");
+	utime time + 2, time + 2, "$dir/asset-marker";
+
+	my $after = revision_stay_in($dir);
+	isnt($after->{'parts'}{'js'}, $before->{'parts'}{'js'}, 'the js part moves');
+	is($after->{'parts'}{'server'}, $before->{'parts'}{'server'},
+		'the server part stays frozen: no restart can have changed it');
+	is($after->{'fingerprint'}, $before->{'fingerprint'},
+		'and the running fingerprint does not pretend the server moved');
+	is($after->{'commit'}, $before->{'commit'}, 'the commit stays frozen too');
+	is(version_in($dir), '1.2.4',
+		'the version follows the file the lander wrote, without a restart');
+	is(revision_stay_in($dir), $after, 'an unchanged marker returns the cached revision');
+};
 
 done_testing();

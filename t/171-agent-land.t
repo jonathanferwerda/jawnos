@@ -281,6 +281,7 @@ sub land {
 	# The lander's gate lease lives in the shared slots dir; keep the
 	# fixture's lease out of the live coordinator's.
 	local $ENV{'JAWNOS_TEST_SLOTS_DIR'} = "$f->{'marker'}/slots";
+	local $ENV{'JAWNOS_ASSET_REVISION_FILE'} = "$f->{'marker'}/asset-revision";
 	my $cwd = getcwd();
 	chdir $f->{'wt'} or die "chdir worktree: $!";
 	my ($code, $out) = sh($^X, 'scripts/agent_land.pl', @args);
@@ -421,6 +422,34 @@ subtest 'a claimed change runs only the scoped suite' => sub {
 	my @suite = grep { length } split /\n/, read_file("$f->{'marker'}/suite");
 	is(scalar @suite, 1, 'the suite ran exactly once');
 	like($suite[0], qr/t\/01-one\.t/, 'and only the claiming test ran');
+};
+
+subtest 'an assets-only landing skips the restart and marks the move' => sub {
+	my $f = fixture();
+	make_path("$f->{'wt'}/public/js");
+	commit_in_worktree($f, 'public/js/app.js', "var app = 2;\n", 'v0.1.1 - restyle the app');
+
+	my ($rc, $out) = land($f);
+	is($rc, 0, 'the landing exits cleanly') or diag($out);
+	like($out, qr/assets only: marked for a live update \(no restart\)/,
+		'it reports the live path');
+	ok(!-e "$f->{'marker'}/restart", 'nothing restarted');
+	ok(-e "$f->{'marker'}/asset-revision", 'the running workers get the marker');
+	is(read_file("$f->{'primary'}/VERSION"), "0.1.2\n", 'the version still moves');
+	my (undef, $head)   = git($f->{'primary'}, 'rev-parse', 'HEAD');
+	my (undef, $origin) = git($f->{'primary'}, 'rev-parse', 'origin/main');
+	is($head, $origin, 'and the primary is on the landed tree');
+};
+
+subtest 'a server change still restarts' => sub {
+	my $f = fixture();
+	make_path("$f->{'wt'}/lib");
+	commit_in_worktree($f, 'lib/Thing.pm', "package Thing; 1;\n", 'v0.1.1 - add a module');
+
+	my ($rc, $out) = land($f);
+	is($rc, 0, 'the landing exits cleanly') or diag($out);
+	ok(-e "$f->{'marker'}/restart", 'a .pm changed, so the tree restarted');
+	ok(!-e "$f->{'marker'}/asset-revision", 'and no asset marker was written');
 };
 
 subtest 'a clean branch lands, bumps, pushes and updates the primary' => sub {

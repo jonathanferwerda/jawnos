@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5230 - update: honest page parts, asset-only landings, and a live-vs-reload probe
 - v0.1.5229 - Guide: share the intent action selection with the voice; document the ledger write
 - v0.1.5228 - Guide: free thejawn's full screen range and calm his pointer reaction
 - v0.1.5227 - apps: mail, phone, clock, stage and studio keep per-window state

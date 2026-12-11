@@ -46,6 +46,10 @@ our $database;
 our $device;
 our $gb;
 our $jawn_version_cache;
+# The asset-only landing marker (see code_revision): a stat per call, and the
+# whole-second clock that keeps jawn_version from statting on every call.
+our $jawn_version_marker_checked_at;
+our $jawn_version_marker_seen_at;
 our $log;
 our %m;
 
@@ -781,9 +785,40 @@ sub log_writer {
 	return $data;
 }
 
+# Where an asset-only landing leaves its mark. The lander touches this after
+# it fast-forwards the primary; a running worker sees a newer mtime and re-hashes
+# the asset half of the revision. Server code stays frozen at boot because the
+# process is still running the Perl it booted. Anonymous on purpose: the loaders
+# that pin every named domain sub (t/91) have nothing to map here.
+my $asset_revision_marker_path = sub {
+	return $ENV{'JAWNOS_ASSET_REVISION_FILE'}
+		if defined $ENV{'JAWNOS_ASSET_REVISION_FILE'} && length $ENV{'JAWNOS_ASSET_REVISION_FILE'};
+	return ($ENV{'HOME'} || '.') . '/.president/asset-revision';
+};
+
+my $asset_revision_marker_mtime = sub {
+	my @st = stat($asset_revision_marker_path->());
+	return $st[9] || 0;
+};
+
 # The human version shown in the System view (and available to the peer
 # handshake). Bumped per commit by scripts/version_bump.pl; stored in ./VERSION.
+#
+# An asset-only landing rewrites ./VERSION without restarting this process, and
+# the lander touches the asset marker when it does. The cache has to follow that
+# file: render_signature() keys cached HTML on the version, and the desktop
+# supervisor reads /manager/health to decide whether the primary is stale. The
+# marker is statted at most once a second, because jawn_version is hot.
 sub jawn_version {
+	my $now = int(time);
+	if (!defined $jawn_version_marker_checked_at || $now != $jawn_version_marker_checked_at) {
+		$jawn_version_marker_checked_at = $now;
+		my $marker = $asset_revision_marker_mtime->();
+		if ($marker && $marker > ($jawn_version_marker_seen_at // 0)) {
+			$jawn_version_marker_seen_at = $marker;
+			&jawn_version_forget();
+		}
+	}
 	return $jawn_version_cache if $jawn_version_cache;
 	my $v = eval { read_file('./VERSION') } || '';
 	$v =~ s/\s+$//;
@@ -809,8 +844,23 @@ sub jawn_boot_stamp {
 	return ((stat($boot_file))[9] || 0) . '-' . $boot_pid;
 }
 
+# The parts a live, no-restart landing can move. `server` is not one: only a
+# restart can change the Perl this process runs.
+my %ASSET_PART = ( js => 1, css => 1, views => 1, shell => 1 );
+
 sub code_revision {
-	return $code_revision_cache if $code_revision_cache;
+	my $marker = $asset_revision_marker_mtime->();
+	return $code_revision_cache
+		if $code_revision_cache && $marker <= ($code_revision_cache->{'asset_marker'} || 0);
+
+	# A marker newer than the cache means an asset-only landing (JS/CSS/.ep) was
+	# fast-forwarded into this tree. Re-read only those files; keep the frozen
+	# server hash, commit and fingerprint this process booted with. The version
+	# file did move, so forget its cache too.
+	my $old = $code_revision_cache;
+	my $refresh_assets = $old ? 1 : 0;
+	&jawn_version_forget() if $refresh_assets;
+
 	my @files;
 	# The fingerprint is grouped as well as whole: a connected browser reads the
 	# parts and asks what changed - a script (it must reload), a stylesheet (it
@@ -833,36 +883,42 @@ sub code_revision {
 	@files = sort @files;
 	my $canon = '';
 	foreach my $f ( @files ) {
-		my $c = eval { read_file($f) };
-		my $line = $f . ':' . md5_sum(defined $c ? $c : '') . "\n";
-		$canon .= $line;
 		my $part = 'server';
 		$part = 'js' if $f =~ /\.js$/;
 		$part = 'css' if $f =~ /\.css$/;
 		$part = 'views' if $f =~ /\.ep$/;
 		# the shell frames every page at once: it cannot be rebuilt under a live tab
 		$part = 'shell' if $f =~ m{(^|/)manager\.html\.ep$} || $f =~ m{(^|/)templates/layouts/};
+		# On an asset refresh the server code this process runs is still the boot
+		# copy: do not read it again and do not let it move the part.
+		next if $refresh_assets && !$ASSET_PART{$part};
+		my $c = eval { read_file($f) };
+		my $line = $f . ':' . md5_sum(defined $c ? $c : '') . "\n";
+		$canon .= $line unless $refresh_assets;
 		$part_canon{$part} .= $line;
 	}
-	my $fingerprint = md5_sum($canon);
+	my $parts = { map { $_ => md5_sum($part_canon{$_}) } sort keys %part_canon };
+	$parts->{'server'} = $old->{'parts'}{'server'} if $refresh_assets;
+
 	my ($commit,$branch,$dirty) = ('','',0);
-	if (-e '.git') {
+	if (!$refresh_assets && -e '.git') {
 		$commit = `git rev-parse HEAD 2>/dev/null`; chomp $commit;
 		$branch = `git rev-parse --abbrev-ref HEAD 2>/dev/null`; chomp $branch;
 		# untracked files are not what the app runs (and the auto-update watcher
 		# ignores them too), so `dirty` means tracked files were modified
 		$dirty = 1 if (`git status --porcelain --untracked-files=no 2>/dev/null` =~ /\S/);
 	}
-	my $hostname = &subs::machine_hostname();
+	my $hostname = $refresh_assets ? $old->{'hostname'} : &subs::machine_hostname();
 	$code_revision_cache = {
-		fingerprint => $fingerprint,
-		commit => $commit,
-		branch => $branch,
-		dirty => $dirty,
+		fingerprint => $refresh_assets ? $old->{'fingerprint'} : md5_sum($canon),
+		commit => $refresh_assets ? $old->{'commit'} : $commit,
+		branch => $refresh_assets ? $old->{'branch'} : $branch,
+		dirty => $refresh_assets ? $old->{'dirty'} : $dirty,
 		files => scalar @files,
 		hostname => $hostname,
-		signatorial => &subs::signatorial_designer(),
-		parts => { map { $_ => md5_sum($part_canon{$_}) } sort keys %part_canon },
+		signatorial => $refresh_assets ? $old->{'signatorial'} : &subs::signatorial_designer(),
+		parts => $parts,
+		asset_marker => $marker,
 	};
 	return $code_revision_cache;
 }

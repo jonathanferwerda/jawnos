@@ -174,7 +174,7 @@ sub action_47050 {
 
 	# the wire carries what the row must not: the change-tracking parts and the
 	# version the client compares before deciding how to follow an update
-	$init_data->{'revision_parts'} = $code_rev->{'parts'};
+	$init_data->{'revision_parts'} = $code_rev->{'parts'}; $c->tx->{'jawnos_revision_sig'} = &revision_signature($code_rev->{'parts'});
 	$init_data->{'version'} = &subs::jawn_version();
 	# the boot rides the wire like the revision: the websockets row is a session
 	# record, and an insert that carries a column the table does not have is
@@ -514,7 +514,7 @@ sub action_47050 {
 				&controller_snapshot_save($app, $full, $neighbour_stamp, $return_data, $browser_tab_id) if $full; return $return_data;
 			};
 
-			my @beat_apps = ref $data->{'apps'} eq 'ARRAY' ? @{$data->{'apps'}} : ($data->{'app'});
+			my $revision_frame = &beat_revision_frame($c); my @beat_apps = ref $data->{'apps'} eq 'ARRAY' ? @{$data->{'apps'}} : ($data->{'app'});
 			my %beat_seen;
 			@beat_apps = grep { defined($_) && length($_) && !$beat_seen{$_}++ } ($data->{'app'}, @beat_apps);
 			@beat_apps = ($data->{'app'}) unless @beat_apps;
@@ -532,11 +532,11 @@ sub action_47050 {
 					server_time => $server_time,
 					timestamp => $data->{'timestamp'} || $server_time
 				};
-				my $sent = &Websocket::send($data->{'app'}, $frame);
+				my $sent = &Websocket::send($data->{'app'}, $revision_frame ? { %$frame, %$revision_frame } : $frame);
 				$log->warn('combined beat send failed') unless $sent;
 			}
 			else {
-				&Websocket::send($data->{'app'}, $beats{$data->{'app'}});
+				&Websocket::send($data->{'app'}, $revision_frame ? { %{ $beats{$data->{'app'}} }, %$revision_frame } : $beats{$data->{'app'}});
 			}
 			# Legacy clients still put the debrief in the beat. New clients use
 			# /manager/debrief, so this only runs for a page loaded before the
@@ -920,6 +920,32 @@ sub controller_snapshot_save {
 # house clock (rowid breaks a same-millisecond tie). Every field is client data:
 # the event is an allowlist, the names are bounded, and nothing here may raise
 # into the socket's message handler.
+# The revision signature this connection has seen. These live below the route
+# actions on purpose: action_801 is pinned to its route row's line (t/204,
+# t/272, t/349), so a new helper must not add a line above it.
+sub revision_signature {
+	my ($parts) = @_;
+	return join('|', map { $_ . '=' . ($parts->{$_} // '') } sort keys %{ $parts || {} });
+}
+
+# A beat is where an asset-only landing reaches an already-connected page.
+# code_revision has re-hashed the asset parts (the lander moved the marker),
+# but the process did not restart, so the connect frame is old. Answer the
+# move once per connection; the next beat is silent until it moves again.
+sub beat_revision_frame {
+	my ($c) = @_;
+	my $rev = &subs::code_revision();
+	my $parts = $rev->{'parts'} || {};
+	my $sig = revision_signature($parts);
+	return undef if $sig eq ($c->tx->{'jawnos_revision_sig'} // '');
+	$c->tx->{'jawnos_revision_sig'} = $sig;
+	return {
+		revision => ($rev->{'commit'} || $rev->{'fingerprint'}),
+		revision_parts => $parts,
+		version => &subs::jawn_version(),
+	};
+}
+
 sub window_event_record {
 	my ($args) = @_;
 	return 0 unless ref $args eq 'HASH';
