@@ -1,9 +1,9 @@
 # Runtime parts (video, media, ocr)
 
 > **Update runner:** `perl scripts/install_update.pl --build --target android
-> --yes --runtime-prefix DIR --core-prefix DIR` builds the core, the parts, the
-> native bins and the app, and updates `assets/jawnrt.json`; see
-> [install-updates.md](install-updates.md).
+> --yes --runtime-prefix DIR --core-prefix DIR --x86-prefix DIR` builds the
+> core, the parts, the native bins and the app, and updates `assets/jawnrt.json`;
+> see [install-updates.md](install-updates.md).
 
 The Android runtime used to be one archive. A clean install still unpacks a
 pinned **core** archive, and now may also download optional **parts** into the

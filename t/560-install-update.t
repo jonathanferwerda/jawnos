@@ -35,6 +35,15 @@ foreach my $label ('arm64 core', 'x86_64 core', 'full core') {
 		"$label rewrites the Termux prefix in the runtime");
 }
 
+# arm64 and x86_64 ELF files cannot share one staged prefix: the x86_64 core
+# must read its own, or it would ship the arm64 binaries under an x86 name.
+my ($x86_step) = $registry =~ /"label":\s*"x86_64 core"([\s\S]*?)"label"\s*:/;
+like($x86_step // '', qr/"--from",\s*"\{\{x86_prefix\}\}"/,
+	'the x86_64 core is packed from its own prefix');
+like($x86_step // '', qr/"needs":\s*\[\s*"x86_prefix"\s*\]/,
+	'the x86_64 core step requires --x86-prefix');
+like(slurp($script), qr/'x86-prefix=s'/, 'the runner accepts --x86-prefix');
+
 sub slurp {
 	my ($path) = @_;
 	open(my $fh, '<', $path) or die "read $path: $!\n";

@@ -72,7 +72,8 @@ The plan prints every build and publish step with its command and marks each
 ```sh
 # Android runtime + APK (needs a staged Termux prefix; see below)
 perl scripts/install_update.pl --build --target android --yes \
-    --runtime-prefix /tmp/rtp/prefix --core-prefix /tmp/rtp/coreprefix
+    --runtime-prefix /tmp/rtp/prefix --core-prefix /tmp/rtp/coreprefix \
+    --x86-prefix /tmp/rtp/x86prefix
 # ... commit and push the app repo, then:
 perl scripts/install_update.pl --publish --target android --yes
 
@@ -103,8 +104,11 @@ command is absent, or a `{{placeholder}}` has no value. `--root` and
 The runtime builder packs a built Termux prefix; it does not fetch packages.
 Stage the aarch64 and x86_64 prefixes from the Termux stable index as described
 in [runtime-parts.md](runtime-parts.md), keeping the core's Perl 5.42 modules
-(the XS ABI), then pass them as `--runtime-prefix` and `--core-prefix`. The
-runner builds the core, the three parts, the full archives, the native bins and
+(the XS ABI), then pass the aarch64 stages as `--runtime-prefix` and
+`--core-prefix`, and the x86_64 stage as `--x86-prefix`. The two architectures
+cannot share a prefix, so the x86_64 core step is skipped, not mis-packed, when
+`--x86-prefix` is absent. The runner builds the core, the three parts, the full
+archives, the native bins and
 finally the app, and updates `assets/jawnrt.json` from the new archives. Commit
 and push the app repo before `--publish`; `app_publish.pl` records
 `sourceDirty` if you do not.
@@ -145,7 +149,7 @@ Check kinds: `json-version`, `file-version`, `staged-glob`, `glob-exists`,
 Step kinds: a plain `run` array, a `workflow` dispatch, or `runtime-pin`.
 Placeholders: `{{root}}`, `{{app_repo}}`, `{{version}}`, `{{runtime_version}}`,
 `{{branch}}`, `{{releases}}`, `{{dist}}`, `{{runtime_prefix}}`,
-`{{core_prefix}}`, `{{gou_input}}`, `{{wix}}`, `{{windows_runtime}}`,
+`{{core_prefix}}`, `{{x86_prefix}}`, `{{gou_input}}`, `{{wix}}`, `{{windows_runtime}}`,
 `{{windows_draft}}`.
 
 `t/560-install-update.t` pins the six targets, the plan dispatch and the offline

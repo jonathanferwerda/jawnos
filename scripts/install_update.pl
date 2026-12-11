@@ -14,8 +14,10 @@
 # reimplements a build: it is the map, the freshness check and the runner.
 #
 # Android's runtime steps need a built Termux prefix (docs/runtime-parts.md):
-# pass --runtime-prefix and --core-prefix. The app repo is left dirty for you
-# to commit and push; --publish records sourceDirty when you have not. Windows
+# pass --runtime-prefix and --core-prefix, and --x86-prefix for the x86_64
+# core (arm64 and x86_64 ELF files cannot share one prefix). The app repo is
+# left dirty for you to commit and push; --publish records sourceDirty when you
+# have not. Windows
 # dispatches .github/workflows/windows-release.yml, which builds and publishes
 # on windows-latest; --watch follows the run.
 #
@@ -51,7 +53,7 @@ GetOptions(
 	'target|only=s@',
 	'yes|y', 'dry-run!', 'json', 'no-network', 'no-fail',
 	'root=s', 'app-repo=s',
-	'runtime-prefix=s', 'core-prefix=s',
+	'runtime-prefix=s', 'core-prefix=s', 'x86-prefix=s',
 	'gou-input=s', 'wix=s', 'windows-runtime=s',
 	'branch=s', 'windows-draft!', 'watch',
 	'report-file=s',
@@ -92,6 +94,7 @@ my %vars = (
 	releases        => "$root_abs/releases",
 	runtime_prefix  => $opt{'runtime-prefix'},
 	core_prefix     => $opt{'core-prefix'},
+	x86_prefix      => $opt{'x86-prefix'},
 	gou_input       => $opt{'gou-input'},
 	wix             => $opt{wix},
 	windows_runtime => $opt{'windows-runtime'} || 'C:\\Strawberry',
@@ -121,7 +124,7 @@ sub usage {
 usage: install_update.pl --check [--no-network] [--json] [--target NAME[,NAME]]
        install_update.pl --plan [--target NAME[,NAME]] [--json]
        install_update.pl --build|--publish --yes [--target NAME[,NAME]] [--watch]
-                         [--runtime-prefix DIR] [--core-prefix DIR]
+                         [--runtime-prefix DIR] [--core-prefix DIR] [--x86-prefix DIR]
                          [--gou-input FILE] [--windows-root PATH] [--root DIR]
                          [--app-repo DIR] [--branch NAME] [--windows-draft]
                          [--report-file FILE]
@@ -627,7 +630,7 @@ sub finish_report {
 			print "  $row->{command}\n" if defined $row->{command} && length $row->{command};
 		}
 		if ($mode eq 'plan' || $mode eq 'build' || $mode eq 'publish') {
-			print "\nRun with --yes to execute. Android runtime steps need --runtime-prefix and --core-prefix.\n";
+			print "\nRun with --yes to execute. Android runtime steps need --runtime-prefix, --core-prefix and --x86-prefix.\n";
 		}
 		my $json = JSON::PP->new->canonical->pretty->encode({ version => $version, mode => $mode, rows => \@report });
 		write_report($json);

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5382 - install updates: build the x86_64 runtime from its own prefix
 - v0.1.5381 - Guide: rotate an outfit and an accessory for every character each day
 - v0.1.5380 - Health: close-up maps for every body part
 - v0.1.5379 - voice: let who-is and house-album questions scope through help aliases
