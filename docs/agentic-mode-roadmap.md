@@ -180,6 +180,90 @@ an append-only stream if the snapshot is not enough; an optional ACP adapter.
 `rg` 14.1.1 is installed and declared as a dependency
 (`scripts/jawnos_deps.pl`, `docs/install.md`, `Dockerfile`, `docs/THIRD-PARTY.md`).
 
+### Phase 6 — a source-code index for the agent `[ ]`
+
+The agent finds code by name with `locate`/`help`/`grep`; it still spends many
+`read` turns understanding a vague request. The Guide's semantic index
+(`Semantic.pm`, `scripts/semantic_index.pl`) ranks **help topics**, not source,
+so it cannot answer "where is the home spot chosen". A provisional `semantic`
+coding tool over that index (v0.1.5344) returned taskbar/dock for a companion
+question and correlated with this model falling into tool-call XML; it stays
+opt-in until this phase. This phase builds a **separate code index** and a
+coding-only tool.
+
+**Why separate.** The help index is a synced, house-wide catalogue of ~147
+topics. The code index is a large, machine-local, rapidly changing view of the
+tree. They differ in corpus, size, refresh cadence and consumer; do not fold
+them together. The shared embed hub (`docs/embed-hub.md`, `ks5`/`hub`) is the
+compute. The semantic effort (hub, incremental re-embed, accuracy tests) owns
+that interface; this phase consumes it and does not change it.
+
+**Design.**
+
+1. **Corpus:** tracked source — `lib/` (467 files), `perl/` (91),
+   `public/js/` (331), `templates/` (349), `scripts/` (233); `t/` (1,328)
+   optional. Skip generated/vendored (`.pio/`, `build/`, `node_modules/`,
+   `.worktrees/`, `releases/`, `database/`).
+2. **Chunk at the symbol, not the file or a line window:** one chunk per Perl
+   `sub`, JS `function`/method, template section, with its doc comment and a
+   header `path:start-end kind name`. Cap the body to the embedder's window
+   (`nomic-embed-text` is 2,048 tokens). ~10–15k chunks here.
+3. **Embed** through the hub (`nomic-embed-text`, 768-d) via `_semantic_embed`.
+4. **Store in SQLite**, not the monolithic JSON: `code_chunk` (`id`, `path`,
+   `start`, `end`, `kind`, `symbol`, `text_hash`, `vector BLOB` float32,
+   `indexed_commit`). ~3 KB/chunk → ~40 MB. PDL cosine is milliseconds; pure
+   Perl over 10–15k×768 is ~0.1–1 s.
+5. **Maintain incrementally:** stable id `path#symbol`; on each landed wave (or
+   every 10–15 min on the slow loop) diff `origin/working`, re-chunk changed
+   files, upsert changed chunks, delete removed. `semantic_build` already
+   reuses a vector by `id` + `text_hash` (`Semantic.pm:491`); the work is the
+   delta, not the tree.
+6. **Query and tool:** `{"action":"semantic","query":…}` returns
+   `path:start-end  symbol  kind  score` plus the first line, top 6–8; the
+   agent then `read`s that range. Best result is hybrid: `locate`/lexical/
+   `tests_for` to narrow, the embedding to rerank.
+7. **Index the trunk**, return repo-relative paths; the agent's worktree is a
+   copy, so the same paths resolve.
+
+**Estimates (measured on `dev`, 2026-12-11).**
+
+- 16 chunks × ~1.4 KB cold: **14 s** (~1–2 chunks/s, includes model load).
+- The same set again with the previous index: **`embedded=0`, 0 s**.
+- Full symbol-level build: ~2–4 h on CPU (less on GPU); file-level ~45–75 min.
+- Incremental per landed wave: a handful of chunks, **seconds**.
+- Hundreds of commits/day is feasible **only** with the incremental path +
+  SQLite. Re-embedding all files per commit, or rewriting a 60–90 MB JSON per
+  commit, is not.
+
+**Open questions.**
+
+- **Embedder:** `nomic-embed-text` is general; a code embedder
+  (`nomic-embed-code`, `jina-code`, `Qwen3-Embedding`) may rank better. Compare
+  in the semantic accuracy tests.
+- **Scope:** include `t/`? (the agent reads tests often) — likely yes.
+- **Chunk bodies:** signature + doc comment only, or the body capped? The body
+  improves recall but costs vectors.
+- **Where it runs:** the slow loop or after each landed wave; `indexed_commit`
+  makes a lag visible.
+- **Storage:** SQLite `BLOB` now; a vector extension or ANN only if it grows.
+
+**Risks.**
+
+- **Code embedding quality:** meaning in code is harder than prose; hybrid
+  lexical + embedding limits the damage.
+- **Churn:** the tree changes hundreds of times a day; a full rebuild per
+  commit is infeasible, so the delta is the design.
+- **Model stability:** a tool's presence correlated with this model emitting
+  tool-call XML; keep the tool opt-in per model until the accuracy tests say it
+  helps.
+- **Duplication:** share `_semantic_embed`, the hub and the reuse rule; keep the
+  code index and its tests separate from the help index.
+
+**Touch (when built):** a `CodeIndex` domain (or an extension of
+`SemanticIndex`), a schema migration, the `semantic` branch in `coding_execute`
+(pointed at the code index), the `semantic` tool row, the prompt line, and a
+`t/` test with a fixture corpus.
+
 ## Contracts
 
 These are the shapes the UI and the backend agree on. Keep them in step.
@@ -294,3 +378,10 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   (`scripts/jawnos_deps.pl`, `docs/install.md`, `Dockerfile`,
   `docs/THIRD-PARTY.md`). Gate green: the targeted Phase 5 set and the full
   picker (385 files, 34,178 assertions).
+
+- 2026-12-11 — Plan recorded for Phase 6, a source-code index (worktree
+  `agent/code-index-roadmap`). The provisional `semantic` coding tool
+  (v0.1.5344) reads the help-topic index and is not this; it stays opt-in.
+  Measured on dev: 16 chunks cold in 14 s, a re-run `embedded=0` in 0 s — the
+  delta is cheap, the full build is hours. A separate index + SQLite + the hub
+  is the shape; the semantic effort owns the embed. Not built.

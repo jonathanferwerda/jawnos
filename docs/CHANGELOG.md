@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5355 - Docs: plan a source-code index for the Coding agent (Phase 6)
 - v0.1.5354 - sshd: name the session helper beside the app binary
 - v0.1.5353 - docs: shared Ollama embedding hub on ks5
 - v0.1.5352 - Guide: prove the multi-intent program and say how to split/join
