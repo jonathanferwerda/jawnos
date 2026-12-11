@@ -165,7 +165,10 @@ var bare = greet({ hour: 9, daySeed: 3 });
 check(bare === 'Morning!', 'an empty persona still greets conversationally, never undefined');
 check(greet({ name: 'Jawn', agenda: ['no ending'], hour: 9, daySeed: 0 }) === 'Morning! No ending.', 'a doing line without a stop gains one');
 check(greet({ name: 'Jawn', agenda: agenda, hour: 9, daySeed: 0 }).indexOf('Drag') < 0, 'the old drag instruction is gone');
-check(sandbox.thejawnDayIndex(new Date(Date.UTC(2026, 11, 10))) === Math.floor(Date.UTC(2026, 11, 10) / 86400000), 'the day index is the UTC calendar day');
+/* Build the date inside the VM realm: an outer-realm Date fails the helper's
+   instanceof check and falls back to now, which is only today's index. */
+var utc_day = vm.runInContext('new Date(' + Date.UTC(2026, 11, 10) + ')', sandbox);
+check(sandbox.thejawnDayIndex(utc_day) === Math.floor(Date.UTC(2026, 11, 10) / 86400000), 'the day index is the UTC calendar day');
 
 if (bad.length) { console.log(bad.join('\n')); process.exit(1); }
 console.log('ok');

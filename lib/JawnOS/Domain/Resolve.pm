@@ -60,6 +60,26 @@ sub resolve_when {
 	$resolve_when_residual = '';
 	my $t = lc($text // '');
 	$t =~ s/['\x{2019}]//g;       # "when I'm 60" reads as "when im 60", "new year's" as "new years"
+	# A full ISO 8601 moment ("2027-01-14T15:00:00-05:00") names its own time.
+	# Read it before the punctuation pass below (which would split a decimal
+	# fraction) and before the generic scan: the "T" is a word character, so the
+	# time-of-day pattern has no boundary before the hour and reads the seconds
+	# instead, leaving the date at midnight.
+	if ($t =~ /^\s*(\d{4})-(\d{2})-(\d{2})[t ](\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(z|[+-]\d{2}:?\d{2})?\s*$/) {
+		my ($y, $mo, $d, $h, $mi, $s, $off) = ($1, $2, $3, $4, $5, ($6 // 0), $7);
+		my $epoch;
+		if (defined $off && length $off) {
+			$epoch = eval { timegm($s, $mi, $h, $d, $mo - 1, $y) };
+			if (defined $epoch && $off ne 'z') {
+				my ($sign, $oh, $om) = $off =~ /^([+-])(\d{2}):?(\d{2})$/;
+				$epoch -= ($sign eq '-' ? -1 : 1) * ($oh * 3600 + $om * 60);
+			}
+		}
+		else {
+			$epoch = eval { POSIX::mktime($s, $mi, $h, $d, $mo - 1, $y) };
+		}
+		return $epoch * 1000 if defined $epoch;
+	}
 	$t =~ s/[.,]/ /g;             # "Jan.", "dec 25, 2025"
 	$t =~ s/\s+/ /g;
 	$t =~ s/^\s+|\s+$//g;

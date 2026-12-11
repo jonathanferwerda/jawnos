@@ -1,8 +1,9 @@
-# tests-for: lib/JawnOS/Domain/Guide.pm lib/JawnOS/Manager/Part28.pm
+# tests-for: lib/JawnOS/Domain/Guide.pm lib/JawnOS/Manager/Part28.pm lib/JawnOS/Domain/Resolve.pm lib/JawnOS/Controller/manager_help.pm
 # covers:    A Guide create keeps the moment the person named even when the model
-#           spells it "start" (or "name" for the title), a future create with no
-#           type becomes a start instead of a stop, and promote refuses to report
-#           "saved" when the writer wrote no row.
+#           nests it under params or spells it start/datetime, a future create
+#           with no type becomes a start instead of a stop, promote refuses to
+#           report "saved" when the writer wrote no row, and a prose claim of a
+#           save is turned back into a question.
 
 use strict;
 use warnings;
@@ -12,6 +13,7 @@ no warnings 'once';
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
+use File::Slurp qw(read_file);
 use JawnOSTest;
 
 require JawnOS::Domain::Loader;
@@ -20,7 +22,7 @@ require 'JawnOS/Manager/Part28.pm';
 subs::preload($_) for qw(
 	guide_resolve_action guide_when_ms guide_duration_ms format_name unformat_name
 	rightNow clock_zone_text device_setter db_insert db_select db_update
-	random_string_creator
+	random_string_creator resolve_when
 );
 
 # ---------------------------------------------------------------- the aliases
@@ -89,6 +91,11 @@ subs::preload($_) for qw(
 	});
 	is($explicit->{'type'}, 'record', 'an explicit type is kept');
 
+	my $blank = Manager::guide_stage_appointment(undef, {
+		app => '', timestamp => $future, title => 'no app', source => 'test',
+	});
+	ok($blank->{'ask'}, 'a blank app asks which app instead of staging a row');
+
 	&subs::db_update('staged_appointments', { status => 'discarded' },
 		{ uuid => $_->{'staged'} }) for ($ahead, $now_row, $explicit);
 }
@@ -132,6 +139,10 @@ subs::preload($_) for qw(
 			return { ok => 1, target => { app => 'music', uuid => 'music-uuid',
 				kind => 'app', name => 'Music' } };
 		}
+		if ($t eq 'appointments' || $t eq 'appointment') {
+			return { ok => 1, target => { app => 'appointments', uuid => 'calendar-uuid',
+				kind => 'app', name => 'Appointments' } };
+		}
 		return { ok => 1, target => { app => $t, uuid => 'u', kind => 'app', name => $text } };
 	};
 
@@ -146,6 +157,48 @@ subs::preload($_) for qw(
 		action => 'create', app => 'music', title => 'evening sit', when => 'in 3 hours',
 	});
 	is($b->{'app'}, 'music', 'a title that is not a whole person name leaves the app alone');
+
+	# The model nests the args under params: lift the moment and title out.
+	my $p = &subs::guide_resolve_action({
+		action => 'create', app => 'appointment',
+		params => { name => 'Brian Coulbeck', start => '2027-01-14T15:00:00-05:00' },
+	});
+	is($p->{'when'}, '2027-01-14T15:00:00-05:00', 'a nested params moment is lifted');
+	is($p->{'title'}, 'Brian Coulbeck', 'and its name becomes the title');
+	is($p->{'app'}, 'brian_coulbeck', 'the container app yields to the named person');
+
+	my $d = &subs::guide_resolve_action({
+		action => 'create', app => 'brian_coulbeck', date => '2027-01-14', start => '15:00',
+	});
+	is($d->{'when'}, '2027-01-14 15:00', 'a date and a clock time are joined');
+
+	my $m = &subs::guide_resolve_action({
+		action => 'create', app => 'appointments',
+		params => { title => 'Appointment with Brian Coulbeck', datetime => '2027-01-14T15:00:00-05:00' },
+	});
+	is($m->{'app'}, 'brian_coulbeck', 'a named person inside a container appointment wins');
+	is($m->{'when'}, '2027-01-14T15:00:00-05:00', 'and the datetime is lifted');
+}
+
+# ---------------------------------------------------------------- the ISO time
+# The model writes starts_at/starts as an ISO 8601 moment. The generic reader
+# used to treat the "T" as no boundary and read the seconds as the hour.
+{
+	my $now = &JawnOSTest::ts(2026, 12, 10, 12, 0, 0);
+	my $ms = &subs::resolve_when('2027-01-14T15:00:00-05:00', $now);
+	is(&JawnOSTest::ymd($ms), '2027-01-14', 'an ISO moment keeps its date');
+	my @g = gmtime($ms / 1000);
+	is($g[2], 20, 'and a -05:00 offset lands 15:00 at 20:00 UTC');
+	my $local = &subs::resolve_when('2027-01-14T15:00:00', $now);
+	my @l = localtime($local / 1000);
+	is($l[2], 15, 'an offset-less ISO moment keeps the house clock hour');
+}
+
+# ---------------------------------------------------------------- the claim
+{
+	my $help = read_file(root() . '/lib/JawnOS/Controller/manager_help.pm');
+	like($help, qr/I have not saved that yet\. Should I\?/,
+		'a prose claim of a saved appointment is turned into a question');
 }
 
 done_testing();

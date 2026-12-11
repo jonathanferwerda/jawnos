@@ -507,23 +507,42 @@ sub guide_resolve_action {
 	my ($action) = @_;
 	return $action unless ref $action eq 'HASH';
 	my $a = $action->{'action'} || '';
-	# The model sometimes names a write's moment "start" (or "at"/"date"/"time")
-	# and its title "name". Read those into the canonical "when"/"title" here,
-	# before the browser executor sees the action: the create and remind routes
-	# post only "when", so an unread "start" silently landed the appointment at
-	# now instead of the moment the person named.
+	# The model often nests a write's arguments under "params" (the shape an app
+	# action uses) and names the moment and title several ways. Flatten and read
+	# them into the canonical fields here, before the browser executor sees the
+	# action: the create and remind routes post only "when"/"title", so an unread
+	# field silently landed the appointment at now with no name.
 	if ($a =~ /^(?:create|remind|update)$/) {
-		unless (defined $action->{'when'} && !ref $action->{'when'} && length "$action->{'when'}") {
-			foreach my $alias (qw(start at date time)) {
+		if (ref $action->{'params'} eq 'HASH') {
+			my $params = delete $action->{'params'};
+			foreach my $key (keys %{$params}) {
+				next if !defined $params->{$key} || ref $params->{$key};
+				next if defined $action->{$key} && !ref $action->{$key} && length "$action->{$key}";
+				$action->{$key} = $params->{$key};
+			}
+		}
+		my $when = $action->{'when'};
+		$when = undef if ref $when;
+		if (!defined $when || !length "$when") {
+			foreach my $alias (qw(starts_at datetime start at time)) {
 				my $v = $action->{$alias};
-				next unless defined $v && !ref $v && length "$v";
-				$action->{'when'} = $v;
+				next if !defined $v || ref $v || !length "$v";
+				$when = $v;
 				last;
 			}
 		}
-		if ((!defined $action->{'title'} || ref $action->{'title'} || !length "$action->{'title'}")
-			&& defined $action->{'name'} && !ref $action->{'name'} && length "$action->{'name'}") {
-			$action->{'title'} = $action->{'name'};
+		my $date = $action->{'date'};
+		$date = undef if ref $date;
+		if (defined $date && length "$date"
+			&& (!defined $when || !length "$when" || $when =~ /^\s*\d{1,2}:\d{2}(?::\d{2})?\s*$/)) {
+			$when = (defined $when && length "$when") ? "$date $when" : $date;
+		}
+		$action->{'when'} = $when if defined $when && length "$when";
+		foreach my $alias (qw(name person)) {
+			next if defined $action->{'title'} && !ref $action->{'title'} && length "$action->{'title'}";
+			my $v = $action->{$alias};
+			next if !defined $v || ref $v || !length "$v";
+			$action->{'title'} = $v;
 		}
 	}
 	# The model sometimes reaches a records read through the app verb
@@ -563,23 +582,38 @@ sub guide_resolve_action {
 	my $text = $action->{'app'} || '';
 	return $action unless length $text;
 	return $action unless $needs{$a} || $a eq 'create' || $a eq 'generate';
-	# A create or remind whose title is exactly a person's name is that person's
-	# own appointment. The model sometimes guesses a different app (a music
-	# appointment for "start a Brian Coulbeck appointment"); the title is the
-	# stronger signal, so take the person's app when it resolves cleanly.
+	# A create or remind naming a person belongs in that person's own app, not a
+	# calendar container the model guessed ("appointments", "office"). The title
+	# is the stronger signal: take the person's app when the title is their name
+	# or plainly names them inside a container appointment.
 	if ($a eq 'create' || $a eq 'remind') {
+		my $app = $action->{'app'} // '';
+		$app = '' if ref $app;
+		my $container = ($app =~ /^(?:appointment|appointments|calendar|calendars|event|events|agenda|office|office_app)$/i) ? 1 : 0;
 		my $title = $action->{'title'} // '';
 		if (!ref $title && length $title) {
-			my $tr = &guide_resolve_target($title, kind => 'app');
-			my $target = $tr->{'target'};
-			if ($tr->{'ok'} && ref $target eq 'HASH'
-				&& ($target->{'kind'} // '') eq 'person'
-				&& defined $target->{'app'} && !ref $target->{'app'} && length $target->{'app'}
-				&& &guide_name_normalize($target->{'name'} // '') eq &guide_name_normalize($title)) {
-				$action->{'app'} = $target->{'app'};
-				$action->{'app_uuid'} = $target->{'uuid'} if length($target->{'uuid'} // '');
-				$action->{'app_label'} = &guide_target_label($target);
-				$text = $action->{'app'};
+			my $person_text = $title;
+			$person_text =~ s/\b(?:appointment|meeting|event|visit|session)\b//gi;
+			$person_text =~ s/^\s*(?:with|for|to|about|a|an|the)\s+//i;
+			$person_text =~ s/\s+/ /g;
+			$person_text =~ s/^\s+|\s+$//g;
+			if (length $person_text) {
+				my $tr = &guide_resolve_target($person_text, kind => 'app');
+				my $target = $tr->{'target'};
+				if ($tr->{'ok'} && ref $target eq 'HASH'
+					&& ($target->{'kind'} // '') eq 'person'
+					&& defined $target->{'app'} && !ref $target->{'app'} && length $target->{'app'}) {
+					my $name_norm = &guide_name_normalize($target->{'name'} // '');
+					my $title_norm = &guide_name_normalize($title);
+					my $exact = length($name_norm) && $title_norm eq $name_norm;
+					my $named = length($name_norm) && index($title_norm, $name_norm) >= 0;
+					if ($exact || ($container && $named)) {
+						$action->{'app'} = $target->{'app'};
+						$action->{'app_uuid'} = $target->{'uuid'} if length($target->{'uuid'} // '');
+						$action->{'app_label'} = &guide_target_label($target);
+						$text = $action->{'app'};
+					}
+				}
 			}
 		}
 	}

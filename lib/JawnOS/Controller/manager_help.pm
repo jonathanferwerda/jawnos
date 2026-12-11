@@ -1478,6 +1478,15 @@ sub action_34818 {
 				&& ($action->{'text'} // '') =~ /^\s*Remembered:/i) {
 				$action = { action => 'ask', text => 'I can remember that, but I have not saved it yet. Should I?' };
 			}
+			# A model that says an appointment was created or saved without calling
+			# create must not tell the person it is done. Present it as a question,
+			# the same honesty the "Remembered:" guard keeps.
+			elsif (($action->{'action'} // '') =~ /^(?:say|ask|done)$/
+				&& $question =~ /\bappointment\b/i
+				&& $question =~ /\b(?:create|add|set|schedule|book|make|start|save|put)\b/i
+				&& ($action->{'text'} // '') =~ /\b(?:appointment|meeting|event)\b[^.]{0,120}\b(?:created|saved|scheduled|booked|added|made)\b/i) {
+				$action = { action => 'ask', text => 'I have not saved that yet. Should I?' };
+			}
 			else {
 				$action = &guide_resolve_action($action);
 			}

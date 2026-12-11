@@ -2044,6 +2044,9 @@ sub guide_stage_appointment($c, $params) {
 	my $uuid = &subs::random_string_creator(40);
 	my $now = &subs::rightNow();
 	my $app = &subs::unformat_name($params->{'app'} || '');
+	# An appointment with no app is not a thing to file: ask which one rather than
+	# staging a blank row that would show up unnamed in Running.
+	return { ask => 'Which app should that appointment go under?' } unless length $app;
 	my $type = $params->{'type'} || 'stop';
 	$type = 'stop' if $type eq 'usual';
 	my $timestamp = &guide_when_ms($params->{'timestamp'});

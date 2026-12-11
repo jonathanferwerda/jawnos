@@ -3,6 +3,10 @@
 Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
+## 2026-12-11
+
+- v0.1.5198 - Guide: read the model's nested/aliased create shape and ISO times
+
 ## 2026-12-10
 
 - v0.1.5197 - Start menu: refresh an open live page when an appointment is written
