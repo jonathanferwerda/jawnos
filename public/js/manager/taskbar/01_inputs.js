@@ -28,6 +28,28 @@ $(document).on('click', '#search_cancel', function () {
 	jawnosSideSearchShow(0);
 });
 
+// The handheld's search pill opens the full row and its keyboard.
+$(document).on('click', '#search_capsule', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	jawnosSearchCapsuleOpen(1);
+});
+
+// The row collapses back to the pill when the field is left or the person taps
+// away. The soft keyboard's own buttons keep the caret, so they are not an away.
+$(document).on('focusout', '#search', function () {
+	setTimeout(function () {
+		var active = document.activeElement;
+		if (active && (active.id == 'search' || $(active).closest('#search_entanglement').length)) { return; }
+		jawnosSearchCapsuleOpen(0);
+	}, 280);
+});
+$(document).on('click', function (e) {
+	if (!$('#pseudonym_home').hasClass('search_capsule_open')) { return; }
+	if ($(e.target).closest('#search_entanglement, #search_capsule, #search_results, #jawn_soft_keyboard').length) { return; }
+	jawnosSearchCapsuleOpen(0);
+});
+
 $(document).ready(function () {
 	jawnosBarsApply();
 });

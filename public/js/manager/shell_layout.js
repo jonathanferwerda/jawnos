@@ -982,6 +982,7 @@ function jawnosShellWrapDockFinder() {
 		var home = $('#pseudonym_home');
 		if (home.length && home.attr('position') == 'floating') {
 			if (typeof pseudonymDockSearchInlineClear == 'function') { pseudonymDockSearchInlineClear(); }
+			if (typeof pseudonymDockSearchCapsuleClear == 'function') { pseudonymDockSearchCapsuleClear(); }
 			return;
 		}
 		return base.apply(this, arguments);

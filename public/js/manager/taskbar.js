@@ -302,13 +302,33 @@ function jawnosSideSearchShow(show) {
 	if (!home.length || !$('#search_entanglement').closest('#pseudonym_home').length) { return; }
 	if (show) {
 		home.addClass('search_open');
+		if (home.hasClass('dock_search_capsule')) { home.addClass('search_capsule_open'); }
 		// the pill may be tucked away; the search rides beside it, so it has to
 		// be out for the input to have somewhere to slide from
 		if (typeof pseudonymSideSettle == 'function') { pseudonymSideSettle(0); }
 		if (!$('#search').is(':focus')) { $('#search').focus(); }
 	}
 	else {
-		home.removeClass('search_open');
+		home.removeClass('search_open').removeClass('search_capsule_open');
+		$('#search').blur();
+	}
+}
+// A handheld's search pill: the tap opens the full row (which the soft keyboard
+// lifts above the keys), and a tap away or the cancel button puts it back.
+function jawnosSearchCapsuleOpen(open) {
+	var home = $('#pseudonym_home');
+	if (!home.hasClass('dock_search_capsule')) { return; }
+	if (open) {
+		home.addClass('search_capsule_open');
+		var input = document.getElementById('search');
+		if (input && !$(input).is(':focus')) {
+			try { input.focus({ preventScroll: true }); } catch (err) { input.focus(); }
+		}
+	}
+	else {
+		home.removeClass('search_capsule_open');
+		var input = document.getElementById('search');
+		if (input) { input.blur(); }
 	}
 }
 // The dock hangs at the very top of the page - below only the top taskbar -

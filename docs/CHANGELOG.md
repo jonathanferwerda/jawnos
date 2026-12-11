@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5217 - Search: a floating pill opens the dock search on a phone
 - v0.1.5216 - apps: weather, sound, network, health and budget keep per-window state
 - v0.1.5215 - manager: default the live-share flags on the desk page
 - v0.1.5214 - Search: inline the dock search on a desk; exact-name Enter in the start menu

@@ -1,0 +1,90 @@
+# tests-for: public/js/manager/keyboard.js public/js/manager/keyboard/01_side_dock.js public/js/manager/shell_layout.js public/js/manager/taskbar.js public/js/manager/taskbar/01_inputs.js public/css/manager.css templates/pseudonyms.html.ep perl/help/topics_features.pl
+# covers:    on a phone or tablet the search that lives in a row dock is a small
+#            floating pill instead of an always-open input. The pill stays in
+#            reach while the icons tuck, opens the full search row and its
+#            keyboard on a tap, and collapses back when the field is left or the
+#            person taps away. A desk keeps the inline row it had.
+
+use strict;
+use warnings;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use RepoSource;
+
+my $root = repo_root();
+my $dock_js   = read_file("$root/public/js/manager/keyboard.js");
+my $side_js   = read_file("$root/public/js/manager/keyboard/01_side_dock.js");
+my $shell_js  = read_file("$root/public/js/manager/shell_layout.js");
+my $bar_js    = read_file("$root/public/js/manager/taskbar.js");
+my $input_js  = read_file("$root/public/js/manager/taskbar/01_inputs.js");
+my $css       = read_file("$root/public/css/manager.css");
+my $template  = read_file("$root/templates/pseudonyms.html.ep");
+my $help      = read_file("$root/perl/help/topics_features.pl");
+
+# --- the handheld rule ------------------------------------------------------
+like($dock_js, qr/function pseudonymDockSearchCapsule\(\)/,
+	'the finder asks one helper whether the search is a handheld pill');
+like($dock_js, qr/if \(typeof softKbHandheld == 'function'\)/,
+	'it speaks the keyboard\'s own handheld rule');
+like($dock_js, qr/jawnosBars\.dock == 'floating' \|\| jawnosBars\.dock == 'hidden'/,
+	'a floating or hidden dock is not a row');
+like($dock_js, qr/jawnosSideDock\(\)\) \{ return false; \}/,
+	'a side dock keeps its own search button and panel');
+like($dock_js, qr/function pseudonymDockSearchCapsuleClear\(\)/,
+	'the mode has one place that takes it back off');
+
+# --- the dock lays out the icons only while the pill is collapsed -----------
+like($dock_js, qr/var capsule_mode = search_in_dock && pseudonymDockSearchCapsule\(\);/,
+	'the finder turns the pill mode on for a handheld row dock');
+like($dock_js, qr/var reserve_search = search_in_dock && !capsule_mode;/,
+	'and stops reserving the search band');
+like($dock_js, qr/home\.toggleClass\('dock_search_capsule', capsule_mode\);/,
+	'the home wears the mode');
+like($dock_js, qr/var search_row = reserve_search \? Math\.round/,
+	'the home is sized for the icons while the pill is collapsed');
+like($dock_js, qr/var cap_raise = icons_hidden \? cap_gap : \(15 \+ size \+ cap_gap\);/,
+	'the pill floats above the resting row');
+like($dock_js, qr/\$\('#search_capsule'\)\.css\(\{/,
+	'and its place is set with the row');
+like($side_js, qr/\.pseudonym, #search_entanglement, #search_capsule/,
+	'a tap on the pill counts as a tap on the dock');
+like($shell_js, qr/pseudonymDockSearchCapsuleClear\(\)/,
+	'a floating dock drops the pill mode the shell no longer places');
+
+# --- opening and closing ----------------------------------------------------
+like($bar_js, qr/function jawnosSearchCapsuleOpen\(open\)/,
+	'the pill has its own open/close door');
+like($bar_js, qr/home\.addClass\('search_capsule_open'\);/,
+	'opening marks the row as shown');
+like($bar_js, qr/input\.focus\(\{ preventScroll: true \}\)/,
+	'and puts the caret in the field, which raises the keyboard');
+like($bar_js, qr/home\.removeClass\('search_open'\)\.removeClass\('search_capsule_open'\);/,
+	'the cancel button puts the row back');
+like($input_js, qr/on\(.click., .#search_capsule./,
+	'the pill has a press handler');
+like($input_js, qr/\$\(document\)\.on\(.focusout., .#search./,
+	'leaving the field closes the row');
+like($input_js, qr/#jawn_soft_keyboard/,
+	'taps on the keyboard are not taps away');
+
+# --- the markup and the styling --------------------------------------------
+like($template, qr/<button type="button" id="search_capsule"/,
+	'the dock carries the pill');
+like($template, qr/&subs::ui\('Search'\)/,
+	'its word is translated');
+like($css, qr/#pseudonym_home\.dock_search_capsule #search_capsule \{/,
+	'the pill is a fixed floating control');
+like($css, qr/#pseudonym_home\.dock_search_capsule:not\(\.search_capsule_open\) #search_entanglement \{ display: none !important; \}/,
+	'the full row is hidden while the pill is collapsed');
+like($css, qr/#pseudonym_home\.dock_search_capsule\.search_capsule_open #search_entanglement \{/,
+	'and drawn full width when it is opened');
+like($css, qr/#pseudonym_home\.dock_search_capsule\.search_capsule_open #search_cancel/,
+	'the opened row offers its cancel');
+like($help, qr/small Search pill floats above the dock/,
+	'the dock topic records the pill');
+
+like($dock_js, qr/pseudonymDockSearchCapsule... { return pseudonymDockSliver/, "the icons may tuck to the sliver because the pill stays on screen");
+done_testing();

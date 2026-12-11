@@ -48,8 +48,8 @@ like($dock, qr/function pseudonymDockPointOnDock\(x, y\)/,
 like($dock, qr/getBoundingClientRect\(\)/, 'it measures the dock as it is laid out');
 like($dock, qr/getElementById\('pseudonym_home'\)/,
 	'the home box covers the showing row and the tucked strip');
-like($dock, qr/find\('\.pseudonym, #search_entanglement'\)/,
-	'the faces cover a row that overhangs the box');
+like($dock, qr/find\('\.pseudonym, #search_entanglement, #search_capsule'\)/,
+	'the faces and the search pill cover a row that overhangs the box');
 like($dock, qr/pseudonymDockStrip\(\)/, 'the tucked strip is measured too');
 like($dock, qr/jawnosDockTop\(\)/, 'the top edge has its own strip');
 like($dock, qr/jawnosSideDock\(\)/, 'a side dock has its own strip');

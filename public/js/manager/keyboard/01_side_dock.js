@@ -209,7 +209,7 @@ function pseudonymDockPointOnDock(x, y) {
 	};
 	if (inside(document.getElementById('pseudonym_home'))) { return true; }
 	var on_face = false;
-	$('#pseudonym_home').find('.pseudonym, #search_entanglement').each(function () {
+	$('#pseudonym_home').find('.pseudonym, #search_entanglement, #search_capsule').each(function () {
 		if (inside(this)) { on_face = true; return false; }
 	});
 	if (on_face) { return true; }

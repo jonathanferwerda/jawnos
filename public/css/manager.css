@@ -208,6 +208,54 @@ html, body {
 }
 #pseudonym_home.dock_search_inline #search { flex: 1 1 auto; width: auto; min-width: 0 !important; box-sizing: border-box; }
 #pseudonym_home.dock_search_inline #search_toggle { flex: 0 0 auto; max-width: none; object-fit: contain; box-sizing: border-box; }
+/* A phone or tablet keeps the search as a small pill above the dock's row: the
+   pill is always visible, and a tap opens the full input row and the keyboard;
+   tapping away puts it back. The row itself is one band tall, laid out for the
+   icons only while the pill is collapsed. */
+#pseudonym_home #search_capsule { display: none; }
+#pseudonym_home.dock_search_capsule #search_capsule {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	position: fixed;
+	left: 50%;
+	transform: translateX(-50%);
+	z-index: 40002;
+	padding: 6px 14px;
+	border: 1px solid var(--line);
+	border-radius: 999px;
+	background-color: var(--panel);
+	color: var(--ink);
+	font-size: 14px;
+	cursor: var(--jawnos-cursor-pointer, pointer);
+	box-shadow: var(--shadow-2, 0 8px 24px rgba(0,0,0,.18));
+	box-sizing: border-box;
+}
+#pseudonym_home.dock_search_capsule #search_capsule img { width: 20px; height: 20px; max-width: none; object-fit: contain; }
+#pseudonym_home.dock_search_capsule.search_capsule_open #search_capsule { display: none; }
+#pseudonym_home.dock_search_capsule:not(.search_capsule_open) #search_entanglement { display: none !important; }
+#pseudonym_home.dock_search_capsule.search_capsule_open #search_entanglement {
+	position: fixed;
+	left: 10px;
+	right: 10px;
+	top: auto;
+	bottom: calc(var(--soft_kb_h, 0px) + var(--taskbar_bottom_h, 0px));
+	width: auto;
+	height: auto;
+	transform: none;
+	opacity: 1;
+	pointer-events: auto;
+	z-index: 40003;
+	box-sizing: border-box;
+	padding: 6px;
+	background-color: var(--panel);
+	border: 1px solid var(--line);
+	border-radius: 10px;
+	box-shadow: 0 -6px 20px rgba(0, 0, 0, .22);
+}
+#pseudonym_home.dock_search_capsule.search_capsule_open #search { flex: 1 1 auto; width: auto; min-width: 0 !important; box-sizing: border-box; }
+#pseudonym_home.dock_search_capsule.search_capsule_open #search_toggle { flex: 0 0 auto; max-width: none; object-fit: contain; }
+#pseudonym_home.dock_search_capsule.search_capsule_open #search_cancel { display: inline-block; vertical-align: top; box-sizing: border-box; }
 
 #ticketmaster {
 	position:fixed;

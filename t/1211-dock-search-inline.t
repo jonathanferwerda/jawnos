@@ -34,7 +34,7 @@ like($dock_js, qr/return \$\('#search_entanglement'\)\.closest\('#pseudonym_home
 	'and the search has to live in this dock');
 
 # --- the finder places the search like a face --------------------------------
-like($dock_js, qr/var inline_search = search_in_dock && pseudonymDockSearchInline\(\) && !icons_hidden;/,
+like($dock_js, qr/var inline_search = reserve_search && pseudonymDockSearchInline\(\) && !icons_hidden;/,
 	'the row branch turns the inline layout on');
 like($dock_js, qr/home\.toggleClass\('dock_search_inline', inline_search\);/,
 	'the home wears the mode so the CSS and the tuck can see it');
@@ -48,7 +48,7 @@ like($dock_js, qr/pseudonymDockInlineRow = row_h \+ 30;/,
 	'the compact row is the strip a tuck would keep');
 like($dock_js, qr/'padding-top': '0px',\s*\n\s*'height': \(row_h \+ 30\) \+ 'px'/,
 	'the home wraps one band, not a search band plus an icon band');
-like($dock_js, qr/if \(search_in_dock && !dock_side && !inline_search\) \{/,
+like($dock_js, qr/if \(reserve_search && !dock_side && !inline_search\) \{/,
 	'the old stacked-layout nudge stands down for the inline search');
 
 # --- the strip and the tuck know about the inline search ---------------------

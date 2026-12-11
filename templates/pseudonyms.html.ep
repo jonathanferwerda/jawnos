@@ -12,6 +12,10 @@
 			</form>
 		</div>
 	</div>
+	<button type="button" id="search_capsule" class="hover" hint="<%= &subs::ui('Search') %>">
+		<img src="<%= &subs::icon_for('/images/make believe/search_button.png') %>" alt="">
+		<span><%= &subs::ui('Search') %></span>
+	</button>
 	<span id="pseudonym_bar" class="pseudonym_bar">
 		<% foreach my $p ( grep { $_->{'status'} eq 'on' } @{$pseudonyms} ) { %>
 			<div class="draggable_icon" style="">
