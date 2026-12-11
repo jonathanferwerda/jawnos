@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5270 - tests: fail when a shell file names an app symbol
 - v0.1.5269 - assistant: end a live clip and conversation on chunk destroy
 - v0.1.5268 - coding: retry a thinking-only turn with thinking off
 - v0.1.5267 - Themes: audit every scheme against every material, and tune the accents that were holding the gallery back
