@@ -9,7 +9,7 @@ the Disoriented Cat are data files under
 `public/js/manager/persona_face.js` engine, so the idle repertoire is identical:
 breathing and blinking, the eyes following the pointer, `look`, `stretch`,
 `yawn`, `wink`, `dance` and `doze`, the resting mouth, and the eight moods. The
-resting loop has a 24 fps target (about 20 fps on a 60 Hz display); an act, a
+resting loop is timer-scheduled at 20 fps; an act, a
 mood transition, or the gaze returning to centre returns it to the display's
 rate.
 

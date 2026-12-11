@@ -290,19 +290,31 @@ check(sandbox.thejawnFaceGazeStep(0, 1, false) === sandbox.THEJAWN_FACE_GAZE_FOL
 check(sandbox.thejawnFaceGazeStep(0, 1, true) === sandbox.THEJAWN_FACE_GAZE_RETURN,
 	'returning moves by the slower return step');
 
-/* the idle loop is capped: 24 fps target, every frame while busy */
-check(sandbox.THEJAWN_FACE_IDLE_FPS === 24, 'the resting face has a 24 fps target');
+/* the idle loop is capped: 20 fps, every frame while busy */
+check(sandbox.THEJAWN_FACE_IDLE_FPS === 20, 'the resting face has a 20 fps target');
 check(sandbox.thejawnFaceFrameDue(0, -Infinity, false) === true, 'the first frame is always due');
 check(sandbox.thejawnFaceFrameDue(16, 0, false) === false, 'an idle face skips the next display frame');
-check(sandbox.thejawnFaceFrameDue(50, 0, false) === true, 'an idle face draws on the third 60 Hz frame');
+check(sandbox.thejawnFaceFrameDue(49, 0, false) === false, 'an idle face does not draw before its interval');
+check(sandbox.thejawnFaceFrameDue(50, 0, false) === true, 'an idle face draws at its interval');
 check(sandbox.thejawnFaceFrameDue(16, 0, true) === true, 'a busy face draws every display frame');
 
-/* drive the real mount loop with a fake 60 Hz clock */
+/* drive the real mount loop: idle draws come from timers, busy from rAF */
 var painted = 0;
-sandbox.performance = { now: function () { return 0; } };
+var simNow = 0;
+sandbox.performance = { now: function () { return simNow; } };
 var frameQueue = [];
 sandbox.requestAnimationFrame = function (cb) { frameQueue.push(cb); return frameQueue.length; };
 sandbox.cancelAnimationFrame = function () {};
+var timerQueue = [];
+var timerSeq = 1;
+sandbox.setTimeout = function (fn, ms) {
+	var id = timerSeq++;
+	timerQueue.push({ id: id, at: simNow + (Number(ms) || 0), fn: fn });
+	return id;
+};
+sandbox.clearTimeout = function (id) {
+	timerQueue = timerQueue.filter(function (t) { return t.id !== id; });
+};
 sandbox.thejawnFaceApply = function () { painted++; return arguments[1]; };
 var fakeSvg = {
 	isConnected: true,
@@ -312,21 +324,40 @@ var fakeSvg = {
 	querySelectorAll: function () { return []; },
 	style: { setProperty: function () {} }
 };
-function pump(now) {
+function pumpFrame(now) {
+	simNow = now;
 	var batch = frameQueue;
 	frameQueue = [];
 	for (var i = 0; i < batch.length; i++) { batch[i](now); }
 }
+function runTimersUntil(limit) {
+	while (true) {
+		var due = null;
+		for (var i = 0; i < timerQueue.length; i++) {
+			if (timerQueue[i].at <= limit && (!due || timerQueue[i].at < due.at)) { due = timerQueue[i]; }
+		}
+		if (!due) { break; }
+		timerQueue = timerQueue.filter(function (t) { return t !== due; });
+		simNow = due.at;
+		due.fn();
+	}
+	simNow = limit;
+}
 var controller = sandbox.thejawnFaceMount(fakeSvg,
 	{ mood: 'calm', reducedMotion: false, idleBase: 0 });
 var step = 1000 / 60;
-pump(0);
-for (var frame = 1; frame <= 60; frame++) { pump(frame * step); }
+pumpFrame(0);
+runTimersUntil(1000);
 check(painted >= 19 && painted <= 22,
 	'the resting loop draws about 20 times in a second (' + painted + ')');
+check(timerQueue.length === 1,
+	'the resting loop waits on a timer, not a 60 Hz frame');
 var idlePainted = painted;
 controller.opts.attentive = true;
-for (var busyFrame = 1; busyFrame <= 60; busyFrame++) { pump(2000 + busyFrame * step); }
+runTimersUntil(1100);
+check(frameQueue.length === 1,
+	'an attentive face wakes the display frame loop');
+for (var busyFrame = 1; busyFrame <= 60; busyFrame++) { pumpFrame(1200 + busyFrame * step); }
 check(painted - idlePainted >= 58,
 	'an attentive face returns to the display rate (' + (painted - idlePainted) + ' frames)');
 

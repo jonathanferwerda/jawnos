@@ -784,11 +784,12 @@ function thejawnFaceApply(svg, params, opts) {
 	return params;
 }
 
-/* The idle life is breathing, blinking and a slow gaze drift: a 24 fps target
-   (every third 60 Hz frame, about 20 fps) reads the same and costs a third of
-   the paint. A mood transition, an idle act, a hovered/attentive face, or a
-   gaze still returning to centre puts the loop back on the display's own rate. */
-var THEJAWN_FACE_IDLE_FPS = 24;
+/* The idle life is breathing, blinking and a slow gaze drift: 20 fps reads the
+   same and costs a third of the paint. Idle frames wait on a timer, so the
+   renderer wakes at 20 Hz instead of the display rate. A mood transition, an
+   idle act, a hovered/attentive face, or a gaze still returning to centre puts
+   the loop back on the display's own rate. */
+var THEJAWN_FACE_IDLE_FPS = 20;
 var THEJAWN_FACE_IDLE_FRAME_MS = 1000 / THEJAWN_FACE_IDLE_FPS;
 var THEJAWN_FACE_GAZE_EPSILON = 0.02;
 
@@ -832,7 +833,10 @@ function thejawnFaceMount(svg, opts) {
 	}
 	var existing = svg.__thejawnFace;
 	if (existing && existing.raf) { cancelAnimationFrame(existing.raf); }
+	if (existing && existing.timer != null) { clearTimeout(existing.timer); }
 	var state = existing || (svg.__thejawnFace = {});
+	state.raf = null;
+	state.timer = null;
 	state.mood = thejawnFaceMoodName(opts.mood || svg.getAttribute('data-mood'));
 	state.moodFrom = null;
 	state.moodAt = null;
@@ -927,7 +931,9 @@ function thejawnFaceMount(svg, opts) {
 
 	state.stop = function () {
 		if (state.raf) { cancelAnimationFrame(state.raf); }
+		if (state.timer != null) { clearTimeout(state.timer); }
 		state.raf = null;
+		state.timer = null;
 		svg.setAttribute('data-animated', 'false');
 	};
 
@@ -938,15 +944,57 @@ function thejawnFaceMount(svg, opts) {
 		svg.setAttribute('data-animated', 'false');
 	} else {
 		var lastDrawAt = -Infinity;
-		var frame = function (now) {
-			/* A re-render replaces the window's SVG; the detached node's loop
-			   has no reason to keep running. */
-			if (svg.isConnected === false) { state.stop(); return; }
-			if (thejawnFaceFrameDue(now, lastDrawAt, thejawnFaceBusy(state))) {
+		var nowMs = function () {
+			return (typeof performance !== 'undefined' && performance.now)
+				? performance.now() : Date.now();
+		};
+		var isHidden = function () {
+			return typeof document !== 'undefined' && document.hidden;
+		};
+		var frame, tick, schedule;
+		schedule = function () {
+			if (state !== svg.__thejawnFace || svg.isConnected === false) { return; }
+			if (thejawnFaceBusy(state)) {
+				state.raf = requestAnimationFrame(frame);
+				return;
+			}
+			if (isHidden()) {
+				state.timer = setTimeout(schedule, 1000);
+				return;
+			}
+			var wait = THEJAWN_FACE_IDLE_FRAME_MS - (nowMs() - lastDrawAt);
+			if (!isFinite(wait) || wait < 0) { wait = 0; }
+			state.timer = setTimeout(tick, wait);
+		};
+		tick = function () {
+			state.timer = null;
+			if (state !== svg.__thejawnFace || svg.isConnected === false) { state.stop(); return; }
+			if (thejawnFaceBusy(state)) {
+				state.raf = requestAnimationFrame(frame);
+				return;
+			}
+			if (isHidden()) { schedule(); return; }
+			var now = nowMs();
+			if (thejawnFaceFrameDue(now, lastDrawAt, false)) {
 				draw(now / 1000 - state.start);
 				lastDrawAt = now;
 			}
-			if (state === svg.__thejawnFace) { state.raf = requestAnimationFrame(frame); }
+			schedule();
+		};
+		frame = function (now) {
+			state.raf = null;
+			if (state !== svg.__thejawnFace || svg.isConnected === false) { state.stop(); return; }
+			if (thejawnFaceBusy(state)) {
+				draw(now / 1000 - state.start);
+				lastDrawAt = now;
+				state.raf = requestAnimationFrame(frame);
+				return;
+			}
+			if (thejawnFaceFrameDue(now, lastDrawAt, false)) {
+				draw(now / 1000 - state.start);
+				lastDrawAt = now;
+			}
+			schedule();
 		};
 		state.raf = requestAnimationFrame(frame);
 		svg.setAttribute('data-animated', 'true');
