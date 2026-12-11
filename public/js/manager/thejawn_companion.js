@@ -968,7 +968,8 @@ function thejawnCompanionMountFace(el) {
 			? thejawnOutfitForDay(thejawnDayIndex())
 			: ((typeof thejawnFaceOutfitFor === 'function') ? thejawnFaceOutfitFor(svg) : (svg.getAttribute('data-default-outfit') || undefined));
 		thejawnFaceMount(svg, { mood: thejawnCompanionHomeMood, outfit: outfit, daily: true,
-			shuffle: (el.attr('data-character-choice') || character) === 'shuffle' });
+			shuffle: (el.attr('data-character-choice') || character) === 'shuffle',
+			shuffleMinutes: parseFloat(el.attr('data-shuffle-minutes')) || 720 });
 	}
 }
 

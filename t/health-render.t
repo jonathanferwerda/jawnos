@@ -56,6 +56,8 @@ my $body = {
 	thejawn_companion => 0,
 	thejawn_companion_size => 'medium',
 	guide_character => 'jawn',
+	guide_shuffle_minutes => [ { id => 720, name => '12 hours' } ],
+	guide_shuffle_minutes_value => 720,
 	guide_characters => [
 		{ id => 'jawn', name => 'Jawn' },
 		{ id => 'froggoli', name => 'Froggoli' },

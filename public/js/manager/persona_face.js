@@ -814,7 +814,7 @@ function thejawnFaceMount(svg, opts) {
 	state.opts = opts;
 	state.dailyOutfit = !!opts.daily || !outfitGiven;
 	state.outfitDay = thejawnFaceDayIndex();
-	state.shuffleSlot = thejawnFaceShuffleSlot();
+	state.shuffleSlot = thejawnFaceShuffleSlot(Date.now(), opts.shuffleMinutes);
 	state.shuffleBusy = false;
 	state.reduced = reduced;
 	state.start = (typeof opts.time === 'number') ? opts.time
@@ -930,9 +930,11 @@ function thejawnFaceMount(svg, opts) {
    in the same slot. Reduced motion swaps instantly. */
 var THEJAWN_FACE_TRANSITIONS = ['poof', 'door', 'shrink', 'features', 'twirl', 'bubbles', 'transporter'];
 
-function thejawnFaceShuffleSlot(now) {
+function thejawnFaceShuffleSlot(now, minutes) {
 	var t = (typeof now === 'number' && isFinite(now)) ? now : Date.now();
-	return Math.floor(t / 43200000);
+	var mins = Number(minutes);
+	if (!isFinite(mins) || mins < 1) { mins = 720; }
+	return Math.floor(t / (mins * 60000));
 }
 
 function thejawnFaceTransitionForSlot(slot) {
@@ -1350,14 +1352,14 @@ function thejawnFaceWatchShuffle(svg) {
 	if (!svg || typeof fetch !== 'function') { return false; }
 	var state = svg.__thejawnFace;
 	if (!state || !state.opts || !state.opts.shuffle) { return false; }
-	var slot = thejawnFaceShuffleSlot();
+	var slot = thejawnFaceShuffleSlot(Date.now(), state.opts.shuffleMinutes);
 	if (state.shuffleSlot === undefined) { state.shuffleSlot = slot; return false; }
 	if (slot === state.shuffleSlot || state.shuffleBusy) { return false; }
 	state.shuffleSlot = slot;
 	state.shuffleBusy = true;
 	thejawnFaceFetchShuffle(slot).then(function (data) {
 		if (!data || !data.html) { state.shuffleBusy = false; return; }
-		thejawnFaceSwapAndMount(svg, data.html, thejawnFaceTransitionForSlot(slot), { mood: state.mood, daily: true, shuffle: true });
+		thejawnFaceSwapAndMount(svg, data.html, thejawnFaceTransitionForSlot(slot), { mood: state.mood, daily: true, shuffle: true, shuffleMinutes: state.opts.shuffleMinutes });
 	});
 	return true;
 }

@@ -50,8 +50,9 @@ function personaEditorFace(mood) {
 			? ((typeof thejawnOutfitToday === 'function') ? thejawnOutfitToday() : 'doctor')
 			: ((typeof thejawnFaceOutfitFor === 'function') ? thejawnFaceOutfitFor(svg) : (svg.getAttribute('data-default-outfit') || 'plain'));
 		var choice = $(svg).closest('[data-character-choice]').attr('data-character-choice') || character;
+		var shuffleMins = parseFloat($(svg).closest('[data-shuffle-minutes]').attr('data-shuffle-minutes')) || 720;
 		if (!svg.__thejawnFace) {
-			thejawnFaceMount(svg, { mood: mood, outfit: outfit, daily: true, shuffle: choice === 'shuffle' });
+			thejawnFaceMount(svg, { mood: mood, outfit: outfit, daily: true, shuffle: choice === 'shuffle', shuffleMinutes: shuffleMins });
 		} else if (svg.__thejawnFace.setMood) {
 			svg.__thejawnFace.setMood(mood);
 		}

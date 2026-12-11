@@ -404,7 +404,7 @@
 			<img class="health_guide_prop health_guide_prop_left" src="<%= &subs::icon_for('/images/decipherable/clothesline.png') %>" alt="">
 			<img class="health_guide_prop health_guide_prop_right" src="<%= &subs::icon_for('/images/decipherable/watch.png') %>" alt="">
 			<div class="health_guide_rug"></div>
-			<div id="health_guide_room_face" class="health_guide_room_face" data-mood="calm" data-character-choice="<%= (defined $guide_character && !ref $guide_character && length $guide_character) ? $guide_character : 'jawn' %>">
+			<div id="health_guide_room_face" class="health_guide_room_face" data-mood="calm" data-character-choice="<%= (defined $guide_character && !ref $guide_character && length $guide_character) ? $guide_character : 'jawn' %>" data-shuffle-minutes="<%= $guide_shuffle_minutes_value || 720 %>">
 <% if (defined $guide_face_html && length $guide_face_html) { %><%== $guide_face_html %><% } else { %><%= include 'persona/face' %><% } %>
 			</div>
 			<button type="button" id="health_guide_place_next" class="health_guide_place_next"><%= &subs::ui('Next place') %></button>
@@ -596,7 +596,7 @@
    );
 %>
 		<div class="health_guide_person">
-			<div id="health_guide_face" class="health_guide_face" data-mood="<%= $gmood %>" data-character-choice="<%= (defined $guide_character && !ref $guide_character && length $guide_character) ? $guide_character : 'jawn' %>">
+			<div id="health_guide_face" class="health_guide_face" data-mood="<%= $gmood %>" data-character-choice="<%= (defined $guide_character && !ref $guide_character && length $guide_character) ? $guide_character : 'jawn' %>" data-shuffle-minutes="<%= $guide_shuffle_minutes_value || 720 %>">
 <% if (defined $guide_face_html && length $guide_face_html) { %><%== $guide_face_html %><% } else { %><%= include 'persona/face' %><% } %>
 			</div>
 			<div class="health_guide_words">
@@ -613,6 +613,15 @@
    my $gsel = (defined $guide_character && !ref $guide_character && length $guide_character) ? $guide_character : 'jawn';
    foreach my $gc ( @{$gchars} ) { next unless ref $gc eq 'HASH'; %>
 				<option value="<%= $gc->{id} || '' %>"<%= (($gc->{id} || '') eq $gsel) ? ' selected' : '' %>><%= $gc->{name} || $gc->{id} || '' %></option>
+<% } %>
+			</select>
+		</label>
+		<label class="health_persona_field" id="health_guide_shuffle_row"<%= $gsel eq 'shuffle' ? '' : ' hidden' %>><span><%= &subs::ui('Shuffle every') %></span>
+			<select id="health_guide_shuffle_minutes" class="health_input">
+<% my $smins = ref $guide_shuffle_minutes eq 'ARRAY' ? $guide_shuffle_minutes : [];
+   my $ssel = (defined $guide_shuffle_minutes_value && !ref $guide_shuffle_minutes_value && length $guide_shuffle_minutes_value) ? $guide_shuffle_minutes_value : 720;
+   foreach my $gm2 ( @{$smins} ) { next unless ref $gm2 eq 'HASH'; %>
+				<option value="<%= $gm2->{id} || '' %>"<%= (($gm2->{id} || '') eq $ssel) ? ' selected' : '' %>><%= $gm2->{name} || $gm2->{id} || '' %></option>
 <% } %>
 			</select>
 		</label>

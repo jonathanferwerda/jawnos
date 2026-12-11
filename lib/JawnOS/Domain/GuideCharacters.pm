@@ -77,18 +77,52 @@ sub _guide_character_read {
 }
 
 # The picker list: id and display name for every character the Guide can wear,
-# plus Shuffle last: not a character but a promise to change twice a day.
+# plus Shuffle last: not a character but a promise to change on a cadence.
 sub guide_characters_list {
 	return [ map({ { id => $_, name => $GUIDE_CHARACTER_NAME{$_} } } @GUIDE_CHARACTER_ORDER),
-		{ id => 'shuffle', name => 'Shuffle (every 12 hours)' } ];
+		{ id => 'shuffle', name => 'Shuffle' } ];
 }
 
-# The character Shuffle wears in this twelve-hour slot: the cast order
-# indexed by the UTC half-day, so every surface and device agrees on the
-# same character in the same slot with nothing stored. Jawn is in the pool
-# like everyone else.
+# How often Shuffle changes character, in minutes: a closed set from five
+# minutes to a day, twelve hours by default (the original Shuffle cadence,
+# so an untouched setting behaves exactly as Shuffle always has).
+my @GUIDE_SHUFFLE_MINUTES = (5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 960, 1200, 1440);
+
+sub guide_character_shuffle_minutes_normalize {
+	my ($value) = @_;
+	$value = '' unless defined $value && !ref $value;
+	$value =~ s/^\s+|\s+$//g;
+	return 0 + $value if $value =~ /\A\d+\z/ && grep { $_ == $value } @GUIDE_SHUFFLE_MINUTES;
+	return 720;
+}
+
+sub guide_character_shuffle_minutes_list {
+	return [ map {{
+		id => $_ + 0,
+		name => $_ < 60 ? "$_ minutes"
+			: $_ == 60 ? '1 hour'
+			: $_ % 60 == 0 ? ($_ / 60) . ' hours'
+			: "$_ minutes"
+	} } @GUIDE_SHUFFLE_MINUTES ];
+}
+
+# The stored Shuffle cadence (house-wide, like the character choice), or
+# the twelve-hour default when no setting row exists yet. Reading the
+# setting is guarded: outside the manager (tests, tools) there is none.
+sub guide_character_shuffle_minutes {
+	my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_character_shuffle_minutes', device => 'all' }) };
+	return guide_character_shuffle_minutes_normalize($raw);
+}
+
+# The character Shuffle wears in this slot: the cast order indexed by the
+# UTC slot of the chosen length (twelve hours unless a cadence is given),
+# so every surface and device agrees on the same character in the same
+# slot with nothing stored. Jawn is in the pool like everyone else.
 sub guide_character_shuffle_id {
-	my $slot = int(time() / 43200);
+	my ($minutes) = @_;
+	$minutes = guide_character_shuffle_minutes_normalize(
+		defined $minutes ? $minutes : guide_character_shuffle_minutes());
+	my $slot = int(time() / ($minutes * 60));
 	return $GUIDE_CHARACTER_ORDER[$slot % scalar @GUIDE_CHARACTER_ORDER];
 }
 

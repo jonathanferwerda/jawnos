@@ -543,6 +543,8 @@ sub action_92311 {
 		thejawn_companion_size => ($permissive ? _health_thejawn_companion_size() : 'medium'),
 		guide_character => $guide_character,
 		guide_characters => &subs::guide_characters_list(),
+		guide_shuffle_minutes => &subs::guide_character_shuffle_minutes_list(),
+		guide_shuffle_minutes_value => &subs::guide_character_shuffle_minutes(),
 		guide_face_html => $guide_face_html,
 		guide_speaking_name => (ref $guide_speaking eq 'HASH' && defined $guide_speaking->{'name'} && !ref $guide_speaking->{'name'}) ? $guide_speaking->{'name'} : undef,
 		guide_character_role => (ref $guide_speaking eq 'HASH' && defined $guide_speaking->{'role'} && !ref $guide_speaking->{'role'}) ? $guide_speaking->{'role'} : '',
@@ -1113,7 +1115,26 @@ sub action_92331 {
 		my $speaking = eval { &subs::the_jawn_speaking_persona({ character => $value }) } || {};
 		my $name = (ref $speaking eq 'HASH' && defined $speaking->{'name'} && !ref $speaking->{'name'}) ? $speaking->{'name'} : &subs::guide_character_name($value);
 		my $role = (ref $speaking eq 'HASH' && defined $speaking->{'role'} && !ref $speaking->{'role'}) ? $speaking->{'role'} : '';
-		$c->render(json => { ok => 1, value => $value, html => $html, name => $name, role => $role });
+		$c->render(json => { ok => 1, value => $value, id => &subs::_guide_character_resolved($value), html => $html, name => $name, role => $role });
+		return;
+	}
+	# How often Shuffle changes character. House-wide like the choice itself;
+	# the reply re-renders the current (possibly new-slot) character so this
+	# tab can swap a face whose slot the new cadence has already moved.
+	if ($op eq 'guide_character_shuffle_minutes') {
+		my $minutes = &subs::guide_character_shuffle_minutes_normalize($c->param('value'));
+		&subs::setting_setter({ app => 'health', setting => 'guide_character_shuffle_minutes', value => $minutes, device => 'all' });
+		my $value = _health_guide_character();
+		my $partial = &subs::guide_character_partial($value);
+		my $data = &subs::guide_character_data($value);
+		my $html = $c->render_to_string(
+			template => $partial,
+			($data && $partial eq 'persona/character') ? (character => $data) : ()
+		);
+		my $speaking = eval { &subs::the_jawn_speaking_persona({ character => $value }) } || {};
+		my $name = (ref $speaking eq 'HASH' && defined $speaking->{'name'} && !ref $speaking->{'name'}) ? $speaking->{'name'} : &subs::guide_character_name($value);
+		my $role = (ref $speaking eq 'HASH' && defined $speaking->{'role'} && !ref $speaking->{'role'}) ? $speaking->{'role'} : '';
+		$c->render(json => { ok => 1, value => $value, minutes => $minutes, id => &subs::_guide_character_resolved($value), html => $html, name => $name, role => $role });
 		return;
 	}
 	# The learned budget: "More like this" raises the daily cap, "Less often"

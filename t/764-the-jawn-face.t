@@ -169,6 +169,8 @@ check(sandbox.thejawnFaceTransitionForSlot(7) === sandbox.THEJAWN_FACE_TRANSITIO
 check(sandbox.thejawnFaceTransitionForSlot(-1) === sandbox.THEJAWN_FACE_TRANSITIONS[6], 'a negative slot wraps to the last transition');
 check(sandbox.thejawnFaceShuffleSlot(0) === 0 && sandbox.thejawnFaceShuffleSlot(43199999) === 0
 	&& sandbox.thejawnFaceShuffleSlot(43200000) === 1, 'shuffle slots are twelve hours of epoch time');
+check(sandbox.thejawnFaceShuffleSlot(299999, 5) === 0 && sandbox.thejawnFaceShuffleSlot(300000, 5) === 1,
+	'a five-minute cadence turns the slot every five minutes');
 
 /* every preset is complete and in range */
 moods.forEach(function (mood) {

@@ -1387,61 +1387,85 @@ $(document).on('change', '#health_thejawn_size', function() {
 
 // The Guide's avatar. The choice is house-wide, so this tab swaps the two
 // Guide faces and the desktop companion at once; the server returns the
-// rendered rig, so the swap needs no reload.
+// rendered rig, so the swap needs no reload. Shared by the character
+// picker and the Shuffle cadence picker: a reply whose resolved character
+// is the one already showing only re-arms the slot watcher at the new
+// cadence instead of replaying a transition to the same face.
+function healthGuideCharacterApply(win, r) {
+	if (!r || !r.ok || !r.html) { return; }
+	var companion = $('#thejawn_companion');
+	var swapCount = (window.__jawnosHealthFaceSwaps || 0) + 1;
+	window.__jawnosHealthFaceSwaps = swapCount;
+	var fx = (typeof THEJAWN_FACE_TRANSITIONS !== 'undefined' && THEJAWN_FACE_TRANSITIONS.length)
+		? THEJAWN_FACE_TRANSITIONS[swapCount % THEJAWN_FACE_TRANSITIONS.length] : 'poof';
+	var moodNow = healthSelect(win, '#health_guide_face svg').attr('data-mood') || 'calm';
+	var minutesNow = parseFloat(healthSelect(win, '#health_guide_shuffle_minutes').val()) || r.minutes || 720;
+	var swapOpts = { mood: moodNow, daily: true, shuffle: (r.value || '') === 'shuffle', shuffleMinutes: minutesNow };
+	var faceSvgs = [];
+	healthSelect(win, '#health_guide_face svg, #health_guide_room_face svg').each(function() { faceSvgs.push(this); });
+	var compSvg = companion.length ? companion.find('svg').first()[0] : null;
+	if (companion.length) {
+		companion.attr('data-character-choice', r.value || '');
+		companion.attr('data-shuffle-minutes', minutesNow);
+	}
+	healthSelect(win, '#health_guide_face, #health_guide_room_face').attr('data-shuffle-minutes', minutesNow);
+	if (typeof thejawnFaceSwapAndMount === 'function') {
+		faceSvgs.concat(compSvg ? [compSvg] : []).forEach(function(svg) {
+			var current = svg.getAttribute('data-character') || '';
+			if (r.id && current === r.id && svg.__thejawnFace && svg.__thejawnFace.opts) {
+				svg.__thejawnFace.opts.shuffleMinutes = minutesNow;
+				if (typeof thejawnFaceShuffleSlot === 'function') {
+					svg.__thejawnFace.shuffleSlot = thejawnFaceShuffleSlot(Date.now(), minutesNow);
+				}
+			} else {
+				thejawnFaceSwapAndMount(svg, r.html, fx, swapOpts);
+			}
+		});
+	} else {
+		healthSelect(win, '#health_guide_face').html(r.html);
+		healthSelect(win, '#health_guide_room_face').html(r.html);
+		if (companion.length) {
+			var oldSvg = companion.find('svg').first();
+			if (oldSvg.length) { oldSvg.replaceWith(r.html); }
+			else { companion.prepend(r.html); }
+			if (typeof thejawnCompanionMountFace === 'function') { thejawnCompanionMountFace(companion); }
+		}
+	}
+	if (typeof healthGuideStageEnvironment === 'function') { healthGuideStageEnvironment(win); }
+	if (companion.length && r.name) {
+		companion.attr('aria-label', r.name);
+		companion.find('.thejawn_persona_name').text(r.name);
+		companion.find('.thejawn_bubble_input').attr('placeholder', healthT('Ask') + ' ' + r.name + '\u2026');
+	}
+	if (r.name) {
+		healthSelect(win, '#health_guide_name').text(r.name);
+		healthSelect(win, '#health_guide_speaking_name').text(r.name);
+	}
+	var role = healthSelect(win, '#health_guide_role');
+	if (role.length) {
+		if (r.role) { role.text(healthT('Helps with') + ': ' + r.role).removeAttr('hidden'); }
+		else { role.text('').attr('hidden', 'hidden'); }
+	}
+	if (r.value === 'jawn') { healthSelect(win, '#health_guide_persona_hint').attr('hidden', 'hidden'); }
+	else { healthSelect(win, '#health_guide_persona_hint').removeAttr('hidden'); }
+	healthSelect(win, '#health_guide_shuffle_row').toggle(r.value === 'shuffle');
+	if (typeof personaEditorFace === 'function') { personaEditorFace(moodNow); }
+}
+
 $(document).on('change', '#health_guide_character', function() {
 	var win = healthWindowFor(this);
-	var id = $(this).val() || 'jawn';
-	healthWellnessPost({ op: 'guide_character', value: id }, function(r) {
-		if (!r || !r.ok || !r.html) { return; }
-		var companion = $('#thejawn_companion');
-		// Swap every face to the new character with a transition (the
-		// effects cycle by swap count), remounting each rig as it lands;
-		// without the transition engine this is the old instant replace.
-		var swapCount = (window.__jawnosHealthFaceSwaps || 0) + 1;
-		window.__jawnosHealthFaceSwaps = swapCount;
-		var fx = (typeof THEJAWN_FACE_TRANSITIONS !== 'undefined' && THEJAWN_FACE_TRANSITIONS.length)
-			? THEJAWN_FACE_TRANSITIONS[swapCount % THEJAWN_FACE_TRANSITIONS.length] : 'poof';
-		var moodNow = healthSelect(win, '#health_guide_face svg').attr('data-mood') || 'calm';
-		var swapOpts = { mood: moodNow, daily: true, shuffle: (r.value || id) === 'shuffle' };
-		if (typeof thejawnFaceSwapAndMount === 'function') {
-			healthSelect(win, '#health_guide_face svg, #health_guide_room_face svg').each(function() {
-				thejawnFaceSwapAndMount(this, r.html, fx, swapOpts);
-			});
-			var compSvg = companion.length ? companion.find('svg').first()[0] : null;
-			if (compSvg) { thejawnFaceSwapAndMount(compSvg, r.html, fx, swapOpts); }
-		} else {
-			healthSelect(win, '#health_guide_face').html(r.html);
-			healthSelect(win, '#health_guide_room_face').html(r.html);
-			if (companion.length) {
-				var oldSvg = companion.find('svg').first();
-				if (oldSvg.length) { oldSvg.replaceWith(r.html); }
-				else { companion.prepend(r.html); }
-				if (typeof thejawnCompanionMountFace === 'function') { thejawnCompanionMountFace(companion); }
-			}
-		}
-		if (typeof healthGuideStageEnvironment === 'function') { healthGuideStageEnvironment(win); }
-		if (companion.length) {
-			companion.attr('data-character-choice', r.value || id);
-			if (r.name) {
-				companion.attr('aria-label', r.name);
-				companion.find('.thejawn_persona_name').text(r.name);
-				companion.find('.thejawn_bubble_input').attr('placeholder', healthT('Ask') + ' ' + r.name + '…');
-			}
-		}
-		if (r.name) {
-			healthSelect(win, '#health_guide_name').text(r.name);
-			healthSelect(win, '#health_guide_speaking_name').text(r.name);
-		}
-		var role = healthSelect(win, '#health_guide_role');
-		if (role.length) {
-			if (r.role) { role.text(healthT('Helps with') + ': ' + r.role).removeAttr('hidden'); }
-			else { role.text('').attr('hidden', 'hidden'); }
-		}
-		if ((r.value || id) === 'jawn') { healthSelect(win, '#health_guide_persona_hint').attr('hidden', 'hidden'); }
-		else { healthSelect(win, '#health_guide_persona_hint').removeAttr('hidden'); }
-		if (typeof personaEditorFace === 'function') {
-			personaEditorFace(healthSelect(win, '#health_guide_face').attr('data-mood') || 'calm');
-		}
+	healthWellnessPost({ op: 'guide_character', value: $(this).val() || 'jawn' }, function(r) {
+		healthGuideCharacterApply(win, r);
+	}, win);
+});
+
+// How often Shuffle changes character (5 minutes to 24 hours, house-wide).
+// The reply re-renders the slot's character at the new cadence, so this
+// tab swaps faces only if the cadence change already moved the slot.
+$(document).on('change', '#health_guide_shuffle_minutes', function() {
+	var win = healthWindowFor(this);
+	healthWellnessPost({ op: 'guide_character_shuffle_minutes', value: $(this).val() || '720' }, function(r) {
+		healthGuideCharacterApply(win, r);
 	}, win);
 });
 
