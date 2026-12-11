@@ -519,6 +519,7 @@ sub action_41751 {
 	my $html = $c->render_to_string(
 		template => 'apps/clothesline/settings',
 		settings => &subs::clothesline_anticipatory_settings(),
+		self_test => &subs::clothesline_self_test(14),
 		week => &subs::clothesline_anticipatory_week(),
 		apps => &subs::clothesline_anticipatory_apps(),
 	);

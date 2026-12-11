@@ -1,4 +1,4 @@
-# tests-for: database/schema.sql lib/JawnOS/Domain/Migrations.pm lib/JawnOS/Domain/Hang.pm lib/JawnOS/Domain/Sync.pm lib/JawnOS/Controller/manager_misc7.pm public/js/chunks/printer_common.js perl/Alarm.pl lib/JawnOS/Domain/Loader.pm scripts/clothesline_audit.pl
+# tests-for: database/schema.sql lib/JawnOS/Domain/Migrations.pm lib/JawnOS/Domain/Hang.pm lib/JawnOS/Domain/Sync.pm lib/JawnOS/Controller/manager_misc7.pm lib/JawnOS/Controller/manager_misc12.pm templates/apps/clothesline/settings.html.ep public/js/chunks/printer_common.js perl/Alarm.pl lib/JawnOS/Domain/Loader.pm scripts/clothesline_audit.pl
 # covers:    clothesline_opens records one row per pill opened from the rail: the
 #            app, the moment, and the head position the person was looking at, so
 #            the audit can pair shown with taken (the press is an appointment
@@ -7,7 +7,9 @@
 #            for the app read, the day read and the warranty cull, rides the sync
 #            rail, and expires with the same month as the window events. The
 #            helper reads the last hung head for the rank, tolerates a missing
-#            table and a blank app, and never dies a request.
+#            table and a blank app, and never dies a request. The anticipatory
+#            settings dialog runs a self-test over the opens and their presses,
+#            and says when the alphabetical rest is doing the work instead.
 
 use strict;
 use warnings;
@@ -142,6 +144,99 @@ is(&subs::clothesline_open_record('nonsense'), 0, 'a malformed argument returns 
 is($old->query('select count(*) as n from clothesline_opens')->hashes->[0]->{'n'}, $known,
 	'no refused open writes a row');
 
+# ---------------------------------------------------------------- the self-test
+# The controller's self-test reads the opens and pairs each with a press of the
+# same app inside ten minutes. A tail-heavy window says the head is on but not
+# helping; a head-led window says it is.
+my $selftest_now = &subs::rightNow();
+sub clear_telemetry {
+	$old->query('delete from clothesline_opens');
+	$old->query('delete from appointments');
+}
+sub selftest_open {
+	my ($app, $at, $in_head, $rank) = @_;
+	$old->query(q{insert into clothesline_opens (uuid, app, timestamp, rank, in_head) values (?,?,?,?,?)},
+		'self-open-' . $app . '-' . $at, $app, $at, (defined $rank ? $rank : ''), ($in_head ? 1 : 0));
+}
+sub selftest_press {
+	my ($app, $at) = @_;
+	$old->query(q{insert into appointments (app, uuid, type, timestamp, source) values (?,?,?,?,?)},
+		$app, 'self-press-' . $app . '-' . $at, 'stop', $at, 'press');
+}
+
+&clear_telemetry();
+# 10 tail opens and 2 head opens, all taken: the rest is doing the work.
+for my $i (0 .. 9) {
+	my $at = $selftest_now - 3600000 + $i * 1000;
+	&selftest_open('tail_app', $at, 0, '');
+	&selftest_press('tail_app', $at + 60000);
+}
+for my $i (0 .. 1) {
+	my $at = $selftest_now - 1800000 + $i * 1000;
+	&selftest_open('head_app', $at, 1, $i + 1);
+	&selftest_press('head_app', $at + 60000);
+}
+my $selftest = &subs::clothesline_self_test(14);
+is($selftest->{'ok'}, 1, 'the self-test reads the opens');
+is($selftest->{'verdict'}, 'tail_more', 'more alphabetical opens than head opens says the head is not helping');
+is($selftest->{'head'}{'opens'}, 2, 'the head opens are counted');
+is($selftest->{'tail'}{'opens'}, 10, 'and the tail opens');
+is($selftest->{'head'}{'taken'}, 2, 'a press within ten minutes is taken');
+is($selftest->{'tail'}{'taken'}, 10, 'on both halves');
+is($selftest->{'head_share'}, 17, 'the head share is reported');
+
+# The head is opened, but the rest's steps are taken more often.
+&clear_telemetry();
+for my $i (0 .. 5) {
+	my $at = $selftest_now - 3600000 + $i * 1000;
+	my $app = 'head_half_' . $i;
+	&selftest_open($app, $at, 1, $i + 1);
+	&selftest_press($app, $at + 60000) if $i < 2;
+}
+for my $i (0 .. 3) {
+	my $at = $selftest_now - 1800000 + $i * 1000;
+	my $app = 'tail_taken_' . $i;
+	&selftest_open($app, $at, 0, '');
+	&selftest_press($app, $at + 60000);
+}
+$selftest = &subs::clothesline_self_test(14);
+is($selftest->{'verdict'}, 'tail_taken_more', 'a head opened but less often taken says the order is not helping');
+
+# A head opened with no presses is not helping either.
+&clear_telemetry();
+for my $i (0 .. 9) {
+	my $at = $selftest_now - 3600000 + $i * 1000;
+	&selftest_open('idle_head', $at, 1, $i + 1);
+}
+$selftest = &subs::clothesline_self_test(14);
+is($selftest->{'verdict'}, 'head_not_taken', 'a head opened with no presses is not helping');
+
+# A head-led window with presses says it is leading.
+&clear_telemetry();
+for my $i (0 .. 9) {
+	my $at = $selftest_now - 3600000 + $i * 1000;
+	&selftest_open('led_head', $at, 1, $i + 1);
+	&selftest_press('led_head', $at + 60000);
+}
+for my $i (0 .. 1) {
+	my $at = $selftest_now - 1800000 + $i * 1000;
+	&selftest_open('quiet_tail', $at, 0, '');
+	&selftest_press('quiet_tail', $at + 60000);
+}
+$selftest = &subs::clothesline_self_test(14);
+is($selftest->{'verdict'}, 'helpful', 'a head-led window with presses says the head is leading');
+
+# Too few opens cannot judge.
+&clear_telemetry();
+&selftest_open('rare_app', $selftest_now - 60000, 1, 1);
+$selftest = &subs::clothesline_self_test(14);
+is($selftest->{'verdict'}, 'too_little', 'a handful of opens cannot judge the head');
+
+my $controller12 = read_file("$root/lib/JawnOS/Controller/manager_misc12.pm");
+like($controller12, qr/clothesline_self_test/, 'the anticipatory settings dialog runs the self-test');
+my $self_tpl = read_file("$root/templates/apps/clothesline/settings.html.ep");
+like($self_tpl, qr/clothes_selftest_verdict/, 'and draws its verdict');
+
 # ---------------------------------------------------------------- the wiring
 
 subs::preload('sync_carry_tables');
@@ -159,6 +254,7 @@ like($migration, qr/alter table clothesline_opens add column lead/, 'and adds th
 
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 like($loader, qr/clothesline_open_record/, 'the helper is in the domain name map');
+like($loader, qr/clothesline_self_test/, 'and so is the self-test');
 
 my $controller = read_file("$root/lib/JawnOS/Controller/manager_misc7.pm");
 like($controller, qr/&subs::clothesline_open_record\(/, 'the centre view records a clothesline open');

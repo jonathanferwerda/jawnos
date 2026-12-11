@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5348 - clothesline: add a self-test to the anticipatory controller
 - v0.1.5347 - docs: record the full-body semantic model comparison
 - v0.1.5346 - Coding agent: treat a tool-call XML block as an attempted action
 - v0.1.5345 - clothesline: don't learn the day under way as the canonical day

@@ -112,6 +112,100 @@ sub clothesline_open_record {
 	return $ok ? 1 : 0;
 }
 
+# The anticipatory head's own report card: from the opens the rail recorded,
+# how often each half of the line was chosen, and whether a press of that app
+# followed within ten minutes. The head is on but not helpful when the
+# alphabetical rest is chosen more often, when its steps are taken more often,
+# or when the head's pills are opened but rarely taken. Read-only; a missing
+# table answers that it cannot judge yet.
+sub clothesline_self_test {
+	my ($days) = @_;
+	$days = 14 unless defined $days && $days =~ /^\d+$/ && $days > 0;
+	my $now = &rightNow();
+	my $since = $now - ($days * 86400 * 1000);
+	my $window = 10 * 60 * 1000;
+	my $opens = eval {
+		&db_query(q{select app, timestamp, rank, in_head from clothesline_opens
+			where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ?
+			order by cast(timestamp as integer)}, $since, $now)->hashes->to_array;
+	};
+	return { ok => 0, days => $days, error => 'opens' } unless ref $opens eq 'ARRAY';
+	# The press that follows an open is the person's own step, as the line reads
+	# it: a press, a tag or a hand-picked model/option, or a row from before the
+	# source was kept.
+	my $presses = eval {
+		&db_query(q{select app, timestamp from appointments
+			where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ?
+			  and type in (?, ?)
+			  and (lower(coalesce(source,'')) in ('press','nfc','manual')
+			       or (coalesce(source,'') = '' and coalesce(source_uuid,'') = ''))},
+			$since, $now + $window, 'usual', 'stop')->hashes->to_array;
+	} || [];
+	my %press;
+	foreach my $p ( @{$presses} ) {
+		next unless ref $p eq 'HASH' && defined $p->{'app'} && length $p->{'app'};
+		next unless defined $p->{'timestamp'} && $p->{'timestamp'} =~ /^\d+$/;
+		push @{ $press{$p->{'app'}} }, 0 + $p->{'timestamp'};
+	}
+	foreach my $app ( keys %press ) {
+		@{$press{$app}} = sort { $a <=> $b } @{$press{$app}};
+	}
+	my %count = (
+		head => { opens => 0, taken => 0 },
+		tail => { opens => 0, taken => 0 },
+	);
+	foreach my $o ( @{$opens} ) {
+		next unless ref $o eq 'HASH';
+		my $app = $o->{'app'};
+		my $t = $o->{'timestamp'};
+		next unless defined $app && length $app && defined $t && $t =~ /^\d+$/;
+		my $in_head = (defined $o->{'in_head'} && $o->{'in_head'}) ? 1 : 0;
+		$in_head = 1 if !$in_head && defined $o->{'rank'} && $o->{'rank'} =~ /^\d+$/;
+		my $side = $in_head ? 'head' : 'tail';
+		$count{$side}{'opens'}++;
+		foreach my $pt ( @{ $press{$app} || [] } ) {
+			next if $pt <= $t;
+			last if $pt > $t + $window;
+			$count{$side}{'taken'}++;
+			last;
+		}
+	}
+	my $total = $count{'head'}{'opens'} + $count{'tail'}{'opens'};
+	my $rate = sub {
+		my ($side) = @_;
+		my $n = $count{$side}{'opens'};
+		return undef unless $n;
+		return int($count{$side}{'taken'} / $n * 100 + 0.5);
+	};
+	my $head_rate = $rate->('head');
+	my $tail_rate = $rate->('tail');
+	my $verdict = 'helpful';
+	if ($total < 8) {
+		$verdict = 'too_little';
+	}
+	elsif ($count{'tail'}{'opens'} > $count{'head'}{'opens'}) {
+		$verdict = 'tail_more';
+	}
+	elsif (defined $head_rate && defined $tail_rate && $head_rate + 10 < $tail_rate) {
+		$verdict = 'tail_taken_more';
+	}
+	elsif ($count{'head'}{'opens'} >= 8 && (!defined $head_rate || $head_rate < 50)) {
+		$verdict = 'head_not_taken';
+	}
+	my $settings = eval { &clothesline_anticipatory_settings() } || {};
+	return {
+		ok => 1,
+		days => $days,
+		window_ms => $window,
+		total => $total,
+		head => { %{ $count{'head'} }, rate => $head_rate },
+		tail => { %{ $count{'tail'} }, rate => $tail_rate },
+		head_share => ($total ? int($count{'head'}{'opens'} / $total * 100 + 0.5) : undef),
+		verdict => $verdict,
+		anticipatory_on => ($settings->{'on'} ? 1 : 0),
+	};
+}
+
 # One head the rail actually hung: the pills in the anticipatory head, their
 # waves, the day it was read from and the source of that head. The opens table
 # records a click; this records the exposure the click was chosen from, so the

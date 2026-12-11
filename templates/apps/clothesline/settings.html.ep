@@ -2,6 +2,37 @@
 <label class="clothes_anticipatory_toggle"><input type="checkbox" id="clothes_anticipatory_on" data-reading="clothesline.anticipatory.on"<% if ($settings->{'on'}) { %> checked<% } %>> <%= &subs::ui('Show the anticipatory head') %></label>
 <label class="clothes_anticipatory_toggle"><input type="checkbox" id="clothes_anticipatory_next" data-reading="clothesline.anticipatory.next_wave"<% if ($settings->{'next_wave'}) { %> checked<% } %>> <%= &subs::ui("Include the next routine's pills") %></label>
 <label class="clothes_anticipatory_toggle"><input type="checkbox" id="clothes_anticipatory_reset" data-reading="clothesline.anticipatory.on_reset"<% if ($settings->{'on_reset'}) { %> checked<% } %>> <%= &subs::ui('Recompute on every press') %></label>
+<h3><%= &subs::ui('Self-test') %></h3>
+<% my $st = ref $self_test eq 'HASH' ? $self_test : {}; %>
+<% if (!$st->{'ok'}) { %>
+<p class="cfg-note"><%= &subs::ui('The self-test needs a little pill-open history here before it can judge the anticipatory head.') %></p>
+<% } else { %>
+	<% my $verdict = $st->{'verdict'} || 'too_little'; %>
+	<p class="clothes_selftest_verdict">
+	<% if ($verdict eq 'tail_more') { %>
+		<%= &subs::ui('The alphabetical rest is opened more than the anticipatory head. The head is on, but it is not what you are reaching for; consider turning it off.') %>
+	<% } elsif ($verdict eq 'tail_taken_more') { %>
+		<%= &subs::ui('The head is opened, but the alphabetical rest is taken more often. Its order may not be helping; consider turning the head off.') %>
+	<% } elsif ($verdict eq 'head_not_taken') { %>
+		<%= &subs::ui("The head's pills are opened but rarely taken. Its order may not be helping; consider turning the head off.") %>
+	<% } elsif ($verdict eq 'too_little') { %>
+		<%= &subs::ui('Not enough pill opens in the last two weeks to judge the head yet.') %>
+	<% } else { %>
+		<%= &subs::ui('The anticipatory head is leading: its pills are opened at least as often as the alphabetical rest, and taken at a similar rate.') %>
+	<% } %>
+	</p>
+	<% if (!$st->{'anticipatory_on'}) { %>
+	<p class="cfg-note"><%= &subs::ui('The head is off; this reads the opens from when it was on.') %></p>
+	<% } %>
+	<table class="clothes_selftest_table">
+		<thead><tr><th></th><th><%= &subs::ui('Opened') %></th><th><%= &subs::ui('Taken') %></th></tr></thead>
+		<tbody>
+			<tr><td><%= &subs::ui('Anticipatory head') %></td><td><%= $st->{'head'}{'opens'} %></td><td><% if (defined $st->{'head'}{'rate'}) { %><%= $st->{'head'}{'rate'} %>%<% } else { %>&mdash;<% } %></td></tr>
+			<tr><td><%= &subs::ui('Alphabetical rest') %></td><td><%= $st->{'tail'}{'opens'} %></td><td><% if (defined $st->{'tail'}{'rate'}) { %><%= $st->{'tail'}{'rate'} %>%<% } else { %>&mdash;<% } %></td></tr>
+		</tbody>
+	</table>
+	<p class="cfg-note"><%= &subs::ui('The self-test reads the pills opened in the last two weeks and whether a press of that app followed within ten minutes.') %></p>
+<% } %>
 <p class="cfg-note"><%= &subs::ui('The week below is this week, drawn as the routines each day runs - the morning, the midday, the afternoon and the evening. Drop a pill from a routine, or add one; a day you change keeps that list until you reset it to the learned routine.') %></p>
 <select id="clothes_apps" multiple style="display:none;">
 	<% foreach my $a ( @{$apps} ) { %>
@@ -61,6 +92,9 @@
 
 <style>
 	.clothes_anticipatory_toggle { display:block; margin:4px 0; cursor:var(--jawnos-cursor-pointer, pointer); }
+	.clothes_selftest_verdict { margin:4px 0; }
+	.clothes_selftest_table { border-collapse:collapse; margin:4px 0 2px; }
+	.clothes_selftest_table th, .clothes_selftest_table td { padding:2px 12px 2px 0; text-align:left; }
 	.clothes_week { display:flex; flex-wrap:wrap; gap:8px; }
 	.clothes_day_card { flex:1 1 260px; border:1px solid var(--line); border-radius:8px; padding:8px; }
 	.clothes_day_card h4 { margin:0 0 6px; }
