@@ -66,6 +66,7 @@ function __canvas() {
 		createLinearGradient: function () { return { addColorStop: function () {} }; },
 		fillRect: function () {}, fill: function () {}, stroke: function () {},
 		beginPath: function () {}, moveTo: function () {}, lineTo: function () {},
+		arc: function () {}, ellipse: function () {},
 		fillStyle: '', strokeStyle: '', lineWidth: 1
 	};
 	return { width: 0, height: 0, getContext: function () { return ctx; } };

@@ -97,13 +97,18 @@ function jawnosTextureTile(kind, dark) {
 	var img;
 	var i;
 	if (kind === 'sandglass') {
-		c.width = c.height = 48;
+		// frosted grain: a greyed field at a readable alpha, with the odd bright
+		// or dark crystal catching the light, instead of a uniform fog
+		c.width = c.height = 64;
 		x = c.getContext('2d');
-		img = x.createImageData(48, 48);
+		img = x.createImageData(64, 64);
 		for (i = 0; i < img.data.length; i += 4) {
 			var v = 150 + Math.floor(Math.random() * 70) - 35;
+			var sparkle = Math.random();
+			if (sparkle < 0.05) { v = 245; }
+			else if (sparkle < 0.08) { v = 60; }
 			img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
-			img.data[i + 3] = 14;
+			img.data[i + 3] = sparkle < 0.08 ? 52 : 26;
 		}
 		x.putImageData(img, 0, 0);
 	}
@@ -111,98 +116,146 @@ function jawnosTextureTile(kind, dark) {
 		// a repeating specular band: the printers have no single bounding box to
 		// build a shape-wide gloss from, so a small lit tile carries the shine onto
 		// dots, bands and rings
-		c.width = c.height = 32;
+		c.width = c.height = 64;
 		x = c.getContext('2d');
-		var glass = x.createLinearGradient(0, 0, 0, 32);
-		glass.addColorStop(0, 'rgba(255,255,255,0.24)');
-		glass.addColorStop(0.18, 'rgba(255,255,255,0.07)');
+		var glass = x.createLinearGradient(0, 0, 0, 64);
+		glass.addColorStop(0, 'rgba(255,255,255,0.30)');
+		glass.addColorStop(0.18, 'rgba(255,255,255,0.08)');
 		glass.addColorStop(0.5, 'rgba(255,255,255,0)');
-		glass.addColorStop(0.72, 'rgba(255,255,255,0.10)');
-		glass.addColorStop(1, 'rgba(0,0,0,0.16)');
+		glass.addColorStop(0.72, 'rgba(255,255,255,0.12)');
+		glass.addColorStop(1, 'rgba(0,0,0,0.18)');
 		x.fillStyle = glass;
-		x.fillRect(0, 0, 32, 32);
+		x.fillRect(0, 0, 64, 64);
+		var glass_diagonal = x.createLinearGradient(0, 0, 64, 64);
+		glass_diagonal.addColorStop(0.30, 'rgba(255,255,255,0)');
+		glass_diagonal.addColorStop(0.46, 'rgba(255,255,255,0.16)');
+		glass_diagonal.addColorStop(0.62, 'rgba(255,255,255,0)');
+		x.fillStyle = glass_diagonal;
+		x.fillRect(0, 0, 64, 64);
 	}
 	else if (kind === 'paper') {
-		c.width = 64; c.height = 32;
+		c.width = 96; c.height = 48;
 		x = c.getContext('2d');
-		img = x.createImageData(64, 32);
+		img = x.createImageData(96, 48);
 		for (i = 0; i < img.data.length; i += 4) {
-			var w = 145 + Math.floor(Math.random() * 60) - 30;
+			var w = 145 + Math.floor(Math.random() * 80) - 40;
 			img.data[i] = Math.min(255, w + 8);
 			img.data[i + 1] = w;
 			img.data[i + 2] = Math.max(0, w - 12);
-			img.data[i + 3] = dark ? 16 : 14;
+			img.data[i + 3] = dark ? 38 : 32;
 		}
 		x.putImageData(img, 0, 0);
-		// short fibres, not a regular hatch: paper is matte and irregular
-		for (var f = 0; f < 26; f++) {
-			var fx = Math.random() * 64;
-			var fy = Math.random() * 32;
-			var fl = 2 + Math.random() * 9;
-			x.strokeStyle = dark ? 'rgba(255,240,215,0.14)' : 'rgba(120,95,60,0.11)';
+		// short fibres, not a regular hatch: paper is matte and irregular.
+		// Most lie along the sheet, a few cross it, and the odd dark fleck and
+		// pale lint spot keep it from reading as a printed screen.
+		for (var f = 0; f < 52; f++) {
+			var fx = Math.random() * 96;
+			var fy = Math.random() * 48;
+			var fl = 2 + Math.random() * 11;
+			var cross = Math.random() < 0.22;
+			x.strokeStyle = dark ? 'rgba(255,240,215,0.22)' : 'rgba(120,95,60,0.20)';
 			x.lineWidth = 0.7;
 			x.beginPath();
 			x.moveTo(fx, fy);
-			x.lineTo(fx + fl, fy + (Math.random() * 1.6 - 0.8));
+			if (cross) { x.lineTo(fx + (Math.random() * 1.6 - 0.8), fy + fl); }
+			else { x.lineTo(fx + fl, fy + (Math.random() * 1.6 - 0.8)); }
 			x.stroke();
 		}
-		for (var pl = 0; pl < 6; pl++) {
-			var ply = Math.random() * 32;
-			x.fillStyle = dark ? 'rgba(255,240,215,0.07)' : 'rgba(120,95,60,0.05)';
-			x.fillRect(0, ply, 64, 1);
+		for (var fleck = 0; fleck < 14; fleck++) {
+			x.fillStyle = dark ? 'rgba(255,240,215,0.16)' : 'rgba(110,85,50,0.14)';
+			x.fillRect(Math.random() * 96, Math.random() * 48, 1 + Math.random() * 2, 1);
+		}
+		for (var pl = 0; pl < 12; pl++) {
+			var ply = Math.random() * 48;
+			x.fillStyle = dark ? 'rgba(255,240,215,0.12)' : 'rgba(120,95,60,0.10)';
+			x.fillRect(0, ply, 96, 1);
 		}
 	}
 	else if (kind === 'fabric') {
-		c.width = c.height = 16;
+		// a plain weave at eight pixels a thread: each cell is one thread seen
+		// over or under, lit on its face and shaded at its edge; a thicker slub
+		// yarn crosses the tile now and then, as hand-woven cloth does
+		c.width = c.height = 32;
 		x = c.getContext('2d');
-		var thread = dark ? 'rgba(255,255,255,0.09)' : 'rgba(0,0,0,0.06)';
-		var shade = dark ? 'rgba(0,0,0,0.15)' : 'rgba(255,255,255,0.18)';
-		for (var yy = 0; yy < 16; yy += 4) {
-			for (var xx = 0; xx < 16; xx += 4) {
-				var over = (((xx + yy) / 4) % 2 === 0);
+		var thread = dark ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.20)';
+		var shade = dark ? 'rgba(0,0,0,0.20)' : 'rgba(0,0,0,0.10)';
+		for (var yy = 0; yy < 32; yy += 8) {
+			for (var xx = 0; xx < 32; xx += 8) {
+				var over = (((xx + yy) / 8) % 2 === 0);
 				x.fillStyle = over ? thread : shade;
-				if (over) { x.fillRect(xx, yy, 3, 1); }
-				else { x.fillRect(xx, yy, 1, 3); }
+				if (over) { x.fillRect(xx, yy, 8, 3); x.fillRect(xx, yy + 3, 8, 1); }
+				else { x.fillRect(xx, yy, 3, 8); x.fillRect(xx + 3, yy, 1, 8); }
 			}
 		}
+		x.fillStyle = dark ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.16)';
+		x.fillRect(0, 13, 32, 2);
+		x.fillStyle = dark ? 'rgba(0,0,0,0.16)' : 'rgba(0,0,0,0.08)';
+		x.fillRect(21, 0, 2, 32);
 	}
 	else if (kind === 'wood') {
-		c.width = 64; c.height = 24;
+		// timber on a plank-sized tile: long wavy grain along the piece, darker
+		// latewood bands, pore specks in the grain, and two knots the grain bends
+		// around. A pill sees a slice of grain; a wide band sees the boards.
+		c.width = 256; c.height = 96;
 		x = c.getContext('2d');
 		x.lineWidth = 1;
-		for (var y = 0; y < 24; y += 2) {
-			var a = 0.10 + Math.random() * 0.08;
-			x.strokeStyle = dark ? 'rgba(255,235,210,' + a + ')' : 'rgba(96,64,32,' + (a * 0.8) + ')';
+		for (var y = 0; y < 96; y += 3) {
+			var a = 0.13 + Math.random() * 0.15;
+			x.strokeStyle = dark ? 'rgba(255,235,210,' + a + ')' : 'rgba(96,64,32,' + (a * 0.85) + ')';
 			x.beginPath();
-			for (var wx = 0; wx <= 64; wx += 4) {
-				var wave = Math.sin((wx + y * 3) * 0.09) * 0.8 + Math.sin((wx + y) * 0.03) * 1.2;
+			for (var wx = 0; wx <= 256; wx += 8) {
+				var wave = Math.sin(wx * 0.045 + y * 0.30) * 1.3 + Math.sin(wx * 0.011 + y * 0.8) * 1.8;
 				if (wx === 0) { x.moveTo(wx, y + wave); }
 				else { x.lineTo(wx, y + wave); }
 			}
 			x.stroke();
 		}
-		for (var band = 0; band < 2; band++) {
-			var by = 4 + Math.random() * 16;
-			x.strokeStyle = dark ? 'rgba(0,0,0,0.12)' : 'rgba(80,50,24,0.10)';
+		for (var band = 0; band < 3; band++) {
+			var by = 10 + Math.random() * 76;
+			x.lineWidth = 3;
+			x.strokeStyle = dark ? 'rgba(255,220,170,0.13)' : 'rgba(80,50,24,0.16)';
 			x.beginPath();
-			for (var bx = 0; bx <= 64; bx += 4) {
-				var bw = Math.sin((bx + by * 3) * 0.09) * 1.2;
+			for (var bx = 0; bx <= 256; bx += 8) {
+				var bw = Math.sin(bx * 0.045 + by * 0.30) * 1.6 + Math.sin(bx * 0.011 + by * 0.8) * 2.0;
 				if (bx === 0) { x.moveTo(bx, by + bw); }
 				else { x.lineTo(bx, by + bw); }
 			}
 			x.stroke();
+			x.lineWidth = 1;
 		}
+		var knots = [ [68, 34], [196, 66] ];
+		for (var kn = 0; kn < knots.length; kn++) {
+			for (var ring = 15; ring >= 2; ring -= 3) {
+				x.strokeStyle = dark ? 'rgba(255,220,170,' + (0.24 - ring * 0.010) + ')' : 'rgba(80,48,20,' + (0.32 - ring * 0.014) + ')';
+				x.lineWidth = 1.4;
+				x.beginPath();
+				if (x.ellipse) { x.ellipse(knots[kn][0], knots[kn][1], ring * 1.7, ring, 0, 0, Math.PI * 2); }
+				else { x.arc(knots[kn][0], knots[kn][1], ring, 0, Math.PI * 2); }
+				x.stroke();
+			}
+		}
+		for (var pore = 0; pore < 240; pore++) {
+			x.fillStyle = dark ? 'rgba(255,235,210,0.16)' : 'rgba(96,64,32,0.18)';
+			x.fillRect(Math.random() * 256, Math.random() * 96, 1 + Math.random() * 2, 1);
+		}
+		x.lineWidth = 1;
 	}
 	else if (kind === 'metal') {
-		c.width = c.height = 32;
+		// brushed metal: every row a hairline of its own (the brushing), a few
+		// brighter and darker streaks, and short scratches along the grain
+		c.width = c.height = 64;
 		x = c.getContext('2d');
-		for (var my = 0; my < 32; my++) {
-			var ma = 0.05 + Math.random() * 0.09;
-			x.fillStyle = dark ? 'rgba(255,255,255,' + ma + ')' : 'rgba(0,0,0,' + (ma * 0.8) + ')';
-			x.fillRect(0, my, 32, 1);
+		for (var my = 0; my < 64; my++) {
+			var ma = 0.06 + Math.random() * 0.14;
+			x.fillStyle = dark ? 'rgba(255,255,255,' + ma + ')' : 'rgba(0,0,0,' + (ma * 0.75) + ')';
+			x.fillRect(0, my, 64, 1);
 		}
-		x.fillStyle = dark ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.12)';
-		for (var sy = 0; sy < 32; sy += 3) { x.fillRect(0, sy, 32, 1); }
+		x.fillStyle = dark ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.16)';
+		for (var sy = 0; sy < 64; sy += 5) { if (Math.random() < 0.7) { x.fillRect(0, sy, 64, 1); } }
+		for (var scratch = 0; scratch < 26; scratch++) {
+			x.fillStyle = Math.random() < 0.5 ? 'rgba(255,255,255,0.20)' : 'rgba(0,0,0,0.14)';
+			x.fillRect(Math.random() * 56, Math.random() * 64, 4 + Math.random() * 18, 1);
+		}
 	}
 	else {
 		return null;
@@ -268,12 +321,12 @@ function jawnosTextureFillCircle(ctx, x, y, r, colour, dark) {
 
 function jawnosTextureBase(kind, dark) {
 	if (kind === 'soft') { return dark ? 'rgba(40,44,50,0.55)' : 'rgba(255,255,255,0.82)'; }
-	if (kind === 'sandglass') { return dark ? 'rgba(48,54,62,0.50)' : 'rgba(255,255,255,0.55)'; }
-	if (kind === 'glass') { return dark ? 'rgba(190,215,240,0.16)' : 'rgba(255,255,255,0.34)'; }
-	if (kind === 'paper') { return dark ? 'rgba(108,96,76,0.66)' : 'rgba(248,242,226,0.88)'; }
-	if (kind === 'fabric') { return dark ? 'rgba(66,70,78,0.64)' : 'rgba(240,240,238,0.80)'; }
-	if (kind === 'wood') { return dark ? 'rgba(92,62,38,0.70)' : 'rgba(214,184,140,0.80)'; }
-	if (kind === 'metal') { return dark ? 'rgba(92,100,110,0.60)' : 'rgba(224,228,232,0.80)'; }
+	if (kind === 'sandglass') { return dark ? 'rgba(52,58,66,0.58)' : 'rgba(255,255,255,0.64)'; }
+	if (kind === 'glass') { return dark ? 'rgba(190,215,240,0.20)' : 'rgba(255,255,255,0.38)'; }
+	if (kind === 'paper') { return dark ? 'rgba(118,104,82,0.74)' : 'rgba(250,244,228,0.92)'; }
+	if (kind === 'fabric') { return dark ? 'rgba(70,74,82,0.70)' : 'rgba(243,243,240,0.86)'; }
+	if (kind === 'wood') { return dark ? 'rgba(104,72,44,0.78)' : 'rgba(224,192,148,0.86)'; }
+	if (kind === 'metal') { return dark ? 'rgba(98,106,116,0.68)' : 'rgba(230,234,238,0.86)'; }
 	return 'rgba(0,0,0,0.2)';
 }
 
@@ -288,35 +341,35 @@ function jawnosTextureSheen(ctx, kind, dark, x, y, w, h) {
 		g.addColorStop(1, dark ? 'rgba(0,0,0,0.16)' : 'rgba(0,0,0,0.05)');
 	}
 	else if (kind === 'glass') {
-		g.addColorStop(0, 'rgba(255,255,255,0.85)');
-		g.addColorStop(0.20, 'rgba(255,255,255,0.35)');
+		g.addColorStop(0, 'rgba(255,255,255,0.88)');
+		g.addColorStop(0.20, 'rgba(255,255,255,0.38)');
 		g.addColorStop(0.42, 'rgba(255,255,255,0.02)');
 		g.addColorStop(0.52, 'rgba(255,255,255,0)');
-		g.addColorStop(0.58, 'rgba(255,255,255,0.16)');
+		g.addColorStop(0.58, 'rgba(255,255,255,0.18)');
 		g.addColorStop(0.66, 'rgba(255,255,255,0)');
 		g.addColorStop(1, 'rgba(0,0,0,0.30)');
 	}
 	else if (kind === 'paper') {
-		g.addColorStop(0, dark ? 'rgba(255,240,215,0.10)' : 'rgba(255,255,255,0.25)');
+		g.addColorStop(0, dark ? 'rgba(255,240,215,0.14)' : 'rgba(255,255,255,0.30)');
 		g.addColorStop(0.55, 'rgba(255,255,255,0)');
-		g.addColorStop(1, dark ? 'rgba(0,0,0,0.10)' : 'rgba(0,0,0,0.04)');
-	}
-	else if (kind === 'fabric') {
-		g.addColorStop(0, dark ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.22)');
-		g.addColorStop(0.5, 'rgba(255,255,255,0)');
 		g.addColorStop(1, dark ? 'rgba(0,0,0,0.14)' : 'rgba(0,0,0,0.06)');
 	}
+	else if (kind === 'fabric') {
+		g.addColorStop(0, dark ? 'rgba(255,255,255,0.15)' : 'rgba(255,255,255,0.26)');
+		g.addColorStop(0.5, 'rgba(255,255,255,0)');
+		g.addColorStop(1, dark ? 'rgba(0,0,0,0.17)' : 'rgba(0,0,0,0.08)');
+	}
 	else if (kind === 'wood') {
-		g.addColorStop(0, dark ? 'rgba(255,225,180,0.12)' : 'rgba(255,240,210,0.30)');
+		g.addColorStop(0, dark ? 'rgba(255,225,180,0.16)' : 'rgba(255,240,210,0.36)');
 		g.addColorStop(0.55, 'rgba(255,255,255,0)');
-		g.addColorStop(1, dark ? 'rgba(0,0,0,0.18)' : 'rgba(0,0,0,0.08)');
+		g.addColorStop(1, dark ? 'rgba(0,0,0,0.22)' : 'rgba(0,0,0,0.11)');
 	}
 	else if (kind === 'metal') {
-		g.addColorStop(0, 'rgba(255,255,255,0.38)');
-		g.addColorStop(0.30, 'rgba(255,255,255,0.06)');
-		g.addColorStop(0.52, 'rgba(0,0,0,0.08)');
-		g.addColorStop(0.74, 'rgba(255,255,255,0.14)');
-		g.addColorStop(1, 'rgba(0,0,0,0.20)');
+		g.addColorStop(0, 'rgba(255,255,255,0.46)');
+		g.addColorStop(0.30, 'rgba(255,255,255,0.08)');
+		g.addColorStop(0.52, 'rgba(0,0,0,0.12)');
+		g.addColorStop(0.74, 'rgba(255,255,255,0.20)');
+		g.addColorStop(1, 'rgba(0,0,0,0.24)');
 	}
 	else {
 		g.addColorStop(0, dark ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.65)');
@@ -328,23 +381,30 @@ function jawnosTextureSheen(ctx, kind, dark, x, y, w, h) {
 	ctx.fill();
 	if (kind === 'glass') {
 		var side = ctx.createLinearGradient(x, 0, x + w, 0);
-		side.addColorStop(0, 'rgba(255,255,255,0.10)');
+		side.addColorStop(0, 'rgba(255,255,255,0.12)');
 		side.addColorStop(0.22, 'rgba(255,255,255,0)');
 		side.addColorStop(0.78, 'rgba(255,255,255,0)');
-		side.addColorStop(1, 'rgba(255,255,255,0.14)');
+		side.addColorStop(1, 'rgba(255,255,255,0.17)');
 		ctx.fillStyle = side;
+		ctx.fill();
+		// the diagonal pane of light the CSS glass wears, crossing the pill
+		var pane = ctx.createLinearGradient(x, y, x + w, y + h);
+		pane.addColorStop(0.18, 'rgba(255,255,255,0)');
+		pane.addColorStop(0.36, 'rgba(255,255,255,0.20)');
+		pane.addColorStop(0.52, 'rgba(255,255,255,0)');
+		ctx.fillStyle = pane;
 		ctx.fill();
 	}
 }
 
 function jawnosTextureRim(kind, dark) {
-	if (kind === 'soft') { return dark ? 'rgba(255,255,255,0.20)' : 'rgba(0,0,0,0.16)'; }
-	if (kind === 'paper') { return dark ? 'rgba(255,244,224,0.26)' : 'rgba(80,60,35,0.22)'; }
-	if (kind === 'wood') { return dark ? 'rgba(255,220,180,0.28)' : 'rgba(90,55,25,0.28)'; }
-	if (kind === 'metal') { return dark ? 'rgba(255,255,255,0.45)' : 'rgba(60,70,80,0.30)'; }
-	if (kind === 'fabric') { return dark ? 'rgba(255,255,255,0.28)' : 'rgba(0,0,0,0.18)'; }
-	if (kind === 'glass') { return dark ? 'rgba(255,255,255,0.62)' : 'rgba(0,0,0,0.24)'; }
-	return dark ? 'rgba(255,255,255,0.46)' : 'rgba(0,0,0,0.22)';
+	if (kind === 'soft') { return dark ? 'rgba(255,255,255,0.24)' : 'rgba(0,0,0,0.18)'; }
+	if (kind === 'paper') { return dark ? 'rgba(255,244,224,0.32)' : 'rgba(80,60,35,0.30)'; }
+	if (kind === 'wood') { return dark ? 'rgba(255,220,180,0.36)' : 'rgba(90,55,25,0.36)'; }
+	if (kind === 'metal') { return dark ? 'rgba(255,255,255,0.52)' : 'rgba(60,70,80,0.38)'; }
+	if (kind === 'fabric') { return dark ? 'rgba(255,255,255,0.34)' : 'rgba(0,0,0,0.24)'; }
+	if (kind === 'glass') { return dark ? 'rgba(255,255,255,0.70)' : 'rgba(0,0,0,0.30)'; }
+	return dark ? 'rgba(255,255,255,0.52)' : 'rgba(0,0,0,0.26)';
 }
 
 // The rail's tiles wear the desk's window shadow (.wind in manager.css): a soft
