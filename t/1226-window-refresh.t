@@ -202,6 +202,10 @@ like($folders_main, qr/windowMaker\(response\.html, null, live_root\.length \? l
 	'and names the live window it finds, so the second refresh replaces instead of appending a duplicate');
 like($folders_main, qr/window_id = \$\('\.wind\[app="folders"\]'\)\.first\(\)\.attr\('data-window-id'\)/,
 	'a bare foldersOpener() refreshes an instance already on screen instead of minting a new one beside it');
+like($centre_writer, qr/appt_target = on_desk\.length \? on_desk\.first\(\) : \(desk \? null : existing\.first\(\)\)/,
+	'an appointment press or tab mirror names this desk\'s existing appointment window, so it refreshes in place instead of appending a second');
+like($centre_writer, qr/centreViewWriter\(response, appt_target\);/,
+	'and a copy only on another desk is left alone — one appointment window per workspace');
 like($windows, qr/\.wind\[app="' \+ shell_app \+ '"\]\[data-stored-shell="1"\]/,
 	'and a render naming no window adopts the still-marked shell painted for its restore');
 like($windows, qr/if \(shell_instance && \(sh\.getAttribute\('data-window-id'\) \|\| ''\) !== shell_instance\) \{ continue; \}/,

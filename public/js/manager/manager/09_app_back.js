@@ -679,12 +679,29 @@ function appointmentGrabber(app,timestamp,source) {
 	var jpR = jpReport(app);
 	var appt = JSON.stringify({ app: app, name: app, source: 'grabber', jpReport: jpR });
 	setTimeout(function() {
-		$.ajax({ 
+		$.ajax({
 			url: '/manager/centre_view',
 			type: 'GET',
 			data: { app: appt, timestamp: timestamp, source: source },
 			success: function(response) {
-				centreViewWriter(response);
+				// One appointment window per app per desk: a press (or a
+				// tab mirror of another tab's press, carrying that tab's
+				// stamp) naming no window would miss the exact-id match
+				// and append a second window beside the one already open.
+				// Name the open one — this desk's copy if there is one —
+				// looked up now, at success time, not at call time.
+				var existing = $('.wind[app="' + app + '"]');
+				var appt_target = null;
+				if (existing.length) {
+					var desk = (typeof jawnosWorkspaceActiveId === 'function') ? jawnosWorkspaceActiveId() : '';
+					var on_desk = desk ? existing.filter(function () { return $(this).attr('workspace') === desk; }) : $();
+					// This desk's copy is the target; with no desk known,
+					// the first copy. A copy only on another desk is that
+					// desk's one-per-workspace window: leave it, and let
+					// this press open this desk's own below.
+					appt_target = on_desk.length ? on_desk.first() : (desk ? null : existing.first());
+				}
+				centreViewWriter(response, appt_target);
 				jpRestore(app,jpR);
 				var done = Date.now();
 				console.log(app + ' ' + numeral(done - timestamp).value());
