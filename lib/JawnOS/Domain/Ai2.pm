@@ -1094,7 +1094,11 @@ sub ai_embedding_texts {
 	return { ok => 0, error => 'no Ollama API key is set' } unless length $key;
 	my $url = $ENV{'JAWNOS_OLLAMA_EMBED_URL'} || 'https://ollama.com/api/embed';
 	my $ua = Mojo::UserAgent->new;
-	$ua->connect_timeout(8)->request_timeout(45);
+	# A query miss must not hang the Guide for the chat timeout: the embedding
+	# call is a bounded 4s connect / 10s request. A build sends a few batches and
+	# may take a little longer, but a dead provider fails fast and the cooldown in
+	# Semantic.pm stops the retries.
+	$ua->connect_timeout(4)->request_timeout(10);
 	my @out;
 	# Batch to keep one request bounded; Ollama answers one vector per input.
 	for (my $i = 0; $i < @{$texts}; $i += 32) {
