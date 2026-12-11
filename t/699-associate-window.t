@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/manager.js
+# tests-for: public/js/chunks/assistant.js
 # covers:    The floating Guide associate posts a bounded working window, not its
 #            whole in-memory thread, on every /manager/help/act step. The thread
 #            is appended to on every message and never trimmed in a session, so a
@@ -19,7 +19,7 @@ use File::Slurp qw(read_file);
 use RepoSource qw(repo_root);
 
 my $root = repo_root();
-my $mgr  = read_file("$root/public/js/manager/manager.js");
+my $mgr  = read_file("$root/public/js/chunks/assistant.js");
 
 # --------------------------------------------------------- the helper exists
 like( $mgr, qr/function assistantTranscriptWindow\(panel, n\)/,

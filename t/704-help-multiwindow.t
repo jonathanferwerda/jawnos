@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/help.js public/js/manager/help/01_music_speech.js public/js/manager/help/02_converse_coding_wiring.js templates/apps/help.html.ep public/js/manager/manager.js public/js/manager/manager/01_assistant_conversation.js
+# tests-for: public/js/manager/help.js public/js/manager/help/01_music_speech.js public/js/manager/help/02_converse_coding_wiring.js templates/apps/help.html.ep public/js/chunks/assistant.js public/js/chunks/assistant/01_conversation.js
 # covers:    Each Help window has its own composer. The ask/send/listen path
 #            resolves the window that owns the element it was handed
 #            (helpWindowFor) instead of the document-global #help_question /
@@ -26,8 +26,8 @@ my $base   = read_file("$root/public/js/manager/help.js");
 my $speech = read_file("$root/public/js/manager/help/01_music_speech.js");
 my $wiring = read_file("$root/public/js/manager/help/02_converse_coding_wiring.js");
 my $tmpl   = read_file("$root/templates/apps/help.html.ep");
-my $mgr    = read_file("$root/public/js/manager/manager.js");
-my $assoc  = read_file("$root/public/js/manager/manager/01_assistant_conversation.js");
+my $mgr    = read_file("$root/public/js/chunks/assistant.js");
+my $assoc  = read_file("$root/public/js/chunks/assistant/01_conversation.js");
 my $js     = join "\n", $base, $speech, $wiring;
 
 # ------------------------------------------------ the window scope helper

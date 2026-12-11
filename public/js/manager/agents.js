@@ -7,6 +7,11 @@
 // A history row deletes the way this program deletes - the first press arms it
 // red for two seconds, and a second press inside that window throws it away.
 
+// Non-zero while a reload is putting remembered associates back. The assistant
+// chunk's open path reads it to keep the saved layer; agents owns the restore
+// pass, so the counter lives here and exists before that chunk loads.
+var jawnos_assistant_restoring = 0;
+
 function jawnosAgentsPanel() {
 	var panel = $('#jawnos_agents');
 	if (panel.length) { return panel; }
@@ -142,6 +147,18 @@ function jawnosAgentOpenForget(key) {
 function jawnosAgentOpenRestore() {
 	var list = jawnosAgentOpenList();
 	if (!list.length) { return; }
+	// A remembered associate needs its chunk before this pass can put it back.
+	// Load it first, then run the pass again with the real restore, so the flag
+	// below spans the work it protects (a stub would return before it runs).
+	for (var gi = 0; gi < list.length; gi++) {
+		if (list[gi].indexOf('guide:') === 0) {
+			if (typeof jawnosLoadApp == 'function' && typeof jawnosAppIsLoaded == 'function' && !jawnosAppIsLoaded('assistant')) {
+				jawnosLoadApp('assistant', jawnosAgentOpenRestore);
+				return;
+			}
+			break;
+		}
+	}
 	// a reload pass, not a press: associates opened here keep the z their
 	// saved place carries (manager.js), so the counter they would be raised
 	// to before the windows arrive cannot bury them under those windows

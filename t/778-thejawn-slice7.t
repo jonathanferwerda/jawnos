@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/TheJawnGrounding.pm lib/JawnOS/Domain/Loader.pm perl/help.pl lib/JawnOS/Controller/manager_help.pm public/js/manager/thejawn_companion.js public/js/manager/manager.js templates/manager.html.ep public/js/manager/persona_face.js templates/persona/face.html.ep templates/apps/health.html.ep public/js/manager/health.js public/js/manager/persona_editor.js perl/help/topics_apps.pl
+# tests-for: lib/JawnOS/Domain/TheJawnGrounding.pm lib/JawnOS/Domain/Loader.pm perl/help.pl lib/JawnOS/Controller/manager_help.pm public/js/manager/thejawn_companion.js public/js/chunks/assistant.js templates/manager.html.ep public/js/manager/persona_face.js templates/persona/face.html.ep templates/apps/health.html.ep public/js/manager/health.js public/js/manager/persona_editor.js perl/help/topics_apps.pl
 # covers:    Slice 7 of the personality roadmap: the associate greeting composed
 #             in the persona's own voice (stock hello demoted to a fallback),
 #             the principal-only house grounding line (clock, clothesline
@@ -27,7 +27,7 @@ my $loader_path    = "$root/lib/JawnOS/Domain/Loader.pm";
 my $help_pl_path   = "$root/perl/help.pl";
 my $help_ctl_path  = "$root/lib/JawnOS/Controller/manager_help.pm";
 my $companion_path = "$root/public/js/manager/thejawn_companion.js";
-my $manager_js     = "$root/public/js/manager/manager.js";
+my $manager_js     = "$root/public/js/chunks/assistant.js";
 my $manager_ep     = "$root/templates/manager.html.ep";
 my $face_js_path   = "$root/public/js/manager/persona_face.js";
 my $face_ep_path   = "$root/templates/persona/face.html.ep";

@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/page_agent.js public/js/manager/manager.js public/js/manager/windows.js public/js/manager/windows/03_stack.js public/js/manager/agents.js lib/JawnOS/Controller/manager_help.pm perl/help.pl perl/help/topics_features.pl perl/help/topics_web.pl perl/help/topics_devices.pl templates/manager.html.ep
+# tests-for: public/js/manager/page_agent.js public/js/manager/manager.js public/js/chunks/assistant.js public/js/manager/windows.js public/js/manager/windows/03_stack.js public/js/manager/agents.js lib/JawnOS/Controller/manager_help.pm perl/help.pl perl/help/topics_features.pl perl/help/topics_web.pl perl/help/topics_devices.pl templates/manager.html.ep
 # covers:    "What's on my screen?" is answered from the window the Guide is
 #           attached to, without the model. pageAgentScreenSummary builds a short
 #           spoken sentence from the same snapshot a page turn sends: the title,
@@ -16,7 +16,7 @@ use Test::More;
 use File::Slurp qw(read_file);
 
 my $page = read_file('public/js/manager/page_agent.js');
-my $mgr  = read_file('public/js/manager/manager.js');
+my $mgr  = read_file('public/js/chunks/assistant.js');
 my $help = read_file('perl/help/topics_features.pl');
 my $win  = read_file('public/js/manager/windows.js');
 my $stack = read_file('public/js/manager/windows/03_stack.js');

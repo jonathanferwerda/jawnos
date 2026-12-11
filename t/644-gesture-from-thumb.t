@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/AgentTools.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_help.pm public/js/manager/help.js public/js/manager/manager.js
+# tests-for: lib/JawnOS/Domain/AgentTools.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_help.pm public/js/manager/help.js public/js/chunks/assistant.js
 # covers:    Automatic gesture capture. A browser thumbs-up on a successful page
 #            action sends the action, the question and the app to the feedback
 #            route; agent_tool_gesture_propose validates only the closed page
@@ -215,7 +215,7 @@ my $press = {
 	like( $help, qr/action: act \? JSON\.stringify\(act\) : ''/, 'the verdict posts the action' );
 	like( $help, qr/noted that control as a gesture/, 'and says when it was noted' );
 
-	my $mgr = read_file("$root/public/js/manager/manager.js");
+	my $mgr = read_file("$root/public/js/chunks/assistant.js");
 	like( $mgr, qr/jawnosGestureAction\(turn\)/, 'the associate reads the same per-turn action' );
 	like( $mgr, qr/action: act \? JSON\.stringify\(act\) : ''/, 'and posts it with its verdict' );
 	like( $mgr, qr/Noted as a gesture to approve/, 'and notes the proposal on its bar' );

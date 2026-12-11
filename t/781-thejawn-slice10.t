@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/thejawn_companion.js templates/manager.html.ep public/js/manager/manager/01_assistant_conversation.js public/js/manager/help/01_music_speech.js perl/help/topics_apps.pl
+# tests-for: public/js/manager/thejawn_companion.js templates/manager.html.ep public/js/chunks/assistant/01_conversation.js public/js/manager/help/01_music_speech.js perl/help/topics_apps.pl
 # covers:    Slice 10 of the personality roadmap: the speech bubble knows
 #             the glass edge (nudged sideways, flipped below near the top),
 #             the bubble is ready for input (focused on click-to-show,
@@ -24,13 +24,13 @@ use JawnOSTest;
 my $root = JawnOSTest::root();
 my $companion = read_file("$root/public/js/manager/thejawn_companion.js");
 my $manager_ep = read_file("$root/templates/manager.html.ep");
-my $converse = read_file("$root/public/js/manager/manager/01_assistant_conversation.js");
+my $converse = read_file("$root/public/js/chunks/assistant/01_conversation.js");
 my $recorder = read_file("$root/public/js/manager/help/01_music_speech.js");
 my $topic = read_file("$root/perl/help/topics_apps.pl");
 
 # ------------------------------------------------------------------- shape
 like($recorder, qr/thejawnQuietLimitMs\(provisional\)/, 'the conversation hangover waits out a breath, variably (slice 11)');
-like($converse, qr/^function thejawnSpeechIncomplete\s*\(/m, 'the continuation judge is top-level');
+like($recorder, qr/^function thejawnSpeechIncomplete\s*\(/m, 'the continuation judge lives with the speech engine');
 like($converse, qr/held_words/, 'a held segment is kept on the panel');
 like($converse, qr/removeData\('held_words'\)/, 'ending a conversation drops the held words');
 unlike($companion, qr/Here, quietly/, 'the quietly opener is gone');
@@ -133,10 +133,10 @@ check(greet.indexOf('Hey.') === 0, 'a tired 3am greeting opens conversationally:
 check(greet.indexOf('Jawn here') < 0, 'the greeting never introduces what he is');
 check(greet.indexOf('quietly') < 0, 'and never says quietly');
 
-/* the continuation judge */
-var conv = sandboxWith();
-try { vm.runInContext(fs.readFileSync(process.argv[3], 'utf8'), conv); }
-catch (e) { console.log('conversation module did not evaluate: ' + e.message); process.exit(1); }
+	/* the continuation judge (it lives with the speech engine now) */
+	var conv = sandboxWith();
+	try { vm.runInContext(fs.readFileSync(process.argv[3], 'utf8'), conv); }
+	catch (e) { console.log('speech engine did not evaluate: ' + e.message); process.exit(1); }
 var inc = conv.thejawnSpeechIncomplete;
 check(typeof inc === 'function', 'the incomplete judge loaded');
 check(inc('turn on the lights and') === true, 'a trailing conjunction waits');
@@ -155,10 +155,10 @@ JS
 	my ($ch, $checker) = tempfile(SUFFIX => '.js', UNLINK => 1);
 	print $ch $check;
 	close $ch;
-	my $out = `$node "$checker" "$root/public/js/manager/thejawn_companion.js" "$root/public/js/manager/manager/01_assistant_conversation.js" 2>&1`;
+	my $out = `$node "$checker" "$root/public/js/manager/thejawn_companion.js" "$root/public/js/manager/help/01_music_speech.js" 2>&1`;
 	is($? >> 8, 0, 'placement, plain greeting and the continuation judge are correct')
 		or diag($out);
-	for my $file (qw(public/js/manager/thejawn_companion.js public/js/manager/manager/01_assistant_conversation.js public/js/manager/help/01_music_speech.js)) {
+	for my $file (qw(public/js/manager/thejawn_companion.js public/js/chunks/assistant/01_conversation.js public/js/manager/help/01_music_speech.js)) {
 		my $syn_out = `$node --check "$root/$file" 2>&1`;
 		is($? >> 8, 0, 'node --check parses ' . $file) or diag($syn_out);
 	}

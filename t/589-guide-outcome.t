@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Guide.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Routes/manager_help.pm lib/JawnOS/Routes.pm public/js/manager/help.js public/js/manager/help/02_converse_coding_wiring.js public/js/manager/manager.js
+# tests-for: lib/JawnOS/Domain/Guide.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Routes/manager_help.pm lib/JawnOS/Routes.pm public/js/manager/help.js public/js/manager/help/02_converse_coding_wiring.js public/js/chunks/assistant.js
 # covers:    The browser executor reports a write back onto the Guide's turn
 #           ledger. guide_turn_result sets action_ok/app/result_uuid and the
 #           outcome (default worked/failed, an empty outcome refused); the
@@ -336,7 +336,7 @@ is($no_outcome->{'rendered'}->{'ok'}, 0, 'an empty outcome is refused by the rou
 	like($js, qr/helpTurnOutcome\(turn, \{ ok: 1, result_uuid: drop, outcome: 'discarded' \}\)/, 'discard reports the discarded outcome');
 	my $part = read_file(root() . '/public/js/manager/help/02_converse_coding_wiring.js');
 	like($part, qr/\}, r && r\.turn, null\);/, 'the browser passes the turn and names no page panel');
-	my $manager = read_file(root() . '/public/js/manager/manager.js');
+	my $manager = read_file(root() . '/public/js/chunks/assistant.js');
 	like($manager, qr/\}, r && r\.turn, panel\);/, 'the assistant chat passes the turn and its own panel to helpDoAction');
 	my $controller = read_file(root() . '/lib/JawnOS/Controller/manager_help.pm');
 	like($controller, qr/my %GUIDE_READ_VERB = map \{ \$_ => 1 \} qw\(/, 'the read verbs live in one place');

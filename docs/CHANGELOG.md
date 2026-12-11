@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5258 - assistant: move the associate conversation out of the shell into a swappable chunk
 - v0.1.5257 - Misc Texture: retire sandglass
 - v0.1.5256 - icons: second pass — neon vivid again, audit-all glyph redraws, regenerate
 - icons: second-pass 32px re-audit, redraw still-failing glyphs (set F)

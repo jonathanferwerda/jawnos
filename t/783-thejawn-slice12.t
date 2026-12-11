@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/thejawn_companion.js public/js/manager/manager/01_assistant_conversation.js perl/help/topics_apps.pl
+# tests-for: public/js/manager/thejawn_companion.js public/js/chunks/assistant/01_conversation.js perl/help/topics_apps.pl
 # covers:    Slice 12 of the personality roadmap: a noticed thing may
 #             interrupt like a person — the companion poll tightens to five
 #             seconds while a conversation is active, a notice bubble is
@@ -20,7 +20,7 @@ use JawnOSTest;
 
 my $root = JawnOSTest::root();
 my $companion = read_file("$root/public/js/manager/thejawn_companion.js");
-my $converse  = read_file("$root/public/js/manager/manager/01_assistant_conversation.js");
+my $converse  = read_file("$root/public/js/chunks/assistant/01_conversation.js");
 my $topic     = read_file("$root/perl/help/topics_apps.pl");
 
 # ------------------------------------------------------------------- shape

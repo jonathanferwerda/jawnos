@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/windows.js public/js/manager/windows/01_storage.js public/js/manager/windows/02_fit.js public/js/manager/windows/03_stack.js public/js/manager/manager.js public/js/manager/manager/01_assistant_conversation.js public/js/manager/manager/09_app_back.js public/js/manager/taskbar_edit/01_window_events.js perl/help/topics_functions.pl perl/help/topics_devices.pl
+# tests-for: public/js/manager/windows.js public/js/manager/windows/01_storage.js public/js/manager/windows/02_fit.js public/js/manager/windows/03_stack.js public/js/manager/manager.js public/js/chunks/assistant.js public/js/chunks/assistant/01_conversation.js public/js/manager/manager/09_app_back.js public/js/manager/taskbar_edit/01_window_events.js lib/JawnOS/Manager/Core1_tables_hooks.pm perl/help/topics_functions.pl perl/help/topics_devices.pl
 # covers:    The Guide associate is a tile member, not only a floating panel.
 #            It joins a pile when dropped over a window or another associate,
 #            starts a pile on a free one, reorders by its bar, walks to the foot
@@ -37,6 +37,8 @@ my $windows = js_source('public/js/manager/windows.js');
 my $storage = js_source('public/js/manager/windows/01_storage.js');
 my $stackjs = js_source('public/js/manager/windows/03_stack.js');
 my $manager = js_source('public/js/manager/manager.js');
+my $assistant = js_source('public/js/chunks/assistant.js');
+my $conversation = js_source('public/js/chunks/assistant/01_conversation.js');
 my $app_back = js_source('public/js/manager/manager/09_app_back.js');
 my $window_events = js_source('public/js/manager/taskbar_edit/01_window_events.js');
 my $help    = help_source();
@@ -87,36 +89,36 @@ like($windows, qr/if \(typeof windowAssociateFit == 'function'\) \{ windowAssoci
 	'a desk resize refits the half associate');
 
 # ------------------------------------------------------ the associate's drag
-like($manager, qr/var dragFromStack = null;/,
+like($conversation, qr/var dragFromStack = null;/,
 	'the associate drag remembers the pile it left');
-like($manager, qr/dragFromStack = \(typeof windowTiledSlot == 'function' && windowTiledSlot\(p\) >= 0\) \? windowTiledStackId\(p\) : null;/,
+like($conversation, qr/dragFromStack = \(typeof windowTiledSlot == 'function' && windowTiledSlot\(p\) >= 0\) \? windowTiledStackId\(p\) : null;/,
 	'it reads its pile before the hand moves it');
-like($manager, qr/windowTiledPreview\(p, mouse_position\(\), dragFromTile, dragFromStack, \[\]\);/,
+like($conversation, qr/windowTiledPreview\(p, mouse_position\(\), dragFromTile, dragFromStack, \[\]\);/,
 	'the hand draws the pile slot or the half it would take');
-like($manager, qr/var edge = \(typeof windowHalfEdgeAt == 'function'\) \? windowHalfEdgeAt\(d\.x\) : '';/,
+like($conversation, qr/var edge = \(typeof windowHalfEdgeAt == 'function'\) \? windowHalfEdgeAt\(d\.x\) : '';/,
 	'a release near an edge asks for the half');
-like($manager, qr/windowTiledLeave\(p, true\)/,
+like($conversation, qr/windowTiledLeave\(p, true\)/,
 	'the half takes it out of its pile');
-like($manager, qr/windowHalfski\(p, edge\)/,
+like($conversation, qr/windowHalfski\(p, edge\)/,
 	'the edge applies the same half box a window takes');
-like($manager, qr/windowTiledJoinOrLeave\(p, \{ x: d\.x, y: d\.y \}, dragFromTile, dragFromStack, \[\]\);/,
+like($conversation, qr/windowTiledJoinOrLeave\(p, \{ x: d\.x, y: d\.y \}, dragFromTile, dragFromStack, \[\]\);/,
 	'every other release joins or leaves the pile under it');
-like($manager, qr/if \(typeof windowTiledSlot != 'function' \|\| windowTiledSlot\(p\) < 0\) \{\s*jawnosPanelPosSave/,
+like($conversation, qr/if \(typeof windowTiledSlot != 'function' \|\| windowTiledSlot\(p\) < 0\) \{\s*jawnosPanelPosSave/,
 	'only a free associate keeps its own panel place');
 
 # --------------------------------------------- a press and an open follow the pile
-like($manager, qr/if \(typeof windowTiledSlot == 'function' && windowTiledSlot\(panel\) >= 0 && typeof windowTiledStackRaise == 'function'\) \{\s*windowTiledStackRaise\(windowTiledStackId\(panel\)\);/,
+like($assistant, qr/if \(typeof windowTiledSlot == 'function' && windowTiledSlot\(panel\) >= 0 && typeof windowTiledStackRaise == 'function'\) \{\s*windowTiledStackRaise\(windowTiledStackId\(panel\)\);/,
 	'raising a tiled associate raises its pile');
-like($manager, qr/if \(typeof top_level_now != 'undefined'\) \{[\s\S]*?top_level_now = \(Number\(top_level_now\) \|\| 100\) \+ 1;[\s\S]*?panel\.css\('z-index', top_level_now\);/, 'a free associate joins the window z order');
-like($manager, qr/var host = \$\('#browser'\);[\s\S]*?host\.append\(this\);/, 'the associate is moved in with the windows');
-like($manager, qr/\(host\.length \? host : \$\(document\.body\)\)\.append\(clone\);/, 'a spawned associate joins them too');
-like($manager, qr/on\('click', '\.assistant_view', function \(e\) \{[\s\S]*?windowTiledBump\(panel\);/,
+like($assistant, qr/if \(typeof top_level_now != 'undefined'\) \{[\s\S]*?top_level_now = \(Number\(top_level_now\) \|\| 100\) \+ 1;[\s\S]*?panel\.css\('z-index', top_level_now\);/, 'a free associate joins the window z order');
+like($conversation, qr/var host = \$\('#browser'\);[\s\S]*?host\.append\(this\);/, 'the associate is moved in with the windows');
+like($conversation, qr/\(host\.length \? host : \$\(document\.body\)\)\.append\(clone\);/, 'a spawned associate joins them too');
+like($assistant, qr/function assistantPanelBarClick\(e\) \{[\s\S]*?windowTiledBump\(panel\);/,
 	'a press on its bar walks it to the foot of its pile');
-like($manager, qr/var tiled = \(typeof windowTiledSlot == 'function' && windowTiledSlot\(panel\) >= 0\);/,
+like($assistant, qr/var tiled = \(typeof windowTiledSlot == 'function' && windowTiledSlot\(panel\) >= 0\);/,
 	'opening an associate asks whether it is in a pile');
-like($manager, qr/if \(tiled && typeof windowTiledRelayout == 'function'\) \{ windowTiledRelayout\(windowTiledStackId\(panel\)\); \}/,
+like($assistant, qr/if \(tiled && typeof windowTiledRelayout == 'function'\) \{ windowTiledRelayout\(windowTiledStackId\(panel\)\); \}/,
 	'and a tiled one takes its place from the pile');
-like($manager, qr/if \(!tiled && typeof jawnosPanelPosSave == 'function'\)/,
+like($assistant, qr/if \(!tiled && typeof jawnosPanelPosSave == 'function'\)/,
 	'a tiled one does not overwrite its free place');
 
 # ----------------------------------------------- a half is remembered as a place
@@ -172,21 +174,21 @@ like($template, qr/data-appt-tint="yes"/,
 	'the bar takes the themed light and dark pair');
 like($template, qr/background-color:var\(--window, var\(--panel\)\);color:var\(--ink\)/,
 	'and falls back to the theme window surface');
-like($manager, qr/function assistantBarPaint\(panel\)/,
+like($conversation, qr/function assistantBarPaint\(panel\)/,
 	'the bar is painted from the app colour map');
-like($manager, qr/jawnos_app_colours[\s\S]*?\['help'\]/,
+like($conversation, qr/jawnos_app_colours[\s\S]*?\['help'\]/,
 	'from the Help window\'s own colour');
-like($manager, qr/setProperty\('--appt-dark', colours\.dark \|\| colours\.colour\)/,
+like($conversation, qr/setProperty\('--appt-dark', colours\.dark \|\| colours\.colour\)/,
 	'with the dark counterpart a window carries');
 like($template, qr/top:var\(--navbar_h, 36px\)/,
 	'the chat starts under the window bar');
 like($template, qr/class="navbar_buttons"/,
 	'the window controls sit in the window buttons strip');
-unlike($manager, qr/ui\.position\.left = Math\.max\(0, Math\.min\(ui\.position\.left/,
+unlike($conversation, qr/ui\.position\.left = Math\.max\(0, Math\.min\(ui\.position\.left/,
 	'the associate drag is not clamped to the glass');
-unlike($manager, qr/ui\.position\.top = Math\.max\(panelTopLimit\(\), Math\.min\(ui\.position\.top/,
+unlike($conversation, qr/ui\.position\.top = Math\.max\(panelTopLimit\(\), Math\.min\(ui\.position\.top/,
 	'nor held above the taskbar while moving');
-like($manager, qr/if \(d && d\.y < limit \+ 10\) \{ p\.css\(\{ 'top': limit \+ 'px' \}\); \}/,
+like($conversation, qr/if \(d && d\.y < limit \+ 10\) \{ p\.css\(\{ 'top': limit \+ 'px' \}\); \}/,
 	'a drop near the top snaps under the window line');
 like($app_back, qr/on\('touchend', '\.wind > \.top_navbar'/,
 	'the phone title-bar walk stays on window bars');
@@ -212,27 +214,57 @@ like($template, qr/&subs::icon_path\('close', ''\)/,
 	'and so does close');
 like($template, qr/class="window_control_icon"/,
 	'both ride the window control icon tile');
-like($manager, qr/on\('click', '\.assistant_minimize', function\(e\) \{/,
+like($assistant, qr/ctx\.on\(document, 'click', '\.assistant_minimize', assistantMinimizeClick\)/,
 	'minimize has its own press');
-like($manager, qr/\.assistant_header \.assistant_minimize/,
+like($assistant, qr/\.assistant_header \.assistant_minimize/,
 	'a press on minimize never begins a drag');
-like($manager, qr/assistant_minimize[\s\S]*?panel\.hide\(\);/,
+like($assistant, qr/function assistantMinimizeClick\(e\) \{[\s\S]*?panel\.hide\(\);/,
 	'minimize puts the panel away');
-like($manager, qr/on\('click', '\.assistant_minimize'[\s\S]*?panel\.hide\(\);[\s\S]*?jawnosAgentOpenForget\('guide:'/,
+like($assistant, qr/function assistantMinimizeClick\(e\) \{[\s\S]*?panel\.hide\(\);[\s\S]*?jawnosAgentOpenForget\('guide:'/,
 	'and does not make a reload reopen it');
-like($manager, qr/assistant_minimize[\s\S]*?assistant_config, \.assistant_confirm/,
+like($conversation, qr/assistant_minimize[\s\S]*?assistant_config, \.assistant_confirm/,
 	'the drag cancels on minimize as it does on close');
 
 # ----------------------------------------------- leaving the half keeps the size
-like($manager, qr/if \(!p\.attr\('free_dimensions'\) && dragFromTile\) \{/,
+like($conversation, qr/if \(!p\.attr\('free_dimensions'\) && dragFromTile\) \{/,
 	'a half drop keeps the free box this drag started with');
-like($manager, qr/free_dimensions[\s\S]*?'width': dragFromTile\.width, 'height': dragFromTile\.height/,
+like($conversation, qr/free_dimensions[\s\S]*?'width': dragFromTile\.width, 'height': dragFromTile\.height/,
 	'and it is the size the associate had before the half');
-like($manager, qr/if \(snapped == 'left' \|\| snapped == 'right'\) \{[\s\S]*?JSON\.parse\(p\.attr\('free_dimensions'\)/,
+like($conversation, qr/if \(snapped == 'left' \|\| snapped == 'right'\) \{[\s\S]*?JSON\.parse\(p\.attr\('free_dimensions'\)/,
 	'coming out of the half restores that free box');
 like($help, qr/minimize and close controls/,
 	'the agents topic names the window controls');
 like($help, qr/restoring the size it had before on the next drag-out/,
 	'and says the free size comes back');
+
+# ------------------------------------------- the associate is a classic chunk
+# The conversation is no longer part of the shell: it registers a factory and
+# every handler is bound through the tracked ctx, so a chunks refresh swaps it
+# without doubling a listener.
+my $chunk_all = $assistant . "\n" . $conversation;
+like($assistant, qr/jawnosChunkRegister\('assistant'/, 'the associate registers a chunk factory');
+like($assistant, qr/mount: function \(root, ctx, props, state\)/, 'the factory mounts with root, ctx, props and state');
+like($assistant, qr/function assistantBindHandlers\(ctx\)/, 'the handlers are bound in one ctx-aware pass');
+like($assistant, qr/ctx\.on\(document, 'click', '\.assistant_close'/, 'the close press goes through ctx');
+like($assistant, qr/ctx\.on\(document, 'mousedown pointerdown touchstart', '\.assistant_header/, 'the header drag guard goes through ctx');
+like($assistant, qr/ctx\.listen\(window, 'beforeunload', assistantThreadFlush\)/, 'the save flush listener goes through ctx');
+like($assistant, qr/assistantInitializer\(\);\n\t\treturn \{/, 'mount starts the initializer once');
+like($assistant, qr/destroy: function \(\)/, 'the instance exposes destroy()');
+unlike($chunk_all, qr/^\$\(document\)\.on/m, 'no delegated handler is bound at top level');
+unlike($chunk_all, qr/^\$\(function/m, 'no ready callback is registered at top level');
+unlike($chunk_all, qr/^window\.addEventListener/m, 'no native listener is bound at top level');
+unlike($chunk_all, qr/^setTimeout\(/m, 'no timer is started at top level');
+ok(!-e "$root/public/js/manager/manager/01_assistant_conversation.js", 'the old manager part path is gone');
+ok(-e "$root/public/js/chunks/assistant/01_conversation.js", 'the conversation lives in the chunk folder');
+
+# The maps and the lazy-loader stubs name the chunk and its cross-file callers.
+my $core = read_file("$root/lib/JawnOS/Manager/Core1_tables_hooks.pm");
+like($core, qr{/js/chunks/assistant\.js}, 'the chunk is a manager bundle entry');
+like($core, qr/assistant\s*=>\s*\[qw\(\/js\/chunks\/assistant\.js\)\]/, 'the assistant app names its chunk');
+like($core, qr/assistant\s*=>\s*\[qw\([^)]*assistantOpen[^)]*assistantOpenPanel[^)]*\)\]/, 'the entry stubs name the core callers');
+
+# The shell ready block asks the loader instead of starting the app itself.
+like($manager, qr/jawnosLoadApp\('assistant'/, 'the shell loads the chunk for a restored panel');
+unlike($manager, qr/^\s*assistantInitializer\(\);/m, 'the shell no longer calls the initializer unconditionally');
 
 done_testing();

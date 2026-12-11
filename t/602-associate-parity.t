@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/manager.js public/js/manager/help.js public/js/manager/page_agent.js
+# tests-for: public/js/chunks/assistant.js public/js/chunks/assistant/01_conversation.js public/js/manager/help.js public/js/manager/page_agent.js
 # covers:    The floating Guide associate is the Guide window's peer: the same
 #            /manager/help/act turn and the same helpDoAction tools, now with its
 #            own scope. Each panel sends its own topic and conversation, builds
@@ -18,8 +18,8 @@ use File::Slurp qw(read_file);
 use RepoSource qw(repo_root);
 
 my $root = repo_root();
-my $mgr   = read_file("$root/public/js/manager/manager.js");
-my $part  = read_file("$root/public/js/manager/manager/01_assistant_conversation.js");
+my $mgr   = read_file("$root/public/js/chunks/assistant.js");
+my $part  = read_file("$root/public/js/chunks/assistant/01_conversation.js");
 my $help  = read_file("$root/public/js/manager/help.js");
 my $page  = read_file("$root/public/js/manager/page_agent.js");
 

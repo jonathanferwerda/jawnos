@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/help.js public/js/manager/help/02_converse_coding_wiring.js public/js/manager/help/01_music_speech.js public/js/manager/manager.js public/js/manager/manager/01_assistant_conversation.js
+# tests-for: public/js/manager/help.js public/js/manager/help/02_converse_coding_wiring.js public/js/manager/help/01_music_speech.js public/js/chunks/assistant.js public/js/chunks/assistant/01_conversation.js
 # covers:    The Guide/Associate acting loop stops at the truth of an action, not
 #            after a fixed number of turns. helpDoAction hands every callback a
 #            result; the loop stops on a held write (staged), a verified
@@ -21,8 +21,8 @@ my $root    = repo_root();
 my $help    = read_file("$root/public/js/manager/help.js");
 my $wiring  = read_file("$root/public/js/manager/help/02_converse_coding_wiring.js");
 my $music   = read_file("$root/public/js/manager/help/01_music_speech.js");
-my $mgr     = read_file("$root/public/js/manager/manager.js");
-my $mgrpart = read_file("$root/public/js/manager/manager/01_assistant_conversation.js");
+my $mgr     = read_file("$root/public/js/chunks/assistant.js");
+my $mgrpart = read_file("$root/public/js/chunks/assistant/01_conversation.js");
 
 # ---------------------------------------------- helpDoAction's third result
 like( $help, qr/function \(obs, friendly, result\)/,

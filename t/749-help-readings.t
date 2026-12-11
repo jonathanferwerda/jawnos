@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Routes/manager_help.pm templates/apps/help.html.ep public/js/manager/help/04_lessons.js public/js/manager/manager/01_assistant_conversation.js perl/help/topics_devices.pl
+# tests-for: lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Routes/manager_help.pm templates/apps/help.html.ep public/js/manager/help/04_lessons.js public/js/chunks/assistant.js public/js/chunks/assistant/01_conversation.js perl/help/topics_devices.pl
 # covers:    A learned page read comes back with its row id; the Help window lists
 #            only active page reads with their source; and both the associate's
 #            "got it" line and the readings list forget one through the same
@@ -163,14 +163,15 @@ sub respond {
 
 # --- the window and the line carry the controls -----------------------------
 {
-	my $part = read_file(root() . '/public/js/manager/manager/01_assistant_conversation.js');
+	my $part = read_file(root() . '/public/js/chunks/assistant/01_conversation.js')
+		. "\n" . read_file(root() . '/public/js/chunks/assistant.js');
 	like($part, qr/associate_forget_reading/, 'the got-it line offers a forget control');
 	like($part, qr/data-uuid/, 'the control carries the row uuid');
 	like($part, qr{/manager/agent_tools/disable}, 'a press posts to the disable route');
 	like($part, qr/Forgotten — I will not read that again\./, 'a success replaces the line');
 	like($part, qr/\.attr\('role', 'button'\)/, 'the forget control is announced as a button');
 	like($part, qr/\.attr\('tabindex', '0'\)/, 'the forget control can be focused from the keyboard');
-	like($part, qr/on\('keydown', '\.associate_forget_reading'/, 'a key press activates the forget control');
+	like($part, qr/on\(document, 'keydown', '\.associate_forget_reading'/, 'a key press activates the forget control');
 
 	my $lessons = read_file(root() . '/public/js/manager/help/04_lessons.js');
 	like($lessons, qr/function helpReadingsLoad\(\)/, 'the panel has a readings loader');

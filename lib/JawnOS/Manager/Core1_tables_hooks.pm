@@ -133,6 +133,7 @@ our @manager_bundle_files = qw(
 	/js/manager/clothesline.js
 	/js/manager/dialog.js
 	/js/manager/manager.js
+	/js/chunks/assistant.js
 	/js/manager/mapengine.js
 	/js/manager/mapmarkers.js
 	/js/manager/artwork.js
@@ -254,6 +255,10 @@ our @manager_bundle_files = qw(
 # in one list and the loader executes each file only once. A file named here is
 # removed from the core bundle; anything not named stays core.
 our %manager_app_scripts = (
+	# The Guide's associate is a classic chunk: assistant.js registers a factory
+	# and the host mounts it, so an edit under public/js/chunks/ swaps in place
+	# instead of reloading the page. Its parts live in public/js/chunks/assistant/.
+	assistant       => [qw(/js/chunks/assistant.js)],
 	# Music's Audio drawer reuses the Studio's browser effect builders, so the
 	# rack works on the browser audio path too. Only that part is loaded, and
 	# only when the rack first has an effect on (see musicRackApply).
@@ -302,6 +307,10 @@ our %manager_app_scripts = (
 # installs a stub for each and the real definition replaces it when the chunk
 # loads. Keep this beside the map so a new lazy app is one edit, not two.
 our %manager_app_entry = (
+	# Core code reaches the associate before its chunk loads (the agents list,
+	# page mode, Help's own conversation, the Companion, a start-menu refresh).
+	# lazy.js installs a stub for each; the chunk's real definition replaces it.
+	assistant       => [qw(assistantOpen assistantAsk assistantAskFresh assistantOpenConversation assistantRestoreConversation assistantConversationOn assistantConversationListen assistantSpeak assistantIconInitializer assistantAppOpen assistantChatAdd assistantConfirmRequired assistantConfirmDeleteRequired assistantSpawn assistantTopicFor assistantConversation assistantLastUserLine assistantGrowInput assistantOpenPanel)],
 	synth           => [qw(pianoInit)],
 	studio          => [qw(studioInit)],
 	marker          => [qw(markerInit)],

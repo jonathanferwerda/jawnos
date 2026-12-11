@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/page_agent.js public/js/manager/manager.js public/js/manager/help.js lib/JawnOS/Controller/manager_help.pm perl/help.pl
+# tests-for: public/js/manager/page_agent.js public/js/manager/manager.js public/js/chunks/assistant.js public/js/manager/help.js lib/JawnOS/Controller/manager_help.pm perl/help.pl
 # covers:    The Guide's control agent. page_agent.js discovers image/icon controls
 #           with stable ids and hints, refuses an ambiguous name instead of
 #           pressing the first, and supports press, key, fill/type, select, focus,
@@ -34,7 +34,7 @@ subs::db_query('delete from guide_turn');
 
 my $root = root();
 my $page = read_file("$root/public/js/manager/page_agent.js");
-my $mgr  = read_file("$root/public/js/manager/manager.js");
+my $mgr  = read_file("$root/public/js/chunks/assistant.js");
 my $help = read_file("$root/public/js/manager/help.js");
 my $ctrl = read_file("$root/lib/JawnOS/Controller/manager_help.pm");
 my $hpl  = read_file("$root/perl/help.pl");

@@ -543,3 +543,11 @@ $(document).on('dblclick', 'input', function(i,e) {
 	s.val('');
 });
 
+// NFC is re-armed on a page interaction: a reader that was busy or a permission
+// prompt that arrived late gets another chance without a reload. This binding
+// used to ride in the associate's part, where it was never assistant code; it
+// belongs with the listener it calls.
+$(document).on('click dblclick mouseenter mouseleave keydown keyup change submit focus blur input', function(e) {
+	nfcListener();
+});
+

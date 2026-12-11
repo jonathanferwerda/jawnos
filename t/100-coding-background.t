@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Coding.pm perl/Coding.pl lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Routes/manager_misc11.pm jawn public/js/manager/coding.js public/js/manager/coding/ public/js/manager/agents.js public/js/manager/manager/01_assistant_conversation.js public/js/manager/windows/01_storage.js templates/apps/coding_chat.html.ep
+# tests-for: lib/JawnOS/Domain/Coding.pm perl/Coding.pl lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Routes/manager_misc11.pm jawn public/js/manager/coding.js public/js/manager/coding/ public/js/manager/agents.js public/js/chunks/assistant/01_conversation.js public/js/manager/windows/01_storage.js templates/apps/coding_chat.html.ep
 # covers:    the Coding agent as a background process - its own queue, the run
 #           record the panel reattaches to, the master that leaves it alone on a
 #           tree restart, and the browser's remembered panels.
@@ -433,7 +433,7 @@ like($agents_js, qr/jawnos_agents_open/, 'the browser remembers the open panels'
 like($agents_js, qr/function jawnosAgentOpenRestore\b/, 'and puts them back on load');
 like($agents_js, qr/function jawnosAgentOpenForget\b/, 'closing one forgets it');
 
-my $guide_js = source('public/js/manager/manager/01_assistant_conversation.js');
+my $guide_js = source('public/js/chunks/assistant/01_conversation.js');
 like($guide_js, qr/jawnosAgentOpenRemember\('guide:'/, 'a spawned guide associate is remembered');
 
 # --- an icon is not a picture -----------------------------------------------

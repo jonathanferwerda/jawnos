@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/help/02_converse_coding_wiring.js public/js/manager/manager/01_assistant_conversation.js public/js/manager/manager.js templates/manager.html.ep
+# tests-for: public/js/manager/help/02_converse_coding_wiring.js public/js/chunks/assistant.js public/js/chunks/assistant/01_conversation.js templates/manager.html.ep
 # covers:    A Help window's Guide conversation is named per window. The first
 #            Help window keeps 'help', so the memory and thread an install
 #            already has carries on; every further Help window gets
@@ -28,8 +28,8 @@ use RepoSource qw(repo_root);
 
 my $root   = repo_root();
 my $wiring = read_file("$root/public/js/manager/help/02_converse_coding_wiring.js");
-my $assoc  = read_file("$root/public/js/manager/manager/01_assistant_conversation.js");
-my $mgr    = read_file("$root/public/js/manager/manager.js");
+my $assoc  = read_file("$root/public/js/chunks/assistant/01_conversation.js");
+my $mgr    = read_file("$root/public/js/chunks/assistant.js");
 my $shell  = read_file("$root/templates/manager.html.ep");
 my $help_index = read_file("$root/public/js/manager/help.js");
 

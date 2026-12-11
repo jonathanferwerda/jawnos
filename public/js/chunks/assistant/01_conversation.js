@@ -76,7 +76,7 @@ function assistantTranscriptionService(panel) {
 function assistantConversationListen(panel, spoken) {
 	if (!assistantTalking(panel)) { return; }
 	var begin = function () {
-		setTimeout(function () {
+		assistantTimeout(function () {
 			if (!assistantTalking(panel)) { return; }
 			// The recorder path, unchanged: used when the Guide's role is not the
 			// phone's recogniser, and whenever that recogniser cannot start.
@@ -170,7 +170,7 @@ function assistantConversationListen(panel, spoken) {
 			panel.removeData('barge_noted');
 			var lead = Math.max(0, 1000 * secs - warm);
 			if (lead > 0) {
-				setTimeout(function () { if (assistantTalking(panel) && !barged_recently()) { begin(); } }, lead);
+				assistantTimeout(function () { if (assistantTalking(panel) && !barged_recently()) { begin(); } }, lead);
 			}
 			else if (!barged_recently()) { begin(); }
 		});
@@ -190,34 +190,6 @@ function assistantLastWords(panel) {
 	return '';
 }
 
-/* A breath mid-sentence is not a turn boundary. The recorder already waits
-   out a long quiet (1.7s) before ending a clip, but a thinking pause can
-   still outlast it: a segment that ends on a conjunction, a trailing comma
-   or a dangling preposition is held, the mic opens again at once, and the
-   next words join it before anything is submitted. Pure and conservative —
-   a complete imperative ("turn it on") never waits. */
-function thejawnSpeechIncomplete(text) {
-	var said = String(text || '').replace(/^\s+|\s+$/g, '');
-	if (!said) { return false; }
-	if (/[,…-]\s*$/.test(said)) { return true; }
-	var words = said.toLowerCase().replace(/[.!?]+$/, '').split(/\s+/);
-	var last = words[words.length - 1] || '';
-	var dangling = {
-		and: 1, or: 1, but: 1, so: 1, because: 1, when: 1, if: 1, then: 1,
-		that: 1, to: 1, of: 1, the: 1, a: 1, an: 1, with: 1, for: 1, about: 1
-	};
-	return !!dangling[last];
-}
-
-/* The variable hangover: with no provisional words yet, a breath is waited
-   out at the standing 1.7s; once the rolling transcription shows the
-   sentence is still going, the wait stretches to 2.6s, and a finished
-   sentence lets go promptly at 0.9s instead of dead time. */
-function thejawnQuietLimitMs(provisional) {
-	var said = String(provisional || '').replace(/^\s+|\s+$/g, '');
-	if (!said) { return 1700; }
-	return thejawnSpeechIncomplete(said) ? 2600 : 900;
-}
 
 function assistantConversationHeard(panel, text) {
 	if (!assistantTalking(panel)) { return; }
@@ -457,39 +429,6 @@ function assistantTeachElement(panel, el, desc) {
 	});
 }
 
-// The reading the Guide just learned can be forgotten from the same line. A
-// read moves nothing, so it was merged without a second press; this is the way
-// back out. A success rewrites the line and drops the control; a failure says
-// so and leaves the line alone.
-$(document).on('click', '.associate_forget_reading', function () {
-	var control = $(this);
-	var uuid = control.attr('data-uuid') || '';
-	if (!uuid) { return; }
-	var panel = control.closest('.assistant_view');
-	control.css('opacity', '.35');
-	$.post('/manager/agent_tools/disable', { uuid: uuid }, function (r) {
-		if (!r || !r.ok) {
-			control.css('opacity', '.6');
-			assistantChatAdd(panel, 'step', (r && r.error) || 'I could not forget that reading.');
-			return;
-		}
-		var forgotten = (typeof jawnosT === 'function') ? jawnosT('Forgotten — I will not read that again.') : 'Forgotten — I will not read that again.';
-		control.siblings('.chat_bubble').text(forgotten);
-		control.remove();
-	}).fail(function () {
-		control.css('opacity', '.6');
-		assistantChatAdd(panel, 'step', 'I could not forget that reading.');
-	});
-});
-
-// A span is not focusable on its own, so role and tabindex on the control make
-// it reachable with the keyboard; Enter or Space presses it like a button.
-$(document).on('keydown', '.associate_forget_reading', function (e) {
-	if (e.key === 'Enter' || e.key === ' ' || e.which === 13 || e.which === 32) {
-		e.preventDefault();
-		$(this).trigger('click');
-	}
-});
 
 // Dropped onto a control or a window (not a picture): ask the guide about it,
 // carrying the thread on so it remembers what came before.
@@ -513,53 +452,7 @@ function assistantHelpFor(panel, el) {
 	assistantGuideStep(panel, 0, null);
 }
 
-$(document).on('click', '.assistant_send', function () { assistantAsk($(this).closest('.assistant_view')); });
-$(document).on('input', '.assistant_question', function () {
-	var panel = $(this).closest('.assistant_view');
-	if (typeof assistantButtonLabel === 'function') { assistantButtonLabel(panel); }
-	if (typeof assistantGrowInput === 'function') { assistantGrowInput(this); }
-});
-$(function () { $('.assistant_view').each(function () { assistantButtonLabel($(this)); }); });
-$(document).on('keydown', '.assistant_question', function (e) {
-	if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); assistantAsk($(this).closest('.assistant_view')); }
-});
-$(document).on('click', '.assistant_new', function () { assistantSpawn($(this).closest('.assistant_view')); });
-// A spawned associate is nobody's layout: closing it removes it (manager.js),
-// and this delegated press also drops it from the browser's remembered panels
-// (agents.js). A close is not a delete - the thread stays on the server - so it
-// simply stops coming back on the next reload. manager.js may already have
-// detached the panel by the time this runs; the detached subtree keeps its
-// attributes, so closest() still names the conversation.
-$(document).on('click', '.assistant_close', function () {
-	var panel = $(this).closest('.assistant_view');
-	if (!panel.attr('spawned')) { return; }
-	var name = panel.attr('conversation');
-	if (!name) { return; }
-	if (typeof jawnosAgentOpenForget === 'function') { jawnosAgentOpenForget('guide:' + name); }
-});
-$(document).on('mousedown', '.assistant_view', function () {
-	var panel = $(this);
-	jawnos_assistant_last = panel;
-	if (typeof assistantRaise === 'function') { assistantRaise(panel); }
-});
-// A press on the bar of a tiled associate walks it to the foot of its pile,
-// exactly as a window's bar does. The chat itself and the bar's own controls
-// keep their own jobs.
-$(document).on('click', '.assistant_view', function (e) {
-	var panel = $(this);
-	if (typeof windowTiledSlot != 'function' || windowTiledSlot(panel) < 0) { return; }
-	if (!$(e.target).closest('.assistant_header').length) { return; }
-	if ($(e.target).closest('.assistant_anchor, .assistant_new, .assistant_close, .assistant_minimize, .assistant_config').length) { return; }
-	if (typeof windowTiledBump == 'function') { windowTiledBump(panel); }
-	if (typeof assistantRaise == 'function') { assistantRaise(panel); }
-});
-$(document).on('click', '#assistant', function () {
-	if (jawnos_assistant_dragging) { return; }
-	// wait out a second press: a double-press asks for the agents list (agents.js),
-	// and only a lone press should open the chat panel itself
-	clearTimeout(jawnos_assistant_click_timer);
-	jawnos_assistant_click_timer = setTimeout(function () { assistantOpen(); }, 260);
-});
+
 
 // Another associate: a clone of an open one, with its own conversation name and
 // thread. Spawned panels are taken away by their close; the taskbar's own stays.
@@ -936,7 +829,7 @@ function assistantDropFlash(el) {
 	if (!el) { return; }
 	var $e = $(el);
 	$e.addClass('assistant_drop_flash');
-	setTimeout(function () { $e.removeClass('assistant_drop_flash'); }, 1900);
+	assistantTimeout(function () { $e.removeClass('assistant_drop_flash'); }, 1900);
 }
 
 // The assistant's own button rides in the start menu, which the socket fetches
@@ -972,7 +865,7 @@ function assistantIconInitializer() {
 			  assistantDropHighlight(assistantElementAt(p.clientX, p.clientY));
 			},
 			stop: function(p,ui) {
-			setTimeout(function () { jawnos_assistant_dragging = false; }, 0);
+			assistantTimeout(function () { jawnos_assistant_dragging = false; }, 0);
 			$(this).css('opacity', '1');
 			
 			// 2. The same element the live highlight named, so the drop lands where
@@ -1065,21 +958,5 @@ function assistantIconInitializer() {
 	});
 }
 
-// The taskbar rebuilds its pins whenever the order changes, so re-arm the
-// assistant's drag each time it lays them out (a pinned assistant is a
-// .taskbar_pin with sel="#start_menu #assistant").
-$(function () {
-	if (typeof jawnosTaskbarOrderApply == 'function') {
-		var base = jawnosTaskbarOrderApply;
-		jawnosTaskbarOrderApply = function () {
-			var r = base.apply(this, arguments);
-			assistantIconInitializer();
-			return r;
-		};
-	}
-});
 
-$(document).on('click dblclick mouseenter mouseleave keydown keyup change submit focus blur input', function(e) {
-	nfcListener();
-});
 

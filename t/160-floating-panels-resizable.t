@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/manager.js public/js/manager/manager/01_assistant_conversation.js public/js/manager/agents.js public/js/manager/coding/02_panels.js public/js/manager/keyboard.js perl/help/topics_functions.pl perl/help/topics_features.pl perl/help/topics_devices.pl templates/manager.html.ep public/css/manager.css
+# tests-for: public/js/manager/manager.js public/js/chunks/assistant.js public/js/chunks/assistant/01_conversation.js public/js/manager/agents.js public/js/manager/coding/02_panels.js public/js/manager/keyboard.js perl/help/topics_functions.pl perl/help/topics_features.pl perl/help/topics_devices.pl templates/manager.html.ep public/css/manager.css
 # covers:    The floating panels - the dock's keyboard panels, the floating soft
 #            keyboard, the Guide associate, the Coding agent and the Agents list
 #            - are all sized by their edge or corner, and the size they were
@@ -25,8 +25,13 @@ use RepoSource;
 use File::Slurp qw(read_file);
 
 my $root = repo_root();
-my $manager = js_source('public/js/manager/manager.js');
-my $guide = js_source('public/js/manager/manager/01_assistant_conversation.js');
+my $manager_core = js_source('public/js/manager/manager.js');
+my $assistant_chunk = js_source('public/js/chunks/assistant.js');
+my $conversation_chunk = js_source('public/js/chunks/assistant/01_conversation.js');
+# The associate moved out of manager.js; these tests still read the whole
+# picture (shell helpers plus the chunk), so a path move does not hide a fact.
+my $manager = $manager_core . "\n" . $assistant_chunk . "\n" . $conversation_chunk;
+my $guide = $assistant_chunk . "\n" . $conversation_chunk;
 my $agents = js_source('public/js/manager/agents.js');
 my $coding = js_source('public/js/manager/coding/02_panels.js');
 my $keyboard = js_source('public/js/manager/keyboard.js');
@@ -148,7 +153,7 @@ like($manager_css, qr/\.assistant_view \{[^}]*max-width: 100%/, 'a small screen 
 like($manager_css, qr/\.assistant_view \{[^}]*box-sizing: border-box/, 'the border is counted in that size');
 like($manager, qr/function assistantRaise\(panel\)/, 'the raise helper exists');
 like($manager, qr/panel\.css\('z-index', \+\+jawnos_assistant_top\);/, 'a page without the window order still has the old fallback');
-like($guide, qr/\.on\('mousedown', '\.assistant_view'/, 'a press on an associate is the raise');
+like($guide, qr/on\(document, 'mousedown', '\.assistant_view'/, 'a press on an associate is the raise');
 like($guide, qr/assistantRaise\(panel\)/, 'the press raises the panel over the others');
 like($manager, qr/function assistantGrowInput\(input\)/, 'the composer grow helper exists');
 like($manager, qr/var max = Math\.max\(one, line \* 5 \+ pad \+ border\);/, 'the composer grows to five lines at most');

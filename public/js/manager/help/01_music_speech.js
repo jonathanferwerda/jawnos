@@ -137,6 +137,36 @@ function helpAsk(el) {
 // pipeline turn it into words. In a conversation the clip ends itself once
 // speech has been heard and the room falls quiet, so nobody has to press Stop
 // between turns.
+/* A breath mid-sentence is not a turn boundary. The recorder already waits
+   out a long quiet (1.7s) before ending a clip, but a thinking pause can
+   still outlast it: a segment that ends on a conjunction, a trailing comma
+   or a dangling preposition is held, the mic opens again at once, and the
+   next words join it before anything is submitted. Pure and conservative —
+   a complete imperative ("turn it on") never waits. The associate's chunk
+   uses the same rule, so it lives with the speech engine, not one caller. */
+function thejawnSpeechIncomplete(text) {
+	var said = String(text || '').replace(/^\s+|\s+$/g, '');
+	if (!said) { return false; }
+	if (/[…,-]\s*$/.test(said)) { return true; }
+	var words = said.toLowerCase().replace(/[.!?]+$/, '').split(/\s+/);
+	var last = words[words.length - 1] || '';
+	var dangling = {
+		and: 1, or: 1, but: 1, so: 1, because: 1, when: 1, if: 1, then: 1,
+		that: 1, to: 1, of: 1, the: 1, a: 1, an: 1, with: 1, for: 1, about: 1
+	};
+	return !!dangling[last];
+}
+
+/* The variable hangover: with no provisional words yet, a breath is waited
+   out at the standing 1.7s; once the rolling transcription shows the
+   sentence is still going, the wait stretches to 2.6s, and a finished
+   sentence lets go promptly at 0.9s instead of dead time. */
+function thejawnQuietLimitMs(provisional) {
+	var said = String(provisional || '').replace(/^\s+|\s+$/g, '');
+	if (!said) { return 1700; }
+	return thejawnSpeechIncomplete(said) ? 2600 : 900;
+}
+
 var jawn_clip = { recorder: null, chunks: [], pcm: [], pcm_rate: 0, listening: false, cb: null, discard: false, meter: null, maxtimer: null, audioctx: null, owner: null };
 
 function jawnClipListening() { return jawn_clip.listening; }

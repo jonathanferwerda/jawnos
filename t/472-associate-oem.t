@@ -1,4 +1,4 @@
-# tests-for: templates/manager.html.ep public/js/manager/manager/01_assistant_conversation.js perl/help/topics_mail.pl perl/help/topics_devices.pl
+# tests-for: templates/manager.html.ep public/js/chunks/assistant/01_conversation.js perl/help/topics_mail.pl perl/help/topics_devices.pl
 # covers:    The Guide's floating associate makes the same microphone choice as
 #           the Guide's main composer: when the Guide's transcription role
 #           resolves to android:oem and the WebView carries the app bridge, the
@@ -36,7 +36,7 @@ unlike($manager,
 	'the attribute is the resolved service, never a hard-coded OEM value');
 
 # ------------------------------------------------------------ the JavaScript shape
-my $assoc = read_file("$root/public/js/manager/manager/01_assistant_conversation.js");
+my $assoc = read_file("$root/public/js/chunks/assistant/01_conversation.js");
 
 like($assoc, qr/function assistantTranscriptionService\(panel\)[\s\S]*?data-transcribe-service/,
 	'the associate reads its rendered transcription service');
@@ -100,6 +100,9 @@ ctx.jawnSpeechOemReady = function (service) { return ctx.__ready && service === 
 ctx.jawnSpeechOemStart = function (owner) { if (!ctx.__start) { return false; } ctx.__startedWith = owner; return true; };
 ctx.jawnSpeechOemStop = function (owner) { ctx.__stopped = owner; };
 ctx.jawnClipListen = function (opts) { ctx.__recorder += 1; ctx.__recorderOpts = opts; return true; };
+// the chunk's ctx-aware timer helper lives in the index; the harness runs the
+// conversation part alone, so give it the same synchronous stand-in.
+ctx.assistantTimeout = function (fn) { return ctx.setTimeout(fn); };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(path, 'utf8'), ctx);
 
@@ -166,7 +169,7 @@ process.exit(fail ? 1 : 0);
 JS
 	close $fh;
 
-	my $out = `$node "$harness" "$root/public/js/manager/manager/01_assistant_conversation.js" 2>&1`;
+	my $out = `$node "$harness" "$root/public/js/chunks/assistant/01_conversation.js" 2>&1`;
 	my $status = $? >> 8;
 	my @lines = grep { /^(?:ok|FAIL)\s/ } split /\n/, $out;
 	ok(scalar @lines >= 9, 'the associate OEM harness ran') or diag($out);

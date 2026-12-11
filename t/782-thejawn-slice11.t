@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/manager/01_assistant_conversation.js public/js/manager/help/01_music_speech.js public/js/manager/help/02_converse_coding_wiring.js lib/JawnOS/Controller/manager_help.pm
+# tests-for: public/js/chunks/assistant/01_conversation.js public/js/manager/help/01_music_speech.js public/js/manager/help/02_converse_coding_wiring.js lib/JawnOS/Controller/manager_help.pm
 # covers:    Slice 11 of the personality roadmap: the continuation merge in
 #             the Help window's converse loop too, rolling provisional
 #             transcription while still listening (snapshots to the listen
@@ -20,7 +20,7 @@ use File::Temp qw(tempfile);
 use JawnOSTest;
 
 my $root = JawnOSTest::root();
-my $converse  = read_file("$root/public/js/manager/manager/01_assistant_conversation.js");
+my $converse  = read_file("$root/public/js/chunks/assistant/01_conversation.js");
 my $recorder  = read_file("$root/public/js/manager/help/01_music_speech.js");
 my $wiring    = read_file("$root/public/js/manager/help/02_converse_coding_wiring.js");
 my $help_ctl  = read_file("$root/lib/JawnOS/Controller/manager_help.pm");
@@ -42,7 +42,7 @@ like($converse, qr/barged_at/, 'barge-in is stamped on the panel');
 like($converse, qr/I heard you/, 'a barge-in is noted in the chat');
 like($converse, qr/barged_recently\(\)/, 'the scheduled re-listen stands down after a barge');
 like($converse, qr/Math\.min\(1800/, 'the mic opens up to 1.8s before the estimated end');
-like($converse, qr/^function thejawnQuietLimitMs\s*\(/m, 'the quiet-limit helper is top-level');
+like($recorder, qr/^function thejawnQuietLimitMs\s*\(/m, 'the quiet-limit helper lives with the speech engine');
 
 # ------------------------------------------------------------- pure helpers
 my $node = `command -v node 2>/dev/null`;
@@ -86,9 +86,9 @@ JS
 	my ($ch, $checker) = tempfile(SUFFIX => '.js', UNLINK => 1);
 	print $ch $check;
 	close $ch;
-	my $out = `$node "$checker" "$root/public/js/manager/manager/01_assistant_conversation.js" 2>&1`;
+	my $out = `$node "$checker" "$root/public/js/manager/help/01_music_speech.js" 2>&1`;
 	is($? >> 8, 0, 'the variable hangover follows the provisional words') or diag($out);
-	for my $file (qw(public/js/manager/manager/01_assistant_conversation.js public/js/manager/help/01_music_speech.js public/js/manager/help/02_converse_coding_wiring.js)) {
+	for my $file (qw(public/js/chunks/assistant/01_conversation.js public/js/manager/help/01_music_speech.js public/js/manager/help/02_converse_coding_wiring.js)) {
 		my $syn_out = `$node --check "$root/$file" 2>&1`;
 		is($? >> 8, 0, 'node --check parses ' . $file) or diag($syn_out);
 	}

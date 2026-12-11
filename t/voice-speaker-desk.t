@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/VoicePrint.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc10.pm lib/JawnOS/Controller/manager_help.pm public/js/manager/help.js public/js/manager/soft_keyboard/01_scroll_dictate.js public/js/manager/help/01_music_speech.js public/js/manager/help/02_converse_coding_wiring.js public/js/manager/manager.js
+# tests-for: lib/JawnOS/Domain/VoicePrint.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc10.pm lib/JawnOS/Controller/manager_help.pm public/js/manager/help.js public/js/manager/soft_keyboard/01_scroll_dictate.js public/js/manager/help/01_music_speech.js public/js/manager/help/02_converse_coding_wiring.js public/js/chunks/assistant.js
 # covers:    The desktop/dictation microphone measures the same speaker as the
 #            watch: /manager/dictate embeds the prosody WAV in its child, matches
 #            in the parent and returns the match hash as `speaker`; the Guide and
@@ -156,7 +156,7 @@ like($wire, qr/\(run && run\.speaker\) \|\| jawnos_help_turn_speaker/, 'and read
 like($wire, qr/data\.speaker = JSON\.stringify\(speaker\)/, 'and sends it to help/act');
 like($wire, qr/helpAgentStep\(n \+ 1, \{[^}]*speaker: speaker/, 'through every step');
 
-my $mgr = read_file("$root/public/js/manager/manager.js");
+my $mgr = read_file("$root/public/js/chunks/assistant.js");
 like($mgr, qr/function assistantGuideStep\(panel, n, run\)/,
 	'the associate step keeps its run signature');
 like($mgr, qr/panel\.data\('turn_speaker'\)/, 'and reads the hint from the panel');

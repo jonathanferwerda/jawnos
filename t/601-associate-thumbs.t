@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/manager.js
+# tests-for: public/js/chunks/assistant.js
 # covers:    The floating Guide associate answers through assistantGuideAnswer,
 #            which adds the same good/or-not pair the Help window puts under its
 #            replies. The bar names the question, the answer and the server's
@@ -17,7 +17,7 @@ use File::Slurp qw(read_file);
 use RepoSource qw(repo_root);
 
 my $root = repo_root();
-my $manager = read_file("$root/public/js/manager/manager.js");
+my $manager = read_file("$root/public/js/chunks/assistant.js");
 
 like( $manager, qr/function assistantGuideAnswer\(panel, text, turn, question\)/,
 	'there is one associate answer helper that takes the turn and the question' );
