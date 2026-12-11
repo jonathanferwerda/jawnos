@@ -179,18 +179,22 @@ sub clothesline_self_test {
 	};
 	my $head_rate = $rate->('head');
 	my $tail_rate = $rate->('tail');
-	my $verdict = 'helpful';
+	# The head's accuracy is the share of the head pills the person opened that
+	# were taken within ten minutes. The user's bar: under 80% is not helping,
+	# and the target is 90% or more. More opens from the alphabetical rest than
+	# from the head is not helpful whatever the rate says.
+	my $verdict = 'on_target';
 	if ($total < 8) {
 		$verdict = 'too_little';
 	}
 	elsif ($count{'tail'}{'opens'} > $count{'head'}{'opens'}) {
 		$verdict = 'tail_more';
 	}
-	elsif (defined $head_rate && defined $tail_rate && $head_rate + 10 < $tail_rate) {
-		$verdict = 'tail_taken_more';
+	elsif (!defined $head_rate || $head_rate < 80) {
+		$verdict = 'not_helpful';
 	}
-	elsif ($count{'head'}{'opens'} >= 8 && (!defined $head_rate || $head_rate < 50)) {
-		$verdict = 'head_not_taken';
+	elsif ($head_rate < 90) {
+		$verdict = 'below_target';
 	}
 	my $settings = eval { &clothesline_anticipatory_settings() } || {};
 	return {
@@ -201,6 +205,9 @@ sub clothesline_self_test {
 		head => { %{ $count{'head'} }, rate => $head_rate },
 		tail => { %{ $count{'tail'} }, rate => $tail_rate },
 		head_share => ($total ? int($count{'head'}{'opens'} / $total * 100 + 0.5) : undef),
+		accuracy => $head_rate,
+		target => 90,
+		threshold => 80,
 		verdict => $verdict,
 		anticipatory_on => ($settings->{'on'} ? 1 : 0),
 	};
@@ -381,7 +388,7 @@ sub hang_to_dry {
 			$daily = &clothesline_daily_hours();
 			my $anticipation = &clothesline_sequence_anticipate($daily, $server_time, limit => 40,
 				next_wave => ($anticipatory->{'next_wave'} ? 1 : 0));
-			$anticipated = $anticipation->{'list'} || [];
+			$anticipated = &clothesline_anticipatory_habits($anticipation->{'list'} || [], $daily, rhythms_only => 1);
 			$head_wave = $anticipation->{'current_wave'};
 			# The anticipate step already sets a running step at the place the
 			# routine usually stops it. Only a session the sequence does not name at
@@ -848,13 +855,17 @@ sub clothesline_anticipatory_phases {
 
 # The habits one day's shape leaves out. The routine is read from the one day
 # most like the others, so a step that happens most days but not on that day is
-# invisible - the yogurt at noon the chosen day happened to miss. A habit is a
-# step the person starts and stops themselves, due today, and seen on five of
-# the last fourteen days - most days, not every other week. It is placed by its
-# own hour, in the routine of the step it falls before, so the day still reads
-# in its own order.
+# invisible - the yogurt at noon the chosen day happened to miss. A daily habit
+# is a step the person starts and stops themselves, due today, and seen on five
+# of the last fourteen days. A weekly or monthly step is a rhythm instead: a
+# cadence of five days or longer, due today, seen at least twice, and not stale
+# (the scan has already dropped a rhythm unseen for its own span). Either is
+# placed by its own hour, in the routine of the step it falls before, so the day
+# still reads in its own order. A one-off is never a habit. A caller may ask for
+# rhythms only (the rail's head), leaving the daily habits to the settings week
+# that shows the whole learned day.
 sub clothesline_anticipatory_habits {
-	my ($rows, $scan) = @_;
+	my ($rows, $scan, %opt) = @_;
 	$rows = [] unless ref $rows eq 'ARRAY';
 	my $apps = (ref $scan eq 'HASH' && ref $scan->{'apps'} eq 'HASH') ? $scan->{'apps'} : {};
 	my %have = map { $_->{'app'} => 1 } grep { ref $_ eq 'HASH' && defined $_->{'app'} } @{$rows};
@@ -865,7 +876,15 @@ sub clothesline_anticipatory_habits {
 		next unless ref $row eq 'HASH';
 		next unless $row->{'due'};
 		next unless defined $row->{'hour'} && $row->{'hour'} =~ /^\d+$/;
-		next unless ($row->{'recent_days'} || 0) >= 5;
+		my $recent = $row->{'recent_days'} || 0;
+		my $cadence = $row->{'cadence'} || 1;
+		my $daily_habit = $recent >= 5;
+		# A weekly or monthly rhythm is a cadence of five days or longer. An
+		# every-other-day bathroom task is not the weekly/monthly step the line
+		# was missing, and the rail asks for rhythms only so its head stays the
+		# routine in hand rather than every habit the chosen day missed.
+		my $rhythm = $cadence >= 5 && ($row->{'days'} || 0) >= 2;
+		next unless $opt{'rhythms_only'} ? $rhythm : ($daily_habit || $rhythm);
 		# the line is a public surface: a private app and a caller's number are not
 		# habits, however often they happen
 		next if &clothesline_app_off_line($app);

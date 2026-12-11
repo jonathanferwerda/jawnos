@@ -31,7 +31,9 @@
 #            by their hour, a typed find box and a routine picker to add a pill,
 #            Reset to learned to put the day back, and the near two months read
 #            once for all seven. An appointment still in the future is not a
-#            step the day has taken.
+#            step the day has taken. A one-off is not a routine step, a weekly
+#            or monthly step is offered on its due day, and an every-other-day
+#            task or a stale rhythm is not.
 
 use strict;
 use warnings;
@@ -1002,6 +1004,7 @@ like($hang, qr/if \(\$cl->\{'hidden'\}\)/, 'a removed pill never hangs');
 like($hang, qr/clothesline_anticipation_apply/, 'the head honours the anticipatory say');
 like($hang, qr/clothesline_schedule_renew\(\$cl, \$server_time\)/, 'an expired phrase is read again');
 like($hang, qr/clothesline_sequence_anticipate\(\$daily/, 'the rail hangs the anticipatory head');
+like($hang, qr/clothesline_anticipatory_habits\(.*rhythms_only => 1/, 'the rail adds weekly/monthly rhythms, not every daily habit');
 like($hang, qr/clothesline_line_order/, 'the head leads and the tail is alphabetised');
 like($hang, qr/clothesline_slot_wears\(\$cl, \\\@slot\)/, 'the tail asks the app\'s own registration');
 like($hang, qr/clothesline_slot_now\(\$server_time\)/, 'the registration is read through the house-clock slot');
@@ -1396,6 +1399,47 @@ my $day_scan = subs::clothesline_routine_scan(\@day_shift, JawnOSTest::ts(2026, 
 	window_days => 60, session_days => 14);
 is($day_scan->{'start_app'}, 'day1', 'the day-shift week keeps the day-shift opener');
 is($day_scan->{'profile'}{'start_app'}, 'day1', 'and its own shape');
+
+# A one-off is not due, and a stale every-other-day step is not a rhythm. A
+# monthly step keeps its usual hour from the wider window.
+my @habit_rows;
+for my $day (1 .. 14) {
+	push @habit_rows, row('daily_habit', JawnOSTest::ts(2026, 11, $day, 9, 0));
+}
+push @habit_rows, row('oneoff_habit', JawnOSTest::ts(2026, 11, 8, 15, 0));
+push @habit_rows, row('monthly_habit', JawnOSTest::ts(2026, 10, 1, 14, 0));
+push @habit_rows, row('monthly_habit', JawnOSTest::ts(2026, 10, 29, 14, 0));
+push @habit_rows, row('stale_every2', JawnOSTest::ts(2026, 10, 6, 10, 0));
+push @habit_rows, row('stale_every2', JawnOSTest::ts(2026, 10, 8, 10, 0));
+my $habit_scan = subs::clothesline_routine_scan(\@habit_rows, JawnOSTest::ts(2026, 11, 15, 12, 0),
+	pause => 6 * 3600 * 1000, window_days => 60, session_days => 14);
+is($habit_scan->{'apps'}{'oneoff_habit'}{'due'}, 0, 'a one-off is not a routine step');
+is($habit_scan->{'apps'}{'monthly_habit'}{'hour'}, 14, 'a monthly step keeps its hour from the wider window');
+is($habit_scan->{'apps'}{'monthly_habit'}{'days'}, 2, 'and its two sightings');
+is($habit_scan->{'apps'}{'stale_every2'}{'due'}, 0, 'a rhythm unseen for its own span is stale');
+
+# A weekly and a monthly step due today are added to the learned day; a daily
+# habit and an every-other-day task are not the rail's rhythm.
+my $rhythm_scan = { apps => {
+	daily_in_row => { due => 1, hour => 9, recent_days => 14, days => 14, cadence => 1 },
+	daily_missed => { due => 1, hour => 10, recent_days => 10, days => 14, cadence => 1 },
+	every2 => { due => 1, hour => 12, recent_days => 2, days => 10, cadence => 2 },
+	weekly => { due => 1, hour => 16, recent_days => 1, days => 6, cadence => 7 },
+	monthly => { due => 1, hour => 14, recent_days => 0, days => 2, cadence => 28 },
+	oneoff => { due => 1, hour => 11, recent_days => 0, days => 1, cadence => 1 },
+} };
+my $rhythm_rows = [ { app => 'daily_in_row', wave => 0 } ];
+my $all_habits = subs::clothesline_anticipatory_habits($rhythm_rows, $rhythm_scan);
+my %all_have = map { $_->{'app'} => 1 } @{$all_habits};
+ok($all_have{'daily_missed'}, 'the settings week adds a daily habit the day missed');
+ok($all_have{'weekly'}, 'and a weekly step due today');
+ok($all_have{'monthly'}, 'and a monthly step due today');
+ok(!$all_have{'every2'}, 'an every-other-day task is not a weekly/monthly rhythm');
+ok(!$all_have{'oneoff'}, 'and a one-off is never a habit');
+my $rail_habits = subs::clothesline_anticipatory_habits($rhythm_rows, $rhythm_scan, rhythms_only => 1);
+my %rail_have = map { $_->{'app'} => 1 } @{$rail_habits};
+ok(!$rail_have{'daily_missed'}, 'the rail leaves the daily habits to the settings week');
+ok($rail_have{'weekly'} && $rail_have{'monthly'}, 'but keeps the weekly and monthly rhythms');
 
 # A rare shape's canonical day is a completed one. Today's partial session is
 # not a day to learn from: when the selected shape has no completed day in the

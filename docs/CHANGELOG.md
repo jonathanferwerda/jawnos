@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5357 - clothesline: aim the head at 90% and drop its noise
 - v0.1.5356 - Loader: map the incremental semantic helpers
 - Voice funnel: house slang aliases and a bounded typo fallback
 - v0.1.5355 - Docs: plan a source-code index for the Coding agent (Phase 6)

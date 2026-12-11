@@ -11,14 +11,14 @@
 	<p class="clothes_selftest_verdict">
 	<% if ($verdict eq 'tail_more') { %>
 		<%= &subs::ui('The alphabetical rest is opened more than the anticipatory head. The head is on, but it is not what you are reaching for; consider turning it off.') %>
-	<% } elsif ($verdict eq 'tail_taken_more') { %>
-		<%= &subs::ui('The head is opened, but the alphabetical rest is taken more often. Its order may not be helping; consider turning the head off.') %>
-	<% } elsif ($verdict eq 'head_not_taken') { %>
-		<%= &subs::ui("The head's pills are opened but rarely taken. Its order may not be helping; consider turning the head off.") %>
+	<% } elsif ($verdict eq 'not_helpful') { %>
+		<%= &subs::ui("The head's accuracy is below 80%, so it is not helping. Consider turning it off.") %>
+	<% } elsif ($verdict eq 'below_target') { %>
+		<%= &subs::ui('The head is helping, but its accuracy is below the 90% target.') %>
 	<% } elsif ($verdict eq 'too_little') { %>
 		<%= &subs::ui('Not enough pill opens in the last two weeks to judge the head yet.') %>
 	<% } else { %>
-		<%= &subs::ui('The anticipatory head is leading: its pills are opened at least as often as the alphabetical rest, and taken at a similar rate.') %>
+		<%= &subs::ui('The head is on target: 90% or more of its opened pills were taken.') %>
 	<% } %>
 	</p>
 	<% if (!$st->{'anticipatory_on'}) { %>
@@ -32,6 +32,7 @@
 		</tbody>
 	</table>
 	<p class="cfg-note"><%= &subs::ui('The self-test reads the pills opened in the last two weeks and whether a press of that app followed within ten minutes.') %></p>
+	<p class="cfg-note"><%= &subs::ui("Accuracy is the share of the head's opened pills that were taken. The target is 90% or more; below 80% is not helpful.") %></p>
 <% } %>
 <p class="cfg-note"><%= &subs::ui('The week below is this week, drawn as the routines each day runs - the morning, the midday, the afternoon and the evening. Drop a pill from a routine, or add one; a day you change keeps that list until you reset it to the learned routine.') %></p>
 <select id="clothes_apps" multiple style="display:none;">

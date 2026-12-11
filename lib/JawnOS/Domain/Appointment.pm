@@ -2291,9 +2291,11 @@ sub clothesline_routine_scan {
 		$offered{$wd}++;
 	}
 
-	my (%app_days, %hour_days, %recent_days);
+	my (%app_days, %hour_days, %recent_days, %last_seen);
 	foreach my $r ( @completed ) {
-		$app_days{$r->{'app'}}->{&clothesline_day_index($r->{'ms'})} = 1;
+		my $app = $r->{'app'};
+		$app_days{$app}->{&clothesline_day_index($r->{'ms'})} = 1;
+		$last_seen{$app} = $r->{'ms'} if !defined $last_seen{$app} || $r->{'ms'} > $last_seen{$app};
 	}
 	foreach my $r ( @recent_completed ) {
 		my @t = localtime(int($r->{'ms'} / 1000));
@@ -2306,6 +2308,13 @@ sub clothesline_routine_scan {
 		foreach my $h ( keys %{$hour_days{$app} || {}} ) {
 			my $c = scalar keys %{$hour_days{$app}->{$h}};
 			if ($c > $best_days) { ($best_hour, $best_days) = ($h, $c); }
+		}
+		# A monthly step may not have happened in the recent fortnight, so its
+		# usual hour is read from its last sighting in the wider window. A recent
+		# hour still wins when there is one.
+		if (!defined $best_hour && defined $last_seen{$app}) {
+			my @t = localtime(int($last_seen{$app} / 1000));
+			($best_hour, $best_days) = ($t[2], 1);
 		}
 		my $days = scalar keys %{$app_days{$app}};
 		# A weekday habit is read from how often each weekday was offered: a
@@ -2369,11 +2378,20 @@ sub clothesline_routine_scan {
 				}
 			}
 		}
+		# A one-off is not a routine step, and a rare rhythm that has not been seen
+		# for its own span is stale. Both are noise in the head.
+		if ($days < 2) {
+			$due = 0;
+		}
+		elsif ($cadence >= 2 && $due) {
+			my $grace = ($cadence > 14 ? $cadence : 14) * 2;
+			$due = 0 if !defined $last_seen{$app} || $last_seen{$app} < $now - ($grace * 86400 * 1000);
+		}
 		# how many of the last two weeks the step happened on, which is what tells
 		# a habit apart from a thing done once in a while
 		$apps->{$app} = { hour => $best_hour, hour_days => $best_days, days => $days,
 			recent_days => scalar keys %{ $recent_days{$app} || {} },
-			due => $due, cadence => $cadence };
+			due => $due, cadence => $cadence, last_seen => $last_seen{$app} };
 		# the middle length, so one runaway session does not stretch the step
 		if (ref $lengths{$app} eq 'ARRAY' && @{$lengths{$app}}) {
 			my @sorted = sort { $a <=> $b } @{$lengths{$app}};

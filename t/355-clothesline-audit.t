@@ -153,6 +153,8 @@ like($out, qr/^night window 22:00->08:00 over 2 rest\(s\)/m,
 	'and the learned night window is printed');
 like($out, qr/^\s+head now: /m, 'the newest day carries the rail head');
 like($out, qr/liveness: none \(no retained sockets\)/, 'empty sockets are reported as no liveness');
+like($out, qr/^== SELF-TEST$/m, 'it prints the self-test section');
+like($out, qr/target 90%/, 'with the 90% target');
 like($out, qr/^== OPENS$/m, 'it prints the opens section');
 like($out, qr/2 open\(s\), 1 became a press within 10 min \(50%\)/, 'the shown-to-taken rate is printed');
 like($out, qr/rank1\s+1 open\(s\)\s+100% taken/, 'a rank-1 open that was taken');
@@ -207,6 +209,8 @@ is($j->{'days'}[1]{'state'}, 'closed', 'the middle day closed at its night');
 is($j->{'days'}[2]{'state'}, 'resting', 'the newest day is resting at its night');
 ok($j->{'days'}[2]{'rest'}, 'the newest day names the rest that opened it');
 ok($j->{'days'}[2]{'head'}, 'and only the newest day carries a head');
+is($j->{'self_test'}{'target'}, 90, 'the self-test target is in the structure');
+is($j->{'self_test'}{'verdict'}, 'too_little', 'and its too-little verdict');
 is($j->{'opens'}{'known'}, 1, 'the opens table is known');
 is($j->{'opens'}{'total'}, 2, 'both opens are in the structure');
 is($j->{'opens'}{'taken'}, 1, 'one became a press');

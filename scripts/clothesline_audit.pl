@@ -98,8 +98,10 @@ my $live_devices = $live ? scalar(keys %{ $live->{'devices'} }) : 0;
 my %opt = (window_days => $window_days, session_days => $session_days);
 my $model = &subs::clothesline_day_segments($rows, $live, $now, %opt);
 my $scan = &subs::clothesline_routine_scan($rows, $now, live => $live, %opt);
+my $self_test = eval { &subs::clothesline_self_test($days) } || { ok => 0, days => $days, error => 'self-test' };
 my $anticipation = &subs::clothesline_sequence_anticipate($scan, $now, limit => 8);
-my $head = ref $anticipation->{'list'} eq 'ARRAY' ? $anticipation->{'list'} : [];
+my $head = &subs::clothesline_anticipatory_habits(
+	(ref $anticipation->{'list'} eq 'ARRAY' ? $anticipation->{'list'} : []), $scan, rhythms_only => 1);
 
 # One block per day in the requested window. The segment's own day is the local
 # day its wake opened, so a night that ends this morning belongs to today.
@@ -404,6 +406,8 @@ if ($replay) {
 			my @past = grep { ref $_ eq 'HASH' && defined $_->{'timestamp'} && $_->{'timestamp'} =~ /^\d+$/ && $_->{'timestamp'} <= $t } @{$rows};
 			my $scan = &subs::clothesline_routine_scan(\@past, $t, live => $live, %opt);
 			my $ant = &subs::clothesline_sequence_anticipate($scan, $t, limit => 8, next_wave => $next_wave);
+			$ant->{'list'} = &subs::clothesline_anticipatory_habits(
+				(ref $ant->{'list'} eq 'ARRAY' ? $ant->{'list'} : []), $scan, rhythms_only => 1);
 			my $canon = &subs::clothesline_sequence_canonical($scan->{'sessions'}, $scan->{'start_app'});
 			my $day_start = (ref $scan->{'day'} eq 'HASH' && defined $scan->{'day'}{'start'}) ? $scan->{'day'}{'start'}
 				: (ref $scan->{'current'} eq 'HASH' && defined $scan->{'current'}{'start'}) ? $scan->{'current'}{'start'} : undef;
@@ -484,6 +488,7 @@ my $out = {
 	source => $model->{'source'},
 	opens => $opens_out,
 	hangs => $hangs_out,
+	self_test => $self_test,
 };
 $out->{'replay'} = $replay_out if $replay_out;
 
@@ -553,6 +558,28 @@ if ($night_out) {
 else {
 	print "night window: not learned yet\n";
 }
+print "\n== SELF-TEST\n";
+if (!$self_test->{'ok'}) {
+	print "no opens table or not enough history to judge the head yet\n";
+}
+else {
+	my %word = (
+		on_target => 'on target (90% or more)',
+		below_target => 'helping, but below the 90% target',
+		not_helpful => 'not helping (below 80%)',
+		tail_more => 'not helping: the alphabetical rest is opened more',
+		too_little => 'too little to judge',
+	);
+	my $acc = defined $self_test->{'accuracy'} ? $self_test->{'accuracy'} . '%' : '--';
+	printf "accuracy %s (head %d/%d taken), target %d%%, %s\n",
+		$acc, $self_test->{'head'}{'taken'}, $self_test->{'head'}{'opens'},
+		$self_test->{'target'}, $word{ $self_test->{'verdict'} } || $self_test->{'verdict'};
+	printf "tail %d%% (%d/%d taken), head share %s%% over %d day(s)\n",
+		(defined $self_test->{'tail'}{'rate'} ? $self_test->{'tail'}{'rate'} : 0),
+		$self_test->{'tail'}{'taken'}, $self_test->{'tail'}{'opens'},
+		(defined $self_test->{'head_share'} ? $self_test->{'head_share'} : 0), $self_test->{'days'};
+}
+
 print "\n== OPENS\n";
 if (!$opens_out->{'known'}) {
 	print "no opens table in this database - nothing recorded yet\n";

@@ -184,8 +184,11 @@ is($selftest->{'tail'}{'opens'}, 10, 'and the tail opens');
 is($selftest->{'head'}{'taken'}, 2, 'a press within ten minutes is taken');
 is($selftest->{'tail'}{'taken'}, 10, 'on both halves');
 is($selftest->{'head_share'}, 17, 'the head share is reported');
+is($selftest->{'accuracy'}, 100, 'the head accuracy is the share of head opens taken');
+is($selftest->{'target'}, 90, 'the target is 90%');
+is($selftest->{'threshold'}, 80, 'and below 80% is not helpful');
 
-# The head is opened, but the rest's steps are taken more often.
+# 33% accuracy is below the 80% bar, however few tail opens there are.
 &clear_telemetry();
 for my $i (0 .. 5) {
 	my $at = $selftest_now - 3600000 + $i * 1000;
@@ -200,7 +203,8 @@ for my $i (0 .. 3) {
 	&selftest_press($app, $at + 60000);
 }
 $selftest = &subs::clothesline_self_test(14);
-is($selftest->{'verdict'}, 'tail_taken_more', 'a head opened but less often taken says the order is not helping');
+is($selftest->{'accuracy'}, 33, 'six head opens with two presses is 33%');
+is($selftest->{'verdict'}, 'not_helpful', 'under 80% is not helpful');
 
 # A head opened with no presses is not helping either.
 &clear_telemetry();
@@ -209,22 +213,38 @@ for my $i (0 .. 9) {
 	&selftest_open('idle_head', $at, 1, $i + 1);
 }
 $selftest = &subs::clothesline_self_test(14);
-is($selftest->{'verdict'}, 'head_not_taken', 'a head opened with no presses is not helping');
+is($selftest->{'accuracy'}, 0, 'a head opened with no presses is 0%');
+is($selftest->{'verdict'}, 'not_helpful', 'and is not helpful');
 
-# A head-led window with presses says it is leading.
+# 80% is helpful but still below the 90% target.
 &clear_telemetry();
 for my $i (0 .. 9) {
 	my $at = $selftest_now - 3600000 + $i * 1000;
-	&selftest_open('led_head', $at, 1, $i + 1);
-	&selftest_press('led_head', $at + 60000);
+	my $app = 'head_eighty_' . $i;
+	&selftest_open($app, $at, 1, $i + 1);
+	&selftest_press($app, $at + 60000) if $i < 8;
 }
-for my $i (0 .. 1) {
-	my $at = $selftest_now - 1800000 + $i * 1000;
-	&selftest_open('quiet_tail', $at, 0, '');
-	&selftest_press('quiet_tail', $at + 60000);
-}
+my $tail_eighty = $selftest_now - 1800000;
+&selftest_open('tail_eighty', $tail_eighty, 0, '');
+&selftest_press('tail_eighty', $tail_eighty + 60000);
 $selftest = &subs::clothesline_self_test(14);
-is($selftest->{'verdict'}, 'helpful', 'a head-led window with presses says the head is leading');
+is($selftest->{'accuracy'}, 80, 'eight of ten head opens is 80%');
+is($selftest->{'verdict'}, 'below_target', '80% is helpful but below the 90% target');
+
+# A head-led window with presses says it is on target.
+&clear_telemetry();
+for my $i (0 .. 9) {
+	my $at = $selftest_now - 3600000 + $i * 1000;
+	my $app = 'head_ninety_' . $i;
+	&selftest_open($app, $at, 1, $i + 1);
+	&selftest_press($app, $at + 60000);
+}
+my $tail_ninety = $selftest_now - 1800000;
+&selftest_open('tail_ninety', $tail_ninety, 0, '');
+&selftest_press('tail_ninety', $tail_ninety + 60000);
+$selftest = &subs::clothesline_self_test(14);
+is($selftest->{'accuracy'}, 100, 'ten of ten head opens is 100%');
+is($selftest->{'verdict'}, 'on_target', 'and the head is on target');
 
 # Too few opens cannot judge.
 &clear_telemetry();
