@@ -25,9 +25,14 @@ use JawnOSTest;
 my $root = tempdir(CLEANUP => 1);
 my $prefix = "$root/files/usr";
 my $home = "$root/files/home";
-make_path("$prefix/etc/ssh", "$prefix/tmp", "$home/.ssh");
+make_path("$prefix/etc/ssh", "$prefix/tmp", "$prefix/libexec", "$home/.ssh");
 open(my $cfg, '>', "$prefix/etc/ssh/sshd_config") or die $!;
 close $cfg;
+# The app ships the session helper beside the binary; a build made for the old
+# Termux prefix would otherwise look for it under /data/data/com.termux.
+open(my $sess, '>', "$prefix/libexec/sshd-session") or die $!;
+close $sess;
+chmod 0755, "$prefix/libexec/sshd-session";
 foreach my $kind (qw(ed25519 ecdsa)) {
 	open($cfg, '>', "$prefix/etc/ssh/ssh_host_$kind\_key") or die $!;
 	close $cfg;
@@ -74,6 +79,8 @@ is($opt{'AuthorizedKeysFile'}, "$home/.ssh/authorized_keys",
 	'authorized_keys is under the app home, not the passwd home');
 is($opt{'StrictModes'}, 'no', 'StrictModes is off over /data/user/0');
 is($opt{'SetEnv'}, "HOME=$home", 'the session gets the app home back');
+is($opt{'SshdSessionPath'}, "$prefix/libexec/sshd-session",
+	'the session helper is named beside the app binary, not the old Termux prefix');
 is_deeply(\@host_keys, [ "$prefix/etc/ssh/ssh_host_ed25519_key", "$prefix/etc/ssh/ssh_host_ecdsa_key" ],
 	'the prefix host keys that exist are named');
 
@@ -87,7 +94,7 @@ unlike($line, qr/(^|\s)~/, 'the command carries no tilde');
 	next if $arg eq "$prefix/bin/sshd" || $arg eq '-o' || $arg eq '-f' || $arg eq '-h';
 	# an -o value is Key=value; the keys whose value IS a path must be absolute
 	my ($key, $value) = $arg =~ /^([A-Za-z]+)=(.+)$/ ? ($1, $2) : ('', $arg);
-	next unless $key eq '' || $key =~ /^(?:PidFile|AuthorizedKeysFile)$/;
+	next unless $key eq '' || $key =~ /^(?:PidFile|AuthorizedKeysFile|SshdSessionPath)$/;
 	like($value, qr{^/}, "argument '$arg' is an absolute path");
 }
 like($line, qr{^\Q$prefix/bin/sshd\E }, 'the command line renders for the log');
@@ -106,6 +113,20 @@ like($line, qr{^\Q$prefix/bin/sshd\E }, 'the command line renders for the log');
 	is($alt{'AuthorizedKeysFile'}, "$root/files/home/.ssh/authorized_keys",
 		'a foreign HOME still resolves authorized_keys into the app home');
 	unlike($alt{'AuthorizedKeysFile'}, qr{/usr/home/}, 'never files/usr/home');
+}
+
+# A prefix without the helper keeps the build's compiled-in session path: the
+# option must not point at a file that is not there, or a working install breaks.
+{
+	my $r = tempdir(CLEANUP => 1);
+	my $p = "$r/files/usr";
+	my $h = "$r/files/home";
+	make_path("$p/etc/ssh", "$p/tmp", "$h/.ssh");
+	open(my $c, '>', "$p/etc/ssh/sshd_config") or die $!;
+	close $c;
+	my @no_sess = subs::sshd_command($p, $h);
+	ok(!(grep { $_ eq "SshdSessionPath=$p/libexec/sshd-session" } @no_sess),
+		'a prefix with no session helper adds no SshdSessionPath');
 }
 
 # A prefix with no sshd_config is not this app: no command, so no bare fallback.

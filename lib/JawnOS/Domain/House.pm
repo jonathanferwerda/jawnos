@@ -645,6 +645,15 @@ sub sshd_command {
 		'-o', 'StrictModes=no',
 		'-o', "SetEnv=HOME=$home",
 	);
+	# OpenSSH re-execs a session helper. A build made for the old Termux prefix
+	# looks for it under /data/data/com.termux even though it now runs from the
+	# app's prefix, so sshd exits at startup with `sshd-session does not exist`
+	# and never binds the port (the phone, 2026-12-11). Name the helper beside the
+	# app's own binary when it is there; a prefix without one keeps the build's
+	# compiled-in path, so a working Termux-prefix install is not broken.
+	if (-x "$prefix/libexec/sshd-session") {
+		push @sshd, '-o', "SshdSessionPath=$prefix/libexec/sshd-session";
+	}
 	push @sshd, ('-h', $_) foreach @host_keys;
 	return @sshd;
 }
