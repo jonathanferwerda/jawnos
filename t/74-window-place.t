@@ -137,8 +137,12 @@ like($stack, qr/if \(changed\) \{\s*\$\(layered\)\.each/,
 	'a re-cascade that changes no order leaves z alone');
 like($stack, qr/var layered = stacked\.slice\(\);/,
 	'the phone cascade layers a free associate in at its worn z, as the desk lays out free members');
-like($stack, qr/\$\('\.assistant_view'\)\.filter\('\:visible'\)\.toArray\(\)/,
-	'a visible associate is collected for the phone layering');
+like($stack, qr/jawnosWindowStackAddLayer\(fn\)/,
+	'a free layer is a registered provider, not a named app');
+like($stack, qr/jawnosWindowStackProvidedLayers\(\)/,
+	'and the phone layering asks the providers for their layers');
+unlike($stack, qr/\.assistant_view/,
+	'the shell never names the associate it used to hardcode');
 like($windows, qr/windowPhoneCascadePlace\(null, win, deck_keep\)[\s\S]{0,300}win\.attr\('deck'/, 'which the open takes');
 like($windows, qr/deck_plan\.top \+ deck_plan\.slot \* vAdvance/,
 	'and it lands at its own step in the deck, not at the deck\'s top');
@@ -1256,6 +1260,17 @@ const ctx = {
 };
 vm.createContext(ctx);
 vm.runInContext(source, ctx);
+
+// The companion's provider, in miniature: a visible associate is a free layer.
+ctx.jawnosWindowStackAddLayer(function () {
+	const layers = [];
+	dom.forEach(function (el) {
+		if ((el.classes || []).indexOf('assistant_view') < 0) { return; }
+		if (el.style.display === 'none') { return; }
+		layers.push({ el: el, z: Number(el.style['z-index']) || 0 });
+	});
+	return layers;
+});
 
 let failures = 0;
 function eq(actual, want, label) {

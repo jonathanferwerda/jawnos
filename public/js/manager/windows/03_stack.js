@@ -62,20 +62,22 @@ function windowStacker(app, raise) {
 	decks.forEach(function (d) {
 		$(order).each(function () { if (windowDeckOf(this) === d) { stacked.push(this); } });
 	});
-	// A free associate on the phone shares the pile's z order, as it does on
-	// the desk: it is a layer between the windows at the z it wears (its
-	// restored z on a reload), so re-cascading renumbers it in place instead
-	// of lifting every window over it. Only its z is laid out here - its
-	// place is its own spot, never a step in the cascade.
+	// A free layer a feature owns (its own floating element) shares the pile's
+	// z order, as it does on the desk: it is a layer between the windows at the
+	// z it wears (its restored z on a reload), so re-cascading renumbers it in
+	// place instead of lifting every window over it. Only its z is laid out
+	// here - its place is its own spot, never a step in the cascade. The layer
+	// comes from a registered provider, so the shell never names the feature.
 	var entry_z = [];
 	$.each(stacked, function(i, el) { entry_z.push(parseInt($(el).css('z-index'), 10) || 0); });
 	var layered = stacked.slice();
-	var associates = $('.assistant_view').filter(':visible').toArray();
-	associates.sort(function (a, b) {
-		return (parseInt($(a).css('z-index'), 10) || 0) - (parseInt($(b).css('z-index'), 10) || 0);
+	var provided = jawnosWindowStackProvidedLayers();
+	provided.sort(function (a, b) {
+		return (a.z || 0) - (b.z || 0);
 	});
-	$.each(associates, function(i, el) {
-		var az = parseInt($(el).css('z-index'), 10) || 0;
+	$.each(provided, function(i, layer) {
+		var el = layer.el;
+		var az = layer.z || 0;
 		var pos = layered.length;
 		for (var k = 0; k < stacked.length; k++) {
 			if (entry_z[k] > az) { pos = layered.indexOf(stacked[k]); break; }
@@ -199,6 +201,42 @@ function windowRefresher(app) {
 // for the apps that still tear themselves down inline, so a registry entry is
 // additive, never a replacement.
 var jawnosAppTeardown = {};
+
+// Free layers a feature owns (a floating element that shares the windows' z
+// order) register a provider here. Each provider returns [{ el, z }] for the
+// layers it owns, so the shell lays them in among the windows and counts them
+// when it raises or front-tests a window without ever naming the feature.
+// A feature registers once; a duplicate registration is ignored.
+var jawnosWindowStackLayers = [];
+
+function jawnosWindowStackAddLayer(fn) {
+	if (typeof fn !== 'function' || jawnosWindowStackLayers.indexOf(fn) >= 0) { return; }
+	jawnosWindowStackLayers.push(fn);
+}
+
+function jawnosWindowStackRemoveLayer(fn) {
+	var i = jawnosWindowStackLayers.indexOf(fn);
+	if (i >= 0) { jawnosWindowStackLayers.splice(i, 1); }
+}
+
+// Every provided layer, flattened across the providers.
+function jawnosWindowStackProvidedLayers() {
+	var layers = [];
+	$.each(jawnosWindowStackLayers, function(i, fn) {
+		var got = fn();
+		if (got && got.length) { layers = layers.concat(got); }
+	});
+	return layers;
+}
+
+// The provider elements alone, for the code that walks the whole z order.
+function jawnosWindowStackLayerEls() {
+	var els = [];
+	$.each(jawnosWindowStackProvidedLayers(), function(i, layer) {
+		els.push(layer.el || layer);
+	});
+	return els;
+}
 
 // The teardown is everything the close did before there was a motion: the app's
 // own shutdown, the window's removal, and the bookkeeping the server and the
@@ -406,9 +444,9 @@ $(document).on('wheel', '.wind', function() {
 function windowIsFront(win) {
 	var z = parseInt(win.css('z-index'), 10) || 0;
 	var front = true;
-	// a free associate shares the order, so one over the window means the
+	// a free layer shares the order, so one over the window means the
 	// window is not at the front either
-	$('.wind, .assistant_view').each(function() {
+	$($('.wind').toArray().concat(jawnosWindowStackLayerEls())).each(function() {
 		if (this !== win[0] && jawnosWindowOnScreen(this) && (parseInt($(this).css('z-index'), 10) || 0) > z) {
 			front = false;
 			return false;
@@ -481,9 +519,9 @@ function topLevelNow(win) {
 
 	if (win.length > 0) {
 		if (win.find('.window_contents')) {
-			// the counter keeps step with the whole band, associates included,
-			// so a press brings the window over the topmost of them too
-			$('.wind, .assistant_view').each(function(i,v) {
+			// the counter keeps step with the whole band, provided layers
+			// included, so a press brings the window over the topmost of them
+			$($('.wind').toArray().concat(jawnosWindowStackLayerEls())).each(function(i,v) {
 				if ($(v).attr('always_on_top') == 'yes') { return; }
 				var z = numeral($(v).css('z-index')).value();
 				if (z > top_level_now) {

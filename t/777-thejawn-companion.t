@@ -165,6 +165,12 @@ like($undodge, qr/thejawnCompanionAreaHome\(thejawnCompanionAreas, geometry\) \|
 like($companion, qr/focusin focusout/, 'input focus schedules the dodge');
 like($companion, qr/THEJAWN_COMPANION_SIZES_COMPACT/, 'a phone has a smaller size map');
 unlike($companion, qr/\bimport\s*\(|^\s*import\b/m, 'the companion has no module dependency');
+like($companion, qr/jawnos:search-capsule-open\.jawnosCompanion/,
+	'the companion subscribes to the shell\'s search-capsule-open event');
+like($companion, qr/^function thejawnCompanionStackLayers\s*\(/m,
+	'the companion provides the associate layer the phone cascade asks for');
+like($companion, qr/jawnosWindowStackAddLayer\(window\.thejawnCompanionStackLayerProvider\)/,
+	'and registers it once with the shell');
 
 # --- the pure helpers, driven in node like the face rig ---------------------
 my $node = `command -v node 2>/dev/null`;

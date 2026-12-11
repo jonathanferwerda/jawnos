@@ -2125,3 +2125,28 @@ if (typeof window !== 'undefined' && window.visualViewport && window.visualViewp
 	window.visualViewport.addEventListener('resize', thejawnCompanionReflow);
 	window.visualViewport.addEventListener('scroll', thejawnCompanionReflow);
 }
+
+/* The shell says the search capsule opened, once the keyboard has settled. The
+   lifted row is then a hard control, so his bubble picks a side clear of its
+   Cancel and search buttons instead of hanging over them. The shell never
+   names the companion; it only announces the open. */
+$(document).on('jawnos:search-capsule-open.jawnosCompanion', function () {
+	if (typeof thejawnCompanionObstacles == 'function') { thejawnCompanionObstacles(true); }
+	if (typeof thejawnCompanionAvoid == 'function') { thejawnCompanionAvoid(); }
+	if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace($('#thejawn_companion')); }
+});
+
+/* A free Guide associate shares the windows' z order on a phone's re-cascade.
+   The shell lays in the layers its features provide; this returns the visible
+   associate panels and the z each wears, so the shell never reads them itself. */
+function thejawnCompanionStackLayers() {
+	var layers = [];
+	$('.assistant_view').filter(':visible').each(function () {
+		layers.push({ el: this, z: parseInt($(this).css('z-index'), 10) || 0 });
+	});
+	return layers;
+}
+if (typeof jawnosWindowStackAddLayer == 'function' && !window.thejawnCompanionStackLayerProvider) {
+	window.thejawnCompanionStackLayerProvider = thejawnCompanionStackLayers;
+	jawnosWindowStackAddLayer(window.thejawnCompanionStackLayerProvider);
+}

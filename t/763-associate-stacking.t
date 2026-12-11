@@ -144,13 +144,13 @@ like($storage, qr/pile_map\.push\(\{ id: p\.id, at: p\.at, z: isFinite\(p\.z\) \
 	'the pile map saves each pile\'s depth');
 like($windows, qr/windowTiledStackTouch\[stack\] = !isNaN\(saved_z\) \? saved_z :/,
 	'the restore seeds a pile\'s depth from its saved z, on the z scale');
-like($stackjs, qr/function windowIsFront\(win\) \{[\s\S]*?\$\('\.wind, \.assistant_view'\)\.each\(function\(\) \{/,
+like($stackjs, qr/function windowIsFront\(win\) \{[\s\S]*?jawnosWindowStackLayerEls\(\)/,
 	'a window an associate covers is not at the front');
-like($stackjs, qr/\$\('\.wind, \.assistant_view'\)\.each\(function\(i,v\) \{[\s\S]{0,200}if \(z > top_level_now\)/,
+like($stackjs, qr/jawnosWindowStackLayerEls\(\)\)\)\.each\(function\(i,v\) \{[\s\S]{0,200}if \(z > top_level_now\)/,
 	'a window press keeps the counter step with the associates too');
 like($stackjs, qr/var layered = stacked\.slice\(\);/,
 	'a phone cascade layers its windows with the associates');
-like($stackjs, qr/\$\('\.assistant_view'\)\.filter\('\:visible'\)\.toArray\(\)/,
+like($stackjs, qr/jawnosWindowStackProvidedLayers\(\)/,
 	'a visible associate joins the phone cascade as a layer');
 like($stackjs, qr/layered\.splice\(pos, 0, el\);/,
 	'an associate takes its place in the phone order at the z it wears');

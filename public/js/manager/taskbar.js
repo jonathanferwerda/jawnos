@@ -324,13 +324,12 @@ function jawnosSearchCapsuleOpen(open) {
 		if (input && !$(input).is(':focus')) {
 			try { input.focus({ preventScroll: true }); } catch (err) { input.focus(); }
 		}
-		// The lifted row is a control the guide should see after the keyboard
-		// settles, so his bubble can pick a side clear of the Cancel and search
-		// buttons instead of hanging over them.
+		// The lifted row is a control a feature should see after the keyboard
+		// settles, so its own bubble can pick a side clear of the Cancel and
+		// search buttons instead of hanging over them. The shell only says the
+		// capsule opened; the companion owns what that means.
 		setTimeout(function () {
-			if (typeof thejawnCompanionObstacles == 'function') { thejawnCompanionObstacles(true); }
-			if (typeof thejawnCompanionAvoid == 'function') { thejawnCompanionAvoid(); }
-			if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace($('#thejawn_companion')); }
+			$(document).trigger('jawnos:search-capsule-open');
 		}, 320);
 	}
 	else {

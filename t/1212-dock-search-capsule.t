@@ -65,7 +65,11 @@ like($bar_js, qr/input\.focus\(\{ preventScroll: true \}\)/,
 	'and puts the caret in the field, which raises the keyboard');
 like($bar_js, qr/home\.removeClass\('search_open'\)\.removeClass\('search_capsule_open'\);/,
 	'the cancel button puts the row back');
-like($bar_js, qr/thejawnBubblePlace/, 'the opened row re-places the guide\'s bubble clear of its buttons');
+like($bar_js, qr/\$\(document\)\.trigger\('jawnos:search-capsule-open'\)/,
+	'the opened row announces the open instead of reaching into the companion');
+like($bar_js, qr/\}, 320\);/, 'the announcement waits for the keyboard to settle');
+unlike($bar_js, qr/thejawnCompanionObstacles|thejawnCompanionAvoid|thejawnBubblePlace/,
+	'the shell no longer calls the companion directly');
 like($input_js, qr/on\(.click., .#search_capsule./,
 	'the pill has a press handler');
 like($input_js, qr/\$\(document\)\.on\(.focusout., .#search./,
