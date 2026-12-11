@@ -287,27 +287,9 @@ function taskbarDisplayer(destination) {
 			.attr('data-dialog-id', dialog_id);
 		tiles.push({ key: jawnosTaskbarWindowKey(v), seq: jawnosTaskbarWindowSeq(v), index: tiles.length, html: icon.wrap('<span/>').parent().html() });
 	});
-	// A desk another online machine hosts has no local windows: its roster is the
-	// bar's list, and a press opens that window on the host.
-	var remote = (typeof jawnosWorkspaceRemoteRoster == 'function') ? jawnosWorkspaceRemoteRoster() : null;
-	if (remote && remote.windows && remote.windows.length) {
-		var remote_host = (remote.host && remote.host.hostname) ? remote.host.hostname : '';
-		$.each(remote.windows, function (i, w) {
-			if (!w || !w.app) { return; }
-			var rtitle = w.title || ((typeof format_name == 'function') ? format_name(w.app) : w.app);
-			var rhint = rtitle + (remote_host ? (' — ' + remote_host) : '');
-			var icon = $('<img class="window_toggle_icon little_thumb">')
-				.attr('src', '/images/decipherable/windows.png')
-				.attr('app', w.app).attr('formatted_name', rtitle)
-				.attr('title', rhint).attr('hint', rhint)
-				.attr('data-remote-host', remote.host ? (remote.host.uuid || '') : '')
-				.attr('data-remote-manager', remote.host ? (remote.host.manager || '') : '')
-				.attr('data-remote-hostname', remote_host)
-				// A live-view invite: the host is beaming this window right now.
-				.attr('data-remote-share-url', w.share_url || '');
-			tiles.push({ key: 'remote:' + (w.key || w.app), seq: 9000000000000 + i, index: tiles.length, html: icon.wrap('<span/>').parent().html() });
-		});
-	}
+	// Remote windows are not tiles on every bar: a desk another machine hosts is
+	// a pool in the workspace switcher, so its host's windows appear only when the
+	// person opens the switcher. The local windows above are this desk's own.
 	// The dragged order when there is one, otherwise the order the windows were
 	// opened in (see jawnosTaskbarWindowOrderTiles).
 	jawnosTaskbarWindowOrderTiles(tiles);

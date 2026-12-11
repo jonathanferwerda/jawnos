@@ -350,12 +350,16 @@ function jawnosWorkspaceRoster(deskId) {
 		var terminal_id = win.attr('data-terminal-id') || '';
 		var window_id = win.attr('data-window-id') || '';
 		var title = $.trim(win.find('.name_text').first().text() || '');
+		// The window's own themed icon, so a remote row is not the hand-drawn
+		// fallback every other app would share.
+		var icon = win.find('.window_icon').first().attr('src') || '';
 		var entry = {
 			key: app + '|' + (terminal_id || window_id || ''),
 			app: app,
 			terminal_id: terminal_id,
 			window_id: window_id,
 			title: title.slice(0, 80),
+			icon: icon,
 			visible: win.hasClass('jawnos_ws_away') ? (win.attr('ws_visible') || 'no') : (win.is(':visible') ? 'yes' : 'no'),
 			size: (win.attr('view') == 'max' || win.find('.restore_button').is(':visible')) ? 'max' : 'normal'
 		};
@@ -609,12 +613,36 @@ function jawnosWorkspaceHouseRefresh() {
 	});
 }
 
-// The active desk's roster when another machine hosts it, for the bar's remote
-// tiles. Null when the desk is ours or its host is gone.
+// The active desk's roster when another machine hosts it. Kept for the desk's
+// live share; the taskbar no longer paints these as tiles (see the switcher's
+// Remote windows pool).
 function jawnosWorkspaceRemoteRoster() {
 	var active = (typeof jawnosShellActiveWorkspace == 'function') ? jawnosShellActiveWorkspace() : null;
 	if (!active || !jawnosWorkspaceDeskRemote(active)) { return null; }
 	return { desk: active, host: jawnosWorkspaceMachine(active.host || ''), windows: active.windows || [] };
+}
+
+// Every desk another machine hosts, with its roster, for the switcher's
+// "Remote windows" pool. Nothing here is drawn on the bar, so a desk the Table
+// claimed on its own never pushes its windows onto every machine.
+function jawnosWorkspaceRemotePool() {
+	var layout = jawnosShellLayout();
+	var sig = jawnosWorkspaceSignatorial();
+	var pool = [];
+	$.each(layout.workspaces || [], function (i, ws) {
+		if (!ws || !ws.id || ws.kind == 'peer') { return; }
+		var host = ws.host || '';
+		if (!host || host == sig) { return; }
+		var machine = jawnosWorkspaceMachine(host);
+		if (!(ws.windows && ws.windows.length) && !machine) { return; }
+		pool.push({
+			desk: ws,
+			host: machine,
+			host_name: ws.host_name || (machine && machine.hostname) || '',
+			online: jawnosWorkspaceHostOnline(host)
+		});
+	});
+	return pool;
 }
 
 // ---- the switcher widget ---------------------------------------------------
@@ -838,6 +866,36 @@ function jawnosWorkspaceWidgetPanelBuild(panel) {
 	}
 	panel.append(machines);
 
+	// Windows another machine has open: a pool the person can call on, not tiles
+	// on every local bar. Nothing here interferes with the local desks until a
+	// row is pressed.
+	var remote_pool = (typeof jawnosWorkspaceRemotePool == 'function') ? jawnosWorkspaceRemotePool() : [];
+	if (remote_pool.length) {
+		var remote_section = $('<div class="taskbar_panel_section"></div>');
+		remote_section.append($('<h4></h4>').text(jawnosT('Remote windows')));
+		$.each(remote_pool, function (i, group) {
+			var head = $('<div class="taskbar_panel_note"></div>').text(
+				(group.host_name || jawnosT('Remote')) + ' - ' + ((group.desk && group.desk.name) || jawnosT('Workspace'))
+			);
+			if (!group.online) { head.append(' - ' + jawnosT('offline')); }
+			remote_section.append(head);
+			if (!group.online) { return; }
+			$.each((group.desk && group.desk.windows) || [], function (j, w) {
+				if (!w || !w.app) { return; }
+				var row = $('<button type="button" class="taskbar_panel_row taskbar_panel_workspace"></button>')
+					.attr('data-remote-index', i).attr('data-remote-window', j);
+				if (w.icon) { row.append($('<img class="taskbar_panel_icon" alt="">').attr('src', w.icon)); }
+				else { row.append($('<span class="taskbar_panel_dot"></span>').attr('data-online', '1')); }
+				row.append($('<span class="taskbar_panel_label"></span>').text(w.title || w.app));
+				row.append($('<span class="taskbar_panel_badge"></span>').text(w.app));
+				remote_section.append(row);
+			});
+			remote_section.append($('<button type="button" class="taskbar_panel_open" data-remote-index="' + i + '" data-remote-open="1"></button>')
+				.text(jawnosT('Open') + ' ' + (group.host_name || jawnosT('Remote'))));
+		});
+		panel.append(remote_section);
+	}
+
 	if (jawnosWorkspaceSources.rooms === null || jawnosWorkspaceSources.machines === null
 		|| Date.now() - jawnosWorkspaceSources.at > 30000) {
 		jawnosWorkspaceSourcesLoad();
@@ -885,6 +943,27 @@ $(document).on('click', '#taskbar_workspaces_panel [data-machine-index]', functi
 	var machines = jawnosWorkspaceSources.machines || [];
 	if (machines[i]) { jawnosWorkspaceMachineDesk(machines[i]); }
 	jawnosWorkspaceWidgetPanelRebuild();
+});
+
+// A remote window row (or its desk's Open row) opens the window on its host.
+// The row is drawn only for an online host; an offline one is a label.
+$(document).on('click', '#taskbar_workspaces_panel [data-remote-index]', function () {
+	var i = parseInt($(this).attr('data-remote-index'), 10);
+	var pool = (typeof jawnosWorkspaceRemotePool == 'function') ? jawnosWorkspaceRemotePool() : [];
+	var group = pool[i];
+	if (!group || !group.online) { return; }
+	var uuid = group.host ? (group.host.uuid || '') : '';
+	var manager = group.host ? (group.host.manager || '') : '';
+	if (!uuid && !manager) { return; }
+	if ($(this).attr('data-remote-window') !== undefined) {
+		var j = parseInt($(this).attr('data-remote-window'), 10);
+		var w = (group.desk && group.desk.windows) ? group.desk.windows[j] : null;
+		if (w && w.share_url && typeof jawnosRemoteManagerWindow == 'function') {
+			jawnosRemoteManagerWindow(w.share_url, uuid, group.host_name, '', manager);
+			return;
+		}
+	}
+	if (typeof jawnosRemoteManagerOpen == 'function') { jawnosRemoteManagerOpen(uuid, manager); }
 });
 
 $(function () {

@@ -254,17 +254,23 @@ like($space, qr!\$\.getJSON\('/manager/shell/workspace_house'!,
 like($space, qr/function jawnosWorkspaceDeskEnter\(ws\) \{[\s\S]*?if \(jawnosWorkspaceDeskRemote\(ws\)\) \{[\s\S]*?return;[\s\S]*?\}[\s\S]*?jawnosWorkspaceDeskAdopt\(ws\);/,
 	'a remote desk is mirrored, never adopted as local copies');
 
-# --- the bar draws a remote desk as remote tiles -----------------------------
-like($windows, qr/jawnosWorkspaceRemoteRoster\(\)/,
-	'the bar builds its tiles from the active remote roster');
-like($windows, qr/'remote:' \+ \(w\.key \|\| w\.app\)/,
-	'a remote tile is keyed by its roster key');
-like($windows, qr/\.addClass\('remote_window_toggle'\)/,
-	'and wears the remote class');
-like($windows, qr/\.attr\('data-remote-host', remote\.host/,
-	'naming the host it opens on');
-like($windows, qr/jawnosRemoteManagerOpen\(remote_uuid, remote_manager\)/,
-	'a press opens that window on its host');
+# --- the switcher pools a remote machine's windows ----------------------------
+like($space, qr/function jawnosWorkspaceRemotePool\(\)/,
+	'the switcher asks for the remote desks and their rosters');
+like($space, qr/Remote windows/,
+	'and draws them as a pool, not on the bar');
+unlike($windows, qr/'remote:' \+ \(w\.key \|\| w\.app\)/,
+	'the bar no longer paints a remote roster as tiles');
+like($space, qr/data-remote-index/,
+	'each remote window is a row in the pool');
+like($space, qr/icon: icon,/,
+	'and carries the window\'s own themed icon');
+like($space, qr/jawnosRemoteManagerOpen\(uuid, manager\)/,
+	'a press opens the window on its host');
+like($space, qr/offline/,
+	'and an offline host is marked unavailable');
+like($css, qr/\.taskbar_panel_icon/, 'the pool row styles its icon');
+
 
 # --- the saved windows refresh the roster; the house save pushes each desk --
 like($storage, qr/if \(typeof jawnosWorkspaceRosterSync == 'function'\) \{ jawnosWorkspaceRosterSync\(\); \}/,

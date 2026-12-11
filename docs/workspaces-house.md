@@ -109,23 +109,24 @@ a desk's `host` can be matched to the peer that runs it.
 ### Who owns the desk
 
 A desk is hosted by one machine at a time. While that machine is online it owns the live windows,
-writes the roster, and keeps the hidden desks running. The other machines do not open duplicate
-local copies of a hosted desk: they read the roster and mirror it. Ownership converges rather than
-being a strict lease: a takeover is a compare-and-set against the host the machine last read, and
-when two machines both see a host go offline, the loser of the later sync yields on the next house
-refresh (its local copies are closed and it mirrors the winner).
+writes the roster, and keeps the hidden desks running. The other machines keep their own local
+windows on the desk; the host's roster is listed in the switcher's Remote windows pool, not painted
+on the local bar, so a machine's own work is never replaced by a host that claimed the same desk.
+Ownership converges rather than being a strict lease: a takeover is a compare-and-set against the
+host the machine last read, and when two machines both see a host go offline, the loser of the later
+sync yields on the next house refresh (its local copies are closed and it mirrors the winner).
 
 While the peer list has not loaded, a host is assumed present, so a desk is not stolen from a
 machine that is simply slow to answer (`jawnosWorkspaceHostOnline`). A host no longer in the
 machine roster has left, and the desk may be adopted.
 
-A guest's bar shows the host desk's windows as remote tiles; the host machine's name rides in the
-tile's title/hint, and the switcher panel's row carries it as a badge. Pressing one opens that
-machine's Manager (`jawnosRemoteManagerOpen`, the same `/manager/remote_manager` ticket a peer desk
-uses); it does not open a local copy of the app. This is the interim step - the per-window live
-view is the next landing. A remote tile's right-click
-carries no local window menu, because the window is not here to close or minimise
-(`public/js/manager/windows.js`, `public/js/manager/taskbar_edit/01_window_events.js`).
+The local bar always shows the local windows. Another machine's hosted desk is a pool in the
+workspace switcher's **Remote windows** section: each row carries the window's own themed icon and
+title, and pressing it opens the live share if the host is beaming, or that machine's Manager
+(`jawnosRemoteManagerOpen`, the same `/manager/remote_manager` ticket a peer desk uses). An offline
+host is marked unavailable rather than offering a dead press. Nothing appears on the local bar or
+interferes with the local desks until a pool row is pressed
+(`jawnosWorkspaceRemotePool`, `public/js/manager/shell_workspaces.js`).
 
 Switching to a desk whose host is offline takes it over: this machine claims `host`, writes itself
 as the host, and opens the roster's windows locally (`jawnosWorkspaceDeskAdopt`, then
@@ -151,9 +152,9 @@ connects with `remote=yes`; its pointer and key events go back to the host's own
 and are mapped into the window. The protocol and limits are `docs/workspace-windows-live.md`; the
 picture and input vocabulary are `docs/remote-desktop-protocol.md` sections 3-4.
 
-The share's invite travels in the desk roster (`share_url`), so a guest's remote tile opens the live
-picture while the host is beaming, and the host's Manager otherwise. The guest never stores the
-host's rectangle.
+The share's invite travels in the desk roster (`share_url`), so a row in the switcher's Remote windows
+pool opens the live picture while the host is beaming, and the host's Manager otherwise. The guest
+never stores the host's rectangle.
 
 ## One window per app
 
@@ -162,15 +163,15 @@ refreshes only a copy on the target desk - or appends a new one when the app is 
 desk. A press opens another copy on the desk in front instead of walking to the desk that holds one.
 
 The app state follows: Gallery, the IDE, the Editor and the coding chat key their view state to the
-window element, so each desk's copy keeps its own files, tabs, scroll and panels. Music is still one
-window and one player in practice: its audio element, stream, remote session and much of its DOM
-addressing stay page-wide, so a per-window Music player is the remaining slice. Marker already
+window element, so each desk's copy keeps its own files, tabs, scroll and panels. Music, Studio and
+Office keep a session per window too (see `docs/workspace-per-window-apps.md`). Marker already
 resets per canvas (`public/js/manager/marker/02_input_panel.js:91`).
 
 ## Limits today
 
-- The house row carries each desk's semantic roster, not pixels. A guest's remote tile opens the
-  live picture only while the host has pressed Share live; otherwise it opens the host's Manager.
+- The house row carries each desk's semantic roster, not pixels. A row in the switcher's Remote
+  windows pool opens the live picture only while the host has pressed Share live; otherwise it opens
+  the host's Manager. The taskbar itself never paints another machine's windows.
 - `active` is stripped from the house copy by design; there is no house-wide front desk.
 - A host is elected by the last writer. A host that leaves the machine roster is treated as gone,
   and the next machine to switch to the desk claims it.
