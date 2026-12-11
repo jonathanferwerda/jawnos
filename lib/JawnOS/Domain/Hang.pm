@@ -112,13 +112,14 @@ sub clothesline_open_record {
 	return $ok ? 1 : 0;
 }
 
-# The opens the rail recorded and the presses they became, cut by where the
-# pill sat in the head. One read of the telemetry, shared by the report card
-# and the reach that shapes the head. Each open is paired with the first press
-# of the same app inside ten minutes; the head's accuracy is the share of its
-# opened pills that were taken. Positions 1 through 5 are counted on their own,
-# because a head that only lands at its first step should not carry the rest.
-# Read-only; a missing table answers that it cannot judge yet.
+# The telemetry the rail records, cut by where the pill sat in the head: the
+# opens (what was clicked) and the hangs (what was shown). One read, shared by
+# the report card and the reach that shapes the head. An open is paired with
+# the first press of the same app inside ten minutes; a hang is paired the same
+# way, so a position that is shown but ignored is judged as well as one that is
+# opened and abandoned. Positions 1 through 5 are counted on their own, because
+# a head that only lands at its first step should not carry the rest. Read-only;
+# a missing opens table answers that it cannot judge yet.
 sub clothesline_open_stats {
 	my ($days) = @_;
 	$days = 14 unless defined $days && $days =~ /^\d+$/ && $days > 0;
@@ -126,8 +127,10 @@ sub clothesline_open_stats {
 	my $since = $now - ($days * 86400 * 1000);
 	my $window = 10 * 60 * 1000;
 	my $threshold = 80;
-	# A position needs this many opens before its rate is allowed to cut the head.
+	# A position needs this many opens (or this many showings) before its rate
+	# is allowed to cut the head.
 	my $min_rank_opens = 4;
+	my $min_shown = 4;
 	my $opens = eval {
 		&db_query(q{select app, timestamp, rank, in_head from clothesline_opens
 			where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ?
@@ -182,6 +185,38 @@ sub clothesline_open_stats {
 			$rank_taken{$rank} += $taken;
 		}
 	}
+	# The exposure side: each distinct head the rail hung, and whether the pill
+	# at each of the first five positions was pressed within ten minutes. A head
+	# is recorded only when it changes, so this counts heads rather than views.
+	my $hang_raw = eval {
+		&db_query(q{select timestamp, head from clothesline_hangs
+			where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ?
+			order by cast(timestamp as integer)}, $since, $now)->hashes->to_array;
+	};
+	my $hangs_known = defined $hang_raw ? 1 : 0;
+	my $hangs = ref $hang_raw eq 'ARRAY' ? $hang_raw : [];
+	my (%rank_shown, %rank_shown_taken);
+	my $hang_total = 0;
+	foreach my $h ( @{$hangs} ) {
+		next unless ref $h eq 'HASH';
+		my $t = $h->{'timestamp'};
+		next unless defined $t && $t =~ /^\d+$/;
+		my $head = eval { decode_json($h->{'head'} || '[]') } || [];
+		next unless ref $head eq 'ARRAY' && @{$head};
+		$hang_total++;
+		for my $i ( 0 .. 4 ) {
+			my $item = $head->[$i];
+			next unless ref $item eq 'HASH' && defined $item->{'app'} && length $item->{'app'};
+			my $rank = $i + 1;
+			$rank_shown{$rank}++;
+			foreach my $pt ( @{ $press{$item->{'app'}} || [] } ) {
+				next if $pt <= $t;
+				last if $pt > $t + $window;
+				$rank_shown_taken{$rank}++;
+				last;
+			}
+		}
+	}
 	my $total = $count{'head'}{'opens'} + $count{'tail'}{'opens'};
 	my $rate = sub {
 		my ($n, $k) = @_;
@@ -194,18 +229,29 @@ sub clothesline_open_stats {
 	foreach my $rank ( 1 .. 5 ) {
 		my $n = $rank_opens{$rank} || 0;
 		my $t = $rank_taken{$rank} || 0;
-		push @ranks, { rank => $rank, opens => $n, taken => $t, rate => $rate->($n, $t) };
+		my $s = $rank_shown{$rank} || 0;
+		my $st = $rank_shown_taken{$rank} || 0;
+		push @ranks, {
+			rank => $rank,
+			opens => $n, taken => $t, rate => $rate->($n, $t),
+			shown => $s, shown_taken => $st, shown_rate => $rate->($s, $st),
+		};
 	}
 	# How many leading positions still turn into appointments. A position with
-	# too few opens is not judged; the first judged position under the bar ends
-	# the head there. Zero means "show the whole head" (nothing measured is
+	# too few opens and too few showings is not judged; the first judged position
+	# under the bar ends the head there, whether it was opened and abandoned or
+	# shown and ignored. Zero means "show the whole head" (nothing measured is
 	# failing, or there is too little history to act on). One is the floor: the
 	# person turned the head on, so its best guess keeps its place.
 	my $reach = 0;
-	if ($total >= 8) {
+	if ($total >= 8 || $hang_total >= 8) {
 		foreach my $r ( @ranks ) {
-			next if $r->{'opens'} < $min_rank_opens;
-			next if !defined $r->{'rate'} || $r->{'rate'} >= $threshold;
+			my $opened = $r->{'opens'} >= $min_rank_opens;
+			my $shown = $r->{'shown'} >= $min_shown;
+			next unless $opened || $shown;
+			my $failed = ($opened && defined $r->{'rate'} && $r->{'rate'} < $threshold)
+				|| ($shown && defined $r->{'shown_rate'} && $r->{'shown_rate'} < $threshold);
+			next unless $failed;
 			$reach = $r->{'rank'} > 1 ? $r->{'rank'} - 1 : 1;
 			last;
 		}
@@ -224,6 +270,8 @@ sub clothesline_open_stats {
 		target => 90,
 		threshold => $threshold,
 		min_rank_opens => $min_rank_opens,
+		min_rank_shown => $min_shown,
+		hangs => { known => $hangs_known, total => $hang_total },
 		ranks => \@ranks,
 		reach => $reach,
 	};
@@ -232,7 +280,8 @@ sub clothesline_open_stats {
 # The anticipatory head's own report card: the shared stats plus the verdict the
 # settings dialog prints. The head is on but not helpful when the alphabetical
 # rest is chosen more often, when its steps are taken more often, or when the
-# head's pills are opened but rarely taken.
+# head's pills are opened but rarely taken. The reach also counts the positions'
+# showings, so a pill that is ignored can end the head too.
 sub clothesline_self_test {
 	my ($days) = @_;
 	my $stats = &clothesline_open_stats($days);

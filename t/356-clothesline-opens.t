@@ -153,6 +153,7 @@ is($old->query('select count(*) as n from clothesline_opens')->hashes->[0]->{'n'
 my $selftest_now = &subs::rightNow();
 sub clear_telemetry {
 	$old->query('delete from clothesline_opens');
+	$old->query('delete from clothesline_hangs');
 	$old->query('delete from appointments');
 }
 sub selftest_open {
@@ -164,6 +165,15 @@ sub selftest_press {
 	my ($app, $at) = @_;
 	$old->query(q{insert into appointments (app, uuid, type, timestamp, source) values (?,?,?,?,?)},
 		$app, 'self-press-' . $app . '-' . $at, 'stop', $at, 'press');
+}
+sub selftest_hang {
+	my ($at, @apps) = @_;
+	my (@head, $rank);
+	foreach my $app ( @apps ) {
+		push @head, { app => $app, wave => 0, rank => ++$rank };
+	}
+	$old->query(q{insert into clothesline_hangs (uuid, timestamp, head, hash) values (?,?,?,?)},
+		'self-hang-' . $at, $at, JSON::PP::encode_json(\@head), 'self-hash-' . $at);
 }
 
 &clear_telemetry();
@@ -327,6 +337,41 @@ for my $i (0 .. 3) {
 my $floor = &subs::clothesline_open_stats(14);
 is($floor->{'reach'}, 1, 'a failing first position keeps one pill rather than none');
 
+# The exposure side: a head that is shown but never pressed at a position ends
+# the head there even when the opens it did get all landed.
+&clear_telemetry();
+for my $i (0 .. 7) {
+	my $at = $selftest_now - 3600000 + $i * 1000;
+	&selftest_hang($at, 'shown_one', 'shown_two', 'shown_three');
+	&selftest_press('shown_one', $at + 60000);
+}
+my $exposed = &subs::clothesline_open_stats(14);
+is($exposed->{'hangs'}{'total'}, 8, 'eight shown heads are enough to act on');
+my ($shown1) = grep { $_->{'rank'} == 1 } @{ $exposed->{'ranks'} };
+my ($shown2) = grep { $_->{'rank'} == 2 } @{ $exposed->{'ranks'} };
+is($shown1->{'shown'}, 8, 'position one was shown eight times');
+is($shown1->{'shown_rate'}, 100, 'and pressed each time');
+is($shown2->{'shown'}, 8, 'position two was shown eight times');
+is($shown2->{'shown_rate'}, 0, 'and never pressed');
+is($exposed->{'reach'}, 1, 'a position that is shown and ignored ends the head');
+
+# Exposure trims a position the opens alone would keep: both positions were
+# opened and taken, but the second was shown eight times and never pressed.
+for my $i (0 .. 3) {
+	my $at = $selftest_now - 1800000 + $i * 1000;
+	my $app1 = 'opened_one_' . $i;
+	my $app2 = 'opened_two_' . $i;
+	&selftest_open($app1, $at, 1, 1);
+	&selftest_press($app1, $at + 60000);
+	&selftest_open($app2, $at, 1, 2);
+	&selftest_press($app2, $at + 60000);
+}
+$exposed = &subs::clothesline_open_stats(14);
+my ($opened2) = grep { $_->{'rank'} == 2 } @{ $exposed->{'ranks'} };
+is($opened2->{'opens'}, 4, 'the opens say position two landed');
+is($opened2->{'rate'}, 100, 'and all four were taken');
+is($exposed->{'reach'}, 1, 'but the showings still end the head at one');
+
 # The heavy predictor: the utility banks a 90-day first- and second-order
 # model, and a press reads that cache.
 &selftest_press('heavy_a', $selftest_now - 7200000);
@@ -351,6 +396,8 @@ like($utility, qr/clothesline_predictor_refresh/, 'the clothesline utility refre
 my $self_tpl = read_file("$root/templates/apps/clothesline/settings.html.ep");
 like($self_tpl, qr/clothes_selftest_verdict/, 'and draws its verdict');
 like($self_tpl, qr/Position/, 'and counts the first five positions on their own');
+like($self_tpl, qr/Shown/, 'and counts the heads each position was shown in');
+like($self_tpl, qr/Pressed/, 'and how often a press followed');
 like($self_tpl, qr/\$st->\{'reach'\}/, 'and says where the head stops');
 my $hang_src = read_file("$root/lib/JawnOS/Domain/Hang.pm");
 like($hang_src, qr/clothesline_head_reach\(\)[\s\S]*?\$#head/,
@@ -390,5 +437,6 @@ my $audit = read_file("$root/scripts/clothesline_audit.pl");
 like($audit, qr/clothesline_opens/, 'the audit reads the opens');
 like($audit, qr/became a press within/, 'and reports the shown-to-taken rate');
 like($audit, qr/apply_reach/, 'and trims the head it rebuilds to the measured reach');
+like($audit, qr/position %d: %d shown, %d pressed/, 'and reports each position shown and pressed');
 
 done_testing();

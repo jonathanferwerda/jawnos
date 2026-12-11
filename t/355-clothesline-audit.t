@@ -162,6 +162,8 @@ like($out, qr/tail\s+1 open\(s\)\s+0% taken/, 'a tail open that was not');
 like($out, qr/^== HANGS$/m, 'it prints the hangs section');
 like($out, qr/1 head\(s\) hung, 2 pill\(s\) shown/, 'the hung head and its pills are counted');
 like($out, qr/head pills pressed within 10 min: 100% \(2\/2\)/, 'both head pills were taken');
+like($out, qr/position 1: 1 shown, 1 pressed \(100%\)/, 'each position is reported as shown and pressed');
+like($out, qr/position 2: 1 shown, 1 pressed \(100%\)/, 'and the next position too');
 like($out, qr/first pill was the next press: 100% \(1\/1\)/, 'and the first pill led to the next press');
 
 is(db_hash(), $before, 'the text run leaves the database byte-for-byte unchanged');
@@ -217,6 +219,8 @@ is($j->{'opens'}{'taken'}, 1, 'one became a press');
 is($j->{'hangs'}{'known'}, 1, 'the hangs table is known');
 is($j->{'hangs'}{'total'}, 1, 'the hung head is in the structure');
 is($j->{'hangs'}{'pill_taken'}, 2, 'and both of its pills were taken');
+ok(scalar(grep { $_->{'rank'} == 1 && $_->{'shown'} == 1 && $_->{'taken'} == 1 } @{ $j->{'hangs'}{'positions'} || [] }),
+	'the shown-and-pressed positions are in the structure');
 ok(ref $j->{'hangs'}{'history'} eq 'ARRAY' && @{ $j->{'hangs'}{'history'} }, 'the head history is in the structure');
 is_deeply($j->{'hangs'}{'history'}[0]{'apps'}, ['wake_up', 'coffee'], 'with the head order');
 my @by_lead = @{ $j->{'opens'}{'by_lead'} || [] };

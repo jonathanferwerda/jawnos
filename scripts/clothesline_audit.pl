@@ -345,6 +345,7 @@ my $hangs = ref $hang_raw eq 'ARRAY' ? $hang_raw : [];
 my ($hang_total, $hang_pills, $hang_pill_taken) = (0, 0, 0);
 my ($hang_top1, $hang_top3, $hang_next, $hang_next_top1, $hang_next_top3) = (0, 0, 0, 0, 0);
 my (%hang_source, @hang_history);
+my (%hang_rank_n, %hang_rank_taken);
 foreach my $h ( @{$hangs} ) {
 	next unless ref $h eq 'HASH';
 	my $t = $h->{'timestamp'};
@@ -372,6 +373,10 @@ foreach my $h ( @{$hangs} ) {
 			if ($pt > $t && $pt <= $t + $open_window_ms) { $taken = 1; last; }
 		}
 		$hang_pill_taken++ if $taken;
+		if ($i < 5) {
+			$hang_rank_n{$i + 1}++;
+			$hang_rank_taken{$i + 1}++ if $taken;
+		}
 		$top1 = 1 if $i == 0 && $taken;
 		$top3 = 1 if $i < 3 && $taken;
 	}
@@ -390,6 +395,9 @@ foreach my $h ( @{$hangs} ) {
 	$hang_next_top1++ if $next_app eq $items[0]{'app'};
 	$hang_next_top3++ if grep { $_->{'app'} eq $next_app } @items[0 .. ($#items > 2 ? 2 : $#items)];
 }
+my @hang_positions = map {
+	{ rank => $_, shown => $hang_rank_n{$_}, taken => $hang_rank_taken{$_}, rate => $rate->($hang_rank_n{$_}, $hang_rank_taken{$_}) }
+} grep { $hang_rank_n{$_} } 1 .. 5;
 my @hang_sources = map { { source => $_, n => $hang_source{$_} } } sort keys %hang_source;
 my @history_out = reverse @hang_history;
 @history_out = @history_out[0 .. $hangs_limit - 1] if $hangs_limit > 0 && @history_out > $hangs_limit;
@@ -399,6 +407,7 @@ my $hangs_out = {
 	pills => $hang_pills,
 	pill_taken => $hang_pill_taken,
 	pill_rate => $rate->($hang_pills, $hang_pill_taken),
+	positions => \@hang_positions,
 	top1 => $hang_top1,
 	top1_rate => $rate->($hang_total, $hang_top1),
 	top3 => $hang_top3,
@@ -653,6 +662,9 @@ else {
 printf "%d head(s) hung, %d pill(s) shown\n", $hangs_out->{'total'}, $hangs_out->{'pills'};
 printf "  head pills pressed within %d min: %d%% (%d/%d)\n",
 	int($opens_out->{'window_ms'} / 60000), $hangs_out->{'pill_rate'}, $hangs_out->{'pill_taken'}, $hangs_out->{'pills'};
+foreach my $p ( @{ $hangs_out->{'positions'} || [] } ) {
+	printf "  position %d: %d shown, %d pressed (%d%%)\n", $p->{'rank'}, $p->{'shown'}, $p->{'taken'}, $p->{'rate'};
+}
 printf "  first pill was the next press: %d%% (%d/%d)\n",
 	$hangs_out->{'top1_rate'}, $hangs_out->{'top1'}, $hangs_out->{'total'};
 printf "  any of the first three was: %d%% (%d/%d)\n",

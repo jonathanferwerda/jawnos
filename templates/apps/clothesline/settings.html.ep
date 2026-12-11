@@ -31,17 +31,17 @@
 			<tr><td><%= &subs::ui('Alphabetical rest') %></td><td><%= $st->{'tail'}{'opens'} %></td><td><% if (defined $st->{'tail'}{'rate'}) { %><%= $st->{'tail'}{'rate'} %>%<% } else { %>&mdash;<% } %></td></tr>
 		</tbody>
 	</table>
-	<% my @rank_rows = grep { $_->{'opens'} } @{ $st->{'ranks'} || [] }; %>
+	<% my @rank_rows = grep { $_->{'opens'} || $_->{'shown'} } @{ $st->{'ranks'} || [] }; %>
 	<% if (@rank_rows) { %>
 	<table class="clothes_selftest_table">
-		<thead><tr><th><%= &subs::ui('Position') %></th><th><%= &subs::ui('Opened') %></th><th><%= &subs::ui('Taken') %></th></tr></thead>
+		<thead><tr><th><%= &subs::ui('Position') %></th><th><%= &subs::ui('Shown') %></th><th><%= &subs::ui('Pressed') %></th><th><%= &subs::ui('Opened') %></th><th><%= &subs::ui('Taken') %></th></tr></thead>
 		<tbody>
 			<% foreach my $r ( @rank_rows ) { %>
-			<tr><td><%= $r->{'rank'} %></td><td><%= $r->{'opens'} %></td><td><% if (defined $r->{'rate'}) { %><%= $r->{'rate'} %>%<% } else { %>&mdash;<% } %></td></tr>
+			<tr><td><%= $r->{'rank'} %></td><td><%= $r->{'shown'} || 0 %></td><td><% if (defined $r->{'shown_rate'}) { %><%= $r->{'shown_rate'} %>%<% } else { %>&mdash;<% } %></td><td><%= $r->{'opens'} || 0 %></td><td><% if (defined $r->{'rate'}) { %><%= $r->{'rate'} %>%<% } else { %>&mdash;<% } %></td></tr>
 			<% } %>
 		</tbody>
 	</table>
-	<p class="cfg-note"><%= &subs::ui('The first five positions are counted on their own. A position at 80% or more is turning into appointments.') %></p>
+	<p class="cfg-note"><%= &subs::ui('The first five positions are counted on their own: how often the position was shown and a press followed, and how often it was opened and a press followed. Below 80% either way is not turning into appointments.') %></p>
 	<% } %>
 	<% if ($st->{'reach'}) { %>
 	<p class="cfg-note"><%= &subs::ui('The anticipatory head now stops after position') %> <%= $st->{'reach'} %>, <%= &subs::ui('where its recommendations are still turning into appointments. The pills past it leave the head, and the alphabetical rest still carries the ones that belong at this hour.') %></p>
