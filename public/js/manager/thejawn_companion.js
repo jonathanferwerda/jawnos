@@ -263,16 +263,16 @@ function thejawnCompanionAreaHome(areas, o) {
 	return fallback;
 }
 
-/* Where he should stand now. A clear manual drop holds, even when a more-used
-   spot is free, so preferred spots can drift as he is placed differently over
-   the weeks. A drop that covers text or a picture does not hold: the ranking's
-   clear spots win, and the drop is used only when nothing better is free. Once
-   the chosen spot is covered, the ranking takes over: most-used clear, then
-   second, then third, then nothing (out of the way). */
+/* Where he should stand now. A manual drop holds even when a more-used spot
+   is free, so preferred spots can drift as he is placed differently over the
+   weeks. A drop on text or a picture holds too: it was the person's own
+   choice, and it counts as a usual spot. Once the chosen spot is covered,
+   the ranking takes over: most-used clear, then second, then third, then
+   nothing (out of the way). */
 function thejawnCompanionHomeTarget(manualSpot, areas, o) {
 	var manual = thejawnCompanionSpotValid(manualSpot)
 		? thejawnCompanionFreeSpot(manualSpot, o) : null;
-	if (manual && !manual.soft) { return { spot: manual, manual: manual }; }
+	if (manual) { return { spot: manual, manual: manual }; }
 	var home = thejawnCompanionAreaHome(areas, o);
 	if (home) { return { spot: home, manual: null }; }
 	return { spot: manual, manual: null };
@@ -542,24 +542,82 @@ function thejawnBubbleFresh(bubble, nowMs) {
 	return ts >= now - 86400000 && ts <= now + 60000;
 }
 
-/* Where the bubble hangs so it never leaves the glass: centred on his face
-   where it fits, nudged sideways at the edges, and below him when there is
-   no headroom above. Pure: face rect and viewport in, relative left and the
-   below flag out. `left` is measured from his own left edge. */
-function thejawnBubblePlacement(face, vw, vh, bubbleW, bubbleH) {
+/* Where the bubble hangs: the nearest side of his face that is fully inside
+   the glass and, of those, the one that covers the fewest clickable controls
+   (then the fewest windows). Above, below, right and left are all tried, in
+   that order. `left`/`top` are relative to his own box; `arrowX`/`arrowY` are
+   relative to the bubble. Pure: face, glass, bubble and obstacle boxes in. */
+function thejawnBubblePlacement(face, vw, vh, bubbleW, bubbleH, controls, windows) {
 	face = face || {};
 	var faceLeft = thejawnCompanionNum(face.left, 0);
 	var faceTop = thejawnCompanionNum(face.top, 0);
 	var faceW = Math.max(0, thejawnCompanionNum(face.w, 72));
-	var glassW = Math.max(0, thejawnCompanionNum(vw, faceLeft + faceW));
-	var glassH = Math.max(0, thejawnCompanionNum(vh, faceTop));
+	var faceH = Math.max(0, thejawnCompanionNum(face.h, 86));
 	var bw = Math.max(0, thejawnCompanionNum(bubbleW, 230));
 	var bh = Math.max(0, thejawnCompanionNum(bubbleH, 110));
-	var margin = 8;
-	var maxAbsLeft = Math.max(margin, glassW - bw - margin);
-	var absLeft = thejawnNumClamp(faceLeft + faceW / 2 - bw / 2, margin, maxAbsLeft);
-	var below = (faceTop - bh - 12) < margin;
-	return { left: Math.round(absLeft - faceLeft), below: below };
+	var glassW = Math.max(bw, thejawnCompanionNum(vw, faceLeft + faceW + bw + 16));
+	var glassH = Math.max(bh, thejawnCompanionNum(vh, faceTop + faceH + bh + 16));
+	var margin = 8, gap = 12;
+	var maxLeft = Math.max(margin, glassW - bw - margin);
+	var maxTop = Math.max(margin, glassH - bh - margin);
+	var controlBoxes = Array.isArray(controls) ? controls : [];
+	var windowBoxes = Array.isArray(windows) ? windows : [];
+
+	function overlapArea(box, rect, pad) {
+		if (!rect) { return 0; }
+		var m = Math.max(0, thejawnCompanionNum(pad, 0));
+		var left = Math.max(box.left, thejawnCompanionNum(rect.left, 0) - m);
+		var top = Math.max(box.top, thejawnCompanionNum(rect.top, 0) - m);
+		var right = Math.min(box.right, thejawnCompanionNum(rect.right, 0) + m);
+		var bottom = Math.min(box.bottom, thejawnCompanionNum(rect.bottom, 0) + m);
+		return (right > left && bottom > top) ? (right - left) * (bottom - top) : 0;
+	}
+	function covered(list, box, pad) {
+		var total = 0;
+		for (var i = 0; i < list.length; i++) { total += overlapArea(box, list[i], pad); }
+		return total;
+	}
+
+	var options = [
+		{ side: 'above', rank: 0, left: faceLeft + faceW / 2 - bw / 2, top: faceTop - bh - gap,
+			fits: (faceTop - bh - gap) >= margin },
+		{ side: 'below', rank: 1, left: faceLeft + faceW / 2 - bw / 2, top: faceTop + faceH + gap,
+			fits: (faceTop + faceH + gap + bh) <= (glassH - margin) },
+		{ side: 'right', rank: 2, left: faceLeft + faceW + gap, top: faceTop + faceH / 2 - bh / 2,
+			fits: (faceLeft + faceW + gap + bw) <= (glassW - margin) },
+		{ side: 'left', rank: 3, left: faceLeft - bw - gap, top: faceTop + faceH / 2 - bh / 2,
+			fits: (faceLeft - bw - gap) >= margin }
+	];
+	function better(a, b) {
+		if (a.fits !== b.fits) { return a.fits; }
+		if (a.controlArea !== b.controlArea) { return a.controlArea < b.controlArea; }
+		if (a.windowArea !== b.windowArea) { return a.windowArea < b.windowArea; }
+		return a.rank < b.rank;
+	}
+	var best = null;
+	for (var i = 0; i < options.length; i++) {
+		var c = options[i];
+		c.left = thejawnNumClamp(c.left, margin, maxLeft);
+		c.top = thejawnNumClamp(c.top, margin, maxTop);
+		c.box = { left: c.left, top: c.top, right: c.left + bw, bottom: c.top + bh };
+		c.controlArea = covered(controlBoxes, c.box, 4);
+		c.windowArea = covered(windowBoxes, c.box, 0);
+		if (!best || better(c, best)) { best = c; }
+	}
+	if (!best) {
+		return { left: 0, top: 0, below: false, side: 'above', arrowX: bw / 2, arrowY: bh / 2 };
+	}
+	var absLeft = faceLeft + best.left, absTop = faceTop + best.top;
+	var minX = Math.min(18, bw / 2), maxX = Math.max(minX, bw - 18);
+	var minY = Math.min(18, bh / 2), maxY = Math.max(minY, bh - 18);
+	return {
+		left: Math.round(best.left - faceLeft),
+		top: Math.round(best.top - faceTop),
+		below: best.side === 'below',
+		side: best.side,
+		arrowX: Math.round(thejawnNumClamp(faceLeft + faceW / 2 - absLeft, minX, maxX)),
+		arrowY: Math.round(thejawnNumClamp(faceTop + faceH / 2 - absTop, minY, maxY))
+	};
 }
 
 /* The calendar day number the outfit rotation and the agenda rotation share. */
@@ -654,11 +712,12 @@ function thejawnCompanionSave(el) {
 	jawnosPanelSpotSet('thejawn_companion', JSON.stringify(payload));
 }
 
-/* A person's drop is a usual spot only when it lands on clear space:
-   dragging him out of a window's way on a full screen, or onto text or a
-   picture, is not a vote for that spot. The position is always saved; only a
-   clear drop joins the three spots. Programmatic steps (a window, a keyboard)
-   never reach here. */
+/* A person's drop is a usual spot when it lands clear of every window and
+   clickable control. Text and pictures are allowed: the person put him there
+   deliberately, so the drop holds and counts, even though his own automatic
+   steps prefer clear space. A drop over a window or a clickable only saves the
+   position and does not vote. Programmatic steps (a window, a keyboard) never
+   reach here. */
 function thejawnCompanionRecordArea(el) {
 	var left = parseFloat(el.css('left')), top = parseFloat(el.css('top'));
 	if (!isFinite(left) || !isFinite(top)) { return; }
@@ -673,7 +732,7 @@ function thejawnCompanionRecordArea(el) {
 		controlMargin: thejawnCompanionControlMargin,
 		softMargin: thejawnCompanionSoftMargin
 	});
-	if (clear && !clear.soft) {
+	if (clear) {
 		thejawnCompanionAreas = thejawnCompanionRememberArea(
 			thejawnCompanionAreas, { left: left, top: top }, Date.now(),
 			thejawnCompanionAreaRadius, thejawnCompanionAreaMax, thejawnCompanionWeekMs);
@@ -683,6 +742,14 @@ function thejawnCompanionRecordArea(el) {
 		thejawnCompanionManualSpot = null;
 	}
 	thejawnCompanionSave(el);
+}
+
+/* The face rect still reads the old spot at the start of a 0.28s step. Once
+   the step settles, re-place the bubble against the destination so it cannot
+   be left hanging where he used to be. */
+function thejawnCompanionSettleBubble(el) {
+	if (!el || !el.length || !el[0] || el[0].style.display === 'none') { return; }
+	if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
 }
 
 /* Keep him out of a soft keyboard: when the visible band shrinks (a phone's
@@ -711,7 +778,7 @@ function thejawnCompanionKeepVisible(el) {
 	thejawnCompanionPlace(el, { left: left, top: top + dy });
 	thejawnCompanionSave(el);
 	if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
-	setTimeout(function () { el.removeClass('thejawn_companion_moving'); }, 340);
+	setTimeout(function () { el.removeClass('thejawn_companion_moving'); thejawnCompanionSettleBubble(el); }, 340);
 	return true;
 }
 
@@ -761,7 +828,7 @@ function thejawnCompanionDodgeKeyboard() {
 	thejawnCompanionManualSpot = null;
 	thejawnCompanionSave(el);
 	if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
-	setTimeout(function () { el.removeClass('thejawn_companion_moving'); }, 340);
+	setTimeout(function () { el.removeClass('thejawn_companion_moving'); thejawnCompanionSettleBubble(el); }, 340);
 	return true;
 }
 
@@ -802,7 +869,7 @@ function thejawnCompanionUndodgeKeyboard() {
 	thejawnCompanionPlace(el, target);
 	thejawnCompanionSave(el);
 	if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
-	setTimeout(function () { el.removeClass('thejawn_companion_moving'); }, 340);
+	setTimeout(function () { el.removeClass('thejawn_companion_moving'); thejawnCompanionSettleBubble(el); }, 340);
 	return true;
 }
 
@@ -1177,21 +1244,43 @@ function thejawnBubbleHide(force) {
 	thejawnCompanionRefreshAttentive();
 }
 
-/* Hang the bubble without leaving the glass: centred on his face where it
-   fits, nudged at the edges, below him near the top. Called on show, after
-   a drag and on resize; a hidden bubble has nothing to place. The glass is the
-   visual viewport, so a phone keyboard's shorter pane counts as the edge. */
+/* Hang the bubble on the side of his face that stays on the glass and covers
+   the fewest clickable controls. Called on show, after a drag and on resize; a
+   hidden bubble has nothing to place. The glass is the visual viewport, so a
+   phone keyboard's shorter pane counts as the edge. */
 function thejawnBubblePlace(el) {
 	var bubble = el.find('.thejawn_bubble');
 	if (!bubble.length || bubble.attr('hidden')) { return; }
 	var view = thejawnCompanionVisualViewport();
 	var rect = el[0].getBoundingClientRect();
+	var obstacles = (typeof thejawnCompanionObstacles == 'function') ? thejawnCompanionObstacles() : { controls: [] };
+	var controls = [];
+	var rawControls = obstacles.controls || [];
+	for (var i = 0; i < rawControls.length; i++) {
+		var c = rawControls[i];
+		controls.push({ left: c.left - view.left, top: c.top - view.top, right: c.right - view.left, bottom: c.bottom - view.top });
+	}
+	var windows = [];
+	var rawWindows = (typeof thejawnCompanionWindows == 'function') ? thejawnCompanionWindows() : [];
+	for (var w = 0; w < rawWindows.length; w++) {
+		var r = rawWindows[w];
+		windows.push({ left: r.left - view.left, top: r.top - view.top, right: r.right - view.left, bottom: r.bottom - view.top });
+	}
 	var placed = thejawnBubblePlacement(
 		{ left: rect.left - view.left, top: rect.top - view.top, w: rect.width, h: rect.height },
 		view.w, view.h,
-		bubble.outerWidth() || 230, bubble.outerHeight() || 110);
-	bubble.css({ left: placed.left + 'px', transform: 'none' });
-	bubble.toggleClass('thejawn_bubble_below', placed.below);
+		bubble.outerWidth() || 230, bubble.outerHeight() || 110,
+		controls, windows);
+	bubble.css({ left: placed.left + 'px', top: placed.top + 'px', bottom: 'auto', transform: 'none' });
+	bubble.toggleClass('thejawn_bubble_above', placed.side === 'above');
+	bubble.toggleClass('thejawn_bubble_below', placed.side === 'below');
+	bubble.toggleClass('thejawn_bubble_left', placed.side === 'left');
+	bubble.toggleClass('thejawn_bubble_right', placed.side === 'right');
+	var node = bubble[0];
+	if (node && node.style && node.style.setProperty) {
+		node.style.setProperty('--thejawn-arrow-x', placed.arrowX + 'px');
+		node.style.setProperty('--thejawn-arrow-y', placed.arrowY + 'px');
+	}
 }
 
 /* The keyboard animates in after focus; wait it out, then step him above it. */
@@ -1725,11 +1814,11 @@ function thejawnCompanionAvoid() {
 			thejawnCompanionSave(el);
 		}
 		var target = plan.spot;
-		/* A clear spot is never given up for text, and while he is on text or a
-		   picture a fully clear spot near him wins; when the screen has none he
-		   stays where he is rather than twitching between soft places. */
-		if (target && target.soft && !softCovered) { target = null; }
-		if (softCovered && (!target || target.soft)) {
+		/* The person's own drop holds, even when it covers text or a picture.
+		   Only an automatic target gives way to a fully clear spot. */
+		var manualHold = !!plan.manual;
+		if (!manualHold && target && target.soft && !softCovered) { target = null; }
+		if (!manualHold && softCovered && (!target || target.soft)) {
 			var clearSpot = thejawnCompanionAvoidSpot({
 				pos: { left: isFinite(left) ? left : g.vw - g.w - 16, top: isFinite(top) ? top : g.vh - g.h - g.bar - 16 },
 				w: g.w, h: g.h, vw: g.vw, vh: g.vh, limit: g.limit, bar: g.bar,
@@ -1746,7 +1835,7 @@ function thejawnCompanionAvoid() {
 		thejawnCompanionPlace(el, target);
 		thejawnCompanionSave(el);
 		if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
-		setTimeout(function () { el.removeClass('thejawn_companion_moving'); }, 340);
+		setTimeout(function () { el.removeClass('thejawn_companion_moving'); thejawnCompanionSettleBubble(el); }, 340);
 		return true;
 	}
 	/* A window or a control pushed him out: the manual preference is over. */
@@ -1770,7 +1859,7 @@ function thejawnCompanionAvoid() {
 	thejawnCompanionPlace(el, spot);
 	thejawnCompanionSave(el);
 	if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
-	setTimeout(function () { el.removeClass('thejawn_companion_moving'); }, 340);
+	setTimeout(function () { el.removeClass('thejawn_companion_moving'); thejawnCompanionSettleBubble(el); }, 340);
 	return true;
 }
 

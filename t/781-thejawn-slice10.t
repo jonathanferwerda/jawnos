@@ -36,6 +36,8 @@ like($converse, qr/removeData\('held_words'\)/, 'ending a conversation drops the
 unlike($companion, qr/Here, quietly/, 'the quietly opener is gone');
 like($companion, qr/function thejawnBubblePlacement\s*\(/, 'the placement helper exists');
 like($companion, qr/function thejawnBubblePlace\s*\(/, 'the bubble is placed on show');
+like($companion, qr/function thejawnCompanionSettleBubble\s*\(/, 'the bubble is re-placed after a step settles');
+like($companion, qr/thejawnCompanionSettleBubble\(el\)/, 'every transitioned step re-places it');
 like($companion, qr/thejawn_bubble_below/, 'the bubble knows the below flip');
 like($companion, qr/function thejawnCompanionConverse\s*\(/, 'the double-click converse path exists');
 like($companion, qr/assistantConversationOn\(panel\)/, 'double-click starts the conversation');
@@ -52,6 +54,10 @@ like($manager_ep, qr/thejawn_bubble_you/, 'the chat carries the person line');
 like($manager_ep, qr/thejawn_bubble_reply/, 'and the reply line');
 like($manager_ep, qr/thejawn_bubble_open/, 'the bubble carries the open icon');
 like($manager_ep, qr/thejawn_bubble_below/, 'the shell styles the below flip');
+like($manager_ep, qr/thejawn_bubble_right/, 'the shell styles the right side');
+like($manager_ep, qr/thejawn_bubble_left/, 'the shell styles the left side');
+like($manager_ep, qr/--thejawn-arrow-x/, 'the tail follows the face when the bubble is nudged');
+like($companion, qr/--thejawn-arrow-y/, 'the side tail follows the face vertically');
 unlike($manager_ep, qr/hint="[^"]*double-click to talk/, 'no hover hint teaches the double-click');
 like($manager_ep, qr/aria-label="[^"]*"/, 'the companion is still named to assistive tech');
 like($topic, qr/double-click him to talk/, 'the topic teaches double-click conversation');
@@ -87,17 +93,29 @@ function check(cond, msg) { if (!cond) { bad.push(msg); } }
 var comp = sandboxWith();
 try { vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), comp); }
 catch (e) { console.log('companion did not evaluate: ' + e.message); process.exit(1); }
-function place(face, vw, vh, bw, bh) { return comp.thejawnBubblePlacement(face, vw, vh, bw, bh); }
+function place(face, vw, vh, bw, bh, controls, windows) { return comp.thejawnBubblePlacement(face, vw, vh, bw, bh, controls, windows); }
+function inGlass(p, face, vw, vh, bw, bh) {
+	var l = face.left + p.left, t = face.top + p.top;
+	return l >= 7 && t >= 7 && l + bw <= vw - 7 && t + bh <= vh - 7;
+}
 var mid = place({ left: 400, top: 300, w: 72, h: 86 }, 1000, 700, 230, 110);
-check(mid.left === -79 && mid.below === false, 'a centred bubble hangs over his face: ' + JSON.stringify(mid));
+check(mid.left === -79 && mid.below === false && mid.side === 'above', 'a centred bubble hangs over his face: ' + JSON.stringify(mid));
+check(inGlass(mid, { left: 400, top: 300 }, 1000, 700, 230, 110), 'the centred bubble is on the glass');
 var leftEdge = place({ left: 0, top: 300, w: 72, h: 86 }, 1000, 700, 230, 110);
 check(leftEdge.left === 8, 'at the left edge the bubble nudges in to the margin: ' + JSON.stringify(leftEdge));
 var rightEdge = place({ left: 928, top: 300, w: 72, h: 86 }, 1000, 700, 230, 110);
 check(rightEdge.left === -166, 'at the right edge the bubble nudges in from the right: ' + JSON.stringify(rightEdge));
+check(inGlass(rightEdge, { left: 928, top: 300 }, 1000, 700, 230, 110), 'the nudged bubble still ends on the glass');
 var topEdge = place({ left: 400, top: 20, w: 72, h: 86 }, 1000, 700, 230, 110);
-check(topEdge.below === true, 'near the top the bubble flips below');
+check(topEdge.below === true && topEdge.side === 'below', 'near the top the bubble flips below');
+var beside = place({ left: 400, top: 57, w: 72, h: 86 }, 1000, 200, 230, 110);
+check(beside.side === 'right' && beside.left === 84, 'a short glass puts the bubble beside him: ' + JSON.stringify(beside));
+var aboveBox = { left: 300, top: 150, right: 650, bottom: 300 };
+var avoidAbove = place({ left: 400, top: 300, w: 72, h: 86 }, 1000, 700, 230, 110, [aboveBox]);
+check(avoidAbove.side === 'below', 'a clickable above sends the bubble below: ' + JSON.stringify(avoidAbove));
 var junk = place({ left: 'x', top: null }, NaN, undefined, 'y', null);
-check(isFinite(junk.left) && typeof junk.below === 'boolean', 'junk geometry still places finitely');
+check(isFinite(junk.left) && typeof junk.below === 'boolean' && typeof junk.side === 'string', 'junk geometry still places finitely');
+check(isFinite(mid.arrowX) && isFinite(mid.arrowY), 'the tail offsets are finite');
 
 /* the greeting opener is plain for tired and early hours */
 var greet = comp.thejawnGreetingLine({ name: 'Jawn', agenda: ['Reading the week.'], hour: 3, daySeed: 0, mood: 'tired' });

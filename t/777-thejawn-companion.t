@@ -16,14 +16,15 @@
 #            to his usual spot when it closes. Plus the
 #            audit fix it shipped with: more than one example pair now reaches the
 #            persona block. The companion also learns up to three usual spots from
-#            a clear drop, ranked by the drops in the last week; a drop over a
-#            window, a clickable control, text or a picture only saves the position
-#            and does not vote. A clear manual drop holds until something covers it;
-#            after a kick the ranking chooses, highest clear first, then second and
-#            third. Clickables (buttons, links, desktop icons) are never stood on;
-#            text and pictures are stepped off when a clear spot exists; an idle
-#            text field may be stood on, and pushes him away the moment it is used.
-#            A drag never opens the bubble.
+#            a drop, ranked by the drops in the last week; a drop over a window
+#            or a clickable control only saves the position and does not vote.
+#            A manual drop holds until something covers it, including one that
+#            covers text or a picture: it was the person's own choice and it
+#            counts. After a kick the ranking chooses, highest clear first, then
+#            second and third. Clickables (buttons, links, desktop icons) are
+#            never stood on; text and pictures are stepped off automatically when
+#            a clear spot exists; an idle text field may be stood on, and pushes
+#            him away the moment it is used. A drag never opens the bubble.
 
 use strict;
 use warnings;
@@ -120,7 +121,8 @@ like($companion, qr/var plan = thejawnCompanionHomeTarget\(thejawnCompanionManua
 my ($record_area) = $companion =~ /(function thejawnCompanionRecordArea\b.*?\n\})/s;
 ok(defined $record_area, 'the drop recorder is readable');
 like($record_area, qr/thejawnCompanionFreeSpot\(/, 'a drop is checked for clear space');
-like($record_area, qr/if \(clear && !clear\.soft\) \{[\s\S]*thejawnCompanionRememberArea/, 'only a clear drop joins the usual spots');
+like($record_area, qr/if \(clear\) \{[\s\S]*thejawnCompanionRememberArea/, 'a drop clear of windows and clickables joins the usual spots');
+like($companion, qr/var manualHold = !!plan\.manual;/, 'a person\'s drop holds over the soft preference');
 like($companion, qr/state\.opts\.gaze/, 'the pointer aim reaches the face rig');
 like($companion, qr/'annoyed'/, 'a rapid shake lifts him to annoyed');
 like($companion, qr/thejawn_companion_angry/, 'the anger also shakes the companion');
@@ -292,7 +294,7 @@ check(pickSoft && pickSoft.left === 500 && pickSoft.soft === false, 'a clear are
 var onlySoft = sandbox.thejawnCompanionAreaHome(softAreas, { w:72,h:86,vw:800,vh:600,limit:0,bar:40, soft:[{left:0,top:0,right:800,bottom:600}] });
 check(onlySoft && onlySoft.left === 100 && onlySoft.soft === true, 'the most-used soft area is used when nothing is clear');
 var softManual = sandbox.thejawnCompanionHomeTarget({left:100,top:100}, softAreas, { w:72,h:86,vw:800,vh:600,limit:0,bar:40, soft:[textBox] });
-check(softManual && softManual.spot.left === 500 && softManual.manual === null, 'a manual drop on text yields to a clear area');
+check(softManual && softManual.spot.left === 100 && softManual.manual && softManual.manual.left === 100, 'a manual drop on text holds and counts');
 var gaze = sandbox.thejawnCompanionGaze({left:300,top:200,width:72,height:86}, 800, 600, 800, 600);
 check(gaze.x === 1 && gaze.y === 1, 'a pointer at the corner looks all the way');
 var below = sandbox.thejawnCompanionGaze({left:300,top:200,width:72,height:86}, 336, 273, 800, 600);

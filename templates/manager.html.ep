@@ -190,7 +190,7 @@
 	#thejawn_companion .thejawn_bubble::after {
 		content: "";
 		position: absolute;
-		left: 50%; bottom: -9px;
+		left: var(--thejawn-arrow-x, 50%); bottom: -9px;
 		width: 14px; height: 14px;
 		transform: translateX(-50%) rotate(45deg);
 		background: var(--panel);
@@ -226,6 +226,23 @@
 		border-right: none; border-bottom: none;
 		border-left: 2px solid var(--line);
 		border-top: 2px solid var(--line);
+	}
+	/* Beside him: the tail turns to the edge that faces his face. */
+	#thejawn_companion .thejawn_bubble.thejawn_bubble_right::after {
+		left: -9px; right: auto; bottom: auto;
+		top: var(--thejawn-arrow-y, 50%);
+		transform: translateY(-50%) rotate(45deg);
+		border-right: none; border-top: none;
+		border-left: 2px solid var(--line);
+		border-bottom: 2px solid var(--line);
+	}
+	#thejawn_companion .thejawn_bubble.thejawn_bubble_left::after {
+		left: auto; right: -9px; bottom: auto;
+		top: var(--thejawn-arrow-y, 50%);
+		transform: translateY(-50%) rotate(45deg);
+		border-left: none; border-bottom: none;
+		border-top: 2px solid var(--line);
+		border-right: 2px solid var(--line);
 	}
 	#thejawn_companion .thejawn_bubble_row { display: flex; gap: 4px; margin-top: 6px; align-items: center; }
 	#thejawn_companion .thejawn_bubble_input {

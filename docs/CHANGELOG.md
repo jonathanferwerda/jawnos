@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5204 - thejawn: hold a manual drop, keep the bubble on the glass
 - v0.1.5203 - Guide: read schedule as the create moment too
 - v0.1.5202 - Guide: take a person's app from the title before the no-app return
 - v0.1.5201 - Guide: drop a model-guessed ISO offset and read summary as title
