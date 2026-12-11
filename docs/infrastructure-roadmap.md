@@ -497,10 +497,12 @@ route into the house LAN, and it held none of the house SSH keys. Both are fixed
       `-o SetEnv=HOME=<app>/files/home`. A restart that expands `$PREFIX` wrongly makes sshd read
       `<app>/files/usr/home/...` and reject every key — that locked the phone out once.
       `StrictModes=no` is required because Android's `/data/data` is `0771 system:system`.
-      The app's OpenSSH re-execs a session helper; a binary built for the old Termux prefix
-      looks for it under `/data/data/com.termux/files/usr/libexec/sshd-session`, so the builder
-      adds `-o SshdSessionPath=<app>/files/usr/libexec/sshd-session` when that helper exists in
-      the app prefix (without it sshd exits at startup and 8022 never binds — the phone,
+      The app's OpenSSH re-execs two helpers, the session and the authenticator; a binary
+      built for the old Termux prefix looks for both under
+      `/data/data/com.termux/files/usr/libexec/` (`sshd-session` and `sshd-auth`), so the
+      builder adds `-o SshdSessionPath=<app>/files/usr/libexec/sshd-session` and
+      `-o SshdAuthPath=<app>/files/usr/libexec/sshd-auth` when each helper exists in the app
+      prefix (without them sshd exits at startup and 8022 never binds — the phone,
       2026-12-11).
 - [x] **`.secrets/ssh.txt` checked on each host** — entries are current; nothing from it is recorded here.
 - **Known gap:** the **tablet is LAN-only.** It has no Tailscale client and no `tailscale0`

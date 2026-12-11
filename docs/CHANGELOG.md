@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5359 - sshd: name the auth helper beside the app binary too
 - v0.1.5358 - Windows: one window per app on reload, live update and in-window change
 - v0.1.5357 - clothesline: aim the head at 90% and drop its noise
 - v0.1.5356 - Loader: map the incremental semantic helpers

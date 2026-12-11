@@ -28,11 +28,13 @@ my $home = "$root/files/home";
 make_path("$prefix/etc/ssh", "$prefix/tmp", "$prefix/libexec", "$home/.ssh");
 open(my $cfg, '>', "$prefix/etc/ssh/sshd_config") or die $!;
 close $cfg;
-# The app ships the session helper beside the binary; a build made for the old
-# Termux prefix would otherwise look for it under /data/data/com.termux.
-open(my $sess, '>', "$prefix/libexec/sshd-session") or die $!;
-close $sess;
-chmod 0755, "$prefix/libexec/sshd-session";
+# The app ships the two sshd helpers beside the binary; a build made for the
+# old Termux prefix would otherwise look for them under /data/data/com.termux.
+foreach my $helper (qw(sshd-session sshd-auth)) {
+	open(my $h, '>', "$prefix/libexec/$helper") or die $!;
+	close $h;
+	chmod 0755, "$prefix/libexec/$helper";
+}
 foreach my $kind (qw(ed25519 ecdsa)) {
 	open($cfg, '>', "$prefix/etc/ssh/ssh_host_$kind\_key") or die $!;
 	close $cfg;
@@ -81,6 +83,8 @@ is($opt{'StrictModes'}, 'no', 'StrictModes is off over /data/user/0');
 is($opt{'SetEnv'}, "HOME=$home", 'the session gets the app home back');
 is($opt{'SshdSessionPath'}, "$prefix/libexec/sshd-session",
 	'the session helper is named beside the app binary, not the old Termux prefix');
+is($opt{'SshdAuthPath'}, "$prefix/libexec/sshd-auth",
+	'and the authenticator helper too');
 is_deeply(\@host_keys, [ "$prefix/etc/ssh/ssh_host_ed25519_key", "$prefix/etc/ssh/ssh_host_ecdsa_key" ],
 	'the prefix host keys that exist are named');
 
@@ -94,7 +98,7 @@ unlike($line, qr/(^|\s)~/, 'the command carries no tilde');
 	next if $arg eq "$prefix/bin/sshd" || $arg eq '-o' || $arg eq '-f' || $arg eq '-h';
 	# an -o value is Key=value; the keys whose value IS a path must be absolute
 	my ($key, $value) = $arg =~ /^([A-Za-z]+)=(.+)$/ ? ($1, $2) : ('', $arg);
-	next unless $key eq '' || $key =~ /^(?:PidFile|AuthorizedKeysFile|SshdSessionPath)$/;
+	next unless $key eq '' || $key =~ /^(?:PidFile|AuthorizedKeysFile|SshdSessionPath|SshdAuthPath)$/;
 	like($value, qr{^/}, "argument '$arg' is an absolute path");
 }
 like($line, qr{^\Q$prefix/bin/sshd\E }, 'the command line renders for the log');
@@ -115,8 +119,8 @@ like($line, qr{^\Q$prefix/bin/sshd\E }, 'the command line renders for the log');
 	unlike($alt{'AuthorizedKeysFile'}, qr{/usr/home/}, 'never files/usr/home');
 }
 
-# A prefix without the helper keeps the build's compiled-in session path: the
-# option must not point at a file that is not there, or a working install breaks.
+# A prefix without the helpers keeps the build's compiled-in paths: the options
+# must not point at files that are not there, or a working install breaks.
 {
 	my $r = tempdir(CLEANUP => 1);
 	my $p = "$r/files/usr";
@@ -127,6 +131,26 @@ like($line, qr{^\Q$prefix/bin/sshd\E }, 'the command line renders for the log');
 	my @no_sess = subs::sshd_command($p, $h);
 	ok(!(grep { $_ eq "SshdSessionPath=$p/libexec/sshd-session" } @no_sess),
 		'a prefix with no session helper adds no SshdSessionPath');
+	ok(!(grep { $_ eq "SshdAuthPath=$p/libexec/sshd-auth" } @no_sess),
+		'and no auth helper adds no SshdAuthPath');
+}
+
+# The helpers are guarded separately: one present still names only its own path.
+{
+	my $r = tempdir(CLEANUP => 1);
+	my $p = "$r/files/usr";
+	my $h = "$r/files/home";
+	make_path("$p/etc/ssh", "$p/tmp", "$p/libexec", "$h/.ssh");
+	open(my $c, '>', "$p/etc/ssh/sshd_config") or die $!;
+	close $c;
+	open(my $a, '>', "$p/libexec/sshd-auth") or die $!;
+	close $a;
+	chmod 0755, "$p/libexec/sshd-auth";
+	my @only_auth = subs::sshd_command($p, $h);
+	ok((grep { $_ eq "SshdAuthPath=$p/libexec/sshd-auth" } @only_auth),
+		'an auth helper alone still names SshdAuthPath');
+	ok(!(grep { $_ eq "SshdSessionPath=$p/libexec/sshd-session" } @only_auth),
+		'and leaves the absent session helper to the compiled-in path');
 }
 
 # A prefix with no sshd_config is not this app: no command, so no bare fallback.
