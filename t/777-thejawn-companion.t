@@ -25,6 +25,10 @@
 #            never stood on; text and pictures are stepped off automatically when
 #            a clear spot exists; an idle text field may be stood on, and pushes
 #            him away the moment it is used. A drag never opens the bubble.
+#            A step aside looks before it moves: a usual spot that is clear is
+#            chosen up front so one obstruction costs one move, and the step is
+#            judged from the place he is settling into, not the pixels of the
+#            transition still crossing the window he just left.
 
 use strict;
 use warnings;
@@ -135,6 +139,10 @@ ok(defined $record_area, 'the drop recorder is readable');
 like($record_area, qr/thejawnCompanionFreeSpot\(/, 'a drop is checked for clear space');
 like($record_area, qr/if \(clear\) \{[\s\S]*thejawnCompanionRememberArea/, 'a drop clear of windows and clickables joins the usual spots');
 like($companion, qr/var manualHold = !!plan\.manual;/, 'a person\'s drop holds over the soft preference');
+like($companion, qr/^function thejawnCompanionStepSpot\s*\(/m, 'the one-step landing helper is top-level');
+like($companion, qr/var home = thejawnCompanionAreaHome\(thejawnCompanionAreas, geometry\);/, 'the dodge looks at the usual spots before it moves');
+like($companion, qr/var spot = thejawnCompanionStepSpot\(home, avoid\);/, 'and lands on a clear usual spot in one step');
+like($companion, qr/var me = \(isFinite\(left\) && isFinite\(top\)\)/, 'the step reads the settling position, not the mid-flight rect');
 like($companion, qr/state\.opts\.gaze/, 'the pointer aim reaches the face rig');
 like($companion, qr/'annoyed'/, 'a rapid shake lifts him to annoyed');
 like($companion, qr/thejawnCompanionSetFaceMood\(el, 'annoyed'\)/, 'a rapid shake changes his face');
@@ -324,6 +332,21 @@ var softOnly = sandbox.thejawnCompanionAvoidSpot({ pos:{left:100,top:100}, w:72,
 check(softOnly && softOnly.free === false && softOnly.soft === true && !softOnly.control, 'with text everywhere, he may stand on it');
 var clickUnderSoft = sandbox.thejawnCompanionAvoidSpot({ pos:{left:100,top:100}, w:72,h:86,vw:800,vh:600,limit:0,bar:40, soft:[{left:0,top:0,right:800,bottom:600}], controls:[{left:0,top:0,right:40,bottom:40}] });
 check(clickUnderSoft && clickUnderSoft.control !== true, 'a clickable is preferred over text but never stood on when any other cell exists');
+/* look before he moves: a fully clear usual spot is the landing, a clear cell
+   anywhere next, then a usual soft spot, then the nearest fallback */
+var usualClear = { left: 300, top: 300, free: true, soft: false };
+var nearerCell = { left: 10, top: 10, free: true, soft: false };
+check(sandbox.thejawnCompanionStepSpot(usualClear, nearerCell) === usualClear,
+	'the clear usual spot is the landing, not a nearer clear cell');
+var usualSoft = { left: 300, top: 300, free: false, soft: true };
+check(sandbox.thejawnCompanionStepSpot(usualSoft, nearerCell) === nearerCell,
+	'a fully clear cell beats a usual spot that covers text');
+var fallbackSpot = { left: 40, top: 40, free: false, soft: true };
+check(sandbox.thejawnCompanionStepSpot(null, fallbackSpot) === fallbackSpot,
+	'with no usual spot the nearest fallback is used');
+check(sandbox.thejawnCompanionStepSpot(usualSoft, fallbackSpot) === usualSoft,
+	'a usual soft spot beats an arbitrary soft one');
+check(sandbox.thejawnCompanionStepSpot(null, null) === null, 'nothing to stand on is null');
 /* the start toggle is never the landing spot the picker chooses while any
    other cell exists: framed by four boxes, the toggle's own cell is the
    nearest and the only single-control cell, yet the penalty sends him to a

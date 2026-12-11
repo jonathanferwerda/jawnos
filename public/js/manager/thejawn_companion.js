@@ -458,6 +458,17 @@ function thejawnCompanionAvoidSpot(o) {
 	return { left: thejawnNumClamp(posLeft, 0, maxLeft), top: thejawnNumClamp(posTop, limit, maxTop), free: false };
 }
 
+/* The landing for one step out of the way, looked at before he moves. A fully
+   clear usual spot is where he would settle anyway (he goes home whenever one
+   is clear), so going straight there keeps a single obstruction to a single
+   move. A clear cell anywhere is next; a usual spot that only covers text or a
+   picture still beats an arbitrary fallback. Pure, so t/777 drives it. */
+function thejawnCompanionStepSpot(home, avoid) {
+	if (home && !home.soft) { return home; }
+	if (avoid && avoid.free) { return avoid; }
+	return home || avoid || null;
+}
+
 /* The gaze vector from his face to a pointer, in the rig's -1..1 range.
    Normalised against a local span, not half the glass: a pointer just below
    him used to move the pupil by a fraction of a pixel and read as a straight
@@ -1912,12 +1923,13 @@ function thejawnCompanionSoft(force) {
 	return thejawnCompanionObstacles(force).soft;
 }
 
-/* If a visible window or a clickable control covers him, step to the best spot
-   (clear, then soft text/picture, then window, then the least-clickable when the
-   desktop is full). When the spot he left is clear again he steps back to it, or
-   to a clear usual spot. A text field he is merely resting on is not a blocker;
-   focusing it makes it one, and the focus handler calls back in. Returns true
-   when he moved. */
+/* If a visible window or a clickable control covers him, step to the best spot:
+   a usual spot that is clear, else a clear cell, then soft text/picture, then a
+   window, then the least-clickable when the desktop is full. The usual spot is
+   chosen up front so one obstruction costs one move rather than a step away and
+   a step home. A text field he is merely resting on is not a blocker; focusing
+   it makes it one, and the focus handler calls back in. Returns true when he
+   moved. */
 function thejawnCompanionAvoid() {
 	var el = thejawnCompanionEl();
 	if (!el.length || !el[0] || el[0].style.display === 'none') { return false; }
@@ -1929,7 +1941,15 @@ function thejawnCompanionAvoid() {
 	var obstacles = thejawnCompanionObstacles(thejawnCompanionSearchOpen());
 	var controls = obstacles.controls;
 	var soft = obstacles.soft;
-	var me = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+	var g = thejawnCompanionGlass(el);
+	var left = parseFloat(el.css('left')), top = parseFloat(el.css('top'));
+	/* Look at where he is settling, not at the pixels of a step in flight: the
+	   CSS transition leaves the rect over the window he just left, so the next
+	   tick read him as still covered and stepped him again. The placed left/top
+	   is the destination the move is animating toward. */
+	var me = (isFinite(left) && isFinite(top))
+		? thejawnCompanionBox(left, top, g.w, g.h)
+		: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
 	var blocked = false, i;
 	for (i = 0; i < windows.length; i++) {
 		if (thejawnCompanionBlocking(me, windows[i], thejawnCompanionAvoidMargin)) { blocked = true; break; }
@@ -1943,8 +1963,6 @@ function thejawnCompanionAvoid() {
 	for (i = 0; i < soft.length; i++) {
 		if (thejawnCompanionOverlaps(me, soft[i], thejawnCompanionSoftMargin)) { softCovered = true; break; }
 	}
-	var g = thejawnCompanionGlass(el);
-	var left = parseFloat(el.css('left')), top = parseFloat(el.css('top'));
 	var geometry = {
 		w: g.w, h: g.h, vw: g.vw, vh: g.vh, limit: g.limit, bar: g.bar,
 		windows: windows, controls: controls, soft: soft,
@@ -1993,11 +2011,17 @@ function thejawnCompanionAvoid() {
 		thejawnCompanionManualSpot = null;
 		thejawnCompanionSave(el);
 	}
-	var spot = thejawnCompanionAvoidSpot({
+	/* Look before he steps. If a usual spot is clear he lands there directly:
+	   the nearest clear cell is only a way-station he would leave again on the
+	   next tick (he goes home whenever a usual spot is clear), so choosing it
+	   would spend two moves on one obstruction. */
+	var avoid = thejawnCompanionAvoidSpot({
 		pos: { left: isFinite(left) ? left : g.vw - g.w - 16, top: isFinite(top) ? top : g.vh - g.h - g.bar - 16 },
 		w: g.w, h: g.h, vw: g.vw, vh: g.vh, limit: g.limit, bar: g.bar,
 		windows: windows, controls: controls, soft: soft
 	});
+	var home = thejawnCompanionAreaHome(thejawnCompanionAreas, geometry);
+	var spot = thejawnCompanionStepSpot(home, avoid);
 	if (!spot) { return false; }
 	/* No fully free spot and he is already at the best partial one: stay put
 	   rather than twitching against the same control every tick. */
