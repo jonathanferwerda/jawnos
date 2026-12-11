@@ -215,9 +215,23 @@ sub agent_host_forward {
 		$res = eval { $ua->inactivity_timeout(10)->get($url)->result };
 	}
 	return { error => 'the peer did not answer' } unless $res;
-	my $body = eval { decode_json($res->body) } if defined $res->body && length $res->body;
+	my $code = $res->code // 0;
+	my $raw = defined $res->body ? $res->body : '';
+	my $body = length $raw ? eval { decode_json($raw) } : undef;
 	return $body if ref $body eq 'HASH';
-	return { error => 'the peer did not return JSON', status => $res->code };
+	# The peer answered, but not in the JSON this rail speaks. Name the reason
+	# rather than only the symptom: every agent-host action requires the Trusted
+	# rung, so a signed machine below it gets a 403 page, and a key the peer did
+	# not accept gets the Gate page (served with a 200). Both parse as "not
+	# JSON", so the bare status left the person reading a network fault.
+	my $why = 'the peer did not return JSON (HTTP ' . $code . ')';
+	if ($code == 403) {
+		$why = 'the peer refused this machine (HTTP 403) - agent work needs the Trusted rung there';
+	}
+	elsif ($raw =~ m{<title>\s*Gate\s*</title>}i) {
+		$why = "the peer served its Gate page, so it did not accept this machine's key";
+	}
+	return { error => $why, status => $code };
 }
 
 # ---- relaying a host's live frames to the gateway that is watching ----------

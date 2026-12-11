@@ -269,4 +269,60 @@ like($list, qr/\$kind \. ':' \. \$name/, 'peer rows dedupe by kind:name');
 like($list, qr/local_at{\$key}/, 'a local row wins a name clash');
 like($list, qr/\$local->{'host'}/, 'and carries the peer title when it points at that host');
 
+# --- a non-JSON answer names the reason -----------------------------------
+# The agent-host rail requires the Trusted rung, so a signed machine below it
+# gets a 403 page; a key the peer did not accept gets the Gate page (served
+# with a 200). Both used to collapse to the bare "the peer did not return
+# JSON", which reads as a network fault. The forward now keeps the status and
+# says which refusal it was. The user agent is faked, so no peer is dialled.
+{
+	package FakePeerRows;
+	sub new { bless { rows => $_[1] }, $_[0] }
+	sub hashes { return $_[0]->{'rows'} }
+
+	package FakePeerTx;
+	sub new { bless { res => $_[1] }, $_[0] }
+	sub result { return $_[0]->{'res'} }
+
+	package FakePeerUA;
+	sub new { bless { res => $_[1] }, $_[0] }
+	sub inactivity_timeout { return $_[0] }
+	sub get  { return FakePeerTx->new($_[0]->{'res'}) }
+	sub post { return FakePeerTx->new($_[0]->{'res'}) }
+
+	package FakePeerRes;
+	sub new { bless { code => $_[1], body => $_[2] }, $_[0] }
+	sub code { return $_[0]->{'code'} }
+	sub body { return $_[0]->{'body'} }
+
+	package main;
+
+	my $row = { uuid => 'u-peer', signatorial => 'peer', manager => 'https://peer.example:45545/manager' };
+	my $forward = sub {
+		my ($code, $text) = @_;
+		local *subs::agent_host_sig = sub { 'me' };
+		local *subs::db_select = sub { FakePeerRows->new([ $row ]) };
+		local *subs::peer_useragent = sub {
+			return (FakePeerUA->new(FakePeerRes->new($code, $text)), { manager => $row->{'manager'} });
+		};
+		local *subs::peer_manager_base = sub { return 'https://peer.example:45545' };
+		return &subs::agent_host_forward('peer', 'get', '/manager/agent/host/run', {});
+	};
+
+	my $refused = $forward->(403, '<html><body>Forbidden</body></html>');
+	like($refused->{'error'} // '', qr/HTTP 403/, 'a 403 answer names the status');
+	like($refused->{'error'} // '', qr/Trusted/, 'and says the Trusted rung is required');
+	is($refused->{'status'}, 403, 'the status is still carried for a caller that reads it');
+
+	my $gate = $forward->(200, '<!DOCTYPE html><html><head><title>Gate</title></head></html>');
+	like($gate->{'error'} // '', qr/Gate page/, 'the Gate page is named, not just "not JSON"');
+	like($gate->{'error'} // '', qr/did not accept this machine/, 'and it says the key was not accepted');
+
+	my $other = $forward->(200, 'plain text');
+	like($other->{'error'} // '', qr/HTTP 200/, 'any other non-JSON answer still names its status');
+
+	my $ok = $forward->(200, '{"ok":1,"run":7}');
+	is($ok->{'run'}, 7, 'a JSON hash still comes back decoded');
+}
+
 done_testing();
