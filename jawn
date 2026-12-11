@@ -11,6 +11,30 @@ BEGIN {
 	unshift @INC, "$dir/lib" if $dir && -d "$dir/lib";
 	unshift @INC, "$cwd/lib" if $cwd && -d "$cwd/lib";
 }
+
+# A runtime swap stops the tree without waiting for a code sync, and a
+# `git reset --hard` killed part-way leaves this file intact but the modules
+# (and perl/President.pl) gone. Every later start then dies on the first `use`,
+# before the tree can run its own repair. Heal it here, before that first use:
+# a reset needs nothing from the tree it restores. Android only - elsewhere a
+# broken checkout is the operator's to repair.
+BEGIN {
+	require File::Basename;
+	require Cwd;
+	my $android = (defined $ENV{'JAWNOS_APP_PACKAGE'} && length $ENV{'JAWNOS_APP_PACKAGE'})
+		|| (defined $ENV{'ANDROID_ROOT'} && length $ENV{'ANDROID_ROOT'})
+		|| -e '/system/bin/init';
+	my $dir = Cwd::abs_path(File::Basename::dirname(__FILE__));
+	my $complete = $dir && -f "$dir/lib/JawnOS/Transport.pm" && -f "$dir/perl/President.pl";
+	if (!$complete && $android && $dir && -d "$dir/.git") {
+		my $git = (defined $ENV{'PREFIX'} && length $ENV{'PREFIX'} && -x "$ENV{'PREFIX'}/bin/git")
+			? "$ENV{'PREFIX'}/bin/git" : 'git';
+		print STDERR "checkout incomplete; resetting to HEAD\n";
+		system($git, '-C', $dir, 'reset', '--hard', 'HEAD');
+		exec($^X, $0, @ARGV)
+			if -f "$dir/lib/JawnOS/Transport.pm" && -f "$dir/perl/President.pl";
+	}
+}
 use JawnOS::Transport;
 use JawnOS::Platform::Ports ();
 use JawnOS::Platform::Process ();
