@@ -560,13 +560,53 @@ function windowMaker(response, fragment, refreshWin) {
 	// place, keeping its position, size and state, exactly as a caller
 	// that sends the existing window's timestamp already achieves.
 	var refreshId = '';
+	var rwEl = null;
 	if (refreshWin) {
 		try {
 			var rw = (typeof refreshWin === 'string')
 				? (refreshWin.charAt(0) === '#' ? $(refreshWin) : document.getElementById(refreshWin.replace(/^#/, '')))
 				: refreshWin;
-			var rwEl = (rw && rw.jquery) ? rw[0] : rw;
+			rwEl = (rw && rw.jquery) ? rw[0] : rw;
 			if (rwEl && rwEl.getAttribute) { refreshId = rwEl.getAttribute('id') || ''; }
+		} catch (e) { refreshId = ''; }
+	}
+	// No window named: a restore's render still has to land on the shell
+	// painted for it. Many bespoke openers mint their own stamp and call
+	// windowMaker bare, and their routes may too, so neither the exact-id
+	// match nor a caller's restamp can find the shell — the render would
+	// append a second window beside it, every reload (Music, Pen). A
+	// still-marked shell for this app, instance and desk is that window:
+	// adopt it as the refresh target and the restamp below does the rest.
+	// The mark is the guard: a live window is unmarked when its render
+	// lands, so an intentional new-window press (no shell standing) still
+	// appends, and a press during the restore burst lands on the shell
+	// that is becoming that app's window anyway.
+	if (!refreshId && typeof response === 'string' && document.querySelector('.wind[data-stored-shell="1"]')) {
+		try {
+			var shell_probe = fragment || windowResponseFragment(response);
+			var shell_root = windowResponseRoot(shell_probe);
+			var shell_app = shell_root ? String(shell_root.getAttribute('app') || '').replace(/[^A-Za-z0-9_-]/g, '') : '';
+			if (shell_app) {
+				fragment = shell_probe;
+				var shell_terminal = (shell_root.getAttribute('data-terminal-id') || '');
+				var shell_instance = (shell_root.getAttribute('data-window-id') || '');
+				var shell_stamp = String(shell_root.getAttribute('id') || '').replace(/^window_/, '');
+				var shell_desk = '';
+				if (typeof windowTiledOpenDesk != 'undefined' && windowTiledOpenDesk[shell_stamp] !== undefined) { shell_desk = windowTiledOpenDesk[shell_stamp]; }
+				else if (!shell_terminal && !shell_instance && typeof windowTiledOpenDeskApp != 'undefined' && windowTiledOpenDeskApp[shell_app] !== undefined) { shell_desk = windowTiledOpenDeskApp[shell_app]; }
+				var shells = document.querySelectorAll('.wind[app="' + shell_app + '"][data-stored-shell="1"]');
+				for (var si = 0; si < shells.length; si++) {
+					var sh = shells[si];
+					if (shell_terminal && (sh.getAttribute('data-terminal-id') || '') !== shell_terminal) { continue; }
+					if (shell_instance && (sh.getAttribute('data-window-id') || '') !== shell_instance) { continue; }
+					var sh_desk = sh.getAttribute('workspace') || '';
+					if (shell_desk && sh_desk && sh_desk !== shell_desk) { continue; }
+					rwEl = sh;
+					refreshId = sh.getAttribute('id') || '';
+					refreshWin = sh;
+					break;
+				}
+			}
 		} catch (e) { refreshId = ''; }
 	}
 	if (refreshId && typeof response === 'string') {

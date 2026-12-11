@@ -452,7 +452,11 @@ function appWindowOpenerNow(i,timestamp,v) {
 			terminalOpener({ 'window_maker': 'yes', 'terminal_id': (v && v.terminal_id) || '' });
 		}
 		else if (i == 'folders') {
-			foldersOpener();
+			// The record's own instance, like Terminal's session id above:
+			// bare, every Folders record would open the last instance (or
+			// a fresh one), so two Folders windows could neither keep
+			// their instances nor their tabs across a reload.
+			foldersOpener({ window_id: (v && v.window_id) || '' });
 		}
 		// Process Monitor is an app, not an appointment: a refresh restores the
 		// window through its own route instead of opening a centre view.

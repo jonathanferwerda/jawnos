@@ -189,5 +189,11 @@ like($windows, qr/landed_shell\.removeAttribute\('data-stored-shell'\)/,
 	'and windowMaker unmarks a shell once a live render has landed in it, after the drag repair read the mark');
 like($windows, qr/response\.split\('timestamp="' \+ freshStamp \+ '"\'\)\.join\('timestamp="' \+ refreshStamp \+ '"\'\)/,
 	'a restamped render also adopts the named window\'s timestamp, so the freshness guard cannot refuse it by a millisecond');
+like($windows, qr/\.wind\[app="' \+ shell_app \+ '"\]\[data-stored-shell="1"\]/,
+	'and a render naming no window adopts the still-marked shell painted for its restore');
+like($windows, qr/if \(shell_instance && \(sh\.getAttribute\('data-window-id'\) \|\| ''\) !== shell_instance\) \{ continue; \}/,
+	'matching that shell by instance and desk, so two windows of one app each land on their own shell');
+like($storage_js, qr/foldersOpener\(\{ window_id: \(v && v\.window_id\) \|\| '' \}\)/,
+	'and the Folders restore passes its record\'s instance, like Terminal passes its session id');
 
 done_testing();
