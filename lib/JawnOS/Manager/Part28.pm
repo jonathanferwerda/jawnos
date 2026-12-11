@@ -1059,6 +1059,20 @@ sub remote_command_execute($c, $action, $opts = undef) {
 		return 'I can translate into ' . $n . ' languages, including '
 			. join(', ', @sample) . ($n > scalar(@sample) ? ', and more.' : '.');
 	}
+	# The visible page is translated by the browser's own translator. The voice
+	# sends the same command a Guide window would run, so a device with an open
+	# tab gets the translation instead of being told the ability does not exist.
+	if ($a eq 'translate_page') {
+		my $to = $action->{'to'} // '';
+		$to = '' if ref $to;
+		$to =~ s/^\s+|\s+$//g;
+		return 'Name a language to translate into.' unless length $to;
+		my $model = $action->{'model'} // '';
+		$model = '' if ref $model;
+		my $js = &Websocket::console_command('jawnosTranslatePage', $to, $model);
+		&Websocket::send('server', { console => $js });
+		return 'translating this window into ' . $to;
+	}
 	# "What's my home address?" and any other saved value: the person's own
 	# settings first, then the records and contact lines the help route reads.
 	if ($a eq 'lookup') {

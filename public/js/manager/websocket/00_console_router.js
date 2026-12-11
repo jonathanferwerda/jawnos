@@ -57,6 +57,14 @@ var jawnosConsoleCommands = {
 		// "restore hidden". A caller that sends an explicit state keeps it.
 		if (typeof appWindowOpener === 'function') { appWindowOpener(a[0], a[1] || Date.now(), a[2] || { visible: 'yes' }); }
 	},
+	// The Guide's page translator, for a voice turn that has no attached window:
+	// the browser translates the document body and the default callbacks swallow
+	// the result, exactly as the Guide panel's own action would.
+	jawnosTranslatePage: function (a) {
+		if (typeof window.jawnosTranslatePage === 'function') {
+			window.jawnosTranslatePage(String(a[0] || ''), function () {}, function () {}, document.body, String(a[1] || ''));
+		}
+	},
 	openApp: function (a) {
 		if (typeof jawnosOpenApp === 'function') { return jawnosOpenApp(a[0]); }
 		return 'no opener';

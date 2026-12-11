@@ -2662,15 +2662,11 @@ sub _voice_brain_turn {
 	$verbs->{$_} = 1 for keys %{$live};
 	$verbs->{$_} = 1 for keys %binding_name;
 	$verbs->{'help'} = 1;
-	# The device's controls are a ceiling, not just a prompt hint: drop every
-	# verb the device may not use before the model is told it exists. A few
-	# verbs still have no voice branch (translate_page needs the page agent;
-	# schedule, discard and learn are screen-only), so they are not offered even
-	# when the live registry carries them. `page` is offered when the device's
-	# apps selection allows it; the brain sends it to the open tab.
-	my %voice_unhandled = map { $_ => 1 } qw(translate_page schedule discard learn);
+	# The device's controls are the only ceiling now: every live verb has a
+	# voice branch, so the prompt and the hard gate below agree, and no verb is
+	# hidden from a device that is allowed to use it.
 	if (ref $controls eq 'HASH') {
-		$verbs = { map { $_ => 1 } grep { !$voice_unhandled{$_} && &subs::voice_verb_allowed($controls, $_) } keys %{$verbs} };
+		$verbs = { map { $_ => 1 } grep { &subs::voice_verb_allowed($controls, $_) } keys %{$verbs} };
 	}
 	# The House persona needs to know who is speaking: a voice match when one was
 	# taken, else the watch's own person (with their privilege), else unknown.
@@ -3012,6 +3008,33 @@ sub _voice_brain_turn {
 		$log->info('voice: brain ' . $a . ' "' . $speech . '"');
 		return { handled => 1, action => $a, staged => $r->{'staged'}, said => $speech };
 	}
+	if ($a eq 'schedule') {
+		my $r = eval { &Manager::guide_apply_schedule(&subs::controller_builder(), $action->{'token'} // '', $action->{'text'} // '') } || {};
+		my $summary = $r->{'summary'} || 'Applied the schedule';
+		$summary =~ s/[.!?]\s*$//;
+		my $speech = $r->{'ask'} ? $r->{'ask'}
+			: $r->{'error'} ? ('I could not apply that schedule: ' . $r->{'error'} . '.')
+			: (ucfirst($summary) . '.');
+		$reply->($speech);
+		$log->info('voice: brain schedule "' . $speech . '"');
+		return { handled => 1, action => 'schedule', said => $speech };
+	}
+	if ($a eq 'discard') {
+		my $id = $action->{'uuid'} // $action->{'id'} // '';
+		if (!length $id) {
+			my $held = eval { &Manager::app_action_pending_list(&subs::controller_builder(), $meta->{'chip_id'} // '') } || [];
+			my $row = ref $held eq 'ARRAY' && @{$held} ? $held->[0] : undef;
+			$id = ($row->{'id'} // '') if ref $row eq 'HASH';
+		}
+		my $speech = 'There is nothing waiting to drop.';
+		if (length $id) {
+			my $r = eval { &Manager::app_action_pending_cancel(&subs::controller_builder(), $id) } || {};
+			$speech = $r->{'ok'} ? 'Dropped it.' : 'I could not drop that.';
+		}
+		$reply->($speech);
+		$log->info('voice: brain discard "' . $speech . '"');
+		return { handled => 1, action => 'discard', said => $speech };
+	}
 	if ($a eq 'promote') {
 		my $uuid = $action->{'uuid'} // '';
 		return undef unless length $uuid;
@@ -3194,7 +3217,7 @@ sub _voice_brain_turn {
 		|| $a eq 'open_app' || $a eq 'close_app'
 		|| $a eq 'show_place' || $a eq 'open_gallery'
 		|| $a eq 'translate' || $a eq 'translate_languages'
-		|| $a eq 'lookup' || $a eq 'page') {
+		|| $a eq 'lookup' || $a eq 'page' || $a eq 'translate_page') {
 		my $obs = eval { &Manager::remote_command_execute(&subs::controller_builder(), $action) };
 		return undef unless defined $obs && length $obs;
 		$reply->($obs);
