@@ -1281,7 +1281,7 @@ function thejawnBubblePlace(el) {
 	if (!bubble.length || bubble.attr('hidden')) { return; }
 	var view = thejawnCompanionVisualViewport();
 	var rect = el[0].getBoundingClientRect();
-	var obstacles = (typeof thejawnCompanionObstacles == 'function') ? thejawnCompanionObstacles() : { controls: [] };
+	var obstacles = (typeof thejawnCompanionObstacles == 'function') ? thejawnCompanionObstacles(thejawnCompanionSearchOpen()) : { controls: [] };
 	var controls = [];
 	var rawControls = obstacles.controls || [];
 	for (var i = 0; i < rawControls.length; i++) {
@@ -1317,6 +1317,10 @@ function thejawnBubbleSettle() {
 		var el = thejawnCompanionEl();
 		if (el.length) {
 			thejawnCompanionKeepVisible(el);
+			// The search row and the keyboard settle after the focus event, so a
+			// cached read could still hold the old, hidden geometry. Read the
+			// obstacles again before choosing a side for the bubble.
+			thejawnCompanionObstaclesCache = { at: 0, controls: [], soft: [] };
 			thejawnBubblePlace(el);
 		}
 	}, 280);
@@ -1739,7 +1743,7 @@ function thejawnCompanionWindows() {
    His own face and bubble are never obstacles. One 700 ms cache keeps the
    300 ms avoidance tick from reading every rect several times a second, and a
    focus change clears it so a field that is picked up is seen at once. */
-var thejawnCompanionClickSelector = 'button, a[href], [role="button"], [role="menuitem"], [role="link"], [role="tab"], [role="option"], [onclick], .jonathan, .desk_file, .folders_file, .start_menu_list, .start_menu_more_item, label, input[type="button"], input[type="submit"], input[type="reset"], input[type="checkbox"], input[type="radio"], input[type="file"], input[type="color"], input[type="range"]';
+var thejawnCompanionClickSelector = 'button, a[href], [role="button"], [role="menuitem"], [role="link"], [role="tab"], [role="option"], [onclick], .jonathan, .desk_file, .folders_file, .start_menu_list, .start_menu_more_item, .manager_search_result, label, input[type="button"], input[type="submit"], input[type="reset"], input[type="checkbox"], input[type="radio"], input[type="file"], input[type="color"], input[type="range"], #search_entanglement';
 var thejawnCompanionInputSelector = 'input, textarea, select, [contenteditable="true"], [role="textbox"]';
 var thejawnCompanionSoftSelector = 'p, h1, h2, h3, h4, h5, h6, img, picture, figure, canvas, video';
 var thejawnCompanionObstaclesCache = { at: 0, controls: [], soft: [] };
@@ -1748,6 +1752,15 @@ function thejawnCompanionFocused(n) {
 	var a = (typeof document !== 'undefined') ? document.activeElement : null;
 	if (!a || !n) { return false; }
 	return a === n || (n.contains && n.contains(a));
+}
+
+/* The search row is lifted above the keyboard while it is in use. Its buttons
+   are imgs inside the row, so the row itself is the hard control; while it is
+   open its own geometry is still settling, so the obstacle cache is skipped. */
+function thejawnCompanionSearchOpen() {
+	if (typeof document === 'undefined' || !document.querySelector) { return false; }
+	return !!(document.querySelector('#search_entanglement.soft_kb_search_lifted')
+		|| document.querySelector('#pseudonym_home.search_capsule_open #search_entanglement'));
 }
 
 function thejawnCompanionObstacles(force) {
@@ -1804,7 +1817,7 @@ function thejawnCompanionAvoid() {
 	var rect = el[0].getBoundingClientRect ? el[0].getBoundingClientRect() : null;
 	if (!rect || rect.width < 2 || rect.height < 2) { return false; }
 	var windows = thejawnCompanionWindows();
-	var obstacles = thejawnCompanionObstacles();
+	var obstacles = thejawnCompanionObstacles(thejawnCompanionSearchOpen());
 	var controls = obstacles.controls;
 	var soft = obstacles.soft;
 	var me = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };

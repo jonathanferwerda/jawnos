@@ -143,6 +143,13 @@ like($companion, qr/state\.opts\.idlePaused/, 'the face knows when the window is
 like($companion, qr/\$\(window\)\.on\('blur'/, 'window blur pauses him');
 like($companion, qr/visibilitychange/, 'a hidden tab pauses him');
 like($companion, qr/thejawnBubbleSettle\(/, 'a focused bubble settles above the keyboard');
+like($companion, qr/#search_entanglement/, 'the lifted search row is a hard control');
+like($companion, qr/\.manager_search_result/, 'search result rows are hard controls too');
+like($companion, qr/^function thejawnCompanionSearchOpen\s*\(/m, 'the open search row is noticed');
+like($companion, qr/thejawnCompanionObstacles\(thejawnCompanionSearchOpen\(\)\)/, 'the companion reads fresh obstacles while the search row is open');
+my ($bubble_settle) = $companion =~ /(function thejawnBubbleSettle\b.*?\n})/s;
+ok(defined $bubble_settle, 'the bubble settle is readable');
+like($bubble_settle, qr/thejawnCompanionObstaclesCache = { at: 0, controls: \[\], soft: \[\] }/, 'the bubble reads fresh obstacles after the keyboard settles');
 like($companion, qr/^function thejawnCompanionDodgeKeyboard\s*\(/m, 'a phone text field moves him clear of the keyboard');
 like($companion, qr/^function thejawnCompanionTextInputFocused\s*\(/m, 'the dodge excludes the bubble input');
 like($companion, qr/thejawnCompanionUndodgeKeyboard/, 'he returns after the keyboard closes');
@@ -291,6 +298,11 @@ var textUnderPoint = sandbox.thejawnCompanionFreeSpot({ left: 110, top: 110 }, {
 check(textUnderPoint && textUnderPoint.soft === true, 'a text-covered spot is soft, not taken');
 var clearPoint = sandbox.thejawnCompanionFreeSpot({ left: 110, top: 110 }, { w:72,h:86,vw:800,vh:600,limit:0,bar:40, windows:[] });
 check(clearPoint && clearPoint.soft === false, 'a spot with no obstacle is clear');
+/* The lifted search row is a control: the bubble picks a side clear of it. */
+var rowBox = { left: 8, top: 500, right: 792, bottom: 560 };
+var placed = sandbox.thejawnBubblePlacement({ left: 300, top: 180, w: 72, h: 86 }, 800, 600, 230, 110, [rowBox], []);
+var bubbleBox = { left: 300 + placed.left, top: 180 + placed.top, right: 300 + placed.left + 230, bottom: 180 + placed.top + 110 };
+check(!(bubbleBox.left < rowBox.right && bubbleBox.right > rowBox.left && bubbleBox.top < rowBox.bottom && bubbleBox.bottom > rowBox.top), 'the bubble does not hang over the search row: ' + JSON.stringify(placed));
 var softAreas = [ { left: 100, top: 100, count: 9, last: 9 }, { left: 500, top: 500, count: 1, last: 1 } ];
 var pickSoft = sandbox.thejawnCompanionAreaHome(softAreas, { w:72,h:86,vw:800,vh:600,limit:0,bar:40, soft:[textBox] });
 check(pickSoft && pickSoft.left === 500 && pickSoft.soft === false, 'a clear area beats a more-used soft one');

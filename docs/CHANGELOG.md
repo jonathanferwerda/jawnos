@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5223 - Guide: keep thejawn clear of the search row's buttons
 - v0.1.5222 - apps: power, travel, measures, market, store, warehouse, people, notes and tasks keep per-window state
 - v0.1.5221 - Search: make the phone pill a magnifier and sit it at the dock edge
 - v0.1.5220 - Guide: read start/book/schedule as write intent so create stays in the prompt

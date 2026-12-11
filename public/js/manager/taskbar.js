@@ -324,6 +324,14 @@ function jawnosSearchCapsuleOpen(open) {
 		if (input && !$(input).is(':focus')) {
 			try { input.focus({ preventScroll: true }); } catch (err) { input.focus(); }
 		}
+		// The lifted row is a control the guide should see after the keyboard
+		// settles, so his bubble can pick a side clear of the Cancel and search
+		// buttons instead of hanging over them.
+		setTimeout(function () {
+			if (typeof thejawnCompanionObstacles == 'function') { thejawnCompanionObstacles(true); }
+			if (typeof thejawnCompanionAvoid == 'function') { thejawnCompanionAvoid(); }
+			if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace($('#thejawn_companion')); }
+		}, 320);
 	}
 	else {
 		home.removeClass('search_capsule_open');

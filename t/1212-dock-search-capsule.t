@@ -65,6 +65,7 @@ like($bar_js, qr/input\.focus\(\{ preventScroll: true \}\)/,
 	'and puts the caret in the field, which raises the keyboard');
 like($bar_js, qr/home\.removeClass\('search_open'\)\.removeClass\('search_capsule_open'\);/,
 	'the cancel button puts the row back');
+like($bar_js, qr/thejawnBubblePlace/, 'the opened row re-places the guide\'s bubble clear of its buttons');
 like($input_js, qr/on\(.click., .#search_capsule./,
 	'the pill has a press handler');
 like($input_js, qr/\$\(document\)\.on\(.focusout., .#search./,
