@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5267 - Themes: audit every scheme against every material, and tune the accents that were holding the gallery back
 - v0.1.5266 - Semantic: add the Ollama model-embedding backend
 - v0.1.5265 - Filled mouths, full hair for Strawbeery, Jawn clothes recentred, cartoon self
 - v0.1.5264 - downloads: the app release names 0.118.399 (jawnos-app-1397-0.118.399.apk)

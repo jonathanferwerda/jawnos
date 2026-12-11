@@ -2,7 +2,7 @@
 # theme_texture_audit.pl - do the house themes wear a material that suits
 # their colours?
 #
-#   perl scripts/theme_texture_audit.pl [--json] [--help]
+#   perl scripts/theme_texture_audit.pl [--json] [--matrix] [--help]
 #
 # A theme is paint plus dressing, and the material is part of the dressing:
 # paper and wood wear a warm cream/brown tint over whatever colour sits
@@ -17,7 +17,10 @@
 # reads the preset themes and their colour schemes the way the gallery paints
 # them, groups each material by the tint it lays over the paint, and flags a
 # pairing whose tints fight or disappear. Exit 1 when a preset clashes, so a
-# new theme cannot quietly dress itself wrong.
+# new theme cannot quietly dress itself wrong. --matrix runs the same
+# verdicts over every colour scheme against every material on the roster
+# (the Misc picker offers all of them), and exits 1 only if some scheme has
+# no material left that suits it.
 #
 # Strictly read-only: it reads perl/subroutines.pl and the canvas material
 # bases in public/js/manager/texture.js, prints, and writes nothing.
@@ -26,24 +29,26 @@ use warnings;
 no warnings 'once';
 use FindBin;
 
-my ($json, $help) = (0, 0);
+my ($json, $help, $matrix) = (0, 0, 0);
 foreach my $arg (@ARGV) {
 	$json = 1 if $arg eq '--json';
+	$matrix = 1 if $arg eq '--matrix';
 	$help = 1 if $arg eq '--help' || $arg eq '-h';
 }
 if ($help) {
 	print <<'USAGE';
 theme_texture_audit.pl - theme textures against their colours (read-only)
 
-  perl scripts/theme_texture_audit.pl [--json]
+  perl scripts/theme_texture_audit.pl [--json] [--matrix]
 
 Prints each preset theme with its scheme, accent hue, material and family,
 whether the material shows on the scheme at all, its accent label contrast
 under the texture, and whether the tint sits well on that paint. Warm
 materials are paper and wood, cool-cast ones fabric and metal, and soft,
 glass, plain and round are clear and go with any scheme. Exits 1 if any
-preset clashes or vanishes. --json prints the same report as a JSON
-structure. Writes nothing.
+preset clashes or vanishes. --matrix instead assesses every scheme against
+every material and lists, per scheme, which materials suit it. --json
+prints the same report as a JSON structure. Writes nothing.
 USAGE
 	exit 0;
 }
@@ -152,11 +157,40 @@ foreach my $slug (@subs::theme_preset_order) {
 	my $family  = $family{$texture};
 	# a theme's own accent, when it names one, is its identity colour
 	my $accent  = $preset->{'accent'} || (ref $palette eq 'ARRAY' ? $palette->[5] : '');
+	my $assessed = assess_combo($texture, $palette, $accent);
+	my ($hue, $sat) = ($assessed->{'hue'}, $assessed->{'saturation'});
+	my $window_delta = $assessed->{'window_delta_luminance'};
+	my $accent_contrast = $assessed->{'accent_contrast'};
+	my ($verdict, $reason) = ($assessed->{'verdict'}, $assessed->{'reason'});
+	$clashes++ if $verdict eq 'clash';
+	push @rows, {
+		slug              => $slug,
+		name              => $preset->{'name'} // $slug,
+		scheme            => $scheme,
+		background        => (ref $palette eq 'ARRAY' ? $palette->[0] : ''),
+		accent            => $accent,
+		accent_hue        => sprintf('%.0f', $hue),
+		accent_saturation => sprintf('%.2f', $sat),
+		texture           => $texture,
+		family            => $family // 'unknown',
+		window_delta_luminance => sprintf('%+.4f', $window_delta),
+		accent_contrast   => sprintf('%.2f', $accent_contrast),
+		raw_accent_contrast => sprintf('%.2f', $assessed->{'raw_accent_contrast'}),
+		verdict           => $verdict,
+		reason            => $reason,
+	};
+}
+
+# One pairing, measured: a texture, a scheme palette and the accent colour
+# a label would sit on. Returns the verdict and its numbers. Defined here,
+# after the preset loop that also calls it; named subs hoist.
+sub assess_combo {
+	my ($texture, $palette, $accent) = @_;
+	my $family = $family{$texture};
 	my ($hue, $sat) = hue_saturation($accent);
-	# measured, not guessed: how far the material moves the scheme's window
-	# colour, and what contrast an accent label keeps under the texture
 	my $window_delta = 0;
 	my $accent_contrast = 0;
+	my $raw_contrast = 0;
 	{
 		my @bg_list = rgb_channels(ref $palette eq 'ARRAY' ? $palette->[0] : '');
 		my @win_list = rgb_channels(ref $palette eq 'ARRAY' ? $palette->[3] : '');
@@ -179,6 +213,9 @@ foreach my $slug (@subs::theme_preset_order) {
 			my $cr_white = contrast_ratio($acc_surface, [255, 255, 255]);
 			my $cr_black = contrast_ratio($acc_surface, [0, 0, 0]);
 			$accent_contrast = $cr_white > $cr_black ? $cr_white : $cr_black;
+			my $raw_white = contrast_ratio($acc_rgb, [255, 255, 255]);
+			my $raw_black = contrast_ratio($acc_rgb, [0, 0, 0]);
+			$raw_contrast = $raw_white > $raw_black ? $raw_white : $raw_black;
 		}
 	}
 	my ($verdict, $reason);
@@ -206,22 +243,58 @@ foreach my $slug (@subs::theme_preset_order) {
 	else {
 		($verdict, $reason) = ('ok', 'the tint belongs to the family of the scheme beneath it');
 	}
-	$clashes++ if $verdict eq 'clash';
-	push @rows, {
-		slug              => $slug,
-		name              => $preset->{'name'} // $slug,
-		scheme            => $scheme,
-		background        => (ref $palette eq 'ARRAY' ? $palette->[0] : ''),
-		accent            => $accent,
-		accent_hue        => sprintf('%.0f', $hue),
-		accent_saturation => sprintf('%.2f', $sat),
-		texture           => $texture,
-		family            => $family // 'unknown',
-		window_delta_luminance => sprintf('%+.4f', $window_delta),
-		accent_contrast   => sprintf('%.2f', $accent_contrast),
-		verdict           => $verdict,
-		reason            => $reason,
+	return {
+		verdict                 => $verdict,
+		reason                  => $reason,
+		hue                     => $hue,
+		saturation              => $sat,
+		window_delta_luminance  => $window_delta,
+		accent_contrast         => $accent_contrast,
+		raw_accent_contrast     => $raw_contrast,
 	};
+}
+
+if ($matrix) {
+	my @roster_textures = qw(classic round soft glass paper fabric wood metal);
+	my @matrix_rows;
+	my @no_ok;
+	foreach my $scheme_name (@subs::colour_scheme_order) {
+		my $palette = $subs::colour_schemes{$scheme_name};
+		my $ok_count = 0;
+		foreach my $texture (@roster_textures) {
+			my $a = assess_combo($texture, $palette, ref $palette eq 'ARRAY' ? $palette->[5] : '');
+			$ok_count++ if $a->{'verdict'} eq 'ok';
+			push @matrix_rows, {
+				scheme                 => $scheme_name,
+				texture                => $texture,
+				family                 => $family{$texture} // 'unknown',
+				background             => (ref $palette eq 'ARRAY' ? $palette->[0] : ''),
+				accent                 => (ref $palette eq 'ARRAY' ? $palette->[5] : ''),
+				accent_hue             => sprintf('%.0f', $a->{'hue'}),
+				accent_saturation      => sprintf('%.2f', $a->{'saturation'}),
+				raw_accent_contrast    => sprintf('%.2f', $a->{'raw_accent_contrast'}),
+				window_delta_luminance => sprintf('%+.4f', $a->{'window_delta_luminance'}),
+				accent_contrast        => sprintf('%.2f', $a->{'accent_contrast'}),
+				verdict                => $a->{'verdict'},
+				reason                 => $a->{'reason'},
+			};
+		}
+		push @no_ok, $scheme_name unless $ok_count;
+	}
+	if ($json) {
+		print Mojo::JSON::encode_json({ matrix => \@matrix_rows, schemes_with_no_ok => \@no_ok }), "\n";
+	}
+	else {
+		my %by_scheme;
+		foreach my $mrow (@matrix_rows) { push @{ $by_scheme{ $mrow->{'scheme'} } }, $mrow; }
+		foreach my $scheme_name (@subs::colour_scheme_order) {
+			my @ok = map { $_->{'texture'} } (grep { $_->{'verdict'} eq 'ok' } @{ $by_scheme{$scheme_name} // [] });
+			my @clash = map { $_->{'texture'} } (grep { $_->{'verdict'} eq 'clash' } @{ $by_scheme{$scheme_name} // [] });
+			printf "%-15s ok: %-52s clash: %s\n", $scheme_name, join(' ', @ok) || '(none)', join(' ', @clash) || '(none)';
+		}
+		print @no_ok ? "\nno suitable material for: @no_ok\n" : "\nevery scheme has a material that suits it\n";
+	}
+	exit(@no_ok ? 1 : 0);
 }
 
 if ($json) {

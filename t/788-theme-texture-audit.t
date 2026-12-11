@@ -75,4 +75,37 @@ foreach my $row (@{ $report->{themes} // [] }) {
 	}
 }
 
+# --- the full matrix: every scheme against every material -------------------
+# The picker offers all of them, so the audit must know the whole landscape:
+# warm materials clash on the saturated cool schemes, cool-cast ones on the
+# saturated warm schemes, fabric's dark weave vanishes on the dark schemes,
+# and every scheme's bare accent now keeps at least 5:1 for its label ink
+# (the light accents were deepened and the dark ones brightened to pin that).
+
+my $matrix_json = `$^X "$root/scripts/theme_texture_audit.pl" --matrix --json 2>&1`;
+is($?, 0, 'the scheme x texture matrix audit passes') or diag($matrix_json);
+my $matrix = eval { decode_json($matrix_json) } || {};
+is_deeply($matrix->{schemes_with_no_ok} // ['missing'], [],
+	'every scheme has at least one material that suits it');
+is(scalar @{ $matrix->{matrix} // [] }, 240,
+	'the matrix covers thirty schemes against eight materials')
+	or diag($matrix_json);
+
+my %combo;
+my %raw_by_scheme;
+foreach my $row (@{ $matrix->{matrix} // [] }) {
+	$combo{"$row->{scheme}/$row->{texture}"} = $row;
+	$raw_by_scheme{ $row->{scheme} } = $row->{raw_accent_contrast};
+}
+is($combo{'Teal/paper'}{verdict}, 'clash', 'warm paper clashes on saturated cool Teal');
+is($combo{'Amber/metal'}{verdict}, 'clash', 'cool-cast metal clashes on saturated warm Amber');
+is($combo{'Nord Dark/fabric'}{verdict}, 'clash', 'fabric vanishes on Nord Dark slate');
+is($combo{'Nord Dark/metal'}{verdict}, 'ok', 'brushed metal shows on Nord Dark slate');
+is($combo{'Graphite/paper'}{verdict}, 'ok', 'warm paper is welcome on neutral Graphite');
+foreach my $scheme_name (sort keys %raw_by_scheme) {
+	ok(($raw_by_scheme{$scheme_name} // 0) >= 5.0,
+		"$scheme_name: its bare accent keeps at least 5:1 (measured $raw_by_scheme{$scheme_name})")
+		or diag($matrix_json);
+}
+
 done_testing();

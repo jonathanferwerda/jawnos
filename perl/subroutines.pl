@@ -459,31 +459,36 @@ our @colour_scheme_order = (
 	'Nord', 'Nord Dark', 'Sage', 'Sage Dark', 'Mocha', 'Mocha Dark',
 	'Geek', 'Geek Dark', 'Phosphor', 'Phosphor Dark', 'Cyberpunk', 'Cyberpunk Dark'
 );
+# Accent steps (last in each ramp) are tuned deep on light schemes and bright
+# on dark ones so label ink on them keeps at least 5:1 contrast - Blue, Steel,
+# Amber, Teal and Sage deepened, Blue Dark, Indigo Dark, Plum Dark and Rose
+# Dark brightened, hues unchanged. scripts/theme_texture_audit.pl --matrix
+# measures every scheme against every material and pins the floor.
 our %colour_schemes = (
-	'Blue'          => [ '#eaf2fb', '#d6e5f7', '#b4cfef', '#86b0e0', '#4a90d9', '#0078d4' ],
-	'Blue Dark'     => [ '#1b1b1c', '#232324', '#2b2b2d', '#353538', '#2f5f86', '#3f83b5' ],
+	'Blue'          => [ '#eaf2fb', '#d6e5f7', '#b4cfef', '#86b0e0', '#4a90d9', '#006cbf' ],
+	'Blue Dark'     => [ '#1b1b1c', '#232324', '#2b2b2d', '#353538', '#2f5f86', '#4897d0' ],
 	'Graphite'      => [ '#f5f5f7', '#e8e8ed', '#d2d2d7', '#aeaeb2', '#8e8e93', '#6e6e73' ],
 	'Graphite Dark' => [ '#1c1c1e', '#242426', '#2c2c2e', '#38383a', '#48484a', '#6e6e73' ],
 	'Green'         => [ '#e8f7f1', '#c9ecdf', '#a2dec8', '#74ceac', '#45b98d', '#1e9e6f' ],
 	'Green Dark'    => [ '#16201c', '#1e2a24', '#26332c', '#30413a', '#2f6b52', '#3f9d76' ],
 	'Indigo'        => [ '#eaf1fc', '#d6e3f8', '#b5ccf2', '#8fade8', '#6690dd', '#3584e4' ],
-	'Indigo Dark'   => [ '#1b1e26', '#232734', '#2b3140', '#353c4d', '#37528f', '#4f78c2' ],
-	'Steel'         => [ '#edf1f5', '#dbe3ea', '#c4d0db', '#a6b7c6', '#7e95ab', '#4e7ba8' ],
+	'Indigo Dark'   => [ '#1b1e26', '#232734', '#2b3140', '#353c4d', '#37528f', '#5b8adf' ],
+	'Steel'         => [ '#edf1f5', '#dbe3ea', '#c4d0db', '#a6b7c6', '#7e95ab', '#466f97' ],
 	'Steel Dark'    => [ '#1b2026', '#232a31', '#2b343c', '#354049', '#3a5d80', '#4f82ab' ],
-	'Amber'         => [ '#fdf3e7', '#f8e3c8', '#f0cfa4', '#e0ab68', '#e67e22', '#c35e0a' ],
+	'Amber'         => [ '#fdf3e7', '#f8e3c8', '#f0cfa4', '#e0ab68', '#e67e22', '#ac5309' ],
 	'Amber Dark'    => [ '#201812', '#2a1f16', '#34271b', '#453325', '#c35e0a', '#e67e22' ],
-	'Teal'          => [ '#e9f7f6', '#cdecea', '#a8dcd9', '#78c6c2', '#2fa8a2', '#0e837e' ],
+	'Teal'          => [ '#e9f7f6', '#cdecea', '#a8dcd9', '#78c6c2', '#2fa8a2', '#0d7671' ],
 	'Teal Dark'     => [ '#12201f', '#1a2c2a', '#223836', '#2e4a47', '#0e837e', '#2fa8a2' ],
 	'Plum'          => [ '#f4eefb', '#e5d8f5', '#d0bcec', '#b393df', '#8b5cf6', '#6d3bd4' ],
-	'Plum Dark'     => [ '#1c1626', '#241c31', '#2e2440', '#3c2f52', '#6d3bd4', '#8b5cf6' ],
+	'Plum Dark'     => [ '#1c1626', '#241c31', '#2e2440', '#3c2f52', '#6d3bd4', '#9c74f7' ],
 	'Rose'          => [ '#fdf0f3', '#f9dbe3', '#f2c2d0', '#e79cb3', '#d64570', '#b02853' ],
-	'Rose Dark'     => [ '#211419', '#2b1a21', '#36222b', '#462e39', '#b02853', '#d64570' ],
+	'Rose Dark'     => [ '#211419', '#2b1a21', '#36222b', '#462e39', '#b02853', '#f64f81' ],
 	# Cool, warm and green neutrals: the desk needed a quiet register between
 	# the Blue scheme and the vivid accents. Each keeps the same six-step ramp as
 	# every other scheme, so it works the Misc panel and the appointment picker.
 	'Nord'          => [ '#eef2f7', '#dfe6ef', '#c8d4e4', '#a7b8d0', '#5e81ac', '#4a6b94' ],
 	'Nord Dark'     => [ '#1a1f27', '#222933', '#2b3441', '#394658', '#5e81ac', '#81a5cf' ],
-	'Sage'          => [ '#f1f5ee', '#e2ebdd', '#cdddc6', '#aec7a4', '#6f9e62', '#517f46' ],
+	'Sage'          => [ '#f1f5ee', '#e2ebdd', '#cdddc6', '#aec7a4', '#6f9e62', '#49723f' ],
 	'Sage Dark'     => [ '#191f19', '#212921', '#2a332a', '#364337', '#4b7a45', '#6fa968' ],
 	'Mocha'         => [ '#f8f1eb', '#efe2d7', '#e0cabb', '#c9a891', '#b07d5f', '#8c5b3f' ],
 	'Mocha Dark'    => [ '#1f1915', '#29211c', '#332922', '#43352d', '#8c5b3f', '#c08562' ],
