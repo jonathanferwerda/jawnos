@@ -19,7 +19,7 @@ use feature 'signatures';
 no warnings 'experimental::signatures';
 no warnings 'experimental::args_array_with_signatures';
 
-use Mojo::JSON qw(decode_json);
+use Mojo::JSON qw(decode_json encode_json);
 use Mojo::URL;
 
 # This machine's signatorial, or '' before the identity is established (an early
@@ -218,6 +218,94 @@ sub agent_host_forward {
 	my $body = eval { decode_json($res->body) } if defined $res->body && length $res->body;
 	return $body if ref $body eq 'HASH';
 	return { error => 'the peer did not return JSON', status => $res->code };
+}
+
+# ---- relaying a host's live frames to the gateway that is watching ----------
+# A gateway (the phone) forwards a run to this host and polls it. The host's
+# coding worker pushes its frame on this host's websocket, which the gateway's
+# page cannot hear. The gateway registers itself here when it forwards or polls;
+# the worker sends a short signed POST of the frame to each registered gateway,
+# and the gateway's peer route re-broadcasts it on its own websocket. A failure
+# backs that gateway off for a while, so a sleeping phone cannot stall the run.
+
+our %agent_host_relay_fail;
+
+sub agent_host_relay_targets {
+	my ($run_id) = @_;
+	return [] unless defined $run_id && $run_id =~ /^[0-9]+$/;
+	my $raw = &subs::setting_grabber({ app => '__president', setting => 'agent_relay_run_' . $run_id });
+	return [] unless defined $raw && length $raw;
+	my $me = &agent_host_sig();
+	my (@out, %seen);
+	foreach my $name ( split /[,\s]+/, $raw ) {
+		my $host = &_agent_host_name($name);
+		next unless length $host && $host ne 'local';
+		next if length $me && $host eq $me;
+		next if $seen{$host}++;
+		push @out, $host;
+		last if @out >= 4;
+	}
+	return \@out;
+}
+
+# Remember that one gateway is watching one run. The list is bounded; a later
+# watcher is put first so a handoff from the laptop to the phone reaches the
+# device the person just picked up.
+sub agent_host_relay_subscribe {
+	my ($run_id, $host) = @_;
+	return 0 unless defined $run_id && $run_id =~ /^[0-9]+$/;
+	my $host_name = &_agent_host_name($host);
+	return 0 unless length $host_name && $host_name ne 'local';
+	return 0 if length( &agent_host_sig() ) && $host_name eq &agent_host_sig();
+	my $targets = &agent_host_relay_targets($run_id);
+	return 1 if grep { $_ eq $host_name } @{$targets};
+	unshift @{$targets}, $host_name;
+	splice(@{$targets}, 4) if @{$targets} > 4;
+	&subs::setting_setter({
+		app     => '__president',
+		setting => 'agent_relay_run_' . $run_id,
+		value   => join(',', @{$targets}),
+	});
+	return 1;
+}
+
+sub agent_host_relay_forget {
+	my ($run_id) = @_;
+	return 0 unless defined $run_id && $run_id =~ /^[0-9]+$/;
+	&subs::setting_deleter({ app => '__president', setting => 'agent_relay_run_' . $run_id });
+	return 1;
+}
+
+# POST the frame to each registered gateway. A healthy peer answers in
+# milliseconds; one that is asleep is remembered and skipped for a while. The
+# caller is the coding worker, so this never dies and never waits for a verdict.
+sub agent_host_relay {
+	my ($run_id, $frame) = @_;
+	return 0 unless defined $run_id && $run_id =~ /^[0-9]+$/ && ref $frame eq 'HASH';
+	my $targets = &agent_host_relay_targets($run_id);
+	return 0 unless scalar @{$targets};
+	my $now = time;
+	my $form = { frame => encode_json($frame), signatorial => &agent_host_sig() };
+	my $sent = 0;
+	my $one = sub {
+		my ($host) = @_;
+		my $rm = &subs::db_select('remote_machines', undef, { signatorial => $host })->hashes->[0];
+		return 0 unless $rm && length($rm->{'manager'} // '');
+		my ($ua, $peer) = &subs::peer_useragent($rm);
+		return 0 unless $ua && $peer;
+		$ua->connect_timeout(1)->inactivity_timeout(2)->request_timeout(3);
+		my $url = &subs::peer_manager_base($peer->{'manager'}) . '/manager/agent/host/relay';
+		my $tx = $ua->post($url, form => $form);
+		return 0 if !$tx || $tx->error;
+		return 1;
+	};
+	foreach my $host ( @{$targets} ) {
+		next if ($agent_host_relay_fail{$host} || 0) > $now;
+		my $ok = eval { $one->($host) };
+		if ($ok) { $sent++ }
+		else { $agent_host_relay_fail{$host} = $now + 15 }
+	}
+	return $sent;
 }
 
 # A host's shaped agent rows, memoised for a few seconds. The rail calls

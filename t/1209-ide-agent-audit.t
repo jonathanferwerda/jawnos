@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/ide_agent.js public/js/manager/coding.js public/js/manager/coding/02_panels.js public/js/manager/websocket/01_message_handler.js lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/AgentHost.pm perl/Coding.pl lib/JawnOS/Manager/Part29.pm lib/JawnOS/Controller/manager_misc11.pm
+# tests-for: public/js/manager/ide_agent.js public/js/manager/coding.js public/js/manager/coding/02_panels.js public/js/manager/websocket/01_message_handler.js lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/AgentHost.pm lib/JawnOS/Controller/manager_agent_host.pm lib/JawnOS/Routes/manager_agent_host.pm lib/JawnOS/Domain/Loader.pm perl/Coding.pl lib/JawnOS/Manager/Part29.pm lib/JawnOS/Controller/manager_misc11.pm
 # covers:    the IDE agent audit - provider-grouped models, a task and run that
 #           survive a restart and another device, unconfined tool calls whose full
 #           answer is available, folded thinking, Zed-style collapsible subagents,
@@ -33,6 +33,10 @@ my $panels   = source('public/js/manager/coding/02_panels.js');
 my $coding_js = source('public/js/manager/coding.js');
 my $msg_js   = source('public/js/manager/websocket/01_message_handler.js');
 my $coding   = source('lib/JawnOS/Domain/Coding.pm');
+my $agent_host = source('lib/JawnOS/Domain/AgentHost.pm');
+my $host_ctrl = source('lib/JawnOS/Controller/manager_agent_host.pm');
+my $host_routes = source('lib/JawnOS/Routes/manager_agent_host.pm');
+my $loader   = source('lib/JawnOS/Domain/Loader.pm');
 my $worker   = source('perl/Coding.pl');
 my $part29   = source('lib/JawnOS/Manager/Part29.pm');
 
@@ -161,6 +165,34 @@ like($panels, qr/function codingChatPushApply\b/, 'the panel applies a push fram
 like($panels, qr/function codingChatPushWatch\b/, 'and falls back to the poll after ten seconds of silence');
 like($panels, qr/coding_step_start/, 'a push delta is placed by its start index');
 like($panels, qr/coding_seq/, 'and ordered by the sequence');
+
+# ---- the host relay carries a remote run's frames to the gateway -------------
+like($agent_host, qr/sub agent_host_relay\b/, 'the host can relay a frame');
+like($agent_host, qr/sub agent_host_relay_subscribe\b/, 'a gateway subscribes for a run');
+like($agent_host, qr/sub agent_host_relay_targets\b/, 'and the targets are read per run');
+like($agent_host, qr/sub agent_host_relay_forget\b/, 'the subscription is dropped at the end');
+like(sub_body($coding, 'coding_run_push'), qr/agent_host_relay\(\$id, \$frame\)/, 'the push relays the frame');
+like($host_ctrl, qr/sub action_41213\b/, 'the gateway relay route exists');
+like($host_ctrl, qr/agent_host_relay_subscribe\(\$run, \$signatorial\)/, 'the host subscribes the gateway that forwarded');
+like($host_ctrl, qr/coding_relay\s*=>\s*1/, 'the relayed frame is marked as a relay');
+like($host_routes, qr{/manager/agent/host/relay}, 'the relay route is registered');
+like($loader, qr/agent_host_relay\b/, 'the relay helper is in the domain map');
+like($panels, qr/coding_relay/, 'the browser accepts a relayed frame');
+{
+	my %set;
+	no warnings 'redefine';
+	local *subs::setting_grabber = sub { my ($a) = @_; return $set{ $a->{'setting'} }; };
+	local *subs::setting_setter = sub { my ($a) = @_; $set{ $a->{'setting'} } = $a->{'value'}; 1 };
+	local *subs::setting_deleter = sub { my ($a) = @_; delete $set{ $a->{'setting'} }; 1 };
+	local *subs::agent_host_sig = sub { 'me' };
+	is(&subs::agent_host_relay_subscribe(99003, 'phone'), 1, 'a gateway subscribes');
+	is((&subs::agent_host_relay_targets(99003))->[0], 'phone', 'and is first in the target list');
+	is(&subs::agent_host_relay_subscribe(99003, 'tablet'), 1, 'a second gateway subscribes');
+	is_deeply(&subs::agent_host_relay_targets(99003), ['tablet', 'phone'], 'the newest watcher leads');
+	is(&subs::agent_host_relay_subscribe(99003, 'me'), 0, 'the host does not relay to itself');
+	&subs::agent_host_relay_forget(99003);
+	is_deeply(&subs::agent_host_relay_targets(99003), [], 'forgetting drops the list');
+}
 
 # ---- the history is a window, not a document --------------------------------
 like($panels, qr/function codingChatTrim\b/, 'the log keeps a window');

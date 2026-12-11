@@ -55,6 +55,7 @@ sub action_41202 {
 		$c->render(json => { error => 'Could not queue the run: ' . $why });
 		return;
 	}
+	&subs::agent_host_relay_subscribe($run, $signatorial) if $signatorial;
 	$c->render(json => { ok => 1, run => $run, conversation => $conversation, queued => 1 });
 }
 
@@ -65,12 +66,17 @@ sub action_41203 {
 	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
 	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
 	my $id = $c->param('id') // '';
-	if ($id =~ /^[0-9]+$/) {
-		$c->render(json => &subs::coding_run_view($id));
-		return;
+	my $view;
+	if ($id =~ /^[0-9]+$/) { $view = &subs::coding_run_view($id); }
+	else {
+		my $conversation = $c->param('conversation') || 'coding';
+		$view = &subs::coding_run_current($conversation);
 	}
-	my $conversation = $c->param('conversation') || 'coding';
-	$c->render(json => &subs::coding_run_current($conversation));
+	my $run = $view->{'run'} // 0;
+	if ($run && $signatorial && ($view->{'state'} // '') !~ /^(?:finished|failed|stale|none)$/) {
+		&subs::agent_host_relay_subscribe($run, $signatorial);
+	}
+	$c->render(json => $view);
 }
 
 # POST /manager/agent/host/cancel
@@ -89,6 +95,7 @@ sub action_41204 {
 		$c->render(json => { ok => 0, error => 'no such run' });
 		return;
 	}
+	&subs::agent_host_relay_subscribe($id, $signatorial) if $signatorial;
 	$c->render(json => { ok => 1, run => $id + 0 });
 }
 
@@ -114,6 +121,7 @@ sub action_41205 {
 		return;
 	}
 	&subs::coding_verdict_set($id, 'approve');
+	&subs::agent_host_relay_subscribe($id, $signatorial) if $signatorial;
 	$c->render(json => { ok => 1 });
 }
 
@@ -139,6 +147,7 @@ sub action_41206 {
 		return;
 	}
 	&subs::coding_verdict_set($id, 'reject');
+	&subs::agent_host_relay_subscribe($id, $signatorial) if $signatorial;
 	$c->render(json => { ok => 1 });
 }
 
@@ -265,6 +274,47 @@ sub action_41212 {
 	}
 	my $config = &subs::coding_conversation_config_set($conversation, \%set);
 	$c->render(json => { ok => 1, config => $config });
+}
+
+# POST /manager/agent/host/relay
+# A host broadcasts one live coding frame here; this gateway re-sends it on its
+# own websocket so a phone or tablet watching a run hosted elsewhere gets the
+# same ordered frames as the host's own page. The sender must be the host this
+# gateway routes that conversation to, so a trusted peer cannot paint another
+# machine's thread.
+sub action_41213 {
+	my $c = shift;
+	my $signatorial = $c->param('signatorial');
+	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
+	my $raw = $c->param('frame') // '';
+	my $in = eval { decode_json($raw) };
+	unless (ref $in eq 'HASH') { $c->render(json => { ok => 0, error => 'a frame is required' }); return; }
+	my $conversation = defined $in->{'coding_conversation'} ? "$in->{'coding_conversation'}" : '';
+	$conversation =~ s/[^A-Za-z0-9_-]//g;
+	return $c->render(json => { ok => 0, error => 'no conversation' }) unless length $conversation;
+	my $host = &subs::agent_host_for($conversation);
+	return $c->render(json => { ok => 0, error => 'not that host' }) unless length $host && $host eq $signatorial;
+	my $run = $in->{'coding_run'} // 0;
+	return $c->render(json => { ok => 0, error => 'no run' }) unless "$run" =~ /^[0-9]+$/;
+	my %frame = (
+		coding_run          => $run + 0,
+		coding_conversation => $conversation,
+		coding_relay        => 1,
+		coding_host         => $signatorial,
+	);
+	foreach my $key (qw(coding_seq coding_state coding_updated coding_step_start coding_steps_len coding_final coding_version coding_error coding_title)) {
+		$frame{$key} = $in->{$key} if defined $in->{$key};
+	}
+	$frame{'coding_current'} = $in->{'coding_current'} if ref $in->{'coding_current'} eq 'HASH';
+	$frame{'coding_pending_commit'} = $in->{'coding_pending_commit'} if ref $in->{'coding_pending_commit'} eq 'HASH';
+	if (ref $in->{'coding_steps'} eq 'ARRAY') {
+		my @steps = @{ $in->{'coding_steps'} };
+		splice(@steps, 20) if @steps > 20;
+		$frame{'coding_steps'} = \@steps;
+	}
+	&Websocket::send('server', \%frame);
+	$c->render(json => { ok => 1 });
 }
 
 1;

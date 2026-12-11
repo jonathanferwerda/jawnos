@@ -133,7 +133,7 @@ our %DOMAIN_MODULE;
 
 	# Agent hosts: which machine a coding conversation runs on, and the signed
 	# rail that forwards a coding call to it (agentic mode, phase 3).
-	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::AgentHost' for qw(agent_host_sig agent_host_local agent_host_default agent_host_rows agent_host_for agent_host_set agent_host_run_set agent_host_run_get agent_host_resolve agent_host_forward _agent_host_clean _agent_host_name);
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::AgentHost' for qw(agent_host_sig agent_host_local agent_host_default agent_host_rows agent_host_for agent_host_set agent_host_run_set agent_host_run_get agent_host_resolve agent_host_forward agent_host_relay_targets agent_host_relay_subscribe agent_host_relay_forget agent_host_relay _agent_host_clean _agent_host_name);
 
 	# The durable store for coding and guide conversations and for coding runs:
 	# four main-DB tables that replace the truncated settings blobs (agentic mode,

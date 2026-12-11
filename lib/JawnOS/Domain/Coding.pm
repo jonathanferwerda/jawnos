@@ -1756,6 +1756,11 @@ sub coding_run_push {
 		coding_pending_commit => (ref $state->{'pending_commit'} eq 'HASH' ? $state->{'pending_commit'} : {}),
 	};
 	eval { &Websocket::send('server', $frame); };
+	# A gateway watching this run from another machine hears this machine's
+	# websocket only through the relay. The final frame goes out before the
+	# subscription is dropped.
+	eval { &subs::agent_host_relay($id, $frame) };
+	eval { &subs::agent_host_relay_forget($id) } if $terminal;
 	return 1;
 }
 

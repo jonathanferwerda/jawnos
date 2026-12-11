@@ -1067,8 +1067,10 @@ function jawnosCodingRunPushed(id, conversation, frame) {
 		var panel = $(this);
 		var mount = panel.attr('mount');
 		if (!mount) { return; }
-		// a remote run's frames are broadcast on the host, not this gateway
-		if ((panel.data('coding_host') || 'local') !== 'local') { return; }
+		// A remote run's live frames arrive through the host relay and carry
+		// coding_relay; a local frame for a remote panel is not ours to apply.
+		var relayed = !!(frame && frame.coding_relay);
+		if (!relayed && (panel.data('coding_host') || 'local') !== 'local') { return; }
 		var mine = parseInt(panel.data('coding_run'), 10) || 0;
 		var named = panel.attr('conversation') || mount;
 		var byRun = mine && mine === run;
