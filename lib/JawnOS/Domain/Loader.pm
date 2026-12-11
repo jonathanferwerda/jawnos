@@ -140,7 +140,7 @@ our %DOMAIN_MODULE;
 	# four main-DB tables that replace the truncated settings blobs (agentic mode,
 	# phase 5). The private helpers are mapped too because AUTOLOAD is the only
 	# way a domain name is reached (t/91 pins both directions).
-	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::AgentStore' for qw(agent_store_ready agent_store_available agent_store_turns agent_store_save_turns agent_store_registry agent_store_registry_note agent_store_registry_forget agent_store_run_save agent_store_run_load agent_store_migrate _agent_store_kind _agent_store_name _agent_store_now _agent_store_uuid _agent_store_reason _agent_store_log _agent_store_view _agent_store_turns_summary _agent_store_conversation_row _agent_store_conversation_upsert _agent_store_turns_write);
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::AgentStore' for qw(agent_store_ready agent_store_available agent_store_turns agent_store_save_turns agent_store_registry agent_store_registry_note agent_store_registry_forget agent_store_run_save agent_store_run_load agent_store_migrate _agent_store_kind _agent_store_name _agent_store_now _agent_store_uuid _agent_store_reason _agent_store_log _agent_store_view _agent_store_turns_summary _agent_store_conversation_row _agent_store_conversation_upsert _agent_store_turns_write _agent_store_ensure_columns);
 
 	# Store: the cash register's money and its open orders. Kept in the domain
 	# layer so the route, the template and the test all add up the same way.
