@@ -85,13 +85,30 @@ var healthSpanMs = {
 	year: 365 * 24 * 60 * 60 * 1000
 };
 
+/* The pill and body side this device was left on, remembered in the
+   browser's own storage so reopening Health (or reloading the page)
+   resumes where the person left it. Guarded: storage can be refused. */
+function healthRememberedChoice(key, allowed, fallback) {
+	try {
+		var store = (typeof window !== 'undefined' && window.localStorage) ? window.localStorage : null;
+		var v = store ? store.getItem(key) : null;
+		return (v && allowed.indexOf(v) >= 0) ? v : fallback;
+	} catch (e) { return fallback; }
+}
+
+function healthRememberChoice(key, value) {
+	try {
+		if (typeof window !== 'undefined' && window.localStorage) { window.localStorage.setItem(key, value); }
+	} catch (e) { /* storage refused: the choice just does not persist */ }
+}
+
 function healthNewState() {
 	return {
 		id: '',
 		healthDraftKind: 'pain',
 		healthSpan: 'day',
-		healthView: 'front',
-		healthPill: 'now',
+		healthView: healthRememberedChoice('jawnos_health_view', ['front', 'back'], 'front'),
+		healthPill: healthRememberedChoice('jawnos_health_pill', ['now', 'history', 'designate', 'wardrobe', 'appointments', 'mood', 'guide'], 'now'),
 		healthGlowProvider: null,
 		healthFeelContext: '',
 		healthAnimTimer: null,
@@ -164,8 +181,9 @@ function healthState(win) {
 		if (!healthWindowsSeeded) {
 			st.healthDraftKind = healthDraftKind;
 			st.healthSpan = healthSpan;
-			st.healthView = healthView;
-			st.healthPill = healthPill;
+			// healthView/healthPill are not seeded from the page globals:
+			// healthNewState already resumed this device's remembered
+			// pill and body side.
 			st.healthGlowProvider = healthGlowProvider;
 			st.healthFeelContext = healthFeelContext;
 			healthWindowsSeeded = true;
@@ -326,7 +344,8 @@ function healthBind(win) {
 	healthRenderHistory(w);
 	healthRenderDesignate(w);
 	healthRenderMood(w);
-	var on = healthSelect(w, '#health .health_pill_on').attr('data-pill') || 'now';
+	var st0 = healthState(w) || healthScratchState();
+	var on = st0.healthPill || healthSelect(w, '#health .health_pill_on').attr('data-pill') || 'now';
 	healthShowPill(on, w);
 	healthScrollRestore(w);
 }
@@ -1178,6 +1197,7 @@ function healthShowPill(pill, win) {
 	if (!allowed[pill]) { pill = 'now'; }
 	healthScrollSave(w);
 	st.healthPill = pill;
+	healthRememberChoice('jawnos_health_pill', pill);
 	healthSelect(w, '#health .health_pill').removeClass('health_pill_on')
 		.filter('[data-pill="' + pill + '"]').addClass('health_pill_on');
 	healthSelect(w, '#health_now, #health_history, #health_designate, #health_wardrobe, #health_appointments, #health_mood, #health_guide').attr('hidden', 'hidden');
@@ -1424,6 +1444,7 @@ $(document).on('click', '#health [data-view]', function() {
 	var st = healthState(win) || healthScratchState();
 	var v = $(this).attr('data-view');
 	st.healthView = (v === 'back') ? 'back' : 'front';
+	healthRememberChoice('jawnos_health_view', st.healthView);
 	healthSyncViewChips(win);
 	healthDrawFigure(win);
 	healthRenderNow(win);

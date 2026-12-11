@@ -33,8 +33,16 @@ my @cast = qw(froggoli shrobbes pillow president sun strawbeery leonard appetite
 # --- the cast and the fallback ----------------------------------------------
 my $list = subs::guide_characters_list();
 is(ref $list, 'ARRAY', 'the loader answers a cast list');
-is(scalar @{$list}, scalar(@cast) + 1, 'Jawn plus the sixteen make-believe characters');
-is_deeply([ map { $_->{id} } @{$list} ], [ 'jawn', @cast ], 'the picker order is fixed');
+is(scalar @{$list}, scalar(@cast) + 2, 'Jawn plus the sixteen make-believe characters and Shuffle');
+is_deeply([ map { $_->{id} } @{$list} ], [ 'jawn', @cast, 'shuffle' ], 'the picker order is fixed, Shuffle last');
+is(subs::guide_character_normalize('shuffle'), 'shuffle', 'Shuffle survives normalisation as itself');
+my $shuffle_id = subs::guide_character_shuffle_id();
+ok((grep { $_ eq $shuffle_id } map { $_->{id} } @{$list}), 'Shuffle resolves into the cast');
+is(subs::guide_character_name('shuffle'), subs::guide_character_name($shuffle_id), 'Shuffle speaks under this slot\'s character name');
+is(subs::guide_character_partial('shuffle'), subs::guide_character_partial($shuffle_id), 'Shuffle draws this slot\'s character');
+my $shuffle_data = subs::guide_character_data('shuffle');
+is($shuffle_id eq 'jawn' ? undef : ($shuffle_data || {})->{id}, $shuffle_id eq 'jawn' ? undef : $shuffle_id,
+	'Shuffle loads this slot\'s art (or Jawn\'s own rig)');
 is(subs::guide_character_normalize('jawn'), 'jawn', 'Jawn is the default');
 is(subs::guide_character_normalize('nobody'), 'jawn', 'an unknown id falls back to Jawn');
 is(subs::guide_character_normalize(undef), 'jawn', 'an empty setting falls back to Jawn');
@@ -283,6 +291,7 @@ like($help, qr/the Doctor check-ups/, 'and the Doctor');
 like($help, qr/\bScarapy\b/, 'and Scarapy the serpent');
 like($help, qr/boyfriend company and waiting cheerfully/, "and Lily's boyfriend");
 like($help, qr/Disoriented Cat wobbly days/, 'and the Disoriented Cat');
+like($help, qr/Shuffle changes the avatar twice a day/, 'and Shuffle, changing twice a day');
 like($help, qr/own voice and has a part/, 'the Health topic names the voices and parts');
 ok(-f "$root/docs/guide-characters.md", 'the authoring guide is committed');
 my $guide_doc = read_file("$root/docs/guide-characters.md");

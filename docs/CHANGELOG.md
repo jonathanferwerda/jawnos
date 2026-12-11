@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5292 - Guide character Shuffle (12-hour slots); Health remembers its pill
 - v0.1.5291 - docs: reach the refresh target; rename the window tuning test to 1223
 - v0.1.5290 - windows: make the floor tuning CSS/data, not a shell-JS edit
 - v0.1.5289 - Add the Disoriented Cat; make the cast look like their originals

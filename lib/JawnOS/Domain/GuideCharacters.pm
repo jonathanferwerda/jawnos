@@ -76,25 +76,46 @@ sub _guide_character_read {
 	return $data;
 }
 
-# The picker list: id and display name for every character the Guide can wear.
+# The picker list: id and display name for every character the Guide can wear,
+# plus Shuffle last: not a character but a promise to change twice a day.
 sub guide_characters_list {
-	return [ map { { id => $_, name => $GUIDE_CHARACTER_NAME{$_} } } @GUIDE_CHARACTER_ORDER ];
+	return [ map({ { id => $_, name => $GUIDE_CHARACTER_NAME{$_} } } @GUIDE_CHARACTER_ORDER),
+		{ id => 'shuffle', name => 'Shuffle (every 12 hours)' } ];
+}
+
+# The character Shuffle wears in this twelve-hour slot: the cast order
+# indexed by the UTC half-day, so every surface and device agrees on the
+# same character in the same slot with nothing stored. Jawn is in the pool
+# like everyone else.
+sub guide_character_shuffle_id {
+	my $slot = int(time() / 43200);
+	return $GUIDE_CHARACTER_ORDER[$slot % scalar @GUIDE_CHARACTER_ORDER];
 }
 
 # A stored value -> a character that can actually be drawn. Unknown ids, and
-# characters whose art did not load, become Jawn.
+# characters whose art did not load, become Jawn. Shuffle is kept as itself
+# here (the picker must show it selected); _guide_character_resolved turns
+# it into this slot's character for drawing and speaking.
 sub guide_character_normalize {
 	my ($id) = @_;
 	$id = '' unless defined $id && !ref $id;
 	$id =~ s/^\s+|\s+$//g;
 	return 'jawn' if $id eq '' || $id eq 'jawn';
+	return 'shuffle' if $id eq 'shuffle';
 	return $id if $GUIDE_CHARACTER_NAME{$id} && _guide_character_read($id);
 	return 'jawn';
 }
 
-sub guide_character_name {
+sub _guide_character_resolved {
 	my ($id) = @_;
 	$id = guide_character_normalize($id);
+	return guide_character_shuffle_id() if $id eq 'shuffle';
+	return $id;
+}
+
+sub guide_character_name {
+	my ($id) = @_;
+	$id = _guide_character_resolved($id);
 	return $GUIDE_CHARACTER_NAME{$id} || 'Jawn';
 }
 
@@ -102,7 +123,7 @@ sub guide_character_name {
 # hand-written face partial). The template reads this as the `character` stash.
 sub guide_character_data {
 	my ($id) = @_;
-	$id = guide_character_normalize($id);
+	$id = _guide_character_resolved($id);
 	return undef if $id eq 'jawn';
 	return _guide_character_read($id);
 }
@@ -110,7 +131,7 @@ sub guide_character_data {
 # The character's own voice overlay, or undef for Jawn (the House persona).
 sub guide_character_voice {
 	my ($id) = @_;
-	$id = guide_character_normalize($id);
+	$id = _guide_character_resolved($id);
 	return undef if $id eq 'jawn';
 	my $data = _guide_character_read($id);
 	return undef unless ref $data eq 'HASH' && ref $data->{voice} eq 'HASH';
@@ -120,7 +141,7 @@ sub guide_character_voice {
 # What the character is for, in one short phrase, or '' for Jawn.
 sub guide_character_role {
 	my ($id) = @_;
-	$id = guide_character_normalize($id);
+	$id = _guide_character_resolved($id);
 	return '' if $id eq 'jawn';
 	my $data = _guide_character_read($id);
 	return '' unless ref $data eq 'HASH' && defined $data->{role} && !ref $data->{role};
@@ -130,7 +151,7 @@ sub guide_character_role {
 # The template to render for a character: Jawn keeps the original face partial.
 sub guide_character_partial {
 	my ($id) = @_;
-	$id = guide_character_normalize($id);
+	$id = _guide_character_resolved($id);
 	return 'persona/face' if $id eq 'jawn';
 	return 'persona/character';
 }

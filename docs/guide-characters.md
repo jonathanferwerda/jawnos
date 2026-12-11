@@ -13,7 +13,12 @@ breathing and blinking, the eyes following the pointer, `look`, `stretch`,
 The chosen character is a house-wide setting, `health/guide_character`, picked
 in **Health → Guide → Guide character**. The same avatar is drawn on the Guide
 pill's portrait, in the large room scene on the Guide stage, and on the desktop
-companion. Changing it swaps all three at once.
+companion. Changing it swaps all three at once. The picker also offers
+**Shuffle**: the setting value `shuffle` resolves by twelve-hour UTC slots
+through the whole cast order (`guide_character_shuffle_id` in
+`GuideCharacters.pm`), so the avatar changes twice a day with nothing
+stored and every surface agrees; the speaking voice follows the slot's
+character. (Slots turn at 00:00 and 12:00 UTC.)
 
 ## One character, one JSON file
 
