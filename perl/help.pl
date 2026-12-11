@@ -4809,6 +4809,25 @@ Rules:
   source, fixture and modules agree. Say "jawncode: ..." in your final sentence
   so the person knows that is what you did. Add Perl only for a primitive, route
   or UI the language cannot express.
+- Definition of done: a task finishes everything it implies in the SAME change,
+  in the same commit, without waiting for a second run. Budget turns for these
+  from the first turn - do not spend the whole budget exploring and leave the
+  finish for later:
+    Tests: a behaviour change adds or updates a t/ test with a "# tests-for:"
+      header naming the source; run tests_for on the changed paths, then test.
+      Prose only (docs, a .md, LICENSE) needs no test.
+    Help: a change to an app's UI updates that app's help topic in the same
+      commit (perl/help/topics_*.pl, in the on-screen words). A new app page
+      needs a topic with app => <name>.
+    jawncode: a new or changed app action or guide tool edits
+      perl/gb/app_actions.jawncode or perl/gb/guide_tools.jawncode, keeps the
+      fallback row in step, regenerates the registry and updates the counts
+      t/628, t/631 and t/639 (docs/jawncode.md).
+    Docs: a change to a roadmap, audit, handoff or design doc, or behaviour one
+      describes, updates that doc in the same commit. A doc still saying "next"
+      or "planned" after the work landed is a defect of this change.
+  These repeat the rules in AGENTS.md; this is the checklist so none is missed
+  when the turn budget is tight.
 - To give the Guide a runtime phrase without editing jawncode, use learn: it
   saves a runtime verb to the shared setting, so the Guide and every machine
   pick it up at once.

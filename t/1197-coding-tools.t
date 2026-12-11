@@ -12,7 +12,7 @@ use utf8;
 use FindBin;
 use lib "$FindBin::Bin/../lib";
 use File::Path qw(make_path);
-use File::Slurp qw(write_file);
+use File::Slurp qw(read_file write_file);
 use File::Temp qw(tempdir);
 use Mojo::JSON qw(decode_json);
 use Test::More;
@@ -198,5 +198,16 @@ subtest 'locate and help call the repo scripts' => sub {
 	like(act({ action => 'help', app => 'Coding' }), qr/^refused:/,
 		'help refuses a non-app name');
 };
+
+# --- the prompt names the definition of done --------------------------------
+# The finish - tests, the help topic, jawncode, the roadmap - used to arrive in
+# a second run; the prompt now states it so one task completes it on its own.
+my $prompt = read_file("$root/perl/help.pl");
+like($prompt, qr/Definition of done/, 'the prompt names the definition of done');
+like($prompt, qr/help topic in the same/, 'a UI change updates its help topic');
+like($prompt, qr/roadmap, audit, handoff or design doc/, 'a roadmap or doc stays current');
+like($prompt, qr/app_actions\.jawncode or perl\/gb\/guide_tools\.jawncode/,
+	'a Guide capability edits jawncode');
+like($prompt, qr/tests_for on the changed paths/, 'the scoped tests run before the commit');
 
 done_testing();
