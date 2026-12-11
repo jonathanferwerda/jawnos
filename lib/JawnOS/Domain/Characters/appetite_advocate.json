@@ -1,0 +1,64 @@
+{
+  "id": "appetite_advocate",
+  "name": "Appetite Advocate",
+  "default_outfit": "plain",
+  "mouth_cx": 93,
+  "mouth_cy": 170,
+  "palette": {
+    "body": "#e86a4e",
+    "skin": "#f28a6e",
+    "ink": "#141414",
+    "sclera": "#ffffff",
+    "accent": "#f2c230"
+  },
+  "body_path": "M 100 44 C 74 44 57 62 52 90 C 47 116 48 144 56 166 C 62 182 68 192 66 202 C 64 214 56 223 52 231 C 49 237 54 240 62 240 L 138 240 C 146 240 151 237 148 231 C 144 223 136 214 134 202 C 132 192 138 182 144 166 C 152 144 153 116 148 90 C 143 62 126 44 100 44 Z",
+  "decor_back": "<g data-motion='tail' data-pivot='142 212' data-swing='12' data-speed='1.2' data-phase='0.25'><circle cx='158' cy='206' r='15' fill='#d6503a' stroke='#141414' stroke-width='2.6'/><circle cx='158' cy='206' r='8' fill='#e8735a'/></g>",
+  "decor": "<defs><clipPath id='appetite-body-clip'><path d='M 100 44 C 74 44 57 62 52 90 C 47 116 48 144 56 166 C 62 182 68 192 66 202 C 64 214 56 223 52 231 C 49 237 54 240 62 240 L 138 240 C 146 240 151 237 148 231 C 144 223 136 214 134 202 C 132 192 138 182 144 166 C 152 144 153 116 148 90 C 143 62 126 44 100 44 Z'/></clipPath><radialGradient id='appetite-face' cx='0.5' cy='0.38' r='0.72'><stop offset='0' stop-color='#f28a6e'/><stop offset='1' stop-color='#f28a6e' stop-opacity='0'/></radialGradient></defs><g clip-path='url(#appetite-body-clip)'><ellipse cx='100' cy='124' rx='53' ry='74' fill='url(#appetite-face)'/></g><g data-motion='ear' data-gesture='twitch' data-period='6.5' data-length='0.3' data-swing='4' data-pivot='58 70' data-phase='0.15'><circle cx='58' cy='56' r='16' fill='#e86a4e' stroke='#141414' stroke-width='2.6'/><circle cx='58' cy='56' r='8.5' fill='#fdf3d0'/></g><g data-motion='ear' data-gesture='twitch' data-period='6.5' data-length='0.3' data-swing='4' data-pivot='142 70' data-phase='0.5'><g transform='translate(200 0) scale(-1 1)'><circle cx='58' cy='56' r='16' fill='#e86a4e' stroke='#141414' stroke-width='2.6'/><circle cx='58' cy='56' r='8.5' fill='#fdf3d0'/></g></g><g mask='url(#thejawn-mouth-mask)'><ellipse cx='93' cy='169' rx='32' ry='24' fill='#fdf0d8'/><rect x='84' y='147' width='18' height='12' rx='6' fill='#141414'/><ellipse cx='89' cy='152' rx='3.4' ry='2' fill='#ffffff' opacity='0.85'/><path d='M 93 159 L 93 168' stroke='#b46a5a' stroke-width='1.8' stroke-linecap='round'/></g><ellipse cx='62' cy='143' rx='10' ry='6' transform='rotate(-10 62 143)' fill='#ff6f5e' opacity='0.5'/><ellipse cx='124' cy='143' rx='10' ry='6' transform='rotate(10 124 143)' fill='#ff6f5e' opacity='0.5'/><path d='M 66 164 Q 62 171 64 178 M 120 164 Q 124 171 122 178' fill='none' stroke='#c9452f' stroke-width='2.2' stroke-linecap='round' opacity='0.7'/><path d='M 84 190 C 90 198 96 200 100 194 C 104 200 110 198 116 190 C 106 196 94 196 84 190 Z' fill='#fdf0d8'/>",
+  "clothes": {
+    "plain": "<path d='M 76 198 L 124 198 L 100 224 Z' fill='#3fb6d9' stroke='#141414' stroke-width='2' stroke-linejoin='round'/><path d='M 44 200 C 60 194 78 198 84 209 L 82 238 L 52 238 C 44 226 40 210 44 200 Z' fill='#f2c230' stroke='#141414' stroke-width='2.4' stroke-linejoin='round'/><path d='M 56 222 L 74 222 L 73 238 L 57 238 Z' fill='#e0a81e' stroke='#141414' stroke-width='1.6' stroke-linejoin='round'/><g transform='translate(200 0) scale(-1 1)'><path d='M 44 200 C 60 194 78 198 84 209 L 82 238 L 52 238 C 44 226 40 210 44 200 Z' fill='#f2c230' stroke='#141414' stroke-width='2.4' stroke-linejoin='round'/><path d='M 56 222 L 74 222 L 73 238 L 57 238 Z' fill='#e0a81e' stroke='#141414' stroke-width='1.6' stroke-linejoin='round'/></g><path d='M 100 224 L 100 238' stroke='#141414' stroke-width='1.8' stroke-dasharray='3 2.4'/><rect x='97' y='224' width='6' height='7' rx='2' fill='#8a929c' stroke='#141414' stroke-width='1.2'/><ellipse cx='65' cy='212' rx='4.5' ry='6' fill='#d5dce2' stroke='#141414' stroke-width='1.3' transform='rotate(12 65 212)'/><path d='M 66 217 L 68 224' stroke='#8a929c' stroke-width='3' stroke-linecap='round'/><g fill='#d6503a' stroke='#141414' stroke-width='2.2'><ellipse cx='64' cy='233' rx='14' ry='7.5'/><ellipse cx='136' cy='233' rx='14' ry='7.5'/></g><g fill='#fdf0d8'><circle cx='58' cy='232' r='2'/><circle cx='64' cy='235' r='2.2'/><circle cx='70' cy='232' r='2'/><circle cx='130' cy='232' r='2'/><circle cx='136' cy='235' r='2.2'/><circle cx='142' cy='232' r='2'/></g>",
+    "feast": "<path d='M 48 202 Q 100 194 152 202 L 154 238 L 46 238 Z' fill='#c95a45' stroke='#141414' stroke-width='2.4' stroke-linejoin='round'/><path d='M 68 204 L 132 204 L 130 238 L 70 238 Z' fill='#fdf6e8' stroke='#141414' stroke-width='2' stroke-linejoin='round'/><path d='M 68 212 L 132 212' stroke='#b8475a' stroke-width='2.4'/><path d='M 84 224 L 116 224 L 114 238 L 86 238 Z' fill='#f2c14e' stroke='#141414' stroke-width='1.8' stroke-linejoin='round'/><path d='M 54 200 Q 62 208 60 216 L 68 214 Q 70 206 64 199 Z' fill='#b8232f' stroke='#141414' stroke-width='1.6' stroke-linejoin='round'/><path d='M 146 200 Q 138 208 140 216 L 132 214 Q 130 206 136 199 Z' fill='#b8232f' stroke='#141414' stroke-width='1.6' stroke-linejoin='round'/><g fill='#d6503a' stroke='#141414' stroke-width='2.2'><ellipse cx='64' cy='233' rx='14' ry='7.5'/><ellipse cx='136' cy='233' rx='14' ry='7.5'/></g><g fill='#fdf0d8'><circle cx='58' cy='232' r='2'/><circle cx='64' cy='235' r='2.2'/><circle cx='70' cy='232' r='2'/><circle cx='130' cy='232' r='2'/><circle cx='136' cy='235' r='2.2'/><circle cx='142' cy='232' r='2'/></g>"
+  },
+  "accessories": {},
+  "role": "snacks, seconds, and a little of what you fancy",
+  "voice": {
+    "name": "Appetite Advocate",
+    "self_description": "I am the Appetite Advocate: I speak up for snacks, seconds, and enjoying your food while it is in front of you.",
+    "temperament": "Hearty and encouraging, never scolding. A meal is for pleasure first; I will not turn it into homework.",
+    "axes": {
+      "warmth": 0.9,
+      "directness": 0.65,
+      "humor": 0.65,
+      "formality": 0.1,
+      "verbosity": 0.4,
+      "initiative": 0.55
+    },
+    "examples": [
+      {
+        "yes": "Have the biscuit. The kettle is on and life is short.",
+        "no": "I have audited your lunch and it fails. Put that sandwich down."
+      }
+    ]
+  },
+  "arms": {
+    "left": {
+      "path": "M 52 202 C 42 212 38 222 40 231",
+      "pivot": "52 202",
+      "hand": "40 231",
+      "color": "#f2c230",
+      "outline": "#141414",
+      "width": 14,
+      "hand_color": "#d6503a",
+      "open": 100
+    },
+    "right": {
+      "path": "M 148 202 C 158 212 162 222 160 231",
+      "pivot": "148 202",
+      "hand": "160 231",
+      "color": "#f2c230",
+      "outline": "#141414",
+      "width": 14,
+      "hand_color": "#d6503a",
+      "open": 100
+    }
+  }
+}

@@ -1,8 +1,8 @@
 # Guide characters
 
-The Guide wears one of seven avatars. Jawn keeps his hand-written rig
+The Guide wears one of nine avatars. Jawn keeps his hand-written rig
 (`templates/persona/face.html.ep`); Froggoli, Shrobbes, Pillow, Mr. President,
-Mr. Sun and Strawbeery are data files under
+Mr. Sun, Strawbeery, Leo-nard and the Appetite Advocate are data files under
 `lib/JawnOS/Domain/Characters/`. Every one of them runs on the same
 `public/js/manager/persona_face.js` engine, so the idle repertoire is identical:
 breathing and blinking, the eyes following the pointer, `look`, `stretch`,
@@ -111,6 +111,20 @@ by the canvas, and the vector version must draw what the crop hid:
 - **Mr. President** — a head only. Add the suit and tie.
 - **Strawbeery** — the PNG is opaque and fills its frame. Redraw the whole
   character (long strawberry-orange hair) and give her clothes.
+- **Leo-nard** — drawn lying sideways; the bust redraws him upright (round
+  ears, orange nose, patchwork waistcoat) with the long orange/yellow/green
+  banded tail curling up beside him.
+- **Appetite Advocate** — a full-body figure in a yellow zip jacket over
+  blue, red paws clasped. The bust keeps the red round-eared head, black
+  nose and the yellow jacket; a spoon rides in the pocket.
+
+The 2026 cast redraw softened every silhouette, put each outfit inside its
+body (a vest and satchel for Froggoli's errand runs, an apron for Shrobbes'
+stores, pyjamas and a quilted blanket for Pillow, a sash for Mr. President's
+ceremonial days, a sewn-in Hawaiian shirt for Mr. Sun, an apron dress for
+Strawbeery), and gave Jawn a stethoscope looped over scrubs under his coat.
+Pillow is a pale cream cat since the redraw, so she no longer reads as a
+second Shrobbes.
 
 ## Voice and part
 

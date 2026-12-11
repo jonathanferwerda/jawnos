@@ -633,7 +633,7 @@ function thejawnFaceApply(svg, params, opts) {
 			var lift = -(Number(params.browRaise) || 0) * 5 + furrow * 3;
 			brow.setAttribute('transform',
 				'translate(0 ' + lift.toFixed(2) + ') rotate(' + angle.toFixed(2) + ' ' + bx + ' 88)');
-			brow.setAttribute('opacity', (0.35 + 0.65 * (Number(params.browRaise) || 0)).toFixed(2));
+			brow.setAttribute('opacity', (0.5 + 0.5 * (Number(params.browRaise) || 0)).toFixed(2));
 		}
 	}
 

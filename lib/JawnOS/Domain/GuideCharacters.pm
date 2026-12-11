@@ -19,16 +19,18 @@ use JSON::PP ();
 my $CHARACTER_DIR = File::Spec->catdir(dirname(__FILE__), 'Characters');
 
 # Order is the picker order: Jawn first, then the rest of the make-believe cast.
-my @GUIDE_CHARACTER_ORDER = qw(jawn froggoli shrobbes pillow president sun strawbeery);
+my @GUIDE_CHARACTER_ORDER = qw(jawn froggoli shrobbes pillow president sun strawbeery leonard appetite_advocate);
 
 my %GUIDE_CHARACTER_NAME = (
-	jawn       => 'Jawn',
-	froggoli   => 'Froggoli',
-	shrobbes   => 'Shrobbes',
-	pillow     => 'Pillow',
-	president  => 'Mr. President',
-	sun        => 'Mr. Sun',
-	strawbeery => 'Strawbeery',
+	jawn              => 'Jawn',
+	froggoli          => 'Froggoli',
+	shrobbes          => 'Shrobbes',
+	pillow            => 'Pillow',
+	president         => 'Mr. President',
+	sun               => 'Mr. Sun',
+	strawbeery        => 'Strawbeery',
+	leonard           => 'Leo-nard',
+	appetite_advocate => 'Appetite Advocate',
 );
 
 my %GUIDE_CHARACTER_CACHE;

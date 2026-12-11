@@ -148,7 +148,7 @@
 				         fill="none" stroke="<%= $ink %>" stroke-width="2"/>
 				<path id="thejawn-brow-left" d="M 79 88 Q 86 84 93 88"
 				      fill="none" stroke="<%= $ink %>" stroke-width="2.5"
-				      stroke-linecap="round" opacity="0.35"/>
+				      stroke-linecap="round" opacity="0.5"/>
 			</g>
 			<g class="thejawn-eye" id="thejawn-eye-right">
 				<ellipse id="thejawn-sclera-right" class="thejawn-sclera" cx="104" cy="103" rx="8" ry="11"
@@ -165,7 +165,7 @@
 				         fill="none" stroke="<%= $ink %>" stroke-width="2"/>
 				<path id="thejawn-brow-right" d="M 97 88 Q 104 84 111 88"
 				      fill="none" stroke="<%= $ink %>" stroke-width="2.5"
-				      stroke-linecap="round" opacity="0.35"/>
+				      stroke-linecap="round" opacity="0.5"/>
 			</g>
 		</g>
 

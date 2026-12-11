@@ -7,25 +7,56 @@
     "name": "Pillow",
     "self_description": "I am Pillow, the rest-keeper. I watch the hour and the day, and I make room to stop.",
     "temperament": "Soft and unhurried. I do not rush anyone, and I do not make rest another task.",
-    "axes": { "warmth": 0.85, "directness": 0.5, "humor": 0.25, "formality": 0.1, "verbosity": 0.3, "initiative": 0.35 },
-    "examples": [ { "yes": "It is late. Leave the rest for morning; I will keep it.", "no": "You should sleep eight hours and track every minute of it." } ]
+    "axes": {
+      "warmth": 0.85,
+      "directness": 0.5,
+      "humor": 0.25,
+      "formality": 0.1,
+      "verbosity": 0.3,
+      "initiative": 0.35
+    },
+    "examples": [
+      {
+        "yes": "It is late. Leave the rest for morning; I will keep it.",
+        "no": "You should sleep eight hours and track every minute of it."
+      }
+    ]
   },
   "palette": {
-    "body": "#f2913d",
-    "skin": "#f2913d",
+    "body": "#f6dfba",
+    "skin": "#f6dfba",
     "ink": "#141414",
     "sclera": "#ffffff",
-    "accent": "#35a3a0"
+    "accent": "#5a7fb5"
   },
-  "body_path": "M 42 20 Q 36 54 30 88 C 22 108 22 140 36 158 C 44 172 52 183 58 193 C 54 200 52 208 52 214 Q 52 224 64 226 L 136 226 Q 148 224 148 214 C 148 208 146 200 142 193 C 148 183 156 172 164 158 C 178 140 178 108 170 88 Q 164 54 158 20 L 122 60 Q 100 70 78 60 Z",
+  "body_path": "M 100 44 C 72 44 54 64 48 94 C 42 124 44 152 54 172 C 60 184 67 193 65 203 C 63 215 55 223 51 231 C 48 237 54 240 62 240 L 138 240 C 146 240 152 237 149 231 C 145 223 137 215 135 203 C 133 193 140 184 146 172 C 156 152 158 124 152 94 C 146 64 128 44 100 44 Z",
+  "decor_back": "<g data-motion='tail' data-pivot='136 210' data-swing='16' data-speed='0.9'><path d='M 136 210 C 162 222 188 214 190 194 C 192 176 180 164 166 170' fill='none' stroke='#141414' stroke-width='19' stroke-linecap='round'/><path d='M 136 210 C 162 222 188 214 190 194 C 192 176 180 164 166 170' fill='none' stroke='#f6dfba' stroke-width='13' stroke-linecap='round'/><path d='M 177 174 L 187 182' fill='none' stroke='#eda35c' stroke-width='5' stroke-linecap='round'/></g>",
+  "decor": "<defs><clipPath id='pillow-body-clip'><path d='M 100 44 C 72 44 54 64 48 94 C 42 124 44 152 54 172 C 60 184 67 193 65 203 C 63 215 55 223 51 231 C 48 237 54 240 62 240 L 138 240 C 146 240 152 237 149 231 C 145 223 137 215 135 203 C 133 193 140 184 146 172 C 156 152 158 124 152 94 C 146 64 128 44 100 44 Z'/></clipPath><radialGradient id='pillow-face' cx='0.5' cy='0.4' r='0.7'><stop offset='0' stop-color='#fff8ea'/><stop offset='1' stop-color='#fff8ea' stop-opacity='0'/></radialGradient></defs><g clip-path='url(#pillow-body-clip)'><ellipse cx='100' cy='128' rx='52' ry='74' fill='url(#pillow-face)'/></g><g data-motion='ear' data-gesture='twitch' data-period='7' data-length='0.35' data-swing='3' data-speed='0.7' data-pivot='62 60' data-phase='0.15'><path d='M 57 70 C 45 60 40 50 44 38 C 47 31 56 31 62 38 C 71 47 76 55 76 63 C 70 69 63 72 57 70 Z' fill='#f6dfba' stroke='#141414' stroke-width='2.4' stroke-linejoin='round'/><path d='M 56 59 C 52 51 51 43 53 38 C 55 34 59 35 61 39 C 65 45 68 51 69 56 C 64 60 59 60 56 59 Z' fill='#eda35c'/></g><g data-motion='ear' data-gesture='twitch' data-period='7' data-length='0.35' data-swing='3' data-speed='0.7' data-pivot='138 60' data-phase='0.42'><g transform='translate(200 0) scale(-1 1)'><path d='M 57 70 C 45 60 40 50 44 38 C 47 31 56 31 62 38 C 71 47 76 55 76 63 C 70 69 63 72 57 70 Z' fill='#f6dfba' stroke='#141414' stroke-width='2.4' stroke-linejoin='round'/><path d='M 56 59 C 52 51 51 43 53 38 C 55 34 59 35 61 39 C 65 45 68 51 69 56 C 64 60 59 60 56 59 Z' fill='#eda35c'/></g></g><g data-motion='hat' data-pivot='102 80' data-swing='4' data-speed='0.6'><path d='M 68 74 C 66 42 84 24 104 24 C 124 24 138 42 136 70 L 132 80 Q 102 70 72 84 Z' fill='#5a7fb5' stroke='#141414' stroke-width='2.6' stroke-linejoin='round'/><circle cx='103' cy='21' r='8.5' fill='#f4e6cf' stroke='#141414' stroke-width='2'/><path d='M 114 38 A 7 7 0 1 0 121 49 A 5.2 5.2 0 1 1 114 38 Z' fill='#f4e6cf' opacity='0.95'/><path d='M 90 50 L 92 55 L 97 55 L 93 58 L 94.5 63 L 90 60 L 85.5 63 L 87 58 L 83 55 L 88 55 Z' fill='#f4e6cf'/><path d='M 66 72 Q 102 60 138 72 L 136 82 Q 102 72 68 82 Z' fill='#f4e6cf' stroke='#141414' stroke-width='2.2' stroke-linejoin='round'/></g><g mask='url(#thejawn-mouth-mask)'><ellipse cx='93' cy='168' rx='29' ry='22' fill='#fff6e6' opacity='0.85'/><path d='M 86 152 Q 93 147 100 152 Q 99 159 93 160 Q 87 159 86 152 Z' fill='#ef7fa0' stroke='#141414' stroke-width='1.5' stroke-linejoin='round'/><path d='M 89 152 C 90 150 91 150 92 151' fill='none' stroke='#fbd0dd' stroke-width='1.3' stroke-linecap='round'/></g><ellipse cx='62' cy='142' rx='10' ry='6' transform='rotate(-10 62 142)' fill='#ff9d8a' opacity='0.5'/><ellipse cx='124' cy='142' rx='10' ry='6' transform='rotate(10 124 142)' fill='#ff9d8a' opacity='0.5'/><g fill='none' stroke='#b98a5a' stroke-width='2' stroke-linecap='round'><path d='M 72 158 L 44 166 M 71 166 L 42 176 M 72 174 L 46 186'/><path d='M 114 158 L 142 166 M 115 166 L 144 176 M 114 174 L 140 186'/></g>",
   "arms": {
-    "left": { "path": "M 55 198 C 45 208 41 218 43 226", "pivot": "55 198", "hand": "43 226", "color": "#f0912e", "outline": "#141414", "width": 15, "hand_color": "#35a3a0", "open": 100 },
-    "right": { "path": "M 145 198 C 155 208 159 218 157 226", "pivot": "145 198", "hand": "157 226", "color": "#f0912e", "outline": "#141414", "width": 15, "hand_color": "#35a3a0", "open": 100 }
+    "left": {
+      "path": "M 52 202 C 42 212 38 222 40 231",
+      "pivot": "52 202",
+      "hand": "40 231",
+      "color": "#f6dfba",
+      "outline": "#141414",
+      "width": 14,
+      "hand_color": "#eda35c",
+      "open": 90
+    },
+    "right": {
+      "path": "M 148 202 C 158 212 162 222 160 231",
+      "pivot": "148 202",
+      "hand": "160 231",
+      "color": "#f6dfba",
+      "outline": "#141414",
+      "width": 14,
+      "hand_color": "#eda35c",
+      "open": 90
+    }
   },
-  "decor_back": "<g data-motion='tail' data-pivot='140 202' data-swing='16' data-speed='1.3'><path d='M 140 202 C 168 212 184 200 178 184 C 172 170 156 174 158 190' fill='none' stroke='#141414' stroke-width='18' stroke-linecap='round'/><path d='M 140 202 C 168 212 184 200 178 184 C 172 170 156 174 158 190' fill='none' stroke='#f2913d' stroke-width='12' stroke-linecap='round'/><path d='M 154 198 L 160 212 M 170 196 L 178 205 M 176 188 L 184 195' fill='none' stroke='#c65d1d' stroke-width='4' stroke-linecap='round'/></g>",
-  "decor": "<g><g data-motion='ear' data-gesture='twitch' data-period='5.5' data-length='0.3' data-swing='3.5' data-speed='0.8' data-pivot='46 46'><path d='M 42 20 L 35 52 L 58 40 Z' fill='#f2913d' stroke='#141414' stroke-width='1.5' stroke-linejoin='round'/><path d='M 42 20 L 38 33 L 50 29 Z' fill='#35a3a0'/><path d='M 44 33 L 41 44 L 50 40 Z' fill='#2b7f7c'/></g><g data-motion='ear' data-gesture='twitch' data-period='5.5' data-length='0.3' data-swing='3.5' data-speed='0.8' data-phase='0.18' data-pivot='153 45'><path d='M 158 20 L 164 52 L 142 38 Z' fill='#f2913d' stroke='#141414' stroke-width='1.5' stroke-linejoin='round'/><path d='M 158 20 L 162 33 L 150 29 Z' fill='#35a3a0'/><path d='M 156 33 L 159 44 L 150 40 Z' fill='#2b7f7c'/></g><path d='M 58 70 Q 66 61 74 65' fill='none' stroke='#c65d1d' stroke-width='5' stroke-linecap='round'/><path d='M 142 70 Q 134 61 126 65' fill='none' stroke='#c65d1d' stroke-width='5' stroke-linecap='round'/><path d='M 38 104 L 54 108 M 40 116 L 56 122 M 38 130 L 54 134 M 42 144 L 57 146' fill='none' stroke='#c65d1d' stroke-width='4.5' stroke-linecap='round'/><path d='M 162 104 L 146 108 M 160 116 L 144 122 M 162 130 L 146 134 M 158 144 L 143 146' fill='none' stroke='#c65d1d' stroke-width='4.5' stroke-linecap='round'/><g data-motion='hat' data-pivot='100 80' data-swing='4' data-speed='0.7'><path d='M 76 74 Q 80 40 100 30 Q 120 40 124 74 Z' fill='#5a7fb5' stroke='#141414' stroke-width='2.5' stroke-linejoin='round'/><path d='M 104 44 A 8 8 0 1 0 112 56 A 6 6 0 1 1 104 44 Z' fill='#f4e6cf' opacity='0.9'/><path d='M 72 74 Q 100 66 128 74 L 126 82 Q 100 76 74 82 Z' fill='#f4e6cf' stroke='#141414' stroke-width='2.5' stroke-linejoin='round'/><path d='M 97 29 L 103 29 L 102 35 L 98 35 Z' fill='#f4e6cf' stroke='#141414' stroke-width='1.8' stroke-linejoin='round'/><path d='M 98 35 Q 94 40 90 44 M 100 35 Q 98 41 97 47 M 102 35 Q 101 41 101 46' fill='none' stroke='#141414' stroke-width='4' stroke-linecap='round'/><path d='M 98 35 Q 94 40 90 44 M 100 35 Q 98 41 97 47 M 102 35 Q 101 41 101 46' fill='none' stroke='#f4e6cf' stroke-width='2.2' stroke-linecap='round'/></g><g mask='url(#thejawn-mouth-mask)'><ellipse cx='93' cy='149' rx='30' ry='17' fill='#ffe7cc'/><ellipse cx='70' cy='158' rx='13' ry='12' fill='#ffe7cc'/><ellipse cx='116' cy='158' rx='13' ry='12' fill='#ffe7cc'/><path d='M 86 146 Q 93 143 100 146 L 93 157 Z' fill='#ef7fa0' stroke='#141414' stroke-width='2' stroke-linejoin='round'/></g><g fill='none' stroke='#2f8f8a' stroke-width='2' stroke-linecap='round' opacity='0.9'><path d='M 70 150 Q 48 146 30 150'/><path d='M 70 158 Q 46 158 26 164'/><path d='M 72 166 Q 50 170 32 178'/><path d='M 116 150 Q 138 146 156 150'/><path d='M 116 158 Q 140 158 160 164'/><path d='M 114 166 Q 136 170 154 178'/></g><g stroke='#141414' stroke-width='2.5'><ellipse cx='78' cy='223' rx='15' ry='9' fill='#35a3a0'/><ellipse cx='122' cy='223' rx='15' ry='9' fill='#35a3a0'/><path d='M 72 224 L 72 229 M 82 224 L 82 229' fill='none' stroke-width='2' stroke-linecap='round'/><path d='M 116 224 L 116 229 M 126 224 L 126 229' fill='none' stroke-width='2' stroke-linecap='round'/></g></g>",
   "clothes": {
-    "plain": "<g><path d='M 58 191 Q 100 197 142 191 L 146 205 Q 148 213 140 216 Q 100 222 60 216 Q 52 213 54 205 Z' fill='#5a7fb5' stroke='#141414' stroke-width='2.5' stroke-linejoin='round'/><path d='M 62 191 Q 100 197 138 191 L 137 198 Q 100 204 63 198 Z' fill='#f4e6cf' stroke='#141414' stroke-width='2' stroke-linejoin='round'/><circle cx='100' cy='207' r='2.2' fill='#f4e6cf' stroke='#141414' stroke-width='1.2'/><circle cx='100' cy='213' r='2.2' fill='#f4e6cf' stroke='#141414' stroke-width='1.2'/><path d='M 122 200 A 5 5 0 1 0 127 208 A 3.6 3.6 0 1 1 122 200 Z' fill='#f4e6cf'/><path d='M 76 203 L 77.5 207 L 81.5 207 L 78.4 209.4 L 79.6 213.4 L 76 211 L 72.4 213.4 L 73.6 209.4 L 70.5 207 L 74.5 207 Z' fill='#f4e6cf'/><path d='M 134 207 L 135 210 L 138 211 L 135 212 L 134 215 L 133 212 L 130 211 L 133 210 Z' fill='#f4e6cf'/></g>"
+    "plain": "<path d='M 56 202 Q 100 194 144 202 L 150 240 L 50 240 Z' fill='#7d9cc4' stroke='#141414' stroke-width='2.4' stroke-linejoin='round'/><path d='M 62 200 Q 100 192 138 200 L 136 210 Q 100 202 64 210 Z' fill='#f4e6cf' stroke='#141414' stroke-width='2' stroke-linejoin='round'/><path d='M 100 210 L 100 238' stroke='#141414' stroke-width='1.2' opacity='0.45'/><g fill='#f4e6cf' stroke='#141414' stroke-width='1.2'><circle cx='100' cy='217' r='2.4'/><circle cx='100' cy='229' r='2.4'/></g><path d='M 72 210 A 4.5 4.5 0 1 0 77 218 A 3.4 3.4 0 1 1 72 210 Z' fill='#f4e6cf'/><path d='M 120 210 L 121.2 213.6 L 125 213.6 L 122 215.9 L 123.1 219.5 L 120 217.3 L 116.9 219.5 L 118 215.9 L 115 213.6 L 118.8 213.6 Z' fill='#f4e6cf'/><g fill='#f6dfba' stroke='#141414' stroke-width='2.2'><ellipse cx='70' cy='228' rx='15' ry='7.5'/><ellipse cx='130' cy='228' rx='15' ry='7.5'/></g><g fill='#ef7fa0'><circle cx='64' cy='227' r='2.1'/><circle cx='70' cy='230' r='2.3'/><circle cx='76' cy='227' r='2.1'/><circle cx='124' cy='227' r='2.1'/><circle cx='130' cy='230' r='2.3'/><circle cx='136' cy='227' r='2.1'/></g>",
+    "blanket": "<path d='M 54 204 Q 100 196 146 204 L 152 240 L 48 240 Z' fill='#c97b84' stroke='#141414' stroke-width='2.4' stroke-linejoin='round'/><path d='M 78 200 L 122 200 L 118 222 L 82 222 Z' fill='#f4e6cf' stroke='#141414' stroke-width='1.8' stroke-linejoin='round'/><g stroke='#f4e6cf' stroke-width='1.6' opacity='0.75'><path d='M 58 216 L 84 238 M 84 210 L 110 234 M 110 206 L 134 228 M 142 214 L 118 236'/><path d='M 142 216 L 116 238 M 116 210 L 90 234 M 90 206 L 66 228 M 58 214 L 82 236'/></g><g stroke='#f4e6cf' stroke-width='2' stroke-linecap='round'><path d='M 60 240 L 60 234 M 76 240 L 76 234 M 92 240 L 92 234 M 108 240 L 108 234 M 124 240 L 124 234 M 140 240 L 140 234'/></g><g fill='#f6dfba' stroke='#141414' stroke-width='2.2'><ellipse cx='70' cy='228' rx='15' ry='7.5'/><ellipse cx='130' cy='228' rx='15' ry='7.5'/></g><g fill='#ef7fa0'><circle cx='64' cy='227' r='2.1'/><circle cx='70' cy='230' r='2.3'/><circle cx='76' cy='227' r='2.1'/><circle cx='124' cy='227' r='2.1'/><circle cx='130' cy='230' r='2.3'/><circle cx='136' cy='227' r='2.1'/></g>"
   },
   "accessories": {}
 }
