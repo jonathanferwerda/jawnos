@@ -1,4 +1,4 @@
-# tests-for: scripts/clean_splash_logo.py public/icons/logos/WelcomeLogo.png desktop/icons/jawnos.png desktop/mkosi/mkosi.extra/usr/share/plymouth/themes/jawnos/jawnos-logo.png
+# tests-for: scripts/clean_splash_logo.py public/icons/logos/WelcomeLogo.png desktop/icons/jawnos.png desktop/mkosi/mkosi.extra/usr/share/plymouth/themes/jawnos/jawnos-logo.png public/images/jonathans/logo*
 # covers:    the splash mark on every device is the cleaned flat-colour
 #            drawing: no scan fringe, flecks or white dust, same canvas
 #            sizes and palette, and the Windows icon rebuilt from it
@@ -25,6 +25,11 @@ my @masters = (
 	  colours => ['252,234,0'] },
 	{ file => 'desktop/mkosi/mkosi.extra/usr/share/plymouth/themes/jawnos/jawnos-logo.png',
 	  w => 420, h => 385, colours => ['255,255,0', '255,0,0', '0,0,0'] },
+	# The notification picture: the same J with a red ring outside the
+	# black one, drawn on ruled paper. Claimed by glob above because the
+	# file name itself contains spaces a tests-for line cannot carry.
+	{ file => 'public/images/jonathans/logo red yellow.png',
+	  w => 402, h => 648, colours => ['248,233,0', '255,0,0', '0,0,0'] },
 );
 
 my $magick = '';
@@ -97,6 +102,9 @@ if (-f $gen) {
 	like($gsrc, qr/png32:/, 'cleaner writes PNG32 through ImageMagick')
 		or diag 'cleaner must write png32: so binary alpha survives';
 	like($gsrc, qr/make_boot_logo\.pl/, 'cleaner points at the firmware header regen');
+	like($gsrc, qr/logo red yellow/, 'cleaner names the notification mark');
+	like($gsrc, qr/ic_launcher_fg/, 'cleaner builds the Android launcher foregrounds')
+		or diag 'cleaner must rebuild the Android icons from the cleaned mark';
 }
 
 done_testing();

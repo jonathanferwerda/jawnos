@@ -2,11 +2,14 @@
 """Clean the scanned Jawn mark used on every splash screen, in place.
 
   python3 scripts/clean_splash_logo.py [--force] [--only NAME ...]
+                                      [--android-icons RES_DIR]
 
 The masters are the hand-drawn scans: the yellow J alone
-(public/images/jbuttons/logo1.png, desktop/icons/jawnos.png) and the
+(public/images/jbuttons/logo1.png, desktop/icons/jawnos.png), the
 J-plus-Welcome lockup (public/icons/logos/WelcomeLogo.png and the Plymouth
-copy in the mkosi image). Years of showing them on black panels left the
+copy in the mkosi image), and the red-outlined J drawn on ruled paper
+(public/images/jonathans/logo red yellow.png, the notification picture).
+Years of showing them on black panels left the
 scan showing through: pale flecks inside the yellow, a dashed
 semi-transparent fringe outside the black outline, and dust specks whose
 RGB survived as white on fully transparent pixels.
@@ -20,6 +23,9 @@ size and the drawing's shape:
     letter counters and J slivers are far above;
   * fill the unknowns (pale flecks, scan greys, edge anti-aliasing) from
     their neighbours, so flecks become yellow and fringe becomes clear;
+  * majority-clean the colours in a 5x5 window, which erases the ruled
+    paper lines through the notification mark while leaving every real
+    stroke (all far thicker than the window's minority) alone;
   * smooth the silhouette, then bolden it: the colour cores shrink and
     the silhouette grows by a few pixels, so the black outline (or, for
     the yellow-only desktop mark, the glyph itself) comes out thicker;
@@ -28,6 +34,13 @@ size and the drawing's shape:
 
 installer/windows/jawnos.ico is rebuilt from the cleaned desktop mark
 (yellow on black, glyph at the same 60% framing as before).
+
+--android-icons RES_DIR additionally rebuilds the Android launcher icons
+under RES_DIR (the termux-app res/ tree in ~/jawnos-app): the adaptive
+foregrounds, the legacy black-square icons and their round masks, each
+density's glyph resized into the exact bounding box the old scan icons
+used, so placement does not move. It reads the cleaned desktop mark
+whether or not this run cleaned it.
 
 After running this, regenerate the firmware boot headers from the
 cleaned logo1.png with scripts/make_boot_logo.pl (they are generated
@@ -80,6 +93,16 @@ FILES = {
         "yellow": (255, 255, 0),
         "red": (255, 0, 0),
         "bold": 1,
+        "smooth": 1,
+    },
+    "redyellow": {
+        # The notification picture: red ring outside the black ring.
+        # Yellow/red are the scan's own medians, with the red taken to
+        # the Welcome lockup's pure red so the mark reads bolder.
+        "path": "public/images/jonathans/logo red yellow.png",
+        "yellow": (248, 233, 0),
+        "red": (255, 0, 0),
+        "bold": 2,
         "smooth": 1,
     },
 }
@@ -195,6 +218,43 @@ def resolve_unknowns(cls, w, h):
     return cls
 
 
+def majority_clean(cls, w, h, passes=2):
+    """Flip pixels whose class is a minority in their 5x5 window.
+
+    Erases one-pixel features a scan leaves inside a fill: the ruled
+    paper lines crossing the notification mark, dark flecks that
+    classified as black inside the yellow. Real strokes are many pixels
+    thick, so their interiors keep their class (and are skipped fast);
+    ties keep the pixel's own class, so edges only smooth.
+    """
+    flips = 0
+    for _ in range(passes):
+        src = bytes(cls)
+        changed = []
+        for y in range(h):
+            for x in range(w):
+                i = y * w + x
+                c = src[i]
+                if (0 < x < w - 1 and 0 < y < h - 1
+                        and src[i - 1] == c and src[i + 1] == c
+                        and src[i - w] == c and src[i + w] == c):
+                    continue
+                counts = [0, 0, 0, 0]
+                for yy in range(max(0, y - 2), min(h, y + 3)):
+                    base = yy * w
+                    for xx in range(max(0, x - 2), min(w, x + 3)):
+                        counts[src[base + xx]] += 1
+                best = max(range(4), key=lambda k: counts[k])
+                if best != c and counts[best] > counts[c]:
+                    changed.append((i, best))
+        for i, best in changed:
+            cls[i] = best
+        flips += len(changed)
+        if not changed:
+            break
+    return flips
+
+
 def pack_bits(mask):
     """bytearray of 0/1 per pixel -> int bitset, bit i = pixel i."""
     arr = bytearray((len(mask) + 7) // 8)
@@ -297,6 +357,7 @@ def clean(path, spec, force):
                     cls[i] = U
 
     cls = resolve_unknowns(cls, w, h)
+    lines = majority_clean(cls, w, h)
 
     morph = Morph(w, h)
     masks = {}
@@ -340,8 +401,130 @@ def clean(path, spec, force):
 
     write_rgba_png(path, w, h, bytes(out))
     print(f"{path}: {w}x{h} {mode} bold={bold} smooth={smooth} "
-          f"dust={dust}px holes={holes}px semi-was={semi} colours-was={len(opaque_colours)}")
+          f"dust={dust}px holes={holes}px lines={lines}px semi-was={semi} colours-was={len(opaque_colours)}")
     return (w, h, bytes(out))
+
+
+# Android launcher geometry, measured from the pre-clean icons: each
+# density's glyph bounding box (x, y, w, h) inside its canvas. The
+# foregrounds are the adaptive-icon canvases (108dp), the legacy icons
+# the 48dp squares systems without adaptive icons show.
+ANDROID_FG = [
+    ("mdpi", 108, (33, 22, 42, 64)),
+    ("hdpi", 162, (48, 32, 66, 98)),
+    ("xhdpi", 216, (64, 43, 87, 129)),
+    ("xxhdpi", 324, (97, 65, 130, 194)),
+    ("xxxhdpi", 432, (128, 85, 175, 261)),
+]
+ANDROID_LEGACY = [
+    ("mdpi", 48, (12, 6, 24, 36)),
+    ("hdpi", 72, (18, 9, 36, 54)),
+    ("xhdpi", 96, (24, 12, 48, 72)),
+    ("xxhdpi", 144, (36, 18, 72, 108)),
+    ("xxxhdpi", 192, (47, 24, 97, 143)),
+]
+
+
+def _glyph_crop(w, h, raw):
+    """The opaque (>=50% alpha) bounding box of the desktop mark, cropped."""
+    minx, miny, maxx, maxy = w, h, -1, -1
+    for y in range(h):
+        base = y * w * 4
+        for x in range(w):
+            if raw[base + x * 4 + 3] >= 128:
+                if x < minx:
+                    minx = x
+                if x > maxx:
+                    maxx = x
+                if y < miny:
+                    miny = y
+                if y > maxy:
+                    maxy = y
+    if maxx < 0:
+        raise SystemExit("clean_splash_logo: desktop mark has no opaque pixels")
+    bw, bh = maxx - minx + 1, maxy - miny + 1
+    out = bytearray(bw * bh * 4)
+    for y in range(bh):
+        src = ((miny + y) * w + minx) * 4
+        out[y * bw * 4:(y + 1) * bw * 4] = raw[src:src + bw * 4]
+    return bw, bh, bytes(out)
+
+
+def _resize_rgba(gw, gh, graw, want_w, want_h):
+    proc = subprocess.run(
+        [MAGICK, "-size", f"{gw}x{gh}", "-depth", "8", "rgba:-",
+         "-resize", f"{want_w}x{want_h}!", "rgba:-"],
+        input=graw, capture_output=True, check=True,
+    )
+    if len(proc.stdout) != want_w * want_h * 4:
+        raise SystemExit("clean_splash_logo: resized glyph has the wrong size")
+    return proc.stdout
+
+
+def _paste(canvas, cw, gx, gy, gw, gh, graw, blend_on_black):
+    for y in range(gh):
+        for x in range(gw):
+            si = (y * gw + x) * 4
+            a = graw[si + 3]
+            if a == 0:
+                continue
+            di = ((gy + y) * cw + (gx + x)) * 4
+            if blend_on_black:
+                if a == 255:
+                    canvas[di:di + 4] = graw[si:si + 4]
+                else:
+                    for k in range(3):
+                        canvas[di + k] = (graw[si + k] * a) // 255
+                    canvas[di + 3] = 255
+            else:
+                canvas[di:di + 4] = graw[si:si + 4]
+
+
+def _round_mask(canvas, size):
+    """Cut the inscribed circle's alpha into an opaque square icon."""
+    centre = (size - 1) / 2
+    radius = size / 2
+    for y in range(size):
+        for x in range(size):
+            inside = 0
+            for sy in range(4):
+                for sx in range(4):
+                    px = x + (sx + 0.5) / 4 - 0.5
+                    py = y + (sy + 0.5) / 4 - 0.5
+                    if (px - centre) ** 2 + (py - centre) ** 2 <= radius ** 2:
+                        inside += 1
+            i = (y * size + x) * 4
+            canvas[i + 3] = canvas[i + 3] * inside // 16
+
+
+def build_android_icons(res_dir, desktop_rgba):
+    """Rebuild every launcher icon under RES_DIR from the cleaned mark.
+
+    The glyph is resized into each density's measured bounding box, so
+    the mark lands exactly where the scan icons put it; only its pixels
+    change (flat yellow, no flecks)."""
+    gw, gh, graw = _glyph_crop(*desktop_rgba)
+    res_dir = Path(res_dir)
+    for density, size, (x, y, bw, bh) in ANDROID_FG:
+        resized = _resize_rgba(gw, gh, graw, bw, bh)
+        canvas = bytearray(size * size * 4)
+        _paste(canvas, size, x, y, bw, bh, resized, blend_on_black=False)
+        out = res_dir / f"mipmap-{density}" / "ic_launcher_fg.png"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        write_rgba_png(out, size, size, bytes(canvas))
+    for density, size, (x, y, bw, bh) in ANDROID_LEGACY:
+        resized = _resize_rgba(gw, gh, graw, bw, bh)
+        canvas = bytearray(size * size * 4)
+        for i in range(size * size):
+            canvas[i * 4 + 3] = 255  # opaque black square
+        _paste(canvas, size, x, y, bw, bh, resized, blend_on_black=True)
+        out_dir = res_dir / f"mipmap-{density}"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        write_rgba_png(out_dir / "ic_launcher.png", size, size, bytes(canvas))
+        round_canvas = bytearray(canvas)
+        _round_mask(round_canvas, size)
+        write_rgba_png(out_dir / "ic_launcher_round.png", size, size, bytes(round_canvas))
+    print(f"android icons: rebuilt under {res_dir} ({len(ANDROID_FG)} densities)")
 
 
 def build_ico(desktop_rgba, tmp):
@@ -366,6 +549,14 @@ def build_ico(desktop_rgba, tmp):
 
 
 def main(argv):
+    argv = list(argv)
+    android_res = None
+    if "--android-icons" in argv:
+        i = argv.index("--android-icons")
+        if i + 1 >= len(argv):
+            raise SystemExit("clean_splash_logo: --android-icons needs a res/ directory")
+        android_res = argv[i + 1]
+        del argv[i:i + 2]
     force = "--force" in argv
     only = [a for a in argv if not a.startswith("--")]
     names = only or list(FILES)
@@ -389,6 +580,12 @@ def main(argv):
             desktop = read_rgba(ROOT / spec["path"])
         with tempfile.TemporaryDirectory() as tmp:
             build_ico(desktop, tmp)
+
+    if android_res:
+        desktop = cleaned.get("desktop")
+        if desktop is None:  # already flat from an earlier run; reuse it
+            desktop = read_rgba(ROOT / FILES["desktop"]["path"])
+        build_android_icons(android_res, desktop)
 
     print("next: perl scripts/make_boot_logo.pl  (firmware boot headers)")
     return 0

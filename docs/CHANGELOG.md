@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5262 - splash logo: clean the notification variant and derive the Android icons
 - v0.1.5261 - Themes: audit every preset's material against its colours, measured
 - v0.1.5260 - docs: mark the refresh roadmap's stages 0-2 and the post-stage-2 floor
 - v0.1.5259 - refresh-rate: keep public/ build tools out of the runtime JS buckets
