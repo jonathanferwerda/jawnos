@@ -544,8 +544,8 @@ function thejawnBubbleFresh(bubble, nowMs) {
 
 /* Where the bubble hangs: the nearest side of his face that is fully inside
    the glass and, of those, the one that covers the fewest clickable controls
-   (then the fewest windows). Above, below, right and left are all tried, in
-   that order. `left`/`top` are relative to his own box; `arrowX`/`arrowY` are
+   (then the fewest windows). Beside him first - right, then left - then above,
+   then below. `left`/`top` are relative to his own box; `arrowX`/`arrowY` are
    relative to the bubble. Pure: face, glass, bubble and obstacle boxes in. */
 function thejawnBubblePlacement(face, vw, vh, bubbleW, bubbleH, controls, windows) {
 	face = face || {};
@@ -579,14 +579,14 @@ function thejawnBubblePlacement(face, vw, vh, bubbleW, bubbleH, controls, window
 	}
 
 	var options = [
-		{ side: 'above', rank: 0, left: faceLeft + faceW / 2 - bw / 2, top: faceTop - bh - gap,
-			fits: (faceTop - bh - gap) >= margin },
-		{ side: 'below', rank: 1, left: faceLeft + faceW / 2 - bw / 2, top: faceTop + faceH + gap,
-			fits: (faceTop + faceH + gap + bh) <= (glassH - margin) },
-		{ side: 'right', rank: 2, left: faceLeft + faceW + gap, top: faceTop + faceH / 2 - bh / 2,
+		{ side: 'right', rank: 0, left: faceLeft + faceW + gap, top: faceTop + faceH / 2 - bh / 2,
 			fits: (faceLeft + faceW + gap + bw) <= (glassW - margin) },
-		{ side: 'left', rank: 3, left: faceLeft - bw - gap, top: faceTop + faceH / 2 - bh / 2,
-			fits: (faceLeft - bw - gap) >= margin }
+		{ side: 'left', rank: 1, left: faceLeft - bw - gap, top: faceTop + faceH / 2 - bh / 2,
+			fits: (faceLeft - bw - gap) >= margin },
+		{ side: 'above', rank: 2, left: faceLeft + faceW / 2 - bw / 2, top: faceTop - bh - gap,
+			fits: (faceTop - bh - gap) >= margin },
+		{ side: 'below', rank: 3, left: faceLeft + faceW / 2 - bw / 2, top: faceTop + faceH + gap,
+			fits: (faceTop + faceH + gap + bh) <= (glassH - margin) }
 	];
 	function better(a, b) {
 		if (a.fits !== b.fits) { return a.fits; }
@@ -754,7 +754,7 @@ function thejawnCompanionSettleBubble(el) {
 
 /* Keep him out of a soft keyboard: when the visible band shrinks (a phone's
    keyboard opens, a zoom changes the offset) nudge him up or down into it. The
-   bubble rides above him, so this is also what keeps the bubble's input on
+   bubble hangs around him, so this is also what keeps the bubble's input on
    screen. Guarded against a band shorter than he is, where nudging would
    oscillate. */
 function thejawnCompanionKeepVisible(el) {

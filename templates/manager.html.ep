@@ -170,7 +170,8 @@
 		#thejawn_companion.thejawn_companion_angry { animation: none; }
 	}
 	/* His speech bubble: the unprompted line, with quick replies. It rides
-	   above the face and never starts a drag. */
+	   beside the face when it can, otherwise above or below, and never starts
+	   a drag. */
 	#thejawn_companion .thejawn_bubble {
 		position: absolute;
 		bottom: calc(100% + 12px);
