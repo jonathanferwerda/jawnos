@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5378 - downloads: the app release names 0.118.400 (jawnos-app-1398-0.118.400.apk)
 - v0.1.5377 - Docs+qa: benchmark five embedders for the code index
 - v0.1.5376 - Desk: keep the app and place menus open
 - v0.1.5375 - runtime: rewrite the Termux prefix in the core archives too
