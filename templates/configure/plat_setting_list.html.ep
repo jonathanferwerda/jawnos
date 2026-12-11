@@ -330,7 +330,7 @@
 						</span>
 						<span id="qa_ux_model_status" class="cfg-note" style="margin:0 0 0 8px;"></span>
 					</div>
-					<p class="cfg-note" style="margin:0 0 6px;">The 05:30 UX night asks this model for its easy, help and works verdicts. Empty keeps every note at skip.</p>
+					<%== &subs::help_note(&subs::ui('The 05:30 UX night asks this model for its easy, help and works verdicts. Empty keeps every note at skip.'), topic => 'configure') %>
 				</div>
 			<% } %>
 		<% } %>

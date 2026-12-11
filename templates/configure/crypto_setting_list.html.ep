@@ -48,12 +48,13 @@
 				<option value="cost" <% if ($valuation eq 'cost') { %>selected<% } %>>Cost — the money recorded when it was received</option>
 				<option value="market" <% if ($valuation eq 'market') { %>selected<% } %>>Market — native holding × today's rate</option>
 			</select>
-			<span class="cfg-note" style="margin:0;">Cost is the safe default for statements. Market is for reading a wallet at today's price; it moves.</span>
+			<%== &subs::help_note(&subs::ui('Cost is the safe default for statements. Market is for reading a wallet at today\'s price; it moves.'), topic => 'configure') %>
 		</div>
 		<div class="cfg-row">
 			<label>Currency tracking</label>
 			<input type="checkbox" data-reading="configure.crypto.tracking" class="crypto_setting" app="crypto" setting="tracking" value="on" <% if ($tracking) { %>checked<% } %>>
-			<span class="cfg-note" style="margin:0;">Record a rate history point every six hours, in place of the appointment that used to update measures. The Measures app charts it and shows each currency and coin as a present value. Stop that old appointment once this is on.<% if ($tracked_at) { %> Last point <span class="time" mode="fixed" timestamp="<%= $tracked_at %>"></span>.<% } %></span>
+			<%== &subs::help_note(&subs::ui('Record a rate history point every six hours, in place of the appointment that used to update measures. The Measures app charts it and shows each currency and coin as a present value. Stop that old appointment once this is on.'), topic => 'configure') %>
+			<% if ($tracked_at) { %><span class="cfg-note" style="margin:0;"><%= &subs::ui('Last point') %> <span class="time" mode="fixed" timestamp="<%= $tracked_at %>"></span>.</span><% } %>
 		</div>
 		<div class="cfg-row">
 			<label>History app</label>
@@ -61,7 +62,7 @@
 				<input type="text" id="crypto_tracking_app" data-reading="configure.crypto.tracking_app" class="crypto_tracking_app_input" value="<%= &subs::format_name($tracking_app) %>" placeholder="type part of a name…" autocomplete="off" spellcheck="false" style="width:100%;box-sizing:border-box;">
 				<div class="crypto_tracking_app_results" style="display:none;position:absolute;z-index:60;left:0;right:0;top:100%;background:var(--panel);border:1px solid var(--line);border-radius:8px;max-height:220px;overflow:auto;box-shadow:0 8px 24px rgba(0,0,0,.25);"></div>
 			</span>
-			<span class="cfg-note crypto_tracking_app_status" style="margin:0;">The app whose measures hold the history. Type part of a name; pick a match, or type a new name to make one.</span>
+			<%== &subs::help_note(&subs::ui('The app whose measures hold the history. Type part of a name; pick a match, or type a new name to make one.'), topic => 'configure') %>
 		</div>
 	</div>
 

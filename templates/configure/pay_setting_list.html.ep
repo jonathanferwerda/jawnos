@@ -37,12 +37,12 @@
 		<div class="cfg-row">
 			<label>Public address</label>
 			<input type="text" class="pay_setting" data-reading="configure.pay.base_url" setting="base_url" value="<%= $pay_setting_of->('base_url') %>" placeholder="<%= $pay_base_url %>" autocomplete="off" spellcheck="false">
-			<span class="cfg-note" style="margin:0;"><%= &subs::ui('Where a provider sends the customer back and where it posts a webhook. Leave it blank to use this house\'s public name on port 3000; set it when a tunnel or proxy answers on another address.') %></span>
+			<%== &subs::help_note(&subs::ui('Where a provider sends the customer back and where it posts a webhook. Leave it blank to use this house\'s public name on port 3000; set it when a tunnel or proxy answers on another address.'), topic => 'configure') %>
 		</div>
 		<div class="cfg-row">
 			<label>Currency</label>
 			<b><%= $pay_currency %></b>
-			<span class="cfg-note" style="margin:0;"><%= &subs::ui('The house reporting currency. The checkout asks for the invoice balance in this currency. Change it under Configure -> Misc.') %></span>
+			<%== &subs::help_note(&subs::ui('The house reporting currency. The checkout asks for the invoice balance in this currency. Change it under Configure -> Misc.'), topic => 'configure') %>
 		</div>
 	</div>
 
@@ -126,7 +126,7 @@
 			<div class="cfg-row">
 				<label>Exact webhook URL</label>
 				<input type="text" class="pay_setting" data-reading="configure.pay.square_webhook_url" setting="square_webhook_url" value="<%= $pay_setting_of->('square_webhook_url') %>" placeholder="paste the URL Square shows for the subscription" autocomplete="off" spellcheck="false">
-				<span class="cfg-note" style="margin:0;"><%= &subs::ui('Square signs the exact address it posts to. Paste the same URL here if it differs from the one above, or the signature will not verify.') %></span>
+				<%== &subs::help_note(&subs::ui('Square signs the exact address it posts to. Paste the same URL here if it differs from the one above, or the signature will not verify.'), topic => 'configure') %>
 			</div>
 			<div class="cfg-row">
 				<label>Book to</label>
@@ -145,7 +145,7 @@
 			<div class="cfg-row">
 				<label>PayPal</label>
 				<input type="checkbox" class="pay_setting" data-reading="configure.pay.paypal_enabled" setting="paypal_enabled" value="on" <% if ($pay_setting_of->('paypal_enabled') eq 'on') { %>checked<% } %>>
-				<span class="cfg-note" style="margin:0;"><%= &subs::ui('A PayPal order for the invoice balance. The customer may pay with a PayPal balance or a card.') %></span>
+				<%== &subs::help_note(&subs::ui('A PayPal order for the invoice balance. The customer may pay with a PayPal balance or a card.'), topic => 'configure') %>
 			</div>
 			<div class="cfg-row">
 				<label>Mode</label>
@@ -173,7 +173,7 @@
 			<div class="cfg-row">
 				<label>Webhook URL</label>
 				<input type="text" readonly value="<%= &subs::pay_webhook_url($c, 'paypal') %>" onclick="this.select();" style="font-family:monospace;font-size:12px;">
-				<span class="cfg-note" style="margin:0;"><%= &subs::ui('Subscribe to CHECKOUT.ORDER.APPROVED and PAYMENT.CAPTURE.COMPLETED. Without the webhook, the return page still captures and records the payment.') %></span>
+				<%== &subs::help_note(&subs::ui('Subscribe to CHECKOUT.ORDER.APPROVED and PAYMENT.CAPTURE.COMPLETED. Without the webhook, the return page still captures and records the payment.'), topic => 'configure') %>
 			</div>
 			<div class="cfg-row">
 				<label>Brand name</label>
@@ -209,22 +209,22 @@
 		<div class="cfg-row">
 			<label>Currency</label>
 			<input type="text" class="pay_setting" data-reading="configure.pay.interac_currency" setting="interac_currency" value="<%= $pay_setting_of->('interac_currency', 'CAD') %>" placeholder="CAD" maxlength="3" style="width:80px;text-transform:uppercase;">
-			<span class="cfg-note" style="margin:0;"><%= &subs::ui('What the notification is denominated in. It is converted to the house currency when it is recorded.') %></span>
+			<%== &subs::help_note(&subs::ui('What the notification is denominated in. It is converted to the house currency when it is recorded.'), topic => 'configure') %>
 		</div>
 		<div class="cfg-row">
 			<label>Autodeposit</label>
 			<input type="checkbox" class="pay_setting" data-reading="configure.pay.interac_autodeposit" setting="interac_autodeposit" value="on" <% if ($pay_setting_of->('interac_autodeposit') eq 'on') { %>checked<% } %>>
-			<span class="cfg-note" style="margin:0;"><%= &subs::ui('Tick this when the receiving address has Autodeposit on. The invoice then tells the customer no security question is needed.') %></span>
+			<%== &subs::help_note(&subs::ui('Tick this when the receiving address has Autodeposit on. The invoice then tells the customer no security question is needed.'), topic => 'configure') %>
 		</div>
 		<div class="cfg-row">
 			<label>Watch the inbox</label>
 			<input type="checkbox" class="pay_setting" data-reading="configure.pay.interac_watch" setting="interac_watch" value="on" <% if ($pay_setting_of->('interac_watch') eq 'on') { %>checked<% } %>>
-			<span class="cfg-note" style="margin:0;"><%= &subs::ui('Read Interac notifications from the mailbox every few minutes. A letter is matched by the invoice reference, then by the exact amount, then by the sender.') %></span>
+			<%== &subs::help_note(&subs::ui('Read Interac notifications from the mailbox every few minutes. A letter is matched by the invoice reference, then by the exact amount, then by the sender.'), topic => 'configure') %>
 		</div>
 		<div class="cfg-row">
 			<label>Record automatically</label>
 			<input type="checkbox" class="pay_setting" data-reading="configure.pay.interac_auto" setting="interac_auto" value="on" <% if ($pay_setting_of->('interac_auto') eq 'on') { %>checked<% } %>>
-			<span class="cfg-note" style="margin:0;"><%= &subs::ui('Only when the money is already deposited and exactly one invoice carries the reference. Otherwise the notification waits below for a person.') %></span>
+			<%== &subs::help_note(&subs::ui('Only when the money is already deposited and exactly one invoice carries the reference. Otherwise the notification waits below for a person.'), topic => 'configure') %>
 		</div>
 		<div class="cfg-row">
 			<label>Book to</label>

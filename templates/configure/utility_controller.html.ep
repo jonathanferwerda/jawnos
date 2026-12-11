@@ -128,7 +128,11 @@
 		<% } else { %>
 				<div class="cfg-card utility_machine">
 					<h4 class="utility_machine_name"><%= &subs::html_text($d->{'name'}) %></h4>
-					<p class="cfg-note"><%= $controls->{$key} ? &subs::ui('Its buckets, read from the schedules it reported. A change here is saved on this machine and sent to that machine as you make it.') : &subs::ui('It has not reported its schedules yet; a change here seeds them.') %></p>
+					<% if ($controls->{$key}) { %>
+					<%== &subs::help_note(&subs::ui('Its buckets, read from the schedules it reported. A change here is saved on this machine and sent to that machine as you make it.'), topic => 'configure') %>
+					<% } else { %>
+					<p class="cfg-note"><%= &subs::ui('It has not reported its schedules yet; a change here seeds them.') %></p>
+					<% } %>
 					<%= include 'configure/utility_pools', device => $key, row => $controls->{$key} %>
 				</div>
 		<% } %>

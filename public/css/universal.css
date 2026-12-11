@@ -1110,6 +1110,9 @@ body.dark_theme[data-texture]:not(:is([data-texture="plain"], [data-texture="rou
 .jawn_help .jawn_help_icon { width: 16px; height: 16px; object-fit: contain; opacity: .7; }
 .jawn_help[open] .jawn_help_icon { opacity: 1; }
 .jawn_help[open] { display: block; margin: 4px 0 0; }
+/* An opened note inside a control row takes a line of its own rather than
+   squeezing the input beside it. */
+.cfg-row > .jawn_help[open], .cfg-inline > .jawn_help[open] { flex: 1 1 100%; }
 .jawn_help_body { display: block; margin: 4px 0 0; }
 .jawn_help_body p { margin: 4px 0; font-size: 12.5px; line-height: 1.45; opacity: .8; }
 .jawn_help_body p:first-child { margin-top: 2px; }

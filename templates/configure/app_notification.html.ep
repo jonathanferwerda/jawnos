@@ -72,7 +72,6 @@
 .app_notification_configurator h4 { font-size:15px; margin:14px 0 6px; }
 .app_notification_configurator .cfg-row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:7px 0; }
 .app_notification_configurator .cfg-row > label { flex:0 0 auto; min-width:150px; font-size:13px; opacity:.85; }
-.app_notification_configurator .cfg-note { opacity:.75; font-size:12.5px; line-height:1.4; margin:0 0 10px; }
 .app_notification_configurator > select,
 .app_notification_configurator > textarea { display:block; max-width:100%; margin:4px 0; box-sizing:border-box; }
 .app_notification_configurator .cfg-row > select,
