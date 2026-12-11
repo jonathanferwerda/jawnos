@@ -177,4 +177,9 @@ like($desk, qr{menu\.append\(deskAppMenuRow\('new_window', jawnosT\('New window'
 like($folders_cmds, qr/else if \(command == 'new_window'\) \{\s*if \(st\.app && typeof jawnosWindowNewWindow == 'function'\) \{ jawnosWindowNewWindow\(st\.app, ''\); \}/s,
 	'and the command opens the second copy');
 
+like($desk, qr/\(document\)\.on\('contextmenu', '\.desk_place', function\(e\) \{\s*e\.preventDefault\(\);\s*e\.stopPropagation\(\);\s*e\.stopImmediatePropagation\(\);/s,
+	'a desk place menu stops the global folders closer');
+like($desk, qr/\(document\)\.on\('contextmenu', '\.desk_app', function\(e\) \{\s*e\.preventDefault\(\);\s*e\.stopImmediatePropagation\(\);/s,
+	'and so does the desk app menu, so its New window row survives');
+
 done_testing();

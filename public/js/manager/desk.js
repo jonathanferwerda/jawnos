@@ -417,6 +417,7 @@ function deskAppMenuRow(command, label, icon) {
 $(document).on('contextmenu', '.desk_place', function(e) {
 	e.preventDefault();
 	e.stopPropagation();
+	e.stopImmediatePropagation();
 	var item = $(this);
 	var kind = item.attr('data-place');
 	desk.app = undefined;
@@ -442,6 +443,7 @@ $(document).on('contextmenu', '.desk_place', function(e) {
 
 $(document).on('contextmenu', '.desk_app', function(e) {
 	e.preventDefault();
+	e.stopImmediatePropagation();
 	var item = $(this);
 	var app = item.attr('app');
 	desk.app = app;
