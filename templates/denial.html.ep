@@ -16,6 +16,12 @@
 	width: 100%;
 	height: 100%;
 }
+/* A private app's denial is the window that asks for the unlock, so it sits on
+   the same black surface as the padlock inside it instead of a random colour. */
+#denial_window.denial_private {
+	background-color:#000000;
+	color:#ffffff;
+}
 /* A private app opened in a private place shows the same padlock as Gallery,
    Folders and Music under the denial picture. The padlock keeps its own
    hand-drawn lock for the reading animation, so only its copy of the denial

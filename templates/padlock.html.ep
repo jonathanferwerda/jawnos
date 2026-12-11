@@ -24,12 +24,11 @@
 <% my $open_app = $c->stash('open_app') || ''; %>
 <% my $open_timestamp = $c->stash('open_timestamp') || ''; %>
 <% my $compact = $c->stash('compact') ? 1 : 0; %>
-<%# the frame is drawn on a theme colour, and its text is inked for that colour:
-    the old value had no leading hash, so the browser dropped it for some colours
-    (the frame went transparent) and the status text kept a fixed near-black on
-    whatever was behind it (unreadable over a dark window or a dark theme) %>
-<% my $frame_colour = '#' . &subs::random_colour_grabber(); %>
-<% my $frame_ink = &subs::contrast_ink($frame_colour); %>
+<%# The frame is always black with white text: the locked screen and an app's
+    padlock share one surface, so a lock looks the same whichever window shows
+    it and the ways in never sit on a random colour. %>
+<% my $frame_colour = '#000000'; %>
+<% my $frame_ink = '#ffffff'; %>
 <div class="padlock_frame<% if ($compact) { %> padlock_compact<% } %>" mode="<%= $frame_mode %>" target="<%= $frame_target %>" data-open-app="<%= &subs::html_text($open_app) %>" data-open-timestamp="<%= &subs::html_text($open_timestamp) %>" style="background-color:<%= $frame_colour %>;color:<%= $frame_ink %>;">
 	<h1 id="padlock_taunts"></h1>
 	<%# An app window's padlock (Gallery, Music, Folders, Health, or a private
