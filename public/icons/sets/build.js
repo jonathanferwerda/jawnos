@@ -579,6 +579,18 @@ const hiLumDrop = (h, drop) => {
 	return (hh >= 15 && hh <= 210) ? drop : 0;
 };
 
+// The inverse for neon: saturated blue/violet carries so little luminance at
+// a vivid lightness that hue 240 on the near-black plate fell below 3:1 (the
+// dark cut at 56% sat100 measured 2.55:1). neonBoost adds back up to `boost`
+// lightness in a triangle peaking at 240 and reaching zero at 190 and 290 -
+// exactly the hues that need it - so yellow/green/red keep the base lightness
+// and stay saturated instead of washing toward pastel.
+const neonBoost = (h, boost) => {
+	const hh = ((h % 360) + 360) % 360;
+	const f = 1 - Math.abs(hh - 240) / 50;
+	return f > 0 ? boost * f : 0;
+};
+
 // --- jog wheels ----------------------------------------------------------------
 // The two jog-wheel pictures are round controls, not square buttons. They are
 // drawn as a full-bleed disc in the set's own palette - rim, grip notches,
@@ -720,9 +732,9 @@ const JOG_WHEELS = {
 		rimEdge: hsl(h, 1, is_dark ? 0.5 : 0.6), rimWidth: 4,
 		face: is_dark ? '#07090d' : '#0c0f14',
 		faceEdge: hsl(h, 1, is_dark ? 0.5 : 0.6), faceWidth: 3,
-		detail: hsl(h, 1, 0.74),
+		detail: hsl(h, 1, (is_dark ? 0.56 : 0.62) + neonBoost(h, is_dark ? 0.12 : 0.08)),
 		hub: is_dark ? '#07090d' : '#0c0f14', hubEdge: hsl(h, 1, is_dark ? 0.5 : 0.6), hubWidth: 3,
-		marker: hsl(h, 1, is_dark ? 0.7 : 0.75), glow: true, notchOpacity: 0.75, grooveOpacity: 0.5,
+		marker: hsl(h, 1, (is_dark ? 0.56 : 0.62) + neonBoost(h, is_dark ? 0.12 : 0.08)), glow: true, notchOpacity: 0.75, grooveOpacity: 0.5,
 	}),
 	pastel: (h, is_dark) => jogWheel(h, is_dark, {
 		rim: is_dark ? hsl(h, 0.32, 0.24) : hsl(h, 0.6, 0.8),
@@ -967,8 +979,8 @@ const HARDWARE = {
 		defs: '<defs><filter id="hwGlow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="7" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>',
 		rim: d ? '#07090d' : '#0c0f14', rimEdge: hsl(h, 1, d ? 0.5 : 0.6), edgeW: 4,
 		face: d ? '#07090d' : '#0c0f14', faceEdge: hsl(h, 1, d ? 0.5 : 0.6), faceW: 3,
-		detail: hsl(h, 1, 0.74), hub: d ? '#07090d' : '#0c0f14', hubEdge: hsl(h, 1, d ? 0.5 : 0.6), hubW: 3,
-		marker: hsl(h, 1, d ? 0.7 : 0.75), text: hsl(h, 1, 0.74), glow: true, notchOpacity: 0.75,
+		detail: hsl(h, 1, (d ? 0.56 : 0.62) + neonBoost(h, d ? 0.12 : 0.08)), hub: d ? '#07090d' : '#0c0f14', hubEdge: hsl(h, 1, d ? 0.5 : 0.6), hubW: 3,
+		marker: hsl(h, 1, (d ? 0.56 : 0.62) + neonBoost(h, d ? 0.12 : 0.08)), text: hsl(h, 1, (d ? 0.56 : 0.62) + neonBoost(h, d ? 0.12 : 0.08)), glow: true, notchOpacity: 0.75,
 	}),
 	pastel: (h, d) => {
 		const detail = d ? hsl(h, 0.4, 0.9) : hsl(h, 0.45, 0.3);
@@ -1228,7 +1240,8 @@ const STYLES = {
 		render: (h, inner, state, is_dark) => {
 			const defs = '<defs><filter id="glow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="7" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>';
 			const bg = frame(is_dark ? '#07090d' : '#0c0f14', { stroke: hsl(h, 1, is_dark ? 0.5 : 0.6), sw: 4, rx: 92 });
-			const glyph = '<g filter="url(#glow)">' + wrap(sub(inner, hsl(h, 1, 0.74), hsl(h, 0.5, 0.46))) + '</g>';
+			const glyphColour = hsl(h, 1, (is_dark ? 0.56 : 0.62) + neonBoost(h, is_dark ? 0.12 : 0.08));
+			const glyph = '<g filter="url(#glow)">' + wrap(sub(inner, glyphColour, hsl(h, 1, 0.2))) + '</g>';
 			return svgWrap(defs + bg + glyph);
 		},
 	},
