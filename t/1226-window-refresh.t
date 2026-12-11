@@ -56,8 +56,8 @@ like($mailbox, qr/var win = \$\('\.wind\[app="mailbox"\]'\)\.last\(\);\s*windowM
 like($chat, qr/windowMaker\(response, null, mailWindowFor\(src\)\);/,
 	'Chat\'s friend/recent pick refreshes its window');
 my $chat_openers = () = $chat =~ /windowMaker\(response\);/g;
-cmp_ok($chat_openers, '>=', 2,
-	'while the Chat and LoRa start-menu openers still open new windows');
+is($chat_openers, 1,
+	'while the Chat start-menu opener still opens a new window (LoRa is consolidated into Chat, with no opener of its own)');
 like($pen, qr/mailMaker\(\{ settings: \[\{ setting: 'chatbot_conversations'/,
 	'Pen roster saves go through mailMaker from inside the window');
 

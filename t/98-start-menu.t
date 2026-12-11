@@ -108,10 +108,10 @@ ok((grep { $_ eq 'later' } @up_apps), 'a real future appointment is still listed
 like($template, qr/id="keyboard_toggle"/, 'the keyboard is a start-menu app');
 like($template, qr/id="calculator_toggle"/, 'and the calculator');
 
-# Pen is an app of its own, and LoRa is a shortcut into Chat's section of the
-# same name until it has a window of its own. Both launchers must be drawn.
+# Pen is an app of its own, so it has a start-menu icon. LoRa is consolidated
+# into Chat as its LoRa section, so it has no icon of its own any more.
 like($template, qr/id="pen_toggle"/, 'the Pen has a start-menu icon');
-like($template, qr/id="lora_toggle"/, 'and LoRa, which opens Chat on its section');
+unlike($template, qr/id="lora_toggle"/, 'LoRa has no start-menu icon; it is Chat\'s LoRa section');
 my $labels = read_file(root() . '/perl/gb/02_labels_and_collectives.pl');
 like($labels, qr/\bpen\s*=>\s*\{\s*icon\s*=>/, 'the Pen is a known app with an icon');
 
@@ -128,7 +128,7 @@ my %launchers = (
 	weather_toggle => 'weather', power_toggle => 'power', sound_toggle => 'sound',
 	twirl_toggle => 'twirl', scan_toggle => 'scan', studio_toggle => 'studio',
 	pipedream_toggle => 'pipedream', minesweeper_toggle => 'minesweeper',
-	pen_toggle => 'pen', lora_toggle => 'chat'
+	pen_toggle => 'pen'
 );
 for my $id (sort keys %launchers) {
 	is($icon_apps{$id}, $launchers{$id}, "$id names its app");
@@ -138,6 +138,7 @@ is(scalar(grep { !defined $icon_apps{$_} || $icon_apps{$_} eq '' } keys %icon_ap
 for my $action (qw(stop_all upload)) {
 	ok(!exists $icon_apps{$action}, "$action is an action, not an app in the map");
 }
+ok(!exists $icon_apps{'lora_toggle'}, 'lora_toggle is not in the icon map; LoRa lives in Chat');
 
 # Every app label drawn through the core catalog must read as a label. A key
 # with no entry in language.pl falls back to printing itself, which is how the

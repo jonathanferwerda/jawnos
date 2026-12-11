@@ -199,14 +199,14 @@ Still to do:
 - **Pen** — its own window and help topic landed (`templates/apps/pen.html.ep`,
   `public/js/manager/pen.js`); its start-menu entry and `$known_appts` row landed
   **2026-12-10**.
-- **LoRa** — its own app on regular **LoRaWAN** protocols (not the current
-  mailbox Lora section). Until that app exists, a start-menu icon opens Chat on
-  its LoRa section, and the section stays in the chat dropdown.
+- **LoRa** — consolidated into Chat: the LoRaWAN section stays in the chat
+  dropdown/Sections list and the start-menu shortcut that deep-linked to it was
+  dropped (2026-12-11). There is no separate LoRa app.
 - **Messages** — the plain "messages" home for sms when it is not a person thread.
 - **`$gb::known_appts`** — `pen` is in the map (2026-12-10); `lora` is deliberately
-  not, because there is no `/manager/lora` route yet and an entry would put a dead
-  app in Folders and the taskbar. The LoRa shortcut opens Chat, whose app key is
-  already known. `phone`, `email` and `chat` were already there.
+  not, because LoRa is a section of Chat rather than an app, and an entry would put
+  a dead app in Folders and the taskbar. `phone`, `email` and `chat` were already
+  there.
 - **Merge panel shortcut** — a "select all non-defaults" button (the panel already
   pre-selects the non-default side per row).
 
