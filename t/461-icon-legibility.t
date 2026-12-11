@@ -107,6 +107,52 @@ for my $style (qw(cartoon windows mac sticker sunburst)) {
 		or diag("worst plate stop vs white = $worst");
 }
 
+# --- neon: vivid saturated glyphs, dark vivid detail ------------------------------
+# Pass 1 had pushed neon to a washed pastel (glyph L74, detail hsl(50%,46%)).
+# The retune restores saturation-100 glyphs at the original lightnesses with
+# a boost only for the low-luminance blue sector, and detail as dark vivid
+# interiors. The clock tile (fixed hue 210) is the blue-sector witness: its
+# glyph colour must be fully saturated and still clear 3:1 on the plate, and
+# the detail colour inside it must clear 2.5:1 against the glyph.
+for my $cut (qw(neon neon_dark)) {
+	my $svg = read_file("$root/public/icons/sets/$cut/clock.svg");
+	my @fills;
+	while ($svg =~ /fill="hsl\((\d+),([\d.]+)%,([\d.]+)%\)"/g) {
+		push @fills, [$1, $2, $3];
+	}
+	ok(@fills, "$cut clock glyph fills found");
+	my ($gmax) = sort { $b->[2] <=> $a->[2] } @fills;
+	ok($gmax && $gmax->[1] == 100,
+		"$cut glyph is fully saturated (hsl($gmax->[0],$gmax->[1]%,$gmax->[2]%))");
+	ok($gmax && $gmax->[2] >= 56 && $gmax->[2] <= 75,
+		"$cut glyph lightness $gmax->[2]% is vivid, not washed pastel");
+	my ($plate) = $svg =~ /fill="(#[0-9a-f]{6})"/;
+	my $plate_rgb = [map { hex($_) / 255 } ($plate =~ /#(..)(..)(..)/)];
+	my $c = contrast([hsl_rgb(@$gmax)], $plate_rgb);
+	ok($c >= 3.0, "$cut blue glyph vs plate contrast $c >= 3.0");
+	# The clock path is a single {G} fill; the keyboard tile carries the {D}
+	# keys, so the detail assertions read that tile instead.
+	my $kb = read_file("$root/public/icons/sets/$cut/keyboard.svg");
+	my @kbfills;
+	while ($kb =~ /fill="hsl\((\d+),([\d.]+)%,([\d.]+)%\)"/g) {
+		push @kbfills, [$1, $2, $3];
+	}
+	my ($kgmax) = sort { $b->[2] <=> $a->[2] } @kbfills;
+	my ($dmin) = sort { $a->[2] <=> $b->[2] } @kbfills;
+	ok($dmin && $dmin->[2] <= 25,
+		"$cut detail is dark vivid (lightness $dmin->[2]%)");
+	my $cd = contrast([hsl_rgb(@$kgmax)], [hsl_rgb(@$dmin)]);
+	ok($cd >= 2.5, "$cut detail vs glyph contrast $cd >= 2.5");
+}
+
+# --- pass-2 systemic pins ----------------------------------------------------------
+like(glyph_src('eat'), qr/M16\.5 2c1\.6.*fill="\{G\}"/,
+	'eat knife is filled {G} (was {D}: invisible in mono/neon)');
+{
+	my ($w) = glyph_src('ruler') =~ /stroke="\{D\}" stroke-width="([\d.]+)"/;
+	ok($w && $w >= 1.8, "ruler ticks are $w wide (was 0.9: invisible)");
+}
+
 # --- windows/mac detail on the white glyph --------------------------------------
 # Keyboard keys are {D} shapes over the {G} (white) body. In the generated
 # windows tile the detail colour is an rgba black; composited over white it

@@ -1241,7 +1241,7 @@ const STYLES = {
 			const defs = '<defs><filter id="glow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="7" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>';
 			const bg = frame(is_dark ? '#07090d' : '#0c0f14', { stroke: hsl(h, 1, is_dark ? 0.5 : 0.6), sw: 4, rx: 92 });
 			const glyphColour = hsl(h, 1, (is_dark ? 0.56 : 0.62) + neonBoost(h, is_dark ? 0.12 : 0.08));
-			const glyph = '<g filter="url(#glow)">' + wrap(sub(inner, glyphColour, hsl(h, 1, 0.2))) + '</g>';
+			const glyph = '<g filter="url(#glow)">' + wrap(sub(inner, glyphColour, hsl(h, 1, 0.16))) + '</g>';
 			return svgWrap(defs + bg + glyph);
 		},
 	},

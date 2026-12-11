@@ -5,6 +5,11 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5256 - icons: second pass — neon vivid again, audit-all glyph redraws, regenerate
+- icons: second-pass 32px re-audit, redraw still-failing glyphs (set F)
+- icons (glyphs-e): audit 56 glyphs at 48/32px, redraw 12 for small-size legibility
+- icons glyphs D: second-pass audit/redraw of 54 glyphs (28 redrawn)
+- icons: retune neon to vivid saturated glow with hue-aware blue boost
 - v0.1.5255 - splash logo: repaint the scanned J mark flat and bold everywhere it boots
 - v0.1.5254 - Cast charm pass: redraw the Guide cast, add Leo-nard and the Appetite Advocate
 - v0.1.5253 - Voice: give every Guide verb a branch so the device controls are the only ceiling
