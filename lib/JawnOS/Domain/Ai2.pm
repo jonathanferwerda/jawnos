@@ -1084,6 +1084,19 @@ sub ai_embedding_local_url {
 	return ($url =~ m{^https?://(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?/}i) ? 1 : 0;
 }
 
+# The embedding endpoint: an explicit environment override, then the machine
+# setting, then the hosted endpoint. A local Ollama is set here
+# (http://127.0.0.1:11434/api/embed) so the live server and the CLI agree.
+sub ai_embedding_url {
+	my $env = $ENV{'JAWNOS_OLLAMA_EMBED_URL'} // '';
+	return $env if length $env;
+	my $set = eval { &subs::setting_grabber({ app => 'mail', setting => 'ollama_embed_url' }) };
+	$set = '' if !defined $set || ref $set;
+	$set =~ s/^\s+|\s+$//g if length $set;
+	return $set if length $set;
+	return 'https://ollama.com/api/embed';
+}
+
 sub ai_embedding_texts {
 	my ($texts, $model, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -1099,7 +1112,7 @@ sub ai_embedding_texts {
 		my $d = eval { &subs::note_decrypter($suds, $v) };
 		return ($d && length $d) ? $d : $v;
 	};
-	my $url = $ENV{'JAWNOS_OLLAMA_EMBED_URL'} || 'https://ollama.com/api/embed';
+	my $url = &ai_embedding_url();
 	my $local = &ai_embedding_local_url($url);
 	my $key = $local ? '' : $secret->($settings->{'ollama_key'});
 	return { ok => 0, error => 'no Ollama API key is set' } unless $local || length $key;
@@ -1112,7 +1125,9 @@ sub ai_embedding_texts {
 	# call is a bounded 4s connect / 10s request. A build sends a few batches and
 	# may take a little longer, but a dead provider fails fast and the cooldown in
 	# Semantic.pm stops the retries.
-	$ua->connect_timeout(4)->request_timeout(10);
+	my $connect_timeout = (ref $opts eq 'HASH' && $opts->{'connect_timeout'}) ? $opts->{'connect_timeout'} : 4;
+	my $request_timeout = (ref $opts eq 'HASH' && $opts->{'request_timeout'}) ? $opts->{'request_timeout'} : 10;
+	$ua->connect_timeout($connect_timeout)->inactivity_timeout($request_timeout)->request_timeout($request_timeout);
 	my @out;
 	# Batch to keep one request bounded; Ollama answers one vector per input.
 	for (my $i = 0; $i < @{$texts}; $i += 32) {
@@ -1127,10 +1142,11 @@ sub ai_embedding_texts {
 		return { ok => 0, error => ($@ || 'the embedding request failed') } unless $tx;
 		my $res = $tx->res;
 		if (!$res->is_success) {
-			my $code = $res->code;
-			return { ok => 0, error => $code == 401
+			my $code = $res->code // 0;
+			my $why = ($tx->error && $tx->error->{'message'}) || '';
+			return { ok => 0, error => $why || ($code == 401
 				? 'the Ollama key is not authorized for embeddings (HTTP 401); use a local Ollama with nomic-embed-text, or a provider that offers embeddings'
-				: ('embeddings HTTP ' . $code) };
+				: ($code ? ('embeddings HTTP ' . $code) : 'the embedding service did not answer')) };
 		}
 		my $body = eval { $res->json };
 		my $vectors = ref $body eq 'HASH' ? $body->{'embeddings'} : undef;

@@ -274,11 +274,11 @@ sub _semantic_write_index {
 # miss: after one failure, the next minute answers immediately with the error
 # and the lexical Guide/voice turn carries on without a semantic scope.
 sub _semantic_embed {
-	my ($texts, $model) = @_;
+	my ($texts, $model, $opts) = @_;
 	my $now = time;
 	return { ok => 0, error => 'the embedding service is cooling down after a failure' }
 		if $SEMANTIC_EMBED_FAIL_UNTIL > $now;
-	my $r = eval { &ai_embedding_texts($texts, $model) };
+	my $r = eval { &ai_embedding_texts($texts, $model, $opts) };
 	$r = { ok => 0, error => ($@ || 'the embedding service is unavailable') }
 		unless ref $r eq 'HASH';
 	if (!$r->{'ok'}) {
@@ -305,7 +305,7 @@ sub semantic_build {
 	if ($backend ne 'hashed') {
 		my $model = $opts->{'model'} // 'nomic-embed-text';
 		my @texts = map { substr($_->{'text'} // ($_->{'title'} // ''), 0, 4000) } @{$docs};
-		my $emb = &_semantic_embed(\@texts, $model);
+		my $emb = &_semantic_embed(\@texts, $model, { connect_timeout => 8, request_timeout => 120 });
 		return $emb unless $emb->{'ok'};
 		my @rows;
 		for my $i (0 .. $#{$docs}) {

@@ -166,4 +166,13 @@ my @docs = (
 	ok(!subs::ai_embedding_local_url('https://ollama.com/api/embed'), 'the hosted endpoint still needs a key');
 }
 
+# ---------------------------------------------------------------- the endpoint
+{
+	local $ENV{'JAWNOS_OLLAMA_EMBED_URL'} = '';
+	local *subs::setting_grabber = sub { return 'http://127.0.0.1:11434/api/embed' };
+	is(subs::ai_embedding_url(), 'http://127.0.0.1:11434/api/embed', 'the machine setting picks the endpoint');
+	local $ENV{'JAWNOS_OLLAMA_EMBED_URL'} = 'http://localhost:1/api/embed';
+	is(subs::ai_embedding_url(), 'http://localhost:1/api/embed', 'the environment wins over the setting');
+}
+
 done_testing();
