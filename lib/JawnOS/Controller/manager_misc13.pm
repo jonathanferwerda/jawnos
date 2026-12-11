@@ -1207,6 +1207,12 @@ sub action_45199 {
 	# machine reads the one shared row); the route used to drop it and store the
 	# value against this device class instead
 	my $device = $c->param('device');
+	# The desktop companion's status is a closed set written from its own menu:
+	# a hand-made POST must not leave him in a state no surface can name.
+	if (($app // '') eq 'health' && ($setting // '') eq 'thejawn_companion_status') {
+		$value = (defined $value && ($value eq 'active' || $value eq 'calm' || $value eq 'idle'))
+			? $value : 'active';
+	}
 	# A secret setting is sealed at rest, the same way the Platform panel
 	# seals its provider keys. The hub token is not the house key, but it
 	# must not sit in plaintext in the settings table.

@@ -28,6 +28,11 @@ var thejawnCompanionSuppressClickUntil = 0;
 var thejawnCompanionAreas = [];
 var thejawnCompanionManualSpot = null;
 
+/* The three desktop statuses, from the right-click / long-press menu. Active is
+   the full life; calm keeps him still between one quiet act every couple of
+   minutes; idle is no animation at all. */
+var THEJAWN_COMPANION_STATUSES = ['active', 'calm', 'idle'];
+
 /* A finite number, or the fallback. Mirrors the face module's clamp. */
 function thejawnCompanionNum(value, fallback) {
 	var n = Number(value);
@@ -721,6 +726,17 @@ function thejawnCompanionEl() {
 	return $('#thejawn_companion');
 }
 
+/* A stored status is a closed set; a missing or hand-made value is Active. */
+function thejawnCompanionStatusName(value) {
+	var name = String(value || '').toLowerCase();
+	return THEJAWN_COMPANION_STATUSES.indexOf(name) >= 0 ? name : 'active';
+}
+
+function thejawnCompanionStatus() {
+	var el = thejawnCompanionEl();
+	return thejawnCompanionStatusName(el.length ? el.attr('data-status') : 'active');
+}
+
 /* The glass the person can actually see: the visual viewport when the browser
    exposes one, so a phone's soft keyboard shortens the room he (and his bubble)
    must stay inside, and a pinch-zoom offset still leaves him reachable. */
@@ -1032,20 +1048,22 @@ function thejawnCompanionScheduleDodge() {
 
 /* Mount the face rig once. persona_face.js is core now, so this is normally
    present; without it the static SVG still shows, just still. */
-function thejawnCompanionMountFace(el) {
+function thejawnCompanionMountFace(el, force) {
 	var svg = el.find('svg')[0];
 	if (!svg) { return; }
 	thejawnCompanionHomeMood = el.attr('data-mood') || svg.getAttribute('data-mood') || 'calm';
 	if (typeof thejawnFaceMount != 'function') { return; }
-	if (!svg.__thejawnFace) {
+	var status = thejawnCompanionStatusName(el.attr('data-status'));
+	if (!svg.__thejawnFace || force) {
 		/* A different coat a day, shared with the Guide pill's faces. Jawn
 		   rotates his wardrobe; another character rotates its own outfits
 		   (persona_face.js thejawnFaceOutfitFor). */
 		var character = svg.getAttribute('data-character') || 'jawn';
 		var outfit = (character === 'jawn' && typeof thejawnOutfitForDay == 'function')
 			? thejawnOutfitForDay(thejawnDayIndex())
-			: ((typeof thejawnFaceOutfitFor === 'function') ? thejawnFaceOutfitFor(svg) : (svg.getAttribute('data-default-outfit') || undefined));
+			: ((typeof thejawnFaceOutfitFor == 'function') ? thejawnFaceOutfitFor(svg) : (svg.getAttribute('data-default-outfit') || undefined));
 		thejawnFaceMount(svg, { mood: thejawnCompanionHomeMood, outfit: outfit, daily: true,
+			motion: status,
 			shuffle: (el.attr('data-character-choice') || character) === 'shuffle',
 			shuffleMinutes: parseFloat(el.attr('data-shuffle-minutes')) || 720 });
 	}
@@ -2171,6 +2189,9 @@ function thejawnCompanionSetFaceAct(act, loop, speed) {
 /* The hover annoyance: the mouse entering him starts it; leaving him gives a
    short grace, then he settles. The stage is driven by the elapsed hover. */
 function thejawnCompanionAnnoyBegin() {
+	/* Calm and idle do not react to a hover: the request is for fewer moving
+	   parts, not the same performance at a slower pace. */
+	if (thejawnCompanionStatus() !== 'active') { return; }
 	var now = Date.now();
 	if (thejawnCompanionRunUntil || now < thejawnCompanionAnnoyCooldownUntil) { return; }
 	if (!thejawnCompanionAnnoyStart) {
@@ -2214,6 +2235,7 @@ function thejawnCompanionReturnHome(el) {
 }
 
 function thejawnCompanionApplyDragReaction(reaction) {
+	if (thejawnCompanionStatus() !== 'active') { return; }
 	if (!reaction || reaction === thejawnCompanionDragReactionState) { return; }
 	thejawnCompanionDragReactionState = reaction;
 	var el = thejawnCompanionEl();
@@ -2310,6 +2332,9 @@ function thejawnCompanionTrackPointer(e) {
 	var x = thejawnCompanionNum(e && e.clientX, 0);
 	var y = thejawnCompanionNum(e && e.clientY, 0);
 	thejawnCompanionLastMoveAt = Date.now();
+	/* Calm and idle keep the preset's forward look; only Active follows the
+	   pointer. The activity clock above still runs, so idle acts keep waiting. */
+	if (thejawnCompanionStatus() !== 'active') { return; }
 	var rect = el[0].getBoundingClientRect ? el[0].getBoundingClientRect() : null;
 	if (!rect) { return; }
 	var svg = el[0].querySelector ? el[0].querySelector('svg') : null;
@@ -2350,6 +2375,7 @@ function thejawnCompanionSet(on) {
 	} else {
 		thejawnCompanionAvoidStop();
 		thejawnBubbleStop();
+		thejawnCompanionMenuClose();
 		thejawnCompanionHovering = false;
 		clearTimeout(thejawnCompanionDodgeTimer);
 		thejawnCompanionDodgeTimer = null;
@@ -2370,6 +2396,94 @@ function thejawnCompanionSet(on) {
 		if (svg && svg.__thejawnFace && svg.__thejawnFace.stop) { svg.__thejawnFace.stop(); }
 		el.css('display', 'none');
 	}
+}
+
+/* Switching status is live: the face remounts on the new motion mode, any
+   running hover/drag act is dropped, and the choice is saved for this machine
+   through the shell's generic setting setter. */
+function thejawnCompanionStopReactions() {
+	thejawnCompanionAnnoyStart = 0;
+	thejawnCompanionAnnoyStage = '';
+	thejawnCompanionAnnoyLeftAt = 0;
+	thejawnCompanionRunUntil = 0;
+	thejawnCompanionRunNext = 0;
+	thejawnCompanionDragStartedAt = 0;
+	thejawnCompanionDragReactionState = '';
+	thejawnCompanionSetFaceAct('');
+}
+
+function thejawnCompanionSetStatus(status) {
+	var el = thejawnCompanionEl();
+	if (!el.length) { return; }
+	var next = thejawnCompanionStatusName(status);
+	if (thejawnCompanionStatusName(el.attr('data-status')) === next) { return; }
+	el.attr('data-status', next);
+	thejawnCompanionStopReactions();
+	thejawnCompanionMountFace(el, true);
+	thejawnCompanionNoteActivity();
+	thejawnCompanionRefreshAttentive();
+	if (typeof $ !== 'undefined' && $.post) {
+		$.post('/manager/setting_setter', {
+			app: 'health', setting: 'thejawn_companion_status',
+			value: next, timestamp: Date.now()
+		}, function () {}, 'json');
+	}
+}
+
+/* The status menu itself: right-click on a desk, long-press on a phone (the
+   shell's long-press helper dispatches the same contextmenu event). */
+var thejawnCompanionMenu = null;
+
+function thejawnCompanionMenuLabel(text) {
+	return (typeof jawnosT == 'function') ? jawnosT(text) : text;
+}
+
+function thejawnCompanionMenuClose() {
+	if (thejawnCompanionMenu) { thejawnCompanionMenu.remove(); thejawnCompanionMenu = null; }
+}
+
+function thejawnCompanionMenuShow(x, y) {
+	thejawnCompanionMenuClose();
+	var el = thejawnCompanionEl();
+	if (!el.length || !el[0]) { return; }
+	if (!isFinite(x) || !isFinite(y)) {
+		var box = el[0].getBoundingClientRect();
+		x = box.right;
+		y = box.bottom;
+	}
+	var current = thejawnCompanionStatus();
+	var menu = $('<div class="thejawn_companion_menu" role="menu"></div>');
+	menu.append($('<div class="thejawn_companion_menu_head"></div>').text(thejawnCompanionMenuLabel('Status')));
+	var rows = [ [ 'active', 'Active' ], [ 'calm', 'Calm' ], [ 'idle', 'Idle' ] ];
+	for (var i = 0; i < rows.length; i++) {
+		var key = rows[i][0];
+		var row = $('<button type="button" class="thejawn_companion_menu_row" role="menuitemradio"></button>')
+			.attr('data-status', key)
+			.attr('aria-checked', key === current ? 'true' : 'false');
+		row.append($('<span class="thejawn_companion_menu_check" aria-hidden="true"></span>')
+			.text(key === current ? '\u2713' : ''));
+		row.append($('<span class="thejawn_companion_menu_name"></span>').text(thejawnCompanionMenuLabel(rows[i][1])));
+		row.on('click', function (e) {
+			e.preventDefault();
+			e.stopPropagation();
+			thejawnCompanionSetStatus($(this).attr('data-status'));
+			thejawnCompanionMenuClose();
+		});
+		menu.append(row);
+	}
+	$('body').append(menu);
+	var w = menu.outerWidth() || 160;
+	var h = menu.outerHeight() || 120;
+	var vw = (typeof window !== 'undefined' && window.innerWidth) ? window.innerWidth : $(window).width();
+	var vh = (typeof window !== 'undefined' && window.innerHeight) ? window.innerHeight : $(window).height();
+	var left = Math.max(8, Math.min(x, vw - w - 8));
+	var top = Math.max(8, Math.min(y, vh - h - 8));
+	menu.css({ left: left + 'px', top: top + 'px' });
+	thejawnCompanionMenu = menu;
+	/* Put the keyboard on the current row, so the menu is usable without a
+	   pointer once it is open. */
+	var checked = menu.find('.thejawn_companion_menu_row[aria-checked="true"]').first();
+	if (checked.length && checked[0].focus) { try { checked[0].focus(); } catch (e) {} }
 }
 
 $(function () {
@@ -2415,10 +2529,36 @@ $(document).on('click', '#thejawn_companion', function (e) {
 $(document).on('keydown', '#thejawn_companion', function (e) {
 	/* Enter/Space on a bubble button is that button's press, not his. */
 	if ($(e.target).closest('.thejawn_bubble').length) { return; }
+	/* The keyboard's context-menu key (or Shift+F10) opens the status menu at
+	   his foot, so the status is reachable without a right-click. */
+	if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+		e.preventDefault();
+		var box = this.getBoundingClientRect ? this.getBoundingClientRect() : null;
+		thejawnCompanionMenuShow(box ? box.right : 0, box ? box.bottom : 0);
+		return;
+	}
 	if (e.key === 'Enter' || e.key === ' ' || e.which === 13 || e.which === 32) {
 		e.preventDefault();
 		thejawnBubbleToggle();
 	}
+});
+
+/* A right-click on a desk, or the long-press the shell's helper turns into the
+   same event on a phone, opens the status menu. */
+$(document).on('contextmenu', '#thejawn_companion', function (e) {
+	if ($(e.target).closest('.thejawn_bubble').length) { return; }
+	e.preventDefault();
+	e.stopPropagation();
+	thejawnCompanionMenuShow(e.clientX, e.clientY);
+});
+if (typeof jawnosContextMenuOn == 'function') { jawnosContextMenuOn('#thejawn_companion'); }
+
+/* Any press elsewhere, or Escape, puts the menu away. */
+$(document).on('pointerdown.jawnosCompanionMenu click.jawnosCompanionMenu', function (e) {
+	if (!$(e.target).closest('.thejawn_companion_menu').length) { thejawnCompanionMenuClose(); }
+});
+$(document).on('keydown.jawnosCompanionMenu', function (e) {
+	if (e.key === 'Escape' || e.which === 27) { thejawnCompanionMenuClose(); }
 });
 
 /* A hover starts the annoyance: a little perturbed, then angry, then raging,

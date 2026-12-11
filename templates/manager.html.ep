@@ -142,6 +142,13 @@
 	<% $companion_size = 'medium' unless defined $companion_size && !ref $companion_size
 		&& ($companion_size eq 'small' || $companion_size eq 'medium' || $companion_size eq 'large' || $companion_size eq 'xl'
 			|| $companion_size eq 'gigantic' || $companion_size eq 'humungous'); %>
+	<%# How much life he shows on this machine, chosen from his own right-click
+	    menu: active (the full repertoire), calm (one quiet act every couple of
+	    minutes, no continuous or secondary motion) or idle (no animation). %>
+	<% my $companion_status = &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion_status' }); %>
+	<% $companion_status = &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion_status', device => 'all' }) unless defined $companion_status && !ref $companion_status && length $companion_status; %>
+	<% $companion_status = 'active' unless defined $companion_status && !ref $companion_status
+		&& ($companion_status eq 'active' || $companion_status eq 'calm' || $companion_status eq 'idle'); %>
 	<% my $companion_compact = (&subs::device_setter() eq 'mobile') ? 1 : 0; %>
 	<% my %companion_dims = $companion_compact
 		? (small => [44, 53], medium => [56, 67], large => [72, 86], xl => [96, 115],
@@ -168,6 +175,27 @@
 		display: block; width: 100%; height: 100%; pointer-events: none;
 		filter: drop-shadow(0 5px 8px rgba(0,0,0,.28));
 	}
+	/* His status menu, from a right-click or a long-press. */
+	.thejawn_companion_menu {
+		position: fixed; z-index: 990001; min-width: 158px; box-sizing: border-box;
+		padding: 5px; border: 1px solid var(--line); border-radius: 9px;
+		background: var(--panel); color: var(--ink);
+		box-shadow: 0 12px 34px rgba(0,0,0,.32); font: inherit;
+	}
+	.thejawn_companion_menu_head {
+		padding: 4px 9px 3px; font-size: 11px; line-height: 1.2;
+		letter-spacing: .04em; text-transform: uppercase; opacity: .6;
+	}
+	.thejawn_companion_menu_row {
+		display: flex; align-items: center; gap: 8px; width: 100%;
+		padding: 6px 9px; border: 0; border-radius: 5px;
+		background: transparent; color: inherit; font: inherit; text-align: left;
+		cursor: var(--jawnos-cursor-pointer, pointer);
+	}
+	.thejawn_companion_menu_row:hover,
+	.thejawn_companion_menu_row:focus { background: var(--panel-2); outline: none; }
+	.thejawn_companion_menu_row[aria-checked="true"] { font-weight: 600; }
+	.thejawn_companion_menu_check { width: 1em; text-align: center; opacity: .85; }
 	/* His speech bubble: the unprompted line, with quick replies. It rides
 	   beside the face when it can, otherwise above or below, and never starts
 	   a drag. */
@@ -260,7 +288,7 @@
 	<div id="thejawn_companion" role="button" tabindex="0" aria-label="<%= $companion_name %>"
 		data-character-choice="<%= $companion_character %>" data-shuffle-minutes="<%= $companion_shuffle_minutes %>"
 		data-on="<%= $companion_on ? 'on' : 'off' %>" data-mood="<%= $companion_mood %>" data-size="<%= $companion_size %>"
-		data-compact="<%= $companion_compact %>"
+		data-status="<%= $companion_status %>" data-compact="<%= $companion_compact %>"
 		style="position:fixed;right:16px;bottom:64px;width:<%= $companion_dim->[0] %>px;height:<%= $companion_dim->[1] %>px;z-index:990000;display:<%= $companion_on ? '' : 'none' %>;">
 		<%= include $companion_part, %companion_face_args %>
 		<div class="thejawn_bubble" hidden>

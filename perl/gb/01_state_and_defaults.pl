@@ -239,6 +239,7 @@ our @machine_setting_apps = qw/music music_folder_toggle/;
 our @machine_setting_pairs = (
 	[ 'health', 'thejawn_companion' ],
 	[ 'health', 'thejawn_companion_size' ],
+	[ 'health', 'thejawn_companion_status' ],
 );
 
 our @misc_settings = qw/homepage homepage_content manager start_menu gate configure store store_header soundroom_sidebar_container mail_sidebar_container ide_sidebar_container pseudonym pseudonym_home box_office notifications console keyboard calculator walkboy delorean controller remote_control /;

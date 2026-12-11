@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/thejawn_companion.js templates/manager.html.ep lib/JawnOS/Manager/Core1_tables_hooks.pm templates/apps/health.html.ep public/js/manager/health.js lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Domain/TheJawn.pm perl/help/topics_apps.pl
+# tests-for: public/js/manager/thejawn_companion.js templates/manager.html.ep lib/JawnOS/Manager/Core1_tables_hooks.pm templates/apps/health.html.ep public/js/manager/health.js lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Controller/manager_misc13.pm lib/JawnOS/Domain/TheJawn.pm perl/help/topics_apps.pl perl/gb/01_state_and_defaults.pl
 # covers:    The draggable desktop Jawn (personality roadmap slice 6): the
 #            Health Guide pill's opt-in switch (per-machine health/
 #            thejawn_companion, off by default), the face mounted on the
@@ -55,10 +55,12 @@ my $core_path         = "$root/lib/JawnOS/Manager/Core1_tables_hooks.pm";
 my $health_ep_path    = "$root/templates/apps/health.html.ep";
 my $health_js_path    = "$root/public/js/manager/health.js";
 my $controller_path   = "$root/lib/JawnOS/Controller/manager_health_app.pm";
+my $misc_path         = "$root/lib/JawnOS/Controller/manager_misc13.pm";
+my $defaults_path     = "$root/perl/gb/01_state_and_defaults.pl";
 my $help_path         = "$root/perl/help/topics_apps.pl";
 
 ok(-f $_, "the file exists: $_") for
-	$companion_js_path, $manager_ep_path, $core_path, $controller_path;
+	$companion_js_path, $manager_ep_path, $core_path, $controller_path, $misc_path, $defaults_path;
 
 my $companion = read_file($companion_js_path);
 my $manager_ep = read_file($manager_ep_path);
@@ -66,6 +68,8 @@ my $core = read_file($core_path);
 my $health_ep = read_file($health_ep_path);
 my $health_js = read_file($health_js_path);
 my $controller = read_file($controller_path);
+my $misc = read_file($misc_path);
+my $defaults = read_file($defaults_path);
 my $help = read_file($help_path);
 
 # ---------------------------------------------------------------- the script
@@ -203,6 +207,27 @@ like($companion, qr/^function thejawnCompanionStackLayers\s*\(/m,
 like($companion, qr/jawnosWindowStackAddLayer\(window\.thejawnCompanionStackLayerProvider\)/,
 	'and registers it once with the shell');
 
+# --- the status menu and its three motion modes ----------------------------
+like($companion, qr/var THEJAWN_COMPANION_STATUSES = \['active', 'calm', 'idle'\]/,
+	'the three statuses are a closed set');
+like($companion, qr/^function thejawnCompanionStatusName\s*\(/m, 'the status name is normalised');
+like($companion, qr/^function thejawnCompanionSetStatus\s*\(/m, 'the status is applied live');
+like($companion, qr/motion:\s*status/, 'the face is mounted with the chosen status');
+like($companion, qr{url:\s*'/manager/setting_setter'|'/manager/setting_setter'}, 'the status is saved through the shell setter');
+like($companion, qr/jawnosContextMenuOn\('#thejawn_companion'\)/, 'a long press opens the menu through the shell helper');
+like($companion, qr/'contextmenu', '#thejawn_companion'/, 'a right-click opens the menu');
+like($companion, qr/role="menuitemradio"/, 'the status rows are radio items');
+like($companion, qr/thejawnCompanionStatus\(\) !== 'active'\) \{ return; \}/, 'calm and idle do not start hover reactions');
+like($manager_ep, qr/setting\s*=>\s*'thejawn_companion_status'\s*\}/, 'the shell reads the status for this machine');
+like($manager_ep, qr/data-status=/, 'the shell carries the status to the script');
+like($manager_ep, qr/\.thejawn_companion_menu/, 'the shell styles the status menu');
+like($defaults, qr/\[ 'health', 'thejawn_companion_status' \]/, 'the status is a per-machine setting');
+like($misc, qr/\$setting \/\/ ''\) eq 'thejawn_companion_status'/, 'the generic setter knows the status key');
+like($misc, qr/\$value eq 'active' \|\| \$value eq 'calm' \|\| \$value eq 'idle'/, 'and refuses a value outside the set');
+like($help, qr/Right-click him, or long-press him on a phone, for Status/, 'the Health topic explains the status menu');
+like($help, qr/Calm stops the constant motion/, 'the topic explains Calm');
+like($help, qr/Idle holds him completely still/, 'and Idle');
+
 # --- the pure helpers, driven in node like the face rig ---------------------
 my $node = `command -v node 2>/dev/null`;
 chomp $node if defined $node;
@@ -225,6 +250,12 @@ try {
 var bad = [];
 function check(cond, msg) { if (!cond) { bad.push(msg); } }
 function eq(got, want, msg) { check(JSON.stringify(got) === JSON.stringify(want), msg + ': got ' + JSON.stringify(got) + ' want ' + JSON.stringify(want)); }
+
+/* the status is a closed set; anything hand-made is Active */
+check(sandbox.thejawnCompanionStatusName('ACTIVE') === 'active', 'an unknown status reads as active');
+check(sandbox.thejawnCompanionStatusName('calm') === 'calm', 'calm is a status');
+check(sandbox.thejawnCompanionStatusName('idle') === 'idle', 'idle is a status');
+check(sandbox.thejawnCompanionStatusName('dance') === 'active', 'a non-status value falls back to active');
 
 /* clamped inside the glass, above the taskbar bar */
 eq(sandbox.thejawnCompanionClampPos({ left: -50, top: 9999 }, 72, 86, 800, 600, 0, 40),

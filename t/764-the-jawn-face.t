@@ -212,6 +212,28 @@ moods.forEach(function (mood) {
 	check(a.bob === a.posture, mood + ' bobs under reduced motion');
 });
 
+/* the calm status: no continuous or secondary motion, one quiet act every
+   couple of minutes, and no pointer gaze or forced performance */
+var calmRest = state('calm', 0.5, { motion: 'calm' });
+var calmLater = state('calm', 37.25, { motion: 'calm' });
+check(JSON.stringify(calmRest) === JSON.stringify(calmLater), 'a calm resting face is still between acts');
+check(calmRest.blink === 0 && calmRest.breath === 0 && calmRest.bob === calmRest.posture,
+	'calm has no blink, breath or bob');
+check(calmRest.reducedMotion === true && calmRest.seconds === 0,
+	'calm holds the hat, tail and hair still');
+check(calmRest.motion === 'calm', 'the state names the calm status');
+check(state('calm', 61, { motion: 'calm' }).act !== '', 'calm plays its first quiet act a minute in');
+check(state('calm', 130, { motion: 'calm' }).act === '', 'calm is quiet between its two-minute slots');
+check(state('calm', 181, { motion: 'calm' }).act !== '', 'calm plays again a couple of minutes later');
+check(state('calm', 61, { motion: 'calm' }).act !== 'dance', 'calm never dances');
+check(state('calm', 1, { motion: 'calm', gaze: { x: 1, y: 1 } }).gaze.x < 0.2,
+	'calm does not track the pointer');
+check(state('calm', 1, { motion: 'calm', act: 'dance', actLoop: true }).act === '',
+	'calm ignores a forced act');
+var idleState = state('calm', 61, { motion: 'idle' });
+check(idleState.act === '' && idleState.motion === 'idle', 'idle has no acts');
+check(state('calm', 61, { motion: 'active' }).motion === 'active', 'active keeps the full repertoire');
+
 /* the mouth morphs, and the curve reads as a smile or a frown */
 var calm = state('calm', 0, { reducedMotion: true });
 var playful = state('playful', 0, { reducedMotion: true });
@@ -380,6 +402,29 @@ stillDay = 101;
 runTimersUntil(24 * 60 * 60 * 1000);
 check(painted >= stillPainted + 2, 'a reduced-motion face re-picks at the day rollover');
 
+/* a calm mount paints once, rests on a one-second timer, and wakes for its
+   quiet two-minute act */
+var calmPainted = painted;
+var calmBase = simNow;
+frameQueue = [];
+var calmSvg = {
+	isConnected: true,
+	setAttribute: function () {},
+	getAttribute: function (key) { return key === 'data-mood' ? 'calm' : null; },
+	querySelector: function () { return null; },
+	querySelectorAll: function () { return []; },
+	style: { setProperty: function () {} }
+};
+var calmController = sandbox.thejawnFaceMount(calmSvg, { mood: 'calm', motion: 'calm', daily: false });
+pumpFrame(calmBase);
+check(painted === calmPainted + 1, 'a calm mount paints its resting face once');
+check(calmController.motion === 'calm', 'the calm mount keeps its status');
+runTimersUntil(calmBase + 5000);
+check(painted <= calmPainted + 7, 'calm rests on a one-second timer');
+runTimersUntil(calmBase + 62000);
+check(calmController.lastAct !== '', 'a calm face still plays its quiet act');
+calmController.stop();
+
 /* the daily wardrobe and the accessory both follow the calendar day */
 var outfitDay = 0;
 sandbox.thejawnFaceDayIndex = function () { return outfitDay; };
@@ -429,6 +474,8 @@ else {
 	like($js, qr/function\s+thejawnFaceApply\s*\(/, 'the module declares thejawnFaceApply');
 	like($js, qr/THEJAWN_FACE_PRESETS/, 'the module carries the mood presets');
 	like($js, qr/prefers-reduced-motion/, 'the module honors prefers-reduced-motion');
+	like($js, qr/THEJAWN_FACE_CALM_ACT_SLOT/, 'the module carries the calm two-minute cadence');
+	like($js, qr/function\s+thejawnFaceMotionName\s*\(/, 'the module names the three motion modes');
 	like($js, qr/THEJAWN_FACE_IDLE_FPS/, 'the module caps the resting frame rate');
 	like($js, qr/requestAnimationFrame/, 'the module runs an idle frame loop');
 	unlike($js, qr/\bMath\.random\b/, 'the module never uses Math.random');
