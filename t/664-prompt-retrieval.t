@@ -84,6 +84,16 @@ ok(!$photos->{'create'} && !$photos->{'delete'} && !$photos->{'remind'},
 my $create = help::prompt_tool_set('create an appointment for lunch', 'guide', '');
 ok($create && $create->{'create'}, 'a write question keeps the write tool it names');
 
+# "start an appointment" is create's own verb even though the tool is not
+# named. A write-intent word keeps create in the narrowed set instead of
+# leaving the model with only read tools (which made it answer with help).
+ok(subs::_guide_write_intent('start an appointment for brian coulbeck jan 14 at 3pm'),
+	'"start an appointment" is read as a write intent');
+my $start = help::prompt_tool_set('start an appointment for brian coulbeck jan 14 at 3pm', 'guide', '');
+ok(!$start || $start->{'create'}, 'and the narrowed prompt still offers create');
+my $book = help::prompt_tool_set('book a dental appointment on friday', 'guide', '');
+ok(!$book || $book->{'create'}, 'the same holds for "book"');
+
 # The cache answers the same question the same way.
 my $again = help::prompt_tool_set('how much cash do i have', 'guide', '');
 is_deeply($again, $cash, 'a repeated question is answered from the cache');

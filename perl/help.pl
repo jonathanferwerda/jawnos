@@ -2248,6 +2248,7 @@ my $prompt_write_intent = sub {
 	my ($text) = @_;
 	my %write = map { $_ => 1 } qw(
 		add create set delete remove pay send remind open play stop update undo buy sell confirm
+		start begin book schedule make save move delay reschedule postpone
 	);
 	my $flat = lc(defined $text ? "$text" : '');
 	$flat =~ s/[^a-z0-9\s]//g;

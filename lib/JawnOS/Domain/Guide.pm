@@ -2281,8 +2281,12 @@ my $GUIDE_FAST_MARGIN = 0.25;
 
 sub _guide_write_intent {
 	my ($text) = @_;
+	# A write verb keeps the write tools in the question-scoped prompt. "start
+	# an appointment" is create's own word: without it the prompt dropped
+	# create/remind/update and the model answered the request with help prose.
 	my %write = map { $_ => 1 } qw(
 		add create set delete remove pay send remind open play stop update undo buy sell confirm
+		start begin book schedule make save move delay reschedule postpone
 	);
 	my $flat = lc(defined $text ? "$text" : '');
 	$flat =~ s/[^a-z0-9\s]//g;
