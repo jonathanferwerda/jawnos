@@ -120,4 +120,19 @@ my @docs = (
 	is($scope->{'app'}, 'budget', 'and names Accounting');
 }
 
+# ---------------------------------------------------------------- the PDL backend
+{
+	my $q = subs::semantic_query('i sold a tablet for 275 and paid no tax', {
+		path => $index_path, limit => 3, backend => 'pure' });
+	if (subs::semantic_pdl_available()) {
+		my $pdl = subs::semantic_query('i sold a tablet for 275 and paid no tax', {
+			path => $index_path, limit => 3, backend => 'pdl' });
+		is($pdl->{'backend'}, 'pdl', 'the PDL backend runs');
+		is($pdl->{'matches'}[0]{'id'}, $q->{'matches'}[0]{'id'}, 'and agrees with the pure backend');
+	}
+	else {
+		pass('PDL is not installed; the pure backend is the tested one');
+	}
+}
+
 done_testing();

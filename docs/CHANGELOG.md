@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5280 - Semantic: fix the PDL backend and cache its matrices
 - v0.1.5279 - Close the doctor coat: scrubs run under both panels to the edges
 - v0.1.5278 - display: move the wallpaper painter and printer common into a swappable chunk
 - v0.1.5277 - display app: one device dropdown, three pills (Wallpaper, Screensaver, Accessibility)

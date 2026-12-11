@@ -58,7 +58,7 @@ my %SEMANTIC_SYNONYM = (
 sub semantic_pdl_available {
 	return $HAVE_PDL ? 1 : 0 if $PDL_CHECKED;
 	$PDL_CHECKED = 1;
-	$HAVE_PDL = eval { require PDL; require PDL::Core; 1 } ? 1 : 0;
+	$HAVE_PDL = eval { require PDL; PDL->import; 1 } ? 1 : 0;
 	return $HAVE_PDL ? 1 : 0;
 }
 
@@ -416,10 +416,11 @@ sub semantic_query {
 	if ($model_backend) {
 		if (($want eq '' || $want eq 'pdl') && &semantic_pdl_available()) {
 			$backend = eval {
-				my $matrix = PDL::Core::pdl([ map { $_->{'vector'} } @{ $index->{'docs'} } ]);
-				my $vector = PDL::Core::pdl(\@query);
+				my $matrix = $index->{'__pdl'}{'model'};
+				$matrix = $index->{'__pdl'}{'model'} = pdl([ map { $_->{'vector'} } @{ $index->{'docs'} } ]) unless defined $matrix;
+				my $vector = pdl([ map { [$_] } @query ]);
 				@scores = ($matrix x $vector)->list;
-				'ollama+pdl';
+				'ollama';
 			} || 'ollama';
 		}
 		unless (@scores == @{ $index->{'docs'} }) {
@@ -432,13 +433,15 @@ sub semantic_query {
 		my (@head_scores, @body_scores);
 		if (($want eq '' || $want eq 'pdl') && &semantic_pdl_available()) {
 			$backend = eval {
-				my $head_matrix = PDL::Core::pdl([ map { $_->{'head'} } @{ $index->{'docs'} } ]);
-				my $body_matrix = PDL::Core::pdl([ map { $_->{'body'} } @{ $index->{'docs'} } ]);
-				my $vector = PDL::Core::pdl(\@query);
+				my $head_matrix = $index->{'__pdl'}{'head'};
+				$head_matrix = $index->{'__pdl'}{'head'} = pdl([ map { $_->{'head'} } @{ $index->{'docs'} } ]) unless defined $head_matrix;
+				my $body_matrix = $index->{'__pdl'}{'body'};
+				$body_matrix = $index->{'__pdl'}{'body'} = pdl([ map { $_->{'body'} } @{ $index->{'docs'} } ]) unless defined $body_matrix;
+				my $vector = pdl([ map { [$_] } @query ]);
 				@head_scores = ($head_matrix x $vector)->list;
 				@body_scores = ($body_matrix x $vector)->list;
 				'pdl';
-			} || 'pure';
+			} || do { 'pure' };
 		}
 		unless (@head_scores == @{ $index->{'docs'} } && @body_scores == @{ $index->{'docs'} }) {
 			@head_scores = ();

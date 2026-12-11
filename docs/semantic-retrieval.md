@@ -59,8 +59,16 @@ fallback; `voice_funnel_scope` does not care which one produced the index.
 
 The backend is PDL when it is installed and a pure-Perl loop otherwise. PDL does
 the document matrix × query vector product; the fallback does the same
-arithmetic. Install it with `cpanm PDL`; `scripts/jawnos_deps.pl --freshness`
-reports it as a capability (never fatal).
+arithmetic. Install it with `cpanm PDL` into the `~/perl5` local::lib the
+launcher already exports; `scripts/jawnos_deps.pl --freshness` reports it as a
+capability (never fatal). The PDL matrices are built on the first query and
+cached in the loaded index, so later queries reuse them.
+
+**PDL does not change the ranking.** It swaps the cosine arithmetic, not the
+vectors or the scope; a model embedding is what improves understanding. On the
+dev box's 104-topic × 512-dimension hashed index, the pure loop measured about
+11 ms/query and the cached PDL path about 1.3 ms/query. The win grows with the
+catalogue and vector width; at the current size either is fast enough.
 
 The index carries `version`, `dim`, `backend` and `source_hash`. Bump
 `$SEMANTIC_VERSION` when the hashing or vector meaning changes; an old file is
