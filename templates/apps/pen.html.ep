@@ -8,6 +8,19 @@
     the shared sender and the socket which section the window is. %>
 <% no warnings 'uninitialized'; %>
 <style>
+	/* The Pen window is the container now, not a strip above it: #mail fills
+	   the window contents, the conversation (and, when the hamburger opens it,
+	   the sidebar) fills #mail and scrolls inside it, and the hamburger sits
+	   inside the window at its top-left corner rather than in a header row
+	   with a title the window frame already carries. Scoped to the Pen window
+	   so the shared conversation partial keeps the Mailbox umbrella's sizing.
+	   The !important heights beat the partial's inline 89%/87% (the mailbox
+	   list yields its height to the composer instead of pushing it out). */
+	.wind[app="pen"] #mail { position:relative; height:100%; box-sizing:border-box; overflow:hidden; }
+	.wind[app="pen"] #mail_hamburger { position:absolute; top:6px; left:6px; z-index:6; }
+	.wind[app="pen"] #conversation { height:100% !important; box-sizing:border-box; display:flex; flex-direction:column; }
+	.wind[app="pen"] #mailbox { flex:1 1 auto; height:auto !important; min-height:0; box-sizing:border-box; padding-top:44px; }
+	.wind[app="pen"] #mail_sidebar { height:100% !important; box-sizing:border-box; padding-top:44px; }
 	.mailbox_message[ephemeral="yes"] > span { border-style: dashed; }
 	/* a room character's animated face / a crest photo at the head of their pill (the chat shell carries the same rules in chat.css) */
 	#mail .sender_picture { display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; margin-right:5px; border-radius:50%; overflow:hidden; vertical-align:middle; background:var(--panel); border:1px solid var(--line); }
@@ -16,7 +29,6 @@
 </style>
 <div id="mail" style="width:100%;background-color:var(--window,var(--panel));color:var(--ink);">
 	<img src="<%= &subs::icon_for('/images/make believe/burger.png') %>" hint="Menu" class="little_thumb hover" id="mail_hamburger">
-	<span style="font-size:20px;"><%= $main_title %></span>
 	<%# the section marker sendIt and mailAddressGrabber read: this window is the
 	    pen, whatever the umbrella's switcher was last left on %>
 	<span class="mail_subsection active" section="pen" style="display:none;"></span>

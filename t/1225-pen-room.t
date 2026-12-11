@@ -705,6 +705,11 @@ my $room = $conversations->{'room-a'};
 
 	my $pen_tpl = read_file("$root/templates/apps/pen.html.ep");
 	like($pen_tpl, qr/penRoomInitialise/, 'a fresh Pen window picks up running state');
+	unlike($pen_tpl, qr/font-size:20px/, 'no Pen label strip sits above the conversation (the window frame carries the title)');
+	like($pen_tpl, qr/\.wind\[app="pen"\] #mail_hamburger \{ position:absolute/, 'the hamburger sits inside the containing window, not in a header row');
+	like($pen_tpl, qr/\.wind\[app="pen"\] #mail \{ position:relative; height:100%/, 'the Pen mail fills the window contents');
+	like($pen_tpl, qr/\.wind\[app="pen"\] #conversation \{ height:100% !important/, 'and the conversation fills it rather than the partials 89 percent');
+	like($pen_tpl, qr/\.wind\[app="pen"\] #mail_sidebar \{ height:100% !important/, 'and the sidebar is the window height, scrolling inside it');
 	unlike($pen_tpl, qr/background-color:pink/, 'and the Pen shell follows the theme, not pink');
 	like($pen_tpl, qr/var\(--window/, 'on the theme\'s window colour');
 

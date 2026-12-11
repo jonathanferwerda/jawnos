@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5339 - Pen: drop the label strip, hamburger inside the window, content fits
 - v0.1.5338 - Coding agent: finish tests, help, jawncode and docs in one change
 - v0.1.5337 - Appointment windows: a press or tab mirror refreshes the open copy
 - v0.1.5336 - Folders: a bare refresh reuses an on-screen instance instead of minting one
