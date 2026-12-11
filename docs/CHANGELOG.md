@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5257 - Misc Texture: retire sandglass
 - v0.1.5256 - icons: second pass — neon vivid again, audit-all glyph redraws, regenerate
 - icons: second-pass 32px re-audit, redraw still-failing glyphs (set F)
 - icons (glyphs-e): audit 56 glyphs at 48/32px, redraw 12 for small-size legibility

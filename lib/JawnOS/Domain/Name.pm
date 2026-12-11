@@ -1265,7 +1265,10 @@ sub texture_name {
 		$value = &misc_setting('texture') unless defined $value && length $value;
 	}
 	$value = 'round' if defined $value && $value eq 'plain';
-	$value = 'soft' unless defined $value && length $value;
+	# a stored material the roster no longer carries (sandglass was retired)
+	# falls back to the house default, on the server as on the canvas, rather
+	# than naming a material no stylesheet dresses any more
+	$value = 'soft' unless defined $value && length $value && grep { $_ eq $value } @gb::textures;
 	return $value;
 }
 

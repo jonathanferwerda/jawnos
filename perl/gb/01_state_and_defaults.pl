@@ -291,4 +291,4 @@ our %cursor_hotspots = (
 	'nesw-resize'  => '16 16',
 	'nwse-resize'  => '16 16',
 );
-our @textures = qw/classic round soft sandglass glass paper fabric wood metal/;
+our @textures = qw/classic round soft glass paper fabric wood metal/;

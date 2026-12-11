@@ -7,7 +7,7 @@
 # A theme is paint plus dressing, and the material is part of the dressing:
 # paper and wood wear a warm cream/brown tint over whatever colour sits
 # beneath them, fabric and metal a cool blue-grey cast, and soft, glass,
-# sandglass, plain and round are clear - they take the colour of the scheme
+# plain and round are clear - they take the colour of the scheme
 # underneath. Warm fibres over a saturated teal, green, blue or indigo scheme
 # yellow and muddy it; a blue-grey cast over a saturated amber or rose scheme
 # fights it. This audit reads the preset themes and their colour schemes the
@@ -35,7 +35,7 @@ theme_texture_audit.pl - theme textures against their colours (read-only)
 
 Prints each preset theme with its scheme, accent hue, material and family,
 and whether the material's tint sits well on that paint. Warm materials are
-paper and wood, cool-cast ones fabric and metal, and soft, glass, sandglass,
+paper and wood, cool-cast ones fabric and metal, and soft, glass,
 plain and round are clear and go with any scheme. Exits 1 if any preset
 clashes. --json prints the same report as a JSON structure. Writes nothing.
 USAGE
@@ -54,7 +54,6 @@ my %family = (
 	metal     => 'coolcast',
 	soft      => 'clear',
 	glass     => 'clear',
-	sandglass => 'clear',
 	classic   => 'clear',
 	round     => 'clear',
 );

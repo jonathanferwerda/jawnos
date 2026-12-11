@@ -58,7 +58,7 @@ function jawnosTextureTint(base, colour, amount) {
 // anything under soft's bare sheen. The plate fades at its ends, so the pill
 // keeps its material everywhere the name is not.
 function jawnosTextureLabelScrim(kind) {
-	var scrims = { fabric: 0.44, wood: 0.36, metal: 0.34, sandglass: 0.32, paper: 0.30, glass: 0.16, soft: 0.10 };
+	var scrims = { fabric: 0.44, wood: 0.36, metal: 0.34, paper: 0.30, glass: 0.16, soft: 0.10 };
 	return (kind in scrims) ? scrims[kind] : 0.30;
 }
 

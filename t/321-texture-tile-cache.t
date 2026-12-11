@@ -45,7 +45,7 @@ ok($canvas_at > $guard_at, 'that question is asked before a canvas is built');
 # the list is written as a map of names, so read the names themselves
 my ($map) = $js =~ /var jawnosTextureTileKinds = \{([^}]*)\};/s;
 my @named = sort(($map // '') =~ /([a-z]+)\s*:\s*1/g);
-is_deeply(\@named, [qw(fabric glass metal paper sandglass wood)],
+is_deeply(\@named, [qw(fabric glass metal paper wood)],
 	'the materials with a grain tile are named once');
 
 my @built = sort(($fn =~ /kind === '([a-z]+)'/g));

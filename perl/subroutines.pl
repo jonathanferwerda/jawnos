@@ -524,8 +524,7 @@ our %theme_presets = (
 	},
 	jawnfish => {
 		name => 'Jawnfish', scheme => 'Teal',
-		# frosted sea glass over teal, for the jellyfish water it wears
-		icon_set => 'pastel', texture => 'sandglass',
+		icon_set => 'pastel', texture => 'soft',
 		cursor_set => 'pastel',
 		wallpaper => 'landscape:underwater-02-jellyfish-greece.jpg',
 		font => 'Cantarell, system-ui, sans-serif', corner => 16,
@@ -554,8 +553,8 @@ our %theme_presets = (
 	},
 	mint => {
 		name => 'Mint', scheme => 'Green',
-		# frosted glass, not paper: warm brown fibres yellowed the cool greens
-		icon_set => 'gnome', texture => 'sandglass',
+		# woven linen, not paper: warm brown fibres yellowed the cool greens
+		icon_set => 'gnome', texture => 'fabric',
 		cursor_set => 'outline',
 		wallpaper => 'landscape:paintings-04-dutch-summer.jpg',
 		font => 'Noto Sans, system-ui, sans-serif', corner => 10,
@@ -603,11 +602,11 @@ our %theme_presets = (
 		wallpaper => 'landscape:15-half-dome.jpg',
 		font => 'Noto Sans, system-ui, sans-serif', corner => 16,
 	},
-	# Phosphor green, a monospace face, a CRT grain and square corners: the
+	# Phosphor green, a monospace face, CRT glass and square corners: the
 	# dressing a terminal-dweller reaches for.
 	geek => {
 		name => 'Geek', scheme => 'Geek Dark',
-		icon_set => 'neon', texture => 'sandglass',
+		icon_set => 'neon', texture => 'glass',
 		cursor_set => 'mono',
 		wallpaper => 'landscape:technology-06-science-engineering.jpg',
 		font => 'JetBrains Mono, Courier New, monospace', corner => 2,

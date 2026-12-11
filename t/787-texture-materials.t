@@ -1,4 +1,4 @@
-# tests-for: public/css/universal.css public/js/manager/texture.js public/js/manager/texture/01_clothesline_label.js
+# tests-for: public/css/universal.css public/js/manager/texture.js public/js/manager/texture/01_clothesline_label.js lib/JawnOS/Domain/Name.pm
 # covers:    every Misc -> Texture material is dressed in both renderers. The
 #            CSS stack in universal.css paints buttons and surfaces; the canvas
 #            tiles in texture.js paint the clothesline and the canvas printers.
@@ -51,8 +51,16 @@ sub top_level_commas {
 my $state = slurp("$root/perl/gb/01_state_and_defaults.pl");
 my ($roster) = $state =~ /our \@textures = qw\/([^\/]*)\//;
 my @textures = split /\s+/, ($roster // '');
-is_deeply(\@textures, [qw(classic round soft sandglass glass paper fabric wood metal)],
-	'the texture roster is the nine known materials');
+is_deeply(\@textures, [qw(classic round soft glass paper fabric wood metal)],
+	'the texture roster is the eight known materials (sandglass was retired)');
+
+# a desk still storing the retired material falls back to soft on the server,
+# matching the canvas, instead of naming a material nothing dresses
+my $name_pm = slurp("$root/lib/JawnOS/Domain/Name.pm");
+like($name_pm, qr/\$value = 'soft' unless defined \$value && length \$value && grep \{ \$_ eq \$value \} \@gb::textures/,
+	'a stored material off the roster falls back to soft in texture_name');
+unlike($css, qr/data-texture="sandglass"/, 'no stylesheet dresses the retired sandglass');
+unlike($js, qr/'sandglass'/, 'the canvas no longer names sandglass');
 
 # --- every material has a coherent CSS stack --------------------------------
 
@@ -101,19 +109,15 @@ like($stack{paper} // '', qr/repeating-linear-gradient\(62deg,/,
 	'paper fibres cross the sheet diagonally');
 like($stack{paper} // '', qr/radial-gradient\(ellipse 92% 82% at 50% 45%, transparent 55%,/,
 	'paper ages toward its edges like a sheet');
-like($stack{sandglass} // '', qr/radial-gradient\(ellipse 55% 40% at 30% 18%,/,
-	'sandglass clouds over its crystals');
 like($stack{metal} // '', qr/repeating-linear-gradient\(90deg, rgba\(255,255,255,\.045\)/,
 	'metal brushes across the grain as well as along it');
 like($stack{metal} // '', qr/linear-gradient\(180deg, rgba\(255,255,255,\.42\)/,
 	'metal keeps its broad polished band');
-ok(scalar(top_level_commas(($stack{sandglass} // '') =~ /--jawnos-texture:\s*(.+?);\s*\n\t--jawnos-texture-size:/s ? $1 : '')) >= 5,
-	'sandglass scatters its crystals through the tile');
 ok(scalar(top_level_commas(($stack{fabric} // '') =~ /--jawnos-texture:\s*(.+?);\s*\n\t--jawnos-texture-size:/s ? $1 : '')) >= 4,
 	'fabric weaves warp, weft and a slub yarn');
 
 # a light and a dark rim for every dressed material but the house default
-foreach my $name (qw(sandglass glass paper fabric wood metal)) {
+foreach my $name (qw(glass paper fabric wood metal)) {
 	my $edges = () = $css =~ /data-texture="$name"[^{]*\{[^}]*--jawnos-texture-edge:/g;
 	ok($edges >= 2, "$name has both a light and a dark edge");
 }
@@ -160,7 +164,7 @@ JS
 	ok(defined $defs && defined $fn, 'the canvas tile cache and builder are found');
 	my $harness = $stub . ($defs // '') . ($fn // '') . <<'JS';
 var out = { tiles: {} };
-['sandglass', 'glass', 'paper', 'fabric', 'wood', 'metal'].forEach(function (k) {
+['glass', 'paper', 'fabric', 'wood', 'metal'].forEach(function (k) {
 	var a = jawnosTextureTile(k, false);
 	var b = jawnosTextureTile(k, true);
 	out.tiles[k] = {
@@ -184,7 +188,7 @@ JS
 	my $json = `$node "$file" 2>&1`;
 	is($?, 0, 'every tile builder runs against a stub document') or diag($json);
 	my $r = eval { decode_json($json) } || {};
-	foreach my $k (qw(sandglass glass paper fabric wood metal)) {
+	foreach my $k (qw(glass paper fabric wood metal)) {
 		ok($r->{tiles}{$k}{built}, "the $k canvas tile builds in light and dark")
 			or diag($json);
 		ok($r->{tiles}{$k}{cached}, "the $k canvas tile is cached");
@@ -193,7 +197,7 @@ JS
 		'the wood canvas tile is plank-sized, so knots do not spot every pill')
 		or diag($json);
 	ok($r->{bare}, 'classic, round and soft build no canvas tile');
-	is($r->{created}, 12, 'twelve tiles are built once: six materials, light and dark');
+	is($r->{created}, 10, 'ten tiles are built once: five materials, light and dark');
 }
 else {
 	diag('node is not installed; the canvas tile check is skipped');

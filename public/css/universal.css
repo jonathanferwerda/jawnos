@@ -713,40 +713,6 @@ body.dark_theme[data-texture="soft"] {
 		radial-gradient(120% 90% at 50% 0%, rgba(255,255,255,.05), transparent 55%);
 	--jawnos-texture-shadow: 0 1px 2px rgba(0,0,0,.25), 0 6px 16px -8px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.14);
 }
-body[data-texture="sandglass"] {
-	/* Frosted glass: a milky wash over fine light-and-dark crystals scattered
-	   through one tile at irregular places, so it reads as sandblasting
-	   rather than a dotted grid. */
-	--jawnos-texture:
-		linear-gradient(180deg, rgba(255,255,255,.34), rgba(255,255,255,.06) 42%, rgba(0,0,0,.12)),
-		radial-gradient(ellipse 55% 40% at 30% 18%, rgba(255,255,255,.13), transparent 70%),
-		radial-gradient(circle at 14% 22%, rgba(255,255,255,.14) 0 1px, transparent 1.5px),
-		radial-gradient(circle at 58% 12%, rgba(0,0,0,.05) 0 1px, transparent 1.5px),
-		radial-gradient(circle at 82% 44%, rgba(255,255,255,.12) 0 1px, transparent 1.5px),
-		radial-gradient(circle at 30% 66%, rgba(0,0,0,.045) 0 1px, transparent 1.5px),
-		radial-gradient(circle at 66% 84%, rgba(255,255,255,.13) 0 1px, transparent 1.5px),
-		radial-gradient(circle at 8% 90%, rgba(255,255,255,.10) 0 1px, transparent 1.5px);
-	--jawnos-texture-size: 100% 100%, 100% 100%, 26px 26px, 26px 26px, 26px 26px, 26px 26px, 26px 26px, 26px 26px;
-	--jawnos-texture-repeat: repeat;
-	--jawnos-texture-blend: normal, normal, normal, normal, normal, normal, normal, normal;
-	--jawnos-texture-edge: rgba(255,255,255,.38);
-	--jawnos-texture-shadow: 0 3px 10px rgba(0,0,0,.36), inset 0 1px 0 rgba(255,255,255,.35), inset 0 -1px 0 rgba(0,0,0,.18);
-}
-body[data-texture="sandglass"]:not(.dark_theme) {
-	--jawnos-texture-edge: rgba(0,0,0,.26);
-	--jawnos-texture-shadow: 0 2px 7px rgba(0,0,0,.18), inset 0 1px 0 rgba(255,255,255,.60), inset 0 -1px 0 rgba(0,0,0,.10);
-}
-body.dark_theme[data-texture="sandglass"] {
-	--jawnos-texture:
-		linear-gradient(180deg, rgba(255,255,255,.22), rgba(255,255,255,.04) 42%, rgba(0,0,0,.22)),
-		radial-gradient(ellipse 55% 40% at 30% 18%, rgba(255,255,255,.09), transparent 70%),
-		radial-gradient(circle at 14% 22%, rgba(255,255,255,.18) 0 1px, transparent 1.5px),
-		radial-gradient(circle at 58% 12%, rgba(255,255,255,.10) 0 1px, transparent 1.5px),
-		radial-gradient(circle at 82% 44%, rgba(255,255,255,.15) 0 1px, transparent 1.5px),
-		radial-gradient(circle at 30% 66%, rgba(255,255,255,.09) 0 1px, transparent 1.5px),
-		radial-gradient(circle at 66% 84%, rgba(255,255,255,.16) 0 1px, transparent 1.5px),
-		radial-gradient(circle at 8% 90%, rgba(255,255,255,.12) 0 1px, transparent 1.5px);
-}
 body[data-texture="glass"] {
 	/* Clear glass: the vertical gloss, a diagonal pane of light crossing it and
 	   a bright refractive rim on the sides. The diagonal reads at button size

@@ -13,7 +13,7 @@
 // it looked before the pills and materials (the clothesline's original solid
 // rounded tile); round is the solid rounded pill that used to be called plain.
 
-var jawnosTextureNames = [ 'classic', 'round', 'soft', 'sandglass', 'glass', 'paper', 'fabric', 'wood', 'metal' ];
+var jawnosTextureNames = [ 'classic', 'round', 'soft', 'glass', 'paper', 'fabric', 'wood', 'metal' ];
 // 'plain' was the solid rounded pill's old internal name: read it as round so a
 // desk that had chosen it keeps the same look now that Plain means the original.
 function jawnosTextureName(value) {
@@ -82,7 +82,7 @@ function jawnosButtonBorderColour() {
 // the ones named here; a material added to one belongs in the other, and
 // t/321-texture-tile-cache.t pins the two together.
 var jawnosTextureTiles = {};
-var jawnosTextureTileKinds = { sandglass: 1, glass: 1, paper: 1, fabric: 1, wood: 1, metal: 1 };
+var jawnosTextureTileKinds = { glass: 1, paper: 1, fabric: 1, wood: 1, metal: 1 };
 function jawnosTextureTile(kind, dark) {
 	var key = kind + (dark ? ':dark' : ':light');
 	if (key in jawnosTextureTiles) { return jawnosTextureTiles[key]; }
@@ -96,23 +96,7 @@ function jawnosTextureTile(kind, dark) {
 	var x;
 	var img;
 	var i;
-	if (kind === 'sandglass') {
-		// frosted grain: a greyed field at a readable alpha, with the odd bright
-		// or dark crystal catching the light, instead of a uniform fog
-		c.width = c.height = 64;
-		x = c.getContext('2d');
-		img = x.createImageData(64, 64);
-		for (i = 0; i < img.data.length; i += 4) {
-			var v = 150 + Math.floor(Math.random() * 70) - 35;
-			var sparkle = Math.random();
-			if (sparkle < 0.05) { v = 245; }
-			else if (sparkle < 0.08) { v = 60; }
-			img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
-			img.data[i + 3] = sparkle < 0.08 ? 52 : 26;
-		}
-		x.putImageData(img, 0, 0);
-	}
-	else if (kind === 'glass') {
+	if (kind === 'glass') {
 		// a repeating specular band: the printers have no single bounding box to
 		// build a shape-wide gloss from, so a small lit tile carries the shine onto
 		// dots, bands and rings
@@ -334,7 +318,6 @@ function jawnosTextureFillCircle(ctx, x, y, r, colour, dark) {
 
 function jawnosTextureBase(kind, dark) {
 	if (kind === 'soft') { return dark ? 'rgba(40,44,50,0.55)' : 'rgba(255,255,255,0.82)'; }
-	if (kind === 'sandglass') { return dark ? 'rgba(52,58,66,0.58)' : 'rgba(255,255,255,0.64)'; }
 	if (kind === 'glass') { return dark ? 'rgba(190,215,240,0.20)' : 'rgba(255,255,255,0.38)'; }
 	if (kind === 'paper') { return dark ? 'rgba(118,104,82,0.74)' : 'rgba(250,244,228,0.92)'; }
 	if (kind === 'fabric') { return dark ? 'rgba(70,74,82,0.70)' : 'rgba(243,243,240,0.86)'; }
@@ -347,7 +330,7 @@ function jawnosTextureSheen(ctx, kind, dark, x, y, w, h) {
 	var g = ctx.createLinearGradient(0, y, 0, y + h);
 	if (kind === 'soft') {
 		// one breath of light along the top and a hairline shade at the foot: the
-		// Deepjawn/Jawnfish register, without the glass or sandglass gloss
+		// Deepjawn/Jawnfish register, without the glass gloss
 		g.addColorStop(0, dark ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.42)');
 		g.addColorStop(0.42, 'rgba(255,255,255,0)');
 		g.addColorStop(0.58, 'rgba(0,0,0,0)');
@@ -527,7 +510,7 @@ function jawnosTexturePill(ctx, x, y, w, h, colour, dark) {
 	// weave is eight pixels a thread against sixteen-pixel lettering); the
 	// material still reads at the pill's edges and in its sheen and rim, and
 	// the label printer lays its own calm plate behind the name besides
-	var grain_intensity = { fabric: 0.5, wood: 0.72, metal: 0.72, paper: 0.8, sandglass: 0.85 }[kind];
+	var grain_intensity = { fabric: 0.5, wood: 0.72, metal: 0.72, paper: 0.8 }[kind];
 	jawnosTextureGrain(ctx, kind, dark, grain_intensity == null ? 1 : grain_intensity);
 	jawnosTextureSheen(ctx, kind, dark, x, y, w, h);
 	ctx.beginPath();

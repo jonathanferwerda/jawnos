@@ -6,7 +6,6 @@ our %texture_labels = (
 	classic => 'Plain',
 	round   => 'Round',
 	soft    => 'Soft',
-	sandglass => 'Sandglass',
 	glass   => 'Glass',
 	paper   => 'Paper',
 	fabric  => 'Fabric',

@@ -31,12 +31,14 @@ ok(ref $report->{themes} eq 'ARRAY' && scalar @{ $report->{themes} } >= 15,
 my %by_slug = map { $_->{slug} => $_ } @{ $report->{themes} // [] };
 
 # the pairings the audit settled, and why they belong together
-is($by_slug{mint}{texture}, 'sandglass',
-	'Mint wears frosted glass, not the warm paper that yellowed its greens');
+is($by_slug{mint}{texture}, 'fabric',
+	'Mint wears woven linen, not the warm paper that yellowed its greens');
 is($by_slug{mocha}{texture}, 'wood',
 	'Mocha wears timber, whose warm grain belongs to its coffee colours');
-is($by_slug{jawnfish}{texture}, 'sandglass',
-	'Jawnfish wears frosted sea glass over its teal water');
+is($by_slug{jawnfish}{texture}, 'soft',
+	'Jawnfish wears the calm soft pane over its teal water');
+is($by_slug{geek}{texture}, 'glass',
+	'Geek wears CRT glass over its phosphor green');
 is($by_slug{jawndows}{texture}, 'glass',
 	'Jawndows wears clear glass, in the Aero spirit');
 
