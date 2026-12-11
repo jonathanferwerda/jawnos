@@ -234,9 +234,20 @@ sub voice_funnel_scope_for($id, $opts = {}) {
 
 sub voice_funnel_scope($text) {
 	my @c = &voice_funnel_match($text);
-	return { ok => 0, candidates => [] } unless @c;
+	# The lexical matcher is precise when the words overlap a topic. When they do
+	# not, the local vector index is the fallback the audit asked for; it is
+	# deterministic and a no-op until scripts/semantic_index.pl --build has run.
+	if (!@c) {
+		my $sem = eval { &subs::semantic_scope($text) };
+		return $sem if ref $sem eq 'HASH' && $sem->{'ok'};
+		return { ok => 0, candidates => [] };
+	}
 	my $top = $c[0];
-	return { ok => 0, candidates => \@c } unless $top->{'score'} >= 12;
+	if ($top->{'score'} < 12) {
+		my $sem = eval { &subs::semantic_scope($text) };
+		return $sem if ref $sem eq 'HASH' && $sem->{'ok'};
+		return { ok => 0, candidates => \@c };
+	}
 	my $second = @c > 1 ? $c[1]->{'score'} : 0;
 	# A near tie is exactly what the router agent is for: the deterministic
 	# matcher knows two pages are plausible, so it must not guess. A tie between
@@ -263,6 +274,11 @@ sub voice_funnel_scope($text) {
 				score => $top->{'score'}, why => 'match',
 			});
 		}
+		# A tie between different apps is where the semantic view can break it:
+		# the help words alone cannot, but the vector index may place one page
+		# clearly first. If it does not, the router still gets the old answer.
+		my $sem = eval { &subs::semantic_scope($text) };
+		return $sem if ref $sem eq 'HASH' && $sem->{'ok'};
 		return { ok => 0, candidates => \@c, ambiguous => 1 };
 	}
 	return &voice_funnel_scope_for($top->{'id'}, {

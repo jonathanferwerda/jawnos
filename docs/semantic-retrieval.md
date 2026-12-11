@@ -1,0 +1,53 @@
+# Semantic retrieval (the local help index)
+
+The Guide's lexical matcher (`lib/JawnOS/Domain/VoiceFunnel.pm`) is precise when
+the person's words overlap a help topic and silent when they paraphrase. The
+semantic index is the fallback: every help topic becomes a weighted bag of words,
+hashed into a fixed-width vector, and a query is ranked by cosine.
+
+It is **classic vector-space retrieval, not a neural embedding**. There is no
+model call, no network and no sync: the index is derived from the same help
+catalogue the lexical matcher reads, so it cannot hold a second copy of the help
+prose.
+
+## Build and inspect
+
+```sh
+perl scripts/semantic_index.pl --build          # write run/semantic_index.json
+perl scripts/semantic_index.pl --if-stale       # rebuild only when help text changed
+perl scripts/semantic_index.pl --report         # count, width, source hash, staleness
+perl scripts/semantic_index.pl --query "i sold a tablet for 275 and paid no tax"
+perl scripts/semantic_index.pl --query "..." --scope
+```
+
+The index is machine-local and gitignored. A missing index is not an error: the
+Guide keeps its lexical answer until a build runs. `--if-stale` is the intended
+hook for a slow-loop tick or a post-update step.
+
+## Where it is used
+
+`voice_funnel_scope` falls back to `subs::semantic_scope` when the lexical match
+is empty, below its confidence floor, or tied between different apps. The Guide
+act path and the voice both call `voice_funnel_scope`, so both get the same
+scope. The app-action selection is separate (`help::action_apps_for`): the
+question's intent and the ledger-write shape (`help::ledger_write_intent`) add
+the app whose action was asked for.
+
+## PDL
+
+The backend is PDL when it is installed and a pure-Perl loop otherwise. PDL does
+the document matrix × query vector product; the fallback does the same
+arithmetic. Install it with `cpanm PDL`; `scripts/jawnos_deps.pl --freshness`
+reports it as a capability (never fatal).
+
+The index carries `version`, `dim`, `backend` and `source_hash`. Bump
+`$SEMANTIC_VERSION` when the hashing or vector meaning changes; an old file is
+then ignored rather than read with the wrong meaning.
+
+## Next step
+
+The `hashed` backend is deterministic and free. A model embedding (for example
+`nomic-embed-text` through the existing provider settings) can be added as a
+second backend: store the same `docs`/`idf` shape with `backend => 'ollama'` and
+the model name, and let the query use the stored backend. Keep the hashed
+backend as the offline fallback.

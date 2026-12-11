@@ -361,6 +361,12 @@ my @capabilities = (
 		check    => sub { perl_kdf('scrypt') },
 		fallback => 'PBKDF2 at 600k',
 	},
+	{
+		id       => 'pdl',
+		label    => 'PDL vector math (semantic retrieval)',
+		check    => sub { eval { require PDL; 1 } ? 1 : 0 },
+		fallback => 'pure-Perl cosine',
+	},
 );
 
 	sub perl_kdf {
