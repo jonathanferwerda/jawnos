@@ -29,16 +29,29 @@
 var mixer = {};
 var studio;
 
-// One window per copy. A Studio desk may hold several Studio windows, but there
-// is still ONE studio: one AudioContext and device, one shared `mixer` (its
-// song, channel graphs and transport), and one server-side transport. What a
-// window owns is its view - the channel and take it has selected, the transport
-// display it shows, the Media sheet, and its scroll place - keyed by the `.wind`
-// id. Pressing a window publishes its view to the shared mixer, so the single
-// engine follows the window in front rather than two engines fighting.
+// Every Studio window is its OWN session. Its song (`mixer`), transport, channel
+// graphs and take list live in a slot keyed by the `.wind` id (`studioWindows`),
+// and opening a second window builds a second song rather than replacing the
+// first. Only the audio device is shared: one AudioContext, one output bus, the
+// sample/library catalogs. The globals `mixer`, `studioAudio`, `studioSongCache`,
+// `studioSelectedChannel` and `studioSelectedTake` are the pointers to the
+// window in FRONT - the code deep in the DSP reads them, so pressing a window
+// makes the one engine follow that window. A window in the back keeps its song,
+// graphs and view untouched; its transport is stopped while it is not in front
+// (one engine, serialised) and its playhead is kept, so starting it again picks
+// up where it left off. The server record is still one song per save: each window
+// has its own in-memory song and uuid and only an explicit Save writes the record
+// for that window, so two windows cannot overwrite each other until one
+// deliberately saves.
 var studioWindows = {};
 var studioWindowSeeded = false;
 var studioWindowCurrent = '';
+var studioActiveWindow = '';
+
+// The device and output bus shared by every Studio window. `studioContext()`
+// creates them once; each window's `studioAudio` object points at them and owns
+// only its own channel graphs and scheduled sources.
+var studioShared = { ctx: null, master: null, masterAnalyser: null, masterChain: null };
 
 function studioNewState() {
 	return {
@@ -47,7 +60,11 @@ function studioNewState() {
 		selectedTake: null,
 		display: 'time',
 		mediaOpen: false,
-		scroll: 0
+		scroll: 0,
+		mixer: null,
+		audio: null,
+		songCache: null,
+		songWrite: 0
 	};
 }
 
@@ -134,16 +151,84 @@ function studioWindowBind(win) {
 	return w;
 }
 
-// The window's view follows the pointer: the shared mixer (and the code deep in
-// the DSP that reads `studioSelectedChannel`/`studioSelectedTake`) answers for
-// the window in front, while each window keeps its own copy in its slot.
+// One window's live audio objects: its channel graphs, scheduled sources and
+// transport segments. The device (`ctx`) and the output bus (`master`, the
+// analyser and the mastering chain after it) are the shared ones, so a window's
+// racks feed the same speakers. Call `studioContext()` first if you need them
+// created.
+function studioAudioNew() {
+	return {
+		ctx: (typeof studioShared !== 'undefined') ? studioShared.ctx : null,
+		master: (typeof studioShared !== 'undefined') ? studioShared.master : null,
+		masterAnalyser: (typeof studioShared !== 'undefined') ? studioShared.masterAnalyser : null,
+		masterChain: (typeof studioShared !== 'undefined') ? studioShared.masterChain : null,
+		channels: {}, sources: [], lookahead: (typeof studioAudio !== 'undefined' && studioAudio.lookahead) ? studioAudio.lookahead : 2.0,
+		clickStep: (typeof studioAudio !== 'undefined' && studioAudio.clickStep) ? studioAudio.clickStep : 2.0,
+		chunk: 1.0, playSeg: null, schedSeg: null, clickSeg: null, clickKey: null,
+		engineLatency: (typeof studioAudio !== 'undefined' && studioAudio.engineLatency) ? studioAudio.engineLatency : 0
+	};
+}
+
+// Remember the live view (the globals the DSP reads) in a window's slot.
+function studioWindowRemember(id) {
+	var st = studioWindows[String(id || '')];
+	if (!st) { return st; }
+	if (typeof studioSelectedChannel !== 'undefined') { st.selectedChannel = studioSelectedChannel; }
+	if (typeof studioSelectedTake !== 'undefined') { st.selectedTake = studioSelectedTake; }
+	if (mixer && mixer.time && mixer.time.display) { st.display = mixer.time.display; }
+	if (typeof studioSongCache !== 'undefined') { st.songCache = studioSongCache; }
+	if (typeof studioAudio !== 'undefined' && studioAudio) { st.audio = studioAudio; }
+	return st;
+}
+
+// Point the globals at a window's own song, graphs and view. The engine follows
+// the window in front; nothing is rebuilt here (the graphs already exist).
+function studioWindowAdopt(id) {
+	var st = studioWindows[String(id || '')];
+	if (!st) { return st; }
+	studioActiveWindow = String(id || '');
+	studioWindowCurrent = String(id || '');
+	if (st.mixer) { mixer = st.mixer; }
+	if (st.audio) { studioAudio = st.audio; }
+	if (typeof studioSelectedChannel !== 'undefined') { studioSelectedChannel = st.selectedChannel; }
+	if (typeof studioSelectedTake !== 'undefined') { studioSelectedTake = st.selectedTake; }
+	if (typeof studioSongCache !== 'undefined') { studioSongCache = st.songCache; }
+	if (mixer && mixer.time) { mixer.time.display = st.display; }
+	// The device and output bus are shared, so the front window's master rack and
+	// shelf values must be put back on them when it returns.
+	if (typeof studioMasterApply === 'function') { studioMasterApply(); }
+	if (typeof studioApplyPedals === 'function') { studioApplyPedals(); }
+	// The drum machine's model is page-global; its chart belongs to the song, so
+	// reload it from this window's cache when the front window changes.
+	if (typeof studioDrumsRestore === 'function') {
+		var drums = (st.songCache && st.songCache.admin && st.songCache.admin.drums) || (mixer && mixer.admin && mixer.admin.drums);
+		studioDrumsRestore(drums);
+		if (typeof studioDrumsRender === 'function') { studioDrumsRender(); }
+	}
+	if (typeof studioApplyMonitor === 'function') { studioApplyMonitor(); }
+	if (typeof studioTimeDisplay === 'function') { studioTimeDisplay(); }
+	return st;
+}
+
+// The window's view follows the pointer: the globals the DSP reads are pointed
+// at the window in front, while every window keeps its own song and graphs in
+// its slot. Switching windows stops the outgoing transport (one engine) but
+// never touches its song.
 function studioWindowActivate(win) {
 	var w = studioWindowBind(win);
 	if (!w.length) { return w; }
-	var st = studioView(w);
-	if (typeof studioSelectedChannel !== 'undefined') { studioSelectedChannel = st.selectedChannel; }
-	if (typeof studioSelectedTake !== 'undefined') { studioSelectedTake = st.selectedTake; }
-	if (mixer && mixer.time) { mixer.time.display = st.display; }
+	var id = String(w.attr('id') || '');
+	// Already the window the engine is following: its live globals are the truth,
+	// so a press inside it must not overwrite them from a possibly older slot.
+	if (studioActiveWindow === id) {
+		studioWindowCurrent = id;
+		return w;
+	}
+	if (studioActiveWindow) {
+		studioWindowRemember(studioActiveWindow);
+		studioWindowRetire(studioActiveWindow);
+	}
+	studioWindowAdopt(id);
 	return w;
 }
 
@@ -158,9 +243,40 @@ function studioPick(win, selector) {
 }
 
 // The current window's lookup, for the view code that runs from an entry point
-// that has already bound its window.
+// that has already bound its window. A page-wide element the window does not own
+// (the knob readout pinned to the body, a context menu) still falls back to the
+// document, so only the duplicated inner ids are windowed.
 function studioDom(selector) {
-	return studioPick(studioWindowCurrent, selector);
+	var found = studioPick(studioWindowCurrent, selector);
+	if (found.length) { return found; }
+	return $(selector);
+}
+
+// A DOM node from the current window, or null. For getElementById callers.
+function studioEl(id) {
+	var found = studioDom('#' + String(id || '').replace(/^#/, ''));
+	return found.length ? found[0] : null;
+}
+
+// A window is about to be (re)built: remember and stop the window the engine
+// was following, but keep its song in its slot. When this is a rebuild of the
+// same window, its slot is reused; a second window gets a new slot downstream.
+function studioWindowRetireActive(next_win) {
+	var old = studioActiveWindow;
+	if (!old) { return; }
+	studioWindowRemember(old);
+	studioWindowRetire(old);
+	var next_id = (next_win && next_win.length) ? String(next_win.attr('id') || '') : '';
+	if (old === next_id) {
+		var st = studioWindows[old];
+		if (st) {
+			if (st.mixer) { mixer = st.mixer; }
+			if (st.audio) { studioAudio = st.audio; }
+			// The same window is being rebuilt, so its old takes are about to be
+			// replaced: let go of their blobs, exactly as the old close did.
+			if (typeof studioReleaseTakes === 'function') { studioReleaseTakes(); }
+		}
+	}
 }
 
 function studioBind(win) {
@@ -176,6 +292,46 @@ function studioBind(win) {
 		});
 	}
 	return w;
+}
+
+// Stop the transport and scheduled sources of one window without losing its
+// song or its graphs. Called when another window comes to the front and when a
+// window's markup is rebuilt, so two songs never play over one output at once.
+// The globals must still point at this window (the caller adopts afterwards).
+function studioWindowRetire(id) {
+	var st = studioWindows[String(id || '')];
+	if (!st || !st.mixer) { return; }
+	var prev_mixer = mixer, prev_audio = studioAudio, prev_current = studioWindowCurrent;
+	studioWindowCurrent = String(id || '');
+	mixer = st.mixer;
+	if (st.audio) { studioAudio = st.audio; }
+	// The one engine and the live kit follow this window; stop them before the
+	// next window's globals take over.
+	if (typeof studioEngineTransportStop === 'function') { studioEngineTransportStop(); }
+	if (typeof studioDrumsTransport === 'function') { studioDrumsTransport(false); }
+	if (typeof studioTunerStop === 'function') { studioTunerStop(); }
+	if (mixer && mixer.time) {
+		// a recording is closed into a take, a playing transport just stops
+		if (typeof studioReleaseTimers === 'function') { studioReleaseTimers(); }
+		if (typeof studioFlushSources === 'function') { studioFlushSources(); }
+		if (mixer.time.status == 'record') { mixer.time.status = 'play'; }
+		mixer.time.status = 'stop';
+	}
+	// pause any media element still playing for this window
+	$.each(mixer || {}, function(ch, m) {
+		if (!/^[0-9]+$/.test(ch) || !m || !m.media || !m.media.out) { return; }
+		m.media.out.forEach(function(take) {
+			if (take && take.track && !take.track.paused) { try { take.track.pause(); } catch (e) {} }
+		});
+	});
+	if (studioAudio) {
+		studioAudio.playSeg = null;
+		studioAudio.schedSeg = null;
+		studioAudio.clickSeg = null;
+	}
+	mixer = prev_mixer;
+	studioAudio = prev_audio;
+	studioWindowCurrent = prev_current;
 }
 
 // Button artwork follows the selected icon set; the studio window publishes a
@@ -228,7 +384,7 @@ var studioAudio = { ctx: null, master: null, masterAnalyser: null, masterChain: 
 var studioSelectedChannel = 1;
 
 function studioContext() {
-	if (!studioAudio.ctx) {
+	if (!studioShared.ctx) {
 		var Ctor = window.AudioContext || window.webkitAudioContext;
 		if (!Ctor) { return null; }
 		var hint = studioLatencyHint();
@@ -238,26 +394,32 @@ function studioContext() {
 		var ctx;
 		try { ctx = new Ctor(options); }
 		catch (e) { ctx = new Ctor({ latencyHint: hint }); }
-		studioAudio.ctx = ctx;
-		studioAudio.master = ctx.createGain();
-		studioAudio.masterAnalyser = ctx.createAnalyser();
-		studioAudio.masterAnalyser.fftSize = 2048;
+		studioShared.ctx = ctx;
+		studioShared.master = ctx.createGain();
+		studioShared.masterAnalyser = ctx.createAnalyser();
+		studioShared.masterAnalyser.fftSize = 2048;
 		// The mastering rack sits on the mixer's bus: after every channel sum,
 		// before the analyser that feeds the destination. It is a fixed chain
 		// with its own footswitches, so a bypass never rewires the window.
 		var rack = null;
 		try { rack = studioMasterChain(ctx); } catch (e) { rack = null; }
-		studioAudio.masterChain = rack;
+		studioShared.masterChain = rack;
 		if (rack) {
-			studioAudio.master.connect(rack.input);
-			rack.output.connect(studioAudio.masterAnalyser);
+			studioShared.master.connect(rack.input);
+			rack.output.connect(studioShared.masterAnalyser);
 		}
 		else {
-			studioAudio.master.connect(studioAudio.masterAnalyser);
+			studioShared.master.connect(studioShared.masterAnalyser);
 		}
-		studioAudio.masterAnalyser.connect(ctx.destination);
-		if (!studioAudio.sources) { studioAudio.sources = []; }
+		studioShared.masterAnalyser.connect(ctx.destination);
 	}
+	// Every window's audio object points at the one device and output bus; its
+	// own channels, sources and segments stay on that object.
+	studioAudio.ctx = studioShared.ctx;
+	studioAudio.master = studioShared.master;
+	studioAudio.masterAnalyser = studioShared.masterAnalyser;
+	studioAudio.masterChain = studioShared.masterChain;
+	if (!studioAudio.sources) { studioAudio.sources = []; }
 	if (studioAudio.ctx.state == 'suspended') { studioAudio.ctx.resume(); }
 	return studioAudio.ctx;
 }
@@ -343,10 +505,13 @@ function studioLatencyHint() {
 }
 
 // The buffer hint and the sample rate are fixed when the AudioContext is built,
-// so a change to either tears the window down and brings it back up.
+// so a change to either tears the window down and brings it back up. This is the
+// one operation that is page-wide: it closes the shared device, so any other
+// Studio window is rebuilt with it rather than left on a dead context.
 function studioRebuildWindow(setting, value) {
 	studioFlushSources();
-	if (studioAudio.ctx) { try { studioAudio.ctx.close(); } catch (e) {} }
+	if (studioShared.ctx) { try { studioShared.ctx.close(); } catch (e) {} }
+	studioShared = { ctx: null, master: null, masterAnalyser: null, masterChain: null };
 	studioAudio = { ctx: null, master: null, masterAnalyser: null, masterChain: null, channels: {}, sources: [], lookahead: 2.0, clickStep: 2.0, chunk: 1.0, playSeg: null, schedSeg: null, clickSeg: null, clickKey: null, engineLatency: 0 };
 	setTimeout(function () {
 		studioInit({ settings: [{ setting: setting, value: value }] });
@@ -533,7 +698,7 @@ function studioRebuildInserts(ch) {
 // name another channel instead of the master: the last node then feeds that
 // channel's input chain, so Channel 1's output runs through Channel 2's pedals.
 function studioChannelOutputInfo(ch) {
-	var info = $('.studio_channel_information[direction="output"][channel="' + ch + '"]');
+	var info = studioDom('.studio_channel_information[direction="output"][channel="' + ch + '"]');
 	if (!isJson(info.text())) { return null; }
 	var plug;
 	try { plug = JSON.parse(info.text()); }
@@ -644,7 +809,7 @@ function studioApplyPedals() {
 	// every insert of that kind, however it was named when it was added (the
 	// shelf says reverb2, the palette says reverb). Both of a channel's chains
 	// hear it: In prints into the take, Out is heard on playback.
-	$('.knob_control, .studio_pedal_model').not('#studio_pedalboard_tiles *').each(function (i, v) {
+	studioDom('.knob_control, .studio_pedal_model').not('#studio_pedalboard_tiles *').each(function (i, v) {
 		var channel = $(v).attr('channel');
 		var control = $(v).attr('control');
 		if (!channel || !control || /^[0-9]+$/.test(channel)) { return; }
@@ -770,7 +935,7 @@ function studioApplyChannel(ch) {
 	var c = studioChannelEngine(ch);
 	if (!c) { return; }
 	var raw = function (control, fallback) {
-		return studioKnobNumber($('.knob_control[channel="' + ch + '"][control="' + control + '"]').val(), fallback);
+		return studioKnobNumber(studioDom('.knob_control[channel="' + ch + '"][control="' + control + '"]').val(), fallback);
 	};
 	c.trim.gain.value = raw('gain', 50) / 50;
 	c.bass.gain.value = (raw('bass', 50) - 50) / 50 * 12;
@@ -1176,7 +1341,7 @@ function studioSaveSettings(settings) {
 				var library;
 				try { library = JSON.parse(reply.settings.pedalboards); } catch (e) { library = null; }
 				if (library && typeof library.length === 'number') {
-					var select = $('#studio_board_presets');
+					var select = studioDom('#studio_board_presets');
 					var chosen_name = select.find('option:selected').text();
 					window.jawnos_studio_pedalboards = library;
 					if (typeof studioBoardPresetsRefresh === 'function') { studioBoardPresetsRefresh(); }
@@ -1192,7 +1357,7 @@ function studioSaveSettings(settings) {
 				var racks;
 				try { racks = JSON.parse(reply.settings.master_racks); } catch (e) { racks = null; }
 				if (!racks || typeof racks.length !== 'number') { return; }
-				var rack_select = $('#studio_master_presets');
+				var rack_select = studioDom('#studio_master_presets');
 				var rack_name = rack_select.find('option:selected').text();
 				window.jawnos_studio_master_racks = racks;
 				if (typeof studioMasterRackPresetsRefresh === 'function') { studioMasterRackPresetsRefresh(); }
@@ -1210,7 +1375,7 @@ function studioSaveSettings(settings) {
 // What the browser reports about the round trip, so the record offset can be
 // sanity-checked instead of guessed at.
 function studioUpdateLatencyInfo() {
-	var el = $('#studio_latency_info');
+	var el = studioDom('#studio_latency_info');
 	if (!el.length) { return; }
 	var ctx = studioAudio.ctx;
 	if (!ctx) { el.text('engine idle'); return; }
@@ -1310,7 +1475,7 @@ function studioLatencyClick(ctx) {
 }
 
 async function studioLatencyMeter() {
-	var out = $('#studio_latency_result');
+	var out = studioDom('#studio_latency_result');
 	var ctx = studioContext();
 	if (!ctx) { return; }
 	if (!ctx.audioWorklet) { out.text('this browser cannot measure'); return; }
@@ -1405,9 +1570,9 @@ async function studioLatencyMeter() {
 var studioLatencyBackends = [ 'javascript', 'alsa', 'pipewire', 'jack' ];
 
 function studioLatencyMeasure() {
-	var out = $('#studio_latency_result');
+	var out = studioDom('#studio_latency_result');
 	if (!out.length) { return; }
-	var backend = $('#studio_latency_backend').val() || 'javascript';
+	var backend = studioDom('#studio_latency_backend').val() || 'javascript';
 	if (studioLatencyBackends.indexOf(backend) < 0) { backend = 'javascript'; }
 	if (backend === 'javascript') { return studioLatencyMeter(); }
 
@@ -1480,7 +1645,7 @@ var studioEngineLastError = '';
 // beside the controls is the answer for a person, not a diagnostic. It reads
 // the same flags the audio path reads, so an engine refusal shows immediately.
 function studioAudioPathRender() {
-	var el = $('#studio_audio_path');
+	var el = studioDom('#studio_audio_path');
 	if (!el.length) { return; }
 	var status = (mixer['time'] && mixer['time']['status']) || 'stop';
 	var backend = (typeof studioAudioBackend === 'function') ? studioAudioBackend() : 'browser';
@@ -1518,7 +1683,7 @@ function studioEngineAnswer(data) {
 }
 
 function studioEngineShowError(text) {
-	var el = $('#studio_engine_error');
+	var el = studioDom('#studio_engine_error');
 	if (el.length) { el.text(text || ''); }
 }
 
@@ -1586,7 +1751,7 @@ function studioEngineRecheckStart() {
 	if (studioEngineRecheckTimer) { return; }
 	studioEngineRecheckTimer = setTimeout(function () {
 		studioEngineRecheckTimer = 0;
-		if (!$('#studio_engine_panel').length) { return; }
+		if (!studioDom('#studio_engine_panel').length) { return; }
 		studioEngineStatus();
 	}, 4000);
 }
@@ -1635,17 +1800,17 @@ function studioEngineSourceSync(row) {
 // that still reads #studio_engine_inputs see the same number for a track.
 function studioEngineInputSync() {
 	var inputs = [];
-	$('#studio_engine_inputs_rows .studio_engine_input_row').each(function () {
+	studioDom('#studio_engine_inputs_rows .studio_engine_input_row').each(function () {
 		var value = parseInt($(this).find('.studio_engine_input_pick').val(), 10);
 		inputs.push(isNaN(value) ? 0 : value);
 	});
-	$('#studio_engine_inputs').val(inputs.join(','));
+	studioDom('#studio_engine_inputs').val(inputs.join(','));
 }
 
 function studioEngineInputRows() {
-	var box = $('#studio_engine_inputs_rows');
+	var box = studioDom('#studio_engine_inputs_rows');
 	if (!box.length) { return; }
-	var count = parseInt($('#studio_engine_tracks').val(), 10);
+	var count = parseInt(studioDom('#studio_engine_tracks').val(), 10);
 	if (!(count >= 1)) { count = 1; }
 	if (count > 8) { count = 8; }
 	box.children('.studio_engine_input_row').slice(count).remove();
@@ -1720,7 +1885,7 @@ function studioEngineTrackSummary(track, index) {
 }
 
 function studioEngineRender(data) {
-	var box = $('#studio_engine_strips');
+	var box = studioDom('#studio_engine_strips');
 	if (!box.length) { return; }
 	var strips = studioEngineStrips(data);
 	var state = (typeof data.state === 'string') ? data.state : '';
@@ -1735,7 +1900,7 @@ function studioEngineRender(data) {
 	// The monitor ring's dropped frames are a measurement, not an error: a
 	// small readout beside the strips, never a pedal lamp.
 	var monitor = (typeof data.monitor_dropped === 'number' && isFinite(data.monitor_dropped)) ? data.monitor_dropped : null;
-	$('#studio_engine_monitor').text(monitor === null ? '' : studioAudioLabel('monitor dropped') + ' ' + monitor);
+	studioDom('#studio_engine_monitor').text(monitor === null ? '' : studioAudioLabel('monitor dropped') + ' ' + monitor);
 
 	box.children('.studio_engine_strip').slice(strips.length).remove();
 
@@ -1768,7 +1933,7 @@ function studioEngineRender(data) {
 }
 
 function studioEngineStatus() {
-	if (!$('#studio_engine_panel').length) { studioEnginePollStop(); studioEngineRecheckStop(); return; }
+	if (!studioDom('#studio_engine_panel').length) { studioEnginePollStop(); studioEngineRecheckStop(); return; }
 	$.ajax({
 		url: '/manager/studio/take',
 		type: 'POST',
@@ -1848,7 +2013,7 @@ function studioEngineStatus() {
 // picker, and only the enabled (unbypassed) inserts travel. The array is the
 // engine's own per-track plan shape.
 function studioEngineInputList() {
-	var text = String($('#studio_engine_inputs').val() || '').replace(/^\s+|\s+$/g, '');
+	var text = String(studioDom('#studio_engine_inputs').val() || '').replace(/^\s+|\s+$/g, '');
 	if (!text.length) { return []; }
 	return text.split(',').map(function (part) {
 		part = part.replace(/^\s+|\s+$/g, '');
@@ -1862,7 +2027,7 @@ function studioEngineInputList() {
 // before the strip. A row that cannot be stereo (the last input) is Mono here.
 function studioEngineSourceList() {
 	var out = [];
-	$('#studio_engine_inputs_rows .studio_engine_input_row').each(function () {
+	studioDom('#studio_engine_inputs_rows .studio_engine_input_row').each(function () {
 		var value = parseInt($(this).find('.studio_engine_source_pick').val(), 10);
 		out.push(value === 2 ? 2 : 1);
 	});
@@ -1888,7 +2053,7 @@ function studioEngineChainInserts(list, skip_loop) {
 }
 
 function studioEngineTrackPlan() {
-	var count = parseInt($('#studio_engine_tracks').val(), 10);
+	var count = parseInt(studioDom('#studio_engine_tracks').val(), 10);
 	if (!(count >= 1)) { count = 1; }
 	studioEngineInputSync();
 	var inputs = studioEngineInputList();
@@ -1950,7 +2115,7 @@ function studioEngineClick() {
 	if (!mixer['time'] || mixer['time']['metronome'] != 'yes') { return null; }
 	var bpm = studioKnobNumber(mixer['time']['bpm'], 120) || 120;
 	var beats = studioKnobNumber(String(mixer['time']['sig'] || '4/4').split('/')[0], 4) || 4;
-	var volume = studioKnobNumber($('.knob_control[channel="metronome"][control="volume"]').val(), 50);
+	var volume = studioKnobNumber(studioDom('.knob_control[channel="metronome"][control="volume"]').val(), 50);
 	if (!isFinite(volume)) { volume = 50; }
 	return {
 		bpm: bpm,
@@ -1966,7 +2131,7 @@ function studioEngineClick() {
 // starts at the playhead, because the engine already owns the clock and click.
 function studioEngineStart() {
 	studioEngineShowError('');
-	var counting = $('#studio_engine_count_in').is(':checked')
+	var counting = studioDom('#studio_engine_count_in').is(':checked')
 		&& !(mixer['time'] && mixer['time']['engine_transport'])
 		&& (typeof studioEngineTransportReady === 'function' ? studioEngineTransportReady() : true);
 	var count_in = counting ? (studioCountInBeats() * studioBeatSeconds()) : 0;
@@ -1983,7 +2148,7 @@ function studioEngineStart() {
 // The raise-to-audible click gain for a count-in, taken from the metronome
 // volume even when the metronome is off, exactly as the browser count-in did.
 function studioEngineCountInGain() {
-	var volume = studioKnobNumber($('.knob_control[channel="metronome"][control="volume"]').val(), 50);
+	var volume = studioKnobNumber(studioDom('.knob_control[channel="metronome"][control="volume"]').val(), 50);
 	if (!isFinite(volume)) { volume = 50; }
 	return Math.max(0, Math.min(1, volume / 100));
 }
@@ -2128,12 +2293,12 @@ function studioEngineStartNow(punch) {
 	}
 	var request = {
 		action: 'start',
-		seconds: $('#studio_engine_seconds').val(),
+		seconds: studioDom('#studio_engine_seconds').val(),
 		// The scalar fields stay for an older route; a route that knows
 		// tracks_json ignores them and uses each track's own chain.
-		tracks: $('#studio_engine_tracks').val(),
-		inputs: $('#studio_engine_inputs').val(),
-		inserts: $('#studio_engine_inserts').val(),
+		tracks: studioDom('#studio_engine_tracks').val(),
+		inputs: studioDom('#studio_engine_inputs').val(),
+		inserts: studioDom('#studio_engine_inserts').val(),
 		tracks_json: JSON.stringify(plan),
 		master_json: JSON.stringify(master),
 		// The engine generates the click on its own sample clock, so the take
@@ -2576,7 +2741,7 @@ function studioEngineTakeFinish(data) {
 		el.id = 'studio_channel_' + ch + '_' + ir;
 		el.style.display = 'none';
 		el.preload = 'auto';
-		$('#studio_track_container').append(el);
+		studioDom('#studio_track_container').append(el);
 		var src = '/manager/studio/take_file?file=' + encodeURIComponent(path);
 		el.src = src;
 		var take = {

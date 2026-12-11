@@ -49,7 +49,7 @@ like($drums, qr/id="studio_drums_delete_loop"[^\n]*hint="[^\n]*Delete the chosen
 
 # --- save: name, kit, length and a deep copy of every row -------------------
 like($code, qr/function studioDrumsSaveLoop\(\)/, 'a loop has one save function');
-like($code, qr/var name = String\(\$\('#studio_drums_save_name'\)\.val\(\) \|\| ''\)\.trim\(\);/,
+like($code, qr/var name = String\(studioDom\('#studio_drums_save_name'\)\.val\(\) \|\| ''\)\.trim\(\);/,
 	'save reads and trims the name');
 like($code, qr/if \(!name\) \{ return false; \}/, 'save rejects an empty name');
 like($code, qr/steps\[v\.name\] = \(studioDrums\.steps\[v\.name\] \|\| \[\]\)\.slice\(0, studioDrums\.lengthSteps\);/,
@@ -59,7 +59,7 @@ like($code, qr/library\.push\(\{ name: name, kit: studioDrums\.kit, length: stud
 like($code, qr/studioSaveSettings\(\[\{ setting: 'drum_loops', value: JSON\.stringify\(studioDrumsLoopLibrary\(\)\) \}\]\);/,
 	'the library is persisted as the drum_loops app setting');
 like($code, qr/studioDrumsLoopOptions\(\);/, 'save refreshes the loop list');
-like($code, qr/\$\('#studio_drums_loops'\)\.val\(String\(library\.length - 1\)\);/,
+like($code, qr/studioDom\('#studio_drums_loops'\)\.val\(String\(library\.length - 1\)\);/,
 	'the loop just saved becomes the chosen one');
 
 # --- load: steps, length, kit and a save ------------------------------------

@@ -61,11 +61,11 @@ like($strip, qr/\$\.each\(mixer, function \(key, state\) \{[\s\S]*?if \(!\/\^\[0
 	'it reads only the numeric channels of mixer');
 like($strip, qr/if \(state && state\.solo\) \{ soloed = true; \}/,
 	'any soloed channel is what turns the dimming on');
-like($strip, qr/\$\(\x27\.studio_strip_mute\[channel="\x27 \+ ch \+ \x27"\]\x27\)\.attr\(\x27aria-pressed\x27, state\.mute \? \x27true\x27 : \x27false\x27\);/,
+like($strip, qr/studioDom\(\x27\.studio_strip_mute\[channel="\x27 \+ ch \+ \x27"\]\x27\)\.attr\(\x27aria-pressed\x27, state\.mute \? \x27true\x27 : \x27false\x27\);/,
 	'M paints its aria-pressed from mixer[ch].mute');
-like($strip, qr/\$\(\x27\.studio_strip_solo\[channel="\x27 \+ ch \+ \x27"\]\x27\)\.attr\(\x27aria-pressed\x27, state\.solo \? \x27true\x27 : \x27false\x27\);/,
+like($strip, qr/studioDom\(\x27\.studio_strip_solo\[channel="\x27 \+ ch \+ \x27"\]\x27\)\.attr\(\x27aria-pressed\x27, state\.solo \? \x27true\x27 : \x27false\x27\);/,
 	'S paints its aria-pressed from mixer[ch].solo');
-like($strip, qr/\$\(\x27#studio_track_row_\x27 \+ ch \+ \x27, #studio_mixer_strips \.channel_\x27 \+ ch\)/,
+like($strip, qr/studioDom\(\x27#studio_track_row_\x27 \+ ch \+ \x27, #studio_mixer_strips \.channel_\x27 \+ ch\)/,
 	'the row and its strip are dimmed together');
 like($strip, qr/\.toggleClass\(\x27studio_solo_muted\x27, soloed && !state\.solo\)/,
 	'a channel is dimmed only while something else is soloed');
@@ -118,7 +118,7 @@ like($layout, qr/mixer\[ch\]\.solo = false;[\s\S]*?if \(typeof studioStripMuteSo
 	'creating a track repaints the strips, if the strip part is loaded');
 
 # --- deleting the soloed track does not leave the rest dimmed --------------
-like($layout, qr/function studioRemoveTrack\(ch, quiet\)[\s\S]*?\$\('#studio_mixer_strips \.channel_' \+ ch\)\.remove\(\);[\s\S]*?if \(typeof studioStripMuteSoloRender === 'function'\) \{ studioStripMuteSoloRender\(\); \}/,
+like($layout, qr/function studioRemoveTrack\(ch, quiet\)[\s\S]*?studioDom\('#studio_mixer_strips \.channel_' \+ ch\)\.remove\(\);[\s\S]*?if \(typeof studioStripMuteSoloRender === 'function'\) \{ studioStripMuteSoloRender\(\); \}/,
 	'removing a track repaints mute/solo once it is gone');
 
 # --- a new track's strip joins the console, before Master -----------------

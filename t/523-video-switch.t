@@ -542,7 +542,7 @@ like($markup, qr/data-video-switch="blend"/, 'the switcher offers a Blend button
 like($markup, qr/id="studio_video_blend_mode"/, 'and a mode select');
 like($markup, qr/<option value="difference"/, 'with the Difference mode');
 like($switcher, qr/mode === 'fade' \|\| mode === 'wipe' \|\| mode === 'blend'/, 'the switcher accepts Blend');
-like($switcher, qr/transition\.mode = String\(\$\('#studio_video_blend_mode'\)/, 'a blend reads its mode');
+like($switcher, qr/transition\.mode = String\(studioDom\('#studio_video_blend_mode'\)/, 'a blend reads its mode');
 like($switcher, qr/globalCompositeOperation = ops\[transition\.blend\]/, 'the browser fallback composites the old frame in that mode');
 
 done_testing();

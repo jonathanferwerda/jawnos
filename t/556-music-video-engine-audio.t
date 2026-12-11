@@ -63,7 +63,7 @@ like($js, qr/if \(primary\) \{ try \{ v\.muted = true; \} catch \(e\) \{\} try \
 	'and #video is parked muted and paused');
 like($js, qr/function musicVideoPrimary\(\)/, 'a primary predicate exists');
 like($js, qr/function musicVideoClockEl\(\)/, 'a clock-element helper exists');
-like($js, qr/if \(musicVideoPrimary\(\)\) \{ return music_video_mse\.overlay; \}/,
+like($js, qr/if \(musicVideoPrimary\(\) && \(typeof musicWindowIsActive != 'function' \|\| musicWindowIsActive\(musicWindowCurrent\)\)\) \{ return music_video_mse\.overlay; \}/,
 	'the clock is the overlay when primary');
 
 # --- the probe decision -----------------------------------------------------
@@ -94,7 +94,7 @@ ok(index($js, '&& musicEngineOnlyFile(file)') >= 0,
 	'from an engine-only file');
 ok(index($js, "tree.sound.removeAttribute('src')") >= 0,
 	'the parked #video source is cleared instead of loading the AVI/MPG');
-ok(index($js, 'if (music_video_mse && music_video_mse.active && music_video_mse.primary) { return; }') >= 0,
+ok(index($js, 'if (active && music_video_mse && music_video_mse.active && music_video_mse.primary) { return; }') >= 0,
 	'the parked element onerror does not tear down the primary overlay');
 ok(index($js, "if (tree.sound.src == '' && !engine_primary)") >= 0,
 	'a blank source in primary does not reload the track');
@@ -117,7 +117,7 @@ like($js, qr/var el = musicVideoClockEl\(\) \|\| tree\.sound;.*?#progress_bar'.*
 	'the seek bar reads and drives the clock element');
 like($js, qr/musicVideoClockEl\(\) \|\| \(tree && tree\.sound\).*?el\.duration/s,
 	'the wheel seek uses the clock element');
-like($js, qr/var clock = musicVideoClockEl\(\) \|\| tree\.sound;.*?clock\.currentTime/s,
+like($js, qr/var clock = musicWindowIsActive\(win_id\) \? \(musicVideoClockEl\(\) \|\| tree\.sound\) : tree\.sound;.*?clock\.currentTime/s,
 	'the time display reads the clock element');
 ok(index($js, 'var reconnect_at = (m.seek_target != null)') >= 0,
 	'the reconnect hello carries the recorded seek target, fixing the 2B audio-start limit');

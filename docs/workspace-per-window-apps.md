@@ -1,9 +1,10 @@
 # One window per app, across the house
 
-**Status:** the window layer already lets one desk hold its own copy of an app (the desk is part of
-the window's identity, save key and restore key). The remaining work is per-app: each app's state
-must be keyed to its window, not the page. Gallery, the IDE, the Editor and the coding chat are done;
-Music has per-window view state but one player. This file tracks the rest.
+**Status:** the window layer lets one desk hold its own copy of an app (the desk is part of the
+window's identity, save key and restore key). Gallery, the IDE, the Editor and the coding chat are
+done; Music now has a per-window player too: each Music window owns its media element, queue,
+position and decoded clocks, while the one remote/LiveKit stream, the engine-primary video overlay
+and the server caches follow the window in front. This file tracks the rest.
 
 ## The recipe
 
@@ -28,6 +29,25 @@ Every app is converted the same way; a change is one app (or a small sibling gro
 6. **Test it.** `perl scripts/tests_for.pl <files> --run`; the app's existing tests must stay green.
    Add an assertion that the app keys state by the window and scopes its lookups.
 
+### Office: one editing session per window
+
+Office keeps its whole editing session — the open document, surface, active
+sheet/slide, mounts, editor instance and dirty/save state — in
+`officeWindows[win id]`. The names the surface parts already used
+(`officeSheetEdit`, `officeWriterEdit`, `officeSlidesEdit`, `officePdf`,
+`officeSelected`, ...) are accessors into the current window's slot, so binding a
+window (a capture listener binds before any handler runs) switches the session
+without flushing or closing the other one. Closing a window releases only its
+slot (timers, grid frame, PDF document, menu); the window layer still owns the
+DOM.
+
+Stored document bytes, the vendor libraries and the save/export routes stay
+shared. Two windows may open the same record: each save writes its own uuid, and
+a window adopts the head version another Office window on this page just saved,
+so the later save is the head (last save wins). A same-instant pair can still
+surface the store's conflict revision, and a save from another device is still
+version-checked and reported as a conflict.
+
 ## Done
 
 | App | Key | Notes |
@@ -36,14 +56,14 @@ Every app is converted the same way; a change is one app (or a small sibling gro
 | Marker | canvas | resets when the canvas changes |
 | Gallery | `galleryWindows[win id]` | `public/js/images.js` |
 | IDE, Editor, coding chat | `ideStates` / `editorStates` | agent chat rail kept trunk (singleton) |
-| Music | `musicWindows` | view/scroll only; one player |
+| Music | `musicWindows[win id]` + per-window player | `public/js/music.js`: each window's `tree`, `<video>` element, position, queue and decoded clocks live in its slot; `musicPick` scopes lookups; one remote/LiveKit stream, the MSE engine and the server player/content caches follow the front window |
 | Market, Store, Warehouse | `marketWindows` / `storeStates` / `warehouseWindows` | browse/view per window; list, stock, cart and customer shared |
 | People, Notes, Tasks | `peopleWindows` / `notesWindows` / `taskWindows` | selected person/note/task, filter, scroll and open panels per window; server records and one task list setting stay shared |
 | Phone, Clock | `phoneWindows` / `clockWindows` | pane, dial draft, list scroll and open IVR panels per Phone window; face and unfolded alarm per Clock window. One live call, one ring, the time-machine moment, and the server records stay shared. Calendar and the clockface are shared canvas printers, not window apps |
 | Power, Travel, Measures | `powerWindows` / `travelWindows` / `measuresWindows` | poll clock, sleep draft and map/overlay view per window; the machine reading, plans, map settings, maps and measures stay shared |
-| Studio, Stage | `studioWindows` / `stageWindows` | channel/take selection, transport display, Media sheet and scroll per window (Studio); pill, editors, mixer scene/mutes/scroll and Remote emitter/device/search per window (Stage); one Studio engine/mixer/song/transport, and Stage's scene/device records, sound plan and IR catalogue stay shared |
+| Studio, Stage | `studioWindows` / `stageWindows` | channel/take selection, transport display, Media sheet and scroll per window (Studio); pill, editors, mixer scene/mutes/scroll and Remote emitter/device/search per window (Stage); Studio also keeps a **song, mixer, take list, transport and channel/pedal graphs per window** in the shared AudioContext, while the device, output bus and sample/library catalogs stay shared and only the front window's transport runs (one engine, serialised). Stage's scene/device records, sound plan and IR catalogue stay shared |
 | Mailbox, Email, Chat, Pen | `mailWindows[win id]` | selected conversation/folder, search, sort, list/rail scroll and open panels per window; the account, the one mail socket, the message/contact records and a send stay shared |
-| Camera, Scan, Browser, Office | `cameraWindows` / `scanWindows` / `internetWindows` / `officeWindows` | unclaimed selection and file target (Camera), ticked pages, target, poll clock and status (Scan), tab, address draft and pane scroll (Browser), selected document, surface tab, files panel and status (Office) per window. The stream and sensor reading, the scan pool and scanner rules, the saved pages/site usage and an Office editor session with its stored bytes and save routes stay shared |
+| Camera, Scan, Browser, Office | `cameraWindows` / `scanWindows` / `internetWindows` / `officeWindows` | unclaimed selection and file target (Camera), ticked pages, target, poll clock and status (Scan), tab, address draft and pane scroll (Browser), selected document, surface tab, files panel and status (Office) per window. The stream and sensor reading, the scan pool and scanner rules, the saved pages/site usage stay shared. Office's editing session — the open document, surface, active sheet/slide, mounts, editor instance and dirty/save state — is keyed to its window; the stored document bytes, vendor libraries and save/export routes stay shared, and two windows may hold the same record (the last accepted save is the head) |
 | Twirl, Minesweeper, Pipedream | `twirlWindows` / `minesweeperWindows` / `pipedreamWindows` | board/grid/level, score view, cursor and scroll per window; each game keeps one play session (a second window is another view of that one game) |
 | Synth | `synthWindows[win id]` | chosen preset, computer-keyboard octave and piano-roll scroll per window; the patch (and its server record), the one engine/audio context, the sequencer/arp and the MIDI device stay shared |
 | Display | `displayWindows[win id]` | selected device tab, chosen remote machine, scroll and open wallpaper groups per window; the per-device settings, wallpaper catalogs and machine list stay shared server truth |
@@ -75,10 +95,10 @@ client state, so nothing to key).
 | mailbox/email/chat/pen | `mail*.js` | done (`mailWindows[win id]`; account, socket, records and send shared) |
 | phone | `manager/phone.js` | done (`phoneWindows[win id]`; live call, gateway status and server records shared) |
 | clock/calendar | `manager/clock*.js`, `manager/calendarprinter.js` | done (`clockWindows[win id]`; server alarms/timers, one ring and the time-machine moment shared); calendar and clockface are shared canvas printers |
-| studio/stage | `manager/studio.js`, `stage*.js` | done (`studioWindows` / `stageWindows`; one Studio engine/mixer/song/transport, Stage records and patch shared) |
+| studio/stage | `manager/studio.js`, `stage*.js` | done (`studioWindows` / `stageWindows`; each Studio window owns its song, mixer, transport and channel/pedal graphs on the one shared device/output, and the front window's transport is the live one; Stage records and patch shared) |
 | cards | `manager/12_cards.js`, `apps/cards*` | done (`cardsWindows[win id]`; board and view per window, draws, one play session and the banks shared) |
 | twirl/minesweeper/pipedream | games | done (`twirlWindows` / `minesweeperWindows` / `pipedreamWindows`; board and view per window, one play session per game) |
-| camera/scan/browser/office | capture/embed | done (`cameraWindows` / `scanWindows` / `internetWindows` / `officeWindows`; stream, scan pool, saved pages and an Office editor session stay shared) |
+| camera/scan/browser/office | capture/embed | done (`cameraWindows` / `scanWindows` / `internetWindows` / `officeWindows`; stream, scan pool and saved pages stay shared; each Office window owns its full editing session — document, surface, editor instance and dirty state — while stored bytes and save/export routes stay shared) |
 | synth | `manager/synth.js`, `synth_presets.js`, `synth/*.js`, `apps/synth*` | done (`synthWindows[win id]`; preset/octave/scroll per window, patch, engine, audio context, seq/arp and MIDI shared) |
 | display | `manager/display*.js`, `apps/display*` | done (`displayWindows[win id]`; per-device settings, catalogs and machine list shared) |
 | relational | `manager/relational.js`, `relational/workspace.html.ep` | done (`relationalWindows[win id]`; construct graph and links shared) |

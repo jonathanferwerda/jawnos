@@ -35,7 +35,7 @@ like($fx, qr/function studioVideoEnginePlanExtras\(source\)/,
 	'the part defines the plan-extras hook');
 like($fx, qr/if \(source && source\.video_printed\) \{ return \{\}; \}/,
 	'a printed video take sends an empty plan and is not graded again');
-like($fx, qr/getElementById\('studio_video_fx'\)/,
+like($fx, qr/studioEl\('studio_video_fx'\)/,
 	'the controls are built into #studio_video_fx');
 like($fx, qr/studioVideoFxText\(/, 'dynamic labels go through jawnosT');
 

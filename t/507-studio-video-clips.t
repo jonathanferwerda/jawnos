@@ -140,6 +140,6 @@ like($edit, qr/if \(!clip\.note_clip && clip\.video_printed\) \{ pasted\.video_p
 
 # --- the hidden monitor is untouched ----------------------------------------
 like($canvas, qr/function studioVideoPreview\(pos\)/, 'the hidden monitor preview still exists');
-like($canvas, qr/var monitor = document\.getElementById\('studio_video_monitor'\);/, 'and reads the same element');
+like($canvas, qr/var monitor = studioEl\('studio_video_monitor'\);/, 'and reads the same element');
 
 done_testing();

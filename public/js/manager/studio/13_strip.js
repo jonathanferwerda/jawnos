@@ -1,3 +1,9 @@
+// A part loaded alone by a focused harness has no studio.js window helpers.
+// Fall back to the document so one window still works; in the bundle studio.js
+// defines the window-scoped versions before any part runs.
+if (typeof studioDom !== 'function') { var studioDom = function (selector) { return $(selector); }; }
+if (typeof studioEl !== 'function') { var studioEl = function (id) { return document.getElementById(id); }; }
+
 // ===========================================================================
 // The channel strip's mute and solo
 // ===========================================================================
@@ -23,9 +29,9 @@ function studioStripMuteSoloRender() {
 	});
 	$.each(channels, function (i, ch) {
 		var state = mixer[ch] || {};
-		$('.studio_strip_mute[channel="' + ch + '"]').attr('aria-pressed', state.mute ? 'true' : 'false');
-		$('.studio_strip_solo[channel="' + ch + '"]').attr('aria-pressed', state.solo ? 'true' : 'false');
-		$('#studio_track_row_' + ch + ', #studio_mixer_strips .channel_' + ch)
+		studioDom('.studio_strip_mute[channel="' + ch + '"]').attr('aria-pressed', state.mute ? 'true' : 'false');
+		studioDom('.studio_strip_solo[channel="' + ch + '"]').attr('aria-pressed', state.solo ? 'true' : 'false');
+		studioDom('#studio_track_row_' + ch + ', #studio_mixer_strips .channel_' + ch)
 			.toggleClass('studio_solo_muted', soloed && !state.solo);
 	});
 	return soloed;
@@ -68,10 +74,10 @@ $(document).on('studio:mute-solo', function () { studioStripMuteSoloRender(); })
 // window measures zero. Resolve the strips box against the panel explicitly, so
 // the first paint after a restore has the same fader height as a reopened one.
 function studioMixerRelayout() {
-	var panel = document.getElementById('studio_mixer');
-	var strips = document.getElementById('studio_mixer_strips');
+	var panel = studioEl('studio_mixer');
+	var strips = studioEl('studio_mixer_strips');
 	if (!panel || !strips) { return; }
-	if (!$('#studio_mixer').is(':visible')) { return; }
+	if (!studioDom('#studio_mixer').is(':visible')) { return; }
 	var bar = panel.querySelector('.studio_panel_bar');
 	var pad = parseFloat(getComputedStyle(panel).paddingBottom) || 0;
 	var available = panel.clientHeight - (bar ? bar.offsetHeight : 0) - pad;
@@ -85,7 +91,7 @@ var studioMixerLayoutPanel = null;
 // Follow the mixer window as it is resized, maximized or restored. The observer
 // is re-created when a reopened Studio window brings a new panel node.
 function studioMixerObserveLayout() {
-	var panel = document.getElementById('studio_mixer');
+	var panel = studioEl('studio_mixer');
 	if (!panel) { return; }
 	if (typeof ResizeObserver === 'function') {
 		if (!(studioMixerLayoutObserver && studioMixerLayoutPanel === panel)) {

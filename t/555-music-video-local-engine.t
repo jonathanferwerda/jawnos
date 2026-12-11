@@ -58,7 +58,7 @@ like($js, qr/music_video\.local_engine = \(le == 'browser' \|\| le == 'engine'\)
 	'musicVideoSet normalises anything else to compat');
 like($js, qr/local_engine: el\.getAttribute\('local_engine'\)/,
 	'musicVideoLoad reads the hidden attribute');
-like($js, qr/\$\('#music_video_local_engine'\)\.val\(music_video\.local_engine \|\| 'compat'\)/,
+like($js, qr/musicPick\('#music_video_local_engine'\)\.val\(music_video\.local_engine \|\| 'compat'\)/,
 	'musicVideoPaint sets the select');
 like($js, qr/local_engine: music_video\.local_engine \|\| 'compat'/,
 	'musicVideoSave writes local_engine into the video setting JSON');

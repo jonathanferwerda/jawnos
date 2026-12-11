@@ -30,7 +30,7 @@ my $audio_tpl = read_file("$root/templates/apps/music/audio.html.ep");
 # --- the marker and the one reader -----------------------------------------
 like($music, qr/panel\.attr\('music_window', win\.attr\('id'\)\);/,
 	'the sheet that moves onto the frame is marked');
-like($music, qr/function musicConfigSheet\(id\)\s*\{\s*\n\s*var sheets = \$\('#' \+ id\);\s*\n\s*var marked = sheets\.filter\('\[music_window\]'\);\s*\n\s*return marked\.length \? marked\.first\(\) : sheets\.first\(\);\s*\n\}/,
+like($music, qr/function musicConfigSheet\(id\)\s*\{\s*\n\s*var sheets = musicPick\('#' \+ id\);\s*\n\s*var marked = sheets\.filter\('\[music_window\]'\);\s*\n\s*return marked\.length \? marked\.first\(\) : sheets\.first\(\);\s*\n\}/,
 	'the live sheet is the marked one, with the template shell as the fallback');
 
 # --- the X closes the sheet it belongs to ----------------------------------

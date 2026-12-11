@@ -1,3 +1,9 @@
+// A part loaded alone by a focused harness has no studio.js window helpers.
+// Fall back to the document so one window still works; in the bundle studio.js
+// defines the window-scoped versions before any part runs.
+if (typeof studioDom !== 'function') { var studioDom = function (selector) { return $(selector); }; }
+if (typeof studioEl !== 'function') { var studioEl = function (id) { return document.getElementById(id); }; }
+
 // ===========================================================================
 // The per-track board
 // ===========================================================================
@@ -30,7 +36,7 @@ var studioBoardMode = 'audio';
 // into a mouse drag and cancels the browser's own scroll, so the swipe below
 // moves the board by hand until a press becomes a reorder.
 function studioBoardPressMode(touch) {
-	var rack = $('#studio_pedalboard_rack');
+	var rack = studioDom('#studio_pedalboard_rack');
 	if (!rack.length || typeof rack.sortable !== 'function' || !rack.hasClass('ui-sortable')) { return; }
 	rack.sortable('option', { delay: touch ? 250 : 0, distance: touch ? 8 : 0 });
 }
@@ -116,7 +122,7 @@ var studioRemoteBoardPending = false;
 // track that is not the peer's, waits for the next open or poll instead.
 function studioRemoteBoardRender() {
 	if (!studioRemoteBoard) { return false; }
-	if (!$('#pedalboard').is(':visible') || String(studioPaletteChannel()) !== String(studioRemoteBoard.track)) {
+	if (!studioDom('#pedalboard').is(':visible') || String(studioPaletteChannel()) !== String(studioRemoteBoard.track)) {
 		studioRemoteBoardPending = true;
 		return false;
 	}
@@ -512,7 +518,7 @@ function studioRackFallbackTile(ins) {
 // name so its controls and its X act on the effect in this chain.
 function studioRackTile(ch, ins, chain) {
 	var kind = studioEffectKind(ins.name);
-	var source = $('#studio_pedalboard_tiles .pedal').filter(function () {
+	var source = studioDom('#studio_pedalboard_tiles .pedal').filter(function () {
 		return studioEffectKind($(this).attr('data-effect')) === kind;
 	}).first();
 	var tile = source.length ? source.clone() : studioRackFallbackTile(ins);
@@ -595,8 +601,8 @@ function studioRackRender(ch) {
 	// here means every path that redraws the rack (panel, strip, media, remote)
 	// also swaps the per-track video board, without a second set of handlers.
 	if (typeof studioVideoFxFollow === 'function') { studioVideoFxFollow(); }
-	var holder = $('#studio_pedalboard_rack');
-	var header = $('#studio_pedalboard_chain');
+	var holder = studioDom('#studio_pedalboard_rack');
+	var header = studioDom('#studio_pedalboard_chain');
 	var c = studioBoardChannel(ch);
 	if (!holder.length || !c) { return; }
 	// One sheet, one chain: a render for a track that is not selected would put
@@ -717,7 +723,7 @@ function studioRackMoveInsert(from, to, name) {
 	dstMap[name] = ins;
 	if (ins.loopContext) { ins.loopContext.ch = to; ins.loopContext.chain = chain; }
 	var order = [];
-	$('#studio_pedalboard_rack .studio_rack_tile').each(function () {
+	studioDom('#studio_pedalboard_rack .studio_rack_tile').each(function () {
 		order.push($(this).attr('insert'));
 	});
 	var next = [];
@@ -748,7 +754,7 @@ function studioRackReorder(ch) {
 	// rebuilds its graph and re-arms its Listen.
 	if (typeof studioRemoteTarget !== 'undefined' && studioRemoteTarget && typeof studioRemotePedalOrder === 'function') {
 		var seq = [];
-		$('#studio_pedalboard_rack .studio_rack_tile').each(function () {
+		studioDom('#studio_pedalboard_rack .studio_rack_tile').each(function () {
 			var n = $(this).attr('insert');
 			if (n) { seq.push(n); }
 		});
@@ -762,7 +768,7 @@ function studioRackReorder(ch) {
 	var map = out ? c.outInsertByName : c.insertByName;
 	var list = out ? c.outInserts : c.inserts;
 	var order = [];
-	$('#studio_pedalboard_rack .studio_rack_tile').each(function () {
+	studioDom('#studio_pedalboard_rack .studio_rack_tile').each(function () {
 		order.push($(this).attr('insert'));
 	});
 	var next = [];
@@ -982,7 +988,7 @@ function studioLoopPaintTile(tile, ins) {
 // The worklet posts a state or progress message a few times a second; repaint
 // only the loop tiles, not the whole board.
 function studioLoopRepaint() {
-	$('#studio_pedalboard_rack .studio_rack_tile').each(function () {
+	studioDom('#studio_pedalboard_rack .studio_rack_tile').each(function () {
 		var tile = $(this);
 		var ins = studioRackFind(tile.attr('channel') || studioPaletteChannel(), tile.attr('insert'), tile.attr('chain'));
 		if (studioLoopKind(ins)) { studioLoopPaintTile(tile, ins); }
@@ -991,7 +997,7 @@ function studioLoopRepaint() {
 
 function studioUpdatePedalLamps() {
 	// every tile on the board, painted from the insert it stands for
-	$('#studio_pedalboard_rack .studio_rack_tile').each(function () {
+	studioDom('#studio_pedalboard_rack .studio_rack_tile').each(function () {
 		var tile = $(this);
 		// The tile's own channel, so a lamp always reads its insert even if the
 		// selection moved while the board was still on screen.
@@ -1079,7 +1085,7 @@ function studioPaletteChannel() {
 }
 
 function studioPaletteLabel() {
-	var el = $('#studio_palette_channel');
+	var el = studioDom('#studio_palette_channel');
 	if (!el.length) { return; }
 	var ch = studioPaletteChannel();
 	var chain = studioRackChain(ch);
@@ -1098,23 +1104,23 @@ function studioBoardModeApply(mode) {
 	mode = (mode === 'video') ? 'video' : 'audio';
 	studioBoardMode = mode;
 	var video = (mode === 'video');
-	var board = $('#pedalboard');
+	var board = studioDom('#pedalboard');
 	if (board.length) { board.attr('data-board-mode', mode); }
 
-	$('#studio_pedalboard_chain [data-board-mode]').each(function () {
+	studioDom('#studio_pedalboard_chain [data-board-mode]').each(function () {
 		$(this).attr('aria-pressed', ($(this).attr('data-board-mode') === mode) ? 'true' : 'false');
 	});
 
 	// The audio face: the track rack, the In/Out switch, the saved boards and
 	// the palette's Add controls. Video mode replaces them with the video rack.
-	var audioOnly = $('#studio_pedalboard_rack, #studio_pedalboard_chain .studio_board_presets, #studio_pedalboard_chain .studio_chain_toggle, #studio_palette_effect, #studio_palette_add');
+	var audioOnly = studioDom('#studio_pedalboard_rack, #studio_pedalboard_chain .studio_board_presets, #studio_pedalboard_chain .studio_chain_toggle, #studio_palette_effect, #studio_palette_add');
 	if (video) { audioOnly.hide(); } else { audioOnly.show(); }
 
-	var slot = $('#studio_video_fx_slot');
+	var slot = studioDom('#studio_video_fx_slot');
 	if (slot.length) { slot.toggle(video).attr('aria-hidden', video ? 'false' : 'true'); }
 
-	var fx = $('#studio_video_fx');
-	var target = video ? slot : $('#studio_video_fx_home');
+	var fx = studioDom('#studio_video_fx');
+	var target = video ? slot : studioDom('#studio_video_fx_home');
 	if (fx.length && target.length && fx.parent()[0] !== target[0]) { fx.appendTo(target); }
 	if (video && typeof studioVideoFxFollow === 'function') { studioVideoFxFollow(); }
 	if (video && typeof studioVideoFxBuild === 'function') { studioVideoFxBuild(); }
@@ -1122,7 +1128,7 @@ function studioBoardModeApply(mode) {
 }
 
 function studioPaletteAdd() {
-	var name = $('#studio_palette_effect').val();
+	var name = studioDom('#studio_palette_effect').val();
 	if (!name) { return; }
 	var ch = studioPaletteChannel();
 	var chain = studioRackChain(ch);
@@ -1160,7 +1166,7 @@ $(document).on('click', '.channel, .studio_track_panel', function () {
 // The In/Out switch at the top of a rack: choose the chain the rack shows, so
 // every action below (and the palette's Add) works on that chain.
 $(document).on('click', '.studio_chain_choice', function () {
-	var holder = $('#studio_pedalboard_rack');
+	var holder = studioDom('#studio_pedalboard_rack');
 	var ch = holder.attr('channel');
 	if (!ch) { return; }
 	studioSetChannelChain(ch, $(this).attr('chain'));
@@ -1223,7 +1229,7 @@ function studioPedalMenuRow(menu, command, label) {
 }
 
 function studioPedalMenu(t, px, py) {
-	$('.studio_menu').remove();
+	studioDom('.studio_menu').remove();
 	studioPedalMenuTarget = { ch: t.ch, name: t.name, chain: t.chain };
 	var spec = (typeof studioEffectSpec === 'function') ? studioEffectSpec(t.name) : null;
 	var title = (spec && spec['label']) ? spec['label'] : t.name;
@@ -1259,7 +1265,7 @@ $(document).on('click', '.studio_pedal_menu .studio_menu_row', function (e) {
 	var row = $(this);
 	var t = studioPedalMenuTarget;
 	var command = row.attr('data-command');
-	$('.studio_menu').remove();
+	studioDom('.studio_menu').remove();
 	studioPedalMenuTarget = null;
 	if (!t) { return; }
 	var ins = studioRackFind(t.ch, t.name, t.chain);
@@ -1345,7 +1351,7 @@ function studioBoardPersist() {
 // controller is not read-only any more: it edits the peer's chain through
 // `pedal` commands, and its own saved-board list still saves and loads.
 function studioBoardReadOnly() {
-	return $('#pedalboard').hasClass('studio_board_readonly');
+	return studioDom('#pedalboard').hasClass('studio_board_readonly');
 }
 
 // The inserts of one chain, in signal order, as the plain records a preset
@@ -1391,7 +1397,7 @@ function studioBoardSignature(records) {
 // chain on the sheet matches a saved board, that board is named in the dropdown
 // instead of the blank prompt, so a saved board reads as saved.
 function studioBoardPresetsRefresh() {
-	var select = $('#studio_board_presets');
+	var select = studioDom('#studio_board_presets');
 	if (!select.length) { return; }
 	var chosen = select.val();
 	var library = studioBoardLibrary();
@@ -1415,7 +1421,7 @@ function studioBoardPresetsRefresh() {
 // A saved board's name is only true while the sheet still matches it. After an
 // edit, drop the selection back to the prompt until it matches again.
 function studioBoardPresetsMark() {
-	var select = $('#studio_board_presets');
+	var select = studioDom('#studio_board_presets');
 	if (!select.length) { return; }
 	var chosen = String(select.val() || '');
 	if (chosen === '') { return; }
@@ -1439,7 +1445,7 @@ $(document).on('click', '#pedalboard .studio_pedal_foot, #pedalboard .studio_ped
 // recently used entry.
 function studioBoardSave() {
 	if (studioBoardReadOnly()) { return false; }
-	var name = String($('#studio_board_save_name').val() || '').trim();
+	var name = String(studioDom('#studio_board_save_name').val() || '').trim();
 	if (!name) { return false; }
 	var ch = studioPaletteChannel();
 	var chain = studioRackChain(ch);
@@ -1458,8 +1464,8 @@ function studioBoardSave() {
 	studioBoardSort(library);
 	studioBoardPersist();
 	studioBoardPresetsRefresh();
-	$('#studio_board_presets').val(String(library.indexOf(preset)));
-	$('#studio_board_save_name').val('');
+	studioDom('#studio_board_presets').val(String(library.indexOf(preset)));
+	studioDom('#studio_board_save_name').val('');
 	return true;
 }
 
@@ -1483,7 +1489,7 @@ function studioBoardLoad(index) {
 	studioBoardSort(library);
 	studioBoardPersist();
 	studioBoardPresetsRefresh();
-	$('#studio_board_presets').val(String(library.indexOf(preset)));
+	studioDom('#studio_board_presets').val(String(library.indexOf(preset)));
 	return true;
 }
 
@@ -1497,12 +1503,12 @@ var studioBoardDeleteArmed = null;
 
 function studioBoardDeleteReset() {
 	if (studioBoardDeleteArmed) { clearTimeout(studioBoardDeleteArmed); studioBoardDeleteArmed = null; }
-	$('#studio_board_delete').removeClass('studio_board_delete_armed').text(studioLayoutText('Delete board'));
+	studioDom('#studio_board_delete').removeClass('studio_board_delete_armed').text(studioLayoutText('Delete board'));
 }
 
 function studioBoardDelete() {
 	if (studioBoardReadOnly()) { studioBoardDeleteReset(); return false; }
-	var select = $('#studio_board_presets');
+	var select = studioDom('#studio_board_presets');
 	var name = String(select.find('option:selected').text() || '');
 	if (!name || !String(select.val() || '').length) { studioBoardDeleteReset(); return false; }
 	var library = studioBoardLibrary();
@@ -1513,7 +1519,7 @@ function studioBoardDelete() {
 	if (!preset) { studioBoardDeleteReset(); return false; }
 	if (!studioBoardDeleteArmed) {
 		studioBoardDeleteArmed = setTimeout(studioBoardDeleteReset, 3000);
-		$('#studio_board_delete').addClass('studio_board_delete_armed').text(studioLayoutText('Delete board?'));
+		studioDom('#studio_board_delete').addClass('studio_board_delete_armed').text(studioLayoutText('Delete board?'));
 		return true;
 	}
 	studioBoardDeleteReset();
@@ -1562,7 +1568,7 @@ var studioBoardZoomMax = 1.6;
 var studioBoardZoomStep = 0.15;
 
 function studioBoardZoomValue() {
-	var board = $('#pedalboard');
+	var board = studioDom('#pedalboard');
 	if (!board.length) { return 1; }
 	var z = parseFloat(board.attr('data-zoom'));
 	if (!isFinite(z) && board[0] && window.getComputedStyle) {
@@ -1576,7 +1582,7 @@ function studioBoardZoomValue() {
 // custom property it multiplies by, and the two buttons' enabled state. Returns
 // the value it settled on, rounded so a decimal never drifts in the setting.
 function studioBoardZoomApply(z) {
-	var board = $('#pedalboard');
+	var board = studioDom('#pedalboard');
 	z = parseFloat(z);
 	if (!isFinite(z)) { z = 1; }
 	z = Math.max(studioBoardZoomMin, Math.min(studioBoardZoomMax, z));
@@ -1586,13 +1592,13 @@ function studioBoardZoomApply(z) {
 	if (board[0] && board[0].style && board[0].style.setProperty) {
 		board[0].style.setProperty('--studio-pedal-zoom', String(z));
 	}
-	$('#studio_pedalboard_zoom_out').prop('disabled', z <= studioBoardZoomMin);
-	$('#studio_pedalboard_zoom_in').prop('disabled', z >= studioBoardZoomMax);
+	studioDom('#studio_pedalboard_zoom_out').prop('disabled', z <= studioBoardZoomMin);
+	studioDom('#studio_pedalboard_zoom_in').prop('disabled', z >= studioBoardZoomMax);
 	return z;
 }
 
 function studioBoardZoom(delta) {
-	if (!$('#pedalboard').length) { return studioBoardZoomValue(); }
+	if (!studioDom('#pedalboard').length) { return studioBoardZoomValue(); }
 	var z = studioBoardZoomApply(studioBoardZoomValue() + (Number(delta) || 0) * studioBoardZoomStep);
 	studioSaveSettings([{ setting: 'pedal_zoom', value: String(z) }]);
 	return z;
@@ -1611,6 +1617,6 @@ $(document).on('click', '#studio_pedalboard_zoom_in', function (e) {
 // The markup already carries the saved value, so the first paint only settles
 // the buttons and the attribute; nothing is written back on open.
 $(function () {
-	if (!$('#pedalboard').length) { return; }
+	if (!studioDom('#pedalboard').length) { return; }
 	studioBoardZoomApply(studioBoardZoomValue());
 });

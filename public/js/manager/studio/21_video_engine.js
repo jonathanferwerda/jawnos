@@ -1,3 +1,9 @@
+// A part loaded alone by a focused harness has no studio.js window helpers.
+// Fall back to the document so one window still works; in the bundle studio.js
+// defines the window-scoped versions before any part runs.
+if (typeof studioDom !== 'function') { var studioDom = function (selector) { return $(selector); }; }
+if (typeof studioEl !== 'function') { var studioEl = function (id) { return document.getElementById(id); }; }
+
 // ---- video engine preview ---------------------------------------------------
 // The Studio video engine renders on the server and streams its frames back over
 // /manager/studio/video as binary WebSocket messages. One socket at a time: a
@@ -63,7 +69,7 @@ function studioVideoEngineSource() {
 		var camera = studioVideoCameraProgramSource();
 		if (camera) { return camera; }
 	}
-	var choice = $('#studio_video_engine_source').val() || 'test';
+	var choice = studioDom('#studio_video_engine_source').val() || 'test';
 	if (choice === 'music') { return { kind: 'music' }; }
 	if (choice === 'take') {
 		var take = (typeof studioSelectedTake !== 'undefined' && studioSelectedTake)
@@ -99,15 +105,15 @@ function studioVideoEngineT(text) {
 }
 
 function studioVideoEngineStatus(text) {
-	var status = $('#studio_video_status');
+	var status = studioDom('#studio_video_status');
 	if (status.length) { status.text(text || ''); }
-	var note = $('#studio_monitor_note');
+	var note = studioDom('#studio_monitor_note');
 	if (note.length) { note.text(text || ''); }
 }
 
 function studioVideoEngineButton(running) {
 	studioVideoEngineRunning = !!running;
-	var button = $('#studio_video_engine_toggle');
+	var button = studioDom('#studio_video_engine_toggle');
 	if (!button.length) { return; }
 	button.attr('aria-pressed', running ? 'true' : 'false');
 	button.toggleClass('on', !!running);
@@ -176,7 +182,7 @@ function studioVideoEngineReplan(extras, handlers) {
 
 function studioVideoEngineRecordButton(recording) {
 	studioVideoEngineRecording = !!recording;
-	var button = $('#studio_video_record');
+	var button = studioDom('#studio_video_record');
 	if (!button.length) { return; }
 	button.attr('aria-pressed', recording ? 'true' : 'false');
 	button.toggleClass('on', !!recording);
@@ -261,7 +267,7 @@ function studioVideoEngineRecordingSaved() {
 }
 
 function studioVideoEngineShow(show) {
-	var canvas = $('#studio_video_engine');
+	var canvas = studioDom('#studio_video_engine');
 	if (canvas.length) { canvas.css('display', show ? '' : 'none'); }
 }
 
@@ -336,7 +342,7 @@ function studioVideoEngineStart(sourceOverride, handlers) {
 	// The engine preview and the camera fallback share the program box, so the
 	// camera video steps aside while the engine paints the canvas. The monitor
 	// tiles below stay visible: they are the live cameras, not the program.
-	$('#studio_video_monitor, #studio_video_program_camera').css('display', 'none');
+	studioDom('#studio_video_monitor, #studio_video_program_camera').css('display', 'none');
 	// The tiles keep their own track's browser FX even while the engine runs;
 	// only the program canvas is the engine's.
 	if (typeof studioVideoFxBrowserApplyAll === 'function') { studioVideoFxBrowserApplyAll(); }
@@ -551,7 +557,7 @@ function studioVideoEngineFrame(buffer) {
 	if (buffer.byteLength < 32 + stride * height) { return; }
 
 	studioVideoEngineFrames++;
-	var canvas = document.getElementById('studio_video_engine');
+	var canvas = studioEl('studio_video_engine');
 	if (!canvas) { return; }
 	if (canvas.width !== width) { canvas.width = width; }
 	if (canvas.height !== height) { canvas.height = height; }
@@ -589,24 +595,24 @@ function studioVideoEngineFrame(buffer) {
 // smaller over the signed peer rail. The select defaults to Motion JPEG because
 // remote viewers are the common case, and a missing select keeps that default.
 function studioVideoBroadcastFormat() {
-	var select = document.getElementById('studio_video_broadcast_format');
+	var select = studioEl('studio_video_broadcast_format');
 	return (select && select.value === 'jvid') ? 'jvid' : 'mjpeg';
 }
 function studioVideoBroadcastButton(running) {
 	studioVideoBroadcastRunning = !!running;
-	var button = $('#studio_video_broadcast_toggle');
+	var button = studioDom('#studio_video_broadcast_toggle');
 	if (!button.length) { return; }
 	button.attr('aria-pressed', running ? 'true' : 'false');
 	button.toggleClass('on', !!running);
 }
 
 function studioVideoBroadcastStatus(text) {
-	var status = $('#studio_video_broadcast_status');
+	var status = studioDom('#studio_video_broadcast_status');
 	if (status.length) { status.text(text || ''); }
 }
 
 function studioVideoBroadcastShow(show) {
-	var viewer = document.getElementById('studio_video_broadcast');
+	var viewer = studioEl('studio_video_broadcast');
 	if (viewer) { viewer.style.display = show ? '' : 'none'; }
 }
 
@@ -767,7 +773,7 @@ function studioVideoBroadcastFrame(buffer) {
 	var stride = view.getUint32(16);
 	if (!width || !height || stride < width * 4) { return; }
 	if (buffer.byteLength < 32 + stride * height) { return; }
-	var canvas = document.getElementById('studio_video_broadcast_canvas');
+	var canvas = studioEl('studio_video_broadcast_canvas');
 	if (!canvas) { return; }
 	if (canvas.width !== width) { canvas.width = width; }
 	if (canvas.height !== height) { canvas.height = height; }
@@ -800,7 +806,7 @@ function studioVideoBroadcastMjpegFrame(buffer, view) {
 	var seq = view.getUint32(12, true);
 	if (seq <= studioVideoBroadcastMjpegSeq) { return; }
 	studioVideoBroadcastMjpegSeq = seq;
-	var canvas = document.getElementById('studio_video_broadcast_canvas');
+	var canvas = studioEl('studio_video_broadcast_canvas');
 	if (!canvas) { return; }
 	var token = studioVideoBroadcastSeq;
 	var blob = new Blob([new Uint8Array(buffer, 16)], { type: 'image/jpeg' });

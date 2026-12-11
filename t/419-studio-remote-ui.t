@@ -72,7 +72,7 @@ like($layout, qr/studioRemoteLoopPaint\(\);/, 'the transport loop is painted');
 like($layout, qr/studioRemoteMetronomePaint\(studioRemoteTruthy\(tr\.metronome\)\)/,
 	'the metronome is painted');
 like($layout, qr/mixer\['time'\]\['bpm'\] = bpm;/, 'the BPM is painted');
-like($layout, qr/\$\('#studio_bpm'\)\.val\(bpm\)/, 'and shown in the transport field');
+like($layout, qr/studioDom\('#studio_bpm'\)\.val\(bpm\)/, 'and shown in the transport field');
 like($layout, qr/tracks = state\.tracks \|\| \[\]/, 'the track list is read from the state');
 like($layout, qr/studioEnsureTracks\(highest\)/, 'the mirror builds rows for a larger peer song');
 like($layout, qr/mixer\[ch\]\.armed = \{ state: armed, text: arm_text \}/,
@@ -139,7 +139,7 @@ like($layout, qr/function studioRemoteInterceptInput\(event\)/,
 # --- the driven machine ------------------------------------------------------
 like($layout, qr/function studioRemoteApply\(command, payload\)/,
 	'the target has one command applier');
-like($layout, qr/if \(!\$\('#studio'\)\.length\) \{ return false; \}/,
+like($layout, qr/if \(!studioDom\('#studio'\)\.length\) \{ return false; \}/,
 	'a closed Studio applies nothing');
 like($layout, qr/command === 'transport'/, 'transport commands are applied');
 like($layout, qr/command === 'record'/, 'record commands are applied');

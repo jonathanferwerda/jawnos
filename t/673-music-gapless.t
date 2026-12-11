@@ -23,7 +23,7 @@ like($js, qr/var musicGapless = \{[^}]*seam: 0\.06/s,
 like($js, qr/function musicGaplessUrl\(song\) \{[\s\S]*?return url \+ '&ahead=1';/,
 	'the preload asks /play for a fixed Range and leaves Srv alone');
 
-like($js, qr/\$\(\'\.music_repeat\'\)\.attr\(\'enabled\'\) == \'on\' && tree\.all_songs/,
+like($js, qr/musicPick\('\.music_repeat'\)\.attr\('enabled'\) == 'on' && tree\.all_songs/,
 	'Repeat wraps the preload back to the top of the queue');
 
 like($js, qr/current\.type != 'audio' \|\| !next \|\| next\.type != 'audio'/,
@@ -107,7 +107,7 @@ like($js, qr/function musicCrossfadeRead\(\) \{[\s\S]*?music_crossfade_max/,
 like($js, qr/setting: 'crossfade', value: music_crossfade/,
 	'the slider saves the crossfade setting');
 
-like($js, qr/var cross_attr = parseFloat\(\$\('#music'\)\.attr\('crossfade'\)\);/,
+like($js, qr/var cross_attr = parseFloat\(musicPick\('#music'\)\.attr\('crossfade'\)\);/,
 	'a restored window takes the saved crossfade');
 
 like($js, qr/if \(setting == 'crossfade'\) \{[\s\S]*?music_crossfade_max/,

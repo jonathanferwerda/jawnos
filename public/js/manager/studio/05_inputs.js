@@ -1,3 +1,9 @@
+// A part loaded alone by a focused harness has no studio.js window helpers.
+// Fall back to the document so one window still works; in the bundle studio.js
+// defines the window-scoped versions before any part runs.
+if (typeof studioDom !== 'function') { var studioDom = function (selector) { return $(selector); }; }
+if (typeof studioEl !== 'function') { var studioEl = function (id) { return document.getElementById(id); }; }
+
 var studio_jw_deg =  0;
 var studio_last = 'out';
 $(document).on('touchmove mousemove', '#studio_jog_wheel', function(e) {
@@ -183,7 +189,7 @@ $(document).on('change', '.studio_input_node', function() {
 // What a channel's input jack is connected to, as the chooser stored it. An
 // empty or unreadable plug means no input is chosen.
 function studioChannelInput(ch) {
-	var info = $('.studio_channel_information[direction="input"][channel="' + ch + '"]');
+	var info = studioDom('.studio_channel_information[direction="input"][channel="' + ch + '"]');
 	if (!isJson(info.text())) { return null; }
 	var plug;
 	try { plug = JSON.parse(info.text()); }
@@ -194,7 +200,7 @@ function studioChannelInput(ch) {
 
 // The saved plug on either jack.
 function studioPlugInfo(ch, direction) {
-	var info = $('.studio_channel_information[direction="' + direction + '"][channel="' + ch + '"]');
+	var info = studioDom('.studio_channel_information[direction="' + direction + '"][channel="' + ch + '"]');
 	if (!isJson(info.text())) { return null; }
 	var plug;
 	try { plug = JSON.parse(info.text()); }
@@ -204,7 +210,7 @@ function studioPlugInfo(ch, direction) {
 }
 
 function studioPlugSetInfo(ch, direction, plug) {
-	$('.studio_channel_information[direction="' + direction + '"][channel="' + ch + '"]')
+	studioDom('.studio_channel_information[direction="' + direction + '"][channel="' + ch + '"]')
 		.text(plug ? JSON.stringify(plug) : '');
 }
 
@@ -254,7 +260,7 @@ function studioPlugSelectHighlight(panel, information) {
 }
 
 function studioPlugSelectNote(text) {
-	var panel = $('#studio_plug_select');
+	var panel = studioDom('#studio_plug_select');
 	if (!panel.length) { return; }
 	panel.find('.studio_plug_note').remove();
 	$('<div class="studio_plug_note"></div>').text(studioAudioLabel(text)).appendTo(panel);
@@ -341,8 +347,8 @@ function studioInputListenChannel(plug) {
 }
 
 async function channelSelect(channel,direction,at) {
-	var sis = $('#studio_plug_select_container');
-	if ($('#studio_plug_select[channel="' + channel + '"][direction="' + direction + '"]').is(':visible')) {
+	var sis = studioDom('#studio_plug_select_container');
+	if (studioDom('#studio_plug_select[channel="' + channel + '"][direction="' + direction + '"]').is(':visible')) {
 		sis.hide();
 	} else {
 		var m = mouse_position();
@@ -364,7 +370,7 @@ async function channelSelect(channel,direction,at) {
 		];
 
 		var information = {};
-		var sci = $('.studio_channel_information[direction="' + direction + '"][channel="' + channel + '"]');
+		var sci = studioDom('.studio_channel_information[direction="' + direction + '"][channel="' + channel + '"]');
 		if (isJson(sci.text())) {
 			information = JSON.parse(sci.text());
 		}
@@ -430,14 +436,14 @@ function studioPlugClamp(sis, x, y) {
 }
 
 $(document).on('click', '.close_plug_select', function() {
-	var sis = $('#studio_plug_select_container');
+	var sis = studioDom('#studio_plug_select_container');
 	sis.hide();
 });
 
 $(document).on('change', '.studio_screen_source', function() {
 	var panel = $(this).closest('#studio_plug_select');
 	var channel = panel.attr('channel');
-	var info = $('.studio_channel_information[direction="input"][channel="' + channel + '"]');
+	var info = studioDom('.studio_channel_information[direction="input"][channel="' + channel + '"]');
 	if (!isJson(info.text())) { return; }
 	var data = JSON.parse(info.text());
 	if (data.type != 'screen_share') { return; }
@@ -458,7 +464,7 @@ $(document).on('click', '.studio_input_channel', function(event) {
 $(document).on('change', '.studio_input_channel', function() {
 	var select = $(this);
 	var channel = select.closest('.studio_plug_selection').attr('channel');
-	var info = $('.studio_channel_information[direction="input"][channel="' + channel + '"]');
+	var info = studioDom('.studio_channel_information[direction="input"][channel="' + channel + '"]');
 	if (!isJson(info.text())) { return; }
 	var data = JSON.parse(info.text());
 	if (!(data.type == 'usermedia' && data.av == 'a')) { return; }
@@ -480,7 +486,7 @@ $(document).on('click', '.studio_plug_selection', function() {
 	var app = sis.attr('app');
 	var screen = (type == 'screen_share')
 		? studioScreenSourceValue(sis.closest('#studio_plug_select')) : { id: '', name: '' };
-	$('.studio_plug_selection[direction="' + direction + '"][channel="' + channel + '"]').removeClass('studio_plug_active active_background');
+	studioDom('.studio_plug_selection[direction="' + direction + '"][channel="' + channel + '"]').removeClass('studio_plug_active active_background');
 	// A channel row is one edge between two channels, not a device plug. The
 	// output picker names the destination; the input picker names the source.
 	if (type === 'channel') {
@@ -526,8 +532,8 @@ $(document).on('click', '.studio_plug_selection', function() {
 	if (screen.name) { data.screen_name = screen.name; }
 	var jinfo = JSON.stringify(data);
 
-	$('.studio_channel_information[direction="' + direction + '"][channel="' + channel + '"]').text(jinfo);
-	var chosen = $('.studio_plug_selection[direction="' + direction + '"][channel="' + channel + '"][type="' + type + '"][sid="' + id + '"][av="' + av + '"][app="' + app + '"]');
+	studioDom('.studio_channel_information[direction="' + direction + '"][channel="' + channel + '"]').text(jinfo);
+	var chosen = studioDom('.studio_plug_selection[direction="' + direction + '"][channel="' + channel + '"][type="' + type + '"][sid="' + id + '"][av="' + av + '"][app="' + app + '"]');
 	chosen.addClass('studio_plug_active');
 	if (direction == 'output' && typeof studioRebuildOutputs === 'function') { studioRebuildOutputs(channel); }
 	// Every app input owns its channel graph while it is patched: Drums and
@@ -574,9 +580,9 @@ function studioInputReleaseForMonitor() {
 function studioInputResumeAfterMonitor() {
 	if (!studioMonitorInputReleased) { return; }
 	studioMonitorInputReleased = false;
-	$('.studio_track').each(function () {
+	studioDom('.studio_track').each(function () {
 		var ch = String($(this).attr('data-channel'));
-		var state = $('.studio_track_arm[channel="' + ch + '"]').attr('state');
+		var state = studioDom('.studio_track_arm[channel="' + ch + '"]').attr('state');
 		if (state === 'rec' || state === 'loop') { studioInputStreamGrabber(ch, state); }
 	});
 }
@@ -588,7 +594,7 @@ function studioInputResumeAfterMonitor() {
 // load so the channel's live path exists. The active guard keeps a re-retrieve
 // from attaching twice.
 function studioAttachSavedAppInputs() {
-	$('.studio_track').each(function () {
+	studioDom('.studio_track').each(function () {
 		var ch = String($(this).attr('data-channel'));
 		if (!/^[0-9]+$/.test(ch)) { return; }
 		var plug = (typeof studioChannelInput === 'function') ? studioChannelInput(ch) : null;
@@ -685,7 +691,7 @@ async function studioInputStreamGrabber(channel,state) {
 		mixer[ch].media.active = false;
 		studioDetachInput(ch);
 		clearInterval(mixer[ch].media.in_analyzer_timeout);
-		$('#studio_video_monitor_' + ch).hide();
+		studioDom('#studio_video_monitor_' + ch).hide();
 		if (typeof studioVideoCamerasRender === 'function') { studioVideoCamerasRender(); }
 		return;
 	}
@@ -708,7 +714,7 @@ async function studioInputStreamGrabber(channel,state) {
 	// default to audio only: the camera is requested only when the plug is a
 	// video source ('av' = a camera or video app, 'v' = the marker). Nothing
 	// chosen means no camera.
-	var info = $('.studio_channel_information[direction="input"][channel="' + ch + '"]');
+	var info = studioDom('.studio_channel_information[direction="input"][channel="' + ch + '"]');
 	var plug = isJson(info.text()) ? JSON.parse(info.text()) : {};
 	var video = (plug['av'] == 'av' || plug['av'] == 'v');
 	// The plug list's screen row is a display capture, not a camera: it asks
@@ -811,7 +817,7 @@ function studioAttachCapturedStream(ch, stream) {
 		studioDrawMetre(ch);
 	}, 40);
 
-	var monitor = document.getElementById('studio_video_monitor_' + ch);
+	var monitor = studioEl('studio_video_monitor_' + ch);
 	if (monitor) {
 		monitor.srcObject = combined;
 		monitor.muted = true;
@@ -829,7 +835,7 @@ function studioMonitorAttachDevice(ch) {
 	ch = String(ch);
 	var plug = (typeof studioChannelInput === 'function') ? studioChannelInput(ch) : null;
 	if (!plug || typeof studioInputIsDevice !== 'function' || !studioInputIsDevice(plug)) { return false; }
-	var state = $('.studio_track_arm[channel="' + ch + '"]').attr('state');
+	var state = studioDom('.studio_track_arm[channel="' + ch + '"]').attr('state');
 	if (state === 'rec' || state === 'loop') { return true; }
 	var m = mixer[ch] && mixer[ch].media;
 	if (m && m.active) { return true; }
@@ -840,7 +846,7 @@ function studioMonitorAttachDevice(ch) {
 
 function studioMonitorDetachDevice(ch) {
 	ch = String(ch);
-	var state = $('.studio_track_arm[channel="' + ch + '"]').attr('state');
+	var state = studioDom('.studio_track_arm[channel="' + ch + '"]').attr('state');
 	if (state === 'rec' || state === 'loop') { return; }
 	var m = mixer[ch] && mixer[ch].media;
 	if (!m || !m.active) { return; }
@@ -858,7 +864,7 @@ function studioMonitorAttachApp(ch) {
 	if (!plug || !studioInputIsApp(plug)) { return false; }
 	var m = mixer[ch] && mixer[ch].media;
 	if (m && m.active) { return true; }
-	var state = $('.studio_track_arm[channel="' + ch + '"]').attr('state');
+	var state = studioDom('.studio_track_arm[channel="' + ch + '"]').attr('state');
 	if (state === 'rec' || state === 'loop') { return false; }
 	return !!studioAttachAppInput(ch, plug);
 }
@@ -869,7 +875,7 @@ function studioMonitorDetachApp(ch) {
 	ch = String(ch);
 	var m = mixer[ch] && mixer[ch].media;
 	if (!m || !m.active) { return; }
-	var state = $('.studio_track_arm[channel="' + ch + '"]').attr('state');
+	var state = studioDom('.studio_track_arm[channel="' + ch + '"]').attr('state');
 	if (state === 'rec' || state === 'loop') { return; }
 	var plug = studioChannelInput(ch);
 	if (!plug || !studioInputIsApp(plug)) { return; }
@@ -1070,7 +1076,7 @@ function studioStartTake(ch, looping, at) {
 	el.id = 'studio_channel_' + ch + '_' + ir;
 	el.style.display = 'none';
 	el.preload = 'auto';
-	$('#studio_track_container').append(el);
+	studioDom('#studio_track_container').append(el);
 
 	// Latency skew pulls a fresh take earlier so it lines up with what was
 	// already playing. Negative positions are kept on purpose: clamping to zero

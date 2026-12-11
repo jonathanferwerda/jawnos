@@ -117,7 +117,7 @@ like($js, qr/function musicZeroSeek\(\) \{[\s\S]*?if \(!tree\.sound\.paused && t
 like($js, qr/if \(typeof musicZero != 'undefined'\) \{ musicZeroSeek\(\); \}/,
 	'the element\'s seeked handler re-syncs the zero buffer');
 
-like($js, qr/tree\.sound\.addEventListener\('seeked', function\(\) \{\s*musicGaplessRetireStop\(\);\s*if \(typeof musicZero != 'undefined'\) \{ musicZeroSeek\(\); \}/,
+like($js, qr/tree\.sound\.addEventListener\('seeked', in_window\(function\(\) \{\s*musicGaplessRetireStop\(\);\s*if \(typeof musicZero != 'undefined'\) \{ musicZeroSeek\(\); \}/,
 	'the seeked listener runs the zero seek after the ordinary retire');
 
 # ---- a Next or a new load lets the ordinary path take over ----------------

@@ -9,11 +9,9 @@
 // 409 latches a conflict until Reload. Export DOCX builds the bytes locally
 // (09_docx.js) after flushing a dirty save.
 
-var officeWriterEdit = null; // {uuid, version, title, model, dirty, saving, queued, queuedDirty, conflict, dirtySince, saveTimer, activeBlockId, exporting}
-var officeWriterEditing = null; // {el, blockId, itemIndex}
-var officeWriterPendingSaveCallbacks = [];
-var officeWriterZoom = 1;
-var officeWriterVariables = { list: [], tokens: {} };
+// officeWriterEdit, officeWriterEditing, officeWriterPendingSaveCallbacks,
+// officeWriterZoom and officeWriterVariables are per window accessors from
+// office.js: each Office window owns its Writer editor and its dirty state.
 
 // Ctrl+wheel / pinch zoom on the page (officeAttachPinchZoom, office.js):
 // scales the page width in place, no re-render, so caret and scroll hold.
@@ -100,9 +98,9 @@ function officeWriterLoadDocument(uuid, onDone) {
 			if (typeof officeFetchVariables == 'function') {
 				var loadedUuid = officeWriterEdit.uuid;
 				officeFetchVariables(loadedUuid, function(vars) {
-					officeWriterVariables = vars;
+					officeWindowBind(win);
 					if (officeWriterEdit && officeWriterEdit.uuid === loadedUuid) {
-						officeWindowBind(win);
+						officeWriterVariables = vars;
 						officeWriterRender();
 					}
 				});
@@ -668,7 +666,10 @@ function officeWriterRender() {
 	mount.empty().append(officeWriterRenderToolbar()).append(page);
 	if (typeof officeAttachPinchZoom == 'function' && mount[0] && !mount[0].dataset.zoomWired) {
 		mount[0].dataset.zoomWired = '1';
-		officeAttachPinchZoom(mount[0], function(factor) { officeWriterSetZoom(officeWriterZoom * factor); });
+		officeAttachPinchZoom(mount[0], function(factor) {
+			officeWindowBind(mount);
+			officeWriterSetZoom(officeWriterZoom * factor);
+		});
 	}
 	officeWriterSyncToolbar();
 	if (body.length) {
@@ -1270,6 +1271,7 @@ function officeWriterClearSaveTimer(state) {
 
 function officeWriterScheduleSave() {
 	var state = officeWriterEdit;
+	var win = officeWindowResolve();
 	if (!state || state.conflict || state.saving || !state.dirty) { return; }
 	officeWriterClearSaveTimer(state);
 	if (state.dirtySince && Date.now() - state.dirtySince >= 10000) {
@@ -1277,6 +1279,7 @@ function officeWriterScheduleSave() {
 		return;
 	}
 	state.saveTimer = setTimeout(function() {
+		officeWindowBind(win);
 		if (officeWriterEdit === state) {
 			state.saveTimer = null;
 			officeWriterSave(false);
@@ -1332,6 +1335,7 @@ function officeWriterSave(manual, onDone) {
 	if (manual === undefined) { manual = true; }
 	var done = (typeof onDone == 'function') ? onDone : function() {};
 	var state = officeWriterEdit;
+	var win = officeWindowResolve();
 	if (!state) { done(false); return; }
 	if (state.conflict) { done(false); return; }
 	if (state.saving) {
@@ -1340,6 +1344,7 @@ function officeWriterSave(manual, onDone) {
 		return;
 	}
 	if (!manual && !state.dirty) { done(true); return; }
+	officeAdoptSavedHead(state);
 	var callbacks = officeWriterPendingSaveCallbacks;
 	officeWriterPendingSaveCallbacks = [];
 	callbacks.push(done);
@@ -1373,6 +1378,7 @@ function officeWriterSave(manual, onDone) {
 			summary: 'writer save'
 		},
 		success: function(response) {
+			officeWindowBind(win);
 			if (officeWriterEdit !== state) {
 				officeWriterCallSaveCallbacks(callbacks.concat(officeWriterPendingSaveCallbacks), false);
 				officeWriterPendingSaveCallbacks = [];
@@ -1391,6 +1397,7 @@ function officeWriterSave(manual, onDone) {
 				return;
 			}
 			state.version = response.version !== undefined ? response.version : state.version;
+			officeNoteSavedHead(state, state.version);
 			state.saving = false;
 			var queuedDirty = !!state.queuedDirty;
 			state.queued = false;
@@ -1411,6 +1418,7 @@ function officeWriterSave(manual, onDone) {
 			}
 		},
 		error: function(xhr) {
+			officeWindowBind(win);
 			if (officeWriterEdit !== state) {
 				officeWriterCallSaveCallbacks(callbacks.concat(officeWriterPendingSaveCallbacks), false);
 				officeWriterPendingSaveCallbacks = [];
@@ -1460,6 +1468,7 @@ function officeWriterExportNote(report) {
 // exported as-is), then build DOCX bytes via 09_docx.js. onDone(bytes, report).
 function officeWriterBuildDocxBytes(onDone) {
 	var done = (typeof onDone == 'function') ? onDone : function() {};
+	var win = officeWindowResolve();
 	officeWriterCommitActive();
 	var state = officeWriterEdit;
 	if (!state || !state.model) {
@@ -1468,6 +1477,7 @@ function officeWriterBuildDocxBytes(onDone) {
 		return;
 	}
 	var proceed = function() {
+		officeWindowBind(win);
 		var live = officeWriterEdit;
 		if (!live || !live.model) {
 			officeStatus(jawnosT('The document could not be exported.'), true);
@@ -1480,7 +1490,9 @@ function officeWriterBuildDocxBytes(onDone) {
 			return;
 		}
 		officeAssetResolveForExport(live.model, function(exportModel) {
+			officeWindowBind(win);
 			officeEnsureZip(function() {
+				officeWindowBind(win);
 				try {
 					officeDocxBuildBytes(exportModel, live.title || '', window.JSZip, function(bytes, report) {
 						if (!bytes) {
@@ -1516,9 +1528,11 @@ function officeWriterSetExporting(on) {
 
 function officeWriterExportDocx() {
 	var state = officeWriterEdit;
+	var win = officeWindowResolve();
 	if (!state || state.exporting) { return; }
 	officeWriterSetExporting(true);
 	officeWriterBuildDocxBytes(function(bytes, report) {
+		officeWindowBind(win);
 		officeWriterSetExporting(false);
 		if (!bytes) { return; }
 		var blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
@@ -1535,9 +1549,11 @@ function officeWriterExportDocx() {
 
 function officeWriterAttachEmail() {
 	var state = officeWriterEdit;
+	var win = officeWindowResolve();
 	if (!state || state.exporting) { return; }
 	officeWriterSetExporting(true);
 	officeWriterBuildDocxBytes(function(bytes, report) {
+		officeWindowBind(win);
 		if (!bytes) {
 			officeWriterSetExporting(false);
 			return;
@@ -1566,6 +1582,7 @@ function officeWriterAttachEmail() {
 			processData: false,
 			contentType: false,
 			success: function(response) {
+				officeWindowBind(win);
 				var fileUuid = '';
 				try {
 					var entries = (response && response.file) ? JSON.parse(response.file) : [];
@@ -1609,6 +1626,7 @@ function officeWriterAttachEmail() {
 				});
 			},
 			error: function(xhr) {
+				officeWindowBind(win);
 				officeWriterSetExporting(false);
 				officeStatus((xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The document could not be attached to an email.'), true);
 			}
@@ -1627,6 +1645,7 @@ function officeWriterPdfFilename(title) {
 
 async function officeWriterBuildPdfBytes(onDone) {
 	var done = (typeof onDone == 'function') ? onDone : function() {};
+	var win = officeWindowResolve();
 	officeWriterCommitActive();
 	var state = officeWriterEdit;
 	if (!state || !state.model) {
@@ -1635,6 +1654,7 @@ async function officeWriterBuildPdfBytes(onDone) {
 		return;
 	}
 	var proceed = function() {
+		officeWindowBind(win);
 		var live = officeWriterEdit;
 		if (!live || !live.model || typeof officeEnsurePdfLib != 'function') {
 			officeStatus(jawnosT('The PDF export library did not load.'), true);
@@ -1642,6 +1662,7 @@ async function officeWriterBuildPdfBytes(onDone) {
 			return;
 		}
 		officeEnsurePdfLib(async function() {
+			officeWindowBind(win);
 			try {
 				if (typeof PDFLib === 'undefined') { throw new Error('pdf-lib missing'); }
 				var model = await new Promise(function(resolve) {
@@ -1951,9 +1972,11 @@ async function officeWriterBuildPdfBytes(onDone) {
 
 function officeWriterExportPdf() {
 	var state = officeWriterEdit;
+	var win = officeWindowResolve();
 	if (!state || state.exporting) { return; }
 	officeWriterSetExporting(true);
 	officeWriterBuildPdfBytes(function(bytes) {
+		officeWindowBind(win);
 		officeWriterSetExporting(false);
 		if (!bytes) { return; }
 		var blob = new Blob([bytes], { type: 'application/pdf' });

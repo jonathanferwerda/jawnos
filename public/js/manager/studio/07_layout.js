@@ -1,3 +1,9 @@
+// A part loaded alone by a focused harness has no studio.js window helpers.
+// Fall back to the document so one window still works; in the bundle studio.js
+// defines the window-scoped versions before any part runs.
+if (typeof studioDom !== 'function') { var studioDom = function (selector) { return $(selector); }; }
+if (typeof studioEl !== 'function') { var studioEl = function (id) { return document.getElementById(id); }; }
+
 // Studio layout: six interior panel windows, their taskbar and the dynamic
 // track list. The channel state itself still lives in mixer[] and
 // studioAudio.channels[]; these helpers only move the existing controls around
@@ -75,7 +81,7 @@ function studioPanelStateFor(name) {
 }
 
 function studioPanelDesk() {
-	return $('#studio_grid');
+	return studioDom('#studio_grid');
 }
 
 // The desk's own inner size. While the window is still hidden the box can
@@ -84,8 +90,8 @@ function studioPanelDeskSize() {
 	var desk = studioPanelDesk()[0];
 	var width = desk ? desk.clientWidth : 0;
 	var height = desk ? desk.clientHeight : 0;
-	if (!width) { width = Math.max(320, ($('#studio').width() || 600) - 20); }
-	if (!height) { height = Math.max(240, ($('#studio').height() || 500) - 60); }
+	if (!width) { width = Math.max(320, (studioDom('#studio').width() || 600) - 20); }
+	if (!height) { height = Math.max(240, (studioDom('#studio').height() || 500) - 60); }
 	return { width: width, height: height };
 }
 
@@ -317,7 +323,7 @@ function studioLoadPanelStates() {
 // so Arrange leaves it minimized rather than covering the tracks and drums.
 function studioArrangeWindows(persist) {
 	var layout = studioDefaultPanelLayout(studioPanelDeskSize());
-	var notes_open = $('#studio_notes').attr('data-studio-notes-open') === '1';
+	var notes_open = studioDom('#studio_notes').attr('data-studio-notes-open') === '1';
 	$.each(studioPanelNames, function (i, name) {
 		var state = studioPanelStateFor(name);
 		var box = layout[name];
@@ -392,7 +398,7 @@ function studioPanelMenuPlace(menu, x, y) {
 }
 
 function studioPanelMenu(x, y) {
-	$('.studio_menu').remove();
+	studioDom('.studio_menu').remove();
 	var menu = $('<div class="studio_menu studio_panel_menu"></div>').css({ position: 'fixed', left: 0, top: 0 });
 	$('<div class="studio_menu_head"></div>').text(studioLayoutText('Panels')).appendTo(menu);
 	var row = function (action, label) {
@@ -414,7 +420,7 @@ $(document).on('contextmenu', '#studio_panel_taskbar', function (e) {
 
 $(document).on('click', '.studio_panel_menu .studio_menu_row', function () {
 	var action = $(this).attr('data-studio-panel-action');
-	$('.studio_menu').remove();
+	studioDom('.studio_menu').remove();
 	if (action === 'tile') { studioArrangeWindows(true); }
 	else if (action === 'cascade') { studioCascadeWindows(true); }
 	else if (action === 'minimize') { studioPanelToggleAllMinimized(true); }
@@ -433,7 +439,7 @@ function studioPanelShortcutTyping(e) {
 
 $(document).on('keydown', function (e) {
 	if (!e.ctrlKey || !e.altKey || e.metaKey || e.shiftKey) { return; }
-	if (!$('#studio').is(':visible')) { return; }
+	if (!studioDom('#studio').is(':visible')) { return; }
 	if (typeof topWindow === 'function' && (topWindow() || '') !== 'studio') { return; }
 	if (studioPanelShortcutTyping(e)) { return; }
 	var key = String(e.key || '').toLowerCase();
@@ -480,7 +486,7 @@ function studioPanelReflectPin(name) {
 	if (!panel.length) { return; }
 	var state = studioPanelStateFor(name);
 	panel.toggleClass('studio_panel_pinned', !!state.pinned);
-	$('.studio_panel_pin').each(function () {
+	studioDom('.studio_panel_pin').each(function () {
 		if ($(this).attr('data-panel') === name) {
 			$(this).attr('aria-pressed', state.pinned ? 'true' : 'false');
 		}
@@ -512,7 +518,7 @@ function studioPanelFront() {
 
 function studioPanelTaskbarRefresh() {
 	var front = studioPanelFront();
-	$('.studio_panel_task').each(function () {
+	studioDom('.studio_panel_task').each(function () {
 		var button = $(this);
 		var name = button.attr('data-panel');
 		var state = studioPanelState[name] || {};
@@ -521,7 +527,7 @@ function studioPanelTaskbarRefresh() {
 			.toggleClass('studio_task_minimized', minimized)
 			.attr('aria-pressed', minimized ? 'false' : 'true');
 	});
-	$('.studio_panel_max').each(function () {
+	studioDom('.studio_panel_max').each(function () {
 		var name = $(this).attr('data-panel');
 		var state = studioPanelState[name] || {};
 		$(this).attr('aria-pressed', state.maximized ? 'true' : 'false');
@@ -532,7 +538,7 @@ function studioPanelRaise(name) {
 	var panel = studioPanelElement(name);
 	if (!panel.length) { return; }
 	studioPanelAssignZ(name);
-	$('.studio_panel').removeClass('studio_panel_raised');
+	studioDom('.studio_panel').removeClass('studio_panel_raised');
 	panel.addClass('studio_panel_raised');
 	studioPanelTaskbarRefresh();
 }
@@ -595,7 +601,7 @@ function studioPanelEffectsOn() {
 }
 
 function studioPanelEffectControl(name) {
-	return $('.studio_panel_task[data-panel="' + name + '"]').first();
+	return studioDom('.studio_panel_task[data-panel="' + name + '"]').first();
 }
 
 // An entry scrolled out of the taskbar keeps a rect, but the person cannot see
@@ -816,7 +822,7 @@ function studioSnapTo(value, candidates) {
 
 function studioPanelNeighbourSizes(panel) {
 	var widths = [], heights = [];
-	$('.studio_panel').not(panel).each(function () {
+	studioDom('.studio_panel').not(panel).each(function () {
 		var r = this.getBoundingClientRect();
 		if (r.width < 1 || r.height < 1) { return; }
 		widths.push(Math.round(r.width));
@@ -1023,7 +1029,7 @@ $(document).on('click', '#studio_pedalboard_close', function () {
 var studioTrackResize = null;
 
 function studioTrackHeightClamp(h) {
-	var panel = $('#studio_tracks_panel');
+	var panel = studioDom('#studio_tracks_panel');
 	var limit = panel.length ? panel[0].clientHeight - 48 : 280;
 	if (!limit || limit < 64) { limit = 280; }
 	return Math.max(64, Math.min(Math.min(280, limit), Math.round(h)));
@@ -1086,7 +1092,7 @@ function studioBindChannelDrop(node) {
 
 function studioTrackNumbers() {
 	var numbers = [];
-	$('#studio_viewer .studio_track').each(function () {
+	studioDom('#studio_viewer .studio_track').each(function () {
 		var n = parseInt($(this).attr('data-channel'), 10);
 		if (n > 0) { numbers.push(n); }
 	});
@@ -1096,15 +1102,15 @@ function studioTrackNumbers() {
 
 function studioNextTrackNumber() {
 	for (var n = 1; n <= STUDIO_MAX_TRACKS; n++) {
-		if (!document.getElementById('studio_track_row_' + n)) { return n; }
+		if (!studioEl('studio_track_row_' + n)) { return n; }
 	}
 	return 0;
 }
 
 function studioUpdateTrackCount() {
 	var count = studioTrackNumbers().length;
-	$('#studio_viewer').attr('channel_count', count);
-	$('#studio_track_count').text(count + ' / ' + STUDIO_MAX_TRACKS);
+	studioDom('#studio_viewer').attr('channel_count', count);
+	studioDom('#studio_track_count').text(count + ' / ' + STUDIO_MAX_TRACKS);
 }
 
 function studioSaveTrackCount() {
@@ -1167,12 +1173,12 @@ function studioRandomTrackColour() {
 // what the stylesheet reads, and the fallback keeps an old row paintable.
 function studioTrackColour(ch) {
 	ch = String(ch);
-	var input = $('.studio_track_colour[channel="' + ch + '"]');
+	var input = studioDom('.studio_track_colour[channel="' + ch + '"]');
 	if (input.length) {
 		var picked = studioHexColour(input.val());
 		if (picked) { return picked; }
 	}
-	var row = document.getElementById('studio_track_row_' + ch);
+	var row = studioEl('studio_track_row_' + ch);
 	if (row && row.style) {
 		var prop = studioHexColour(row.style.getPropertyValue('--studio-track-colour'));
 		if (prop) { return prop; }
@@ -1198,15 +1204,15 @@ function studioApplyTrackColour(ch, colour) {
 	var hex = studioHexColour(colour);
 	if (!hex) { return; }
 	ch = String(ch);
-	var input = $('.studio_track_colour[channel="' + ch + '"]');
+	var input = studioDom('.studio_track_colour[channel="' + ch + '"]');
 	if (input.length) { input.val(hex); }
-	var row = document.getElementById('studio_track_row_' + ch);
+	var row = studioEl('studio_track_row_' + ch);
 	if (row) {
 		$(row).attr('data-colour', hex);
 		if (row.style) { row.style.setProperty('--studio-track-colour', hex); }
 	}
 	// The strip's fader cap takes the same colour as the row and its clips.
-	var strips = document.getElementById('studio_mixer_strips');
+	var strips = studioEl('studio_mixer_strips');
 	var strip = strips ? strips.querySelector('.channel_' + ch) : null;
 	if (strip) {
 		$(strip).attr('data-colour', hex);
@@ -1219,7 +1225,7 @@ function studioApplyTrackColour(ch, colour) {
 // theme-family one where the server rendered the row without one. Also the
 // initial paint, so the first frame already has the right edges and clips.
 function studioApplyTrackColours() {
-	$('#studio_viewer .studio_track').each(function () {
+	studioDom('#studio_viewer .studio_track').each(function () {
 		var ch = $(this).attr('data-channel');
 		if (!ch) { return; }
 		var colour = $(this).attr('data-colour') ? studioTrackColour(ch) : studioRandomTrackColour();
@@ -1292,9 +1298,9 @@ function studioResetChannelMarkup(node, ch) {
 function studioCreateTrack(ch) {
 	ch = parseInt(ch, 10);
 	if (!(ch > 0 && ch <= STUDIO_MAX_TRACKS)) { return null; }
-	if (document.getElementById('studio_track_row_' + ch)) { return ch; }
-	var rowTemplate = $('#studio_viewer .studio_track').first();
-	var stripTemplate = $('#studio_mixer_strips .channel').first();
+	if (studioEl('studio_track_row_' + ch)) { return ch; }
+	var rowTemplate = studioDom('#studio_viewer .studio_track').first();
+	var stripTemplate = studioDom('#studio_mixer_strips .channel').first();
 	if (!rowTemplate.length || !stripTemplate.length) { return null; }
 	var from = parseInt(rowTemplate.attr('data-channel'), 10) || 1;
 	var stripFrom = parseInt((String(stripTemplate.attr('class')).match(/channel_(\d+)/) || [])[1], 10) || from;
@@ -1305,7 +1311,7 @@ function studioCreateTrack(ch) {
 	var strip = studioRewireChannel(stripTemplate.clone(), stripFrom, ch);
 	studioResetChannelMarkup(row, ch);
 	studioResetChannelMarkup(strip, ch);
-	var monitorTemplate = $('#studio_video_monitors .studio_video_monitor_tile').first();
+	var monitorTemplate = studioDom('#studio_video_monitors .studio_video_monitor_tile').first();
 	var tile = $();
 	if (monitorTemplate.length) {
 		var monitorFrom = parseInt(monitorTemplate.attr('data-video-channel'), 10) || from;
@@ -1315,9 +1321,9 @@ function studioCreateTrack(ch) {
 		tile.find('video').attr('id', 'studio_video_monitor_' + ch).hide();
 	}
 
-	$('#studio_viewer').append(row);
-	$('#studio_mixer_strips').append(strip);
-	if (tile.length) { $('#studio_video_monitors').append(tile); }
+	studioDom('#studio_viewer').append(row);
+	studioDom('#studio_mixer_strips').append(strip);
+	if (tile.length) { studioDom('#studio_video_monitors').append(tile); }
 
 	// keep the list in channel order even when a gap is filled
 	studioPlaceTrackRow(row, ch, '#studio_viewer');
@@ -1333,7 +1339,7 @@ function studioCreateTrack(ch) {
 	mixer[ch].solo = false;
 	studioChannelEngine(ch);
 	studioApplyChannel(ch);
-	$('.knob_control[channel="' + ch + '"]').trigger('change');
+	studioDom('.knob_control[channel="' + ch + '"]').trigger('change');
 	// the cloned buttons lost their pressed state in the reset above; paint the
 	// new strip (and refresh the solo dimming) from mixer
 	if (typeof studioStripMuteSoloRender === 'function') { studioStripMuteSoloRender(); }
@@ -1360,7 +1366,7 @@ function studioAddTrack() {
 function studioEnsureTracks(count) {
 	count = Math.min(Math.max(parseInt(count, 10) || 0, 0), STUDIO_MAX_TRACKS);
 	for (var ch = 1; ch <= count; ch++) {
-		if (!document.getElementById('studio_track_row_' + ch)) { studioCreateTrack(ch); }
+		if (!studioEl('studio_track_row_' + ch)) { studioCreateTrack(ch); }
 	}
 	studioUpdateTrackCount();
 }
@@ -1436,7 +1442,7 @@ function studioRemoveTrack(ch, quiet) {
 		if (String(src) === ch) { return; }
 		var out = (typeof studioChannelOutputInfo === 'function') ? studioChannelOutputInfo(src) : null;
 		if (out && out['type'] === 'channel' && String(out['sid']) === ch) {
-			$('.studio_channel_information[direction="output"][channel="' + src + '"]').text('');
+			studioDom('.studio_channel_information[direction="output"][channel="' + src + '"]').text('');
 			incoming.push(String(src));
 		}
 	});
@@ -1460,16 +1466,16 @@ function studioRemoveTrack(ch, quiet) {
 	}
 	delete studioAudio.channels[ch];
 	delete mixer[ch];
-	$('#studio_track_row_' + ch).remove();
-	$('#studio_mixer_strips .channel_' + ch).remove();
-	$('#studio_video_monitor_' + ch).remove();
-	$('.studio_video_monitor_tile[data-video-channel="' + ch + '"]').remove();
-	$('#studio_track_container .studio_video[id^="studio_channel_' + ch + '_"]').remove();
+	studioDom('#studio_track_row_' + ch).remove();
+	studioDom('#studio_mixer_strips .channel_' + ch).remove();
+	studioDom('#studio_video_monitor_' + ch).remove();
+	studioDom('.studio_video_monitor_tile[data-video-channel="' + ch + '"]').remove();
+	studioDom('#studio_track_container .studio_video[id^="studio_channel_' + ch + '_"]').remove();
 	$.each(incoming, function (i, src) {
 		if (studioAudio.channels[src] && typeof studioRebuildOutputs === 'function') { studioRebuildOutputs(src); }
 	});
 	if (own_dest && own_dest !== ch && studioAudio.channels[own_dest]) {
-		var own_input = $('.studio_channel_information[direction="input"][channel="' + own_dest + '"]');
+		var own_input = studioDom('.studio_channel_information[direction="input"][channel="' + own_dest + '"]');
 		if (isJson(own_input.text())) {
 			try {
 				var own_info = JSON.parse(own_input.text());
@@ -1503,7 +1509,7 @@ $(document).on('click', '#studio_add_track', function () { studioAddTrack(); });
 // right-click with a mouse) offers the commands that do not fit: the channel's
 // input and output pickers, and Delete.
 function studioTrackPanelMenu(ch, at) {
-	$('.studio_menu').remove();
+	studioDom('.studio_menu').remove();
 	var menu = $('<div class="studio_menu studio_track_menu"></div>')
 		.attr('data-channel', ch)
 		.attr('data-x', at.x)
@@ -1536,7 +1542,7 @@ $(document).on('click', '.studio_track_menu .studio_menu_row', function () {
 	var ch = menu.attr('data-channel');
 	var at = { x: Number(menu.attr('data-x')) || 0, y: Number(menu.attr('data-y')) || 0 };
 	var action = row.attr('data-studio-track-action');
-	if (!ch) { $('.studio_menu').remove(); return; }
+	if (!ch) { studioDom('.studio_menu').remove(); return; }
 	// Delete is armed, not immediate: the first press turns the row red and keeps
 	// the menu open, so a second press has to be meant. It disarms on its own.
 	if (action === 'delete') {
@@ -1550,14 +1556,14 @@ $(document).on('click', '.studio_track_menu .studio_menu_row', function () {
 			}, 3000));
 			return;
 		}
-		$('.studio_menu').remove();
+		studioDom('.studio_menu').remove();
 		studioRemoveTrack(ch);
 		// The board may have been sitting under this row; it follows the new
 		// selection, or closes when none is left.
 		if (typeof studioPedalboardFollow === 'function') { studioPedalboardFollow(); }
 		return;
 	}
-	$('.studio_menu').remove();
+	studioDom('.studio_menu').remove();
 	if (action === 'input' || action === 'output') {
 		if (typeof channelSelect === 'function') { channelSelect(ch, action, at); }
 	}
@@ -1627,7 +1633,7 @@ $(document).on('click', '.studio_track_automation', function () {
 	var ch = button.attr('channel');
 	var on = button.attr('aria-pressed') != 'true';
 	button.attr('aria-pressed', on ? 'true' : 'false');
-	$('#studio_track_row_' + ch).toggleClass('studio_track_automation_on', on);
+	studioDom('#studio_track_row_' + ch).toggleClass('studio_track_automation_on', on);
 	if (!mixer[ch]) { mixer[ch] = {}; }
 	mixer[ch].automation_view = on ? 1 : 0;
 	studioSaver();
@@ -1638,14 +1644,14 @@ $(document).on('click', '.studio_track_fx', function () {
 	// FX selects this track and opens the board under its row, which is the one
 	// place a chain is drawn. Pressing the same track's FX again folds the board
 	// away; any other track's FX moves it there.
-	if ($('#pedalboard').is(':visible') && String($('#pedalboard').attr('data-channel')) === String(ch)) {
+	if (studioDom('#pedalboard').is(':visible') && String(studioDom('#pedalboard').attr('data-channel')) === String(ch)) {
 		studioPedalboardOpen(false);
 		return;
 	}
 	studioSelectedChannel = ch;
 	$('.channel, .studio_track_panel').removeClass('selected_channel');
-	$('#studio_track_row_' + ch + ' .studio_track_panel').addClass('selected_channel');
-	$('#studio_mixer_strips .channel_' + ch).addClass('selected_channel');
+	studioDom('#studio_track_row_' + ch + ' .studio_track_panel').addClass('selected_channel');
+	studioDom('#studio_mixer_strips .channel_' + ch).addClass('selected_channel');
 	studioRackRender(ch);
 	studioPaletteLabel();
 	studioPedalboardOpen(true);
@@ -1727,7 +1733,7 @@ function studioRemoteWhole(value) {
 // The picker is the whole list of peers plus this machine; the peer this window
 // is currently driving stays selected (and visible) in it.
 function studioRemotePickerLoad() {
-	var picker = $('#studio_remote_machine');
+	var picker = studioDom('#studio_remote_machine');
 	if (!picker.length) { return; }
 	$.ajax({
 		url: '/manager/studio/remote_machines',
@@ -1736,7 +1742,7 @@ function studioRemotePickerLoad() {
 		cache: false,
 		success: function (reply) {
 			if (!reply || !studioRemoteTruthy(reply.ok)) { return; }
-			var current = $('#studio_remote_machine');
+			var current = studioDom('#studio_remote_machine');
 			if (!current.length) { return; }
 			current.empty();
 			$('<option>').val('').text(studioRemoteText('This machine')).appendTo(current);
@@ -1753,7 +1759,7 @@ function studioRemotePickerLoad() {
 			// A saved target is the machine this Studio was already driving.
 			studioRemoteTargetSet(target, true);
 		},
-		error: function () { $('#studio_remote_machine').val(studioRemoteTarget); }
+		error: function () { studioDom('#studio_remote_machine').val(studioRemoteTarget); }
 	});
 }
 
@@ -1769,18 +1775,18 @@ $(document).on('change', '#studio_remote_machine', function () {
 		data: { target: target },
 		success: function (reply) {
 			if (!reply || !studioRemoteTruthy(reply.ok)) {
-				$('#studio_remote_machine').val(studioRemoteTarget);
+				studioDom('#studio_remote_machine').val(studioRemoteTarget);
 				return;
 			}
 			studioRemoteTargetSet(String(reply.target || target));
 		},
-		error: function () { $('#studio_remote_machine').val(studioRemoteTarget); }
+		error: function () { studioDom('#studio_remote_machine').val(studioRemoteTarget); }
 	});
 });
 
 function studioRemoteOptionEnsure(target, label) {
 	if (!target) { return; }
-	var picker = $('#studio_remote_machine');
+	var picker = studioDom('#studio_remote_machine');
 	if (!picker.length) { return; }
 	var found = false;
 	picker.find('option').each(function () { if (String(this.value) === String(target)) { found = true; } });
@@ -1795,18 +1801,18 @@ function studioRemoteOptionEnsure(target, label) {
 // controller's Music receiver instead. The tablet's receiver does the playing;
 // nothing is decoded in this browser window.
 function studioRemoteMonitorPickerShow(show) {
-	var group = $('#studio_remote_monitor_picker');
+	var group = studioDom('#studio_remote_monitor_picker');
 	if (!group.length) { return; }
 	if (show) { group.removeAttr('hidden'); }
 	else { group.attr('hidden', 'hidden'); }
-	$('#studio_remote_monitor').prop('disabled', !show);
+	studioDom('#studio_remote_monitor').prop('disabled', !show);
 }
 
 // The stream option is a select sentinel, never a device id, so it cannot
 // collide with a real output from the target. The markup ships it; this puts
 // it back on a select that was emptied or built by an older render.
 function studioRemoteStreamOptionEnsure() {
-	var select = $('#studio_remote_monitor');
+	var select = studioDom('#studio_remote_monitor');
 	if (!select.length) { return; }
 	var option = select.find('option[value="' + studioRemoteStreamOption + '"]');
 	if (option.length) { option.addClass('studio_remote_monitor_stream'); return; }
@@ -1815,7 +1821,7 @@ function studioRemoteStreamOptionEnsure() {
 }
 
 function studioRemoteStreamStatusShow(text, kind) {
-	var line = $('#studio_remote_monitor_status');
+	var line = studioDom('#studio_remote_monitor_status');
 	if (!line.length) { return; }
 	var shown = text ? studioRemoteText(text) : '';
 	var state = text ? (kind || 'on') : '';
@@ -1835,7 +1841,7 @@ function studioRemoteStreamStatusShow(text, kind) {
 // physical rows are replaced; the stream option stays at the top.
 function studioRemoteMonitorLoad() {
 	var target = studioRemoteTarget;
-	if (!target || !$('#studio_remote_monitor').length) { studioRemoteMonitorPickerShow(false); return false; }
+	if (!target || !studioDom('#studio_remote_monitor').length) { studioRemoteMonitorPickerShow(false); return false; }
 	studioRemoteMonitorPickerShow(true);
 	studioRemoteStreamOptionEnsure();
 	$.ajax({
@@ -1845,9 +1851,9 @@ function studioRemoteMonitorLoad() {
 		cache: false,
 		data: { target: target },
 		success: function (reply) {
-			if (studioRemoteTarget !== target || !$('#studio_remote_monitor').length) { return; }
+			if (studioRemoteTarget !== target || !studioDom('#studio_remote_monitor').length) { return; }
 			if (!reply || !studioRemoteTruthy(reply.ok)) { return; }
-			var current = $('#studio_remote_monitor');
+			var current = studioDom('#studio_remote_monitor');
 			current.find('option.studio_remote_monitor_device').remove();
 			$.each(reply.outputs || [], function (i, output) {
 				var id = String((output && output.id) || '');
@@ -1870,7 +1876,7 @@ function studioRemoteMonitorLoad() {
 // server's own streaming flag can show that state.
 function studioRemoteStreamStart() {
 	var target = studioRemoteTarget;
-	var select = $('#studio_remote_monitor');
+	var select = studioDom('#studio_remote_monitor');
 	if (!target) { return false; }
 	studioRemoteStreamWanted = true;
 	studioRemoteStreamBusy = true;
@@ -1952,7 +1958,7 @@ function studioRemoteStreamStatusApply(reply) {
 	}
 	var streaming = studioRemoteTruthy(reply.streaming);
 	studioRemoteStreaming = streaming;
-	var select = $('#studio_remote_monitor');
+	var select = studioDom('#studio_remote_monitor');
 	if (streaming) {
 		studioRemoteStreamWanted = true;
 		studioRemoteStreamStatusShow('Streaming to this tablet', 'on');
@@ -1986,7 +1992,7 @@ function studioRemoteStreamStatusRequest() {
 function studioRemoteStreamPollStart() {
 	studioRemoteStreamPollStop();
 	studioRemoteStreamPollTimer = setInterval(function () {
-		if (!studioRemoteTarget || !$('#studio').length) { studioRemoteStreamPollStop(); return; }
+		if (!studioRemoteTarget || !studioDom('#studio').length) { studioRemoteStreamPollStop(); return; }
 		studioRemoteStreamStatusRequest();
 	}, 2000);
 }
@@ -2006,7 +2012,7 @@ function studioRemoteMonitorPick(id) {
 }
 
 function studioRemoteDevicePick(target, id) {
-	var select = $('#studio_remote_monitor');
+	var select = studioDom('#studio_remote_monitor');
 	$.ajax({
 		url: '/manager/studio/remote_device',
 		type: 'POST',
@@ -2029,19 +2035,19 @@ $(document).on('change', '#studio_remote_monitor', function () {
 });
 
 function studioRemoteBadge() {
-	var status = $('#studio_remote_status');
-	var board = $('#pedalboard');
-	var note = $('#studio_pedalboard_remote');
+	var status = studioDom('#studio_remote_status');
+	var board = studioDom('#pedalboard');
+	var note = studioDom('#studio_pedalboard_remote');
 	if (!studioRemoteTarget) {
 		if (status.length) { status.text('').removeClass('on'); }
-		$('#studio').removeClass('studio_remote_controller');
+		studioDom('#studio').removeClass('studio_remote_controller');
 		board.removeClass('studio_board_readonly').removeAttr('aria-disabled');
 		note.hide();
 		return;
 	}
 	var label = studioRemoteMachineLabels[studioRemoteTarget] || studioRemoteTarget;
 	if (status.length) { status.text(studioRemoteText('Controlling') + ' ' + label).addClass('on'); }
-	$('#studio').addClass('studio_remote_controller');
+	studioDom('#studio').addClass('studio_remote_controller');
 	// The board is the peer's selected chain now, and a pedal command carries the
 	// edits, so it stays editable. Say where a press goes instead of leaving the
 	// sheet silent.
@@ -2066,9 +2072,9 @@ function studioRemoteLocalSnapshotSave() {
 	}
 	if (studioRemoteLocalSong && typeof studioSongSet === 'function') { studioSongSet(studioRemoteLocalSong); }
 	studioRemoteLocalSnapshot = {
-		uuid: $('#studio').attr('uuid') || '',
-		name: $('#studio').attr('name') || '',
-		tracks: $('#studio_viewer .studio_track').length || 1
+		uuid: studioDom('#studio').attr('uuid') || '',
+		name: studioDom('#studio').attr('name') || '',
+		tracks: studioDom('#studio_viewer .studio_track').length || 1
 	};
 }
 
@@ -2081,7 +2087,7 @@ function studioRemoteLocalSilence() {
 	if (typeof studioListenActive !== 'undefined' && studioListenActive && typeof studioListenStop === 'function') { studioListenStop(); }
 	if (typeof studioPedalboardOpen === 'function') { studioPedalboardOpen(false); }
 	if (typeof studioOpenDialogHide === 'function') { studioOpenDialogHide(); }
-	$('#studio_viewer .studio_track').each(function () {
+	studioDom('#studio_viewer .studio_track').each(function () {
 		var ch = $(this).attr('data-channel');
 		if (ch && typeof studioSetMonitor === 'function') { studioSetMonitor(ch, false); }
 	});
@@ -2118,7 +2124,7 @@ function studioRemoteTargetSet(target, from_server) {
 		studioRemoteStreamSeq++;
 		studioRemoteStreamStatusShow('');
 		studioRemoteOptionEnsure(target, studioRemoteMachineLabels[target] || target);
-		$('#studio_remote_machine').val(target);
+		studioDom('#studio_remote_machine').val(target);
 		studioRemoteLocalSilence();
 		studioRemoteBadge();
 		studioRemoteMonitorLoad();
@@ -2131,7 +2137,7 @@ function studioRemoteTargetSet(target, from_server) {
 	studioRemoteTarget = '';
 	studioRemotePollStop();
 	studioRemoteCommandsClear();
-	$('#studio_remote_machine').val('');
+	studioDom('#studio_remote_machine').val('');
 	studioRemoteMonitorPickerShow(false);
 	studioRemoteOverlayClear();
 	studioRemoteBadge();
@@ -2150,7 +2156,7 @@ function studioRemotePollStart() {
 	studioRemotePollStop();
 	studioRemoteStreamPollStart();
 	studioRemotePollTimer = setInterval(function () {
-		if (!studioRemoteTarget || !$('#studio').length) { studioRemotePollStop(); return; }
+		if (!studioRemoteTarget || !studioDom('#studio').length) { studioRemotePollStop(); return; }
 		studioRemoteStateLoad();
 	}, 500);
 }
@@ -2165,7 +2171,7 @@ function studioRemotePollStop() {
 function studioRemoteTimersStart() {
 	if (studioRemotePublishTimer) { return; }
 	studioRemotePublishTimer = setInterval(function () {
-		if (!$('#studio').length) {
+		if (!studioDom('#studio').length) {
 			studioRemoteStreamStop();
 			studioRemoteTimersStop();
 			studioRemoteTarget = '';
@@ -2193,7 +2199,7 @@ function studioRemoteWindowOpened() {
 	// studioInit replaces the old #studio node asynchronously. Wait for the new
 	// node, not merely for a node: otherwise leaving controller mode would read
 	// the mirror's picker before the local window has arrived.
-	var before = document.getElementById('studio');
+	var before = studioEl('studio');
 	var tries = 0;
 	var ready = function () {
 		studioRemoteRestoring = false;
@@ -2202,11 +2208,11 @@ function studioRemoteWindowOpened() {
 		studioRemoteBadge();
 	};
 	(function wait() {
-		var now = document.getElementById('studio');
-		if (now && now !== before && $('#studio_remote_machine').length) { ready(); return; }
+		var now = studioEl('studio');
+		if (now && now !== before && studioDom('#studio_remote_machine').length) { ready(); return; }
 		if (tries++ < 40) { setTimeout(wait, 100); return; }
 		// An older render may have kept the node; use the window that is there.
-		if ($('#studio_remote_machine').length) { ready(); }
+		if (studioDom('#studio_remote_machine').length) { ready(); }
 	})();
 }
 
@@ -2245,7 +2251,7 @@ function studioRemoteStateBuild() {
 	var status = time.status || 'stop';
 	var tracks = [];
 	var selected = (typeof studioSelectedChannel !== 'undefined') ? String(studioSelectedChannel) : '';
-	$('#studio_viewer .studio_track').each(function () {
+	studioDom('#studio_viewer .studio_track').each(function () {
 		var ch = studioRemoteWhole($(this).attr('data-channel'));
 		if (!ch) { return; }
 		var plug = (typeof studioChannelInput === 'function') ? studioChannelInput(ch) : null;
@@ -2253,14 +2259,14 @@ function studioRemoteStateBuild() {
 		if (plug && plug['device'] !== undefined) { input += ':' + plug['device']; }
 		tracks.push({
 			index: ch,
-			name: String($('.studio_track_name[channel="' + ch + '"]').val() || ('Track ' + ch)),
-			armed: String($('.armed[channel="' + ch + '"]').attr('state') || 'off'),
+			name: String(studioDom('.studio_track_name[channel="' + ch + '"]').val() || ('Track ' + ch)),
+			armed: String(studioDom('.armed[channel="' + ch + '"]').attr('state') || 'off'),
 			selected: (selected === String(ch)) ? 1 : 0,
 			// The remote contract carries the fader POSITION (0..100, unity at
 			// 87.5), the same number the slider holds, so a controller's thumb and
 			// the target's fader agree. Audio is derived from it on the target.
-			gain: studioKnobNumber($('.channel_volume[channel="' + ch + '"]').first().val(), studioFaderUnityPosition()),
-			pan: studioKnobNumber($('.knob_control[channel="' + ch + '"][control="pan"]').first().val(), 50),
+			gain: studioKnobNumber(studioDom('.channel_volume[channel="' + ch + '"]').first().val(), studioFaderUnityPosition()),
+			pan: studioKnobNumber(studioDom('.knob_control[channel="' + ch + '"][control="pan"]').first().val(), 50),
 			mute: (mixer[ch] && mixer[ch].mute) ? 1 : 0,
 			solo: (mixer[ch] && mixer[ch].solo) ? 1 : 0,
 			input: input,
@@ -2314,8 +2320,8 @@ function studioRemoteStateBuild() {
 		ok: 1,
 		at: Date.now(),
 		song: {
-			name: String($('#studio').attr('name') || ''),
-			id: String($('#studio').attr('uuid') || ''),
+			name: String(studioDom('#studio').attr('name') || ''),
+			id: String(studioDom('#studio').attr('uuid') || ''),
 			bpm: studioKnobNumber(time.bpm, 120),
 			signature: String(time.sig || '4/4'),
 			loop: String(time.loop || 'off')
@@ -2337,7 +2343,7 @@ function studioRemoteStateBuild() {
 function studioRemotePublish() {
 	// A controller publishes no mirror: what it sends must be its own Studio.
 	if (studioRemoteTarget || studioRemoteRestoring) { return false; }
-	if (!$('#studio').length || !$('#studio_remote_machine').length) { return false; }
+	if (!studioDom('#studio').length || !studioDom('#studio_remote_machine').length) { return false; }
 	if (studioRemotePublishBusy) { return false; }
 	var state = studioRemoteStateBuild();
 	studioRemotePublishBusy = true;
@@ -2386,9 +2392,9 @@ $(document).on('change', '#pedalboard .knob_control, #pedalboard .studio_pedal_m
 // mirror: it takes no pointer, and nothing here seeks, drags, trims or splits.
 // It is a separate canvas over the viewer, so the local lanes are untouched.
 function studioRemoteOverlayCanvas() {
-	var canvas = document.getElementById('studio_remote_overlay');
-	var viewer = document.getElementById('studio_viewer');
-	var panel = document.getElementById('studio_tracks_panel');
+	var canvas = studioEl('studio_remote_overlay');
+	var viewer = studioEl('studio_viewer');
+	var panel = studioEl('studio_tracks_panel');
 	if (!canvas || !viewer || !panel || !viewer.getBoundingClientRect) { return null; }
 	var box = viewer.getBoundingClientRect();
 	var anchor = panel.getBoundingClientRect();
@@ -2419,7 +2425,7 @@ function studioRemoteOverlayColour(state, ch) {
 }
 
 function studioRemoteOverlayClear() {
-	var canvas = document.getElementById('studio_remote_overlay');
+	var canvas = studioEl('studio_remote_overlay');
 	if (!canvas || !canvas.getContext) { return false; }
 	var ctx = canvas.getContext('2d');
 	if (ctx) { ctx.clearRect(0, 0, canvas.width, canvas.height); }
@@ -2451,7 +2457,7 @@ function studioRemoteOverlayPaint() {
 		byTrack[ch].push(clip);
 	});
 
-	$('#studio_viewer .studio_track').each(function () {
+	studioDom('#studio_viewer .studio_track').each(function () {
 		var ch = studioRemoteWhole($(this).attr('data-channel'));
 		var clips = byTrack[ch];
 		if (!ch || !clips || !clips.length) { return; }
@@ -2509,7 +2515,7 @@ function studioRemoteOverlayQueue() {
 
 function studioRemoteLoopPaint() {
 	var loop = String((mixer && mixer['time'] && mixer['time'].loop) || 'off');
-	var el = $('#studio_loop');
+	var el = studioDom('#studio_loop');
 	if (!el.length) { return; }
 	if (loop === 'on') {
 		el.attr('enabled', 'on').attr('obg', 'rgb(211, 211, 211)').css({ 'background-color': 'red' });
@@ -2523,7 +2529,7 @@ function studioRemoteLoopPaint() {
 }
 
 function studioRemoteMetronomePaint(on) {
-	var met = $('#studio_metronome');
+	var met = studioDom('#studio_metronome');
 	if (!met.length) { return; }
 	mixer['time']['metronome'] = on ? 'yes' : 'no';
 	met.attr('armed', on ? 'yes' : 'no');
@@ -2534,8 +2540,8 @@ function studioRemoteSelectTrack(index) {
 	var ch = studioRemoteWhole(index);
 	if (!ch) { return false; }
 	$('.channel, .studio_track_panel').removeClass('selected_channel');
-	$('#studio_track_row_' + ch + ' .studio_track_panel').addClass('selected_channel');
-	$('#studio_mixer_strips .channel_' + ch).addClass('selected_channel');
+	studioDom('#studio_track_row_' + ch + ' .studio_track_panel').addClass('selected_channel');
+	studioDom('#studio_mixer_strips .channel_' + ch).addClass('selected_channel');
 	studioSelectedChannel = ch;
 	if (typeof studioPedalboardFollow === 'function') { studioPedalboardFollow(); }
 	return true;
@@ -2555,13 +2561,13 @@ function studioRemoteRender(state) {
 	var song = state.song || {};
 	var tr = state.transport || {};
 	var name = String(song.name || '');
-	if (name) { $('#studio').attr('name', name); }
+	if (name) { studioDom('#studio').attr('name', name); }
 	var bpm = studioKnobNumber(tr.bpm, studioKnobNumber(song.bpm, 120));
 	var sig = String(song.signature || (mixer['time'] && mixer['time'].sig) || '4/4');
 	mixer['time']['bpm'] = bpm;
 	mixer['time']['sig'] = sig;
-	$('#studio_bpm').val(bpm);
-	$('#studio_signature').val(sig);
+	studioDom('#studio_bpm').val(bpm);
+	studioDom('#studio_signature').val(sig);
 	mixer['time']['position'] = studioKnobNumber(tr.position, 0);
 	mixer['time']['status'] = studioRemoteTruthy(tr.playing) ? 'play' : 'stop';
 	mixer['time']['loop'] = String(tr.loop || song.loop || 'off');
@@ -2577,10 +2583,10 @@ function studioRemoteRender(state) {
 	});
 	if (duration > 0) { mixer['time']['duration'] = duration; }
 	else { mixer['time']['duration'] = 0; }
-	$('#studio_time_duration').html(studioClockLabel(mixer['time']['duration']));
+	studioDom('#studio_time_duration').html(studioClockLabel(mixer['time']['duration']));
 	if (typeof studioTimeDisplay === 'function') { studioTimeDisplay(); }
-	$('#studio_play').css({ 'background-color': studioRemoteTruthy(tr.playing) ? 'yellow' : '' });
-	$('#studio_stop').css({ 'background-color': studioRemoteTruthy(tr.playing) ? '' : 'lightgreen' });
+	studioDom('#studio_play').css({ 'background-color': studioRemoteTruthy(tr.playing) ? 'yellow' : '' });
+	studioDom('#studio_stop').css({ 'background-color': studioRemoteTruthy(tr.playing) ? '' : 'lightgreen' });
 
 	var tracks = state.tracks || [];
 	var highest = 0;
@@ -2599,18 +2605,18 @@ function studioRemoteRender(state) {
 	$.each(tracks, function (i, track) {
 		var ch = studioRemoteWhole(track.index);
 		if (!ch) { return; }
-		var name_el = $('.studio_track_name[channel="' + ch + '"]');
+		var name_el = studioDom('.studio_track_name[channel="' + ch + '"]');
 		if (name_el.length && track.name !== undefined) { name_el.val(String(track.name)); }
 		var armed = String(track.armed || 'off');
 		if (!/^(off|rec|play|loop)$/.test(armed)) { armed = 'off'; }
 		var arm_text = { off: 'O', rec: 'R', play: 'P', loop: 'L' }[armed];
-		$('.armed[channel="' + ch + '"]').attr('state', armed).text(arm_text);
+		studioDom('.armed[channel="' + ch + '"]').attr('state', armed).text(arm_text);
 		if (!mixer[ch]) { mixer[ch] = {}; }
 		mixer[ch].armed = { state: armed, text: arm_text };
 		// `track.gain` is a fader position, not a linear gain: paint the slider
 		// with it directly so the mirror's thumb sits where the peer's does.
-		$('.channel_volume[channel="' + ch + '"]').val(studioKnobNumber(track.gain, studioFaderUnityPosition()));
-		var pan_el = $('.knob_control[channel="' + ch + '"][control="pan"]');
+		studioDom('.channel_volume[channel="' + ch + '"]').val(studioKnobNumber(track.gain, studioFaderUnityPosition()));
+		var pan_el = studioDom('.knob_control[channel="' + ch + '"][control="pan"]');
 		pan_el.val(studioKnobNumber(track.pan, 50));
 		if (typeof studioKnobPaint === 'function') { pan_el.each(function () { studioKnobPaint($(this)); }); }
 		mixer[ch].mute = studioRemoteTruthy(track.mute) ? 1 : 0;
@@ -2864,7 +2870,7 @@ window.addEventListener('resize', function () {
 
 function studioRemoteApply(command, payload) {
 	// A closed Studio has no controls to move. Minimised is still open.
-	if (!$('#studio').length) { return false; }
+	if (!studioDom('#studio').length) { return false; }
 	// Events the command's own functions fire are not a person's press: do not
 	// let a machine that is both controller and target forward them again.
 	var quiet = studioRemoteQuiet;
@@ -2903,12 +2909,12 @@ function studioRemoteApplyCommand(command, payload) {
 		}
 		if (action === 'bpm') {
 			var bpm = Math.max(30, Math.min(240, studioKnobNumber(payload.value, 120)));
-			$('#studio_bpm').val(bpm).trigger('change');
+			studioDom('#studio_bpm').val(bpm).trigger('change');
 			return true;
 		}
 		if (action === 'metronome') {
 			var want = studioRemoteTruthy(payload.value);
-			if ((mixer['time']['metronome'] === 'yes') !== want) { $('#studio_metronome').trigger('click'); }
+			if ((mixer['time']['metronome'] === 'yes') !== want) { studioDom('#studio_metronome').trigger('click'); }
 			return true;
 		}
 		if (action === 'loop') {
@@ -2934,7 +2940,7 @@ function studioRemoteApplyCommand(command, payload) {
 			return false;
 		}
 		if (action === 'arm' && ch) {
-			var arm = $('.armed[channel="' + ch + '"]');
+			var arm = studioDom('.armed[channel="' + ch + '"]');
 			if (!arm.length) { return false; }
 			// Arm is not a cycle: put this track in rec, then run the same
 			// post-click work the local button does.
@@ -2970,7 +2976,7 @@ function studioRemoteApplyCommand(command, payload) {
 			return true;
 		}
 		if (control === 'pan') {
-			var pan = $('.knob_control[channel="' + ch + '"][control="pan"]');
+			var pan = studioDom('.knob_control[channel="' + ch + '"][control="pan"]');
 			if (!pan.length) { return false; }
 			pan.val(studioKnobNumber(payload.value, 50)).trigger('change');
 			return true;
@@ -3013,7 +3019,7 @@ function studioRemoteApplyCommand(command, payload) {
 			return true;
 		}
 		if (action === 'new') {
-			var button = $('#studio_new');
+			var button = studioDom('#studio_new');
 			if (!button.length) { return false; }
 			button.trigger('click');
 			return true;

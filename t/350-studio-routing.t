@@ -276,7 +276,7 @@ like($transport, qr/function studioApplyMuteSolo\(\)/, 'studioApplyMuteSolo is o
 my $mute = body($transport, 'studioApplyMuteSolo');
 like($mute, qr/var anySolo = studioAnySolo\(\);/, 'it asks whether any channel is soloed');
 like($mute, qr/var dimmed = anySolo && !m\.solo;/, 'a non-solo channel is dimmed while another is soloed');
-like($mute, qr/\$\('#studio_track_row_' \+ ch\)\.toggleClass\('studio_solo_muted', !!dimmed\);/, 'the track row dims');
+like($mute, qr/studioDom\('#studio_track_row_' \+ ch\)\.toggleClass\('studio_solo_muted', !!dimmed\);/, 'the track row dims');
 like($mute, qr/\$\('\.channel_' \+ ch\)\.toggleClass\('studio_solo_muted', !!dimmed\);/, 'and the channel strip');
 like($mute, qr/studioApplyPlaybackMix\(\);/, 'and the mix is applied at once');
 

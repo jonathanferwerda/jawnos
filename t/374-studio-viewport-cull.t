@@ -36,9 +36,9 @@ my $viewer = body('studioViewerVisible');
 ok(length $viewer, 'there is one gate for the lanes');
 like($viewer, qr/if \(document\.hidden\) \{ return false; \}/, 'a hidden tab stops the paint');
 like($viewer, qr/if \(!studioWindowVisible\(\)\) \{ return false; \}/, 'the window gate runs first');
-like($viewer, qr/\$\('#studio_config'\)\.is\(':visible'\)/,
+like($viewer, qr/studioDom\('#studio_config'\)\.is\(':visible'\)/,
 	'Configure, the full-window sheet, covers the viewer');
-like($viewer, qr/\$\('#studio_viewer'\)\.is\(':visible'\)/,
+like($viewer, qr/studioDom\('#studio_viewer'\)\.is\(':visible'\)/,
 	'the viewer must itself be on screen (it is display:none under the sheet)');
 
 # --- the draw loop is bounded ------------------------------------------------
@@ -109,9 +109,9 @@ like($strip_visible, qr/strips\[i\]\.left \+ strips\[i\]\.width \+ over > view\.
 
 my $paint_view = body('studioPaintViewport');
 ok(length $paint_view, 'one snapshot describes the paint');
-like($paint_view, qr/var viewer = document\.getElementById\('studio_viewer'\)/, 'the snapshot reads the viewer');
+like($paint_view, qr/var viewer = studioEl\('studio_viewer'\)/, 'the snapshot reads the viewer');
 like($paint_view, qr/if \(!viewer\) \{ return null; \}/, 'a missing viewer has no paint');
-like($paint_view, qr/\$\('#studio_mixer_strips'\)|document\.getElementById\('studio_mixer_strips'\)/,
+like($paint_view, qr/studioDom\('#studio_mixer_strips'\)|studioEl\('studio_mixer_strips'\)/,
 	'the snapshot includes the mixer strips');
 like($paint_view, qr/lanes: studioLaneRects\(viewer\)/, 'the lane cache is read once per paint');
 like($paint_view, qr/scrollTop: viewer\.scrollTop/, 'the viewer scroll position is read once per paint');

@@ -1,3 +1,9 @@
+// A part loaded alone by a focused harness has no studio.js window helpers.
+// Fall back to the document so one window still works; in the bundle studio.js
+// defines the window-scoped versions before any part runs.
+if (typeof studioDom !== 'function') { var studioDom = function (selector) { return $(selector); }; }
+if (typeof studioEl !== 'function') { var studioEl = function (id) { return document.getElementById(id); }; }
+
 // ===========================================================================
 // Timeline tools: cursor, cross-lane select, and cut
 // ===========================================================================
@@ -28,7 +34,7 @@ var studioFollowPlayhead = true;
 var STUDIO_FOLLOW_FRACTION = 0.33;
 
 function studioFollowSync() {
-	var button = $('#studio_follow');
+	var button = studioDom('#studio_follow');
 	if (!button.length) { return; }
 	button.attr('aria-pressed', studioFollowPlayhead ? 'true' : 'false');
 }
@@ -86,11 +92,11 @@ function studioToolSet(tool) {
 	tool = String(tool || 'cursor');
 	if (tool !== 'cursor' && tool !== 'select' && tool !== 'cut') { tool = 'cursor'; }
 	studioTool = tool;
-	$('.studio_tool').each(function () {
+	studioDom('.studio_tool').each(function () {
 		var mine = String($(this).attr('data-tool') || '');
 		$(this).attr('aria-pressed', mine === tool ? 'true' : 'false');
 	});
-	var surfaces = [document.getElementById('studio_viewer'), document.getElementById('studio_ruler')];
+	var surfaces = [studioEl('studio_viewer'), studioEl('studio_ruler')];
 	surfaces.forEach(function (el) {
 		if (!el || !el.classList) { return; }
 		el.classList.toggle('studio_tool_select', tool === 'select');
@@ -129,12 +135,12 @@ function studioSelectionLabel(sel) {
 }
 
 function studioSelectionStatus(text) {
-	var el = document.getElementById('studio_selection_label');
+	var el = studioEl('studio_selection_label');
 	if (el) { el.textContent = text || ''; }
 }
 
 function studioSelectionBarShow(show) {
-	var bar = document.getElementById('studio_selection_bar');
+	var bar = studioEl('studio_selection_bar');
 	if (!bar) { return; }
 	bar.style.display = show ? '' : 'none';
 }
@@ -145,9 +151,9 @@ function studioSelectionClear() {
 	studioCutDrag = null;
 	studioSelectionBarShow(false);
 	studioSelectionStatus('');
-	var overlay = document.getElementById('studio_selection_overlay');
+	var overlay = studioEl('studio_selection_overlay');
 	if (overlay) { overlay.innerHTML = ''; }
-	var ruler = document.getElementById('studio_ruler_selection');
+	var ruler = studioEl('studio_ruler_selection');
 	if (ruler) { ruler.style.display = 'none'; }
 }
 
@@ -165,7 +171,7 @@ function studioSelectionSet(sel) {
 
 // Every channel with a lane, in the row order the viewer shows them.
 function studioToolLaneOrder() {
-	var viewer = document.getElementById('studio_viewer');
+	var viewer = studioEl('studio_viewer');
 	var out = [];
 	if (!viewer) { return out; }
 	var rows = viewer.getElementsByClassName('studio_track');
@@ -182,7 +188,7 @@ function studioToolLaneCanvas(target) {
 	if (!target || !target.closest) { return null; }
 	var canvas = target.closest('canvas.track');
 	if (!canvas) { return null; }
-	var viewer = document.getElementById('studio_viewer');
+	var viewer = studioEl('studio_viewer');
 	return (viewer && viewer.contains(canvas)) ? canvas : null;
 }
 
@@ -198,7 +204,7 @@ function studioToolLaneAt(clientX, clientY) {
 	if (!under || !under.closest) { return null; }
 	var canvas = under.closest('canvas.track');
 	if (!canvas) { return null; }
-	var viewer = document.getElementById('studio_viewer');
+	var viewer = studioEl('studio_viewer');
 	return (viewer && viewer.contains(canvas)) ? canvas : null;
 }
 
@@ -259,11 +265,11 @@ function studioToolSelectionFromDrag(drag) {
 // ---- drawing ----------------------------------------------------------------
 
 function studioSelectionDrawRuler() {
-	var box = document.getElementById('studio_ruler_selection');
+	var box = studioEl('studio_ruler_selection');
 	if (!box) { return; }
 	var sel = studioSelection;
-	var ruler = document.getElementById('studio_ruler');
-	var canvas = document.getElementById('studio_ruler_canvas');
+	var ruler = studioEl('studio_ruler');
+	var canvas = studioEl('studio_ruler_canvas');
 	if (!sel || !ruler || !canvas) { box.style.display = 'none'; return; }
 	var rr = ruler.getBoundingClientRect();
 	var cr = canvas.getBoundingClientRect();
@@ -277,12 +283,12 @@ function studioSelectionDrawRuler() {
 }
 
 function studioSelectionDrawLanes() {
-	var overlay = document.getElementById('studio_selection_overlay');
+	var overlay = studioEl('studio_selection_overlay');
 	if (!overlay) { return; }
 	overlay.innerHTML = '';
 	var sel = studioSelection;
 	if (!sel) { return; }
-	var viewer = document.getElementById('studio_viewer');
+	var viewer = studioEl('studio_viewer');
 	if (!viewer) { return; }
 	var ob = overlay.getBoundingClientRect();
 	var vb = viewer.getBoundingClientRect();
@@ -485,7 +491,7 @@ function studioSelectionLoop() {
 	if (!mixer['time']) { mixer['time'] = {}; }
 	mixer['time']['loop_region'] = { start: sel.start, end: sel.end, bars: bars };
 	mixer['time']['loop'] = 'ongoing';
-	var loop = $('#studio_loop');
+	var loop = studioDom('#studio_loop');
 	if (loop && loop.length) {
 		loop.attr('enabled', 'ongoing').attr('obg', 'rgb(211, 211, 211)').css('background-color', 'yellow');
 	}
@@ -506,20 +512,20 @@ function studioSelectionBounce() {
 }
 
 function studioSelectionMasterWanted() {
-	var box = document.getElementById('studio_export_master');
+	var box = studioEl('studio_export_master');
 	return !!(box && box.checked);
 }
 
 function studioSelectionFormat() {
 	if (typeof studioExportFormat === 'function') { return studioExportFormat(); }
-	var el = document.getElementById('studio_export_format');
+	var el = studioEl('studio_export_format');
 	var format = String((el && el.value) || 'wav').toLowerCase();
 	return (format === 'wav' || format === 'mp3' || format === 'flac') ? format : 'wav';
 }
 
 function studioSelectionBitrate() {
 	if (typeof studioExportBitrate === 'function') { return studioExportBitrate(); }
-	var n = parseInt((document.getElementById('studio_export_bitrate') || {}).value, 10);
+	var n = parseInt((studioEl('studio_export_bitrate') || {}).value, 10);
 	if (!isFinite(n)) { n = 192; }
 	return Math.max(64, Math.min(320, n));
 }
@@ -706,7 +712,7 @@ async function studioSelectionExportEngineWav(entries, sel, includeMaster) {
 async function studioSelectionExport() {
 	var sel = studioSelection;
 	if (!sel || studioSelectionExporting) { return; }
-	var song = $('#studio');
+	var song = studioDom('#studio');
 	var uuid = song.attr('uuid');
 	var name = song.attr('name');
 	if (!uuid || !name) {

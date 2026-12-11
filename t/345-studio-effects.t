@@ -197,7 +197,7 @@ unlike($knobs, qr/typeof entry === 'string' && name === 'Jtune'/, 'there is no J
 unlike($knobs, qr/studioSetInsert\(i, 'autotune', true\)/, 'a legacy Jtune is not turned into autotune');
 like($markup, qr/<option value="Jtune">/, 'Jtune is offered in the Add dropdown');
 like($rack, qr/function studioPaletteAdd\(\)/, 'the Add list has one handler');
-like($rack, qr/var name = \$\('#studio_palette_effect'\)\.val\(\);/, 'Add reads the chosen effect');
+like($rack, qr/var name = studioDom\('#studio_palette_effect'\)\.val\(\);/, 'Add reads the chosen effect');
 like($rack, qr/studioRackFind\(ch, name, chain\)/, 'Add refuses a second copy already in the chain');
 like($rack, qr/studioSetInsert\(ch, name, true, chain\);/, 'Add puts it in the chain the switch shows');
 like($rack, qr/studioPaletteLabel\(\);/, 'the label is refreshed after Add');
@@ -221,8 +221,8 @@ like($master, qr/var studioMasterOrder = \[ 'master_comp', 'master_eq', 'master_
 like($master, qr/function studioMasterChain\(ctx\)/, 'studioMasterChain builds the fixed chain');
 like($master, qr/node\.connect\(ins\.input\);\s*\n\s*node = ins\.output;/,
 	'each master insert is wired after the one before it');
-like($js, qr/studioAudio\.master\.connect\(rack\.input\);/, 'the mixer bus enters the master rack');
-like($js, qr/rack\.output\.connect\(studioAudio\.masterAnalyser\);/, 'the rack feeds the destination through the analyser');
+like($js, qr/studioShared\.master\.connect\(rack\.input\);/, 'the mixer bus enters the master rack');
+like($js, qr/rack\.output\.connect\(studioShared\.masterAnalyser\);/, 'the rack feeds the destination through the analyser');
 like($js, qr/masterChain: null/, 'the studio audio state owns the master chain');
 like($markup, qr/id="studio_master_rack"/, 'the master rack is in the mixer panel');
 like($markup, qr/class="studio_master_toggle hover"[^>]*effect="<%= \$m->\{'name'\} %>"/,
@@ -380,7 +380,7 @@ like($rack, qr/function studioRackMove\(ch, name, delta, chain\)/,
 # no tool template, no Up/Down/X button and no clone of the one onto a tile.
 unlike($markup, qr/studio_board_tool_template/, 'there is no on-pedal tool template');
 unlike($markup, qr/class="studio_rack_(?:up|down|remove)/, 'no Up, Down or X button is on the face');
-unlike($rack, qr/\$\('#studio_board_tool_template'\)/, 'no tool template is cloned onto a tile');
+unlike($rack, qr/studioDom\('#studio_board_tool_template'\)/, 'no tool template is cloned onto a tile');
 unlike($rack, qr/tools\.find\('button'\)/, 'no cloned tool is given a button type');
 like($markup, qr/<button type="button" class="studio_pedal_foot studio_pedal_stomp"/, 'the footswitch is a native, keyboard-reachable button');
 
@@ -392,7 +392,7 @@ like($markup, qr/Pedal changes are sent to the machine this Studio controls/,
 	'and the notice says where a press goes');
 like($layout, qr/board\.removeClass\('studio_board_readonly'\)\.removeAttr\('aria-disabled'\);/,
 	'the badge leaves the board editable in remote mode');
-like($layout, qr/\$\('#studio_pedalboard_remote'\)/, 'and shows the notice');
+like($layout, qr/studioDom\('#studio_pedalboard_remote'\)/, 'and shows the notice');
 like($layout, qr/note\.hide\(\);/, 'and hides it when the controller returns to this machine');
 
 # --- the help topic speaks in the pedalboard's words ------------------------

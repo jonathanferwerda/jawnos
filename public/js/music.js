@@ -12,11 +12,13 @@
  *   queue / position
  *     tree            songs, past_songs, all_songs, songs_by_key, current_track,
  *                     seek, song_id, signature, manifest_entries, manifest, files
- *     tree.sound      the element this window plays (currently the shared #video)
+ *     tree.sound      the element this window plays (its own <video>, never
+ *                     another window's fixed #video)
  *     musicZero / musicAhead / musicBufferCross / musicGapless
  *                     the per-player decoded clock, read-ahead and gap splice
- *     musicPicture / music_video_mse.playhead
- *                     the picture clock and the last presented second
+ *     musicPicture
+ *                     the picture clock (the MSE playhead itself is the front
+ *                     window's shared engine state)
  *     musicSeekTarget / musicSeekRaf
  *                     the scrub preview and its frame
  *   view / scroll
@@ -30,10 +32,11 @@
  *   drawer / per-window UI flags
  *     musicFullscreenIntent / musicFullscreenRestorePending /
  *     musicFullscreenExitTimer / musicFullscreenAsking / musicWasFullscreen
- *     musicChromeGestureAt / musicChromeMoveAt / musicToolTab
- *     music_remote_local_view, music_video_embed, musicNativeVideo,
- *     musicPlayerLoading, music_player_loading, music_transport_window_ready
+ *     musicChromeGestureAt / musicChromeMoveAt
+ *     music_transport_window_ready / musicPlayerLoading / music_player_loading
  *     musicDetailOpen / musicDetailCache / musicDetailPending
+ *     (musicToolTab, music_remote_local_view, music_video_embed and
+ *      musicNativeVideo stay shared with the front window / the one engine)
  *   transport intent (queued only until this window's player is ready)
  *     music_transport_pending / music_transport_timer / music_transport_waits
  *     music_play_track_pending / _queue / _order / _origin
@@ -58,13 +61,22 @@
  *     the same policy objects above (eq, fx, normalize, crossfade, volume,
  *     sync offset, local delay): saved on the device, shared by every window.
  *
- * FIRST SLICE (what is actually per-window right now): the window registry
- * below keys the VIEW/SCROLL state (`musicWindowState`, `musicViewLast`) by the
- * window id. This map is the target split, not the current one: queue, position
- * and every per-player clock object (musicZero / musicAhead / musicBufferCross /
- * musicGapless) stay on `tree`/`musicShared` because one #video element and one
- * Web Audio graph cannot serve two players yet; see the blockers recorded in the
- * landing report.
+ * CURRENT SPLIT: `musicWindows[id].player` holds this window's tree, media
+ * element, decoded clocks and UI flags; `musicWindowBind(id)` swaps the working
+ * names (`tree`, `musicZero`, ...) to that slot before any entry point touches
+ * the player. `musicPick(selector)` scopes every inner id/class lookup to the
+ * window's `.wind`. The element-specific fields of `musicVisual` (el, source,
+ * sourceGain, retire nodes) are swapped too, while the AudioContext and its
+ * chain stay shared: each window's element is captured into the one graph at its
+ * own gain. Interaction is bound in the capture phase, and every media/timer
+ * callback rebinds its window, so a hidden desk keeps its own track and position.
+ * RESIDUAL (documented, front-window only): the one remote/LiveKit stream, the
+ * engine-primary video overlay (MSE), the native child, and the server's single
+ * player + content caches follow the window in front. A reload restores that one
+ * player cache into each window's shell, so per-window positions are live in the
+ * page but not persisted per window. A background video in an engine-only
+ * container (AVI/MPG) has no browser picture; a browser-playable track keeps
+ * playing natively.
  * ==========================================================================*/
 // The shared singleton. One of each of these exists for the page, never per
 // window: the stream/remote session, the single audio output graph and the
@@ -73,8 +85,8 @@
 var musicShared = {
 	stream: null,    // musicStream / musicStreamTap / musicOpus / ws['music']
 	remote: null,    // music_remote_* — the controlling/controlled peer session
-	output: null,    // musicVisual / musicAhead / musicZero — one audio graph
-	video: null,     // music_video / music_video_mse — the single #video engine
+	output: null,    // musicVisual — the one AudioContext/chain; per-window sources
+	video: null,     // music_video / music_video_mse — the front window's engine
 	settings: null   // mao / volume / eq / audio_fx / normalize / crossfade
 };
 var mao = {};
@@ -86,12 +98,12 @@ var music_muted = false;
 // is also served alone on the store page, where taskbar_sound.js (which owns the
 // helper) is absent, so the call is guarded and the jpg is the last word.
 function jawnosPlayIcon() {
-	var s = $('#play_logo').attr('play_icon');
+	var s = musicPick('#play_logo').attr('play_icon');
 	if (s) { return s; }
 	return typeof jawnosIconSetPath === 'function' ? jawnosIconSetPath('play', '/icons/play.jpg') : '/icons/play.jpg';
 }
 function jawnosPauseIcon() {
-	var s = $('#play_logo').attr('pause_icon');
+	var s = musicPick('#play_logo').attr('pause_icon');
 	if (s) { return s; }
 	return typeof jawnosIconSetPath === 'function' ? jawnosIconSetPath('pause', '/icons/pause.jpg') : '/icons/pause.jpg';
 }
@@ -108,7 +120,7 @@ function musicPlay() {
 	if (p && p.catch) {
 		p.catch(function () {
 			if (tree && tree.sound) { tree.sound.state = 0; }
-			$('#play_logo').attr('src', jawnosPlayIcon());
+			musicPick('#play_logo').attr('src', jawnosPlayIcon());
 		});
 	}
 	return p;
@@ -167,7 +179,7 @@ var musicGraphTrying = false;
 function musicVolumeApply() {
 	if (!tree || !tree.sound) { return; }
 	musicLocalChannelApply();
-	if (typeof musicVideoEmbedActive == 'function' && musicVideoEmbedActive()) {
+	if (musicWindowIsActive(musicWindowCurrent) && typeof musicVideoEmbedActive == 'function' && musicVideoEmbedActive()) {
 		// The native child carries the picture and the sound (see the embed
 		// block); it is a separate renderer off this page's Web Audio graph. #video
 		// stays loaded because the transport reads its clock, but it must not
@@ -466,12 +478,12 @@ function musicStreamChannels() {
 // after a search re-render (the badge lives in the template, so it comes back
 // hidden and is shown again here).
 function musicOutputLabel(key) {
-	var center = $('.music_output_group[value="' + String(key).replace(/"/g, '\\"') + '"] .music_output_center');
+	var center = musicPick('.music_output_group[value="' + String(key).replace(/"/g, '\\"') + '"] .music_output_center');
 	var label = center.length ? String(center.text() || '').trim() : '';
 	return label || key;
 }
 function musicBroadcastPaint() {
-	var badge = $('#music_broadcast');
+	var badge = musicPick('#music_broadcast');
 	if (!badge.length) { return; }
 	var outs = musicStreamOutputs();
 	var live = 0, names = [];
@@ -497,13 +509,13 @@ function musicOutputLinkState(key) {
 function musicOutputLinkPaint(key) {
 	// only a peer has a live link: Me and Srv are this machine's own outputs
 	if (!key || key == 'me' || key == 'srv' || key == '127.0.0.1' || String(key).indexOf('.') < 0) { return; }
-	var group = $('.music_output_group[value="' + String(key).replace(/"/g, '\\"') + '"]');
+	var group = musicPick('.music_output_group[value="' + String(key).replace(/"/g, '\\"') + '"]');
 	if (!group.length) { return; }
 	var state = musicOutputLinkState(key);
 	group.attr('link', state);
 	var center = group.find('.music_output_center');
 	if (state == 'unreachable') {
-		var hint = $('#music').attr('unreachable') || 'Unreachable';
+		var hint = musicPick('#music').attr('unreachable') || 'Unreachable';
 		center.attr('title', hint).attr('aria-label', hint);
 	}
 	else { center.removeAttr('title').removeAttr('aria-label'); }
@@ -1339,7 +1351,7 @@ function musicStreamMark() {
 // it and the picture's own lag. Zero means the room is in step with the frame
 // on screen; a negative number means it is playing ahead of the picture.
 function musicRemoteDelayShow() {
-	var el = $('#music_remote_delay_value');
+	var el = musicPick('#music_remote_delay_value');
 	if (!el.length) { return; }
 	var now = Date.now(), ms = null;
 	var lead = (typeof musicAhead != 'undefined' && musicAhead.ready ? (musicAhead.target || 0) : 0) * 1000;
@@ -1681,7 +1693,9 @@ function musicAheadWait(cb, ms) {
 	if (musicAhead.failed) { cb(false); return; }
 	musicAhead.waiters.push(cb);
 	clearTimeout(musicAhead.waitTimer);
+	var ahead_win = musicWindowCurrent;
 	musicAhead.waitTimer = setTimeout(function() {
+		if (ahead_win) { musicWindowBind(ahead_win); }
 		musicAheadSettle(false);
 	}, ms || 4000);
 	if (!musicAhead.starting && !musicAhead.ready) { musicAheadStart(); }
@@ -1958,12 +1972,17 @@ function musicAheadStart() {
 		el.onerror = function() { if (gen === musicAhead.gen && el.src === abs) { musicAheadFailed(); } };
 		el.onloadedmetadata = ready;
 		el.oncanplay = ready;
-		setTimeout(function() { if (gen === musicAhead.gen && !musicAhead.ready) { musicAheadFailed(); } }, 8000);
+		var ahead_win = musicWindowCurrent;
+		setTimeout(function() { if (ahead_win) { musicWindowBind(ahead_win); } if (gen === musicAhead.gen && !musicAhead.ready) { musicAheadFailed(); } }, 8000);
 		el.src = mediaUrl;
 	};
 	attach(url, 'stream');
 	clearInterval(musicAhead.timer);
-	musicAhead.timer = setInterval(musicAheadTick, 250);
+	var ahead_tick_win = musicWindowCurrent;
+	musicAhead.timer = setInterval(function () {
+		if (ahead_tick_win) { musicWindowBind(ahead_tick_win); }
+		musicAheadTick();
+	}, 250);
 }
 
 function musicAheadTick() {
@@ -1990,7 +2009,9 @@ function musicAheadTick() {
 }
 function musicAheadRestart() {
 	clearTimeout(musicAhead.retryTimer);
+	var ahead_retry_win = musicWindowCurrent;
 	musicAhead.retryTimer = setTimeout(function() {
+		if (ahead_retry_win) { musicWindowBind(ahead_retry_win); }
 		musicAhead.retryTimer = 0;
 		if (musicStream.active) { musicStreamRestart(); }
 	}, 0);
@@ -2126,7 +2147,7 @@ function musicEqualizerClampBass(v) {
 	return Math.max(0, Math.min(12, Math.round(v * 2) / 2));
 }
 function musicEqualizerLoad() {
-	var el = document.getElementById('music_equalizer_data');
+	var el = (typeof musicScopedEl == 'function' ? musicScopedEl('music_equalizer_data') : document.getElementById('music_equalizer_data'));
 	if (!el) { return; }
 	var bands = (el.getAttribute('bands') || '').split(',');
 	for (var i = 0; i < music_eq_freqs.length; i++) {
@@ -2184,10 +2205,10 @@ function musicEqualizerApply(chain) {
 // Paint every band from its dB value: the knob sits at the value, the fill runs
 // from the centre line to it. The value is also the slider's ARIA state.
 function musicEqualizerPaint() {
-	$('#music_eq_presets .music_eq_preset').each(function() {
+	musicPick('#music_eq_presets .music_eq_preset').each(function() {
 		$(this).attr('state', $(this).attr('data-preset') == music_equalizer.preset ? 'on' : 'off');
 	});
-	$('#music_eq_bands .music_eq_band').each(function() {
+	musicPick('#music_eq_bands .music_eq_band').each(function() {
 		var band = parseInt($(this).attr('data-band'), 10);
 		var v = music_equalizer.bands[band] || 0;
 		var p = (v + 12) / 24;
@@ -2202,8 +2223,8 @@ function musicEqualizerPaint() {
 		$(this).find('.music_eq_value').text((v > 0 ? '+' : '') + v);
 		$(this).attr('aria-valuenow', v);
 	});
-	$('#music_eq_bass').val(music_equalizer.bass);
-	$('#music_eq_bass_value').text(music_equalizer.bass + ' dB');
+	musicPick('#music_eq_bass').val(music_equalizer.bass);
+	musicPick('#music_eq_bass_value').text(music_equalizer.bass + ' dB');
 }
 function musicEqualizerChanged(preset) {
 	music_equalizer.preset = preset || 'custom';
@@ -2252,7 +2273,7 @@ $(document).on('pointerdown', '.music_eq_band', function(e) {
 });
 $(document).on('pointermove', function(e) {
 	if (music_eq_drag === null) { return; }
-	var t = $('.music_eq_band[data-band="' + music_eq_drag + '"] .music_eq_track');
+	var t = musicPick('.music_eq_band[data-band="' + music_eq_drag + '"] .music_eq_track');
 	musicEqualizerBand(music_eq_drag, musicEqualizerBandFromEvent(e, t));
 });
 $(document).on('pointerup pointercancel', function() { music_eq_drag = null; });
@@ -2319,7 +2340,7 @@ function musicConfigPlace(panel) {
 		left = r.right - w - 16;
 		top = r.top + 90;
 	}
-	var other = $('#music_configuration, #music_audio_panel, #music_remote_panel').not(panel).filter(':visible').first();
+	var other = musicPick('#music_configuration, #music_audio_panel, #music_remote_panel').not(panel).filter(':visible').first();
 	if (other.length) {
 		var o = other[0].getBoundingClientRect();
 		var gap = 12;
@@ -2350,7 +2371,7 @@ function musicConfigPlace(panel) {
 	});
 }
 function musicConfigFront(panel) {
-	$('#music_configuration, #music_audio_panel, #music_remote_panel').not(panel).css('z-index', 900000);
+	musicPick('#music_configuration, #music_audio_panel, #music_remote_panel').not(panel).css('z-index', 900000);
 	panel.css('z-index', 900001);
 }
 // The window paints its own title bar above its contents, so a sheet left in
@@ -2368,7 +2389,7 @@ function musicConfigFloat(panel) {
 	if (!win.length) { return; }
 	panel.attr('music_window', win.attr('id'));
 	var fs = document.fullscreenElement || document.webkitFullscreenElement;
-	var music = document.getElementById('music');
+	var music = (typeof musicScopedEl == 'function' ? musicScopedEl('music') : document.getElementById('music'));
 	var in_music_fs = !!(fs && music && (fs === music || (fs.contains && fs.contains(music))));
 	var host = in_music_fs ? $(music) : win;
 	if (panel.parent()[0] !== host[0]) { host.append(panel); }
@@ -2395,7 +2416,7 @@ function musicConfigShow(panel) {
 // and its contents. Readers ask for it; the fresh shell stays where it is so a
 // cached window still carries a drawer to replay.
 function musicConfigSheet(id) {
-	var sheets = $('#' + id);
+	var sheets = musicPick('#' + id);
 	var marked = sheets.filter('[music_window]');
 	return marked.length ? marked.first() : sheets.first();
 }
@@ -2404,7 +2425,7 @@ $(document).on('mousedown touchstart', '.music_cfg_drawer', function () {
 	musicConfigFront($(this));
 });
 function musicConfigDraggable() {
-	$('#music_configuration, #music_audio_panel, #music_remote_panel').filter(':not([cfg_drag_armed])').each(function () {
+	musicPick('#music_configuration, #music_audio_panel, #music_remote_panel').filter(':not([cfg_drag_armed])').each(function () {
 		var panel = $(this);
 		panel.attr('cfg_drag_armed', '1');
 		panel.draggable({
@@ -2438,7 +2459,7 @@ function musicConfigDraggable() {
 // handles stand down - and because the mark is the markup's, the two can never
 // disagree about which draw is showing.
 function musicPhoneLayout() {
-	return $('#music').attr('phone_layout') == 'yes';
+	return musicPick('#music').attr('phone_layout') == 'yes';
 }
 // The shelves and the track list share the library's height: the window less
 // the 100px interface above them and the 110px player below. The tracks keep
@@ -2454,8 +2475,8 @@ var musicShelfWatchTimer;
 // The artist/tracks height itself: the window's own height less the two fixed
 // bands the shelves and list sit between.
 function musicShelfLibraryHeight() {
-	var wind = $('#music').closest('.wind');
-	var h = wind.length ? wind.height() : $('#music').height();
+	var wind = musicPick('#music').closest('.wind');
+	var h = wind.length ? wind.height() : musicPick('#music').height();
 	return Math.max(0, (parseFloat(h) || 0) - 210);
 }
 // The shelves' share of that height, to two decimals so the ratio holds rather
@@ -2467,13 +2488,13 @@ function musicShelfAutoBand() {
 	return Math.max(125, share);
 }
 function musicShelfPlace(band) {
-	$('#music_artists, #music_albums').height(band);
-	$('#music').css('--music-shelf-height', band + 'px');
+	musicPick('#music_artists, #music_albums').height(band);
+	musicPick('#music').css('--music-shelf-height', band + 'px');
 	// the list's foot is fixed at 110px, so its top decides its height
-	$('#music_files').css({ 'top': (band + 100) + 'px', 'height': 'auto' });
+	musicPick('#music_files').css({ 'top': (band + 100) + 'px', 'height': 'auto' });
 }
 function musicShelfAutoPlace() {
-	if (!musicShelfAuto || musicPhoneLayout() || !$('#music').length) { return; }
+	if (!musicShelfAuto || musicPhoneLayout() || !musicPick('#music').length) { return; }
 	// a window not laid out yet has no height to take a share of
 	if (!(musicShelfLibraryHeight() > 0)) { return; }
 	musicShelfPlace(musicShelfAutoBand());
@@ -2483,12 +2504,17 @@ function musicShelfAutoPlace() {
 // height. A dragged band is left where it was put.
 function musicShelfWatch() {
 	if (musicPhoneLayout() || typeof ResizeObserver != 'function') { return; }
-	var wind = $('#music').closest('.wind')[0];
+	var wind = musicPick('#music').closest('.wind')[0];
 	if (!wind) { return; }
 	if (musicShelfWatcher) { musicShelfWatcher.disconnect(); }
+	var shelf_win = musicWindowCurrent;
 	musicShelfWatcher = new ResizeObserver(function() {
+		if (shelf_win) { musicWindowBind(shelf_win); }
 		clearTimeout(musicShelfWatchTimer);
-		musicShelfWatchTimer = setTimeout(musicShelfAutoPlace, 60);
+		musicShelfWatchTimer = setTimeout(function () {
+			if (shelf_win) { musicWindowBind(shelf_win); }
+			musicShelfAutoPlace();
+		}, 60);
 	});
 	musicShelfWatcher.observe(wind);
 }
@@ -2497,11 +2523,11 @@ function musicShelfWatch() {
 // than the band and must not be what a save or a reopen remembers.
 function musicShelfBand() {
 	var band = 0;
-	var el = $('#music')[0];
+	var el = musicPick('#music')[0];
 	if (el) {
 		try { band = parseFloat(getComputedStyle(el).getPropertyValue('--music-shelf-height')); } catch (e) { band = 0; }
 	}
-	if (!(band > 0)) { band = parseFloat($('#music_albums').height()) || 125; }
+	if (!(band > 0)) { band = parseFloat(musicPick('#music_albums').height()) || 125; }
 	return band;
 }
 // A phone's WebView is paused by the app when its activity goes to the
@@ -2522,30 +2548,47 @@ function musicKeepalive(playing) {
 	}
 	catch (e) { /* the bridge is a nicety, never a reason to stop the player */ }
 }
-// Closing the window takes the <video> element with it, which ends playback
-// without an onpause; release the keepalive so a backgrounded app can sleep
-// again. Minimising or hiding the window leaves it alone.
+// Closing the window takes its own <video> element with it. That is the end of
+// THIS player only: another Music window on another desk keeps its element, its
+// position and (when it is in front) its share of the remote stream. The shared
+// AudioContext is released only when the last Music window leaves.
 $(document).on('click touchend', '.close_button[app="music"]', function() {
+	var $win = $(this).closest('.wind');
+	var close_id = $win.length ? String($win.attr('id') || '') : String(musicWindowCurrent || '');
+	if (close_id) { musicWindowBind(close_id); }
+	var close_active = musicWindowIsActive(close_id);
 	// A closed window is not a full screen to reopen: keep the track, drop the
 	// choice before the window (and its <video>) leaves the page.
 	musicFullscreenIntent = false;
 	clearTimeout(musicFullscreenExitTimer);
 	try { playerCacheSaver(undefined, true); } catch (e) {}
-	musicKeepalive(false);
 	// The native child (when the shell offered one) is ours to withdraw; the
 	// element it mirrored is about to leave the page.
-	try { musicVideoEmbedHide(); } catch (e) {}
+	if (close_active) {
+		try { musicVideoEmbedHide(); } catch (e) {}
+		try { musicStreamStop(); } catch (e) {}
+	}
 	if (musicShelfWatcher) { musicShelfWatcher.disconnect(); musicShelfWatcher = null; }
-	// Closing the window gives the AudioContext (and so its Pulse stream) back
-	// to the browser. The leaked streams were the unused ones treeMaker made on
-	// every re-render, not this graph; see treeMaker.
-	musicAudioClose();
-	document.querySelectorAll('[data-jawnos-seek-preview]').forEach(function(n) { n.remove(); });
+	musicWindowStopPlayer(close_id);
+	// hand the shared graph's element fields back to a window that is still here
+	var $other = $('.wind[app="music"]').not($win).last();
+	if ($other.length) { musicWindowBind($other.attr('id')); }
+	musicKeepalive(musicWindowAnyPlaying());
+	if (!musicWindowAnyPlaying() && !$('.wind[app="music"]').not($win).length) {
+		// Closing the last window gives the AudioContext (and so its Pulse stream)
+		// back to the browser.
+		musicAudioClose();
+	}
+	if ($win.length) { $win.find('[data-jawnos-seek-preview]').remove(); }
+	else { document.querySelectorAll('[data-jawnos-seek-preview]').forEach(function(n) { n.remove(); }); }
 });
 $(window).on('pagehide', function(e) {
 	// last chance to remember the track and where it was; best effort, since the
 	// socket may already be going, but the once-a-second save covers the rest
 	try { playerCacheSaver(undefined, true); } catch (err) {}
+	for (var k in musicWindows) {
+		if (Object.prototype.hasOwnProperty.call(musicWindows, k)) { musicWindowStopPlayer(k); }
+	}
 	musicKeepalive(false);
 	// a real unload/reload releases the context and its Pulse stream; a page
 	// parked in the back/forward cache (a phone putting the app away) keeps it,
@@ -2566,9 +2609,12 @@ var lastMusicRawHtml, lastMusicCacheHtml;
 // A media grant dies with the window, so a stored view could only be replayed
 // into a window that may no longer list those tracks: an unlocked window never
 // caches anything.
-function musicUnlocked() { return !!($('#music').attr('unlock')); }
+function musicUnlocked() { return !!(musicPick('#music').attr('unlock')); }
 function musicContentCache(html) {
 	if (musicUnlocked()) { return; }
+	// the server's one content cache follows the front window; a background
+	// window's own shell is kept by the window layer, not this page-wide slot
+	if (typeof musicWindowIsActive == 'function' && !musicWindowIsActive(musicWindowCurrent)) { return; }
 	// a save can arrive after the window has closed (pagehide, the once-a-second
 	// beat): there is no window content left to store, and storing the undefined
 	// it returns would replay an empty window on the next open
@@ -2596,6 +2642,9 @@ function musicContentCache(html) {
 	shell.find('.window_music_full').removeClass('window_music_full');
 	// the desktop's corner target is a live handler, not markup
 	shell.find('#music_fullscreen_gesture').remove();
+	// the bind mark is runtime state: a stored shell with it would make the next
+	// open look already initialised and the resolver would skip its window
+	shell.find('[id="music"]').removeAttr('data-music-bound');
 	shell.find('#music_player_data').empty();
 	// The queue is the manifest; the cards are only the slice that happened to
 	// be mounted. Store the shell with that slice gone if it was scrolled away,
@@ -2631,13 +2680,17 @@ function updateMusicMuteIcon() {
 	// A window that shows a peer's Music app wears that peer's mute state on the
 	// bar, not this machine's: the local player keeps the level it had.
 	if (musicRemoteTarget()) { musicRemoteLevelPaint(); return; }
-	var button = $('#music_mute');
+	var button = musicPick('#music_mute');
 	if (!button.length) { return; }
 	var muted = (music_muted || mao['me'] == 'off');
 	button.attr('src', muted ? button.attr('mute_icon') : button.attr('speaker_icon'));
 	button.attr('muted', muted ? 'yes' : 'no');
 }
 $(document).on('ready', function() { 
+	// a window restored from storage is already in the DOM, and its inline script
+	// may not have run; bind the newest unmarked render before building its tree
+	var ready_window = musicWindowResolve();
+	if (ready_window) { musicWindowBind(ready_window); }
 	treeMaker();
 	// a window restored from storage is already in the DOM; measure its slice
 	if (typeof musicWindowInit == 'function') { musicWindowInit(); }
@@ -2650,7 +2703,7 @@ $(document).on('click', '#music_toggle', function() {
 // the Guide sends must be seen as well as heard, even when the player was open
 // on a hidden desk or behind another window.
 function musicWindowRaise() {
-	var music_window = $('#music').closest('.wind').attr('id');
+	var music_window = musicPick('#music').closest('.wind').attr('id');
 	if (!music_window) { return false; }
 	$('#' + music_window).show();
 	$('.little_window[app="music"]').hide();
@@ -2662,7 +2715,13 @@ function musicToggle(files, same_order, start_key, remote_uuid) {
 	var url = '/manager/music';
 	var timestamp = Date.now();
 	var jmiss = JSON.stringify(misses);
-	if ($('#music').length == 0 || files ) {
+	// The Guide's play belongs to the desk in front, not to whichever window a
+	// timer happened to bind last.
+	if (typeof musicWindowFrontId == 'function') {
+		var front_window = musicWindowFrontId();
+		if (front_window) { musicWindowBind(front_window); }
+	}
+	if (musicPick('#music').length == 0 || files ) {
 		var jfiles;
 		if (files) {
 			jfiles = JSON.stringify(files);
@@ -2707,7 +2766,7 @@ function musicToggle(files, same_order, start_key, remote_uuid) {
 // routes, so a person can control a remote room without changing what the Music
 // window is showing.
 function musicRemoteTarget() {
-	var target = $('#music').attr('remote_target') || '';
+	var target = musicPick('#music').attr('remote_target') || '';
 	// 'local' is the panel's chip, never a machine: an older save of the chip
 	// must not put this window into remote mode either.
 	return target === 'local' ? '' : target;
@@ -2748,10 +2807,13 @@ var music_transport_window_ready = false;
 var music_player_loading = false;
 var music_player_loading_timer = 0;
 function musicTransportReady() {
-	return (music_transport_window_ready && typeof tree == 'object' && tree && tree.sound && $('#music').length > 0);
+	return (music_transport_window_ready && typeof tree == 'object' && tree && tree.sound && musicPick('#music').length > 0);
 }
 function musicTransportFlush() {
 	clearTimeout(music_transport_timer);
+	if (musicWindowCurrent && musicWindows[musicWindowCurrent] && musicWindows[musicWindowCurrent].player) {
+		musicWindows[musicWindowCurrent].player.transport.timer = 0;
+	}
 	if (!music_transport_pending.length) { return; }
 	if (!musicTransportReady()) {
 		if (++music_transport_waits > 40) {
@@ -2759,7 +2821,14 @@ function musicTransportFlush() {
 			music_transport_waits = 0;
 			return;
 		}
-		music_transport_timer = setTimeout(musicTransportFlush, 250);
+		var waiting_for = musicWindowCurrent;
+		music_transport_timer = setTimeout(function () {
+			if (waiting_for && typeof musicWindowBind == 'function') { musicWindowBind(waiting_for); }
+			musicTransportFlush();
+		}, 250);
+		if (musicWindowCurrent && musicWindows[musicWindowCurrent] && musicWindows[musicWindowCurrent].player) {
+			musicWindows[musicWindowCurrent].player.transport.timer = music_transport_timer;
+		}
 		return;
 	}
 	var queue = music_transport_pending.splice(0, music_transport_pending.length);
@@ -2771,13 +2840,19 @@ function musicTransportFlush() {
 function musicTransportLocal(action, opts) {
 	action = String(action || '').toLowerCase();
 	opts = opts || {};
+	// A transport from the taskbar, a controller or the Guide belongs to the
+	// window in front; an internal caller has already bound its own window.
+	if (typeof musicWindowBind == 'function' && typeof musicWindowFrontId == 'function') {
+		var front = musicWindowFrontId();
+		if (front) { musicWindowBind(front); }
+	}
 	if (!/^(?:play|pause|toggle|next|prev|stop|open|seek_percent|seek_time|play_files)$/.test(action)) { return false; }
 	if (action == 'play_files') { return musicPlayFiles(opts.files, opts.same_order, opts.key, opts.remote_uuid); }
 	if (!musicTransportReady()) {
 		music_transport_pending.push({ action: action, opts: opts });
 		// A window already in the DOM is either initialising or minimised; the
 		// end of musicInit flushes the queue, so only a missing window is opened.
-		if (!$('#music').length && typeof musicToggle == 'function') { musicToggle(); }
+		if (!musicPick('#music').length && typeof musicToggle == 'function') { musicToggle(); }
 		musicTransportFlush();
 		return true;
 	}
@@ -2785,6 +2860,9 @@ function musicTransportLocal(action, opts) {
 }
 function musicTransportRun(action, opts) {
 	if (!musicTransportReady()) { return false; }
+	// The node harness that checks this function in isolation supplies $ but not
+	// the window scoper; the local pick keeps the document fallback there.
+	var pick = function (sel) { return (typeof musicPick == 'function') ? musicPick(sel) : $(sel); };
 	var sound = tree.sound;
 	// The element that owns the picture/clock: the engine overlay in primary
 	// mode, else #video or the audio element. A parked #video is always paused
@@ -2823,7 +2901,7 @@ function musicTransportRun(action, opts) {
 		try { if (sound && sound !== clock) { sound.pause(); } } catch (e) {}
 		sound.state = 0;
 		if (typeof music_video_want_play !== 'undefined') { music_video_want_play = 0; }
-		$('#play_logo').attr('src', jawnosPlayIcon());
+		pick('#play_logo').attr('src', jawnosPlayIcon());
 		remoteTrackToggle({ file: (tree.songs[0] ? tree.songs[0].file : ''), toggle: 'off', seek: (clock ? clock.currentTime : sound.currentTime) });
 		playerCacheSaver(undefined, true);
 		return true;
@@ -2887,6 +2965,10 @@ function musicPlayFiles(files, same_order, key, remote_uuid) {
 	return true;
 }
 function musicTransportStateLocal() {
+	if (typeof musicWindowBind == 'function' && typeof musicWindowFrontId == 'function') {
+		var front = musicWindowFrontId();
+		if (front) { musicWindowBind(front); }
+	}
 	if (!musicTransportReady()) { return { ok: 1, playing: 0, key: '', file: '', title: '', currentTime: 0, duration: 0 }; }
 	var sound = tree.sound;
 	var clock = (typeof musicVideoClockEl === 'function') ? (musicVideoClockEl() || sound) : sound;
@@ -2927,6 +3009,11 @@ var music_remote_watch_busy = false;
 var music_remote_library_applied = '';
 var music_remote_poll_timer = 0;
 var music_remote_progress_timer = 0;
+// Which window owns the one remote session's timers. Two Music windows can both
+// ask to control a peer; the last to enter remote mode takes the session (the
+// stream itself is page-wide), and a window that is not remote must not clear
+// the owner's timers.
+var music_remote_poll_win = '';
 var music_remote_level_timer = 0;
 var music_remote_snapshot = null;
 function musicRemoteSnapshotSave() {
@@ -2949,15 +3036,21 @@ function musicRemoteSnapshotRestore() {
 function musicRemotePaint(skip_library) {
 	var target = musicRemoteTarget();
 	var mode = !!target;
-	$('#music').toggleClass('music_remote_mode', mode);
-	var remote_panel = (typeof musicConfigSheet == 'function') ? musicConfigSheet('music_remote_panel') : $('#music_remote_panel');
+	musicPick('#music').toggleClass('music_remote_mode', mode);
+	var remote_panel = (typeof musicConfigSheet == 'function') ? musicConfigSheet('music_remote_panel') : musicPick('#music_remote_panel');
 	if (!mode) {
+		// another window owns the one remote session; leave its state and timers up
+		if (music_remote_poll_win && music_remote_poll_win !== musicWindowCurrent) {
+			musicPick('#music').removeClass('music_remote_mode');
+			return;
+		}
 		clearInterval(music_remote_poll_timer);
 		music_remote_poll_timer = 0;
 		clearInterval(music_remote_progress_timer);
 		music_remote_progress_timer = 0;
+		music_remote_poll_win = '';
 		music_remote_state = { playing: null, key: '', file: '', title: '', type: '', remote_uuid: '', currentTime: 0, duration: 0, volume: null, muted: 0, fullscreen: 0, at: 0, display: 0, seek_at: 0 };
-		$('#music_remote_now').hide().text('');
+		musicPick('#music_remote_now').hide().text('');
 		// the borrowed fullscreen control goes back to this machine's own
 		musicRemoteFullscreenPaint();
 		music_remote_watch = null;
@@ -2965,7 +3058,7 @@ function musicRemotePaint(skip_library) {
 		music_remote_watch_at = 0;
 		music_remote_library_applied = '';
 		// the bar goes back to this machine's own level and mute
-		$('#music_volume').val(musicVolumeLevel());
+		musicPick('#music_volume').val(musicVolumeLevel());
 		updateMusicMuteIcon();
 		// This machine is the one on screen, so its chip is the lit one again
 		remote_panel.find('[data-remote-target]').each(function() {
@@ -2975,9 +3068,17 @@ function musicRemotePaint(skip_library) {
 		return;
 	}
 	musicRemoteSnapshotSave();
-	if ($('#video').attr('theatre_mode') == 'on' && typeof theatreModeOff == 'function') { theatreModeOff(); }
-	if ($('#music').hasClass('music_fullscreen') && typeof musicFullscreenOff == 'function') { musicFullscreenOff(); }
-	$('#music_remote_now').show();
+	// a second remote window takes the one session from the first
+	if (music_remote_poll_win && music_remote_poll_win !== musicWindowCurrent) {
+		clearInterval(music_remote_progress_timer);
+		music_remote_progress_timer = 0;
+		clearInterval(music_remote_poll_timer);
+		music_remote_poll_timer = 0;
+	}
+	music_remote_poll_win = musicWindowCurrent;
+	if (musicPick('#video').attr('theatre_mode') == 'on' && typeof theatreModeOff == 'function') { theatreModeOff(); }
+	if (musicPick('#music').hasClass('music_fullscreen') && typeof musicFullscreenOff == 'function') { musicFullscreenOff(); }
+	musicPick('#music_remote_now').show();
 	remote_panel.find('[data-remote-target]').each(function() {
 		this.setAttribute('selected', $(this).attr('data-remote-target') == target ? 'yes' : 'no');
 	});
@@ -2988,12 +3089,18 @@ function musicRemotePaint(skip_library) {
 	// poll alone leaves the bar and the time frozen between reads. Tick them here
 	// from the last answer and let the poll re-anchor.
 	if (!music_remote_progress_timer) {
-		music_remote_progress_timer = setInterval(musicRemoteProgressPaint, 1000);
+		var remote_win = musicWindowCurrent;
+		music_remote_progress_timer = setInterval(function () {
+			if (remote_win) { musicWindowBind(remote_win); }
+			musicRemoteProgressPaint();
+		}, 1000);
 	}
 	musicRemoteProgressPaint();
 	if (!skip_library) { musicRemoteLibraryRestore(); }
 	if (!music_remote_poll_timer) {
+		var remote_poll_win = music_remote_poll_win || musicWindowCurrent;
 		music_remote_poll_timer = setInterval(function() {
+			if (remote_poll_win) { musicWindowBind(remote_poll_win); }
 			if (musicRemoteTarget()) { musicRemoteStateLoad(); }
 			else { musicRemotePaint(); }
 		}, 4000);
@@ -3005,7 +3112,7 @@ function musicRemotePaint(skip_library) {
 function musicRemoteLibraryRestore() {
 	var target = musicRemoteTarget();
 	if (!target) { return; }
-	var library = $('#music').attr('remote_library') || '';
+	var library = musicPick('#music').attr('remote_library') || '';
 	var key = target + '|' + library;
 	if (key === music_remote_library_applied) { return; }
 	music_remote_library_applied = key;
@@ -3022,8 +3129,8 @@ function musicRemoteLibraryRestore() {
 // when the window is pointed somewhere else (or back to This machine). This
 // machine's own library setting is untouched.
 function musicRemoteLibraryClear() {
-	if (($('#music').attr('remote_library') || '') === '') { music_remote_library_applied = ''; return; }
-	$('#music').attr('remote_library', '');
+	if ((musicPick('#music').attr('remote_library') || '') === '') { music_remote_library_applied = ''; return; }
+	musicPick('#music').attr('remote_library', '');
 	music_remote_library_applied = '';
 	settingSetter({ app: 'music', setting: 'remote_library', value: '' });
 }
@@ -3046,9 +3153,9 @@ function musicRemoteStateLoad() {
 // player's, and borrowing it would move the local highlight and, worse, make a
 // later player-cache save name the remote track while the local file plays on.
 function musicRemoteApplyPlaying(key, file) {
-	$('.music_remote_playing').removeClass('music_remote_playing');
+	musicPick('.music_remote_playing').removeClass('music_remote_playing');
 	if (!key && !file) { return; }
-	$('.music_file').each(function() {
+	musicPick('.music_file').each(function() {
 		// a mirrored render mints fresh file_uuids, so the key the host's player
 		// cache holds can be absent from the rows; the path is the stable name
 		if (musicKey(this) === key || (file && $(this).attr('file') === file)) {
@@ -3085,9 +3192,9 @@ function musicRemoteApplyState(r) {
 	music_remote_state.currentTime = incoming;
 	music_remote_state.duration = parseFloat(r.duration) || 0;
 	music_remote_state.at = Date.now();
-	$('#play_logo').attr('src', r.playing ? jawnosPauseIcon() : jawnosPlayIcon());
+	musicPick('#play_logo').attr('src', r.playing ? jawnosPauseIcon() : jawnosPlayIcon());
 	musicRemoteApplyPlaying(r.key, r.file);
-	$('#music_remote_now').text(label || r.file || '');
+	musicPick('#music_remote_now').text(label || r.file || '');
 	musicRemoteProgressPaint();
 	musicTitleSet(label);
 	if (typeof r.volume != 'undefined' && r.volume !== null) {
@@ -3187,7 +3294,7 @@ function musicRemoteFullscreenPaint() {
 	// The player bar's fullscreen button is the one control; its local hint is
 	// kept, because a controller that comes back must read as it did before it
 	// was borrowed for the peer.
-	var bar = $('#music .media_controls.music_player_bar img[id$="_full_screen"]');
+	var bar = musicPick('#music .media_controls.music_player_bar img[id$="_full_screen"]');
 	if (bar.length) {
 		if (!bar.attr('data-local-hint')) { bar.attr('data-local-hint', bar.attr('hint') || 'Fullscreen'); }
 		bar.attr('state', on ? 'on' : 'off')
@@ -3206,7 +3313,7 @@ function musicRemoteProgressPaint() {
 	if (duration > 0) { now = Math.min(duration, now); }
 	if (now < 0) { now = 0; }
 	state.display = now;
-	var bar = $('#video_position');
+	var bar = musicPick('#video_position');
 	var node = bar[0];
 	// A hand on the seek bar owns the thumb: a drag in progress, and a focused
 	// slider being driven by the keyboard, must not be pulled back to the peer's
@@ -3218,9 +3325,9 @@ function musicRemoteProgressPaint() {
 	}
 	var clock = function(v) { return (typeof numeral === 'function') ? numeral(v).format('00:00:00') : ''; };
 	if (!scrubbing) {
-		$('#elapsed_progress').text(clock(now));
-		$('#total_progress').text(clock(duration));
-		$('#video_time_display').text(clock(now));
+		musicPick('#elapsed_progress').text(clock(now));
+		musicPick('#total_progress').text(clock(duration));
+		musicPick('#video_time_display').text(clock(now));
 	}
 	musicRemoteWatchPaint();
 }
@@ -3241,8 +3348,8 @@ function musicRemoteSeekPercent(percent) {
 // never this machine's. The poll repaints it, and a press paints it at once so
 // the thumb follows the finger while the command crosses.
 function musicRemoteLevelPaint() {
-	var slider = $('#music_volume');
-	var button = $('#music_mute');
+	var slider = musicPick('#music_volume');
+	var button = musicPick('#music_mute');
 	var level = music_remote_state.volume;
 	// a slider under the person's finger must not be pulled back by a poll
 	if (slider.length && level != null && slider[0] !== document.activeElement) {
@@ -3282,7 +3389,7 @@ function musicRemoteSettingsLoad() {
 		data: { target: target },
 		success: function(r) {
 			if (!r || !r.ok || musicRemoteTarget() !== target) { return; }
-			if (r.normalize) { $('#music_normalize_select').val(r.normalize); }
+			if (r.normalize) { musicPick('#music_normalize_select').val(r.normalize); }
 			if (r.video) { musicVideoSet(r.video); musicVideoPaint(); }
 			if (r.equalizer) { musicEqualizerFromEqualizer(r.equalizer); musicEqualizerPaint(); }
 		}
@@ -3297,7 +3404,7 @@ function musicRemoteSettingsLoad() {
 // render leaves a hidden shell with the same id behind.
 var music_remote_sound = { outputs: null, outputs_target: '', outputs_at: 0, devices: null, devices_for: null, devices_at: 0 };
 function musicRemoteSoundSection() {
-	var panel = (typeof musicConfigSheet == 'function') ? musicConfigSheet('music_remote_panel') : $('#music_remote_panel');
+	var panel = (typeof musicConfigSheet == 'function') ? musicConfigSheet('music_remote_panel') : musicPick('#music_remote_panel');
 	return panel.find('#music_remote_sound').first();
 }
 function musicRemoteOutputEntry(key) {
@@ -3450,15 +3557,15 @@ var music_remote_local_view = null;
 function musicRemoteLocalViewSave() {
 	if (music_remote_local_view) { return; }
 	var view = {
-		search: $('#music_search').val() || '',
-		library: $('#music_library_select').val() || 'local',
+		search: musicPick('#music_search').val() || '',
+		library: musicPick('#music_library_select').val() || 'local',
 		artists: [],
 		albums: []
 	};
-	$('.music_artist[active="yes"]').each(function() {
+	musicPick('.music_artist[active="yes"]').each(function() {
 		view.artists.push({ artist: $(this).attr('artist'), path: $(this).attr('path') });
 	});
-	$('.music_album[active="yes"]').each(function() {
+	musicPick('.music_album[active="yes"]').each(function() {
 		view.albums.push({ album: $(this).attr('album'), path: $(this).attr('path') });
 	});
 	music_remote_local_view = view;
@@ -3477,16 +3584,16 @@ function musicRemoteLocalViewRestore() {
 	music_remote_local_view = null;
 	try { sessionStorage.removeItem('music_remote_local_view'); } catch (e) {}
 	if (!view) { searchMusic({ library: 'local' }); return; }
-	$('#music_search').val(view.search || '');
-	$('.music_artist').attr('active', 'no');
-	$('.music_album').attr('active', 'no');
+	musicPick('#music_search').val(view.search || '');
+	musicPick('.music_artist').attr('active', 'no');
+	musicPick('.music_album').attr('active', 'no');
 	$.each(view.artists || [], function(i, a) {
-		$('.music_artist').filter(function() {
+		musicPick('.music_artist').filter(function() {
 			return $(this).attr('artist') === a.artist && $(this).attr('path') === a.path;
 		}).attr('active', 'yes');
 	});
 	$.each(view.albums || [], function(i, a) {
-		$('.music_album').filter(function() {
+		musicPick('.music_album').filter(function() {
 			return $(this).attr('album') === a.album && $(this).attr('path') === a.path;
 		}).attr('active', 'yes');
 	});
@@ -3517,7 +3624,7 @@ function musicRemoteChoose(target) {
 			// the remoted library belonged to the machine just left, so forget it
 			musicRemoteLibraryClear();
 			if (!target) {
-				$('#music').attr('remote_target', '');
+				musicPick('#music').attr('remote_target', '');
 				musicRemoteSnapshotRestore();
 				musicRemotePaint();
 				musicRemoteLocalViewRestore();
@@ -3525,7 +3632,7 @@ function musicRemoteChoose(target) {
 			}
 			// save this machine's own view before the host's lists replace it
 			musicRemoteLocalViewSave();
-			$('#music').attr('remote_target', target);
+			musicPick('#music').attr('remote_target', target);
 			musicRemoteSnapshotSave();
 			musicRemotePaint(1);
 			// the peer's Music app is the thing being controlled: open it so the
@@ -3592,7 +3699,7 @@ function musicPlayTrack(file, files, same_order, remote_uuid) {
 	music_play_track_queue = (files && files.length) ? files : null;
 	music_play_track_order = same_order ? 1 : 0;
 	music_play_track_origin = String(remote_uuid || '');
-	if (!$('#music').length && typeof musicToggle === 'function') { musicToggle(); }
+	if (!musicPick('#music').length && typeof musicToggle === 'function') { musicToggle(); }
 	musicPlayTrackFlush();
 	return true;
 }
@@ -3631,17 +3738,17 @@ function musicSettingApply(setting, value) {
 	}
 	if (setting == 'normalize') {
 		music_normalize = String(value || 'off');
-		$('#music').attr('normalize', music_normalize);
-		$('#music_normalize_select').val(music_normalize);
+		musicPick('#music').attr('normalize', music_normalize);
+		musicPick('#music_normalize_select').val(music_normalize);
 		musicNormalizeApply();
 		return;
 	}
 	if (setting == 'crossfade') {
 		var cf = parseFloat(value);
 		if (isFinite(cf)) { music_crossfade = Math.max(0, Math.min(music_crossfade_max, cf)); }
-		$('#music').attr('crossfade', music_crossfade);
-		$('#music_crossfade').val(music_crossfade);
-		$('#music_crossfade_value').text((Math.round(music_crossfade * 10) / 10) + ' s');
+		musicPick('#music').attr('crossfade', music_crossfade);
+		musicPick('#music_crossfade').val(music_crossfade);
+		musicPick('#music_crossfade_value').text((Math.round(music_crossfade * 10) / 10) + ' s');
 		try {
 			// leaving 0 hands the sound back to the element; 0 and a positive
 			// crossfade both arm the decoded successor and the shared graph
@@ -3684,7 +3791,7 @@ function musicSettingApply(setting, value) {
 	if (setting == 'subtitles') {
 		var subtitle_mode = musicSubtitleModeNormalise(value);
 		musicSubtitlePaintSelect(subtitle_mode);
-		$('#music').attr('subtitle_mode', subtitle_mode);
+		musicPick('#music').attr('subtitle_mode', subtitle_mode);
 		musicSubtitleApplyMode(subtitle_mode);
 		return;
 	}
@@ -3700,6 +3807,13 @@ function musicBarIntervalArm() {
 }
 
 async function musicInit(method) {
+	// resolve this window and make its view state and player the working ones.
+	// The opener (musicToggle) names the window it just made; a generic opener or
+	// a restore leaves the new #music unmarked, which musicWindowResolve finds.
+	// A page with no .wind keeps the legacy singleton.
+	musicWindowBind(musicWindowPending || musicWindowResolve());
+	musicWindowPending = '';
+	var init_window = musicWindowCurrent;
 	music_transport_window_ready = false;
 	// hold every player-cache save until the saved track is restored below; a
 	// save that beats the restore would write the first row at 0:00. The
@@ -3707,14 +3821,12 @@ async function musicInit(method) {
 	music_player_loading = true;
 	clearTimeout(music_player_loading_timer);
 	music_player_loading_timer = setTimeout(function () {
+		if (init_window) { musicWindowBind(init_window); }
 		music_player_loading = false;
 		music_player_loading_timer = 0;
+		if (init_window) { var init_slot = musicWindowSlot(init_window); if (init_slot.player) { init_slot.player.transport.loadingTimer = 0; } }
 	}, 20000);
-	// resolve this window and make its view state the working one. The opener
-	// (musicToggle) names the window it just made; otherwise the .wind around
-	// #music supplies the id. A page with no .wind keeps the legacy singleton.
-	musicWindowBind(musicWindowPending || musicWindowResolve());
-	musicWindowPending = '';
+	if (init_window) { var load_slot = musicWindowSlot(init_window); if (load_slot.player) { load_slot.player.transport.loadingTimer = music_player_loading_timer; } }
 	// a re-render leaves the open drawer on the frame and a fresh hidden shell
 	// in the contents; ask for the live one from here on (see musicConfigSheet)
 	var audio_sheet = musicConfigSheet('music_audio_panel');
@@ -3738,14 +3850,15 @@ async function musicInit(method) {
 	// curve lives; fetch it once per opened window so a saved EQ is applied even
 	// if the drawer is never opened.
 	if (audio_sheet.length && !audio_sheet.children().length) { try { await musicAudioPanelLoad(false); } catch (e) {} }
+	if (init_window) { musicWindowBind(init_window); }
 	if (method != 'search') {
 		// a restored window comes back with the setting the server last saved;
 		// a search re-render keeps the value already running in this page
-		var normalize_attr = $('#music').attr('normalize');
+		var normalize_attr = musicPick('#music').attr('normalize');
 		if (normalize_attr) { music_normalize = normalize_attr; }
-		var codec_attr = $('#music').attr('stream_codec');
+		var codec_attr = musicPick('#music').attr('stream_codec');
 		if (codec_attr) { music_stream_codec = codec_attr; }
-		var cross_attr = parseFloat($('#music').attr('crossfade'));
+		var cross_attr = parseFloat(musicPick('#music').attr('crossfade'));
 		var cross_from_window = isFinite(cross_attr);
 		if (cross_from_window) { music_crossfade = Math.max(0, Math.min(music_crossfade_max, cross_attr)); }
 		// not a silent start: restore the machine's own output level, or a track
@@ -3762,6 +3875,7 @@ async function musicInit(method) {
 		// player cache is read, so a saved app level is not laid over it, then keep
 		// it in step while the window is up.
 		try { await musicSystemVolumePoll(true); } catch (e) {}
+		if (init_window) { musicWindowBind(init_window); }
 		musicSystemVolumeWatch();
 	}
 	// The window contents can be served from the server-side cache, which freezes
@@ -3769,13 +3883,14 @@ async function musicInit(method) {
 	// restored the first track at 0:00 after a refresh, so fetch the live player
 	// cache before restoring. (The old $().load() here was async, so the read on
 	// the next line always saw the frozen copy.)
-	var jpd = $('#music_player_data').text();
+	var jpd = musicPick('#music_player_data').text();
 	if (method != 'search') {
 		try {
 			var fresh = await $.ajax({ url: '/manager/cache_get?app=music&context=player&json=yes', dataType: 'text' });
-			if (isJson(fresh)) { jpd = fresh; $('#music_player_data').text(jpd); }
+			if (init_window) { musicWindowBind(init_window); }
+			if (isJson(fresh)) { jpd = fresh; musicPick('#music_player_data').text(jpd); }
 		}
-		catch (e) { /* keep the inlined copy if the fetch fails */ }
+		catch (e) { /* keep the inlined copy if the fetch fails */ if (init_window) { musicWindowBind(init_window); } }
 	}
 	if (isJson(jpd) && method != 'search' && jpd.trim() != 'null') {
 
@@ -3794,12 +3909,12 @@ async function musicInit(method) {
 		music_gapless_episodes = pd.gapless_episodes ? 1 : 0;
 		musicGaplessEpisodesPaint();
 		music_muted = !!pd.muted;
-		$('#music_volume').val(musicVolumeLevel());
+		musicPick('#music_volume').val(musicVolumeLevel());
 		updateMusicMuteIcon();
 		musicVolumeApply();
 		musicNormalizeApply();
-		$('#video').attr('theatre_mode', pd.theatre_mode);
-		$('#video').attr('type', pd.type);
+		musicPick('#video').attr('theatre_mode', pd.theatre_mode);
+		musicPick('#video').attr('type', pd.type);
 		// the drawing the player was left on; musicVisualApply below puts it back
 		musicVisual.mode = pd.visualization || 'none';
 
@@ -3812,7 +3927,7 @@ async function musicInit(method) {
 		// whatever was last on. Volume, mute, theatre and layout still come back;
 		// only the track does not.
 		if (method != 'files') {
-			$('.music_file').removeClass('playing holla');
+			musicPick('.music_file').removeClass('playing holla');
 			// The saved key names the track that was playing, so it is preferred over
 			// the saved file. The file can name a stranger: a cache written while a
 			// search re-rendered the list under a player that kept going (before the
@@ -3862,6 +3977,7 @@ async function musicInit(method) {
 			// the appointment carry its real labels and chapters
 			if (saved_entry && !saved_entry.probed && !saved_entry.archive) {
 				await new Promise(function (resolve) { musicTrackEnrich(tree.current_track, function () { resolve(); }); });
+				if (init_window) { musicWindowBind(init_window); }
 			}
 
 			var saved_file = saved_entry ? (saved_entry.file || '') : (pd.file || '');
@@ -3883,11 +3999,11 @@ async function musicInit(method) {
 				musicTrackEnrich(tree.current_track);
 			}
 		}
-		$('#music_player_data').text(jpd);
+		musicPick('#music_player_data').text(jpd);
 
 
-		if ($('#video').attr('type') == 'audio') {
-			$('#video').hide();
+		if (musicPick('#video').attr('type') == 'audio') {
+			musicPick('#video').hide();
 		}
 		if (pd.state == 0 && method != 'search' && method != 'files') {
 			tree.sound.pause();
@@ -3904,8 +4020,8 @@ async function musicInit(method) {
 			musicShelfAuto = (saved.auto === undefined) ? (!band || band == 125) : (String(saved.auto) == '1');
 			if (!musicShelfAuto && band > 0) { musicShelfPlace(band); }
 			var artists_saved = pd.resizes.music_artists || {};
-			$('#music_artists').scrollTop(artists_saved.scrollTop || 0);
-			$('#music_albums').scrollTop(saved.scrollTop || 0);
+			musicPick('#music_artists').scrollTop(artists_saved.scrollTop || 0);
+			musicPick('#music_albums').scrollTop(saved.scrollTop || 0);
 		}
 		// the view the list was left at; it is applied once the window is up, below
 		saved_view = (pd.view && typeof pd.view == 'object') ? pd.view : null;
@@ -3930,15 +4046,15 @@ async function musicInit(method) {
 	// The include's own reveal is a move now (a mouseenter can be raised by the
 	// bars sliding away; see its binding), so ask for that rather than for an
 	// event it no longer answers.
-	$('#video').trigger('mousemove');
+	musicPick('#video').trigger('mousemove');
 	setTimeout(function() {
-		if ($('#video').attr('type') != 'video') {	
-			$('#video').hide();
+		if (musicPick('#video').attr('type') != 'video') {
+			musicPick('#video').hide();
 		}
 	},200);
 
 	if (!musicPhoneLayout()) {
-		$('#music_artists, #music_albums').resizable({
+		musicPick('#music_artists, #music_albums').resizable({
 			// height only: the shelves are halves of the window's width, and an east
 			// drag would pin a pixel width that no longer fits once the window is
 			// made slimmer
@@ -3949,16 +4065,16 @@ async function musicInit(method) {
 				// a dragged band is the person's own; the window no longer moves it
 				musicShelfAuto = false;
 				if (p.target.id == 'music_artists') {
-					$('#music_albums').height(j.size.height);
+					musicPick('#music_albums').height(j.size.height);
 				}
 				else if (p.target.id == 'music_albums') {
-					$('#music_artists').height(j.size.height);
+					musicPick('#music_artists').height(j.size.height);
 				}
 				// the new band width is what a narrow window will split
-				$('#music').css('--music-shelf-height', $('#music_albums').height() + 'px');
-				var newTop = ($('#music_albums').height() + 100) + 'px';
+				musicPick('#music').css('--music-shelf-height', musicPick('#music_albums').height() + 'px');
+				var newTop = (musicPick('#music_albums').height() + 100) + 'px';
 				// the list's foot is already fixed, so its top is its whole height
-				$('#music_files').css({ 'top': newTop, 'height': 'auto' });
+				musicPick('#music_files').css({ 'top': newTop, 'height': 'auto' });
 			},
 			stop: function(p) { 
 			}
@@ -3968,6 +4084,7 @@ async function musicInit(method) {
 	if (mc.is(':visible')) { musicConfigFloat(mc); }
 	// the video setting rides in the window markup, so the enhancement and the
 	// remote list are right before the Audio drawer is ever opened
+	if (init_window) { musicWindowBind(init_window); }
 	musicVideoLoad();
 	musicVideoMachinesLoad();
 	musicRemotePaint();
@@ -3978,9 +4095,10 @@ async function musicInit(method) {
 	music_player_loading = false;
 	clearTimeout(music_player_loading_timer);
 	music_player_loading_timer = 0;
+	if (init_window) { var done_slot = musicWindowSlot(init_window); if (done_slot.player) { done_slot.player.transport.loadingTimer = 0; } }
 	// a search or a fresh open can leave a different queue on screen; prepare
 	// the row that now follows the one playing
-	try { musicGaplessArm(); } catch (e) {}
+	if (musicWindowIsActive(init_window)) { try { musicGaplessArm(); } catch (e) {} }
 	playerCacheSaver();
 	musicTransportFlush();
 	musicPlayTrackFlush();
@@ -4002,6 +4120,9 @@ function playerCacheFile() {
 	return playing || (tree.songs[0] ? tree.songs[0].file : '');
 }
 function playerCacheSaver(type, force) {
+	// the server's one player cache follows the front window; each window's live
+	// position and queue stay in its own slot (and its own window shell)
+	if (typeof musicWindowIsActive == 'function' && !musicWindowIsActive(musicWindowCurrent)) { return; }
 	// Nothing is written until musicInit has restored the saved track. An early
 	// save (the once-a-second tick, pagehide, a close) would read the first row
 	// of the list at 0:00 through playerCacheFile, and that is what the next open
@@ -4025,7 +4146,7 @@ function playerCacheSaver(type, force) {
 			return;
 		}
 		var unlocked = 0;
-		if ($('#music').attr('unlock')) { unlocked = 1; }
+		if (musicPick('#music').attr('unlock')) { unlocked = 1; }
 		// The clock that owns the picture: the engine overlay in primary mode,
 		// else the element. A parked #video is blank and always reports 0, which
 		// is how an engine-primary reload used to forget its place.
@@ -4090,23 +4211,23 @@ function playerCacheSaver(type, force) {
 				buf: (typeof musicBufferCross != 'undefined' && musicBufferCross.buffer) ? 1 : 0,
 				load: (typeof musicBufferCross != 'undefined' && musicBufferCross.loading) ? 1 : 0
 			} : null,
-			theatre_mode: $('#video').attr('theatre_mode'), 
+			theatre_mode: musicPick('#video').attr('theatre_mode'),
 			// the person's full-screen choice, carried across a reload; see
 			// musicFullscreenIntent. The live element is not the answer here: a
 			// reload leaves fullscreen on the way out.
 			fullscreen: musicFullscreenIntent ? 1 : 0,
 			unlocked: unlocked,
 			resizes: {
-				music_albums: { bottom: $('#music_albums').css('top'), height: musicShelfBand(), auto: musicShelfAuto ? 1 : 0 },
-				music_artists: { bottom: $('#music_artists').css('top'), height: musicShelfBand(), auto: musicShelfAuto ? 1 : 0 },
-				music_files: { top: $('#music_files').css('top'), height: $('#music_files').height() }
+				music_albums: { bottom: musicPick('#music_albums').css('top'), height: musicShelfBand(), auto: musicShelfAuto ? 1 : 0 },
+				music_artists: { bottom: musicPick('#music_artists').css('top'), height: musicShelfBand(), auto: musicShelfAuto ? 1 : 0 },
+				music_files: { top: musicPick('#music_files').css('top'), height: musicPick('#music_files').height() }
 			},
 			// the slice and top row the person was looking at; applied on the next
 			// open so the same rows come back without mounting the whole queue. A
 			// save taken through a hidden list reuses the last honest view, since
 			// the hidden rows have no heights and would name the wrong one.
 			view: (musicViewOf() || musicViewLast),
-			type: $('#video').attr('type'),
+			type: musicPick('#video').attr('type'),
 			visualization: musicVisual.mode,
 			normalize: music_normalize,
 			crossfade: music_crossfade,
@@ -4119,12 +4240,12 @@ function playerCacheSaver(type, force) {
 
 		if (type == 'ajax' || ws['music'].readyState != 1) {
 			cacheSet({ 'app': 'music', 'context': 'player'}, playerData);
-			musicContentCache($('#music').parent().html());
+			musicContentCache(musicPick('#music').parent().html());
 		}
 		else {
 			ws['music'].send(jpd);
 		}
-		$('#music_player_data').text(jpd);
+		musicPick('#music_player_data').text(jpd);
 		tree.lastCache = timestamp;
 		tree.cache_dirty = false;
 	}
@@ -4150,7 +4271,7 @@ function musicCardByKey(key) {
 	var found = $();
 	if (!key) { return found; }
 	// filtered in JS rather than in a selector: a filename can carry quotes
-	$('.music_file').each(function () {
+	musicPick('.music_file').each(function () {
 		if (musicKey(this) === key) { found = $(this); return false; }
 	});
 	return found;
@@ -4161,7 +4282,7 @@ function musicCardByKey(key) {
 // so scrolling a slice out of the DOM can never truncate or reorder the queue.
 var musicManifestEl = null, musicManifestToken = null, musicManifestCache = null;
 function musicManifestRead() {
-	var el = document.getElementById('music_queue_data');
+	var el = musicEl('#music_queue_data') || (typeof musicScopedEl == 'function' ? musicScopedEl('music_queue_data') : document.getElementById('music_queue_data'));
 	if (!el) { musicManifestEl = null; musicManifestToken = null; musicManifestCache = null; return null; }
 	var token = el.getAttribute('token') || '';
 	if (el === musicManifestEl && token === musicManifestToken) { return musicManifestCache; }
@@ -4220,12 +4341,13 @@ function musicFormatDurations(root) {
 function treeMaker() {
 	var manifest = musicManifestRead();
 	var entries = manifest ? manifest.songs : null;
-	var files = $('#files').find('.file');
+	var files = musicPick('#files').find('.file');
 	// only a tree this file built is worth carrying over: the manager keeps its
 	// own global called tree, and reading it as if it were the player's crashed
 	// the whole page before anything rendered
 	var prev = (typeof tree == 'object' && tree && Array.isArray(tree.songs) && Array.isArray(tree.past_songs)) ? tree : null;
-	var sound = document.getElementById('video');
+	// this window's own media element, never the first window's #video
+	var sound = musicMediaEl();
 	// The manifest cache hands back the same object until the list is re-rendered,
 	// so its identity alone says the queue has not changed. Return before the
 	// per-call walk of every song, the key copy and the signature join: a very
@@ -4235,6 +4357,7 @@ function treeMaker() {
 	if (prev && entries && prev.manifest_entries === entries) {
 		prev.files = files;
 		prev.sound = sound;
+		if (musicWindowCurrent) { musicWindowSlot(musicWindowCurrent).player.tree = prev; }
 		return prev;
 	}
 	var all = [];
@@ -4287,6 +4410,7 @@ function treeMaker() {
 	if (same_entries) {
 		prev.files = files;
 		prev.sound = sound;
+		if (musicWindowCurrent) { musicWindowSlot(musicWindowCurrent).player.tree = prev; }
 		return prev;
 	}
 	var queue = prev ? prev.songs.map(musicSongKey) : [];
@@ -4316,7 +4440,8 @@ function treeMaker() {
 		sound: sound,
 		lastCache: prev ? prev.lastCache : 0
 	};
-	musicFormatDurations(document);
+	if (musicWindowCurrent) { musicWindowSlot(musicWindowCurrent).player.tree = tree; }
+	musicFormatDurations(musicWindowWind()[0] || document);
 	return tree;
 }
 treeMaker();
@@ -4330,16 +4455,20 @@ treeMaker();
 // The queue itself is the manifest, so replacing the DOM never changes what
 // plays next.
 // -----------------------------------------------------------------------------
-// The per-window registry. Every Music window owns its view/scroll state here,
-// keyed by the window id (`<div class="wind" id=...>`). `musicWindowState` and
-// `musicViewLast` remain the working variables for the window in focus, so the
-// single-window page behaves exactly as before; `musicWindowBind` swaps them to
-// the slot the caller resolved. Audio, transport and remote stay shared (see
-// the state map at the top of the file).
+// The per-window registry. Every Music window owns its player and view/scroll
+// state here, keyed by the window id (`<div class="wind" id=...>`). The working
+// variables (`tree`, `musicZero`, ...) stay the names the player code already
+// uses; `musicWindowBind` swaps them to the slot the caller resolved before any
+// entry point touches the player. The first window adopts the legacy singletons,
+// so a one-window page behaves exactly as before; a later window gets its own
+// copies. What remains shared is the device's audio policy and the one remote /
+// LiveKit session (see the state map at the top of the file).
 var musicWindows = {};
 var musicWindowCurrent = '';
 var musicWindowPending = '';
 var musicWindowSeeded = false;
+var musicWindowSeededPlayer = false;
+var musicPlayerDefaults = null;
 function musicWindowNewState() {
 	return {
 		el: null, scroller: null, layout: 'list', offset: 0, total: 0, limit: 60,
@@ -4350,20 +4479,108 @@ function musicWindowNewState() {
 function musicWindowSlot(id) {
 	id = String(id || '');
 	if (!Object.prototype.hasOwnProperty.call(musicWindows, id)) {
-		musicWindows[id] = { id: id, state: null, viewLast: null };
+		musicWindows[id] = { id: id, state: null, viewLast: null, player: null, wind: null, music: null };
 	}
 	return musicWindows[id];
 }
+// A slot field that is assigned directly rather than through the working name.
+// Timer ids are the one piece of state that is reassigned (not mutated), and a
+// stale id would make the next clearInterval/clearTimeout miss the live timer.
+function musicWindowStore(field, value) {
+	if (!musicWindowCurrent) { return; }
+	var slot = musicWindows[musicWindowCurrent];
+	if (slot && slot.player) { slot.player[field] = value; }
+}
+// The `.wind` a call belongs to. The window id is unique for the page's life, so
+// this is one of the few safe id lookups; every other query goes through
+// musicPick and is scoped to this element.
+function musicWindowWind(id) {
+	id = String(id || musicWindowCurrent || '');
+	var node = id ? document.getElementById(id) : null;
+	if (node && node.nodeType && node.getAttribute && node.getAttribute('app') == 'music') { return $(node); }
+	return $();
+}
+function musicWindowMusicRoot() {
+	var $w = musicWindowWind();
+	return $w.length ? $w.find('[id="music"]').first() : $();
+}
+// A lookup scoped to the window. Two windows repeat the same inner ids on
+// purpose, so a bare #id is rewritten to an attribute selector and resolved
+// inside the window element; jQuery's own #id path would take the first match
+// in the document. With no window bound (module load, a bare test page) it
+// behaves like the old document-wide $().
+function musicPick(selector) {
+	var $w = musicWindowWind();
+	if (!$w.length) { return (typeof $ == 'function') ? $(selector) : $(); }
+	var scoped = String(selector || '').replace(/#([A-Za-z0-9_\-]+)/g, '[id="$1"]');
+	return $w.find(scoped);
+}
+function musicEl(selector) {
+	var $e = musicPick(selector);
+	return $e.length ? $e[0] : null;
+}
+// A scoped element by bare id (the form the old document.getElementById calls
+// used). With a window bound a miss is a miss - it never falls through to a
+// different window's element. With no window bound (module load, a bare test
+// page) it keeps the document-wide behaviour.
+function musicScopedEl(id) {
+	id = String(id || '').replace(/^#/, '');
+	var $e = musicPick('#' + id);
+	if ($e.length) { return $e[0]; }
+	return musicWindowCurrent ? null : document.getElementById(id);
+}
+// The element this window plays. Each window's template carries its own <video
+// class="media_out">; a window without one gets its own element, never another
+// window's. Returns the element and records it on this window's tree.
+function musicMediaEl() {
+	var $w = musicWindowWind();
+	var current = (typeof tree == 'object' && tree && tree.sound) ? tree.sound : null;
+	if (current && current.nodeType && $w.length && $.contains($w[0], current)) { return current; }
+	var el = musicEl('#video') || musicEl('video.media_out');
+	if (!el && $w.length) {
+		el = document.createElement('video');
+		el.className = 'media_out music_window_media';
+		el.setAttribute('playsinline', '');
+		el.setAttribute('webkit-playsinline', '');
+		var host = $w.find('[id="music_theatre"]').first();
+		if (!host.length) { host = $w.find('[id="music"]').first(); }
+		if (host.length) { host.append(el); }
+	}
+	if (el && typeof tree == 'object' && tree) { tree.sound = el; }
+	return el || null;
+}
+// Is this window's current #music a render that has not been bound yet? The
+// element identity, not an attribute, is the truth: a stored shell can replay a
+// stale mark, but a re-render always brings a new node.
+function musicWindowIsFresh(id) {
+	id = String(id || '');
+	if (!id) { return false; }
+	var w = document.getElementById(id);
+	if (!w) { return false; }
+	var el = $(w).find('[id="music"]').first()[0] || null;
+	if (!el) { return false; }
+	var slot = musicWindows[id];
+	return !slot || !slot.music || slot.music[0] !== el;
+}
 // Resolve the window id from an element (its .wind ancestor), or, with no
-// argument, from the window that opened or is initialising the player.
+// argument, from: the window that just opened, the newest window whose #music
+// has not been initialised yet (a generic opener and a restore both land here),
+// the window in focus, or the last Music window on the page.
 function musicWindowResolve(el) {
 	if (el === undefined) {
-		if (musicWindowCurrent) { return String(musicWindowCurrent); }
+		if (musicWindowPending) { return String(musicWindowPending); }
+		if (typeof $ == 'function') {
+			var pick = '';
+			$('.wind[app="music"]').each(function () {
+				var id = String(this.id || this.getAttribute('data-window-id') || '');
+				if (musicWindowIsFresh(id)) { pick = id; return false; }
+			});
+			if (pick) { return pick; }
+		}
+		if (musicWindowCurrent && document.getElementById(musicWindowCurrent)) { return String(musicWindowCurrent); }
 		if (typeof $ != 'function') { return ''; }
-		var $m = $('#music').first();
-		if (!$m.length) { return ''; }
-		var $wm = $m.closest('.wind');
-		return String($wm.attr('id') || $wm.attr('data-window-id') || '');
+		var $last = $('.wind[app="music"]').last();
+		return $last.length ? String($last.attr('id') || $last.attr('data-window-id') || '') : '';
 	}
 	if (typeof $ != 'function') { return String(musicWindowCurrent || ''); }
 	var $el = (el && el.jquery) ? el : $(el);
@@ -4371,11 +4588,289 @@ function musicWindowResolve(el) {
 	var $w = $el.closest('.wind');
 	return String($w.attr('id') || $w.attr('data-window-id') || musicWindowCurrent || '');
 }
+// Mark a window's current #music as initialised, so a later resolve picks the
+// next fresh render rather than this one. A re-render brings a new #music with
+// no marker, which is exactly what the resolver needs to land on.
+function musicWindowMarkBound(id) {
+	id = String(id || musicWindowCurrent || '');
+	if (!id) { return; }
+	var slot = musicWindowSlot(id);
+	var w = document.getElementById(id);
+	if (w) {
+		slot.wind = w;
+		slot.music = $(w).find('[id="music"]').first();
+		slot.music.attr('data-music-bound', 'yes');
+	}
+}
+// The Music window in front, for the one shared remote / LiveKit session and
+// the engine-primary picture. A hidden desk keeps its element playing but does
+// not take the shared remote stream.
+function musicWindowFront() {
+	var pick = $();
+	var z = -Infinity;
+	$('.wind[app="music"]').each(function () {
+		var v = $(this);
+		if (typeof jawnosWindowOnScreen == 'function' && !jawnosWindowOnScreen(this)) { return; }
+		var n = parseInt(v.css('z-index'), 10);
+		if (isNaN(n)) { n = 0; }
+		if (!pick.length || n >= z) { z = n; pick = v; }
+	});
+	return pick.length ? pick : $('.wind[app="music"]').last();
+}
+function musicWindowFrontId() {
+	var $w = musicWindowFront();
+	return $w.length ? String($w.attr('id') || '') : '';
+}
+function musicWindowIsActive(id) {
+	id = String(id || musicWindowCurrent || '');
+	var front = musicWindowFrontId();
+	return !front || !id || front == id;
+}
+// Is any Music window still playing? The Android keepalive is page-wide, so a
+// background window's pause or end must not stand it down while another one is
+// still sounding.
+function musicWindowAnyPlaying() {
+	for (var k in musicWindows) {
+		if (!Object.prototype.hasOwnProperty.call(musicWindows, k)) { continue; }
+		var p = musicWindows[k] && musicWindows[k].player;
+		var v = p && p.tree && p.tree.sound;
+		if (v && !v.paused && !v.ended) { return true; }
+	}
+	return false;
+}
+// Stop one window's player without touching another's. The slot holds its own
+// element and clocks; the only shared things it detaches are the source nodes it
+// added to the page's audio graph. Used when a window closes (the element is
+// about to leave the page).
+function musicWindowStopPlayer(id) {
+	id = String(id || '');
+	var slot = musicWindows[id];
+	if (!slot) { return; }
+	var p = slot.player || null;
+	if (p) {
+		var sound = p.tree && p.tree.sound;
+		if (sound) {
+			// the handlers would advance/restart a queue for a window that is leaving
+			try { sound.onended = null; sound.onerror = null; sound.onpause = null; sound.onplaying = null; sound.onloadedmetadata = null; } catch (e) {}
+			try { sound.pause(); } catch (e) {}
+			try { sound.removeAttribute('src'); sound.load(); } catch (e) {}
+		}
+		if (p.interval) { try { clearInterval(p.interval); } catch (e) {} p.interval = 0; }
+		if (p.zero) {
+			if (p.zero.timer) { try { clearTimeout(p.zero.timer); } catch (e) {} p.zero.timer = 0; }
+			if (p.zero.startTimer) { try { clearTimeout(p.zero.startTimer); } catch (e) {} p.zero.startTimer = 0; }
+			try { if (p.zero.source) p.zero.source.disconnect(); } catch (e) {}
+			try { if (p.zero.pendingSource) p.zero.pendingSource.disconnect(); } catch (e) {}
+			try { if (p.zero.gain) p.zero.gain.disconnect(); } catch (e) {}
+			try { if (p.zero.pendingGain) p.zero.pendingGain.disconnect(); } catch (e) {}
+			if (p.zero.clockEl && p.zero.clockEl !== (p.tree && p.tree.sound)) { try { p.zero.clockEl.pause(); } catch (e) {} }
+		}
+		if (p.ahead) {
+			if (p.ahead.timer) { try { clearInterval(p.ahead.timer); } catch (e) {} p.ahead.timer = 0; }
+			if (p.ahead.waitTimer) { try { clearTimeout(p.ahead.waitTimer); } catch (e) {} p.ahead.waitTimer = 0; }
+			if (p.ahead.retryTimer) { try { clearTimeout(p.ahead.retryTimer); } catch (e) {} p.ahead.retryTimer = 0; }
+			if (p.ahead.fadeTimer) { try { clearTimeout(p.ahead.fadeTimer); } catch (e) {} p.ahead.fadeTimer = 0; }
+			try { if (p.ahead.el && p.ahead.el !== (p.tree && p.tree.sound)) p.ahead.el.pause(); } catch (e) {}
+			try { if (p.ahead.chain && p.ahead.chain.gain) p.ahead.chain.gain.disconnect(); } catch (e) {}
+		}
+		if (p.gapless) {
+			if (p.gapless.timer) { try { clearInterval(p.gapless.timer); } catch (e) {} p.gapless.timer = 0; }
+			if (p.gapless.fadeTimer) { try { clearInterval(p.gapless.fadeTimer); } catch (e) {} p.gapless.fadeTimer = 0; }
+			try { if (p.gapless.el && p.gapless.el !== (p.tree && p.tree.sound)) p.gapless.el.pause(); } catch (e) {}
+			try { if (p.gapless.retiring) p.gapless.retiring.pause(); } catch (e) {}
+		}
+		if (p.bufferCross) {
+			if (p.bufferCross.timer) { try { clearTimeout(p.bufferCross.timer); } catch (e) {} p.bufferCross.timer = 0; }
+			if (p.bufferCross.promoteTimer) { try { clearTimeout(p.bufferCross.promoteTimer); } catch (e) {} p.bufferCross.promoteTimer = 0; }
+			try { if (p.bufferCross.source) p.bufferCross.source.disconnect(); } catch (e) {}
+			try { if (p.bufferCross.gain) p.bufferCross.gain.disconnect(); } catch (e) {}
+			try { if (p.bufferCross.el && p.bufferCross.el !== (p.tree && p.tree.sound)) p.bufferCross.el.pause(); } catch (e) {}
+		}
+		if (p.subtitle && p.subtitle.overlayTimer) { try { clearInterval(p.subtitle.overlayTimer); } catch (e) {} p.subtitle.overlayTimer = 0; }
+		var cap = p.capture || {};
+		try { if (cap.sourceGain) cap.sourceGain.disconnect(); } catch (e) {}
+		try { if (cap.source) cap.source.disconnect(); } catch (e) {}
+		try { if (cap.retireSource) cap.retireSource.disconnect(); } catch (e) {}
+		try { if (cap.retireGain) cap.retireGain.disconnect(); } catch (e) {}
+		try { if (cap.overlaySource) cap.overlaySource.disconnect(); } catch (e) {}
+		p.capture = { el: null, source: null, sourceGain: null, retireSource: null, retireGain: null, overlaySource: null, overlayEl: null };
+	}
+	delete musicWindows[id];
+	if (music_remote_poll_win === id) {
+		try { clearInterval(music_remote_poll_timer); } catch (e) {}
+		music_remote_poll_timer = 0;
+		try { clearInterval(music_remote_progress_timer); } catch (e) {}
+		music_remote_progress_timer = 0;
+		music_remote_poll_win = '';
+	}
+	if (musicWindowCurrent === id) { musicWindowCurrent = ''; }
+}
+// Interaction is the one signal every handler receives before it runs. Bind the
+// window in the capture phase, so a delegated click/input/wheel handler in this
+// file always reads its own player and its musicPick lookups are scoped to it.
+function musicWindowEventBind(e) {
+	var t = e && e.target;
+	if (!t || !t.closest) { return; }
+	var w = t.closest('.wind[app="music"]');
+	if (!w) { return; }
+	var id = String(w.id || w.getAttribute('data-window-id') || '');
+	if (id && id !== musicWindowCurrent) { musicWindowBind(id); }
+}
+if (typeof document != 'undefined' && document.addEventListener) {
+	['pointerdown', 'mousedown', 'touchstart', 'click', 'input', 'change', 'keydown', 'wheel', 'scroll'].forEach(function (type) {
+		document.addEventListener(type, musicWindowEventBind, true);
+	});
+}
+// A player object for a later window: its own queue, clocks, timers and
+// element capture. The device's audio policy and the shared graph stay on
+// musicVisual / musicShared; only the element-specific fields are per window.
+function musicWindowNewPlayer() {
+	var d = musicPlayerDefaults || {};
+	var clone = function (obj) { return obj ? $.extend(true, {}, obj) : null; };
+	return {
+		tree: { files: null, songs: [], past_songs: [], all_songs: [], songs_by_key: {}, signature: '', manifest_entries: null, manifest: false, seek: 0, song_id: 0, current_track: '', sound: null, lastCache: 0 },
+		zero: clone(d.zero), ahead: clone(d.ahead), gapless: clone(d.gapless), bufferCross: clone(d.bufferCross), picture: clone(d.picture), subtitle: clone(d.subtitle),
+		seekTarget: null, seekRaf: 0, interval: 0,
+		transport: { pending: [], timer: 0, waits: 0, ready: false, loading: false, loadingTimer: 0, playPending: '', playQueue: null, playOrder: 0, playOrigin: '' },
+		fullscreen: { intent: false, restore: false, exitTimer: 0, asking: false, was: false },
+		shelf: { auto: true, watcher: null, watchTimer: 0 },
+		detail: { open: {}, cache: {}, pending: {} },
+		chrome: { gestureAt: 0, moveAt: null },
+		capture: { el: null, source: null, sourceGain: null, retireSource: null, retireGain: null, overlaySource: null, overlayEl: null }
+	};
+}
+// The first window keeps the module's live globals (and so every existing
+// single-window path and test), captured into a slot on the way in.
+function musicWindowLegacyPlayer() {
+	var visual = (typeof musicVisual != 'undefined') ? musicVisual : null;
+	return {
+		tree: (typeof tree != 'undefined') ? tree : null,
+		zero: (typeof musicZero != 'undefined') ? musicZero : null,
+		ahead: (typeof musicAhead != 'undefined') ? musicAhead : null,
+		gapless: (typeof musicGapless != 'undefined') ? musicGapless : null,
+		bufferCross: (typeof musicBufferCross != 'undefined') ? musicBufferCross : null,
+		picture: (typeof musicPicture != 'undefined') ? musicPicture : null,
+		subtitle: (typeof musicSubtitle != 'undefined') ? musicSubtitle : null,
+		seekTarget: (typeof musicSeekTarget != 'undefined') ? musicSeekTarget : null,
+		seekRaf: (typeof musicSeekRaf != 'undefined') ? musicSeekRaf : 0,
+		interval: (typeof interval != 'undefined') ? interval : 0,
+		transport: { pending: music_transport_pending, timer: music_transport_timer, waits: music_transport_waits, ready: music_transport_window_ready, loading: music_player_loading, loadingTimer: music_player_loading_timer, playPending: music_play_track_pending, playQueue: music_play_track_queue, playOrder: music_play_track_order, playOrigin: music_play_track_origin },
+		fullscreen: { intent: musicFullscreenIntent, restore: musicFullscreenRestorePending, exitTimer: musicFullscreenExitTimer, asking: musicFullscreenAsking, was: musicWasFullscreen },
+		shelf: { auto: musicShelfAuto, watcher: musicShelfWatcher, watchTimer: musicShelfWatchTimer },
+		detail: { open: musicDetailOpen, cache: musicDetailCache, pending: musicDetailPending },
+		chrome: { gestureAt: musicChromeGestureAt, moveAt: musicChromeMoveAt },
+		capture: {
+			el: visual ? visual.el : null, source: visual ? visual.source : null, sourceGain: visual ? visual.sourceGain : null,
+			retireSource: visual ? visual.retireSource : null, retireGain: visual ? visual.retireGain : null,
+			overlaySource: visual ? visual.overlaySource : null, overlayEl: visual ? visual.overlayEl : null
+		}
+	};
+}
+function musicWindowCapturePlayer(p) {
+	if (!p) { return; }
+	p.tree = (typeof tree != 'undefined') ? tree : p.tree;
+	p.zero = (typeof musicZero != 'undefined') ? musicZero : p.zero;
+	p.ahead = (typeof musicAhead != 'undefined') ? musicAhead : p.ahead;
+	p.gapless = (typeof musicGapless != 'undefined') ? musicGapless : p.gapless;
+	p.bufferCross = (typeof musicBufferCross != 'undefined') ? musicBufferCross : p.bufferCross;
+	p.picture = (typeof musicPicture != 'undefined') ? musicPicture : p.picture;
+	p.subtitle = (typeof musicSubtitle != 'undefined') ? musicSubtitle : p.subtitle;
+	p.seekTarget = (typeof musicSeekTarget != 'undefined') ? musicSeekTarget : p.seekTarget;
+	p.seekRaf = (typeof musicSeekRaf != 'undefined') ? musicSeekRaf : p.seekRaf;
+	p.interval = (typeof interval != 'undefined') ? interval : p.interval;
+	p.transport.pending = music_transport_pending;
+	p.transport.timer = music_transport_timer;
+	p.transport.waits = music_transport_waits;
+	p.transport.ready = music_transport_window_ready;
+	p.transport.loading = music_player_loading;
+	p.transport.loadingTimer = music_player_loading_timer;
+	p.transport.playPending = music_play_track_pending;
+	p.transport.playQueue = music_play_track_queue;
+	p.transport.playOrder = music_play_track_order;
+	p.transport.playOrigin = music_play_track_origin;
+	p.fullscreen.intent = musicFullscreenIntent;
+	p.fullscreen.restore = musicFullscreenRestorePending;
+	p.fullscreen.exitTimer = musicFullscreenExitTimer;
+	p.fullscreen.asking = musicFullscreenAsking;
+	p.fullscreen.was = musicWasFullscreen;
+	p.shelf.auto = musicShelfAuto;
+	p.shelf.watcher = musicShelfWatcher;
+	p.shelf.watchTimer = musicShelfWatchTimer;
+	p.detail.open = musicDetailOpen;
+	p.detail.cache = musicDetailCache;
+	p.detail.pending = musicDetailPending;
+	p.chrome.gestureAt = musicChromeGestureAt;
+	p.chrome.moveAt = musicChromeMoveAt;
+	if (typeof musicVisual != 'undefined' && musicVisual) {
+		p.capture.el = musicVisual.el;
+		p.capture.source = musicVisual.source;
+		p.capture.sourceGain = musicVisual.sourceGain;
+		p.capture.retireSource = musicVisual.retireSource;
+		p.capture.retireGain = musicVisual.retireGain;
+		p.capture.overlaySource = musicVisual.overlaySource;
+		p.capture.overlayEl = musicVisual.overlayEl;
+	}
+}
+function musicWindowApplyPlayer(p) {
+	if (!p) { return; }
+	tree = (typeof p.tree != 'undefined') ? p.tree : tree;
+	if (typeof p.zero != 'undefined' && p.zero) { musicZero = p.zero; }
+	if (typeof p.ahead != 'undefined' && p.ahead) { musicAhead = p.ahead; }
+	if (typeof p.gapless != 'undefined' && p.gapless) { musicGapless = p.gapless; }
+	if (typeof p.bufferCross != 'undefined' && p.bufferCross) { musicBufferCross = p.bufferCross; }
+	if (typeof p.picture != 'undefined' && p.picture) { musicPicture = p.picture; }
+	if (typeof p.subtitle != 'undefined' && p.subtitle) { musicSubtitle = p.subtitle; }
+	musicSeekTarget = p.seekTarget || null;
+	musicSeekRaf = p.seekRaf || 0;
+	interval = p.interval || 0;
+	music_transport_pending = p.transport.pending;
+	music_transport_timer = p.transport.timer;
+	music_transport_waits = p.transport.waits;
+	music_transport_window_ready = p.transport.ready;
+	music_player_loading = p.transport.loading;
+	music_player_loading_timer = p.transport.loadingTimer;
+	music_play_track_pending = p.transport.playPending;
+	music_play_track_queue = p.transport.playQueue;
+	music_play_track_order = p.transport.playOrder;
+	music_play_track_origin = p.transport.playOrigin;
+	musicFullscreenIntent = p.fullscreen.intent;
+	musicFullscreenRestorePending = p.fullscreen.restore;
+	musicFullscreenExitTimer = p.fullscreen.exitTimer;
+	musicFullscreenAsking = p.fullscreen.asking;
+	musicWasFullscreen = p.fullscreen.was;
+	musicShelfAuto = p.shelf.auto;
+	musicShelfWatcher = p.shelf.watcher;
+	musicShelfWatchTimer = p.shelf.watchTimer;
+	musicDetailOpen = p.detail.open;
+	musicDetailCache = p.detail.cache;
+	musicDetailPending = p.detail.pending;
+	musicChromeGestureAt = p.chrome.gestureAt;
+	musicChromeMoveAt = p.chrome.moveAt;
+	if (typeof musicVisual != 'undefined' && musicVisual) {
+		musicVisual.el = p.capture.el;
+		musicVisual.source = p.capture.source;
+		musicVisual.sourceGain = p.capture.sourceGain;
+		musicVisual.retireSource = p.capture.retireSource;
+		musicVisual.retireGain = p.capture.retireGain;
+		musicVisual.overlaySource = p.capture.overlaySource;
+		musicVisual.overlayEl = p.capture.overlayEl;
+	}
+}
 // Point the working state at one window. The first window adopts the legacy
-// singleton object (and any scroller a ready handler already armed); a later
-// window gets a fresh state so its slice never overwrites the first's.
+// singletons; a later window gets fresh copies so its queue, position and
+// clocks never overwrite the first's.
 function musicWindowBind(id) {
 	id = String(id || '');
+	var prev = musicWindowCurrent;
+	// Already this window: the working names point at its slot, and re-applying
+	// them would overwrite a timer id or an array that code just reassigned.
+	if (id && prev === id) {
+		musicWindowMarkBound(id);
+		return musicWindows[id] || null;
+	}
+	if (prev && musicWindows[prev] && musicWindows[prev].player) {
+		musicWindowCapturePlayer(musicWindows[prev].player);
+	}
 	musicWindowCurrent = id;
 	if (!id) { return null; }
 	var slot = musicWindowSlot(id);
@@ -4383,8 +4878,14 @@ function musicWindowBind(id) {
 		if (!musicWindowSeeded) { slot.state = musicWindowState; musicWindowSeeded = true; }
 		else { slot.state = musicWindowNewState(); }
 	}
+	if (!slot.player) {
+		if (!musicWindowSeededPlayer) { slot.player = musicWindowLegacyPlayer(); musicWindowSeededPlayer = true; }
+		else { slot.player = musicWindowNewPlayer(); }
+	}
 	musicWindowState = slot.state;
 	musicViewLast = slot.viewLast || null;
+	musicWindowApplyPlayer(slot.player);
+	musicWindowMarkBound(id);
 	return slot;
 }
 // Record the view against the window it was measured in.
@@ -4485,18 +4986,27 @@ function musicWindowRowAt(count, bottomAt, topY, guess) {
 // [[/music-window-math]]
 
 function musicWindowInit(restore) {
-	var el = document.getElementById('music_window');
-	// a ready handler may reach here before musicInit has resolved a window;
-	// bind from the element so the slice lands in this window's own slot
-	musicWindowBind(musicWindowCurrent || musicWindowResolve(el));
+	// A ready handler may reach here before musicInit has resolved a window.
+	// Prefer the already-bound window when its #music carries our mark (musicInit
+	// binds and marks first); otherwise take the newest unmarked render. Then the
+	// list and scroller are looked up inside that window, never another one.
+	var win_id = '';
+	if (musicWindowCurrent && !musicWindowIsFresh(musicWindowCurrent)) { win_id = musicWindowCurrent; }
+	if (!win_id) { win_id = musicWindowResolve(); }
+	musicWindowBind(win_id || musicWindowCurrent);
+	var el = (typeof musicScopedEl == 'function' ? musicScopedEl('music_window') : document.getElementById('music_window'));
 	var s = musicWindowState;
 	if (!el) { s.el = null; return; }
 	s.el = el;
-	s.scroller = document.getElementById('music_files') || null;
+	s.scroller = (typeof musicScopedEl == 'function' ? musicScopedEl('music_files') : document.getElementById('music_files')) || null;
 	// scroll does not bubble, so bind the scroller itself. musicInit runs after
 	// every search has replaced #music_files, so this is re-armed on the new one.
 	if (s.scroller) {
-		$(s.scroller).off('scroll.musicwindow').on('scroll.musicwindow', function () { musicWindowSchedule(); });
+		var scroll_win = musicWindowCurrent;
+		$(s.scroller).off('scroll.musicwindow').on('scroll.musicwindow', function () {
+			if (scroll_win) { musicWindowBind(scroll_win); }
+			musicWindowSchedule();
+		});
 	}
 	s.layout = el.classList.contains('music_grid') ? 'grid' : 'list';
 	s.offset = parseInt(el.getAttribute('data-offset') || '0', 10) || 0;
@@ -4551,13 +5061,15 @@ function musicWindowInit(restore) {
 	}
 	if (s.ro) { s.ro.disconnect(); s.ro = null; }
 	if (typeof ResizeObserver == 'function') {
+		var measure_win = musicWindowCurrent;
 		s.ro = new ResizeObserver(function () {
+			if (measure_win) { musicWindowBind(measure_win); }
 			musicWindowMeasure();
 			musicWindowApply();
 			musicWindowSchedule();
 		});
 		if (s.scroller) { s.ro.observe(s.scroller); }
-		var music = document.getElementById('music');
+		var music = (typeof musicScopedEl == 'function' ? musicScopedEl('music') : document.getElementById('music'));
 		if (music) { s.ro.observe(music); }
 	}
 }
@@ -4613,7 +5125,7 @@ function musicWindowMeasure() {
 	var width = el.clientWidth || 0;
 	// the phone dresses the same card as a tighter row, so its switch is part of
 	// the layout the pitch belongs to
-	var music = document.getElementById('music');
+	var music = (typeof musicScopedEl == 'function' ? musicScopedEl('music') : document.getElementById('music'));
 	var phone = (music && music.getAttribute('phone_layout')) || '';
 	var signature = s.layout + '|' + s.columns + '|' + Math.round(s.gap * 100) + '|' + width + '|' + phone;
 	if (signature !== s.measuredFor) {
@@ -4648,7 +5160,13 @@ function musicWindowSchedule() {
 	var s = musicWindowState;
 	if (s.frame) { return; }
 	var raf = window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
-	s.frame = raf(function () { s.frame = 0; musicWindowSync(); });
+	var scheduled_in = musicWindowCurrent;
+	s.frame = raf(function () {
+		if (scheduled_in) { musicWindowBind(scheduled_in); }
+		var st = musicWindowState;
+		if (st) { st.frame = 0; }
+		musicWindowSync();
+	});
 }
 
 // How many rows the scroller shows at once. The sync and a re-fetch must
@@ -4781,7 +5299,7 @@ function musicViewOf() {
 	// a view measured through a hidden list names the wrong row, so it is not a
 	// view at all. Null tells the saver to keep the last honest one.
 	if (!s.el || !s.scroller || !(s.total > 0) || !musicWindowShown()) { return null; }
-	var data = document.getElementById('music_queue_data');
+	var data = (typeof musicScopedEl == 'function' ? musicScopedEl('music_queue_data') : document.getElementById('music_queue_data'));
 	if (!data) { return null; }
 	var token = data.getAttribute('token') || '';
 	if (!token) { return null; }
@@ -4803,7 +5321,7 @@ function musicViewPending(saved) {
 	if (!saved || typeof saved != 'object') { return null; }
 	var saved_total = Number(saved.total);
 	if (!(saved_total > 0)) { return null; }
-	var data = document.getElementById('music_queue_data');
+	var data = (typeof musicScopedEl == 'function' ? musicScopedEl('music_queue_data') : document.getElementById('music_queue_data'));
 	var current_token = data ? (data.getAttribute('token') || '') : '';
 	var saved_token = typeof saved.token == 'string' ? saved.token : '';
 	if (saved_token && current_token && saved_token != current_token) { return null; }
@@ -4861,6 +5379,7 @@ function musicWindowFetch(start, end, force, done) {
 	var nowPlaying = musicCurrentEntry();
 	var seq = ++s.seq;
 	s.busy = true;
+	var fetch_win = musicWindowCurrent;
 	$.ajax({
 		url: '/music/window',
 		type: 'POST',
@@ -4869,11 +5388,12 @@ function musicWindowFetch(start, end, force, done) {
 			rows: JSON.stringify(rows),
 			now_playing: JSON.stringify(nowPlaying || {}),
 			offset: start,
-			unlock: $('#music').attr('unlock') || '',
+			unlock: musicPick('#music').attr('unlock') || '',
 			device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
 			browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
 		},
 		success: function (r) {
+			if (fetch_win) { musicWindowBind(fetch_win); }
 			// a later scroll owns the window; drop this answer
 			if (seq !== s.seq) { finish(); return; }
 			if (!r || typeof r.html != 'string') { s.busy = false; finish(); return; }
@@ -4915,6 +5435,7 @@ function musicWindowFetch(start, end, force, done) {
 			musicWindowSchedule();
 		},
 		error: function () {
+			if (fetch_win) { musicWindowBind(fetch_win); }
 			if (seq === s.seq) { s.busy = false; musicWindowSchedule(); }
 			finish();
 		}
@@ -4926,8 +5447,8 @@ function musicWindowFetch(start, end, force, done) {
 var musicSearchTimeout;
 $(document).on('keyup', '#music_search', function(e) {
 	if (e.keyCode == 13) {
-		$('.music_album').attr('active', 'no');
-		$('.music_artist').attr('active', 'no');
+		musicPick('.music_album').attr('active', 'no');
+		musicPick('.music_artist').attr('active', 'no');
 		searchMusic();
 	}
 });
@@ -4938,7 +5459,7 @@ $(document).on('keyup', '#music_search', function(e) {
 // own clock needs a fresh element: the graph keeps its chain and simply loses
 // its source, and the next audio track can capture the new element.
 function musicNativeVideoElement() {
-	var el = document.getElementById('video');
+	var el = (typeof musicMediaEl == 'function' ? musicMediaEl() : document.getElementById('video'));
 	if (!el) { return null; }
 	if (!musicVisual || !musicVisual.source || musicVisual.el !== el) { return el; }
 	var fresh = el.cloneNode(false);
@@ -4963,7 +5484,7 @@ function musicNativeVideoElement() {
 // Hiding is a mode switch; a new track also drops the old source so no stale
 // cue survives the load of the next film.
 function musicSubtitleHide() {
-	var track = document.getElementById('video_subtitles');
+	var track = (typeof musicScopedEl == 'function' ? musicScopedEl('video_subtitles') : document.getElementById('video_subtitles'));
 	musicSubtitleStopPoll();
 	musicSubtitle.ended = 1;
 	if (track && track.track) {
@@ -4972,7 +5493,7 @@ function musicSubtitleHide() {
 }
 
 function musicSubtitleReset() {
-	var track = document.getElementById('video_subtitles');
+	var track = (typeof musicScopedEl == 'function' ? musicScopedEl('video_subtitles') : document.getElementById('video_subtitles'));
 	musicSubtitleStopPoll();
 	if (typeof musicSubtitleOverlayHide === 'function') { musicSubtitleOverlayHide(); }
 	if (!track) { return; }
@@ -5004,7 +5525,7 @@ function musicSubtitleModeNormalise(mode) {
 }
 
 function musicSubtitleSelect() {
-	var miss = $('#video').attr('miss') || '';
+	var miss = musicPick('#video').attr('miss') || '';
 	return miss ? document.getElementById(miss + '_subtitle_mode') : null;
 }
 
@@ -5012,7 +5533,7 @@ function musicSubtitleSelect() {
 // fresh one at its default, so the player element's attribute is the fallback.
 function musicSubtitleMode() {
 	var select = musicSubtitleSelect();
-	var mode = select ? select.value : ($('#music').attr('subtitle_mode') || '');
+	var mode = select ? select.value : (musicPick('#music').attr('subtitle_mode') || '');
 	return musicSubtitleModeNormalise(mode);
 }
 
@@ -5024,7 +5545,7 @@ function musicSubtitlePaintSelect(mode) {
 }
 
 function musicSubtitleScopeSelect() {
-	var miss = $('#video').attr('miss') || '';
+	var miss = musicPick('#video').attr('miss') || '';
 	return miss ? document.getElementById(miss + '_subtitle_scope') : null;
 }
 
@@ -5116,12 +5637,12 @@ function musicSubtitleEngineOnly(file) {
 	file = file || musicSubtitle.file || '';
 	if (typeof musicEngineOnlyFile == 'function' && musicEngineOnlyFile(file)) { return true; }
 	if (typeof music_video_mse != 'undefined' && music_video_mse && music_video_mse.primary) { return true; }
-	var v = document.getElementById('video');
+	var v = (typeof musicMediaEl == 'function' ? musicMediaEl() : document.getElementById('video'));
 	return !!(v && !v.getAttribute('src'));
 }
 
 function musicSubtitleOverlayEl() {
-	var miss = $('#video').attr('miss') || '';
+	var miss = musicPick('#video').attr('miss') || '';
 	return miss ? $('#' + miss + '_subtitle_overlay') : $();
 }
 
@@ -5147,7 +5668,7 @@ function musicSubtitleOverlayHide() {
 // media, otherwise #video.
 function musicSubtitlePictureEl() {
 	if (typeof musicVideoPrimary === 'function' && musicVideoPrimary()) { return music_video_mse.overlay; }
-	return document.getElementById('video');
+	return (typeof musicMediaEl == 'function' ? musicMediaEl() : document.getElementById('video'));
 }
 
 // Lay the line inside the picture's own rectangle. The overlay was otherwise a
@@ -5215,7 +5736,11 @@ function musicSubtitleOverlayArm() {
 		return;
 	}
 	if (musicSubtitle.overlayTimer) { return; }
-	musicSubtitle.overlayTimer = setInterval(musicSubtitleOverlayPaint, 250);
+	var subtitle_win = musicWindowCurrent;
+	musicSubtitle.overlayTimer = setInterval(function () {
+		if (subtitle_win) { musicWindowBind(subtitle_win); }
+		musicSubtitleOverlayPaint();
+	}, 250);
 	musicSubtitleOverlayPaint();
 }
 
@@ -5247,7 +5772,7 @@ function musicSubtitleLoadText(url) {
 function musicSubtitleSetSrc(url) {
 	if (musicSubtitleEngineOnly()) { musicSubtitleLoadText(url); return; }
 	musicSubtitleOverlayHide();
-	var track = document.getElementById('video_subtitles');
+	var track = (typeof musicScopedEl == 'function' ? musicScopedEl('video_subtitles') : document.getElementById('video_subtitles'));
 	var src = musicSubtitleUrl(url);
 	if (!track || !src) { return; }
 	if (track.getAttribute('src') === src) { return; }
@@ -5264,14 +5789,14 @@ function musicSubtitlePost(action, entry, data, done, fail) {
 	return $.post('/music/subtitle', $.extend({
 		action: action,
 		file: entry.file || musicSubtitle.file || '',
-		unlock: $('#music').attr('unlock') || '',
+		unlock: musicPick('#music').attr('unlock') || '',
 		device_uuid: (typeof jawnDeviceUuid == 'function') ? jawnDeviceUuid() : '',
 		browser_tab_id: (typeof jawnosMediaTab == 'function') ? jawnosMediaTab() : ''
 	}, data || {}), done, 'json').fail(fail || function () {});
 }
 
 function musicSubtitleStatus(text, hold) {
-	var miss = $('#video').attr('miss') || '';
+	var miss = musicPick('#video').attr('miss') || '';
 	var line = miss ? $('#' + miss + '_subtitle_status') : $();
 	if (!line.length) { return; }
 	clearTimeout(musicSubtitle.statusTimer);
@@ -5284,7 +5809,7 @@ function musicSubtitleStatus(text, hold) {
 // A progress line is stitched from parts that are already translated, so it is
 // set directly rather than sent through the exact-match translator.
 function musicSubtitleStatusRaw(text) {
-	var miss = $('#video').attr('miss') || '';
+	var miss = musicPick('#video').attr('miss') || '';
 	var line = miss ? $('#' + miss + '_subtitle_status') : $();
 	if (!line.length) { return; }
 	clearTimeout(musicSubtitle.statusTimer);
@@ -5292,7 +5817,7 @@ function musicSubtitleStatusRaw(text) {
 }
 
 function musicSubtitleProgressEl() {
-	var miss = $('#video').attr('miss') || '';
+	var miss = musicPick('#video').attr('miss') || '';
 	return miss ? $('#' + miss + '_subtitle_progress') : $();
 }
 
@@ -5487,12 +6012,12 @@ function musicSubtitlePoll(entry, url, tries) {
 }
 
 function musicSubtitleSeasonButton() {
-	var miss = $('#video').attr('miss') || '';
+	var miss = musicPick('#video').attr('miss') || '';
 	return miss ? $('#' + miss + '_learn_subtitles') : $();
 }
 
 function musicSubtitleCancelButton() {
-	var miss = $('#video').attr('miss') || '';
+	var miss = musicPick('#video').attr('miss') || '';
 	return miss ? $('#' + miss + '_cancel_subtitles') : $();
 }
 
@@ -5576,7 +6101,7 @@ function musicSubtitleSeasonPaint(entry) {
 	var episode = musicSubtitleEpisodeState(entry);
 	var scope = musicSubtitleScope();
 	// Replace follows the same scope, so its hint names the run it will start.
-	var miss = $('#video').attr('miss') || '';
+	var miss = musicPick('#video').attr('miss') || '';
 	var replace = miss ? $('#' + miss + '_regenerate_subtitles') : $();
 	if (replace.length) {
 		var replaceHint = scope === 'episode'
@@ -6035,7 +6560,11 @@ function musicBufferCrossArmHandoff() {
 	var ctx = (typeof musicVisual != 'undefined' && musicVisual) ? musicVisual.ctx : null;
 	if (!ctx) { musicBufferCrossHandoff(); return; }
 	var left = musicBufferCross.until + (musicBufferCross.handoffNow || musicBufferCross.handoff) - ctx.currentTime;
-	musicBufferCross.timer = setTimeout(musicBufferCrossHandoff, Math.max(0, left * 1000) + 40);
+	var bc_win = musicWindowCurrent;
+	musicBufferCross.timer = setTimeout(function () {
+		if (bc_win) { musicWindowBind(bc_win); }
+		musicBufferCrossHandoff();
+	}, Math.max(0, left * 1000) + 40);
 }
 
 // Schedule the seam on the AudioContext clock. Returns false (and leaves the
@@ -6116,7 +6645,9 @@ function musicBufferCrossStart(seconds) {
 	musicGapless.crossWant = over;
 	// nextTrack's own first line stops a previous tail; that call must not
 	// abort this cross, which has only just been scheduled
+	var promote_win = musicWindowCurrent;
 	var promote = function () {
+		if (promote_win) { musicWindowBind(promote_win); }
 		musicBufferCross.promoteTimer = 0;
 		musicBufferCross.skipRetire = 1;
 		try { nextTrack(); }
@@ -6215,7 +6746,7 @@ function musicGaplessUrl(song) {
 function musicGaplessNext() {
 	if (!tree || !tree.songs || !tree.songs.length) { return null; }
 	if (tree.songs[1]) { return tree.songs[1]; }
-	if ($('.music_repeat').attr('enabled') == 'on' && tree.all_songs && tree.all_songs.length) {
+	if (musicPick('.music_repeat').attr('enabled') == 'on' && tree.all_songs && tree.all_songs.length) {
 		return tree.all_songs[0];
 	}
 	return null;
@@ -6270,7 +6801,7 @@ function musicGaplessArm() {
 		return;
 	}
 	musicGaplessDispose();
-	var source = document.getElementById('video');
+	var source = (typeof musicMediaEl == 'function' ? musicMediaEl() : document.getElementById('video'));
 	var el;
 	try { el = source ? source.cloneNode(false) : document.createElement('video'); }
 	catch (e) { el = document.createElement('video'); }
@@ -6291,7 +6822,7 @@ function musicGaplessArm() {
 	el.onerror = function () { musicGapless.failed = 1; };
 	// A detached element is not preloaded by every engine; keep it in the window
 	// hidden so the bytes and the first frames are really there before the seam.
-	var host = document.getElementById('music_theatre') || document.body;
+	var host = (typeof musicScopedEl == 'function' ? musicScopedEl('music_theatre') : document.getElementById('music_theatre')) || document.body;
 	if (host && el.parentNode !== host) { try { host.appendChild(el); } catch (e) {} }
 	try { el.src = musicGapless.url; el.load(); }
 	catch (e) { musicGaplessDispose(); return; }
@@ -6303,7 +6834,11 @@ function musicGaplessArm() {
 // this runs while a preload exists and stops with it.
 function musicGaplessWatch() {
 	clearInterval(musicGapless.timer);
-	musicGapless.timer = setInterval(musicGaplessTick, musicGapless.poll);
+	var gapless_win = musicWindowCurrent;
+	musicGapless.timer = setInterval(function () {
+		if (gapless_win) { musicWindowBind(gapless_win); }
+		musicGaplessTick();
+	}, musicGapless.poll);
 }
 
 function musicGaplessReady() {
@@ -6312,7 +6847,7 @@ function musicGaplessReady() {
 }
 
 function musicGaplessTick() {
-	if (!$('#music').length) {
+	if (!musicPick('#music').length) {
 		musicGaplessRetireStop();
 		if (typeof musicZero != 'undefined') { musicZeroStop(); }
 		musicGaplessDispose();
@@ -6388,7 +6923,7 @@ function musicGaplessRetireStop() {
 		musicVisual.retireGain = null;
 	}
 	// the retired element is gone; cache the window without it
-	try { if ($('#music').length) { musicContentCache($('#music').parent().html()); } } catch (e) {}
+	try { if (musicPick('#music').length) { musicContentCache(musicPick('#music').parent().html()); } } catch (e) {}
 }
 
 // Fade the old element out under the already-playing next one. The new track
@@ -6406,7 +6941,9 @@ function musicGaplessFade(old, seconds) {
 	musicGapless.fadeGainBase = musicGapless.fadeGain ? musicGapless.fadeGain.gain.value : 0;
 	var len = Math.max(musicGapless.overlap, seconds || 0);
 	var start = Date.now();
+	var fade_win = musicWindowCurrent;
 	musicGapless.fadeTimer = setInterval(function () {
+		if (fade_win) { musicWindowBind(fade_win); }
 		if (musicGapless.retiring !== old) { return; }
 		var p = Math.min(1, (Date.now() - start) / (len * 1000));
 		if (musicGapless.fadeGain) {
@@ -6524,7 +7061,11 @@ function musicZeroSchedule(remaining) {
 	// seam so the outgoing element's own final samples are never cut short
 	// promote at the splice's audible moment, not its context schedule time
 	var delay = Math.max(0, (at + latency - ctx.currentTime) * 1000 + 8);
-	musicZero.timer = setTimeout(musicZeroPromote, delay);
+	var zero_win = musicWindowCurrent;
+	musicZero.timer = setTimeout(function () {
+		if (zero_win) { musicWindowBind(zero_win); }
+		musicZeroPromote();
+	}, delay);
 	return true;
 }
 
@@ -6874,7 +7415,9 @@ function musicZeroStartCurrent(offset, paused) {
 	if (musicZero.startTimer) { clearTimeout(musicZero.startTimer); }
 	// the element must not stay silent forever: after ~1.5 s the ordinary play
 	// takes over, so a remote or undecodable file still sounds
+	var zero_start_win = musicWindowCurrent;
 	musicZero.startTimer = setTimeout(function () {
+		if (zero_start_win) { musicWindowBind(zero_start_win); }
 		musicZeroStartFallback(token, el);
 	}, 1500);
 	fetch(url, { credentials: 'same-origin' })
@@ -6887,10 +7430,12 @@ function musicZeroStartCurrent(offset, paused) {
 			return musicBufferDecode(ctx, bytes);
 		})
 		.then(function (buffer) {
+			if (zero_start_win) { musicWindowBind(zero_start_win); }
 			if (!buffer || token !== musicZero.startToken) { return; }
 			musicZeroStartResolve(token, buffer, offset);
 		})
 		.catch(function () {
+			if (zero_start_win) { musicWindowBind(zero_start_win); }
 			if (token === musicZero.startToken) { musicZeroStartFallback(token, el); }
 		});
 	return true;
@@ -6925,8 +7470,9 @@ function musicGaplessTake(head) {
 	// path stops it here, because the next begins at the seam.
 	var zero_promote = !!(typeof musicZero != 'undefined' && musicZero.promoting);
 	if (!over && !zero_promote) { try { old.pause(); } catch (e) {} }
-	if (musicStream.active) { musicStreamStop(); }
-	if (!over && !zero_promote) { musicKeepalive(false); }
+	var take_active = musicWindowIsActive(musicWindowCurrent);
+	if (take_active && musicStream.active) { musicStreamStop(); }
+	if (take_active && !over && !zero_promote) { musicKeepalive(false); }
 	// the promoted element inherits the window's own attributes (miss, type,
 	// theatre_mode and the inline styles); only its identity and source differ
 	try {
@@ -6950,16 +7496,16 @@ function musicGaplessTake(head) {
 			// stays where it is, hidden, until the fade ends; the new element goes in
 			// front of it and takes the player's id.
 			if (old.parentNode) { old.parentNode.insertBefore(el, old); }
-			else if ($('#music_theatre').length) { $('#music_theatre').append(el); }
+			else if (musicPick('#music_theatre').length) { musicPick('#music_theatre').append(el); }
 			try { old.style.display = 'none'; } catch (e) {}
 		}
 		else if (old.parentNode) { old.parentNode.replaceChild(el, old); }
 		else {
 			// a re-render can leave the playing element detached; put the promoted
 			// element where the window's own #video is rather than growing a second one
-			var live = document.getElementById('video');
+			var live = (typeof musicMediaEl == 'function' ? musicMediaEl() : document.getElementById('video'));
 			if (live && live !== el && live.parentNode) { live.parentNode.replaceChild(el, live); }
-			else if ($('#music_theatre').length) { $('#music_theatre').append(el); }
+			else if (musicPick('#music_theatre').length) { musicPick('#music_theatre').append(el); }
 		}
 	}
 	catch (e) {}
@@ -7009,6 +7555,16 @@ function mediaMaker(data) {
 	var time = data['time'];
 	var timestamp = data['timestamp'] || Date.now();
 	var method = data['method'];
+	// Every handler this load installs belongs to THIS window. An element event
+	// can fire long after another window has become the working one, so each
+	// callback rebinds its window before it reads tree/plays/seeks.
+	var win_id = musicWindowCurrent;
+	var in_window = function (fn) {
+		return function () {
+			if (win_id && typeof musicWindowBind == 'function') { musicWindowBind(win_id); }
+			return fn.apply(this, arguments);
+		};
+	};
 	// a new load owns the player; a crossfade's old tail and any crossfade-0
 	// buffer splice must stop with it. A benign re-render leaves the playing
 	// media untouched, so the buffer-led chain must survive it.
@@ -7036,9 +7592,9 @@ function mediaMaker(data) {
 		if (file) {
 			var url = '/play?track=' + uri_track;
 
-			tree.sound = document.getElementById('video');
+			tree.sound = (typeof musicMediaEl == 'function' ? musicMediaEl() : document.getElementById('video'));
 			if (data['state'] != 0) {
-				$('#play_logo').attr('src', jawnosPauseIcon());
+				musicPick('#play_logo').attr('src', jawnosPauseIcon());
 			}
 			// 'benign' leaves the media untouched (a search re-render must not restart
 			// the track). 'restore' is the page-load path: it loads the saved track and
@@ -7055,15 +7611,15 @@ function mediaMaker(data) {
 
 				var playing_row = tree.songs[0] || {};
 				if (playing_row.type == 'audio') {
-					$('#music_library').show();
-					$('#video').hide();
-					$('#video').attr('type', 'audio');
-					$('#album_cover').show();
+					musicPick('#music_library').show();
+					musicPick('#video').hide();
+					musicPick('#video').attr('type', 'audio');
+					musicPick('#album_cover').show();
 				}
 				else {
-					$('#video').attr('type', 'video').show();
+					musicPick('#video').attr('type', 'video').show();
 
-					$('#album_cover').hide();
+					musicPick('#album_cover').hide();
 				}
 				musicScreenApply();
 
@@ -7120,8 +7676,8 @@ function mediaMaker(data) {
 				else if (method != 'gapless') {
 					tree.sound.src = url
 				}
-				musicVideoStop();
-				if (method != 'benign') { musicBaselineReset(); musicBaselineStart(); }
+				if (musicWindowIsActive(win_id)) { musicVideoStop(); }
+				if (method != 'benign' && musicWindowIsActive(win_id)) { musicBaselineReset(); musicBaselineStart(); }
 				// The previous film's track still holds its cues and its showing mode,
 				// and the browser keeps drawing the last one over whatever is put on
 				// screen next - the theatre a search re-shows, or a reload that
@@ -7150,21 +7706,23 @@ function mediaMaker(data) {
 				tree.sound.sync_wall = 0;
 				musicVideoEnhanceApply();
 				if (tree.songs[0] && tree.songs[0].type == 'video') {
-					music_video_want_play = (data['state'] != 0) ? 1 : 0;
-					musicVideoStart();
+					if (musicWindowIsActive(win_id)) {
+						music_video_want_play = (data['state'] != 0) ? 1 : 0;
+						musicVideoStart();
+					}
 				}
-				else { musicVideoStop(); }
+				else if (musicWindowIsActive(win_id)) { musicVideoStop(); }
 				// The native child (when the shell offers it) is a mirror of this
 				// browser <video>, never of the engine MSE overlay. Sync decides.
-				try { musicVideoEmbedSync(); } catch (e) {}
+				if (musicWindowIsActive(win_id)) { try { musicVideoEmbedSync(); } catch (e) {} }
 				// the seek bar is only redrawn by the playing interval, which does not run
 				// while paused, so a paused restore would otherwise leave it sitting at 0
 				// even though the track is at its saved position
-				tree.sound.onloadedmetadata = function() {
-					var m = $('#video').attr('miss');
-					var bar = m ? $('#' + m + '_position') : $();
-					if (bar.length && tree.sound.duration) {
-						bar.val(tree.sound.currentTime / tree.sound.duration * 100);
+				tree.sound.onloadedmetadata = in_window(function() {
+					var m = musicPick('#video').attr('miss');
+					var bar = m ? (typeof musicScopedEl == 'function' ? musicScopedEl(m + '_position') : document.getElementById(m + '_position')) : null;
+					if (bar && tree.sound.duration) {
+						$(bar).val(tree.sound.currentTime / tree.sound.duration * 100);
 					}
 					// the element can answer for its position now, so a paused restore
 					// is written for real instead of the zero saved while loading
@@ -7172,19 +7730,19 @@ function mediaMaker(data) {
 					// a restore can land at the end of a film; the final cue is still
 					// "active" there, and the browser would paint it again
 					if (tree.sound.ended) { musicSubtitleHide(); }
-				};
+				});
 				// A seek empties the element's buffered sound; the Me delay line still
 				// holds the pre-seek moment and would replay it. Drop it and measure the
 				// picture again at the new position.
 				if (!tree.sound._lead_seek) {
 					tree.sound._lead_seek = 1;
-					tree.sound.addEventListener('seeked', function() {
+					tree.sound.addEventListener('seeked', in_window(function() {
 						musicGaplessRetireStop();
 						if (typeof musicZero != 'undefined') { musicZeroSeek(); }
 						if (musicVisual && musicVisual.localDelay) { try { musicVisual.localDelay.delayTime.value = 0; } catch (e) {} }
 						musicPictureWatch();
 						musicLocalDelayApply();
-					});
+					}));
 				}
 				if (data['state'] != 0) {
 					// At crossfade 0 the current track must be buffer-led before its
@@ -7194,7 +7752,7 @@ function mediaMaker(data) {
 					// ordinary element play. A gapless promotion is already buffer-led,
 					// so start-current declines while musicZero.promoting is set.
 					var zero_led = false;
-					try { zero_led = musicZeroStartCurrent(time || 0, false); } catch (e) { zero_led = false; }
+					if (musicWindowIsActive(win_id)) { try { zero_led = musicZeroStartCurrent(time || 0, false); } catch (e) { zero_led = false; } }
 					if (!zero_led) {
 						// no mute/volume trick here: WebKit would carry it onto the stream
 						musicPlay();
@@ -7203,9 +7761,9 @@ function mediaMaker(data) {
 				else {
 					// a paused restore prepares the buffer (without starting it) so
 					// the next play is buffer-led instead of sounding from the element
-					try { musicZeroStartCurrent(time || 0, true); } catch (e) {}
+					if (musicWindowIsActive(win_id)) { try { musicZeroStartCurrent(time || 0, true); } catch (e) {} }
 				}
-				if (method != 'restore') {
+				if (method != 'restore' && musicWindowIsActive(win_id)) {
 					remoteTrackToggle({
 						file: file,
 						toggle: 'on',
@@ -7213,7 +7771,7 @@ function mediaMaker(data) {
 					});
 				}
 			}
-			if ($('#video').attr('theatre_mode') == 'on') {
+			if (musicPick('#video').attr('theatre_mode') == 'on') {
 				theatreModeOn();
 			}
 			else {
@@ -7223,16 +7781,17 @@ function mediaMaker(data) {
 			// player's ordinary dress; the pending flag is only set by the reload's
 			// own restore, so a track change never puts it on
 			musicFullscreenRestoreApply();
-			tree.sound.onplaying = function() {
+			tree.sound.onplaying = in_window(function() {
 				tree.sound.state = 1;
-				if (tree.songs && tree.songs[0] && tree.songs[0].type == 'video') { music_video_want_play = 1; }
+				var active = musicWindowIsActive(win_id);
+				if (active && tree.songs && tree.songs[0] && tree.songs[0].type == 'video') { music_video_want_play = 1; }
 				musicVideoResume();
 				// The context is left running through a pause (see onpause), but a
 				// backgrounded tab or an interrupted context still needs resuming
 				// before the element's sound is expected.
 				musicAudioResume();
 				// the picture's own lag drives the Me delay and the remote lead
-				musicPictureWatch();
+				if (active) { musicPictureWatch(); }
 				// a resume starts with the delay line dropped, so the pre-pause tail
 				// cannot play over the new picture; it ramps back to the measured lag
 				if (musicVisual && musicVisual.localDelay) { try { musicVisual.localDelay.delayTime.value = 0; } catch (e) {} }
@@ -7251,9 +7810,10 @@ function mediaMaker(data) {
 				if (typeof musicZero != 'undefined') { musicZeroResume(); }
 				// a stream left at a remembered low/muted level by Pulse is put right
 				// once the browser has actually created this start's sink input
-				musicStreamHealthPing();
+				if (active) { musicStreamHealthPing(); }
 				// a stream started before the audio context was running retries
 				// here, and a paused stream resumes
+				if (active) {
 				if (musicStream.active && !musicStreamOutputs().length) {
 					// Me is the only output: the remote path is not merely idle, it is
 					// not wanted. A stream left over from an output that has since been
@@ -7281,22 +7841,23 @@ function mediaMaker(data) {
 					// a resume is the moment to bring the outputs back
 					musicStreamStart(file, tree.sound.currentTime);
 				}
+				}
 				// A pause/play used to leave the element's sound ahead of the picture
 				// when both clocked through the audio graph. The resume re-anchors the
 				// delayed pair (musicResumeSync) and the stream's own measure; the old
 				// small seek here was not enough.
 				if (musicGraphWanted()) { musicAudioGraph(); }
-				musicBaselineStart();
-				var total = (typeof musicVideoDuration == 'function' && musicVideoDuration()) || 0;
-				$('#progress_bar').attr('max', total);
-					$('#total').text(total);
+				if (active) { musicBaselineStart(); }
+				var total = ((active && typeof musicVideoDuration == 'function' && musicVideoDuration()) || ((tree.sound && isFinite(tree.sound.duration)) ? tree.sound.duration : 0)) || 0;
+				musicPick('#progress_bar').attr('max', total);
+					musicPick('#total').text(total);
 
 
 					
 					var app = tree.songs[0].app;
 					
 					if (method != 'benign' && method != 'restore') {
-						playing_now();
+						if (active) { playing_now(); }
 					}
 					else {
 						// the queue, not the mounted row, says which track this is
@@ -7304,7 +7865,7 @@ function mediaMaker(data) {
 						treeMaker();
 						thisTrack(current_track);
 						tree.current_track = current_track || musicSongKey(tree.songs[0]);
-						playing_now('update');
+						if (active) { playing_now('update'); }
 					}
 					vidControls['video'] = [];
 					// chapters and persistent marks live in the queue entry; the playing
@@ -7316,18 +7877,18 @@ function mediaMaker(data) {
 					});
 					if (!chapter_list.length) { musicTrackEnrich(musicSongKey(chapter_song)); }
 
-					tree['music_data'] = musicAppointmentWriter('start');
-					if ($('#video').attr('theatre_mode') == 'on') {
+					tree['music_data'] = active ? musicAppointmentWriter('start') : null;
+					if (musicPick('#video').attr('theatre_mode') == 'on') {
 						theatreModeOn();
 					}
 					else {
 						theatreModeOff();
 					}
 					clearInterval(interval);
-					interval = setInterval(function(){
+					interval = setInterval(in_window(function(){
 						// The native child is positioned in widget coordinates; a layout
 						// change the window listeners did not see still gets corrected here.
-						try { musicVideoEmbedRectSync(); } catch (e) {}
+						if (musicWindowIsActive(win_id)) { try { musicVideoEmbedRectSync(); } catch (e) {} }
 						// The subtitle choice is a preference, so it lives in the More
 						// tools panel and is always there - hiding it until a track
 						// happened to parse made it impossible to find. Only the
@@ -7345,7 +7906,7 @@ function mediaMaker(data) {
 						}
 						if (typeof musicSubtitleEngineOnly === 'function' && musicSubtitleEngineOnly()) {
 							musicSubtitleOverlayArm();
-							var subtitle_duration = (typeof musicVideoDuration == 'function') ? musicVideoDuration() : (tree.sound.duration || 0);
+							var subtitle_duration = musicWindowIsActive(win_id) && (typeof musicVideoDuration == 'function') ? musicVideoDuration() : (tree.sound.duration || 0);
 							if (musicSubtitle.ended && subtitle_duration > 0 && musicIntroNow() < subtitle_duration - 0.5) { musicSubtitle.ended = 0; }
 							musicSubtitleOverlayPaint();
 							if (!musicSubtitle.cues.length && musicSubtitleMode() !== 'none' && musicSubtitle.url && musicSubtitle.overlayLoadedFor !== musicSubtitle.file) {
@@ -7361,9 +7922,9 @@ function mediaMaker(data) {
 						// how far the track moved with how long it actually took.
 						// The person's media element: the engine overlay in primary, else
 						// #video. Its clock is what the bar and the time read.
-						var clock = musicVideoClockEl() || tree.sound;
+						var clock = musicWindowIsActive(win_id) ? (musicVideoClockEl() || tree.sound) : tree.sound;
 						var cursor = clock.currentTime;
-						var file_cursor = cursor - musicVideoProgramStart();
+						var file_cursor = cursor - (musicWindowIsActive(win_id) ? musicVideoProgramStart() : 0);
 						var now_ms = Date.now();
 						var last_cursor = clock.sync_cursor;
 						var last_wall = clock.sync_wall;
@@ -7375,7 +7936,7 @@ function mediaMaker(data) {
 							// A seek jumps the clock. A stalled decoder - or an interval the
 							// page was too busy to run - leaves it where it was, and used to
 							// be reported as a seek, restarting the stream at every stall.
-							if (!musicVideoStats.waitAt && Math.abs(moved) > 0.25 && Math.abs(moved - elapsed) > 2) {
+							if (musicWindowIsActive(win_id) && !musicVideoStats.waitAt && Math.abs(moved) > 0.25 && Math.abs(moved - elapsed) > 2) {
 								remoteTrackToggle({
 									file: tree.songs[0].file,
 									toggle: 'seek',
@@ -7384,14 +7945,14 @@ function mediaMaker(data) {
 								musicVideoControl('seek', { time: cursor });
 							}
 						}
-						$('#progress_bar').attr('value', file_cursor);
+						musicPick('#progress_bar').attr('value', file_cursor);
 						// A live MSE stream's own duration is Infinity until it ends, so the
 						// engine-primary overlay must use the probe's length, not clock.duration;
 						// formatting Infinity produced the "Infinity:NaN:NaN" readout.
-						var display_duration = (typeof musicVideoDuration == 'function') ? musicVideoDuration() : 0;
-						if (!display_duration) { display_duration = (isFinite(clock.duration) && clock.duration) ? clock.duration : 0; }
-						if (display_duration > 0) { $('#progress_bar').attr('max', display_duration); }
-						$('#cursor').text(file_cursor);
+						var display_duration = musicWindowIsActive(win_id) && (typeof musicVideoDuration == 'function') ? musicVideoDuration() : 0;
+						if (!display_duration) { display_duration = (tree.sound && isFinite(tree.sound.duration) && tree.sound.duration) ? tree.sound.duration : 0; }
+						if (display_duration > 0) { musicPick('#progress_bar').attr('max', display_duration); }
+						musicPick('#cursor').text(file_cursor);
 						// The same paint the bar's own tick runs, so a paused restore or a
 						// second between intervals never leaves the chrome's clock blank.
 						musicProgressReadoutPaint(clock, display_duration);
@@ -7401,12 +7962,14 @@ function mediaMaker(data) {
 						// Intro/Credits pills and the progress bar without a seek.
 						try { if (typeof musicIntroRefresh === 'function') { musicIntroRefresh(); } } catch (e) {}
 
-					}, 1000);
+					}), 1000);
+					if (typeof musicWindowStore == 'function') { musicWindowStore('interval', interval); }
 					
-					$('#play_logo').attr('src', jawnosPauseIcon());
+					musicPick('#play_logo').attr('src', jawnosPauseIcon());
 					
-				};
-				tree.sound.onpause = function() {
+				});
+				tree.sound.onpause = in_window(function() {
+					var active = musicWindowIsActive(win_id);
 					// a crossfade's old tail is no longer wanted once the new track pauses
 					musicGaplessRetireStop();
 					// a zero-mode pause stops the buffer; the element holds the position
@@ -7421,17 +7984,17 @@ function mediaMaker(data) {
 					// In the engine-primary path #video is parked (paused) by us, not by
 					// the person; the overlay owns the transport and the remote stream is
 					// unchanged, so leave both alone.
-					if (musicVideoPrimary()) { return; }
-					if (tree.songs && tree.songs[0] && tree.songs[0].type == 'video') { music_video_want_play = 0; }
+					if (active && musicVideoPrimary()) { return; }
+					if (active && tree.songs && tree.songs[0] && tree.songs[0].type == 'video') { music_video_want_play = 0; }
 					// the position the person stopped at is the one to come back to
 					tree.cache_dirty = true;
-					musicVideoPause();
-					musicKeepalive(false);
-					musicStreamControl('pause');
+					if (active) { musicVideoPause(); }
+					musicKeepalive(musicWindowAnyPlaying());
+					if (active) { musicStreamControl('pause'); }
 					// The delay line still holds the picture-lag's worth of sound; without
 					// this the Me output keeps playing for a moment after the picture has
 					// stopped. The next play restores the level through musicVolumeApply().
-					if (musicVisual && musicVisual.localGain) {
+					if (active && musicVisual && musicVisual.localGain) {
 						try { musicVisual.localGain.gain.setTargetAtTime(0, musicVisual.ctx.currentTime, 0.02); }
 						catch (e) { try { musicVisual.localGain.gain.value = 0; } catch (e2) {} }
 					}
@@ -7440,19 +8003,20 @@ function mediaMaker(data) {
 					// (the graph's own queue and its delay line do not restart alike);
 					// a running context fed silence for the pause resumes identically
 					// to the first play.
-					$('#play_logo').attr('src', jawnosPlayIcon());
+					musicPick('#play_logo').attr('src', jawnosPlayIcon());
 
-				};
-				tree.sound.onerror = function() {
+				});
+				tree.sound.onerror = in_window(function() {
+					var active = musicWindowIsActive(win_id);
 					// The engine-primary parked element is not the media; its error must
 					// not stop the overlay that is playing picture and sound.
-					if (music_video_mse && music_video_mse.active && music_video_mse.primary) { return; }
-					musicKeepalive(false);
-					musicVideoStop();
-					musicStreamStop();
+					if (active && music_video_mse && music_video_mse.active && music_video_mse.primary) { return; }
+					musicKeepalive(musicWindowAnyPlaying());
+					if (active) { musicVideoStop(); musicStreamStop(); }
 					nextTrack();
-				};
-				tree.sound.onended = function() {
+				});
+				tree.sound.onended = in_window(function() {
+					var active = musicWindowIsActive(win_id);
 					// The buffer chain owns automatic changes at crossfade 0; the element
 					// would otherwise advance the queue a second time (or hang at the end
 					// of the queue with its buffer still sounding).
@@ -7461,18 +8025,19 @@ function mediaMaker(data) {
 						if (musicZero.clockEl === tree.sound) { musicZeroStop(); }
 					}
 					clearInterval(interval);
-					musicVideoStop();
+					if (typeof musicWindowStore == 'function') { musicWindowStore('interval', 0); }
+					if (active) { musicVideoStop(); }
 					musicSubtitleHide();
-					musicStreamStop();
-					$('#progress_bar').attr('value', 0).attr('max', 0);
-					$('#total_progress').text(0);
-					$('#elapsed_progress').text(0);
-					$('#' + id).hide();
+					if (active) { musicStreamStop(); }
+					musicPick('#progress_bar').attr('value', 0).attr('max', 0);
+					musicPick('#total_progress').text(0);
+					musicPick('#elapsed_progress').text(0);
+					musicPick('#video').hide();
 		
 					var ended_head = tree.songs[0] || null;
 					tree.past_songs.push(tree.songs.shift());
 					if (tree.songs.length == 0 ) {
-						if ($('.music_repeat').attr('enabled') == 'on') {
+						if (musicPick('.music_repeat').attr('enabled') == 'on') {
 							for (var n = 0; n < tree.all_songs.length; n++ ) {
 								tree.songs.push(tree.all_songs[n]);
 							}
@@ -7480,24 +8045,26 @@ function mediaMaker(data) {
 						}
 						else {
 							tree.sound.pause();
-							$('.playing').removeClass('playing');
-							musicAppointmentWriter('stop','no');
-							musicKeepalive(false);
+							musicPick('.playing').removeClass('playing');
+							if (active) { musicAppointmentWriter('stop','no'); }
+							musicKeepalive(musicWindowAnyPlaying());
 							musicGaplessDispose();
 							return;
 						}
 					}
 					if (!musicGaplessTake(ended_head)) { musicGaplessDispose(); mediaMaker(); }
-				};
+				});
 		}
 	}
-	musicGaplessArm();
+	// Only the front window runs the decoded gapless preload; a background
+	// window keeps its own native element and position (see the state map).
+	if (musicWindowIsActive(win_id)) { musicGaplessArm(); }
 	playerCacheSaver();
 	// A crossfade still has the retired element in the window; caching now would
 	// freeze it into the shell, and a restored window would carry it. RetireStop
 	// caches the window once the fade has removed it.
 	if (!musicGapless.retiring) {
-		var html = $('#music').parent().html();
+		var html = musicPick('#music').parent().html();
 		musicContentCache(html);
 	}
 }
@@ -7578,7 +8145,9 @@ function musicTrackEnrich(key, onDone, force) {
 	if (!entry || (!force && entry.probed) || entry.archive) { if (onDone) { onDone(entry || null); } return; }
 	if (musicEnrichPending[key]) { if (onDone) { musicEnrichPending[key].push(onDone); } return; }
 	musicEnrichPending[key] = onDone ? [ onDone ] : [];
+	var enrich_win = musicWindowCurrent;
 	var settle = function (found) {
+		if (enrich_win) { musicWindowBind(enrich_win); }
 		var waiters = musicEnrichPending[key] || [];
 		delete musicEnrichPending[key];
 		for (var i = 0; i < waiters.length; i++) { try { waiters[i](found); } catch (e) {} }
@@ -7589,7 +8158,7 @@ function musicTrackEnrich(key, onDone, force) {
 		dataType: 'json',
 		data: {
 			row: JSON.stringify(entry),
-			unlock: $('#music').attr('unlock') || '',
+			unlock: musicPick('#music').attr('unlock') || '',
 			device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
 			browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
 		},
@@ -7614,8 +8183,8 @@ function musicRepaintCurrent() {
 		vidControls['video'] = [];
 		$.each(musicChapterList(entry), function (i, ch) { vidControls['video'].push(ch.start_time); });
 	}
-	if ($('#video').attr('theatre_mode') == 'on' && $('#video').attr('type') == 'audio' && entry.thumb) {
-		$('#music_album_cover').attr('src', entry.thumb).show();
+	if (musicPick('#video').attr('theatre_mode') == 'on' && musicPick('#video').attr('type') == 'audio' && entry.thumb) {
+		musicPick('#music_album_cover').attr('src', entry.thumb).show();
 	}
 	// an enrichment that filled in this track's chapters draws them now, if the
 	// theatre or a fullscreen is waiting for them
@@ -7640,7 +8209,7 @@ function musicTitleFit() {
 	if (musicTitleFitFrame) { cancelAnimationFrame(musicTitleFitFrame); }
 	musicTitleFitFrame = requestAnimationFrame(function() {
 		musicTitleFitFrame = 0;
-		$('#music .media_controls.music_player_bar [id$="_full_title"]').each(function() {
+		musicPick('#music .media_controls.music_player_bar [id$="_full_title"]').each(function() {
 			var node = this;
 			node.style.fontSize = '';
 			var size = parseFloat(window.getComputedStyle(node).fontSize) || 15;
@@ -7654,7 +8223,7 @@ function musicTitleFit() {
 	});
 }
 function musicTitleSet(text) {
-	var el = $('#video_full_title');
+	var el = musicPick('#video_full_title');
 	if (!el.length) { return; }
 	var value = text || '';
 	if (el.text() === value) { return; }
@@ -7670,14 +8239,14 @@ function musicTitleMaker(object) {
 	var album = entry.display_album || entry.album || '';
 	var artist = entry.display_artist || entry.artist || '';
 	var song = entry.display_track || entry.song || '';
-	var video = document.getElementById('video');
+	var video = (typeof musicMediaEl == 'function' ? musicMediaEl() : document.getElementById('video'));
 	var canvas = document.createElement('canvas');
 	var image;
 
 
 	if (object == 'object') {
 		var playing;
-		if ($('#video').is(':visible') && advertise_watching == 'on') {
+		if (musicPick('#video').is(':visible') && advertise_watching == 'on') {
 			var ratio = video.videoWidth / video.videoHeight;
 			canvas.width = 640 || 0;
 			canvas.height = ratio * video.videoHeight || 0;
@@ -7706,7 +8275,7 @@ function musicTitleMaker(object) {
 }
 
 $(document).on('click', '#music_list_view', function() {
-	if ($('#video').attr('theatre_mode') == 'on') {
+	if (musicPick('#video').attr('theatre_mode') == 'on') {
 		theatreModeOff();
 	}
 	else {
@@ -7733,26 +8302,26 @@ function musicTheatreSet(on) {
 // these, not document.fullscreenElement, wherever the player's bigness is
 // decided. A Video window has no #music, so its own fullscreen is not ours.
 function musicFullscreenElement() {
-	if (!$('#music').length) { return null; }
-	var v = document.getElementById('video');
+	if (!musicPick('#music').length) { return null; }
+	var v = (typeof musicMediaEl == 'function' ? musicMediaEl() : document.getElementById('video'));
 	var fs = document.fullscreenElement || document.webkitFullscreenElement;
 	return (fs && v && (fs == v || fs.contains(v))) ? fs : null;
 }
 function musicPseudoFullscreen() {
-	return $('#music').length > 0 && $('#music').hasClass('music_fullscreen');
+	return musicPick('#music').length > 0 && musicPick('#music').hasClass('music_fullscreen');
 }
 
 // Does the player's picture take the bigger of its two styles? The theatre is
 // the obvious yes; a full screen is one too - a player that fills the screen
 // should not leave its picture in the corner.
 function musicPictureBig() {
-	if ($('#video').attr('theatre_mode') == 'on') { return true; }
+	if (musicPick('#video').attr('theatre_mode') == 'on') { return true; }
 	return !!(musicFullscreenElement() || musicPseudoFullscreen());
 }
 
 // Put the player's picture in the size its current dress asks for.
 function musicPicturePlace() {
-	var v = $('#video');
+	var v = musicPick('#video');
 	if (v.length && v.attr('type') == 'video' && v.attr('theatre_mode') != 'on') {
 		v.attr('style', v.attr(musicPictureBig() ? 'big_style' : 'thumb_style'));
 		// the dress replaces the whole style attribute, which is also where the
@@ -7770,7 +8339,7 @@ function musicPicturePlace() {
 // it slides away with the chrome. The queue entry is the source, not the DOM,
 // so a restored or unmounted track still draws its chapters.
 function musicChapterStrip() {
-	var miss = $('#video').attr('miss');
+	var miss = musicPick('#video').attr('miss');
 	if (!miss) { return $(); }
 	return $('#' + miss + '_chapters');
 }
@@ -7832,7 +8401,7 @@ function musicMarkToggle(seconds) {
 		file: entry.file,
 		location: entry.location || '', relative: entry.relative || '',
 		digest: entry.digest || '',
-		unlock: $('#music').attr('unlock') || '',
+		unlock: musicPick('#music').attr('unlock') || '',
 		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : ''
 	}, function (r) {
 		if (!r || !r.ok) { return; }
@@ -7875,7 +8444,7 @@ function musicChaptersRefresh() {
 	if (!strip.length) { return; }
 	var entry = musicCurrentEntry() || {};
 	var chapters = musicChapterList(entry);
-	var wanted = musicPictureBig() && $('#video').attr('type') == 'video' && chapters.length > 0;
+	var wanted = musicPictureBig() && musicPick('#video').attr('type') == 'video' && chapters.length > 0;
 	if (!wanted) {
 		strip.removeClass('shown');
 		musicChaptersEmpty(strip, '');
@@ -7968,12 +8537,12 @@ function musicChaptersRefresh() {
 var musicJobs = {};
 
 function musicJobsEl() {
-	var miss = $('#video').attr('miss') || '';
+	var miss = musicPick('#video').attr('miss') || '';
 	return miss ? $('#' + miss + '_jobs_pill') : $();
 }
 
 function musicJobsPanelEl() {
-	var miss = $('#video').attr('miss') || '';
+	var miss = musicPick('#video').attr('miss') || '';
 	var panel = miss ? $('#' + miss + '_jobs_panel') : $();
 	if (panel.length) { return panel; }
 	return musicJobsEl().closest('.media_controls').find('.music_jobs_panel');
@@ -8157,7 +8726,7 @@ $(document).on('click', '.music_job_cancel', function (e) {
 	$.post(url, {
 		action: 'cancel',
 		file: job.file,
-		unlock: $('#music').attr('unlock') || '',
+		unlock: musicPick('#music').attr('unlock') || '',
 		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
 		browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
 	}, function () {
@@ -8197,7 +8766,7 @@ function musicJobsJump(kind, key) {
 	if (pill.length) { pill.attr('aria-expanded', 'false'); }
 	var have_artist = false, have_album = false;
 	if (entry.artist) {
-		$('.music_artist').each(function () {
+		musicPick('.music_artist').each(function () {
 			var match = ($(this).attr('artist') === entry.artist)
 				&& (!entry.artist_folder || $(this).attr('path') === entry.artist_folder);
 			$(this).attr('active', match ? 'yes' : 'no');
@@ -8205,7 +8774,7 @@ function musicJobsJump(kind, key) {
 		});
 	}
 	if (entry.album) {
-		$('.music_album').each(function () {
+		musicPick('.music_album').each(function () {
 			var match = ($(this).attr('album') === entry.album)
 				&& (!entry.album_folder || $(this).attr('path') === entry.album_folder);
 			$(this).attr('active', match ? 'yes' : 'no');
@@ -8217,7 +8786,7 @@ function musicJobsJump(kind, key) {
 	// the list, and the episode is started unless it is already the one playing.
 	var current = musicCurrentEntry() || {};
 	if (have_artist || have_album) {
-		$('#music_search').val('');
+		musicPick('#music_search').val('');
 		searchMusic({ source: 'job', search: '' });
 	}
 	if (job.file && current.file !== job.file) {
@@ -8256,22 +8825,22 @@ function musicIntroFor(entry) { return musicWindowFor(entry, 'intro'); }
 function musicCreditsFor(entry) { return musicWindowFor(entry, 'credits'); }
 
 function musicIntroButton() {
-	var miss = $('#video').attr('miss');
+	var miss = musicPick('#video').attr('miss');
 	return miss ? $('#' + miss + '_skip_intro') : $();
 }
 
 function musicCreditsButton() {
-	var miss = $('#video').attr('miss');
+	var miss = musicPick('#video').attr('miss');
 	return miss ? $('#' + miss + '_skip_credits') : $();
 }
 
 function musicIntroLearnButton() {
-	var miss = $('#video').attr('miss');
+	var miss = musicPick('#video').attr('miss');
 	return miss ? $('#' + miss + '_learn_intro') : $();
 }
 
 function musicIntroCancelButton() {
-	var miss = $('#video').attr('miss');
+	var miss = musicPick('#video').attr('miss');
 	return miss ? $('#' + miss + '_cancel_intro') : $();
 }
 
@@ -8279,9 +8848,9 @@ function musicIntroCancelButton() {
 // fresh dropdown at its default, so the player element's attribute is the
 // fallback; a missing one is Prompt Skip, the same default as the markup.
 function musicIntroMode() {
-	var miss = $('#video').attr('miss');
+	var miss = musicPick('#video').attr('miss');
 	var select = miss ? document.getElementById(miss + '_intro_mode') : null;
-	var mode = select ? select.value : ($('#music').attr('intro_mode') || '');
+	var mode = select ? select.value : (musicPick('#music').attr('intro_mode') || '');
 	if (mode !== 'none' && mode !== 'auto' && mode !== 'prompt') { mode = 'prompt'; }
 	return mode;
 }
@@ -8291,9 +8860,9 @@ function musicIntroMode() {
 // it is mounted; the player element's attribute is the fallback, and a missing
 // value is on, the same default as the markup.
 function musicAutoDetect() {
-	var box = document.getElementById('music_auto_detect');
+	var box = (typeof musicScopedEl == 'function' ? musicScopedEl('music_auto_detect') : document.getElementById('music_auto_detect'));
 	if (box) { return !!box.checked; }
-	var value = $('#music').attr('auto_detect');
+	var value = musicPick('#music').attr('auto_detect');
 	return !(value === 'off');
 }
 
@@ -8301,7 +8870,7 @@ function musicAutoDetect() {
 // video with no chapters asks for one. The #music attribute is the server's
 // saved setting; a missing value is on, the same default as the markup.
 function musicChapterDetect() {
-	var value = $('#music').attr('chapter_detect');
+	var value = musicPick('#music').attr('chapter_detect');
 	return !(value === 'off');
 }
 
@@ -8324,7 +8893,7 @@ function musicIntroNow() {
 	if (typeof musicVideoClockEl == 'function' && musicVideoClockEl()) {
 		return (parseFloat(musicVideoClockEl().currentTime) || 0) - musicVideoProgramStart();
 	}
-	var v = document.getElementById('video');
+	var v = (typeof musicMediaEl == 'function' ? musicMediaEl() : document.getElementById('video'));
 	return ((v && parseFloat(v.currentTime)) || 0) - musicVideoProgramStart();
 }
 
@@ -8394,7 +8963,7 @@ function musicIntroRefresh(now) {
 	if (mode === 'auto') { musicIntroAutoSkip(intro, now); }
 	var credits = musicCreditsFor();
 	if (mode === 'auto') { musicCreditsAutoSkip(credits, now); }
-	var big = typeof musicPictureBig == 'function' && musicPictureBig() && $('#video').attr('type') == 'video';
+	var big = typeof musicPictureBig == 'function' && musicPictureBig() && musicPick('#video').attr('type') == 'video';
 	// Prompt Skip keeps each button from three seconds before its window to
 	// three seconds before its end; None and AutoSkip never draw either.
 	var wanted = false;
@@ -8419,7 +8988,7 @@ function musicIntroRefresh(now) {
 	}
 	// The forget controls belong to the tools panel and follow the window, not
 	// the button: they are how a taught window is removed.
-	var miss = $('#video').attr('miss') || '';
+	var miss = musicPick('#video').attr('miss') || '';
 	var forget = miss ? $('#' + miss + '_forget_intro') : $();
 	if (forget.length) { forget.toggleClass('shown', !!intro); }
 	var forget_credits = miss ? $('#' + miss + '_forget_credits') : $();
@@ -8487,7 +9056,7 @@ function musicIntroSeekTo(end) {
 			return;
 		}
 	}
-	var clock = (typeof musicVideoClockEl == 'function' && musicVideoClockEl()) || document.getElementById('video');
+	var clock = (typeof musicVideoClockEl == 'function' && musicVideoClockEl()) || (typeof musicMediaEl == 'function' ? musicMediaEl() : document.getElementById('video'));
 	if (clock) { clock.currentTime = end; }
 	if (engine) { musicVideoMseSeek(end); }
 }
@@ -8610,7 +9179,7 @@ function musicIntroSeasonCheck(entry) {
 	$.post('/music/intro', {
 		action: 'status',
 		file: entry.file,
-		unlock: $('#music').attr('unlock') || '',
+		unlock: musicPick('#music').attr('unlock') || '',
 		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
 		browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
 	}, function (r) {
@@ -8664,7 +9233,7 @@ function musicIntroArm(entry) {
 }
 
 function musicIntroStatus(text, hold) {
-	var miss = $('#video').attr('miss') || '';
+	var miss = musicPick('#video').attr('miss') || '';
 	var line = miss ? $('#' + miss + '_intro_status') : $();
 	if (!line.length) { return; }
 	clearTimeout(musicIntroStatusTimer);
@@ -8676,7 +9245,7 @@ function musicIntroStatus(text, hold) {
 // words by jawnosT, the episode label as content), so it is set directly rather
 // than sending the whole stitched sentence through the exact-match translator.
 function musicIntroStatusRaw(text) {
-	var miss = $('#video').attr('miss') || '';
+	var miss = musicPick('#video').attr('miss') || '';
 	var line = miss ? $('#' + miss + '_intro_status') : $();
 	if (!line.length) { return; }
 	clearTimeout(musicIntroStatusTimer);
@@ -8684,7 +9253,7 @@ function musicIntroStatusRaw(text) {
 }
 
 function musicIntroProgressEl() {
-	var miss = $('#video').attr('miss') || '';
+	var miss = musicPick('#video').attr('miss') || '';
 	return miss ? $('#' + miss + '_intro_progress') : $();
 }
 
@@ -8848,7 +9417,7 @@ function musicIntroScanTick(entry, key) {
 	$.post('/music/intro', {
 		action: 'status',
 		file: entry.file,
-		unlock: $('#music').attr('unlock') || '',
+		unlock: musicPick('#music').attr('unlock') || '',
 		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
 		browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
 	}, function (r) {
@@ -8968,7 +9537,7 @@ function musicIntroDetect(entry, manual, force) {
 		file: entry.file,
 		force: manual ? 1 : 0,
 		chapters: (musicChapterDetect() && !musicChaptersSeen(entry)) ? 1 : 0,
-		unlock: $('#music').attr('unlock') || '',
+		unlock: musicPick('#music').attr('unlock') || '',
 		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
 		browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
 	}, function (r) {
@@ -9091,9 +9660,9 @@ var musicToolTab = (function () {
 })();
 
 function musicToolsPanel() {
-	var miss = $('#video').attr('miss') || '';
+	var miss = musicPick('#video').attr('miss') || '';
 	var panel = miss ? document.getElementById(miss + '_tools_panel') : null;
-	return panel ? $(panel) : $('.media_controls .media_tools_panel').first();
+	return panel ? $(panel) : musicPick('.media_controls .media_tools_panel').first();
 }
 
 function musicToolTabApply() {
@@ -9140,7 +9709,7 @@ $(document).on('change', '.music_intro_mode', function() {
 	var mode = this.value;
 	if (mode !== 'none' && mode !== 'auto' && mode !== 'prompt') { mode = 'prompt'; }
 	this.value = mode;
-	$('#music').attr('intro_mode', mode);
+	musicPick('#music').attr('intro_mode', mode);
 	settingSetter({ app: 'music', setting: 'intro_mode', value: mode });
 	musicIntroRefresh();
 });
@@ -9149,7 +9718,7 @@ $(document).on('change', '.music_intro_mode', function() {
 // this window is remote writes its own copy, exactly as the transport does.
 $(document).on('change', '#music_auto_detect', function() {
 	var value = this.checked ? 'on' : 'off';
-	$('#music').attr('auto_detect', value);
+	musicPick('#music').attr('auto_detect', value);
 	musicSettingSave({ app: 'music', setting: 'auto_detect', value: value });
 });
 
@@ -9166,14 +9735,14 @@ $(document).on('change', '#music_chapter_detect', function() {
 $(document).on('click', '.music_use_intro', function(e) {
 	e.preventDefault();
 	var entry = musicCurrentEntry() || {};
-	var start = parseFloat($('#video').attr('loop_start'));
-	var end = parseFloat($('#video').attr('loop_end'));
+	var start = parseFloat(musicPick('#video').attr('loop_start'));
+	var end = parseFloat(musicPick('#video').attr('loop_end'));
 	if (!entry.file || !isFinite(start) || !isFinite(end) || end <= start + 5) { return; }
 	$.post('/music/intro', {
 		action: 'set', file: entry.file, start: start, end: end,
 		location: entry.location || '', relative: entry.relative || '',
 		digest: entry.digest || '',
-		unlock: $('#music').attr('unlock') || '',
+		unlock: musicPick('#music').attr('unlock') || '',
 		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : ''
 	}, function (r) {
 		if (!r || !r.ok || !r.intro) { return; }
@@ -9192,7 +9761,7 @@ $(document).on('click', '.music_forget_intro', function(e) {
 		action: 'clear', file: entry.file,
 		location: entry.location || '', relative: entry.relative || '',
 		digest: entry.digest || '',
-		unlock: $('#music').attr('unlock') || '',
+		unlock: musicPick('#music').attr('unlock') || '',
 		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : ''
 	}, function (r) {
 		if (!r || !r.ok) { return; }
@@ -9212,14 +9781,14 @@ $(document).on('click', '.music_forget_intro', function(e) {
 $(document).on('click', '.music_use_credits', function(e) {
 	e.preventDefault();
 	var entry = musicCurrentEntry() || {};
-	var start = parseFloat($('#video').attr('loop_start'));
-	var end = parseFloat($('#video').attr('loop_end'));
+	var start = parseFloat(musicPick('#video').attr('loop_start'));
+	var end = parseFloat(musicPick('#video').attr('loop_end'));
 	if (!entry.file || !isFinite(start) || !isFinite(end) || end <= start + 5) { return; }
 	$.post('/music/intro', {
 		action: 'set', kind: 'credits', file: entry.file, start: start, end: end,
 		location: entry.location || '', relative: entry.relative || '',
 		digest: entry.digest || '',
-		unlock: $('#music').attr('unlock') || '',
+		unlock: musicPick('#music').attr('unlock') || '',
 		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : ''
 	}, function (r) {
 		if (!r || !r.ok || !r.credits) { return; }
@@ -9237,7 +9806,7 @@ $(document).on('click', '.music_forget_credits', function(e) {
 		action: 'clear', kind: 'credits', file: entry.file,
 		location: entry.location || '', relative: entry.relative || '',
 		digest: entry.digest || '',
-		unlock: $('#music').attr('unlock') || '',
+		unlock: musicPick('#music').attr('unlock') || '',
 		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : ''
 	}, function (r) {
 		if (!r || !r.ok) { return; }
@@ -9252,7 +9821,7 @@ $(document).on('timeupdate.jawnos_intro seeked.jawnos_intro', '#video', function
 });
 
 $(document).on('click', '.music_chapter_tile', function() {
-	var v = document.getElementById('video');
+	var v = (typeof musicMediaEl == 'function' ? musicMediaEl() : document.getElementById('video'));
 	var start = parseFloat($(this).attr('start_time'));
 	if (!v || !isFinite(start)) { return; }
 	v.currentTime = start;
@@ -9269,12 +9838,12 @@ $(window).on('resize.music_chapters', function() {
 // floating sheets move into the fullscreen element too, so they stay visible
 // over the picture, and return to the window frame when the player leaves it.
 $(document).on('fullscreenchange webkitfullscreenchange', function() {
-	$('#music_configuration, #music_audio_panel').filter(':visible').each(function() {
+	musicPick('#music_configuration, #music_audio_panel').filter(':visible').each(function() {
 		musicConfigFloat($(this));
 	});
 	if (musicFullscreenElement()) {
 		// the top layer is the real thing, so the restored dress steps aside
-		$('#music').removeClass('music_fullscreen');
+		musicPick('#music').removeClass('music_fullscreen');
 		musicFullscreenWindow(false);
 		musicFullscreenGestureRemove();
 		musicFullscreenIntent = true;
@@ -9284,8 +9853,8 @@ $(document).on('fullscreenchange webkitfullscreenchange', function() {
 		musicFullscreenRestoreDisarm();
 		// a fullscreen starts with the controls in reach; the idle timer takes
 		// them away again when the pointer rests
-		musicChromeShow($('#interface'));
-		musicChromeShow($('#music .media_controls.music_player_bar'));
+		musicChromeShow(musicPick('#interface'));
+		musicChromeShow(musicPick('#music .media_controls.music_player_bar'));
 		try { playerCacheSaver(undefined, true); } catch (e) {}
 	}
 	else if (musicWasFullscreen) {
@@ -9305,8 +9874,8 @@ $(document).on('fullscreenchange webkitfullscreenchange', function() {
 		musicFullscreenAsking = false;
 		// a real leave puts the bars back too, in case the idle timer had
 		// slid them off the edges
-		musicChromeShow($('#interface'));
-		musicChromeShow($('#music .media_controls.music_player_bar'));
+		musicChromeShow(musicPick('#interface'));
+		musicChromeShow(musicPick('#music .media_controls.music_player_bar'));
 	}
 	musicPicturePlace();
 	musicVisualSelectSize();
@@ -9367,44 +9936,44 @@ $(document).on('mousemove touchstart pointerdown', '#music', function(e) {
 	var now = Date.now();
 	if (now - musicChromeGestureAt < 250) { return; }
 	musicChromeGestureAt = now;
-	musicChromeShow($('#interface'));
-	musicChromeShow($('#music .media_controls.music_player_bar'));
+	musicChromeShow(musicPick('#interface'));
+	musicChromeShow(musicPick('#music .media_controls.music_player_bar'));
 	musicChromeArm();
 });
 
 function theatreModeOn() {
 	if (musicRemoteTarget()) { return; }
-	$('#music_library').hide();
-	$('#video').show();
-	var bs = $('#video').attr('big_style');
-	$('#video').attr('style', bs);
+	musicPick('#music_library').hide();
+	musicPick('#video').show();
+	var bs = musicPick('#video').attr('big_style');
+	musicPick('#video').attr('style', bs);
 	// the theatre's dress is the whole style attribute: the enhancement's CSS
 	// variables live there too, so re-apply them or the saved preset shows on
 	// the next Audio drawer open instead of here
 	musicVideoEnhanceApply();
 	musicVideoMseLayout();
-	$('#music').css({'background-color':'black'});
-	$('#video').attr('theatre_mode', 'on');
-	if ($('#video').attr('type') == 'audio') {
-		$('#video').hide();
+	musicPick('#music').css({'background-color':'black'});
+	musicPick('#video').attr('theatre_mode', 'on');
+	if (musicPick('#video').attr('type') == 'audio') {
+		musicPick('#video').hide();
 		// the cover comes from the queue's thumb, not from whichever row is
 		// mounted; an unmounted playing track now still fills the theatre
 		var entry = musicCurrentEntry() || {};
 		if (entry.thumb) {
-			$('#music_album_cover').attr('src', entry.thumb).show();
+			musicPick('#music_album_cover').attr('src', entry.thumb).show();
 		}
 		else {
-			$('#music_album_cover').hide();
+			musicPick('#music_album_cover').hide();
 			musicTrackEnrich(entry.key || musicSongKey(entry));
 		}
 	}
-	else if ($('#video').attr('src')) {
-		$('#video').show();
+	else if (musicPick('#video').attr('src')) {
+		musicPick('#video').show();
 		// the interface slides with the theatre controls (see the video include),
 		// so the gear only has to stop being hidden here
-		musicChromeHide($('#interface'));
-		$('#music_padlock_toggle').hide();
-		$('#music_album_cover').hide()
+		musicChromeHide(musicPick('#interface'));
+		musicPick('#music_padlock_toggle').hide();
+		musicPick('#music_album_cover').hide()
 	}
 	musicChaptersRefresh();
 	musicVisualSelectSize();
@@ -9414,39 +9983,39 @@ function theatreModeOn() {
 }
 
 function theatreModeOff() {
-	$('#music_library').show();
-	$('#music').css({'background-color': $('#music').attr('background_colour')});
-	if ($('#video').attr('type') == 'video') {
+	musicPick('#music_library').show();
+	musicPick('#music').css({'background-color': musicPick('#music').attr('background_colour')});
+	if (musicPick('#video').attr('type') == 'video') {
 		// the picture goes back to its corner - unless the player itself is
 		// filling the screen, where a corner thumbnail is not what is wanted.
 		// Clear theatre_mode first: musicPictureBig reads it, and while it was
 		// still 'on' the check called the theatre itself big and re-applied
 		// big_style, so leaving the theatre never shrank the picture back
-		$('#video').attr('theatre_mode', 'off');
-		var style = $('#video').attr(musicPictureBig() ? 'big_style' : 'thumb_style');
-		$('#video').attr('style', style);
+		musicPick('#video').attr('theatre_mode', 'off');
+		var style = musicPick('#video').attr(musicPictureBig() ? 'big_style' : 'thumb_style');
+		musicPick('#video').attr('style', style);
 		// leaving the theatre rewrites the style too; keep the enhancement's
 		// variables on the new dress
 		musicVideoEnhanceApply();
 		musicVideoMseLayout();
 	}
 	else {
-		$('#video').hide();
+		musicPick('#video').hide();
 	}
 	// Both paths are out of the theatre now (the audio path still carried the
 	// attribute from the theatre). Only an ordinary window takes the bars back;
 	// a leave into fullscreen is still a big picture, where the pointer's own
 	// idle timer owns them.
-	$('#video').attr('theatre_mode', 'off');
+	musicPick('#video').attr('theatre_mode', 'off');
 	if (!musicPictureBig()) {
-		musicChromeShow($('#interface'));
+		musicChromeShow(musicPick('#interface'));
 		// a leave from the theatre puts the player bar back too, even if the idle
 		// timer had left it off the edge
-		musicChromeShow($('#music .media_controls.music_player_bar'));
+		musicChromeShow(musicPick('#music .media_controls.music_player_bar'));
 	}
-	$('#music_padlock_toggle').show();
-	$('#music_configuration_toggle').show();
-	$('#music_album_cover').hide(); 
+	musicPick('#music_padlock_toggle').show();
+	musicPick('#music_configuration_toggle').show();
+	musicPick('#music_album_cover').hide();
 	// a stay in fullscreen keeps the chapters; a real leave from the big
 	// picture takes them with the rest of the theatre chrome
 	musicVisualSelectSize();
@@ -9460,7 +10029,7 @@ $(document).on('change', '.music_subtitle_mode', function () {
 	var mode = musicSubtitleModeNormalise(this.value);
 	this.value = mode;
 	musicSubtitle.cancelled = {};
-	$('#music').attr('subtitle_mode', mode);
+	musicPick('#music').attr('subtitle_mode', mode);
 	musicSettingSave({ app: 'music', setting: 'subtitles', value: mode });
 	musicSubtitleApplyMode(mode, musicCurrentEntry() || {});
 });
@@ -9690,7 +10259,7 @@ $(document).on('click', '.music_cancel_intro', function (e) {
 	var key = musicIntroEntryKey(entry);
 	$.post('/music/intro', {
 		action: 'cancel', file: entry.file,
-		unlock: $('#music').attr('unlock') || '',
+		unlock: musicPick('#music').attr('unlock') || '',
 		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
 		browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
 	}, function (r) {
@@ -9718,7 +10287,7 @@ $(document).on('click', '.music_cancel_subtitles', function (e) {
 	musicSubtitle.cancelled[key] = 1;
 	$.post('/music/subtitle', {
 		action: 'cancel', file: entry.file, scope: musicSubtitleScope(),
-		unlock: $('#music').attr('unlock') || '',
+		unlock: musicPick('#music').attr('unlock') || '',
 		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
 		browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
 	}, function (r) {
@@ -9769,7 +10338,7 @@ function musicAppointmentWriter(type,mute) {
 		currentTime: tree.sound.currentTime,
 		total_time: duration,
 		title: musicTitleMaker('object'),
-		interface: $('#interface').html(),
+		interface: musicPick('#interface').html(),
 
 	};
 	if (song != undefined && type != 'data_entry') {
@@ -9814,6 +10383,7 @@ function musicVideoEngineResumeNeeded() {
 
 function musicPlayToggleLocal() {
 	if (!tree || !tree.sound) { return; }
+	var active = musicWindowIsActive(musicWindowCurrent);
 	// In the engine-primary path #video is parked with no source on purpose; an
 	// empty src is not a reason to reload the track into it.
 	var engine_primary = !!(tree.songs && tree.songs[0] && tree.songs[0].type == 'video'
@@ -9832,7 +10402,7 @@ function musicPlayToggleLocal() {
 		// sounds from the element before the buffer. A failed or absent buffer
 		// falls back to the ordinary element play.
 		var zero_started = false;
-		if (!(music_crossfade > 0) && tree.songs && tree.songs[0] && tree.songs[0].type == 'audio') {
+		if (active && !(music_crossfade > 0) && tree.songs && tree.songs[0] && tree.songs[0].type == 'audio') {
 			try { zero_started = musicZeroStartCurrent(el.currentTime, false); } catch (e) { zero_started = false; }
 		}
 		if (!zero_started) {
@@ -9840,7 +10410,7 @@ function musicPlayToggleLocal() {
 			musicPlay();
 		}
 		tree.sound.state = 1;
-		music_video_want_play = 1;
+		if (active) { music_video_want_play = 1; }
 		// A released primary run has its clock parked at zero and a blank
 		// #video; the pause or reconnect recorded its second in start_at. The
 		// browser path's own element still answers for itself.
@@ -9848,31 +10418,35 @@ function musicPlayToggleLocal() {
 		var at = (pause_clock && isFinite(pause_clock.currentTime) && pause_clock.currentTime > 0)
 			? pause_clock.currentTime
 			: ((tree.sound.start_at > 0) ? tree.sound.start_at : 0);
-		if (musicVideoEngineResumeNeeded()) {
+		if (active && musicVideoEngineResumeNeeded()) {
 			if (at > 0) { tree.sound.start_at = at; }
 			musicVideoMseStart();
 			musicVideoMseMaybeStart();
 		}
-		$('#play_logo').attr('src', jawnosPauseIcon());
-		remoteTrackToggle({
-			file: (tree.songs[0] ? tree.songs[0].file : ''),
-			toggle: 'on',
-			seek: (at > 0 ? at : pause_clock.currentTime)
-		});
+		musicPick('#play_logo').attr('src', jawnosPauseIcon());
+		if (active) {
+			remoteTrackToggle({
+				file: (tree.songs[0] ? tree.songs[0].file : ''),
+				toggle: 'on',
+				seek: (at > 0 ? at : pause_clock.currentTime)
+			});
+		}
 	}
 	else {
 		try { el.pause(); } catch (e) {}
 		tree.sound.state = 0;
-		music_video_want_play = 0;
-		$('#play_logo').attr('src', jawnosPlayIcon());
-		remoteTrackToggle({
-			file: (tree.songs[0] ? tree.songs[0].file : ''),
-			toggle: 'off',
-			seek: (musicVideoClockEl() || tree.sound).currentTime
-		});
+		if (active) { music_video_want_play = 0; }
+		musicPick('#play_logo').attr('src', jawnosPlayIcon());
+		if (active) {
+			remoteTrackToggle({
+				file: (tree.songs[0] ? tree.songs[0].file : ''),
+				toggle: 'off',
+				seek: (musicVideoClockEl() || tree.sound).currentTime
+			});
+		}
 	}
 	playerCacheSaver(undefined, true);
-	var html = $('#music').parent().html();
+	var html = musicPick('#music').parent().html();
 	musicContentCache(html);
 }
 
@@ -9907,7 +10481,7 @@ function nextTrack() {
 	musicGaplessRetireStop();
 	var head = tree.songs[0] || null;
 	if (tree.songs.length == 0) {
-		if ($('.music_repeat').attr('enabled') == 'on') {
+		if (musicPick('.music_repeat').attr('enabled') == 'on') {
 			for (var n = 0; n < tree.all_songs.length; n++ ) {
 				tree.songs.push(tree.all_songs[n]);
 			}
@@ -9915,7 +10489,7 @@ function nextTrack() {
 		}
 		else {
 			tree.sound.pause();
-			$('.playing').removeClass('playing');
+			musicPick('.playing').removeClass('playing');
 		}
 	}
 	else {
@@ -9923,8 +10497,8 @@ function nextTrack() {
 	}
 	if (tree.songs.length == 0) {
 		tree.sound.pause();
-		$('.playing').removeClass('playing');
-		musicKeepalive(false);
+		musicPick('.playing').removeClass('playing');
+		musicKeepalive(musicWindowAnyPlaying());
 		musicGapless.crossWant = 0;
 		musicGaplessDispose();
 		return;
@@ -9984,9 +10558,9 @@ function thisTrack(item) {
 // queue (tree.current_track); a scroll may mount the row later, and
 // musicApplyRowState marks it then.
 function musicApplyPlaying(key) {
-	$('.music_file').removeClass('playing holla');
+	musicPick('.music_file').removeClass('playing holla');
 	if (!key) { return; }
-	$('.music_file').each(function () {
+	musicPick('.music_file').each(function () {
 		if (musicKey(this) === key) { $(this).addClass('playing holla'); }
 	});
 }
@@ -10022,17 +10596,19 @@ function musicDetailsFetch(key, card) {
 	var entry = musicEntryByKey(key);
 	if (!entry) { card.find('.music_detail_pending').remove(); return; }
 	musicDetailPending[key] = 1;
+	var detail_win = musicWindowCurrent;
 	$.ajax({
 		url: '/music/details',
 		type: 'POST',
 		dataType: 'json',
 		data: {
 			row: JSON.stringify(entry),
-			unlock: $('#music').attr('unlock') || '',
+			unlock: musicPick('#music').attr('unlock') || '',
 			device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
 			browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
 		},
 		success: function (r) {
+			if (detail_win) { musicWindowBind(detail_win); }
 			delete musicDetailPending[key];
 			if (!r || typeof r.html != 'string' || !r.html.length) {
 				// the queue cannot draw this panel (the track is no longer visible);
@@ -10053,8 +10629,9 @@ function musicDetailsFetch(key, card) {
 			musicWindowMeasure();
 			musicWindowApply();
 		},
-		error: function () { delete musicDetailPending[key]; },
+		error: function () { if (detail_win) { musicWindowBind(detail_win); } delete musicDetailPending[key]; },
 		complete: function () {
+			if (detail_win) { musicWindowBind(detail_win); }
 			delete musicDetailPending[key];
 			var fresh = musicCardByKey(key);
 			if (fresh.length && !musicDetailCache[key]) { fresh.find('.music_detail_pending').remove(); }
@@ -10094,7 +10671,7 @@ function musicInformation(key) {
 // playing mark, and any details panel the person had opened for that track.
 function musicApplyRowState() {
 	var key = (typeof tree == 'object' && tree) ? (tree.current_track || '') : '';
-	$('#music_window .music_file').each(function () {
+	musicPick('#music_window .music_file').each(function () {
 		var el = $(this), k = musicKey(this);
 		if (key && k === key) { el.addClass('playing holla'); }
 		else { el.removeClass('playing holla'); }
@@ -10112,16 +10689,16 @@ function musicApplyRowState() {
 function musicWindowResizes() {
 	var band = musicShelfBand();
 	var resizes = {
-		music_albums: { bottom: $('#music_albums').css('top'), height: band, auto: musicShelfAuto ? 1 : 0, scrollTop: $('#music_albums').scrollTop() },
-		music_artists: { bottom: $('#music_artists').css('top'), height: band, auto: musicShelfAuto ? 1 : 0, scrollTop: $('#music_artists').scrollTop() },
-		music_files: { top: $('#music_files').css('top'), height: $('#music_files').height() },
+		music_albums: { bottom: musicPick('#music_albums').css('top'), height: band, auto: musicShelfAuto ? 1 : 0, scrollTop: musicPick('#music_albums').scrollTop() },
+		music_artists: { bottom: musicPick('#music_artists').css('top'), height: band, auto: musicShelfAuto ? 1 : 0, scrollTop: musicPick('#music_artists').scrollTop() },
+		music_files: { top: musicPick('#music_files').css('top'), height: musicPick('#music_files').height() },
 	};
 	return resizes;
 }
 
 $(document).on('click change', '#progress_bar', function(e) {
   var el = musicVideoClockEl() || tree.sound;
-  var total_width = $('#progress_bar').width();
+  var total_width = musicPick('#progress_bar').width();
   var current_location = e.offsetX;
   // A live MSE stream's own duration is Infinity, so the seek needs the probe's
   // duration through musicVideoDuration, not el.duration.
@@ -10189,7 +10766,7 @@ function musicSystemVolumePaint(level, user) {
 	musicSystemLevel = musicVolumeClamp(level);
 	// the mixer read is still this machine's; while the window shows a peer the
 	// bar carries that peer's level, and its own poll paints it
-	if (!musicRemoteTarget()) { $('#music_volume').val(musicSystemLevel); }
+	if (!musicRemoteTarget()) { musicPick('#music_volume').val(musicSystemLevel); }
 	if (user && musicSystemLevel > 0) { music_muted = false; }
 	updateMusicMuteIcon();
 	musicVolumeApply();
@@ -10228,7 +10805,7 @@ function musicVolumeSetLocal(level) {
 	}
 	master_volume = level;
 	if (master_volume > 0) { music_muted = false; }
-	$('#music_volume').val(master_volume);
+	musicPick('#music_volume').val(master_volume);
 	musicVolumeApply();
 	updateMusicMuteIcon();
 }
@@ -10244,7 +10821,7 @@ function musicMuteSet(on) {
 // first read can be waited on before a saved player level is restored.
 function musicSystemVolumePoll(adopt) {
 	if (document.hidden) { return null; }
-	if (!document.getElementById('music_volume')) { return null; }
+	if (!(typeof musicScopedEl == 'function' ? musicScopedEl('music_volume') : document.getElementById('music_volume'))) { return null; }
 	// do not undo a level the person has just set while its write is in flight
 	if (!adopt && Date.now() - musicSystemTouchedAt < 2000) { return null; }
 	return $.ajax({
@@ -10289,9 +10866,9 @@ function musicSystemVolumeWatch() {
 		// no point reading a hidden or background window's mixer; the next open
 		// reads it again. On the desk, a window that is not at the front is being
 		// read behind whatever the person is using, so leave it alone too.
-		if (document.hidden || !$('#music_volume').is(':visible')) { return; }
+		if (document.hidden || !musicPick('#music_volume').is(':visible')) { return; }
 		if (typeof windowPhoneChecker == 'function' && !windowPhoneChecker()
-			&& typeof windowIsFront == 'function' && !windowIsFront($('#music').closest('.wind'))) { return; }
+			&& typeof windowIsFront == 'function' && !windowIsFront(musicPick('#music').closest('.wind'))) { return; }
 		musicSystemVolumePoll(false);
 	}, 5000);
 }
@@ -10335,6 +10912,7 @@ function musicWheelFine(e) {
 var musicSeekTarget = null;
 var musicSeekRaf = 0;
 function musicSeekBy(seconds) {
+	var pick = function (sel) { return (typeof musicPick == 'function') ? musicPick(sel) : $(sel); };
 	var el = musicVideoClockEl() || (tree && tree.sound);
 	// A live MSE stream's own duration is Infinity; musicVideoDuration gives the
 	// probe's length for the engine-primary path.
@@ -10351,12 +10929,15 @@ function musicSeekBy(seconds) {
 	var to = musicSeekTarget;
 	// move the visible bar at once; the playing interval tells a remote output
 	// about the jump in its usual drift check
-	var m = $('#video').attr('miss');
+	var m = pick('#video').attr('miss');
 	if (m) { $('#' + m + '_position').val(to / dur * 100); }
-	$('#elapsed_progress').text(numeral(to).format('00:00:00'));
+	pick('#elapsed_progress').text(numeral(to).format('00:00:00'));
 	if (musicSeekRaf) { return; }
+	var seek_win = (typeof musicWindowCurrent != 'undefined') ? musicWindowCurrent : '';
 	musicSeekRaf = requestAnimationFrame(function() {
+		if (seek_win && typeof musicWindowBind == 'function') { musicWindowBind(seek_win); }
 		musicSeekRaf = 0;
+		if (typeof musicWindowStore == 'function') { musicWindowStore('seekRaf', 0); }
 		var target = musicSeekTarget;
 		musicSeekTarget = null;
 		if (target == null) { return; }
@@ -10367,6 +10948,7 @@ function musicSeekBy(seconds) {
 			musicVideoMseSeek(target);
 		}
 	});
+	if (typeof musicWindowStore == 'function') { musicWindowStore('seekRaf', musicSeekRaf); }
 }
 $(document).on('wheel', '#music_volume', function(e) {
 	var amount = musicWheelAmount(e, false);
@@ -10423,7 +11005,7 @@ $(document).on('change', '#music_normalize_select', function() {
 		return;
 	}
 	music_normalize = normalize;
-	$('#music').attr('normalize', music_normalize);
+	musicPick('#music').attr('normalize', music_normalize);
 	musicNormalizeApply();
 	// the graph is captured on this gesture; put the element's level and mute
 	// state back in step in case a track change left them at the handshake value
@@ -10432,7 +11014,7 @@ $(document).on('change', '#music_normalize_select', function() {
 });
 $(document).on('change', '#music_stream_codec', function() {
 	music_stream_codec = $(this).val() || 'pcm';
-	$('#music').attr('stream_codec', music_stream_codec);
+	musicPick('#music').attr('stream_codec', music_stream_codec);
 	settingSetter({ 'app': 'music', 'setting': 'stream_codec', 'value': music_stream_codec });
 	if (!musicStream.active) { return; }
 	musicStreamRestart();
@@ -10453,10 +11035,10 @@ $(document).on('click', '.music_artist', function(e) {
 	}
 	else {
 		if ($(this).attr('active') == 'yes') {
-			$('.music_artist').attr('active', 'no');
+			musicPick('.music_artist').attr('active', 'no');
 		}
 		else {
-			$('.music_artist').attr('active', 'no');
+			musicPick('.music_artist').attr('active', 'no');
 			$(this).attr('active', 'yes');
 		}
 	}
@@ -10474,10 +11056,10 @@ $(document).on('click', '.music_album', function(e) {
 	}
 	else {
 		if ($(this).attr('active') == 'yes') {
-			$('.music_album').attr('active', 'no');
+			musicPick('.music_album').attr('active', 'no');
 		}
 		else {
-			$('.music_album').attr('active', 'no');
+			musicPick('.music_album').attr('active', 'no');
 			$(this).attr('active', 'yes');
 		}
 	}
@@ -10506,13 +11088,13 @@ function searchMusic(data) {
 		new_settings = JSON.stringify(new_settings);
 	}
 	var artist = [];
-	$('.music_artist').each(function(i,v) {
+	musicPick('.music_artist').each(function(i,v) {
 		if ($(v).attr('active') == 'yes') {
 			artist.push({ 'artist': $(v).attr('artist'), 'path': $(v).attr('path') });
 		}
 	});
 	var album = [];
-	$('.music_album').each(function(i,v) {
+	musicPick('.music_album').each(function(i,v) {
 		if ($(v).attr('active') == 'yes') {
 			album.push({ 'album': $(v).attr('album'), 'path': $(v).attr('path') });
 		}
@@ -10523,16 +11105,16 @@ function searchMusic(data) {
 	// the shelves are vertical lists on the desktop but sideways-scrolling
 	// strips on a phone, so the position to hold across the re-render is on both
 	// axes - a selection used to jump the strips back to the start
-	var artistScroll = { top: $('#music_artists').scrollTop(), left: $('#music_artists').scrollLeft() };
-	var albumScroll = { top: $('#music_albums').scrollTop(), left: $('#music_albums').scrollLeft() };
+	var artistScroll = { top: musicPick('#music_artists').scrollTop(), left: musicPick('#music_artists').scrollLeft() };
+	var albumScroll = { top: musicPick('#music_albums').scrollTop(), left: musicPick('#music_albums').scrollLeft() };
 
 
-	var search = searching || $('#music_search').val();
-	var unlock = $('#music').attr('unlock');
+	var search = searching || musicPick('#music_search').val();
+	var unlock = musicPick('#music').attr('unlock');
 	$('body').css({ 'cursor': 'var(--jawnos-cursor-progress, progress)' });
 	// a search swaps the track list; dim it (and drop the pointer) until the reply
 	// lands, so the stale rows cannot be clicked in the meantime
-	$('#music_files').addClass('music_loading');
+	musicPick('#music_files').addClass('music_loading');
 	var folders = musicFolderChecker();
 	var nowPlaying = {};
 	if (tree.sound) {
@@ -10545,7 +11127,8 @@ function searchMusic(data) {
 	var resizes = musicWindowResizes();
 	var jresizes = JSON.stringify(resizes);
 	var jmiss = JSON.stringify(misses);
-	var theatreMode =	$('#video').attr('theatre_mode');
+	var theatreMode =	musicPick('#video').attr('theatre_mode');
+	var search_win = musicWindowCurrent;
 	$.ajax({
 		url: '/music/search',
 		type: 'POST',
@@ -10568,19 +11151,20 @@ function searchMusic(data) {
 			misses: jmiss,
 			// the controller's own window shape: a laptop showing a phone's
 			// library keeps the side-by-side shelves it asked for
-			mirror_phone: ($('#music').attr('phone_layout') == 'yes') ? 1 : 0,
+			mirror_phone: (musicPick('#music').attr('phone_layout') == 'yes') ? 1 : 0,
 			// a search from the Remote Music window is that machine's search;
 			// the older "play a remote library here" view only borrows the list
 			remote_control: remoteTargetAtSearch ? 1 : 0,
 			remote_view: remote_view ? 1 : 0
 		},
 		success: function(response) {
+			if (search_win) { musicWindowBind(search_win); }
 			// the bar's tick is deliberately left running: this search swaps the
 			// lists in place, so the player and the tick that draws it are untouched.
 			// Clearing it here is what froze the seek bar and the title until the
 			// window was reopened; musicInit re-arms it below.
 
-			var v = document.getElementById('video');
+			var v = (typeof musicMediaEl == 'function' ? musicMediaEl() : document.getElementById('video'));
 			var timestamp = Date.now();
 			var state = v.state;
 			// A search only ever changes the library lists (and, on a library
@@ -10595,7 +11179,7 @@ function searchMusic(data) {
 			if (remote_view && remoteTargetAtSearch) {
 				host_library = fragment.find('#music_library_select').val();
 			}
-			var in_place = fragment.find('#music_files').length > 0 && $('#music_files').length > 0;
+			var in_place = fragment.find('#music_files').length > 0 && musicPick('#music_files').length > 0;
 			// a full render would tear the <video> down; park a loaded one first
 			var keep_video = !!v.src;
 			var parking = $('#temporary_workspace');
@@ -10604,19 +11188,19 @@ function searchMusic(data) {
 			}
 
 			treeMaker();
-			if (remoteTargetAtSearch) { $('#music').attr('remote_target', remoteTargetAtSearch); }
+			if (remoteTargetAtSearch) { musicPick('#music').attr('remote_target', remoteTargetAtSearch); }
 
 			var configOpen = musicConfigSheet('music_configuration').is(':visible');
 			if (in_place) {
 				// the list elements come back fresh, so musicInit rebuilds their
 				// jQuery UI resizable state below
-				$('#music_artists').replaceWith(fragment.find('#music_artists'));
-				$('#music_albums').replaceWith(fragment.find('#music_albums'));
-				$('#music_files').replaceWith(fragment.find('#music_files'));
+				musicPick('#music_artists').replaceWith(fragment.find('#music_artists'));
+				musicPick('#music_albums').replaceWith(fragment.find('#music_albums'));
+				musicPick('#music_files').replaceWith(fragment.find('#music_files'));
 				var new_music = fragment.find('#music');
 				var new_unlock = new_music.attr('unlock');
 				if (new_unlock !== undefined) {
-					$('#music').attr('unlock', new_unlock);
+					musicPick('#music').attr('unlock', new_unlock);
 				}
 				// the configuration panel carries the library's own controls and
 				// its remote_uuid, so it moves with a library switch
@@ -10626,9 +11210,9 @@ function searchMusic(data) {
 				// the search word and the library label sit in #interface, outside
 				// the lists this swap replaces; a remote view brings the host's own
 				var fresh_search = fragment.find('#music_search');
-				if (fresh_search.length) { $('#music_search').val(fresh_search.val()); }
+				if (fresh_search.length) { musicPick('#music_search').val(fresh_search.val()); }
 				var fresh_library = fragment.find('#music_library_name');
-				if (fresh_library.length) { $('#music_library_name').text(fresh_library.text()); }
+				if (fresh_library.length) { musicPick('#music_library_name').text(fresh_library.text()); }
 			}
 			else {
 				if (keep_video) {
@@ -10636,34 +11220,37 @@ function searchMusic(data) {
 					parking.append(v);
 				}
 				windowMaker(response.html);
+				// the render may have replaced this window's contents; musicInit('search')
+				// must land on THIS window, not the next unmarked render.
+				musicWindowPending = musicWindowCurrent;
 				if (keep_video) {
 					// ...and back into the fresh .media_window, replacing the empty
 					// <video> the render produced
-					var fresh = $('#music').find('#video');
+					var fresh = musicPick('#music').find('#video');
 					if (fresh.length) {
 						fresh[0].replaceWith(v);
 					}
 					else {
-						$('#music').find('.media_window').append(v);
+						musicPick('#music').find('.media_window').append(v);
 					}
 				}
 			}
 			// a full render replaces the window contents, so the controller's target
 			// is put back after either branch, not only before them
-			if (remoteTargetAtSearch) { $('#music').attr('remote_target', remoteTargetAtSearch); }
+			if (remoteTargetAtSearch) { musicPick('#music').attr('remote_target', remoteTargetAtSearch); }
 			// a remote render brings the host's configuration panel; keep the
 			// controller's own library choice in its select
 			var shown_library = (select_library !== undefined) ? select_library : host_library;
-			if (shown_library !== undefined && $('#music_library_select').length) {
-				$('#music_library_select').val(shown_library || 'local');
+			if (shown_library !== undefined && musicPick('#music_library_select').length) {
+				musicPick('#music_library_select').val(shown_library || 'local');
 				if (remote_view && remoteTargetAtSearch) {
 					settingSetter({ app: 'music', setting: 'remote_library', value: shown_library || 'local' });
-					$('#music').attr('remote_library', shown_library || 'local');
+					musicPick('#music').attr('remote_library', shown_library || 'local');
 					music_remote_library_applied = remoteTargetAtSearch + '|' + (shown_library || 'local');
 				}
 			}
-			else if (library !== undefined && $('#music_library_select').length) {
-				$('#music_library_select').val(library || 'local');
+			else if (library !== undefined && musicPick('#music_library_select').length) {
+				musicPick('#music_library_select').val(library || 'local');
 			}
 			// A remoted library's list comes from that peer, not from the host's
 			// own server: follow the host's choice with a direct search.
@@ -10673,50 +11260,50 @@ function searchMusic(data) {
 			}
 			musicTitleFit();
 			$.each(response.artist, function(i,v) {
-				$('.music_artist[artist="' + v.artist + '"][path="' + v.path + '"]').attr('active', 'yes');
+				musicPick('.music_artist[artist="' + v.artist + '"][path="' + v.path + '"]').attr('active', 'yes');
 			});
 			$.each(response.album, function(i,v) {
-				$('.music_album[album="' + v.album + '"][path="' + v.path + '"]').attr('active', 'yes');
+				musicPick('.music_album[album="' + v.album + '"][path="' + v.path + '"]').attr('active', 'yes');
 			});
 			
 			// a new list always starts at its first row; the <video> is untouched
-			$('#music_files').scrollTop(0);
+			musicPick('#music_files').scrollTop(0);
 			// engine-only rows are hidden while the selector is Browser
 			musicEngineRowsApply();
 			var playing_key = nowPlaying ? musicSongKey(nowPlaying) : '';
 			if (state == 1) {
-				var v = document.getElementById('video');
+				var v = (typeof musicMediaEl == 'function' ? musicMediaEl() : document.getElementById('video'));
 				v.state = 1;
 				// the media element is the one that has been playing all along, so
 				// its src, position and style need no restore; the queue is the new
 				// manifest, so the current key is carried by key rather than by row
 				tree.current_track = playing_key || musicSongKey(tree.songs[0]);
-				$('#video').attr('type', nowPlaying['type']);
+				musicPick('#video').attr('type', nowPlaying['type']);
 				if (nowPlaying['type'] == 'audio') {
-					$('#video').hide();
+					musicPick('#video').hide();
 				}
 				else {
-					$('#video').show();
+					musicPick('#video').show();
 				}
 				musicVolumeApply();
 				thisTrack(tree.current_track);
 				musicApplyPlaying(tree.current_track);
 				mediaMaker({ src: v.src, currentTime: v.currentTime, method: 'benign', timestamp: timestamp });
-				var html = $('#music').parent().html();
+				var html = musicPick('#music').parent().html();
 				musicContentCache(html);
 			}
 			else {
-				$('#video').hide();
+				musicPick('#video').hide();
 			}
 			playing_now('update');
 
-			$('#music_albums').scrollTop(albumScroll.top).scrollLeft(albumScroll.left);
-			$('#music_artists').scrollTop(artistScroll.top).scrollLeft(artistScroll.left);
+			musicPick('#music_albums').scrollTop(albumScroll.top).scrollLeft(albumScroll.left);
+			musicPick('#music_artists').scrollTop(artistScroll.top).scrollLeft(artistScroll.left);
 			musicInit('search');
 			// the search just sent the shelf band; the replaced shelves cannot be
 			// trusted for it while a narrow window has them stacked - musicInit has
 			// already put the band (auto or dragged) back in the custom property
-			$('#music').css('--music-shelf-height', musicShelfBand() + 'px');
+			musicPick('#music').css('--music-shelf-height', musicShelfBand() + 'px');
 
 			if (configOpen == true) {
 				musicConfigShow(musicConfigSheet('music_configuration'));
@@ -10727,10 +11314,11 @@ function searchMusic(data) {
 			musicRemotePaint();
 		},
 		complete: function() {
+			if (search_win) { musicWindowBind(search_win); }
 			// however the search ended (even a dropped connection), put the cursor
 			// and the track list back. The desk's own arrow, not the system one.
 			$('body').css({ 'cursor': 'var(--jawnos-cursor-default, auto)' });
-			$('#music_files').removeClass('music_loading');
+			musicPick('#music_files').removeClass('music_loading');
 		}
 	});
 }
@@ -10752,7 +11340,7 @@ function playing_now(movement) {
 
 function musicFolderChecker() {
 	var folders = [];
-	$('.music_folder_toggle[status="on"]').each(function(i,v) {
+	musicPick('.music_folder_toggle[status="on"]').each(function(i,v) {
 		folders.push($(v).attr('location'));
 	});
 	return folders;
@@ -10813,12 +11401,12 @@ $(document).on('click', '.music_archive_toggle', function() {
 });
 
 $(document).on('click', '.music_lock', function() {
-	if ($('#music').attr('unlock')) {
-		$('#music').attr('unlock', undefined);
+	if (musicPick('#music').attr('unlock')) {
+		musicPick('#music').attr('unlock', undefined);
 		tree.sound = undefined;
-		$('#music_search').val('');
-		$('.music_artist').attr('active', 'no');
-		$('.music_album').attr('active', 'no');
+		musicPick('#music_search').val('');
+		musicPick('.music_artist').attr('active', 'no');
+		musicPick('.music_album').attr('active', 'no');
 		var wt = $('.wind[app="video"]').attr('timestamp');
 		closeWindow(wt);
 		if (typeof jawnosMediaLockApp === 'function') {
@@ -10826,20 +11414,20 @@ $(document).on('click', '.music_lock', function() {
 		}
 		else { searchMusic(); }
 	}
-	else if ($('#music').is(':visible')) {
-		$('#music').hide();
-		$('#music_padlock').show();
+	else if (musicPick('#music').is(':visible')) {
+		musicPick('#music').hide();
+		musicPick('#music_padlock').show();
 		if (typeof padlockAskPhone === 'function') { padlockAskPhone('music'); }
 	}
 	else {
-		$('#music').show();
-		$('#music_padlock').hide();
+		musicPick('#music').show();
+		musicPick('#music_padlock').hide();
 	}
 });
 
 $(document).on('click', '#music_cancel_padlock', function() {
-	$('#music').show();
-	$('#music_padlock').hide();
+	musicPick('#music').show();
+	musicPick('#music_padlock').hide();
 });
 
 $(document).on('click', '.music_shuffle', function() {
@@ -10878,8 +11466,8 @@ $(document).on('change', '#music_library_select', function() {
 	var library = $(this).val() || '';
 	// clear the artist/album picks: they were folds of the old library, and
 	// their stored paths would be scanned (and found empty) at the new one
-	$('.music_album').attr('active', 'no');
-	$('.music_artist').attr('active', 'no');
+	musicPick('.music_album').attr('active', 'no');
+	musicPick('.music_artist').attr('active', 'no');
 	// The face of a peer's Music app changes that machine's library, not this
 	// window's: the controlled player looks at the remoted library and plays
 	// its tracks. This window keeps its own shell and remote target, and it
@@ -10887,7 +11475,7 @@ $(document).on('change', '#music_library_select', function() {
 	var target = musicRemoteTarget();
 	if (target) {
 		settingSetter({ app: 'music', setting: 'remote_library', value: library });
-		$('#music').attr('remote_library', library);
+		musicPick('#music').attr('remote_library', library);
 		music_remote_library_applied = target + '|' + library;
 		$.post('/music/remote_setting', { target: target, setting: 'library', value: library }).always(function() {
 			if (library && library !== 'local' && library !== 'none') {
@@ -10988,7 +11576,7 @@ $(document).on('click', '.music_audio_output_select', function() {
 
 // Repaint one output group's three buttons from the state it now wears.
 function musicOutputPaint(output, state) {
-	var group = $('.music_output_group[value="' + output.replace(/"/g, '\\"') + '"]');
+	var group = musicPick('.music_output_group[value="' + output.replace(/"/g, '\\"') + '"]');
 	var channel = musicOutputChannel(state);
 	group.find('.music_output_left').attr('state', channel == 'left' ? 'left' : 'off');
 	group.find('.music_output_center').attr('state', channel == 'stereo' ? 'on' : 'off');
@@ -11130,13 +11718,13 @@ function musicEqualizerFromEqualizer(eq) {
 // open also gives the equalizer to a page that has not shown the drawer yet, so
 // a saved curve is in place before playback starts.
 function musicSyncOffsetRead() {
-	var el = $('#music_sync_offset');
+	var el = musicPick('#music_sync_offset');
 	if (el.length) {
 		var v = parseFloat(el.val());
 		if (isFinite(v)) { music_sync_offset = Math.max(music_sync_offset_min, Math.min(music_sync_offset_max, v)); }
 		el.val(music_sync_offset);
 	}
-	$('#music_sync_offset_value').text(music_sync_offset + ' ms');
+	musicPick('#music_sync_offset_value').text(music_sync_offset + ' ms');
 }
 function musicSyncOffsetSave() {
 	clearTimeout(music_sync_save_timer);
@@ -11160,13 +11748,13 @@ $(document).on('input', '#music_sync_offset', function() {
 // a few milliseconds so it lands with the picture. It is before the remote tap,
 // so remote outputs are not delayed by it.
 function musicLocalDelayRead() {
-	var el = $('#music_local_delay');
+	var el = musicPick('#music_local_delay');
 	if (el.length) {
 		var v = parseFloat(el.val());
 		if (isFinite(v)) { music_local_delay = Math.max(0, Math.min(400, v)); }
 		el.val(music_local_delay);
 	}
-	$('#music_local_delay_value').text(music_local_delay + ' ms');
+	musicPick('#music_local_delay_value').text(music_local_delay + ' ms');
 	musicLocalDelayApply();
 }
 function musicLocalDelaySave() {
@@ -11206,15 +11794,15 @@ $(document).on('input', '#music_local_delay', function() {
 });
 
 function musicCrossfadeRead() {
-	var el = $('#music_crossfade');
+	var el = musicPick('#music_crossfade');
 	if (el.length) {
 		var v = parseFloat(el.val());
 		if (isFinite(v)) { music_crossfade = Math.max(0, Math.min(music_crossfade_max, v)); }
 		el.val(music_crossfade);
 	}
-	$('#music_crossfade_value').text((Math.round(music_crossfade * 10) / 10) + ' s');
+	musicPick('#music_crossfade_value').text((Math.round(music_crossfade * 10) / 10) + ' s');
 	// the window attribute is what a reload and the cached shell read
-	$('#music').attr('crossfade', music_crossfade);
+	musicPick('#music').attr('crossfade', music_crossfade);
 }
 function musicCrossfadeSave() {
 	clearTimeout(music_crossfade_save_timer);
@@ -11240,8 +11828,8 @@ $(document).on('input', '#music_crossfade', function() {
 // cache. The handoff itself is the video engine's queued program plus the audio
 // engine's placed clip, wired where the next episode is known.
 function musicGaplessEpisodesPaint() {
-	$('#music').attr('gapless_episodes', music_gapless_episodes ? 1 : 0);
-	$('#music_gapless_episodes').prop('checked', !!music_gapless_episodes);
+	musicPick('#music').attr('gapless_episodes', music_gapless_episodes ? 1 : 0);
+	musicPick('#music_gapless_episodes').prop('checked', !!music_gapless_episodes);
 }
 function musicGaplessEpisodesSave() {
 	settingSetter({ app: 'music', setting: 'gapless_episodes', value: music_gapless_episodes ? 1 : 0 });
@@ -11645,8 +12233,8 @@ function musicVideoFxBuildCard(name, label, stage, controls) {
 // Green screen's card is static, but its new `spill` control is not: append it
 // to that card's existing fields row, idempotently.
 function musicVideoFxBuildSpill() {
-	var box = document.getElementById('music_video_fx_greenscreen_enabled');
-	if (!box || document.getElementById('music_video_fx_greenscreen_spill')) { return; }
+	var box = (typeof musicScopedEl == 'function' ? musicScopedEl('music_video_fx_greenscreen_enabled') : document.getElementById('music_video_fx_greenscreen_enabled'));
+	if (!box || (typeof musicScopedEl == 'function' ? musicScopedEl('music_video_fx_greenscreen_spill') : document.getElementById('music_video_fx_greenscreen_spill'))) { return; }
 	var node = box;
 	while (node && node.nodeType === 1 && (' ' + node.className + ' ').indexOf(' video_fx_pedal ') < 0) { node = node.parentNode; }
 	if (!node || node.nodeType !== 1) { return; }
@@ -11663,10 +12251,10 @@ function musicVideoFxBuildSpill() {
 // Idempotent: the drawer HTML can arrive after the first paint, so this runs on
 // every paint and adds only the cards (and the spill control) not yet present.
 function musicVideoFxBuildNew() {
-	var rack = document.getElementById('music_video_fx');
+	var rack = (typeof musicScopedEl == 'function' ? musicScopedEl('music_video_fx') : document.getElementById('music_video_fx'));
 	if (!rack) { return; }
 	var spec = musicVideoFxNewSpec();
-	var apply = document.getElementById('music_video_fx_apply');
+	var apply = (typeof musicScopedEl == 'function' ? musicScopedEl('music_video_fx_apply') : document.getElementById('music_video_fx_apply'));
 	for (var i = 0; i < spec.length; i++) {
 		var s = spec[i];
 		if (document.getElementById('music_video_fx_' + s.name + '_enabled')) { continue; }
@@ -11730,11 +12318,11 @@ function musicVideoFxMoveButton(dir, label) {
 // Put the cards in `fx.order` and keep Apply last. appendChild moves an
 // existing node, so this is a stable reorder, not a rebuild.
 function musicVideoFxOrderDom() {
-	var rack = document.getElementById('music_video_fx');
+	var rack = (typeof musicScopedEl == 'function' ? musicScopedEl('music_video_fx') : document.getElementById('music_video_fx'));
 	if (!rack) { return; }
 	var fx = music_video.fx || musicVideoFxClamp({});
 	var order = fx.order || musicVideoFxOrder([]);
-	var apply = document.getElementById('music_video_fx_apply');
+	var apply = (typeof musicScopedEl == 'function' ? musicScopedEl('music_video_fx_apply') : document.getElementById('music_video_fx_apply'));
 	for (var i = 0; i < order.length; i++) {
 		var card = rack.querySelector('.video_fx_pedal[data-fx-pedal="' + order[i] + '"]');
 		if (card) { rack.appendChild(card); }
@@ -11756,7 +12344,7 @@ function musicVideoFxMoveState() {
 // Drag-to-reorder on the grip. jQuery UI is on the Music page; the guard keeps
 // a re-paint from wrapping the rack a second time.
 function musicVideoFxSortable() {
-	var rack = document.getElementById('music_video_fx');
+	var rack = (typeof musicScopedEl == 'function' ? musicScopedEl('music_video_fx') : document.getElementById('music_video_fx'));
 	if (!rack || typeof $ == 'undefined' || !$.fn || !$.fn.sortable) { return; }
 	var $rack = $(rack);
 	if ($rack.hasClass('ui-sortable')) { return; }
@@ -12053,7 +12641,7 @@ function musicEngineOnlyFile(name) {
 // cannot will simply not start the engine in Browser mode (the probe stops).
 function musicEngineRowsApply() {
 	var hide = (music_video.local_engine || 'compat') == 'browser';
-	$('#music_files .music_file').each(function() {
+	musicPick('#music_files .music_file').each(function() {
 		if (!musicEngineOnlyFile($(this).attr('file'))) { return; }
 		if (hide) { $(this).attr('engine_only', 'hidden').hide(); }
 		else { $(this).removeAttr('engine_only').show(); }
@@ -12061,7 +12649,7 @@ function musicEngineRowsApply() {
 }
 
 function musicVideoLoad() {
-	var el = document.getElementById('music_video_data');
+	var el = (typeof musicScopedEl == 'function' ? musicScopedEl('music_video_data') : document.getElementById('music_video_data'));
 	if (!el) { return; }
 	musicVideoSet({
 		preset: el.getAttribute('preset'),
@@ -12080,18 +12668,18 @@ function musicVideoLoad() {
 }
 
 function musicVideoPaint() {
-	$('#music_video_presets .music_video_preset').each(function() {
+	musicPick('#music_video_presets .music_video_preset').each(function() {
 		$(this).attr('state', $(this).attr('data-preset') == music_video.preset ? 'on' : 'off');
 	});
-	$('#music_video_sharpen').val(music_video.sharpen);
-	$('#music_video_sharpen_value').text(Math.round(music_video.sharpen) + '%');
-	$('#music_video_quality').val(music_video.quality);
-	$('#music_video_fps').val(String(music_video.fps));
-	$('#music_video_remote_engine').val(music_video.remote_engine ? 'engine' : 'pump');
-	$('#music_video_local_engine').val(music_video.local_engine || 'compat');
-	$('#music_video_local_audio').val(music_video.local_audio || 'browser');
+	musicPick('#music_video_sharpen').val(music_video.sharpen);
+	musicPick('#music_video_sharpen_value').text(Math.round(music_video.sharpen) + '%');
+	musicPick('#music_video_quality').val(music_video.quality);
+	musicPick('#music_video_fps').val(String(music_video.fps));
+	musicPick('#music_video_remote_engine').val(music_video.remote_engine ? 'engine' : 'pump');
+	musicPick('#music_video_local_engine').val(music_video.local_engine || 'compat');
+	musicPick('#music_video_local_audio').val(music_video.local_audio || 'browser');
 	// the TV boxes: Me's own screen and every peer's
-	$('#music_audio_output .music_output_box').each(function() {
+	musicPick('#music_audio_output .music_output_box').each(function() {
 		var key = $(this).attr('value');
 		if (key == 'me') {
 			$(this).find('.music_video_output_select').attr('state', music_video.me ? 'on' : 'off');
@@ -12196,7 +12784,7 @@ function musicVideoOutputsUpdate() {
 }
 
 function musicVideoStatusPaint() {
-	var el = document.getElementById('music_video_status');
+	var el = (typeof musicScopedEl == 'function' ? musicScopedEl('music_video_status') : document.getElementById('music_video_status'));
 	if (!el) { return; }
 	var t = function(s) {
 		var v = (typeof jawnosT === 'function') ? jawnosT(s) : s;
@@ -12327,7 +12915,7 @@ function musicAudioFxSave() {
 }
 
 function musicAudioFxLoad() {
-	var el = document.getElementById('music_video_data');
+	var el = (typeof musicScopedEl == 'function' ? musicScopedEl('music_video_data') : document.getElementById('music_video_data'));
 	var raw = el ? el.getAttribute('audio_fx') : '';
 	var list = [];
 	if (raw) { try { list = JSON.parse(raw); } catch (e) { list = []; } }
@@ -12461,10 +13049,10 @@ function musicRackApply(graphOnly) {
 }
 
 function musicAudioFxPaint() {
-	var rack = $('#music_audio_fx_rack');
+	var rack = musicPick('#music_audio_fx_rack');
 	if (!rack.length) { return; }
 	var cat = window.jawnos_music_audio_effects || {};
-	var add = $('#music_audio_fx_add');
+	var add = musicPick('#music_audio_fx_add');
 	if (add.length && !add.attr('data-filled')) {
 		var palette = window.jawnos_music_audio_palette || Object.keys(cat);
 		$.each(palette, function(i, name) {
@@ -12511,7 +13099,7 @@ function musicAudioFxPaint() {
 }
 
 $(document).on('click', '#music_audio_fx_add_go', function() {
-	var name = $('#music_audio_fx_add').val();
+	var name = musicPick('#music_audio_fx_add').val();
 	if (!name) { return; }
 	music_audio_fx.push({ name: name, bypass: 0, values: {} });
 	musicAudioFxSave();
@@ -12555,7 +13143,7 @@ $(document).on('click', '.music_audio_fx_remove', function() {
 });
 
 function musicVideoFilterEnsure() {
-	if (document.getElementById('music_video_filter_svg')) { return; }
+	if ((typeof musicScopedEl == 'function' ? musicScopedEl('music_video_filter_svg') : document.getElementById('music_video_filter_svg'))) { return; }
 	var ns = 'http://www.w3.org/2000/svg';
 	var svg = document.createElementNS(ns, 'svg');
 	svg.id = 'music_video_filter_svg';
@@ -12598,7 +13186,7 @@ function musicVideoEnhanceApplyValues(el, e) {
 	if (!el) { return; }
 	musicVideoFilterEnsure();
 	var k = Math.max(0, Math.min(0.45, parseFloat(e && e.k) || 0));
-	var m = document.getElementById('music_video_sharpen_matrix');
+	var m = (typeof musicScopedEl == 'function' ? musicScopedEl('music_video_sharpen_matrix') : document.getElementById('music_video_sharpen_matrix'));
 	if (m) { m.setAttribute('kernelMatrix', [0, -k, 0, -k, 1 + 4 * k, -k, 0, -k, 0].join(' ')); }
 	var c = parseFloat(e && e.contrast);
 	var s = parseFloat(e && e.saturate);
@@ -12616,7 +13204,7 @@ function musicVideoEnhanceApplyValues(el, e) {
 }
 
 function musicVideoEnhanceApply(el) {
-	el = el || document.getElementById('video');
+	el = el || (typeof musicMediaEl == 'function' ? musicMediaEl() : document.getElementById('video'));
 	if (!el) { return; }
 	if (el.id == 'video') {
 		if (!(tree && tree.songs && tree.songs[0] && tree.songs[0].type == 'video')) {
@@ -12983,7 +13571,10 @@ function musicVideoPrimary() {
 // The element the player's transport reads and drives: the overlay when it is
 // primary, otherwise #video (the browser path and the picture-only HEVC case).
 function musicVideoClockEl() {
-	if (musicVideoPrimary()) { return music_video_mse.overlay; }
+	// The engine-primary overlay is the shared front window's picture. A
+	// background window reads its own element, so its transport and seek bar do
+	// not report the front window's film.
+	if (musicVideoPrimary() && (typeof musicWindowIsActive != 'function' || musicWindowIsActive(musicWindowCurrent))) { return music_video_mse.overlay; }
 	return (tree && tree.sound) ? tree.sound : null;
 }
 
@@ -13007,7 +13598,8 @@ function musicVideoDuration() {
 // `playing` event armed the interval, while the seek bar (drawn by the bar's
 // tick) already showed the saved position.
 function musicProgressReadoutPaint(clock, duration) {
-	if (!$('#progress_readout').length) { return; }
+	var mse_pick = function (sel) { return (typeof musicPick == 'function') ? musicPick(sel) : $(sel); };
+	if (!mse_pick('#progress_readout').length) { return; }
 	// A controller reading a peer's player is painted by its own poll.
 	if (typeof musicRemoteTarget == 'function' && musicRemoteTarget()) { return; }
 	clock = clock || ((typeof musicVideoClockEl == 'function' && musicVideoClockEl())
@@ -13022,11 +13614,11 @@ function musicProgressReadoutPaint(clock, duration) {
 	if (!(total > 0) && typeof musicVideoDuration == 'function') { total = musicVideoDuration(); }
 	if (!(total > 0) && isFinite(clock.duration) && clock.duration > 0) { total = clock.duration; }
 	if (!(total > 0)) { total = 0; }
-	var node = document.getElementById('video_position');
+	var node = (typeof musicScopedEl == 'function' ? musicScopedEl('video_position') : document.getElementById('video_position'));
 	if (!(node && node.jawnosScrubbing)) {
-		$('#elapsed_progress').text(numeral(cursor).format('00:00:00'));
+		mse_pick('#elapsed_progress').text(numeral(cursor).format('00:00:00'));
 	}
-	$('#total_progress').text(numeral(total).format('00:00:00'));
+	mse_pick('#total_progress').text(numeral(total).format('00:00:00'));
 }
 
 var music_video_mse = {
@@ -13112,7 +13704,7 @@ function musicVideoMseSupported(codec, audio, container) {
 function musicVideoMseOriginal() {
 	var v = (tree && tree.sound) ? tree.sound : null;
 	if (v && v.tagName && v.tagName.toLowerCase() == 'video') { return v; }
-	return document.getElementById('video');
+	return (typeof musicMediaEl == 'function' ? musicMediaEl() : document.getElementById('video'));
 }
 
 function musicVideoMseUrl() {
@@ -13307,7 +13899,7 @@ function musicVideoMseEnsureOverlay(v) {
 	var m = music_video_mse;
 	m.original = v;
 	if (!m.overlay) {
-		var o = document.getElementById('music_video_mse');
+		var o = (typeof musicScopedEl == 'function' ? musicScopedEl('music_video_mse') : document.getElementById('music_video_mse'));
 		if (!o) {
 			o = document.createElement('video');
 			o.id = 'music_video_mse';
@@ -13343,7 +13935,8 @@ function musicVideoMseEnsureOverlay(v) {
 function musicVideoPlayGlyph(playing) {
 	if (typeof jawnosPauseIcon != 'function' || typeof jawnosPlayIcon != 'function') { return; }
 	if (typeof $ != 'function') { return; }
-	try { $('#play_logo').attr('src', playing ? jawnosPauseIcon() : jawnosPlayIcon()); } catch (e) {}
+	var mse_pick = function (sel) { return (typeof musicPick == 'function') ? musicPick(sel) : $(sel); };
+	try { mse_pick('#play_logo').attr('src', playing ? jawnosPauseIcon() : jawnosPlayIcon()); } catch (e) {}
 }
 
 function musicVideoMseListen() {
@@ -15110,7 +15703,7 @@ function musicVideoReceiverOpen(stream, info) {
 	ws.onclose = function() {
 		if (music_video_receiver.ws === ws) {
 			music_video_receiver.ws = null;
-			if (document.getElementById('music_video_receiver')) {
+			if ((typeof musicScopedEl == 'function' ? musicScopedEl('music_video_receiver') : document.getElementById('music_video_receiver'))) {
 				var wait = (typeof jawnosT === 'function') ? jawnosT('The picture stopped') : '';
 				musicVideoReceiverWait(wait || 'The picture stopped');
 			}
@@ -15240,7 +15833,7 @@ function musicVideoReceiverClose(stream) {
 	r.lastSeq = -1;
 	r.canvas = null;
 	r.ctx = null;
-	var el = document.getElementById('music_video_receiver');
+	var el = (typeof musicScopedEl == 'function' ? musicScopedEl('music_video_receiver') : document.getElementById('music_video_receiver'));
 	if (el && el.parentNode) { el.parentNode.removeChild(el); }
 }
 
@@ -15264,8 +15857,8 @@ $(document).on('input', '#music_video_sharpen', function() {
 	if (!isFinite(v)) { return; }
 	music_video.sharpen = Math.max(0, Math.min(100, v));
 	music_video.preset = 'custom';
-	$('#music_video_presets .music_video_preset').attr('state', 'off');
-	$('#music_video_sharpen_value').text(Math.round(music_video.sharpen) + '%');
+	musicPick('#music_video_presets .music_video_preset').attr('state', 'off');
+	musicPick('#music_video_sharpen_value').text(Math.round(music_video.sharpen) + '%');
 	// the CSS re-dress is live; the engine re-plans once the slider settles
 	musicVideoEnhanceApply();
 	musicVideoSave();
@@ -15276,22 +15869,22 @@ $(document).on('change', '#music_video_sharpen', function() { musicVideoEngineRe
 // hidden and the player falls back to the way it shows a music file, while the
 // sound (and any other screen's picture) carries on.
 function musicScreenApply() {
-	var video = document.getElementById('video');
+	var video = (typeof musicMediaEl == 'function' ? musicMediaEl() : document.getElementById('video'));
 	if (!video) { return; }
 	var is_video = !!(tree && tree.songs && tree.songs[0] && tree.songs[0].type == 'video');
 	if (!is_video) { return; }
 	if (music_video.me) {
 		video.style.visibility = '';
 		video.style.display = '';
-		$('#video').attr('type', 'video').show();
-		$('#album_cover').hide();
+		musicPick('#video').attr('type', 'video').show();
+		musicPick('#album_cover').hide();
 	}
 	else {
 		// display:none keeps the element decoding and playing sound
-		$('#music_library').show();
-		$('#video').hide();
-		$('#video').attr('type', 'audio');
-		$('#album_cover').show();
+		musicPick('#music_library').show();
+		musicPick('#video').hide();
+		musicPick('#video').attr('type', 'audio');
+		musicPick('#album_cover').show();
 	}
 }
 
@@ -15329,9 +15922,9 @@ $(document).on('change', '.music_video_quality_select', function() {
 });
 
 $(document).on('change', '#music_video_quality, #music_video_fps', function() {
-	var q = $('#music_video_quality').val();
+	var q = musicPick('#music_video_quality').val();
 	music_video.quality = /^(720p|1080p|2160p|4320p)$/.test(q) ? q : '720p';
-	var f = parseInt($('#music_video_fps').val(), 10);
+	var f = parseInt(musicPick('#music_video_fps').val(), 10);
 	music_video.fps = (f == 15 || f == 24 || f == 30) ? f : 24;
 	musicVideoSave();
 	if (tree && tree.sound && tree.sound.state == 1) { musicVideoStart(); }
@@ -15617,7 +16210,7 @@ function musicVisualState() {
 // it, and musicPlayerFullscreen runs inside the click's activation. The target
 // only exists while the restored dress is up and is gone within a second.
 function musicFullscreenGestureRemove() {
-	$('#music_fullscreen_gesture').remove();
+	musicPick('#music_fullscreen_gesture').remove();
 }
 function musicFullscreenGestureAsk() {
 	musicFullscreenGestureRemove();
@@ -15642,7 +16235,7 @@ function musicFullscreenGestureAsk() {
 			musicFullscreenAsking = false;
 			if (musicPseudoFullscreen() && !musicFullscreenElement()) { musicPlayerFullscreen(1); }
 		});
-	$('#music').append(target);
+	musicPick('#music').append(target);
 	// Send the target's own middle: a window with a scrollbar or a chrome bar
 	// moves the page's bottom-left away from the widget's, and the shell should
 	// click the target, not the box around it.
@@ -15661,7 +16254,7 @@ function musicFullscreenGestureAsk() {
 
 function musicFullscreenOn(force) {
 	if (musicRemoteTarget() && !force) { return; }
-	var m = $('#music');
+	var m = musicPick('#music');
 	if (!m.length) { return; }
 	m.addClass('music_fullscreen');
 	musicFullscreenWindow(true);
@@ -15671,12 +16264,12 @@ function musicFullscreenOn(force) {
 	musicVisualSelectSize();
 	musicChaptersRefresh();
 	musicTitleFit();
-	musicChromeShow($('#interface'));
-	musicChromeShow($('#music .media_controls.music_player_bar'));
+	musicChromeShow(musicPick('#interface'));
+	musicChromeShow(musicPick('#music .media_controls.music_player_bar'));
 	musicChromeArm();
 }
 function musicFullscreenOff() {
-	var m = $('#music');
+	var m = musicPick('#music');
 	if (!m.length) { return; }
 	m.removeClass('music_fullscreen');
 	musicFullscreenWindow(false);
@@ -15684,8 +16277,8 @@ function musicFullscreenOff() {
 	musicFullscreenGestureRemove();
 	// the full-screen picture is over: windowed mode has no reason to keep
 	// the bars off the edges, so give both back
-	musicChromeShow($('#interface'));
-	musicChromeShow($('#music .media_controls.music_player_bar'));
+	musicChromeShow(musicPick('#interface'));
+	musicChromeShow(musicPick('#music .media_controls.music_player_bar'));
 	musicTitleFit();
 	musicPicturePlace();
 	musicVisualSelectSize();
@@ -15695,19 +16288,19 @@ function musicFullscreenOff() {
 // away. The window's own full-view mode keeps its own class, so a person who
 // had given the Music window the whole glass before the reload keeps it.
 function musicFullscreenWindow(on) {
-	var wind = $('#music').closest('.wind');
+	var wind = musicPick('#music').closest('.wind');
 	if (!wind.length) { return; }
 	if (on) { wind.addClass('window_music_full'); }
 	else { wind.removeClass('window_music_full'); }
 }
 function musicFullscreenRestoreDisarm() {
-	$('#music').off('pointerdown.music_fs_restore');
+	musicPick('#music').off('pointerdown.music_fs_restore');
 }
 // The first press after a restore is the gesture the browser wants. It is only
 // armed while the dress is showing, and a press on Escape is left to the
 // keyboard handler, which leaves the dress instead of asking for the screen.
 function musicFullscreenRestoreArm() {
-	$('#music').off('pointerdown.music_fs_restore').one('pointerdown.music_fs_restore', function() {
+	musicPick('#music').off('pointerdown.music_fs_restore').one('pointerdown.music_fs_restore', function() {
 		if (musicPseudoFullscreen() && !musicFullscreenElement()) { musicFullscreenAsking = false; musicPlayerFullscreen(); }
 	});
 }
@@ -15773,7 +16366,7 @@ function musicFullscreenSet(on) {
 // the same way.
 function musicPlayerFullscreen(force) {
 	if (musicRemoteTarget() && !force) { musicRemoteFullscreenToggle(); return; }
-	var v = document.getElementById('video');
+	var v = (typeof musicMediaEl == 'function' ? musicMediaEl() : document.getElementById('video'));
 	if (!v) { return; }
 	// the button (and F) is a toggle: a second press leaves fullscreen
 	var fs = document.fullscreenElement || document.webkitFullscreenElement;
@@ -15798,7 +16391,7 @@ function musicPlayerFullscreen(force) {
 	else {
 		$(v).hide();
 	}
-	var target = document.getElementById('music') || v;
+	var target = (typeof musicScopedEl == 'function' ? musicScopedEl('music') : document.getElementById('music')) || v;
 	// a restore asks outside a click, where an engine can refuse synchronously
 	var p = null;
 	try {
@@ -15827,6 +16420,7 @@ function musicStreamTapForget() {
 	musicStreamTap.ready = false;
 	musicStreamTap.loading = null;
 	musicStreamTap.source = 'local';
+	if (typeof musicVisual != 'undefined' && musicVisual) { musicVisual.remoteTapNode = null; }
 }
 // Take the element (and the tap) out of the graph entirely, for a close or a
 // real unload.
@@ -15918,7 +16512,7 @@ function musicAudioResume() {
 // element's source is replaced; the rest of the chain (and the context, and so
 // its single Pulse stream) stays.
 function musicAudioGraph() {
-	var el = document.getElementById('video');
+	var el = (typeof musicMediaEl == 'function' ? musicMediaEl() : document.getElementById('video'));
 	if (!el) { return null; }
 	if (!musicVisual.ctx || musicVisual.ctx.state == 'closed') {
 		var Ctor = window.AudioContext || window.webkitAudioContext;
@@ -15953,6 +16547,7 @@ function musicAudioGraph() {
 		musicVisual.rackOut = null;
 		musicVisual.rackInserts = null;
 		musicVisual.rackShape = '';
+		musicVisual.remoteTapNode = null;
 	}
 	// A MediaElementSource takes the element's sound away from the page and into
 	// the graph. Capturing while the context is stopped is silence with no direct
@@ -16083,9 +16678,12 @@ function musicAudioGraph() {
 		musicNormalizeParams();
 		musicBaselineApply();
 		musicVolumeApply();
-		if (musicStreamTap.node) { musicVisual.remoteGain.connect(musicStreamTap.node); }
+		if (musicStreamTap.node && musicVisual.remoteTapNode !== musicStreamTap.node) {
+			musicVisual.remoteTapNode = musicStreamTap.node;
+			musicVisual.remoteGain.connect(musicStreamTap.node);
+		}
 	}
-	musicAheadRetarget();
+	if (musicWindowIsActive(musicWindowCurrent)) { musicAheadRetarget(); }
 	musicLocalDelayApply();
 	return musicVisual;
 }
@@ -16408,14 +17006,14 @@ $(document).on('pointerdown touchstart keydown', function() {
 	if (musicGraphWanted()) { musicAudioGraph(); }
 	// a stream left muted by an older build or a failed autoplay is put right
 	// on the first gesture, when WebKit accepts the change
-	if ($('#music').length && tree && tree.sound) { musicVolumeApply(); }
+	if (musicPick('#music').length && tree && tree.sound) { musicVolumeApply(); }
 });
 // A phone pauses the graph when the app is put away; coming back resumes it.
 $(document).on('visibilitychange', function() {
 	if (!document.hidden) {
 		// the launcher's channel may have moved in another window
 		musicChannelRefresh();
-		if (musicGraphWanted() && $('#music').length) {
+		if (musicGraphWanted() && musicPick('#music').length) {
 			musicAudioGraph();
 			musicVolumeApply();
 		}
@@ -16536,7 +17134,7 @@ function musicVisualFit(canvas, big) {
 // the other two), the canvas the drawing goes on, and the video it is played
 // into.
 function musicVisualElements() {
-	var el = document.getElementById('video');
+	var el = (typeof musicMediaEl == 'function' ? musicMediaEl() : document.getElementById('video'));
 	var miss = el ? (el.getAttribute('miss') || '') : '';
 	return {
 		el: el,
@@ -17179,6 +17777,39 @@ function musicVisualDotFace(g, d, r, st) {
 		}
 	});
 })();
+
+// The pristine per-player state a later Music window starts from. Captured once,
+// after every player object is defined; the first window keeps the live globals.
+musicPlayerDefaults = {
+	zero: (typeof musicZero != 'undefined') ? $.extend(true, {}, musicZero) : null,
+	ahead: (typeof musicAhead != 'undefined') ? $.extend(true, {}, musicAhead) : null,
+	gapless: (typeof musicGapless != 'undefined') ? $.extend(true, {}, musicGapless) : null,
+	bufferCross: (typeof musicBufferCross != 'undefined') ? $.extend(true, {}, musicBufferCross) : null,
+	picture: (typeof musicPicture != 'undefined') ? $.extend(true, {}, musicPicture) : null,
+	subtitle: (typeof musicSubtitle != 'undefined') ? $.extend(true, {}, musicSubtitle) : null
+};
+
+// Every close path ends here (the shell's own close button runs its handler too).
+// A slot whose .wind has left the document is a closed player: stop its element,
+// clocks and source nodes, and leave every other Music window alone.
+function musicWindowTeardown() {
+	var ids = [];
+	for (var k in musicWindows) {
+		if (Object.prototype.hasOwnProperty.call(musicWindows, k)) { ids.push(k); }
+	}
+	for (var i = 0; i < ids.length; i++) {
+		var slot = musicWindows[ids[i]];
+		var wind = slot && slot.wind;
+		if (!wind || !document.documentElement.contains(wind)) { musicWindowStopPlayer(ids[i]); }
+	}
+	var $left = $('.wind[app="music"]').last();
+	if ($left.length) { musicWindowBind($left.attr('id')); }
+	musicKeepalive(musicWindowAnyPlaying());
+	if (!$('.wind[app="music"]').length) {
+		try { musicAudioClose(); } catch (e) {}
+	}
+}
+if (window.jawnosAppTeardown) { window.jawnosAppTeardown['music'] = musicWindowTeardown; }
 
 
 

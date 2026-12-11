@@ -29,9 +29,9 @@ my $tick = read_file("$root/templates/apps/video/script.html.ep");
 # --- the chrome readout is painted from the always-on bar tick ---------------
 like($js, qr/function musicProgressReadoutPaint\(clock, duration\)/,
 	'the readout has its own paint function');
-like($js, qr/\$\('#elapsed_progress'\)\.text\(numeral\(cursor\)\.format\('00:00:00'\)\);/,
+like($js, qr/mse_pick\('#elapsed_progress'\)\.text\(numeral\(cursor\)\.format\('00:00:00'\)\);/,
 	'it writes the elapsed second');
-like($js, qr/\$\('#total_progress'\)\.text\(numeral\(total\)\.format\('00:00:00'\)\);/,
+like($js, qr/mse_pick\('#total_progress'\)\.text\(numeral\(total\)\.format\('00:00:00'\)\);/,
 	'it writes the total');
 like($js, qr/if \(typeof musicRemoteTarget == 'function' && musicRemoteTarget\(\)\) \{ return; \}/,
 	'a remote-controlled player keeps its own peer-painted clock');

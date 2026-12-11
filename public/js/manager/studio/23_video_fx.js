@@ -1,3 +1,9 @@
+// A part loaded alone by a focused harness has no studio.js window helpers.
+// Fall back to the document so one window still works; in the bundle studio.js
+// defines the window-scoped versions before any part runs.
+if (typeof studioDom !== 'function') { var studioDom = function (selector) { return $(selector); }; }
+if (typeof studioEl !== 'function') { var studioEl = function (id) { return document.getElementById(id); }; }
+
 // ---- video FX ---------------------------------------------------------------
 // The Video panel's geometry, colour and enhancement rack. The controls are built here, into
 // the empty #studio_video_fx container, so the panel markup stays structure-only.
@@ -201,7 +207,7 @@ function studioVideoFxLoad(ch) {
 	studioVideoFxState = studioVideoFxStateFor(key);
 	if (!studioVideoFxBuilt || typeof $ !== 'function') { return true; }
 	var state = studioVideoFxState;
-	var chain = $('#studio_video_fx_chain');
+	var chain = studioDom('#studio_video_fx_chain');
 	$.each(state.order, function (_, name) {
 		var card = chain.children('[data-fx-pedal="' + name + '"]');
 		if (card.length) { chain.append(card); }
@@ -210,10 +216,10 @@ function studioVideoFxLoad(ch) {
 	$.each(spec, function (_, item) {
 		var name = item.name;
 		var enabled = !!state.enabled[name];
-		var toggle = $('#studio_video_fx_' + name + '_enabled');
+		var toggle = studioDom('#studio_video_fx_' + name + '_enabled');
 		if (toggle.length) { toggle.prop('checked', enabled); }
 		$.each(item.controls || [], function (_, control) {
-			var input = $('#studio_video_fx_' + name + '_' + control.key);
+			var input = studioDom('#studio_video_fx_' + name + '_' + control.key);
 			if (input.length) { input.val(state.values[name][control.key]); }
 		});
 		// An always-on pedal (Enhance, Wipe edge) has no switch, so its fields
@@ -824,10 +830,10 @@ function studioVideoFxBrowserMonitors() {
 		return monitors;
 	}
 	if (!document.getElementById) { return monitors; }
-	var plain = document.getElementById('studio_video_monitor');
+	var plain = studioEl('studio_video_monitor');
 	if (plain) { monitors.push(plain); }
 	for (var ch = 1; ch <= 32; ch++) {
-		var node = document.getElementById('studio_video_monitor_' + ch);
+		var node = studioEl('studio_video_monitor_' + ch);
 		if (node) { monitors.push(node); }
 	}
 	return monitors;
@@ -1219,7 +1225,7 @@ function studioVideoFxBuildOp(section, item, reorderable) {
 // knobs, selects, LED and stomp stay clickable.
 function studioVideoFxInitSortable() {
 	if (typeof $ !== 'function') { return; }
-	var chain = $('#studio_video_fx_chain');
+	var chain = studioDom('#studio_video_fx_chain');
 	if (!chain.length || typeof chain.sortable !== 'function' || chain.hasClass('ui-sortable')) { return; }
 	var dropped = false;
 	var settle = function () {
@@ -1253,7 +1259,7 @@ function studioVideoFxInitSortable() {
 function studioVideoFxBuild() {
 	if (studioVideoFxBuilt) { return true; }
 	if (typeof document === 'undefined' || !document.getElementById) { return false; }
-	var host = document.getElementById('studio_video_fx');
+	var host = studioEl('studio_video_fx');
 	if (!host) { return false; }
 	studioVideoFxBuilt = true;
 	if (host.setAttribute) { host.setAttribute('aria-hidden', 'false'); }
@@ -1305,14 +1311,14 @@ function studioVideoFxBuild() {
 function studioVideoFxStatus(text) {
 	studioVideoFxLastStatus = text || '';
 	if (typeof $ === 'function') {
-		var status = $('#studio_video_status');
+		var status = studioDom('#studio_video_status');
 		if (status.length) { status.text(studioVideoFxLastStatus); }
 	}
 }
 
 function studioVideoFxSelectedSource() {
 	if (typeof $ !== 'function') { return null; }
-	var button = $('#studio_video_sources .studio_video_source_selected');
+	var button = studioDom('#studio_video_sources .studio_video_source_selected');
 	if (!button.length) { return null; }
 	var kind = String(button.attr('data-video-kind') || '');
 	if (kind === 'test' || kind === 'music') { return { kind: kind }; }

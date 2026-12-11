@@ -1,3 +1,9 @@
+// A part loaded alone by a focused harness has no studio.js window helpers.
+// Fall back to the document so one window still works; in the bundle studio.js
+// defines the window-scoped versions before any part runs.
+if (typeof studioDom !== 'function') { var studioDom = function (selector) { return $(selector); }; }
+if (typeof studioEl !== 'function') { var studioEl = function (id) { return document.getElementById(id); }; }
+
 // ===========================================================================
 // Bounce: print a take, or a selected span, through the channel's Out pedals
 // ===========================================================================
@@ -25,8 +31,8 @@ function studioBounceText(text) {
 // The selection bar is the timeline's own status line; the mix exporter has the
 // other live one. Write the first that is on the page.
 function studioBounceStatus(text) {
-	var el = $('#studio_selection_label');
-	if (!el.length) { el = $('#studio_export_state'); }
+	var el = studioDom('#studio_selection_label');
+	if (!el.length) { el = studioDom('#studio_export_state'); }
 	if (el.length) { el.text(text || ''); }
 }
 
@@ -47,13 +53,13 @@ function studioVideoBounceStatusText() {
 }
 function studioVideoBounceRenderStatus() {
 	var text = studioVideoBounceStatusText();
-	var status = document.getElementById('studio_video_bounce_status');
+	var status = studioEl('studio_video_bounce_status');
 	if (status) { status.textContent = text; }
 	studioBounceStatus(text);
 }
 function studioVideoBounceProgress(percent, text, remaining) {
 	var value = Math.max(0, Math.min(100, Math.round(percent)));
-	var bar = document.getElementById('studio_video_bounce_progress');
+	var bar = studioEl('studio_video_bounce_progress');
 	if (bar) { bar.hidden = false; bar.value = value; }
 	studioVideoBouncePhase = text || '';
 	studioVideoBounceRemaining = (remaining === undefined || remaining === null) ? null : Math.max(0, remaining);
@@ -70,16 +76,16 @@ async function studioVideoBounceAfterMux(result) {
 function studioVideoBounceProgressDone(text) {
 	studioVideoBounceProgress(100, text, null);
 	setTimeout(function () {
-		var bar = document.getElementById('studio_video_bounce_progress');
+		var bar = studioEl('studio_video_bounce_progress');
 		if (bar) { bar.hidden = true; bar.value = 0; }
 	}, 1500);
 }
 function studioVideoBounceProgressFail(text) {
-	var bar = document.getElementById('studio_video_bounce_progress');
+	var bar = studioEl('studio_video_bounce_progress');
 	if (bar) { bar.value = 0; bar.hidden = true; }
-	if (typeof $ === 'function') { $('#studio_video_bounce_cancel').hide().prop('disabled', false); }
+	if (typeof $ === 'function') { studioDom('#studio_video_bounce_cancel').hide().prop('disabled', false); }
 	if (text) {
-		var status = document.getElementById('studio_video_bounce_status');
+		var status = studioEl('studio_video_bounce_status');
 		if (status) { status.textContent = text; }
 		studioBounceStatus(text);
 	}
@@ -88,9 +94,9 @@ function studioVideoBounceBusyRender(on) {
 	studioVideoBounceActive = !!on;
 	if (on) { studioVideoBounceCancel = false; }
 	if (typeof $ !== 'function') { return; }
-	var button = $('#studio_video_bounce');
+	var button = studioDom('#studio_video_bounce');
 	if (button.length) { button.prop('disabled', !!on).attr('aria-busy', on ? 'true' : 'false'); }
-	var cancel = $('#studio_video_bounce_cancel, #studio_selection_bounce_cancel');
+	var cancel = studioDom('#studio_video_bounce_cancel, #studio_selection_bounce_cancel');
 	if (cancel.length) {
 		cancel.prop('disabled', false);
 		if (on) { cancel.show(); } else { cancel.hide(); }
@@ -113,7 +119,7 @@ function studioVideoBounceCancelRequest() {
 	studioVideoBouncePhase = studioBounceText('Cancelling the bounce\u2026');
 	studioVideoBounceRemaining = null;
 	studioVideoBounceRenderStatus();
-	if (typeof $ === 'function') { $('#studio_video_bounce_cancel').prop('disabled', true); }
+	if (typeof $ === 'function') { studioDom('#studio_video_bounce_cancel').prop('disabled', true); }
 }
 function studioVideoBounceCheckCancel() {
 	if (!studioVideoBounceCancel) { return; }
@@ -300,7 +306,7 @@ async function studioBounceEngineAbort(job, path) {
 
 function studioBounceEngineCancelRender(on) {
 	if (typeof $ !== 'function') { return; }
-	var button = $('#studio_selection_bounce_cancel');
+	var button = studioDom('#studio_selection_bounce_cancel');
 	if (!button.length) { return; }
 	button.prop('disabled', false);
 	if (on) { button.show(); } else { button.hide(); }
@@ -772,7 +778,7 @@ function studioVideoBounceStore(ch, clipStart, span, result, clearAll) {
 	el.className = 'studio_video';
 	el.style.display = 'none';
 	el.preload = 'auto';
-	$('#studio_track_container').append(el);
+	studioDom('#studio_track_container').append(el);
 	m.media.out.push({
 		uuid: null,
 		startTime: clipStart,
@@ -815,8 +821,8 @@ async function studioVideoBounceCleanup(src) {
 // Print [start, end] of one video take: the audio through the Out chain, the
 // picture through the video board, then muxed by the manager into one take.
 async function studioVideoBounceTake(ch, take, start, end) {
-	var label = $('#studio_selection_label');
-	if (!label.length) { label = $('#studio_export_state'); }
+	var label = studioDom('#studio_selection_label');
+	if (!label.length) { label = studioDom('#studio_export_state'); }
 	var prior = label.length ? label.text() : '';
 	if (studioVideoBounceBusy) {
 		studioBounceStatus(studioBounceText('A video bounce is already running.'));
@@ -916,8 +922,8 @@ async function studioVideoBounceTake(ch, take, start, end) {
 // records each raw run, then joins printed and recorded runs without a second
 // encode.
 async function studioVideoBounceRange(ch, start, end) {
-	var label = $('#studio_selection_label');
-	if (!label.length) { label = $('#studio_export_state'); }
+	var label = studioDom('#studio_selection_label');
+	if (!label.length) { label = studioDom('#studio_export_state'); }
 	var prior = label.length ? label.text() : '';
 	if (studioVideoBounceBusy) {
 		studioBounceStatus(studioBounceText('A video bounce is already running.'));
@@ -1306,7 +1312,7 @@ async function studioBounceSelection(start, end, channels) {
 		el.className = 'studio_video';
 		el.style.display = 'none';
 		el.preload = 'auto';
-		$('#studio_track_container').append(el);
+		studioDom('#studio_track_container').append(el);
 
 		var printed = {
 			uuid: null,

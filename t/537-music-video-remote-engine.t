@@ -272,7 +272,7 @@ my @ui_contract = (
 	[ $js,    qr/remote_engine: 0/,                                 'the player state defaults to the pump' ],
 	[ $js,    qr/v\.remote_engine/,                                 'the setting is read back' ],
 	[ $js,    qr/remote_engine: music_video\.remote_engine \? 1 : 0/, 'the choice is saved as 1 or 0' ],
-	[ $js,    qr/\$\('#music_video_remote_engine'\)\.val/,          'the control is painted from the state' ],
+	[ $js,    qr/musicPick\('#music_video_remote_engine'\)\.val/,          'the control is painted from the state' ],
 	[ $js,    qr/on\('change', '#music_video_remote_engine'/,       'a change restarts the remote producer' ],
 	[ $help,  qr/Remote picture choice/,                            'the help topic names the choice' ],
 );

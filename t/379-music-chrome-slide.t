@@ -50,11 +50,11 @@ like($css, qr/\@media \(prefers-reduced-motion: reduce\) \{\s*#music #interface,
 like($js, qr/function musicChromeShow\(el\)/, 'music.js has a show helper');
 like($js, qr/function musicChromeHide\(el\)/, 'and a hide helper');
 like($js, qr/el\.addClass\('music_chrome_hidden'\)\.show\(\);/, 'a first reveal starts off the edge');
-like($js, qr/musicChromeHide\(\$\('#interface'\)\);/, 'entering the theatre hides the interface by the class');
+like($js, qr/musicChromeHide\(musicPick\('#interface'\)\);/, 'entering the theatre hides the interface by the class');
 unlike($js, qr/\$\('#interface'\)\.hide\(\);/, 'it no longer drops the interface out of the layout');
-like($js, qr/musicChromeShow\(\$\('#interface'\)\);/, 'leaving the theatre shows the interface by the class');
+like($js, qr/musicChromeShow\(musicPick\('#interface'\)\);/, 'leaving the theatre shows the interface by the class');
 unlike($js, qr/\$\('#interface'\)\.show\(\);/, 'it no longer restores the interface with display alone');
-like($js, qr/musicChromeShow\(\$\('#music \.media_controls\.music_player_bar'\)\);/, 'leaving also restores the player bar');
+like($js, qr/musicChromeShow\(musicPick\('#music \.media_controls\.music_player_bar'\)\);/, 'leaving also restores the player bar');
 like($js, qr/shell\.find\('#interface, \.media_controls\.music_player_bar'\)\.removeClass\('music_chrome_hidden'\)/,
 	'the cached shell does not keep a runtime-hidden bar');
 
@@ -65,7 +65,7 @@ like($js, qr/\$\(document\)\.on\('mousemove touchstart pointerdown', '#music'/,
 	'the window brings its bars back on a real move or tap');
 unlike($js, qr/\$\(document\)\.on\('mousemove mouseenter touchstart pointerdown', '#music'/,
 	'but not on a mouseenter the sliding bars can raise by themselves');
-like($js, qr/musicChromeShow\(\$\('#music \.media_controls\.music_player_bar'\)\);/,
+like($js, qr/musicChromeShow\(musicPick\('#music \.media_controls\.music_player_bar'\)\);/,
 	'including the player bar over the album artwork');
 like($css, qr/#music \.media_controls\.music_player_bar \{ z-index: 16; \}/,
 	'the bar rides above the picture');
@@ -103,7 +103,7 @@ like($video, qr/vidOn\('mousemove', '#<%=\s*\$id\s*%>/,
 	'the include reveals on a real pointer move');
 unlike($video, qr/vidOn\('mousemove mouseenter'/,
 	'not on the mouseenter the sliding bars raise at the picture');
-like($js, qr/\$\('#video'\)\.trigger\('mousemove'\)/,
+like($js, qr/musicPick\('#video'\)\.trigger\('mousemove'\)/,
 	'the window init asks for that move too');
 like($video, qr/controls\.hasClass\('music_chrome_hidden'\) \|\| !controls\.is\(':visible'\)/,
 	'the include asks the class (or a real display hide)');
@@ -125,9 +125,9 @@ my ($theatre_off) = $js =~ /(function theatreModeOff\(\)\s*\{.*?\n\})/s;
 ok(defined $theatre_off, 'theatreModeOff is found');
 like($theatre_off || '', qr/if \(!musicPictureBig\(\)\) \{/,
 	'theatreModeOff only brings the bars back for an ordinary picture');
-like($theatre_off || '', qr/if \(!musicPictureBig\(\)\) \{[\s\S]*?musicChromeShow\(\$\('#interface'\)\);/, 
+like($theatre_off || '', qr/if \(!musicPictureBig\(\)\) \{[\s\S]*?musicChromeShow\(musicPick\('#interface'\)\);/,
 	'guarding the interface it shows');
-like($theatre_off || '', qr/if \(!musicPictureBig\(\)\) \{[\s\S]*?musicChromeShow\(\$\('#music \.media_controls\.music_player_bar'\)\);/, 
+like($theatre_off || '', qr/if \(!musicPictureBig\(\)\) \{[\s\S]*?musicChromeShow\(musicPick\('#music \.media_controls\.music_player_bar'\)\);/,
 	'and the player bar');
 like($theatre_off || '', qr/musicChromeArm\(\);/, 'and always arms the idle timer before returning');
 
@@ -174,12 +174,12 @@ like($video, qr/if \(idle &&  \$\(v\)\.attr\('id'\) != '<%= \$miss %>_controls'\
 # them off the edges.
 my ($off) = $js =~ /(function musicFullscreenOff\(\)\s*\{.*?\n\})/s;
 ok(defined $off, 'musicFullscreenOff is found');
-like($off || '', qr/musicChromeShow\(\$\('#interface'\)\);/, 'leaving full screen shows the interface');
-like($off || '', qr/musicChromeShow\(\$\('#music \.media_controls\.music_player_bar'\)\);/, 'and the player bar');
+like($off || '', qr/musicChromeShow\(musicPick\('#interface'\)\);/, 'leaving full screen shows the interface');
+like($off || '', qr/musicChromeShow\(musicPick\('#music \.media_controls\.music_player_bar'\)\);/, 'and the player bar');
 my ($change) = $js =~ /(\$\(document\)\.on\('fullscreenchange webkitfullscreenchange'.*?\n\}\);)/s;
 ok(defined $change, 'the fullscreenchange handler is found');
-like($change || '', qr/else if \(musicWasFullscreen\)[\s\S]*?musicChromeShow\(\$\('#interface'\)\);/, 'a real leave shows the interface');
-like($change || '', qr/else if \(musicWasFullscreen\)[\s\S]*?musicChromeShow\(\$\('#music \.media_controls\.music_player_bar'\)\);/, 'and the player bar');
+like($change || '', qr/else if \(musicWasFullscreen\)[\s\S]*?musicChromeShow\(musicPick\('#interface'\)\);/, 'a real leave shows the interface');
+like($change || '', qr/else if \(musicWasFullscreen\)[\s\S]*?musicChromeShow\(musicPick\('#music \.media_controls\.music_player_bar'\)\);/, 'and the player bar');
 
 # The library is hidden in full screen even though a track play can leave an
 # inline display:block on it; the inline style would otherwise win.

@@ -42,7 +42,7 @@ like($music_page, qr/intro_mode="<%= \$crate->\{'settings'\}->\{'intro_mode'\} \
 # --- the player's mode gate and seeks ---------------------------------------
 my $js = read_file("$root/public/js/music.js");
 like($js, qr/function musicIntroMode\(\)/, 'the mode is read live');
-like($js, qr/select\.value : \(\$\('#music'\)\.attr\('intro_mode'\)/,
+like($js, qr/select\.value : \(musicPick\('#music'\)\.attr\('intro_mode'\)/,
 	'the select falls back to the player attribute');
 like($js, qr/settingSetter\(\{ app: 'music', setting: 'intro_mode', value: mode \}\)/,
 	'the choice is saved as the music intro_mode setting');

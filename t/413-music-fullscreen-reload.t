@@ -31,7 +31,7 @@ my ($saver) = $music =~ /(function playerCacheSaver\(type, force\)\s*\{.*?\n\})/
 ok(defined $saver, 'playerCacheSaver is found');
 like($saver // '', qr/fullscreen: musicFullscreenIntent \? 1 : 0/,
 	'the player cache carries the full-screen choice');
-like($saver // '', qr/theatre_mode: \$\('#video'\)\.attr\('theatre_mode'\)/,
+like($saver // '', qr/theatre_mode: musicPick\('#video'\)\.attr\('theatre_mode'\)/,
 	'beside the theatre choice it already carried');
 unlike($saver // '', qr/fullscreen: *document\.fullscreenElement/,
 	'not the live element, which a reload has already cleared');
@@ -81,7 +81,7 @@ like($on // '', qr/musicPicturePlace\(\);/, 'the picture takes the big style');
 like($on // '', qr/musicChaptersRefresh\(\);/, 'and the chapter row comes with it');
 like($on // '', qr/musicChromeArm\(\);/, 'the bars can slide away again');
 like($on // '', qr/musicVisualSelectSize\(\);/, 'the visualizations become a list');
-like($on // '', qr/musicChromeShow\(\$\('#music \.media_controls\.music_player_bar'\)\);/, 'and start in reach');
+like($on // '', qr/musicChromeShow\(musicPick\('#music \.media_controls\.music_player_bar'\)\);/, 'and start in reach');
 
 my ($off) = $music =~ /(function musicFullscreenOff\(\)\s*\{.*?\n\})/s;
 ok(defined $off, 'musicFullscreenOff is found');
@@ -123,7 +123,7 @@ like($change // '', qr/musicFullscreenRestoreDisarm\(\)/, 'the top layer disarms
 like($change // '', qr/removeClass\('music_fullscreen'\)/, 'the real fullscreen supplies the same dress');
 like($change // '', qr/musicFullscreenIntent = true/, 'and remembers it');
 like($change // '', qr/musicVisualSelectSize\(\);/, 'and sizes the visualizer list');
-like($change // '', qr/musicChromeShow\(\$\('#music \.media_controls\.music_player_bar'\)\);/, 'the real fullscreen starts with the bar in reach');
+like($change // '', qr/musicChromeShow\(musicPick\('#music \.media_controls\.music_player_bar'\)\);/, 'the real fullscreen starts with the bar in reach');
 
 # --- the player toggle promotes and exits honestly --------------------------
 my ($player_fs) = $music =~ /(function musicPlayerFullscreen\(force\)\s*\{.*?\n\})/s;

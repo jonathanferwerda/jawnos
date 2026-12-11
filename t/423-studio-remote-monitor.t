@@ -88,7 +88,7 @@ like($layout, qr/reply\.current/, 'selecting the remembered output');
 like($layout, qr{url: '/manager/studio/remote_device'}, 'a choice posts to remote_device');
 like($layout, qr/data: \{ target: target, id: String\(id\) \}/, 'with the target and the device id');
 like($layout, qr/function studioRemoteMonitorPick\(id\)/, 'one picker sends the write');
-like($layout, qr/\$\('#studio_remote_monitor'\)\.prop\('disabled', !show\)/,
+like($layout, qr/studioDom\('#studio_remote_monitor'\)\.prop\('disabled', !show\)/,
 	'the select is disabled while this machine is chosen');
 like($layout, qr/\.attr\('hidden', 'hidden'\)/, 'and the group is hidden with it');
 like($layout, qr/studioRemoteMonitorLoad\(\);\s*\n\s*studioRemotePollStart\(\);/,

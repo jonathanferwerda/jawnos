@@ -14,9 +14,9 @@
 // deck (Import PPTX, 11_pptx.js) and a deck exports back to .pptx here;
 // macro and legacy files stay preview-only.
 
-var officeSlidesEdit = null; // {uuid, version, title, model, activeSlide, dirty, saving, queued, queuedDirty, conflict, dirtySince, saveTimer, presenting, markerOpen, markerCache, markerLoaded}
-var officeSlidesVariables = { list: [], tokens: {} };
-var officeSlidesPendingSaveCallbacks = [];
+// officeSlidesEdit, officeSlidesVariables and
+// officeSlidesPendingSaveCallbacks are per window accessors from office.js:
+// each Office window owns its Slides editor and its dirty state.
 
 // --- pure model helpers (pinned by t/office-slides.t) -------------------------
 
@@ -723,9 +723,9 @@ function officeSlidesLoadDocument(uuid, onDone) {
 			if (typeof officeFetchVariables == 'function') {
 				var loadedUuid = officeSlidesEdit.uuid;
 				officeFetchVariables(loadedUuid, function(vars) {
-					officeSlidesVariables = vars;
+					officeWindowBind(win);
 					if (officeSlidesEdit && officeSlidesEdit.uuid === loadedUuid) {
-						officeWindowBind(win);
+						officeSlidesVariables = vars;
 						officeSlidesRender();
 					}
 				});
@@ -907,6 +907,7 @@ function officeSlidesPreview(file, win) {
 							dataType: 'json',
 							data: data,
 							success: function(response) {
+								officeWindowBind(w);
 								if (!response || response.status !== 'ok') {
 									officeStatus((response && response.error) || jawnosT('The presentation could not be imported.'), true);
 									return;
@@ -933,6 +934,7 @@ function officeSlidesPreview(file, win) {
 								});
 							},
 							error: function(xhr) {
+								officeWindowBind(w);
 								var message = (xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The presentation could not be imported.');
 								officeStatus(message, true);
 							}
@@ -1479,6 +1481,7 @@ function officeSlidesRenderStage(stageWrap, editable) {
 	stageWrap.appendChild(canvas);
 	if (typeof officeAttachPinchZoom == 'function') {
 		officeAttachPinchZoom(stageWrap, function(factor) {
+			officeWindowBind(stageWrap);
 			var live = officeSlidesEdit;
 			if (!live) { return; }
 			var z = Math.max(0.4, Math.min(3, (live.zoom || 1) * factor));
@@ -1547,6 +1550,7 @@ function officeSlidesMarkerPaint() {
 // saved sessions (session uuid + thumbnail). Either inserts by reference.
 function officeSlidesMarkerLoad() {
 	var state = officeSlidesEdit;
+	var win = officeWindowResolve();
 	if (!state) { return; }
 	if (state.markerLoaded) { officeSlidesMarkerPaint(); return; }
 	var list = [];
@@ -1554,6 +1558,7 @@ function officeSlidesMarkerLoad() {
 	var finish = function() {
 		pending--;
 		if (pending > 0) { return; }
+		officeWindowBind(win);
 		var live = officeSlidesEdit;
 		if (!live) { return; }
 		live.markerCache = list;
@@ -2328,6 +2333,7 @@ function officeSlidesClearSaveTimer(state) {
 
 function officeSlidesScheduleSave() {
 	var state = officeSlidesEdit;
+	var win = officeWindowResolve();
 	if (!state || state.conflict || state.saving || !state.dirty) { return; }
 	officeSlidesClearSaveTimer(state);
 	if (state.dirtySince && Date.now() - state.dirtySince >= 10000) {
@@ -2335,6 +2341,7 @@ function officeSlidesScheduleSave() {
 		return;
 	}
 	state.saveTimer = setTimeout(function() {
+		officeWindowBind(win);
 		if (officeSlidesEdit === state) {
 			state.saveTimer = null;
 			officeSlidesSave(false);
@@ -2389,6 +2396,7 @@ function officeSlidesSave(manual, onDone) {
 	if (manual === undefined) { manual = true; }
 	var done = (typeof onDone == 'function') ? onDone : function() {};
 	var state = officeSlidesEdit;
+	var win = officeWindowResolve();
 	if (!state) { done(false); return; }
 	if (state.conflict) { done(false); return; }
 	if (state.saving) {
@@ -2397,6 +2405,7 @@ function officeSlidesSave(manual, onDone) {
 		return;
 	}
 	if (!manual && !state.dirty) { done(true); return; }
+	officeAdoptSavedHead(state);
 	var callbacks = officeSlidesPendingSaveCallbacks;
 	officeSlidesPendingSaveCallbacks = [];
 	callbacks.push(done);
@@ -2430,6 +2439,7 @@ function officeSlidesSave(manual, onDone) {
 			summary: 'slides save'
 		},
 		success: function(response) {
+			officeWindowBind(win);
 			if (officeSlidesEdit !== state) {
 				officeSlidesCallSaveCallbacks(callbacks.concat(officeSlidesPendingSaveCallbacks), false);
 				officeSlidesPendingSaveCallbacks = [];
@@ -2448,6 +2458,7 @@ function officeSlidesSave(manual, onDone) {
 				return;
 			}
 			state.version = response.version !== undefined ? response.version : state.version;
+			officeNoteSavedHead(state, state.version);
 			state.saving = false;
 			var queuedDirty = !!state.queuedDirty;
 			state.queued = false;
@@ -2468,6 +2479,7 @@ function officeSlidesSave(manual, onDone) {
 			}
 		},
 		error: function(xhr) {
+			officeWindowBind(win);
 			if (officeSlidesEdit !== state) {
 				officeSlidesCallSaveCallbacks(callbacks.concat(officeSlidesPendingSaveCallbacks), false);
 				officeSlidesPendingSaveCallbacks = [];
@@ -2630,9 +2642,11 @@ function officeSlidesSetExporting(on) {
 
 function officeSlidesExportPptx() {
 	var state = officeSlidesEdit;
+	var win = officeWindowResolve();
 	if (!state || state.exporting) { return; }
 	officeSlidesSetExporting(true);
 	officeSlidesBuildPptxBytes(function(bytes, report) {
+		officeWindowBind(win);
 		officeSlidesSetExporting(false);
 		if (!bytes) { return; }
 		var blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' });
@@ -2649,9 +2663,11 @@ function officeSlidesExportPptx() {
 
 function officeSlidesAttachEmail() {
 	var state = officeSlidesEdit;
+	var win = officeWindowResolve();
 	if (!state || state.exporting) { return; }
 	officeSlidesSetExporting(true);
 	officeSlidesBuildPptxBytes(function(bytes, report) {
+		officeWindowBind(win);
 		if (!bytes) {
 			officeSlidesSetExporting(false);
 			return;
@@ -2680,6 +2696,7 @@ function officeSlidesAttachEmail() {
 			processData: false,
 			contentType: false,
 			success: function(response) {
+				officeWindowBind(win);
 				var fileUuid = '';
 				try {
 					var entries = (response && response.file) ? JSON.parse(response.file) : [];
@@ -2723,6 +2740,7 @@ function officeSlidesAttachEmail() {
 				});
 			},
 			error: function(xhr) {
+				officeWindowBind(win);
 				officeStatus((xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The presentation could not be attached to an email.'), true);
 				officeSlidesSetExporting(false);
 			}

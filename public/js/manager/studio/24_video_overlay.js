@@ -1,3 +1,9 @@
+// A part loaded alone by a focused harness has no studio.js window helpers.
+// Fall back to the document so one window still works; in the bundle studio.js
+// defines the window-scoped versions before any part runs.
+if (typeof studioDom !== 'function') { var studioDom = function (selector) { return $(selector); }; }
+if (typeof studioEl !== 'function') { var studioEl = function (id) { return document.getElementById(id); }; }
+
 // ---- video overlay ----------------------------------------------------------
 // The Video panel's text, icon and Marker overlay. The controls are built here
 // into the empty #studio_video_overlay container, so the markup stays empty.
@@ -472,7 +478,7 @@ function studioVideoOverlayInput(id, type, value, attrs) {
 }
 
 function studioVideoOverlayBuild() {
-	var rack = $('#studio_video_overlay');
+	var rack = studioDom('#studio_video_overlay');
 	if (!rack.length || rack.data('studioOverlayBuilt')) { return; }
 	rack.data('studioOverlayBuilt', true);
 	rack.attr('aria-hidden', 'false');
@@ -566,13 +572,13 @@ function studioVideoOverlayBuild() {
 		.text(''));
 	rack.append(markerUrlRow);
 
-	$('#studio_overlay_marker').on('change', function () {
+	studioDom('#studio_overlay_marker').on('change', function () {
 		studioVideoOverlayMarkerLoad($(this).val());
 	});
-	$('#studio_overlay_marker_url').on('change', function () {
+	studioDom('#studio_overlay_marker_url').on('change', function () {
 		studioVideoOverlayMarkerLoad($(this).val());
 	});
-	$('#studio_overlay_marker_refresh').on('click', function (e) {
+	studioDom('#studio_overlay_marker_refresh').on('click', function (e) {
 		e.preventDefault();
 		studioVideoOverlayGalleryLoad();
 	});

@@ -163,7 +163,7 @@ like($command, qr/studioRemoteCommand\('pedal', \$\.extend\(\{ action: action \}
 
 # --- the controller is editable; only the badge class is read-only ----------
 my $read_only = body($pedals, 'studioBoardReadOnly');
-like($read_only, qr/^\s*return \$\('#pedalboard'\)\.hasClass\('studio_board_readonly'\);\s*$/m,
+like($read_only, qr/^\s*return studioDom\('#pedalboard'\)\.hasClass\('studio_board_readonly'\);\s*$/m,
 	'the guard is only the badge class');
 unlike($read_only, qr/studioRemoteTarget/,
 	'a controller is no longer read-only');

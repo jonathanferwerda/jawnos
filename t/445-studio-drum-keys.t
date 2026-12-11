@@ -59,7 +59,7 @@ like($drums, qr/studioDrumsSaver\(\);/,
 	'and the chart is saved');
 
 # --- the key handler and its guard -----------------------------------------
-like($drums, qr/\$\('#studio_drums'\)\.length\) \{ return; \}/,
+like($drums, qr/studioDom\('#studio_drums'\)\.length\) \{ return; \}/,
 	'the arrows need the drums panel');
 like($drums, qr/if \(!studioDrums\.gridFocus \|\| studioDrums\.learn \|\| studioDrumsTyping\(\)\) \{ return; \}/,
 	'typing and key-learning keep every arrow to themselves');

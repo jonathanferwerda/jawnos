@@ -23,24 +23,111 @@
 
 var officeVendor = { writer: '', sheet: '', pdf: '', pdflib: '', zip: '' };
 var officeVendorWait = { writer: [], sheet: [], pdf: [], pdflib: [], zip: [] };
-var officeSelected = null;
-var officeSurfaceFilter = '';
-var officeAppointmentUuid = '';
 
-// One Office window, one view slot: the document it selected, the surface tab
-// filtering its file list, and the appointment it was opened for. The document
-// bytes, the vendor libraries and the save routes stay shared - the house has
-// one record of a document, and one editor session is live across the page at a
-// time (a switch flushes the one in the window being left).
+// One Office window, one editing session. Each .wind[app="office_app"] owns the
+// document it opened, the surface on screen, its editor instance (grid, Writer,
+// Slides or PDF) with that editor's dirty/save state, and the mounts inside its
+// own window. Binding a window switches which session the bare names below mean;
+// it never flushes or closes the window being left, so two windows edit
+// independently.
 //
-// The slot is loaded into the globals above when a window becomes current, so
-// the many per-surface helpers keep reading the same names they always did.
+// The names the per-surface helpers have always used (officeSheetEdit,
+// officeWriterEdit, officeSlidesEdit, officePdf, officeSelected, ...) are
+// accessors into the current window's slot; the parts read and write them
+// directly.
+//
+// Stored document bytes, the vendor libraries and the save/export routes stay
+// shared: a save writes the record the window is editing, and two windows may
+// hold the same record (the last accepted save is the head).
 var officeWindows = {};
 var officeWindowCurrent = '';
 
+// In a browser this is the window itself; a test context may expose a separate
+// bare-global object, so prefer globalThis there.
+var officeGlobal = (typeof globalThis !== 'undefined') ? globalThis : window;
+
+// The head version another Office window on this page saved for a record. A
+// window about to save adopts it, so two windows editing one record behave as
+// last-save-wins rather than raising a same-page conflict. A save from another
+// device still comes back as a conflict (kept as a conflict revision).
+var officeSavedHeads = {};
+
 function officeNewWindowState() {
-	return { selected: null, surfaceFilter: '', appointmentUuid: '', replaceArmed: 0, scroll: 0, seeded: false };
+	var fresh = function() { return { list: [], cells: {}, tokens: {} }; };
+	return {
+		// where the window is looking
+		officeSelected: null,
+		officeSurfaceFilter: '',
+		officeAppointmentUuid: '',
+		officeReplaceArmed: 0,
+		seeded: false,
+		// the surface editor and its dirty/save state
+		officePdf: null,
+		officeSheetEdit: null,
+		officeSheetDocument: '',
+		officeSheetMode: 'preview',
+		officeSheetXlsxStyledCells: 0,
+		officeSheetVariables: fresh(),
+		officeSheetVariablesUuid: '',
+		officeGridWin: null,
+		officeGridFrame: 0,
+		officeGridPendingSaveCallbacks: [],
+		officeGridResetScroll: false,
+		officeGridClipboard: null,
+		officeGridContextMenuEl: null,
+		officeGridContextPointerHandler: null,
+		officeGridContextScrollHandler: null,
+		officeGridContextMenuCloseFn: null,
+		officeGridMouseDrag: null,
+		officeGridSuppressClickUntil: 0,
+		officeGridLastCellClick: null,
+		officeWriterEdit: null,
+		officeWriterEditing: null,
+		officeWriterPendingSaveCallbacks: [],
+		officeWriterZoom: 1,
+		officeWriterVariables: { list: [], tokens: {} },
+		officeSlidesEdit: null,
+		officeSlidesVariables: { list: [], tokens: {} },
+		officeSlidesPendingSaveCallbacks: []
+	};
 }
+
+// A session value with no current window (early load, or a callback whose window
+// has closed). It is never shared with a window slot.
+var officePageState = officeNewWindowState();
+
+function officeCurrentSlot() {
+	if (!officeWindowCurrent) { return null; }
+	return officeWindows[officeWindowCurrent] || null;
+}
+
+function officeSessionField(name) {
+	Object.defineProperty(officeGlobal, name, {
+		configurable: true,
+		enumerable: true,
+		get: function() {
+			var slot = officeCurrentSlot();
+			return slot ? slot[name] : officePageState[name];
+		},
+		set: function(value) {
+			var slot = officeCurrentSlot();
+			if (slot) { slot[name] = value; }
+			else { officePageState[name] = value; }
+		}
+	});
+}
+[ 'officeSelected', 'officeSurfaceFilter', 'officeAppointmentUuid', 'officeReplaceArmed',
+  'officePdf',
+  'officeSheetEdit', 'officeSheetDocument', 'officeSheetMode', 'officeSheetXlsxStyledCells',
+  'officeSheetVariables', 'officeSheetVariablesUuid',
+  'officeGridWin', 'officeGridFrame', 'officeGridPendingSaveCallbacks', 'officeGridResetScroll',
+  'officeGridClipboard', 'officeGridContextMenuEl', 'officeGridContextPointerHandler',
+  'officeGridContextScrollHandler', 'officeGridContextMenuCloseFn',
+  'officeGridMouseDrag', 'officeGridSuppressClickUntil', 'officeGridLastCellClick',
+  'officeWriterEdit', 'officeWriterEditing', 'officeWriterPendingSaveCallbacks',
+  'officeWriterZoom', 'officeWriterVariables',
+  'officeSlidesEdit', 'officeSlidesVariables', 'officeSlidesPendingSaveCallbacks'
+].forEach(officeSessionField);
 
 // Resolve the `.wind` a node lives in, or the window an id / timestamp names.
 function officeWind(el) {
@@ -91,77 +178,99 @@ function officeWindowResolve(el) {
 	return officeWindowNow();
 }
 
-function officeWindowStore(id) {
+// Seed a window's slot once from what the server rendered into it, so a freshly
+// opened window starts where the server put it instead of inheriting another
+// window's choice. Later binds leave the slot alone: the DOM it belongs to keeps
+// its scroll and its live editor.
+function officeWindowSeed(id, w) {
+	var slot = officeWindows[id];
+	if (!slot || slot.seeded) { return; }
+	slot.seeded = true;
+	var root = w.length ? $(w[0].querySelectorAll('#office')) : $();
+	if (root.length && root.attr('data-file')) {
+		slot.officeSelected = {
+			file: root.attr('data-file') || '',
+			type: root.attr('data-type') || '',
+			surface: root.attr('data-surface') || '',
+			name: root.attr('data-name') || '',
+			size: root.attr('data-size') || ''
+		};
+	}
+	else { slot.officeSelected = null; }
+	slot.officeSurfaceFilter = root.length ? (root.attr('data-start-surface') || '') : '';
+	slot.officeAppointmentUuid = '';
+}
+
+// Release one window's live session: its save timers, the grid's animation
+// frame and the PDF document. A close touches this slot only; the other windows
+// keep their editors, mounts and dirty state.
+function officeReleaseSlot(slot) {
+	if (!slot) { return; }
+	if (slot.officeSheetEdit && slot.officeSheetEdit.saveTimer) { clearTimeout(slot.officeSheetEdit.saveTimer); }
+	if (slot.officeWriterEdit && slot.officeWriterEdit.saveTimer) { clearTimeout(slot.officeWriterEdit.saveTimer); }
+	if (slot.officeSlidesEdit && slot.officeSlidesEdit.saveTimer) { clearTimeout(slot.officeSlidesEdit.saveTimer); }
+	if (slot.officeGridFrame) {
+		try { if (typeof cancelAnimationFrame == 'function') { cancelAnimationFrame(slot.officeGridFrame); } } catch (e) {}
+		try { clearTimeout(slot.officeGridFrame); } catch (e) {}
+		slot.officeGridFrame = 0;
+	}
+	if (typeof slot.officeGridContextMenuCloseFn == 'function') {
+		try { slot.officeGridContextMenuCloseFn(); } catch (e) {}
+	}
+	if (slot.officeGridContextMenuEl && slot.officeGridContextMenuEl.remove) {
+		try { slot.officeGridContextMenuEl.remove(); } catch (e) {}
+	}
+	if (typeof slot.officeGridContextPointerHandler == 'function') {
+		try { document.removeEventListener('pointerdown', slot.officeGridContextPointerHandler, true); } catch (e) {}
+	}
+	if (typeof slot.officeGridContextScrollHandler == 'function') {
+		try { window.removeEventListener('scroll', slot.officeGridContextScrollHandler, true); } catch (e) {}
+	}
+	if (slot.officePdf && slot.officePdf.pdf) {
+		try { slot.officePdf.pdf.destroy(); } catch (e) {}
+	}
+}
+
+function officeWindowTeardown(w) {
+	var node = (w && w.jquery) ? (w[0] || null) : ((w && w.nodeType) ? w : null);
+	if (!node) { return; }
+	var id = String(node.id || '');
 	if (!id) { return; }
 	var slot = officeWindows[id];
-	if (!slot) { slot = officeWindows[id] = officeNewWindowState(); }
-	slot.selected = officeSelected;
-	slot.surfaceFilter = officeSurfaceFilter;
-	slot.appointmentUuid = officeAppointmentUuid;
-	slot.replaceArmed = officeReplaceArmed;
-	var body = officePreviewBody();
-	slot.scroll = body.length ? (body.scrollTop() || 0) : (slot.scroll || 0);
-}
-
-// Load a window's saved view into the globals. The first time, its own rendered
-// attributes seed the slot, so a freshly opened window starts where the server
-// put it instead of inheriting another window's choice.
-function officeWindowLoad(id, w) {
-	var slot = officeWindows[id];
-	if (!slot) { slot = officeWindows[id] = officeNewWindowState(); }
-	if (!slot.seeded) {
-		slot.seeded = true;
-		var root = w.length ? $(w[0].querySelectorAll('#office')) : $();
-		if (root.length && root.attr('data-file')) {
-			slot.selected = {
-				file: root.attr('data-file') || '',
-				type: root.attr('data-type') || '',
-				surface: root.attr('data-surface') || '',
-				name: root.attr('data-name') || '',
-				size: root.attr('data-size') || ''
-			};
-		}
-		else { slot.selected = null; }
-		slot.surfaceFilter = root.length ? (root.attr('data-start-surface') || '') : '';
-		slot.appointmentUuid = '';
+	if (slot) { officeReleaseSlot(slot); }
+	delete officeWindows[id];
+	if (officeWindowCurrent === id) {
+		officeWindowCurrent = '';
+		officeCloseContextMenus();
 	}
-	officeSelected = slot.selected;
-	officeSurfaceFilter = slot.surfaceFilter;
-	officeAppointmentUuid = slot.appointmentUuid;
-	officeReplaceArmed = slot.replaceArmed || 0;
-	var body = officePreviewBody();
-	if (body.length) { body.scrollTop(slot.scroll || 0); }
 }
 
-// Leaving a window with a live surface closes that surface first (flushing a
-// dirty editor through its own save). Only one editor is live page-wide, so a
-// second window never drives the first one's DOM.
-function officeWindowDetachSurface() {
-	if (!officeWindowCurrent) { return; }
-	var live = false;
-	if (typeof officePdf != 'undefined' && officePdf) { live = true; }
-	if (typeof officeSheetEdit != 'undefined' && officeSheetEdit) { live = true; }
-	if (typeof officeWriterEdit != 'undefined' && officeWriterEdit) { live = true; }
-	if (typeof officeSlidesEdit != 'undefined' && officeSlidesEdit) { live = true; }
-	if (!live) { return; }
-	if (typeof officeFlushActiveEdits == 'function') { officeFlushActiveEdits(); }
-	if (typeof officePdfRelease == 'function') { officePdfRelease(); }
-	if (typeof officeGridClose == 'function') { officeGridClose(); }
-	if (typeof officeWriterClose == 'function') { officeWriterClose(); }
-	if (typeof officeSlidesClose == 'function') { officeSlidesClose(); }
-	officePreviewBody().empty();
+// A window removed without the close button (close-all, a workspace switch) is
+// released when anything next resolves a window.
+function officePruneWindows() {
+	Object.keys(officeWindows).forEach(function(id) {
+		if (document.getElementById(id)) { return; }
+		officeReleaseSlot(officeWindows[id]);
+		delete officeWindows[id];
+		if (officeWindowCurrent === id) { officeWindowCurrent = ''; }
+	});
 }
 
 // Make `el`'s window current. A call with no element keeps the current window
 // (or takes the one in front), so an AJAX callback lands where it started.
+// Switching only changes which slot the bare names point at: it never flushes,
+// closes or re-renders the window being left.
 function officeWindowBind(el) {
+	officePruneWindows();
 	var w = officeWindowResolve(el);
 	var id = w.length ? String(w.attr('id') || '') : '';
+	// A closed window's element still resolves through officeWind; never make
+	// one current again.
+	if (id && w[0] && w[0].isConnected === false) { id = ''; }
 	if (id && id !== officeWindowCurrent) {
-		officeWindowDetachSurface();
-		if (officeWindowCurrent) { officeWindowStore(officeWindowCurrent); }
 		officeWindowCurrent = id;
-		officeWindowLoad(id, w);
+		if (!officeWindows[id]) { officeWindows[id] = officeNewWindowState(); }
+		officeWindowSeed(id, w);
 	}
 	return w;
 }
@@ -189,12 +298,35 @@ function officeWindowIdFromHtml(html) {
 	return match ? match[1] : '';
 }
 
-// A delegated press anywhere in an Office window makes that window current
-// before the surface-specific handler runs (this listener is installed before
-// the split parts' handlers, which load after this file).
-$(document).on('mousedown click change input keydown focusin contextmenu', '.wind[app="office_app"]', function (e) {
-	officeWindowBind(e.target);
-});
+// A press anywhere in an Office window makes that window current before the
+// window's own handler runs. Capture phase is deliberate: a button's direct
+// click handler (Save, New, a sheet tab) runs before a bubbling listener would,
+// so a capture bind is what keeps a press in window B from acting on window A.
+// `wheel` is here because a trackpad pinch zooms through the target's handler;
+// scroll handlers bind their own element because scroll does not bubble.
+if (document && typeof document.addEventListener == 'function') {
+	['mousedown', 'pointerdown', 'touchstart', 'click', 'change', 'input', 'keydown', 'focusin', 'focusout', 'blur', 'paste', 'contextmenu', 'wheel', 'pointerup', 'mouseup'].forEach(function (type) {
+		document.addEventListener(type, function (e) {
+			var target = e.target;
+			if (!target || !target.closest) { return; }
+			var win = target.closest('.wind[app="office_app"]');
+			if (win) { officeWindowBind(win); }
+		}, true);
+	});
+}
+
+// The window layer removes the DOM; this releases only that window's session
+// (its timers, grid frame and PDF document). A capture listener runs before the
+// window's own close handler, so the slot is gone even when the close effect is
+// deferred. Closing one Office window leaves every other one live.
+if (document && typeof document.addEventListener == 'function') {
+	document.addEventListener('click', function (e) {
+		var target = e.target;
+		var button = (target && target.closest) ? target.closest('.wind[app="office_app"] .close_button') : null;
+		if (!button) { return; }
+		officeWindowTeardown($(button).closest('.wind[app="office_app"]'));
+	}, true);
+}
 
 // --- embedded image assets ---------------------------------------------------
 // An image inserted into a house document is a file the house keeps, named by
@@ -208,6 +340,7 @@ function officeAssetUrl(uuid) {
 // is called with an empty value on failure (and the reason is shown).
 function officeAssetUpload(file, documentUuid, onDone) {
 	var done = (typeof onDone == 'function') ? onDone : function() {};
+	var win = officeWindowResolve();
 	if (!file || !documentUuid) { done(''); return; }
 	if (!/^image\/(?:png|jpe?g|gif|webp)$/i.test(String(file.type || ''))) {
 		officeStatus(jawnosT('Choose a PNG, JPEG, GIF or WebP image.'), true);
@@ -221,6 +354,7 @@ function officeAssetUpload(file, documentUuid, onDone) {
 	}
 	var reader = new FileReader();
 	reader.onload = function() {
+		officeWindowBind(win);
 		var data = (typeof reader.result === 'string') ? reader.result : '';
 		if (!/^data:image\//i.test(data)) {
 			officeStatus(jawnosT('That image could not be read.'), true);
@@ -233,6 +367,7 @@ function officeAssetUpload(file, documentUuid, onDone) {
 			dataType: 'json',
 			data: { uuid: documentUuid, data: data },
 			success: function(response) {
+				officeWindowBind(win);
 				if (!response || response.status !== 'ok' || !response.uuid) {
 					officeStatus((response && response.error) || jawnosT('The image could not be stored.'), true);
 					done('');
@@ -241,6 +376,7 @@ function officeAssetUpload(file, documentUuid, onDone) {
 				done(response.uuid);
 			},
 			error: function(xhr) {
+				officeWindowBind(win);
 				var message = (xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The image could not be stored.');
 				officeStatus(message, true);
 				done('');
@@ -248,6 +384,7 @@ function officeAssetUpload(file, documentUuid, onDone) {
 		});
 	};
 	reader.onerror = function() {
+		officeWindowBind(win);
 		officeStatus(jawnosT('That image could not be read.'), true);
 		done('');
 	};
@@ -343,7 +480,7 @@ function officeOpener(timestamp) {
 			windowMaker(markup);
 			var win = id ? $('#' + id) : $('.wind[app="office_app"]').last();
 			var st = officeWindows[String(win.attr('id') || '')];
-			if (st) { st.appointmentUuid = ''; }
+			if (st) { st.officeAppointmentUuid = ''; }
 			officeWindowBind(win);
 			officeAppointmentUuid = '';
 			setTimeout(function() { officeBind(win); }, 0);
@@ -440,6 +577,27 @@ function officeRemember(surface, uuid) {
 		data: data,
 		error: function() {}
 	});
+}
+
+// Two windows may edit one stored record. The later save is the head: a window
+// about to save adopts a version a sibling Office window on this page just
+// wrote, so the person's second window overwrites rather than raising a
+// same-page conflict. A save from another device is still version-checked and
+// comes back as a conflict revision.
+function officeAdoptSavedHead(state) {
+	if (!state || !state.uuid) { return; }
+	var head = officeSavedHeads[state.uuid];
+	if (!head) { return; }
+	if ((Number(head.version) || 0) > (Number(state.version) || 0)) {
+		state.version = Number(head.version) || 0;
+	}
+}
+
+function officeNoteSavedHead(state, version) {
+	if (!state || !state.uuid) { return; }
+	var v = Number(version);
+	if (!isFinite(v) || v <= 0) { return; }
+	officeSavedHeads[state.uuid] = { version: v, at: Date.now() };
 }
 
 function officeActiveKind() {

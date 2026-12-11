@@ -1,3 +1,9 @@
+// A part loaded alone by a focused harness has no studio.js window helpers.
+// Fall back to the document so one window still works; in the bundle studio.js
+// defines the window-scoped versions before any part runs.
+if (typeof studioDom !== 'function') { var studioDom = function (selector) { return $(selector); }; }
+if (typeof studioEl !== 'function') { var studioEl = function (id) { return document.getElementById(id); }; }
+
 // ===========================================================================
 // The master rack
 // ===========================================================================
@@ -48,7 +54,7 @@ function studioMasterRender() {
 	var chain = studioAudio.masterChain;
 	if (!chain) { return; }
 	chain.inserts.forEach(function (ins) {
-		var block = $('.studio_master_effect[effect="' + ins.name + '"]');
+		var block = studioDom('.studio_master_effect[effect="' + ins.name + '"]');
 		if (!block.length) { return; }
 		block.toggleClass('studio_master_on', !ins.bypassed);
 		block.find('.studio_master_toggle').attr('aria-pressed', ins.bypassed ? 'false' : 'true');
@@ -107,7 +113,7 @@ function studioMasterMeterPaint(analyser) {
 	for (var i = 0; i < size; i++) { sum += studioMasterMeterData[i] * studioMasterMeterData[i]; }
 	var level = Math.min(1, Math.sqrt(sum / size) * 3);
 	var lit = Math.round(level * 12);
-	$('#studio_master_meter .studio_master_led').each(function () {
+	studioDom('#studio_master_meter .studio_master_led').each(function () {
 		var index = parseInt($(this).attr('data-led'), 10) || 0;
 		$(this).toggleClass('lit', index < lit);
 	});
@@ -120,7 +126,7 @@ function studioMasterMeterStep(now) {
 	var stamp = (typeof now === 'number') ? now : Date.now();
 	if (!studioMasterMeterLast || (stamp - studioMasterMeterLast) >= 50) {
 		studioMasterMeterLast = stamp;
-		if ($('#studio_master_meter').is(':visible')) { studioMasterMeterPaint(analyser); }
+		if (studioDom('#studio_master_meter').is(':visible')) { studioMasterMeterPaint(analyser); }
 	}
 	if (window.requestAnimationFrame) { studioMasterMeterFrame = window.requestAnimationFrame(studioMasterMeterStep); }
 }
@@ -134,7 +140,7 @@ function studioMasterMeterStart() {
 function studioMasterApply() {
 	var chain = studioAudio.masterChain;
 	if (!chain) { return; }
-	$('.studio_master_effect').each(function () {
+	studioDom('.studio_master_effect').each(function () {
 		var block = $(this);
 		var ins = studioMasterFind(block.attr('effect'));
 		if (!ins) { return; }
@@ -317,7 +323,7 @@ function studioMasterDefault(ins, input) {
 function studioMasterResetControls(name) {
 	var ins = studioMasterFind(name);
 	if (!ins) { return; }
-	$('.studio_master_effect[effect="' + name + '"]').find('.studio_master_control').each(function () {
+	studioDom('.studio_master_effect[effect="' + name + '"]').find('.studio_master_control').each(function () {
 		var input = $(this);
 		studioMasterSet(name, input.attr('control'), studioMasterDefault(ins, input));
 	});
@@ -395,15 +401,15 @@ function studioMasterRackSignature(records) {
 
 // The chassis head shows the saved rack's name while the chain still matches it.
 function studioMasterRackNamePaint() {
-	var select = $('#studio_master_presets');
-	var label = $('#studio_master_rack_name');
+	var select = studioDom('#studio_master_presets');
+	var label = studioDom('#studio_master_rack_name');
 	if (!select.length || !label.length) { return; }
 	var chosen = String(select.val() || '');
 	label.text(chosen === '' ? '' : String(select.find('option:selected').text() || ''));
 }
 
 function studioMasterRackPresetsRefresh() {
-	var select = $('#studio_master_presets');
+	var select = studioDom('#studio_master_presets');
 	if (!select.length) { return; }
 	var chosen = select.val();
 	var library = studioMasterRackLibrary();
@@ -427,7 +433,7 @@ function studioMasterRackPresetsRefresh() {
 // A saved rack's name is only true while the chain still matches it. After an
 // edit, drop the selection back to the prompt until it matches again.
 function studioMasterRackPresetsMark() {
-	var select = $('#studio_master_presets');
+	var select = studioDom('#studio_master_presets');
 	if (!select.length) { return; }
 	var chosen = String(select.val() || '');
 	if (chosen === '') { studioMasterRackNamePaint(); return; }
@@ -477,7 +483,7 @@ function studioMasterRackSend(records) {
 // rack rather than making a second one, and the save becomes the most recently
 // used entry.
 function studioMasterRackSave() {
-	var name = String($('#studio_master_save_name').val() || '').trim();
+	var name = String(studioDom('#studio_master_save_name').val() || '').trim();
 	if (!name) { return false; }
 	var library = studioMasterRackLibrary();
 	var preset = null;
@@ -494,8 +500,8 @@ function studioMasterRackSave() {
 	studioMasterRackSort(library);
 	studioMasterRackPersist();
 	studioMasterRackPresetsRefresh();
-	$('#studio_master_presets').val(String(library.indexOf(preset)));
-	$('#studio_master_save_name').val('');
+	studioDom('#studio_master_presets').val(String(library.indexOf(preset)));
+	studioDom('#studio_master_save_name').val('');
 	studioMasterRackNamePaint();
 	return true;
 }
@@ -515,7 +521,7 @@ function studioMasterRackLoad(index) {
 	studioMasterRackSort(library);
 	studioMasterRackPersist();
 	studioMasterRackPresetsRefresh();
-	$('#studio_master_presets').val(String(library.indexOf(preset)));
+	studioDom('#studio_master_presets').val(String(library.indexOf(preset)));
 	studioMasterRackNamePaint();
 	return true;
 }
@@ -530,11 +536,11 @@ var studioMasterRackDeleteArmed = null;
 
 function studioMasterRackDeleteReset() {
 	if (studioMasterRackDeleteArmed) { clearTimeout(studioMasterRackDeleteArmed); studioMasterRackDeleteArmed = null; }
-	$('#studio_master_delete').removeClass('studio_master_delete_armed').text(studioLayoutText('Delete rack'));
+	studioDom('#studio_master_delete').removeClass('studio_master_delete_armed').text(studioLayoutText('Delete rack'));
 }
 
 function studioMasterRackDelete() {
-	var select = $('#studio_master_presets');
+	var select = studioDom('#studio_master_presets');
 	var name = String(select.find('option:selected').text() || '');
 	if (!name || !String(select.val() || '').length) { studioMasterRackDeleteReset(); return false; }
 	var library = studioMasterRackLibrary();
@@ -545,7 +551,7 @@ function studioMasterRackDelete() {
 	if (!preset) { studioMasterRackDeleteReset(); return false; }
 	if (!studioMasterRackDeleteArmed) {
 		studioMasterRackDeleteArmed = setTimeout(studioMasterRackDeleteReset, 3000);
-		$('#studio_master_delete').addClass('studio_master_delete_armed').text(studioLayoutText('Delete rack?'));
+		studioDom('#studio_master_delete').addClass('studio_master_delete_armed').text(studioLayoutText('Delete rack?'));
 		return true;
 	}
 	studioMasterRackDeleteReset();
@@ -622,7 +628,7 @@ function studioMasteringText(text) {
 }
 
 function studioMasteringSay(text) {
-	var el = $('#studio_mastering_status');
+	var el = studioDom('#studio_mastering_status');
 	if (el.length) { el.text(studioMasteringText(text)); }
 }
 
@@ -650,7 +656,7 @@ function studioMasteringClamp(value, low, high) {
 // ---- the window's state ----------------------------------------------------
 
 function studioMasteringButtons() {
-	var learn = $('#studio_mastering_learn');
+	var learn = studioDom('#studio_mastering_learn');
 	if (!learn.length) { return; }
 	var running = !!studioMasteringState.running;
 	learn.text(studioMasteringText(running ? 'Stop' : 'Learn'));
@@ -660,7 +666,7 @@ function studioMasteringButtons() {
 // The mic picker can only name devices after permission, when the labels
 // arrive; keep the chosen id across the first enumeration.
 function studioMasteringDevices(keep) {
-	var select = $('#studio_mastering_mic');
+	var select = studioDom('#studio_mastering_mic');
 	if (!select.length || !(navigator.mediaDevices && navigator.mediaDevices.enumerateDevices)) { return; }
 	var chosen = (keep !== undefined && keep !== null && String(keep).length) ? String(keep) : String(select.val() || '');
 	navigator.mediaDevices.enumerateDevices().then(function (list) {
@@ -770,7 +776,7 @@ function studioMasteringMark(el, db) {
 }
 
 function studioMasteringClear() {
-	$('#studio_mastering_bars .studio_mastering_band').each(function () {
+	studioDom('#studio_mastering_bars .studio_mastering_band').each(function () {
 		var el = $(this);
 		studioMasteringBar(el.find('.studio_mastering_band_before'), 0);
 		studioMasteringBar(el.find('.studio_mastering_band_after'), 0);
@@ -784,7 +790,7 @@ function studioMasteringClear() {
 // show what was measured against it.
 function studioMasteringTargetPaint() {
 	var target = studioMasteringTargets[studioMasteringTarget()] || studioMasteringTargets.house;
-	$('#studio_mastering_bars .studio_mastering_band').each(function () {
+	studioDom('#studio_mastering_bars .studio_mastering_band').each(function () {
 		var el = $(this);
 		var index = studioMasteringControls.indexOf(el.attr('data-control'));
 		if (index < 0) { return; }
@@ -793,7 +799,7 @@ function studioMasteringTargetPaint() {
 }
 
 function studioMasteringPaint(result) {
-	$('#studio_mastering_bars .studio_mastering_band').each(function () {
+	studioDom('#studio_mastering_bars .studio_mastering_band').each(function () {
 		var el = $(this);
 		var control = el.attr('data-control');
 		var band = null;
@@ -936,7 +942,7 @@ function studioMasteringRun(ctx, chain, stream) {
 	studioMasteringClear();
 	studioMasteringButtons();
 	// The labels become readable once permission is granted; keep the pick.
-	studioMasteringDevices($('#studio_mastering_mic').val());
+	studioMasteringDevices(studioDom('#studio_mastering_mic').val());
 	studioMasteringSay('Listening for ten seconds...');
 	state.timer = setInterval(function () {
 		studioMasteringSample(state.acc, state.mic, state.ref);
@@ -975,7 +981,7 @@ function studioMasteringLearn() {
 	};
 	var rate = studioSampleRate();
 	if (rate > 0) { audio.sampleRate = rate; }
-	var pick = String($('#studio_mastering_mic').val() || '');
+	var pick = String(studioDom('#studio_mastering_mic').val() || '');
 	if (pick) { audio.deviceId = { exact: pick }; }
 	navigator.mediaDevices.getUserMedia({ audio: audio, video: false })
 		.catch(function (error) {

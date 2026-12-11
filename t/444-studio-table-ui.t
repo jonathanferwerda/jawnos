@@ -124,11 +124,11 @@ like($controls, qr/fraction = Math\.round\(\(rest - whole\) \* 10000\)/,
 	'the clock counts ten-thousandths');
 like($controls, qr/\('0000' \+ fraction\)\.slice\(-4\)/,
 	'and always writes four fraction digits');
-like($controls, qr/\$\('#studio_time_display'\)\.html\(studioClockLabel\(time\)\)/,
+like($controls, qr/studioDom\('#studio_time_display'\)\.html\(studioClockLabel\(time\)\)/,
 	'the big line is the position in m:ss.ffff');
 like($controls, qr/beatFraction = \(Math\.floor\(\(inBar \* 100\) \+ 1e-6\) \/ 100\)\.toFixed\(2\)/,
 	'the beats line counts a hundredth of a beat');
-like($controls, qr/\$\('#studio_time_beats'\)\.html\(mixer\['time'\]\['bar'\] \+ ':' \+ beatFraction\)/,
+like($controls, qr/studioDom\('#studio_time_beats'\)\.html\(mixer\['time'\]\['bar'\] \+ ':' \+ beatFraction\)/,
 	'and reads bar:beat.hh');
 like($markup, qr/<span class="studio_transport_clock"><span id="studio_time_display">0:00\.0000<\/span>[\s\S]*?<span id="studio_time_duration">0:00\.0000<\/span><\/span>\s*<span class="studio_transport_beats" id="studio_time_beats">0:0\.00<\/span>/,
 	'the markup starts at m:ss.ffff with the beats line underneath');
@@ -138,7 +138,7 @@ like($style, qr/#studio_time_display\s*\{\s*font-size:\s*24px/m,
 	'the time is the big read');
 like($style, qr/#studio_time_beats\s*\{\s*font-size:\s*11px/m,
 	'and the beats line is smaller');
-like($layout, qr/\$\('#studio_time_duration'\)\.html\(studioClockLabel\(mixer\['time'\]\['duration'\]\)\)/,
+like($layout, qr/studioDom\('#studio_time_duration'\)\.html\(studioClockLabel\(mixer\['time'\]\['duration'\]\)\)/,
 	'the remote mirror writes the same duration format');
 
 # --- help follows the controls ---------------------------------------------

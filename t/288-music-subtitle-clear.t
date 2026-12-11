@@ -74,7 +74,7 @@ like($music, qr/var subtitle_showing = musicSubtitleMode\(\) !== 'none';/,
 	'the overlay follows the choice, not a button attribute');
 unlike($music, qr/\$\('#video_subtitle_toggle'\)\.(?:show|hide)\(\)/,
 	'the control stays in the More tools panel instead of appearing and vanishing');
-like($music, qr/tree\.sound\.onended = function\(\) \{[\s\S]*?clearInterval\(interval\);\s*\n\s*musicVideoStop\(\);\s*\n\s*musicSubtitleHide\(\);/,
+like($music, qr/tree\.sound\.onended = in_window\(function\(\) \{[\s\S]*?clearInterval\(interval\);[\s\S]*?musicVideoStop\(\);[\s\S]*?musicSubtitleHide\(\);/,
 	'the end of the film hides the cue');
 like($music, qr/if \(tree\.sound\.ended\) \{ musicSubtitleHide\(\); \}/,
 	'a restore that lands at the end hides the restored cue');

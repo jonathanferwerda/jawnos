@@ -34,9 +34,8 @@ function officeSheetTable(sheet) {
 // The house document the current CSV/TSV preview was imported as, if any.
 // Import makes the copy once (the loose file is never written); Export
 // writes that document's first sheet back as a downloadable CSV/TSV.
-var officeSheetDocument = '';
-var officeSheetMode = 'preview';
-var officeSheetXlsxStyledCells = 0;
+// officeSheetDocument, officeSheetMode and officeSheetXlsxStyledCells are per
+// window (office.js accessors), like the editor they describe.
 
 function officeSheetCsvFormat(file) {
 	var ext = (String(file || '').match(/\.([A-Za-z0-9]+)$/) || [])[1] || '';
@@ -45,12 +44,14 @@ function officeSheetCsvFormat(file) {
 }
 
 function officeSheetImport(file, format, onDone) {
+	var win = officeWindowResolve();
 	$.ajax({
 		url: '/manager/office_app/import',
 		type: 'POST',
 		dataType: 'json',
 		data: { file: file, format: format },
 		success: function(response) {
+			officeWindowBind(win);
 			if (!response || response.status !== 'ok') {
 				officeStatus((response && response.error) || jawnosT('The file could not be imported.'), true);
 				onDone(null);
@@ -61,6 +62,7 @@ function officeSheetImport(file, format, onDone) {
 			onDone(response);
 		},
 		error: function(xhr) {
+			officeWindowBind(win);
 			var message = (xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The file could not be imported.');
 			officeStatus(message, true);
 			onDone(null);
@@ -69,6 +71,7 @@ function officeSheetImport(file, format, onDone) {
 }
 
 function officeSheetExport(format) {
+	var win = officeWindowResolve();
 	if (!officeSheetDocument) { return; }
 	$.ajax({
 		url: '/manager/office_app/export',
@@ -76,6 +79,7 @@ function officeSheetExport(format) {
 		dataType: 'json',
 		data: { uuid: officeSheetDocument, format: format },
 		success: function(response) {
+			officeWindowBind(win);
 			if (!response || response.status !== 'ok') {
 				officeStatus((response && response.error) || jawnosT('The document could not be exported.'), true);
 				return;
@@ -91,6 +95,7 @@ function officeSheetExport(format) {
 			officeStatus(jawnosT('Exported the document.'));
 		},
 		error: function(xhr) {
+			officeWindowBind(win);
 			var message = (xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The document could not be exported.');
 			officeStatus(message, true);
 		}
@@ -1172,8 +1177,9 @@ function officeSheetPreview(file, win) {
 								summary: 'imported ' + base,
 								source: 'import'
 							},
-							success: function(response) {
-								if (!response || response.status !== 'ok') {
+						success: function(response) {
+							officeWindowBind(w);
+							if (!response || response.status !== 'ok') {
 									officeStatus((response && response.error) || jawnosT('The workbook could not be imported.'), true);
 									return;
 								}
@@ -1204,8 +1210,9 @@ function officeSheetPreview(file, win) {
 									officeStatus(importText);
 								});
 							},
-							error: function(xhr) {
-								officeStatus((xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The workbook could not be imported.'), true);
+						error: function(xhr) {
+							officeWindowBind(w);
+							officeStatus((xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The workbook could not be imported.'), true);
 							}
 						});
 					};

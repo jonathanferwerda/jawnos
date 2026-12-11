@@ -60,13 +60,13 @@ like($artists, qr/if \(\$phone_layout\) \{ %>width:100%;height:34px;/, 'the phon
 like($albums, qr/if \(\$phone_layout\) \{ %>width:100%;height:34px;/, 'the phone albums strip is full width');
 
 # --- the shelf drag is height only -----------------------------------------
-my ($resizable) = $js =~ /(\$\('#music_artists, #music_albums'\)\.resizable\(\{.*?\n\t\}\);)/s;
+my ($resizable) = $js =~ /(musicPick\('#music_artists, #music_albums'\)\.resizable\(\{.*?\n\t\}\);)/s;
 ok($resizable, 'the shelf resizable call is found');
 like($resizable, qr/handles: 's',/,
 	'only the south handle is offered, so no pixel width can be pinned');
-like($resizable, qr/\$\('#music_albums'\)\.height\(j\.size\.height\);/,
+like($resizable, qr/musicPick\('#music_albums'\)\.height\(j\.size\.height\);/,
 	'a vertical drag still keeps the two shelves the same height');
-like($resizable, qr/var newTop = \(\$\('#music_albums'\)\.height\(\) \+ 100\) \+ 'px';/,
+like($resizable, qr/var newTop = \(musicPick\('#music_albums'\)\.height\(\) \+ 100\) \+ 'px';/,
 	'and still moves the track list under them');
 
 # --- a narrow window stacks the shelves ------------------------------------
@@ -92,9 +92,9 @@ like($js, qr/function musicShelfBand\(\) \{/,
     'the band has its own reader');
 like($js, qr/getComputedStyle\(el\)\.getPropertyValue\('--music-shelf-height'\)/,
     'it reads the measured band, not a stacked box');
-like($js, qr/music_albums: \{ bottom: \$\('#music_albums'\)\.css\('top'\), height: musicShelfBand\(\), auto: musicShelfAuto \? 1 : 0 \}/,
+like($js, qr/music_albums: \{ bottom: musicPick\('#music_albums'\)\.css\('top'\), height: musicShelfBand\(\), auto: musicShelfAuto \? 1 : 0 \}/,
     'the player cache saves the band and whether it follows the window');
-like($js, qr/music_albums: \{ bottom: \$\('#music_albums'\)\.css\('top'\), height: band, auto: musicShelfAuto \? 1 : 0, scrollTop:/,
+like($js, qr/music_albums: \{ bottom: musicPick\('#music_albums'\)\.css\('top'\), height: band, auto: musicShelfAuto \? 1 : 0, scrollTop:/,
     'the search save records the band and whether it follows the window');
 
 # --- the default band is a share of the artist/tracks height ---------------
@@ -116,7 +116,7 @@ like($js, qr/musicShelfAuto = false;/,
     'dragging the shelf takes the band out of the share');
 like($js, qr/new ResizeObserver\(function\(\) \{/,
     'a window made taller or shorter moves a default band with it');
-like($js, qr/\$\('#music_files'\)\.css\(\{ 'top': \(band \+ 100\) \+ 'px', 'height': 'auto' \}\)/,
+like($js, qr/musicPick\('#music_files'\)\.css\(\{ 'top': \(band \+ 100\) \+ 'px', 'height': 'auto' \}\)/,
     'the list keeps its foot at 110px and takes what the band leaves');
 
 done_testing();

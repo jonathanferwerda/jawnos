@@ -8,21 +8,13 @@
 // (nothing is overwritten) until Reload fetches the saved version again.
 // officeSheetDocument is owned by 04_sheet.js; this part may assign it.
 
-var officeSheetEdit = null; // {uuid, version, title, model, activeSheet, dirty, saving, queued, conflict, dirtySince, saveTimer, activeCell:{r,c}, editing:bool}
+// officeSheetEdit and the grid's scratch state (frame, pending callbacks,
+// clipboard, variables, context menu, drag) are per window accessors from
+// office.js: each Office window owns its own grid editor and its save state.
 var officeGridRowH = 32;
 var officeGridColW = 112;
 var officeGridGutterW = 48;
 var officeGridHeaderH = 24;
-var officeGridWin = null;
-var officeGridFrame = 0;
-var officeGridPendingSaveCallbacks = [];
-var officeGridResetScroll = false;
-var officeGridClipboard = null; // {cell:<deep clone raw cell>|null, text:<editor text>, source:{sheet,r,c}|null, cut:bool}
-var officeSheetVariables = { list: [], cells: {}, tokens: {} };
-var officeSheetVariablesUuid = '';
-var officeGridContextMenuEl = null;
-var officeGridContextPointerHandler = null;
-var officeGridContextScrollHandler = null;
 
 function officeGridClampInt(value, min, max, fallback) {
 	var n = Math.round(Number(value));
@@ -605,6 +597,7 @@ function officeGridClose() {
 // A failure leaves the previous (empty) map in place, so tokens show raw.
 function officeGridFetchVariables(uuid) {
 	var target = uuid || (officeSheetEdit && officeSheetEdit.uuid) || '';
+	var win = officeWindowResolve();
 	if (!target) { return; }
 	$.ajax({
 		url: '/manager/office_app/variables',
@@ -612,6 +605,7 @@ function officeGridFetchVariables(uuid) {
 		dataType: 'json',
 		data: { uuid: target },
 		success: function(response) {
+			officeWindowBind(win);
 			if (!officeSheetEdit || officeSheetEdit.uuid !== target) { return; }
 			if (!response || (response.status && response.status !== 'ok')) { return; }
 			officeSheetVariables = {
@@ -694,6 +688,7 @@ function officeGridLoadDocument(uuid, onDone) {
 			var loadedModel = model;
 			officeGridFetchVariables(loadedUuid);
 			setTimeout(function() {
+				officeWindowBind(win);
 				if (!officeSheetEdit || officeSheetEdit !== loadedState || officeSheetEdit.uuid !== loadedUuid || !loadedModel) { return; }
 				if (typeof officeFormulaRecalc != 'function') { return; }
 				var res = officeFormulaRecalc(loadedModel, officeGridWithClock({ full: true }));
@@ -721,6 +716,7 @@ function officeGridClearSaveTimer(state) {
 
 function officeGridScheduleSave() {
 	var state = officeSheetEdit;
+	var win = officeWindowResolve();
 	if (!state || state.conflict || state.saving || !state.dirty) { return; }
 	officeGridClearSaveTimer(state);
 	if (state.dirtySince && Date.now() - state.dirtySince >= 10000) {
@@ -728,6 +724,7 @@ function officeGridScheduleSave() {
 		return;
 	}
 	state.saveTimer = setTimeout(function() {
+		officeWindowBind(win);
 		if (officeSheetEdit === state) {
 			state.saveTimer = null;
 			officeGridSave(false);
@@ -789,6 +786,7 @@ function officeGridSave(manual, onDone) {
 	if (manual === undefined) { manual = true; }
 	var done = (typeof onDone == 'function') ? onDone : function() {};
 	var state = officeSheetEdit;
+	var win = officeWindowResolve();
 	if (!state) { done(false); return; }
 	if (state.conflict) { done(false); return; }
 	if (state.saving) {
@@ -797,6 +795,7 @@ function officeGridSave(manual, onDone) {
 		return;
 	}
 	if (!manual && !state.dirty) { done(true); return; }
+	officeAdoptSavedHead(state);
 	var callbacks = officeGridPendingSaveCallbacks;
 	officeGridPendingSaveCallbacks = [];
 	callbacks.push(done);
@@ -820,6 +819,7 @@ function officeGridSave(manual, onDone) {
 			summary: 'grid save'
 		},
 		success: function(response) {
+			officeWindowBind(win);
 			if (officeSheetEdit !== state) {
 				officeGridCallSaveCallbacks(callbacks.concat(officeGridPendingSaveCallbacks), false);
 				officeGridPendingSaveCallbacks = [];
@@ -838,6 +838,7 @@ function officeGridSave(manual, onDone) {
 				return;
 			}
 			state.version = response.version !== undefined ? response.version : state.version;
+			officeNoteSavedHead(state, state.version);
 			state.saving = false;
 			var queuedDirty = !!state.queuedDirty;
 			state.queued = false;
@@ -862,6 +863,7 @@ function officeGridSave(manual, onDone) {
 			}
 		},
 		error: function(xhr) {
+			officeWindowBind(win);
 			if (officeSheetEdit !== state) {
 				officeGridCallSaveCallbacks(callbacks.concat(officeGridPendingSaveCallbacks), false);
 				officeGridPendingSaveCallbacks = [];
@@ -1286,6 +1288,7 @@ function officeGridGrowExtentOnScroll() {
 
 function officeGridScheduleRenderPanes() {
 	if (officeGridFrame) { return; }
+	var win = officeWindowResolve();
 	var raf = null;
 	if (typeof window !== 'undefined' && window.requestAnimationFrame) {
 		raf = function(fn) { return window.requestAnimationFrame(fn); };
@@ -1294,6 +1297,7 @@ function officeGridScheduleRenderPanes() {
 		raf = function(fn) { return setTimeout(fn, 16); };
 	}
 	officeGridFrame = raf(function() {
+		officeWindowBind(win);
 		officeGridFrame = 0;
 		officeGridOnScroll();
 	});
@@ -1353,6 +1357,7 @@ function officeGridRender() {
 	canvas.append(corner).append(header).append(gutter).append(cells).append(frozenRowsPane).append(frozenColsPane).append(frozenCornerPane).append(frozenRowheadPane).append(frozenColheadPane).append(editor);
 	scroll.append(canvas);
 	scroll.on('scroll.officegrid', function() {
+		officeWindowBind(scroll);
 		officeGridGrowExtentOnScroll();
 		officeGridScheduleRenderPanes();
 	});
@@ -2292,7 +2297,9 @@ function officeGridFormatPresetsFallback() {
 	];
 }
 
-var officeGridContextMenuCloseFn = null;
+// officeGridContextMenuCloseFn, officeGridMouseDrag,
+// officeGridSuppressClickUntil and officeGridLastCellClick are per window
+// accessors from office.js.
 
 function officeGridContextClose() {
 	if (officeGridContextMenuCloseFn) {
@@ -2540,9 +2547,8 @@ function officeGridKeydown(e) {
 // cell menu. Plain clicks still go through the click handler below (select),
 // double-click still edits, and the suppress flag keeps the click that ends
 // a drag from collapsing the range it just made.
-var officeGridMouseDrag = null;
-var officeGridSuppressClickUntil = 0;
-var officeGridLastCellClick = null;
+// The drag/suppress/last-click scratch is per window (office.js accessor), so
+// a drag in one Office window cannot swallow the click in another.
 
 $(document).on('pointerdown.office_grid_mouse', '.office_grid_cell', function(e) {
 	if (!officeSheetEdit) { return; }

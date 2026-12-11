@@ -112,7 +112,7 @@ like( $transport, qr/return \{ kit: studioDrums\.kit, length: 1, loop: 0, steps:
 
 # --- an app follows the channel it is patched into --------------------------
 like( $transport, qr/function studioEngineAppRouting\(app(?:, audition)?\)/, 'one helper reads a channel tap' );
-like( $transport, qr/studioFaderGain\(\$\('\.channel_volume/, 'the fader is the cap' );
+like( $transport, qr/studioFaderGain\(studioDom\('\.channel_volume/, 'the fader is the cap' );
 like( $transport, qr/anySolo && !m\.solo/, 'solo folds into the gain' );
 like( $transport, qr/var inserts = studioEngineChainInserts\(strip && strip\.outInserts, true\);/, 'an app takes the shared insert list' );
 like( $studio_js, qr/studioEffectKind\(ins\.name\) === 'stereowidener'/, 'a browser-only effect stays out of that list' );

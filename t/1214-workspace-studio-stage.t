@@ -81,16 +81,25 @@ like($studio, qr/selectedTake: null,/, 'the selected take is per window');
 like($studio, qr/display: 'time',/, 'the transport display is per window');
 like($studio, qr/mediaOpen: false,/, 'the Media sheet is per window');
 like($studio, qr/scroll: 0/, 'the scroll place is per window');
-like($studio, qr/ONE studio: one AudioContext and device, one shared `mixer`/,
-	'the one engine and shared mixer are named in a comment');
-like($studio, qr/server-side transport/, 'and the server transport is named');
+like($studio, qr/Every Studio window is its OWN session/,
+	'each window owns its own session');
+like($studio, qr/The server record is still one song per save/,
+	'the shared server record is named');
 like($studio, qr/function studioDom\(selector\)/, 'the current window has a scoped lookup');
+like($studio, qr/mixer: null,/, 'each window slot owns a song');
+like($studio, qr/audio: null,/, 'and its own channel graphs');
+like($studio, qr/function studioWindowAdopt\(id\)/, 'adopting a window points the engine at it');
+like($studio, qr/function studioWindowRetire\(id\)/, 'retiring a window stops only its transport');
 
 like($studio_init, qr/var id = windowMaker\(response\.html\);/, 'the init hooks the window the maker returned');
 like($studio_init, qr/studioBind\(id \? \$\('#' \+ id\)/, 'and binds that window');
+like($studio_init, qr/studioWindowRetireActive\(w\)/, 'init retires the engine but keeps the old song');
+like($studio_init, qr/view\.mixer = mixer;/, 'and records this window\'s own song');
 like($studio_init, qr/studioPick\(w, '#studio_track_container'\)/, 'the track container is the window\'s own');
 like($studio_init, qr/view\.mediaOpen/, 'a restored window reopens its Media sheet');
 like($studio_controls, qr/view\.display = \(view\.display == 'beats'\) \? 'time' : 'beats';/, 'the display toggle writes the window view');
+like($studio_controls, qr/var active_closed = !!studioActiveWindow && !live\[studioActiveWindow\];/, 'teardown names the window that left');
+like($studio_controls, qr/if \(live\[id\]\) \{ return; \}/, 'teardown leaves every live window\'s song alone');
 like($studio_media, qr/studioPick\(w, '#studio_media_list'\)/, 'the Media list is the window\'s own');
 like($studio_media, qr/view\.mediaOpen = true;/, 'opening the sheet writes the window view');
 like($studio_media, qr/view\.selectedChannel = ch;/, 'a media row selects in its window');

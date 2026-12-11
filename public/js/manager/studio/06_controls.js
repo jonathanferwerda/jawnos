@@ -1,3 +1,9 @@
+// A part loaded alone by a focused harness has no studio.js window helpers.
+// Fall back to the document so one window still works; in the bundle studio.js
+// defines the window-scoped versions before any part runs.
+if (typeof studioDom !== 'function') { var studioDom = function (selector) { return $(selector); }; }
+if (typeof studioEl !== 'function') { var studioEl = function (id) { return document.getElementById(id); }; }
+
 $(document).on('change', '#studio_latency_backend', function () { studioLatencyMeasure(); });
 
 // The engine take panel beside the latency readout: two buttons and one knob
@@ -41,13 +47,13 @@ function studioOutputValue(choice) {
 // The device's name as the badge reads it. A picker entry is often
 // `ALSA — Long card name`; the badge wants the card, not the backend prefix.
 function studioOutputLabel() {
-	var select = $('#studio_output_device');
+	var select = studioDom('#studio_output_device');
 	if (!select.length) { return ''; }
 	return String(select.find('option:selected').text() || '').replace(/^\s*(?:ALSA|PipeWire)\s*[\u2014-]\s*/, '');
 }
 
 function studioOutputLoad() {
-	var select = $('#studio_output_device');
+	var select = studioDom('#studio_output_device');
 	if (!select.length) { return; }
 	$.ajax({
 		url: '/manager/sound/plan',
@@ -83,15 +89,15 @@ function studioOutputLoad() {
 				note = studioAudioLabel('The engine is on') + ' ' + (running.device || running.backend)
 					+ '; ' + studioAudioLabel('apply to switch');
 			}
-			$('#studio_output_note').text(note);
+			studioDom('#studio_output_note').text(note);
 			studioAudioPathRender();
 		},
-		error: function () { $('#studio_output_note').text(studioAudioLabel('the engine output could not be read')); }
+		error: function () { studioDom('#studio_output_note').text(studioAudioLabel('the engine output could not be read')); }
 	});
 }
 
 function studioOutputApply() {
-	var parts = String($('#studio_output_device').val() || '').split('|');
+	var parts = String(studioDom('#studio_output_device').val() || '').split('|');
 	if (parts.length < 2 || !parts[0] || !parts[1]) { return; }
 	var data = { backend: parts[0], device: parts[1] };
 	if (parts.length >= 4 && parts[2] && parts[3]) { data.card = parts[2]; data.profile = parts[3]; }
@@ -103,13 +109,13 @@ function studioOutputApply() {
 		success: function (result) {
 			result = result || {};
 			if (!result.ok) {
-				$('#studio_output_note').text(result.error || studioAudioLabel('the engine output could not be saved'));
+				studioDom('#studio_output_note').text(result.error || studioAudioLabel('the engine output could not be saved'));
 				return;
 			}
-			$('#studio_output_note').text(studioAudioLabel('Output saved; the engine is restarting'));
+			studioDom('#studio_output_note').text(studioAudioLabel('Output saved; the engine is restarting'));
 			setTimeout(studioOutputLoad, 1500);
 		},
-		error: function () { $('#studio_output_note').text(studioAudioLabel('the engine output could not be saved')); }
+		error: function () { studioDom('#studio_output_note').text(studioAudioLabel('the engine output could not be saved')); }
 	});
 }
 
@@ -157,7 +163,7 @@ async function studioStop() {
 }
 
 function studioTime(command, fromEngine) {
-	var svm = document.getElementById('studio_video_monitor');
+	var svm = studioEl('studio_video_monitor');
 	if (svm) { $(svm).show(); }
 
 	if (command == 'start') {
@@ -188,11 +194,11 @@ function studioTime(command, fromEngine) {
 
 	if (!mixer['time']['status']) { mixer['time']['status'] = 'stop'; }
 	if (typeof studioAudioPathRender === 'function') { studioAudioPathRender(); }
-	var button = $('#studio_' + mixer['time']['status'] );
+	var button = studioDom('#studio_' + mixer['time']['status'] );
 
 	$.each(mixer['buttons'], function(i,v) {
 		clearInterval(v['interval']);
-		$('#studio_' + i).css({'background-color': v.obg });
+		studioDom('#studio_' + i).css({'background-color': v.obg });
 	});
 	mixer['buttons'][mixer['time']['status']]['interval'] = setInterval(function() {
 		button.css({'background-color': mixer['buttons'][mixer['time']['status']]['bg'] });
@@ -248,28 +254,58 @@ function studioReleaseTakes() {
 	});
 }
 
-// Closing the Studio (or replacing it with another song) ends its transport and
-// lets go of every take; the shared AudioContext is deliberately left alone.
-// A window being torn down must not open the engine's output on its way out:
-// the live kit would hold the UM2 with no page to close it.
+// Closing a Studio window (or rebuilding one) ends only THAT window's transport
+// and takes; another Studio window's song and graphs are left alone. The shell
+// removes a closed window's DOM before calling us, so a slot with no window left
+// on the page is the one to release. The shared AudioContext is deliberately
+// left alone while any Studio window remains. A window being torn down must not
+// open the engine's output on its way out.
 var studioTearingDown = false;
 function studioTeardown() {
 	studioTearingDown = true;
-	studioReleaseTimers();
-	if (typeof studioDrumsLiveClose === 'function') { studioDrumsLiveClose(); }
-	if (typeof studioEngineTransportStop === 'function') { studioEngineTransportStop(); }
-	if (typeof studioFlushSources === 'function') { studioFlushSources(); }
-	if (mixer && mixer['time']) { mixer['time']['punch_in'] = null; mixer['time']['pending_takes'] = null; mixer['time']['engine_count_in'] = null; mixer['time']['engine_record_count_in'] = null; mixer['time']['engine_take'] = false; mixer['time']['engine_transport'] = false; }
-	studioAudio.playSeg = null;
-	studioAudio.schedSeg = null;
-	studioAudio.clickSeg = null;
-	studioSelectedTake = null;
-	studioTakeDrag = null;
-	studioReleaseTakes();
-	// A new window's takes get fresh blob URLs, so peaks cached by the old URLs
-	// would never be reached again and would only cost memory.
-	studioWaveformCache = {};
-	studioWaveformLoading = {};
+	var live = {};
+	$('.wind[app="studio"]').each(function () { live[String(this.id || '')] = 1; });
+	var active_closed = !!studioActiveWindow && !live[studioActiveWindow];
+	if (active_closed && typeof studioEngineTransportStop === 'function') { studioEngineTransportStop(); }
+	$.each(Object.keys(studioWindows), function (_, id) {
+		if (live[id]) { return; }
+		var st = studioWindows[id];
+		if (st && st.mixer) {
+			var prev_mixer = mixer, prev_audio = studioAudio;
+			mixer = st.mixer;
+			if (st.audio) { studioAudio = st.audio; }
+			studioReleaseTimers();
+			studioReleaseTakes();
+			mixer = prev_mixer;
+			studioAudio = prev_audio;
+		}
+		delete studioWindows[id];
+	});
+	if (active_closed) {
+		studioActiveWindow = '';
+		studioWindowCurrent = '';
+		if (mixer && mixer['time']) { mixer['time']['punch_in'] = null; mixer['time']['pending_takes'] = null; mixer['time']['engine_count_in'] = null; mixer['time']['engine_record_count_in'] = null; mixer['time']['engine_take'] = false; mixer['time']['engine_transport'] = false; }
+		studioSelectedTake = null;
+		studioTakeDrag = null;
+		// Another Studio window is still open: hand the engine to it.
+		var next = $('.wind[app="studio"]').last();
+		if (next.length) { studioWindowAdopt(String(next.attr('id') || '')); }
+	}
+	// Only the last Studio window takes the shared pieces with it.
+	if (!$('.wind[app="studio"]').length) {
+		if (typeof studioDrumsLiveClose === 'function') { studioDrumsLiveClose(); }
+		if (typeof studioFlushSources === 'function') { studioFlushSources(); }
+		studioAudio.playSeg = null;
+		studioAudio.schedSeg = null;
+		studioAudio.clickSeg = null;
+		studioSelectedTake = null;
+		studioTakeDrag = null;
+		studioReleaseTakes();
+		// A new window's takes get fresh blob URLs, so peaks cached by the old
+		// URLs would never be reached again and would only cost memory.
+		studioWaveformCache = {};
+		studioWaveformLoading = {};
+	}
 	studioTearingDown = false;
 }
 
@@ -325,7 +361,7 @@ function studioTransportTick() {
 	if (mixer['time']['status'] == 'record') {
 		if (mixer['time']['position'] > end) {
 			mixer['time']['duration'] = mixer['time']['position'];
-			$('#studio_time_duration').html(studioClockLabel(mixer['time']['duration']));
+			studioDom('#studio_time_duration').html(studioClockLabel(mixer['time']['duration']));
 		}
 		// A take grows under the playhead while it records, so its clip is drawn
 		// on the lane as it is made instead of only appearing on stop.
@@ -366,7 +402,7 @@ function studioTimeDisplay() {
 	var time = mixer['time']['position'];
 	var tick = time * (bpm / 60);
 	if (!mixer['time']['sig']) {
-		mixer['time']['sig'] = $('#studio_signature').val() || '4/4';
+		mixer['time']['sig'] = studioDom('#studio_signature').val() || '4/4';
 	}
 	var tsig = String(mixer['time']['sig']).split('/');
 	var beats = studioKnobNumber(tsig[0], 4) || 4;
@@ -379,8 +415,8 @@ function studioTimeDisplay() {
 	if (inBar < 0) { inBar = 0; }
 	var beatFraction = (Math.floor((inBar * 100) + 1e-6) / 100).toFixed(2);
 
-	$('#studio_time_display').html(studioClockLabel(time));
-	$('#studio_time_beats').html(mixer['time']['bar'] + ':' + beatFraction);
+	studioDom('#studio_time_display').html(studioClockLabel(time));
+	studioDom('#studio_time_beats').html(mixer['time']['bar'] + ':' + beatFraction);
 	return {
 		beat: mixer['time']['beat'],
 		bar: mixer['time']['bar'],
@@ -488,7 +524,7 @@ $(document).on('click', '#studio_bpm', function() {
 
 	if (bpm > 30 && bpm < 240) {
 
-		$('#studio_bpm').val(bpm).trigger('change');
+		studioDom('#studio_bpm').val(bpm).trigger('change');
 	}
 });
 
@@ -612,11 +648,11 @@ function studioOpenDialogTime(timestamp) {
 }
 
 function studioOpenDialogRows() {
-	var list = $('#studio_open_dialog .studio_dialog_list');
+	var list = studioDom('#studio_open_dialog .studio_dialog_list');
 	if (!list.length) { return 0; }
 	list.empty();
 	var rows = 0;
-	$('#studio_song_select').find('option').each(function() {
+	studioDom('#studio_song_select').find('option').each(function() {
 		var option = $(this);
 		var uuid = option.val();
 		if (!uuid || uuid == 'none') { return; }
@@ -639,21 +675,21 @@ function studioOpenDialogRows() {
 }
 
 function studioOpenDialogHide() {
-	var dialog = $('#studio_open_dialog');
+	var dialog = studioDom('#studio_open_dialog');
 	if (!dialog.length || !dialog.is(':visible')) { return; }
 	dialog.hide();
-	$('#studio_open').attr('aria-expanded', 'false');
+	studioDom('#studio_open').attr('aria-expanded', 'false');
 }
 
 function studioOpenDialogShow() {
-	var dialog = $('#studio_open_dialog');
+	var dialog = studioDom('#studio_open_dialog');
 	if (!dialog.length) { return; }
 	studioOpenDialogRows();
 	dialog.show();
-	$('#studio_open').attr('aria-expanded', 'true');
+	studioDom('#studio_open').attr('aria-expanded', 'true');
 	var first = dialog.find('.studio_open_row').first();
 	if (first.length) { first.focus(); }
-	else { $('#studio_open_close').focus(); }
+	else { studioDom('#studio_open_close').focus(); }
 }
 
 $(document).on('click', '#studio_open', function(e) {
@@ -678,7 +714,7 @@ $(document).on('keydown', function(e) {
 // A press anywhere but the sheet itself (or the Open button that opened it)
 // dismisses the list; pointerdown fires before the opening click can arrive.
 $(document).on('pointerdown', function(e) {
-	var dialog = $('#studio_open_dialog');
+	var dialog = studioDom('#studio_open_dialog');
 	if (!dialog.length || !dialog.is(':visible')) { return; }
 	if ($(e.target).closest('#studio_open_dialog, #studio_open').length) { return; }
 	studioOpenDialogHide();
@@ -690,15 +726,15 @@ $(document).on('pointerdown', function(e) {
 async function studioSave() {
 	var app = 'studio';
 	var now = Date.now();
-	var name = $('#studio').attr('name');
-	var uuid = $('#studio').attr('uuid');
+	var name = studioDom('#studio').attr('name');
+	var uuid = studioDom('#studio').attr('uuid');
 	// A new song is not filed under any app until it is named. Ask here, the
 	// same way the Save button and Ctrl+S both reach this save, instead of
 	// leaving the shortcut with nothing to write.
 	if (!name) {
 		jawnosPrompt(jawnosT('Song name'), '', function (typed) {
 			if (!typed) { return; }
-			$('#studio').attr('name', typed);
+			studioDom('#studio').attr('name', typed);
 			studioSave();
 		});
 		return;
@@ -769,8 +805,8 @@ async function studioSave() {
 		type: 'POST',
 		data: formData,
 		success: function (response) {
-			$('#studio').attr('uuid', response.uuid);
-			$('#studio').attr('name', response.app);
+			studioDom('#studio').attr('uuid', response.uuid);
+			studioDom('#studio').attr('name', response.app);
 			// adopt the uuids the server assigned to the takes we just uploaded
 			$.each(response.studio || {}, function(i, v) {
 				if (!/^[0-9]+$/.test(i) || !v.mixer || !v.mixer.out) { return; }
@@ -806,7 +842,7 @@ async function studioSave() {
 			});
 			studioSongSet(response.studio);
 			continent_record({'uuid':response['uuid'], 'app':response['app'],'timestamp':response['timestamp']});
-			$('#studio_song_select').replaceWith(response.song_select);
+			studioDom('#studio_song_select').replaceWith(response.song_select);
 			appointment_chron();
 		},
 		cache: false,
@@ -863,36 +899,36 @@ function studioLoad(uuid) {
 		data: { uuid: uuid },
 		success: function(response) {
 			var admin = response.studio['admin'] || {};
-			$('#studio_song_select').val(response['uuid']);
+			studioDom('#studio_song_select').val(response['uuid']);
 			mixer['time'] = admin['time'] || mixer['time'];
 			mixer['time']['metronome'] = admin['metronome'] || 'no';
 			mixer['time']['bpm'] = admin['bpm'] || 120;
 			mixer['time']['sig'] = admin['sig'] || '4/4';
 			mixer['time']['status'] = 'stop';
-			$('#studio_signature').val(mixer['time']['sig']);
-			$('#studio_bpm').val(mixer['time']['bpm']);
+			studioDom('#studio_signature').val(mixer['time']['sig']);
+			studioDom('#studio_bpm').val(mixer['time']['bpm']);
 			mixer['admin'] = mixer['admin'] || {};
 			mixer['admin']['video_toggle'] = admin['video_toggle'];
-			$('#studio_video_toggle').attr('toggled', admin['video_toggle']);
-			$('.studio_config[setting="record_offset"]').val(mixer['time']['record_offset'] || '');
-			$('.studio_config[setting="crossfade"]').val(mixer['time']['crossfade'] || '');
-			$('.studio_config[setting="loop_bars"]').val(mixer['time']['loop_bars'] === undefined ? 4 : mixer['time']['loop_bars']);
-			$('.studio_config[setting="count_in"]').val(mixer['time']['count_in'] || '');
-			$('.studio_config[setting="snap"]').val(mixer['time']['snap'] || 'bar');
-			$('.studio_config[setting="monitor"]').val(studioMonitorOn(studioSelectedChannel) ? 'yes' : 'no');
+			studioDom('#studio_video_toggle').attr('toggled', admin['video_toggle']);
+			studioDom('.studio_config[setting="record_offset"]').val(mixer['time']['record_offset'] || '');
+			studioDom('.studio_config[setting="crossfade"]').val(mixer['time']['crossfade'] || '');
+			studioDom('.studio_config[setting="loop_bars"]').val(mixer['time']['loop_bars'] === undefined ? 4 : mixer['time']['loop_bars']);
+			studioDom('.studio_config[setting="count_in"]').val(mixer['time']['count_in'] || '');
+			studioDom('.studio_config[setting="snap"]').val(mixer['time']['snap'] || 'bar');
+			studioDom('.studio_config[setting="monitor"]').val(studioMonitorOn(studioSelectedChannel) ? 'yes' : 'no');
 			studioApplyMonitor();
 			studioUpdateLatencyInfo();
 			if (mixer['time']['loop'] == 'on') {
-				$('#studio_loop').attr('enabled','on').attr('obg', 'rgb(211, 211, 211)').css({'background-color':'red'});
+				studioDom('#studio_loop').attr('enabled','on').attr('obg', 'rgb(211, 211, 211)').css({'background-color':'red'});
 			}
 			else if (mixer['time']['loop'] == 'ongoing') {
-				$('#studio_loop').attr('enabled','ongoing').attr('obg', 'rgb(211, 211, 211)').css({'background-color':'yellow'});
+				studioDom('#studio_loop').attr('enabled','ongoing').attr('obg', 'rgb(211, 211, 211)').css({'background-color':'yellow'});
 			}
 			else {
-				$('#studio_loop').attr('enabled', 'off').css({'background-color':'rgb(211, 211, 211)'});
+				studioDom('#studio_loop').attr('enabled', 'off').css({'background-color':'rgb(211, 211, 211)'});
 			}
-			$('#studio').attr('name', response['app']);
-			$('#studio').attr('uuid', response['uuid']);
+			studioDom('#studio').attr('name', response['app']);
+			studioDom('#studio').attr('uuid', response['uuid']);
 
 			mixer['time']['duration'] = Math.max(STUDIO_NEW_SONG_SECONDS, studioKnobNumber(response.song && response.song.duration, 0) || 0);
 			// a different song opens on its whole timeline, not the old song's zoom
@@ -920,7 +956,7 @@ function studioLoad(uuid) {
 					el.style.display = 'none';
 					el.preload = 'auto';
 					if (vr['src']) { el.src = vr['src']; }
-					$('#studio_track_container').append(el);
+					studioDom('#studio_track_container').append(el);
 					var startTime = studioKnobNumber(vr['startTime'], 0);
 					var duration = studioKnobNumber(vr['duration'], 0);
 					var loaded = {
@@ -974,7 +1010,7 @@ function studioImport(files) {
 		el.style.display = 'none';
 		el.preload = 'auto';
 		el.src = URL.createObjectURL(file);
-		$('#studio_track_container').append(el);
+		studioDom('#studio_track_container').append(el);
 		var take = { uuid: null, startTime: mixer['time']['position'] || 0, offset: 0, duration: 0, status: 'stop', track: el, data: file, encoding: file.type };
 		el.addEventListener('loadedmetadata', function() {
 			take.duration = el.duration || 0;
@@ -989,12 +1025,12 @@ function studioImport(files) {
 }
 
 $(document).on('change', '#studio_name', function() {
-	$('#studio').attr('name', $(this).val());
-	$('#studio_name').hide();
+	studioDom('#studio').attr('name', $(this).val());
+	studioDom('#studio_name').hide();
 });
 
 $(document).on('blur', '#studio_name', function() {
-	$('#studio_name').hide();
+	studioDom('#studio_name').hide();
 });
 
 $(document).on('click', '#studio_mark', function() {
@@ -1043,9 +1079,9 @@ $(document).on('click', '#studio_prev, #studio_next', function() {
 // corner of Studio so the desk stays usable on a phone, and pressing that dot
 // brings the sheet back.
 function studioConfigShow() {
-	$('#studio').addClass('studio_config_open');
-	$('#studio_config').show();
-	$('#studio_config_dot').hide();
+	studioDom('#studio').addClass('studio_config_open');
+	studioDom('#studio_config').show();
+	studioDom('#studio_config_dot').hide();
 	// Configure covers the whole window, so the docked pedalboard would sit
 	// over its settings; put the board away as it opens.
 	if (typeof studioPedalboardOpen === 'function') { studioPedalboardOpen(false); }
@@ -1060,18 +1096,18 @@ function studioConfigShow() {
 }
 
 function studioConfigHide(toDot) {
-	$('#studio_config').hide();
+	studioDom('#studio_config').hide();
 	studioMonitorProbeStop();
 	// Removing the class brings the grid back exactly as its own hide
 	// toggles left it; nothing here shows a panel the user hid.
-	$('#studio').removeClass('studio_config_open');
+	studioDom('#studio').removeClass('studio_config_open');
 	// Close puts the sheet away entirely; Minimize leaves the restore dot.
-	if (toDot) { $('#studio_config_dot').show(); }
-	else { $('#studio_config_dot').hide(); }
+	if (toDot) { studioDom('#studio_config_dot').show(); }
+	else { studioDom('#studio_config_dot').hide(); }
 }
 
 $(document).on('click', '#studio_config_toggle, .studio_config_toggle_close', function() {
-	if ($('#studio_config').is(':visible')) {
+	if (studioDom('#studio_config').is(':visible')) {
 		studioConfigHide(false);
 	} else {
 		studioConfigShow();
@@ -1148,13 +1184,13 @@ function studioSetMonitor(ch, on, from_user) {
 }
 
 function studioMonitorButtonRender() {
-	$('.studio_track_monitor').each(function () {
+	studioDom('.studio_track_monitor').each(function () {
 		var ch = String($(this).attr('channel'));
 		var on = studioMonitorOn(ch);
 		$(this).attr('aria-pressed', on ? 'true' : 'false')
 			.text(on ? studioListenText('Monitor on') : studioListenText('Monitor'));
 	});
-	$('.studio_config[setting="monitor"]').val(studioMonitorOn(studioSelectedChannel) ? 'yes' : 'no');
+	studioDom('.studio_config[setting="monitor"]').val(studioMonitorOn(studioSelectedChannel) ? 'yes' : 'no');
 }
 
 $(document).on('click', '.studio_track_monitor', function () {
@@ -1337,7 +1373,7 @@ $(function () {
 	// a value too).
 	try {
 		var saved = String(window.localStorage.getItem('jawnos.studio.monitor_buffer') || '');
-		if (saved === 'auto' || studioMonitorDepths[saved]) { $('#studio_monitor_buffer').val(saved); }
+		if (saved === 'auto' || studioMonitorDepths[saved]) { studioDom('#studio_monitor_buffer').val(saved); }
 	} catch (e) {}
 });
 
@@ -1393,7 +1429,7 @@ function studioNativeStart(quiet) {
 	if (!bridge) { return; }
 	var rate = (typeof studioSampleRate === 'function') ? studioSampleRate() : 48000;
 	if (!(rate > 0)) { rate = 48000; }
-	var gain = $('#studio_listen_gain').val() || '0.8';
+	var gain = studioDom('#studio_listen_gain').val() || '0.8';
 	var answer = {};
 	try {
 		answer = JSON.parse(bridge.start(String(rate), '192', String(gain)));
@@ -1461,7 +1497,7 @@ var studioMonitorDepths = {
 // per device. A page without the select (a test, an older page) falls back to
 // the stored value, then to Auto.
 function studioMonitorSetting() {
-	var select = $('#studio_monitor_buffer');
+	var select = studioDom('#studio_monitor_buffer');
 	var value = select.length ? String(select.val() || '') : '';
 	if (value === 'auto' || studioMonitorDepths[value]) { return value; }
 	try { value = String(window.localStorage.getItem('jawnos.studio.monitor_buffer') || ''); }
@@ -1588,7 +1624,7 @@ function studioMonitorOptions() {
 }
 
 function studioMonitorBackend() {
-	var select = $('#studio_monitor_backend');
+	var select = studioDom('#studio_monitor_backend');
 	var value = select.length ? String(select.val() || 'auto') : 'auto';
 	if (value === 'auto') {
 		if (studioNativeAudio()) { return 'oboe'; }
@@ -1605,11 +1641,11 @@ function studioMonitorBackend() {
 // runs on a short probe while Configure is open, and rebuilding would close the
 // select under the person's finger.
 function studioMonitorBackendRender() {
-	var select = $('#studio_monitor_backend');
+	var select = studioDom('#studio_monitor_backend');
 	if (!select.length || typeof select.empty !== 'function') { return; }
 	var options = studioMonitorOptions();
 	var ids = options.map(function (option) { return option.id; }).join(',');
-	var note = $('#studio_monitor_backend_note');
+	var note = studioDom('#studio_monitor_backend_note');
 	if (note.length) { note.text(studioMonitorBackendNote()); }
 	if (select.attr('data-options') === ids) { return; }
 	var first = (select.attr('data-options') === undefined);
@@ -1681,7 +1717,7 @@ function studioUsbDeviceLabel(row) {
 // one made the whole plan invalid.
 function studioUsbListenPlan(listen_channel, ch) {
 	var plan = { channel: Number(listen_channel) === 1 ? 1 : 0 };
-	var gain = parseFloat($('#studio_listen_gain').val());
+	var gain = parseFloat(studioDom('#studio_listen_gain').val());
 	if (isFinite(gain)) { plan.gain = Math.max(0, Math.min(4, gain)); }
 	var strip = studioAudio.channels[(ch === undefined || ch === null) ? studioSelectedChannel : ch];
 	if (strip && strip.inserts) {
@@ -1716,7 +1752,7 @@ function studioUsbListenPlan(listen_channel, ch) {
 function studioUsbListenStart(quiet, channel, ch, fallback) {
 	var bridge = studioUsbAudioBridge();
 	var listen_channel = (channel === undefined || channel === null)
-		? $('#studio_listen_input').val() : String(channel);
+		? studioDom('#studio_listen_input').val() : String(channel);
 	if (!bridge) {
 		studioListenSetActive(false);
 		if (fallback && typeof studioMonitorEngineFallback === 'function') { studioMonitorEngineFallback(); }
@@ -1851,7 +1887,7 @@ function studioListenSetActive(active) {
 		studioListenStrips = [];
 		studioListenTracksSig = '';
 	}
-	var button = $('#studio_listen_toggle');
+	var button = studioDom('#studio_listen_toggle');
 	if (button.length) {
 		button.attr('aria-pressed', studioListenActive ? 'true' : 'false');
 		button.text(studioListenActive ? studioListenText('Listening') : studioListenText('Listen'));
@@ -1864,9 +1900,9 @@ function studioListenSetActive(active) {
 function studioListenRender(data) {
 	data = data || {};
 	var state = (typeof data.state == 'string' && data.state.length) ? data.state : '\u2014';
-	$('#studio_listen_state').text(studioListenText('State') + ' ' + state);
-	var channel = (typeof data.channel == 'number') ? data.channel : $('#studio_listen_input').val();
-	$('#studio_listen_input_text').text(studioListenText('Input') + ' ' + studioListenInputText(channel));
+	studioDom('#studio_listen_state').text(studioListenText('State') + ' ' + state);
+	var channel = (typeof data.channel == 'number') ? data.channel : studioDom('#studio_listen_input').val();
+	studioDom('#studio_listen_input_text').text(studioListenText('Input') + ' ' + studioListenInputText(channel));
 	var frames = (typeof data.frames == 'number' && isFinite(data.frames))
 		? String(data.frames) : '\u2014';
 	if (data.usb) {
@@ -1884,7 +1920,7 @@ function studioListenRender(data) {
 		if (typeof usb.out_submit_errors === 'number' && usb.out_submit_errors > 0) {
 			usbFacts.push('submit ' + usb.out_submit_errors + ' (' + usb.out_submit_errno + ')');
 		}
-		$('#studio_listen_frames').text(usbFacts.join(' \u00b7 '));
+		studioDom('#studio_listen_frames').text(usbFacts.join(' \u00b7 '));
 		return;
 	}
 	if (data.native) {
@@ -1900,10 +1936,10 @@ function studioListenRender(data) {
 				+ (native.systemVolumeApplied ? ' engine' : ' mixer'));
 		}
 		facts.push(studioListenText('Frames') + ' ' + frames);
-		$('#studio_listen_frames').text(facts.join(' \u00b7 '));
+		studioDom('#studio_listen_frames').text(facts.join(' \u00b7 '));
 		return;
 	}
-	$('#studio_listen_frames').text(studioListenText('Frames') + ' ' + frames);
+	studioDom('#studio_listen_frames').text(studioListenText('Frames') + ' ' + frames);
 }
 
 function studioListenPollStart() {
@@ -1918,7 +1954,7 @@ function studioListenPollStop() {
 function studioListenStatus() {
 	if (studioUsbListening) { studioUsbStatus(); return; }
 	if (studioNativeListening) { studioNativeStatus(); return; }
-	if (!$('#studio_listen_toggle').length) { studioListenPollStop(); return; }
+	if (!studioDom('#studio_listen_toggle').length) { studioListenPollStop(); return; }
 	$.ajax({
 		url: '/manager/studio/take',
 		type: 'POST',
@@ -1948,11 +1984,11 @@ function studioListenStatus() {
 
 function studioListenShowError(text) {
 	text = text || '';
-	var el = $('#studio_engine_error');
+	var el = studioDom('#studio_engine_error');
 	if (el.length) { el.text(text); }
 	// The Monitor button is in the transport, where the error must be visible
 	// even when Configure is closed.
-	$('#studio_monitor_note').text(text);
+	studioDom('#studio_monitor_note').text(text);
 }
 
 // `the audio engine is not running on this machine` is not an error when the
@@ -2044,8 +2080,8 @@ function studioListenStart(quiet, channel, ch, fallback, channels) {
 	if (backend === 'usb') { studioUsbListenStart(quiet, channel, ch, fallback); return; }
 	if (backend === 'oboe' && studioNativeAudio()) { studioNativeStart(quiet); return; }
 	var listen_channel = (channel === undefined || channel === null)
-		? $('#studio_listen_input').val() : String(channel);
-	var listen_gain = $('#studio_listen_gain').val();
+		? studioDom('#studio_listen_input').val() : String(channel);
+	var listen_gain = studioDom('#studio_listen_gain').val();
 	// One strip per monitored track. Two tracks on one input each keep their
 	// own chain; several inputs are summed on the engine's output.
 	var tracks = (ch === undefined || ch === null || ch === '')

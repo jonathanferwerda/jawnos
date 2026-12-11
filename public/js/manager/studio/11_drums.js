@@ -1,3 +1,9 @@
+// A part loaded alone by a focused harness has no studio.js window helpers.
+// Fall back to the document so one window still works; in the bundle studio.js
+// defines the window-scoped versions before any part runs.
+if (typeof studioDom !== 'function') { var studioDom = function (selector) { return $(selector); }; }
+if (typeof studioEl !== 'function') { var studioEl = function (id) { return document.getElementById(id); }; }
+
 // ===========================================================================
 // The drum machine
 // ===========================================================================
@@ -292,7 +298,7 @@ function studioDrumsRestore(data) {
 		studioDrums.buffers = {};
 		studioDrumsBuild(studioDrums.ctx);
 	}
-	if ($('#studio_drums').length) { studioDrumsRender(); }
+	if (studioDom('#studio_drums').length) { studioDrumsRender(); }
 }
 
 // ---- the panel ------------------------------------------------------------
@@ -301,14 +307,14 @@ function studioDrumsRender() {
 	// The engine's own output is the only kit on a machine that has one; the
 	// saved choice cannot move it to the browser.
 	if (studioDrumsEngineAvailable()) { studioDrums.sound = 'engine'; }
-	$('#studio_drums_loop').prop('checked', !!studioDrums.loop);
-	$('#studio_drums_kit').val(studioDrums.kit);
+	studioDom('#studio_drums_loop').prop('checked', !!studioDrums.loop);
+	studioDom('#studio_drums_kit').val(studioDrums.kit);
 	// The Browser option stays in the list for a machine with no engine, but it
 	// is unavailable once the engine exists.
-	$('#studio_drums_sound option[value="browser"]').prop('disabled', studioDrumsEngineAvailable());
-	$('#studio_drums_sound').val(studioDrums.sound === 'browser' ? 'browser' : 'engine');
+	studioDom('#studio_drums_sound option[value="browser"]').prop('disabled', studioDrumsEngineAvailable());
+	studioDom('#studio_drums_sound').val(studioDrums.sound === 'browser' ? 'browser' : 'engine');
 	studioDrumsRenderPlayer();
-	$('#studio_drums .studio_drums_row').each(function () {
+	studioDom('#studio_drums .studio_drums_row').each(function () {
 		var row = $(this);
 		var voice = row.attr('data-voice');
 		var key = studioDrums.keys[voice] || '';
@@ -329,8 +335,8 @@ function studioDrumsRender() {
 // Machine, where there is no player to set how hard they play.
 function studioDrumsRenderPlayer() {
 	var engine = studioDrums.sound !== 'browser';
-	$('#studio_drums_player').val(studioDrums.player).prop('disabled', !engine);
-	$('#studio_drums_style')
+	studioDom('#studio_drums_player').val(studioDrums.player).prop('disabled', !engine);
+	studioDom('#studio_drums_style')
 		.val(studioDrumsStyleName(studioDrums.style))
 		.prop('disabled', !engine || !studioDrums.player);
 	studioDrumsRenderPlayerNote();
@@ -339,7 +345,7 @@ function studioDrumsRenderPlayer() {
 // The footer says who is playing and how, so the two lists never need a manual
 // to explain themselves. It also says why they are disabled on Browser.
 function studioDrumsRenderPlayerNote() {
-	var note = $('#studio_drums_player_note');
+	var note = studioDom('#studio_drums_player_note');
 	if (!note.length) { return; }
 	if (studioDrums.sound === 'browser') {
 		note.text(studioDrumsText('Player and Style shape the Engine kit. Choose Engine to hear them.'));
@@ -369,10 +375,10 @@ function studioDrumsRenderLength() {
 	var text = '';
 	if (bars) { text = bars + ' ' + (bars === 1 ? 'bar' : 'bars'); }
 	if (beats) { text += (text ? ' ' : '') + beats + ' ' + (beats === 1 ? 'beat' : 'beats'); }
-	$('#studio_drums_length_readout').text(studioDrumsText(text));
+	studioDom('#studio_drums_length_readout').text(studioDrumsText(text));
 	var columns = '72px 24px 14px repeat(' + length + ', minmax(12px, 1fr))';
-	$('#studio_drums .studio_drums_head, #studio_drums .studio_drums_row').css('grid-template-columns', columns);
-	$('#studio_drums .studio_drums_step, #studio_drums .studio_drums_count').each(function () {
+	studioDom('#studio_drums .studio_drums_head, #studio_drums .studio_drums_row').css('grid-template-columns', columns);
+	studioDom('#studio_drums .studio_drums_step, #studio_drums .studio_drums_count').each(function () {
 		var step = parseInt($(this).attr('data-step'), 10) || 0;
 		$(this).css('display', step < length ? '' : 'none');
 	});
@@ -384,7 +390,7 @@ function studioDrumsRenderLength() {
 function studioDrumsRenderSteps(voice) {
 	var row = studioDrums.steps[voice] || [];
 	var label = studioDrumsVoiceLabel(voice);
-	$('#studio_drums .studio_drums_step[data-voice="' + voice + '"]').each(function () {
+	studioDom('#studio_drums .studio_drums_step[data-voice="' + voice + '"]').each(function () {
 		var step = parseInt($(this).attr('data-step'), 10) || 0;
 		var value = parseInt(row[step], 10) || 0;
 		if (value < 0) { value = 0; }
@@ -406,7 +412,7 @@ function studioDrumsRenderSteps(voice) {
 }
 
 function studioDrumsFocusState() {
-	var el = $('#studio_drums_key_state');
+	var el = studioDom('#studio_drums_key_state');
 	if (!el.length) { return; }
 	var text;
 	if (studioDrums.learn) {
@@ -495,7 +501,7 @@ function studioDrumsRouteSelection() {
 	var c = studioAudio.channels[ch];
 	if (!c && typeof studioChannelEngine === 'function') { c = studioChannelEngine(ch); }
 	if (!c || !c.recDest) { return; }
-	var info = $('.studio_channel_information[direction="input"][channel="' + ch + '"]').text();
+	var info = studioDom('.studio_channel_information[direction="input"][channel="' + ch + '"]').text();
 	var plug = isJson(info) ? JSON.parse(info) : {};
 	try { studioDrums.rec.disconnect(); } catch (e) {}
 	if (plug['app'] !== 'drums') { studioDrums.rec.connect(c.recDest); }
@@ -914,7 +920,7 @@ function studioDrumsEngineRefused(voice, percent, message) {
 // The panel's own line for an engine refusal: the player note already speaks
 // for the kit, so the error is written where the person is already looking.
 function studioDrumsLiveError(message) {
-	var note = $('#studio_drums_player_note');
+	var note = studioDom('#studio_drums_player_note');
 	if (!note.length) { return; }
 	note.text(message ? String(message) : studioDrumsText('The engine could not sound this pad.'));
 }
@@ -1320,7 +1326,7 @@ function studioDrumsPlayRow(step, when) {
 }
 
 function studioDrumsHighlightStep(step) {
-	var row = $('#studio_drums .studio_drums_row');
+	var row = studioDom('#studio_drums .studio_drums_row');
 	row.find('.studio_drums_step').removeClass('studio_drums_playing');
 	if (step >= 0) {
 		row.find('.studio_drums_step[data-step="' + step + '"]').addClass('studio_drums_playing');
@@ -1369,7 +1375,7 @@ $(document).on('click', '.studio_drums_key', function (e) {
 	e.preventDefault();
 	var voice = $(this).attr('data-voice');
 	studioDrums.learn = (studioDrums.learn === voice) ? null : voice;
-	$('.studio_drums_key').attr('aria-pressed', 'false');
+	studioDom('.studio_drums_key').attr('aria-pressed', 'false');
 	if (studioDrums.learn) { $(this).attr('aria-pressed', 'true'); }
 	studioDrumsFocusState();
 });
@@ -1412,7 +1418,7 @@ $(document).on('click', '.studio_drums_step', function (e) {
 // ---- a beat's velocity ----------------------------------------------------
 
 function studioDrumsMenuClose() {
-	$('#studio_drums_velocity').remove();
+	studioDom('#studio_drums_velocity').remove();
 }
 
 // The card is placed at the pointer and kept inside the window on every side.
@@ -1464,7 +1470,7 @@ $(document).on('contextmenu', '.studio_drums_step', function (e) {
 
 $(document).on('click', '#studio_drums_velocity button', function (e) {
 	e.preventDefault();
-	var menu = $('#studio_drums_velocity');
+	var menu = studioDom('#studio_drums_velocity');
 	if (!menu.length) { return; }
 	var voice = menu.attr('data-voice');
 	var step = parseInt(menu.attr('data-step'), 10) || 0;
@@ -1603,7 +1609,7 @@ function studioDrumsLoopPersist() {
 }
 
 function studioDrumsLoopOptions() {
-	var select = $('#studio_drums_loops');
+	var select = studioDom('#studio_drums_loops');
 	if (!select.length) { return; }
 	var chosen = select.val();
 	select.empty();
@@ -1618,7 +1624,7 @@ function studioDrumsLoopOptions() {
 }
 
 function studioDrumsChosenLoop() {
-	var select = $('#studio_drums_loops');
+	var select = studioDom('#studio_drums_loops');
 	if (!select.length) { return null; }
 	var index = parseInt(select.val(), 10);
 	var library = studioDrumsLoopLibrary();
@@ -1629,7 +1635,7 @@ function studioDrumsChosenLoop() {
 // A saved loop is the pattern alone: the name, the kit, the length and a deep
 // copy of every row. Editing the chart afterwards cannot change it.
 function studioDrumsSaveLoop() {
-	var name = String($('#studio_drums_save_name').val() || '').trim();
+	var name = String(studioDom('#studio_drums_save_name').val() || '').trim();
 	if (!name) { return false; }
 	var steps = {};
 	studioDrumsVoices().forEach(function (v) {
@@ -1639,7 +1645,7 @@ function studioDrumsSaveLoop() {
 	library.push({ name: name, kit: studioDrums.kit, length: studioDrums.lengthSteps, steps: steps });
 	studioDrumsLoopPersist();
 	studioDrumsLoopOptions();
-	$('#studio_drums_loops').val(String(library.length - 1));
+	studioDom('#studio_drums_loops').val(String(library.length - 1));
 	return true;
 }
 
@@ -1671,7 +1677,7 @@ function studioDrumsLoadLoop() {
 }
 
 function studioDrumsDeleteLoop() {
-	var select = $('#studio_drums_loops');
+	var select = studioDom('#studio_drums_loops');
 	var index = parseInt(select.val(), 10);
 	var library = studioDrumsLoopLibrary();
 	if (!(index >= 0) || !library[index]) { return false; }
@@ -1845,7 +1851,7 @@ function studioDrumsLoopTake(ch, at, buffer) {
 		src: URL.createObjectURL(wav)
 	};
 	el.src = take.src;
-	$('#studio_track_container').append(el);
+	studioDom('#studio_track_container').append(el);
 	take.track = el;
 	take.waveform = peaks;
 	if (take.src) { studioWaveformCache[take.src] = peaks; }
@@ -1894,8 +1900,8 @@ function studioDrumsCursorSet(voice, step) {
 		voice: voices[vi],
 		step: Math.max(0, Math.min(length - 1, parseInt(step, 10) || 0))
 	};
-	var cell = $('#studio_drums .studio_drums_step[data-voice="' + studioDrums.cursor.voice + '"][data-step="' + studioDrums.cursor.step + '"]');
-	$('#studio_drums .studio_drums_step').removeClass('studio_drums_cursor').removeAttr('aria-current');
+	var cell = studioDom('#studio_drums .studio_drums_step[data-voice="' + studioDrums.cursor.voice + '"][data-step="' + studioDrums.cursor.step + '"]');
+	studioDom('#studio_drums .studio_drums_step').removeClass('studio_drums_cursor').removeAttr('aria-current');
 	if (cell.length) {
 		cell.addClass('studio_drums_cursor').attr('aria-current', 'true');
 		var el = cell[0];
@@ -1940,7 +1946,7 @@ function studioDrumsGridVelocity(delta) {
 // using; Ctrl with Up or Down tunes the beat under the cursor. Typing and the
 // key-learning mode keep every arrow to themselves.
 $(document).on('keydown', function (e) {
-	if (!$('#studio').is(':visible') || !$('#studio_drums').length) { return; }
+	if (!studioDom('#studio').is(':visible') || !studioDom('#studio_drums').length) { return; }
 	if (!studioDrums.gridFocus || studioDrums.learn || studioDrumsTyping()) { return; }
 	if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'ArrowUp' && e.key !== 'ArrowDown') { return; }
 	if (e.metaKey || e.altKey || e.shiftKey) { return; }
@@ -1960,11 +1966,11 @@ $(document).on('keydown', function (e) {
 // sounds when no text field has focus and Studio was the last window touched.
 $(document).on('keydown', function (e) {
 	if (e.metaKey || e.ctrlKey || e.altKey) { return; }
-	if (!$('#studio').is(':visible') || !$('#studio_drums').length) { return; }
+	if (!studioDom('#studio').is(':visible') || !studioDom('#studio_drums').length) { return; }
 	if (studioDrums.learn) {
 		if (e.key === 'Escape') {
 			studioDrums.learn = null;
-			$('.studio_drums_key').attr('aria-pressed', 'false');
+			studioDom('.studio_drums_key').attr('aria-pressed', 'false');
 			studioDrumsFocusState();
 			e.preventDefault();
 			return;
@@ -1972,7 +1978,7 @@ $(document).on('keydown', function (e) {
 		if (String(e.key || '').length !== 1) { return; }
 		studioDrumsAssignKey(studioDrums.learn, e.key);
 		studioDrums.learn = null;
-		$('.studio_drums_key').attr('aria-pressed', 'false');
+		studioDom('.studio_drums_key').attr('aria-pressed', 'false');
 		studioDrumsFocusState();
 		studioDrumsSaver();
 		e.preventDefault();
@@ -2008,8 +2014,8 @@ $(document).on('focusin', function (e) {
 // ---- Web MIDI -------------------------------------------------------------
 
 function studioDrumsMidiProbe() {
-	var button = $('#studio_drums_midi');
-	var state = $('#studio_drums_midi_state');
+	var button = studioDom('#studio_drums_midi');
+	var state = studioDom('#studio_drums_midi_state');
 	if (!navigator.requestMIDIAccess) {
 		button.prop('disabled', true);
 		state.text(studioDrumsText('Web MIDI is not available in this browser.'));
@@ -2021,7 +2027,7 @@ function studioDrumsMidiProbe() {
 
 function studioDrumsMidiConnect() {
 	if (!navigator.requestMIDIAccess) { studioDrumsMidiProbe(); return; }
-	var state = $('#studio_drums_midi_state');
+	var state = studioDom('#studio_drums_midi_state');
 	state.text(studioDrumsText('Opening MIDI...'));
 	navigator.requestMIDIAccess().then(function (access) {
 		studioDrums.midi = access;
@@ -2033,8 +2039,8 @@ function studioDrumsMidiConnect() {
 }
 
 function studioDrumsMidiList(access) {
-	var select = $('#studio_drums_midi_input');
-	var state = $('#studio_drums_midi_state');
+	var select = studioDom('#studio_drums_midi_input');
+	var state = studioDom('#studio_drums_midi_state');
 	var inputs = [];
 	access.inputs.forEach(function (input) { inputs.push(input); });
 	select.empty();
@@ -2088,7 +2094,7 @@ function studioDrumsInit() {
 	if (!studioDrums.loaded) { studioDrumsDefaults(); }
 	studioDrumsRender();
 	studioDrumsLoopOptions();
-	studioDrums.focus = !!$('#studio').is(':visible');
+	studioDrums.focus = !!studioDom('#studio').is(':visible');
 	studioDrumsBus();
 	studioDrumsMidiProbe();
 	studioDrumsGridState();

@@ -615,7 +615,7 @@ like($inputs_js, qr/function studioInputIsDevice\(/,
 like($inputs_js, qr/function studioInputListenChannel\(/,
 	'whose engine input number follows the plug');
 like($inputs_js, qr/data\.input = input;/, 'the device number is stored with the plug');
-like($controls_js, qr/\$\('#studio_monitor_note'\)\.text\(text\)/, 'listen errors reach the transport note');
+like($controls_js, qr/studioDom\('#studio_monitor_note'\)\.text\(text\)/, 'listen errors reach the transport note');
 like($body, qr/Monitor starts the engine's live Listen/,
 	'help says Monitor starts the engine Listen with no take');
 like($body, qr/Each track's Monitor button/, 'help says Monitor is per track');

@@ -260,14 +260,22 @@ like( $js, qr/response\.error/, 'the app reports a window-builder error' );
 unlike( $js, qr/\b(?:window\.)?(?:alert|confirm|prompt)\s*\(/,
 	'the Office app opens no engine box' );
 
-# --- one window, one view ---------------------------------------------------
+# --- one window, one edit session -------------------------------------------
 # The document bytes and the save routes are the house's; the selected file,
-# surface tab and status belong to the window they were chosen in.
+# surface tab, editor instance and dirty/save state belong to the window they
+# were chosen in. Two Office windows edit independently.
 like( $js, qr/var officeWindows = \{\}/, 'the Office app keeps a slot per window' );
 like( $js, qr/function officeWind\(/, 'it resolves the .wind a press came from' );
 like( $js, qr/function officeWindowBind\(/, 'and binds it before its surfaces render' );
 like( $js, qr/function officePick\(/, 'its lookups go through the window' );
 like( $js, qr/querySelectorAll\(selector\)/, 'so two windows may repeat the inner ids' );
+like( $js, qr/function officeSessionField\(/, 'the editor session is keyed to the current window' );
+like( $js, qr/'officePdf'[\s\S]*'officeSheetEdit'[\s\S]*'officeWriterEdit'[\s\S]*'officeSlidesEdit'/,
+	'with the grid, Writer, Slides and PDF state all per window' );
+like( $js, qr/function officeWindowSeed\(/, 'a fresh window seeds its slot from its own markup' );
+like( $js, qr/function officeWindowTeardown\(/, 'closing a window releases only its session' );
+unlike( $js, qr/function officeWindowDetachSurface/, 'using one Office window no longer flushes another' );
+like( $js, qr/officeWindowBind\(win\);/, 'an async save or load rebinds the window it started in' );
 like( read_file("$root/public/js/manager/ide.js"), qr/officeOpenFile\(/,
 	'the IDE opens the Office window for an unsealed file' );
 like( read_file("$root/public/js/manager/folders/01_view_and_commands.js"), qr/officeOpenFile\(/,

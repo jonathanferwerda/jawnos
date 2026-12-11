@@ -62,7 +62,7 @@ like($js, qr/musicVisual\.sourceGain\.gain\.setValueAtTime\(0, zero_now\);/,
 
 # ---- the element must not sound before the buffer is ready ----------------
 
-like($js, qr/var zero_led = false;\s*try \{ zero_led = musicZeroStartCurrent\(time \|\| 0, false\); \} catch \(e\) \{ zero_led = false; \}\s*if \(!zero_led\) \{/,
+like($js, qr/var zero_led = false;\s*if \(musicWindowIsActive\(win_id\)\) \{ try \{ zero_led = musicZeroStartCurrent\(time \|\| 0, false\); \} catch \(e\) \{ zero_led = false; \} \}\s*if \(!zero_led\) \{/,
 	'the mediaMaker play path defers musicPlay to start-current');
 
 like($js, qr/if \(!zero_led\) \{[\s\S]*?musicPlay\(\);/,
@@ -77,10 +77,10 @@ like($js, qr/if \(\(!tree \|\| tree\.sound !== el\) && musicZero\.clockEl === el
 like($js, qr/if \(method != 'benign' && typeof musicZero != 'undefined'\) \{ musicZeroStop\(\); \}/,
 	'a search\'s benign re-render leaves the buffer-led current track alive');
 
-like($js, qr/musicZero\.startTimer = setTimeout\(function \(\) \{\s*musicZeroStartFallback\(token, el\);\s*\}, 1500\);/,
+like($js, qr/musicZero\.startTimer = setTimeout\(function \(\) \{\s*if \(zero_start_win\) \{ musicWindowBind\(zero_start_win\); \}\s*musicZeroStartFallback\(token, el\);\s*\}, 1500\);/,
 	'a slow decode falls back to the element after ~1500 ms');
 
-like($js, qr/\.catch\(function \(\) \{\s*if \(token === musicZero\.startToken\) \{ musicZeroStartFallback\(token, el\); \}/,
+like($js, qr/\.catch\(function \(\) \{\s*if \(zero_start_win\) \{ musicWindowBind\(zero_start_win\); \}\s*if \(token === musicZero\.startToken\) \{ musicZeroStartFallback\(token, el\); \}/,
 	'a failed fetch or decode falls back to the element at once');
 
 like($js, qr/function musicZeroStartFallback\(token, el\) \{[\s\S]*?var was_paused = musicZero\.startPaused;/,

@@ -83,7 +83,7 @@ like($js, qr/function studioOpenDialogShow\(\)[\s\S]*?\.focus\(\)/,
 	'opening the dialog gives the keyboard a starting point');
 
 # --- rows are rebuilt from the hidden select ---------------------------------
-like($js, qr/function studioOpenDialogRows\(\)[\s\S]*?\$\('#studio_song_select'\)\.find\('option'\)/,
+like($js, qr/function studioOpenDialogRows\(\)[\s\S]*?studioDom\('#studio_song_select'\)\.find\('option'\)/,
 	'the rows are rebuilt from the select every time the dialog opens');
 like($js, qr/uuid == 'none'/, 'the None option never becomes a row');
 like($js, qr/\.text\(option\.attr\('data-app'\)/, 'the row name is written with text()');
@@ -98,9 +98,9 @@ like($js, qr/function studioOpenDialogShow\(\)[\s\S]*?studioOpenDialogRows\(\)/,
 # --- save and load still share the select ------------------------------------
 like($js, qr/on\('change', '#studio_song_select'[\s\S]*?studioLoad\(uuid\)/,
 	'the select change handler still loads');
-like($js, qr/\$\('#studio_song_select'\)\.replaceWith\(response\.song_select\)/,
+like($js, qr/studioDom\('#studio_song_select'\)\.replaceWith\(response\.song_select\)/,
 	'save still replaces the select in place');
-like($js, qr/\$\('#studio_song_select'\)\.val\(response\['uuid'\]\)/,
+like($js, qr/studioDom\('#studio_song_select'\)\.val\(response\['uuid'\]\)/,
 	'load still marks the loaded song in the select');
 like($js, qr/function studioLoad\(uuid\) \{\s*studioOpenDialogHide\(\);/,
 	'a load never leaves the dialog open');

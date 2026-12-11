@@ -277,7 +277,7 @@ like($rack, qr/\.prop\('disabled', z <= studioBoardZoomMin\)/, 'Smaller disables
 like($rack, qr/\.prop\('disabled', z >= studioBoardZoomMax\)/, 'Bigger disables at the ceiling');
 like($rack, qr/studioSaveSettings\(\[\{ setting: 'pedal_zoom', value: String\(z\) \}\]\);/,
 	'the chosen size is persisted as the pedal_zoom setting');
-like($rack, qr/function studioBoardZoom\(delta\) \{\s*\n\s*if \(!\$\('#pedalboard'\)\.length\) \{ return studioBoardZoomValue\(\); \}/,
+like($rack, qr/function studioBoardZoom\(delta\) \{\s*\n\s*if \(!studioDom\('#pedalboard'\)\.length\) \{ return studioBoardZoomValue\(\); \}/,
 	'a missing board is a safe no-op');
 like($rack, qr/\$\(function \(\) \{[\s\S]{0,160}?studioBoardZoomApply\(studioBoardZoomValue\(\)\);/,
 	'document ready settles the buttons and the saved size');

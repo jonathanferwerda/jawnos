@@ -33,7 +33,7 @@ unlike($saver // '', qr/tree\.songs\[0\]/,
 # A window holding a media grant is never restored, so anything it wrote could
 # only be replayed into a window that may no longer list those tracks. The
 # helper and both guards keep the content shell and the player cache clean.
-like($music, qr/function musicUnlocked\(\) \{ return !!\(\$\('#music'\)\.attr\('unlock'\)\); \}/,
+like($music, qr/function musicUnlocked\(\) \{ return !!\(musicPick\('#music'\)\.attr\('unlock'\)\); \}/,
 	'the unlocked test reads the window media grant');
 my ($content_cache) = $music =~ /(function musicContentCache\(html\)\s*\{.*?\n\})/s;
 ok(defined $content_cache, 'musicContentCache is found');

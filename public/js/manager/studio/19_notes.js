@@ -1,3 +1,9 @@
+// A part loaded alone by a focused harness has no studio.js window helpers.
+// Fall back to the document so one window still works; in the bundle studio.js
+// defines the window-scoped versions before any part runs.
+if (typeof studioDom !== 'function') { var studioDom = function (selector) { return $(selector); }; }
+if (typeof studioEl !== 'function') { var studioEl = function (id) { return document.getElementById(id); }; }
+
 // ===========================================================================
 // The note editor: a piano roll over one note clip
 // ===========================================================================
@@ -53,11 +59,11 @@ function studioNotesText(text) {
 }
 
 function studioNotesPanel() {
-	return document.getElementById('studio_notes');
+	return studioEl('studio_notes');
 }
 
 function studioNotesGrid() {
-	return document.getElementById('studio_notes_grid');
+	return studioEl('studio_notes_grid');
 }
 
 function studioNotesClamp(value, lo, hi) {
@@ -380,7 +386,7 @@ function studioNotesDrawPlayhead(ctx, theme, take, w, h) {
 // The key strip is a column of semitone cells; only the C rows carry a name, so
 // the octave is readable without a label on every key.
 function studioNotesDrawKeys(theme) {
-	var fit = studioNotesFitCanvas(document.getElementById('studio_notes_keys'));
+	var fit = studioNotesFitCanvas(studioEl('studio_notes_keys'));
 	if (!fit) { return; }
 	var ctx = fit.ctx, w = fit.w, h = fit.h;
 	var st = studioNotesState;
@@ -416,7 +422,7 @@ function studioNotesDrawKeys(theme) {
 // A small bar per note under the grid, at the note's own x. It makes the
 // dynamics of the clip readable at a glance and gives the readout a picture.
 function studioNotesDrawVelocity(theme) {
-	var fit = studioNotesFitCanvas(document.getElementById('studio_notes_velocity_canvas'));
+	var fit = studioNotesFitCanvas(studioEl('studio_notes_velocity_canvas'));
 	if (!fit) { return; }
 	var ctx = fit.ctx, w = fit.w, h = fit.h;
 	var st = studioNotesState;
@@ -440,9 +446,9 @@ function studioNotesDrawVelocity(theme) {
 
 function studioNotesReadout() {
 	var st = studioNotesState;
-	var title = document.getElementById('studio_notes_title');
-	var meta = document.getElementById('studio_notes_meta');
-	var velocity = document.getElementById('studio_notes_velocity_readout');
+	var title = studioEl('studio_notes_title');
+	var meta = studioEl('studio_notes_meta');
+	var velocity = studioEl('studio_notes_velocity_readout');
 	if (title) {
 		title.textContent = st.take
 			? studioNotesText('Track') + ' ' + (st.ch === null || st.ch === undefined ? '?' : st.ch)
@@ -955,7 +961,7 @@ function studioNotesBind() {
 			studioNotesClampView();
 			studioNotesDraw();
 		});
-		var host = document.getElementById('studio_notes_editor');
+		var host = studioEl('studio_notes_editor');
 		if (host) { studioNotesState.observer.observe(host); }
 	}
 }

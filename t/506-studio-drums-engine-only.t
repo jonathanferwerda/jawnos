@@ -44,7 +44,7 @@ unlike( $drums, qr/function studioDrumsEngineChosen\(\) \{\s*\n\s*return !!studi
 # option, and the change handler snaps back.
 like( $drums, qr/if \(studioDrumsEngineAvailable\(\)\) \{ studioDrums\.sound = 'engine'; \}/,
 	'a render forces the kit to the engine' );
-like( $drums, qr/\$\('#studio_drums_sound option\[value="browser"\]'\)\.prop\('disabled', studioDrumsEngineAvailable\(\)\)/,
+like( $drums, qr/studioDom\('#studio_drums_sound option\[value="browser"\]'\)\.prop\('disabled', studioDrumsEngineAvailable\(\)\)/,
 	'the Browser option is locked when the engine exists' );
 
 # Every browser path is gated on there being no engine.

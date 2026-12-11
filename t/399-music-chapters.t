@@ -44,7 +44,7 @@ like($style, qr!\*:not\(\.media_tools_panel\)[^\n]*:not\(\.music_chapters\)!,
 
 # --- the queue entry draws the cards ---------------------------------------
 like($js, qr!function musicChaptersRefresh\(\)!, 'music.js has the refresh helper');
-like($js, qr!var wanted = musicPictureBig\(\) && \$\('#video'\)\.attr\('type'\) == 'video' && chapters\.length > 0;!,
+like($js, qr!var wanted = musicPictureBig\(\) && musicPick\('#video'\)\.attr\('type'\) == 'video' && chapters\.length > 0;!,
 	'chapters show only for a video with chapters in the theatre or a fullscreen');
 like($js, qr!'&chapter=ya' \+ remote!, 'each card asks for its own chapter thumbnail');
 like($js, qr!\.attr\('data-artwork', url\)!, 'the artwork collector fills the thumb lazily');

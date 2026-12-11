@@ -27,7 +27,8 @@ $(document).on('click', '#office_files_toggle', function() {
 // Phase 3/5: Replace attachment is a confirmed second press; the export
 // route first writes the new file as a revision of this document, then this
 // route re-reads the appointment and swaps only the named descriptor.
-var officeReplaceArmed = 0;
+// officeReplaceArmed is per window (office.js accessor): arming Replace in one
+// Office window does not arm Private in another.
 
 $(document).on('click', '#office_replace', function() {
 	var win = officeWindowBind(this);

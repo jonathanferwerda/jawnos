@@ -40,7 +40,7 @@ like($routes,
 
 # --- the client helper and its guards ---------------------------------------
 like($music,
-	qr/function musicUnlocked\(\) \{ return !!\(\$\('#music'\)\.attr\('unlock'\)\); \}/,
+	qr/function musicUnlocked\(\) \{ return !!\(musicPick\('#music'\)\.attr\('unlock'\)\); \}/,
 	'the client has an unlocked test that reads the window grant');
 like($music, qr/function musicContentCache\(html\) \{\n\tif \(musicUnlocked\(\)\) \{ return; \}/,
 	'a content-shell save returns before doing any work while unlocked');

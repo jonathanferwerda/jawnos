@@ -1,3 +1,9 @@
+// A part loaded alone by a focused harness has no studio.js window helpers.
+// Fall back to the document so one window still works; in the bundle studio.js
+// defines the window-scoped versions before any part runs.
+if (typeof studioDom !== 'function') { var studioDom = function (selector) { return $(selector); }; }
+if (typeof studioEl !== 'function') { var studioEl = function (id) { return document.getElementById(id); }; }
+
 // ---- video switcher ---------------------------------------------------------
 // The Video panel's program picture is the engine's preview. This part lists
 // every video take in the song, then Test pattern and Music, and takes the
@@ -34,7 +40,7 @@ var studioVideoPublishers = {};
 
 function studioVideoCameraLabel(ch) {
 	ch = String(ch);
-	var input = $('.studio_track_name[channel="' + ch + '"]');
+	var input = studioDom('.studio_track_name[channel="' + ch + '"]');
 	if (input.length) {
 		var named = $.trim(String(input.val() || ''));
 		if (named) { return named; }
@@ -123,7 +129,7 @@ function studioVideoCameraPlanSources() {
 // Paint the program/preview markers on the tiles. A channel can only be one of
 // them, and program wins when a stale pair says otherwise.
 function studioVideoDisplayedPaint() {
-	$('#studio_video_monitors .studio_video_monitor_tile').each(function () {
+	studioDom('#studio_video_monitors .studio_video_monitor_tile').each(function () {
 		var tile = $(this);
 		var ch = parseInt(tile.attr('data-video-channel'), 10);
 		var shown = '';
@@ -143,7 +149,7 @@ function studioVideoDisplayedPaint() {
 function studioVideoCamerasRender() {
 	var live = {};
 	$.each(studioVideoCameras(), function (_, cam) { live[cam.ch] = cam; });
-	$('#studio_video_monitors .studio_video_monitor_tile').each(function () {
+	studioDom('#studio_video_monitors .studio_video_monitor_tile').each(function () {
 		var tile = $(this);
 		var ch = parseInt(tile.attr('data-video-channel'), 10);
 		var cam = live[ch];
@@ -182,7 +188,7 @@ function studioVideoCameraEnsure(ch, on) {
 	if (!mixer[ch]) { mixer[ch] = {}; }
 	if (!mixer[ch].media) { mixer[ch].media = {}; }
 	var m = mixer[ch].media;
-	var armed = $('.studio_track_arm[channel="' + ch + '"]').attr('state');
+	var armed = studioDom('.studio_track_arm[channel="' + ch + '"]').attr('state');
 	var armedOpen = (armed === 'rec' || armed === 'loop');
 	if (on) {
 		if (m.active && m.video) { m.previewOpen = true; return true; }
@@ -217,7 +223,7 @@ function studioVideoCameraSync() {
 // The browser fallback for the program: while no engine runs, the selected
 // camera is the program picture, drawn with its own track's board.
 function studioVideoCameraFallback() {
-	var node = document.getElementById('studio_video_program_camera');
+	var node = studioEl('studio_video_program_camera');
 	if (!node) { return; }
 	var ch = parseInt(studioVideoDisplayed.program, 10);
 	var m = isFinite(ch) ? (mixer[String(ch)] && mixer[String(ch)].media) : null;
@@ -412,7 +418,7 @@ function studioVideoSwitcherText(text) {
 }
 
 function studioVideoSwitcherStatus(text) {
-	var status = $('#studio_video_status');
+	var status = studioDom('#studio_video_status');
 	if (status.length) { status.text(text || ''); }
 }
 
@@ -450,7 +456,7 @@ function studioVideoSwitcherVideoTakes() {
 		var media = mixer[ch] && mixer[ch].media;
 		if (!media || !media.out) { return; }
 		var track = 'Track ' + ch;
-		var input = $('.studio_track_name[channel="' + ch + '"]');
+		var input = studioDom('.studio_track_name[channel="' + ch + '"]');
 		if (input.length) {
 			var named = $.trim(String(input.val() || ''));
 			if (named) { track = named; }
@@ -501,7 +507,7 @@ function studioVideoSwitcherVideoTakes() {
 // Rebuild the take half of the source list. Test pattern and Music are stable
 // markup; only the song's takes are replaced.
 function studioVideoSwitcherRender() {
-	var list = $('#studio_video_take_sources');
+	var list = studioDom('#studio_video_take_sources');
 	if (!list.length) { return; }
 	list.empty();
 	// The selected program camera is a source too, so the list can take it back
@@ -567,7 +573,7 @@ function studioVideoSwitcherRender() {
 
 function studioVideoSwitcherCapture() {
 	if (typeof studioVideoEngineRunning === 'undefined' || !studioVideoEngineRunning) { return null; }
-	var canvas = document.getElementById('studio_video_engine');
+	var canvas = studioEl('studio_video_engine');
 	if (!canvas || !canvas.width || !canvas.height) { return null; }
 	var copy = document.createElement('canvas');
 	copy.width = canvas.width;
@@ -583,7 +589,7 @@ function studioVideoSwitcherCapture() {
 function studioVideoSwitcherRestore(hold) {
 	studioVideoTransition = null;
 	if (!hold) { return; }
-	var canvas = document.getElementById('studio_video_engine');
+	var canvas = studioEl('studio_video_engine');
 	if (!canvas) { return; }
 	var ctx = canvas.getContext('2d');
 	if (!ctx) { return; }
@@ -592,7 +598,7 @@ function studioVideoSwitcherRestore(hold) {
 }
 
 function studioVideoSwitcherDuration() {
-	var value = parseFloat($('#studio_video_switch_duration').val());
+	var value = parseFloat(studioDom('#studio_video_switch_duration').val());
 	if (!isFinite(value) || value <= 0) { value = 0.5; }
 	return Math.max(0.1, Math.min(5, value));
 }
@@ -601,9 +607,9 @@ function studioVideoSwitcherDuration() {
 // them, and from the FX rack's wipe controls the FX part already builds
 // otherwise. A page with neither still gets the engine's own defaults.
 function studioVideoSwitcherWipe(kind, fallback) {
-	var own = $('#studio_video_switch_' + kind).val();
+	var own = studioDom('#studio_video_switch_' + kind).val();
 	if (own !== undefined && own !== null && String(own).length) { return String(own); }
-	var fx = $('#studio_video_fx_wipe_' + kind).val();
+	var fx = studioDom('#studio_video_fx_wipe_' + kind).val();
 	if (fx !== undefined && fx !== null && String(fx).length) { return String(fx); }
 	return fallback;
 }
@@ -624,7 +630,7 @@ function studioVideoSwitcherTransition() {
 		transition.feather = parseInt(studioVideoSwitcherWipe('feather', '0'), 10) || 0;
 	}
 	if (mode === 'blend') {
-		transition.mode = String($('#studio_video_blend_mode').val() || 'multiply');
+		transition.mode = String(studioDom('#studio_video_blend_mode').val() || 'multiply');
 	}
 	return transition;
 }
@@ -684,7 +690,7 @@ function studioVideoSwitcherSwitch(source, label) {
 function studioVideoSwitcherChoose(button) {
 	var kind = String(button.attr('data-video-kind') || '');
 	var label = String(button.attr('data-video-label') || $.trim(button.text()) || '');
-	$('#studio_video_sources .studio_video_source')
+	studioDom('#studio_video_sources .studio_video_source')
 		.removeClass('studio_video_source_selected')
 		.attr('aria-pressed', 'false');
 	button.addClass('studio_video_source_selected').attr('aria-pressed', 'true');
@@ -775,7 +781,7 @@ $(document).on('click', '#studio_video_switcher .studio_video_switch', function 
 	e.preventDefault();
 	var mode = String($(this).attr('data-video-switch') || 'cut');
 	studioVideoSwitchMode = (mode === 'fade' || mode === 'wipe' || mode === 'blend') ? mode : 'cut';
-	$('#studio_video_switcher .studio_video_switch').each(function () {
+	studioDom('#studio_video_switcher .studio_video_switch').each(function () {
 		$(this).attr('aria-pressed',
 			$(this).attr('data-video-switch') === studioVideoSwitchMode ? 'true' : 'false');
 	});

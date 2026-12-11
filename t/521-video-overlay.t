@@ -38,7 +38,7 @@ like($markup, qr/id="studio_video_overlay"[^>]*>\s*<\/div>/,
 	'the overlay container starts empty in the markup');
 
 # --- the rack is built into the container ------------------------------------
-like($overlay, qr/\$\('#studio_video_overlay'\)/, 'the rack targets #studio_video_overlay');
+like($overlay, qr/studioDom\('#studio_video_overlay'\)/, 'the rack targets #studio_video_overlay');
 like($overlay, qr/rack\.length[^\n]*return/, 'the rack does nothing when the container is absent');
 like($overlay, qr/rack\.append\(/, 'the controls are appended into the container');
 like($overlay, qr/studioVideoOverlayBuild\(\)/, 'a build function assembles the rack');

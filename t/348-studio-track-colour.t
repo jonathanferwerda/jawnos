@@ -110,13 +110,13 @@ like($layout, qr/function studioResetChannelMarkup\(node, ch\)[\s\S]*?removeProp
 	'resetting a cloned row drops its inherited property');
 
 # --- the song keeps the colour ---------------------------------------------
-like($knobs, qr/\$\('\.studio_track_colour'\)\.each\(function\(i,v\)/,
+like($knobs, qr/studioDom\('\.studio_track_colour'\)\.each\(function\(i,v\)/,
 	'the saver walks the colour inputs in its own pass');
-like($knobs, qr/\$\('\.studio_track_colour'\)\.each\(function\(i,v\) \{[\s\S]*?song\[channel\]\['colour'\] = \$\(v\)\.val\(\);/,
+like($knobs, qr/studioDom\('\.studio_track_colour'\)\.each\(function\(i,v\) \{[\s\S]*?song\[channel\]\['colour'\] = \$\(v\)\.val\(\);/,
 	'the saver stores colour per channel');
-like($knobs, qr/\$\('\.studio_track_colour'\)\.each\(function\(i,v\) \{[\s\S]*?!\/\^\[0-9\]\+\$\/\.test\(channel\)/,
+like($knobs, qr/studioDom\('\.studio_track_colour'\)\.each\(function\(i,v\) \{[\s\S]*?!\/\^\[0-9\]\+\$\/\.test\(channel\)/,
 	'the saver skips a non-numeric channel');
-unlike($knobs, qr/\$\('\.knob_control, \.channel_volume, \.studio_pedal_model'\)[\s\S]{0,200}?studio_track_colour/,
+unlike($knobs, qr/studioDom\('\.knob_control, \.channel_volume, \.studio_pedal_model'\)[\s\S]{0,200}?studio_track_colour/,
 	'the colour stays out of the channel appliers');
 
 like($knobs, qr/if \(n == 'colour'\) \{[\s\S]*?studioApplyTrackColour\(i, w\);[\s\S]*?return;/,

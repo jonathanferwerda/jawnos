@@ -226,7 +226,7 @@ like($code, qr/studioDrumsChangeLength\(-4\)/, 'removing a beat is four steps');
 like($code, qr/function studioDrumsRenderLength\(\)/, 'one function paints the length');
 like($code, qr/repeat\(' \+ length \+ ', minmax\(12px, 1fr\)\)/,
 	'the head and rows share the length-sized grid');
-like($code, qr/\$\('#studio_drums \.studio_drums_head, #studio_drums \.studio_drums_row'\)\.css\('grid-template-columns', columns\)/,
+like($code, qr/studioDom\('#studio_drums \.studio_drums_head, #studio_drums \.studio_drums_row'\)\.css\('grid-template-columns', columns\)/,
 	'every row gets the inline grid');
 like($code, qr/\$\(this\)\.css\('display', step < length \? '' : 'none'\)/,
 	'steps past the length are hidden and the rest are shown');
@@ -236,7 +236,7 @@ like($code, qr/bars \+ ' ' \+ \(bars === 1 \? 'bar' : 'bars'\)/,
 	'the readout counts bars with the right plural');
 like($code, qr/beats \+ ' ' \+ \(beats === 1 \? 'beat' : 'beats'\)/,
 	'the readout counts beats with the right plural');
-like($code, qr/\$\('#studio_drums_length_readout'\)\.text\(studioDrumsText\(text\)\)/,
+like($code, qr/studioDom\('#studio_drums_length_readout'\)\.text\(studioDrumsText\(text\)\)/,
 	'the readout names the length');
 like($code, qr/studioDrums\.lengthSteps = studioDrumsNormaliseLength\(data\.length\)/,
 	'restore reads the saved length');
@@ -313,7 +313,7 @@ like($code, qr/if \(studioDrums\.ctx && studioDrums\.builtKit !== studioDrums\.k
 like($code, qr/var token = \+\+studioDrums\.buildGen;/, 'each build takes a generation token');
 like($code, qr/if \(token !== studioDrums\.buildGen\) \{ return; \}/,
 	'an older build cannot overwrite newer buffers');
-like($code, qr/\$\('#studio_drums_kit'\)\.val\(studioDrums\.kit\)/, 'the Kit list shows the chosen kit');
+like($code, qr/studioDom\('#studio_drums_kit'\)\.val\(studioDrums\.kit\)/, 'the Kit list shows the chosen kit');
 # --- the player and style choices ------------------------------------------
 like($code, qr/player: '',\s*\n\s*style: 'hard',/, 'the drum machine opens on Machine and Hard');
 like($code, qr/studioDrums\.player = '';\s*\n\s*studioDrums\.style = 'hard';/, 'defaults reset both choices');
@@ -327,8 +327,8 @@ like($code, qr/studioDrumsStyleFrom\(name\) \|\| 'hard'/, 'an unknown style fall
 like($code, qr/studioDrums\.player = studioDrumsPlayerName\(data\.player\)/, 'restore reads the saved player');
 like($code, qr/studioDrums\.style = studioDrumsStyleFrom\(data\.style\) \|\| \(player && player\.style\) \|\| 'hard'/,
 	'restore reads the style, or the player\'s own');
-like($code, qr/\$\('#studio_drums_player'\)\.val\(studioDrums\.player\)/, 'the Player list shows the chosen player');
-like($code, qr/\$\('#studio_drums_style'\)[\s\S]{0,80}\.val\(studioDrumsStyleName\(studioDrums\.style\)\)/,
+like($code, qr/studioDom\('#studio_drums_player'\)\.val\(studioDrums\.player\)/, 'the Player list shows the chosen player');
+like($code, qr/studioDom\('#studio_drums_style'\)[\s\S]{0,80}\.val\(studioDrumsStyleName\(studioDrums\.style\)\)/,
 	'the Style list shows the chosen style');
 like($code, qr/\.prop\('disabled', !engine\)/, 'the lists are disabled while the browser owns the kit');
 like($code, qr/\.prop\('disabled', !engine \|\| !studioDrums\.player\)/, 'Style is disabled on Machine');
@@ -406,7 +406,7 @@ ok(defined $route, 'the routing function is found');
 $route = '' unless defined $route;
 like($route, qr/if \(!ctx \|\| !studioDrums\.rec\) \{ return; \}/,
 	'routing is safe before the bus is built');
-like($route, qr/var info = \$\('\.studio_channel_information\[direction="input"\]\[channel="' \+ ch \+ '"\]'\)\.text\(\);/,
+like($route, qr/var info = studioDom\('\.studio_channel_information\[direction="input"\]\[channel="' \+ ch \+ '"\]'\)\.text\(\);/,
 	'routing reads the channel input plug');
 like($route, qr/var plug = isJson\(info\) \? JSON\.parse\(info\) : \{\};/,
 	'a missing or non-JSON plug is empty');

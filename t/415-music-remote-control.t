@@ -78,9 +78,9 @@ like($router, qr/musicVolumeSetLocal/, 'a level aimed at this machine applies he
 like($music, qr/function musicVolumeBase\(\)/, 'a wheel nudge starts from the bar that is shown');
 like($music, qr/music_remote_state\.volume/, 'the bar is painted from the controlled player');
 like($music, qr/music_remote_state\.muted/, 'and its mute is too');
-like($music, qr/if \(!musicRemoteTarget\(\)\) \{ \$\('#music_volume'\)\.val\(musicSystemLevel\); \}/,
+like($music, qr/if \(!musicRemoteTarget\(\)\) \{ musicPick\('#music_volume'\)\.val\(musicSystemLevel\); \}/,
 	'a local mixer read does not repaint a peer bar');
-like($music, qr/\$\('#music_volume'\)\.val\(musicVolumeLevel\(\)\);\s*\n\t\tupdateMusicMuteIcon\(\);[\s\S]{0,400}?\n\t\treturn;/,
+like($music, qr/musicPick\('#music_volume'\)\.val\(musicVolumeLevel\(\)\);\s*\n\t\tupdateMusicMuteIcon\(\);[\s\S]{0,400}?\n\t\treturn;/,
 	'leaving the peer puts this machine\'s own bar back');
 like($remote, qr/volume => \(defined \$volume \? \$volume \+ 0 : undef\)/, 'a peer that never saved a level answers null');
 like($help, qr/its volume and its mute/, 'the Music help says the bar is the controlled machine\'s');
@@ -280,7 +280,7 @@ like($music, qr/keep_library: keep_library/, 'the search tells the route not to 
 like($music, qr/var select_library = data\['select_library'\]/, 'and the select can be told the chosen value');
 like($lib_change || '', qr/musicRemoteLocalViewRestore\(\)/,
 	'Local returns to this machine\'s saved view when not remote');
-like($music, qr/\$\('#music_library_select'\)\.val\(library \|\| 'local'\)/,
+like($music, qr/musicPick\('#music_library_select'\)\.val\(library \|\| 'local'\)/,
 	'a remote render keeps the chosen library in the select');
 like($music, qr/function musicTitleFit\(\)/, 'the player bar title shrinks to fit');
 like($search_routes, qr/my \$keep_library = \$c->param\('keep_library'\)/,
@@ -337,7 +337,7 @@ like($music_tpl, qr/remote_library="<%= \$crate->\{'settings'\}->\{'remote_libra
 like($help, qr/remembers the choice for that machine/, 'the help says the remoted library is remembered');
 my ($restore_hunk) = $music =~ /function musicRemoteLibraryRestore\(\) \{(.*?)\n\}/s;
 ok(defined $restore_hunk && length $restore_hunk, 'musicRemoteLibraryRestore is readable as a hunk');
-like($restore_hunk || '', qr/\$\('#music'\)\.attr\('remote_library'\)/, 'it reads the pair from the window');
+like($restore_hunk || '', qr/musicPick\('#music'\)\.attr\('remote_library'\)/, 'it reads the pair from the window');
 like($restore_hunk || '', qr/if \(key === music_remote_library_applied\) \{ return; \}/, 'and applies a pair once');
 like($restore_hunk || '', qr/searchMusic\(\{ library: library, keep_library: 1 \}\)/, 'a remoted peer list is asked for directly');
 like($restore_hunk || '', qr/select_library: library \|\| undefined/, 'a host-owned list asks the host for its own window');
@@ -431,7 +431,7 @@ like($music, qr/This machine is the one on screen, so its chip is the lit one ag
 like($remote, qr/\$target = '' if \$target eq 'local';/, 'an older local chip saves as empty too');
 
 # --- the controller keeps its shape and its search --------------------------
-like($music, qr/mirror_phone: \(\$\('#music'\)\.attr\('phone_layout'\) == 'yes'\) \? 1 : 0/,
+like($music, qr/mirror_phone: \(musicPick\('#music'\)\.attr\('phone_layout'\) == 'yes'\) \? 1 : 0/,
 	'the controller tells the host which shape it is showing');
 like($search_routes, qr/my \$mirror_phone;/, 'the host reads the controller shape');
 like($search_routes, qr/device => \$render_device,/, 'and renders the shelves for it');

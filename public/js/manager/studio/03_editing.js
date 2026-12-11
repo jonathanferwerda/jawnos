@@ -1,3 +1,9 @@
+// A part loaded alone by a focused harness has no studio.js window helpers.
+// Fall back to the document so one window still works; in the bundle studio.js
+// defines the window-scoped versions before any part runs.
+if (typeof studioDom !== 'function') { var studioDom = function (selector) { return $(selector); }; }
+if (typeof studioEl !== 'function') { var studioEl = function (id) { return document.getElementById(id); }; }
+
 function studioRecordOffset(ch) {
 	var raw = mixer['time']['record_offset'];
 	if (raw !== undefined && raw !== null && String(raw).length > 0) {
@@ -95,7 +101,7 @@ function studioSetLoopRange(start, end) {
 		bars: Math.max(1, Math.round((to - from) / studioBarSeconds()))
 	};
 	mixer['time']['loop'] = 'ongoing';
-	$('#studio_loop').attr('enabled', 'ongoing').attr('obg', 'rgb(211, 211, 211)').css({ 'background-color': 'red' });
+	studioDom('#studio_loop').attr('enabled', 'ongoing').attr('obg', 'rgb(211, 211, 211)').css({ 'background-color': 'red' });
 	studioSaver();
 	studioDrawTracks();
 	return true;
@@ -332,7 +338,7 @@ function studioSplitTake(ch, take, t) {
 	el.style.display = 'none';
 	el.preload = 'auto';
 	if (take.src) { el.src = take.src; }
-	$('#studio_track_container').append(el);
+	studioDom('#studio_track_container').append(el);
 	right.track = el;
 
 	if (noteSplit) {
@@ -406,7 +412,7 @@ function studioSynthLoopPersist() {
 }
 
 function studioSynthLoopOptions() {
-	var select = $('#studio_synth_loops');
+	var select = studioDom('#studio_synth_loops');
 	if (!select.length) { return; }
 	var chosen = select.val();
 	select.empty();
@@ -421,7 +427,7 @@ function studioSynthLoopOptions() {
 }
 
 function studioSynthChosenLoop() {
-	var select = $('#studio_synth_loops');
+	var select = studioDom('#studio_synth_loops');
 	if (!select.length) { return null; }
 	var index = parseInt(select.val(), 10);
 	var library = studioSynthLoopLibrary();
@@ -462,7 +468,7 @@ function studioSynthSeqNotes(seq, bpm) {
 function studioSynthSaveLoop() {
 	var synth = window.jawnosSynth;
 	if (!synth || !synth.seq || typeof synth.seq.get !== 'function') { return false; }
-	var name = String($('#studio_synth_save_name').val() || '').trim();
+	var name = String(studioDom('#studio_synth_save_name').val() || '').trim();
 	if (!name) { return false; }
 	var seq = synth.seq.get();
 	var bpm = studioKnobNumber(mixer['time'] && mixer['time']['bpm'], 120) || 120;
@@ -477,7 +483,7 @@ function studioSynthSaveLoop() {
 	});
 	studioSynthLoopPersist();
 	studioSynthLoopOptions();
-	$('#studio_synth_loops').val(String(library.length - 1));
+	studioDom('#studio_synth_loops').val(String(library.length - 1));
 	return true;
 }
 
@@ -500,7 +506,7 @@ function studioSynthLoadLoop() {
 }
 
 function studioSynthDeleteLoop() {
-	var select = $('#studio_synth_loops');
+	var select = studioDom('#studio_synth_loops');
 	var index = parseInt(select.val(), 10);
 	var library = studioSynthLoopLibrary();
 	if (!(index >= 0) || !library[index]) { return false; }
@@ -543,7 +549,7 @@ function studioSynthInsertLoop(ch, at, item) {
 	el.className = 'studio_video';
 	el.style.display = 'none';
 	el.preload = 'auto';
-	$('#studio_track_container').append(el);
+	studioDom('#studio_track_container').append(el);
 	var patch = item.patch ? JSON.parse(JSON.stringify(item.patch)) : null;
 	if (!patch && window.jawnosSynth && typeof window.jawnosSynth.getPatch === 'function') {
 		patch = window.jawnosSynth.getPatch();
@@ -618,7 +624,7 @@ function studioClipSnapshot(take) {
 }
 
 function studioClipMenu(hit, px, py) {
-	$('.studio_menu').remove();
+	studioDom('.studio_menu').remove();
 	studioClipMenuTarget = { ch: hit.ch, take: hit.take, t: hit.t };
 	var menu = $('<div class="studio_menu studio_clip_menu"></div>').attr('data-channel', hit.ch);
 	$('<div class="studio_menu_head"></div>').text(studioLayoutText('Clip')).appendTo(menu);
@@ -652,7 +658,7 @@ function studioClipMenu(hit, px, py) {
 // A loop track with no take under the pointer still gets a menu: it offers the
 // saved drum and synth loops and nothing else.
 function studioLoopMenu(ch, at, px, py) {
-	$('.studio_menu').remove();
+	studioDom('.studio_menu').remove();
 	studioClipMenuTarget = { ch: ch, take: null, t: at };
 	var menu = $('<div class="studio_menu studio_clip_menu studio_drum_loop_menu"></div>').attr('data-channel', ch);
 	studioLoopMenuRows(menu);
@@ -710,7 +716,7 @@ function studioPasteTake(ch, t) {
 	el.style.display = 'none';
 	el.preload = 'auto';
 	if (clip.src) { el.src = clip.src; }
-	$('#studio_track_container').append(el);
+	studioDom('#studio_track_container').append(el);
 	pasted.track = el;
 
 	m.media.out.push(pasted);
@@ -753,7 +759,7 @@ $(document).on('click', '.studio_clip_menu .studio_menu_row', function (e) {
 	var synthLoop = row.attr('data-synth-loop');
 	var hit = studioClipMenuTarget;
 	if (loop !== undefined) {
-		$('.studio_menu').remove();
+		studioDom('.studio_menu').remove();
 		studioClipMenuTarget = null;
 		if (!hit || typeof studioDrumsInsertLoop !== 'function') { return; }
 		var item = studioDrumsLoopLibrary()[parseInt(loop, 10)];
@@ -761,7 +767,7 @@ $(document).on('click', '.studio_clip_menu .studio_menu_row', function (e) {
 		return;
 	}
 	if (synthLoop !== undefined) {
-		$('.studio_menu').remove();
+		studioDom('.studio_menu').remove();
 		studioClipMenuTarget = null;
 		if (!hit) { return; }
 		var synthItem = studioSynthLoopLibrary()[parseInt(synthLoop, 10)];
@@ -769,7 +775,7 @@ $(document).on('click', '.studio_clip_menu .studio_menu_row', function (e) {
 		return;
 	}
 	var command = row.attr('data-command');
-	$('.studio_menu').remove();
+	studioDom('.studio_menu').remove();
 	studioClipMenuTarget = null;
 	if (!hit || !hit.take) { return; }
 	if (command == 'split') {
@@ -815,19 +821,19 @@ $(document).on('click', '.studio_clip_menu .studio_menu_row', function (e) {
 // puts it away (the Clothesline menu's rules).
 $(document).on('pointerdown', function (e) {
 	if ($(e.target).closest('.studio_menu').length) { return; }
-	$('.studio_menu').remove();
+	studioDom('.studio_menu').remove();
 	studioClipMenuTarget = null;
 });
 
 $(document).on('keydown', function (e) {
-	if (e.key == 'Escape' && $('.studio_menu').length) {
-		$('.studio_menu').remove();
+	if (e.key == 'Escape' && studioDom('.studio_menu').length) {
+		studioDom('.studio_menu').remove();
 		studioClipMenuTarget = null;
 	}
 });
 
 window.addEventListener('scroll', function () {
-	$('.studio_menu').remove();
+	studioDom('.studio_menu').remove();
 	studioClipMenuTarget = null;
 }, true);
 
@@ -991,14 +997,14 @@ function studioRevealPedal(name) {
 		studioSetChannelChain(ch, chain);
 	}
 	studioPedalboardOpen(true);
-	var row = $('#studio_pedalboard_rack .studio_rack_tile[insert="' + name + '"]');
+	var row = studioDom('#studio_pedalboard_rack .studio_rack_tile[insert="' + name + '"]');
 	if (!row.length) {
-		row = $('#studio_pedalboard_rack .studio_rack_tile').filter(function () {
+		row = studioDom('#studio_pedalboard_rack .studio_rack_tile').filter(function () {
 			return studioEffectKind($(this).attr('insert')) === studioEffectKind(name);
 		}).first();
 	}
 	if (!row.length) { return; }
-	var rack = $('#studio_pedalboard_rack');
+	var rack = studioDom('#studio_pedalboard_rack');
 	var top = row.position().top + rack.scrollTop() - 8;
 	rack.stop().animate({ scrollTop: Math.max(0, top) }, 200);
 	row.addClass('pedal_revealed');
@@ -1013,9 +1019,9 @@ $(document).on('click', '#studio_new', function() {
 	if (typeof studioSongDiscard === 'function') { studioSongDiscard(); }
 	// The song's selection is part of its state too, not the window's.
 	studioSelectedChannel = 1;
-	$('#studio').attr('uuid','').attr('name','');
+	studioDom('#studio').attr('uuid','').attr('name','');
 	studioInit({ uuid: 'new', settings: [ { 'setting': 'last_song', 'value': 'new' }, { 'setting': 'channel_count', 'value': '1' } ] });
-	$('#studio_song_select').val('none');
+	studioDom('#studio_song_select').val('none');
 });
 
 // The board is a row of the Tracks panel, not a sheet over it: it is drawn
@@ -1025,13 +1031,13 @@ $(document).on('click', '#studio_new', function() {
 function studioPedalboardTrackRow() {
 	var ch = parseInt(studioSelectedChannel, 10);
 	if (!(ch > 0)) { return $(); }
-	return $('#studio_track_row_' + ch).first();
+	return studioDom('#studio_track_row_' + ch).first();
 }
 
 function studioPedalboardPlace() {
 	var row = studioPedalboardTrackRow();
 	if (!row.length) { return false; }
-	$('#pedalboard')
+	studioDom('#pedalboard')
 		.addClass('studio_board_inline')
 		.attr('data-channel', parseInt(studioSelectedChannel, 10))
 		.insertAfter(row);
@@ -1042,7 +1048,7 @@ function studioPedalboardPlace() {
 // FX, a remote select or a delete all end here. If the track it was under is
 // gone, it closes rather than hanging under a row that no longer exists.
 function studioPedalboardFollow() {
-	var board = $('#pedalboard');
+	var board = studioDom('#pedalboard');
 	if (!board.is(':visible')) { return false; }
 	if (!studioPedalboardPlace()) { studioPedalboardOpen(false); return false; }
 	return true;
@@ -1052,7 +1058,7 @@ function studioPedalboardFollow() {
 // track's chain, so it is drawn as it opens, and it is placed under that track's
 // row in the Tracks panel.
 function studioPedalboardOpen(show) {
-	var board = $('#pedalboard');
+	var board = studioDom('#pedalboard');
 	if (show === undefined) { show = !board.is(':visible'); }
 	show = !!show;
 	if (show) {

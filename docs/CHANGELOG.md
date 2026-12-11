@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5287 - apps: studio, music and office own a session per window
 - v0.1.5286 - Semantic: bound the embedding call to 4s connect / 10s request
 - v0.1.5285 - Add the Doctor, Scarapy and Lily's boyfriend to the Guide cast
 - v0.1.5284 - Semantic: fail fast when the embedding service is down

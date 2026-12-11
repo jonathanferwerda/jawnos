@@ -1,3 +1,9 @@
+// A part loaded alone by a focused harness has no studio.js window helpers.
+// Fall back to the document so one window still works; in the bundle studio.js
+// defines the window-scoped versions before any part runs.
+if (typeof studioDom !== 'function') { var studioDom = function (selector) { return $(selector); }; }
+if (typeof studioEl !== 'function') { var studioEl = function (id) { return document.getElementById(id); }; }
+
 // ===========================================================================
 // Mix export
 // ===========================================================================
@@ -19,7 +25,7 @@ function studioExportText(text) {
 }
 
 function studioExportState(text) {
-	var el = $('#studio_export_state');
+	var el = studioDom('#studio_export_state');
 	if (el && el.length) { el.text(text || ''); }
 }
 
@@ -29,17 +35,17 @@ function studioExportNumber(value, fallback) {
 }
 
 function studioExportFormat() {
-	var format = String($('#studio_export_format').val() || 'wav').toLowerCase();
+	var format = String(studioDom('#studio_export_format').val() || 'wav').toLowerCase();
 	return (format === 'wav' || format === 'mp3' || format === 'flac') ? format : 'wav';
 }
 
 function studioExportBitrate() {
-	var number = Math.round(studioExportNumber($('#studio_export_bitrate').val(), 192));
+	var number = Math.round(studioExportNumber(studioDom('#studio_export_bitrate').val(), 192));
 	return Math.max(64, Math.min(320, number));
 }
 
 function studioExportMasterWanted() {
-	var box = $('#studio_export_master');
+	var box = studioDom('#studio_export_master');
 	if (box && box.length && box.prop) { return !!box.prop('checked'); }
 	return false;
 }
@@ -198,9 +204,9 @@ function studioExportOffline(entries, includeMaster) {
 
 		var volume = off.createGain();
 		volume.gain.value = (typeof studioFaderGain === 'function')
-			? studioFaderGain($('.channel_volume[channel="' + entry.channel + '"]').val())
+			? studioFaderGain(studioDom('.channel_volume[channel="' + entry.channel + '"]').val())
 			: 1;
-		var panValue = (studioExportNumber($('.knob_control[channel="' + entry.channel + '"][control="pan"]').val(), 50) - 50) / 50;
+		var panValue = (studioExportNumber(studioDom('.knob_control[channel="' + entry.channel + '"][control="pan"]').val(), 50) - 50) / 50;
 		var pan = off.createStereoPanner ? off.createStereoPanner() : null;
 		if (pan) { pan.pan.value = Math.max(-1, Math.min(1, panValue)); }
 
@@ -309,7 +315,7 @@ async function studioExportTracks() {
 	if (studioExportRunning) { return; }
 	studioExportRunning = true;
 	try {
-		var song = $('#studio');
+		var song = studioDom('#studio');
 		var uuid = song.attr('uuid');
 		var name = song.attr('name');
 		if (!uuid || !name) {

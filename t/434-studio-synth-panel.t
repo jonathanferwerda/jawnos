@@ -110,7 +110,7 @@ like($layout, qr/mixer: \{ left: 0, top: mixerTop, width: width, height: mixerH 
 	'the narrow stack puts the console under the synth, then the notes overlay');
 like($layout, qr/if \(name === 'notes' && !saved\) \{ state\.minimized = true; \}/,
 	'a first open leaves the notes window minimized');
-like($layout, qr/var notes_open = \$\('#studio_notes'\)\.attr\('data-studio-notes-open'\) === '1';/,
+like($layout, qr/var notes_open = studioDom\('#studio_notes'\)\.attr\('data-studio-notes-open'\) === '1';/,
 	'Arrange reads the note editor open flag');
 like($layout, qr/if \(name === 'notes' && !notes_open\) \{ state\.minimized = true; \}/,
 	'Arrange keeps the closed note editor minimized');

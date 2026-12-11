@@ -1,3 +1,9 @@
+// A part loaded alone by a focused harness has no studio.js window helpers.
+// Fall back to the document so one window still works; in the bundle studio.js
+// defines the window-scoped versions before any part runs.
+if (typeof studioDom !== 'function') { var studioDom = function (selector) { return $(selector); }; }
+if (typeof studioEl !== 'function') { var studioEl = function (id) { return document.getElementById(id); }; }
+
 function studioInit(data) {
 	if (!data) {
 		data = {};
@@ -12,7 +18,11 @@ function studioInit(data) {
 		success: function(response) {
 			var id = windowMaker(response.html);
 			var w = studioBind(id ? $('#' + id) : studioResolveWindow());
+			// Prune sessions whose window left the page; never a live window's song.
 			if (typeof studioTeardown === 'function') { studioTeardown(); }
+			// The engine may have been following another window (or this one before a
+			// rebuild). Stop that transport but keep its song and graphs.
+			if (typeof studioWindowRetireActive === 'function') { studioWindowRetireActive(w); }
 			var studio_defaults = response.settings || {};
 			mixer = {
 				time: {
@@ -30,17 +40,20 @@ function studioInit(data) {
 				automations: {},
 				monitor: {}
 			};
-			// This window's view drives the shared mixer: its selected channel and
-			// transport display are what the one engine shows while this window is up.
+			// This window's own song and channel graphs. A second window gets its own
+			// slot here; the first window's song in the other slot is left alone.
 			var view = studioView(w);
+			view.mixer = mixer;
+			studioAudio = (typeof studioAudioNew === 'function') ? studioAudioNew() : studioAudio;
+			view.audio = studioAudio;
+			studioActiveWindow = String(w.attr('id') || '');
+			studioWindowCurrent = studioActiveWindow;
 			studioSelectedChannel = view.selectedChannel;
 			mixer.time.display = view.display || 'time';
-			// fresh channel graphs, but keep the shared AudioContext and its master rack
 			studioFlushSources();
-			studioAudio = { ctx: studioAudio.ctx, master: studioAudio.master, masterAnalyser: studioAudio.masterAnalyser, masterChain: studioAudio.masterChain, channels: {}, sources: [], lookahead: studioAudio.lookahead || 0.12, chunk: 1.0, playSeg: null, schedSeg: null, clickSeg: null };
 			studioSelectedTake = null;
 			studioTakeDrag = null;
-			studioSongCache = null;
+			studioSongCache = view.songCache || null;
 			studioPick(w, '#studio_track_container').html('');
 
 			var pd = studioPick(w, '#pedalboard');
@@ -148,7 +161,7 @@ $(document).on('click', '.studio_close_button', function() {
 var studioKnobDrag = null;
 
 function studioKnobInput(knob) {
-	return $('.knob_control[control="' + knob.attr('control') + '"][channel="' + knob.attr('channel') + '"]');
+	return studioDom('.knob_control[control="' + knob.attr('control') + '"][channel="' + knob.attr('channel') + '"]');
 }
 
 // A knob's natural unit, for a control whose 0..100 slider has a musical name.
@@ -168,7 +181,7 @@ function studioKnobDisplay(knob, value) {
 }
 
 function studioKnobReadout(knob, value) {
-	var el = $('#studio_knob_readout');
+	var el = studioDom('#studio_knob_readout');
 	if (!el.length) { el = $('<div id="studio_knob_readout"></div>').appendTo('body'); }
 	var at = knob.offset() || { left: 0, top: 0 };
 	el.text(studioKnobDisplay(knob, value)).css({ display: 'block', left: at.left + 'px', top: (at.top - 24) + 'px' });
@@ -439,7 +452,7 @@ function studioChannelVolumeSet(ch, value) {
 	// The slider holds a fader position 0..100; the audio path takes the gain
 	// that position selects.
 	value = Math.max(0, Math.min(100, studioKnobNumber(value, studioFaderUnityPosition())));
-	$('.channel_volume[channel="' + ch + '"]').val(value);
+	studioDom('.channel_volume[channel="' + ch + '"]').val(value);
 	var c = studioAudio.channels[ch];
 	if (c && (c.playBus || c.printBus)) { try { studioChannelFader(ch, studioFaderGain(value)); } catch (e) {} }
 	// the fader is one factor of the mix, not the whole of it: a muted or
@@ -506,22 +519,52 @@ $(document).on('click', '#studio_loop', function() {
 // every knob move, and a synchronous localStorage write per move janks the
 // drag; so the write is deferred a moment while the in-memory copy stays
 // authoritative for studioRetriever, which reads it right after a save.
+//
+// The cache is per window: `studioSongCache` is the window in front's cache
+// (the DSP reads the same globals), and each slot keeps its own `songCache` and
+// localStorage key so a second window's draft cannot overwrite the first's.
 var studioSongCache = null;
 var studioSongWrite = 0;
 
+function studioSongSlot() {
+	var id = (typeof studioActiveWindow !== 'undefined' && studioActiveWindow) ? studioActiveWindow : studioWindowCurrent;
+	return (id && studioWindows && studioWindows[id]) ? studioWindows[id] : null;
+}
+
+function studioSongKey() {
+	var st = studioSongSlot();
+	return (st && st.id) ? ('studio:' + st.id) : 'studio';
+}
+
+// Write the in-memory song to disk under this window's key, and mirror it to the
+// page-wide legacy key so a fresh open (a new timestamp) still finds the last
+// draft. A restored window keeps its id, so its own key wins on the way back.
+function studioSongPersist(song) {
+	var body = JSON.stringify(song);
+	try { localStorage.setItem(studioSongKey(), body); } catch (e) {}
+	try { localStorage.setItem('studio', body); } catch (e) {}
+}
+
 function studioSongStore(song) {
 	studioSongCache = song;
+	var st = studioSongSlot();
+	if (st) { st.songCache = song; }
 	clearTimeout(studioSongWrite);
 	studioSongWrite = setTimeout(function () {
-		try { localStorage.setItem('studio', JSON.stringify(song)); } catch (e) {}
+		studioSongPersist(song);
 	}, 250);
+	if (st) { st.songWrite = studioSongWrite; }
 }
 
 // A song loaded from or saved to the server wants the disk copy right away.
 function studioSongSet(song) {
 	studioSongCache = song;
+	var st = studioSongSlot();
+	if (st) { st.songCache = song; }
 	clearTimeout(studioSongWrite);
-	try { localStorage.setItem('studio', JSON.stringify(song)); } catch (e) {}
+	studioSongWrite = 0;
+	if (st) { st.songWrite = 0; }
+	studioSongPersist(song);
 }
 
 // New Song is a blank slate, so the previous song's local copy must not be
@@ -530,8 +573,15 @@ function studioSongSet(song) {
 // for one track.
 function studioSongDiscard() {
 	studioSongCache = null;
+	var st = studioSongSlot();
+	if (st) {
+		st.songCache = null;
+		if (st.songWrite) { clearTimeout(st.songWrite); st.songWrite = 0; }
+	}
 	if (studioSongWrite) { clearTimeout(studioSongWrite); studioSongWrite = 0; }
-	try { localStorage.removeItem('studio'); } catch (e) {}
+	try { localStorage.removeItem(studioSongKey()); } catch (e) {}
+	// the legacy mirror is shared, so only clear it when this is the only window
+	if ($('.wind[app="studio"]').length <= 1) { try { localStorage.removeItem('studio'); } catch (e) {} }
 }
 
 function studioSaver() {
@@ -547,10 +597,10 @@ function studioSaver() {
 		return studioSongCache || {};
 	}
 	var song = {};
-	var name = $('#studio').attr('name');
-	var uuid = $('#studio').attr('uuid');
+	var name = studioDom('#studio').attr('name');
+	var uuid = studioDom('#studio').attr('uuid');
 
-	$('.knob_control, .channel_volume, .studio_pedal_model').not('#studio_pedalboard_tiles *').each(function(i,v) {
+	studioDom('.knob_control, .channel_volume, .studio_pedal_model').not('#studio_pedalboard_tiles *').each(function(i,v) {
 		var channel = $(v).attr('channel');
 		var control = $(v).attr('control');
 		var value = $(v).val();
@@ -566,26 +616,26 @@ function studioSaver() {
 		if (!song[channel]['plugs']) { song[channel]['plugs'] = { input: {}, output: {} }; }
 		song[channel][control] = value;
 	});
-	$('.armed').each(function(i,v) {
+	studioDom('.armed').each(function(i,v) {
 		var channel = $(v).attr('channel');
 		var control = $(v).attr('control');
 		if (song[channel] == undefined) { song[channel] = {}; }
 		song[channel][control] = { state: $(v).attr('state'), text: $(v).text() };
 	});
-	$('.studio_track_name').each(function(i,v) {
+	studioDom('.studio_track_name').each(function(i,v) {
 		var channel = $(v).attr('channel');
 		if (!/^[0-9]+$/.test(channel)) { return; }
 		if (song[channel] == undefined) { song[channel] = {}; }
 		song[channel]['name'] = $(v).val();
 	});
-	$('.studio_track_automation').each(function(i,v) {
+	studioDom('.studio_track_automation').each(function(i,v) {
 		var channel = $(v).attr('channel');
 		if (!/^[0-9]+$/.test(channel)) { return; }
 		if (song[channel] == undefined) { song[channel] = {}; }
 		song[channel]['automation_view'] = $(v).attr('aria-pressed') == 'true' ? 1 : 0;
 	});
 	// The per-track Monitor choice is the song's too; the button records it.
-	$('.studio_track_monitor').each(function(i,v) {
+	studioDom('.studio_track_monitor').each(function(i,v) {
 		var channel = $(v).attr('channel');
 		if (!/^[0-9]+$/.test(channel)) { return; }
 		if (song[channel] == undefined) { song[channel] = {}; }
@@ -594,13 +644,13 @@ function studioSaver() {
 	// A track's colour is part of the song like its name. It gets its own pass
 	// rather than joining the knob/fader selector, so it never reaches the
 	// channel appliers: it dresses the row and the canvas, not the audio graph.
-	$('.studio_track_colour').each(function(i,v) {
+	studioDom('.studio_track_colour').each(function(i,v) {
 		var channel = $(v).attr('channel');
 		if (!/^[0-9]+$/.test(channel)) { return; }
 		if (song[channel] == undefined) { song[channel] = {}; }
 		song[channel]['colour'] = $(v).val();
 	});
-	$('.studio_channel_information').each(function(inf,sci) {
+	studioDom('.studio_channel_information').each(function(inf,sci) {
 		var text = $(sci).text();
 		if (isJson(text)) {
 			var info = JSON.parse(text);
@@ -614,7 +664,7 @@ function studioSaver() {
 	// the values its controls hold. The order and the on/off state are the song's;
 	// the old shape (an array of names) still loads via studioRetriever.
 	// A track's own row height is part of the song, like its name.
-	$('#studio_viewer .studio_track').each(function () {
+	studioDom('#studio_viewer .studio_track').each(function () {
 		var ch = $(this).attr('data-channel');
 		if (!/^[0-9]+$/.test(ch)) { return; }
 		// a hidden tracks panel measures zero: keep the height the song already has
@@ -692,10 +742,10 @@ function studioSaver() {
 		});
 	});
 
-	var sl = $('#studio_loop').attr('enabled');
-	var video_toggle = $('#studio_video_toggle').attr('toggled');
+	var sl = studioDom('#studio_loop').attr('enabled');
+	var video_toggle = studioDom('#studio_video_toggle').attr('toggled');
 	var tracks = [];
-	$('#studio_viewer .studio_track').each(function() { tracks.push($(this).attr('data-channel')); });
+	studioDom('#studio_viewer .studio_track').each(function() { tracks.push($(this).attr('data-channel')); });
 	song['admin'] = { time: mixer['time'], name: name, uuid: uuid, loop: sl, video_toggle: video_toggle,
 		metronome: mixer['time']['metronome'], bpm: mixer['time']['bpm'], sig: mixer['time']['sig'],
 		tracks: tracks, master: studioMasterSave(), drums: studioDrumsSave(),
@@ -708,14 +758,18 @@ function studioSaver() {
 }
 
 function studioRetriever() {
-	var song = studioSongCache || JSON.parse(localStorage.getItem('studio') || '{}');
+	// The cache is this window's. A single-window page still honours the song
+	// written by an older release under the page-wide key.
+	var stored = localStorage.getItem(studioSongKey());
+	if (!stored && $('.wind[app="studio"]').length <= 1) { stored = localStorage.getItem('studio'); }
+	var song = studioSongCache || JSON.parse(stored || '{}');
 	// A song saved by this fader format stores `volume` as gain * 100 and says so;
 	// an older song stored the gain itself and is read the legacy way.
 	var fader_curve = (song['admin'] && song['admin']['fader_curve']) || '';
 	var rack_restore = [];
 	// A saved song may carry more tracks than the window currently shows, but a
 	// new song (no uuid) must not inherit the previous song's rows from the cache.
-	var current_uuid = String($('#studio').attr('uuid') || '');
+	var current_uuid = String(studioDom('#studio').attr('uuid') || '');
 	var saved_uuid = (song['admin'] && song['admin']['uuid']) ? String(song['admin']['uuid']) : '';
 	if (current_uuid && (!saved_uuid || saved_uuid == current_uuid)) {
 		studioEnsureTracksForSong(song);
@@ -730,7 +784,7 @@ function studioRetriever() {
 			// a pedal's knobs live under its own name
 			$.each(v, function(n,w) {
 				if (n == 'armed' || n == 'plugs' || n == 'mixer' || n == 'fx') { return; }
-				$('[channel="' + i + '"][control="' + n + '"]').val(w);
+				studioDom('[channel="' + i + '"][control="' + n + '"]').val(w);
 			});
 			return;
 		}
@@ -745,7 +799,7 @@ function studioRetriever() {
 				var plugs = (w && typeof w == 'object') ? w : {};
 				$.each(['input', 'output'], function (_, dir) {
 					var info = plugs[dir];
-					var target = $('.studio_channel_information[direction="' + dir + '"][channel="' + i + '"]');
+					var target = studioDom('.studio_channel_information[direction="' + dir + '"][channel="' + i + '"]');
 					if (info && typeof info == 'object' && (info['type'] || info['app'])) {
 						if (!info['channel']) { info['channel'] = i; }
 						if (!info['direction']) { info['direction'] = dir; }
@@ -771,7 +825,7 @@ function studioRetriever() {
 			}
 			mixer[i][n] = w;
 			if (n == 'name') {
-				$('.studio_track_name[channel="' + i + '"]').val(w);
+				studioDom('.studio_track_name[channel="' + i + '"]').val(w);
 			}
 			if (n == 'colour') {
 				// the swatch and the row's custom property, not a channel control
@@ -780,17 +834,17 @@ function studioRetriever() {
 			}
 			if (n == 'automation_view') {
 				var on = (w == 1 || w == '1' || w === true);
-				$('.studio_track_automation[channel="' + i + '"]').attr('aria-pressed', on ? 'true' : 'false');
-				$('#studio_track_row_' + i).toggleClass('studio_track_automation_on', on);
+				studioDom('.studio_track_automation[channel="' + i + '"]').attr('aria-pressed', on ? 'true' : 'false');
+				studioDom('#studio_track_row_' + i).toggleClass('studio_track_automation_on', on);
 			}
 			if (n == 'armed') {
-				$('[channel="' + i + '"][control="armed"]').attr('state', w.state).text(w.text);
+				studioDom('[channel="' + i + '"][control="armed"]').attr('state', w.state).text(w.text);
 				if (w.state == 'rec') { studioInputStreamGrabber(i, 'rec'); }
 				return;
 			}
 			if (n == 'track_height') {
 				var h = Math.max(64, Math.min(280, parseInt(w, 10) || 90));
-				var row = $('#studio_track_row_' + i);
+				var row = studioDom('#studio_track_row_' + i);
 				if (row.length) { row.css('height', h + 'px'); }
 				mixer[i]['track_height'] = h;
 				return;
@@ -799,7 +853,7 @@ function studioRetriever() {
 			if (n == 'volume') {
 				w = (fader_curve === 'mixer2') ? studioFaderPosition(w, true) : studioFaderPosition(w);
 			}
-			$('[channel="' + i + '"][control="' + n + '"]').val(w);
+			studioDom('[channel="' + i + '"][control="' + n + '"]').val(w);
 		});
 
 		// rebuild this channel's two insert racks
@@ -888,7 +942,7 @@ function studioRetriever() {
 	// cleared chart is valid and restores as silence.
 	studioDrumsRestore(mixer['admin'] && mixer['admin']['drums']);
 
-	var met = $('#studio_metronome');
+	var met = studioDom('#studio_metronome');
 	if (mixer['time'] && mixer['time']['metronome'] == 'yes') {
 		met.attr('armed', 'yes');
 		met.css({ 'background-color': 'var(--runway-bad, #b3453f)' });
@@ -897,13 +951,13 @@ function studioRetriever() {
 		met.css({ 'background-color': 'var(--panel-2)' });
 	}
 	if (mixer['time']) {
-		if (mixer['time']['bpm']) { $('#studio_bpm').val(mixer['time']['bpm']); }
-		if (mixer['time']['sig']) { $('#studio_signature').val(mixer['time']['sig']); }
+		if (mixer['time']['bpm']) { studioDom('#studio_bpm').val(mixer['time']['bpm']); }
+		if (mixer['time']['sig']) { studioDom('#studio_signature').val(mixer['time']['sig']); }
 		if (mixer['time']['loop']) { mixer['time']['loop'] = mixer['time']['loop']; }
 	}
 
 	mixer['settings'] = mixer['settings'] || {};
-	mixer['settings']['channel_count'] = $('#studio_viewer').attr('channel_count');
+	mixer['settings']['channel_count'] = studioDom('#studio_viewer').attr('channel_count');
 	studioUpdateKnobHints();
 	// the restored mute/solo state owns the playback bus and the dimming; the
 	// strip paints its own buttons from mixer on this event

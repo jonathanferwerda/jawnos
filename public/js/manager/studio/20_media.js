@@ -1,3 +1,9 @@
+// A part loaded alone by a focused harness has no studio.js window helpers.
+// Fall back to the document so one window still works; in the bundle studio.js
+// defines the window-scoped versions before any part runs.
+if (typeof studioDom !== 'function') { var studioDom = function (selector) { return $(selector); }; }
+if (typeof studioEl !== 'function') { var studioEl = function (id) { return document.getElementById(id); }; }
+
 // The Media sheet: every take in the song in one list, with its track, kind and
 // place on the timeline. It is a floating .studio_dialog card rather than a
 // seventh interior panel, so it can sit over the desk while the take it names
@@ -77,7 +83,7 @@ function studioMediaCollect() {
 		var m = mixer[ch];
 		if (!m || !m.media || !m.media.out) { return; }
 		var track = 'Track ' + ch;
-		var input = $('.studio_track_name[channel="' + ch + '"]');
+		var input = studioDom('.studio_track_name[channel="' + ch + '"]');
 		if (input.length) {
 			var named = $.trim(String(input.val() || ''));
 			if (named) { track = named; }

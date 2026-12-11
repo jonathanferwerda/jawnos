@@ -1,6 +1,7 @@
 // --- the PDF surface: draw, mark up, fill, reorder, save a copy -------------
 
-var officePdf = null;
+// officePdf is per window (office.js accessor); a PDF drawn in one Office
+// window belongs to that window's session.
 
 function officePdfRelease() {
 	if (officePdf && officePdf.pdf) {
@@ -30,6 +31,7 @@ function officePdfPreview(file, win) {
 					return;
 				}
 				task.promise.then(function(pdf) {
+					officeWindowBind(w);
 					officePdf = {
 						file: file,
 						win: w,

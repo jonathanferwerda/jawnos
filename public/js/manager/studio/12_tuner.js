@@ -1,3 +1,9 @@
+// A part loaded alone by a focused harness has no studio.js window helpers.
+// Fall back to the document so one window still works; in the bundle studio.js
+// defines the window-scoped versions before any part runs.
+if (typeof studioDom !== 'function') { var studioDom = function (selector) { return $(selector); }; }
+if (typeof studioEl !== 'function') { var studioEl = function (id) { return document.getElementById(id); }; }
+
 // ===========================================================================
 // The chromatic tuner (Jtune)
 // ===========================================================================
@@ -97,7 +103,7 @@ function studioTunerPitch(samples, rate) {
 function studioTunerTile() {
 	// Jtune lives in the selected track's chain now, not on a shelf tile: the
 	// rack row carries the display, its lamp is the insert's state.
-	return $('#studio_pedalboard_rack .studio_rack_tile[insert="Jtune"]');
+	return studioDom('#studio_pedalboard_rack .studio_rack_tile[insert="Jtune"]');
 }
 
 // The tuner is a listen-only pedal in the selected track's rack, so its on/off

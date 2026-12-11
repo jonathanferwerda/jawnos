@@ -1,3 +1,9 @@
+// A part loaded alone by a focused harness has no studio.js window helpers.
+// Fall back to the document so one window still works; in the bundle studio.js
+// defines the window-scoped versions before any part runs.
+if (typeof studioDom !== 'function') { var studioDom = function (selector) { return $(selector); }; }
+if (typeof studioEl !== 'function') { var studioEl = function (id) { return document.getElementById(id); }; }
+
 $(document).on('click', '#studio_latency_measure', function () { studioLatencyMeter(); });
 
 function studioDetachInput(ch) {
@@ -499,7 +505,7 @@ function studioEngineTransportReady() {
 function studioEngineTransportFields(pos, gain_override) {
 	var bpm = studioKnobNumber(mixer['time']['bpm'], 120) || 120;
 	var beats = studioKnobNumber(String(mixer['time']['sig'] || '4/4').split('/')[0], 4) || 4;
-	var volume = studioKnobNumber($('.knob_control[channel="metronome"][control="volume"]').val(), 50);
+	var volume = studioKnobNumber(studioDom('.knob_control[channel="metronome"][control="volume"]').val(), 50);
 	if (!isFinite(volume)) { volume = 50; }
 	// A count-in forces the transport's click audible even with the metronome
 	// off; every other caller uses the metronome's own gain.
@@ -577,8 +583,8 @@ function studioEngineClipPlan() {
 		if (!armed) { return; }
 		var ordered = studioChannelTakes(ch);
 		var silent = m.mute || (anySolo && !m.solo);
-		var gain = studioFaderGain($('.channel_volume[channel="' + ch + '"]').val()) * (silent ? 0 : 1);
-		var pan = (studioKnobNumber($('.knob_control[channel="' + ch + '"][control="pan"]').val(), 50) - 50) / 50;
+		var gain = studioFaderGain(studioDom('.channel_volume[channel="' + ch + '"]').val()) * (silent ? 0 : 1);
+		var pan = (studioKnobNumber(studioDom('.knob_control[channel="' + ch + '"][control="pan"]').val(), 50) - 50) / 50;
 		// Takes play through the channel's Out chain, so the engine arms the
 		// pedals the browser would hear on playback. Every insert travels with
 		// its state, so a bypass is a live parameter rather than a new plan; the
@@ -645,9 +651,9 @@ function studioEngineAppRouting(app, audition) {
 		var plug = studioChannelInput(ch);
 		if (!plug || plug.app !== app) { return; }
 		var silent = m.mute || (anySolo && !m.solo);
-		var gain = studioFaderGain($('.channel_volume[channel="' + ch + '"]').val()) * (silent ? 0 : 1);
+		var gain = studioFaderGain(studioDom('.channel_volume[channel="' + ch + '"]').val()) * (silent ? 0 : 1);
 		if (app === 'drums' && !audition && drums_monitors.indexOf(String(ch)) < 0) { gain = 0; }
-		var pan = (studioKnobNumber($('.knob_control[channel="' + ch + '"][control="pan"]').val(), 50) - 50) / 50;
+		var pan = (studioKnobNumber(studioDom('.knob_control[channel="' + ch + '"][control="pan"]').val(), 50) - 50) / 50;
 		// Every insert travels with its state; the Stereo Widener and the Loop
 		// are browser-only, so they are left out rather than refusing the app's
 		// voices.
@@ -779,8 +785,8 @@ function studioEngineSynthClipPlan() {
 		var armed = m.armed && (m.armed.state == 'rec' || m.armed.state == 'play' || m.armed.state == 'loop');
 		if (!armed) { return; }
 		var silent = m.mute || (anySolo && !m.solo);
-		var gain = studioFaderGain($('.channel_volume[channel="' + ch + '"]').val()) * (silent ? 0 : 1);
-		var pan = (studioKnobNumber($('.knob_control[channel="' + ch + '"][control="pan"]').val(), 50) - 50) / 50;
+		var gain = studioFaderGain(studioDom('.channel_volume[channel="' + ch + '"]').val()) * (silent ? 0 : 1);
+		var pan = (studioKnobNumber(studioDom('.knob_control[channel="' + ch + '"][control="pan"]').val(), 50) - 50) / 50;
 		// Every insert travels with its state; the Stereo Widener and the Loop
 		// are browser-only, so they are left out rather than refusing the note
 		// clips.
@@ -1410,7 +1416,7 @@ function studioClickKey() {
 // of the next block, so an on/off or volume change must reach it without
 // retiming the browser's beats. Separate key, same retune call.
 function studioEngineTransportGainKey() {
-	var volume = studioKnobNumber($('.knob_control[channel="metronome"][control="volume"]').val(), 50);
+	var volume = studioKnobNumber(studioDom('.knob_control[channel="metronome"][control="volume"]').val(), 50);
 	if (!isFinite(volume)) { volume = 50; }
 	return [ (mixer['time']['metronome'] == 'yes') ? 'on' : 'off', volume ].join('|');
 }
@@ -1513,10 +1519,10 @@ function studioApplyPlaybackMix() {
 		if (!c) { return; }
 		var m = mixer[ch] || {};
 		var silent = m.mute || (anySolo && !m.solo);
-		c.playBus.gain.value = studioFaderGain($('.channel_volume[channel="' + ch + '"]').val()) * (silent ? 0 : 1);
+		c.playBus.gain.value = studioFaderGain(studioDom('.channel_volume[channel="' + ch + '"]').val()) * (silent ? 0 : 1);
 		// a printed take rides its own bus at the same level, mute and solo included
 		studioChannelFader(ch, c.playBus.gain.value);
-		c.playPan.pan.value = (studioKnobNumber($('.knob_control[channel="' + ch + '"][control="pan"]').val(), 50) - 50) / 50;
+		c.playPan.pan.value = (studioKnobNumber(studioDom('.knob_control[channel="' + ch + '"][control="pan"]').val(), 50) - 50) / 50;
 	});
 }
 
@@ -1529,7 +1535,7 @@ function studioApplyMuteSolo() {
 		if (!/^[0-9]+$/.test(String(ch))) { return; }
 		var m = mixer[ch] || {};
 		var dimmed = anySolo && !m.solo;
-		$('#studio_track_row_' + ch).toggleClass('studio_solo_muted', !!dimmed);
+		studioDom('#studio_track_row_' + ch).toggleClass('studio_solo_muted', !!dimmed);
 		$('.channel_' + ch).toggleClass('studio_solo_muted', !!dimmed);
 	});
 	studioApplyPlaybackMix();
@@ -1672,7 +1678,7 @@ function studioScheduleClicks(p0, p1, ctx0) {
 	var engineCountIn = (mixer['time'] && mixer['time']['engine_count_in']) || null;
 	if (!on && !counting && !engineCountIn) { return; }
 	var beatsPerBar = studioKnobNumber(String(mixer['time']['sig'] || '4/4').split('/')[0], 4) || 4;
-	var volume = studioKnobNumber($('.knob_control[channel="metronome"][control="volume"]').val(), 50) / 100;
+	var volume = studioKnobNumber(studioDom('.knob_control[channel="metronome"][control="volume"]').val(), 50) / 100;
 	var k0 = Math.ceil((p0 / beat) - 1e-6);
 	var k1 = Math.floor(((p1 - 1e-6) / beat));
 	var guard = 0;
@@ -1880,7 +1886,7 @@ function studioNoteClipLoad(take) {
 		el.className = 'studio_video';
 		el.style.display = 'none';
 		el.preload = 'auto';
-		$('#studio_track_container').append(el);
+		studioDom('#studio_track_container').append(el);
 		take.track = el;
 	}
 	take.duration = studioNoteClipSeconds(take) || take.duration || 0;

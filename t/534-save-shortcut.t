@@ -57,9 +57,9 @@ like($keys, qr/\$\(document\)\.on\('keydown', function\(e\) \{[\s\S]{0,500}?work
 # --- Studio: Save asks for the song's name ---------------------------------
 like($studio, qr/jawnosPrompt\(jawnosT\('Song name'\), '', function \(typed\)/,
 	'a nameless song asks for its name');
-like($studio, qr/\$\('#studio'\)\.attr\('name', typed\);[\s\S]{0,80}?studioSave\(\);/,
+like($studio, qr/studioDom\('#studio'\)\.attr\('name', typed\);[\s\S]{0,80}?studioSave\(\);/,
 	'the answer names the song and the save carries on');
-unlike($studio, qr/\$\('#studio_name'\)\.attr\('type','text'\)\.focus\(\)/,
+unlike($studio, qr/studioDom\('#studio_name'\)\.attr\('type','text'\)\.focus\(\)/,
 	'Save no longer reveals the hidden name field');
 
 # --- Studio: the bare S splits, Ctrl+S does not ----------------------------

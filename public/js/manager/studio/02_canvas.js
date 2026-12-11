@@ -1,3 +1,9 @@
+// A part loaded alone by a focused harness has no studio.js window helpers.
+// Fall back to the document so one window still works; in the bundle studio.js
+// defines the window-scoped versions before any part runs.
+if (typeof studioDom !== 'function') { var studioDom = function (selector) { return $(selector); }; }
+if (typeof studioEl !== 'function') { var studioEl = function (id) { return document.getElementById(id); }; }
+
 function studioSyncTakes() {
 	var pos = mixer['time']['position'];
 	studioApplyPlaybackMix();
@@ -39,7 +45,7 @@ function studioSyncTakes() {
 			if (!routed) {
 				// A media element's volume cannot exceed 1, so the browser path caps
 				// the fader's boost; routed WebAudio and the engine carry it.
-				el.volume = Math.max(0, Math.min(1, studioFaderGain($('.channel_volume[channel="' + ch + '"]').val())));
+				el.volume = Math.max(0, Math.min(1, studioFaderGain(studioDom('.channel_volume[channel="' + ch + '"]').val())));
 			}
 
 			studioSetTakeLoop(el, looping ? offset : 0, looping ? offset + dur : 0);
@@ -92,7 +98,7 @@ function studioSyncTakes() {
 // Mirror the clip currently under the playhead to the main video monitor, so you
 // can see what you're cutting (the selected channel wins).
 function studioVideoPreview(pos) {
-	var monitor = document.getElementById('studio_video_monitor');
+	var monitor = studioEl('studio_video_monitor');
 	if (!monitor) { return; }
 	var status = mixer['time']['status'];
 	if (status != 'play' && status != 'record' && status != 'scroll') { return; }
@@ -531,7 +537,7 @@ function studioDrawMetre(ch) {
 		for (var m = 0; m < co.meterData.length; m++) { msum += co.meterData[m] * co.meterData[m]; }
 		var mlevel = Math.min(1, Math.sqrt(msum / co.meterData.length) * 3);
 		var lit = Math.round(mlevel * 10);
-		$('.studio_strip_meter[channel="' + ch + '"] .studio_strip_led').each(function () {
+		studioDom('.studio_strip_meter[channel="' + ch + '"] .studio_strip_led').each(function () {
 			var index = parseInt($(this).attr('data-led'), 10) || 0;
 			$(this).toggleClass('lit', index < lit);
 		});
@@ -692,7 +698,7 @@ function studioBeatSubdivision(canvas, view) {
 // for bar:beat, so the ruler reads the same way the transport does: 'beats'
 // means seconds here too.
 function studioDrawRuler() {
-	var canvas = document.getElementById('studio_ruler_canvas');
+	var canvas = studioEl('studio_ruler_canvas');
 	if (!canvas) { return; }
 	studioFitCanvas(canvas);
 	var ctx = canvas.getContext('2d');
@@ -845,8 +851,8 @@ function studioViewerVisible() {
 	if (!studioWindowVisible()) { return false; }
 	// Configure is a full-window sheet: .studio_config_open hides the viewer
 	// under it, so there is nothing below the sheet to keep up to date.
-	if ($('#studio_config').is(':visible')) { return false; }
-	return $('#studio_viewer').is(':visible');
+	if (studioDom('#studio_config').is(':visible')) { return false; }
+	return studioDom('#studio_viewer').is(':visible');
 }
 
 // A lane's box in the viewer's own scrolling coordinates, measured once per
@@ -909,9 +915,9 @@ function studioStripRects(container) {
 // One snapshot per paint: the scrollers' positions and sizes plus the cached
 // boxes, so the 25 ms path reads no lane rectangle at all.
 function studioPaintViewport() {
-	var viewer = document.getElementById('studio_viewer');
+	var viewer = studioEl('studio_viewer');
 	if (!viewer) { return null; }
-	var container = document.getElementById('studio_mixer_strips');
+	var container = studioEl('studio_mixer_strips');
 	var strips = (container && $(container).is(':visible')) ? studioStripRects(container) : null;
 	return {
 		lanes: studioLaneRects(viewer),
@@ -1110,7 +1116,7 @@ function studioUpdateKnobHints() {
 		var knob = $(this);
 		var control = knob.attr('control');
 		if (!control) { return; }
-		var input = $('.knob_control[control="' + control + '"][channel="' + knob.attr('channel') + '"]');
+		var input = studioDom('.knob_control[control="' + control + '"][channel="' + knob.attr('channel') + '"]');
 		if (!input.length) { return; }
 		var value = numeral(input.val()).value();
 		if (value === null || value === undefined || isNaN(value)) { value = input.val(); }

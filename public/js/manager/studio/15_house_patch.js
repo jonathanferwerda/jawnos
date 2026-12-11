@@ -1,3 +1,9 @@
+// A part loaded alone by a focused harness has no studio.js window helpers.
+// Fall back to the document so one window still works; in the bundle studio.js
+// defines the window-scoped versions before any part runs.
+if (typeof studioDom !== 'function') { var studioDom = function (selector) { return $(selector); }; }
+if (typeof studioEl !== 'function') { var studioEl = function (id) { return document.getElementById(id); }; }
+
 // ---- the House patch -------------------------------------------------------
 // The Channel input panel is also the surface for the sources a track cannot
 // own. The guitar is Input 1/2, already a track input; the voice and the deck
@@ -27,12 +33,12 @@ function studioHouseT(text) {
 }
 
 function studioHouseNote(text) {
-	$('#studio_house_patch_note').text(text || '');
+	studioDom('#studio_house_patch_note').text(text || '');
 }
 
 function studioHouseTakeNote(text) {
 	studioHouse.take.note = text || '';
-	$('#studio_house_patch .studio_house_take_status').text(studioHouse.take.note);
+	studioDom('#studio_house_patch .studio_house_take_status').text(studioHouse.take.note);
 }
 
 function studioHouseEffectName(name) {
@@ -174,7 +180,7 @@ function studioHouseFill(panel, x, y) {
 }
 
 function studioHouseLoad() {
-	if (!$('#studio_house_patch').length) { return; }
+	if (!studioDom('#studio_house_patch').length) { return; }
 	$.ajax({
 		url: '/manager/sound/plan',
 		type: 'GET',
@@ -309,7 +315,7 @@ function studioHouseClick() {
 	if (!mixer['time']) { return null; }
 	var bpm = studioKnobNumber(mixer['time']['bpm'], 120) || 120;
 	var beats = studioKnobNumber(String(mixer['time']['sig'] || '4/4').split('/')[0], 4) || 4;
-	var volume = studioKnobNumber($('.knob_control[channel="metronome"][control="volume"]').val(), 50);
+	var volume = studioKnobNumber(studioDom('.knob_control[channel="metronome"][control="volume"]').val(), 50);
 	if (!isFinite(volume)) { volume = 50; }
 	return {
 		bpm: bpm,
@@ -359,7 +365,7 @@ function studioHouseRender(audio) {
 	audio = audio || {};
 	studioHouse.audio = audio;
 	studioHouse.plan = audio.plan || { sources: [], buses: [], sinks: [], routes: [] };
-	var box = $('#studio_house_patch .studio_house_patch_sources');
+	var box = studioDom('#studio_house_patch .studio_house_patch_sources');
 	if (!box.length) { return; }
 	box.empty();
 
@@ -373,14 +379,14 @@ function studioHouseRender(audio) {
 		box.append(studioHouseSourceRow(source, audio));
 	});
 
-	$('#studio_house_patch .studio_house_patch_take').empty()
+	studioDom('#studio_house_patch .studio_house_patch_take').empty()
 		.append(studioHouseTakeSection());
-	$('#studio_house_patch_engine').text(studioHouseEngineNote(audio));
+	studioDom('#studio_house_patch_engine').text(studioHouseEngineNote(audio));
 
-	var section = $('#studio_house_patch');
+	var section = studioDom('#studio_house_patch');
 	var at = section.data('studio_house_at');
 	if (at && typeof studioPlugClamp === 'function') {
-		studioPlugClamp($('#studio_plug_select_container'), at.x, at.y);
+		studioPlugClamp(studioDom('#studio_plug_select_container'), at.x, at.y);
 	}
 }
 
@@ -458,7 +464,7 @@ function studioHouseTakePollStop() {
 }
 
 function studioHouseTakePoll() {
-	if (!$('#studio_house_patch').length) { studioHouseTakePollStop(); return; }
+	if (!studioDom('#studio_house_patch').length) { studioHouseTakePollStop(); return; }
 	$.ajax({
 		url: '/manager/studio/take',
 		type: 'POST',
@@ -487,13 +493,13 @@ function studioHouseTakePoll() {
 }
 
 function studioHouseTakeStart() {
-	var bus = $('#studio_house_patch .studio_house_take_bus').val() || '';
+	var bus = studioDom('#studio_house_patch .studio_house_take_bus').val() || '';
 	if (!bus) {
 		studioHouseTakeNote(studioHouseT('Choose a bus to record.'));
 		return;
 	}
 	studioHouse.take.bus = bus;
-	var seconds = $('#studio_house_patch .studio_house_take_seconds').val() || '600';
+	var seconds = studioDom('#studio_house_patch .studio_house_take_seconds').val() || '600';
 	studioHouse.take.seconds = Number(seconds) || 600;
 	var click = studioHouseClick();
 	$.ajax({

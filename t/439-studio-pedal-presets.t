@@ -69,7 +69,7 @@ like($js, qr/if \(out && typeof studioEnginePlanTouched === 'function' && studio
 
 # --- the read-only guard ----------------------------------------------------
 like($js, qr/function studioBoardReadOnly\(\)/, 'one guard decides whether the board may be written');
-like($js, qr/\$\('#pedalboard'\)\.hasClass\('studio_board_readonly'\)/, 'the badge class marks a read-only board');
+like($js, qr/studioDom\('#pedalboard'\)\.hasClass\('studio_board_readonly'\)/, 'the badge class marks a read-only board');
 unlike($js, qr/return \(typeof studioRemoteTarget !== 'undefined' && studioRemoteTarget\) \? true : false;/,
 	'a controller is not read-only any more: it edits the peer through pedal commands');
 like($js, qr/function studioBoardSave\(\) \{\s*\n\s*if \(studioBoardReadOnly\(\)\) \{ return false; \}/,
@@ -92,7 +92,7 @@ like($js, qr/studioBoardDeleteArmed = setTimeout\(studioBoardDeleteReset, 3000\)
 	'the delete asks twice, three seconds apart');
 like($js, qr/preset\.used = Math\.max\(Number\(preset\.used\) \|\| 0, preset\.deleted\);/,
 	'a tombstone is as new as its delete for the merge');
-like($js, qr/\$\('#studio_board_delete'\)\.addClass\('studio_board_delete_armed'\)/,
+like($js, qr/studioDom\('#studio_board_delete'\)\.addClass\('studio_board_delete_armed'\)/,
 	'the armed press says so');
 
 done_testing();

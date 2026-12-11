@@ -264,7 +264,7 @@ like($layout, qr/synth: \{ left: 0, top: synthTop, width: width, height: synthHe
 	'the synth is a full-width band above the console');
 # Arrange restores every window except the note editor, which only counts as
 # open when a clip is loaded; otherwise it would cover the tracks and drums.
-like($layout, qr/var notes_open = \$\('#studio_notes'\)\.attr\('data-studio-notes-open'\) === '1';/,
+like($layout, qr/var notes_open = studioDom\('#studio_notes'\)\.attr\('data-studio-notes-open'\) === '1';/,
 	'Arrange asks whether a note clip is open');
 like($layout, qr/if \(name === 'notes' && !notes_open\) \{ state\.minimized = true; \}/,
 	'Arrange leaves the closed note editor minimized');
@@ -326,7 +326,7 @@ my @racks = $markup =~ /class="studio_channel_rack"/g;
 is(scalar(@racks), 1, 'the markup carries exactly one chain container');
 like($markup, qr/id="pedalboard"[\s\S]*?class="studio_pedalboard_bar"[\s\S]*?id="studio_palette_add"[\s\S]*?id="studio_pedalboard_rack"/,
 	'the Add palette sits in the bar above the chain it adds to');
-like($pedals, qr/var holder = \$\('#studio_pedalboard_rack'\);/, 'the rack renders into the pedalboard');
+like($pedals, qr/var holder = studioDom\('#studio_pedalboard_rack'\);/, 'the rack renders into the pedalboard');
 for my $action (qw(studio_rack_led studio_rack_bypass)) {
 	like($pedals, qr/'\.$action/, "the rack keeps its $action action");
 }
