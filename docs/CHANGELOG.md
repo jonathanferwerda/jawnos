@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5331 - Search: Enter adding a new name also leaves the search
 - v0.1.5330 - Search: choosing a result collapses the pill row and tucks the dock
 - v0.1.5329 - Restore duplicate (mail): the render lands on the shell painted for it
 - v0.1.5328 - Agent host: bound the agents-list peer fetch

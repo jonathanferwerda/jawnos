@@ -108,6 +108,11 @@ $(document).on('keyup', '.timed_input', function(e) {
 						centreViewWriter(response.cv);
 				//		configureDisplay();
 						appointment_chron();
+						// Enter in the dock search added the appointment and
+						// wrote its view: leaving the search collapses the
+						// pill row and tucks the dock, as choosing a result
+						// does. Other timed inputs keep their field.
+						if (i.is('#search') && typeof jawnosSearchLeave == 'function') { jawnosSearchLeave(); }
 					//	$('#search').val('');
 						if ($('.now').attr('presence') != 'not' && response['added'] == 'yes') {
 								continent_record({'uuid':response['uuid'],'purpose': 'app','app':response['app'],'timestamp':response['timestamp']});
