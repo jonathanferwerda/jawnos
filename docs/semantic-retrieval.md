@@ -10,6 +10,12 @@ model call, no network and no sync: the index is derived from the same help
 catalogue the lexical matcher reads, so it cannot hold a second copy of the help
 prose.
 
+Each topic is two normalized vectors: the **head** (title, summary and taught
+aliases) and the **body** (body, steps and prompt). A hit scores them 0.65 and
+0.35, so a long page's passing mention does not outrank the page whose title is
+that word, while a specific word deep in the body still finds its page. The
+index version is 2; a version 1 file is ignored and rebuilt.
+
 ## Build and inspect
 
 ```sh
