@@ -1512,7 +1512,10 @@ sub action_6919 {
 				unit => $unit,
 				quantity => $quantity,
 				project => $appt->{'project'},
-				manufacturer => $manufacturer
+				manufacturer => $manufacturer,
+				# The person chose this model from the appointment's list, so the
+				# child is their own step and the clothesline learns it.
+				source => 'manual',
 			}, 'model');
 		}
 		$manufacturer = $m->{'manufacturer'} unless $manufacturer;

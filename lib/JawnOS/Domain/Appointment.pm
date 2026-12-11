@@ -1619,7 +1619,7 @@ sub clothesline_place_history($now) {
 	$now ||= &rightNow();
 	my $fallback = sub {
 		my $since = $now - (60 * 86400 * 1000);
-		return (&db_query(q{select app, timestamp, stop_timestamp, type, source, source_uuid from appointments where timestamp >= ? and timestamp <= ? and type in (?, ?, ?) and (coalesce(source,'') in ('press','nfc') or (coalesce(source,'') = '' and coalesce(source_uuid,'') = ''))}, $since, $now, 'usual', 'stop', 'start')->hashes->to_array, 60, 14);
+		return (&db_query(q{select app, timestamp, stop_timestamp, type, source, source_uuid from appointments where timestamp >= ? and timestamp <= ? and type in (?, ?, ?) and (coalesce(source,'') in ('press','nfc','manual') or (coalesce(source,'') = '' and coalesce(source_uuid,'') = ''))}, $since, $now, 'usual', 'stop', 'start')->hashes->to_array, 60, 14);
 	};
 	my $place = &clothesline_current_place($now);
 	return $fallback->() unless $place;
@@ -1684,7 +1684,7 @@ sub clothesline_place_history($now) {
 		push @args, $v->[0], $v->[1];
 	}
 	my $rows = eval {
-		&db_query(q{select app, timestamp, stop_timestamp, type, source, source_uuid from appointments where type in (?, ?, ?) and (coalesce(source,'') in ('press','nfc') or (coalesce(source,'') = '' and coalesce(source_uuid,'') = '')) and (} . join(' or ', @where) . ')', @args)->hashes->to_array;
+		&db_query(q{select app, timestamp, stop_timestamp, type, source, source_uuid from appointments where type in (?, ?, ?) and (coalesce(source,'') in ('press','nfc','manual') or (coalesce(source,'') = '' and coalesce(source_uuid,'') = '')) and (} . join(' or ', @where) . ')', @args)->hashes->to_array;
 	} || [];
 	return $place->{'home'} ? $home_fallback->() : ([], 14, 14) unless @{$rows};
 	return ($home_rows->($rows), $window_days, $session_days);
@@ -1732,7 +1732,7 @@ sub clothesline_rest_episodes {
 		my $ms = $r->{'timestamp'};
 		next unless defined $app && length $app && defined $ms && $ms =~ /^\d+(?:\.\d+)?$/ && $ms > 0;
 		my $origin = lc($r->{'source'} // '');
-		if ($origin ne 'press' && $origin ne 'nfc') { next if defined $r->{'source_uuid'} && length $r->{'source_uuid'}; }
+		if ($origin ne 'press' && $origin ne 'nfc' && $origin ne 'manual') { next if defined $r->{'source_uuid'} && length $r->{'source_uuid'}; }
 		my $type = lc($r->{'type'} || '');
 		next unless $type eq 'usual' || $type eq 'stop';
 		next if $ms < $since || $ms > $now;
@@ -1887,8 +1887,9 @@ sub clothesline_day_segments {
 	$profiles[$_]{'id'} = $_ for 0 .. $#profiles;
 
 	# The steps the person took themselves, in order - the same rule the rest
-	# learning applies: a press or a tag, or a row from before the source was
-	# kept. A task's checkbox or a default option is not the person's day.
+	# learning applies: a press, a tag or a model/option picked by hand, or a row
+	# from before the source was kept. A task's checkbox or a default option is
+	# not the person's day.
 	my @steps;
 	foreach my $r ( @{$rows} ) {
 		next unless ref $r eq 'HASH';
@@ -1896,7 +1897,7 @@ sub clothesline_day_segments {
 		my $ms = $r->{'timestamp'};
 		next unless defined $app && length $app && defined $ms && $ms =~ /^\d+(?:\.\d+)?$/ && $ms > 0;
 		my $origin = lc($r->{'source'} // '');
-		if ($origin ne 'press' && $origin ne 'nfc') { next if defined $r->{'source_uuid'} && length $r->{'source_uuid'}; }
+		if ($origin ne 'press' && $origin ne 'nfc' && $origin ne 'manual') { next if defined $r->{'source_uuid'} && length $r->{'source_uuid'}; }
 		my $type = lc($r->{'type'} || '');
 		next unless $type eq 'usual' || $type eq 'stop';
 		next if $ms > $now;   # the day model describes the past, as the rests do
@@ -2205,12 +2206,13 @@ sub clothesline_routine_scan {
 		# frozen on the morning all afternoon.
 		next if $ms > $now;
 		# A step the person started or stopped themselves is the routine's own: a
-		# press on the rail or a tag, even when it is a child of a session they
-		# pressed (the banana taken with lunch). A default option, a task's
-		# checkbox or a schedule's repeat belongs to whatever started it. A row
-		# written before the source was kept answers by whether it has a parent.
+		# press on the rail, a tag or a model/option picked by hand, even when it
+		# is a child of a session they pressed (the banana taken with lunch). A
+		# default option, a task's checkbox or a schedule's repeat belongs to
+		# whatever started it. A row written before the source was kept answers by
+		# whether it has a parent.
 		my $origin = lc($r->{'source'} // '');
-		if ($origin ne 'press' && $origin ne 'nfc') {
+		if ($origin ne 'press' && $origin ne 'nfc' && $origin ne 'manual') {
 			next if defined $r->{'source_uuid'} && length $r->{'source_uuid'};
 		}
 		my $type = lc($r->{'type'} || '');

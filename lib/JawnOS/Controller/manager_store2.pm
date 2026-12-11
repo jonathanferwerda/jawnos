@@ -132,7 +132,10 @@ sub action_6978 {
 				duration => $appt->{'duration'},
 				timestamp => $appt->{'timestamp'},
 				manufacturer => $manufacturer,
-				project => $appt->{'project'}
+				project => $appt->{'project'},
+				# The person chose this option from the appointment's list, so the
+				# child is their own step and the clothesline learns it.
+				source => 'manual',
 			}, 'option');
 		}
 	}

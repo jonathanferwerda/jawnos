@@ -413,6 +413,11 @@ sub source_appt_writer {
 	# child it already made (a model named `Solitaire` and the `solitaire` app
 	# are one row), so a resume does not write it a second time.
 	my $child_app = &subs::unformat_name($m->{'name'});
+	# A child the catalogue adds by default belongs to its parent; one the person
+	# picked by hand from the appointment is their own step. Only the selector
+	# routes name `manual`; every other caller - including a usual row already
+	# carrying its own origin - writes a default.
+	my $origin = (($data->{'source'} // '') eq 'manual') ? 'manual' : 'default';
 	# A default that names an app already on this write's ancestry would start
 	# itself again under a new uuid, forever. Leave it to the row that is already
 	# in flight above; a sibling default on another branch is not on the chain
@@ -426,8 +431,9 @@ sub source_appt_writer {
 		duration => $duration || 1000,
 		source_uuid => $uuid,
 		# A default model or option is the parent's step, not the person's own:
-		# the clothesline leaves it out however the parent was started.
-		source => 'default',
+		# the clothesline leaves it out however the parent was started. A manual
+		# choice names itself so the clothesline can learn it like a press.
+		source => $origin,
 		unit => $data->{'unit'} || $m->{'unit'},
 		quantity => ($data->{'quantity'} || $m->{'quantity'}),
 		project => $data->{'project'} || $m->{'project'},
@@ -557,6 +563,9 @@ sub source_appt_writer {
 		if (($ch->{'save_appt'} || '') eq 'on') {
 			$datas->{'app'} = &subs::unformat_name($ch->{'name'});
 			$datas->{'source_uuid'} = $returner->{'uuid'};
+			# A characteristic is still the child's own default, even when the
+			# child itself was chosen by hand.
+			$datas->{'source'} = 'default';
 			$datas->{'quantity'} = $ch->{'value'};
 			$datas->{'unit'} = $ch->{'unit'};
 			my $md5 = md5_sum $datas->{'source_uuid'} . '-' . $app . '-' . $timestamp . '-' . $ch->{'name'};

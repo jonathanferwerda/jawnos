@@ -10,7 +10,7 @@ use Test::More;
 use JawnOSTest;
 use File::Temp qw(tempfile);
 use File::Slurp qw(read_file);
-use Mojo::JSON qw(decode_json);
+use Mojo::JSON qw(decode_json encode_json);
 use Mojo::SQLite;
 
 require JawnOS::Domain::Calendar;
@@ -188,6 +188,38 @@ $gb::database_holder = {
 	is($sugar->{'type'}, 'stop', 'closed over the same span');
 	is(int($sugar->{'timestamp'}), $now - 600_000, 'beginning with the parent');
 	is(int($sugar->{'stop_timestamp'}), $now - 300_000, 'and ending with it');
+
+	# A model or option the person chose by hand is their own step, so the child
+	# names the manual origin and the clothesline can learn it. Its own default
+	# characteristics are still defaults, not the person's hand.
+	my $manual_tea = 'tea-uuid-manual';
+	$db->insert('appointments', {
+		app => 'tea-test', uuid => $manual_tea, type => 'stop', timestamp => $now - 800_000,
+		stop_timestamp => $now - 500_000, duration => -300_000,
+		server_time => $now - 500_000, seen => 'yes', stop_seen => 'yes',
+	});
+	&subs::source_appt_writer(
+		{ name => 'manual-cream-test', unit => 'splash', quantity => 1,
+		  characteristics => encode_json([ { name => 'manual-sugar-test', value => 1, unit => 'spoon', save_appt => 'on' } ]) },
+		{ app => 'tea-test', uuid => $manual_tea, type => 'stop', duration => -300_000,
+		  timestamp => $now - 800_000, source => 'manual' },
+		'option'
+	);
+	my $picked = $db->query('select * from appointments where app = ?', 'manual-cream-test')->hash;
+	ok($picked && $picked->{'uuid'}, 'a hand-picked option is written');
+	is($picked->{'source'}, 'manual', 'and says the person chose it');
+	my $picked_default = $db->query('select * from appointments where app = ?', 'manual-sugar-test')->hash;
+	is($picked_default->{'source'}, 'default', 'while its own default characteristic stays a default');
+	# A parent row already carrying its own origin (an internet session, say) does
+	# not hand that origin to a child the catalogue started for it.
+	&subs::source_appt_writer(
+		{ name => 'parent-cream-test', unit => 'splash', quantity => 1, characteristics => '[]' },
+		{ app => 'tea-test', uuid => $manual_tea, type => 'stop', duration => -300_000,
+		  timestamp => $now - 800_000, source => 'internet' },
+		'option'
+	);
+	my $inherited = $db->query('select * from appointments where app = ?', 'parent-cream-test')->hash;
+	is($inherited->{'source'}, 'default', "a parent row's own origin never becomes the child's");
 
 	# The child's app key is unformatted: an option named `Cream Test` writes the
 	# existing `cream_test` app, and the recursion check looks there too.

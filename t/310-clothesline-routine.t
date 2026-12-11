@@ -868,9 +868,10 @@ is(subs::clothesline_anticipatory_wave_name(undef), 'Routine', 'a wave with no c
 
 # the week reads the near two months once, and can be handed that history
 # --- what started a step ----------------------------------------------------
-# a press or a tag is the person's own step, even as a child of a session they
-# pressed (the banana taken with lunch); a task's checkbox, a default option and
-# a schedule's repeat belong to whatever started them
+# a press, a tag or a model/option picked by hand is the person's own step, even
+# as a child of a session they pressed (the banana taken with lunch); a task's
+# checkbox, a default option and a schedule's repeat belong to whatever started
+# them
 my @origin_rows = (
 	{ app => 'lunch', timestamp => JawnOSTest::ts(2026, 11, 15, 12, 0), type => 'stop', source => 'press' },
 	{ app => 'banana', timestamp => JawnOSTest::ts(2026, 11, 15, 12, 1), type => 'stop', source => 'press', source_uuid => 'lunch-parent' },
@@ -878,6 +879,7 @@ my @origin_rows = (
 	{ app => 'brushing_hair', timestamp => JawnOSTest::ts(2026, 11, 15, 12, 3), type => 'usual', source => 'task', source_uuid => 'task-parent' },
 	{ app => 'repeat', timestamp => JawnOSTest::ts(2026, 11, 15, 12, 4), type => 'stop', source => 'schedule', source_uuid => 'base' },
 	{ app => 'tagged', timestamp => JawnOSTest::ts(2026, 11, 15, 12, 5), type => 'stop', source => 'nfc' },
+	{ app => 'picked', timestamp => JawnOSTest::ts(2026, 11, 15, 12, 7), type => 'stop', source => 'manual', source_uuid => 'lunch-parent' },
 	{ app => 'legacy_child', timestamp => JawnOSTest::ts(2026, 11, 15, 12, 6), type => 'stop', source_uuid => 'old-parent' },
 );
 my $oscan = subs::clothesline_routine_scan(\@origin_rows, JawnOSTest::ts(2026, 11, 15, 13, 0),
@@ -885,6 +887,7 @@ my $oscan = subs::clothesline_routine_scan(\@origin_rows, JawnOSTest::ts(2026, 1
 ok($oscan->{'apps'}{'lunch'}, 'a pressed step is learned');
 ok($oscan->{'apps'}{'banana'}, 'and a child the person pressed is their own step too');
 ok($oscan->{'apps'}{'tagged'}, 'a tag is the person\'s hand as well');
+ok($oscan->{'apps'}{'picked'}, 'and so is a model or option the person picked by hand');
 ok(!$oscan->{'apps'}{'milk'}, 'a default option is not the person\'s step');
 ok(!$oscan->{'apps'}{'brushing_hair'}, 'nor is a task\'s checkbox');
 ok(!$oscan->{'apps'}{'repeat'}, 'nor a schedule\'s repeat');
@@ -973,6 +976,10 @@ like($appointment, qr/\$cadence = 30/,
 	'the cadence reaches a month');
 like($appointment, qr/sub clothesline_current_place/, 'the ground the person is on decides which days are read');
 like($appointment, qr/sub clothesline_place_history/, 'a place away is learned from all its visits, however far back');
+my @history_manual = ($appointment =~ /coalesce\(source,''?\) in \('press','nfc','manual'\)/g);
+is(scalar @history_manual, 2, 'both history reads count a model or option picked by hand');
+my @origin_manual = ($appointment =~ /\$origin ne 'press' && \$origin ne 'nfc' && \$origin ne 'manual'/g);
+is(scalar @origin_manual, 3, 'the rests, the day and the scan all count it as the person\'s own');
 like($appointment, qr/\$opt\{'all_waves'\}/, 'the whole day can be asked for, not only the head');
 like($appointment, qr/ref \$opt\{'history'\} eq 'ARRAY'/, 'a day can be handed the history already read');
 like($appointment, qr/foreach my \$in \( \@in \)/, 'the place averages both axes, not just the longitude');

@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Key.pm lib/JawnOS/Manager/Part14.pm lib/JawnOS/Domain/Generate.pm lib/JawnOS/Domain/Warehouse.pm lib/JawnOS/Manager/Part13.pm lib/JawnOS/Controller/manager_misc4.pm perl/hooks.pl perl/subroutines.pl
+# tests-for: lib/JawnOS/Domain/Key.pm lib/JawnOS/Manager/Part14.pm lib/JawnOS/Domain/Generate.pm lib/JawnOS/Domain/Warehouse.pm lib/JawnOS/Manager/Part13.pm lib/JawnOS/Controller/manager_misc4.pm lib/JawnOS/Controller/manager_store.pm lib/JawnOS/Controller/manager_store2.pm perl/hooks.pl perl/subroutines.pl
 # covers:    Every appointment says what started it - a press on the rail, an NFC
 #            tag, a task's checkbox, a default option, a schedule's repeat - so the
 #            clothesline learns only the steps the person took themselves. A press
@@ -73,10 +73,12 @@ is(source_of('u-default'), 'nfc', 'but an origin the client does send is taken')
 # --- each producer names its own -------------------------------------------
 my %wiring = (
 	'lib/JawnOS/Manager/Part14.pm'               => qr/\$subs::appointment_source = .*'press'/,
-	'lib/JawnOS/Domain/Generate.pm'              => qr/source => 'default'/,
+	'lib/JawnOS/Domain/Generate.pm'              => qr/source => \$origin/,
 	'lib/JawnOS/Domain/Warehouse.pm'             => qr/source => 'task'/,
 	'lib/JawnOS/Manager/Part13.pm'               => qr/source => 'schedule'/,
 	'lib/JawnOS/Controller/manager_misc4.pm'     => qr/source => 'nfc'/,
+	'lib/JawnOS/Controller/manager_store.pm'     => qr/source => 'manual'/,
+	'lib/JawnOS/Controller/manager_store2.pm'    => qr/source => 'manual'/,
 	'perl/hooks.pl'                              => qr/\$subs::appointment_source = ''/,
 );
 foreach my $file ( sort keys %wiring ) {

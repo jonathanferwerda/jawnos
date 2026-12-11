@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5343 - clothesline: learn a model or option picked by hand
 - v0.1.5342 - thejawn companion: sit below the bars and menus
 - v0.1.5341 - Guide: teach the semantic index the words people say
 - v0.1.5340 - thejawn companion: a spot belongs to the screen it was made on
