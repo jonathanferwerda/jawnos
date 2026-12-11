@@ -1,9 +1,10 @@
 # Workspaces across the house
 
-**Status:** the house keeps the desktops and the places of their bars; each desk carries the roster
-of its windows and the machine that hosts it. A desk may hold its own copy of a single-window app,
-Gallery/IDE/Editor key their state per window, and a host can beam one window live to another
-machine over `$gb::remote_ws`. Music still keeps one player per page.
+**Status:** the house keeps the desktops and the places of their bars; each desk carries the machine
+that hosts it, and every machine writes its own roster of the windows it has on that desk. A desk may
+hold its own copy of a single-window app, Gallery/IDE/Editor key their state per window, and a host
+can beam one window live to another machine over `$gb::remote_ws`. Music still keeps one player per
+page.
 **Entry point:** `docs/roadmap.md`.
 
 ## The goal
@@ -31,10 +32,18 @@ a tombstone row (`{id, removed: 1}`), which also syncs; the read returns those i
 drops the desk too. The legacy single `workspace_house` row is read as a fallback on each read; a
 per-desk row for the same id wins, and a tombstoned id is never re-added from it.
 
+Each machine's roster for a desk is a house row of its own as well: one row per desk and machine,
+written through `POST /manager/shell/workspace_roster`. The desk row carries the desk, its bars and
+its host; a roster row carries only the windows that one machine has open on that desk. The two
+never overwrite each other, so a layout write from one machine cannot erase another machine's
+roster.
+
 Reads assemble the rows: `subs::workspace_house_read`
 (`lib/JawnOS/Domain/Misc.pm`) collects the `workspace_desk_*` rows for device `all`, skips
-tombstones, merges the legacy document once, and sorts by each desk's `order`. The template embeds
-its result as `house_workspace`, and `GET /manager/shell/workspace_house` returns it.
+tombstones, merges the legacy document once, and sorts by each desk's `order`. It attaches every
+machine's roster to its desk as `rosters: [ {signatorial, name, windows, updated}, ... ]`, sorted;
+the desk's own `windows` stays the host's legacy roster. The template embeds its result as
+`house_workspace`, and `GET /manager/shell/workspace_house` returns it.
 
 The local `shell_layout` setting remains. It is the machine's own copy of the desks and bars and
 the only source of the active desk. It is a fallback when the house read fails; the house wins when
@@ -71,8 +80,11 @@ for the first machine to open a window on it.
 
 ### The roster
 
-Each desk carries a `windows` array in the same house row. The array is semantic. It never stores
-pixels, and no rectangle travels: every machine lays the same windows out for itself.
+Every machine keeps a roster of the windows it has open on each desk. A machine writes its own
+roster whether or not it hosts the desk: the host's copy is the live one, but a guest's own work
+on the same desk is real too, and must survive another machine's layout write. The roster is
+semantic. It never stores pixels, and no rectangle travels: every machine lays the same windows
+out for itself.
 
     windows: [
       {
@@ -89,29 +101,36 @@ pixels, and no rectangle travels: every machine lays the same windows out for it
 - `key` is a stable identity for the window within the desk - the app and its own instance id - so a
   guest can match a window across roster writes.
 - `app` is the app name the house already uses.
-- `terminal_id` and `window_id` are the host's own instance ids for the multi-window apps (a
+- `terminal_id` and `window_id` are the machine's own instance ids for the multi-window apps (a
   Terminal session or a Folders window), the ids `window_storage` already keys on.
 - `title` is what another machine shows on the tile until the live view is up.
 - `visible` is `yes` or `no` - on screen, or minimised or put away on its desk.
-- `size` is `normal` or `max` - the semantic placement, not a rectangle. The host turns it into
+- `size` is `normal` or `max` - the semantic placement, not a rectangle. The machine turns it into
   pixels on its own screen.
 
-The host builds the roster from the windows whose own desk is this one
-(`jawnosWorkspaceRoster`, `public/js/manager/shell_workspaces.js`). The desk write is
+The machine builds each roster from the windows whose own desk is that one (`jawnosWorkspaceRoster`),
+and `jawnosWorkspaceRosterPush` posts one roster per desk to
+`POST /manager/shell/workspace_roster` with `desk`, `signatorial`, `host_name` and `windows`. The
+payload is deduped per desk in `jawnosWorkspaceRosterSent`; the push never claims a desk and never
+writes the desk's `windows`. The desk itself is still written by
 `POST /manager/shell/workspace_desk` (`lib/JawnOS/Controller/manager_misc13.pm`, `action_45304`):
-the server validates and clips the desk's fields, writes that desk's own row, and refuses a
-removal that names a machine other than the desk's host. Taking a desk over sends `expected_host`;
-if the stored host has changed, the reply is a conflict and the caller mirrors instead of claiming.
+the server validates and clips the desk's fields, writes that desk's own row, and refuses a removal
+that names a machine other than the desk's host. `jawnosShellHouseSave` sends a copy of each desk
+with `windows` and `rosters` removed, so a layout write cannot clobber either. A desk with no
+`windows` key preserves the stored legacy roster. Taking a desk over sends `expected_host`; if the
+stored host has changed, the reply is a conflict and the caller mirrors instead of claiming.
 Reads use `GET /manager/shell/workspace_house` (`action_45303`). `GET /manager/shell/machines`
 (`action_45302`) reports each peer's `signatorial` and `online` (including a LAN-reachable peer), so
-a desk's `host` can be matched to the peer that runs it.
+a desk's `host` and each roster's machine can be matched to the peer that runs it.
 
 ### Who owns the desk
 
 A desk is hosted by one machine at a time. While that machine is online it owns the live windows,
-writes the roster, and keeps the hidden desks running. The other machines keep their own local
-windows on the desk; the host's roster is listed in the switcher's Remote windows pool, not painted
-on the local bar, so a machine's own work is never replaced by a host that claimed the same desk.
+writes the host's roster, and keeps the hidden desks running. The other machines keep their own
+local windows on the desk and write their own rosters too; every roster is listed in the switcher's
+Remote windows pool, not painted on the local bar, so a machine's own work is never replaced by a
+host that claimed the same desk.
+
 Ownership converges rather than being a strict lease: a takeover is a compare-and-set against the
 host the machine last read, and when two machines both see a host go offline, the loser of the later
 sync yields on the next house refresh (its local copies are closed and it mirrors the winner).
@@ -121,12 +140,26 @@ machine that is simply slow to answer (`jawnosWorkspaceHostOnline`). A host no l
 machine roster has left, and the desk may be adopted.
 
 The local bar always shows the local windows. Another machine's hosted desk is a pool in the
-workspace switcher's **Remote windows** section: each row carries the window's own themed icon and
-title, and pressing it opens the live share if the host is beaming, or that machine's Manager
-(`jawnosRemoteManagerOpen`, the same `/manager/remote_manager` ticket a peer desk uses). An offline
-host is marked unavailable rather than offering a dead press. Nothing appears on the local bar or
-interferes with the local desks until a pool row is pressed
+workspace switcher's **Remote windows** section, grouped by desk: a header names the desk's host
+and its online/offline state, and under it one sub-header per machine roster that has windows
+names that machine and its state, with a row per window. Each row carries the window's own themed
+icon and title, and pressing it opens the live share if that roster entry is beaming or that
+machine's Manager otherwise (`jawnosRemoteManagerOpen`, the same `/manager/remote_manager` ticket a
+peer desk uses). An offline machine is marked unavailable rather than offering a dead press.
+Nothing appears on the local bar or interferes with the local desks until a pool row is pressed
 (`jawnosWorkspaceRemotePool`, `public/js/manager/shell_workspaces.js`).
+
+### Release and Host here
+
+The pool has two per-desk actions. **Make this machine the host** sets `desk.host` to this
+machine's signatorial and `host_name` to its name, then writes the desk; **Release this desk** clears
+both. Either way `jawnosWorkspaceDeskRehost(ws, host, name)` writes only the desk - the copy it
+sends carries neither `windows` nor `rosters` - and updates the desk in memory. Host here is shown
+for a desk another machine hosts, online or offline. Release is shown wherever a desk has a host,
+including when this machine is the host: that is how the desktop stops hosting the Table's desk and
+lets the laptop claim it. A desk appears in the pool when another machine hosts it or when another
+machine has written a roster for it, so a locally hosted desk another machine is waiting for is
+still there to release.
 
 Switching to a desk whose host is offline takes it over: this machine claims `host`, writes itself
 as the host, and opens the roster's windows locally (`jawnosWorkspaceDeskAdopt`, then
@@ -152,9 +185,9 @@ connects with `remote=yes`; its pointer and key events go back to the host's own
 and are mapped into the window. The protocol and limits are `docs/workspace-windows-live.md`; the
 picture and input vocabulary are `docs/remote-desktop-protocol.md` sections 3-4.
 
-The share's invite travels in the desk roster (`share_url`), so a row in the switcher's Remote windows
-pool opens the live picture while the host is beaming, and the host's Manager otherwise. The guest
-never stores the host's rectangle.
+The share's invite travels in that machine's roster (`share_url`), so a row in the switcher's Remote
+windows pool opens the live picture while the machine is beaming, and the machine's Manager
+otherwise. The guest never stores the machine's rectangle.
 
 ## One window per app
 
@@ -169,9 +202,10 @@ resets per canvas (`public/js/manager/marker/02_input_panel.js:91`).
 
 ## Limits today
 
-- The house row carries each desk's semantic roster, not pixels. A row in the switcher's Remote
-  windows pool opens the live picture only while the host has pressed Share live; otherwise it opens
-  the host's Manager. The taskbar itself never paints another machine's windows.
+- The house row carries each desk's semantic roster and every machine's roster for it, not pixels. A
+  row in the switcher's Remote windows pool opens the live picture only while that machine has
+  pressed Share live; otherwise it opens the machine's Manager. The taskbar itself never paints
+  another machine's windows.
 - `active` is stripped from the house copy by design; there is no house-wide front desk.
 - A host is elected by the last writer. A host that leaves the machine roster is treated as gone,
   and the next machine to switch to the desk claims it.

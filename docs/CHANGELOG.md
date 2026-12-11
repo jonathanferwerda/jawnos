@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5300 - workspaces: every machine writes its own roster, and a desk can be released or reclaimed
 - v0.1.5299 - Character transitions: poof, doorway, shrink, features, twirl, bubbles, transporter
 - v0.1.5298 - Let the Guide stage step through a character's places
 - v0.1.5297 - refresh-rate: schedule the landing replay in Sys with a banked report

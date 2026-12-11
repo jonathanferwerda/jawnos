@@ -47,6 +47,7 @@ sub routes {
 	[45302, 'get', '/manager/shell/machines', 'action_45302'],
 	[45303, 'get', '/manager/shell/workspace_house', 'action_45303'],
 	[45304, 'post', '/manager/shell/workspace_desk', 'action_45304'],
+	[45305, 'post', '/manager/shell/workspace_roster', 'action_45305'],
 	[45410, 'post', '/manager/volume', 'action_45410'],
 	);
 }

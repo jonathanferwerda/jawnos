@@ -1539,6 +1539,12 @@ sub action_45304 {
 	}
 
 	my $clean = _workspace_desk_clean($desk);
+	# A desk write that does not carry `windows` keeps the stored legacy host
+	# roster rather than erasing it. A posted `windows` key (even an empty array)
+	# still replaces it.
+	if (!exists $desk->{'windows'} && $stored && ref $stored->{'windows'} eq 'ARRAY') {
+		$clean->{'windows'} = $stored->{'windows'};
+	}
 	$clean->{'id'} = $id;
 	$clean->{'version'} = 1;
 	$clean->{'updated'} = 0 + &subs::rightNow();
@@ -1553,6 +1559,69 @@ sub action_45304 {
 
 	&subs::setting_setter({ app => 'misc', setting => $setting, device => 'all', value => encode_json($clean) });
 	$c->render(json => { ok => 1, updated => $clean->{'updated'} });
+}
+
+# POST /manager/shell/workspace_roster
+# One machine's window roster for one desk. Every machine writes its own
+# house-wide row (`workspace_roster_<desk>_<signatorial>`), so the switcher can
+# pool every machine's windows without one machine clobbering another. The
+# roster is clipped to the fields the switcher shows; an entry without an app is
+# dropped, and an empty roster is kept (the client hides an empty pool).
+sub action_45305 {
+	my $c = shift;
+
+	my $desk = $c->param('desk');
+	unless (defined $desk && !ref $desk && length($desk) && length($desk) <= 80) {
+		$c->render(json => { ok => 0, error => 'A desk needs an id of 1 to 80 characters.' }, status => 400);
+		return;
+	}
+	my $signatorial = $c->param('signatorial');
+	unless (defined $signatorial && !ref $signatorial && length($signatorial) && length($signatorial) <= 80) {
+		$c->render(json => { ok => 0, error => 'A roster needs a signatorial of 1 to 80 characters.' }, status => 400);
+		return;
+	}
+	my $windows = eval { decode_json($c->param('windows') // '') };
+	unless (ref $windows eq 'ARRAY') {
+		$c->render(json => { ok => 0, error => 'Windows must be a JSON array.' }, status => 400);
+		return;
+	}
+
+	my $clip = sub {
+		my ($v, $limit) = @_;
+		return undef if !defined $v || ref $v;
+		$v = "$v";
+		$v = substr($v, 0, $limit) if length($v) > $limit;
+		return $v;
+	};
+
+	my @clean;
+	foreach my $w ( @{$windows} ) {
+		last if @clean >= 100;
+		next unless ref $w eq 'HASH';
+		my $app = $clip->($w->{'app'}, 80);
+		next unless defined $app && length $app;
+		my %keep = ( app => $app );
+		foreach my $field ( qw/key terminal_id window_id title icon visible size share share_url/ ) {
+			my $limit = ($field eq 'share' || $field eq 'share_url') ? 500 : 80;
+			my $v = $clip->($w->{$field}, $limit);
+			$keep{$field} = $v if defined $v;
+		}
+		push @clean, \%keep;
+	}
+
+	my $host_name = $clip->($c->param('host_name'), 80);
+	$host_name = '' unless defined $host_name;
+
+	my $setting = 'workspace_roster_' . $desk . '_' . $signatorial;
+	my $value = {
+		desk        => "$desk",
+		signatorial => "$signatorial",
+		host_name   => $host_name,
+		windows     => \@clean,
+		updated     => 0 + &subs::rightNow(),
+	};
+	&subs::setting_setter({ app => 'misc', setting => $setting, device => 'all', value => encode_json($value) });
+	$c->render(json => { ok => 1, updated => $value->{'updated'} });
 }
 
 # GET /manager/marker/appointments

@@ -558,6 +558,60 @@ sub workspace_house_read {
 	};
 	@desks = sort { $cmp->($a, $b) } @desks;
 
+	# Per-machine window rosters, one house row per desk and machine
+	# (`workspace_roster_<desk>_<signatorial>`). Grouped by desk id, a roster
+	# attaches only to a desk the house already knows; an unknown desk's roster
+	# is ignored. The client pools these windows in the switcher.
+	my %by_desk;
+	my $rq = eval {
+		&subs::db_query(
+			q{select setting, value from settings
+			  where app = 'misc' and device = 'all'
+			    and setting like 'workspace\_roster\_%' escape '\'
+			    and value is not null}
+		);
+	};
+	foreach my $row ( @{ ($rq ? $rq->hashes : []) } ) {
+		my $roster = eval { decode_json($row->{'value'} // '') };
+		next unless ref $roster eq 'HASH';
+		my $desk_id = $roster->{'desk'};
+		next unless defined $desk_id && !ref $desk_id && length $desk_id;
+		$desk_id = "$desk_id";
+		my $sig = $roster->{'signatorial'};
+		$sig = (defined $sig && !ref $sig) ? "$sig" : '';
+		my $name = $roster->{'host_name'};
+		$name = (defined $name && !ref $name) ? "$name" : '';
+		my $windows = ref $roster->{'windows'} eq 'ARRAY' ? $roster->{'windows'} : [];
+		push @{ $by_desk{$desk_id} }, {
+			signatorial => $sig,
+			name        => $name,
+			windows     => $windows,
+			updated     => $updated->($roster),
+		};
+	}
+	foreach my $desk ( @desks ) {
+		my $id = $desk->{'id'};
+		next unless defined $id && !ref $id && length $id;
+		my $rosters = $by_desk{"$id"};
+		next unless ref $rosters eq 'ARRAY' && @{$rosters};
+		@{$rosters} = sort {
+			($a->{'name'} // '') cmp ($b->{'name'} // '')
+				or ($a->{'signatorial'} // '') cmp ($b->{'signatorial'} // '')
+		} @{$rosters};
+		$desk->{'rosters'} = $rosters;
+		# Legacy compatibility: the desk's own `windows` is the roster whose
+		# machine is the desk's host; otherwise the stored legacy array stands.
+		my $host = $desk->{'host'};
+		if (defined $host && !ref $host) {
+			foreach my $roster ( @{$rosters} ) {
+				if (($roster->{'signatorial'} // '') eq "$host") {
+					$desk->{'windows'} = $roster->{'windows'};
+					last;
+				}
+			}
+		}
+	}
+
 	return { version => 1, workspaces => \@desks, removed => [ sort @removed ] };
 }
 

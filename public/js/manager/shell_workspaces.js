@@ -398,6 +398,24 @@ function jawnosWorkspaceDeskRemove(id) {
 	});
 }
 
+// Give a desk a new host - this machine (`host` = its signatorial) or nobody
+// (`host` = ''). The windows are the rosters' business, so the desk copy sent
+// carries neither the legacy roster nor the per-machine list.
+function jawnosWorkspaceDeskRehost(ws, host, name) {
+	if (!ws || !ws.id) { return null; }
+	ws.host = host || '';
+	ws.host_name = name || '';
+	var desk = $.extend(true, {}, ws);
+	delete desk.windows;
+	delete desk.rosters;
+	var req = jawnosWorkspaceDeskPush(desk, false);
+	try {
+		jawnosShell.desk_sent = jawnosShell.desk_sent || {};
+		jawnosShell.desk_sent[ws.id] = JSON.stringify(desk);
+	} catch (e) { }
+	return req;
+}
+
 // A window opened, closed or moved: the desk's roster is stale. Debounced,
 // because a restore opens a whole desk in one burst.
 function jawnosWorkspaceRosterSync() {
@@ -406,26 +424,30 @@ function jawnosWorkspaceRosterSync() {
 	jawnosWorkspaceRosterTimer = setTimeout(jawnosWorkspaceRosterPush, 900);
 }
 
-// Only the host writes a desk's roster. An unclaimed desk is taken by the first
-// machine that has windows on it; an empty unclaimed desk is left for whoever
-// opens something there first.
+// Every machine writes its own roster for every desk, whether or not it hosts
+// that desk. A desk write never carries the roster: the rosters are the
+// machines' own rows, and a machine that merely changes a bar layout must not
+// erase them.
 function jawnosWorkspaceRosterPush() {
 	var layout = jawnosShellLayout();
 	var sig = jawnosWorkspaceSignatorial();
 	var name = (typeof jawnosShellLocalHost == 'function') ? jawnosShellLocalHost().name : '';
 	$.each(layout.workspaces || [], function (i, ws) {
 		if (!ws || !ws.id || ws.kind == 'peer') { return; }
-		if (ws.host && ws.host != sig) { return; }
-		var roster = jawnosWorkspaceRoster(ws.id);
-		if (!ws.host && !roster.length) { return; }
-		if (!ws.host) { ws.host = sig; ws.host_name = name; }
-		ws.windows = roster;
-		ws.order = i;
-		var json = JSON.stringify(ws);
-		if (jawnosWorkspaceRosterSent[ws.id] === json) { return; }
-		jawnosWorkspaceRosterSent[ws.id] = json;
-		try { jawnosShell.desk_sent = jawnosShell.desk_sent || {}; jawnosShell.desk_sent[ws.id] = json; } catch (e) { }
-		jawnosWorkspaceDeskPush(ws, false);
+		var desk_id = ws.id;
+		var windows = JSON.stringify(jawnosWorkspaceRoster(desk_id));
+		var key = windows + '|' + name;
+		if (jawnosWorkspaceRosterSent[desk_id] === key) { return; }
+		jawnosWorkspaceRosterSent[desk_id] = key;
+		$.post('/manager/shell/workspace_roster', {
+			desk: desk_id,
+			signatorial: sig,
+			host_name: name,
+			windows: windows
+		}).fail(function () {
+			// The next roster change retries; a lost write is not a claim.
+			delete jawnosWorkspaceRosterSent[desk_id];
+		});
 	});
 }
 
@@ -582,6 +604,7 @@ function jawnosWorkspaceHouseRefresh() {
 					have.host = fresh.host;
 					have.host_name = fresh.host_name || '';
 					have.windows = fresh.windows || [];
+					if ($.isArray(fresh.rosters)) { have.rosters = fresh.rosters; }
 					changed = true;
 					$('.wind').each(function () {
 						var win = $(this);
@@ -594,6 +617,12 @@ function jawnosWorkspaceHouseRefresh() {
 			}
 			if (JSON.stringify(have.windows || []) !== JSON.stringify(fresh.windows || [])) {
 				have.windows = fresh.windows || [];
+				changed = true;
+			}
+			// The per-machine rosters travel with the desk; keep the pool current
+			// after a periodic read without touching the local layout itself.
+			if ($.isArray(fresh.rosters) && JSON.stringify(have.rosters || []) !== JSON.stringify(fresh.rosters)) {
+				have.rosters = fresh.rosters;
 				changed = true;
 			}
 			if ((fresh.host || '') != (have.host || '') || (fresh.host_name || '') != (have.host_name || '')) {
@@ -622,9 +651,13 @@ function jawnosWorkspaceRemoteRoster() {
 	return { desk: active, host: jawnosWorkspaceMachine(active.host || ''), windows: active.windows || [] };
 }
 
-// Every desk another machine hosts, with its roster, for the switcher's
-// "Remote windows" pool. Nothing here is drawn on the bar, so a desk the Table
-// claimed on its own never pushes its windows onto every machine.
+// Every desk another machine touches, split into the machines that have
+// windows on it. `desk.rosters` is the server's list of every machine's roster;
+// a desk from an older row carries only `windows`, which is its host's roster.
+// A machine's liveness comes from the house machine list, never from the desk.
+// A desk is pooled when another machine hosts it or another machine has written
+// a roster for it, so a locally hosted desk another machine is waiting for can
+// still be released here.
 function jawnosWorkspaceRemotePool() {
 	var layout = jawnosShellLayout();
 	var sig = jawnosWorkspaceSignatorial();
@@ -632,14 +665,47 @@ function jawnosWorkspaceRemotePool() {
 	$.each(layout.workspaces || [], function (i, ws) {
 		if (!ws || !ws.id || ws.kind == 'peer') { return; }
 		var host = ws.host || '';
-		if (!host || host == sig) { return; }
-		var machine = jawnosWorkspaceMachine(host);
-		if (!(ws.windows && ws.windows.length) && !machine) { return; }
+		var rosters = [];
+		if ($.isArray(ws.rosters)) {
+			$.each(ws.rosters, function (j, r) {
+				if (!r) { return; }
+				var rsig = r.signatorial || '';
+				var machine = rsig ? jawnosWorkspaceMachine(rsig) : null;
+				rosters.push({
+					signatorial: rsig,
+					name: r.name || (machine && machine.hostname) || '',
+					windows: $.isArray(r.windows) ? r.windows : [],
+					online: rsig ? jawnosWorkspaceHostOnline(rsig) : false,
+					machine: machine
+				});
+			});
+		}
+		else if ($.isArray(ws.windows) && ws.windows.length) {
+			var hm = host ? jawnosWorkspaceMachine(host) : null;
+			rosters.push({
+				signatorial: host,
+				name: ws.host_name || (hm && hm.hostname) || '',
+				windows: ws.windows,
+				online: host ? jawnosWorkspaceHostOnline(host) : false,
+				machine: hm
+			});
+		}
+		var elsewhere = false;
+		$.each(rosters, function (j, r) {
+			if (r.signatorial && r.signatorial != sig) { elsewhere = true; }
+		});
+		// An unhosted desk that still names its last machine (released here or on
+		// another machine) stays in the pool so this one can host it again.
+		var released = !host && !!(ws.host_name || rosters.length);
+		if (!(host && host != sig) && !elsewhere && !released) { return; }
+		var machine = host ? jawnosWorkspaceMachine(host) : null;
 		pool.push({
 			desk: ws,
 			host: machine,
 			host_name: ws.host_name || (machine && machine.hostname) || '',
-			online: jawnosWorkspaceHostOnline(host)
+			online: host ? jawnosWorkspaceHostOnline(host) : false,
+			released: released,
+			rosters: rosters
 		});
 	});
 	return pool;
@@ -867,8 +933,9 @@ function jawnosWorkspaceWidgetPanelBuild(panel) {
 	panel.append(machines);
 
 	// Windows another machine has open: a pool the person can call on, not tiles
-	// on every local bar. Nothing here interferes with the local desks until a
-	// row is pressed.
+	// on every local bar. A desk is grouped under its host, then under each
+	// machine that wrote a roster for it. Nothing here interferes with the local
+	// desks until a row is pressed.
 	var remote_pool = (typeof jawnosWorkspaceRemotePool == 'function') ? jawnosWorkspaceRemotePool() : [];
 	if (remote_pool.length) {
 		var remote_section = $('<div class="taskbar_panel_section"></div>');
@@ -876,22 +943,35 @@ function jawnosWorkspaceWidgetPanelBuild(panel) {
 		$.each(remote_pool, function (i, group) {
 			var head = $('<div class="taskbar_panel_note"></div>').text(
 				(group.host_name || jawnosT('Remote')) + ' - ' + ((group.desk && group.desk.name) || jawnosT('Workspace'))
+				+ ' - ' + (group.desk && group.desk.host ? (group.online ? jawnosT('online') : jawnosT('offline')) : jawnosT('released'))
 			);
-			if (!group.online) { head.append(' - ' + jawnosT('offline')); }
 			remote_section.append(head);
-			if (!group.online) { return; }
-			$.each((group.desk && group.desk.windows) || [], function (j, w) {
-				if (!w || !w.app) { return; }
-				var row = $('<button type="button" class="taskbar_panel_row taskbar_panel_workspace"></button>')
-					.attr('data-remote-index', i).attr('data-remote-window', j);
-				if (w.icon) { row.append($('<img class="taskbar_panel_icon" alt="">').attr('src', w.icon)); }
-				else { row.append($('<span class="taskbar_panel_dot"></span>').attr('data-online', '1')); }
-				row.append($('<span class="taskbar_panel_label"></span>').text(w.title || w.app));
-				row.append($('<span class="taskbar_panel_badge"></span>').text(w.app));
-				remote_section.append(row);
+			// The desk can be given to this machine, or released so another one can
+			// claim it. Both write only the desk; the rosters stay where they are.
+			if (group.desk && (!group.desk.host || group.desk.host != jawnosWorkspaceSignatorial())) {
+				remote_section.append($('<button type="button" class="taskbar_panel_open" data-remote-desk="' + i + '" data-remote-host-here="1"></button>')
+					.text(jawnosT('Make this machine the host')));
+			}
+			if (group.desk && group.desk.host) {
+				remote_section.append($('<button type="button" class="taskbar_panel_open" data-remote-desk="' + i + '" data-remote-release="1"></button>')
+					.text(jawnosT('Release this desk')));
+			}
+			$.each(group.rosters || [], function (j, roster) {
+				if (!roster || !roster.windows || !roster.windows.length) { return; }
+				remote_section.append($('<div class="taskbar_panel_note"></div>').text(
+					(roster.name || jawnosT('Remote')) + ' - ' + (roster.online ? jawnosT('online') : jawnosT('offline'))
+				));
+				$.each(roster.windows, function (k, w) {
+					if (!w || !w.app) { return; }
+					var row = $('<button type="button" class="taskbar_panel_row taskbar_panel_workspace"></button>')
+						.attr('data-remote-index', i).attr('data-remote-roster', j).attr('data-remote-window', k);
+					if (w.icon) { row.append($('<img class="taskbar_panel_icon" alt="">').attr('src', w.icon)); }
+					else { row.append($('<span class="taskbar_panel_dot"></span>').attr('data-online', '1')); }
+					row.append($('<span class="taskbar_panel_label"></span>').text(w.title || w.app));
+					row.append($('<span class="taskbar_panel_badge"></span>').text(w.app));
+					remote_section.append(row);
+				});
 			});
-			remote_section.append($('<button type="button" class="taskbar_panel_open" data-remote-index="' + i + '" data-remote-open="1"></button>')
-				.text(jawnosT('Open') + ' ' + (group.host_name || jawnosT('Remote'))));
 		});
 		panel.append(remote_section);
 	}
@@ -945,25 +1025,50 @@ $(document).on('click', '#taskbar_workspaces_panel [data-machine-index]', functi
 	jawnosWorkspaceWidgetPanelRebuild();
 });
 
-// A remote window row (or its desk's Open row) opens the window on its host.
-// The row is drawn only for an online host; an offline one is a label.
-$(document).on('click', '#taskbar_workspaces_panel [data-remote-index]', function () {
+// A remote window row opens that machine's live share when the entry carries
+// one, and its Manager otherwise. An offline machine's rows are shown but do
+// not open a dead session.
+$(document).on('click', '#taskbar_workspaces_panel [data-remote-index][data-remote-roster]', function () {
 	var i = parseInt($(this).attr('data-remote-index'), 10);
 	var pool = (typeof jawnosWorkspaceRemotePool == 'function') ? jawnosWorkspaceRemotePool() : [];
 	var group = pool[i];
-	if (!group || !group.online) { return; }
-	var uuid = group.host ? (group.host.uuid || '') : '';
-	var manager = group.host ? (group.host.manager || '') : '';
-	if (!uuid && !manager) { return; }
-	if ($(this).attr('data-remote-window') !== undefined) {
-		var j = parseInt($(this).attr('data-remote-window'), 10);
-		var w = (group.desk && group.desk.windows) ? group.desk.windows[j] : null;
-		if (w && w.share_url && typeof jawnosRemoteManagerWindow == 'function') {
-			jawnosRemoteManagerWindow(w.share_url, uuid, group.host_name, '', manager);
-			return;
-		}
+	if (!group) { return; }
+	var j = parseInt($(this).attr('data-remote-roster'), 10);
+	var roster = (group.rosters || [])[j];
+	if (!roster || !roster.online) { return; }
+	var machine = roster.machine || null;
+	var uuid = machine ? (machine.uuid || '') : '';
+	var manager = machine ? (machine.manager || '') : '';
+	var k = parseInt($(this).attr('data-remote-window'), 10);
+	var w = (roster.windows || [])[k];
+	if (w && w.share_url && typeof jawnosRemoteManagerWindow == 'function') {
+		jawnosRemoteManagerWindow(w.share_url, uuid, roster.name || '', '', manager);
+		return;
 	}
-	if (typeof jawnosRemoteManagerOpen == 'function') { jawnosRemoteManagerOpen(uuid, manager); }
+	if (uuid || manager) {
+		if (typeof jawnosRemoteManagerOpen == 'function') { jawnosRemoteManagerOpen(uuid, manager); }
+	}
+});
+
+// Make this machine the host of a pooled desk.
+$(document).on('click', '#taskbar_workspaces_panel [data-remote-host-here]', function () {
+	var i = parseInt($(this).attr('data-remote-desk'), 10);
+	var pool = (typeof jawnosWorkspaceRemotePool == 'function') ? jawnosWorkspaceRemotePool() : [];
+	var group = pool[i];
+	if (!group || !group.desk) { return; }
+	var name = (typeof jawnosShellLocalHost == 'function') ? jawnosShellLocalHost().name : '';
+	jawnosWorkspaceDeskRehost(group.desk, jawnosWorkspaceSignatorial(), name);
+	jawnosWorkspaceWidgetPanelRebuild();
+});
+
+// Release a desk so another machine can claim it.
+$(document).on('click', '#taskbar_workspaces_panel [data-remote-release]', function () {
+	var i = parseInt($(this).attr('data-remote-desk'), 10);
+	var pool = (typeof jawnosWorkspaceRemotePool == 'function') ? jawnosWorkspaceRemotePool() : [];
+	var group = pool[i];
+	if (!group || !group.desk) { return; }
+	jawnosWorkspaceDeskRehost(group.desk, '', group.desk.host_name || '');
+	jawnosWorkspaceWidgetPanelRebuild();
 });
 
 $(function () {

@@ -216,7 +216,17 @@ like($space, qr/function jawnosWorkspaceRoster\(deskId\)/,
 like($space, qr/function jawnosWorkspaceRosterSync\(\)/,
 	'a roster change is queued');
 like($space, qr/function jawnosWorkspaceRosterPush\(\)/,
-	'and only the host pushes it');
+	'every machine pushes its own desk roster');
+like($space, qr{/manager/shell/workspace_roster},
+	'to the per-machine roster route');
+like($space, qr/desk: desk_id,[\s\S]*?signatorial: sig,[\s\S]*?host_name: name,[\s\S]*?windows: windows/s,
+	'with the desk, machine and its windows');
+like($space, qr/jawnosWorkspaceRosterSent\[desk_id\] === key/,
+	'deduped per desk');
+unlike($space, qr/function jawnosWorkspaceRosterPush\(\) \{(?:(?!\n\}).)*?ws\.host = sig/s,
+	'and it does not claim the desk');
+unlike($space, qr/function jawnosWorkspaceRosterPush\(\) \{(?:(?!\n\}).)*?ws\.windows = roster/s,
+	'and it does not overwrite the desk\'s legacy roster');
 like($space, qr/function jawnosWorkspaceDeskAdopt\(ws\)/,
 	'an unclaimed or abandoned desk can be taken over');
 like($space, qr/function jawnosWorkspaceDeskEnter\(ws\)/,
@@ -257,16 +267,40 @@ like($space, qr/function jawnosWorkspaceDeskEnter\(ws\) \{[\s\S]*?if \(jawnosWor
 # --- the switcher pools a remote machine's windows ----------------------------
 like($space, qr/function jawnosWorkspaceRemotePool\(\)/,
 	'the switcher asks for the remote desks and their rosters');
+like($space, qr/rosters: rosters/,
+	'and pools every machine\'s roster for a desk');
+like($space, qr/signatorial: rsig,/,
+	'each roster names its machine');
+like($space, qr/windows: \$\.isArray\(r\.windows\) \? r\.windows : \[\]/,
+	'with that machine\'s windows');
+like($space, qr/online: rsig \? jawnosWorkspaceHostOnline\(rsig\) : false/,
+	'and its own liveness');
+like($space, qr/machine: machine/,
+	'and the house machine record a press opens');
+like($space, qr/else if \(\$\.isArray\(ws\.windows\) && ws\.windows\.length\)/,
+	'a legacy desk falls back to its host\'s roster');
 like($space, qr/Remote windows/,
 	'and draws them as a pool, not on the bar');
 unlike($windows, qr/'remote:' \+ \(w\.key \|\| w\.app\)/,
 	'the bar no longer paints a remote roster as tiles');
-like($space, qr/data-remote-index/,
-	'each remote window is a row in the pool');
+like($space, qr/data-remote-roster/,
+	'each machine\'s window is a row in its own sub-group');
 like($space, qr/icon: icon,/,
 	'and carries the window\'s own themed icon');
 like($space, qr/jawnosRemoteManagerOpen\(uuid, manager\)/,
-	'a press opens the window on its host');
+	'a press opens the window on its machine');
+like($space, qr/jawnosWorkspaceDeskRehost\(group\.desk, jawnosWorkspaceSignatorial\(\), name\)/,
+	'Host here gives the desk to this machine');
+like($space, qr/data-remote-host-here/,
+	'and offers it on a desk another machine hosts');
+like($space, qr/jawnosWorkspaceDeskRehost\(group\.desk, '', group\.desk\.host_name \|\| ''\)/,
+	'Release clears the host so another machine can claim it');
+like($space, qr/data-remote-release/,
+	'and is offered wherever a desk has a host');
+like($space, qr/function jawnosWorkspaceDeskRehost\(ws, host, name\)/,
+	'one action writes the new host');
+like($space, qr/delete desk\.windows;[\s\S]*?delete desk\.rosters;/,
+	'without sending either roster');
 like($space, qr/offline/,
 	'and an offline host is marked unavailable');
 like($css, qr/\.taskbar_panel_icon/, 'the pool row styles its icon');
@@ -275,8 +309,8 @@ like($css, qr/\.taskbar_panel_icon/, 'the pool row styles its icon');
 # --- the saved windows refresh the roster; the house save pushes each desk --
 like($storage, qr/if \(typeof jawnosWorkspaceRosterSync == 'function'\) \{ jawnosWorkspaceRosterSync\(\); \}/,
 	'a window change refreshes the desk roster');
-like($shell, qr/function jawnosShellHouseSave\(\) \{[\s\S]*?jawnosWorkspaceDeskPush\(ws, false\);/,
-	'the house save writes each host-owned desk through the roster route');
+like($shell, qr/function jawnosShellHouseSave\(\) \{[\s\S]*?delete desk\.windows;[\s\S]*?delete desk\.rosters;[\s\S]*?jawnosWorkspaceDeskPush\(desk, false\);/,
+	'the house save writes each desk without either roster');
 like($shell, qr/jawnosWorkspaceDeskEnter\(found\);/,
 	'switching to a desk enters it');
 like($shell, qr/jawnosWorkspaceDeskRemove\(id\);/,

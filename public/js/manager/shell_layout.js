@@ -234,11 +234,17 @@ function jawnosShellHouseSave() {
 		$.each(layout.workspaces || [], function (i, ws) {
 			if (!ws || !ws.id || ws.kind == 'peer') { return; }
 			if (typeof jawnosWorkspaceDeskRemote == 'function' && jawnosWorkspaceDeskRemote(ws)) { return; }
-			ws.order = i;
-			var json = JSON.stringify(ws);
+			// The layout owns the desk and its bars; the roster route owns the
+			// windows. Never send a copy of either roster here: a bar-layout write
+			// from another machine must not erase a desk's per-machine rosters.
+			var desk = $.extend(true, {}, ws);
+			delete desk.windows;
+			delete desk.rosters;
+			desk.order = i;
+			var json = JSON.stringify(desk);
 			if (jawnosShell.desk_sent[ws.id] === json) { return; }
 			jawnosShell.desk_sent[ws.id] = json;
-			jawnosWorkspaceDeskPush(ws, false);
+			jawnosWorkspaceDeskPush(desk, false);
 		});
 		return;
 	}

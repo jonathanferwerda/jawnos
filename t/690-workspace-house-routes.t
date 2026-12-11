@@ -5,7 +5,8 @@
 #            whitelist, host compare-and-set, tombstone removal and 40-desk cap,
 #            the domain helper and its loader entry, the page embedding it, and
 #            the machines list naming each peer's signatorial and LAN-reachable
-#            online state. Static: the files are read, no server is booted; the
+#            online state, and the per-machine roster write and its per-desk
+#            assembly. Static: the files are read, no server is booted; the
 #            one live check is the sync predicate the store relies on.
 
 use strict;
@@ -169,6 +170,69 @@ ok(has($ctrl13, q!($rm->{'lan'} || '') eq 'yes'!),
 ok(subs::setting_house_row_shared('misc', 'workspace_desk_desk-a', 'all'),
 	'a per-desk row with device all is house data the sync may merge');
 ok(!subs::setting_house_row_shared('misc', 'workspace_desk_desk-a', 'computer'),
+	'but only when it names the whole house');
+
+# --- the per-machine roster route -------------------------------------------
+like($routes13,
+	qr/\[\s*45305\s*,\s*'post'\s*,\s*'\/manager\/shell\/workspace_roster'\s*,\s*'action_45305'\s*\]/,
+	'the roster write is POST /manager/shell/workspace_roster');
+like($ctrl13, qr/sub action_45305 \{\s*my \$c = shift;/, 'the roster write has its action');
+
+# --- the roster write validates its params ----------------------------------
+ok(has($ctrl13, q!length($desk) && length($desk) <= 80!),
+	'a roster desk id is 1 to 80 characters');
+ok(has($ctrl13, q!length($signatorial) && length($signatorial) <= 80!),
+	'and so is its signatorial');
+ok(has($ctrl13, q!unless (ref $windows eq 'ARRAY')!),
+	'windows must be a JSON array; an empty array is accepted');
+
+# --- each roster window is clipped and whitelisted --------------------------
+ok(has($ctrl13, q!qw/key terminal_id window_id title icon visible size share share_url/!),
+	'only the roster window fields are kept');
+ok(has($ctrl13, q!my $limit = ($field eq 'share' || $field eq 'share_url') ? 500 : 80;!),
+	'share and share_url keep 500 characters, the rest 80');
+ok(has($ctrl13, q!last if @clean >= 100;!), 'at most 100 roster windows are kept');
+ok(has($ctrl13, q!next unless defined $app && length $app;!),
+	'and an entry without an app is dropped');
+
+# --- one house row per desk and machine -------------------------------------
+ok(has($ctrl13, q!my $setting = 'workspace_roster_' . $desk . '_' . $signatorial;!),
+	'a roster lives in its own workspace_roster_<desk>_<signatorial> row');
+ok(has($ctrl13, q!setting_setter({ app => 'misc', setting => $setting, device => 'all', value => encode_json($value) })!),
+	'and is written house-wide to that row');
+ok(has($ctrl13, q!updated     => 0 + &subs::rightNow(),!),
+	'the roster updated stamp is numeric');
+ok(has($ctrl13, q!windows     => \@clean,!), 'the row stores the cleaned windows array');
+
+# --- the house read assembles the rosters by desk ---------------------------
+ok(has($misc, q!setting like 'workspace\_roster\_%' escape '\'!),
+	'the helper selects the per-machine rosters with the same escape');
+ok(has($misc, q!my $rosters = $by_desk{"$id"};!),
+	'a roster attaches only to a desk the house already knows');
+ok(has($misc, q!$desk->{'rosters'} = $rosters;!), 'a known desk carries its rosters');
+ok(has($misc, q!($a->{'name'} // '') cmp ($b->{'name'} // '')!),
+	'rosters sort by name');
+ok(has($misc, q!or ($a->{'signatorial'} // '') cmp ($b->{'signatorial'} // '')!),
+	'then by signatorial');
+ok(has($misc, q!$desk->{'windows'} = $roster->{'windows'};!),
+	'the desk windows is the roster whose machine is the desk host');
+
+# --- a desk write without windows preserves the stored one -------------------
+ok(has($ctrl13, q~if (!exists $desk->{'windows'} && $stored && ref $stored->{'windows'} eq 'ARRAY') {~),
+	'a desk write without a windows key preserves the stored legacy roster');
+ok(has($ctrl13, q!$clean->{'windows'} = $stored->{'windows'};!),
+	'copying it onto the cleaned desk rather than erasing it');
+
+# --- host and host_name accept '' (release) as well as a rehost -------------
+ok(has($ctrl13, q!$clean{$field} = $v if defined $v;!),
+	'host and host_name are kept whenever defined, including the empty string');
+ok(!has($ctrl13, q!$clean{$field} = $v if defined $v && length $v;!),
+	'so no length gate drops an empty host that releases the desk');
+
+# --- a roster row is house-wide too -----------------------------------------
+ok(subs::setting_house_row_shared('misc', 'workspace_roster_desk-a_peer', 'all'),
+	'a per-machine roster row is house data the sync may merge');
+ok(!subs::setting_house_row_shared('misc', 'workspace_roster_desk-a_peer', 'computer'),
 	'but only when it names the whole house');
 
 done_testing();
