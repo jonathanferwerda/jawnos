@@ -253,6 +253,79 @@ is($selftest->{'verdict'}, 'on_target', 'and the head is on target');
 &selftest_open('rare_app', $selftest_now - 60000, 1, 1);
 $selftest = &subs::clothesline_self_test(14);
 is($selftest->{'verdict'}, 'too_little', 'a handful of opens cannot judge the head');
+is($selftest->{'reach'}, 0, 'and too few opens cannot cut the head either');
+ok(ref $selftest->{'ranks'} eq 'ARRAY' && scalar @{ $selftest->{'ranks'} } == 5,
+	'the self-test carries the first five positions');
+
+# The first five positions are measured on their own. Position one is taken,
+# position two is opened and never taken, so the head stops after one.
+&clear_telemetry();
+for my $i (0 .. 3) {
+	my $at = $selftest_now - 3600000 + $i * 1000;
+	&selftest_open('rank_one_' . $i, $at, 1, 1);
+	&selftest_press('rank_one_' . $i, $at + 60000);
+}
+for my $i (0 .. 3) {
+	my $at = $selftest_now - 1800000 + $i * 1000;
+	&selftest_open('rank_two_' . $i, $at, 1, 2);
+}
+my $ranked = &subs::clothesline_open_stats(14);
+is($ranked->{'total'}, 8, 'eight opens are enough to act on');
+my ($rank1) = grep { $_->{'rank'} == 1 } @{ $ranked->{'ranks'} };
+my ($rank2) = grep { $_->{'rank'} == 2 } @{ $ranked->{'ranks'} };
+is($rank1->{'opens'}, 4, 'position one is counted on its own');
+is($rank1->{'rate'}, 100, 'and all four were taken');
+is($rank2->{'opens'}, 4, 'position two is counted on its own too');
+is($rank2->{'rate'}, 0, 'and none of its four were taken');
+is($ranked->{'reach'}, 1, 'a position under the bar stops the head before it');
+is(&subs::clothesline_head_reach(14), 1, 'the reach helper reads the same answer');
+
+# Every measured position lands, so the head is left whole.
+&clear_telemetry();
+for my $rank ( 1 .. 5 ) {
+	for my $i (0 .. 3) {
+		my $at = $selftest_now - 3600000 + ($rank * 10 + $i) * 1000;
+		my $app = 'lands_' . $rank . '_' . $i;
+		&selftest_open($app, $at, 1, $rank);
+		&selftest_press($app, $at + 60000);
+	}
+}
+my $landing = &subs::clothesline_open_stats(14);
+is($landing->{'reach'}, 0, 'a head whose first five positions land is left whole');
+
+# A position with too few opens is not judged; it neither cuts the head nor
+# hides the position after it.
+&clear_telemetry();
+for my $rank ( 1, 3 ) {
+	for my $i (0 .. 3) {
+		my $at = $selftest_now - 3600000 + ($rank * 10 + $i) * 1000;
+		my $app = 'sparse_' . $rank . '_' . $i;
+		&selftest_open($app, $at, 1, $rank);
+		&selftest_press($app, $at + 60000);
+	}
+}
+for my $i (0 .. 2) {
+	my $at = $selftest_now - 1800000 + $i * 1000;
+	&selftest_open('sparse_two_' . $i, $at, 1, 2);
+}
+my $sparse = &subs::clothesline_open_stats(14);
+is($sparse->{'reach'}, 0, 'a position with too few opens does not cut the head');
+
+# A first position that never lands keeps the best guess rather than emptying
+# the head: the off switch is the person's, not the measurement's.
+&clear_telemetry();
+for my $i (0 .. 3) {
+	my $at = $selftest_now - 3600000 + $i * 1000;
+	&selftest_open('floor_one_' . $i, $at, 1, 1);
+}
+for my $i (0 .. 3) {
+	my $at = $selftest_now - 1800000 + $i * 1000;
+	my $app = 'floor_two_' . $i;
+	&selftest_open($app, $at, 1, 2);
+	&selftest_press($app, $at + 60000);
+}
+my $floor = &subs::clothesline_open_stats(14);
+is($floor->{'reach'}, 1, 'a failing first position keeps one pill rather than none');
 
 # The heavy predictor: the utility banks a 90-day first- and second-order
 # model, and a press reads that cache.
@@ -277,6 +350,13 @@ my $utility = read_file("$root/perl/utility_jobs.pl");
 like($utility, qr/clothesline_predictor_refresh/, 'the clothesline utility refreshes the heavy model');
 my $self_tpl = read_file("$root/templates/apps/clothesline/settings.html.ep");
 like($self_tpl, qr/clothes_selftest_verdict/, 'and draws its verdict');
+like($self_tpl, qr/Position/, 'and counts the first five positions on their own');
+like($self_tpl, qr/\$st->\{'reach'\}/, 'and says where the head stops');
+my $hang_src = read_file("$root/lib/JawnOS/Domain/Hang.pm");
+like($hang_src, qr/clothesline_head_reach\(\)[\s\S]*?\$#head/,
+	'the rail trims the head to the measured reach');
+like($hang_src, qr/!\$curated_day/,
+	'a day the person curated is left whole');
 
 # ---------------------------------------------------------------- the wiring
 
@@ -309,5 +389,6 @@ like($js, qr/appointmentGrabber\(o\[4\]\['name'\],timestamp,grab_source\)/,
 my $audit = read_file("$root/scripts/clothesline_audit.pl");
 like($audit, qr/clothesline_opens/, 'the audit reads the opens');
 like($audit, qr/became a press within/, 'and reports the shown-to-taken rate');
+like($audit, qr/apply_reach/, 'and trims the head it rebuilds to the measured reach');
 
 done_testing();

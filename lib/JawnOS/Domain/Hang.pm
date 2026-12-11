@@ -112,18 +112,22 @@ sub clothesline_open_record {
 	return $ok ? 1 : 0;
 }
 
-# The anticipatory head's own report card: from the opens the rail recorded,
-# how often each half of the line was chosen, and whether a press of that app
-# followed within ten minutes. The head is on but not helpful when the
-# alphabetical rest is chosen more often, when its steps are taken more often,
-# or when the head's pills are opened but rarely taken. Read-only; a missing
-# table answers that it cannot judge yet.
-sub clothesline_self_test {
+# The opens the rail recorded and the presses they became, cut by where the
+# pill sat in the head. One read of the telemetry, shared by the report card
+# and the reach that shapes the head. Each open is paired with the first press
+# of the same app inside ten minutes; the head's accuracy is the share of its
+# opened pills that were taken. Positions 1 through 5 are counted on their own,
+# because a head that only lands at its first step should not carry the rest.
+# Read-only; a missing table answers that it cannot judge yet.
+sub clothesline_open_stats {
 	my ($days) = @_;
 	$days = 14 unless defined $days && $days =~ /^\d+$/ && $days > 0;
 	my $now = &rightNow();
 	my $since = $now - ($days * 86400 * 1000);
 	my $window = 10 * 60 * 1000;
+	my $threshold = 80;
+	# A position needs this many opens before its rate is allowed to cut the head.
+	my $min_rank_opens = 4;
 	my $opens = eval {
 		&db_query(q{select app, timestamp, rank, in_head from clothesline_opens
 			where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ?
@@ -154,6 +158,7 @@ sub clothesline_self_test {
 		head => { opens => 0, taken => 0 },
 		tail => { opens => 0, taken => 0 },
 	);
+	my (%rank_opens, %rank_taken);
 	foreach my $o ( @{$opens} ) {
 		next unless ref $o eq 'HASH';
 		my $app = $o->{'app'};
@@ -163,40 +168,50 @@ sub clothesline_self_test {
 		$in_head = 1 if !$in_head && defined $o->{'rank'} && $o->{'rank'} =~ /^\d+$/;
 		my $side = $in_head ? 'head' : 'tail';
 		$count{$side}{'opens'}++;
+		my $taken = 0;
 		foreach my $pt ( @{ $press{$app} || [] } ) {
 			next if $pt <= $t;
 			last if $pt > $t + $window;
-			$count{$side}{'taken'}++;
+			$taken = 1;
 			last;
+		}
+		$count{$side}{'taken'} += $taken;
+		if ($in_head && defined $o->{'rank'} && $o->{'rank'} =~ /^\d+$/) {
+			my $rank = 0 + $o->{'rank'};
+			$rank_opens{$rank}++;
+			$rank_taken{$rank} += $taken;
 		}
 	}
 	my $total = $count{'head'}{'opens'} + $count{'tail'}{'opens'};
 	my $rate = sub {
-		my ($side) = @_;
-		my $n = $count{$side}{'opens'};
+		my ($n, $k) = @_;
 		return undef unless $n;
-		return int($count{$side}{'taken'} / $n * 100 + 0.5);
+		return int($k / $n * 100 + 0.5);
 	};
-	my $head_rate = $rate->('head');
-	my $tail_rate = $rate->('tail');
-	# The head's accuracy is the share of the head pills the person opened that
-	# were taken within ten minutes. The user's bar: under 80% is not helping,
-	# and the target is 90% or more. More opens from the alphabetical rest than
-	# from the head is not helpful whatever the rate says.
-	my $verdict = 'on_target';
-	if ($total < 8) {
-		$verdict = 'too_little';
+	# The first five positions on their own. A position past five is not cut by
+	# name; the head's reach is decided from these five.
+	my @ranks;
+	foreach my $rank ( 1 .. 5 ) {
+		my $n = $rank_opens{$rank} || 0;
+		my $t = $rank_taken{$rank} || 0;
+		push @ranks, { rank => $rank, opens => $n, taken => $t, rate => $rate->($n, $t) };
 	}
-	elsif ($count{'tail'}{'opens'} > $count{'head'}{'opens'}) {
-		$verdict = 'tail_more';
+	# How many leading positions still turn into appointments. A position with
+	# too few opens is not judged; the first judged position under the bar ends
+	# the head there. Zero means "show the whole head" (nothing measured is
+	# failing, or there is too little history to act on). One is the floor: the
+	# person turned the head on, so its best guess keeps its place.
+	my $reach = 0;
+	if ($total >= 8) {
+		foreach my $r ( @ranks ) {
+			next if $r->{'opens'} < $min_rank_opens;
+			next if !defined $r->{'rate'} || $r->{'rate'} >= $threshold;
+			$reach = $r->{'rank'} > 1 ? $r->{'rank'} - 1 : 1;
+			last;
+		}
 	}
-	elsif (!defined $head_rate || $head_rate < 80) {
-		$verdict = 'not_helpful';
-	}
-	elsif ($head_rate < 90) {
-		$verdict = 'below_target';
-	}
-	my $settings = eval { &clothesline_anticipatory_settings() } || {};
+	my $head_rate = $rate->($count{'head'}{'opens'}, $count{'head'}{'taken'});
+	my $tail_rate = $rate->($count{'tail'}{'opens'}, $count{'tail'}{'taken'});
 	return {
 		ok => 1,
 		days => $days,
@@ -207,10 +222,47 @@ sub clothesline_self_test {
 		head_share => ($total ? int($count{'head'}{'opens'} / $total * 100 + 0.5) : undef),
 		accuracy => $head_rate,
 		target => 90,
-		threshold => 80,
-		verdict => $verdict,
-		anticipatory_on => ($settings->{'on'} ? 1 : 0),
+		threshold => $threshold,
+		min_rank_opens => $min_rank_opens,
+		ranks => \@ranks,
+		reach => $reach,
 	};
+}
+
+# The anticipatory head's own report card: the shared stats plus the verdict the
+# settings dialog prints. The head is on but not helpful when the alphabetical
+# rest is chosen more often, when its steps are taken more often, or when the
+# head's pills are opened but rarely taken.
+sub clothesline_self_test {
+	my ($days) = @_;
+	my $stats = &clothesline_open_stats($days);
+	return $stats unless $stats->{'ok'};
+	my $verdict = 'on_target';
+	if ($stats->{'total'} < 8) {
+		$verdict = 'too_little';
+	}
+	elsif ($stats->{'tail'}{'opens'} > $stats->{'head'}{'opens'}) {
+		$verdict = 'tail_more';
+	}
+	elsif (!defined $stats->{'accuracy'} || $stats->{'accuracy'} < $stats->{'threshold'}) {
+		$verdict = 'not_helpful';
+	}
+	elsif ($stats->{'accuracy'} < $stats->{'target'}) {
+		$verdict = 'below_target';
+	}
+	my $settings = eval { &clothesline_anticipatory_settings() } || {};
+	$stats->{'verdict'} = $verdict;
+	$stats->{'anticipatory_on'} = ($settings->{'on'} ? 1 : 0);
+	return $stats;
+}
+
+# The reach the rail hangs: how many leading pills of the anticipatory head are
+# still turning into appointments. Zero means leave the head whole.
+sub clothesline_head_reach {
+	my ($days) = @_;
+	my $stats = &clothesline_open_stats($days);
+	return 0 unless $stats->{'ok'};
+	return $stats->{'reach'} || 0;
 }
 
 # One head the rail actually hung: the pills in the anticipatory head, their
@@ -370,6 +422,7 @@ sub hang_to_dry {
 	my $anticipated = [];
 	my ($daily, $reused);
 	my ($head_source, $head_wave) = ('learned', undef);
+	my $curated_day = 0;
 	$reused = 0;
 	if ($anticipatory->{'on'}) {
 		# A press can reuse the head already hung (the person asked that a press
@@ -466,6 +519,8 @@ sub hang_to_dry {
 			$day_apps = $day->{'apps'};
 			$day_sections = $day->{'sections'} if ref $day->{'sections'} eq 'HASH';
 		}
+		# A curated day is the person's own list, rebuilt or reused.
+		$curated_day = 1 if $day_apps;
 		if ($day_apps && !$reused && $daily) {
 			my (@apps, @waves, @keep);
 			my %once;
@@ -513,6 +568,15 @@ sub hang_to_dry {
 			}
 			@head = @manual;
 		}
+	}
+	# The rail shows only as many anticipatory pills as are still turning into
+	# appointments. The first judged position below the helpful bar ends the
+	# head there; its pills fall back to the alphabetical rest (or off the line
+	# when they do not belong at this hour). A day the person curated is their
+	# own list and is left whole.
+	if ($anticipatory->{'on'} && @head && !$curated_day) {
+		my $reach = &clothesline_head_reach();
+		$#head = $reach - 1 if $reach > 0 && $reach < scalar @head;
 	}
 	# The rail draws its divider where the anticipatory steps end and the
 	# alphabetical rest begins.

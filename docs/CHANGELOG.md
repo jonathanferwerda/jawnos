@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5389 - clothesline: trim the anticipatory head where positions stop landing
 - v0.1.5388 - downloads: the app release names 0.118.402 (jawnos-app-1400-0.118.402.apk)
 - v0.1.5387 - Health: internal organ close-ups for brain, chest, belly and pelvis
 - v0.1.5386 - Coding agent: a symbol-level code index, gated, with run-id token attribution

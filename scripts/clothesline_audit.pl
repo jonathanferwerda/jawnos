@@ -99,6 +99,17 @@ my %opt = (window_days => $window_days, session_days => $session_days);
 my $model = &subs::clothesline_day_segments($rows, $live, $now, %opt);
 my $scan = &subs::clothesline_routine_scan($rows, $now, live => $live, %opt);
 my $self_test = eval { &subs::clothesline_self_test($days) } || { ok => 0, days => $days, error => 'self-test' };
+# The live rail stops the head where the opens say its positions stop landing.
+# The audit rebuilds the head itself, so it applies the same reach here; without
+# it "head now" and the replay would describe a longer line than the rail hangs.
+my $head_reach = (ref $self_test eq 'HASH' && $self_test->{'ok'} && $self_test->{'reach'})
+	? $self_test->{'reach'} : 0;
+my $apply_reach = sub {
+	my ($list) = @_;
+	my @out = ref $list eq 'ARRAY' ? @{$list} : ();
+	$#out = $head_reach - 1 if $head_reach > 0 && $head_reach < @out;
+	return \@out;
+};
 my $anticipation = &subs::clothesline_sequence_anticipate($scan, $now, limit => 8);
 # The heavy model the clothesline utility banks; the audit builds it in memory
 # so the replay measures the same 90-day model without writing the cache.
@@ -123,7 +134,7 @@ my $head_order = sub {
 	my $top = @{$ranked} > 8 ? 8 : scalar @{$ranked};
 	return $top ? [ @{$ranked}[0 .. $top - 1] ] : [];
 };
-my $head = $head_order->($scan, $now, $anticipation);
+my $head = $apply_reach->($head_order->($scan, $now, $anticipation));
 
 # One block per day in the requested window. The segment's own day is the local
 # day its wake opened, so a night that ends this morning belongs to today.
@@ -288,7 +299,7 @@ foreach my $o ( @{$opens} ) {
 	}
 	$open_taken++ if $taken;
 	my $rank = (defined $o->{'rank'} && $o->{'rank'} =~ /^\d+$/) ? 0 + $o->{'rank'} : undef;
-	my $rk = !defined $rank ? 'tail' : $rank <= 1 ? 'rank1' : $rank <= 3 ? 'rank2-3' : 'rank4+';
+	my $rk = !defined $rank ? 'tail' : $rank <= 5 ? 'rank' . $rank : 'rank6+';
 	$rank_n{$rk}++; $rank_taken{$rk} += $taken;
 	my $lead = (defined $o->{'lead'} && $o->{'lead'} =~ /^\d+$/) ? 0 + $o->{'lead'} : undef;
 	my $lk = !defined $lead ? 'unknown' : $lead <= 0 ? '0' : $lead == 1 ? '1' : '2+';
@@ -299,7 +310,7 @@ foreach my $o ( @{$opens} ) {
 }
 my $rate = sub { my ($n, $k) = @_; return $n ? int($k / $n * 100 + 0.5) : 0; };
 my @open_rank = map { { key => $_, n => $rank_n{$_}, taken => $rank_taken{$_}, rate => $rate->($rank_n{$_}, $rank_taken{$_}) } }
-	grep { $rank_n{$_} } qw(rank1 rank2-3 rank4+ tail);
+	grep { $rank_n{$_} } qw(rank1 rank2 rank3 rank4 rank5 rank6+ tail);
 my @open_part;
 foreach my $pk ( qw(morning midday afternoon evening night) ) {
 	next unless $part_n{$pk};
@@ -442,7 +453,7 @@ if ($replay) {
 					$clock_wave = $canon->{'waves'}[$j] if $off <= $elapsed;
 				}
 			}
-			my @head = ref $ant->{'list'} eq 'ARRAY' ? @{$ant->{'list'}} : ();
+			my @head = @{ $apply_reach->($ant->{'list'}) };
 			my $cw = defined $ant->{'current_wave'} ? $ant->{'current_wave'} : 0;
 			my $lead = $cw - $clock_wave;
 			$samples++; $ds++;
@@ -599,6 +610,9 @@ else {
 		(defined $self_test->{'tail'}{'rate'} ? $self_test->{'tail'}{'rate'} : 0),
 		$self_test->{'tail'}{'taken'}, $self_test->{'tail'}{'opens'},
 		(defined $self_test->{'head_share'} ? $self_test->{'head_share'} : 0), $self_test->{'days'};
+	if ($self_test->{'reach'}) {
+		printf "head stops after position %d (the rest fall back to the alphabetical rest)\n", $self_test->{'reach'};
+	}
 }
 
 print "\n== OPENS\n";

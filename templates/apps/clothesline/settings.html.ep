@@ -31,6 +31,21 @@
 			<tr><td><%= &subs::ui('Alphabetical rest') %></td><td><%= $st->{'tail'}{'opens'} %></td><td><% if (defined $st->{'tail'}{'rate'}) { %><%= $st->{'tail'}{'rate'} %>%<% } else { %>&mdash;<% } %></td></tr>
 		</tbody>
 	</table>
+	<% my @rank_rows = grep { $_->{'opens'} } @{ $st->{'ranks'} || [] }; %>
+	<% if (@rank_rows) { %>
+	<table class="clothes_selftest_table">
+		<thead><tr><th><%= &subs::ui('Position') %></th><th><%= &subs::ui('Opened') %></th><th><%= &subs::ui('Taken') %></th></tr></thead>
+		<tbody>
+			<% foreach my $r ( @rank_rows ) { %>
+			<tr><td><%= $r->{'rank'} %></td><td><%= $r->{'opens'} %></td><td><% if (defined $r->{'rate'}) { %><%= $r->{'rate'} %>%<% } else { %>&mdash;<% } %></td></tr>
+			<% } %>
+		</tbody>
+	</table>
+	<p class="cfg-note"><%= &subs::ui('The first five positions are counted on their own. A position at 80% or more is turning into appointments.') %></p>
+	<% } %>
+	<% if ($st->{'reach'}) { %>
+	<p class="cfg-note"><%= &subs::ui('The anticipatory head now stops after position') %> <%= $st->{'reach'} %>, <%= &subs::ui('where its recommendations are still turning into appointments. The pills past it leave the head, and the alphabetical rest still carries the ones that belong at this hour.') %></p>
+	<% } %>
 	<p class="cfg-note"><%= &subs::ui('The self-test reads the pills opened in the last two weeks and whether a press of that app followed within ten minutes.') %></p>
 	<p class="cfg-note"><%= &subs::ui("Accuracy is the share of the head's opened pills that were taken. The target is 90% or more; below 80% is not helpful.") %></p>
 <% } %>
