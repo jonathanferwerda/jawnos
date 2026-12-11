@@ -187,5 +187,7 @@ like($mailbox, qr/\$\('\.wind\[app="' \+ app \+ '"\]\[data-stored-shell="1"\]'\)
 	'mailMaker falls back at success time to the still-marked shell its restore painted');
 like($windows, qr/landed_shell\.removeAttribute\('data-stored-shell'\)/,
 	'and windowMaker unmarks a shell once a live render has landed in it, after the drag repair read the mark');
+like($windows, qr/response\.split\('timestamp="' \+ freshStamp \+ '"\'\)\.join\('timestamp="' \+ refreshStamp \+ '"\'\)/,
+	'a restamped render also adopts the named window\'s timestamp, so the freshness guard cannot refuse it by a millisecond');
 
 done_testing();

@@ -577,6 +577,17 @@ function windowMaker(response, fragment, refreshWin) {
 			var freshStamp = String(freshId).replace(/^window_/, '');
 			if (freshStamp && response.indexOf('window_' + freshStamp) >= 0) {
 				response = response.split('window_' + freshStamp).join(refreshId);
+				// The render adopts the named window's stamp as well as
+				// its id: the freshness guard below compares the render's
+				// timestamp attribute against the window's, and a caller
+				// whose stamp was minted a millisecond before the
+				// window's own (a restore's shell stamp is bumped to stay
+				// unique) would lose it and leave the shell's stale
+				// contents standing behind a live-looking window.
+				var refreshStamp = (rwEl && rwEl.getAttribute) ? (rwEl.getAttribute('timestamp') || '') : '';
+				if (refreshStamp && refreshStamp !== freshStamp) {
+					response = response.split('timestamp="' + freshStamp + '"').join('timestamp="' + refreshStamp + '"');
+				}
 				fragment = null;
 			}
 		}
