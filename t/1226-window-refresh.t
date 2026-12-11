@@ -200,6 +200,8 @@ like($folders_main, qr/var live_root = foldersRootFor\(window_id\);/,
 	'Folders re-queries its root at success time: a concurrent refresh destroys the element captured at call time');
 like($folders_main, qr/windowMaker\(response\.html, null, live_root\.length \? live_root\.closest\('\.wind'\)/,
 	'and names the live window it finds, so the second refresh replaces instead of appending a duplicate');
+like($folders_main, qr/window_id = \$\('\.wind\[app="folders"\]'\)\.first\(\)\.attr\('data-window-id'\)/,
+	'a bare foldersOpener() refreshes an instance already on screen instead of minting a new one beside it');
 like($windows, qr/\.wind\[app="' \+ shell_app \+ '"\]\[data-stored-shell="1"\]/,
 	'and a render naming no window adopts the still-marked shell painted for its restore');
 like($windows, qr/if \(shell_instance && \(sh\.getAttribute\('data-window-id'\) \|\| ''\) !== shell_instance\) \{ continue; \}/,

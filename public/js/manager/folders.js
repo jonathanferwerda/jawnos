@@ -318,6 +318,10 @@ function foldersOpener(data) {
 	var window_id = data['window_id'];
 	if (!window_id && data['new_window']) { window_id = foldersNewId('f'); }
 	if (!window_id && folders && folders.window_id && folders_instances[folders.window_id]) { window_id = folders.window_id; }
+	// A bare refresh (the lockdown's foldersOpener()) before any instance
+	// was activated this page — a restore's shells standing, global unset —
+	// must refresh a window that exists, not mint a new instance beside it.
+	if (!window_id && !data['new_window']) { window_id = $('.wind[app="folders"]').first().attr('data-window-id') || ''; }
 	if (!window_id) { window_id = foldersNewId('f'); }
 	var inst = folders_instances[window_id];
 	if (!inst) {

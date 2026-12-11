@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5336 - Folders: a bare refresh reuses an on-screen instance instead of minting one
 - v0.1.5335 - Folders refresh: a concurrent second refresh replaces, never appends
 - v0.1.5334 - IDE agent mode: tick threads and archive/delete them together
 - v0.1.5333 - Restore audit: every app's render lands on its shell, Folders keeps its instances
