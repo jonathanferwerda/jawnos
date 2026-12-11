@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/windows.js public/js/mailbox.js public/js/manager/chat.js public/js/manager/phone.js public/js/manager/pen.js public/js/manager/budget.js public/js/manager/editor.js public/js/manager/measures.js public/js/manager/folders.js public/js/manager/folders/02_archive_and_keyboard.js public/js/manager/ide.js public/js/manager/embedded.js public/js/manager/notifications.js public/js/manager/travel.js public/js/manager/travel/02_maps_config_guess.js public/js/manager/studio/04_knobs.js public/js/manager/studio/07_layout.js public/js/manager/studio/03_editing.js public/js/manager/studio/06_controls.js public/js/manager/manager/08_handbook.js public/js/manager/manager/03_box_office.js public/js/music.js
+# tests-for: public/js/manager/windows.js public/js/mailbox.js public/js/manager/chat.js public/js/manager/phone.js public/js/manager/pen.js public/js/manager/budget.js public/js/manager/editor.js public/js/manager/measures.js public/js/manager/folders.js public/js/manager/folders/02_archive_and_keyboard.js public/js/manager/ide.js public/js/manager/embedded.js public/js/manager/notifications.js public/js/manager/travel.js public/js/manager/travel/02_maps_config_guess.js public/js/manager/studio/04_knobs.js public/js/manager/studio/07_layout.js public/js/manager/studio/03_editing.js public/js/manager/studio/06_controls.js public/js/manager/manager/08_handbook.js public/js/manager/manager/03_box_office.js public/js/music.js public/js/manager/windows/01_storage.js public/js/manager/manager/09_app_back.js perl/Music.pl
 # covers:    a setting change or navigation inside an open window refreshes
 #           that window in place instead of opening a new one. windowMaker
 #           takes a refresh target and restamps the fresh render's
@@ -155,5 +155,33 @@ like($boxoffice, qr/windowMaker\(response, null, win\.length \? win : null\);/,
 my $music = read_file("$root/public/js/music.js");
 like($music, qr/windowMaker\(response\.html, null, search_win && search_win\.length \? search_win : null\);/,
 	'Music\'s full-render search lands back on the window that searched');
+like($music, qr/var window_id = windowMaker\(response, null, refresh_win\);/,
+	'and musicToggle names the Music window already open, so a handed list refreshes it instead of appending a second');
+
+# --- a reload restore names its painted shell ------------------------------
+# The restore paints the stored shell at the opener's stamp, then the
+# server render must land on that same window. Routes that mint their own
+# stamp (Music's, mailMaker's) miss the exact-id match and append a second
+# window beside the shell, every reload, unless the opener names the shell
+# or the route echoes the stamp it was sent.
+my $storage_js = read_file("$root/public/js/manager/windows/01_storage.js");
+my $centre_writer = read_file("$root/public/js/manager/manager/09_app_back.js");
+like($centre_writer, qr/function centreViewWriter\(response, refreshWin\)/,
+	'centreViewWriter takes the window a render belongs to');
+like($centre_writer, qr/windowMaker\(response, windowResponseFragment\(response\), refreshWin \|\| null\);/,
+	'and hands it to windowMaker');
+like($storage_js, qr/var shell_win = \$\('#window_' \+ timestamp\);/,
+	'a restored generic window looks its painted shell up by the opener stamp');
+like($storage_js, qr/centreViewWriter\(response, shell_win\.length \? shell_win : null\);/,
+	'and names it to the render, so the render lands in the shell instead of beside it');
+like($storage_js, qr/mailMaker\(null, i, restored_shell\.length \? restored_shell : null\);/,
+	'the mail family restore names its shell too (mailMaker mints its own stamp)');
+like($storage_js, qr/if \(!\$\('#window_' \+ v\['timestamp'\]\).length\)/,
+	'windowSaver prunes records whose window is gone (a bare jQuery object is always truthy)');
+my $music_route = read_file("$root/perl/Music.pl");
+like($music_route, qr/\$window_timestamp = \(\(\$c->param\('timestamp'\)/,
+	'the Music route stamps its render with the opener\'s timestamp when one is named');
+like($music_route, qr/\}, \$window_timestamp\);/,
+	'both its cached-shell and fresh renders wear that stamp');
 
 done_testing();

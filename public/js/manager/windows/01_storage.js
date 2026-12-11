@@ -106,7 +106,11 @@ function windowSaver(skip_act) {
 	});
 	$.each(storage,function(i,v) {
 		if (v.type == 'window') {
-			if (!$('#window_' + v['timestamp'])) {
+			// A jQuery object is always truthy, length or no: without the
+			// length check this prune never fired, and every closed or
+			// moved window left a record behind to be restored again
+			// beside its live self on the next reload.
+			if (!$('#window_' + v['timestamp']).length) {
 				delete storage[i];
 			}
 		}
@@ -406,20 +410,17 @@ function appWindowOpenerNow(i,timestamp,v) {
 		else if (i == 'embedded') {
 			embeddedDevicesOpener();
 		}
-		else if (i == 'mailbox') {
-			mailMaker(null, 'mailbox');
-		}
-		// the split mail apps restore through their own window too (their routes
-		// wrap the panel with their own app name); without a branch they fall to the
-		// generic else below, which answers with the panel as a centre view
-		else if (i == 'email') {
-			mailMaker(null, 'email');
-		}
-		else if (i == 'chat') {
-			mailMaker(null, 'chat');
-		}
-		else if (i == 'pen') {
-			mailMaker(null, 'pen');
+		// The mail umbrella and the split mail apps restore through their own
+		// window (their routes wrap the panel with their own app name);
+		// without a branch they fall to the generic else below as a centre view.
+		else if (i == 'mailbox' || i == 'email' || i == 'chat' || i == 'pen') {
+			// mailMaker mints its own stamp for its render, so a restore
+			// names the shell it just painted (at this opener's stamp) as
+			// the window the render belongs to; unnamed, the render would
+			// append a second window beside the shell. No shell (none
+			// stored, or not painted yet) and mailMaker opens as before.
+			var restored_shell = $('#window_' + timestamp);
+			mailMaker(null, i, restored_shell.length ? restored_shell : null);
 		}
 		else if (i == 'box_office') {
 			// box office runs its own opener: the ticket key and the chosen view
@@ -508,7 +509,13 @@ function appWindowOpenerNow(i,timestamp,v) {
 				},
 				success: function(response) {
 					if (typeof response != 'object') {
-						centreViewWriter(response);
+						// Name the shell this restore painted (if it has
+						// landed yet) as the render's window: a route that
+						// mints its own stamp (Music) would otherwise miss
+						// the exact-id match and append a second window
+						// beside the shell, every reload.
+						var shell_win = $('#window_' + timestamp);
+						centreViewWriter(response, shell_win.length ? shell_win : null);
 					}
 
 
@@ -598,7 +605,8 @@ function appWindowOpenerNow(i,timestamp,v) {
 			type: 'GET',
 			data: { app: app, timestamp: timestamp },
 			success: function(response) {
-				centreViewWriter(response);
+				var shell_win = $('#window_' + timestamp);
+				centreViewWriter(response, shell_win.length ? shell_win : null);
 				var id = $(response).attr('id');
 				var window = $('#' + id);
 				if (window.length == 0) { window = $('.wind[app="' + i + '"]'); }

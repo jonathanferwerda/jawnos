@@ -2732,7 +2732,16 @@ function musicToggle(files, same_order, start_key, remote_uuid) {
 			data: { window_maker: 'yes', timestamp: timestamp, misses: jmiss, files: jfiles, same_order: same_order ? 1 : 0, remote_uuid: remote_uuid || '' },
 			success: function(response) {
 
-				var window_id = windowMaker(response);
+				// Name the Music window already open (the bound one, else
+				// the front one) as this render's window: this render
+				// mints a fresh stamp here, so unnamed it would miss the
+				// exact-id match and append a second Music window beside
+				// the one playing, instead of replacing it as a handed
+				// list expects. No window open and it appends as before.
+				var refresh_win = null;
+				if (typeof musicWindowWind === 'function') { var bound_win = musicWindowWind(); if (bound_win.length) { refresh_win = bound_win; } }
+				if (!refresh_win && typeof musicWindowFront === 'function') { var front_win = musicWindowFront(); if (front_win.length) { refresh_win = front_win; } }
+				var window_id = windowMaker(response, null, refresh_win);
 				// name the window this render belongs to before musicInit resolves
 				// one; a re-render of an existing window carries no new id
 				musicWindowPending = window_id ? String(window_id) : '';

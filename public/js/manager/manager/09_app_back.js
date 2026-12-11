@@ -649,15 +649,18 @@ function appointmentStatsReload(app) {
 	});
 }
 
-function centreViewWriter(response) { 
+function centreViewWriter(response, refreshWin) {
 	// windowMaker decides for itself whether the app's window is already on the
 	// page (it has the .wind nodes), so all this did was run windowMaker again
 	// for every .appointment carrying the app - and the first call had already
 	// replaced the window, so those repeats redrew the same thing. The cost was
 	// a full jQuery parse of the response plus a jQuery wrap of every
 	// .appointment on the page, hundreds on a busy desk. Parse once, as inert
-	// DOM, and hand that same parse to windowMaker.
-	windowMaker(response, windowResponseFragment(response));
+	// DOM, and hand that same parse to windowMaker. A caller that knows which
+	// window this render belongs to (a restore's painted shell) names it, so
+	// the render restamps onto that window instead of appending a second one
+	// whose stamp the server minted for itself.
+	windowMaker(response, windowResponseFragment(response), refreshWin || null);
 	appointment_chron();
 }
 

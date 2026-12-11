@@ -195,6 +195,11 @@ Manager::app->routes->get('/manager/music' => sub ($c) {
 	my $unlock = $unlocked ? $c->param('unlock') : '';
 	my $content_cache = &subs::jawn_version() . ($unlocked ? '-unlocked' : '-locked');
 	my $port = $c->req->url->base->port;
+	# The opener names the stamp its window will wear (a restore paints the
+	# stored shell at that stamp first); the render must wear the same one
+	# or windowMaker cannot exact-match the shell and appends a second
+	# Music window beside it. A press names none and mints its own below.
+	my $window_timestamp = (($c->param('timestamp') // '') =~ /^\d+$/) ? $c->param('timestamp') : &subs::rightNow();
 	my $misses = eval { return decode_json $c->param('misses') } || {};
 	if (!$misses->{'video'}) {
 		$misses->{'video'} = &subs::random_string_creator(25,"Aa");
@@ -240,7 +245,7 @@ Manager::app->routes->get('/manager/music' => sub ($c) {
 				# worth telling apart when someone reports the wrong list
 				$log->info('music queue: window served from the cached shell');
 				if ($c->param('window_maker')) {
-					my $website = &Manager::window_maker({ app => 'music', title => 'music', contents => $cache->{'contents'} }, &subs::rightNow());
+					my $website = &Manager::window_maker({ app => 'music', title => 'music', contents => $cache->{'contents'} }, $window_timestamp);
 					$c->render(text => $website);
 				}
 				else {
@@ -282,7 +287,7 @@ Manager::app->routes->get('/manager/music' => sub ($c) {
 	# whatever this render put on screen is the queue a reopen should replay, and
 	# the shell below is stored under its stamp so it can only be replayed for it
 	my $queue_key = &music_queue_remember($crate, $settings, $unlocked);
-	my $timestamp = &subs::rightNow();
+	my $timestamp = $window_timestamp;
 	my $jmao = &subs::setting_grabber({ app => 'music', setting => 'mao' });
 	my $resizes = eval { return decode_json $settings->{'resizes'} } || {};
 	my $contents;
