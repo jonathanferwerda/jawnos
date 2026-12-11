@@ -561,7 +561,9 @@ our %theme_presets = (
 	},
 	nord => {
 		name => 'Nord', scheme => 'Nord Dark',
-		icon_set => 'outline', texture => 'fabric',
+		# brushed metal, not fabric: the dark weave vanished on slate (the
+		# audit measures a +2% luminance shift), this cool cast shows
+		icon_set => 'outline', texture => 'metal',
 		cursor_set => 'outline',
 		wallpaper => 'landscape:cityscapes-06-victoria-harbour.jpg',
 		font => 'Inter, system-ui, sans-serif', corner => 10,
