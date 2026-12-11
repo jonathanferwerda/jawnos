@@ -336,6 +336,17 @@ var frameBoxes = [
 var toggleSpot = sandbox.thejawnCompanionAvoidSpot({ pos:{left:300,top:300}, w:72,h:86,vw:800,vh:600,limit:0,bar:0, controls:[toggleBox].concat(frameBoxes) });
 check(toggleSpot && toggleSpot.control === true, 'a full desk still finds a clickable-only spot');
 check(!(toggleSpot.left < toggleBox.right && toggleSpot.left + 72 > toggleBox.left && toggleSpot.top < toggleBox.bottom && toggleSpot.top + 86 > toggleBox.top), 'but never on the start toggle: ' + JSON.stringify(toggleSpot));
+/* a bow-tip graze at a sheet's foot is not coverage: flush in the bottom
+   corner of a phone glass she may stand there while the menu sheet is up,
+   but sunk deep into the sheet she still has to move */
+var sheetBox = { left: 8, top: 122, right: 382, bottom: 780 };
+var flushBox = { left: 334, top: 777, right: 390, bottom: 844 };
+var deepBox = { left: 334, top: 700, right: 390, bottom: 767 };
+check(sandbox.thejawnCompanionBlocking(flushBox, sheetBox, 8) === false, 'a bow over the sheet foot does not block her');
+check(sandbox.thejawnCompanionBlocking(deepBox, sheetBox, 8) === true, 'sunk deep into the sheet does block her');
+var flushSpot = sandbox.thejawnCompanionFreeSpot({ left: 334, top: 777 }, { w: 56, h: 67, vw: 390, vh: 844, limit: 0, bar: 0, windows: [sheetBox], margin: 8 });
+check(flushSpot && flushSpot.left === 334 && flushSpot.top === 777, 'her usual bottom-corner spot holds under the sheet graze: ' + JSON.stringify(flushSpot));
+check(sandbox.thejawnCompanionFreeSpot({ left: 334, top: 700 }, { w: 56, h: 67, vw: 390, vh: 844, limit: 0, bar: 0, windows: [sheetBox], margin: 8 }) === null, 'deep in the sheet the spot is taken');
 var textUnderPoint = sandbox.thejawnCompanionFreeSpot({ left: 110, top: 110 }, { w:72,h:86,vw:800,vh:600,limit:0,bar:40, windows:[], soft:[textBox] });
 check(textUnderPoint && textUnderPoint.soft === true, 'a text-covered spot is soft, not taken');
 var clearPoint = sandbox.thejawnCompanionFreeSpot({ left: 110, top: 110 }, { w:72,h:86,vw:800,vh:600,limit:0,bar:40, windows:[] });

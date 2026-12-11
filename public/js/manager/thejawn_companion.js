@@ -211,7 +211,8 @@ function thejawnCompanionAreaBest(areas) {
 }
 
 /* The clamped point when he may stand there: no window and no hard control
-   inside the margin. Text and pictures are soft, so they do not take the spot;
+   substantially over him (a graze of a bow's depth at an edge is tolerated,
+   see thejawnCompanionBlocking). Text and pictures are soft, so they do not take the spot;
    the returned `soft` flag says it covers one (the caller prefers a clear spot
    but may fall back to this one). Null when the spot is hard-taken. */
 function thejawnCompanionFreeSpot(spot, o) {
@@ -232,10 +233,10 @@ function thejawnCompanionFreeSpot(spot, o) {
 	var box = thejawnCompanionBox(left, top, w, h);
 	var windows = o.windows || [], controls = o.controls || [], soft = o.soft || [], i;
 	for (i = 0; i < windows.length; i++) {
-		if (thejawnCompanionOverlaps(box, windows[i], margin)) { return null; }
+		if (thejawnCompanionBlocking(box, windows[i], margin)) { return null; }
 	}
 	for (i = 0; i < controls.length; i++) {
-		if (thejawnCompanionOverlaps(box, controls[i], controlMargin)) { return null; }
+		if (thejawnCompanionBlocking(box, controls[i], controlMargin)) { return null; }
 	}
 	var softHit = false;
 	for (i = 0; i < soft.length; i++) {
@@ -314,6 +315,42 @@ function thejawnCompanionOverlaps(a, b, margin) {
 		&& a.top < b.bottom + m && a.bottom > b.top - m;
 }
 
+/* How far box a reaches into box b (b grown by margin): the overlap's
+   width and height, whichever is the smaller being the penetration depth
+   from whichever edge he crossed. A companion standing in the very bottom
+   corner with only her bow (the clear top of her rig) over the foot of the
+   start-menu sheet penetrates it by a few pixels, however wide the sheet
+   is; a companion half-swallowed by a window penetrates by half her size. */
+function thejawnCompanionIntrusion(a, b, margin) {
+	if (!a || !b) { return { w: 0, h: 0, area: 0 }; }
+	var m = Math.max(0, thejawnCompanionNum(margin, 0));
+	var w = Math.min(a.right, b.right + m) - Math.max(a.left, b.left - m);
+	var h = Math.min(a.bottom, b.bottom + m) - Math.max(a.top, b.top - m);
+	if (w <= 0 || h <= 0) { return { w: 0, h: 0, area: 0 }; }
+	return { w: w, h: h, area: w * h };
+}
+
+/* Blocking is overlap with intent: he only steps aside when he is
+   substantially into the element - past a bow's worth of graze. The
+   threshold is the larger of 24px and a little over a third of his own
+   smaller side, so a phone-sized companion tolerates a top-of-the-head
+   overlap (a bow, a leaf sprout, a hat brim) over a sheet's foot or a
+   window's edge, while anything covering a real part of him still sends
+   him to another spot. This tolerance guards the two "am I covered?"
+   decisions - whether his current spot is blocked and whether a usual
+   spot may be stood on again. Candidate ranking in thejawnCompanionAvoidSpot
+   stays strict, so a spot he moves TO still prefers fully clear cells.
+   Soft text and pictures keep the strict read in their own checks; this
+   tolerance is for windows and clickables. */
+function thejawnCompanionBlocking(a, b, margin) {
+	if (!a || !b || !thejawnCompanionOverlaps(a, b, margin)) { return false; }
+	var cut = thejawnCompanionIntrusion(a, b, margin);
+	var depth = Math.min(cut.w, cut.h);
+	var ownW = Math.max(0, thejawnCompanionNum(a.right, 0) - thejawnCompanionNum(a.left, 0));
+	var ownH = Math.max(0, thejawnCompanionNum(a.bottom, 0) - thejawnCompanionNum(a.top, 0));
+	return depth > Math.max(24, Math.min(ownW, ownH) * 0.35);
+}
+
 /* The gap between two boxes: 0 when they touch or overlap. */
 function thejawnCompanionGap(a, b) {
 	if (!a || !b) { return 0; }
@@ -326,7 +363,9 @@ function thejawnCompanionGap(a, b) {
    covers him. Four tiers, best first:
 
    1. fully clear: no window, no clickable control, no text or picture. Among
-      them the nearest, then the most window clearance.
+      them the nearest, then the most window clearance. (Ranking here is
+      strict; the bow-depth graze tolerance in thejawnCompanionBlocking only
+      decides whether where he already stands counts as covered at all.)
    2. soft: no window and no clickable control, but it covers text or a picture.
       Those are allowed when the desktop offers nothing clear.
    3. window: no clickable control, but a window still covers him. Standing on
@@ -1891,11 +1930,11 @@ function thejawnCompanionAvoid() {
 	var me = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
 	var blocked = false, i;
 	for (i = 0; i < windows.length; i++) {
-		if (thejawnCompanionOverlaps(me, windows[i], thejawnCompanionAvoidMargin)) { blocked = true; break; }
+		if (thejawnCompanionBlocking(me, windows[i], thejawnCompanionAvoidMargin)) { blocked = true; break; }
 	}
 	if (!blocked) {
 		for (i = 0; i < controls.length; i++) {
-			if (thejawnCompanionOverlaps(me, controls[i], thejawnCompanionControlMargin)) { blocked = true; break; }
+			if (thejawnCompanionBlocking(me, controls[i], thejawnCompanionControlMargin)) { blocked = true; break; }
 		}
 	}
 	var softCovered = false;
