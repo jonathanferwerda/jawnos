@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5365 - sshd: repair the Termux prefix in the app binaries and give the session its env
 - v0.1.5364 - Guide: seal the hub embedding key at rest
 - v0.1.5363 - Windows: one window per workspace, with a multi allowlist
 - v0.1.5362 - clothesline: rank the head by the next step

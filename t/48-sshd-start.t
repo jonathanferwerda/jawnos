@@ -81,6 +81,7 @@ is($opt{'AuthorizedKeysFile'}, "$home/.ssh/authorized_keys",
 	'authorized_keys is under the app home, not the passwd home');
 is($opt{'StrictModes'}, 'no', 'StrictModes is off over /data/user/0');
 is($opt{'SetEnv'}, "HOME=$home", 'the session gets the app home back');
+is($opt{'PermitUserEnvironment'}, 'yes', 'the session may restore its app environment');
 is($opt{'SshdSessionPath'}, "$prefix/libexec/sshd-session",
 	'the session helper is named beside the app binary, not the old Termux prefix');
 is($opt{'SshdAuthPath'}, "$prefix/libexec/sshd-auth",
@@ -151,6 +152,67 @@ like($line, qr{^\Q$prefix/bin/sshd\E }, 'the command line renders for the log');
 		'an auth helper alone still names SshdAuthPath');
 	ok(!(grep { $_ eq "SshdSessionPath=$p/libexec/sshd-session" } @only_auth),
 		'and leaves the absent session helper to the compiled-in path');
+}
+
+# The login shell is compiled into the sshd binaries; a repaired copy replaces
+# the runtime's symlink, in place and equal length.
+{
+	my $r = tempdir(CLEANUP => 1);
+	my $p = "$r/files/usr";
+	my $src = "$r/apk";
+	make_path("$p/bin", "$p/libexec", "$p/etc/ssh", $src);
+	open(my $c, '>', "$p/etc/ssh/sshd_config") or die $!;
+	close $c;
+	foreach my $rel (qw(bin/sshd libexec/sshd-session libexec/sshd-auth)) {
+		(my $name = $rel) =~ s{/}{_}g;
+		my $target = "$src/$name";
+		open(my $t, '>:raw', $target) or die $!;
+		print $t "ELF\0/old/prefix/files/usr/bin/bash\0";
+		close $t;
+		symlink($target, "$p/$rel") or die $!;
+	}
+	local $ENV{'ANDROID_ROOT'} = '/system';
+	local $ENV{'PREFIX'} = $p;
+	local $ENV{'HOME'} = "$r/files/home";
+	is(subs::sshd_repair_prefix('/old/prefix/files', '/new/prefix/files'), 3,
+		'the three sshd binaries are rewritten to the app prefix');
+	foreach my $rel (qw(bin/sshd libexec/sshd-session libexec/sshd-auth)) {
+		ok(!-l "$p/$rel", "$rel is a real file after the repair");
+		open(my $f, '<:raw', "$p/$rel") or die $!;
+		local $/;
+		my $bytes = <$f>;
+		close $f;
+		like($bytes, qr{/new/prefix/files/usr/bin/bash}, "$rel runs the app login shell");
+		unlike($bytes, qr{/old/prefix/files}, "$rel no longer names the old prefix");
+	}
+	is(subs::sshd_repair_prefix('/old/prefix/files', '/new/prefix/files'), 0,
+		'a repaired install is not rewritten again');
+}
+
+# The session environment restores what sshd strips; the person's own lines stay.
+{
+	my $r = tempdir(CLEANUP => 1);
+	my $p = "$r/files/usr";
+	my $h = "$r/files/home";
+	make_path("$p/etc/ssh", "$h/.ssh");
+	open(my $c, '>', "$p/etc/ssh/sshd_config") or die $!;
+	close $c;
+	open(my $pre, '>', "$h/.ssh/environment") or die $!;
+	print $pre "TERM=xterm-256color\nLD_LIBRARY_PATH=/wrong\n";
+	close $pre;
+	local $ENV{'ANDROID_ROOT'} = '/system';
+	local $ENV{'PREFIX'} = $p;
+	local $ENV{'HOME'} = $h;
+	is(subs::sshd_environment(), 1, 'the session environment file is updated');
+	open(my $f, '<', "$h/.ssh/environment") or die $!;
+	my $body = do { local $/; <$f> };
+	close $f;
+	like($body, qr{^TERM=xterm-256color$}m, 'a line the person added is kept');
+	like($body, qr{^LD_LIBRARY_PATH=\Q$p\E/lib$}m, 'the library path is the app lib');
+	like($body, qr{^PREFIX=\Q$p\E$}m, 'PREFIX is the app prefix');
+	like($body, qr{^PATH=\Q$p\E/bin:}m, 'PATH leads with the app bin');
+	unlike($body, qr{/wrong}, 'the old library path is replaced');
+	is(subs::sshd_environment(), 0, 'a second call leaves it alone');
 }
 
 # A prefix with no sshd_config is not this app: no command, so no bare fallback.

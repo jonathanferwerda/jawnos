@@ -644,6 +644,7 @@ sub sshd_command {
 		'-o', "AuthorizedKeysFile=$home/.ssh/authorized_keys",
 		'-o', 'StrictModes=no',
 		'-o', "SetEnv=HOME=$home",
+		'-o', 'PermitUserEnvironment=yes',
 	);
 	# OpenSSH re-execs two helpers, the session and the authenticator. A build
 	# made for the old Termux prefix looks for both under /data/data/com.termux
@@ -745,14 +746,139 @@ sub sshd_launch {
 	return (($? >> 8) == 127 ? 0 : 1);
 }
 
+# OpenSSH's split binaries re-exec each other and run the login shell from paths
+# compiled into them. This build was made for the old Termux prefix, so its
+# login shell and helper paths name /data/data/com.termux even though the app
+# installs under /data/data/com.jawnos. The helper paths are named at exec
+# (SshdSessionPath/SshdAuthPath, in sshd_command); the login shell cannot be, so
+# rewrite an equal-length copy of each binary and stand it in place of the
+# runtime's symlink. Only a symlinked install is touched (a repaired file is a
+# regular file), so the per-tick check is a readlink.
+sub sshd_repair_prefix {
+	my ($old, $new) = @_;
+	return 0 unless &sshd_platform();
+	my ($prefix) = &sshd_paths();
+	return 0 unless defined $prefix && $prefix =~ m{/files/usr$};
+	(my $files = $prefix) =~ s{/usr$}{};
+	$old = '/data/data/com.termux/files' unless defined $old && length $old;
+	$new = $files unless defined $new && length $new;
+	return 0 unless length $old == length $new;
+	my $repaired = 0;
+	foreach my $rel ( 'bin/sshd', 'libexec/sshd-session', 'libexec/sshd-auth' ) {
+		my $path = "$prefix/$rel";
+		next unless -l $path;
+		my $target = readlink($path);
+		next unless defined $target && length $target;
+		open(my $in, '<:raw', $target) or next;
+		local $/;
+		my $bytes = <$in>;
+		close $in;
+		next unless defined $bytes && index($bytes, $old) >= 0;
+		$bytes =~ s/\Q$old\E/$new/g;
+		my $tmp = "$path.repair.$$";
+		open(my $out, '>:raw', $tmp) or next;
+		print $out $bytes;
+		close $out;
+		chmod 0755, $tmp;
+		if (rename($tmp, $path)) { $repaired++ }
+		else { unlink $tmp }
+	}
+	return $repaired;
+}
+
+# sshd strips the environment it was launched with, so the login shell cannot
+# find libandroid-support.so or the app's commands unless the session restores
+# them. PermitUserEnvironment (set in sshd_command) lets this file do it; keep
+# lines the person added and replace the three the app owns.
+sub sshd_environment {
+	return 0 unless &sshd_platform();
+	my ($prefix, $home) = &sshd_paths();
+	return 0 unless defined $prefix && length $prefix && defined $home && length $home;
+	my $dir = "$home/.ssh";
+	if (!-d $dir) { mkdir $dir or return 0; }
+	my %want = (
+		'LD_LIBRARY_PATH' => "$prefix/lib",
+		'PREFIX' => $prefix,
+		'PATH' => "$prefix/bin:$prefix/bin/applets:/system/bin:/system/xbin",
+	);
+	my (@lines, %seen);
+	if (open(my $in, '<', "$dir/environment")) {
+		while (defined(my $line = <$in>)) {
+			$line =~ s{\r?\n\z}{};
+			if ($line =~ /^([A-Za-z_][A-Za-z0-9_]*)=/) {
+				my $key = $1;
+				if (exists $want{$key}) {
+					push @lines, "$key=$want{$key}";
+					$seen{$key} = 1;
+					next;
+				}
+			}
+			push @lines, $line;
+		}
+		close $in;
+	}
+	foreach my $key (sort keys %want) {
+		push @lines, "$key=$want{$key}" unless $seen{$key};
+	}
+	my $body = join("\n", @lines) . "\n";
+	my $old = '';
+	if (open(my $cur, '<', "$dir/environment")) { local $/; $old = <$cur> // ''; close $cur }
+	return 0 if $old eq $body;
+	open(my $out, '>', "$dir/environment") or return 0;
+	print $out $body;
+	close $out;
+	chmod 0600, "$dir/environment";
+	return 1;
+}
+
+# Stop the daemon so a repaired binary or a changed session environment is
+# picked up. Only a process whose command is sshd is signalled.
+sub sshd_stop {
+	my ($prefix) = @_;
+	unless (defined $prefix && length $prefix) { ($prefix) = &sshd_paths(); }
+	my $pid = 0;
+	if (defined $prefix && length $prefix && open(my $fh, '<', "$prefix/tmp/sshd.pid")) {
+		my $line = <$fh>;
+		close $fh;
+		$pid = $1 if defined $line && $line =~ /^\s*(\d+)/;
+	}
+	$pid = 0 unless $pid > 1 && JawnOS::Platform::Process::pid_exists($pid)
+		&& JawnOS::Platform::Process::comm($pid) eq 'sshd';
+	unless ($pid) {
+		foreach my $row ( @{ JawnOS::Platform::Process::table() } ) {
+			my ($cmd) = split ' ', ($row->{'cmdline'} || '');
+			if (defined $cmd && $cmd =~ m{(?:^|/)sshd$} && ($row->{'pid'} || 0) > 1) {
+				$pid = $row->{'pid'};
+				last;
+			}
+		}
+	}
+	return 0 unless $pid;
+	kill 'TERM', $pid;
+	for (1 .. 20) {
+		return 1 unless JawnOS::Platform::Process::pid_exists($pid);
+		select(undef, undef, undef, 0.1);
+	}
+	kill 'KILL', $pid;
+	return 1;
+}
+
 # One daemon per tree, whatever calls this - the master's boot loop and the
 # watchdog both do. The check and the move to /tmp are the lock; the lock file
 # keeps a second caller from racing between its check and its exec.
 sub sshd_start {
 	return 0 unless &sshd_platform();
+	my $repaired = &sshd_repair_prefix();
+	my $env_changed = &sshd_environment();
 	my @cmd = &sshd_command();
 	return 0 unless @cmd;
-	return 0 if &sshd_running();
+	if (&sshd_running()) {
+		# A healthy daemon stays; one still running the old binary (or with the
+		# old session environment) is stopped so this call can start the repaired
+		# one with the same options.
+		return 0 unless $repaired || $env_changed;
+		&sshd_stop();
+	}
 	# The pid file lives in the prefix's tmp, and sshd will not create the
 	# directory: it exits before it binds, which is a start that leaves no daemon
 	# and no pid file (the tablet, 2026-11-03, had no files/usr/tmp at all).

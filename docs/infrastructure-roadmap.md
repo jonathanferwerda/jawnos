@@ -503,7 +503,11 @@ route into the house LAN, and it held none of the house SSH keys. Both are fixed
       builder adds `-o SshdSessionPath=<app>/files/usr/libexec/sshd-session` and
       `-o SshdAuthPath=<app>/files/usr/libexec/sshd-auth` when each helper exists in the app
       prefix (without them sshd exits at startup and 8022 never binds — the phone,
-      2026-12-11).
+      2026-12-11). The same build embeds the old Termux login shell and home, which no option
+      can override, so `sshd_start` rewrites an equal-length copy of `sshd`, `sshd-session`
+      and `sshd-auth` over the runtime's symlinks, and writes `~/.ssh/environment`
+      (`LD_LIBRARY_PATH`, `PREFIX`, `PATH`) read under `PermitUserEnvironment=yes`; a changed
+      binary or environment stops the old daemon and starts the repaired one.
 - [x] **`.secrets/ssh.txt` checked on each host** — entries are current; nothing from it is recorded here.
 - **Known gap:** the **tablet is LAN-only.** It has no Tailscale client and no `tailscale0`
       interface, so its Headscale node 8 (`192.0.2.8`) is stale and `dev` cannot reach it — `dev`
