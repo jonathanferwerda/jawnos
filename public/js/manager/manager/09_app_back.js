@@ -649,7 +649,7 @@ function appointmentStatsReload(app) {
 	});
 }
 
-function centreViewWriter(response, refreshWin) {
+function centreViewWriter(response, refreshWin, options) {
 	// windowMaker decides for itself whether the app's window is already on the
 	// page (it has the .wind nodes), so all this did was run windowMaker again
 	// for every .appointment carrying the app - and the first call had already
@@ -660,7 +660,7 @@ function centreViewWriter(response, refreshWin) {
 	// window this render belongs to (a restore's painted shell) names it, so
 	// the render restamps onto that window instead of appending a second one
 	// whose stamp the server minted for itself.
-	windowMaker(response, windowResponseFragment(response), refreshWin || null);
+	windowMaker(response, windowResponseFragment(response), refreshWin || null, options || null);
 	appointment_chron();
 }
 

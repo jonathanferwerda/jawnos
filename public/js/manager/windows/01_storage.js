@@ -549,7 +549,7 @@ function appWindowOpenerNow(i,timestamp,v) {
 						// the exact-id match and append a second window
 						// beside the shell, every reload.
 						var shell_win = $('#window_' + timestamp);
-						centreViewWriter(response, shell_win.length ? shell_win : null);
+						centreViewWriter(response, shell_win.length ? shell_win : null, v.new_window ? { new_window: true } : null);
 					}
 
 
@@ -641,7 +641,7 @@ function appWindowOpenerNow(i,timestamp,v) {
 			data: { app: app, timestamp: timestamp },
 			success: function(response) {
 				var shell_win = $('#window_' + timestamp);
-				centreViewWriter(response, shell_win.length ? shell_win : null);
+				centreViewWriter(response, shell_win.length ? shell_win : null, v.new_window ? { new_window: true } : null);
 				var id = $(response).attr('id');
 				var window = $('#' + id);
 				if (window.length == 0) { window = $('.wind[app="' + i + '"]'); }

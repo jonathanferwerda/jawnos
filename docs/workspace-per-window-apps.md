@@ -50,17 +50,22 @@ Everything else. In particular:
 
 ### Enforcement
 
-Today the policy is only partly enforced. The apps that name the open window do reuse it (Music, Pen,
-Help, and Folders on a bare press); most bespoke start-menu handlers mint a new stamp and append
-(Weather, Power, Sound, Display, Clock, Health, Network, Mailbox, Chat, Email, …). The tile layer
-raises the open window first, then the opener adds a second beside it.
+The policy is enforced in `windowMaker`, not in each app's opener. When a render names no target
+window, a singleton app adopts the live window of that app on the desk — the active desk when the
+render names none — so the start-menu press raises and refreshes the open copy instead of appending a
+second one.
 
-The enforcement point should be `windowMaker`, not each app: a single `JAWNOS_WINDOW_MULTI` map (the
-list above). When a render names no target, windowMaker adopts the live window of a singleton app on
-this desk. Terminal and Folders carry instance ids, so they bypass the fallback naturally; a
-`new_window: true` opener flag suppresses it for the on-request group. Restore, live-update and
-in-window gestures already name their target (v0.1.5358), so the fallback would cover the start-menu
-press path only.
+`JAWNOS_WINDOW_MULTI` is the allowlist: the apps in the Multi-instance table above append. Terminal
+and Folders keep their instance ids (`data-terminal-id`, `data-window-id`) through every render, so
+they stay multi and bypass the singleton fallback. The Multi-on-request group reuses the open copy by
+default; an opener that needs two views passes `new_window: true` (or calls `windowMaker` with
+`{ new_window: true }`), which suppresses the fallback for that render. `appWindowOpenerNow` forwards
+an opener's `v.new_window` through `centreViewWriter`.
+
+Restore, live-update and in-window gestures name their target before that fallback runs
+(v0.1.5358): a restore adopts its shell or stamp, an update adopts the window it is redrawing, and a
+setting change or navigation inside a window adopts the window the gesture came from. The singleton
+fallback therefore covers only a start-menu press that names no window.
 
 ## The recipe
 

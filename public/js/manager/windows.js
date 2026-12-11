@@ -133,6 +133,36 @@ function jawnosWindowRestoreStampClear(app, terminal, instance, desk) {
 	delete jawnosWindowRestoreStamp[jawnosWindowRefreshIdentity(app, terminal, instance, desk)];
 }
 
+// Apps that may hold more than one window on a desk. Everything else is one
+// per workspace: a press raises and refreshes the copy already there.
+var JAWNOS_WINDOW_MULTI = {
+	terminal: 1, folders: 1, office: 1, office_app: 1, chat: 1, email: 1,
+	editor: 1, ide: 1, internet: 1, web: 1, notes: 1, tasks: 1, people: 1
+};
+function jawnosWindowMulti(app) { return !!JAWNOS_WINDOW_MULTI[String(app || '')]; }
+
+// The live window of a singleton app on this desk, if one is open. A press
+// wants that window; a background render with no desk prefers the active desk,
+// then any copy. A stored shell is left to the shell adoption above.
+function jawnosWindowSingletonWindow(app, terminal, instance, desk) {
+	if (!app) { return null; }
+	var here = desk || '';
+	if (!here && typeof jawnosWorkspaceActiveId == 'function') { here = jawnosWorkspaceActiveId(); }
+	var fallback = null;
+	var found = null;
+	var winds = document.querySelectorAll('.wind[app="' + app + '"]');
+	for (var i = 0; i < winds.length; i++) {
+		var el = winds[i];
+		if (el.getAttribute('data-stored-shell') === '1') { continue; }
+		if (terminal && (el.getAttribute('data-terminal-id') || '') !== terminal) { continue; }
+		if (instance && (el.getAttribute('data-window-id') || '') !== instance) { continue; }
+		var el_desk = el.getAttribute('workspace') || '';
+		if (!fallback) { fallback = el; }
+		if (here && el_desk === here) { found = el; break; }
+	}
+	return found || fallback;
+}
+
 var appt_containers = {
 	're_details': 'det',
 	'inventory_details': 'inventory',
@@ -673,7 +703,7 @@ function jawnosWindowHistoryRecent(limit) {
 	return list.slice(-limit);
 }
 
-function windowMaker(response, fragment, refreshWin) {
+function windowMaker(response, fragment, refreshWin, options) {
 	if (response == '') { return; }
 	// A refresh names its window: a setting change or navigation inside an
 	// open window re-renders that window, it does not open another. The
@@ -767,6 +797,18 @@ function windowMaker(response, fragment, refreshWin) {
 					rwEl = gesture_win;
 					refreshId = gesture_win.getAttribute('id') || '';
 					refreshWin = gesture_win;
+				}
+			}
+			// One copy per workspace: a start-menu press on a singleton app belongs to
+			// the copy already on this desk, not a second window beside it. Terminal and
+			// Folders carry instance ids and stay multi; the multi map names the apps
+			// that may hold a second window. A New Window action suppresses this.
+			if (!refreshId && !jawnosWindowMulti(shell_app) && !(options && options.new_window)) {
+				var singleton_win = jawnosWindowSingletonWindow(shell_app, shell_terminal, shell_instance, shell_desk);
+				if (singleton_win) {
+					rwEl = singleton_win;
+					refreshId = singleton_win.getAttribute('id') || '';
+					refreshWin = singleton_win;
 				}
 			}
 			// The named target died between the call and this render —

@@ -93,6 +93,7 @@ my %ALLOWED = (
 		[ qr/\A(?:budgetLight|budgetLightRestore)\z/, 'budget window open/close lifecycle (guarded)' ],
 		[ qr/\Aweather(?:Load|Bind)\z/, 'weather window restore reload (guarded)' ],
 		[ qr/\AtransactionStorageRetriever\z/, 'transaction window restore (guarded)' ],
+		[ qr/\Aoffice_app\z/, 'window instance-policy map names the office window app' ],
 	],
 	'public/js/manager/windows/00_store.js' => [
 		[ qr/\Amusic_fullscreen(?:_gesture)?\z/, 'fullscreen gesture is owned by the window manager' ],

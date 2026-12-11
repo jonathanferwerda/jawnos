@@ -30,8 +30,8 @@ my $pen = read_file("$root/public/js/manager/pen.js");
 my $budget = read_file("$root/public/js/manager/budget.js");
 
 # --- windowMaker restamps a named refresh onto its window --------------------
-like($windows, qr/function windowMaker\(response, fragment, refreshWin\)/,
-	'windowMaker takes the window a refresh belongs to');
+like($windows, qr/function windowMaker\(response, fragment, refreshWin, options\)/,
+	'windowMaker takes the window a refresh belongs to and the opener\'s options');
 like($windows, qr/response = response\.split\('window_' \+ freshStamp\)\.join\(refreshId\);/,
 	'and restamps the fresh render onto that window\'s id');
 like($windows, qr/fragment = null;/,
@@ -166,13 +166,13 @@ like($music, qr/var window_id = windowMaker\(response, null, refresh_win\);/,
 # or the route echoes the stamp it was sent.
 my $storage_js = read_file("$root/public/js/manager/windows/01_storage.js");
 my $centre_writer = read_file("$root/public/js/manager/manager/09_app_back.js");
-like($centre_writer, qr/function centreViewWriter\(response, refreshWin\)/,
-	'centreViewWriter takes the window a render belongs to');
-like($centre_writer, qr/windowMaker\(response, windowResponseFragment\(response\), refreshWin \|\| null\);/,
-	'and hands it to windowMaker');
+like($centre_writer, qr/function centreViewWriter\(response, refreshWin, options\)/,
+	'centreViewWriter takes the window a render belongs to and the opener\'s options');
+like($centre_writer, qr/windowMaker\(response, windowResponseFragment\(response\), refreshWin \|\| null, options \|\| null\);/,
+	'and hands the window and options to windowMaker');
 like($storage_js, qr/var shell_win = \$\('#window_' \+ timestamp\);/,
 	'a restored generic window looks its painted shell up by the opener stamp');
-like($storage_js, qr/centreViewWriter\(response, shell_win\.length \? shell_win : null\);/,
+like($storage_js, qr/centreViewWriter\(response, shell_win\.length \? shell_win : null, v\.new_window \? \{ new_window: true \} : null\);/,
 	'and names it to the render, so the render lands in the shell instead of beside it');
 like($storage_js, qr/mailMaker\(null, i, restored_shell\.length \? restored_shell : null\);/,
 	'the mail family restore names its shell too (mailMaker mints its own stamp)');
