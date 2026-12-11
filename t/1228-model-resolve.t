@@ -1,11 +1,12 @@
 # tests-for: perl/crew.pl lib/JawnOS/Domain/Ai2.pm
 # covers:    a conversation or role stores a model preference; the host that
 #            runs the work resolves it against what it can reach. A peer model
-#            runs here when this machine holds it (exact, or the same family in
-#            the cloud list for a :cloud alias); a cloud/API id is kept when the
-#            key is here; only otherwise is it left on a peer. A plain local tag
-#            is never swapped by family. The chat wrapper resolves before the
-#            call.
+#            runs here when this machine holds it (exact, the same family in the
+#            cloud list for a :cloud alias, or a model the house holds
+#            elsewhere); a cloud/API id is kept when the key is here; only
+#            otherwise is it left on a peer. A plain local tag is never swapped
+#            by family. The chat wrapper resolves before the call, and the peer
+#            lookup survives a roster rewrite.
 
 use strict;
 use warnings;
@@ -15,6 +16,11 @@ use FindBin;
 use lib "$FindBin::Bin/../lib";
 use File::Slurp qw(read_file);
 use Test::More;
+
+package FakeRows;
+sub new { bless { rows => $_[1] }, $_[0] }
+sub hashes { return $_[0]->{'rows'} }
+package main;
 
 my $root = "$FindBin::Bin/..";
 require "$root/perl/crew.pl";
@@ -45,13 +51,14 @@ sub advert {
 sub ctx {
 	my (%o) = @_;
 	return {
-		abilities     => { ollama_models => $o{'local'} || [], load1 => 0, cores => 8 },
-		adverts       => $o{'adverts'} || {},
-		adverts_all   => $o{'adverts_all'} || [],
-		cloud_models  => $o{'cloud'} || [],
-		keys          => $o{'keys'} || {},
-		provider_keys => { ollama_cloud => 'ollama_key', openai => 'openai_key', deepseek => 'deepseek_key' },
-		bucket_ok     => sub { 1 },
+		abilities       => { ollama_models => $o{'local'} || [], load1 => 0, cores => 8 },
+		adverts         => $o{'adverts'} || {},
+		adverts_all     => $o{'adverts_all'} || [],
+		cloud_models    => $o{'cloud'} || [],
+		cloud_installed => $o{'cloud_installed'} || [],
+		keys            => $o{'keys'} || {},
+		provider_keys   => { ollama_cloud => 'ollama_key', openai => 'openai_key', deepseek => 'deepseek_key' },
+		bucket_ok       => sub { 1 },
 	};
 }
 
@@ -78,6 +85,31 @@ $ctx = ctx(
 	);
 	my ($m) = &crew::resolve_model('@Table/llama3.3:70b');
 	is($m, 'llama3.3:70b', 'an exact local copy wins over the peer');
+}
+
+# --- a cloud model the house already holds is usable here ------------------
+{
+	$ctx = ctx(
+		cloud           => [ 'gpt-oss:20b' ],
+		cloud_installed => [ 'deepseek-v4.1-flash:1017' ],
+		keys            => { ollama_key => 'k' },
+		adverts         => { Table => $table },
+		adverts_all     => [ $table ],
+	);
+	my ($m, $why) = &crew::resolve_model('@Table/deepseek-v4.1-flash:cloud');
+	is($m, 'ollama_cloud:deepseek-v4.1-flash:1017',
+		'a model the house holds elsewhere runs here with the key');
+	like($why, qr/itself/, 'and the reason says it runs here');
+}
+{
+	$ctx = ctx(
+		cloud           => [ 'deepseek-v4.1-flash:1017' ],
+		cloud_installed => [ 'deepseek-v4.1-flash' ],
+		keys            => { ollama_key => 'k' },
+	);
+	my ($m) = &crew::resolve_model('@Table/deepseek-v4.1-flash:cloud');
+	is($m, 'ollama_cloud:deepseek-v4.1-flash:1017',
+		'the curated pinned id wins over an unpinned installed one');
 }
 
 # --- the peer is kept when this machine cannot answer ---------------------
@@ -143,10 +175,34 @@ $ctx = ctx(
 	like($why, qr/no model/, 'with a plain reason');
 }
 
+# --- the roster lookup survives a rewrite ---------------------------------
+{
+	my @reads = (
+		[],
+		[ { signatorial => 'sig-t', hostname => 'Table', manager => 'https://t' } ],
+	);
+	local *subs::db_select = sub { FakeRows->new(shift @reads || []) };
+	local *crew::advert_list = sub { [] };
+	my $rm = &crew::peer_machine_row('Table');
+	is($rm && $rm->{'signatorial'}, 'sig-t', 'one retry reaches a row a sync was rewriting');
+}
+{
+	local *subs::db_select = sub { FakeRows->new([ { signatorial => 'sig-t', hostname => '', manager => 'https://t' } ]) };
+	local *crew::advert_list = sub { [ { signatorial => 'sig-t', abilities => { hostname => 'Table' } } ] };
+	my $rm = &crew::peer_machine_row('Table');
+	is($rm && $rm->{'signatorial'}, 'sig-t', 'the advert names the row when its hostname is blank');
+}
+{
+	local *subs::db_select = sub { FakeRows->new([]) };
+	local *crew::advert_list = sub { [] };
+	ok(!&crew::peer_machine_row('Nope'), 'an unknown device has no row');
+}
+
 # --- the chat wrapper resolves the preference before the call --------------
 my $ai2 = read_file("$root/lib/JawnOS/Domain/Ai2.pm");
 like($ai2, qr/crew::resolve_model/, 'the chat wrapper loads the resolver');
 like($ai2, qr/resolve_model\(\$want\)/, 'and resolves a stored model before the call');
 like($ai2, qr/placed as/, 'and notes a placement that changed the model');
+like($ai2, qr/crew::peer_machine_row/, 'and dials the peer through the advert-aware roster lookup');
 
 done_testing();

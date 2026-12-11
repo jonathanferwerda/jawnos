@@ -1265,7 +1265,17 @@ sub ai_chat_raw {
 	if ($provider eq 'ollama_remote') {
 		my $device = &ai_model_device($model);
 		my $me = &subs::signatorial_designer();
-		my ($rm) = grep { ($_->{'hostname'} || '') eq $device || ($_->{'name'} || '') eq $device || ($_->{'signatorial'} || '') eq $device } @{ &subs::db_select('remote_machines')->hashes || [] };
+		# The roster row is what dials the peer, but a long-lived worker can read
+		# it while a sync rewrites it. crew::peer_machine_row falls back to the
+		# advert cache and one short retry; the plain grep stays for a process
+		# with no crew loaded.
+		eval { require './perl/crew.pl' } unless defined &crew::peer_machine_row;
+		my $rm = defined &crew::peer_machine_row
+			? eval { &crew::peer_machine_row($device) }
+			: undef;
+		unless ($rm) {
+			($rm) = grep { ($_->{'hostname'} || '') eq $device || ($_->{'name'} || '') eq $device || ($_->{'signatorial'} || '') eq $device } @{ &subs::db_select('remote_machines')->hashes || [] };
+		}
 		return (undef, 'no machine is known for ' . $model) unless $rm;
 		my ($pua, $p) = &subs::peer_useragent($rm);
 		return (undef, 'could not reach ' . $device) unless $pua;

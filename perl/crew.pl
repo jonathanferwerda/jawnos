@@ -1026,18 +1026,25 @@ sub _local_model_form {
 
 # An Ollama Cloud upstream id this machine can call for a bare model id. An
 # exact list entry wins; for a :cloud alias the same family is the same model.
-# '' when the key is absent, the bucket is stood down, or the list has nothing.
+# The curated house list comes first (a pinned upstream id wins), then whatever
+# the house already holds anywhere - a model on a peer's advert is callable here
+# with this machine's key, so it is available without a per-device choice.
+# '' when the key is absent, the bucket is stood down, or nothing answers.
 sub _cloud_seat {
 	my ($bare, $ctx) = @_;
 	return '' unless defined $bare && length $bare;
 	return '' unless $ctx->{'keys'}->{'ollama_key'};
 	return '' unless $ctx->{'bucket_ok'}->('ollama_cloud');
-	my @cloud = @{ $ctx->{'cloud_models'} || [] };
-	return $bare if grep { defined $_ && $_ eq $bare } @cloud;
+	my %seen;
+	my @cloud = grep { defined $_ && length $_ && !$seen{$_}++ } (
+		@{ $ctx->{'cloud_models'} || [] },
+		@{ $ctx->{'cloud_installed'} || [] },
+	);
+	return $bare if grep { $_ eq $bare } @cloud;
 	return '' unless $bare =~ /:cloud\b/i;
 	my $family = model_family($bare);
 	return '' unless length $family;
-	my ($seat) = grep { defined $_ && model_family($_) eq $family } @cloud;
+	my ($seat) = grep { model_family($_) eq $family } @cloud;
 	return defined $seat ? $seat : '';
 }
 
@@ -1191,11 +1198,13 @@ sub _choice_context {
 	my %bucket_ok;
 	my $cloud = eval { &subs::ai_ollama_cloud_models() };
 	my @cloud = ref $cloud eq 'ARRAY' ? @{$cloud} : ();
+	my $cloud_installed = _cloud_installed_seats();
 	return {
 		abilities => $abilities,
 		adverts   => \%adverts,
 		adverts_all => \@adverts_all,
 		cloud_models => \@cloud,
+		cloud_installed => $cloud_installed,
 		keys      => \%keys,
 		provider_keys => {
 			openai     => 'openai_key',
@@ -1220,6 +1229,66 @@ sub _choice_context {
 			return $bucket_ok{$bucket};
 		},
 	};
+}
+
+# Every cloud model the house already holds, as the upstream ids the direct
+# transport calls. A model on a peer's advert is callable from this machine with
+# this machine's key, so it counts as available here even when the curated list
+# does not name it. Memoised: the read asks the local daemon and walks the roster.
+our %cloud_installed_memo;
+our $CLOUD_INSTALLED_TTL = 60;
+
+sub _cloud_installed_seats {
+	my $now = time;
+	my $at = $cloud_installed_memo{'at'};
+	return $cloud_installed_memo{'seats'}
+		if defined $at && $now - $at < $CLOUD_INSTALLED_TTL;
+	my $list = eval { &subs::ai_ollama_cloud_installed() };
+	my @seats = ref $list eq 'ARRAY' ? @{$list} : ();
+	$cloud_installed_memo{'at'} = $now;
+	$cloud_installed_memo{'seats'} = \@seats;
+	return \@seats;
+}
+
+# The remote_machines row for a model's device name. A long-lived worker can read
+# the roster while a sync rewrites a row, so the name it was dialled by is
+# momentarily absent. Fall back to the advert cache, which names the signatorial
+# the row is keyed by, and then to one short retry, so a roster blink does not
+# fail a run the peer can still answer.
+our $PEER_ROW_RETRY = 0.2;
+
+sub peer_machine_row {
+	my ($device) = @_;
+	return undef unless defined $device && length $device;
+	my $find = sub {
+		my $rows = eval { &subs::db_select('remote_machines')->hashes } || [];
+		my ($rm) = grep {
+			($_->{'hostname'} || '') eq $device
+				|| ($_->{'name'} || '') eq $device
+				|| ($_->{'signatorial'} || '') eq $device
+		} @{$rows};
+		return ($rm, $rows);
+	};
+	my ($rm, $rows) = $find->();
+	return $rm if $rm;
+	# The advert carries the peer's own uname and its signatorial, so a row that
+	# was renamed mid-sync is still reachable by the name the caller holds.
+	my $sig = '';
+	foreach my $advert ( @{ advert_list() } ) {
+		my $a = $advert->{'abilities'} || {};
+		next unless ($advert->{'signatorial'} || '') eq $device
+			|| (($a->{'hostname'} || '') eq $device)
+			|| (($a->{'name'} || '') eq $device);
+		$sig = $advert->{'signatorial'} || '';
+		last if length $sig;
+	}
+	if (length $sig) {
+		($rm) = grep { ($_->{'signatorial'} || '') eq $sig } @{$rows};
+		return $rm if $rm;
+	}
+	select(undef, undef, undef, $PEER_ROW_RETRY);
+	($rm) = $find->();
+	return $rm;
 }
 
 # The family a model belongs to, so a peer's copy can stand in for one that
