@@ -1170,10 +1170,14 @@ Three fixes to the live Music picture, all gated by tests.
 - **Seek names the intended second.** A live MSE overlay clamps an unbuffered
   `currentTime` to the nearest buffered position, so reading it back after a seek
   named the old spot and the dedup dropped the seek. `musicVideoMseSeek(target)`
-  now takes the intended second from the seek bar, the progress bar and the
-  picture gestures; the element write only feeds the immediate UI, and a single
-  engine `seek` is sent. The gesture path also stopped driving the parked
-  `#video` and now resolves `musicVideoClockEl()`.
+  now takes the intended second from the seek bar, the progress bar, the wheel
+  scrub, the transport (voice, Guide and a peer controller) and the picture
+  gestures; the element write only feeds the immediate UI, and a single engine
+  `seek` is sent. The gesture path also stopped driving the parked `#video` and
+  now resolves `musicVideoClockEl()`. Those paths, and the player cache and
+  controller state, take the length from `musicVideoDuration()`: the live MSE
+  element's own duration is `Infinity`, and a raw read of it made every
+  engine-primary film look unseekable (`t/1213`).
 - **A wheel over a Music panel scrolls the panel.** `vidGestureAllowed` excludes
   `#music_audio_panel`, `#music_remote_panel` and every `.music_cfg_drawer`, and,
   more generally, any ancestor (below the gesture root) whose computed

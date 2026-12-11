@@ -508,10 +508,12 @@ start takes the engine path.
   `lib/JawnOS/Manager/Core1_tables_hooks.pm`, `perl/Music/07_song_maker.pl`, `perl/Music/06_track_naming.pl`).
 - **The play button follows the overlay.** Its `play`/`pause` set the pause/play glyph; `#video` is parked and fires
   neither, so the button used to take two presses to catch up (`musicVideoPlayGlyph`).
-- **Seek and the hover preview read the overlay.** The bar, its clock and the hover frame use `musicVideoClockEl()`
-  when the overlay is primary; the preview keeps the `/play` URL on the parked element (`preview_src`) and falls
-  back to the server's ffmpeg frame (both `/play` and `/file_open` answer `&thumb=ya`), skipping the hidden
-  browser copy for a container it cannot decode (`templates/apps/video/script.html.ep`).
+- **Seek and the hover preview read the overlay.** The bar, its clock, the wheel scrub and the transport use
+  `musicVideoClockEl()` when the overlay is primary, and take the film's length from `musicVideoDuration()`
+  (the live MSE duration is `Infinity`); `musicTransportRun` hands the engine the intended film second, and the
+  player cache/controller state report that same length. The preview keeps the `/play` URL on the parked element
+  (`preview_src`) and falls back to the server's ffmpeg frame (both `/play` and `/file_open` answer `&thumb=ya`),
+  skipping the hidden browser copy for a container it cannot decode (`templates/apps/video/script.html.ep`).
 - **The overlay's sound is in the Web Audio chain.** A second `MediaElementSource` on the overlay joins the same
   compressor, so the equalizer, normalization and Me level apply, and the remote tap (`remoteGain`) hears the
   overlay too — this closes the two follow-ups named in v0.1.4214. The source is released when the run stops.

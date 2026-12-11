@@ -2790,6 +2790,23 @@ function musicTransportRun(action, opts) {
 	// mode, else #video or the audio element. A parked #video is always paused
 	// in the overlay path, so every play/pause decision must read this element.
 	var clock = (typeof musicVideoClockEl === 'function') ? (musicVideoClockEl() || sound) : sound;
+	// A live MSE overlay reports Infinity, so the engine-primary film's length
+	// comes from the probe. Reading clock.duration refused every transport seek
+	// (voice, Guide, a peer controller) on the video engine.
+	var program = (typeof musicVideoProgramStart == 'function') ? musicVideoProgramStart() : 0;
+	var clock_duration = function() {
+		var d = (typeof musicVideoDuration == 'function' && musicVideoDuration())
+			|| parseFloat(clock && clock.duration);
+		return (isFinite(d) && d > 0) ? d : 0;
+	};
+	// The element write feeds the UI at once; a live MSE stream clamps an
+	// unbuffered currentTime, so the engine must also be told the intended film
+	// second or it reseeks to the old buffered position.
+	var engine_seek = function(target) {
+		if (typeof musicVideoPrimary == 'function' && musicVideoPrimary() && typeof musicVideoMseSeek == 'function') {
+			musicVideoMseSeek(target);
+		}
+	};
 	if (action == 'next') { nextTrack(); return true; }
 	if (action == 'prev') { prevTrack(); return true; }
 	if (action == 'chapter_next' || action == 'chapter_prev') {
@@ -2812,31 +2829,39 @@ function musicTransportRun(action, opts) {
 		return true;
 	}
 	if (action == 'seek_delta') {
-		var duration = parseFloat(clock && clock.duration);
+		var duration = clock_duration();
 		var delta = parseFloat((opts && opts.delta != null) ? opts.delta : (opts ? opts.percent : NaN));
-		if (!isFinite(duration) || duration <= 0 || !isFinite(delta)) { return false; }
-		clock.currentTime = Math.max(0, Math.min(duration, clock.currentTime + delta));
+		if (!duration || !isFinite(delta)) { return false; }
+		var target = Math.max(0, Math.min(duration, (clock.currentTime || 0) - program + delta));
+		clock.currentTime = target + program;
+		engine_seek(target);
 		remoteTrackToggle({ file: (tree.songs[0] ? tree.songs[0].file : ''), toggle: 'seek', seek: clock.currentTime });
 		playerCacheSaver(undefined, true);
 		return true;
 	}
 	if (action == 'seek_time') {
-		var duration = parseFloat(clock && clock.duration);
+		var duration = clock_duration();
 		var time = parseFloat(opts.time);
-		if (!isFinite(duration) || duration <= 0 || !isFinite(time)) { return false; }
+		if (!isFinite(time)) { return false; }
 		// An absolute time is the transport's own clock, not a fraction of a
 		// duration measured somewhere else: a manifest duration that differs
-		// from sound.duration would otherwise land the seek early.
-		clock.currentTime = Math.max(0, Math.min(duration, time));
+		// from sound.duration would otherwise land the seek early. A film whose
+		// probe has no length can still be seeked to a named second; only the
+		// clamp needs a total.
+		var target = (duration > 0) ? Math.max(0, Math.min(duration, time)) : Math.max(0, time);
+		clock.currentTime = target + program;
+		engine_seek(target);
 		remoteTrackToggle({ file: (tree.songs[0] ? tree.songs[0].file : ''), toggle: 'seek', seek: clock.currentTime });
 		playerCacheSaver(undefined, true);
 		return true;
 	}
 	if (action == 'seek_percent') {
-		var duration = parseFloat(clock && clock.duration);
+		var duration = clock_duration();
 		var percent = parseFloat(opts.percent);
-		if (!isFinite(duration) || duration <= 0 || !isFinite(percent)) { return false; }
-		clock.currentTime = Math.max(0, Math.min(duration, duration * (percent / 100)));
+		if (!duration || !isFinite(percent)) { return false; }
+		var target = Math.max(0, Math.min(duration, duration * (percent / 100)));
+		clock.currentTime = target + program;
+		engine_seek(target);
 		remoteTrackToggle({ file: (tree.songs[0] ? tree.songs[0].file : ''), toggle: 'seek', seek: clock.currentTime });
 		// the controller reads this cache, and a paused player would otherwise
 		// keep the old position until its next five-second save
@@ -2868,14 +2893,22 @@ function musicTransportStateLocal() {
 	var file = (typeof playerCacheFile == 'function') ? playerCacheFile() : '';
 	var title = String(file || '').split('/').pop();
 	title = title.replace(/\.[^.]+$/, '').replace(/_/g, ' ');
+	// A live MSE overlay's own duration is Infinity, so the probe's length (or
+	// the queue entry's) is what a controller needs to seek by percent. Its
+	// clock is the absolute stream second; report film time by taking the
+	// gapless handoff offset off.
+	var program = (typeof musicVideoProgramStart == 'function') ? musicVideoProgramStart() : 0;
+	var duration = (typeof musicVideoDuration == 'function' && musicVideoDuration())
+		|| ((clock && isFinite(clock.duration)) ? clock.duration : (sound.duration || 0));
+	var current = ((clock ? clock.currentTime : 0) || 0) - program;
 	return {
 		ok: 1,
 		playing: (clock && !clock.paused && !clock.ended) ? 1 : 0,
 		key: tree.current_track || '',
 		file: file,
 		title: title,
-		currentTime: (clock ? clock.currentTime : 0) || 0,
-		duration: (clock && isFinite(clock.duration)) ? clock.duration : (sound.duration || 0)
+		currentTime: current > 0 ? current : 0,
+		duration: (isFinite(duration) && duration > 0) ? duration : 0
 	};
 }
 
@@ -4015,8 +4048,17 @@ function playerCacheSaver(type, force) {
 			if (known > 0) { at = known; }
 			else if (tree.sound.start_at != null) { at = tree.sound.start_at; }
 		}
-		var duration = (clock_el && isFinite(clock_el.duration)) ? clock_el.duration
-			: ((tree.sound.duration && isFinite(tree.sound.duration)) ? tree.sound.duration : 0);
+		// A gapless handoff runs the MSE clock through the next episode; the
+		// saved position belongs to the file now playing (the queue already
+		// advanced), so take the handoff offset off.
+		var program = (typeof musicVideoProgramStart == 'function') ? musicVideoProgramStart() : 0;
+		if (primary && program > 0) { at = Math.max(0, at - program); }
+		// A live MSE overlay reports Infinity, so an engine-primary film's length
+		// comes from the probe; a zero here left every controller and the taskbar
+		// thinking the film had no length, and their seek refused.
+		var duration = (typeof musicVideoDuration == 'function' && musicVideoDuration())
+			|| ((clock_el && isFinite(clock_el.duration)) ? clock_el.duration
+				: ((tree.sound.duration && isFinite(tree.sound.duration)) ? tree.sound.duration : 0));
 		var state = primary ? (music_video_want_play ? 1 : 0) : tree.sound.state;
 		var current_entry = (typeof musicCurrentEntry == 'function') ? musicCurrentEntry() : null;
 		var playerData = { 
@@ -10299,9 +10341,12 @@ function musicSeekBy(seconds) {
 	var dur = (typeof musicVideoDuration == 'function' && musicVideoDuration())
 		|| (el && isFinite(el.duration) ? el.duration : 0);
 	if (!el || !dur) { return; }
+	// The engine's MSE clock is the absolute stream second; a scrub works in
+	// film time, so take the handoff offset off before and add it back after.
+	var program = (typeof musicVideoProgramStart == 'function') ? musicVideoProgramStart() : 0;
 	// a trackpad sends a stream of small deltas: accumulate them and seek once a
 	// frame, or a long scroll decodes a frame per event and the picture stutters
-	var base = (musicSeekTarget == null) ? (el.currentTime || 0) : musicSeekTarget;
+	var base = (musicSeekTarget == null) ? ((el.currentTime || 0) - program) : musicSeekTarget;
 	musicSeekTarget = Math.max(0, Math.min(dur, base + seconds));
 	var to = musicSeekTarget;
 	// move the visible bar at once; the playing interval tells a remote output
@@ -10314,7 +10359,13 @@ function musicSeekBy(seconds) {
 		musicSeekRaf = 0;
 		var target = musicSeekTarget;
 		musicSeekTarget = null;
-		if (target != null) { el.currentTime = target; }
+		if (target == null) { return; }
+		el.currentTime = target + program;
+		// A live MSE overlay clamps an unbuffered currentTime; hand the engine
+		// the intended film second directly, as the seek bar does.
+		if (typeof musicVideoPrimary == 'function' && musicVideoPrimary() && typeof musicVideoMseSeek == 'function') {
+			musicVideoMseSeek(target);
+		}
 	});
 }
 $(document).on('wheel', '#music_volume', function(e) {
@@ -10331,12 +10382,17 @@ $(document).on('wheel', '#music_volume', function(e) {
 $(document).on('wheel', '.music_seek', function(e) {
 	var amount = musicWheelAmount(e, true);
 	var el = musicVideoClockEl() || (tree && tree.sound);
-	if (!amount || !el || !isFinite(el.duration) || !el.duration) { return; }
+	// The engine overlay's own duration is Infinity (a live MSE stream), so the
+	// probe's length is what makes a film scrollable. Reading el.duration here
+	// refused every wheel scrub over an engine-primary picture.
+	var dur = (typeof musicVideoDuration == 'function' && musicVideoDuration())
+		|| (el && isFinite(el.duration) ? el.duration : 0);
+	if (!amount || !el || !(dur > 0)) { return; }
 	e.preventDefault();
 	e.stopPropagation();
 	// one notch is one percent of the track, kept between half a second and
 	// fifteen seconds so a song and a long film both feel right
-	var step = Math.max(0.5, Math.min(15, el.duration * 0.01));
+	var step = Math.max(0.5, Math.min(15, dur * 0.01));
 	var scale = musicWheelFine(e) ? 0.08 : 1;
 	musicSeekBy(amount * step * scale);
 });
