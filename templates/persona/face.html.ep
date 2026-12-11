@@ -172,11 +172,12 @@
 			    always sat. The coat panels keep their original dimensions
 			    unclipped - the fit that was always liked, standing proud
 			    of the J's edge where they will; the other torso outfits
-			    are clipped to the silhouette instead. %>
+			    are clipped to the silhouette instead. The scrubs run wide
+			    under both panels, so no skin shows at the opening's sides. %>
 			<g data-outfit="doctor">
-				<path d="M 78 194 L 110 194 L 104 218 L 94 224 L 84 218 Z"
+				<path d="M 68 190 L 84 186 L 94 197 L 104 186 L 130 190 C 130 208 124 226 108 236 L 94 240 L 80 236 C 64 226 58 208 68 190 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
-				<path d="M 34 166 C 22 196 34 228 64 235 L 88 235 C 75 219 73 198 80 180 C 65 187 47 181 34 166 Z"
+				<path d="M 28 162 C 10 194 24 228 58 238 L 88 235 C 75 219 73 198 80 180 C 60 184 42 176 28 162 Z"
 				      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
 				<path d="M 145 166 C 146 186 138 204 128 216 C 120 224 112 230 106 235 L 112 235 C 125 219 127 198 120 180 C 135 187 143 181 145 166 Z"
 				      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>

@@ -171,6 +171,7 @@ like($face, qr/id="thejawn-body-clip"/, "Jawn's torso outfits are clipped to the
 like($face, qr/data-outfit="sweater"[^>]*clip-path="url\(#thejawn-body-clip\)"/, 'so no sweater panel hangs past either side');
 like($face, qr/<g data-outfit="doctor">/, 'the doctor coat keeps its original unclipped fit');
 like($face, qr/circle cx="94" cy="234"/, "Jawn's chestpiece sits on the mouth centre, left of canvas centre");
+like($face, qr/M 68 190 L 84 186 L 94 197/, 'the scrubs run wide under both coat panels, so no skin shows at the opening');
 
 # --- the speaking persona ----------------------------------------------------
 my $house = subs::the_jawn_persona({});
