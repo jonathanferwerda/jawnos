@@ -178,6 +178,21 @@ subs::preload($_) for qw(
 	});
 	is($m->{'app'}, 'brian_coulbeck', 'a named person inside a container appointment wins');
 	is($m->{'when'}, '2027-01-14T15:00:00-05:00', 'and the datetime is lifted');
+
+	my $t = &subs::guide_resolve_action({
+		action => 'create', app => 'appointment', type => 'brian coulbeck',
+		date => '2027-01-14T15:00:00-0500',
+	});
+	is($t->{'title'}, 'brian coulbeck', 'a multi-word type becomes the title');
+	ok(!length $t->{'type'}, 'and stops being the type');
+	is($t->{'app'}, 'brian_coulbeck', 'a named person in type takes their app');
+
+	my $b = &subs::guide_resolve_action({
+		action => 'create', app => 'appointments', body => 'brian coulbeck',
+		when => '2027-01-14T15:00',
+	});
+	is($b->{'title'}, 'brian coulbeck', 'body becomes the title');
+	is($b->{'app'}, 'brian_coulbeck', 'and the container app yields to the person');
 }
 
 # ---------------------------------------------------------------- the ISO time

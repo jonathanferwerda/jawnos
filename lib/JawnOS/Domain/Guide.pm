@@ -538,11 +538,19 @@ sub guide_resolve_action {
 			$when = (defined $when && length "$when") ? "$date $when" : $date;
 		}
 		$action->{'when'} = $when if defined $when && length "$when";
-		foreach my $alias (qw(name person)) {
+		foreach my $alias (qw(name person body subject)) {
 			next if defined $action->{'title'} && !ref $action->{'title'} && length "$action->{'title'}";
 			my $v = $action->{$alias};
 			next if !defined $v || ref $v || !length "$v";
 			$action->{'title'} = $v;
+		}
+		# A multi-word "type" is not an appointment type: the model sometimes
+		# puts the person or title there ("type":"brian coulbeck").
+		if (defined $action->{'type'} && !ref $action->{'type'} && $action->{'type'} =~ /\s/) {
+			if (!defined $action->{'title'} || ref $action->{'title'} || !length "$action->{'title'}") {
+				$action->{'title'} = $action->{'type'};
+			}
+			$action->{'type'} = '';
 		}
 	}
 	# The model sometimes reaches a records read through the app verb
