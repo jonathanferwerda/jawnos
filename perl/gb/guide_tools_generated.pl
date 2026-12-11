@@ -554,6 +554,74 @@ our @guide_tools_generated = (
 			'query' => 'dinner',
 		},
 	},
+	{
+		name => 'jawn_house',
+		desc => 'read the house brief: where you are, today, the next appointment, open tasks, the last note and the latest measures',
+		example => '{"action":"jawn_house"}',
+		args => {},
+	},
+	{
+		name => 'leonard_wander',
+		desc => 'read the weather now and where the person went today: the sunny spots and the slow wander',
+		example => '{"action":"leonard_wander"}',
+		args => {},
+	},
+	{
+		name => 'appetite_wants',
+		desc => 'read the Market wish list and the newest note about snacks: a little of what you fancy',
+		example => '{"action":"appetite_wants"}',
+		args => {},
+	},
+	{
+		name => 'alien_outside',
+		desc => 'read the house brief from the outside: where the person is, today, the next appointment, open tasks, the last note and the latest measures',
+		example => '{"action":"alien_outside"}',
+		args => {},
+	},
+	{
+		name => 'canary_alerts',
+		desc => 'read what is due today and the tasks that have expired: what needs attention first',
+		example => '{"action":"canary_alerts"}',
+		args => {},
+	},
+	{
+		name => 'squirrelly_lost',
+		desc => 'look up a lost thing in the records and read the last note. The query is the thing in the words the person used, optional',
+		example => '{"action":"squirrelly_lost","query":"my keys"}',
+		args => {
+			'query' => 'my keys',
+		},
+	},
+	{
+		name => 'madam_quiet',
+		desc => 'read where the person is now and the next appointment: the quiet corner and when to leave',
+		example => '{"action":"madam_quiet"}',
+		args => {},
+	},
+	{
+		name => 'doctor_check',
+		desc => 'read what was measured today and the recurring health patterns this week from Health. Health must be unlocked',
+		example => '{"action":"doctor_check"}',
+		args => {},
+	},
+	{
+		name => 'scarapy_route',
+		desc => 'read where the person is now and where they went today: the winding route',
+		example => '{"action":"scarapy_route"}',
+		args => {},
+	},
+	{
+		name => 'lilys_boyfriend_company',
+		desc => 'read who the person saw today and the next appointment: company, and who is coming back',
+		example => '{"action":"lilys_boyfriend_company"}',
+		args => {},
+	},
+	{
+		name => 'disoriented_cat_gentle',
+		desc => 'read the rest suggestion for the week and the recurring health patterns from Health, gently. Health must be unlocked',
+		example => '{"action":"disoriented_cat_gentle"}',
+		args => {},
+	},
 );
 
 1;

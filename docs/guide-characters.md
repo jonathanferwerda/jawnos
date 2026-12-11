@@ -273,12 +273,23 @@ readers; none writes, so none asks for a confirmation.
 
 | character | tool | reads |
 | --- | --- | --- |
+| Jawn | `jawn_house` | the house brief: place, today, the next appointment, open tasks, the last note and the latest measures |
 | Froggoli | `froggoli_quick` | the next open task and the next appointment |
 | Shrobbes | `shrobbes_stores` | a named item across the records, and the Market list (needs and wants) |
 | Pillow | `pillow_rest` | the rest suggestion for the week and the last sleep reading (Health must be unlocked) |
 | Mr. President | `president_record` | the appointments for today, the next appointment, and the tasks due today |
 | Mr. Sun | `sun_day` | the weather now and the appointments for today |
 | Strawbeery | `strawbeery_kitchen` | the Market list and the newest note about dinner (or the query) |
+| Leo-nard | `leonard_wander` | the weather now and where the person went today |
+| Appetite Advocate | `appetite_wants` | the Market wish list and the newest note about snacks |
+| Alien | `alien_outside` | the house brief, read from the outside |
+| Canary | `canary_alerts` | what is due today and the tasks that have expired |
+| Squirrelly | `squirrelly_lost` | a named lost thing across the records, and the last note |
+| Madam Withdrawal | `madam_quiet` | where the person is now and the next appointment |
+| The Doctor | `doctor_check` | what was measured today and the recurring health patterns (Health must be unlocked) |
+| Scarapy | `scarapy_route` | where the person is now and where they went today |
+| Lily's boyfriend | `lilys_boyfriend_company` | who the person saw today and the next appointment |
+| Disoriented Cat | `disoriented_cat_gentle` | the rest suggestion and recurring patterns, gently (Health must be unlocked) |
 
 The tools are declared in `perl/gb/guide_tools.jawncode` (with the fallback rows
 in `perl/gb/03_engines_and_tools.pl`), executed by `cast_tool` in

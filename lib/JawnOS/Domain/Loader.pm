@@ -213,7 +213,7 @@ our %DOMAIN_MODULE;
 # True for a domain function this loader can provide. Tests use it instead of
 # `defined &subs::name`, which would be false until the module is loaded.
 # The Guide cast's reads: each make-believe character's own read-only tool.
-	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::CastTools' for qw(cast_tool cast_tool_names _cast_clean _cast_speech _cast_join _cast_list _cast_market_speech _cast_rest_speech);
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::CastTools' for qw(cast_tool cast_tool_names _cast_clean _cast_speech _cast_join _cast_list _cast_health_unlocked _cast_market_speech _cast_records_search _cast_brief_speech _cast_rest_days _cast_recur_speech _cast_health_derive _cast_rest_speech _cast_doctor_speech _cast_gentle_speech);
 
 sub provides { return exists $DOMAIN_MODULE{ $_[0] // '' } }
 

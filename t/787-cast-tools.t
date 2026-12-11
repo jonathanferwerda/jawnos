@@ -1,6 +1,6 @@
 # tests-for: lib/JawnOS/Domain/CastTools.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Ai.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Routes/manager_help.pm public/js/manager/help.js perl/gb/03_engines_and_tools.pl perl/gb/guide_tools.jawncode perl/gb/guide_tools_generated.pl perl/help/topics_apps.pl docs/guide-characters.md
-# covers:    The Guide cast's own reads: six read-only tools (the next errand,
-#            the stores, rest, the record, the day, the kitchen) declared in the
+# covers:    The Guide cast's own reads: seventeen read-only tools, one per character (the next errand,
+#            the stores, rest, the record, the day, the kitchen, and the rest) declared in the
 #            guide-tool registry and executed by one domain function. The test
 #            pins the registry rows and the generated source/module, the
 #            composition over the house readers (including the Market list), the
@@ -24,8 +24,10 @@ require './perl/gb/03_engines_and_tools.pl';
 
 my $root = JawnOSTest::root();
 my @cast_tools = qw(
-	froggoli_quick shrobbes_stores pillow_rest
-	president_record sun_day strawbeery_kitchen
+	jawn_house
+	froggoli_quick shrobbes_stores pillow_rest president_record sun_day strawbeery_kitchen
+	leonard_wander appetite_wants alien_outside canary_alerts squirrelly_lost
+	madam_quiet doctor_check scarapy_route lilys_boyfriend_company disoriented_cat_gentle
 );
 
 # --- the registry -----------------------------------------------------------
@@ -34,8 +36,8 @@ my @live = map { $_->{name} } @gb::guide_tools;
 for my $name (@cast_tools) {
 	ok(scalar(grep { $_ eq $name } @live), "$name is a live guide tool");
 }
-is(scalar @gb::guide_tools, 54, 'the registry grew from 48 to 54 guide tools');
-is(scalar @gb::guide_tools_fallback, 54, 'the hand-written fallback keeps pace');
+is(scalar @gb::guide_tools, 65, 'the registry grew from 48 to 65 guide tools');
+is(scalar @gb::guide_tools_fallback, 65, 'the hand-written fallback keeps pace');
 
 # --- one domain function, every tool ---------------------------------------
 for my $name (@cast_tools) {
@@ -64,13 +66,15 @@ my $kitchen = subs::cast_tool('strawbeery_kitchen', {}, {});
 like($kitchen->{speech}, qr/milk/, 'Strawbeery reads the Market list too');
 
 # --- rest stays behind Health's padlock -------------------------------------
-my $rest = subs::cast_tool('pillow_rest', {}, {});
-is(ref $rest, 'HASH', 'the rest read answers');
-if (!$rest->{ok}) {
-	like($rest->{error} || '', qr/Health is locked/, 'a locked Health refuses the rest read');
-}
-else {
-	ok(length($rest->{speech} || ''), 'an unlocked Health gives the rest read a sentence');
+for my $name (qw(pillow_rest doctor_check disoriented_cat_gentle)) {
+	my $rest = subs::cast_tool($name, {}, {});
+	is(ref $rest, 'HASH', "$name answers");
+	if (!$rest->{ok}) {
+		like($rest->{error} || '', qr/Health is locked/, "a locked Health refuses $name");
+	}
+	else {
+		ok(length($rest->{speech} || ''), "an unlocked Health gives $name a sentence");
+	}
 }
 
 # --- the voice and associate paths -----------------------------------------
@@ -92,7 +96,7 @@ like($controller, qr/subs::cast_tool\(/, 'the action calls the one domain functi
 my $help_js = read_file("$root/public/js/manager/help.js");
 like($help_js, qr{/manager/help/cast}, 'the associate fetches the cast endpoint');
 for my $name (@cast_tools) {
-	like($help_js, qr/a\.action === '\Q$name\E'/, "the associate has a branch for $name");
+	like($help_js, qr/\b\Q$name\E\b/, "the associate has a branch for $name");
 }
 
 my $ai = read_file("$root/lib/JawnOS/Domain/Ai.pm");

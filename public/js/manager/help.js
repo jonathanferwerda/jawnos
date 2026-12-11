@@ -407,6 +407,16 @@ function helpActionLabel(a) {
 	if (a.action === 'president_record') { return 'Reading the record for the day…'; }
 	if (a.action === 'sun_day') { return 'Reading the morning…'; }
 	if (a.action === 'strawbeery_kitchen') { return 'Checking the kitchen…'; }
+	if (a.action === 'jawn_house' || a.action === 'alien_outside') { return 'Reading the house brief…'; }
+	if (a.action === 'leonard_wander') { return 'Finding the sunny spots…'; }
+	if (a.action === 'appetite_wants') { return 'Checking the wish list…'; }
+	if (a.action === 'canary_alerts') { return 'Checking what needs attention…'; }
+	if (a.action === 'squirrelly_lost') { return 'Looking for the lost thing…'; }
+	if (a.action === 'madam_quiet') { return 'Finding the quiet corner…'; }
+	if (a.action === 'doctor_check') { return 'Reading the check-up…'; }
+	if (a.action === 'scarapy_route') { return 'Working out the route…'; }
+	if (a.action === 'lilys_boyfriend_company') { return 'Looking for company…'; }
+	if (a.action === 'disoriented_cat_gentle') { return 'Taking it gently…'; }
 	if (a.action === 'recall') { return 'Looking back through your records…'; }
 	if (a.action === 'data') { return 'Reading your records…'; }
 	if (a.action === 'media') {
@@ -880,8 +890,7 @@ function helpDoAction(a, cb, turn, panel) {
 		}).fail(function () { cb('I could not read your calendar.', '', { ok: false }); });
 		return;
 	}
-	if (a.action === 'froggoli_quick' || a.action === 'shrobbes_stores' || a.action === 'pillow_rest'
-		|| a.action === 'president_record' || a.action === 'sun_day' || a.action === 'strawbeery_kitchen') {
+	if (/^(?:jawn_house|froggoli_quick|shrobbes_stores|pillow_rest|president_record|sun_day|strawbeery_kitchen|leonard_wander|appetite_wants|alien_outside|canary_alerts|squirrelly_lost|madam_quiet|doctor_check|scarapy_route|lilys_boyfriend_company|disoriented_cat_gentle)$/.test(a.action)) {
 		$.get('/manager/help/cast', { tool: a.action, query: a.query || '' }, function (r) {
 			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read that.', '', { ok: false }); return; }
 			cb(r.speech || '', r.speech || '', { ok: true });
