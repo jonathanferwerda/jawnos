@@ -2127,6 +2127,15 @@ sub guide_promote_staged($c, $uuid) {
 		return { error => 'nothing was written: there is no open '
 			. (&subs::format_name($row->{'app'}) || 'appointment') . ' session to stop' };
 	}
+	# The writer returns the row it was handed even when the insert never
+	# landed, so an empty hash is not the only "nothing was written" case. A
+	# create this promote names as a start or a record must be readable back at
+	# the uuid it was given; otherwise say so instead of marking it promoted.
+	if (($appt->{'type'} // '') =~ /^(?:start|record)$/) {
+		my $landed = &subs::db_select('appointments', undef, { uuid => $real_uuid })->hash;
+		return { error => 'nothing was written: the appointment did not reach the log' }
+			unless $landed;
+	}
 	&subs::db_update('staged_appointments', { status => 'promoted' }, { uuid => $uuid });
 	return { promoted => $uuid, uuid => $real_uuid, app => $row->{'app'} };
 }

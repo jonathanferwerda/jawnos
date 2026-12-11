@@ -350,6 +350,24 @@ subs::db_query('delete from guide_turn');
 		{ action => 'app', app => 'configure', do => 'setting_read',
 			params => { app => 'music', setting => 'volume' } },
 		'a do only one app carries lands on that app, not a hallucinated one');
+
+	# A follow-up correction ("i meant 2027") reaches the model as an app action
+	# on the person's own app, which carries no such do. No app action carries
+	# "update", so it is the Guide's update verb and its params move up.
+	{
+		local *subs::guide_resolve_target = sub {
+			return { ok => 1, target => { app => 'brian_coulbeck', uuid => 'person-uuid',
+				kind => 'person', name => 'Brian Coulbeck' } };
+		};
+		local *subs::guide_target_label = sub { return 'Brian Coulbeck (person)' };
+		my $up = subs::guide_resolve_action({ action => 'app', app => 'brian_coulbeck',
+			do => 'update', params => { when => '2027-01-14T15:00', title => 'Brian Coulbeck' } });
+		is($up->{'action'}, 'update', 'app do=update becomes the update verb');
+		is($up->{'when'}, '2027-01-14T15:00', 'and its nested moment is lifted');
+		is($up->{'title'}, 'Brian Coulbeck', 'and its nested title is lifted');
+		is($up->{'app'}, 'brian_coulbeck', 'and keeps the person app it named');
+		ok(!exists $up->{'do'}, 'the app action do is gone');
+	}
 }
 
 # ---- birthdays: the seed config, the count, and the save --------------------

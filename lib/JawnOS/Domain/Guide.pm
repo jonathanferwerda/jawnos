@@ -507,6 +507,26 @@ sub guide_resolve_action {
 	my ($action) = @_;
 	return $action unless ref $action eq 'HASH';
 	my $a = $action->{'action'} || '';
+	# The model also names an appointment verb as an app action
+	# ({action:"app", app:"brian_coulbeck", do:"update", params:{when:...}}),
+	# because a person's app carries no such action. When no app action in the
+	# registry carries that "do", it is the Guide's own verb, not an app action;
+	# rewrite it here so the params flattening below and the browser executor
+	# both see the fields update reads. A do a real app action carries
+	# (transport, setting_read, ...) is left alone.
+	if ($a eq 'app' && lc($action->{'do'} // '') eq 'update') {
+		my $owned = 0;
+		foreach my $row (@gb::app_actions_fallback, @gb::app_actions) {
+			next unless ref $row eq 'HASH' && (($row->{'do'} // '') eq 'update');
+			$owned = 1;
+			last;
+		}
+		unless ($owned) {
+			$action->{'action'} = 'update';
+			delete $action->{'do'};
+			$a = 'update';
+		}
+	}
 	# The model often nests a write's arguments under "params" (the shape an app
 	# action uses) and names the moment and title several ways. Flatten and read
 	# them into the canonical fields here, before the browser executor sees the

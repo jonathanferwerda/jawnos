@@ -121,6 +121,20 @@ subs::preload($_) for qw(
 	is($good->{'promoted'}, $uuid, 'a writer that wrote a row is promoted');
 	ok(length($good->{'uuid'} // '') && $good->{'uuid'} ne $uuid, 'and names a fresh written row');
 
+	# A create names a start; the writer returns the row it was handed even when
+	# the insert never landed. Promote reads the log back before it says ok.
+	my $start_uuid = 'test-promote-start-' . int(rand(1_000_000));
+	&subs::db_insert('staged_appointments', {
+		uuid => $start_uuid, staged_time => &subs::rightNow(), source => 'test',
+		app => 'test_guide_time', type => 'start', timestamp => &subs::rightNow() + 86400000,
+		title => 'ahead', notes => '', data => '', status => 'pending',
+	});
+	local *Manager::appointment_writer = sub { return { uuid => 'claimed' }; };
+	my $claimed = Manager::guide_promote_staged(undef, $start_uuid);
+	ok($claimed->{'error'}, 'a start the writer did not land is not reported saved');
+	unlike($claimed->{'promoted'} // '', qr/\Q$start_uuid\E/, 'and is not marked promoted');
+	&subs::db_update('staged_appointments', { status => 'discarded' }, { uuid => $start_uuid });
+
 	&subs::db_update('staged_appointments', { status => 'discarded' }, { uuid => $uuid });
 }
 

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5219 - Guide: read an app do=update as the update verb, and verify a promoted start
 - v0.1.5218 - Refine the Guide cast and give each its own motion
 - v0.1.5217 - Search: a floating pill opens the dock search on a phone
 - v0.1.5216 - apps: weather, sound, network, health and budget keep per-window state
