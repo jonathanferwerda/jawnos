@@ -845,9 +845,9 @@ sub jawn_boot_stamp {
 }
 
 # The parts a live, no-restart landing can move. `server` is not one: only a
-# restart can change the Perl this process runs. `widgets` is its own part: a
-# widget swaps under a live page instead of forcing the js reload.
-my %ASSET_PART = ( js => 1, css => 1, views => 1, shell => 1, widgets => 1 );
+# restart can change the Perl this process runs. `widgets` and `chunks` are their
+# own parts: an app chunk swaps under a live page instead of forcing the js reload.
+my %ASSET_PART = ( js => 1, css => 1, views => 1, shell => 1, widgets => 1, chunks => 1 );
 
 sub code_revision {
 	my $marker = $asset_revision_marker_mtime->();
@@ -868,7 +868,7 @@ sub code_revision {
 	# can point the link at the new build live), a template (re-render the open
 	# windows), the shell or the server (reload / nothing) - before deciding how
 	# to update itself. (See jawnosRevisionArrived in websocket.js.)
-	my %part_canon = ( js => '', css => '', views => '', shell => '', widgets => '', server => '' );
+	my %part_canon = ( js => '', css => '', views => '', shell => '', widgets => '', chunks => '', server => '' );
 	# Directories that are not the code this process runs. A worktree holds a
 	# second copy of the tree, so an agent's edit there used to move the
 	# revision a connected tab follows (a re-render, or a reload) and made
@@ -888,7 +888,10 @@ sub code_revision {
 		# A widget is its own part, before the generic .js rule: it swaps in
 		# place, so an edit must not read as a script change that reloads.
 		$part = 'widgets' if $f =~ m{(^|/)public/js/widgets/};
-		$part = 'js' if $part ne 'widgets' && $f =~ /\.js$/;
+		# A classic chunk swaps the same way; it is only "js" if it also slips
+		# through the generic rule below.
+		$part = 'chunks' if $f =~ m{(^|/)public/js/chunks/};
+		$part = 'js' if $part ne 'widgets' && $part ne 'chunks' && $f =~ /\.js$/;
 		$part = 'css' if $f =~ /\.css$/;
 		$part = 'views' if $f =~ /\.ep$/;
 		# the shell frames every page at once: it cannot be rebuilt under a live tab

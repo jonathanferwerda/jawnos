@@ -42,6 +42,23 @@ function jawnosAppIsLoaded(app) {
 	return true;
 }
 
+// An app whose scripts all live under /js/chunks/ is a swappable classic chunk:
+// it registers a factory through jawnosChunkRegister instead of binding at top
+// level, so the chunk host owns its lifetime and a later `chunks` revision can
+// tear it down and re-run it. An explicit window.jawnos_chunk_apps entry forces
+// the path for an app that mixes chunk and manager files; everything else stays
+// on the raw <script> path.
+function jawnosAppIsChunk(app) {
+	var forced = window.jawnos_chunk_apps || {};
+	if (forced[app]) { return true; }
+	var files = jawnosAppFiles(app);
+	if (!files.length) { return false; }
+	for (var i = 0; i < files.length; i++) {
+		if (files[i].indexOf('/js/chunks/') !== 0) { return false; }
+	}
+	return true;
+}
+
 function jawnosLoadApp(app, callback) {
 	if (jawnosAppIsLoaded(app)) {
 		if (typeof callback === 'function') { callback(); }
@@ -70,18 +87,14 @@ function jawnosLoadPump() {
 	}
 	jawnos_load_busy = true;
 	var key = need.join(',');
-	var script = document.createElement('script');
-	// No version token: the chunk route's ETag is a content hash, so an
-	// unchanged chunk revalidates to a 304 and a changed one downloads.
-	script.src = '/js/manager/app.js?files=' + encodeURIComponent(key);
-	script.async = true;
-	script.onload = function () {
+	var url = '/js/manager/app.js?files=' + encodeURIComponent(key);
+	var done = function () {
 		for (var i = 0; i < need.length; i++) { jawnos_loaded_scripts[need[i]] = 1; }
 		jawnos_load_busy = false;
 		jawnosCall(job);
 		jawnosLoadPump();
 	};
-	script.onerror = function () {
+	var failed = function () {
 		// Leave the scripts unmarked so the next press retries. The app does not
 		// open this time; a failed chunk is a network problem, not a lost click.
 		jawnos_load_busy = false;
@@ -89,6 +102,24 @@ function jawnosLoadPump() {
 		console.error('jawnos: could not load scripts for ' + job.app + ' (' + key + ')');
 		jawnosLoadPump();
 	};
+	if (jawnosAppIsChunk(job.app) && typeof jawnosChunkMount === 'function') {
+		// A swappable classic chunk: the host fetches and syntax-checks the script
+		// before it mounts it under a tracked ctx, so a later chunks refresh can
+		// tear it down and re-run it. The version is the page's chunks hash; the
+		// host appends it as &v= because this route URL already has a query.
+		var version = '';
+		try { version = (window.jawnos_page_parts && window.jawnos_page_parts.chunks) || ''; } catch (e) { version = ''; }
+		var root = document.body || document.documentElement;
+		Promise.resolve(jawnosChunkMount(job.app, url, version, root, { app: job.app })).then(done, failed);
+		return;
+	}
+	var script = document.createElement('script');
+	// No version token: the chunk route's ETag is a content hash, so an
+	// unchanged chunk revalidates to a 304 and a changed one downloads.
+	script.src = url;
+	script.async = true;
+	script.onload = done;
+	script.onerror = failed;
 	document.head.appendChild(script);
 }
 

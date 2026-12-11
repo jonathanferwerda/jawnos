@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5241 - chunks: swap a classic app chunk in place instead of reloading
 - v0.1.5240 - docs: record the semantic index's two fields and its version
 - v0.1.5239 - Semantic: score the head and body separately so a specific word finds its page
 - v0.1.5238 - refresh-rate: add the landing-replay audit and correct the baseline

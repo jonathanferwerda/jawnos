@@ -62,6 +62,8 @@ unlike($reload, qr/remember\(\);/, 'it no longer writes the arrived parts before
 # Live parts are applied even when a script change is also waiting, so the
 # windows and styles are current while the person decides to take the scripts.
 like($reload, qr/if \(what\.css \|\| what\.views \|\| what\.server\) \{/, 'the live parts are applied in place');
+like($reload, qr/if \(what\.chunks\) \{/, 'a chunks move is a live part too, not a reload');
+like($reload, qr/jawnosChunksRefresh\(parts\.chunks\)/, 'and asks the chunk host to swap in place');
 like($reload, qr/if \(what\.js \|\| what\.shell\) \{ jawnosUpdateQuietReload\(parts, version\); return; \}/,
 	'only js/shell asks for the reload');
 like($reload, qr/sessionStorage\.setItem\('jawnos_reload_attempts'/, 'a reload attempt is recorded');

@@ -243,3 +243,190 @@ async function jawnosWidgetsRefresh(version) {
 	}
 	return moved;
 }
+
+// ---- classic chunks --------------------------------------------------------
+//
+// An ESM widget can be imported and dropped: the module scope dies with it.
+// A classic app chunk (the concatenations /js/manager/app.js serves from
+// public/js/chunks/) cannot be imported, but it follows the same contract if it
+// has no top-level side effects beyond registering a factory. The host proves
+// the new text parses BEFORE it tears the old instance down, then injects the
+// script and calls the factory it registered. Everything the factory binds goes
+// through the same tracked ctx, so a swap cannot leave a listener behind.
+
+// One factory per name; re-running a chunk replaces its entry.
+var jawnos_chunk_factories = {};
+
+// One entry per mounted (name, root) pair, like jawnos_widget_registry. The
+// same name may mount on several roots.
+var jawnos_chunk_registry = [];
+
+// A classic chunk registers itself here at the end of its top-level code:
+//   jawnosChunkRegister('assistant', { mount: function (root, ctx, props, state) { ... } });
+function jawnosChunkRegister(name, factory) {
+	if (!name || !factory) { return; }
+	jawnos_chunk_factories[name] = factory;
+}
+
+function jawnosChunkEntries(which) {
+	if (which && typeof which === 'object') {
+		return jawnos_chunk_registry.indexOf(which) >= 0 ? [which] : [];
+	}
+	var out = [];
+	for (var i = 0; i < jawnos_chunk_registry.length; i++) {
+		if (jawnos_chunk_registry[i].name === which) { out.push(jawnos_chunk_registry[i]); }
+	}
+	return out;
+}
+
+function jawnosChunkEntry(name, root) {
+	for (var i = 0; i < jawnos_chunk_registry.length; i++) {
+		var e = jawnos_chunk_registry[i];
+		if (e.name === name && e.root === root) { return e; }
+	}
+	return null;
+}
+
+// Append the version as a cache buster. The chunk route may already carry a
+// query (app.js?files=...), and a second '?' would be a different URL than the
+// one the route answers, so pick the joiner the URL needs.
+function jawnosChunkVersioned(url, version) {
+	var v = (version === undefined || version === null) ? '' : String(version);
+	return url + (url.indexOf('?') < 0 ? '?' : '&') + 'v=' + encodeURIComponent(v);
+}
+
+// Prove the new build parses before anything is torn down. fetch() is the only
+// step that can fail for a reason the page does not control, and new Function()
+// only compiles - it never executes - so a syntax error or a dropped
+// connection leaves the running instance exactly as it was.
+function jawnosChunkCompile(src) {
+	return Promise.resolve()
+		.then(function () { return fetch(src); })
+		.then(function (res) {
+			if (!res || res.ok === false) { throw new Error('chunk ' + src + ' fetch failed'); }
+			return res.text();
+		})
+		.then(function (text) {
+			new Function(text);
+			return true;
+		});
+}
+
+// Inject the script and wait for it to execute. Its top-level code registers
+// the factory through jawnosChunkRegister.
+function jawnosChunkInject(src) {
+	return new Promise(function (resolve, reject) {
+		var script = document.createElement('script');
+		script.src = src;
+		script.async = true;
+		script.onload = function () { resolve(); };
+		script.onerror = function () { reject(new Error('chunk ' + src + ' failed to load')); };
+		document.head.appendChild(script);
+	});
+}
+
+// The one path mount and swap share. `old` (or null) is the instance on this
+// root: fetch/compile first, THEN capture state and destroy, THEN inject and
+// mount. A compile failure never reaches the teardown.
+async function jawnosChunkApply(name, url, version, root, props, old) {
+	var src = jawnosChunkVersioned(url, version);
+
+	// 1. Prove the new build parses; nothing has been touched yet.
+	await jawnosChunkCompile(src);
+
+	// 2. Carry state, then take the old instance down through its own destroy
+	//    and the tracked ctx. A fresh mount has nothing here.
+	var state;
+	if (old) {
+		try {
+			state = (old.instance && typeof old.instance.getState === 'function') ? old.instance.getState() : undefined;
+		}
+		catch (e) { state = undefined; }
+		try {
+			if (old.instance && typeof old.instance.destroy === 'function') { old.instance.destroy(); }
+		}
+		catch (e) {
+			// A destroy that throws must not wedge the swap; ctx.dispose still runs.
+		}
+		old.ctx.dispose();
+	}
+
+	// 3. Run the new script. A load error here is fatal to this mount: the old
+	//    instance is already gone, so say so plainly instead of failing silent.
+	try {
+		await jawnosChunkInject(src);
+	}
+	catch (e) {
+		try { if (typeof console !== 'undefined' && console.error) { console.error('chunk ' + name + ' could not load after teardown', e); } } catch (ignore) {}
+		throw e;
+	}
+
+	var factory = jawnos_chunk_factories[name];
+	var ctx = jawnosWidgetCtx(root);
+	var instance;
+	try {
+		if (!factory || typeof factory.mount !== 'function') { throw new Error('chunk ' + name + ' did not register a mount()'); }
+		instance = factory.mount(root, ctx, props, state);
+	}
+	catch (e) {
+		ctx.dispose();
+		throw e;
+	}
+
+	var entry = {
+		name: name,
+		root: root,
+		url: url,
+		version: version,
+		props: props,
+		factory: factory,
+		instance: instance,
+		ctx: ctx
+	};
+	if (old) {
+		var at = jawnos_chunk_registry.indexOf(old);
+		if (at >= 0) { jawnos_chunk_registry[at] = entry; }
+		else { jawnos_chunk_registry.push(entry); }
+	}
+	else {
+		jawnos_chunk_registry.push(entry);
+	}
+	return instance;
+}
+
+// Mount (or remount) a classic chunk on one root. The script is fetched and
+// syntax-checked before any existing instance on that root is torn down.
+async function jawnosChunkMount(name, url, version, root, props) {
+	if (!name || !url) { throw new Error('jawnosChunkMount needs a name and a url'); }
+	return jawnosChunkApply(name, url, version, root, props, jawnosChunkEntry(name, root));
+}
+
+// Swap every root a name is mounted on to the same version.
+async function jawnosChunkSwap(name, version) {
+	var entries = jawnosChunkEntries(name);
+	var latest = null;
+	for (var i = 0; i < entries.length; i++) {
+		var e = entries[i];
+		latest = await jawnosChunkApply(e.name, e.url, version, e.root, e.props, e);
+	}
+	return latest;
+}
+
+// An asset-only landing moves the aggregate `chunks` part; every mounted chunk
+// swaps to that one hash. One chunk's failure logs and is left alone; the rest
+// still swap.
+async function jawnosChunksRefresh(version) {
+	var entries = jawnos_chunk_registry.slice();
+	var moved = 0;
+	for (var i = 0; i < entries.length; i++) {
+		var e = entries[i];
+		try {
+			await jawnosChunkApply(e.name, e.url, version, e.root, e.props, e);
+			moved++;
+		}
+		catch (err) {
+			try { if (typeof console !== 'undefined' && console.warn) { console.warn('chunk refresh failed: ' + e.name, err); } } catch (ignore) {}
+		}
+	}
+	return moved;
+}
