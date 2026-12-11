@@ -2,7 +2,8 @@
 # covers:    The landing replay classifies fixture commits through the manager's
 #            file map. A shell core JS change with no server change is marginal;
 #            a lazy chunk, a swappable chunk and a widget are not; CSS and views
-#            are not; a server
+#            are not; a build tool under public/ but outside public/js/ is not
+#            runtime at all; a server
 #            landing is excluded even when it also touches shell JS; a tests-only
 #            commit is not a product landing. The split-folder rules (manager/ and
 #            keyboard/ are app, windows/ stays shell) and the human and --json
@@ -122,6 +123,10 @@ _commit('server and shell js', 'lib/JawnOS/Domain/Foo.pm', 'public/js/universal.
 _write('t/foo.t', "use Test::More;\nok(1);\ndone_testing;\n");
 _commit('tests only', 't/foo.t');
 
+# 8. A build tool under public/ but outside public/js/: an asset, not runtime.
+_write('public/icons/sets/build.js', "// build tool\n");
+_commit('icon set build tool', 'public/icons/sets/build.js');
+
 # --- the file map ------------------------------------------------------------
 
 my $maps = refresh_rate_maps($dir);
@@ -142,6 +147,10 @@ is(refresh_rate_bucket('public/js/layout_app.js', $owners), 'layout_js', 'a layo
 is(refresh_rate_bucket('public/js/core_app.js', $owners), 'app_core_js', 'a plain core entry is app_core_js');
 is(refresh_rate_bucket('public/js/widgets/foo.js', $owners), 'widget_js', 'widgets/ is widget_js');
 is(refresh_rate_bucket('public/js/chunks/foo.js', $owners), 'chunk_js', 'chunks/ is chunk_js');
+is(refresh_rate_bucket('public/icons/sets/build.js', $owners), 'asset_other',
+	'a public/ .js outside public/js/ is asset_other');
+is(refresh_rate_bucket('public/js/screensaver.js', $owners), 'other_js',
+	'an unowned public/js/ .js stays other_js');
 is(refresh_rate_bucket('t/fixtures/foo.js', $owners), 'test', 'a t/ .js is test, before js');
 is(refresh_rate_bucket('qa/foo.js', $owners), 'test', 'a qa/ .js is test, before js');
 is(refresh_rate_bucket('lib/JawnOS/Domain/Foo.pm', $owners), 'server', 'a .pm is server');
@@ -175,7 +184,7 @@ is($r->{'no_server'}, 5, 'json no-server count');
 is($r->{'marginal'}, 1, 'json marginal count');
 is($r->{'rate_product'}, 16.67, 'json product rate');
 is($r->{'rate_no_server'}, 20, 'json no-server rate');
-is($r->{'window'}{'commits_scanned'}, 7, 'json reports the commits scanned');
+is($r->{'window'}{'commits_scanned'}, 8, 'json reports the commits scanned');
 is($r->{'window'}{'count'}, 1000, 'json reports the requested window');
 ok(!$r->{'window'}{'all'}, 'json marks a --count window, not --all');
 is_deeply([ map { $_->{'file'} } @{ $r->{'floor_files'} } ],
@@ -186,6 +195,8 @@ is_deeply($r->{'marginal_landings'}[0]{'files'}, ['public/js/universal.js'],
 	'the marginal landing names the shell file');
 ok(!scalar(grep { $_->{'subject'} eq 'classic chunk js' } @{ $r->{'marginal_landings'} }),
 	'a swappable chunk is not a marginal refresh');
+ok(!scalar(grep { $_->{'subject'} eq 'icon set build tool' } @{ $r->{'marginal_landings'} }),
+	'a build tool under public/ is not a marginal refresh');
 
 my $json_again = _capture(@json_args);
 is($json_again, $json, '--json output is stable across runs');

@@ -180,6 +180,10 @@ sub refresh_rate_bucket {
 	if ($path =~ /\.js$/) {
 		return 'widget_js' if $path =~ m{^public/js/widgets/};
 		return 'chunk_js' if $path =~ m{^public/js/chunks/};
+		# A .js under public/ but outside public/js/ is an asset/build tool, not
+		# runtime: an unowned public/js/ script (screensaver.js) still falls
+		# through to the owner map and stays other_js because pages load it.
+		return 'asset_other' if $path =~ m{^public/} && $path !~ m{^public/js/};
 		my ($best, $best_len);
 		for my $owner ( @$owners ) {
 			my $prefix = $owner->{'prefix'};
