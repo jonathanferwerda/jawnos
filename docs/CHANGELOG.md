@@ -5,6 +5,11 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5248 - icons: regenerate all sets after glyph/style legibility redraw, add t/461
+- icons: fix style legibility contrast in build.js palettes
+- icon glyphs C: redraw 31 glyphs, standalone marks in {G} so they survive D~plate styles
+- Redraw 15 icon glyphs (scanner, feeder, scraper, alarm, stopwatch, world_clock, assistant, cap, vacuum, pillow, clothesline, title, accessories, window_always_on_top, welcome)
+- icons: redraw assigned glyphs for small-size legibility
 - v0.1.5247 - Misc Texture: give every material a signature you can read at a glance
 - v0.1.5246 - Guide: expand the speech bubble into its own Guide conversation
 - v0.1.5245 - Guide: give thejawn hover stages and drag reactions
