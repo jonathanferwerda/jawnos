@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5380 - Health: close-up maps for every body part
 - v0.1.5379 - voice: let who-is and house-album questions scope through help aliases
 - v0.1.5378 - downloads: the app release names 0.118.400 (jawnos-app-1398-0.118.400.apk)
 - v0.1.5377 - Docs+qa: benchmark five embedders for the code index

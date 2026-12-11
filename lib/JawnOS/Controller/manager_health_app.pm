@@ -802,6 +802,11 @@ sub action_92315 {
 		$ts = &subs::rightNow() unless (defined $ts && $ts =~ /^[0-9]{10,16}$/);
 		my $uuid = $e->{'uuid'} // '';
 		$uuid = &subs::random_string_creator(18) unless $uuid =~ /^[A-Za-z0-9_-]{1,80}$/;
+		# A close-up names the finer part (a finger, a knuckle) beside its body
+		# zone. It is only a label: the zone is what the record and the sessions
+		# use, so an unknown or damaged part is simply not kept.
+		my $part = $e->{'part'} // '';
+		$part = '' unless (!ref $part && $part =~ /^[A-Za-z0-9_]{1,40}$/);
 		my $appt_uuid = $e->{'appt_uuid'} // '';
 		$appt_uuid = '' unless $appt_uuid =~ /^[A-Za-z0-9_-]{1,90}$/;
 		# The stored entry keeps its session when the client did not echo it.
@@ -828,6 +833,7 @@ sub action_92315 {
 		push @clean, {
 			zone => $zone, kind => $kind, severity => 0 + $sev, ts => 0 + $ts,
 			uuid => $uuid,
+			($part ? (part => $part) : ()),
 			($appt_uuid ? (appt_uuid => $appt_uuid) : ()),
 		};
 	}

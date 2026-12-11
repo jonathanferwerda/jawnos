@@ -360,6 +360,14 @@
 #health .health_feature_line { fill: none; stroke: #2a3a33; stroke-width: 1.4; opacity: 0.7; }
 #health .health_view_chips { position: absolute; top: 6px; right: 6px; z-index: 3; display: flex; gap: 4px; }
 #health .health_view_chips .health_chip { font-size: 12px; padding: 3px 9px; }
+#health .health_zoom_pick {
+	font: inherit; font-size: 12px; padding: 2px 6px; border-radius: 999px;
+	border: 1px solid var(--line, rgba(0,0,0,0.3)); background: var(--panel-2);
+	color: inherit; max-width: 140px;
+}
+#health .health_zoom_back { position: absolute; top: 6px; left: 6px; z-index: 3; font-size: 12px; padding: 3px 9px; }
+#health .health_zoom_back[hidden] { display: none; }
+#health .health_nail { fill: #ffe9df; stroke: #c99a86; stroke-width: 1.2; }
 #health .health_zone_hint { position: absolute; left: 0; right: 0; bottom: 4px; text-align: center; font-size: 12px; color: var(--ink); pointer-events: none; z-index: 2; opacity: 0.85; }
 #health .health_profile { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-items: end; margin: 4px 0 2px 0; }
 #health .health_profile_field { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
@@ -398,6 +406,7 @@
 	<div class="health_stage">
 		<div class="health_scene" data-mood="calm"></div>
 		<svg id="health_body" viewBox="0 0 220 460" preserveAspectRatio="xMidYMid meet" aria-label="<%= &subs::ui('Body') %>"></svg>
+		<button type="button" id="health_zoom_back" class="health_chip health_zoom_back" hidden><%= &subs::ui('Back to body') %></button>
 		<div id="health_guide_room" class="health_guide_room" data-kind="house" hidden>
 			<div class="health_guide_window"></div>
 			<div class="health_guide_lamp"></div>
@@ -410,6 +419,9 @@
 			<button type="button" id="health_guide_place_next" class="health_guide_place_next"><%= &subs::ui('Next place') %></button>
 		</div>
 		<div class="health_view_chips">
+			<select id="health_zoom_pick" class="health_zoom_pick" aria-label="<%= &subs::ui('Zoom in on a body part') %>">
+				<option value=""><%= &subs::ui('Whole body') %></option>
+			</select>
 			<button type="button" class="health_chip health_chip_on" data-view="front"><%= &subs::ui('Front') %></button>
 			<button type="button" class="health_chip" data-view="back"><%= &subs::ui('Back') %></button>
 		</div>

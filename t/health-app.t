@@ -232,6 +232,30 @@ foreach my $from (sort keys %alias) {
 my $alias_uses = () = $controller =~ /subs::health_zone_alias\(\)/g;
 cmp_ok($alias_uses, '>=', 2, 'the alias applies on the way in and on the way out');
 
+# --- close-up detail regions --------------------------------------------------
+# Every zone opens a close-up and every close-up draws finer parts, or a zoomed
+# part would be a dead end. The map lives in the browser beside the outline.
+my ($region_src) = $js_source =~ /var healthZoneRegion = \{(.*?)\};/s;
+my %region_of = ($region_src // '') =~ /(\w+)\s*:\s*'([a-z_]+)'/g;
+foreach my $zone (@server_zones) {
+	ok($region_of{$zone}, "$zone opens a close-up region");
+}
+my ($detail_src) = $js_source =~ /var healthDetailRegions = \{(.*?)\n\};/s;
+foreach my $rid (qw(head torso_front torso_back pelvis arm_left arm_right hand_left hand_right leg_left leg_right foot_left foot_right)) {
+	like($detail_src // '', qr/\b\Q$rid\E\s*:/, "$rid is a close-up region");
+}
+# The hand is the example the request named: palm, fingers, knuckles and nails.
+like($js_source, qr/\bpart\('palm'/, 'the hand close-up has a palm');
+like($js_source, qr/\bpart\('index'/, 'it has individual fingers');
+like($js_source, qr/\bpart\('knuckle_index'/, 'it has knuckles');
+like($js_source, qr/\bpart\('nail_index'/, 'it has fingernails');
+like($js_source, qr/function healthZoomTo\b/, 'a part can be opened close up');
+like($js_source, qr/data-subzone/, 'a close-up part carries its finer name');
+like($js_source, qr/\bentry\.part\s*=/, 'a tap records the finer part beside its zone');
+like($controller, qr/part\s*=>\s*\$part/, 'the write keeps the finer part name');
+like($template, qr/id="health_zoom_pick"/, 'the stage offers a close-up picker');
+like($template, qr/id="health_zoom_back"/, 'a close-up offers a way back');
+
 # --- history animation and the now list ---------------------------------------
 my $history_js = slurp('public/js/manager/health_history.js');
 like($history_js, qr/function healthPillChanged\b/, 'the History pill installs the animation');
