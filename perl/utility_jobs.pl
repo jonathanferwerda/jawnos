@@ -232,6 +232,9 @@ sub utility_runner() {
 		my $run_error = $@;
 		my $run_elapsed = &subs::rightNow() - $run_started;
 		$u->{'last_runtime'} = $run_elapsed >= 0 ? $run_elapsed : 0;
+		my ($runtime_window, $runtime_average) = &subs::utility_runtime_window($u->{'last_runtimes'}, $u->{'last_runtime'}, 10);
+		$u->{'last_runtimes'} = $runtime_window;
+		$u->{'runtime_avg'} = $runtime_average;
 		if ($run_error) {
 			if ($run_error eq "TIMEOUT_EXCEEDED\n") {
 				$log->error("Task '$t' took too long and was safely stopped.");
@@ -536,6 +539,8 @@ sub utility_functions() {
 					$controls->{$signatorial}->{$t}->{'last_attempt'} = $gb::timeouts->{$t}->{'last_attempt'};
 					$controls->{$signatorial}->{$t}->{'last_effect'} = $gb::timeouts->{$t}->{'last_effect'};
 					$controls->{$signatorial}->{$t}->{'last_runtime'} = $gb::timeouts->{$t}->{'last_runtime'};
+					$controls->{$signatorial}->{$t}->{'last_runtimes'} = $gb::timeouts->{$t}->{'last_runtimes'};
+					$controls->{$signatorial}->{$t}->{'runtime_avg'} = $gb::timeouts->{$t}->{'runtime_avg'};
 					# `lasted_run` is the runtime's real-execution marker, and the signal
 					# the tunnels watchdog measures. It used to stay only in memory and
 					# adoption restored whatever the blob held, so the marker never aged

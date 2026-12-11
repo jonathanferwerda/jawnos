@@ -14,7 +14,8 @@
 				<img class="good_status little_thumb circular_thumb" src="<%= &subs::icon_for('/images/make believe/bad.png') %>" hint="Bad">
 			<% } %>
 			<% if (defined $row->{'last_runtime'} && $row->{'last_runtime'} =~ /^\d+$/ && $row->{'last_runtime'} > 0) { %>
-				<span class="utility_job_runtime" hint="How long the last run took"><%= &subs::ui('runtime:') %> <%= &subs::duration_sayer($row->{'last_runtime'} / 1000) %></span>
+				<% my $samples = ref $row->{'last_runtimes'} eq 'ARRAY' ? scalar @{$row->{'last_runtimes'}} : 0; %>
+				<span class="utility_job_runtime" hint="How long the last run took and the rolling average of the last ten attempts"><%= &subs::ui('runtime:') %> <%= &subs::duration_sayer($row->{'last_runtime'} / 1000) %><% if ($samples >= 2 && defined $row->{'runtime_avg'} && $row->{'runtime_avg'} =~ /^\d+$/) { %> &middot; <%= &subs::ui('rolling:') %> <%= &subs::duration_sayer($row->{'runtime_avg'} / 1000) %><% } %></span>
 			<% } %>
 			<% if ($row->{'last_run'}) { %>
 				<span class="time utility_job_when" timestamp="<%= $row->{'last_run'} %>"></span>

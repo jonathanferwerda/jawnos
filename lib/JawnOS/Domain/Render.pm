@@ -1090,6 +1090,23 @@ sub utility_adopt_runtime {
 	return $jobs;
 }
 
+# The rolling runtime window: keep the last $limit attempts' lengths and return
+# the window with its average. A timeout or a throw is an attempt and counts;
+# the number is what the job costs, not only what it costs when it succeeds.
+sub utility_runtime_window {
+	my ($samples, $new, $limit) = @_;
+	$limit = 10 unless defined $limit && $limit =~ /^\d+$/ && $limit > 0;
+	my @window = ref $samples eq 'ARRAY'
+		? grep { defined $_ && $_ =~ /^\d+(?:\.\d+)?$/ } @{$samples}
+		: ();
+	push @window, 0 + $new if defined $new && $new =~ /^\d+(?:\.\d+)?$/;
+	shift @window while @window > $limit;
+	my $sum = 0;
+	$sum += $_ for @window;
+	my $average = @window ? int($sum / scalar(@window) + 0.5) : undef;
+	return (\@window, $average);
+}
+
 # Does the runtime need to adopt the stored utility row? At boot, yes; after
 # that only when someone else stamped it (the Configure editor, a peer merge).
 # The controller writes its own row back with the same stamp it just stored

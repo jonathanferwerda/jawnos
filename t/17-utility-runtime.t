@@ -82,4 +82,19 @@ is(subs::tunnels_stall_duty($now - (60 * 60 * 1000), $now, 600), undef, 'the bou
 is(subs::tunnels_stall_duty($now - (3 * 60 * 60 * 1000), $now, 600), 'restart', 'a longer interval moves the bound too');
 is(subs::tunnels_stall_duty('nonsense', $now, 120), undef, 'an unreadable marker is not a stall');
 
+# The rolling runtime window: each attempt joins the window, the oldest drops
+# past the limit, and the average is what the tile prints beside the last run.
+my ($window, $average) = subs::utility_runtime_window([], 20000, 10);
+is_deeply($window, [20000], 'the first attempt is the window');
+is($average, 20000, 'and its own average');
+($window, $average) = subs::utility_runtime_window([1000, 3000], 5000, 10);
+is_deeply($window, [1000, 3000, 5000], 'the window keeps each attempt');
+is($average, 3000, 'and averages them');
+($window, $average) = subs::utility_runtime_window([1000, 2000, 3000], 4000, 3);
+is_deeply($window, [2000, 3000, 4000], 'the window drops the oldest past its limit');
+is($average, 3000, 'and averages the window');
+($window, $average) = subs::utility_runtime_window('nonsense', 'x', 0);
+is_deeply($window, [], 'an absent history and a non-number add nothing');
+ok(!defined $average, 'and there is no average yet');
+
 done_testing();

@@ -231,8 +231,16 @@ like( $chip, qr/duration_sayer\(\$row->\{'last_runtime'\} \/ 1000\)/, 'as a comp
 my $scheduler = read_file("$root/perl/utility_jobs.pl");
 like( $scheduler, qr/my \$run_started = &subs::rightNow\(\)/, 'the runner starts a clock for each job' );
 like( $scheduler, qr/\$u->\{'last_runtime'\} =/, 'and records the elapsed time' );
+like( $scheduler, qr/utility_runtime_window/, 'and keeps the rolling window' );
+like( $scheduler, qr/\$u->\{'runtime_avg'\} =/, 'with its average' );
 like( $scheduler, qr/\$controls->\{\$signatorial\}->\{\$t\}->\{'last_runtime'\} = \$gb::timeouts->\{\$t\}->\{'last_runtime'\}/,
 	'and banks it in the controller row' );
+like( $scheduler, qr/\$controls->\{\$signatorial\}->\{\$t\}->\{'last_runtimes'\} = \$gb::timeouts->\{\$t\}->\{'last_runtimes'\}/,
+	'with the rolling samples' );
+like( $scheduler, qr/\$controls->\{\$signatorial\}->\{\$t\}->\{'runtime_avg'\} = \$gb::timeouts->\{\$t\}->\{'runtime_avg'\}/,
+	'and the average' );
+like( $chip, qr/runtime_avg/, 'the chip shows the rolling average' );
+like( $chip, qr/&subs::ui\('rolling:'\)/, 'as a rolling label' );
 
 # ---- the change is sent to that machine at once ----------------------------
 # The blob is keyed by signatorial, and the sync pass carries it only when some
