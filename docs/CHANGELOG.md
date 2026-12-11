@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5255 - splash logo: repaint the scanned J mark flat and bold everywhere it boots
 - v0.1.5254 - Cast charm pass: redraw the Guide cast, add Leo-nard and the Appetite Advocate
 - v0.1.5253 - Voice: give every Guide verb a branch so the device controls are the only ceiling
 - v0.1.5252 - ollama: give a thinking turn an output budget
