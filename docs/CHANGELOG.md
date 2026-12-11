@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5221 - Search: make the phone pill a magnifier and sit it at the dock edge
 - v0.1.5220 - Guide: read start/book/schedule as write intent so create stays in the prompt
 - v0.1.5219 - Guide: read an app do=update as the update verb, and verify a promoted start
 - v0.1.5218 - Refine the Guide cast and give each its own motion

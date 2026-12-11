@@ -62,9 +62,22 @@ function pseudonymDockSearchCapsuleClear() {
 	home.removeClass('dock_search_capsule search_capsule_open');
 	$('#search_capsule').css({ 'top': '', 'bottom': '' });
 }
+// The pill sits just off the edge the dock lives on: it is the always-visible
+// search control, and the icon row tucks away behind it.
+function pseudonymDockCapsulePlace() {
+	var dock_top = (typeof jawnosDockTop == 'function') && jawnosDockTop();
+	var dock_edge = (typeof jawnosDockBottomOffset == 'function') ? jawnosDockBottomOffset() : 0;
+	var top_edge = (typeof jawnosDockTopOffset == 'function') ? jawnosDockTopOffset() : 0;
+	var gap = 10;
+	$('#search_capsule').css({
+		'top': dock_top ? (top_edge + gap) + 'px' : 'auto',
+		'bottom': dock_top ? 'auto' : (dock_edge + gap) + 'px'
+	});
+}
 // The strip a tucked row dock keeps: the search's own row while the input rides
 // the dock, the sliver otherwise. On a desk the search rides the icon row, so
-// that compact row is the strip; on a handheld the search is the floating pill, which stays on screen on its own, so the icons may tuck to the sliver.
+// that compact row is the strip; on a handheld the search is the floating pill,
+// which stays on screen on its own, so the icons may tuck to the sliver.
 function pseudonymDockStrip() {
 	var search_in_dock = $('#search_entanglement').closest('#pseudonym_home').length > 0;
 	if (!search_in_dock) { return pseudonymDockSliver; }
@@ -1562,15 +1575,9 @@ function pseudonymFreeSpaceFinder(type) {
 				home.css({ 'padding-top': '', 'height': Math.min(120, search_row + (icons_hidden ? 0 : size) + 15 + row_pad) + 'px' });
 			}
 			if (capsule_mode) {
-				// The pill floats above the resting row (or just off the edge when
-				// the icons are hidden). It is fixed, so a tuck carries the icons
-				// away but leaves the search in reach.
-				var cap_gap = 8;
-				var cap_raise = icons_hidden ? cap_gap : (15 + size + cap_gap);
-				$('#search_capsule').css({
-					'top': dock_top ? (((typeof jawnosDockTopOffset == 'function') ? jawnosDockTopOffset() : 0) + cap_raise) + 'px' : 'auto',
-					'bottom': dock_top ? 'auto' : (dock_edge + cap_raise) + 'px'
-				});
+				// The pill sits just off the dock's own edge, above the taskbar
+				// when the two share the bottom.
+				pseudonymDockCapsulePlace();
 				// a -7px nudge from the old stacked layout would leave the box high
 				$('#search, #search_toggle').each(function () {
 					if ($(this).attr('adjusted_already') == 'done') {

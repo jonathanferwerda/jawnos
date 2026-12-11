@@ -45,10 +45,12 @@ like($dock_js, qr/home\.toggleClass\('dock_search_capsule', capsule_mode\);/,
 	'the home wears the mode');
 like($dock_js, qr/var search_row = reserve_search \? Math\.round/,
 	'the home is sized for the icons while the pill is collapsed');
-like($dock_js, qr/var cap_raise = icons_hidden \? cap_gap : \(15 \+ size \+ cap_gap\);/,
-	'the pill floats above the resting row');
+like($dock_js, qr/function pseudonymDockCapsulePlace\(\)/,
+	'the pill has one placer');
+like($dock_js, qr/'bottom': dock_top \? 'auto' : \(dock_edge \+ gap\) \+ 'px'/,
+	'it sits just off the dock edge');
 like($dock_js, qr/\$\('#search_capsule'\)\.css\(\{/,
-	'and its place is set with the row');
+	'and its place is written onto the pill');
 like($side_js, qr/\.pseudonym, #search_entanglement, #search_capsule/,
 	'a tap on the pill counts as a tap on the dock');
 like($shell_js, qr/pseudonymDockSearchCapsuleClear\(\)/,
@@ -74,16 +76,20 @@ like($input_js, qr/#jawn_soft_keyboard/,
 like($template, qr/<button type="button" id="search_capsule"/,
 	'the dock carries the pill');
 like($template, qr/&subs::ui\('Search'\)/,
-	'its word is translated');
+	'its word is translated for the hint and label');
+unlike($template, qr/<span><%= &subs::ui\('Search'\) %>/,
+	'the pill carries the magnifier alone, not a word');
 like($css, qr/#pseudonym_home\.dock_search_capsule #search_capsule \{/,
 	'the pill is a fixed floating control');
+like($css, qr/#pseudonym_home\.dock_search_capsule #search_capsule \{[^}]*width: 44px;[^}]*border-radius: 50%/s,
+	'it is an icon-only circle');
 like($css, qr/#pseudonym_home\.dock_search_capsule:not\(\.search_capsule_open\) #search_entanglement \{ display: none !important; \}/,
 	'the full row is hidden while the pill is collapsed');
 like($css, qr/#pseudonym_home\.dock_search_capsule\.search_capsule_open #search_entanglement \{/,
 	'and drawn full width when it is opened');
 like($css, qr/#pseudonym_home\.dock_search_capsule\.search_capsule_open #search_cancel/,
 	'the opened row offers its cancel');
-like($help, qr/small Search pill floats above the dock/,
+like($help, qr/small magnifier pill floats above the dock/,
 	'the dock topic records the pill');
 
 like($dock_js, qr/pseudonymDockSearchCapsule... { return pseudonymDockSliver/, "the icons may tuck to the sliver because the pill stays on screen");
