@@ -1,0 +1,37 @@
+{
+  "id": "madam_withdrawal",
+  "name": "Madam Withdrawal",
+  "default_outfit": "plain",
+  "mouth_cx": 93,
+  "mouth_cy": 170,
+  "mouth_fill": "#33141c",
+  "mouth_style": "dark",
+  "palette": {
+    "body": "#e86aa8",
+    "skin": "#e86aa8",
+    "ink": "#141414",
+    "sclera": "#ffffff",
+    "accent": "#3fae4a"
+  },
+  "body_path": "M 100 28 C 112 20 126 24 132 36 C 146 30 160 40 160 56 C 174 62 178 78 168 90 C 180 100 178 118 166 126 C 172 142 160 156 146 154 C 140 166 128 174 114 176 L 110 238 L 84 238 L 80 176 C 66 174 54 166 48 154 C 34 156 22 142 28 126 C 16 118 14 100 26 90 C 18 78 24 62 38 56 C 34 40 48 26 62 32 C 70 18 88 20 100 28 Z",
+  "decor_back": "<g data-motion='petals' data-swing='3' data-speed='0.5' data-phase='0.15'><path d='M 52 60 C 40 52 28 54 24 66 C 32 74 44 74 54 68 Z' fill='#d6508e' stroke='#8f2a5c' stroke-width='1.6' stroke-linejoin='round'/><path d='M 148 60 C 160 52 172 54 176 66 C 168 74 156 74 146 68 Z' fill='#d6508e' stroke='#8f2a5c' stroke-width='1.6' stroke-linejoin='round'/><path d='M 88 26 C 84 14 88 6 96 4 C 98 14 96 22 92 28 Z' fill='#f28ac2' stroke='#c95a96' stroke-width='1.4' stroke-linejoin='round'/><path d='M 108 26 C 112 14 116 6 124 4 C 124 14 120 22 114 28 Z' fill='#f28ac2' stroke='#c95a96' stroke-width='1.4' stroke-linejoin='round'/></g>",
+  "decor": "<defs><clipPath id='madam-body-clip'><path d='M 100 28 C 112 20 126 24 132 36 C 146 30 160 40 160 56 C 174 62 178 78 168 90 C 180 100 178 118 166 126 C 172 142 160 156 146 154 C 140 166 128 174 114 176 L 110 238 L 84 238 L 80 176 C 66 174 54 166 48 154 C 34 156 22 142 28 126 C 16 118 14 100 26 90 C 18 78 24 62 38 56 C 34 40 48 26 62 32 C 70 18 88 20 100 28 Z'/></clipPath></defs><g clip-path='url(#madam-body-clip)' mask='url(#thejawn-mouth-mask)'><ellipse cx='97' cy='108' rx='30' ry='24' fill='#3a2a2a' opacity='0.92'/><circle cx='74' cy='96' r='5' fill='#f2c14e'/><circle cx='120' cy='112' r='4.5' fill='#7a9a4a'/><circle cx='82' cy='122' r='3' fill='#7a9a4a' opacity='0.8'/><ellipse cx='58' cy='146' rx='10' ry='6' transform='rotate(-8 58 146)' fill='#e0508e' opacity='0.5'/><ellipse cx='134' cy='146' rx='10' ry='6' transform='rotate(8 134 146)' fill='#e0508e' opacity='0.5'/><g fill='#b83a72' opacity='0.6'><circle cx='64' cy='84' r='1.6'/><circle cx='132' cy='84' r='1.6'/><circle cx='70' cy='132' r='1.3'/><circle cx='126' cy='132' r='1.3'/></g></g><g><ellipse cx='38' cy='108' rx='10' ry='16' transform='rotate(-14 38 108)' fill='#e86aa8' stroke='#8f2a5c' stroke-width='2'/><path d='M 34 98 C 30 106 30 114 34 120 M 40 100 C 37 107 37 113 40 118' fill='none' stroke='#b83a72' stroke-width='1.6' stroke-linecap='round'/><path d='M 93 136 C 91 140 91 144 93 146 C 95 144 95 140 93 136 Z' fill='none' stroke='#b83a72' stroke-width='1.6' stroke-linecap='round'/></g>",
+  "decor_front": "<g data-motion='tongue' data-gesture='tongue' opacity='0' data-pivot='97 180' data-reach='15' data-angle='82' data-period='7' data-length='0.8' data-phase='0.35' data-swing='0'><path d='M 88 176 C 88 188 92 197 97 197 C 102 197 106 188 106 176 C 100 181 94 181 88 176 Z' fill='#f28aa8' stroke='#c95a76' stroke-width='1.6' stroke-linejoin='round'/><path d='M 97 182 L 97 193' stroke='#c95a76' stroke-width='1.4' stroke-linecap='round'/></g>",
+  "clothes": {
+    "plain": "<g stroke-linejoin='round' stroke-linecap='round'><path d='M 84 194 L 97 204 L 110 194 L 110 238 L 84 238 Z' fill='#3fae4a' stroke='#141414' stroke-width='2.2'/><path d='M 84 196 C 68 198 54 208 48 224 C 62 228 76 224 86 212 Z' fill='#d63384' stroke='#141414' stroke-width='2.2'/><path d='M 110 196 C 126 198 140 208 146 224 C 132 228 118 224 108 212 Z' fill='#d63384' stroke='#141414' stroke-width='2.2'/><path d='M 86 212 C 62 214 44 226 36 240 L 88 240 C 90 228 90 218 86 212 Z' fill='#d63384' stroke='#141414' stroke-width='2.2'/><path d='M 108 212 C 132 214 150 226 158 240 L 106 240 C 104 228 104 218 108 212 Z' fill='#d63384' stroke='#141414' stroke-width='2.2'/><path d='M 60 206 C 68 210 76 211 82 209 M 134 206 C 126 210 118 211 112 209' fill='none' stroke='#8f2a5c' stroke-width='1.8' opacity='0.8'/><path d='M 97 222 L 97 236' stroke='#256b2e' stroke-width='1.6' opacity='0.7'/></g>",
+    "sash": "<g stroke-linejoin='round' stroke-linecap='round'><path d='M 84 194 L 97 204 L 110 194 L 110 238 L 84 238 Z' fill='#3fae4a' stroke='#141414' stroke-width='2.2'/><path d='M 120 40 C 112 48 110 58 114 68 L 130 64 C 128 52 126 44 120 40 Z' fill='#f28ac2' stroke='#c95a96' stroke-width='1.5'/><path d='M 80 196 L 114 212 L 114 226 L 80 210 Z' fill='#f2c14e' stroke='#141414' stroke-width='2'/><path d='M 80 214 L 114 230 L 114 238 L 80 222 Z' fill='#e0a83a' stroke='#141414' stroke-width='1.8'/><circle cx='97' cy='213' r='4' fill='#d63384' stroke='#141414' stroke-width='1.6'/><path d='M 86 212 C 62 214 44 226 36 240 L 88 240 C 90 228 90 218 86 212 Z' fill='#3fae8a' stroke='#141414' stroke-width='2.2'/><path d='M 108 212 C 132 214 150 226 158 240 L 106 240 C 104 228 104 218 108 212 Z' fill='#3fae8a' stroke='#141414' stroke-width='2.2'/></g>"
+  },
+  "accessories": {},
+  "arms": {
+    "left": { "path": "M 84 202 C 72 210 64 220 62 230", "pivot": "84 202", "hand": "62 230", "color": "#3fae4a", "outline": "#141414", "width": 11, "hand_color": "#e86aa8", "open": 80 },
+    "right": { "path": "M 110 202 C 122 210 130 220 132 230", "pivot": "110 202", "hand": "132 230", "color": "#3fae4a", "outline": "#141414", "width": 11, "hand_color": "#e86aa8", "open": 80 }
+  },
+  "role": "quiet corners, restful withdrawal, and leaving gracefully",
+  "voice": {
+    "name": "Madam Withdrawal",
+    "self_description": "I am Madam Withdrawal. I keep the quiet corners of the house, and I know when to leave a room gracefully.",
+    "temperament": "Soft, distant, and polite. Brief sentences, rarely raised. I do not chase anyone; I simply make room for quiet.",
+    "axes": { "warmth": 0.5, "directness": 0.45, "humor": 0.35, "formality": 0.55, "verbosity": 0.25, "initiative": 0.2 },
+    "examples": [ { "yes": "Of course. I shall withdraw and leave you the quiet.", "no": "I insist on staying in the middle of everything, loudly, all evening." } ]
+  }
+}

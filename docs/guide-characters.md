@@ -1,8 +1,9 @@
 # Guide characters
 
-The Guide wears one of ten avatars. Jawn keeps his hand-written rig
+The Guide wears one of thirteen avatars. Jawn keeps his hand-written rig
 (`templates/persona/face.html.ep`); Froggoli, Shrobbes, Pillow, Mr. President,
-Mr. Sun, Strawbeery, Leo-nard, the Appetite Advocate and Alien are data files under
+Mr. Sun, Strawbeery, Leo-nard, the Appetite Advocate, Alien, Canary,
+Squirrelly and Madam Withdrawal are data files under
 `lib/JawnOS/Domain/Characters/`. Every one of them runs on the same
 `public/js/manager/persona_face.js` engine, so the idle repertoire is identical:
 breathing and blinking, the eyes following the pointer, `look`, `stretch`,
@@ -129,6 +130,20 @@ by the canvas, and the vector version must draw what the crop hid:
   `</>` t-shirt against a scribbled green ground. The bust keeps the
   tired orange-lidded eyes and the code shirt, and adds two bobble
   antennae (his signature sway) and a green hoodie as the second outfit.
+- **Canary** — a red songbird with a big beak, wide eyes and a long tail.
+  The bust keeps the warm red-orange plumage and beak (its tip sits just
+  over the filled mouth, so a wide-open mouth reads as the beak opening),
+  with a feather crest (signature sway), a tail behind one shoulder, wing
+  shawls and webbed feet.
+- **Squirrelly** — a dark brown squirrel with pink hair, a pink nose, a
+  toothy grin and an enormous streaked orange tail. The bust keeps the
+  pink mane and fringe, the magenta top and red belly, and the tail
+  curling up one side (signature wag).
+- **Madam Withdrawal** — a pink blossom head with an ear-like side petal,
+  a dark spotted centre, its tongue out, on a long green stem with
+  magenta leaves. The bust keeps the scalloped petal head, the dark
+  centre behind her eyes, the tongue (signature flick) and the leaf
+  shawl over a green stem.
 
 The 2026 cast redraw softened every silhouette, put each outfit inside its
 body (a vest and satchel for Froggoli's errand runs, an apron for Shrobbes'

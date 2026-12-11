@@ -1,0 +1,36 @@
+{
+  "id": "canary",
+  "name": "Canary",
+  "default_outfit": "plain",
+  "mouth_cx": 93,
+  "mouth_cy": 170,
+  "mouth_fill": "#2a1214",
+  "mouth_style": "dark",
+  "palette": {
+    "body": "#e88a5a",
+    "skin": "#f2a56b",
+    "ink": "#141414",
+    "sclera": "#ffffff",
+    "accent": "#d64533"
+  },
+  "body_path": "M 100 38 C 68 38 44 64 42 100 C 40 138 50 172 66 196 C 78 214 90 224 100 224 C 110 224 122 214 134 196 C 150 172 160 138 158 100 C 156 64 132 38 100 38 Z",
+  "decor_back": "<g data-motion='crest' data-pivot='100 46' data-swing='7' data-speed='0.8' data-phase='0.1' stroke-linejoin='round'><path d='M 92 48 C 84 32 80 20 84 10 C 92 16 96 30 97 44 Z' fill='#d64533' stroke='#141414' stroke-width='2'/><path d='M 101 44 C 100 26 102 14 108 6 C 113 18 112 32 108 44 Z' fill='#e88a5a' stroke='#141414' stroke-width='2'/><path d='M 110 48 C 116 34 122 26 130 22 C 129 34 124 44 116 50 Z' fill='#d64533' stroke='#141414' stroke-width='2'/></g><g data-motion='tail' data-pivot='138 150' data-swing='10' data-speed='0.9' data-phase='0.3' stroke-linejoin='round'><path d='M 138 140 C 158 156 176 182 184 208 C 188 222 182 232 168 230 C 152 227 140 210 134 188 C 130 170 130 152 138 140 Z' fill='#c94a33' stroke='#141414' stroke-width='2.6'/><path d='M 150 156 C 162 174 172 196 176 216 M 142 168 C 152 186 160 204 162 220' fill='none' stroke='#f2a56b' stroke-width='2.4' stroke-linecap='round' opacity='0.8'/></g>",
+  "decor": "<defs><clipPath id='canary-body-clip'><path d='M 100 38 C 68 38 44 64 42 100 C 40 138 50 172 66 196 C 78 214 90 224 100 224 C 110 224 122 214 134 196 C 150 172 160 138 158 100 C 156 64 132 38 100 38 Z'/></clipPath><radialGradient id='canary-belly' cx='0.5' cy='0.62' r='0.62'><stop offset='0' stop-color='#fff1d6'/><stop offset='0.7' stop-color='#f7cf9f' stop-opacity='0.55'/><stop offset='1' stop-color='#f7cf9f' stop-opacity='0'/></radialGradient></defs><g clip-path='url(#canary-body-clip)' mask='url(#thejawn-mouth-mask)'><ellipse cx='95' cy='175' rx='40' ry='52' fill='url(#canary-belly)'/><g fill='none' stroke='#c96a3a' stroke-width='1.8' stroke-linecap='round' opacity='0.55'><path d='M 58 76 Q 70 68 84 72'/><path d='M 116 72 Q 130 68 142 76'/></g><ellipse cx='58' cy='136' rx='9' ry='5.5' transform='rotate(-10 58 136)' fill='#ff8f7a' opacity='0.55'/><ellipse cx='134' cy='136' rx='9' ry='5.5' transform='rotate(10 134 136)' fill='#ff8f7a' opacity='0.55'/><ellipse cx='62' cy='104' rx='3' ry='5' fill='#c94a33' opacity='0.5'/><ellipse cx='130' cy='104' rx='3' ry='5' fill='#c94a33' opacity='0.5'/></g><g mask='url(#thejawn-mouth-mask)'><path d='M 93 112 C 86 124 84 140 88 154 C 90 162 96 162 98 154 C 102 140 100 124 93 112 Z' fill='#d64533' stroke='#141414' stroke-width='2.2' stroke-linejoin='round'/><path d='M 93 118 L 93 158' stroke='#8f2a1c' stroke-width='1.6' stroke-linecap='round'/><path d='M 89 126 C 88 134 88 142 90 148' fill='none' stroke='#f2a56b' stroke-width='1.8' stroke-linecap='round' opacity='0.85'/></g>",
+  "clothes": {
+    "plain": "<g stroke-linejoin='round' stroke-linecap='round'><path d='M 52 148 C 42 168 40 194 46 218 C 52 228 62 230 66 220 C 70 208 68 188 62 168 C 58 156 54 150 52 148 Z' fill='#c94a33' stroke='#141414' stroke-width='2.4'/><path d='M 142 148 C 152 168 154 194 148 218 C 142 228 132 230 128 220 C 124 208 126 188 132 168 C 136 156 140 150 142 148 Z' fill='#c94a33' stroke='#141414' stroke-width='2.4'/><path d='M 50 176 C 56 182 62 184 66 182 M 50 194 C 56 200 62 202 66 200 M 144 176 C 138 182 132 184 128 182 M 144 194 C 138 200 132 202 128 200' fill='none' stroke='#f2a56b' stroke-width='2.2' opacity='0.9'/><path d='M 84 218 L 84 226 M 80 226 L 74 233 M 84 226 L 84 236 M 88 226 L 94 233 M 104 218 L 104 226 M 100 226 L 94 233 M 104 226 L 104 236 M 108 226 L 114 233' stroke='#c94a33' stroke-width='2.6' fill='none' stroke-linecap='round'/></g>",
+    "songscarf": "<g stroke-linejoin='round' stroke-linecap='round'><path d='M 62 196 Q 93 188 124 196 L 122 208 Q 93 202 64 208 Z' fill='#7ec8e8' stroke='#141414' stroke-width='2.2'/><path d='M 116 204 L 132 208 L 136 232 L 120 228 Z' fill='#7ec8e8' stroke='#141414' stroke-width='2.2'/><path d='M 122 228 L 123 234 M 130 230 L 131 236' stroke='#141414' stroke-width='1.8'/><g fill='#26334d'><ellipse cx='76' cy='228' rx='5' ry='3.8' transform='rotate(-18 76 228)'/><path d='M 80 226 L 80 210 L 88 213 L 88 224' fill='none' stroke='#26334d' stroke-width='2.4'/><ellipse cx='108' cy='232' rx='4.4' ry='3.3' transform='rotate(-18 108 232)'/><path d='M 112 230 L 112 216 L 119 219 L 119 228' fill='none' stroke='#26334d' stroke-width='2.2'/></g><path d='M 84 218 L 84 226 M 80 226 L 74 233 M 84 226 L 84 236 M 88 226 L 94 233 M 104 218 L 104 226 M 100 226 L 94 233 M 104 226 L 104 236 M 108 226 L 114 233' stroke='#c94a33' stroke-width='2.6' fill='none' stroke-linecap='round'/></g>"
+  },
+  "accessories": {},
+  "arms": {
+    "left": { "path": "M 50 190 C 40 200 36 212 39 224", "pivot": "50 190", "hand": "39 224", "color": "#e88a5a", "outline": "#141414", "width": 13, "hand_color": "#fff1d6", "open": 85 },
+    "right": { "path": "M 144 190 C 154 200 158 212 155 224", "pivot": "144 190", "hand": "155 224", "color": "#e88a5a", "outline": "#141414", "width": 13, "hand_color": "#fff1d6", "open": 85 }
+  },
+  "role": "songs, alarms, and noticing trouble first",
+  "voice": {
+    "name": "Canary",
+    "self_description": "I am Canary, the house's songbird. I sing when things are well and I speak up first when they are not.",
+    "temperament": "Bright and quick, in short bursts. I notice sounds and changes before anyone else does, and I say so straight away.",
+    "axes": { "warmth": 0.8, "directness": 0.75, "humor": 0.5, "formality": 0.15, "verbosity": 0.45, "initiative": 0.7 },
+    "examples": [ { "yes": "Listen - that kettle has been whistling for a minute. I will get it.", "no": "All quiet here. Nothing to hear, nothing to worry about. Chirp." } ]
+  }
+}

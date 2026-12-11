@@ -1,5 +1,5 @@
-# tests-for: lib/JawnOS/Domain/GuideCharacters.pm lib/JawnOS/Domain/TheJawn.pm lib/JawnOS/Domain/Characters/froggoli.json lib/JawnOS/Domain/Characters/shrobbes.json lib/JawnOS/Domain/Characters/pillow.json lib/JawnOS/Domain/Characters/president.json lib/JawnOS/Domain/Characters/sun.json lib/JawnOS/Domain/Characters/strawbeery.json lib/JawnOS/Domain/Characters/leonard.json lib/JawnOS/Domain/Characters/appetite_advocate.json lib/JawnOS/Domain/Characters/alien.json templates/persona/character.html.ep templates/persona/face.html.ep templates/apps/health.html.ep templates/manager.html.ep public/js/manager/persona_face.js public/js/manager/persona_editor.js public/js/manager/thejawn_companion.js public/js/manager/health.js lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Domain/Loader.pm perl/help/topics_apps.pl scripts/guide_character_check.pl docs/guide-characters.md
-# covers:    The Guide's cast: Jawn plus the nine make-believe characters. Every
+# tests-for: lib/JawnOS/Domain/GuideCharacters.pm lib/JawnOS/Domain/TheJawn.pm lib/JawnOS/Domain/Characters/froggoli.json lib/JawnOS/Domain/Characters/shrobbes.json lib/JawnOS/Domain/Characters/pillow.json lib/JawnOS/Domain/Characters/president.json lib/JawnOS/Domain/Characters/sun.json lib/JawnOS/Domain/Characters/strawbeery.json lib/JawnOS/Domain/Characters/leonard.json lib/JawnOS/Domain/Characters/appetite_advocate.json lib/JawnOS/Domain/Characters/alien.json lib/JawnOS/Domain/Characters/canary.json lib/JawnOS/Domain/Characters/squirrelly.json lib/JawnOS/Domain/Characters/madam_withdrawal.json templates/persona/character.html.ep templates/persona/face.html.ep templates/apps/health.html.ep templates/manager.html.ep public/js/manager/persona_face.js public/js/manager/persona_editor.js public/js/manager/thejawn_companion.js public/js/manager/health.js lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Domain/Loader.pm perl/help/topics_apps.pl scripts/guide_character_check.pl docs/guide-characters.md
+# covers:    The Guide's cast: Jawn plus the twelve make-believe characters. Every
 #            data file renders on the one rig persona_face.js animates (body,
 #            mouth, eyes, arms, an outfit); the loader registers the cast and
 #            falls back to Jawn for a missing or broken file; Health's Guide pill
@@ -28,12 +28,12 @@ require JawnOS::Domain::GuideCharacters;
 require JawnOS::Domain::TheJawn;
 
 my $root = JawnOSTest::root();
-my @cast = qw(froggoli shrobbes pillow president sun strawbeery leonard appetite_advocate alien);
+my @cast = qw(froggoli shrobbes pillow president sun strawbeery leonard appetite_advocate alien canary squirrelly madam_withdrawal);
 
 # --- the cast and the fallback ----------------------------------------------
 my $list = subs::guide_characters_list();
 is(ref $list, 'ARRAY', 'the loader answers a cast list');
-is(scalar @{$list}, scalar(@cast) + 1, 'Jawn plus the nine make-believe characters');
+is(scalar @{$list}, scalar(@cast) + 1, 'Jawn plus the twelve make-believe characters');
 is_deeply([ map { $_->{id} } @{$list} ], [ 'jawn', @cast ], 'the picker order is fixed');
 is(subs::guide_character_normalize('jawn'), 'jawn', 'Jawn is the default');
 is(subs::guide_character_normalize('nobody'), 'jawn', 'an unknown id falls back to Jawn');
@@ -56,6 +56,9 @@ my %signature = (
 	leonard           => 'tail',
 	appetite_advocate => 'ear',
 	alien             => 'antenna',
+	canary            => 'crest',
+	squirrelly        => 'tail',
+	madam_withdrawal  => 'tongue',
 );
 
 like($template, qr/decor_back/, 'the template paints parts behind the body');
@@ -106,8 +109,10 @@ for my $id (@cast) {
 	like($svg, qr/data-motion=["']\Q$signature{$id}\E["']/, "$id has its signature motion ($signature{$id})");
 	my %mouth_style = (
 		froggoli => 'dark', sun => 'dark', alien => 'dark',
+		canary => 'dark', madam_withdrawal => 'dark',
 		shrobbes => 'teeth', pillow => 'teeth', president => 'teeth',
 		strawbeery => 'teeth', leonard => 'teeth', appetite_advocate => 'teeth',
+		squirrelly => 'teeth',
 	);
 	is($data->{mouth_style} || '', $mouth_style{$id}, "$id declares its filled mouth");
 	like($data->{mouth_fill} || '', qr/\A#[0-9a-fA-F]{6}\z/, "$id has a mouth interior colour");
@@ -149,7 +154,7 @@ for my $id (@cast) {
 		cmp_ok($pivot_y || 0, '>=', 190, 'Mr. President arms leave the suit shoulders, not the neck');
 		like($data->{clothes}{ceremonial} || '', qr/#b8232f/, 'Mr. President has a ceremonial sash outfit');
 	}
-	my %tail_swing = ( shrobbes => 18, pillow => 16, leonard => 14 );
+	my %tail_swing = ( shrobbes => 18, pillow => 16, leonard => 14, squirrelly => 18 );
 	if ($tail_swing{$id}) {
 		my @swing = ($svg =~ /data-motion=["']tail["'][^>]*?data-swing=["']([0-9.]+)/g);
 		ok(@swing && $swing[0] >= $tail_swing{$id}, "${id}'s tail wag is bolder");
@@ -265,6 +270,9 @@ like($help, qr/\bStrawbeery\b/, 'including the last of them');
 like($help, qr/\bLeo-nard\b/, 'and Leo-nard the tinkerer');
 like($help, qr/Appetite Advocate/, 'and the Appetite Advocate');
 like($help, qr/\bAlien\b/, 'and Alien the outsider');
+like($help, qr/\bCanary\b/, 'and Canary the songbird');
+like($help, qr/\bSquirrelly\b/, 'and Squirrelly the keeper of spares');
+like($help, qr/Madam Withdrawal/, 'and Madam Withdrawal of the quiet corners');
 like($help, qr/own voice and has a part/, 'the Health topic names the voices and parts');
 ok(-f "$root/docs/guide-characters.md", 'the authoring guide is committed');
 my $guide_doc = read_file("$root/docs/guide-characters.md");
