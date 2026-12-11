@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5244 - refresh-rate: treat public/js/chunks/ as a swappable chunk
 - v0.1.5243 - apps: cards keeps per-window state
 - v0.1.5242 - shell: announce the search capsule and let features provide window layers
 - v0.1.5241 - chunks: swap a classic app chunk in place instead of reloading

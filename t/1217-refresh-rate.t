@@ -1,7 +1,8 @@
 # tests-for: scripts/refresh_rate.pl
 # covers:    The landing replay classifies fixture commits through the manager's
 #            file map. A shell core JS change with no server change is marginal;
-#            a lazy chunk and a widget are not; CSS and views are not; a server
+#            a lazy chunk, a swappable chunk and a widget are not; CSS and views
+#            are not; a server
 #            landing is excluded even when it also touches shell JS; a tests-only
 #            commit is not a product landing. The split-folder rules (manager/ and
 #            keyboard/ are app, windows/ stays shell) and the human and --json
@@ -103,17 +104,21 @@ _commit('lazy app js', 'public/js/lazy_app.js');
 _write('public/js/widgets/foo.js', "// widget\n");
 _commit('widget js', 'public/js/widgets/foo.js');
 
-# 4. CSS and a view, no server: not marginal.
+# 4. Swappable classic chunk, no server: product, not marginal.
+_write('public/js/chunks/foo.js', "// classic chunk\n");
+_commit('classic chunk js', 'public/js/chunks/foo.js');
+
+# 5. CSS and a view, no server: not marginal.
 _write('public/css/app.css', "body {}\n");
 _write('templates/apps/foo.html.ep', "<div></div>\n");
 _commit('style and view', 'public/css/app.css', 'templates/apps/foo.html.ep');
 
-# 5. Server plus shell core JS: a restart, so never marginal.
+# 6. Server plus shell core JS: a restart, so never marginal.
 _write('lib/JawnOS/Domain/Foo.pm', "package JawnOS::Domain::Foo;\n1;\n");
 _write('public/js/universal.js', "// core shell\n// server landing\n");
 _commit('server and shell js', 'lib/JawnOS/Domain/Foo.pm', 'public/js/universal.js');
 
-# 6. Tests only: not a product landing.
+# 7. Tests only: not a product landing.
 _write('t/foo.t', "use Test::More;\nok(1);\ndone_testing;\n");
 _commit('tests only', 't/foo.t');
 
@@ -136,6 +141,7 @@ is(refresh_rate_bucket('public/js/lazy_app.js', $owners), 'lazy_js', 'a lazy chu
 is(refresh_rate_bucket('public/js/layout_app.js', $owners), 'layout_js', 'a layout printer is layout_js');
 is(refresh_rate_bucket('public/js/core_app.js', $owners), 'app_core_js', 'a plain core entry is app_core_js');
 is(refresh_rate_bucket('public/js/widgets/foo.js', $owners), 'widget_js', 'widgets/ is widget_js');
+is(refresh_rate_bucket('public/js/chunks/foo.js', $owners), 'chunk_js', 'chunks/ is chunk_js');
 is(refresh_rate_bucket('t/fixtures/foo.js', $owners), 'test', 'a t/ .js is test, before js');
 is(refresh_rate_bucket('qa/foo.js', $owners), 'test', 'a qa/ .js is test, before js');
 is(refresh_rate_bucket('lib/JawnOS/Domain/Foo.pm', $owners), 'server', 'a .pm is server');
@@ -149,12 +155,12 @@ is(refresh_rate_bucket('docs/x.md', $owners), 'prose', 'a doc is prose');
 
 my $human = _capture($^X, "$root/scripts/refresh_rate.pl", '--repo', $dir, '--count', '1000');
 like($human, qr/refresh replay - last 1000 non-merge commits/, 'human header names the window');
-like($human, qr/product landings\s+5\b/, '5 product landings');
+like($human, qr/product landings\s+6\b/, '6 product landings');
 like($human, qr/js\/shell landings\s+4\b/, '4 product landings touch JS or the shell');
-like($human, qr/no-server landings\s+4\b/, '4 no-server landings');
+like($human, qr/no-server landings\s+5\b/, '5 no-server landings');
 like($human, qr/marginal refreshes\s+1\b/, '1 marginal refresh');
-like($human, qr/rate \(product\)\s+20\.00%/, 'the product rate is marginal/product');
-like($human, qr/rate \(no-server\)\s+25\.00%/, 'the no-server rate is marginal/no-server');
+like($human, qr/rate \(product\)\s+16\.67%/, 'the product rate is marginal/product');
+like($human, qr/rate \(no-server\)\s+20\.00%/, 'the no-server rate is marginal/no-server');
 like($human, qr/floor files \(newest first\)/, 'human output lists the floor files');
 like($human, qr/public\/js\/universal\.js/, 'the shell file that counted is named');
 
@@ -163,13 +169,13 @@ like($human, qr/public\/js\/universal\.js/, 'the shell file that counted is name
 my @json_args = ($^X, "$root/scripts/refresh_rate.pl", '--repo', $dir, '--count', '1000', '--json');
 my $json = _capture(@json_args);
 my $r = JSON::PP->new->decode($json);
-is($r->{'product'}, 5, 'json product count');
+is($r->{'product'}, 6, 'json product count');
 is($r->{'js_shell'}, 4, 'json js/shell count');
-is($r->{'no_server'}, 4, 'json no-server count');
+is($r->{'no_server'}, 5, 'json no-server count');
 is($r->{'marginal'}, 1, 'json marginal count');
-is($r->{'rate_product'}, 20, 'json product rate');
-is($r->{'rate_no_server'}, 25, 'json no-server rate');
-is($r->{'window'}{'commits_scanned'}, 6, 'json reports the commits scanned');
+is($r->{'rate_product'}, 16.67, 'json product rate');
+is($r->{'rate_no_server'}, 20, 'json no-server rate');
+is($r->{'window'}{'commits_scanned'}, 7, 'json reports the commits scanned');
 is($r->{'window'}{'count'}, 1000, 'json reports the requested window');
 ok(!$r->{'window'}{'all'}, 'json marks a --count window, not --all');
 is_deeply([ map { $_->{'file'} } @{ $r->{'floor_files'} } ],
@@ -178,6 +184,8 @@ is($r->{'floor_files'}[0]{'landings'}, 1, 'the server landing did not add to the
 is($r->{'marginal_landings'}[0]{'commit'}, $marginal_commit, 'the marginal landing is the shell-only commit');
 is_deeply($r->{'marginal_landings'}[0]{'files'}, ['public/js/universal.js'],
 	'the marginal landing names the shell file');
+ok(!scalar(grep { $_->{'subject'} eq 'classic chunk js' } @{ $r->{'marginal_landings'} }),
+	'a swappable chunk is not a marginal refresh');
 
 my $json_again = _capture(@json_args);
 is($json_again, $json, '--json output is stable across runs');

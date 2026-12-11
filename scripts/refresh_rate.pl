@@ -63,13 +63,15 @@ my $SHELL_KEYBOARD_DOCK = 'public/js/manager/keyboard/01_side_dock.js';
 # Buckets that make a commit a product landing (runtime code).
 my %RUNTIME_BUCKET = map { $_ => 1 } qw(
 	server css views shell_tpl
-	shell_core_js app_core_js lazy_js layout_js widget_js other_js
+	shell_core_js app_core_js lazy_js layout_js widget_js chunk_js other_js
 );
 
-# Buckets that force a refresh on their own.
+# Buckets that force a refresh on their own. chunk_js is absent on purpose:
+# public/js/chunks/ is the swappable classic-chunk path.
 my %FLOOR_BUCKET = map { $_ => 1 } qw(shell_core_js shell_tpl other_js);
 
 # Product landings that touch any JS or the shell layout would reload today.
+# A swappable chunk does not, so chunk_js stays out of this count too.
 my %JS_SHELL_BUCKET = map { $_ => 1 } qw(
 	shell_core_js app_core_js lazy_js layout_js widget_js other_js shell_tpl
 );
@@ -177,6 +179,7 @@ sub refresh_rate_bucket {
 	return 'views' if $path =~ /\.ep$/;
 	if ($path =~ /\.js$/) {
 		return 'widget_js' if $path =~ m{^public/js/widgets/};
+		return 'chunk_js' if $path =~ m{^public/js/chunks/};
 		my ($best, $best_len);
 		for my $owner ( @$owners ) {
 			my $prefix = $owner->{'prefix'};
