@@ -362,7 +362,7 @@ like($menu_js, qr/startMenuSearchShow\(\$\(this\)\.val\(\) \|\| ''\)/,
 unlike($menu_js, qr/if \(\$\('\.start_menu_main_display'\)\.length\)/,
 	'the search is not gated to the Apps page');
 like($menu_js, qr/jawnosSearchMatches\(query\)/, 'using the global search\'s ranking');
-like($menu_js, qr/jawnosSearchOpen\(row\.attr\('app'\)\)/, 'and its openers');
+like($menu_js, qr/startMenuSearchHide\(\);\s*\n\s*jawnosSearchOpen\(app\)/, 'and its openers');
 like($menu_js, qr/function startMenuSearchMove\(direction\)/, 'the arrows walk the results');
 like($menu_js, qr/jawnosSearchResultsPlace\(\$\('#start_menu_filter'\), box\)/,
 	'and the dropdown hugs the header filter');

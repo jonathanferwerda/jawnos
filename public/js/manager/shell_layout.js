@@ -980,7 +980,10 @@ function jawnosShellWrapDockFinder() {
 	var base = pseudonymFreeSpaceFinder;
 	pseudonymFreeSpaceFinder = function () {
 		var home = $('#pseudonym_home');
-		if (home.length && home.attr('position') == 'floating') { return; }
+		if (home.length && home.attr('position') == 'floating') {
+			if (typeof pseudonymDockSearchInlineClear == 'function') { pseudonymDockSearchInlineClear(); }
+			return;
+		}
 		return base.apply(this, arguments);
 	};
 	pseudonymFreeSpaceFinder.__jawnos_shell_wrapped = true;

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5214 - Search: inline the dock search on a desk; exact-name Enter in the start menu
 - v0.1.5213 - Add the make-believe cast to the Guide
 - v0.1.5212 - workspaces: a desk holds its own windows, and the host can beam one live
 - v0.1.5211 - Resolve: pass the year as years since 1900 to the ISO readers

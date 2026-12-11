@@ -20,11 +20,35 @@ var pseudonymHideWait = 5000;
 // enough to hover and call the dock out.
 var pseudonymDockReach = 47;
 var pseudonymDockSliver = 15;
+// A desk that rides the search on the dock's own icon row: the box is one band
+// tall, so the row itself is the strip a tuck would keep. Until the finder has
+// measured that row this stays 0 and the old search strip answers.
+var pseudonymDockInlineRow = 0;
+function pseudonymDockSearchInline() {
+	if (typeof device == 'undefined' || device !== 'computer') { return false; }
+	if (typeof jawnosSideDock == 'function' && jawnosSideDock()) { return false; }
+	if (typeof jawnosDockIconsHidden == 'function' && jawnosDockIconsHidden()) { return false; }
+	return $('#search_entanglement').closest('#pseudonym_home').length > 0;
+}
+// The inline placement is written straight onto the boxes, so a dock that leaves
+// the row (a side edge, the floating box) has to take it back off. Only the
+// inline mode is touched; the taskbar and the menu lay the search out themselves.
+function pseudonymDockSearchInlineClear() {
+	var home = $('#pseudonym_home');
+	if (!home.hasClass('dock_search_inline')) { return; }
+	home.removeClass('dock_search_inline');
+	pseudonymDockInlineRow = 0;
+	$('#search_entanglement').css({ 'position': '', 'left': '', 'top': '', 'width': '', 'height': '', 'right': '' });
+	$('#search').css({ 'height': '' });
+}
 // The strip a tucked row dock keeps: the search's own row while the input rides
-// the dock, the sliver otherwise.
+// the dock, the sliver otherwise. On a desk the search rides the icon row, so
+// that compact row is the strip; there is no separate search band to keep.
 function pseudonymDockStrip() {
 	var search_in_dock = $('#search_entanglement').closest('#pseudonym_home').length > 0;
-	return search_in_dock ? pseudonymDockReach : pseudonymDockSliver;
+	if (!search_in_dock) { return pseudonymDockSliver; }
+	if (pseudonymDockSearchInline() && pseudonymDockInlineRow > 0) { return pseudonymDockInlineRow; }
+	return pseudonymDockReach;
 }
 // how much of a tucked side dock stays on screen - the strip the pointer rests
 // on to call the pill back - and the state its slide answers to
@@ -1267,7 +1291,10 @@ if (typeof jawnosContextMenuOn == 'function') {
 function pseudonymFreeSpaceFinder(type) {
 	// a floating dock is placed by the shell; the edge maths below would pull it
 	// back to an edge or size it as a row
-	if (typeof jawnosBars != 'undefined' && jawnosBars.dock == 'floating') { return; }
+	if (typeof jawnosBars != 'undefined' && jawnosBars.dock == 'floating') {
+		pseudonymDockSearchInlineClear();
+		return;
+	}
 	var w = $(window).width();
 	var h = $(window).height();
 	var icons = $('#pseudonym_bar .pseudonym.bar').toArray();
@@ -1325,6 +1352,7 @@ function pseudonymFreeSpaceFinder(type) {
 		// rides the home's own edge, so it slides out of sight with the home when
 		// the dock tucks - only the width and height are the finder's to set, and
 		// the edge offsets belong to pseudonymSideSettle() and its reveal
+		pseudonymDockSearchInlineClear();
 		var edge_top = (typeof jawnosTaskbarEdge == 'function') ? jawnosTaskbarEdge('top') : 0;
 		// with the icons switched off only the search takes a slot; nothing at all
 		// still holds one, so the pill keeps a shape to tuck from
@@ -1383,11 +1411,25 @@ function pseudonymFreeSpaceFinder(type) {
 		// a row dock owns its own edges: the side slide has nothing to hold
 		pseudonymSideLayout = null;
 		pseudonymSideTucked = 0;
-		var lane = Math.min(w - 8, 720) - home_chrome;
+		// A desk keeps the search on the icon row, beside the faces, so the dock
+		// is one band tall. Phones and tablets keep the search's own band above
+		// the row, which a thumb can reach without moving the icons.
+		var inline_search = search_in_dock && pseudonymDockSearchInline() && !icons_hidden;
+		home.toggleClass('dock_search_inline', inline_search);
+		if (!inline_search) { pseudonymDockInlineRow = 0; }
+		// a desk's row may use a little more of the screen, because the search
+		// shares it; the icon lane gives the input its slot first
+		var width_cap = inline_search ? Math.min(w - 8, 980) : Math.min(w - 8, 720);
+		var lane = width_cap - home_chrome;
+		var search_w = inline_search ? Math.max(160, Math.min(260, Math.round(lane * 0.28))) : 0;
+		if (inline_search) { lane -= search_w + gap; }
 		var size = Math.floor((lane - (gap * (count - 1))) / count);
 		size = Math.max(floor, Math.min(full, size));
-		var total = (size * count) + (gap * (count - 1));
+		var drawn = visible.length;
+		var icon_total = drawn ? (size * drawn) + (gap * (drawn - 1)) : 0;
+		var total = icon_total + (inline_search ? search_w + gap : 0);
 		var start = Math.round((w - total) / 2);
+		var icon_start = start + (inline_search ? search_w + gap : 0);
 		// a dock on the top edge hangs its row from its resting top - not from an
 		// inline top a tuck has already moved, or a layout pass while tucked would
 		// place the row above the edge and the reveal would pop it back. The
@@ -1396,60 +1438,95 @@ function pseudonymFreeSpaceFinder(type) {
 		var row_home_top = (dock_top && typeof jawnosDockTopOffset == 'function')
 			? jawnosDockTopOffset() : numeral(home.css('top')).value();
 		var dock_row_top = Math.round(row_home_top) + 15;
+		// The band is the taller of an icon and a readable input. Centring both in
+		// it keeps a small icon row from wearing a tall, empty box.
+		var search_h = inline_search ? Math.max(30, Math.min(size, 48)) : 0;
+		var row_h = inline_search ? Math.max(size, search_h) : size;
+		var band_top = dock_top ? dock_row_top : (h - 15 - row_h - dock_edge);
+		var icon_top = band_top + Math.round((row_h - size) / 2);
 
 		$.each(visible, function(i,el) {
 			$(el).css({
 				'width': size,
 				'height': size,
-				'left': start + Math.round(i * (size + gap)),
-				'top': Math.round(dock_top ? dock_row_top : (h - 15 - size - dock_edge))
+				'left': icon_start + Math.round(i * (size + gap)),
+				'top': Math.round(icon_top)
 			});
 		});
 
-		// the home wraps the row, wide enough for the search box at the least, and
-		// just tall enough for the search row, the icon row and the air between
-		// them - a phone's small icons no longer wear a box with an empty middle.
-		// A hidden box measures its children at nothing, so the search row is only
-		// read once the home is on screen (it may have been hidden with the icons
-		// off a moment ago).
 		if (search_in_dock) { home.show(); }
-		var search_row = search_in_dock ? Math.round(($('#search_entanglement').outerHeight() || 0) + 6) : 0;
-		// the home wraps the row. While the search rides the dock the box keeps
-		// room for it (the 320px floor is the search's own); with the search away
-		// there is nothing else to hold, so the box just hugs the row - the same
-		// 15px of air at its sides as above and below, not a wide strip of backing.
-		var home_width = search_in_dock
-			? Math.min(Math.min(w - 8, 720), Math.max(total + home_chrome, 320))
-			: Math.min(Math.min(w - 8, 720), total + 30);
-		home.css({ 'width': home_width + 'px', 'left': Math.round((w - home_width) / 2) + 'px', 'right': 'auto' });
-		$('#search_entanglement').css({ 'top': '', 'left': '', 'right': '' });
-		// the button comes back to the search's own row: the nudge the row wears,
-		// and none of the strip's own placement
-		if (search_in_dock) {
-			$('#search_toggle').css({ 'position': 'relative', 'top': '-7px', 'left': '', 'width': '', 'height': '' });
-		}
-		if (dock_top) {
-			// the row hangs from the padding, the search below it in the last 47px;
-			// with no icon row the search takes the box itself. With the search
-			// riding elsewhere there is nothing under the row, so the box wraps it
-			// with the same 15px above and below instead of reserving a strip.
-			if (icons_hidden) {
-				home.css({ 'padding-top': '', 'height': (search_row + 15) + 'px' });
-			}
-			else if (search_in_dock) {
-				home.css({ 'padding-top': (15 + size + 12) + 'px', 'height': (15 + size + 12 + 40) + 'px' });
-			}
-			else {
-				home.css({ 'padding-top': '0px', 'height': (15 + size + 15) + 'px' });
-			}
+		if (inline_search) {
+			var search_top = band_top + Math.round((row_h - search_h) / 2);
+			// the search takes a slot at the head of the row, placed like a face;
+			// the home wraps the whole row in one band instead of reserving a
+			// separate strip above the icons
+			$('#search_entanglement').css({
+				'position': 'fixed',
+				'left': start + 'px',
+				'top': Math.round(search_top) + 'px',
+				'width': search_w + 'px',
+				'height': search_h + 'px',
+				'right': 'auto'
+			});
+			// a -7px nudge from an older, stacked layout would leave the box high
+			$('#search, #search_toggle').each(function () {
+				if ($(this).attr('adjusted_already') == 'done') {
+					$(this).css({ 'position': '', 'top': '', 'left': '' }).removeAttr('adjusted_already');
+				}
+			});
+			$('#search').css({ 'width': 'auto', 'height': Math.max(24, search_h - 12) + 'px' });
+			$('#search_toggle').css({ 'position': 'relative', 'top': '', 'left': '', 'width': Math.max(16, search_h - 12) + 'px', 'height': Math.max(16, search_h - 12) + 'px' });
+			var home_width = Math.min(w - 8, Math.max(total + 30, 320));
+			pseudonymDockInlineRow = row_h + 30;
+			home.css({
+				'width': home_width + 'px',
+				'left': Math.round((w - home_width) / 2) + 'px',
+				'right': 'auto',
+				'padding-top': '0px',
+				'height': (row_h + 30) + 'px'
+			});
 		}
 		else {
-			// the row hugs its edge 15px up; the search, when it rides the dock,
-			// takes the top of the box above the icons. With the search away the box
-			// wraps the row evenly - the same 15px above it as below - so the icons
-			// sit centred rather than jammed against the top.
-			var row_pad = search_in_dock ? 0 : 15;
-			home.css({ 'padding-top': '', 'height': Math.min(120, search_row + (icons_hidden ? 0 : size) + 15 + row_pad) + 'px' });
+			// the home wraps the row, wide enough for the search box at the least,
+			// and just tall enough for the search row, the icon row and the air
+			// between them - a phone's small icons no longer wear a box with an empty
+			// middle. A hidden box measures its children at nothing, so the search
+			// row is only read once the home is on screen.
+			var search_row = search_in_dock ? Math.round(($('#search_entanglement').outerHeight() || 0) + 6) : 0;
+			var home_width = search_in_dock
+				? Math.min(Math.min(w - 8, 720), Math.max(total + home_chrome, 320))
+				: Math.min(Math.min(w - 8, 720), total + 30);
+			home.css({ 'width': home_width + 'px', 'left': Math.round((w - home_width) / 2) + 'px', 'right': 'auto' });
+			$('#search_entanglement').css({ 'top': '', 'left': '', 'right': '', 'position': '', 'height': '' });
+			$('#search').css({ 'height': '' });
+			// the button comes back to the search's own row: the nudge the row wears,
+			// and none of the strip's own placement
+			if (search_in_dock) {
+				$('#search_toggle').css({ 'position': 'relative', 'top': '-7px', 'left': '', 'width': '', 'height': '' });
+			}
+			if (dock_top) {
+				// the row hangs from the padding, the search below it in the last 47px;
+				// with no icon row the search takes the box itself. With the search
+				// riding elsewhere there is nothing under the row, so the box wraps it
+				// with the same 15px above and below instead of reserving a strip.
+				if (icons_hidden) {
+					home.css({ 'padding-top': '', 'height': (search_row + 15) + 'px' });
+				}
+				else if (search_in_dock) {
+					home.css({ 'padding-top': (15 + size + 12) + 'px', 'height': (15 + size + 12 + 40) + 'px' });
+				}
+				else {
+					home.css({ 'padding-top': '0px', 'height': (15 + size + 15) + 'px' });
+				}
+			}
+			else {
+				// the row hugs its edge 15px up; the search, when it rides the dock,
+				// takes the top of the box above the icons. With the search away the
+				// box wraps the row evenly - the same 15px above it as below - so the
+				// icons sit centred rather than jammed against the top.
+				var row_pad = search_in_dock ? 0 : 15;
+				home.css({ 'padding-top': '', 'height': Math.min(120, search_row + (icons_hidden ? 0 : size) + 15 + row_pad) + 'px' });
+			}
 		}
 	}
 
@@ -1484,8 +1561,9 @@ function pseudonymFreeSpaceFinder(type) {
 	// the search: sized by the dock while it rides there in a row, and nudged
 	// there to sit level with the icons; the taskbar centres its own items, so a
 	// search riding the bar takes that nudge back off - it used to sit high in
-	// the bar, the dock's -7px still on it
-	if (search_in_dock && !dock_side) {
+	// the bar, the dock's -7px still on it. An inline search placed its own box
+	// above, so it keeps the geometry the row branch just gave it.
+	if (search_in_dock && !dock_side && !inline_search) {
 		$('#search_entanglement').css({'width': '100%'});
 		$('#search').css({'width': '80%'});
 
@@ -1505,7 +1583,8 @@ function pseudonymFreeSpaceFinder(type) {
 		});
 		// a search that has left the dock leaves the dock's own width and edge
 		// offsets behind; the taskbar and the menu lay it out themselves
-		$('#search_entanglement').css({ 'width': '', 'left': '', 'right': '', 'top': '' });
+		$('#search_entanglement').css({ 'width': '', 'left': '', 'right': '', 'top': '', 'position': '', 'height': '' });
+		$('#search').css({ 'height': '' });
 	}
 }
 

@@ -1,10 +1,11 @@
-# tests-for: public/js/manager/manager/04_search.js
-# covers:    pressing Enter in the dock's #search box with the exact name of an
-#            app the house already has (ide, folders, gallery, music, a taught
-#            aka) opens that app; a partial name or a new name still falls
-#            through to the box's own Enter, which adds an appointment. Before
-#            this, only an arrow-walked row opened an app, so Enter on a typed
-#            known name created an appointment and opened its wrapper.
+# tests-for: public/js/manager/manager/04_search.js public/js/manager/manager/05_start_menu.js
+# covers:    pressing Enter in the dock's #search box, or the start menu's own
+#            search bar, with the exact name of an app the house already has
+#            (ide, folders, gallery, music, a taught aka) opens that app; a
+#            partial name or a new name still falls through to the box's own
+#            Enter, which adds an appointment. Before this, only an arrow-walked
+#            row opened an app, so Enter on a typed known name created an
+#            appointment and opened its wrapper.
 
 use strict;
 use warnings;
@@ -25,6 +26,12 @@ like($js, qr/jawnosSearchExactApp\(\$\(this\)\.val\(\)\)/,
 	'the box\'s Enter asks the helper when no row was walked to');
 like($js, qr/jawnosSearchEnterConsumed = true;\s*\n\s*jawnosSearchOpen\(app\);/,
 	'opening the app owns that Enter, so timed_input does not add');
+
+my $menu_js = read_file("$root/public/js/manager/manager/05_start_menu.js");
+like($menu_js, qr/jawnosSearchExactApp\(\$\(this\)\.val\(\)\)/,
+	'the start menu\'s search bar follows the same exact-name rule');
+like($menu_js, qr/startMenuSearchHide\(\);\s*\n\s*jawnosSearchOpen\(app\);/,
+	'and opens the app it found');
 
 # The helper is run in a bare JS context, so the names are played out rather
 # than only counted in the source. The harness is written here, not kept in

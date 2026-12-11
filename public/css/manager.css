@@ -194,6 +194,20 @@ html, body {
    lay it out the same way); the inline-block it used to be wrapped the button
    under the input on a narrow phone, making the pill twice as tall as the row */
 #pseudonym_home #search_entanglement { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
+/* A desk keeps the search on the dock's own row, beside the icons: the finder
+   places the box like a face, so the dock is one band tall instead of wearing a
+   search strip above the row. The input and its button share that slot. */
+#pseudonym_home.dock_search_inline #search_entanglement {
+	position: fixed;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	margin: 0;
+	padding: 0;
+	box-sizing: border-box;
+}
+#pseudonym_home.dock_search_inline #search { flex: 1 1 auto; width: auto; min-width: 0 !important; box-sizing: border-box; }
+#pseudonym_home.dock_search_inline #search_toggle { flex: 0 0 auto; max-width: none; object-fit: contain; box-sizing: border-box; }
 
 #ticketmaster {
 	position:fixed;

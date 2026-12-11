@@ -729,13 +729,17 @@ $(document).on('keydown', '#start_menu_filter', function (e) {
 		startMenuSearchMove(code == 40 ? 1 : -1);
 	}
 	else if (code == 13) {
-		if (!shown) { return; }
+		// Enter opens the row the arrows walked to; with none chosen, an exact
+		// app name still opens that app, the same rule the dock's box follows.
 		var row = box.find('.manager_search_result.search_selected').first();
-		if (!row.length) { return; }
+		var app = row.length
+			? row.attr('app')
+			: (typeof jawnosSearchExactApp === 'function' ? jawnosSearchExactApp($(this).val()) : '');
+		if (!app) { return; }
 		e.preventDefault();
 		e.stopImmediatePropagation();
 		startMenuSearchHide();
-		jawnosSearchOpen(row.attr('app'));
+		jawnosSearchOpen(app);
 	}
 	else if (code == 27) {
 		if (!shown) { return; }

@@ -232,7 +232,8 @@ function pseudonymDockPointOnDock(x, y) {
 // puts them back where the finder placed them.
 function pseudonymDockFacesShift(dy) {
 	dy = isFinite(dy) ? Math.round(dy) : 0;
-	$('#pseudonym_bar .pseudonym.bar').each(function() {
+	// The inline search is placed like a face, so a tuck has to carry it too.
+	$('#pseudonym_bar .pseudonym.bar, #pseudonym_home.dock_search_inline #search_entanglement').each(function() {
 		if (dy) {
 			this.style.transform = 'translateY(' + dy + 'px)';
 			this.style.opacity = '0';
