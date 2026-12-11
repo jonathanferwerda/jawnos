@@ -85,6 +85,10 @@ ok(!&subs::coding_looks_like_action('all done - the tests pass'),
 	'plain prose is still a final answer');
 ok(&subs::coding_looks_like_action("</antml:invoke>\n\n</output>"),
 	'an Anthropic-style tool-call close is an attempted action too');
+ok(&subs::coding_looks_like_action('<tool_result></tool_result>'),
+	'a <tool_result> block is an attempted action');
+ok(&subs::coding_looks_like_action("[\n<tool_result></tool_result>\nLet me read..."),
+	'a final that opens with [ and a tool block is an attempted action');
 
 # --- the bound the panel reads ----------------------------------------------
 my $long = 'x' x 5000;

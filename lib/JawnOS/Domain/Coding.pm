@@ -584,15 +584,16 @@ sub coding_parse_action {
 sub coding_looks_like_action {
 	my ($text) = @_;
 	return 0 unless defined $text && length $text;
+	return 1 if $text =~ /^\s*[<\[]/;
 	return 1 if $text =~ /^\s*\{/;
 	return 1 if $text =~ /\{\s*"action"\s*:/;
-	# Some models answer in a tool-call XML block instead of the one JSON object
-	# this agent asks for. That is an attempted action, never a final answer, so
-	# the loop retries with the JSON instruction and fails loudly if it persists.
-	# Covers <result>, <tool_call>, <function_call>, <invoke>, <name>, and the
-	# Anthropic <antml:invoke> / <antml:parameter> / </output> shapes, opening or
-	# closing.
-	return 1 if $text =~ m{</?(?:[A-Za-z_]+:)?(?:invoke|result|tool_call|function_call|arguments|parameter|output|name)\b[^>]*>}i;
+	# Some models answer in a tool-call block instead of the one JSON object this
+	# agent asks for. That is an attempted action, never a final answer, so the
+	# loop retries with the JSON instruction and fails loudly if it persists.
+	# A final that opens with < or [ is already caught above; these catch a tag
+	# anywhere in the reply, including <tool_result>/<tool_use> and the Anthropic
+	# <antml:invoke> / </output> shapes.
+	return 1 if $text =~ m{</?(?:[A-Za-z_]+[.:])?(?:invoke|result|tool_call|tool_use|tool_result|function_call|arguments|parameter|output|name)\b[^>]*>}i;
 	return 0;
 }
 
