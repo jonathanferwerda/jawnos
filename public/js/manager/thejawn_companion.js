@@ -977,8 +977,9 @@ function thejawnCompanionConverse() {
 	}
 }
 function thejawnCompanionOpen() {
-	if (typeof assistantOpen == 'function') { assistantOpen(); return; }
+	if (typeof assistantOpen == 'function') { return assistantOpen(); }
 	if (typeof appWindowOpener == 'function') { appWindowOpener('help', Date.now(), { visible: 'yes' }); }
+	return null;
 }
 
 function thejawnCompanionArmDrag(el) {
@@ -1648,11 +1649,30 @@ function thejawnBubbleSend(text) {
 	thejawnBubbleAsk(said, seq);
 }
 
+/* The bubble is the Guide in brief: expanding it opens the same conversation in
+   the associate, seeded with the bubble's live thread and the staged write, so
+   the person does not have to repeat the question or re-stage the proposal. */
+function thejawnBubbleHandoff(panel) {
+	if (!panel || !panel.length || typeof panel.data != 'function') { return panel; }
+	panel.data('greeted', 1);
+	if (thejawnBubbleStore['staged']) { panel.data('staged', thejawnBubbleStore['staged']); }
+	if (thejawnBubbleStore['staged_alarm']) { panel.data('staged_alarm', thejawnBubbleStore['staged_alarm']); }
+	if (thejawnBubbleStore['turn']) { panel.data('turn', thejawnBubbleStore['turn']); }
+	return panel;
+}
+
 function thejawnBubbleOpen() {
 	thejawnBubbleAck('seen');
 	thejawnBubbleHide(true);
 	thejawnBubbleShownId = '';
-	thejawnCompanionOpen();
+	var panel = null;
+	if (typeof assistantOpenThread == 'function') {
+		panel = assistantOpenThread('thejawn_bubble', '', thejawnBubbleThread);
+	} else {
+		panel = thejawnCompanionOpen();
+	}
+	thejawnBubbleHandoff(panel);
+	if (panel && panel.length) { panel.find('.assistant_question').first().focus(); }
 }
 
 $(document).on('click', '.thejawn_bubble_open', function (e) {

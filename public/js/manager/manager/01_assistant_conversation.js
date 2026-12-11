@@ -681,6 +681,50 @@ function assistantOpenConversation(name, title, question) {
 	return panel;
 }
 
+// Open (or reuse) one named conversation and seed it from an in-memory thread.
+// The speech bubble keeps its own thread in the companion; expanding it must
+// become that same Guide conversation, not a fresh panel or the Help app. The
+// panel keeps the thread for its next turns, so a staged write and its yes carry
+// across the expansion.
+function assistantOpenThread(name, title, thread, question) {
+	name = name || 'thejawn_bubble';
+	thread = (thread || []).slice();
+	var existing = $('.assistant_view').filter(function () { return ($(this).attr('conversation') || '') === name; });
+	var panel = existing.length ? assistantOpenPanel(existing.first()) : assistantSpawn($('.assistant_view').first(), 1, name);
+	if (!panel.length) { return panel; }
+	var held = panel.data('thread') || [];
+	// The panel may already be the continuation of this conversation after an
+	// earlier expansion. Never overwrite more turns with an older bubble.
+	if (held.length && held.length >= thread.length) {
+		if (question) {
+			panel.find('.assistant_question').val(question);
+			if (typeof assistantGrowInput === 'function') { assistantGrowInput(panel.find('.assistant_question')); }
+			if (typeof assistantAsk === 'function') { assistantAsk(panel); }
+		}
+		return panel;
+	}
+	panel.data('greeted', 1).data('thread_loaded', 1);
+	panel.data('thread', thread);
+	if (title) { panel.data('title', title); assistantTitleShow(panel); }
+	panel.find('.assistant_chat_log').empty();
+	var log = assistantLog(panel);
+	var shown = 0;
+	thread.forEach(function (m) {
+		var role = m.role || 'user';
+		var content = String(m.content || '');
+		if (role === 'user') { assistantChatAdd(panel, 'user', content); shown++; }
+		else if (role === 'assistant' && content && !/^\s*\{/.test(content)) { assistantChatAdd(panel, 'guide', content); shown++; }
+	});
+	if (!shown) { assistantChatAdd(panel, 'step', 'Nothing was said here yet.'); }
+	log.scrollTop(log[0] ? log[0].scrollHeight : 0);
+	if (question) {
+		panel.find('.assistant_question').val(question);
+		if (typeof assistantGrowInput === 'function') { assistantGrowInput(panel.find('.assistant_question')); }
+		if (typeof assistantAsk === 'function') { assistantAsk(panel); }
+	}
+	return panel;
+}
+
 // A reload that remembers an associate open may find the layout's own shell
 // rather than a spawned panel. Fill that shell with the conversation's turns
 // before it is shown, so the window comes back as it was left.

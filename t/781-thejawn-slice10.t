@@ -47,6 +47,11 @@ like($companion, qr{url:\s*'/manager/help/act'}, 'the bubble runs the Guide acti
 unlike($companion, qr{url:\s*'/manager/help/ask'}, 'the bubble no longer stops at the prose answer');
 unlike($companion, qr/assistantAsk\(panel\)/, 'the bubble no longer sends through the associate panel');
 like($companion, qr/function thejawnBubbleOpen\s*\(/, 'the open icon path exists');
+like($converse, qr/function assistantOpenThread\s*\(/, 'the associate opens one conversation from an in-memory thread');
+like($companion, qr/function thejawnBubbleHandoff\s*\(/, 'the bubble has a handoff into the Guide');
+like($companion, qr/assistantOpenThread\('thejawn_bubble'/, 'the open icon hands the bubble thread to the same Guide conversation');
+like($companion, qr/panel\.data\('staged', thejawnBubbleStore\['staged'\]\)/, 'the expansion carries a staged write across');
+like($companion, qr/return assistantOpen\(\)/, 'the opener returns the panel the handoff seeds');
 unlike($companion, qr/thejawn_bubble_talk/, 'Tell me more is gone');
 like($manager_ep, qr/thejawn_bubble_input/, 'the bubble carries its input');
 like($manager_ep, qr/thejawn_bubble_chat/, 'the bubble carries the in-place chat');
