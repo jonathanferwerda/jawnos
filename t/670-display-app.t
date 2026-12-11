@@ -233,6 +233,10 @@ like($controller, qr/this_machine \? &subs::wallpaper_pick\(\) : &subs::wallpape
 
 like($misc6, qr/\$appts->\{'__specs'\}->\{'wallpaper'\} = eval \{ &subs::wallpaper_pick\(\) \};.*?if \(\(\$appts->\{'updateable'\}/s,
 	'the viewer attaches the pick before the nothing-new short-circuit');
+like($misc6, qr/if \(\$attach_wallpaper\) \{\s*\$appts->\{'__specs'\}->\{'wallpaper'\} = eval \{ &subs::wallpaper_pick\(\) \};/s,
+	'every pick is attached unconditionally there, shuffle included: its clock-bucket pick is stable for the timeout, so the one-second polls repeat the same picture');
+unlike($misc6, qr/\$wallpaper_setting ne 'shuffle'/,
+	'shuffle is not left out of the short-circuit, which blanked the backdrop on the first nothing-new pass after a full pass');
 my $timeshift_js = read_file("$repo/public/js/manager/manager/07_timeshift.js");
 like($timeshift_js, qr/Object\.assign\(\{\}, response\['__specs'\] \|\| \{\}, respons\['__specs'\]\)/,
 	'the nothing-new answer merges into the last specs so a missing picture is not wiped');

@@ -737,10 +737,11 @@ sub action_25183 {
 	# The Display pick belongs in every answer, including the nothing-new
 	# short-circuit below: that poll runs once a second and the client copies its
 	# __specs over the last full one, so a picture left out here was wiped a
-	# second after it appeared. A fixed pick and a theme's own wallpaper are
-	# resolved here; shuffle waits for the full pass so the centre view does not
-	# turn it into a one-second slideshow (its own timeout keeps it stable across
-	# those passes).
+	# second after it appeared. Shuffle is no exception: its pick is stable for
+	# the whole wallpaper_timeout window (a clock bucket, not a fresh draw per
+	# poll), so attaching it here paints the same picture on every short-circuit
+	# and the painter's same-picture check leaves the pixels alone - leaving it
+	# out instead blanked the backdrop on the first short-circuit after a full pass.
 	my $wallpaper_setting = &subs::misc_setting('wallpaper');
 	my $theme_wallpaper = '';
 	eval {
@@ -748,7 +749,7 @@ sub action_25183 {
 		$theme_wallpaper = ref $bundle eq 'HASH' ? ($bundle->{'wallpaper'} // '') : '';
 	};
 	my $attach_wallpaper = ( (defined $wallpaper_setting && length $wallpaper_setting) || length $theme_wallpaper ) ? 1 : 0;
-	if ($attach_wallpaper && (!defined $wallpaper_setting || $wallpaper_setting ne 'shuffle')) {
+	if ($attach_wallpaper) {
 		$appts->{'__specs'}->{'wallpaper'} = eval { &subs::wallpaper_pick() };
 	}
 	if (($appts->{'updateable'} || '') eq 'no') {
@@ -855,9 +856,8 @@ sub action_25183 {
 	# background_images toggle: an explicit pick, or the active theme's own
 	# wallpaper, is attached on every poll, so the next viewer pass paints the
 	# same picture the Display app (or a theme switch) just chose. With neither,
-	# the legacy draw and the desk's own paint are left alone. Shuffle is resolved
-	# on the full pass only; a fixed pick was already attached above, before the
-	# short-circuit.
+	# the legacy draw and the desk's own paint are left alone. The pick was
+	# already attached above, before the short-circuit; this only backstops it.
 	if ($attach_wallpaper && !defined $appts->{'__specs'}->{'wallpaper'}) {
 		$appts->{'__specs'}->{'wallpaper'} = eval { &subs::wallpaper_pick() };
 	}
