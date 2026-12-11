@@ -595,7 +595,7 @@ Each of the cast now has three environments of its own in
 2d walk and 3d look-around, the character bouncing through its own places.
 On the desktop his eyes follow the pointer; a rapid shake over him draws a moment of annoyance,
 and a window that opens or moves onto him sends him to a clear usual spot, otherwise to
-the nearest clear spot, or the quietest one when the desktop is full. The taskbar keeps its edge: he is never placed on the bar or its clock, search box and notification widget.
+the nearest clear spot, or the quietest one when the desktop is full. The taskbar keeps its edge: he is never placed on the bar or its clock, search box and notification widget, and the bars and menus stand above him, so an open start menu is never covered by his face.
 The figure rests hidden, geometry intact, and returns on every other pill.
 
 ### Slice 8 — he keeps himself informed, and occasionally speaks first

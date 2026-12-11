@@ -467,6 +467,15 @@ like($manager_ep, qr/guide_character_partial/, 'the shell resolves the chosen ch
 like($manager_ep, qr/setting\s*=>\s*'thejawn_companion'/, 'the shell reads the companion setting');
 like($manager_ep, qr/setting\s*=>\s*'thejawn_companion'\s*\}\)/, 'the shell reads the switch for this machine');
 like($manager_ep, qr/setting\s*=>\s*'thejawn_companion_size'\s*\}\)/, 'the shell reads the size for this machine');
+# the companion sits below the chrome: an open start menu and the taskbar paint
+# over him, so a menu's buttons are never covered by his face
+my ($companion_z) = $manager_ep =~ /<div id="thejawn_companion"[\s\S]*?z-index:\s*(\d+)/;
+my $shell_css = read_file("$root/public/css/manager.css");
+my ($menu_z) = $shell_css =~ /#start_menu\s*\{[\s\S]*?z-index:\s*(\d+)/;
+my ($taskbar_z) = $shell_css =~ /#taskbar\s*\{[\s\S]*?z-index:\s*(\d+)/;
+ok(defined $companion_z && defined $menu_z && defined $taskbar_z, 'the companion and chrome z-indexes are readable');
+cmp_ok($companion_z, '<', $menu_z, "the companion ($companion_z) sits below the start menu ($menu_z)");
+cmp_ok($companion_z, '<', $taskbar_z, "and below the taskbar ($taskbar_z)");
 like($manager_ep, qr/app\s*=>\s*'health'/, 'the companion setting lives under the health app');
 like($manager_ep, qr/data-on=/, 'the shell carries the on/off state for the script');
 like($manager_ep, qr/data-compact=/, 'the shell marks a phone for the smaller size map');
