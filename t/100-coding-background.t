@@ -72,6 +72,14 @@ is(&subs::coding_parse_action('I could not find that file.'), undef, 'prose is n
 is(&subs::coding_parse_action(''), undef, 'an empty answer is not an action');
 is(&subs::coding_parse_action('{"action":""}'), undef, 'an action without a verb is refused');
 
+ok(&subs::coding_looks_like_action('{"action":"agent","tasks":[{"task":'),
+	'a cut-off action object is recognised as an action attempt');
+ok(&subs::coding_looks_like_action('here: {"action":"read"'),
+	'an action key inside prose counts as an attempt');
+ok(!&subs::coding_looks_like_action('I could not find that file.'),
+	'plain prose is not an action attempt');
+ok(!&subs::coding_looks_like_action(''), 'an empty answer is not an action attempt');
+
 # --- the bound the panel reads ----------------------------------------------
 my $long = 'x' x 5000;
 my $view = &subs::coding_step_view($long);
@@ -200,6 +208,32 @@ sub run_fake_job {
 }
 like(source('lib/JawnOS/Domain/Coding.pm'), qr/The previous reply contained no JSON action/,
 	'the empty-turn retry is in the job');
+
+# A cut-off action object is retried once, and the fragment is never the answer.
+{
+	my $n = 0;
+	my ($state, $job, $calls) = run_fake_job(sub {
+		$n++;
+		return $n == 1
+			? ('{"action":"agent","tasks":[{"task":', undef)
+			: ('{"action":"done","text":"recovered"}', undef);
+	});
+	is($calls, 2, 'a truncated action is retried once');
+	is($state->{'state'}, 'finished', 'the retry finishes the run');
+	is($state->{'final'}, 'recovered', 'the truncated fragment is not the final answer');
+	ok($job->{'done'} && !$job->{'error'}, 'the job is finished cleanly');
+}
+{
+	my ($state, $job, $calls) = run_fake_job(sub {
+		return ('{"action":"agent","tasks":[{"task":', undef);
+	});
+	is($calls, 2, 'the retried turn is tried once, not forever');
+	is($state->{'state'}, 'failed', 'a still-truncated action fails the run');
+	like($state->{'error'} // '', qr/incomplete JSON action/, 'the fragment is reported as an error, not a final answer');
+	is($state->{'final'}, '', 'no truncated text reaches the panel as final');
+}
+like(source('lib/JawnOS/Domain/Coding.pm'), qr/incomplete JSON action/,
+	'the truncated-action guard is in the job');
 
 # --- the turn budget ---------------------------------------------------------
 {

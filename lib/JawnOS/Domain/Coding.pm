@@ -578,6 +578,17 @@ sub coding_parse_action {
 	return undef;
 }
 
+# A reply that was an attempted action but did not parse: it opens a JSON
+# object (possibly cut off by an output limit) or carries an `"action"` key.
+# Prose is not this, and prose is a final answer rather than a broken turn.
+sub coding_looks_like_action {
+	my ($text) = @_;
+	return 0 unless defined $text && length $text;
+	return 1 if $text =~ /^\s*\{/;
+	return 1 if $text =~ /\{\s*"action"\s*:/;
+	return 0;
+}
+
 sub coding_step_view {
 	my ($observation) = @_;
 	my $text = defined $observation ? "$observation" : '';
@@ -785,6 +796,7 @@ sub coding_run_subagent {
 			# it must not keep writing to the tree for a run nobody is watching.
 			die "the parent process is gone\n" if $parent && !kill(0, $parent);
 			my $empty_retry = 0;
+			my $parse_retry = 0;
 			my ($parts, $err) = &subs::ai_chat_parts_with_fallback(
 				$opt->{'model'}, $opt->{'fallback'},
 				[ { role => 'system', content => $system },
@@ -819,7 +831,29 @@ sub coding_run_subagent {
 				eval { $opt->{'on_delta'}->('text', $text) } if length $text;
 			}
 			my $act = &coding_parse_action($text);
-			unless ($act) { $record->{'final'} = &coding_unwrap_final($text); last; }
+			# A cut-off action is not the child's answer. Retry once without thinking
+			# so the fragment is never recorded as the final word.
+			if (!$act && !$parse_retry && &coding_looks_like_action($text)) {
+				$parse_retry = 1;
+				push @lines, 'INSTRUCTION: Your previous reply was not one complete JSON action object. Reply with exactly one complete action object, on one line, and nothing else.';
+				($parts, $err) = &subs::ai_chat_parts_with_fallback(
+					$opt->{'model'}, $opt->{'fallback'},
+					[ { role => 'system', content => $system },
+					  { role => 'user', content => join("\n", @lines) },
+					  { role => 'user', content => "Reply with the single next JSON action.\n\n" . &coding_time_line() } ],
+					'', 'coding_assistant'
+				);
+				$text = &subs::ai_parts_text($parts, 'text');
+				$reasoning = &subs::ai_parts_text($parts, 'reasoning');
+				$reasoning = $first_reasoning if !length $reasoning;
+				$act = &coding_parse_action($text) unless $err || !defined $text || !length $text;
+			}
+			unless ($act) {
+				die(($err || 'the model returned an incomplete JSON action') . "\n")
+					if &coding_looks_like_action($text);
+				$record->{'final'} = &coding_unwrap_final($text);
+				last;
+			}
 			my $verb = $act->{'action'} // '';
 			# say and done are the child's answer, not another tool step; that
 			# keeps its record to the work it actually did.
@@ -2012,6 +2046,7 @@ sub coding_run_job {
 				&coding_run_push($id, $conversation, $state);
 			};
 			my $empty_retry = 0;
+			my $parse_retry = 0;
 			$state->{'current'} = { state => 'thinking', at => &subs::rightNow() };
 			$state->{'updated'} = &subs::rightNow();
 			&coding_run_state_save($id, $state);
@@ -2055,7 +2090,35 @@ sub coding_run_job {
 				last;
 			}
 			my $action = &coding_parse_action($text);
-			unless ($action) { $final = $text; last; }
+			# A reply that is an attempted action but is cut off (a provider output
+			# limit, a dropped stream) is not a final answer. Retry once with thinking
+			# off and a terse instruction; if it still does not parse, record an error
+			# rather than saving the fragment as the run's answer.
+			if (!$action && !$parse_retry && &coding_looks_like_action($text)) {
+				$parse_retry = 1;
+				push @lines, 'INSTRUCTION: Your previous reply was not one complete JSON action object. Reply with exactly one complete action object, on one line, and nothing else.';
+				($parts, $err) = &subs::ai_chat_parts_with_fallback(
+					$model, $fallback,
+					[ { role => 'system', content => $system },
+					  { role => 'user', content => join("\n", @lines) },
+					  { role => 'user', content => "Reply with the single next JSON action.\n\n" . &coding_time_line() } ],
+					'', 'coding_assistant', { on_delta => $sink }
+				);
+				$text = &subs::ai_parts_text($parts, 'text');
+				$reasoning = &subs::ai_parts_text($parts, 'reasoning');
+				$reasoning = $first_reasoning if !length $reasoning;
+				$action = &coding_parse_action($text) unless $err || !defined $text || !length $text;
+			}
+			unless ($action) {
+				if (&coding_looks_like_action($text)) {
+					$error = $err || 'the model returned an incomplete JSON action';
+					my $failed = { action => { action => 'error' }, observation => $error };
+					$failed->{'reasoning'} = &coding_reasoning_view($reasoning) if length $reasoning;
+					push @steps, $failed;
+				}
+				else { $final = $text; }
+				last;
+			}
 			# A Stop pressed while the model was thinking must not be erased by
 			# the save at the foot of this turn.
 			my $before = &coding_run_state_load($id);
