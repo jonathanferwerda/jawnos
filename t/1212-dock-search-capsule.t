@@ -1,10 +1,10 @@
-# tests-for: public/js/manager/keyboard.js public/js/manager/keyboard/01_side_dock.js public/js/manager/shell_layout.js public/js/manager/taskbar.js public/js/manager/taskbar/01_inputs.js public/js/manager/soft_keyboard/04_eval_text.js public/css/manager.css templates/pseudonyms.html.ep perl/help/topics_features.pl
+# tests-for: public/js/manager/keyboard.js public/js/manager/keyboard/01_side_dock.js public/js/manager/shell_layout.js public/js/manager/taskbar.js public/js/manager/taskbar/01_inputs.js public/js/manager/soft_keyboard/04_eval_text.js public/js/manager/manager/04_search.js public/css/manager.css templates/pseudonyms.html.ep perl/help/topics_features.pl
 # covers:    on a phone or tablet the search that lives in a row dock is a small
 #            floating pill instead of an always-open input. The pill stays in
 #            reach while the icons tuck, opens the full search row and its
 #            keyboard on a tap, and collapses back when the field is left, the
-#            person taps away or the keyboard is put away. A desk keeps the
-#            inline row it had.
+#            person taps away, the keyboard is put away or a result is chosen.
+#            A desk keeps the inline row it had.
 
 use strict;
 use warnings;
@@ -22,6 +22,7 @@ my $shell_js  = read_file("$root/public/js/manager/shell_layout.js");
 my $bar_js    = read_file("$root/public/js/manager/taskbar.js");
 my $input_js  = read_file("$root/public/js/manager/taskbar/01_inputs.js");
 my $kb_js     = read_file("$root/public/js/manager/soft_keyboard/04_eval_text.js");
+my $search_js = read_file("$root/public/js/manager/manager/04_search.js");
 my $css       = read_file("$root/public/css/manager.css");
 my $template  = read_file("$root/templates/pseudonyms.html.ep");
 my $help      = read_file("$root/perl/help/topics_features.pl");
@@ -96,8 +97,26 @@ like($input_js, qr/vv\.height < window\.innerHeight - 120/,
 	'the shrink is measured against the layout height');
 like($input_js, qr/if \(jawnosSearchCapsuleKbDown && Math\.abs\(vv\.width - jawnosSearchCapsuleKbWidth\) < 2\) \{[\s\S]*?jawnosSearchCapsuleOpen\(0\);/,
 	'the viewport growing back at the same width collapses the row');
-like($help, qr/putting the keyboard away collapses the row back to the pill/,
-	'the dock topic records the keyboard put-away');
+like($help, qr/putting the keyboard away or choosing a result collapses the row back to the pill/,
+	'the dock topic records the keyboard put-away and the chosen result');
+
+# --- choosing a result collapses the row and tucks the dock -----------------
+# A tap on a result neither blurred the field nor moved the shared pointer
+# (the recorder keeps only real mousemoves), so the opener's idle-interval
+# hider read the finger as still on the dock and the pill row stayed open
+# over the window it had just opened.
+my ($search_open) = $search_js =~ /function jawnosSearchOpen\(app\) \{(.*?)\n\}/s;
+ok(defined $search_open && length $search_open, 'the search opener is found');
+like($search_open, qr/jawnosSearchCapsuleOpen\(0\)/,
+	'choosing a result collapses the pill row');
+like($search_open, qr/jawnosSideSearchVisible\(\) && typeof jawnosSideSearchShow == 'function'\) \{ jawnosSideSearchShow\(0\);/,
+	'and puts a side dock panel away with it');
+like($search_open, qr/mouse_position_set\(\$\(window\)\.width\(\) \/ 2, \$\(window\)\.height\(\) \/ 2\)/,
+	'the shared pointer is moved off the dock, as a background tap moves it');
+like($search_open, qr/pseudonymHomeHider\(1\)/,
+	'and the dock tucks outright instead of waiting out the idle interval');
+unlike($search_open, qr/pseudonymHomeHider\(pseudonymHIntervals\)/,
+	'the touch path the idle ask could never satisfy is gone');
 
 # --- the markup and the styling --------------------------------------------
 like($template, qr/<button type="button" id="search_capsule"/,

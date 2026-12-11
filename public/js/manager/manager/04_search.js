@@ -494,7 +494,18 @@ function jawnosSearchOpen(app) {
 	jawnosSearchRecordClick(app);
 	$('#search_results').hide();
 	$('#start_menu').hide();
-	if (typeof pseudonymHomeHider == 'function') { pseudonymHomeHider(pseudonymHIntervals); }
+	// Choosing a result leaves the search, so the opened row collapses and
+	// the dock tucks. A tap does not blur the field or move the shared
+	// pointer the way leaving with a mouse does - the recorder keeps only
+	// real mousemoves - so the hider would read the finger as still resting
+	// on the dock (its last point) and push the tuck back, and the pill row
+	// would sit open over the new window. Move the shared pointer to the
+	// middle of the glass, as a background tap moves it to the tap, and ask
+	// for the tuck outright.
+	if (typeof jawnosSearchCapsuleOpen == 'function') { jawnosSearchCapsuleOpen(0); }
+	if (typeof jawnosSideSearchVisible == 'function' && jawnosSideSearchVisible() && typeof jawnosSideSearchShow == 'function') { jawnosSideSearchShow(0); }
+	if (typeof mouse_position_set == 'function') { mouse_position_set($(window).width() / 2, $(window).height() / 2); }
+	if (typeof pseudonymHomeHider == 'function') { pseudonymHomeHider(1); }
 	// Display is not an appointment: its window comes from its own opener, so
 	// route it there instead of falling through to the centre view wrapper
 	if (app == 'display') {
