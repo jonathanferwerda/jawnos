@@ -943,11 +943,11 @@ var healthDetailHead = {
 	viewBox: '0 0 220 270',
 	art: function(view, profile) { return healthDetailHeadArt(view, profile); },
 	parts: [
-		healthDetailPart('scalp', 'Scalp', 'head', null, 110, 58, 56, 34),
+		healthDetailPart('scalp', 'Scalp', 'head', null, 110, 58, 56, 34, 'brain'),
 		healthDetailPart('face', 'Face', 'face', ['front'], 110, 120, 52, 44),
 		healthDetailPart('neck', 'Neck', 'neck', null, 110, 218, 30, 28),
 		healthDetailPart('nape', 'Nape', 'neck', ['back'], 110, 184, 38, 24),
-		healthDetailPart('forehead', 'Forehead', 'head', ['front'], 110, 54, 44, 20),
+		healthDetailPart('forehead', 'Forehead', 'head', ['front'], 110, 54, 44, 20, 'brain'),
 		healthDetailPart('temple_left', 'Left temple', 'head', ['front'], 62, 90, 14, 22),
 		healthDetailPart('temple_right', 'Right temple', 'head', ['front'], 158, 90, 14, 22),
 		healthDetailPart('hair', 'Hair', 'head', null, 110, 30, 52, 16),
@@ -971,7 +971,7 @@ var healthDetailHead = {
 		healthDetailPart('cheek_right', 'Right cheek', 'face', ['front'], 148, 130, 14, 9),
 		healthDetailPart('throat', 'Throat', 'throat', ['front'], 110, 212, 20, 20),
 		healthDetailPart('adam_apple', "Adam's apple", 'throat', ['front'], 110, 206, 9, 11),
-		healthDetailPart('mind', 'Mind', 'mind', null, 110, 20, 42, 10)
+		healthDetailPart('mind', 'Mind', 'mind', null, 110, 20, 42, 10, 'brain')
 	]
 };
 
@@ -989,13 +989,13 @@ var healthDetailTorsoFront = {
 			+ '<circle class="health_feature_line" cx="110" cy="232" r="4"></circle>';
 	},
 	parts: [
-		healthDetailPart('chest', 'Chest', 'chest', null, 110, 96, 62, 48),
-		healthDetailPart('stomach', 'Stomach', 'stomach', null, 110, 174, 54, 38),
-		healthDetailPart('abdomen', 'Abdomen', 'abdomen', null, 110, 244, 44, 34),
+		healthDetailPart('chest', 'Chest', 'chest', null, 110, 96, 62, 48, 'inside_chest'),
+		healthDetailPart('stomach', 'Stomach', 'stomach', null, 110, 174, 54, 38, 'inside_belly'),
+		healthDetailPart('abdomen', 'Abdomen', 'abdomen', null, 110, 244, 44, 34, 'inside_belly'),
 		healthDetailPart('collarbone_left', 'Left collarbone', 'chest', null, 78, 60, 28, 8),
 		healthDetailPart('collarbone_right', 'Right collarbone', 'chest', null, 142, 60, 28, 8),
-		healthDetailPart('rib_left', 'Left ribs', 'chest', null, 78, 106, 16, 38),
-		healthDetailPart('rib_right', 'Right ribs', 'chest', null, 142, 106, 16, 38),
+		healthDetailPart('rib_left', 'Left ribs', 'chest', null, 78, 106, 16, 38, 'inside_chest'),
+		healthDetailPart('rib_right', 'Right ribs', 'chest', null, 142, 106, 16, 38, 'inside_chest'),
 		healthDetailPart('sternum', 'Sternum', 'chest', null, 110, 88, 11, 38),
 		healthDetailPart('waist_left', 'Left side of waist', 'abdomen', null, 62, 206, 14, 24),
 		healthDetailPart('waist_right', 'Right side of waist', 'abdomen', null, 158, 206, 14, 24),
@@ -1015,8 +1015,8 @@ var healthDetailTorsoBack = {
 			+ '<path class="health_feature_line" d="M 156 64 Q 140 80 132 110"></path>';
 	},
 	parts: [
-		healthDetailPart('upper_back', 'Upper back', 'upper_back', null, 110, 104, 64, 52),
-		healthDetailPart('lower_back', 'Lower back', 'lower_back', null, 110, 210, 52, 46),
+		healthDetailPart('upper_back', 'Upper back', 'upper_back', null, 110, 104, 64, 52, 'inside_chest'),
+		healthDetailPart('lower_back', 'Lower back', 'lower_back', null, 110, 210, 52, 46, 'inside_belly'),
 		healthDetailPart('shoulder_blade_left', 'Left shoulder blade', 'upper_back', null, 78, 92, 22, 30),
 		healthDetailPart('shoulder_blade_right', 'Right shoulder blade', 'upper_back', null, 142, 92, 22, 30),
 		healthDetailPart('spine', 'Spine', 'lower_back', null, 110, 160, 7, 86)
@@ -1040,8 +1040,8 @@ var healthDetailPelvis = {
 		return s;
 	},
 	parts: [
-		healthDetailPart('pelvis', 'Pelvis', 'pelvis', ['front'], 110, 78, 52, 40),
-		healthDetailPart('sacrum', 'Sacrum', 'pelvis', ['back'], 110, 82, 34, 38),
+		healthDetailPart('pelvis', 'Pelvis', 'pelvis', ['front'], 110, 78, 52, 40, 'inside_pelvis'),
+		healthDetailPart('sacrum', 'Sacrum', 'pelvis', ['back'], 110, 82, 34, 38, 'inside_pelvis'),
 		healthDetailPart('hip_left', 'Left hip', 'hip_left', null, 56, 116, 26, 32),
 		healthDetailPart('hip_right', 'Right hip', 'hip_right', null, 164, 116, 26, 32),
 		healthDetailPart('buttock_left', 'Left buttock', 'buttocks', ['back'], 82, 132, 32, 40),
@@ -1412,6 +1412,157 @@ function healthDetailNose() {
 	};
 }
 
+// ---- inside the body -------------------------------------------------------
+// The organs a person can name, in four cut-away views. They are not points on
+// the outline, so they are reached from the picker or by opening the part they
+// sit in (the scalp, the chest, the belly, the pelvis).
+
+function healthDetailBrain() {
+	return {
+		id: 'brain',
+		label: 'Brain',
+		parent: 'head',
+		viewBox: '0 0 280 280',
+		art: function() {
+			return '<path class="health_figure" d="M 206 26 C 244 44 254 88 244 122 L 236 138 L 244 150 C 248 164 240 176 226 178 L 214 180 L 208 204 L 96 204 C 62 180 48 128 62 88 C 82 40 158 10 206 26 Z"></path>'
+				+ '<path style="fill:#f4ead2;stroke:#b9a98a;stroke-width:2" d="M 206 40 C 236 56 244 92 234 120 L 224 136 L 210 142 L 96 142 C 72 122 66 88 78 68 C 96 38 158 26 206 40 Z"></path>'
+				+ '<circle cx="218" cy="108" r="5" style="fill:#2a3a33"></circle>'
+				+ '<path style="fill:none;stroke:#2a3a33;stroke-width:2;stroke-linecap:round" d="M 242 136 L 250 146 L 238 150"></path>'
+				+ '<path style="fill:none;stroke:#2a3a33;stroke-width:2;stroke-linecap:round" d="M 218 164 Q 228 168 236 162"></path>'
+				+ '<path style="fill:#e8a3ad;stroke:#a94f5b;stroke-width:2" d="M 200 48 C 226 64 230 96 218 118 C 206 138 176 144 148 144 C 118 144 96 136 90 118 C 82 96 92 72 114 58 C 140 42 176 38 200 48 Z"></path>'
+				+ '<path style="fill:#d98f9b;stroke:#a94f5b;stroke-width:2" d="M 94 124 C 112 120 126 130 128 146 C 130 164 116 176 98 174 C 80 172 72 158 76 144 C 78 132 84 126 94 124 Z"></path>'
+				+ '<path style="fill:#d98f9b;stroke:#a94f5b;stroke-width:2" d="M 150 144 C 156 166 154 188 148 208 L 132 208 C 138 186 140 166 136 144 Z"></path>'
+				+ '<path style="fill:none;stroke:#a94f5b;stroke-width:1.4;opacity:0.8" d="M 120 66 Q 140 78 132 96"></path>'
+				+ '<path style="fill:none;stroke:#a94f5b;stroke-width:1.4;opacity:0.8" d="M 150 54 Q 168 68 160 88"></path>'
+				+ '<path style="fill:none;stroke:#a94f5b;stroke-width:1.4;opacity:0.8" d="M 180 60 Q 196 76 188 96"></path>'
+				+ '<path style="fill:none;stroke:#a94f5b;stroke-width:1.4;opacity:0.8" d="M 110 96 Q 130 108 122 126"></path>'
+				+ '<path style="fill:none;stroke:#a94f5b;stroke-width:1.4;opacity:0.8" d="M 156 100 Q 174 112 166 130"></path>'
+				+ '<path style="fill:none;stroke:#a94f5b;stroke-width:1.4;opacity:0.8" d="M 196 96 Q 210 112 202 128"></path>'
+				+ '<path style="fill:none;stroke:#2a3a33;stroke-width:1.6;opacity:0.5" d="M 160 50 Q 156 80 166 104"></path>'
+				+ '<path style="fill:none;stroke:#2a3a33;stroke-width:1.6;opacity:0.5" d="M 110 110 Q 150 124 196 116"></path>'
+				+ '<path style="fill:none;stroke:#2a3a33;stroke-width:1.6;opacity:0.5" d="M 112 66 Q 104 90 110 116"></path>'
+				+ '<path style="fill:none;stroke:#2a3a33;stroke-width:4;stroke-linecap:round" d="M 140 208 L 140 240"></path>';
+		},
+		parts: [
+			healthDetailPart('skull', 'Skull', 'head', null, 160, 100, 84, 80),
+			healthDetailPart('cerebrum', 'Cerebrum', 'head', null, 160, 96, 70, 54),
+			healthDetailPart('frontal_lobe', 'Frontal lobe', 'head', null, 196, 76, 32, 26),
+			healthDetailPart('parietal_lobe', 'Parietal lobe', 'head', null, 146, 66, 32, 24),
+			healthDetailPart('temporal_lobe', 'Temporal lobe', 'head', null, 176, 124, 32, 18),
+			healthDetailPart('occipital_lobe', 'Occipital lobe', 'head', null, 108, 96, 26, 30),
+			healthDetailPart('cerebellum', 'Cerebellum', 'head', null, 100, 150, 28, 24),
+			healthDetailPart('brainstem', 'Brainstem', 'head', null, 142, 180, 12, 30),
+			healthDetailPart('pituitary', 'Pituitary gland', 'head', null, 150, 146, 7, 7),
+			healthDetailPart('spinal_cord', 'Spinal cord', 'neck', null, 140, 224, 8, 20)
+		]
+	};
+}
+
+function healthDetailInsideChest() {
+	return {
+		id: 'inside_chest',
+		label: 'Heart and lungs',
+		parent: 'torso_front',
+		viewBox: '0 0 300 300',
+		art: function() {
+			return '<path class="health_figure" d="M 150 16 C 220 16 264 60 264 132 C 264 204 232 262 150 284 C 68 262 36 204 36 132 C 36 60 80 16 150 16 Z"></path>'
+				+ '<path style="fill:none;stroke:#c9b8a0;stroke-width:5;stroke-linecap:round" d="M 66 78 Q 80 150 74 220"></path>'
+				+ '<path style="fill:none;stroke:#c9b8a0;stroke-width:5;stroke-linecap:round" d="M 234 78 Q 220 150 226 220"></path>'
+				+ '<path style="fill:none;stroke:#d8c8b0;stroke-width:3" d="M 58 100 Q 100 116 140 108"></path>'
+				+ '<path style="fill:none;stroke:#d8c8b0;stroke-width:3" d="M 242 100 Q 200 116 160 108"></path>'
+				+ '<path style="fill:none;stroke:#d8c8b0;stroke-width:3" d="M 52 138 Q 96 154 140 146"></path>'
+				+ '<path style="fill:none;stroke:#d8c8b0;stroke-width:3" d="M 248 138 Q 204 154 160 146"></path>'
+				+ '<path style="fill:none;stroke:#d8c8b0;stroke-width:3" d="M 56 176 Q 98 192 140 184"></path>'
+				+ '<path style="fill:none;stroke:#d8c8b0;stroke-width:3" d="M 244 176 Q 202 192 160 184"></path>'
+				+ '<path style="fill:#e9a7b4;stroke:#a94f5b;stroke-width:2" d="M 86 78 C 62 88 56 132 66 184 C 72 212 94 220 106 212 C 118 204 120 176 118 138 C 116 100 106 82 86 78 Z"></path>'
+				+ '<path style="fill:#e9a7b4;stroke:#a94f5b;stroke-width:2" d="M 214 78 C 238 88 244 132 234 184 C 228 212 206 220 194 212 C 182 204 180 176 182 138 C 184 100 194 82 214 78 Z"></path>'
+				+ '<path style="fill:none;stroke:#e6c9b5;stroke-width:14;stroke-linecap:round" d="M 150 36 L 150 100"></path>'
+				+ '<path style="fill:none;stroke:#e6c9b5;stroke-width:9;stroke-linecap:round" d="M 150 100 L 108 128"></path>'
+				+ '<path style="fill:none;stroke:#e6c9b5;stroke-width:9;stroke-linecap:round" d="M 150 100 L 192 128"></path>'
+				+ '<path style="fill:none;stroke:#d8b79a;stroke-width:7;stroke-linecap:round" d="M 166 44 L 166 120"></path>'
+				+ '<path style="fill:none;stroke:#c94f5a;stroke-width:8;stroke-linecap:round" d="M 128 196 Q 112 160 128 132 Q 144 112 172 120"></path>'
+				+ '<path style="fill:#c94f5a;stroke:#8f2f39;stroke-width:2" d="M 146 164 C 140 150 120 150 116 166 C 112 184 136 200 148 208 C 160 200 184 184 180 166 C 176 150 156 150 150 164 Z"></path>'
+				+ '<path style="fill:#e0a98c;stroke:#a94f5b;stroke-width:2" d="M 62 226 Q 150 200 238 226 Q 150 250 62 226 Z"></path>';
+		},
+		parts: [
+			healthDetailPart('chest_cavity', 'Chest cavity', 'chest', null, 150, 150, 108, 120),
+			healthDetailPart('left_lung', 'Left lung', 'chest', null, 92, 146, 34, 68),
+			healthDetailPart('right_lung', 'Right lung', 'chest', null, 208, 146, 34, 68),
+			healthDetailPart('heart', 'Heart', 'chest', null, 148, 178, 34, 34),
+			healthDetailPart('diaphragm', 'Diaphragm', 'chest', null, 150, 230, 78, 16),
+			healthDetailPart('rib_left', 'Left ribs', 'chest', null, 66, 150, 14, 72),
+			healthDetailPart('rib_right', 'Right ribs', 'chest', null, 234, 150, 14, 72),
+			healthDetailPart('trachea', 'Trachea (windpipe)', 'chest', null, 150, 70, 12, 40),
+			healthDetailPart('bronchi', 'Bronchi', 'chest', null, 150, 112, 28, 12),
+			healthDetailPart('aorta', 'Aorta', 'chest', null, 126, 160, 12, 34),
+			healthDetailPart('esophagus', 'Esophagus', 'chest', null, 166, 86, 8, 38)
+		]
+	};
+}
+
+function healthDetailInsideBelly() {
+	return {
+		id: 'inside_belly',
+		label: 'Stomach and gut',
+		parent: 'torso_front',
+		viewBox: '0 0 320 340',
+		art: function() {
+			return '<path class="health_figure" d="M 160 14 C 240 14 288 60 288 150 C 288 242 246 312 160 332 C 74 312 32 242 32 150 C 32 60 80 14 160 14 Z"></path>'
+				+ '<path style="fill:none;stroke:#c98a6a;stroke-width:18;stroke-linecap:round;stroke-linejoin:round" d="M 96 92 L 224 92 Q 248 110 240 160 L 240 220 Q 232 258 184 268 L 136 268 Q 88 258 80 220 L 80 160 Q 72 110 96 92 Z"></path>'
+				+ '<path style="fill:none;stroke:#e8a3ad;stroke-width:12;stroke-linecap:round" d="M 120 130 Q 160 110 196 132 Q 220 150 196 170 Q 160 190 124 170 Q 100 150 120 130"></path>'
+				+ '<path style="fill:none;stroke:#e8a3ad;stroke-width:12;stroke-linecap:round" d="M 124 196 Q 160 176 196 198 Q 220 216 196 236 Q 160 256 124 236 Q 100 216 124 196"></path>'
+				+ '<path style="fill:#8a4b3a;stroke:#5d3026;stroke-width:2" d="M 96 70 C 140 60 176 72 184 100 C 190 122 172 140 140 142 C 110 144 84 132 78 108 C 74 90 82 74 96 70 Z"></path>'
+				+ '<ellipse style="fill:#7aa86a;stroke:#4f7a44;stroke-width:1.5" cx="122" cy="146" rx="9" ry="13"></ellipse>'
+				+ '<path style="fill:#e79aa8;stroke:#a94f5b;stroke-width:2" d="M 210 80 C 236 84 246 110 238 136 C 230 160 206 170 190 160 C 176 150 180 132 190 118 C 198 106 200 92 210 80 Z"></path>'
+				+ '<ellipse style="fill:#9b7bb5;stroke:#6c4f8a;stroke-width:2" cx="248" cy="108" rx="15" ry="24"></ellipse>'
+				+ '<path style="fill:#e6c97a;stroke:#b89a45;stroke-width:1.5" d="M 170 128 Q 206 138 240 130 Q 244 142 238 148 Q 204 156 170 146 Z"></path>'
+				+ '<path style="fill:#b56b6b;stroke:#7d4141;stroke-width:2" d="M 92 170 C 78 178 76 204 88 218 C 96 226 110 222 112 208 C 114 194 108 174 92 170 Z"></path>'
+				+ '<path style="fill:#b56b6b;stroke:#7d4141;stroke-width:2" d="M 228 170 C 242 178 244 204 232 218 C 224 226 210 222 208 208 C 206 194 212 174 228 170 Z"></path>'
+				+ '<path style="fill:none;stroke:#c98a6a;stroke-width:8;stroke-linecap:round" d="M 104 250 L 112 278"></path>';
+		},
+		parts: [
+			healthDetailPart('abdominal_cavity', 'Abdominal cavity', 'abdomen', null, 160, 170, 122, 148),
+			healthDetailPart('large_intestine', 'Large intestine', 'abdomen', null, 160, 178, 86, 96),
+			healthDetailPart('small_intestine', 'Small intestine', 'abdomen', null, 160, 186, 46, 58),
+			healthDetailPart('stomach', 'Stomach', 'stomach', null, 216, 116, 28, 32),
+			healthDetailPart('liver', 'Liver', 'abdomen', null, 126, 102, 52, 36),
+			healthDetailPart('spleen', 'Spleen', 'abdomen', null, 248, 108, 16, 26),
+			healthDetailPart('pancreas', 'Pancreas', 'abdomen', null, 204, 138, 36, 12),
+			healthDetailPart('kidney_left', 'Left kidney', 'lower_back', null, 92, 194, 18, 28),
+			healthDetailPart('kidney_right', 'Right kidney', 'lower_back', null, 228, 194, 18, 28),
+			healthDetailPart('gallbladder', 'Gallbladder', 'abdomen', null, 122, 148, 10, 14),
+			healthDetailPart('appendix', 'Appendix', 'abdomen', null, 108, 264, 6, 16)
+		]
+	};
+}
+
+function healthDetailInsidePelvis() {
+	return {
+		id: 'inside_pelvis',
+		label: 'Bladder and lower organs',
+		parent: 'pelvis',
+		viewBox: '0 0 260 240',
+		art: function() {
+			return '<path style="fill:#f4ead2;stroke:#b9a98a;stroke-width:2" d="M 40 40 Q 130 18 220 40 L 214 120 Q 200 190 130 212 Q 60 190 46 120 Z"></path>'
+				+ '<path style="fill:#e6d6b8;stroke:#b9a98a;stroke-width:1.5" d="M 108 44 Q 130 36 152 44 L 150 78 Q 130 86 110 78 Z"></path>'
+				+ '<path style="fill:none;stroke:#b57a5a;stroke-width:18;stroke-linecap:round" d="M 130 64 L 130 128"></path>'
+				+ '<path style="fill:none;stroke:#e0b46a;stroke-width:6;stroke-linecap:round" d="M 92 62 Q 100 100 112 130"></path>'
+				+ '<path style="fill:none;stroke:#e0b46a;stroke-width:6;stroke-linecap:round" d="M 168 62 Q 160 100 148 130"></path>'
+				+ '<ellipse style="fill:#f0d98a;stroke:#b89a45;stroke-width:2" cx="130" cy="154" rx="30" ry="26"></ellipse>'
+				+ '<path style="fill:none;stroke:#b9a98a;stroke-width:8;stroke-linecap:round" d="M 98 194 Q 130 208 162 194"></path>';
+		},
+		parts: [
+			healthDetailPart('pelvic_cavity', 'Pelvic cavity', 'pelvis', null, 130, 112, 100, 92),
+			healthDetailPart('sacrum', 'Sacrum', 'pelvis', null, 130, 60, 26, 20),
+			healthDetailPart('rectum', 'Rectum', 'pelvis', null, 130, 96, 14, 40),
+			healthDetailPart('bladder', 'Bladder', 'pelvis', null, 130, 154, 32, 28),
+			healthDetailPart('ureter_left', 'Left ureter', 'pelvis', null, 102, 98, 8, 40),
+			healthDetailPart('ureter_right', 'Right ureter', 'pelvis', null, 158, 98, 8, 40),
+			healthDetailPart('pubic_bone', 'Pubic bone', 'pelvis', null, 130, 198, 34, 10)
+		]
+	};
+}
+
 var healthDetailRegions = {
 	head: healthDetailHead,
 	torso_front: healthDetailTorsoFront,
@@ -1430,7 +1581,11 @@ var healthDetailRegions = {
 	mouth: healthDetailMouth(),
 	ear_left: healthDetailEar(-1),
 	ear_right: healthDetailEar(1),
-	nose: healthDetailNose()
+	nose: healthDetailNose(),
+	brain: healthDetailBrain(),
+	inside_chest: healthDetailInsideChest(),
+	inside_belly: healthDetailInsideBelly(),
+	inside_pelvis: healthDetailInsidePelvis()
 };
 
 var healthDetailOrder = [
@@ -1442,6 +1597,12 @@ var healthDetailOrder = [
 // The head's close-up opens further into these; the picker lists them too.
 var healthDetailDeepOrder = [
 	'eye_left', 'eye_right', 'mouth', 'ear_left', 'ear_right', 'nose'
+];
+
+// The organs under the skin. They are not points on the outline, so the picker
+// lists them; the part they sit in also opens them.
+var healthDetailInsideOrder = [
+	'brain', 'inside_chest', 'inside_belly', 'inside_pelvis'
 ];
 
 // Every zone the whole body exposes opens a close-up. The server's zone list
@@ -1897,21 +2058,18 @@ function healthZoomRegionForView(regionId, view) {
 function healthZoomPickerInit(win) {
 	var sel = healthSelect(win, '#health_zoom_pick');
 	if (!sel.length || sel.data('health_built')) { return; }
+	var group = function(label, order) {
+		var out = '<optgroup label="' + healthT(label) + '">';
+		for (var i = 0; i < order.length; i++) {
+			var r = healthDetailRegions[order[i]];
+			if (r) { out += '<option value="' + order[i] + '">' + healthT(r.label) + '</option>'; }
+		}
+		return out + '</optgroup>';
+	};
 	var html = '<option value="">' + healthT('Whole body') + '</option>';
-	html += '<optgroup label="' + healthT('Close-ups') + '">';
-	for (var i = 0; i < healthDetailOrder.length; i++) {
-		var id = healthDetailOrder[i];
-		var r = healthDetailRegions[id];
-		if (r) { html += '<option value="' + id + '">' + healthT(r.label) + '</option>'; }
-	}
-	html += '</optgroup>';
-	html += '<optgroup label="' + healthT('Deeper close-ups') + '">';
-	for (var j = 0; j < healthDetailDeepOrder.length; j++) {
-		var did = healthDetailDeepOrder[j];
-		var dr = healthDetailRegions[did];
-		if (dr) { html += '<option value="' + did + '">' + healthT(dr.label) + '</option>'; }
-	}
-	html += '</optgroup>';
+	html += group('Close-ups', healthDetailOrder);
+	html += group('Deeper close-ups', healthDetailDeepOrder);
+	html += group('Inside the body', healthDetailInsideOrder);
 	sel.html(html).data('health_built', 1);
 }
 

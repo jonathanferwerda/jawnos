@@ -280,6 +280,20 @@ foreach my $z (@detail_zones) {
 	ok($zone_has{$z}, "detail part zone $z is a real zone");
 }
 
+# The organs under the skin: four cut-away views, reached from the picker and
+# from the part they sit in.
+foreach my $rid (qw(brain inside_chest inside_belly inside_pelvis)) {
+	like($detail_src // '', qr/\b\Q$rid\E\s*:/, "$rid is an inside view");
+}
+foreach my $pid (qw(cerebrum cerebellum frontal_lobe spinal_cord heart left_lung right_lung trachea aorta diaphragm liver gallbladder pancreas spleen small_intestine large_intestine appendix kidney_left bladder rectum ureter_left pubic_bone)) {
+	like($js_source, qr/\b(?:part|healthDetailPart)\('\Q$pid\E'/, "the inside view has $pid");
+}
+like($js_source, qr/healthDetailInsideOrder/, 'the picker lists the inside views');
+like($js_source, qr/'inside_chest'\)/, 'the chest opens the chest inside');
+like($js_source, qr/'inside_belly'\)/, 'the belly opens the organs inside');
+like($js_source, qr/'inside_pelvis'\)/, 'the pelvis opens the organs inside');
+like($js_source, qr/'brain'\)/, 'the head opens the brain');
+
 # --- history animation and the now list ---------------------------------------
 my $history_js = slurp('public/js/manager/health_history.js');
 like($history_js, qr/function healthPillChanged\b/, 'the History pill installs the animation');
