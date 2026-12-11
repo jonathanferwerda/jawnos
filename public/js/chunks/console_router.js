@@ -643,3 +643,15 @@ function jawnosConsoleRun(payload) {
 	}
 	return false;
 }
+
+// This file is a swappable classic chunk, not core: the console is a developer
+// tool. It has no instance to bind, so the factory is empty; registering one is
+// what lets the host re-execute the file on a `chunks` refresh. Re-running the
+// script only reassigns these top-level vars and functions and replaces the
+// factory, so a re-registration is safe. The guard keeps the file runnable on
+// its own in the matrix harness, which has no chunk host.
+if (typeof jawnosChunkRegister === 'function') {
+	jawnosChunkRegister('console', {
+		mount: function () { return {}; }
+	});
+}

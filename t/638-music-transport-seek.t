@@ -1,4 +1,4 @@
-# tests-for: perl/gb/10_voice_actions_comms.pl lib/JawnOS/Controller/voice_music_extra.pm lib/JawnOS/Domain/CapabilityLang.pm lib/JawnOS/Domain/AgentTools.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Routes/voice_music_extra.pm perl/Music/09_remote_control.pl public/js/manager/websocket/00_console_router.js
+# tests-for: perl/gb/10_voice_actions_comms.pl lib/JawnOS/Controller/voice_music_extra.pm lib/JawnOS/Domain/CapabilityLang.pm lib/JawnOS/Domain/AgentTools.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Routes/voice_music_extra.pm perl/Music/09_remote_control.pl public/js/chunks/console_router.js
 # covers:    The Music transport can seek inside the current track. The app
 #            action declares `percent` beside `action` and accepts seek_percent;
 #            the controller validates 0..100 and calls the browser's existing
@@ -229,7 +229,7 @@ my (@transport_calls, @calls, @DEFS);
 
 # ---- the console router passes seek_time its time -------------------------
 {
-	my $router = read_file(root() . '/public/js/manager/websocket/00_console_router.js');
+	my $router = read_file(root() . '/public/js/chunks/console_router.js');
 	like($router, qr/action === 'seek_time'[\s\S]*?time: a\[1\]/,
 		'the console router builds { time } for seek_time');
 }

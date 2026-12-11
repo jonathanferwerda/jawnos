@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Manager/Part29.pm lib/JawnOS/Manager/Index.pm lib/JawnOS/Manager/Declarations.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Routes/manager_help.pm public/js/manager/help.js public/js/manager/help/03_pending.js public/js/manager/websocket/00_console_router.js templates/apps/help.html.ep
+# tests-for: lib/JawnOS/Manager/Part29.pm lib/JawnOS/Manager/Index.pm lib/JawnOS/Manager/Declarations.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Routes/manager_help.pm public/js/manager/help.js public/js/manager/help/03_pending.js public/js/chunks/console_router.js templates/apps/help.html.ep
 # covers:    The Guide's held-write card. A spoken app write is held in the
 #           machine-local cache until a person confirms it; the Guide window
 #           lists the live rows for this machine and lets the person press
@@ -170,7 +170,7 @@ like($pending_js, qr{/manager/help/pending}, 'the card reads the pending route')
 like($pending_js, qr{/manager/help/pending/confirm}, 'the card posts a confirm');
 like($pending_js, qr{/manager/help/pending/cancel}, 'the card posts a cancel');
 
-my $router = read_file("$root/public/js/manager/websocket/00_console_router.js");
+my $router = read_file("$root/public/js/chunks/console_router.js");
 like($router, qr/helpPendingReload/, 'the console router knows the reload command');
 
 my $help_js = read_file("$root/public/js/manager/help.js");

@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: lib/JawnOS/Domain/MachineVoice.pm perl/gb/11_voice_actions_system.pl lib/JawnOS/Routes/manager_device.pm lib/JawnOS/Controller/manager_device.pm lib/JawnOS/Routes/manager_embedded.pm lib/JawnOS/Controller/manager_embedded.pm lib/JawnOS/Routes/manager_folders2.pm lib/JawnOS/Controller/manager_folders2.pm lib/JawnOS/Routes/manager_security.pm lib/JawnOS/Controller/manager_security.pm lib/JawnOS/Routes/manager_misc2.pm lib/JawnOS/Controller/manager_misc2.pm lib/JawnOS/Routes/manager_configure2.pm lib/JawnOS/Controller/manager_configure2.pm lib/JawnOS/Controller/manager_misc14.pm perl/help/topics_devices.pl perl/help/topics_functions.pl public/js/manager/websocket/00_console_router.js
+# tests-for: lib/JawnOS/Domain/MachineVoice.pm perl/gb/11_voice_actions_system.pl lib/JawnOS/Routes/manager_device.pm lib/JawnOS/Controller/manager_device.pm lib/JawnOS/Routes/manager_embedded.pm lib/JawnOS/Controller/manager_embedded.pm lib/JawnOS/Routes/manager_folders2.pm lib/JawnOS/Controller/manager_folders2.pm lib/JawnOS/Routes/manager_security.pm lib/JawnOS/Controller/manager_security.pm lib/JawnOS/Routes/manager_misc2.pm lib/JawnOS/Controller/manager_misc2.pm lib/JawnOS/Routes/manager_configure2.pm lib/JawnOS/Controller/manager_configure2.pm lib/JawnOS/Controller/manager_misc14.pm perl/help/topics_devices.pl perl/help/topics_functions.pl public/js/chunks/console_router.js
 # covers:    The wave-3 machine resolver: the flashlight, the archive queue, a
 #           peer's room for a sync, a backup check, board presence, the keyboard
 #           sheet, the house lock, the internet, the last test report, the
@@ -215,7 +215,7 @@ for my $text ( @DECLINES ) {
 # ============================================================ the three gap fills
 # 178: the route names the console verb and the page has a handler for it.
 is($ROUTE{'post /manager/device/nfc_scan'}{'action'} // '', 'action_99752', 'NFC has a json route');
-my $router = read_file("$root/public/js/manager/websocket/00_console_router.js");
+my $router = read_file("$root/public/js/chunks/console_router.js");
 like($router, qr/^\s*nfcListen\s*:\s*function/m, 'the page has an NFC console handler');
 like($router, qr/nfcListener\(\)/, 'the handler starts the Web NFC reader');
 

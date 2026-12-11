@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Controller/js_misc.pm lib/JawnOS/Controller/manager_misc7.pm lib/JawnOS/Domain/Calendar.pm lib/JawnOS/Manager/Part08.pm lib/JawnOS/Manager/Part21.pm public/js/manager/websocket/00_console_router.js
+# tests-for: lib/JawnOS/Controller/js_misc.pm lib/JawnOS/Controller/manager_misc7.pm lib/JawnOS/Domain/Calendar.pm lib/JawnOS/Manager/Part08.pm lib/JawnOS/Manager/Part21.pm public/js/chunks/console_router.js
 # covers:    source=ws is the headless/automation read.
 
 use strict;
@@ -26,7 +26,7 @@ like($route, qr/source => \$c->param\('source'\)/,
 	'the centre view hands its source to the grabber');
 like($route, qr/console_command\('appointmentGrabberIfVisible'/,
 	'a hidden tab is sent the visible-only command');
-my $router = read_file("$root/public/js/manager/websocket/00_console_router.js");
+my $router = read_file("$root/public/js/chunks/console_router.js");
 like($router, qr/appointmentGrabberIfVisible: function \(a\) \{\s*if \(!document\.hidden/,
 	'and that command refuses a hidden tab');
 like($part21, qr/broadcast => 'no'/,

@@ -1,4 +1,4 @@
-# tests-for: perl/gb/03_engines_and_tools.pl lib/JawnOS/Manager/Part28.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Domain/Ai.pm lib/JawnOS/Domain/VoiceFunnel.pm lib/JawnOS/Controller/manager_misc6.pm lib/JawnOS/Routes/manager_misc6.pm public/js/manager/camera.js templates/apps/camera.html.ep public/js/manager/windows/03_stack.js public/js/manager/websocket/00_console_router.js perl/help/topics_features.pl perl/help/topics_web.pl
+# tests-for: perl/gb/03_engines_and_tools.pl lib/JawnOS/Manager/Part28.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Domain/Ai.pm lib/JawnOS/Domain/VoiceFunnel.pm lib/JawnOS/Controller/manager_misc6.pm lib/JawnOS/Routes/manager_misc6.pm public/js/manager/camera.js templates/apps/camera.html.ep public/js/manager/windows/03_stack.js public/js/chunks/console_router.js perl/help/topics_features.pl perl/help/topics_web.pl
 # covers:    The camera and the window are reachable by the same funnel as the rest:
 #           camera photo/video are declared app actions that press the open Camera
 #           window's own buttons, close_app is the twin of open_app and runs the
@@ -123,7 +123,7 @@ like(help::app_action_lines('camera'), qr/"photo" \(write\)/, 'the camera prompt
 like(help::app_action_lines('camera'), qr/"video" \(write\)/, 'and video');
 
 # ------------------------------------------------------------ the browser side
-my $router = read_file('public/js/manager/websocket/00_console_router.js');
+my $router = read_file('public/js/chunks/console_router.js');
 like($router, qr/cameraAction:\s*function/, 'the console router knows the camera action');
 like($router, qr/appWindowCloser:\s*function/, 'and the window closer');
 like(read_file('public/js/manager/camera.js'), qr/function jawnCameraCommand/,

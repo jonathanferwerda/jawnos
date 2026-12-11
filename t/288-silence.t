@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Silence.pm lib/JawnOS/Controller/manager_silence.pm lib/JawnOS/Routes/manager_silence.pm lib/JawnOS/Routes.pm lib/JawnOS/Domain/Phone.pm lib/JawnOS/Manager/Part12.pm lib/JawnOS/Controller/manager_phone.pm lib/JawnOS/Manager/Part05.pm lib/JawnOS/Domain/Notify.pm lib/JawnOS/Domain/Say.pm lib/JawnOS/Domain/Clock.pm lib/JawnOS/Domain/Clock2.pm lib/JawnOS/Manager/Part02.pm lib/JawnOS/Manager/Part30.pm lib/JawnOS/Manager/Core1_tables_hooks.pm lib/JawnOS/Domain/Log.pm lib/JawnOS/Controller/manager_configure4.pm perl/hooks.pl perl/Music.pl perl/help/topics_configure.pl templates/configure/appointment_list.html.ep public/js/manager/silence.js public/js/manager/websocket/00_console_router.js perl/Reception.pl public/js/manager/manager/02_web_nfc.js perl/Alarm.pl scripts/silence_probe.pl lib/JawnOS/Manager/Part14.pm
+# tests-for: lib/JawnOS/Domain/Silence.pm lib/JawnOS/Controller/manager_silence.pm lib/JawnOS/Routes/manager_silence.pm lib/JawnOS/Routes.pm lib/JawnOS/Domain/Phone.pm lib/JawnOS/Manager/Part12.pm lib/JawnOS/Controller/manager_phone.pm lib/JawnOS/Manager/Part05.pm lib/JawnOS/Domain/Notify.pm lib/JawnOS/Domain/Say.pm lib/JawnOS/Domain/Clock.pm lib/JawnOS/Domain/Clock2.pm lib/JawnOS/Manager/Part02.pm lib/JawnOS/Manager/Part30.pm lib/JawnOS/Manager/Core1_tables_hooks.pm lib/JawnOS/Domain/Log.pm lib/JawnOS/Controller/manager_configure4.pm perl/hooks.pl perl/Music.pl perl/help/topics_configure.pl templates/configure/appointment_list.html.ep public/js/manager/silence.js public/js/chunks/console_router.js perl/Reception.pl public/js/manager/manager/02_web_nfc.js perl/Alarm.pl scripts/silence_probe.pl lib/JawnOS/Manager/Part14.pm
 # covers:    Silence: the house-wide state, the local mixer snapshot (with the IVR
 #            sinks kept audible), the appointment start/stop hook, the phone's
 #            forced receptionist route, the audio gates, and the browser guard.
@@ -957,7 +957,7 @@ like(source('perl/Music.pl'), qr/sound_muted_for\('media', 'music'\)/, 'the serv
 like(source('lib/JawnOS/Manager/Part02.pm'), qr/sub play_audio.*sound_muted_for\('media'\)/s, 'the audio player follows the level');
 like(source('perl/hooks.pl'), qr{'/manager/silence/peer'}, 'the peer door passes the session gate');
 like(source('lib/JawnOS/Manager/Part30.pm'), qr{'/manager/silence/peer'}, 'and the app gate');
-like(source('public/js/manager/websocket/00_console_router.js'), qr/jawnosSilence:/, 'the console push is routed');
+like(source('public/js/chunks/console_router.js'), qr/jawnosSilence:/, 'the console push is routed');
 my $js = source('public/js/manager/silence.js');
 like($js, qr/HTMLMediaElement\.prototype\.play/, 'the browser silences media at play');
 like($js, qr/MutationObserver/, 'and media that arrives later');

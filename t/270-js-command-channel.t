@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Render.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Controller/manager_misc13.pm public/js/manager/websocket/00_console_router.js public/js/manager/websocket/01_message_handler.js
+# tests-for: lib/JawnOS/Domain/Render.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Controller/manager_misc13.pm public/js/chunks/console_router.js public/js/manager/websocket/01_message_handler.js
 # covers:    An app's command/kill setting used to be sent as terminalJs to every
 #            open manager tab, so a saved setting was script. Only the shapes the
 #            house really uses survive the server validator (a click on a named
@@ -81,7 +81,7 @@ like($setter, qr/\$setting eq 'command' \|\| \$setting eq 'kill'/, 'the setter t
 like($setter, qr/!&subs::browser_command_valid\(\$value\)/, 'a script-shaped value must pass the validator');
 
 # --- the browser half: a twin validator, and a marked terminal --------------
-my $router = read_file("$root/public/js/manager/websocket/00_console_router.js");
+my $router = read_file("$root/public/js/chunks/console_router.js");
 like($router, qr/function jawnosBrowserCommandValid\(command\)/, 'the router has the JS twin of the validator');
 like($router, qr/browserCommand: function \(a\)/, 'the router names browserCommand');
 like($router, qr/!jawnosBrowserCommandValid\(command\)/, 'browserCommand validates before eval');

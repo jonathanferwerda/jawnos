@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/windows/03_stack.js public/js/manager/websocket/00_console_router.js public/js/manager/manager/05_start_menu.js public/js/manager/help.js
+# tests-for: public/js/manager/windows/03_stack.js public/js/chunks/console_router.js public/js/manager/manager/05_start_menu.js public/js/manager/help.js
 # covers:    Closing every window at once, and opening the start menu, from the
 #           console. jawnAppWindowsCloseAll() takes the open .wind set before the
 #           first press and closes each by its own close button, named by
@@ -24,7 +24,7 @@ sub source {
 }
 
 my $stack = source('public/js/manager/windows/03_stack.js');
-my $router = source('public/js/manager/websocket/00_console_router.js');
+my $router = source('public/js/chunks/console_router.js');
 my $menu = source('public/js/manager/manager/05_start_menu.js');
 
 # ---- close all -------------------------------------------------------------

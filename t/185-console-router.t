@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/websocket/00_console_router.js public/js/manager/websocket/01_message_handler.js public/js/manager/websocket.js perl/Websocket.pl lib/JawnOS/Manager/Part31.pm lib/JawnOS/Domain/Render.pm t/lib/console_router_matrix.js public/js/manager/windows/01_storage.js scripts/open_app.pl
+# tests-for: public/js/chunks/console_router.js public/js/manager/websocket/01_message_handler.js public/js/manager/websocket.js perl/Websocket.pl lib/JawnOS/Manager/Part31.pm lib/JawnOS/Domain/Render.pm t/lib/console_router_matrix.js public/js/manager/windows/01_storage.js scripts/open_app.pl
 # covers:    The console channel routes named commands and never evals a frame.
 
 use strict;
@@ -21,7 +21,7 @@ sub source {
 	return $text;
 }
 
-my $router = source('public/js/manager/websocket/00_console_router.js');
+my $router = source('public/js/chunks/console_router.js');
 like($router, qr/function jawnosConsoleRun\(payload\)/, 'the router exposes one entry point');
 like($router, qr/var jawnosConsoleCommands\s*=\s*\{/, 'commands are a name table');
 like($router, qr/Object\.prototype\.hasOwnProperty\.call\(jawnosConsoleCommands/, 'inherited names are not commands');
@@ -31,9 +31,23 @@ my $evals = () = $router =~ /\beval\s*\(/g;
 is($evals, 2, 'the router has exactly two evals (the marked terminal and the validated browser command)');
 like($router, qr/terminalJs:\s*function/, 'one eval is the explicit terminal command');
 like($router, qr/browserCommand:\s*function/, 'the other eval is the validator-gated browser command');
+like($router, qr/jawnosChunkRegister\('console',/, 'the router registers a swappable console chunk factory');
+
+# The console is a developer tool: its router is a chunk, outside the core
+# websocket split, so an edit there is a chunk revision, not a page refresh.
+my $ws_index = source('public/js/manager/websocket.js');
+like($ws_index, qr/\[\[js-split\]\]/, 'the websocket index keeps its split manifest');
+unlike($ws_index, qr/00_console_router\.js/, 'the console router is out of the core websocket split');
+ok(!-e "$root/public/js/manager/websocket/00_console_router.js", 'the router no longer lives in websocket/');
 
 my $handler = source('public/js/manager/websocket/01_message_handler.js');
-like($handler, qr/jawnosConsoleRun\(data\['console'\]\)/, 'the message handler routes the console frame');
+like($handler, qr/wsConsoleRun\(data\['console'\]\)/, 'the message handler routes the console frame through the lazy wrapper');
+unlike($handler, qr/jawnosConsoleRun\(data\['console'\]\)/, 'the message handler no longer calls the router directly');
+like($handler, qr/jawnosChunkMount\('console',\s*'\/js\/chunks\/console_router\.js'/,
+	'the lazy wrapper mounts the console router chunk by URL');
+like($handler, qr/window\.jawnos_page_parts && window\.jawnos_page_parts\.chunks/,
+	'the chunk version comes from jawnos_page_parts.chunks');
+like($handler, qr/wsConsoleQueue = \[\];/, 'a failed load drops the queued commands');
 unlike($handler, qr/eval\(data\[/, 'the frame is never evaluated');
 
 # The gallery_images frame and its sender were removed in v0.1.1114; the
@@ -94,7 +108,7 @@ if (!$node) {
 SKIP: {
 	skip 'node is not installed', 1 unless $node;
 	my $matrix = "$root/t/lib/console_router_matrix.js";
-	my $file = "$root/public/js/manager/websocket/00_console_router.js";
+	my $file = "$root/public/js/chunks/console_router.js";
 	my $out = `$node $matrix $file 2>&1`;
 	is($? >> 8, 0, 'the command matrix passes') or diag($out);
 }
@@ -103,7 +117,7 @@ SKIP: {
 # the router must decode it before jawnSmsMms, which stringifies the array.
 SKIP: {
 	skip 'node is not installed', 1 unless $node;
-	my $file = "$root/public/js/manager/websocket/00_console_router.js";
+	my $file = "$root/public/js/chunks/console_router.js";
 	my $js = <<'JS';
 const fs=require('fs'), vm=require('vm'), assert=require('assert');
 const code=fs.readFileSync(process.argv[1],'utf8');

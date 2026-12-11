@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Platform/Print.pm lib/JawnOS/Platform/Mdns.pm lib/JawnOS/Domain/Edt.pm lib/JawnOS/Domain/Printer2.pm lib/JawnOS/Domain/Scan.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part06.pm lib/JawnOS/Controller/manager_configure.pm lib/JawnOS/Controller/store_misc.pm lib/JawnOS/Controller/manager_market2.pm lib/JawnOS/Routes/manager_configure.pm lib/JawnOS/Routes/store_misc.pm lib/JawnOS/Routes/manager_market2.pm templates/configure/device_lister/body.html.ep public/js/manager/configure/01_update_controls.js public/js/manager/configure/02_remote_devices.js public/js/manager/market/01_tabs_and_receipts.js public/js/manager/websocket/00_console_router.js public/js/store.js public/js/store/register.js public/css/store.css perl/jobs.pl perl/President.pl
+# tests-for: lib/JawnOS/Platform/Print.pm lib/JawnOS/Platform/Mdns.pm lib/JawnOS/Domain/Edt.pm lib/JawnOS/Domain/Printer2.pm lib/JawnOS/Domain/Scan.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part06.pm lib/JawnOS/Controller/manager_configure.pm lib/JawnOS/Controller/store_misc.pm lib/JawnOS/Controller/manager_market2.pm lib/JawnOS/Routes/manager_configure.pm lib/JawnOS/Routes/store_misc.pm lib/JawnOS/Routes/manager_market2.pm templates/configure/device_lister/body.html.ep public/js/manager/configure/01_update_controls.js public/js/manager/configure/02_remote_devices.js public/js/manager/market/01_tabs_and_receipts.js public/js/chunks/console_router.js public/js/store.js public/js/store/register.js public/css/store.css perl/jobs.pl perl/President.pl
 # covers:    CUPS queue discovery (lpstat), network printer discovery (ippfind),
 #            the ADF status read, adding a queue (lpadmin), the print/PDF path,
 #            the Default printer's network choices, and the Dev/Market wiring.
@@ -630,7 +630,7 @@ like($market2, qr/sub action_52310\b/, 'with its action');
 my $receipt_js = read_file("$root/public/js/manager/market/01_tabs_and_receipts.js");
 like($receipt_js, qr/window\.marketReceiptAdf\s*=/, 'the Market window takes a feeder notice');
 like($receipt_js, qr{/manager/market/receipt/adf/claim}, 'through the one-claim route');
-like(read_file("$root/public/js/manager/websocket/00_console_router.js"), qr/marketReceiptAdf/,
+like(read_file("$root/public/js/chunks/console_router.js"), qr/marketReceiptAdf/,
 	'the console router dispatches it');
 
 # The receipt scan goes to the printer's own eSCL service when it offers one,

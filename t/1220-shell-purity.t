@@ -17,9 +17,9 @@
 #            app-namespace code identifier (musicToggle, music_data) is a
 #            boundary leak. Comments are stripped before the scan, so a comment
 #            that mentions a feature never trips the gate. %ALLOWED records the
-#            existing shell responsibilities the window manager, taskbar and
-#            console router genuinely own, each with a reason. Anything else
-#            fails naming its file:line:text.
+#            existing shell responsibilities the window manager and taskbar
+#            genuinely own, each with a reason. Anything else fails naming its
+#            file:line:text.
 
 use strict;
 use warnings;
@@ -139,13 +139,6 @@ my %ALLOWED = (
 	'public/js/manager/websocket.js' => [
 		[ qr/\A#network_panel_controller\z/, 'network panel visibility check' ],
 		[ qr/\Amusic(?:AppointmentWriter|_data)\z/, 'music state passes through the sync payload' ],
-	],
-	'public/js/manager/websocket/00_console_router.js' => [
-		[ qr/\Aassistant_content\z/, 'console router addresses the associate content pane' ],
-		[ qr/\A(?:music[A-Z][A-Za-z0-9_]*|studioRemote[A-Za-z0-9_]*|market[A-Z][A-Za-z0-9_]*|notesReload|notesCategoriesReload|travelViewer|foldersOpener)\z/, 'remote console dispatches to guarded feature handlers' ],
-		[ qr/\A#(?:notes_edit_view|gallery|music|music_padlock|security_private_padlock|folders)\z/, 'console router addresses feature DOM' ],
-		[ qr/\A#?embedded_ota_uploader_[a-z_]+\z/, 'console command table names the embedded OTA uploader ids' ],
-		[ qr/\A\.(?:sound|measures_pv)\z/, 'console router addresses feature DOM' ],
 	],
 	'public/js/manager/websocket/01_message_handler.js' => [
 		[ qr/\A(?:coding_run|coding_conversation|musicVolumeSet|musicVolumeSetLocal|musicVolumeApply|budgetLight)\z/, 'message handler passes feature state through (guarded)' ],

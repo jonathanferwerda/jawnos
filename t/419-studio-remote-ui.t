@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/studio/07_layout.js public/js/manager/websocket/00_console_router.js templates/studio/markup.html.ep templates/studio/style.html.ep
+# tests-for: public/js/manager/studio/07_layout.js public/js/chunks/console_router.js templates/studio/markup.html.ep templates/studio/style.html.ep
 # covers:    The Studio's remote-control UI - the top-bar machine picker, the
 #            "Controlling" badge, the 500 ms state poll, the target's bounded
 #            publish, the controller's command hooks and the console-router
@@ -18,7 +18,7 @@ my $root = abs_path("$FindBin::Bin/..");
 my $markup = read_file("$root/templates/studio/markup.html.ep");
 my $style  = read_file("$root/templates/studio/style.html.ep");
 my $layout = read_file("$root/public/js/manager/studio/07_layout.js");
-my $router = read_file("$root/public/js/manager/websocket/00_console_router.js");
+my $router = read_file("$root/public/js/chunks/console_router.js");
 
 # --- the top bar -------------------------------------------------------------
 like($markup, qr/id="studio_remote_machine"/, 'the top bar carries the machine picker');

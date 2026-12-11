@@ -1,4 +1,4 @@
-# tests-for: perl/gb/13_voice_actions_media.pl lib/JawnOS/Manager/Part29.pm lib/JawnOS/Manager/Part28.pm lib/JawnOS/Domain/VoiceFunnel.pm lib/JawnOS/Controller/manager_misc13.pm lib/JawnOS/Routes/manager_misc13.pm public/js/manager/marker.js public/js/manager/marker/05_ai_console.js public/js/manager/websocket/00_console_router.js
+# tests-for: perl/gb/13_voice_actions_media.pl lib/JawnOS/Manager/Part29.pm lib/JawnOS/Manager/Part28.pm lib/JawnOS/Domain/VoiceFunnel.pm lib/JawnOS/Controller/manager_misc13.pm lib/JawnOS/Routes/manager_misc13.pm public/js/manager/marker.js public/js/manager/marker/05_ai_console.js public/js/chunks/console_router.js
 # covers:    Marker's AI edit is reachable by the Guide and the voice. The server
 #           cannot read the canvas, so a new route asks the open Marker window to
 #           run its own edit: it names the change and the strength, and the page
@@ -145,7 +145,7 @@ like($part, qr/\.marker_ai_edit/, 'and presses the Edit with AI button');
 like($part, qr/document\.hidden/, 'and ignores a hidden tab');
 like(read_file('public/js/manager/marker.js'), qr/05_ai_console\.js/,
 	'the marker index names the new part');
-my $router = read_file('public/js/manager/websocket/00_console_router.js');
+my $router = read_file('public/js/chunks/console_router.js');
 like($router, qr/markerAction:\s*function/, 'the console router knows the marker action');
 like($router, qr/jawnMarkerCommand\(/, 'and calls the marker press');
 

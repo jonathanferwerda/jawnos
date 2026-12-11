@@ -81,7 +81,7 @@ like($topic, qr/Refresh/, 'and Refresh');
 like($topic, qr/follows the Clock as it changes/, 'the help says the list follows the Clock');
 
 # --- the view follows the Clock live -----------------------------------------
-my $router = read_file("$root/public/js/manager/websocket/00_console_router.js");
+my $router = read_file("$root/public/js/chunks/console_router.js");
 like($router, qr/jawnosClockRefresh: function \(a\) \{[\s\S]*?dispatchEvent\(new CustomEvent\('jawnos-clock-refresh'\)\)/,
 	'the console router turns a Clock refresh into a DOM event');
 like($js, qr/\$\(document\)\.on\('jawnos-clock-refresh'/,

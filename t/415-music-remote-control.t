@@ -1,4 +1,4 @@
-# tests-for: perl/Music/09_remote_control.pl perl/Music.pl perl/Music/05_library_and_queue.pl perl/Music/08_music_routes.pl lib/JawnOS/Controller/voice_music_extra.pm public/js/music.js public/js/manager/jp/01_watcher_webrtc.js public/js/manager/taskbar_sound.js public/js/manager/websocket/00_console_router.js templates/apps/music/music.html.ep templates/apps/music/remote.html.ep templates/apps/sound.html.ep templates/apps/video/script.html.ep public/css/music.css public/css/manager.css perl/help/topics_apps.pl
+# tests-for: perl/Music/09_remote_control.pl perl/Music.pl perl/Music/05_library_and_queue.pl perl/Music/08_music_routes.pl lib/JawnOS/Controller/voice_music_extra.pm public/js/music.js public/js/manager/jp/01_watcher_webrtc.js public/js/manager/taskbar_sound.js public/js/chunks/console_router.js templates/apps/music/music.html.ep templates/apps/music/remote.html.ep templates/apps/sound.html.ep templates/apps/video/script.html.ep public/css/music.css public/css/manager.css perl/help/topics_apps.pl
 # covers:    A Music window can become another machine's Music app, and the Sound
 #            taskbar widget can start and drive Music (locally or on a peer).
 #            The command crosses as a named console instruction, never as source;
@@ -22,7 +22,7 @@ my $queue_src = read_file("$root/perl/Music/05_library_and_queue.pl");
 my $music = read_file("$root/public/js/music.js");
 my $jp = read_file("$root/public/js/manager/jp/01_watcher_webrtc.js");
 my $taskbar = read_file("$root/public/js/manager/taskbar_sound.js");
-my $router = read_file("$root/public/js/manager/websocket/00_console_router.js");
+my $router = read_file("$root/public/js/chunks/console_router.js");
 my $music_tpl = read_file("$root/templates/apps/music/music.html.ep");
 my $remote_tpl = read_file("$root/templates/apps/music/remote.html.ep");
 my $video_tpl = read_file("$root/templates/apps/video/script.html.ep");

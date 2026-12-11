@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Ai.pm lib/JawnOS/Manager/Part28.pm public/js/manager/websocket/00_console_router.js
+# tests-for: lib/JawnOS/Domain/Ai.pm lib/JawnOS/Manager/Part28.pm public/js/chunks/console_router.js
 # covers:    the voice has a real branch for every remaining Guide verb, so the
 #           embedded device's controls are the only ceiling: schedule applies a
 #           pending schedule, discard drops a held write, and translate_page
@@ -57,7 +57,7 @@ package main;
 	like($ai, qr/translate_page/, 'and sends the page translator');
 	my $router = do {
 		local $/;
-		open my $fh, '<', "$FindBin::Bin/../public/js/manager/websocket/00_console_router.js" or die $!;
+		open my $fh, '<', "$FindBin::Bin/../public/js/chunks/console_router.js" or die $!;
 		<$fh>;
 	};
 	like($router, qr/jawnosTranslatePage: function/, 'the browser console routes the translator');

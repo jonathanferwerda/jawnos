@@ -1,4 +1,4 @@
-# tests-for: templates/start_menu/start_menu.html.ep public/js/manager/manager/05_start_menu.js public/js/manager/search.js public/js/manager/manager/08_handbook.js public/css/manager.css lib/JawnOS/Manager/Part11.pm perl/language.pl perl/help/topics_features.pl public/js/manager/taskbar.js perl/gb/02_labels_and_collectives.pl lib/JawnOS/Manager/Part05.pm public/js/manager/websocket/00_console_router.js
+# tests-for: templates/start_menu/start_menu.html.ep public/js/manager/manager/05_start_menu.js public/js/manager/search.js public/js/manager/manager/08_handbook.js public/css/manager.css lib/JawnOS/Manager/Part11.pm perl/language.pl perl/help/topics_features.pl public/js/manager/taskbar.js perl/gb/02_labels_and_collectives.pl lib/JawnOS/Manager/Part05.pm public/js/chunks/console_router.js
 # covers:    the running list lists open sessions only, Internet is the one web entry
 #            point, and every catalog-driven app label reads as a capitalised name
 
@@ -34,7 +34,7 @@ unlike($menu_js, qr/web_toggle/, 'the start menu no longer maps a Web icon');
 # A write lands while the menu is open: the writer says so, and the router asks
 # the menu to refetch a live page in place instead of only dropping its cache.
 my $part05 = read_file(root() . '/lib/JawnOS/Manager/Part05.pm');
-my $router = read_file(root() . '/public/js/manager/websocket/00_console_router.js');
+my $router = read_file(root() . '/public/js/chunks/console_router.js');
 like($part05, qr/console_command\('startMenuRefresh'\)/,
 	'an appointment write asks the start menu to refresh');
 like($router, qr/startMenuRefresh: function \(\) \{[\s\S]{0,220}startMenuLiveRefresh/,

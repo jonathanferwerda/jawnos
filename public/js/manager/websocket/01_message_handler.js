@@ -199,6 +199,54 @@ function jawnosHeaderApply(app, html, timestamp) {
 	return incoming_stamp;
 }
 
+// The console router lives in its own swappable chunk (public/js/chunks/
+// console_router.js): the console is a developer tool, so it must not sit in
+// this core bundle. The first command mounts the chunk; commands that arrive
+// while it loads wait in order. A failed load logs and drops its commands, so a
+// console instruction can never break the socket handler.
+var wsConsoleQueue = [];
+var wsConsoleLoading = false;
+
+function wsConsoleRun(payload) {
+	if (typeof jawnosConsoleRun === 'function') { return jawnosConsoleRun(payload); }
+	wsConsoleQueue.push(payload);
+	if (wsConsoleLoading) { return false; }
+	if (typeof jawnosChunkMount !== 'function') {
+		wsConsoleQueue = [];
+		try { console.error('console: chunk host is not loaded; dropped command', payload); } catch (e) { }
+		return false;
+	}
+	wsConsoleLoading = true;
+	var version = (window.jawnos_page_parts && window.jawnos_page_parts.chunks) || '';
+	var loaded;
+	try {
+		loaded = jawnosChunkMount('console', '/js/chunks/console_router.js', version, document.body, {});
+	}
+	catch (err) {
+		loaded = Promise.reject(err);
+	}
+	Promise.resolve(loaded).then(function () {
+		wsConsoleLoading = false;
+		var queued = wsConsoleQueue;
+		wsConsoleQueue = [];
+		if (typeof jawnosConsoleRun !== 'function') {
+			try { console.error('console: router loaded without jawnosConsoleRun'); } catch (e) { }
+			return;
+		}
+		for (var i = 0; i < queued.length; i++) {
+			try { jawnosConsoleRun(queued[i]); }
+			catch (err) {
+				try { console.error('console: command failed after load', err); } catch (e) { }
+			}
+		}
+	}, function (err) {
+		wsConsoleLoading = false;
+		wsConsoleQueue = [];
+		try { console.error('console: router chunk failed to load; dropped command', err); } catch (e) { }
+	});
+	return false;
+}
+
 function wsMessageHandler(event) {
 	wsMessageQueue.push(event.data);
 	if (wsMessageFlushTimer) { return; }
@@ -473,10 +521,11 @@ function wsMessageDispatch(raw) {
 			else {
 				// The console channel carries a command object, not source. The
 				// router runs a named command and refuses anything else; see
-				// 00_console_router.js. The echoed entry is escaped so a command
-				// name cannot inject markup, and a bad instruction must not kill
-				// the socket.
-				jawnosConsoleRun(data['console']);
+				// public/js/chunks/console_router.js. The router is a swappable chunk,
+				// mounted on the first command. The echoed entry is escaped so a
+				// command name cannot inject markup, and a bad instruction must not
+				// kill the socket.
+				wsConsoleRun(data['console']);
 				var shown = (typeof data['console'] === 'object' && data['console'])
 					? (data['console']['cmd'] || '') : data['console'];
 				var tv = $('#terminal_view .terminal_entries');

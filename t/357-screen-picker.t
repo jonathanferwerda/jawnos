@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/screen_sources.js public/js/manager/jp.js public/js/manager/manager/06_appointment_distance.js public/js/manager/manager/09_app_back.js public/js/manager/websocket/00_console_router.js lib/JawnOS/Manager/Part14.pm perl/Alarm.pl templates/appointment_wrapper.html.ep
+# tests-for: public/js/manager/screen_sources.js public/js/manager/jp.js public/js/manager/manager/06_appointment_distance.js public/js/manager/manager/09_app_back.js public/js/chunks/console_router.js lib/JawnOS/Manager/Part14.pm perl/Alarm.pl templates/appointment_wrapper.html.ep
 # covers:    the desktop app's screen picker: the page asks the shell for the
 #            screens and windows of a pending getDisplayMedia request, names the
 #            chosen row for the real capture, and falls back to the browser's
@@ -21,7 +21,7 @@ my $picker = read_file("$root/public/js/manager/screen_sources.js");
 my $jp = read_file("$root/public/js/manager/jp.js");
 my $menu = read_file("$root/public/js/manager/manager/06_appointment_distance.js");
 my $app_back = read_file("$root/public/js/manager/manager/09_app_back.js");
-my $router = read_file("$root/public/js/manager/websocket/00_console_router.js");
+my $router = read_file("$root/public/js/chunks/console_router.js");
 my $part14 = read_file("$root/lib/JawnOS/Manager/Part14.pm");
 my $alarm = read_file("$root/perl/Alarm.pl");
 my $template = read_file("$root/templates/appointment_wrapper.html.ep");

@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/AgentTools.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Controller/manager_help.pm perl/help.pl public/js/manager/help.js public/js/manager/websocket/00_console_router.js public/js/manager/page_agent.js public/js/manager/configure/15_agent_tools.js
+# tests-for: lib/JawnOS/Domain/AgentTools.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Controller/manager_help.pm perl/help.pl public/js/manager/help.js public/js/chunks/console_router.js public/js/manager/page_agent.js public/js/manager/configure/15_agent_tools.js
 # covers:    The gesture kind: a closed page action a person approves and merges,
 #            appended to __president/agent_gestures. The validator refuses a
 #            selector, a non-page verb and a bad expect; create/approve/merge/
@@ -250,7 +250,7 @@ my $music_gesture = {
 	my $helpjs = read_file("$root/public/js/manager/help.js");
 	like( $helpjs, qr/r\.gesture/, 'the browser reads a gesture from the verb route' );
 	like( $helpjs, qr/pageAgentDo\(r\.gesture/, 'and runs it through the page agent' );
-	my $router = read_file("$root/public/js/manager/websocket/00_console_router.js");
+	my $router = read_file("$root/public/js/chunks/console_router.js");
 	like( $router, qr/pageAgentRun: function \(a\)/, 'the console router carries pageAgentRun' );
 	like( $router, qr/not this device/, 'and refuses a command aimed at another screen' );
 	my $page = read_file("$root/public/js/manager/page_agent.js");
