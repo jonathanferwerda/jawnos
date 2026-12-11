@@ -2026,9 +2026,33 @@ sub evaluation_model_call_role {
 # The same retry, for a caller that already holds its primary (the Guide's
 # per-session model, the Coding agent's own fallback): primary first, then the
 # role's fallback setting.
+#
+# A model id stored in a conversation or role is a preference. Before the call,
+# resolve it against what this machine can reach: a peer model (@host/<model>)
+# runs here when this host holds it or its cloud form, and a cloud/API id is
+# kept when the key is here. A resolver that is unavailable, or that cannot
+# answer, leaves the id alone, so the old behaviour is still the fallback.
+our %ai_resolve_logged;
+
 sub ai_chat_parts_with_fallback {
 	my ($primary, $fallback, $messages, $thinking, $role, $opt) = @_;
 	return (undef, 'no model given') unless $primary;
+	eval { require './perl/crew.pl' } unless defined &crew::resolve_model;
+	if (defined &crew::resolve_model) {
+		my $place = sub {
+			my ($want) = @_;
+			return $want unless defined $want && length $want;
+			my ($placed, $why) = eval { &crew::resolve_model($want) };
+			return $want if $@ || !defined $placed || !length $placed;
+			if ($placed ne $want) {
+				eval { &subs::say_it(($role || 'AI') . ': ' . $want . ' placed as ' . $placed . ' (' . ($why || 'resolved') . ')') }
+					unless $ai_resolve_logged{$want}++;
+			}
+			return $placed;
+		};
+		$primary = $place->($primary);
+		$fallback = $place->($fallback) if defined $fallback && length $fallback;
+	}
 	my ($parts, $err) = &ai_chat_parts($primary, $messages, $thinking, $role, $opt);
 	return ($parts, undef) unless $err;
 	if ($fallback && $fallback ne $primary) {

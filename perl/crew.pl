@@ -945,6 +945,144 @@ sub choose_model {
 	return ($pick->{'model'}, $pick->{'why'});
 }
 
+# The model a requested id becomes on this machine. A conversation or role
+# stores a preference - often a peer model (@host/<model>) or a cloud/API id -
+# and the machine that runs the work resolves it against what it can reach. A
+# peer model says where the model lives, not who must call it: when this machine
+# holds the same model or its cloud form, it runs it here rather than forwarding.
+# A cloud or API model is the same call anywhere, so it is kept when this machine
+# has the key. Only when nothing here can answer is the call sent to a peer.
+# Returns ($model, $why); $model is '' when nothing reachable can answer.
+sub resolve_model {
+	my ($model, $opt) = @_;
+	$model = '' unless defined $model;
+	$model =~ s/^\s+|\s+$//g;
+	return ('', 'no model is set') unless length $model;
+	my $ctx = _choice_context();
+	my $provider = &subs::ai_model_provider($model);
+
+	# A peer model: this machine first, then the peer, then any peer.
+	if ($provider eq 'ollama_remote') {
+		my ($device, $bare) = $model =~ /^\@([^\/]+)\/(.+)$/;
+		return ('', 'not a peer model') unless defined $device && length $device && defined $bare && length $bare;
+		my ($local, $why) = _local_model_form($bare, $ctx);
+		return ($local, 'this machine runs ' . $bare . ' itself (' . $why . ')') if length $local;
+		my ($peer, $peer_why) = _peer_model_form($device, $bare, $ctx);
+		return ($peer, $peer_why) if length $peer;
+		return ('', 'no machine here can run ' . $bare);
+	}
+
+	# Ollama's cloud: the id is the same everywhere, so the key decides.
+	if ($provider eq 'ollama_cloud') {
+		my ($bare) = $model =~ /^ollama_cloud:(.+)$/;
+		my $seat = _cloud_seat($bare, $ctx);
+		return ('ollama_cloud:' . $seat, 'called on Ollama Cloud from here') if length $seat;
+		my ($peer, $peer_why) = _peer_model_form('', $bare, $ctx);
+		return ($peer, $peer_why) if length $peer;
+		return ('', 'no Ollama Cloud key or model here, and no peer lists ' . $bare);
+	}
+
+	# A local Ollama model: keep it here, a :cloud alias may use the cloud
+	# transport, and only an absent model is asked of a peer.
+	if ($provider eq 'ollama') {
+		return ($model, 'installed here')
+			if _lists_model($ctx->{'abilities'}, $model) && !_overloaded($ctx->{'abilities'}, 'heavy');
+		if ($model =~ /:cloud\b/i) {
+			my $seat = _cloud_seat($model, $ctx);
+			return ('ollama_cloud:' . $seat, 'the cloud form of ' . $model . ' here') if length $seat;
+		}
+		my ($peer, $peer_why) = _peer_model_form('', $model, $ctx);
+		return ($peer, $peer_why) if length $peer;
+		return ('', 'this machine does not have ' . $model);
+	}
+
+	# Cloudflare and the API providers: the id is host-independent, so it is
+	# kept when this machine has the credential.
+	if ($provider eq 'cloudflare') {
+		return ($model, 'Cloudflare is configured here')
+			if $ctx->{'keys'}->{'cloudflare_account'} && $ctx->{'keys'}->{'cloudflare_token'};
+		return ('', 'Cloudflare is not configured here');
+	}
+	my $key_setting = $ctx->{'provider_keys'}->{$provider};
+	return ($model, $provider . ' is called from here')
+		if $key_setting && $ctx->{'keys'}->{$key_setting};
+	return ('', $provider . ' has no key here');
+}
+
+# The form of a peer's bare model this machine can run itself, or ''. An exact
+# local install wins, then an exact Ollama Cloud entry; a :cloud alias may also
+# use the same family in the cloud list (the alias and the upstream id name one
+# model). A plain local tag is never swapped by family: llama3.3:8b must not
+# stand in for llama3.3:70b.
+sub _local_model_form {
+	my ($bare, $ctx) = @_;
+	return ('', '') unless defined $bare && length $bare;
+	return ($bare, 'installed here')
+		if _lists_model($ctx->{'abilities'}, $bare) && !_overloaded($ctx->{'abilities'}, 'heavy');
+	my $seat = _cloud_seat($bare, $ctx);
+	return ('ollama_cloud:' . $seat, 'on Ollama Cloud') if length $seat;
+	return ('', '');
+}
+
+# An Ollama Cloud upstream id this machine can call for a bare model id. An
+# exact list entry wins; for a :cloud alias the same family is the same model.
+# '' when the key is absent, the bucket is stood down, or the list has nothing.
+sub _cloud_seat {
+	my ($bare, $ctx) = @_;
+	return '' unless defined $bare && length $bare;
+	return '' unless $ctx->{'keys'}->{'ollama_key'};
+	return '' unless $ctx->{'bucket_ok'}->('ollama_cloud');
+	my @cloud = @{ $ctx->{'cloud_models'} || [] };
+	return $bare if grep { defined $_ && $_ eq $bare } @cloud;
+	return '' unless $bare =~ /:cloud\b/i;
+	my $family = model_family($bare);
+	return '' unless length $family;
+	my ($seat) = grep { defined $_ && model_family($_) eq $family } @cloud;
+	return defined $seat ? $seat : '';
+}
+
+# A peer that advertises the bare model (or, when it no longer carries the exact
+# tag, the same family), as @signatorial/model. The named peer is tried first;
+# then any live peer, least loaded first, so a conversation pinned to a machine
+# that went quiet still runs on the house. '' when no peer can.
+sub _peer_model_form {
+	my ($device, $bare, $ctx) = @_;
+	return ('', '') unless defined $bare && length $bare;
+	my $family = model_family($bare);
+	my %seen;
+	my @order;
+	if (defined $device && length $device) {
+		my $named = $ctx->{'adverts'}->{$device} || $ctx->{'adverts'}->{ lc $device };
+		if ($named) {
+			push @order, [ $named, $device ];
+			$seen{ $named->{'signatorial'} || '' } = 1;
+		}
+	}
+	my @rest = sort { ($a->{'abilities'}->{'load1'} // 0) <=> ($b->{'abilities'}->{'load1'} // 0) }
+		@{ $ctx->{'adverts_all'} || [] };
+	foreach my $advert ( @rest ) {
+		next if $seen{ $advert->{'signatorial'} || '' }++;
+		push @order, [ $advert, ($advert->{'abilities'}->{'hostname'} || $advert->{'signatorial'} || '') ];
+	}
+	foreach my $entry ( @order ) {
+		my ($advert, $label) = @{$entry};
+		next unless $advert && ref $advert->{'abilities'} eq 'HASH';
+		next unless $advert->{'abilities'}->{'ollama'};
+		next if _overloaded($advert->{'abilities'}, 'heavy');
+		my @seats = @{ $advert->{'abilities'}->{'ollama_models'} || [] };
+		my ($seat) = grep { defined $_ && $_ eq $bare } @seats;
+		my $exact = defined $seat && length $seat ? 1 : 0;
+		if (!$exact && length $family) {
+			($seat) = grep { defined $_ && model_family($_) eq $family } @seats;
+		}
+		next unless defined $seat && length $seat;
+		my $sig = $advert->{'signatorial'} || '';
+		next unless length $sig;
+		return ('@' . $sig . '/' . $seat, ($exact ? 'advertised by ' : 'the same family on ') . $label);
+	}
+	return ('', '');
+}
+
 # Is one model reachable from this house? The context is read once per choice
 # so a primary and a fallback do not each read the roster.
 sub _candidate_viable {
@@ -1019,9 +1157,11 @@ sub _candidate_viable {
 
 sub _choice_context {
 	my $abilities = abilities();
-	my %adverts;
+	my (%adverts, %seen_sig, @adverts_all);
 	foreach my $advert ( @{ advert_list() } ) {
-		$adverts{ $advert->{'signatorial'} } = $advert;
+		my $sig = $advert->{'signatorial'} || '';
+		if (length $sig && !$seen_sig{$sig}++) { push @adverts_all, $advert; }
+		$adverts{$sig} = $advert if length $sig;
 		# The advert carries the peer's own uname too, so @<uname>/... reaches it.
 		my $host = $advert->{'abilities'}->{'hostname'};
 		next unless defined $host && length $host;
@@ -1049,9 +1189,13 @@ sub _choice_context {
 		%keys = %{$values} if ref $values eq 'HASH';
 	}
 	my %bucket_ok;
+	my $cloud = eval { &subs::ai_ollama_cloud_models() };
+	my @cloud = ref $cloud eq 'ARRAY' ? @{$cloud} : ();
 	return {
 		abilities => $abilities,
 		adverts   => \%adverts,
+		adverts_all => \@adverts_all,
+		cloud_models => \@cloud,
 		keys      => \%keys,
 		provider_keys => {
 			openai     => 'openai_key',

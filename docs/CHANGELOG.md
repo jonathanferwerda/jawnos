@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5321 - Model routing: a stored model is a preference the host resolves
 - v0.1.5320 - Persona face: timer-schedule idle frames at 20 fps
 - v0.1.5319 - Pen field saves: a cast edit no longer reverts behind another window
 - v0.1.5318 - Start menu: drop the LoRa shortcut; LoRa is consolidated into Chat
