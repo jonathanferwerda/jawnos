@@ -65,6 +65,10 @@ JAWNOS_OLLAMA_EMBED_URL=http://localhost:11434/api/embed \
   perl scripts/semantic_index.pl --build --index-backend ollama --model nomic-embed-text
 ```
 
+The live server reads the machine setting `mail/ollama_embed_url` when the
+environment variable is absent. Set it once to the local endpoint and the Guide
+and the CLI agree without a shell export.
+
 ## PDL
 
 The backend is PDL when it is installed and a pure-Perl loop otherwise. PDL does

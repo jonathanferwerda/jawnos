@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5305 - docs: record the local embedding URL machine setting
 - v0.1.5304 - Loader: map coding_looks_like_action
 - Semantic: point the embedding call at a local Ollama endpoint
 - v0.1.5303 - Coding: retry a cut-off JSON action, never save the fragment as the answer
