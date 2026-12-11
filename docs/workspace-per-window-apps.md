@@ -29,7 +29,14 @@ apps whose window owns an independent piece of work.
 ### Multi on request
 
 Gallery, Relational, Budget, Travel, Measures, Market, Store and Warehouse keep per-window state, so
-a second copy is safe. Default to the open copy; offer New Window for the case that needs two views.
+a second copy is safe. Default to the open copy; offer **New window** for the case that needs two
+views. `JAWNOS_WINDOW_MULTI_ON_REQUEST` names this group; `jawnosWindowNewWindowAllowed` accepts an
+app in either map, so the Multi-instance apps get the row too.
+
+The row lives in the shared window menu (`jawnosWindowContextBuild`, mounted under
+`jawnosWindowMenuBuild`), so the title bar's icon and right-click, the taskbar's window button and
+the dock's open-window face all offer it. It calls `jawnosWindowNewWindow(app, timestamp)`, which
+opens the app with `{ new_window: true }`.
 
 ### One per workspace
 
@@ -57,10 +64,21 @@ second one.
 
 `JAWNOS_WINDOW_MULTI` is the allowlist: the apps in the Multi-instance table above append. Terminal
 and Folders keep their instance ids (`data-terminal-id`, `data-window-id`) through every render, so
-they stay multi and bypass the singleton fallback. The Multi-on-request group reuses the open copy by
-default; an opener that needs two views passes `new_window: true` (or calls `windowMaker` with
-`{ new_window: true }`), which suppresses the fallback for that render. `appWindowOpenerNow` forwards
-an opener's `v.new_window` through `centreViewWriter`.
+they stay multi and bypass the singleton fallback; Folders now also forwards `new_window`, so the
+press mints a fresh `data-window-id` instead of reusing the open folder tree.
+
+`JAWNOS_WINDOW_MULTI_ON_REQUEST` is the second allowlist: those apps reuse the open copy by default
+but may be asked for another. The generic opener path carries `options.new_window` into
+`windowMaker` (and `appWindowOpenerNow` forwards an opener's `v.new_window` through
+`centreViewWriter`), which suppresses the fallback for that render. A bespoke opener that mints its
+own stamp cannot carry the option, so `jawnosWindowNewWindowRequest` queues one intent per app in
+`windowTiledNewWindowApp`: only the New Window press sets it, it expires after 15 seconds, and that
+app's next render consumes it.
+
+A window's own menu is the full window menu, so the taskbar's window button and the dock's
+open-window face now open `jawnosWindowMenuBuild` (with Close, Maximize, Minimize, **New window**,
+Move, Show on desktops and **Always on top**) instead of the reduced taskbar or dock menu. A closed
+app pin or face keeps its add/remove menu.
 
 Restore, live-update and in-window gestures name their target before that fallback runs
 (v0.1.5358): a restore adopts its shell or stamp, an update adopts the window it is redrawing, and a

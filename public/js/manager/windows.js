@@ -140,6 +140,48 @@ var JAWNOS_WINDOW_MULTI = {
 	editor: 1, ide: 1, internet: 1, web: 1, notes: 1, tasks: 1, people: 1
 };
 function jawnosWindowMulti(app) { return !!JAWNOS_WINDOW_MULTI[String(app || '')]; }
+// Apps whose press reuses the open copy, but whose window menu offers a New
+// Window row. Their state is already per-window, so a second copy is safe.
+var JAWNOS_WINDOW_MULTI_ON_REQUEST = {
+	gallery: 1, relational: 1, budget: 1, travel: 1, measures: 1,
+	market: 1, store: 1, warehouse: 1
+};
+function jawnosWindowNewWindowAllowed(app) {
+	app = String(app || '');
+	return !!(JAWNOS_WINDOW_MULTI[app] || JAWNOS_WINDOW_MULTI_ON_REQUEST[app]);
+}
+
+// A per-app queue for the bespoke openers that mint their own stamp and cannot
+// carry options.new_window. Only the explicit New Window press sets it, and it
+// expires after 15 seconds so a stale press cannot capture a later open.
+var windowTiledNewWindowApp = {};
+function jawnosWindowNewWindowRequest(app) {
+	if (!app) { return; }
+	var list = windowTiledNewWindowApp[app] || (windowTiledNewWindowApp[app] = []);
+	list.push({ at: Date.now() });
+}
+function jawnosWindowNewWindowIntent(app) {
+	var list = windowTiledNewWindowApp[app];
+	if (!list || !list.length) { return false; }
+	var now = Date.now();
+	while (list.length && now - list[0].at > 15000) { list.shift(); }
+	if (!list.length) { delete windowTiledNewWindowApp[app]; return false; }
+	return true;
+}
+function jawnosWindowNewWindowConsume(app) {
+	var list = windowTiledNewWindowApp[app];
+	if (!list || !list.length) { return; }
+	list.shift();
+	if (!list.length) { delete windowTiledNewWindowApp[app]; }
+}
+
+// The window menu's New Window row. It asks the app's opener for a fresh copy
+// with options.new_window, the flag windowMaker reads to skip singleton reuse.
+function jawnosWindowNewWindow(app, timestamp) {
+	if (!app || typeof appWindowOpener !== 'function') { return false; }
+	appWindowOpener(app, jawnosWindowTimestamp(), { visible: 'yes', new_window: true });
+	return true;
+}
 
 // The live window of a singleton app on this desk, if one is open. A press
 // wants that window; a background render with no desk prefers the active desk,
@@ -803,7 +845,8 @@ function windowMaker(response, fragment, refreshWin, options) {
 			// the copy already on this desk, not a second window beside it. Terminal and
 			// Folders carry instance ids and stay multi; the multi map names the apps
 			// that may hold a second window. A New Window action suppresses this.
-			if (!refreshId && !jawnosWindowMulti(shell_app) && !(options && options.new_window)) {
+			var new_window_intent = !!((options && options.new_window) || jawnosWindowNewWindowIntent(shell_app));
+			if (!refreshId && !jawnosWindowMulti(shell_app) && !new_window_intent) {
 				var singleton_win = jawnosWindowSingletonWindow(shell_app, shell_terminal, shell_instance, shell_desk);
 				if (singleton_win) {
 					rwEl = singleton_win;
@@ -811,6 +854,7 @@ function windowMaker(response, fragment, refreshWin, options) {
 					refreshWin = singleton_win;
 				}
 			}
+			if (new_window_intent) { jawnosWindowNewWindowConsume(shell_app); }
 			// The named target died between the call and this render —
 			// a concurrent refresh replaced the very contents the
 			// caller captured its element from (two lockdown refreshes

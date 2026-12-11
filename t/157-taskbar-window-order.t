@@ -78,7 +78,7 @@ my $win_check = index($events, "closest('.window_toggle')");
 my $pin_check = index($events, "closest('.taskbar_app_pin')");
 ok($win_check >= 0 && $pin_check >= 0 && $win_check < $pin_check,
 	'a parked window button is read as a window before its pin');
-like($events, qr/if \(win\.length\) \{\s*jawnosTaskbarContextOpen\(e\.clientX, e\.clientY, win\.attr\('app'\), null, bar, win\.attr\('timestamp'\) \|\| ''\);\s*return;/s,
+like($events, qr/var win_el = stamp \? \$\('#window_' \+ stamp\) : \$\('\.wind\[app="' \+ win\.attr\('app'\) \+ '"\]'\)\.first\(\);\s*if \(win_el\.length && typeof jawnosWindowMenuAt == 'function'\) \{\s*jawnosWindowMenuAt\(win_el, e\.clientX, e\.clientY\);/s,
 	'the parked button opens the window menu with its own stamp');
 
 # --- a closed app pin reads the bar's own pin list --------------------------

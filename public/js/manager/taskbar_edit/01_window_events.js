@@ -23,6 +23,9 @@ function jawnosWindowContextBuild(app, timestamp, win) {
 	context.append(row('win_close', 'Close'));
 	context.append(row('win_max', (win.find('.restore_button').is(':visible') || win.attr('view') == 'max') ? 'Restore' : 'Maximize'));
 	context.append(row('win_min', 'Minimize'));
+	if (typeof jawnosWindowNewWindowAllowed == 'function' && jawnosWindowNewWindowAllowed(app)) {
+		context.append(row('win_new', jawnosT('New window')));
+	}
 	var moving = (typeof jawnos_move_app != 'undefined' && jawnos_move_app == app);
 	context.append(row('win_move', 'Move').append('<span class="taskbar_context_check">' + selected(moving) + '</span>'));
 	// A local window may move to another desk; a peer desk holds no local window,
@@ -178,15 +181,21 @@ $(document).on('contextmenu', '.jawnos_taskbar', function (e) {
 		return;
 	}
 	// A window button wins over the pin that may carry it: while a pinned app's
-	// window is open its own button is parked inside the pin, so the press asks
-	// for that window's menu - Close, Maximize, Minimize, Move, another desktop
-	// and Unpin - not the pin's lone add/remove row.
+	// window is open its own button is parked inside the pin, so the press opens
+	// that window's own menu - the one with Always on top - not the reduced
+	// taskbar menu or the pin's lone add/remove row.
 	var win = $(e.target).closest('.window_toggle');
 	// A remote tile is a window on another machine; its own menu would offer
 	// local Close/Minimize against a window this desk does not hold.
 	if (win.length && win.hasClass('remote_window_toggle')) { jawnosTaskbarContextClose(); return; }
 	if (win.length) {
-		jawnosTaskbarContextOpen(e.clientX, e.clientY, win.attr('app'), null, bar, win.attr('timestamp') || '');
+		var stamp = win.attr('timestamp') || '';
+		var win_el = stamp ? $('#window_' + stamp) : $('.wind[app="' + win.attr('app') + '"]').first();
+		if (win_el.length && typeof jawnosWindowMenuAt == 'function') {
+			jawnosWindowMenuAt(win_el, e.clientX, e.clientY);
+			return;
+		}
+		jawnosTaskbarContextOpen(e.clientX, e.clientY, win.attr('app'), null, bar, stamp);
 		return;
 	}
 	// A closed app pin is a launcher: its own menu toggles the bar's pin.
@@ -325,6 +334,12 @@ $(document).on('click', '.taskbar_context_selection', function () {
 			if (ctx_win.length) { windowMinimizer(ctx_win.attr('timestamp')); }
 			else { windowMinimizer(Date.now(), wapp); }
 		}
+		jawnosTaskbarContextClose();
+	}
+	else if (act == 'win_new') {
+		var napp = $(this).attr('app');
+		var nts = $(this).attr('timestamp') || '';
+		if (typeof jawnosWindowNewWindow == 'function') { jawnosWindowNewWindow(napp, nts); }
 		jawnosTaskbarContextClose();
 	}
 	else if (act == 'win_move') {

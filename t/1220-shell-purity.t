@@ -101,6 +101,7 @@ my %ALLOWED = (
 	'public/js/manager/windows/01_storage.js' => [
 		[ qr/\A\.budget_current_information\z/, 'budget window restore anchor' ],
 		[ qr/\A(?:musicData|editor_article)\z/, 'window-storage payload keys for music and editor' ],
+		[ qr/\A(?:office_app|officeOpener)\z/, 'window restore dispatches to the office window and its opener' ],
 		[ qr/\A(?:embeddedDevicesOpener|storeOpener|warehouseInitializer|marketOpener|measuresOpener|budgetInit|budgetLight|budgetLightRestore|studioInit|foldersOpener|weatherMaker|healthMaker|powerOpener|soundOpener|stageOpener|travelViewer|musicInit|editorInit|ideTabPopulator)\z/, 'window restore dispatches to each app opener (pre-existing)' ],
 	],
 	'public/js/manager/windows/02_fit.js' => [

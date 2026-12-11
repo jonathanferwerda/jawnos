@@ -86,8 +86,8 @@ like($editor, qr/windowMaker\(response, null, w\.length \? w : null\);/,
 	'the Editor save/delete refreshes its window (its toggle passes none)');
 
 my $measures = read_file("$root/public/js/manager/measures.js");
-like($measures, qr/var refresh_win = from\.length \? from : null;/,
-	'Measures keeps the in-window element separate from its front-window fallback');
+like($measures, qr/var refresh_win = \(from\.length && !new_window\) \? from : null;/,
+	'Measures keeps the in-window element separate from its front-window fallback and leaves a New Window copy untargeted');
 like($measures, qr/windowMaker\(response\.window, null, refresh_win\)/,
 	'so a toggle still opens, but an edit-save refreshes in place');
 
@@ -210,8 +210,8 @@ like($windows, qr/\.wind\[app="' \+ shell_app \+ '"\]\[data-stored-shell="1"\]/,
 	'and a render naming no window adopts the still-marked shell painted for its restore');
 like($windows, qr/if \(shell_instance && \(sh\.getAttribute\('data-window-id'\) \|\| ''\) !== shell_instance\) \{ continue; \}/,
 	'matching that shell by instance and desk, so two windows of one app each land on their own shell');
-like($storage_js, qr/foldersOpener\(\{ window_id: \(v && v\.window_id\) \|\| '' \}\)/,
-	'and the Folders restore passes its record\'s instance, like Terminal passes its session id');
+like($storage_js, qr/foldersOpener\(\{ window_id: \(v && v\.window_id\) \|\| '', new_window: v\.new_window \? 1 : 0 \}\)/,
+	'and the Folders restore passes its record\'s instance and New Window flag, like Terminal passes its session id');
 
 # --- a live update redraws in place instead of opening a second copy ----------
 my $heartbeat = read_file("$root/public/js/manager/websocket/02_heartbeat_and_reload.js");

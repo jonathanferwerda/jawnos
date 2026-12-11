@@ -73,13 +73,13 @@ $(document).on('click', '.measures_toggle', function() {
 	measuresOpener(undefined, this);
 });
 
-function measuresOpener(timestamp, el) {
+function measuresOpener(timestamp, el, new_window) {
 	if (!timestamp) { timestamp = Date.now(); }
 	// The window the person was reading: its scroll place carries into the
 	// window this request draws (an edit or assign refresh, or a reopen).
 	var from = measuresWind(el);
-	var refresh_win = from.length ? from : null;
-	if (!from.length) { from = measuresFrontWindow(); }
+	var refresh_win = (from.length && !new_window) ? from : null;
+	if (!from.length && !new_window) { from = measuresFrontWindow(); }
 	var scroll = from.length ? measuresPick(from, '#measures').scrollTop() : 0;
 	$.ajax({
 		url: '/manager/measures',

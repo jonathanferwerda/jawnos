@@ -624,6 +624,24 @@ function jawnosDockWindowsState(screen) {
 	});
 }
 
+// Resolve the .wind behind a dock face, reusing the key logic in
+// jawnosDockWindowsState: a window face names its own stamp; an app face names
+// its app. Returns null when the face has no open window.
+function jawnosDockIconWindow(icon) {
+	icon = $(icon);
+	var screen = jawnosWindowsOnScreen();
+	if (icon.hasClass('dock_window')) {
+		var key = icon.attr('dock_window_key') || '';
+		if (key.indexOf('dialog:') === 0) { return screen.byKey.get('dialog:' + key.slice('dialog:'.length)); }
+		if (key.indexOf('terminal:') === 0) { return screen.byKey.get('terminal:' + key.slice('terminal:'.length)); }
+		if (key.indexOf('window:') === 0) { return screen.byKey.get('window:' + key.slice('window:'.length)); }
+		var app = key.indexOf('app:') === 0 ? key.slice('app:'.length) : key;
+		return screen.byApp.get(app);
+	}
+	if (icon.attr('dock_app')) { return screen.byApp.get(icon.attr('dock_app')); }
+	return null;
+}
+
 // ---- the dock's own context menu ------------------------------------------
 // One menu for a dock face (remove it), the dock's empty background (add a face
 // back) and an app in the start menu or on the taskbar (add it to the dock). It
@@ -1251,6 +1269,25 @@ $(document).on('contextmenu', '.pseudonym_bar .pseudonym', function(e) {
 	else if (widget) { row = $('<div class="taskbar_context_selection" act="dock_widget_remove"></div>').attr('dock_widget', widget); }
 	else if (launcher) { row = $('<div class="taskbar_context_selection" act="dock_launcher_remove"></div>').attr('dock_sel', launcher); }
 	else if (toggle) { row = $('<div class="taskbar_context_selection" act="dock_hide_toggle"></div>').attr('dock_toggle', toggle); }
+	// An open window's face opens the window's own menu (the one with Always on
+	// top, New window and the rest) instead of the dock's background menu, with
+	// the dock's remove row carried above it when the face has one.
+	var open_win = jawnosDockIconWindow(icon);
+	if (open_win && typeof jawnosWindowMenuBuild == 'function') {
+		var wm = jawnosWindowMenuBuild($(open_win));
+		if (row) {
+			if (icon.attr('src')) {
+				$('<img class="miniscule_thumb">').attr('src', icon.attr('src'))
+					.css({ width: '20px', height: '20px', objectFit: 'contain' }).appendTo(row);
+			}
+			$('<span></span>').text(jawnosDockText('dock.remove', 'Remove from dock')).appendTo(row);
+			wm.prepend(row);
+			wm.prepend($('<div class="taskbar_context_label"></div>').text(icon.attr('hint') || app || widget || launcher || toggle));
+		}
+		if (typeof jawnosTaskbarContextClose == 'function') { jawnosTaskbarContextClose(); }
+		jawnosTaskbarContextPlace(wm, e.clientX, e.clientY);
+		return;
+	}
 	var menu = jawnosDockContextBuild($(this).closest('.jawnos_dock'));
 	if (row) {
 		if (icon.attr('src')) {

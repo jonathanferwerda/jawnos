@@ -376,6 +376,11 @@ function appWindowOpenerNow(i,timestamp,v) {
 			if (windowTiledOpenDeskApp[i] === open_desk) { delete windowTiledOpenDeskApp[i]; }
 		}, 15000);
 	}
+	// The New Window row is a press, not a restore: queue one render of this app
+	// that must append even when a bespoke opener names no target.
+	if (v.new_window && typeof jawnosWindowNewWindowRequest == 'function') {
+		jawnosWindowNewWindowRequest(i);
+	}
 	// A restore names the stamp its window will wear, so a route that mints its
 	// own still lands on the shell instead of beside it (see windowMaker).
 	if (v.type == 'window' && typeof jawnosWindowRestoreStampSet == 'function') {
@@ -468,10 +473,16 @@ function appWindowOpenerNow(i,timestamp,v) {
 			marketOpener();
 		}
 		else if (i == 'measures') {
-			measuresOpener();
+			measuresOpener(timestamp, null, v.new_window ? 1 : 0);
 		}
 		else if (i == 'budget') {
-			budgetInit()
+			budgetInit(null, null, { fresh: v.new_window ? 1 : 0 });
+		}
+		// Office's own opener draws the window and binds the editing session;
+		// the generic route would leave the editor unbound. A New Window row is
+		// another Office window.
+		else if (i == 'office_app' || i == 'office') {
+			if (typeof officeOpener === 'function') { officeOpener(timestamp); }
 		}
 		else if (i == 'studio') {
 			studioInit();
@@ -486,7 +497,7 @@ function appWindowOpenerNow(i,timestamp,v) {
 			// bare, every Folders record would open the last instance (or
 			// a fresh one), so two Folders windows could neither keep
 			// their instances nor their tabs across a reload.
-			foldersOpener({ window_id: (v && v.window_id) || '' });
+			foldersOpener({ window_id: (v && v.window_id) || '', new_window: v.new_window ? 1 : 0 });
 		}
 		// Process Monitor is an app, not an appointment: a refresh restores the
 		// window through its own route instead of opening a centre view.
