@@ -240,8 +240,9 @@ row to the hub URL if you want the build compute offloaded. The `all` row is
 the fallback for any device class without its own row.
 
 Do not replace `ollama_key` with the hub token: the cloud chat uses that key.
-The hub token goes in `ollama_embed_key`; a plaintext token is accepted and
-the app encrypts a key at rest when it can.
+The hub token goes in `ollama_embed_key`; the settings route seals it with the
+house key (`JS1:...`) before the write, and the read decrypts it, so the
+token is not stored in plaintext.
 
 ## Privacy
 

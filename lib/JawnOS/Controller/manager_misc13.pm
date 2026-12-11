@@ -1207,6 +1207,13 @@ sub action_45199 {
 	# machine reads the one shared row); the route used to drop it and store the
 	# value against this device class instead
 	my $device = $c->param('device');
+	# A secret setting is sealed at rest, the same way the Platform panel
+	# seals its provider keys. The hub token is not the house key, but it
+	# must not sit in plaintext in the settings table.
+	if (($setting // '') eq 'ollama_embed_key' && defined $value && length $value
+		&& $value !~ /^JS1:/) {
+		$value = &subs::note_encrypter(&subs::suds_grabber(), $value);
+	}
 	my $old_main_image;
 	if ($setting eq 'main_image' && defined $app && length $app) {
 		$old_main_image = &subs::setting_grabber({ app => $app, setting => 'main_image' });
