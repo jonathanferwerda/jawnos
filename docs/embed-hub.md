@@ -234,9 +234,10 @@ Apply through `/manager/setting_setter` (the Configure route; never a raw write)
 | `server` | `http://127.0.0.1:11435/api/embed` | empty |
 
 The `mobile` row is local only when the phone has the optional llama.cpp
-runtime (`~/llama/llama-server` and `~/llama/nomic.gguf`); President starts it
-through `perl/Embed.pl`. A phone without that runtime should keep the hub row
-and its token.
+runtime (`~/llama/llama-server` and `~/llama/nomic.gguf`) and the server is
+packaged in the APK's native-library directory. Android refuses to execute a
+binary copied into app data, so the phone keeps the hub row until that package
+exists. President starts the local server through `perl/Embed.pl`.
 
 The measured single-query latency was ~0.10 s local on the dev box, ~0.15 s
 local on the Table, ~0.20 s on the phone's llama.cpp server, and ~1.13 s from

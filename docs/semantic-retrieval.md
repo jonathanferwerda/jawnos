@@ -109,6 +109,12 @@ endpoint. The supervisor owns the one server, writes
 is alive. A missing binary or model is not fatal: the configured hub or Ollama
 endpoint stays the fallback.
 
+On Android the server must be packaged in the APK's native-library directory,
+not merely copied into app data: the app process cannot execute a binary from
+its writable home (the same W^X rule that makes `files/usr/bin/bash` a link to
+`libbin_bash.so`). A phone still on the hub row is the safe state until that
+native-lib package exists.
+
 A slow machine can cold-load the model for longer than a query may wait. A build
 has its own knobs: `--batch N` (texts per request; default 32) and
 `--build-timeout N` (seconds one request may take; default 300). A tablet that

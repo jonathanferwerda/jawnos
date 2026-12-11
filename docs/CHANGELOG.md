@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5398 - docs: note the Android native-lib requirement for the local embedder
 - v0.1.5397 - embed: own a local llama.cpp server and read its OpenAI response
 - v0.1.5396 - clothesline settings: show the apps behind a position's missed showings
 - v0.1.5395 - Coding agent: catch a final that opens with a tool-call block
