@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Workers.pm lib/JawnOS/Domain/Render.pm perl/President.pl perl/President/prefork_autoscale.pl lib/JawnOS/Domain/Calendar.pm perl/hooks.pl lib/JawnOS/Controller/manager_configure4.pm lib/JawnOS/Routes/manager_configure4.pm templates/configure/system_setting_list.html.ep templates/configure/utility_controller.html.ep templates/configure/utility_pools.html.ep templates/configure/utility_chip.html.ep public/js/manager/configure/03_platform_misc.js lib/JawnOS/Domain/Loader.pm
+# tests-for: lib/JawnOS/Domain/Workers.pm lib/JawnOS/Domain/Render.pm perl/President.pl perl/President/prefork_autoscale.pl perl/utility_jobs.pl lib/JawnOS/Domain/Calendar.pm perl/hooks.pl lib/JawnOS/Controller/manager_configure4.pm lib/JawnOS/Routes/manager_configure4.pm templates/configure/system_setting_list.html.ep templates/configure/utility_controller.html.ep templates/configure/utility_pools.html.ep templates/configure/utility_chip.html.ep public/js/manager/configure/03_platform_misc.js lib/JawnOS/Domain/Loader.pm
 # covers:    the worker pools behind Configure -> Sys -> Workers: the device
 #           defaults, the min/max range read from the settings table (with
 #           config.json and the old main_workers keys as fallbacks), the save
@@ -223,6 +223,16 @@ unlike( $pool_part, qr/utility_pool_static/, 'nothing is read-only about a peer\
 like( $js, qr/device: editor\.attr\('data-utility-device'\)/, 'a pool save names the card it came from' );
 like( $js, qr/'\.utility_pool_editor \.utility_chip'/, 'the drag handlers are scoped to one card\'s editor' );
 like( $js, qr/'\.utility_pool_editor \.utility_pool_members'/, 'and so are the drop zones' );
+
+# The tile tells the person what a job costs: the last attempt's runtime.
+my $chip = read_file("$root/templates/configure/utility_chip.html.ep");
+like( $chip, qr/utility_job_runtime/, 'the job chip shows how long the last run took' );
+like( $chip, qr/duration_sayer\(\$row->\{'last_runtime'\} \/ 1000\)/, 'as a compact duration' );
+my $scheduler = read_file("$root/perl/utility_jobs.pl");
+like( $scheduler, qr/my \$run_started = &subs::rightNow\(\)/, 'the runner starts a clock for each job' );
+like( $scheduler, qr/\$u->\{'last_runtime'\} =/, 'and records the elapsed time' );
+like( $scheduler, qr/\$controls->\{\$signatorial\}->\{\$t\}->\{'last_runtime'\} = \$gb::timeouts->\{\$t\}->\{'last_runtime'\}/,
+	'and banks it in the controller row' );
 
 # ---- the change is sent to that machine at once ----------------------------
 # The blob is keyed by signatorial, and the sync pass carries it only when some

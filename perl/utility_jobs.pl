@@ -219,6 +219,7 @@ sub utility_runner() {
 		local $SIG{ALRM} = sub { die "TIMEOUT_EXCEEDED\n" };
 		my $success = 0;
 		my $effect;
+		my $run_started = &subs::rightNow();
 		eval {
 			alarm($u->{'timeout'} || 90);
 			$effect = $u->{'subroutine'}->();
@@ -226,11 +227,16 @@ sub utility_runner() {
 			alarm(0);
 		};
 		alarm(0);
-		if ($@) {
-			if ($@ eq "TIMEOUT_EXCEEDED\n") {
+		# The last attempt's length, not only the successful ones: a timeout and
+		# a throw are exactly the runs whose cost the controller needs to show.
+		my $run_error = $@;
+		my $run_elapsed = &subs::rightNow() - $run_started;
+		$u->{'last_runtime'} = $run_elapsed >= 0 ? $run_elapsed : 0;
+		if ($run_error) {
+			if ($run_error eq "TIMEOUT_EXCEEDED\n") {
 				$log->error("Task '$t' took too long and was safely stopped.");
 			} else {
-				$log->error("Task '$t' threw an error but we caught it: $@");
+				$log->error("Task '$t' threw an error but we caught it: $run_error");
 			}
 		}
 		# The loop was blocked for the whole job, so the 2s heartbeat timer could
@@ -480,8 +486,8 @@ sub utility_functions() {
 				$gb::timeouts = $controls->{$signatorial};
 				# `lasted_run` belongs to this process, not to the stored config: it says
 				# when this runtime last actually executed a job. The controller copies
-				# only last_run/last_attempt/status back into the blob, so the stored
-				# value can sit for days. Adoption used to restore it verbatim, and the
+				# last_run/last_attempt/status/effect/runtime back into the blob (not
+				# lasted_run), so the stored marker can sit for days. Adoption used to restore it verbatim, and the
 				# tunnels watchdog read a days-old marker as "the worker has been stuck
 				# for twelve intervals" on the first tick after every boot - resetting
 				# every tunnel right when the mesh needed them. Start at now; the
@@ -529,6 +535,7 @@ sub utility_functions() {
 					$controls->{$signatorial}->{$t}->{'last_run'} = $gb::timeouts->{$t}->{'last_run'};
 					$controls->{$signatorial}->{$t}->{'last_attempt'} = $gb::timeouts->{$t}->{'last_attempt'};
 					$controls->{$signatorial}->{$t}->{'last_effect'} = $gb::timeouts->{$t}->{'last_effect'};
+					$controls->{$signatorial}->{$t}->{'last_runtime'} = $gb::timeouts->{$t}->{'last_runtime'};
 					# `lasted_run` is the runtime's real-execution marker, and the signal
 					# the tunnels watchdog measures. It used to stay only in memory and
 					# adoption restored whatever the blob held, so the marker never aged

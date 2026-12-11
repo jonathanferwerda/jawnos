@@ -38,6 +38,7 @@
 .utility_pools .utility_chip_interval { width:64px; box-sizing:border-box; padding:2px 5px; border-radius:6px; border:1px solid var(--line); background:var(--panel); color:var(--ink); font:inherit; font-size:12px; }
 .utility_pools .utility_chip_meta { flex:1 1 100%; display:flex; align-items:center; gap:6px; min-height:16px; }
 .utility_pools .utility_chip_meta .utility_job_when { margin-left:auto; opacity:.6; font-size:82%; white-space:nowrap; }
+.utility_pools .utility_chip_meta .utility_job_runtime { opacity:.7; font-size:82%; white-space:nowrap; }
 .utility_pool_editor .utility_pool_add { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px; }
 .utility_pool_editor .utility_pool_new_name { flex:1 1 160px; min-width:0; padding:5px 8px; border-radius:6px; border:1px solid var(--line); background:var(--panel); color:var(--ink); font:inherit; }
 .utility_machine .utility_machine_name { margin:0 0 6px; }
