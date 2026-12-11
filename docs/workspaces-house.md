@@ -112,7 +112,13 @@ The machine builds each roster from the windows whose own desk is that one (`jaw
 and `jawnosWorkspaceRosterPush` posts one roster per desk to
 `POST /manager/shell/workspace_roster` with `desk`, `signatorial`, `host_name` and `windows`. The
 payload is deduped per desk in `jawnosWorkspaceRosterSent`; the push never claims a desk and never
-writes the desk's `windows`. The desk itself is still written by
+writes the desk's `windows`. A `remove=1` post (a machine leaving a desk, or the person forgetting it)
+writes a tombstone in the same row - `{desk, signatorial, host_name, removed, updated}` - instead of
+deleting it, so the removal syncs; `workspace_house_read` skips a roster whose `removed` is set, so it
+pools no windows and cannot stand in for the desk host's legacy `windows`. A successful write or remove
+broadcasts a bounded `workspace_roster` frame (`desk`, `signatorial`, `name`, `windows`, `removed`)
+through `Websocket::send('server', ...)`, which walks both `$gb::ws` and `$gb::remote_ws`. The desk
+itself is still written by
 `POST /manager/shell/workspace_desk` (`lib/JawnOS/Controller/manager_misc13.pm`, `action_45304`):
 the server validates and clips the desk's fields, writes that desk's own row, and refuses a removal
 that names a machine other than the desk's host. `jawnosShellHouseSave` sends a copy of each desk
@@ -122,6 +128,32 @@ stored host has changed, the reply is a conflict and the caller mirrors instead 
 Reads use `GET /manager/shell/workspace_house` (`action_45303`). `GET /manager/shell/machines`
 (`action_45302`) reports each peer's `signatorial` and `online` (including a LAN-reachable peer), so
 a desk's `host` and each roster's machine can be matched to the peer that runs it.
+
+### A cached roster and a live push
+
+A page keeps the last roster it saw from every machine in `localStorage` under
+`jawnos_workspace_rosters`: one entry per signatorial,
+`{ name, at, desks: { <desk id>: [windows] } }`. The embedded house seeds it at load and every house
+refresh merges the fresh rosters into it, stamping `at`. The switcher's Remote windows pool reads the
+cache straight away, so a page load shows a machine's windows before its row arrives.
+
+A fresh roster always wins. A machine the fresh house no longer names is still shown from the cache,
+marked **stale** when `Date.now() - at` is past `jawnosWorkspaceRosterTTL` (15 minutes) or **cached**
+when it is younger; either way its row still renders and a press is a best effort. A stale cache asks
+for one background `jawnosWorkspaceHouseRefresh`, at most once a minute, so a machine that has come
+back is seen live.
+
+The roster route broadcasts `{type:'workspace_roster', desk, signatorial, name, windows, removed}` on
+the sender's socket when it accepts a roster. `wsMessageDispatch` hands it to
+`window.jawnosWorkspaceRosterPushReceived`, which updates that machine's cache and the desk in memory
+(deleting the entry when `removed`) and rebuilds the switcher panel, so every page sees a roster change
+without waiting for its next house read.
+
+Each machine roster in the pool carries a small **Forget** action. It posts
+`{desk, signatorial, host_name, windows: '[]', remove: 1}` to
+`POST /manager/shell/workspace_roster`, drops that machine's cache entry for every desk, and rebuilds
+the panel. It tombstones only that one desk's roster for that machine; the desk itself and every other
+machine's roster are untouched.
 
 ### Who owns the desk
 
@@ -145,7 +177,9 @@ and its online/offline state, and under it one sub-header per machine roster tha
 names that machine and its state, with a row per window. Each row carries the window's own themed
 icon and title, and pressing it opens the live share if that roster entry is beaming or that
 machine's Manager otherwise (`jawnosRemoteManagerOpen`, the same `/manager/remote_manager` ticket a
-peer desk uses). An offline machine is marked unavailable rather than offering a dead press.
+peer desk uses). An offline machine is marked unavailable rather than offering a dead press, except a
+cached row, which is a best-effort press; each machine roster also carries a **Forget** action (see
+below).
 Nothing appears on the local bar or interferes with the local desks until a pool row is pressed
 (`jawnosWorkspaceRemotePool`, `public/js/manager/shell_workspaces.js`).
 

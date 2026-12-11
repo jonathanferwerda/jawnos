@@ -317,6 +317,11 @@ function wsMessageDispatch(raw) {
 		if (data['type'] === 'sco_screen' && typeof jawnScreenPushed === 'function') {
 			jawnScreenPushed(data);
 		}
+		// A machine wrote or dropped its roster for a desk: the switcher's
+		// Remote windows pool takes it live instead of waiting for a house read.
+		if (data['type'] === 'workspace_roster' && typeof window.jawnosWorkspaceRosterPushReceived === 'function') {
+			window.jawnosWorkspaceRosterPushReceived(data);
+		}
 		// Every connect carries the tree's boot stamp. A new boot is the one
 		// event that drops a media grant, so that - not the length of a socket
 		// outage - is what re-fetches the open media windows. The first stamp of

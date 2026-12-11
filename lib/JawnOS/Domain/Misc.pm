@@ -574,6 +574,9 @@ sub workspace_house_read {
 	foreach my $row ( @{ ($rq ? $rq->hashes : []) } ) {
 		my $roster = eval { decode_json($row->{'value'} // '') };
 		next unless ref $roster eq 'HASH';
+		# A forgotten roster is a tombstone: it keeps the row so the removal
+		# syncs, but it pools no windows and cannot be the desk host's roster.
+		next if $roster->{'removed'};
 		my $desk_id = $roster->{'desk'};
 		next unless defined $desk_id && !ref $desk_id && length $desk_id;
 		$desk_id = "$desk_id";

@@ -290,6 +290,12 @@ function jawnosWorkspaceWindowShow(win, id, on) {
 
 var jawnosWorkspaceRosterTimer = null;
 var jawnosWorkspaceRosterSent = {};
+// How long a cached roster is trusted. Past it the row is shown stale, not
+// dropped: a page still shows the last it knew, best effort.
+var jawnosWorkspaceRosterTTL = 15 * 60 * 1000;
+// When the stale cache last asked for a background house read, so an offline
+// machine does not trigger one on every panel build.
+var jawnosWorkspaceStaleRefreshAt = 0;
 
 function jawnosWorkspaceSignatorial() {
 	return (typeof signatorial != 'undefined') ? String(signatorial) : '';
@@ -631,6 +637,7 @@ function jawnosWorkspaceHouseRefresh() {
 				changed = true;
 			}
 		});
+		jawnosWorkspaceRosterCacheMerge(house.workspaces);
 		if (!changed) { return; }
 		if (typeof jawnosShellSave == 'function') { jawnosShellSave(); }
 		// A dropped desk may have been the one in front: give the new front desk
@@ -639,6 +646,10 @@ function jawnosWorkspaceHouseRefresh() {
 		if (typeof jawnosShellApply == 'function') { jawnosShellApply(); }
 		if (typeof taskbarDisplayer == 'function') { taskbarDisplayer(); }
 		if (typeof jawnosWorkspaceWidgetSync == 'function') { jawnosWorkspaceWidgetSync(); }
+		// A fresh read clears a stale cache hint in the panel that is already open.
+		if ($('#taskbar_workspaces_panel').length && typeof jawnosWorkspaceWidgetPanelRebuild == 'function') {
+			jawnosWorkspaceWidgetPanelRebuild();
+		}
 	});
 }
 
@@ -651,6 +662,147 @@ function jawnosWorkspaceRemoteRoster() {
 	return { desk: active, host: jawnosWorkspaceMachine(active.host || ''), windows: active.windows || [] };
 }
 
+// ---- the local roster cache ------------------------------------------------
+// Another machine's roster is kept in localStorage, keyed by its signatorial,
+// so a page load shows what that machine last had open instead of waiting for
+// its row to arrive. A fresh roster always wins; a cached one is marked stale
+// or cached rather than pretending it is live. The cache is a convenience, so
+// every read and write is best effort.
+function jawnosWorkspaceRosterCacheRead() {
+	try {
+		var raw = localStorage.getItem('jawnos_workspace_rosters');
+		var parsed = raw ? JSON.parse(raw) : null;
+		return (parsed && typeof parsed == 'object') ? parsed : {};
+	}
+	catch (e) { return {}; }
+}
+
+function jawnosWorkspaceRosterCacheWrite(cache) {
+	try { localStorage.setItem('jawnos_workspace_rosters', JSON.stringify(cache || {})); } catch (e) { }
+}
+
+// Fold the rosters a fresh house read carries into the cache, stamping each
+// machine's `at`. The embedded house seeds it at load and every refresh merges.
+function jawnosWorkspaceRosterCacheMerge(desks) {
+	var cache = jawnosWorkspaceRosterCacheRead();
+	var at = Date.now();
+	var touched = false;
+	$.each(desks || [], function (i, desk) {
+		if (!desk || !desk.id || !$.isArray(desk.rosters)) { return; }
+		$.each(desk.rosters, function (j, r) {
+			if (!r || !r.signatorial) { return; }
+			var sig = String(r.signatorial);
+			var entry = cache[sig] || { name: '', at: 0, desks: {} };
+			entry.name = r.name || entry.name || '';
+			entry.at = at;
+			entry.desks = entry.desks || {};
+			entry.desks[String(desk.id)] = $.isArray(r.windows) ? r.windows : [];
+			cache[sig] = entry;
+			touched = true;
+		});
+	});
+	if (touched) { jawnosWorkspaceRosterCacheWrite(cache); }
+}
+
+// One machine's roster for one desk, as a live push carried it.
+function jawnosWorkspaceRosterCacheSet(sig, desk, name, windows) {
+	sig = String(sig);
+	desk = String(desk);
+	var cache = jawnosWorkspaceRosterCacheRead();
+	var entry = cache[sig] || { name: '', at: 0, desks: {} };
+	entry.name = name || entry.name || '';
+	entry.at = Date.now();
+	entry.desks = entry.desks || {};
+	entry.desks[desk] = $.isArray(windows) ? windows : [];
+	cache[sig] = entry;
+	jawnosWorkspaceRosterCacheWrite(cache);
+}
+
+// A machine dropped its roster for one desk (a tombstone push).
+function jawnosWorkspaceRosterCacheDrop(sig, desk) {
+	sig = String(sig);
+	desk = String(desk);
+	var cache = jawnosWorkspaceRosterCacheRead();
+	if (!cache[sig]) { return; }
+	if (cache[sig].desks) { delete cache[sig].desks[desk]; }
+	if (!cache[sig].desks || !Object.keys(cache[sig].desks).length) { delete cache[sig]; }
+	jawnosWorkspaceRosterCacheWrite(cache);
+}
+
+// Forget a machine entirely: every desk it had cached.
+function jawnosWorkspaceRosterCacheForget(sig) {
+	sig = String(sig);
+	var cache = jawnosWorkspaceRosterCacheRead();
+	if (!cache[sig]) { return; }
+	delete cache[sig];
+	jawnosWorkspaceRosterCacheWrite(cache);
+}
+
+// Drop one machine's roster for one desk from the desk in memory too, so the
+// panel reflects the change before the next house read (best effort).
+function jawnosWorkspaceRosterDeskDrop(sig, desk) {
+	if (typeof jawnosShellLayout != 'function') { return; }
+	var layout = jawnosShellLayout();
+	$.each(layout.workspaces || [], function (i, ws) {
+		if (!ws || String(ws.id) != String(desk) || !$.isArray(ws.rosters)) { return; }
+		ws.rosters = $.grep(ws.rosters, function (r) {
+			return !(r && String(r.signatorial) == String(sig));
+		});
+	});
+}
+
+// A live push from the server: a machine wrote or dropped its roster for a
+// desk. Update the cache and the desk already in memory, then rebuild the
+// switcher if it is on screen. The roster route's own sender broadcast it.
+function jawnosWorkspaceRosterPushReceived(data) {
+	if (!data || !data.signatorial || !data.desk) { return; }
+	var sig = String(data.signatorial);
+	var desk = String(data.desk);
+	var windows = data.windows;
+	if (typeof windows == 'string') {
+		try { windows = JSON.parse(windows); } catch (e) { windows = []; }
+	}
+	if (!$.isArray(windows)) { windows = []; }
+	if (data.removed) {
+		jawnosWorkspaceRosterCacheDrop(sig, desk);
+		jawnosWorkspaceRosterDeskDrop(sig, desk);
+	}
+	else {
+		jawnosWorkspaceRosterCacheSet(sig, desk, data.name, windows);
+		if (typeof jawnosShellLayout == 'function') {
+			var layout = jawnosShellLayout();
+			$.each(layout.workspaces || [], function (i, ws) {
+				if (!ws || String(ws.id) != desk) { return; }
+				var list = $.isArray(ws.rosters) ? ws.rosters : (ws.rosters = []);
+				var at = -1;
+				$.each(list, function (j, r) { if (r && String(r.signatorial) == sig) { at = j; } });
+				if (at >= 0) { list[at].name = data.name || list[at].name || ''; list[at].windows = windows; }
+				else { list.push({ signatorial: sig, name: data.name || '', windows: windows }); }
+			});
+		}
+	}
+	if (typeof jawnosWorkspaceWidgetPanelRebuild == 'function') { jawnosWorkspaceWidgetPanelRebuild(); }
+}
+window.jawnosWorkspaceRosterPushReceived = jawnosWorkspaceRosterPushReceived;
+
+// Forget a machine's roster for a desk: drop every cached desk for it, remove
+// it from the desk in memory, and tombstone the one desk on the server. The
+// desk itself and every other machine's roster are left alone.
+function jawnosWorkspaceRosterForget(sig, desk, name) {
+	if (!sig || !desk) { return; }
+	var local = (typeof jawnosShellLocalHost == 'function') ? jawnosShellLocalHost().name : '';
+	$.post('/manager/shell/workspace_roster', {
+		desk: desk,
+		signatorial: sig,
+		host_name: name || local,
+		windows: '[]',
+		remove: 1
+	});
+	jawnosWorkspaceRosterCacheForget(sig);
+	jawnosWorkspaceRosterDeskDrop(sig, desk);
+	if (typeof jawnosWorkspaceWidgetPanelRebuild == 'function') { jawnosWorkspaceWidgetPanelRebuild(); }
+}
+
 // Every desk another machine touches, split into the machines that have
 // windows on it. `desk.rosters` is the server's list of every machine's roster;
 // a desk from an older row carries only `windows`, which is its host's roster.
@@ -661,35 +813,64 @@ function jawnosWorkspaceRemoteRoster() {
 function jawnosWorkspaceRemotePool() {
 	var layout = jawnosShellLayout();
 	var sig = jawnosWorkspaceSignatorial();
+	var cache = jawnosWorkspaceRosterCacheRead();
+	var now = Date.now();
+	var stale = false;
 	var pool = [];
 	$.each(layout.workspaces || [], function (i, ws) {
 		if (!ws || !ws.id || ws.kind == 'peer') { return; }
 		var host = ws.host || '';
 		var rosters = [];
+		var fresh = {};
 		if ($.isArray(ws.rosters)) {
 			$.each(ws.rosters, function (j, r) {
 				if (!r) { return; }
 				var rsig = r.signatorial || '';
+				if (rsig) { fresh[String(rsig)] = true; }
 				var machine = rsig ? jawnosWorkspaceMachine(rsig) : null;
 				rosters.push({
 					signatorial: rsig,
 					name: r.name || (machine && machine.hostname) || '',
 					windows: $.isArray(r.windows) ? r.windows : [],
 					online: rsig ? jawnosWorkspaceHostOnline(rsig) : false,
-					machine: machine
+					machine: machine,
+					cached: false,
+					stale: false
 				});
 			});
 		}
 		else if ($.isArray(ws.windows) && ws.windows.length) {
 			var hm = host ? jawnosWorkspaceMachine(host) : null;
+			if (host) { fresh[String(host)] = true; }
 			rosters.push({
 				signatorial: host,
 				name: ws.host_name || (hm && hm.hostname) || '',
 				windows: ws.windows,
 				online: host ? jawnosWorkspaceHostOnline(host) : false,
-				machine: hm
+				machine: hm,
+				cached: false,
+				stale: false
 			});
 		}
+		// A machine whose fresh roster has not arrived yet is shown from the
+		// cache: stale, not missing, and still pressable as a best effort.
+		$.each(cache, function (rsig, entry) {
+			if (!entry || !entry.desks || fresh[String(rsig)]) { return; }
+			if (!entry.desks.hasOwnProperty(String(ws.id))) { return; }
+			var machine = jawnosWorkspaceMachine(rsig);
+			var cached_windows = entry.desks[String(ws.id)];
+			var row_stale = !!(entry.at && (now - entry.at) > jawnosWorkspaceRosterTTL);
+			if (row_stale) { stale = true; }
+			rosters.push({
+				signatorial: rsig,
+				name: entry.name || (machine && machine.hostname) || '',
+				windows: $.isArray(cached_windows) ? cached_windows : [],
+				online: rsig ? jawnosWorkspaceHostOnline(rsig) : false,
+				machine: machine,
+				cached: true,
+				stale: row_stale
+			});
+		});
 		var elsewhere = false;
 		$.each(rosters, function (j, r) {
 			if (r.signatorial && r.signatorial != sig) { elsewhere = true; }
@@ -708,6 +889,12 @@ function jawnosWorkspaceRemotePool() {
 			rosters: rosters
 		});
 	});
+	// A stale cache asks for one background read so a machine that is back is
+	// seen live; the cache still renders meanwhile. Not more than once a minute.
+	if (stale && (!jawnosWorkspaceStaleRefreshAt || now - jawnosWorkspaceStaleRefreshAt > 60000)) {
+		jawnosWorkspaceStaleRefreshAt = now;
+		if (typeof jawnosWorkspaceHouseRefresh == 'function') { jawnosWorkspaceHouseRefresh(); }
+	}
 	return pool;
 }
 
@@ -957,10 +1144,23 @@ function jawnosWorkspaceWidgetPanelBuild(panel) {
 					.text(jawnosT('Release this desk')));
 			}
 			$.each(group.rosters || [], function (j, roster) {
-				if (!roster || !roster.windows || !roster.windows.length) { return; }
-				remote_section.append($('<div class="taskbar_panel_note"></div>').text(
-					(roster.name || jawnosT('Remote')) + ' - ' + (roster.online ? jawnosT('online') : jawnosT('offline'))
-				));
+				if (!roster) { return; }
+				var note = (roster.name || jawnosT('Remote')) + ' - ' + (roster.online ? jawnosT('online') : jawnosT('offline'));
+				if (roster.stale) { note += ' - ' + jawnosT('stale'); }
+				else if (roster.cached) { note += ' - ' + jawnosT('cached'); }
+				var note_row = $('<div class="taskbar_panel_note"></div>').text(note);
+				// Forget drops this machine's cached roster (all desks); the desk and
+				// every other machine's roster stay.
+				if (roster.signatorial && roster.signatorial != jawnosWorkspaceSignatorial()) {
+					note_row.append(' ');
+					note_row.append($('<button type="button" class="taskbar_panel_open"></button>')
+						.attr('data-remote-forget', roster.signatorial)
+						.attr('data-remote-forget-desk', group.desk ? group.desk.id : '')
+						.attr('data-remote-forget-name', roster.name || '')
+						.text(jawnosT('Forget')));
+				}
+				remote_section.append(note_row);
+				if (!roster.windows || !roster.windows.length) { return; }
 				$.each(roster.windows, function (k, w) {
 					if (!w || !w.app) { return; }
 					var row = $('<button type="button" class="taskbar_panel_row taskbar_panel_workspace"></button>')
@@ -1035,7 +1235,10 @@ $(document).on('click', '#taskbar_workspaces_panel [data-remote-index][data-remo
 	if (!group) { return; }
 	var j = parseInt($(this).attr('data-remote-roster'), 10);
 	var roster = (group.rosters || [])[j];
-	if (!roster || !roster.online) { return; }
+	if (!roster) { return; }
+	// A live roster is only opened while its machine is online; a cached one
+	// is a best-effort press, since the machine may have just come back.
+	if (!roster.online && !roster.cached) { return; }
 	var machine = roster.machine || null;
 	var uuid = machine ? (machine.uuid || '') : '';
 	var manager = machine ? (machine.manager || '') : '';
@@ -1048,6 +1251,14 @@ $(document).on('click', '#taskbar_workspaces_panel [data-remote-index][data-remo
 	if (uuid || manager) {
 		if (typeof jawnosRemoteManagerOpen == 'function') { jawnosRemoteManagerOpen(uuid, manager); }
 	}
+});
+
+// Forget a machine's roster for a desk: drop its cache and tombstone its row.
+// The desk and every other machine's roster are left alone.
+$(document).on('click', '#taskbar_workspaces_panel [data-remote-forget]', function (e) {
+	e.stopPropagation();
+	jawnosWorkspaceRosterForget($(this).attr('data-remote-forget'),
+		$(this).attr('data-remote-forget-desk'), $(this).attr('data-remote-forget-name'));
 });
 
 // Make this machine the host of a pooled desk.
@@ -1073,6 +1284,9 @@ $(document).on('click', '#taskbar_workspaces_panel [data-remote-release]', funct
 
 $(function () {
 	if (typeof jawnosWorkspaceWidgetSync == 'function') { jawnosWorkspaceWidgetSync(); }
+	// Seed the local roster cache from the house the page embedded, so a reload
+	// shows a machine's last windows before its fresh row arrives.
+	if (typeof jawnosWorkspaceRosterCacheMerge == 'function') { jawnosWorkspaceRosterCacheMerge(jawnosShellLayout().workspaces); }
 	// The host's liveness is the peer roster; load it even if the switcher panel
 	// is never opened, because a desk switch asks it whether to mirror or adopt.
 	if (typeof jawnosWorkspaceSourcesLoad == 'function') { jawnosWorkspaceSourcesLoad(); }

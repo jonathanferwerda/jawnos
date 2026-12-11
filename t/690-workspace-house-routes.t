@@ -6,7 +6,7 @@
 #            the domain helper and its loader entry, the page embedding it, and
 #            the machines list naming each peer's signatorial and LAN-reachable
 #            online state, and the per-machine roster write and its per-desk
-#            assembly. Static: the files are read, no server is booted; the
+#            assembly, the forget tombstone and the live roster push. Static: the files are read, no server is booted; the
 #            one live check is the sync predicate the store relies on.
 
 use strict;
@@ -234,5 +234,24 @@ ok(subs::setting_house_row_shared('misc', 'workspace_roster_desk-a_peer', 'all')
 	'a per-machine roster row is house data the sync may merge');
 ok(!subs::setting_house_row_shared('misc', 'workspace_roster_desk-a_peer', 'computer'),
 	'but only when it names the whole house');
+
+# --- a roster forget is a tombstone and pushes the change -------------------
+ok(has($ctrl13, q!my $remove = $c->param('remove');!),
+	'the roster write reads an optional remove flag');
+ok(has($ctrl13, q{my $removed = (defined $remove && !ref $remove && $remove) ? 1 : 0;}),
+	'and treats it as a boolean');
+ok(has($ctrl13, q!unless ($removed) {!),
+	'a forget skips the windows payload');
+like($ctrl13, qr/host_name\s*=>\s*\$host_name,\s*removed\s*=>\s*1,/,
+	'a forget writes a roster tombstone instead of deleting the row');
+ok(has($misc, q!next if $roster->{'removed'};!),
+	'the helper skips a forgotten roster, so it cannot pool windows or host the desk');
+like($ctrl13,
+	qr/&Websocket::send\('server', \{\s*type\s*=>\s*'workspace_roster',/,
+	'the write broadcasts the roster change through the server sender');
+ok(has($ctrl13, q!windows     => $removed ? [] : \@clean,!),
+	'the frame carries the cleaned windows, or none for a forget');
+ok(has($ctrl13, q!removed     => $removed,!),
+	'and names the remove state');
 
 done_testing();

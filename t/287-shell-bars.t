@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/shell_layout.js public/js/manager/shell_workspaces.js public/js/manager/taskbar.js public/js/manager/taskbar_edit.js public/js/manager/taskbar_edit/01_window_events.js public/js/manager/keyboard.js public/js/manager/windows.js public/js/manager/windows/00_store.js public/js/manager/windows/01_storage.js public/js/manager/windows/03_stack.js public/css/manager.css templates/manager.html.ep templates/pseudonyms.html.ep templates/layouts/manager.html.ep lib/JawnOS/Manager/Core1_tables_hooks.pm lib/JawnOS/Routes/manager_misc13.pm lib/JawnOS/Controller/manager_misc13.pm public/icons/workspaces.svg perl/help/topics_features.pl
+# tests-for: public/js/manager/shell_layout.js public/js/manager/shell_workspaces.js public/js/manager/taskbar.js public/js/manager/taskbar_edit.js public/js/manager/taskbar_edit/01_window_events.js public/js/manager/keyboard.js public/js/manager/windows.js public/js/manager/windows/00_store.js public/js/manager/windows/01_storage.js public/js/manager/windows/03_stack.js public/css/manager.css templates/manager.html.ep templates/pseudonyms.html.ep templates/layouts/manager.html.ep lib/JawnOS/Manager/Core1_tables_hooks.pm lib/JawnOS/Routes/manager_misc13.pm lib/JawnOS/Controller/manager_misc13.pm public/icons/workspaces.svg perl/help/topics_features.pl public/js/manager/websocket/01_message_handler.js
 # suite: slots 2
 # covers:    More than one workspace, taskbar and dock. A bar added in edit mode
 #            takes the next free edge; every bar can be dragged by the grip on
@@ -29,6 +29,7 @@ my $layout = read_file("$root/templates/layouts/manager.html.ep");
 my $core = read_file("$root/lib/JawnOS/Manager/Core1_tables_hooks.pm");
 my $routes13 = read_file("$root/lib/JawnOS/Routes/manager_misc13.pm");
 my $ctrl13 = read_file("$root/lib/JawnOS/Controller/manager_misc13.pm");
+my $ws_handler = read_file("$root/public/js/manager/websocket/01_message_handler.js");
 
 # --- the state: workspaces, each with its own bars --------------------------
 like($shell, qr/var jawnosShell = \{/, 'the shell layer has its own state');
@@ -304,6 +305,39 @@ like($space, qr/delete desk\.windows;[\s\S]*?delete desk\.rosters;/,
 like($space, qr/offline/,
 	'and an offline host is marked unavailable');
 like($css, qr/\.taskbar_panel_icon/, 'the pool row styles its icon');
+
+# --- a cached roster is stale, not missing; a push and Forget are live -------
+like($space, qr/jawnos_workspace_rosters/, 'the roster cache is kept in localStorage');
+like($space, qr/var jawnosWorkspaceRosterTTL = 15 \* 60 \* 1000;/, 'with a fifteen-minute TTL');
+like($space, qr/function jawnosWorkspaceRosterCacheRead/, 'the cache is read best effort');
+like($space, qr/function jawnosWorkspaceRosterCacheMerge/, 'fresh house rosters are merged into it');
+like($space, qr/desks: \{\}/, 'per machine the cache keeps a map of desks');
+like($space, qr/entry\.desks\[String\(desk\.id\)\] = \$\.isArray\(r\.windows\)/,
+	'each desk names that machine\'s windows');
+like($space, qr/entry\.at = at;/, 'each fresh roster stamps its age');
+like($space, qr/jawnosWorkspaceRosterCacheMerge\(house\.workspaces\);/, 'every house refresh merges the fresh rosters');
+like($space, qr/jawnosWorkspaceRosterCacheMerge\(jawnosShellLayout\(\)\.workspaces\);/, 'and the embedded house seeds it at load');
+like($space, qr/function jawnosWorkspaceRosterPushReceived/, 'a live roster push has its own handler');
+like($space, qr/window\.jawnosWorkspaceRosterPushReceived = jawnosWorkspaceRosterPushReceived;/,
+	'exposed for the websocket dispatcher');
+like($ws_handler, qr/data\['type'\] === 'workspace_roster' && typeof window\.jawnosWorkspaceRosterPushReceived === 'function'/,
+	'the websocket dispatches a workspace roster push');
+like($ws_handler, qr/window\.jawnosWorkspaceRosterPushReceived\(data\);/, 'to that handler');
+like($space, qr/jawnosWorkspaceRosterCacheSet\(sig, desk, data\.name, windows\)/, 'a push writes its cache entry');
+like($space, qr/jawnosWorkspaceRosterCacheDrop\(sig, desk\);/, 'a removed push deletes its cache entry');
+like($space, qr/cached: true,/, 'a cached-only roster is marked cached');
+like($space, qr/stale: row_stale/, 'and stale when its age is past the TTL');
+like($space, qr/now - entry\.at\) > jawnosWorkspaceRosterTTL/, 'the TTL decides staleness');
+like($space, qr/if \(stale && \(!jawnosWorkspaceStaleRefreshAt/, 'a stale cache asks for one background refresh');
+like($space, qr/roster\.stale.*jawnosT\('stale'\)/s, 'a stale row says so');
+like($space, qr/roster\.cached.*jawnosT\('cached'\)/s, 'and a cached row says so');
+like($space, qr/data-remote-forget/, 'each machine roster offers Forget');
+like($space, qr/jawnosWorkspaceRosterForget\(/, 'which runs one forget action');
+like($space, qr/windows: '\[\]',\s*remove: 1/s, 'tombstoning only that roster');
+like($space, qr/jawnosWorkspaceRosterCacheForget\(sig\);/, 'and dropping that machine\'s cache');
+like($space, qr/'#taskbar_workspaces_panel \[data-remote-forget\]'/, 'the Forget button is handled');
+unlike($space, qr/function jawnosWorkspaceRosterForget\(sig, desk, name\) \{(?:(?!\n\}).)*?jawnosWorkspaceDeskRemove/s,
+	'Forget never removes the desk');
 
 
 # --- the saved windows refresh the roster; the house save pushes each desk --

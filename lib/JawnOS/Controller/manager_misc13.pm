@@ -1580,11 +1580,10 @@ sub action_45305 {
 		$c->render(json => { ok => 0, error => 'A roster needs a signatorial of 1 to 80 characters.' }, status => 400);
 		return;
 	}
-	my $windows = eval { decode_json($c->param('windows') // '') };
-	unless (ref $windows eq 'ARRAY') {
-		$c->render(json => { ok => 0, error => 'Windows must be a JSON array.' }, status => 400);
-		return;
-	}
+	# A forget is a tombstone, not a delete: the row stays so the removal syncs
+	# to every machine, and it needs no windows.
+	my $remove = $c->param('remove');
+	my $removed = (defined $remove && !ref $remove && $remove) ? 1 : 0;
 
 	my $clip = sub {
 		my ($v, $limit) = @_;
@@ -1595,18 +1594,25 @@ sub action_45305 {
 	};
 
 	my @clean;
-	foreach my $w ( @{$windows} ) {
-		last if @clean >= 100;
-		next unless ref $w eq 'HASH';
-		my $app = $clip->($w->{'app'}, 80);
-		next unless defined $app && length $app;
-		my %keep = ( app => $app );
-		foreach my $field ( qw/key terminal_id window_id title icon visible size share share_url/ ) {
-			my $limit = ($field eq 'share' || $field eq 'share_url') ? 500 : 80;
-			my $v = $clip->($w->{$field}, $limit);
-			$keep{$field} = $v if defined $v;
+	unless ($removed) {
+		my $windows = eval { decode_json($c->param('windows') // '') };
+		unless (ref $windows eq 'ARRAY') {
+			$c->render(json => { ok => 0, error => 'Windows must be a JSON array.' }, status => 400);
+			return;
 		}
-		push @clean, \%keep;
+		foreach my $w ( @{$windows} ) {
+			last if @clean >= 100;
+			next unless ref $w eq 'HASH';
+			my $app = $clip->($w->{'app'}, 80);
+			next unless defined $app && length $app;
+			my %keep = ( app => $app );
+			foreach my $field ( qw/key terminal_id window_id title icon visible size share share_url/ ) {
+				my $limit = ($field eq 'share' || $field eq 'share_url') ? 500 : 80;
+				my $v = $clip->($w->{$field}, $limit);
+				$keep{$field} = $v if defined $v;
+			}
+			push @clean, \%keep;
+		}
 	}
 
 	my $host_name = $clip->($c->param('host_name'), 80);
@@ -1620,8 +1626,32 @@ sub action_45305 {
 		windows     => \@clean,
 		updated     => 0 + &subs::rightNow(),
 	};
+	if ($removed) {
+		# A forget keeps the row as a tombstone so the removal syncs: it carries
+		# the identity and the stamp, never any windows.
+		$value = {
+			desk        => "$desk",
+			signatorial => "$signatorial",
+			host_name   => $host_name,
+			removed     => 1,
+			updated     => 0 + &subs::rightNow(),
+		};
+	}
 	&subs::setting_setter({ app => 'misc', setting => $setting, device => 'all', value => encode_json($value) });
 	$c->render(json => { ok => 1, updated => $value->{'updated'} });
+	# Tell every connected page at once, after the response is set so a slow push
+	# cannot hold the write. The sender walks both $gb::ws and $gb::remote_ws; the
+	# frame is already capped (100 windows), and a remove is an empty one.
+	eval {
+		&Websocket::send('server', {
+			type        => 'workspace_roster',
+			desk        => "$desk",
+			signatorial => "$signatorial",
+			name        => $host_name,
+			windows     => $removed ? [] : \@clean,
+			removed     => $removed,
+		});
+	};
 }
 
 # GET /manager/marker/appointments
