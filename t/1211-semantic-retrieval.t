@@ -159,4 +159,11 @@ my @docs = (
 	like($ai2, qr/require Mojo::UserAgent;/, 'the embedding call loads its user agent');
 }
 
+# ---------------------------------------------------------------- the local endpoint
+{
+	ok(subs::ai_embedding_local_url('http://localhost:11434/api/embed'), 'localhost is a local embedding endpoint');
+	ok(subs::ai_embedding_local_url('http://127.0.0.1:11434/api/embed'), 'loopback is local too');
+	ok(!subs::ai_embedding_local_url('https://ollama.com/api/embed'), 'the hosted endpoint still needs a key');
+}
+
 done_testing();

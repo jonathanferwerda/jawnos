@@ -55,6 +55,16 @@ records `backend` and `model`, and a query embeds the person's words and scores
 the stored vectors. `--report` prints both. The hashed backend stays the offline
 fallback; `voice_funnel_scope` does not care which one produced the index.
 
+A hosted key may authorize chat but not embeddings (the endpoint answers HTTP
+401). A local Ollama is the simplest source for the embedding model, and it needs
+no key:
+
+```sh
+ollama pull nomic-embed-text
+JAWNOS_OLLAMA_EMBED_URL=http://localhost:11434/api/embed \
+  perl scripts/semantic_index.pl --build --index-backend ollama --model nomic-embed-text
+```
+
 ## PDL
 
 The backend is PDL when it is installed and a pure-Perl loop otherwise. PDL does

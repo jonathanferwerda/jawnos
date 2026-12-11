@@ -1075,6 +1075,15 @@ sub ai_ollama_remote_payload {
 # providers use; the hosted endpoint takes a batch of inputs and returns one
 # vector per input. A missing key is an error the caller reports and the index
 # keeps its hashed vectors as the offline fallback.
+# A local Ollama daemon needs no key; the hosted endpoint does. The URL is the
+# only thing that decides, so an operator can point the build at
+# http://localhost:11434/api/embed without putting a key on the machine.
+sub ai_embedding_local_url {
+	my ($url) = @_;
+	return 0 unless defined $url && length $url;
+	return ($url =~ m{^https?://(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?/}i) ? 1 : 0;
+}
+
 sub ai_embedding_texts {
 	my ($texts, $model, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -1090,9 +1099,13 @@ sub ai_embedding_texts {
 		my $d = eval { &subs::note_decrypter($suds, $v) };
 		return ($d && length $d) ? $d : $v;
 	};
-	my $key = $secret->($settings->{'ollama_key'});
-	return { ok => 0, error => 'no Ollama API key is set' } unless length $key;
 	my $url = $ENV{'JAWNOS_OLLAMA_EMBED_URL'} || 'https://ollama.com/api/embed';
+	my $local = &ai_embedding_local_url($url);
+	my $key = $local ? '' : $secret->($settings->{'ollama_key'});
+	return { ok => 0, error => 'no Ollama API key is set' } unless $local || length $key;
+	my $headers = $local
+		? { 'Content-Type' => 'application/json' }
+		: { 'Authorization' => 'Bearer ' . $key, 'Content-Type' => 'application/json' };
 	require Mojo::UserAgent;
 	my $ua = Mojo::UserAgent->new;
 	# A query miss must not hang the Guide for the chat timeout: the embedding
@@ -1106,14 +1119,19 @@ sub ai_embedding_texts {
 		my $last = $i + 31 < $#{$texts} ? $i + 31 : $#{$texts};
 		my @batch = @{$texts}[$i .. $last];
 		my $tx = eval {
-			$ua->post($url => { 'Authorization' => 'Bearer ' . $key } => json => {
+			$ua->post($url => $headers => json => {
 				model => $model,
 				input => \@batch,
 			})
 		};
 		return { ok => 0, error => ($@ || 'the embedding request failed') } unless $tx;
 		my $res = $tx->res;
-		return { ok => 0, error => 'embeddings HTTP ' . $res->code } unless $res->is_success;
+		if (!$res->is_success) {
+			my $code = $res->code;
+			return { ok => 0, error => $code == 401
+				? 'the Ollama key is not authorized for embeddings (HTTP 401); use a local Ollama with nomic-embed-text, or a provider that offers embeddings'
+				: ('embeddings HTTP ' . $code) };
+		}
 		my $body = eval { $res->json };
 		my $vectors = ref $body eq 'HASH' ? $body->{'embeddings'} : undef;
 		return { ok => 0, error => 'the embedding service returned no vectors' }
