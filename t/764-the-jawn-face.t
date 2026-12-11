@@ -5,8 +5,9 @@
 #            shade, sheen, ground shadow and arms; the JS module is valid,
 #            deterministic at a fixed t, complete for every preset, still under
 #            prefers-reduced-motion, bends the mouth into a real smile or frown,
-#            plays every idle act on a fixed schedule, and the Health app mounts
-#            the portrait from the scene mood it already computes.
+#            plays every idle act on a fixed schedule, caps the resting animation
+#            at about 20 fps while returning to full rate for acts/attention, and
+#            the Health app mounts the portrait from the scene mood it already computes.
 
 use strict;
 use warnings;
@@ -289,6 +290,46 @@ check(sandbox.thejawnFaceGazeStep(0, 1, false) === sandbox.THEJAWN_FACE_GAZE_FOL
 check(sandbox.thejawnFaceGazeStep(0, 1, true) === sandbox.THEJAWN_FACE_GAZE_RETURN,
 	'returning moves by the slower return step');
 
+/* the idle loop is capped: 24 fps target, every frame while busy */
+check(sandbox.THEJAWN_FACE_IDLE_FPS === 24, 'the resting face has a 24 fps target');
+check(sandbox.thejawnFaceFrameDue(0, -Infinity, false) === true, 'the first frame is always due');
+check(sandbox.thejawnFaceFrameDue(16, 0, false) === false, 'an idle face skips the next display frame');
+check(sandbox.thejawnFaceFrameDue(50, 0, false) === true, 'an idle face draws on the third 60 Hz frame');
+check(sandbox.thejawnFaceFrameDue(16, 0, true) === true, 'a busy face draws every display frame');
+
+/* drive the real mount loop with a fake 60 Hz clock */
+var painted = 0;
+sandbox.performance = { now: function () { return 0; } };
+var frameQueue = [];
+sandbox.requestAnimationFrame = function (cb) { frameQueue.push(cb); return frameQueue.length; };
+sandbox.cancelAnimationFrame = function () {};
+sandbox.thejawnFaceApply = function () { painted++; return arguments[1]; };
+var fakeSvg = {
+	isConnected: true,
+	setAttribute: function () {},
+	getAttribute: function (key) { return key === 'data-mood' ? 'calm' : null; },
+	querySelector: function () { return null; },
+	querySelectorAll: function () { return []; },
+	style: { setProperty: function () {} }
+};
+function pump(now) {
+	var batch = frameQueue;
+	frameQueue = [];
+	for (var i = 0; i < batch.length; i++) { batch[i](now); }
+}
+var controller = sandbox.thejawnFaceMount(fakeSvg,
+	{ mood: 'calm', reducedMotion: false, idleBase: 0 });
+var step = 1000 / 60;
+pump(0);
+for (var frame = 1; frame <= 60; frame++) { pump(frame * step); }
+check(painted >= 19 && painted <= 22,
+	'the resting loop draws about 20 times in a second (' + painted + ')');
+var idlePainted = painted;
+controller.opts.attentive = true;
+for (var busyFrame = 1; busyFrame <= 60; busyFrame++) { pump(2000 + busyFrame * step); }
+check(painted - idlePainted >= 58,
+	'an attentive face returns to the display rate (' + (painted - idlePainted) + ' frames)');
+
 if (bad.length) {
 	console.log(bad.join('\n'));
 	process.exit(1);
@@ -316,6 +357,7 @@ else {
 	like($js, qr/function\s+thejawnFaceApply\s*\(/, 'the module declares thejawnFaceApply');
 	like($js, qr/THEJAWN_FACE_PRESETS/, 'the module carries the mood presets');
 	like($js, qr/prefers-reduced-motion/, 'the module honors prefers-reduced-motion');
+	like($js, qr/THEJAWN_FACE_IDLE_FPS/, 'the module caps the resting frame rate');
 	like($js, qr/requestAnimationFrame/, 'the module runs an idle frame loop');
 	unlike($js, qr/\bMath\.random\b/, 'the module never uses Math.random');
 }

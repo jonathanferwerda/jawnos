@@ -784,6 +784,33 @@ function thejawnFaceApply(svg, params, opts) {
 	return params;
 }
 
+/* The idle life is breathing, blinking and a slow gaze drift: a 24 fps target
+   (every third 60 Hz frame, about 20 fps) reads the same and costs a third of
+   the paint. A mood transition, an idle act, a hovered/attentive face, or a
+   gaze still returning to centre puts the loop back on the display's own rate. */
+var THEJAWN_FACE_IDLE_FPS = 24;
+var THEJAWN_FACE_IDLE_FRAME_MS = 1000 / THEJAWN_FACE_IDLE_FPS;
+var THEJAWN_FACE_GAZE_EPSILON = 0.02;
+
+function thejawnFaceFrameDue(now, last, busy) {
+	if (busy) { return true; }
+	var n = Number(now), l = Number(last);
+	if (!isFinite(n) || !isFinite(l)) { return true; }
+	return (n - l) >= THEJAWN_FACE_IDLE_FRAME_MS;
+}
+
+function thejawnFaceBusy(state) {
+	if (!state) { return true; }
+	var opts = state.opts || {};
+	if (opts.attentive) { return true; }
+	if (state.moodFrom && state.moodAt !== null) { return true; }
+	if (state.lastAct) { return true; }
+	var gaze = state.gaze;
+	if (gaze && (Math.abs(gaze.x) > THEJAWN_FACE_GAZE_EPSILON
+		|| Math.abs(gaze.y) > THEJAWN_FACE_GAZE_EPSILON)) { return true; }
+	return false;
+}
+
 /* Start the idle loop. Honors prefers-reduced-motion: a still mood is applied
    once and no frame is requested. Returns the controller stored on the SVG. */
 function thejawnFaceMount(svg, opts) {
@@ -810,6 +837,7 @@ function thejawnFaceMount(svg, opts) {
 	state.moodFrom = null;
 	state.moodAt = null;
 	state.lastSeconds = 0;
+	state.lastAct = '';
 	state.gaze = null;
 	state.opts = opts;
 	state.dailyOutfit = !!opts.daily || !outfitGiven;
@@ -879,6 +907,7 @@ function thejawnFaceMount(svg, opts) {
 				state.moodAt = null;
 			}
 		}
+		state.lastAct = params.act || '';
 		thejawnFaceApply(svg, params, drawOpts);
 	}
 
@@ -908,11 +937,15 @@ function thejawnFaceMount(svg, opts) {
 		draw(0);
 		svg.setAttribute('data-animated', 'false');
 	} else {
+		var lastDrawAt = -Infinity;
 		var frame = function (now) {
 			/* A re-render replaces the window's SVG; the detached node's loop
 			   has no reason to keep running. */
 			if (svg.isConnected === false) { state.stop(); return; }
-			draw(now / 1000 - state.start);
+			if (thejawnFaceFrameDue(now, lastDrawAt, thejawnFaceBusy(state))) {
+				draw(now / 1000 - state.start);
+				lastDrawAt = now;
+			}
 			if (state === svg.__thejawnFace) { state.raf = requestAnimationFrame(frame); }
 		};
 		state.raf = requestAnimationFrame(frame);

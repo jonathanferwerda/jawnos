@@ -8,7 +8,10 @@ the Disoriented Cat are data files under
 `lib/JawnOS/Domain/Characters/`. Every one of them runs on the same
 `public/js/manager/persona_face.js` engine, so the idle repertoire is identical:
 breathing and blinking, the eyes following the pointer, `look`, `stretch`,
-`yawn`, `wink`, `dance` and `doze`, the resting mouth, and the eight moods.
+`yawn`, `wink`, `dance` and `doze`, the resting mouth, and the eight moods. The
+resting loop has a 24 fps target (about 20 fps on a 60 Hz display); an act, a
+mood transition, or the gaze returning to centre returns it to the display's
+rate.
 
 The chosen character is a house-wide setting, `health/guide_character`, picked
 in **Health → Guide → Guide character**. The same avatar is drawn on the Guide
