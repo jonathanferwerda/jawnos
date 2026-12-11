@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5328 - Agent host: bound the agents-list peer fetch
 - v0.1.5327 - Restore duplicate: a reload no longer opens a second Music (or mail) window
 - v0.1.5326 - Agents list: reuse host rows for conversation state
 - v0.1.5325 - Dock search pill: collapse the row when the keyboard is put away

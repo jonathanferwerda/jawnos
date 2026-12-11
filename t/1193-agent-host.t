@@ -122,6 +122,11 @@ like($default, qr/remote_machines/, 'a remote default must be a known row');
 like($default, qr/manager/, 'a remote default must carry a manager');
 like($default, qr/return 'local'/, 'the fallback is local');
 
+my $forward_body = sub_body($agenthost, 'agent_host_forward');
+like($forward_body, qr/connect_timeout/, 'a forward can bound its connect time');
+like($forward_body, qr/request_timeout/, 'a forward can bound its request time');
+like($forward_body, qr/\$opts->\{'inactivity_timeout'\}/, 'an unset inactivity timeout keeps the old ten seconds');
+
 my $host_rows = sub_body($agenthost, 'agent_host_rows');
 like($host_rows, qr/agent_host_default/, 'the host rows read the default');
 like($host_rows, qr/default'\}\s*=\s*1/, 'the matching row is marked default');
@@ -136,6 +141,9 @@ my ($fetch_body) = $agenthost =~ /our\s+\$agent_host_agents_fetch\s*=\s*sub\s*\{
 ok(length $fetch_body, 'the fetch coderef has a body');
 like($fetch_body, qr/agent_host_forward/, 'the coderef forwards to the host');
 like($fetch_body, qr{/manager/agent/host/agents}, 'the coderef asks the host agent registry');
+like($fetch_body, qr/connect_timeout\s*=>\s*2/, 'the agents fetch bounds its connect time');
+like($fetch_body, qr/inactivity_timeout\s*=>\s*3/, 'the agents fetch bounds its inactivity time');
+like($fetch_body, qr/request_timeout\s*=>\s*4/, 'the agents fetch bounds its request time');
 like($fetch_body, qr/\?\s*5\s*:\s*30/, 'a success is cached for five seconds and a failure for thirty');
 like($fetch_body, qr/\{ at =>/, 'the memo records when it was filled');
 like($fetch_body, qr/ok\s*=>/, 'the memo records whether the fetch succeeded');
@@ -293,6 +301,8 @@ like($list, qr/\$local->{'host'}/, 'and carries the peer title when it points at
 	package FakePeerUA;
 	sub new { bless { res => $_[1] }, $_[0] }
 	sub inactivity_timeout { return $_[0] }
+	sub connect_timeout { return $_[0] }
+	sub request_timeout { return $_[0] }
 	sub get  { return FakePeerTx->new($_[0]->{'res'}) }
 	sub post { return FakePeerTx->new($_[0]->{'res'}) }
 

@@ -188,8 +188,11 @@ sub agent_host_resolve {
 # signs the request at the same time. Returns the decoded JSON hash, or
 # { error => ... } when the peer is unknown, unreachable or answers badly. A
 # peer failure must never take the local Manager down, so nothing here dies.
+# An optional fifth argument bounds a non-interactive call: connect_timeout,
+# inactivity_timeout and request_timeout are passed to the user agent when set.
 sub agent_host_forward {
-	my ($host, $method, $path, $params) = @_;
+	my ($host, $method, $path, $params, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
 	my $host_name = &_agent_host_name($host);
 	return { error => 'no remote host named' } if !length $host_name || $host_name eq 'local';
 	return { error => 'that is this machine, so there is no peer to call' }
@@ -198,6 +201,12 @@ sub agent_host_forward {
 	return { error => 'unknown agent host: ' . $host_name } unless $rm && length($rm->{'manager'} // '');
 	my ($ua, $peer) = &subs::peer_useragent($rm);
 	return { error => 'no address for ' . $host_name } unless $ua;
+	my $bound = sub {
+		$ua->connect_timeout($opts->{'connect_timeout'}) if defined $opts->{'connect_timeout'};
+		$ua->inactivity_timeout(defined $opts->{'inactivity_timeout'} ? $opts->{'inactivity_timeout'} : 10);
+		$ua->request_timeout($opts->{'request_timeout'}) if defined $opts->{'request_timeout'};
+		return $ua;
+	};
 	$path = '' unless defined $path;
 	$path = '/' . $path unless $path =~ m{^/};
 	my $method_name = lc(defined $method ? $method : 'get');
@@ -207,12 +216,12 @@ sub agent_host_forward {
 	$form->{'signatorial'} = $me if length $me;
 	my $res;
 	if ($method_name eq 'post') {
-		$res = eval { $ua->inactivity_timeout(10)->post($base, form => $form)->result };
+		$res = eval { $bound->()->post($base, form => $form)->result };
 	}
 	else {
 		my $url = Mojo::URL->new($base);
 		$url->query($form);
-		$res = eval { $ua->inactivity_timeout(10)->get($url)->result };
+		$res = eval { $bound->()->get($url)->result };
 	}
 	return { error => 'the peer did not answer' } unless $res;
 	my $code = $res->code // 0;
@@ -338,7 +347,8 @@ our $agent_host_agents_fetch = sub {
 	my $memo = $agent_host_agents_memo{$host_name};
 	my $ttl = ($memo && $memo->{'ok'}) ? 5 : 30;
 	return $memo->{'rows'} if $memo && defined $memo->{'at'} && ($now - $memo->{'at'}) < $ttl;
-	my $reply = eval { &agent_host_forward($host_name, 'get', '/manager/agent/host/agents', {}) };
+	my $reply = eval { &agent_host_forward($host_name, 'get', '/manager/agent/host/agents', {},
+		{ connect_timeout => 2, inactivity_timeout => 3, request_timeout => 4 }) };
 	my $ok = ref $reply eq 'HASH' && !($reply->{'error'} // '') && ref $reply->{'agents'} eq 'ARRAY';
 	my $rows = $ok ? $reply->{'agents'} : [];
 	$agent_host_agents_memo{$host_name} = { at => $now, ok => $ok ? 1 : 0, rows => $rows };
