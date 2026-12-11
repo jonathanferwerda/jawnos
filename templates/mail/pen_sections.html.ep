@@ -4,7 +4,7 @@
     umbrella (which still carries every section until it retires), like
     chat_sections. Expects: settings (the app's 'mail' row), chatbot_models (the
     list mail_checker gathered for the pen section). %>
-<% use Mojo::JSON qw/decode_json/; %>
+<% use Mojo::JSON qw/decode_json encode_json/; %>
 <% no warnings 'uninitialized'; %>
 % my $conversations = eval { return decode_json $settings->{'chatbot_conversations'} } || {};
 % my $new_uuid = &subs::random_string_creator(35);
@@ -15,6 +15,9 @@
 	% my $con = $conversations->{$uuid};
 
 	<div class="chatbot_configure <% if ($uuid eq $settings->{'chatbot_conversation'}) { %> selected<% }%>" uuid="<%= $uuid %>">
+		<% my $active_ts = eval { &subs::setting_grabber({ app => 'mail', setting => 'pen_active_' . $uuid }) } || '';
+		   my $is_running = (defined $active_ts && !ref $active_ts && "$active_ts" =~ /\A\d+\z/ && ((&subs::rightNow() + 0) - $active_ts) < 180000 && ((&subs::rightNow() + 0) - $active_ts) >= 0) ? 1 : 0; %>
+		<span class="pen_spinner" title="<%= &subs::ui('Running') %>"<% if (!$is_running) { %> style="display:none;"<% } %>></span>
 		<input class="pen_settings" setting="chatbot_conversation_name" value="<%= &subs::format_name($con->{'chatbot_conversation_name'}) %>">
 		<% if ($uuid ne $new_uuid) { %>
 			<input class="chatbot_conversation_select" type="checkbox" <% if ($uuid eq $settings->{'chatbot_conversation'}) { %>checked="checked"<% } %> style="vertical-align:bottom;">
@@ -40,9 +43,66 @@
 	      <% } %>
 	    </select>
 		<br>
-		<textarea style="width:98%;" class="pen_settings" setting="chatbot_system_message"><%= $con->{'chatbot_system_message'} %></textarea>
+		<textarea style="width:98%;" class="pen_settings" setting="chatbot_system_message" placeholder="<%= &subs::ui('Room notes (group conversations)') %>"><%= $con->{'chatbot_system_message'} %></textarea>
+		<div class="pen_room_controls" style="font-size:12px;opacity:.9;border:solid;border-radius:6px;padding:6px;margin-top:6px;line-height:1.5;">
+			<b><%= &subs::ui('Room') %></b><br>
+			<textarea style="width:98%;" class="pen_settings" setting="chatbot_topic" placeholder="<%= &subs::ui('Topic for the room to discuss') %>"><%= $con->{'chatbot_topic'} %></textarea>
+			<label><%= &subs::ui('Speakers per message') %>
+				<select class="pen_settings" setting="pen_max_turns">
+					<% foreach my $cap (2, 4, 6, 8, 12) { my $cur = (defined $con->{'pen_max_turns'} && "$con->{'pen_max_turns'}" =~ /\A\d+\z/) ? $con->{'pen_max_turns'} + 0 : 6; %>
+					<option value="<%= $cap %>" <% if ($cap == $cur) { %>selected<% } %>><%= $cap %></option>
+					<% } %>
+				</select>
+			</label>
+			<label><%= &subs::ui('Media per message') %>
+				<select class="pen_settings" setting="pen_media_max">
+					<% foreach my $cap (0, 1, 2, 4) { my $cur = (defined $con->{'pen_media_max'} && "$con->{'pen_media_max'}" =~ /\A\d+\z/) ? $con->{'pen_media_max'} + 0 : 2; %>
+					<option value="<%= $cap %>" <% if ($cap == $cur) { %>selected<% } %>><%= $cap %></option>
+					<% } %>
+				</select>
+			</label><br>
+			<%= &subs::ui('Tick who is in this room. An unticked room is solo Pen. Call them with @Name, or @all.') %><br>
+			<% my $parts = eval { &subs::pen_room_participants($con) } || [];
+			   my %part_by_key = map { ($_->{'key'} => $_) } grep { ref $_ eq 'HASH' } @{$parts};
+			   my $cast = eval { &subs::guide_characters_list() } || [];
+			   foreach my $who ( grep { ($_->{'id'} || '') ne 'shuffle' } @{ ref $cast eq 'ARRAY' ? $cast : [] } ) {
+				   my $cid = $who->{'id'} || '';
+				   next unless length $cid;
+				   my $part = $part_by_key{$cid};
+				   my @media_have = (ref $part eq 'HASH' && ref $part->{'media'} eq 'ARRAY') ? @{ $part->{'media'} } : ();
+			%>
+			<span class="pen_participant_row">
+				<label><input type="checkbox" class="pen_participant" character="<%= $cid %>" <% if ($part) { %>checked="checked"<% } %>> <%= &subs::format_name($who->{'name'} || $cid) %></label>
+				<select class="pen_participant_model jawnos_model_select" character="<%= $cid %>" title="<%= &subs::ui('Model for this character (empty follows the room model)') %>">
+					<option value="" <% if (!length($part->{'model'} // '')) { %>selected<% } %>>— <%= &subs::ui('room model') %> —</option>
+					<% foreach my $g2 ( @porder ) { %>
+					<optgroup label="<%= length($g2) ? $g2 : 'Models' %>">
+						<% foreach my $cm2 ( @{$pgroups{$g2} || []} ) { my $mid2 = $cm2->{'model'} // ''; next unless length $mid2; %>
+						<option value="<%= $mid2 %>" <% if ((($part->{'model'} // '') eq $mid2)) { %>selected<% } %>><%= $cm2->{'short'} || $cm2->{'name'} || $mid2 %></option>
+						<% } %>
+					</optgroup>
+					<% } %>
+				</select>
+				<% foreach my $kind (qw(image audio video)) { %>
+				<label><input type="checkbox" class="pen_participant_media" character="<%= $cid %>" kind="<%= $kind %>" <% if (!scalar @media_have || grep { $_ eq $kind } @media_have) { %>checked="checked"<% } %>> <%= &subs::ui($kind) %></label>
+				<% } %>
+				<textarea style="width:98%;" class="pen_participant_text" character="<%= $cid %>" rows="1" placeholder="<%= &subs::ui('Own system notes for this character') %>"><%= $part->{'system_message'} %></textarea>
+			</span><br>
+			<% } %>
+		</div>
 	</div>
 <% } %>
+<% my %roster_data;
+   my %active_data;
+   foreach my $ruid ( keys %{$conversations} ) {
+	   my $rparts = eval { &subs::pen_room_participants($conversations->{$ruid}) } || [];
+	   $roster_data{$ruid} = [ map { { character => $_->{'character'}, key => $_->{'key'}, name => $_->{'name'} } } grep { ref $_ eq 'HASH' } @{$rparts} ];
+	   my $ats = eval { &subs::setting_grabber({ app => 'mail', setting => 'pen_active_' . $ruid }) } || '';
+	   $active_data{$ruid} = $ats + 0 if defined $ats && !ref $ats && "$ats" =~ /\A\d+\z/;
+   }
+%>
+<div id="pen_roster_data" style="display:none;"><%= encode_json(\%roster_data) %></div>
+<div id="pen_active_data" style="display:none;"><%= encode_json(\%active_data) %></div>
 <div id="pen_chatbot_data" style="display:none;"><%= $settings->{'chatbot_conversations'} || '{}' %></div>
 <div style="font-size:12px;opacity:.75;border:solid;border-radius:6px;padding:8px;margin-top:8px;line-height:1.4;">
 	Model choices and provider keys have moved to <b>Configure → Plat</b>, so every assistant is set in one place.

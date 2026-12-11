@@ -496,6 +496,72 @@
 	color: #fff;
 }
 
+/* the sender's face at the head of their pill: a crest photo, or the cast
+   character's animated rig scaled down (persona/mini) */
+.chat_shell .sender_picture {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 26px;
+	height: 26px;
+	margin-right: 5px;
+	border-radius: 50%;
+	overflow: hidden;
+	vertical-align: middle;
+	background: var(--panel);
+	border: 1px solid var(--line);
+	flex: 0 0 auto;
+}
+
+.chat_shell .sender_picture img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	display: block;
+}
+
+.chat_shell .sender_face svg {
+	width: 26px;
+	height: 26px;
+	display: block;
+}
+
+@keyframes penMiniBob {
+	0%, 100% { transform: translateY(0); }
+	50% { transform: translateY(-2px); }
+}
+
+@keyframes penMiniBlink {
+	0%, 91%, 100% { transform: translateY(-34px); }
+	94%, 97% { transform: translateY(-6px); }
+}
+
+.thejawn_face_mini {
+	animation: penMiniBob 3.4s ease-in-out infinite;
+}
+
+/* a Pen conversation row whose round is still taking its turns */
+@keyframes penSpin {
+	to { transform: rotate(360deg); }
+}
+
+.pen_spinner {
+	display: inline-block;
+	width: 11px;
+	height: 11px;
+	margin-right: 4px;
+	border: 2px solid var(--line);
+	border-top-color: var(--accent, #4a90d9);
+	border-radius: 50%;
+	animation: penSpin 0.8s linear infinite;
+	vertical-align: middle;
+}
+
+.thejawn_face_mini .mini_lid {
+	animation: penMiniBlink 5.2s ease-in-out infinite;
+	animation-delay: var(--mini-blink-delay, 0s);
+}
+
 .chat_shell .chat_text {
 	display: block;
 	white-space: pre-wrap;

@@ -246,7 +246,8 @@
 			<% foreach my $contact (@{$known}) { %>
 				<% my @lines = grep { $_->{'value'} } @{ $contact->{'numbers'} || [] }; my $line_i = 0; %>
 				<div class="phone_app_row" number="<%= $contact->{'value'} %>" app="<%= $contact->{'app'} %>">
-					<span class="phone_app_avatar"><img src="<%= &subs::icon_for('/images/decipherable/phone.png') %>"></span>
+					<% my $cpix = eval { &subs::crest_contact_picture_src($contact->{'app'}) } || ''; %>
+					<span class="phone_app_avatar"><% if (length $cpix) { %><img src="<%= $cpix %>"><% } else { %><img src="<%= &subs::icon_for('/images/decipherable/phone.png') %>"><% } %></span>
 					<span class="phone_app_name"><%= &subs::format_name($contact->{'app'}) %></span>
 					<span class="phone_app_sub"><% my $sep = ''; foreach my $l (@lines) { $line_i++; %><%== $sep %><span class="phone_app_line" data-reading="phone.contact.known.<%= $contact->{'app'} %>.line.<%= $line_i %>" dial="<%= $l->{'value'} %>"><%= $l->{'display'} || $l->{'value'} %></span><% $sep = ' · '; } %></span>
 					<img class="little_thumb phone_app_row_route" hint="Call routing" number="<%= $contact->{'value'} %>" app="<%= $contact->{'app'} %>" route="<%= $contact->{'route'} || '' %>" src="<%= &subs::icon_path('routing', '/images/decipherable/phone.png') %>">
@@ -266,7 +267,8 @@
 				<% my $name = &subs::format_name($call->{'app'} || 'phone'); %>
 				<div class="phone_app_row <% if (($call->{'type'} || '') eq 'cancel') { %>phone_app_missed<% } %>"
 					app="<%= $call->{'app'} %>" uuid="<%= $call->{'uuid'} %>" number="<%= defined $call->{'account'} ? $call->{'account'} : '' %>" timestamp="<%= $call->{'timestamp'} %>">
-					<span class="phone_app_avatar"><img src="<%= &subs::icon_for('/images/decipherable/phone.png') %>"></span>
+					<% my $cpix = eval { &subs::crest_contact_picture_src($call->{'app'}) } || ''; %>
+					<span class="phone_app_avatar"><% if (length $cpix) { %><img src="<%= $cpix %>"><% } else { %><img src="<%= &subs::icon_for('/images/decipherable/phone.png') %>"><% } %></span>
 					<span class="phone_app_name" data-reading="phone.call.<%= $call->{'uuid'} %>.name"><%= $name %></span>
 					<span class="phone_app_sub" duration="<%= $call->{'duration'} %>" data-reading="phone.call.<%= $call->{'uuid'} %>.time"><%= &subs::formatted_time($call->{'timestamp'}) %></span>
 					<% if (defined $call->{'account'} && length $call->{'account'}) { %>
@@ -479,7 +481,8 @@
 		<% foreach my $contact (@{$known}) { %>
 			<% my @lines = grep { $_->{'value'} } @{ $contact->{'numbers'} || [] }; my $line_i = 0; %>
 			<div class="phone_app_row" number="<%= $contact->{'value'} %>" app="<%= $contact->{'app'} %>">
-				<span class="phone_app_avatar"><img src="<%= &subs::icon_for('/images/decipherable/phone.png') %>"></span>
+				<% my $cpix = eval { &subs::crest_contact_picture_src($contact->{'app'}) } || ''; %>
+				<span class="phone_app_avatar"><% if (length $cpix) { %><img src="<%= $cpix %>"><% } else { %><img src="<%= &subs::icon_for('/images/decipherable/phone.png') %>"><% } %></span>
 				<span class="phone_app_name"><%= &subs::format_name($contact->{'app'}) %></span>
 				<span class="phone_app_sub"><% my $sep = ''; foreach my $l (@lines) { $line_i++; %><%== $sep %><span class="phone_app_line" data-reading="phone.contact.all.<%= $contact->{'app'} %>.line.<%= $line_i %>" dial="<%= $l->{'value'} %>"><%= $l->{'display'} || $l->{'value'} %></span><% $sep = ' · '; } %></span>
 			</div>

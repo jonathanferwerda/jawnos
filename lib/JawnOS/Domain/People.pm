@@ -790,6 +790,108 @@ sub mail_message_incoming {
 	return ($author ne $mine) ? 1 : 0;
 }
 
+# Who a mailbox row's pill wears: for a Pen room row, the speaking character
+# (the row's `person` column carries their cast id) with their portrait; for
+# anyone else, the linked crest photo of the person the row's phone/contact
+# names, when the house has one. Returns {src, label} — src '' means the
+# template keeps its initial-letter fallback, label '' means it keeps the
+# row's own sender text. Outgoing rows return empty: they wear "Me".
+sub mail_sender_picture {
+	my ($m, $me) = @_;
+	return {} unless ref $m eq 'HASH';
+	return {} if !&mail_message_incoming($m, $me);
+	if (($m->{'contact'} || '') eq 'pen' && defined $m->{'person'} && length $m->{'person'}) {
+		my $id = eval { &subs::guide_character_normalize($m->{'person'}) };
+		if (defined $id && length $id) {
+			# The pill wears the character's animated rig scaled down, built
+			# here as face_html (the full rig's fixed ids would cross-wire
+			# several faces in one thread; the mini carries per-message
+			# suffixed ids and CSS bob/blink life). Jawn has no data file —
+			# the template renders his static persona/face partial for him.
+			my $face_html = '';
+			if ($id ne 'jawn') {
+				my $ch = eval { &subs::guide_character_data($id) };
+				if (ref $ch eq 'HASH') {
+					my $pal = ref $ch->{'palette'} eq 'HASH' ? $ch->{'palette'} : {};
+					my $color = (defined $pal->{'body'} && !ref $pal->{'body'}) ? $pal->{'body'} : '#fbea00';
+					my $skin = (defined $pal->{'skin'} && !ref $pal->{'skin'}) ? $pal->{'skin'} : $color;
+					my $ink = (defined $pal->{'ink'} && !ref $pal->{'ink'}) ? $pal->{'ink'} : '#141414';
+					my $white = (defined $pal->{'sclera'} && !ref $pal->{'sclera'}) ? $pal->{'sclera'} : '#ffffff';
+					my $cx = (defined $ch->{'mouth_cx'} && !ref $ch->{'mouth_cx'}) ? $ch->{'mouth_cx'} : 93;
+					my $cy = (defined $ch->{'mouth_cy'} && !ref $ch->{'mouth_cy'}) ? $ch->{'mouth_cy'} : 170;
+					my $fill = (defined $ch->{'mouth_fill'} && !ref $ch->{'mouth_fill'} && $ch->{'mouth_fill'} =~ /\A#[0-9a-fA-F]{3,8}\z/) ? $ch->{'mouth_fill'} : '#241016';
+					my $default = (defined $ch->{'default_outfit'} && !ref $ch->{'default_outfit'}) ? $ch->{'default_outfit'} : 'plain';
+					my $clothes = ref $ch->{'clothes'} eq 'HASH' ? $ch->{'clothes'} : {};
+					my $outfit = (defined $clothes->{$default} && !ref $clothes->{$default}) ? $clothes->{$default} : '';
+					my $uid = (defined $m->{'uuid'} && !ref $m->{'uuid'} && length $m->{'uuid'}) ? "$m->{'uuid'}" : 'x';
+					$uid =~ s/[^A-Za-z0-9_-]/-/g;
+					my $delay = 0;
+					$delay += ord($_) for split //, $uid;
+					$delay = ($delay % 5) . 's';
+					my $mouth = 'M ' . ($cx - 20) . ' ' . $cy . ' Q ' . $cx . ' ' . ($cy - 14) . ' ' . ($cx + 20) . ' ' . $cy
+						. ' Q ' . $cx . ' ' . ($cy + 14) . ' ' . ($cx - 20) . ' ' . $cy . ' Z';
+					my $name = (defined $ch->{'name'} && !ref $ch->{'name'}) ? $ch->{'name'} : $id;
+					$name = eval { &subs::html_text($name) } || $name;
+					my $body_path = (defined $ch->{'body_path'} && !ref $ch->{'body_path'}) ? $ch->{'body_path'} : '';
+					my $decor_back = (defined $ch->{'decor_back'} && !ref $ch->{'decor_back'}) ? $ch->{'decor_back'} : '';
+					my $decor = (defined $ch->{'decor'} && !ref $ch->{'decor'}) ? $ch->{'decor'} : '';
+					my $decor_front = (defined $ch->{'decor_front'} && !ref $ch->{'decor_front'}) ? $ch->{'decor_front'} : '';
+					my $eye = sub {
+						my ($ex, $side) = @_;
+						return '<g class="thejawn-eye">'
+							. '<ellipse cx="' . $ex . '" cy="103" rx="8" ry="11" fill="' . $white . '"/>'
+							. '<g clip-path="url(#mini-eye-' . $side . '-' . $uid . ')">'
+							. '<circle cx="' . $ex . '" cy="103" r="4.5" fill="' . $ink . '"/>'
+							. '<circle cx="' . ($ex - 2) . '" cy="100.5" r="1.5" fill="' . $white . '"/>'
+							. '<rect class="mini_lid" x="' . ($ex - 10) . '" y="81" width="20" height="34" fill="' . $skin . '" transform="translate(0 -34)"/>'
+							. '</g>'
+							. '<ellipse cx="' . $ex . '" cy="103" rx="8" ry="11" fill="none" stroke="' . $ink . '" stroke-width="2"/>'
+							. '<path d="M ' . ($ex - 7) . ' 88 Q ' . $ex . ' 84 ' . ($ex + 7) . ' 88" fill="none" stroke="' . $ink . '" stroke-width="2.5" stroke-linecap="round" opacity="0.5"/>'
+							. '</g>';
+					};
+					$face_html = '<svg class="thejawn-face thejawn_face_mini" viewBox="0 0 200 240" preserveAspectRatio="xMidYMin slice"'
+						. ' role="img" aria-label="' . $name . '" data-mood="calm" data-character="' . $id . '"'
+						. ' xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"'
+						. ' style="--mini-blink-delay:' . $delay . '">'
+						. '<defs><path id="mini-body-' . $uid . '" d="' . $body_path . '"/>'
+						. '<clipPath id="mini-eye-left-' . $uid . '" clipPathUnits="userSpaceOnUse"><ellipse cx="86" cy="103" rx="8" ry="11"/></clipPath>'
+						. '<clipPath id="mini-eye-right-' . $uid . '" clipPathUnits="userSpaceOnUse"><ellipse cx="104" cy="103" rx="8" ry="11"/></clipPath>'
+						. '<linearGradient id="mini-shade-' . $uid . '" x1="0" y1="0" x2="1" y2="1">'
+						. '<stop offset="0" stop-color="#000000" stop-opacity="0"/><stop offset="0.52" stop-color="#000000" stop-opacity="0"/><stop offset="1" stop-color="#000000" stop-opacity="0.30"/></linearGradient></defs>'
+						. $decor_back
+						. '<use href="#mini-body-' . $uid . '" xlink:href="#mini-body-' . $uid . '" fill="' . $color . '" stroke="' . $ink . '" stroke-width="3" stroke-linejoin="round"/>'
+						. '<path d="' . $mouth . '" fill="' . $fill . '" pointer-events="none"/>'
+						. $decor
+						. '<use href="#mini-body-' . $uid . '" xlink:href="#mini-body-' . $uid . '" fill="url(#mini-shade-' . $uid . ')" stroke="none" pointer-events="none"/>'
+						. '<path d="' . $mouth . '" fill="none" stroke="' . $ink . '" stroke-width="3" stroke-linejoin="round"/>'
+						. $decor_front
+						. $eye->(86, 'left') . $eye->(104, 'right')
+						. $outfit
+						. '</svg>';
+				}
+			}
+			return {
+				src => '',
+				label => (eval { &subs::guide_character_name($id) } || ''),
+				character => $id,
+				face_html => $face_html,
+			};
+		}
+	}
+	my $app = $m->{'sender_app'} || $m->{'app'} || '';
+	if (!length $app && defined $m->{'phone'} && length $m->{'phone'}) {
+		my $digits = $m->{'phone'};
+		$digits =~ s/\D+//g;
+		$digits =~ s/^1//;
+		my @apps = eval { &subs::contact_apps('phone', $digits) } || ();
+		my ($named) = grep { defined $_ && $_ !~ /^\d+$/ } @apps;
+		$app = $named || $apps[0] || '';
+	}
+	return {} unless length $app;
+	my $src = eval { &subs::crest_contact_picture_src($app) };
+	return { src => (defined $src && !ref $src ? $src : ''), label => '' };
+}
+
 # Letters the server accepts all come through here: the imap reader, the
 # telephone's sms list, a watch, a neighbour posting one over. The message
 # travels to the websocket daemon over the mail socket, which matches it to

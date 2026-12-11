@@ -11,6 +11,7 @@ sub routes {
 	[26602, 'post', '/manager/search/ai', 'action_26602'],
 	[27643, 'post', '/manager/search/ai/pen', 'action_27643'],
 	[27644, 'post', '/manager/pen/ask', 'action_27644'],
+	[27646, 'post', '/manager/pen/stop', 'action_27646'],
 	[26628, 'post', '/manager/clipboard_setter', 'action_26628'],
 	[26639, 'get', '/manager/clipboard_getter', 'action_26639'],
 	[26651, 'get', '/manager/search_engine_grabber', 'action_26651'],

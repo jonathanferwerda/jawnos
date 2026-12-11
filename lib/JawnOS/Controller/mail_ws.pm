@@ -281,6 +281,96 @@ sub action_45571 {
 				}
 			}
 			if ($m->{'mail_contact'} && $m->{'mail_contact'} eq 'pen') {
+				# A room conversation (participants picked in the Pen
+				# sidebar) turns one message into a bounded round of
+				# character turns; a conversation without participants
+				# keeps the solo Pen path below, unchanged.
+				my $room_settings = eval { &subs::settings_grabber({ app => 'mail', settings => [ 'chatbot_conversation', 'chatbot_conversations' ] }) } || {};
+				my $room_conversations = eval { decode_json($room_settings->{'chatbot_conversations'} || '{}') } || {};
+				my $room_uuid = $m->{'conversation_uuid'} || $room_settings->{'chatbot_conversation'} || '';
+				my $room_conv = (ref $room_conversations eq 'HASH') ? $room_conversations->{$room_uuid} : undef;
+				my $room_participants = eval { &subs::pen_room_participants($room_conv) } || [];
+				if (scalar @{$room_participants}) {
+					my $schedule = &subs::pen_room_schedule($m->{'body'} || $m->{'msg'} || '', $room_participants, {
+						max_turns => (ref $room_conv eq 'HASH' ? $room_conv->{'pen_max_turns'} : undef),
+					});
+					my $media_cap = (ref $room_conv eq 'HASH' && defined $room_conv->{'pen_media_max'} && !ref $room_conv->{'pen_media_max'} && "$room_conv->{'pen_media_max'}" =~ /\A\d+\z/)
+						? $room_conv->{'pen_media_max'} + 0 : 2;
+					my $round_started = (defined $m->{'timestamp'} && !ref $m->{'timestamp'} && "$m->{'timestamp'}" =~ /\A\d+\z/) ? $m->{'timestamp'} : 0;
+					my $round_msg_uuid = $m->{'uuid'} || '';
+					&subs::subprocessor(sub {
+						eval { &subs::setting_setter({ app => 'mail', setting => 'pen_active_' . $room_uuid, value => &subs::rightNow() }) };
+						my $media_used = 0;
+						foreach my $speaker (@{ $schedule->{'targets'} || [] }) {
+							# The Stop button's stamp: once newer than the
+							# message that opened the round, no more turns
+							# are bought — the agents stop where they are.
+							my $stop_stamp = eval { &subs::setting_grabber({ app => 'mail', setting => 'pen_stop_' . $room_uuid }) };
+							last if defined $stop_stamp && !ref $stop_stamp && "$stop_stamp" =~ /\A\d+\z/ && $stop_stamp > $round_started;
+							# The person talking over the round ends it:
+							# their newer message runs a round of its own.
+							my $newer = eval {
+								&subs::db_query(
+									'select uuid from mailbox where contact = ? and conversation_uuid = ? and status = ? and cast(timestamp as integer) > ? order by cast(timestamp as integer) desc limit 1',
+									'pen', $room_uuid, 'sent', $round_started,
+								)->hashes;
+							} || [];
+							last if scalar @{$newer} && ($newer->[0]->{'uuid'} || '') ne $round_msg_uuid;
+							my $mesg = {
+								uuid => &subs::random_string_creator(25),
+								conversation_uuid => $room_uuid,
+								timestamp => &subs::rightNow(),
+								server_time => &subs::rightNow(),
+								manager_file => &subs::manager_file_maker('pen'),
+								person => $speaker->{'key'},
+								status => 'public',
+								contact => 'pen'
+							};
+							&subs::db_query('delete from mailbox where contact = ? and conversation_uuid is null', 'pen');
+							&subs::db_insert('mailbox', $mesg);
+							my $turn = { %{$m},
+								msg_data => $mesg,
+								uuid => $mesg->{'uuid'},
+								conversation_uuid => $room_uuid,
+								pen_speaker => $speaker,
+								pen_participants => $room_participants,
+								pen_buffered => 1,
+								pen_media_budget => $media_cap - $media_used,
+							};
+							my ($response_text,$attachments) = &subs::pen_message($turn);
+							$media_used++ if ref $attachments eq 'ARRAY' && scalar @{$attachments};
+							my $plain = defined $response_text ? "$response_text" : '';
+							$plain =~ s/<br\s*\/?>/ /gi;
+							$plain =~ s/<[^>]+>//g;
+							$plain =~ s/^\s+|\s+$//g;
+							if (!length $plain || lc($plain) eq 'pass') {
+								&subs::db_query('delete from mailbox where uuid = ?', $mesg->{'uuid'});
+								next;
+							}
+							&subs::db_update('mailbox', {
+								body => $response_text,
+								status => 'public',
+								server_time => &subs::rightNow(),
+								attachments => encode_json $attachments
+							}, { uuid => $mesg->{'uuid'} });
+							$mesg->{'body'} = $response_text;
+							$mesg->{'decrypted'} = 'yes';
+							$log->info('mail room reply for ' . ($mesg->{'uuid'} // 'unknown') . ' as ' . ($speaker->{'name'} // 'pen'));
+							my $returner = encode_json $mesg;
+							print $returner;
+							$mesg->{'envelope'} = $c->render_to_string(
+								template => 'mail/message',
+								'm' => $mesg,
+								'me' => $me
+							);
+							$mesg->{'type'} = 'message';
+							&Websocket::mail_send($mesg);
+							&subs::db_query('delete from mailbox where contact = ? and conversation_uuid is null', 'pen');
+						}
+						eval { &subs::setting_setter({ app => 'mail', setting => 'pen_active_' . $room_uuid, value => '' }) };
+					}, { name => 'Mail Room' });
+				}
+				else {
 				my $mesg = {
 					uuid => &subs::random_string_creator(25),
 					conversation_uuid => $m->{'conversation_uuid'},
@@ -293,6 +383,7 @@ sub action_45571 {
 				&subs::db_query('delete from mailbox where contact = ? and conversation_uuid is null', 'pen');
 				&subs::db_insert('mailbox', $mesg);
 				&subs::subprocessor(sub {
+					eval { &subs::setting_setter({ app => 'mail', setting => 'pen_active_' . $mesg->{'conversation_uuid'}, value => &subs::rightNow() }) if length($mesg->{'conversation_uuid'} || '') };
 					$m->{'msg_data'} = $mesg;
 					$m->{'uuid'} = $mesg->{'uuid'};
 					my ($response_text,$attachments) = &subs::pen_message($m);
@@ -317,6 +408,7 @@ sub action_45571 {
 					);
 					$mesg->{'type'} = 'message';
 					&Websocket::mail_send($mesg);
+					eval { &subs::setting_setter({ app => 'mail', setting => 'pen_active_' . $mesg->{'conversation_uuid'}, value => '' }) if length($mesg->{'conversation_uuid'} || '') };
 
 					&subs::db_query('delete from mailbox where contact = ? and conversation_uuid is null', 'pen');
 
@@ -330,6 +422,7 @@ sub action_45571 {
 				# the placeholder wears the pen's own contact address; the reply
 				# comes back from the forked worker over the mail socket
 				&mailws_sender($mesg);
+				}
 			}
 			elsif (!$m->{'phone'} && !$m->{'email'} && !$m->{'mail_contact'}) {
 				my $mail_msg = {

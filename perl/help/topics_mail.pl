@@ -100,12 +100,18 @@ $topic{'pen'} = {
 		title => 'Pen', category => 'apps', app => 'pen',
 		templates => [ 'templates/apps/pen.html.ep', 'public/js/manager/pen.js' ],
 		controls => [ 'Menu' ],
-		verified => '2026-12-07',
-		summary => 'A conversation that remembers, and can make pictures, sounds and videos.',
+		verified => '2026-12-11',
+		summary => 'A conversation that remembers, and can make pictures, sounds and videos — or a room where the cast talks together.',
 		body => [
 			'Pen is the house\'s general chat, kept apart from the mailbox: the window it opens is the mailbox\'s pen section drawn on its own, so the conversation picker, the thread and the live socket are the same ones, but it carries no section switcher - the pen is the only section it owns. Each conversation keeps its own thread, so a new chat starts clean and an old one carries on where it stopped.',
 			'It remembers the current subject and a running account of the conversation, so a later question can refer to something said earlier without repeating it. Ask about something from earlier ("what did I say about the trip?") and it recalls the line instead of resending the whole thread. Ask it for a picture, a sound or a video and the request is turned into that file rather than described in words; the result is filed into Studio, Marker or Music, ready to edit or play. Which model answers is the one chosen for the Assistant under Configure → Plat, so a local model keeps the conversation on this machine.',
+			'A conversation can also be a room. In its Menu panel, give it a Topic and tick who is in the room — the Guide cast, each with their own face, voice, model choice and media kinds, or nobody for solo Pen as before. Everyone in the room sees everything said, including what you say. Call a character by name with @ (typing @ offers the room and All), ask the whole room with @all, or just write and everyone answers once. Speakers per message and Media per message cap how far one message can run and how much it can make; a character with nothing new stays quiet. Each character speaks in their own animated face at the head of their messages.',
 			'The T-Deck\'s Pen page can talk to the Guide instead of a conversation: its target dropdown switches between Guide and Pen, and when it is Pen a second dropdown picks which conversation the next line joins.',
+		],
+		steps => [
+			'Open Pen, then the Menu to configure a conversation.',
+			'For a room: write the Topic, tick the cast who are in, and set each character\'s model, media kinds and own system notes there.',
+			'Write to the room with @Name, @all, or a plain message, and watch the faces answer in turn.',
 		],
 		related => [ 'assistant', 'mailbox', 'studio', 'music' ]
 	};

@@ -244,7 +244,7 @@ sub mail_checker($c) {
 			my $contact = $r->{'contact'} || '';
 			my $ph = $r->{'phone'} || '';
 			next if $contact eq 'pen';
-			my ($key, $kind, $section, $uuid, $name, $phone, $thread_key) = ('', '', '', '', '', '', '');
+			my ($key, $kind, $section, $uuid, $name, $phone, $thread_key, $app) = ('', '', '', '', '', '', '', '');
 			if ($contact eq 'lora') {
 				$key = 'lora';
 				$kind = 'lora';
@@ -259,6 +259,7 @@ sub mail_checker($c) {
 				$kind = 'chat';
 				$section = 'tickets';
 				$name = &subs::format_name($t->{'name'} || $t->{'contact_name'} || $t->{'app'} || '');
+				$app = $t->{'app'} || $t->{'contact_name'} || $t->{'name'} || '';
 			}
 			elsif (length($r->{'thread'} || '') && $r->{'thread'} =~ /^mms:/) {
 				# the phone's own thread id is the group, and it outranks the
@@ -274,7 +275,7 @@ sub mail_checker($c) {
 			elsif (length $ph) {
 				my @apps = &subs::contact_apps('phone', $ph);
 				my ($named) = grep { $_ !~ /^\d+$/ } @apps;
-				my $app = $named || $apps[0] || $ph;
+				$app = $named || $apps[0] || $ph;
 				my $t = $ticket_by_app{lc($app)};
 				if ($t) {
 					$key = 'c:' . $t->{'uuid'};
@@ -302,6 +303,7 @@ sub mail_checker($c) {
 				uuid => $uuid, phone => $phone, name => $name, thread => $thread_key,
 				sort => $sort, timestamp => $ts || $r->{'server_time'} || '',
 				incoming => &subs::mail_message_incoming($r, $me) ? 1 : 0,
+				picture => (length $app ? (eval { &subs::crest_contact_picture_src($app) } || '') : ''),
 				row => $r,
 			};
 		}
@@ -479,6 +481,7 @@ sub mail_checker($c) {
 	# as well as their mobile) and the next text goes to the chosen one. The ticket
 	# names the person when the thread is a ticket; otherwise the number does.
 	my @sms_lines;
+	my $chat_picture = '';
 	if ($scope && $scope eq 'chat') {
 		my $person_app = '';
 		if ($contact) {
@@ -493,6 +496,7 @@ sub mail_checker($c) {
 			$person_app = $named || $apps[0] || '';
 		}
 		if ($person_app) {
+			$chat_picture = eval { &subs::crest_contact_picture_src($person_app) } || '';
 			my $clines = &subs::contact_lines('phone', $person_app);
 			@sms_lines = map { { value => $_->{'value'}, display => &subs::contact_line_label($_) } } @{ $clines->{$person_app} || [] };
 		}
@@ -503,6 +507,7 @@ sub mail_checker($c) {
 		friends => $friends,
 		recent_chats => $recent_chats,
 		sms_lines => \@sms_lines,
+		chat_picture => $chat_picture,
 		window_maker => $c->param('window_maker'),
 		background_colour => $bgc,
 		contacts => $contacts,

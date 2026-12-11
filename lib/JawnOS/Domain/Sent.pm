@@ -237,11 +237,15 @@ sub email_send {
 # or may not emit: any model that can follow a JSON shape works. Empty when no
 # generation agent is configured.
 sub ai_generation_instruction {
-	my ($settings) = @_;
+	my ($settings, $allowed) = @_;
 	my @kinds;
 	push @kinds, 'image' if $settings->{'text_to_image_assistant'};
 	push @kinds, 'audio' if $settings->{'text_to_audio_assistant'};
 	push @kinds, 'video' if $settings->{'text_to_video_assistant'};
+	if (ref $allowed eq 'ARRAY' && scalar @{$allowed}) {
+		my %allow = map { $_ => 1 } @{$allowed};
+		@kinds = grep { $allow{$_} } @kinds;
+	}
 	return '' unless @kinds;
 	my $list = join ', ', map { '"' . $_ . '"' } @kinds;
 	return "\n\nYou can create media for the person through these agents: $list. "
@@ -473,6 +477,114 @@ my $_pen_memory_note = sub {
 	return $_pen_memory_save->($conversation, $memory, $suds);
 };
 
+# ---- Pen rooms -------------------------------------------------------------
+# A Pen conversation may carry `participants`: mainstays from the Guide cast,
+# picked in the Pen sidebar. Each entry names a character id plus the room's
+# own overrides — a model (empty follows the room model), system notes, and
+# the media kinds that character may generate. Normalising here keeps every
+# reader (the websocket loop, the T-Deck/watch path, tests) on the same
+# shape: {key, character, name, model, system_message, media[]}, where key is
+# the id a mailbox row's `person` column carries for that speaker.
+my %PEN_MEDIA_KINDS = map { $_ => 1 } qw(image audio video);
+
+sub pen_room_media_kinds {
+	my ($settings, $speaker) = @_;
+	my @configured;
+	push @configured, 'image' if $settings->{'text_to_image_assistant'};
+	push @configured, 'audio' if $settings->{'text_to_audio_assistant'};
+	push @configured, 'video' if $settings->{'text_to_video_assistant'};
+	return \@configured unless ref $speaker eq 'HASH' && ref $speaker->{'media'} eq 'ARRAY' && scalar @{ $speaker->{'media'} };
+	my %allow = map { $_ => 1 } grep { $PEN_MEDIA_KINDS{$_} } @{ $speaker->{'media'} };
+	return [ grep { $allow{$_} } @configured ];
+}
+
+sub pen_room_participants {
+	my ($conversation) = @_;
+	return [] unless ref $conversation eq 'HASH' && ref $conversation->{'participants'} eq 'ARRAY';
+	my @out;
+	my %seen;
+	foreach my $p (@{ $conversation->{'participants'} }) {
+		next unless ref $p eq 'HASH';
+		my $character = (defined $p->{'character'} && !ref $p->{'character'}) ? "$p->{'character'}" : '';
+		$character =~ s/^\s+|\s+$//g;
+		$character = eval { &subs::guide_character_normalize($character) } || '';
+		# Shuffle names a time slot, not a mainstay; a room that lists it
+		# gets Jawn, whose own voice is the house persona.
+		$character = 'jawn' if $character eq 'shuffle';
+		my $name = '';
+		if (length $character) {
+			$name = eval { &subs::guide_character_name($character) } || '';
+		}
+		if (!length $name && defined $p->{'name'} && !ref $p->{'name'}) {
+			$name = "$p->{'name'}";
+			$name =~ s/^\s+|\s+$//g;
+		}
+		next unless length $character || length $name;
+		my $key = length $character ? $character : 'pen-' . do { my $k = lc $name; $k =~ s/[^a-z0-9]+/-/g; $k =~ s/^-+|-+$//g; $k };
+		next if $seen{$key}++;
+		my @media;
+		if (ref $p->{'media'} eq 'ARRAY') {
+			my %have;
+			foreach my $k (@{ $p->{'media'} }) {
+				next unless defined $k && !ref $k && $PEN_MEDIA_KINDS{$k} && !$have{$k}++;
+				push @media, $k;
+			}
+		}
+		push @out, {
+			key => $key,
+			character => $character,
+			name => (length $name ? $name : 'Pen'),
+			model => (defined $p->{'model'} && !ref $p->{'model'} ? "$p->{'model'}" : ''),
+			system_message => (defined $p->{'system_message'} && !ref $p->{'system_message'} ? "$p->{'system_message'}" : ''),
+			media => \@media,
+		};
+	}
+	return \@out;
+}
+
+# Who speaks for one incoming Pen message. Leading @mentions are read against
+# the roster by display name (longest first, so "@Mr. President" beats a
+# shorter name it starts with); "@all"/"@everyone" invites the whole roster,
+# in roster order. A plain message in a room invites everyone once. The list
+# is capped at max_turns (default 6) so one message cannot fan out past what
+# the person asked for. Returns {targets, addressed} — addressed says an
+# @mention named the speakers, which the caller may show in its working note.
+sub pen_room_schedule {
+	my ($msg, $participants, $opts) = @_;
+	$participants = [] unless ref $participants eq 'ARRAY';
+	$opts = {} unless ref $opts eq 'HASH';
+	my $max = $opts->{'max_turns'};
+	$max = 6 unless defined $max && !ref $max && "$max" =~ /\A\d+\z/ && $max > 0;
+	my @by_name = sort { length($b->{'name'} || '') <=> length($a->{'name'} || '') } grep { ref $_ eq 'HASH' && length($_->{'name'} || '') } @{$participants};
+	my @targets;
+	my %seen;
+	my $addressed = 0;
+	my $rest = defined $msg && !ref $msg ? "$msg" : '';
+	$rest =~ s/^\s+//;
+	while (length $rest) {
+		if ($rest =~ /^@(all|everyone)\b/i) {
+			$addressed = 1;
+			foreach my $p (@{$participants}) {
+				push @targets, $p unless $seen{$p->{'key'}}++;
+			}
+			last;
+		}
+		my $hit;
+		foreach my $p (@by_name) {
+			my $pat = '\\@' . quotemeta($p->{'name'});
+			if ($rest =~ /^$pat(?:\s|,|;|:|\.|$)/i) { $hit = $p; last; }
+		}
+		last unless $hit;
+		$addressed = 1;
+		push @targets, $hit unless $seen{$hit->{'key'}}++;
+		$rest =~ s/^\@\Q$hit->{'name'}\E//i;
+		$rest =~ s/^[\s,;:]+//;
+	}
+	@targets = @{$participants} unless scalar @targets;
+	splice(@targets, $max) if scalar @targets > $max;
+	return { targets => \@targets, addressed => ($addressed ? 1 : 0) };
+}
+
 sub pen_message {
 	my $data = shift;
 	my $msg = $data->{'msg'};
@@ -483,6 +595,13 @@ sub pen_message {
 	my $conversation_uuid = $data->{'conversation_uuid'} || $settings->{'chatbot_conversation'};
 	my $conversation = $conversations->{$conversation_uuid};
 	my $model = $conversation->{'chatbot_model'} || $settings->{'chatbot_model'};
+	# A room turn names its speaker (pen_room_participants shape): that
+	# character's own model wins over the room model, and the rest of this
+	# call — prompt, transcript mapping, media limits — follows the speaker.
+	my $speaker = (ref $data->{'pen_speaker'} eq 'HASH') ? $data->{'pen_speaker'} : undef;
+	if ($speaker && defined $speaker->{'model'} && length $speaker->{'model'}) {
+		$model = $speaker->{'model'};
+	}
 	my ($db,$database,$sql) = &subs::database_grabber();
 	my $suds = &subs::suds_grabber();
 	&subs::unix_socket_sender('memory', {
@@ -564,6 +683,76 @@ sub pen_message {
 		}
 	}
 
+	if ($speaker && (($data->{'type'} // '') ne 'assistant')) {
+		# A room turn reads the thread as a labelled transcript, not as
+		# user/assistant pairs: the speaker's own lines are assistant turns,
+		# the person's are "You: …", and every other character's are
+		# "Name: …" user turns, so the model hears who said what without
+		# any one voice being mistaken for its own. Consecutive same-role
+		# runs merge (several providers reject them). The pair-shaped
+		# memory block is skipped in a room; the window carries the talk.
+		my $skip_uuid = $data->{'uuid'} || ($msg_data->{'uuid'} // '');
+		my %speaker_name = map { ((ref $_ eq 'HASH' && length($_->{'key'} || '')) ? ($_->{'key'} => ($_->{'name'} || $_->{'key'})) : ()) }
+			grep { ref $_ eq 'HASH' } @{ (ref $data->{'pen_participants'} eq 'ARRAY') ? $data->{'pen_participants'} : [] };
+		my $rows = eval {
+			&subs::db_query(
+				'select uuid, body, manager_file, person, timestamp from mailbox '
+				. 'where contact = ? and conversation_uuid = ? '
+				. 'order by cast(timestamp as integer) desc, rowid desc limit 24',
+				'pen', $conversation_uuid,
+			)->hashes;
+		} || [];
+		my @room_history;
+		my $pen_file = eval { &subs::manager_file_maker('pen') } || '';
+		foreach my $st (reverse @{ $rows || [] }) {
+			next if length $skip_uuid && ($st->{'uuid'} // '') eq $skip_uuid;
+			my $text = &subs::note_decrypter($suds, $st->{'body'});
+			next unless defined $text && length $text;
+			my $generated = '';
+			if ($text =~ /(<img[^>]*chat-generated-img[^>]*>)/i && $1 =~ /alt="([^"]*)"/) {
+				$generated = $1;
+				$generated =~ s/&quot;/"/g;
+				$generated =~ s/&lt;/</g;
+				$generated =~ s/&gt;/>/g;
+				$generated =~ s/&amp;/&/g;
+			}
+			$text =~ s/<br\s*\/?>/\n/gi;
+			$text =~ s/<[^>]+>//g;
+			$text =~ s/^\s+|\s+$//g;
+			$text = '[generated image: ' . $generated . ']' if !length($text) && length $generated;
+			next unless length $text && $text =~ /[A-Za-z0-9\[\]().!?,]/;
+			my $who = (defined $st->{'person'} && !ref $st->{'person'}) ? $st->{'person'} : '';
+			my ($role, $content);
+			if (length $who && $who eq ($speaker->{'key'} || '')) {
+				($role, $content) = ('assistant', $text);
+			}
+			elsif (length $who) {
+				my $name = $speaker_name{$who} || (eval { &subs::guide_character_name($who) }) || $who;
+				($role, $content) = ('user', $name . ': ' . $text);
+			}
+			elsif (length $pen_file && ($st->{'manager_file'} // '') eq $pen_file) {
+				# A pre-room solo Pen line: another voice, never this one's.
+				($role, $content) = ('user', 'Pen: ' . $text);
+			}
+			else {
+				($role, $content) = ('user', 'You: ' . $text);
+			}
+			if (@room_history && $room_history[-1]->{'role'} eq $role) {
+				$room_history[-1]->{'content'} .= ($role eq 'assistant' ? "\n\n" : "\n") . $content;
+			}
+			else {
+				push @room_history, { role => $role, content => $content };
+			}
+		}
+		if (scalar @room_history) {
+			$history = \@room_history;
+		}
+		else {
+			$history = [ { role => 'user', content => 'You: ' . (defined $msg ? $msg : '') } ];
+		}
+		$memory_block = '';
+	}
+
 	my $response_text = '';
 
 
@@ -575,9 +764,47 @@ sub pen_message {
 	# CURRENT FOCUS, the bounded RECENT window, EARLIER and any RECALLED turns.
 	# The newest user line is the user message after it, so nothing is sent
 	# twice.
-	my $system_message = $data->{'system_msg'} || $conversation->{'chatbot_system_message'} || '';
-	if (my $gen_hint = &ai_generation_instruction($settings)) {
-		$system_message .= $gen_hint;
+	my $system_message = '';
+	if ($speaker) {
+		# A room turn's system is the speaker's cast voice (the same overlay
+		# the Guide speaks in), the room topic and notes, the roster, and
+		# the speaker's own notes — then the media instruction narrowed to
+		# the kinds this character may make, and only while the room's
+		# per-message media budget lasts.
+		my @parts;
+		if (length($speaker->{'character'} || '')) {
+			my $block = eval { &subs::the_jawn_block('pen', { character => $speaker->{'character'}, relation => 'principal' }) };
+			push @parts, $block if defined $block && length $block;
+		}
+		push @parts, 'CHARACTER - you are ' . ($speaker->{'name'} || 'Pen') . '.' unless scalar @parts;
+		if (ref $conversation eq 'HASH' && defined $conversation->{'chatbot_topic'} && length $conversation->{'chatbot_topic'}) {
+			push @parts, 'Room topic: ' . $conversation->{'chatbot_topic'};
+		}
+		my @others = map { ($_->{'name'} || '') } grep { ref $_ eq 'HASH' && ($_->{'key'} || '') ne ($speaker->{'key'} || '') }
+			@{ (ref $data->{'pen_participants'} eq 'ARRAY') ? $data->{'pen_participants'} : [] };
+		my $roster = 'You are in a group conversation with the person (addressed as You)';
+		$roster .= ' and ' . join(', ', @others) if scalar @others;
+		$roster .= '. Speak only as ' . ($speaker->{'name'} || 'Pen') . ', briefly and in character. '
+			. 'Address the others by name, and never write another speaker\'s words. '
+			. 'If you have nothing new to add, reply with exactly the one word: PASS';
+		push @parts, $roster;
+		if (ref $conversation eq 'HASH' && defined $conversation->{'chatbot_system_message'} && length $conversation->{'chatbot_system_message'}) {
+			push @parts, 'Room notes: ' . $conversation->{'chatbot_system_message'};
+		}
+		push @parts, $speaker->{'system_message'} if defined $speaker->{'system_message'} && length $speaker->{'system_message'};
+		my $budget = $data->{'pen_media_budget'};
+		if (!defined $budget || $budget > 0) {
+			if (my $gen_hint = &ai_generation_instruction($settings, &pen_room_media_kinds($settings, $speaker))) {
+				push @parts, $gen_hint;
+			}
+		}
+		$system_message = join "\n\n", @parts;
+	}
+	else {
+		$system_message = $data->{'system_msg'} || $conversation->{'chatbot_system_message'} || '';
+		if (my $gen_hint = &ai_generation_instruction($settings)) {
+			$system_message .= $gen_hint;
+		}
 	}
 	if (length $memory_block) {
 		$system_message = length $system_message ? $system_message . "\n\n" . $memory_block : $memory_block;
@@ -603,6 +830,10 @@ sub pen_message {
 		$streamed = 1;
 		my $text = unidecode($piece);
 		$accumulated_text .= $text;
+		# A buffered room turn shows nothing until it is whole: a PASS must
+		# never flash on screen, and a media action never as raw JSON. The
+		# caller renders the finished bubble (below, from $accumulated_text).
+		return if $data->{'pen_buffered'};
 		unless ($data->{'type'} eq 'assistant') {
 			# The reply is HTML in the mail window: escape it there too, or a model answer carrying a tag runs it in WebEngine.
 			$text = &subs::html_text($text);
@@ -652,19 +883,21 @@ sub pen_message {
 			$accumulated_text = unidecode($wire_text);
 			$response_text = &subs::html_text($accumulated_text);
 			$response_text =~ s/\n/<br>/gi;
-			if ($data->{'type'} eq 'assistant') {
-				&Websocket::send('tab', {
-					console => &Websocket::console_command('setHtml', $data->{'uuid'}, $response_text)
-				});
-			}
-			else {
-				&Websocket::mail_send({
-					type => 'writing',
-					uuid => $msg_data->{'uuid'} || $data->{'uuid'},
-					new_text => $response_text,
-					all_text => $response_text,
-					mail_contact => 'pen'
-				});
+			unless ($data->{'pen_buffered'}) {
+				if ($data->{'type'} eq 'assistant') {
+					&Websocket::send('tab', {
+						console => &Websocket::console_command('setHtml', $data->{'uuid'}, $response_text)
+					});
+				}
+				else {
+					&Websocket::mail_send({
+						type => 'writing',
+						uuid => $msg_data->{'uuid'} || $data->{'uuid'},
+						new_text => $response_text,
+						all_text => $response_text,
+						mail_contact => 'pen'
+					});
+				}
 			}
 		}
 	}
@@ -672,7 +905,31 @@ sub pen_message {
 	# Read the reply for a media request: the explicit JSON action the system
 	# message asks for, or the legacy markers so older conversations still work.
 	my ($generating_kind, $extracted_prompt) = &ai_extract_generation_action($accumulated_text);
-	if ($generating_kind) {
+	# A room speaker keeps its prose: the words are its bubble and the media
+	# rides the same bubble, where solo Pen replaces the reply. The prose is
+	# whatever precedes the action JSON. A speaker may only generate kinds
+	# its roster entry allows, and only while the room's per-message media
+	# budget lasts; a disallowed action is stripped, not obeyed.
+	my $prose_text = $accumulated_text;
+	if ($speaker && $generating_kind) {
+		my $json = &ai_first_json_object($accumulated_text);
+		if (defined $json) {
+			my $at = index($accumulated_text, $json);
+			$prose_text = substr($accumulated_text, 0, $at) if $at > 0;
+		}
+		$prose_text =~ s/\s+$//;
+	}
+	my $media_allowed = 1;
+	if ($speaker) {
+		my %allowed = map { $_ => 1 } @{ &pen_room_media_kinds($settings, $speaker) };
+		my $budget = $data->{'pen_media_budget'};
+		$media_allowed = ($allowed{$generating_kind || ''} && (!defined $budget || $budget > 0)) ? 1 : 0;
+	}
+	if ($data->{'pen_buffered'} && !length $response_text) {
+		$response_text = &subs::html_text($prose_text);
+		$response_text =~ s/\n/<br>/gi;
+	}
+	if ($generating_kind && $media_allowed) {
 		if ($extracted_prompt) {
 			# name who is doing the work, before the (slow) generation call, as a
 			# visible working note with a spinner (the client shows all_text)
@@ -684,16 +941,18 @@ sub pen_message {
 				. 'Generating ' . $generating_kind . ' with ' . ($gen_model || 'the ' . $generating_kind . ' agent') . "\x{2026}"
 				. '<style>@keyframes ai_generating_spin{to{transform:rotate(360deg)}}</style>'
 				. '</span>';
-			if ($data->{'type'} eq 'assistant') {
-				&Websocket::send('tab', { console => &Websocket::console_command('setHtml', $data->{'uuid'}, $gen_note) });
-			}
-			else {
-				&Websocket::mail_send({
-					type => 'writing',
-					uuid => $msg_data->{'uuid'} || $data->{'uuid'},
-					all_text => $gen_note,
-					mail_contact => 'pen'
-				});
+			unless ($data->{'pen_buffered'}) {
+				if ($data->{'type'} eq 'assistant') {
+					&Websocket::send('tab', { console => &Websocket::console_command('setHtml', $data->{'uuid'}, $gen_note) });
+				}
+				else {
+					&Websocket::mail_send({
+						type => 'writing',
+						uuid => $msg_data->{'uuid'} || $data->{'uuid'},
+						all_text => $gen_note,
+						mail_contact => 'pen'
+					});
+				}
 			}
 
 	    my ($media_url,$attachment) = &generate_ai_media({
@@ -710,29 +969,42 @@ sub pen_message {
 	    $attachments = $attachment if $attachment;
 	    if ($media_url) {
         my $safe_url = &subs::html_text($media_url);
+        # alt carries the generation prompt in the clear of the tag soup, so
+        # the next room speaker's transcript can say what was made.
         my $html = ($generating_kind eq 'image')
-					? '<img src="' . $safe_url . '" class="chat-generated-img" style="width:100%;"/><br>'
+					? '<img src="' . $safe_url . '" alt="' . &subs::html_text($extracted_prompt) . '" class="chat-generated-img" style="width:100%;"/><br>'
 					: '<a href="' . $safe_url . '" class="chat-generated-file">' . &subs::html_text($generating_kind) . '</a><br>';
-        $accumulated_text = $html;
-				$response_text = $html;
-				unless ($data->{'type'} eq 'assistant') {
-					&Websocket::mail_send({
-						type => 'writing',
-						uuid => $msg_data->{'uuid'} || $data->{'uuid'},
-						all_text => $accumulated_text,
-						mail_contact => 'pen'
-					});
-				} else {
-					&Websocket::send('tab', {
-						console => &Websocket::console_command('setHtml', $data->{'uuid'}, $accumulated_text)
-					});
+        if ($speaker) {
+			my $prose_html = &subs::html_text($prose_text);
+			$prose_html =~ s/\n/<br>/gi;
+			$prose_html .= '<br>' if length $prose_html;
+			$response_text = $prose_html . $html;
+			$accumulated_text = $response_text;
+		}
+		else {
+			$accumulated_text = $html;
+			$response_text = $html;
+		}
+				unless ($data->{'pen_buffered'}) {
+					unless ($data->{'type'} eq 'assistant') {
+						&Websocket::mail_send({
+							type => 'writing',
+							uuid => $msg_data->{'uuid'} || $data->{'uuid'},
+							all_text => $accumulated_text,
+							mail_contact => 'pen'
+						});
+					} else {
+						&Websocket::send('tab', {
+							console => &Websocket::console_command('setHtml', $data->{'uuid'}, $accumulated_text)
+						});
+					}
 				}
 	    }
 		}
 	}
 	# Fold the answered turn into the conversation's memory now that the reply is
 	# known. An image turn has no conversation and is not folded.
-	if (($data->{'type'} // '') ne 'assistant' && defined $conversation_uuid && length $conversation_uuid) {
+	if (!$speaker && ($data->{'type'} // '') ne 'assistant' && defined $conversation_uuid && length $conversation_uuid) {
 		my $answer = length $accumulated_text ? $accumulated_text : $response_text;
 		$answer =~ s/<[^>]+>//g if length $answer;
 		my $label = (ref $conversation eq 'HASH') ? ($conversation->{'chatbot_conversation_name'} // '') : '';

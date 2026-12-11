@@ -949,4 +949,22 @@ sub action_27644 {
 	$c->render(json => { ok => 1, answer => $text, model => $model });
 }
 
+# POST /manager/pen/stop
+# Stop a Pen room round that is still taking its turns: the round loop in
+# mail_ws reads this stamp between speakers and takes no further turns once
+# it is newer than the message that started the round. The running stamp is
+# cleared with it, so the conversation list stops spinning at once.
+sub action_27646 {
+	my $c = shift;
+	my $uuid = $c->param('conversation_uuid') // '';
+	$uuid =~ s/^\s+|\s+$//g;
+	unless ($uuid =~ /\A[A-Za-z0-9_-]{1,80}\z/) {
+		return $c->render(json => { ok => 0, error => 'No conversation named.' });
+	}
+	my $stamp = &subs::rightNow();
+	&subs::setting_setter({ app => 'mail', setting => 'pen_stop_' . $uuid, value => $stamp });
+	&subs::setting_setter({ app => 'mail', setting => 'pen_active_' . $uuid, value => '' });
+	$c->render(json => { ok => 1, stopped => $stamp + 0 });
+}
+
 1;

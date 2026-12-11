@@ -968,6 +968,8 @@ $(document).on('click', '#send_it', function() {
 
 $(document).on('keyup', '#message', function(e) {
 	if (e.keyCode == 13) {
+		// an @mention pick in the Pen room just used this Enter (pen.js)
+		if (window.__penMentionPicked && (Date.now() - window.__penMentionPicked) < 80) { return; }
 		sendIt(this);
 	}
 });
@@ -1373,6 +1375,9 @@ function mailWebSocketStart() {
 			mailScrollBottom(undefined, mailwsWindow);
 			if (typeof chatKeepPinned === 'function') { chatKeepPinned(mailwsWindow); }
 			last_mail_message = Date.now();
+			if ((data.contact || data.mail_contact || '') === 'pen') {
+				try { $(document).trigger('penRoomMessage', [{ conversation_uuid: data.conversation_uuid || '' }]); } catch (e) {}
+			}
 			appointment_chron();
 		}
 		else if (data.type == 'refresher') {

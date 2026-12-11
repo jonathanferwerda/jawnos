@@ -1,0 +1,103 @@
+# Pen room roadmap
+
+Pen as a multi-agent chat room: the person gives a topic, calls characters by
+name, and the cast talks with each other — and with the person — in one thread.
+Characters are mainstays drawn from the Guide cast
+(`lib/JawnOS/Domain/GuideCharacters.pm`); each keeps its own voice, model
+choice, and media allowance across every room it joins.
+
+Status key: **done** (shipped), **next** (planned, designed below), **later**
+(idea, needs a decision). Update this file in the same change that ships a
+phase — a roadmap that still says "planned" after the work landed is a defect.
+
+## Phase 1 — rooms, addressing, faces (in progress)
+
+- [x] Room data rides the existing Pen conversation entry
+      (`chatbot_conversations` JSON): `chatbot_topic`, `participants[]`
+      (character id, optional model, optional system notes, media kinds),
+      `pen_max_turns`, `pen_media_max`. A conversation with no participants is
+      solo Pen, unchanged.
+- [x] Speaker attribution per `mailbox` row in the `person` column (empty on
+      Pen rows today); the binary user/assistant role mapping becomes
+      own/pinned-other/labelled-others.
+- [x] `@Name` addressing (leading mentions, longest-name match so
+      `@Mr. President` works), `@all`/`@everyone`, and a plain message in a
+      room inviting every participant once. **Turn cap** (`pen_max_turns`,
+      default 6) bounds model calls per message; a newer message from the
+      person stops the remaining turns.
+- [x] `@` autocomplete in the Pen composer: typing `@` lists `All` plus the
+      room's roster, filtered as you type, chosen with click/↑/↓/Enter/Tab.
+- [x] Per-character system prompt generated from the cast file via
+      `the_jawn_block('pen', {character => …})` — same voice overlay the Guide
+      speaks with — plus room topic, roster line, and the participant's own
+      system notes. The House charter never moves.
+- [x] Per-character model in the Pen sidebar roster (empty = room model =
+      today's conversation model); room topic, turn cap and media cap sit
+      beside the existing name/model/system controls.
+- [x] Faces in the message pills: the character's animated rig scaled down
+      (built by `mail_sender_picture` — same drawing as the full rig under
+      per-pill unique ids, with a CSS bob and blink; Jawn reuses his static
+      `persona/face` partial) beside their bubble, and a linked crest photo
+      beside a real person's bubble in Chat, the Chat rail/recent
+      list/header, and the Phone app's Known/Recent/All rows
+      (`crest_contact_picture_src`, `mail_sender_picture`). Unlinked people
+      keep the initial-letter avatar.
+- [x] Media limits: a character may generate only its allowed kinds
+      (intersection with the configured image/audio/video agents), at most one
+      generation in its turn, and at most `pen_media_max` generations per
+      person message (default 2, 0 = off) across the whole room round. The
+      speaker's prose survives as its bubble; the media rides the same bubble.
+      Solo Pen keeps today's one-generation behaviour.
+- [x] `PASS` convention: a character with nothing new replies `PASS` and its
+      placeholder bubble is removed, spending its turn but no screen.
+- [x] Stop button by the Pen composer (`POST /manager/pen/stop`): stamps the
+      conversation, and the round loop reads it between speakers and buys no
+      further turns — a room talking among itself cannot burn tokens past
+      the click. A newer message from the person stops the round the same way.
+- [x] Running state in the Pen list: a conversation still taking its turns
+      wears a spinner on its row. The server stamps `pen_active_<uuid>` for
+      the round's length (read at render), and the client keeps the spinner
+      (and the Stop button) lit from send until a few seconds' quiet after
+      the last reply arrives.
+- [x] Help topic for Pen updated in the same change (`perl/help/topics_mail.pl`).
+
+## Phase 2 — conversation quality (next)
+
+- [ ] Multiple rounds per message with a chairperson (Mr. President first
+      choice): after a round, the chair may invite one more speaker or close
+      the topic, still under a hard total-turn cap.
+- [ ] Room memory that survives the recent window in multi-speaker rooms:
+      adapt Pen's recall pairing (`Sent.pm` user→assistant pairs) to
+      trigger→following-lines, or summarise closed segments per room.
+- [ ] Reactions to pictures: when the next speaker's model is vision-capable,
+      send the generated image itself (the `images` path `pen_message` already
+      has) instead of the `[generated image: …]` text placeholder.
+
+## Phase 3 — mainstays (next)
+
+- [ ] Per-character long-term familiarity across rooms: a sealed
+      `pen_memory_<character>` note (who they have talked with, what was
+      settled), read alongside the shared room memory. Costs context per
+      character, so it rides only that character's prompt.
+- [ ] Custom Pen participants beside the cast: a participant with no character
+      id, its own name/model/system text — today's free-text Pen, as a room
+      member.
+- [ ] Autonomous rooms: a topic posted by a schedule (the `jobs.pl` tick
+      pattern) that plays out unattended under the same turn/media caps and
+      files its transcript where the person can find it.
+
+## Later — needs a decision
+
+- Free discussion until quiet: a scheduler model call per step deciding who
+  speaks next (extra call per turn; only worth it if round-robin feels stiff).
+- Read-only senses for characters (web measure/search results as room
+  context). Guide *write* tools stay with the Guide; a room character asking
+  for one should stage through the Guide, not act itself.
+- Export/share a room transcript (mail it, file it in the Handbook).
+
+## Constraints held throughout
+
+- Serial turns only: each character sees the previous character's latest line.
+- Every model call is ledgered (`app => pen`, as solo Pen today), so a room
+  round's cost is visible in Configure → Plat.
+- Solo Pen behaviour is the fallback everywhere: no participants, no change.

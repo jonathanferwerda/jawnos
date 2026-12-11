@@ -222,6 +222,25 @@ sub crest_contact_entry {
 	return &crest_peer_find($uuid);
 }
 
+# The picture a linked contact wears wherever their name appears (a chat
+# pill, a phone row): the imported crest's image bytes when it carries them,
+# else the crest_image route while its file is on this machine, else '' for
+# the caller's initial-letter fallback. $app is the contact's app name, the
+# same key crest_contact_entry reads.
+sub crest_contact_picture_src {
+	my ($app) = @_;
+	my $entry = eval { &crest_contact_entry($app) };
+	return '' unless ref $entry eq 'HASH';
+	if (defined $entry->{'image_data'} && !ref $entry->{'image_data'} && length $entry->{'image_data'}) {
+		return $entry->{'image_data'};
+	}
+	my $file = eval { &crest_peer_image_file($entry) };
+	return '' unless defined $file && length $file;
+	my $uuid = $entry->{'crest'}->{'uuid'} || '';
+	return '' unless length $uuid;
+	return '/manager/people/crest_image?peer=' . $uuid . '&stamp=' . &rightNow();
+}
+
 sub crest_contact_app_for_uuid {
 	my ($uuid) = @_;
 	return '' unless defined $uuid && length $uuid;

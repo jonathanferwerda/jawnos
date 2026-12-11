@@ -25,7 +25,7 @@
 		    only on a window that swapped in from an appointment) %>
 		<button type="button" class="chat_icon_button chat_back_to_appointment" hint="Back to the appointment" aria-label="<%= &subs::ui('Back to the appointment') %>" style="display:none;">&#8592;</button>
 		<div class="chat_identity">
-			<div class="chat_avatar"><%= $avatar %></div>
+			<div class="chat_avatar"><% if (length($chat_picture || '')) { %><img src="<%= $chat_picture %>" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%;"><% } else { %><%= $avatar %><% } %></div>
 			<div class="chat_identity_text">
 				<div class="chat_title"><%= $main_title || &subs::ui('Chat') %></div>
 				<div class="chat_subtitle"><span id="chat_method_label" data-label="<%= $chat_panel_label %>"><%= $chat_panel_label %></span><% if (($settings->{'lora_toggle'} // '') eq 'on') { %> &middot; LoRa mesh<% } %></div>
@@ -56,7 +56,7 @@
 								<% my $fallback = $rc->{'kind'} eq 'sms' ? &subs::lang('chat.sms') : $rc->{'kind'} eq 'lora' ? &subs::lang('chat.lora') : &subs::lang('chat.tickets'); %>
 								<% my $preview = length($rc->{'preview'} || '') ? $rc->{'preview'} : $fallback; %>
 								<div class="chat_friend chat_recent" uuid="<%= $rc->{'uuid'} %>" phone="<%= $rc->{'phone'} %>" thread="<%= $rc->{'thread'} || '' %>" data-section="<%= $rc->{'section'} %>" data-kind="<%= $rc->{'kind'} %>" name="<%= $rc->{'name'} %>">
-									<span class="chat_friend_avatar"><%= substr($rc->{'name'}, 0, 1) %></span>
+									<span class="chat_friend_avatar"><% if (length($rc->{'picture'} || '')) { %><img src="<%= $rc->{'picture'} %>" alt=""><% } else { %><%= substr($rc->{'name'}, 0, 1) %><% } %></span>
 									<span class="chat_friend_text">
 										<span class="chat_friend_name"><%= $rc->{'name'} %></span>
 										<span class="chat_friend_meta chat_recent_preview"><% if (!$rc->{'incoming'}) { %><%= &subs::lang('people.me') %>: <% } %><%= $preview %></span>

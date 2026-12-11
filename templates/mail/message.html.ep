@@ -16,19 +16,23 @@
 <% } else { %>
 	<% my $chat = $c->stash('chat_ui') ? 1 : 0; %>
 	<% my $incoming = &subs::mail_message_incoming($m, $me); %>
+	<%# who wears the pill: a Pen room character (animated rig), a real
+	    person with a linked crest photo, or nobody (initial fallback) %>
+	<% my $sender = $incoming ? (&subs::mail_sender_picture($m, $me) || {}) : {}; %>
+	<% my $sender_label = length($sender->{'label'} || '') ? $sender->{'label'} : ($incoming ? $m->{'manager_file'} : &subs::lang('people.me')); %>
 	<% my $body_text = $m->{'decrypted'} eq 'yes' ? ($m->{'body'} || '') : ''; %>
 	<span decrypted="<%= $m->{'decrypted'} || 'no' %>" <% if ($m->{'ephemeral'}) { %>ephemeral="yes" title="A visitor's words are heard live; they are not kept"<% } %> uuid="<%= $m->{'uuid'} %>" class="mailbox_message<% if ($chat) { %> chat_bubble <%= $incoming ? 'chat_in' : 'chat_out' %><% } %>"<% if (!$chat) { %> style="font-size:20px;width:60%;"<% } %> timestamp="<%= $m->{'timestamp'} %>">
 		<% if ($chat) { %>
 			<span class="chat_bubble_inner">
 				<span class="time chat_time" timestamp="<%= $m->{'timestamp'} %>"></span>
-				<% if ($incoming) { %><b class="chat_sender"><%= $m->{'manager_file'} %></b><% } else { %><b class="chat_sender"><%= &subs::lang('people.me') %></b><% } %>
+				<% if (length($sender->{'character'} || '')) { %><span class="sender_picture sender_face" title="<%= $sender_label %>"><% if ($sender->{'character'} eq 'jawn') { %><%== $c->render_to_string(template => 'persona/face') %><% } else { %><%== $sender->{'face_html'} || '' %><% } %></span><% } elsif (length($sender->{'src'} || '')) { %><span class="sender_picture"><img src="<%= $sender->{'src'} %>" alt=""></span><% } %><b class="chat_sender"><%= $sender_label %></b>
 				<span class="mailbox_message_contents chat_text" uuid="<%= $m->{'uuid'} %>"><%= $body_text %></span>
 				<%# a group message names everyone it reached; the bubble still belongs to
 				    the sender, so the group rides one small line under the words %>
 				<% if ($m->{'cc'}) { %><span class="chat_group" style="display:block;font-size:10px;opacity:.65;"><%= &subs::ui('with') %> <%= $m->{'cc'} %></span><% } %>
 			</span>
 		<% } elsif ($incoming) { %>
-			<span style="float:left;border:solid;border-radius:5px;background-color:lightblue;width:80%;overflow-wrap:break-word;"><span class="time" timestamp="<%= $m->{'timestamp'} %>"></span> <b><%= $m->{'manager_file'} %></b><br>
+			<span style="float:left;border:solid;border-radius:5px;background-color:lightblue;width:80%;overflow-wrap:break-word;"><span class="time" timestamp="<%= $m->{'timestamp'} %>"></span> <% if (length($sender->{'character'} || '')) { %><span class="sender_picture sender_face" title="<%= $sender_label %>"><% if ($sender->{'character'} eq 'jawn') { %><%== $c->render_to_string(template => 'persona/face') %><% } else { %><%== $sender->{'face_html'} || '' %><% } %></span><% } elsif (length($sender->{'src'} || '')) { %><span class="sender_picture"><img src="<%= $sender->{'src'} %>" alt=""></span><% } %><b><%= $sender_label %></b><br>
 				<span style="float:left;padding-left:5px;" class="mailbox_message_contents" uuid="<%= $m->{'uuid'} %>"><%= $body_text %></span>
 			</span>
 		<% } else { %>
