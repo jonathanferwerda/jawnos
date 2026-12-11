@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5304 - Loader: map coding_looks_like_action
+- Semantic: point the embedding call at a local Ollama endpoint
 - v0.1.5303 - Coding: retry a cut-off JSON action, never save the fragment as the answer
 - v0.1.5302 - Shuffle cadence picker (5 minutes to 24 hours)
 - v0.1.5301 - Semantic: allow a local Ollama embedding endpoint and name the 401
