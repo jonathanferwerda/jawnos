@@ -1093,8 +1093,31 @@ sub ai_embedding_url {
 	my $set = eval { &subs::setting_grabber({ app => 'mail', setting => 'ollama_embed_url' }) };
 	$set = '' if !defined $set || ref $set;
 	$set =~ s/^\s+|\s+$//g if length $set;
+	if (!length $set) {
+		# A device class with no row of its own asks the house row, so one
+		# setting can point every unlisted device at a shared embedder.
+		my $all = eval { &subs::setting_grabber({ app => 'mail', setting => 'ollama_embed_url', device => 'all' }) };
+		$all = '' if !defined $all || ref $all;
+		$all =~ s/^\s+|\s+$//g if length $all;
+		$set = $all;
+	}
 	return $set if length $set;
 	return 'https://ollama.com/api/embed';
+}
+
+# The embedding key: the device class's own row, then the house row. It is
+# separate from `ollama_key` on purpose: that same key is also the Ollama Cloud
+# chat key, and a hub bearer must not replace it. A plaintext value is passed
+# through by the caller's decrypter, so a key written by hand still works.
+sub ai_embedding_key {
+	my $v = eval { &subs::setting_grabber({ app => 'mail', setting => 'ollama_embed_key' }) };
+	$v = '' if !defined $v || ref $v;
+	$v =~ s/^\s+|\s+$//g if length $v;
+	return $v if length $v;
+	my $all = eval { &subs::setting_grabber({ app => 'mail', setting => 'ollama_embed_key', device => 'all' }) };
+	$all = '' if !defined $all || ref $all;
+	$all =~ s/^\s+|\s+$//g if length $all;
+	return $all;
 }
 
 sub ai_embedding_texts {
@@ -1114,7 +1137,8 @@ sub ai_embedding_texts {
 	};
 	my $url = &ai_embedding_url();
 	my $local = &ai_embedding_local_url($url);
-	my $key = $local ? '' : $secret->($settings->{'ollama_key'});
+	my $embed_key = &ai_embedding_key();
+	my $key = $local ? '' : $secret->(length $embed_key ? $embed_key : $settings->{'ollama_key'});
 	return { ok => 0, error => 'no Ollama API key is set' } unless $local || length $key;
 	my $headers = $local
 		? { 'Content-Type' => 'application/json' }

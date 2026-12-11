@@ -192,71 +192,56 @@ Treat that output as a secret: paste it into the app's key field, not into a
 tracked file, a commit, or a shared shell history. `.env` is `0600`; the
 Compose environment expands `${EMBED_TOKEN}` at start.
 
-## Device settings: per class, not a broadcast
+## Device settings: per class, with a house fallback
 
-The client reads two `mail` settings:
+The client reads three `mail` settings:
 
-- `ollama_embed_url` — the endpoint, including `/api/embed`.
-- `ollama_key` — sent as `Authorization: Bearer <key>` for any URL that is not
-  local.
+- `ollama_embed_url` - the endpoint, including `/api/embed`.
+- `ollama_embed_key` - the bearer for a non-local embedding endpoint.
+- `ollama_key` - the Ollama Cloud chat key. It is **not** the embedding bearer;
+  replacing it with the hub token would break the cloud chat.
 
-`ai_embedding_url` (`lib/JawnOS/Domain/Ai2.pm:1090-1098`) resolves
-`JAWNOS_OLLAMA_EMBED_URL` first, then the setting, then the hosted fallback
-`https://ollama.com/api/embed`. `ai_embedding_local_url`
-(`Ai2.pm:1081-1085`) treats only `http://localhost`, `http://127.0.0.1` and
-`http://[::1]` as key-free. A tailnet or LAN URL therefore requires a
-non-empty `ollama_key`; `ai_embedding_texts` returns `no Ollama API key is
-set` without one (`Ai2.pm:1115-1121`).
+`ai_embedding_url` (`lib/JawnOS/Domain/Ai2.pm:1090`) resolves the environment
+override, then the device-class row, then the house `all` row, then the hosted
+fallback. `ai_embedding_key` (`Ai2.pm`) resolves the class key, then the `all`
+key. `ai_embedding_local_url` (`Ai2.pm:1081`) treats only localhost/loopback as
+key-free; a tailnet/LAN URL needs a key.
 
-**Resolution is by device class.** `ai_embedding_url` calls
-`setting_grabber` with no device (`Ai2.pm:1093`). `mail` is not in
-`@gb::machine_setting_apps` and `ollama_embed_url` is not in
-`@gb::machine_setting_pairs` (`perl/gb/01_state_and_defaults.pl:233,239`), so
-`setting_grabber` (`lib/JawnOS/Domain/Name.pm:797,820-822`) takes the
-`device_setter()` branch (`lib/JawnOS/Domain/Say.pm:2070-2090`): the configured
-device class, `computer`, `mobile`, `controller` or `server`. The signatorial
-branch (`setting_machine_device()`) applies only to settings flagged as
-machine-owned, which this one is not. `settings_grabber` for `ollama_key`
-behaves the same way (`Name.pm:1306,1319-1320`).
+**Resolution is by device class.** `ai_embedding_url` calls `setting_grabber`
+with no device. `mail` is not in `@gb::machine_setting_apps` and
+`ollama_embed_url` is not in `@gb::machine_setting_pairs`, so the read takes
+the configured device class (`computer`, `mobile`, `controller`, `server`), not
+a signatorial. A `device=server` row is the server's own, not a broadcast; the
+`all` row is the fallback for any class without a row.
 
-The live row today, on the primary/dev checkout, is:
+The live row today is:
 
 ```
 mail | ollama_embed_url | computer | http://127.0.0.1:11434/api/embed
-mail | ollama_key       | computer | (length 252; ignored while the URL is localhost)
+mail | ollama_key       | computer | (the cloud chat key; leave it)
 ```
-
-That `computer` row is why the primary keeps using its local endpoint. The hub
-is `device=server`, so the same row does **not** apply there. A `server` row
-applies only to the server; it is not a broadcast. An `all` row is not read by
-`ai_embedding_url` today, because the read does not pass `device => 'all'`.
 
 ### The setting plan
 
-Set one row per device class, through the app's settings route (never a raw
-write to `settings`):
+Apply through `/manager/setting_setter` (the Configure route; never a raw write):
 
-| device | `ollama_embed_url` | `ollama_key` |
+| device | `ollama_embed_url` | `ollama_embed_key` |
 | --- | --- | --- |
-| `computer` | `http://100.64.0.2:11434/api/embed` (tailnet) or `http://10.20.0.20:11434/api/embed` (LAN) | the hub token |
+| `all` | `http://100.64.0.2:11434/api/embed` | the hub token |
+| `computer` | `http://127.0.0.1:11434/api/embed` | empty |
 | `mobile` | `http://100.64.0.2:11434/api/embed` | the hub token |
 | `controller` | `http://100.64.0.2:11434/api/embed` | the hub token |
-| `server` | `http://127.0.0.1:11435/api/embed` (key-free) or `http://100.64.0.2:11434/api/embed` | empty, or the hub token |
+| `server` | `http://127.0.0.1:11435/api/embed` | empty |
 
-Replace the existing 252-character `ollama_key` on any class that points at
-the hub. Leaving the existing key in place sends the wrong bearer and Caddy
-answers `401`. The app may encrypt the key at rest and decrypt it on read; a
-plain hex token is accepted.
+The measured single-query latency was 40-100 ms local on the Table versus
+~90 ms to ~1 s through the hub, so the `computer` row stays local for the
+desk/laptop/Table; the phone and controller use the hub. Set the `computer`
+row to the hub URL if you want the build compute offloaded. The `all` row is
+the fallback for any device class without its own row.
 
-Use the tailnet URL for portability (phones, tablet, laptop, dev all reach
-`100.64.0.2`). Use the LAN URL only for a box on the same `10.20.0.0/24`
-bridge. The hub itself can use `127.0.0.1:11435` and skip the token.
-
-If one house row is preferred over four class rows, the minimal code change
-is a fallback in `ai_embedding_url` (and the `ollama_key` read) to
-`device => 'all'` when the class row is missing or blank, mirroring
-`ollama_cloud_models` (`Ai2.pm:353-355`) and the role fallback
-(`Ai2.pm:1966-1969`). That change is not made here; it needs its own test.
+Do not replace `ollama_key` with the hub token: the cloud chat uses that key.
+The hub token goes in `ollama_embed_key`; a plaintext token is accepted and
+the app encrypts a key at rest when it can.
 
 ## Privacy
 

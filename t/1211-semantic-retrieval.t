@@ -298,4 +298,48 @@ my @docs = (
 	is(subs::ai_embedding_url(), 'http://localhost:1/api/embed', 'the environment wins over the setting');
 }
 
+# ---------------------------------------------------------------- the all row
+{
+	local $ENV{'JAWNOS_OLLAMA_EMBED_URL'} = '';
+	local *subs::setting_grabber = sub {
+		my ($s) = @_;
+		return '' unless ref $s eq 'HASH';
+		return 'http://hub:11434/api/embed' if ($s->{'device'} // '') eq 'all';
+		return '';
+	};
+	is(subs::ai_embedding_url(), 'http://hub:11434/api/embed',
+		'a class with no row uses the house all row');
+	local *subs::setting_grabber = sub {
+		my ($s) = @_;
+		return '' unless ref $s eq 'HASH';
+		return 'http://class:11434/api/embed' if !($s->{'device'} // '');
+		return 'http://hub:11434/api/embed' if ($s->{'device'} // '') eq 'all';
+		return '';
+	};
+	is(subs::ai_embedding_url(), 'http://class:11434/api/embed',
+		'a class row still wins over the all row');
+}
+
+# ---------------------------------------------------------------- the embed key
+{
+	local *subs::setting_grabber = sub {
+		my ($s) = @_;
+		return '' unless ref $s eq 'HASH';
+		return 'all-token' if ($s->{'device'} // '') eq 'all'
+			&& ($s->{'setting'} // '') eq 'ollama_embed_key';
+		return '';
+	};
+	is(subs::ai_embedding_key(), 'all-token', 'the all row supplies the embedding key');
+	local *subs::setting_grabber = sub {
+		my ($s) = @_;
+		return '' unless ref $s eq 'HASH';
+		return 'class-token' if !($s->{'device'} // '')
+			&& ($s->{'setting'} // '') eq 'ollama_embed_key';
+		return 'all-token' if ($s->{'device'} // '') eq 'all'
+			&& ($s->{'setting'} // '') eq 'ollama_embed_key';
+		return '';
+	};
+	is(subs::ai_embedding_key(), 'class-token', 'a class key wins over the all row');
+}
+
 done_testing();
