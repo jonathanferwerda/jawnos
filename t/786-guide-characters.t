@@ -62,7 +62,8 @@ like($template, qr/decor_front/, 'and a part over the mouth');
 
 my @rig = (
 	'id="thejawn-rig"', 'id="thejawn-body"', 'id="thejawn-mouth"',
-	'id="thejawn-mouth-rim"', 'id="thejawn-eyes"', 'id="thejawn-sclera-left"',
+	'id="thejawn-mouth-rim"', 'id="thejawn-mouth-fill"', 'id="thejawn-mouth-fill-clip"',
+	'id="thejawn-eyes"', 'id="thejawn-sclera-left"',
 	'id="thejawn-sclera-right"', 'id="thejawn-pupil-dot-left"',
 	'id="thejawn-pupil-dot-right"', 'id="thejawn-lid-left"', 'id="thejawn-lid-right"',
 	'id="thejawn-brow-left"', 'id="thejawn-brow-right"', 'id="thejawn-outfit"',
@@ -102,6 +103,21 @@ for my $id (@cast) {
 	like($svg, qr/data-default-outfit="\Q$default\E"/, "$id tells the host its default outfit");
 	like($svg, qr/data-motion=/, "$id carries secondary motion");
 	like($svg, qr/data-motion=["']\Q$signature{$id}\E["']/, "$id has its signature motion ($signature{$id})");
+	my %mouth_style = (
+		froggoli => 'dark', sun => 'dark',
+		shrobbes => 'teeth', pillow => 'teeth', president => 'teeth',
+		strawbeery => 'teeth', leonard => 'teeth', appetite_advocate => 'teeth',
+	);
+	is($data->{mouth_style} || '', $mouth_style{$id}, "$id declares its filled mouth");
+	like($data->{mouth_fill} || '', qr/\A#[0-9a-fA-F]{6}\z/, "$id has a mouth interior colour");
+	if ($mouth_style{$id} eq 'teeth') {
+		like($svg, qr/id="thejawn-mouth-teeth"/, "$id wears teeth across its filled mouth");
+	} else {
+		unlike($svg, qr/id="thejawn-mouth-teeth"/, "$id's filled mouth stays dark");
+	}
+	if ($id eq 'strawbeery') {
+		like($svg, qr/data-motion=["']lock["']/, 'Strawbeery has full hair with front locks');
+	}
 	if ($id eq 'froggoli') {
 		like($svg, qr/data-gesture=["']tongue["']/, 'Froggoli flicks a tongue');
 	}
@@ -145,6 +161,8 @@ like($face, qr/data-default-outfit="doctor"/, 'and keeps its doctor default');
 like($face, qr/data-motion=/, "Jawn's own rig has secondary motion");
 like($face, qr/id="thejawn-face-detail"/, 'Jawn has a nose and blush detail');
 like($face, qr/data-motion="stethoscope"/, "Jawn's doctor coat keeps its stethoscope over the scrubs");
+unlike($face, qr/thejawn-mouth-fill/, 'Jawn keeps the hole mouth - the logo is the only counter');
+like($face, qr/circle cx="94" cy="234"/, "Jawn's chestpiece sits on the mouth centre, left of canvas centre");
 
 # --- the speaking persona ----------------------------------------------------
 my $house = subs::the_jawn_persona({});
@@ -241,6 +259,7 @@ ok(-f "$root/docs/guide-characters.md", 'the authoring guide is committed');
 my $guide_doc = read_file("$root/docs/guide-characters.md");
 like($guide_doc, qr/## Voice and part/, 'the guide documents the voice overlay');
 like($guide_doc, qr/## Arms/, 'and the per-character arms');
+like($guide_doc, qr/mouth_fill/, 'and the filled mouths, Jawn hole excepted');
 ok(-f "$root/scripts/guide_character_check.pl", 'the art check script is committed');
 like(read_file("$root/scripts/guide_character_check.pl"), qr/--t=SECONDS|--t/, 'the art check can render a motion frame');
 

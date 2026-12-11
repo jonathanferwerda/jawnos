@@ -27,6 +27,13 @@
    my $accent = defined $pal->{accent} && !ref $pal->{accent} ? $pal->{accent} : '#2a7fa0';
    my $cx = defined $ch->{mouth_cx} && !ref $ch->{mouth_cx} ? $ch->{mouth_cx} : 93;
    my $cy = defined $ch->{mouth_cy} && !ref $ch->{mouth_cy} ? $ch->{mouth_cy} : 170;
+   # The mouth interior. Jawn (the logo) keeps a true counter cut through
+   # the J; every data character's mouth is filled instead - dark inside,
+   # or dark with a row of teeth across the top (mouth_style "teeth").
+   # mouth_fill is the interior colour; the teeth clip follows the same
+   # animated path persona_face.js writes into the mask, rim and fill.
+   my $mouth_fill = defined $ch->{mouth_fill} && !ref $ch->{mouth_fill} && $ch->{mouth_fill} =~ /\A#[0-9a-fA-F]{3,8}\z/ ? $ch->{mouth_fill} : '#241016';
+   my $mouth_style = defined $ch->{mouth_style} && !ref $ch->{mouth_style} && $ch->{mouth_style} eq 'teeth' ? 'teeth' : 'dark';
    my $default = defined $ch->{default_outfit} && !ref $ch->{default_outfit} ? $ch->{default_outfit} : 'plain';
    my $clothes = ref $ch->{clothes} eq 'HASH' ? $ch->{clothes} : {};
    my $accessories = ref $ch->{accessories} eq 'HASH' ? $ch->{accessories} : {};
@@ -83,6 +90,12 @@
 			<path id="thejawn-mouth" data-cx="<%= $cx %>" data-cy="<%= $cy %>"
 			      d="<%= $mouth %>" fill="#000"/>
 		</mask>
+		<%# The teeth (when the character has them) are clipped to the
+		    animated mouth lens, so the row follows every smile and talk. %>
+		<clipPath id="thejawn-mouth-teeth-clip" clipPathUnits="userSpaceOnUse">
+			<path id="thejawn-mouth-fill-clip" data-cx="<%= $cx %>" data-cy="<%= $cy %>"
+			      d="<%= $mouth %>"/>
+		</clipPath>
 		<clipPath id="thejawn-eye-clip-left" clipPathUnits="userSpaceOnUse">
 			<ellipse cx="86" cy="103" rx="8" ry="11"/>
 		</clipPath>
@@ -114,6 +127,10 @@
 		<use id="thejawn-body" href="#thejawn-body-path" xlink:href="#thejawn-body-path"
 		     fill="<%= $color %>" stroke="<%= $ink %>" stroke-width="3"
 		     stroke-linejoin="round" mask="url(#thejawn-mouth-mask)"/>
+		<%# 1b. The mouth interior, filling the counter the mask cut. The
+		    engine rewrites this path with the mask and rim every frame. %>
+		<path id="thejawn-mouth-fill" data-cx="<%= $cx %>" data-cy="<%= $cy %>"
+		      d="<%= $mouth %>" fill="<%= $mouth_fill %>" pointer-events="none"/>
 		<%# 2. The character's own face details: ears, rays, spots, hair, a nose. %>
 <%== $decor %>
 		<%# 3. Colour-temperature wash and depth, cut to the silhouette. %>
@@ -128,6 +145,14 @@
 		<%# 4. The mouth rim follows the same counter, so the hole keeps its ink line. %>
 		<path id="thejawn-mouth-rim" data-cx="<%= $cx %>" data-cy="<%= $cy %>"
 		      d="<%= $mouth %>" fill="none" stroke="<%= $ink %>" stroke-width="3" stroke-linejoin="round"/>
+<% if ($mouth_style eq 'teeth') { %>
+		<g id="thejawn-mouth-teeth" clip-path="url(#thejawn-mouth-teeth-clip)" pointer-events="none">
+			<rect x="<%= $cx - 16 %>" y="<%= $cy - 11 %>" width="32" height="13" rx="3" fill="#ffffff"/>
+			<path d="M <%= $cx - 6 %> <%= $cy - 11 %> L <%= $cx - 6 %> <%= $cy + 2 %> M <%= $cx + 6 %> <%= $cy - 11 %> L <%= $cx + 6 %> <%= $cy + 2 %>"
+			      fill="none" stroke="#cfcfc8" stroke-width="1.4"/>
+			<rect x="<%= $cx - 16 %>" y="<%= $cy %>" width="32" height="2" fill="#e8e8e0" opacity="0.85"/>
+		</g>
+<% } %>
 		<%# 4b. Parts in front of the mouth: a tongue. %>
 <%== $decor_front %>
 

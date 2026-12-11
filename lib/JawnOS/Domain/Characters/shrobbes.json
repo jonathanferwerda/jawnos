@@ -58,5 +58,7 @@
       "hand_color": "#f8b76b",
       "open": 95
     }
-  }
+  },
+  "mouth_fill": "#2a1214",
+  "mouth_style": "teeth"
 }

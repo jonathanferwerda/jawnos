@@ -78,6 +78,7 @@ die "the template did not render: $@\n" if $@ || !defined $svg;
 my @required = (
 	'id="thejawn-rig"', 'id="thejawn-body-path"', 'id="thejawn-body"',
 	'id="thejawn-mouth-mask"', 'id="thejawn-mouth"', 'id="thejawn-mouth-rim"',
+	'id="thejawn-mouth-fill"', 'id="thejawn-mouth-fill-clip"',
 	'id="thejawn-eyes"', 'id="thejawn-sclera-left"', 'id="thejawn-sclera-right"',
 	'id="thejawn-pupil-dot-left"', 'id="thejawn-pupil-dot-right"',
 	'id="thejawn-lid-left"', 'id="thejawn-lid-right"',

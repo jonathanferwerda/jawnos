@@ -158,15 +158,18 @@
 			</g>
 			<%# The doctor: white coat over teal scrubs, a small head mirror,
 			    and a stethoscope looped round the neck to a chestpiece
-			    resting at the centre of the scrubs. %>
+			    resting at the centre of the scrubs. The scrubs, lapels
+			    and chestpiece centre on x94 - the mouth's centre, a touch
+			    left of the canvas centre, where the J's clothes have
+			    always sat. %>
 			<g data-outfit="doctor">
-				<path d="M 84 194 L 116 194 L 110 218 L 100 224 L 90 218 Z"
+				<path d="M 78 194 L 110 194 L 104 218 L 94 224 L 84 218 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
 				<path d="M 34 166 C 22 196 34 228 64 235 L 88 235 C 75 219 73 198 80 180 C 65 187 47 181 34 166 Z"
 				      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
 				<path d="M 145 166 C 146 186 138 204 128 216 C 120 224 112 230 106 235 L 112 235 C 125 219 127 198 120 180 C 135 187 143 181 145 166 Z"
 				      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 80 180 L 94 208 L 88 212 L 76 188 Z M 120 180 L 106 208 L 112 212 L 124 188 Z"
+				<path d="M 74 182 L 88 208 L 82 212 L 70 188 Z M 114 182 L 100 208 L 106 212 L 118 188 Z"
 				      fill="#ececec" stroke="var(--thejawn-ink)" stroke-width="1.6" stroke-linejoin="round"/>
 				<circle cx="70" cy="208" r="2.2" fill="var(--thejawn-ink)"/>
 				<circle cx="70" cy="219" r="2.2" fill="var(--thejawn-ink)"/>
@@ -179,15 +182,15 @@
 				<circle cx="68" cy="50" r="12.5" fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5"/>
 				<circle cx="68" cy="50" r="5" fill="#dff2f8" stroke="var(--thejawn-ink)" stroke-width="1.8"/>
 				<path d="M 64 45 L 68 55" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" opacity="0.8"/>
-				<g data-motion="stethoscope" data-pivot="100 214" data-swing="3" data-speed="0.7">
-					<path d="M 86 198 C 87 218 92 230 100 233 C 108 230 113 218 114 198"
+				<g data-motion="stethoscope" data-pivot="94 214" data-swing="3" data-speed="0.7">
+					<path d="M 80 198 C 81 218 86 230 94 233 C 102 230 107 218 108 198"
 					      fill="none" stroke="var(--thejawn-ink)" stroke-width="7" stroke-linecap="round"/>
-					<path d="M 86 198 C 87 218 92 230 100 233 C 108 230 113 218 114 198"
+					<path d="M 80 198 C 81 218 86 230 94 233 C 102 230 107 218 108 198"
 					      fill="none" stroke="var(--accent, #2a7fa0)" stroke-width="4" stroke-linecap="round"/>
-					<circle cx="84" cy="196" r="3.2" fill="var(--thejawn-ink)"/>
-					<circle cx="116" cy="196" r="3.2" fill="var(--thejawn-ink)"/>
-					<circle cx="100" cy="234" r="7" fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.2"/>
-					<circle cx="100" cy="234" r="2.6" fill="#dff2f8" stroke="var(--thejawn-ink)" stroke-width="1.4"/>
+					<circle cx="78" cy="196" r="3.2" fill="var(--thejawn-ink)"/>
+					<circle cx="110" cy="196" r="3.2" fill="var(--thejawn-ink)"/>
+					<circle cx="94" cy="234" r="7" fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.2"/>
+					<circle cx="94" cy="234" r="2.6" fill="#dff2f8" stroke="var(--thejawn-ink)" stroke-width="1.4"/>
 				</g>
 			</g>
 			<%# The cap: a crown over the hook of the J and a brim. %>
@@ -206,10 +209,10 @@
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
 				<path d="M 58 207 C 88 200 116 200 144 207"
 				      fill="none" stroke="var(--thejawn-white, #fff)" stroke-width="2.4" stroke-linecap="round" opacity="0.75"/>
-				<g data-motion="scarf" data-pivot="136 206" data-swing="7" data-speed="0.9">
-					<path d="M 126 204 L 150 208 L 152 234 L 128 228 Z"
+				<g data-motion="scarf" data-pivot="132 206" data-swing="7" data-speed="0.9">
+					<path d="M 122 204 L 146 208 L 148 234 L 124 228 Z"
 					      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-					<path d="M 134 230 L 135 236 M 144 232 L 145 238" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linecap="round"/>
+					<path d="M 130 230 L 131 236 M 140 232 L 141 238" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linecap="round"/>
 				</g>
 			</g>
 			<%# The suit: a dark jacket, white shirt and a tie, open
@@ -219,14 +222,13 @@
 				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
 				<path d="M 145 166 C 146 186 138 204 128 216 C 120 224 112 230 106 233 L 112 228 L 114 196 L 124 178 Z"
 				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 82 188 L 118 188 L 112 210 L 100 216 L 88 210 Z"
+				<path d="M 76 188 L 112 188 L 106 210 L 94 216 L 82 210 Z"
 				      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
-				<path d="M 94 190 L 106 190 L 104 200 L 96 200 Z M 96 200 L 104 200 L 107 224 L 100 232 L 93 224 Z"
+				<path d="M 88 190 L 100 190 L 98 200 L 90 200 Z M 90 200 L 98 200 L 101 224 L 94 232 L 87 224 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="1.8" stroke-linejoin="round"/>
-				<path d="M 84 194 L 118 194" stroke="var(--thejawn-ink)" stroke-width="1.2" opacity="0.4"/>
-				<path d="M 121 221 L 127 210 L 134 220 Z"
+				<path d="M 124 214 L 130 204 L 137 213 Z"
 				      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="1.3" stroke-linejoin="round"/>
-				<path d="M 118 222 L 136 222" stroke="var(--thejawn-ink)" stroke-width="1.6" stroke-linecap="round"/>
+				<path d="M 121 215 L 139 215" stroke="var(--thejawn-ink)" stroke-width="1.6" stroke-linecap="round"/>
 			</g>
 			<%# Jeans: a waistband and two denim legs, below the mouth. %>
 			<g data-outfit="jeans" style="display:none">

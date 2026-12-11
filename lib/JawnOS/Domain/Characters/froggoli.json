@@ -24,6 +24,8 @@
   },
   "mouth_cx": 93,
   "mouth_cy": 170,
+  "mouth_fill": "#241016",
+  "mouth_style": "dark",
   "palette": {
     "body": "#7cbf3f",
     "skin": "#dceb96",

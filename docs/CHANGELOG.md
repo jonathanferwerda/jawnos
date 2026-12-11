@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5265 - Filled mouths, full hair for Strawbeery, Jawn clothes recentred, cartoon self
 - v0.1.5264 - downloads: the app release names 0.118.399 (jawnos-app-1397-0.118.399.apk)
 - v0.1.5263 - docs: explain the six obsolete commits still in the refresh replay window
 - v0.1.5262 - splash logo: clean the notification variant and derive the Android icons

@@ -77,6 +77,13 @@ broken one.
   for it.
 - `palette` — `body` (the silhouette), `skin` (lids and arms, often the same as
   body), `ink` (outlines and pupils), `sclera` (eye whites), `accent` (spare).
+- `mouth_fill` / `mouth_style` — the mouth interior every data character
+  carries: `mouth_fill` is its colour (a warm near-black), and `mouth_style`
+  is `dark` (a plain dark mouth) or `teeth` (a row of white teeth across the
+  top, clipped to the animated mouth). The engine rewrites the fill and the
+  teeth clip with the mask and rim every frame. **Jawn is the exception**:
+  the logo keeps a true counter cut through the J, so his mouth stays a hole
+  and `face.html.ep` has no fill.
 
 ## The rig contract
 
@@ -124,7 +131,12 @@ stores, pyjamas and a quilted blanket for Pillow, a sash for Mr. President's
 ceremonial days, a sewn-in Hawaiian shirt for Mr. Sun, an apron dress for
 Strawbeery), and gave Jawn a stethoscope looped over scrubs under his coat.
 Pillow is a pale cream cat since the redraw, so she no longer reads as a
-second Shrobbes.
+second Shrobbes. Strawbeery's hair is full since the follow-up pass (a wavy
+back mass and front locks over her shoulders), every data character's mouth
+is filled dark or toothed, Jawn's centrepieces (scrubs, stethoscope, tie)
+sit on x94 — the mouth's centre, a touch left of canvas centre — and the
+Health self outline is a cartoon figure whose hair, proportions, build and
+belly all answer the listed body metrics.
 
 ## Voice and part
 

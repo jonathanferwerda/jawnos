@@ -24,6 +24,8 @@
   "default_outfit": "plain",
   "mouth_cx": 93,
   "mouth_cy": 170,
+  "mouth_fill": "#33150a",
+  "mouth_style": "dark",
   "palette": {
     "body": "#f7941e",
     "skin": "#f7941e",

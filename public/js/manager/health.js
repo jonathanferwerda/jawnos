@@ -651,12 +651,19 @@ function healthGeom(p) {
 	var bmi = w / Math.pow(h / 100, 2);
 	var build = healthClamp(bmi / 22, 0.8, 1.5);
 	var cx = 110;
-	var headRy = 22 + (age > 60 ? 1 : 0);
-	var headRx = 17 + (age > 60 ? 1 : 0);
-	var headCy = 44;
+	// Height keeps the whole drawing inside the frame, so it speaks in
+	// proportions: a taller person carries a little more of their height
+	// in their legs and a relatively smaller head, while a shorter
+	// person's head is a little larger. Age adds a gentle stoop.
+	var propH = healthClamp(h / 175, 0.8, 1.18);
+	var headScale = healthClamp(1 + (1 - propH) * 0.45, 0.93, 1.1);
+	var stoop = age >= 68 ? 3 : (age >= 60 ? 1.5 : 0);
+	var headRy = (24 + (age > 60 ? 1 : 0)) * headScale;
+	var headRx = (19 + (age > 60 ? 1 : 0)) * headScale;
+	var headCy = 44 + stoop;
 	var chinY = headCy + headRy + 2;
 	var neckTop = chinY - 4;
-	var shoulderY = chinY + 22;
+	var shoulderY = chinY + 14 + stoop * 0.6;
 	var chestY = shoulderY + 42;
 	var waistY = shoulderY + 106;
 	var hipY = shoulderY + 142;
@@ -672,19 +679,24 @@ function healthGeom(p) {
 	var hipWidth = +p.hips_cm || 0;
 	if (hipWidth > 70) { hipWidth = hipWidth / Math.PI; }
 	var pantLength = +p.pant_length_cm || 0;
-	var legLength = pantLength ? healthClamp(pantLength * scale, 150, 220) : 184;
+	var legLength = pantLength ? healthClamp(pantLength * scale, 150, 220)
+		: healthClamp(402 * (0.485 + 0.09 * (propH - 1)), 165, 208);
 	var shoulderHalf = shoulderWidth
 		? healthClamp((shoulderWidth / 2) * scale, 20, 46)
 		: 27 + (build - 1) * 10 + (sex === 'male' ? 4 : (sex === 'female' ? -2 : 0));
 	var chestHalf = shoulderHalf * 0.9;
-	var waistHalf = 16 + (build - 1) * 8;
+	var waistHalf = (16 + (build - 1) * 8) * (sex === 'female' ? 0.9 : 1);
+	// The curve of the belly the waist rides on, and the hair colour age
+	// has reached: both are the profile speaking in the drawing itself.
+	var belly = healthClamp((build - 1) * 10, -2, 11);
+	var hairColor = age >= 62 ? '#b9b9b4' : (age >= 52 ? '#8d7a66' : '#7a4a28');
 	var hipHalf = hipWidth
 		? healthClamp((hipWidth / 2) * scale, 18, 42)
 		: 21 + (build - 1) * 10 + (sex === 'female' ? 4 : 0);
-	var upperArmW = 6.5 + (build - 1) * 2.6;
-	var foreArmW = 5 + (build - 1) * 2;
-	var thighW = 9.5 + (build - 1) * 3.4;
-	var shinW = 6.5 + (build - 1) * 2.4;
+	var upperArmW = 7.5 + (build - 1) * 3;
+	var foreArmW = 6 + (build - 1) * 2.4;
+	var thighW = 11 + (build - 1) * 4;
+	var shinW = 8 + (build - 1) * 3;
 	var elbowY = shoulderY + 68;
 	var wristY = elbowY + 66;
 	var handY = wristY + 13;
@@ -701,7 +713,8 @@ function healthGeom(p) {
 		cx: cx, headRx: headRx, headRy: headRy, headCy: headCy, chinY: chinY,
 		neckTop: neckTop, shoulderY: shoulderY, chestY: chestY, waistY: waistY,
 		hipY: hipY, pelvisY: pelvisY, shoulderHalf: shoulderHalf, chestHalf: chestHalf,
-		waistHalf: waistHalf, hipHalf: hipHalf, upperArmW: upperArmW, foreArmW: foreArmW,
+		waistHalf: waistHalf, hipHalf: hipHalf, belly: belly, hairColor: hairColor, sex: sex,
+		upperArmW: upperArmW, foreArmW: foreArmW,
 		thighW: thighW, shinW: shinW, elbowY: elbowY, wristY: wristY, handY: handY,
 		elbowDx: elbowDx, wristDx: wristDx, handDx: handDx, kneeY: kneeY,
 		ankleY: ankleY, footY: footY, hipDx: hipDx, kneeDx: kneeDx, ankleDx: ankleDx
@@ -752,50 +765,65 @@ function healthZoneAnchors(g, view) {
 
 function torsoPath(g) {
 	var c = g.cx, sy = g.shoulderY, wy = g.waistY, hy = g.hipY;
+	var belly = g.belly || 0;
+	// One smooth cartoon side: shoulder into chest, out over the belly the
+	// build carries, in at the waist, then a rounded flare to the hip and a
+	// curved pelvis line instead of the old straight skirt corners.
 	return 'M ' + (c - g.shoulderHalf) + ' ' + sy
-		+ ' C ' + (c - g.shoulderHalf - 1) + ' ' + (sy + 34) + ' ' + (c - g.waistHalf - 2) + ' ' + (wy - 30) + ' ' + (c - g.waistHalf) + ' ' + wy
-		+ ' L ' + (c - g.hipHalf) + ' ' + hy
-		+ ' L ' + (c + g.hipHalf) + ' ' + hy
-		+ ' L ' + (c + g.waistHalf) + ' ' + wy
-		+ ' C ' + (c + g.waistHalf + 2) + ' ' + (wy - 30) + ' ' + (c + g.shoulderHalf + 1) + ' ' + (sy + 34) + ' ' + (c + g.shoulderHalf) + ' ' + sy
+		+ ' C ' + (c - g.shoulderHalf - 2) + ' ' + (sy + 30) + ' ' + (c - g.chestHalf - 2) + ' ' + (sy + 52) + ' ' + (c - g.waistHalf - belly * 0.55) + ' ' + (wy - 34)
+		+ ' C ' + (c - g.waistHalf - belly) + ' ' + (wy - 14) + ' ' + (c - g.waistHalf - belly * 0.4) + ' ' + (wy - 4) + ' ' + (c - g.waistHalf) + ' ' + wy
+		+ ' C ' + (c - g.hipHalf - 1) + ' ' + (wy + 16) + ' ' + (c - g.hipHalf) + ' ' + (hy - 10) + ' ' + (c - g.hipHalf + 3) + ' ' + (hy - 2)
+		+ ' Q ' + c + ' ' + (hy + 5) + ' ' + (c + g.hipHalf - 3) + ' ' + (hy - 2)
+		+ ' C ' + (c + g.hipHalf) + ' ' + (hy - 10) + ' ' + (c + g.hipHalf + 1) + ' ' + (wy + 16) + ' ' + (c + g.waistHalf) + ' ' + wy
+		+ ' C ' + (c + g.waistHalf + belly * 0.4) + ' ' + (wy - 4) + ' ' + (c + g.waistHalf + belly) + ' ' + (wy - 14) + ' ' + (c + g.waistHalf + belly * 0.55) + ' ' + (wy - 34)
+		+ ' C ' + (c + g.chestHalf + 2) + ' ' + (sy + 52) + ' ' + (c + g.shoulderHalf + 2) + ' ' + (sy + 30) + ' ' + (c + g.shoulderHalf) + ' ' + sy
 		+ ' Z';
 }
 
+// A limb is two strokes: the figure ink underneath, a skin stroke over it,
+// so the limb reads as a filled cartoon capsule. Both widths are written
+// inline as well as in the attribute: the .health_figure class sets a
+// stroke-width (and stroke colour) of its own, and CSS beats the
+// presentation attribute, which is why the arms used to draw as sticks.
 function healthLimb(x1, y1, x2, y2, w) {
-	return '<line class="health_figure" x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke-width="' + w + '"></line>';
+	var pts = 'x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke-linecap="round"';
+	return '<line class="health_figure" ' + pts + ' stroke-width="' + (w + 3.5) + '" style="stroke-width:' + (w + 3.5) + '"></line>'
+		+ '<line class="health_limb_skin" ' + pts + ' stroke-width="' + w + '" style="stroke:#ffe3c2;stroke-width:' + w + '"></line>';
 }
 
-function healthHand(x, y) {
+function healthHand(x, y, side) {
+	var thumbX = x + (side < 0 ? 6 : -6);
 	var s = '';
-	s += '<ellipse class="health_figure" data-part="hand" cx="' + x + '" cy="' + y + '" rx="5.5" ry="8"></ellipse>';
-	for (var i = -1; i <= 1; i++) {
-		s += '<line class="health_figure" data-part="finger" x1="' + (x + i * 3) + '" y1="' + (y + 6) + '" x2="' + (x + i * 3.6) + '" y2="' + (y + 15) + '" stroke-width="1.8"></line>';
+	s += '<ellipse class="health_figure" data-part="hand" cx="' + x + '" cy="' + y + '" rx="6.5" ry="8.5"></ellipse>';
+	s += '<circle class="health_figure" data-part="thumb" cx="' + thumbX + '" cy="' + (y + 1) + '" r="2.8"></circle>';
+	for (var i = -1; i <= 1; i += 2) {
+		s += '<line class="health_feature_line" data-part="finger" x1="' + (x + i * 2.6) + '" y1="' + (y + 4) + '" x2="' + (x + i * 2.8) + '" y2="' + (y + 7.5) + '" stroke-width="1.4"></line>';
 	}
-	s += '<line class="health_figure" data-part="thumb" x1="' + (x - 5) + '" y1="' + (y - 2) + '" x2="' + (x - 9) + '" y2="' + (y + 4) + '" stroke-width="2"></line>';
 	return s;
 }
 
 function healthFoot(x, y) {
 	var s = '';
-	s += '<ellipse class="health_figure" data-part="foot" cx="' + x + '" cy="' + y + '" rx="9" ry="5"></ellipse>';
+	s += '<ellipse class="health_figure" data-part="foot" cx="' + x + '" cy="' + y + '" rx="10.5" ry="5.5"></ellipse>';
 	for (var i = -1; i <= 1; i++) {
-		s += '<circle class="health_feature" data-part="toe" cx="' + (x + i * 4) + '" cy="' + (y + 4) + '" r="1.3"></circle>';
+		s += '<circle class="health_feature" data-part="toe" cx="' + (x + i * 4.2) + '" cy="' + (y + 2.6) + '" r="1.2"></circle>';
 	}
 	return s;
 }
 
 function healthWearLine(x1, y1, x2, y2, w) {
-	return '<line class="health_wear" x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke-width="' + w + '"></line>';
+	return '<line class="health_wear" x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke-width="' + w + '" style="stroke-width:' + w + '" stroke-linecap="round"></line>';
 }
 
 function shirtPath(g, inset) {
 	var c = g.cx, sy = g.shoulderY, wy = g.waistY;
 	var sh = Math.max(6, g.shoulderHalf - inset);
 	var wa = Math.max(6, g.waistHalf - inset + 2);
+	var belly = (g.belly || 0) * 0.8;
 	return 'M ' + (c - sh) + ' ' + (sy + 4)
-		+ ' C ' + (c - sh - 1) + ' ' + (sy + 40) + ' ' + (c - wa - 2) + ' ' + (wy - 30) + ' ' + (c - wa) + ' ' + wy
-		+ ' L ' + (c + wa) + ' ' + wy
-		+ ' C ' + (c + wa + 2) + ' ' + (wy - 30) + ' ' + (c + sh + 1) + ' ' + (sy + 40) + ' ' + (c + sh) + ' ' + (sy + 4)
+		+ ' C ' + (c - sh - 1) + ' ' + (sy + 36) + ' ' + (c - wa - belly * 0.6) + ' ' + (wy - 28) + ' ' + (c - wa) + ' ' + wy
+		+ ' Q ' + c + ' ' + (wy + 4) + ' ' + (c + wa) + ' ' + wy
+		+ ' C ' + (c + wa + belly * 0.6) + ' ' + (wy - 28) + ' ' + (c + sh + 1) + ' ' + (sy + 36) + ' ' + (c + sh) + ' ' + (sy + 4)
 		+ ' Z';
 }
 
@@ -805,13 +833,22 @@ function healthGarments(g, clothing, view) {
 	var has = {};
 	$.each(clothing, function(i, id) { if (id) { has[id] = 1; } });
 	var s = '';
+	// Trousers and shorts cover the pelvis as well as the legs, following
+	// the torso's own curve from the waist round the hip line.
+	var pelvisCover = '<path class="health_wear" d="M ' + (c - g.waistHalf - 2) + ' ' + (g.waistY + 6)
+		+ ' C ' + (c - g.hipHalf - 1) + ' ' + (g.waistY + 18) + ' ' + (c - g.hipHalf) + ' ' + (g.hipY - 12) + ' ' + (c - g.hipHalf + 3) + ' ' + (g.hipY - 2)
+		+ ' Q ' + c + ' ' + (g.hipY + 5) + ' ' + (c + g.hipHalf - 3) + ' ' + (g.hipY - 2)
+		+ ' C ' + (c + g.hipHalf) + ' ' + (g.hipY - 12) + ' ' + (c + g.hipHalf + 1) + ' ' + (g.waistY + 18) + ' ' + (c + g.waistHalf + 2) + ' ' + (g.waistY + 6)
+		+ ' Q ' + c + ' ' + (g.waistY + 14) + ' ' + (c - g.waistHalf - 2) + ' ' + (g.waistY + 6) + ' Z"></path>';
 	if (has.trousers || has.jeans) {
+		s += pelvisCover;
 		s += healthWearLine(c - g.hipDx, g.hipY + 2, c - g.kneeDx, g.kneeY, g.thighW * 2 + 3);
 		s += healthWearLine(c + g.hipDx, g.hipY + 2, c + g.kneeDx, g.kneeY, g.thighW * 2 + 3);
 		s += healthWearLine(c - g.kneeDx, g.kneeY, c - g.ankleDx, g.ankleY - 4, g.shinW * 2 + 3);
 		s += healthWearLine(c + g.kneeDx, g.kneeY, c + g.ankleDx, g.ankleY - 4, g.shinW * 2 + 3);
 	}
 	if (has.shorts) {
+		s += pelvisCover;
 		s += healthWearLine(c - g.hipDx, g.hipY + 2, c - g.kneeDx, g.kneeY, g.thighW * 2 + 3);
 		s += healthWearLine(c + g.hipDx, g.hipY + 2, c + g.kneeDx, g.kneeY, g.thighW * 2 + 3);
 	}
@@ -865,6 +902,44 @@ function healthGarments(g, clothing, view) {
 	return s;
 }
 
+// The hair the profile wears: long with a scalloped fringe for a female
+// profile, a short cap for a male one, curls for a neutral one, greyed by
+// age in healthGeom. `back` falls behind the head and shoulders, `front`
+// sits on the head itself (and, from behind, covers its back).
+function healthHair(g, view) {
+	var c = g.cx, top = g.headCy - g.headRy, chin = g.chinY;
+	var hair = 'fill="' + (g.hairColor || '#7a4a28') + '"';
+	var out = { back: '', front: '' };
+	if (g.sex === 'female') {
+		out.back = '<path class="health_hair" ' + hair + ' d="M ' + c + ' ' + (top - 4)
+			+ ' C ' + (c - g.headRx - 7) + ' ' + (top + 4) + ' ' + (c - g.headRx - 8) + ' ' + (g.headCy + 16) + ' ' + (c - g.headRx - 5) + ' ' + (chin + 10)
+			+ ' C ' + (c - g.headRx - 3) + ' ' + (g.shoulderY - 6) + ' ' + (c - g.headRx + 2) + ' ' + (g.shoulderY - 2) + ' ' + (c - g.headRx + 4) + ' ' + (g.shoulderY - 14)
+			+ ' L ' + (c + g.headRx - 4) + ' ' + (g.shoulderY - 14)
+			+ ' C ' + (c + g.headRx - 2) + ' ' + (g.shoulderY - 2) + ' ' + (c + g.headRx + 3) + ' ' + (g.shoulderY - 6) + ' ' + (c + g.headRx + 5) + ' ' + (chin + 10)
+			+ ' C ' + (c + g.headRx + 8) + ' ' + (g.headCy + 16) + ' ' + (c + g.headRx + 7) + ' ' + (top + 4) + ' ' + c + ' ' + (top - 4) + ' Z"></path>';
+		if (view !== 'back') {
+			out.front = '<path class="health_hair" ' + hair + ' d="M ' + (c - g.headRx - 1) + ' ' + (g.headCy - 2)
+				+ ' C ' + (c - g.headRx + 2) + ' ' + (top - 3) + ' ' + c + ' ' + (top - 5) + ' ' + (c + g.headRx + 1) + ' ' + (g.headCy - 2)
+				+ ' C ' + (c + g.headRx - 4) + ' ' + (g.headCy - 5) + ' ' + (c + 5) + ' ' + (g.headCy - 2) + ' ' + (c + 1) + ' ' + (g.headCy - 6)
+				+ ' C ' + (c - 4) + ' ' + (g.headCy - 1) + ' ' + (c - g.headRx + 4) + ' ' + (g.headCy - 5) + ' ' + (c - g.headRx - 1) + ' ' + (g.headCy - 2) + ' Z"></path>';
+		} else {
+			out.front = '<ellipse class="health_hair" ' + hair + ' cx="' + c + '" cy="' + (g.headCy + 3) + '" rx="' + (g.headRx + 1) + '" ry="' + (g.headRy + 2) + '"></ellipse>';
+		}
+	} else if (g.sex === 'male') {
+		out.front = '<path class="health_hair" ' + hair + ' d="M ' + (c - g.headRx - 2) + ' ' + (g.headCy - 3)
+			+ ' A ' + (g.headRx + 2) + ' ' + (g.headRy + 2) + ' 0 0 1 ' + (c + g.headRx + 2) + ' ' + (g.headCy - 3)
+			+ ' C ' + (c + g.headRx - 3) + ' ' + (g.headCy - 11) + ' ' + (c + 6) + ' ' + (g.headCy - 9) + ' ' + c + ' ' + (g.headCy - 13)
+			+ ' C ' + (c - 6) + ' ' + (g.headCy - 9) + ' ' + (c - g.headRx + 3) + ' ' + (g.headCy - 11) + ' ' + (c - g.headRx - 2) + ' ' + (g.headCy - 3) + ' Z"></path>';
+	} else {
+		var curls = [[c - 10, top + 5, 5.2], [c, top + 1, 6], [c + 10, top + 5, 5.2],
+			[c - g.headRx + 3, g.headCy - 9, 4.4], [c + g.headRx - 3, g.headCy - 9, 4.4]];
+		for (var i = 0; i < curls.length; i++) {
+			out.front += '<circle class="health_hair" ' + hair + ' cx="' + curls[i][0] + '" cy="' + curls[i][1] + '" r="' + curls[i][2] + '"></circle>';
+		}
+	}
+	return out;
+}
+
 function healthFigure(p, view, clothing) {
 	view = (view === 'back') ? 'back' : 'front';
 	var g = healthGeom(p);
@@ -879,25 +954,36 @@ function healthFigure(p, view, clothing) {
 	s += healthLimb(c + g.elbowDx, g.elbowY, c + g.wristDx, g.wristY, g.foreArmW * 2);
 	s += healthLimb(c - g.hipDx, g.hipY + 2, c - g.kneeDx, g.kneeY, g.thighW * 2);
 	s += healthLimb(c + g.hipDx, g.hipY + 2, c + g.kneeDx, g.kneeY, g.thighW * 2);
-	s += healthLimb(c - g.kneeDx, g.kneeY, c - g.ankleDx, g.ankleY, g.shinW * 2);
-	s += healthLimb(c + g.kneeDx, g.kneeY, c + g.ankleDx, g.ankleY, g.shinW * 2);
+	s += healthLimb(c - g.kneeDx, g.kneeY, c - g.ankleDx, g.footY - 3, g.shinW * 2);
+	s += healthLimb(c + g.kneeDx, g.kneeY, c + g.ankleDx, g.footY - 3, g.shinW * 2);
+	// long hair behind the shoulders (the limbs' round caps make the bends)
+	var hair = healthHair(g, view);
+	s += hair.back;
 	// torso and neck
 	s += '<path class="health_figure" data-part="torso" d="' + torsoPath(g) + '"></path>';
-	s += '<rect class="health_figure" data-part="neck" x="' + (c - 6) + '" y="' + g.neckTop + '" width="12" height="' + (g.shoulderY - g.neckTop + 4) + '" rx="3"></rect>';
+	s += '<rect class="health_figure" data-part="neck" x="' + (c - 7) + '" y="' + g.neckTop + '" width="14" height="' + (g.shoulderY - g.neckTop + 4) + '" rx="5"></rect>';
 	// head and ears
 	s += '<ellipse class="health_figure" data-part="head" cx="' + c + '" cy="' + g.headCy + '" rx="' + g.headRx + '" ry="' + g.headRy + '"></ellipse>';
-	s += '<ellipse class="health_figure" data-part="ear_left" cx="' + (c - g.headRx) + '" cy="' + (g.headCy + 4) + '" rx="3" ry="5"></ellipse>';
-	s += '<ellipse class="health_figure" data-part="ear_right" cx="' + (c + g.headRx) + '" cy="' + (g.headCy + 4) + '" rx="3" ry="5"></ellipse>';
+	s += '<ellipse class="health_figure" data-part="ear_left" cx="' + (c - g.headRx) + '" cy="' + (g.headCy + 4) + '" rx="3.5" ry="5.5"></ellipse>';
+	s += '<ellipse class="health_figure" data-part="ear_right" cx="' + (c + g.headRx) + '" cy="' + (g.headCy + 4) + '" rx="3.5" ry="5.5"></ellipse>';
+	s += hair.front;
 	if (view === 'front') {
-		s += '<circle class="health_feature" cx="' + (c - 6) + '" cy="' + (g.headCy - 2) + '" r="1.7"></circle>';
-		s += '<circle class="health_feature" cx="' + (c + 6) + '" cy="' + (g.headCy - 2) + '" r="1.7"></circle>';
-		s += '<path class="health_feature_line" d="M ' + (c - 4) + ' ' + (g.headCy + 9) + ' Q ' + c + ' ' + (g.headCy + 12) + ' ' + (c + 4) + ' ' + (g.headCy + 9) + '"></path>';
+		s += '<circle class="health_feature" cx="' + (c - 6) + '" cy="' + (g.headCy - 2) + '" r="2.2"></circle>';
+		s += '<circle class="health_feature" cx="' + (c + 6) + '" cy="' + (g.headCy - 2) + '" r="2.2"></circle>';
+		s += '<circle class="health_eye_glint" cx="' + (c - 6.8) + '" cy="' + (g.headCy - 2.8) + '" r="0.7"></circle>';
+		s += '<circle class="health_eye_glint" cx="' + (c + 5.2) + '" cy="' + (g.headCy - 2.8) + '" r="0.7"></circle>';
+		s += '<path class="health_feature_line" d="M ' + (c - 10) + ' ' + (g.headCy - 5.5) + ' Q ' + (c - 6) + ' ' + (g.headCy - 8) + ' ' + (c - 2) + ' ' + (g.headCy - 5.5) + '"></path>';
+		s += '<path class="health_feature_line" d="M ' + (c + 2) + ' ' + (g.headCy - 5.5) + ' Q ' + (c + 6) + ' ' + (g.headCy - 8) + ' ' + (c + 10) + ' ' + (g.headCy - 5.5) + '"></path>';
+		s += '<path class="health_feature_line" d="M ' + (c - 1) + ' ' + (g.headCy + 1) + ' C ' + (c + 2) + ' ' + (g.headCy + 4) + ' ' + (c + 2) + ' ' + (g.headCy + 7) + ' ' + (c - 1) + ' ' + (g.headCy + 8) + '"></path>';
+		s += '<ellipse class="health_cheek" cx="' + (c - 12) + '" cy="' + (g.headCy + 7) + '" rx="4.2" ry="2.6"></ellipse>';
+		s += '<ellipse class="health_cheek" cx="' + (c + 12) + '" cy="' + (g.headCy + 7) + '" rx="4.2" ry="2.6"></ellipse>';
+		s += '<path class="health_feature_line" d="M ' + (c - 6) + ' ' + (g.headCy + 10) + ' Q ' + c + ' ' + (g.headCy + 14) + ' ' + (c + 6) + ' ' + (g.headCy + 10) + '"></path>';
 	} else {
 		s += '<path class="health_feature_line" d="M ' + c + ' ' + (g.shoulderY + 2) + ' L ' + c + ' ' + (g.hipY - 4) + '"></path>';
 	}
 	// hands and feet
-	s += healthHand(c - g.handDx, g.handY);
-	s += healthHand(c + g.handDx, g.handY);
+	s += healthHand(c - g.handDx, g.handY, -1);
+	s += healthHand(c + g.handDx, g.handY, 1);
 	s += healthFoot(c - g.ankleDx, g.footY);
 	s += healthFoot(c + g.ankleDx, g.footY);
 	s += healthGarments(g, clothing, view);

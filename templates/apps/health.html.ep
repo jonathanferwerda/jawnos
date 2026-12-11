@@ -183,12 +183,21 @@
 	height: 100%;
 }
 #health .health_figure {
-	fill: rgba(255,255,255,0.35);
+	fill: #ffe3c2;
 	stroke: #2a3a33;
-	stroke-width: 2.4;
+	stroke-width: 2.6;
 	stroke-linejoin: round;
 	stroke-linecap: round;
 }
+/* The hair's fill is an attribute healthHair sets from the profile's age,
+   so this rule carries only its outline. */
+#health .health_hair {
+	stroke: #2a3a33;
+	stroke-width: 1.6;
+	stroke-linejoin: round;
+}
+#health .health_cheek { fill: #ff9d8a; opacity: 0.55; stroke: none; }
+#health .health_eye_glint { fill: #ffffff; stroke: none; }
 #health .health_hit {
 	fill: transparent;
 	cursor: var(--jawnos-cursor-pointer, pointer);

@@ -591,6 +591,12 @@ function thejawnFaceApply(svg, params, opts) {
 	var mouthPath = thejawnFaceMouthPath(cx, cy, params.mouthAperture, params.mouthCurve, params.mouthClose);
 	if (mouth) { mouth.setAttribute('d', mouthPath); }
 	if (rim) { rim.setAttribute('d', mouthPath); }
+	/* Data characters fill the counter (Jawn, the logo, keeps the hole):
+	   the interior and the teeth clip follow the same lens. */
+	var mouthFill = thejawnFaceById(svg, 'thejawn-mouth-fill');
+	if (mouthFill) { mouthFill.setAttribute('d', mouthPath); }
+	var mouthFillClip = thejawnFaceById(svg, 'thejawn-mouth-fill-clip');
+	if (mouthFillClip) { mouthFillClip.setAttribute('d', mouthPath); }
 
 	var gazeX = params.gaze ? params.gaze.x : 0;
 	var gazeY = params.gaze ? params.gaze.y : 0;

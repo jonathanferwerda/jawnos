@@ -8,7 +8,7 @@ symbol or route, `perl scripts/where.pl <name>` prints its file:line.
 
 Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, setting and test behind one line here.
 
-- agents (topic agents): 2 file(s), 8 route(s)
+- agents (topic agents): 3 file(s), 8 route(s)
 - app_measures (no topic): 1 file(s), 1 route(s)
 - appointments (topic appointments): 3 file(s), 3 route(s)
 - box_office (topic box_office): 17 file(s), 12 route(s)

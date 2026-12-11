@@ -4,6 +4,8 @@
   "default_outfit": "plain",
   "mouth_cx": 93,
   "mouth_cy": 170,
+  "mouth_fill": "#2a0f0f",
+  "mouth_style": "teeth",
   "palette": {
     "body": "#e86a4e",
     "skin": "#f28a6e",

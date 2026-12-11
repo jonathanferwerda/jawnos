@@ -151,7 +151,7 @@ $topic{'assistant'} = {
 	};
 $topic{'agents'} = {
 		title => 'Agents (associates and coding)', category => 'functions', app => 'agents',
-		templates => [ 'public/js/manager/agents.js', 'public/js/manager/manager/01_assistant_conversation.js', 'templates/manager.html.ep' ],
+		templates => [ 'public/js/manager/agents.js', 'public/js/chunks/assistant/01_conversation.js', 'templates/manager.html.ep' ],
 		verified => '2026-12-10',
 		summary => 'Every Guide associate and Coding agent conversation, named and kept.',
 		body => [
