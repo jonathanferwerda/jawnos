@@ -216,6 +216,31 @@ function jawnosSearchMatches(query) {
 	return matches.slice(0, 10);
 }
 
+// The app whose name, display label or taught aka is exactly what was typed.
+// Enter uses this so typing an app the house already has opens that app; without
+// it the box's own Enter (timed_input) would add an appointment with the name
+// and open its wrapper. Underscores, case and spacing already fold in
+// jawnosSearchPlain, so "box office" finds box_office. A prefix is not enough:
+// "gal" must still be available as a new appointment name.
+function jawnosSearchExactApp(query) {
+	var raw = jawnosSearchPlain(query);
+	if (!raw || !jawnosSearchApps) { return ''; }
+	var found = '';
+	jawnosSearchApps.forEach(function (app) {
+		if (found) { return; }
+		if (jawnosSearchPlain(app.app) === raw || jawnosSearchPlain(app.name) === raw) {
+			found = app.app;
+			return;
+		}
+		if (app.aka && app.aka.length) {
+			for (var k = 0; k < app.aka.length; k++) {
+				if (jawnosSearchPlain(app.aka[k]) === raw) { found = app.app; return; }
+			}
+		}
+	});
+	return found;
+}
+
 // The dropdown hugs the search box: same width, just above or below it. It is
 // pulled out to the body because a transformed ancestor (an auto-hidden
 // taskbar, a sliding dock) turns position:fixed into a child of that bar, which
@@ -545,14 +570,19 @@ $(document).on('keydown', '#search', function(e) {
 		jawnosSearchMove(code == 40 ? 1 : -1);
 	}
 	else if (code == 13) {
-		// Enter only belongs to the list once a result has been chosen with the
-		// arrows; otherwise the box keeps its own Enter (the add/reset)
-		if (!shown || jawnosSearchSelected < 0) { return; }
+		// Enter opens the row the arrows walked to. With no row chosen, an exact
+		// app name still opens that app: otherwise the box's own Enter
+		// (timed_input) adds an appointment with the name and opens its wrapper,
+		// which is not what typing an app the house already has should do. A new
+		// name, or a prefix, still falls through to the add.
 		var rows = $('#manager_search_results .manager_search_result');
-		if (!rows.length) { return; }
+		var app = (shown && jawnosSearchSelected >= 0 && rows.length)
+			? rows.eq(jawnosSearchSelected).attr('app')
+			: jawnosSearchExactApp($(this).val());
+		if (!app) { return; }
 		e.preventDefault();
 		jawnosSearchEnterConsumed = true;
-		jawnosSearchOpen(rows.eq(jawnosSearchSelected).attr('app'));
+		jawnosSearchOpen(app);
 	}
 	else if (code == 27) {
 		if (shown) {

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5208 - Search: Enter on an exact app name opens that app
 - v0.1.5207 - thejawn bubble: prefer beside him when it can
 - v0.1.5206 - Guide: flatten any hash bag (params/body/fields) on a create
 - v0.1.5205 - padlock: black background and white text, no random colour
