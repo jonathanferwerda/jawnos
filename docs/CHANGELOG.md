@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5407 - embed: fall back to the hub when the local server is down
 - v0.1.5406 - help notes: collapse the long inline captions too
 - v0.1.5405 - Coding agent: put the code index hunks in the run prompt
 - v0.1.5404 - runtime: heal a checkout left half-reset by a stopped code sync

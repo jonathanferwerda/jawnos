@@ -219,7 +219,7 @@ USAGE
 }
 
 sub main {
-	my @argv = @_;
+	my @argv = @_ ? @_ : @ARGV;
 	my %opt;
 	while (@argv) {
 		my $arg = shift @argv;

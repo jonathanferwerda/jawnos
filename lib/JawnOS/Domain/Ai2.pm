@@ -1134,6 +1134,31 @@ sub ai_embedding_vectors {
 	return [ map { ref $_ eq 'HASH' ? $_->{'embedding'} : undef } @{$openai} ];
 }
 
+# The house row a local endpoint falls back to. Only the house (`all`) row is
+# used: a device row is the preference, and a missing house row means there is
+# nothing to fall back to. The key is decrypted here, by the same helper the
+# primary endpoint uses.
+sub ai_embedding_fallback_endpoint {
+	my ($primary_url, $secret, $settings) = @_;
+	$primary_url = '' unless defined $primary_url;
+	my $url = eval { &subs::setting_grabber({ app => 'mail', setting => 'ollama_embed_url', device => 'all' }) };
+	$url = '' if !defined $url || ref $url;
+	$url =~ s/^\s+|\s+$//g;
+	return undef unless length $url;
+	return undef if $url eq $primary_url;
+	my $local = &ai_embedding_local_url($url);
+	my $key = '';
+	unless ($local) {
+		my $all_key = eval { &subs::setting_grabber({ app => 'mail', setting => 'ollama_embed_key', device => 'all' }) };
+		$all_key = '' if !defined $all_key || ref $all_key;
+		$all_key =~ s/^\s+|\s+$//g;
+		$all_key = $settings->{'ollama_key'} if !length($all_key) && ref $settings eq 'HASH';
+		$key = $secret->($all_key) if ref $secret eq 'CODE';
+		return undef unless length $key;
+	}
+	return { url => $url, key => $key, local => $local };
+}
+
 sub ai_embedding_texts {
 	my ($texts, $model, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -1154,9 +1179,14 @@ sub ai_embedding_texts {
 	my $embed_key = &ai_embedding_key();
 	my $key = $local ? '' : $secret->(length $embed_key ? $embed_key : $settings->{'ollama_key'});
 	return { ok => 0, error => 'no Ollama API key is set' } unless $local || length $key;
-	my $headers = $local
-		? { 'Content-Type' => 'application/json' }
-		: { 'Authorization' => 'Bearer ' . $key, 'Content-Type' => 'application/json' };
+	my @endpoints = ({ url => $url, key => $key, local => $local });
+	# A local endpoint is the preference, not a single point of failure: if the
+	# phone's llama.cpp server is down, retry the house row (the hub). The
+	# device setting stays local; only this call moves.
+	if ($local) {
+		my $fallback = &ai_embedding_fallback_endpoint($url, $secret, $settings);
+		push @endpoints, $fallback if $fallback;
+	}
 	require Mojo::UserAgent;
 	my $ua = Mojo::UserAgent->new;
 	# A query miss must not hang the Guide for the chat timeout: the embedding
@@ -1166,44 +1196,70 @@ sub ai_embedding_texts {
 	my $connect_timeout = (ref $opts eq 'HASH' && $opts->{'connect_timeout'}) ? $opts->{'connect_timeout'} : 4;
 	my $request_timeout = (ref $opts eq 'HASH' && $opts->{'request_timeout'}) ? $opts->{'request_timeout'} : 10;
 	$ua->connect_timeout($connect_timeout)->inactivity_timeout($request_timeout)->request_timeout($request_timeout);
-my @out;
 	# Batch to keep one request bounded; Ollama answers one vector per input. A
 	# slow machine can ask for a smaller batch so one request finishes inside
 	# its own timeout instead of timing out the whole build.
 	my $batch_size = (ref $opts eq 'HASH' && $opts->{'batch'}) ? int($opts->{'batch'}) : 32;
 	$batch_size = 1 if $batch_size < 1;
 	$batch_size = 256 if $batch_size > 256;
-	for (my $i = 0; $i < @{$texts}; $i += $batch_size) {
-		my $last = $i + $batch_size - 1 < $#{$texts} ? $i + $batch_size - 1 : $#{$texts};
-		my @batch = @{$texts}[$i .. $last];
-		my $tx = eval {
-			$ua->post($url => $headers => json => {
-				model => $model,
-				input => \@batch,
-			})
-		};
-		return { ok => 0, error => ($@ || 'the embedding request failed') } unless $tx;
-		my $res = $tx->res;
-		if (!$res->is_success) {
-			my $code = $res->code // 0;
-			my $why = ($tx->error && $tx->error->{'message'}) || '';
-			return { ok => 0, error => $why || ($code == 401
-				? 'the Ollama key is not authorized for embeddings (HTTP 401); use a local Ollama with nomic-embed-text, or a provider that offers embeddings'
-				: ($code ? ('embeddings HTTP ' . $code) : 'the embedding service did not answer')) };
+	my $last_error = '';
+	foreach my $endpoint (@endpoints) {
+		my $headers = $endpoint->{'local'}
+			? { 'Content-Type' => 'application/json' }
+			: { 'Authorization' => 'Bearer ' . $endpoint->{'key'}, 'Content-Type' => 'application/json' };
+		my @out;
+		my $failed = 0;
+		for (my $i = 0; $i < @{$texts}; $i += $batch_size) {
+			my $last = $i + $batch_size - 1 < $#{$texts} ? $i + $batch_size - 1 : $#{$texts};
+			my @batch = @{$texts}[$i .. $last];
+			my $tx = eval {
+				$ua->post($endpoint->{'url'} => $headers => json => {
+					model => $model,
+					input => \@batch,
+				})
+			};
+			if (!$tx) {
+				$last_error = $@ || 'the embedding request failed';
+				$failed = 1;
+				last;
+			}
+			my $res = $tx->res;
+			if (!$res->is_success) {
+				my $code = $res->code // 0;
+				my $why = ($tx->error && $tx->error->{'message'}) || '';
+				$last_error = $why || ($code == 401
+					? 'the Ollama key is not authorized for embeddings (HTTP 401); use a local Ollama with nomic-embed-text, or a provider that offers embeddings'
+					: ($code ? ('embeddings HTTP ' . $code) : 'the embedding service did not answer'));
+				$failed = 1;
+				last;
+			}
+			my $body = eval { $res->json };
+			my $vectors = &ai_embedding_vectors($body);
+			if (!(ref $vectors eq 'ARRAY' && @{$vectors} == @batch)) {
+				$last_error = 'the embedding service returned no vectors';
+				$failed = 1;
+				last;
+			}
+			push @out, @{$vectors};
 		}
-		my $body = eval { $res->json };
-		my $vectors = &ai_embedding_vectors($body);
-		return { ok => 0, error => 'the embedding service returned no vectors' }
-			unless ref $vectors eq 'ARRAY' && @{$vectors} == @batch;
-		push @out, @{$vectors};
+		next if $failed;
+		my $dim = ref $out[0] eq 'ARRAY' ? scalar @{ $out[0] } : 0;
+		if (!$dim) {
+			$last_error = 'the embedding service returned an empty vector';
+			next;
+		}
+		my $bad = 0;
+		foreach my $v (@out) {
+			if (!(ref $v eq 'ARRAY' && scalar(@{$v}) == $dim)) {
+				$last_error = 'the embedding vectors have different widths';
+				$bad = 1;
+				last;
+			}
+		}
+		next if $bad;
+		return { ok => 1, model => $model, dim => $dim, embeddings => \@out };
 	}
-	my $dim = ref $out[0] eq 'ARRAY' ? scalar @{ $out[0] } : 0;
-	return { ok => 0, error => 'the embedding service returned an empty vector' } unless $dim > 0;
-	foreach my $v (@out) {
-		return { ok => 0, error => 'the embedding vectors have different widths' }
-			unless ref $v eq 'ARRAY' && scalar(@{$v}) == $dim;
-	}
-	return { ok => 1, model => $model, dim => $dim, embeddings => \@out };
+	return { ok => 0, error => $last_error || 'the embedding service did not answer' };
 }
 
 # The body the hosted Ollama API is handed. It runs with no daemon here, so it

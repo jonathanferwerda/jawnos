@@ -112,8 +112,12 @@ endpoint stays the fallback.
 On Android the server must be packaged in the APK's native-library directory,
 not merely copied into app data: the app process cannot execute a binary from
 its writable home (the same W^X rule that makes `files/usr/bin/bash` a link to
-`libbin_bash.so`). A phone still on the hub row is the safe state until that
-native-lib package exists.
+`libbin_bash.so`). The phone packages it as `libbin_llama.so` and the runtime
+manager links `files/usr/bin/llama-server` to it.
+
+A local endpoint is a preference, not a single point of failure. If it cannot
+be reached, `ai_embedding_texts` retries the house `all` row (the hub) with the
+house key. The device setting stays local; only that call moves.
 
 A slow machine can cold-load the model for longer than a query may wait. A build
 has its own knobs: `--batch N` (texts per request; default 32) and

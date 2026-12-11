@@ -236,8 +236,11 @@ Apply through `/manager/setting_setter` (the Configure route; never a raw write)
 The `mobile` row is local only when the phone has the optional llama.cpp
 runtime (`~/llama/llama-server` and `~/llama/nomic.gguf`) and the server is
 packaged in the APK's native-library directory. Android refuses to execute a
-binary copied into app data, so the phone keeps the hub row until that package
-exists. President starts the local server through `perl/Embed.pl`.
+binary copied into app data, so it ships as `libbin_llama.so` and
+`files/usr/bin/llama-server` links to it. President starts the local server
+through `perl/Embed.pl`. If the local server is down, the embedding call
+retries the house `all` row (the hub) with the house key; the device setting
+stays local.
 
 The measured single-query latency was ~0.10 s local on the dev box, ~0.15 s
 local on the Table, ~0.20 s on the phone's llama.cpp server, and ~1.13 s from

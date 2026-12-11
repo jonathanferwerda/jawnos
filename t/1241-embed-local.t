@@ -19,6 +19,7 @@ local $ENV{'JAWNOS_DATA_DIR'} = $data;
 
 require "$FindBin::Bin/../perl/Embed.pl";
 require "$FindBin::Bin/../lib/JawnOS/Domain/Ai2.pm";
+require Mojo::UserAgent;
 
 # ------------------------------------------------------------ readiness
 ok(!Embed::ready(), 'a missing binary and model are not ready');
@@ -53,6 +54,131 @@ is($status->{'port'}, 11435, 'and the port');
 ok($status->{'at'} > 0, 'and a timestamp');
 Embed::status_clear();
 is_deeply(Embed::status_read(), {}, 'clearing the status leaves no file');
+
+# The CLI form calls main() with no arguments; it must still read @ARGV, or
+# `--check` starts a second supervisor and takes the lock instead of reporting.
+{
+	local @ARGV = ('--check');
+	is(Embed::main(), 1, 'main reads --check from @ARGV when called with no arguments');
+}
+
+# ------------------------------------------------------------ fallback
+{
+	local *subs::setting_grabber = sub {
+		my ($opt) = @_;
+		return 'http://100.64.0.2:11434/api/embed'
+			if ($opt->{'device'} // '') eq 'all' && $opt->{'setting'} eq 'ollama_embed_url';
+		return 'SEALED-HUB-KEY'
+			if ($opt->{'device'} // '') eq 'all' && $opt->{'setting'} eq 'ollama_embed_key';
+		return '';
+	};
+	my $fb = subs::ai_embedding_fallback_endpoint(
+		'http://127.0.0.1:11435/v1/embeddings',
+		sub { 'open:' . $_[0] },
+		{ ollama_key => 'cloud' },
+	);
+	is($fb->{'url'}, 'http://100.64.0.2:11434/api/embed', 'a local endpoint falls back to the house hub row');
+	is($fb->{'key'}, 'open:SEALED-HUB-KEY', 'with the house key decrypted');
+	ok(!$fb->{'local'}, 'and the fallback is not local');
+}
+{
+	local *subs::setting_grabber = sub { '' };
+	my $fb = subs::ai_embedding_fallback_endpoint(
+		'http://127.0.0.1:11435/v1/embeddings', sub { '' }, {},
+	);
+	ok(!defined $fb, 'no house row means no fallback');
+}
+{
+	local *subs::setting_grabber = sub {
+		my ($opt) = @_;
+		return 'http://127.0.0.1:11435/v1/embeddings'
+			if ($opt->{'setting'} // '') eq 'ollama_embed_url' && ($opt->{'device'} // '') eq 'all';
+		return '';
+	};
+	my $fb = subs::ai_embedding_fallback_endpoint(
+		'http://127.0.0.1:11435/v1/embeddings', sub { '' }, {},
+	);
+	ok(!defined $fb, 'the same URL is not a fallback');
+}
+
+# ------------------------------------------------------------ the retry itself
+{
+	package FakeEmbedRes;
+	sub new { my ($class, $code, $body) = @_; bless { code => $code, body => $body }, $class }
+	sub is_success { $_[0]->{'code'} >= 200 && $_[0]->{'code'} < 300 }
+	sub code { $_[0]->{'code'} }
+	sub json { $_[0]->{'body'} }
+	package FakeEmbedTx;
+	sub new { my ($class, $res, $error) = @_; bless { res => $res, error => $error }, $class }
+	sub res { $_[0]->{'res'} }
+	sub error { $_[0]->{'error'} }
+	package main;
+
+	my @seen;
+	local *subs::ai_embedding_url = sub { 'http://127.0.0.1:11435/v1/embeddings' };
+	local *subs::ai_embedding_key = sub { '' };
+	local *subs::ai_key_settings = sub { () };
+	local *subs::settings_grabber = sub { {} };
+	local *subs::suds_grabber = sub { undef };
+	local *subs::note_decrypter = sub { $_[1] };
+	local *subs::setting_grabber = sub {
+		my ($opt) = @_;
+		return 'http://100.64.0.2:11434/api/embed'
+			if ($opt->{'device'} // '') eq 'all' && $opt->{'setting'} eq 'ollama_embed_url';
+		return 'HUB-KEY'
+			if ($opt->{'device'} // '') eq 'all' && $opt->{'setting'} eq 'ollama_embed_key';
+		return '';
+	};
+	local *Mojo::UserAgent::post = sub {
+		my (undef, $url) = @_;
+		push @seen, $url;
+		if ($url =~ m{^http://127\.0\.0\.1}) {
+			return FakeEmbedTx->new(FakeEmbedRes->new(503, {}), { message => 'down' });
+		}
+		return FakeEmbedTx->new(FakeEmbedRes->new(200, {
+			embeddings => [ [ 1, 2 ], [ 3, 4 ] ],
+		}), undef);
+	};
+
+	my $r = subs::ai_embedding_texts([ 'a', 'b' ], 'nomic-embed-text', { batch => 2 });
+	ok($r->{'ok'}, 'a local failure retries and succeeds on the house endpoint');
+	is_deeply($r->{'embeddings'}, [ [ 1, 2 ], [ 3, 4 ] ], 'the house vectors are returned');
+	is(scalar(@seen), 2, 'the local endpoint was tried before the house endpoint');
+	like($seen[1], qr/^http:\/\/100\.64\.0\.2/, 'the retry went to the hub');
+}
+{
+	package FakeEmbedRes2;
+	sub new { my ($class, $code) = @_; bless { code => $code }, $class }
+	sub is_success { $_[0]->{'code'} >= 200 && $_[0]->{'code'} < 300 }
+	sub code { $_[0]->{'code'} }
+	sub json { {} }
+	package FakeEmbedTx2;
+	sub new { my ($class, $res, $error) = @_; bless { res => $res, error => $error }, $class }
+	sub res { $_[0]->{'res'} }
+	sub error { $_[0]->{'error'} }
+	package main;
+
+	local *subs::ai_embedding_url = sub { 'http://127.0.0.1:11435/v1/embeddings' };
+	local *subs::ai_embedding_key = sub { '' };
+	local *subs::ai_key_settings = sub { () };
+	local *subs::settings_grabber = sub { {} };
+	local *subs::suds_grabber = sub { undef };
+	local *subs::note_decrypter = sub { $_[1] };
+	local *subs::setting_grabber = sub {
+		my ($opt) = @_;
+		return 'http://100.64.0.2:11434/api/embed'
+			if ($opt->{'device'} // '') eq 'all' && $opt->{'setting'} eq 'ollama_embed_url';
+		return 'HUB-KEY'
+			if ($opt->{'device'} // '') eq 'all' && $opt->{'setting'} eq 'ollama_embed_key';
+		return '';
+	};
+	local *Mojo::UserAgent::post = sub {
+		return FakeEmbedTx2->new(FakeEmbedRes2->new(503), { message => 'down' });
+	};
+	my $r = subs::ai_embedding_texts([ 'a' ], 'nomic-embed-text', { batch => 1 });
+	ok(!$r->{'ok'}, 'when both endpoints fail the call fails');
+	like($r->{'error'}, qr/down|HTTP 503|did not answer/, 'and keeps the last error');
+}
 
 # ------------------------------------------------------------ response shapes
 is_deeply(
