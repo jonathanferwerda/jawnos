@@ -24,6 +24,12 @@ function ideAgentT(text) {
 var ide_agent_models = [];
 var ide_agent_model_defaults = {};
 var ide_agent_trash = 0;
+// The ticked threads for a bulk archive/restore/delete, keyed by name+host so
+// the 5s rail refresh (which rebuilds rows when the list moves) cannot untick
+// a selection the person is still holding. Pruned on each refresh to threads
+// the current view still lists, and cleared when the trash view flips.
+var ide_agent_checked = {};
+var ide_agent_bulk_busy = 0;
 var ide_agent_menu = null;
 var ide_agent_config = null;
 // The rail is a window too: a house with thousands of threads must not build a
@@ -284,6 +290,92 @@ function ideAgentWhen(ms) {
 	catch (e) { return ''; }
 }
 
+// ---- the ticked selection and its bulk bar ---------------------------------
+function ideAgentCheckKey(name, host) {
+	return String(name || '') + '\u0001' + String(host || 'local');
+}
+
+function ideAgentCheckedList() {
+	return Object.keys(ide_agent_checked).map(function (k) { return ide_agent_checked[k]; });
+}
+
+// Keep the bulk bar in step with the ticks: the count, the buttons (Archive in
+// the working list, Restore in the trash, Delete in both) and Select all's
+// ticked / unticked / some-ticked state over the rows actually shown.
+function ideAgentSelectionSync() {
+	var list = ideAgentCheckedList();
+	var n = list.length;
+	$('#ide_agent .ide_agent_selected_count').text(ideAgentT('{0} selected', n));
+	var idle = !n || ide_agent_bulk_busy;
+	$('#ide_agent .ide_agent_bulk_archive').toggle(!ide_agent_trash);
+	$('#ide_agent .ide_agent_bulk_restore').toggle(!!ide_agent_trash);
+	$('#ide_agent .ide_agent_bulk_archive, #ide_agent .ide_agent_bulk_restore, #ide_agent .ide_agent_bulk_delete, #ide_agent .ide_agent_bulk_clear')
+		.prop('disabled', !!idle);
+	var shown = $('#ide_agent .ide_agent_row_check');
+	var ticked = shown.filter(':checked').length;
+	var all = $('#ide_agent .ide_agent_check_all');
+	all.prop('checked', shown.length > 0 && ticked === shown.length);
+	all.prop('indeterminate', ticked > 0 && ticked < shown.length);
+	all.prop('disabled', !!ide_agent_bulk_busy || !shown.length);
+}
+
+function ideAgentSelectionClear() {
+	ide_agent_checked = {};
+	$('#ide_agent .ide_agent_row_check').prop('checked', false);
+	$('#ide_agent .ide_agent_row').removeClass('checked');
+	ideAgentSelectionSync();
+}
+
+// One bulk action over the ticked set, through the same per-thread routes the
+// row menu uses (each item carries its own host, so a mixed rail archives on
+// each machine that owns a thread). Sent one at a time rather than all at
+// once, so a peer host is not hit with the whole windowful together; the rail
+// refreshes once, when the last answer lands. Delete asks once, with the
+// count, exactly as a single row's Delete does.
+function ideAgentBulkRun(action) {
+	var list = ideAgentCheckedList();
+	if (!list.length || ide_agent_bulk_busy) { return; }
+	var run = function () {
+		ide_agent_bulk_busy = 1;
+		ideAgentSelectionSync();
+		var idx = 0;
+		var step = function () {
+			if (idx >= list.length) {
+				ide_agent_bulk_busy = 0;
+				// Drop only the threads this run acted on, so a tick made while
+				// it ran is not wiped with them.
+				$.each(list, function (i, it) { delete ide_agent_checked[ideAgentCheckKey(it.name, it.host)]; });
+				ideAgentSelectionSync();
+				if (action === 'delete') {
+					var panel = ideAgentPanel();
+					var open = panel.length ? (panel.attr('conversation') || '') : '';
+					var hit = false;
+					$.each(list, function (i, it) { if (it.name === open) { hit = true; } });
+					if (hit) { ideAgentEmptyShow(); }
+				}
+				ideAgentRefresh();
+				return;
+			}
+			var item = list[idx++];
+			var url = (action === 'delete') ? '/manager/agents/delete' : '/manager/agents/archive';
+			var data = { kind: 'coding', name: item.name, host: item.host };
+			if (action !== 'delete') { data.archived = (action === 'restore') ? 0 : 1; }
+			$.ajax({
+				url: url, type: 'POST', dataType: 'json', data: data,
+				complete: function () { step(); }
+			});
+		};
+		step();
+	};
+	if (action === 'delete') {
+		if (typeof jawnosConfirm === 'function') {
+			jawnosConfirm(ideAgentT('Delete {0} conversations for good? Their turns are removed.', list.length), run);
+		}
+		return;
+	}
+	run();
+}
+
 // One rail row. The row is built with jQuery and .text(), so a title or a
 // preview from another machine is never markup.
 function ideAgentRow(agent) {
@@ -296,6 +388,13 @@ function ideAgentRow(agent) {
 	if (ide_agent_selected && ide_agent_selected.name === name && (ide_agent_selected.host || 'local') === host) {
 		row.addClass('active');
 	}
+	var check = $('<input type="checkbox" class="ide_agent_row_check hover">')
+		.attr('data-name', name).attr('data-host', host).attr('hint', ideAgentT('Select this conversation'));
+	if (ide_agent_checked[ideAgentCheckKey(name, host)]) {
+		check.prop('checked', true);
+		row.addClass('checked');
+	}
+	row.append(check);
 	row.append($('<div class="ide_agent_row_title"></div>').text(agent.title || name || ideAgentT('Untitled conversation')));
 	if (agent.preview) {
 		row.append($('<div class="ide_agent_row_preview"></div>').text(agent.preview));
@@ -384,6 +483,12 @@ function ideAgentRefresh() {
 			if (ar !== br) { return br - ar; }
 			return (b.updated || 0) - (a.updated || 0);
 		});
+		// A ticked thread that has left this view (deleted elsewhere, or the
+		// trash flipped) must not haunt the count; ones past the shown window
+		// stay ticked, as they are still in this list.
+		var listed = {};
+		$.each(agents, function (i, a) { listed[ideAgentCheckKey(a.name, a.host || 'local')] = 1; });
+		$.each(Object.keys(ide_agent_checked), function (i, k) { if (!listed[k]) { delete ide_agent_checked[k]; } });
 		var total = agents.length;
 		// Keep the selected thread in the window even when it has slipped past it.
 		if (ide_agent_selected && ide_agent_selected.name) {
@@ -408,6 +513,7 @@ function ideAgentRefresh() {
 		}
 		if (!shown.length) {
 			rows.append($('<div class="ide_agent_none"></div>').text(ide_agent_trash ? ideAgentT('The trash is empty.') : ideAgentT('No conversations yet.')));
+			ideAgentSelectionSync();
 			return;
 		}
 		shown.forEach(function (a) { rows.append(ideAgentRow(a)); });
@@ -419,6 +525,7 @@ function ideAgentRefresh() {
 		}
 		var active = rows.find('.ide_agent_row.active').first();
 		if (active.length) { ideAgentTitleShow(active.find('.ide_agent_row_title').text(), (ide_agent_selected || {}).name); }
+		ideAgentSelectionSync();
 	}).always(function () { ide_agent_refreshing = 0; });
 }
 
@@ -702,6 +809,9 @@ function ideAgentTrashToggle() {
 	ide_agent_trash = ide_agent_trash ? 0 : 1;
 	$('#ide_agent .ide_agent_trash').toggleClass('active', !!ide_agent_trash)
 		.text(ide_agent_trash ? ideAgentT('Back') : ideAgentT('Trash'));
+	// The ticks belong to the list they were made in; the other list starts clear.
+	ide_agent_checked = {};
+	ideAgentSelectionSync();
 	ideAgentRefresh();
 }
 
@@ -756,8 +866,44 @@ function ideAgentBoot() {
 		// handlers do not also fire for this panel (that is what the extra
 		// ide_agent_* classes are for).
 		root.on('click.ide_agent', '.ide_agent_row', function (e) {
-			if ($(e.target).closest('.ide_agent_row_menu, .ide_agent_row_delete').length) { return; }
+			if ($(e.target).closest('.ide_agent_row_menu, .ide_agent_row_delete, .ide_agent_row_check').length) { return; }
 			ideAgentSelect($(this).attr('data-name'), $(this).attr('data-host'));
+		});
+		root.on('change.ide_agent', '.ide_agent_row_check', function () {
+			var box = $(this);
+			var key = ideAgentCheckKey(box.attr('data-name'), box.attr('data-host') || 'local');
+			if (box.prop('checked')) {
+				ide_agent_checked[key] = { name: box.attr('data-name') || '', host: box.attr('data-host') || 'local' };
+			}
+			else { delete ide_agent_checked[key]; }
+			box.closest('.ide_agent_row').toggleClass('checked', !!box.prop('checked'));
+			ideAgentSelectionSync();
+		});
+		root.on('change.ide_agent', '.ide_agent_check_all', function () {
+			var on = !!$(this).prop('checked');
+			$('#ide_agent .ide_agent_row_check').each(function () {
+				var box = $(this);
+				box.prop('checked', on);
+				var key = ideAgentCheckKey(box.attr('data-name'), box.attr('data-host') || 'local');
+				if (on) {
+					ide_agent_checked[key] = { name: box.attr('data-name') || '', host: box.attr('data-host') || 'local' };
+				}
+				else { delete ide_agent_checked[key]; }
+				box.closest('.ide_agent_row').toggleClass('checked', on);
+			});
+			ideAgentSelectionSync();
+		});
+		root.on('click.ide_agent', '.ide_agent_bulk_archive', function (e) {
+			e.preventDefault(); e.stopPropagation(); ideAgentBulkRun('archive');
+		});
+		root.on('click.ide_agent', '.ide_agent_bulk_restore', function (e) {
+			e.preventDefault(); e.stopPropagation(); ideAgentBulkRun('restore');
+		});
+		root.on('click.ide_agent', '.ide_agent_bulk_delete', function (e) {
+			e.preventDefault(); e.stopPropagation(); ideAgentBulkRun('delete');
+		});
+		root.on('click.ide_agent', '.ide_agent_bulk_clear', function (e) {
+			e.preventDefault(); e.stopPropagation(); ideAgentSelectionClear();
 		});
 		root.on('click.ide_agent', '.ide_agent_row_menu', function (e) {
 			e.preventDefault();

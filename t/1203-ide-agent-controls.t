@@ -1,7 +1,8 @@
 # tests-for: templates/apps/ide_agent.html.ep public/js/manager/ide_agent.js templates/ide.html.ep public/js/manager/ide.js lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/Ai2.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Controller/manager_agent_host.pm lib/JawnOS/Routes/manager_misc11.pm lib/JawnOS/Routes/manager_agent_host.pm perl/help/topics_apps.pl perl/help.pl templates/configure/plat_setting_list.html.ep lib/JawnOS/Domain/AgentHost.pm public/js/manager/coding/02_panels.js
 # covers:    the IDE agent's per-conversation model, thinking, working folder and
-#           host; the archive/trash rail; the collapsible file and conversation
-#           sidebars; and the cacheable prompt shape the coding run sends.
+#           host; the archive/trash rail and its ticked bulk actions; the
+#           collapsible file and conversation sidebars; and the cacheable
+#           prompt shape the coding run sends.
 
 use strict;
 use warnings;
@@ -71,6 +72,29 @@ like($agent_js, qr{/manager/agents/archive}, 'and the archive route');
 like($agent_js, qr{/manager/agents/models}, 'and reads the model catalogue');
 like($agent_js, qr/model: panel\.data\('coding_model'\)/, 'a task carries the chosen model');
 like($agent_js, qr/folder: panel\.data\('coding_folder'\)/, 'and the chosen working folder');
+
+# ---- the ticked selection and bulk actions ----------------------------------
+like($agent_tpl, qr/class="ide_agent_check_all"/, 'the rail has a Select all tick box');
+like($agent_tpl, qr/&subs::ui\('Select all'\)/, 'Select all is a translatable label');
+like($agent_tpl, qr/ide_agent_bulk_btn ide_agent_bulk_archive/, 'the bulk bar can archive the ticked threads');
+like($agent_tpl, qr/ide_agent_bulk_btn ide_agent_bulk_restore/, 'and restore them from the trash');
+like($agent_tpl, qr/ide_agent_bulk_btn ide_agent_bulk_delete/, 'and delete them');
+like($agent_tpl, qr/class="ide_agent_selected_count"/, 'the bulk bar counts the ticked threads');
+like($agent_js, qr/function ideAgentSelectionSync\b/, 'the bulk bar is kept in step with the ticks');
+like($agent_js, qr/function ideAgentBulkRun\b/, 'one bulk action acts on the ticked set');
+like($agent_js, qr/function ideAgentCheckedList\b/, 'the ticked set is read back as name and host pairs');
+like($agent_js, qr/ide_agent_row_check/, 'each row carries its own tick box');
+like($agent_js, qr/prop\('checked', true\)/, 'a rebuilt row comes back ticked');
+like($agent_js, qr/change\.ide_agent.*ide_agent_row_check/, 'ticking a row joins the selection');
+like($agent_js, qr/change\.ide_agent.*ide_agent_check_all/, 'Select all ticks every shown row');
+like($agent_js, qr/click\.ide_agent.*ide_agent_bulk_archive/, 'the Archive button runs the bulk archive');
+like($agent_js, qr/click\.ide_agent.*ide_agent_bulk_delete/, 'the Delete button runs the bulk delete');
+like($agent_js, qr/ideAgentBulkRun\('restore'\)/, 'in the trash the bulk bar restores instead');
+like($agent_js, qr/\/manager\/agents\/archive/, 'bulk archive reuses the per-thread archive route');
+like($agent_js, qr/\/manager\/agents\/delete/, 'bulk delete reuses the per-thread delete route');
+like($agent_js, qr/Delete \{0\} conversations for good/, 'bulk delete asks once, with the count');
+like($agent_js, qr/indeterminate/, 'Select all shows a partly-ticked list as indeterminate');
+like($agent_js, qr/closest\('\.ide_agent_row_menu, \.ide_agent_row_delete, \.ide_agent_row_check'\)/, 'ticking a row does not open that thread');
 
 # ---- the collapsible sidebars ----------------------------------------------
 like($files_tpl, qr/id="ide_body"/, 'the file tree and editor share a body');
@@ -172,5 +196,7 @@ like($panels, qr/r\.error && !r\.state/, 'and a peer error is not read as a dead
 like($help, qr/'Model', 'Think', 'Level', 'Trash'/, 'the IDE topic names the new controls');
 like($help, qr/'Folder'/, 'and the working folder');
 like($help, qr/Trash beside \+ New/, 'the trash is described in the on-screen words');
+like($help, qr/'Select all', 'Archive', 'Restore', 'Delete', 'Clear'/, 'the IDE topics name the bulk bar controls');
+like($help, qr/Select all to tick every conversation shown/, 'and explain that Select all covers the shown rows');
 
 done_testing();

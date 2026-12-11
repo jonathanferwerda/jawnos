@@ -84,7 +84,29 @@
 		cursor: var(--jawnos-cursor-pointer, pointer);
 	}
 	.ide_agent_trash:hover, .ide_agent_trash.active { border-color: var(--ide-accent); color: var(--ink); }
+	.ide_agent_select_bar {
+		display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+		flex: 0 0 auto; padding: 6px 8px; border-bottom: 1px solid var(--line);
+		font-size: 12px;
+	}
+	.ide_agent_check_all_wrap {
+		display: inline-flex; align-items: center; gap: 4px; color: var(--ink);
+		cursor: var(--jawnos-cursor-pointer, pointer);
+	}
+	.ide_agent_selected_count { opacity: .65; }
+	.ide_agent_bulk_btn {
+		box-sizing: border-box; height: 24px; padding: 0 8px;
+		border: 1px solid var(--line); border-radius: 7px;
+		background: var(--panel); color: var(--ink-muted);
+		font-family: inherit; font-size: 12px;
+		cursor: var(--jawnos-cursor-pointer, pointer);
+	}
+	.ide_agent_bulk_btn:hover:not(:disabled) { border-color: var(--ide-accent); color: var(--ink); }
+	.ide_agent_bulk_btn:disabled { opacity: .45; cursor: var(--jawnos-cursor-default, default); }
+	.ide_agent_bulk_delete:hover:not(:disabled) { border-color: #d9534f; color: #d9534f; }
 	.ide_agent_row { position: relative; padding-right: 30px; }
+	.ide_agent_row_check { float: left; margin: 3px 7px 0 0; }
+	.ide_agent_row.checked { border-color: var(--line); background: var(--panel); }
 	.ide_agent_row_menu {
 		position: absolute; top: 6px; right: 4px;
 		border: 0; background: transparent; color: var(--ink-muted);
@@ -237,6 +259,14 @@
 				<option value="local">This machine</option>
 			</select>
 			<button type="button" class="ide_agent_trash hover" hint="Trash">Trash</button>
+		</div>
+		<div class="ide_agent_select_bar">
+			<label class="ide_agent_check_all_wrap hover" hint="Select every conversation shown"><input type="checkbox" class="ide_agent_check_all" hint="Select every conversation shown"> <%= &subs::ui('Select all') %></label>
+			<span class="ide_agent_selected_count"><%= &subs::ui('0 selected') %></span>
+			<button type="button" class="ide_agent_bulk_btn ide_agent_bulk_archive hover" hint="Archive the selected conversations" disabled><%= &subs::ui('Archive') %></button>
+			<button type="button" class="ide_agent_bulk_btn ide_agent_bulk_restore hover" hint="Restore the selected conversations" disabled style="display:none;"><%= &subs::ui('Restore') %></button>
+			<button type="button" class="ide_agent_bulk_btn ide_agent_bulk_delete hover" hint="Delete the selected conversations for good" disabled><%= &subs::ui('Delete') %></button>
+			<button type="button" class="ide_agent_bulk_btn ide_agent_bulk_clear hover" hint="Clear the selection" disabled><%= &subs::ui('Clear') %></button>
 		</div>
 		<div class="ide_agent_rows" aria-live="polite"></div>
 	</aside>
