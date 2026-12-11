@@ -118,6 +118,8 @@ function healthNewState() {
 		healthAnimTo: 0,
 		healthAnimStartedAt: 0,
 		healthAnimLastSig: null,
+		healthGuidePlaceId: '',
+		healthGuidePlaceIndex: -1,
 		scroll: {}
 	};
 }
@@ -1188,13 +1190,16 @@ function healthSyncViewChips(win) {
 		.filter('[data-view="' + st.healthView + '"]').addClass('health_chip_on');
 }
 
-// Dress the Guide pill's stage as the drawn character's place for the day:
-// one of its three environments (public/js/character_environments.js, the
-// same data the cartoon screensaver walks through), picked by calendar day
-// like the outfits. The palette becomes the room's CSS variables, its first
-// props stand at the edges, and the window and lamp only belong to a house
-// or a cave. Without the environments file the stage keeps Jawn's room.
-function healthGuideStageEnvironment(win) {
+// Dress the Guide pill's stage as the drawn character's place: one of its
+// three environments (public/js/character_environments.js, the same data
+// the cartoon screensaver walks through), picked by calendar day like the
+// outfits until Next place steps through them by hand. The palette becomes
+// the room's CSS variables, its first props stand at the edges, and the
+// window and lamp only belong to a house or a cave. Without the
+// environments file the stage keeps Jawn's room. The remembered place is
+// per window and per character: a character change (Shuffle's noon and
+// midnight turns included) starts again at that day's place.
+function healthGuideStageEnvironment(win, advance) {
 	var w = healthWind(win);
 	var room = healthSelect(w, '#health_guide_room');
 	if (!room.length || !room[0]) { return; }
@@ -1208,8 +1213,18 @@ function healthGuideStageEnvironment(win) {
 	var day = (typeof thejawnFaceDayIndex === 'function')
 		? thejawnFaceDayIndex()
 		: Math.floor(Date.UTC(new Date().getFullYear(), new Date().getMonth(), new Date().getDate()) / 86400000);
-	var env = envFor(id, day);
+	var cast = (typeof window !== 'undefined' && window.JawnCharacterEnvironments)
+		? (window.JawnCharacterEnvironments[id] || window.JawnCharacterEnvironments.jawn) : null;
+	var count = (cast && cast.environments && cast.environments.length) ? cast.environments.length : 3;
+	var st = healthState(w) || healthScratchState();
+	var index = (st.healthGuidePlaceId === id && st.healthGuidePlaceIndex >= 0)
+		? st.healthGuidePlaceIndex % count
+		: Math.abs(Math.floor(day)) % count;
+	if (advance) { index = (index + 1) % count; }
+	var env = envFor(id, index);
 	if (!env) { return; }
+	st.healthGuidePlaceId = id;
+	st.healthGuidePlaceIndex = index;
 	var vars = {
 		'--env-sky': env.sky, '--env-sky2': env.sky2 || env.sky,
 		'--env-ground': env.ground, '--env-grounddeep': env.ground2 || env.ground,
@@ -1234,6 +1249,12 @@ function healthGuideStageEnvironment(win) {
 		if (right) { healthSelect(w, '#health_guide_room .health_guide_prop_right').attr('src', right); }
 	}
 }
+
+// Next place on the stage: step the drawn character through its other
+// places now, instead of waiting for the day to turn.
+$(document).on('click', '#health_guide_place_next', function() {
+	healthGuideStageEnvironment(healthWindowFor(this), true);
+});
 
 function healthShowPill(pill, win) {
 	var w = healthWind(win);

@@ -9,7 +9,9 @@
 #            file is not loaded. The Guide pill stage dresses itself from
 #            the day's environment for the chosen character (palette CSS
 #            variables, edge props, house-only window and lamp), keeping
-#            Jawn's room as the no-data default.
+#            Jawn's room as the no-data default. Its Next place button
+#            steps through the character's three places on demand,
+#            remembered per window and character.
 
 use strict;
 use warnings;
@@ -222,13 +224,19 @@ like($healthep, qr/\[data-kind="house"\]/, 'the striped wallpaper belongs to hou
 like($healthep, qr/id="health_guide_room"[^>]*data-kind="house"/, 'the no-data stage starts as Jawn\'s room');
 
 my $healthjs = read_file("$root/public/js/manager/health.js");
-like($healthjs, qr/function healthGuideStageEnvironment\(win\)/, 'health.js dresses the stage from the character\'s places');
+like($healthjs, qr/function healthGuideStageEnvironment\(win, advance\)/, 'health.js dresses the stage from the character\'s places');
 cmp_ok(scalar(() = $healthjs =~ /healthGuideStageEnvironment\(/g), '>=', 3,
 	'... on the Guide pill and again when the character changes');
 like($healthjs, qr/JawnCharacterEnvironmentFor/, 'the day\'s place comes from the shared data');
 like($healthjs, qr/health_guide_prop_left/, 'the place\'s first pictures stand at the stage edges');
 like($healthjs, qr/data-kind/, 'the painter family reaches the room element');
 like($healthjs, qr/kind === 'house'/, 'the window belongs to houses');
+like($healthep, qr/id="health_guide_place_next"/, 'the stage carries a Next place button');
+like($healthep, qr/subs::ui\('Next place'\)/, 'and its label is translatable text');
+like($healthjs, qr/\$\(document\)\.on\('click', '#health_guide_place_next'/, 'the button has its click handler');
+like($healthjs, qr/healthGuideStageEnvironment\(healthWindowFor\(this\), true\)/, '... stepping the stage by hand');
+like($healthjs, qr/healthGuidePlaceIndex/, 'the stepped place is remembered per window and character');
+like($healthjs, qr/\(index \+ 1\) % count/, '... and wraps through the character\'s places');
 
 # --- the data rides with the screensaver, gate and all -----------------------
 for my $layout (qw(templates/layouts/manager.html.ep templates/layouts/locked.html.ep)) {
@@ -244,6 +252,7 @@ like(read_file("$root/perl/hooks.pl"), qr{path eq '/js/character_environments\.j
 my $help = read_file("$root/perl/help/topics_apps.pl") . read_file("$root/perl/help/topics_configure.pl");
 like($help, qr/three environments/, 'the help names each character\'s three environments');
 like($help, qr/stage is the character/, 'and the stage that wears them');
+like($help, qr/Next place/, 'and the button that steps through them');
 my $doc = read_file("$root/docs/guide-characters.md");
 like($doc, qr/## Environments/, 'the authoring guide documents the environments');
 like($doc, qr/character_environments\.js/, 'and names the one data file');

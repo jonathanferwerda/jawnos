@@ -158,6 +158,19 @@
 	aspect-ratio: 200 / 240;
 }
 #health .health_guide_room_face svg { display: block; width: 100%; height: 100%; }
+#health .health_guide_place_next {
+	position: absolute;
+	right: 8px; top: 8px;
+	z-index: 2;
+	font: inherit;
+	font-size: 12px;
+	padding: 4px 10px;
+	border-radius: 999px;
+	border: 1px solid rgba(0,0,0,0.25);
+	background: rgba(255,255,255,0.82);
+	color: inherit;
+	cursor: var(--jawnos-cursor-pointer, pointer);
+}
 /* The scene is a mood, not a picture per feeling: a gradient and drifting
    motes that interpolate between a bright day and a dark wood. */
 #health .health_scene {
@@ -394,6 +407,7 @@
 			<div id="health_guide_room_face" class="health_guide_room_face" data-mood="calm">
 <% if (defined $guide_face_html && length $guide_face_html) { %><%== $guide_face_html %><% } else { %><%= include 'persona/face' %><% } %>
 			</div>
+			<button type="button" id="health_guide_place_next" class="health_guide_place_next"><%= &subs::ui('Next place') %></button>
 		</div>
 		<div class="health_view_chips">
 			<button type="button" class="health_chip health_chip_on" data-view="front"><%= &subs::ui('Front') %></button>

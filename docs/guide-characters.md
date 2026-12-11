@@ -238,7 +238,10 @@ order. The Guide pill stage takes the day's place for the chosen character
 `public/js/manager/health.js` sets the palette as the `--env-*` CSS
 variables on `#health_guide_room`, swaps its two edge props for the place's
 first pictures, and shows the window and lamp only in a house (the lamp
-also in a cave). With no environments file loaded, the screensaver keeps
+also in a cave). **Next place**, the small button at the stage's top right,
+steps through the character's three places on demand instead; the choice
+is remembered per Health window and per character (a character change
+starts again at that day's place). With no environments file loaded, the screensaver keeps
 its four older shared scenes and the stage keeps Jawn's room.
 `t/1224-character-environments.t` pins the shape: three valid places per
 character, every picture real, no two prop lists alike.
