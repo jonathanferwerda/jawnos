@@ -25,40 +25,214 @@ var MAHJONG_LAYERS = [
 	{ x: 5, y: 3, cols: 2, rows: 1, counts: [ 2 ] }
 ];
 
-var solitaireState = null;
-var solitaireStatusDefault = '';
-var solitaireStatusTimer = null;
-var solitaireSaveTimer = null;
-var solitaireDrag = null;
-var solitaireLastClick = null;
-var solitaireFitObserver = null;
-var solitaireResizeBound = false;
-var solitairePageHideBound = false;
-var solitaireSuppressClick = false;
-var spiderState = null;
-var spiderStatusDefault = '';
-var spiderStatusTimer = null;
-var spiderDrag = null;
-var spiderFitObserver = null;
-var spiderResizeBound = false;
-var spiderPageHideBound = false;
-var spiderSuppressClick = false;
-var mahjongState = null;
-var mahjongBannerDefault = '';
-var mahjongFitObserver = null;
-var mahjongResizeBound = false;
-var blackjackState = null;
-var blackjackSaveTimer = null;
-var blackjackFitObserver = null;
-var blackjackResizeBound = false;
-var tarotFitObserver = null;
-var tarotResizeBound = false;
-var cardsMode = '';
+// One table per Cards window. A desk may hold two Cards windows, each with its
+// own chosen deck, board, selection, score view, clock, scroll and open pane:
+// that whole view lives on a record keyed by the `.wind` id. What the person
+// owns, not the window, stays shared - the tarot draw history, the one Games
+// play appointment, and the bank settings are the same in every copy.
+var cardsWindows = {};
+var cardsPageSlot = null;   // a Cards root with no .wind (a bare page or test)
+var cardsPageHideBound = false;
+var cardsFitBound = false;
+
+// ---- per-window records ----------------------------------------------------
+
+// The `.wind` a node, jQuery object, window_<stamp> id or timestamp names.
+// Plain DOM, so the rules test can load this file with no document.
+function cardsWindowNode(el) {
+	var node = null;
+	if (el && el.jquery) { node = el[0] || null; }
+	else if (el && el.nodeType) { node = el; }
+	else if (typeof el === 'string' && el && typeof document !== 'undefined' && document.getElementById) {
+		node = document.getElementById(el) || document.getElementById('window_' + el);
+	}
+	if (node) {
+		if (node.classList && node.classList.contains('wind')) { return node; }
+		var owner = node.closest ? node.closest('.wind') : null;
+		if (owner) { return owner; }
+	}
+	return null;
+}
+
+function cardsEmpty$() {
+	return (typeof $ === 'function') ? $() : { length: 0 };
+}
+
+function cardsWin(el) {
+	var node = cardsWindowNode(el);
+	return node ? $(node) : cardsEmpty$();
+}
+
+function cardsWinById(id) {
+	if (!id || typeof document === 'undefined' || !document.getElementById) { return cardsEmpty$(); }
+	var node = document.getElementById(id);
+	return node ? $(node) : cardsEmpty$();
+}
+
+function cardsFrontWindow() {
+	var pick = cardsEmpty$();
+	var z = -Infinity;
+	$('.wind[app="cards"]').each(function() {
+		if (typeof jawnosWindowOnScreen === 'function' && !jawnosWindowOnScreen(this)) { return; }
+		var n = parseInt($(this).css('z-index'), 10);
+		if (isNaN(n)) { n = 0; }
+		if (!pick.length || n >= z) { z = n; pick = $(this); }
+	});
+	return pick.length ? pick : $('.wind[app="cards"]').last();
+}
+
+// Resolve the window an element, a window id, the running template script or
+// a restore's follow-up call names. A newly appended window with no record yet
+// is the one an opener means; a rebuilt pane lands on its existing record.
+function cardsResolveWindow(el) {
+	if (typeof $ !== 'function') { return cardsEmpty$(); }
+	var win = cardsWin(el);
+	if (win.length) { return win; }
+	var script = (typeof document !== 'undefined') ? document.currentScript : null;
+	if (script && script.closest) {
+		var own = script.closest('.wind[app="cards"]');
+		if (own) { return $(own); }
+	}
+	var unbound = $('.wind[app="cards"]').filter(function() {
+		return !!this.querySelector && !!this.querySelector('#cards') && !cardsWindows[this.id];
+	});
+	if (unbound.length) { return unbound.last(); }
+	return cardsFrontWindow();
+}
+
+function cardsNewSlot(id, win) {
+	return {
+		id: id || '',
+		win: win || cardsEmpty$(),
+		variant: '',
+		mode: '',
+		scroll: {},
+		solitaire: { state: null, statusDefault: '', statusTimer: null, saveTimer: null, drag: null, lastClick: null, fitObserver: null, suppressClick: false, pageHideBound: false },
+		spider: { state: null, statusDefault: '', statusTimer: null, drag: null, fitObserver: null, suppressClick: false, pageHideBound: false },
+		mahjong: { state: null, bannerDefault: '', fitObserver: null },
+		blackjack: { state: null, saveTimer: null, fitObserver: null },
+		tarot: { fitObserver: null, cycle: null }
+	};
+}
+
+function cardsSlot(win) {
+	var w = win && win.jquery ? win : cardsWin(win);
+	var id = (w && w.length) ? String(w.attr('id') || '') : '';
+	if (!id) { return cardsSlotForPage(); }
+	if (!cardsWindows[id]) { cardsWindows[id] = cardsNewSlot(id, w); }
+	else if (w && w.length) { cardsWindows[id].win = w; }
+	return cardsWindows[id];
+}
+
+function cardsSlotForPage() {
+	if (!cardsPageSlot) { cardsPageSlot = cardsNewSlot('', cardsEmpty$()); }
+	return cardsPageSlot;
+}
+
+// The record an entry point means: its own window, or the page-level table when
+// there is no .wind around it (a direct open or the rules test).
+function cardsSlotFor(el) {
+	var win = cardsResolveWindow(el);
+	if (win && win.length) { return cardsSlot(win); }
+	return cardsSlotForPage();
+}
+
+function cardsSlotForState(state) {
+	if (state && state._cardsWin) {
+		var win = cardsWinById(state._cardsWin);
+		if (win.length) { return cardsSlot(win); }
+	}
+	return cardsSlotFor();
+}
+
+function cardsRootIn(win) {
+	var w = cardsWin(win);
+	if (w && w.length) { return w[0].querySelector('#cards'); }
+	return (typeof document !== 'undefined') ? document.getElementById('cards') : null;
+}
+
+function cardsPaneIn(win, id) {
+	var w = cardsWin(win);
+	if (w && w.length) { return w[0].querySelector('#' + id); }
+	return (typeof document !== 'undefined' && document.getElementById) ? document.getElementById(id) : null;
+}
+
+// Two copies carry the same inner ids on purpose; a query inside the window is
+// what keeps them apart.
+function cardsFind(win, selector) {
+	var w = cardsWin(win);
+	if (w && w.length) { return w.find(selector); }
+	return $(selector);
+}
+
+function cardsWindowCount() {
+	if (typeof $ === 'undefined' || typeof document === 'undefined') { return 0; }
+	return $('.wind[app="cards"]').length;
+}
+
+// The board is saved under the key it has always used while one Cards window is
+// on the page, so an older save still resumes. Only a second copy needs a key of
+// its own; the two then cannot overwrite each other's deal.
+function cardsStorageName(winId, field) {
+	if (!winId) { return field; }
+	return (cardsWindowCount() > 1) ? field + '__' + winId : field;
+}
+
+// The pane's own scroll is per window and belongs to the DOM, but a variant
+// switch can rebuild a pane; keep the two scrolls on the record so returning to
+// a deck comes back where the person left it.
+function cardsRememberScroll(slot, win) {
+	var root = cardsRootIn(win);
+	if (!root) { return; }
+	slot.scroll = slot.scroll || {};
+	var panes = root.querySelectorAll('.cards_pane');
+	for (var i = 0; i < panes.length; i++) {
+		slot.scroll[panes[i].id] = { top: panes[i].scrollTop, left: panes[i].scrollLeft };
+	}
+}
+
+function cardsRestoreScroll(slot, win) {
+	var root = cardsRootIn(win);
+	if (!root || !slot.scroll) { return; }
+	var panes = root.querySelectorAll('.cards_pane');
+	for (var i = 0; i < panes.length; i++) {
+		var saved = slot.scroll[panes[i].id];
+		if (!saved) { continue; }
+		panes[i].scrollTop = saved.top;
+		panes[i].scrollLeft = saved.left;
+	}
+}
+
+// One window resize listener for every table on the page; each fit reads its own
+// window's box, so a narrow copy does not size itself from a wide one.
+function cardsFitAll() {
+	for (var id in cardsWindows) {
+		var slot = cardsWindows[id];
+		if (slot.solitaire.state) { solitaireFit(slot.solitaire.state); }
+		if (slot.spider.state) { spiderFit(slot.spider.state); }
+		if (slot.mahjong.state) { mahjongFit(slot.mahjong.state); }
+		if (slot.blackjack.state) { blackjackFit(slot.blackjack.state); }
+		if (slot.variant === 'tarot') { tarotFit(cardsWinById(id)); }
+	}
+	if (cardsPageSlot) {
+		if (cardsPageSlot.solitaire.state) { solitaireFit(cardsPageSlot.solitaire.state); }
+		if (cardsPageSlot.spider.state) { spiderFit(cardsPageSlot.spider.state); }
+		if (cardsPageSlot.mahjong.state) { mahjongFit(cardsPageSlot.mahjong.state); }
+		if (cardsPageSlot.blackjack.state) { blackjackFit(cardsPageSlot.blackjack.state); }
+		if (cardsPageSlot.variant === 'tarot') { tarotFit(); }
+	}
+}
+
+function cardsBindFit() {
+	if (cardsFitBound || typeof window === 'undefined' || !window.addEventListener) { return; }
+	cardsFitBound = true;
+	window.addEventListener('resize', cardsFitAll);
+}
 
 // ---- shared helpers --------------------------------------------------------
 
-function cardsRoot() {
-	return document.getElementById('cards');
+function cardsRoot(el) {
+	return cardsRootIn(cardsResolveWindow(el));
 }
 
 function cardsEscape(text) {
@@ -89,34 +263,38 @@ function cardsDescriptionHtml(descriptions) {
 	return html;
 }
 
-function cardsShowTitle() {
-	$('#card_description').hide();
-	$('#card_title').show();
+function cardsShowTitle(el) {
+	var win = cardsResolveWindow(el);
+	cardsFind(win, '#card_description').hide();
+	cardsFind(win, '#card_title').show();
 }
 
-function cardsShowCardDescription() {
-	if (!$('#card_description').text().length) { return; }
-	$('#card_description').show();
-	$('#card_title').hide();
+function cardsShowCardDescription(el) {
+	var win = cardsResolveWindow(el);
+	if (!cardsFind(win, '#card_description').text().length) { return; }
+	cardsFind(win, '#card_description').show();
+	cardsFind(win, '#card_title').hide();
 }
 
-function cardsShowSpread(names) {
+function cardsShowSpread(names, el) {
 	if (!names || !names.length) { return; }
+	var win = cardsResolveWindow(el);
 	var html = '';
 	for (var i = 0; i < names.length; i++) {
 		html += '<img class="deck_spread_card" src="' + cardsCardUrl(names[i]) + '" alt="' + cardsEscape(names[i]) + '">';
 	}
-	$('#deck_spread').html(html).show();
-	$('#deck_card').hide();
-	tarotFit();
+	cardsFind(win, '#deck_spread').html(html).show();
+	cardsFind(win, '#deck_card').hide();
+	tarotFit(win);
 }
 
-function cardsShowSingle(src, title) {
-	$('#deck_spread').hide();
-	if (src) { $('#deck_card').attr('src', src).show(); }
-	if (title) { $('#card_title').html(cardsEscape(title)).show(); }
-	$('#card_description').hide();
-	tarotFit();
+function cardsShowSingle(src, title, el) {
+	var win = cardsResolveWindow(el);
+	cardsFind(win, '#deck_spread').hide();
+	if (src) { cardsFind(win, '#deck_card').attr('src', src).show(); }
+	if (title) { cardsFind(win, '#card_title').html(cardsEscape(title)).show(); }
+	cardsFind(win, '#card_description').hide();
+	tarotFit(win);
 }
 
 // ---- choosing a deck -------------------------------------------------------
@@ -127,17 +305,21 @@ var CARDS_VARIANTS = [ 'tarot', 'solitaire', 'spider', 'mahjong', 'blackjack' ];
 // emulated games do; tarot is a reading, not a game.
 var CARDS_GAME_NAMES = { solitaire: 'Solitaire', spider: 'Spider Solitaire', mahjong: 'Mahjong', blackjack: 'Blackjack' };
 function cardsGameName(variant) { return CARDS_GAME_NAMES[variant] || ''; }
-function cardsGameScreen(id) {
+function cardsGameScreen(el, id) {
+	var win = cardsResolveWindow(el);
+	var winId = win.length ? String(win.attr('id') || '') : '';
 	return function() {
-		var pane = document.getElementById(id);
+		var pane = cardsPaneIn(winId ? cardsWinById(winId) : win, id);
 		return !!pane && $(pane).is(':visible');
-
 	};
 }
 
-function cardsShowVariant(variant, save) {
-	var root = cardsRoot();
+function cardsShowVariant(variant, save, el) {
+	var win = cardsResolveWindow(el);
+	var root = cardsRootIn(win);
 	if (!root) { return; }
+	var slot = cardsSlotFor(win);
+	cardsRememberScroll(slot, win);
 	var known = (CARDS_VARIANTS.indexOf(variant) >= 0) ? variant : '';
 	if (typeof jawnosGameSessionGame === 'function') {
 		var running = jawnosGameSessionGame();
@@ -145,40 +327,53 @@ function cardsShowVariant(variant, save) {
 		// Tarot and the chooser are not play: keep the running session (it pauses
 		// when its pane leaves the screen) so coming back resumes the same game.
 		// Another game ends this one now, and a session under a minute is dropped.
+		// The play appointment is one record for the house, not one per window.
 		if (running && !next) { jawnosGameSessionPause(); }
 		else if (running && running !== next) { jawnosGameSessionStop(); }
 	}
+	slot.variant = known;
 	root.setAttribute('data-variant', known);
-	$('.cards_variant', root).each(function() {
+	cardsFind(win, '.cards_variant').each(function() {
 		$(this).toggleClass('active', $(this).attr('data-variant') === known);
 	});
-	$('#cards_tarot', root).toggleClass('active', known === 'tarot');
-	$('#cards_solitaire', root).toggleClass('active', known === 'solitaire');
-	$('#cards_spider', root).toggleClass('active', known === 'spider');
-	$('#cards_mahjong', root).toggleClass('active', known === 'mahjong');
-	$('#cards_blackjack', root).toggleClass('active', known === 'blackjack');
-	$('#cards_chooser', root).toggleClass('open', !known);
+	cardsFind(win, '#cards_tarot').toggleClass('active', known === 'tarot');
+	cardsFind(win, '#cards_solitaire').toggleClass('active', known === 'solitaire');
+	cardsFind(win, '#cards_spider').toggleClass('active', known === 'spider');
+	cardsFind(win, '#cards_mahjong').toggleClass('active', known === 'mahjong');
+	cardsFind(win, '#cards_blackjack').toggleClass('active', known === 'blackjack');
+	cardsFind(win, '#cards_chooser').toggleClass('open', !known);
 	if (save && typeof settingSetter === 'function') {
+		// The last deck chosen is the person's default, so a new Cards window opens
+		// on it. The window's own choice is on its record above: one copy opening
+		// Tarot does not turn the other copy's table over.
 		settingSetter({ app: 'cards', setting: 'variant', value: known });
 	}
-	if (known === 'solitaire') { solitaireEnsure(); }
-	else if (known === 'spider') { spiderEnsure(); }
-	else if (known === 'mahjong') { mahjongEnsure(); }
-	else if (known === 'blackjack') { blackjackEnsure(); }
-	else if (known === 'tarot') { cardPicker(); tarotEnsure(); }
+	if (known === 'solitaire') { solitaireEnsure(win); }
+	else if (known === 'spider') { spiderEnsure(win); }
+	else if (known === 'mahjong') { mahjongEnsure(win); }
+	else if (known === 'blackjack') { blackjackEnsure(win); }
+	else if (known === 'tarot') { cardPicker(undefined, win); tarotEnsure(win); }
+	cardsRestoreScroll(slot, win);
 }
 
-function cardsInit() {
-	var root = cardsRoot();
+function cardsInit(el) {
+	var win = cardsResolveWindow(el);
+	var root = cardsRootIn(win);
 	if (!root) { return; }
-	var variant = root.getAttribute('data-variant') || '';
-	var enabled = $('.cards_mode[status="enabled"]', root).attr('mode');
-	cardsMode = enabled || '';
-	if (variant === 'solitaire') { solitaireEnsure(); }
-	else if (variant === 'spider') { spiderEnsure(); }
-	else if (variant === 'mahjong') { mahjongEnsure(); }
-	else if (variant === 'blackjack') { blackjackEnsure(); }
-	else if (variant === 'tarot') { cardPicker(); tarotEnsure(); }
+	var slot = cardsSlotFor(win);
+	var variant = slot.variant || root.getAttribute('data-variant') || '';
+	// The record outlives a rebuilt pane: a redraw keeps the deck the person chose
+	// in this window even though the server rendered the shared default.
+	slot.variant = variant;
+	root.setAttribute('data-variant', variant);
+	var enabled = cardsFind(win, '.cards_mode[status="enabled"]').attr('mode');
+	slot.mode = enabled || slot.mode || '';
+	if (variant === 'solitaire') { solitaireEnsure(win); }
+	else if (variant === 'spider') { spiderEnsure(win); }
+	else if (variant === 'mahjong') { mahjongEnsure(win); }
+	else if (variant === 'blackjack') { blackjackEnsure(win); }
+	else if (variant === 'tarot') { cardPicker(undefined, win); tarotEnsure(win); }
+	cardsRestoreScroll(slot, win);
 }
 
 // ---- playing cards ---------------------------------------------------------
@@ -527,32 +722,54 @@ function solitaireAutoFinish(state) {
 
 // ---- solitaire: the table --------------------------------------------------
 
-function solitaireStatus(text) {
-	var $status = $('#cards_solitaire #sol_status');
+function cardsSlotWin(slot, el) {
+	if (slot && slot.id) { return cardsWinById(slot.id); }
+	return cardsResolveWindow(el);
+}
+
+function solitaireStatus(text, el) {
+	var slot = cardsSlotFor(el);
+	var win = cardsSlotWin(slot, el);
+	var $status = cardsFind(win, '#cards_solitaire #sol_status');
 	if (!$status.length) { return; }
 	$status.text(text);
-	solitaireFit();
-	clearTimeout(solitaireStatusTimer);
-	solitaireStatusTimer = setTimeout(function() {
-		$('#cards_solitaire #sol_status').text(solitaireStatusDefault);
-		solitaireFit();
+	solitaireFit(slot.solitaire.state);
+	clearTimeout(slot.solitaire.statusTimer);
+	slot.solitaire.statusTimer = setTimeout(function() {
+		var live = cardsSlotWin(slot);
+		if (!live.length && slot.id) { return; }
+		cardsFind(live, '#cards_solitaire #sol_status').text(slot.solitaire.statusDefault);
+		solitaireFit(slot.solitaire.state);
 	}, 2200);
 }
 
-function solitaireSaveBank() {
-	clearTimeout(solitaireSaveTimer);
-	solitaireSaveTimer = setTimeout(function() {
-		if (!solitaireState || typeof settingSetter !== 'function') { return; }
-		settingSetter({ app: 'cards', setting: 'solitaire_bank', value: Math.round(solitaireState.bank) });
+function solitaireSaveBank(state) {
+	var slot = cardsSlotForState(state);
+	clearTimeout(slot.solitaire.saveTimer);
+	slot.solitaire.saveTimer = setTimeout(function() {
+		var live = state || slot.solitaire.state;
+		if (!live || typeof settingSetter !== 'function') { return; }
+		// The bank is the person's server setting, shared by every Cards window.
+		settingSetter({ app: 'cards', setting: 'solitaire_bank', value: Math.round(live.bank) });
 	}, 800);
 }
 
-function solitaireRender(state) {
-	if (!state || !$('#cards_solitaire').length) { return; }
-	$('#sol_bank').text(Math.round(state.bank));
-	$('#sol_moves').text(state.moves);
+// The window a game's own record belongs to. A state created for a .wind never
+// falls back to another copy when that window closes; a page-level state does.
+function cardsStateWindow(state, el) {
+	if (state && state._cardsWin) { return cardsWinById(state._cardsWin); }
+	return cardsResolveWindow(el);
+}
 
-	var $stock = $('#sol_stock').empty();
+function solitaireRender(state) {
+	if (!state) { return; }
+	var win = cardsStateWindow(state);
+	if (!win.length && state._cardsWin) { return; }
+	if (!cardsFind(win, '#cards_solitaire').length) { return; }
+	cardsFind(win, '#sol_bank').text(Math.round(state.bank));
+	cardsFind(win, '#sol_moves').text(state.moves);
+
+	var $stock = cardsFind(win, '#sol_stock').empty();
 	if (state.stock.length) {
 		$stock.append(solitaireCardHtml({ up: false, r: 0, s: 0 }))
 			.append('<span class="sol_count">' + state.stock.length + '</span>');
@@ -561,7 +778,7 @@ function solitaireRender(state) {
 		$stock.append('<div class="sol_recycle">' + (state.waste.length ? '\u21bb' : '\u2014') + '</div>');
 	}
 
-	var $waste = $('#sol_waste').empty();
+	var $waste = cardsFind(win, '#sol_waste').empty();
 	if (!state.waste.length) {
 		$waste.append('<div class="sol_slot">' + (window.jawnosT ? jawnosT('Waste') : 'Waste') + '</div>');
 	}
@@ -575,7 +792,7 @@ function solitaireRender(state) {
 	}
 
 	for (var s = 0; s < 4; s++) {
-		var $foundation = $('.sol_foundation[data-suit="' + s + '"]');
+		var $foundation = cardsFind(win, '.sol_foundation[data-suit="' + s + '"]');
 		$foundation.find('.sol_card').remove();
 		var pile = state.foundations[s];
 		if (pile.length) {
@@ -589,7 +806,7 @@ function solitaireRender(state) {
 	}
 
 	for (var col = 0; col < 7; col++) {
-		var $column = $('.sol_column[data-col="' + col + '"]');
+		var $column = cardsFind(win, '.sol_column[data-col="' + col + '"]');
 		$column.find('.sol_card').remove();
 		var cards = state.tableau[col];
 		$column.find('.sol_slot').css('display', cards.length ? 'none' : 'flex');
@@ -602,8 +819,8 @@ function solitaireRender(state) {
 	}
 
 	if (state.won) { solitaireShowWin(state); }
-	else { $('#sol_win').removeClass('show'); }
-	solitaireFit();
+	else { cardsFind(win, '#sol_win').removeClass('show'); }
+	solitaireFit(state);
 }
 
 // Size the table from the window the game is in, not the screen: seven columns
@@ -673,9 +890,13 @@ function solitaireFitPlan(availW, availH, tableau) {
 	};
 }
 
-function solitaireFit() {
-	var pane = document.getElementById('cards_solitaire');
-	if (!pane || !solitaireState) { return; }
+function solitaireFit(state, el) {
+	if (!state) { state = cardsSlotFor(el).solitaire.state; }
+	if (!state) { return; }
+	var win = cardsStateWindow(state, el);
+	if (!win.length && state._cardsWin) { return; }
+	var pane = cardsPaneIn(win, 'cards_solitaire');
+	if (!pane) { return; }
 	var hud = pane.querySelector('.sol_hud');
 	if (!hud) { return; }
 	// A hidden pane or a minimised window has nothing to fit yet.
@@ -688,7 +909,7 @@ function solitaireFit() {
 	var availW = pane.clientWidth - paddingX;
 	var availH = pane.clientHeight - paddingY - hud.getBoundingClientRect().height - gap;
 	if (availW < 80 || availH < 80) { return; }
-	var plan = solitaireFitPlan(availW, availH, solitaireState.tableau);
+	var plan = solitaireFitPlan(availW, availH, state.tableau);
 	pane.style.setProperty('--card-w', plan.w + 'px');
 	pane.style.setProperty('--card-h', plan.h + 'px');
 	pane.style.setProperty('--sol-gap', plan.gap + 'px');
@@ -698,14 +919,16 @@ function solitaireFit() {
 	// The drag ghost is appended to the app root, not the pane. Carrying only
 	// the width there lets the root's own --card-h derive the height, while a
 	// blackjack hand still gets its own width and a matching height.
-	var root = document.getElementById('cards');
+	var root = cardsRootIn(win);
 	if (root) { root.style.setProperty('--card-w', plan.w + 'px'); }
 }
 
 function solitaireShowWin(state) {
-	var $win = $('#sol_win');
+	var win = cardsStateWindow(state);
+	if (!win.length && state._cardsWin) { return; }
+	var $win = cardsFind(win, '#sol_win');
 	if (!$win.length) { return; }
-	$('#sol_win_note').text((window.jawnosT ? jawnosT('A clear table in') : 'A clear table in') + ' '
+	cardsFind(win, '#sol_win_note').text((window.jawnosT ? jawnosT('A clear table in') : 'A clear table in') + ' '
 		+ state.moves + ' ' + (window.jawnosT ? jawnosT('moves.') : 'moves.'));
 	$win.addClass('show');
 }
@@ -715,24 +938,32 @@ function solitaireCheckWin(state) {
 	state.won = true;
 	state.bank += 500;
 	solitaireStopClock(state);
-	solitaireSaveBank();
+	solitaireSaveBank(state);
 	solitaireShowWin(state);
 }
 
-function solitaireTick() {
-	if (!solitaireState || !solitaireState.startedAt) { return; }
-	var seconds = Math.floor((Date.now() - solitaireState.startedAt) / 1000);
+function solitaireTick(state) {
+	if (arguments.length === 0) { state = cardsSlotFor().solitaire.state; }
+	if (!state || !state.startedAt) { return; }
+	var win = cardsStateWindow(state);
+	// The window closed while its clock ran: stop the interval rather than write
+	// the time into another Cards window.
+	if (!win.length && state._cardsWin) {
+		if (state.timer) { clearInterval(state.timer); state.timer = null; }
+		return;
+	}
+	var seconds = Math.floor((Date.now() - state.startedAt) / 1000);
 	var mins = Math.floor(seconds / 60);
 	var secs = seconds % 60;
-	$('#sol_time').text(mins + ':' + (secs < 10 ? '0' : '') + secs);
+	cardsFind(win, '#sol_time').text(mins + ':' + (secs < 10 ? '0' : '') + secs);
 }
 
 function solitaireStartClock(state) {
 	if (state.timer) { clearInterval(state.timer); }
 	// A restored table keeps the time it had played; a fresh deal starts now.
 	state.startedAt = state.startedAt || Date.now();
-	state.timer = setInterval(solitaireTick, 1000);
-	solitaireTick();
+	state.timer = setInterval(function() { solitaireTick(state); }, 1000);
+	solitaireTick(state);
 }
 
 function solitaireStopClock(state) {
@@ -783,13 +1014,20 @@ function solitaireStateOk(state) {
 	return total === 52;
 }
 
-function solitaireSaveState() {
-	if (!solitaireState || typeof jawnosAppFieldSet !== 'function') { return; }
-	var state = solitaireState;
+function solitaireSaveState(state) {
+	if (!state) {
+		// pagehide: every window that holds a table saves its own deal.
+		for (var id in cardsWindows) {
+			if (cardsWindows[id].solitaire.state) { solitaireSaveState(cardsWindows[id].solitaire.state); }
+		}
+		if (cardsPageSlot && cardsPageSlot.solitaire.state) { solitaireSaveState(cardsPageSlot.solitaire.state); }
+		return;
+	}
+	if (typeof jawnosAppFieldSet !== 'function') { return; }
 	var end = (state.won && state.stoppedAt) ? state.stoppedAt : Date.now();
 	var elapsed = state.startedAt ? Math.max(0, Math.floor((end - state.startedAt) / 1000)) : 0;
 	try {
-		jawnosAppFieldSet('cards', 'solitaire', JSON.stringify({
+		jawnosAppFieldSet('cards', cardsStorageName(state._cardsWin || '', 'solitaire'), JSON.stringify({
 			v: 1,
 			elapsed: elapsed,
 			state: {
@@ -810,10 +1048,17 @@ function solitaireSaveState() {
 	}
 }
 
-function solitaireLoadState() {
+function solitaireLoadState(el) {
 	if (typeof jawnosAppFieldGet !== 'function') { return null; }
+	var win = cardsResolveWindow(el);
+	var winId = win.length ? String(win.attr('id') || '') : '';
 	var raw = null;
-	try { raw = jawnosAppFieldGet('cards', 'solitaire'); } catch (e) { return null; }
+	try { raw = jawnosAppFieldGet('cards', cardsStorageName(winId, 'solitaire')); } catch (e) { return null; }
+	// A second copy with no saved deal of its own begins from the shared table it
+	// was opened beside, rather than a fresh one that hides the hand on screen.
+	if (!raw && winId && cardsWindowCount() > 1) {
+		try { raw = jawnosAppFieldGet('cards', 'solitaire'); } catch (e) { raw = null; }
+	}
 	if (!raw) { return null; }
 	var save = null;
 	try { save = JSON.parse(raw); } catch (e) { return null; }
@@ -840,64 +1085,66 @@ function solitaireLoadState() {
 	};
 }
 
-function solitaireEnsure() {
-	var $root = $('#cards_solitaire');
+function solitaireEnsure(el) {
+	var win = cardsResolveWindow(el);
+	var slot = cardsSlotFor(win);
+	var $root = cardsFind(win, '#cards_solitaire');
 	if (!$root.length) { return; }
 	// Opening the deck does not start a play appointment: the person may be
 	// looking, or about to switch to another deck. The first touch on the pane
 	// starts it (the pointerdown binding at the bottom).
-	if (!solitaireState) {
-		solitaireState = solitaireLoadState();
-		if (!solitaireState) {
+	if (!slot.solitaire.state) {
+		slot.solitaire.state = solitaireLoadState(win);
+		if (slot.solitaire.state) { slot.solitaire.state._cardsWin = slot.id; }
+		if (!slot.solitaire.state) {
 			var bank = parseFloat($root.attr('data-bank'));
 			if (isNaN(bank)) { bank = 0; }
-			solitaireState = solitaireNewDeal(bank);
+			slot.solitaire.state = solitaireNewDeal(bank);
+			slot.solitaire.state._cardsWin = slot.id;
 		}
 	}
-	if (!solitaireState.won) {
-		if (!solitaireState.timer) { solitaireStartClock(solitaireState); }
+	var state = slot.solitaire.state;
+	if (!state.won) {
+		if (!state.timer) { solitaireStartClock(state); }
 	}
 	else {
-		solitaireTick();
+		solitaireTick(state);
 	}
-	solitaireStatusDefault = $('#sol_status').text();
-	solitaireRender(solitaireState);
-	solitaireSaveState();
-	if (!solitairePageHideBound) {
-		solitairePageHideBound = true;
-		window.addEventListener('pagehide', solitaireSaveState);
+	slot.solitaire.statusDefault = cardsFind(win, '#sol_status').text();
+	solitaireRender(state);
+	solitaireSaveState(state);
+	if (!cardsPageHideBound && typeof window !== 'undefined' && window.addEventListener) {
+		cardsPageHideBound = true;
+		window.addEventListener('pagehide', function() { solitaireSaveState(); spiderSaveState(); });
 	}
+	cardsBindFit();
 	// The game lives in a window the person can resize; follow its box rather
 	// than the screen. ResizeObserver covers the panel's own window drag; the
 	// window listener is the fallback for engines without it.
-	if (!solitaireResizeBound) {
-		solitaireResizeBound = true;
-		window.addEventListener('resize', solitaireFit);
-	}
-	// The window is rebuilt on each open, so re-attach to the pane that is here
-	// now rather than the one the first open observed.
 	if (typeof ResizeObserver === 'function') {
-		var pane = document.getElementById('cards_solitaire');
+		var pane = cardsPaneIn(win, 'cards_solitaire');
 		if (pane) {
-			if (!solitaireFitObserver) {
-				solitaireFitObserver = new ResizeObserver(function() { solitaireFit(); });
+			if (!slot.solitaire.fitObserver) {
+				slot.solitaire.fitObserver = new ResizeObserver(function() { solitaireFit(state); });
 			}
-			solitaireFitObserver.disconnect();
-			solitaireFitObserver.observe(pane);
+			slot.solitaire.fitObserver.disconnect();
+			slot.solitaire.fitObserver.observe(pane);
 		}
 	}
 }
 
 // One place for "do the move, redraw, remember the bank, look for a win".
-function solitaireAction(mutate) {
-	if (!solitaireState) { return; }
-	solitaireLastClick = null;
-	var before = solitaireState.won;
-	mutate(solitaireState);
-	solitaireRender(solitaireState);
-	if (!before) { solitaireCheckWin(solitaireState); }
-	solitaireSaveBank();
-	solitaireSaveState();
+function solitaireAction(mutate, el) {
+	var slot = cardsSlotFor(el);
+	var state = slot.solitaire.state;
+	if (!state) { return; }
+	slot.solitaire.lastClick = null;
+	var before = state.won;
+	mutate(state);
+	solitaireRender(state);
+	if (!before) { solitaireCheckWin(state); }
+	solitaireSaveBank(state);
+	solitaireSaveState(state);
 }
 
 // ---- solitaire: drag and drop ---------------------------------------------
@@ -952,8 +1199,8 @@ function solitaireGhost(run) {
 // The ghost lives in the app root (which owns --card-w and --card-h), so a
 // pointer position becomes a position inside that root. A fixed ghost would be
 // moved or clipped by a window carrying a transform during its opening lean.
-function cardsGhostAt(ghost, x, y, grabX, grabY) {
-	var root = cardsRoot();
+function cardsGhostAt(ghost, x, y, grabX, grabY, win) {
+	var root = cardsRootIn(win);
 	var origin = root ? root.getBoundingClientRect() : { left: 0, top: 0 };
 	ghost.css({
 		left: (x - grabX - origin.left) + 'px',
@@ -961,9 +1208,11 @@ function cardsGhostAt(ghost, x, y, grabX, grabY) {
 	});
 }
 
-function solitaireDropTarget(x, y) {
+function solitaireDropTarget(x, y, win) {
 	var el = document.elementFromPoint(x, y);
 	if (!el) { return null; }
+	// Two tables may lie under the pointer; only this window's piles take the drop.
+	if (win && win.length && !win[0].contains(el)) { return null; }
 	var $target = $(el).closest('.sol_column, .sol_foundation');
 	if (!$target.length) { return null; }
 	if ($target.hasClass('sol_column')) {
@@ -972,51 +1221,77 @@ function solitaireDropTarget(x, y) {
 	return { zone: 'foundation', suit: parseInt($target.attr('data-suit'), 10) };
 }
 
-function solitaireDropAt(from, x, y) {
-	if (!solitaireState) { return; }
-	var target = solitaireDropTarget(x, y);
+function solitaireDropAt(from, x, y, el) {
+	var slot = cardsSlotFor(el);
+	if (!slot.solitaire.state) { return; }
+	var win = cardsWinById(slot.id);
+	var target = solitaireDropTarget(x, y, win);
 	if (!target) { return; }
 	var landed = false;
 	solitaireAction(function(state) {
 		state.selected = from;
 		landed = solitaireApply(state, target) !== null;
 		if (!landed) { state.selected = null; }
-	});
+	}, win);
 	if (!landed) {
-		solitaireStatus(window.jawnosT ? jawnosT('That card will not go there.') : 'That card will not go there.');
+		solitaireStatus(window.jawnosT ? jawnosT('That card will not go there.') : 'That card will not go there.', win);
 	}
 }
 
-function solitaireHighlight(x, y) {
-	$('.sol_column, .sol_foundation').removeClass('drop_ok drop_no');
+function solitaireHighlight(x, y, el) {
+	var slot = cardsSlotFor(el);
+	var solitaireDrag = slot.solitaire.drag;
+	var win = cardsWinById(slot.id);
+	if (!win.length) { win = cardsResolveWindow(el); }
+	cardsFind(win, '.sol_column, .sol_foundation').removeClass('drop_ok drop_no');
 	if (solitaireDrag && solitaireDrag.ghost) { solitaireDrag.ghost.removeClass('ok'); }
-	if (!solitaireState || !solitaireDrag || !solitaireDrag.from) { return; }
-	var target = solitaireDropTarget(x, y);
+	if (!slot.solitaire.state || !solitaireDrag || !solitaireDrag.from) { return; }
+	var target = solitaireDropTarget(x, y, win);
 	if (!target) { return; }
-	var ok = solitaireCanDrop(solitaireState, solitaireDrag.from, target);
+	var ok = solitaireCanDrop(slot.solitaire.state, solitaireDrag.from, target);
 	var $el = (target.zone === 'tableau')
-		? $('.sol_column[data-col="' + target.col + '"]')
-		: $('.sol_foundation[data-suit="' + target.suit + '"]');
+		? cardsFind(win, '.sol_column[data-col="' + target.col + '"]')
+		: cardsFind(win, '.sol_foundation[data-suit="' + target.suit + '"]');
 	$el.addClass(ok ? 'drop_ok' : 'drop_no');
 	if (ok && solitaireDrag.ghost) { solitaireDrag.ghost.addClass('ok'); }
+}
+
+function cardsAnyDragSlot(kind) {
+	for (var id in cardsWindows) {
+		if (cardsWindows[id][kind] && cardsWindows[id][kind].drag) { return cardsWindows[id]; }
+	}
+	if (cardsPageSlot && cardsPageSlot[kind] && cardsPageSlot[kind].drag) { return cardsPageSlot; }
+	return null;
 }
 
 // A drag whose pointerup never arrives - released outside the window, or the
 // window hidden or closed mid-drag - used to leave its ghost on the table while
 // the model stayed put: a card image stuck where the pointer let go. Every new
 // gesture starts clean, and a cancelled pointer or a lost window drops the
-// ghost too. The model was never moved, so there is nothing else to undo.
-function cardsDragCancel() {
-	if (solitaireDrag) {
-		if (solitaireDrag.ghost) { solitaireDrag.ghost.remove(); }
-		solitaireDrag = null;
+// ghost too. With no argument every window's drag is dropped; pass a window to
+// clear only that table.
+function cardsDragCancel(el) {
+	var only = (arguments.length && el) ? cardsSlotFor(el) : null;
+	var slots = [];
+	if (only) { slots.push(only); }
+	else {
+		for (var id in cardsWindows) { slots.push(cardsWindows[id]); }
+		if (cardsPageSlot) { slots.push(cardsPageSlot); }
 	}
-	if (spiderDrag) {
-		if (spiderDrag.ghost) { spiderDrag.ghost.remove(); }
-		spiderDrag = null;
+	for (var i = 0; i < slots.length; i++) {
+		var slot = slots[i];
+		if (slot.solitaire.drag) {
+			if (slot.solitaire.drag.ghost) { slot.solitaire.drag.ghost.remove(); }
+			slot.solitaire.drag = null;
+		}
+		if (slot.spider.drag) {
+			if (slot.spider.drag.ghost) { slot.spider.drag.ghost.remove(); }
+			slot.spider.drag = null;
+		}
+		var win = cardsWinById(slot.id);
+		cardsFind(win, '.sol_column, .sol_foundation, .spi_column').removeClass('drop_ok drop_no');
 	}
 	$(document.body).removeClass('cards_dragging');
-	$('.sol_column, .sol_foundation, .spi_column').removeClass('drop_ok drop_no');
 }
 
 // ---- spider: the rules -----------------------------------------------------
@@ -1193,24 +1468,31 @@ function spiderDraw(state) {
 
 // ---- spider: the table -----------------------------------------------------
 
-function spiderStatus(text) {
-	var $status = $('#cards_spider #spi_status');
+function spiderStatus(text, el) {
+	var slot = cardsSlotFor(el);
+	var win = cardsSlotWin(slot, el);
+	var $status = cardsFind(win, '#cards_spider #spi_status');
 	if (!$status.length) { return; }
 	$status.text(text);
-	spiderFit();
-	clearTimeout(spiderStatusTimer);
-	spiderStatusTimer = setTimeout(function() {
-		$('#cards_spider #spi_status').text(spiderStatusDefault);
-		spiderFit();
+	spiderFit(slot.spider.state);
+	clearTimeout(slot.spider.statusTimer);
+	slot.spider.statusTimer = setTimeout(function() {
+		var live = cardsSlotWin(slot);
+		if (!live.length && slot.id) { return; }
+		cardsFind(live, '#cards_spider #spi_status').text(slot.spider.statusDefault);
+		spiderFit(slot.spider.state);
 	}, 2200);
 }
 
 function spiderRender(state) {
-	if (!state || !$('#cards_spider').length) { return; }
-	$('#spi_runs').text(state.foundations.length);
-	$('#spi_moves').text(state.moves);
+	if (!state) { return; }
+	var win = cardsStateWindow(state);
+	if (!win.length && state._cardsWin) { return; }
+	if (!cardsFind(win, '#cards_spider').length) { return; }
+	cardsFind(win, '#spi_runs').text(state.foundations.length);
+	cardsFind(win, '#spi_moves').text(state.moves);
 
-	var $stock = $('#spi_stock').empty();
+	var $stock = cardsFind(win, '#spi_stock').empty();
 	if (state.stock.length) {
 		$stock.append(solitaireCardHtml({ up: false, r: 0, s: 0 }))
 			.append('<span class="sol_count">' + state.stock.length + '</span>');
@@ -1220,7 +1502,7 @@ function spiderRender(state) {
 	}
 
 	for (var f = 0; f < SPIDER_FOUNDATIONS; f++) {
-		var $foundation = $('.spi_foundation[data-foundation="' + f + '"]');
+		var $foundation = cardsFind(win, '.spi_foundation[data-foundation="' + f + '"]');
 		$foundation.find('.sol_card').remove();
 		var run = state.foundations[f];
 		if (run) {
@@ -1233,7 +1515,7 @@ function spiderRender(state) {
 	}
 
 	for (var col = 0; col < SPIDER_COLUMNS; col++) {
-		var $column = $('.spi_column[data-col="' + col + '"]');
+		var $column = cardsFind(win, '.spi_column[data-col="' + col + '"]');
 		$column.find('.sol_card').remove();
 		var cards = state.tableau[col];
 		$column.find('.sol_slot').css('display', cards.length ? 'none' : 'flex');
@@ -1245,8 +1527,8 @@ function spiderRender(state) {
 	}
 
 	if (state.won) { spiderShowWin(state); }
-	else { $('#spi_win').removeClass('show'); }
-	spiderFit();
+	else { cardsFind(win, '#spi_win').removeClass('show'); }
+	spiderFit(state);
 }
 
 // Ten columns share the window's width; the board is the stock/foundation row,
@@ -1311,9 +1593,13 @@ function spiderFitPlan(availW, availH, tableau) {
 	};
 }
 
-function spiderFit() {
-	var pane = document.getElementById('cards_spider');
-	if (!pane || !spiderState) { return; }
+function spiderFit(state, el) {
+	if (!state) { state = cardsSlotFor(el).spider.state; }
+	if (!state) { return; }
+	var win = cardsStateWindow(state, el);
+	if (!win.length && state._cardsWin) { return; }
+	var pane = cardsPaneIn(win, 'cards_spider');
+	if (!pane) { return; }
 	var hud = pane.querySelector('.sol_hud');
 	if (!hud) { return; }
 	if (pane.clientWidth < 80 || pane.clientHeight < 120) { return; }
@@ -1325,21 +1611,23 @@ function spiderFit() {
 	var availW = pane.clientWidth - paddingX;
 	var availH = pane.clientHeight - paddingY - hud.getBoundingClientRect().height - gap;
 	if (availW < 80 || availH < 80) { return; }
-	var plan = spiderFitPlan(availW, availH, spiderState.tableau);
+	var plan = spiderFitPlan(availW, availH, state.tableau);
 	pane.style.setProperty('--card-w', plan.w + 'px');
 	pane.style.setProperty('--card-h', plan.h + 'px');
 	pane.style.setProperty('--spi-gap', plan.gap + 'px');
 	pane.style.setProperty('--spi-board-gap', plan.boardGap + 'px');
 	pane.style.setProperty('--sol-down', plan.down + 'px');
 	pane.style.setProperty('--sol-up', plan.up + 'px');
-	var root = document.getElementById('cards');
+	var root = cardsRootIn(win);
 	if (root) { root.style.setProperty('--card-w', plan.w + 'px'); }
 }
 
 function spiderShowWin(state) {
-	var $win = $('#spi_win');
+	var win = cardsStateWindow(state);
+	if (!win.length && state._cardsWin) { return; }
+	var $win = cardsFind(win, '#spi_win');
 	if (!$win.length) { return; }
-	$('#spi_win_note').text((window.jawnosT ? jawnosT('Eight runs in') : 'Eight runs in') + ' '
+	cardsFind(win, '#spi_win_note').text((window.jawnosT ? jawnosT('Eight runs in') : 'Eight runs in') + ' '
 		+ state.moves + ' ' + (window.jawnosT ? jawnosT('moves.') : 'moves.'));
 	$win.addClass('show');
 }
@@ -1351,19 +1639,25 @@ function spiderCheckWin(state) {
 	spiderShowWin(state);
 }
 
-function spiderTick() {
-	if (!spiderState || !spiderState.startedAt) { return; }
-	var seconds = Math.floor((Date.now() - spiderState.startedAt) / 1000);
+function spiderTick(state) {
+	if (arguments.length === 0) { state = cardsSlotFor().spider.state; }
+	if (!state || !state.startedAt) { return; }
+	var win = cardsStateWindow(state);
+	if (!win.length && state._cardsWin) {
+		if (state.timer) { clearInterval(state.timer); state.timer = null; }
+		return;
+	}
+	var seconds = Math.floor((Date.now() - state.startedAt) / 1000);
 	var mins = Math.floor(seconds / 60);
 	var secs = seconds % 60;
-	$('#spi_time').text(mins + ':' + (secs < 10 ? '0' : '') + secs);
+	cardsFind(win, '#spi_time').text(mins + ':' + (secs < 10 ? '0' : '') + secs);
 }
 
 function spiderStartClock(state) {
 	if (state.timer) { clearInterval(state.timer); }
 	state.startedAt = state.startedAt || Date.now();
-	state.timer = setInterval(spiderTick, 1000);
-	spiderTick();
+	state.timer = setInterval(function() { spiderTick(state); }, 1000);
+	spiderTick(state);
 }
 
 function spiderStopClock(state) {
@@ -1424,13 +1718,20 @@ function spiderStateOk(state) {
 	return total === 104;
 }
 
-function spiderSaveState() {
-	if (!spiderState || typeof jawnosAppFieldSet !== 'function') { return; }
-	var state = spiderState;
+function spiderSaveState(state) {
+	if (!state) {
+		// pagehide: every window that holds a table saves its own deal.
+		for (var id in cardsWindows) {
+			if (cardsWindows[id].spider.state) { spiderSaveState(cardsWindows[id].spider.state); }
+		}
+		if (cardsPageSlot && cardsPageSlot.spider.state) { spiderSaveState(cardsPageSlot.spider.state); }
+		return;
+	}
+	if (typeof jawnosAppFieldSet !== 'function') { return; }
 	var end = (state.won && state.stoppedAt) ? state.stoppedAt : Date.now();
 	var elapsed = state.startedAt ? Math.max(0, Math.floor((end - state.startedAt) / 1000)) : 0;
 	try {
-		jawnosAppFieldSet('cards', 'spider', JSON.stringify({
+		jawnosAppFieldSet('cards', cardsStorageName(state._cardsWin || '', 'spider'), JSON.stringify({
 			v: 1,
 			elapsed: elapsed,
 			state: {
@@ -1449,10 +1750,15 @@ function spiderSaveState() {
 	}
 }
 
-function spiderLoadState() {
+function spiderLoadState(el) {
 	if (typeof jawnosAppFieldGet !== 'function') { return null; }
+	var win = cardsResolveWindow(el);
+	var winId = win.length ? String(win.attr('id') || '') : '';
 	var raw = null;
-	try { raw = jawnosAppFieldGet('cards', 'spider'); } catch (e) { return null; }
+	try { raw = jawnosAppFieldGet('cards', cardsStorageName(winId, 'spider')); } catch (e) { return null; }
+	if (!raw && winId && cardsWindowCount() > 1) {
+		try { raw = jawnosAppFieldGet('cards', 'spider'); } catch (e) { raw = null; }
+	}
 	if (!raw) { return null; }
 	var save = null;
 	try { save = JSON.parse(raw); } catch (e) { return null; }
@@ -1475,90 +1781,103 @@ function spiderLoadState() {
 	};
 }
 
-function spiderEnsure() {
-	var $root = $('#cards_spider');
+function spiderEnsure(el) {
+	var win = cardsResolveWindow(el);
+	var slot = cardsSlotFor(win);
+	var $root = cardsFind(win, '#cards_spider');
 	if (!$root.length) { return; }
 	// The first touch starts the play appointment, not the open.
-	if (!spiderState) {
-		spiderState = spiderLoadState();
-		if (!spiderState) { spiderState = spiderNewDeal(1); }
+	if (!slot.spider.state) {
+		slot.spider.state = spiderLoadState(win);
+		if (slot.spider.state) { slot.spider.state._cardsWin = slot.id; }
+		if (!slot.spider.state) {
+			slot.spider.state = spiderNewDeal(1);
+			slot.spider.state._cardsWin = slot.id;
+		}
 	}
-	if (!spiderState.won) {
-		if (!spiderState.timer) { spiderStartClock(spiderState); }
+	var state = slot.spider.state;
+	if (!state.won) {
+		if (!state.timer) { spiderStartClock(state); }
 	}
 	else {
-		spiderTick();
+		spiderTick(state);
 	}
-	spiderStatusDefault = $('#spi_status').text();
-	var $suits = $('#spi_suits');
-	if ($suits.length) { $suits.val(String(spiderState.suits)); }
-	spiderRender(spiderState);
-	spiderSaveState();
-	if (!spiderPageHideBound) {
-		spiderPageHideBound = true;
-		window.addEventListener('pagehide', spiderSaveState);
+	slot.spider.statusDefault = cardsFind(win, '#spi_status').text();
+	var $suits = cardsFind(win, '#spi_suits');
+	if ($suits.length) { $suits.val(String(state.suits)); }
+	spiderRender(state);
+	spiderSaveState(state);
+	if (!cardsPageHideBound && typeof window !== 'undefined' && window.addEventListener) {
+		cardsPageHideBound = true;
+		window.addEventListener('pagehide', function() { solitaireSaveState(); spiderSaveState(); });
 	}
-	if (!spiderResizeBound) {
-		spiderResizeBound = true;
-		window.addEventListener('resize', spiderFit);
-	}
+	cardsBindFit();
 	if (typeof ResizeObserver === 'function') {
-		var pane = document.getElementById('cards_spider');
+		var pane = cardsPaneIn(win, 'cards_spider');
 		if (pane) {
-			if (!spiderFitObserver) {
-				spiderFitObserver = new ResizeObserver(function() { spiderFit(); });
+			if (!slot.spider.fitObserver) {
+				slot.spider.fitObserver = new ResizeObserver(function() { spiderFit(state); });
 			}
-			spiderFitObserver.disconnect();
-			spiderFitObserver.observe(pane);
+			slot.spider.fitObserver.disconnect();
+			slot.spider.fitObserver.observe(pane);
 		}
 	}
 }
 
-function spiderAction(mutate) {
-	if (!spiderState) { return; }
-	var before = spiderState.won;
-	mutate(spiderState);
-	spiderRender(spiderState);
-	if (!before) { spiderCheckWin(spiderState); }
-	spiderSaveState();
+function spiderAction(mutate, el) {
+	var slot = cardsSlotFor(el);
+	var state = slot.spider.state;
+	if (!state) { return; }
+	var before = state.won;
+	mutate(state);
+	spiderRender(state);
+	if (!before) { spiderCheckWin(state); }
+	spiderSaveState(state);
 }
 
 // ---- spider: drag and drop -------------------------------------------------
 
-function spiderDropTarget(x, y) {
-	var el = document.elementFromPoint(x, y);
-	if (!el) { return null; }
-	var $target = $(el).closest('.spi_column');
+function spiderDropTarget(x, y, el) {
+	var elAt = document.elementFromPoint(x, y);
+	if (!elAt) { return null; }
+	var win = cardsWin(el);
+	if (win.length && !win[0].contains(elAt)) { return null; }
+	var $target = $(elAt).closest('.spi_column');
 	if (!$target.length) { return null; }
 	return { col: parseInt($target.attr('data-col'), 10) };
 }
 
-function spiderDropAt(from, x, y) {
-	if (!spiderState) { return; }
-	var target = spiderDropTarget(x, y);
+function spiderDropAt(from, x, y, el) {
+	var slot = cardsSlotFor(el);
+	if (!slot.spider.state) { return; }
+	var target = spiderDropTarget(x, y, el);
 	if (!target) { return; }
 	var landed = false;
 	spiderAction(function(state) {
 		state.selected = from;
 		landed = spiderApply(state, from, target.col);
 		if (!landed) { state.selected = null; }
-	});
+	}, el);
 	if (!landed) {
-		spiderStatus(window.jawnosT ? jawnosT('That run will not go there.') : 'That run will not go there.');
+		spiderStatus(window.jawnosT ? jawnosT('That run will not go there.') : 'That run will not go there.', el);
 	}
 }
 
-function spiderHighlight(x, y) {
-	$('.spi_column').removeClass('drop_ok drop_no');
+function spiderHighlight(x, y, el) {
+	var slot = cardsSlotFor(el);
+	var spiderDrag = slot.spider.drag;
+	var win = cardsWinById(slot.id);
+	if (!win.length) { win = cardsResolveWindow(el); }
+	cardsFind(win, '.spi_column').removeClass('drop_ok drop_no');
 	if (spiderDrag && spiderDrag.ghost) { spiderDrag.ghost.removeClass('ok'); }
-	if (!spiderState || !spiderDrag || !spiderDrag.from) { return; }
-	var target = spiderDropTarget(x, y);
+	if (!slot.spider.state || !spiderDrag || !spiderDrag.from) { return; }
+	var target = spiderDropTarget(x, y, win);
 	if (!target) { return; }
-	var run = spiderState.tableau[spiderDrag.from.col].slice(spiderDrag.from.idx);
-	var dest = spiderState.tableau[target.col];
+	var run = slot.spider.state.tableau[spiderDrag.from.col].slice(spiderDrag.from.idx);
+	var dest = slot.spider.state.tableau[target.col];
 	var ok = target.col !== spiderDrag.from.col && spiderRunOk(run)
 		&& spiderCanTableau(run, dest.length ? dest[dest.length - 1] : null);
-	var $el = $('.spi_column[data-col="' + target.col + '"]');
+	var $el = cardsFind(win, '.spi_column[data-col="' + target.col + '"]');
 	$el.addClass(ok ? 'drop_ok' : 'drop_no');
 	if (ok && spiderDrag.ghost) { spiderDrag.ghost.addClass('ok'); }
 }
@@ -1699,12 +2018,17 @@ function mahjongTilesLeft(tiles) {
 	return left;
 }
 
-function mahjongBanner(text) {
-	var $banner = $('#mj_banner');
+function mahjongBanner(text, el) {
+	var slot = cardsSlotFor(el);
+	var win = cardsSlotWin(slot, el);
+	var $banner = cardsFind(win, '#mj_banner');
 	if (!$banner.length) { return; }
 	$banner.text(text);
-	if (text !== mahjongBannerDefault) {
-		setTimeout(function() { $('#mj_banner').text(mahjongBannerDefault); }, 2600);
+	if (text !== slot.mahjong.bannerDefault) {
+		setTimeout(function() {
+			var live = cardsSlotWin(slot);
+			if (live.length || !slot.id) { cardsFind(live, '#mj_banner').text(slot.mahjong.bannerDefault); }
+		}, 2600);
 	}
 }
 
@@ -1728,9 +2052,13 @@ function mahjongFitPlan(availW, availH) {
 	};
 }
 
-function mahjongFit() {
-	var pane = document.getElementById('cards_mahjong');
-	if (!pane || !mahjongState) { return; }
+function mahjongFit(state, el) {
+	if (!state) { state = cardsSlotFor(el).mahjong.state; }
+	if (!state) { return; }
+	var win = cardsStateWindow(state, el);
+	if (!win.length && state._cardsWin) { return; }
+	var pane = cardsPaneIn(win, 'cards_mahjong');
+	if (!pane) { return; }
 	if (pane.clientWidth < 80 || pane.clientHeight < 120) { return; }
 	var hud = pane.querySelector('.mj_hud');
 	var banner = pane.querySelector('.mj_banner');
@@ -1752,10 +2080,13 @@ function mahjongFit() {
 	pane.style.setProperty('--mj-pad', plan.pad + 'px');
 }
 
-function mahjongRender() {
-	var state = mahjongState;
-	if (!state || !$('#cards_mahjong').length) { return; }
-	var $board = $('#mj_board').empty();
+function mahjongRender(state) {
+	if (!state) { state = cardsSlotFor().mahjong.state; }
+	if (!state) { return; }
+	var win = cardsStateWindow(state);
+	if (!win.length && state._cardsWin) { return; }
+	if (!cardsFind(win, '#cards_mahjong').length) { return; }
+	var $board = cardsFind(win, '#mj_board').empty();
 	for (var i = 0; i < state.tiles.length; i++) {
 		var tile = state.tiles[i];
 		var free = mahjongFreeAt(state.tiles, i);
@@ -1776,76 +2107,89 @@ function mahjongRender() {
 		if (tile.label) { $tile.append($('<span class="mj_label"></span>').text(tile.label)); }
 		$board.append($tile);
 	}
-	$('#mj_left').text(mahjongTilesLeft(state.tiles));
-	$('#mj_moves').text(state.moves);
-	mahjongFit();
+	cardsFind(win, '#mj_left').text(mahjongTilesLeft(state.tiles));
+	cardsFind(win, '#mj_moves').text(state.moves);
+	mahjongFit(state);
 }
 
-function mahjongTick() {
-	if (!mahjongState || !mahjongState.startedAt) { return; }
-	var seconds = Math.floor((Date.now() - mahjongState.startedAt) / 1000);
+function mahjongTick(state) {
+	if (arguments.length === 0) { state = cardsSlotFor().mahjong.state; }
+	if (!state || !state.startedAt) { return; }
+	var win = cardsStateWindow(state);
+	if (!win.length && state._cardsWin) {
+		if (state.timer) { clearInterval(state.timer); state.timer = null; }
+		return;
+	}
+	var seconds = Math.floor((Date.now() - state.startedAt) / 1000);
 	var mins = Math.floor(seconds / 60);
 	var secs = seconds % 60;
-	$('#mj_time').text(mins + ':' + (secs < 10 ? '0' : '') + secs);
+	cardsFind(win, '#mj_time').text(mins + ':' + (secs < 10 ? '0' : '') + secs);
 }
 
-function mahjongStartClock() {
-	if (!mahjongState || mahjongState.startedAt || mahjongState.won) { return; }
-	mahjongState.startedAt = Date.now();
-	if (mahjongState.timer) { clearInterval(mahjongState.timer); }
-	mahjongState.timer = setInterval(mahjongTick, 1000);
-	mahjongTick();
+function mahjongStartClock(state) {
+	if (!state) { state = cardsSlotFor().mahjong.state; }
+	if (!state || state.startedAt || state.won) { return; }
+	state.startedAt = Date.now();
+	if (state.timer) { clearInterval(state.timer); }
+	state.timer = setInterval(function() { mahjongTick(state); }, 1000);
+	mahjongTick(state);
 }
 
-function mahjongStopClock() {
-	if (!mahjongState) { return; }
-	if (mahjongState.timer) { clearInterval(mahjongState.timer); }
-	mahjongState.timer = null;
-}
-
-function mahjongCheck() {
-	var state = mahjongState;
+function mahjongStopClock(state) {
+	if (!state) { state = cardsSlotFor().mahjong.state; }
 	if (!state) { return; }
+	if (state.timer) { clearInterval(state.timer); }
+	state.timer = null;
+}
+
+function mahjongCheck(state) {
+	if (!state) { state = cardsSlotFor().mahjong.state; }
+	if (!state) { return; }
+	var slot = cardsSlotForState(state);
 	if (mahjongTilesLeft(state.tiles) === 0) {
 		state.won = true;
-		mahjongStopClock();
-		$('#mj_win_note').text((window.jawnosT ? jawnosT('Cleared in') : 'Cleared in') + ' '
+		mahjongStopClock(state);
+		var win = cardsWinById(state._cardsWin);
+		cardsFind(win, '#mj_win_note').text((window.jawnosT ? jawnosT('Cleared in') : 'Cleared in') + ' '
 			+ state.moves + ' ' + (window.jawnosT ? jawnosT('moves.') : 'moves.'));
-		$('#mj_win').addClass('show');
+		cardsFind(win, '#mj_win').addClass('show');
 		return;
 	}
 	if (!mahjongHasMove(state.tiles)) {
-		mahjongBanner(window.jawnosT ? jawnosT('No free pair left - shuffling the rest.') : 'No free pair left - shuffling the rest.');
+		mahjongBanner(window.jawnosT ? jawnosT('No free pair left - shuffling the rest.') : 'No free pair left - shuffling the rest.', cardsWinById(state._cardsWin));
 		setTimeout(function() {
-			if (mahjongState !== state) { return; }
+			if (slot.mahjong.state !== state) { return; }
 			mahjongShuffleRemaining(state.tiles);
 			state.moves++;
 			state.selected = null;
-			mahjongRender();
+			mahjongRender(state);
 		}, 900);
 	}
 }
 
-function mahjongClick(index) {
-	var state = mahjongState;
+function mahjongClick(index, el) {
+	var slot = cardsSlotFor(el);
+	var state = slot.mahjong.state;
+	var win = cardsWinById(slot.id);
+	if (!win.length) { win = cardsResolveWindow(el); }
 	if (!state || state.lock || state.won) { return; }
 	var tile = state.tiles[index];
 	if (!tile || tile.removed) { return; }
-	mahjongStartClock();
+	mahjongStartClock(state);
 	if (!mahjongFreeAt(state.tiles, index)) {
-		mahjongBanner(window.jawnosT ? jawnosT('That tile is blocked.') : 'That tile is blocked.');
-		$('.mj_tile[data-idx="' + index + '"]').addClass('shake');
-		setTimeout(function() { $('.mj_tile[data-idx="' + index + '"]').removeClass('shake'); }, 320);
+		mahjongBanner(window.jawnosT ? jawnosT('That tile is blocked.') : 'That tile is blocked.', win);
+		cardsFind(win, '.mj_tile[data-idx="' + index + '"]').addClass('shake');
+		setTimeout(function() { cardsFind(win, '.mj_tile[data-idx="' + index + '"]').removeClass('shake'); }, 320);
 		return;
 	}
 	if (state.selected === index) {
 		state.selected = null;
-		mahjongRender();
+		mahjongRender(state);
 		return;
 	}
 	if (state.selected === null) {
 		state.selected = index;
-		mahjongRender();
+		mahjongRender(state);
 		return;
 	}
 	var first = state.tiles[state.selected];
@@ -1856,54 +2200,58 @@ function mahjongClick(index) {
 		state.tiles[other].removed = true;
 		tile.removed = true;
 		state.moves++;
-		$('.mj_tile[data-idx="' + other + '"], .mj_tile[data-idx="' + index + '"]').addClass('gone');
+		cardsFind(win, '.mj_tile[data-idx="' + other + '"], .mj_tile[data-idx="' + index + '"]').addClass('gone');
 		setTimeout(function() {
-			if (mahjongState !== state) { return; }
+			if (slot.mahjong.state !== state) { return; }
 			state.lock = false;
-			mahjongRender();
-			mahjongCheck();
+			mahjongRender(state);
+			mahjongCheck(state);
 		}, 240);
 		return;
 	}
 	state.selected = index;
-	mahjongRender();
+	mahjongRender(state);
 }
 
-function mahjongNewGame() {
-	if (!$('#cards_mahjong').length) { return; }
-	mahjongStopClock();
-	$('#mj_win').removeClass('show');
-	mahjongState = {
+function mahjongNewGame(el) {
+	var slot = cardsSlotFor(el);
+	var win = cardsWinById(slot.id);
+	if (!win.length) { win = cardsResolveWindow(el); }
+	if (!cardsFind(win, '#cards_mahjong').length) { return; }
+	mahjongStopClock(slot.mahjong.state);
+	cardsFind(win, '#mj_win').removeClass('show');
+	slot.mahjong.state = {
 		tiles: mahjongDeal(),
 		selected: null,
 		moves: 0,
 		startedAt: 0,
 		timer: null,
 		lock: false,
-		won: false
+		won: false,
+		_cardsWin: slot.id
 	};
-	$('#mj_time').text('0:00');
-	mahjongBannerDefault = $('#mj_banner').text();
-	mahjongRender();
+	cardsFind(win, '#mj_time').text('0:00');
+	slot.mahjong.bannerDefault = cardsFind(win, '#mj_banner').text();
+	mahjongRender(slot.mahjong.state);
 }
 
-function mahjongEnsure() {
-	if (!$('#cards_mahjong').length) { return; }
+function mahjongEnsure(el) {
+	var win = cardsResolveWindow(el);
+	var slot = cardsSlotFor(win);
+	if (!cardsFind(win, '#cards_mahjong').length) { return; }
 	// The first touch starts the play appointment, not the open.
-	if (!mahjongState) { mahjongNewGame(); }
-	else { mahjongRender(); }
-	if (!mahjongResizeBound) {
-		mahjongResizeBound = true;
-		window.addEventListener('resize', mahjongFit);
-	}
+	if (!slot.mahjong.state) { mahjongNewGame(win); }
+	else { mahjongRender(slot.mahjong.state); }
+	cardsBindFit();
 	if (typeof ResizeObserver === 'function') {
-		var pane = document.getElementById('cards_mahjong');
+		var pane = cardsPaneIn(win, 'cards_mahjong');
 		if (pane) {
-			if (!mahjongFitObserver) {
-				mahjongFitObserver = new ResizeObserver(function() { mahjongFit(); });
+			var state = slot.mahjong.state;
+			if (!slot.mahjong.fitObserver) {
+				slot.mahjong.fitObserver = new ResizeObserver(function() { mahjongFit(state); });
 			}
-			mahjongFitObserver.disconnect();
-			mahjongFitObserver.observe(pane);
+			slot.mahjong.fitObserver.disconnect();
+			slot.mahjong.fitObserver.observe(pane);
 		}
 	}
 }
@@ -2070,11 +2418,14 @@ function blackjackDouble(state) {
 
 // ---- blackjack: the table --------------------------------------------------
 
-function blackjackSaveBank() {
-	clearTimeout(blackjackSaveTimer);
-	blackjackSaveTimer = setTimeout(function() {
-		if (!blackjackState || typeof settingSetter !== 'function') { return; }
-		settingSetter({ app: 'cards', setting: 'blackjack_bank', value: Math.round(blackjackState.bank) });
+function blackjackSaveBank(state) {
+	var slot = cardsSlotForState(state);
+	clearTimeout(slot.blackjack.saveTimer);
+	slot.blackjack.saveTimer = setTimeout(function() {
+		var live = state || slot.blackjack.state;
+		if (!live || typeof settingSetter !== 'function') { return; }
+		// The bank is the person's server setting, shared by every Cards window.
+		settingSetter({ app: 'cards', setting: 'blackjack_bank', value: Math.round(live.bank) });
 	}, 800);
 }
 
@@ -2091,9 +2442,13 @@ function blackjackFitPlan(availW, availH, maxCards) {
 	return { w: w, h: Math.round(w * 1.42), fits: Math.min(byWidth, byHeight) >= 38 };
 }
 
-function blackjackFit() {
-	var pane = document.getElementById('cards_blackjack');
-	if (!pane || !blackjackState) { return; }
+function blackjackFit(state, el) {
+	if (!state) { state = cardsSlotFor(el).blackjack.state; }
+	if (!state) { return; }
+	var win = cardsStateWindow(state, el);
+	if (!win.length && state._cardsWin) { return; }
+	var pane = cardsPaneIn(win, 'cards_blackjack');
+	if (!pane) { return; }
 	if (pane.clientWidth < 80 || pane.clientHeight < 120) { return; }
 	var table = pane.querySelector('.bj_table');
 	var hud = pane.querySelector('.bj_hud');
@@ -2118,76 +2473,82 @@ function blackjackFit() {
 	var availW = pane.clientWidth - paddingX;
 	var availH = pane.clientHeight - paddingY - fixed;
 	if (availW < 80 || availH < 80) { return; }
-	var maxCards = Math.max(blackjackState.dealer.length, blackjackState.player.length, 2);
+	var maxCards = Math.max(state.dealer.length, state.player.length, 2);
 	var plan = blackjackFitPlan(availW, availH, maxCards);
 	pane.style.setProperty('--card-w', plan.w + 'px');
 	pane.style.setProperty('--card-h', plan.h + 'px');
-	var root = document.getElementById('cards');
+	var root = cardsRootIn(win);
 	if (root) { root.style.setProperty('--card-w', plan.w + 'px'); }
 }
 
-function blackjackRender() {
-	var state = blackjackState;
-	if (!state || !$('#cards_blackjack').length) { return; }
-	var $dealer = $('#bj_dealer').empty();
+function blackjackRender(state) {
+	if (!state) { state = cardsSlotFor().blackjack.state; }
+	if (!state) { return; }
+	var win = cardsStateWindow(state);
+	if (!win.length && state._cardsWin) { return; }
+	if (!cardsFind(win, '#cards_blackjack').length) { return; }
+	var $dealer = cardsFind(win, '#bj_dealer').empty();
 	for (var d = 0; d < state.dealer.length; d++) {
 		$dealer.append(solitaireCardHtml(state.dealer[d]));
 	}
-	var $player = $('#bj_player').empty();
+	var $player = cardsFind(win, '#bj_player').empty();
 	for (var p = 0; p < state.player.length; p++) {
 		$player.append(solitaireCardHtml(state.player[p]));
 	}
 	var dealerView = blackjackValue(state.dealer, true);
 	var playerView = blackjackValue(state.player);
 	var soft = (window.jawnosT ? jawnosT('soft') : 'soft');
-	$('#bj_dealer_total').text(state.dealer.length ? String(dealerView.total) + (dealerView.soft ? ' ' + soft : '') : '');
-	$('#bj_player_total').text(state.player.length ? String(playerView.total) + (playerView.soft ? ' ' + soft : '') : '');
-	$('#bj_bank').text(Math.round(state.bank));
-	$('#bj_bet').text(state.phase === 'player' ? state.stake : state.bet);
-	$('#bj_bet').closest('.bj_stat').toggleClass('disabled', state.phase === 'player');
+	cardsFind(win, '#bj_dealer_total').text(state.dealer.length ? String(dealerView.total) + (dealerView.soft ? ' ' + soft : '') : '');
+	cardsFind(win, '#bj_player_total').text(state.player.length ? String(playerView.total) + (playerView.soft ? ' ' + soft : '') : '');
+	cardsFind(win, '#bj_bank').text(Math.round(state.bank));
+	cardsFind(win, '#bj_bet').text(state.phase === 'player' ? state.stake : state.bet);
+	cardsFind(win, '#bj_bet').closest('.bj_stat').toggleClass('disabled', state.phase === 'player');
 	var playing = (state.phase === 'player');
-	$('#bj_deal').prop('disabled', playing);
-	$('#bj_hit').prop('disabled', !playing);
-	$('#bj_stand').prop('disabled', !playing);
-	$('#bj_double').prop('disabled', !playing || state.player.length !== 2 || state.bank < state.stake);
-	$('.bj_chip').prop('disabled', playing);
+	cardsFind(win, '#bj_deal').prop('disabled', playing);
+	cardsFind(win, '#bj_hit').prop('disabled', !playing);
+	cardsFind(win, '#bj_stand').prop('disabled', !playing);
+	cardsFind(win, '#bj_double').prop('disabled', !playing || state.player.length !== 2 || state.bank < state.stake);
+	cardsFind(win, '.bj_chip').prop('disabled', playing);
 	var message = state.message || (playing ? 'Hit or stand.' : 'Place your bet and deal.');
 	if (state.phase === 'done' && state.bank < BJ_MIN_BET) {
 		message += ' Out of chips - reset the bank.';
 	}
-	$('#bj_message').text(message);
-	blackjackFit();
+	cardsFind(win, '#bj_message').text(message);
+	blackjackFit(state);
 }
 
-function blackjackNewBank(bank) {
-	blackjackState = blackjackNewState(bank);
-	blackjackRender();
-	blackjackSaveBank();
+function blackjackNewBank(bank, el) {
+	var slot = cardsSlotFor(el);
+	slot.blackjack.state = blackjackNewState(bank);
+	slot.blackjack.state._cardsWin = slot.id;
+	blackjackRender(slot.blackjack.state);
+	blackjackSaveBank(slot.blackjack.state);
 }
 
-function blackjackEnsure() {
-	if (!$('#cards_blackjack').length) { return; }
+function blackjackEnsure(el) {
+	var win = cardsResolveWindow(el);
+	var slot = cardsSlotFor(win);
+	var $pane = cardsFind(win, '#cards_blackjack');
+	if (!$pane.length) { return; }
 	// The first touch starts the play appointment, not the open.
-	if (!blackjackState) {
-		var bank = parseFloat($('#cards_blackjack').attr('data-bank'));
+	if (!slot.blackjack.state) {
+		var bank = parseFloat($pane.attr('data-bank'));
 		if (isNaN(bank)) { bank = BJ_BANK_START; }
-		blackjackNewBank(bank);
+		blackjackNewBank(bank, win);
 	}
 	else {
-		blackjackRender();
+		blackjackRender(slot.blackjack.state);
 	}
-	if (!blackjackResizeBound) {
-		blackjackResizeBound = true;
-		window.addEventListener('resize', blackjackFit);
-	}
+	cardsBindFit();
 	if (typeof ResizeObserver === 'function') {
-		var pane = document.getElementById('cards_blackjack');
+		var pane = cardsPaneIn(win, 'cards_blackjack');
 		if (pane) {
-			if (!blackjackFitObserver) {
-				blackjackFitObserver = new ResizeObserver(function() { blackjackFit(); });
+			var state = slot.blackjack.state;
+			if (!slot.blackjack.fitObserver) {
+				slot.blackjack.fitObserver = new ResizeObserver(function() { blackjackFit(state); });
 			}
-			blackjackFitObserver.disconnect();
-			blackjackFitObserver.observe(pane);
+			slot.blackjack.fitObserver.disconnect();
+			slot.blackjack.fitObserver.observe(pane);
 		}
 	}
 }
@@ -2217,19 +2578,22 @@ function tarotSize(img, w, h) {
 	img.style.height = h + 'px';
 }
 
-function tarotWatch(img) {
+function tarotWatch(img, el) {
 	if (!img || img.complete) { return; }
-	$(img).off('load.tarotfit').one('load.tarotfit', tarotFit);
+	$(img).off('load.tarotfit').one('load.tarotfit', function() { tarotFit(el); });
 }
 
-function tarotFit() {
-	var art = document.querySelector('#cards .tarot_art');
+function tarotFit(el) {
+	var win = cardsResolveWindow(el);
+	var root = cardsRootIn(win);
+	if (!root) { return; }
+	var art = root.querySelector('.tarot_art');
 	if (!art) { return; }
 	var availW = art.clientWidth;
 	var availH = art.clientHeight;
 	if (availW < 40 || availH < 60) { return; }
-	var spread = document.getElementById('deck_spread');
-	var single = document.getElementById('deck_card');
+	var spread = root.querySelector('#deck_spread');
+	var single = root.querySelector('#deck_card');
 	var ratio = 0;
 	if (spread && spread.style.display !== 'none') {
 		var cards = spread.querySelectorAll('img');
@@ -2241,7 +2605,7 @@ function tarotFit() {
 			$(spread).css('gap', plan.gap + 'px');
 			for (var i = 0; i < cards.length; i++) {
 				tarotSize(cards[i], plan.w, plan.h);
-				tarotWatch(cards[i]);
+				tarotWatch(cards[i], win);
 			}
 		}
 	}
@@ -2251,75 +2615,87 @@ function tarotFit() {
 		}
 		var one = tarotFitPlan(availW, availH, 1, ratio);
 		tarotSize(single, one.w, one.h);
-		tarotWatch(single);
+		tarotWatch(single, win);
 	}
 }
 
-function tarotEnsure() {
-	if (!$('#deck_card').length) { return; }
-	if (!tarotResizeBound) {
-		tarotResizeBound = true;
-		window.addEventListener('resize', tarotFit);
-	}
+function tarotEnsure(el) {
+	var win = cardsResolveWindow(el);
+	var slot = cardsSlotFor(win);
+	if (!cardsFind(win, '#deck_card').length) { return; }
+	cardsBindFit();
 	if (typeof ResizeObserver === 'function') {
-		var art = document.querySelector('#cards .tarot_art');
+		var root = cardsRootIn(win);
+		var art = root ? root.querySelector('.tarot_art') : null;
 		if (art) {
-			if (!tarotFitObserver) {
-				tarotFitObserver = new ResizeObserver(function() { tarotFit(); });
+			if (!slot.tarot.fitObserver) {
+				slot.tarot.fitObserver = new ResizeObserver(function() { tarotFit(win); });
 			}
-			tarotFitObserver.disconnect();
-			tarotFitObserver.observe(art);
+			slot.tarot.fitObserver.disconnect();
+			slot.tarot.fitObserver.observe(art);
 		}
 	}
-	tarotFit();
+	tarotFit(win);
 	// A window that is still taking its saved geometry settles after this call;
 	// one more fit a moment later catches that without waiting on an observer.
-	setTimeout(tarotFit, 250);
+	setTimeout(function() { tarotFit(win); }, 250);
 }
 
 // ---- tarot: the deck picker ------------------------------------------------
 
-var cardsInterval = null;
-
 // Cycle keeps turning the card over while the person is looking at it. It only
 // starts once the card has been pressed: choosing the mode alone never deals.
-function cardsStartCycle() {
-	clearInterval(cardsInterval);
-	cardsInterval = setInterval(function() {
-		if ($('#cards .cards_mode[mode="cycle"]').attr('status') === 'enabled' && $('#deck_card').is(':visible')) {
-			cardPicker('new');
+// The interval belongs to the window, so one copy cycling leaves the others be.
+function cardsStartCycle(el) {
+	var slot = cardsSlotFor(el);
+	clearInterval(slot.tarot.cycle);
+	slot.tarot.cycle = setInterval(function() {
+		var win = cardsWinById(slot.id);
+		if (!win.length) { clearInterval(slot.tarot.cycle); slot.tarot.cycle = null; return; }
+		if (cardsFind(win, '#cards .cards_mode[mode="cycle"]').attr('status') === 'enabled' && cardsFind(win, '#deck_card').is(':visible')) {
+			cardPicker('new', win);
 		}
 		else {
-			clearInterval(cardsInterval);
+			clearInterval(slot.tarot.cycle);
+			slot.tarot.cycle = null;
 		}
 	}, 180000);
 }
 
-function cardPicker(newCard) {
-	if (!$('#deck_card').length) { return; }
-	$('.card_description_icon').hide();
+function cardPicker(newCard, el) {
+	var win = cardsResolveWindow(el);
+	if (!cardsFind(win, '#deck_card').length) { return; }
+	var slot = cardsSlotFor(win);
+	var winId = slot.id;
+	cardsFind(win, '.card_description_icon').hide();
 	$.ajax({
 		url: '/manager/card_picker',
 		type: 'GET',
-		data: { timestamp: timestamp, new_card: newCard, mode: cardsMode },
+		data: { timestamp: win.length ? (win.attr('timestamp') || timestamp) : timestamp, new_card: newCard, mode: slot.mode },
 		success: function(response) {
+			// The window may close while the draw is on its way; its record is gone,
+			// so there is no table to put the card on.
+			var live = cardsWinById(winId);
+			if (!live.length) { return; }
 			var descriptions = response.descriptions;
 			if ((!descriptions || !descriptions.length) && response.description) {
 				descriptions = [ { name: response.title, text: response.description } ];
 			}
 			if (response.cards && response.cards.length) {
-				cardsShowSpread(response.cards);
+				cardsShowSpread(response.cards, live);
 			}
 			else if (response.stream) {
-				cardsShowSingle(response.stream, null);
+				cardsShowSingle(response.stream, null, live);
 			}
 			else {
-				cardsShowSingle(cardsCardUrl(response.filename), null);
+				cardsShowSingle(cardsCardUrl(response.filename), null, live);
 			}
-			if (response.title) { $('#card_title').html(cardsEscape(response.title)).show(); }
-			else { $('#card_title').text(window.jawnosT ? jawnosT('Deck of cards') : 'Deck of cards').show(); }
-			$('#card_description').html(cardsDescriptionHtml(descriptions || [])).hide();
-			$('#deck_history').html($(response.html).find('#deck_history').html());
+			if (response.title) { cardsFind(live, '#card_title').html(cardsEscape(response.title)).show(); }
+			else { cardsFind(live, '#card_title').text(window.jawnosT ? jawnosT('Deck of cards') : 'Deck of cards').show(); }
+			cardsFind(live, '#card_description').html(cardsDescriptionHtml(descriptions || [])).hide();
+			// The draw history is the deck's shared record, so every Cards window
+			// shows the same rail; the card on the table stays this window's.
+			cardsFind(live, '#deck_history').html($(response.html).find('#deck_history').html());
 			if (typeof appointment_chron === 'function') { appointment_chron(); }
 		}
 	});
@@ -2341,15 +2717,15 @@ if (typeof jQuery !== 'undefined') {
 	});
 
 	$(document).on('click', '#cards .cards_variant', function() {
-		cardsShowVariant($(this).attr('data-variant'), true);
+		cardsShowVariant($(this).attr('data-variant'), true, this);
 	});
 
 	$(document).on('click', '#cards .cards_choice', function() {
-		cardsShowVariant($(this).attr('data-variant'), true);
+		cardsShowVariant($(this).attr('data-variant'), true, this);
 	});
 
 	$(document).on('click', '#cards .cards_brand', function() {
-		cardsShowVariant('', true);
+		cardsShowVariant('', true, this);
 	});
 
 	// The first touch in a game starts its play appointment; later touches keep
@@ -2358,7 +2734,7 @@ if (typeof jQuery !== 'undefined') {
 		if (typeof jawnosGameSessionStart !== 'function') { return; }
 		var variant = (this.id || '').replace(/^cards_/, '');
 		var game = cardsGameName(variant);
-		if (game) { jawnosGameSessionStart(game, cardsGameScreen(this.id)); }
+		if (game) { jawnosGameSessionStart(game, cardsGameScreen(this, this.id)); }
 	});
 
 	// A new press drops a ghost a lost pointer may have left behind. A capture
@@ -2382,84 +2758,94 @@ if (typeof jQuery !== 'undefined') {
 	// The mouse returns with no button down: the release landed outside the page
 	// and no pointerup will come, so the drag is over.
 	$(document).on('pointermove', function(e) {
-		if (e.pointerType !== 'touch' && e.buttons === 0 && (solitaireDrag || spiderDrag)) {
+		if (e.pointerType !== 'touch' && e.buttons === 0 && (cardsAnyDragSlot('solitaire') || cardsAnyDragSlot('spider'))) {
 			cardsDragCancel();
 		}
 	});
 
 	$(document).on('click', '#cards .cards_mode', function() {
+		var slot = cardsSlotFor(this);
+		var win = cardsResolveWindow(this);
 		var mode = $(this).attr('mode');
-		cardsMode = mode;
-		$('#cards .cards_mode').attr('status', 'disabled');
+		slot.mode = mode;
+		cardsFind(win, '.cards_mode').attr('status', 'disabled');
 		$(this).attr('status', 'enabled');
 		if (typeof settingSetter === 'function') {
+			// The mode is the person's default for a new window; this window's copy
+			// is on its record, so the two Cards windows can draw differently.
 			settingSetter({ app: 'cards', setting: 'mode', value: mode });
 		}
-		clearInterval(cardsInterval);
+		clearInterval(slot.tarot.cycle);
 		// Choosing a mode only shows the card that mode already holds. The card is
 		// drawn when it is pressed, so looking at a mode never deals.
-		cardPicker();
+		cardPicker(undefined, win);
 	});
 
 	$(document).on('click', '#deck_card', function() {
-		cardPicker('new');
-		if (cardsMode === 'cycle') { cardsStartCycle(); }
+		var slot = cardsSlotFor(this);
+		cardPicker('new', this);
+		if (slot.mode === 'cycle') { cardsStartCycle(this); }
 	});
 
 	$(document).on('click', '#cards_info', function() {
-		if ($('#card_description').is(':visible')) { cardsShowTitle(); }
-		else { cardsShowCardDescription(); }
+		var win = cardsResolveWindow(this);
+		if (cardsFind(win, '#card_description').is(':visible')) { cardsShowTitle(win); }
+		else { cardsShowCardDescription(win); }
 	});
 
 	$(document).on('click', '#cards #deck_spread img', function() {
-		cardPicker('new');
+		cardPicker('new', this);
 	});
 
 	$(document).on('click', '#cards .history_draw', function(e) {
 		e.stopPropagation();
 		var draw = $(this);
+		var win = cardsResolveWindow(this);
 		var names = draw.attr('data-cards');
 		var title = draw.attr('data-title') || '';
 		if (names) {
-			cardsShowSpread(names.split('|'));
-			$('#card_title').html(cardsEscape(title)).show();
+			cardsShowSpread(names.split('|'), win);
+			cardsFind(win, '#card_title').html(cardsEscape(title)).show();
 		}
 		else {
-			cardsShowSingle(draw.attr('data-src'), title);
+			cardsShowSingle(draw.attr('data-src'), title, win);
 		}
-		$('#card_description').html($('.card_history_description', draw).html() || '').hide();
+		cardsFind(win, '#card_description').html($('.card_history_description', draw).html() || '').hide();
 	});
 
 	$(document).on('click', '#cards #card_title', function() {
-		cardsShowCardDescription();
+		cardsShowCardDescription(this);
 	});
 
 	$(document).on('click', '#cards #card_description', function() {
-		cardsShowTitle();
+		cardsShowTitle(this);
 	});
 
 	$(document).on('click', '#cards .card_description_icon', function(e) {
 		e.stopPropagation();
+		var win = cardsResolveWindow(this);
 		var rn = $(this).closest('.history_draw').attr('rn');
-		var description = $('.card_history_description[rn="' + rn + '"]').html();
+		var description = cardsFind(win, '.card_history_description[rn="' + rn + '"]').html();
 		if (description) {
-			$('#card_description').html(description);
-			cardsShowCardDescription();
+			cardsFind(win, '#card_description').html(description);
+			cardsShowCardDescription(win);
 		}
 	});
 
 	// ---- solitaire ----
 
 	$(document).on('click', '#cards_solitaire #sol_stock', function() {
-		solitaireAction(function(state) { solitaireDraw(state); });
+		solitaireAction(function(state) { solitaireDraw(state); }, this);
 	});
 
 	$(document).on('click', '#cards_solitaire .sol_card, #cards_solitaire .sol_foundation, #cards_solitaire .sol_column', function(e) {
-		if (!solitaireState || solitaireSuppressClick) { return; }
+		var slot = cardsSlotFor(this);
+		var win = cardsResolveWindow(this);
+		var state = slot.solitaire.state;
+		if (!state || slot.solitaire.suppressClick) { return; }
 		// A card also matches its column/foundation through the delegated
 		// selector; only the innermost match should act on the click.
 		if (!$(this).is('.sol_card') && $(e.target).closest('.sol_card').length) { return; }
-		var state = solitaireState;
 		var $this = $(this);
 		var zone = $this.attr('data-zone');
 		if (!zone) { return; }
@@ -2472,17 +2858,18 @@ if (typeof jQuery !== 'undefined') {
 			var from = solitaireFromElement($this);
 			var key = (zone === 'tableau') ? 'tableau:' + from.col + ':' + from.idx : 'waste';
 			var now = Date.now();
+			var solitaireLastClick = slot.solitaire.lastClick;
 			if (solitaireLastClick && solitaireLastClick.key === key
 				&& now - solitaireLastClick.at <= 500
 				&& Math.abs(e.clientX - solitaireLastClick.x) <= 8
 				&& Math.abs(e.clientY - solitaireLastClick.y) <= 8) {
-				solitaireLastClick = null;
+				slot.solitaire.lastClick = null;
 				var sent = false;
-				solitaireAction(function(s) { sent = solitaireSendToFoundation(s, from); });
+				solitaireAction(function(s) { sent = solitaireSendToFoundation(s, from); }, win);
 				if (sent) { return; }
 			}
 			else {
-				solitaireLastClick = { key: key, at: now, x: e.clientX, y: e.clientY };
+				slot.solitaire.lastClick = { key: key, at: now, x: e.clientX, y: e.clientY };
 			}
 		}
 
@@ -2502,8 +2889,8 @@ if (typeof jQuery !== 'undefined') {
 			var suit = parseInt($this.attr('data-suit'), 10);
 			if (state.selected) {
 				var landed = false;
-				solitaireAction(function(s) { landed = solitaireApply(s, { zone: 'foundation', suit: suit }) !== null; });
-				if (!landed) { solitaireStatus(window.jawnosT ? jawnosT('That card will not go there.') : 'That card will not go there.'); }
+				solitaireAction(function(s) { landed = solitaireApply(s, { zone: 'foundation', suit: suit }) !== null; }, win);
+				if (!landed) { solitaireStatus(window.jawnosT ? jawnosT('That card will not go there.') : 'That card will not go there.', win); }
 			}
 			else if (state.foundations[suit].length) {
 				state.selected = { zone: 'foundation', suit: suit };
@@ -2525,7 +2912,7 @@ if (typeof jQuery !== 'undefined') {
 					return;
 				}
 				var moved = false;
-				solitaireAction(function(s) { moved = solitaireApply(s, { zone: 'tableau', col: col }) !== null; });
+				solitaireAction(function(s) { moved = solitaireApply(s, { zone: 'tableau', col: col }) !== null; }, win);
 				if (moved) { return; }
 			}
 
@@ -2536,7 +2923,7 @@ if (typeof jQuery !== 'undefined') {
 					solitaireRender(state);
 				}
 				else {
-					solitaireStatus(window.jawnosT ? jawnosT('Only a descending, alternating run moves together.') : 'Only a descending, alternating run moves together.');
+					solitaireStatus(window.jawnosT ? jawnosT('Only a descending, alternating run moves together.') : 'Only a descending, alternating run moves together.', win);
 				}
 			}
 			return;
@@ -2544,113 +2931,137 @@ if (typeof jQuery !== 'undefined') {
 	});
 
 	$(document).on('pointerdown', '#cards_solitaire .sol_card', function(e) {
-		if (!solitaireState || e.button !== 0) { return; }
+		var slot = cardsSlotFor(this);
+		var state = slot.solitaire.state;
+		if (!state || e.button !== 0) { return; }
 		var from = solitaireFromElement($(this));
 		if (!from || (from.zone !== 'waste' && from.zone !== 'tableau')) { return; }
-		var run = solitaireRunFor(solitaireState, from);
+		var run = solitaireRunFor(state, from);
 		if (!run || !solitaireRunOk(run)) { return; }
 		// The waste always moves its top card, even when an under-card's sliver
 		// was grabbed; anchor the ghost to the card that will actually move.
+		var win = cardsResolveWindow(this);
 		var anchor = this;
 		if (from.zone === 'waste') {
-			var top = $('#sol_waste .sol_card').last()[0];
+			var top = cardsFind(win, '#sol_waste .sol_card').last()[0];
 			if (top) { anchor = top; }
 		}
 		var grab = solitaireGrabOffset(anchor.getBoundingClientRect(), e.clientX, e.clientY);
-		solitaireDrag = { from: from, x: e.clientX, y: e.clientY, grabX: grab.x, grabY: grab.y, started: false, ghost: null, run: run };
+		slot.solitaire.drag = { from: from, x: e.clientX, y: e.clientY, grabX: grab.x, grabY: grab.y, started: false, ghost: null, run: run };
 	});
 
 	$(document).on('pointermove', function(e) {
-		if (!solitaireDrag) { return; }
+		var slot = cardsAnyDragSlot('solitaire');
+		if (!slot) { return; }
+		var solitaireDrag = slot.solitaire.drag;
+		var win = cardsWinById(slot.id);
+		if (!win.length && slot.id) { cardsDragCancel(); return; }
 		if (!solitaireDrag.started) {
 			if (Math.abs(e.clientX - solitaireDrag.x) < 6 && Math.abs(e.clientY - solitaireDrag.y) < 6) { return; }
 			solitaireDrag.started = true;
 			solitaireDrag.ghost = solitaireGhost(solitaireDrag.run);
-			$('#cards').append(solitaireDrag.ghost);
+			$(cardsRootIn(win)).append(solitaireDrag.ghost);
 			$(document.body).addClass('cards_dragging');
 		}
-		cardsGhostAt(solitaireDrag.ghost, e.clientX, e.clientY, solitaireDrag.grabX, solitaireDrag.grabY);
-		solitaireHighlight(e.clientX, e.clientY);
+		cardsGhostAt(solitaireDrag.ghost, e.clientX, e.clientY, solitaireDrag.grabX, solitaireDrag.grabY, win);
+		solitaireHighlight(e.clientX, e.clientY, win);
 		if (e.preventDefault) { e.preventDefault(); }
 	});
 
 	$(document).on('pointerup', function(e) {
-		if (!solitaireDrag) { return; }
+		var slot = cardsAnyDragSlot('solitaire');
+		if (!slot) { return; }
+		var solitaireDrag = slot.solitaire.drag;
 		var drag = solitaireDrag;
-		solitaireDrag = null;
+		slot.solitaire.drag = null;
 		$(document.body).removeClass('cards_dragging');
-		$('.sol_column, .sol_foundation').removeClass('drop_ok drop_no');
+		cardsFind(cardsWinById(slot.id), '.sol_column, .sol_foundation').removeClass('drop_ok drop_no');
 		if (!drag.ghost) { return; }
 		drag.ghost.remove();
-		solitaireSuppressClick = true;
-		setTimeout(function() { solitaireSuppressClick = false; }, 60);
-		solitaireDropAt(drag.from, e.clientX, e.clientY);
+		slot.solitaire.suppressClick = true;
+		setTimeout(function() { slot.solitaire.suppressClick = false; }, 60);
+		solitaireDropAt(drag.from, e.clientX, e.clientY, cardsWinById(slot.id));
 	});
 
 	$(document).on('click', '#cards_solitaire #sol_new', function() {
-		if (!solitaireState) { return; }
-		solitaireState = solitaireNewDeal(solitaireState.bank);
-		$('#sol_win').removeClass('show');
-		solitaireRender(solitaireState);
-		solitaireSaveState();
+		var slot = cardsSlotFor(this);
+		var state = slot.solitaire.state;
+		if (!state) { return; }
+		slot.solitaire.state = solitaireNewDeal(state.bank);
+		slot.solitaire.state._cardsWin = slot.id;
+		cardsFind(cardsResolveWindow(this), '#sol_win').removeClass('show');
+		solitaireRender(slot.solitaire.state);
+		solitaireSaveState(slot.solitaire.state);
 	});
 
 	$(document).on('click', '#cards_solitaire #sol_again', function() {
-		$('#cards_solitaire #sol_new').trigger('click');
+		cardsFind(cardsResolveWindow(this), '#cards_solitaire #sol_new').trigger('click');
 	});
 
 	$(document).on('click', '#cards_solitaire #sol_undo', function() {
-		if (!solitaireState) { return; }
-		if (solitaireUndo(solitaireState)) {
-			$('#sol_win').removeClass('show');
-			solitaireRender(solitaireState);
-			solitaireSaveBank();
-			solitaireSaveState();
+		var slot = cardsSlotFor(this);
+		var state = slot.solitaire.state;
+		if (!state) { return; }
+		if (solitaireUndo(state)) {
+			cardsFind(cardsResolveWindow(this), '#sol_win').removeClass('show');
+			solitaireRender(state);
+			solitaireSaveBank(state);
+			solitaireSaveState(state);
 		}
 	});
 
 	$(document).on('click', '#cards_solitaire #sol_auto', function() {
-		if (!solitaireState) { return; }
+		var slot = cardsSlotFor(this);
+		var win = cardsResolveWindow(this);
+		if (!slot.solitaire.state) { return; }
 		var moved = 0;
-		solitaireAction(function(state) { moved = solitaireAutoFinish(state); });
-		solitaireStatus((window.jawnosT ? jawnosT('Sent') : 'Sent') + ' ' + moved + ' ' + (window.jawnosT ? jawnosT('cards up.') : 'cards up.'));
+		solitaireAction(function(state) { moved = solitaireAutoFinish(state); }, win);
+		solitaireStatus((window.jawnosT ? jawnosT('Sent') : 'Sent') + ' ' + moved + ' ' + (window.jawnosT ? jawnosT('cards up.') : 'cards up.'), win);
 	});
 
 	$(document).on('click', '#cards_solitaire #sol_reset', function() {
-		if (!solitaireState) { return; }
+		var slot = cardsSlotFor(this);
+		var win = cardsResolveWindow(this);
+		if (!slot.solitaire.state) { return; }
 		var ask = window.jawnosT ? jawnosT('Reset the bank to zero?') : 'Reset the bank to zero?';
 		jawnosConfirm(ask, function() {
-			solitaireState.bank = 0;
-			solitaireRender(solitaireState);
-			solitaireSaveBank();
-			solitaireSaveState();
+			if (!slot.solitaire.state) { return; }
+			slot.solitaire.state.bank = 0;
+			solitaireRender(slot.solitaire.state);
+			solitaireSaveBank(slot.solitaire.state);
+			solitaireSaveState(slot.solitaire.state);
 		});
 	});
 
 	// ---- spider ----
 
 	$(document).on('click', '#cards_spider #spi_stock', function() {
-		if (!spiderState) { return; }
-		if (!spiderState.stock.length) {
-			spiderStatus(window.jawnosT ? jawnosT('The stock is empty.') : 'The stock is empty.');
+		var slot = cardsSlotFor(this);
+		var win = cardsResolveWindow(this);
+		var state = slot.spider.state;
+		if (!state) { return; }
+		if (!state.stock.length) {
+			spiderStatus(window.jawnosT ? jawnosT('The stock is empty.') : 'The stock is empty.', win);
 			return;
 		}
 		var drew = false;
-		spiderAction(function(state) { drew = spiderDraw(state); });
+		spiderAction(function(s) { drew = spiderDraw(s); }, win);
 		if (!drew) {
-			spiderStatus(window.jawnosT ? jawnosT('Fill the empty column before dealing.') : 'Fill the empty column before dealing.');
+			spiderStatus(window.jawnosT ? jawnosT('Fill the empty column before dealing.') : 'Fill the empty column before dealing.', win);
 		}
 	});
 
 	$(document).on('click', '#cards_spider .sol_card, #cards_spider .spi_column', function(e) {
-		if (!spiderState || spiderSuppressClick) { return; }
+		var slot = cardsSlotFor(this);
+		var win = cardsResolveWindow(this);
+		var state = slot.spider.state;
+		if (!state || slot.spider.suppressClick) { return; }
 		if (!$(this).is('.sol_card') && $(e.target).closest('.sol_card').length) { return; }
 		var $this = $(this);
 		var col = parseInt($this.attr('data-col'), 10);
 		if (isNaN(col)) { return; }
 		var idxAttr = $this.attr('data-idx');
 		var idx = (idxAttr === undefined) ? undefined : parseInt(idxAttr, 10);
-		var state = spiderState;
 
 		if (state.selected) {
 			if (idx !== undefined && state.selected.col === col && state.selected.idx === idx) {
@@ -2659,7 +3070,7 @@ if (typeof jQuery !== 'undefined') {
 				return;
 			}
 			var moved = false;
-			spiderAction(function(s) { s.selected = state.selected; moved = spiderApply(s, state.selected, col); });
+			spiderAction(function(s) { s.selected = state.selected; moved = spiderApply(s, state.selected, col); }, win);
 			if (moved) { return; }
 		}
 
@@ -2670,147 +3081,177 @@ if (typeof jQuery !== 'undefined') {
 			spiderRender(state);
 		}
 		else {
-			spiderStatus(window.jawnosT ? jawnosT('Only a same-suit run moves together.') : 'Only a same-suit run moves together.');
+			spiderStatus(window.jawnosT ? jawnosT('Only a same-suit run moves together.') : 'Only a same-suit run moves together.', win);
 		}
 	});
 
 	$(document).on('pointerdown', '#cards_spider .sol_card', function(e) {
-		if (!spiderState || e.button !== 0) { return; }
+		var slot = cardsSlotFor(this);
+		var state = slot.spider.state;
+		if (!state || e.button !== 0) { return; }
 		var col = parseInt($(this).attr('data-col'), 10);
 		var idx = parseInt($(this).attr('data-idx'), 10);
 		if (isNaN(col) || isNaN(idx)) { return; }
-		var run = spiderState.tableau[col].slice(idx);
+		var run = state.tableau[col].slice(idx);
 		if (!spiderRunOk(run)) { return; }
 		var grab = solitaireGrabOffset(this.getBoundingClientRect(), e.clientX, e.clientY);
-		spiderDrag = { from: { col: col, idx: idx }, x: e.clientX, y: e.clientY, grabX: grab.x, grabY: grab.y, started: false, ghost: null, run: run };
+		slot.spider.drag = { from: { col: col, idx: idx }, x: e.clientX, y: e.clientY, grabX: grab.x, grabY: grab.y, started: false, ghost: null, run: run };
 	});
 
 	$(document).on('pointermove', function(e) {
-		if (!spiderDrag) { return; }
+		var slot = cardsAnyDragSlot('spider');
+		if (!slot) { return; }
+		var spiderDrag = slot.spider.drag;
+		var win = cardsWinById(slot.id);
+		if (!win.length && slot.id) { cardsDragCancel(); return; }
 		if (!spiderDrag.started) {
 			if (Math.abs(e.clientX - spiderDrag.x) < 6 && Math.abs(e.clientY - spiderDrag.y) < 6) { return; }
 			spiderDrag.started = true;
 			spiderDrag.ghost = solitaireGhost(spiderDrag.run);
-			$('#cards').append(spiderDrag.ghost);
+			$(cardsRootIn(win)).append(spiderDrag.ghost);
 			$(document.body).addClass('cards_dragging');
 		}
-		cardsGhostAt(spiderDrag.ghost, e.clientX, e.clientY, spiderDrag.grabX, spiderDrag.grabY);
-		spiderHighlight(e.clientX, e.clientY);
+		cardsGhostAt(spiderDrag.ghost, e.clientX, e.clientY, spiderDrag.grabX, spiderDrag.grabY, win);
+		spiderHighlight(e.clientX, e.clientY, win);
 		if (e.preventDefault) { e.preventDefault(); }
 	});
 
 	$(document).on('pointerup', function(e) {
-		if (!spiderDrag) { return; }
+		var slot = cardsAnyDragSlot('spider');
+		if (!slot) { return; }
+		var spiderDrag = slot.spider.drag;
 		var drag = spiderDrag;
-		spiderDrag = null;
+		slot.spider.drag = null;
 		$(document.body).removeClass('cards_dragging');
-		$('.spi_column').removeClass('drop_ok drop_no');
+		cardsFind(cardsWinById(slot.id), '.spi_column').removeClass('drop_ok drop_no');
 		if (!drag.ghost) { return; }
 		drag.ghost.remove();
-		spiderSuppressClick = true;
-		setTimeout(function() { spiderSuppressClick = false; }, 60);
-		spiderDropAt(drag.from, e.clientX, e.clientY);
+		slot.spider.suppressClick = true;
+		setTimeout(function() { slot.spider.suppressClick = false; }, 60);
+		spiderDropAt(drag.from, e.clientX, e.clientY, cardsWinById(slot.id));
 	});
 
 	$(document).on('click', '#cards_spider #spi_new', function() {
-		if (!spiderState) { return; }
-		var suits = parseInt($('#spi_suits').val(), 10);
-		spiderState = spiderNewDeal(suits);
-		$('#spi_win').removeClass('show');
-		spiderRender(spiderState);
-		spiderSaveState();
+		var slot = cardsSlotFor(this);
+		var win = cardsResolveWindow(this);
+		if (!slot.spider.state) { return; }
+		var suits = parseInt(cardsFind(win, '#spi_suits').val(), 10);
+		slot.spider.state = spiderNewDeal(suits);
+		slot.spider.state._cardsWin = slot.id;
+		cardsFind(win, '#spi_win').removeClass('show');
+		spiderRender(slot.spider.state);
+		spiderSaveState(slot.spider.state);
 	});
 
 	$(document).on('click', '#cards_spider #spi_again', function() {
-		$('#cards_spider #spi_new').trigger('click');
+		cardsFind(cardsResolveWindow(this), '#cards_spider #spi_new').trigger('click');
 	});
 
 	$(document).on('change', '#cards_spider #spi_suits', function() {
+		var slot = cardsSlotFor(this);
+		var win = cardsResolveWindow(this);
 		var suits = parseInt($(this).val(), 10);
-		spiderState = spiderNewDeal(suits);
-		$('#spi_win').removeClass('show');
-		spiderRender(spiderState);
-		spiderSaveState();
+		slot.spider.state = spiderNewDeal(suits);
+		slot.spider.state._cardsWin = slot.id;
+		cardsFind(win, '#spi_win').removeClass('show');
+		spiderRender(slot.spider.state);
+		spiderSaveState(slot.spider.state);
 	});
 
 	$(document).on('click', '#cards_spider #spi_undo', function() {
-		if (!spiderState) { return; }
-		if (spiderUndo(spiderState)) {
-			$('#spi_win').removeClass('show');
-			spiderRender(spiderState);
-			spiderSaveState();
+		var slot = cardsSlotFor(this);
+		var state = slot.spider.state;
+		if (!state) { return; }
+		if (spiderUndo(state)) {
+			cardsFind(cardsResolveWindow(this), '#spi_win').removeClass('show');
+			spiderRender(state);
+			spiderSaveState(state);
 		}
 	});
 
 	// ---- mahjong ----
 
 	$(document).on('click', '#cards_mahjong .mj_tile', function() {
-		mahjongClick(parseInt($(this).attr('data-idx'), 10));
+		mahjongClick(parseInt($(this).attr('data-idx'), 10), this);
 	});
 
 	$(document).on('click', '#cards_mahjong #mj_new', function() {
-		mahjongNewGame();
+		mahjongNewGame(this);
 	});
 
 	$(document).on('click', '#cards_mahjong #mj_again', function() {
-		mahjongNewGame();
+		mahjongNewGame(this);
 	});
 
 	$(document).on('click', '#cards_mahjong #mj_shuffle', function() {
-		if (!mahjongState || mahjongState.won) { return; }
-		mahjongShuffleRemaining(mahjongState.tiles);
-		mahjongState.selected = null;
-		mahjongState.moves++;
-		mahjongState.lock = false;
-		mahjongRender();
-		mahjongCheck();
+		var slot = cardsSlotFor(this);
+		var state = slot.mahjong.state;
+		if (!state || state.won) { return; }
+		mahjongShuffleRemaining(state.tiles);
+		state.selected = null;
+		state.moves++;
+		state.lock = false;
+		mahjongRender(state);
+		mahjongCheck(state);
 	});
 
 	// ---- blackjack ----
 
 	$(document).on('click', '#cards_blackjack #bj_deal', function() {
-		if (!blackjackState) { return; }
-		if (blackjackStartHand(blackjackState)) {
-			blackjackRender();
-			blackjackSaveBank();
+		var slot = cardsSlotFor(this);
+		var state = slot.blackjack.state;
+		if (!state) { return; }
+		if (blackjackStartHand(state)) {
+			blackjackRender(state);
+			blackjackSaveBank(state);
 		}
 		else {
-			blackjackRender();
+			blackjackRender(state);
 		}
 	});
 
 	$(document).on('click', '#cards_blackjack #bj_hit', function() {
-		if (!blackjackState) { return; }
-		blackjackHit(blackjackState);
-		blackjackRender();
+		var slot = cardsSlotFor(this);
+		var state = slot.blackjack.state;
+		if (!state) { return; }
+		blackjackHit(state);
+		blackjackRender(state);
 	});
 
 	$(document).on('click', '#cards_blackjack #bj_stand', function() {
-		if (!blackjackState) { return; }
-		blackjackStand(blackjackState);
-		blackjackRender();
-		blackjackSaveBank();
+		var slot = cardsSlotFor(this);
+		var state = slot.blackjack.state;
+		if (!state) { return; }
+		blackjackStand(state);
+		blackjackRender(state);
+		blackjackSaveBank(state);
 	});
 
 	$(document).on('click', '#cards_blackjack #bj_double', function() {
-		if (!blackjackState) { return; }
-		blackjackDouble(blackjackState);
-		blackjackRender();
-		blackjackSaveBank();
+		var slot = cardsSlotFor(this);
+		var state = slot.blackjack.state;
+		if (!state) { return; }
+		blackjackDouble(state);
+		blackjackRender(state);
+		blackjackSaveBank(state);
 	});
 
 	$(document).on('click', '#cards_blackjack .bj_chip', function() {
-		if (!blackjackState || blackjackState.phase === 'player') { return; }
-		blackjackState.bet = parseInt($(this).attr('data-bet'), 10);
-		blackjackState.message = '';
-		blackjackRender();
+		var slot = cardsSlotFor(this);
+		var state = slot.blackjack.state;
+		if (!state || state.phase === 'player') { return; }
+		state.bet = parseInt($(this).attr('data-bet'), 10);
+		state.message = '';
+		blackjackRender(state);
 	});
 
 	$(document).on('click', '#cards_blackjack #bj_reset', function() {
-		if (!blackjackState) { return; }
+		var slot = cardsSlotFor(this);
+		var win = cardsResolveWindow(this);
+		if (!slot.blackjack.state) { return; }
 		var ask = window.jawnosT ? jawnosT('Reset the bank to 500?') : 'Reset the bank to 500?';
 		jawnosConfirm(ask, function() {
-			blackjackNewBank(BJ_BANK_START);
+			blackjackNewBank(BJ_BANK_START, win);
 		});
 	});
 

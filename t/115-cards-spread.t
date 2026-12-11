@@ -84,12 +84,12 @@ like($controller, qr/&subs::cards_list_write\(/, 'and a draw writes it back to t
 # Choosing a mode only shows the card that mode already holds. The card is
 # drawn when it is pressed, so looking at a mode never deals.
 like($controller, qr/my \$mode = \$c->param\('mode'\);/, 'the deal route reads the chosen mode');
-like($js, qr/cardsMode = mode;/, 'the mode bar remembers the chosen mode');
-like($js, qr/new_card: newCard, mode: cardsMode/, 'and a press asks for it');
+like($js, qr/slot\.mode = mode;/, 'the mode bar remembers the chosen mode');
+like($js, qr/new_card: newCard, mode: slot\.mode/, 'and a press asks for it');
 unlike($js, qr/cardPicker\(mode === 'all' \? undefined : 'new'\)/,
 	'a mode change does not draw');
 like($js, qr/\$\(document\)\.on\('click', '#deck_card'/, 'the card itself draws a new card');
-like($js, qr/cardsMode === 'cycle'\) \{ cardsStartCycle\(\); \}/,
+like($js, qr/slot\.mode === 'cycle'\) \{ cardsStartCycle\(this\); \}/,
 	'Cycle starts turning only after the card is pressed');
 
 # A template is compiled strictly with the stash keys it is given, so a render

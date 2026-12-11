@@ -76,7 +76,7 @@ client state, so nothing to key).
 | phone | `manager/phone.js` | done (`phoneWindows[win id]`; live call, gateway status and server records shared) |
 | clock/calendar | `manager/clock*.js`, `manager/calendarprinter.js` | done (`clockWindows[win id]`; server alarms/timers, one ring and the time-machine moment shared); calendar and clockface are shared canvas printers |
 | studio/stage | `manager/studio.js`, `stage*.js` | done (`studioWindows` / `stageWindows`; one Studio engine/mixer/song/transport, Stage records and patch shared) |
-| cards | `manager/12_cards.js`, `apps/cards*` | batch 5 |
+| cards | `manager/12_cards.js`, `apps/cards*` | done (`cardsWindows[win id]`; board and view per window, draws, one play session and the banks shared) |
 | twirl/minesweeper/pipedream | games | done (`twirlWindows` / `minesweeperWindows` / `pipedreamWindows`; board and view per window, one play session per game) |
 | camera/scan/browser/office | capture/embed | done (`cameraWindows` / `scanWindows` / `internetWindows` / `officeWindows`; stream, scan pool, saved pages and an Office editor session stay shared) |
 | synth | `manager/synth.js`, `synth_presets.js`, `synth/*.js`, `apps/synth*` | done (`synthWindows[win id]`; preset/octave/scroll per window, patch, engine, audio context, seq/arp and MIDI shared) |
