@@ -6,8 +6,10 @@
 function jawnosTextureFont(kind) {
 	var family = (typeof jawnosFont == 'function') ? jawnosFont() : 'system-ui, sans-serif';
 	if (kind === 'classic') { return '400 16px ' + family; }
-	if (kind === 'round') { return '600 16px ' + family; }
-	return '500 16px ' + family;
+	// every pill but classic prints semibold: the grain behind the letters is
+	// busier than a solid tile, and the weight is what keeps the name standing
+	// on it (round always did)
+	return '600 16px ' + family;
 }
 function jawnosTextureSpacing(kind) {
 	kind = kind || jawnosTextureCurrent;
@@ -48,6 +50,16 @@ function jawnosTextureTint(base, colour, amount) {
 		out += (v < 16 ? '0' : '') + v.toString(16);
 	}
 	return out;
+}
+
+// How much calm plate the label lays behind the name, per material: strongest
+// under the coarsest grain (fabric's weave is eight pixels a thread against
+// sixteen-pixel lettering, and wood's grain lines cross the strokes), barely
+// anything under soft's bare sheen. The plate fades at its ends, so the pill
+// keeps its material everywhere the name is not.
+function jawnosTextureLabelScrim(kind) {
+	var scrims = { fabric: 0.44, wood: 0.36, metal: 0.34, sandglass: 0.32, paper: 0.30, glass: 0.16, soft: 0.10 };
+	return (kind in scrims) ? scrims[kind] : 0.30;
 }
 
 // The label: a plain printed name on Plain; solid and quiet on round; on every
@@ -99,9 +111,22 @@ function jawnosTextureLabel(ctx, text, x, y, w, h, dark, colour) {
 	var lx = ((w - measure) / 2) + x;
 	var ly = y + (h / 2) + 0.5;
 	// every material label is the same size now and wears the appointment's
-	// colour, so it reads as that app rather than as neutral engraving. A hair of
-	// the pane's opposite tone under it keeps the grain from swallowing the
-	// letters.
+	// colour, so it reads as that app rather than as neutral engraving. Behind
+	// it, a calm plate in the pane's opposite tone (fading out at the ends of
+	// the name) keeps the grain from swallowing the letters, and a hair of the
+	// same tone offset by a pixel under the strokes finishes the job.
+	var scrim_alpha = jawnosTextureLabelScrim(kind);
+	if (scrim_alpha > 0) {
+		var pad = 10;
+		var plate = ctx.createLinearGradient(lx - pad, 0, lx + measure + pad, 0);
+		var plate_tone = dark ? '0,0,0' : '255,255,255';
+		plate.addColorStop(0, 'rgba(' + plate_tone + ',0)');
+		plate.addColorStop(0.18, 'rgba(' + plate_tone + ',' + scrim_alpha + ')');
+		plate.addColorStop(0.82, 'rgba(' + plate_tone + ',' + scrim_alpha + ')');
+		plate.addColorStop(1, 'rgba(' + plate_tone + ',0)');
+		ctx.fillStyle = plate;
+		ctx.fillRect(lx - pad, y + 2, measure + (pad * 2), Math.max(8, h - 4));
+	}
 	var ink = jawnosTextureTint(dark ? '#ffffff' : '#000000', colour, 0.30);
 	ctx.fillStyle = dark ? 'rgba(0,0,0,0.55)' : 'rgba(255,255,255,0.85)';
 	ctx.fillText(label, lx, ly + (dark ? -1 : 1));

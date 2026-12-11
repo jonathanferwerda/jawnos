@@ -524,7 +524,8 @@ our %theme_presets = (
 	},
 	jawnfish => {
 		name => 'Jawnfish', scheme => 'Teal',
-		icon_set => 'pastel', texture => 'soft',
+		# frosted sea glass over teal, for the jellyfish water it wears
+		icon_set => 'pastel', texture => 'sandglass',
 		cursor_set => 'pastel',
 		wallpaper => 'landscape:underwater-02-jellyfish-greece.jpg',
 		font => 'Cantarell, system-ui, sans-serif', corner => 16,
@@ -545,14 +546,16 @@ our %theme_presets = (
 	},
 	jawndows => {
 		name => 'Jawndows', scheme => 'Blue',
-		icon_set => 'windows', texture => 'soft',
+		# clear Aero-style glass over the pale blue, as its namesake wore
+		icon_set => 'windows', texture => 'glass',
 		cursor_set => 'bold',
 		wallpaper => 'landscape:cityscapes-04-ibirapuera.jpg',
 		font => 'Segoe UI, system-ui, sans-serif', corner => 8,
 	},
 	mint => {
 		name => 'Mint', scheme => 'Green',
-		icon_set => 'gnome', texture => 'paper',
+		# frosted glass, not paper: warm brown fibres yellowed the cool greens
+		icon_set => 'gnome', texture => 'sandglass',
 		cursor_set => 'outline',
 		wallpaper => 'landscape:paintings-04-dutch-summer.jpg',
 		font => 'Noto Sans, system-ui, sans-serif', corner => 10,
@@ -573,7 +576,8 @@ our %theme_presets = (
 	},
 	mocha => {
 		name => 'Mocha', scheme => 'Mocha Dark',
-		icon_set => 'outline', texture => 'paper',
+		# timber on warm dark brown: the grain belongs to the coffee colours
+		icon_set => 'outline', texture => 'wood',
 		cursor_set => 'pastel',
 		wallpaper => 'landscape:paintings-03-landscape-shepherd.jpg',
 		font => 'Palatino Linotype, Iowan Old Style, Georgia, serif', corner => 14,

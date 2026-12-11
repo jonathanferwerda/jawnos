@@ -719,15 +719,16 @@ body[data-texture="sandglass"] {
 	   rather than a dotted grid. */
 	--jawnos-texture:
 		linear-gradient(180deg, rgba(255,255,255,.34), rgba(255,255,255,.06) 42%, rgba(0,0,0,.12)),
+		radial-gradient(ellipse 55% 40% at 30% 18%, rgba(255,255,255,.13), transparent 70%),
 		radial-gradient(circle at 14% 22%, rgba(255,255,255,.14) 0 1px, transparent 1.5px),
 		radial-gradient(circle at 58% 12%, rgba(0,0,0,.05) 0 1px, transparent 1.5px),
 		radial-gradient(circle at 82% 44%, rgba(255,255,255,.12) 0 1px, transparent 1.5px),
 		radial-gradient(circle at 30% 66%, rgba(0,0,0,.045) 0 1px, transparent 1.5px),
 		radial-gradient(circle at 66% 84%, rgba(255,255,255,.13) 0 1px, transparent 1.5px),
 		radial-gradient(circle at 8% 90%, rgba(255,255,255,.10) 0 1px, transparent 1.5px);
-	--jawnos-texture-size: 100% 100%, 26px 26px, 26px 26px, 26px 26px, 26px 26px, 26px 26px, 26px 26px;
+	--jawnos-texture-size: 100% 100%, 100% 100%, 26px 26px, 26px 26px, 26px 26px, 26px 26px, 26px 26px, 26px 26px;
 	--jawnos-texture-repeat: repeat;
-	--jawnos-texture-blend: normal, normal, normal, normal, normal, normal, normal;
+	--jawnos-texture-blend: normal, normal, normal, normal, normal, normal, normal, normal;
 	--jawnos-texture-edge: rgba(255,255,255,.38);
 	--jawnos-texture-shadow: 0 3px 10px rgba(0,0,0,.36), inset 0 1px 0 rgba(255,255,255,.35), inset 0 -1px 0 rgba(0,0,0,.18);
 }
@@ -738,6 +739,7 @@ body[data-texture="sandglass"]:not(.dark_theme) {
 body.dark_theme[data-texture="sandglass"] {
 	--jawnos-texture:
 		linear-gradient(180deg, rgba(255,255,255,.22), rgba(255,255,255,.04) 42%, rgba(0,0,0,.22)),
+		radial-gradient(ellipse 55% 40% at 30% 18%, rgba(255,255,255,.09), transparent 70%),
 		radial-gradient(circle at 14% 22%, rgba(255,255,255,.18) 0 1px, transparent 1.5px),
 		radial-gradient(circle at 58% 12%, rgba(255,255,255,.10) 0 1px, transparent 1.5px),
 		radial-gradient(circle at 82% 44%, rgba(255,255,255,.15) 0 1px, transparent 1.5px),
@@ -752,10 +754,11 @@ body[data-texture="glass"] {
 	--jawnos-texture:
 		linear-gradient(180deg, rgba(255,255,255,.56) 0%, rgba(255,255,255,.22) 16%, rgba(255,255,255,.02) 40%, rgba(255,255,255,.12) 60%, rgba(0,0,0,.16) 100%),
 		linear-gradient(115deg, transparent 0%, rgba(255,255,255,.22) 18%, rgba(255,255,255,.02) 34%, transparent 48%),
-		linear-gradient(90deg, rgba(255,255,255,.14), transparent 20%, transparent 82%, rgba(255,255,255,.18));
-	--jawnos-texture-size: 100% 100%, 100% 100%, 100% 100%;
+		linear-gradient(90deg, rgba(255,255,255,.14), transparent 20%, transparent 82%, rgba(255,255,255,.18)),
+		linear-gradient(90deg, rgba(140,210,255,.10), transparent 22%, transparent 78%, rgba(255,140,220,.09));
+	--jawnos-texture-size: 100% 100%, 100% 100%, 100% 100%, 100% 100%;
 	--jawnos-texture-repeat: no-repeat;
-	--jawnos-texture-blend: normal, normal, normal;
+	--jawnos-texture-blend: normal, normal, normal, normal;
 	--jawnos-texture-edge: rgba(255,255,255,.68);
 	--jawnos-texture-shadow: 0 4px 14px rgba(0,0,0,.40), inset 0 1px 0 rgba(255,255,255,.80), inset 0 -1px 0 rgba(255,255,255,.15), inset 1px 0 0 rgba(255,255,255,.25), inset -1px 0 0 rgba(0,0,0,.10);
 }
@@ -772,10 +775,11 @@ body[data-texture="paper"] {
 		var(--jawnos-wash),
 		repeating-linear-gradient(0deg, rgba(90,65,35,.055) 0 1px, transparent 1px 3px),
 		repeating-linear-gradient(90deg, rgba(90,65,35,.022) 0 1px, transparent 1px 5px),
-		repeating-linear-gradient(62deg, rgba(120,95,60,.05) 0 1px, transparent 1px 7px);
-	--jawnos-texture-size: 100% 100%, auto, auto, auto;
+		repeating-linear-gradient(62deg, rgba(120,95,60,.05) 0 1px, transparent 1px 7px),
+		radial-gradient(ellipse 92% 82% at 50% 45%, transparent 55%, rgba(120,95,60,.10) 100%);
+	--jawnos-texture-size: 100% 100%, auto, auto, auto, 100% 100%;
 	--jawnos-texture-repeat: repeat;
-	--jawnos-texture-blend: normal, multiply, multiply, normal;
+	--jawnos-texture-blend: normal, multiply, multiply, normal, normal;
 	--jawnos-texture-edge: rgba(90,65,35,.30);
 	--jawnos-texture-shadow: 0 2px 5px rgba(0,0,0,.22), inset 0 1px 0 rgba(255,255,255,.60), inset 0 -1px 0 rgba(120,95,60,.14);
 }
@@ -785,9 +789,10 @@ body.dark_theme[data-texture="paper"] {
 	--jawnos-texture:
 		var(--jawnos-wash),
 		repeating-linear-gradient(0deg, rgba(255,235,200,.045) 0 1px, transparent 1px 3px),
-		repeating-linear-gradient(90deg, rgba(255,235,200,.02) 0 1px, transparent 1px 5px);
-	--jawnos-texture-size: 100% 100%, auto, auto;
-	--jawnos-texture-blend: normal, multiply, multiply;
+		repeating-linear-gradient(90deg, rgba(255,235,200,.02) 0 1px, transparent 1px 5px),
+		radial-gradient(ellipse 92% 82% at 50% 45%, transparent 55%, rgba(0,0,0,.16) 100%);
+	--jawnos-texture-size: 100% 100%, auto, auto, 100% 100%;
+	--jawnos-texture-blend: normal, multiply, multiply, normal;
 	--jawnos-texture-edge: rgba(255,235,200,.28);
 	--jawnos-texture-shadow: 0 2px 5px rgba(0,0,0,.34), inset 0 1px 0 rgba(255,235,200,.16), inset 0 -1px 0 rgba(0,0,0,.20);
 }
@@ -798,8 +803,8 @@ body[data-texture="fabric"] {
 	--jawnos-wash: linear-gradient(180deg, rgba(255,255,255,.14), rgba(0,0,0,.10));
 	--jawnos-texture:
 		var(--jawnos-wash),
-		repeating-linear-gradient(0deg, rgba(255,255,255,.10) 0 1px, rgba(0,0,0,.05) 1px 2px, transparent 2px 4px),
-		repeating-linear-gradient(90deg, rgba(255,255,255,.08) 0 1px, rgba(0,0,0,.04) 1px 2px, transparent 2px 4px),
+		repeating-linear-gradient(0deg, rgba(255,255,255,.08) 0 1px, rgba(0,0,0,.045) 1px 2px, transparent 2px 4px),
+		repeating-linear-gradient(90deg, rgba(255,255,255,.06) 0 1px, rgba(0,0,0,.035) 1px 2px, transparent 2px 4px),
 		repeating-linear-gradient(0deg, transparent 0 13px, rgba(255,255,255,.08) 13px 15px, transparent 15px 29px);
 	--jawnos-texture-size: 100% 100%, 4px 4px, 4px 4px, auto;
 	--jawnos-texture-repeat: repeat;
@@ -814,8 +819,8 @@ body[data-texture="fabric"]:not(.dark_theme) {
 body.dark_theme[data-texture="fabric"] {
 	--jawnos-texture:
 		var(--jawnos-wash),
-		repeating-linear-gradient(0deg, rgba(255,255,255,.13) 0 1px, rgba(0,0,0,.09) 1px 2px, transparent 2px 4px),
-		repeating-linear-gradient(90deg, rgba(255,255,255,.10) 0 1px, rgba(0,0,0,.07) 1px 2px, transparent 2px 4px),
+		repeating-linear-gradient(0deg, rgba(255,255,255,.11) 0 1px, rgba(0,0,0,.08) 1px 2px, transparent 2px 4px),
+		repeating-linear-gradient(90deg, rgba(255,255,255,.08) 0 1px, rgba(0,0,0,.06) 1px 2px, transparent 2px 4px),
 		repeating-linear-gradient(0deg, transparent 0 13px, rgba(255,255,255,.10) 13px 15px, transparent 15px 29px);
 }
 body[data-texture="wood"] {
@@ -828,10 +833,11 @@ body[data-texture="wood"] {
 		var(--jawnos-wash),
 		repeating-linear-gradient(0deg, rgba(70,40,15,.24) 0 1px, transparent 1px 4px, rgba(255,228,185,.10) 4px 5px, transparent 5px 9px, rgba(70,40,15,.14) 9px 10px, transparent 10px 17px),
 		repeating-linear-gradient(88deg, rgba(70,40,15,.07) 0 2px, transparent 2px 11px, rgba(255,228,185,.05) 11px 12px, transparent 12px 23px),
+		repeating-linear-gradient(0deg, transparent 0 58px, rgba(70,40,15,.11) 58px 59px, rgba(255,228,185,.06) 59px 60px, transparent 60px 118px),
 		radial-gradient(ellipse 38px 20px at 28% 44%, rgba(80,48,20,.20) 0 2px, rgba(110,70,35,.12) 3px 6px, rgba(140,95,55,.06) 7px 11px, transparent 12px);
-	--jawnos-texture-size: 100% 100%, auto, auto, 330px 190px;
+	--jawnos-texture-size: 100% 100%, auto, auto, auto, 330px 190px;
 	--jawnos-texture-repeat: repeat;
-	--jawnos-texture-blend: normal, overlay, soft-light, normal;
+	--jawnos-texture-blend: normal, overlay, soft-light, normal, normal;
 	--jawnos-texture-edge: rgba(255,220,170,.34);
 	--jawnos-texture-shadow: 0 3px 7px rgba(0,0,0,.34), inset 0 1px 0 rgba(255,225,180,.22), inset 0 -1px 0 rgba(70,40,15,.16);
 }
@@ -848,10 +854,11 @@ body[data-texture="metal"] {
 		linear-gradient(180deg, rgba(255,255,255,.42), rgba(255,255,255,.08) 30%, rgba(0,0,0,.14) 55%, rgba(255,255,255,.20) 78%, rgba(0,0,0,.18)),
 		repeating-linear-gradient(0deg, rgba(255,255,255,.11) 0 1px, transparent 1px 2px, rgba(0,0,0,.07) 2px 3px, transparent 3px 5px),
 		repeating-linear-gradient(0deg, transparent 0 17px, rgba(0,0,0,.05) 17px 18px, transparent 18px 41px, rgba(255,255,255,.055) 41px 42px, transparent 42px 67px),
-		linear-gradient(115deg, transparent 30%, rgba(255,255,255,.10) 45%, transparent 60%);
-	--jawnos-texture-size: 100% 100%, 5px 5px, auto, 100% 100%;
+		linear-gradient(115deg, transparent 30%, rgba(255,255,255,.10) 45%, transparent 60%),
+		repeating-linear-gradient(90deg, rgba(255,255,255,.045) 0 1px, transparent 1px 7px, rgba(0,0,0,.035) 7px 8px, transparent 8px 19px);
+	--jawnos-texture-size: 100% 100%, 5px 5px, auto, 100% 100%, auto;
 	--jawnos-texture-repeat: repeat;
-	--jawnos-texture-blend: normal, overlay, overlay, normal;
+	--jawnos-texture-blend: normal, overlay, overlay, normal, overlay;
 	--jawnos-texture-edge: rgba(255,255,255,.52);
 	--jawnos-texture-shadow: 0 3px 9px rgba(0,0,0,.38), inset 0 1px 0 rgba(255,255,255,.60), inset 0 -1px 0 rgba(0,0,0,.24);
 }

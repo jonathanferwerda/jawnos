@@ -256,6 +256,11 @@ function jawnosTextureTile(kind, dark) {
 			x.fillStyle = Math.random() < 0.5 ? 'rgba(255,255,255,0.20)' : 'rgba(0,0,0,0.14)';
 			x.fillRect(Math.random() * 56, Math.random() * 64, 4 + Math.random() * 18, 1);
 		}
+		// a few faint streaks across the brushing, as a handled plate carries
+		for (var streak = 0; streak < 8; streak++) {
+			x.fillStyle = Math.random() < 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.045)';
+			x.fillRect(Math.random() * 62, 0, 1 + Math.random() * 2, 64);
+		}
 	}
 	else {
 		return null;
@@ -264,13 +269,21 @@ function jawnosTextureTile(kind, dark) {
 	return c;
 }
 
-function jawnosTextureGrain(ctx, kind, dark) {
+function jawnosTextureGrain(ctx, kind, dark, intensity) {
 	// the pill's own sheen already carries the gloss
 	if (kind === 'glass') { return; }
 	var tile = jawnosTextureTile(kind, dark);
 	if (!tile) { return; }
 	var pattern = ctx.createPattern(tile, 'repeat');
-	if (pattern) { ctx.fillStyle = pattern; ctx.fill(); }
+	if (!pattern) { return; }
+	// a pill carries a printed name, so its grain is walked back from full
+	// strength (the caller's intensity); the printers, which draw shapes
+	// without lettering, keep the whole tile
+	ctx.save();
+	if (intensity != null && intensity < 1) { ctx.globalAlpha = intensity; }
+	ctx.fillStyle = pattern;
+	ctx.fill();
+	ctx.restore();
 }
 
 // The printers paint arbitrary paths, not the clothesline's pills: these
@@ -380,11 +393,13 @@ function jawnosTextureSheen(ctx, kind, dark, x, y, w, h) {
 	ctx.fillStyle = g;
 	ctx.fill();
 	if (kind === 'glass') {
+		// a whisper of spectrum at the edges, as the CSS glass fringe wears it:
+		// cyan where the light enters, rose where it leaves
 		var side = ctx.createLinearGradient(x, 0, x + w, 0);
-		side.addColorStop(0, 'rgba(255,255,255,0.12)');
+		side.addColorStop(0, 'rgba(140,210,255,0.16)');
 		side.addColorStop(0.22, 'rgba(255,255,255,0)');
 		side.addColorStop(0.78, 'rgba(255,255,255,0)');
-		side.addColorStop(1, 'rgba(255,255,255,0.17)');
+		side.addColorStop(1, 'rgba(255,140,220,0.13)');
 		ctx.fillStyle = side;
 		ctx.fill();
 		// the diagonal pane of light the CSS glass wears, crossing the pill
@@ -508,7 +523,12 @@ function jawnosTexturePill(ctx, x, y, w, h, colour, dark) {
 	ctx.fillStyle = colour;
 	ctx.fill();
 	ctx.globalAlpha = 1;
-	jawnosTextureGrain(ctx, kind, dark);
+	// the grain steps back on a garment, most where it is coarsest (the fabric
+	// weave is eight pixels a thread against sixteen-pixel lettering); the
+	// material still reads at the pill's edges and in its sheen and rim, and
+	// the label printer lays its own calm plate behind the name besides
+	var grain_intensity = { fabric: 0.5, wood: 0.72, metal: 0.72, paper: 0.8, sandglass: 0.85 }[kind];
+	jawnosTextureGrain(ctx, kind, dark, grain_intensity == null ? 1 : grain_intensity);
 	jawnosTextureSheen(ctx, kind, dark, x, y, w, h);
 	ctx.beginPath();
 	roundRectPath(ctx, x, y, w, h, radius);

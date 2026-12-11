@@ -1,4 +1,4 @@
-# tests-for: public/css/universal.css public/js/manager/texture.js
+# tests-for: public/css/universal.css public/js/manager/texture.js public/js/manager/texture/01_clothesline_label.js
 # covers:    every Misc -> Texture material is dressed in both renderers. The
 #            CSS stack in universal.css paints buttons and surfaces; the canvas
 #            tiles in texture.js paint the clothesline and the canvas printers.
@@ -91,10 +91,20 @@ unlike($stack{wood} // '', qr/repeating-linear-gradient\(90deg, rgba\(70,40,15,/
 	'wood no longer stripes vertically like blinds');
 like($stack{wood} // '', qr/radial-gradient\(ellipse .* at \d+% \d+%,/,
 	'wood carries a knot over its plank tile');
+like($stack{wood} // '', qr/repeating-linear-gradient\(0deg, transparent 0 58px, rgba\(70,40,15,\.11\)/,
+	'wood windows are boards: a quiet plank seam crosses the grain');
 like($stack{glass} // '', qr/linear-gradient\(115deg,/,
 	'glass crosses its gloss with a diagonal pane of light');
+like($stack{glass} // '', qr/rgba\(140,210,255,\.10\)/,
+	'glass fringes a whisper of spectrum at its edges');
 like($stack{paper} // '', qr/repeating-linear-gradient\(62deg,/,
 	'paper fibres cross the sheet diagonally');
+like($stack{paper} // '', qr/radial-gradient\(ellipse 92% 82% at 50% 45%, transparent 55%,/,
+	'paper ages toward its edges like a sheet');
+like($stack{sandglass} // '', qr/radial-gradient\(ellipse 55% 40% at 30% 18%,/,
+	'sandglass clouds over its crystals');
+like($stack{metal} // '', qr/repeating-linear-gradient\(90deg, rgba\(255,255,255,\.045\)/,
+	'metal brushes across the grain as well as along it');
 like($stack{metal} // '', qr/linear-gradient\(180deg, rgba\(255,255,255,\.42\)/,
 	'metal keeps its broad polished band');
 ok(scalar(top_level_commas(($stack{sandglass} // '') =~ /--jawnos-texture:\s*(.+?);\s*\n\t--jawnos-texture-size:/s ? $1 : '')) >= 5,
@@ -187,6 +197,101 @@ JS
 }
 else {
 	diag('node is not installed; the canvas tile check is skipped');
+}
+
+# --- the clothesline name stays readable over the grain ----------------------
+# A garment pill carries a printed name at 16px over grain that can be as
+# coarse as eight pixels a thread (fabric): the pill's grain is walked back,
+# most where it is coarsest, and the label lays a calm plate behind the name,
+# strongest under that same coarse weave. Soft, with no grain to fight,
+# barely plates at all.
+
+like($js, qr/fabric:\s*0\.5, wood:\s*0\.72/,
+	'the pill grain steps back, most under fabric weave');
+like($js, qr/return '600 16px ' \+ family/,
+	'a material label prints semibold, unlike the old plain tile');
+
+$node = `command -v node 2>/dev/null`;
+chomp $node if defined $node;
+if ($node && -x $node) {
+	my @fns;
+	foreach my $name (qw(jawnosTextureFont jawnosTextureSpacing jawnosTextureLabelText
+			jawnosTextureTint jawnosTextureLabelScrim jawnosTextureLabel)) {
+		my ($fn) = $js =~ /(function $name\(.*?\n\})/s;
+		ok(defined $fn, "the label printer's $name is found");
+		push @fns, $fn if defined $fn;
+	}
+	my $harness = <<'JS';
+var jawnosTextureCurrent = 'fabric';
+function jawnosFont() { return 'system-ui, sans-serif'; }
+function jawnosContrastInk(c) { return '#000000'; }
+function __ctx() {
+	var ctx = {
+		font: '', fillStyle: '', textBaseline: '', letterSpacing: '',
+		events: [], lastGradient: null,
+		save: function () {}, restore: function () {},
+		measureText: function (t) { return { width: ('' + t).length * 8 }; },
+		createLinearGradient: function () {
+			var stops = [];
+			var g = { stops: stops, addColorStop: function (o, c) { stops.push([o, c]); } };
+			ctx.lastGradient = g;
+			return g;
+		},
+		fillRect: function (x, y, w, h) {
+			ctx.events.push({ what: 'rect', stops: ctx.lastGradient ? ctx.lastGradient.stops : [] });
+		},
+		fillText: function (t, x, y) {
+			ctx.events.push({ what: 'text', font: ctx.font });
+		}
+	};
+	return ctx;
+}
+JS
+	$harness .= join("\n", @fns) . <<'JS';
+function __probe(kind) {
+	jawnosTextureCurrent = kind;
+	var ctx = __ctx();
+	jawnosTextureLabel(ctx, 'Settings', 0, 0, 160, 26, false, '#b5533c');
+	var scrim = 0;
+	var firstText = -1;
+	ctx.events.forEach(function (e, i) {
+		if (e.what === 'text' && firstText < 0) { firstText = i; }
+		if (e.what === 'rect' && (firstText < 0 || i < firstText)) {
+			e.stops.forEach(function (s) {
+				var m = /rgba\([^,]+,[^,]+,[^,]+,([0-9.]+)\)/.exec(s[1]);
+				if (m && parseFloat(m[1]) > scrim) { scrim = parseFloat(m[1]); }
+			});
+		}
+	});
+	var font = '';
+	ctx.events.forEach(function (e) { if (e.what === 'text' && !font) { font = e.font; } });
+	return { scrim: scrim, font: font, plated: firstText > 0 };
+}
+var out = {};
+out.fabric = __probe('fabric');
+out.soft = __probe('soft');
+out.glass = __probe('glass');
+console.log(JSON.stringify(out));
+JS
+	my $dir = tempdir(CLEANUP => 1);
+	my $file = "$dir/label.js";
+	open(my $fh, '>', $file) or die "$file: $!";
+	print {$fh} $harness;
+	close $fh;
+	my $json = `$node "$file" 2>&1`;
+	is($?, 0, 'the label printer runs against a stub context') or diag($json);
+	my $r = eval { decode_json($json) } || {};
+	ok(($r->{fabric}{scrim} // 0) >= 0.4, 'fabric lays a strong calm plate behind the name')
+		or diag($json);
+	ok($r->{fabric}{plated}, 'the plate is laid before the letters, not over them');
+	like($r->{fabric}{font} // '', qr/^600 16px /, 'the fabric label prints semibold');
+	ok(($r->{soft}{scrim} // 1) <= 0.15, 'soft, with no grain, barely plates at all')
+		or diag($json);
+	ok(($r->{glass}{scrim} // 1) < ($r->{fabric}{scrim} // 0),
+		'glass plates less than fabric: the plate follows the grain');
+}
+else {
+	diag('node is not installed; the label readability check is skipped');
 }
 
 done_testing();
