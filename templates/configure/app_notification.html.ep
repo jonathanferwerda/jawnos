@@ -91,7 +91,7 @@
 		<label><%= &subs::ui('Set a Clock alarm for future appointments') %></label>
 		<span app="<%= $a %>"><input type="checkbox" app="<%= $a %>" data-reading="configure.notification.<%= lc($a) %>.alarm" setting="alarm" class="configure_input" value="on" <% if ($settings->{'alarm'} eq 'on') { %> checked="checked" <% } %>></span>
 	</div>
-	<div class="cfg-note" style="margin-bottom:10px;"><%= &subs::ui('A future appointment with this on adds its time to the Clock as an alarm, linked back to this appointment.') %></div>
+	<div style="margin-bottom:10px;"><%== &subs::help_note(&subs::ui('A future appointment with this on adds its time to the Clock as an alarm, linked back to this appointment.'), topic => 'configure') %></div>
 	<% foreach my $when ( ('','start_','stop_','budget_')) { %>
 		<h4><%= &subs::format_name($when || 'default') %></h4>
 		<select class="app_notification_sound_selector configure_input" data-reading="configure.notification.<%= lc($a) %>.<%= $when %>notification_sound" setting="<%= $when %>notification_sound" when="<%= $when %>" app="<%= $a %>">
@@ -116,7 +116,7 @@
 					<% } %>
 				</select>
 			</div>
-			<div class="cfg-note"><%= &subs::ui('All selected announces every status. Clearing one silences it.') %></div>
+			<%== &subs::help_note(&subs::ui('All selected announces every status. Clearing one silences it.'), topic => 'configure') %>
 			<div class="cfg-row">
 				<label><%= &subs::ui('Budget types to announce') %></label>
 				<select app="<%= $a %>" setting="budget_notification_types" class="configure_input app_notification_budget_types" multiple size="<%= $rows_for->(scalar @types) %>" hint="<%= &subs::ui('Choose the budget types that announce') %>">
@@ -125,7 +125,7 @@
 					<% } %>
 				</select>
 			</div>
-			<div class="cfg-note"><%= &subs::ui('All selected announces every type. Clearing one silences it.') %></div>
+			<%== &subs::help_note(&subs::ui('All selected announces every type. Clearing one silences it.'), topic => 'configure') %>
 		<% } %>
 	<% } %>
 	<h4><%= &subs::ui('Chime on') %></h4>
@@ -145,7 +145,7 @@
 			</optgroup>
 		</select>
 	</div>
-	<div class="cfg-note"><%= &subs::ui('Only the chosen devices play the sound and post the phone notification. The notice still appears in this list.') %></div>
+	<%== &subs::help_note(&subs::ui('Only the chosen devices play the sound and post the phone notification. The notice still appears in this list.'), topic => 'configure') %>
 	<%# your own sound: the file lands beside the shipped ones, so it
 	    appears in all four selects above (and on every other app's) %>
 	<div class="cfg-row">

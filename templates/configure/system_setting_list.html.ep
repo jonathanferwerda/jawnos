@@ -63,10 +63,7 @@
 	<details class="cfg-acc" data-acc="sys-where-audit">
 		<summary><%= &subs::ui('Locator audit') %></summary>
 		<div class="cfg-card">
-			<p class="cfg-note">
-			<%= &subs::ui('Reads the lookup ledger and the name maps, then lists the names that missed, the hits an agent said were wrong, and map drift.') %>
-			<%= &subs::ui('The report is kept with the house, so every machine shows the latest run.') %>
-			</p>
+			<%== &subs::help_note([ &subs::ui('Reads the lookup ledger and the name maps, then lists the names that missed, the hits an agent said were wrong, and map drift.'), &subs::ui('The report is kept with the house, so every machine shows the latest run.') ], topic => 'configure') %>
 			<p class="cfg-note">
 			<label class="cfg-note" hint="<%= &subs::ui('Off pauses the scheduled audit; Run audit now still works, and the lookup ledger keeps recording.') %>"><input type="checkbox" class="where_audit_enabled" data-reading="configure.system.where_audit_enabled"<% if ($where_audit_enabled) { %> checked<% } %>> <%= &subs::ui('Butler on') %></label>
 			<label><%= &subs::ui('Run on its own') %>
@@ -136,9 +133,7 @@
 	<details class="cfg-acc" data-acc="sys-jawncode">
 		<summary><%= &subs::ui('Jawncode scheduler') %></summary>
 		<div class="cfg-card">
-			<p class="cfg-note">
-			<%= &subs::ui('Runs the approved jawncode definitions whose own schedule is due. It is off until you turn it on; the house dispatcher runs it, and a lock keeps two ticks from overlapping. A missed occurrence is not replayed.') %>
-			</p>
+			<%== &subs::help_note(&subs::ui('Runs the approved jawncode definitions whose own schedule is due. It is off until you turn it on; the house dispatcher runs it, and a lock keeps two ticks from overlapping. A missed occurrence is not replayed.'), topic => 'configure') %>
 			<p class="cfg-note">
 			<label class="cfg-note" hint="<%= &subs::ui('Off pauses the scheduler; the definitions and their schedules are kept.') %>"><input type="checkbox" class="jawncode_tick_enabled" data-reading="configure.system.jawncode_tick_enabled"<% if ($jawncode_tick_enabled) { %> checked<% } %>> <%= &subs::ui('Scheduler on') %></label>
 			<label><%= &subs::ui('Run every') %>
@@ -161,10 +156,7 @@
 	<details class="cfg-acc" data-acc="sys-guide-audit">
 		<summary><%= &subs::ui('Guide audit') %></summary>
 		<div class="cfg-card">
-			<p class="cfg-note">
-			<%= &subs::ui('Reads the Guide\'s turn ledger and reports how many turns it answered, how many stayed on the fast path, how fast, and where the answer missed.') %>
-			<%= &subs::ui('The report is kept with the house, so every machine shows the latest run.') %>
-			</p>
+			<%== &subs::help_note([ &subs::ui('Reads the Guide\'s turn ledger and reports how many turns it answered, how many stayed on the fast path, how fast, and where the answer missed.'), &subs::ui('The report is kept with the house, so every machine shows the latest run.') ], topic => 'configure') %>
 			<p class="cfg-note">
 			<label class="cfg-note" hint="<%= &subs::ui('Off pauses the scheduled audit; Run audit now still works, and the turn ledger keeps recording.') %>"><input type="checkbox" class="guide_audit_enabled" data-reading="configure.system.guide_audit_enabled"<% if ($guide_audit_enabled) { %> checked<% } %>> <%= &subs::ui('Butler on') %></label>
 			<label><%= &subs::ui('Run on its own') %>
@@ -246,10 +238,7 @@
 	<details class="cfg-acc" data-acc="sys-persona-audit">
 		<summary><%= &subs::ui('Persona audit') %></summary>
 		<div class="cfg-card">
-			<p class="cfg-note">
-			<%= &subs::ui('Reads the persona\'s turns, versions and helper grants and reports how the character is doing.') %>
-			<%= &subs::ui('The report is kept with the house, so every machine shows the latest run.') %>
-			</p>
+			<%== &subs::help_note([ &subs::ui('Reads the persona\'s turns, versions and helper grants and reports how the character is doing.'), &subs::ui('The report is kept with the house, so every machine shows the latest run.') ], topic => 'configure') %>
 			<p class="cfg-note">
 			<label class="cfg-note" hint="<%= &subs::ui('Off pauses the scheduled audit; Run audit now still works, and the turn ledger keeps recording.') %>"><input type="checkbox" class="persona_audit_enabled" data-reading="configure.system.persona_audit_enabled"<% if ($persona_audit_enabled) { %> checked<% } %>> <%= &subs::ui('Butler on') %></label>
 			<label><%= &subs::ui('Run on its own') %>
@@ -297,10 +286,7 @@
 	<details class="cfg-acc" data-acc="sys-refresh-rate">
 		<summary><%= &subs::ui('Refresh rate') %></summary>
 		<div class="cfg-card">
-			<p class="cfg-note">
-			<%= &subs::ui('Replays the last 1,000 landings and reports how many needed a page refresh that a restart did not already require.') %>
-			<%= &subs::ui('The report is kept with the house, so every machine shows the latest run.') %>
-			</p>
+			<%== &subs::help_note([ &subs::ui('Replays the last 1,000 landings and reports how many needed a page refresh that a restart did not already require.'), &subs::ui('The report is kept with the house, so every machine shows the latest run.') ], topic => 'configure') %>
 			<p class="cfg-note">
 			<label class="cfg-note" hint="<%= &subs::ui('Off pauses the scheduled report; Run report now still works.') %>"><input type="checkbox" class="refresh_rate_enabled" data-reading="configure.system.refresh_rate_enabled"<% if ($refresh_rate_enabled) { %> checked<% } %>> <%= &subs::ui('Butler on') %></label>
 			<label><%= &subs::ui('Run on its own') %>
@@ -351,10 +337,7 @@
 	<details class="cfg-acc" data-acc="sys-semantic-index">
 		<summary><%= &subs::ui('Semantic index') %></summary>
 		<div class="cfg-card">
-			<p class="cfg-note">
-			<%= &subs::ui('A local vector index of the help catalogue and the Guide turns that worked, used when the words of a request do not match a topic exactly.') %>
-			<%= &subs::ui('Each machine builds its own index; the report below is this machine\'s.') %>
-			</p>
+			<%== &subs::help_note([ &subs::ui('A local vector index of the help catalogue and the Guide turns that worked, used when the words of a request do not match a topic exactly.'), &subs::ui('Each machine builds its own index; the report below is this machine\'s.') ], topic => 'configure') %>
 			<p class="cfg-note">
 			<label class="cfg-note" hint="<%= &subs::ui('Off pauses the scheduled rebuild; Run now still works, and the index that exists keeps answering.') %>"><input type="checkbox" class="semantic_index_enabled" data-reading="configure.system.semantic_index_enabled"<% if ($semantic_index_enabled) { %> checked<% } %>> <%= &subs::ui('Butler on') %></label>
 			<label><%= &subs::ui('Run on its own') %>
@@ -409,7 +392,7 @@
 	<details class="cfg-acc" data-acc="sys-engines">
 		<summary><%= &subs::ui('Engines') %></summary>
 		<div class="cfg-card">
-			<p class="cfg-note"><%= &subs::ui('The audio and video engine supervisors on this machine, from the status files they write after every start and exit. This panel only reads them; it does not start or stop an engine. Reload the Sys panel to refresh this.') %></p>
+			<%== &subs::help_note(&subs::ui('The audio and video engine supervisors on this machine, from the status files they write after every start and exit. This panel only reads them; it does not start or stop an engine. Reload the Sys panel to refresh this.'), topic => 'configure') %>
 			<% my $engine_rows = $engines; %>
 			<% $engine_rows = &subs::engine_status_report() unless ref $engine_rows eq 'ARRAY'; %>
 			<% foreach my $e ( @{$engine_rows} ) { %>
@@ -449,7 +432,7 @@
 
 <details class="cfg-acc" data-acc="sys-pph">
 	<summary><%= &subs::ui('PPH comparator') %></summary>
-	<p class="cfg-note"><%= &subs::ui('Discharging drain grouped by the lock that produced each sample. Needs a few hours in each state; it fills in as the phone runs.') %></p>
+	<%== &subs::help_note(&subs::ui('Discharging drain grouped by the lock that produced each sample. Needs a few hours in each state; it fills in as the phone runs.'), topic => 'configure') %>
 	<% my $pph = &subs::pph_compare_report(); %>
 	<div class="cfg-scroll">
 		<table>
@@ -473,7 +456,7 @@
 		<summary><%= &subs::ui('Wake schedule') %></summary>
 		<% my $wake_schedule = &subs::setting_grabber({ app => '__president', setting => 'wake_schedule' }); %>
 		<% $wake_schedule = 'on' unless defined $wake_schedule && $wake_schedule =~ /\S/; %>
-		<p class="cfg-note"><%= &subs::ui('The Android app wakes the CPU briefly for each utility beat and lets it sleep in between. Off restores the old permanent wake lock; music still holds it while playing.') %></p>
+		<%== &subs::help_note(&subs::ui('The Android app wakes the CPU briefly for each utility beat and lets it sleep in between. Off restores the old permanent wake lock; music still holds it while playing.'), topic => 'configure') %>
 	<div class="cfg-actions">
 		<label hint="Keep the scheduled wake"><input type="checkbox" class="appointment_setting" data-reading="configure.system.wake_schedule" app="__president" setting="wake_schedule" <% if ($wake_schedule eq 'on') { %>checked="checked"<% } %>> <%= &subs::ui('Keep the scheduled wake') %></label>
 	</div>
@@ -481,7 +464,7 @@
 
 	<details class="cfg-acc" data-acc="sys-workers">
 		<summary><%= &subs::ui('Workers') %></summary>
-		<p class="cfg-note"><%= &subs::ui('How many prefork workers each server runs, and the most it may grow to. A maximum above the resting count makes the pool dynamic: it adds a worker while every one is busy and retires the extra when the pool goes quiet. Changes take effect on the next restart, and a server this machine never starts simply ignores its row. The range is saved for this machine alone, so a phone and a computer each keep their own.') %></p>
+		<%== &subs::help_note([ &subs::ui('How many prefork workers each server runs, and the most it may grow to. A maximum above the resting count makes the pool dynamic: it adds a worker while every one is busy and retires the extra when the pool goes quiet. Changes take effect on the next restart, and a server this machine never starts simply ignores its row. The range is saved for this machine alone, so a phone and a computer each keep their own.'), &subs::ui('The WebSocket, ticket and alarm servers, and the terminal socket channel, usually keep a steady pool of one. Main, watch and teletype answer requests, so they grow while every worker is busy and settle back when the pool goes quiet.') ], topic => 'configure') %>
 		<div class="cfg-scroll">
 			<table>
 				<thead>
@@ -505,12 +488,11 @@
 				</tbody>
 			</table>
 		</div>
-		<p class="cfg-note"><%= &subs::ui('The WebSocket, ticket and alarm servers, and the terminal socket channel, usually keep a steady pool of one. Main, watch and teletype answer requests, so they grow while every worker is busy and settle back when the pool goes quiet.') %></p>
 	</details>
 
 	<details class="cfg-acc" data-acc="sys-utility" open>
 		<summary><%= &subs::lang('configure.utility_controller') %></summary>
-		<p class="cfg-note">Toggle each background job, set how often it runs, and watch its last result. Changes apply as you make them.</p>
+		<%== &subs::help_note(&subs::ui('Toggle each background job, set how often it runs, and watch its last result. Changes apply as you make them.'), topic => 'configure') %>
 		<div id="utility_controls_container" class="cfg-card">
 			<%= include 'configure/utility_controller' %>
 		</div>
@@ -563,7 +545,7 @@
 		    What stays here is the one house-wide choice a scheduled per-app run
 		    still needs: which machine carries the cadence. %>
 		<div class="cfg-card">
-			<p class="cfg-note"><%= &subs::ui('The whole-house evaluation is in Handbook, under Everything. It runs only when you press Evaluate there. Per-app evaluations still use the cadence and days below.') %></p>
+			<%== &subs::help_note(&subs::ui('The whole-house evaluation is in Handbook, under Everything. It runs only when you press Evaluate there. Per-app evaluations still use the cadence and days below.'), topic => 'configure') %>
 		</div>
 		<%# every machine keeps its own queue, so the house has to say where the
 		    nightly evaluations happen; remote_machine_lister (above) names the machines %>

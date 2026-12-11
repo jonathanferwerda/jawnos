@@ -1,7 +1,7 @@
 <% use Mojo::JSON qw/encode_json/; %>
 <div class="cfg">
 	<h2>Misc</h2>
-	<p class="cfg-note">Appearance, storage and per-device bars, locations and colours. Changes save as you make them; the Anchor toggle copies a change to every device.</p>
+	<%== &subs::help_note(&subs::ui('Appearance, storage and per-device bars, locations and colours. Changes save as you make them; the Anchor toggle copies a change to every device.'), topic => 'configure') %>
 	<div class="cfg-card">
 		<div class="cfg-row">
 			<label><input type="checkbox" class="anchor_all_settings" setting_type="misc"> Anchor to all devices</label>
@@ -29,7 +29,7 @@
 			<% } %>
 		</select>
 	</div>
-	<p class="cfg-note"><%= &subs::lang('configure.language_note') %></p>
+	<%== &subs::help_note(&subs::lang('configure.language_note'), topic => 'configure') %>
 	<% my @tl = @{ $translation_languages || [] }; %>
 	<% my $default_tr = &subs::language() ne 'en' ? &subs::language() : 'fr'; %>
 	<details class="cfg-details">
@@ -47,11 +47,20 @@
 			<button type="button" id="translate_clear">Show original language</button>
 			<span id="translate_status" style="font-size:13px;"></span>
 		</div>
-		<p class="cfg-note">Uses the Guide's model<% if ($translation_model) { %> (<b><%= $translation_model %></b><% if ($translation_model_fallback) { %>; fallback <b><%= $translation_model_fallback %></b><% } %>)<% } else { %> (no model is set under Plat)<% } %>. The visible labels, buttons and help text are translated on demand and cached; the saved interface language above is not changed.</p>
+		<%== &subs::help_note(
+			'Uses the Guide\'s model'
+				. ($translation_model
+					? ' (<b>' . &subs::html_text($translation_model) . '</b>'
+						. ($translation_model_fallback ? '; fallback <b>' . &subs::html_text($translation_model_fallback) . '</b>' : '')
+						. ')'
+					: ' (no model is set under Plat)')
+				. '. The visible labels, buttons and help text are translated on demand and cached; the saved interface language above is not changed.',
+			topic => 'configure', html => 1
+		) %>
 	</details>
 	<details class="cfg-details">
 		<summary><%= sprintf(&subs::lang('configure.translate_languages'), scalar @tl) %></summary>
-		<p class="cfg-note">The engine offers these; the model above does the translating, so quality varies by language.</p>
+		<%== &subs::help_note(&subs::ui('The engine offers these; the model above does the translating, so quality varies by language.'), topic => 'configure') %>
 		<div style="columns:2;column-gap:18px;font-size:13px;">
 			<% foreach my $l ( @tl ) { %>
 				<div><%= $l->{'native'} %> <span style="opacity:.65;">— <%= $l->{'name'} %></span></div>
@@ -72,7 +81,7 @@
 		<input type="text" id="agenda_types" data-reading="configure.misc.agenda_types" class="misc_setting" setting="agenda_types" device="all" app="__president"
 			value="<%= $agenda_types %>" placeholder="start stop record command" spellcheck="false" style="flex:1;min-width:14em;">
 	</div>
-	<p class="cfg-note"><%= &subs::ui('The appointment types the Guide counts when it answers "what\'s on today" or "what\'s my next appointment". Type the types separated by spaces or commas: start, stop, record, command, usual, cancel, pause, resume and delay. The default is start stop record command; an empty or unreadable value keeps it. The list is one for the whole house.') %></p>
+	<%== &subs::help_note(&subs::ui('The appointment types the Guide counts when it answers "what\'s on today" or "what\'s my next appointment". Type the types separated by spaces or commas: start, stop, record, command, usual, cancel, pause, resume and delay. The default is start stop record command; an empty or unreadable value keeps it. The list is one for the whole house.'), topic => 'configure') %>
 </div>
 </details>
 <% my @fonts = (
@@ -178,7 +187,7 @@
 			<button type="button" id="corner_follow_theme" device="<%= $dev %>" theme_corner="<%= $active_bundle->{'corner'} || '12px' %>"><%= &subs::lang('configure.follow_theme') %></button>
 		<% } %>
 	</div>
-	<p class="cfg-note"><%= &subs::ui('Corner Radius rounds every surface: window frames and their title bars, inputs, dropdowns, textareas, buttons, checkboxes, and the desk\'s panels and cards. 0 is square and 28 is the softest; a theme carries its own corner, and Follow theme returns to it.') %></p>
+	<%== &subs::help_note(&subs::ui('Corner Radius rounds every surface: window frames and their title bars, inputs, dropdowns, textareas, buttons, checkboxes, and the desk\'s panels and cards. 0 is square and 28 is the softest; a theme carries its own corner, and Follow theme returns to it.'), topic => 'configure') %>
 	<%# Window effects: one per-device level. 'on' is the old switch's value and
 	    reads as medium; anything unrecognised falls back to medium. %>
 	<% my $effects_stored = &subs::setting_grabber({ app => 'misc', setting => 'window_effects', device => $dev }) || ''; %>
@@ -193,7 +202,7 @@
 			<option value="maximum" <% if ($effects_level eq 'maximum') { %>selected="selected"<% } %>><%= &subs::ui('Maximum') %></option>
 		</select>
 	</div>
-	<p class="cfg-note"><%= &subs::ui('How strongly windows move: the lean while a window is dragged, the stretch into a half or the whole screen, the bounce as it leaves or returns, and the kick when it is pinned. Off is a still desk; Maximum is the full jiggle.') %></p>
+	<%== &subs::help_note(&subs::ui('How strongly windows move: the lean while a window is dragged, the stretch into a half or the whole screen, the bounce as it leaves or returns, and the kick when it is pinned. Off is a still desk; Maximum is the full jiggle.'), topic => 'configure') %>
 	<%# Indexed Windows: what the browser keeps of a window, so a reload paints it
 	    before the server answers and a press has a prediction to grow from. %>
 	<% my $index_stored = &subs::setting_grabber({ app => 'misc', setting => 'indexed_windows', device => $dev }) || ''; %>
@@ -206,7 +215,7 @@
 			<option value="all" <% if ($index_mode eq 'all') { %>selected="selected"<% } %>><%= &subs::ui('Everything') %></option>
 		</select>
 	</div>
-	<p class="cfg-note"><%= &subs::ui('What the browser keeps of a window: Off keeps and reads none, On open keeps each window once it has been opened, and Everything also keeps one for each appointment on the clothesline or in the view, so a window that has never been opened still has a prediction ready.') %></p>
+	<%== &subs::help_note(&subs::ui('What the browser keeps of a window: Off keeps and reads none, On open keeps each window once it has been opened, and Everything also keeps one for each appointment on the clothesline or in the view, so a window that has never been opened still has a prediction ready.'), topic => 'configure') %>
 	<div class="cfg-row">
 		<label><b>Texture</b></label>
 		<% my $current_texture = $active_theme
@@ -285,7 +294,7 @@
 			<% } %>
 		</select>
 	</div>
-	<p class="cfg-note"><%= &subs::ui('A theme carries its own icon set, cursor and material. Follow theme uses those; another choice overrides them for this machine while the theme is active. With no theme active, the choices here are the desk\'s own.') %></p>
+	<%== &subs::help_note(&subs::ui('A theme carries its own icon set, cursor and material. Follow theme uses those; another choice overrides them for this machine while the theme is active. With no theme active, the choices here are the desk\'s own.'), topic => 'configure') %>
 	<div class="cfg-row">
 		<label><b>Appointment Colours</b></label>
 		<button id="appt_colour_update" class="hover">Re-theme appointments</button>
@@ -307,7 +316,7 @@
 <details class="cfg-acc" data-acc="misc-themes" open>
 	<summary><%= &subs::lang('configure.themes') %></summary>
 <div class="misc_section cfg-card" id="theme_gallery_card">
-	<p class="cfg-note"><%= &subs::ui('A theme dresses the whole desktop: its colours, its icon set, its material, its face and its corner. Pick one for this machine, or save one of your own; an appointment can then wear it while it runs.') %></p>
+	<%== &subs::help_note(&subs::ui('A theme dresses the whole desktop: its colours, its icon set, its material, its face and its corner. Pick one for this machine, or save one of your own; an appointment can then wear it while it runs.'), topic => 'configure') %>
 	<div class="theme_gallery">
 		<div class="theme_card<% if (!length $current_theme) { %> selected<% } %>" theme_slug="" role="button" tabindex="0">
 			<span class="theme_swatches">
@@ -616,7 +625,7 @@
 				<% } %>
 			</select>
 		</div>
-		<p class="cfg-note">The drive this machine archives to, out of the folders in config.json. Blank means it is not an archive. Sealed snapshots are copied to a Backups folder on that drive; Controllers -> Storage sets how much of the card they may use.</p>
+		<%== &subs::help_note(&subs::ui('The drive this machine archives to, out of the folders in config.json. Blank means it is not an archive. Sealed snapshots are copied to a Backups folder on that drive; Controllers -> Storage sets how much of the card they may use.'), topic => 'configure') %>
 		</details>
 
 		<%# A board with a small disk keeps the row and not the bytes: the file is
@@ -629,15 +638,17 @@
 		<% $fod_mark = ($fod_mark =~ /^\s*(\d{1,3})\s*$/) ? $1 : 80; %>
 		<details class="cfg-acc cfg-acc-sub" data-acc="misc-<%= &subs::html_name($dt) %>-files-on-demand">
 			<summary><%= &subs::ui('Files on demand') %></summary>
+			<%== &subs::help_note([
+				&subs::ui('A file an appointment names is not copied here when records sync; it is fetched the first time you open it, from the server first and then the other machines. The record keeps its reference, so nothing is lost. A controller starts with this on.'),
+				&subs::ui('When the disk holding your files passes this much full, the copies this machine fetched are removed again, longest-unread first, until it is ten points under. Files written here are never removed. 50 to 95; 80 by default.'),
+			], topic => 'configure') %>
 			<div class="cfg-row">
 				<label><input type="checkbox" class="misc_setting" data-reading="configure.misc.<%= &subs::html_name($dt) %>.files_on_demand" setting="files_on_demand" device="<%= $dt %>"<% if ($fod_on) { %> checked<% } %>> <b><%= &subs::ui('Keep only the files I open') %></b></label>
 			</div>
-			<p class="cfg-note"><%= &subs::ui('A file an appointment names is not copied here when records sync; it is fetched the first time you open it, from the server first and then the other machines. The record keeps its reference, so nothing is lost. A controller starts with this on.') %></p>
 			<div class="cfg-row">
 				<label><b><%= &subs::ui('Remove those copies past') %></b></label>
 				<input type="number" min="50" max="95" step="1" class="misc_setting" data-reading="configure.misc.<%= &subs::html_name($dt) %>.files_cache_full_percent" setting="files_cache_full_percent" device="<%= $dt %>" value="<%= $fod_mark %>"> %
 			</div>
-			<p class="cfg-note"><%= &subs::ui('When the disk holding your files passes this much full, the copies this machine fetched are removed again, longest-unread first, until it is ten points under. Files written here are never removed. 50 to 95; 80 by default.') %></p>
 		</details>
 
 		<details class="cfg-acc cfg-acc-sub" data-acc="misc-<%= &subs::html_name($dt) %>-colours">

@@ -12,9 +12,12 @@
 		: &subs::ui('No frames recorded yet.');
 	$status .= ' · ' . &subs::ui('this handheld reads live radar; a computer keeps the archive') unless $state->{'recorder'};
 %>
-<p class="cfg-note"><%= &subs::ui('The Weather app\'s Radar tab keeps a day of past radar by recording a five-by-five tile window around the home plate every ten minutes. RainViewer only publishes the last two hours, so this archive is what makes the longer slider possible. The model rain forecast is Open-Meteo\'s hourly grid, drawn as a heat field rather than radar imagery. Recording runs on computers and servers; a phone reads its own live two hours and the model forecast.') %></p>
 <div class="cfg-card">
 	<h3 style="margin-top:0;"><%= &subs::ui('Weather radar') %></h3>
+	<%== &subs::help_note([
+		&subs::ui('The Weather app\'s Radar tab keeps a day of past radar by recording a five-by-five tile window around the home plate every ten minutes. RainViewer only publishes the last two hours, so this archive is what makes the longer slider possible. The model rain forecast is Open-Meteo\'s hourly grid, drawn as a heat field rather than radar imagery. Recording runs on computers and servers; a phone reads its own live two hours and the model forecast.'),
+		&subs::ui('The five-by-five window at zoom seven covers roughly a thousand kilometres around the home plate; panning beyond it shows the live two hours only. Tiles are kept under public/radar and pruned after the hours above.'),
+	], topic => 'weather') %>
 	<div class="cfg-row">
 		<label><%= &subs::ui('Record radar history') %></label>
 		<input type="checkbox" class="weather_setting" data-reading="configure.weather.radar_record" app="weather" setting="radar_record"<% if ($record ne 'off') { %> checked<% } %>>
@@ -49,5 +52,4 @@
 	<div class="cfg-row">
 		<span id="weather_radar_setting_status" class="cfg-note" style="margin:0;"></span>
 	</div>
-	<p class="cfg-note"><%= &subs::ui('The five-by-five window at zoom seven covers roughly a thousand kilometres around the home plate; panning beyond it shows the live two hours only. Tiles are kept under public/radar and pruned after the hours above.') %></p>
 </div>

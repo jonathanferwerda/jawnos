@@ -122,7 +122,7 @@
 		<% if ($d->{'self'}) { %>
 				<div class="cfg-card" hint="Batch groups">
 					<h4 class="utility_machine_name" hint="Batch pools"><%= &subs::ui('Batch pools') %> — <%= &subs::html_text($d->{'name'}) %></h4>
-					<p class="cfg-note"><%= &subs::ui('Drop a job into a pool and it runs on that pool\'s pace, so the whole pool wakes together and the device naps between. A job outside every pool keeps its own interval, further down.') %></p>
+					<%== &subs::help_note(&subs::ui('Drop a job into a pool and it runs on that pool\'s pace, so the whole pool wakes together and the device naps between. A job outside every pool keeps its own interval, further down.'), topic => 'configure') %>
 					<%= include 'configure/utility_pools', device => $key, row => $controls->{$key} %>
 				</div>
 		<% } else { %>
@@ -140,7 +140,7 @@
 		<summary hint="Crew"><%= &subs::ui('Crew') %></summary>
 		<div class="cfg-card" id="crew_self">
 			<h4 class="utility_machine_name" hint="This machine"><%= &subs::ui('This machine') %> — <%= $crew_abilities->{'hostname'} || &subs::ui('unknown') %></h4>
-			<p class="cfg-note"><%= &subs::ui('What this machine contributes to the house. The Crew places a job on a machine that can run it, so a device never calls a model it does not hold or cannot pay for.') %></p>
+			<%== &subs::help_note(&subs::ui('What this machine contributes to the house. The Crew places a job on a machine that can run it, so a device never calls a model it does not hold or cannot pay for.'), topic => 'configure') %>
 			<div class="crew_chips">
 				<span class="crew_chip" data-reading="crew.cores" hint="Processor cores"><%= &subs::ui('Cores') %>: <%= $crew_abilities->{'cores'} || '?' %></span>
 				<span class="crew_chip" data-reading="crew.load" hint="One-minute load average"><%= &subs::ui('Load') %>: <%= defined $crew_abilities->{'load1'} ? sprintf('%.2f', $crew_abilities->{'load1'}) : '?' %></span>

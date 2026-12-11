@@ -28,9 +28,7 @@
 		return $name eq 'me' ? &subs::lang('configure.qa_this_machine') : $name;
 	};
 %>
-	<p class="cfg-note"><%= &subs::ui('The QA suite runs once a night from one machine: per-route checks, the database contracts and the regression tests, all in a fenced copy of the house. Choose the machine here. Only a computer or a server is offered, because the suite needs a JawnOS checkout, perl and prove, and a private namespace to run in. The choice is a house setting, so every machine reads the same answer: the nightly timer on each machine asks this panel\'s setting whether that machine is the chosen one and skips its run when it is not. With no choice, each machine keeps the local fallback and runs its own suite. Choose Off to stop the whole nightly system - the QA suite, the UX loop and the coding night - on every machine; nothing is deleted and the times are kept for when you turn it back on.') %></p>
-	<p class="cfg-note"><%= &subs::ui('Notes per night sets how many of the open JawnOS notes the 06:00 coding night works through, one at a time, and is also the default for the 05:30 UX loop. Pick 1 to 25; the default is 3. It is a house setting, so every machine reads the same number.') %></p>
-	<p class="cfg-note"><%= &subs::ui('What the coding night works on chooses the sources it draws from. Notes are the open JawnOS notes. UX findings are the notes the newest 05:30 UX run handed over in its nightly queue. Security findings are the new high findings in the nightly security audit; the night works at most three of them. Installer gaps are the packages the installer check reports missing upstream; it works at most three. A report item has no note to close - the next report is what says whether it is still there. Choose at least one source.') %></p>
+	<%== &subs::help_note([ &subs::ui('The QA suite runs once a night from one machine: per-route checks, the database contracts and the regression tests, all in a fenced copy of the house. Choose the machine here. Only a computer or a server is offered, because the suite needs a JawnOS checkout, perl and prove, and a private namespace to run in. The choice is a house setting, so every machine reads the same answer: the nightly timer on each machine asks this panel\'s setting whether that machine is the chosen one and skips its run when it is not. With no choice, each machine keeps the local fallback and runs its own suite. Choose Off to stop the whole nightly system - the QA suite, the UX loop and the coding night - on every machine; nothing is deleted and the times are kept for when you turn it back on.'), &subs::ui('Notes per night sets how many of the open JawnOS notes the 06:00 coding night works through, one at a time, and is also the default for the 05:30 UX loop. Pick 1 to 25; the default is 3. It is a house setting, so every machine reads the same number.'), &subs::ui('What the coding night works on chooses the sources it draws from. Notes are the open JawnOS notes. UX findings are the notes the newest 05:30 UX run handed over in its nightly queue. Security findings are the new high findings in the nightly security audit; the night works at most three of them. Installer gaps are the packages the installer check reports missing upstream; it works at most three. A report item has no note to close - the next report is what says whether it is still there. Choose at least one source.') ], topic => 'configure') %>
 <div class="cfg-card">
 	<h3 style="margin-top:0;"><%= &subs::lang('configure.qa_nightly') %></h3>
 	<div class="cfg-row">
@@ -68,12 +66,7 @@
 		<label style="display:block;"><input type="checkbox" id="qa_warden_report" <% unless (defined $qa_warden_report && $qa_warden_report eq 'off') { %>checked="checked"<% } %>> <%= &subs::ui('Report warden results in the Handbook') %></label>
 		<span id="qa_warden_report_status" class="cfg-note" style="margin:0 0 0 8px;"></span>
 	</div>
-	<p class="cfg-note" style="margin:6px 0 0;">
-		<%= &subs::ui('The land warden rescues refused tickets the coordinator leaves; ticked, it files one Handbook note when a ticket needs a person - a conflict, a red suite, a timeout or a missing commit.') %>
-	</p>
-	<p class="cfg-note" style="margin:6px 0 0;">
-		<%= &subs::ui('The nightly systemd timer reads this setting through qa/device_target.pl. The unit must be installed on every machine that might be chosen; the machine that is not chosen skips its run, and the chosen one runs it. The weekly artefact build stays wherever its toolchain is (mkosi, qemu, a full JDK) - it does not follow this choice.') %>
-	</p>
+	<%== &subs::help_note([ &subs::ui('The land warden rescues refused tickets the coordinator leaves; ticked, it files one Handbook note when a ticket needs a person - a conflict, a red suite, a timeout or a missing commit.'), &subs::ui('The nightly systemd timer reads this setting through qa/device_target.pl. The unit must be installed on every machine that might be chosen; the machine that is not chosen skips its run, and the chosen one runs it. The weekly artefact build stays wherever its toolchain is (mkosi, qemu, a full JDK) - it does not follow this choice.') ], topic => 'configure') %>
 </div>
 <div class="cfg-card">
 	<h3 style="margin-top:0;"><%= &subs::lang('configure.qa_schedule') %></h3>
@@ -102,18 +95,14 @@
 		<button type="button" id="qa_schedule_save" class="button"><%= &subs::lang('configure.qa_save_times') %></button>
 		<span id="qa_schedule_status" class="cfg-note" style="margin:0 0 0 8px;white-space:pre-wrap;"></span>
 	</div>
-	<p class="cfg-note" style="margin:6px 0 0;">
-		<%= &subs::ui('Each run has an HH:MM time and its systemd timer is retimed to match: saving writes a small drop-in beside the unit (50-jawn-schedule.conf), reloads systemd and restarts the timer on the chosen machine, and every run reports whether its timer was retimed, is not installed there, or failed. The line under each field is the schedule the timer actually holds, so a field and the unit cannot drift apart unseen. Run now starts that run on the chosen machine at once, refuses while it is already running, and shows the job state until it finishes. The drop-in, the reload and the start are root work: that machine needs passwordless sudo for install and systemctl, and the timer units installed under /etc/systemd/system.') %>
-	</p>
+	<%== &subs::help_note(&subs::ui('Each run has an HH:MM time and its systemd timer is retimed to match: saving writes a small drop-in beside the unit (50-jawn-schedule.conf), reloads systemd and restarts the timer on the chosen machine, and every run reports whether its timer was retimed, is not installed there, or failed. The line under each field is the schedule the timer actually holds, so a field and the unit cannot drift apart unseen. Run now starts that run on the chosen machine at once, refuses while it is already running, and shows the job state until it finishes. The drop-in, the reload and the start are root work: that machine needs passwordless sudo for install and systemctl, and the timer units installed under /etc/systemd/system.'), topic => 'configure') %>
 </div>
 <div class="cfg-card" id="release_schedule_card">
 	<div class="cfg-row" style="justify-content:space-between;">
 		<h3 style="margin:0;"><%= &subs::ui('Release schedule') %></h3>
 		<span id="release_schedule_holds" class="cfg-note" style="margin:0;"></span>
 	</div>
-	<p class="cfg-note" style="margin:6px 0 8px;">
-		<%= &subs::ui('When the landing queue promotes working to main. The timer ships weekly; pick a cadence and a time, or write a phrase such as every third friday of the month. Saving writes a drop-in beside the release timer, reloads systemd and restarts it on this machine, so this needs passwordless sudo and the timer installed under /etc/systemd/system.') %>
-	</p>
+	<%== &subs::help_note(&subs::ui('When the landing queue promotes working to main. The timer ships weekly; pick a cadence and a time, or write a phrase such as every third friday of the month. Saving writes a drop-in beside the release timer, reloads systemd and restarts it on this machine, so this needs passwordless sudo and the timer installed under /etc/systemd/system.'), topic => 'configure') %>
 	<div class="cfg-row">
 		<label for="release_schedule_select"><%= &subs::ui('Every') %></label>
 		<select id="release_schedule_select">
@@ -139,9 +128,7 @@
 			<button type="button" id="qa_reports_refresh" class="button"><%= &subs::ui('Refresh') %></button>
 		</div>
 	</div>
-	<p class="cfg-note" style="margin:6px 0 8px;">
-		<%= &subs::ui('The last 14 days of QA runs, newest first: the 05:00 suite, the 05:30 UX loop and the 06:00 coding night, the installer check, the security audit and the line count, the weekly build and the emulator run. The line count draws a trend across those runs - a line above the table, with the change since the run before and the average per day, because a skipped night is divided by the days it spans - so the rate of change can be followed from night to night; vendored libraries and generated data are left out of it. The full window-by-window chart of the same count is in Intelligence, on the Cost pill, under Codebase growth. Each drawer says which cadence it was and opens to a table per section - the Perl modules, the Debian and Arch packages, the Android SDK, the build steps, the emulator measurements. A run that found nothing wrong says so; one that stopped early says where. The reports stay on the machine that ran the job, so this list is the same from any machine you open the panel on.') %>
-	</p>
+	<%== &subs::help_note(&subs::ui('The last 14 days of QA runs, newest first: the 05:00 suite, the 05:30 UX loop and the 06:00 coding night, the installer check, the security audit and the line count, the weekly build and the emulator run. The line count draws a trend across those runs - a line above the table, with the change since the run before and the average per day, because a skipped night is divided by the days it spans - so the rate of change can be followed from night to night; vendored libraries and generated data are left out of it. The full window-by-window chart of the same count is in Intelligence, on the Cost pill, under Codebase growth. Each drawer says which cadence it was and opens to a table per section - the Perl modules, the Debian and Arch packages, the Android SDK, the build steps, the emulator measurements. A run that found nothing wrong says so; one that stopped early says where. The reports stay on the machine that ran the job, so this list is the same from any machine you open the panel on.'), topic => 'configure') %>
 	<div id="qa_reports" class="qa_reports"><%= &subs::ui('Loading…') %></div>
 </div>
 <div class="cfg-card">

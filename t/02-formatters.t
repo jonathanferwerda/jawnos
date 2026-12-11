@@ -136,4 +136,27 @@ my $safe_json = &subs::json_encode_for_template({ units => \%symbol_units }, '5.
 is(from_json($safe_json)->{'units'}->{"\x{141}"}, 'LTC', 'the ordinary encoder path also keeps wide keys');
 is(&subs::json_chars({ k => "\x{20AC}" }), '{"k":"€"}', 'json_chars still hands the template characters');
 
+# ---------------------------------------------------------------- help_note
+# An icon-only disclosure for the prose that used to sit open in a panel: a
+# native <details>, one <p> per paragraph, and a F1 topic when one is named.
+my $note = &subs::help_note("A thing worth knowing", hint => 'More');
+like($note, qr/^<details class="jawn_help">/, 'a note is a details element');
+like($note, qr/<summary[^>]*hint="More"/, 'the summary carries the hint');
+like($note, qr/jawn_help_icon/, 'the summary wears the set question mark');
+like($note, qr/<div class="jawn_help_body"><p>A thing worth knowing<\/p><\/div>/, 'the text sits in a paragraph');
+unlike($note, qr/ help=/, 'a note with no topic names none');
+
+my $marked = &subs::help_note('A <b>bold</b> claim');
+like($marked, qr/&lt;b&gt;bold&lt;\/b&gt;/, 'plain text is escaped by default');
+
+my $raw = &subs::help_note('A <b>bold</b> claim', html => 1);
+like($raw, qr/<b>bold<\/b>/, 'html => 1 keeps trusted markup');
+
+my $two = &subs::help_note([ 'First', 'Second' ], topic => 'clothesline');
+is(scalar(() = $two =~ /<p>/g), 2, 'an array of paragraphs makes one <p> each');
+like($two, qr/ help="clothesline"/, 'the summary names the topic F1 opens');
+
+my $opened = &subs::help_note('Open at once', open => 1);
+like($opened, qr/^<details class="jawn_help" open>/, 'open starts the note open');
+
 done_testing();

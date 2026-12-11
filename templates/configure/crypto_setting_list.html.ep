@@ -34,7 +34,7 @@
 %>
 <div class="<% if (!$pay_section) { %>cfg <% } %>crypto_panel" style="max-width:none;padding:0;">
 <% unless ($pay_section) { %><h2>Crypto</h2><% } %>
-	<p class="cfg-note">A wallet is an account that holds a coin. JawnOS keeps its public address and reads what it holds at the shared rate — it never holds a key, cannot spend, and will refuse anything that looks like a seed phrase. Every conversion in the app (including a currency measure typed as <b>x USD to CAD</b>) reads the same live snapshot below.</p>
+	<%== &subs::help_note('A wallet is an account that holds a coin. JawnOS keeps its public address and reads what it holds at the shared rate — it never holds a key, cannot spend, and will refuse anything that looks like a seed phrase. Every conversion in the app (including a currency measure typed as <b>x USD to CAD</b>) reads the same live snapshot below.', html => 1, topic => 'configure') %>
 
 	<div class="cfg-card">
 		<div class="cfg-row">
@@ -66,7 +66,7 @@
 	</div>
 
 	<h3>Assets</h3>
-	<p class="cfg-note">Only ticked coins appear when a wallet or a transaction picks one. Bitcoin, Ethereum and the two stable units are on by default.</p>
+	<%== &subs::help_note(&subs::ui('Only ticked coins appear when a wallet or a transaction picks one. Bitcoin, Ethereum and the two stable units are on by default.'), topic => 'configure') %>
 	<div class="cfg-card">
 		<% foreach my $a ( @{$assets} ) { %>
 			<div class="cfg-row">
@@ -77,7 +77,7 @@
 	</div>
 
 	<h3>Rates</h3>
-	<p class="cfg-note">One public, keyless call gives every fiat code and every coin. The house's reporting currency is <b><%= $base %></b>; the loop refreshes every half hour. The request goes to Coinbase, which sees this machine's address; nothing about your wallets is sent.</p>
+	<%== &subs::help_note('One public, keyless call gives every fiat code and every coin. The house\'s reporting currency is <b>' . &subs::html_text($base) . '</b>; the loop refreshes every half hour. The request goes to Coinbase, which sees this machine\'s address; nothing about your wallets is sent.', html => 1, topic => 'configure') %>
 	<div class="cfg-card">
 		<div class="cfg-scroll" style="max-height:320px;overflow:auto;">
 			<table>
@@ -129,18 +129,17 @@
 				</tbody>
 			</table>
 		</div>
-		<p class="cfg-note">The two money columns are the same holding seen two ways: Cost is the money recorded when it arrived, Market is the native amount at today's rate.</p>
-		<p class="cfg-note"><b>Addresses</b> shows whether the wallet issues a fresh address for every invoice (it has an account xpub) or keeps the one saved address. An xpub is public: it derives addresses and cannot spend. The address column is the fallback, used when no invoice address has been issued yet.</p>
+		<%== &subs::help_note([ 'The two money columns are the same holding seen two ways: Cost is the money recorded when it arrived, Market is the native amount at today\'s rate.', '<b>Addresses</b> shows whether the wallet issues a fresh address for every invoice (it has an account xpub) or keeps the one saved address. An xpub is public: it derives addresses and cannot spend. The address column is the fallback, used when no invoice address has been issued yet.' ], html => 1, topic => 'configure') %>
 	<% } else { %>
 		<p class="cfg-note">No wallets yet. Make an app an <b>account</b> in the App tab, turn on <b>Payment Type</b> and set it to <b>crypto</b> — the wallet fields appear on that app's card.</p>
 	<% } %>
 	<div class="cfg-actions">
-		<span class="cfg-note" style="margin:0;">A wallet is an ordinary account: make or edit one in the App tab (Part of Speech = account, Payment Type = crypto), and its card holds the address. It records transactions, transfers and statements like any other account.</span>
+		<%== &subs::help_note(&subs::ui('A wallet is an ordinary account: make or edit one in the App tab (Part of Speech = account, Payment Type = crypto), and its card holds the address. It records transactions, transfers and statements like any other account.'), topic => 'configure') %>
 	</div>
 
 	<details class="cfg-details" style="margin-top:14px;">
 		<summary>Make a payment proof</summary>
-		<p class="cfg-note">Sign a statement of what this house sent, naming the seller's crest. The seller's crypto panel shows their crest uuid; paste it here, or paste their CREST1Z code. The seller verifies and countersigns the same bytes.</p>
+		<%== &subs::help_note(&subs::ui('Sign a statement of what this house sent, naming the seller\'s crest. The seller\'s crypto panel shows their crest uuid; paste it here, or paste their CREST1Z code. The seller verifies and countersigns the same bytes.'), topic => 'configure') %>
 		<div class="cfg-grid">
 			<div class="cfg-row"><label>Seller crest</label><input id="crypto_proof_payee" placeholder="crest uuid or CREST1Z:…" autocomplete="off" spellcheck="false" style="width:100%;"></div>
 			<div class="cfg-row"><label>Invoice ref</label><input id="crypto_proof_ref" placeholder="2026-21-2026-3abc" style="width:100%;"></div>

@@ -15,7 +15,7 @@
 %>
 <div class="away_keep">
 	<h4><%= &subs::ui('Keep running while away') %></h4>
-	<p class="cfg-note"><%= &subs::ui('A kept budget keeps counting, a kept routine still runs, and a kept notice still speaks while the house is away.') %></p>
+	<%== &subs::help_note(&subs::ui('A kept budget keeps counting, a kept routine still runs, and a kept notice still speaks while the house is away.'), topic => 'configure') %>
 	<div class="away_keep_groups">
 		<div class="away_keep_group">
 			<b><%= &subs::ui('Budgets') %></b>

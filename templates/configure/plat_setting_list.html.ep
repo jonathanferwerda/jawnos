@@ -110,7 +110,7 @@
 
 	<details class="cfg-acc" data-acc="plat-ai" open>
 		<summary><%= &subs::lang('configure.agent_models') %></summary>
-	<p class="cfg-note">Which model each assistant uses. Each list offers only models that fit the role, and marks whether a model is free or paid. The language agents — the Help guide, Evaluation, Vision, the Pen and Coding — each carry a Thinking choice beside their model: none lets it answer as it always has, and low/high/max ask it to reason longer first; a model that ignores the hint simply answers as before. Image generation and image editing have no such knob.</p>
+	<%== &subs::help_note('Which model each assistant uses. Each list offers only models that fit the role, and marks whether a model is free or paid. The language agents — the Help guide, Evaluation, Vision, the Pen and Coding — each carry a Thinking choice beside their model: none lets it answer as it always has, and low/high/max ask it to reason longer first; a model that ignores the hint simply answers as before. Image generation and image editing have no such knob.', topic => 'configure') %>
 	<% if (@down) { %>
 		<p class="cfg-note">Out of credit just now, so their paid models are hidden:
 			<% foreach my $b ( @down ) { %><span style="white-space:nowrap;"><b><%= $b %></b> <button class="ai_avail_clear" bucket="<%= $b %>" style="font-size:11px;">Clear</button></span> <% } %>
@@ -357,12 +357,12 @@
 			</label>
 		<% } %>
 		</div>
-		<p class="cfg-note"><%= &subs::ui('These switches belong to this machine alone: off stops a role asking for its Thinking level here, while every other machine keeps the level chosen above. Image, audio and video generation never reason, so they are not listed.') %></p>
+		<%== &subs::help_note(&subs::ui('These switches belong to this machine alone: off stops a role asking for its Thinking level here, while every other machine keeps the level chosen above. Image, audio and video generation never reason, so they are not listed.'), topic => 'configure') %>
 	</details>
 
 	<details class="cfg-acc" data-acc="plat-self-healing">
 		<summary><%= &subs::lang('configure.self_healing') %></summary>
-	<p class="cfg-note">With a Coding model set, the tree's own error output is watched (the live console stream, seeded from the supervisor's log after a master restart, and manager.log). Each new error appears in the IDE's coding panel with a fix the Coding agent proposes; nothing is written until you press Apply there. Tick Apply automatically and each proposal is written, checked (perl -c, with a rollback if it fails) and shipped at once - a file with uncommitted work stands down and waits for you, and the day's token budget still applies. Tick Watch the Guide and the Guide's own saved conversations are read the same way: a turn that went nowhere - a thing not found, a command that could not run, a closing line that says so - is staged for the Coding agent to adjust the Guide's training itself (its rules and verbs). Fixed so far, under the tick, is the record: press review to read every error that has been fixed and shipped. Tick Watch records and the appointments table is audited on the same principle: the fixed audit finds a session that one stop press closed along with others, a row written twice, and an open session run far past its app's length, and stages each finding here for review - nothing is written until you Apply. Only two rows that are the same event written twice are ever applied for you (they are provably one event); a sweep or a long-open session is a judgement call, because a real appointment can be surprisingly long, so each finding waits for you - and you can put any finding to the Coding agent to read before you decide. "Leave this app alone" silences an app you know runs long. The window is how far back it looks (0 is all time).</p>
+	<%== &subs::help_note('With a Coding model set, the tree\'s own error output is watched (the live console stream, seeded from the supervisor\'s log after a master restart, and manager.log). Each new error appears in the IDE\'s coding panel with a fix the Coding agent proposes; nothing is written until you press Apply there. Tick Apply automatically and each proposal is written, checked (perl -c, with a rollback if it fails) and shipped at once - a file with uncommitted work stands down and waits for you, and the day\'s token budget still applies. Tick Watch the Guide and the Guide\'s own saved conversations are read the same way: a turn that went nowhere - a thing not found, a command that could not run, a closing line that says so - is staged for the Coding agent to adjust the Guide\'s training itself (its rules and verbs). Fixed so far, under the tick, is the record: press review to read every error that has been fixed and shipped. Tick Watch records and the appointments table is audited on the same principle: the fixed audit finds a session that one stop press closed along with others, a row written twice, and an open session run far past its app\'s length, and stages each finding here for review - nothing is written until you Apply. Only two rows that are the same event written twice are ever applied for you (they are provably one event); a sweep or a long-open session is a judgement call, because a real appointment can be surprisingly long, so each finding waits for you - and you can put any finding to the Coding agent to read before you decide. "Leave this app alone" silences an app you know runs long. The window is how far back it looks (0 is all time).', topic => 'configure') %>
 	<div class="cfg-card">
 		<div class="cfg-row">
 			<label>Watch errors</label>
@@ -414,7 +414,7 @@
 			<% my $rec_auto = (&subs::setting_grabber({ app => 'mail', setting => 'records_watch_auto' }) // ''); %>
 			<input type="checkbox" class="configure_input" data-reading="configure.plat.records_watch_auto" app="mail" setting="records_watch_auto" <% if ($rec_auto eq 'on') { %>checked<% } %>>
 		</div>
-		<p class="cfg-note">Automatic apply writes only exact duplicates (the same event written twice on the mesh). A sweep or a long-open session always waits for you to review, so a genuinely long appointment is never repaired behind your back.</p>
+		<%== &subs::help_note('Automatic apply writes only exact duplicates (the same event written twice on the mesh). A sweep or a long-open session always waits for you to review, so a genuinely long appointment is never repaired behind your back.', topic => 'configure') %>
 		<div class="cfg-row">
 			<label>Findings waiting</label>
 			<%
@@ -444,7 +444,7 @@
 
 	<details class="cfg-acc" data-acc="plat-providers">
 		<summary><%= &subs::lang('configure.provider_access') %></summary>
-	<p class="cfg-note">Keys and accounts for each provider. Secrets are stored encrypted: a key that is already set shows “••• set” — leave it alone to keep it, or type a new value to replace it.</p>
+	<%== &subs::help_note('Keys and accounts for each provider. Secrets are stored encrypted: a key that is already set shows “••• set” — leave it alone to keep it, or type a new value to replace it.', topic => 'configure') %>
 	<% foreach my $p ( @{$providers} ) { %>
 		<% my $set_up = scalar( grep { my $v = $key_values->{$_->[0]}; defined $v && length $v } @{ $p->{'keys'} } ); %>
 		<div class="cfg-card">
@@ -475,7 +475,7 @@
 			<% if (($p->{'id'} || '') eq 'ollama') { %>
 			<div class="cfg-row" style="display:block;border-top:1px solid var(--line);margin-top:10px;padding-top:8px;">
 				<h4 style="margin:0 0 4px;"><%= &subs::ui('Ollama cloud models') %></h4>
-				<p class="cfg-note" style="margin:0 0 6px;"><%= &subs::ui('Cloud models run on Ollama\'s servers and use the API key above. A device needs no Ollama install to use them; add one here and it joins the Ollama Cloud group in every model picker.') %></p>
+				<%== &subs::help_note(&subs::ui('Cloud models run on Ollama\'s servers and use the API key above. A device needs no Ollama install to use them; add one here and it joins the Ollama Cloud group in every model picker.'), topic => 'configure') %>
 				<div class="cfg-row">
 					<label><%= &subs::ui('Available from Ollama') %></label>
 					<span class="cfg-inline">
@@ -498,7 +498,7 @@
 			<% } %>
 		</div>
 	<% } %>
-	<p class="cfg-note">Ollama and Cloudflare model lists are read from each service when this panel opens; the other providers' lists are built in. Models are addressed as <code>provider:model</code> — a bare name goes to Ollama, and <code>@cf/…</code> to Cloudflare. The lists only offer providers that can answer: a key entered (and an account not out of credit), or a local Ollama that is running.</p>
+	<%== &subs::help_note('Ollama and Cloudflare model lists are read from each service when this panel opens; the other providers\' lists are built in. Models are addressed as <code>provider:model</code> — a bare name goes to Ollama, and <code>@cf/…</code> to Cloudflare. The lists only offer providers that can answer: a key entered (and an account not out of credit), or a local Ollama that is running.', html => 1, topic => 'configure') %>
 	</details>
 
 	<p class="cfg-note"><%= &subs::ui('Guide rules and runtime commands are managed in Intelligence, on the Rules pill.') %></p>

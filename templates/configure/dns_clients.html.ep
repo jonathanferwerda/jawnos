@@ -28,10 +28,10 @@
 	$system_timer = ($system_timer eq 'active') ? 1 : 0;
 	my %pname = map { $_->{'id'} => $_->{'label'} } @{$providers};
 %>
-<p class="cfg-note">A wildcard certificate (<b>*.<%= length($house) ? $house : 'example.com' %></b>) can only be proved through a DNS TXT record, so the house writes that record and removes it again. No inbound port is opened, so a machine behind NAT can still renew. The token is sealed with the house key and is never shown again after it is saved. On a server that already runs the system <b>certbot-renew.timer</b>, that timer owns the renewal; this page's issuer is for a machine that has none. The certificate lands in <b>server/fullchain.pem</b> and <b>server/privkey.pem</b>, which the dock server already reads.</p>
+<%== &subs::help_note('A wildcard certificate (<b>*.' . &subs::html_text(length($house) ? $house : 'example.com') . '</b>) can only be proved through a DNS TXT record, so the house writes that record and removes it again. No inbound port is opened, so a machine behind NAT can still renew. The token is sealed with the house key and is never shown again after it is saved. On a server that already runs the system <b>certbot-renew.timer</b>, that timer owns the renewal; this page\'s issuer is for a machine that has none. The certificate lands in <b>server/fullchain.pem</b> and <b>server/privkey.pem</b>, which the dock server already reads.', topic => 'configure', html => 1) %>
 <div class="cfg-card">
 	<h3 style="margin-top:0;">Public IP check</h3>
-	<p class="cfg-note">The remote_control panel asks an outside service for this machine's public address, so the Me view can show whether the VPN is carrying its traffic. Pick the service to ask, or None to stop asking and hide the line on every machine and on Me. None still shows a server's own public address when one of its interfaces carries it; a server behind NAT has none to show.</p>
+	<%== &subs::help_note(&subs::ui('The remote_control panel asks an outside service for this machine\'s public address, so the Me view can show whether the VPN is carrying its traffic. Pick the service to ask, or None to stop asking and hide the line on every machine and on Me. None still shows a server\'s own public address when one of its interfaces carries it; a server behind NAT has none to show.'), topic => 'configure') %>
 	<div class="cfg-row">
 		<label>Service</label>
 		<% my $public_ip_choice = &subs::public_ip_check_choice(); %>
@@ -47,7 +47,7 @@
 </div>
 <div class="cfg-card">
 	<h3 style="margin-top:0;">House name</h3>
-	<p class="cfg-note">config.json's <b>domain</b> stays <b><%= $domain %></b> &mdash; it is the loopback the house calls itself on, not a public name. The public side is here: the house domain is the wildcard's zone and the WebAuthn RP ID, and each machine's name must sit under it. A machine reads its own entry, so one machine can name all of them.</p>
+	<%== &subs::help_note('config.json\'s <b>domain</b> stays <b>' . &subs::html_text($domain) . '</b> &mdash; it is the loopback the house calls itself on, not a public name. The public side is here: the house domain is the wildcard\'s zone and the WebAuthn RP ID, and each machine\'s name must sit under it. A machine reads its own entry, so one machine can name all of them.', topic => 'configure', html => 1) %>
 	<div class="cfg-row">
 		<label>House domain</label>
 		<input type="text" id="house_domain_input" data-reading="configure.dns.house_domain" value="<%= $house %>" placeholder="example.com" autocomplete="off" spellcheck="false">
@@ -71,7 +71,7 @@
 			<tr><td><%= $rm->{'hostname'} || $rm->{'fqdn'} || $rsig %></td><td><input type="text" class="device_host_input" data-reading="configure.dns.device.<%= lc($rsig) %>.host" signatorial="<%= $rsig %>" value="<%= $hosts->{$rsig} || '' %>" placeholder="phone.<%= $house %>" autocomplete="off" spellcheck="false"></td></tr>
 		<% } %>
 	</table>
-	<p class="cfg-note" style="margin:0;">Names save when the field loses focus. Leave a field empty to drop that machine's name.</p>
+	<%== &subs::help_note(&subs::ui('Names save when the field loses focus. Leave a field empty to drop that machine\'s name.'), topic => 'configure') %>
 </div>
 <div id="dns_client_list">
 	<% if (!scalar @{$clients}) { %>
@@ -107,10 +107,10 @@
 				</div>
 			<% } %>
 			<% if ($pid eq 'manual') { %>
-				<p class="cfg-note" style="margin:0;">Manual mode writes nothing. An issue run prints the exact TXT record to add, then waits for the person to press Enter. It cannot run from the timer.</p>
+				<%== &subs::help_note(&subs::ui('Manual mode writes nothing. An issue run prints the exact TXT record to add, then waits for the person to press Enter. It cannot run from the timer.'), topic => 'configure') %>
 			<% } %>
 			<% if ($pid eq 'cloudflare') { %>
-				<p class="cfg-note" style="margin:0;">The same Cloudflare token can serve the AI provider (<b>Cloudflare Workers AI</b>) under Plat &rarr; AI. Either direction copies it, sealed.</p>
+				<%== &subs::help_note('The same Cloudflare token can serve the AI provider (<b>Cloudflare Workers AI</b>) under Plat &rarr; AI. Either direction copies it, sealed.', topic => 'configure', html => 1) %>
 			<% } %>
 			<div class="cfg-row" style="flex-wrap:wrap;gap:8px;">
 				<button class="button dns_client_test" uuid="<%= $dc->{'uuid'} %>">Test</button>

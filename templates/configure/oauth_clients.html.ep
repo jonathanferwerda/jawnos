@@ -4,7 +4,7 @@
     nothing but the controller. %>
 <% no warnings 'uninitialized'; %>
 <% my $clients = &subs::oauth_clients(); %>
-<p class="cfg-note">An app registration lets JawnOS sign in to a provider for you &mdash; Outlook, Gmail, and anything else with an OAuth2 endpoint. One registration can serve several mail accounts. For Microsoft, create an app registration in Entra ID, add a <b>Mobile and desktop application</b> platform, and turn on <b>Allow public client flows</b> (no secret is needed); for Google, create an OAuth client of type <b>TVs and Limited Input devices</b> (it needs the secret). Paste the application (client) ID here, then pick this client when you set an account to OAuth2 in the mail settings.</p>
+	<%== &subs::help_note('An app registration lets JawnOS sign in to a provider for you &mdash; Outlook, Gmail, and anything else with an OAuth2 endpoint. One registration can serve several mail accounts. For Microsoft, create an app registration in Entra ID, add a <b>Mobile and desktop application</b> platform, and turn on <b>Allow public client flows</b> (no secret is needed); for Google, create an OAuth client of type <b>TVs and Limited Input devices</b> (it needs the secret). Paste the application (client) ID here, then pick this client when you set an account to OAuth2 in the mail settings.', html => 1, topic => 'configure') %>
 <div id="oauth_client_list">
 	<% if (!scalar @{$clients}) { %>
 		<p class="cfg-note">No clients yet. Press <b>Add client</b>.</p>

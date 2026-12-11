@@ -309,6 +309,44 @@ sub ui {
 	return &language::ui_translate(&language(), $string);
 }
 
+# A help note the person opens where it stands: an icon-only question mark from
+# the selected set, and the prose it names. Native <details>, so keyboard, focus
+# and touch come free; the text stays in the DOM already translated, so a value
+# in it (a measured reach, a domain name) stays live. Nothing is remembered - the
+# note closes on the next render, which is what keeps a settings panel compact.
+#
+#   <%== &subs::help_note(&subs::ui('One paragraph')) %>
+#   <%== &subs::help_note([ &subs::ui('First'), &subs::ui('Second') ], topic => 'clothesline') %>
+#   <%== &subs::help_note('config.json\'s <b>domain</b> is <b>' . &subs::html_text($domain) . '</b>', html => 1) %>
+#
+# `html => 1` takes the markup as trusted (a note that carries <b> or <code> and
+# its own interpolation); the default escapes the text. `topic` names the help
+# entry F1 opens from the note, and `hint` replaces the default "Explain".
+sub help_note {
+	my ($text, %opts) = @_;
+	my @paras = ref $text eq 'ARRAY' ? @$text : ($text);
+	my $body;
+	if ($opts{'html'}) {
+		$body = join '', map { '<p>' . (defined $_ ? $_ : '') . '</p>' } @paras;
+	}
+	else {
+		$body = join '', map { '<p>' . &html_text(defined $_ ? $_ : '') . '</p>' } @paras;
+	}
+	my $icon = &icon_path('question mark', '/images/decipherable/question mark.png');
+	my $hint = (defined $opts{'hint'} && length $opts{'hint'}) ? $opts{'hint'} : &ui('Explain');
+	my $topic = defined $opts{'topic'} ? $opts{'topic'} : '';
+	my $class = (defined $opts{'class'} && length $opts{'class'}) ? ' ' . &html_text($opts{'class'}) : '';
+	my $open = $opts{'open'} ? ' open' : '';
+	return '<details class="jawn_help' . $class . '"' . $open . '>'
+		. '<summary aria-label="' . &html_text($hint) . '"'
+		. ($topic ? ' help="' . &html_text($topic) . '"' : '')
+		. ' hint="' . &html_text($hint) . '">'
+		. '<img class="jawn_help_icon" src="' . &html_text($icon) . '" alt="" aria-hidden="true">'
+		. '</summary>'
+		. '<div class="jawn_help_body">' . $body . '</div>'
+		. '</details>';
+}
+
 sub translation_languages {
 	return &language::translation_languages();
 }

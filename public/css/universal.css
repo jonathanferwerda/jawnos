@@ -1092,3 +1092,26 @@ body.dark_theme[data-texture]:not(:is([data-texture="plain"], [data-texture="rou
 	background-repeat: no-repeat, var(--jawnos-texture-repeat, repeat);
 	background-blend-mode: normal, var(--jawnos-texture-blend, normal);
 }
+
+/* ---- Help notes -----------------------------------------------------------
+   Prose that used to sit open in a panel now lives behind an icon-only question
+   mark: a native <details>, so keyboard, focus and touch come free. The body is
+   hidden until opened, and nothing is remembered between renders. */
+.jawn_help { display: inline; }
+.jawn_help > summary {
+	display: inline-flex; align-items: center; justify-content: center;
+	width: 24px; height: 24px; padding: 4px; box-sizing: border-box;
+	vertical-align: middle; border-radius: 50%; list-style: none; line-height: 0;
+	cursor: var(--jawnos-cursor-pointer, pointer);
+}
+.jawn_help > summary::-webkit-details-marker { display: none; }
+.jawn_help > summary:hover { background: var(--panel-2, rgba(127,127,127,.18)); }
+.jawn_help > summary:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 2px; }
+.jawn_help .jawn_help_icon { width: 16px; height: 16px; object-fit: contain; opacity: .7; }
+.jawn_help[open] .jawn_help_icon { opacity: 1; }
+.jawn_help[open] { display: block; margin: 4px 0 0; }
+.jawn_help_body { display: block; margin: 4px 0 0; }
+.jawn_help_body p { margin: 4px 0; font-size: 12.5px; line-height: 1.45; opacity: .8; }
+.jawn_help_body p:first-child { margin-top: 2px; }
+.jawn_help_body p:last-child { margin-bottom: 2px; }
+@media (prefers-reduced-motion: reduce) { .jawn_help .jawn_help_icon { transition: none; } }

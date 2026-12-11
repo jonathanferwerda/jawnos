@@ -10,7 +10,7 @@
 </style>
 <div class="cfg">
 	<h2>Store</h2>
-	<p class="cfg-note">Your shop's details, kept per device. Change one device's setting, or tick Anchor to copy a change to every device at once.</p>
+	<%== &subs::help_note(&subs::ui('Your shop\'s details, kept per device. Change one device\'s setting, or tick Anchor to copy a change to every device at once.'), topic => 'configure') %>
 
 	<div class="cfg-row">
 		<label>Anchor</label>
@@ -78,7 +78,10 @@
 	<% my $numbering_quote = $numbering->{'series'}->{'quote'} || {}; %>
 	<div class="cfg-card store_numbering_card" id="store_numbering_card">
 		<h3><%= &subs::ui('Document numbers') %></h3>
-		<p class="cfg-note"><%= &subs::ui('Invoices and quotes are numbered from one house series. The hub mints the next number; a device with no network uses the numbers it reserved.') %></p>
+		<%== &subs::help_note([
+			&subs::ui('Invoices and quotes are numbered from one house series. The hub mints the next number; a device with no network uses the numbers it reserved.'),
+			&subs::ui('A number is used once. An offline block can leave gaps when the device never used the whole block.'),
+		], topic => 'configure') %>
 		<div class="cfg-row">
 			<label><%= &subs::ui('Next invoice') %></label>
 			<span id="store_numbering_next_invoice" data-reading="configure.store.next_invoice"><%= $numbering_invoice->{'next_id'} || '\u2014' %></span>
@@ -110,7 +113,7 @@
 				</span>
 			</div>
 		<% } %>
-		<p class="cfg-note"><%= &subs::ui('A number is used once. An offline block can leave gaps when the device never used the whole block.') %></p>
+
 	</div>
 
 	<% foreach my $d ( @gb::device_types ) { %>
@@ -146,7 +149,7 @@
 						<label><%= &subs::ui('Archive open orders after (hours)') %></label>
 						<input type="text" inputmode="numeric" class="me_setting" data-reading="configure.store.<%= &subs::html_name($d) %>.<%= $m %>" device="<%= $d %>" setting="<%= $m %>" value="<%= $store->{$d}->{$m} %>" placeholder="12">
 					</div>
-					<p class="cfg-note"><%= &subs::ui('An order nobody has touched for this long is archived off the register and its table, and the record is kept. Empty means 12 hours.') %></p>
+					<%== &subs::help_note(&subs::ui('An order nobody has touched for this long is archived off the register and its table, and the record is kept. Empty means 12 hours.'), topic => 'configure') %>
 				<% } elsif ($m eq 'doc_notes' || $m eq 'receipt_message' ) { %>
 					<div class="cfg-row">
 						<label><%= &subs::format_name($m) %></label>

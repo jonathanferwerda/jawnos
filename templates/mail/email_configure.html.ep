@@ -212,7 +212,7 @@
 		    mesh and reach the machine that actually receives (the one whose purpose is
 		    server, where clamd answers). The receiver consults them; nothing here scans
 		    on its own. %>
-		<span class="email_scan_config" style="display:block;margin-top:14px;">
+		<div class="email_scan_config" style="display:block;margin-top:14px;">
 			<table style="width:100%;max-width:100%;border:solid;border-width:3px;" class="email_scan_settings">
 				<thead><th colspan="2">Attachment scanning</th></thead>
 				<tbody>
@@ -239,7 +239,7 @@
 					</tr>
 				</tbody>
 			</table>
-			<span class="cfg-note" style="font-size:12px;opacity:.75;">Scanned on the server that receives the mail, with clamd called on demand. Google and Microsoft sign-in and the IMAP settings move here too.</span>
-		</span>
+			<%== &subs::help_note(&subs::ui('Scanned on the server that receives the mail, with clamd called on demand. Google and Microsoft sign-in and the IMAP settings move here too.'), topic => 'email') %>
+		</div>
 	<% } %>
 </div>

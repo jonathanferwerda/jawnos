@@ -16,7 +16,7 @@
 </style>
 <div class="cfg">
 	<h2>Enc</h2>
-	<p class="cfg-note">Restore or merge a database backup, or start a new one. Each backup is an encrypted <code>.enc</code> file.</p>
+	<%== &subs::help_note('Restore or merge a database backup, or start a new one. Each backup is an encrypted <code>.enc</code> file.', html => 1, topic => 'configure') %>
 	<% my $dt = &subs::device_setter(); %>
 	<% my $tiers = &subs::backup_retention_settings(); %>
 	<% my $offsite = &subs::setting_grabber({ app => 'misc', setting => 'backup_offsite' }) || ''; %>
@@ -24,7 +24,7 @@
 
 	<div class="cfg-card">
 		<h3 style="margin-top:0;">Retention</h3>
-		<p class="cfg-note">How many daily, weekly, monthly and yearly snapshots to keep. 0 turns a tier off; the newest snapshot is always kept. The first snapshot of each week, month and year uses the strongest compression.</p>
+		<%== &subs::help_note(&subs::ui('How many daily, weekly, monthly and yearly snapshots to keep. 0 turns a tier off; the newest snapshot is always kept. The first snapshot of each week, month and year uses the strongest compression.'), topic => 'configure') %>
 		<div class="cfg-grid">
 			<div class="cfg-row"><label>Days</label><input type="number" min="0" max="100" step="1" id="backup_days" class="misc_setting" setting="max_backups" device="<%= $dt %>" value="<%= $tiers->{'days'} %>" /></div>
 			<div class="cfg-row"><label>Weeks</label><input type="number" min="0" max="52" step="1" id="backup_weeks" class="misc_setting" setting="backup_weeks" device="<%= $dt %>" value="<%= $tiers->{'weeks'} %>" /></div>
@@ -64,7 +64,7 @@
 
 	<div class="cfg-card">
 		<h3 style="margin-top:0;">Second copy</h3>
-		<p class="cfg-note">A folder on another host or a removable disk. The newest sealed file is copied there after each backup; leave it blank to turn the copy off.</p>
+		<%== &subs::help_note(&subs::ui('A folder on another host or a removable disk. The newest sealed file is copied there after each backup; leave it blank to turn the copy off.'), topic => 'configure') %>
 		<div class="cfg-grid">
 			<div class="cfg-row"><label>Folder</label><input type="text" id="backup_offsite" class="misc_setting" setting="backup_offsite" device="<%= $dt %>" value="<%= $offsite %>" placeholder="/mnt/backup" /></div>
 		</div>
@@ -72,7 +72,7 @@
 
 	<div class="cfg-card">
 		<h3 style="margin-top:0;">Verification</h3>
-		<p class="cfg-note">Once a month the house decrypts the newest and oldest local backups and the newest card copy, then runs the Doctor's integrity check.</p>
+		<%== &subs::help_note(&subs::ui('Once a month the house decrypts the newest and oldest local backups and the newest card copy, then runs the Doctor\'s integrity check.'), topic => 'configure') %>
 		<div id="backup_verify_note"><%= $verify_note %></div>
 		<div class="cfg-actions"><button type="button" id="backup_verify_now">Verify now</button></div>
 	</div>

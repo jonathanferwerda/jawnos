@@ -12,9 +12,9 @@
 			<button type="button" id="landing_queue_refresh" class="button"><%= &subs::ui('Refresh') %></button>
 		</div>
 	</div>
-	<p class="cfg-note" style="margin:6px 0 8px;">
-		<%= &subs::ui('The landing queue on the machine chosen for the nightly QA run, refreshed every thirty seconds; every screen in the house is told when it changes. The queue belongs to that machine\'s checkout, so a worker\'s own checkout has no queue to show.') %>
-	</p>
+	<div style="margin:6px 0 8px;">
+		<%== &subs::help_note(&subs::ui('The landing queue on the machine chosen for the nightly QA run, refreshed every thirty seconds; every screen in the house is told when it changes. The queue belongs to that machine\'s checkout, so a worker\'s own checkout has no queue to show.'), topic => 'configure') %>
+	</div>
 	<div id="landing_queue_counts" class="cfg-note" style="margin:0 0 4px;"></div>
 	<div id="landing_queue_status" class="cfg-note" style="margin:0 0 8px;white-space:pre-wrap;"></div>
 	<div class="cfg-row" style="align-items:flex-start;gap:18px;">

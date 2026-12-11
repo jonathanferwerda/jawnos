@@ -26,7 +26,7 @@
 %>
 <div class="cfg pay_panel" style="max-width:none;padding:0;">
 	<h2>Pay</h2>
-	<p class="cfg-note"><%= &subs::ui('Ways for a customer to pay an invoice from its public page. Stripe, Square and PayPal open the provider\'s own secure checkout for the exact balance and record the payment when the provider confirms it; Interac e-Transfer is read from the notification letters already arriving in the mailbox. Every method records an ordinary income transaction on the account chosen below, so statements and budgets keep working.') %></p>
+	<%== &subs::help_note(&subs::ui('Ways for a customer to pay an invoice from its public page. Stripe, Square and PayPal open the provider\'s own secure checkout for the exact balance and record the payment when the provider confirms it; Interac e-Transfer is read from the notification letters already arriving in the mailbox. Every method records an ordinary income transaction on the account chosen below, so statements and budgets keep working.'), topic => 'configure') %>
 
 	<div class="cfg-card">
 		<div class="cfg-row">
@@ -50,7 +50,7 @@
 	<%= include 'configure/crypto_setting_list', embedded_in_pay => 1 %>
 
 	<h3>Cards and wallets</h3>
-	<p class="cfg-note"><%= &subs::ui('A hosted checkout keeps card data off this machine: the customer types it on the provider\'s page, and JawnOS only learns that the invoice was paid. Use the provider\'s test mode first, then paste the live keys.') %></p>
+	<%== &subs::help_note(&subs::ui('A hosted checkout keeps card data off this machine: the customer types it on the provider\'s page, and JawnOS only learns that the invoice was paid. Use the provider\'s test mode first, then paste the live keys.'), topic => 'configure') %>
 
 	<details class="cfg-acc" data-acc="pay-stripe" open>
 		<summary>Stripe</summary>
@@ -80,7 +80,7 @@
 				<label>Webhook URL</label>
 				<input type="text" readonly value="<%= &subs::pay_webhook_url($c, 'stripe') %>" onclick="this.select();" style="font-family:monospace;font-size:12px;">
 			</div>
-			<p class="cfg-note" style="margin:0;"><%= &subs::ui('In Stripe, add an endpoint for checkout.session.completed and checkout.session.async_payment_succeeded at that address. A webhook is only needed when this house is reachable from the internet; pressing the return page also asks Stripe directly, so a payment is still recorded without one.') %></p>
+			<%== &subs::help_note(&subs::ui('In Stripe, add an endpoint for checkout.session.completed and checkout.session.async_payment_succeeded at that address. A webhook is only needed when this house is reachable from the internet; pressing the return page also asks Stripe directly, so a payment is still recorded without one.'), topic => 'configure') %>
 			<div class="cfg-actions">
 				<button type="button" class="pay_test" provider="stripe">Test keys</button>
 				<span class="pay_test_status cfg-note" provider="stripe" style="margin:0;"></span>
@@ -191,7 +191,7 @@
 	</details>
 
 	<h3>Interac e-Transfer</h3>
-	<p class="cfg-note"><%= &subs::ui('No consumer bank offers an e-Transfer API, so JawnOS chooses the honest path: it reads the notification letters that already arrive in the mailbox. Autodeposit is the one that settles without a person answering a security question; with a question, the seller must deposit it by hand and then record it here or in the invoice. A bank or payment service that can forward the same facts can post them to the address below instead.') %></p>
+	<%== &subs::help_note(&subs::ui('No consumer bank offers an e-Transfer API, so JawnOS chooses the honest path: it reads the notification letters that already arrive in the mailbox. Autodeposit is the one that settles without a person answering a security question; with a question, the seller must deposit it by hand and then record it here or in the invoice. A bank or payment service that can forward the same facts can post them to the address below instead.'), topic => 'configure') %>
 	<div class="cfg-card">
 		<div class="cfg-row">
 			<label>Interac e-Transfer</label>
@@ -239,7 +239,7 @@
 			<input type="text" readonly value="<%= $pay_base_url %>/pay/interac/hook?token=<%= &subs::pay_interac_token() %>" onclick="this.select();" style="font-family:monospace;font-size:12px;word-break:break-all;">
 			<button type="button" id="pay_interac_token_new">New token</button>
 		</div>
-		<p class="cfg-note" style="margin:0;"><%= &subs::ui('A service that can see the notification can POST JSON with amount, currency, sender, reference, memo, deposited and (optionally) invoice to that address. The token is this house\'s own; treat the URL as a password.') %></p>
+		<%== &subs::help_note(&subs::ui('A service that can see the notification can POST JSON with amount, currency, sender, reference, memo, deposited and (optionally) invoice to that address. The token is this house\'s own; treat the URL as a password.'), topic => 'configure') %>
 		<div class="cfg-actions">
 			<button type="button" class="pay_test" provider="interac">Check</button>
 			<button type="button" id="pay_interac_scan">Read the inbox now</button>
@@ -280,6 +280,6 @@
 				</tbody>
 			</table>
 		</div>
-		<p class="cfg-note"><%= &subs::ui('Record books the money against the chosen invoice and hides the notification. Ignore hides it without recording; the letter stays in the mailbox.') %></p>
+		<%== &subs::help_note(&subs::ui('Record books the money against the chosen invoice and hides the notification. Ignore hides it without recording; the letter stays in the mailbox.'), topic => 'configure') %>
 	<% } %>
 </div>

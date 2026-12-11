@@ -23,7 +23,7 @@
 </style>
 <div class="cfg">
 	<h2>Me</h2>
-	<p class="cfg-note">Your personal details, kept per device. Change one device's setting, or tick Anchor to copy a change to every device at once.</p>
+	<%== &subs::help_note(&subs::ui('Your personal details, kept per device. Change one device\'s setting, or tick Anchor to copy a change to every device at once.'), topic => 'configure') %>
 
 	<div class="cfg-row">
 		<label>Anchor</label>
@@ -36,7 +36,7 @@
 	<% my $tax_catalog = &subs::tax_catalog(); %>
 	<div class="cfg-card tax_catalog_card" id="me_tax_card">
 		<h3><%= &subs::ui('Taxes') %></h3>
-		<p class="cfg-note"><%= &subs::ui('The tax list for the whole house. A rate is a percent, so 13 means 13%. Until you save, it suggests common rates for the home currency.') %></p>
+		<%== &subs::help_note(&subs::ui('The tax list for the whole house. A rate is a percent, so 13 means 13%. Until you save, it suggests common rates for the home currency.'), topic => 'configure') %>
 		<div class="tax_catalog_rows">
 			<% foreach my $tax ( @{$tax_catalog} ) { %>
 				<% my $rate_text = $tax->{'rate'} // ''; $rate_text =~ s/0+$// if $rate_text =~ /\./; $rate_text =~ s/\.$//; %>
@@ -75,7 +75,7 @@
 	<% my $week = sprintf('%04d-%02d-%02d', $week_l[5] + 1900, $week_l[4] + 1, $week_l[3]); %>
 	<div class="cfg-card" id="me_away_card">
 		<h3><%= &subs::ui('Away') %></h3>
-		<p class="cfg-note"><%= &subs::ui('A vacation, a trip or a stay away from the house. Budgets are read against the time you were here; routines and non-urgent notices wait.') %></p>
+		<%== &subs::help_note(&subs::ui('A vacation, a trip or a stay away from the house. Budgets are read against the time you were here; routines and non-urgent notices wait.'), topic => 'configure') %>
 		<div class="cfg-row" id="me_away_detect">
 			<label><input type="checkbox" class="away_detect"<% if ($auto->{'detect'}) { %> checked<% } %>> <%= &subs::ui('Detect quiet periods') %></label>
 			<span><%= &subs::ui('after') %> <input type="number" class="away_after_hours" data-reading="configure.me.away_after_hours" min="1" max="720" step="1" value="<%= $auto_hours %>"> <%= &subs::ui('hours') %></span>
@@ -175,8 +175,7 @@
 				<button type="button" class="presence_save"><%= &subs::ui('Save') %></button>
 				<span class="presence_status" aria-live="polite"></span>
 			</div>
-			<p class="cfg-note"><%= &subs::ui('A learned IR remote is sent at a slightly different time each evening while an away period is active.') %>
-				<%= &subs::ui('It runs on the machine where you save this card; a controller leaves it to the server.') %></p>
+			<%== &subs::help_note(&subs::ui('A learned IR remote is sent at a slightly different time each evening while an away period is active.') . ' ' . &subs::ui('It runs on the machine where you save this card; a controller leaves it to the server.'), topic => 'configure') %>
 		</div>
 		<span class="away_status" aria-live="polite"></span>
 	</div>

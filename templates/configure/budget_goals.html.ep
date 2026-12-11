@@ -76,7 +76,7 @@
 .budget_goals .budget_goals_value { flex:0 1 110px; }
 .budget_goals .budget_goals_count { flex:0 1 72px; }
 </style>
-<p class="cfg-note">Each line is one rule: an amount of a measure or a length of time, held at a floor to reach or a ceiling to stay under - optionally per hour, day, week, month or year. A time amount may carry its own unit (11h, 90m); with none it is read as minutes.</p>
+<%== &subs::help_note(&subs::ui('Each line is one rule: an amount of a measure or a length of time, held at a floor to reach or a ceiling to stay under - optionally per hour, day, week, month or year. A time amount may carry its own unit (11h, 90m); with none it is read as minutes.'), topic => 'configure') %>
 <div class="budget_goals" app="<%= $a %>" setting="<%= $setting %>">
 	<% foreach my $e ( grep { length } split ',', ($settings->{$setting} || '') ) { %>
 		<% my $dir = 'floor'; my $body = $e; $dir = 'ceiling' if $body =~ s/^<=//; $body =~ s/^>=//; %>

@@ -13,7 +13,7 @@
 		[ 'google',       'Google Street View (Static API)', 'https://console.cloud.google.com/google/maps-apis/credentials' ],
 	);
 %>
-<p class="cfg-note">Map services that issue a key. Travel's Map picker reads these, so a key is typed once here and the map service can be chosen in any window, on any machine the settings reach. A service with no key stays unlisted in Travel until its key is saved. The free services (OpenStreetMap, OpenTopoMap, OSM Humanitarian, CyclOSM and the Esri basemaps) need no key and are not listed. The Mapillary token is free and powers the street-view preview; the Google key is a paid Google Cloud key (billing on, Street View Static API enabled) and is used when Mapillary has no photo of the ground.</p>
+<%== &subs::help_note('Map services that issue a key. Travel\'s Map picker reads these, so a key is typed once here and the map service can be chosen in any window, on any machine the settings reach. A service with no key stays unlisted in Travel until its key is saved. The free services (OpenStreetMap, OpenTopoMap, OSM Humanitarian, CyclOSM and the Esri basemaps) need no key and are not listed. The Mapillary token is free and powers the street-view preview; the Google key is a paid Google Cloud key (billing on, Street View Static API enabled) and is used when Mapillary has no photo of the ground.', topic => 'configure') %>
 <div class="cfg-card">
 	<h3 style="margin-top:0;">Tile service keys</h3>
 	<% foreach my $service ( @services ) {
@@ -30,7 +30,7 @@
 </div>
 <div class="cfg-card">
 	<h3><%= &subs::lang('configure.movement') %></h3>
-	<p class="cfg-note">One device files an appointment's movement. Two machines carried together would each write the trip down and the appointment's distance would be counted twice, so the others keep their own current place and still run their home plates, they just do not file the appointment's fixes. <b>Automatic</b> takes the device that has actually covered ground in the last hour, preferring the one that has been recording longest — a tablet left in the house never wins a trip from the phone that went for the walk, and a device that is only standing still files nothing into the appointment even before the moving device's fixes reach this machine — and hands the trip over if that device goes quiet for a quarter of an hour, the next one starting to file a pace or two earlier so the join is short. <b>Every device</b> is the old behaviour: each machine records and the distances double.</p>
+	<%== &subs::help_note('One device files an appointment\'s movement. Two machines carried together would each write the trip down and the appointment\'s distance would be counted twice, so the others keep their own current place and still run their home plates, they just do not file the appointment\'s fixes. <b>Automatic</b> takes the device that has actually covered ground in the last hour, preferring the one that has been recording longest — a tablet left in the house never wins a trip from the phone that went for the walk, and a device that is only standing still files nothing into the appointment even before the moving device\'s fixes reach this machine — and hands the trip over if that device goes quiet for a quarter of an hour, the next one starting to file a pace or two earlier so the join is short. <b>Every device</b> is the old behaviour: each machine records and the distances double.', topic => 'configure', html => 1) %>
 	<% my $movement_pick = &subs::setting_grabber({ app => '__president', setting => 'movement_device', device => 'all' }) || 'auto';
 		my $labels = &subs::device_labels();
 		my @movement_devices;
@@ -57,5 +57,5 @@
 </div>
 <div class="cfg-card">
 	<h3>Google Maps and Street View</h3>
-	<p class="cfg-note"><b>Not OAuth2:</b> a Google Maps or Street View key is a Google Cloud <b>API key</b> with billing switched on, not an OAuth2 client. Enable <b>Street View Static API</b> for the street-level still above. The key can be restricted to this house's web addresses in the Google Cloud console. Google's <b>Map Tiles API</b> (a pannable basemap) needs a session token minted per session, so the Map picker does not offer it; the still image and the street-level photo are what this key serves.</p>
+	<%== &subs::help_note('<b>Not OAuth2:</b> a Google Maps or Street View key is a Google Cloud <b>API key</b> with billing switched on, not an OAuth2 client. Enable <b>Street View Static API</b> for the street-level still above. The key can be restricted to this house\'s web addresses in the Google Cloud console. Google\'s <b>Map Tiles API</b> (a pannable basemap) needs a session token minted per session, so the Map picker does not offer it; the still image and the street-level photo are what this key serves.', topic => 'configure', html => 1) %>
 </div>
