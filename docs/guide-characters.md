@@ -45,8 +45,12 @@ broken one.
 
 - `body_path` — the silhouette, a closed SVG path (`M ... Z`). It is filled,
   outlined, and used as the mouth mask, so it must cover the eyes and mouth.
-- `decor` — optional raw SVG drawn over the body and under the eyes: ears, sun
-  rays, spots, hair, a nose, a tail. Use explicit hex colours.
+- `decor_back` — optional raw SVG drawn behind the body: a tail, the sun's rays,
+  long hair, a curl.
+- `decor` — optional raw SVG drawn over the body and under the eyes: ears,
+  spots, short hair, a nose. Use explicit hex colours.
+- `decor_front` — optional raw SVG drawn over the mouth rim and under the eyes:
+  a tongue, a drool drop, a bubble.
 - `clothes` — an object of outfit name → raw SVG. `plain` is required. A second
   outfit is optional; when there is more than one the rig rotates them by the
   calendar day, exactly as Jawn rotates his wardrobe. Clothes paint after the
@@ -89,6 +93,42 @@ by the canvas, and the vector version must draw what the crop hid:
 - **Mr. President** — a head only. Add the suit and tie.
 - **Strawbeery** — the PNG is opaque and fills its frame. Redraw the whole
   character (long strawberry-orange hair) and give her clothes.
+
+## Secondary motion
+
+Any element with `data-motion` is animated by `persona_face.js` on top of the
+shared repertoire. The role name is only a label; the attributes choose the
+motion:
+
+| attribute | meaning |
+| --- | --- |
+| `data-pivot="x y"` | rotation pivot |
+| `data-swing="deg"` | base sway amplitude (default 6) |
+| `data-speed="mult"` | base sway speed (default 1) |
+| `data-phase="0..1"` | phase offset |
+| `data-gesture="tongue"` | a short extension along `data-angle` |
+| `data-gesture="twitch"` | a short extra twist on top of the sway |
+| `data-gesture="spin"` | a continuous rotation at `data-spin` deg/sec |
+| `data-gesture="pulse"` | a small scale pulse about the pivot |
+| `data-period`, `data-length` | tongue/twitch timing, seconds |
+| `data-reach="px"`, `data-angle="deg"` | tongue extension and direction |
+
+A motion group must be one element (`<g>` or `<path>`). An authored
+`transform` is preserved and the motion is composed after it. A
+`data-motion="tongue"` group is hidden at rest and shown only during its pulse,
+so draw it at the mouth as if it were already out. Reduced motion holds every
+part at its authored pose.
+
+Put a tail, the sun's rays or long hair in `decor_back` (behind the body); ears,
+spots, short hair and a nose in `decor`; a tongue in `decor_front` (over the
+mouth rim). The eyes and mouth stay the rig's; do not draw those.
+
+## Looking at a motion frame
+
+`perl scripts/guide_character_check.pl sun --t=1.2` also writes a still frame
+with the real engine (`.shots/characters/sun-pose.png`). For a tongue pulse,
+pick t at the peak: `local = ((t + phase*period) % period + period) % period`
+equals `length/2`.
 
 ## Check one before you commit
 

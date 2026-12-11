@@ -6,8 +6,10 @@
 #   perl scripts/guide_character_check.pl froggoli
 #   perl scripts/guide_character_check.pl lib/JawnOS/Domain/Characters/sun.json
 #
-# On success it writes .shots/characters/<id>.svg (and a PNG beside it when
-# ImageMagick is installed) so the art can be looked at.
+# On success it writes .shots/characters/<id>.svg and a Chromium-rendered PNG
+# (ImageMagick is the fallback) so the art can be looked at. Add --t=SECONDS
+# (and optionally --act=NAME) to render a still frame through the real motion
+# engine, which is how a tongue or a tail is checked.
 
 use strict;
 use warnings;
@@ -19,8 +21,17 @@ use JSON::PP ();
 use Mojo::Template;
 
 my $root = abs_path(File::Spec->catdir(dirname(__FILE__), '..'));
-my $arg = shift @ARGV;
-die "usage: $0 <id|path-to-json>\n" unless defined $arg && length $arg;
+my ($arg, $pose_t, $pose_act) = (undef, undef, '');
+while (@ARGV) {
+	my $next = shift @ARGV;
+	if ($next =~ /^--t=(.+)$/) { $pose_t = $1; }
+	elsif ($next eq '--t') { $pose_t = shift @ARGV; }
+	elsif ($next =~ /^--act=(.+)$/) { $pose_act = $1; }
+	elsif ($next eq '--act') { $pose_act = shift @ARGV; }
+	elsif (!defined $arg) { $arg = $next; }
+}
+die "usage: $0 <id|path-to-json> [--t=SECONDS] [--act=NAME]\n" unless defined $arg && length $arg;
+$pose_act = '' unless defined $pose_act && $pose_act =~ /^[a-z]+$/;
 
 my $file = $arg =~ /\.json$/ ? $arg
 	: File::Spec->catfile($root, 'lib/JawnOS/Domain/Characters', "$arg.json");
@@ -106,6 +117,32 @@ elsif ($convert && length $convert) {
 	system($convert, $svg_path, '-background', 'white', '-flatten', $png_path);
 }
 
+# A still frame at a chosen second, mounted by the real engine: this is how a
+# tongue flick or a tail swing is looked at without waiting for the loop.
+my $pose_png;
+if (defined $pose_t && $pose_t =~ /^-?\d+(?:\.\d+)?$/) {
+	my $html_path = File::Spec->catfile($out_dir, "$data->{id}-pose.html");
+	my $js_url = 'file://' . File::Spec->catfile($root, 'public/js/manager/persona_face.js');
+	my $act_js = length $pose_act ? "'$pose_act'" : 'null';
+	my $html = '<!doctype html><html><head><meta charset="utf-8">'
+		. '<style>html,body{margin:0;background:#fff}svg{display:block;width:400px;height:480px}</style>'
+		. '</head><body>' . $svg
+		. '<script src="' . $js_url . '"></script>'
+		. '<script>var svg=document.querySelector("svg");'
+		. 'var p=thejawnFaceState("calm",' . $pose_t . ',{reducedMotion:false,act:' . $act_js . ',actPhase:0.5});'
+		. 'thejawnFaceApply(svg,p,{outfit:svg.getAttribute("data-default-outfit")});</script>'
+		. '</body></html>';
+	open my $hf, '>', $html_path or die "$html_path: $!\n";
+	print $hf $html;
+	close $hf;
+	if ($chrome && length $chrome) {
+		$pose_png = File::Spec->catfile($out_dir, "$data->{id}-pose.png");
+		system("$chrome --headless --disable-gpu --no-sandbox --hide-scrollbars "
+			. "--window-size=400,480 --screenshot='$pose_png' 'file://$html_path' >/dev/null 2>&1");
+	}
+}
+
 print "$data->{id}: ok ($svg_path";
 print ", $png_path" if -f $png_path;
+print ", $pose_png" if defined $pose_png && -f $pose_png;
 print ")\n";

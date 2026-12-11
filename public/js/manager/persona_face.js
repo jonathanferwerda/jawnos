@@ -151,6 +151,36 @@ function thejawnFaceOutfitFor(svg) {
 	return outfits[Math.abs(thejawnFaceDayIndex()) % outfits.length];
 }
 
+/* A short periodic gesture envelope: 0 at rest, 1 at the peak of the pulse.
+   `period` and `length` are seconds and `phase` shifts the pulse inside the
+   period. Deterministic for a fixed t, so a test can find the peak. */
+function thejawnFaceMotionPulse(t, period, length, phase) {
+	var p = Number(period);
+	if (!isFinite(p) || p <= 0) { p = 7; }
+	var len = Number(length);
+	if (!isFinite(len) || len <= 0) { len = 0.8; }
+	if (len > p) { len = p; }
+	var ph = Number(phase);
+	if (!isFinite(ph)) { ph = 0; }
+	var tm = Number(t);
+	if (!isFinite(tm)) { tm = 0; }
+	var local = ((tm + ph * p) % p + p) % p;
+	if (local >= len) { return 0; }
+	return Math.sin(Math.PI * (local / len));
+}
+
+/* The base sway of a secondary part. A tail or a lock of hair swings on a slow
+   sine; `energy` doubles it during a dance, quiets it in a doze, and keeps it
+   symmetric around the authored pose. */
+function thejawnFaceMotionAngle(t, swing, speed, phase, energy) {
+	var s = Number(swing); if (!isFinite(s)) { s = 6; }
+	var v = Number(speed); if (!isFinite(v) || v <= 0) { v = 1; }
+	var ph = Number(phase); if (!isFinite(ph)) { ph = 0; }
+	var e = Number(energy); if (!isFinite(e)) { e = 1; }
+	var tm = Number(t); if (!isFinite(tm)) { tm = 0; }
+	return s * e * Math.sin(2 * Math.PI * v * tm + ph * 2 * Math.PI);
+}
+
 function thejawnFaceClamp(value, low, high) {
 	var n = Number(value);
 	if (!isFinite(n)) { return low; }
@@ -388,6 +418,16 @@ function thejawnFaceState(mood, t, opts) {
 	params.act = act ? act.name : '';
 	params.actPhase = act ? thejawnFaceClamp(act.phase, 0, 1) : 0;
 	params.reducedMotion = reduced;
+	/* Secondary motion: the clock and a scale for tails, hair, rays and the
+	   tongue. Numeric, so a mood blend carries them, and deterministic for a
+	   fixed t. A dance speeds and doubles them; a doze quiets them. */
+	params.seconds = reduced ? 0 : seconds;
+	params.motionEnergy = thejawnFaceClamp(0.55 + (Number(params.arousal) || 0) * 0.55
+		+ (act && act.name === 'dance' ? 0.9 : 0)
+		+ (act && (act.name === 'stretch' || act.name === 'yawn') ? 0.25 : 0)
+		- (act && act.name === 'doze' ? 0.55 : 0)
+		- (String(params.mood) === 'tired' ? 0.25 : 0), 0.15, 2.2);
+	params.motionSpeed = (act && act.name === 'dance') ? 2.1 : ((act && act.name === 'doze') ? 0.45 : 1);
 	return params;
 }
 
@@ -560,6 +600,81 @@ function thejawnFaceApply(svg, params, opts) {
 	for (var a = 0; a < props.length; a++) {
 		var name = props[a].getAttribute('data-accessory');
 		props[a].style.display = (accessories.indexOf(name) >= 0) ? '' : 'none';
+	}
+
+	/* Secondary motion. Every [data-motion] group is a tail, a lock of hair, a
+	   tongue, a set of rays or a tie; the attributes choose the motion and the
+	   role name is only a label. Reduced motion holds each part at its authored
+	   pose and hides a tongue. */
+	var motionGroups = svg.__thejawnFaceMotion;
+	if (!motionGroups) {
+		motionGroups = svg.querySelectorAll ? svg.querySelectorAll('[data-motion]') : [];
+		if (svg.__thejawnFace) { svg.__thejawnFaceMotion = motionGroups; }
+	}
+	var motionSeconds = Number(params.seconds);
+	if (!isFinite(motionSeconds)) { motionSeconds = 0; }
+	var motionEnergy = Number(params.motionEnergy);
+	if (!isFinite(motionEnergy)) { motionEnergy = 1; }
+	var motionSpeed = Number(params.motionSpeed);
+	if (!isFinite(motionSpeed) || motionSpeed <= 0) { motionSpeed = 1; }
+	for (var m = 0; m < motionGroups.length; m++) {
+		var part = motionGroups[m];
+		var base = part.getAttribute('data-motion-base');
+		if (base === null) {
+			base = part.getAttribute('transform') || '';
+			part.setAttribute('data-motion-base', base);
+		}
+		var gesture = part.getAttribute('data-gesture') || '';
+		if (params.reducedMotion) {
+			if (base) { part.setAttribute('transform', base); }
+			else { part.removeAttribute('transform'); }
+			if (gesture === 'tongue') { part.setAttribute('opacity', '0'); }
+			continue;
+		}
+		var pivot = (part.getAttribute('data-pivot') || '100 120').replace(/^\s+|\s+$/g, '').split(/\s+/);
+		var px = Number(pivot[0]);
+		var py = Number(pivot[1]);
+		if (!isFinite(px)) { px = 100; }
+		if (!isFinite(py)) { py = 120; }
+		var swing = Number(part.getAttribute('data-swing'));
+		if (!isFinite(swing)) { swing = 6; }
+		var speed = Number(part.getAttribute('data-speed'));
+		if (!isFinite(speed) || speed <= 0) { speed = 1; }
+		var phase = Number(part.getAttribute('data-phase'));
+		if (!isFinite(phase)) { phase = 0; }
+		var angle = thejawnFaceMotionAngle(motionSeconds, swing, speed * motionSpeed, phase, motionEnergy);
+		var transform = 'rotate(' + angle.toFixed(2) + ' ' + px + ' ' + py + ')';
+		if (gesture === 'spin') {
+			var spin = Number(part.getAttribute('data-spin'));
+			if (!isFinite(spin)) { spin = 3; }
+			transform = 'rotate(' + ((motionSeconds * spin) % 360).toFixed(2) + ' ' + px + ' ' + py + ')';
+		} else if (gesture === 'pulse') {
+			var pulse = 1 + 0.045 * Math.sin(2 * Math.PI * 0.5 * motionSeconds + phase * 2 * Math.PI);
+			transform = 'translate(' + px + ' ' + py + ') scale(' + pulse.toFixed(3) + ') translate(' + (-px) + ' ' + (-py) + ') ' + transform;
+		} else if (gesture === 'tongue') {
+			var period = Number(part.getAttribute('data-period'));
+			if (!isFinite(period) || period <= 0) { period = 7; }
+			var length = Number(part.getAttribute('data-length'));
+			if (!isFinite(length) || length <= 0) { length = 0.8; }
+			var envelope = thejawnFaceMotionPulse(motionSeconds, period, length, phase);
+			var reach = Number(part.getAttribute('data-reach'));
+			if (!isFinite(reach)) { reach = 24; }
+			var tongueAngle = Number(part.getAttribute('data-angle'));
+			if (!isFinite(tongueAngle)) { tongueAngle = 0; }
+			var radians = tongueAngle * Math.PI / 180;
+			var dx = reach * envelope * Math.cos(radians);
+			var dy = reach * envelope * Math.sin(radians);
+			transform = 'translate(' + dx.toFixed(2) + ' ' + dy.toFixed(2) + ') ' + transform;
+			part.setAttribute('opacity', envelope > 0.02 ? '1' : '0');
+		} else if (gesture === 'twitch') {
+			var tPeriod = Number(part.getAttribute('data-period'));
+			if (!isFinite(tPeriod) || tPeriod <= 0) { tPeriod = 6; }
+			var tLength = Number(part.getAttribute('data-length'));
+			if (!isFinite(tLength) || tLength <= 0) { tLength = 0.35; }
+			var twitch = thejawnFaceMotionPulse(motionSeconds, tPeriod, tLength, phase);
+			transform = 'rotate(' + (angle + swing * 0.8 * twitch).toFixed(2) + ' ' + px + ' ' + py + ')';
+		}
+		part.setAttribute('transform', base ? base + ' ' + transform : transform);
 	}
 
 	var temp = Number(params.colorTemperature) || 0;

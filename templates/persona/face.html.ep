@@ -125,6 +125,16 @@
 			</g>
 		</g>
 
+		<%# 3b. Face detail: a small nose and a warm blush, over the body and under
+		    the wardrobe. The mouth and eyes stay the rig's. %>
+		<g id="thejawn-face-detail" pointer-events="none">
+			<path id="thejawn-nose" d="M 95 126 Q 100 131 105 126"
+			      fill="none" stroke="var(--thejawn-ink)" stroke-width="2"
+			      stroke-linecap="round" opacity="0.55"/>
+			<ellipse cx="74" cy="133" rx="8" ry="4.2" fill="#ff7f8a" opacity="0.22"/>
+			<ellipse cx="126" cy="133" rx="8" ry="4.2" fill="#ff7f8a" opacity="0.22"/>
+		</g>
+
 		<%# 4. The wardrobe, one outfit a day (persona_face.js THEJAWN_OUTFITS
 		    and thejawnOutfitForDay pick the day's). Each outfit is a group
 		    keyed by data-outfit, so a new one is another group and the
@@ -157,12 +167,14 @@
 				<circle cx="66" cy="53" r="17" fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2"/>
 				<circle cx="66" cy="53" r="6" fill="var(--thejawn-yellow, #fbea00)"
 				        stroke="var(--thejawn-ink)" stroke-width="2"/>
-				<path d="M 130 124 C 116 140 118 162 128 178 C 134 186 138 190 142 194"
-				      fill="none" stroke="var(--accent, #2a7fa0)" stroke-width="4" stroke-linecap="round"/>
-				<circle cx="144" cy="197" r="8" fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5"/>
+				<g data-motion="stethoscope" data-pivot="130 124" data-swing="3.5" data-speed="0.7">
+					<path d="M 130 124 C 116 140 118 162 128 178 C 134 186 138 190 142 194"
+					      fill="none" stroke="var(--accent, #2a7fa0)" stroke-width="4" stroke-linecap="round"/>
+					<circle cx="144" cy="197" r="8" fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5"/>
+				</g>
 			</g>
 			<%# The cap: a crown over the hook of the J and a brim. %>
-			<g data-outfit="cap" style="display:none">
+			<g data-outfit="cap" data-motion="hat" data-pivot="112 58" data-swing="3.5" data-speed="0.65" style="display:none">
 				<path d="M 60 54 C 82 24 130 20 162 42 L 158 54 C 128 36 92 38 64 62 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
 				<ellipse cx="172" cy="52" rx="30" ry="9" transform="rotate(-10 172 52)"
@@ -174,9 +186,11 @@
 			<g data-outfit="scarf" style="display:none">
 				<path d="M 52 158 C 88 146 128 146 162 160 L 160 180 C 126 168 86 168 56 178 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 138 170 L 162 174 L 168 218 L 144 212 Z"
-				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 150 214 L 152 224 M 160 216 L 163 226" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linecap="round"/>
+				<g data-motion="scarf" data-pivot="150 172" data-swing="6" data-speed="0.9">
+					<path d="M 138 170 L 162 174 L 168 218 L 144 212 Z"
+					      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+					<path d="M 150 214 L 152 224 M 160 216 L 163 226" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linecap="round"/>
+				</g>
 			</g>
 			<%# The suit: a dark jacket and a white shirt, open below the mouth. %>
 			<g data-outfit="suit" style="display:none">
@@ -214,7 +228,7 @@
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
 			</g>
 			<%# The top hat: a tall crown, a wide brim and a yellow band. %>
-			<g data-outfit="top_hat" style="display:none">
+			<g data-outfit="top_hat" data-motion="hat" data-pivot="100 58" data-swing="3.5" data-speed="0.65" style="display:none">
 				<path d="M 62 54 Q 100 46 138 54 Q 146 60 138 64 Q 100 58 62 64 Q 54 60 62 54 Z"
 				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
 				<path d="M 82 54 C 82 30 86 12 100 8 C 114 12 118 30 118 54 Z"
@@ -223,7 +237,7 @@
 				      fill="var(--thejawn-yellow, #fbea00)" stroke="var(--thejawn-ink)" stroke-width="1.5"/>
 			</g>
 			<%# The cowboy hat: a wide curled brim and a pinched crown. %>
-			<g data-outfit="cowboy_hat" style="display:none">
+			<g data-outfit="cowboy_hat" data-motion="hat" data-pivot="100 60" data-swing="3.5" data-speed="0.65" style="display:none">
 				<path d="M 48 58 Q 70 44 100 44 Q 130 44 152 58 Q 162 66 150 72 Q 140 66 130 64 Q 116 60 100 60 Q 84 60 70 64 Q 60 66 50 72 Q 38 66 48 58 Z"
 				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
 				<path d="M 82 52 C 82 34 86 18 100 12 C 114 18 118 34 118 52 Z"
@@ -233,7 +247,7 @@
 				<rect x="97" y="44" width="6" height="6" rx="1" fill="var(--thejawn-yellow, #fbea00)" stroke="var(--thejawn-ink)" stroke-width="1.5"/>
 			</g>
 			<%# The ball cap: a rounded dome, a forward brim and a button. %>
-			<g data-outfit="ballcap" style="display:none">
+			<g data-outfit="ballcap" data-motion="hat" data-pivot="106 60" data-swing="3.5" data-speed="0.65" style="display:none">
 				<path d="M 66 60 C 68 34 86 22 108 24 C 130 26 146 40 148 58 L 144 64 C 126 50 100 46 78 58 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
 				<path d="M 144 58 Q 176 66 164 80 Q 150 72 138 66 Z"
@@ -242,7 +256,7 @@
 				<path d="M 108 24 Q 104 44 100 62" fill="none" stroke="var(--thejawn-ink)" stroke-width="1.5" opacity="0.6"/>
 			</g>
 			<%# The toque: a knit beanie with a folded cuff and a pom. %>
-			<g data-outfit="toque" style="display:none">
+			<g data-outfit="toque" data-motion="hat" data-pivot="104 62" data-swing="3.5" data-speed="0.65" style="display:none">
 				<path d="M 68 62 C 66 36 84 22 104 22 C 124 22 142 36 140 62 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
 				<path d="M 66 60 Q 104 72 142 60 L 142 70 Q 104 82 66 70 Z"
@@ -261,7 +275,7 @@
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
 			</g>
 			<%# The tie: a suit's tie, worn over the shirt. %>
-			<g data-accessory="tie" style="display:none">
+			<g data-accessory="tie" data-motion="tie" data-pivot="94 190" data-swing="3.5" data-speed="0.8" style="display:none">
 				<path d="M 89 186 L 99 186 L 102 219 L 94 227 L 86 219 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
 				<path d="M 89 186 L 99 186 L 96 194 L 92 194 Z"

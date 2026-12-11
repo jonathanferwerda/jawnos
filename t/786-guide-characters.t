@@ -7,6 +7,9 @@
 #            returns the rendered rig for a no-reload swap; the desktop companion
 #            wears the same character. The art itself is claimed here too, so a
 #            character that cannot draw fails the suite instead of disappearing.
+#            The refined cast also carries its own secondary motion - a tongue,
+#            tails, hair, rays, a tie - pinned here by role and by the engine's
+#            deterministic pulse/sway helpers.
 
 use strict;
 use warnings;
@@ -17,6 +20,7 @@ use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use File::Slurp qw(read_file);
 use Mojo::Template;
+use File::Temp qw(tempfile);
 use JawnOSTest;
 
 require JawnOS::Domain::Loader;
@@ -40,6 +44,18 @@ is(subs::guide_character_data('jawn'), undef, 'Jawn carries no character data');
 # --- every data file draws on the contract -----------------------------------
 my $template = read_file("$root/templates/persona/character.html.ep");
 ok(length $template, 'the character template exists');
+
+my %signature = (
+	froggoli   => 'tongue',
+	shrobbes   => 'tail',
+	pillow     => 'tail',
+	president  => 'tie',
+	sun        => 'rays',
+	strawbeery => 'hair',
+);
+
+like($template, qr/decor_back/, 'the template paints parts behind the body');
+like($template, qr/decor_front/, 'and a part over the mouth');
 
 my @rig = (
 	'id="thejawn-rig"', 'id="thejawn-body"', 'id="thejawn-mouth"',
@@ -81,12 +97,22 @@ for my $id (@cast) {
 	like($svg, qr/data-outfit="\Q$default\E"/, "the $id default outfit is drawn");
 	like($svg, qr/data-outfits="[^"]*\b\Q$default\E\b/, "$id lists its outfits for the day rotation");
 	like($svg, qr/data-default-outfit="\Q$default\E"/, "$id tells the host its default outfit");
+	like($svg, qr/data-motion=/, "$id carries secondary motion");
+	like($svg, qr/data-motion=["']\Q$signature{$id}\E["']/, "$id has its signature motion ($signature{$id})");
+	if ($id eq 'froggoli') {
+		like($svg, qr/data-gesture=["']tongue["']/, 'Froggoli flicks a tongue');
+	}
+	if ($id eq 'sun') {
+		like($svg, qr/data-gesture=["']spin["']/, 'the sun rays spin');
+	}
 }
 
 # --- Jawn's own rig identifies itself ----------------------------------------
 my $face = read_file("$root/templates/persona/face.html.ep");
 like($face, qr/data-character="jawn"/, 'the original rig is marked as Jawn');
 like($face, qr/data-default-outfit="doctor"/, 'and keeps its doctor default');
+like($face, qr/data-motion=/, "Jawn's own rig has secondary motion");
+like($face, qr/id="thejawn-face-detail"/, 'Jawn has a nose and blush detail');
 
 # --- Health's Guide pill -----------------------------------------------------
 my $health = read_file("$root/templates/apps/health.html.ep");
@@ -117,6 +143,10 @@ like($face_js, qr/^function thejawnFaceOutfitFor/m, 'the outfit helper is top-le
 like($face_js, qr/data-outfits/, 'a character rotates its own outfit list');
 like($face_js, qr/data-default-outfit/, 'and has a fixed fallback');
 like($face_js, qr/if \(!opts\.outfit\)/, 'a mount always dresses the rig');
+like($face_js, qr/^function thejawnFaceMotionPulse/m, 'the gesture pulse is top-level');
+like($face_js, qr/^function thejawnFaceMotionAngle/m, 'the sway helper is top-level');
+like($face_js, qr/querySelectorAll\('\[data-motion\]'\)/, 'the apply step finds motion groups');
+like($face_js, qr/motionEnergy/, 'the state carries a motion energy');
 
 my $editor = read_file("$root/public/js/manager/persona_editor.js");
 like($editor, qr/data-character/, 'the Guide faces read their character');
@@ -133,6 +163,7 @@ like($help, qr/\bFroggoli\b/, 'and the cast');
 like($help, qr/\bStrawbeery\b/, 'including the last of them');
 ok(-f "$root/docs/guide-characters.md", 'the authoring guide is committed');
 ok(-f "$root/scripts/guide_character_check.pl", 'the art check script is committed');
+like(read_file("$root/scripts/guide_character_check.pl"), qr/--t=SECONDS|--t/, 'the art check can render a motion frame');
 
 # --- the scripts parse -------------------------------------------------------
 my $node = `command -v node 2>/dev/null`;
@@ -145,6 +176,42 @@ SKIP: {
 		my $out = `$node --check "$root/$path" 2>&1`;
 		is($? >> 8, 0, "$path parses") or diag($out);
 	}
+}
+
+# --- the motion helpers are pure and deterministic --------------------------
+SKIP: {
+	skip 'node is not installed', 1 unless $node && -x $node;
+	my $check = <<'JS';
+var fs = require('fs'), vm = require('vm');
+var sandbox = {};
+vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), sandbox);
+var bad = [];
+function check(cond, msg) { if (!cond) { bad.push(msg); } }
+check(sandbox.thejawnFaceMotionPulse(0, 7, 0.8, 0) === 0, 'the pulse rests at zero');
+check(Math.abs(sandbox.thejawnFaceMotionPulse(0.4, 7, 0.8, 0) - 1) < 1e-9,
+	'the pulse peaks at half its length');
+check(sandbox.thejawnFaceMotionPulse(2, 7, 0.8, 0) === 0, 'between pulses is zero');
+check(sandbox.thejawnFaceMotionPulse(3.3, 6.5, 0.7, 0.2)
+	=== sandbox.thejawnFaceMotionPulse(3.3, 6.5, 0.7, 0.2), 'the pulse is deterministic');
+var one = sandbox.thejawnFaceMotionAngle(1, 10, 1, 0, 1);
+check(Math.abs(one - 10 * Math.sin(2 * Math.PI)) < 1e-9, 'the sway follows the sine');
+check(Math.abs(sandbox.thejawnFaceMotionAngle(1, 10, 1, 0, 2) - 2 * one) < 1e-9,
+	'energy doubles the sway');
+var calm = sandbox.thejawnFaceState('calm', 3);
+var dance = sandbox.thejawnFaceState('calm', 3, { act: 'dance' });
+check(typeof calm.seconds === 'number' && calm.seconds === 3, 'the state carries the clock');
+check(dance.motionEnergy > calm.motionEnergy, 'a dance energises the secondary motion');
+check(dance.motionSpeed > calm.motionSpeed, 'and speeds it up');
+if (bad.length) { console.log(bad.join('\n')); process.exit(1); }
+console.log('ok');
+JS
+	my ($ch, $checker) = tempfile(SUFFIX => '.js', UNLINK => 1);
+	print $ch $check;
+	close $ch;
+	my $out = `$node "$checker" "$root/public/js/manager/persona_face.js" 2>&1`;
+	is($? >> 8, 0, 'the motion helpers are deterministic and energised by a dance')
+		or diag($out);
 }
 
 done_testing();

@@ -6,8 +6,13 @@
     the mouth counter at data-cx/data-cy, the eyes at 86/104,103, the brows at
     y 88, the arm pivots at 58/166 and 142/166, and the rig ids the apply step
     looks up. A character supplies its silhouette (body_path), its palette, its
-    face details (decor), and one or more outfits keyed by data-outfit. Its
-    clothes must leave the mouth (around x 93, y 170) clear.
+    face details (decor, decor_back, decor_front), clothes keyed by data-outfit,
+    and any [data-motion] groups persona_face.js swings (a tail, hair, a tongue).
+    Its clothes must leave the mouth (around x 93, y 170) clear.
+
+    decor_back paints behind the body (a tail, the sun's rays, long hair),
+    decor paints over the body before the eyes (ears, spots, a nose), and
+    decor_front paints over the mouth rim before the eyes (a tongue).
 
     Direct hex colours, not theme tokens: the art is the character, and the
     preview converter has no CSS variable resolver. The custom properties are
@@ -30,6 +35,8 @@
    my $name = defined $ch->{name} && !ref $ch->{name} ? $ch->{name} : 'Jawn';
    my $cid = defined $ch->{id} && !ref $ch->{id} ? $ch->{id} : 'jawn';
    my $decor = defined $ch->{decor} && !ref $ch->{decor} ? $ch->{decor} : '';
+   my $decor_back = defined $ch->{decor_back} && !ref $ch->{decor_back} ? $ch->{decor_back} : '';
+   my $decor_front = defined $ch->{decor_front} && !ref $ch->{decor_front} ? $ch->{decor_front} : '';
    my $mouth = 'M ' . ($cx - 20) . ' ' . $cy
        . ' Q ' . $cx . ' ' . ($cy - 14) . ' ' . ($cx + 20) . ' ' . $cy
        . ' Q ' . $cx . ' ' . ($cy + 14) . ' ' . ($cx - 20) . ' ' . $cy . ' Z';
@@ -75,6 +82,8 @@
 	         fill="url(#thejawn-ground-shade)" pointer-events="none"/>
 
 	<g id="thejawn-rig">
+		<%# 0. Parts behind the body: a tail, the sun's rays, long hair. %>
+<%== $decor_back %>
 		<%# 1. The character's silhouette. The mask cuts the mouth counter through it. %>
 		<use id="thejawn-body" href="#thejawn-body-path" xlink:href="#thejawn-body-path"
 		     fill="<%= $color %>" stroke="<%= $ink %>" stroke-width="3"
@@ -93,6 +102,8 @@
 		<%# 4. The mouth rim follows the same counter, so the hole keeps its ink line. %>
 		<path id="thejawn-mouth-rim" data-cx="<%= $cx %>" data-cy="<%= $cy %>"
 		      d="<%= $mouth %>" fill="none" stroke="<%= $ink %>" stroke-width="3" stroke-linejoin="round"/>
+		<%# 4b. Parts in front of the mouth: a tongue. %>
+<%== $decor_front %>
 
 		<%# 5. Eyes: sclera, pupil on a gaze target, upper lid, brow. %>
 		<g id="thejawn-eyes">
