@@ -612,6 +612,9 @@ function windowMaker(response, fragment, refreshWin) {
 	var matches = 0;
 	var locked = 'no';
 	var carry_on = 0;
+	// a stored shell this call landed a live render in; unmarked below,
+	// once the drag repair has read the mark
+	var landed_shell = null;
 	// only a window appended by this call pours out of a control; a re-render
 	// or a restore keeps the place and the manners it already had
 	var made = 0;
@@ -667,6 +670,13 @@ function windowMaker(response, fragment, refreshWin) {
 						// without this its stamp stayed at the first open
 						// and every stale render passed the guard.
 						if (response_timestamp) { v.setAttribute('timestamp', response_timestamp); }
+						// A stored shell showing a live render is a window
+						// now, not a shell: remember to unmark it once the
+						// drag repair below has read the mark (it decides
+						// the clone's widget rebuild from it), so a later
+						// restore's fallback (mailMaker's) finds that
+						// restore's own shell instead of reusing this one.
+						landed_shell = v;
 						$('#' + id).width(ow).height(oh);
 						$('#' + id).css({ 'left': ol, 'top': ot });
 					}
@@ -792,6 +802,7 @@ function windowMaker(response, fragment, refreshWin) {
 			});
 			win = $('#' + window_id);
 			windowDraggable(win);
+			if (landed_shell) { landed_shell.removeAttribute('data-stored-shell'); }
 			// The details form is fetched on demand. Asking for it once the window
 			// is drawn keeps the first press of the details control instant without
 			// putting the form back on the page: the fetch lands hidden, and the

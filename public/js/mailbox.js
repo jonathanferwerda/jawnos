@@ -296,6 +296,18 @@ function mailMaker(incomingData, app, el, done) {
 				// second window beside it. A start-menu press (no element)
 				// still opens a new window from the shared selection.
 				var in_window = (el !== undefined && el !== null && win && win.length) ? win : null;
+				// A restore names no element, and its shell paints async
+				// (the store read), often after this call was made: a shell
+				// still standing marked is this render's window, painted
+				// for exactly this restore. Naming it here — at success
+				// time, not call time — is what stops the render appending
+				// a second window beside the shell. windowMaker unmarks
+				// the shell once a live render lands in it, so the next
+				// restore's shell is the one found.
+				if (!in_window && app) {
+					var restored_shell = $('.wind[app="' + app + '"][data-stored-shell="1"]').first();
+					if (restored_shell.length) { in_window = restored_shell; }
+				}
 				if (in_window && in_window.attr('id')) { fresh_id = in_window.attr('id'); }
 				windowMaker(response, null, in_window);
 				var fresh = fresh_id ? $('#' + fresh_id) : $('.wind[app="' + app + '"]').last();

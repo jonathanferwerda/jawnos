@@ -183,5 +183,9 @@ like($music_route, qr/\$window_timestamp = \(\(\$c->param\('timestamp'\)/,
 	'the Music route stamps its render with the opener\'s timestamp when one is named');
 like($music_route, qr/\}, \$window_timestamp\);/,
 	'both its cached-shell and fresh renders wear that stamp');
+like($mailbox, qr/\$\('\.wind\[app="' \+ app \+ '"\]\[data-stored-shell="1"\]'\)\.first\(\)/,
+	'mailMaker falls back at success time to the still-marked shell its restore painted');
+like($windows, qr/landed_shell\.removeAttribute\('data-stored-shell'\)/,
+	'and windowMaker unmarks a shell once a live render has landed in it, after the drag repair read the mark');
 
 done_testing();

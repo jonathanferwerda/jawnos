@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5329 - Restore duplicate (mail): the render lands on the shell painted for it
 - v0.1.5328 - Agent host: bound the agents-list peer fetch
 - v0.1.5327 - Restore duplicate: a reload no longer opens a second Music (or mail) window
 - v0.1.5326 - Agents list: reuse host rows for conversation state
