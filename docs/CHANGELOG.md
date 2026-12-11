@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5370 - Dock: resolve an app face by app, not app@desk
 - v0.1.5369 - utility controller: show how long each run took
 - v0.1.5368 - Windows: a New Window row and one menu for taskbar and dock
 - v0.1.5367 - clothesline: bank a 90-day second-order next-step model

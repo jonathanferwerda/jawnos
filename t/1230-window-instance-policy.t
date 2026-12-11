@@ -151,4 +151,11 @@ like($doc, qr/^### Multi on request$/m, 'and the apps that take a second copy on
 like($doc, qr/^### One per workspace$/m, 'and the apps that stay one per workspace');
 like($doc, qr/\bJAWNOS_WINDOW_MULTI\b/, 'and names the allowlist that enforces it');
 
+like($keyboard, qr/function jawnosDockAppKey\(key\) \{/,
+	'a dock window key drops the desk suffix before the app lookup');
+like($keyboard, qr/var at = key\.indexOf\('\@'\);\s*return at >= 0 \? key\.slice\(0, at\) : key;/s,
+	'so app:relational@ws-main resolves as relational, not as a missing app');
+like($keyboard, qr/screen\.byApp\.get\(jawnosDockAppKey\(key\)\);/,
+	'and both the dock state and the window resolver use that app key');
+
 done_testing();

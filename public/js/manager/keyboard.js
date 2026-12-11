@@ -595,6 +595,15 @@ function jawnosDockWindowsSettle(animate) {
 	// the icon riding it, exactly as a pointer-driven tuck would.
 	if (hide && typeof pseudonymHomeHider == 'function') { pseudonymHomeHider(hide); }
 }
+// A dock window key carries the desk after an app name (app:relational@ws-main).
+// The app map is keyed by the app alone.
+function jawnosDockAppKey(key) {
+	key = String(key || '');
+	if (key.indexOf('app:') === 0) { key = key.slice('app:'.length); }
+	var at = key.indexOf('@');
+	return at >= 0 ? key.slice(0, at) : key;
+}
+
 // The screen object is the one jawnosWindowsOnScreen builds; jawnosWindowFocusApply
 // passes its own so a bar pass asks for visibility once and both the title bars and
 // the dock read that one answer.
@@ -612,10 +621,7 @@ function jawnosDockWindowsState(screen) {
 			if (key.indexOf('dialog:') === 0) { id = key.slice('dialog:'.length); win = screen.byKey.get('dialog:' + id); }
 			else if (key.indexOf('terminal:') === 0) { id = key.slice('terminal:'.length); win = screen.byKey.get('terminal:' + id); }
 			else if (key.indexOf('window:') === 0) { id = key.slice('window:'.length); win = screen.byKey.get('window:' + id); }
-			else {
-				id = key.indexOf('app:') === 0 ? key.slice('app:'.length) : key;
-				win = screen.byApp.get(id);
-			}
+			else { win = screen.byApp.get(jawnosDockAppKey(key)); }
 		}
 		else { win = screen.byApp.get(icon.attr('dock_app')); }
 		if (!win) { icon.removeAttr('state'); return; }
@@ -635,8 +641,7 @@ function jawnosDockIconWindow(icon) {
 		if (key.indexOf('dialog:') === 0) { return screen.byKey.get('dialog:' + key.slice('dialog:'.length)); }
 		if (key.indexOf('terminal:') === 0) { return screen.byKey.get('terminal:' + key.slice('terminal:'.length)); }
 		if (key.indexOf('window:') === 0) { return screen.byKey.get('window:' + key.slice('window:'.length)); }
-		var app = key.indexOf('app:') === 0 ? key.slice('app:'.length) : key;
-		return screen.byApp.get(app);
+		return screen.byApp.get(jawnosDockAppKey(key));
 	}
 	if (icon.attr('dock_app')) { return screen.byApp.get(icon.attr('dock_app')); }
 	return null;
