@@ -33,7 +33,7 @@ subs::preload($_) for qw(
 		action => 'create', app => '', name => 'Brian Coulbeck',
 		start => '2027-01-14T15:00:00-05:00',
 	});
-	is($a->{'when'}, '2027-01-14T15:00:00-05:00', 'create reads the moment from start');
+	is($a->{'when'}, '2027-01-14T15:00:00', 'create reads the moment from start, dropping the guessed offset');
 	is($a->{'title'}, 'Brian Coulbeck', 'create reads the title from name');
 
 	my $b = &subs::guide_resolve_action({
@@ -163,7 +163,7 @@ subs::preload($_) for qw(
 		action => 'create', app => 'appointment',
 		params => { name => 'Brian Coulbeck', start => '2027-01-14T15:00:00-05:00' },
 	});
-	is($p->{'when'}, '2027-01-14T15:00:00-05:00', 'a nested params moment is lifted');
+	is($p->{'when'}, '2027-01-14T15:00:00', 'a nested params moment is lifted');
 	is($p->{'title'}, 'Brian Coulbeck', 'and its name becomes the title');
 	is($p->{'app'}, 'brian_coulbeck', 'the container app yields to the named person');
 
@@ -177,7 +177,7 @@ subs::preload($_) for qw(
 		params => { title => 'Appointment with Brian Coulbeck', datetime => '2027-01-14T15:00:00-05:00' },
 	});
 	is($m->{'app'}, 'brian_coulbeck', 'a named person inside a container appointment wins');
-	is($m->{'when'}, '2027-01-14T15:00:00-05:00', 'and the datetime is lifted');
+	is($m->{'when'}, '2027-01-14T15:00:00', 'and the datetime is lifted, with the guessed offset dropped');
 
 	my $t = &subs::guide_resolve_action({
 		action => 'create', app => 'appointment', type => 'brian coulbeck',
@@ -193,6 +193,17 @@ subs::preload($_) for qw(
 	});
 	is($b->{'title'}, 'brian coulbeck', 'body becomes the title');
 	is($b->{'app'}, 'brian_coulbeck', 'and the container app yields to the person');
+
+	my $z = &subs::guide_resolve_action({
+		action => 'create', app => 'brian_coulbeck', date => '2027-01-14T15:00:00-03:00',
+	});
+	is($z->{'when'}, '2027-01-14T15:00:00', 'a guessed offset is dropped so the house clock reads 3pm');
+
+	my $s = &subs::guide_resolve_action({
+		action => 'create', app => 'brian_coulbeck', summary => 'Brian Coulbeck appointment',
+		when => '2027-01-14T15:00:00',
+	});
+	is($s->{'title'}, 'Brian Coulbeck appointment', 'summary becomes the title');
 }
 
 # ---------------------------------------------------------------- the ISO time

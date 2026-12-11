@@ -537,8 +537,13 @@ sub guide_resolve_action {
 			&& (!defined $when || !length "$when" || $when =~ /^\s*\d{1,2}:\d{2}(?::\d{2})?\s*$/)) {
 			$when = (defined $when && length "$when") ? "$date $when" : $date;
 		}
+		# The model guesses the offset (it wrote -03:00 for a house 3pm). The
+		# person reads the house clock, so keep the wall time and drop the offset.
+		if (defined $when && $when =~ /^\s*\d{4}-\d{2}-\d{2}[t ]\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:z|[+-]\d{2}:?\d{2})\s*$/i) {
+			$when =~ s/(?:z|[+-]\d{2}:?\d{2})\s*$//i;
+		}
 		$action->{'when'} = $when if defined $when && length "$when";
-		foreach my $alias (qw(name person body subject)) {
+		foreach my $alias (qw(name person body subject summary)) {
 			next if defined $action->{'title'} && !ref $action->{'title'} && length "$action->{'title'}";
 			my $v = $action->{$alias};
 			next if !defined $v || ref $v || !length "$v";

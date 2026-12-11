@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5201 - Guide: drop a model-guessed ISO offset and read summary as title
 - v0.1.5200 - Guide: read body and a multi-word type as the create title
 - v0.1.5199 - IDE agent: relay a remote host's live frames to the gateway
 - v0.1.5198 - Guide: read the model's nested/aliased create shape and ISO times
