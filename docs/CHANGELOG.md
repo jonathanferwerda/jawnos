@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5275 - Re-pick the daily outfit at day rollover on long-lived faces
 - v0.1.5274 - Strawbeery teeth gap; companion never lands on the start toggle, no keyboard gap
 - v0.1.5273 - console: load the command router as a swappable chunk
 - v0.1.5272 - tests: move the shell-purity gate to t/1220

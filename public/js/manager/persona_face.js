@@ -790,7 +790,11 @@ function thejawnFaceMount(svg, opts) {
 	if (!svg) { return null; }
 	opts = opts || {};
 	/* Every caller wants a dressed face, and a character with data-outfits
-	   changes clothes by the day even when the caller forgets to ask. */
+	   changes clothes by the day even when the caller forgets to ask. An
+	   outfit picked here, or one a caller passes with `daily: true`, keeps
+	   rotating at day rollover (see draw below); an outfit passed without
+	   `daily` is a deliberate lock (the demo's doctor) and stays. */
+	var outfitGiven = !!opts.outfit;
 	if (!opts.outfit) { opts.outfit = thejawnFaceOutfitFor(svg); }
 	var reduced;
 	if (typeof opts.reducedMotion === 'boolean') {
@@ -808,6 +812,8 @@ function thejawnFaceMount(svg, opts) {
 	state.lastSeconds = 0;
 	state.gaze = null;
 	state.opts = opts;
+	state.dailyOutfit = !!opts.daily || !outfitGiven;
+	state.outfitDay = thejawnFaceDayIndex();
 	state.reduced = reduced;
 	state.start = (typeof opts.time === 'number') ? opts.time
 		: ((typeof performance !== 'undefined' && performance.now) ? performance.now() / 1000 : Date.now() / 1000);
@@ -843,6 +849,16 @@ function thejawnFaceMount(svg, opts) {
 
 	function draw(seconds) {
 		state.lastSeconds = seconds;
+		/* Day rollover: a face mounted yesterday wears yesterday's coat
+		   forever unless the loop re-picks. Daily outfits re-pick here;
+		   a locked outfit (opts.daily unset, outfit given) never moves. */
+		if (state.dailyOutfit) {
+			var today = thejawnFaceDayIndex();
+			if (today !== state.outfitDay) {
+				state.outfitDay = today;
+				state.opts.outfit = thejawnFaceOutfitFor(svg);
+			}
+		}
 		var drawOpts = drawOptions();
 		var params = thejawnFaceState(state.mood, seconds, drawOpts);
 		if (state.moodFrom && state.moodAt !== null) {

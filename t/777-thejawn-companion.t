@@ -96,6 +96,7 @@ unlike($companion, qr/\.on\('dblclick'/, 'native dblclick no longer decides the 
 like($companion, qr/thejawnCompanionClickTimer/, 'a single click waits out the double-click beat');
 like($companion, qr/appWindowOpener\('help'/, 'without an associate it falls back to the Help window');
 like($companion, qr/thejawnFaceMount\(/, 'the face rig is mounted when he shows');
+like($companion, qr/daily:\s*true/, 'and his coat re-picks at day rollover instead of freezing at mount');
 like($companion, qr/mouseenter.*thejawnCompanionAnnoyBegin/s, 'a hover starts the annoyance');
 like($companion, qr/^function thejawnCompanionAvoidSpot\s*\(/m, 'the window-avoidance picker is top-level');
 like($companion, qr/^function thejawnCompanionGaze\s*\(/m, 'the pointer gaze helper is top-level');

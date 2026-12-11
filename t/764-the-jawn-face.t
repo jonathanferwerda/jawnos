@@ -333,4 +333,10 @@ unlike($health_apps // '', qr{persona_face\.js}, 'the face module is core, not i
 unlike($core, qr/health\s*=>\s*\[qw\([^)]*persona_face\.js/, 'no lazy map claims the face module');
 like($core, qr{/js/manager/thejawn_companion\.js}, 'the bundle list names the desktop companion');
 
+# --- the daily wardrobe actually rolls over on a long-lived face ----------
+like($js, qr/state\.dailyOutfit = !!opts\.daily \|\| !outfitGiven/,
+	'a mount with no outfit, or one passed daily, keeps rotating by the day');
+like($js, qr/today !== state\.outfitDay/, 'the draw loop re-picks the outfit when the calendar day changes');
+like($js, qr/state\.opts\.outfit = thejawnFaceOutfitFor\(svg\)/, 'and the re-pick uses the same daily rotation as mount');
+
 done_testing();

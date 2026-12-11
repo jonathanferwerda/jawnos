@@ -928,7 +928,7 @@ function thejawnCompanionMountFace(el) {
 		var outfit = (character === 'jawn' && typeof thejawnOutfitForDay == 'function')
 			? thejawnOutfitForDay(thejawnDayIndex())
 			: ((typeof thejawnFaceOutfitFor === 'function') ? thejawnFaceOutfitFor(svg) : (svg.getAttribute('data-default-outfit') || undefined));
-		thejawnFaceMount(svg, { mood: thejawnCompanionHomeMood, outfit: outfit });
+		thejawnFaceMount(svg, { mood: thejawnCompanionHomeMood, outfit: outfit, daily: true });
 	}
 }
 

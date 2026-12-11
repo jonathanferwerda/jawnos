@@ -50,7 +50,7 @@ function personaEditorFace(mood) {
 			? ((typeof thejawnOutfitToday === 'function') ? thejawnOutfitToday() : 'doctor')
 			: ((typeof thejawnFaceOutfitFor === 'function') ? thejawnFaceOutfitFor(svg) : (svg.getAttribute('data-default-outfit') || 'plain'));
 		if (!svg.__thejawnFace) {
-			thejawnFaceMount(svg, { mood: mood, outfit: outfit });
+			thejawnFaceMount(svg, { mood: mood, outfit: outfit, daily: true });
 		} else if (svg.__thejawnFace.setMood) {
 			svg.__thejawnFace.setMood(mood);
 		}
