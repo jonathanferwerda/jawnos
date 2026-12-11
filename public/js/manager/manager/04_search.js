@@ -495,6 +495,12 @@ function jawnosSearchOpen(app) {
 	$('#search_results').hide();
 	$('#start_menu').hide();
 	if (typeof pseudonymHomeHider == 'function') { pseudonymHomeHider(pseudonymHIntervals); }
+	// Display is not an appointment: its window comes from its own opener, so
+	// route it there instead of falling through to the centre view wrapper
+	if (app == 'display') {
+		if (typeof jawnosOpenApp == 'function') { jawnosOpenApp('display'); }
+		return;
+	}
 	// the common apps have a direct opener, so the real app opens even on a
 	// layout where the menu's own button is not in the document
 	var openers = { music: 'musicToggle', help: 'helpOpener', mailbox: 'mailMaker' };

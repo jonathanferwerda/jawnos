@@ -26,6 +26,8 @@ like($js, qr/jawnosSearchExactApp\(\$\(this\)\.val\(\)\)/,
 	'the box\'s Enter asks the helper when no row was walked to');
 like($js, qr/jawnosSearchEnterConsumed = true;\s*\n\s*jawnosSearchOpen\(app\);/,
 	'opening the app owns that Enter, so timed_input does not add');
+like($js, qr/if \(app == 'display'\) \{[\s\S]{0,200}?jawnosOpenApp\('display'\)/,
+	'Display opens through its own app opener, not the centre view wrapper');
 
 my $menu_js = read_file("$root/public/js/manager/manager/05_start_menu.js");
 like($menu_js, qr/jawnosSearchExactApp\(\$\(this\)\.val\(\)\)/,
