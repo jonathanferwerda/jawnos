@@ -5,16 +5,23 @@ the person's words overlap a help topic and silent when they paraphrase. The
 semantic index is the fallback: every help topic becomes a weighted bag of words,
 hashed into a fixed-width vector, and a query is ranked by cosine.
 
-It is **classic vector-space retrieval, not a neural embedding**. There is no
-model call, no network and no sync: the index is derived from the same help
-catalogue the lexical matcher reads, so it cannot hold a second copy of the help
-prose.
+The default backend is **classic vector-space retrieval** (a hashed, offline
+bag of words), not a neural embedding: no model call and no network. A second
+backend embeds each topic with a local Ollama model (`nomic-embed-text` by
+default), still scored by cosine. Either way the index is derived from the same
+help catalogue the lexical matcher reads, so it cannot hold a second copy of the
+help prose, and it is machine-local (no sync).
 
-Each topic is two normalized vectors: the **head** (title, summary and taught
-aliases) and the **body** (body, steps and prompt). A hit scores them 0.65 and
-0.35, so a long page's passing mention does not outrank the page whose title is
-that word, while a specific word deep in the body still finds its page. The
-index version is 2; a version 1 file is ignored and rebuilt.
+For the hashed backend each topic is two normalized vectors: the **head**
+(title, summary and aliases) and the **body** (body, steps and prompt). A hit
+scores them 0.65 and 0.35, so a long page's passing mention does not outrank the
+page whose title is that word, while a specific word deep in the body still finds
+its page. The model backend embeds one text per topic; that text leads with the
+title, summary and declared/taught aliases, repeated, so the head is not pushed
+off the 4,000-character truncation by a long body. A help topic may declare its
+own `aliases` (the words people use for it), which the funnel catalog merges into
+the head for both backends. The index version is 2; a version 1 file is ignored
+and rebuilt.
 
 ## Build and inspect
 
@@ -131,9 +138,39 @@ Timeout knobs (the settings `__president/semantic_index_batch` and
 `__president/semantic_index_report`, so the panel shows that machine's own
 count, learned turns, backend/model, seconds and staleness.
 
+## Measured: model size and the daily build
+
+The model backend was measured on the Table (4 cores, 7.6 GB) and the dev box
+(8 cores). The 24-question English set is a benchmark: each question names the
+app whose help topic should be picked. It is a direction test, not a CI test
+(the models need Ollama).
+
+| Model | Params | Dim | Index | Build | 24-question score |
+|---|---|---|---|---|---|
+| `nomic-embed-text` | 137M | 768 | 1.5 MB | 87-133 s dev; **358 s** Table (scheduled) | 15/24 before the help fixes; **23/24** after |
+| `mxbai-embed-large` | 334M | 1024 | 2.9 MB | **384 s** Table (fresh) | 11/24 (before the help fixes) |
+| `all-minilm` | 23M | 384 | 770 KB | **8.4 s** dev | 16/24 |
+| `snowflake-arctic-embed:33m` | 33M | 384 | 772 KB | **29.5 s** dev | 7/24 |
+| `snowflake-arctic-embed:110m` | 110M | 768 | 1.5 MB | **80.6 s** dev | 11/24 |
+
+The Table's daily nomic build is about six minutes; the dev box's is about 86
+seconds. The large model is not a gain on this English catalogue, and the smaller
+models lose too much accuracy. `nomic-embed-text` is the smallest model that
+holds 23/24.
+
+The limiting factor was the help text, not the model. The summaries now carry
+the words people say ("calendar", "steps", "volume", "image", "run out",
+"available balance"), a topic may declare `aliases`, and the model text leads
+with the head twice. The scope margin is now 0.005 (was 0.01): a 0.007 lead is a
+scope, a 0.004 lead is still ambiguous. The one remaining miss is "make an
+image", which is the Guide's `generate` tool rather than an app topic.
+
 ## Current state
 
 The hashed backend, the model backend, the learned layer and the scheduled
 rebuild are shipped. `--if-stale` remains the manual hook; the Guide never builds
-on a hot turn. The next lever is the embedding model itself: a better model
-changes understanding, while PDL only changes the arithmetic.
+on a hot turn. The model comparison above says `nomic-embed-text` is the smallest
+model that holds this catalogue's accuracy: a larger English model did not help
+and the smaller ones lost too much. The next lever is the help text (summaries
+and declared aliases) and the learned layer, not the model size; PDL only changes
+the arithmetic.

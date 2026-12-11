@@ -64,6 +64,10 @@ The in-app guide lives in `help.pl` (a `%topic` registry) and is served by the `
 - Vetting a topic for real: run a fixture-only probe (see `.shots/help_probe*.js`, `.shots/gallery_probe.js`)
   — create a fixture appointment of an allowed type, drive the app, then clean up and restore every
   setting you touched. Fixture rules above still apply.
+- A topic may declare **`aliases`** - the words people use for it that its title and summary do not
+  carry ("calendar" for appointments, "volume" for sound). The semantic index and the voice funnel
+  read them as head words, so keep them short and in English; they are the house's own vocabulary,
+  not a second copy of the prose.
 - **Translation is part of a help change.** A new or renamed topic title, summary, step or paragraph must
   be written in English and left translatable; the Guide's `translate`/`translate_page` engine handles the
   rest on demand. If the change adds a core interface label, add all sixteen translations in `language.pl`

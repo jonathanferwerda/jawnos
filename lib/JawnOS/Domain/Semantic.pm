@@ -33,7 +33,7 @@ use Mojo::JSON qw(encode_json decode_json);
 our $SEMANTIC_VERSION = 2;
 our $SEMANTIC_DIM = 512;
 our $SEMANTIC_THRESHOLD = 0.04;
-our $SEMANTIC_MARGIN = 0.01;
+our $SEMANTIC_MARGIN = 0.005;
 # The learned layer: successful guide_turn rows become extra documents, so a
 # phrase the person actually used and that worked ranks toward its action. The
 # window and the cap keep the index bounded; the weight keeps one learned turn
@@ -212,9 +212,16 @@ sub semantic_documents {
 			$body{$_} += 1 for keys %{ &semantic_tokens($part) };
 		}
 		next unless %head || %body;
-		my $text = join(' ', grep { defined && length } $title, $summary,
+		# The model backend embeds this whole text (it does not keep the
+		# hashed backend's head/body split), and the build truncates at 4000
+		# characters. Put the head first, twice: the title, summary and
+		# declared aliases are the words a person actually says, and a long
+		# body must not push them off the end.
+		my $text = join(' ', grep { defined && length }
+			$title, $summary, @{ $entry->{'aliases'} || [] },
+			$title, $summary, @{ $entry->{'aliases'} || [] },
 			@{ $topic->{'body'} || [] }, @{ $topic->{'steps'} || [] },
-			($topic->{'prompt'} // ''), @{ $entry->{'aliases'} || [] });
+			($topic->{'prompt'} // ''));
 		push @docs, {
 			id => $id,
 			app => ($entry->{'app'} // $topic->{'app'} // ''),

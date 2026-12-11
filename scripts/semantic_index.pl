@@ -76,7 +76,7 @@ semantic_index.pl - build and query the local help vector index
   --learned          fold successful Guide turns in (default); --no-learned out
   --limit N          how many query matches to print (default 5)
   --threshold F      minimum cosine for --scope (default 0.04)
-  --margin F         minimum lead over second place for --scope (default 0.01)
+  --margin F         minimum lead over second place for --scope (default 0.005)
   --backend NAME     pdl or pure for a hashed query (default: the best available)
 USAGE
 	exit($help ? 0 : 2);

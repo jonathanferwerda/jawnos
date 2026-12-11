@@ -3,7 +3,9 @@
 #           no exact lexical match is ranked to the Accounting topic, the
 #           pure-Perl and PDL backends agree, the source hash follows the
 #           documents, and voice_funnel_scope uses the semantic scope when the
-#           lexical matcher is empty.
+#           lexical matcher is empty. The model text leads with the head and its
+#           declared aliases, and the 0.005 margin accepts a 0.007 lead while a
+#           0.004 lead stays ambiguous.
 
 use strict;
 use warnings;
@@ -84,6 +86,12 @@ my @docs = (
 	# non-empty and hashable, and a build from it must not report stale.
 	my $catalog = subs::semantic_documents();
 	cmp_ok(scalar @{$catalog}, '>', 10, 'the help catalogue is a real document set');
+	my ($appt) = grep { ($_->{'id'} // '') eq 'appointments' } @{$catalog};
+	ok($appt, 'the appointments topic is a semantic document');
+	like(substr($appt->{'text'} // '', 0, 180), qr/Appointments.*calendar/i,
+		'the head and its aliases lead the embedded text');
+	like($appt->{'text'} // '', qr/Appointments.*Appointments/s,
+		'and the head is repeated before the body');
 	my $real_path = "$dir/real_index.json";
 	my $real = subs::semantic_build({ dim => 128, path => $real_path });
 	ok($real->{'ok'}, 'the real catalogue builds');
@@ -134,6 +142,27 @@ my @docs = (
 	else {
 		pass('PDL is not installed; the pure backend is the tested one');
 	}
+}
+
+# ---------------------------------------------------------------- the margin
+{
+	local *subs::semantic_query = sub {
+		my ($text) = @_;
+		my $gap = $text eq 'close' ? 0.007 : 0.004;
+		return { ok => 1, backend => 'test', matches => [
+			{ id => 'a', app => 'a', score => 0.600 },
+			{ id => 'b', app => 'b', score => 0.600 - $gap },
+		] };
+	};
+	local *subs::voice_funnel_scope_for = sub {
+		my ($id) = @_;
+		return { ok => 1, id => $id, app => $id, title => $id,
+			summary => '', briefing => '', verbs => {} };
+	};
+	my $close = subs::semantic_scope('close');
+	ok($close->{'ok'}, 'a 0.007 lead is a scope at the 0.005 margin');
+	my $tie = subs::semantic_scope('tie');
+	ok(!$tie->{'ok'} && $tie->{'ambiguous'}, 'a 0.004 lead is still ambiguous');
 }
 
 # ---------------------------------------------------------------- the failure cooldown

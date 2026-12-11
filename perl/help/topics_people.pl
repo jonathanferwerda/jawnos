@@ -124,7 +124,8 @@ $topic{'measures'} = {
 		templates => [ 'templates/measures/measures.html.ep', 'templates/measures/edit.html.ep' ],
 		controls => [ 'The unit this row is kept in', 'Ranges, multiple-selects and free values', 'Attach this row to an app measure' ],
 		verified => '2026-12-03',
-		summary => 'Track a value over time, such as your weight.',
+		summary => 'Track a value over time, such as your weight, steps or sleep.',
+		aliases => [ 'steps', 'sleep', 'weight', 'reading' ],
 		body => [
 			'Measures records a number against a time — weight, a reading, a score — and charts it. Ranges, multiple-selects and free values are all available, and the evaluation app can read what it finds.',
 			'Each row in the window is a unit the house knows. Attach one to a measure an app records, and the PV column shows that app\'s latest value. Currency and coin rows take their PV from the live rate snapshot the Crypto panel reads: one unit valued in the house\'s reporting currency, with the coins the Crypto panel offers getting a row of their own. The column fills when the snapshot refreshes and whenever this window opens, so a price is readable here without visiting the panel.',
@@ -143,7 +144,8 @@ $topic{'travel'} = {
 		templates => [ 'templates/travel/travel.html.ep', 'public/js/manager/travel.js', 'public/js/manager/travel/03_near3d.js', 'public/js/manager/travel/04_globe.js', 'public/js/manager/travel/05_basemap.js', 'public/js/manager/travel/06_world.js', 'public/js/travel_world.js', 'public/js/manager/mapengine.js', 'public/js/manager/mapmarkers.js', 'public/js/manager/continentprinter.js' ],
 		controls => [ 'Configure', 'Now', 'Zoom in', 'Zoom out', 'Delete', 'Guess the gaps' ],
 		verified => '2026-12-07',
-		summary => 'A pannable map of every map you have measured, with your history on it.',
+		summary => 'A pannable map of every place you have measured, with your route and history on it.',
+		aliases => [ 'map', 'maps', 'place', 'route', 'location', 'trail' ],
 		body => [
 			'Travel logs where you have been and turns it into history: routes, distance covered, and speed. It draws on the fixes the phone feeds in as well as anything logged by hand, and lays them on a map.',
 			'The map is a canvas you drag to pan, and zoom with a wheel or a pinch, or with the + and − buttons in the bottom-right corner. On it sit the measured maps you have stored — each one an image georeferenced when you measured it (a home plate plus a scale bar), so it lands at its true place on the globe. Pan toward another area and whichever of your maps covers it scrolls into view: that is how you move among the maps you have rather than looking at one at a time, and where two maps overlap the finer one lies on top.',
@@ -298,7 +300,8 @@ $topic{'budget'} = {
 		verified => '2026-12-07',
 		templates => [ 'templates/budget.html.ep', 'templates/budget_reconcile.html.ep', 'templates/budget/runway.html.ep', 'public/js/manager/budget.js' ],
 		controls => [ 'App', 'Configure', 'Movement' ],
-		summary => 'Accrual income statement and balance sheet, cash flow, runway, account activity, trial balance, receivables, scheduled payables, the ledger and bank reconciliation.',
+		summary => 'Accrual income statement and balance sheet, cash flow, runway (how long until the money runs out), available balance, account activity, trial balance, receivables, scheduled payables, the ledger and bank reconciliation.',
+		aliases => [ 'available balance', 'balance', 'runway', 'run out', 'money', 'account balance', 'spending', 'bank', 'bank account', 'chequing', 'savings', 'koho' ],
 		body => [
 			'Accounting turns your transaction history into the statements a business reads: an income statement, a balance sheet, a cash flow statement, account activity, receivables, payables, the ledger of what has moved, the document ledger of invoices and quotes, a day book, and a reconciliation screen for a bank statement. The income statement and the balance sheet are kept on an accrual basis - an invoice is revenue when it is written and a bill is a cost when it arrives, whether or not the money has moved. The cash flow statement is the cash view, so it reports what actually moved through the accounts in its period.',
 			'The income statement lists income by account, then cost of goods sold and gross profit, then operating expenses, with the prior period beside it, and shows net income. The balance sheet lists every asset account the journal holds - bank accounts, receivables, inventory - then liabilities such as Accounts Payable and sales tax, and the difference as equity. Because both are read from the double-entry journal, they agree with the Trial Balance. The cash flow statement starts from receipts and payments, then shows transfers between accounts and any balance adjustment, and ties the opening and closing cash. Account activity is each account\'s opening, receipts, payments, transfers and closing for the period. Receivables ages every unpaid invoice from the date it was written; Payables ages every bill still owed.',

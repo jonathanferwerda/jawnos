@@ -3,7 +3,9 @@
 #           asked, so the prompt carries one app's help instead of every app's.
 #           The deterministic matcher must not match a short app name inside a
 #           longer word, a weak match goes to the tiny router agent, the scoped
-#           verb set is smaller than the full Guide vocabulary, and "me" reads
+#           verb set is smaller than the full Guide vocabulary, and a help topic
+#           may declare aliases ("calendar" for appointments) that the catalog
+#           carries into the match. "me" reads
 #           as Jonathan Ferwerda when the house has no my_name row. Weather is
 #           the first resolver that answers without a model at all. The person
 #           resolver answers who/contact/relationship/birthday questions from the
@@ -109,6 +111,16 @@ my $market_scope = &subs::voice_funnel_scope('add milk to the shopping list');
 ok($market_scope->{'ok'}, 'the shopping list gets a scope');
 is($market_scope->{'id'}, 'market', 'the scope names Market');
 like($market_scope->{'briefing'}, qr/Title: Market/, 'the Market help is the prompt context');
+
+# A help topic may declare the words people use for it; the catalog carries
+# them, so the lexical matcher and the semantic head both see "calendar" for
+# the appointments page.
+{
+	my ($appt) = grep { ($_->{'id'} // '') eq 'appointments' } @{ &subs::voice_funnel_catalog() };
+	ok($appt, 'the appointments topic is in the catalog');
+	ok((grep { $_ eq 'calendar' } @{ $appt->{'aliases'} || [] }),
+		'and carries its declared calendar alias');
+}
 
 # ------------------------------------------------------------ the router agent
 # The real router is one model call; here it is a stub so the test is offline

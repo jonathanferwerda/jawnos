@@ -375,6 +375,7 @@ $topic{'navigation'} = {
 		templates => [ 'templates/appointment_details.html.ep', 'templates/appointment_wrapper.html.ep', 'templates/start_menu/start_menu.html.ep', 'public/js/manager/travel.js' ],
 		verified => '2026-12-10',
 		summary => 'JawnOS records where a device is on a schedule from its own GPS, screen on or off, and never from the network.',
+		aliases => [ 'where did i go', 'where have i been', 'location history', 'places visited', 'location log' ],
 		body => [
 			'Navigation is the autonomous location log. On a handheld the Android app runs a GPS foreground service: it reads the GPS provider and nothing else, and writes each fix to a small file the manager reads. The navigation utility takes that fix once per navigation interval - four minutes by default, set in Configure → Sys, whether or not the app is open and whether or not the screen is on - and writes it down as the machine\'s current position. The service is a location foreground service, so Android wakes it when a fix arrives; the phone is not held awake between fixes. The app also arms a short scheduled wake each interval so the Perl tree can run its due utilities, then releases the CPU again.',
 			'Only a real GPS answer is ever used. The network provider is not asked, and the browser\'s geolocation is no longer used at all: a WebView or browser answer carries no provider, so a Wi-Fi or cell-tower guess looks exactly like a fix. If there is no fresh GPS fix - indoors, in a pocket - no place is recorded, and an older place is not restamped as today\'s.',

@@ -83,7 +83,12 @@ sub voice_funnel_catalog {
 			title_words => &voice_funnel_words($t->{'title'} // ''),
 			summary_words => &voice_funnel_words($t->{'summary'} // ''),
 			body_words => &voice_funnel_words($body),
-			aliases => [],
+			# A help topic may declare its own aliases: the words a person uses
+			# for it that its title and summary do not carry ("calendar" for
+			# appointments, "volume" for sound). They are head tokens at the
+			# same weight as a taught alias, so the semantic index and the
+			# lexical matcher both hear them.
+			aliases => (ref $t->{'aliases'} eq 'ARRAY' ? [ @{ $t->{'aliases'} } ] : []),
 		};
 		push @out, $entry;
 	}
@@ -94,7 +99,7 @@ sub voice_funnel_catalog {
 	foreach my $e (@out) {
 		next unless length($e->{'app'} // '');
 		my @names = @{ $aka->{ $e->{'app'} } || [] };
-		$e->{'aliases'} = [ @names ];
+		$e->{'aliases'} = [ @{ $e->{'aliases'} || [] }, @names ];
 		$e->{'title_words'}->{ &guide_name_normalize($_) } = 1 for grep { length } @names;
 	}
 	$CATALOG = \@out;

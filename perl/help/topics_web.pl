@@ -111,7 +111,8 @@ $topic{'camera'} = {
 		'templates' => [ 'templates/apps/camera.html.ep', 'public/js/manager/camera.js' ],
 		controls => [ 'Take a photo', 'Record a video', 'Unclaimed media', 'Select all', 'Approved' ],
 		verified => '2026-11-28',
-		summary => 'The device camera and video recorder, plus the pool of unclaimed media waiting to be filed.',
+		summary => 'The device camera and video recorder, plus the pool of unclaimed media waiting to be filed; make an image or a picture.',
+		aliases => [ 'image', 'picture', 'photo', 'generate', 'make an image' ],
 		body => [
 			'Camera takes a photo or records a video. In the app it opens the device camera and its video recorder (window.JawnCamera), so you get a viewfinder you can see and the camera\'s own processing. On the desktop and in a browser it uses the machine\'s own webcam through getUserMedia. A picture also remembers which way the phone was facing when it was taken, so Travel can later show the direction it faced.',
 			'A capture is filed under the Camera app. In the app an appointment\'s own camera buttons open the same OS camera: the rear/front pair in its Details view and Camera (native) / Video (native) in its Media group. Details files the capture onto that row. The Media group names only the app, so it files onto the app\'s open session, or its newest row when nothing is running - never into Unclaimed media.',
