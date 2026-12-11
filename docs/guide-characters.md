@@ -80,7 +80,8 @@ broken one.
 - `mouth_fill` / `mouth_style` — the mouth interior every data character
   carries: `mouth_fill` is its colour (a warm near-black), and `mouth_style`
   is `dark` (a plain dark mouth) or `teeth` (a row of white teeth across the
-  top, clipped to the animated mouth). The engine rewrites the fill and the
+  top, clipped to the animated mouth). An optional `teeth_gap` (mouth units)
+  splits that row with a subtle dark gap between the front teeth. The engine rewrites the fill and the
   teeth clip with the mask and rim every frame. **Jawn is the exception**:
   the logo keeps a true counter cut through the J, so his mouth stays a hole
   and `face.html.ep` has no fill.

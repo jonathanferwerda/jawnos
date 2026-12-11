@@ -117,6 +117,11 @@ for my $id (@cast) {
 	}
 	if ($id eq 'strawbeery') {
 		like($svg, qr/data-motion=["']lock["']/, 'Strawbeery has full hair with front locks');
+		like($svg, qr/thejawn_tooth_gap/, 'Strawbeery has a subtle gap in her front teeth');
+		cmp_ok($data->{teeth_gap} || 0, '==', 5, 'Strawbeery teeth_gap is a subtle 5');
+	}
+	else {
+		unlike($svg, qr/thejawn_tooth_gap/, "$id teeth have no gap");
 	}
 	if ($id eq 'froggoli') {
 		like($svg, qr/data-gesture=["']tongue["']/, 'Froggoli flicks a tongue');

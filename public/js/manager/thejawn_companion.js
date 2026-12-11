@@ -335,6 +335,9 @@ function thejawnCompanionGap(a, b) {
    4. control: only when every cell touches something clickable; then the cell
       with the fewest clickable controls, then the nearest. He would rather be
       on a window than on a button, and never calls a clickable spot free.
+      The start toggle counts far heavier than any other clickable here, so
+      he is never put on the button that opened the menu he is dodging while
+      any other cell exists.
 
    Always inside the same glass. */
 function thejawnCompanionAvoidSpot(o) {
@@ -371,7 +374,14 @@ function thejawnCompanionAvoidSpot(o) {
 				if (gap < clear) { clear = gap; }
 			}
 			for (var c = 0; c < controls.length; c++) {
-				if (thejawnCompanionOverlaps(box, controls[c], controlMargin)) { hitControl = true; controlCount++; }
+				if (thejawnCompanionOverlaps(box, controls[c], controlMargin)) {
+					hitControl = true;
+					/* Standing on the start toggle would cover the very button
+					   that opened what he is dodging (and the way back), so a
+					   toggle counts far heavier than any other clickable: only
+					   a desktop with literally nowhere else puts him there. */
+					controlCount += controls[c].toggle ? 100 : 1;
+				}
 			}
 			for (var s = 0; s < soft.length; s++) {
 				if (thejawnCompanionOverlaps(box, soft[s], softMargin)) { hitSoft = true; break; }
@@ -642,14 +652,20 @@ function thejawnCompanionVisualViewport() {
 
 function thejawnCompanionGlass(el) {
 	/* He is a desktop character, not a floating panel: the glass is the whole
-	   visual viewport, so he can be dragged to either edge of the screen. */
+	   visual viewport, so he can be dragged to either edge of the screen. The
+	   glass is measured from the visual viewport's own origin: when the page
+	   is scrolled (or a soft keyboard has panned it) the visible band starts
+	   at offsetTop, and clamping into a box that starts at 0 would leave him
+	   floating a viewport-offset too high, with empty glass below him. The
+	   height therefore runs from the layout origin to the band's foot, and
+	   the ceiling (`limit`) is the band's top. */
 	var view = thejawnCompanionVisualViewport();
 	return {
 		w: el.outerWidth() || 72,
 		h: el.outerHeight() || 86,
-		vw: view.w,
-		vh: view.h,
-		limit: 0,
+		vw: view.w + view.left,
+		vh: view.h + view.top,
+		limit: view.top,
 		bar: 0
 	};
 }
@@ -776,9 +792,12 @@ function thejawnCompanionKeepVisible(el) {
 
 /* A phone's soft keyboard does not always resize the visual viewport: some
    browsers overlay it. When a text field outside the companion takes focus on
-   a touch screen, park him at the upper edge of the visible band (about a fifth
-   down, clear of a top bar) and put him back when the keyboard is done. A drag
-   while the keyboard is open is the person's own new spot and is kept. */
+   a touch screen, park him just above the keys - at the in-app keyboard
+   dock's own top edge when that dock is up, else at the foot of a visual
+   viewport the browser shrank for a native keyboard - and put him back when
+   the keyboard is done. Only an overlay keyboard whose height nothing
+   reports falls back to parking a fifth down the band. A drag while the
+   keyboard is open is the person's own new spot and is kept. */
 var thejawnCompanionDodgeFrom = null;
 var thejawnCompanionDodgeTo = null;
 var thejawnCompanionDodgeTimer = null;
@@ -810,9 +829,25 @@ function thejawnCompanionDodgeKeyboard() {
 	var view = thejawnCompanionVisualViewport();
 	thejawnCompanionDodgeFrom = { left: left, top: top };
 	el.addClass('thejawn_companion_moving');
+	var elH = el.outerHeight() || 86;
+	var layoutH = (typeof window !== 'undefined' && window.innerHeight) ? window.innerHeight : view.h;
+	var parkTop = null;
+	var dock = (typeof document !== 'undefined' && document.querySelector) ? document.querySelector('#jawn_soft_keyboard') : null;
+	if (dock && dock.getBoundingClientRect && typeof window !== 'undefined' && window.getComputedStyle) {
+		var dockStyle = window.getComputedStyle(dock);
+		var dockRect = dock.getBoundingClientRect();
+		if (dockStyle && dockStyle.display !== 'none' && dockStyle.visibility !== 'hidden'
+			&& dockRect && dockRect.height > 2 && dockRect.top > 0) {
+			parkTop = dockRect.top - elH - 8;
+		}
+	}
+	if (parkTop === null && view.h < layoutH - 120) {
+		parkTop = view.top + view.h - elH - 8;
+	}
+	if (parkTop === null) { parkTop = Math.max(48, Math.round(view.h * 0.18)); }
 	var to = thejawnCompanionPlace(el, {
 		left: left,
-		top: Math.max(48, Math.round(view.h * 0.18))
+		top: Math.max(48, Math.round(parkTop))
 	});
 	thejawnCompanionDodgeTo = { left: to.left, top: to.top };
 	/* The keyboard is a kick: the manual place no longer holds, and the
@@ -1727,13 +1762,20 @@ function thejawnCompanionViewport() {
 	return { w: view.w, h: view.h };
 }
 
-/* Visible windows as viewport boxes. `.wind` is the shell's window class. */
+/* Visible windows as viewport boxes. `.wind` is the shell's window class.
+   The start menu sheet is one too, though it wears no wind class: on a phone
+   it stands edge-to-edge over the foot of the glass, and counting only its
+   rows as controls let the picker land him on the very button that opened
+   it. Counting the sheet itself as a window makes the tiers treat the whole
+   panel as covered desk space, exactly as its rows already were. */
 function thejawnCompanionWindows() {
 	var out = [];
 	var v = thejawnCompanionViewport();
 	var nodes = (typeof document !== 'undefined' && document.querySelectorAll) ? document.querySelectorAll('.wind') : [];
-	for (var i = 0; i < nodes.length; i++) {
-		var n = nodes[i];
+	var sheet = (typeof document !== 'undefined' && document.querySelector) ? document.querySelector('#start_menu') : null;
+	var total = nodes.length + (sheet ? 1 : 0);
+	for (var i = 0; i < total; i++) {
+		var n = i < nodes.length ? nodes[i] : sheet;
 		if (!n || !n.getBoundingClientRect) { continue; }
 		var style = (typeof window !== 'undefined' && window.getComputedStyle) ? window.getComputedStyle(n) : null;
 		if (style && (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0)) { continue; }
@@ -1807,6 +1849,12 @@ function thejawnCompanionObstacles(force) {
 			if (!r || r.width < 8 || r.height < 8) { continue; }
 			if (r.right < 0 || r.bottom < 0 || r.left > v.w || r.top > v.h) { continue; }
 			var box = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+			/* The start button that opened the menu he is dodging must stay
+			   pressable: tag it so the picker's last resort never stands on
+			   it while any other cell exists. */
+			if (n.id === 'start_menu_toggle' || String(n.className || '').indexOf('start_menu_toggle_copy') >= 0) {
+				box.toggle = true;
+			}
 			if (clickable || input) { controls.push(box); }
 			else { soft.push(box); }
 		}

@@ -137,7 +137,7 @@ like($companion, qr/'annoyed'/, 'a rapid shake lifts him to annoyed');
 like($companion, qr/thejawnCompanionSetFaceMood\(el, 'annoyed'\)/, 'a rapid shake changes his face');
 unlike($companion, qr/el\.addClass\('thejawn_companion_angry'\)/, 'but he no longer shudders away from the pointer');
 unlike($companion, qr/thejawnBubbleShowLocal\(line\)/, 'and the pointer no longer opens a bubble');
-like($companion, qr/limit: 0,\s*\n\s*bar: 0/, 'his glass is the whole viewport, top and bottom');
+like($companion, qr/limit:\s*view\.top,\s*\n\s*bar:\s*0/, 'his glass is the whole visual viewport, from its top to its foot');
 like($companion, qr/hasClass\('thejawn_companion_dragging'\)\) \{ return; \}/, 'a drag stops the pointer reaction');
 unlike($manager_ep, qr/thejawn_companion_angry|thejawn_companion_shake/, 'the shake animation is gone from the shell');
 like($companion, qr/visualViewport/, 'the glass is the visual viewport, keyboard included');
@@ -161,6 +161,11 @@ like($companion, qr/thejawnCompanionObstacles\(thejawnCompanionSearchOpen\(\)\)/
 my ($bubble_settle) = $companion =~ /(function thejawnBubbleSettle\b.*?\n})/s;
 ok(defined $bubble_settle, 'the bubble settle is readable');
 like($bubble_settle, qr/thejawnCompanionObstaclesCache = { at: 0, controls: \[\], soft: \[\] }/, 'the bubble reads fresh obstacles after the keyboard settles');
+my ($windows_fn) = $companion =~ /(function thejawnCompanionWindows\b.*?\n\})/s;
+ok(defined $windows_fn, 'the window reader is readable');
+like($windows_fn, qr/#start_menu/, 'the start menu sheet counts as a window he steps off');
+like($companion, qr/vh:\s*view\.h \+ view\.top/, 'the glass runs from the visual viewport top, so a scrolled pane leaves no gap below him');
+like($companion, qr/dockRect\.top - elH - 8/, 'the keyboard dodge parks just above the keys, not a fifth down');
 like($companion, qr/^function thejawnCompanionDodgeKeyboard\s*\(/m, 'a phone text field moves him clear of the keyboard');
 like($companion, qr/^function thejawnCompanionTextInputFocused\s*\(/m, 'the dodge excludes the bubble input');
 like($companion, qr/thejawnCompanionUndodgeKeyboard/, 'he returns after the keyboard closes');
@@ -316,6 +321,20 @@ var softOnly = sandbox.thejawnCompanionAvoidSpot({ pos:{left:100,top:100}, w:72,
 check(softOnly && softOnly.free === false && softOnly.soft === true && !softOnly.control, 'with text everywhere, he may stand on it');
 var clickUnderSoft = sandbox.thejawnCompanionAvoidSpot({ pos:{left:100,top:100}, w:72,h:86,vw:800,vh:600,limit:0,bar:40, soft:[{left:0,top:0,right:800,bottom:600}], controls:[{left:0,top:0,right:40,bottom:40}] });
 check(clickUnderSoft && clickUnderSoft.control !== true, 'a clickable is preferred over text but never stood on when any other cell exists');
+/* the start toggle is never the landing spot the picker chooses while any
+   other cell exists: framed by four boxes, the toggle's own cell is the
+   nearest and the only single-control cell, yet the penalty sends him to a
+   framing cell instead of onto the button that opened the menu */
+var toggleBox = { left: 300, top: 300, right: 372, bottom: 386, toggle: true };
+var frameBoxes = [
+	{ left: 0, top: 0, right: 800, bottom: 300 },
+	{ left: 0, top: 386, right: 800, bottom: 600 },
+	{ left: 0, top: 300, right: 300, bottom: 386 },
+	{ left: 372, top: 300, right: 800, bottom: 386 }
+];
+var toggleSpot = sandbox.thejawnCompanionAvoidSpot({ pos:{left:300,top:300}, w:72,h:86,vw:800,vh:600,limit:0,bar:0, controls:[toggleBox].concat(frameBoxes) });
+check(toggleSpot && toggleSpot.control === true, 'a full desk still finds a clickable-only spot');
+check(!(toggleSpot.left < toggleBox.right && toggleSpot.left + 72 > toggleBox.left && toggleSpot.top < toggleBox.bottom && toggleSpot.top + 86 > toggleBox.top), 'but never on the start toggle: ' + JSON.stringify(toggleSpot));
 var textUnderPoint = sandbox.thejawnCompanionFreeSpot({ left: 110, top: 110 }, { w:72,h:86,vw:800,vh:600,limit:0,bar:40, windows:[], soft:[textBox] });
 check(textUnderPoint && textUnderPoint.soft === true, 'a text-covered spot is soft, not taken');
 var clearPoint = sandbox.thejawnCompanionFreeSpot({ left: 110, top: 110 }, { w:72,h:86,vw:800,vh:600,limit:0,bar:40, windows:[] });

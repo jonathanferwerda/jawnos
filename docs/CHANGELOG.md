@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5274 - Strawbeery teeth gap; companion never lands on the start toggle, no keyboard gap
 - v0.1.5273 - console: load the command router as a swappable chunk
 - v0.1.5272 - tests: move the shell-purity gate to t/1220
 - v0.1.5271 - Clip Jawn's torso outfits to the J, redraw the jeans

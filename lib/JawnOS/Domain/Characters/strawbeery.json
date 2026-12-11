@@ -6,6 +6,7 @@
   "mouth_cy": 170,
   "mouth_fill": "#33141c",
   "mouth_style": "teeth",
+  "teeth_gap": 5,
   "palette": {
     "body": "#f4a7b0",
     "skin": "#f8bcc2",

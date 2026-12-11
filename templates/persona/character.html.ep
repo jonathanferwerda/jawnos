@@ -34,6 +34,11 @@
    # animated path persona_face.js writes into the mask, rim and fill.
    my $mouth_fill = defined $ch->{mouth_fill} && !ref $ch->{mouth_fill} && $ch->{mouth_fill} =~ /\A#[0-9a-fA-F]{3,8}\z/ ? $ch->{mouth_fill} : '#241016';
    my $mouth_style = defined $ch->{mouth_style} && !ref $ch->{mouth_style} && $ch->{mouth_style} eq 'teeth' ? 'teeth' : 'dark';
+   # An optional subtle gap between the front teeth (teeth_gap, in mouth
+   # units): the row splits into two blocks with dark showing between.
+   my $teeth_gap = (defined $ch->{teeth_gap} && !ref $ch->{teeth_gap}
+       && $ch->{teeth_gap} =~ /\A\d+(?:\.\d+)?\z/ && $ch->{teeth_gap} > 0 && $ch->{teeth_gap} <= 12)
+       ? $ch->{teeth_gap} : 0;
    my $default = defined $ch->{default_outfit} && !ref $ch->{default_outfit} ? $ch->{default_outfit} : 'plain';
    my $clothes = ref $ch->{clothes} eq 'HASH' ? $ch->{clothes} : {};
    my $accessories = ref $ch->{accessories} eq 'HASH' ? $ch->{accessories} : {};
@@ -145,7 +150,15 @@
 		<%# 4. The mouth rim follows the same counter, so the hole keeps its ink line. %>
 		<path id="thejawn-mouth-rim" data-cx="<%= $cx %>" data-cy="<%= $cy %>"
 		      d="<%= $mouth %>" fill="none" stroke="<%= $ink %>" stroke-width="3" stroke-linejoin="round"/>
-<% if ($mouth_style eq 'teeth') { %>
+<% if ($mouth_style eq 'teeth' && $teeth_gap) { %>
+		<g id="thejawn-mouth-teeth" clip-path="url(#thejawn-mouth-teeth-clip)" pointer-events="none">
+			<rect class="thejawn_tooth_gap" x="<%= $cx - 16 %>" y="<%= $cy - 11 %>" width="<%= 16 - $teeth_gap / 2 %>" height="13" rx="3" fill="#ffffff"/>
+			<rect class="thejawn_tooth_gap" x="<%= $cx + $teeth_gap / 2 %>" y="<%= $cy - 11 %>" width="<%= 16 - $teeth_gap / 2 %>" height="13" rx="3" fill="#ffffff"/>
+			<path d="M <%= $cx - 6 %> <%= $cy - 11 %> L <%= $cx - 6 %> <%= $cy + 2 %> M <%= $cx + 6 %> <%= $cy - 11 %> L <%= $cx + 6 %> <%= $cy + 2 %>"
+			      fill="none" stroke="#cfcfc8" stroke-width="1.4"/>
+			<rect x="<%= $cx - 16 %>" y="<%= $cy %>" width="32" height="2" fill="#e8e8e0" opacity="0.85"/>
+		</g>
+<% } elsif ($mouth_style eq 'teeth') { %>
 		<g id="thejawn-mouth-teeth" clip-path="url(#thejawn-mouth-teeth-clip)" pointer-events="none">
 			<rect x="<%= $cx - 16 %>" y="<%= $cy - 11 %>" width="32" height="13" rx="3" fill="#ffffff"/>
 			<path d="M <%= $cx - 6 %> <%= $cy - 11 %> L <%= $cx - 6 %> <%= $cy + 2 %> M <%= $cx + 6 %> <%= $cy - 11 %> L <%= $cx + 6 %> <%= $cy + 2 %>"
