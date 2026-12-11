@@ -589,8 +589,10 @@ sub coding_looks_like_action {
 	# Some models answer in a tool-call XML block instead of the one JSON object
 	# this agent asks for. That is an attempted action, never a final answer, so
 	# the loop retries with the JSON instruction and fails loudly if it persists.
-	return 1 if $text =~ /<\s*(?:result|tool_call|function_call|invoke)\b/i;
-	return 1 if $text =~ /<\s*name\s*>\s*[A-Za-z_]+\s*<\s*\/\s*name\s*>/i;
+	# Covers <result>, <tool_call>, <function_call>, <invoke>, <name>, and the
+	# Anthropic <antml:invoke> / <antml:parameter> / </output> shapes, opening or
+	# closing.
+	return 1 if $text =~ m{</?(?:[A-Za-z_]+:)?(?:invoke|result|tool_call|function_call|arguments|parameter|output|name)\b[^>]*>}i;
 	return 0;
 }
 
@@ -840,7 +842,7 @@ sub coding_run_subagent {
 			# so the fragment is never recorded as the final word.
 			if (!$act && !$parse_retry && &coding_looks_like_action($text)) {
 				$parse_retry = 1;
-				push @lines, 'INSTRUCTION: Your previous reply was not one complete JSON action object. Reply with exactly one complete action object, on one line, and nothing else.';
+				push @lines, 'INSTRUCTION: Your previous reply was not one complete JSON action object. Do not use XML or tool-call tags. Reply with exactly one complete action object, on one line, and nothing else.';
 				($parts, $err) = &subs::ai_chat_parts_with_fallback(
 					$opt->{'model'}, $opt->{'fallback'},
 					[ { role => 'system', content => $system },
@@ -2101,7 +2103,7 @@ sub coding_run_job {
 			# rather than saving the fragment as the run's answer.
 			if (!$action && !$parse_retry && &coding_looks_like_action($text)) {
 				$parse_retry = 1;
-				push @lines, 'INSTRUCTION: Your previous reply was not one complete JSON action object. Reply with exactly one complete action object, on one line, and nothing else.';
+				push @lines, 'INSTRUCTION: Your previous reply was not one complete JSON action object. Do not use XML or tool-call tags. Reply with exactly one complete action object, on one line, and nothing else.';
 				($parts, $err) = &subs::ai_chat_parts_with_fallback(
 					$model, $fallback,
 					[ { role => 'system', content => $system },

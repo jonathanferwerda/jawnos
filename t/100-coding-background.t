@@ -83,6 +83,8 @@ ok(&subs::coding_looks_like_action('<result><name>read</name><arguments></argume
 	'an XML tool-call block is an attempted action, not a final answer');
 ok(!&subs::coding_looks_like_action('all done - the tests pass'),
 	'plain prose is still a final answer');
+ok(&subs::coding_looks_like_action("</antml:invoke>\n\n</output>"),
+	'an Anthropic-style tool-call close is an attempted action too');
 
 # --- the bound the panel reads ----------------------------------------------
 my $long = 'x' x 5000;
