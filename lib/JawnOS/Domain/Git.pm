@@ -447,6 +447,32 @@ sub git_watcher_check {
 			}
 		}
 	}
+	# A pull that moved only assets (JS/CSS/.ep), prose, tests or firmware does
+	# not need a boot: the running workers read those files per request. The same
+	# classifier the landers use decides; an unknown path, or a move with no
+	# readable path list, still restarts. A no-restart move touches the marker so
+	# code_revision re-hashes the asset parts and jawn_version follows the new
+	# VERSION (a prose-only move has no asset part to move, but the version did).
+	my ($restart_needed, $runtime_assets) = (1, 0);
+	if (@changed && -f './scripts/land_lib.pl') {
+		# A literal path, not a variable: the require graph t/49 builds has to
+		# see this edge, or it reports the LandQueue calls below as unloaded.
+		my $loaded = eval { require './scripts/land_lib.pl'; 1 };
+		($restart_needed, $runtime_assets) = LandQueue::landing_restart_plan(\@changed) if $loaded;
+	}
+	if (!$restart_needed) {
+		my $marked = LandQueue::touch_asset_revision();
+		if ($subs::logfile) {
+			open(my $fh, '>>', $subs::logfile);
+			print $fh &subs::rightNow() . " git watcher: "
+				. ($runtime_assets ? 'assets only' : 'no runtime change')
+				. ($marked ? ', marked for a live update (no restart)' : ', could not write the update marker')
+				. "\n";
+			close $fh;
+		}
+		eval { unlink $updating_marker; };
+		return;
+	}
 	my $after_commit = `git rev-parse --short HEAD 2>/dev/null`;
 	chomp $after_commit;
 	my $from = substr($before, 0, 10);

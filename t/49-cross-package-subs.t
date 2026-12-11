@@ -270,6 +270,15 @@ for my $path (keys %scan) {
 	if ($seen{'./lib/JawnOS/Domain/Loader.pm'}) {
 		$seen{$_} = 1 for grep { m{^\./lib/JawnOS/Domain/} } keys %scan;
 	}
+	# Git.pm loads the lander's shared classifier at runtime (the asset-only
+	# skip). The loader's blanket Domain case above adds Git.pm without
+	# walking its requires, so add the one file its LandQueue calls need.
+	if ($seen{'./lib/JawnOS/Domain/Git.pm'} && $scan{'./scripts/land_lib.pl'}) {
+		$seen{'./scripts/land_lib.pl'} = 1;
+		# land_lib computes its neighbour's path (dirname(__FILE__) . ...), so
+		# the scan cannot see this edge; it is a real require of the same file.
+		$seen{'./scripts/test_budget.pl'} = 1 if $scan{'./scripts/test_budget.pl'};
+	}
 	# lib/JawnOS/Routes.pm requires one Routes and one Controller module per name
 	# in @NAMES (`require "JawnOS::Routes::$name"`), so both groups are reachable
 	# from anything that loads the route table - which every worker does.

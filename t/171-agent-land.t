@@ -389,6 +389,8 @@ subtest 'a docs-only landing skips the suite' => sub {
 		'and the changelog records the landing with its version');
 	like(read_file("$f->{'marker'}/hook"), qr/JAWNOS_SUITE_ALREADY_RUN=1/,
 		'and the hook was told not to repeat the skipped suite');
+	ok(!-e "$f->{'marker'}/restart", 'a prose-only landing does not restart the tree');
+	ok(-e "$f->{'marker'}/asset-revision", 'it marks the version move for the running tree');
 };
 
 subtest 'a change the picker cannot map still runs the suite' => sub {

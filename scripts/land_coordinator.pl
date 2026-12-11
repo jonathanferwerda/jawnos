@@ -653,12 +653,13 @@ sub run_wave {
 			# JS, CSS and templates are read from disk per request: the
 			# fast-forwarded primary already serves them. Mark the move so a
 			# running worker re-hashes the asset parts and pushes them.
-			my $marked = $runtime_assets ? LandQueue::touch_asset_revision() : 0;
+			my $marked = LandQueue::touch_asset_revision();
 			$restart = $runtime_assets ? ($marked ? 'assets' : 'assets_unmarked') : 'none';
 			logit($runtime_assets
 				? ($marked ? 'assets only: marked for a live update (no restart)'
 				           : 'assets only: no restart (could not write the update marker)')
-				: 'no runtime change: no restart');
+				: ($marked ? 'no runtime change: marked (no restart)'
+				           : 'no runtime change: no restart (could not write the update marker)'));
 		}
 		else {
 			my ($ok, $why) = restart_once($primary, $last->{'version'}, $last->{'subject'});

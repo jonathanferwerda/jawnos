@@ -566,12 +566,15 @@ if (!$restart_needed) {
 	# is already serving them. The marker is the only signal an open page gets:
 	# the websocket worker re-hashes the asset parts and pushes them on its next
 	# beat, without a restart.
-	my $marked = 0;
-	$marked = LandQueue::touch_asset_revision() if $runtime_assets;
+	# The marker also carries a prose-only landing: the VERSION moved, so the
+	# running jawn_version has to follow it or the desktop supervisor sees a
+	# mismatch and restarts the tree we are trying not to boot.
+	my $marked = LandQueue::touch_asset_revision();
 	my $what = $runtime_assets
 		? ($marked ? 'assets only: marked for a live update (no restart)'
 		           : 'assets only: no restart (could not write the update marker)')
-		: 'no runtime change: no restart';
+		: ($marked ? 'no runtime change: marked (no restart)'
+		           : 'no runtime change: no restart (could not write the update marker)');
 	say_step($what);
 	remove_worktree();
 	finish(0, reason_class => 'landed', version => $new, subject => $subject,

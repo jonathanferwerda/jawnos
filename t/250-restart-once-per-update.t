@@ -98,6 +98,13 @@ my $guard_at = index($git, 'restart_covers(');
 my $ask_at   = index($git, "restart_request('the git watcher moved the tree");
 ok($guard_at >= 0, 'the guard is in the watcher');
 ok($ask_at > $guard_at, 'and it runs before the restart is requested');
+like($git, qr/LandQueue::landing_restart_plan/,
+	'the watcher classifies the pulled paths with the shared lander rule');
+like($git, qr/touch_asset_revision/,
+	'and marks an asset-only move instead of restarting');
+my $skip_at = index($git, 'LandQueue::landing_restart_plan');
+ok($skip_at >= 0 && $skip_at < $guard_at,
+	'the no-restart decision runs before the restart guard');
 
 # The guard sits after the installs: those are the slow step the race lives in.
 my $installs_at = index($git, "install_system_dependencies('.')");

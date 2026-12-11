@@ -73,14 +73,18 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   the manager's scripts come from `/js/manager/bundle.js`, which the app rebuilds from the files' mtimes and
   the browser revalidates by ETag.
 - **An asset-only landing does not restart the tree.** When every path a landing touched is an asset
-  (`public/`, `templates/`, or prose/firmware), `agent_land.pl` and `land_coordinator.pl` fast-forward the
-  primary and touch `~/.president/asset-revision` instead of calling `restart.pl`. Running workers stat that
-  marker: `subs::code_revision` re-hashes only the asset parts (js/css/views/shell) and leaves the frozen
-  `server` part, commit and fingerprint alone, while `subs::jawn_version` forgets its cache so cached renders
-  and the `?string=` buster follow the new `VERSION`. The websocket worker notices the parts moved on its next
-  beat and sends them, so an open page follows a script change without a boot; a CSS/template change is
-  applied in place. A `.pl`/`.pm`, `database/`, `jawn` or `config.json` change still restarts, as does any
-  path the classifier does not recognize.
+  (`public/`, `templates/`, or prose/tests/firmware), `agent_land.pl` and `land_coordinator.pl` fast-forward
+  the primary and touch `~/.president/asset-revision` instead of calling `restart.pl`. The git watcher uses
+  the same classifier (`LandQueue::landing_restart_plan`) on the paths a pull moved, so a JS/CSS/template
+  pull also skips the boot. Running workers stat that marker: `subs::code_revision` re-hashes only the asset
+  parts (js/css/views/shell) and leaves the frozen `server` part, commit and fingerprint alone, while
+  `subs::jawn_version` forgets its cache so cached renders and the `?string=` buster follow the new `VERSION`.
+  The websocket worker notices the parts moved on its next beat and sends them, so an open page follows a
+  script change without a boot; a CSS/template change is applied in place. A prose-only landing has no asset
+  part to move, but its `VERSION` did, so it touches the marker too - that is what keeps `jawn_version` in
+  step and stops the desktop supervisor from seeing a mismatch and restarting the tree. A `.pl`/`.pm`,
+  `database/`, `jawn` or `config.json` change still restarts, as does any path the classifier does not
+  recognize.
 - **Tests:** while iterating run `perl scripts/tests_for.pl --staged --run` — it maps the change to the
   tests that claim it (a path no test claims runs the full suite). Before the commit run
   `perl scripts/run_tests.pl`: it boots `subroutines.pl` once and forks one child per test, which is
