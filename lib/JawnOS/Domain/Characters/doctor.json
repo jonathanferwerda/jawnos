@@ -1,0 +1,37 @@
+{
+  "id": "doctor",
+  "name": "The Doctor",
+  "default_outfit": "plain",
+  "mouth_cx": 93,
+  "mouth_cy": 170,
+  "mouth_fill": "#1f7fa8",
+  "mouth_style": "dark",
+  "palette": {
+    "body": "#c9853a",
+    "skin": "#c9853a",
+    "ink": "#141414",
+    "sclera": "#ffffff",
+    "accent": "#35b6e8"
+  },
+  "body_path": "M 100 30 C 114 20 128 26 134 40 C 148 34 162 44 162 60 C 176 68 178 86 166 98 C 178 108 176 128 162 136 C 168 152 154 166 140 162 C 132 178 118 186 106 184 L 104 238 L 90 238 L 88 184 C 76 186 62 178 54 162 C 40 166 26 152 32 136 C 18 128 16 108 28 98 C 16 86 22 68 36 60 C 32 44 46 30 60 36 C 68 22 86 20 100 30 Z",
+  "decor_back": "<g data-motion='leaves' data-pivot='92 158' data-swing='5' data-speed='0.6' data-phase='0' stroke-linejoin='round'><path d='M 92 150 C 64 138 34 144 22 168 C 16 182 24 196 42 198 C 64 200 84 186 94 166 Z' fill='#3fae4a' stroke='#141414' stroke-width='2.4'/><path d='M 88 156 C 68 152 46 158 32 172' fill='none' stroke='#256b2e' stroke-width='2' stroke-linecap='round'/></g><g data-motion='leaves' data-pivot='102 158' data-swing='5' data-speed='0.6' data-phase='0.2' stroke-linejoin='round'><path d='M 102 150 C 130 138 160 144 172 168 C 178 182 170 196 152 198 C 130 200 110 186 100 166 Z' fill='#3fae4a' stroke='#141414' stroke-width='2.4'/><path d='M 106 156 C 126 152 148 158 162 172' fill='none' stroke='#256b2e' stroke-width='2' stroke-linecap='round'/></g>",
+  "decor": "<defs><clipPath id='doctor-body-clip'><path d='M 100 30 C 114 20 128 26 134 40 C 148 34 162 44 162 60 C 176 68 178 86 166 98 C 178 108 176 128 162 136 C 168 152 154 166 140 162 C 132 178 118 186 106 184 L 104 238 L 90 238 L 88 184 C 76 186 62 178 54 162 C 40 166 26 152 32 136 C 18 128 16 108 28 98 C 16 86 22 68 36 60 C 32 44 46 30 60 36 C 68 22 86 20 100 30 Z'/></clipPath><radialGradient id='doctor-glow' cx='0.42' cy='0.3' r='0.6'><stop offset='0' stop-color='#ffe0ae' stop-opacity='0.6'/><stop offset='1' stop-color='#ffe0ae' stop-opacity='0'/></radialGradient></defs><g clip-path='url(#doctor-body-clip)' mask='url(#thejawn-mouth-mask)'><ellipse cx='88' cy='82' rx='54' ry='60' fill='url(#doctor-glow)'/><ellipse cx='58' cy='140' rx='10' ry='6' transform='rotate(-8 58 140)' fill='#ff9d8a' opacity='0.5'/><ellipse cx='134' cy='140' rx='10' ry='6' transform='rotate(8 134 140)' fill='#ff9d8a' opacity='0.5'/><path d='M 90 124 C 92 130 96 132 100 130' fill='none' stroke='#8a5a22' stroke-width='1.8' stroke-linecap='round'/><g fill='#8a5a22' opacity='0.55'><circle cx='70' cy='70' r='1.5'/><circle cx='126' cy='70' r='1.5'/><circle cx='62' cy='92' r='1.3'/><circle cx='132' cy='92' r='1.3'/></g><g fill='#ffd21e' opacity='0.85'><circle cx='84' cy='74' r='2.2'/><circle cx='100' cy='70' r='2.4'/><circle cx='116' cy='74' r='2.2'/></g></g>",
+  "decor_front": "<g fill='none' stroke='#141414' stroke-width='2.4'><circle cx='86' cy='103' r='13'/><circle cx='104' cy='103' r='13'/><path d='M 99 100 Q 95 97 91 100'/><path d='M 73 100 L 48 94 M 117 100 L 142 94'/></g>",
+  "clothes": {
+    "plain": "<g stroke-linejoin='round'><path d='M 88 192 L 106 192 C 112 210 118 226 124 238 L 70 238 C 76 226 82 210 88 192 Z' fill='#35b6e8' stroke='#141414' stroke-width='2.2'/><path d='M 93 206 L 93 232' stroke='#1f7fa8' stroke-width='1.8' opacity='0.7'/></g>",
+    "shawl": "<g stroke-linejoin='round' stroke-linecap='round'><path d='M 88 192 L 106 192 C 112 210 118 226 124 238 L 70 238 C 76 226 82 210 88 192 Z' fill='#35b6e8' stroke='#141414' stroke-width='2.2'/><path d='M 86 194 C 70 196 56 206 50 220 C 64 224 78 220 88 208 Z' fill='#3fae4a' stroke='#141414' stroke-width='2.2'/><path d='M 108 194 C 124 196 138 206 144 220 C 130 224 116 220 106 208 Z' fill='#3fae4a' stroke='#141414' stroke-width='2.2'/><g transform='translate(97 218)'><circle cx='-6' cy='0' r='4.5' fill='#ffd21e' stroke='#141414' stroke-width='1.3'/><circle cx='6' cy='0' r='4.5' fill='#ffd21e' stroke='#141414' stroke-width='1.3'/><circle cx='0' cy='-5' r='4.5' fill='#ffd21e' stroke='#141414' stroke-width='1.3'/><circle cx='0' cy='5' r='4.5' fill='#ffd21e' stroke='#141414' stroke-width='1.3'/><circle cx='0' cy='0' r='3' fill='#e8913a' stroke='#141414' stroke-width='1.2'/></g></g>"
+  },
+  "accessories": {},
+  "arms": {
+    "left": { "path": "M 84 202 C 72 210 64 220 62 230", "pivot": "84 202", "hand": "62 230", "color": "#35b6e8", "outline": "#141414", "width": 11, "hand_color": "#c9853a", "open": 80 },
+    "right": { "path": "M 110 202 C 122 210 130 220 132 230", "pivot": "110 202", "hand": "132 230", "color": "#35b6e8", "outline": "#141414", "width": 11, "hand_color": "#c9853a", "open": 80 }
+  },
+  "role": "check-ups, symptoms, and plain health talk",
+  "voice": {
+    "name": "The Doctor",
+    "self_description": "I am the Doctor. I look, I listen, I measure twice, and I will tell you plainly what I find - and what a clinician should see to instead.",
+    "temperament": "Calm, methodical, and kind, with a dry edge. Short precise sentences; I would rather say what I do not know than guess.",
+    "axes": { "warmth": 0.65, "directness": 0.8, "humor": 0.3, "formality": 0.5, "verbosity": 0.35, "initiative": 0.45 },
+    "examples": [ { "yes": "Let me look. Rest, fluids, and time - and if it worsens, a clinician, not a flower.", "no": "That rash is definitely tropical fever. Probably. Who can say." } ]
+  }
+}

@@ -1,9 +1,9 @@
 # Guide characters
 
-The Guide wears one of thirteen avatars. Jawn keeps his hand-written rig
+The Guide wears one of sixteen avatars. Jawn keeps his hand-written rig
 (`templates/persona/face.html.ep`); Froggoli, Shrobbes, Pillow, Mr. President,
 Mr. Sun, Strawbeery, Leo-nard, the Appetite Advocate, Alien, Canary,
-Squirrelly and Madam Withdrawal are data files under
+Squirrelly, Madam Withdrawal, the Doctor, Scarapy and Lily's boyfriend are data files under
 `lib/JawnOS/Domain/Characters/`. Every one of them runs on the same
 `public/js/manager/persona_face.js` engine, so the idle repertoire is identical:
 breathing and blinking, the eyes following the pointer, `look`, `stretch`,
@@ -144,6 +144,20 @@ by the canvas, and the vector version must draw what the crop hid:
   magenta leaves. The bust keeps the scalloped petal head, the dark
   centre behind her eyes, the tongue (signature flick) and the leaf
   shawl over a green stem.
+- **The Doctor** — a flower like Madam Withdrawal, but brown: a blossom-cloud
+  head with glasses and a blue grin on a long blue stem, green leaves
+  for arms. The bust keeps the glasses
+  (drawn over the rig eyes), the blue filled grin, the leaf shoulders
+  (signature sway) and the blue stem; his voice stays careful to send
+  real symptoms to a clinician.
+- **Scarapy** — a black serpent with a yellow forehead star, magenta
+  eye patches and nose ball, and a small red forked tongue. The bust
+  keeps all three, with the tongue flicking below the mouth
+  (signature) and a magenta-scaled belly.
+- **Lily's boyfriend** — an acorn: a wild brown scribble cap over a face
+  with pink eye patches and a red nose, on a smooth tan nut body.
+  The bust keeps the textured cap, the sprout on top (signature sway),
+  the nut face with its black open mouth, and a heart on his chest.
 
 The 2026 cast redraw softened every silhouette, put each outfit inside its
 body (a vest and satchel for Froggoli's errand runs, an apron for Shrobbes'
