@@ -92,7 +92,7 @@ like($measures, qr/windowMaker\(response\.window, null, refresh_win\)/,
 	'so a toggle still opens, but an edit-save refreshes in place');
 
 my $folders = read_file("$root/public/js/manager/folders.js");
-like($folders, qr/windowMaker\(response\.html, null, \(target_root && target_root\.length\) \? target_root\.closest\('\.wind'\) : null\);/,
+like($folders, qr/windowMaker\(response\.html, null, live_root\.length \? live_root\.closest\('\.wind'\)/,
 	'a Folders navigation refreshes its own instance window');
 my $folders02 = read_file("$root/public/js/manager/folders/02_archive_and_keyboard.js");
 like($folders02, qr/windowMaker\(response\.html, null, \(root && root\.length\) \? root\.closest\('\.wind'\) : null\);/,
@@ -189,6 +189,17 @@ like($windows, qr/landed_shell\.removeAttribute\('data-stored-shell'\)/,
 	'and windowMaker unmarks a shell once a live render has landed in it, after the drag repair read the mark');
 like($windows, qr/response\.split\('timestamp="' \+ freshStamp \+ '"\'\)\.join\('timestamp="' \+ refreshStamp \+ '"\'\)/,
 	'a restamped render also adopts the named window\'s timestamp, so the freshness guard cannot refuse it by a millisecond');
+like($windows, qr/var refresh_given = !!refreshWin;/,
+	'and a named target that resolved to nothing is remembered as a refresh that lost its window');
+like($windows, qr/if \(!refreshId && refresh_given\) \{\s*var live_wins = document\.querySelectorAll\('\.wind\[app="' \+ shell_app \+ '"\]'\);/,
+	'so windowMaker adopts the live window of that app and instance instead of appending beside it');
+like($windows, qr/if \(!live_fallback\) \{ live_fallback = lw; \}/,
+	'preferring that instance\'s window on the render\'s desk, else its first window');
+my $folders_main = read_file("$root/public/js/manager/folders.js");
+like($folders_main, qr/var live_root = foldersRootFor\(window_id\);/,
+	'Folders re-queries its root at success time: a concurrent refresh destroys the element captured at call time');
+like($folders_main, qr/windowMaker\(response\.html, null, live_root\.length \? live_root\.closest\('\.wind'\)/,
+	'and names the live window it finds, so the second refresh replaces instead of appending a duplicate');
 like($windows, qr/\.wind\[app="' \+ shell_app \+ '"\]\[data-stored-shell="1"\]/,
 	'and a render naming no window adopts the still-marked shell painted for its restore');
 like($windows, qr/if \(shell_instance && \(sh\.getAttribute\('data-window-id'\) \|\| ''\) !== shell_instance\) \{ continue; \}/,

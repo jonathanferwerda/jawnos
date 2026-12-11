@@ -381,7 +381,13 @@ function foldersOpener(data) {
 			var same_folder = (previous_folder !== undefined && response.fo.folder === previous_folder);
 			var changed = (previous_folder !== undefined && response.fo.folder !== previous_folder);
 			var machine_changed = (previous_remote !== undefined && previous_remote !== remote_uuid);
-			windowMaker(response.html, null, (target_root && target_root.length) ? target_root.closest('.wind') : null);
+			// Re-query the root at success time: a concurrent refresh (the
+			// lockdown's media + private passes fire foldersOpener twice in
+			// one tick) replaces this window's contents, destroying the
+			// element captured above — its closest('.wind') then resolves
+			// to nothing and this render would append a duplicate window.
+			var live_root = foldersRootFor(window_id);
+			windowMaker(response.html, null, live_root.length ? live_root.closest('.wind') : ((target_root && target_root.length) ? target_root.closest('.wind') : null));
 			var root = foldersRootFor(window_id);
 			inst.root = root;
 			tab.folder = response.fo.folder;

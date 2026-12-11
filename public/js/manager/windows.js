@@ -561,6 +561,10 @@ function windowMaker(response, fragment, refreshWin) {
 	// that sends the existing window's timestamp already achieves.
 	var refreshId = '';
 	var rwEl = null;
+	// A caller named a window but it resolved to nothing (an empty jQuery,
+	// a closed window): remember that, so the adoption below can fall back
+	// to the live window of this app and instance instead of appending.
+	var refresh_given = !!refreshWin;
 	if (refreshWin) {
 		try {
 			var rw = (typeof refreshWin === 'string')
@@ -581,7 +585,7 @@ function windowMaker(response, fragment, refreshWin) {
 	// lands, so an intentional new-window press (no shell standing) still
 	// appends, and a press during the restore burst lands on the shell
 	// that is becoming that app's window anyway.
-	if (!refreshId && typeof response === 'string' && document.querySelector('.wind[data-stored-shell="1"]')) {
+	if (!refreshId && typeof response === 'string' && (refresh_given || document.querySelector('.wind[data-stored-shell="1"]'))) {
 		try {
 			var shell_probe = fragment || windowResponseFragment(response);
 			var shell_root = windowResponseRoot(shell_probe);
@@ -605,6 +609,35 @@ function windowMaker(response, fragment, refreshWin) {
 					refreshId = sh.getAttribute('id') || '';
 					refreshWin = sh;
 					break;
+				}
+				// The named target died between the call and this render —
+				// a concurrent refresh replaced the very contents the
+				// caller captured its element from (two lockdown refreshes
+				// firing foldersOpener in one tick did exactly this). The
+				// caller asked for a refresh, not a new window: adopt the
+				// live window of this app and instance (its desk if one
+				// matches, else the first) instead of appending beside it.
+				if (!refreshId && refresh_given) {
+					var live_wins = document.querySelectorAll('.wind[app="' + shell_app + '"]');
+					var live_fallback = null;
+					for (var li = 0; li < live_wins.length; li++) {
+						var lw = live_wins[li];
+						if (shell_terminal && (lw.getAttribute('data-terminal-id') || '') !== shell_terminal) { continue; }
+						if (shell_instance && (lw.getAttribute('data-window-id') || '') !== shell_instance) { continue; }
+						if (!live_fallback) { live_fallback = lw; }
+						var lw_desk = lw.getAttribute('workspace') || '';
+						if (shell_desk && lw_desk && lw_desk !== shell_desk) { continue; }
+						rwEl = lw;
+						refreshId = lw.getAttribute('id') || '';
+						refreshWin = lw;
+						live_fallback = null;
+						break;
+					}
+					if (!refreshId && live_fallback) {
+						rwEl = live_fallback;
+						refreshId = live_fallback.getAttribute('id') || '';
+						refreshWin = live_fallback;
+					}
 				}
 			}
 		} catch (e) { refreshId = ''; }
