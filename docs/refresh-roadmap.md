@@ -15,9 +15,10 @@ did not already require.
 - **Marginal refresh** — a product landing where an open page had to reload *because of client
   code*, and **no restart was required** (no `.pl`/`.pm`/`jawn` in the landing). A restart is not
   counted: it reloads the tab anyway, and `docs/AGENTS-restart.md` owns that path.
-- **Rate** = marginal refreshes ÷ product landings, reported on the rolling last **1,000** non-merge
-  product landings, with the last **3,000** beside it. The long window matters: one event in 1,000 is
-  already 0.12%, so `<0.1%` means **zero** in the short window and at most **two** in 3,000.
+- **Rate** = marginal refreshes ÷ product landings, replayed over the rolling last **1,000** non-merge
+  commits (with the product landings inside them), with the last **3,000** beside it. `--count N` is that
+  commit window, not N product landings. The long window matters: one event in 1,000 commits is already
+  0.12%, so `<0.1%` means **zero** in the short window and at most **two** in 3,000.
 - If a restart were counted as a refresh, the floor would be **87%** (share of product landings that
   touch `.pl`/`.pm`), and no client refactor could move it. That is a server question, not this one.
 
@@ -25,7 +26,7 @@ did not already require.
 
 | Instrument | Answers | Where |
 |---|---|---|
-| **Landing replay** | what the architecture *would allow* — classify each landing's changed paths and ask whether a refresh was unavoidable | `scripts/refresh_rate.pl` (**Stage 0, to build**) |
+| **Landing replay** | what the architecture *would allow* — classify each landing's changed paths and ask whether a refresh was unavoidable | `scripts/refresh_rate.pl` (**Stage 0, done**) |
 | **Refresh probe** | what a device *actually did* — which page reloaded, and why, over days | `perl scripts/tools/refresh-probe.pl --report`, browser half `public/js/probe/refresh-probe.js` |
 
 The probe already exists (v0.1.5230). The replay is the planning number used below; the probe is the
@@ -39,13 +40,16 @@ and the shell list below):
 
 | Measure | Count | Share |
 |---|---:|---:|
-| Product landings | 841 | — |
-| …touch any JS or the shell (would reload today) | 395 | 47.0% |
-| …touch `.pl`/`.pm` (restart, not counted) | 735 | 87.4% |
-| …asset-only landings | 104 | 12.4% |
-| **…of those, shell-attributable (the floor)** | **13** | **1.55% of product, 12.5% of asset-only** |
+| Product landings | 843 | — |
+| …touch any JS or the shell (would reload today) | 396 | 47.0% |
+| …touch `.pl`/`.pm` (restart, not counted) | 737 | 87.4% |
+| …asset-only landings | 104 | 12.3% |
+| **…of those, shell-attributable (the floor)** | **13** | **1.54% of product, 12.5% of asset-only** |
 
-Longer windows, same replay: **105 / 2,474 = 4.24%** over 3,000, **303 / 4,801 = 6.31%** all-time.
+An earlier replay reported **841** product and **1.55%**; it omitted two `jawn`-only landings, which
+the metric counts as server/restart. The spec-faithful replay is the 843 / 1.54% row above.
+
+Longer windows, same replay: **104 / 2,482 = 4.19%** over 3,000, **303 / 4,829 = 6.27%** all-time.
 Older landings predate the core/app split, so history is the *trend*, not the current floor — but it
 shows how easily the number climbs when app logic lands in shell files.
 
@@ -85,12 +89,12 @@ console. Only three are genuine window-manager behaviour.
 
 ## Stages
 
-Each stage is its own landing with its own gate. The floor column replays the same 1,000 landings
-with that stage present.
+Each stage is its own landing with its own gate. The floor column replays the same 1,000 non-merge
+commits with that stage present.
 
 | Stage | Change | Key paths | Floor | Rate |
 |---|---|---|---:|---:|
-| **0** | Measure: `scripts/refresh_rate.pl` (replay, `--json`), wired like the other audits; baseline pinned by a test | new script + `t/` | 13 | 1.55% |
+| **0** | **Measure** — **done**: `scripts/refresh_rate.pl` (replay, `--json`), wired like the other audits; baseline pinned by `t/1217-refresh-rate.t` | new script + `t/` | 13 | 1.54% |
 | **1** | **Widget/chunk contract** — **done**: `public/js/manager/widget_host.js` and the `widgets` revision part separate from `js`, so a widget edit swaps instead of reloading | `public/js/manager/widget_host.js`, `lib/JawnOS/Domain/Generate.pm` (`%ASSET_PART`) | 13 | 1.55% |
 | **2** | Assistant out of `manager.js` into a part/lazy chunk; companion hooks out of `taskbar.js` and `windows/03_stack.js` | `manager.js`, `manager/01_assistant_conversation.js`, `taskbar.js`, `windows/03_stack.js` | 8 | 0.95% |
 | **3** | `backgroundprinter` + `printer_common` to the layout/display chunk (keeping the desk's wallpaper fallback), console router lazy | `backgroundprinter.js`, `printer_common.js`, `websocket/00_console_router.js` | 4 | 0.48% |
