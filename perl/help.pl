@@ -4510,7 +4510,7 @@ sub actions_prompt {
 	if ($data_offered) {
 		my $dex = '{"action":"data","table":"appointments","metric":"count","filters":[{"column":"app","op":"=","value":"music"}],"group":["app"],"range":{"column":"timestamp","from":"2026-11-01","to":"2026-12-01"}}';
 		my $dgap = ' ' x (length($dex) < 46 ? (46 - length($dex)) : 2);
-		my $ddesc = 'Read the person\'s records: count, sum, avg, min or max over a table, with filters, group, range, order and limit. Use it for a counted, grouped, averaged or time-ranged question; never invent a table or column - the catalog is the authority. Catalog: '
+		my $ddesc = 'Read the person\'s records: count, rows, sum, avg, min, max or duration over a table, with filters, group, range, order and limit. duration takes no column: it sums stop_timestamp - timestamp in milliseconds. Use it for a counted, grouped, averaged or time-ranged question; never invent a table or column - the catalog is the authority. Catalog: '
 			. $data_facts;
 		$lines .= '  ' . $dex . $dgap . $ddesc . "\n";
 	}

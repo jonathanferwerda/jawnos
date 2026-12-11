@@ -247,4 +247,34 @@ sub run_data {
 	like($js, qr/a\.action === 'data'[\s\S]*?Reading your records/, 'the client labels a data read');
 }
 
+# ---- a near-miss plan is normalized before the engine ----------------------
+{
+	@DATA_CALLS = ();
+	my $out = run_data(
+		{
+			action => 'data', table => 'appointments', metric => 'duration',
+			column => 'duration',
+			filters => { column => 'app', op => '=', value => 'music' },
+			group => 'app',
+			explain => 'not part of a plan',
+		},
+		{ ok => 1, columns => ['duration_ms'], rows => [ { duration_ms => 0 } ], row_count => 1 },
+	);
+	is($out->{'ok'}, 1, 'a near-miss data plan runs');
+	my $plan = ($DATA_CALLS[0] || {})->{'plan'} || {};
+	ok(!exists $plan->{'column'}, 'duration drops the column the metric already names');
+	is_deeply($plan->{'filters'}, [ { column => 'app', op => '=', value => 'music' } ],
+		'a single filter object becomes a list');
+	is_deeply($plan->{'group'}, [ 'app' ], 'a single group name becomes a list');
+	ok(!exists $plan->{'explain'}, 'a key that is not part of a plan is dropped');
+}
+
+# ---- the data line says duration takes no column --------------------------
+{
+	my $guide = help::actions_prompt(undef, 0, '', undef, 'guide');
+	like($guide, qr/duration takes no column/i, 'the data line says duration takes no column');
+	like(subs::data_query_prompt_facts(), qr/duration .* takes no column/i,
+		'and the catalog facts repeat it');
+}
+
 done_testing();

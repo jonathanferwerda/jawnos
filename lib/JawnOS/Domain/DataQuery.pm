@@ -177,7 +177,7 @@ sub data_query_prompt_facts() {
 	my $text = 'Data query plan: {table, metric: count|rows|sum|avg|min|max|duration, column, '
 		. 'filters:[{column,op,value}], range:{column,from,to}, group:[column], '
 		. 'order:{column,dir}, limit}. '
-		. 'duration sums MAX(0, stop_timestamp - timestamp) in ms and needs both columns. '
+		. 'duration sums MAX(0, stop_timestamp - timestamp) in ms and takes no column. '
 		. 'Ops: = != < <= > >= in like not_like; in takes an array. '
 		. 'limit defaults to 50, max 200. '
 		. 'Tables: ' . join(' ', @tables) . '. '

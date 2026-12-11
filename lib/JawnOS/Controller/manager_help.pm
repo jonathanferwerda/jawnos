@@ -1922,6 +1922,27 @@ my %guide_write_action = map { $_ => 1 } qw(
 	generate undo request_tool program
 );
 
+# A model's `data` plan may carry the common mistakes a small model makes:
+# `duration` with a column (the metric names its own two columns), a single
+# filter object instead of a list, a single group name instead of a list, or
+# an explanatory key that is not part of the plan. Normalize those before the
+# engine validates, so a near-miss answers instead of failing for a shape the
+# schema already settles. Only the plan's own keys are copied; the caller's
+# action is never mutated.
+sub _data_plan_normalize {
+	my ($action) = @_;
+	return {} unless ref $action eq 'HASH';
+	my %plan = map { exists $action->{$_} ? ($_ => $action->{$_}) : () }
+		qw(table metric column filters range group order limit);
+	if (defined $plan{'metric'} && !ref $plan{'metric'} && lc($plan{'metric'}) eq 'duration') {
+		delete $plan{'column'};
+	}
+	$plan{'filters'} = [ $plan{'filters'} ] if ref $plan{'filters'} eq 'HASH';
+	$plan{'group'} = [ $plan{'group'} ]
+		if defined $plan{'group'} && !ref $plan{'group'} && length $plan{'group'};
+	return \%plan;
+}
+
 # POST /manager/help/verb
 sub action_36856 {
 	my $c = shift;
@@ -1944,8 +1965,7 @@ sub action_36856 {
 		# The general data read: the typed engine runs the plan the model handed
 		# back. The eval keeps this controller landing before the engine exists;
 		# a missing or failing engine is a named error the model can correct.
-		my %plan = %{$action};
-		delete $plan{'action'};
+		my %plan = %{ _data_plan_normalize($action) };
 		# A model may write a symbolic bound (`now`, `this year`); resolve it with
 		# the same reader the rule planner uses so the typed engine sees an instant.
 		my $resolved = eval { &subs::data_plan_resolve_bounds(\%plan) };
@@ -2046,6 +2066,11 @@ sub action_36856 {
 				? "$r->{'error'}"
 				: (defined $died && length $died ? $died : 'the query did not run');
 			$named =~ s/\s+at\s+\S+\s+line\s+\d+\.?\s*$//;
+			# The named refusal plus the plan's own keys, never its values: the
+			# next report can say which shape the model got wrong without carrying
+			# an app name or a date into the log.
+			$log->info('guide: data plan failed: ' . $named
+				. ' (keys: ' . join(',', sort keys %plan) . ')') if $log;
 			$ok = 0;
 			$outcome = 'failed';
 			$observation = 'Data query failed: ' . $named;
