@@ -1000,6 +1000,7 @@ function assistantBindHandlers(ctx) {
 jawnosChunkRegister('assistant', {
 	mount: function (root, ctx, props, state) {
 		jawnos_assistant_ctx = ctx;
+		var destroyed = false;
 		if (state && typeof state === 'object') {
 			if (typeof state.extra === 'number') { jawnos_assistant_extra = state.extra; }
 			if (typeof state.top === 'number') { jawnos_assistant_top = state.top; }
@@ -1014,7 +1015,44 @@ jawnosChunkRegister('assistant', {
 				return { extra: jawnos_assistant_extra, top: jawnos_assistant_top, epoch: jawnos_assistant_conversation_epoch };
 			},
 			destroy: function () {
+				if (destroyed) { return; }
+				destroyed = true;
 				if (jawnos_assistant_click_timer) { clearTimeout(jawnos_assistant_click_timer); jawnos_assistant_click_timer = null; }
+				// A live conversation's recorder (or the phone's recogniser) is not part
+				// of ctx: the host disposes the old ctx right after this, so the clip
+				// would otherwise outlive the panel it was started for and keep the
+				// microphone open. End it here, while this chunk's helpers are still in
+				// scope. Only a clip the associate's own panel owns is stopped; a clip
+				// another feature started is left to that feature.
+				try {
+					if (typeof jawn_clip !== 'undefined' && jawn_clip && jawn_clip.owner && typeof $ === 'function') {
+						var owner = jawn_clip.owner;
+						var mine = false;
+						$('.assistant_view').each(function () { if (this === owner) { mine = true; } });
+						if (mine && typeof jawnClipStop === 'function') { jawnClipStop(true); }
+					}
+				} catch (e) { if (typeof console !== 'undefined' && console.warn) { console.warn('assistant destroy: clip stop failed', e); } }
+				// The conversation flag, the mic and the spoken OEM turn are per panel.
+				// One panel failing to stop must not leave the others running.
+				try {
+					if (typeof $ === 'function') {
+						$('.assistant_view').each(function () {
+							var panel = $(this);
+							try {
+								if (panel.attr('talking') === 'yes' && typeof assistantConversationEnd === 'function') {
+									assistantConversationEnd(panel);
+								}
+							} catch (e) { if (typeof console !== 'undefined' && console.warn) { console.warn('assistant destroy: conversation end failed', e); } }
+							try {
+								var oem = panel.data('oem_owner');
+								if (oem) {
+									if (typeof jawnSpeechOemStop === 'function') { jawnSpeechOemStop(oem); }
+									panel.removeData('oem_owner');
+								}
+							} catch (e) { if (typeof console !== 'undefined' && console.warn) { console.warn('assistant destroy: oem stop failed', e); } }
+						});
+					}
+				} catch (e) { if (typeof console !== 'undefined' && console.warn) { console.warn('assistant destroy: panel sweep failed', e); } }
 				jawnos_assistant_ctx = null;
 			}
 		};
