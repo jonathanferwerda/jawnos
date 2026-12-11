@@ -285,43 +285,11 @@ sub action_37185 {
 sub action_37193 {
 	my $c = shift;
 	&agent_registry_adopt();
-	my @out;
-	foreach my $r ( @{ &agent_registry() } ) {
-		my $kind = (($r->{'kind'} || '') eq 'coding' ? 'coding' : 'guide');
-		my $name = ($r->{'name'} || '');
-		# The host a coding conversation runs on, and its latest state. A local
-		# thread reads the run record here; a remote one asks the host. A peer
-		# that does not answer degrades to 'none' rather than blocking the list.
-		my $host = $kind eq 'coding' ? &subs::agent_host_for($name) : 'local';
-		my $state = 'none';
-		if ($kind eq 'coding') {
-			if ($host eq 'local') {
-				$state = (&subs::coding_run_current($name)->{'state'} // 'none');
-			}
-			else {
-				my $view = &subs::agent_host_forward($host, 'get', '/manager/agent/host/run', { conversation => $name });
-				$state = (ref $view eq 'HASH' && !($view->{'error'} // '') && defined $view->{'state'}) ? $view->{'state'} : 'none';
-			}
-		}
-		push @out, {
-			kind => $kind,
-			name => $name,
-			title => ($r->{'title'} || $r->{'name'} || ''),
-			turns => ($r->{'turns'} || 0) + 0,
-			preview => ($r->{'preview'} || ''),
-			updated => ($r->{'updated'} || $r->{'created'} || 0),
-			state => $state,
-			host => $host,
-			archived => ($kind eq 'coding' ? &subs::coding_conversation_archived($name) : 0),
-		};
-	}
+
 	# Every host may own a conversation: the house default first, then any host a
 	# stored conversation already names. Only `agent_host_<conversation>` settings
-	# carry a host; `agent_run_host_<run>` does not start with that prefix. A host
-	# is asked through the memoised fetch coderef, so the rail's 5s poll does not
-	# dial every peer on every request and a slow or sleeping peer answers [] for
-	# the window instead of stacking calls. The set is capped so one refresh
-	# cannot fan out to an unbounded list of peers.
+	# carry a host; `agent_run_host_<run>` does not start with that prefix. The set
+	# is capped so one refresh cannot fan out to an unbounded list of peers.
 	my $default_host = &subs::agent_host_default();
 	my $me = &subs::agent_host_sig();
 	my @host_order;
@@ -345,7 +313,60 @@ sub action_37193 {
 		push @merge_hosts, $h;
 	}
 	@merge_hosts = @merge_hosts[0 .. 7] if @merge_hosts > 8;
+
+	# One memoised fetch per host: the same rows name the peer's conversations
+	# and carry each conversation's run state, so the rail's 5s poll does not
+	# dial every peer (or every conversation) on every request. A slow or
+	# sleeping peer answers [] for the window instead of stacking calls.
+	my %host_rows;
 	if (@merge_hosts && ref $subs::agent_host_agents_fetch eq 'CODE') {
+		foreach my $host ( @merge_hosts ) {
+			my $rows = $subs::agent_host_agents_fetch->($host);
+			$host_rows{$host} = $rows if ref $rows eq 'ARRAY';
+		}
+	}
+	my %remote_state;
+	foreach my $host ( keys %host_rows ) {
+		foreach my $row ( @{ $host_rows{$host} } ) {
+			next unless ref $row eq 'HASH';
+			my $kind = (($row->{'kind'} || '') eq 'coding' ? 'coding' : 'guide');
+			my $name = ($row->{'name'} || '');
+			next unless length $name;
+			$remote_state{$kind . ':' . $name} = $row->{'state'} if defined $row->{'state'};
+		}
+	}
+
+	my @out;
+	foreach my $r ( @{ &agent_registry() } ) {
+		my $kind = (($r->{'kind'} || '') eq 'coding' ? 'coding' : 'guide');
+		my $name = ($r->{'name'} || '');
+		# The host a coding conversation runs on, and its latest state. A local
+		# thread reads the run record here; a remote one reads the host's rows
+		# fetched above. A peer that does not answer degrades to 'none' rather
+		# than blocking the list.
+		my $host = $kind eq 'coding' ? &subs::agent_host_for($name) : 'local';
+		my $state = 'none';
+		if ($kind eq 'coding') {
+			if ($host eq 'local') {
+				$state = (&subs::coding_run_current($name)->{'state'} // 'none');
+			}
+			else {
+				$state = $remote_state{'coding:' . $name} // 'none';
+			}
+		}
+		push @out, {
+			kind => $kind,
+			name => $name,
+			title => ($r->{'title'} || $r->{'name'} || ''),
+			turns => ($r->{'turns'} || 0) + 0,
+			preview => ($r->{'preview'} || ''),
+			updated => ($r->{'updated'} || $r->{'created'} || 0),
+			state => $state,
+			host => $host,
+			archived => ($kind eq 'coding' ? &subs::coding_conversation_archived($name) : 0),
+		};
+	}
+	if (%host_rows) {
 		my %index;
 		my %local_at;
 		for my $i ( 0 .. $#out ) {
@@ -354,8 +375,8 @@ sub action_37193 {
 			$local_at{$key} = $i;
 		}
 		foreach my $host ( @merge_hosts ) {
-			my $rows = $subs::agent_host_agents_fetch->($host);
-			next unless ref $rows eq 'ARRAY';
+			my $rows = $host_rows{$host};
+			next unless $rows;
 			foreach my $row ( @{$rows} ) {
 				next unless ref $row eq 'HASH';
 				my $kind = (($row->{'kind'} || '') eq 'coding' ? 'coding' : 'guide');

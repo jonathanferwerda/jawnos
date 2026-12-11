@@ -2,7 +2,9 @@
 # covers:    the coding agent's explicit host (agentic mode, phase 3): the
 #           agent_host_* domain subs and their loader map, the peer route group,
 #           the signed gate on every peer action, and the browser routes that
-#           forward to a remote host while local stays as it was.
+#           forward to a remote host while local stays as it was. The agents list
+#           reuses each host's memoised rows for conversation state, so a poll
+#           never dials a peer once per conversation; a failed host backs off.
 #
 # This is a source-parsing test on purpose: it needs no live database, no peer
 # and no running Manager. The runtime shapes are exercised where the routes run.
@@ -134,8 +136,9 @@ my ($fetch_body) = $agenthost =~ /our\s+\$agent_host_agents_fetch\s*=\s*sub\s*\{
 ok(length $fetch_body, 'the fetch coderef has a body');
 like($fetch_body, qr/agent_host_forward/, 'the coderef forwards to the host');
 like($fetch_body, qr{/manager/agent/host/agents}, 'the coderef asks the host agent registry');
-like($fetch_body, qr/<\s*5\b/, 'the memo expires after five seconds');
+like($fetch_body, qr/\?\s*5\s*:\s*30/, 'a success is cached for five seconds and a failure for thirty');
 like($fetch_body, qr/\{ at =>/, 'the memo records when it was filled');
+like($fetch_body, qr/ok\s*=>/, 'the memo records whether the fetch succeeded');
 like($fetch_body, qr/rows =>/, 'the memo stores the shaped rows');
 like($fetch_body, qr/return \[\]/, 'a failed or local fetch degrades to an empty list');
 like($fetch_body, qr/eval/, 'the fetch cannot die');
@@ -255,13 +258,16 @@ like($list, qr/\bstate\s*=>/, 'the agents list adds a state field');
 like($list, qr/\bhost\s*=>/, 'the agents list adds a host field');
 like($list, qr/agent_host_for/, 'the list reads each conversation host');
 like($list, qr/coding_run_current/, 'a local conversation state comes from the run record');
-like($list, qr/agent_host_forward/, 'a remote conversation state comes from the host');
+unlike($list, qr/agent_host_forward/, 'the list does not dial a peer per conversation');
+like($list, qr/remote_state/, 'the remote state comes from the host agent rows');
+like($list, qr/\$remote_state\{\s*'coding:'\s*\.\s*\$name\s*\}/, 'a remote coding row reads its state from the host rows');
 like($list, qr/agent_host_default/, 'the list reads the default host');
 like($list, qr/default_host\s*=>/, 'the response carries default_host');
 like($list, qr/setting like \?/, 'the host set is read from a settings prefix query');
 like($list, qr/'agent_host_%'/, 'the list scans agent_host_* settings');
 like($list, qr/\[0 \.\. 7\][^\n]*> 8|\@merge_hosts > 8/, 'the host set is capped at eight');
 like($list, qr/agent_host_agents_fetch->\(\$host\)/, 'each host is asked through the cache coderef');
+like($list, qr/\$host_rows\{\$host\}/, 'the host rows are fetched once and reused');
 unlike($list, qr/agent_host_forward\(\s*\$default_host/, 'the list no longer calls the default host directly for agents');
 like($list, qr/default'\}\s*=\s*1/, 'the default host row is marked');
 like($list, qr/host => \$host/, 'merged rows name their host');
