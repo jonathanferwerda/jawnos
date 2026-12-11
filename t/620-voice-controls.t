@@ -68,6 +68,14 @@ ok(!subs::voice_verb_allowed($act, 'my_learned_verb'),
 	'a learned or unknown verb is refused unless everything is allowed');
 ok(subs::voice_verb_allowed($full, 'my_learned_verb'),
 	'and allowed at everything when its type is on');
+ok(!subs::voice_verb_allowed($act, 'remember_rule'),
+	'a rule write is a system action, refused before everything');
+ok(subs::voice_verb_allowed($full, 'remember_rule'),
+	'and allowed at everything');
+ok(!subs::voice_verb_allowed($answers, 'close_windows'),
+	'closing windows is a write, refused at answers');
+ok(subs::voice_verb_allowed($act, 'close_windows'),
+	'and allowed at answers and app changes');
 
 # ---- the prompt is honest --------------------------------------------------
 # A voice prompt must not name an action its device cannot run: the executor

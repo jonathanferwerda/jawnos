@@ -1956,9 +1956,13 @@ our %VOICE_VERB_GROUP = (
 	alias => 'records', unalias => 'records', schedule => 'records',
 	open_app => 'apps', close_app => 'apps', open_gallery => 'apps',
 	show_place => 'apps', page => 'apps', translate_page => 'apps',
+	close_windows => 'apps',
 	play_music => 'media',
 	remote => 'remote', generate => 'generate',
 	request_tool => 'system', learn => 'system',
+	# A remembered rule is a house write, like the other system settings; the
+	# device's Voice controls keep it behind the full level.
+	remember_rule => 'system', forget_rule => 'system',
 	# The Guide cast's own reads (lib/JawnOS/Domain/CastTools.pm).
 	jawn_house => 'records', froggoli_quick => 'records', shrobbes_stores => 'records',
 	pillow_rest => 'records', president_record => 'records', sun_day => 'records',
@@ -2543,6 +2547,9 @@ sub _voice_brain_turn {
 			play_music => 'play music or video',
 			open_app => 'open an app',
 			close_app => 'close a window',
+			close_windows => 'close a window or every window',
+			remember_rule => 'remember a rule for your words',
+			forget_rule => 'forget a rule',
 			remote => 'tell another machine what to do',
 			generate => 'make an image, a sound or a video',
 			show_place => 'show a place on the map',
@@ -2565,7 +2572,7 @@ sub _voice_brain_turn {
 			weather agenda task note measure where_when find place person
 			create remind update delete undo play_music open_app
 			show_place open_gallery translate translate_languages lookup
-			remote generate close_app
+			remember_rule forget_rule remote generate close_app close_windows
 		/;
 		my @say = map { $phrase{$_} } grep { $verbs->{$_} && $phrase{$_} } @order;
 		return 'Ask me about your records, the weather, your calendar, your notes and tasks, or tell me to open an app, play something, show a place on the map, or translate words.' unless @say;
@@ -2607,6 +2614,26 @@ sub _voice_brain_turn {
 			$reply->($obs);
 			$log->info('voice: brain address "' . $obs . '"');
 			return { handled => 1, action => 'lookup', observation => $obs };
+		}
+	}
+	# A rule stated in words is a write to the shared rule list, not a model
+	# guess: read it with the same planner the Guide panel uses and save it here,
+	# so a spoken "when I say X, do Y" lands even with no model configured. The
+	# device's Voice controls still decide whether this device may write rules.
+	if (&subs::voice_verb_allowed($controls, 'remember_rule')) {
+		my $rule_intent = eval { &help::_rule_intent_plan($text) };
+		if (ref $rule_intent eq 'HASH' && ($rule_intent->{'action'} // '') eq 'remember_rule') {
+			my $r = &subs::guide_rule_remember(
+				$rule_intent->{'match'}, $rule_intent->{'rule'},
+				$rule_intent->{'app'}, $rule_intent->{'when'},
+			);
+			my $speech = (ref $r eq 'HASH' && defined $r->{'text'}) ? $r->{'text'} : '';
+			if (length $speech) {
+				$reply->($speech);
+				$log->info('voice: brain remembered a rule "' . $speech . '"');
+				return { handled => 1, action => 'remember_rule', said => $speech,
+					((ref $r eq 'HASH' && $r->{'ok'}) ? (saved => 1) : (dropped => 1)) };
+			}
 		}
 	}
 	# The guide's own model (Configure -> Plat); without one the caller keeps the
@@ -2672,6 +2699,11 @@ sub _voice_brain_turn {
 	$verbs->{$_} = 1 for keys %{$live};
 	$verbs->{$_} = 1 for keys %binding_name;
 	$verbs->{'help'} = 1;
+	# The three capabilities the screen's Guide has and the compiled tool list
+	# does not: a remembered rule is a house write, and closing a window is a
+	# screen press. They are named here so the spoken turn can reach them, and
+	# the device's controls still narrow them below.
+	$verbs->{$_} = 1 for qw(remember_rule forget_rule close_windows);
 	# The device's controls are the only ceiling now: every live verb has a
 	# voice branch, so the prompt and the hard gate below agree, and no verb is
 	# hidden from a device that is allowed to use it.
@@ -3123,6 +3155,45 @@ sub _voice_brain_turn {
 		$reply->($speech);
 		$log->info('voice: brain ' . $a . ' "' . $speech . '"');
 		return { handled => 1, action => $a, said => $speech };
+	}
+	# A rule the model chose to remember or forget is the same write the
+	# controller performs for the screen: the shared rule list, answered in words.
+	if ($a eq 'remember_rule') {
+		my $r = &subs::guide_rule_remember(
+			$action->{'match'}, $action->{'rule'},
+			$action->{'app'}, $action->{'when'},
+		);
+		my $speech = (ref $r eq 'HASH' && defined $r->{'text'}) ? $r->{'text'} : '';
+		return undef unless length $speech;
+		$reply->($speech);
+		$log->info('voice: brain remember_rule "' . $speech . '"');
+		return { handled => 1, action => 'remember_rule', said => $speech,
+			((ref $r eq 'HASH' && $r->{'ok'}) ? (saved => 1) : (dropped => 1)) };
+	}
+	if ($a eq 'forget_rule') {
+		my $r = &subs::guide_rule_forget($action->{'match'} // $action->{'which'});
+		my $speech = (ref $r eq 'HASH' && defined $r->{'text'}) ? $r->{'text'} : '';
+		return undef unless length $speech;
+		$reply->($speech);
+		$log->info('voice: brain forget_rule "' . $speech . '"');
+		return { handled => 1, action => 'forget_rule', said => $speech,
+			((ref $r eq 'HASH' && $r->{'ok'}) ? (saved => 1) : (dropped => 1)) };
+	}
+	# Closing windows is the browser's own press, sent the way open_app is: the
+	# last active screen runs it, so a spoken "close the music window" shuts the
+	# window rather than only saying it did. An empty target closes every window,
+	# which is what the screen's own helper does with no app.
+	if ($a eq 'close_windows') {
+		my $all = (($action->{'all'} // '') =~ /^(?:1|true|yes)$/i) ? 1 : 0;
+		my $target = $all ? '' : &subs::unformat_name($action->{'app'} // '');
+		my $js = &Websocket::console_command('appWindowsCloseAll', $target);
+		&Websocket::send('server', { console => $js });
+		my $what = ($all || !length $target) ? 'the open windows'
+			: ('the ' . &subs::format_name($target) . ' window');
+		my $speech = 'Closing ' . $what . '.';
+		$reply->($speech);
+		$log->info('voice: brain close_windows "' . $what . '"');
+		return { handled => 1, action => 'close_windows', said => $speech };
 	}
 	# A feeling is a private record, so the screen keeps its media padlock. The
 	# watch records through the house lock voice_ingest already passed, not a

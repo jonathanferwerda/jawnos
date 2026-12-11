@@ -1,9 +1,12 @@
-# tests-for: lib/JawnOS/Domain/Ai.pm lib/JawnOS/Manager/Part28.pm public/js/chunks/console_router.js
+# tests-for: lib/JawnOS/Domain/Ai.pm lib/JawnOS/Domain/Guide.pm lib/JawnOS/Manager/Part28.pm perl/help.pl public/js/chunks/console_router.js
 # covers:    the voice has a real branch for every remaining Guide verb, so the
 #           embedded device's controls are the only ceiling: schedule applies a
-#           pending schedule, discard drops a held write, and translate_page
+#           pending schedule, discard drops a held write, translate_page
 #           sends the browser's translator the same command the Guide panel
-#           uses. The old hard-coded %voice_unhandled exclusion is gone.
+#           uses, a spoken rule is handled before the model (and remembered or
+#           forgotten through the shared rule list), and close_windows sends the
+#           browser's close press. The old hard-coded %voice_unhandled exclusion
+#           is gone.
 
 use strict;
 use warnings;
@@ -54,6 +57,10 @@ package main;
 	unlike($ai, qr/%voice_unhandled/, 'the hard-coded voice exclusion map is gone');
 	like($ai, qr/if \(\$a eq 'schedule'\)/, 'the voice applies a pending schedule');
 	like($ai, qr/if \(\$a eq 'discard'\)/, 'the voice drops a held write');
+	like($ai, qr/if \(\$a eq 'remember_rule'\)/, 'the voice remembers a rule');
+	like($ai, qr/if \(\$a eq 'forget_rule'\)/, 'the voice forgets a rule');
+	like($ai, qr/if \(\$a eq 'close_windows'\)/, 'the voice closes windows');
+	like($ai, qr/appWindowsCloseAll/, 'through the browser console close command');
 	like($ai, qr/translate_page/, 'and sends the page translator');
 	my $router = do {
 		local $/;
@@ -129,6 +136,77 @@ sub say_action {
 	ok($out && $out->{'handled'}, 'translate_page is handled by voice_brain');
 	is_deeply(\@executed, [ [ 'translate_page', 'French' ] ], 'the page translator is asked for French');
 	like($replied->[0] // '', qr/translating this window into French/i, 'and the observation is spoken');
+}
+
+# A rule stated in words runs before the model and needs no model at all.
+{
+	our @remembered_plain;
+	local *subs::guide_rule_remember = sub {
+		my ($match, $rule) = @_;
+		push @remembered_plain, [ $match, $rule ];
+		return { ok => 1, text => 'Remembered: turn them down' };
+	};
+	local *subs::ai_role_models = sub { return () };
+	my @replied;
+	local *subs::watch_reply = sub { push @replied, $_[1]; return 1 };
+	my $out = &subs::voice_brain('when I say lights, turn them down',
+		{ chip_id => 'watch-test', ts => 1766000000000 });
+	ok($out && $out->{'handled'}, 'a spoken rule is handled without a model');
+	is($out->{'action'}, 'remember_rule', 'as a remember_rule turn');
+	is_deeply($remembered_plain[0], [ ['lights'], 'turn them down' ],
+		'the words reach the rule list');
+	like($replied[0] // '', qr/Remembered/, 'and the helper words are spoken');
+}
+
+# remember_rule: the shared rule list is written and the helper's words spoken.
+{
+	our @remembered;
+	local *subs::guide_rule_remember = sub {
+		my ($match, $rule, $app, $when) = @_;
+		push @remembered, [ $match, $rule, $app, $when ];
+		return { ok => 1, text => 'Remembered: turn them down' };
+	};
+	my ($out, $replied) = say_action('{"action":"remember_rule","match":["lights"],"rule":"turn them down"}');
+	ok($out && $out->{'handled'}, 'remember_rule is handled by voice_brain');
+	is($out->{'action'}, 'remember_rule', 'and names the action it ran');
+	is_deeply($remembered[0], [ ['lights'], 'turn them down', undef, undef ],
+		'the match and rule reach the shared helper');
+	like($replied->[0] // '', qr/Remembered/, 'and the helper words are spoken');
+}
+
+# forget_rule: the named rule is removed by the shared helper.
+{
+	our @forgotten;
+	local *subs::guide_rule_forget = sub {
+		my ($which) = @_;
+		push @forgotten, $which;
+		return { ok => 1, text => 'Forgot the rule: turn them down' };
+	};
+	my ($out, $replied) = say_action('{"action":"forget_rule","match":"lights"}');
+	ok($out && $out->{'handled'}, 'forget_rule is handled by voice_brain');
+	is_deeply(\@forgotten, [ 'lights' ], 'the rule words reach the shared helper');
+	like($replied->[0] // '', qr/Forgot the rule/, 'and the helper words are spoken');
+}
+
+# close_windows: the browser's own close press is sent to the last screen.
+{
+	our (@console, @sent);
+	local *Websocket::console_command = sub {
+		my ($name, @args) = @_;
+		push @console, [ $name, @args ];
+		return 'CMD(' . join('|', $name, @args) . ')';
+	};
+	local *Websocket::send = sub {
+		my ($channel, $payload) = @_;
+		push @sent, [ $channel, $payload ];
+		return 1;
+	};
+	my ($out, $replied) = say_action('{"action":"close_windows","app":"music"}');
+	ok($out && $out->{'handled'}, 'close_windows is handled by voice_brain');
+	is_deeply(\@console, [ [ 'appWindowsCloseAll', 'music' ] ],
+		'the window closer is asked for the app');
+	ok(@sent && $sent[0][0] eq 'server', 'and the command is sent to the screen');
+	like($replied->[0] // '', qr/Closing the music window/i, 'and the person hears which window');
 }
 
 done_testing();
