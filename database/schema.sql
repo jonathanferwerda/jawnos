@@ -799,6 +799,7 @@ CREATE TABLE IF NOT EXISTS agent_turn (
 );
 CREATE INDEX IF NOT EXISTS idx1_agent_turn ON agent_turn (kind, name, created_at);
 CREATE TABLE IF NOT EXISTS agent_run (
+	uuid VARCHAR(255) unique,
 	id VARCHAR(25) unique,
 	kind VARCHAR(25),
 	name VARCHAR(255),

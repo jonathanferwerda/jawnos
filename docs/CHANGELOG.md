@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5233 - agent store: add the missing run uuid and migrate a live database
 - v0.1.5232 - docs: open the refresh roadmap — the metric, the 13-commit shell floor and the stages to under 0.1%
 - v0.1.5231 - Guide: stop thejawn chasing pointer activity on a covered desk
 - v0.1.5230 - update: honest page parts, asset-only landings, and a live-vs-reload probe

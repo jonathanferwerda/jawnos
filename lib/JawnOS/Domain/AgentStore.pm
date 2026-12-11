@@ -29,6 +29,7 @@ our $agent_store_turn_cap = 200;
 # retried on every request (a boot that had no table also had no rows to lose).
 our $agent_store_ready;
 our $agent_store_available;
+our $agent_store_columns_checked;
 our %agent_store_logged;
 
 # True once the four tables exist and the old settings have been migrated. A
@@ -72,6 +73,23 @@ sub agent_store_available {
 		}
 	}
 	$agent_store_available = 1;
+	&_agent_store_ensure_columns();
+	return 1;
+}
+
+# A live database can predate a column the current code writes. `agent_run`
+# gained a uuid the same way the other three tables already had one: every
+# db_insert adds it. A database restored or carried across a version bump kept
+# the old shape, so the durable run write failed on every step while the live
+# settings snapshot still worked. Add the column once, in place.
+sub _agent_store_ensure_columns {
+	return 1 if $agent_store_columns_checked;
+	$agent_store_columns_checked = 1;
+	my $columns = eval { &subs::db_query('pragma table_info(agent_run)') };
+	my @names = $columns ? eval { map { $_->{'name'} // '' } @{ $columns->hashes } } : ();
+	return 1 if grep { defined $_ && $_ eq 'uuid' } @names;
+	eval { &subs::db_query('alter table agent_run add column uuid VARCHAR(255)') };
+	&_agent_store_log('agent_run uuid migration failed: ' . &_agent_store_reason($@)) if $@;
 	return 1;
 }
 

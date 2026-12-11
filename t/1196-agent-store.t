@@ -36,7 +36,7 @@ subs::preload($_) for qw(
 	agent_store_ready agent_store_available agent_store_turns agent_store_save_turns
 	agent_store_registry agent_store_registry_note agent_store_registry_forget
 	agent_store_run_save agent_store_run_load agent_store_migrate
-	db_select db_insert db_update db_delete
+	db_select db_insert db_update db_delete db_query
 	setting_grabber setting_setter rightNow agent_host_for log_writer
 	coding_step_view coding_reasoning_view
 );
@@ -113,6 +113,14 @@ sub fake_rows {
 		$TABLES{$table} = [ grep { !fake_match($_, $params) } @{ $TABLES{$table} || [] } ];
 		return $before - scalar @{ $TABLES{$table} };
 	};
+	local *subs::db_query = sub {
+		my ($sql) = @_;
+		if ($sql =~ /pragma table_info\(agent_run\)/i) {
+			return FakeResult->new([ { name => 'id' }, { name => 'uuid' } ]);
+		}
+		return FakeResult->new([]);
+	};
+
 	local *subs::setting_grabber = sub {
 		my ($settings) = @_;
 		my $key = join("\0", $settings->{'app'} // '', $settings->{'setting'} // '', $settings->{'device'} // '');
@@ -152,6 +160,7 @@ sub fake_rows {
 
 	local $subs::agent_store_ready;
 	local $subs::agent_store_available;
+	local $subs::agent_store_columns_checked;
 	local %subs::agent_store_logged;
 
 	# ---- migration --------------------------------------------------------
@@ -354,5 +363,27 @@ sub fake_rows {
 	like(sub_body($coding, 'coding_run_job'), qr/-40 \.\. -1/,
 		'the model context keeps the newest 40 remembered turns');
 }
+
+# ---- a live run table that predates the uuid column ------------------------
+{
+	no warnings 'redefine';
+	local $subs::agent_store_columns_checked;
+	my @sql;
+	local *subs::db_query = sub {
+		my ($sql) = @_;
+		push @sql, $sql;
+		return FakeResult->new([ { name => 'id' } ]) if $sql =~ /pragma table_info\(agent_run\)/i;
+		return FakeResult->new([]);
+	};
+	ok(subs::_agent_store_ensure_columns(), 'the column check runs');
+	like(join("\n", @sql), qr/alter table agent_run add column uuid/i, 'and adds the missing run uuid');
+}
+{
+	like(source('lib/JawnOS/Domain/AgentStore.pm'), qr/alter table agent_run add column uuid/,
+		'the store migrates an old run table');
+	like(source('database/schema.sql'), qr/CREATE TABLE IF NOT EXISTS agent_run \(\s*uuid/s,
+		'a new run table starts with uuid');
+}
+
 
 done_testing();
