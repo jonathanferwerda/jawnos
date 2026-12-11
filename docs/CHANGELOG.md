@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5211 - Resolve: pass the year as years since 1900 to the ISO readers
 - v0.1.5210 - appointments: the details window keeps the appointment's own clock
 - silence: a released house row stops a lagging machine re-engaging
 - v0.1.5209 - Jawn companion: give the bubble its own thread and resolve yes/no itself

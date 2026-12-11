@@ -242,6 +242,7 @@ subs::preload($_) for qw(
 	my $local = &subs::resolve_when('2027-01-14T15:00:00', $now);
 	my @l = localtime($local / 1000);
 	is($l[2], 15, 'an offset-less ISO moment keeps the house clock hour');
+	is(&JawnOSTest::ymd($local), '2027-01-14', 'and its year, not 1900 years later');
 }
 
 # ---------------------------------------------------------------- the claim

@@ -67,16 +67,19 @@ sub resolve_when {
 	# instead, leaving the date at midnight.
 	if ($t =~ /^\s*(\d{4})-(\d{2})-(\d{2})[t ](\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(z|[+-]\d{2}:?\d{2})?\s*$/) {
 		my ($y, $mo, $d, $h, $mi, $s, $off) = ($1, $2, $3, $4, $5, ($6 // 0), $7);
+		# Both timegm and POSIX::mktime take the year as years since 1900; the
+		# capture is the civil year, so subtract it or 2027 becomes 3927.
+		my $year = $y - 1900;
 		my $epoch;
 		if (defined $off && length $off) {
-			$epoch = eval { timegm($s, $mi, $h, $d, $mo - 1, $y) };
+			$epoch = eval { timegm($s, $mi, $h, $d, $mo - 1, $year) };
 			if (defined $epoch && $off ne 'z') {
 				my ($sign, $oh, $om) = $off =~ /^([+-])(\d{2}):?(\d{2})$/;
 				$epoch -= ($sign eq '-' ? -1 : 1) * ($oh * 3600 + $om * 60);
 			}
 		}
 		else {
-			$epoch = eval { POSIX::mktime($s, $mi, $h, $d, $mo - 1, $y) };
+			$epoch = eval { POSIX::mktime($s, $mi, $h, $d, $mo - 1, $year) };
 		}
 		return $epoch * 1000 if defined $epoch;
 	}
