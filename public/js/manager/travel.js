@@ -179,7 +179,8 @@ $(document).on('click', '#travel_toggle', function() {
 	travelToggle();
 });
 
-function travelToggle() {
+function travelToggle(el) {
+	var win = (el && typeof travelWind === 'function') ? travelWind(el) : $();
 	var ts = Date.now();
 	if ($('.now').attr('presence') == 'not') {
 		ts = timestamp; 
@@ -190,7 +191,7 @@ function travelToggle() {
 		type: 'GET',
 		data: { window_maker: 'yes', timestamp: ts },
 		success: function(response) {
-			var id = (typeof windowMaker === 'function') ? windowMaker(response) : '';
+			var id = (typeof windowMaker === 'function') ? windowMaker(response, null, win.length ? win : null) : '';
 			var w = id ? $('#' + id) : travelResolveWindow();
 			travelViewer({ timestamp: ts }, w);
 		}, error: function (response) {  }

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5312 - Refresh in place: setting changes no longer open a second window
 - v0.1.5311 - Extend the cast reads to all seventeen characters
 - Wire each Guide character's part to a real read
 - v0.1.5310 - Search: open Display through its own window opener, not the centre view

@@ -178,7 +178,7 @@ function editorMaker(source, win) {
 		type: 'GET',
 		data: { window_maker: 'yes', timestamp: timestamp, scope: scope, article_uuid: article },
 		success: function(response) {
-			windowMaker(response);
+			windowMaker(response, null, w.length ? w : null);
 			var target = editorResponseWindow(response);
 			if (!target.length) { target = w; }
 			if (!target.length) { target = editorFrontWindow(); }

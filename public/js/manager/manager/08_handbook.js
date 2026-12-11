@@ -260,40 +260,42 @@ $(document).on('click', '#handbook_toggle', function() {
 // The daily page carries its own day in a `day` param. Typing is read by the
 // same resolver the clock uses (today, yesterday, jul 16, 2025-10-21), and the
 // whole window is re-rendered in place, so its size and place are kept.
-function handbookTodayGo(day) {
+function handbookTodayGo(day, el) {
+	var win = el ? $(el).closest('.wind') : $('#handbook_today').closest('.wind');
 	var timestamp = Date.now();
 	$.ajax({
 		url: '/manager/handbook',
 		type: 'GET',
 		data: { window_maker: 'yes', timestamp: timestamp, day: day },
 		success: function(response) {
-			windowMaker(response);
+			windowMaker(response, null, win.length ? win : null);
 		}
 	});
 }
 
-function handbookEvaluate() {
+function handbookEvaluate(el) {
+	var win = el ? $(el).closest('.wind') : $('#handbook_evaluation').closest('.wind');
 	var timestamp = Date.now();
 	$.ajax({
 		url: '/manager/handbook/evaluate',
 		type: 'GET',
 		data: { window_maker: 'yes', timestamp: timestamp },
 		success: function(response) {
-			windowMaker(response);
+			windowMaker(response, null, win.length ? win : null);
 		}
 	});
 }
 
 $(document).on('click', '#handbook_today_evaluate', function() {
-	handbookEvaluate();
+	handbookEvaluate(this);
 });
 
 $(document).on('click', '.handbook_today_arrow', function() {
-	handbookTodayGo($(this).attr('day'));
+	handbookTodayGo($(this).attr('day'), this);
 });
 
 $(document).on('click', '#handbook_today_reset', function() {
-	handbookTodayGo('today');
+	handbookTodayGo('today', this);
 });
 
 $(document).on('focus', '#handbook_today_date', function() {
@@ -305,7 +307,7 @@ $(document).on('keydown keypress keyup', '#handbook_today_date', function(e) {
 	if (e.type != 'keydown') { return; }
 	if (e.keyCode == 13) {
 		e.preventDefault();
-		handbookTodayGo($(this).val() || 'today');
+		handbookTodayGo($(this).val() || 'today', this);
 	}
 });
 
@@ -603,7 +605,7 @@ $(document).on('click', '#handbook_today_journal_forget', function() {
 
 $(document).on('click', '.handbook_today_planted_jump', function(e) {
 	e.preventDefault();
-	handbookTodayGo($(this).attr('day'));
+	handbookTodayGo($(this).attr('day'), this);
 });
 
 

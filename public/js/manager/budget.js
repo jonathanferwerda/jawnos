@@ -178,8 +178,9 @@ function budgetInit(data, win, opts) {
 		type: 'GET',
 		data: adata,
 		success: function(response) {
-			windowMaker(response.html);
+			windowMaker(response.html, null, source.length ? source : null);
 			var target = budgetResponseWindow(response.html);
+			if (source.length) { target = source; }
 			if (!target.length) { target = source.length ? source : budgetWindowFor(); }
 			var st = budgetState(target) || budgetScratchState();
 			var jdata = JSON.stringify(response);

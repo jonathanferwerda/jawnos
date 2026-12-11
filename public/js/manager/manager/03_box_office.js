@@ -254,7 +254,8 @@ $(document).on('change', '.ticket_privilege_change', function() {
 
 function boxOfficeMaker(response) {
 	if (response) {
-		windowMaker(response);
+		var win = $('#box_office').closest('.wind');
+		windowMaker(response, null, win.length ? win : null);
 		$('#box_office').show();
 		ticketDotClear();
 	}

@@ -3043,8 +3043,8 @@ function studioRemoteApplyCommand(command, payload) {
 (function () {
 	if (typeof studioInit !== 'function' || studioInit.studioRemoteWrapped) { return; }
 	var studioInitLocal = studioInit;
-	var studioInitRemote = function (data) {
-		var result = studioInitLocal(data);
+	var studioInitRemote = function (data, el) {
+		var result = studioInitLocal(data, el);
 		studioRemoteWindowOpened();
 		return result;
 	};

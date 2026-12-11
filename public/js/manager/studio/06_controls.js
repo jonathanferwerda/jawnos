@@ -864,7 +864,7 @@ $(document).on('click', '#studio_delete', function() {
 			type: 'POST',
 			data: { uuid: uuid, app: app },
 			success: function(response) {
-				studioInit();
+				studioInit(null, a);
 			}
 		});
 	}
@@ -1199,6 +1199,7 @@ $(document).on('click', '.studio_track_monitor', function () {
 });
 
 $(document).on('change', '.studio_config', function() {
+	var src = $(this);
 	var setting = $(this).attr('setting');
 	var value = $(this).val();
 	var restart = $(this).attr('restart');
@@ -1264,7 +1265,7 @@ $(document).on('change', '.studio_config', function() {
 	}
 	if (restart == 'yes') {
 		setTimeout(function() {
-			studioInit({ 'settings': [{ 'setting': setting, 'value': value }] });
+			studioInit({ 'settings': [{ 'setting': setting, 'value': value }] }, src);
 		},500);
 	} else {
 		mixer['settings'][setting] = value;

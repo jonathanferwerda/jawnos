@@ -332,7 +332,7 @@ function jawnPhoneAppFileCalls(reload) {
 			},
 			success: function (res) {
 				filed++;
-				if (filed === calls.length && reload && jawnPhoneFind('#phone_app').length) { jawnPhoneAppReload('recent'); }
+				if (filed === calls.length && reload && jawnPhoneFind('#phone_app').length) { jawnPhoneAppReload('recent', jawnPhoneFind('#phone_app')); }
 			}
 		});
 	});
@@ -351,15 +351,20 @@ window.__jawnPhoneEvent = function (type, payload) {
 // panes a number touches have all changed, and a reload of the window is what
 // keeps every one of them honest. The refresh belongs to the window it came
 // from, not to whichever Phone happens to be in front.
-function jawnPhoneAppReload(pane) {
+function jawnPhoneAppReload(pane, el) {
+	// a reload from inside the Phone window (block, unblock, a call ending)
+	// refreshes that window in place; a first press with no Phone open yet
+	// still opens a new one
+	var win = el ? jawnPhoneWindowFor(el) : $();
+	if (!win.length) { win = jawnPhoneFrontWindow(); }
 	$.ajax({
 		url: '/manager/phone',
 		type: 'GET',
 		data: { timestamp: Date.now(), window_maker: 'yes' },
 		success: function (response) {
 			var id = jawnPhoneWindowIdFromHtml(response);
-			windowMaker(response);
-			var w = id ? $('#' + id) : jawnPhoneUnboundWindow();
+			windowMaker(response, null, win.length ? win : null);
+			var w = win.length ? win : (id ? $('#' + id) : jawnPhoneUnboundWindow());
 			if (!w.length) { w = jawnPhoneFrontWindow(); }
 			jawnPhoneBind(w);
 			jawnPhoneAppRender();
@@ -372,7 +377,7 @@ function jawnPhoneAppReload(pane) {
 
 $(document).on('click', '#phone_toggle', function () {
 	jawnPhoneBind(jawnPhoneWindowFor(this));
-	jawnPhoneAppReload();
+	jawnPhoneAppReload(null, this);
 });
 
 // tab switching, in this window only
@@ -1764,7 +1769,7 @@ $(document).on('click', '#phone_app .phone_app_block', function (e) {
 			if (res && res.ok) {
 				jawnPhoneAppStatus('Blocked ' + res.number);
 				if (typeof jawnPhoneSync === 'function') { jawnPhoneSync(); }
-				jawnPhoneAppReload('recent');
+				jawnPhoneAppReload('recent', b);
 			} else {
 				jawnPhoneAppStatus('Enter a number.');
 			}
@@ -1792,7 +1797,7 @@ $(document).on('click', '#phone_app .phone_app_unblock', function (e) {
 		success: function () {
 			jawnPhoneAppStatus('Unblocked ' + (b.attr('number') || ''));
 			if (typeof jawnPhoneSync === 'function') { jawnPhoneSync(); }
-			jawnPhoneAppReload('blocked');
+			jawnPhoneAppReload('blocked', b);
 		},
 		error: function () { jawnPhoneAppStatus('Could not unblock.'); }
 	});

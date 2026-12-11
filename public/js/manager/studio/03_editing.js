@@ -1020,7 +1020,7 @@ $(document).on('click', '#studio_new', function() {
 	// The song's selection is part of its state too, not the window's.
 	studioSelectedChannel = 1;
 	studioDom('#studio').attr('uuid','').attr('name','');
-	studioInit({ uuid: 'new', settings: [ { 'setting': 'last_song', 'value': 'new' }, { 'setting': 'channel_count', 'value': '1' } ] });
+	studioInit({ uuid: 'new', settings: [ { 'setting': 'last_song', 'value': 'new' }, { 'setting': 'channel_count', 'value': '1' } ] }, this);
 	studioDom('#studio_song_select').val('none');
 });
 

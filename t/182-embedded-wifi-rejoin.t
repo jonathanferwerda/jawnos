@@ -113,7 +113,7 @@ like($watch, qr/<datalist id="teletype_wifi_ssids"><\/datalist>/,
 like($watch, qr/id="teletype_wifi_scan"/, 'and the same Scan button');
 
 # --- the scan is fired after the panel is drawn, not at load ----------------
-like($js, qr/windowMaker\(response\.html\);\s*localStorage\.setItem[^;]*;\s*localStorage\.setItem[^;]*;\s*\/\/[^\n]*\n\s*embeddedWifiScan\(\);/s,
+like($js, qr/windowMaker\(response\.html, null, win\.length \? win : null\);\s*localStorage\.setItem[^;]*;\s*localStorage\.setItem[^;]*;\s*\/\/[^\n]*\n\s*embeddedWifiScan\(\);/s,
 	'the panel scan runs after windowMaker has put the card in the page');
 like($js, qr{url: '/manager/network/wifi_scan'},
 	'it reuses the Networks app scan, not a second scan route');

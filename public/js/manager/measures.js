@@ -78,6 +78,7 @@ function measuresOpener(timestamp, el) {
 	// The window the person was reading: its scroll place carries into the
 	// window this request draws (an edit or assign refresh, or a reopen).
 	var from = measuresWind(el);
+	var refresh_win = from.length ? from : null;
 	if (!from.length) { from = measuresFrontWindow(); }
 	var scroll = from.length ? measuresPick(from, '#measures').scrollTop() : 0;
 	$.ajax({
@@ -85,7 +86,7 @@ function measuresOpener(timestamp, el) {
 		type: 'GET',
 		data: { timestamp: timestamp },
 		success: function(response) {
-			var id = (typeof windowMaker === 'function') ? windowMaker(response.window) : '';
+			var id = (typeof windowMaker === 'function') ? windowMaker(response.window, null, refresh_win) : '';
 			var w = id ? $('#' + id) : measuresResolveWindow();
 			if (!w.length) { w = measuresResolveWindow(); }
 			var st = measuresWindowSlot(measuresWindowId(w));

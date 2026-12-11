@@ -549,8 +549,38 @@ function jawnosWindowHistoryRecent(limit) {
 	return list.slice(-limit);
 }
 
-function windowMaker(response, fragment) {
+function windowMaker(response, fragment, refreshWin) {
 	if (response == '') { return; }
+	// A refresh names its window: a setting change or navigation inside an
+	// open window re-renders that window, it does not open another. The
+	// server stamps every render with a fresh window_<timestamp> id, which
+	// would miss the exact-id match below and append a duplicate window
+	// beside the one the person is looking at (the old window never
+	// closes). Restamp the render onto the named window so it lands in
+	// place, keeping its position, size and state, exactly as a caller
+	// that sends the existing window's timestamp already achieves.
+	var refreshId = '';
+	if (refreshWin) {
+		try {
+			var rw = (typeof refreshWin === 'string')
+				? (refreshWin.charAt(0) === '#' ? $(refreshWin) : document.getElementById(refreshWin.replace(/^#/, '')))
+				: refreshWin;
+			var rwEl = (rw && rw.jquery) ? rw[0] : rw;
+			if (rwEl && rwEl.getAttribute) { refreshId = rwEl.getAttribute('id') || ''; }
+		} catch (e) { refreshId = ''; }
+	}
+	if (refreshId && typeof response === 'string') {
+		var probe = fragment || windowResponseFragment(response);
+		var proot = windowResponseRoot(probe);
+		var freshId = proot ? proot.getAttribute('id') : undefined;
+		if (freshId && freshId !== refreshId) {
+			var freshStamp = String(freshId).replace(/^window_/, '');
+			if (freshStamp && response.indexOf('window_' + freshStamp) >= 0) {
+				response = response.split('window_' + freshStamp).join(refreshId);
+				fragment = null;
+			}
+		}
+	}
 	fragment = fragment || windowResponseFragment(response);
 	var first_element = fragment.firstElementChild;
 	var root = windowResponseRoot(fragment);

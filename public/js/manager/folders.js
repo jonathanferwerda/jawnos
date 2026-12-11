@@ -381,7 +381,7 @@ function foldersOpener(data) {
 			var same_folder = (previous_folder !== undefined && response.fo.folder === previous_folder);
 			var changed = (previous_folder !== undefined && response.fo.folder !== previous_folder);
 			var machine_changed = (previous_remote !== undefined && previous_remote !== remote_uuid);
-			windowMaker(response.html);
+			windowMaker(response.html, null, (target_root && target_root.length) ? target_root.closest('.wind') : null);
 			var root = foldersRootFor(window_id);
 			inst.root = root;
 			tab.folder = response.fo.folder;

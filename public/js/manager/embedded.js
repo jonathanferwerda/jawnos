@@ -120,7 +120,8 @@ $(document).on('click', '#embedded_toggle', function() {
 	embeddedDevicesOpener();
 });
 
-function embeddedDevicesOpener(done) {
+function embeddedDevicesOpener(done, el) {
+	var win = el ? $(el).closest('.wind') : $('#embedded').closest('.wind');
 	var timestamp = Date.now();
 	var edt = ((jQuery('#embedded_device_picker').val() || '') + '').trim() || localStorage.getItem('embedded_device_type') || 'watch';
 	var chip_id = (typeof embeddedChipId === 'function') ? embeddedChipId() : (localStorage.getItem('embedded_chip_id') || '');
@@ -135,7 +136,7 @@ function embeddedDevicesOpener(done) {
 			view: view,
 		},
 		success: function(response) {
-			windowMaker(response.html);
+			windowMaker(response.html, null, win.length ? win : null);
 			localStorage.setItem('embedded_chip_id', response.chip_id);
 			localStorage.setItem('embedded_device_type', response.edt);
 			// the panel is in the page now, so the scan has somewhere to write
@@ -248,7 +249,7 @@ function embeddedDetailGrabber(data, place) {
 $(document).on('change', '#embedded_view', function() {
 	var view = $(this).val();
 	localStorage.setItem('embedded_view', view);
-	embeddedDevicesOpener();
+	embeddedDevicesOpener(null, this);
 });
 
 $(document).on('click', '.watch_component', function() {
@@ -418,7 +419,7 @@ $(document).on('change', '.watch_input', function() {
 			// redraw so the now-wired pin joins its type instead of sitting in a
 			// form at the bottom of the panel.
 			if (!input.closest('#watch_buttons').length) {
-				embeddedDevicesOpener();
+				embeddedDevicesOpener(null, input);
 			}
 		}
 	});
@@ -526,7 +527,7 @@ $(document).on('change', '.embedded_setting', function() {
 			// carries push="now_me": the save is written first, then a fresh Now Me
 			// is sent so the watch picks it up at once rather than on its next poll
 			if ($(el).attr('push')) { embeddedNowMePush(); }
-			embeddedDevicesOpener()
+			embeddedDevicesOpener(null, el)
 		}
 	});
 

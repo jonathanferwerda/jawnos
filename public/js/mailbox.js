@@ -290,12 +290,19 @@ function mailMaker(incomingData, app, el) {
 		success: function(response) {
 			if (incomingData['scroll'] != 1) {
 				var fresh_id = mailWindowIdFromHtml(response);
-				windowMaker(response);
+				// A command from inside a window (a section switch, a sidebar
+				// setting) refreshes that window in place: windowMaker
+				// restamps the fresh render onto it instead of appending a
+				// second window beside it. A start-menu press (no element)
+				// still opens a new window from the shared selection.
+				var in_window = (el !== undefined && el !== null && win && win.length) ? win : null;
+				if (in_window && in_window.attr('id')) { fresh_id = in_window.attr('id'); }
+				windowMaker(response, null, in_window);
 				var fresh = fresh_id ? $('#' + fresh_id) : $('.wind[app="' + app + '"]').last();
 				// a window born from this one's section switch or settings change
 				// inherits its conversation and folder; a start-menu press starts from
 				// the shared selection the server rendered
-				if (st && fresh.length && fresh_id) { mailWindows[fresh_id] = mailCloneState(st, fresh_id); }
+				if (st && fresh.length && fresh_id && fresh_id !== (win && win.length ? win.attr('id') : '')) { mailWindows[fresh_id] = mailCloneState(st, fresh_id); }
 				mailState(fresh);
 				windowDrawerCloser(app || 'mailbox');
 				mailWebSocketStart(fresh);
@@ -1530,8 +1537,9 @@ $(document).on('click', '.mail_contact', function() {
 		data: { timestamp: timestamp, mail_contact: uuid, name: name, uuid: uuid, picker: picked },
 		success: function(response) {
 			var fresh_id = mailWindowIdFromHtml(response.html);
-			windowMaker(response.html);
-			var fresh = fresh_id ? $('#' + fresh_id) : mailWindowFor(src);
+			windowMaker(response.html, null, mailWindowFor(src));
+			var fresh = mailWindowFor(src);
+			if (!fresh.length) { fresh = fresh_id ? $('#' + fresh_id) : fresh; }
 			mailState(fresh);
 			mailWebSocketStop();	
 			mailQuery(fresh, '.mail_contact[uuid="' + uuid + '"]').addClass('active');
@@ -1553,8 +1561,9 @@ $(document).on('click', '.mail_phone', function() {
 		data: { phone: phone, timestamp: timestamp },
 		success: function(response) {
 			var fresh_id = mailWindowIdFromHtml(response.html);
-			windowMaker(response.html);
-			var fresh = fresh_id ? $('#' + fresh_id) : mailWindowFor(src);
+			windowMaker(response.html, null, mailWindowFor(src));
+			var fresh = mailWindowFor(src);
+			if (!fresh.length) { fresh = fresh_id ? $('#' + fresh_id) : fresh; }
 			mailPickSet('phone', phone, fresh);
 			var st = mailState(fresh);
 			if (st) { st.topLoad = 0; }
@@ -1575,8 +1584,9 @@ $(document).on('click', '.mail_email', function() {
 		data: { email: email, timestamp: timestamp },
 		success: function(response) {
 			var fresh_id = mailWindowIdFromHtml(response.html);
-			windowMaker(response.html);
-			var fresh = fresh_id ? $('#' + fresh_id) : mailWindowFor(src);
+			windowMaker(response.html, null, mailWindowFor(src));
+			var fresh = mailWindowFor(src);
+			if (!fresh.length) { fresh = fresh_id ? $('#' + fresh_id) : fresh; }
 			mailPickSet('phone', '', fresh);
 			// the account itself is shared; the view that follows it is this window's
 			localStorage.setItem('mail_email', email);
@@ -1602,8 +1612,9 @@ function mailSectionOpen(email, timestamp, done) {
 		type: 'GET',
 		data: { email: email, timestamp: timestamp },
 		success: function(response) {
-			windowMaker(response.html);
-			var fresh = $('#window_' + timestamp);
+			var win = $('.wind[app="mailbox"]').last();
+			windowMaker(response.html, null, win.length ? win : null);
+			var fresh = win.length ? win : $('#window_' + timestamp);
 			mailPickSet('phone', '', fresh);
 			// the account itself is shared
 			localStorage.setItem('mail_email', email);
@@ -1665,8 +1676,9 @@ $(document).on('change', '.mail_picker', function() {
 		data: { timestamp: timestamp, picker: picked, incoming_data: jData },
 		success: function(response) {
 			var fresh_id = mailWindowIdFromHtml(response.html);
-			windowMaker(response.html);
-			var fresh = fresh_id ? $('#' + fresh_id) : mailWindowFor(src);
+			windowMaker(response.html, null, mailWindowFor(src));
+			var fresh = mailWindowFor(src);
+			if (!fresh.length) { fresh = fresh_id ? $('#' + fresh_id) : fresh; }
 			mailState(fresh);
 			mailWebSocketStop();
 			mailScrollBottom('load', fresh);
@@ -1764,8 +1776,9 @@ $(document).on('click', '.mail_list', function(e) {
 			data: { timestamp: timestamp, picker: picked },
 			success: function(response) {
 				var fresh_id = mailWindowIdFromHtml(response.html);
-				windowMaker(response.html);
-				var fresh = fresh_id ? $('#' + fresh_id) : mailWindowFor(src);
+				windowMaker(response.html, null, mailWindowFor(src));
+				var fresh = mailWindowFor(src);
+				if (!fresh.length) { fresh = fresh_id ? $('#' + fresh_id) : fresh; }
 				mailState(fresh);
 				mailQuery(fresh, '.mail_list[uuid="' + uuid + '"]').addClass('active');
 
@@ -1819,8 +1832,9 @@ $(document).on('change', '.mail_config', function() {
 				data: { timestamp: timestamp,  },
 				success: function(response) {
 					var fresh_id = mailWindowIdFromHtml(response.html);
-					windowMaker(response.html);
-					var fresh = fresh_id ? $('#' + fresh_id) : mailWindowFor(src);
+					windowMaker(response.html, null, mailWindowFor(src));
+					var fresh = mailWindowFor(src);
+					if (!fresh.length) { fresh = fresh_id ? $('#' + fresh_id) : fresh; }
 					mailState(fresh);
 					mailQuery(fresh, '.mail_list[uuid="' + uuid + '"]').addClass('active');
 					var container = mailQuery(fresh, '.mail_config_container[uuid="' + uuid + '"]');

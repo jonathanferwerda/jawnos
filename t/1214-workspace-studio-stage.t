@@ -91,7 +91,7 @@ like($studio, qr/audio: null,/, 'and its own channel graphs');
 like($studio, qr/function studioWindowAdopt\(id\)/, 'adopting a window points the engine at it');
 like($studio, qr/function studioWindowRetire\(id\)/, 'retiring a window stops only its transport');
 
-like($studio_init, qr/var id = windowMaker\(response\.html\);/, 'the init hooks the window the maker returned');
+like($studio_init, qr/var id = windowMaker\(response\.html, null, win\.length \? win : null\);/, 'the init hooks the window the maker returned (refreshing it in place when named)');
 like($studio_init, qr/studioBind\(id \? \$\('#' \+ id\)/, 'and binds that window');
 like($studio_init, qr/studioWindowRetireActive\(w\)/, 'init retires the engine but keeps the old song');
 like($studio_init, qr/view\.mixer = mixer;/, 'and records this window\'s own song');

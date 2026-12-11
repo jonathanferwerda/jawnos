@@ -11219,7 +11219,7 @@ function searchMusic(data) {
 					// out of the window before the render...
 					parking.append(v);
 				}
-				windowMaker(response.html);
+				windowMaker(response.html, null, search_win && search_win.length ? search_win : null);
 				// the render may have replaced this window's contents; musicInit('search')
 				// must land on THIS window, not the next unmarked render.
 				musicWindowPending = musicWindowCurrent;

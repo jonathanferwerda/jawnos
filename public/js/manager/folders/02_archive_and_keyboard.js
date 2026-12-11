@@ -517,7 +517,7 @@ function foldersCloudList(root) {
 		},
 		success: function (response) {
 			if (!response || !response.html) { return; }
-			windowMaker(response.html);
+			windowMaker(response.html, null, (root && root.length) ? root.closest('.wind') : null);
 			window_id = response.window_id || window_id;
 			tab_id = response.tab_id || tab_id;
 			var fresh = foldersRootFor(window_id);

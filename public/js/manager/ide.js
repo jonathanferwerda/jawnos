@@ -388,7 +388,7 @@ function ideContentSet(text, file, win) {
 
 
 $(document).on('click', '#ide_toggle', function() {
-	ideFolderSelector(undefined, undefined, ideWindowOr(this));
+	ideFolderSelector(undefined, undefined, ideWind(this));
 });
 
 $(document).on('click', '#ide_hamburger', function() {
@@ -505,7 +505,7 @@ function ideFolderSelector(folder, search, win) {
 		type: 'POST',
 		data: { folder: folder, timestamp: timestamp, search: search },
 		success: function(response) {
-			windowMaker(response.html);
+			windowMaker(response.html, null, source.length ? source : null);
 			var w = ideResponseWindow(response);
 			if (!w.length) { w = source; }
 			if (!w.length) { w = ideFrontWindow(); }

@@ -64,7 +64,7 @@ like($template, qr/aria-current="page"/, 'the breadcrumb names CloudSync as the 
 
 my ($cloud_js) = $js =~ /(function foldersCloudList\(root\) \{.*?^\})/ms;
 ok(defined $cloud_js, 'foldersCloudList renders the place');
-like($cloud_js, qr/windowMaker\(response\.html\)/, 'it draws the response in the window');
+like($cloud_js, qr/windowMaker\(response\.html, null, \(root && root\.length\) \? root\.closest\('\.wind'\) : null\);/, 'it draws the response in the window it was clicked in');
 unlike($cloud_js, qr/response\.dialog/, 'it does not append a dialog');
 like($js, qr/folders_cloud_now/, 'Sync now stays available in the place');
 like($js, qr/folders_cloud_stop/, 'and so does Stop');

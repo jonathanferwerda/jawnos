@@ -13,7 +13,7 @@ $(document).on('click', '.delete_travel_map', function() {
 			type: 'POST',
 			data: { file_uuid: uuid, app_uuid: app_uuid, app: app },
 			success: function(response) {
-				travelToggle();
+				travelToggle(a);
 			}
 		});
 	}

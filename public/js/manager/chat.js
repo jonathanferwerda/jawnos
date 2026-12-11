@@ -247,8 +247,9 @@ $(document).on('click', '.chat_shell .chat_friend', function () {
 		data: data,
 		success: function (response) {
 			var fresh_id = mailWindowIdFromHtml(response);
-			windowMaker(response);
-			var fresh = fresh_id ? $('#' + fresh_id) : mailWindowFor(src);
+			windowMaker(response, null, mailWindowFor(src));
+			var fresh = mailWindowFor(src);
+			if (!fresh.length) { fresh = fresh_id ? $('#' + fresh_id) : fresh; }
 			var st = mailState(fresh);
 			if (st) { st.section = section; }
 			chatDressMessages(fresh);

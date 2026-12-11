@@ -1,0 +1,153 @@
+# tests-for: public/js/manager/windows.js public/js/mailbox.js public/js/manager/chat.js public/js/manager/phone.js public/js/manager/pen.js public/js/manager/budget.js public/js/manager/editor.js public/js/manager/measures.js public/js/manager/folders.js public/js/manager/folders/02_archive_and_keyboard.js public/js/manager/ide.js public/js/manager/embedded.js public/js/manager/notifications.js public/js/manager/travel.js public/js/manager/travel/02_maps_config_guess.js public/js/manager/studio/04_knobs.js public/js/manager/studio/07_layout.js public/js/manager/studio/03_editing.js public/js/manager/studio/06_controls.js public/js/manager/manager/08_handbook.js public/js/manager/manager/03_box_office.js public/js/music.js
+# covers:    a setting change or navigation inside an open window refreshes
+#           that window in place instead of opening a new one. windowMaker
+#           takes a refresh target and restamps the fresh render's
+#           window_<timestamp> id onto it, so the exact-id match lands in
+#           place; the mail family (mailMaker, contact/phone/email/picker/
+#           list/config handlers, Chat's friend pick, Phone reload, Pen's
+#           roster saves), Budget, Editor, Measures, Folders (both), IDE,
+#           Embedded, Notifications, Travel, Studio, Handbook, Box Office
+#           and Music's full-render search name their window. Start-menu
+#           openers name none and still open new windows; sites that
+#           already send their window's own timestamp (People, Health,
+#           Intelligence) were already correct and are untouched.
+
+use strict;
+use warnings;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use RepoSource;
+
+my $root = repo_root();
+my $windows = read_file("$root/public/js/manager/windows.js");
+my $mailbox = read_file("$root/public/js/mailbox.js");
+my $chat = read_file("$root/public/js/manager/chat.js");
+my $phone = read_file("$root/public/js/manager/phone.js");
+my $pen = read_file("$root/public/js/manager/pen.js");
+my $budget = read_file("$root/public/js/manager/budget.js");
+
+# --- windowMaker restamps a named refresh onto its window --------------------
+like($windows, qr/function windowMaker\(response, fragment, refreshWin\)/,
+	'windowMaker takes the window a refresh belongs to');
+like($windows, qr/response = response\.split\('window_' \+ freshStamp\)\.join\(refreshId\);/,
+	'and restamps the fresh render onto that window\'s id');
+like($windows, qr/fragment = null;/,
+	'reparsing the restamped render so the exact-id match refreshes in place');
+like($windows, qr/var freshId = proot \? proot\.getAttribute\('id'\) : undefined;/,
+	'reading the stamp from the render\'s own root');
+
+# --- mailMaker: in-window commands refresh, start-menu presses open ----------
+like($mailbox, qr/var in_window = \(el !== undefined && el !== null && win && win\.length\) \? win : null;/,
+	'mailMaker only treats a command from inside a window as a refresh');
+like($mailbox, qr/windowMaker\(response, null, in_window\);/,
+	'and names that window to windowMaker');
+like($mailbox, qr/if \(in_window && in_window\.attr\('id'\)\) \{ fresh_id = in_window\.attr\('id'\); \}/,
+	'so its follow-up state lands on the same window');
+
+# --- the mail-family in-window handlers ---------------------------------------
+my $src_refreshes = () = $mailbox =~ /windowMaker\(response\.html, null, mailWindowFor\(src\)\)/g;
+cmp_ok($src_refreshes, '>=', 6,
+	"contact, phone, email, picker, list and config handlers refresh their window ($src_refreshes)");
+like($mailbox, qr/var win = \$\('\.wind\[app="mailbox"\]'\)\.last\(\);\s*windowMaker\(response\.html, null, win\.length \? win : null\);/,
+	'mailSectionOpen refreshes the open mailbox window');
+like($chat, qr/windowMaker\(response, null, mailWindowFor\(src\)\);/,
+	'Chat\'s friend/recent pick refreshes its window');
+my $chat_openers = () = $chat =~ /windowMaker\(response\);/g;
+cmp_ok($chat_openers, '>=', 2,
+	'while the Chat and LoRa start-menu openers still open new windows');
+like($pen, qr/mailMaker\(\{ settings: \[\{ setting: 'chatbot_conversations'/,
+	'Pen roster saves go through mailMaker from inside the window');
+
+# --- Phone reload --------------------------------------------------------------
+like($phone, qr/function jawnPhoneAppReload\(pane, el\)/,
+	'the Phone reload names the window it came from');
+like($phone, qr/windowMaker\(response, null, win\.length \? win : null\);/,
+	'and refreshes it in place');
+like($phone, qr/jawnPhoneAppReload\('recent', b\)/, 'a block refreshes its own window');
+like($phone, qr/jawnPhoneAppReload\('blocked', b\)/, 'and so does an unblock');
+like($phone, qr/jawnPhoneAppReload\(null, this\);/, 'the Phone toggle re-press refreshes the open Phone instead of doubling it');
+
+# --- Budget ---------------------------------------------------------------------
+like($budget, qr/windowMaker\(response\.html, null, source\.length \? source : null\);/,
+	'Budget refreshes name their source window');
+
+# --- the rest of the audited refresh sites --------------------------------------
+my $editor = read_file("$root/public/js/manager/editor.js");
+like($editor, qr/windowMaker\(response, null, w\.length \? w : null\);/,
+	'the Editor save/delete refreshes its window (its toggle passes none)');
+
+my $measures = read_file("$root/public/js/manager/measures.js");
+like($measures, qr/var refresh_win = from\.length \? from : null;/,
+	'Measures keeps the in-window element separate from its front-window fallback');
+like($measures, qr/windowMaker\(response\.window, null, refresh_win\)/,
+	'so a toggle still opens, but an edit-save refreshes in place');
+
+my $folders = read_file("$root/public/js/manager/folders.js");
+like($folders, qr/windowMaker\(response\.html, null, \(target_root && target_root\.length\) \? target_root\.closest\('\.wind'\) : null\);/,
+	'a Folders navigation refreshes its own instance window');
+my $folders02 = read_file("$root/public/js/manager/folders/02_archive_and_keyboard.js");
+like($folders02, qr/windowMaker\(response\.html, null, \(root && root\.length\) \? root\.closest\('\.wind'\) : null\);/,
+	'and the CloudSync list refreshes the window it was clicked in');
+
+my $ide = read_file("$root/public/js/manager/ide.js");
+like($ide, qr/windowMaker\(response\.html, null, source\.length \? source : null\);/,
+	'an IDE folder/search refresh names its window');
+like($ide, qr/\$\(document\)\.on\('click', '#ide_toggle', function\(\) \{\s*ideFolderSelector\(undefined, undefined, ideWind\(this\)\);/,
+	'while the IDE toggle passes only its own (windowless) element, so it still opens');
+
+my $embedded = read_file("$root/public/js/manager/embedded.js");
+like($embedded, qr/function embeddedDevicesOpener\(done, el\)/,
+	'the Embedded opener takes the element it came from');
+like($embedded, qr/windowMaker\(response\.html, null, win\.length \? win : null\);/,
+	'and refreshes that window');
+like($embedded, qr/embeddedDevicesOpener\(null, this\);/, 'the view picker refreshes in place');
+like($embedded, qr/embeddedDevicesOpener\(null, input\);/, 'a watch assign redraws its own window');
+like($embedded, qr/embeddedDevicesOpener\(null, el\)/, 'and an Embedded setting save does too');
+
+my $notif = read_file("$root/public/js/manager/notifications.js");
+like($notif, qr/function notificationsOpener\(timestamp, done, el\)/,
+	'the Notifications opener takes its element');
+like($notif, qr/notificationsAppApptRefresh\(input\)/, 'turning an appointment on refreshes in place');
+like($notif, qr/notificationsAppApptRefresh\(button\)/, 'and turning one off does too');
+
+my $travel = read_file("$root/public/js/manager/travel.js");
+like($travel, qr/function travelToggle\(el\)/, 'the Travel toggle takes its element');
+like($travel, qr/windowMaker\(response, null, win\.length \? win : null\)/,
+	'so deleting a map redraws the Travel window it was deleted in');
+like(read_file("$root/public/js/manager/travel/02_maps_config_guess.js"), qr/travelToggle\(a\);/,
+	'and the delete handler names itself');
+
+my $studio_knobs = read_file("$root/public/js/manager/studio/04_knobs.js");
+like($studio_knobs, qr/function studioInit\(data, el\)/, 'Studio init takes its element');
+like($studio_knobs, qr/windowMaker\(response\.html, null, win\.length \? win : null\);/,
+	'and refreshes that window rather than opening a second Studio');
+like(read_file("$root/public/js/manager/studio/07_layout.js"), qr/var result = studioInitLocal\(data, el\);/,
+	'the remote wrapper passes the element through');
+like(read_file("$root/public/js/manager/studio/03_editing.js"), qr/\}, this\);/,
+	'a new song rebuilds the window it was started in');
+like(read_file("$root/public/js/manager/studio/06_controls.js"), qr/studioInit\(null, a\);/,
+	'a deleted song redraws its own window');
+like(read_file("$root/public/js/manager/studio/06_controls.js"), qr/\}, src\);/,
+	'and a restarting setting rebuilds its own window');
+
+my $handbook = read_file("$root/public/js/manager/manager/08_handbook.js");
+like($handbook, qr/function handbookTodayGo\(day, el\)/, 'Handbook day navigation takes its element');
+like($handbook, qr/windowMaker\(response, null, win\.length \? win : null\);/,
+	'so arrows, dates, saves and evaluate stay in the Handbook window');
+like($handbook, qr/handbookTodayGo\(\$\(this\)\.attr\('day'\), this\);/,
+	'with the arrow naming itself');
+
+my $boxoffice = read_file("$root/public/js/manager/manager/03_box_office.js");
+like($boxoffice, qr/var win = \$\('#box_office'\)\.closest\('\.wind'\);/,
+	'the Box Office maker derives its open window');
+like($boxoffice, qr/windowMaker\(response, null, win\.length \? win : null\);/,
+	'so tab switches and policy saves refresh it instead of stacking copies');
+
+my $music = read_file("$root/public/js/music.js");
+like($music, qr/windowMaker\(response\.html, null, search_win && search_win\.length \? search_win : null\);/,
+	'Music\'s full-render search lands back on the window that searched');
+
+done_testing();

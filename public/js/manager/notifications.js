@@ -2,15 +2,16 @@
 // the keyboard's notifications panel already uses. Both read the same server
 // helper and the same search/filter endpoints, so a search typed in one is the
 // search the other shows.
-function notificationsOpener(timestamp, done) {
+function notificationsOpener(timestamp, done, el) {
 	if (!timestamp) { timestamp = Date.now(); }
+	var win = el ? $(el).closest('.wind') : $('.wind[app="notifications"]').last();
 	$.ajax({
 		url: '/manager/notifications',
 		type: 'GET',
 		data: { timestamp: timestamp, user_agent: navigator.userAgent },
 		success: function(response) {
 			if (!response) { return; }
-			windowMaker(response);
+			windowMaker(response, null, win.length ? win : null);
 			// Reading the list is what clears the taskbar's count.
 			if (typeof jawnosNotificationsTaskbarMarkSeen === 'function') { jawnosNotificationsTaskbarMarkSeen(); }
 			if (typeof jawnosNotificationsTaskbarPaint === 'function') { jawnosNotificationsTaskbarPaint(); }
@@ -100,11 +101,11 @@ function notificationsAppApptNote(text) {
 	$('#notifications_app_appt_note').text(text || '');
 }
 
-function notificationsAppApptRefresh() {
+function notificationsAppApptRefresh(el) {
 	if (typeof notificationsOpener !== 'function') { return; }
 	// The refreshed window is drawn with Main selected; draw the person's own view
 	// again once new markup is in, so adding or turning off does not move them.
-	notificationsOpener(Date.now(), function() { notificationsAppShowView('appointments'); });
+	notificationsOpener(Date.now(), function() { notificationsAppShowView('appointments'); }, el);
 }
 
 function notificationsAppApptTurnOn() {
@@ -123,7 +124,7 @@ function notificationsAppApptTurnOn() {
 	Promise.resolve(settingSetter({ app: app, setting: 'notification', value: 'on' }))
 		.then(function() {
 			input.val('');
-			notificationsAppApptRefresh();
+			notificationsAppApptRefresh(input);
 		}, function() {
 			notificationsAppApptNote(jawnosT('That could not be saved.'));
 		});
@@ -156,7 +157,7 @@ $(document).on('click', '.notifications_app_appt_off', function() {
 	}) : [ settingSetter({ app: app, setting: 'notification', value: 'off' }) ];
 	Promise.all(writes.map(function (write) { return Promise.resolve(write); }))
 		.then(function() {
-			notificationsAppApptRefresh();
+			notificationsAppApptRefresh(button);
 		}, function() {
 			button.prop('disabled', false);
 			notificationsAppApptNote(jawnosT('That could not be saved.'));

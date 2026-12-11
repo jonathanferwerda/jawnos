@@ -4,10 +4,11 @@
 if (typeof studioDom !== 'function') { var studioDom = function (selector) { return $(selector); }; }
 if (typeof studioEl !== 'function') { var studioEl = function (id) { return document.getElementById(id); }; }
 
-function studioInit(data) {
+function studioInit(data, el) {
 	if (!data) {
 		data = {};
 	}
+	var win = (el && typeof studioWind === 'function') ? studioWind(el) : (el ? $(el).closest('.wind') : $());
 	var jdata = JSON.stringify(data);
 	var url = '/manager/studio';
 	var timestamp = Date.now();
@@ -16,7 +17,7 @@ function studioInit(data) {
 		type: 'GET',
 		data: { window_maker: 'yes', timestamp: timestamp, data: jdata },
 		success: function(response) {
-			var id = windowMaker(response.html);
+			var id = windowMaker(response.html, null, win.length ? win : null);
 			var w = studioBind(id ? $('#' + id) : studioResolveWindow());
 			// Prune sessions whose window left the page; never a live window's song.
 			if (typeof studioTeardown === 'function') { studioTeardown(); }
