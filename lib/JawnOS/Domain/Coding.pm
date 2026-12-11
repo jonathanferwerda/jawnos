@@ -586,6 +586,11 @@ sub coding_looks_like_action {
 	return 0 unless defined $text && length $text;
 	return 1 if $text =~ /^\s*\{/;
 	return 1 if $text =~ /\{\s*"action"\s*:/;
+	# Some models answer in a tool-call XML block instead of the one JSON object
+	# this agent asks for. That is an attempted action, never a final answer, so
+	# the loop retries with the JSON instruction and fails loudly if it persists.
+	return 1 if $text =~ /<\s*(?:result|tool_call|function_call|invoke)\b/i;
+	return 1 if $text =~ /<\s*name\s*>\s*[A-Za-z_]+\s*<\s*\/\s*name\s*>/i;
 	return 0;
 }
 

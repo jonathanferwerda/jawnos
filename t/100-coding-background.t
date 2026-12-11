@@ -79,6 +79,10 @@ ok(&subs::coding_looks_like_action('here: {"action":"read"'),
 ok(!&subs::coding_looks_like_action('I could not find that file.'),
 	'plain prose is not an action attempt');
 ok(!&subs::coding_looks_like_action(''), 'an empty answer is not an action attempt');
+ok(&subs::coding_looks_like_action('<result><name>read</name><arguments></arguments></result>'),
+	'an XML tool-call block is an attempted action, not a final answer');
+ok(!&subs::coding_looks_like_action('all done - the tests pass'),
+	'plain prose is still a final answer');
 
 # --- the bound the panel reads ----------------------------------------------
 my $long = 'x' x 5000;
