@@ -1,8 +1,8 @@
 # Guide characters
 
-The Guide wears one of nine avatars. Jawn keeps his hand-written rig
+The Guide wears one of ten avatars. Jawn keeps his hand-written rig
 (`templates/persona/face.html.ep`); Froggoli, Shrobbes, Pillow, Mr. President,
-Mr. Sun, Strawbeery, Leo-nard and the Appetite Advocate are data files under
+Mr. Sun, Strawbeery, Leo-nard, the Appetite Advocate and Alien are data files under
 `lib/JawnOS/Domain/Characters/`. Every one of them runs on the same
 `public/js/manager/persona_face.js` engine, so the idle repertoire is identical:
 breathing and blinking, the eyes following the pointer, `look`, `stretch`,
@@ -125,6 +125,10 @@ by the canvas, and the vector version must draw what the crop hid:
 - **Appetite Advocate** — a full-body figure in a yellow zip jacket over
   blue, red paws clasped. The bust keeps the red round-eared head, black
   nose and the yellow jacket; a spoon rides in the pocket.
+- **Alien** — a bald peach head with heavy orange eyelids and a blue
+  `</>` t-shirt against a scribbled green ground. The bust keeps the
+  tired orange-lidded eyes and the code shirt, and adds two bobble
+  antennae (his signature sway) and a green hoodie as the second outfit.
 
 The 2026 cast redraw softened every silhouette, put each outfit inside its
 body (a vest and satchel for Froggoli's errand runs, an apron for Shrobbes'

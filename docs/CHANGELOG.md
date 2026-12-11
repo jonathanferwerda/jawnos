@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5282 - Add the Alien to the Guide cast
 - v0.1.5281 - docs: mark stages 0-3 and the protection gate, and record the post-stage-3 floor
 - v0.1.5280 - Semantic: fix the PDL backend and cache its matrices
 - v0.1.5279 - Close the doctor coat: scrubs run under both panels to the edges
