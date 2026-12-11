@@ -309,6 +309,46 @@ function thejawnFaceBlink(t, mood) {
 	return 0;
 }
 
+/* The calm blink: the one bit of life a settled face keeps. It is slower and
+   longer than the lively blink - a quiet, almost sleepy flutter every 8-16
+   seconds - so he still reads as awake without the constant motion Calm is
+   meant to stop. Seeded by the mood and a 60 second block like the lively
+   blink, so a fixed t always gives the same blink. */
+var THEJAWN_FACE_CALM_BLINK_MIN = 8;
+var THEJAWN_FACE_CALM_BLINK_SPAN = 8;
+var THEJAWN_FACE_CALM_BLINK_LENGTH = 0.7;
+
+/* The calm blink at t, plus how many seconds until the next one starts (0 while
+   one is open), so the calm loop can wake exactly for its one movement. A blink
+   sits at the end of its interval, so turning him to Calm does not blink at
+   once, and one that would cross the minute boundary is skipped rather than
+   snap when the next block reseeds. */
+function thejawnFaceCalmBlinkInfo(t, mood) {
+	var seconds = Number(t);
+	if (!isFinite(seconds) || seconds < 0) {
+		return { value: 0, wait: THEJAWN_FACE_CALM_BLINK_MIN };
+	}
+	var block = Math.floor(seconds / 60);
+	var local = seconds - block * 60;
+	var seed = (thejawnFaceHash(mood) ^ Math.imul(block + 1, 2654435761)) >>> 0;
+	var start = 0;
+	/* 16 intervals * 8 seconds always cover a minute, so the loop finds a slot. */
+	for (var i = 0; i < 16; i++) {
+		var interval = THEJAWN_FACE_CALM_BLINK_MIN + THEJAWN_FACE_CALM_BLINK_SPAN * thejawnFaceRand(seed + i);
+		var end = start + interval;
+		if (local < end) {
+			if (end > 60) { return { value: 0, wait: 60 - local }; }
+			var at = end - THEJAWN_FACE_CALM_BLINK_LENGTH;
+			if (local >= at) {
+				return { value: Math.sin(Math.PI * ((local - at) / THEJAWN_FACE_CALM_BLINK_LENGTH)), wait: 0 };
+			}
+			return { value: 0, wait: at - local };
+		}
+		start = end;
+	}
+	return { value: 0, wait: 60 - local };
+}
+
 /* The idle repertoire. He is not a looping animation: every so often he does
    something to himself — looks around, stretches, yawns, winks, dances, closes
    his eyes for a while — and then goes back to breathing. The schedule is
@@ -320,9 +360,10 @@ var THEJAWN_FACE_ACT_SLOT = 20;
 var THEJAWN_FACE_ACT_START = 7;
 var THEJAWN_FACE_ACT_LENGTH = 3.5;
 
-/* The calm status: no continuous life at all (no breath, blink, gaze drift or
-   secondary motion), and one quiet act every couple of minutes. Dance is left
-   out on purpose - it would defeat the point of asking him to settle. */
+/* The calm status: no breath, gaze drift or secondary motion, and one quiet act
+   every couple of minutes. A slow blink is the one bit of life left, so he
+   still reads as awake. Dance is left out on purpose - it would defeat the
+   point of asking him to settle. */
 var THEJAWN_FACE_CALM_ACT_SLOT = 120;
 var THEJAWN_FACE_CALM_ACT_START = 60;
 var THEJAWN_FACE_CALM_ACTS = ['look', 'stretch', 'yawn', 'wink', 'doze'];
@@ -392,14 +433,14 @@ function thejawnFaceMouthRest(t, mood) {
 }
 
 /* Pure: mood + seconds + opts -> every parameter the rig reads.
-   opts.motion is the desktop status: active (the full life), calm (no
-   continuous or secondary motion, one quiet act every couple of minutes) or
-   idle (still). opts.reducedMotion keeps the mood but removes the bob, blink
-   and gaze drift, so the same call at any t returns the same still face; it
-   wins over motion. opts.attentive stops the idle acts (he is being used);
-   opts.idleBase waits for the screen to be idle before any act; opts.idlePaused
-   keeps them still while the window is not in front; and opts.act/actPhase
-   force one for a caller (active only). */
+   opts.motion is the desktop status: active (the full life), calm (no breath,
+   gaze drift or secondary motion, a slow blink now and then, and one quiet act
+   every couple of minutes) or idle (still). opts.reducedMotion keeps the mood
+   but removes the bob, blink and gaze drift, so the same call at any t returns
+   the same still face; it wins over motion. opts.attentive stops the idle acts
+   (he is being used); opts.idleBase waits for the screen to be idle before any
+   act; opts.idlePaused keeps them still while the window is not in front; and
+   opts.act/actPhase force one for a caller (active only). */
 function thejawnFaceState(mood, t, opts) {
 	opts = opts || {};
 	var seconds = (typeof t === 'number' && isFinite(t)) ? t : 0;
@@ -424,7 +465,9 @@ function thejawnFaceState(mood, t, opts) {
 	}
 
 	var breath = lively ? Math.sin(2 * Math.PI * 0.25 * seconds) : 0;
-	var blink = lively ? thejawnFaceBlink(seconds, params.mood) : 0;
+	/* A settled face keeps one quiet blink; idle stays completely still. */
+	var blink = lively ? thejawnFaceBlink(seconds, params.mood)
+		: (calm ? thejawnFaceCalmBlinkInfo(seconds, params.mood).value : 0);
 	var driftX = lively ? 0.10 * Math.sin(2 * Math.PI * 0.07 * seconds + (seed % 628) / 100) : 0;
 	var driftY = lively ? 0.06 * Math.sin(2 * Math.PI * 0.05 * seconds + ((seed >>> 8) % 628) / 100) : 0;
 
@@ -898,9 +941,16 @@ function thejawnFaceBusy(state) {
 
 /* A calm resting face does not need 20 fps to do nothing; one poll a second is
    enough to catch the sparse act, and the act itself returns to the display
-   rate through thejawnFaceBusy while it plays. */
+   rate through thejawnFaceBusy while it plays. The one movement it keeps is the
+   calm blink, so the poll wakes sooner when one is due and runs at a few frames
+   a second while it closes and opens. */
+var THEJAWN_FACE_CALM_BLINK_FRAME_MS = 120;
+
 function thejawnFaceRestInterval(state) {
-	return (state && state.motion === 'calm') ? 1000 : THEJAWN_FACE_IDLE_FRAME_MS;
+	if (!state || state.motion !== 'calm') { return THEJAWN_FACE_IDLE_FRAME_MS; }
+	var info = thejawnFaceCalmBlinkInfo(state.lastSeconds || 0, state.mood);
+	if (info.wait <= 0) { return THEJAWN_FACE_CALM_BLINK_FRAME_MS; }
+	return Math.max(THEJAWN_FACE_IDLE_FRAME_MS, Math.min(1000, info.wait * 1000));
 }
 
 /* Start the idle loop. Honors prefers-reduced-motion: a still mood is applied

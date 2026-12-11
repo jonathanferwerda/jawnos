@@ -212,13 +212,27 @@ moods.forEach(function (mood) {
 	check(a.bob === a.posture, mood + ' bobs under reduced motion');
 });
 
-/* the calm status: no continuous or secondary motion, one quiet act every
-   couple of minutes, and no pointer gaze or forced performance */
+/* the calm status: no breath, gaze drift or secondary motion; a slow blink now
+   and then; one quiet act every couple of minutes; no pointer gaze or forced
+   performance */
 var calmRest = state('calm', 0.5, { motion: 'calm' });
 var calmLater = state('calm', 37.25, { motion: 'calm' });
-check(JSON.stringify(calmRest) === JSON.stringify(calmLater), 'a calm resting face is still between acts');
-check(calmRest.blink === 0 && calmRest.breath === 0 && calmRest.bob === calmRest.posture,
-	'calm has no blink, breath or bob');
+function withoutBlink(s) { var c = JSON.parse(JSON.stringify(s)); c.blink = 0; return c; }
+check(JSON.stringify(withoutBlink(calmRest)) === JSON.stringify(withoutBlink(calmLater)),
+	'a calm resting face is still between its sparse blinks');
+check(calmRest.breath === 0 && calmRest.bob === calmRest.posture,
+	'calm has no breath or bob');
+check(state('calm', 0, { motion: 'calm' }).blink === 0, 'calm does not blink the instant it is chosen');
+var calmBlink = null;
+for (var calmT = 0; calmT < 60; calmT += 0.05) {
+	if (state('calm', calmT, { motion: 'calm' }).blink > 0.99) { calmBlink = calmT; break; }
+}
+check(calmBlink !== null, 'a calm face still blinks now and then');
+check(state('calm', 0.5, { motion: 'idle' }).blink === 0, 'idle does not blink');
+check(sandbox.thejawnFaceRestInterval({ motion: 'calm', lastSeconds: 0.5, mood: 'calm' }) >= 900,
+	'the calm poll rests a full second when no blink is due');
+check(sandbox.thejawnFaceRestInterval({ motion: 'calm', lastSeconds: calmBlink, mood: 'calm' }) <= 200,
+	'the calm poll wakes for a blink');
 check(calmRest.reducedMotion === true && calmRest.seconds === 0,
 	'calm holds the hat, tail and hair still');
 check(calmRest.motion === 'calm', 'the state names the calm status');
@@ -402,8 +416,8 @@ stillDay = 101;
 runTimersUntil(24 * 60 * 60 * 1000);
 check(painted >= stillPainted + 2, 'a reduced-motion face re-picks at the day rollover');
 
-/* a calm mount paints once, rests on a one-second timer, and wakes for its
-   quiet two-minute act */
+/* a calm mount paints once, rests on its sparse timer, blinks now and then, and
+   wakes for its quiet two-minute act */
 var calmPainted = painted;
 var calmBase = simNow;
 frameQueue = [];
@@ -475,6 +489,7 @@ else {
 	like($js, qr/THEJAWN_FACE_PRESETS/, 'the module carries the mood presets');
 	like($js, qr/prefers-reduced-motion/, 'the module honors prefers-reduced-motion');
 	like($js, qr/THEJAWN_FACE_CALM_ACT_SLOT/, 'the module carries the calm two-minute cadence');
+	like($js, qr/THEJAWN_FACE_CALM_BLINK_LENGTH/, 'the module keeps a slow blink in calm');
 	like($js, qr/function\s+thejawnFaceMotionName\s*\(/, 'the module names the three motion modes');
 	like($js, qr/THEJAWN_FACE_IDLE_FPS/, 'the module caps the resting frame rate');
 	like($js, qr/requestAnimationFrame/, 'the module runs an idle frame loop');

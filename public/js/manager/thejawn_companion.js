@@ -29,8 +29,8 @@ var thejawnCompanionAreas = [];
 var thejawnCompanionManualSpot = null;
 
 /* The three desktop statuses, from the right-click / long-press menu. Active is
-   the full life; calm keeps him still between one quiet act every couple of
-   minutes; idle is no animation at all. */
+   the full life; calm keeps him still apart from a slow blink and one quiet act
+   every couple of minutes; idle is no animation at all. */
 var THEJAWN_COMPANION_STATUSES = ['active', 'calm', 'idle'];
 
 /* A finite number, or the fallback. Mirrors the face module's clamp. */
