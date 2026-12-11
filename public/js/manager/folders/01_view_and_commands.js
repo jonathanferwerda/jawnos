@@ -495,6 +495,9 @@ function foldersCommand(data, state) {
 		if (st.app && typeof deskOpenApp == 'function') { deskOpenApp(st.app); }
 		else if (st.app && typeof jawnosSearchOpen == 'function') { jawnosSearchOpen(st.app); }
 	}
+	else if (command == 'new_window') {
+		if (st.app && typeof jawnosWindowNewWindow == 'function') { jawnosWindowNewWindow(st.app, ''); }
+	}
 	else if (command == 'unpin_app') {
 		if (st.app && typeof deskUnpinApp == 'function') { deskUnpinApp(st.app); }
 	}

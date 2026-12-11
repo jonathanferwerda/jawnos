@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/windows.js public/js/manager/windows/01_storage.js public/js/manager/manager/09_app_back.js public/js/manager/taskbar_edit/01_window_events.js public/js/manager/keyboard.js public/js/manager/measures.js
+# tests-for: public/js/manager/windows.js public/js/manager/windows/01_storage.js public/js/manager/manager/09_app_back.js public/js/manager/taskbar_edit/01_window_events.js public/js/manager/keyboard.js public/js/manager/measures.js public/js/manager/desk.js public/js/manager/folders/01_view_and_commands.js
 # covers:    one window per workspace by default. A start-menu press on a
 #           singleton app adopts the live copy already on the desk, so it
 #           raises and refreshes instead of appending a second. The multi map
@@ -21,6 +21,8 @@ my $centre_writer = read_file("$root/public/js/manager/manager/09_app_back.js");
 my $events = read_file("$root/public/js/manager/taskbar_edit/01_window_events.js");
 my $keyboard = read_file("$root/public/js/manager/keyboard.js");
 my $measures = read_file("$root/public/js/manager/measures.js");
+my $desk = read_file("$root/public/js/manager/desk.js");
+my $folders_cmds = read_file("$root/public/js/manager/folders/01_view_and_commands.js");
 my $doc = read_file("$root/docs/workspace-per-window-apps.md");
 
 # --- the multi map: only apps whose window owns independent work ------------
@@ -157,5 +159,22 @@ like($keyboard, qr/var at = key\.indexOf\('\@'\);\s*return at >= 0 \? key\.slice
 	'so app:relational@ws-main resolves as relational, not as a missing app');
 like($keyboard, qr/screen\.byApp\.get\(jawnosDockAppKey\(key\)\);/,
 	'and both the dock state and the window resolver use that app key');
+
+
+# --- the start-menu and desk surfaces offer the same row --------------------
+like($keyboard, qr/function jawnosDockAppToggleRow\(app, hint, src\)/,
+	'the start menu and dock share one add/remove row');
+like($keyboard, qr/var open_win = \(typeof jawnosWindowSingletonWindow == 'function'\) \? jawnosWindowSingletonWindow\(app\) : null;/,
+	'the start-menu right-click resolves an open app');
+like($keyboard, qr/var menu = jawnosWindowMenuBuild\(\$\(open_win\)\);/,
+	'and shows that app\'s window menu');
+like($keyboard, qr/menu\.prepend\(jawnosDockAppToggleRow\(app, img\.attr\('hint'\) \|\| app, img\.attr\('src'\) \|\| ''\)\)/,
+	'with the dock add/remove row above it');
+like($desk, qr/var open_win = \(typeof jawnosWindowSingletonWindow == 'function'\) \? jawnosWindowSingletonWindow\(app\) : null;/,
+	'the desk app menu resolves an open app too');
+like($desk, qr{menu\.append\(deskAppMenuRow\('new_window', jawnosT\('New window'\), '/images/make believe/renew\.png'\)\);},
+	'and offers New window for an app that allows it');
+like($folders_cmds, qr/else if \(command == 'new_window'\) \{\s*if \(st\.app && typeof jawnosWindowNewWindow == 'function'\) \{ jawnosWindowNewWindow\(st\.app, ''\); \}/s,
+	'and the command opens the second copy');
 
 done_testing();

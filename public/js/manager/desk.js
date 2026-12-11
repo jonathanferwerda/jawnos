@@ -453,6 +453,10 @@ $(document).on('contextmenu', '.desk_app', function(e) {
 	var menu = $('<div class="folders_context" surface="desk"></div>')
 		.css({ position: 'fixed', width: 220, background: 'var(--panel-2)' });
 	menu.append(deskAppMenuRow('open_app', jawnosT('Open'), item.find('img').attr('src')));
+	var open_win = (typeof jawnosWindowSingletonWindow == 'function') ? jawnosWindowSingletonWindow(app) : null;
+	if (open_win && typeof jawnosWindowNewWindowAllowed == 'function' && jawnosWindowNewWindowAllowed(app)) {
+		menu.append(deskAppMenuRow('new_window', jawnosT('New window'), '/images/make believe/renew.png'));
+	}
 	menu.append(deskAppMenuRow('unpin_app', jawnosT('Unpin from the desk'), '/images/decipherable/off.png'));
 	$('body').append(menu);
 	var margin = 6;

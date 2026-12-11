@@ -34,8 +34,8 @@ views. `JAWNOS_WINDOW_MULTI_ON_REQUEST` names this group; `jawnosWindowNewWindow
 app in either map, so the Multi-instance apps get the row too.
 
 The row lives in the shared window menu (`jawnosWindowContextBuild`, mounted under
-`jawnosWindowMenuBuild`), so the title bar's icon and right-click, the taskbar's window button and
-the dock's open-window face all offer it. It calls `jawnosWindowNewWindow(app, timestamp)`, which
+`jawnosWindowMenuBuild`), so the title bar's icon and right-click, the taskbar's window button,
+the dock's open-window face, the start menu's right-click and the desk app menu all offer it. It calls `jawnosWindowNewWindow(app, timestamp)`, which
 opens the app with `{ new_window: true }`.
 
 ### One per workspace
@@ -77,8 +77,10 @@ app's next render consumes it.
 
 A window's own menu is the full window menu, so the taskbar's window button and the dock's
 open-window face now open `jawnosWindowMenuBuild` (with Close, Maximize, Minimize, **New window**,
-Move, Show on desktops and **Always on top**) instead of the reduced taskbar or dock menu. A closed
-app pin or face keeps its add/remove menu.
+Move, Show on desktops and **Always on top**) instead of the reduced taskbar or dock menu. The start
+menu's right-click on an open app does the same, with the dock's add/remove row above it, and a desk
+app shortcut adds a New window row when its app is open. A closed app pin or face keeps its
+add/remove menu.
 
 Restore, live-update and in-window gestures name their target before that fallback runs
 (v0.1.5358): a restore adopts its shell or stamp, an update adopts the window it is redrawing, and a

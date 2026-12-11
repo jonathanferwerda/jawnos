@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5373 - Menus: New Window from the start menu and the desk
 - v0.1.5372 - sshd: restore the runtime symlinks; the in-place patch cannot exec
 - v0.1.5371 - utility controller: show rolling runtime too
 - v0.1.5370 - Dock: resolve an app face by app, not app@desk

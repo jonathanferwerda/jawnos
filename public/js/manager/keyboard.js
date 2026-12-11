@@ -721,17 +721,25 @@ function jawnosDockAppForImage(img) {
 	}
 	return null;
 }
+// The add/remove row for an app: one face, one button. It is shared by the
+// start-menu right-click and the dock's app menu so the label and icon agree.
+function jawnosDockAppToggleRow(app, hint, src) {
+	var on = jawnosDockHas(app);
+	var row = $('<div class="taskbar_context_selection" act="dock_app_toggle"></div>')
+		.attr('dock_app', app).attr('dock_hint', hint || app).attr('dock_src', src || '');
+	if (src) {
+		$('<img class="miniscule_thumb">').attr('src', src)
+			.css({ width: '20px', height: '20px', objectFit: 'contain' }).appendTo(row);
+	}
+	$('<span></span>').text(on ? jawnosDockText('dock.remove', 'Remove from dock') : jawnosDockText('dock.add', 'Add to dock')).appendTo(row);
+	return row;
+}
 function jawnosDockAppMenu(x, y, entry) {
 	if (!entry || !entry.app) { return; }
-	var on = jawnosDockHas(entry.app);
-	jawnosDockMenuOpen(x, y, [{
-		act: 'dock_app_toggle',
-		app: entry.app,
-		hint: entry.hint || entry.app,
-		src: entry.src || '',
-		icon: entry.src || '',
-		label: on ? jawnosDockText('dock.remove', 'Remove from dock') : jawnosDockText('dock.add', 'Add to dock')
-	}], entry.hint || entry.app);
+	var menu = $('<div class="taskbar_context"></div>');
+	$('<div class="taskbar_context_label"></div>').text(entry.hint || entry.app).appendTo(menu);
+	menu.append(jawnosDockAppToggleRow(entry.app, entry.hint, entry.src));
+	jawnosDockMenuPlace(menu, x, y);
 }
 
 // ---- dock edit mode, face order and the menu it opens ----------------------
@@ -1329,14 +1337,25 @@ $(document).on('contextmenu', '.jawnos_dock', function(e) {
 	jawnosDockMenuPlace(jawnosDockContextBuild($(this)), e.clientX, e.clientY);
 });
 
-// A right-click on an app in the start menu offers the same add/remove. Only a
-// picture that names a real app is taken over; the rest keep the browser menu.
+// A right-click on an app in the start menu offers the same add/remove. An
+// app already open gets its window menu (the one with Always on top and New
+// window), with the dock's add/remove row above it. Only a picture that names
+// a real app is taken over; the rest keep the browser menu.
 $(document).on('contextmenu', '#start_menu .start_menu_main_display img', function(e) {
 	var img = $(this);
 	var app = jawnosDockAppForImage(img);
 	if (!app) { return; }
 	e.preventDefault();
 	e.stopPropagation();
+	var open_win = (typeof jawnosWindowSingletonWindow == 'function') ? jawnosWindowSingletonWindow(app) : null;
+	if (open_win && typeof jawnosWindowMenuBuild == 'function') {
+		var menu = jawnosWindowMenuBuild($(open_win));
+		menu.prepend(jawnosDockAppToggleRow(app, img.attr('hint') || app, img.attr('src') || ''));
+		menu.prepend($('<div class="taskbar_context_label"></div>').text(img.attr('hint') || app));
+		if (typeof jawnosTaskbarContextClose == 'function') { jawnosTaskbarContextClose(); }
+		jawnosTaskbarContextPlace(menu, e.clientX, e.clientY);
+		return;
+	}
 	jawnosDockAppMenu(e.clientX, e.clientY, { app: app, hint: img.attr('hint') || app, src: img.attr('src') || '' });
 });
 
