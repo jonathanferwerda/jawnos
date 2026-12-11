@@ -102,7 +102,7 @@ below owns the decision; the other document links to it instead of restating or 
 | `docs/infrastructure-roadmap.md` | **active but off-path** | hub/VPS/tailnet move |
 | `docs/studio-audio-roadmap.md` | **under way** | the native audio engine and the house patchbay |
 | `docs/stage-roadmap.md` | **under way** | the Stage AV console: page, `run_scene`, table-backed stores with delete/tombstone, IR/Sound/network/Yamaha/pin drivers, receiver presets, opt-in engine DSP with next-transport arming and the patchbay master rack, alias; PWM/light cues, lighting engine, shows and other vendors open |
-| `docs/refresh-roadmap.md` | **active** | driving the marginal page-refresh rate under 0.1%: the metric, the 13-commit shell floor, the extraction stages and the shell-purity gate |
+| `docs/refresh-roadmap.md` | **active** | driving the marginal page-refresh rate under 0.1%: the metric, the shell floor, the widget/chunk swap, the extraction stages and the shell-purity gate |
 | `docs/it-strip-roadmap.md` | **deferred** | the USB strip idea |
 | `docs/platform-p0.md`, `docs/platform-go-no-go.md` | **historical** | the measured P0 record |
 
