@@ -32,7 +32,7 @@ use JSON::PP ();
 my $ROOT = File::Spec->rel2abs("$Bin/..");
 chdir $ROOT or die "semantic_index: cannot enter $ROOT: $!\n";
 
-my ($build, $if_stale, $query, $report, $scope, $json, $path, $dim, $limit, $threshold, $margin, $backend, $help);
+my ($build, $if_stale, $query, $report, $scope, $json, $path, $dim, $limit, $threshold, $margin, $backend, $index_backend, $model, $help);
 GetOptions(
 	'build'     => \$build,
 	'if-stale'  => \$if_stale,
@@ -46,6 +46,8 @@ GetOptions(
 	'threshold=f' => \$threshold,
 	'margin=f'  => \$margin,
 	'backend=s' => \$backend,
+	'index-backend=s' => \$index_backend,
+	'model=s'   => \$model,
 	'help|h'    => \$help,
 ) or die "semantic_index: bad options\n";
 
@@ -60,11 +62,13 @@ semantic_index.pl - build and query the local help vector index
   --report           print the index metadata
   --json             machine-readable output
   --path FILE        a different index file (default run/semantic_index.json)
-  --dim N            vector width for a build (default 512, 64..4096)
+  --dim N            vector width for a hashed build (default 512, 64..4096)
+  --index-backend N  hashed (default) or ollama for a build
+  --model NAME       the embedding model for ollama (default nomic-embed-text)
   --limit N          how many query matches to print (default 5)
   --threshold F      minimum cosine for --scope (default 0.04)
   --margin F         minimum lead over second place for --scope (default 0.01)
-  --backend NAME     pdl or pure for a query (default: the best available)
+  --backend NAME     pdl or pure for a hashed query (default: the best available)
 USAGE
 	exit($help ? 0 : 2);
 }
@@ -88,15 +92,18 @@ sub _build_index {
 	my %opts;
 	$opts{'path'} = $path if defined $path && length $path;
 	$opts{'dim'} = $dim if defined $dim && $dim > 0;
+	$opts{'backend'} = $index_backend if defined $index_backend && length $index_backend;
+	$opts{'model'} = $model if defined $model && length $model;
 	my $result = subs::semantic_build(\%opts);
 	if ($json) { _print_json($result); return $result; }
 	if (!$result->{'ok'}) {
 		print STDERR 'semantic_index: build failed: ' . ($result->{'error'} // 'unknown') . "\n";
 		return $result;
 	}
-	printf "built %d topics x %d dims at %s (%s, %.1f KB, pdl %s)\n",
+	printf "built %d topics x %d dims at %s (%s%s, %.1f KB, pdl %s)\n",
 		$result->{'count'}, $result->{'dim'}, $result->{'path'},
-		$result->{'backend'}, ($result->{'bytes'} // 0) / 1024,
+		$result->{'backend'}, (defined $result->{'model'} && length $result->{'model'} ? ':' . $result->{'model'} : ''),
+		($result->{'bytes'} // 0) / 1024,
 		$result->{'pdl'} ? 'yes' : 'no';
 	return $result;
 }
@@ -131,6 +138,7 @@ if ($report) {
 		dim => $index->{'dim'},
 		count => scalar @{ $index->{'docs'} || [] },
 		backend => $index->{'backend'},
+		model => $index->{'model'},
 		pdl_built => $index->{'pdl'} ? 1 : 0,
 		pdl_available => $pdl ? 1 : 0,
 		source_hash => $index->{'source_hash'},
@@ -139,9 +147,10 @@ if ($report) {
 	};
 	if ($json) { _print_json($report); }
 	else {
-		printf "path: %s\nversion: %s\ndim: %s\ntopics: %s\nbuilt by: %s (pdl %s; pdl now %s)\nsource: %s\nbuilt: %s\nstale: %s\n",
+		printf "path: %s\nversion: %s\ndim: %s\ntopics: %s\nbuilt by: %s%s (pdl %s; pdl now %s)\nsource: %s\nbuilt: %s\nstale: %s\n",
 			$report->{'path'}, $report->{'version'}, $report->{'dim'},
 			$report->{'count'}, $report->{'backend'},
+			(defined $report->{'model'} && length $report->{'model'} ? ':' . $report->{'model'} : ''),
 			$report->{'pdl_built'} ? 'yes' : 'no',
 			$report->{'pdl_available'} ? 'yes' : 'no',
 			$report->{'source_hash'} // '',

@@ -203,12 +203,16 @@ sub semantic_documents {
 			$body{$_} += 1 for keys %{ &semantic_tokens($part) };
 		}
 		next unless %head || %body;
+		my $text = join(' ', grep { defined && length } $title, $summary,
+			@{ $topic->{'body'} || [] }, @{ $topic->{'steps'} || [] },
+			($topic->{'prompt'} // ''), @{ $entry->{'aliases'} || [] });
 		push @docs, {
 			id => $id,
 			app => ($entry->{'app'} // $topic->{'app'} // ''),
 			title => $title,
 			head => \%head,
 			body => \%body,
+			text => $text,
 		};
 	}
 	return \@docs;
@@ -226,19 +230,86 @@ sub semantic_source_hash {
 		push @parts, join("\x1e",
 			$doc->{'id'} // '', $doc->{'app'} // '', $doc->{'title'} // '',
 			join(',', sort keys %{$head}), join(',', sort keys %{$body}),
+			($doc->{'text'} // ''),
 		);
 	}
 	return sha256_hex(join("\x1f", @parts));
 }
 
+# Write one built index atomically and describe it. The result carries the
+# backend and model so the CLI and the report can say what produced the file.
+sub _semantic_write_index {
+	my ($index, $path) = @_;
+	my $json = encode_json($index);
+	my $dir = $path;
+	$dir =~ s{/[^/]*\z}{};
+	File::Path::make_path($dir) if length($dir) && !-d $dir;
+	my $tmp = $path . '.tmp.' . $$;
+	open(my $fh, '>:raw', $tmp) or return { ok => 0, error => "cannot write $tmp: $!" };
+	print {$fh} $json or do { close $fh; unlink $tmp; return { ok => 0, error => "cannot write $tmp: $!" }; };
+	close($fh) or return { ok => 0, error => "cannot close $tmp: $!" };
+	unless (rename($tmp, $path)) {
+		my $err = $!;
+		unlink $tmp;
+		return { ok => 0, error => "cannot replace $path: $err" };
+	}
+	delete $SEMANTIC_CACHE{$path};
+	return {
+		ok => 1,
+		path => $path,
+		dim => $index->{'dim'},
+		count => scalar @{ $index->{'docs'} || [] },
+		backend => $index->{'backend'},
+		model => $index->{'model'},
+		pdl => (&semantic_pdl_available() ? 1 : 0),
+		source_hash => $index->{'source_hash'},
+		bytes => length($json),
+	};
+}
+
 # Build the index from the catalogue (or an explicit document list for a test).
-# The document frequency is read once, then each vector is weighted and
-# normalized; the result is written atomically to the machine-local path.
+# The hashed backend reads the document frequency once and writes two fields;
+# the model backend asks the embedding service for one vector per topic. A
+# failed model build returns its error and leaves the previous index in place.
 sub semantic_build {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
 	my $docs = ref $opts->{'documents'} eq 'ARRAY' ? $opts->{'documents'} : &semantic_documents();
 	return { ok => 0, error => 'no documents to index' } unless @{$docs};
+	my $path = &semantic_index_path($opts->{'path'});
+	my $backend = lc($opts->{'backend'} // 'hashed');
+	$backend = 'hashed' unless length $backend;
+
+	if ($backend ne 'hashed') {
+		my $model = $opts->{'model'} // 'nomic-embed-text';
+		my @texts = map { substr($_->{'text'} // ($_->{'title'} // ''), 0, 4000) } @{$docs};
+		my $emb = eval { &ai_embedding_texts(\@texts, $model) };
+		$emb = { ok => 0, error => ($@ || 'the embedding backend is unavailable') }
+			unless ref $emb eq 'HASH';
+		return $emb unless $emb->{'ok'};
+		my @rows;
+		for my $i (0 .. $#{$docs}) {
+			my @vector = map { 0 + $_ } @{ $emb->{'embeddings'}[$i] || [] };
+			&_semantic_normalize(\@vector);
+			push @rows, {
+				id => ($docs->[$i]{'id'} // ''),
+				app => ($docs->[$i]{'app'} // ''),
+				title => ($docs->[$i]{'title'} // ''),
+				vector => \@vector,
+			};
+		}
+		return &_semantic_write_index({
+			version => $SEMANTIC_VERSION,
+			dim => $emb->{'dim'},
+			backend => $backend,
+			model => $model,
+			pdl => (&semantic_pdl_available() ? 1 : 0),
+			source_hash => &semantic_source_hash($docs),
+			built_at => int(time() * 1000),
+			docs => \@rows,
+		}, $path);
+	}
+
 	my $dim = int($opts->{'dim'} // $SEMANTIC_DIM);
 	$dim = 64 if $dim < 64;
 	$dim = 4096 if $dim > 4096;
@@ -276,8 +347,7 @@ sub semantic_build {
 			body => \@body_vec,
 		};
 	}
-	my $path = &semantic_index_path($opts->{'path'});
-	my $index = {
+	return &_semantic_write_index({
 		version => $SEMANTIC_VERSION,
 		dim => $dim,
 		backend => 'hashed',
@@ -286,31 +356,7 @@ sub semantic_build {
 		built_at => int(time() * 1000),
 		idf => \@idf,
 		docs => \@rows,
-	};
-	my $json = encode_json($index);
-	my $dir = $path;
-	$dir =~ s{/[^/]*\z}{};
-	File::Path::make_path($dir) if length($dir) && !-d $dir;
-	my $tmp = $path . '.tmp.' . $$;
-	open(my $fh, '>:raw', $tmp) or return { ok => 0, error => "cannot write $tmp: $!" };
-	print {$fh} $json or do { close $fh; unlink $tmp; return { ok => 0, error => "cannot write $tmp: $!" }; };
-	close($fh) or return { ok => 0, error => "cannot close $tmp: $!" };
-	unless (rename($tmp, $path)) {
-		my $err = $!;
-		unlink $tmp;
-		return { ok => 0, error => "cannot replace $path: $err" };
-	}
-	delete $SEMANTIC_CACHE{$path};
-	return {
-		ok => 1,
-		path => $path,
-		dim => $dim,
-		count => scalar @rows,
-		backend => 'hashed',
-		pdl => (&semantic_pdl_available() ? 1 : 0),
-		source_hash => $index->{'source_hash'},
-		bytes => length($json),
-	};
+	}, $path);
 }
 
 # Load the index, memoized by path and mtime. A missing or stale-version file is
@@ -342,46 +388,80 @@ sub semantic_query {
 	return { ok => 0, error => 'no semantic index' } unless ref $index eq 'HASH';
 	my $dim = int($index->{'dim'} // 0);
 	return { ok => 0, error => 'the semantic index has no width' } unless $dim > 0;
-	my $tokens = &semantic_tokens($text);
-	my $idf = ref $index->{'idf'} eq 'ARRAY' ? $index->{'idf'} : [];
-	my @query = (0) x $dim;
-	foreach my $word (keys %{$tokens}) {
-		my $slot = &_semantic_hash($word) % $dim;
-		$query[$slot] += (defined $idf->[$slot] ? $idf->[$slot] : 1);
-	}
-	&_semantic_normalize(\@query);
-	my (@head_scores, @body_scores);
-	my $backend = 'pure';
 	my $want = lc($opts->{'backend'} // '');
-	if (($want eq '' || $want eq 'pdl') && &semantic_pdl_available()) {
-		$backend = eval {
-			my $head_matrix = PDL::Core::pdl([ map { $_->{'head'} } @{ $index->{'docs'} } ]);
-			my $body_matrix = PDL::Core::pdl([ map { $_->{'body'} } @{ $index->{'docs'} } ]);
-			my $vector = PDL::Core::pdl(\@query);
-			@head_scores = ($head_matrix x $vector)->list;
-			@body_scores = ($body_matrix x $vector)->list;
-			'pdl';
-		} || 'pure';
+	my $model_backend = ($index->{'backend'} // 'hashed') ne 'hashed';
+	my $backend = 'pure';
+	my @query;
+	if ($model_backend) {
+		my $emb = eval { &ai_embedding_texts([$text], $index->{'model'}) };
+		return { ok => 0, error => ((ref $emb eq 'HASH' && ($emb->{'error'} // '')) || 'the embedding service is unavailable') }
+			unless ref $emb eq 'HASH' && $emb->{'ok'};
+		@query = map { 0 + $_ } @{ $emb->{'embeddings'}[0] || [] };
+		return { ok => 0, error => 'the query embedding width does not match the index' }
+			unless @query == $dim;
+		&_semantic_normalize(\@query);
+		$backend = 'ollama';
 	}
-	unless (@head_scores == @{ $index->{'docs'} } && @body_scores == @{ $index->{'docs'} }) {
-		@head_scores = ();
-		@body_scores = ();
-		foreach my $doc (@{ $index->{'docs'} }) {
-			my $head = ref $doc->{'head'} eq 'ARRAY' ? $doc->{'head'} : [];
-			my $body = ref $doc->{'body'} eq 'ARRAY' ? $doc->{'body'} : [];
-			push @head_scores, &_semantic_dot($head, \@query);
-			push @body_scores, &_semantic_dot($body, \@query);
+	else {
+		my $tokens = &semantic_tokens($text);
+		my $idf = ref $index->{'idf'} eq 'ARRAY' ? $index->{'idf'} : [];
+		@query = (0) x $dim;
+		foreach my $word (keys %{$tokens}) {
+			my $slot = &_semantic_hash($word) % $dim;
+			$query[$slot] += (defined $idf->[$slot] ? $idf->[$slot] : 1);
 		}
-		$backend = 'pure';
+		&_semantic_normalize(\@query);
+	}
+	my @scores;
+	if ($model_backend) {
+		if (($want eq '' || $want eq 'pdl') && &semantic_pdl_available()) {
+			$backend = eval {
+				my $matrix = PDL::Core::pdl([ map { $_->{'vector'} } @{ $index->{'docs'} } ]);
+				my $vector = PDL::Core::pdl(\@query);
+				@scores = ($matrix x $vector)->list;
+				'ollama+pdl';
+			} || 'ollama';
+		}
+		unless (@scores == @{ $index->{'docs'} }) {
+			@scores = map { &_semantic_dot((ref $_->{'vector'} eq 'ARRAY' ? $_->{'vector'} : []), \@query) }
+				@{ $index->{'docs'} };
+			$backend = 'ollama';
+		}
+	}
+	else {
+		my (@head_scores, @body_scores);
+		if (($want eq '' || $want eq 'pdl') && &semantic_pdl_available()) {
+			$backend = eval {
+				my $head_matrix = PDL::Core::pdl([ map { $_->{'head'} } @{ $index->{'docs'} } ]);
+				my $body_matrix = PDL::Core::pdl([ map { $_->{'body'} } @{ $index->{'docs'} } ]);
+				my $vector = PDL::Core::pdl(\@query);
+				@head_scores = ($head_matrix x $vector)->list;
+				@body_scores = ($body_matrix x $vector)->list;
+				'pdl';
+			} || 'pure';
+		}
+		unless (@head_scores == @{ $index->{'docs'} } && @body_scores == @{ $index->{'docs'} }) {
+			@head_scores = ();
+			@body_scores = ();
+			foreach my $doc (@{ $index->{'docs'} }) {
+				my $head = ref $doc->{'head'} eq 'ARRAY' ? $doc->{'head'} : [];
+				my $body = ref $doc->{'body'} eq 'ARRAY' ? $doc->{'body'} : [];
+				push @head_scores, &_semantic_dot($head, \@query);
+				push @body_scores, &_semantic_dot($body, \@query);
+			}
+			$backend = 'pure';
+		}
+		@scores = map { 0.65 * ($head_scores[$_] // 0) + 0.35 * ($body_scores[$_] // 0) }
+			0 .. $#head_scores;
 	}
 	my @rows;
-	for my $i (0 .. $#head_scores) {
+	for my $i (0 .. $#scores) {
 		my $doc = $index->{'docs'}[$i] || {};
 		push @rows, {
 			id => ($doc->{'id'} // ''),
 			app => ($doc->{'app'} // ''),
 			title => ($doc->{'title'} // ''),
-			score => 0.65 * ($head_scores[$i] // 0) + 0.35 * ($body_scores[$i] // 0),
+			score => $scores[$i] + 0,
 		};
 	}
 	@rows = sort { $b->{'score'} <=> $a->{'score'} || $a->{'id'} cmp $b->{'id'} } @rows;

@@ -39,6 +39,22 @@ scope. The app-action selection is separate (`help::action_apps_for`): the
 question's intent and the ledger-write shape (`help::ledger_write_intent`) add
 the app whose action was asked for.
 
+## Model embeddings
+
+The default backend is `hashed` (deterministic, offline, free). A model
+embedding is a second backend:
+
+```sh
+perl scripts/semantic_index.pl --build --index-backend ollama --model nomic-embed-text
+```
+
+It batches the help topics through the Ollama embedding endpoint with the same
+`ollama_key` the chat providers use (`Configure → Plat → AI`). A missing key or a
+failed call returns the error and leaves the previous index in place. The index
+records `backend` and `model`, and a query embeds the person's words and scores
+the stored vectors. `--report` prints both. The hashed backend stays the offline
+fallback; `voice_funnel_scope` does not care which one produced the index.
+
 ## PDL
 
 The backend is PDL when it is installed and a pure-Perl loop otherwise. PDL does
@@ -50,10 +66,10 @@ The index carries `version`, `dim`, `backend` and `source_hash`. Bump
 `$SEMANTIC_VERSION` when the hashing or vector meaning changes; an old file is
 then ignored rather than read with the wrong meaning.
 
-## Next step
+## Current state and next step
 
-The `hashed` backend is deterministic and free. A model embedding (for example
-`nomic-embed-text` through the existing provider settings) can be added as a
-second backend: store the same `docs`/`idf` shape with `backend => 'ollama'` and
-the model name, and let the query use the stored backend. Keep the hashed
-backend as the offline fallback.
+The hashed backend and the model backend are both shipped. `--if-stale` is the
+build a slow-loop tick or a post-update step should run; the Guide never builds
+on a hot turn. The next step is to schedule that tick and, if the person wants
+it, expose the backend/model choice in Configure rather than only on the command
+line.

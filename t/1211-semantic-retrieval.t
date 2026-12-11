@@ -89,4 +89,35 @@ my @docs = (
 	ok(!subs::semantic_index_stale({ path => $real_path }), 'and is not stale');
 }
 
+# ---------------------------------------------------------------- the model backend
+{
+	my $model_path = "$dir/model_index.json";
+	local *subs::ai_embedding_texts = sub {
+		my ($texts, $model) = @_;
+		my @emb;
+		foreach my $t (@{ $texts || [] }) {
+			my $flat = lc $t;
+			my @v = (0, 0, 0);
+			$v[0] = 1 if $flat =~ /\b(?:sale|tax|income|expense|ledger|vendor|sold|paid)\b/;
+			$v[1] = 1 if $flat =~ /\b(?:music|play|track|album)\b/;
+			$v[2] = 1 if $flat =~ /\b(?:sleep|weight|health)\b/;
+			push @emb, \@v;
+		}
+		return { ok => 1, model => ($model // 'test-embed'), dim => 3, embeddings => \@emb };
+	};
+	my $built = subs::semantic_build({
+		backend => 'ollama', model => 'test-embed', documents => \@docs, path => $model_path,
+	});
+	ok($built->{'ok'}, 'the model backend builds');
+	is($built->{'backend'}, 'ollama', 'and records its backend');
+	is($built->{'model'}, 'test-embed', 'and the model');
+	my $q = subs::semantic_query('i sold a tablet for 275 and paid no tax', { path => $model_path, limit => 3 });
+	ok($q->{'ok'}, 'the model query runs');
+	is($q->{'backend'}, 'ollama', 'by the model backend');
+	is($q->{'matches'}[0]{'id'}, 'budget', 'and ranks Accounting first');
+	my $scope = subs::semantic_scope('i sold a tablet for 275 and paid no tax', { path => $model_path });
+	ok($scope->{'ok'}, 'the model scope is confident');
+	is($scope->{'app'}, 'budget', 'and names Accounting');
+}
+
 done_testing();

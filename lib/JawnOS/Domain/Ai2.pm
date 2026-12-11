@@ -1071,6 +1071,59 @@ sub ai_ollama_remote_payload {
 	return $payload;
 }
 
+# Text embeddings for the semantic help index. The same Ollama key the chat
+# providers use; the hosted endpoint takes a batch of inputs and returns one
+# vector per input. A missing key is an error the caller reports and the index
+# keeps its hashed vectors as the offline fallback.
+sub ai_embedding_texts {
+	my ($texts, $model, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	$texts = [] unless ref $texts eq 'ARRAY';
+	return { ok => 0, error => 'no texts to embed' } unless @{$texts};
+	$model = 'nomic-embed-text' unless defined $model && length $model;
+	my @key_settings = &subs::ai_key_settings();
+	my $settings = &subs::settings_grabber({ app => 'mail', settings => [ @key_settings ] });
+	my $suds = &subs::suds_grabber();
+	my $secret = sub {
+		my $v = shift;
+		return '' unless defined $v && length $v;
+		my $d = eval { &subs::note_decrypter($suds, $v) };
+		return ($d && length $d) ? $d : $v;
+	};
+	my $key = $secret->($settings->{'ollama_key'});
+	return { ok => 0, error => 'no Ollama API key is set' } unless length $key;
+	my $url = $ENV{'JAWNOS_OLLAMA_EMBED_URL'} || 'https://ollama.com/api/embed';
+	my $ua = Mojo::UserAgent->new;
+	$ua->connect_timeout(8)->request_timeout(45);
+	my @out;
+	# Batch to keep one request bounded; Ollama answers one vector per input.
+	for (my $i = 0; $i < @{$texts}; $i += 32) {
+		my $last = $i + 31 < $#{$texts} ? $i + 31 : $#{$texts};
+		my @batch = @{$texts}[$i .. $last];
+		my $tx = eval {
+			$ua->post($url => { 'Authorization' => 'Bearer ' . $key } => json => {
+				model => $model,
+				input => \@batch,
+			})
+		};
+		return { ok => 0, error => ($@ || 'the embedding request failed') } unless $tx;
+		my $res = $tx->res;
+		return { ok => 0, error => 'embeddings HTTP ' . $res->code } unless $res->is_success;
+		my $body = eval { $res->json };
+		my $vectors = ref $body eq 'HASH' ? $body->{'embeddings'} : undef;
+		return { ok => 0, error => 'the embedding service returned no vectors' }
+			unless ref $vectors eq 'ARRAY' && @{$vectors} == @batch;
+		push @out, @{$vectors};
+	}
+	my $dim = ref $out[0] eq 'ARRAY' ? scalar @{ $out[0] } : 0;
+	return { ok => 0, error => 'the embedding service returned an empty vector' } unless $dim > 0;
+	foreach my $v (@out) {
+		return { ok => 0, error => 'the embedding vectors have different widths' }
+			unless ref $v eq 'ARRAY' && scalar(@{$v}) == $dim;
+	}
+	return { ok => 1, model => $model, dim => $dim, embeddings => \@out };
+}
+
 # The body the hosted Ollama API is handed. It runs with no daemon here, so it
 # takes no local options: a cloud model already advertises its window.
 sub ai_ollama_cloud_payload {
