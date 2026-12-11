@@ -406,7 +406,7 @@
 	<div class="health_stage">
 		<div class="health_scene" data-mood="calm"></div>
 		<svg id="health_body" viewBox="0 0 220 460" preserveAspectRatio="xMidYMid meet" aria-label="<%= &subs::ui('Body') %>"></svg>
-		<button type="button" id="health_zoom_back" class="health_chip health_zoom_back" hidden><%= &subs::ui('Back to body') %></button>
+		<button type="button" id="health_zoom_back" class="health_chip health_zoom_back" hidden><%= &subs::ui('Zoom out') %></button>
 		<div id="health_guide_room" class="health_guide_room" data-kind="house" hidden>
 			<div class="health_guide_window"></div>
 			<div class="health_guide_lamp"></div>

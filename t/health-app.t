@@ -256,6 +256,30 @@ like($controller, qr/part\s*=>\s*\$part/, 'the write keeps the finer part name')
 like($template, qr/id="health_zoom_pick"/, 'the stage offers a close-up picker');
 like($template, qr/id="health_zoom_back"/, 'a close-up offers a way back');
 
+# The head opens again into its parts a person can name: the eye's components,
+# the mouth's individual teeth, the ear and the nose.
+foreach my $rid (qw(eye_left eye_right mouth ear_left ear_right nose)) {
+	like($detail_src // '', qr/\b\Q$rid\E\s*:/, "$rid is a deeper close-up");
+}
+foreach my $pid (qw(pupil iris sclera upper_eyelid eyelashes tear_duct uvula tongue helix lobe nostril_left septum)) {
+	like($js_source, qr/\b(?:part|healthDetailPart)\('\Q$pid\E'/, "the close-up has $pid");
+}
+like($js_source, qr/'tooth_upper_'\s*\+\s*sideWord/, 'the upper teeth are individual');
+like($js_source, qr/'tooth_lower_'\s*\+\s*sideWord/, 'the lower teeth are individual');
+like($js_source, qr/function healthZoomUp\b/, 'Zoom out goes up one level');
+like($js_source, qr/parent:\s*'head'/, 'a deeper close-up returns to the head');
+like($js_source, qr/healthDetailDeepOrder/, 'the picker lists the deeper close-ups');
+like($template, qr/subs::ui\('Zoom out'\)/, 'the close-up exit is Zoom out');
+
+# Every literal zone a detail part carries must be a real server zone, or a tap
+# would record a place the write route drops.
+my %detail_zone_seen;
+my @detail_zones = $js_source =~ /healthDetailPart\('[a-z0-9_]+',\s*'[^']*',\s*'([a-z_]+)'(?!\s*\+)/g;
+foreach my $z (@detail_zones) {
+	next if $detail_zone_seen{$z}++;
+	ok($zone_has{$z}, "detail part zone $z is a real zone");
+}
+
 # --- history animation and the now list ---------------------------------------
 my $history_js = slurp('public/js/manager/health_history.js');
 like($history_js, qr/function healthPillChanged\b/, 'the History pill installs the animation');

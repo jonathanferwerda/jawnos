@@ -845,8 +845,8 @@ function healthFoot(x, y) {
    sides. A finer part carries the body zone it belongs to, so a tap still
    records a real experience; `part` keeps the finer name beside the zone.
    --------------------------------------------------------------------------- */
-function healthDetailPart(id, label, zone, views, cx, cy, rx, ry) {
-	return { id: id, label: label, zone: zone, views: views, cx: +cx, cy: +cy, rx: +rx, ry: +ry };
+function healthDetailPart(id, label, zone, views, cx, cy, rx, ry, deeper) {
+	return { id: id, label: label, zone: zone, views: views, cx: +cx, cy: +cy, rx: +rx, ry: +ry, deeper: deeper || '' };
 }
 
 function healthDetailVisible(part, view) {
@@ -877,6 +877,17 @@ function healthDetailHits(region, view) {
 	return s;
 }
 
+// The name of the region a part opens when the person asks to go closer (an
+// eye inside the head, the mouth inside the face). Empty means there is no
+// deeper drawing.
+function healthDetailDeeper(region, sub) {
+	var parts = (region && region.parts) || [];
+	for (var i = 0; i < parts.length; i++) {
+		if (parts[i].id === sub && parts[i].deeper) { return parts[i].deeper; }
+	}
+	return '';
+}
+
 // Where an experience sits inside a close-up: its finer name first, then its
 // body zone. An experience recorded on the whole body has no finer name, so it
 // lands on the first part of its zone.
@@ -898,7 +909,7 @@ function healthDetailPartFor(region, view, zone, part) {
 function healthDetailHeadArt(view, profile) {
 	var hair = (healthGeom(profile || {}).hairColor) || '#7a4a28';
 	var s = '';
-	s += '<path class="health_figure" d="M 76 196 L 144 196 L 150 252 Q 110 266 70 252 Z"></path>';
+	s += '<path class="health_figure" d="M 84 196 Q 82 236 60 252 Q 110 268 160 252 Q 138 236 136 196 Z"></path>';
 	s += '<ellipse class="health_figure" cx="46" cy="106" rx="11" ry="20"></ellipse>';
 	s += '<ellipse class="health_figure" cx="174" cy="106" rx="11" ry="20"></ellipse>';
 	s += '<ellipse class="health_figure" cx="110" cy="98" rx="62" ry="78"></ellipse>';
@@ -918,8 +929,10 @@ function healthDetailHeadArt(view, profile) {
 		s += '<path class="health_feature_line" d="M 110 102 C 118 114 118 122 110 126 C 105 127 102 124 101 121"></path>';
 		s += '<ellipse class="health_cheek" cx="72" cy="130" rx="13" ry="7"></ellipse>';
 		s += '<ellipse class="health_cheek" cx="148" cy="130" rx="13" ry="7"></ellipse>';
-		s += '<path class="health_feature_line" d="M 92 146 Q 110 158 128 146"></path>';
+		s += '<path style="fill:#d9737f;stroke:#a94f5b;stroke-width:0.8" d="M 92 143 Q 110 136 128 143 Q 110 150 92 143 Z"></path>';
+		s += '<path style="fill:#d9737f;stroke:#a94f5b;stroke-width:0.8" d="M 92 148 Q 110 158 128 148 Q 110 154 92 148 Z"></path>';
 		s += '<path class="health_feature_line" d="M 58 130 Q 74 172 110 178 Q 146 172 162 130"></path>';
+		s += '<ellipse class="health_feature_line" cx="110" cy="206" rx="7" ry="10"></ellipse>';
 	}
 	return s;
 }
@@ -934,16 +947,30 @@ var healthDetailHead = {
 		healthDetailPart('face', 'Face', 'face', ['front'], 110, 120, 52, 44),
 		healthDetailPart('neck', 'Neck', 'neck', null, 110, 218, 30, 28),
 		healthDetailPart('nape', 'Nape', 'neck', ['back'], 110, 184, 38, 24),
+		healthDetailPart('forehead', 'Forehead', 'head', ['front'], 110, 54, 44, 20),
+		healthDetailPart('temple_left', 'Left temple', 'head', ['front'], 62, 90, 14, 22),
+		healthDetailPart('temple_right', 'Right temple', 'head', ['front'], 158, 90, 14, 22),
+		healthDetailPart('hair', 'Hair', 'head', null, 110, 30, 52, 16),
 		healthDetailPart('jaw', 'Jaw', 'jaw', ['front'], 110, 168, 34, 16),
-		healthDetailPart('mouth', 'Mouth', 'jaw', ['front'], 110, 148, 22, 12),
-		healthDetailPart('ear_left', 'Left ear', 'ear_left', null, 46, 106, 13, 22),
-		healthDetailPart('ear_right', 'Right ear', 'ear_right', null, 174, 106, 13, 22),
-		healthDetailPart('eye_left', 'Left eye', 'eye_left', ['front'], 84, 100, 16, 12),
-		healthDetailPart('eye_right', 'Right eye', 'eye_right', ['front'], 136, 100, 16, 12),
-		healthDetailPart('nose', 'Nose', 'face', ['front'], 110, 118, 12, 18),
+		healthDetailPart('chin', 'Chin', 'jaw', ['front'], 110, 184, 18, 10),
+		healthDetailPart('mouth', 'Mouth', 'jaw', ['front'], 110, 148, 24, 14, 'mouth'),
+		healthDetailPart('upper_lip', 'Upper lip', 'face', ['front'], 110, 142, 20, 6, 'mouth'),
+		healthDetailPart('lower_lip', 'Lower lip', 'face', ['front'], 110, 154, 20, 7, 'mouth'),
+		healthDetailPart('ear_left', 'Left ear', 'ear_left', null, 46, 106, 13, 22, 'ear_left'),
+		healthDetailPart('ear_right', 'Right ear', 'ear_right', null, 174, 106, 13, 22, 'ear_right'),
+		healthDetailPart('eyebrow_left', 'Left eyebrow', 'face', ['front'], 84, 86, 18, 6, 'eye_left'),
+		healthDetailPart('eyebrow_right', 'Right eyebrow', 'face', ['front'], 136, 86, 18, 6, 'eye_right'),
+		healthDetailPart('eyelid_left', 'Left eyelid', 'eye_left', ['front'], 84, 100, 18, 13, 'eye_left'),
+		healthDetailPart('eyelid_right', 'Right eyelid', 'eye_right', ['front'], 136, 100, 18, 13, 'eye_right'),
+		healthDetailPart('eye_left', 'Left eye', 'eye_left', ['front'], 84, 100, 16, 12, 'eye_left'),
+		healthDetailPart('eye_right', 'Right eye', 'eye_right', ['front'], 136, 100, 16, 12, 'eye_right'),
+		healthDetailPart('eyelashes_left', 'Left eyelashes', 'eye_left', ['front'], 84, 92, 18, 5, 'eye_left'),
+		healthDetailPart('eyelashes_right', 'Right eyelashes', 'eye_right', ['front'], 136, 92, 18, 5, 'eye_right'),
+		healthDetailPart('nose', 'Nose', 'face', ['front'], 110, 118, 12, 18, 'nose'),
 		healthDetailPart('cheek_left', 'Left cheek', 'face', ['front'], 72, 130, 14, 9),
 		healthDetailPart('cheek_right', 'Right cheek', 'face', ['front'], 148, 130, 14, 9),
 		healthDetailPart('throat', 'Throat', 'throat', ['front'], 110, 212, 20, 20),
+		healthDetailPart('adam_apple', "Adam's apple", 'throat', ['front'], 110, 206, 9, 11),
 		healthDetailPart('mind', 'Mind', 'mind', null, 110, 20, 42, 10)
 	]
 };
@@ -955,13 +982,23 @@ var healthDetailTorsoFront = {
 	art: function() {
 		return '<path class="health_figure" d="M 48 40 Q 110 18 172 40 L 182 118 Q 172 168 166 210 Q 152 266 110 286 Q 68 266 54 210 Q 48 168 38 118 Z"></path>'
 			+ '<path class="health_feature_line" d="M 62 58 Q 86 76 110 70 Q 134 76 158 58"></path>'
+			+ '<path class="health_feature_line" d="M 62 96 Q 78 108 92 98"></path>'
+			+ '<path class="health_feature_line" d="M 158 96 Q 142 108 128 98"></path>'
+			+ '<path class="health_feature_line" d="M 66 126 Q 80 138 94 128"></path>'
+			+ '<path class="health_feature_line" d="M 154 126 Q 140 138 126 128"></path>'
 			+ '<circle class="health_feature_line" cx="110" cy="232" r="4"></circle>';
 	},
 	parts: [
 		healthDetailPart('chest', 'Chest', 'chest', null, 110, 96, 62, 48),
 		healthDetailPart('stomach', 'Stomach', 'stomach', null, 110, 174, 54, 38),
 		healthDetailPart('abdomen', 'Abdomen', 'abdomen', null, 110, 244, 44, 34),
+		healthDetailPart('collarbone_left', 'Left collarbone', 'chest', null, 78, 60, 28, 8),
+		healthDetailPart('collarbone_right', 'Right collarbone', 'chest', null, 142, 60, 28, 8),
+		healthDetailPart('rib_left', 'Left ribs', 'chest', null, 78, 106, 16, 38),
+		healthDetailPart('rib_right', 'Right ribs', 'chest', null, 142, 106, 16, 38),
 		healthDetailPart('sternum', 'Sternum', 'chest', null, 110, 88, 11, 38),
+		healthDetailPart('waist_left', 'Left side of waist', 'abdomen', null, 62, 206, 14, 24),
+		healthDetailPart('waist_right', 'Right side of waist', 'abdomen', null, 158, 206, 14, 24),
 		healthDetailPart('navel', 'Navel', 'abdomen', null, 110, 232, 7, 7)
 	]
 };
@@ -973,11 +1010,16 @@ var healthDetailTorsoBack = {
 	art: function() {
 		return '<path class="health_figure" d="M 48 40 Q 110 18 172 40 L 182 118 Q 172 168 166 210 Q 152 266 110 286 Q 68 266 54 210 Q 48 168 38 118 Z"></path>'
 			+ '<path class="health_feature_line" d="M 110 52 L 110 270" stroke-dasharray="5 5"></path>'
-			+ '<path class="health_feature_line" d="M 68 96 Q 90 120 110 112 Q 130 120 152 96"></path>';
+			+ '<path class="health_feature_line" d="M 68 96 Q 90 120 110 112 Q 130 120 152 96"></path>'
+			+ '<path class="health_feature_line" d="M 64 64 Q 80 80 88 110"></path>'
+			+ '<path class="health_feature_line" d="M 156 64 Q 140 80 132 110"></path>';
 	},
 	parts: [
 		healthDetailPart('upper_back', 'Upper back', 'upper_back', null, 110, 104, 64, 52),
-		healthDetailPart('lower_back', 'Lower back', 'lower_back', null, 110, 210, 52, 46)
+		healthDetailPart('lower_back', 'Lower back', 'lower_back', null, 110, 210, 52, 46),
+		healthDetailPart('shoulder_blade_left', 'Left shoulder blade', 'upper_back', null, 78, 92, 22, 30),
+		healthDetailPart('shoulder_blade_right', 'Right shoulder blade', 'upper_back', null, 142, 92, 22, 30),
+		healthDetailPart('spine', 'Spine', 'lower_back', null, 110, 160, 7, 86)
 	]
 };
 
@@ -990,6 +1032,7 @@ var healthDetailPelvis = {
 		if (view === 'back') {
 			s += '<path class="health_feature_line" d="M 110 56 L 110 184"></path>';
 			s += '<path class="health_feature_line" d="M 66 150 Q 110 178 154 150"></path>';
+			s += '<path class="health_feature_line" d="M 110 176 L 110 196"></path>';
 		} else {
 			s += '<path class="health_feature_line" d="M 72 120 Q 110 138 148 120"></path>';
 			s += '<path class="health_feature_line" d="M 110 138 L 110 186"></path>';
@@ -1002,7 +1045,8 @@ var healthDetailPelvis = {
 		healthDetailPart('hip_left', 'Left hip', 'hip_left', null, 56, 116, 26, 32),
 		healthDetailPart('hip_right', 'Right hip', 'hip_right', null, 164, 116, 26, 32),
 		healthDetailPart('buttock_left', 'Left buttock', 'buttocks', ['back'], 82, 132, 32, 40),
-		healthDetailPart('buttock_right', 'Right buttock', 'buttocks', ['back'], 138, 132, 32, 40)
+		healthDetailPart('buttock_right', 'Right buttock', 'buttocks', ['back'], 138, 132, 32, 40),
+		healthDetailPart('tailbone', 'Tailbone', 'pelvis', ['back'], 110, 180, 12, 14)
 	]
 };
 
@@ -1013,17 +1057,29 @@ function healthDetailArm(side) {
 		id: 'arm' + z,
 		label: word + ' arm',
 		viewBox: '0 0 200 340',
-		art: function() {
-			return '<path class="health_figure" d="M 100 18 Q 132 28 134 68 L 128 160 Q 124 198 118 250 L 116 306 L 84 306 L 82 250 Q 76 198 72 160 L 66 68 Q 68 28 100 18 Z"></path>'
+		art: function(view) {
+			var s = '<path class="health_figure" d="M 100 18 Q 132 28 134 68 L 128 160 Q 124 198 118 250 L 116 306 L 84 306 L 82 250 Q 76 198 72 160 L 66 68 Q 68 28 100 18 Z"></path>'
 				+ '<path class="health_feature_line" d="M 84 92 Q 100 104 116 92"></path>'
 				+ '<path class="health_feature_line" d="M 96 296 L 104 296"></path>';
+			if (view === 'back') {
+				s += '<path class="health_feature_line" d="M 86 100 Q 100 114 114 100"></path>';
+				s += '<path class="health_feature_line" d="M 88 172 Q 100 164 112 172"></path>';
+			} else {
+				s += '<path class="health_feature_line" d="M 86 94 Q 100 82 114 94"></path>';
+				s += '<path class="health_feature_line" d="M 88 172 Q 100 182 112 172"></path>';
+			}
+			return s;
 		},
 		parts: [
 			healthDetailPart('shoulder', 'Shoulder', 'shoulder' + z, null, 100, 46, 38, 30),
 			healthDetailPart('upper_arm', 'Upper arm', 'upper_arm' + z, null, 100, 110, 28, 56),
 			healthDetailPart('forearm', 'Forearm', 'forearm' + z, null, 100, 240, 25, 54),
 			healthDetailPart('elbow', 'Elbow', 'elbow' + z, null, 100, 178, 25, 22),
-			healthDetailPart('wrist', 'Wrist', 'wrist' + z, null, 100, 300, 22, 16)
+			healthDetailPart('wrist', 'Wrist', 'wrist' + z, null, 100, 300, 22, 16),
+			healthDetailPart('deltoid', 'Deltoid', 'shoulder' + z, null, 100, 56, 30, 24),
+			healthDetailPart('biceps', 'Biceps', 'upper_arm' + z, ['front'], 100, 110, 18, 34),
+			healthDetailPart('triceps', 'Triceps', 'upper_arm' + z, ['back'], 100, 110, 18, 34),
+			healthDetailPart('olecranon', 'Point of the elbow', 'elbow' + z, ['back'], 100, 184, 16, 14)
 		]
 	};
 }
@@ -1050,7 +1106,8 @@ function healthDetailHand(side) {
 			s += healthLimb(136, 118, 146, 42, 24);
 			s += healthLimb(158, 124, 176, 72, 21);
 			if (view === 'back') {
-				var knuckles = [[70, 182, 8], [84, 116, 9], [112, 114, 9], [140, 116, 9], [166, 126, 8]];
+				var knuckles = [[70, 182, 8], [84, 116, 9], [112, 114, 9], [140, 116, 9], [166, 126, 8],
+					[62, 160, 7], [84, 86, 7], [112, 80, 7], [140, 86, 7], [166, 104, 7]];
 				for (var k = 0; k < knuckles.length; k++) {
 					s += '<circle class="health_figure" cx="' + knuckles[k][0] + '" cy="' + knuckles[k][1] + '" r="' + knuckles[k][2] + '"></circle>';
 				}
@@ -1094,7 +1151,17 @@ function healthDetailHand(side) {
 			part('nail_index', 'Index fingernail', fingerZone, ['back'], 80, 48, 8, 10),
 			part('nail_middle', 'Middle fingernail', fingerZone, ['back'], 112, 34, 8, 11),
 			part('nail_ring', 'Ring fingernail', fingerZone, ['back'], 146, 46, 8, 10),
-			part('nail_little', 'Little fingernail', fingerZone, ['back'], 176, 76, 7, 9)
+			part('nail_little', 'Little fingernail', fingerZone, ['back'], 176, 76, 7, 9),
+			part('fingertip_thumb', 'Thumb tip', fingerZone, ['front'], 52, 140, 10, 10),
+			part('fingertip_index', 'Index fingertip', fingerZone, ['front'], 80, 46, 10, 10),
+			part('fingertip_middle', 'Middle fingertip', fingerZone, ['front'], 112, 32, 10, 10),
+			part('fingertip_ring', 'Ring fingertip', fingerZone, ['front'], 146, 44, 10, 10),
+			part('fingertip_little', 'Little fingertip', fingerZone, ['front'], 176, 74, 8, 8),
+			part('knuckle_mid_thumb', 'Thumb middle knuckle', fingerZone, ['back'], 62, 160, 8, 8),
+			part('knuckle_mid_index', 'Index middle knuckle', fingerZone, ['back'], 84, 86, 9, 8),
+			part('knuckle_mid_middle', 'Middle middle knuckle', fingerZone, ['back'], 112, 80, 9, 8),
+			part('knuckle_mid_ring', 'Ring middle knuckle', fingerZone, ['back'], 140, 86, 9, 8),
+			part('knuckle_mid_little', 'Little middle knuckle', fingerZone, ['back'], 166, 104, 8, 7)
 		]
 	};
 }
@@ -1105,16 +1172,27 @@ function healthDetailLeg(side) {
 		id: 'leg' + z,
 		label: (side < 0 ? 'Left leg' : 'Right leg'),
 		viewBox: '0 0 200 380',
-		art: function() {
-			return '<path class="health_figure" d="M 58 18 Q 100 8 142 18 L 152 118 Q 148 178 138 218 L 130 330 Q 100 352 70 330 L 62 218 Q 52 178 48 118 Z"></path>'
+		art: function(view) {
+			var s = '<path class="health_figure" d="M 58 18 Q 100 8 142 18 L 152 118 Q 148 178 138 218 L 130 330 Q 100 352 70 330 L 62 218 Q 52 178 48 118 Z"></path>'
 				+ '<path class="health_feature_line" d="M 72 188 Q 100 204 128 188"></path>'
 				+ '<path class="health_feature_line" d="M 100 220 Q 94 268 100 318"></path>';
+			if (view === 'front') {
+				s += '<ellipse class="health_feature_line" cx="100" cy="200" rx="16" ry="14"></ellipse>';
+				s += '<path class="health_feature_line" d="M 100 230 L 100 320"></path>';
+			} else {
+				s += '<path class="health_feature_line" d="M 86 96 Q 100 84 114 96"></path>';
+			}
+			return s;
 		},
 		parts: [
 			healthDetailPart('thigh', 'Thigh', 'thigh' + z, null, 100, 108, 40, 76),
 			healthDetailPart('shin', 'Shin', 'shin' + z, null, 100, 292, 26, 58),
 			healthDetailPart('knee', 'Knee', 'knee' + z, null, 100, 204, 32, 26),
-			healthDetailPart('calf', 'Calf', 'shin' + z, null, 104, 272, 26, 38)
+			healthDetailPart('calf', 'Calf', 'shin' + z, null, 104, 272, 26, 38),
+			healthDetailPart('quadriceps', 'Quadriceps', 'thigh' + z, ['front'], 100, 110, 24, 48),
+			healthDetailPart('hamstring', 'Hamstring', 'thigh' + z, ['back'], 100, 110, 24, 48),
+			healthDetailPart('kneecap', 'Kneecap', 'knee' + z, ['front'], 100, 200, 18, 16),
+			healthDetailPart('shin_bone', 'Shin bone', 'shin' + z, ['front'], 100, 300, 6, 44)
 		]
 	};
 }
@@ -1138,6 +1216,7 @@ function healthDetailFoot(side) {
 				s += '<path class="health_feature_line" d="M 72 96 Q 120 122 168 96"></path>';
 				s += '<path class="health_feature_line" d="M 68 176 Q 120 198 172 176"></path>';
 				s += '<path class="health_feature_line" d="M 70 210 Q 120 222 170 210"></path>';
+				s += '<path class="health_feature_line" d="M 120 40 L 120 92"></path>';
 			} else {
 				s += '<ellipse class="health_nail" cx="80" cy="238" rx="9" ry="8"></ellipse>';
 				s += '<ellipse class="health_nail" cx="108" cy="242" rx="7" ry="7"></ellipse>';
@@ -1145,6 +1224,9 @@ function healthDetailFoot(side) {
 				s += '<ellipse class="health_nail" cx="158" cy="242" rx="5" ry="6"></ellipse>';
 				s += '<ellipse class="health_nail" cx="180" cy="238" rx="5" ry="5"></ellipse>';
 				s += '<path class="health_feature_line" d="M 92 92 Q 120 108 148 92"></path>';
+				s += '<path class="health_feature_line" d="M 96 110 Q 120 126 144 110"></path>';
+				s += '<ellipse class="health_feature_line" cx="100" cy="44" rx="8" ry="11"></ellipse>';
+				s += '<ellipse class="health_feature_line" cx="140" cy="44" rx="8" ry="11"></ellipse>';
 			}
 			return s;
 		},
@@ -1155,6 +1237,10 @@ function healthDetailFoot(side) {
 			healthDetailPart('ball', 'Ball of foot', 'foot' + z, null, 120, 190, 54, 30),
 			healthDetailPart('arch', 'Arch', 'foot' + z, null, 104, 142, 30, 38),
 			healthDetailPart('ankle', 'Ankle', 'ankle' + z, null, 120, 38, 28, 22),
+			healthDetailPart('instep', 'Instep', 'foot' + z, ['front'], 120, 110, 26, 40),
+			healthDetailPart('malleolus_left', 'Left ankle bone', 'ankle' + z, ['front'], 100, 44, 10, 14),
+			healthDetailPart('malleolus_right', 'Right ankle bone', 'ankle' + z, ['front'], 140, 44, 10, 14),
+			healthDetailPart('achilles', 'Achilles tendon', 'foot' + z, ['back'], 120, 62, 14, 26),
 			healthDetailPart('toe_big', 'Big toe', 'toe' + z, null, 80, 228, 18, 20),
 			healthDetailPart('toe_index', 'Second toe', 'toe' + z, null, 108, 232, 13, 19),
 			healthDetailPart('toe_middle', 'Middle toe', 'toe' + z, null, 134, 234, 12, 18),
@@ -1165,6 +1251,163 @@ function healthDetailFoot(side) {
 			healthDetailPart('toenail_middle', 'Middle toenail', 'toe' + z, ['front'], 134, 244, 6, 6),
 			healthDetailPart('toenail_fourth', 'Fourth toenail', 'toe' + z, ['front'], 158, 242, 5, 6),
 			healthDetailPart('toenail_little', 'Little toenail', 'toe' + z, ['front'], 180, 238, 5, 5)
+		]
+	};
+}
+
+// ---- deeper close-ups ------------------------------------------------------
+// The head's close-up can go one step further: an eye with the parts a person
+// can name, the mouth with each tooth, an ear and a nose. They are reached from
+// the picker or by double-clicking the part inside the head close-up, and
+// Zoom out returns to the head.
+
+function healthDetailEye(side) {
+	var z = side < 0 ? '_left' : '_right';
+	var word = side < 0 ? 'Left' : 'Right';
+	var zone = 'eye' + z;
+	function part(id, label, cx, cy, rx, ry) {
+		return healthDetailPart(id, label, zone, null, cx, cy, rx, ry);
+	}
+	var lashes = '';
+	for (var i = 0; i < 7; i++) {
+		var lx = 58 + i * 18;
+		lashes += '<path style="fill:none;stroke:#2a3a33;stroke-width:2;stroke-linecap:round" d="M ' + lx + ' 76 L ' + (lx - 3) + ' 64"></path>';
+	}
+	return {
+		id: 'eye' + z,
+		label: word + ' eye',
+		parent: 'head',
+		viewBox: '0 0 240 200',
+		art: function() {
+			return '<path style="fill:none;stroke:#5a3d2b;stroke-width:8;stroke-linecap:round" d="M 54 40 Q 120 12 186 40"></path>'
+				+ '<path class="health_figure" style="fill:#fff" d="M 34 108 Q 120 40 206 108 Q 120 172 34 108 Z"></path>'
+				+ '<circle cx="120" cy="108" r="37" style="fill:#6f93a8;stroke:#2a3a33;stroke-width:2"></circle>'
+				+ '<circle cx="120" cy="108" r="15" style="fill:#17201d"></circle>'
+				+ '<circle class="health_eye_glint" cx="131" cy="97" r="7"></circle>'
+				+ '<path style="fill:none;stroke:#2a3a33;stroke-width:4;stroke-linecap:round" d="M 34 108 Q 120 40 206 108"></path>'
+				+ '<path style="fill:none;stroke:#2a3a33;stroke-width:2.4;stroke-linecap:round" d="M 46 116 Q 120 158 194 116"></path>'
+				+ lashes
+				+ '<path style="fill:#e08f9b" d="M 36 104 Q 26 112 40 120 Z"></path>';
+		},
+		parts: [
+			part('eyebrow', 'Eyebrow', 120, 40, 70, 13),
+			part('upper_eyelid', 'Upper eyelid', 120, 76, 66, 18),
+			part('lower_eyelid', 'Lower eyelid', 120, 144, 62, 15),
+			part('sclera', 'Sclera (white)', 120, 108, 66, 32),
+			part('iris', 'Iris', 120, 108, 37, 37),
+			part('pupil', 'Pupil', 120, 108, 15, 15),
+			part('cornea', 'Cornea', 132, 97, 12, 12),
+			part('eyelashes', 'Eyelashes', 120, 78, 66, 9),
+			part('tear_duct', 'Tear duct', 42, 112, 10, 8),
+			part('inner_corner', 'Inner corner', 40, 108, 8, 10),
+			part('outer_corner', 'Outer corner', 200, 108, 8, 10)
+		]
+	};
+}
+
+function healthDetailMouth() {
+	var xs = [58, 74, 90, 106, 122, 138, 154, 170, 186, 202];
+	var kinds = [
+		['molar', 'Molar'], ['premolar', 'Premolar'], ['canine', 'Canine'],
+		['lateral', 'Lateral incisor'], ['central', 'Central incisor']
+	];
+	var parts = [
+		healthDetailPart('upper_lip', 'Upper lip', 'face', null, 130, 44, 84, 18),
+		healthDetailPart('lower_lip', 'Lower lip', 'face', null, 130, 194, 82, 20),
+		healthDetailPart('palate', 'Palate', 'jaw', null, 130, 66, 70, 14),
+		healthDetailPart('upper_gums', 'Upper gums', 'jaw', null, 130, 86, 78, 12),
+		healthDetailPart('lower_gums', 'Lower gums', 'jaw', null, 130, 156, 78, 12),
+		healthDetailPart('tongue', 'Tongue', 'jaw', null, 130, 174, 52, 22),
+		healthDetailPart('throat', 'Throat', 'throat', null, 130, 58, 20, 14),
+		healthDetailPart('uvula', 'Uvula', 'throat', null, 130, 78, 8, 12)
+	];
+	var teethArt = '';
+	for (var i = 0; i < xs.length; i++) {
+		var kind = kinds[i < 5 ? i : (xs.length - 1 - i)];
+		var sideWord = i < 5 ? 'left' : 'right';
+		var x = xs[i];
+		parts.push(healthDetailPart('tooth_upper_' + sideWord + '_' + kind[0],
+			'Upper ' + sideWord + ' ' + kind[1].toLowerCase(), 'jaw', null, x, 104, 7, 11));
+		parts.push(healthDetailPart('tooth_lower_' + sideWord + '_' + kind[0],
+			'Lower ' + sideWord + ' ' + kind[1].toLowerCase(), 'jaw', null, x, 138, 7, 11));
+		teethArt += '<rect x="' + (x - 7) + '" y="93" width="14" height="22" rx="4" style="fill:#fff;stroke:#c9b8a8;stroke-width:1"></rect>'
+			+ '<rect x="' + (x - 7) + '" y="127" width="14" height="22" rx="4" style="fill:#fff;stroke:#c9b8a8;stroke-width:1"></rect>';
+	}
+	return {
+		id: 'mouth',
+		label: 'Mouth and teeth',
+		parent: 'head',
+		viewBox: '0 0 260 220',
+		art: function() {
+			return '<ellipse cx="130" cy="120" rx="98" ry="78" style="fill:#7c2f3a"></ellipse>'
+				+ '<path style="fill:#d9737f;stroke:#a94f5b;stroke-width:2" d="M 34 40 Q 130 4 226 40 Q 130 72 34 40 Z"></path>'
+				+ '<path style="fill:#d9737f;stroke:#a94f5b;stroke-width:2" d="M 34 196 Q 130 236 226 196 Q 130 224 34 196 Z"></path>'
+				+ '<ellipse cx="130" cy="70" rx="70" ry="16" style="fill:#b05a66"></ellipse>'
+				+ '<rect x="48" y="80" width="164" height="15" rx="7" style="fill:#e58f9a"></rect>'
+				+ '<rect x="48" y="149" width="164" height="15" rx="7" style="fill:#e58f9a"></rect>'
+				+ '<ellipse cx="130" cy="174" rx="52" ry="22" style="fill:#e88f9c;stroke:#c46f7c;stroke-width:1.5"></ellipse>'
+				+ teethArt
+				+ '<path style="fill:#c46f7c" d="M 130 80 Q 124 92 130 100 Q 136 92 130 80 Z"></path>';
+		},
+		parts: parts
+	};
+}
+
+function healthDetailEar(side) {
+	var z = side < 0 ? '_left' : '_right';
+	var word = side < 0 ? 'Left' : 'Right';
+	var zone = 'ear' + z;
+	function part(id, label, cx, cy, rx, ry) {
+		return healthDetailPart(id, label, zone, null, cx, cy, rx, ry);
+	}
+	return {
+		id: 'ear' + z,
+		label: word + ' ear',
+		parent: 'head',
+		viewBox: '0 0 200 260',
+		art: function() {
+			return '<path class="health_figure" d="M 100 24 Q 44 30 42 110 Q 40 176 72 214 Q 88 236 112 230 Q 134 224 132 204 Q 130 188 116 176 Q 104 166 106 150 Q 108 132 122 124 Q 140 112 136 88 Q 132 60 108 54 Q 88 50 80 66 Q 74 82 84 90 Q 94 98 100 88"></path>'
+				+ '<path style="fill:none;stroke:#2a3a33;stroke-width:1.6;stroke-linecap:round" d="M 88 44 Q 54 56 54 112 Q 54 164 82 198"></path>'
+				+ '<ellipse class="health_figure" cx="98" cy="142" rx="22" ry="30"></ellipse>'
+				+ '<ellipse class="health_figure" cx="66" cy="138" rx="11" ry="15"></ellipse>'
+				+ '<ellipse style="fill:#3a2a26" cx="88" cy="150" rx="6" ry="8"></ellipse>'
+				+ '<ellipse class="health_figure" cx="100" cy="218" rx="26" ry="18"></ellipse>';
+		},
+		parts: [
+			part('helix', 'Helix (outer rim)', 76, 110, 40, 82),
+			part('antihelix', 'Antihelix', 92, 110, 26, 60),
+			part('concha', 'Concha (bowl)', 98, 142, 24, 32),
+			part('lobe', 'Ear lobe', 100, 218, 28, 20),
+			part('tragus', 'Tragus', 66, 138, 13, 17),
+			part('ear_canal', 'Ear canal', 88, 150, 8, 10)
+		]
+	};
+}
+
+function healthDetailNose() {
+	var zone = 'face';
+	function part(id, label, cx, cy, rx, ry) {
+		return healthDetailPart(id, label, zone, null, cx, cy, rx, ry);
+	}
+	return {
+		id: 'nose',
+		label: 'Nose',
+		parent: 'head',
+		viewBox: '0 0 200 240',
+		art: function() {
+			return '<path class="health_figure" d="M 100 40 Q 88 90 80 140 Q 68 166 86 178 Q 100 186 114 178 Q 132 166 120 140 Q 112 90 100 40 Z"></path>'
+				+ '<ellipse style="fill:#3a2a26" cx="84" cy="166" rx="8" ry="5"></ellipse>'
+				+ '<ellipse style="fill:#3a2a26" cx="116" cy="166" rx="8" ry="5"></ellipse>'
+				+ '<path style="fill:none;stroke:#2a3a33;stroke-width:1.4;opacity:0.7" d="M 100 100 L 100 156"></path>';
+		},
+		parts: [
+			part('bridge', 'Bridge', 100, 86, 18, 54),
+			part('tip', 'Tip', 100, 160, 28, 24),
+			part('side_left', 'Left side of nose', 68, 156, 12, 16),
+			part('side_right', 'Right side of nose', 132, 156, 12, 16),
+			part('nostril_left', 'Left nostril', 84, 170, 12, 8),
+			part('nostril_right', 'Right nostril', 116, 170, 12, 8),
+			part('septum', 'Septum', 100, 170, 6, 10)
 		]
 	};
 }
@@ -1181,13 +1424,24 @@ var healthDetailRegions = {
 	leg_left: healthDetailLeg(-1),
 	leg_right: healthDetailLeg(1),
 	foot_left: healthDetailFoot(-1),
-	foot_right: healthDetailFoot(1)
+	foot_right: healthDetailFoot(1),
+	eye_left: healthDetailEye(-1),
+	eye_right: healthDetailEye(1),
+	mouth: healthDetailMouth(),
+	ear_left: healthDetailEar(-1),
+	ear_right: healthDetailEar(1),
+	nose: healthDetailNose()
 };
 
 var healthDetailOrder = [
 	'head', 'torso_front', 'torso_back', 'pelvis',
 	'arm_left', 'arm_right', 'hand_left', 'hand_right',
 	'leg_left', 'leg_right', 'foot_left', 'foot_right'
+];
+
+// The head's close-up opens further into these; the picker lists them too.
+var healthDetailDeepOrder = [
+	'eye_left', 'eye_right', 'mouth', 'ear_left', 'ear_right', 'nose'
 ];
 
 // Every zone the whole body exposes opens a close-up. The server's zone list
@@ -1644,11 +1898,20 @@ function healthZoomPickerInit(win) {
 	var sel = healthSelect(win, '#health_zoom_pick');
 	if (!sel.length || sel.data('health_built')) { return; }
 	var html = '<option value="">' + healthT('Whole body') + '</option>';
+	html += '<optgroup label="' + healthT('Close-ups') + '">';
 	for (var i = 0; i < healthDetailOrder.length; i++) {
 		var id = healthDetailOrder[i];
 		var r = healthDetailRegions[id];
 		if (r) { html += '<option value="' + id + '">' + healthT(r.label) + '</option>'; }
 	}
+	html += '</optgroup>';
+	html += '<optgroup label="' + healthT('Deeper close-ups') + '">';
+	for (var j = 0; j < healthDetailDeepOrder.length; j++) {
+		var did = healthDetailDeepOrder[j];
+		var dr = healthDetailRegions[did];
+		if (dr) { html += '<option value="' + did + '">' + healthT(dr.label) + '</option>'; }
+	}
+	html += '</optgroup>';
 	sel.html(html).data('health_built', 1);
 }
 
@@ -1692,6 +1955,16 @@ function healthZoomTo(regionId, win) {
 	healthSyncViewChips(w);
 	healthZoomSync(w);
 	healthDrawFigure(w);
+}
+
+// One step out: a deep close-up returns to its parent (the head), and a main
+// close-up returns to the whole body. The picker's Whole body goes all the way
+// out in one move.
+function healthZoomUp(win) {
+	var w = healthWind(win);
+	var st = healthState(w) || healthScratchState();
+	var r = st.healthZoom ? healthDetailRegions[st.healthZoom] : null;
+	healthZoomTo(r && r.parent ? r.parent : '', w);
 }
 
 // Dress the Guide pill's stage as the drawn character's place: one of its
@@ -2074,22 +2347,31 @@ $(document).on('click', '#health [data-view]', function() {
 });
 
 // Choosing a part from the picker opens it close up; the same picker with
-// Whole body returns to the outline. Back to body is the obvious way out.
+// Whole body returns to the outline. Zoom out backs up one level.
 $(document).on('change', '#health_zoom_pick', function() {
 	healthZoomTo($(this).val() || '', healthWindowFor(this));
 });
 
 $(document).on('click', '#health_zoom_back', function() {
-	healthZoomTo('', healthWindowFor(this));
+	healthZoomUp(healthWindowFor(this));
 });
 
-// Double-click opens a part close up. A single click keeps its meaning, so in
-// Designate and Appointments - where a click writes - the picker is the way
-// in, rather than a gesture whose two clicks would both record.
+// Double-click opens a part close up; inside a close-up it goes one step
+// deeper (an eye, the mouth). A single click keeps its meaning, so in Designate
+// and Appointments - where a click writes - the picker is the way in, rather
+// than a gesture whose two clicks would both record.
 $(document).on('dblclick', '#health .health_hit', function() {
 	var win = healthWindowFor(this);
 	var st = healthState(win) || healthScratchState();
 	if (st.healthPill === 'designate' || st.healthPill === 'appointments') { return; }
+	var sub = $(this).attr('data-subzone') || '';
+	if (st.healthZoom) {
+		// Inside a close-up only a part with a deeper drawing moves; every other
+		// part stays where it is.
+		var deeper = healthDetailDeeper(healthDetailRegions[st.healthZoom], sub);
+		if (deeper) { healthZoomTo(deeper, win); }
+		return;
+	}
 	var regionId = healthZoneRegion[$(this).attr('data-zone')] || '';
 	if (!regionId) { return; }
 	healthZoomTo(regionId, win);

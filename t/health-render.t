@@ -174,6 +174,7 @@ like($html // '', qr/data-view="back"/, 'the Back view is offered');
 like($html // '', qr/id="health_zone_hint"/, 'the part under the pointer is named');
 like($html // '', qr/id="health_zoom_pick"/, 'the close-up picker is drawn');
 like($html // '', qr/id="health_zoom_back"/, 'the close-up exit is drawn');
+like($html // '', qr/>Zoom out</, 'the close-up exit says Zoom out');
 
 # A private note is free text and lands in a <script> tag; a closing tag in it
 # must not break out. The controller escapes '<' before the page sees the JSON.
