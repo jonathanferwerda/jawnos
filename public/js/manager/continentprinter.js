@@ -166,8 +166,8 @@ function continentPlot(appts, sort) {
 	ctx.clearRect(0, 0, canvas.width, canvas.height);
 	headerPrinter(ctx,appts,'Continent');
 
-	var ink = jawnosInk();
-	var darkTheme = (typeof jawnosTextureDark == 'function') ? jawnosTextureDark() : false;
+	var ink = (typeof jawnosPrinterInk == 'function') ? jawnosPrinterInk() : jawnosInk();
+	var darkTheme = (typeof jawnosDeskDark == 'function') ? jawnosDeskDark() : ((typeof jawnosTextureDark == 'function') ? jawnosTextureDark() : false);
 	var halo = typeof jawnosPrinterHalo == 'function' ? jawnosPrinterHalo() : undefined;
 	var places = appts['__continent'] || [];
 	var palette = ['#2f6f9f', '#a0503f', '#3f8f5f', '#8f6f2f', '#6f4f9f', '#9f5f7f'];

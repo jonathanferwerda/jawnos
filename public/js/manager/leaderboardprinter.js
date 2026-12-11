@@ -35,8 +35,8 @@ function leaderboardPrinter(appts) {
 	ctx.clearRect(0, 0, canvas.width, canvas.height);
 	headerPrinter(ctx,appts,'Leaderboard');
 
-	var ink = jawnosInk();
-	var darkTheme = (typeof jawnosTextureDark == 'function') ? jawnosTextureDark() : false;
+	var ink = (typeof jawnosPrinterInk == 'function') ? jawnosPrinterInk() : jawnosInk();
+	var darkTheme = (typeof jawnosDeskDark == 'function') ? jawnosDeskDark() : ((typeof jawnosTextureDark == 'function') ? jawnosTextureDark() : false);
 	var halo = typeof jawnosPrinterHalo == 'function' ? jawnosPrinterHalo() : undefined;
 	var font = '600 20px Arial';
 	ctx.font = font;

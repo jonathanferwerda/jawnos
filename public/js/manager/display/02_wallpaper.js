@@ -152,7 +152,7 @@ function displayWallpaperPickFromCatalog(win, value) {
 		var landscapes = displayCatalog.landscapes || [];
 		for (var i = 0; i < landscapes.length; i++) {
 			if (landscapes[i].file === file) {
-				return { kind: 'landscape', file: file, url: landscapes[i].url, title: landscapes[i].title, opacity: opacity };
+				return { kind: 'landscape', file: file, url: landscapes[i].url, title: landscapes[i].title, tone: landscapes[i].tone, opacity: opacity };
 			}
 		}
 		return null;
@@ -162,7 +162,7 @@ function displayWallpaperPickFromCatalog(win, value) {
 		var house = displayCatalog.house || [];
 		for (var j = 0; j < house.length; j++) {
 			if (house[j].uuid === uuid) {
-				return { kind: 'house', house: house[j], opacity: opacity };
+				return { kind: 'house', house: house[j], tone: house[j].tone, opacity: opacity };
 			}
 		}
 		return null;
@@ -172,8 +172,8 @@ function displayWallpaperPickFromCatalog(win, value) {
 		pool = pool.concat(displayCatalog.landscapes || []);
 		if (!pool.length) { return { kind: 'plain', opacity: opacity }; }
 		var picked = pool[Math.floor(Math.random() * pool.length)];
-		if (picked.uuid) { return { kind: 'house', house: picked, opacity: opacity }; }
-		return { kind: 'landscape', file: picked.file, url: picked.url, title: picked.title, opacity: opacity };
+		if (picked.uuid) { return { kind: 'house', house: picked, tone: picked.tone, opacity: opacity }; }
+		return { kind: 'landscape', file: picked.file, url: picked.url, title: picked.title, tone: picked.tone, opacity: opacity };
 	}
 	return null;
 }

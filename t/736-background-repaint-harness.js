@@ -45,7 +45,7 @@ const sandbox = {
 vm.createContext(sandbox);
 vm.runInContext(src, sandbox);
 
-const picture = { kind: 'landscape', url: '/x.jpg', opacity: 1 };
+const picture = { kind: 'landscape', url: '/x.jpg', opacity: 1, tone: 'dark' };
 sandbox.backgroundPrinter({ __specs: { wallpaper: picture } }, {});
 const c1 = clears, d1 = draws;
 sandbox.backgroundPrinter({ __specs: { wallpaper: picture } }, {});
@@ -65,5 +65,7 @@ console.log(JSON.stringify({
 	c1, d1, c2, d2, c3: clears, d3: draws, held_src,
 	held_value: held_payload.__specs.wallpaper.value,
 	backing: { width: canvas.width, height: canvas.height },
-	css_height: canvas.style.height
+	css_height: canvas.style.height,
+	tone: sandbox.jawnosWallpaperTone,
+	window_tone: windowRef.jawnosWallpaperTone
 }));

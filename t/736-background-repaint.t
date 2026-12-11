@@ -36,5 +36,7 @@ is_deeply($result->{'backing'}, { width => 800, height => 600 },
 	'a picture is drawn at device-pixel resolution (2x the CSS box)');
 is($result->{'css_height'}, '300px',
 	'and the CSS box stays at the viewport height');
+is($result->{'tone'}, 'dark', 'a pick that names its tone publishes it for the printers');
+is($result->{'window_tone'}, 'dark', 'and on the window global canvas text reads');
 
 done_testing();

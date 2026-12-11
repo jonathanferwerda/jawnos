@@ -51,6 +51,15 @@ function graphicalize(respons) {
 	clothesLineHeight = (clotheslineEnabled && respons.clothesline.length) ? clothesLineBaseHeight : 0;
 	appts = respons.appts;
 
+	// The backdrop's tone, before the printers below: a pick that names it lets
+	// canvas text take the picture's face on this pass instead of waiting one.
+	// A pick with no tone is sampled by backgroundprinter.js after it draws.
+	var tone_spec = appts['__specs'] ? appts['__specs']['wallpaper'] : null;
+	if (tone_spec && (tone_spec['tone'] === 'light' || tone_spec['tone'] === 'dark')) {
+		if (typeof backgroundToneSet === 'function') { backgroundToneSet(tone_spec['tone']); }
+		else if (typeof window !== 'undefined') { window.jawnosWallpaperTone = tone_spec['tone']; }
+	}
+
 	timestamp = appts['__specs']['timestamp'];
 	if ($('#' + localStorage.getItem('layout')).length == 0) {
 		return;

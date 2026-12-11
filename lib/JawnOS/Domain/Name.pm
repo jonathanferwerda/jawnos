@@ -1197,7 +1197,7 @@ sub wallpaper_pick {
 	if ($clean =~ /^house:(.+)$/) {
 		my $uuid = $1;
 		my ($house) = grep { ($_->{'uuid'} // '') eq $uuid } @{ &wallpaper_house() };
-		return { value => $clean, kind => 'house', house => $house, opacity => $opacity + 0 } if $house;
+		return { value => $clean, kind => 'house', house => $house, tone => ($house->{'tone'} // ''), opacity => $opacity + 0 } if $house;
 	}
 	if ($clean eq 'shuffle') {
 		my @pool = ( @{ &wallpaper_house() }, @{ &wallpaper_landscapes() } );
@@ -1209,7 +1209,7 @@ sub wallpaper_pick {
 			my $picked = $pool[ &wallpaper_shuffle_index($seed, scalar @pool, $timeout) ];
 			if (defined $picked->{'uuid'}) {
 				return { value => 'shuffle', kind => 'house', shuffle => 1, timeout => $timeout,
-					house => $picked, opacity => $opacity + 0 };
+					house => $picked, tone => ($picked->{'tone'} // ''), opacity => $opacity + 0 };
 			}
 			return { value => 'shuffle', kind => 'landscape', shuffle => 1, timeout => $timeout,
 				url => $picked->{'url'}, title => $picked->{'title'} // '', file => $picked->{'file'},

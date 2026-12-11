@@ -10,8 +10,8 @@ function calendarPrinter(appts,sort) {
 	ctx.clearRect(0, 0, canvas.width, canvas.height);
 	headerPrinter(ctx,appts,'Calendar');
 
-	var ink = jawnosInk();
-	var darkTheme = (typeof jawnosTextureDark == 'function') ? jawnosTextureDark() : false;
+	var ink = (typeof jawnosPrinterInk == 'function') ? jawnosPrinterInk() : jawnosInk();
+	var darkTheme = (typeof jawnosDeskDark == 'function') ? jawnosDeskDark() : ((typeof jawnosTextureDark == 'function') ? jawnosTextureDark() : false);
 	var halo = typeof jawnosPrinterHalo == 'function' ? jawnosPrinterHalo() : undefined;
 	var ts = numeral(appts['__specs'] ? appts['__specs']['timestamp'] : undefined).value();
 	if (!isFinite(ts) || ts <= 0) { ts = Date.now(); }

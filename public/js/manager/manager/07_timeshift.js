@@ -527,6 +527,17 @@ function calculator() {
 					// until the dates left the calendar behind.
 					if (clothesLineAtRest()) {
 						timestamp = respons['__specs']['timestamp'];
+						// The short-circuit's fresh Display pick must reach the payload every
+						// repaint reads before the slide repaints it: timelineScroller ends in
+						// graphicalize, which draws the backdrop from appts.__specs, so a stale
+						// pick there painted the previous shuffle picture back for the seconds
+						// until the next full pass (the merge below only reached
+						// response.__specs).
+						var short_wallpaper = respons['__specs']['wallpaper'];
+						if (short_wallpaper) {
+							if (response.appts && response.appts['__specs']) { response.appts['__specs']['wallpaper'] = short_wallpaper; }
+							if (typeof appts !== 'undefined' && appts && appts['__specs']) { appts['__specs']['wallpaper'] = short_wallpaper; }
+						}
 						timelineScroller({ diff: (response.appts['__specs']['timestamp'] - respons['__specs']['timestamp']), source: 'slide' });
 						// The short-circuit carries only the moved centre; merge it over the
 						// last full specs so a picture/backgrounds it does not repeat is not

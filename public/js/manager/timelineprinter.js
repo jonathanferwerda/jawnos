@@ -19,7 +19,7 @@
 // the rows together, faint enough that a dot or a band crossing it stays the
 // loudest mark.
 function jawnosTimelineRail(ctx, fromY, toY) {
-	var ink = jawnosInk();
+	var ink = (typeof jawnosPrinterInk == 'function') ? jawnosPrinterInk() : jawnosInk();
 	var rail = (typeof jawnosPrinterLine == 'function') ? jawnosPrinterLine() : ink;
 	var halo = typeof jawnosPrinterHalo == 'function' ? jawnosPrinterHalo() : undefined;
 	ctx.save();
@@ -84,8 +84,8 @@ function timelinePrinter(appts,sort,offset) {
 	ctx.beginPath();
 	headerPrinter(ctx,appts,'Timeline');
 
-	var ink = jawnosInk();
-	var darkTheme = (typeof jawnosTextureDark == 'function') ? jawnosTextureDark() : false;
+	var ink = (typeof jawnosPrinterInk == 'function') ? jawnosPrinterInk() : jawnosInk();
+	var darkTheme = (typeof jawnosDeskDark == 'function') ? jawnosDeskDark() : ((typeof jawnosTextureDark == 'function') ? jawnosTextureDark() : false);
 	var halo = typeof jawnosPrinterHalo == 'function' ? jawnosPrinterHalo() : undefined;
 
 	// the rail the rows are hung from runs from the top of the clothesline - the

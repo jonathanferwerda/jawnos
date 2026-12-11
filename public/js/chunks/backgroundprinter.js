@@ -14,6 +14,69 @@
 // the chunk mounts.
 
 var currentBackground;
+
+// The tone of the picture on the backdrop: 'light' or 'dark'. Canvas text over a
+// picture cannot trust the theme's ink (a dark scheme's near-white ink vanishes
+// on a pale photo, a light scheme's black on a night sky), so the printers ask
+// this to choose a contrasting face. A server pick that names its tone is used
+// as-is; a picture that does not is sampled once and remembered per URL.
+var jawnosWallpaperTone = (typeof window !== 'undefined' && window.jawnosWallpaperTone) || '';
+var jawnosWallpaperToneCache = {};
+function backgroundToneSet(tone) {
+	tone = (tone === 'dark') ? 'dark' : ((tone === 'light') ? 'light' : '');
+	if (tone === jawnosWallpaperTone) { return; }
+	jawnosWallpaperTone = tone;
+	try { if (typeof window !== 'undefined') { window.jawnosWallpaperTone = tone; } } catch (e) {}
+	try {
+		if (typeof document !== 'undefined' && document.body && document.body.setAttribute) {
+			document.body.setAttribute('data-wallpaper-tone', tone);
+		}
+	} catch (e) {}
+}
+// The pick's own answer, when it carries one; plain/fallback clears it so the
+// theme's ink is in charge; a picture with no named tone keeps whatever this URL
+// sampled last.
+function backgroundToneApply(source) {
+	if (!source || source.kind === 'plain' || !source.url) {
+		backgroundToneSet('');
+		return;
+	}
+	if (source.tone === 'light' || source.tone === 'dark') {
+		backgroundToneSet(source.tone);
+		return;
+	}
+	if (source.url && Object.prototype.hasOwnProperty.call(jawnosWallpaperToneCache, source.url)) {
+		backgroundToneSet(jawnosWallpaperToneCache[source.url]);
+	}
+}
+// A picture the pick did not label: read a 16x16 thumbnail's mean luminance.
+// Same-origin art only, so the canvas stays untainted; anything that fails
+// leaves the tone unknown and the theme's ink in charge.
+function backgroundToneProbe(source, img) {
+	if (!source || source.tone === 'light' || source.tone === 'dark') { return; }
+	var url = source.url || '';
+	if (!url || Object.prototype.hasOwnProperty.call(jawnosWallpaperToneCache, url)) { return; }
+	try {
+		if (typeof document === 'undefined' || typeof document.createElement !== 'function') { return; }
+		var probe = document.createElement('canvas');
+		probe.width = 16; probe.height = 16;
+		var pctx = probe.getContext('2d');
+		if (!pctx || typeof pctx.drawImage !== 'function' || typeof pctx.getImageData !== 'function') { return; }
+		pctx.drawImage(img, 0, 0, 16, 16);
+		var data = pctx.getImageData(0, 0, 16, 16).data;
+		var lum = 0, seen = 0;
+		for (var i = 0; i + 3 < data.length; i += 4) {
+			if (data[i + 3] < 16) { continue; }
+			lum += (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
+			seen++;
+		}
+		if (!seen) { return; }
+		var tone = (lum / seen) < 0.5 ? 'dark' : 'light';
+		jawnosWallpaperToneCache[url] = tone;
+		backgroundToneSet(tone);
+	} catch (e) {}
+}
+
 function backgroundPrinter(appts,respons) {
 	canvas = document.getElementById('background');
 	var ctx = canvas.getContext('2d');
@@ -35,6 +98,10 @@ function backgroundPrinter(appts,respons) {
 		else { window.displayWallpaperHold = null; }
 	}
 	var source = backgroundSource(specs);
+	// Publish the backdrop's light/dark tone before anything measures or draws, so
+	// the printers (which run before this file on a full pass) and the next pass
+	// can take a face that reads on the picture.
+	backgroundToneApply(source);
 
 	// the canvas has to be on screen before it can be measured - a hidden
 	// canvas measures 0 wide, and a 0 wide canvas never shows the picture
@@ -85,6 +152,9 @@ function backgroundPrinter(appts,respons) {
 			info = { width: img.naturalWidth || img.width, height: img.naturalHeight || img.height };
 		}
 		backgroundDraw(ctx, img, info, canvas);
+		// A pick that named no tone is classified from its own pixels now, so the
+		// next pass (a second away on a shuffle) paints text that reads on it.
+		backgroundToneProbe(source, img);
 	};
 	// if the file cannot be fetched, the page still gets its backdrop
 	img.onerror = function(){
@@ -124,11 +194,14 @@ function backgroundSource(specs) {
 	if (wallpaper && wallpaper['kind']) {
 		if (wallpaper['kind'] == 'plain') { return { kind: 'plain' }; }
 		if (wallpaper['kind'] == 'landscape' && wallpaper['url']) {
-			return { kind: 'landscape', url: wallpaper['url'], opacity: wallpaper['opacity'], info: wallpaper['info'] };
+			return { kind: 'landscape', url: wallpaper['url'], opacity: wallpaper['opacity'], info: wallpaper['info'], tone: wallpaper['tone'] };
 		}
 		if (wallpaper['kind'] == 'house') {
 			var house = backgroundHouseSource(wallpaper['house']);
-			if (house) { house.opacity = wallpaper['opacity']; }
+			if (house) {
+				house.opacity = wallpaper['opacity'];
+				house.tone = wallpaper['tone'] || (wallpaper['house'] && wallpaper['house']['tone']) || '';
+			}
 			return house;
 		}
 		return null;

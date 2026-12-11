@@ -8,7 +8,10 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use File::Slurp qw(read_file);
+use File::Temp qw(tempfile);
 use RepoSource;
+
+my $root = "$FindBin::Bin/..";
 
 # Starting or stopping an appointment whose theme differs from the current one
 # pushes a new theme bundle over the websocket. The old path then called
@@ -100,5 +103,61 @@ like($desk, qr/getComputedStyle\(document\.body\)\.getPropertyValue/,
 	'the wallpaper reads its surfaces from the body, where a theme writes them');
 unlike($desk, qr/getComputedStyle\(document\.documentElement\)\.getPropertyValue/,
 	'and not from :root, whose values are only the light defaults');
+
+# --- canvas text takes the picture's own light/dark face --------------------
+# A picture of the other tone can hide the theme's ink (a dark scheme's near
+# white on a pale photo, a light theme's black on a night sky). The painter
+# publishes the picture's tone; these helpers give canvas text its face.
+like($js, qr/function\s+jawnosBackgroundTone\s*\(/, 'the wallpaper tone has a reader');
+like($js, qr/function\s+jawnosDeskDark\s*\(/, 'the desk can be darker than its theme');
+like($js, qr/function\s+jawnosPrinterInk\s*\(/, 'canvas text has a picture-aware ink');
+
+my $node_bin = `command -v node 2>/dev/null`;
+chomp $node_bin if defined $node_bin;
+if ($node_bin && -x $node_bin) {
+	my ($fh, $harness) = tempfile(SUFFIX => '.js', UNLINK => 1);
+	print $fh <<'JS';
+const fs = require('fs'), vm = require('vm');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+let pictures = 'off';
+const sandbox = {
+	window: {},
+	localStorage: { getItem(k) { return k === 'background_images' ? pictures : ''; }, setItem() {} },
+	document: {
+		body: { classList: { contains() { return false; } }, setAttribute() {} },
+		getElementById() { return null; }, documentElement: {}
+	},
+	getComputedStyle() { return { getPropertyValue() { return '#111111'; }, backgroundColor: 'rgb(250,250,250)' }; },
+	Math, parseFloat, parseInt, isNaN, Object, String, Number, Array, Date, console,
+	$() { return { on() {}, each() { return this; }, css() { return this; }, length: 0 }; },
+	jQuery() { return { on() {}, each() { return this; }, css() { return this; }, length: 0 }; },
+	jawnosTextureDark() { return true; }
+};
+vm.createContext(sandbox);
+vm.runInContext(src, sandbox);
+const out = {};
+sandbox.window.jawnosWallpaperTone = '';
+out.theme_ink = sandbox.jawnosPrinterInk();
+out.theme_dark = sandbox.jawnosDeskDark();
+sandbox.window.jawnosWallpaperTone = 'dark';
+out.dark_ink = sandbox.jawnosPrinterInk(); out.dark_dark = sandbox.jawnosDeskDark();
+sandbox.window.jawnosWallpaperTone = 'light';
+out.light_ink = sandbox.jawnosPrinterInk(); out.light_dark = sandbox.jawnosDeskDark();
+console.log(JSON.stringify(out));
+JS
+	close $fh;
+	my $out = `$node_bin $harness $root/public/js/universal/05_theme_ink_icon_swap.js 2>&1`;
+	my $run = eval { require JSON::PP; JSON::PP::decode_json($out) };
+	ok(ref $run eq 'HASH', 'the ink harness answered JSON') or diag($out);
+	is($run && $run->{'theme_ink'}, '#111111', 'with no picture the themed ink is used');
+	ok($run && $run->{'theme_dark'}, 'and the theme alone says whether the desk is dark');
+	is($run && $run->{'dark_ink'}, '#f0f4f8', 'a dark picture gives canvas text light ink');
+	ok($run && $run->{'dark_dark'}, 'and reports the desk dark');
+	is($run && $run->{'light_ink'}, '#000000', 'a light picture gives canvas text black ink');
+	ok($run && !$run->{'light_dark'}, 'and reports the desk light');
+}
+else {
+	diag('node is not installed; the ink harness is skipped');
+}
 
 done_testing();

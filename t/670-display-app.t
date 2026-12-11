@@ -71,7 +71,7 @@ like($city->{'thumb'}, qr{/cityscapes-01-hong-kong\.thumb\.jpg$}, 'with a thumbn
 
 # --- the house catalog ------------------------------------------------------
 my $house = [
-	{ uuid => 'abc12345', f => '/media/Pictures/autumn.jpg', app => 'gallery', server_time => '7' },
+	{ uuid => 'abc12345', f => '/media/Pictures/autumn.jpg', app => 'gallery', server_time => '7', tone => 'dark' },
 	{ uuid => 'nofile99', f => '' },
 ];
 &subs::setting_setter({ app => 'marker', setting => 'backgrounds', value => encode_json($house) });
@@ -112,6 +112,7 @@ is($pick->{'kind'}, 'landscape', 'a landscape resolves to its still');
 like($pick->{'url'}, qr{^/images/screensavers/landscapes/01-wilderness\.jpg$},
 	'with a static URL backgroundprinter can draw');
 is($pick->{'file'}, '01-wilderness.jpg', 'and the file name is carried');
+is($pick->{'tone'}, 'light', 'the still pick carries its tone for the painter');
 
 &subs::setting_setter({ app => 'misc', setting => 'wallpaper', value => 'house:abc12345', device => $ME });
 $pick = &subs::wallpaper_pick($ME);
@@ -119,6 +120,7 @@ is($pick->{'kind'}, 'house', 'a house pick resolves to the catalog entry');
 is($pick->{'house'}->{'uuid'}, 'abc12345', 'the entry is the one stored');
 like($pick->{'house'}->{'url'}, qr{^/file_open\?file=},
 	'and backgroundprinter gets a /file_open URL');
+is($pick->{'tone'}, 'dark', 'a house pick carries the entry tone when it has one');
 
 &subs::setting_setter({ app => 'misc', setting => 'wallpaper', value => 'shuffle', device => $ME });
 $pick = &subs::wallpaper_pick($ME);
@@ -240,6 +242,12 @@ unlike($misc6, qr/\$wallpaper_setting ne 'shuffle'/,
 my $timeshift_js = read_file("$repo/public/js/manager/manager/07_timeshift.js");
 like($timeshift_js, qr/Object\.assign\(\{\}, response\['__specs'\] \|\| \{\}, respons\['__specs'\]\)/,
 	'the nothing-new answer merges into the last specs so a missing picture is not wiped');
+like($timeshift_js, qr/var short_wallpaper = respons\['__specs'\]\['wallpaper'\]/,
+	'the nothing-new pick is read before the slide repaints');
+like($timeshift_js, qr/response\.appts\['__specs'\]\['wallpaper'\] = short_wallpaper/,
+	'and written into the payload a timeline pan redraws from, so the old shuffle picture cannot return');
+like($timeshift_js, qr/appts\['__specs'\]\['wallpaper'\] = short_wallpaper/,
+	'including the live appts the graphicalize slide paints');
 like($timeshift_js, qr/backgroundPrinter\(response, response\)/,
 	'the nothing-new pass repaints the fresh pick instead of waiting for a full pass');
 my $wallpaper_js = read_file("$repo/public/js/manager/display/02_wallpaper.js");
@@ -247,7 +255,13 @@ like($wallpaper_js, qr/displayWallpaperHold/, 'a pressed pick is held against an
 like($wallpaper_js, qr/response\.appts\['__specs'\]\['wallpaper'\] = pick/,
 	'the optimistic pick is written into the live payload the timeline pan redraws from');
 like($wallpaper_js, qr/displayWallpaperOpenSelected/, 'the selected picture opens its group');
+like($wallpaper_js, qr/tone: landscapes\[i\]\.tone/, 'a local landscape pick carries the catalog tone');
+like($wallpaper_js, qr/tone: picked\.tone/, 'and a local shuffle pick carries its tone');
 like($printer, qr/displayWallpaperHold/, 'the painter prefers the held pick');
+like($printer, qr/function backgroundToneApply/, 'the painter publishes the backdrop tone');
+like($printer, qr/function backgroundToneProbe/, 'and samples a picture that names none');
+like($printer, qr/jawnosWallpaperTone/, 'the tone is readable by the printers');
+like($printer, qr/tone: wallpaper\['tone'\]/, 'a landscape pick keeps its tone');
 
 # --- a theme carries a wallpaper, and the page can choose the shuffle wait ---
 is(&subs::theme_safe_wallpaper('landscape:aurora-dark.svg'), 'landscape:aurora-dark.svg',

@@ -156,6 +156,33 @@ function jawnosPrinterHalo() {
 	}
 	return undefined;
 }
+// The backdrop's own light/dark tone, published by backgroundprinter.js when it
+// paints a picture or clears back to the theme's paint. '' means it is not known
+// yet; the theme then answers, as it always did.
+function jawnosBackgroundTone() {
+	if (typeof window !== 'undefined' && (window.jawnosWallpaperTone === 'light' || window.jawnosWallpaperTone === 'dark')) {
+		return window.jawnosWallpaperTone;
+	}
+	return '';
+}
+// Whether the desk behind the canvas is dark: a picture's own tone wins over the
+// theme's, so canvas text and guides take the face that reads on the picture
+// rather than the scheme's. A plain/fallback backdrop clears the tone.
+function jawnosDeskDark() {
+	var tone = jawnosBackgroundTone();
+	if (tone === 'dark') { return true; }
+	if (tone === 'light') { return false; }
+	return (typeof jawnosTextureDark == 'function') ? jawnosTextureDark() : false;
+}
+// Ink for canvas text drawn on the desk: a picture's tone picks black or a soft
+// white so the theme's face cannot vanish on a photo of the other tone; with no
+// picture (or an unknown tone) the themed ink is the answer.
+function jawnosPrinterInk() {
+	var tone = jawnosBackgroundTone();
+	if (tone === 'light') { return '#000000'; }
+	if (tone === 'dark') { return '#f0f4f8'; }
+	return jawnosInk();
+}
 function jawnosRgbToHsl(r, g, b) {
 	r /= 255; g /= 255; b /= 255;
 	var max = Math.max(r, g, b), min = Math.min(r, g, b);
