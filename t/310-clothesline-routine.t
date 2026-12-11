@@ -976,6 +976,7 @@ like($appointment, qr/\$cadence = 30/,
 	'the cadence reaches a month');
 like($appointment, qr/sub clothesline_current_place/, 'the ground the person is on decides which days are read');
 like($appointment, qr/sub clothesline_place_history/, 'a place away is learned from all its visits, however far back');
+like($appointment, qr/clothesline_canonical_sessions\(\\\@sessions/, 'the canonical vote is over completed days only');
 my @history_manual = ($appointment =~ /coalesce\(source,''?\) in \('press','nfc','manual'\)/g);
 is(scalar @history_manual, 2, 'both history reads count a model or option picked by hand');
 my @origin_manual = ($appointment =~ /\$origin ne 'press' && \$origin ne 'nfc' && \$origin ne 'manual'/g);
@@ -1395,6 +1396,30 @@ my $day_scan = subs::clothesline_routine_scan(\@day_shift, JawnOSTest::ts(2026, 
 	window_days => 60, session_days => 14);
 is($day_scan->{'start_app'}, 'day1', 'the day-shift week keeps the day-shift opener');
 is($day_scan->{'profile'}{'start_app'}, 'day1', 'and its own shape');
+
+# A rare shape's canonical day is a completed one. Today's partial session is
+# not a day to learn from: when the selected shape has no completed day in the
+# recent window, the line leads with another shape's completed day instead of
+# emptying the head as today's own steps are taken.
+my $today_start = JawnOSTest::ts(2026, 12, 11, 5, 0);
+my $usual_day = { start => JawnOSTest::ts(2026, 12, 1, 11, 0), profile => 1, seq => [qw(day1)], times => [] };
+my $today_rare = { start => $today_start, profile => 3, seq => [qw(wake_up pee water coffee)], times => [] };
+my $rare_day = { start => JawnOSTest::ts(2026, 11, 15, 9, 0), profile => 3, seq => [qw(rare1)], times => [] };
+my $chosen = subs::clothesline_canonical_sessions([ $usual_day, $today_rare ], 3, $today_start, 0);
+is_deeply([ map { $_->{'start'} } @{$chosen} ], [ $usual_day->{'start'} ],
+	'a rare shape with no completed day in the window does not learn from today');
+$chosen = subs::clothesline_canonical_sessions([ $rare_day, $today_rare, $usual_day ], 3, $today_start, 0);
+is_deeply([ map { $_->{'start'} } @{$chosen} ], [ $rare_day->{'start'} ],
+	'its own completed day wins over another shape');
+$chosen = subs::clothesline_canonical_sessions([ $today_rare ], 3, $today_start, 0);
+is_deeply([ map { $_->{'start'} } @{$chosen} ], [ $today_start ],
+	'with no completed day at all, the day under way is kept');
+$chosen = subs::clothesline_canonical_sessions([ $usual_day, $today_rare ], 3, $today_start, 1);
+is_deeply([ map { $_->{'start'} } @{$chosen} ], [ $today_start ],
+	'a resting day is completed, so its session stays in the vote');
+$chosen = subs::clothesline_canonical_sessions([ $today_rare ], 3, undef, 0);
+is_deeply([ map { $_->{'start'} } @{$chosen} ], [ $today_start ],
+	'without a learned day start the sessions are left alone');
 
 # --- a skipped wave does not hold the day back ------------------------------
 # The same step opens the morning and the midday; only the midday one was

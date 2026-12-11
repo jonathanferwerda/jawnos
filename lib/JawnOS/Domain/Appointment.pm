@@ -2419,13 +2419,13 @@ sub clothesline_routine_scan {
 
 	# The shape the person is living now is the one the most recent rest belongs
 	# to, not the calendar's: the canonical day, its opener and its pauses are
-	# that shape's own. A shape still being learned keeps its own day rather than
-	# borrowing another's.
+	# that shape's own. The canonical day is a completed one: the day under way is
+	# still being written, and a rare shape can be the only session the recent
+	# window holds - its own partial day then became the canonical and the head
+	# emptied as it was taken. clothesline_canonical_sessions leaves today out of
+	# the vote and falls back to the day the other shapes have.
 	my $selected = ($model && ref $model->{'profile'} eq 'HASH') ? $model->{'profile'} : undef;
-	if ($selected) {
-		my @mine = grep { ref $_ eq 'HASH' && defined $_->{'profile'} && $_->{'profile'} eq $selected->{'id'} } @sessions;
-		@sessions = @mine if @mine;
-	}
+	@sessions = @{ &clothesline_canonical_sessions(\@sessions, ($selected ? $selected->{'id'} : undef), $day_start, $resting) };
 	# the app that opens the routine most often: the line starts there, so a
 	# call or the weather checked before the first step is not made its head
 	my $start_app = &clothesline_sequence_start_app(\@sessions);
@@ -2550,6 +2550,28 @@ sub clothesline_sequence_start_app {
 		if ($count{$name} > $best) { ($app, $best) = ($name, $count{$name}); }
 	}
 	return $app;
+}
+
+# The sessions a canonical day may be learned from. The day under way is not a
+# completed day: a rare shape can be the only session the recent window holds,
+# and then its own partial day became the canonical and the head emptied as it
+# was taken. Leave today out of the vote; when the selected shape has no
+# completed day in the window, lead with the day the other shapes have. Only
+# with no completed session at all does the day under way remain.
+sub clothesline_canonical_sessions {
+	my ($sessions, $selected_id, $day_start, $resting) = @_;
+	$sessions = [] unless ref $sessions eq 'ARRAY';
+	my @all = grep { ref $_ eq 'HASH' } @{$sessions};
+	my @completed = (!$resting && defined $day_start)
+		? grep { !defined $_->{'start'} || $_->{'start'} < $day_start } @all
+		: @all;
+	my @chosen;
+	if (defined $selected_id) {
+		@chosen = grep { defined $_->{'profile'} && $_->{'profile'} eq $selected_id } @completed;
+	}
+	@chosen = @completed unless @chosen;
+	@chosen = @all unless @chosen;
+	return \@chosen;
 }
 
 # The most common recent day: the session whose sequence is most like all the

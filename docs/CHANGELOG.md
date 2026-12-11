@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5345 - clothesline: don't learn the day under way as the canonical day
 - v0.1.5344 - Coding agent: semantic search, land by default, and a 500-turn cap
 - v0.1.5343 - clothesline: learn a model or option picked by hand
 - v0.1.5342 - thejawn companion: sit below the bars and menus
