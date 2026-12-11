@@ -406,6 +406,37 @@ subs::silence_release_clear(['u-lag']);
 is(scalar(keys %{ subs::silence_released_read() }), 0,
 	'a start from the peer lifts the suppression (a navigation reopen)');
 
+# The signed relay is not the only way a release arrives: the shared house row
+# names the owners it released too. A machine whose own copy of the stop is
+# still lagging - and which missed the broadcast, as a peer that refuses it
+# does - must not re-engage from the stale open row.
+reset_all();
+@QUERY_SETTINGS = ({ app => 'mirror', setting => 'silence', value => 'checked' });
+@QUERY_APPOINTMENTS = ({ uuid => 'u-row-release', app => 'mirror', timestamp => subs::rightNow() - 1000 });
+$STORE{'__president|silence_state|all'} = encode_json({
+	active => 0, owners => [], apps => {}, house => 0, since => 0,
+	released => ['u-row-release'],
+});
+$subs::silence_tick_at = 0;
+subs::silence_tick();
+my $row_state = state_hash() || {};
+is(($row_state->{active} || 0), 0, 'a house row that released the owner does not re-engage silence');
+is_deeply($row_state->{owners} || [], [], 'and the lagging open row is not an owner');
+
+# An active house row names the owners it is holding: its released list is the
+# history of an earlier stop, not a second release, so the live session stays.
+reset_all();
+@QUERY_SETTINGS = ({ app => 'mirror', setting => 'silence', value => 'checked' });
+@QUERY_APPOINTMENTS = ({ uuid => 'u-live', app => 'mirror', timestamp => subs::rightNow() - 1000 });
+$STORE{'__president|silence_state|all'} = encode_json({
+	active => 1, owners => ['u-live'], apps => { 'u-live' => 'mirror' }, house => 0,
+	since => subs::rightNow() - 1000, released => ['u-live'],
+});
+$subs::silence_tick_at = 0;
+subs::silence_tick();
+is((state_hash()->{active} || 0), 1, 'an active row keeps a live owner even when its released list names it');
+is_deeply(state_hash()->{owners}, ['u-live'], 'and the open session stays the owner');
+
 # A mixer that refuses the restore must not lose the record of what to put
 # back: the snapshot stays and the next alarm pass tries again.
 reset_all();

@@ -1002,6 +1002,17 @@ sub silence_tick {
 	my %live_owner = map { ($_->{'uuid'} // '') => 1 } grep { ref $_ eq 'HASH' } @{$open};
 	my $level_rows = &sound_profile_rows();
 	my $released_notes = &silence_released_read();
+	my $state = &silence_state();
+	# A release reaches this machine two ways: the signed relay writes a local
+	# note, and the shared house row names the same owners. The row is what a
+	# machine that missed the relay - a peer that refuses the broadcast, a lost
+	# message - still receives, so honour it too. Only an inactive row is a
+	# release; an active one names the owners it is holding, and its released
+	# list is the history of an earlier stop.
+	my %state_released;
+	if (!$state->{'active'} && ref $state->{'released'} eq 'ARRAY') {
+		$state_released{$_} = 1 for grep { defined $_ && length $_ } @{ $state->{'released'} };
+	}
 	my %open_all;
 	foreach my $row ( @{$open} ) {
 		next unless ref $row eq 'HASH';
@@ -1012,6 +1023,7 @@ sub silence_tick {
 		# A verified peer has already stopped this owner: the row here is the
 		# lagging copy, so it must not read as a fresh start.
 		next if ($released_notes->{$uuid} // 0) > $now;
+		next if $state_released{$uuid};
 		# Only Silence owns the house here. Mute and Quiet are applied by the
 		# sound paths themselves, and a legacy Silence box reads as Silence.
 		my $app = $row->{'app'} // '';
@@ -1037,7 +1049,6 @@ sub silence_tick {
 	# release covers the level until this machine's own setting catches up.
 	my $house_silence = (&sound_house_setting_level() eq 'silence') ? 1 : 0;
 	$house_silence = 0 if ($released_notes->{'__house__'} // 0) > $now;
-	my $state = &silence_state();
 	if (@owners || $house_silence) {
 		my %current = map { $_ => 1 } @{ $state->{'owners'} || [] };
 		my $same = $state->{'active'} ? 1 : 0;
