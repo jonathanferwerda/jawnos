@@ -390,6 +390,28 @@ sub hang_to_dry {
 				next_wave => ($anticipatory->{'next_wave'} ? 1 : 0));
 			$anticipated = &clothesline_anticipatory_habits($anticipation->{'list'} || [], $daily, rhythms_only => 1);
 			$head_wave = $anticipation->{'current_wave'};
+			# The line leads with the step the person is most likely to press next.
+			# The transitions of their own recent days re-rank the head, and a learned
+			# habit or a pill from the alphabetical rest is promoted when it is the
+			# likelier next step. The rest of the routine keeps its order.
+			my $pool = &clothesline_anticipatory_habits($anticipation->{'list'} || [], $daily);
+			my %pool_seen = map { $_->{'app'} => 1 } grep { ref $_ eq 'HASH' && defined $_->{'app'} } @{$pool};
+			foreach my $item ( @{$returner} ) {
+				next unless ref $item eq 'HASH' && defined $item->{'app'} && length $item->{'app'};
+				next if $pool_seen{$item->{'app'}}++;
+				push @{$pool}, { app => $item->{'app'}, wave => ($head_wave || 0) };
+			}
+			my $ranked = &clothesline_next_step_order($daily, $server_time, $pool, head => $anticipated);
+			my @leading;
+			if (@{$ranked}) {
+				my $top_n = scalar(@{$anticipated}) + 2;
+				$top_n = 8 if $top_n > 8;
+				my $last = $top_n - 1 > $#{$ranked} ? $#{$ranked} : $top_n - 1;
+				@leading = @{$ranked}[0 .. $last];
+			}
+			my %leading = map { $_->{'app'} => 1 } @leading;
+			push @leading, grep { !$leading{$_->{'app'}}++ } @{$anticipated};
+			$anticipated = \@leading;
 			# The anticipate step already sets a running step at the place the
 			# routine usually stops it. Only a session the sequence does not name at
 			# all - one started out of its order, or off its day - is put at the head

@@ -100,8 +100,27 @@ my $model = &subs::clothesline_day_segments($rows, $live, $now, %opt);
 my $scan = &subs::clothesline_routine_scan($rows, $now, live => $live, %opt);
 my $self_test = eval { &subs::clothesline_self_test($days) } || { ok => 0, days => $days, error => 'self-test' };
 my $anticipation = &subs::clothesline_sequence_anticipate($scan, $now, limit => 8);
-my $head = &subs::clothesline_anticipatory_habits(
-	(ref $anticipation->{'list'} eq 'ARRAY' ? $anticipation->{'list'} : []), $scan, rhythms_only => 1);
+# The same head the rail builds: the learned rhythms and every due habit and
+# registered app as candidates, ranked by the next-step predictor.
+my $head_order = sub {
+	my ($sc, $at, $ant) = @_;
+	my $base = ref $ant->{'list'} eq 'ARRAY' ? $ant->{'list'} : [];
+	my $rhythms = &subs::clothesline_anticipatory_habits($base, $sc, rhythms_only => 1);
+	my $pool = &subs::clothesline_anticipatory_habits($base, $sc);
+	my %seen = map { $_->{'app'} => 1 } grep { ref $_ eq 'HASH' && defined $_->{'app'} } @{$pool};
+	foreach my $app ( sort keys %{ $sc->{'apps'} || {} } ) {
+		my $r = $sc->{'apps'}{$app};
+		next unless ref $r eq 'HASH' && $r->{'due'};
+		next unless defined $r->{'hour'} && $r->{'hour'} =~ /^\d+$/;
+		next if $seen{$app}++;
+		next if &subs::clothesline_app_off_line($app);
+		push @{$pool}, { app => $app, wave => ($ant->{'current_wave'} || 0) };
+	}
+	my $ranked = &subs::clothesline_next_step_order($sc, $at, $pool, head => $rhythms);
+	my $top = @{$ranked} > 8 ? 8 : scalar @{$ranked};
+	return $top ? [ @{$ranked}[0 .. $top - 1] ] : [];
+};
+my $head = $head_order->($scan, $now, $anticipation);
 
 # One block per day in the requested window. The segment's own day is the local
 # day its wake opened, so a night that ends this morning belongs to today.
@@ -406,8 +425,7 @@ if ($replay) {
 			my @past = grep { ref $_ eq 'HASH' && defined $_->{'timestamp'} && $_->{'timestamp'} =~ /^\d+$/ && $_->{'timestamp'} <= $t } @{$rows};
 			my $scan = &subs::clothesline_routine_scan(\@past, $t, live => $live, %opt);
 			my $ant = &subs::clothesline_sequence_anticipate($scan, $t, limit => 8, next_wave => $next_wave);
-			$ant->{'list'} = &subs::clothesline_anticipatory_habits(
-				(ref $ant->{'list'} eq 'ARRAY' ? $ant->{'list'} : []), $scan, rhythms_only => 1);
+			$ant->{'list'} = $head_order->($scan, $t, $ant);
 			my $canon = &subs::clothesline_sequence_canonical($scan->{'sessions'}, $scan->{'start_app'});
 			my $day_start = (ref $scan->{'day'} eq 'HASH' && defined $scan->{'day'}{'start'}) ? $scan->{'day'}{'start'}
 				: (ref $scan->{'current'} eq 'HASH' && defined $scan->{'current'}{'start'}) ? $scan->{'current'}{'start'} : undef;

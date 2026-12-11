@@ -2659,6 +2659,63 @@ sub clothesline_sequence_canonical {
 	return { seq => $full[$best_idx], times => $full_times[$best_idx], waves => $full_waves[$best_idx] };
 }
 
+# The step the person is most likely to press next, from the transitions of
+# their own recent days. The candidates are the steps the rail can offer - the
+# learned head, the habits, and the alphabetical tail. A first-order Markov
+# model over the completed sessions scores each candidate after the last step;
+# the global frequency and the canonical head order break the ties. The answer
+# is the candidate list in the order the head should show, the predicted next
+# step first. A candidate with no transition still keeps its head place through
+# the prior, so a quiet history falls back to the learned order.
+sub clothesline_next_step_order {
+	my ($scan, $now, $candidates, %opt) = @_;
+	$scan = {} unless ref $scan eq 'HASH';
+	$candidates = [] unless ref $candidates eq 'ARRAY';
+	my %seen;
+	my @cands = grep { ref $_ eq 'HASH' && defined $_->{'app'} && length $_->{'app'} && !$seen{$_->{'app'}}++ } @{$candidates};
+	return [] unless @cands;
+	my $head = ref $opt{'head'} eq 'ARRAY' ? $opt{'head'} : [];
+	my %prior;
+	my $n = scalar grep { ref $_ eq 'HASH' && defined $_->{'app'} } @{$head};
+	my $rank = 0;
+	foreach my $h ( @{$head} ) {
+		next unless ref $h eq 'HASH' && defined $h->{'app'};
+		$prior{$h->{'app'}} = $n ? ($n - ++$rank + 1) / $n : 0.05;
+	}
+	my (%trans, %from, %global);
+	my $gtotal = 0;
+	foreach my $s ( @{ $scan->{'sessions'} || [] } ) {
+		my @seq = @{ $s->{'seq'} || [] };
+		for my $i ( 0 .. $#seq - 1 ) {
+			my $a = $seq[$i];
+			my $b = $seq[$i+1];
+			next unless defined $a && defined $b;
+			$trans{$a}{$b}++;
+			$from{$a}++;
+			$global{$b}++;
+			$gtotal++;
+		}
+	}
+	my $last = (ref $scan->{'last'} eq 'HASH' && defined $scan->{'last'}{'app'}) ? $scan->{'last'}{'app'} : undef;
+	my @scored;
+	foreach my $c ( @cands ) {
+		my $app = $c->{'app'};
+		my $m = (defined $last && $from{$last}) ? (($trans{$last}{$app} || 0) / $from{$last}) : 0;
+		my $g = $gtotal ? (($global{$app} || 0) / $gtotal) : 0;
+		my $p = defined $prior{$app} ? $prior{$app} : 0.05;
+		push @scored, {
+			app => $app,
+			wave => (defined $c->{'wave'} ? $c->{'wave'} : 0),
+			score => 3 * $m + 0.5 * $g + 0.2 * $p,
+		};
+	}
+	return [ sort {
+		$b->{'score'} <=> $a->{'score'}
+		|| (defined $prior{$a->{'app'}} ? $prior{$a->{'app'}} : 0.05) <=> (defined $prior{$b->{'app'}} ? $prior{$b->{'app'}} : 0.05)
+		|| $a->{'app'} cmp $b->{'app'}
+	} @scored ];
+}
+
 # The next steps of the routine, in the order the most common recent day keeps
 # them. The steps already finished today are taken out of that sequence,
 # wherever they sat in it, so a bed made before the coffee does not move the

@@ -1005,6 +1005,7 @@ like($hang, qr/clothesline_anticipation_apply/, 'the head honours the anticipato
 like($hang, qr/clothesline_schedule_renew\(\$cl, \$server_time\)/, 'an expired phrase is read again');
 like($hang, qr/clothesline_sequence_anticipate\(\$daily/, 'the rail hangs the anticipatory head');
 like($hang, qr/clothesline_anticipatory_habits\(.*rhythms_only => 1/, 'the rail adds weekly/monthly rhythms, not every daily habit');
+like($hang, qr/clothesline_next_step_order/, 'the rail ranks the head by the next-step predictor');
 like($hang, qr/clothesline_line_order/, 'the head leads and the tail is alphabetised');
 like($hang, qr/clothesline_slot_wears\(\$cl, \\\@slot\)/, 'the tail asks the app\'s own registration');
 like($hang, qr/clothesline_slot_now\(\$server_time\)/, 'the registration is read through the house-clock slot');
@@ -1440,6 +1441,29 @@ my $rail_habits = subs::clothesline_anticipatory_habits($rhythm_rows, $rhythm_sc
 my %rail_have = map { $_->{'app'} => 1 } @{$rail_habits};
 ok(!$rail_have{'daily_missed'}, 'the rail leaves the daily habits to the settings week');
 ok($rail_have{'weekly'} && $rail_have{'monthly'}, 'but keeps the weekly and monthly rhythms');
+
+# The next-step predictor leads with what followed the last step most often.
+my $predict_scan = {
+	sessions => [
+		{ seq => [qw(start a b c)], times => [] },
+		{ seq => [qw(start a b c)], times => [] },
+		{ seq => [qw(start a b d)], times => [] },
+	],
+	last => { app => 'b' },
+};
+my $predict_cands = [
+	{ app => 'a', wave => 0 }, { app => 'b', wave => 0 },
+	{ app => 'c', wave => 0 }, { app => 'd', wave => 0 },
+];
+my $predict_order = subs::clothesline_next_step_order($predict_scan, JawnOSTest::ts(2026, 11, 15, 12, 0),
+	$predict_cands, head => [ { app => 'a', wave => 0 }, { app => 'b', wave => 0 } ]);
+is($predict_order->[0]{'app'}, 'c', 'after b the next-step predictor leads with c');
+is($predict_order->[1]{'app'}, 'd', 'and the transition to d beats the head prior');
+my $no_history = subs::clothesline_next_step_order(
+	{ sessions => [], last => { app => 'none' } }, JawnOSTest::ts(2026, 11, 15, 12, 0),
+	[ { app => 'x', wave => 0 }, { app => 'y', wave => 0 } ], head => [ { app => 'x', wave => 0 } ]);
+is_deeply([ map { $_->{'app'} } @{$no_history} ], [qw(x y)],
+	'without transitions the learned head order is kept');
 
 # A rare shape's canonical day is a completed one. Today's partial session is
 # not a day to learn from: when the selected shape has no completed day in the
