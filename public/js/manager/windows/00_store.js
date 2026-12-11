@@ -626,6 +626,23 @@ function jawnosWindowsRestamp(html, from, to) {
 	return String(html).split(from).join(to);
 }
 
+// Mark a shell's root as stored before it is painted. A shell captured by this
+// build already carries the marker; one kept by an older build is marked here,
+// so the drag repair can decide from data instead of the leftover widget class.
+function jawnosWindowsShellMark(html) {
+	if (!html) { return html || ''; }
+	try {
+		if (typeof document == 'undefined' || !document.createElement) { return html; }
+		var box = document.createElement('div');
+		box.innerHTML = html;
+		var root = box.firstElementChild;
+		if (!root || !root.setAttribute) { return html; }
+		root.setAttribute('data-stored-shell', '1');
+		return root.outerHTML || html;
+	}
+	catch (e) { return html; }
+}
+
 function jawnosWindowsHasWindow(identity) {
 	if (!identity || typeof $ != 'function') { return false; }
 	var parts = identity.split('|');
@@ -692,6 +709,10 @@ function jawnosWindowsShellCapture(win) {
 	var node = null;
 	try { node = el.cloneNode(true); } catch (e) { return false; }
 	if (!node) { return false; }
+	// Mark the stored shell as the clone it is. jQuery UI's widget lives in data
+	// a clone does not carry, so the drag repair reads this marker rather than
+	// trusting the `ui-draggable` class the clone still wears.
+	if (node.setAttribute) { node.setAttribute('data-stored-shell', '1'); }
 	jawnosWindowsShellSanitize(node);
 	var html = '';
 	try { html = node.outerHTML || ''; } catch (e) { return false; }
@@ -755,7 +776,7 @@ function jawnosWindowsShellRestore(app, timestamp, v) {
 		// the server may have answered while the store was being read
 		if (jawnosWindowsHasWindow(identity)) { return; }
 		if ($('#start_menu').hasClass('lockdown')) { return; }
-		windowMaker(jawnosWindowsRestamp(row.shell, row.ts, timestamp));
+		windowMaker(jawnosWindowsShellMark(jawnosWindowsRestamp(row.shell, row.ts, timestamp)));
 		// The last run's shell is painted before the server answers. An older
 		// shell may have no strip, or an empty one: reserve it inline so the
 		// transport row does not jump while the render is on its way.

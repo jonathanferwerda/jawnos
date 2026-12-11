@@ -74,8 +74,8 @@ like($back, qr/closest\('\.navbar_buttons, \.navbar_quiet, \.window_icon_holder'
 # --- always on top is a z band above the ordinary raise counter -----------
 like($stack, qr/function jawnosWindowAlwaysOnTopApply\(\)/,
 	'there is one function for the band');
-like($stack, qr/var jawnos_always_on_top_base = 200000;/,
-	'the band starts above the ordinary z counter');
+like($stack, qr/var jawnos_always_on_top_base = jawnosWindowStackTune\('--window_always_on_top_base', 200000\);/,
+	'the band starts above the ordinary z counter, from a CSS value');
 like($stack, qr/if \(\$\(v\)\.attr\('always_on_top'\) == 'yes'\) \{ return; \}/,
 	'ordinary raises do not count the on-top band');
 like($windows, qr/if \(\$\(this\)\.attr\('always_on_top'\) == 'yes'\) \{ return; \}/,

@@ -1,3 +1,22 @@
+// Tuning lives in the stylesheet (manager.css); these two wrappers let a part
+// loaded on its own (a test harness, or a bundle from before the reader landed)
+// fall back to the value the code has always used.
+function jawnosWindowFitTune(name, fallback) {
+	return (typeof jawnosWindowTune == 'function') ? jawnosWindowTune(name, fallback) : fallback;
+}
+function jawnosWindowFitTuneText(name, fallback) {
+	return (typeof jawnosWindowTuneText == 'function') ? jawnosWindowTuneText(name, fallback) : fallback;
+}
+
+// A window painted from a stored shell is a DOM clone: the capture marks it, and
+// jQuery UI's widget lives in data a clone does not carry. The marker, not the
+// leftover `ui-draggable` class, is what says the window came from the store.
+function jawnosWindowStoredShell(win) {
+	var el = $(win)[0];
+	if (!el || !el.getAttribute) { return false; }
+	return el.getAttribute('data-stored-shell') === '1';
+}
+
 function windowMinimizer(timestamp,app) {
 	var win = $('#window_' + timestamp);
 	if (app) {
@@ -105,8 +124,9 @@ function windowHalfEdgeAt(x) {
 	if (typeof x != 'number' || !isFinite(x)) { return ''; }
 	var ww = $(window).width();
 	if (!ww) { return ''; }
-	if (x <= JAWNOS_HALF_EDGE) { return 'left'; }
-	if (x >= ww - JAWNOS_HALF_EDGE) { return 'right'; }
+	var edge = jawnosWindowFitTune('--window_half_edge', JAWNOS_HALF_EDGE);
+	if (x <= edge) { return 'left'; }
+	if (x >= ww - edge) { return 'right'; }
 	return '';
 }
 
@@ -434,12 +454,12 @@ function jawnosWindowMoveModeOff(app) {
 function windowDraggable(win) {
 	// jQuery UI keeps the live widget in jQuery data, which a clone does not
 	// carry. A window painted from a stored shell is a clone of the DOM it was
-	// copied from: it wears `ui-draggable` but has no widget, so the class alone
-	// is not proof the title bar is bound on this page. Trust the instance, and
-	// rebuild it when the class is only a leftover.
+	// copied from: it wears `ui-draggable` but has no widget. The store marks the
+	// clone (`data-stored-shell`), and that data, not the leftover class, decides
+	// whether the title bar is rebuilt; the live widget always wins.
 	var live = win.data('ui-draggable');
 	if (!live) {
-		if (win.hasClass('ui-draggable')) {
+		if (jawnosWindowStoredShell(win)) {
 			try { win.draggable('destroy'); } catch (e) {}
 			win.removeClass('ui-draggable');
 		}
@@ -551,26 +571,27 @@ function windowDraggable(win) {
 				if (halfski == 'ya') {
 
 				}
-				else if (d.y < windowTopLimit() + 10) {
+				else if (d.y < windowTopLimit() + jawnosWindowFitTune('--window_snap_top_gap', 10)) {
 					var ok = windowTopLimit();
 					var point = document.elementFromPoint(d.x, d.y) || 'null';
 					var pd = $('#' + p.target.id).closest('.wind');
 					var was = parseFloat(pd.css('top'));
-					
+
 					pd.css({ 'top': ok });
 					// only a drop that really moved up to the line snaps: a click on the
 					// title bar, or a release already at the limit, has nothing to land
-					if (Math.abs(was - ok) > 0.5 && typeof jawnosWindowEffect == 'function') {
+					if (Math.abs(was - ok) > jawnosWindowFitTune('--window_snap_min_delta', 0.5) && typeof jawnosWindowEffect == 'function') {
 						// the windows below the held one were lifted with it, so they land
 						// with it: the whole block the drag carried snaps, not just the
-						// card in the hand
-						var block = (typeof windowTiledBlockEls == 'function')
-							? windowTiledBlockEls(pd, dragGroup)
-							: [pd[0]];
+						// card in the hand. `--window_pile_snap: single` keeps the old
+						// one-card landing for a desk that wants it.
+						var block = (jawnosWindowFitTuneText('--window_pile_snap', 'block') === 'single')
+							? [pd[0]]
+							: ((typeof windowTiledBlockEls == 'function') ? windowTiledBlockEls(pd, dragGroup) : [pd[0]]);
 						$.each(block, function(i, el) { jawnosWindowEffect($(el), 'snap'); });
 					}
 				}
-				else if (now - windows[p.target.id] < 250) {
+				else if (now - windows[p.target.id] < jawnosWindowFitTune('--window_drag_click_ms', 250)) {
 					var point = document.elementFromPoint(d.x, d.y) || 'null';
 
 					var wc = $('#window_contents_' + timestamp);
@@ -592,7 +613,7 @@ function windowDraggable(win) {
 				// of the tile; a drag carrying the windows below it is a pile move, so
 				// the edge keeps its hands off it.
 				var edge = windowHalfEdgeAt(d.x) !== '';
-				var moved = dragFrom && (Math.abs(p.pageX - dragFrom.x) > 4 || Math.abs(p.pageY - dragFrom.y) > 4);
+				var moved = dragFrom && (Math.abs(p.pageX - dragFrom.x) > jawnosWindowFitTune('--window_drag_move_min', 4) || Math.abs(p.pageY - dragFrom.y) > jawnosWindowFitTune('--window_drag_move_min', 4));
 				if (!windowPhoneChecker() && moved) {
 					if (edge && !dragGroup.length) {
 						if (typeof windowTiledLeave === 'function') { windowTiledLeave(win, true); }

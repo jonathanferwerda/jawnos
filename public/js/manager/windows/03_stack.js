@@ -10,6 +10,12 @@
 // window is left lying over the others' bars, swallowing their taps. Desks place
 // windows by hand wherever they like, so none of this applies there and it is a
 // no-op.
+// The z-index bands are tuning (manager.css), read at call time. A part loaded
+// on its own (a test harness) falls back to the number the code has always used.
+function jawnosWindowStackTune(name, fallback) {
+	return (typeof jawnosWindowTune == 'function') ? jawnosWindowTune(name, fallback) : fallback;
+}
+
 function windowStacker(app, raise) {
 	if (!windowPhoneChecker()) { return; }
 	var visible = $('.wind').filter(':visible');
@@ -463,7 +469,7 @@ function windowIsFront(win) {
 // the ordinary raise counter; a very long session that ever reaches it steps the
 // band up again. Within the band the window raised last (last_top) is in front,
 // so pressing an on-top window still brings it over the other on-top windows.
-var jawnos_always_on_top_base = 200000;
+var jawnos_always_on_top_base = jawnosWindowStackTune('--window_always_on_top_base', 200000);
 function jawnosWindowAlwaysOnTopApply() {
 	var list = [];
 	$('.wind').each(function(i, el) {
@@ -484,7 +490,7 @@ function jawnosWindowAlwaysOnTopApply() {
 	var z = jawnos_always_on_top_base;
 	$.each(list, function(i, el) {
 		z++;
-		$(el).css({ 'z-index': z, '--frame_z': Math.max(2147483000, z + 3) });
+		$(el).css({ 'z-index': z, '--frame_z': Math.max(jawnosWindowStackTune('--window_frame_z_floor', 2147483000), z + 3) });
 		$(el).find('.window_contents').css({ 'z-index': z });
 		$(el).find('.top_navbar').css({ 'z-index': z + 1 });
 	});
@@ -537,7 +543,7 @@ function topLevelNow(win) {
 			// which would lift the bar over its own frame. Tracking the same base
 			// keeps the ring on top; the floor keeps it above every template's
 			// in-window z-index in the ordinary case, where it stays the huge value.
-			win.css('--frame_z', Math.max(2147483000, top_level_now + 3));
+			win.css('--frame_z', Math.max(jawnosWindowStackTune('--window_frame_z_floor', 2147483000), top_level_now + 3));
 			win.css({ 'z-index': top_level_now + 1 });
 			top_level_now = (Number(top_level_now) + 1);
 			win.attr('last_top', now);

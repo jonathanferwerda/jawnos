@@ -1692,6 +1692,25 @@ body[data-window-effects="maximum"] {
 	pointer-events: none;
 	z-index: var(--frame_z, 2147483000);
 }
+/* Window-manager tuning. These are read at runtime by jawnosWindowTune
+   (windows.js) and its part-local wrappers: a geometry, timing or z-index
+   change is a stylesheet change, applied in place, not a shell-script edit
+   that forces a reload. Each value is the number the code shipped before the
+   value had a name; keep the JS fallback in step with it. */
+:root {
+	--window_half_edge: 32px;            /* edge band that owns a half snap */
+	--window_snap_top_gap: 10px;         /* a drop within this of the top line snaps */
+	--window_snap_min_delta: 0.5px;      /* a drop must move this much to animate */
+	--window_drag_move_min: 4px;         /* pointer travel that counts as a move */
+	--window_drag_click_ms: 250ms;       /* a press shorter than this is a click */
+	--window_prefetch_wait_ms: 350ms;    /* idle gap between prefetch requests */
+	--window_prefetch_retry_ms: 600000ms;/* a refused app is not retried for this */
+	--window_emerge_header_gap: 2px;     /* contents sit this far under the title bar */
+	--window_pile_snap: block;           /* block | single: how a dropped pile lands */
+	--window_top_level_base: 100;        /* the ordinary raise counter's base */
+	--window_always_on_top_base: 200000; /* the always-on-top z band's base */
+	--window_frame_z_floor: 2147483000;  /* the frame ring's z floor */
+}
 /* the title bar is one row: the icon, the name and the window controls share
    a centre line, so nothing sits high or low against the others. Flex also
    lets the name take the room the buttons leave and ellipsize a long title

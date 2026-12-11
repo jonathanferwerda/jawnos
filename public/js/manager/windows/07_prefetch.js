@@ -13,6 +13,19 @@ var JAWNOS_WINDOWS_PREFETCH_WAIT = 350;
 // A failed or refused app is not asked again for this long; the view poll keeps
 // calling in, so a new appointment is still reached.
 var JAWNOS_WINDOWS_PREFETCH_RETRY = 600000;
+
+// The live values are tuning (manager.css), read at call time; the constants
+// above are the fallbacks a page or harness without the variables keeps.
+function jawnosWindowsPrefetchWait() {
+	return (typeof jawnosWindowTune == 'function')
+		? jawnosWindowTune('--window_prefetch_wait_ms', JAWNOS_WINDOWS_PREFETCH_WAIT)
+		: JAWNOS_WINDOWS_PREFETCH_WAIT;
+}
+function jawnosWindowsPrefetchRetry() {
+	return (typeof jawnosWindowTune == 'function')
+		? jawnosWindowTune('--window_prefetch_retry_ms', JAWNOS_WINDOWS_PREFETCH_RETRY)
+		: JAWNOS_WINDOWS_PREFETCH_RETRY;
+}
 var jawnosWindowsPrefetchTimer = null;
 var jawnosWindowsPrefetchBusy = false;
 var jawnosWindowsPrefetchTried = {};
@@ -61,7 +74,7 @@ function jawnosWindowsPrefetchEligible(app) {
 	if (!stale && held && held.header !== undefined) { return false; }
 	if (typeof jawnosWindowsHasWindow == 'function' && jawnosWindowsHasWindow(jawnosWindowsIdentity(app, {}))) { return false; }
 	var tried = jawnosWindowsPrefetchTried[app] || 0;
-	if (tried && Date.now() - tried < JAWNOS_WINDOWS_PREFETCH_RETRY) { return false; }
+	if (tried && Date.now() - tried < jawnosWindowsPrefetchRetry()) { return false; }
 	return true;
 }
 
@@ -186,7 +199,7 @@ function jawnosWindowsPrefetchNext() {
 	jawnosWindowsPrefetchTimer = setTimeout(function () {
 		jawnosWindowsPrefetchTimer = null;
 		jawnosWindowsPrefetchStart();
-	}, JAWNOS_WINDOWS_PREFETCH_WAIT);
+	}, jawnosWindowsPrefetchWait());
 }
 
 // The Misc switch lands here through 00_store.js. Off drops the parsed pictures

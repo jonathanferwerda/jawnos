@@ -65,7 +65,39 @@ var config_appt_containers = {
 	'store_list': 'store_setting_lister',
 	'tunnel_list': 'tunnel_lister'
 }
-var top_level_now = 100;
+
+// ---------------------------------------------------------------- tuning
+//
+// The window manager's geometry, offsets, thresholds and z-index bands are
+// read from the stylesheet (manager.css :root), not hardcoded in a tuning
+// branch here. The number passed as the fallback is the value the code used
+// before the value had a name, so a bare page, a test harness and a browser
+// with no variable all keep the same behaviour. A tuning change is then a CSS
+// edit applied in place, not a script edit that forces a reload.
+function jawnosWindowTune(name, fallback) {
+	try {
+		if (typeof getComputedStyle != 'function') { return fallback; }
+		var root = (typeof document != 'undefined' && document) ? document.documentElement : null;
+		if (!root) { return fallback; }
+		var value = parseFloat(getComputedStyle(root).getPropertyValue(name));
+		return isFinite(value) ? value : fallback;
+	}
+	catch (e) { return fallback; }
+}
+
+// A word-valued dial (a behaviour mode, not a measurement), read the same way.
+function jawnosWindowTuneText(name, fallback) {
+	try {
+		if (typeof getComputedStyle != 'function') { return fallback; }
+		var root = (typeof document != 'undefined' && document) ? document.documentElement : null;
+		if (!root) { return fallback; }
+		var text = String(getComputedStyle(root).getPropertyValue(name) || '').replace(/^\s+|\s+$/g, '');
+		return text || fallback;
+	}
+	catch (e) { return fallback; }
+}
+
+var top_level_now = jawnosWindowTune('--window_top_level_base', 100);
 var winLine = 0;
 var fullXCount = 0;
 var fullYCount = 0;

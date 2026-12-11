@@ -2080,8 +2080,11 @@ function jawnosEmergePreviewWindowFit(node) {
 	var contents = null;
 	try { contents = node.querySelectorAll('.window_contents'); } catch (e) { contents = null; }
 	if (!contents) { return node; }
+	// the gap under the title bar is a tuning value (manager.css), not a literal:
+	// a stylesheet change moves the header without a script edit or a reload
+	var gap = jawnosWindowEmergeCssNumber('--window_emerge_header_gap', 2);
 	for (var i = 0; i < contents.length; i++) {
-		try { contents[i].style.setProperty('padding-top', 'calc(var(--navbar_h, 36px) - 2px)'); }
+		try { contents[i].style.setProperty('padding-top', 'calc(var(--navbar_h, 36px) - ' + gap + 'px)'); }
 		catch (e) {}
 	}
 	return node;
