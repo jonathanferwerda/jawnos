@@ -649,16 +649,16 @@ function thejawnCompanionVisualViewport() {
 }
 
 function thejawnCompanionGlass(el) {
-	var bar = (typeof jawnosTaskbarHeight == 'function') ? jawnosTaskbarHeight() : 0;
-	var limit = (typeof panelTopLimit == 'function') ? panelTopLimit() : 0;
+	/* He is a desktop character, not a floating panel: the glass is the whole
+	   visual viewport, so he can be dragged to either edge of the screen. */
 	var view = thejawnCompanionVisualViewport();
 	return {
 		w: el.outerWidth() || 72,
 		h: el.outerHeight() || 86,
 		vw: view.w,
 		vh: view.h,
-		limit: limit,
-		bar: bar
+		limit: 0,
+		bar: 0
 	};
 }
 
@@ -1944,18 +1944,9 @@ function thejawnCompanionAnnoy(el) {
 	thejawnCompanionJitter = 0;
 	thejawnCompanionShakeInside = false;
 	thejawnCompanionSetFaceMood(el, 'annoyed');
-	/* A short shake of the whole companion, so the anger reads even at the
-	   smallest size; the class removes itself and reduced motion skips it. */
-	el.addClass('thejawn_companion_angry');
-	setTimeout(function () { el.removeClass('thejawn_companion_angry'); }, 620);
-	if (typeof thejawnBubbleShowLocal == 'function') {
-		var bubble = thejawnBubbleEl();
-		if (!bubble.length || bubble.is('[hidden]')) {
-			var line = (typeof jawnosT == 'function') ? jawnosT('Hey — easy with the pointer.') : 'Hey — easy with the pointer.';
-			thejawnBubbleShowLocal(line);
-			setTimeout(function () { if (!thejawnBubbleShownId) { thejawnBubbleHide(); } }, 2200);
-		}
-	}
+	/* The pointer reaction is his face only: no shake and no bubble. A quick
+	   mouse pass used to shove him and pop a line, which read as avoiding the
+	   pointer; the bubble belongs to a click. */
 	clearTimeout(thejawnCompanionAnnoyTimer);
 	thejawnCompanionAnnoyTimer = setTimeout(function () {
 		thejawnCompanionAnnoyedUntil = 0;
@@ -1969,6 +1960,8 @@ function thejawnCompanionAnnoy(el) {
 function thejawnCompanionTrackPointer(e) {
 	var el = thejawnCompanionEl();
 	if (!el.length || !el[0] || el[0].style.display === 'none') { return; }
+	/* A drag is the person moving him, not the pointer bothering him. */
+	if (el.hasClass('thejawn_companion_dragging')) { return; }
 	var x = thejawnCompanionNum(e && e.clientX, 0);
 	var y = thejawnCompanionNum(e && e.clientY, 0);
 	thejawnCompanionActivityBump(x, y);

@@ -167,17 +167,6 @@
 		display: block; width: 100%; height: 100%; pointer-events: none;
 		filter: drop-shadow(0 5px 8px rgba(0,0,0,.28));
 	}
-	/* A quick shake when the pointer will not leave him alone; the face itself
-	   goes annoyed in persona_face.js. Reduced motion keeps the face, no shake. */
-	@keyframes thejawn_companion_shake {
-		0%, 100% { transform: translate(0, 0) rotate(0); }
-		25% { transform: translate(-2px, 0) rotate(-2.5deg); }
-		75% { transform: translate(2px, 0) rotate(2.5deg); }
-	}
-	#thejawn_companion.thejawn_companion_angry { animation: thejawn_companion_shake .16s ease-in-out 3; }
-	@media (prefers-reduced-motion: reduce) {
-		#thejawn_companion.thejawn_companion_angry { animation: none; }
-	}
 	/* His speech bubble: the unprompted line, with quick replies. It rides
 	   beside the face when it can, otherwise above or below, and never starts
 	   a drag. */

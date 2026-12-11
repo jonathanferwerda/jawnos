@@ -128,7 +128,12 @@ like($record_area, qr/if \(clear\) \{[\s\S]*thejawnCompanionRememberArea/, 'a dr
 like($companion, qr/var manualHold = !!plan\.manual;/, 'a person\'s drop holds over the soft preference');
 like($companion, qr/state\.opts\.gaze/, 'the pointer aim reaches the face rig');
 like($companion, qr/'annoyed'/, 'a rapid shake lifts him to annoyed');
-like($companion, qr/thejawn_companion_angry/, 'the anger also shakes the companion');
+like($companion, qr/thejawnCompanionSetFaceMood\(el, 'annoyed'\)/, 'a rapid shake changes his face');
+unlike($companion, qr/el\.addClass\('thejawn_companion_angry'\)/, 'but he no longer shudders away from the pointer');
+unlike($companion, qr/thejawnBubbleShowLocal\(line\)/, 'and the pointer no longer opens a bubble');
+like($companion, qr/limit: 0,\s*\n\s*bar: 0/, 'his glass is the whole viewport, top and bottom');
+like($companion, qr/hasClass\('thejawn_companion_dragging'\)\) \{ return; \}/, 'a drag stops the pointer reaction');
+unlike($manager_ep, qr/thejawn_companion_angry|thejawn_companion_shake/, 'the shake animation is gone from the shell');
 like($companion, qr/visualViewport/, 'the glass is the visual viewport, keyboard included');
 like($companion, qr/^function thejawnCompanionKeepVisible\s*\(/m, 'he steps clear of a soft keyboard');
 like($companion, qr/^function thejawnCompanionGazeIdle\s*\(/m, 'a still pointer returns his gaze to centre');
@@ -402,7 +407,8 @@ like($health_js, qr/#health_thejawn_companion/, 'the switch is wired in health.j
 like($health_js, qr/op:\s*'thejawn_companion'/, 'the switch posts its op');
 like($health_js, qr/thejawnCompanionSet\(on\)/, 'the switch moves him in this tab at once');
 like($help, qr/'Show Jawn on the desktop'/, 'the Health help topic claims the switch');
-like($help, qr/Drag him around the screen/s, 'the topic explains the drag and the click');
+like($help, qr/Drag him anywhere on the screen, right to either edge/s, 'the topic explains the full drag range and the click');
+like($help, qr/without moving or speaking/, 'the topic says a pointer sweep no longer shakes him');
 
 # ------------------------------------- audit fix: a second voice example ------
 require "$root/lib/JawnOS/Domain/TheJawn.pm";
