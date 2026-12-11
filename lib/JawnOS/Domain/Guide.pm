@@ -591,22 +591,16 @@ sub guide_resolve_action {
 		my @owners = keys %owner;
 		$action->{'app'} = $owners[0] if @owners == 1;
 	}
-	my %needs = map { $_ => 1 } qw/open_app update stop delete/;
-	my $text = $action->{'app'} || '';
-	return $action unless length $text;
-	return $action unless $needs{$a} || $a eq 'create' || $a eq 'generate';
-	# A create or remind naming a person belongs in that person's own app, not a
-	# calendar container the model guessed ("appointments", "office"). The title
-	# is the stronger signal: take the person's app when the title is their name
-	# or plainly names them inside a container appointment.
+	# A create or remind whose title is a person's name (or "their appointment")
+	# belongs in that person's own app. Both models guess the app wildly
+	# ("programming", "appointments", sometimes none), so the cleaned title is
+	# the stronger signal. This runs before the no-app return below so a title
+	# alone can supply the app.
 	if ($a eq 'create' || $a eq 'remind') {
-		my $app = $action->{'app'} // '';
-		$app = '' if ref $app;
-		my $container = ($app =~ /^(?:appointment|appointments|calendar|calendars|event|events|agenda|office|office_app)$/i) ? 1 : 0;
 		my $title = $action->{'title'} // '';
 		if (!ref $title && length $title) {
 			my $person_text = $title;
-			$person_text =~ s/\b(?:appointment|meeting|event|visit|session)\b//gi;
+			$person_text =~ s/\b(?:appointment|appointments|meeting|event|visit|session)\b//gi;
 			$person_text =~ s/^\s*(?:with|for|to|about|a|an|the)\s+//i;
 			$person_text =~ s/\s+/ /g;
 			$person_text =~ s/^\s+|\s+$//g;
@@ -615,21 +609,19 @@ sub guide_resolve_action {
 				my $target = $tr->{'target'};
 				if ($tr->{'ok'} && ref $target eq 'HASH'
 					&& ($target->{'kind'} // '') eq 'person'
-					&& defined $target->{'app'} && !ref $target->{'app'} && length $target->{'app'}) {
-					my $name_norm = &guide_name_normalize($target->{'name'} // '');
-					my $title_norm = &guide_name_normalize($title);
-					my $exact = length($name_norm) && $title_norm eq $name_norm;
-					my $named = length($name_norm) && index($title_norm, $name_norm) >= 0;
-					if ($exact || ($container && $named)) {
-						$action->{'app'} = $target->{'app'};
-						$action->{'app_uuid'} = $target->{'uuid'} if length($target->{'uuid'} // '');
-						$action->{'app_label'} = &guide_target_label($target);
-						$text = $action->{'app'};
-					}
+					&& defined $target->{'app'} && !ref $target->{'app'} && length $target->{'app'}
+					&& &guide_name_normalize($target->{'name'} // '') eq &guide_name_normalize($person_text)) {
+					$action->{'app'} = $target->{'app'};
+					$action->{'app_uuid'} = $target->{'uuid'} if length($target->{'uuid'} // '');
+					$action->{'app_label'} = &guide_target_label($target);
 				}
 			}
 		}
 	}
+	my %needs = map { $_ => 1 } qw/open_app update stop delete/;
+	my $text = $action->{'app'} || '';
+	return $action unless length $text;
+	return $action unless $needs{$a} || $a eq 'create' || $a eq 'generate';
 	my $r = &guide_resolve_target($text, kind => 'app');
 	if ($r->{'ok'}) {
 		$action->{'app'} = $r->{'target'}->{'app'};
