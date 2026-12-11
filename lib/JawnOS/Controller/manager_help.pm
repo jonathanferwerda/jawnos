@@ -1255,35 +1255,22 @@ sub action_34818 {
 	# The window in front is a hint, not the subject: a ledger write ("I sold a
 	# tablet for $275") asked while Music is open must still see the Accounting
 	# actions, or the model answers that it has no such write while the action
-	# sits one app away. Consult the question's own intent before the actions
-	# are written; the window app stays first when it is the subject.
-	my @action_apps = length $app_actions_for ? ($app_actions_for) : ();
-	my $add_action_app = sub {
-		my ($app) = @_;
-		return unless defined $app && length $app;
-		return if grep { $_ eq $app } @action_apps;
-		push @action_apps, $app;
-	};
-	if (length $question) {
-		my $intent = eval { &subs::voice_funnel_scope($question) };
-		$add_action_app->($intent->{'app'}) if ref $intent eq 'HASH' && $intent->{'ok'};
-		$add_action_app->('budget') if eval { &help::ledger_write_intent($question) };
-	}
-	if (@action_apps) {
+	# sits one app away. The same selection serves the voice, so a capability is
+	# offered in the same words on every surface; this device's target is the
+	# only extra ceiling.
+	if (length $question || length $app_actions_for) {
+		my $action_apps = &help::action_apps_for({
+			text => $question,
+			app => $app_actions_for,
+			topic_app => ($t ? ($t->{'app'} // '') : ''),
+			context_app => ($context->{'app'} // ''),
+		});
 		my $here = eval { &subs::device_setter() } || '';
 		my $allow = sub { &subs::target_device_applies($here, $_[0]{applies}) };
-		my %seen;
-		my $offered = 0;
-		foreach my $app (@action_apps) {
-			next unless length $app && !$seen{$app}++;
-			my $acts = &help::app_action_lines($app, $allow);
-			next unless length $acts;
-			$system .= $acts;
-			my $contract = &help::capability_lines($app, $allow);
-			$system .= $contract if length $contract;
-			$offered = 1;
-		}
-		$system .= "When an APP ACTIONS block is present, use only a listed \"do\" and its parameter names in \"params\". A read runs at once; a write is proposed first - call app again with \"confirmed\":1 only after the person agrees, and never say it is done before the result says so.\n" if $offered;
+		&help::append_action_lines(\$system, $action_apps, {
+			action_allow => $allow,
+			cap_allow => $allow,
+		});
 	}
 	# The player's own state, so a plain "play music" resumes instead of searching
 	# the library again. Only a Music turn reads it; the helper's eval keeps a

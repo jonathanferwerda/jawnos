@@ -239,9 +239,32 @@ sub voice_funnel_scope($text) {
 	return { ok => 0, candidates => \@c } unless $top->{'score'} >= 12;
 	my $second = @c > 1 ? $c[1]->{'score'} : 0;
 	# A near tie is exactly what the router agent is for: the deterministic
-	# matcher knows two pages are plausible, so it must not guess.
-	return { ok => 0, candidates => \@c, ambiguous => 1 }
-		if $second && ($top->{'score'} - $second) < 4;
+	# matcher knows two pages are plausible, so it must not guess. A tie between
+	# pages that name the same app is not a tie between apps ("transactions" and
+	# "budget" both mean Accounting), so the action set is still unambiguous.
+	if ($second && ($top->{'score'} - $second) < 4) {
+		my @near = grep { $_->{'score'} >= $top->{'score'} - 4 } @c;
+		my %app;
+		foreach my $cand (@near) {
+			my $t = eval { help::get($cand->{'id'}) };
+			my $app = ref $t eq 'HASH' ? ($t->{'app'} // '') : '';
+			$app{$app} = 1 if length $app;
+		}
+		if (keys %app == 1) {
+			my ($app) = keys %app;
+			my $pick = $top;
+			foreach my $cand (@near) {
+				my $t = eval { help::get($cand->{'id'}) };
+				next unless ref $t eq 'HASH' && ($t->{'app'} // '') eq $app;
+				$pick = $cand;
+				last;
+			}
+			return &voice_funnel_scope_for($pick->{'id'}, {
+				score => $top->{'score'}, why => 'match',
+			});
+		}
+		return { ok => 0, candidates => \@c, ambiguous => 1 };
+	}
 	return &voice_funnel_scope_for($top->{'id'}, {
 		score => $top->{'score'}, why => 'match',
 	});
@@ -349,47 +372,54 @@ sub voice_funnel_verbs($t, $id = undef) {
 	return \%v;
 }
 
-sub voice_funnel_prompt_block($scope, $controls = undef) {
+sub voice_funnel_prompt_block($scope, $controls = undef, $text = '') {
 	my $identity = &voice_funnel_identity_prompt();
-	return $identity unless $scope && $scope->{'ok'};
+	my $scope_ok = ref $scope eq 'HASH' && $scope->{'ok'};
 	my @lines;
-	push @lines, 'MATCHED HELP TOPIC: ' . ($scope->{'title'} // '') . ' (app: ' . ($scope->{'app'} // '') . ').';
-	push @lines, $scope->{'briefing'} if length($scope->{'briefing'} // '');
-	# The app-action bridge: the closed list of routes this turn may call. It is
-	# appended here rather than to every Guide turn, so a prompt only ever carries
-	# the actions of the app the person actually asked about. When a voice-control
-	# policy is given, only the actions that policy allows are named; a model must
-	# not be told about an action the executor will refuse.
+	if ($scope_ok) {
+		push @lines, 'MATCHED HELP TOPIC: ' . ($scope->{'title'} // '') . ' (app: ' . ($scope->{'app'} // '') . ').';
+		push @lines, $scope->{'briefing'} if length($scope->{'briefing'} // '');
+	}
+	# The app-action bridge: the same intent selection the Guide act path uses,
+	# so the voice offers the action the question asked for even when the matched
+	# topic (or the focused app) is another one. The device's controls are the only
+	# ceiling; a disallowed action is never named. A voice turn has no attached
+	# page agent, so the web-measure rows stay out, but `page` is offered when the
+	# device's apps selection allows it (the brain sends it to the open tab).
+	my $action_apps = &help::action_apps_for({
+		text => $text,
+		app => ($scope_ok ? ($scope->{'app'} // '') : ''),
+	});
 	my $allow_action = ref $controls eq 'HASH'
 		? sub { &voice_action_allowed($controls, $_[0]) }
 		: undef;
-	my $acts = eval { &help::app_action_lines($scope->{'app'} // '', $allow_action) } || '';
-	push @lines, $acts if length $acts;
-	# Tier 3: the same actions as an operator contract - what each one costs, its
-	# scope and whether it needs confirmation - plus the cross-cutting page,
-	# remote-control and web-measure capabilities. Still one app only. A voice
-	# turn has no attached window or web-measure executor, so those rows are left
-	# out of a voice prompt; remote-control is offered only when the device may
-	# command other machines.
 	my $allow_cap;
 	if (ref $controls eq 'HASH') {
 		$allow_cap = sub {
-			my ($cap) = @_;
+			my ($cap, $app) = @_;
 			my $src = $cap->{'source'} // '';
-			return 0 if $src eq 'page' || $src eq 'web_measure';
+			return 0 if $src eq 'web_measure';
+			if ($src eq 'page') {
+				return &voice_type_allowed($controls, 'apps');
+			}
 			if ($src eq 'remote_control') {
 				return (($controls->{'level'} // 'full') eq 'full' && &voice_type_allowed($controls, 'remote')) ? 1 : 0;
 			}
 			if ($src eq 'app') {
 				return &voice_action_allowed($controls, {
-					app => ($scope->{'app'} // ''), do => ($cap->{'do'} // ''), kind => ($cap->{'kind'} // 'read'),
+					app => ($app // ''), do => ($cap->{'do'} // ''), kind => ($cap->{'kind'} // 'read'),
 				});
 			}
 			return 1;
 		};
 	}
-	my $contract = eval { &help::capability_lines($scope->{'app'} // '', $allow_cap) } || '';
-	push @lines, $contract if length $contract;
+	my $action_block = '';
+	&help::append_action_lines(\$action_block, $action_apps, {
+		action_allow => $allow_action,
+		cap_allow => $allow_cap,
+	});
+	push @lines, $action_block if length $action_block;
+	return $identity unless @lines;
 	push @lines, 'Use this help as the source of truth for this app. If the request belongs to a different app, say so instead of guessing.';
 	return join("\n", @lines) . "\n" . $identity;
 }

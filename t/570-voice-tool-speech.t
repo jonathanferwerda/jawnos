@@ -271,13 +271,17 @@ local *subs::voice_funnel_router = sub { return undef };
 }
 
 # A page read is a live verb in the shared registry, but a voice turn has no
-# attached window. The voice prompt now leaves it out (and the device gate
-# refuses it), so the turn does not reach the executor at all and files as a
-# note.
+# attached window. The voice now offers the page verb when the device's apps
+# selection is on (the shared intent selection); with no attached window the
+# executor answers nothing, so the turn still leaves for the note fallback.
+# When apps is off, the device gate refuses it before the executor.
 {
 	my @replied;
 	my @executed;
 	local *subs::watch_reply = sub { push @replied, $_[1]; return 1 };
+	local *subs::voice_controls_for = sub {
+		return { level => 'full', types => { map { $_ => 1 } qw(records apps media comms house system generate remote) } };
+	};
 	local *subs::voice_funnel_scope = sub {
 		return { ok => 1, app => 'test', title => 'Test',
 			verbs => { map { $_ => 1 } qw/say ask done find open_app/ } };
@@ -292,7 +296,33 @@ local *subs::voice_funnel_router = sub { return undef };
 	my $out = &subs::voice_brain('read the page', { chip_id => 'watch-test', ts => 1766000000000 });
 	ok(!defined $out, 'a page read with no window leaves the turn');
 	is(scalar @replied, 0, 'and says nothing');
-	is(scalar @executed, 0, 'a page read is not offered to a voice turn');
+	is(scalar @executed, 1, 'a page read reaches the executor when the device allows apps');
+}
+
+# The embedded device's controls are the ceiling: the same page action is
+# refused before the executor when the device turns apps off.
+{
+	my @replied;
+	my @executed;
+	local *subs::watch_reply = sub { push @replied, $_[1]; return 1 };
+	local *subs::voice_controls_for = sub {
+		return { level => 'full', types => { map { $_ => ($_ eq 'apps' ? 0 : 1) } qw(records apps media comms house system generate remote) } };
+	};
+	local *subs::voice_funnel_scope = sub {
+		return { ok => 1, app => 'test', title => 'Test',
+			verbs => { map { $_ => 1 } qw/say ask done find open_app/ } };
+	};
+	no warnings 'redefine';
+	local *subs::evaluation_model_call_role = sub { return ('{"action":"page","do":"read"}', undef) };
+	local *Manager::remote_command_execute = sub {
+		my ($controller, $action) = @_;
+		push @executed, $action->{'action'};
+		return undef;
+	};
+	my $out = &subs::voice_brain('read the page', { chip_id => 'watch-test', ts => 1766000000000 });
+	is($out && $out->{'action'}, 'refused', 'the device ceiling refuses the page read');
+	is(scalar @executed, 0, 'and the executor is never reached');
+	like($replied[0] // '', qr/turned off for this device/, 'the refusal is spoken');
 }
 
 done_testing();

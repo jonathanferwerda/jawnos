@@ -332,8 +332,13 @@ my $ctl = do {
 	open my $cfh, '<', "$root/lib/JawnOS/Controller/manager_help.pm" or die $!;
 	<$cfh>;
 };
-like($ctl, qr/voice_funnel_resolve/, 'the local Guide uses the shared resolver');
-like($ctl, qr/capability_lines/, 'and appends the tier-3 contract');
+my $help_pl = do {
+	local $/;
+	open my $hfh, '<', "$root/perl/help.pl" or die $!;
+	<$hfh>;
+};
+like($ctl, qr/action_apps_for/, 'the local Guide uses the shared app-action selection');
+like($help_pl, qr/capability_lines/, 'and appends the tier-3 contract');
 
 
 done_testing();

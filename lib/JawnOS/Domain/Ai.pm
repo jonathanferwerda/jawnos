@@ -2664,10 +2664,11 @@ sub _voice_brain_turn {
 	$verbs->{'help'} = 1;
 	# The device's controls are a ceiling, not just a prompt hint: drop every
 	# verb the device may not use before the model is told it exists. A few
-	# verbs have no voice branch at all (page and translate_page need an
-	# attached window; schedule, discard and learn are screen-only), so they are
-	# not offered either even when the live registry carries them.
-	my %voice_unhandled = map { $_ => 1 } qw(page translate_page schedule discard learn);
+	# verbs still have no voice branch (translate_page needs the page agent;
+	# schedule, discard and learn are screen-only), so they are not offered even
+	# when the live registry carries them. `page` is offered when the device's
+	# apps selection allows it; the brain sends it to the open tab.
+	my %voice_unhandled = map { $_ => 1 } qw(translate_page schedule discard learn);
 	if (ref $controls eq 'HASH') {
 		$verbs = { map { $_ => 1 } grep { !$voice_unhandled{$_} && &subs::voice_verb_allowed($controls, $_) } keys %{$verbs} };
 	}
@@ -2693,7 +2694,7 @@ sub _voice_brain_turn {
 		&& ref $jawn_person eq 'HASH' && (($jawn_person->{'name'} // '') ne '')) {
 		$system .= 'You are speaking with ' . $jawn_person->{'name'} . ".\n";
 	}
-	$system .= &subs::voice_funnel_prompt_block($scope, $controls);
+	$system .= &subs::voice_funnel_prompt_block($scope, $controls, $text);
 	$system .= &subs::voice_conversation_prompt($meta->{'conversation'}, $text);
 	$system .= &subs::voice_lessons_prompt($scope, $text);
 	# The house gate is the voice's door: while the house is locked (or the

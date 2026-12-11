@@ -1807,7 +1807,7 @@ sub capability_lines {
 	my ($app, $allow) = @_;
 	return '' unless defined $app && length $app;
 	my @caps = @{ &capability_contract($app)->{'capabilities'} || [] };
-	@caps = grep { !$allow || $allow->($_) } @caps if ref $allow eq 'CODE';
+	@caps = grep { !$allow || $allow->($_, $app) } @caps if ref $allow eq 'CODE';
 	return '' unless @caps;
 	my @lines;
 	push @lines, 'TIER 3 - OPERATOR CONTRACT for ' . $app
@@ -1836,6 +1836,57 @@ sub capability_lines {
 	}
 	push @lines, 'A read runs at once. A capability marked confirm is only proposed until the person confirms it; never say it is done before the result says so.';
 	return join("\n", @lines) . "\n";
+}
+
+# The apps whose actions a turn may use. The window or topic the person opened
+# is a hint, not the subject: the question's own scope and a ledger-write shape
+# are added too, so the same action is reachable from the Guide, the associate
+# and the voice. The front window stays first when it is the subject.
+sub action_apps_for {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my @apps;
+	my $add = sub {
+		my ($app) = @_;
+		return unless defined $app && length $app;
+		return if grep { $_ eq $app } @apps;
+		push @apps, $app;
+	};
+	$add->($opts->{'topic_app'});
+	$add->($opts->{'context_app'});
+	$add->($opts->{'app'});
+	my $text = $opts->{'text'} // '';
+	if (length $text) {
+		my $intent = eval { &subs::voice_funnel_scope($text) };
+		$add->($intent->{'app'}) if ref $intent eq 'HASH' && $intent->{'ok'};
+		$add->('budget') if eval { &ledger_write_intent($text) };
+	}
+	return \@apps;
+}
+
+# Append the app-action and tier-3 blocks for every app the turn may use. The
+# Guide act path and the voice funnel share this so a capability is offered in
+# the same words on every surface; the caller's allow sub is the device's own
+# ceiling and nothing else is.
+sub append_action_lines {
+	my ($system, $apps, $opts) = @_;
+	return 0 unless ref $system eq 'SCALAR';
+	$opts = {} unless ref $opts eq 'HASH';
+	my $action_allow = $opts->{'action_allow'};
+	my $cap_allow = $opts->{'cap_allow'};
+	my %seen;
+	my $offered = 0;
+	foreach my $app (@{ ref $apps eq 'ARRAY' ? $apps : [] }) {
+		next unless defined $app && length $app && !$seen{$app}++;
+		my $acts = &app_action_lines($app, $action_allow);
+		next unless length $acts;
+		$$system .= $acts;
+		my $contract = &capability_lines($app, $cap_allow);
+		$$system .= $contract if length $contract;
+		$offered = 1;
+	}
+	$$system .= "When an APP ACTIONS block is present, use only a listed \"do\" and its parameter names in \"params\". A read runs at once; a write is proposed first - call app again with \"confirmed\":1 only after the person agrees, and never say it is done before the result says so.\n" if $offered;
+	return $offered;
 }
 
 # Every verb the guide may pick: the built-in ones plus the learned ones. Used
