@@ -135,9 +135,10 @@ Pillow is a pale cream cat since the redraw, so she no longer reads as a
 second Shrobbes. Strawbeery's hair is full since the follow-up pass (a wavy
 back mass and front locks over her shoulders), every data character's mouth
 is filled dark or toothed, Jawn's centrepieces (scrubs, stethoscope, tie)
-sit on x94 — the mouth's centre, a touch left of canvas centre — his torso
-outfits are clipped to the J so no panel hangs past the silhouette on
-either side (hats stay unclipped, worn on top), and the
+sit on x94 — the mouth's centre, a touch left of canvas centre — his other
+torso outfits are clipped to the J so no panel hangs past the silhouette on
+either side, while the doctor coat keeps its original unclipped dimensions
+(the fit that was always liked) and hats stay unclipped, worn on top, and the
 Health self outline is a cartoon figure whose hair, proportions, build and
 belly all answer the listed body metrics.
 
