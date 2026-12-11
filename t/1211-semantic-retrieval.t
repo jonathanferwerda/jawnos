@@ -14,6 +14,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
 use File::Temp qw(tempdir);
+use File::Slurp qw(read_file);
 use JawnOSTest;
 require './perl/gb/03_engines_and_tools.pl';
 require './perl/help.pl';
@@ -145,6 +146,15 @@ my @docs = (
 	my $two = subs::_semantic_embed(['x'], 'm');
 	ok(!$one->{'ok'} && !$two->{'ok'}, 'both calls report the failure');
 	is($calls, 1, 'the cooldown serves the second failure without another request');
+}
+
+# ---------------------------------------------------------------- the CLI
+# A model build needs the embedding helper, which lives behind the domain
+# loader; without the preload the CLI dies "Undefined subroutine".
+{
+	my $cli = read_file("$FindBin::Bin/../scripts/semantic_index.pl");
+	like($cli, qr{JawnOS/Domain/Loader\.pm}, 'the CLI loads the domain loader');
+	like($cli, qr/preload.*ai_embedding_texts/s, 'and preloads the embedding helper');
 }
 
 done_testing();

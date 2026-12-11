@@ -81,6 +81,11 @@ require "$ROOT/perl/help.pl";
 require "$ROOT/lib/JawnOS/Domain/Key.pm";
 require "$ROOT/lib/JawnOS/Domain/VoiceFunnel.pm";
 require "$ROOT/lib/JawnOS/Domain/Semantic.pm";
+# The model backend calls the AI domain's embedding helper. It lives behind the
+# domain loader, so preload it (and the helpers it calls) here; a hashed build
+# never touches Ai2.pm.
+require "$ROOT/lib/JawnOS/Domain/Loader.pm";
+subs::preload($_) for qw(ai_embedding_texts ai_key_settings settings_grabber suds_grabber note_decrypter);
 
 sub _print_json {
 	my ($value) = @_;
