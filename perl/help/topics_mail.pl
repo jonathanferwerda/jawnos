@@ -51,6 +51,7 @@ $topic{'email'} = {
 		controls => [ 'Back to the list', 'Clear the ticks', 'Folders', 'Mark the ticked letters read', 'Mark the ticked letters unread', 'Mark this folder read', 'Move the ticked letters here', 'Move the ticked letters to Trash', 'Refresh', 'Search the subject, body, sender and copies', 'Server settings', 'Sort direction', 'Sort the list by', 'Write a new email' ],
 		verified => '2026-12-07',
 		summary => 'A mail client: folders, a paged and searchable list, and the letter or the draft in the pane.',
+		aliases => [ 'messages', 'mail' ],
 		body => [
 			'Email is the mailbox\'s mail half as an app of its own: it speaks IMAP and SMTP directly, so mail arrives on the desktop, and a new message raises the dot in the start menu.',
 			'The window is laid out like a mail client. The folders - inbox, starred, drafts, sent, outbox, archive, trash and contacts - sit down the left, each carrying a count (unread for Inbox and Starred, the total for Drafts and Trash), under the address the list is showing. The chosen folder\'s messages fill the pane beside them, a page of fifty at a time; scroll to the foot and the next page loads. Letters that answer one another are one thread - followed by their message headers, so a reply stays in its thread even when the subject changes: the list shows the thread once, newest first, with a count of how many letters it holds. Each row is the time, the other party, and the subject with a line of the message under it; an unread inbox row is bold and a star marks a flagged one.',

@@ -10,7 +10,7 @@ $topic{'appointments'} = {
 		templates => [ 'templates/appointment_wrapper.html.ep', 'templates/apps/edit_app.html.ep', 'templates/apps/app_file.html.ep' ],
 		verified => '2026-12-07',
 		summary => 'The one record everything else hangs from: appointments, calendar entries, dentist visits and bookings, with their times.',
-		aliases => [ 'calendar', 'calendar entries', 'dentist', 'dentist visit', 'booking', 'schedule' ],
+		aliases => [ 'calendar', 'calendar entries', 'dentist', 'dentist visit', 'booking', 'schedule', 'appointment', 'run me through', 'lowdown', 'dentist thing' ],
 		body => [
 			'An appointment is the atom of JawnOS: a timestamped record with a type, a status, a duration and an app-specific body. Files, invoices, measurements, notes and mail are all appointments under the hood, which is why they can refer to one another.',
 			'The Guide can answer a history or visit question by voice from these records - when you last saw someone, when you first visited a place, how long the last visit lasted, and how many times - without a model.',

@@ -119,6 +119,7 @@ $topic{'translation'} = {
 		templates => [ 'templates/configure/misc_setting_list.html.ep', 'public/js/translate.js', 'public/js/manager/help.js' ],
 		verified => '2026-12-07',
 		summary => 'Translate text or the visible window on demand with the Guide\'s model.',
+		aliases => [ 'translate' ],
 		body => [
 			'JawnOS ships English plus fifteen interface languages (Mandarin, French, Spanish, German, Portuguese, Hindi, Arabic, Bengali, Russian, Japanese, Punjabi, Indonesian, Korean, Italian and Turkish). The Language selector at the top of Configure -> Misc changes the saved interface language, and the page reloads in it.',
 			'For everything else, the translation engine translates on demand: a phrase, a block of text, or the visible labels, buttons and help text of the current window. The engine offers {{live:languages}} languages, from Afrikaans and Albanian to Welsh, Xhosa, Yiddish, Yoruba and Zulu; the full list is under Configure -> Misc -> Languages the Guide can translate, and the Guide can read it back with translate_languages.',

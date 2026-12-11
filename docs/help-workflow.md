@@ -67,7 +67,10 @@ The in-app guide lives in `help.pl` (a `%topic` registry) and is served by the `
 - A topic may declare **`aliases`** - the words people use for it that its title and summary do not
   carry ("calendar" for appointments, "volume" for sound). The semantic index and the voice funnel
   read them as head words, so keep them short and in English; they are the house's own vocabulary,
-  not a second copy of the prose.
+  not a second copy of the prose. Put house slang here too ("brass" for money, "telly" for video).
+  Misspellings do not belong here: the voice funnel's bounded edit-distance fallback corrects a
+  near-miss token against the app, title and alias words, but only after exact and prefix matching
+  miss.
 - **Translation is part of a help change.** A new or renamed topic title, summary, step or paragraph must
   be written in English and left translatable; the Guide's `translate`/`translate_page` engine handles the
   rest on demand. If the change adds a core interface label, add all sixteen translations in `language.pl`

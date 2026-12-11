@@ -261,6 +261,7 @@ $topic{'music'} = {
 		controls => [ 'Theatre mode', 'Fullscreen', 'Visualization', 'Volume normalization', 'Remote audio format', 'Sync offset', 'Me audio delay', 'Crossfade', 'Gapless episodes', 'Remote delay', 'Left speaker', 'Stereo', 'Right speaker', 'Video enhancement', 'Sharpness', 'Quality', 'Frame rate', 'Remote picture', 'Which picture this machine draws for a video', 'Where a video\'s sound is played when the engine draws the picture', 'Video pedalboard', 'Apply', 'Turn this pedal on or off', 'Picture quality for this machine', 'Video status', 'Control another machine', 'Full screen on the controlled machine', 'The stream output the music plays through', 'The speaker, headphones or Bluetooth device the chosen output plays through', 'Audio effects the engine applies to a video\'s sound', 'Choose an effect to add to the audio engine', 'Add the chosen effect', 'Play or bypass this effect', 'Set this effect control', 'Remove this effect from the rack', 'Skip Intro', 'Use loop as intro', 'Forget intro', 'Skip Credits', 'Use loop as credits', 'Forget credits', 'Auto-detect', 'Detect chapters', 'Intros', 'None', 'AutoSkip', 'Prompt Skip', 'Learn this season', 'Season Learned', 'Click again to relearn', 'Subtitles', 'Existing', 'Always', 'Generate subtitles', 'Generate for', 'Season Subtitled', 'Click again to check', 'Cancel', 'Running jobs', 'Jobs', 'Jump to show' ],
 		verified => '2026-12-08',
 		summary => 'A player, a library, and the place music is organised.',
+		aliases => [ 'tunes', 'kill the music', 'bangers', 'play' ],
 		body => [
 			'Music is the player and library: artists, albums and folders, with a mute, a lock and a configuration drawer.',
 			'A folder of videos opens as one season sheet: every episode row is a tile of a single cached montage, built in the background the first time, so the library does not ask for a still frame per episode. A folder with one video keeps the ordinary still.',
@@ -330,6 +331,7 @@ $topic{'video'} = {
 		controls => [ 'Seek', 'Previous', 'Play / Pause', 'Next', 'Theatre mode', 'Shuffle', 'Repeat', 'Fullscreen', 'Subtitles', 'More tools', 'Playback speed', 'Save a snapshot' ],
 		verified => '2026-12-07',
 		summary => 'Play video from your media folders.',
+		aliases => [ 'box', 'telly', 'TV' ],
 		body => [
 			'Video plays your files in the window. Playback quality is the browser\'s (or, in the desktop app, GStreamer\'s) — the desktop app page covers the hardware-decode setup that keeps HD smooth.'
 		],

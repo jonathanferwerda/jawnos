@@ -102,6 +102,27 @@ sub voice_funnel_catalog {
 		$e->{'aliases'} = [ @{ $e->{'aliases'} || [] }, @names ];
 		$e->{'title_words'}->{ &guide_name_normalize($_) } = 1 for grep { length } @names;
 	}
+	# The words the typo fallback may correct a token toward: the app and title
+	# are head words, a declared alias is a stronger signal. Never the summary or
+	# body prose. Sorted so a capped scan is deterministic. Short words are left
+	# out - a four-letter floor keeps "pen" out of "spend" while still reaching
+	# "tsks" -> tasks.
+	foreach my $e (@out) {
+		my %fw;
+		for my $phrase ( ($e->{'app'} // ''), ($e->{'title'} // '') ) {
+			foreach my $w (split /[^\p{L}\p{N}]+/, lc($phrase // '')) {
+				next if length($w) < 4;
+				$fw{$w} = 0 unless exists $fw{$w};
+			}
+		}
+		for my $alias ( @{ $e->{'aliases'} || [] } ) {
+			foreach my $w (split /[^\p{L}\p{N}]+/, lc($alias // '')) {
+				next if length($w) < 4;
+				$fw{$w} = 1;
+			}
+		}
+		$e->{'fuzzy_words'} = [ map { [ $_, $fw{$_} ] } sort keys %fw ];
+	}
 	$CATALOG = \@out;
 	return $CATALOG;
 }
@@ -120,6 +141,74 @@ sub _voice_funnel_score_word($word, $set) {
 		return 8 if index($w, $word) == 0 || index($word, $w) == 0;
 	}
 	return 0;
+}
+
+# Optimal-string-alignment distance, bounded: true when $a is within $max
+# edits of $b (transposition counts once, as it should for "notse"/"notes").
+# Used only by the typo fallback below, so it stays out of the exact scoring.
+sub _voice_funnel_edit_close($a, $b, $max) {
+	return 0 if $max < 0;
+	my $la = length $a;
+	my $lb = length $b;
+	return 1 if $a eq $b;
+	return 0 if $la - $lb > $max || $lb - $la > $max;
+	my @prev = (0 .. $lb);
+	my @prev2;
+	for my $i (1 .. $la) {
+		my @row = ($i);
+		my $row_min = $i;
+		my $ca = substr($a, $i - 1, 1);
+		for my $j (1 .. $lb) {
+			my $cb = substr($b, $j - 1, 1);
+			my $cost = $ca eq $cb ? 0 : 1;
+			my $v = $prev[$j] + 1;
+			my $ins = $row[$j - 1] + 1;
+			$v = $ins if $ins < $v;
+			my $sub = $prev[$j - 1] + $cost;
+			$v = $sub if $sub < $v;
+			if ($i > 1 && $j > 1
+				&& $ca eq substr($b, $j - 2, 1)
+				&& substr($a, $i - 2, 1) eq $cb) {
+				my $tr = $prev2[$j - 2] + 1;
+				$v = $tr if $tr < $v;
+			}
+			$row[$j] = $v;
+			$row_min = $v if $v < $row_min;
+		}
+		return 0 if $row_min > $max;
+		@prev2 = @prev;
+		@prev = @row;
+	}
+	return $prev[$lb] <= $max ? 1 : 0;
+}
+
+# A typo fallback for one token against an entry's app/title/alias words. Both
+# words must be at least four letters, so a short name cannot match inside a
+# longer word; the budget grows to two edits only when the longer of the two is
+# at least eight. The scan stops after 64 targets so a turn stays cheap. A
+# corrected alias scores 13, a corrected title/app word 12, and a one-edit
+# correction one more, so the owning topic beats a neighbour that merely carries
+# the same word in its title. It never reaches an exact app name or alias.
+sub _voice_funnel_fuzzy_word($word, $entry) {
+	return 0 unless length($word) >= 4;
+	my $words = $entry->{'fuzzy_words'} || [];
+	my $lw = length $word;
+	my $scanned = 0;
+	my $best = 0;
+	foreach my $pair (@$words) {
+		last if $scanned++ >= 64;
+		my ($target, $is_alias) = @$pair;
+		my $lt = length $target;
+		next if $lt < 4;
+		my $long = $lw > $lt ? $lw : $lt;
+		my $limit = $long >= 8 ? 2 : 1;
+		next if $lw - $lt > $limit || $lt - $lw > $limit;
+		next unless &_voice_funnel_edit_close($word, $target, $limit);
+		my $score = $is_alias ? 13 : 12;
+		$score++ if &_voice_funnel_edit_close($word, $target, 1);
+		$best = $score if $score > $best;
+	}
+	return $best;
 }
 
 sub voice_funnel_match($text) {
@@ -169,7 +258,7 @@ sub voice_funnel_match($text) {
 		$score += 40 if length($id_phrase) && $id_phrase ne $app_phrase && $phrase->($id_phrase);
 		$score += 30 if length($title_phrase) && $title_phrase ne $app_phrase && $phrase->($title_phrase);
 		foreach my $alias ( @{ $e->{'aliases'} || [] } ) {
-			my $a = join ' ', grep { length } split /[_\s]+/, lc($alias);
+			my $a = join ' ', grep { length } split /[^\p{L}\p{N}]+/, lc($alias);
 			$score += 28 if length($a) && $phrase->($a);
 		}
 		# All the words of a short app/title still count when they are present in
@@ -189,6 +278,18 @@ sub voice_funnel_match($text) {
 			$hit = &_voice_funnel_score_word($w, $e->{'body_words'});
 			$score += $hit / 6;
 			$matched{$w} = 1 if $hit;
+			# Only when no exact or prefix match reached this topic does a
+			# near-miss spelling count, and only against the head words. A
+			# corrected alias can edge past an exact title word (12) so a typo
+			# still scopes, but it stays under a real app name (45) or alias (28)
+			# so a word the person actually said always wins.
+			if (!$matched{$w}) {
+				my $fuzzy = &_voice_funnel_fuzzy_word($w, $e);
+				if ($fuzzy) {
+					$score += $fuzzy;
+					$matched{$w} = 1;
+				}
+			}
 		}
 		next unless $score > 0;
 		push @cand, {

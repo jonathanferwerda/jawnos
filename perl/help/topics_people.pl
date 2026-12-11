@@ -99,6 +99,7 @@ $topic{'tasks'} = {
 		title => 'Tasks', category => 'apps', app => 'tasks',
 		controls => [ 'Configure', 'Delete' ],
 		summary => 'Nested checklists with colour, priority, renewal, budget and expiry.',
+		aliases => [ 'to-dos', 'chores' ],
 		verified => '2026-12-02',
 		body => [
 			'Tasks is a nested checklist. Each item carries a colour, a priority, a renewal interval and a budget, so a task can repeat on its own and keep its own tally.',
@@ -301,7 +302,7 @@ $topic{'budget'} = {
 		templates => [ 'templates/budget.html.ep', 'templates/budget_reconcile.html.ep', 'templates/budget/runway.html.ep', 'public/js/manager/budget.js' ],
 		controls => [ 'App', 'Configure', 'Movement' ],
 		summary => 'Accrual income statement and balance sheet, cash flow, runway (how long until the money runs out), available balance, account activity, trial balance, receivables, scheduled payables, the ledger and bank reconciliation.',
-		aliases => [ 'available balance', 'balance', 'runway', 'run out', 'money', 'account balance', 'spending', 'bank', 'bank account', 'chequing', 'savings', 'koho' ],
+		aliases => [ 'available balance', 'balance', 'runway', 'run out', 'money', 'account balance', 'spending', 'bank', 'bank account', 'chequing', 'savings', 'koho', 'damage', 'brass', 'skint', 'spent', 'cost', 'bill' ],
 		body => [
 			'Accounting turns your transaction history into the statements a business reads: an income statement, a balance sheet, a cash flow statement, account activity, receivables, payables, the ledger of what has moved, the document ledger of invoices and quotes, a day book, and a reconciliation screen for a bank statement. The income statement and the balance sheet are kept on an accrual basis - an invoice is revenue when it is written and a bill is a cost when it arrives, whether or not the money has moved. The cash flow statement is the cash view, so it reports what actually moved through the accounts in its period.',
 			'The income statement lists income by account, then cost of goods sold and gross profit, then operating expenses, with the prior period beside it, and shows net income. The balance sheet lists every asset account the journal holds - bank accounts, receivables, inventory - then liabilities such as Accounts Payable and sales tax, and the difference as equity. Because both are read from the double-entry journal, they agree with the Trial Balance. The cash flow statement starts from receipts and payments, then shows transfers between accounts and any balance adjustment, and ties the opening and closing cash. Account activity is each account\'s opening, receipts, payments, transfers and closing for the period. Receivables ages every unpaid invoice from the date it was written; Payables ages every bill still owed.',

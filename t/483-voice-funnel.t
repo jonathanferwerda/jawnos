@@ -1,11 +1,13 @@
-# tests-for: lib/JawnOS/Domain/VoiceFunnel.pm lib/JawnOS/Domain/Ai.pm lib/JawnOS/Manager/Part28.pm perl/help/topics_features.pl
+# tests-for: lib/JawnOS/Domain/VoiceFunnel.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Ai.pm lib/JawnOS/Manager/Part28.pm perl/help/topics_apps.pl perl/help/topics_people.pl perl/help/topics_functions.pl perl/help/topics_mail.pl perl/help/topics_configure.pl perl/help/topics_features.pl
 # covers:    A spoken request is funnelled to one help topic before the Guide is
 #           asked, so the prompt carries one app's help instead of every app's.
 #           The deterministic matcher must not match a short app name inside a
 #           longer word, a weak match goes to the tiny router agent, the scoped
 #           verb set is smaller than the full Guide vocabulary, and a help topic
 #           may declare aliases ("calendar" for appointments) that the catalog
-#           carries into the match. "me" reads
+#           carries into the match, house slang rides those aliases, and a
+#           bounded edit-distance fallback corrects a misspelled token only
+#           after exact and prefix matching miss. "me" reads
 #           as Jonathan Ferwerda when the house has no my_name row. Weather is
 #           the first resolver that answers without a model at all. The person
 #           resolver answers who/contact/relationship/birthday questions from the
@@ -121,6 +123,80 @@ like($market_scope->{'briefing'}, qr/Title: Market/, 'the Market help is the pro
 	ok((grep { $_ eq 'calendar' } @{ $appt->{'aliases'} || [] }),
 		'and carries its declared calendar alias');
 }
+
+# ------------------------------------------------------------ slang and typos
+# House slang lives on the topic's aliases, so the same words the semantic head
+# sees also reach the lexical matcher.
+my %slang = (
+	'damage'         => 'budget',
+	'brass'          => 'budget',
+	'skint'          => 'budget',
+	'cost'           => 'budget',
+	'bill'           => 'budget',
+	'spent'          => 'budget',
+	'run me through' => 'appointments',
+	'lowdown'        => 'appointments',
+	'dentist thing'  => 'appointments',
+	'schedule'       => 'appointments',
+	'telly'          => 'video',
+	'box'            => 'video',
+	'tunes'          => 'music',
+	'bangers'        => 'music',
+	'kill the music' => 'music',
+	'messages'       => 'email',
+	'mail'           => 'email',
+	'to-dos'         => 'tasks',
+	'chores'         => 'tasks',
+	'translate'      => 'translation',
+);
+foreach my $q (sort keys %slang) {
+	my @c = &subs::voice_funnel_match($q);
+	is($c[0]{'id'} // '', $slang{$q}, "slang '$q' routes to $slang{$q}");
+}
+
+# A bounded typo fallback corrects one token toward the app, title or alias
+# words, but only after the exact and prefix passes miss. It should reach every
+# word on the hard set without a model or an index.
+my %typo = (
+	'calender'  => 'appointments',
+	'apointmnt' => 'appointments',
+	'volumne'   => 'sound',
+	'weathr'    => 'weather',
+	'picutres'  => 'gallery',
+	'mesages'   => 'email',
+	'tsks'      => 'tasks',
+	'trnslate'  => 'translation',
+	'wrhouse'   => 'warehouse',
+	'mesure'    => 'measures',
+	'notse'     => 'notes',
+	'plai'      => 'music',
+);
+foreach my $q (sort keys %typo) {
+	my @c = &subs::voice_funnel_match($q);
+	is($c[0]{'id'} // '', $typo{$q}, "typo '$q' routes to $typo{$q}");
+}
+
+# A corrected typo is a candidate at all only because of the fallback, so it
+# is strong enough for a scope (12) rather than left to the router.
+my $typo_scope = &subs::voice_funnel_scope('calender');
+ok($typo_scope->{'ok'}, 'a corrected typo gets a scope without a model');
+is($typo_scope->{'id'}, 'appointments', 'the typo scope names appointments');
+
+# The fallback is not a replacement: a short word never reaches a longer name,
+# and a real alias still outranks a corrected one.
+my @short = &subs::voice_funnel_match('tsk');
+ok(!(grep { ($_->{'id'} // '') eq 'tasks' && $_->{'score'} >= 12 } @short),
+	'a three-letter token does not fuzzy-match tasks');
+my @car = &subs::voice_funnel_match('car');
+ok(!(grep { ($_->{'id'} // '') eq 'cards' && $_->{'score'} >= 12 } @car),
+	'a short word is not fuzzy-matched inside a longer name');
+my @exact = &subs::voice_funnel_match('messages');
+my @near = &subs::voice_funnel_match('mesages');
+is($exact[0]{'id'} // '', 'email', 'the exact alias messages names email');
+cmp_ok($exact[0]{'score'}, '>', $near[0]{'score'},
+	'an exact alias outscores the same word misspelled');
+my @mixed = &subs::voice_funnel_match('tunes calender');
+is($mixed[0]{'id'} // '', 'music', 'an exact alias beats another app\'s corrected typo');
 
 # ------------------------------------------------------------ the router agent
 # The real router is one model call; here it is a stub so the test is offline
