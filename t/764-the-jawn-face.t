@@ -358,8 +358,49 @@ runTimersUntil(1100);
 check(frameQueue.length === 1,
 	'an attentive face wakes the display frame loop');
 for (var busyFrame = 1; busyFrame <= 60; busyFrame++) { pumpFrame(1200 + busyFrame * step); }
-check(painted - idlePainted >= 58,
-	'an attentive face returns to the display rate (' + (painted - idlePainted) + ' frames)');
+	check(painted - idlePainted >= 58,
+		'an attentive face returns to the display rate (' + (painted - idlePainted) + ' frames)');
+
+/* a reduced-motion face is painted once, but still re-picks at midnight */
+controller.stop();
+var stillPainted = painted;
+var stillDay = 100;
+sandbox.thejawnFaceDayIndex = function () { return stillDay; };
+var stillSvg = {
+	isConnected: true,
+	setAttribute: function () {},
+	getAttribute: function (key) { return key === 'data-mood' ? 'calm' : null; },
+	querySelector: function () { return null; },
+	querySelectorAll: function () { return []; },
+	style: { setProperty: function () {} }
+};
+sandbox.thejawnFaceMount(stillSvg, { mood: 'calm', reducedMotion: true, daily: true, outfit: 'plain' });
+check(painted === stillPainted + 1, 'a reduced-motion mount paints once');
+stillDay = 101;
+runTimersUntil(24 * 60 * 60 * 1000);
+check(painted >= stillPainted + 2, 'a reduced-motion face re-picks at the day rollover');
+
+/* the daily wardrobe and the accessory both follow the calendar day */
+var outfitDay = 0;
+sandbox.thejawnFaceDayIndex = function () { return outfitDay; };
+var rigSvg = { getAttribute: function (key) {
+	if (key === 'data-character') { return 'froggoli'; }
+	if (key === 'data-outfits') { return 'overalls,plain,raincoat'; }
+	if (key === 'data-accessories') { return 'leaf_pin'; }
+	if (key === 'data-default-outfit') { return 'plain'; }
+	return null;
+} };
+var a0 = sandbox.thejawnFaceOutfitFor(rigSvg); outfitDay = 1;
+var a1 = sandbox.thejawnFaceOutfitFor(rigSvg); outfitDay = 2;
+var a2 = sandbox.thejawnFaceOutfitFor(rigSvg);
+check(a0 !== a1 && a1 !== a2 && a0 !== a2, 'three outfits rotate across three days');
+check(sandbox.thejawnFaceAccessoriesFor(rigSvg, a0).join(',') === 'leaf_pin', 'a character wears its accessory');
+var jawnOnly = { getAttribute: function () { return null; } };
+sandbox.thejawnFaceDayIndex = function () { return 0; };
+check(sandbox.thejawnFaceAccessoriesFor(jawnOnly, 'hoodie').length === 1, 'Jawn wears a daily accessory');
+check(sandbox.thejawnFaceAccessoriesFor(jawnOnly, 'suit').join(',') === 'tie', 'the suit keeps its tie');
+check(sandbox.THEJAWN_OUTFITS.length >= 13, 'Jawn has at least thirteen outfits');
+check(sandbox.THEJAWN_OUTFITS.indexOf('hoodie') >= 0, 'the hoodie is in the wardrobe');
 
 if (bad.length) {
 	console.log(bad.join('\n'));
@@ -428,5 +469,9 @@ like($js, qr/state\.dailyOutfit = !!opts\.daily \|\| !outfitGiven/,
 	'a mount with no outfit, or one passed daily, keeps rotating by the day');
 like($js, qr/today !== state\.outfitDay/, 'the draw loop re-picks the outfit when the calendar day changes');
 like($js, qr/state\.opts\.outfit = thejawnFaceOutfitFor\(svg\)/, 'and the re-pick uses the same daily rotation as mount');
+like($face, qr/data-outfit="hoodie"/, 'the wardrobe has a hoodie');
+like($face, qr/data-accessory="medal"/, 'Jawn has a medal accessory');
+like($js, qr/^function thejawnFaceAccessoriesFor/m, 'the accessory helper is top-level');
+like($js, qr/THEJAWN_DAILY_ACCESSORIES/, 'Jawn rotates an accessory a day');
 
 done_testing();

@@ -123,13 +123,18 @@ var THEJAWN_FACE_PRESETS = {
    still asks for him by name, because there he is with the patient. Hats are
    drawn on top of the J, while suits, jeans and jackets dress the body
    beneath. */
-var THEJAWN_OUTFITS = ['plain', 'sweater', 'doctor', 'cap', 'scarf', 'suit', 'jeans', 'leather_jacket', 'top_hat', 'ballcap', 'toque', 'cowboy_hat'];
+var THEJAWN_OUTFITS = ['plain', 'sweater', 'doctor', 'cap', 'scarf', 'suit', 'jeans', 'leather_jacket', 'top_hat', 'ballcap', 'toque', 'cowboy_hat', 'hoodie'];
 
 /* Accessories that belong to one outfit rather than every day. The apply step
    shows these until a caller passes an accessory list of its own. */
 var THEJAWN_OUTFIT_ACCESSORIES = {
 	suit: ['tie']
 };
+
+/* Jawn's own accessories, one a day on the days no outfit claims one (the
+   suit's tie still wins on suit days). A data character rotates its own list
+   from data-accessories instead; see thejawnFaceAccessoriesFor. */
+var THEJAWN_DAILY_ACCESSORIES = ['bowtie', 'medal'];
 
 function thejawnOutfitForDay(dayIndex) {
 	var n = Number(dayIndex);
@@ -169,6 +174,32 @@ function thejawnFaceOutfitFor(svg) {
 	var fallback = (svg && svg.getAttribute) ? (svg.getAttribute('data-default-outfit') || '') : '';
 	if (!outfits.length) { return fallback || 'plain'; }
 	return outfits[Math.abs(thejawnFaceDayIndex()) % outfits.length];
+}
+
+/* The accessories a rig should wear today, on the same calendar day as the
+   outfit. A data character carries its own list in data-accessories (the keys
+   of its accessories object) and wears one a day, so the prop changes with
+   the outfit. Jawn keeps the accessories an outfit claims (the suit's tie)
+   and otherwise wears one from THEJAWN_DAILY_ACCESSORIES. An explicit
+   opts.accessories still wins in the apply step. */
+function thejawnFaceAccessoriesFor(svg, outfit) {
+	var character = (svg && svg.getAttribute) ? (svg.getAttribute('data-character') || '') : '';
+	var day = Math.abs(thejawnFaceDayIndex());
+	if (!character || character === 'jawn') {
+		var bound = THEJAWN_OUTFIT_ACCESSORIES[outfit];
+		if (bound && bound.length) { return bound.slice(); }
+		if (!THEJAWN_DAILY_ACCESSORIES.length) { return []; }
+		return [THEJAWN_DAILY_ACCESSORIES[day % THEJAWN_DAILY_ACCESSORIES.length]];
+	}
+	var raw = (svg && svg.getAttribute) ? (svg.getAttribute('data-accessories') || '') : '';
+	var parts = raw.split(',');
+	var names = [];
+	for (var i = 0; i < parts.length; i++) {
+		var name = String(parts[i]).replace(/^\s+|\s+$/g, '');
+		if (name) { names.push(name); }
+	}
+	if (!names.length) { return []; }
+	return [names[day % names.length]];
 }
 
 /* A short periodic gesture envelope: 0 at rest, 1 at the peak of the pulse.
@@ -679,8 +710,8 @@ function thejawnFaceApply(svg, params, opts) {
 	}
 
 	var accessories = opts.accessories || params.accessories || [];
-	if (!accessories.length && THEJAWN_OUTFIT_ACCESSORIES[outfit]) {
-		accessories = THEJAWN_OUTFIT_ACCESSORIES[outfit];
+	if (!accessories.length) {
+		accessories = thejawnFaceAccessoriesFor(svg, outfit);
 	}
 	var props = svg.querySelectorAll ? svg.querySelectorAll('[data-accessory]') : [];
 	for (var a = 0; a < props.length; a++) {
@@ -942,6 +973,21 @@ function thejawnFaceMount(svg, opts) {
 	if (reduced) {
 		draw(0);
 		svg.setAttribute('data-animated', 'false');
+		/* A still face still changes clothes at midnight. One slow timer a day
+		   re-picks the outfit and the accessory; draw() only moves when the
+		   calendar day really changed, so a long-lived reduced-motion surface
+		   never stays in yesterday's coat. */
+		if (state.dailyOutfit) {
+			var dailyTick = function () {
+				state.timer = null;
+				if (state !== svg.__thejawnFace || svg.isConnected === false) { return; }
+				draw(0);
+				state.timer = setTimeout(dailyTick, 86400000);
+			};
+			var midnight = new Date();
+			midnight = new Date(midnight.getFullYear(), midnight.getMonth(), midnight.getDate() + 1, 0, 0, 1);
+			state.timer = setTimeout(dailyTick, Math.max(1000, midnight.getTime() - Date.now()));
+		}
 	} else {
 		var lastDrawAt = -Infinity;
 		var nowMs = function () {
@@ -1056,7 +1102,7 @@ function thejawnFaceParseMarkup(markup) {
 }
 
 function thejawnFaceCopySvgAttrs(svg, from) {
-	['data-character', 'data-outfit', 'data-default-outfit', 'data-outfits', 'data-mood'].forEach(function (key) {
+	['data-character', 'data-outfit', 'data-default-outfit', 'data-outfits', 'data-accessories', 'data-mood'].forEach(function (key) {
 		var v = from.getAttribute ? from.getAttribute(key) : null;
 		if (v !== null) { svg.setAttribute(key, v); }
 	});

@@ -82,11 +82,13 @@ like($managerep, qr/the_jawn_speaking_persona\(\{\}\)/, 'the shell resolves the 
 like($face_js, qr/THEJAWN_OUTFITS/, 'the wardrobe pool is declared');
 like($face_js, qr/^function thejawnOutfitForDay\s*\(/m, 'the day rotation is a top-level function');
 like($face_js, qr/^function thejawnOutfitToday\s*\(/m, 'today outfit helper exists');
-for my $outfit (qw(plain sweater doctor cap scarf suit jeans leather_jacket top_hat ballcap toque cowboy_hat)) {
+for my $outfit (qw(plain sweater doctor cap scarf suit jeans leather_jacket top_hat ballcap toque cowboy_hat hoodie)) {
 	like($face_ep, qr/data-outfit="\Q$outfit\E"/, "the rig carries the $outfit outfit");
 }
 like($face_ep, qr/data-accessory="tie"/, 'the rig carries the tie accessory');
+like($face_ep, qr/data-accessory="medal"/, 'the rig carries the medal accessory');
 like($face_js, qr/THEJAWN_OUTFIT_ACCESSORIES\[outfit\]/, 'the apply step wears an outfit\'s accessory');
+like($face_js, qr/^function thejawnFaceAccessoriesFor/m, 'the apply step chooses a daily accessory');
 like($face_js, qr/opts\.gaze/, 'the apply step honours a caller gaze');
 like($companion, qr/thejawnOutfitForDay\(thejawnDayIndex\(\)\)/, 'the desktop companion wears the day outfit');
 like($editorjs, qr/thejawnOutfitToday\(\)/, 'the Guide faces wear the day outfit');
@@ -134,7 +136,7 @@ eq(sandbox.thejawnOutfitForDay(1), 'sweater', 'day 1 is the sweater');
 eq(sandbox.thejawnOutfitForDay(2), 'doctor', 'day 2 is the doctor');
 eq(sandbox.thejawnOutfitForDay(3), 'cap', 'day 3 is the cap');
 eq(sandbox.thejawnOutfitForDay(4), 'scarf', 'day 4 is the scarf');
-eq(sandbox.thejawnOutfitForDay(-1), 'cowboy_hat', 'a negative day wraps from the end');
+eq(sandbox.thejawnOutfitForDay(-1), 'hoodie', 'a negative day wraps from the end');
 eq(sandbox.thejawnOutfitForDay('junk'), 'plain', 'a junk day falls back to plain');
 check(sandbox.THEJAWN_OUTFITS.indexOf(sandbox.thejawnOutfitToday()) >= 0, 'today outfit is in the pool');
 check(sandbox.THEJAWN_FACE_PRESETS && sandbox.THEJAWN_FACE_PRESETS.annoyed, 'the annoyed mood is a preset');
@@ -145,7 +147,8 @@ eq(sandbox.thejawnOutfitForDay(8), 'top_hat', 'day 8 is the top hat');
 eq(sandbox.thejawnOutfitForDay(9), 'ballcap', 'day 9 is the ball cap');
 eq(sandbox.thejawnOutfitForDay(10), 'toque', 'day 10 is the toque');
 eq(sandbox.thejawnOutfitForDay(11), 'cowboy_hat', 'day 11 is the cowboy hat');
-eq(sandbox.thejawnOutfitForDay(12), 'plain', 'day 12 wraps to plain');
+eq(sandbox.thejawnOutfitForDay(12), 'hoodie', 'day 12 is the hoodie');
+eq(sandbox.thejawnOutfitForDay(13), 'plain', 'day 13 wraps to plain');
 check(sandbox.THEJAWN_OUTFIT_ACCESSORIES.suit.indexOf('tie') >= 0, 'the suit wears a tie');
 
 /* the greeting is short and conversational, never a statement about him */

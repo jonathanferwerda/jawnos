@@ -108,6 +108,10 @@ for my $id (@cast) {
 	like($data->{body_path} || '', qr/Z\s*\z/, "$id body path closes");
 	ok(ref $data->{clothes} eq 'HASH' && length($data->{clothes}{plain} || ''),
 		"$id is wearing clothes");
+	my @wardrobe = sort keys %{$data->{clothes}};
+	cmp_ok(scalar @wardrobe, '>=', 3, "$id has a plain outfit and two more for the daily rotation");
+	my @props = sort keys %{$data->{accessories}};
+	cmp_ok(scalar @props, '>=', 1, "$id has an accessory for the daily rotation");
 	is(ref $data->{palette}, 'HASH', "$id has a palette");
 	ok(length($data->{palette}{body} || ''), "$id has a body colour");
 	is(subs::guide_character_partial($id), 'persona/character', "$id renders from the data template");
@@ -125,6 +129,8 @@ for my $id (@cast) {
 	like($svg, qr/data-outfit="\Q$default\E"/, "the $id default outfit is drawn");
 	like($svg, qr/data-outfits="[^"]*\b\Q$default\E\b/, "$id lists its outfits for the day rotation");
 	like($svg, qr/data-default-outfit="\Q$default\E"/, "$id tells the host its default outfit");
+	like($svg, qr/data-accessories="[^"]*\Q$props[0]\E/, "$id lists its accessory for the daily rotation");
+	like($svg, qr/data-accessory="\Q$props[0]\E"/, "$id draws its accessory");
 	like($svg, qr/data-motion=/, "$id carries secondary motion");
 	like($svg, qr/data-motion=["']\Q$signature{$id}\E["']/, "$id has its signature motion ($signature{$id})");
 	my %mouth_style = (
@@ -259,6 +265,9 @@ my $face_js = read_file("$root/public/js/manager/persona_face.js");
 like($face_js, qr/^function thejawnFaceOutfitFor/m, 'the outfit helper is top-level');
 like($face_js, qr/data-outfits/, 'a character rotates its own outfit list');
 like($face_js, qr/data-default-outfit/, 'and has a fixed fallback');
+like($face_js, qr/^function thejawnFaceAccessoriesFor/m, 'the accessory helper is top-level');
+like($face_js, qr/data-accessories/, 'a character rotates its own accessory list');
+like($face_js, qr/THEJAWN_DAILY_ACCESSORIES/, 'Jawn has his own daily accessory list');
 like($face_js, qr/if \(!opts\.outfit\)/, 'a mount always dresses the rig');
 like($face_js, qr/^function thejawnFaceMotionPulse/m, 'the gesture pulse is top-level');
 like($face_js, qr/^function thejawnFaceMotionAngle/m, 'the sway helper is top-level');
@@ -350,6 +359,27 @@ var dance = sandbox.thejawnFaceState('calm', 3, { act: 'dance' });
 check(typeof calm.seconds === 'number' && calm.seconds === 3, 'the state carries the clock');
 check(dance.motionEnergy > calm.motionEnergy, 'a dance energises the secondary motion');
 check(dance.motionSpeed > calm.motionSpeed, 'and speeds it up');
+/* the wardrobe and the accessory both turn on the calendar day */
+var day = 0;
+sandbox.thejawnFaceDayIndex = function () { return day; };
+var charSvg = { getAttribute: function (key) {
+	if (key === 'data-character') { return 'froggoli'; }
+	if (key === 'data-outfits') { return 'overalls,plain,raincoat'; }
+	if (key === 'data-accessories') { return 'leaf_pin'; }
+	if (key === 'data-default-outfit') { return 'plain'; }
+	return null;
+} };
+var o0 = sandbox.thejawnFaceOutfitFor(charSvg); day = 1;
+var o1 = sandbox.thejawnFaceOutfitFor(charSvg); day = 2;
+var o2 = sandbox.thejawnFaceOutfitFor(charSvg);
+check(o0 !== o1 && o1 !== o2 && o0 !== o2, 'three outfits rotate across three days');
+check(sandbox.thejawnFaceAccessoriesFor(charSvg, o0).join(',') === 'leaf_pin',
+	'a character wears its accessory');
+var jawnSvg = { getAttribute: function () { return null; } };
+sandbox.thejawnFaceDayIndex = function () { return 0; };
+check(sandbox.thejawnFaceAccessoriesFor(jawnSvg, 'hoodie').length === 1, 'Jawn wears a daily accessory');
+check(sandbox.thejawnFaceAccessoriesFor(jawnSvg, 'suit').join(',') === 'tie', 'the suit keeps its tie');
+check(sandbox.THEJAWN_OUTFITS.indexOf('hoodie') >= 0, 'the wardrobe carries the new hoodie');
 if (bad.length) { console.log(bad.join('\n')); process.exit(1); }
 console.log('ok');
 JS
@@ -357,7 +387,7 @@ JS
 	print $ch $check;
 	close $ch;
 	my $out = `$node "$checker" "$root/public/js/manager/persona_face.js" 2>&1`;
-	is($? >> 8, 0, 'the motion helpers are deterministic and energised by a dance')
+	is($? >> 8, 0, 'the motion helpers and the daily wardrobe are deterministic')
 		or diag($out);
 }
 

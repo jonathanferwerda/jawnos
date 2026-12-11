@@ -44,6 +44,8 @@
    my $accessories = ref $ch->{accessories} eq 'HASH' ? $ch->{accessories} : {};
    my @outfits = sort keys %{$clothes};
    my $outfits_attr = join(',', @outfits);
+   my @accessory_names = sort keys %{$accessories};
+   my $accessories_attr = join(',', @accessory_names);
    my $name = defined $ch->{name} && !ref $ch->{name} ? $ch->{name} : 'Jawn';
    my $cid = defined $ch->{id} && !ref $ch->{id} ? $ch->{id} : 'jawn';
    my $decor = defined $ch->{decor} && !ref $ch->{decor} ? $ch->{decor} : '';
@@ -83,6 +85,7 @@
      role="img" aria-label="<%= $name %>" data-mood="calm"
      data-outfit="<%= $default %>" data-character="<%= $cid %>"
      data-default-outfit="<%= $default %>" data-outfits="<%= $outfits_attr %>"
+     data-accessories="<%= $accessories_attr %>"
      preserveAspectRatio="xMidYMid meet"
      xmlns="http://www.w3.org/2000/svg"
      xmlns:xlink="http://www.w3.org/1999/xlink"
@@ -216,10 +219,11 @@
 <% } %>
 		</g>
 
-		<%# 7. Accessories, shown when their name is in the accessory list. %>
+		<%# 7. Accessories, one worn by the day. The first is drawn on a still
+		    surface; the apply step picks the calendar day's. %>
 		<g id="thejawn-accessories">
-<% for my $accessory (sort keys %{$accessories}) { %>
-			<g data-accessory="<%= $accessory %>" style="display:none"><%== $accessories->{$accessory} %></g>
+<% for my $accessory (@accessory_names) { %>
+			<g data-accessory="<%= $accessory %>"<%== $accessory eq $accessory_names[0] ? '' : ' style="display:none"' %>><%== $accessories->{$accessory} %></g>
 <% } %>
 		</g>
 

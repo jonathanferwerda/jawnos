@@ -16,7 +16,10 @@ rate.
 The chosen character is a house-wide setting, `health/guide_character`, picked
 in **Health → Guide → Guide character**. The same avatar is drawn on the Guide
 pill's portrait, in the large scene on the Guide stage, and on the desktop
-companion. Changing it swaps all three at once, and the stage behind the
+companion. Each avatar dresses for the day: Jawn rotates his wardrobe (the
+hoodie joined it) and wears an accessory (the suit keeps its tie), and every
+data character rotates its plain outfit and two more, wearing its accessory on
+the same calendar day. Changing it swaps all three at once, and the stage behind the
 large figure becomes that character's place for the day (see Environments). The picker also offers
 **Shuffle**: the setting value `shuffle` resolves by slots of the chosen
 cadence through the whole cast order (`guide_character_shuffle_id` in
@@ -83,12 +86,16 @@ broken one.
   spots, short hair, a nose. Use explicit hex colours.
 - `decor_front` — optional raw SVG drawn over the mouth rim and under the eyes:
   a tongue, a drool drop, a bubble.
-- `clothes` — an object of outfit name → raw SVG. `plain` is required. A second
-  outfit is optional; when there is more than one the rig rotates them by the
-  calendar day, exactly as Jawn rotates his wardrobe. Clothes paint after the
-  eyes and mouth, so leave the mouth (around `x 93, y 170`) clear.
-- `accessories` — optional object of name → raw SVG, hidden unless a caller asks
-  for it.
+- `clothes` — an object of outfit name → raw SVG. `plain` is required. The
+  cast ships a plain outfit and two more, so the rig rotates them by the
+  calendar day (three days before it repeats), exactly as Jawn rotates his
+  thirteen-outfit wardrobe; a data character with only one outfit keeps it.
+  Clothes paint after the eyes and mouth, so leave the mouth (around
+  `x 93, y 170`) clear.
+- `accessories` — an object of name → raw SVG. The rig wears one a day on the
+  same calendar day as the outfit, so a character with two accessories changes
+  the prop as it changes clothes; each data character ships one. An explicit
+  accessory list from a caller still overrides the daily pick.
 - `palette` — `body` (the silhouette), `skin` (lids and arms, often the same as
   body), `ink` (outlines and pupils), `sclera` (eye whites), `accent` (spare).
 - `mouth_fill` / `mouth_style` — the mouth interior every data character
@@ -202,7 +209,9 @@ torso outfits are clipped to the J so no panel hangs past the silhouette on
 either side, while the doctor coat keeps its original unclipped dimensions
 (the fit that was always liked) and hats stay unclipped, worn on top, and the
 Health self outline is a cartoon figure whose hair, proportions, build and
-belly all answer the listed body metrics.
+belly all answer the listed body metrics. A later wardrobe pass gave every
+data character a second non-plain outfit and one accessory, rotating on the
+same calendar day as the outfit, and gave Jawn a hoodie and a medal.
 
 ## Voice and part
 
