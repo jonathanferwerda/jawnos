@@ -514,6 +514,46 @@ our @guide_tools_generated = (
 			'words' => 'turn down the volume',
 		},
 	},
+	{
+		name => 'froggoli_quick',
+		desc => 'read the next open task and the next appointment, so the person can do the quickest next thing',
+		example => '{"action":"froggoli_quick"}',
+		args => {},
+	},
+	{
+		name => 'shrobbes_stores',
+		desc => 'look up an item in the records and read the Market list: what is needed and wanted. The query is the item in the words the person used, optional',
+		example => '{"action":"shrobbes_stores","query":"batteries"}',
+		args => {
+			'query' => 'batteries',
+		},
+	},
+	{
+		name => 'pillow_rest',
+		desc => 'read the rest suggestion for the week and the last sleep reading from Health. Health must be unlocked',
+		example => '{"action":"pillow_rest"}',
+		args => {},
+	},
+	{
+		name => 'president_record',
+		desc => 'read the appointments for today, the next appointment and the tasks due today: the record for the day',
+		example => '{"action":"president_record"}',
+		args => {},
+	},
+	{
+		name => 'sun_day',
+		desc => 'read the weather now and the appointments for today: the morning picture',
+		example => '{"action":"sun_day"}',
+		args => {},
+	},
+	{
+		name => 'strawbeery_kitchen',
+		desc => 'read the Market list and the newest note about dinner (or the query): what is needed and what is for dinner',
+		example => '{"action":"strawbeery_kitchen","query":"dinner"}',
+		args => {
+			'query' => 'dinner',
+		},
+	},
 );
 
 1;

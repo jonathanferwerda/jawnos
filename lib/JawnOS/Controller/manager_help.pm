@@ -2480,6 +2480,23 @@ sub action_37709 {
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }
 
+# GET /manager/help/cast
+# The Guide cast's own reads: the next errand, the stores, rest, the day, the
+# record and the kitchen. They are reads: no write and no confirmation. The
+# rest read stays behind Health's padlock, which cast_tool checks itself.
+sub action_37726 {
+	my $c = shift;
+	my $tool = lc($c->param('tool') || '');
+	$tool =~ s/^\s+|\s+$//g;
+	my $query = $c->param('query') || '';
+	$query =~ s/^\s+|\s+$//g;
+	my $device = eval { &media_unlock_device($c) } || '';
+	my $r = eval { &subs::cast_tool($tool, { query => $query }, { chip_id => $device, c => $c }) } || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read that.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
 # The analytics answer the watch's fast resolver gives, for the Guide window and
 # its associate. "mode" picks the shape (doing, longest, time, friends, people,
 # unseen, last_talk, most_time); when, period, app and person supply the rest.

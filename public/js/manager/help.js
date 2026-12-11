@@ -401,6 +401,12 @@ function helpActionLabel(a) {
 	if (a.action === 'note') { return 'Reading your notes…'; }
 	if (a.action === 'task') { return (String(a.mode || '').toLowerCase() === 'due') ? 'Checking what is due…' : 'Reading your tasks…'; }
 	if (a.action === 'agenda') { return (String(a.which || '').toLowerCase() === 'next') ? 'Checking your next appointment…' : 'Reading your calendar…'; }
+	if (a.action === 'froggoli_quick') { return 'Finding the next thing…'; }
+	if (a.action === 'shrobbes_stores') { return 'Checking the stores…'; }
+	if (a.action === 'pillow_rest') { return 'Checking the week for rest…'; }
+	if (a.action === 'president_record') { return 'Reading the record for the day…'; }
+	if (a.action === 'sun_day') { return 'Reading the morning…'; }
+	if (a.action === 'strawbeery_kitchen') { return 'Checking the kitchen…'; }
 	if (a.action === 'recall') { return 'Looking back through your records…'; }
 	if (a.action === 'data') { return 'Reading your records…'; }
 	if (a.action === 'media') {
@@ -872,6 +878,14 @@ function helpDoAction(a, cb, turn, panel) {
 			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your calendar.', '', { ok: false }); return; }
 			cb(r.speech || '', r.speech || '', { ok: true });
 		}).fail(function () { cb('I could not read your calendar.', '', { ok: false }); });
+		return;
+	}
+	if (a.action === 'froggoli_quick' || a.action === 'shrobbes_stores' || a.action === 'pillow_rest'
+		|| a.action === 'president_record' || a.action === 'sun_day' || a.action === 'strawbeery_kitchen') {
+		$.get('/manager/help/cast', { tool: a.action, query: a.query || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read that.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read that.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'recall') {

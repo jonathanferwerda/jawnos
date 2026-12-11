@@ -266,6 +266,27 @@ bubbles) and `transporter` (a shimmer column dematerialises the old
 form and materialises the new). Reduced motion swaps instantly.
 Every surface in the same slot performs the same effect.
 
+## Their tools
+
+Each role is backed by a read-only Guide tool. They compose the house's own
+readers; none writes, so none asks for a confirmation.
+
+| character | tool | reads |
+| --- | --- | --- |
+| Froggoli | `froggoli_quick` | the next open task and the next appointment |
+| Shrobbes | `shrobbes_stores` | a named item across the records, and the Market list (needs and wants) |
+| Pillow | `pillow_rest` | the rest suggestion for the week and the last sleep reading (Health must be unlocked) |
+| Mr. President | `president_record` | the appointments for today, the next appointment, and the tasks due today |
+| Mr. Sun | `sun_day` | the weather now and the appointments for today |
+| Strawbeery | `strawbeery_kitchen` | the Market list and the newest note about dinner (or the query) |
+
+The tools are declared in `perl/gb/guide_tools.jawncode` (with the fallback rows
+in `perl/gb/03_engines_and_tools.pl`), executed by `cast_tool` in
+`lib/JawnOS/Domain/CastTools.pm`, and reachable from the associate
+(`GET /manager/help/cast`) and the voice. The role line in the prompt tells the
+Guide which one is its own; all six stay available so a question can still find
+its owner.
+
 ## Arms
 
 `arms.left` and `arms.right` describe the two sleeves. The template draws each

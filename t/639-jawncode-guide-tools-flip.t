@@ -61,9 +61,9 @@ ok(-f "$root/perl/gb/03_engines_and_tools.pl", 'the guide-tool part is present')
 is($gb::guide_tools_source, 'generated', 'the runtime guide tools are built from the generated data');
 
 # ---- the pinned count -------------------------------------------------------
-is(scalar @live,      48, 'the runtime guide-tool registry holds 48 rows');
-is(scalar @fallback,  48, 'the hand-written fallback holds 48 rows');
-is(scalar @generated, 48, 'the generated data holds 48 rows');
+is(scalar @live,      54, 'the runtime guide-tool registry holds 54 rows');
+is(scalar @fallback,  54, 'the hand-written fallback holds 54 rows');
+is(scalar @generated, 54, 'the generated data holds 54 rows');
 
 # ---- the generated module is data only -------------------------------------
 my $JSON = JSON::PP->new->canonical;

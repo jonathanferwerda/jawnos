@@ -1959,11 +1959,15 @@ our %VOICE_VERB_GROUP = (
 	play_music => 'media',
 	remote => 'remote', generate => 'generate',
 	request_tool => 'system', learn => 'system',
+	# The Guide cast's own reads (lib/JawnOS/Domain/CastTools.pm).
+	froggoli_quick => 'records', shrobbes_stores => 'records', pillow_rest => 'records',
+	president_record => 'records', sun_day => 'records', strawbeery_kitchen => 'records',
 );
 
 our %VOICE_READ_VERB = map { $_ => 1 } qw(
 	find lookup weather history person place note task measure agenda recall
 	travel media money records brief capabilities translate translate_languages
+	froggoli_quick shrobbes_stores pillow_rest president_record sun_day strawbeery_kitchen
 );
 
 sub voice_type_allowed($controls, $type) {
@@ -2793,6 +2797,18 @@ sub _voice_brain_turn {
 		$reply->($speech);
 		$log->info('voice: brain recall "' . $speech . '"');
 		return { handled => 1, action => 'recall', kind => ($r->{'kind'} // 'recall'), said => $speech };
+	}
+	# The cast's own reads. Each character's tool is a read over the house's own
+	# records; cast_tool composes the readers and keeps their visibility and the
+	# Health padlock rules. A failed read leaves the turn to the model.
+	if ($a eq 'froggoli_quick' || $a eq 'shrobbes_stores' || $a eq 'pillow_rest'
+		|| $a eq 'president_record' || $a eq 'sun_day' || $a eq 'strawbeery_kitchen') {
+		my $r = eval { &subs::cast_tool($a, $action, { chip_id => $meta->{'chip_id'} }) } || {};
+		return undef unless ref $r eq 'HASH' && $r->{'ok'} && length($r->{'speech'} // '');
+		my $speech = $r->{'speech'};
+		$reply->($speech);
+		$log->info('voice: brain cast ' . $a . ' "' . $speech . '"');
+		return { handled => 1, action => $a, said => $speech };
 	}
 	# A make/create is the Guide's write path: stage a proposal, and the
 	# Confirmation Requirement decides whether the same breath saves it (the
