@@ -29,45 +29,130 @@ function peopleConstructLabel(type) {
 	return (label && label !== key) ? label : type;
 }
 
-// The window is re-fetched after a vouch, a link or a save. Keep the tab and
-// the person it was showing so those actions do not send the person back to Me.
+// One People window, one view slot, keyed by the window element's id
+// (`window_<timestamp>`). The selected tab, the person whose card is open and the
+// crest detail panel are that window's view; the people, crests and constructs
+// themselves are server records and stay shared. The first window adopts the
+// legacy globals below, so a single window behaves exactly as before.
+var peopleWindows = {};
+var peopleWindowCurrent = '';
+// Working copies for the window last resolved.
 var peopleActiveTab = 'me';
 var peopleLastPerson = '';
 
-function peopleStatus(text) {
-	$('#people_status').text(text || '');
+function peopleWindowNewState() {
+	return { activeTab: 'me', lastPerson: '' };
 }
 
-function peopleOpener() {
-	var timestamp = Date.now();
+// Resolve the target for a call: the `.wind` around `node` (an element, a jQuery
+// object, the window id `window_<timestamp>` or its timestamp), or - with no node
+// - the window last resolved, else the last People window. Returns null when no
+// People window is on the page (an opener is about to render one).
+function peopleWindowResolve(node) {
+	var $win = $();
+	if (node === undefined) {
+		if (peopleWindowCurrent) { $win = $('#' + peopleWindowCurrent); }
+		if (!$win.length) { $win = $('.wind[app="people"]').last(); }
+	}
+	else if (typeof node === 'number' || (typeof node === 'string' && /^\d+$/.test(node))) {
+		var stamp = String(node);
+		$win = $('.wind[app="people"][timestamp="' + stamp + '"]').first();
+		if (!$win.length) { $win = $('#window_' + stamp); }
+	}
+	else {
+		var $node = (node && node.jquery) ? node : $(node);
+		if ($node.length) { $win = $node.closest('.wind'); }
+		if (!$win.length && typeof node === 'string' && /^[A-Za-z][A-Za-z0-9_\-]*$/.test(node)) { $win = $('#' + node); }
+	}
+	if (!$win.length || ($win.attr('app') || '') !== 'people') { return null; }
+	var id = String($win.attr('id') || '');
+	if (!id) { return null; }
+	var state = peopleWindows[id];
+	if (!state) {
+		// The only People window on the page adopts the working view, so a single
+		// window (or one reopened after the last closed) behaves as before; a
+		// second window gets a fresh view of its own.
+		var only = $('.wind[app="people"]').length <= 1;
+		state = only ? { activeTab: peopleActiveTab, lastPerson: peopleLastPerson } : peopleWindowNewState();
+		peopleWindows[id] = state;
+	}
+	peopleWindowCurrent = id;
+	peopleActiveTab = state.activeTab;
+	peopleLastPerson = state.lastPerson;
+	return { id: id, win: $win, state: state, root: $win.find('.people_app').first() };
+}
+
+function peopleWindowStore() {
+	if (!peopleWindowCurrent) { return; }
+	var state = peopleWindows[peopleWindowCurrent];
+	if (!state) { return; }
+	state.activeTab = peopleActiveTab;
+	state.lastPerson = peopleLastPerson;
+}
+
+function peopleWindowRoot(node) {
+	var r = peopleWindowResolve(node);
+	return r ? r.root : $();
+}
+
+function peopleStatus(text, node) {
+	peopleWindowRoot(node).find('#people_status').text(text || '');
+}
+
+// Open a People window, or refresh the one the caller belongs to. A press from
+// the start menu passes no node and mints a new window; a refresh from inside a
+// window passes its node (or its timestamp) and re-renders that same window, so
+// the tab and person it was showing stay put.
+function peopleOpener(timestamp, node) {
+	var target = null;
+	if (node !== undefined) {
+		target = peopleWindowResolve(node);
+		// A node captured before a re-render may be detached: refresh the current
+		// People window rather than mint a duplicate.
+		if (!target) { target = peopleWindowResolve(); }
+	}
+	if (!timestamp && target) { timestamp = target.win.attr('timestamp') || ''; }
+	if (!timestamp) { timestamp = Date.now(); }
+	var tab = target ? target.state.activeTab : (($('.wind[app="people"]').length === 0) ? peopleActiveTab : 'me');
+	var person = target ? target.state.lastPerson : (($('.wind[app="people"]').length === 0) ? peopleLastPerson : '');
+	// The app's own scroller is part of this window's view; keep it where the
+	// person left it across a refresh.
+	var scroll = target ? target.root.scrollTop() : 0;
 	$.ajax({
 		url: '/manager/people',
 		type: 'GET',
 		data: { timestamp: timestamp },
 		success: function(response) {
 			windowMaker(response);
-			if (peopleActiveTab && peopleActiveTab !== 'me') {
+			var r = peopleWindowResolve(timestamp);
+			if (!r) { return; }
+			r.root.scrollTop(scroll);
+			if (tab && tab !== 'me') {
 				setTimeout(function() {
-					peopleTabOpen(peopleActiveTab);
-					if (peopleActiveTab === 'people' && peopleLastPerson) { peoplePersonOpen(peopleLastPerson); }
+					var rr = peopleWindowResolve(r.win);
+					if (!rr) { return; }
+					peopleTabOpen(tab, r.win);
+					if (tab === 'people' && person) { peoplePersonOpen(person, r.win); }
 				}, 120);
 			}
 		}
 	});
 }
 
-function peopleAfterImport(response) {
-	peopleStatus(peopleT('Imported.'));
-	peopleOpener();
+function peopleAfterImport(response, node) {
+	var r = peopleWindowResolve(node);
+	var w = r ? r.win : undefined;
+	peopleStatus(peopleT('Imported.'), w);
+	peopleOpener(undefined, w);
 	if (response && response.construct_app) {
-		setTimeout(function() { peopleConstructOpen(response.construct_app); }, 400);
+		setTimeout(function() { peopleConstructOpen(response.construct_app, w); }, 400);
 		return;
 	}
 	var uuid = response && response.crest && response.crest.uuid;
-	if (uuid) { setTimeout(function() { peopleCrestDetail(uuid); }, 400); }
+	if (uuid) { setTimeout(function() { peopleCrestDetail(uuid, w); }, 400); }
 }
 
-function peopleCrestMessage(contact) {
+function peopleCrestMessage(contact, node) {
 	if (!contact) { return; }
 	if (contact.phone && typeof jawnLaunchSms === 'function') {
 		jawnLaunchSms(contact.phone, '');
@@ -77,11 +162,14 @@ function peopleCrestMessage(contact) {
 		window.open('mailto:' + contact.email, '_blank');
 		return;
 	}
-	peopleStatus(peopleT('Link a person with a phone or email first.'));
+	peopleStatus(peopleT('Link a person with a phone or email first.'), node);
 }
 
-function peopleCrestDetail(uuid) {
+function peopleCrestDetail(uuid, node) {
 	if (!uuid) { return; }
+	var r = peopleWindowResolve(node);
+	if (!r) { return; }
+	var w = r.win;
 	$.ajax({
 		url: '/manager/people/crest/detail',
 		type: 'GET',
@@ -89,10 +177,10 @@ function peopleCrestDetail(uuid) {
 		dataType: 'json',
 		success: function(response) {
 			if (!response || !response.ok) {
-				peopleStatus((response && response.error) || peopleT('Could not open that crest.'));
+				peopleStatus((response && response.error) || peopleT('Could not open that crest.'), w);
 				return;
 			}
-			var box = $('#people_crest_detail').empty().show();
+			var box = w.find('#people_crest_detail').empty().show();
 			$('<button class="people_detail_close">').html('&times;').on('click', function() { box.hide().empty(); }).appendTo(box);
 			if (response.image) { $('<img class="people_detail_image">').attr('src', response.image).appendTo(box); }
 			$('<h3>').text(response.name || '').appendTo(box);
@@ -114,7 +202,7 @@ function peopleCrestDetail(uuid) {
 				if (store) { $('<button>').text(peopleT('Store')).on('click', function() { window.open(store, '_blank', 'noopener,noreferrer'); }).appendTo(actions); }
 			}
 			if (response.contact && (response.contact.phone || response.contact.email)) {
-				$('<button>').text(peopleT('Message')).on('click', function() { peopleCrestMessage(response.contact); }).appendTo(actions);
+				$('<button>').text(peopleT('Message')).on('click', function() { peopleCrestMessage(response.contact, w); }).appendTo(actions);
 			}
 			if (!response.met) {
 				$('<button class="people_peer_vouch">').attr('uuid', response.uuid).text(peopleT('I have met this crest')).appendTo(actions);
@@ -131,7 +219,7 @@ function peopleCrestDetail(uuid) {
 				if (response.linked_app) { select.val(response.linked_app); }
 				$('<button>').text(peopleT('Link')).on('click', function() {
 					$.post('/manager/people/crest/link', { uuid: response.uuid, app: select.val(), timestamp: Date.now() }, function() {
-						peopleCrestDetail(response.uuid);
+						peopleCrestDetail(response.uuid, w);
 					});
 				}).appendTo(actions);
 			}
@@ -159,36 +247,39 @@ function peopleCrestDetail(uuid) {
 			}
 			if (box[0] && box[0].scrollIntoView) { box[0].scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
 		},
-		error: function() { peopleStatus(peopleT('Could not open that crest.')); }
+		error: function() { peopleStatus(peopleT('Could not open that crest.'), w); }
 	});
 }
 
-function peopleCrestOpen(uuid) {
+function peopleCrestOpen(uuid, node) {
 	if (!uuid) { return; }
-	if ($('.wind[app="people"]').length) {
-		peopleCrestDetail(uuid);
+	var r = peopleWindowResolve(node);
+	if (r) {
+		peopleCrestDetail(uuid, r.win);
 		return;
 	}
+	var timestamp = Date.now();
 	$.ajax({
 		url: '/manager/people',
 		type: 'GET',
-		data: { timestamp: Date.now() },
+		data: { timestamp: timestamp },
 		success: function(response) {
 			windowMaker(response);
-			setTimeout(function() { peopleCrestDetail(uuid); }, 400);
+			setTimeout(function() { peopleCrestDetail(uuid, timestamp); }, 400);
 		}
 	});
 }
 
 $(document).on('click', '.people_crest_row', function(e) {
 	if ($(e.target).closest('button, select, input').length) { return; }
-	peopleCrestDetail($(this).attr('uuid'));
+	peopleCrestDetail($(this).attr('uuid'), this);
 });
 
 $(document).on('click', '.people_crest_lookup', function() {
+	var w = peopleWindowRoot(this);
 	var uuid = $(this).attr('uuid') || '';
 	if (!uuid) { return; }
-	peopleStatus(peopleT('Asking the other house…'));
+	peopleStatus(peopleT('Asking the other house…'), w);
 	$.ajax({
 		url: '/manager/people/crest/lookup',
 		type: 'POST',
@@ -196,23 +287,24 @@ $(document).on('click', '.people_crest_lookup', function() {
 		dataType: 'json',
 		success: function(response) {
 			if (response && response.ok) {
-				peopleStatus(peopleT('Looked up.'));
-				peopleCrestDetail(uuid);
+				peopleStatus(peopleT('Looked up.'), w);
+				peopleCrestDetail(uuid, w);
 			}
 			else {
-				peopleStatus((response && response.error) || peopleT('Could not look that house up.'));
+				peopleStatus((response && response.error) || peopleT('Could not look that house up.'), w);
 			}
 		},
-		error: function() { peopleStatus(peopleT('Could not look that house up.')); }
+		error: function() { peopleStatus(peopleT('Could not look that house up.'), w); }
 	});
 });
 
 $(document).on('click', '.people_publish_toggle', function(e) {
 	e.stopPropagation();
+	var w = peopleWindowRoot(this);
 	var app = $(this).attr('app') || '';
 	var value = $(this).attr('value') || '';
 	if (!app) { return; }
-	peopleStatus(peopleT('Saving…'));
+	peopleStatus(peopleT('Saving…'), w);
 	$.ajax({
 		url: '/manager/people/construct/public',
 		type: 'POST',
@@ -220,41 +312,45 @@ $(document).on('click', '.people_publish_toggle', function(e) {
 		dataType: 'json',
 		success: function(response) {
 			if (response && response.ok) {
-				peopleStatus(peopleT('Saved.'));
-				peopleOpener();
+				peopleStatus(peopleT('Saved.'), w);
+				peopleOpener(undefined, w);
 			}
 			else {
-				peopleStatus((response && response.error) || peopleT('Could not save.'));
+				peopleStatus((response && response.error) || peopleT('Could not save.'), w);
 			}
 		},
-		error: function() { peopleStatus(peopleT('Could not save.')); }
+		error: function() { peopleStatus(peopleT('Could not save.'), w); }
 	});
 });
 
 // A construct can answer to more than one name. The chip's x forgets one; the
 // dashed field adds one. Both name the construct by its key, so the alias lands
 // on the row it was typed on even when the word is ambiguous today.
-function peopleAkaRefresh(app) {
-	peopleOpener();
-	if (app) { setTimeout(function() { peopleConstructOpen(app); }, 500); }
+function peopleAkaRefresh(app, node) {
+	var r = peopleWindowResolve(node);
+	if (!r) { return; }
+	var win = r.win;
+	peopleOpener(undefined, win);
+	if (app) { setTimeout(function() { peopleConstructOpen(app, win); }, 500); }
 }
 
 $(document).on('click', '.people_aka_remove', function(e) {
 	e.stopPropagation();
+	var w = peopleWindowRoot(this);
 	var app = $(this).attr('app') || '';
 	var name = $(this).attr('name') || '';
 	if (!app || !name) { return; }
-	peopleStatus(peopleT('Saving…'));
+	peopleStatus(peopleT('Saving…'), w);
 	$.ajax({
 		url: '/manager/resolve/alias/remove',
 		type: 'POST',
 		data: { alias: name, app: app, timestamp: Date.now() },
 		dataType: 'json',
 		success: function(response) {
-			if (response && response.ok) { peopleStatus(peopleT('Saved.')); peopleAkaRefresh(app); }
-			else { peopleStatus((response && response.text) || peopleT('Could not save.')); }
+			if (response && response.ok) { peopleStatus(peopleT('Saved.'), w); peopleAkaRefresh(app, w); }
+			else { peopleStatus((response && response.text) || peopleT('Could not save.'), w); }
 		},
-		error: function() { peopleStatus(peopleT('Could not save.')); }
+		error: function() { peopleStatus(peopleT('Could not save.'), w); }
 	});
 });
 
@@ -262,44 +358,49 @@ $(document).on('keydown', '.people_aka_add', function(e) {
 	if (e.key !== 'Enter') { return; }
 	e.preventDefault();
 	e.stopPropagation();
+	var w = peopleWindowRoot(this);
 	var field = $(this);
 	var app = field.attr('app') || '';
 	var name = $.trim(field.val() || '');
 	if (!app || !name) { return; }
-	peopleStatus(peopleT('Saving…'));
+	peopleStatus(peopleT('Saving…'), w);
 	$.ajax({
 		url: '/manager/resolve/alias',
 		type: 'POST',
 		data: { alias: name, app: app, timestamp: Date.now() },
 		dataType: 'json',
 		success: function(response) {
-			if (response && response.ok) { peopleStatus(peopleT('Saved.')); peopleAkaRefresh(app); }
-			else { peopleStatus((response && response.text) || peopleT('Could not save.')); }
+			if (response && response.ok) { peopleStatus(peopleT('Saved.'), w); peopleAkaRefresh(app, w); }
+			else { peopleStatus((response && response.text) || peopleT('Could not save.'), w); }
 		},
-		error: function() { peopleStatus(peopleT('Could not save.')); }
+		error: function() { peopleStatus(peopleT('Could not save.'), w); }
 	});
 });
 
-function peopleConstructOpen(app) {
+function peopleConstructOpen(app, node) {
 	if (!app) { return; }
+	var r = peopleWindowResolve(node);
 	var tries = 0;
 	var show = function() {
-		var row = $('#people_app .people_construct_row[app="' + app + '"]');
+		var rr = peopleWindowResolve(r ? r.win : node);
+		if (!rr) { return; }
+		var row = rr.win.find('.people_app .people_construct_row[app="' + app + '"]');
 		if (!row.length) {
 			// an import may have just made the row: refresh and look again
-			if (tries++ < 2) { peopleOpener(); setTimeout(show, 500); }
+			if (tries++ < 2) { peopleOpener(undefined, rr.win); setTimeout(show, 500); }
 			return;
 		}
 		var panel = row.closest('.people_panel').attr('data-panel') || '';
-		if (panel) { peopleTabOpen(panel); }
+		if (panel) { peopleTabOpen(panel, rr.win); }
 		row.addClass('open');
 		if (row[0] && row[0].scrollIntoView) { row[0].scrollIntoView({ behavior: 'smooth', block: 'center' }); }
 	};
-	if ($('.wind[app="people"]').length || $('#people_app').length) { show(); return; }
+	if (r) { show(); return; }
+	var timestamp = Date.now();
 	$.ajax({
 		url: '/manager/people',
 		type: 'GET',
-		data: { timestamp: Date.now() },
+		data: { timestamp: timestamp },
 		success: function(response) {
 			windowMaker(response);
 			setTimeout(show, 400);
@@ -319,17 +420,18 @@ $(document).on('click', '.people_construct_crest_upload', function(e) {
 	e.stopPropagation();
 	var app = $(this).attr('app') || '';
 	if (!app) { return; }
-	$('.people_construct_crest_file[app="' + app + '"]').trigger('click');
+	peopleWindowRoot(this).find('.people_construct_crest_file[app="' + app + '"]').trigger('click');
 });
 
 $(document).on('change', '.people_construct_crest_file', function() {
+	var w = peopleWindowRoot(this);
 	var app = $(this).attr('app') || '';
 	var file = this.files && this.files[0];
 	if (!app || !file) { return; }
 	var form = new FormData();
 	form.append('app', app);
 	form.append('crest', file);
-	peopleStatus(peopleT('Saving…'));
+	peopleStatus(peopleT('Saving…'), w);
 	$.ajax({
 		url: '/manager/people/construct/crest/upload',
 		type: 'POST',
@@ -339,14 +441,14 @@ $(document).on('change', '.people_construct_crest_file', function() {
 		dataType: 'json',
 		success: function(response) {
 			if (response && response.ok) {
-				peopleStatus(peopleT('Saved.'));
-				peopleOpener();
+				peopleStatus(peopleT('Saved.'), w);
+				peopleOpener(undefined, w);
 			}
 			else {
-				peopleStatus((response && response.error) || peopleT('Could not save.'));
+				peopleStatus((response && response.error) || peopleT('Could not save.'), w);
 			}
 		},
-		error: function() { peopleStatus(peopleT('Could not save.')); }
+		error: function() { peopleStatus(peopleT('Could not save.'), w); }
 	});
 	$(this).val('');
 });
@@ -355,14 +457,15 @@ $(document).on('click', '.people_construct_crest_card', function(e) {
 	e.stopPropagation();
 	var app = $(this).attr('app') || '';
 	if (!app) { return; }
-	peopleCrestCardDownload('/manager/people/crest/card?app=' + encodeURIComponent(app), 'crest-' + app + '.json');
+	peopleCrestCardDownload('/manager/people/crest/card?app=' + encodeURIComponent(app), 'crest-' + app + '.json', this);
 });
 
 $(document).on('click', '.people_construct_crest_qr', function(e) {
 	e.stopPropagation();
 	var app = $(this).attr('app') || '';
 	if (!app) { return; }
-	var box = $('.people_construct_qr[app="' + app + '"]').empty().text(peopleT('Making the code…'));
+	var w = peopleWindowRoot(this);
+	var box = w.find('.people_construct_qr[app="' + app + '"]').empty().text(peopleT('Making the code…'));
 	$.ajax({
 		url: '/manager/people/crest/qr',
 		type: 'GET',
@@ -383,9 +486,10 @@ $(document).on('click', '.people_construct_crest_qr', function(e) {
 
 $(document).on('click', '.people_construct_crest_nfc', function(e) {
 	e.stopPropagation();
+	var w = peopleWindowRoot(this);
 	var app = $(this).attr('app') || '';
 	if (!app) { return; }
-	peopleStatus(peopleT('Preparing the code…'));
+	peopleStatus(peopleT('Preparing the code…'), w);
 	$.ajax({
 		url: '/manager/people/crest/qr',
 		type: 'GET',
@@ -393,12 +497,12 @@ $(document).on('click', '.people_construct_crest_nfc', function(e) {
 		dataType: 'json',
 		success: function(response) {
 			if (!response || !response.ok || !response.code) {
-				peopleStatus((response && response.error) || peopleT('Could not make the code.'));
+				peopleStatus((response && response.error) || peopleT('Could not make the code.'), w);
 				return;
 			}
-			peopleCrestNfcWrite(response.code);
+			peopleCrestNfcWrite(response.code, w);
 		},
-		error: function() { peopleStatus(peopleT('Could not make the code.')); }
+		error: function() { peopleStatus(peopleT('Could not make the code.'), w); }
 	});
 });
 
@@ -407,18 +511,19 @@ $(document).on('click', '#people_toggle', function() {
 });
 
 $(document).on('click', '#people_refresh', function() {
-	peopleOpener();
+	peopleOpener(undefined, this);
 });
 
 // The card is fetched as a blob and handed to a temporary download link: the
 // manager's window layer owns ordinary link navigation, so a plain <a href>
 // inside a window is not a reliable download.
-function peopleCrestCardDownload(url, filename) {
+function peopleCrestCardDownload(url, filename, node) {
 	if (!window.fetch || !window.URL || !URL.createObjectURL) {
 		window.location = url;
 		return;
 	}
-	peopleStatus(peopleT('Preparing the card…'));
+	var w = peopleWindowRoot(node);
+	peopleStatus(peopleT('Preparing the card…'), w);
 	fetch(url, { credentials: 'same-origin' })
 		.then(function(response) {
 			if (!response.ok) { throw new Error('HTTP ' + response.status); }
@@ -433,19 +538,20 @@ function peopleCrestCardDownload(url, filename) {
 			a.click();
 			a.remove();
 			setTimeout(function() { URL.revokeObjectURL(objectUrl); }, 5000);
-			peopleStatus(peopleT('Card downloaded.'));
+			peopleStatus(peopleT('Card downloaded.'), w);
 		})
 		.catch(function() {
-			peopleStatus(peopleT('Could not make the card.'));
+			peopleStatus(peopleT('Could not make the card.'), w);
 		});
 }
 
 $(document).on('click', '#people_crest_card', function() {
-	peopleCrestCardDownload('/manager/people/crest/card', 'crest-card.json');
+	peopleCrestCardDownload('/manager/people/crest/card', 'crest-card.json', this);
 });
 
 $(document).on('click', '#people_crest_card_save', function() {
-	peopleStatus(peopleT('Saving the card…'));
+	var w = peopleWindowRoot(this);
+	peopleStatus(peopleT('Saving the card…'), w);
 	$.ajax({
 		url: '/manager/people/crest/card/save',
 		type: 'POST',
@@ -453,18 +559,19 @@ $(document).on('click', '#people_crest_card_save', function() {
 		dataType: 'json',
 		success: function(response) {
 			if (response && response.ok) {
-				peopleStatus(peopleT('Saved to') + ' ' + response.path);
+				peopleStatus(peopleT('Saved to') + ' ' + response.path, w);
 			}
 			else {
-				peopleStatus((response && response.error) || peopleT('Could not save the card.'));
+				peopleStatus((response && response.error) || peopleT('Could not save the card.'), w);
 			}
 		},
-		error: function() { peopleStatus(peopleT('Could not save the card.')); }
+		error: function() { peopleStatus(peopleT('Could not save the card.'), w); }
 	});
 });
 
 $(document).on('click', '#people_crest_nfc_write', function() {
-	peopleStatus(peopleT('Preparing the code…'));
+	var w = peopleWindowRoot(this);
+	peopleStatus(peopleT('Preparing the code…'), w);
 	$.ajax({
 		url: '/manager/people/crest/qr',
 		type: 'GET',
@@ -472,26 +579,27 @@ $(document).on('click', '#people_crest_nfc_write', function() {
 		dataType: 'json',
 		success: function(response) {
 			if (!response || !response.ok || !response.code) {
-				peopleStatus((response && response.error) || peopleT('Could not make the code.'));
+				peopleStatus((response && response.error) || peopleT('Could not make the code.'), w);
 				return;
 			}
-			peopleCrestNfcWrite(response.code);
+			peopleCrestNfcWrite(response.code, w);
 		},
-		error: function() { peopleStatus(peopleT('Could not make the code.')); }
+		error: function() { peopleStatus(peopleT('Could not make the code.'), w); }
 	});
 });
 
-async function peopleCrestNfcWrite(code) {
+async function peopleCrestNfcWrite(code, node) {
+	var w = peopleWindowRoot(node);
 	if (!window.JawnNFC || typeof nfc === 'undefined' || !nfc.ndef) {
-		peopleStatus(peopleT('No NFC reader here.'));
+		peopleStatus(peopleT('No NFC reader here.'), w);
 		return;
 	}
 	if (nfc.writing || typeof nfc.ndef.write !== 'function') {
-		peopleStatus(peopleT('Another tag is still waiting to be written.'));
+		peopleStatus(peopleT('Another tag is still waiting to be written.'), w);
 		return;
 	}
 	nfc.writing = true;
-	peopleStatus(peopleT('Hold the tag to the phone…'));
+	peopleStatus(peopleT('Hold the tag to the phone…'), w);
 	var timer = null;
 	try {
 		var encoder = new TextEncoder();
@@ -511,15 +619,15 @@ async function peopleCrestNfcWrite(code) {
 			})
 		]);
 		nfc.lastWrite = Date.now();
-		peopleStatus(peopleT('Written to the tag.'));
+		peopleStatus(peopleT('Written to the tag.'), w);
 	}
 	catch (error) {
 		try { if (nfc.ndef.cancelWrite) { nfc.ndef.cancelWrite(); } } catch (e) {}
 		if (error && error.message === 'timeout') {
-			peopleStatus(peopleT('No tag found. Hold the tag to the phone and try again.'));
+			peopleStatus(peopleT('No tag found. Hold the tag to the phone and try again.'), w);
 		}
 		else {
-			peopleStatus(peopleT('Could not write the tag. The tag may be too small; try a larger one.'));
+			peopleStatus(peopleT('Could not write the tag. The tag may be too small; try a larger one.'), w);
 		}
 	}
 	finally {
@@ -530,7 +638,7 @@ async function peopleCrestNfcWrite(code) {
 }
 
 $(document).on('click', '#people_crest_qr_button', function() {
-	var box = $('#people_crest_qr').empty().text(peopleT('Making the code…'));
+	var box = peopleWindowRoot(this).find('#people_crest_qr').empty().text(peopleT('Making the code…'));
 	$.ajax({
 		url: '/manager/people/crest/qr',
 		type: 'GET',
@@ -548,4 +656,3 @@ $(document).on('click', '#people_crest_qr_button', function() {
 		error: function() { box.text(peopleT('Could not make the code.')); }
 	});
 });
-

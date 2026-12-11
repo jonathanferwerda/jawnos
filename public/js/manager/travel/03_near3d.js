@@ -12,51 +12,53 @@
 // turns it, because a scale bar (the length the georeference rests on) survives
 // a rotation unchanged.
 
-var travelNear3dState = null;
-var travelNear3dLoading = false;
-
-function travelNear3dOpen(lat, lon) {
+function travelNear3dOpen(lat, lon, win) {
+	var w = travelWindowBind(win);
+	var slot = travelState(w);
+	if (!slot) { return; }
 	// one layer at a time: opening this closes the globe if it is up
-	if (typeof travelGlobeClose === 'function') { travelGlobeClose(); }
-	if (typeof travelWorldClose === 'function') { travelWorldClose(); }
-	if (travelNear3dState) { travelNear3dClose(); }
-	$('#travel_3d').css('display', 'flex');
-	travelNear3dNote(jawnosT('Building the 3D model…'));
-	if (window.THREE) { travelNear3dStart(lat, lon); return; }
-	if (travelNear3dLoading) { return; }
-	travelNear3dLoading = true;
+	if (typeof travelGlobeClose === 'function') { travelGlobeClose(w); }
+	if (typeof travelWorldClose === 'function') { travelWorldClose(w); }
+	if (slot.near3d) { travelNear3dClose(w); }
+	travelPick(w, '#travel_3d').css('display', 'flex');
+	travelNear3dNote(jawnosT('Building the 3D model…'), w);
+	if (window.THREE) { travelNear3dStart(lat, lon, w); return; }
+	if (slot.near3dLoading) { return; }
+	slot.near3dLoading = true;
 	var script = document.createElement('script');
 	script.src = '/js/three.min.js';
 	script.onload = function() {
-		travelNear3dLoading = false;
+		slot.near3dLoading = false;
 		// the person may have closed the layer while the library was fetched
-		if ($('#travel_3d').is(':visible')) { travelNear3dStart(lat, lon); }
+		if (travelPick(w, '#travel_3d').is(':visible')) { travelNear3dStart(lat, lon, w); }
 	};
 	script.onerror = function() {
-		travelNear3dLoading = false;
-		travelNear3dNote(jawnosT('The 3D model could not load three.js (/js/three.min.js).'));
+		slot.near3dLoading = false;
+		travelNear3dNote(jawnosT('The 3D model could not load three.js (/js/three.min.js).'), w);
 	};
 	document.head.appendChild(script);
 }
 
-function travelNear3dNote(text) {
-	var note = $('#travel_3d_note');
+function travelNear3dNote(text, win) {
+	var w = travelWindowBind(win);
+	var note = travelPick(w, '#travel_3d_note');
 	if (text) { note.text(text).css('display', 'flex'); }
 	else { note.text('').hide(); }
 }
 
-function travelNear3dCentre(lat, lon) {
+function travelNear3dCentre(lat, lon, win) {
+	var w = travelWindowBind(win);
+	var slot = travelState(w);
 	var a = parseFloat(lat), b = parseFloat(lon);
 	if (isFinite(a) && isFinite(b)) { return { lat: a, lon: b }; }
-	var data = (typeof mapData !== 'undefined' && mapData) ? mapData : {};
+	var data = (slot && slot.data) ? slot.data : {};
 	var origin = data.origin;
 	if (origin) {
 		a = parseFloat(origin.latitude); b = parseFloat(origin.longitude);
 		if (isFinite(a) && isFinite(b)) { return { lat: a, lon: b }; }
 	}
 	// no press and no origin: open on the first measured map's middle, if any
-	var maps = (typeof travelAllMaps !== 'undefined' && travelAllMaps && travelAllMaps.length)
-		? travelAllMaps : (data.all_maps || []);
+	var maps = (slot && slot.allMaps && slot.allMaps.length) ? slot.allMaps : (data.all_maps || []);
 	for (var i = 0; i < maps.length; i++) {
 		var b2 = window.jawnosMap && window.jawnosMap.mapBounds ? window.jawnosMap.mapBounds(maps[i]) : null;
 		if (b2) { return { lat: (b2.nw.lat + b2.se.lat) / 2, lon: (b2.nw.lon + b2.se.lon) / 2 }; }
@@ -71,14 +73,17 @@ function travelNear3dWebgl() {
 	} catch (e) { return false; }
 }
 
-function travelNear3dStart(lat, lon) {
-	var stage = document.getElementById('travel_3d_stage');
+function travelNear3dStart(lat, lon, win) {
+	var w = travelWindowBind(win);
+	var slot = travelState(w);
+	if (!slot) { return; }
+	var stage = travelPick(w, '#travel_3d_stage')[0] || null;
 	if (!stage) { return; }
 	if (!travelNear3dWebgl()) {
-		travelNear3dNote(jawnosT('This browser cannot draw WebGL, so the 3D model is unavailable here.'));
+		travelNear3dNote(jawnosT('This browser cannot draw WebGL, so the 3D model is unavailable here.'), w);
 		return;
 	}
-	var centre = travelNear3dCentre(lat, lon);
+	var centre = travelNear3dCentre(lat, lon, w);
 	// local metres; north is -z, east is +x, matching the terms the rest of the
 	// map code uses
 	var MPD = 111194.9;
@@ -94,7 +99,7 @@ function travelNear3dStart(lat, lon) {
 	// to the template and is reused on every open
 	var old = stage.querySelector('canvas');
 	if (old && old.parentNode) { old.parentNode.removeChild(old); }
-	travelNear3dNote('');
+	travelNear3dNote('', w);
 
 	var renderer = new THREE.WebGLRenderer({ antialias: true });
 	renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -194,8 +199,7 @@ function travelNear3dStart(lat, lon) {
 		img.src = url;
 		return texture;
 	}
-	var maps = (typeof travelAllMaps !== 'undefined' && travelAllMaps && travelAllMaps.length)
-		? travelAllMaps : ((typeof mapData !== 'undefined' && mapData && mapData.all_maps) || []);
+	var maps = (slot.allMaps && slot.allMaps.length) ? slot.allMaps : ((slot.data && slot.data.all_maps) || []);
 	var span = 0;
 	// the places are what a press asks about, so they set the opening frame: a
 	// house's rooms are metres apart, while the map under them is a county
@@ -277,7 +281,7 @@ function travelNear3dStart(lat, lon) {
 	});
 
 	// places: a pin in the app's colour, with a label for the nearest twenty
-	var near = (typeof mapData !== 'undefined' && mapData && mapData.near) || [];
+	var near = (slot.data && slot.data.near) || [];
 	var labelled = 0;
 	$.each(near, function(i, p) {
 		var plat = parseFloat(p && p.latitude), plon = parseFloat(p && p.longitude);
@@ -305,7 +309,7 @@ function travelNear3dStart(lat, lon) {
 	});
 
 	// home plates: the little houses the 2D map draws, standing up here
-	$.each((typeof travelPlateList !== 'undefined' && travelPlateList) || [], function(i, p) {
+	$.each(slot.plateList || [], function(i, p) {
 		var plat = parseFloat(p && p.latitude), plon = parseFloat(p && p.longitude);
 		if (!isFinite(plat) || !isFinite(plon)) { return; }
 		var at = metres(plat, plon);
@@ -315,7 +319,7 @@ function travelNear3dStart(lat, lon) {
 	});
 
 	// the machine's own position is the one red pin, as on the 2D map
-	var here = (typeof mapData !== 'undefined' && mapData) ? mapData.position : null;
+	var here = slot.data ? slot.data.position : null;
 	if (here) {
 		var hlat = parseFloat(here.latitude), hlon = parseFloat(here.longitude);
 		if (isFinite(hlat) && isFinite(hlon)) {
@@ -447,7 +451,7 @@ function travelNear3dStart(lat, lon) {
 	canvas.addEventListener('wheel', onWheel, { passive: false });
 	window.addEventListener('resize', onResize);
 
-	travelNear3dState = {
+	slot.near3d = {
 		renderer: renderer,
 		scene: scene,
 		camera: camera,
@@ -464,8 +468,10 @@ function travelNear3dStart(lat, lon) {
 	apply();
 }
 
-function travelNear3dReset() {
-	var st = travelNear3dState;
+function travelNear3dReset(win) {
+	var w = travelWindowBind(win);
+	var slot = travelState(w);
+	var st = slot ? slot.near3d : null;
 	if (!st) { return; }
 	st.rig.az = st.open.az;
 	st.rig.elev = st.open.elev;
@@ -480,9 +486,11 @@ function travelNear3dReset() {
 	st.renderer.render(st.scene, st.camera);
 }
 
-function travelNear3dClose() {
-	var st = travelNear3dState;
-	travelNear3dState = null;
+function travelNear3dClose(win) {
+	var w = travelWindowBind(win);
+	var slot = travelState(w);
+	var st = slot ? slot.near3d : null;
+	if (slot) { slot.near3d = null; }
 	if (st) {
 		window.removeEventListener('resize', st.onResize);
 		$.each(st.listeners || [], function(i, pair) {
@@ -511,11 +519,14 @@ function travelNear3dClose() {
 	// only the canvas goes: the stage's note element is the template's, and the
 	// next open needs it to say whether three.js or WebGL is missing
 	if (st && st.canvas && st.canvas.parentNode) { st.canvas.parentNode.removeChild(st.canvas); }
-	$('#travel_3d').hide();
+	travelPick(w, '#travel_3d').hide();
 }
 
-$(document).on('click', '#travel_3d_close', function() { travelNear3dClose(); });
-$(document).on('click', '#travel_3d_reset', function() { travelNear3dReset(); });
+$(document).on('click', '#travel_3d_close', function() { travelNear3dClose(this); });
+$(document).on('click', '#travel_3d_reset', function() { travelNear3dReset(this); });
 $(document).on('keyup', function(e) {
-	if (e.key == 'Escape' && $('#travel_3d').is(':visible')) { travelNear3dClose(); }
+	if (e.key != 'Escape') { return; }
+	travelForEachWindow(function(w) {
+		if (travelPick(w, '#travel_3d').is(':visible')) { travelNear3dClose(w); }
+	});
 });

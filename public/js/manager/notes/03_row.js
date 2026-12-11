@@ -5,11 +5,11 @@ $(document).on('click', '#notes_list .note', function(e) {
 	if ($(e.target).closest('.note_delete, .note_editor, .note_edit, button, select, option, a, input, textarea').length) { return; }
 	if ($(this).data('notes_dragged')) { return; }
 	var uuid = $(this).attr('uuid') || '';
-	if (uuid) { notesEditOpen(uuid); }
+	if (uuid) { notesEditOpen(uuid, this); }
 });
 
-$(document).on('click', '#notes_edit_back', function() { notesEditClose(); });
-$(document).on('click', '#notes_edit_save', function() { notesEditSave(); });
+$(document).on('click', '#notes_edit_back', function() { notesEditClose(this); });
+$(document).on('click', '#notes_edit_save', function() { notesEditSave(this); });
 
 // The small editor on each row: category and status change in place. The same
 // save route the composer uses persists them. The words are NOT sent: the row now
@@ -47,6 +47,7 @@ $(document).on('click', '.note_delete', function() {
 			data: { uuid: a.attr('uuid'), timestamp: Date.now() },
 			success: function(response) {
 				a.closest('.note').remove();
+				notesSelectionRefresh(a);
 			}
 		});
 	}
@@ -64,8 +65,10 @@ $(document).on('click', '.note_delete', function() {
 // Drag a note out of the list. What it lands on decides where it goes: an
 // appointment window takes the note's text into that app's notes (the server
 // encrypts it the way a reset's notes are encrypted).
-function notesDraggable() {
-	$('#notes_list .note').each(function(i, v) {
+function notesDraggable(node) {
+	var r = notesWindowResolve(node);
+	if (!r) { return; }
+	r.win.find('#notes_list .note').each(function(i, v) {
 		var n = $(v);
 		if (n.hasClass('ui-draggable')) { return; }
 		n.draggable({
@@ -128,18 +131,19 @@ function notesDraggable() {
 // --- Categories ---------------------------------------------------
 // The house's categories are drawn by the server with their translated labels;
 // this script decides which of them are showing. The filter is one dropdown of
-// checkboxes, so several categories can stay on screen at once. The choice is
-// kept in the page (as the old single chip was), not in a setting: reopening the
-// app starts on All. Roadmap opens Store, Shopping opens Market, Dreams opens
-// the Handbook's Today (where dreams are planted), Social opens People; Journal
-// and JawnOS stay here, because JawnOS is the queue the nightly agent reads.
-var notesCategoryFilter = null; // null = every category; an array = the chosen few
+// checkboxes, so several categories can stay on screen at once. The choice is per
+// window (the working value above, kept on that window's slot), not a setting:
+// reopening the app starts on All. Roadmap opens Store, Shopping opens Market,
+// Dreams opens the Handbook's Today (where dreams are planted), Social opens
+// People; Journal and JawnOS stay here, because JawnOS is the queue the nightly
+// agent reads.
 
 // The categories the dropdown currently offers. The boxes are redrawn with the
 // rows, so after a reload this is the fresh list.
-function notesFilterCodes() {
+function notesFilterCodes(node) {
+	var root = notesWindowRoot(node);
 	var codes = [];
-	$('#notes_filter_menu .notes_filter_cat').each(function() {
+	root.find('#notes_filter_menu .notes_filter_cat').each(function() {
 		codes.push($(this).val() || '');
 	});
 	return codes;
@@ -153,19 +157,25 @@ function notesFilterShowing(code) {
 // nothing. Selected codes that still exist stay; if the whole selection
 // disappeared, fall back to All rather than a permanently empty list. An empty
 // array the person chose with None stays empty.
-function notesFilterReconcile() {
+function notesFilterReconcile(node) {
 	if (notesCategoryFilter === null) { return; }
-	var have = notesFilterCodes();
+	var have = notesFilterCodes(node);
 	var kept = [];
 	for (var i = 0; i < notesCategoryFilter.length; i++) {
 		if (have.indexOf(notesCategoryFilter[i]) >= 0) { kept.push(notesCategoryFilter[i]); }
 	}
 	notesCategoryFilter = (kept.length || !notesCategoryFilter.length) ? kept : null;
+	notesWindowStore();
 }
 
-function notesCategoryApply() {
-	var w = $('.wind[app="notes"]');
-	if (!w.length) { return; }
+function notesCategoryApply(node) {
+	if (node === undefined) {
+		$('.wind[app="notes"]').each(function() { notesCategoryApply(this); });
+		return;
+	}
+	var r = notesWindowResolve(node);
+	if (!r) { return; }
+	var w = r.win;
 	w.find('#notes_filter_menu .notes_filter_cat').each(function() {
 		$(this).prop('checked', notesFilterShowing($(this).val() || ''));
 	});
@@ -182,20 +192,22 @@ function notesCategoryApply() {
 	// A filter that matches nothing says so instead of showing a blank list.
 	var listed = w.find('#notes_list .note').length;
 	w.find('#notes_empty').toggle(listed > 0 && w.find('#notes_list .note:visible').length == 0);
-	notesSelectionRefresh();
+	notesSelectionRefresh(w);
 }
 
 // A note written while exactly one category is showing is filed under it.
-function notesCategoryFilterAfterChange() {
+function notesCategoryFilterAfterChange(node) {
+	var r = notesWindowResolve(node);
+	if (!r) { return; }
 	if (notesCategoryFilter !== null && notesCategoryFilter.length == 1) {
-		$('#notes_category').val(notesCategoryFilter[0]);
+		r.win.find('#notes_category').val(notesCategoryFilter[0]);
 	}
-	notesCategoryApply();
+	notesCategoryApply(r.win);
 }
 
 $(document).on('click', '#notes_filter_toggle', function(e) {
 	e.stopPropagation();
-	$('#notes_filter_menu').toggle();
+	notesWindowRoot(this).find('#notes_filter_menu').toggle();
 });
 
 $(document).on('click', '#notes_filter_menu', function(e) {
@@ -205,15 +217,18 @@ $(document).on('click', '#notes_filter_menu', function(e) {
 });
 
 $(document).on('click', function() {
-	$('#notes_filter_menu').hide();
+	// Every Notes window owns a filter menu; a press elsewhere closes them all.
+	$('.wind[app="notes"]').find('#notes_filter_menu').hide();
 });
 
 $(document).on('change', '.notes_filter_cat', function() {
+	var r = notesWindowResolve(this);
+	if (!r) { return; }
 	var code = $(this).val() || '';
 	if (notesCategoryFilter === null) {
 		// Dropping out of All takes the boxes as they now stand.
 		notesCategoryFilter = [];
-		$('#notes_filter_menu .notes_filter_cat').each(function() {
+		r.win.find('#notes_filter_menu .notes_filter_cat').each(function() {
 			if ($(this).prop('checked')) { notesCategoryFilter.push($(this).val() || ''); }
 		});
 	}
@@ -226,49 +241,60 @@ $(document).on('change', '.notes_filter_cat', function() {
 			notesCategoryFilter.splice(at, 1);
 		}
 	}
-	notesCategoryFilterAfterChange();
+	notesWindowStore();
+	notesCategoryFilterAfterChange(r.win);
 });
 
 $(document).on('click', '#notes_filter_all', function() {
+	var r = notesWindowResolve(this);
+	if (!r) { return; }
 	notesCategoryFilter = null;
-	notesCategoryApply();
+	notesWindowStore();
+	notesCategoryApply(r.win);
 });
 
 $(document).on('click', '#notes_filter_none', function() {
+	var r = notesWindowResolve(this);
+	if (!r) { return; }
 	notesCategoryFilter = [];
-	notesCategoryApply();
+	notesWindowStore();
+	notesCategoryApply(r.win);
 });
 
 // --- Selecting rows -------------------------------------------------
 // Each row carries a tick. The bar above the list selects every row the current
 // filter shows, clears the ticks, and deletes the ticked notes in one request.
 // A single X still deletes one note its own way.
-function notesSelectedUuids() {
+function notesSelectedUuids(node) {
+	var root = notesWindowRoot(node);
 	var uuids = [];
-	$('#notes_list .note .note_select:checked').each(function() {
+	root.find('#notes_list .note .note_select:checked').each(function() {
 		var uuid = $(this).attr('uuid') || $(this).closest('.note').attr('uuid') || '';
 		if (uuid) { uuids.push(uuid); }
 	});
 	return uuids;
 }
 
-function notesSelectionRefresh() {
-	var count = notesSelectedUuids().length;
-	var button = $('#notes_delete_selected');
+function notesSelectionRefresh(node) {
+	var root = notesWindowRoot(node);
+	var count = notesSelectedUuids(node).length;
+	var button = root.find('#notes_delete_selected');
 	button.prop('disabled', count == 0);
 	button.attr('data-count', count);
 }
 
-$(document).on('change', '.note_select', function() { notesSelectionRefresh(); });
+$(document).on('change', '.note_select', function() { notesSelectionRefresh(this); });
 
 $(document).on('click', '#notes_select_all', function() {
-	$('#notes_list .note:visible .note_select').prop('checked', true);
-	notesSelectionRefresh();
+	var root = notesWindowRoot(this);
+	root.find('#notes_list .note:visible .note_select').prop('checked', true);
+	notesSelectionRefresh(this);
 });
 
 $(document).on('click', '#notes_clear_all', function() {
-	$('#notes_list .note .note_select').prop('checked', false);
-	notesSelectionRefresh();
+	var root = notesWindowRoot(this);
+	root.find('#notes_list .note .note_select').prop('checked', false);
+	notesSelectionRefresh(this);
 });
 
 // One Delete selected for the whole ticked set. The first press arms it for two
@@ -277,7 +303,9 @@ $(document).on('click', '#notes_clear_all', function() {
 // the same delete the X uses.
 $(document).on('click', '#notes_delete_selected', function() {
 	var button = $(this);
-	var uuids = notesSelectedUuids();
+	var r = notesWindowResolve(this);
+	if (!r) { return; }
+	var uuids = notesSelectedUuids(r.win);
 	if (!uuids.length) { return; }
 	if (button.attr('armed') != 'yes') {
 		button.attr('armed', 'yes');
@@ -295,8 +323,8 @@ $(document).on('click', '#notes_delete_selected', function() {
 		url: '/manager/notes_delete',
 		type: 'POST',
 		data: { uuids: JSON.stringify(uuids), timestamp: Date.now() },
-		success: function(response) { notesReload(); },
-		error: function() { notesSelectionRefresh(); }
+		success: function(response) { notesReload(r.win); },
+		error: function() { notesSelectionRefresh(r.win); }
 	});
 });
 
@@ -307,8 +335,8 @@ $(document).on('click', '.notes_category_open', function() {
 	var target = $(this).attr('target') || '';
 	if (!target) { return; }
 	if (target == 'handbook') {
-		if (typeof handbookTodayGo == 'function') { handbookTodayGo(); }
+		if (typeof handbookTodayGo === 'function') { handbookTodayGo(); }
 		return;
 	}
-	if (typeof appWindowOpener == 'function') { appWindowOpener(target, Date.now(), { visible: 'yes' }); }
+	if (typeof appWindowOpener === 'function') { appWindowOpener(target, Date.now(), { visible: 'yes' }); }
 });

@@ -73,7 +73,7 @@ our %ACCESS_CORE = map { $_ => 1 } qw(
 	share silence snapshot_save sound_status start_menu sync_buckets
 	sync_history sync_rows sync_tombstones thejawn torch translate update_database
 	upload_file usage version voice_download voice_release volume_control
-	window_closer window_maker window_retriever windows_update ws ws_close
+	window_closer window_maker window_retriever window_share windows_update ws ws_close
 );
 
 # The keys a role may name. core is not a grant: it is what every resident

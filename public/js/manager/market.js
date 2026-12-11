@@ -11,69 +11,188 @@
 // Today Shopping reads this house's own list. The planned shape is one library
 // of what every reachable House has for sale - each row naming the peer that
 // offers it - while the Store's Selling view stays this house's own stock.
-var marketTab = 'list';
-var marketFilter = 'all';
-var marketVendor = '';
-var marketList = '';
+// One Market window, one view slot: its tab, vendor, list and the scan session
+// it owns. The shopping list itself, carts, receipts and settings are the
+// house's records and stay shared, so two windows see the same list while each
+// keeps its own view of it.
+var marketWindows = {};
+var marketCurrent = '';
+
+function marketNewState() {
+	return {
+		id: '',
+		tab: 'list',
+		filter: 'all',
+		vendor: '',
+		list: '',
+		scanSession: null,
+		scanPollTimer: null,
+		scanRapid: false,
+		scanHouseDevices: [],
+		scanCancelling: ''
+	};
+}
+
+// Resolve the `.wind` a node lives in, or the window an id / timestamp names.
+// A bare `#market_body` is ambiguous once two windows are open, so nothing here
+// falls back to the document for it.
+function marketWind(el) {
+	var node = null;
+	if (el && el.jquery) { node = el[0] || null; }
+	else if (el && el.nodeType) { node = el; }
+	else if (typeof el === 'string' || typeof el === 'number') {
+		var key = String(el);
+		node = document.getElementById(key) || document.getElementById('window_' + key);
+	}
+	if (node) {
+		if (node.classList && node.classList.contains('wind')) { return $(node); }
+		var owner = node.closest ? node.closest('.wind') : null;
+		if (owner) { return $(owner); }
+	}
+	var script = document.currentScript;
+	if (script && script.closest) {
+		var own = script.closest('.wind');
+		if (own) { return $(own); }
+	}
+	return $();
+}
+
+// The Market window in front, for an entry point handed no element.
+function marketFrontWindow() {
+	var pick = $();
+	var z = -Infinity;
+	$('.wind[app="market"]').each(function() {
+		var v = $(this);
+		if (typeof jawnosWindowOnScreen === 'function' && !jawnosWindowOnScreen(this)) { return; }
+		var n = parseInt(v.css('z-index'), 10);
+		if (isNaN(n)) { n = 0; }
+		if (!pick.length || n >= z) { z = n; pick = v; }
+	});
+	return pick.length ? pick : $('.wind[app="market"]').last();
+}
+
+function marketWindowFor(el) {
+	var w = marketWind(el);
+	if (w.length) { return w; }
+	var active = document.activeElement;
+	if (active) {
+		w = marketWind(active);
+		if (w.length) { return w; }
+	}
+	return marketFrontWindow();
+}
+
+function marketState(win) {
+	var w = marketWind(win);
+	var id = w.length ? (w.attr('id') || '') : '';
+	if (!id) { return null; }
+	if (!marketWindows[id]) {
+		var st = marketNewState();
+		st.id = id;
+		marketWindows[id] = st;
+	}
+	marketCurrent = id;
+	return marketWindows[id];
+}
+
+// A selector inside one window. A leading `#` uses the window element's own
+// query, because two windows repeat the inner ids on purpose.
+function marketSelect(win, selector) {
+	var w = marketWind(win);
+	if (!w.length) { return $(); }
+	if (selector.charAt(0) === '#') { return $(w[0].querySelectorAll(selector)); }
+	return w.find(selector);
+}
+
+// The window id inside the rendered shell string (window_maker's id is numeric).
+function marketWindowIdFromHtml(html) {
+	var match = /id=["'](window_\d+)["']/.exec(String(html || ''));
+	return match ? match[1] : '';
+}
+
+// A remembered choice is one page-wide key while a single Market is open, and
+// one key per window once a second is open, so two views do not overwrite each
+// other's list or scanner.
+function marketListChoiceKey(win) {
+	var w = marketWind(win);
+	return ($('.wind[app="market"]').length > 1 && w.length) ? 'marketListChoice_' + w.attr('id') : 'marketListChoice';
+}
+function marketScanDeviceKey(win) {
+	var w = marketWind(win);
+	return ($('.wind[app="market"]').length > 1 && w.length) ? 'marketScanDevice_' + w.attr('id') : 'marketScanDevice';
+}
 
 $(document).on('click', '.market_toggle', function() {
 	marketOpener();
 });
 
-function marketOpener() {
-	marketTab = 'list';
-	marketFilter = 'all';
-	marketVendor = '';
-	// the list a person last shopped is the one they come back to
-	try { marketList = localStorage.getItem('marketListChoice') || ''; } catch (e) { marketList = ''; }
-	var timestamp = Date.now();
+function marketOpener(timestamp) {
+	timestamp = timestamp || Date.now();
 	$.ajax({
 		url: '/manager/market/refresh',
 		type: 'POST',
 		data: { timestamp: timestamp },
 		success: function(response) {
+			var id = marketWindowIdFromHtml(response && response.window);
 			windowMaker(response.window);
+			var win = id ? $('#' + id) : $('.wind[app="market"]').last();
+			var st = marketState(win);
+			if (!st) { return; }
+			st.tab = 'list';
+			st.filter = 'all';
+			st.vendor = '';
+			// the list a person last shopped is the one they come back to
+			try { st.list = localStorage.getItem(marketListChoiceKey(win)) || ''; } catch (e) { st.list = ''; }
 			// at a shop the applicable list (or the only one) opens ready
-			var nearby = $('#market_nearby .market_nearby_list');
+			var nearby = marketSelect(win, '#market_nearby .market_nearby_list');
 			if (nearby.length === 1) {
-				marketList = nearby.attr('list');
-				try { localStorage.setItem('marketListChoice', marketList); } catch (e) {}
+				st.list = nearby.attr('list');
+				try { localStorage.setItem(marketListChoiceKey(win), st.list); } catch (e) {}
 			}
-			marketApply();
+			marketApply(win);
 		}
 	});
 }
 
-// The server pushes this the moment the list changes, so an open Market window
-// stays live instead of waiting for a reopen.
+// The server pushes this the moment the list changes, so every open Market
+// window stays live instead of waiting for a reopen. Each window keeps its own
+// tab, vendor and list while the fresh body replaces only its own markup.
 function marketReload() {
-	var w = $('.wind[app="market"]');
-	if (!w.length) { return; }
-	$.get('/manager/market', { timestamp: Date.now() }, function(response) {
-		var fresh = $('<div></div>').append(response.html || '').find('#market_body');
-		if (!fresh.length) { return; }
-		w.find('#market_body').replaceWith(fresh);
-		marketApply();
-	}, 'json');
+	var wins = $('.wind[app="market"]');
+	if (!wins.length) { return; }
+	wins.each(function() {
+		var w = $(this);
+		if (!w.length) { return; }
+		$.get('/manager/market', { timestamp: Date.now() }, function(response) {
+			if (!w.length || !w.parent().length) { return; }
+			var fresh = $('<div></div>').append(response.html || '').find('#market_body');
+			if (!fresh.length) { return; }
+			marketSelect(w, '#market_body').replaceWith(fresh);
+			marketApply(w);
+		}, 'json');
+	});
 }
 
 // Show the active tab, recall the vendor and filter, and hide rows the vendor or
 // the needs/wants filter excludes.
-function marketApply() {
-	var body = $('#market_body');
+function marketApply(win) {
+	var w = marketWind(win) || marketFrontWindow();
+	var st = marketState(w);
+	if (!st) { return; }
+	var body = marketSelect(w, '#market_body');
 	if (!body.length) { return; }
-	body.find('#market_list_panel').toggle(marketTab === 'list');
-	body.find('#market_shopping').toggle(marketTab === 'shopping');
-	body.find('#market_vendor').val(marketVendor);
-	body.find('#market_filter').val(marketFilter);
-	body.find('#market_list').val(marketList);
+	body.find('#market_list_panel').toggle(st.tab === 'list');
+	body.find('#market_shopping').toggle(st.tab === 'shopping');
+	body.find('#market_vendor').val(st.vendor);
+	body.find('#market_filter').val(st.filter);
+	body.find('#market_list').val(st.list);
 	body.find('.market_row').each(function() {
 		var r = $(this);
-		var vendor_ok = (marketVendor === '') || (r.attr('data-vendor') === marketVendor);
-		var list_ok = (marketList === '') || (r.attr('data-list') === marketList);
+		var vendor_ok = (st.vendor === '') || (r.attr('data-vendor') === st.vendor);
+		var list_ok = (st.list === '') || (r.attr('data-list') === st.list);
 		var kind_ok = true;
 		if (r.closest('#market_shopping_rows').length) {
-			kind_ok = (marketFilter === 'all') || (r.attr('data-kind') === marketFilter);
+			kind_ok = (st.filter === 'all') || (r.attr('data-kind') === st.filter);
 		}
 		r.toggle(vendor_ok && list_ok && kind_ok);
 	});
@@ -84,19 +203,21 @@ function marketApply() {
 $(document).on('keydown', '#market_item_input', function(e) {
 	if (e.key === 'Enter') {
 		e.preventDefault();
-		marketAdd();
+		marketAdd(this);
 	}
 });
 
 $(document).on('click', '#market_item_add', function() {
-	marketAdd();
+	marketAdd(this);
 });
 
-function marketAdd() {
-	var input = $('#market_item_input');
+function marketAdd(el) {
+	var win = marketWindowFor(el);
+	var st = marketState(win);
+	var input = marketSelect(win, '#market_item_input');
 	var text = input.val();
-	if (text === undefined || text.replace(/\s/g, '') === '') { return; }
-	$.post('/manager/market/item_add', { text: text, vendor: marketVendor, list: marketList, timestamp: Date.now() }, function() {
+	if (!st || text === undefined || text.replace(/\s/g, '') === '') { return; }
+	$.post('/manager/market/item_add', { text: text, vendor: st.vendor, list: st.list, timestamp: Date.now() }, function() {
 		input.val('');
 	});
 }
@@ -126,7 +247,10 @@ $(document).on('click', '#market_cancel', function() {
 });
 
 $(document).on('click', '#market_checkout', function() {
-	$.post('/manager/market/checkout', { vendor: marketVendor, list: marketList, timestamp: Date.now() }, function(response) {
+	var st = marketState(marketWindowFor(this));
+	var vendor = st ? st.vendor : '';
+	var list = st ? st.list : '';
+	$.post('/manager/market/checkout', { vendor: vendor, list: list, timestamp: Date.now() }, function(response) {
 		if (response && response.transaction) { marketCheckoutOpen(response.transaction); }
 	}, 'json');
 });
@@ -182,34 +306,33 @@ function marketCheckoutOpen(t) {
 	}, 300);
 }
 
-var marketScanSession = null;      // the session this machine owns
-var marketScanPollTimer = null;
-var marketScanRapid = false;       // re-open the local scanner after each read
-var marketScanHouseDevices = [];   // the camera tabs the house offered last time
-
-$(document).on('click', '#market_scan', function() { marketScan(); });
+$(document).on('click', '#market_scan', function() { marketScan(this); });
 
 // The phone (or the local bridge) hands a code here. A session on this machine
 // collects it; a phone's session forwards it to the machine that started it.
 window.jawnScanResult = function(code) {
 	if (window.marketPhoneSession) { marketPhoneResult(code); return; }
 	if (!code) { return; }
-	marketBarcode(code);
-	if (marketScanRapid && window.JawnScan && typeof window.JawnScan.scan === 'function') {
-		setTimeout(function() { if (marketScanRapid) { window.JawnScan.scan(); } }, 450);
+	var win = marketWindowFor();
+	marketBarcode(code, win);
+	var st = marketState(win);
+	if (st && st.scanRapid && window.JawnScan && typeof window.JawnScan.scan === 'function') {
+		setTimeout(function() { if (st.scanRapid) { window.JawnScan.scan(); } }, 450);
 	}
 };
 
 // Record one code in the active session; the server resolves it and keeps it for
 // the Done press. With no session, the old one-shot add still works.
-function marketBarcode(code) {
-	if (marketScanSession && marketScanSession.uuid) {
-		$.post('/manager/market/scan/collect', { session: marketScanSession.uuid, barcode: code, timestamp: Date.now() }, function(response) {
-			if (response && response.item) { marketScanSessionRefresh(); }
+function marketBarcode(code, win) {
+	var w = marketWind(win) || marketFrontWindow();
+	var st = marketState(w);
+	if (st && st.scanSession && st.scanSession.uuid) {
+		$.post('/manager/market/scan/collect', { session: st.scanSession.uuid, barcode: code, timestamp: Date.now() }, function(response) {
+			if (response && response.item) { marketScanSessionRefresh(w); }
 		}, 'json');
 		return;
 	}
-	$.post('/manager/market/scan', { barcode: code, list: marketList, vendor: marketVendor, timestamp: Date.now() });
+	$.post('/manager/market/scan', { barcode: code, list: st ? st.list : '', vendor: st ? st.vendor : '', timestamp: Date.now() });
 }
 
 // The phone side of a session: post the code to our own server (which forwards
@@ -234,7 +357,7 @@ function marketPhoneResult(code) {
 }
 
 window.marketScanArrived = function() {
-	var b = $('#market_scan');
+	var b = marketSelect(marketFrontWindow(), '#market_scan');
 	if (!b.length) { return; }
 	b.css('background-color', 'green');
 	setTimeout(function() { b.css('background-color', ''); }, 1200);
@@ -242,42 +365,48 @@ window.marketScanArrived = function() {
 
 // Scan a barcode. The machine remembers the device it used last (a phone, say)
 // and starts there at once; with no memory it offers this machine and the house.
-function marketScan() {
+function marketScan(el) {
+	var win = marketWindowFor(el);
+	var st = marketState(win);
+	if (!st) { return; }
 	$.get('/manager/market/cameras', {
 		timestamp: Date.now(),
 		browser_tab_id: sessionStorage.getItem('browser_tab_id') || ''
 	}, function(response) {
 		var devices = (response && response.devices) || [];
-		marketScanHouseDevices = devices;
+		st.scanHouseDevices = devices;
 		var remembered = null;
-		try { remembered = JSON.parse(localStorage.getItem('marketScanDevice') || 'null'); } catch (e) { remembered = null; }
-		if (remembered && remembered.kind === 'local') { marketScanBegin({ kind: 'local', label: 'this machine' }); return; }
+		try { remembered = JSON.parse(localStorage.getItem(marketScanDeviceKey(win)) || 'null'); } catch (e) { remembered = null; }
+		if (remembered && remembered.kind === 'local') { marketScanBegin({ kind: 'local', label: 'this machine' }, win); return; }
 		if (remembered && remembered.kind === 'remote') {
 			var pick = null;
 			devices.forEach(function(d) { if (d.machine === remembered.machine) { pick = d; } });
-			if (pick) { marketScanBegin({ kind: 'remote', machine: pick.machine, browser_tab_id: pick.browser_tab_id, label: pick.label }); return; }
+			if (pick) { marketScanBegin({ kind: 'remote', machine: pick.machine, browser_tab_id: pick.browser_tab_id, label: pick.label }, win); return; }
 		}
-		marketScanChooser(devices);
-	}, 'json').fail(function() { marketScanChooser([]); });
+		marketScanChooser(devices, win);
+	}, 'json').fail(function() { marketScanChooser([], win); });
 }
 
-function marketScanHere() {
+function marketScanHere(win) {
+	var st = marketState(win);
+	if (!st) { return; }
 	if (window.JawnScan && typeof window.JawnScan.scan === 'function') {
-		marketScanRapid = true;
+		st.scanRapid = true;
 		window.JawnScan.scan();
 		return;
 	}
 	if ('BarcodeDetector' in window && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-		marketScanRapid = true;
-		marketScanCamera();
+		st.scanRapid = true;
+		marketScanCamera(win);
 		return;
 	}
-	marketBarcodePrompt();
+	marketBarcodePrompt(win);
 }
 
 // A code typed by hand, in the app rather than the browser's own prompt (which
 // wears the page URL and looks nothing like the rest of the house).
-function marketBarcodePrompt() {
+function marketBarcodePrompt(win) {
+	var w = marketWind(win) || marketFrontWindow();
 	marketReceiptPanel('<div style="padding:18px;max-width:560px;margin:0 auto;">'
 		+ '<div style="font-size:22px;font-weight:700;">A code</div>'
 		+ '<div style="margin-top:12px;display:flex;gap:8px;">'
@@ -285,22 +414,25 @@ function marketBarcodePrompt() {
 		+ '<button id="market_barcode_typed_go" style="font-size:17px;padding:8px 14px;">Add</button>'
 		+ '</div>'
 		+ '<div style="margin-top:12px;"><button id="market_scan_chooser_close" style="font-size:15px;">Cancel</button></div>'
-		+ '</div>');
-	$('#market_barcode_typed').focus();
+		+ '</div>', w);
+	marketSelect(w, '#market_barcode_typed').focus();
 }
 
 $(document).on('keydown', '#market_barcode_typed', function(e) {
-	if (e.key === 'Enter') { e.preventDefault(); $('#market_barcode_typed_go').trigger('click'); }
+	if (e.key === 'Enter') { e.preventDefault(); var w = marketWindowFor(this); marketSelect(w, '#market_barcode_typed_go').trigger('click'); }
 });
 
 $(document).on('click', '#market_barcode_typed_go', function() {
-	var code = $('#market_barcode_typed').val();
-	if (code) { marketBarcode(code); }
-	if (marketScanSession) { marketScanSessionShow(marketScanSession); }
-	else { marketReceiptPanel(); }
+	var win = marketWindowFor(this);
+	var st = marketState(win);
+	var code = marketSelect(win, '#market_barcode_typed').val();
+	if (code) { marketBarcode(code, win); }
+	if (st && st.scanSession) { marketScanSessionShow(st.scanSession, win); }
+	else { marketReceiptPanel(undefined, win); }
 });
 
-function marketScanChooser(devices) {
+function marketScanChooser(devices, win) {
+	var w = marketWind(win) || marketFrontWindow();
 	var h = '<div style="padding:18px;max-width:560px;margin:0 auto;">'
 		+ '<div style="font-size:22px;font-weight:700;margin-bottom:12px;">Scan a barcode</div>'
 		+ '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">'
@@ -313,47 +445,54 @@ function marketScanChooser(devices) {
 		+ '<div style="margin-top:14px;"><button id="market_scan_chooser_close" style="font-size:15px;">Cancel</button></div>'
 		+ '<div style="margin-top:10px;font-size:14px;opacity:.65;">The chosen device opens its own scanner and the reads collect here; Done puts them on the list.</div>'
 		+ '</div>';
-	marketReceiptPanel(h);
+	marketReceiptPanel(h, w);
 }
 
 $(document).on('click', '#market_scan_chooser_close', function() {
-	if (marketScanSession) { marketScanSessionShow(marketScanSession); }
-	else { marketReceiptPanel(); }
+	var win = marketWindowFor(this);
+	var st = marketState(win);
+	if (st && st.scanSession) { marketScanSessionShow(st.scanSession, win); }
+	else { marketReceiptPanel(undefined, win); }
 });
 
 $(document).on('click', '#market_scan_remote_go', function() {
-	var selected = $('#market_scan_device option:selected');
+	var win = marketWindowFor(this);
+	var selected = marketSelect(win, '#market_scan_device option:selected');
 	var value = selected.val();
 	var device;
 	if (value === 'local') { device = { kind: 'local', label: 'this machine' }; }
 	else { device = { kind: 'remote', machine: selected.attr('data-machine') || '', browser_tab_id: value, label: selected.text() }; }
-	marketReceiptPanel();
-	marketScanBegin(device);
+	marketReceiptPanel(undefined, win);
+	marketScanBegin(device, win);
 });
 
 // Start a session: the server tells a remote device to begin, and a local one is
 // opened here; either way the session page lists what was read.
-function marketScanBegin(device) {
-	marketScanSession = null;
-	localStorage.setItem('marketScanDevice', JSON.stringify(device));
-	marketReceiptPanel('<div style="padding:18px;font-size:18px;">Starting the scanner...</div>');
+function marketScanBegin(device, win) {
+	var w = marketWind(win) || marketFrontWindow();
+	var st = marketState(w);
+	if (!st) { return; }
+	st.scanSession = null;
+	localStorage.setItem(marketScanDeviceKey(w), JSON.stringify(device));
+	marketReceiptPanel('<div style="padding:18px;font-size:18px;">Starting the scanner...</div>', w);
 	$.post('/manager/market/scan/session/start', {
-		device: JSON.stringify(device), list: marketList, vendor: marketVendor, timestamp: Date.now()
+		device: JSON.stringify(device), list: st.list, vendor: st.vendor, timestamp: Date.now()
 	}, function(response) {
 		if (!response || !response.session) {
-			marketReceiptPanel('<div style="padding:18px;">The scan could not start. <button id="market_receipt_close">Close</button></div>');
+			marketReceiptPanel('<div style="padding:18px;">The scan could not start. <button id="market_receipt_close">Close</button></div>', w);
 			return;
 		}
-		marketScanSession = response.session;
-		marketScanSessionShow(response.session);
-		marketScanSessionPoll(response.session.uuid);
+		st.scanSession = response.session;
+		marketScanSessionShow(response.session, w);
+		marketScanSessionPoll(response.session.uuid, w);
 		// a computer with a webcam is read by zbar on the server, so the session
 		// page itself is the live view; otherwise open the browser's own scanner
-		if (device.kind === 'local' && !response.session.camera) { marketScanHere(); }
+		if (device.kind === 'local' && !response.session.camera) { marketScanHere(w); }
 	}, 'json');
 }
 
-function marketScanSessionShow(s) {
+function marketScanSessionShow(s, win) {
+	var w = marketWind(win) || marketFrontWindow();
 	var h = '<div style="padding:10px;font-size:18px;">';
 	h += '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">'
 		+ '<b id="market_scan_session_heading"></b>'
@@ -366,28 +505,29 @@ function marketScanSessionShow(s) {
 	// the picker stays here even after a device is chosen, so a second input can
 	// join the run (a phone beside the webcam) or the machine can be switched
 	h += '<div style="margin-top:6px;display:flex;gap:6px;align-items:center;">'
-		+ '<select id="market_scan_session_device" style="font-size:15px;flex:1 1 200px;">' + marketScanDeviceOptions() + '</select>'
+		+ '<select id="market_scan_session_device" style="font-size:15px;flex:1 1 200px;">' + marketScanDeviceOptions(w) + '</select>'
 		+ '<button id="market_scan_session_device_add" style="font-size:15px;">Add input</button>'
 		+ '</div>';
 	h += '<div id="market_scan_session_note" style="font-size:14px;opacity:.65;margin-top:4px;"></div>';
 	h += '<div id="market_scan_session_items" style="margin-top:8px;">';
 	(s.items || []).forEach(function(it) { h += marketScanItemRow(it); });
 	h += '</div></div>';
-	marketReceiptPanel(h);
-	marketScanSessionDevicesShow(s);
-	marketScanDevicesLoad(function() {
-		var sel = $('#market_scan_session_device');
+	marketReceiptPanel(h, w);
+	marketScanSessionDevicesShow(s, w);
+	marketScanDevicesLoad(w, function() {
+		var sel = marketSelect(w, '#market_scan_session_device');
 		if (!sel.length) { return; }
 		var current = sel.val();
-		sel.html(marketScanDeviceOptions());
+		sel.html(marketScanDeviceOptions(w));
 		if (current && sel.find('option[value="' + current + '"]').length) { sel.val(current); }
 	});
 }
 
-function marketScanDeviceOptions() {
+function marketScanDeviceOptions(win) {
+	var st = marketState(win);
 	var h = '<option value="">Add another input...</option>';
 	h += '<option value="local">This machine</option>';
-	(marketScanHouseDevices || []).forEach(function(d) {
+	((st && st.scanHouseDevices) || []).forEach(function(d) {
 		h += '<option value="' + marketEsc(d.browser_tab_id) + '" data-machine="' + marketEsc(d.machine || '') + '">' + marketEsc(d.label) + '</option>';
 	});
 	return h;
@@ -395,21 +535,25 @@ function marketScanDeviceOptions() {
 
 // The house camera list, for a session page opened without it (a reload, or a
 // remembered device that started straight away).
-function marketScanDevicesLoad(done) {
-	if ((marketScanHouseDevices || []).length) { if (done) { done(); } return; }
+function marketScanDevicesLoad(win, done) {
+	var w = marketWind(win) || marketFrontWindow();
+	var st = marketState(w);
+	if (!st) { if (done) { done(); } return; }
+	if ((st.scanHouseDevices || []).length) { if (done) { done(); } return; }
 	$.get('/manager/market/cameras', {
 		timestamp: Date.now(),
 		browser_tab_id: sessionStorage.getItem('browser_tab_id') || ''
 	}, function(response) {
-		marketScanHouseDevices = (response && response.devices) || [];
+		st.scanHouseDevices = (response && response.devices) || [];
 		if (done) { done(); }
 	}, 'json').fail(function() { if (done) { done(); } });
 }
 
 // The inputs on this run: one chip each, with a way to stop just that one.
-function marketScanSessionDevicesShow(s) {
+function marketScanSessionDevicesShow(s, win) {
+	var w = marketWind(win) || marketFrontWindow();
 	var devs = (s && s.devices) || [];
-	var box = $('#market_scan_session_devices');
+	var box = marketSelect(w, '#market_scan_session_devices');
 	if (!box.length) { return; }
 	if (!devs.length) {
 		box.html('<span style="opacity:.6;">No input is scanning - add one below.</span>');
@@ -426,34 +570,38 @@ function marketScanSessionDevicesShow(s) {
 	var heading = 'Scanning';
 	if (devs.length === 1) { heading = 'Scanning on ' + (devs[0].label || 'this machine'); }
 	else if (devs.length > 1) { heading = 'Scanning on ' + devs.length + ' inputs'; }
-	$('#market_scan_session_heading').text(heading);
-	$('#market_scan_session_note').text((s && s.camera ? 'The webcam is reading as you go; ' : '')
+	marketSelect(w, '#market_scan_session_heading').text(heading);
+	marketSelect(w, '#market_scan_session_note').text((s && s.camera ? 'The webcam is reading as you go; ' : '')
 		+ 'Scan as many as you like; Done puts them on the list, Cancel throws them away.');
 }
 
 $(document).on('click', '#market_scan_session_device_add', function() {
-	var selected = $('#market_scan_session_device option:selected');
+	var win = marketWindowFor(this);
+	var st = marketState(win);
+	var selected = marketSelect(win, '#market_scan_session_device option:selected');
 	var value = selected.val();
-	if (!value) { return; }
+	if (!st || !value) { return; }
 	var device;
 	if (value === 'local') { device = { kind: 'local', label: 'this machine' }; }
 	else { device = { kind: 'remote', machine: selected.attr('data-machine') || '', browser_tab_id: value, label: selected.text() }; }
 	$.post('/manager/market/scan/session/device/add', { device: JSON.stringify(device), timestamp: Date.now() }, function(response) {
 		if (!response || !response.session) { return; }
-		marketScanSession = response.session;
-		marketScanSessionDevicesShow(response.session);
-		$('#market_scan_session_device').val('');
-		if (value === 'local' && !response.session.camera) { marketScanHere(); }
+		st.scanSession = response.session;
+		marketScanSessionDevicesShow(response.session, win);
+		marketSelect(win, '#market_scan_session_device').val('');
+		if (value === 'local' && !response.session.camera) { marketScanHere(win); }
 	}, 'json');
 });
 
 $(document).on('click', '.market_scan_device_remove', function() {
+	var win = marketWindowFor(this);
+	var st = marketState(win);
 	var id = $(this).attr('data-id') || '';
-	if (!id) { return; }
+	if (!st || !id) { return; }
 	$.post('/manager/market/scan/session/device/remove', { id: id, timestamp: Date.now() }, function(response) {
 		if (!response || !response.session) { return; }
-		marketScanSession = response.session;
-		marketScanSessionDevicesShow(response.session);
+		st.scanSession = response.session;
+		marketScanSessionDevicesShow(response.session, win);
 	}, 'json');
 });
 
@@ -468,47 +616,58 @@ function marketScanItemRow(it) {
 	return h;
 }
 
-function marketScanSessionRefresh() {
-	if (!marketScanSession || !marketScanSession.uuid) { return; }
+function marketScanSessionRefresh(win) {
+	var w = marketWind(win) || marketFrontWindow();
+	var st = marketState(w);
+	if (!st || !st.scanSession || !st.scanSession.uuid) { return; }
 	$.get('/manager/market/scan/session', { timestamp: Date.now() }, function(s) {
-		if (!s || s.uuid !== marketScanSession.uuid) { return; }
-		marketScanSession = s;
-		var box = $('#market_scan_session_items');
-		if (!box.length) { clearInterval(marketScanPollTimer); return; }
+		if (!s || !st.scanSession || s.uuid !== st.scanSession.uuid) { return; }
+		st.scanSession = s;
+		var box = marketSelect(w, '#market_scan_session_items');
+		if (!box.length) { clearInterval(st.scanPollTimer); return; }
 		if (s.status === 'cancelled') {
-			clearInterval(marketScanPollTimer);
-			marketScanRapid = false;
-			marketReceiptPanel('<div style="padding:18px;font-size:18px;">Scan stopped. <button id="market_receipt_close">Close</button></div>');
+			clearInterval(st.scanPollTimer);
+			st.scanRapid = false;
+			marketReceiptPanel('<div style="padding:18px;font-size:18px;">Scan stopped. <button id="market_receipt_close">Close</button></div>', w);
 			return;
 		}
-		if (s.status === 'done') { clearInterval(marketScanPollTimer); marketReceiptPanel(); return; }
+		if (s.status === 'done') { clearInterval(st.scanPollTimer); marketReceiptPanel(undefined, w); return; }
 		box.empty();
 		(s.items || []).forEach(function(it) { box.append(marketScanItemRow(it)); });
-		$('#market_scan_session_count').text(s.count || 0);
-		marketScanSessionDevicesShow(s);
+		marketSelect(w, '#market_scan_session_count').text(s.count || 0);
+		marketScanSessionDevicesShow(s, w);
 	}, 'json');
 }
 
-function marketScanSessionPoll(uuid) {
-	if (marketScanPollTimer) { clearInterval(marketScanPollTimer); }
-	marketScanPollTimer = setInterval(marketScanSessionRefresh, 1000);
+function marketScanSessionPoll(uuid, win) {
+	var w = marketWind(win) || marketFrontWindow();
+	var st = marketState(w);
+	if (!st) { return; }
+	if (st.scanPollTimer) { clearInterval(st.scanPollTimer); }
+	st.scanPollTimer = setInterval(function() { marketScanSessionRefresh(w); }, 1000);
 }
 
 $(document).on('click', '#market_scan_session_done', function() {
-	clearInterval(marketScanPollTimer);
-	marketScanRapid = false;
+	var win = marketWindowFor(this);
+	var st = marketState(win);
+	if (!st) { return; }
+	clearInterval(st.scanPollTimer);
+	st.scanRapid = false;
 	$.post('/manager/market/scan/session/done', { timestamp: Date.now() }, function() {
-		marketScanSession = null;
-		marketReceiptPanel();
+		st.scanSession = null;
+		marketReceiptPanel(undefined, win);
 	});
 });
 
 $(document).on('click', '#market_scan_session_cancel', function() {
-	clearInterval(marketScanPollTimer);
-	marketScanRapid = false;
+	var win = marketWindowFor(this);
+	var st = marketState(win);
+	if (!st) { return; }
+	clearInterval(st.scanPollTimer);
+	st.scanRapid = false;
 	$.post('/manager/market/scan/session/cancel', { timestamp: Date.now() }, function() {
-		marketScanSession = null;
-		marketReceiptPanel();
+		st.scanSession = null;
+		marketReceiptPanel(undefined, win);
 	});
 });
 
@@ -586,7 +745,9 @@ window.marketPhoneScanStop = function() {
 	}
 };
 
-function marketScanCamera() {
+function marketScanCamera(win) {
+	var w = marketWind(win) || marketFrontWindow();
+	var st = marketState(w);
 	navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }).then(function(stream) {
 		var video = document.createElement('video');
 		video.setAttribute('playsinline', 'playsinline');
@@ -596,21 +757,21 @@ function marketScanCamera() {
 		var stop = function() { if (!done) { done = true; clearInterval(iv); stream.getTracks().forEach(function(t) { t.stop(); }); } };
 		var detector;
 		try { detector = new window.BarcodeDetector(); } catch (e) { detector = null; }
-		if (!detector) { stop(); marketBarcodePrompt(); return; }
+		if (!detector) { stop(); marketBarcodePrompt(w); return; }
 		video.play();
 		var iv = setInterval(function() {
 			detector.detect(video).then(function(codes) {
 				if (codes && codes.length && codes[0].rawValue) {
 					var code = codes[0].rawValue;
 					stop();
-					marketBarcode(code);
-					if (marketScanRapid) { setTimeout(marketScanCamera, 400); }
+					marketBarcode(code, w);
+					if (st && st.scanRapid) { setTimeout(function() { marketScanCamera(w); }, 400); }
 				}
 			}).catch(function() {});
 		}, 400);
 		setTimeout(stop, 30000);
 	}).catch(function() {
-		marketBarcodePrompt();
+		marketBarcodePrompt(w);
 	});
 }
 

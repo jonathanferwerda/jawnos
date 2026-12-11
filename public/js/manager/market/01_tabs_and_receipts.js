@@ -1,28 +1,43 @@
 $(document).on('click', '.market_tab', function() {
-	marketTab = $(this).attr('tab');
-	marketApply();
+	var win = marketWindowFor(this);
+	var st = marketState(win);
+	if (!st) { return; }
+	st.tab = $(this).attr('tab');
+	marketApply(win);
 });
 
 $(document).on('change', '#market_vendor', function() {
-	marketVendor = $(this).val();
-	marketApply();
+	var win = marketWindowFor(this);
+	var st = marketState(win);
+	if (!st) { return; }
+	st.vendor = $(this).val();
+	marketApply(win);
 });
 
 $(document).on('change', '#market_list', function() {
-	marketList = $(this).val();
-	try { localStorage.setItem('marketListChoice', marketList); } catch (e) {}
-	marketApply();
+	var win = marketWindowFor(this);
+	var st = marketState(win);
+	if (!st) { return; }
+	st.list = $(this).val();
+	try { localStorage.setItem(marketListChoiceKey(win), st.list); } catch (e) {}
+	marketApply(win);
 });
 
 $(document).on('click', '.market_nearby_list', function() {
-	marketList = $(this).attr('list');
-	try { localStorage.setItem('marketListChoice', marketList); } catch (e) {}
-	marketApply();
+	var win = marketWindowFor(this);
+	var st = marketState(win);
+	if (!st) { return; }
+	st.list = $(this).attr('list');
+	try { localStorage.setItem(marketListChoiceKey(win), st.list); } catch (e) {}
+	marketApply(win);
 });
 
 $(document).on('change', '#market_filter', function() {
-	marketFilter = $(this).val();
-	marketApply();
+	var win = marketWindowFor(this);
+	var st = marketState(win);
+	if (!st) { return; }
+	st.filter = $(this).val();
+	marketApply(win);
 });
 
 // Read a receipt. The scanner (the ADF takes the whole receipt in one pass) or a
@@ -30,31 +45,33 @@ $(document).on('change', '#market_filter', function() {
 // hands back the lines, shown for a confirm before any of it is written. Adding
 // to cart links the lines into the list in the cart, so Checkout still writes the
 // purchases - the same two steps as a shopping run.
-$(document).on('click', '#market_receipt', function() { marketReceiptChooser(); });
+$(document).on('click', '#market_receipt', function() { marketReceiptChooser(this); });
 
-var marketScanCancelling = '';
-
-function marketReceiptScanFeed(feed, scan_id) {
+function marketReceiptScanFeed(feed, scan_id, win) {
+	var w = marketWind(win) || marketFrontWindow();
+	var st = marketState(w);
+	if (!st) { return; }
 	scan_id = String(scan_id || (Date.now() + String(Math.floor(Math.random() * 1000000))));
-	marketScanCancelling = '';
+	st.scanCancelling = '';
 	marketReceiptPanel('<div style="padding:10px;font-size:20px;">Scanning... '
 		+ '<button id="market_scan_cancel" scan_id="' + scan_id + '">Cancel</button>'
 		+ '<div id="market_scan_log" style="font-size:19px;opacity:.85;margin-top:8px;min-height:1.4em;"></div>'
-		+ '<div id="market_scan_pages" style="margin-top:8px;"></div></div>');
-	marketScanPoll(scan_id);
-	$.post('/manager/market/receipt', { feed: feed, scan_id: scan_id, vendor: marketVendor, list: marketList, timestamp: Date.now() }, function(response) {
-		if (marketScanCancelling === scan_id) { marketScanCancelling = ''; return; }
-		marketReceiptShow(response);
+		+ '<div id="market_scan_pages" style="margin-top:8px;"></div></div>', w);
+	marketScanPoll(scan_id, w);
+	$.post('/manager/market/receipt', { feed: feed, scan_id: scan_id, vendor: st.vendor, list: st.list, timestamp: Date.now() }, function(response) {
+		if (st.scanCancelling === scan_id) { st.scanCancelling = ''; return; }
+		marketReceiptShow(response, w);
 	}, 'json').fail(function() {
-		if (marketScanCancelling === scan_id) { marketScanCancelling = ''; return; }
-		marketReceiptShow({ error: 'the scan could not be read' });
+		if (st.scanCancelling === scan_id) { st.scanCancelling = ''; return; }
+		marketReceiptShow({ error: 'the scan could not be read' }, w);
 	});
 }
 
 $(document).on('click', '.market_receipt_go', function() {
+	var win = marketWindowFor(this);
 	var feed = $(this).attr('feed');
-	if (!feed) { $('#market_receipt_file').trigger('click'); return; }
-	marketReceiptScanFeed(feed);
+	if (!feed) { marketSelect(win, '#market_receipt_file').trigger('click'); return; }
+	marketReceiptScanFeed(feed, undefined, win);
 });
 
 // The printer saw a receipt in its ADF. The notice reaches every device so the
@@ -63,61 +80,71 @@ $(document).on('click', '.market_receipt_go', function() {
 // pulling it twice.
 window.marketReceiptAdf = function(opts) {
 	opts = opts || {};
-	if (!$('#market_body').length) { return; }
+	var win = marketFrontWindow();
+	if (!win.length) { return; }
 	if (opts.owner && typeof signatorial !== 'undefined' && String(opts.owner) !== String(signatorial)) { return; }
 	var scan_id = String(opts.scan_id || (Date.now() + String(Math.floor(Math.random() * 1000000))));
 	$.post('/manager/market/receipt/adf/claim', { scan_id: scan_id, timestamp: Date.now() }, function(r) {
 		if (!r || !r.go) { return; }
-		marketReceiptScanFeed('adf', scan_id);
+		marketReceiptScanFeed('adf', scan_id, win);
 	}, 'json');
 };
 
 $(document).on('click', '#market_scan_cancel', function() {
+	var win = marketWindowFor(this);
+	var st = marketState(win);
 	var id = $(this).attr('scan_id') || '';
-	marketScanCancelling = id;
+	if (st) { st.scanCancelling = id; }
 	if (id) { $.post('/manager/market/receipt/cancel', { scan_id: id, timestamp: Date.now() }); }
-	marketReceiptPanel();
+	marketReceiptPanel(undefined, win);
 });
 
 // While a scanner run is in progress, show the scanner's own line and each page
 // the moment its file lands. scanimage writes a page only when it is complete,
 // so the log is the truly live part and each page pops in as it finishes; the
 // poll is short so a page shows the instant it does.
-function marketScanPoll(scan_id) {
+function marketScanPoll(scan_id, win) {
+	var w = marketWind(win) || marketFrontWindow();
 	var poll = setInterval(function() {
 		$.get('/manager/market/receipt/progress', { scan_id: scan_id }, function(p) {
-			if (!$('#market_scan_pages').length) { clearInterval(poll); return; }
-			$('#market_scan_log').text((p.log || []).slice(-1)[0] || '');
+			var pages = marketSelect(w, '#market_scan_pages');
+			if (!pages.length) { clearInterval(poll); return; }
+			marketSelect(w, '#market_scan_log').text((p.log || []).slice(-1)[0] || '');
 			(p.pages || []).forEach(function(pg) {
-				if ($('#market_scan_pages img[data-page="' + pg.page + '"]').length) { return; }
-				$('#market_scan_pages').append('<a href="' + pg.url + '" target="_blank"><img data-page="' + pg.page + '" src="' + pg.url + '" style="height:180px;margin-right:6px;border:1px solid var(--line);"></a>');
+				if (pages.find('img[data-page="' + pg.page + '"]').length) { return; }
+				pages.append('<a href="' + pg.url + '" target="_blank"><img data-page="' + pg.page + '" src="' + pg.url + '" style="height:180px;margin-right:6px;border:1px solid var(--line);"></a>');
 			});
 		}, 'json');
 	}, 700);
 }
 
 $(document).on('change', '#market_receipt_file', function() {
+	var win = marketWindowFor(this);
+	var st = marketState(win);
 	var files = this.files;
-	if (!files || !files.length) { return; }
+	if (!st || !files || !files.length) { return; }
 	var fd = new FormData();
 	fd.append('image', files[0]);
-	fd.append('vendor', marketVendor);
-	fd.append('list', marketList);
+	fd.append('vendor', st.vendor);
+	fd.append('list', st.list);
 	fd.append('timestamp', Date.now());
-	marketReceiptPanel('<div style="padding:12px;font-size:17px;">Reading the receipt...</div>');
+	marketReceiptPanel('<div style="padding:12px;font-size:17px;">Reading the receipt...</div>', win);
 	$.ajax({
 		url: '/manager/market/receipt', type: 'POST', data: fd, processData: false, contentType: false, dataType: 'json',
-		success: function(response) { marketReceiptShow(response); },
-		error: function() { marketReceiptShow({ error: 'the photo could not be read' }); }
+		success: function(response) { marketReceiptShow(response, win); },
+		error: function() { marketReceiptShow({ error: 'the photo could not be read' }, win); }
 	});
 	this.value = '';
 });
 
-$(document).on('click', '#market_receipt_close', function() { marketReceiptPanel(); });
+$(document).on('click', '#market_receipt_close', function() { marketReceiptPanel(undefined, marketWindowFor(this)); });
 
 $(document).on('click', '#market_receipt_apply', function() {
+	var win = marketWindowFor(this);
+	var st = marketState(win);
+	if (!st) { return; }
 	var lines = [];
-	$('#market_receipt_panel .market_receipt_line').each(function() {
+	marketSelect(win, '#market_receipt_panel .market_receipt_line').each(function() {
 		var r = $(this);
 		if (!r.find('.market_receipt_include').prop('checked')) { return; }
 		var code = r.find('.market_receipt_tax').val() || '';
@@ -135,29 +162,29 @@ $(document).on('click', '#market_receipt_apply', function() {
 			tax_known: known ? 1 : 0
 		});
 	});
-	if (!lines.length) { marketReceiptPanel(); return; }
-	var panel = $('#market_receipt_panel');
-	var rdate = $('#market_receipt_date').val() || '';
-	var rtime = $('#market_receipt_time').val() || '';
+	if (!lines.length) { marketReceiptPanel(undefined, win); return; }
+	var panel = marketSelect(win, '#market_receipt_panel');
+	var rdate = marketSelect(win, '#market_receipt_date').val() || '';
+	var rtime = marketSelect(win, '#market_receipt_time').val() || '';
 	$.post('/manager/market/receipt/apply', {
 		lines: JSON.stringify(lines),
-		vendor: marketVendor || panel.attr('data-vendor') || '', list: marketList,
-		total: $('#market_receipt_total').val() || '',
+		vendor: st.vendor || panel.attr('data-vendor') || '', list: st.list,
+		total: marketSelect(win, '#market_receipt_total').val() || '',
 		date: rdate,
 		time: rtime,
 		receipt_timestamp: marketReceiptMoment(rdate, rtime),
-		category: $('#market_receipt_category').val() || '',
-		payment_method: $('#market_receipt_payment').val() || '',
-		payment_ref: $('#market_receipt_payment_ref').val() || '',
-		account: $('#market_receipt_account').val() || '',
-		subtotal: $('#market_receipt_subtotal').val() || '',
-		tax_total: $('#market_receipt_tax_total').val() || '',
-		taxes: $('#market_receipt_taxes').val() || '[]',
-		tax_legend: $('#market_receipt_tax_legend').val() || '[]',
-		tax_included: $('#market_receipt_tax_included').val() || '0',
+		category: marketSelect(win, '#market_receipt_category').val() || '',
+		payment_method: marketSelect(win, '#market_receipt_payment').val() || '',
+		payment_ref: marketSelect(win, '#market_receipt_payment_ref').val() || '',
+		account: marketSelect(win, '#market_receipt_account').val() || '',
+		subtotal: marketSelect(win, '#market_receipt_subtotal').val() || '',
+		tax_total: marketSelect(win, '#market_receipt_tax_total').val() || '',
+		taxes: marketSelect(win, '#market_receipt_taxes').val() || '[]',
+		tax_legend: marketSelect(win, '#market_receipt_tax_legend').val() || '[]',
+		tax_included: marketSelect(win, '#market_receipt_tax_included').val() || '0',
 		files: panel.attr('data-files') || '[]',
 		timestamp: Date.now()
-	}, function() { marketReceiptPanel(); });
+	}, function() { marketReceiptPanel(undefined, win); });
 });
 
 // The printed date and time are the person's local time, and the box is UTC, so
@@ -180,15 +207,18 @@ function marketReceiptMoment(date, time) {
 	return isNaN(ms) ? '' : ms;
 }
 
-// undefined hides the panel; a string fills and shows it.
-function marketReceiptPanel(html) {
-	var panel = $('#market_receipt_panel');
+// undefined hides the panel; a string fills and shows it. The panel belongs to
+// one window, so a receipt read in one Market does not paint over another.
+function marketReceiptPanel(html, win) {
+	var w = marketWind(win) || marketFrontWindow();
+	var panel = marketSelect(w, '#market_receipt_panel');
 	if (html === undefined) { panel.hide().empty(); return; }
 	panel.html(html).show();
 }
 
-function marketReceiptChooser() {
-	var feeds = marketScanFeeds();
+function marketReceiptChooser(win) {
+	var w = marketWind(win) || marketFrontWindow();
+	var feeds = marketScanFeeds(w);
 	var h = '<div style="padding:10px;">'
 		+ '<b style="font-size:18px;">Read a receipt</b>'
 		+ '<div style="margin-top:8px;">';
@@ -201,22 +231,22 @@ function marketReceiptChooser() {
 		+ (feeds.length ? 'The ADF takes the whole receipt in one pass; a long receipt is two flatbed pages.' : 'No scanner on this machine - load a photo or file of the receipt.')
 		+ '</div>'
 		+ '</div>';
-	marketReceiptPanel(h);
+	marketReceiptPanel(h, w);
 }
 
 // The scan feeds this machine offers, written on the body by the server from the
 // capability table (a computer has the ADF and the flatbed, a server neither), so
 // a machine with no scanner does not offer a scan that would only fail.
-function marketScanFeeds() {
-	var s = $('#market_body').attr('data-scan') || '';
+function marketScanFeeds(win) {
+	var s = marketSelect(win, '#market_body').attr('data-scan') || '';
 	return s ? s.split(',') : [];
 }
 
 // The kept receipts pane: open and close, and put a whole kept receipt back on
 // the list (the same apply the confirm panel uses, so Checkout still writes it).
-$(document).on('click', '#market_receipts_open', function() { $('#market_receipts').show(); });
+$(document).on('click', '#market_receipts_open', function() { marketSelect(marketWindowFor(this), '#market_receipts').show(); });
 
-$(document).on('click', '#market_receipts_close', function() { $('#market_receipts').hide(); });
+$(document).on('click', '#market_receipts_close', function() { marketSelect(marketWindowFor(this), '#market_receipts').hide(); });
 
 // The × on a kept receipt throws it away: the house row loses it on every device
 // and the pages this machine keeps go with it. A receipt already copied onto a
@@ -233,6 +263,9 @@ $(document).on('click', '.market_receipt_drop', function() {
 });
 
 $(document).on('click', '.market_receipt_readd', function() {
+	var win = marketWindowFor(this);
+	var st = marketState(win);
+	if (!st) { return; }
 	var row = $(this).closest('.market_receipt_row');
 	var rdate = row.attr('data-date') || '';
 	var rtime = row.attr('data-time') || '';
@@ -252,15 +285,16 @@ $(document).on('click', '.market_receipt_readd', function() {
 		taxes: row.attr('data-taxes') || '[]',
 		tax_legend: row.attr('data-tax-legend') || '[]',
 		tax_included: row.attr('data-tax-included') || '0',
-		vendor: marketVendor || row.attr('data-vendor') || '',
-		list: marketList,
+		vendor: st.vendor || row.attr('data-vendor') || '',
+		list: st.list,
 		timestamp: Date.now()
-	}, function() { $('#market_receipts').hide(); });
+	}, function() { marketSelect(win, '#market_receipts').hide(); });
 });
 
-function marketReceiptShow(response) {
+function marketReceiptShow(response, win) {
+	var w = marketWind(win) || marketFrontWindow();
 	if (!response || response.error) {
-		marketReceiptPanel('<div style="padding:10px;font-size:17px;">' + marketEsc((response && response.error) || 'nothing to read') + ' <button id="market_receipt_close">Close</button></div>');
+		marketReceiptPanel('<div style="padding:10px;font-size:17px;">' + marketEsc((response && response.error) || 'nothing to read') + ' <button id="market_receipt_close">Close</button></div>', w);
 		return;
 	}
 	var lines = response.lines || [];
@@ -332,14 +366,14 @@ function marketReceiptShow(response) {
 	});
 	h += '<div id="market_receipt_tax_delta" class="market_receipt_tax_delta" style="margin-top:8px;padding:6px;border:1px solid var(--line);border-radius:4px;font-size:14px;"></div>';
 	h += '</div></div></div>';
-	marketReceiptPanel(h);
-	$('#market_receipt_panel').attr('data-files', JSON.stringify(response.files || [])).attr('data-vendor', response.vendor || '')
+	marketReceiptPanel(h, w);
+	marketSelect(w, '#market_receipt_panel').attr('data-files', JSON.stringify(response.files || [])).attr('data-vendor', response.vendor || '')
 		.attr('data-subtotal', response.subtotal === null || response.subtotal === undefined ? '' : response.subtotal)
 		.attr('data-tax-total', response.tax_total === null || response.tax_total === undefined ? '' : response.tax_total)
 		.attr('data-taxes', JSON.stringify(response.taxes || []))
 		.attr('data-tax-legend', JSON.stringify(response.tax_legend || []))
 		.attr('data-tax-included', response.tax_included ? '1' : '0');
-	marketReceiptTaxPaint();
+	marketReceiptTaxPaint(w);
 }
 
 function marketReceiptCatalog() {
@@ -373,19 +407,20 @@ function marketReceiptCodeForTax(t) {
 
 // The receipt's printed tax against what the chosen per-line codes add up to.
 // Only included lines count; a line left on (tax?) is the reason for a delta.
-function marketReceiptTaxPaint() {
-	var panel = $('#market_receipt_panel');
-	var box = $('#market_receipt_tax_delta');
+function marketReceiptTaxPaint(win) {
+	var w = marketWind(win) || marketFrontWindow();
+	var panel = marketSelect(w, '#market_receipt_panel');
+	var box = marketSelect(w, '#market_receipt_tax_delta');
 	if (!panel.length || !box.length) { return; }
-	var included = $('#market_receipt_tax_included').val() === '1';
-	var rawTax = $('#market_receipt_tax_total').val() || '';
+	var included = marketSelect(w, '#market_receipt_tax_included').val() === '1';
+	var rawTax = marketSelect(w, '#market_receipt_tax_total').val() || '';
 	if (rawTax === '') {
 		box.html('<div>' + ((typeof jawnosT === 'function') ? jawnosT('The receipt tax total was not read; tick a line to set it.') : 'The receipt tax total was not read; tick a line to set it.') + '</div>').attr('data-ok', '0');
 		return;
 	}
 	var receiptTax = numeral(rawTax).value() || 0;
 	var taxes = [];
-	try { taxes = JSON.parse($('#market_receipt_taxes').val() || '[]') || []; } catch (e) { taxes = []; }
+	try { taxes = JSON.parse(marketSelect(w, '#market_receipt_taxes').val() || '[]') || []; } catch (e) { taxes = []; }
 	var byCode = {};
 	var noTax = 0;
 	panel.find('.market_receipt_line').each(function() {
@@ -430,6 +465,7 @@ function marketReceiptTaxPaint() {
 }
 
 $(document).on('change', '.market_receipt_tax', function() {
+	var win = marketWindowFor(this);
 	var r = $(this).closest('.market_receipt_line');
 	var code = $(this).val() || '';
 	// A blank picker is "not decided yet", not "untaxed": only No tax and a
@@ -445,10 +481,10 @@ $(document).on('change', '.market_receipt_tax', function() {
 			timestamp: Date.now()
 		});
 	}
-	marketReceiptTaxPaint();
+	marketReceiptTaxPaint(win);
 });
 
-$(document).on('input change', '.market_receipt_price, .market_receipt_include', marketReceiptTaxPaint);
+$(document).on('input change', '.market_receipt_price, .market_receipt_include', function() { marketReceiptTaxPaint(marketWindowFor(this)); });
 
 function marketEsc(s) {
 	return $('<div></div>').text(s === null || s === undefined ? '' : String(s)).html();

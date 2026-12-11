@@ -20,6 +20,14 @@ my $effects = read_file("$root/public/js/manager/windows/05_effects.js");
 my $css   = read_file("$root/public/css/manager.css");
 
 # --- the row decides whether it is leaving -----------------------------------
+like($js, qr/var taskWindows = \{\}/,
+	'the task panel keys its view by the window');
+like($js, qr/function taskWindowResolve\(node\)/,
+	'every entry point resolves the window it belongs to');
+like($js, qr/parent\.find\('\.re_tasks'\)\.first\(\)/,
+	'the toggle reads only its own appointment panel');
+like($js, qr/scope\.find\('\.appointment\[app=/,
+	'the fetch looks inside the resolved window, not every copy on the page');
 like($js, qr/function taskLeavesOpenList\(item, container, name, value\)/,
 	'the leaving test names the row, the list and the change');
 like($js, qr/if \(name !== 'completed' \|\| value !== 'on'\) \{ return false; \}/,

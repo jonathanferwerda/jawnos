@@ -76,6 +76,9 @@ ok(index($people, q{$store = $endpoint_url->($endpoints->{'store'})}) >= 0,
 	'the person view answers with the checked store');
 
 my $people_js = source('public/js/manager/people.js');
+like($people_js, qr/var peopleWindows = \{\}/, 'people.js keys its view by the window');
+like($people_js, qr/function peopleWindowResolve\(node\)/, 'every entry point resolves the People window');
+like($people_js, qr/peopleWindowRoot\(node\)\.find\('#people_status'\)/, 'the status line is looked up inside the window');
 like($people_js, qr/function peopleSafeUrl/, 'people.js has a scheme guard');
 like($people_js, qr{\^https\?:}, 'the guard accepts only http(s)');
 like($people_js, qr/peopleSafeUrl\(response\.home\)/, 'the home button uses the guard');

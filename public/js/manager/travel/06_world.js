@@ -19,11 +19,9 @@
 // hill would need a terrain file the house does not stage; inventing one would
 // break the rule that a guess never passes for measured ground.
 
-var travelWorldState = null;
-var travelWorldLoading = false;
-
-function travelWorldNote(text, lib) {
-	var note = $('#travel_world_note');
+function travelWorldNote(text, lib, win) {
+	var w = travelWindowBind(win);
+	var note = travelPick(w, '#travel_world_note');
 	if (text) {
 		note.empty().css('display', 'flex').append($('<span>').text(text));
 		if (lib) { travelLibInstallButton(note, lib); }
@@ -31,37 +29,43 @@ function travelWorldNote(text, lib) {
 	else { note.empty().hide(); }
 }
 
-function travelWorldOpen(lat, lon) {
+function travelWorldOpen(lat, lon, win) {
+	var w = travelWindowBind(win);
+	var slot = travelState(w);
+	if (!slot) { return; }
 	// one layer at a time: opening this closes the other views
-	if (typeof travelNear3dClose === 'function') { travelNear3dClose(); }
-	if (typeof travelGlobeClose === 'function') { travelGlobeClose(); }
-	if (typeof travelBasemapClose === 'function') { travelBasemapClose(); }
-	if (travelWorldState) { travelWorldClose(); }
-	$('#travel_world').css('display', 'flex');
-	travelWorldNote(jawnosT('Building the virtual world…'));
+	if (typeof travelNear3dClose === 'function') { travelNear3dClose(w); }
+	if (typeof travelGlobeClose === 'function') { travelGlobeClose(w); }
+	if (typeof travelBasemapClose === 'function') { travelBasemapClose(w); }
+	if (slot.world) { travelWorldClose(w); }
+	travelPick(w, '#travel_world').css('display', 'flex');
+	travelWorldNote(jawnosT('Building the virtual world…'), undefined, w);
 	var a = parseFloat(lat), b = parseFloat(lon);
-	$('#travel_world_title').text(jawnosT('Virtual world')
+	travelPick(w, '#travel_world_title').text(jawnosT('Virtual world')
 		+ ((isFinite(a) && isFinite(b)) ? ' · ' + a.toFixed(5) + ', ' + b.toFixed(5) : ''));
-	if (window.maplibregl && window.pmtiles) { travelWorldStart(lat, lon); return; }
-	if (travelWorldLoading) { return; }
-	travelWorldLoading = true;
+	if (window.maplibregl && window.pmtiles) { travelWorldStart(lat, lon, w); return; }
+	if (slot.worldLoading) { return; }
+	slot.worldLoading = true;
 	travelBasemapLoad(function(ok) {
-		travelWorldLoading = false;
-		if (!$('#travel_world').is(':visible')) { return; }
+		slot.worldLoading = false;
+		if (!travelPick(w, '#travel_world').is(':visible')) { return; }
 		if (!ok) {
-			travelWorldNote(jawnosT('The house\'s street map is not installed - run scripts/fetch_basemap_libs.sh'), 'basemap');
+			travelWorldNote(jawnosT('The house\'s street map is not installed - run scripts/fetch_basemap_libs.sh'), 'basemap', w);
 			return;
 		}
-		travelWorldStart(lat, lon);
+		travelWorldStart(lat, lon, w);
 	});
 }
 
-function travelWorldStart(lat, lon) {
-	var stage = document.getElementById('travel_world_stage');
+function travelWorldStart(lat, lon, win) {
+	var w = travelWindowBind(win);
+	var slot = travelState(w);
+	if (!slot) { return; }
+	var stage = travelPick(w, '#travel_world_stage')[0] || null;
 	if (!stage) { return; }
-	if (travelWorldState) { travelWorldClose(); }
+	if (slot.world) { travelWorldClose(w); }
 	var centre = (typeof travelNear3dCentre === 'function')
-		? travelNear3dCentre(lat, lon)
+		? travelNear3dCentre(lat, lon, w)
 		: { lat: parseFloat(lat) || 0, lon: parseFloat(lon) || 0 };
 
 	travelBasemapRegister();
@@ -74,10 +78,10 @@ function travelWorldStart(lat, lon) {
 	stage.appendChild(sampler);
 
 	var st = { map: null, sampler: sampler, frame: null, listener: null, centre: centre, timer: null };
-	travelWorldState = st;
+	slot.world = st;
 
 	travelBasemapMaxZoom('/manager/travel/basemap', function(maxzoom) {
-		if (travelWorldState !== st) { return; }
+		if (slot.world !== st) { return; }
 		st.maxzoom = maxzoom;
 		var map;
 		try {
@@ -91,16 +95,16 @@ function travelWorldStart(lat, lon) {
 				attributionControl: false
 			});
 		} catch (e) {
-			travelWorldNote(jawnosT('This browser cannot draw the map here.'));
+			travelWorldNote(jawnosT('This browser cannot draw the map here.'), undefined, w);
 			return;
 		}
 		st.map = map;
 		var built = false;
 		var build = function() {
-			if (built || travelWorldState !== st) { return; }
+			if (built || slot.world !== st) { return; }
 			built = true;
 			if (st.timer) { clearTimeout(st.timer); st.timer = null; }
-			travelWorldAssemble(st);
+			travelWorldAssemble(st, w);
 		};
 		map.on('idle', build);
 		map.on('error', function(e) {
@@ -207,7 +211,9 @@ function travelWorldGround(out) {
 }
 
 // Every polygon and line the archive holds, in local metres around the press.
-function travelWorldAssemble(st) {
+function travelWorldAssemble(st, win) {
+	var w = travelWindowBind(win);
+	var slot = travelState(w);
 	var map = st.map, centre = st.centre;
 	var MPD = 111194.9;
 	var cosLat = Math.cos(centre.lat * Math.PI / 180);
@@ -266,7 +272,7 @@ function travelWorldAssemble(st) {
 	};
 
 	// ---- the measured maps, exactly as the 3D model lays them down ----------
-	$.each((typeof travelAllMaps !== 'undefined' && travelAllMaps) ? travelAllMaps : [], function(i, m) {
+	$.each((slot.allMaps && slot.allMaps.length) ? slot.allMaps : [], function(i, m) {
 		if (!m || !m['file']) { return; }
 		if (!window.jawnosMap || typeof window.jawnosMap.mapBounds !== 'function') { return; }
 		var bounds = window.jawnosMap.mapBounds(m);
@@ -453,7 +459,7 @@ function travelWorldAssemble(st) {
 	});
 
 	// ---- the places the house knows, and its home plates --------------------
-	$.each(((typeof mapData !== 'undefined' && mapData && mapData.near) ? mapData.near : []), function(i, p) {
+	$.each(((slot.data && slot.data.near) ? slot.data.near : []), function(i, p) {
 		var plat = parseFloat(p && p['latitude']), plon = parseFloat(p && p['longitude']);
 		if (!isFinite(plat) || !isFinite(plon)) { return; }
 		var at2 = at(plat, plon);
@@ -466,7 +472,7 @@ function travelWorldAssemble(st) {
 		});
 	});
 	out.places = out.places.slice(0, 50);
-	$.each((typeof travelPlateList !== 'undefined' && travelPlateList) || [], function(i, p) {
+	$.each(slot.plateList || [], function(i, p) {
 		var plat = parseFloat(p && p['latitude']), plon = parseFloat(p && p['longitude']);
 		if (!isFinite(plat) || !isFinite(plon)) { return; }
 		var at3 = at(plat, plon);
@@ -477,23 +483,23 @@ function travelWorldAssemble(st) {
 
 	// ---- the pictures taken here, each with its fix and its direction -------
 	var finish = function() {
-		if (travelWorldState !== st) { return; }
+		if (slot.world !== st) { return; }
 		// painting the ground is the last step: a canvas that cannot be read (a
 		// browser out of memory) must leave the world with its flat ground, not
 		// leave the person with no world at all
 		try { out.ground = travelWorldGround(out); }
 		catch (e) { out.ground = null; }
-		travelWorldFrame(st, out);
+		travelWorldFrame(st, out, w);
 	};
 	if (!out.buildings.length && !out.water.length && !out.roads.length) {
-		travelWorldNote(jawnosT('No street map is staged for this ground - run perl scripts/osm_basemap.pl --all'));
+		travelWorldNote(jawnosT('No street map is staged for this ground - run perl scripts/osm_basemap.pl --all'), undefined, w);
 	}
 	$.ajax({
 		url: '/manager/travel/nearby',
 		type: 'GET',
 		data: { lat: centre.lat, lon: centre.lon, radius: RADIUS, limit: 200 },
 		success: function(r) {
-			if (travelWorldState !== st) { return; }
+			if (slot.world !== st) { return; }
 			$.each((r && r['items']) || [], function(i, it) {
 				if (!it) { return; }
 				var plat = parseFloat(it['latitude']), plon = parseFloat(it['longitude']);
@@ -521,9 +527,11 @@ function travelWorldAssemble(st) {
 
 // The frame: a standalone A-Frame page, same origin, so the panel's policy and
 // session still apply and A-Frame's globals stay out of the panel.
-function travelWorldFrame(st, data) {
-	var stage = document.getElementById('travel_world_stage');
-	if (!stage || travelWorldState !== st) { return; }
+function travelWorldFrame(st, data, win) {
+	var w = travelWindowBind(win);
+	var slot = travelState(w);
+	var stage = travelPick(w, '#travel_world_stage')[0] || null;
+	if (!stage || !slot || slot.world !== st) { return; }
 	var frame = document.createElement('iframe');
 	frame.id = 'travel_world_frame';
 	frame.title = 'Virtual world';
@@ -535,12 +543,12 @@ function travelWorldFrame(st, data) {
 	st.listener = function(e) {
 		if (e.origin !== location.origin || !e.data || !e.data.type) { return; }
 		else if (e.data.type === 'travel_world_ready') {
-			travelWorldNote('');
-			if (travelWorldState !== st || !frame.contentWindow) { return; }
+			travelWorldNote('', undefined, w);
+			if (slot.world !== st || !frame.contentWindow) { return; }
 			frame.contentWindow.postMessage({ type: 'travel_world_build', data: data }, location.origin);
 		}
 		else if (e.data.type === 'travel_world_missing') {
-			travelWorldNote(jawnosT('A-Frame is not installed - run scripts/fetch_aframe.sh, then open the virtual world again.'), 'aframe');
+			travelWorldNote(jawnosT('A-Frame is not installed - run scripts/fetch_aframe.sh, then open the virtual world again.'), 'aframe', w);
 			if (frame.parentNode) { frame.parentNode.removeChild(frame); }
 			st.frame = null;
 		}
@@ -554,9 +562,11 @@ function travelWorldFrame(st, data) {
 	window.addEventListener('message', st.listener);
 }
 
-function travelWorldClose() {
-	var st = travelWorldState;
-	travelWorldState = null;
+function travelWorldClose(win) {
+	var w = travelWindowBind(win);
+	var slot = travelState(w);
+	var st = slot ? slot.world : null;
+	if (slot) { slot.world = null; }
 	if (st) {
 		if (st.timer) { clearTimeout(st.timer); }
 		if (st.listener) { window.removeEventListener('message', st.listener); }
@@ -564,11 +574,14 @@ function travelWorldClose() {
 		if (st.map) { try { st.map.remove(); } catch (e) {} }
 		if (st.sampler && st.sampler.parentNode) { st.sampler.parentNode.removeChild(st.sampler); }
 	}
-	$('#travel_world').hide();
-	travelWorldNote('');
+	travelPick(w, '#travel_world').hide();
+	travelWorldNote('', undefined, w);
 }
 
-$(document).on('click', '#travel_world_close', function() { travelWorldClose(); });
+$(document).on('click', '#travel_world_close', function() { travelWorldClose(this); });
 $(document).on('keyup', function(e) {
-	if (e.key == 'Escape' && $('#travel_world').is(':visible')) { travelWorldClose(); }
+	if (e.key != 'Escape') { return; }
+	travelForEachWindow(function(w) {
+		if (travelPick(w, '#travel_world').is(':visible')) { travelWorldClose(w); }
+	});
 });

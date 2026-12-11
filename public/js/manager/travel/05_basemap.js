@@ -24,41 +24,45 @@
 // (a casing under each class's fill, widths growing with zoom), buildings as a
 // flat fill, and the `place` layer for labels.
 
-var travelBasemapState = null;
-var travelBasemapLoading = false;
+// The stylesheet, the PMTiles protocol and the loaded scripts are one page's
+// resources; only the map that a window opens belongs to that window.
 var travelBasemapCss = false;
 var travelBasemapProtocol = false;
 var travelBasemapProtocolHost = null;   // which maplibregl got the pmtiles protocol
 var travelBasemapRan = {};              // script src -> already executed
 
-function travelBasemapOpen(lat, lon) {
+function travelBasemapOpen(lat, lon, win) {
+	var w = travelWindowBind(win);
+	var slot = travelState(w);
+	if (!slot) { return; }
 	// one layer at a time: opening this closes the other two
-	if (typeof travelNear3dClose === 'function') { travelNear3dClose(); }
-	if (typeof travelGlobeClose === 'function') { travelGlobeClose(); }
-	if (typeof travelWorldClose === 'function') { travelWorldClose(); }
-	if (travelBasemapState) { travelBasemapClose(); }
-	$('#travel_basemap').css('display', 'flex');
-	travelBasemapNote(jawnosT('Opening the house\'s street map…'));
+	if (typeof travelNear3dClose === 'function') { travelNear3dClose(w); }
+	if (typeof travelGlobeClose === 'function') { travelGlobeClose(w); }
+	if (typeof travelWorldClose === 'function') { travelWorldClose(w); }
+	if (slot.basemap) { travelBasemapClose(w); }
+	travelPick(w, '#travel_basemap').css('display', 'flex');
+	travelBasemapNote(jawnosT('Opening the house\'s street map…'), undefined, w);
 	var a = parseFloat(lat), b = parseFloat(lon);
-	$('#travel_basemap_title').text(jawnosT('House street map')
+	travelPick(w, '#travel_basemap_title').text(jawnosT('House street map')
 		+ ((isFinite(a) && isFinite(b)) ? ' · ' + a.toFixed(5) + ', ' + b.toFixed(5) : ''));
-	if (window.maplibregl && window.pmtiles) { travelBasemapStart(lat, lon); return; }
-	if (travelBasemapLoading) { return; }
-	travelBasemapLoading = true;
+	if (window.maplibregl && window.pmtiles) { travelBasemapStart(lat, lon, w); return; }
+	if (slot.basemapLoading) { return; }
+	slot.basemapLoading = true;
 	travelBasemapLoad(function(ok) {
-		travelBasemapLoading = false;
+		slot.basemapLoading = false;
 		// the person may have closed the layer while the libraries were in flight
-		if (!$('#travel_basemap').is(':visible')) { return; }
+		if (!travelPick(w, '#travel_basemap').is(':visible')) { return; }
 		if (!ok) {
-			travelBasemapNote(jawnosT('The house\'s street map is not installed - run scripts/fetch_basemap_libs.sh'), 'basemap');
+			travelBasemapNote(jawnosT('The house\'s street map is not installed - run scripts/fetch_basemap_libs.sh'), 'basemap', w);
 			return;
 		}
-		travelBasemapStart(lat, lon);
+		travelBasemapStart(lat, lon, w);
 	});
 }
 
-function travelBasemapNote(text, lib) {
-	var note = $('#travel_basemap_note');
+function travelBasemapNote(text, lib, win) {
+	var w = travelWindowBind(win);
+	var note = travelPick(w, '#travel_basemap_note');
 	if (text) {
 		note.empty().css('display', 'flex').append($('<span>').text(text));
 		if (lib) { travelLibInstallButton(note, lib); }
@@ -301,25 +305,28 @@ function travelBasemapStyle(maxzoom, three_d) {
 	return style;
 }
 
-function travelBasemapStart(lat, lon) {
-	var stage = document.getElementById('travel_basemap_stage');
+function travelBasemapStart(lat, lon, win) {
+	var w = travelWindowBind(win);
+	var slot = travelState(w);
+	if (!slot) { return; }
+	var stage = travelPick(w, '#travel_basemap_stage')[0] || null;
 	if (!stage) { return; }
 	// the note stays in the stage (the template's), so only a previous map box
 	// is cleared and the next open can still say what is missing
-	var old = document.getElementById('travel_basemap_map');
+	var old = travelPick(w, '#travel_basemap_map')[0] || null;
 	if (old && old.parentNode) { old.parentNode.removeChild(old); }
 	if (!window.maplibregl || !window.pmtiles) {
-		travelBasemapNote(jawnosT('The house\'s street map is not installed - run scripts/fetch_basemap_libs.sh'), 'basemap');
+		travelBasemapNote(jawnosT('The house\'s street map is not installed - run scripts/fetch_basemap_libs.sh'), 'basemap', w);
 		return;
 	}
 	if (typeof travelNear3dWebgl === 'function' && !travelNear3dWebgl()) {
-		travelBasemapNote(jawnosT('This browser cannot draw the map here.'));
+		travelBasemapNote(jawnosT('This browser cannot draw the map here.'), undefined, w);
 		return;
 	}
 	travelBasemapRegister();
 
 	var centre = (typeof travelNear3dCentre === 'function')
-		? travelNear3dCentre(lat, lon)
+		? travelNear3dCentre(lat, lon, w)
 		: { lat: parseFloat(lat) || 0, lon: parseFloat(lon) || 0 };
 	var box = document.createElement('div');
 	box.id = 'travel_basemap_map';
@@ -329,17 +336,18 @@ function travelBasemapStart(lat, lon) {
 	// the box exists before the header is read, so a close during that read
 	// still has a state (and a box) to let go of
 	var st = { map: null, box: box, credit: null, markers: [], labels: null, watchdog: null };
-	travelBasemapState = st;
-	travelBasemapNote(jawnosT('Opening the house\'s street map…'));
+	slot.basemap = st;
+	travelBasemapNote(jawnosT('Opening the house\'s street map…'), undefined, w);
 
 	travelBasemapMaxZoom('/manager/travel/basemap', function(maxzoom) {
 		// closed, or reopened, while the header was in flight
-		if (travelBasemapState !== st) { return; }
-		travelBasemapDraw(st, centre, maxzoom);
+		if (slot.basemap !== st) { return; }
+		travelBasemapDraw(st, centre, maxzoom, w);
 	});
 }
 
-function travelBasemapDraw(st, centre, maxzoom) {
+function travelBasemapDraw(st, centre, maxzoom, win) {
+	var w = travelWindowBind(win);
 	var box = st.box, stage = box.parentNode;
 	var map;
 	try {
@@ -361,18 +369,18 @@ function travelBasemapDraw(st, centre, maxzoom) {
 			touchPitch: true
 		});
 	} catch (e) {
-		travelBasemapNote(jawnosT('This browser cannot draw the map here.'));
+		travelBasemapNote(jawnosT('This browser cannot draw the map here.'), undefined, w);
 		if (box.parentNode) { box.parentNode.removeChild(box); }
 		return;
 	}
-	travelBasemapNote('');
+	travelBasemapNote('', undefined, w);
 
 	// A map that errors before it draws never says so by itself: the usual cause
 	// is the browser refusing MapLibre's worker (a blob: worker when only the
 	// plain build is installed, which the house CSP does not allow) and the
 	// stage just stays blank. Name the cause and the fix, and let the note go the
 	// moment the map has drawn. The raw error still reaches the console.
-	var note = function(text) { travelBasemapNote(text); };
+	var note = function(text) { travelBasemapNote(text, undefined, w); };
 	var noArchive = false, drawn = false, dataSeen = false;
 	var failure = function() {
 		note(jawnosT('The street map could not start - the browser blocked MapLibre\'s worker or the library is incomplete. Run scripts/fetch_basemap_libs.sh, then open it again.'));
@@ -436,7 +444,7 @@ function travelBasemapDraw(st, centre, maxzoom) {
 	credit.style.cssText = 'position:absolute;right:4px;bottom:4px;z-index:1;font:10px sans-serif;color:#555;background:rgba(255,255,255,.7);padding:1px 4px;border-radius:3px;pointer-events:none;';
 	stage.appendChild(credit);
 
-	var labels = function() { travelBasemapLabels(map); };
+	var labels = function() { travelBasemapLabels(map, w); };
 	map.on('idle', labels);
 	map.on('moveend', labels);
 
@@ -449,8 +457,10 @@ function travelBasemapDraw(st, centre, maxzoom) {
 // sprite, so a symbol layer would draw nothing at all. The `place` features in
 // view are deduplicated by name, best rank first, and capped so a county-wide
 // view is not a wall of names.
-function travelBasemapLabels(map) {
-	var st = travelBasemapState;
+function travelBasemapLabels(map, win) {
+	var w = travelWindowBind(win);
+	var slot = travelState(w);
+	var st = slot ? slot.basemap : null;
 	if (!st || st.map !== map) { return; }
 	$.each(st.markers, function(i, m) { try { m.remove(); } catch (e) {} });
 	st.markers = [];
@@ -478,9 +488,11 @@ function travelBasemapLabels(map) {
 	});
 }
 
-function travelBasemapClose() {
-	var st = travelBasemapState;
-	travelBasemapState = null;
+function travelBasemapClose(win) {
+	var w = travelWindowBind(win);
+	var slot = travelState(w);
+	var st = slot ? slot.basemap : null;
+	if (slot) { slot.basemap = null; }
 	if (st) {
 		// the draw watchdog belongs to this open, not to the next one
 		if (st.watchdog) { clearTimeout(st.watchdog); st.watchdog = null; }
@@ -500,11 +512,14 @@ function travelBasemapClose() {
 			if (node && node.parentNode) { node.parentNode.removeChild(node); }
 		});
 	}
-	$('#travel_basemap').hide();
-	travelBasemapNote('');
+	travelPick(w, '#travel_basemap').hide();
+	travelBasemapNote('', undefined, w);
 }
 
-$(document).on('click', '#travel_basemap_close', function() { travelBasemapClose(); });
+$(document).on('click', '#travel_basemap_close', function() { travelBasemapClose(this); });
 $(document).on('keyup', function(e) {
-	if (e.key == 'Escape' && $('#travel_basemap').is(':visible')) { travelBasemapClose(); }
+	if (e.key != 'Escape') { return; }
+	travelForEachWindow(function(w) {
+		if (travelPick(w, '#travel_basemap').is(':visible')) { travelBasemapClose(w); }
+	});
 });

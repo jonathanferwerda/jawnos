@@ -1,21 +1,48 @@
 
+// One window's task panel, one view slot: the scroll the person left the list at
+// and the settings rows they had open. The task records themselves are server
+// data (`settings.tasks` per app) and stay shared; this map only keeps two
+// windows of the same app from reading each other's panel.
+var taskWindows = {};
+function taskWindowResolve(node) {
+	if (!node) { return null; }
+	var $node = (node && node.jquery) ? node : $(node);
+	if (!$node.length) { return null; }
+	var $win = $node.closest('.wind');
+	if (!$win.length) { return null; }
+	var id = String($win.attr('id') || '');
+	if (!id) { return null; }
+	if (!Object.prototype.hasOwnProperty.call(taskWindows, id)) {
+		taskWindows[id] = { scrollTop: 0, open: {} };
+	}
+	return { id: id, win: $win, state: taskWindows[id] };
+}
+
+function taskWindowRoot(node) {
+	var r = taskWindowResolve(node);
+	return r ? r.win : $();
+}
+
 $(document).on('click', '.tasks', function() {
 	var timestamp = Date.now();
 	var parent = $(this).closest('.appointment');
 	var app = parent.attr('app');
-	var container = $('.appointment[app="' + app + '"]').find('.re_tasks');
+	// The panel beside this button, not every copy of the app on the page: a
+	// second window of the same app owns its own .re_tasks.
+	var container = parent.find('.re_tasks').first();
 	if (container.is(':visible')) {
 		container.hide();
 	}
 	else {
 		appActExclusive(app, 'tasks');
-		appointmentTasksGrabber(app,timestamp);
+		appointmentTasksGrabber(app,timestamp,this);
 	}
 });
 
 $(document).on('change', '.task_input', function(e) {
 	var appt = $(this).closest('.appointment');
-	var container = appt.find('.re_tasks');
+	var r = taskWindowResolve(appt);
+	var container = appt.find('.re_tasks').first();
 	// the busy dim is a class, not four inline styles: the re-render replaces this
 	// element, and the rebuilt markup has to come back carrying only the theme's
 	// own surfaces (see .task_list_busy in manager.css)
@@ -52,6 +79,7 @@ $(document).on('change', '.task_input', function(e) {
 			var reopen = function() {
 				appointmentTaskReopener(container,response.html);
 				ac.scrollTop(top);
+				if (r) { r.state.scrollTop = top; }
 			};
 			// Under the Open filter a tick takes the row out of the list. Let it
 			// leave the way a window does - the desk's own close farewell, at the
@@ -77,7 +105,7 @@ $(document).on('change', '.task_admin_input', function() {
 	var app = $(this).closest('.task_list').attr('app');
 	settingSetter({ 'app': app, 'setting': 'tasks_' + setting, 'value': value });
 	setTimeout(function() {
-		appointmentTasksGrabber(app,timestamp);
+		appointmentTasksGrabber(app,timestamp,appt);
 	}, 400);
 });
 
@@ -87,7 +115,7 @@ $(document).on('click', '.delete_task', function() {
 	var papp = appt.attr('app');
 	var app = a.closest('.task_list').attr('app');
 	var uuid = a.closest('.task_item').attr('uuid');
-	var container = appt.find('.re_tasks');
+	var container = appt.find('.re_tasks').first();
 	var armed = a.attr('armed');
 
 	if (armed == 'yes') {
@@ -111,10 +139,16 @@ $(document).on('click', '.delete_task', function() {
 	}
 });
 
-function appointmentTasksGrabber(app,timestamp) {
-	var container = $('.appointment[app="' + app + '"]').find('.re_tasks');
-	var ac = $('.appointment_contents[app="' + app + '"]');
-	var top = ac.scrollTop();
+function appointmentTasksGrabber(app,timestamp,node) {
+	var r = taskWindowResolve(node);
+	var scope = r ? r.win : $();
+	var $node = node ? ((node && node.jquery) ? node : $(node)) : $();
+	// The appointment the press came from owns the panel; the window lookup is
+	// the fallback for a caller that names only the app.
+	var appt = $node.closest('.appointment');
+	var container = appt.length ? appt.find('.re_tasks').first() : scope.find('.appointment[app="' + app + '"]').find('.re_tasks').first();
+	var ac = appt.length ? appt.closest('.appointment_contents') : scope.find('.appointment_contents[app="' + app + '"]').first();
+	var top = (r && r.state.scrollTop) || ac.scrollTop();
 
 
 
@@ -128,23 +162,36 @@ function appointmentTasksGrabber(app,timestamp) {
 			appActSync(app);
 			appointment_chron();
 			ac.scrollTop(top);
+			if (r) { r.state.scrollTop = top; }
 		}
 	});
 }
 
 function appointmentTaskReopener(container,html) {
+	var r = taskWindowResolve(container);
 	var open_tasks = [];
-	var selector = selectorMaker($(':focus')[0]);
-	$('.task_settings').each(function(i,v) {
+	container.find('.task_settings').each(function(i,v) {
 		if ($(v).is(':visible')) {
 			open_tasks.push($(v).attr('uuid'));
 		}
 	});
+	// The focused control is re-rendered with the list, so remember it and put
+	// the focus back only when it lived in this panel - never in another window.
+	var focused = $(':focus').first();
+	var selector = focused.length ? selectorMaker(focused[0]) : '';
+	var in_container = focused.length && container.length && $.contains(container[0], focused[0]);
 	container.html(html);
 	$.each(open_tasks, function(i,v) {
-		taskSettingsOpener(v);
+		taskSettingsOpener(v, container);
 	});
-	$(selector).focus();
+	if (r) {
+		r.state.open = {};
+		$.each(open_tasks, function(i, v) { r.state.open[v] = 1; });
+	}
+	if (in_container && selector) {
+		var again = container.find(selector).first();
+		if (again.length) { again.focus(); }
+	}
 }
 
 // Does this change take its row out of the list? Only a tick under the Open
@@ -161,19 +208,24 @@ function taskLeavesOpenList(item, container, name, value) {
 	return (container.find('.task_admin_input[setting="filter"]').val() || '') === 'open';
 }
 
-function taskSettingsOpener(uuid) {
-	var settings = $('.task_settings[uuid="' + uuid + '"]');
+function taskSettingsOpener(uuid, node) {
+	var root = taskWindowRoot(node);
+	var settings = root.find('.task_settings[uuid="' + uuid + '"]');
+	if (!settings.length) { return; }
+	var r = taskWindowResolve(settings);
 	if (settings.is(':visible') ) {
 		settings.hide();
 		settings.closest('.task_item').css({ 'height': '45px' });
+		if (r) { delete r.state.open[uuid]; }
 	}
 	else {
 		settings.show();
 		settings.closest('.task_item').css({ 'height': '280px' });
+		if (r) { r.state.open[uuid] = 1; }
 	}
 }
 
 $(document).on('click', '.task_settings_hider', function() {
 	var uuid = $(this).attr('uuid');
-	taskSettingsOpener(uuid);
+	taskSettingsOpener(uuid, this);
 });

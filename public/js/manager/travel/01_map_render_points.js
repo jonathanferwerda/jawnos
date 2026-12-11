@@ -1,31 +1,34 @@
-function travelMapRender(response) {
+function travelMapRender(response, win) {
 	if (!window.jawnosMap) { return; }
-	travelProviderFill();
-	var engine = travelMapEngine();
+	var w = travelWindowBind(win);
+	var st = travelState(w);
+	if (!st) { return; }
+	travelProviderFill(w);
+	var engine = travelMapEngine(w);
 	if (!engine) { return; }
-	travelMapsRestore();
-	engine.setProvider($('.travel_provider').val() || 'none', $('#travel_custom_url').val(), travelProviderKeys());
-	travelAllMaps = response['all_maps'] || [];
-	var shownMaps = $.grep(travelAllMaps, function(m) { return m['guessed'] || travelHiddenMaps.indexOf(m['uuid']) < 0; });
+	travelMapsRestore(w);
+	engine.setProvider(travelPick(w, '.travel_provider').val() || 'none', travelPick(w, '#travel_custom_url').val(), travelProviderKeys(w));
+	st.allMaps = response['all_maps'] || [];
+	var shownMaps = $.grep(st.allMaps, function(m) { return m['guessed'] || st.hiddenMaps.indexOf(m['uuid']) < 0; });
 	engine.setMaps(shownMaps);
 
 	// a guessed gap is a kept picture, not a picker entry: the newest one is named
 	// on the status line (and that is where it is deleted from)
 	var newest;
 	$.each(response['all_maps'] || [], function(i, m) { if (m['guessed']) { newest = m; } });
-	if (newest && !/\S/.test($('#travel_guess_status').text())) {
-		travelGuessStatus('last guess: ' + (newest['name'] || ''), newest['uuid']);
+	if (newest && !/\S/.test(travelPick(w, '#travel_guess_status').text())) {
+		travelGuessStatus('last guess: ' + (newest['name'] || ''), newest['uuid'], w);
 	}
 
 	// the picker's choice brings that measured map into the centre of the view
-	if (travelPendingMap) {
+	if (st.pendingMap) {
 		var chosen;
 		$.each(response['all_maps'] || [], function(i, m) {
-			if (m['uuid'] == travelPendingMap) { chosen = m; }
+			if (m['uuid'] == st.pendingMap) { chosen = m; }
 		});
-		travelPendingMap = undefined;
+		st.pendingMap = undefined;
 		var bounds = chosen ? window.jawnosMap.mapBounds(chosen) : null;
-		if (bounds) { engine.fitBounds(bounds); travelFramed = true; travelViewPersist(); }
+		if (bounds) { engine.fitBounds(bounds); st.framed = true; if ($('.wind[app="travel"]').length <= 1) { travelFramed = true; } travelViewPersist(w); }
 	}
 
 	var points = [];
@@ -62,9 +65,9 @@ function travelMapRender(response) {
 			(fixesByApp[fixKey] = fixesByApp[fixKey] || []).push({ lat: lat, lon: lon, t: stamp, colour: colour });
 		}
 	});
-	travelBasePoints = points;
-	travelPlaceGroups = jawnosMarkerGroups(places, 50, '#2f6f9f');
-	travelPointsDraw();
+	st.basePoints = points;
+	st.placeGroups = jawnosMarkerGroups(places, 50, '#2f6f9f');
+	travelPointsDraw(w);
 
 	// a line joins the fixes that share an appointment's uuid, in the order they
 	// were taken, so a line is one session. Repeated points are skipped and a run
@@ -96,46 +99,51 @@ function travelMapRender(response) {
 	engine.setPosition(hasPos ? { lat: parseFloat(pos['latitude']), lon: parseFloat(pos['longitude']), label: pos['label'] || 'You are here' } : null);
 	// what the house photographed around here: a bar along the top
 	if (hasPos) {
-		travelNearFetch(parseFloat(pos['latitude']), parseFloat(pos['longitude']), engine.viewBounds(), 'travel_near', null, false);
+		travelNearFetch(parseFloat(pos['latitude']), parseFloat(pos['longitude']), engine.viewBounds(), 'travel_near', null, false, undefined, w);
 	}
-	else { $('#travel_near').hide(); }
+	else { travelPick(w, '#travel_near').hide(); }
 
 	// frame the current position (with the maps around it) the first time; after
 	// that leave the view where the user panned it
-	if (!travelFramed) {
+	if (!st.framed) {
 		if (hasPos) { engine.focusOn(parseFloat(pos['latitude']), parseFloat(pos['longitude'])); }
 		else if ((response['all_maps'] || []).length) { engine.fitToMaps(); }
-		travelFramed = true;
+		st.framed = true;
+		if ($('.wind[app="travel"]').length <= 1) { travelFramed = true; }
 	}
-	travelPlatesLoad();
+	travelPlatesLoad(w);
 	engine.draw();
 }
 
 // the home plates on screen sit above the places, with a house glyph
-function travelPointsDraw() {
-	if (!travelMap) { return; }
-	var plats = $.map(travelPlateList || [], function(p) {
+function travelPointsDraw(win) {
+	var w = travelWindowBind(win);
+	var st = travelState(w);
+	if (!st || !st.map) { return; }
+	var plats = $.map(st.plateList || [], function(p) {
 		var lat = +p.latitude, lon = +p.longitude;
 		if (!isFinite(lat) || !isFinite(lon)) { return null; }
 		return { lat: lat, lon: lon, app: p.app, name: p.name || p.app, colour: '#6f4f9f' };
 	});
 	var plates = jawnosMarkerGroups(plats, 12, '#6f4f9f');
 	$.each(plates, function(i, g) { g.home = 1; });
-	travelMap.setPoints(travelBasePoints.concat(travelPlaceGroups).concat(plates));
+	st.map.setPoints(st.basePoints.concat(st.placeGroups).concat(plates));
 }
 
 // A plate may be a circle, box, path or polygon now. Draw its ground under the
 // pins; an older row with only a radius gets the same circle the server matches.
-function travelPlateAreasDraw() {
-	if (!travelMap || typeof jawnosPlateAreaDraw !== 'function') { return; }
-	var ctx = travelMap.canvas.getContext('2d');
-	$.each(travelPlateList || [], function(i, p) {
+function travelPlateAreasDraw(win) {
+	var w = travelWindowBind(win);
+	var st = travelState(w);
+	if (!st || !st.map || typeof jawnosPlateAreaDraw !== 'function') { return; }
+	var ctx = st.map.canvas.getContext('2d');
+	$.each(st.plateList || [], function(i, p) {
 		var areas = p.areas || [];
 		if (!areas.length && (+p.radius) > 0 && p.latitude && p.longitude) {
 			areas = [{ shape: 'circle', lat: +p.latitude, lon: +p.longitude, radius_m: (+p.radius) * 1000 }];
 		}
 		$.each(areas, function(j, area) {
-			jawnosPlateAreaDraw(ctx, travelMap, area, {
+			jawnosPlateAreaDraw(ctx, st.map, area, {
 				stroke: 'rgba(111,79,159,0.75)',
 				fill: 'rgba(111,79,159,0.10)',
 				line: 1
@@ -152,28 +160,34 @@ $(document).on('click', '.travel_place', function() {
 });
 
 // fetched for the ground on screen, cached by the view, so panning into a place
-// only asks for the plates there
-function travelPlatesLoad() {
-	if (!travelMap) { return; }
-	var b = travelMap.viewBounds();
+// only asks for the plates there. The cache and the list are the window's own.
+function travelPlatesLoad(win) {
+	var w = travelWindowBind(win);
+	var st = travelState(w);
+	if (!st || !st.map) { return; }
+	var b = st.map.viewBounds();
 	if (!b || !b.nw || !b.se) { return; }
 	var key = [b.nw.lat, b.nw.lon, b.se.lat, b.se.lon].map(function(v) { return (+v).toFixed(3); }).join(',');
-	if (travelPlatesCache[key]) { travelPlateList = travelPlatesCache[key]; travelPointsDraw(); return; }
+	if (st.platesCache[key]) { st.plateList = st.platesCache[key]; travelPointsDraw(w); return; }
 	$.ajax({
 		url: '/manager/home_plates',
 		type: 'GET',
 		data: { nw_lat: b.nw.lat, nw_lon: b.nw.lon, se_lat: b.se.lat, se_lon: b.se.lon },
 		success: function(r) {
 			var list = (r && r.plates) || [];
-			if (Object.keys(travelPlatesCache).length > 40) { travelPlatesCache = {}; }
-			travelPlatesCache[key] = list;
-			travelPlateList = list;
-			travelPointsDraw();
+			if (Object.keys(st.platesCache).length > 40) { st.platesCache = {}; }
+			st.platesCache[key] = list;
+			st.plateList = list;
+			travelPointsDraw(w);
 		}
 	});
 }
 
-function travelViewer(data) {
+function travelViewer(data, win) {
+	var w = travelWindowBind(win);
+	var st = travelState(w);
+	if (!st) { return; }
+	w.data('travel_bound', 1);
 	if (!data) { data = {}; }
 	var ts = Date.now();
 	if ($('.now').attr('presence') == 'not') {
@@ -186,7 +200,7 @@ function travelViewer(data) {
 		console.log(jsettings);
 	}
 	var time_scope = localStorage.getItem('scope');
-	var map = travelAnchorMap || $('#travel_maps_button').attr('anchor') || '';
+	var map = st.anchorMap || travelPick(w, '#travel_maps_button').attr('anchor') || '';
 	var tdata = { map: map, uuid: data['uuid'], time_scope: time_scope, timestamp: ts, settings: jsettings };
 	$.ajax({
 		url: '/manager/travel/viewer',
@@ -195,19 +209,20 @@ function travelViewer(data) {
 		success: function(response) {
 			if (response && response['error']) { console.log(response['error']); return; }
 			console.log(response);
-			mapData = response;
-			$('#travel_campus').show();
-			$('#travel_proxy_view').html(response['html']);
-			travelMapRender(response);
-			$('#travel_start_time').attr('timestamp', response['start_time']);
-			$('#travel_end_time').attr('timestamp', response['end_time']);
-			$('#travel_appt').val(response['settings']['search']);
+			st.data = response;
+			travelCanvas(w).show();
+			travelPick(w, '#travel_proxy_view').html(response['html']);
+			travelMapRender(response, w);
+			travelPick(w, '#travel_start_time').attr('timestamp', response['start_time']);
+			travelPick(w, '#travel_end_time').attr('timestamp', response['end_time']);
+			travelPick(w, '#travel_appt').val(response['settings']['search']);
 			appointment_chron();
 		}
 	});
 }
 
 $(document).on('click', '#travel_update', function() {
+	var w = travelWind(this);
 	var ts = Date.now();
 	if ($('.now').attr('presence') == 'not') {
 		ts = timestamp; 
@@ -215,7 +230,7 @@ $(document).on('click', '#travel_update', function() {
 	// The Start and End boxes write their setting as they lose focus, which is
 	// exactly what pressing Update does; wait for those writes, or the viewer is
 	// answered with the window from before the edit.
-	var refresh = function() { travelViewer({ timestamp: ts }); };
+	var refresh = function() { travelViewer({ timestamp: ts }, w); };
 	if (typeof settingWritesSettled === 'function') {
 		settingWritesSettled('travel').then(refresh, refresh);
 	}
@@ -223,6 +238,7 @@ $(document).on('click', '#travel_update', function() {
 });
 
 $(document).on('click', '#travel_home_plate', function() {
+	var w = travelWind(this);
 	var t = $(this);
 	var status = 'enabled';
 	if (t.attr('status') == 'enabled') {
@@ -233,7 +249,7 @@ $(document).on('click', '#travel_home_plate', function() {
 	}
 	t.attr('status',status);
 	settingSetter({ 'app': 'travel', 'setting': 'home_plate_enabled', 'value': t.attr('status') });
-	travelViewer({ settings: { 'home_plate_enabled': t.attr('status') } });
+	travelViewer({ settings: { 'home_plate_enabled': t.attr('status') } }, w);
 });
 
 

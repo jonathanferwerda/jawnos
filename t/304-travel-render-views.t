@@ -29,27 +29,29 @@ like( $template, qr/long-press for street view, 3D, globe or the house street ma
 
 # ---- the long press asks, rather than assuming street view ----------------
 my $travel_js = read_file("$root/public/js/manager/travel.js");
-like( $travel_js, qr/onLongPress\(function\(lat, lon, sx, sy\) \{ travelViewMenu\(lat, lon, sx, sy\); \}\)/,
+like( $travel_js, qr/var travelWindows = \{\}/, 'the app keys its view state by the window' );
+like( $travel_js, qr/travelPick\(w, '#travel_map_status'\)/, 'and scopes its lookups to that window' );
+like( $travel_js, qr/onLongPress\(function\(lat, lon, sx, sy\) \{ travelViewMenu\(lat, lon, sx, sy, w\); \}\)/,
 	'the long press opens the view menu at the press point' );
-like( $travel_js, qr/function travelViewMenu\(lat, lon, sx, sy\)/, 'the menu is built there' );
+like( $travel_js, qr/function travelViewMenu\(lat, lon, sx, sy, win\)/, 'the menu is built there' );
 like( $travel_js, qr/jawnosT\('Photos \/ street view'\)/, 'one row is the existing street preview' );
 like( $travel_js, qr/jawnosT\('3D model'\)/, 'one row is the three.js model' );
 like( $travel_js, qr/jawnosT\('Globe'\)/, 'one row is the globe' );
 like( $travel_js, qr/jawnosT\('House street map'\)/, 'one row is the house\'s own street map' );
-like( $travel_js, qr/travelStreetPreview\(at\.lat, at\.lon, at\.sx, at\.sy\)/,
+like( $travel_js, qr/travelStreetPreview\(at\.lat, at\.lon, at\.sx, at\.sy, w\)/,
 	'Photos / street view still calls the preview card, where Set a plate here lives' );
-like( $travel_js, qr/travelNear3dOpen\(at\.lat, at\.lon\)/, '3D model calls the three.js view' );
-like( $travel_js, qr/travelGlobeOpen\(at\.lat, at\.lon\)/, 'Globe calls the Cesium view' );
-like( $travel_js, qr/travelBasemapOpen\(at\.lat, at\.lon\)/, 'House street map calls the MapLibre view' );
+like( $travel_js, qr/travelNear3dOpen\(at\.lat, at\.lon, w\)/, '3D model calls the three.js view' );
+like( $travel_js, qr/travelGlobeOpen\(at\.lat, at\.lon, w\)/, 'Globe calls the Cesium view' );
+like( $travel_js, qr/travelBasemapOpen\(at\.lat, at\.lon, w\)/, 'House street map calls the MapLibre view' );
 like( $travel_js, qr/jawnosT\('Virtual world'\)/, 'one row is the A-Frame world' );
-like( $travel_js, qr/travelWorldOpen\(at\.lat, at\.lon\)/, 'Virtual world calls the A-Frame view' );
+like( $travel_js, qr/travelWorldOpen\(at\.lat, at\.lon, w\)/, 'Virtual world calls the A-Frame view' );
 like( $travel_js, qr/'background-color': 'var\(--panel\)'/, 'the menu wears the guess menu\'s panel colour' );
 like( $travel_js, qr/border: '2px solid var\(--line\)'/, 'and its 2px line and rounded edge' );
 like( $travel_js, qr/closest\('#travel_view_menu'\)/, 'a press away folds the menu' );
 
 # ---- the 3D model: three.js on demand, local metres on the ground ---------
 my $near3d = read_file("$root/public/js/manager/travel/03_near3d.js");
-like( $near3d, qr/^function travelNear3dOpen\(lat, lon\)/m, 'travelNear3dOpen is the view\'s entry point' );
+like( $near3d, qr/^function travelNear3dOpen\(lat, lon, win\)/m, 'travelNear3dOpen is the view\'s entry point' );
 like( $near3d, qr{script\.src = '/js/three\.min\.js'}, 'three.js is injected on first use' );
 like( $near3d, qr/window\.THREE/, 'and reused once it is present' );
 like( $near3d, qr/window\.jawnosMap\.mapBounds\(m\)/, 'each measured map is placed by the engine\'s bounds' );
@@ -67,9 +69,9 @@ like( $near3d, qr/function declutterTags\(\)/, 'labels that would sit on each ot
 like( $near3d, qr/^\t\tdeclutterTags\(\);$/m, 'and the declutter runs on every render' );
 like( $near3d, qr/tags\.unshift\(\{ sprite: hereTag/, 'the machine\'s own tag keeps the first place on screen' );
 like( $near3d, qr/fine\.position\.y = 0\.08;/, 'the grid draws above the map plates, not under a pale one' );
-like( $near3d, qr/travelAllMaps/, 'the last atlas answer supplies the maps' );
-like( $near3d, qr/mapData && mapData\.near/, 'the nearby places come from the viewer response' );
-like( $near3d, qr/travelPlateList/, 'home plates are drawn as houses' );
+like( $near3d, qr/slot\.allMaps/, 'the last atlas answer supplies the maps' );
+like( $near3d, qr/slot\.data && slot\.data\.near/, 'the nearby places come from the viewer response' );
+like( $near3d, qr/slot\.plateList/, 'home plates are drawn as houses' );
 like( $near3d, qr/guessed \? 0\.32 : 1/, 'a guessed gap is drawn at lower opacity' );
 like( $near3d, qr/LineDashedMaterial/, 'and wears a dashed edge' );
 like( $near3d, qr/This browser cannot draw WebGL/, 'no WebGL is said in the overlay, not thrown' );
@@ -83,7 +85,7 @@ like( $near3d, qr/st\.canvas\.parentNode\.removeChild\(st\.canvas\)/,
 
 # ---- the globe: the local build only, and it says so when absent ---------
 my $globe = read_file("$root/public/js/manager/travel/04_globe.js");
-like( $globe, qr/^function travelGlobeOpen\(lat, lon\)/m, 'travelGlobeOpen is the globe\'s entry point' );
+like( $globe, qr/^function travelGlobeOpen\(lat, lon, win\)/m, 'travelGlobeOpen is the globe\'s entry point' );
 like( $globe, qr/window\.CESIUM_BASE_URL = '\/js\/cesium\/'/, 'CESIUM_BASE_URL points at the local build' );
 like( $globe, qr{'/js/cesium/Cesium.js'}, 'the local Cesium.js path is there' );
 unlike( $globe, qr/jsdelivr/, 'no third-party script origin is used' );
@@ -116,7 +118,7 @@ like( read_file("$root/.gitignore"), qr{^public/js/cesium/$}m, 'the installed bu
 
 # ---- the house street map: MapLibre + PMTiles, local and same-origin ------
 my $basemap = read_file("$root/public/js/manager/travel/05_basemap.js");
-like( $basemap, qr/^function travelBasemapOpen\(lat, lon\)/m, 'travelBasemapOpen is the view\'s entry point' );
+like( $basemap, qr/^function travelBasemapOpen\(lat, lon, win\)/m, 'travelBasemapOpen is the view\'s entry point' );
 like( $basemap, qr{href = '/js/basemap/maplibre-gl\.css'}, 'the stylesheet comes from the local path' );
 like( $basemap, qr{'/js/basemap/pmtiles\.js'}, 'PMTiles is injected on first use' );
 like( $basemap, qr{'/js/basemap/maplibre-gl-csp\.js'}, 'the CSP build of MapLibre is preferred' );
@@ -245,11 +247,11 @@ unlike( $near3d, qr/TextureLoader/, 'not through three\'s CORS-mode loader' );
 
 # ---- the virtual world: its own frame, its own renderer -------------------
 my $world = read_file("$root/public/js/manager/travel/06_world.js");
-like( $world, qr/^function travelWorldOpen\(lat, lon\)/m, 'travelWorldOpen is the view\'s entry point' );
+like( $world, qr/^function travelWorldOpen\(lat, lon, win\)/m, 'travelWorldOpen is the view\'s entry point' );
 like( $world, qr/querySourceFeatures\('basemap'/, 'the archive is read through MapLibre\'s loaded tiles' );
 like( $world, qr/travelBasemapStyle\(maxzoom\)/, 'the sampler draws the street map style' );
-like( $world, qr/travelAllMaps/, 'the measured maps are laid on the ground' );
-like( $world, qr/mapData\.near/, 'the places come from the viewer response' );
+like( $world, qr/slot\.allMaps/, 'the measured maps are laid on the ground' );
+like( $world, qr/slot\.data && slot\.data\.near/, 'the places come from the viewer response' );
 like( $world, qr{frame\.src = '/manager/travel/world'}, 'the world runs in its own same-origin frame' );
 like( $world, qr/type: 'travel_world_build'/, 'and the descriptor is posted to it' );
 like( $world, qr/travel_world_photo/, 'a print opens the Gallery at its picture' );

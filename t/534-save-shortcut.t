@@ -101,11 +101,11 @@ like($editor, qr/function editorSaveShortcut\(\) \{\s*\n\s*\$\('#editor_save'\)\
 	'the magazine Editor saves through its own Save button');
 
 # --- Notes: save the note in hand -------------------------------------------
-like($notes, qr/function notesSaveShortcut\(\) \{/,
+like($notes, qr/function notesSaveShortcut\(node\) \{/,
 	'Notes has one save shortcut');
-like($notes, qr/typeof notesEditUuid !== 'undefined' && notesEditUuid[\s\S]{0,100}?\$\('#notes_edit_save'\)\.trigger\('click'\)/,
+like($notes, qr/if \(r\.state\.editUuid\)[\s\S]{0,80}?notes_edit_save'\)\.trigger\('click'\)/,
 	'an open note saves through its own editor');
-like($notes, qr/\$\('#notes_save'\)\.trigger\('click'\);/,
+like($notes, qr/notes_save'\)\.trigger\('click'\);/,
 	'otherwise the composer saves');
 
 # --- Phone: save the pane on screen -----------------------------------------

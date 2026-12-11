@@ -37,6 +37,9 @@ Every app is converted the same way; a change is one app (or a small sibling gro
 | Gallery | `galleryWindows[win id]` | `public/js/images.js` |
 | IDE, Editor, coding chat | `ideStates` / `editorStates` | agent chat rail kept trunk (singleton) |
 | Music | `musicWindows` | view/scroll only; one player |
+| Market, Store, Warehouse | `marketWindows` / `storeStates` / `warehouseWindows` | browse/view per window; list, stock, cart and customer shared |
+| People, Notes, Tasks | `peopleWindows` / `notesWindows` / `taskWindows` | selected person/note/task, filter, scroll and open panels per window; server records and one task list setting stay shared |
+| Power, Travel, Measures | `powerWindows` / `travelWindows` / `measuresWindows` | poll clock, sleep draft and map/overlay view per window; the machine reading, plans, map settings, maps and measures stay shared |
 
 ## Inventory (start menu order)
 
@@ -48,19 +51,19 @@ client state, so nothing to key).
 | App | Files (JS / template) | Status |
 | --- | --- | --- |
 | weather | `manager/weather*.js`, `apps/weather*` | done |
-| power | `manager/power.js`, `apps/power*` | todo (not started) |
+| power | `manager/power.js`, `apps/power*` | done (`powerWindows[win id]`; reading and plans shared) |
 | sound | `manager/sound.js`, `apps/sound*` | done |
 | network | `manager/network.js`, `apps/network*` | done |
 | health | `manager/health*.js`, `apps/health*` | done |
 | budget | `manager/budget*.js`, `apps/budget*` | done |
-| travel | `travel.js`, `apps/travel*` | batch 2 |
-| measures | `manager/measures.js` | batch 2 |
-| market | `manager/market.js`, `apps/market*` | batch 3 |
-| store | `manager/stored.js`, `apps/store*` | batch 3 |
-| warehouse | `manager/warehouse.js` | batch 3 |
-| people | `manager/people*.js` | batch 3 |
-| notes | `manager/notes.js` | batch 3 |
-| tasks | `manager/tasks.js` | batch 3 |
+| travel | `travel.js`, `apps/travel*` | done (`travelWindows[win id]`; person's map settings and map records shared) |
+| measures | `manager/measures.js` | done (`measuresWindows[win id]`; measure records shared) |
+| market | `manager/market.js`, `apps/market*` | done (`marketWindows[win id]`; list and receipts shared) |
+| store | `store.js`, `store/*.js`, `apps/store*` | done (`storeStates[win id]`; `page` on `/store`; cart and customer shared) |
+| warehouse | `manager/warehouse.js` | done (`warehouseWindows[win id]`; stock and settings shared) |
+| people | `manager/people*.js` | done |
+| notes | `manager/notes.js` | done |
+| tasks | `manager/tasks.js` | done |
 | mailbox/email/chat/pen | `mail*.js` | batch 4 |
 | phone | `manager/phone.js` | batch 4 |
 | clock/calendar | `manager/clock*.js` | batch 4 |

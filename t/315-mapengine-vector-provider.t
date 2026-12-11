@@ -78,7 +78,7 @@ like($travel, qr/style: function\(maxzoom\) \{ return travelBasemapStyle\(maxzoo
 	'and the one hand-written style');
 like($travel, qr/url: '\/manager\/travel\/basemap'/,
 	'with the same same-origin archive route');
-like($travel, qr/onStatus: function\(text\) \{ \$\('#travel_map_status'\)\.text\(text \|\| ''\); \}/,
+like($travel, qr/onStatus: function\(text\) \{ travelPick\(w, '#travel_map_status'\)\.text\(text \|\| ''\); \}/,
 	'the engine reports in the map\'s own status text');
 
 # ---- failure says so, then falls back ------------------------------------

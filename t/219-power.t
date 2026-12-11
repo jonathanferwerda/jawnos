@@ -746,6 +746,8 @@ SH
 	like($template, qr/class="power_system_button"/, 'and draws the buttons');
 	my $power_js = read_file("$root/public/js/manager/power.js");
 	like($power_js, qr{url:\s*'/manager/power'}, 'a system power button posts to the fixed power route');
+	like($power_js, qr/var powerWindows = \{\}/, 'the app keys its view state by the window');
+	like($power_js, qr/powerPick\(w, '#power_status'\)/, 'and scopes its lookups to that window');
 	like($template, qr/id="power_manage"/, 'the management line carries the master switch');
 	like($template, qr/\$manage_capable/, 'the switch is drawn only where JawnOS can manage');
 	like($power_js, qr{\$\.post\('/manager/power/manage'}, 'the master switch posts to its own route');

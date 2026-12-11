@@ -256,11 +256,11 @@ my $ribbons = read_file("$root/templates/ribbons.html.ep");
 like($ribbons, qr/id="store_register_bottom_open"/,
 	'the customer bar carries a Register till for a walk-in');
 my $store_js = js_source('js/store.js');
-like($store_js, qr/\$\('#store_register_bottom_open'\)\.toggle\(!cx_uuid\)/,
+like($store_js, qr/storeSelect\(\w+, '#store_register_bottom_open'\)\.toggle\(!cx_uuid\)/,
 	'the bottom Register is offered only while no customer is loaded');
-like($store_js, qr/\$\('#store_register_bottom_open'\)\.hide\(\)/,
+like($store_js, qr/storeSelect\(\w+, '#store_register_bottom_open'\)\.hide\(\)/,
 	'loading a customer steps the bottom Register aside');
-like($store_js, qr/\$\('#store_register_bottom_open'\)\.show\(\)/,
+like($store_js, qr/storeSelect\(\w+, '#store_register_bottom_open'\)\.show\(\)/,
 	'clearing the customer brings the bottom Register back');
 like($js, qr/#store_register_open, #store_register_bottom_open/,
 	'both Register buttons open the same till');

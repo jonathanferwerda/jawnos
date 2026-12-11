@@ -97,7 +97,7 @@ like( $bundle, qr/homePlateInitAll\(c\)/, 'opening a Configure tab initialises i
 # ------------------------------------------------------------- shared drawing
 like( $markers, qr/function jawnosPlateAreaDraw/, 'the area painter is shared' );
 like( $markers, qr/shape === 'polygon'/, 'and draws a polygon' );
-like( $travel, qr/onDraw\(travelPlateAreasDraw\)/, 'Travel draws the plate ground' );
+like( $travel, qr/onDraw\(function\(\) \{ travelPlateAreasDraw\(w\); \}\)/, 'Travel draws the plate ground' );
 like( $travel_points, qr/function travelPlateAreasDraw/, 'from the /manager/home_plates answer' );
 like( $misc, qr/areas => &subs::plate_areas\(\$ground\)/, 'the home_plates route hands the areas to the map' );
 

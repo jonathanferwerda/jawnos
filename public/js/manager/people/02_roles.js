@@ -4,6 +4,10 @@
 // route map knows. A person's card then ticks the roles that person holds.
 // Neither list can raise a tier: a role only names an app surface, so the
 // Configure, Security and Power desks are never among the keys on offer.
+//
+// The catalog is server data (a house setting) and stays shared; the rows and
+// status line on screen belong to the People window that drew them, so every
+// lookup runs inside that window.
 
 // A permission key is a file's word, not a label: 'box_office' reads as
 // 'Box office'. Anything the catalog does not know falls back to the English
@@ -16,18 +20,19 @@ function peopleRoleKeyLabel(key) {
 
 // The key list is rendered once by the template onto the card, so a row added
 // in the browser offers exactly the keys the server would accept.
-function peopleRolePermissionKeys() {
-	var raw = $('#people_roles_card').attr('data-permission-keys') || '';
+function peopleRolePermissionKeys(node) {
+	var card = peopleWindowRoot(node).find('#people_roles_card').first();
+	var raw = card.attr('data-permission-keys') || '';
 	return raw ? raw.split(/\s+/) : [];
 }
 
-function peopleRoleStatus(text) {
-	$('#people_roles_status').text(text || '');
+function peopleRoleStatus(text, node) {
+	peopleWindowRoot(node).find('#people_roles_status').text(text || '');
 }
 
-function peopleRoleRow(role) {
+function peopleRoleRow(role, node) {
 	role = role || {};
-	var keys = peopleRolePermissionKeys();
+	var keys = peopleRolePermissionKeys(node);
 	var held = {};
 	var permissions = role.permissions || [];
 	for (var i = 0; i < permissions.length; i++) { held[permissions[i]] = 1; }
@@ -63,19 +68,19 @@ function peopleRoleRow(role) {
 // The server's answer is the list: it drops an empty role and gives a new one
 // the id its name makes, so redrawing from the response is what lets the next
 // save update that row instead of adding it again.
-function peopleRoleRender(roles) {
-	var list = $('#people_roles_list');
+function peopleRoleRender(roles, node) {
+	var list = peopleWindowRoot(node).find('#people_roles_list');
 	if (!list.length) { return; }
 	list.empty();
 	for (var i = 0; i < (roles || []).length; i++) {
-		list.append(peopleRoleRow(roles[i]));
+		list.append(peopleRoleRow(roles[i], node));
 	}
 }
 
-function peopleRoleCollect() {
+function peopleRoleCollect(node) {
 	var list = [];
 	var bad = null;
-	$('#people_roles_list .people_role_row').each(function() {
+	peopleWindowRoot(node).find('#people_roles_list .people_role_row').each(function() {
 		var row = $(this);
 		var name = $.trim(row.find('.people_role_name').val() || '');
 		if (!name) { bad = row.find('.people_role_name'); return false; }
@@ -95,22 +100,24 @@ function peopleRoleCollect() {
 }
 
 $(document).on('click', '.people_role_add', function() {
-	var list = $('#people_roles_list');
+	var w = peopleWindowRoot(this);
+	var list = w.find('#people_roles_list');
 	if (!list.length) { return; }
-	var row = peopleRoleRow({});
+	var row = peopleRoleRow({}, w);
 	list.append(row);
-	peopleRoleStatus('');
+	peopleRoleStatus('', w);
 	row.find('.people_role_name').trigger('focus');
 });
 
 $(document).on('click', '.people_role_save_all', function() {
-	var collected = peopleRoleCollect();
+	var w = peopleWindowRoot(this);
+	var collected = peopleRoleCollect(w);
 	if (collected.bad) {
-		peopleRoleStatus(peopleT('Every role needs a name.'));
+		peopleRoleStatus(peopleT('Every role needs a name.'), w);
 		collected.bad.trigger('focus');
 		return;
 	}
-	peopleRoleStatus(peopleT('Saving…'));
+	peopleRoleStatus(peopleT('Saving…'), w);
 	$.ajax({
 		url: '/manager/people/roles/save',
 		type: 'POST',
@@ -118,14 +125,14 @@ $(document).on('click', '.people_role_save_all', function() {
 		dataType: 'json',
 		success: function(response) {
 			if (!response || !response.ok) {
-				peopleRoleStatus((response && response.error) || peopleT('Could not save the roles.'));
+				peopleRoleStatus((response && response.error) || peopleT('Could not save the roles.'), w);
 				return;
 			}
-			peopleRoleRender(response.roles);
-			peopleRoleStatus(peopleT('Saved.'));
+			peopleRoleRender(response.roles, w);
+			peopleRoleStatus(peopleT('Saved.'), w);
 		},
 		error: function() {
-			peopleRoleStatus(peopleT('Could not save the roles.'));
+			peopleRoleStatus(peopleT('Could not save the roles.'), w);
 		}
 	});
 });
@@ -134,14 +141,15 @@ $(document).on('click', '.people_role_save_all', function() {
 // the row. A kept role is its own call, because its id is what the people who
 // hold it point at.
 $(document).on('click', '.people_role_delete', function() {
+	var w = peopleWindowRoot(this);
 	var row = $(this).closest('.people_role_row');
 	var uuid = row.attr('data-role-uuid') || '';
 	if (!uuid) {
 		row.remove();
-		peopleRoleStatus('');
+		peopleRoleStatus('', w);
 		return;
 	}
-	peopleRoleStatus(peopleT('Saving…'));
+	peopleRoleStatus(peopleT('Saving…'), w);
 	$.ajax({
 		url: '/manager/people/roles/delete',
 		type: 'POST',
@@ -149,14 +157,14 @@ $(document).on('click', '.people_role_delete', function() {
 		dataType: 'json',
 		success: function(response) {
 			if (!response || !response.ok) {
-				peopleRoleStatus((response && response.error) || peopleT('Could not delete the role.'));
+				peopleRoleStatus((response && response.error) || peopleT('Could not delete the role.'), w);
 				return;
 			}
 			row.remove();
-			peopleRoleStatus(peopleT('Saved.'));
+			peopleRoleStatus(peopleT('Saved.'), w);
 		},
 		error: function() {
-			peopleRoleStatus(peopleT('Could not delete the role.'));
+			peopleRoleStatus(peopleT('Could not delete the role.'), w);
 		}
 	});
 });

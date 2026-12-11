@@ -10,37 +10,37 @@
 // ellipsoid terrain keep it keyless, the same rule the 2D map's free providers
 // follow, so no token is stored anywhere.
 
-var travelGlobeState = null;
-var travelGlobeLoading = false;
-var travelGlobeCss = false;
-
-function travelGlobeOpen(lat, lon) {
+function travelGlobeOpen(lat, lon, win) {
+	var w = travelWindowBind(win);
+	var slot = travelState(w);
+	if (!slot) { return; }
 	// one layer at a time: opening this closes the 3D model if it is up
-	if (typeof travelNear3dClose === 'function') { travelNear3dClose(); }
-	if (typeof travelWorldClose === 'function') { travelWorldClose(); }
-	if (travelGlobeState) { travelGlobeClose(); }
-	$('#travel_globe').css('display', 'flex');
-	travelGlobeStatus('');
+	if (typeof travelNear3dClose === 'function') { travelNear3dClose(w); }
+	if (typeof travelWorldClose === 'function') { travelWorldClose(w); }
+	if (slot.globe) { travelGlobeClose(w); }
+	travelPick(w, '#travel_globe').css('display', 'flex');
+	travelGlobeStatus('', undefined, w);
 	var a = parseFloat(lat), b = parseFloat(lon);
-	$('#travel_globe_title').text(jawnosT('Globe')
+	travelPick(w, '#travel_globe_title').text(jawnosT('Globe')
 		+ ((isFinite(a) && isFinite(b)) ? ' · ' + a.toFixed(5) + ', ' + b.toFixed(5) : ''));
-	if (window.Cesium) { travelGlobeStart(lat, lon, 'ready'); return; }
-	if (travelGlobeLoading) { return; }
-	travelGlobeLoading = true;
+	if (window.Cesium) { travelGlobeStart(lat, lon, 'ready', w); return; }
+	if (slot.globeLoading) { return; }
+	slot.globeLoading = true;
 	travelGlobeLoad(function(source) {
-		travelGlobeLoading = false;
+		slot.globeLoading = false;
 		// the person may have closed the layer while Cesium was in flight
-		if (!$('#travel_globe').is(':visible')) { return; }
+		if (!travelPick(w, '#travel_globe').is(':visible')) { return; }
 		if (source == 'failed') {
-			travelGlobeStatus(jawnosT('CesiumJS is not installed on this machine — run scripts/fetch_cesium.sh, then open the globe again.'), 'cesium');
+			travelGlobeStatus(jawnosT('CesiumJS is not installed on this machine — run scripts/fetch_cesium.sh, then open the globe again.'), 'cesium', w);
 			return;
 		}
-		travelGlobeStart(lat, lon, source);
-	});
+		travelGlobeStart(lat, lon, source, w);
+	}, w);
 }
 
-function travelGlobeStatus(text, lib) {
-	var line = $('#travel_globe_status');
+function travelGlobeStatus(text, lib, win) {
+	var w = travelWindowBind(win);
+	var line = travelPick(w, '#travel_globe_status');
 	if (text) {
 		line.empty().css('display', 'block').append($('<span>').text(text));
 		if (lib) { travelLibInstallButton(line, lib); }
@@ -50,15 +50,17 @@ function travelGlobeStatus(text, lib) {
 
 // The local build only. CESIUM_BASE_URL is what tells the build where its
 // workers and imagery live; it has to be set before Cesium.js runs.
-function travelGlobeLoad(done) {
+function travelGlobeLoad(done, win) {
+	var w = travelWindowBind(win);
+	var slot = travelState(w);
 	window.CESIUM_BASE_URL = '/js/cesium/';
 	var script = document.createElement('script');
 	script.src = '/js/cesium/Cesium.js';
 	script.onload = function() {
 		// a 200 that is not Cesium (an HTML page, say) is still a miss
 		if (!window.Cesium) { done('failed'); return; }
-		if (!travelGlobeCss) {
-			travelGlobeCss = true;
+		if (slot && !slot.globeCss) {
+			slot.globeCss = true;
 			var link = document.createElement('link');
 			link.rel = 'stylesheet';
 			link.href = '/js/cesium/Widgets/widgets.css';
@@ -73,15 +75,18 @@ function travelGlobeLoad(done) {
 	document.head.appendChild(script);
 }
 
-function travelGlobeStart(lat, lon, source) {
-	var stage = document.getElementById('travel_globe_stage');
+function travelGlobeStart(lat, lon, source, win) {
+	var w = travelWindowBind(win);
+	var slot = travelState(w);
+	if (!slot) { return; }
+	var stage = travelPick(w, '#travel_globe_stage')[0] || null;
 	if (!stage) { return; }
 	$(stage).empty();
-	travelGlobeStatus('');
-	if (!window.Cesium) { travelGlobeStatus(jawnosT('CesiumJS is not installed on this machine.')); return; }
+	travelGlobeStatus('', undefined, w);
+	if (!window.Cesium) { travelGlobeStatus(jawnosT('CesiumJS is not installed on this machine.'), undefined, w); return; }
 
 	var centre = (typeof travelNear3dCentre === 'function')
-		? travelNear3dCentre(lat, lon)
+		? travelNear3dCentre(lat, lon, w)
 		: { lat: parseFloat(lat) || 0, lon: parseFloat(lon) || 0 };
 	var viewer;
 	try {
@@ -101,12 +106,11 @@ function travelGlobeStart(lat, lon, source) {
 			selectionIndicator: false
 		});
 	} catch (e) {
-		travelGlobeStatus(jawnosT('This browser cannot draw the globe here.'));
+		travelGlobeStatus(jawnosT('This browser cannot draw the globe here.'), undefined, w);
 		return;
 	}
 
-	var maps = (typeof travelAllMaps !== 'undefined' && travelAllMaps && travelAllMaps.length)
-		? travelAllMaps : ((typeof mapData !== 'undefined' && mapData && mapData.all_maps) || []);
+	var maps = (slot.allMaps && slot.allMaps.length) ? slot.allMaps : ((slot.data && slot.data.all_maps) || []);
 	$.each(maps, function(i, m) {
 		if (!m || !m.file) { return; }
 		if (!window.jawnosMap || typeof window.jawnosMap.mapBounds !== 'function') { return; }
@@ -129,7 +133,7 @@ function travelGlobeStart(lat, lon, source) {
 		});
 	});
 
-	var near = (typeof mapData !== 'undefined' && mapData && mapData.near) || [];
+	var near = (slot.data && slot.data.near) || [];
 	$.each(near, function(i, p) {
 		var plat = parseFloat(p && p.latitude), plon = parseFloat(p && p.longitude);
 		if (!isFinite(plat) || !isFinite(plon)) { return; }
@@ -158,7 +162,7 @@ function travelGlobeStart(lat, lon, source) {
 	});
 
 	// the same red pin for the machine's own position
-	var here = (typeof mapData !== 'undefined' && mapData) ? mapData.position : null;
+	var here = slot.data ? slot.data.position : null;
 	if (here) {
 		var hlat = parseFloat(here.latitude), hlon = parseFloat(here.longitude);
 		if (isFinite(hlat) && isFinite(hlon)) {
@@ -188,23 +192,28 @@ function travelGlobeStart(lat, lon, source) {
 		duration: 1.5
 	});
 
-	travelGlobeState = { viewer: viewer, stage: stage };
+	slot.globe = { viewer: viewer, stage: stage };
 }
 
-function travelGlobeClose() {
-	var st = travelGlobeState;
-	travelGlobeState = null;
+function travelGlobeClose(win) {
+	var w = travelWindowBind(win);
+	var slot = travelState(w);
+	var st = slot ? slot.globe : null;
+	if (slot) { slot.globe = null; }
 	if (st && st.viewer) {
 		// destroy() removes the viewer's own canvas and widgets, and stops its
 		// render loop; the stage belongs to the template, so it stays
 		try { st.viewer.destroy(); } catch (e) {}
 	}
-	$('#travel_globe_stage').empty();
-	$('#travel_globe').hide();
-	travelGlobeStatus('');
+	travelPick(w, '#travel_globe_stage').empty();
+	travelPick(w, '#travel_globe').hide();
+	travelGlobeStatus('', undefined, w);
 }
 
-$(document).on('click', '#travel_globe_close', function() { travelGlobeClose(); });
+$(document).on('click', '#travel_globe_close', function() { travelGlobeClose(this); });
 $(document).on('keyup', function(e) {
-	if (e.key == 'Escape' && $('#travel_globe').is(':visible')) { travelGlobeClose(); }
+	if (e.key != 'Escape') { return; }
+	travelForEachWindow(function(w) {
+		if (travelPick(w, '#travel_globe').is(':visible')) { travelGlobeClose(w); }
+	});
 });

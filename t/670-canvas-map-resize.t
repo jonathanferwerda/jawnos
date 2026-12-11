@@ -48,8 +48,8 @@ like($engine, qr/if \(canvas\.height !== h\)/, 'the height is only reassigned wh
 like($picker, qr/window\.jawnosMap\.create\(map_id/, 'the weather picker uses the engine');
 like($distance, qr/window\.jawnosMap\.create\(canvas\.id/, 'appointment distance uses the engine');
 like($home, qr/window\.jawnosMap\.create\(canvas\.id/, 'the home plate map uses the engine');
-like($travel, qr/window\.jawnosMap\.create\('travel_campus'/, 'travel uses the engine');
-like($travel_pts, qr/travelMapEngine\(\)/, 'travel points render through the engine');
+like($travel, qr/window\.jawnosMap\.create\(canvas\.id/, 'travel uses the engine');
+like($travel_pts, qr/travelMapEngine\(w\)/, 'travel points render through the engine');
 like($trace, qr/var canvas = opts\.canvas;/, 'the water trace reads the map canvas it is handed');
 like($home, qr/homePlateTraceWater\(\{ canvas: st\.map\.canvas/, 'the editor hands the trace the engine canvas');
 

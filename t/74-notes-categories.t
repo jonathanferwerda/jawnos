@@ -361,7 +361,10 @@ like( $js, qr/function notesCategoryApply/, 'the filter is applied by the app sc
 like( $js, qr/notesCategoryFilter/, 'the chosen category outlives a refresh of the list' );
 like( $js, qr/appWindowOpener\(target/, 'Store, Market and People open through the window opener' );
 like( $js, qr/handbookTodayGo\(\)/, 'Dreams opens the Handbook on Today' );
-like( $js, qr/category: \$\('#notes_category'\)\.val\(\)/, 'a save names its category' );
+like($js, qr/category: w\.find\('#notes_category'\)\.val\(\)/, 'a save names its category');
+like($js, qr/var notesWindows = \{\}/, 'Notes keys its view by the window');
+like($js, qr/function notesWindowResolve\(node\)/, 'every entry point resolves the Notes window');
+like($js, qr/w\.find\('#notes_list'\)\.scrollTop\(scroll\)/, 'each window keeps its own list scroll');
 like( $js, qr/function notesHeaderPaint/, 'the list paints one-line headings' );
 like( $js, qr{url: '/manager/note_header'}, 'a visible row asks for its heading' );
 like( $js, qr/IntersectionObserver/, 'only the rows on screen ask the Guide' );
