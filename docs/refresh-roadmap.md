@@ -45,11 +45,13 @@ and the shell list below). Re-run `perl scripts/refresh_rate.pl --count 1000` fo
 | …asset-only landings | 107 | 12.8% |
 | **…of those, shell-attributable (the floor)** | **14** | **1.67% of product, 13.1% of asset-only** |
 
-Two of the fourteen are the Stage 2 shell refactor itself (`v0.1.5242`'s `taskbar.js` and
-`windows/03_stack.js`). The forward floor after Stage 2 is **8 / 839 = 0.95%**. The opening
-baseline at v0.1.5230 was 843 / 104 / 13 (1.54%); the replay has since added `chunks`, excluded
-non-runtime `public/icons/sets/build.js` (9 false marginals), and absorbed the Stage 2 landings,
-so the windows are not directly comparable. Re-run the script rather than quoting a stale window.
+The rolling window still carries six commits the refactor makes obsolete: the three assistant and
+two companion app-logic commits, plus the Stage 2 shell refactor landing itself (`v0.1.5242`). They
+age out of the 1,000-commit window. The forward floor after Stage 2 is **8 / 839 = 0.95%**. The
+opening baseline at v0.1.5230 was 843 / 104 / 13 (1.54%); the replay has since added `chunks`,
+excluded non-runtime `public/icons/sets/build.js` (9 false marginals), and absorbed the Stage 2
+landings, so the windows are not directly comparable. Re-run the script rather than quoting a stale
+window.
 
 ## What remains of the floor
 
