@@ -13,8 +13,87 @@
 //
 // The play appointment shares the Gou's pause rules; the key or click that
 // moves a piece is the touch that starts and keeps it.
-function twirlPlayScreen() {
-	return $('#twirl').length > 0 && $('#twirl').is(':visible');
+// One window per copy. A Twirl desk may hold several Twirl windows; each owns
+// its board, score view and loop keyed by the `.wind` id. The high-score table
+// is the server's shared setting, so every window loads the same truth.
+function twirlWind(el) {
+	var node = null;
+	if (el && el.jquery) { node = el[0] || null; }
+	else if (el && el.nodeType) { node = el; }
+	else if (typeof el === 'string' && el) {
+		var by_id = document.getElementById(el) || document.getElementById('window_' + el);
+		if (by_id) { node = by_id; }
+	}
+	if (node) {
+		if (node.classList && node.classList.contains('wind')) { return $(node); }
+		var owner = node.closest ? node.closest('.wind') : null;
+		if (owner) { return $(owner); }
+	}
+	return $();
+}
+
+function twirlFrontWindow() {
+	var pick = $();
+	var z = -Infinity;
+	$('.wind[app="twirl"]').each(function() {
+		var v = $(this);
+		if (typeof jawnosWindowOnScreen === 'function' && !jawnosWindowOnScreen(this)) { return; }
+		var n = parseInt(v.css('z-index'), 10);
+		if (isNaN(n)) { n = 0; }
+		if (!pick.length || n >= z) { z = n; pick = v; }
+	});
+	return pick.length ? pick : $('.wind[app="twirl"]').last();
+}
+
+// The window's own canvas. A native query keeps two copies of the inner id
+// apart where a plain `#twirl` lookup would answer with the first in the page.
+function twirlCanvasIn(win) {
+	var node = (win && win.length && win[0].querySelector) ? win[0].querySelector('#twirl') : null;
+	return node ? $(node) : $();
+}
+
+// Resolve the window an element, a `window_<stamp>` id, the running template
+// script or a restore's follow-up call names.
+function twirlResolveWindow(el) {
+	var w = twirlWind(el);
+	if (w.length) { return w; }
+	var script = (typeof document !== 'undefined') ? document.currentScript : null;
+	if (script && script.closest) {
+		var own = script.closest('.wind[app="twirl"]');
+		if (own) { return $(own); }
+	}
+	// A newly appended window is the one an entry point means; a restore's
+	// follow-up call lands after its template already bound it, so `current` is
+	// the next best answer.
+	var unbound = $('.wind[app="twirl"]').filter(function() {
+		return !!(this.querySelector && this.querySelector('#twirl')) && !twirlWindows[this.id];
+	});
+	if (unbound.length) { return unbound.last(); }
+	if (el === undefined && twirlWindowCurrent) {
+		var current = document.getElementById(twirlWindowCurrent);
+		if (current) { return $(current); }
+	}
+	return twirlFrontWindow();
+}
+
+function twirlControlsFor(el) {
+	var win = twirlResolveWindow(el);
+	var id = win.length ? String(win.attr('id') || '') : '';
+	var slot = id ? twirlWindows[id] : null;
+	return (slot && slot.controls) ? slot.controls : null;
+}
+
+function twirlPlayScreen(el) {
+	var canvas = $();
+	if (arguments.length && el) {
+		var win = twirlResolveWindow(el);
+		canvas = twirlCanvasIn(win);
+	}
+	else {
+		var front = twirlFrontWindow();
+		canvas = front.length ? twirlCanvasIn(front) : $('#twirl');
+	}
+	return canvas.length > 0 && canvas.is(':visible');
 }
 function twirlPlayTouch() {
 	if (typeof jawnosGameSessionStart === 'function' && twirlPlayScreen()) {
@@ -24,31 +103,61 @@ function twirlPlayTouch() {
 
 // The window teardown calls this. The loop would also notice the removed canvas
 // on its next frame; this drops the instance the moment the close is asked for,
-// so a reopen never races a frame that has not run yet.
-function twirlTeardown() {
-	if (twirlInstance && typeof twirlInstance.destroy === 'function') {
-		twirlInstance.destroy();
+// so a reopen never races a frame that has not run yet. With no argument the
+// shell is closing whatever Twirl it has in hand; the newest copy is the best
+// answer, and a closed canvas tears its own loop down anyway.
+function twirlTeardown(el) {
+	var win = (arguments.length && el) ? twirlResolveWindow(el) : $();
+	if (!win.length && twirlPendingWindow) {
+		var pending = document.getElementById(twirlPendingWindow);
+		if (pending) { win = $(pending); }
 	}
-	twirlInstance = null;
+	// The shell marks the window it is closing before it calls this; use that
+	// token so a second Twirl window's game is never the one dropped.
+	if (!win.length) {
+		var closing = $('.wind[app="twirl"]').filter(function () { return !!this.jawnosCloseToken; }).last();
+		if (closing.length) { win = closing; }
+	}
+	if (!win.length) {
+		var ids = Object.keys(twirlWindows);
+		if (ids.length === 1) {
+			var only = document.getElementById(ids[0]);
+			if (only) { win = $(only); }
+		}
+	}
+	if (!win.length && twirlWindowCurrent) {
+		var current = document.getElementById(twirlWindowCurrent);
+		if (current) { win = $(current); }
+	}
+	if (!win.length) { win = twirlFrontWindow(); }
+	var id = win.length ? String(win.attr('id') || '') : '';
+	var slot = id ? twirlWindows[id] : null;
+	if (slot && slot.instance && typeof slot.instance.destroy === 'function') { slot.instance.destroy(); }
 	twirlControls = null;
-	twirlRunning = false;
+	twirlInstance = null;
+	twirlRunning = Object.keys(twirlWindows).length > 0;
 }
 
 function twirlGame() {
-	var canvas = document.getElementById('twirl');
-	if (!canvas || !$('#twirl').is(':visible')) {
+	var el = arguments.length ? arguments[0] : undefined;
+	var win = twirlResolveWindow(el);
+	var canvas = win.length ? twirlCanvasIn(win)[0] : document.getElementById('twirl');
+	if (!canvas || !$(canvas).is(':visible')) {
 		return;
 	}
 	if (typeof jawnosGameSessionStart === 'function') {
 		jawnosGameSessionStart('Twirl', twirlPlayScreen);
 	}
-	// One game per page: a reopened window replaces the old instance instead of
-	// leaving its loop running beside the new one.
+	// One game per window: a reopened window replaces its own old instance
+	// instead of leaving a loop running beside the new one.
+	var win_id = win.length ? String(win.attr('id') || '') : '';
+	twirlPendingWindow = win_id;
 	twirlTeardown();
+	twirlPendingWindow = '';
 	twirlRunning = true;
 	var game = twirlGameCreate(canvas);
 	if (!game) {
-		twirlRunning = false;
+		twirlRunning = Object.keys(twirlWindows).length > 0;
 		return;
 	}
 	twirlInstance = game;
@@ -57,6 +166,8 @@ function twirlGame() {
 function twirlGameCreate(canvas) {
 	var ctx = canvas.getContext('2d');
 	if (!ctx) { return null; }
+	var owner = $(canvas).closest('.wind');
+	var winId = owner.length ? String(owner.attr('id') || '') : '';
 
 	var COLS = 10;
 	var ROWS = 20;
@@ -1056,7 +1167,9 @@ function twirlGameCreate(canvas) {
 		clearing = null;
 		if (twirlControls === controls) { twirlControls = null; }
 		if (twirlInstance === instance) { twirlInstance = null; }
-		twirlRunning = false;
+		if (twirlWindows[winId] && twirlWindows[winId].instance === instance) { delete twirlWindows[winId]; }
+		if (twirlWindowCurrent === winId) { twirlWindowCurrent = ''; }
+		twirlRunning = Object.keys(twirlWindows).length > 0;
 	}
 
 	// --- high scores ------------------------------------------------------------
@@ -1127,6 +1240,9 @@ function twirlGameCreate(canvas) {
 	};
 	instance = { destroy: destroy };
 	twirlControls = controls;
+	twirlInstance = instance;
+	twirlWindows[winId] = { id: winId, controls: controls, instance: instance };
+	twirlWindowCurrent = winId;
 
 	twirlBindKeys();
 	newGame();
@@ -1145,57 +1261,68 @@ function twirlGameCreate(canvas) {
 	return instance;
 }
 
-// Bound once for the page. The handlers read the global twirlControls, so a
-// reopened window swaps in fresh state without stacking a second listener.
+// Bound once for the page. The handlers ask the front Twirl window for its
+// controls, so two windows keep their own boards and a reopen swaps in fresh
+// state without stacking a second listener.
 function twirlBindKeys() {
 	if (twirlKeysBound) { return; }
 	twirlKeysBound = true;
 
 	function active() {
-		return twirlControls && typeof topWindow === 'function' && topWindow() == 'twirl';
+		return typeof topWindow === 'function' && topWindow() == 'twirl' && twirlFrontWindow().length > 0;
+	}
+
+	function frontControls() {
+		return twirlControlsFor(twirlFrontWindow());
 	}
 
 	$(document).on('keydown', function (e) {
-		if (!active()) { return; }
+		var controls = frontControls();
+		if (!active() || !controls) { return; }
 		twirlPlayTouch();
 		var cmd = twirlKeyCommand(e.keyCode);
 		if (cmd) {
 			e.preventDefault();
-			twirlControls.press(cmd);
+			controls.press(cmd);
 			return;
 		}
 		if (e.keyCode == 27) {
 			e.preventDefault();
-			twirlControls.pause();
+			controls.pause();
 			if (typeof jawnosGameSessionPause === 'function') { jawnosGameSessionPause(); }
 		}
 		else if (e.keyCode == 67) {
 			e.preventDefault();
-			twirlControls.clearScores();
+			controls.clearScores();
 		}
-		else if (e.keyCode == 13 && twirlControls.isOver()) {
+		else if (e.keyCode == 13 && controls.isOver()) {
 			e.preventDefault();
-			twirlControls.restart();
+			controls.restart();
 		}
 	});
 
 	$(document).on('keyup', function (e) {
 		var cmd = twirlKeyCommand(e.keyCode);
-		if (cmd && twirlControls) { twirlControls.release(cmd); }
+		var controls = frontControls();
+		if (cmd && controls) { controls.release(cmd); }
 	});
 
 	/* A is the left click (the input daemon maps BTN_EAST to BTN_LEFT), so a
 	   plain press on the well turns the piece clockwise; B arrives as F13 and
 	   turns it back. */
 	$(document).on('mousedown', '#twirl', function (e) {
-		if (!active() || (e.which && e.which !== 1)) { return; }
+		var controls = twirlControlsFor(this);
+		if (!active() || !controls || (e.which && e.which !== 1)) { return; }
 		twirlPlayTouch();
 		e.preventDefault();
-		twirlControls.action('rotate');
+		controls.action('rotate');
 	});
 
 	$(window).on('blur', function () {
-		if (twirlControls) { twirlControls.releaseAll(); }
+		Object.keys(twirlWindows).forEach(function (id) {
+			var controls = twirlWindows[id].controls;
+			if (controls) { controls.releaseAll(); }
+		});
 	});
 }
 

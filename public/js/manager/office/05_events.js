@@ -4,6 +4,7 @@
 // blank on the surface on screen; the Saved picker reopens any house document;
 // Save writes whichever editor is open.
 $(document).on('click', '.office_tab', function() {
+	var win = officeWindowBind(this);
 	var kind = $(this).attr('data-surface') || '';
 	officeSurfaceFilter = kind;
 	officeTabsPaint();
@@ -11,13 +12,14 @@ $(document).on('click', '.office_tab', function() {
 	if (officeSurfaceKind(kind)) { officeRemember(kind); }
 	if (officeSelected && officeSelected.file) { return; }
 	if (officeActiveKind() === kind) { return; }
-	officeOpenStartFor(kind);
+	officeOpenStartFor(kind, win);
 });
 
 // The loose-files list lives in the ribbon now: hidden until Files is
 // pressed, then shown as a panel over the preview; choosing a file closes it.
 $(document).on('click', '#office_files_toggle', function() {
-	var root = $('#office');
+	officeWindowBind(this);
+	var root = officeRoot();
 	var open = root.toggleClass('files_open').hasClass('files_open');
 	$(this).attr('aria-expanded', open ? 'true' : 'false');
 });
@@ -28,15 +30,16 @@ $(document).on('click', '#office_files_toggle', function() {
 var officeReplaceArmed = 0;
 
 $(document).on('click', '#office_replace', function() {
-	var uuid = $('#office').attr('data-last-document') || '';
+	var win = officeWindowBind(this);
+	var uuid = officeRoot().attr('data-last-document') || '';
 	if (!uuid) {
-		officeStatus(jawnosT('Open a document linked to an appointment first.'), true);
+		officeStatus(jawnosT('Open a document linked to an appointment first.'), true, win);
 		return;
 	}
 	var now = Date.now();
 	if (now - officeReplaceArmed > 5000) {
 		officeReplaceArmed = now;
-		officeStatus(jawnosT('Press Replace again to confirm replacing the appointment attachment.'), true);
+		officeStatus(jawnosT('Press Replace again to confirm replacing the appointment attachment.'), true, win);
 		return;
 	}
 	officeReplaceArmed = 0;
@@ -46,25 +49,26 @@ $(document).on('click', '#office_replace', function() {
 		dataType: 'json',
 		data: { uuid: uuid, expected_version: '' },
 		success: function(response) {
-			officeStatus((response && response.error) || jawnosT('Export a fresh copy before replacing the attachment.'), !(response && response.status === 'ok'));
+			officeStatus((response && response.error) || jawnosT('Export a fresh copy before replacing the attachment.'), !(response && response.status === 'ok'), win);
 		},
 		error: function(xhr) {
 			var message = (xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The attachment could not be replaced.');
-			officeStatus(message, true);
+			officeStatus(message, true, win);
 		}
 	});
 });
 
 $(document).on('click', '#office_privacy', function() {
-	var uuid = $('#office').attr('data-last-document') || '';
+	var win = officeWindowBind(this);
+	var uuid = officeRoot().attr('data-last-document') || '';
 	if (!uuid) {
-		officeStatus(jawnosT('Open a document first.'), true);
+		officeStatus(jawnosT('Open a document first.'), true, win);
 		return;
 	}
 	var now = Date.now();
 	if (now - officeReplaceArmed > 5000) {
 		officeReplaceArmed = now;
-		officeStatus(jawnosT('Press Private again to confirm changing this document’s visibility.'), true);
+		officeStatus(jawnosT('Press Private again to confirm changing this document’s visibility.'), true, win);
 		return;
 	}
 	officeReplaceArmed = 0;
@@ -75,23 +79,26 @@ $(document).on('click', '#office_privacy', function() {
 		data: { uuid: uuid, visibility: 'private' },
 		success: function(response) {
 			officeStatus((response && response.status === 'ok') ? jawnosT('This document is now private. Its exports are sealed.')
-				: ((response && response.error) || jawnosT('The privacy setting could not be saved.')), !(response && response.status === 'ok'));
+				: ((response && response.error) || jawnosT('The privacy setting could not be saved.')), !(response && response.status === 'ok'), win);
 		},
 		error: function(xhr) {
-			officeStatus((xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The privacy setting could not be saved.'), true);
+			officeStatus((xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The privacy setting could not be saved.'), true, win);
 		}
 	});
 });
 
 $(document).on('click', '#office_print', function() {
+	officeWindowBind(this);
 	if (typeof officePrintActive == 'function') { officePrintActive(); }
 });
 
 $(document).on('click', '#office_new', function() {
+	officeWindowBind(this);
 	officeNewBlank(officeSurfaceFilter || officeActiveKind());
 });
 
 $(document).on('change', '#office_saved_open', function() {
+	var win = officeWindowBind(this);
 	var uuid = $(this).val();
 	if (!uuid) { return; }
 	var kind = $(this).find('option:selected').attr('data-kind') || '';
@@ -99,10 +106,11 @@ $(document).on('change', '#office_saved_open', function() {
 	// document again still fires.
 	$(this).val('');
 	officeFlushActiveEdits();
-	officeOpenHouseDocument(uuid, kind);
+	officeOpenHouseDocument(uuid, kind, win);
 });
 
 $(document).on('click', '#office_save', function() {
+	officeWindowBind(this);
 	if (typeof officeSlidesEdit !== 'undefined' && officeSlidesEdit && typeof officeSlidesSave == 'function') {
 		officeSlidesSave(true);
 	}
@@ -120,28 +128,32 @@ $(document).on('click', '#office_save', function() {
 });
 
 $(document).on('click', '.office_file_row', function() {
+	var win = officeWindowBind(this);
 	var row = $(this);
-	$('#office').removeClass('files_open');
-	$('#office_files_toggle').attr('aria-expanded', 'false');
+	officeRoot().removeClass('files_open');
+	officePick('#office_files_toggle').attr('aria-expanded', 'false');
 	officePreviewLoad(
 		row.attr('data-file'),
 		row.attr('data-type') || 'office',
 		row.attr('data-surface') || '',
 		row.attr('data-name') || '',
-		row.attr('data-size') || ''
+		row.attr('data-size') || '',
+		win
 	);
 });
 
 $(document).on('click', '#office_download', function() {
-	var file = $('#office').attr('data-file') || '';
+	officeWindowBind(this);
+	var file = officeRoot().attr('data-file') || '';
 	if (!file) { return; }
 	window.location = '/manager/download_file?app=office&file=' + encodeURIComponent(file);
 });
 
 $(document).on('click', '#office_open_with', function() {
-	var file = $('#office').attr('data-file') || '';
+	officeWindowBind(this);
+	var file = officeRoot().attr('data-file') || '';
 	if (!file) { return; }
-	var type = $('#office').attr('data-type') || 'office';
+	var type = officeRoot().attr('data-type') || 'office';
 	$.ajax({
 		url: '/manager/folders/open_with',
 		type: 'POST',

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5236 - apps: camera, scan, browser, office, games, synth, display and relational keep per-window state
 - v0.1.5235 - widgets: swappable widget contract and its own revision part
 - v0.1.5234 - Loader: map the agent store column helper the trunk added
 - Guide: add the local semantic help index (PDL backend, pure-Perl fallback)

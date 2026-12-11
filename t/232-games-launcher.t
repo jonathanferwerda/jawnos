@@ -190,7 +190,12 @@ like($help, qr/Controls opens the controls page/, 'the Guide describes the contr
 my $twirl = read_file("$root/public/js/manager/twirl.js");
 like($twirl, qr/code == 124/, 'B arrives as F13 (DOM keyCode 124) and maps to a command');
 like($twirl, qr/return 'rotate_left'/, 'that command is the counter-clockwise turn');
+like($twirl, qr/var twirlWindows = \{\}/, 'Twirl keys each game and its controls by the window id');
 my $game = read_file("$root/public/js/manager/twirl/01_twirl_game.js");
+like($game, qr/function twirlResolveWindow/, 'an entry point resolves the `.wind` it is for');
+like($game, qr/twirlWindows\[winId\] = \{ id: winId, controls: controls, instance: instance \}/,
+	'each window keeps its own game in the map');
+like($game, qr/twirlControlsFor\(this\)/, 'a press reads the controls of its own window');
 like($game, qr/function rotateMatrixLeft/, 'a counter-clockwise matrix turn exists');
 like($game, qr/function rotateCounter/, 'and keeps the same fixed pivot');
 like($game, qr/command == 'rotate_left'/, 'the action handles it');

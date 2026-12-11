@@ -27,6 +27,175 @@ var officeSelected = null;
 var officeSurfaceFilter = '';
 var officeAppointmentUuid = '';
 
+// One Office window, one view slot: the document it selected, the surface tab
+// filtering its file list, and the appointment it was opened for. The document
+// bytes, the vendor libraries and the save routes stay shared - the house has
+// one record of a document, and one editor session is live across the page at a
+// time (a switch flushes the one in the window being left).
+//
+// The slot is loaded into the globals above when a window becomes current, so
+// the many per-surface helpers keep reading the same names they always did.
+var officeWindows = {};
+var officeWindowCurrent = '';
+
+function officeNewWindowState() {
+	return { selected: null, surfaceFilter: '', appointmentUuid: '', replaceArmed: 0, scroll: 0, seeded: false };
+}
+
+// Resolve the `.wind` a node lives in, or the window an id / timestamp names.
+function officeWind(el) {
+	var node = null;
+	if (el && el.jquery) { node = el[0] || null; }
+	else if (el && el.nodeType) { node = el; }
+	else if (typeof el === 'string' || typeof el === 'number') {
+		var key = String(el);
+		node = document.getElementById(key) || document.getElementById('window_' + key);
+	}
+	if (node) {
+		if (node.classList && node.classList.contains('wind')) { return $(node); }
+		var owner = node.closest ? node.closest('.wind') : null;
+		if (owner) { return $(owner); }
+	}
+	var script = document.currentScript;
+	if (script && script.closest) {
+		var own = script.closest('.wind');
+		if (own) { return $(own); }
+	}
+	return $();
+}
+
+function officeFrontWindow() {
+	var pick = $();
+	var z = -Infinity;
+	$('.wind[app="office_app"]').each(function() {
+		var v = $(this);
+		if (typeof jawnosWindowOnScreen === 'function' && !jawnosWindowOnScreen(this)) { return; }
+		var n = parseInt(v.css('z-index'), 10);
+		if (isNaN(n)) { n = 0; }
+		if (!pick.length || n >= z) { z = n; pick = v; }
+	});
+	return pick.length ? pick : $('.wind[app="office_app"]').last();
+}
+
+function officeWindowNow() {
+	if (officeWindowCurrent) {
+		var current = document.getElementById(officeWindowCurrent);
+		if (current) { return $(current); }
+	}
+	return officeFrontWindow();
+}
+
+function officeWindowResolve(el) {
+	var w = officeWind(el);
+	if (w.length) { return w; }
+	return officeWindowNow();
+}
+
+function officeWindowStore(id) {
+	if (!id) { return; }
+	var slot = officeWindows[id];
+	if (!slot) { slot = officeWindows[id] = officeNewWindowState(); }
+	slot.selected = officeSelected;
+	slot.surfaceFilter = officeSurfaceFilter;
+	slot.appointmentUuid = officeAppointmentUuid;
+	slot.replaceArmed = officeReplaceArmed;
+	var body = officePreviewBody();
+	slot.scroll = body.length ? (body.scrollTop() || 0) : (slot.scroll || 0);
+}
+
+// Load a window's saved view into the globals. The first time, its own rendered
+// attributes seed the slot, so a freshly opened window starts where the server
+// put it instead of inheriting another window's choice.
+function officeWindowLoad(id, w) {
+	var slot = officeWindows[id];
+	if (!slot) { slot = officeWindows[id] = officeNewWindowState(); }
+	if (!slot.seeded) {
+		slot.seeded = true;
+		var root = w.length ? $(w[0].querySelectorAll('#office')) : $();
+		if (root.length && root.attr('data-file')) {
+			slot.selected = {
+				file: root.attr('data-file') || '',
+				type: root.attr('data-type') || '',
+				surface: root.attr('data-surface') || '',
+				name: root.attr('data-name') || '',
+				size: root.attr('data-size') || ''
+			};
+		}
+		else { slot.selected = null; }
+		slot.surfaceFilter = root.length ? (root.attr('data-start-surface') || '') : '';
+		slot.appointmentUuid = '';
+	}
+	officeSelected = slot.selected;
+	officeSurfaceFilter = slot.surfaceFilter;
+	officeAppointmentUuid = slot.appointmentUuid;
+	officeReplaceArmed = slot.replaceArmed || 0;
+	var body = officePreviewBody();
+	if (body.length) { body.scrollTop(slot.scroll || 0); }
+}
+
+// Leaving a window with a live surface closes that surface first (flushing a
+// dirty editor through its own save). Only one editor is live page-wide, so a
+// second window never drives the first one's DOM.
+function officeWindowDetachSurface() {
+	if (!officeWindowCurrent) { return; }
+	var live = false;
+	if (typeof officePdf != 'undefined' && officePdf) { live = true; }
+	if (typeof officeSheetEdit != 'undefined' && officeSheetEdit) { live = true; }
+	if (typeof officeWriterEdit != 'undefined' && officeWriterEdit) { live = true; }
+	if (typeof officeSlidesEdit != 'undefined' && officeSlidesEdit) { live = true; }
+	if (!live) { return; }
+	if (typeof officeFlushActiveEdits == 'function') { officeFlushActiveEdits(); }
+	if (typeof officePdfRelease == 'function') { officePdfRelease(); }
+	if (typeof officeGridClose == 'function') { officeGridClose(); }
+	if (typeof officeWriterClose == 'function') { officeWriterClose(); }
+	if (typeof officeSlidesClose == 'function') { officeSlidesClose(); }
+	officePreviewBody().empty();
+}
+
+// Make `el`'s window current. A call with no element keeps the current window
+// (or takes the one in front), so an AJAX callback lands where it started.
+function officeWindowBind(el) {
+	var w = officeWindowResolve(el);
+	var id = w.length ? String(w.attr('id') || '') : '';
+	if (id && id !== officeWindowCurrent) {
+		officeWindowDetachSurface();
+		if (officeWindowCurrent) { officeWindowStore(officeWindowCurrent); }
+		officeWindowCurrent = id;
+		officeWindowLoad(id, w);
+	}
+	return w;
+}
+
+// A selector inside the current window. A leading `#` uses the window element's
+// own query, because two windows repeat the inner ids on purpose.
+function officePick(selector) {
+	var w = officeWindowResolve();
+	if (!w.length) { return $(); }
+	if (selector.charAt(0) === '#') { return $(w[0].querySelectorAll(selector)); }
+	return w.find(selector);
+}
+
+function officeQuery(selector) {
+	var set = officePick(selector);
+	return set[0] || null;
+}
+
+function officeRoot() {
+	return officePick('#office');
+}
+
+function officeWindowIdFromHtml(html) {
+	var match = /id=["'](window_\d+)["']/.exec(String(html || ''));
+	return match ? match[1] : '';
+}
+
+// A delegated press anywhere in an Office window makes that window current
+// before the surface-specific handler runs (this listener is installed before
+// the split parts' handlers, which load after this file).
+$(document).on('mousedown click change input keydown focusin contextmenu', '.wind[app="office_app"]', function (e) {
+	officeWindowBind(e.target);
+});
+
 // --- embedded image assets ---------------------------------------------------
 // An image inserted into a house document is a file the house keeps, named by
 // an office_asset row; the model carries only the id. The same route serves
@@ -153,7 +322,6 @@ $(document).on('click', '#office_toggle, .office_toggle', function() {
 });
 
 function officeOpener(timestamp) {
-	officeAppointmentUuid = '';
 	if (!timestamp) { timestamp = Date.now(); }
 	$.ajax({
 		url: '/manager/office_app',
@@ -170,8 +338,15 @@ function officeOpener(timestamp) {
 				if (typeof jawnosAlertText == 'function') { jawnosAlertText(jawnosT(response.error)); }
 				return;
 			}
-			windowMaker(response.window || response);
-			setTimeout(officeBind, 0);
+			var markup = response.window || response;
+			var id = officeWindowIdFromHtml(markup);
+			windowMaker(markup);
+			var win = id ? $('#' + id) : $('.wind[app="office_app"]').last();
+			var st = officeWindows[String(win.attr('id') || '')];
+			if (st) { st.appointmentUuid = ''; }
+			officeWindowBind(win);
+			officeAppointmentUuid = '';
+			setTimeout(function() { officeBind(win); }, 0);
 		}
 	});
 }
@@ -180,15 +355,17 @@ function officeOpener(timestamp) {
 // file in place; otherwise the route draws a fresh window with the file picked.
 function officeOpenFile(file, type, surface, appointmentUuid) {
 	if (!file) { return; }
-	officeAppointmentUuid = appointmentUuid || '';
-	if ($('#office').length) {
-		$('#office').attr('data-appointment_uuid', officeAppointmentUuid);
-		var row = $('.office_file_row').filter(function() {
+	var win = officeFrontWindow();
+	if (win.length) {
+		officeWindowBind(win);
+		officeAppointmentUuid = appointmentUuid || '';
+		officeRoot().attr('data-appointment_uuid', officeAppointmentUuid);
+		var row = officePick('.office_file_row').filter(function() {
 			return $(this).attr('data-file') === file;
 		}).first();
 		var name = row.length ? row.attr('data-name') : String(file).split('/').pop();
 		var size = row.length ? row.attr('data-size') : '';
-		officePreviewLoad(file, type || (row.attr('data-type') || 'office'), surface || (row.attr('data-surface') || ''), name, size);
+		officePreviewLoad(file, type || (row.attr('data-type') || 'office'), surface || (row.attr('data-surface') || ''), name, size, win);
 		return;
 	}
 	$.ajax({
@@ -207,15 +384,21 @@ function officeOpenFile(file, type, surface, appointmentUuid) {
 				if (typeof jawnosAlertText == 'function') { jawnosAlertText(jawnosT(response.error)); }
 				return;
 			}
-			windowMaker(response.window || response);
-			setTimeout(officeBind, 0);
+			var markup = response.window || response;
+			var id = officeWindowIdFromHtml(markup);
+			windowMaker(markup);
+			var opened = id ? $('#' + id) : $('.wind[app="office_app"]').last();
+			officeWindowBind(opened);
+			officeAppointmentUuid = appointmentUuid || '';
+			setTimeout(function() { officeBind(opened); }, 0);
 		}
 	});
 }
 
-function officeBind() {
-	var root = $('#office');
-	if (!root.length) { return; }
+function officeBind(win) {
+	var w = officeWindowBind(win);
+	var root = officeRoot();
+	if (!w.length || !root.length) { return; }
 	officeSelected = {
 		file: root.attr('data-file') || '',
 		type: root.attr('data-type') || '',
@@ -230,7 +413,7 @@ function officeBind() {
 	officeHeaderPaint();
 	officeSavedPopulate();
 	if (officeSelected.file) {
-		officePreviewLoad(officeSelected.file, officeSelected.type, officeSelected.surface, officeSelected.name, officeSelected.size);
+		officePreviewLoad(officeSelected.file, officeSelected.type, officeSelected.surface, officeSelected.name, officeSelected.size, w);
 	}
 	else {
 		// Where the person left off: a blank page of that surface (a blank
@@ -291,7 +474,7 @@ function officeSetHouseSelection(kind, title) {
 		name: title || '',
 		size: ''
 	};
-	$('#office').attr({
+	officeRoot().attr({
 		'data-file': '',
 		'data-name': officeSelected.name,
 		'data-type': 'office',
@@ -376,7 +559,8 @@ function officeBlankModelFor(kind) {
 }
 
 // Open a house document straight into its editor (no loose file behind it).
-function officeOpenHouseDocument(uuid, kind) {
+function officeOpenHouseDocument(uuid, kind, win) {
+	var w = officeWindowBind(win);
 	kind = officeSurfaceKind(kind) || officeActiveKind();
 	if (!uuid || !kind) { return; }
 	if (typeof officePdfRelease == 'function') { officePdfRelease(); }
@@ -393,17 +577,18 @@ function officeOpenHouseDocument(uuid, kind) {
 		officeSlidesOpen(uuid);
 	}
 	else {
-		officeStatus(jawnosT('The saved document could not be loaded.'), true);
+		officeStatus(jawnosT('The saved document could not be loaded.'), true, w);
 	}
 }
 
 // New: a blank house document on the surface asked for (default: the surface
 // on screen), created through the document route and opened in its editor.
-function officeNewBlank(kind) {
+function officeNewBlank(kind, win) {
+	var w = officeWindowBind(win);
 	kind = officeSurfaceKind(kind) || officeSurfaceKind(officeActiveKind()) || 'sheet';
 	var model = officeBlankModelFor(kind);
 	if (!model) {
-		officeStatus(jawnosT('A blank document could not be made.'), true);
+		officeStatus(jawnosT('A blank document could not be made.'), true, w);
 		return;
 	}
 	officeFlushActiveEdits();
@@ -415,7 +600,7 @@ function officeNewBlank(kind) {
 	var modelJson = '';
 	try { modelJson = JSON.stringify(model); }
 	catch (e) {
-		officeStatus(jawnosT('A blank document could not be made.'), true);
+		officeStatus(jawnosT('A blank document could not be made.'), true, w);
 		return;
 	}
 	$.ajax({
@@ -431,30 +616,32 @@ function officeNewBlank(kind) {
 			source: 'new'
 		},
 		success: function(response) {
+			officeWindowBind(w);
 			if (!response || response.status !== 'ok' || !response.uuid) {
-				officeStatus((response && response.error) || jawnosT('A blank document could not be made.'), true);
+				officeStatus((response && response.error) || jawnosT('A blank document could not be made.'), true, w);
 				return;
 			}
 			officeRemember(kind, response.uuid);
-			officeSavedPopulate();
-			officeOpenHouseDocument(response.uuid, kind);
+			officeSavedPopulate(w);
+			officeOpenHouseDocument(response.uuid, kind, w);
 		},
 		error: function(xhr) {
 			var message = (xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('A blank document could not be made.');
-			officeStatus(message, true);
+			officeStatus(message, true, w);
 		}
 	});
 }
 
 // The plain-open landing: reuse the last document while it is still the
 // blank it was created as, otherwise start a fresh blank of this surface.
-function officeOpenStartFor(kind) {
+function officeOpenStartFor(kind, win) {
+	var w = officeWindowBind(win);
 	kind = officeSurfaceKind(kind) || 'sheet';
 	officeSurfaceFilter = kind;
 	officeTabsPaint();
 	officeFileFilter();
 	officeRemember(kind);
-	var root = $('#office');
+	var root = officeRoot();
 	var lastUuid = root.attr('data-last-document') || '';
 	var lastKind = root.attr('data-last-kind') || '';
 	if (lastUuid && lastKind === kind) {
@@ -464,22 +651,24 @@ function officeOpenStartFor(kind) {
 			dataType: 'json',
 			data: { uuid: lastUuid },
 			success: function(response) {
+				officeWindowBind(w);
 				if (response && response.status === 'ok' && officeModelIsBlank(kind, response.model)) {
-					officeOpenHouseDocument(lastUuid, kind);
+					officeOpenHouseDocument(lastUuid, kind, w);
 				}
 				else {
-					officeNewBlank(kind);
+					officeNewBlank(kind, w);
 				}
 			},
-			error: function() { officeNewBlank(kind); }
+			error: function() { officeNewBlank(kind, w); }
 		});
 		return;
 	}
-	officeNewBlank(kind);
+	officeNewBlank(kind, w);
 }
 
-function officeSavedPopulate() {
-	var picker = $('#office_saved_open');
+function officeSavedPopulate(win) {
+	officeWindowBind(win);
+	var picker = officePick('#office_saved_open');
 	if (!picker.length) { return; }
 	$.ajax({
 		url: '/manager/office_app/documents',
@@ -790,52 +979,57 @@ function officeSize(bytes) {
 }
 
 function officeHeaderPaint() {
-	var root = $('#office');
+	var root = officeRoot();
 	var file = root.attr('data-file') || '';
 	var labels = { writer: jawnosT('Word document'), sheet: jawnosT('Spreadsheet'), slides: jawnosT('Presentation'), pdf: jawnosT('PDF') };
 	var surface = root.attr('data-surface') || '';
 	var name = root.attr('data-name') || jawnosT('No document chosen');
-	$('#office_file_name').text(name);
-	$('#office_file_meta').text(file
+	officePick('#office_file_name').text(name);
+	officePick('#office_file_meta').text(file
 		? (labels[surface] || jawnosT('Office document')) + (root.attr('data-size') ? ' \u00b7 ' + officeSize(root.attr('data-size')) : '')
 		: '');
-	$('#office_download, #office_open_with').prop('disabled', !file);
+	officePick('#office_download, #office_open_with').prop('disabled', !file);
 }
 
 function officeTabsPaint() {
-	$('.office_tab').removeClass('active');
-	$('.office_tab').filter(function() {
+	officePick('.office_tab').removeClass('active');
+	officePick('.office_tab').filter(function() {
 		return $(this).attr('data-surface') === officeSurfaceFilter;
 	}).addClass('active');
 }
 
 function officeFileFilter() {
 	var visible = 0;
-	$('.office_file_row').each(function() {
+	officePick('.office_file_row').each(function() {
 		var surface = $(this).attr('data-surface') || '';
 		var show = !officeSurfaceFilter || surface === officeSurfaceFilter;
 		$(this).toggle(show);
 		if (show) { visible++; }
 	});
-	$('#office_filter_empty').remove();
-	if (!visible && $('.office_file_row').length) {
+	officePick('#office_filter_empty').remove();
+	if (!visible && officePick('.office_file_row').length) {
 		$('<p id="office_filter_empty" class="office_empty"></p>')
 			.text(jawnosT('No files of this kind here.'))
-			.appendTo('#office_files');
+			.appendTo(officePick('#office_files'));
 	}
 }
 
-function officeStatus(text, is_error) {
-	var status = $('#office_preview_status');
+function officeStatus(text, is_error, win) {
+	var w = officeWindowResolve(win);
+	if (!w.length) { return; }
+	var status = $(w[0].querySelectorAll('#office_preview_status'));
 	status.text(text || '').toggleClass('office_error', !!is_error);
 	status.toggle(!!text);
 }
 
-function officePreviewBody() {
-	return $('#office_preview_body');
+function officePreviewBody(win) {
+	var w = officeWindowResolve(win);
+	if (!w.length) { return $(); }
+	return $(w[0].querySelectorAll('#office_preview_body'));
 }
 
-function officePreviewLoad(file, type, surface, name, size) {
+function officePreviewLoad(file, type, surface, name, size, win) {
+	var w = officeWindowBind(win);
 	officePdfRelease();
 	if (typeof officeGridClose == 'function') { officeGridClose(); }
 	if (typeof officeWriterClose == 'function') { officeWriterClose(); }
@@ -848,7 +1042,7 @@ function officePreviewLoad(file, type, surface, name, size) {
 		size: size || ''
 	};
 	officeSurfaceFilter = officeSelected.surface || officeSurfaceFilter;
-	$('#office').attr({
+	officeRoot().attr({
 		'data-file': officeSelected.file,
 		'data-name': officeSelected.name,
 		'data-type': officeSelected.type,
@@ -859,28 +1053,28 @@ function officePreviewLoad(file, type, surface, name, size) {
 	officeFileFilter();
 	officeHeaderPaint();
 	if (officeSurfaceKind(officeSelected.surface)) { officeRemember(officeSelected.surface); }
-	officePreviewBody().empty();
-	officeStatus(jawnosT('Loading preview...'));
+	officePreviewBody(w).empty();
+	officeStatus(jawnosT('Loading preview...'), false, w);
 	if (/\.enc$/i.test(officeSelected.file)) {
-		officeStatus(jawnosT('This file is sealed; unseal it in Folders first.'), true);
+		officeStatus(jawnosT('This file is sealed; unseal it in Folders first.'), true, w);
 		return;
 	}
 	var ext = (String(officeSelected.file).match(/\.([A-Za-z0-9]+)$/) || [])[1] || '';
 	if (officeSelected.type === 'pdf' || officeSelected.surface === 'pdf' || ext.toLowerCase() === 'pdf') {
-		officePdfPreview(officeSelected.file);
+		officePdfPreview(officeSelected.file, w);
 		return;
 	}
 	if (officeSelected.surface === 'sheet') {
-		officeSheetPreview(officeSelected.file);
+		officeSheetPreview(officeSelected.file, w);
 		return;
 	}
 	if (officeSelected.surface === 'writer') {
-		officeDocxPreview(officeSelected.file, ext);
+		officeDocxPreview(officeSelected.file, ext, w);
 		return;
 	}
 	if (officeSelected.surface === 'slides') {
 		if (typeof officeSlidesPreview == 'function') {
-			officeSlidesPreview(officeSelected.file);
+			officeSlidesPreview(officeSelected.file, w);
 		}
 		else {
 			officeUnavailable('Presentation files open read-only here. Press New for a blank deck you can edit.');

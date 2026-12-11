@@ -186,12 +186,52 @@ function minesweeperLost(state) {
 	return !!state && state.status === 'lost';
 }
 
-// True while the game's pane exists, is laid out and is not hidden. The play
-// session asks this before it counts a beat and the ticker asks it before it
-// paints.
-function minesweeperScreen() {
-	if (typeof document === 'undefined' || !document.getElementById) { return false; }
-	var root = document.getElementById('minesweeper');
+// One window per copy: the field, cursor and clock live in each init's own
+// closure, keyed by the `.wind` id here. The rules above stay pure data so a
+// bare context can still play them out.
+var minesweeperWindows = {};
+
+// The `.wind` a node, id or the running template script names. No jQuery: this
+// file is loaded in a bare test context and must stay plain DOM.
+function minesweeperWind(el) {
+	var node = null;
+	if (el && el.nodeType) { node = el; }
+	else if (typeof el === 'string' && el && typeof document !== 'undefined' && document.getElementById) {
+		node = document.getElementById(el) || document.getElementById('window_' + el);
+	}
+	if (!node && typeof document !== 'undefined' && document.currentScript) {
+		var script = document.currentScript;
+		if (script.closest) { node = script.closest('.wind'); }
+	}
+	if (node) {
+		if (node.classList && node.classList.contains('wind')) { return node; }
+		var owner = node.closest ? node.closest('.wind') : null;
+		if (owner) { return owner; }
+	}
+	return null;
+}
+
+function minesweeperRootFor(el) {
+	var win = minesweeperWind(el);
+	return win ? win.querySelector('#minesweeper') : null;
+}
+
+// A restore appends the window and then calls the entry with no argument; the
+// newest pane that has not been bound yet is the one it means.
+function minesweeperResolveRoot(el) {
+	var root = minesweeperRootFor(el);
+	if (root) { return root; }
+	if (typeof document === 'undefined' || !document.querySelectorAll) { return null; }
+	var wins = document.querySelectorAll('.wind[app="minesweeper"]');
+	for (var i = wins.length - 1; i >= 0; i--) {
+		var pane = wins[i].querySelector('#minesweeper');
+		if (pane && pane.getAttribute('data-ms-init') !== '1') { return pane; }
+	}
+	if (document.getElementById) { return document.getElementById('minesweeper'); }
+	return null;
+}
+
+function minesweeperRootVisible(root) {
 	if (!root) { return false; }
 	if (root.getClientRects && root.getClientRects().length === 0) { return false; }
 	if (!root.offsetWidth && !root.offsetHeight) { return false; }
@@ -202,9 +242,23 @@ function minesweeperScreen() {
 	return true;
 }
 
+// True while a game's pane exists, is laid out and is not hidden. With no
+// argument the play session asks whether any Minesweeper window is on screen;
+// pass a node to ask about one window only.
+function minesweeperScreen() {
+	if (typeof document === 'undefined' || !document.getElementById) { return false; }
+	if (arguments.length && arguments[0]) { return minesweeperRootVisible(minesweeperRootFor(arguments[0])); }
+	var wins = document.querySelectorAll ? document.querySelectorAll('.wind[app="minesweeper"]') : [];
+	for (var i = 0; i < wins.length; i++) {
+		if (minesweeperRootVisible(wins[i].querySelector('#minesweeper'))) { return true; }
+	}
+	if (!wins.length && document.getElementById) { return minesweeperRootVisible(document.getElementById('minesweeper')); }
+	return false;
+}
+
 function minesweeperInit() {
 	if (typeof document === 'undefined' || !document.getElementById) { return; }
-	var root = document.getElementById('minesweeper');
+	var root = minesweeperResolveRoot(arguments[0]);
 	if (!root || root.getAttribute('data-ms-init') === '1') { return; }
 	var board = root.querySelector('#ms_board');
 	var minesEl = root.querySelector('#ms_mines');
@@ -227,6 +281,14 @@ function minesweeperInit() {
 	var flagMode = false;
 	var cursor = { x: Math.floor(cols / 2), y: Math.floor(rows / 2), on: false };
 	var clock = { elapsed: 0, since: 0, running: false, timer: null };
+	var owner = minesweeperWind(root);
+	var windowId = owner ? (owner.id || '') : '';
+	minesweeperWindows[windowId] = {
+		id: windowId,
+		root: root,
+		state: function () { return state; },
+		screen: function () { return minesweeperRootVisible(root); }
+	};
 
 	function msT(text) {
 		return (typeof jawnosT === 'function') ? jawnosT(text) : text;
@@ -282,12 +344,12 @@ function minesweeperInit() {
 		clockPaint();
 	}
 
-	// The old root of a re-rendered window must stop its clock even though a new
-	// #minesweeper now answers the document lookup.
+	// The old root of a re-rendered window must stop its clock. Ask about this
+	// window's own pane, not the first #minesweeper the document answers with:
+	// two copies repeat the inner id on purpose.
 	function alive() {
-		if (!minesweeperScreen()) { return false; }
 		if (root.isConnected === false) { return false; }
-		return document.getElementById('minesweeper') === root;
+		return minesweeperRootVisible(root);
 	}
 
 	function paintHud() {

@@ -1,23 +1,29 @@
 function pipedreamInit() {
 	if (typeof document === 'undefined' || !document.getElementById) { return; }
-	var root = document.getElementById('pipedream');
+	var root = pipedreamResolveRoot(arguments[0]);
 	if (!root) { return; }
 	if (root.getAttribute('data-pd-init') === '1') { return; }
 	root.setAttribute('data-pd-init', '1');
 
-	pipedreamStopTicker();
+	var win = pipedreamWind(root);
+	var winId = win ? (win.id || '') : '';
+	var slot = pipedreamWindowSlot(winId);
+	slot.root = root;
+	pipedreamWindowCurrent = winId;
+
+	pipedreamStopTicker(winId);
 	pipedreamBindGlobal();
 
-	var canvas = document.getElementById('pd_board');
+	var canvas = root.querySelector('#pd_board');
 	var c2d = canvas && canvas.getContext ? canvas.getContext('2d') : null;
 	var stage = canvas ? canvas.parentNode : null;
-	var statusEl = document.getElementById('pd_status');
-	var levelEl = document.getElementById('pd_level');
-	var handEl = document.getElementById('pd_hand');
-	var startBtn = document.getElementById('pd_start');
-	var rotateBtn = document.getElementById('pd_rotate');
-	var undoBtn = document.getElementById('pd_undo');
-	var newBtn = document.getElementById('pd_new');
+	var statusEl = root.querySelector('#pd_status');
+	var levelEl = root.querySelector('#pd_level');
+	var handEl = root.querySelector('#pd_hand');
+	var startBtn = root.querySelector('#pd_start');
+	var rotateBtn = root.querySelector('#pd_rotate');
+	var undoBtn = root.querySelector('#pd_undo');
+	var newBtn = root.querySelector('#pd_new');
 
 	var level = 1;
 	var seed = (Date.now() & 0x7fffffff) || 1;
@@ -412,7 +418,7 @@ function pipedreamInit() {
 		state = pipedreamNewState(next.cols, next.rows, seed, level);
 		flowing = false;
 		animating = false;
-		pipedreamStopTicker();
+		pipedreamStopTicker(winId);
 		cursor = { x: Math.min(1, state.cols - 1), y: state.source.y };
 		selected = 0;
 		previewRot = 0;
@@ -425,7 +431,7 @@ function pipedreamInit() {
 		if (flowing) {
 			flowing = false;
 			animating = false;
-			pipedreamStopTicker();
+			pipedreamStopTicker(winId);
 		}
 		else {
 			if (state.won || state.spilled) { pipedreamResetFlow(state); }
@@ -438,9 +444,9 @@ function pipedreamInit() {
 	// One animation frame advances the liquid on a clock and redraws the board,
 	// so the water slides along the pipes instead of jumping a cell at a time.
 	function frame(now) {
-		if (!animating || !pipedreamScreen()) {
+		if (!animating || !pipedreamRootVisible(root)) {
 			animating = false;
-			pipedreamStopTicker();
+			pipedreamStopTicker(winId);
 			return;
 		}
 		var when = (typeof now === 'number') ? now : ((typeof Date !== 'undefined') ? Date.now() : 0);
@@ -464,12 +470,12 @@ function pipedreamInit() {
 		draw();
 
 		if (flowing) {
-			pipedreamAnim = (typeof requestAnimationFrame === 'function')
+			slot.anim = (typeof requestAnimationFrame === 'function')
 				? requestAnimationFrame(frame) : setTimeout(frame, 33);
 		}
 		else {
 			animating = false;
-			pipedreamAnim = null;
+			slot.anim = null;
 			refresh();
 		}
 	}
@@ -479,7 +485,7 @@ function pipedreamInit() {
 		animating = true;
 		lastFrame = 0;
 		stepAccum = 0;
-		pipedreamAnim = (typeof requestAnimationFrame === 'function')
+		slot.anim = (typeof requestAnimationFrame === 'function')
 			? requestAnimationFrame(frame) : setTimeout(frame, 33);
 	}
 
@@ -539,8 +545,8 @@ function pipedreamInit() {
 
 	function key(e) {
 		if (!activeWindow()) { return; }
-		if (typeof document === 'undefined' || document.getElementById('pipedream') !== root) { return; }
-		if (!pipedreamScreen()) { return; }
+		if (typeof document === 'undefined' || root.isConnected === false) { return; }
+		if (!pipedreamRootVisible(root)) { return; }
 		var k = e.key || '';
 		var code = e.keyCode || e.which || 0;
 		var handled = true;
@@ -609,13 +615,13 @@ function pipedreamInit() {
 		window.addEventListener('resize', fit);
 	}
 
-	pipedreamGame = {
+	slot.game = {
 		root: root,
 		key: key,
 		pause: function () {
 			flowing = false;
 			animating = false;
-			pipedreamStopTicker();
+			pipedreamStopTicker(winId);
 			refresh();
 		}
 	};

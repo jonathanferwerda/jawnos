@@ -7,6 +7,11 @@ var twirlRunning = false;
 var twirlKeysBound = false;
 var twirlControls = null;
 var twirlInstance = null;
+// One window per copy: each `.wind` id owns its game and controls. The globals
+// above are the most recently opened copy, kept for the shell's old checks.
+var twirlWindows = {};
+var twirlWindowCurrent = '';
+var twirlPendingWindow = '';
 
 function twirlKeyCommand(code) {
 	if (code == 37) { return 'left'; }

@@ -597,7 +597,7 @@ function officeGridClose() {
 	officeGridResetScroll = false;
 	officeSheetVariables = { list: [], cells: {}, tokens: {} };
 	officeSheetVariablesUuid = '';
-	$('.office_sheet_variables_panel').hide();
+	officePick('.office_sheet_variables_panel').hide();
 	officeSheetEdit = null;
 }
 
@@ -635,9 +635,10 @@ function officeGridFetchVariables(uuid) {
 }
 
 function officeGridLoadDocument(uuid, onDone) {
+	var win = officeWindowBind();
 	var done = (typeof onDone == 'function') ? onDone : function() {};
 	if (!uuid) {
-		officeStatus(jawnosT('The saved sheet could not be loaded.'), true);
+		officeStatus(jawnosT('The saved sheet could not be loaded.'), true, win);
 		done(false);
 		return;
 	}
@@ -647,10 +648,11 @@ function officeGridLoadDocument(uuid, onDone) {
 		dataType: 'json',
 		data: { uuid: uuid },
 		success: function(response) {
+			officeWindowBind(win);
 			var doc = (response && response.document) || {};
 			var model = response && response.model;
 			if (!response || (response.status && response.status !== 'ok') || !model || !Array.isArray(model.sheets) || !model.sheets.length) {
-				officeStatus((response && response.error) || jawnosT('The saved sheet could not be loaded.'), true);
+				officeStatus((response && response.error) || jawnosT('The saved sheet could not be loaded.'), true, win);
 				done(false);
 				return;
 			}
@@ -685,7 +687,7 @@ function officeGridLoadDocument(uuid, onDone) {
 			};
 			if (typeof officeSheetDocument !== 'undefined') { officeSheetDocument = officeSheetEdit.uuid; }
 			if (typeof officeRemember == 'function') { officeRemember('sheet', officeSheetEdit.uuid); }
-			var picker = $('.office_sheet_docs');
+			var picker = officePick('.office_sheet_docs');
 			if (picker.length) { picker.val(officeSheetEdit.uuid); }
 			var loadedState = officeSheetEdit;
 			var loadedUuid = loadedState ? loadedState.uuid : uuid;
@@ -748,7 +750,7 @@ function officeGridMarkDirty() {
 }
 
 function officeGridSaveButton(enabled) {
-	var button = $('.office_sheet_save');
+	var button = officePick('.office_sheet_save');
 	if (!button.length) { return; }
 	if (enabled && typeof officeSheetMode !== 'undefined' && officeSheetMode && officeSheetMode !== 'edit') {
 		button.prop('disabled', true);
@@ -770,7 +772,7 @@ function officeGridSaveFailed(state, callbacks, message, isConflict) {
 	if (isConflict) {
 		state.conflict = true;
 		officeGridClearSaveTimer(state);
-		$('.office_sheet_reload').show();
+		officePick('.office_sheet_reload').show();
 	}
 	officeGridSaveButton(true);
 	officeStatus(message, true);
@@ -883,7 +885,7 @@ function officeGridReload() {
 	if (!state) { return; }
 	officeGridLoadDocument(state.uuid, function(ok) {
 		if (!ok) { return; }
-		$('.office_sheet_reload').hide();
+		officePick('.office_sheet_reload').hide();
 		officeGridSaveButton(typeof officeSheetMode === 'undefined' || !officeSheetMode || officeSheetMode === 'edit');
 		officeGridRender();
 		officeStatus(jawnosT('Reloaded the saved version.'));
@@ -914,7 +916,7 @@ function officeGridRecalculate() {
 
 function officeGridPositionEditor() {
 	var state = officeSheetEdit;
-	var editor = $('#office_grid_mount .office_grid_editor');
+	var editor = officePick('#office_grid_mount .office_grid_editor');
 	if (!state || !editor.length) { return; }
 	var cell = state.activeCell || { r: 0, c: 0 };
 	var r = Number(cell.r) || 0;
@@ -925,7 +927,7 @@ function officeGridPositionEditor() {
 	var dims = officeGridDims();
 	var count = Math.max(dims.colCount, c + 1, merge ? merge.c2 + 1 : 0);
 	var resolved = officeGridColPrefix(sheet, count);
-	var scroll = $('#office_grid_mount .office_grid_scroll');
+	var scroll = officePick('#office_grid_mount .office_grid_scroll');
 	var scrollTop = (scroll.length && scroll.scrollTop) ? (scroll.scrollTop() || 0) : 0;
 	var scrollLeft = (scroll.length && scroll.scrollLeft) ? (scroll.scrollLeft() || 0) : 0;
 	var left = officeGridGutterW + officeGridPrefixAt(resolved, c);
@@ -945,7 +947,7 @@ function officeGridPositionEditor() {
 }
 
 function officeGridPositionPanes(win, scrollTop, scrollLeft, prefixParam) {
-	var mount = $('#office_grid_mount');
+	var mount = officePick('#office_grid_mount');
 	if (!mount.length || !win) { return; }
 	var sheet = officeGridActiveSheet();
 	var freeze = officeGridFreezeOf(sheet);
@@ -1035,7 +1037,7 @@ function officeGridPositionPanes(win, scrollTop, scrollLeft, prefixParam) {
 }
 
 function officeGridResizeCanvas() {
-	var canvas = $('#office_grid_mount .office_grid_canvas');
+	var canvas = officePick('#office_grid_mount .office_grid_canvas');
 	if (!canvas.length) { return; }
 	var dims = officeGridDims();
 	if (!dims.sheet) { return; }
@@ -1166,7 +1168,7 @@ function officeGridRenderCellsInto(paneEl, r1, r2, c1, c2, prefix) {
 function officeGridRenderPanes() {
 	var state = officeSheetEdit;
 	if (!state) { return; }
-	var mount = $('#office_grid_mount');
+	var mount = officePick('#office_grid_mount');
 	if (!mount.length) { return; }
 	var scroll = mount.find('.office_grid_scroll');
 	if (!scroll.length) { return; }
@@ -1226,7 +1228,7 @@ function officeGridRenderPanes() {
 function officeGridOnScroll() {
 	var state = officeSheetEdit;
 	if (!state) { return; }
-	var mount = $('#office_grid_mount');
+	var mount = officePick('#office_grid_mount');
 	var scroll = mount.find('.office_grid_scroll');
 	if (!scroll.length) { return; }
 	var scrollTop = scroll.scrollTop() || 0;
@@ -1260,7 +1262,7 @@ function officeGridOnScroll() {
 function officeGridGrowExtentOnScroll() {
 	var state = officeSheetEdit;
 	if (!state) { return; }
-	var scrollEl = document.querySelector('#office_grid_mount .office_grid_scroll');
+	var scrollEl = officeQuery('#office_grid_mount .office_grid_scroll');
 	if (!scrollEl) { return; }
 	var grew = false;
 	var maxTop = scrollEl.scrollHeight - scrollEl.clientHeight;
@@ -1301,7 +1303,7 @@ function officeGridRender() {
 	officeGridContextClose();
 	var state = officeSheetEdit;
 	if (!state || !state.model || !Array.isArray(state.model.sheets)) { return; }
-	var mount = $('#office_grid_mount');
+	var mount = officePick('#office_grid_mount');
 	if (!mount.length) { return; }
 	if (state.editing) { officeGridCommitActive(); }
 	var oldScroll = mount.find('.office_grid_scroll');
@@ -1363,14 +1365,14 @@ function officeGridRender() {
 }
 
 function officeGridFocusGrid() {
-	var scroll = $('#office_grid_mount .office_grid_scroll');
+	var scroll = officePick('#office_grid_mount .office_grid_scroll');
 	if (!scroll.length || !scroll[0]) { return; }
 	try { scroll[0].focus({ preventScroll: true }); }
 	catch (e) { try { scroll[0].focus(); } catch (ignored) {} }
 }
 
 function officeGridEnsureVisible(r, c) {
-	var scroll = $('#office_grid_mount .office_grid_scroll');
+	var scroll = officePick('#office_grid_mount .office_grid_scroll');
 	if (!scroll.length || !scroll[0]) { return; }
 	var clientH = scroll[0].clientHeight || 400;
 	var clientW = scroll[0].clientWidth || 600;
@@ -1472,10 +1474,10 @@ function officeGridMove(dr, dc, extend) {
 function officeGridStartEdit(initial) {
 	var state = officeSheetEdit;
 	if (!state) { return false; }
-	var editor = $('#office_grid_mount .office_grid_editor');
+	var editor = officePick('#office_grid_mount .office_grid_editor');
 	if (!editor.length) {
 		officeGridRender();
-		editor = $('#office_grid_mount .office_grid_editor');
+		editor = officePick('#office_grid_mount .office_grid_editor');
 		if (!editor.length) { return false; }
 	}
 	var dims = officeGridDims();
@@ -1508,7 +1510,7 @@ function officeGridStartEdit(initial) {
 function officeGridFinishEdit(cancel, dr, dc) {
 	var state = officeSheetEdit;
 	if (!state || !state.editing) { return false; }
-	var editor = $('#office_grid_mount .office_grid_editor');
+	var editor = officePick('#office_grid_mount .office_grid_editor');
 	if (!editor.length) {
 		state.editing = false;
 		return false;
@@ -2246,7 +2248,7 @@ function officeGridInsertVariable(name) {
 	if (!state || !name) { return; }
 	var token = String(name) + ';';
 	if (state.editing) {
-		var editor = $('#office_grid_mount .office_grid_editor');
+		var editor = officePick('#office_grid_mount .office_grid_editor');
 		if (editor.length && editor[0]) {
 			var el = editor[0];
 			var current = String(el.value || '');
@@ -2485,7 +2487,7 @@ function officeGridKeydown(e) {
 	if (typeof officeSheetMode !== 'undefined' && officeSheetMode && officeSheetMode !== 'edit') { return; }
 	if (!e) { return; }
 	var target = e.target;
-	var mount = $('#office_grid_mount');
+	var mount = officePick('#office_grid_mount');
 	var inMount = false;
 	if (mount.length && target && target.nodeType === 1 && $(target).closest) {
 		inMount = $(target).closest('#office_grid_mount').length > 0;

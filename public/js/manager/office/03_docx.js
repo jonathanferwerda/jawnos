@@ -34,8 +34,9 @@ function enterWriterEdit() {
 	else { officeStatus(jawnosT('The document could not be loaded.'), true); }
 }
 
-function officeDocxPreview(file, ext) {
-	var body = officePreviewBody();
+function officeDocxPreview(file, ext, win) {
+	var w = officeWindowBind(win);
+	var body = officePreviewBody(w);
 	var toolbar = document.createElement('div');
 	toolbar.className = 'office_writer_toolbar_preview';
 	var importButton = document.createElement('button');
@@ -84,6 +85,7 @@ function officeDocxPreview(file, ext) {
 	$(picker).on('change', function() {
 		var uuid = picker.value;
 		if (!uuid) { return; }
+		officeWindowBind(w);
 		if (typeof officeWriterLoadDocument != 'function') {
 			officeStatus(jawnosT('The saved document could not be loaded.'), true);
 			return;
@@ -165,7 +167,7 @@ function officeDocxPreview(file, ext) {
 					var base = String(file || '').split(/[\\/]/).pop() || '';
 					base = base.replace(/\.[^.]*$/, '');
 					if (!base) { base = 'document'; }
-					var appointmentUuid = $('#office').attr('data-appointment_uuid')
+					var appointmentUuid = officeRoot().attr('data-appointment_uuid')
 						|| ((typeof officeAppointmentUuid !== 'undefined') ? officeAppointmentUuid : '') || '';
 					var data = {
 						uuid: '',
@@ -181,13 +183,14 @@ function officeDocxPreview(file, ext) {
 						dataType: 'json',
 						data: data,
 						success: function(response) {
+							officeWindowBind(w);
 							if (!response || response.status !== 'ok') {
-								officeStatus((response && response.error) || jawnosT('The Word document could not be imported.'), true);
+								officeStatus((response && response.error) || jawnosT('The Word document could not be imported.'), true, w);
 								return;
 							}
 							var newUuid = response.uuid || '';
 							if (!newUuid || typeof officeWriterLoadDocument != 'function') {
-								officeStatus(jawnosT('The saved document could not be loaded.'), true);
+								officeStatus(jawnosT('The saved document could not be loaded.'), true, w);
 								return;
 							}
 							officeWriterLoadDocument(newUuid, function(ok) {
@@ -204,7 +207,7 @@ function officeDocxPreview(file, ext) {
 									picker.appendChild(option);
 								}
 								enterWriterEdit();
-								officeStatus(importText);
+								officeStatus(importText, false, w);
 							});
 						},
 						error: function(xhr) {
@@ -242,13 +245,14 @@ function officeDocxPreview(file, ext) {
 					ignoreHeight: false,
 					useBase64URL: true
 				}).then(function() {
+					officeWindowBind(w);
 					$(renderHolder).find('script, iframe, object, embed, link, meta, base, form').remove();
 					$(renderHolder).find('a').removeAttr('href');
 					$(renderHolder).find('*').removeAttr('onclick onload onerror onmouseover onfocus');
 					$(holder).empty().append(officeDocxFrame(renderHolder.innerHTML));
-					officeStatus('');
+					officeStatus('', false, w);
 				}).catch(function() {
-					officeStatus(jawnosT('The Word preview could not be drawn; download it instead.'), true);
+					officeStatus(jawnosT('The Word preview could not be drawn; download it instead.'), true, w);
 				});
 			}
 			catch (e) {

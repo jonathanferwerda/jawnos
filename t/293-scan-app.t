@@ -458,6 +458,15 @@ like($printer2, qr/scan_house_printer_ip/, 'a phone borrows the printer the hous
 like(read_file("$root/lib/JawnOS/Domain/Scan.pm"), qr/sub scan_scanner_rules\b/,
 	'the rules live with the scan readiness ledger');
 
+# --- one window, one view ---------------------------------------------------
+# The pool and the scanner rules are the house's; the ticked pages, the target
+# and the poll clock belong to the window that chose them.
+like($js, qr/var scanWindows = \{\}/, 'the Scan app keeps a slot per window');
+like($js, qr/function scanWind\(/, 'it resolves the .wind a press came from');
+like($js, qr/function scanSelect\(/, 'and scopes its lookups to that window');
+like($js, qr/querySelectorAll\(selector\)/, 'so two windows may repeat the inner ids');
+like($js, qr/scanState\(win\)/, 'the tick and target are keyed by the window');
+
 # --- the help topic ---------------------------------------------------------
 my $help = read_file("$root/perl/help/topics_web.pl");
 like($help, qr/app => 'scan'/, 'the Scan page has its own topic');

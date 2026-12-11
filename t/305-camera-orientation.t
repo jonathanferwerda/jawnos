@@ -127,4 +127,14 @@ my $help = read_file("$root/perl/help/topics_web.pl");
 like( $help, qr/which way the phone was facing/,
 	'the Camera help says a picture remembers its direction' );
 
+# ---- one window, one view -------------------------------------------------
+# The stream and the sensor belong to the machine; what a window has ticked
+# and where it is filing belongs to that window.
+like( $camera_js, qr/var cameraWindows = \{\}/, 'the Camera keeps a slot per window' );
+like( $camera_js, qr/function cameraWind\(/, 'it resolves the .wind a press came from' );
+like( $camera_js, qr/function cameraSelect\(/, 'and scopes its lookups to that window' );
+like( $camera_js, qr/querySelectorAll\(selector\)/, 'so two windows may repeat the inner ids' );
+like( $camera_js, qr/cameraState\(win\)/, 'the unclaimed tick and target are keyed by the window' );
+
+
 done_testing();

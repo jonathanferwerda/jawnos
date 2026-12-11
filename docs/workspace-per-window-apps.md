@@ -43,6 +43,11 @@ Every app is converted the same way; a change is one app (or a small sibling gro
 | Power, Travel, Measures | `powerWindows` / `travelWindows` / `measuresWindows` | poll clock, sleep draft and map/overlay view per window; the machine reading, plans, map settings, maps and measures stay shared |
 | Studio, Stage | `studioWindows` / `stageWindows` | channel/take selection, transport display, Media sheet and scroll per window (Studio); pill, editors, mixer scene/mutes/scroll and Remote emitter/device/search per window (Stage); one Studio engine/mixer/song/transport, and Stage's scene/device records, sound plan and IR catalogue stay shared |
 | Mailbox, Email, Chat, Pen | `mailWindows[win id]` | selected conversation/folder, search, sort, list/rail scroll and open panels per window; the account, the one mail socket, the message/contact records and a send stay shared |
+| Camera, Scan, Browser, Office | `cameraWindows` / `scanWindows` / `internetWindows` / `officeWindows` | unclaimed selection and file target (Camera), ticked pages, target, poll clock and status (Scan), tab, address draft and pane scroll (Browser), selected document, surface tab, files panel and status (Office) per window. The stream and sensor reading, the scan pool and scanner rules, the saved pages/site usage and an Office editor session with its stored bytes and save routes stay shared |
+| Twirl, Minesweeper, Pipedream | `twirlWindows` / `minesweeperWindows` / `pipedreamWindows` | board/grid/level, score view, cursor and scroll per window; each game keeps one play session (a second window is another view of that one game) |
+| Synth | `synthWindows[win id]` | chosen preset, computer-keyboard octave and piano-roll scroll per window; the patch (and its server record), the one engine/audio context, the sequencer/arp and the MIDI device stay shared |
+| Display | `displayWindows[win id]` | selected device tab, chosen remote machine, scroll and open wallpaper groups per window; the per-device settings, wallpaper catalogs and machine list stay shared server truth |
+| Relational | `relationalWindows[win id]` | chosen construct/type, search, open details panel and the two scrolls per window; the construct graph and its links stay shared server records |
 
 ## Inventory (start menu order)
 
@@ -71,11 +76,14 @@ client state, so nothing to key).
 | phone | `manager/phone.js` | done (`phoneWindows[win id]`; live call, gateway status and server records shared) |
 | clock/calendar | `manager/clock*.js`, `manager/calendarprinter.js` | done (`clockWindows[win id]`; server alarms/timers, one ring and the time-machine moment shared); calendar and clockface are shared canvas printers |
 | studio/stage | `manager/studio.js`, `stage*.js` | done (`studioWindows` / `stageWindows`; one Studio engine/mixer/song/transport, Stage records and patch shared) |
-| cards/twirl/minesweeper/pipedream | games | batch 5 |
-| camera/scan/browser/office | capture/embed | batch 5 |
-| synth/display/relational | | batch 5 |
+| cards | `manager/12_cards.js`, `apps/cards*` | batch 5 |
+| twirl/minesweeper/pipedream | games | done (`twirlWindows` / `minesweeperWindows` / `pipedreamWindows`; board and view per window, one play session per game) |
+| camera/scan/browser/office | capture/embed | done (`cameraWindows` / `scanWindows` / `internetWindows` / `officeWindows`; stream, scan pool, saved pages and an Office editor session stay shared) |
+| synth | `manager/synth.js`, `synth_presets.js`, `synth/*.js`, `apps/synth*` | done (`synthWindows[win id]`; preset/octave/scroll per window, patch, engine, audio context, seq/arp and MIDI shared) |
+| display | `manager/display*.js`, `apps/display*` | done (`displayWindows[win id]`; per-device settings, catalogs and machine list shared) |
+| relational | `manager/relational.js`, `relational/workspace.html.ep` | done (`relationalWindows[win id]`; construct graph and links shared) |
 | terminal/folders/marker/gallery/ide/editor/music | | done |
-| security/help/handbook/embedded/configure/notifications/console/keyboard/calculator/packages/controllers/intelligence | | stateless or one-shot; verify only |
+| security/help/handbook/embedded/configure/notifications/console/keyboard/calculator/packages/controllers/intelligence | | verified one-shot: the visible choice is shared server/localStorage/window-store state, or page-local by design (controllers); keyboard/calculator are one page-wide overlay, console is a native bridge, handbook is server-rendered, and help already resolves the active Help window |
 
 ## Batching
 

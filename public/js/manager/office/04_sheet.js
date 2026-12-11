@@ -491,7 +491,7 @@ function officeSheetBuildXlsxBytes(onDone) {
 // Rebuild the Variables panel chips from officeSheetVariables (06_grid.js).
 // Each chip inserts its token ('$self->name;') via officeGridInsertVariable.
 function officeSheetVariablesPopulate() {
-	var panel = $('.office_sheet_variables_panel').first();
+	var panel = officePick('.office_sheet_variables_panel').first();
 	if (!panel.length) { return; }
 	panel.empty();
 	var list = (typeof officeSheetVariables !== 'undefined' && officeSheetVariables && Array.isArray(officeSheetVariables.list)) ? officeSheetVariables.list : [];
@@ -625,13 +625,14 @@ function officeSheetPrint() {
 // file preview builds (tabs bar + mount), minus the file-only Preview mode.
 // Save/Recalculate/Variables/Export XLSX/Attach to email work as there.
 function officeSheetBlankOpen(uuid, onDone) {
+	var w = officeWindowBind();
 	var done = (typeof onDone == 'function') ? onDone : function() {};
 	if (typeof officeGridClose == 'function') { officeGridClose(); }
 	if (typeof officeWriterClose == 'function') { officeWriterClose(); }
 	if (typeof officeSlidesClose == 'function') { officeSlidesClose(); }
 	officeSheetDocument = '';
 	officeSheetMode = 'edit';
-	var body = officePreviewBody();
+	var body = officePreviewBody(w);
 	body.empty();
 	var tabs = $('<div class="office_sheet_tabs office_grid_mode"></div>');
 	var saveButton = $('<button class="hover office_sheet_save"></button>')
@@ -807,17 +808,19 @@ function officeSheetBlankOpen(uuid, onDone) {
 	});
 }
 
-function officeSheetPreview(file) {
+function officeSheetPreview(file, win) {
+	var w = officeWindowBind(win);
 	officeSheetDocument = '';
 	officeSheetMode = 'preview';
 	if (typeof officeGridClose == 'function') { officeGridClose(); }
 	officeEnsureSheet(function() {
 		officeFetch(file, function(buffer) {
+			officeWindowBind(w);
 			try {
 				var workbook = XLSX.read(new Uint8Array(buffer), { type: 'array', cellDates: false });
 				var names = workbook.SheetNames || [];
 				if (!names.length) {
-					officeStatus(jawnosT('This workbook has no sheets.'), true);
+					officeStatus(jawnosT('This workbook has no sheets.'), true, w);
 					return;
 				}
 				var tabs = $('<div class="office_sheet_tabs"></div>');
@@ -825,6 +828,7 @@ function officeSheetPreview(file) {
 				var holder = $('<div></div>');
 				var currentSheet = names[0];
 				var show = function(name) {
+					officeWindowBind(w);
 					tabs.find('button[data-sheet]').removeClass('active');
 					tabs.find('button[data-sheet]').filter(function() {
 						return $(this).attr('data-sheet') === name;
@@ -933,6 +937,7 @@ function officeSheetPreview(file) {
 					}
 				});
 				var renderPreview = function() {
+					officeWindowBind(w);
 					officeSheetMode = 'preview';
 					tabs.removeClass('office_grid_mode');
 					previewButton.addClass('active');
@@ -948,6 +953,7 @@ function officeSheetPreview(file) {
 					show(currentSheet);
 				};
 				var renderEdit = function() {
+					officeWindowBind(w);
 					if (!officeSheetEdit) { return; }
 					officeSheetMode = 'edit';
 					tabs.addClass('office_grid_mode');
@@ -964,6 +970,7 @@ function officeSheetPreview(file) {
 					else { officeStatus(jawnosT('The spreadsheet grid could not be drawn.'), true); }
 				};
 				var enterEdit = function() {
+					officeWindowBind(w);
 					officeSheetMode = 'edit';
 					tabs.addClass('office_grid_mode');
 					editButton.addClass('active').prop('disabled', false);

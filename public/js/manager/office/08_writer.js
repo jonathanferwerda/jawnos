@@ -22,7 +22,7 @@ function officeWriterSetZoom(zoom) {
 	z = Math.round(z * 1000) / 1000;
 	if (z === officeWriterZoom) { return; }
 	officeWriterZoom = z;
-	var page = document.querySelector('#office_writer_mount .office_writer_page');
+	var page = officeQuery('#office_writer_mount .office_writer_page');
 	if (page) {
 		var baseW = Number(page.getAttribute('data-base-w')) || 794;
 		page.style.width = (baseW * z) + 'px';
@@ -52,9 +52,10 @@ function officeWriterClose() {
 }
 
 function officeWriterLoadDocument(uuid, onDone) {
+	var win = officeWindowBind();
 	var done = (typeof onDone == 'function') ? onDone : function() {};
 	if (!uuid) {
-		officeStatus(jawnosT('The saved document could not be loaded.'), true);
+		officeStatus(jawnosT('The saved document could not be loaded.'), true, win);
 		done(false);
 		return;
 	}
@@ -64,10 +65,11 @@ function officeWriterLoadDocument(uuid, onDone) {
 		dataType: 'json',
 		data: { uuid: uuid },
 		success: function(response) {
+			officeWindowBind(win);
 			var doc = (response && response.document) || {};
 			var model = response && response.model;
 			if (!response || (response.status && response.status !== 'ok') || !model || !Array.isArray(model.blocks)) {
-				officeStatus((response && response.error) || jawnosT('The saved document could not be loaded.'), true);
+				officeStatus((response && response.error) || jawnosT('The saved document could not be loaded.'), true, win);
 				done(false);
 				return;
 			}
@@ -91,7 +93,7 @@ function officeWriterLoadDocument(uuid, onDone) {
 				activeBlockId: null,
 				exporting: false
 			};
-			var picker = $('.office_writer_docs');
+			var picker = officePick('.office_writer_docs');
 			if (picker.length) { picker.val(officeWriterEdit.uuid); }
 			if (typeof officeRemember == 'function') { officeRemember('writer', officeWriterEdit.uuid); }
 			officeWriterVariables = { list: [], tokens: {} };
@@ -100,6 +102,7 @@ function officeWriterLoadDocument(uuid, onDone) {
 				officeFetchVariables(loadedUuid, function(vars) {
 					officeWriterVariables = vars;
 					if (officeWriterEdit && officeWriterEdit.uuid === loadedUuid) {
+						officeWindowBind(win);
 						officeWriterRender();
 					}
 				});
@@ -108,7 +111,7 @@ function officeWriterLoadDocument(uuid, onDone) {
 		},
 		error: function(xhr) {
 			var message = (xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The saved document could not be loaded.');
-			officeStatus(message, true);
+			officeStatus(message, true, win);
 			done(false);
 		}
 	});
@@ -130,18 +133,20 @@ function officeWriterBlankModel() {
 // Open a house Writer document with no loose file behind it: just the editor
 // mount the page renders into.
 function officeWriterBlankOpen(uuid, onDone) {
+	var w = officeWindowBind();
 	var done = (typeof onDone == 'function') ? onDone : function() {};
 	if (typeof officeGridClose == 'function') { officeGridClose(); }
 	if (typeof officeSlidesClose == 'function') { officeSlidesClose(); }
-	var body = officePreviewBody();
+	var body = officePreviewBody(w);
 	body.empty();
 	body.append($('<div id="office_writer_mount"></div>'));
 	if (typeof officeWriterLoadDocument != 'function') {
-		officeStatus(jawnosT('The saved document could not be loaded.'), true);
+		officeStatus(jawnosT('The saved document could not be loaded.'), true, w);
 		done(false);
 		return;
 	}
 	officeWriterLoadDocument(uuid, function(ok) {
+		officeWindowBind(w);
 		if (!ok) { done(false); return; }
 		if (typeof officeSetHouseSelection == 'function') {
 			officeSetHouseSelection('writer', officeWriterEdit ? officeWriterEdit.title : '');
@@ -504,7 +509,7 @@ function officeWriterRenderToolbar() {
 }
 
 function officeWriterVariablesPopulate() {
-	var panel = $('#office_writer_mount .office_writer_variables_panel').first();
+	var panel = officePick('#office_writer_mount .office_writer_variables_panel').first();
 	if (!panel.length) { return; }
 	panel.empty();
 	var list = (officeWriterVariables && Array.isArray(officeWriterVariables.list)) ? officeWriterVariables.list : [];
@@ -550,7 +555,7 @@ $(document).on('click', '#office_writer_mount .office_writer_print', function() 
 // writer page typography inlined (the print iframe sees no manager CSS).
 function officeWriterPrintHtml() {
 	officeWriterCommitActive();
-	var page = document.querySelector('#office_writer_mount .office_writer_page');
+	var page = officeQuery('#office_writer_mount .office_writer_page');
 	if (!page) { return null; }
 	var clone = page.cloneNode(true);
 	clone.removeAttribute('style');
@@ -586,7 +591,7 @@ function officeWriterPrint() {
 }
 
 $(document).on('click', '#office_writer_mount .office_writer_variables', function() {
-	var panel = $('#office_writer_mount .office_writer_variables_panel').first();
+	var panel = officePick('#office_writer_mount .office_writer_variables_panel').first();
 	if (!panel.length) { return; }
 	officeWriterVariablesPopulate();
 	panel.toggle();
@@ -598,7 +603,7 @@ $(document).on('click', '#office_writer_mount .office_sheet_variable_chip', func
 
 function officeWriterSyncToolbar() {
 	var state = officeWriterEdit;
-	var select = $('#office_writer_mount .office_writer_style');
+	var select = officePick('#office_writer_mount .office_writer_style');
 	if (select.length && state && state.activeBlockId) {
 		var block = officeWriterFindBlockById(state.activeBlockId);
 		if (block) {
@@ -608,17 +613,17 @@ function officeWriterSyncToolbar() {
 			}
 		}
 	}
-	$('#office_writer_mount .office_writer_save').prop('disabled', !state || !!state.saving);
-	$('#office_writer_mount .office_writer_export, #office_writer_mount .office_writer_attach, #office_writer_mount .office_writer_export_pdf')
+	officePick('#office_writer_mount .office_writer_save').prop('disabled', !state || !!state.saving);
+	officePick('#office_writer_mount .office_writer_export, #office_writer_mount .office_writer_attach, #office_writer_mount .office_writer_export_pdf')
 		.prop('disabled', !state || !!state.exporting);
-	$('#office_writer_mount .office_writer_bold, #office_writer_mount .office_writer_italic, #office_writer_mount .office_writer_underline')
+	officePick('#office_writer_mount .office_writer_bold, #office_writer_mount .office_writer_italic, #office_writer_mount .office_writer_underline')
 		.prop('disabled', !officeWriterEditing);
-	$('#office_writer_mount .office_writer_reload').toggle(!!(state && state.conflict));
+	officePick('#office_writer_mount .office_writer_reload').toggle(!!(state && state.conflict));
 }
 
 function officeWriterRender() {
 	var state = officeWriterEdit;
-	var mount = $('#office_writer_mount');
+	var mount = officePick('#office_writer_mount');
 	if (!mount.length || !state || !state.model) { return; }
 	officeWriterEditing = null;
 	var body = officePreviewBody();
@@ -984,7 +989,7 @@ function officeWriterEnter() {
 		}
 	};
 	var findEditable = function(selector) {
-		return document.querySelector('#office_writer_mount ' + selector);
+		return officeQuery('#office_writer_mount ' + selector);
 	};
 	if (block.type === 'list' && itemIndex >= 0 && Array.isArray(block.items) && block.items[itemIndex]) {
 		var item = block.items[itemIndex];
@@ -1072,7 +1077,7 @@ $(document).on('contextmenu', '#office_writer_mount [data-block-id]', function(e
 						return {
 							label: tokenName,
 							pick: function() {
-								var el = document.querySelector('#office_writer_mount [data-block-id="' + blockId + '"][data-editable="1"]');
+								var el = officeQuery('#office_writer_mount [data-block-id="' + blockId + '"][data-editable="1"]');
 								if (!el) {
 									officeStatus(jawnosT('That block cannot take a variable.'), true);
 									return;
@@ -1294,7 +1299,7 @@ function officeWriterMarkDirty() {
 }
 
 function officeWriterSaveButton(enabled) {
-	$('#office_writer_mount .office_writer_save').prop('disabled', !enabled);
+	officePick('#office_writer_mount .office_writer_save').prop('disabled', !enabled);
 }
 
 function officeWriterCallSaveCallbacks(callbacks, value) {
@@ -1310,7 +1315,7 @@ function officeWriterSaveFailed(state, callbacks, message, isConflict) {
 	if (isConflict) {
 		state.conflict = true;
 		officeWriterClearSaveTimer(state);
-		$('#office_writer_mount .office_writer_reload').show();
+		officePick('#office_writer_mount .office_writer_reload').show();
 	}
 	officeWriterSaveButton(true);
 	officeStatus(message, true);
@@ -1429,7 +1434,7 @@ function officeWriterReload() {
 	if (!state) { return; }
 	officeWriterLoadDocument(state.uuid, function(ok) {
 		if (!ok) { return; }
-		$('#office_writer_mount .office_writer_reload').hide();
+		officePick('#office_writer_mount .office_writer_reload').hide();
 		officeWriterRender();
 		officeStatus(jawnosT('Reloaded the saved version.'));
 	});

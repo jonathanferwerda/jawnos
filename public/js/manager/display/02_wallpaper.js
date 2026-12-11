@@ -2,72 +2,102 @@
 // and Remove on a house picture. A pick is stored as the device's `wallpaper`
 // misc setting; the browser's localStorage stays a fast-paint cache, so an
 // older client that only knows background_images keeps working.
+//
+// The selected tile and the open groups belong to one window; the catalog and
+// the saved settings are the page's shared server answer.
 
-function displayWallpaperInit() {
-	$(document).off('click', '.display_wallpaper_pick').on('click', '.display_wallpaper_pick', function() {
-		displayWallpaperApply(displayCurrentDevice, $(this).attr('data-value') || '');
+function displayWallpaperInit(win) {
+	var w = displayWind(win);
+	if (!w.length) { return; }
+	var st = displayView(w);
+	$(document).off('click.display_wallpaper_pick').on('click.display_wallpaper_pick', '.display_wallpaper_pick', function() {
+		var self = displayWind(this);
+		var s = displayView(self);
+		displayWallpaperApply(self, s ? s.device : '', $(this).attr('data-value') || '');
 	});
-	$(document).off('click', '.display_house_remove').on('click', '.display_house_remove', function(event) {
+	$(document).off('click.display_house_remove').on('click.display_house_remove', '.display_house_remove', function(event) {
 		event.stopPropagation();
-		displayHouseRemove($(this).attr('data-uuid') || '', $(this).closest('.display_wallpaper_cell'));
+		displayHouseRemove(displayWind(this), $(this).attr('data-uuid') || '', $(this).closest('.display_wallpaper_cell'));
 	});
-	$(document).off('input', '#display_wallpaper_opacity').on('input', '#display_wallpaper_opacity', function() {
-		displayOpacityLabel();
-		if (displayDeviceIsThisMachine(displayCurrentDevice)) {
+	$(document).off('input.display_opacity').on('input.display_opacity', '#display_wallpaper_opacity', function() {
+		var self = displayWind(this);
+		var s = displayView(self);
+		displayOpacityLabel(self);
+		if (s && displayDeviceIsThisMachine(self, s.device)) {
 			$('#background').css({ 'opacity': $(this).val() });
 		}
 	});
-	$(document).off('change', '#display_wallpaper_opacity').on('change', '#display_wallpaper_opacity', function() {
-		var device = displayCurrentDevice;
+	$(document).off('change.display_opacity').on('change.display_opacity', '#display_wallpaper_opacity', function() {
+		var self = displayWind(this);
+		var s = displayView(self);
+		if (!s) { return; }
+		var device = s.device;
 		var value = $(this).val();
-		var mine = displayDeviceIsThisMachine(device);
+		var mine = displayDeviceIsThisMachine(self, device);
 		if (mine) { localStorage.setItem('background_images_opacity', value); }
-		displaySave(device, { wallpaper_opacity: value }, function() {
-			displayOpacityLabel();
+		displaySave(self, device, { wallpaper_opacity: value }, function() {
+			displayOpacityLabel(self);
 		});
 	});
 	// How long one shuffled picture stays before it changes. It is a plain row, so
 	// no repaint is needed; the next poll reads the same timeout and the stable
 	// shuffle window moves to it.
-	$(document).off('change', '#display_wallpaper_timeout').on('change', '#display_wallpaper_timeout', function() {
-		displaySave(displayCurrentDevice, { wallpaper_timeout: $(this).val() });
+	$(document).off('change.display_timeout').on('change.display_timeout', '#display_wallpaper_timeout', function() {
+		var self = displayWind(this);
+		var s = displayView(self);
+		if (s) { displaySave(self, s.device, { wallpaper_timeout: $(this).val() }); }
 	});
-	displayWallpaperOpenSelected();
+	// The open groups are this window's panels; remember them and put them back
+	// after a server repaint resets the markup.
+	w.find('details.display_wallpaper_group').off('toggle.display_groups').on('toggle.display_groups', function() {
+		var s = displayView(w);
+		if (!s) { return; }
+		if (!s.openGroups) { s.openGroups = {}; }
+		s.openGroups[$(this).attr('data-category') || ''] = this.open;
+	});
+	if (st && st.openGroups) {
+		w.find('details.display_wallpaper_group').each(function() {
+			var key = $(this).attr('data-category') || '';
+			if (Object.prototype.hasOwnProperty.call(st.openGroups, key)) { this.open = st.openGroups[key]; }
+		});
+	}
+	displayWallpaperOpenSelected(w);
 }
 
-function displayOpacityLabel() {
-	var value = $('#display_wallpaper_opacity').val();
+function displayOpacityLabel(win) {
+	var value = displaySelect(win, '#display_wallpaper_opacity').val();
 	if (value === '' || value == null) { value = 1; }
-	$('#display_wallpaper_opacity_value').text(Math.round(Number(value) * 100) + '%');
+	displaySelect(win, '#display_wallpaper_opacity_value').text(Math.round(Number(value) * 100) + '%');
 }
 
-function displayWallpaperSelect(value) {
-	$('.display_wallpaper_cell').each(function() {
+function displayWallpaperSelect(win, value) {
+	displaySelect(win, '.display_wallpaper_cell').each(function() {
 		$(this).toggleClass('selected', ($(this).attr('data-value') || '') === value);
 	});
-	displayWallpaperOpenSelected();
+	displayWallpaperOpenSelected(win);
 }
 
 // A group collapses by default so the card stays short, but the picture this
 // device is wearing must never be hidden behind a closed heading: open the
 // group that holds the selected tile.
-function displayWallpaperOpenSelected() {
-	$('.display_wallpaper_cell.selected').each(function() {
+function displayWallpaperOpenSelected(win) {
+	displaySelect(win, '.display_wallpaper_cell.selected').each(function() {
 		$(this).closest('details.display_wallpaper_group').prop('open', true);
 	});
 }
 
 // One press on a tile. The pick and its opacity are written together, so the
 // first apply from an older browser also migrates the localStorage opacity.
-function displayWallpaperApply(device, value) {
-	if (!device) { return; }
-	var opacity = $('#display_wallpaper_opacity').val();
+function displayWallpaperApply(win, device, value) {
+	var w = displayWind(win);
+	if (!w.length || !device) { return; }
+	var opacity = displaySelect(w, '#display_wallpaper_opacity').val();
 	var settings = { wallpaper: value };
 	if (opacity !== '' && opacity != null) { settings.wallpaper_opacity = opacity; }
-	displaySave(device, settings, function(response) {
-		displayWallpaperSelect(value);
+	displaySave(w, device, settings, function(response) {
+		displayWallpaperSelect(w, value);
 		if (!response || !response.this_machine) { return; }
-		var pick = response.wallpaper || displayWallpaperPickFromCatalog(value);
+		var pick = response.wallpaper || displayWallpaperPickFromCatalog(w, value);
 		// The save answers with the pick this machine will actually show; keep the
 		// legacy gate in step with it so the next viewer/rail poll agrees.
 		var on = !!(pick && pick.kind && pick.kind !== 'plain');
@@ -113,9 +143,9 @@ function displayWallpaperPaint(pick) {
 }
 
 // A local fallback pick for shuffle (the server normally answers with one).
-function displayWallpaperPickFromCatalog(value) {
+function displayWallpaperPickFromCatalog(win, value) {
 	if (!value) { return null; }
-	var opacity = $('#display_wallpaper_opacity').val();
+	var opacity = displaySelect(win, '#display_wallpaper_opacity').val();
 	if (value === 'plain') { return { kind: 'plain', opacity: opacity }; }
 	if (value.indexOf('landscape:') === 0) {
 		var file = value.slice('landscape:'.length);
@@ -151,7 +181,8 @@ function displayWallpaperPickFromCatalog(value) {
 // Unlist a house picture from the shared catalog. A device that still names it
 // falls back to a random picture on the server, so nothing has to be rewritten
 // on every other device's row.
-function displayHouseRemove(uuid, cell) {
+function displayHouseRemove(win, uuid, cell) {
+	var w = displayWind(win);
 	if (!uuid) { return; }
 	$.ajax({
 		url: '/manager/display/house_remove',
@@ -167,7 +198,7 @@ function displayHouseRemove(uuid, cell) {
 				if (house[i].uuid !== uuid) { kept.push(house[i]); }
 			}
 			displayCatalog.house = kept;
-			$('.display_wallpaper_cell').each(function() {
+			displaySelect(w, '.display_wallpaper_cell').each(function() {
 				if (($(this).attr('data-value') || '') === ('house:' + uuid)) {
 					$(this).removeClass('selected');
 				}

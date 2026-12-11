@@ -131,6 +131,13 @@ for my $rel (sort keys %house) {
 	my $src = read_file("$root/$rel");
 	like($src, qr/\Q$house{$rel}\E/, "$rel asks the house");
 }
+
+# Internet is more than its dialog: each window keeps its own tab and scroll.
+my $internet_js = read_file("$root/public/js/manager/internet.js");
+like($internet_js, qr/var internetWindows = \{\}/, 'the Browser keeps a slot per window');
+like($internet_js, qr/function internetWind\(/, 'it resolves the .wind a press came from');
+like($internet_js, qr/function internetSelect\(/, 'and scopes its lookups to that window');
+like($internet_js, qr/querySelectorAll\(selector\)/, 'so two windows may repeat the inner ids');
 like(read_file("$root/public/js/manager/network/01_wifi_vpn_android.js"), qr/jawnosPasswordPrompt\(/,
 	'the Network app asks for a Wi-Fi passphrase in the password dialog');
 like(read_file("$root/public/js/manager/persona_voice.js"), qr/jawnosConfirm\(ask, forget\)/,

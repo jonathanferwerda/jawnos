@@ -45,6 +45,10 @@ like($js, qr/function minesweeperReveal/, 'a reveal');
 like($js, qr/function minesweeperFlag/, 'a flag');
 like($js, qr/function minesweeperWon/, 'a win test');
 like($js, qr/function minesweeperLost/, 'and a loss test');
+like($js, qr/var minesweeperWindows = \{\}/, 'each window keeps its own field slot');
+like($js, qr/function minesweeperWind\(el\)/, 'an entry point resolves the `.wind` it is for');
+like($js, qr/minesweeperWindows\[windowId\] = \{/, 'the slot is keyed by the window id');
+like($js, qr/root\.querySelector\('#ms_board'\)/, 'the board is looked up inside its own window');
 unlike($js, qr/\$\(/, 'the script needs no jQuery');
 
 my ($fh, $harness) = tempfile(SUFFIX => '.js', UNLINK => 1);

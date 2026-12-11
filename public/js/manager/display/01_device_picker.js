@@ -4,45 +4,53 @@
 // /manager/display/set_remote instead of this device's own row. The transport
 // is another owner's; when it is absent the dropdown keeps only This device and
 // says so rather than breaking the local controls.
+//
+// The selected tab and the chosen remote are this window's view; the machine
+// list is the server's answer and is shared by every Display window.
 
-// key (uuid/signatorial/name) => machine record from /manager/display/machines
-var displayMachines = {};
-
-function displayDeviceInit() {
-	var root = $('#display');
-	if (!root.length) { return; }
-	displayCurrentDevice = root.attr('data-current') || displaySignatorial
-		|| (typeof signatorial !== 'undefined' ? signatorial : '');
-	$(document).off('click', '.display_device_tab').on('click', '.display_device_tab', function() {
-		displayDeviceSelect($(this).attr('data-device'));
+function displayDeviceInit(win) {
+	var w = displayWind(win);
+	if (!w.length) { return; }
+	var st = displayView(w);
+	if (!st) { return; }
+	$(document).off('click.display_device').on('click.display_device', '.display_device_tab', function() {
+		var self = displayWind(this);
+		if (self.length) { displayDeviceSelect(self, $(this).attr('data-device')); }
 	});
-	displayDeviceApply(displayCurrentDevice);
+	displayDeviceApply(w, st.device);
 }
 
 // Populate the remote-machine dropdown. A missing route, an error or an empty
 // list all leave This device selected and, when the transport is absent, add a
 // disabled row explaining why no remote machine is offered.
-function displayMachinesInit() {
-	displayRemote = null;
+function displayMachinesInit(win) {
+	var w = displayWind(win);
+	if (!w.length) { return; }
+	var st = displayView(w);
+	if (!st) { return; }
+	st.remote = null;
 	displayMachines = {};
-	var select = $('#display_machine_select');
+	var select = displaySelect(w, '#display_machine_select');
 	if (!select.length) { return; }
 	// A rebind (a restored window, or the opener and the restore both firing)
 	// must not stack a second set of remote options.
 	select.find('option').filter(function () { return this.value !== ''; }).remove();
-	select.off('change').on('change', function() {
+	select.off('change.display_machines').on('change.display_machines', function() {
+		var self = displayWind(this);
+		var s = displayView(self);
+		if (!s) { return; }
 		var key = $(this).val();
 		if (!key) {
-			displayRemote = null;
-			$('.display_device_bar').removeClass('display_remote');
-			displayDeviceApply(displayCurrentDevice);
+			s.remote = null;
+			displaySelect(self, '.display_device_bar').removeClass('display_remote');
+			displayDeviceApply(self, s.device);
 			return;
 		}
 		var machine = displayMachines[key];
 		if (!machine) { return; }
-		displayRemote = machine;
-		$('.display_device_bar').addClass('display_remote');
-		displayDeviceNote(displayRemoteNote());
+		s.remote = machine;
+		displaySelect(self, '.display_device_bar').addClass('display_remote');
+		displayDeviceNote(self, displayRemoteNote(s));
 	});
 	$.ajax({
 		url: '/manager/display/machines',
@@ -92,22 +100,23 @@ function displayT(text, arg) {
 	return text;
 }
 
-function displayDeviceNote(text) {
-	$('#display_device_note').text(text || '');
+function displayDeviceNote(win, text) {
+	displaySelect(win, '#display_device_note').text(text || '');
 }
 
-function displayRemoteNote() {
-	if (!displayRemote) { return ''; }
+function displayRemoteNote(st) {
+	if (!st || !st.remote) { return ''; }
 	return displayT('Changing {0}; changes apply on its next load.',
-		displayRemote.name || displayRemote.signatorial || displayRemote.uuid || '');
+		st.remote.name || st.remote.signatorial || st.remote.uuid || '');
 }
 
 // Send one page change to the chosen remote machine. Each setting is its own
 // request, matching the transport's { machine, setting, value } contract. A
 // missing route or ok:0 leaves the local controls untouched and says so.
-function displayRemoteSave(settings, done) {
-	if (!displayRemote || !settings) { return; }
-	var machine = displayRemote.uuid || displayRemote.signatorial || displayRemote.name;
+function displayRemoteSave(win, settings, done) {
+	var st = displayView(win);
+	if (!st || !st.remote || !settings) { return; }
+	var machine = st.remote.uuid || st.remote.signatorial || st.remote.name;
 	var keys = [];
 	for (var key in settings) {
 		if (Object.prototype.hasOwnProperty.call(settings, key)) { keys.push(key); }
@@ -123,12 +132,12 @@ function displayRemoteSave(settings, done) {
 		remaining--;
 		if (remaining > 0) { return; }
 		if (failure) {
-			displayDeviceNote(displayRemoteError(failure));
+			displayDeviceNote(win, displayRemoteError(failure));
 			if (typeof done === 'function') { done(null); }
 			return;
 		}
-		displayDeviceNote(displayT('Saved on {0}; it applies on its next load.',
-			displayRemote.name || displayRemote.signatorial || displayRemote.uuid || ''));
+		displayDeviceNote(win, displayT('Saved on {0}; it applies on its next load.',
+			st.remote.name || st.remote.signatorial || st.remote.uuid || ''));
 		if (typeof done === 'function') { done({ ok: 1, remote: true }); }
 	}
 	for (var i = 0; i < keys.length; i++) {
@@ -156,48 +165,53 @@ function displayRemoteError(failure) {
 	return failure;
 }
 
-function displayDeviceSelect(device) {
-	if (!device) { return; }
+function displayDeviceSelect(win, device) {
+	var w = displayWind(win);
+	if (!w.length) { return; }
+	var st = displayView(w);
+	if (!st || !device) { return; }
 	// A tab is this device or its class: leaving any remote behind.
-	if (displayRemote) {
-		displayRemote = null;
-		$('#display_machine_select').val('');
-		$('.display_device_bar').removeClass('display_remote');
+	if (st.remote) {
+		st.remote = null;
+		displaySelect(w, '#display_machine_select').val('');
+		displaySelect(w, '.display_device_bar').removeClass('display_remote');
 	}
-	displayCurrentDevice = device;
-	$('.display_device_tab').each(function() {
+	st.device = device;
+	displaySelect(w, '.display_device_tab').each(function() {
 		$(this).toggleClass('selected', $(this).attr('data-device') === device);
 	});
-	displayDeviceApply(device);
+	displayDeviceApply(w, device);
 }
 
 // Paint one device's saved values into the three cards without saving or
 // applying the zoom to this window: the tabs are a view, and moving one must
 // not resize the desk.
-function displayDeviceApply(device) {
+function displayDeviceApply(win, device) {
+	var w = displayWind(win);
+	if (!w.length) { return; }
 	var state = displaySettingsFor(device);
 	// An unset value is Follow theme, the page's default tile.
 	var value = state.wallpaper || 'theme';
 
-	$('.display_wallpaper_cell').each(function() {
+	displaySelect(w, '.display_wallpaper_cell').each(function() {
 		$(this).toggleClass('selected', ($(this).attr('data-value') || '') === value);
 	});
 
 	var opacity = (state.wallpaper_opacity != null && state.wallpaper_opacity !== '')
 		? state.wallpaper_opacity : '';
-	$('#display_wallpaper_opacity').val(opacity === '' ? 1 : opacity);
-	displayOpacityLabel();
+	displaySelect(w, '#display_wallpaper_opacity').val(opacity === '' ? 1 : opacity);
+	displayOpacityLabel(w);
 
 	var timeout = (state.wallpaper_timeout != null && state.wallpaper_timeout !== '')
 		? state.wallpaper_timeout : '300';
-	$('#display_wallpaper_timeout').val(timeout);
+	displaySelect(w, '#display_wallpaper_timeout').val(timeout);
 
-	$('#display_screensaver_style').val(state.screensaver_style || 'cartoon');
-	$('#display_screensaver_timeout').val(state.screensaver_timeout || '');
+	displaySelect(w, '#display_screensaver_style').val(state.screensaver_style || 'cartoon');
+	displaySelect(w, '#display_screensaver_timeout').val(state.screensaver_timeout || '');
 
-	$('#display_zoom').val(state.ui_zoom || 100);
-	$('#display_zoom_value').text(state.ui_zoom || 100);
+	displaySelect(w, '#display_zoom').val(state.ui_zoom || 100);
+	displaySelect(w, '#display_zoom_value').text(state.ui_zoom || 100);
 
-	var name = $('.display_device_tab[data-device="' + device + '"]').text() || device;
-	displayDeviceNote(displayT('Changes save for {0}.', name));
+	var name = displaySelect(w, '.display_device_tab[data-device="' + device + '"]').text() || device;
+	displayDeviceNote(w, displayT('Changes save for {0}.', name));
 }

@@ -3,17 +3,130 @@
 // native window (desktop) or activity (Android) because a live page cannot be
 // nested inside the manager's own WebView. Browse reports what it saw here, so
 // site-time and a page measure both start in this window.
+//
+// One Internet window, one view slot: the tab it is on, the address typed in
+// Browse, and each pane's scroll. The saved pages, the site usage rows and the
+// site-to-app mapping are the server's records and stay shared, so every window
+// reads the same list while each keeps its own place in it.
 ( function () {
 	if (window.internetTab) { return; }
 
-	window.internetTab = function (name) {
+	var internetWindows = {};
+	var internetWindowCurrent = '';
+
+	function internetNewState() {
+		return { tab: 'web', url: '', scrollWeb: 0, scrollBrowse: 0 };
+	}
+
+	// Resolve the `.wind` a node lives in, or the window an id / timestamp names.
+	function internetWind(el) {
+		var node = null;
+		if (el && el.jquery) { node = el[0] || null; }
+		else if (el && el.nodeType) { node = el; }
+		else if (typeof el === 'string' || typeof el === 'number') {
+			var key = String(el);
+			node = document.getElementById(key) || document.getElementById('window_' + key);
+		}
+		if (node) {
+			if (node.classList && node.classList.contains('wind')) { return $(node); }
+			var owner = node.closest ? node.closest('.wind') : null;
+			if (owner) { return $(owner); }
+		}
+		var script = document.currentScript;
+		if (script && script.closest) {
+			var own = script.closest('.wind');
+			if (own) { return $(own); }
+		}
+		return $();
+	}
+
+	function internetFrontWindow() {
+		var pick = $();
+		var z = -Infinity;
+		$('.wind[app="internet"]').each(function() {
+			var v = $(this);
+			if (typeof jawnosWindowOnScreen === 'function' && !jawnosWindowOnScreen(this)) { return; }
+			var n = parseInt(v.css('z-index'), 10);
+			if (isNaN(n)) { n = 0; }
+			if (!pick.length || n >= z) { z = n; pick = v; }
+		});
+		return pick.length ? pick : $('.wind[app="internet"]').last();
+	}
+
+	function internetWindowNow() {
+		if (internetWindowCurrent) {
+			var current = document.getElementById(internetWindowCurrent);
+			if (current) { return $(current); }
+		}
+		var front = internetFrontWindow();
+		if (front.length) { internetWindowCurrent = String(front.attr('id') || ''); }
+		return front;
+	}
+
+	function internetWindowResolve(el) {
+		var w = internetWind(el);
+		if (w.length) { return w; }
+		return internetWindowNow();
+	}
+
+	// Every entry point (a tab press, an address, a restore) binds the window it
+	// answers for; the `.wind` id keeps two windows' tabs and scroll apart.
+	function internetWindowBind(el) {
+		var w = internetWindowResolve(el);
+		internetWindowCurrent = w.length ? String(w.attr('id') || '') : '';
+		return w;
+	}
+
+	function internetState(el) {
+		var w = internetWind(el);
+		if (!w.length) { w = internetWindowNow(); }
+		var id = w.length ? String(w.attr('id') || '') : '';
+		if (!id) { return null; }
+		if (!Object.prototype.hasOwnProperty.call(internetWindows, id)) { internetWindows[id] = internetNewState(); }
+		return internetWindows[id];
+	}
+
+	function internetSelect(el, selector) {
+		var w = internetWind(el);
+		if (!w.length) { w = internetWindowResolve(el); }
+		if (!w.length) { return $(); }
+		if (selector.charAt(0) === '#') { return $(w[0].querySelectorAll(selector)); }
+		return w.find(selector);
+	}
+
+	function internetEachWindow(fn) {
+		$('.wind[app="internet"]').each(function() { fn($(this)); });
+	}
+
+	function internetWindowIdFromHtml(html) {
+		var match = /id=["'](window_\d+)["']/.exec(String(html || ''));
+		return match ? match[1] : '';
+	}
+
+	// A remembered tab is one page-wide key while a single Internet is open, and
+	// one key per window once a second is open, so two views do not overwrite
+	// each other's place.
+	function internetTabKey(win) {
+		var w = internetWind(win) || internetWindowNow();
+		return ($('.wind[app="internet"]').length > 1 && w.length) ? 'internet_tab_' + w.attr('id') : 'internet_tab';
+	}
+
+	window.internetTab = function (name, el) {
+		var win = internetWindowBind(el);
+		var st = internetState(win);
+		if (!st) { return; }
 		name = (name === 'browse') ? 'browse' : 'web';
-		try { localStorage.setItem('internet_tab', name); } catch (e) {}
-		$('.internet_tab').removeClass('selected');
-		$('.internet_tab[data-internet-tab="' + name + '"]').addClass('selected');
-		$('.internet_pane').hide();
-		$('#internet_' + name).show();
-		if (name === 'browse') { window.internetLoadSites(); }
+		st.tab = name;
+		try { localStorage.setItem(internetTabKey(win), name); } catch (e) {}
+		internetSelect(win, '.internet_tab').removeClass('selected');
+		internetSelect(win, '.internet_tab[data-internet-tab="' + name + '"]').addClass('selected');
+		internetSelect(win, '.internet_pane').hide();
+		var pane = internetSelect(win, '#internet_' + name).show();
+		if (pane.length) {
+			var top = (name === 'browse') ? st.scrollBrowse : st.scrollWeb;
+			pane[0].scrollTop = top || 0;
+		}
+		if (name === 'browse') { window.internetLoadSites(win); }
 	};
 
 	window.internetDuration = function (ms) {
@@ -52,8 +165,12 @@
 		return false;
 	};
 
-	window.internetGo = function () {
-		var url = ($('#internet_url').val() || '').trim();
+	window.internetGo = function (el) {
+		var win = internetWindowBind(el);
+		var input = internetSelect(win, '#internet_url');
+		var url = (input.val() || '').trim();
+		var st = internetState(win);
+		if (st) { st.url = url; }
 		if (!url) { return; }
 		if (!/^[a-z]+:\/\//i.test(url)) { url = 'https://' + url; }
 		window.internetLaunch(url, 'browse', '', '');
@@ -76,38 +193,47 @@
 	// Domains the browser counted (and the saved pages as bookmarks), each with
 	// the app it belongs to. The domain opens the browser; the app opens its
 	// appointment. A select beside each row assigns or clears the mapping.
-	window.internetLoadSites = function () {
+	// The rows are server truth; each window draws its own copy of them.
+	window.internetLoadSites = function (win) {
+		var targets = [];
+		var one = internetWind(win);
+		if (one.length) { targets.push(one); }
+		else { internetEachWindow(function(w) { targets.push(w); }); }
+		targets = $.grep(targets, function(w) { return internetSelect(w, '#internet_sites').length > 0; });
+		if (!targets.length) { return; }
 		$.getJSON('/manager/internet/sites', function (data) {
 			var apps = (data && data.apps) || [];
 			var sites = (data && data.sites) || [];
 			window.internetApps = apps;
-			var body = $('#internet_sites tbody').empty();
-			$('#internet_usage_none').toggle(sites.length === 0);
-			$.each(sites, function (i, site) {
-				var row = $('<tr>');
-				row.append($('<td>').append(
-					$('<a href="#">').addClass('internet_site_open').attr('data-url', site.url || ('https://' + site.domain + '/')).text(site.domain)
-				));
-				var appCell = $('<td>');
-				if (site.app) {
-					appCell.append($('<a href="#">').addClass('internet_site_app').attr('data-app', site.app)
-						.text(window.internetAppTitle(apps, site.app)));
-					appCell.append(' ');
-				}
-				// Type to find the app this site belongs to. The old select listed
-				// every app the house knew in one long menu; the box filters the
-				// same catalogue as you type, and a dash clears the mapping.
-				var picker = $('<span class="internet_site_picker"></span>');
-				picker.append($('<input type="text" autocomplete="off">')
-					.addClass('internet_site_app_input themed_input')
-					.attr('data-domain', site.domain)
-					.attr('placeholder', window.internetAppTitle(apps, site.app) || 'App'));
-				picker.append($('<div class="internet_app_results"></div>'));
-				appCell.append(picker);
-				row.append(appCell);
-				row.append($('<td>').text(window.internetDuration(site.total_ms)));
-				row.append($('<td>'));
-				row.appendTo(body);
+			$.each(targets, function (n, w) {
+				var body = internetSelect(w, '#internet_sites tbody').empty();
+				internetSelect(w, '#internet_usage_none').toggle(sites.length === 0);
+				$.each(sites, function (i, site) {
+					var row = $('<tr>');
+					row.append($('<td>').append(
+						$('<a href="#">').addClass('internet_site_open').attr('data-url', site.url || ('https://' + site.domain + '/')).text(site.domain)
+					));
+					var appCell = $('<td>');
+					if (site.app) {
+						appCell.append($('<a href="#">').addClass('internet_site_app').attr('data-app', site.app)
+							.text(window.internetAppTitle(apps, site.app)));
+						appCell.append(' ');
+					}
+					// Type to find the app this site belongs to. The old select listed
+					// every app the house knew in one long menu; the box filters the
+					// same catalogue as you type, and a dash clears the mapping.
+					var picker = $('<span class="internet_site_picker"></span>');
+					picker.append($('<input type="text" autocomplete="off">')
+						.addClass('internet_site_app_input themed_input')
+						.attr('data-domain', site.domain)
+						.attr('placeholder', window.internetAppTitle(apps, site.app) || 'App'));
+					picker.append($('<div class="internet_app_results"></div>'));
+					appCell.append(picker);
+					row.append(appCell);
+					row.append($('<td>').text(window.internetDuration(site.total_ms)));
+					row.append($('<td>'));
+					row.appendTo(body);
+				});
 			});
 		});
 	};
@@ -152,9 +278,10 @@
 		var input = row.find('.internet_site_app_input');
 		var domain = input.attr('data-domain') || '';
 		var app = $(this).attr('data-app') || '';
+		var win = internetWind(input);
 		row.find('.internet_app_results').hide();
 		$.post('/manager/internet/site/app', { domain: domain, app: app }, function () {
-			window.internetLoadSites();
+			window.internetLoadSites(win);
 		});
 	});
 
@@ -171,18 +298,39 @@
 		setTimeout(function () { box.hide(); }, 150);
 	});
 
+	$(document).on('input', '#internet_url', function () {
+		var st = internetState(this);
+		if (st) { st.url = $(this).val() || ''; }
+	});
+
+	$(document).on('scroll', '.internet_pane', function () {
+		var st = internetState(this);
+		if (!st) { return; }
+		if (this.id === 'internet_browse') { st.scrollBrowse = this.scrollTop || 0; }
+		else { st.scrollWeb = this.scrollTop || 0; }
+	});
+
 	$(document).on('click', '#internet_toggle', function () {
+		var timestamp = Date.now();
 		$.ajax({
 			url: '/manager/internet',
 			type: 'GET',
-			data: { timestamp: Date.now(), user_agent: navigator.userAgent },
+			data: { timestamp: timestamp, user_agent: navigator.userAgent },
 			success: function (response) {
+				var id = internetWindowIdFromHtml(response);
 				if (typeof windowMaker === 'function') { windowMaker(response); }
-				setTimeout(function () {
+				var win = id ? $('#' + id) : $('.wind[app="internet"]').last();
+				var st = internetState(win);
+				if (st) {
 					var tab = 'web';
-					try { tab = localStorage.getItem('internet_tab') || 'web'; } catch (e) { tab = 'web'; }
-					window.internetTab(tab);
-				}, 50);
+					try { tab = localStorage.getItem(internetTabKey(win)) || 'web'; } catch (e) { tab = 'web'; }
+					st.tab = (tab === 'browse') ? 'browse' : 'web';
+					st.url = '';
+					st.scrollWeb = 0;
+					st.scrollBrowse = 0;
+					internetWindowBind(win);
+					window.internetTab(st.tab, win);
+				}
 			}
 		});
 	});

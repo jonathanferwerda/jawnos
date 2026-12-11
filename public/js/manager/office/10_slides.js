@@ -674,9 +674,10 @@ function officeSlidesClose() {
 }
 
 function officeSlidesLoadDocument(uuid, onDone) {
+	var win = officeWindowBind();
 	var done = (typeof onDone == 'function') ? onDone : function() {};
 	if (!uuid) {
-		officeStatus(jawnosT('The saved presentation could not be loaded.'), true);
+		officeStatus(jawnosT('The saved presentation could not be loaded.'), true, win);
 		done(false);
 		return;
 	}
@@ -686,10 +687,11 @@ function officeSlidesLoadDocument(uuid, onDone) {
 		dataType: 'json',
 		data: { uuid: uuid },
 		success: function(response) {
+			officeWindowBind(win);
 			var doc = (response && response.document) || {};
 			var model = response && response.model;
 			if (!response || (response.status && response.status !== 'ok') || !model || !Array.isArray(model.slides)) {
-				officeStatus((response && response.error) || jawnosT('The saved presentation could not be loaded.'), true);
+				officeStatus((response && response.error) || jawnosT('The saved presentation could not be loaded.'), true, win);
 				done(false);
 				return;
 			}
@@ -723,6 +725,7 @@ function officeSlidesLoadDocument(uuid, onDone) {
 				officeFetchVariables(loadedUuid, function(vars) {
 					officeSlidesVariables = vars;
 					if (officeSlidesEdit && officeSlidesEdit.uuid === loadedUuid) {
+						officeWindowBind(win);
 						officeSlidesRender();
 					}
 				});
@@ -731,7 +734,7 @@ function officeSlidesLoadDocument(uuid, onDone) {
 		},
 		error: function(xhr) {
 			var message = (xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The saved presentation could not be loaded.');
-			officeStatus(message, true);
+			officeStatus(message, true, win);
 			done(false);
 		}
 	});
@@ -740,12 +743,14 @@ function officeSlidesLoadDocument(uuid, onDone) {
 // Open a house deck with no loose file behind it (New, the Saved picker, a
 // plain open that left off on Presentation).
 function officeSlidesOpen(uuid, onDone) {
+	var w = officeWindowBind();
 	var done = (typeof onDone == 'function') ? onDone : function() {};
 	if (typeof officeGridClose == 'function') { officeGridClose(); }
 	if (typeof officeWriterClose == 'function') { officeWriterClose(); }
-	var body = officePreviewBody();
+	var body = officePreviewBody(w);
 	body.empty().append($('<div id="office_slides_mount"></div>'));
 	officeSlidesLoadDocument(uuid, function(ok) {
+		officeWindowBind(w);
 		if (!ok) { done(false); return; }
 		if (typeof officeSetHouseSelection == 'function') {
 			officeSetHouseSelection('slides', officeSlidesEdit ? officeSlidesEdit.title : '');
@@ -759,9 +764,10 @@ function officeSlidesOpen(uuid, onDone) {
 // deck from it (11_pptx.js parses; macro and legacy files stay preview-only),
 // and the Saved presentations picker reopens one. Editing happens in
 // #office_slides_mount, as with Writer.
-function officeSlidesPreview(file) {
+function officeSlidesPreview(file, win) {
+	var w = officeWindowBind(win);
 	officeSlidesClose();
-	var body = officePreviewBody();
+	var body = officePreviewBody(w);
 	body.empty();
 	var bar = document.createElement('div');
 	bar.className = 'office_slides_toolbar';
@@ -810,6 +816,7 @@ function officeSlidesPreview(file) {
 	$(picker).on('change', function() {
 		var uuid = picker.value;
 		if (!uuid) { return; }
+		officeWindowBind(w);
 		officeSlidesOpen(uuid);
 	});
 
@@ -884,7 +891,7 @@ function officeSlidesPreview(file) {
 						var base = String(file || '').split(/[\\/]/).pop() || '';
 						base = base.replace(/\.[^.]*$/, '');
 						if (!base) { base = 'presentation'; }
-						var appointmentUuid = $('#office').attr('data-appointment_uuid')
+						var appointmentUuid = officeRoot().attr('data-appointment_uuid')
 							|| ((typeof officeAppointmentUuid !== 'undefined') ? officeAppointmentUuid : '') || '';
 						var data = {
 							uuid: '',
@@ -1507,7 +1514,7 @@ function officeSlidesRenderStage(stageWrap, editable) {
 }
 
 function officeSlidesMarkerPaint() {
-	var grid = $('#office_slides_mount .office_slides_marker_grid').first();
+	var grid = officePick('#office_slides_mount .office_slides_marker_grid').first();
 	if (!grid.length) { return; }
 	var state = officeSlidesEdit;
 	grid.empty();
@@ -1599,7 +1606,7 @@ function officeSlidesMarkerLoad() {
 
 function officeSlidesRender() {
 	var state = officeSlidesEdit;
-	var mount = $('#office_slides_mount');
+	var mount = officePick('#office_slides_mount');
 	if (!mount.length || !state || !state.model) { return; }
 	mount.empty();
 	var presenting = !!state.presenting;
@@ -1740,7 +1747,7 @@ function officeSlidesSyncRailLabel(index) {
 	var state = officeSlidesEdit;
 	if (!state) { return; }
 	var slide = state.model.slides[index];
-	var span = $('#office_slides_mount .office_slides_thumb[data-slide="' + index + '"] span').first();
+	var span = officePick('#office_slides_mount .office_slides_thumb[data-slide="' + index + '"] span').first();
 	if (span.length) {
 		span.text(officeSlidesSlideTitle(slide) || (jawnosT('Slide') + ' ' + (index + 1)));
 	}
@@ -1982,7 +1989,7 @@ $(document).on('click', '#office_slides_mount .office_slides_present', function(
 	officeSlidesRender();
 	// Full-screen without the browser chrome where the engine allows it;
 	// exiting fullscreen (Esc) returns to editing via fullscreenchange.
-	var mount = document.querySelector('#office_slides_mount');
+	var mount = officeQuery('#office_slides_mount');
 	if (mount && mount.requestFullscreen) {
 		try {
 			var pending = mount.requestFullscreen();
@@ -2039,8 +2046,8 @@ $(document).on('click', '#office_slides_mount .office_slides_variables_toggle', 
 // through the existing delegated handlers, tokens and all.
 function officeSlidesInsertVariableToken(name) {
 	var el = document.activeElement;
-	var inMount = el && document.querySelector('#office_slides_mount') &&
-		document.querySelector('#office_slides_mount').contains(el) &&
+	var inMount = el && officeQuery('#office_slides_mount') &&
+		officeQuery('#office_slides_mount').contains(el) &&
 		(el.tagName === 'TEXTAREA' || el.tagName === 'INPUT');
 	if (!inMount) {
 		officeStatus(jawnosT('Click a text box first, then insert the variable.'), true);
@@ -2350,7 +2357,7 @@ function officeSlidesMarkDirty() {
 }
 
 function officeSlidesSaveButton(enabled) {
-	$('#office_slides_mount .office_slides_save').prop('disabled', !enabled);
+	officePick('#office_slides_mount .office_slides_save').prop('disabled', !enabled);
 }
 
 function officeSlidesCallSaveCallbacks(callbacks, value) {
@@ -2366,7 +2373,7 @@ function officeSlidesSaveFailed(state, callbacks, message, isConflict) {
 	if (isConflict) {
 		state.conflict = true;
 		officeSlidesClearSaveTimer(state);
-		$('#office_slides_mount .office_slides_reload').show();
+		officePick('#office_slides_mount .office_slides_reload').show();
 	}
 	officeSlidesSaveButton(true);
 	officeStatus(message, true);

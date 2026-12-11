@@ -259,6 +259,15 @@ like( $js, qr/useBase64URL: true/, 'Word pictures are data URLs, not external fe
 like( $js, qr/response\.error/, 'the app reports a window-builder error' );
 unlike( $js, qr/\b(?:window\.)?(?:alert|confirm|prompt)\s*\(/,
 	'the Office app opens no engine box' );
+
+# --- one window, one view ---------------------------------------------------
+# The document bytes and the save routes are the house's; the selected file,
+# surface tab and status belong to the window they were chosen in.
+like( $js, qr/var officeWindows = \{\}/, 'the Office app keeps a slot per window' );
+like( $js, qr/function officeWind\(/, 'it resolves the .wind a press came from' );
+like( $js, qr/function officeWindowBind\(/, 'and binds it before its surfaces render' );
+like( $js, qr/function officePick\(/, 'its lookups go through the window' );
+like( $js, qr/querySelectorAll\(selector\)/, 'so two windows may repeat the inner ids' );
 like( read_file("$root/public/js/manager/ide.js"), qr/officeOpenFile\(/,
 	'the IDE opens the Office window for an unsealed file' );
 like( read_file("$root/public/js/manager/folders/01_view_and_commands.js"), qr/officeOpenFile\(/,

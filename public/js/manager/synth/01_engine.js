@@ -1042,6 +1042,40 @@
 	// keys flow inline and the black keys sit absolutely over the boundaries.
 	var SYNTH_FIRST = 21, SYNTH_LAST = 108, WHITE_W = 26, BLACK_W = 16;
 
+	// One window per copy. The chosen preset, the computer-keyboard octave and
+	// the piano-roll scroll are keyed by the `.wind` id; the patch (and its server
+	// record), the audio context, the sequencer/arp and the MIDI device stay
+	// shared, because two windows are two views of the one instrument.
+	var synthWindows = {};
+
+	function synthHost(el) {
+		if (!el) { return $(); }
+		var $el = (el && el.jquery) ? el : $(el);
+		return $el.closest('#synth');
+	}
+
+	function synthHostKey(el) {
+		var host = synthHost(el);
+		if (!host.length) { return 'shared'; }
+		var win = host.closest('.wind');
+		return win.length ? String(win.attr('id') || '') : 'shared';
+	}
+
+	function synthWindowSlot(el) {
+		var key = synthHostKey(el);
+		if (!Object.prototype.hasOwnProperty.call(synthWindows, key)) {
+			synthWindows[key] = { key: key, preset: '', octave: 4, scroll: null };
+		}
+		return synthWindows[key];
+	}
+
+	// A selector inside the originating window's own synth surface, so a second
+	// Synth window (or the Studio panel) keeps its own controls.
+	function synthPick(el, selector) {
+		var host = synthHost(el);
+		return host.length ? host.find(selector) : $(selector);
+	}
+
 	function synthIsBlack(n) {
 		var p = ((n % 12) + 12) % 12;
 		return p === 1 || p === 3 || p === 6 || p === 8 || p === 10;
@@ -1073,16 +1107,20 @@
 			}
 			inner.css('width', (whiteCount * WHITE_W) + 'px');
 			host.data('built', 1);
+			var slot = synthWindowSlot(host);
+			if (slot.scroll !== null) { host.scrollLeft(slot.scroll); }
+			host.off('scroll.synthwin').on('scroll.synthwin', function () { slot.scroll = host.scrollLeft(); });
 		});
 	}
 
 	// Bring the octave the computer keyboard is on into view, centred in whatever
-	// width each roll's window gives it.
-	function synthFocusOctave() {
-		$('.synth_keys').each(function () {
+	// width each roll's window gives it. A window keeps its own octave and scroll.
+	function synthFocusOctave(el) {
+		var hosts = el ? synthHost(el).find('.synth_keys') : $('.synth_keys');
+		hosts.each(function () {
 			var host = $(this);
 			if (!host.data('built')) { return; }
-			var base = keyboardOctave * 12 + 12;
+			var base = synthWindowSlot(host).octave * 12 + 12;
 			var key = host.find('.piano_key[midi="' + base + '"]');
 			if (!key.length) { return; }
 			var octaveW = 7 * WHITE_W;
@@ -1099,9 +1137,13 @@
 	// the Studio drum map can play too.
 	var keyboardOn = false, keyboardOctave = 4, keyboardHeld = {};
 	var keyboardOwner = null;   // 'standalone' | 'studio' | null
+	var keyboardOwnerEl = null; // the last pressed element, to scope the roll's keys
 	var KEYMAP = { a: 0, w: 1, s: 2, e: 3, d: 4, f: 5, t: 6, g: 7, y: 8, h: 9, u: 10, j: 11, k: 12, o: 13, l: 14, p: 15, ';': 16, "'": 17 };
 
-	function synthKeyboardNote(k) { return keyboardOctave * 12 + 12 + KEYMAP[k]; }
+	function synthKeyboardNote(k, octave) {
+		if (octave === undefined || octave === null) { octave = keyboardOctave; }
+		return octave * 12 + 12 + KEYMAP[k];
+	}
 
 	// Which synth host an element belongs to: Studio's own panel, or the standalone
 	// Synth window's roll (a #synth that is not the Studio panel's body).
@@ -1116,7 +1158,13 @@
 	}
 
 	function standaloneSynthHost() {
-		return $('#synth').filter(function () { return !$(this).closest('#studio_synth').length; }).length > 0;
+		// A descendant selector, not a bare `#synth`, because two Synth windows
+		// repeat that inner id and `$('#synth')` would see only the first.
+		return $('.wind[app="synth"] #synth').filter(function () {
+			return !$(this).closest('#studio_synth').length;
+		}).length > 0 || $('#synth').filter(function () {
+			return !$(this).closest('#studio_synth').length;
+		}).length > 0;
 	}
 
 	// Answered for the Studio drum map: is the synth's computer keyboard the owner
@@ -1136,7 +1184,15 @@
 		return !!keyboardOwner;
 	}
 
-	function synthRenderOctave() { $('.synth_octave').text('octave ' + keyboardOctave); }
+	function synthRenderOctave(el) {
+		if (el) {
+			synthPick(el, '.synth_octave').text('octave ' + synthWindowSlot(el).octave);
+			return;
+		}
+		$('.synth_octave').each(function () {
+			$(this).text('octave ' + synthWindowSlot(this).octave);
+		});
+	}
 
 	// The standalone window's controls. The studio's Synth pedal drives the same
 	// engine through KNOBS, so a patch set in one place reads the same in the other.
@@ -1159,7 +1215,10 @@
 				sel.append(group);
 			});
 			sel.data('filled', 1);
-			sel.val(window.jawnosSynth.presetName());
+			var slot = synthWindowSlot(sel);
+			var want = slot.preset || window.jawnosSynth.presetName();
+			slot.preset = want;
+			sel.val(want);
 		});
 	}
 
@@ -1194,7 +1253,20 @@
 		if (ctx) { window.jawnosSynth.attach(ctx, ctx.destination); }
 	}
 
+	// The host a window open (or a restore) means: the one named, else the newest
+	// standalone Synth window that has not been bound yet, else the Studio panel.
+	function synthResolveHost(el) {
+		var host = synthHost(el);
+		if (host.length) { return host; }
+		var standalone = $('.wind[app="synth"] #synth');
+		var unbound = standalone.filter(function () { return $(this).attr('data-synth-bound') !== '1'; });
+		if (unbound.length) { return unbound.last(); }
+		if (standalone.length) { return standalone.last(); }
+		return $('#synth').first();
+	}
+
 	window.pianoInit = function () {
+		var host = synthResolveHost(arguments.length ? arguments[0] : undefined);
 		var Ctor = window.AudioContext || window.webkitAudioContext;
 		// ride the studio's context when its window is already open, so the synth is
 		// just another source there; otherwise make one of our own
@@ -1207,8 +1279,9 @@
 		synthSyncSliders();
 		synthPopulateMidi();
 		synthPopulateLearn();
-		synthRenderOctave();
-		synthFocusOctave();
+		synthRenderOctave(host.length ? host : undefined);
+		synthFocusOctave(host.length ? host : undefined);
+		if (host.length) { host.attr('data-synth-bound', '1'); }
 		// opening the standalone Synth window hands it the computer keyboard; the
 		// Studio panel only takes it once it is clicked
 		if (standaloneSynthHost()) { keyboardOwner = 'standalone'; }
@@ -1245,8 +1318,12 @@
 	});
 
 	$(document).on('change', '.synth_preset', function () {
-		window.jawnosSynth.loadPreset($(this).val());
-		$('.synth_preset').val($(this).val());
+		var value = $(this).val();
+		// The patch is one shared instrument record; the picker is this window's
+		// view of it, so only this window's selection changes.
+		synthWindowSlot(this).preset = value;
+		window.jawnosSynth.loadPreset(value);
+		$(this).val(value);
 		synthSyncSliders();
 	});
 
@@ -1284,7 +1361,7 @@
 			keyboardHeld = {};
 		}
 		else { synthEnsureAudio(); }
-		synthFocusOctave();
+		synthFocusOctave(this);
 	});
 
 	$(document).on('click', '.synth_arp_toggle', function () {
@@ -1329,13 +1406,13 @@
 		});
 	}
 	$(document).on('click', '.synth_learn', function () {
-		var param = $('.synth_learn_param').val();
+		var param = synthPick(this, '.synth_learn_param').val();
 		window.jawnosSynth.learn.start(param);
-		$('.synth_learn_state').text('learning ' + param + ' — move a knob');
+		synthPick(this, '.synth_learn_state').text('learning ' + param + ' — move a knob');
 	});
 	$(document).on('click', '.synth_learn_clear', function () {
 		window.jawnosSynth.learn.clear();
-		$('.synth_learn_state').text('learned cleared');
+		synthPick(this, '.synth_learn_state').text('learned cleared');
 	});
 
 	// ---- step sequencer -------------------------------------------------------
@@ -1388,27 +1465,39 @@
 	// The last press decides which synth host owns the computer keyboard. A press
 	// anywhere else (the drum map, another Studio panel) hands it back.
 	$(document).on('pointerdown', function (e) {
+		keyboardOwnerEl = e.target;
 		keyboardOwner = synthOwnerFor(e.target);
 	});
 	$(document).on('focusin', function (e) {
+		keyboardOwnerEl = e.target;
 		var owner = synthOwnerFor(e.target);
 		if (owner) { keyboardOwner = owner; }
 	});
+
+	// The keyboard host whose roll and octave the keys drive. The last press names
+	// it; a page that has only just built a host falls back to the window it owns.
+	function synthKeyboardHostEl() {
+		if (keyboardOwnerEl && synthHost(keyboardOwnerEl).length) { return keyboardOwnerEl; }
+		var host = synthResolveHost();
+		return host.length ? host[0] : null;
+	}
 
 	$(document).on('keydown', function (e) {
 		if (!keyboardOn || e.metaKey || e.ctrlKey || e.altKey) { return; }
 		if ($(e.target).is('input, select, textarea, [contenteditable]')) { return; }
 		if (!synthKeysOwned(e)) { return; }
 		var k = String(e.key || '').toLowerCase();
-		if (k === 'z') { keyboardOctave = Math.max(0, keyboardOctave - 1); synthRenderOctave(); synthFocusOctave(); e.preventDefault(); return; }
-		if (k === 'x') { keyboardOctave = Math.min(8, keyboardOctave + 1); synthRenderOctave(); synthFocusOctave(); e.preventDefault(); return; }
+		var ownerEl = synthKeyboardHostEl();
+		var slot = synthWindowSlot(ownerEl);
+		if (k === 'z') { slot.octave = Math.max(0, slot.octave - 1); keyboardOctave = slot.octave; synthRenderOctave(ownerEl); synthFocusOctave(ownerEl); e.preventDefault(); return; }
+		if (k === 'x') { slot.octave = Math.min(8, slot.octave + 1); keyboardOctave = slot.octave; synthRenderOctave(ownerEl); synthFocusOctave(ownerEl); e.preventDefault(); return; }
 		if (!(k in KEYMAP) || keyboardHeld[k] != null) { return; }
 		synthEnsureAudio();
-		var note = synthKeyboardNote(k);
+		var note = synthKeyboardNote(k, slot.octave);
 		keyboardHeld[k] = note;
 		e.preventDefault();
 		jawnosSynth.noteOn(note, 0.85);
-		$('.piano_key[midi="' + note + '"]').addClass('piano_key_on');
+		synthPick(ownerEl, '.piano_key[midi="' + note + '"]').addClass('piano_key_on');
 	});
 
 	$(document).on('keyup', function (e) {
@@ -1418,7 +1507,7 @@
 		var note = keyboardHeld[k];
 		delete keyboardHeld[k];
 		jawnosSynth.noteOff(note);
-		$('.piano_key[midi="' + note + '"]').removeClass('piano_key_on');
+		synthPick(synthKeyboardHostEl(), '.piano_key[midi="' + note + '"]').removeClass('piano_key_on');
 	});
 
 	// ---- page init -------------------------------------------------------------
@@ -1451,6 +1540,19 @@
 		synthBuildKeys(); synthBuildSeq(); synthPopulatePresets(); synthSyncSliders(); synthPopulateMidi(); synthPopulateLearn(); synthRenderOctave();
 	}
 
+	// A Synth window that arrives after page init binds itself, so its preset,
+	// octave and scroll get their own slot instead of inheriting another's.
+	function synthBindHosts() {
+		var unbound = $('.wind[app="synth"] #synth').filter(function () {
+			return $(this).attr('data-synth-bound') !== '1';
+		});
+		if (unbound.length) {
+			unbound.each(function () { pianoInit(this); });
+			return;
+		}
+		synthBuildPanels();
+	}
+
 	function synthWatchPanels() {
 		if (typeof MutationObserver === 'undefined' || !document.body) { return; }
 		var observer = new MutationObserver(function (records) {
@@ -1465,7 +1567,7 @@
 			}
 			if (!host) { return; }
 			if (!synthPageInited) { synthPageInit(); }
-			else { synthBuildPanels(); }
+			else { synthBindHosts(); }
 		});
 		observer.observe(document.body, { childList: true, subtree: true });
 	}

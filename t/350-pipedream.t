@@ -44,6 +44,10 @@ like($js, qr/function pipedreamRotate\(/, 'rotation is a pure function');
 like($js, qr/function pipedreamStep\(/, 'the liquid step is a pure function');
 like($js, qr/function pipedreamWon\(/, 'the win test is a pure function');
 like($js, qr/function pipedreamLost\(/, 'the loss test is a pure function');
+like($js, qr/var pipedreamWindows = \{\}/, 'each window keeps its own board slot');
+like($js, qr/function pipedreamWind\(el\)/, 'an entry point resolves the `.wind` it is for');
+like($js, qr/pipedreamWindowSlot\(winId\)/, 'the board and its ticker are keyed by the window id');
+like($js, qr/root\.querySelector\('#pd_board'\)/, 'the board is looked up inside its own window');
 unlike($js, qr/\bMath\.random\s*\(/, 'the deal never uses Math.random');
 
 my ($fh, $harness) = tempfile(SUFFIX => '.js', UNLINK => 1);

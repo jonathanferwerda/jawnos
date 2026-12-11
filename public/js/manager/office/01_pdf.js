@@ -9,12 +9,14 @@ function officePdfRelease() {
 	officePdf = null;
 }
 
-function officePdfPreview(file) {
-	officeStatus(jawnosT('Loading preview...'));
+function officePdfPreview(file, win) {
+	var w = officeWindowBind(win);
+	officeStatus(jawnosT('Loading preview...'), false, w);
 	officePdf = null;
 	officeEnsurePdf(function() {
 		officeEnsurePdfLib(function() {
 			officeFetch(file, function(buffer) {
+				officeWindowBind(w);
 				var task;
 				// PDF.js transfers the parse buffer to its worker, which detaches
 				// it. Hand it a copy so the original bytes stay readable for the
@@ -30,6 +32,7 @@ function officePdfPreview(file) {
 				task.promise.then(function(pdf) {
 					officePdf = {
 						file: file,
+						win: w,
 						bytes: source,
 						pdf: pdf,
 						page: 1,
@@ -45,26 +48,28 @@ function officePdfPreview(file) {
 					officePdfBuild();
 					officePdfRender();
 				}).catch(function(err) {
+					officeWindowBind(w);
 					if (err && err.name === 'PasswordException') {
-						officeStatus(jawnosT('This PDF is password-protected; it cannot be edited here.'), true);
+						officeStatus(jawnosT('This PDF is password-protected; it cannot be edited here.'), true, w);
 					}
 					else {
-						officeStatus(jawnosT('The PDF preview could not be drawn; download it instead.'), true);
+						officeStatus(jawnosT('The PDF preview could not be drawn; download it instead.'), true, w);
 					}
 				});
 			}, function() {
-				officeStatus(jawnosT('The file could not be read.'), true);
+				officeStatus(jawnosT('The file could not be read.'), true, w);
 			});
 		}, function() {
-			officeStatus(jawnosT('The PDF editing library did not load.'), true);
+			officeStatus(jawnosT('The PDF editing library did not load.'), true, w);
 		});
 	}, function() {
-		officeStatus(jawnosT('The PDF preview library did not load.'), true);
+		officeStatus(jawnosT('The PDF preview library did not load.'), true, w);
 	});
 }
 
 function officePdfBuild() {
-	var body = officePreviewBody().empty();
+if (officePdf && officePdf.win) { officeWindowBind(officePdf.win); }
+var body = officePreviewBody().empty();
 	var bar = $('<div class="office_pdf_toolbar"></div>');
 	var button = function(attr, value, label, hint) {
 		var b = $('<button class="hover"></button>').text(label);
@@ -122,7 +127,7 @@ function officePdfCurrentIndex() {
 
 function officePdfPaintBar() {
 	if (!officePdf) { return; }
-	var bar = $('.office_pdf_toolbar');
+	var bar = officePick('.office_pdf_toolbar');
 	if (!bar.length) { return; }
 	var total = officePdf.order.length;
 	var deleted = officePdf.deleted.length;
@@ -165,11 +170,11 @@ function officePdfRender() {
 		if (officePdf !== state) { return; }
 		var rotation = ((page.rotate || 0) + (state.rotations[idx] || 0)) % 360;
 		var viewport = page.getViewport({ scale: state.scale, rotation: rotation });
-		var canvas = $('.office_pdf_page')[0];
+		var canvas = officePick('.office_pdf_page')[0];
 		if (!canvas) { return; }
 		canvas.width = Math.floor(viewport.width);
 		canvas.height = Math.floor(viewport.height);
-		$('.office_pdf_pagewrap').css({ width: canvas.width + 'px', height: canvas.height + 'px' });
+		officePick('.office_pdf_pagewrap').css({ width: canvas.width + 'px', height: canvas.height + 'px' });
 		var ctx = canvas.getContext('2d');
 		ctx.clearRect(0, 0, canvas.width, canvas.height);
 		state.renderTask = page.render({ canvasContext: ctx, viewport: viewport });
@@ -192,7 +197,7 @@ function officePdfRender() {
 
 function officePdfPaintOverlay(idx, viewport) {
 	var state = officePdf;
-	var overlay = $('.office_pdf_overlay').empty();
+	var overlay = officePick('.office_pdf_overlay').empty();
 	overlay.css({ width: viewport.width, height: viewport.height });
 	overlay.toggleClass('active', state.tool !== 'select');
 	(state.annotations[idx] || []).forEach(function(a) {
@@ -402,7 +407,7 @@ function officePdfPageOp(op) {
 
 function officePdfPaintForms(page, viewport, idx) {
 	var state = officePdf;
-	var layer = $('.office_pdf_forms').empty();
+	var layer = officePick('.office_pdf_forms').empty();
 	page.getAnnotations({ intent: 'display' }).then(function(annots) {
 		if (officePdf !== state) { return; }
 		annots.forEach(function(a) {
@@ -463,7 +468,8 @@ function officePdfPaintForms(page, viewport, idx) {
 function officePdfSave() {
 	var state = officePdf;
 	if (!state || !window.PDFLib) { return; }
-	officeStatus(jawnosT('Saving a copy...'));
+	var win = state.win;
+	officeStatus(jawnosT('Saving a copy...'), false, win);
 	window.PDFLib.PDFDocument.load(state.bytes, { ignoreEncryption: false }).then(function(src) {
 		var form = null;
 		try { form = src.getForm(); } catch (e) { form = null; }
@@ -495,27 +501,29 @@ function officePdfSave() {
 			dataType: 'json',
 			data: { file: state.file, data: officePdfBase64(bytes), timestamp: Date.now() },
 			success: function(res) {
+				officeWindowBind(win);
 				if (!res || res.status !== 'ok') {
-					officeStatus(jawnosT('The copy could not be saved.') + (res && res.error ? ' ' + jawnosT(res.error) : ''), true);
+					officeStatus(jawnosT('The copy could not be saved.') + (res && res.error ? ' ' + jawnosT(res.error) : ''), true, win);
 					return;
 				}
-				officeStatus(jawnosT('Saved a copy:') + ' ' + res.name);
+				officeStatus(jawnosT('Saved a copy:') + ' ' + res.name, false, win);
 				var row = $('<button class="office_file_row hover"></button>')
 					.attr({ 'data-file': res.file, 'data-name': res.name, 'data-type': 'pdf', 'data-surface': 'pdf', 'data-size': res.size })
 					.append($('<span class="office_file_name"></span>').text(res.name))
 					.append($('<span class="office_file_meta"></span>').text(jawnosT('PDF') + ' \u00b7 ' + officeSize(res.size)));
-				$('#office_files').append(row);
+				officePick('#office_files').append(row);
 			},
 			error: function() {
-				officeStatus(jawnosT('The copy could not be saved.'), true);
+				officeStatus(jawnosT('The copy could not be saved.'), true, win);
 			}
 		});
 	}).catch(function(err) {
+		officeWindowBind(win);
 		if (err && err.name === 'EncryptedPDFError') {
-			officeStatus(jawnosT('This PDF is encrypted; it cannot be edited here.'), true);
+			officeStatus(jawnosT('This PDF is encrypted; it cannot be edited here.'), true, win);
 		}
 		else {
-			officeStatus(jawnosT('The copy could not be saved.'), true);
+			officeStatus(jawnosT('The copy could not be saved.'), true, win);
 		}
 	});
 }

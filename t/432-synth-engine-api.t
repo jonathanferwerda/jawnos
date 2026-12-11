@@ -146,6 +146,15 @@ like( $engine, qr/var SYNTH_FIRST = 21, SYNTH_LAST = 108/, 'the full 88-key rang
 like( $engine, qr/function synthPopulatePresets\(\)/, 'the preset picker still fills' );
 like( $engine, qr/function synthSyncSliders\(\)/, 'the knobs still follow the patch' );
 
+# --- per-window view state, one shared instrument -----------------------------
+like( $engine, qr/var synthWindows = \{\}/, 'the synth keys view state by the `.wind` id' );
+like( $engine, qr/function synthHost\(el\)/, 'a host is resolved from the control that was used' );
+like( $engine, qr/function synthPick\(el, selector\)/, 'lookups stay inside that host' );
+like( $engine, qr/synthWindowSlot\(this\)\.preset = value;/, 'the chosen preset is per window' );
+like( $engine, qr/slot\.octave = Math\.max\(0, slot\.octave - 1\)/, 'the keyboard octave is per window' );
+like( $engine, qr/host\.off\('scroll\.synthwin'\)/, 'the piano-roll scroll is per window' );
+like( $engine, qr/window\.jawnosSynth\.loadPreset\(value\)/, 'the patch itself stays the one instrument' );
+
 # --- page init: once, and when the Studio panel arrives later -----------------
 like( $engine, qr/var synthPageInited = false;/, 'page init is guarded' );
 like( $engine, qr/function synthPageInit\(\) \{\s*if \(synthPageInited \|\| !\$\('#synth'\)\.length\)/s,
