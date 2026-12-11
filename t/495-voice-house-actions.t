@@ -281,9 +281,9 @@ like($ttick->{'speech'}->({}, { value => 'off' }), qr/opened that task again/,
 	'an untick speaks the reopen');
 
 like($spend->{'speech'}->({ uuid => 'x' }, { vendor => 'the store', total => '12' }),
-	qr/recorded the spend for the store/, 'a spend names the vendor');
-like($spend->{'speech'}->({ error => 'no account' }, {}), qr/could not record the spend.*no account/,
-	'a refused spend reports the error');
+	qr/recorded the transaction for the store/, 'a transaction names the vendor');
+like($spend->{'speech'}->({ error => 'no account' }, {}), qr/could not record the transaction.*no account/,
+	'a refused transaction reports the error');
 
 like($balance->{'speech'}->({ reports => { activity => [
 	{ app => 'cash', closing => 120.5 },

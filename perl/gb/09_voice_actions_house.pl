@@ -417,36 +417,41 @@ push @gb::app_actions_fallback, (
 		app => 'budget', do => 'record_spend', kind => 'write',
 		method => 'post', route => '/manager/transaction/record',
 		params => {
-			app => 'the app the spend belongs to (required)',
-			account => 'the account the money came from (required)',
-			movement => 'expense for money out (required)',
-			total => 'the total on the receipt (required)',
-			vendor => 'who was paid, optional',
-			item => 'what it was for, optional',
-			notes => 'a note, optional',
-			timestamp => 'the moment in milliseconds, optional',
+			account => 'the account the money moved through (required)',
+			app => 'the app the transaction belongs to (required)',
 			currency => 'the currency, optional',
+			has_tax => 'on when the total includes tax, off when it does not, optional',
+			item => 'what it was for, optional',
+			movement => 'income for money in, expense for money out, or transfer between accounts (required)',
+			notes => 'a note, optional',
 			quantity => 'how much, optional',
-			unit => 'the unit for the quantity, optional',
+			record_vendor => 'on to remember the vendor as an app, optional',
+			tax => 'the tax included, optional',
+			timestamp => 'the moment in milliseconds, optional',
+			to_account => 'the account the money lands in, for a transfer, optional',
+			total => 'the amount of the transaction (required)',
 			transaction_information => 'the invoice uuid this pays, optional',
+			transfer_amount => 'the amount to transfer, for a transfer, optional',
+			unit => 'the unit for the quantity, optional',
+			vendor => 'who was paid, or who paid you, optional',
 		},
 		required => {
-			app => 'the app the spend belongs to',
-			account => 'the account the money left',
-			movement => 'the direction, expense',
-			total => 'the amount spent',
+			account => 'the account the money moved through',
+			app => 'the app the transaction belongs to',
+			movement => 'expense',
+			total => 'the amount',
 		},
-		confirm => 'I can record that spend. Confirm it and I will.',
-		desc => 'record a spend from an account',
+		confirm => 'I can record that transaction. Confirm it and I will.',
+		desc => 'record a ledger transaction in an account: income, a sale, an expense or a transfer, with the amount, vendor, item and tax',
 		speech => sub {
 			my ($d, $p) = @_;
 			$d = {} unless ref $d eq 'HASH';
 			$p = {} unless ref $p eq 'HASH';
 			my $err = $d->{'error'} // '';
-			return 'I could not record the spend: ' . $err if length $err;
+			return 'I could not record the transaction: ' . $err if length $err;
 			my $vendor = ($p->{'vendor'} // '');
-			return 'I recorded the spend for ' . $vendor . '.' if length $vendor;
-			return 'I recorded the spend.';
+			return 'I recorded the transaction for ' . $vendor . '.' if length $vendor;
+			return 'I recorded the transaction.';
 		},
 	},
 	{

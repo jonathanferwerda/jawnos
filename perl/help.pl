@@ -3980,6 +3980,27 @@ sub _media_seek_intent {
 	};
 }
 
+# ---- a ledger write --------------------------------------------------------
+# A money write the person asked for in words: "I sold a tablet for $275",
+# "record a $12 expense", "make a transaction ... income". The amount and a
+# money verb together are the signal. A read ("how much did I spend") stays
+# with the read tools, and a bare "sale" with no amount is not enough. The
+# controller uses this to add the Accounting actions when the window in front
+# names another app, so the action follows the question's intent rather than
+# the window it happened to be asked over.
+sub ledger_write_intent {
+	my ($text) = @_;
+	return 0 unless defined $text && length "$text";
+	my $flat = lc "$text";
+	return 0 if $flat =~ /\b(?:how\s+much|how\s+many|what\s+did|what\s+was|what(?:'s|s)|show|list|read|tell\s+me|balance|total\s+spent|spent\s+(?:this|today|yesterday))\b/;
+	my $amount = $flat =~ /\$\s*\d/ || $flat =~ /\b\d+(?:\.\d{1,2})?\s*(?:dollars?|bucks?|usd|cad|euros?)\b/;
+	my $verb = $flat =~ /\b(?:sold|sale|bought|buy|purchase[ds]?|paid|pay|spent|spend|income|expense|earned|receive[ds]?|deposit(?:ed)?|withdrew|withdraw|charged|refund(?:ed)?|transaction|ledger)\b/;
+	return 0 unless $verb;
+	return 1 if $amount;
+	return 1 if $flat =~ /\b(?:transaction|ledger|income|expense|sold|sale|bought|purchase|earned|deposit|withdraw|refund)\b/;
+	return 0;
+}
+
 # ---- starting a named thing ------------------------------------------------
 # "start sausages" names an appointment app, not a capability. The right action
 # is create with type start, which stages the session the appointment log

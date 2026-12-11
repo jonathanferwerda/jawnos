@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-11
 
+- v0.1.5224 - Guide: record a ledger transaction as an intent, not the front window's app
 - v0.1.5223 - Guide: keep thejawn clear of the search row's buttons
 - v0.1.5222 - apps: power, travel, measures, market, store, warehouse, people, notes and tasks keep per-window state
 - v0.1.5221 - Search: make the phone pill a magnifier and sit it at the dock edge

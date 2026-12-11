@@ -92,7 +92,7 @@ $topic{'moves_ledger'} = {
 		related => [ 'warehouse', 'invoices_payments', 'budget' ]
 	};
 $topic{'transactions'} = {
-		title => 'Recording a transaction', category => 'functions', verified => '2026-12-07',
+		title => 'Recording a transaction', category => 'functions', app => 'budget', verified => '2026-12-07',
 		summary => 'Enter what you spent or received from the record\'s own window.',
 		templates => [ 'templates/apps/app_details.html.ep', 'templates/apps/transaction/expense.html.ep', 'templates/apps/transaction/income.html.ep', 'templates/apps/transaction/refund.html.ep', 'templates/apps/transaction/transfer.html.ep', 'templates/apps/transaction/inventory.html.ep', 'templates/apps/transaction/models.html.ep', 'templates/apps/app_transaction.html.ep', 'public/js/manager/transaction.js' ],
 		body => [

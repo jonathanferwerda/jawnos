@@ -1252,20 +1252,38 @@ sub action_34818 {
 			}
 		}
 	}
-	if (length $app_actions_for) {
-		# Only the actions this machine can run are offered; a board or peer
-		# action would otherwise be chosen and refused at execution.
+	# The window in front is a hint, not the subject: a ledger write ("I sold a
+	# tablet for $275") asked while Music is open must still see the Accounting
+	# actions, or the model answers that it has no such write while the action
+	# sits one app away. Consult the question's own intent before the actions
+	# are written; the window app stays first when it is the subject.
+	my @action_apps = length $app_actions_for ? ($app_actions_for) : ();
+	my $add_action_app = sub {
+		my ($app) = @_;
+		return unless defined $app && length $app;
+		return if grep { $_ eq $app } @action_apps;
+		push @action_apps, $app;
+	};
+	if (length $question) {
+		my $intent = eval { &subs::voice_funnel_scope($question) };
+		$add_action_app->($intent->{'app'}) if ref $intent eq 'HASH' && $intent->{'ok'};
+		$add_action_app->('budget') if eval { &help::ledger_write_intent($question) };
+	}
+	if (@action_apps) {
 		my $here = eval { &subs::device_setter() } || '';
 		my $allow = sub { &subs::target_device_applies($here, $_[0]{applies}) };
-		my $acts = &help::app_action_lines($app_actions_for, $allow);
-		if (length $acts) {
+		my %seen;
+		my $offered = 0;
+		foreach my $app (@action_apps) {
+			next unless length $app && !$seen{$app}++;
+			my $acts = &help::app_action_lines($app, $allow);
+			next unless length $acts;
 			$system .= $acts;
-			# The same tier-3 contract the voice funnel appends: what each
-			# action costs, its scope, and whether it needs a confirmation.
-			my $contract = &help::capability_lines($app_actions_for, $allow);
+			my $contract = &help::capability_lines($app, $allow);
 			$system .= $contract if length $contract;
-			$system .= "When an APP ACTIONS block is present, use only a listed \"do\" and its parameter names in \"params\". A read runs at once; a write is proposed first - call app again with \"confirmed\":1 only after the person agrees, and never say it is done before the result says so.\n";
+			$offered = 1;
 		}
+		$system .= "When an APP ACTIONS block is present, use only a listed \"do\" and its parameter names in \"params\". A read runs at once; a write is proposed first - call app again with \"confirmed\":1 only after the person agrees, and never say it is done before the result says so.\n" if $offered;
 	}
 	# The player's own state, so a plain "play music" resumes instead of searching
 	# the library again. Only a Music turn reads it; the helper's eval keeps a
