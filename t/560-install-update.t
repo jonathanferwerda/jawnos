@@ -25,6 +25,16 @@ ok(-f $script, 'the update runner exists');
 ok(-f $registry_path, 'the target registry exists');
 like(slurp($script), qr/'-sSL'/, 'the feed check follows the GitHub release redirect');
 
+# The core archives (and the full core the native bins come from) must rewrite
+# the old Termux prefix, or the APK's sshd embeds a shell path the app cannot run.
+my $registry = slurp($registry_path);
+foreach my $label ('arm64 core', 'x86_64 core', 'full core') {
+	my ($step) = $registry =~ /"label":\s*"\Q$label\E"([\s\S]*?)"label"\s*:/;
+	ok(defined $step, "the $label build step is readable");
+	like($step // '', qr/--rewrite-prefix[\s\S]*?com\.termux\/files=.*?com\.jawnos\/files/,
+		"$label rewrites the Termux prefix in the runtime");
+}
+
 sub slurp {
 	my ($path) = @_;
 	open(my $fh, '<', $path) or die "read $path: $!\n";

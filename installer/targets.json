@@ -89,6 +89,8 @@
             "--version",
             "{{version}}",
             "--no-bin",
+            "--rewrite-prefix",
+            "/data/data/com.termux/files=/data/data/com.jawnos/files",
             "--out",
             "{{releases}}/jawnrt-aarch64-{{version}}.zip"
           ],
@@ -111,6 +113,8 @@
             "x86_64",
             "--version",
             "{{version}}",
+            "--rewrite-prefix",
+            "/data/data/com.termux/files=/data/data/com.jawnos/files",
             "--out",
             "{{releases}}/jawnrt-x86_64-{{version}}.zip"
           ],
@@ -217,6 +221,8 @@
             "aarch64",
             "--version",
             "{{version}}",
+            "--rewrite-prefix",
+            "/data/data/com.termux/files=/data/data/com.jawnos/files",
             "--out",
             "{{releases}}/jawnrt-aarch64-{{version}}-full.zip"
           ],
