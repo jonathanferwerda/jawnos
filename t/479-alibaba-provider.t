@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Device2.pm lib/JawnOS/Domain/Ai2.pm lib/JawnOS/Domain/Sent.pm lib/JawnOS/Domain/Remote.pm lib/JawnOS/Manager/Part25.pm lib/JawnOS/Controller/manager_misc7.pm perl/crew.pl templates/apps/help.html.ep templates/mail/pen_sections.html.ep templates/configure/plat_setting_list.html.ep perl/help/topics_functions.pl
+# tests-for: lib/JawnOS/Domain/Device2.pm lib/JawnOS/Domain/Ai2.pm lib/JawnOS/Domain/Sent.pm lib/JawnOS/Domain/Remote.pm lib/JawnOS/Manager/Part25.pm lib/JawnOS/Controller/manager_misc7.pm perl/crew.pl templates/apps/help.html.ep templates/pen/sections.html.ep templates/configure/plat_setting_list.html.ep perl/help/topics_functions.pl
 # covers: the Alibaba (Qwen) provider — its key setting, its model prefix, the
 #         DashScope wire, its new-user free-trial models — and the
 #         provider-grouped model pickers it joins.
@@ -140,14 +140,14 @@ like($search, qr/ai_models_/,
 	'the Search catalogue cache is still keyed by the provider set');
 like($search, qr/ai_catalogue_available/,
 	'and the picker offers only providers the house can reach');
-my $part25 = read_file("$root/lib/JawnOS/Manager/Part25.pm");
-like($part25, qr/ai_catalogue_available/,
+my $pen_models = read_file("$root/lib/JawnOS/Manager/Part39.pm");
+like($pen_models, qr/ai_catalogue_available/,
 	'the Pen picker also offers only reachable providers');
 
 my $help_tpl = read_file("$root/templates/apps/help.html.ep");
 like($help_tpl, qr/<optgroup label=/, 'the Guide picker groups models by provider');
 like($help_tpl, qr/\$cm->\{'trial'\}/, 'and marks a free-trial row');
-my $pen_tpl = read_file("$root/templates/mail/pen_sections.html.ep");
+my $pen_tpl = read_file("$root/templates/pen/sections.html.ep");
 like($pen_tpl, qr/<optgroup label=/, 'the Pen picker groups models by provider');
 like($pen_tpl, qr/\$cm->\{'trial'\}/, 'and marks a free-trial row');
 my $plat_tpl = read_file("$root/templates/configure/plat_setting_list.html.ep");

@@ -18,7 +18,7 @@
 			    scope) lists every section, chat lists the five it owns, and an app
 			    that owns a single section shows no switcher at all %>
 			<% my @scope_list = @{ $scope_sections || [] }; %>
-			<% my @sections_listed = @scope_list ? @scope_list : qw/sms email lora list dial pen tickets/; %>
+			<% my @sections_listed = @scope_list ? @scope_list : qw/sms email lora list dial tickets/; %>
 			<% if (!$scope || scalar(@sections_listed) > 1) { %>
 				<% if ($privilege eq 'citizen') { %>
 					<% foreach my $ss ( @sections_listed ) { %>
@@ -62,8 +62,6 @@
 				<% } else { %>
 					<%= include 'mail/email_folder', settings => $settings %>
 				<% } %>
-			<% } elsif ($settings->{'subsection'} eq 'pen') { %>
-				<%= include 'mail/pen_sidebar', settings => $settings %>
 			<% } %>
 		</div>
 	<% } %>

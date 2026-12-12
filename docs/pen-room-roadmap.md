@@ -141,6 +141,13 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       a conversation swaps only the thread and the editor (a delete picks
       the next real conversation first), so no sidebar action replaces the
       window; a failed thread read is the one fallback to a full render.
+      Pen is its own app now: its routes (window, sidebar, thread, field,
+      select, delete, ask, stop) live in `Controller/manager_pen.pm`, its
+      templates under `templates/pen/`, and its conversation store under app
+      `pen` (seeded once from the old `mail` rows, room memory included). The
+      shared assistant role - model, fallback and solo notes - stays in
+      `mail`, where Configure -> Plat writes it, and the message pill remains
+      the shared `mail/message` partial.
 
 ## Phase 4 — read-only senses
 

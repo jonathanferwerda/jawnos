@@ -238,7 +238,7 @@ function mailReaderClose(app, el) {
 	windowDrawerCloser(app);
 }
 
-function mailMaker(incomingData, app, el, done) {
+function mailMaker(incomingData, app, el) {
 	if (!incomingData) { incomingData = {}; }
 	var jData = JSON.stringify(incomingData);
 	console.log(jData);
@@ -348,11 +348,7 @@ function mailMaker(incomingData, app, el, done) {
 					root.find('#mail_hamburger').trigger('click');
 				}
 			}
-			// A queued saver (penRoomFieldSave) rides each render: it sends
-			// the next batch only once this one has landed.
-			if (typeof done === 'function') { try { done(); } catch (e) {} }
 		}, error: function (response) {
-			if (typeof done === 'function') { try { done(); } catch (e) {} }
 		}
 	});
 }
@@ -1075,7 +1071,7 @@ function sendIt(el) {
 	var mail_thread = st ? st.thread : (localStorage.getItem('mail_thread') || '');
 	if (section == 'pen') {
 		mail_contact = 'pen';
-		conversation_uuid = penSelectedUuid(el);
+		conversation_uuid = (typeof penSelectedUuid === 'function') ? penSelectedUuid(el) : (mailQuery(el, '.chatbot_configure.selected').attr('uuid') || '');
 		picked = {};
 	}
 	else if (section == 'sms') {
@@ -1884,229 +1880,6 @@ $(document).on('click', '.mail_qr_generator', function() {
 		}
 	});
 });
-
-// ---- Pen room field saves -------------------------------------------------
-// A Pen edit (a cast model or media tick here, a room field below) saves only
-// the field that changed: pen_room_ops, merged server-side into the current
-// chatbot_conversations by mail_checker (subs::pen_room_apply_ops). The
-// sending window's render is never uploaded as the new whole setting, so
-// another Pen or Mailbox window holding an older render cannot revert this
-// window's change (and the reverse). Saves from one window queue and coalesce:
-// one flight at a time, and ops made during the flight ride the next one.
-//
-// No sidebar save replaces the window. A model, a media kind or a character's
-// notes changes only what a future reply may do, so it posts
-// /manager/pen/field and the window is left alone. A field the bar shows (a
-// room name/topic/identity, the cast or the senses) also rebuilds the bar and
-// the @ roster in place, and selecting or deleting a conversation swaps only
-// the thread and the editor. The queue is keyed by the window the edit came
-// from, whose node survives in-place updates.
-var penFieldSaves = {};
-
-// The selected Pen conversation, from the sidebar row when it is loaded or
-// from the window's shell when the Menu has not been opened yet. The composer
-// must not depend on the lazy sidebar for the conversation it sends to.
-function penSelectedUuid(el) {
-	var picked = mailQuery(el, '.chatbot_configure.selected').attr('uuid') || '';
-	if (picked) { return picked; }
-	var shell = mailQuery(el, '#pen_selected_data');
-	return shell.attr('uuid') || shell.attr('data-uuid') || '';
-}
-
-// A save that changes what the room bar (or the @ roster) shows: the server
-// still applies the op, but the window can update those few nodes in place
-// instead of rendering the thread again. Models, media kinds, vision, system
-// notes and round caps change only what a later reply may do, so they need
-// neither a render nor a bar update.
-function penOpsNeedBar(ops) {
-	if (!ops || !ops.length) { return false; }
-	for (var i = 0; i < ops.length; i++) {
-		var op = ops[i] || {};
-		var scope = op.scope || '';
-		if (scope === 'tick' || scope === 'custom_tick') { return true; }
-		if (scope === 'custom' && (op.field || '') === 'name') { return true; }
-		if (scope === 'conversation') {
-			var field = op.field || '';
-			if (field === 'chatbot_conversation_name' || field === 'chatbot_topic'
-				|| field === 'pen_identity' || field === 'pen_senses') { return true; }
-		}
-	}
-	return false;
-}
-
-function penRoomFieldSave(uuid, ops, el, appSettings) {
-	if (!uuid || !ops || !ops.length) { return; }
-	var win = mailWindowFor(el);
-	var wid = (win && win.length) ? (win.attr('id') || '') : '';
-	var key = wid || 'pen-field-save';
-	var st = penFieldSaves[key] || (penFieldSaves[key] = { inflight: false, pending: [], settings: [] });
-	st.pending.push({ uuid: uuid, ops: ops, bar: penOpsNeedBar(ops) });
-	if (appSettings && appSettings.length) { st.settings = st.settings.concat(appSettings); }
-	penRoomFieldFlush(key);
-}
-function penFieldPost(incoming, done) {
-	$.ajax({
-		url: '/manager/pen/field',
-		type: 'POST',
-		dataType: 'json',
-		data: { incoming_data: JSON.stringify(incoming) },
-		success: function () { if (typeof done === 'function') { done(true); } },
-		error: function () { if (typeof done === 'function') { done(false); } }
-	});
-}
-function penRoomFieldFlush(key) {
-	var st = penFieldSaves[key];
-	if (!st || st.inflight || !st.pending.length) { return; }
-	st.inflight = true;
-	st.token = (st.token || 0) + 1;
-	var token = st.token;
-	var batches = st.pending; st.pending = [];
-	var appSettings = st.settings; st.settings = [];
-	var needBar = false;
-	var plain = [];
-	for (var i = 0; i < batches.length; i++) {
-		if (batches[i].bar) { needBar = true; }
-		plain.push({ uuid: batches[i].uuid, ops: batches[i].ops });
-	}
-	var incoming = { pen_room_ops: plain };
-	if (appSettings.length) { incoming.settings = appSettings; }
-	var landed = false;
-	var finish = function (ok) {
-		if (landed || st.token !== token) { return; }
-		landed = true;
-		st.inflight = false;
-		if (ok === false && typeof penSidebarReloadById === 'function') {
-			penSidebarReloadById(key);
-		}
-		if (ok !== false && needBar && typeof penRoomBarRefreshById === 'function') {
-			penRoomBarRefreshById(key);
-		}
-		penRoomFieldFlush(key);
-	};
-	penFieldPost(incoming, finish);
-	// The flight's done rides its success handler; if anything there throws
-	// first, the queue would wedge with every later save stuck behind it.
-	// A save is seconds at most: if this flight is still marked current long
-	// after, release it and let the pending ops ride the next flight.
-	setTimeout(function () {
-		if (st.token === token && st.inflight) { finish(); }
-	}, 20000);
-}
-
-// A conversation select posts the chosen conversation, then swaps the thread
-// and the editor in place. The sidebar never replaces the window.
-function penConversationSelect(el, uuid) {
-	if (!uuid) { return; }
-	var win = mailWindowFor(el);
-	penFieldPost({ settings: [{ setting: 'chatbot_conversation', value: uuid }] }, function (ok) {
-		if (ok === false) {
-			if (typeof penSidebarReload === 'function') { penSidebarReload(win); }
-			return;
-		}
-		if (typeof penConversationShow === 'function') { penConversationShow(win, uuid); }
-	});
-}
-
-// A delete removes the message thread, drops the conversation from the setting
-// and picks the next real conversation (or the previous one). If the deleted
-// row was not the selected one the selection stays put.
-function penConversationDelete(el, uuid) {
-	var win = mailWindowFor(el);
-	var row = $(el).closest('.chatbot_configure');
-	var current = penSelectedUuid(el);
-	var selected = current === uuid || row.hasClass('selected');
-	var isReal = function (node) { return $(node).find('.chatbot_conversation_select').length > 0; };
-	var next = $();
-	if (selected) {
-		next = row.nextAll('.chatbot_configure').filter(function () { return isReal(this); }).first();
-		if (!next.length) { next = row.prevAll('.chatbot_configure').filter(function () { return isReal(this); }).first(); }
-	}
-	var next_uuid = selected ? (next.length ? (next.attr('uuid') || '') : '') : current;
-	$.ajax({
-		url: '/manager/mail/delete_conversation',
-		type: 'POST',
-		data: { conversation_uuid: uuid },
-		success: function () {
-			var incoming = {
-				pen_room_ops: [{ uuid: uuid, ops: [{ scope: 'delete_conversation' }] }],
-				settings: [{ setting: 'chatbot_conversation', value: next_uuid }]
-			};
-			penFieldPost(incoming, function (ok) {
-				if (ok === false) {
-					if (typeof penSidebarReload === 'function') { penSidebarReload(win); }
-					return;
-				}
-				var roster_div = win.find('#pen_roster_data').first();
-				if (roster_div.length) {
-					var data = {};
-					try { data = JSON.parse(roster_div.text() || '{}') || {}; } catch (e) { data = {}; }
-					delete data[uuid];
-					roster_div.text(JSON.stringify(data));
-				}
-				row.remove();
-				if (selected && typeof penConversationShow === 'function') {
-					penConversationShow(win, next_uuid);
-				}
-				else if (typeof penSidebarReload === 'function') {
-					penSidebarReload(win);
-				}
-			});
-		}
-	});
-}
-
-$(document).on('change', '.pen_settings', function() {
-	var setting = $(this).attr('setting');
-	var value = $(this).val();
-	var uuid = $(this).closest('.chatbot_configure').attr('uuid');
-	if (!uuid || !setting) { return; }
-	penRoomFieldSave(uuid, [{ scope: 'conversation', field: setting, value: value }], this,
-		[{ setting: setting, value: value }]);
-});
-
-$(document).on('change', '.chatbot_conversation_select', function() {
-	var configure = $(this).closest('.chatbot_configure');
-	var uuid = configure.attr('uuid');
-	if (typeof penConversationSelect === 'function') { penConversationSelect(this, uuid); return; }
-	mailMaker({ settings: [{'setting': 'chatbot_conversation', value: uuid }] }, null, this);
-});
-
-$(document).on('click', '.chatbot_conversation_delete', function() {
-	var configure = $(this).closest('.chatbot_configure');
-	var uuid = configure.attr('uuid');
-	var a = $(this);
-	if (a.attr('armed') == 'yes') {
-		a.attr('armed','no');
-		var obg = a.attr('obg');
-		a.css({'background-color': obg});
-		if (typeof penConversationDelete === 'function') {
-			penConversationDelete(a, uuid);
-			return;
-		}
-		$.ajax({
-			url: '/manager/mail/delete_conversation',
-			type: 'POST',
-			data: { conversation_uuid: uuid },
-			success: function(response) {
-				penRoomFieldSave(uuid, [{ scope: 'delete_conversation' }], a);
-			}
-		});
-	}
-	else {
-		var obg = a.css('background-color');
-		a.attr('obg', obg);
-		a.css({'background-color': 'red'});
-		a.attr('armed', 'yes');
-
-		setTimeout(function() {
-			var bgcolor = a.attr('obg');
-			a.css({'background-color': bgcolor });
-			a.attr('armed', 'no');			
-		},2000);
-	}
-});
-
-
 
 $(document).on('click', '#mailbox_audio', function() {
 	var a = $(this);

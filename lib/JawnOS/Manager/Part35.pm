@@ -300,7 +300,7 @@ sub now_me($data) {
 	# next turn to that conversation rather than the saved default. Names and
 	# UUIDs stay in the same order; an empty setting leaves both empty and the
 	# deck falls back to the default conversation.
-	my $pen_settings = &subs::settings_grabber({ app => 'mail', settings => [ 'chatbot_conversations', 'chatbot_conversation' ] }) || {};
+	my $pen_settings = &subs::pen_settings() || {};
 	my $pen_conversations = eval { decode_json($pen_settings->{'chatbot_conversations'}) } || {};
 	$op_d->{'__specs'}->{'pen'}->{'room_names'} = "";
 	$op_d->{'__specs'}->{'pen'}->{'room_uuids'} = "";

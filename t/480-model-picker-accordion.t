@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/model_picker.js public/css/manager.css templates/apps/search.html.ep templates/apps/help.html.ep templates/configure/plat_setting_list.html.ep templates/mail/pen_sections.html.ep lib/JawnOS/Manager/Core1_tables_hooks.pm perl/help/topics_functions.pl perl/help/topics_features.pl
+# tests-for: public/js/manager/model_picker.js public/css/manager.css templates/apps/search.html.ep templates/apps/help.html.ep templates/configure/plat_setting_list.html.ep templates/pen/sections.html.ep lib/JawnOS/Manager/Core1_tables_hooks.pm perl/help/topics_functions.pl perl/help/topics_features.pl
 # covers: the model pickers open as a provider accordion, each provider a
 #         section listing its models, and every chooser wears the marker.
 
@@ -37,7 +37,7 @@ for my $pair (
 	[ 'templates/apps/search.html.ep', 'the Search AI picker' ],
 	[ 'templates/apps/help.html.ep', 'the Guide picker' ],
 	[ 'templates/configure/plat_setting_list.html.ep', 'the Plat role and fallback pickers' ],
-	[ 'templates/mail/pen_sections.html.ep', 'the Pen picker' ],
+	[ 'templates/pen/sections.html.ep', 'the Pen picker' ],
 ) {
 	my ($file, $what) = @{$pair};
 	my $tpl = read_file("$root/$file");

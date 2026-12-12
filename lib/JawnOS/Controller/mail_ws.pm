@@ -285,7 +285,7 @@ sub action_45571 {
 				# sidebar) turns one message into a bounded round of
 				# character turns; a conversation without participants
 				# keeps the solo Pen path below, unchanged.
-				my $room_settings = eval { &subs::settings_grabber({ app => 'mail', settings => [ 'chatbot_conversation', 'chatbot_conversations' ] }) } || {};
+				my $room_settings = eval { &subs::pen_settings() } || {};
 				my $room_conversations = eval { decode_json($room_settings->{'chatbot_conversations'} || '{}') } || {};
 				my $room_uuid = $m->{'conversation_uuid'} || $room_settings->{'chatbot_conversation'} || '';
 				my $room_conv = (ref $room_conversations eq 'HASH') ? $room_conversations->{$room_uuid} : undef;
@@ -330,7 +330,7 @@ sub action_45571 {
 				&subs::db_query('delete from mailbox where contact = ? and conversation_uuid is null', 'pen');
 				&subs::db_insert('mailbox', $mesg);
 				&subs::subprocessor(sub {
-					eval { &subs::setting_setter({ app => 'mail', setting => 'pen_active_' . $mesg->{'conversation_uuid'}, value => &subs::rightNow() }) if length($mesg->{'conversation_uuid'} || '') };
+					eval { &subs::pen_setting_set('pen_active_' . $mesg->{'conversation_uuid'}, &subs::rightNow()) } if length($mesg->{'conversation_uuid'} || '');
 					$m->{'msg_data'} = $mesg;
 					$m->{'uuid'} = $mesg->{'uuid'};
 					my ($response_text,$attachments) = &subs::pen_message($m);
@@ -355,7 +355,7 @@ sub action_45571 {
 					);
 					$mesg->{'type'} = 'message';
 					&Websocket::mail_send($mesg);
-					eval { &subs::setting_setter({ app => 'mail', setting => 'pen_active_' . $mesg->{'conversation_uuid'}, value => '' }) if length($mesg->{'conversation_uuid'} || '') };
+					eval { &subs::pen_setting_set('pen_active_' . $mesg->{'conversation_uuid'}, '') } if length($mesg->{'conversation_uuid'} || '');
 
 					&subs::db_query('delete from mailbox where contact = ? and conversation_uuid is null', 'pen');
 

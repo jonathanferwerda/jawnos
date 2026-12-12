@@ -66,35 +66,6 @@ sub mail_checker($c) {
 		$log->info('setting ' . $ps->{'setting'} . ' to ' . $ps->{'value'} );
 		&subs::setting_setter({ app => 'mail', setting => $ps->{'setting'}, value => $ps->{'value'} });
 	}
-	# A Pen sidebar edit arrives as field ops (penRoomFieldSave), merged into
-	# the current chatbot_conversations here rather than overwriting it with
-	# the sending window's snapshot: subs::pen_room_apply_ops.
-	#
-	# The read, merge and write are one critical section. The manager is
-	# pre-forked and the ops queue only serialises one browser window, so two
-	# windows (or a Pen and a Mailbox) saving at once otherwise both read the
-	# same blob and the second write drops the first window's field - the
-	# reported "I tick a character in and it reverts". A per-machine lock makes
-	# the merge atomic the way usual_task_replay does for a task list.
-	my $pen_room_ops = $incoming_data->{'pen_room_ops'};
-	if (ref $pen_room_ops eq 'ARRAY' && scalar @{$pen_room_ops}) {
-		my $pen_lock;
-		open($pen_lock, '>>', &subs::home('~/.president/.pen_room_lock'));
-		flock($pen_lock, LOCK_EX) if $pen_lock;
-		my $conversations = eval { return decode_json(&subs::setting_grabber({ app => 'mail', setting => 'chatbot_conversations' }) || '{}') } || {};
-		$conversations = {} unless ref $conversations eq 'HASH';
-		foreach my $batch (@{$pen_room_ops}) {
-			next unless ref $batch eq 'HASH' && defined $batch->{'uuid'} && !ref $batch->{'uuid'} && length $batch->{'uuid'};
-			&subs::pen_room_apply_ops($conversations, $batch->{'uuid'}, $batch->{'ops'});
-		}
-		&subs::setting_setter({ app => 'mail', setting => 'chatbot_conversations', value => encode_json($conversations) });
-		if ($pen_lock) { flock($pen_lock, LOCK_UN); close($pen_lock); }
-	}
-	# A field save that needs no window redraw sets pen_save_only: the settings
-	# and ops above are the whole job. /manager/pen/field is the only caller
-	# that asks for it, and it answers JSON rather than a window.
-	if ($c->stash('pen_save_only')) { return { ok => 1 }; }
-
 	# The Email app owns exactly one section and never shows the umbrella's
 	# conversation, its dials, its friends list or the tickets. Building all of that
 	# - the ticket scan, the social-construct walk and, above all, the conversation
@@ -192,14 +163,18 @@ sub mail_checker($c) {
 	my $list = [];
 	my $q;
 	my @selection = split '---', $settings->{'mail_list'};
-	# An app that owns one section of the mailbox (email, messages, chat, lora,
-	# pen) opens on its own section and hides the umbrella's switcher. The scope is
+	# An app that owns one section of the mailbox (email, messages, chat, lora)
+	# opens on its own section and hides the umbrella's switcher. The scope is
 	# per request, so the shared 'mail' subsection setting is left alone and the
 	# umbrella keeps working while the sections move out one at a time.
 	my @scope_sections = ($scope && $privilege ne 'guest') ? &mail_scope_sections($scope) : ();
 	unless (grep { $_ eq $settings->{'subsection'} } @scope_sections) {
 		$settings->{'subsection'} = $scope_sections[0] if @scope_sections;
 	}
+	# Pen left the umbrella for its own app; a Mailbox left on that section
+	# falls back to the first section it still carries.
+	$settings->{'subsection'} = 'sms'
+		if !@scope_sections && ($settings->{'subsection'} // '') eq 'pen';
 
 	# Chat's friends: the people the house knows (each a named person with at least
 	# one line), joined to a ticket when one is open in their name, so one row per
@@ -388,15 +363,6 @@ sub mail_checker($c) {
 			map { $picked{$_} || $gb::social_constructs->{$_}->{'def'} }
 			map { $_->{'name'} } sort { $a->{'order'} <=> $b->{'order'} } values %{$gb::social_constructs};
 	}
-	elsif ($settings->{'subsection'} eq 'pen') {
-
-	  # The window carries the thread and the sidebar shell; the room editor
-	  # (and its model catalogue) comes from /manager/pen/sidebar when the Menu
-	  # opens, so this render does not probe the providers.
-		$q = &subs::db_fresh('select * from mailbox where timestamp < ? and contact = ? and conversation_uuid = ? order by timestamp desc LIMIT 30', $timestamp, 'pen', $settings->{'chatbot_conversation'});
-		&subs::db_query('delete from mailbox where contact = ? and conversation_uuid is null', 'pen');
-		$main_title = 'Pen';
-	}
 	elsif ($settings->{'subsection'} eq 'lora') {
 		$q = &subs::db_fresh('select * from mailbox where timestamp < ? and contact = ? order by timestamp desc LIMIT 30', $timestamp, 'lora');
 		$main_title = 'LoRa';
@@ -525,7 +491,7 @@ sub mail_checker($c) {
 		}
 	}
 	my $combined_data = {
-		template => ($scope && $scope eq 'email') ? 'apps/email' : ($scope && $scope eq 'chat') ? 'apps/chat' : ($scope && $scope eq 'pen') ? 'apps/pen' : 'mail/mailbox',
+		template => ($scope && $scope eq 'email') ? 'apps/email' : ($scope && $scope eq 'chat') ? 'apps/chat' : 'mail/mailbox',
 		mail => $mails,
 		friends => $friends,
 		recent_chats => $recent_chats,
@@ -561,14 +527,6 @@ sub mail_checker($c) {
 	);
 
 	return { contents => $contents, mail => $mails };
-}
-
-# The room editor's pickers, from the shared catalogue. Kept out of the
-# window render: the sidebar asks for it only when the Menu opens, so opening
-# Pen does not probe the model providers for a panel nobody has opened.
-sub pen_sidebar_models {
-	&subs::preload('pen_model_list');
-	return &subs::pen_model_choices(&subs::ai_catalogue_available(&subs::ai_model_catalogue('chat')));
 }
 
 sub travel_nearby_items {

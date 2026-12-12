@@ -689,7 +689,7 @@ get '/teletype/pen' => sub($c) {
 	my $returner = {};
 	if (my $watch_settings = &embeddedAuthorizer($c)) {
 		my $conversation_uuid = $c->param('conversation_uuid')
-			|| &subs::setting_grabber({ app => 'mail', setting => 'chatbot_conversation' }) || '';
+			|| &subs::pen_settings()->{'chatbot_conversation'} || '';
 		&subs::db_insert('mailbox', {
 			uuid => &subs::random_string_creator(25),
 			timestamp => &subs::rightNow(),

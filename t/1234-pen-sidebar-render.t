@@ -1,4 +1,4 @@
-# tests-for: templates/mail/pen_sections.html.ep templates/mail/pen_sidebar.html.ep
+# tests-for: templates/pen/sections.html.ep templates/pen/sidebar.html.ep
 # covers:    The Pen sidebar draws the full model/room editor only for the
 #           conversation being edited; every other conversation is a compact
 #           picker row, and the editor's pickers share one hidden model
@@ -48,7 +48,7 @@ use RepoSource;
 }
 
 my $root = repo_root();
-my $template = "$root/templates/mail/pen_sections.html.ep";
+my $template = "$root/templates/pen/sections.html.ep";
 ok(-f $template, 'the Pen sidebar partial is present');
 
 my @models;
@@ -95,7 +95,7 @@ sub render_shell {
 		chatbot_conversations => encode_json($conversations),
 	};
 	my $out = Mojo::Template->new(auto_escape => 1, vars => 1, name => 'pen_sidebar')
-		->render_file("$root/templates/mail/pen_sidebar.html.ep", { settings => $settings });
+		->render_file("$root/templates/pen/sidebar.html.ep", { settings => $settings });
 	die "pen_sidebar did not render\n" if ref $out;
 	return $out;
 }

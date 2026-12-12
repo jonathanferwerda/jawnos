@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Sent.pm lib/JawnOS/Domain/People.pm lib/JawnOS/Domain/Crest.pm lib/JawnOS/Controller/mail_ws.pm lib/JawnOS/Controller/manager_misc8.pm lib/JawnOS/Routes/manager_misc8.pm lib/JawnOS/Manager/Part25.pm perl/jobs.pl templates/mail/pen_sections.html.ep templates/mail/pen_sidebar.html.ep templates/mail/message.html.ep templates/apps/pen.html.ep public/js/manager/pen.js public/js/mailbox.js public/js/manager/windows.js perl/help/topics_mail.pl
+# tests-for: lib/JawnOS/Domain/Sent.pm lib/JawnOS/Domain/People.pm lib/JawnOS/Domain/Crest.pm lib/JawnOS/Controller/mail_ws.pm lib/JawnOS/Controller/manager_pen.pm lib/JawnOS/Routes/manager_pen.pm lib/JawnOS/Manager/Part39.pm lib/JawnOS/Manager/Part25.pm perl/jobs.pl templates/pen/sections.html.ep templates/pen/sidebar.html.ep templates/pen/conversation.html.ep templates/apps/pen.html.ep public/js/manager/pen.js public/js/manager/windows.js perl/help/topics_apps.pl
 # covers:    Pen rooms. A conversation's participants (cast characters with
 #           their own model, system notes and media kinds) normalise to one
 #           shape; @Name/@all/plain addressing schedules a bounded round; a
@@ -648,9 +648,9 @@ my $room = $conversations->{'room-a'};
 		'round one, the chair, then a second round rotating from the invitee');
 	is($result->{'turns'}, 7, 'seven buffered turns in all, chair turns counted');
 	is($result->{'media_used'}, 0, 'no media under a zero cap');
-	is($SETTINGS{"mail\x1fpen_active_room-a"}, '', 'the running stamp clears at the end');
-	ok(defined $SETTINGS{"mail\x1fpen_memory_room-a"}, 'and the round folds into the room memory');
-	like(($SETTINGS{"mail\x1fpen_memory_room-a"} || ''), qr/Discuss the rota/, 'carrying the message that opened it (answers stay in the transcript recall reads)');
+	is($SETTINGS{"pen\x1fpen_active_room-a"}, '', 'the running stamp clears at the end');
+	ok(defined $SETTINGS{"pen\x1fpen_memory_room-a"}, 'and the round folds into the room memory');
+	like(($SETTINGS{"pen\x1fpen_memory_room-a"} || ''), qr/Discuss the rota/, 'carrying the message that opened it (answers stay in the transcript recall reads)');
 }
 
 # ---------------------------------------------------------------- the wiring is present
@@ -659,7 +659,7 @@ my $room = $conversations->{'room-a'};
 	like($msg_tpl, qr/face_html/, 'the pill renders the mini rig HTML from mail_sender_picture');
 	unlike($msg_tpl, qr/include 'persona\/mini'/, 'with no nested include the bare-template renderers cannot parse');
 
-	my $sections = read_file("$root/templates/mail/pen_sections.html.ep");
+	my $sections = read_file("$root/templates/pen/sections.html.ep");
 	like($sections, qr/pen_participant_model/, 'the sidebar offers each character its own model');
 	like($sections, qr/participant_presets/, 'unticked rows render from their saved presets, so edits stick');
 	like(read_file("$root/public/js/manager/pen.js"), qr/penRoomFieldSave\(uuid, ops, el\)/,
@@ -669,14 +669,15 @@ my $room = $conversations->{'room-a'};
 	like($sections, qr/\$media_listed \|\| grep/, 'unticking every media kind renders none ticked, not all');
 	like($sections, qr/data-pen-custom-name/, 'and a custom row carries the name its ops are addressed by');
 	my $mailbox_js = read_file("$root/public/js/mailbox.js");
-	like($mailbox_js, qr/function penRoomFieldSave\(uuid, ops, el, appSettings\)/,
+	like(read_file("$root/public/js/manager/pen.js"), qr/function penRoomFieldSave\(uuid, ops, el, appSettings\)/,
 		'room fields ride the same queued field saves');
-	like($mailbox_js, qr/pen_room_ops: plain/, 'and the queue sends them for mail_checker to merge');
-	my $part25 = read_file("$root/lib/JawnOS/Manager/Part25.pm");
-	like($part25, qr/pen_room_apply_ops\(\$conversations, \$batch->\{'uuid'\}, \$batch->\{'ops'\}\)/,
-		'mail_checker merges the ops into the current setting before it renders');
-	like($part25, qr/\.pen_room_lock/, 'and holds a per-machine lock across the read, merge and write');
-	like($part25, qr/flock\(\$pen_lock, LOCK_EX\)/, 'so two windows cannot lose each other\'s field to a stale blob');
+	like(read_file("$root/public/js/manager/pen.js"), qr/pen_room_ops: plain/, 'and the queue sends them for pen_room_merge_ops');
+	my $sent_pen = read_file("$root/lib/JawnOS/Domain/Sent.pm");
+	like($sent_pen, qr/sub pen_room_merge_ops/, 'the Pen store merges ops in one place');
+	like($sent_pen, qr/pen_room_apply_ops\(\$conversations, \$batch->\{'uuid'\}, \$batch->\{'ops'\}\)/,
+		'through the field apply');
+	like($sent_pen, qr/\.pen_room_lock/, 'and holds a per-machine lock across the read, merge and write');
+	like($sent_pen, qr/flock\(\$lock, LOCK_EX\)/, 'so two windows cannot lose each other\'s field to a stale blob');
 	like(read_file("$root/public/js/manager/windows.js"), qr/v\.setAttribute\('timestamp', response_timestamp\)/,
 		'and a landed refresh advances its window stamp so a stale in-flight render cannot overwrite it');
 	like(read_file("$root/public/js/manager/pen.js"), qr/pen_custom_on'\)\.prop\('checked', true\)/,
@@ -703,7 +704,7 @@ my $room = $conversations->{'room-a'};
 	like($sections, qr/pen_rounds/, 'rounds and chair controls');
 	like($sections, qr/pen_schedule/, 'and the autonomous schedule');
 	like($sections, qr/pen_media_max/, 'and the room media cap');
-	my $shell = read_file("$root/templates/mail/pen_sidebar.html.ep");
+	my $shell = read_file("$root/templates/pen/sidebar.html.ep");
 	like($shell, qr/data-pen-sidebar="1"/, 'the window carries a shell for the room editor');
 	like($shell, qr/pen_roster_data/, 'with the roster the @ autocomplete reads before the Menu opens');
 	like($shell, qr/pen_active_data/, 'and the active stamps the spinner reads');
@@ -713,14 +714,14 @@ my $room = $conversations->{'room-a'};
 	like($pen_js, qr/penMentionShow/, 'the composer autocompletes @mentions');
 	like($pen_js, qr/penSidebarLoad/, 'the Menu fetches the room editor body');
 	like($pen_js, qr{/manager/pen/sidebar}, 'from its own route');
-	like($mailbox_js, qr/penOpsNeedBar/, 'a visible field asks for an in-place bar update');
+	like($pen_js, qr/penOpsNeedBar/, 'a visible field asks for an in-place bar update');
 	like($pen_js, qr/penRoomBarRefresh/, 'which rebuilds the bar and the @ roster from the sidebar');
-	like($mailbox_js, qr/penFieldPost/, 'posting the rest through the save-only route');
-	like($mailbox_js, qr{/manager/pen/field}, 'so a model or note does not redraw the window');
-	like($mailbox_js, qr/function penConversationSelect/, 'and a conversation select swaps the thread in place');
-	like($mailbox_js, qr/function penConversationDelete/, 'a delete picks the next before it swaps');
+	like($pen_js, qr/penFieldPost/, 'posting the rest through the save-only route');
+	like($pen_js, qr{/manager/pen/field}, 'so a model or note does not redraw the window');
+	like($pen_js, qr/function penConversationSelect/, 'and a conversation select swaps the thread in place');
+	like($pen_js, qr/function penConversationDelete/, 'a delete picks the next before it swaps');
 	like($pen_js, qr/penThreadReload/, 'the thread is re-read without a window render');
-	unlike($mailbox_js, qr/penOpsNeedRefresh/, 'so no sidebar save takes a full render');
+	unlike($pen_js, qr/penOpsNeedRefresh/, 'so no sidebar save takes a full render');
 
 	my $ws = read_file("$root/lib/JawnOS/Controller/mail_ws.pm");
 	like($ws, qr/pen_room_schedule/, 'the websocket path schedules the round');
@@ -729,17 +730,20 @@ my $room = $conversations->{'room-a'};
 	like($sent_src, qr/pen_stop_/, 'the runner reads the Stop stamp between speakers');
 	like($sent_src, qr/pen_active_/, 'stamping the conversation while a round runs');
 
-	my $stop_ctl = read_file("$root/lib/JawnOS/Controller/manager_misc8.pm");
-	like($stop_ctl, qr{sub action_27646}, 'the Stop action exists');
-	my $routes = read_file("$root/lib/JawnOS/Routes/manager_misc8.pm");
-	like($routes, qr{/manager/pen/stop}, 'and its route is registered');
-	like($routes, qr{27647, 'get', '/manager/pen/sidebar'}, 'the room editor body has its own route');
-	like($routes, qr{27648, 'post', '/manager/pen/field'}, 'and a sidebar-only field save route');
-	like($stop_ctl, qr/sub action_27647/, 'the sidebar action exists');
-	like($stop_ctl, qr/render_to_string\(\s*template => 'mail\/pen_sections'/, 'and renders only the editor partial');
-	like($stop_ctl, qr/sub action_27648/, 'the field action exists');
-	like($part25, qr/pen_save_only/, 'mail_checker stops before it renders for a save-only field');
-	like($part25, qr/sub pen_sidebar_models/, 'and gathers the catalogue for the sidebar, not the window');
+	my $stop_ctl = read_file("$root/lib/JawnOS/Controller/manager_pen.pm");
+	like($stop_ctl, qr{sub action_33107}, 'the Stop action exists');
+	my $routes = read_file("$root/lib/JawnOS/Routes/manager_pen.pm");
+	like($routes, qr{33107,\s*'post',\s*'/manager/pen/stop'}, 'and its route is registered');
+	like($routes, qr{33101,\s*'get',\s*'/manager/pen/sidebar'}, 'the room editor body has its own route');
+	like($routes, qr{33103,\s*'post',\s*'/manager/pen/field'}, 'and a sidebar-only field save route');
+	like($routes, qr{33102,\s*'get',\s*'/manager/pen/thread'}, 'the thread has its own route');
+	like($routes, qr{33104,\s*'post',\s*'/manager/pen/select'}, 'a conversation select has its own route');
+	like($routes, qr{33105,\s*'post',\s*'/manager/pen/delete'}, 'and a conversation delete');
+	like($stop_ctl, qr/sub action_33101/, 'the sidebar action exists');
+	like($stop_ctl, qr/render_to_string\(\s*template => 'pen\/sections'/, 'and renders only the editor partial');
+	like($stop_ctl, qr/sub action_33103/, 'the field action exists');
+	like($sent_pen, qr/sub pen_room_merge_ops/, 'Pen stores its own conversation, not the mailbox blob');
+	like(read_file("$root/lib/JawnOS/Manager/Part39.pm"), qr/sub pen_sidebar_models/, 'and gathers the catalogue for the sidebar, not the window');
 
 	my $pen_tpl = read_file("$root/templates/apps/pen.html.ep");
 	like($pen_tpl, qr/penRoomInitialise/, 'a fresh Pen window picks up running state');
@@ -764,7 +768,7 @@ my $room = $conversations->{'room-a'};
 	my $composer = read_file("$root/templates/mail/conversation.html.ep");
 	like($composer, qr/pen_stop_button/, 'the composer carries the Stop button');
 
-	my $help = read_file("$root/perl/help/topics_mail.pl");
+	my $help = read_file("$root/perl/help/topics_apps.pl");
 	like($help, qr/\@all/, 'the Pen help topic teaches the room addressing');
 }
 

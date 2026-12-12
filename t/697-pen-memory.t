@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Sent.pm lib/JawnOS/Domain/Memory.pm perl/help/topics_mail.pl
+# tests-for: lib/JawnOS/Domain/Sent.pm lib/JawnOS/Domain/Memory.pm perl/help/topics_apps.pl
 # covers:    Pen's conversation memory. A turn reads only the tail of the
 #           mailbox thread, not the 500-row archive: the wire carries a bounded
 #           RECENT window, the EARLIER summary and a sealed per-conversation
@@ -188,7 +188,7 @@ sub call_pen {
 
 sub stored_memory {
 	my ($conv) = @_;
-	my $sealed = $SETTINGS{ "mail\x1fpen_memory_$conv" };
+	my $sealed = $SETTINGS{ "pen\x1fpen_memory_$conv" };
 	return undef unless defined $sealed;
 	my $json = $sealed;
 	$json =~ s/^SEALED://;
@@ -233,7 +233,7 @@ my $SOURCE = read_file(root() . '/lib/JawnOS/Domain/Sent.pm');
 	is($mem->{'archive'}{'last_turn'}, 1, 'one turn is folded');
 	like(join(' ', @{ $mem->{'recent'} || [] }), qr/turn 121 about Star Trek/,
 		'and the newest question is in its recent list');
-	like($SETTINGS{'mail' . "\x1f" . 'pen_memory_conv-a'}, qr/^SEALED:/,
+	like($SETTINGS{'pen' . "\x1f" . 'pen_memory_conv-a'}, qr/^SEALED:/,
 		'the memory is sealed like the message bodies');
 
 	# A second turn sees the EARLIER summary from the first.
@@ -316,7 +316,7 @@ my $SOURCE = read_file(root() . '/lib/JawnOS/Domain/Sent.pm');
 	is($CAPTURED_MODEL, 'vision-model', 'and the visual assistant answers it');
 	ok(@{$ws}, 'the answer reaches the tab');
 	is(scalar @{ $MAILBOX{'conv-a'} || [] }, $before, 'the image turn writes no mailbox row');
-	ok(!exists $SETTINGS{'mail' . "\x1f" . 'pen_memory_conv-a_reply'},
+	ok(!exists $SETTINGS{'pen' . "\x1f" . 'pen_memory_conv-a_reply'},
 		'and folds nothing into a conversation memory');
 }
 
@@ -344,7 +344,7 @@ my $SOURCE = read_file(root() . '/lib/JawnOS/Domain/Sent.pm');
 
 # ---------------------------------------------------------------- the help topic
 {
-	my $help = read_file(root() . '/perl/help/topics_mail.pl');
+	my $help = read_file(root() . '/perl/help/topics_apps.pl');
 	like($help, qr/recalls the line instead of resending the whole thread/,
 		'the Pen topic says it recalls a line without resending the thread');
 	like($help, qr/remembers the current subject/, 'and names the current subject');

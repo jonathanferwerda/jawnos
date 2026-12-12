@@ -325,12 +325,11 @@ sub ai_extract_generation_action {
 # ---- Pen conversation memory --------------------------------------------
 # The Pen keeps the same compact memory the Guide does. The mailbox rows are
 # the archive; this little setting is the prompt's view of them. It lives as
-# the `mail` setting `pen_memory_<conversation>` beside the `chatbot_*`
-# settings, because the conversation it describes is a mail setting too, and it
-# is sealed with the same note cipher as the message bodies it summarises: a
-# settings row must not be the one place a conversation sits in the clear. The
-# T-Deck Pen target passes the conversation uuid, so the desktop and the wrist
-# share one memory for a thread.
+# the `pen` setting `pen_memory_<conversation>` beside the conversation blob,
+# and it is sealed with the same note cipher as the message bodies it
+# summarises: a settings row must not be the one place a conversation sits in
+# the clear. The T-Deck Pen target passes the conversation uuid, so the desktop
+# and the wrist share one memory for a thread.
 #
 # These are lexical adapters, not package subs: pen_message is their only
 # caller, so they need no entry in the domain loader's name map.
@@ -352,7 +351,7 @@ my $_pen_memory_load = sub {
 	my $memory = &subs::memory_new('pen', $key, &subs::rightNow());
 	return $memory unless length $key;
 	$suds ||= &subs::suds_grabber();
-	my $raw = eval { &subs::setting_grabber({ app => 'mail', setting => $PEN_MEMORY_PREFIX . $key }) };
+	my $raw = eval { &subs::pen_setting_get($PEN_MEMORY_PREFIX . $key) };
 	my $json = (defined $raw && length $raw) ? eval { &subs::note_decrypter($suds, $raw) } : undef;
 	my $stored = (defined $json && length $json) ? eval { decode_json $json } : undef;
 	$memory = $stored if ref $stored eq 'HASH';
@@ -372,11 +371,7 @@ my $_pen_memory_save = sub {
 	};
 	return 0 unless defined $sealed && length $sealed;
 	return eval {
-		&subs::setting_setter({
-			app => 'mail',
-			setting => $PEN_MEMORY_PREFIX . $key,
-			value => $sealed,
-		});
+		&subs::pen_setting_set($PEN_MEMORY_PREFIX . $key, $sealed);
 		1;
 	} ? 1 : 0;
 };
@@ -564,6 +559,83 @@ sub pen_room_participants {
 		};
 	}
 	return \@out;
+}
+
+# ---- Pen settings ----------------------------------------------------------
+# Pen owns its conversations under app 'pen', not the mailbox app. The first
+# read seeds that store from the old `mail` rows (the conversation blob, the
+# selected conversation and the room memory) so an upgrade keeps every room.
+# The shared assistant role - the model, its fallback and the solo notes - stays
+# in `mail`, where Configure -> Plat and the other assistant surfaces read it.
+sub pen_setting_get {
+	my ($setting) = @_;
+	return undef unless defined $setting && length $setting;
+	return eval { &subs::setting_grabber({ app => 'pen', setting => $setting }) };
+}
+
+sub pen_setting_set {
+	my ($setting, $value) = @_;
+	return 0 unless defined $setting && length $setting;
+	return eval { &subs::setting_setter({ app => 'pen', setting => $setting, value => $value }); 1 } ? 1 : 0;
+}
+
+my $PEN_SETTINGS_SEEDED = 0;
+sub pen_settings {
+	my $pen = eval { &subs::settings_grabber({ app => 'pen' }) } || {};
+	unless ($PEN_SETTINGS_SEEDED || exists $pen->{'chatbot_conversations'}) {
+		my $mail = eval { &subs::settings_grabber({ app => 'mail', settings => [ 'chatbot_conversations', 'chatbot_conversation' ] }) } || {};
+		foreach my $setting (qw(chatbot_conversations chatbot_conversation)) {
+			next unless defined $mail->{$setting};
+			&pen_setting_set($setting, $mail->{$setting});
+			$pen->{$setting} = $mail->{$setting};
+		}
+		unless (defined $pen->{'chatbot_conversations'}) {
+			$pen->{'chatbot_conversations'} = '{}';
+			&pen_setting_set('chatbot_conversations', '{}');
+		}
+		# The room and character memories are sealed settings beside the blob;
+		# copy them too, but leave the ephemeral active/stop stamps behind.
+		my $rows = eval { &subs::db_raw("select setting, value from settings where app = 'mail' and setting like 'pen_%'") } || [];
+		foreach my $row ( @{$rows} ) {
+			my $setting = $row->{'setting'} // '';
+			next unless $setting =~ /\Apen_/;
+			next if $setting =~ /\Apen_(?:active|stop)_/;
+			next if exists $pen->{$setting};
+			&pen_setting_set($setting, $row->{'value'});
+			$pen->{$setting} = $row->{'value'};
+		}
+		$PEN_SETTINGS_SEEDED = 1;
+	}
+	# The shared assistant role still lives in `mail`; offer it beside the Pen
+	# conversation state so a template can read one hash.
+	my $role = eval { &subs::settings_grabber({ app => 'mail', settings => [ 'chatbot_model', 'chatbot_model_fallback', 'chatbot_system_message' ] }) } || {};
+	foreach my $key ( keys %{$role} ) {
+		$pen->{$key} = $role->{$key} unless defined $pen->{$key} && length $pen->{$key};
+	}
+	return $pen;
+}
+
+# Merge one Pen field-op batch into the current conversation store. The read,
+# merge and write are one critical section: the manager is pre-forked, so two
+# windows saving at once would otherwise drop each other's field. Shared by the
+# Pen field route and the room's own writes.
+sub pen_room_merge_ops {
+	my ($batches) = @_;
+	return 0 unless ref $batches eq 'ARRAY' && scalar @{$batches};
+	my $lock;
+	open($lock, '>>', &subs::home('~/.president/.pen_room_lock'));
+	flock($lock, LOCK_EX) if $lock;
+	my $settings = &pen_settings();
+	my $conversations = eval { decode_json($settings->{'chatbot_conversations'} || '{}') } || {};
+	$conversations = {} unless ref $conversations eq 'HASH';
+	foreach my $batch ( @{$batches} ) {
+		next unless ref $batch eq 'HASH' && defined $batch->{'uuid'} && !ref $batch->{'uuid'} && length $batch->{'uuid'};
+		&pen_room_apply_ops($conversations, $batch->{'uuid'}, $batch->{'ops'});
+	}
+	&pen_setting_set('chatbot_conversations', encode_json($conversations));
+	flock($lock, LOCK_UN) if $lock;
+	close($lock) if $lock;
+	return 1;
 }
 
 # ---- Pen room senses -------------------------------------------------------
@@ -1110,7 +1182,7 @@ my $_pen_char_memory_load = sub {
 	$character = (defined $character && !ref $character) ? "$character" : '';
 	return [] unless length $character;
 	$suds ||= eval { &subs::suds_grabber() };
-	my $raw = eval { &subs::setting_grabber({ app => 'mail', setting => 'pen_char_memory_' . $character }) };
+	my $raw = eval { &subs::pen_setting_get('pen_char_memory_' . $character) };
 	my $json = (defined $raw && length $raw && defined $suds) ? eval { &subs::note_decrypter($suds, $raw) } : undef;
 	my $list = (defined $json && length $json) ? eval { decode_json $json } : undef;
 	return [] unless ref $list eq 'ARRAY';
@@ -1139,7 +1211,7 @@ sub pen_char_memory_note {
 	splice(@{$list}, 0, scalar(@{$list}) - $PEN_CHAR_MEMORY_CAP) if scalar @{$list} > $PEN_CHAR_MEMORY_CAP;
 	my $sealed = eval { &subs::note_encrypter($suds, encode_json($list)) };
 	return 0 unless defined $sealed && length $sealed;
-	return eval { &subs::setting_setter({ app => 'mail', setting => 'pen_char_memory_' . $character, value => $sealed }); 1 } ? 1 : 0;
+	return eval { &subs::pen_setting_set('pen_char_memory_' . $character, $sealed); 1 } ? 1 : 0;
 }
 
 sub pen_char_memory_block {
@@ -1161,7 +1233,10 @@ sub pen_message {
 	my $data = shift;
 	my $msg = $data->{'msg'};
 	my $msg_data = $data->{'msg_data'};
-	my $settings = &subs::settings_grabber({ app => 'mail', settings => [ 'cloudflare_account', 'cloudflare_token', 'ollama_key', 'visual_assistant', 'chatbot_conversation', 'chatbot_conversations', 'chatbot_model', 'chatbot_model_fallback', 'chatbot_system_message' ] });
+	my $settings = &subs::settings_grabber({ app => 'mail', settings => [ 'cloudflare_account', 'cloudflare_token', 'ollama_key', 'visual_assistant', 'chatbot_model', 'chatbot_model_fallback', 'chatbot_system_message' ] });
+	my $pen_store = &subs::pen_settings();
+	$settings->{'chatbot_conversation'} = $pen_store->{'chatbot_conversation'};
+	$settings->{'chatbot_conversations'} = $pen_store->{'chatbot_conversations'};
 	my $conversations = eval { return decode_json $settings->{'chatbot_conversations'} } || {};
 	my $mail_contact = $data->{'mail_contact'};
 	my $conversation_uuid = $data->{'conversation_uuid'} || $settings->{'chatbot_conversation'};
@@ -1784,7 +1859,7 @@ sub pen_room_run {
 		return [ @{ $participants }[$start .. $#{$participants}], @{ $participants }[0 .. $start - 1] ];
 	};
 
-	eval { &subs::setting_setter({ app => 'mail', setting => 'pen_active_' . $uuid, value => &subs::rightNow() }) };
+	eval { &subs::pen_setting_set('pen_active_' . $uuid, &subs::rightNow()) };
 	my @queue = grep { ref $_ eq 'HASH' } @{ (ref $opts->{'targets'} eq 'ARRAY') ? $opts->{'targets'} : [] };
 	my @replies;
 	my $media_used = 0;
@@ -1792,7 +1867,7 @@ sub pen_room_run {
 	my $round = 0;
 	my $chair_pending = 0;
 	while (scalar @queue && $budget > 0) {
-		my $stop_stamp = eval { &subs::setting_grabber({ app => 'mail', setting => 'pen_stop_' . $uuid }) };
+		my $stop_stamp = eval { &subs::pen_setting_get('pen_stop_' . $uuid) };
 		if (defined $stop_stamp && !ref $stop_stamp && "$stop_stamp" =~ /\A\d+\z/ && $stop_stamp > $start_stamp) {
 			$stopped = 1;
 			last;
@@ -1984,7 +2059,7 @@ sub pen_room_run {
 		# the next round; a closed topic (the `last` above) does not run it.
 		unshift @queue, $sense_target if $sense_target;
 	}
-	eval { &subs::setting_setter({ app => 'mail', setting => 'pen_active_' . $uuid, value => '' }) };
+	eval { &subs::pen_setting_set('pen_active_' . $uuid, '') };
 	if (scalar @replies) {
 		my $answer = join "\n", map { ($_->{'speaker'}->{'name'} || 'Pen') . ': ' . $_->{'text'} } @replies;
 		$answer = substr($answer, 0, 2000) if length($answer) > 2000;
@@ -2001,7 +2076,7 @@ sub pen_room_kick {
 	my ($uuid) = @_;
 	$uuid = (defined $uuid && !ref $uuid) ? "$uuid" : '';
 	return 0 unless length $uuid;
-	my $settings = eval { &subs::settings_grabber({ app => 'mail', settings => [ 'chatbot_conversations' ] }) } || {};
+	my $settings = eval { &subs::pen_settings() } || {};
 	my $conversations = eval { decode_json($settings->{'chatbot_conversations'} || '{}') } || {};
 	my $conv = (ref $conversations eq 'HASH') ? $conversations->{$uuid} : undef;
 	return 0 unless ref $conv eq 'HASH';
@@ -2056,7 +2131,7 @@ sub pen_room_kick {
 # and not already running speaks once. The last-run stamp is set before the
 # kick, so a slow round cannot double-fire on the next tick.
 sub pen_room_tick {
-	my $settings = eval { &subs::settings_grabber({ app => 'mail', settings => [ 'chatbot_conversations' ] }) } || {};
+	my $settings = eval { &subs::pen_settings() } || {};
 	my $conversations = eval { decode_json($settings->{'chatbot_conversations'} || '{}') } || {};
 	return 0 unless ref $conversations eq 'HASH';
 	my $now = eval { &subs::rightNow() } || 0;
@@ -2067,12 +2142,12 @@ sub pen_room_tick {
 		next unless ref $conv eq 'HASH';
 		my $minutes = &pen_room_schedule_minutes($conv);
 		next unless $minutes > 0;
-		my $last = eval { &subs::setting_grabber({ app => 'mail', setting => 'pen_room_last_' . $uuid }) };
+		my $last = eval { &subs::pen_setting_get('pen_room_last_' . $uuid) };
 		$last = 0 unless defined $last && !ref $last && "$last" =~ /\A\d+\z/;
 		next if $last && ($now - $last) < $minutes * 60000;
-		my $active = eval { &subs::setting_grabber({ app => 'mail', setting => 'pen_active_' . $uuid }) };
+		my $active = eval { &subs::pen_setting_get('pen_active_' . $uuid) };
 		next if defined $active && !ref $active && "$active" =~ /\A\d+\z/ && ($now - $active) < 180000 && ($now - $active) >= 0;
-		eval { &subs::setting_setter({ app => 'mail', setting => 'pen_room_last_' . $uuid, value => $now }) };
+		eval { &subs::pen_setting_set('pen_room_last_' . $uuid, $now) };
 		$kicked++ if eval { &pen_room_kick($uuid) };
 	}
 	return $kicked;

@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Sent.pm lib/JawnOS/Controller/mail_ws.pm templates/mail/pen_sections.html.ep templates/mail/pen_sidebar.html.ep templates/apps/pen.html.ep public/js/manager/pen.js lib/JawnOS/Domain/Loader.pm
+# tests-for: lib/JawnOS/Domain/Sent.pm lib/JawnOS/Controller/mail_ws.pm templates/pen/sections.html.ep templates/pen/sidebar.html.ep templates/apps/pen.html.ep public/js/manager/pen.js lib/JawnOS/Domain/Loader.pm
 # covers:    Pen room senses. The three read-only senses (Coding agent, semantic
 #           index, code index) are available when configured and on unless a
 #           room lists otherwise in pen_senses; a leading @Name schedules one
@@ -230,7 +230,7 @@ my $SENSES = [
 	is($inserted[0]{'person'}, 'coding', 'from the coding sense');
 	is($inserted[0]{'subject'}, 'Coding agent', 'wearing its name');
 	like($inserted[0]{'body'}, qr/coding answered: how does the rota work\?/, 'with its answer as the body');
-	is($settings{"mail\x1fpen_active_room-sense"}, '', 'the running stamp clears');
+	is($settings{"pen\x1fpen_active_room-sense"}, '', 'the running stamp clears');
 
 	# An unavailable sense still answers: with its reason, not the cast.
 	@inserted = ();
@@ -336,11 +336,11 @@ my $SENSES = [
 	like(read_file("$root/lib/JawnOS/Controller/mail_ws.pm"), qr/senses => \$room_senses/,
 		'and passes them to the runner');
 
-	my $sections = read_file("$root/templates/mail/pen_sections.html.ep");
+	my $sections = read_file("$root/templates/pen/sections.html.ep");
 	like($sections, qr/pen_sense/, 'the sidebar has a sense control');
 	like($sections, qr/pen_room_senses/, 'and asks which senses are available');
 	like($sections, qr/'Senses'/, 'under a Senses label');
-	my $shell = read_file("$root/templates/mail/pen_sidebar.html.ep");
+	my $shell = read_file("$root/templates/pen/sidebar.html.ep");
 	like($shell, qr/sense => \$_->\{'key'\}/, 'the shell roster carries the enabled senses for @ autocomplete');
 	like($sections, qr/setting="pen_coding_source"/, 'the sidebar has a coding thread source picker');
 

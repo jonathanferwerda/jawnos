@@ -39,7 +39,7 @@ my $bar  = index($tpl, 'id="pen_room_bar"');
 ok($gate >= 0 && $bar > $gate, 'the bar is gated on the room having participants (no bar for solo Pen)');
 
 # and it sits above the shared conversation include
-my $conversation = index($tpl, "include 'mail/conversation'");
+my $conversation = index($tpl, "include 'pen/conversation'");
 ok($bar >= 0 && $conversation > $bar, 'the bar is rendered above the conversation thread');
 
 # ---------------------------------------------------------------- flex layout
@@ -77,11 +77,11 @@ unlike($tpl, qr/section="dial"/, 'the leftover disabled Dial marker is gone');
 unlike($tpl, qr/disabled>Dial</, 'and the dead Dial button with it');
 like($tpl, qr/if \(\$privilege eq 'citizen'\) \{ %>\s*<div id="mail_sidebar"/s,
 	'only a citizen gets the sidebar');
-like($tpl, qr/include 'mail\/pen_sidebar'/, 'and with it the shell the Menu fills with the room setup');
+like($tpl, qr/include 'pen\/sidebar'/, 'and with it the shell the Menu fills with the room setup');
 
 # ---------------------------------------------------------------- solo path preserved
 like($tpl, qr/section="pen"/, 'the hidden Pen section marker stays');
-like($tpl, qr/include 'mail\/conversation'/, 'and the shared conversation include');
+like($tpl, qr/include 'pen\/conversation'/, 'and the Pen conversation include');
 like($tpl, qr/penRoomInitialise/, 'and the initialise hook stays');
 
 done_testing();

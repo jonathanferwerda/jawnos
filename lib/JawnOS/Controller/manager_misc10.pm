@@ -459,19 +459,6 @@ sub action_31150 {
 	$c->render(json => { ok => 1, text => $res->{'translation'}, to => $to });
 }
 
-# GET /manager/pen
-sub action_31162 {
-	my $c = shift;
-	# The Pen app: the assistant conversations, the last section out of the
-	# mailbox umbrella. Same shared render, scoped to the pen group, so its
-	# sidebar carries only the conversation picker and no switcher.
-	$c->stash('mail_scope' => 'pen');
-	my $timestamp = $c->param('timestamp');
-	my $contents = &mail_checker($c)->{'contents'};
-	my $website = &Manager::window_maker({ user_agent => $c->param('user_agent'), app => 'pen', contents => $contents }, $timestamp);
-	$c->render(text => $website);
-}
-
 # The apps a person may put a plate on: the house's own app list, not every string
 # that ever appeared in a settings row. A display name is offered once.
 # GET /manager/apps/search

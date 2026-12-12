@@ -23,7 +23,6 @@ sub routes {
 	[31111, 'post', '/manager/junderground/leave', 'action_31111'],
 	[31119, 'post', '/manager/junderground/friend', 'action_31119'],
 	[31150, 'post', '/manager/junderground/translate', 'action_31150'],
-	[31162, 'get', '/manager/pen', 'action_31162'],
 	[32799, 'get', '/manager/apps/search', 'action_32799'],
 	[32830, 'get', '/manager/home_plates', 'action_32830'],
 	[34484, 'get', '/manager/handbook', 'action_34484'],

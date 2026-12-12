@@ -1,9 +1,9 @@
 <%# The Pen's room editor: the conversation picker and the selected room's
     model, notes and roster, plus the shared model catalogue those pickers
-    read. The shell (mail/pen_sidebar) is what a window carries at first; this
-    body is fetched from /manager/pen/sidebar when the Menu opens. Shared
-    between the Pen app and the Mailbox umbrella, like chat_sections. Expects:
-    settings (the app's 'mail' row), chatbot_models (pen_sidebar_models). %>
+    read. The shell (pen/sidebar) is what a window carries at first; this body
+    is fetched from /manager/pen/sidebar when the Menu opens. Expects: settings
+    (the app's 'pen' row plus the assistant role defaults), chatbot_models
+    (pen_sidebar_models). %>
 <% use Mojo::JSON qw/decode_json encode_json/; %>
 <% no warnings 'uninitialized'; %>
 % my $conversations = eval { return decode_json $settings->{'chatbot_conversations'} } || {};

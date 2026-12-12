@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Sent.pm lib/JawnOS/Manager/Part25.pm templates/mail/pen_sections.html.ep
+# tests-for: lib/JawnOS/Domain/Sent.pm lib/JawnOS/Manager/Part39.pm templates/pen/sections.html.ep
 # covers:    Pen's model picker - the shared chat catalogue flattened to one row
 #            per reachable model (bare Ollama, @cf/..., @device/model and
 #            provider:model), deduped by value, with a readable label; the Pen
@@ -63,14 +63,14 @@ is_deeply(&subs::pen_model_choices([]), [], 'an empty catalogue is an empty pick
 
 # The Pen section asks the shared catalogue rather than probing Ollama and
 # Cloudflare itself.
-my $part = read_file(repo_root() . '/lib/JawnOS/Manager/Part25.pm');
+my $part = read_file(repo_root() . '/lib/JawnOS/Manager/Part39.pm');
 like($part, qr/pen_model_choices\(&subs::ai_catalogue_available\(&subs::ai_model_catalogue\('chat'\)\)\)/, 'the Pen section offers the reachable chat catalogue');
 unlike($part, qr/\$chatbot_models\s*=\s*&subs::pen_model_list\(\)/, 'the Pen section no longer hand-builds the list');
 
 # The picker template reads the shape the helper produces: the value is the
 # row's model, the label its short name (the provider is the group header), and
 # each guard keeps a row missing either from warning or vanishing.
-my $tpl = read_file(repo_root() . '/templates/mail/pen_sections.html.ep');
+my $tpl = read_file(repo_root() . '/templates/pen/sections.html.ep');
 like($tpl, qr/my \$mid = \$cm->\{'model'\} \/\/ ''/, 'the option value is the row model');
 like($tpl, qr/<%= \$cm->\{'short'\} \|\| \$cm->\{'name'\}/, 'the option label is the row short name');
 like($tpl, qr/<optgroup label=/, 'the rows are grouped under their provider');

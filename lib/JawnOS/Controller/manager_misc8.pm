@@ -878,7 +878,7 @@ sub action_27643 {
 	$name = substr($name, 0, 48);
 	$name = 'Search conversation' unless length $name;
 	$name = 'Search: ' . $name if $name ne 'Search conversation';
-	my $settings = &subs::settings_grabber({ app => 'mail', settings => [ 'chatbot_conversations' ] });
+	my $settings = &subs::pen_settings();
 	my $conversations = eval { decode_json $settings->{'chatbot_conversations'} } || {};
 	$conversations->{$uuid} = {
 		uuid => $uuid,
@@ -887,8 +887,8 @@ sub action_27643 {
 		system_message => '',
 		server_time => &subs::rightNow(),
 	};
-	&subs::setting_setter({ app => 'mail', setting => 'chatbot_conversations', value => encode_json($conversations) });
-	&subs::setting_setter({ app => 'mail', setting => 'chatbot_conversation', value => $uuid });
+	&subs::pen_setting_set('chatbot_conversations', encode_json($conversations));
+	&subs::pen_setting_set('chatbot_conversation', $uuid);
 
 	# The Pen reads its history from the mailbox, oldest first by the timestamp
 	# each turn carries, and the assistant's rows are the ones the Pen wrote.
@@ -913,87 +913,6 @@ sub action_27643 {
 		});
 	}
 	$c->render(json => { ok => 1, uuid => $uuid, name => $name });
-}
-
-# POST /manager/pen/ask
-# One request to the Pen, answered here rather than filed as a conversation
-# turn: the same chatbot role and system the Pen uses, called synchronously so a
-# voice turn can read the answer. No model set answers an error rather than an
-# empty poem.
-sub action_27644 {
-	my $c = shift;
-	my $prompt = $c->param('prompt') // '';
-	$prompt =~ s/^\s+|\s+$//g;
-	return $c->render(json => { ok => 0, error => 'Tell me what to ask Pen.' })
-		unless length $prompt;
-	my $model = &subs::setting_grabber({ app => 'mail', setting => 'chatbot_model' })
-		|| &subs::setting_grabber({ app => 'mail', setting => 'help_assistant' });
-	unless (defined $model && length $model) {
-		$c->render(json => { ok => 0, error => 'No Pen model is set (Configure -> Plat).' });
-		return;
-	}
-	my $fallback = &subs::setting_grabber({ app => 'mail', setting => 'chatbot_model_fallback' })
-		|| &subs::setting_grabber({ app => 'mail', setting => 'help_assistant_fallback' });
-	my $system = 'You are Pen, the house\'s general chat inside JawnOS. Answer the request directly in plain text. '
-		. 'No preamble and no markdown.';
-	my $messages = [
-		{ role => 'system', content => $system },
-		{ role => 'user', content => $prompt },
-	];
-	my $thinking = &subs::ai_role_thinking_effective('chatbot_model');
-	my ($text, $err) = &subs::ai_chat_with_fallback($model, $fallback, $messages, $thinking, 'chatbot_model');
-	unless (defined $text && length $text) {
-		$c->render(json => { ok => 0, error => ($err || 'Pen did not answer.') });
-		return;
-	}
-	$c->render(json => { ok => 1, answer => $text, model => $model });
-}
-
-# POST /manager/pen/stop
-# Stop a Pen room round that is still taking its turns: the round loop in
-# mail_ws reads this stamp between speakers and takes no further turns once
-# it is newer than the message that started the round. The running stamp is
-# cleared with it, so the conversation list stops spinning at once.
-sub action_27646 {
-	my $c = shift;
-	my $uuid = $c->param('conversation_uuid') // '';
-	$uuid =~ s/^\s+|\s+$//g;
-	unless ($uuid =~ /\A[A-Za-z0-9_-]{1,80}\z/) {
-		return $c->render(json => { ok => 0, error => 'No conversation named.' });
-	}
-	my $stamp = &subs::rightNow();
-	&subs::setting_setter({ app => 'mail', setting => 'pen_stop_' . $uuid, value => $stamp });
-	&subs::setting_setter({ app => 'mail', setting => 'pen_active_' . $uuid, value => '' });
-	$c->render(json => { ok => 1, stopped => $stamp + 0 });
-}
-
-# GET /manager/pen/sidebar
-# The room editor body, fetched the first time the Menu opens. The window
-# itself carries only the shell (roster/active data), so opening Pen does not
-# build the conversation list, the model catalogue and the cast tables.
-sub action_27647 {
-	my $c = shift;
-	return $c->render(status => 403, text => '') unless $c->session('privilege') eq 'citizen';
-	my $settings = &subs::settings_grabber({ app => 'mail' });
-	my $html = $c->render_to_string(
-		template => 'mail/pen_sections',
-		settings => $settings,
-		chatbot_models => &pen_sidebar_models(),
-	);
-	$c->render(text => $html);
-}
-
-# POST /manager/pen/field
-# A sidebar edit that does not change anything the window shows (a model, a
-# media kind, notes) saves here: mail_checker applies the settings and ops and
-# stops before it renders, so the window is not rebuilt for a field it does
-# not display.
-sub action_27648 {
-	my $c = shift;
-	return $c->render(json => { ok => 0, error => 'citizen only' }) unless $c->session('privilege') eq 'citizen';
-	$c->stash('pen_save_only' => 1);
-	&mail_checker($c);
-	$c->render(json => { ok => 1 });
 }
 
 1;

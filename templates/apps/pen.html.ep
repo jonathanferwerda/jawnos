@@ -80,12 +80,12 @@
 	<% } %>
 	<%# a visitor has no sidebar, so never render the thread hidden waiting for it %>
 	<% $incoming_data->{'sidebar'} = 0 if $privilege ne 'citizen'; %>
-	<%= include 'mail/conversation', mail => $mail, incoming_data => $incoming_data, chat_ui => 0 %>
+	<%= include 'pen/conversation', mail => $mail, incoming_data => $incoming_data, me => $me %>
 	<%# only a citizen edits the room; the visitor branch used to carry a dead
 	    disabled "Dial" button left over from the mailbox %>
 	<% if ($privilege eq 'citizen') { %>
 		<div id="mail_sidebar" class="theme_surface" style="width:100%;height:100%;<% if ($incoming_data->{'sidebar'} != 1) { %>display:none;<% } %>background-color:<%= $config->{$device}->{'mail_sidebar_container'}->{'background_colour'} || 'var(--panel)' %>;border:solid;border-radius:20px;border-width:3px;overflow:scroll;">
-			<%= include 'mail/pen_sidebar', settings => $settings %>
+			<%= include 'pen/sidebar', settings => $settings %>
 		</div>
 	<% } %>
 </div>

@@ -772,7 +772,6 @@ sub mail_scope_sections($scope) {
 	my %groups = (
 		email => [qw/email/],
 		chat  => [qw/sms dial list tickets rooms lora/],
-		pen   => [qw/pen/],
 	);
 	return @{ $groups{$scope} || [$scope] };
 }
