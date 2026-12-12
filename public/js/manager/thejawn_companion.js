@@ -359,7 +359,7 @@ var THEJAWN_CHASE_RAPID = 0.5;        /* px/ms counts as a chase */
 var THEJAWN_CHASE_FULL_MS = 1500;     /* rapid movement over him to fill */
 var THEJAWN_CHASE_COOL = 0.2;         /* heat lost per ms when not rapid */
 var THEJAWN_HIDE_PEEK_MS = 900;       /* hidden this long, then a peek */
-var THEJAWN_PEEK_PATIENCE_MS = 5000;  /* an ignored peek goes home after this */
+var THEJAWN_PEEK_PATIENCE_MS = 5000;  /* after the pointer next moves, go home */
 var THEJAWN_RETURN_MS = 1600;         /* the slow way back */
 var THEJAWN_PEEK_FRACTION = 0.3;      /* how much of him peeks out */
 
@@ -576,6 +576,15 @@ function thejawnCompanionChaseStep(state, sample, o) {
 	else { heat -= dt * cool; }
 	heat = thejawnNumClamp(heat, 0, full);
 	return { heat: heat, at: now, hide: heat >= full };
+}
+
+/* A peek's return waits for a real pointer move: a still pointer can hold him
+   at the corner as long as it likes. The first move arms the patience timer
+   once; later movement does not restart it. Pure, so t/777 drives every case. */
+function thejawnCompanionPeekWait(prev, moved, patience) {
+	var state = prev || {};
+	if (state.moved || !moved) { return { moved: !!state.moved, wait: 0 }; }
+	return { moved: true, wait: Math.max(0, thejawnCompanionNum(patience, THEJAWN_PEEK_PATIENCE_MS)) };
 }
 
 /* The next corner to peek from: any of the four but the one he just used. */
@@ -2029,6 +2038,9 @@ var thejawnCompanionHideState = '';
 var thejawnCompanionHideCorner = -1;
 var thejawnCompanionHideTimer = null;
 var thejawnCompanionReturnTimer = null;
+/* A peek holds until the pointer actually moves again; then its patience
+   timer starts once and carries him home. */
+var thejawnCompanionPeekMoved = false;
 
 function thejawnCompanionViewport() {
 	var view = thejawnCompanionVisualViewport();
@@ -2407,6 +2419,7 @@ function thejawnCompanionHideNow() {
 	if (!el.length || !el[0] || el[0].style.display === 'none') { return false; }
 	thejawnCompanionHideClearTimers();
 	thejawnCompanionChaseReset();
+	thejawnCompanionPeekMoved = false;
 	thejawnCompanionAnnoyStart = 0;
 	thejawnCompanionAnnoyStage = '';
 	thejawnCompanionAnnoyLeftAt = 0;
@@ -2451,13 +2464,27 @@ function thejawnCompanionPeek(el) {
 	thejawnCompanionPlaceExact(el, off);
 	if (el[0].offsetWidth !== undefined) { void el[0].offsetWidth; }
 	thejawnCompanionHideState = 'peek';
+	thejawnCompanionPeekMoved = false;
 	el.addClass('thejawn_companion_moving');
 	thejawnCompanionPlaceExact(el, peek);
 	thejawnCompanionSetFaceMood(el, 'annoyed');
+}
+
+/* Any real pointer move while he peeks starts the patience timer once; a still
+   pointer leaves him at the corner indefinitely, and a rapid move over him is
+   still free to fill the chase meter and send him back into hiding. */
+function thejawnCompanionPeekArm(el) {
+	if (thejawnCompanionHideState !== 'peek') { return false; }
+	var step = thejawnCompanionPeekWait({ moved: thejawnCompanionPeekMoved }, true,
+		THEJAWN_PEEK_PATIENCE_MS);
+	thejawnCompanionPeekMoved = step.moved;
+	if (!step.wait) { return false; }
+	if (!el || !el.length) { el = thejawnCompanionEl(); }
 	thejawnCompanionHideTimer = setTimeout(function () {
 		thejawnCompanionHideTimer = null;
 		if (thejawnCompanionHideState === 'peek') { thejawnCompanionReturnHomeSlow(el); }
-	}, THEJAWN_PEEK_PATIENCE_MS);
+	}, step.wait);
+	return true;
 }
 
 /* The coast is clear: let him walk his usual spot back under him over a slow
@@ -2469,6 +2496,7 @@ function thejawnCompanionReturnHomeSlow(el) {
 	thejawnCompanionChaseReset();
 	thejawnCompanionHideState = 'returning';
 	thejawnCompanionHideCorner = -1;
+	thejawnCompanionPeekMoved = false;
 	thejawnCompanionHovering = false;
 	thejawnCompanionSetFaceAct('');
 	thejawnCompanionSetFaceMood(el, thejawnCompanionHomeMood);
@@ -2491,6 +2519,7 @@ function thejawnCompanionHideCancel(el) {
 	thejawnCompanionHideClearTimers();
 	thejawnCompanionHideState = '';
 	thejawnCompanionHideCorner = -1;
+	thejawnCompanionPeekMoved = false;
 	thejawnCompanionChaseReset();
 	if (!el || !el.length) { el = thejawnCompanionEl(); }
 	if (el.length) {
@@ -2645,6 +2674,8 @@ function thejawnCompanionChaseSample(e) {
 	}
 	if (el.hasClass('thejawn_companion_dragging')) { thejawnCompanionChaseReset(); return; }
 	if (thejawnCompanionHideState === 'hidden') { thejawnCompanionChaseReset(); return; }
+	/* A peek's return waits for a real move; this is that move. */
+	if (thejawnCompanionHideState === 'peek') { thejawnCompanionPeekArm(el); }
 	var rect = el[0].getBoundingClientRect ? el[0].getBoundingClientRect() : null;
 	if (!rect) { return; }
 	var onBubble = !!(e && e.target && typeof $ !== 'undefined'
@@ -2672,6 +2703,7 @@ function thejawnCompanionSet(on) {
 		thejawnCompanionHideClearTimers();
 		thejawnCompanionHideState = '';
 		thejawnCompanionHideCorner = -1;
+		thejawnCompanionPeekMoved = false;
 		thejawnCompanionChaseReset();
 		el.removeClass('thejawn_companion_returning');
 		thejawnCompanionHovering = false;
@@ -2698,6 +2730,7 @@ function thejawnCompanionSet(on) {
 		thejawnCompanionHideClearTimers();
 		thejawnCompanionHideState = '';
 		thejawnCompanionHideCorner = -1;
+		thejawnCompanionPeekMoved = false;
 		thejawnCompanionChaseReset();
 		el.removeClass('thejawn_companion_moving thejawn_companion_returning');
 		thejawnCompanionHovering = false;

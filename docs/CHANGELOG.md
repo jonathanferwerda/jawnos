@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5614 - desktop companion: a peek holds until the pointer moves, then walks home
 - v0.1.5613 - Padlock: retry the computer's fingerprint five more times
 - v0.1.5612 - MSE tick log names readyState, paused, rate, anchored and held
 - v0.1.5611 - desktop companion: a rapid chase hides him, peeks a corner, and walks him home

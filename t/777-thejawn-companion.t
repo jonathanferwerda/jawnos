@@ -137,6 +137,14 @@ like($companion, qr/^function thejawnCompanionCornerSpot\s*\(/m, 'a corner spot 
 like($companion, qr/^function thejawnCompanionHideNow\s*\(/m, 'a full chase meter hides him off the glass');
 like($companion, qr/^function thejawnCompanionPeek\s*\(/m, 'and he peeks back out from a corner');
 like($companion, qr/^function thejawnCompanionReturnHomeSlow\s*\(/m, 'an ignored peek walks him home slowly');
+like($companion, qr/^function thejawnCompanionPeekWait\s*\(/m, 'the peek waits for a real pointer move');
+like($companion, qr/^function thejawnCompanionPeekArm\s*\(/m, 'a pointer move arms the peek return');
+my ($peek_fn) = $companion =~ /(function thejawnCompanionPeek\b.*?\n\})/s;
+my ($peek_arm_fn) = $companion =~ /(function thejawnCompanionPeekArm\b.*?\n\})/s;
+ok(defined $peek_fn && defined $peek_arm_fn, 'the peek and its arm are readable');
+like($peek_fn // '', qr/thejawnCompanionPeekMoved = false/, 'a fresh peek starts with no pointer move');
+unlike($peek_fn // '', qr/setTimeout/, 'the peek starts no return before the pointer moves');
+like($peek_arm_fn // '', qr/thejawnCompanionPeekWait\(/, 'arming reads the movement gate');
 like($companion, qr/THEJAWN_PEEK_FRACTION/, 'only a corner of him peeks back');
 like($companion, qr/thejawnCompanionChaseSample\(e\)/, 'pointer movement feeds the chase meter');
 like($companion, qr/thejawnCompanionHideState === 'peek'/, 'a hover on the peek sends him back into hiding');
@@ -522,6 +530,17 @@ var chaseFirst = sandbox.thejawnCompanionChaseStep({ heat: 0, at: 0 }, { now: 99
 check(chaseFirst.heat === 0, 'the first sample starts the clock instead of filling the meter');
 check(sandbox.thejawnCompanionChaseStep({ heat: 999, at: 1000 }, { now: 1100, speed: 1, over: true }, { full: 200 }).heat === 200,
 	'the meter is capped at full');
+/* a peek waits for the pointer to actually move before its return starts */
+var peekWait = sandbox.thejawnCompanionPeekWait({ moved: false }, false, 5000);
+check(peekWait.moved === false && peekWait.wait === 0, 'a still pointer holds the peek open');
+peekWait = sandbox.thejawnCompanionPeekWait({ moved: false }, true, 5000);
+check(peekWait.moved === true && peekWait.wait === 5000, 'the first real move arms the return patience');
+peekWait = sandbox.thejawnCompanionPeekWait({ moved: true }, true, 5000);
+check(peekWait.moved === true && peekWait.wait === 0, 'later movement does not restart the patience');
+peekWait = sandbox.thejawnCompanionPeekWait(null, true, 1234);
+check(peekWait.moved === true && peekWait.wait === 1234, 'the first move from no state arms it');
+peekWait = sandbox.thejawnCompanionPeekWait({ moved: true }, false, 5000);
+check(peekWait.moved === true && peekWait.wait === 0, 'once armed, a still pointer does not re-arm it');
 /* a corner is never reused for the next peek */
 for (var pc = 0; pc < 40; pc++) {
 	var pickedCorner = sandbox.thejawnCompanionPeekCorner(2, 4, pc / 40);
