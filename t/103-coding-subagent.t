@@ -144,6 +144,17 @@ ok(!&subs::coding_child_allowed('agent'), 'a child may not start another child')
 	is(&subs::coding_batch_bounce({ action => 'grep', pattern => 'x' }, 1, 0, 0), '',
 		'a child grep does not bounce: it cannot batch alone');
 
+	like(&subs::coding_locate_bounce({ action => 'grep', pattern => 'x', path => 'lib' }, 0, 0),
+		qr/before grepping for where something lives/, 'a first single grep bounces to locate/semantic');
+	is(&subs::coding_locate_bounce({ action => 'grep', pattern => 'x' }, 1, 0), '',
+		'no second locate bounce in one run');
+	is(&subs::coding_locate_bounce({ action => 'grep', pattern => 'x' }, 0, 1), '',
+		'no locate bounce once locate/semantic has run');
+	is(&subs::coding_locate_bounce({ action => 'read', path => 'a.pl' }, 0, 0), '',
+		'a first read does not bounce');
+	is(&subs::coding_locate_bounce({ actions => [ { action => 'grep', pattern => 'x' } ] }, 0, 0), '',
+		'a batched grep does not bounce');
+
 	is(&subs::coding_run_calls('not-a-run'), 0, 'no banked calls for an id that is not a run');
 	is(&subs::coding_run_calls(undef), 0, 'no banked calls without a run id');
 	like(source('lib/JawnOS/Domain/Coding.pm'), qr/coding_calls/, 'the view and the push frame carry the banked call count');
@@ -365,6 +376,21 @@ sub run_fake_job {
 	like($state->{'steps'}[0]{'observation'}, qr/^\[1\/2\] read a\.pl\nok/, 'the first batch step carries its [1/N] label');
 	like($state->{'steps'}[1]{'observation'}, qr/^\[2\/2\] grep lib\nok/, 'the second batch step carries its label');
 	is_deeply($executed, [ 'read', 'grep', 'done' ], 'both batch items execute in the one turn');
+	ok($job->{'done'} && !$job->{'error'}, 'the Minion job is finished');
+}
+
+# A first single grep bounces to locate/semantic once; the run then proceeds.
+{
+	my ($state, $job, $calls, $executed) = run_fake_job(sub {
+		my $n = shift;
+		return ('{"action":"grep","pattern":"needle","path":"lib"}', undef) if $n == 1;
+		return ('{"actions":[{"action":"semantic","query":"where the needle lives"},{"action":"grep","pattern":"needle","path":"lib"}]}', undef) if $n == 2;
+		return ('{"action":"done","text":"located"}', undef);
+	});
+	is($calls, 3, 'the bounced grep, the batch and done take three calls');
+	like($state->{'steps'}[0]{'observation'}, qr/^refused: before grepping/, 'the first single grep bounces');
+	is($state->{'steps'}[1]{'action'}{'action'}, 'semantic', 'the batch answers semantic first');
+	is_deeply($executed, [ 'semantic', 'grep', 'done' ], 'the bounced grep never executes; the batched one does');
 	ok($job->{'done'} && !$job->{'error'}, 'the Minion job is finished');
 }
 

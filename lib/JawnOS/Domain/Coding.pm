@@ -722,6 +722,23 @@ sub coding_batch_bounce {
 		: "refused: that read can batch. Send ONE actions-batch - {\"actions\":[{...},{...}]} with up to $coding_batch_max read-only actions (list, read, grep, git, tests_for, locate, help, semantic) for every independent read you need next, and the answers come back together labelled [1/N]. Do not spend a turn per read. If this turn truly needs only this one read, send it alone again and it will run.";
 }
 
+# Whether a first single grep bounces once, unexecuted, until the run has
+# used locate or semantic: grep is the reliable literal search, but as a
+# first move it spends turns rediscovering what where.pl (by name, route or
+# file) and the code index (by plain words) answer directly - the coding
+# agent used locate about 0-1 times per run across the edit probes while
+# grep ran 22-100. One bounce per run, none once locate/semantic has run
+# (alone or in a batch); a grep for a literal the indexes cannot know
+# resends alone and executes. Parent only: a child may not locate or
+# semantic. $bounced/$seen are the loop's flags; '' means run it.
+sub coding_locate_bounce {
+	my ($action, $bounced, $seen) = @_;
+	return '' if $bounced || $seen;
+	return '' unless ref $action eq 'HASH' && !defined $action->{'actions'};
+	return '' unless ($action->{'action'} // '') eq 'grep';
+	return 'refused: before grepping for where something lives, use locate (scripts/where.pl) for a name, route or file, or semantic for a plain-words description - they answer in one step what grep takes several to find. Grep is for a literal, a string or a comment the indexes do not know. If this grep is for such a literal, send it alone again and it will run.';
+}
+
 # One line naming what a batch item asked for, capped, for its [i/n] header.
 sub coding_batch_label {
 	my ($action) = @_;
@@ -2249,6 +2266,7 @@ sub coding_run_job {
 		my $master = $ENV{JAWNOS_MASTER_PID} || 0;
 		my $tries = 0;
 		my ($batch_bounced, $batch_seen) = (0, 0);
+		my ($locate_bounced, $locate_seen) = (0, 0);
 		# The live answer is for the wait, not for the record: each turn starts
 		# it empty, the sink below rewrites `current` while the model writes, and
 		# the step that follows replaces it.
@@ -2497,11 +2515,17 @@ sub coding_run_job {
 					}
 					$obs = &coding_batch_combine(\@items);
 					$batch_seen = 1 if @{$batch_list} >= 2;
+					$locate_seen = 1 if grep { ($_->{'action'} // '') eq 'locate' || ($_->{'action'} // '') eq 'semantic' } @{$batch_list};
 				}
 			}
 			else {
-				my $bounce = &coding_batch_bounce($action, 0, $batch_bounced, $batch_seen);
-				if (length $bounce) {
+				my $lbounce = &coding_locate_bounce($action, $locate_bounced, $locate_seen);
+				my $bounce = length $lbounce ? '' : &coding_batch_bounce($action, 0, $batch_bounced, $batch_seen);
+				if (length $lbounce) {
+					$locate_bounced = 1;
+					$obs = $lbounce;
+				}
+				elsif (length $bounce) {
 					$batch_bounced = 1;
 					$obs = $bounce;
 				}
@@ -2532,7 +2556,8 @@ sub coding_run_job {
 						last;
 					}
 				}
-				if (!length $bounce) {
+				if (!length $lbounce && !length $bounce) {
+					$locate_seen = 1 if ($action->{'action'} // '') eq 'locate' || ($action->{'action'} // '') eq 'semantic';
 					$obs = &Manager::coding_execute(undef, $action, \%touched);
 				}
 			}
