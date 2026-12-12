@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5583 - Steps: the person owns the readings, a walk is a session
 - v0.1.5581 - measure the coding search modes per run: mode snapshot, tool mix, audit script
 - v0.1.5580 - Coding agent: framed thinking and subagents, and a run index
 - v0.1.5579 - Health: promote a custom symptom after three uses

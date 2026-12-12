@@ -427,16 +427,27 @@ CREATE TABLE IF NOT EXISTS appointments_daily (
 	last_ts VARCHAR(25)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx1_appointments_daily on appointments_daily (day, app, type);
--- The steps view answers "how many steps on average do I record a day" from the
--- health readings an app logs in appointments.measures (a JSON list; a reading
--- carries steps and its own timestamp or ts, falling back to the row's
--- timestamp). appointments_daily cannot sum a measure, and the typed engine
--- cannot sum JSON, so this view is the typed source: one row per house-zone day,
--- the summed readings and how many contributed. It is a view, not a table, so
--- there is nothing to refresh or sync, and its day is the same local day the
--- rollup's $ROW_DAY uses. Implausible instants (before 2000 or after 2100) are
--- left out so one bad row cannot skew the mean; a row whose measures is not
--- JSON is skipped by json_valid, never parsed.
+-- The steps views answer "how many steps did I take" from the health readings
+-- an app logs in appointments.measures (a JSON list; a reading carries steps and
+-- its own timestamp or ts, falling back to the row's timestamp). appointments_daily
+-- cannot sum a measure, and the typed engine cannot sum JSON, so these views are
+-- the typed sources. They are views, not tables, so there is nothing to refresh
+-- or sync.
+--
+-- The PERSON owns the readings, not an app: `steps_daily` is the whole person's
+-- day, one row per house-zone day with the summed readings and how many
+-- contributed, and it includes walking around the house. Its day is the same
+-- local day the rollup's $ROW_DAY uses.
+--
+-- A walk or a drive is an ACTIVITY SESSION, a time window (a pos='action' row
+-- with a start and a stop), not the owner of a reading. `steps_in_session` tags
+-- each reading with the action session that encloses its instant, and
+-- `steps_per_session` is the per-session rollup. A reading inside an overlap
+-- belongs to the session with the LATEST start, so it appears once.
+--
+-- Implausible instants (before 2000 or after 2100) are left out so one bad row
+-- cannot skew a mean; a row whose measures is not JSON is skipped by json_valid,
+-- never parsed. Only a reading carrying $.steps contributes to any of these.
 CREATE VIEW IF NOT EXISTS steps_daily AS
 SELECT date(cast(coalesce(json_extract(j.value, '$.timestamp'), json_extract(j.value, '$.ts'), a.timestamp) as integer) / 1000, 'unixepoch', 'localtime') AS day,
 	sum(cast(json_extract(j.value, '$.steps') as integer)) AS steps,
@@ -447,6 +458,56 @@ WHERE a.measures is not null and length(a.measures) > 2 and json_valid(a.measure
 	and cast(coalesce(json_extract(j.value, '$.timestamp'), json_extract(j.value, '$.ts'), a.timestamp) as integer) between 946684800000 and 4102444800000
 	and json_extract(j.value, '$.steps') is not null
 GROUP BY day;
+-- One row per step reading, tagged with the action session whose window encloses
+-- its instant. `owner_app` is the app that logged the reading; `session_app` and
+-- `session_uuid` identify the walk/drive session, and are null when no session
+-- encloses the reading. The correlated pick of w.rowid takes the session with the
+-- latest start (rowid breaks a tie), so overlapping sessions never duplicate a
+-- reading. A pos='idea' row is not a session; only pos='action' wins.
+CREATE VIEW IF NOT EXISTS steps_in_session AS
+SELECT r.ts AS ts,
+	r.steps AS steps,
+	r.owner_app AS owner_app,
+	w.app AS session_app,
+	w.uuid AS session_uuid,
+	cast(w.timestamp as integer) AS session_start,
+	cast(w.stop_timestamp as integer) AS session_stop,
+	date(cast(w.timestamp as integer) / 1000, 'unixepoch', 'localtime') AS session_day
+FROM (
+	SELECT cast(coalesce(json_extract(j.value, '$.timestamp'), json_extract(j.value, '$.ts'), s.timestamp) as integer) AS ts,
+		cast(json_extract(j.value, '$.steps') as integer) AS steps,
+		s.app AS owner_app,
+		s.rowid AS reading_rowid
+	FROM appointments s, json_each(s.measures) j
+	WHERE s.measures is not null and length(s.measures) > 2 and json_valid(s.measures)
+		and cast(coalesce(json_extract(j.value, '$.timestamp'), json_extract(j.value, '$.ts'), s.timestamp) as integer) between 946684800000 and 4102444800000
+		and json_extract(j.value, '$.steps') is not null
+) r
+LEFT JOIN appointments w ON w.rowid = (
+	SELECT w2.rowid FROM appointments w2
+	WHERE w2.pos = 'action'
+		and w2.rowid != r.reading_rowid
+		and cast(w2.timestamp as integer) > 0
+		and cast(w2.stop_timestamp as integer) >= cast(w2.timestamp as integer)
+		and r.ts between cast(w2.timestamp as integer) and cast(w2.stop_timestamp as integer)
+	ORDER BY cast(w2.timestamp as integer) desc, w2.rowid desc
+	LIMIT 1
+);
+-- The per-session rollup: one row per action session that encloses at least one
+-- step reading, with the session's own start and stop, the house-zone day of the
+-- start, the summed steps and how many readings contributed. A session with no
+-- step reading has no row.
+CREATE VIEW IF NOT EXISTS steps_per_session AS
+SELECT session_app AS session_app,
+	session_uuid AS session_uuid,
+	session_start AS session_start,
+	session_stop AS session_stop,
+	session_day AS session_day,
+	sum(steps) AS steps,
+	count(*) AS readings
+FROM steps_in_session
+WHERE session_uuid is not null
+GROUP BY session_uuid, session_app, session_start, session_stop, session_day;
 -- The time-of-day rollup answers "what time do I usually start dinner/lunch":
 -- one row per app and kind, where kind is all, weekday or weekend. avg_start_min
 -- is the mean local house-zone start minute of day (0..1439, rounded) over the

@@ -751,10 +751,17 @@ sub update_database($data) {
 			last_ts VARCHAR(25)
 		)',
 		'create unique index if not exists idx1_appointments_daily on appointments_daily (day, app, type)',
-		# The steps view (database/schema.sql, DataCatalog/DataQuery): the daily
-		# sum of the steps a health reading logs in appointments.measures. A view,
-		# not a table, so nothing is refreshed or synced; the same statement lives
-		# in database/schema.sql and t/1253 answers a steps question through it.
+		# The steps views (database/schema.sql, DataCatalog/DataQuery): the daily
+		# sum of the steps a health reading logs in appointments.measures (the
+		# whole person, house walking included), the reading tagged with its
+		# enclosing action session, and the per-session rollup. These are views,
+		# not tables, so nothing is refreshed or synced. Drop and recreate them in
+		# dependency order so an existing database gets the new shape; the same
+		# statements live in database/schema.sql and t/1253 answers a walk's steps
+		# through them.
+		'drop view if exists steps_per_session',
+		'drop view if exists steps_in_session',
+		'drop view if exists steps_daily',
 		q{create view if not exists steps_daily AS
 SELECT date(cast(coalesce(json_extract(j.value, '$.timestamp'), json_extract(j.value, '$.ts'), a.timestamp) as integer) / 1000, 'unixepoch', 'localtime') AS day,
 	sum(cast(json_extract(j.value, '$.steps') as integer)) AS steps,
@@ -765,6 +772,46 @@ WHERE a.measures is not null and length(a.measures) > 2 and json_valid(a.measure
 	and cast(coalesce(json_extract(j.value, '$.timestamp'), json_extract(j.value, '$.ts'), a.timestamp) as integer) between 946684800000 and 4102444800000
 	and json_extract(j.value, '$.steps') is not null
 GROUP BY day},
+		q{create view if not exists steps_in_session AS
+SELECT r.ts AS ts,
+	r.steps AS steps,
+	r.owner_app AS owner_app,
+	w.app AS session_app,
+	w.uuid AS session_uuid,
+	cast(w.timestamp as integer) AS session_start,
+	cast(w.stop_timestamp as integer) AS session_stop,
+	date(cast(w.timestamp as integer) / 1000, 'unixepoch', 'localtime') AS session_day
+FROM (
+	SELECT cast(coalesce(json_extract(j.value, '$.timestamp'), json_extract(j.value, '$.ts'), s.timestamp) as integer) AS ts,
+		cast(json_extract(j.value, '$.steps') as integer) AS steps,
+		s.app AS owner_app,
+		s.rowid AS reading_rowid
+	FROM appointments s, json_each(s.measures) j
+	WHERE s.measures is not null and length(s.measures) > 2 and json_valid(s.measures)
+		and cast(coalesce(json_extract(j.value, '$.timestamp'), json_extract(j.value, '$.ts'), s.timestamp) as integer) between 946684800000 and 4102444800000
+		and json_extract(j.value, '$.steps') is not null
+) r
+LEFT JOIN appointments w ON w.rowid = (
+	SELECT w2.rowid FROM appointments w2
+	WHERE w2.pos = 'action'
+		and w2.rowid != r.reading_rowid
+		and cast(w2.timestamp as integer) > 0
+		and cast(w2.stop_timestamp as integer) >= cast(w2.timestamp as integer)
+		and r.ts between cast(w2.timestamp as integer) and cast(w2.stop_timestamp as integer)
+	ORDER BY cast(w2.timestamp as integer) desc, w2.rowid desc
+	LIMIT 1
+)},
+		q{create view if not exists steps_per_session AS
+SELECT session_app AS session_app,
+	session_uuid AS session_uuid,
+	session_start AS session_start,
+	session_stop AS session_stop,
+	session_day AS session_day,
+	sum(steps) AS steps,
+	count(*) AS readings
+FROM steps_in_session
+WHERE session_uuid is not null
+GROUP BY session_uuid, session_app, session_start, session_stop, session_day},
 		# The time-of-day rollup (lib/JawnOS/Domain/Rollup.pm): one row per app and
 		# kind (all/weekday/weekend), the rounded local start minute over the
 		# plausible past starts. `if not exists` keeps it a no-op on a database

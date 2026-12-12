@@ -9,8 +9,11 @@ package subs;
 # interpolates a caller's table name into SQL. Every name is first looked up in
 # the set read from sqlite_master; only that verified spelling reaches a PRAGMA.
 # A view is catalogued beside the tables because the typed read engine may read
-# one: `steps_daily` (database/schema.sql) is the daily sum of the steps logged
-# inside appointments.measures, which no column sum can express.
+# one: `steps_daily` (database/schema.sql) is the whole person's daily sum of the
+# steps logged inside appointments.measures, house walking included, which no
+# column sum can express. `steps_in_session` tags each reading with the walk or
+# drive session (an action window) that encloses it, and `steps_per_session` is
+# the per-session rollup a "steps during my walk" question reads.
 #
 # PRAGMA metadata is cheap - no table scan - and is cached per table for the life
 # of the process. The live schema is the source of truth: `database/schema.sql`
@@ -58,7 +61,7 @@ my %DATA_CATALOG_SYNONYM = (
 	measure      => [qw(appointments warehouse model option subcategory)],
 	weight       => [qw(appointments warehouse)],
 	walk         => [qw(appointments continent)],
-	steps        => [qw(steps_daily appointments usage_sessions)],
+	steps        => [qw(steps_daily steps_per_session steps_in_session appointments usage_sessions)],
 	sleep        => [qw(appointments)],
 	note         => [qw(notes mailbox)],
 	task         => [qw(appointments notes)],

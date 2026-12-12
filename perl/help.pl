@@ -2437,6 +2437,25 @@ my %DATA_PLAN_ANALYTICAL = map { $_ => 1 } qw(
 	mean per each every
 );
 
+# The activity words a person uses for a session, mapped to the SESSION app. A
+# walk or a drive is an appointments row with pos='action', a start and a stop;
+# the step readings inside that window are the session's steps. The reading's own
+# app is its owner, never the activity.
+my %DATA_PLAN_SESSION_WORD = (
+	walk  => 'walk',  walks  => 'walk',  walking => 'walk',  walked => 'walk',
+	drive => 'driving', drives => 'driving', driving => 'driving',
+	drove => 'driving', driven => 'driving',
+);
+
+# Words that name a period rather than an activity, so "steps during the day"
+# and "steps per week" stay the daily total instead of becoming an unknown
+# activity. A session word above always wins.
+my %DATA_PLAN_STEPS_TIME = map { $_ => 1 } qw(
+	day days week weeks month months year years weekend weekends weekdays
+	morning mornings afternoon afternoons evening evenings night nights
+	today yesterday tomorrow
+);
+
 # A write intent is never planned: the Guide's own verbs own those, and a plan
 # would be the wrong shape. Whole words and the same simple inflections the
 # learned fast path recognises.
@@ -2973,20 +2992,81 @@ sub _data_plan_duration {
 	return \%plan;
 }
 
-# A steps question reads the `steps_daily` view (database/schema.sql): the health
-# readings inside appointments.measures are JSON, so no column sum can total
-# them, while the view already sums one house-zone day per row. An average word
-# ("on average", "a day", "per day") asks for the mean of a day's total; a count
-# word asks for the period's total. The view is the catalog's spelling: without
-# it (an older install that has not run the migration) nothing is planned and the
-# model or the typed engine's own refusal takes the turn. `from`/`to` are the
-# period's bounds, or empty for a question that names no period.
+# The session a steps question names: (app, unknown). `app` is the SESSION app
+# when the question says "during/on my walk" or "per walk"; `unknown` is 1 when
+# it names an activity the house records no session for ("during my swim"), or
+# two different ones, so the caller refuses rather than counting the whole day's
+# readings as if they were the activity. A bare "I walked" names no session
+# phrase and stays the daily total.
+sub _data_plan_steps_session {
+	my ($text) = @_;
+	my (%found, $unknown);
+	# "<prep> [my/our/the/a] <word>": during my walk, on a drive, in the walk.
+	while ($text =~ /(?<![a-z0-9])(?:during|on|in|from|for|across|around)\s+(?:(my|our|your|the|a|an)\s+)?([a-z][a-z0-9_-]{1,})(?![a-z0-9])/g) {
+		my ($det, $word) = ($1, $2);
+		next if $DATA_PLAN_STOP{$word} || $DATA_PLAN_ANALYTICAL{$word};
+		my $app = $DATA_PLAN_SESSION_WORD{$word};
+		if (defined $app) {
+			$found{$app} = 1;
+			next;
+		}
+		# Only a possessive names an activity ("during my swim"); "during the
+		# day" is a period and stays the daily total.
+		next if $DATA_PLAN_STEPS_TIME{$word};
+		$unknown = 1 if defined $det && $det =~ /^(?:my|our|your)$/;
+	}
+	# "per walk", "each drive", "every walk": a per-session rate. "a day" and
+	# "a week" are periods, and an article before an unknown noun is not enough
+	# to call it an activity, so only a known session word counts there.
+	while ($text =~ /(?<![a-z0-9])(per|each|every|a|an)\s+([a-z][a-z0-9_-]{1,})(?![a-z0-9])/g) {
+		my ($quant, $word) = ($1, $2);
+		next if $DATA_PLAN_STOP{$word} || $DATA_PLAN_ANALYTICAL{$word};
+		my $app = $DATA_PLAN_SESSION_WORD{$word};
+		if (defined $app) {
+			$found{$app} = 1;
+			next;
+		}
+		next if $quant =~ /^(?:a|an)$/;
+		next if $DATA_PLAN_STEPS_TIME{$word};
+		$unknown = 1 unless %found;
+	}
+	my @apps = sort keys %found;
+	return (undef, 1) if @apps > 1;
+	return ($apps[0], 0) if @apps == 1;
+	return (undef, 1) if $unknown;
+	return (undef, 0);
+}
+
+# A steps question reads the person's step readings. The PERSON owns the
+# readings; a walk or a drive is an ACTIVITY SESSION (appointments pos='action'
+# with a stop), a time window, not the owner. "steps during my walk" therefore
+# reads the `steps_per_session` view (database/schema.sql), which groups the
+# readings inside a walk session, while "steps today" reads `steps_daily`, the
+# whole person's day with walking around the house included. The activity word
+# resolves to the SESSION app, never to the reading's own app. An average word
+# ("on average", "a day", "per day") asks for the mean of a day's or a session's
+# total; a count word asks for the period's total. The views are the catalog's
+# spelling: without them (an older install that has not run the migration)
+# nothing is planned and the model or the typed engine's own refusal takes the
+# turn. `from`/`to` are the period's bounds, or empty for a question that names
+# no period.
 sub _data_plan_steps {
 	my ($text, $from, $to) = @_;
 	return undef unless defined $text && length $text;
 	return undef unless $text =~ /(?<![a-z0-9])steps?(?![a-z0-9])/;
-	my $cols = _data_plan_columns('steps_daily');
-	return undef unless $cols->{'day'} && $cols->{'steps'};
+
+	my ($session_app, $unknown_activity) = _data_plan_steps_session($text);
+	return undef if $unknown_activity;
+	my $table = defined $session_app ? 'steps_per_session' : 'steps_daily';
+	my $cols = _data_plan_columns($table);
+	if (defined $session_app) {
+		return undef unless $cols->{'steps'} && $cols->{'session_app'}
+			&& $cols->{'session_day'};
+	}
+	else {
+		return undef unless $cols->{'day'} && $cols->{'steps'};
+	}
+
 	my $average = $text =~ /(?<![a-z0-9])(?:average|avg|mean)(?:d|s)?(?![a-z0-9])/
 		|| $text =~ /(?<![a-z0-9])(?:a|per|each|every)\s+day(?![a-z0-9])/
 		|| $text =~ /(?<![a-z0-9])daily(?![a-z0-9])/;
@@ -2996,24 +3076,31 @@ sub _data_plan_steps {
 	# A bare "how many steps ..." with no period may be a how-to question
 	# ("how many steps are in this process"), not a step count. A total therefore
 	# needs a named period; an average word is unambiguous and may cover every
-	# recorded day.
+	# recorded day or session.
 	return undef if $metric eq 'sum'
 		&& !(defined $from && defined $to && length "$from" && length "$to");
 	my %plan = (
-		table  => 'steps_daily',
+		table  => $table,
 		metric => $metric,
 		column => 'steps',
 	);
+	$plan{'filters'} = [ { column => 'session_app', op => '=', value => $session_app } ]
+		if defined $session_app;
 	# The view's day column is a date, not an instant: a running period's exact
 	# millisecond bounds become the house-zone date they fall on, as the daily
-	# duration read does.
+	# duration read does. A session question applies the period to the session's
+	# own start day, consistently with the daily read.
 	if (defined $from && defined $to && !ref $from && !ref $to
 		&& length "$from" && length "$to") {
 		my $day_from = ($from =~ /^\d{10,}$/) ? _data_plan_date($from) : $from;
 		my $day_to   = ($to   =~ /^\d{10,}$/) ? _data_plan_date($to)   : $to;
 		$day_from = $from unless defined $day_from;
 		$day_to = $to unless defined $day_to;
-		$plan{'range'} = { column => 'day', from => "$day_from", to => "$day_to" };
+		$plan{'range'} = {
+			column => defined $session_app ? 'session_day' : 'day',
+			from   => "$day_from",
+			to     => "$day_to",
+		};
 	}
 	return \%plan;
 }

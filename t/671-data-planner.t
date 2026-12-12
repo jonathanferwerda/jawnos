@@ -8,8 +8,10 @@
 #           unclear or tied entity, a question with no period or two periods,
 #           and a duration question whose rollup is absent. A steps question
 #           reads schema.sql's steps_daily view (an average of a day's summed
-#           readings, or a period's total) and is never planned when the view is
-#           absent. The act controller
+#           readings, or a period's total) for the whole person, and
+#           steps_per_session filtered by the session app when it names an
+#           activity ("on my walk", "per walk"); an unknown activity is refused.
+#           Neither view is invented when absent. The act controller
 #           answers a confident plan with the `data` action and writes one
 #           surface act / path data turn; a low-confidence result still reaches
 #           the model.
@@ -72,6 +74,14 @@ my %CATALOG_TABLE = (
 		name => 'steps_daily',
 		columns => [ { name => 'day' }, { name => 'steps' }, { name => 'readings' }, { name => 'last_ts' } ],
 	},
+	steps_per_session => {
+		name => 'steps_per_session',
+		columns => [
+			{ name => 'session_app' }, { name => 'session_uuid' },
+			{ name => 'session_start' }, { name => 'session_stop' },
+			{ name => 'session_day' }, { name => 'steps' }, { name => 'readings' },
+		],
+	},
 );
 
 # The duration branch now runs its own query and says the span, so the stub in
@@ -127,7 +137,7 @@ sub plan {
 	local *subs::data_catalog_table = sub {
 		my ($table) = @_;
 		return undef if !$DAILY_PRESENT && $table eq 'appointments_daily';
-		return undef if !$STEPS_PRESENT && $table eq 'steps_daily';
+		return undef if !$STEPS_PRESENT && ($table eq 'steps_daily' || $table eq 'steps_per_session');
 		my $spec = $CATALOG_TABLE{$table} or return undef;
 		return $spec;
 	};
@@ -348,6 +358,59 @@ is(plan('how much time laundry this week'), undef,
 }
 is(plan('how many steps are in this process'), undef,
 	'a bare how-many-steps question with no period is not read as a step count');
+
+# ---- a walk or drive is a session, not the reading owner -------------------
+# The person owns the readings; a walk is a time window. "steps on my walk" reads
+# the per-session rollup filtered by the SESSION app, while "steps today" still
+# reads the whole-person daily total (house walking included).
+{
+	my $got = plan('average steps per walk');
+	ok($got, 'an average per walk gets a plan');
+	is($got->{'confidence'}, 0.9, 'the session rollup is a clear source');
+	my $p = $got->{'plan'} || {};
+	is($p->{'table'}, 'steps_per_session', 'the walk question reads the session rollup');
+	is($p->{'metric'}, 'avg', 'the metric is avg');
+	is($p->{'column'}, 'steps', 'the column is steps');
+	is_deeply($p->{'filters'}, [ { column => 'session_app', op => '=', value => 'walk' } ],
+		'the activity resolves to the session app, never the reading owner');
+	ok(!$p->{'range'}, 'a question naming no period averages every walk');
+}
+{
+	my $got = plan('how many steps on my walk yesterday');
+	ok($got, 'a period walk count plans');
+	my $p = $got->{'plan'} || {};
+	is($p->{'table'}, 'steps_per_session', 'it still reads the session rollup');
+	is($p->{'metric'}, 'sum', 'a count word asks the total');
+	is_deeply($p->{'filters'}, [ { column => 'session_app', op => '=', value => 'walk' } ],
+		'and filters walk sessions');
+	is_deeply($p->{'range'}, { column => 'session_day', from => '2026-12-05', to => '2026-12-06' },
+		'yesterday applies to the session start day');
+}
+{
+	my $got = plan('how many steps during my drive last week');
+	ok($got, 'a drive count plans');
+	my $p = $got->{'plan'} || {};
+	is($p->{'table'}, 'steps_per_session', 'a drive reads the session rollup too');
+	is_deeply($p->{'filters'}, [ { column => 'session_app', op => '=', value => 'driving' } ],
+		'drive resolves to the driving session app');
+	is_deeply($p->{'range'}, { column => 'session_day', from => '2026-11-23', to => '2026-11-30' },
+		'last week applies to the session start day');
+}
+{
+	my $got = plan('how many steps did I take today');
+	ok($got, 'a daily steps count still plans');
+	is($got->{'plan'}{'table'}, 'steps_daily',
+		'a question naming no activity reads the whole person\'s day');
+	ok(!$got->{'plan'}{'filters'}, 'with no session filter');
+}
+is(plan('how many steps during my swim last week'), undef,
+	'an unknown activity is refused rather than widened into every reading');
+{
+	$STEPS_PRESENT = 0;
+	is(plan('average steps per walk'), undef,
+		'without the session rollup the walk question is not planned');
+	$STEPS_PRESENT = 1;
+}
 
 # ---- another catalogued table counts over its own time column --------------
 {
