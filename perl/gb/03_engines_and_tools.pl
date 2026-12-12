@@ -428,7 +428,7 @@ our @coding_tools = (
 	{ name => 'write', example => '{"action":"write","path":"help.pl","content":"...the whole file..."}',
 		desc => 'write a whole file inside the repo, replacing it; give the complete new contents, not a diff' },
 	{ name => 'patch', example => '{"action":"patch","path":"help.pl","old":"the exact text","new":"its replacement"}',
-		desc => 'replace one exact block of text in a file inside the repo; "old" must appear once (include more context if it is ambiguous, or set "all":true for every match). The answer names the line changed, and the file is checked after the edit' },
+		desc => 'replace one exact block of text in a file inside the repo; "old" must appear once (include more context if it is ambiguous, or set "all":true for every match). Several hunks ride in one patch as "patches":[{"old":"...","new":"..."}] (each may name its own "path"): they are matched against the evolving text, verified once per file and restored whole on any failure. The answer names each line changed, shows the changed lines as they now stand with their neighbours, and lists the tests that observe the file; the file is checked after the edit' },
 	{ name => 'run', example => '{"action":"run","command":"perl -c perl/Manager.pl"}',
 		desc => 'run one checked command in the repo: perl -c <file>, perl scripts/<file>, prove, or a read-only git command (status, diff, log). Anything else is refused' },
 	{ name => 'agent', example => '{"action":"agent","tasks":[{"task":"where is the sync cursor written?","scope":"read"},{"task":"read the retry policy","scope":"read"}]}',

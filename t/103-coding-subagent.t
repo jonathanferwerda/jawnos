@@ -78,6 +78,47 @@ ok(!&subs::coding_child_allowed('push'), 'a child may not push');
 ok(!&subs::coding_child_allowed('restart'), 'a child may not restart');
 ok(!&subs::coding_child_allowed('agent'), 'a child may not start another child');
 
+# --- batched read-only actions ------------------------------------------------
+{
+	my ($list, $err) = &subs::coding_batch_validate(
+		{ actions => [ { action => 'read', path => 'a.pl' }, { action => 'locate', name => 'x' } ] }, 0);
+	ok($list && !$err, 'a parent batch of reads validates');
+
+	($list, $err) = &subs::coding_batch_validate(
+		{ actions => [ { action => 'read', path => 'a.pl' }, { action => 'patch', path => 'a.pl' } ] }, 0);
+	ok(!defined $list && $err =~ /refused whole/, 'a batch carrying a write verb is refused whole');
+
+	($list, $err) = &subs::coding_batch_validate(
+		{ actions => [ { action => 'run', command => 'perl -c x.pl' } ] }, 0);
+	ok(!defined $list && $err =~ /not read-only/, 'run never batches, even a compile check');
+
+	($list, $err) = &subs::coding_batch_validate(
+		{ actions => [ map { { action => 'read', path => "f$_.pl" } } 1 .. 7 ] }, 0);
+	ok(!defined $list && $err =~ /at most/, 'a batch past the cap is refused');
+
+	($list, $err) = &subs::coding_batch_validate(
+		{ actions => [ { actions => [ { action => 'read', path => 'a.pl' } ] } ] }, 0);
+	ok(!defined $list && $err =~ /nests/, 'a nested batch is refused');
+
+	($list, $err) = &subs::coding_batch_validate({ action => 'read', path => 'a.pl' }, 0);
+	ok(!defined $list && !defined $err, 'a single action is not a batch');
+
+	($list, $err) = &subs::coding_batch_validate(
+		{ actions => [ { action => 'read', path => 'a.pl' }, { action => 'grep', pattern => 'x' } ] }, 1);
+	ok(!defined $list && defined $err, 'a child batch is refused a verb it may not use alone');
+
+	($list, $err) = &subs::coding_batch_validate(
+		{ actions => [ { action => 'list', path => 'lib' }, { action => 'read', path => 'a.pl' } ] }, 1);
+	ok($list && !$err, 'a child batch of list and read validates');
+
+	my $combined = &subs::coding_batch_combine([
+		{ action => { action => 'read', path => 'a.pl' }, obs => "one\n" },
+		{ action => { action => 'grep', pattern => 'needle' }, obs => 'two' },
+	]);
+	like($combined, qr/^\[1\/2\] read a\.pl\none\n/, 'the first batch answer is labelled with its ask');
+	like($combined, qr/\[2\/2\] grep needle\ntwo/, 'the second batch answer is labelled with its ask');
+}
+
 ok(&subs::coding_child_run_ok('perl -c perl/Manager.pl'), 'a compile check is allowed');
 ok(&subs::coding_child_run_ok('perl scripts/tests_for.pl --files lib/x.pm'), 'a test helper is allowed');
 ok(!&subs::coding_child_run_ok('perl scripts/restart.pl --reason x'), 'a restart is refused');

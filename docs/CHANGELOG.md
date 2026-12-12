@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5501 - batch read-only coding actions and multi-hunk patches
 - v0.1.5500 - show a small ambiguous package as near leads
 - v0.1.5499 - resolve a Perl package name to the file that declares it
 - v0.1.5498 - resolve a bare filename to its file, not its mentions

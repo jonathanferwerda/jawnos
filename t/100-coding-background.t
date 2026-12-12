@@ -68,6 +68,12 @@ is_deeply(
 	is(&subs::coding_text_chars("plain ascii"), "plain ascii", 'plain text is unchanged');
 }
 
+is_deeply(
+	&subs::coding_parse_action('{"actions":[{"action":"read","path":"a.pl"},{"action":"grep","pattern":"x"}]}'),
+	{ actions => [ { action => 'read', path => 'a.pl' }, { action => 'grep', pattern => 'x' } ] },
+	'a batch object with no single verb still parses'
+);
+
 is(&subs::coding_parse_action('I could not find that file.'), undef, 'prose is not an action');
 is(&subs::coding_parse_action(''), undef, 'an empty answer is not an action');
 is(&subs::coding_parse_action('{"action":""}'), undef, 'an action without a verb is refused');

@@ -283,6 +283,7 @@ subtest 'a write or patch that fails its checks is rolled back' => sub {
 	my $ok = act({ action => 'patch', path => 'lib/Thing.pm',
 		old => 'our $v = 1;', new => 'our $v = 2;' });
 	like($ok, qr/^patched /, 'a patch that passes is applied');
+	like($ok, qr/our \$v = 2;/, 'and the patch answer shows the changed line as it stands');
 	like(read_file("$repo/lib/Thing.pm"), qr/our \$v = 2;/,
 		'and the change is on disk');
 
@@ -303,6 +304,57 @@ subtest 'a write or patch that fails its checks is rolled back' => sub {
 		'and the previous content is back');
 };
 
+# --- a multi-hunk patch applies together or not at all -------------------------
+subtest 'a multi-hunk patch applies together, shows its hunks and lists tests' => sub {
+	my $tmp = tempdir(CLEANUP => 1);
+	my $repo = "$tmp/repo";
+	make_path("$repo/lib");
+	make_path("$repo/scripts");
+
+	no warnings 'redefine';
+	local *subs::coding_repo = sub { $repo };
+	local *Manager::coding_repo = sub { $repo };
+	local *subs::coding_verify_text = sub { '' };
+
+	# A stand-in tests_for, so the patch answer can name the observing tests.
+	write_file("$repo/scripts/tests_for.pl", "print \"t/999-thing.t\\n\";\n");
+
+	my $original = "package Thing;\nour \$v = 1;\nour \$w = 1;\n1;\n";
+	write_file("$repo/lib/Thing.pm", $original);
+
+	my $multi = act({ action => 'patch', path => 'lib/Thing.pm', patches => [
+		{ old => 'our $v = 1;', new => 'our $v = 2;' },
+		{ old => 'our $w = 1;', new => 'our $w = 2;' },
+	] });
+	like($multi, qr/^patched /, 'a multi-hunk patch that passes is applied');
+	like($multi, qr/our \$w = 2;/, 'and its answer shows the second hunk as it stands');
+	like($multi, qr/tests that observe lib\/Thing\.pm: t\/999-thing\.t/,
+		'and its answer names the tests that observe the file');
+	is(read_file("$repo/lib/Thing.pm"),
+		"package Thing;\nour \$v = 2;\nour \$w = 2;\n1;\n",
+		'and both hunks are on disk');
+
+	# One hunk that does not match refuses the whole patch.
+	my $before = read_file("$repo/lib/Thing.pm");
+	my $bad = act({ action => 'patch', path => 'lib/Thing.pm', patches => [
+		{ old => 'our $v = 2;', new => 'our $v = 3;' },
+		{ old => 'no such text here', new => 'x' },
+	] });
+	like($bad, qr/^refused:.*nothing was written/, 'a hunk with no match refuses the patch whole');
+	is(read_file("$repo/lib/Thing.pm"), $before, 'and the file is unchanged');
+
+	# A verifier failure after the write restores every file.
+	{
+		local *subs::coding_verify_text = sub { 'BROKEN_VERIFY' };
+		my $vbad = act({ action => 'patch', path => 'lib/Thing.pm', patches => [
+			{ old => 'our $v = 2;', new => 'our $v = 3;' },
+			{ old => 'our $w = 2;', new => 'our $w = 3;' },
+		] });
+		like($vbad, qr/^refused:.*every file was restored/, 'a failed check restores a multi-hunk patch whole');
+		is(read_file("$repo/lib/Thing.pm"), $before, 'and both hunks are put back');
+	}
+};
+
 # --- the prompt names the definition of done --------------------------------
 # The finish - tests, the help topic, jawncode, the roadmap - used to arrive in
 # a second run; the prompt now states it so one task completes it on its own.
@@ -315,5 +367,7 @@ like($prompt, qr/app_actions\.jawncode or perl\/gb\/guide_tools\.jawncode/,
 like($prompt, qr/tests_for on the changed paths/, 'the scoped tests run before the commit');
 like($prompt, qr/my first move is semantic, not grep/, 'the prompt says when to use semantic');
 like($prompt, qr/finish by landing/i, 'the prompt lands unless told otherwise');
+like($prompt, qr/Batch independent reads in one turn/, 'the prompt teaches the read-only batch');
+like($prompt, qr/"patches":\[\{"old":"\.\.\.","new":"\.\.\."\}\]/, 'the prompt teaches the multi-hunk patch');
 
 done_testing();

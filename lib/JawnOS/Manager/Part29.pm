@@ -3265,30 +3265,119 @@ sub coding_execute($c, $action, $touched) {
 		return $coding_tool_cap->($out);
 	}
 	if ($a eq 'patch') {
-		my $abs = coding_path($action->{'path'});
-		return 'refused: that path is outside the repo or not allowed' unless $abs;
-		return 'no such file' unless -f $abs;
-		my $rel = coding_rel($action->{'path'});
-		my $text = &subs::coding_text_chars(eval { read_file($abs) } // '');
-		$text =~ s/\x00//g;
-		my ($patched, $at, $count, $why) = &subs::coding_patch_text(
-			$text, $action->{'old'}, $action->{'new'}, $action->{'all'});
-		return $why if defined $why;
-		my $write_error = &subs::coding_write_file($abs, $patched);
-		return $write_error if length $write_error;
-		$touched->{ $rel } = 1 if $touched;
-		# The verifier and the compile run after the write, against the tree that
-		# would be tested. A file that fails is put back: a broken tree is worse
-		# than the change not being made.
-		my $problem = &subs::coding_verify_text($rel, $patched);
-		$problem = $coding_compile_check->($abs) unless length $problem;
-		if (length $problem) {
-			&subs::coding_write_file($abs, $text);
-			delete $touched->{$rel} if $touched;
-			return "refused: the patch breaks $rel: $problem; the file was restored to its previous content.";
+		# One hunk is the old form; "patches" carries several hunks (each
+		# {path?, old, new, all?}) applied together: every hunk is matched
+		# against the evolving text in memory first, each file is written
+		# once, and the verifier and compile run once per file. A hunk that
+		# does not match writes nothing, and a file that then fails its check
+		# restores every file this patch touched, so a multi-hunk patch is
+		# never half in.
+		my @hunks;
+		if (defined $action->{'patches'}) {
+			return 'refused: patch "patches" must be a list of {old, new} hunks'
+				unless ref $action->{'patches'} eq 'ARRAY' && @{ $action->{'patches'} };
+			return 'refused: too many hunks in one patch (max 20)'
+				if @{ $action->{'patches'} } > 20;
+			foreach my $h (@{ $action->{'patches'} }) {
+				return 'refused: every patch hunk must be an object with "old" and "new"'
+					unless ref $h eq 'HASH';
+				push @hunks, {
+					path => $h->{'path'} // $action->{'path'},
+					old  => $h->{'old'},
+					new  => $h->{'new'},
+					all  => $h->{'all'},
+				};
+			}
 		}
-		return 'patched ' . ($action->{'path'} // '') . " at line $at"
-			. ($action->{'all'} ? " ($count matches)" : '');
+		else {
+			push @hunks, { path => $action->{'path'}, old => $action->{'old'},
+				new => $action->{'new'}, all => $action->{'all'} };
+		}
+		# Group by file, in the order given, reading each file once and
+		# applying its hunks to the text in memory.
+		my (%orig, %cur, %abs_of, @files);
+		foreach my $h (@hunks) {
+			my $abs = coding_path($h->{'path'});
+			return 'refused: that path is outside the repo or not allowed' unless $abs;
+			return 'no such file' unless -f $abs;
+			my $rel = coding_rel($h->{'path'});
+			unless (exists $orig{$rel}) {
+				my $text = &subs::coding_text_chars(eval { read_file($abs) } // '');
+				$text =~ s/\x00//g;
+				$orig{$rel} = $text;
+				$cur{$rel} = $text;
+				$abs_of{$rel} = $abs;
+				push @files, $rel;
+			}
+			my ($patched, $at, $count, $why) = &subs::coding_patch_text(
+				$cur{$rel}, $h->{'old'}, $h->{'new'}, $h->{'all'});
+			return 'refused: hunk for ' . ($h->{'path'} // '') . ': ' . $why . '; nothing was written.'
+				if defined $why;
+			$cur{$rel} = $patched;
+			$h->{'rel'} = $rel;
+			$h->{'count'} = $count;
+		}
+		my @written;
+		foreach my $rel (@files) {
+			my $write_error = &subs::coding_write_file($abs_of{$rel}, $cur{$rel});
+			if (length $write_error) {
+				&subs::coding_write_file($abs_of{$_}, $orig{$_}) foreach @written;
+				return $write_error;
+			}
+			push @written, $rel;
+			$touched->{$rel} = 1 if $touched;
+		}
+		# The verifier and the compile run after the write, once per file,
+		# against the tree that would be tested. A file that fails puts back
+		# every file this patch wrote: a broken tree is worse than the
+		# change not being made.
+		foreach my $rel (@files) {
+			my $problem = &subs::coding_verify_text($rel, $cur{$rel});
+			$problem = $coding_compile_check->($abs_of{$rel}) unless length $problem;
+			if (length $problem) {
+				&subs::coding_write_file($abs_of{$_}, $orig{$_}) foreach @files;
+				if ($touched) { delete $touched->{$_} foreach @files; }
+				return "refused: the patch breaks $rel: $problem; every file was restored to its previous content.";
+			}
+		}
+		# Show each hunk as it now stands, with its neighbours, so the next
+		# turn does not spend a read asking whether the patch landed - and
+		# name the tests that observe each file, as the semantic tool does,
+		# so the test run starts from the answer instead of a tests_for call.
+		my $out = '';
+		foreach my $h (@hunks) {
+			my $final = $cur{ $h->{'rel'} };
+			my $new = defined $h->{'new'} ? "$h->{'new'}" : '';
+			my $pos = length $new ? index($final, $new) : -1;
+			my $line = $pos >= 0 ? 1 + (substr($final, 0, $pos) =~ tr/\n//) : 0;
+			$out .= 'patched ' . ($h->{'path'} // '') . ($line ? " at line $line" : '')
+				. ($h->{'all'} ? ' (' . ($h->{'count'} // 0) . ' matches)' : '') . "\n";
+			next unless $line;
+			my @l = split /\n/, $final;
+			my $from = $line - 6;
+			$from = 1 if $from < 1;
+			my $to = $line + (scalar split /\n/, $new) + 5;
+			$to = scalar @l if $to > @l;
+			for my $n ($from .. $to) {
+				$out .= sprintf("  %d: %s\n", $n, $l[$n - 1] // '');
+			}
+			$out .= "  ...\n" if $to < @l;
+		}
+		my $repo = coding_repo();
+		foreach my $rel (@files) {
+			next unless length $rel && -f "$repo/scripts/tests_for.pl";
+			my ($tout) = $coding_tool_run->(
+				[ $^X, "$repo/scripts/tests_for.pl", $rel ], 30, $repo);
+			my (%seen_t, @tests);
+			foreach my $word (split /\s+/, ($tout // '')) {
+				next unless $word =~ m{^(t/[\w./-]+\.t)$};
+				next if $seen_t{$1}++;
+				push @tests, $1;
+				last if @tests >= 5;
+			}
+			$out .= "tests that observe $rel: " . join(', ', @tests) . "\n" if @tests;
+		}
+		return $coding_tool_cap->($out);
 	}
 	if ($a eq 'write') {
 		my $abs = coding_path($action->{'path'});

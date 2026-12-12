@@ -5208,9 +5208,19 @@ Rules:
   or a comment the indexes do not know. Use git for history (diff, show, blame,
   log). Use tests_for to find which tests observe a path, then test to run them.
   Keep run for a one-file "perl -c" or a script.
+- Batch independent reads in one turn: reply {"actions":[{...},{...}]} with
+  up to 6 read-only actions (list, read, grep, git, tests_for, locate, help,
+  semantic) and the answers come back together, labelled [1/N], [2/N]. One
+  model call instead of one per read is the saving; a batch that carries a
+  write verb is refused whole. patch, write, run, test, say, done and agent
+  are always sent alone.
 - Prefer patch to write for a small change: give the exact old text and its
   replacement. Write whole only when the file is new or most of it changes. A
-  patch answers with the line it changed; do not re-read the file to check it.
+  patch answers with the line it changed, the changed lines as they now stand
+  and the tests that observe the file; do not re-read the file to check it.
+  Several hunks in one file (or several files) ride in one patch as
+  "patches":[{"old":"...","new":"..."}]: they are matched in memory, written
+  and verified once, and restored whole if any hunk or check fails.
 - When you act on a where.pl hit, report it: `perl scripts/where.pl --report
   <name> right --at <path:line>`, or `wrong --at <path:line> --found
   <path:line>` when it was the wrong place. If it missed, say what worked and

@@ -120,6 +120,19 @@ our $coding_child_event_bytes = 1200;
 our $coding_child_steps_max = 6;
 our $coding_child_event_file_bytes = 200_000;
 
+# One reply may carry several independent read-only actions as
+# {"actions":[...]}: they run server-side in that one turn and their answers
+# come back together, so a batch of reads costs one model call (and one
+# resend of the prompt and history) instead of one call per read. Bounded
+# like every other answer the loop hands back: at most this many actions,
+# each item trimmed to $coding_batch_item_chars, the whole observation to
+# $coding_batch_total_chars. Writes never batch: patch has its own
+# multi-hunk form, and run/test/say/done/agent stay single actions because
+# they act on the tree, the purse or the conversation itself.
+our $coding_batch_max = 6;
+our $coding_batch_item_chars = 2400;
+our $coding_batch_total_chars = 8000;
+
 # The configured cap: Configure -> Plat -> Coding -> Subagents. A missing,
 # empty or non-numeric setting falls back to the same ten, zero turns
 # subagents off, and anything above ten is capped at ten.
@@ -579,7 +592,9 @@ sub coding_parse_action {
 	my ($text) = @_;
 	return undef unless defined $text && length $text;
 	my $action = eval { decode_json $text };
-	return $action if ref $action eq 'HASH' && ($action->{'action'} // '') ne '';
+	return $action if ref $action eq 'HASH'
+		&& (($action->{'action'} // '') ne ''
+			|| (ref $action->{'actions'} eq 'ARRAY' && @{ $action->{'actions'} }));
 	# A model sometimes emits several JSON actions in one reply, or prose around
 	# them. Scan for the first complete object and take that one: the loop is
 	# one action per turn, and the rest of the reply is not a final answer.
@@ -599,7 +614,9 @@ sub coding_parse_action {
 		next unless $depth == 0 && $start >= 0;
 		my $candidate = substr($text, $start, $i - $start + 1);
 		my $obj = eval { decode_json $candidate };
-		return $obj if ref $obj eq 'HASH' && ($obj->{'action'} // '') ne '';
+		return $obj if ref $obj eq 'HASH'
+			&& (($obj->{'action'} // '') ne ''
+				|| (ref $obj->{'actions'} eq 'ARRAY' && @{ $obj->{'actions'} }));
 		$start = -1;
 	}
 	return undef;
@@ -622,6 +639,72 @@ sub coding_looks_like_action {
 	# <antml:invoke> / </output> shapes.
 	return 1 if $text =~ m{</?(?:[A-Za-z_]+[.:])?(?:invoke|result|tool_call|tool_use|tool_result|function_call|arguments|parameter|output|name)\b[^>]*>}i;
 	return 0;
+}
+
+# The read-only verbs one {"actions":[...]} batch may carry, parent and child.
+# A child gets the narrower pair it may already use without a scope check:
+# list and read. `run` stays out of every batch because a script it names can
+# write; a child that needs a check sends it alone, where the shipping guard
+# judges the command before it runs.
+sub coding_batch_validate {
+	my ($action, $child) = @_;
+	return (undef, undef) unless ref $action eq 'HASH' && defined $action->{'actions'};
+	my $list = $action->{'actions'};
+	return (undef, 'a batch needs an "actions" list of read-only actions')
+		unless ref $list eq 'ARRAY' && @{$list};
+	return (undef, "a batch carries at most $coding_batch_max actions; split the rest into the next turn")
+		if @{$list} > $coding_batch_max;
+	my %ok = $child
+		? map { $_ => 1 } qw(list read)
+		: map { $_ => 1 } qw(list read grep git tests_for locate help semantic);
+	foreach my $i (0 .. $#{$list}) {
+		my $sub = $list->[$i];
+		return (undef, 'batch item ' . ($i + 1) . ' is not an action object')
+			unless ref $sub eq 'HASH';
+		return (undef, 'batch item ' . ($i + 1) . ' nests another batch; send its actions flat')
+			if defined $sub->{'actions'};
+		my $verb = $sub->{'action'} // '';
+		return (undef, 'batch item ' . ($i + 1) . ' has no "action" verb')
+			unless length $verb;
+		return (undef, "batch item " . ($i + 1) . " ($verb) is not read-only; writes, patch, run, test, say/done and agent are sent alone, and a batch with one is refused whole")
+			unless $ok{$verb};
+	}
+	return ($list, undef);
+}
+
+# One line naming what a batch item asked for, capped, for its [i/n] header.
+sub coding_batch_label {
+	my ($action) = @_;
+	$action = {} unless ref $action eq 'HASH';
+	my $verb = $action->{'action'} // '';
+	my $detail = $action->{'path'} // $action->{'name'} // $action->{'pattern'}
+		// $action->{'app'} // $action->{'query'} // $action->{'paths'} // '';
+	$detail = join(', ', @{ $action->{'paths'} }) if ref $detail eq 'ARRAY';
+	$detail = "$detail";
+	$detail =~ s/\s+/ /g;
+	$detail = substr($detail, 0, 120) if length($detail) > 120;
+	return length($detail) ? "$verb $detail" : $verb;
+}
+
+# The answers of a batch as one observation: a labelled block per item, each
+# trimmed, the whole capped. Pure, so the caps are testable without a model.
+sub coding_batch_combine {
+	my ($items) = @_;
+	$items = [] unless ref $items eq 'ARRAY';
+	my $n = scalar @{$items};
+	my $out = '';
+	foreach my $i (0 .. $#{$items}) {
+		my $item = $items->[$i] || {};
+		my $obs = defined $item->{'obs'} ? "$item->{'obs'}" : '';
+		$obs =~ s/\x00//g;
+		if (length($obs) > $coding_batch_item_chars) {
+			$obs = substr($obs, 0, $coding_batch_item_chars) . "\n... [batch item trimmed]";
+		}
+		$out .= '[' . ($i + 1) . "/$n] " . &coding_batch_label($item->{'action'}) . "\n$obs\n\n";
+	}
+	$out =~ s/\n+\z/\n/;
+	return $out unless length($out) > $coding_batch_total_chars;
+	return substr($out, 0, $coding_batch_total_chars) . "\n... [batch trimmed]";
 }
 
 sub coding_step_view {
@@ -836,7 +919,7 @@ sub coding_run_subagent {
 				$opt->{'model'}, $opt->{'fallback'},
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => join("\n", @lines) },
-				  { role => 'user', content => "Reply with the single next JSON action.\n\n" . &coding_time_line() } ],
+				  { role => 'user', content => "Reply with the single next JSON action object, or one actions-batch of independent read-only actions.\n\n" . &coding_time_line() } ],
 				$opt->{'thinking'}, 'coding_assistant', { run => $opt->{'run'} }
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
@@ -849,8 +932,8 @@ sub coding_run_subagent {
 					$opt->{'model'}, $opt->{'fallback'},
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => join("\n", @lines) },
-					  { role => 'user', content => "Reply with the single next JSON action.\n\n" . &coding_time_line() } ],
-					'', 'coding_assistant'
+					  { role => 'user', content => "Reply with the single next JSON action object, or one actions-batch of independent read-only actions.\n\n" . &coding_time_line() } ],
+					'', 'coding_assistant', { run => $opt->{'run'} }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
 				$reasoning = &subs::ai_parts_text($parts, 'reasoning');
@@ -870,13 +953,13 @@ sub coding_run_subagent {
 			# so the fragment is never recorded as the final word.
 			if (!$act && !$parse_retry && &coding_looks_like_action($text)) {
 				$parse_retry = 1;
-				push @lines, 'INSTRUCTION: Your previous reply was not one complete JSON action object. Do not use XML or tool-call tags. Reply with exactly one complete action object, on one line, and nothing else.';
+				push @lines, 'INSTRUCTION: Your previous reply was not one complete JSON action object. Do not use XML or tool-call tags. Reply with exactly one complete action object (a batch of read-only actions counts as one), on one line, and nothing else.';
 				($parts, $err) = &subs::ai_chat_parts_with_fallback(
 					$opt->{'model'}, $opt->{'fallback'},
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => join("\n", @lines) },
-					  { role => 'user', content => "Reply with the single next JSON action.\n\n" . &coding_time_line() } ],
-					'', 'coding_assistant'
+					  { role => 'user', content => "Reply with the single next JSON action object, or one actions-batch of independent read-only actions.\n\n" . &coding_time_line() } ],
+					'', 'coding_assistant', { run => $opt->{'run'} }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
 				$reasoning = &subs::ai_parts_text($parts, 'reasoning');
@@ -897,7 +980,25 @@ sub coding_run_subagent {
 				last;
 			}
 			my $obs;
-			if (($verb eq 'write' || $verb eq 'patch') && $scope eq 'write') {
+			my @batch_steps;
+			if (defined $act->{'actions'}) {
+				# A child's batch is the list/read pair it may already use: its
+				# six turns go further when three files arrive in one answer.
+				my ($batch_list, $batch_err) = &coding_batch_validate($act, 1);
+				if (defined $batch_err) {
+					$obs = 'refused: ' . $batch_err;
+				}
+				else {
+					my @items;
+					foreach my $sub (@{$batch_list}) {
+						my $sobs = &Manager::coding_execute(undef, $sub, \%touched);
+						push @items, { action => $sub, obs => (defined $sobs ? $sobs : '') };
+						push @batch_steps, { action => $sub, observation => &coding_step_view($sobs) };
+					}
+					$obs = &coding_batch_combine(\@items);
+				}
+			}
+			elsif (($verb eq 'write' || $verb eq 'patch') && $scope eq 'write') {
 				$obs = &coding_child_write_ok($act->{'path'}, \@paths)
 					? &Manager::coding_execute(undef, $act, \%touched)
 					: 'refused: that path is not one of this subagent\'s allowed paths';
@@ -913,10 +1014,21 @@ sub coding_run_subagent {
 					. '; it may list, read, run, say and done'
 					. ($scope eq 'write' ? ', and write or patch inside its allowed paths' : '');
 			}
-			my $step = { action => $act, observation => &coding_step_view($obs) };
-			$step->{'reasoning'} = &coding_reasoning_view($reasoning) if length $reasoning;
-			push @{$record->{'steps'}}, $step;
-			if (ref $opt->{'on_step'} eq 'CODE') { eval { $opt->{'on_step'}->($step) } }
+			if (@batch_steps) {
+				my $first = 1;
+				foreach my $step (@batch_steps) {
+					$step->{'reasoning'} = &coding_reasoning_view($reasoning) if $first && length $reasoning;
+					$first = 0;
+					push @{$record->{'steps'}}, $step;
+					if (ref $opt->{'on_step'} eq 'CODE') { eval { $opt->{'on_step'}->($step) } }
+				}
+			}
+			else {
+				my $step = { action => $act, observation => &coding_step_view($obs) };
+				$step->{'reasoning'} = &coding_reasoning_view($reasoning) if length $reasoning;
+				push @{$record->{'steps'}}, $step;
+				if (ref $opt->{'on_step'} eq 'CODE') { eval { $opt->{'on_step'}->($step) } }
+			}
 			push @lines, 'ACTION: ' . encode_json($act);
 			push @lines, 'OBSERVATION: ' . (defined $obs ? $obs : '');
 		}
@@ -2104,7 +2216,7 @@ sub coding_run_job {
 				$model, $fallback,
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => join("\n", @lines) },
-				  { role => 'user', content => "Reply with the single next JSON action.\n\n" . &coding_time_line() } ],
+				  { role => 'user', content => "Reply with the single next JSON action object, or one actions-batch of independent read-only actions.\n\n" . &coding_time_line() } ],
 				$thinking, 'coding_assistant', { on_delta => $sink, run => $id }
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
@@ -2120,7 +2232,7 @@ sub coding_run_job {
 					$model, $fallback,
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => join("\n", @lines) },
-					  { role => 'user', content => "Reply with the single next JSON action.\n\n" . &coding_time_line() } ],
+					  { role => 'user', content => "Reply with the single next JSON action object, or one actions-batch of independent read-only actions.\n\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { on_delta => $sink, run => $id }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -2141,12 +2253,12 @@ sub coding_run_job {
 			# rather than saving the fragment as the run's answer.
 			if (!$action && !$parse_retry && &coding_looks_like_action($text)) {
 				$parse_retry = 1;
-				push @lines, 'INSTRUCTION: Your previous reply was not one complete JSON action object. Do not use XML or tool-call tags. Reply with exactly one complete action object, on one line, and nothing else.';
+				push @lines, 'INSTRUCTION: Your previous reply was not one complete JSON action object. Do not use XML or tool-call tags. Reply with exactly one complete action object (a batch of read-only actions counts as one), on one line, and nothing else.';
 				($parts, $err) = &subs::ai_chat_parts_with_fallback(
 					$model, $fallback,
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => join("\n", @lines) },
-					  { role => 'user', content => "Reply with the single next JSON action.\n\n" . &coding_time_line() } ],
+					  { role => 'user', content => "Reply with the single next JSON action object, or one actions-batch of independent read-only actions.\n\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { on_delta => $sink, run => $id }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -2181,6 +2293,7 @@ sub coding_run_job {
 			&coding_run_push($id, $conversation, $state);
 			my $obs;
 			my @children;
+			my @batch_steps;
 			my $stop_after = '';
 			if (($action->{'action'} // '') eq 'agent') {
 				my @tasks = &coding_action_tasks($action);
@@ -2275,6 +2388,25 @@ sub coding_run_job {
 					foreach my $f ( ref $r->{'touched'} eq 'ARRAY' ? @{ $r->{'touched'} } : () ) { $touched{$f} = 1; }
 				}
 			}
+			elsif (defined $action->{'actions'}) {
+				# Independent read-only actions in one reply: run them here, in
+				# this turn, and hand the answers back together. The validation
+				# is all-or-nothing like a subagent batch - a batch carrying a
+				# write verb runs nothing, so half a batch is never applied.
+				my ($batch_list, $batch_err) = &coding_batch_validate($action, 0);
+				if (defined $batch_err) {
+					$obs = 'refused: ' . $batch_err;
+				}
+				else {
+					my @items;
+					foreach my $sub (@{$batch_list}) {
+						my $sobs = &Manager::coding_execute(undef, $sub, \%touched);
+						push @items, { action => $sub, obs => (defined $sobs ? $sobs : '') };
+						push @batch_steps, { action => $sub, observation => &coding_step_view($sobs) };
+					}
+					$obs = &coding_batch_combine(\@items);
+				}
+			}
 			else {
 				# A commit that follows a review uses the same touched set: the
 				# diff a person approved is the one the commit stages.
@@ -2305,8 +2437,18 @@ sub coding_run_job {
 				}
 				$obs = &Manager::coding_execute(undef, $action, \%touched);
 			}
-			# One step per child, so a batch reads as the parallel work it was.
-			if (scalar @children > 1) {
+			# One step per batch item and per child, so a batch reads as the
+			# parallel work it was; the reasoning belongs to the turn, so only
+			# its first step carries it.
+			if (@batch_steps) {
+				my $first = 1;
+				foreach my $s (@batch_steps) {
+					$s->{'reasoning'} = &coding_reasoning_view($reasoning) if $first && length $reasoning;
+					$first = 0;
+					push @steps, $s;
+				}
+			}
+			elsif (scalar @children > 1) {
 				my $first = 1;
 				foreach my $r ( @children ) {
 					my $s = { action => $action, observation => &coding_step_view(&coding_child_line($r)), subagent => $r };
