@@ -5,15 +5,19 @@
 #       [--n N] [--per-seed N] [--out PATH] [--model NAME] [--url URL]
 #       [--out-limit N] [--live] [--db PATH] [--folds N] [--epochs N] [--dim N]
 #       [--logistic-dim N] [--logistic-epochs N] [--seed N] [--json]
-#       [--help]
+#       [--seed-calls] [--max-seeds N] [--max-seconds N] [--min-action-rows N]
+#       [--chrono] [--holdout-frac F] [--help]
 #
 # Seeds are the sixty hand-written labelled turns of the benchmark fixture
 # (scripts/guide_learn_bench.pl, guide_learn_fixture_rows), or the labelled
-# successes of guide_turn when --live is passed (opened mode=ro). A local
-# generative Ollama model is asked for paraphrases over the fixture's closed
-# ten-action vocabulary; every reply is parsed and validated against that
-# vocabulary, junk is dropped, duplicates collapse, and the result is written
-# in the fixture's row shape ({ question, topic, window_app, action }).
+# successes of guide_turn when --live is passed (opened mode=ro). The closed
+# vocabulary is the fixture's ten actions, or the ledger's own actions under
+# --live; actions with fewer than --min-action-rows labelled turns (default 5)
+# are dropped so a class cannot be trained or scored on a handful of rows. A
+# local generative Ollama model is asked for paraphrases over that vocabulary;
+# every reply is parsed and validated against it, junk is dropped, duplicates
+# collapse, and the result is written in the fixture's row shape
+# ({ question, topic, window_app, action }).
 #
 #   --dry-run   no model, no network: a deterministic template expander
 #               (lead-ins, tails and synonym swaps) produces the synthetic
@@ -26,14 +30,28 @@
 #               installed model whose capabilities include completion is used;
 #               if none is installed the run falls back to the template
 #               expander and says so.
+#   --live     read the ledger's labelled successes and use its own actions as
+#               the closed vocabulary, so a live run can train and score every
+#               class the person actually invokes.
+#   --seed-calls
+#               model mode asks once per seed (--per-seed paraphrases) instead
+#               of once per action (--n), bounded by --max-seeds (120) and
+#               --max-seconds (1200). The paraphrase prompt names the seed, so
+#               the model varies that turn rather than the whole class.
+#   --chrono   score a chronological split instead of grouped folds: the first
+#               70% of the seeds train and the last 30% (--holdout-frac) are
+#               the real held-out turns. This is the only honest split for a
+#               live ledger, where the fixture's grouped folds assume balanced
+#               hand-written classes.
 #
 # The comparison trains the production weighted-memory router (a local copy of
 # guide_turn_action_hint), the hashed perceptron and the multinomial logistic
 # regression from scripts/guide_learn_bench.pl on seed-only and seed+synthetic
-# training sets, and scores them on a held-out hand-written slice (every
-# fourth seed) and on a held-out synthetic slice (paraphrases of held-out
-# seeds only, so no test paraphrase was trained on its own seed). Synthetic
-# data can flatter itself; the hand-written slice is the number that matters.
+# training sets, and scores them on held-out real turns (chronological) or the
+# fixture's held-out hand-written slice (grouped), plus a synthetic slice
+# (paraphrases of held-out seeds only, so no test paraphrase was trained on its
+# own seed). Synthetic data can flatter itself; the real turns are the number
+# that matters.
 #
 # Read-only: no database write, no setting, no Guide wiring. It writes only
 # the corpus named by --out, and nothing when --out is absent.
@@ -55,12 +73,52 @@ my $DEFAULT_PER_ACTION = 12;
 
 # ------------------------------------------------------------- vocabulary
 
-# The closed vocabulary is exactly the fixture's ten actions: a synthetic row
-# outside it can never be a training label for the router the fixture scores.
+# The closed vocabulary is exactly the actions the seed rows name: the
+# fixture's ten by default, or the ledger's own set when live rows are passed.
+# A synthetic row outside it can never be a training label for the router that
+# is scored.
 sub guide_distill_vocabulary {
+	my ($rows) = @_;
+	$rows = guide_learn_fixture_rows() unless ref $rows eq 'ARRAY';
 	my %seen;
-	$seen{ $_->{'action'} } = 1 foreach @{ guide_learn_fixture_rows() };
+	foreach my $row ( @{$rows} ) {
+		next unless ref $row eq 'HASH';
+		my $action = lc($row->{'action'} // '');
+		$seen{$action} = 1 if length $action;
+	}
 	return [ sort keys %seen ];
+}
+
+# Count labelled rows per action, in first-seen order, so a live report can
+# name what the ledger holds before the minimum filter drops a thin class.
+sub guide_distill_action_counts {
+	my ($rows) = @_;
+	my (%count, @order);
+	foreach my $row ( @{ $rows || [] } ) {
+		next unless ref $row eq 'HASH';
+		my $action = lc($row->{'action'} // '');
+		next unless length $action;
+		push @order, $action unless exists $count{$action};
+		$count{$action}++;
+	}
+	return { map { $_ => $count{$_} } @order };
+}
+
+# Keep only rows whose action has at least $min labelled turns. A class with
+# four rows cannot train a router or carry a held-out score, and letting it
+# through turns a small ledger into a misleading macro-F1. Order is preserved
+# (the live loader already sorts by timestamp), so a chronological split stays
+# chronological.
+sub guide_distill_filter_actions {
+	my ($rows, $min) = @_;
+	$min = 1 unless defined $min && $min > 0;
+	my $counts = guide_distill_action_counts($rows);
+	my @kept = grep {
+		ref $_ eq 'HASH'
+			&& ($counts->{ lc($_->{'action'} // '') } // 0) >= $min
+	} @{ $rows || [] };
+	my @dropped = grep { ($counts->{$_} // 0) < $min } keys %{$counts};
+	return (\@kept, $counts, [ sort @dropped ]);
 }
 
 sub guide_distill_vocab_hash {
@@ -359,7 +417,25 @@ sub guide_distill_assert_local {
 
 sub guide_distill_ua {
 	require Mojo::UserAgent;
-	return Mojo::UserAgent->new(connect_timeout => 3, inactivity_timeout => 90);
+	return Mojo::UserAgent->new(connect_timeout => 3, inactivity_timeout => 180);
+}
+
+# A Mojo transaction whose request timed out has no usable result: calling
+# result() croaks the transport error. Inspect the error first so a slow local
+# model is a recorded rejection, not a fatal run.
+sub guide_distill_tx_error {
+	my ($tx) = @_;
+	return 'request failed' unless $tx;
+	my $error = $tx->error;
+	return $error->{'message'} || 'request failed' if $error;
+	return undef;
+}
+
+# The response, or undef when the transaction failed.
+sub guide_distill_tx_response {
+	my ($tx) = @_;
+	return undef if guide_distill_tx_error($tx);
+	return eval { $tx->result };
 }
 
 # Installed models with the capabilities Ollama reports. A model that only
@@ -370,11 +446,17 @@ sub guide_distill_ollama_models {
 	return { error => 'refusing a non-local Ollama URL' } unless guide_distill_assert_local($url);
 	my $ua = guide_distill_ua();
 	my $tx = eval { $ua->get("$url/api/tags") };
-	unless ($tx && $tx->result && $tx->result->is_success) {
-		my $err = $tx ? ($tx->error->{'message'} || 'request failed') : $@;
+	my $tx_error = guide_distill_tx_error($tx);
+	if ($tx_error) {
+		my $err = $tx ? $tx_error : ($@ || $tx_error);
 		return { error => 'no local Ollama at ' . $url . ' (' . ($err || 'no answer') . ')' };
 	}
-	my $body = eval { $tx->result->json };
+	my $res = guide_distill_tx_response($tx);
+	unless ($res && $res->is_success) {
+		return { error => 'no local Ollama at ' . $url . ' ('
+			. (($res && $res->message) || 'no answer') . ')' };
+	}
+	my $body = eval { $res->json };
 	return { error => 'unreadable /api/tags reply' } unless ref $body eq 'HASH';
 	my @models;
 	foreach my $m ( @{ $body->{'models'} || [] } ) {
@@ -432,18 +514,25 @@ sub guide_distill_ollama_chat {
 	my $payload = {
 		model => $model,
 		stream => JSON::PP::false,
-		options => { temperature => 0.8, num_predict => 900 },
+		options => {
+			temperature => 0.8,
+			num_predict => $opt{'num_predict'} || 900,
+		},
 		messages => [
 			{ role => 'system', content => $prompt->{'system'} },
 			{ role => 'user', content => $prompt->{'user'} },
 		],
 	};
 	my $tx = eval { $ua->post("$url/api/chat" => json => $payload) };
-	unless ($tx && $tx->result && $tx->result->is_success) {
-		my $err = $tx ? ($tx->error->{'message'} || 'request failed') : $@;
-		return { error => ($err || 'request failed') };
+	my $tx_error = guide_distill_tx_error($tx);
+	if ($tx_error) {
+		return { error => ($tx ? $tx_error : ($@ || $tx_error)) };
 	}
-	my $body = eval { $tx->result->json };
+	my $res = guide_distill_tx_response($tx);
+	unless ($res && $res->is_success) {
+		return { error => ($res && $res->message) || 'request failed' };
+	}
+	my $body = eval { $res->json };
 	return { error => 'unreadable /api/chat reply' } unless ref $body eq 'HASH';
 	my $content = $body->{'message'}{'content'};
 	return { error => 'empty completion' } unless defined $content && length $content;
@@ -479,6 +568,7 @@ sub guide_distill_model_rows {
 		if (!@accepted) {
 			my $snippet = substr($reply->{'content'}, 0, 120);
 			$snippet =~ s/\s+/ /g;
+			$snippet =~ s/[^\x20-\x7e]+/ /g;
 			push @errors, "$action: reply parsed to no valid row ($snippet)";
 		}
 		push @rows, @accepted;
@@ -498,6 +588,119 @@ sub guide_distill_model_rows {
 		rows => guide_distill_dedupe(\@rows),
 		asked => $asked,
 		actions => \@actions,
+		errors => \@errors,
+	};
+}
+
+# One prompt per seed: the model is shown a few questions of the same action
+# and asked to rephrase this one, so its variation stays on a real turn instead
+# of inventing a class average.
+sub guide_distill_seed_prompt {
+	my ($action, $question, $examples, $n) = @_;
+	my %seen;
+	my @examples = grep {
+		my $key = guide_distill_question_key($_);
+		length($key) && !$seen{$key}++;
+	} @{ $examples || [] };
+	@examples = @examples[ 0 .. 7 ] if @examples > 8;
+	my $example_lines = join('', map { "- $_\n" } @examples);
+	my $system = 'You paraphrase questions a person asks their own home assistant. '
+		. 'Reply with one JSON object and no commentary.';
+	my $user = "Action label: $action\n"
+		. "Other questions that mean this action in the house ledger:\n$example_lines"
+		. "\nParaphrase this question: $question\n"
+		. "Write $n new English paraphrases of it. Each must ask for the same thing\n"
+		. "and must not copy the question or an example verbatim. Vary the wording,\n"
+		. "the lead-in and the order of the clauses. Stay inside the action: a\n"
+		. "question that belongs to another action is wrong.\n"
+		. "Reply only as JSON: {\"paraphrases\": [\"...\", \"...\"]}.";
+	return { system => $system, user => $user };
+}
+
+# Per-seed model generation, bounded so a live run cannot wander: at most
+# --max-seeds seeds and --max-seconds wall clock. The chat function is
+# injectable so a test exercises the loop, the cap and the validation with no
+# network. A paraphrase equal to a seed of the same action is dropped, and
+# every accepted row carries the seed position the split uses.
+sub guide_distill_model_rows_per_seed {
+	my ($seeds, %opt) = @_;
+	my $url = $opt{'url'} || $OLLAMA;
+	my $vocab = guide_distill_vocab_hash($opt{'vocab'});
+	my $defaults = guide_distill_defaults($seeds);
+	my $per_seed = defined $opt{'per_seed'} && $opt{'per_seed'} > 0
+		? int($opt{'per_seed'}) : 2;
+	my $max_seeds = defined $opt{'max_seeds'} && $opt{'max_seeds'} > 0
+		? int($opt{'max_seeds'}) : 120;
+	my $max_seconds = defined $opt{'max_seconds'} && $opt{'max_seconds'} > 0
+		? int($opt{'max_seconds'}) : 1200;
+	my $chat = $opt{'chat'} || \&guide_distill_ollama_chat;
+	my %examples;
+	my %seed_keys;
+	foreach my $row ( @{ $seeds || [] } ) {
+		next unless ref $row eq 'HASH' && length($row->{'action'} // '');
+		my $action = lc($row->{'action'});
+		push @{ $examples{$action} }, $row->{'question'}
+			if defined $row->{'question'} && !ref $row->{'question'};
+		$seed_keys{ $action . "\x00" . guide_distill_question_key($row->{'question'}) } = 1;
+	}
+	my @rows;
+	my @errors;
+	my $calls = 0;
+	my $seeds_asked = 0;
+	my $truncated = '';
+	my $t0 = time;
+	my $ix = 0;
+	foreach my $seed ( @{ $seeds || [] } ) {
+		my $seed_ix = $ix++;
+		next unless ref $seed eq 'HASH';
+		my $seed_row = guide_distill_valid_row($seed, $vocab, $defaults);
+		next unless $seed_row;
+		if ($seeds_asked >= $max_seeds) { $truncated = 'seed cap'; last }
+		if (time - $t0 >= $max_seconds) { $truncated = 'wall clock'; last }
+		my $action = $seed_row->{'action'};
+		my $prompt = guide_distill_seed_prompt(
+			$action, $seed_row->{'question'}, $examples{$action}, $per_seed);
+		$calls++;
+		$seeds_asked++;
+		my $reply = $chat->($url, $opt{'model'}, $prompt, num_predict => 240);
+		if ($reply->{'error'}) {
+			push @errors, "$action: $reply->{'error'}" if @errors < 20;
+			next;
+		}
+		my @accepted = guide_distill_rows_from_reply(
+			$reply->{'content'}, $action, $vocab, $defaults);
+		@accepted = @accepted[ 0 .. $per_seed - 1 ] if @accepted > $per_seed;
+		if (!@accepted) {
+			my $snippet = substr($reply->{'content'}, 0, 120);
+			$snippet =~ s/\s+/ /g;
+			$snippet =~ s/[^\x20-\x7e]+/ /g;
+			push @errors, "$action: reply parsed to no valid row ($snippet)"
+				if @errors < 20;
+		}
+		foreach my $row (@accepted) {
+			my $key = $action . "\x00" . guide_distill_question_key($row->{'question'});
+			next if $seed_keys{$key};
+			$row->{'_seed_ix'} = $seed_ix;
+			push @rows, $row;
+		}
+	}
+	my $i = 0;
+	foreach my $row (@rows) {
+		$i++;
+		if ($i % 3 == 0) {
+			$row->{'topic'} = '';
+			$row->{'window_app'} = '';
+		}
+	}
+	return {
+		rows => guide_distill_dedupe(\@rows),
+		calls => $calls,
+		seeds_asked => $seeds_asked,
+		per_seed => $per_seed,
+		max_seeds => $max_seeds,
+		max_seconds => $max_seconds,
+		elapsed => time - $t0,
+		truncated => $truncated,
 		errors => \@errors,
 	};
 }
@@ -747,6 +950,8 @@ sub guide_distill_compare {
 		protocol => {
 			seeds => scalar @seed_rows,
 			folds => $folds,
+			split => 'grouped',
+			primary_test => 'hand-written',
 			synthetic => scalar @{$synth},
 			synthetic_train => $folds
 				? int($synth_train_total / $folds + 0.5) : 0,
@@ -764,6 +969,157 @@ sub guide_distill_compare {
 	};
 }
 
+sub guide_distill_class_mix {
+	my ($rows) = @_;
+	my %count;
+	foreach my $row ( @{ $rows || [] } ) {
+		next unless ref $row eq 'HASH';
+		my $action = lc($row->{'action'} // '');
+		$count{$action}++ if length $action;
+	}
+	return \%count;
+}
+
+# The honest split for a live ledger: the oldest rows train and the newest rows
+# are the held-out real turns, because a person's phrasing drifts and a grouped
+# fold over a class can leak same-day near-duplicates across the boundary. One
+# chronological cut, no pooling, so the test rows are exactly the turns the
+# router has never seen. Synthetic rows derived from a held-out seed never
+# train, and a training row that duplicates a test question is removed.
+sub guide_distill_compare_chrono {
+	my ($seeds, $synth, %opt) = @_;
+	my @seed_rows;
+	my $ix = 0;
+	foreach my $row ( @{ $seeds || [] } ) {
+		my $copy = { %$row };
+		$copy->{'_seed_ix'} = $ix unless defined $copy->{'_seed_ix'};
+		push @seed_rows, $copy;
+		$ix++;
+	}
+	my $n = scalar @seed_rows;
+	my $protocol = {
+		seeds => $n,
+		folds => 0,
+		split => 'chronological',
+		primary_test => 'real',
+		synthetic => scalar @{ $synth || [] },
+		synthetic_train => 0,
+		models => [ 'memory (production)', 'perceptron', 'logistic' ],
+		dim => $opt{'dim'} || 4096,
+		epochs => $opt{'epochs'} || 8,
+		logistic_dim => $opt{'logistic_dim'} || 4096,
+		logistic_epochs => $opt{'logistic_epochs'} || 120,
+		seed => $opt{'seed'} || 12345,
+	};
+	return { protocol => $protocol, conditions => [], hand_flips => {},
+		class_mix => { train => {}, test => {} } } unless $n >= 2;
+
+	my $frac = defined $opt{'holdout_frac'}
+		&& $opt{'holdout_frac'} > 0 && $opt{'holdout_frac'} < 1
+		? $opt{'holdout_frac'} : 0.3;
+	my $hold = int($n * $frac + 0.5);
+	$hold = 1 if $hold < 1;
+	$hold = $n - 1 if $hold >= $n;
+	my $cut = $n - $hold;
+	my @train_seeds = @seed_rows[ 0 .. $cut - 1 ];
+	my @test_seeds = @seed_rows[ $cut .. $n - 1 ];
+	my %train_ix = map { $_->{'_seed_ix'} => 1 } @train_seeds;
+	my %test_ix = map { $_->{'_seed_ix'} => 1 } @test_seeds;
+	my $synth_train = guide_distill_rows_for_seed_ix($synth, \%train_ix);
+	my $synth_test = guide_distill_rows_for_seed_ix($synth, \%test_ix);
+
+	$protocol->{'holdout_frac'} = $frac;
+	$protocol->{'train_rows'} = scalar @train_seeds;
+	$protocol->{'holdout_rows'} = scalar @test_seeds;
+	$protocol->{'synthetic_train'} = scalar @{$synth_train};
+	$protocol->{'holdout'} = sprintf(
+		'chronological: oldest %d seeds train, newest %d are held out',
+		scalar @train_seeds, scalar @test_seeds);
+
+	my @specs = (
+		{ name => 'seed-only',  source => 'seed' },
+		{ name => 'seed+synth', source => 'both' },
+		{ name => 'synth-only', source => 'synth' },
+	);
+	my @kinds = qw(memory perceptron logistic);
+	my @test_sets = (
+		{ kind => 'real', rows => \@test_seeds },
+		{ kind => 'synthetic', rows => $synth_test },
+	);
+	my (@conditions, %pool);
+	foreach my $spec (@specs) {
+		my $train = $spec->{'source'} eq 'synth' ? $synth_train
+			: $spec->{'source'} eq 'both'
+			? [ @train_seeds, @{$synth_train} ]
+			: \@train_seeds;
+		foreach my $set (@test_sets) {
+			my $test = $set->{'rows'};
+			next unless @{$train} && @{$test};
+			my $clean = guide_distill_remove_leaks($train, $test);
+			next unless @{$clean};
+			my @models;
+			my %pred;
+			foreach my $kind (@kinds) {
+				my $scored = guide_distill_score($kind, $clean, $test, %opt);
+				push @models, {
+					kind => $kind,
+					accuracy => $scored->{'accuracy'},
+					macro_f1 => $scored->{'macro_f1'},
+					coverage => $scored->{'coverage'},
+					train => $scored->{'train'},
+					test => $scored->{'test'},
+					folds => 1,
+					fold_accuracy => [ $scored->{'accuracy'} ],
+					model_size => $scored->{'model_size'},
+					size_bytes => $scored->{'size_bytes'},
+					nonzero => $scored->{'nonzero'},
+				};
+				$pred{$kind} = $scored->{'pred'};
+			}
+			push @conditions, {
+				name => $spec->{'name'},
+				test_kind => $set->{'kind'},
+				train_rows => scalar @{$clean},
+				test_rows => scalar @{$test},
+				models => \@models,
+			};
+			$pool{ $spec->{'name'} . '|' . $set->{'kind'} } = {
+				truth => [ map { $_->{'action'} } @{$test} ],
+				pred => \%pred,
+			};
+		}
+	}
+
+	my %flips;
+	my $base = $pool{'seed-only|real'};
+	my $aug = $pool{'seed+synth|real'};
+	if ($base && $aug) {
+		foreach my $kind (@kinds) {
+			my ($fixed, $broke) = (0, 0);
+			my $truth = $base->{'truth'};
+			for my $i ( 0 .. $#{$truth} ) {
+				my $a = $base->{'pred'}{$kind}[$i];
+				my $b = $aug->{'pred'}{$kind}[$i];
+				my $a_right = defined $a && $a eq $truth->[$i];
+				my $b_right = defined $b && $b eq $truth->[$i];
+				$fixed++ if !$a_right && $b_right;
+				$broke++ if $a_right && !$b_right;
+			}
+			$flips{$kind} = { fixed => $fixed, broke => $broke };
+		}
+	}
+
+	return {
+		protocol => $protocol,
+		hand_flips => \%flips,
+		conditions => \@conditions,
+		class_mix => {
+			train => guide_distill_class_mix(\@train_seeds),
+			test => guide_distill_class_mix(\@test_seeds),
+		},
+	};
+}
+
 sub guide_distill_pct {
 	my ($x) = @_;
 	return '-' unless defined $x;
@@ -775,14 +1131,43 @@ sub guide_distill_report_text {
 	my @out;
 	my $p = $result->{'protocol'} || {};
 	push @out, '== data ==';
-	push @out, 'seeds: ' . ($p->{'seeds'} // 0) . ' hand-written labelled turns ('
+	push @out, 'seeds: ' . ($p->{'seeds'} // 0) . ' labelled turns ('
 		. ($meta{'source'} || 'fixture') . ')';
 	push @out, 'synthetic: ' . ($p->{'synthetic'} // 0) . ' rows from '
 		. ($meta{'generator'} || 'the template expander');
-	push @out, 'split: ' . ($p->{'holdout'} || '') . ' - '
-		. ($p->{'folds'} // 0) . ' folds, each training on about '
-		. ($p->{'synthetic_train'} // 0) . ' synthetic rows plus the '
-		. 'remaining seeds';
+	if (ref $result->{'vocabulary'} eq 'ARRAY') {
+		push @out, 'vocabulary: ' . join(', ', @{ $result->{'vocabulary'} })
+			. ' (minimum ' . ($result->{'min_action_rows'} // 0) . ' rows per action)';
+	}
+	if (ref $result->{'action_counts'} eq 'HASH') {
+		my $c = $result->{'action_counts'};
+		push @out, 'labelled rows per action: '
+			. join(', ', map { "$_ $c->{$_}" } sort keys %{$c});
+		if (ref $result->{'dropped_actions'} eq 'ARRAY'
+			&& @{ $result->{'dropped_actions'} }) {
+			push @out, 'dropped as too thin: '
+				. join(', ', @{ $result->{'dropped_actions'} });
+		}
+	}
+	if (($p->{'split'} // 'grouped') eq 'chronological') {
+		push @out, 'split: ' . ($p->{'holdout'} || 'chronological')
+			. ', ' . ($p->{'synthetic_train'} // 0) . ' synthetic rows in train';
+	}
+	else {
+		push @out, 'split: ' . ($p->{'holdout'} || '') . ' - '
+			. ($p->{'folds'} // 0) . ' folds, each training on about '
+			. ($p->{'synthetic_train'} // 0) . ' synthetic rows plus the '
+			. 'remaining seeds';
+	}
+	my $mix = $result->{'class_mix'};
+	if (ref $mix eq 'HASH' && ref $mix->{'test'} eq 'HASH') {
+		my $fmt = sub {
+			my ($c) = @_;
+			return join(', ', map { "$_ $c->{$_}" } sort keys %{$c});
+		};
+		push @out, 'class mix: train {' . $fmt->($mix->{'train'} || {})
+			. '} test {' . $fmt->($mix->{'test'}) . '}';
+	}
 	push @out, 'models: hashed perceptron (dim ' . ($p->{'dim'} // 0) . ', '
 		. ($p->{'epochs'} // 0) . ' epochs), logistic (dim '
 		. ($p->{'logistic_dim'} // 0) . ', ' . ($p->{'logistic_epochs'} // 0)
@@ -800,17 +1185,21 @@ sub guide_distill_report_text {
 				$m->{'train'});
 		}
 	}
-	# The headline: the hand-written turns, seed-only versus seed+synthetic.
+	# The headline: the primary real-test slice, seed-only versus seed+synthetic.
+	my $primary = $p->{'primary_test'} || 'hand-written';
+	my $primary_label = $primary eq 'real' ? 'held-out real turns'
+		: $primary eq 'synthetic' ? 'held-out synthetic turns'
+		: 'hand-written turns';
 	my %hand;
 	foreach my $cond ( @{ $result->{'conditions'} || [] } ) {
-		next unless ($cond->{'test_kind'} // '') eq 'hand-written';
+		next unless ($cond->{'test_kind'} // '') eq $primary;
 		foreach my $m ( @{ $cond->{'models'} } ) {
 			$hand{ $cond->{'name'} }{ $m->{'kind'} } = $m;
 		}
 	}
 	if ($hand{'seed-only'} && $hand{'seed+synth'}) {
 		push @out, '';
-		push @out, '== on the hand-written turns (pooled across folds) ==';
+		push @out, "== on the $primary_label ==";
 		foreach my $kind (qw(memory perceptron logistic)) {
 			my $a = $hand{'seed-only'}{$kind};
 			my $b = $hand{'seed+synth'}{$kind};
@@ -826,7 +1215,8 @@ sub guide_distill_report_text {
 				$a->{'test'} // 0);
 		}
 		my $p = $hand{'seed+synth'}{'perceptron'};
-		if ($p && ref $p->{'fold_accuracy'} eq 'ARRAY') {
+		if ($p && ref $p->{'fold_accuracy'} eq 'ARRAY'
+			&& @{ $p->{'fold_accuracy'} } > 1) {
 			push @out, 'perceptron fold accuracies (seed+synth): '
 				. join(' ', map { sprintf('%.2f', $_) } @{ $p->{'fold_accuracy'} });
 		}
@@ -834,7 +1224,7 @@ sub guide_distill_report_text {
 	push @out, '';
 	push @out, 'A synthetic-trained model can flatter itself: the synthetic test slice is';
 	push @out, 'scored on paraphrases of held-out seeds, not real turns. Judge the';
-	push @out, 'hand-written turns, and re-run --live before trusting any change.';
+	push @out, 'real turns, and re-run --live before trusting any change.';
 	return join("\n", @out) . "\n";
 }
 
@@ -964,6 +1354,57 @@ sub guide_distill_self_test {
 	$ok->(scalar(@{$dirty}) == 1 && $dirty->[0]{'question'} eq 'play jazz',
 		'a training row that duplicates a test question is removed');
 
+	# The live vocabulary is the ledger's own action set, not the fixture's.
+	my $live_vocab = guide_distill_vocabulary(
+		[ { action => 'app' }, { action => 'APP' }, { action => 'say' } ]);
+	$ok->(join(',', @{$live_vocab}) eq 'app,say',
+		'the vocabulary is parameterised by the seed rows');
+	my ($kept, $counts, $dropped) = guide_distill_filter_actions(
+		[ { action => 'app' }, { action => 'app' }, { action => 'say' } ], 2);
+	$ok->(scalar(@{$kept}) == 2 && $counts->{'app'} == 2
+		&& join(',', @{$dropped}) eq 'say',
+		'the minimum row count drops a thin action');
+
+	# Per-seed generation: the loop caps, tags and validates with no network.
+	my $stub_calls = 0;
+	my $stub = sub {
+		$stub_calls++;
+		return { content => '{"paraphrases": ["please tell me my balance",'
+			. ' "what is my account balance?"]}' };
+	};
+	my $gen = guide_distill_model_rows_per_seed($seeds,
+		vocab => $vocab_list, model => 'stub', per_seed => 2,
+		max_seeds => 3, chat => $stub);
+	$ok->($gen->{'calls'} == 3 && $gen->{'seeds_asked'} == 3
+		&& $gen->{'truncated'} eq 'seed cap',
+		'the per-seed loop honours the seed cap');
+	my $missing_ix = grep { !defined $_->{'_seed_ix'} } @{ $gen->{'rows'} };
+	my $past_cap = grep { $_->{'_seed_ix'} > 2 } @{ $gen->{'rows'} };
+	$ok->(scalar(@{ $gen->{'rows'} }) > 0 && $missing_ix == 0,
+		'every per-seed row keeps its seed position');
+	$ok->($past_cap == 0,
+		'no per-seed row comes from a seed past the cap');
+
+	# Chronological split: the newest 30% are the held-out real turns.
+	my $chrono = guide_distill_compare_chrono($seeds, $rows_a,
+		dim => 512, epochs => 3, logistic_dim => 512, logistic_epochs => 10,
+		holdout_frac => 0.3);
+	$ok->(($chrono->{'protocol'}{'split'} // '') eq 'chronological',
+		'the chronological comparison names its split');
+	$ok->($chrono->{'protocol'}{'holdout_rows'} == 18
+		&& $chrono->{'protocol'}{'train_rows'} == 42,
+		'the chronological split holds out the newest 30%');
+	my $mix_train = $chrono->{'class_mix'}{'train'} || {};
+	my $mix_test = $chrono->{'class_mix'}{'test'} || {};
+	$ok->((eval { my $s = 0; $s += $_ for values %{$mix_train}; $s }) == 42
+		&& (eval { my $s = 0; $s += $_ for values %{$mix_test}; $s }) == 18,
+		'the class mix counts the train and test rows');
+	my ($real_cond) = grep {
+		$_->{'name'} eq 'seed-only' && $_->{'test_kind'} eq 'real'
+	} @{ $chrono->{'conditions'} };
+	$ok->($real_cond && $real_cond->{'test_rows'} == 18,
+		'the real held-out slice is scored');
+
 	my $json = eval { JSON::PP->new->canonical->encode(guide_distill_export_rows($rows_a)); 1 };
 	$ok->($json, 'the corpus exports as JSON');
 
@@ -979,23 +1420,35 @@ guide_learn_distill.pl - synthetic paraphrases for the Guide's action router (re
   perl scripts/guide_learn_distill.pl [--dry-run] [--self-test]
       [--n N] [--per-seed N] [--out PATH] [--out-limit N] [--model NAME]
       [--url URL] [--live] [--db PATH] [--folds N] [--epochs N] [--dim N]
-      [--logistic-dim N] [--logistic-epochs N] [--seed N] [--json] [--help]
+      [--logistic-dim N] [--logistic-epochs N] [--seed N] [--json]
+      [--seed-calls] [--max-seeds N] [--max-seconds N]
+      [--min-action-rows N] [--chrono] [--holdout-frac F] [--help]
 
   (no flags)    ask a local Ollama model for paraphrases, then compare; with
                 no local generative model, fall back to the template expander
                 and say so
   --dry-run     no model, no network: the deterministic template expander
-  --self-test   internal assertions over expander, validator, parser and
-                comparison; no network
+  --self-test   internal assertions over expander, validator, parser,
+                per-seed loop, split and comparison; no network
   --n N         paraphrases requested per action in model mode (default 12)
-  --per-seed N  variants per seed in template mode (default 4)
+  --per-seed N  variants per seed in template mode, and paraphrases requested
+                per seed in --seed-calls mode (default 4; use 2 for a bounded
+                live run)
   --out PATH    write the generated corpus there as JSON (fixture row shape)
   --out-limit N write only the first N rows (a small committed sample)
   --model NAME  a local Ollama model; only 127.0.0.1/localhost is accepted
   --url URL     the local Ollama base URL (default http://127.0.0.1:11434)
   --live        seed from guide_turn instead of the fixture (opened mode=ro)
+                and use the ledger's own actions as the closed vocabulary
   --db PATH     the ledger to read with --live
+  --seed-calls  model mode asks once per seed rather than once per action
+  --max-seeds N cap the seeds a --seed-calls run asks about (default 120)
+  --max-seconds N  wall-clock cap for a --seed-calls run (default 1200)
+  --min-action-rows N  drop an action with fewer labelled rows (default 5)
   --folds N     grouped cross-validation folds over seeds (default 4)
+  --chrono      chronological split instead of grouped folds: oldest 70% train,
+                newest 30% are the held-out real turns
+  --holdout-frac F  newest fraction held out by --chrono (default 0.3)
   --epochs N    perceptron epochs (default 8)
   --dim N       perceptron buckets (default 4096)
   --logistic-dim N    logistic buckets (default 4096)
@@ -1005,8 +1458,9 @@ guide_learn_distill.pl - synthetic paraphrases for the Guide's action router (re
 
 Trains the production weighted memory, the hashed perceptron and the
 multinomial logistic regression from scripts/guide_learn_bench.pl on
-seed-only and seed+synthetic sets, and scores them on a held-out hand-written
-slice and a held-out synthetic slice. Writes nothing unless --out is given.
+seed-only and seed+synthetic sets, and scores them on held-out real turns
+(--chrono) or the fixture's hand-written slice, plus a synthetic slice.
+Writes nothing unless --out is given.
 USAGE
 }
 
@@ -1014,6 +1468,7 @@ sub guide_distill_main {
 	my (@argv) = @_;
 	my ($dry_run, $self_test, $n, $per_seed, $out, $out_limit, $model, $url, $live, $db);
 	my ($folds, $epochs, $dim, $logistic_dim, $logistic_epochs, $seed, $json, $help);
+	my ($seed_calls, $max_seeds, $max_seconds, $min_action_rows, $chrono, $holdout_frac);
 	$n = $DEFAULT_PER_ACTION;
 	$per_seed = $DEFAULT_PER_SEED;
 	$url = $OLLAMA;
@@ -1024,6 +1479,10 @@ sub guide_distill_main {
 	$seed = 12345;
 	$folds = 4;
 	$out_limit = 0;
+	$max_seeds = 120;
+	$max_seconds = 1200;
+	$min_action_rows = 5;
+	$holdout_frac = 0.3;
 	GetOptions(
 		'dry-run'      => \$dry_run,
 		'self-test'    => \$self_test,
@@ -1035,6 +1494,12 @@ sub guide_distill_main {
 		'url=s'        => \$url,
 		'live'         => \$live,
 		'db=s'         => \$db,
+		'seed-calls'   => \$seed_calls,
+		'max-seeds=i'  => \$max_seeds,
+		'max-seconds=i' => \$max_seconds,
+		'min-action-rows=i' => \$min_action_rows,
+		'chrono'       => \$chrono,
+		'holdout-frac=f' => \$holdout_frac,
 		'folds=i'      => \$folds,
 		'epochs=i'     => \$epochs,
 		'dim=i'        => \$dim,
@@ -1080,11 +1545,21 @@ sub guide_distill_main {
 		$source = 'fixture';
 	}
 
+	my ($counts, $dropped) = ({}, []);
+	($seeds, $counts, $dropped) =
+		guide_distill_filter_actions($seeds, $min_action_rows);
+	my $vocab = guide_distill_vocabulary($seeds);
+
 	my $generator = 'the template expander';
 	my $synthetic;
 	my $model_notes = [];
+	my $generation_meta;
 	if ($dry_run) {
-		$synthetic = guide_distill_offline_rows($seeds, $per_seed);
+		$synthetic = guide_distill_offline_rows($seeds, $per_seed, vocab => $vocab);
+		$generation_meta = {
+			mode => 'template', per_seed => $per_seed,
+			rows => scalar @{$synthetic},
+		};
 	}
 	else {
 		my $tags = guide_distill_ollama_models($url);
@@ -1103,12 +1578,41 @@ sub guide_distill_main {
 				. "template-generated, not model-generated.\n";
 			$model_notes = [ 'no local generative model: ' . $why ];
 			$dry_run = 1;
-			$synthetic = guide_distill_offline_rows($seeds, $per_seed);
+			$synthetic = guide_distill_offline_rows($seeds, $per_seed, vocab => $vocab);
+			$generation_meta = {
+				mode => 'template-fallback', per_seed => $per_seed,
+				rows => scalar @{$synthetic},
+			};
 		}
 		else {
 			$generator = "local Ollama model $picked";
-			my $asked = guide_distill_model_rows($seeds,
-				model => $picked, url => $url, n => $n);
+			my $asked;
+			if ($seed_calls) {
+				$asked = guide_distill_model_rows_per_seed($seeds,
+					model => $picked, url => $url, per_seed => $per_seed,
+					max_seeds => $max_seeds, max_seconds => $max_seconds,
+					vocab => $vocab);
+				$generation_meta = {
+					mode => 'model-per-seed', model => $picked,
+					per_seed => $asked->{'per_seed'},
+					max_seeds => $asked->{'max_seeds'},
+					max_seconds => $asked->{'max_seconds'},
+					calls => $asked->{'calls'},
+					seeds_asked => $asked->{'seeds_asked'},
+					elapsed_s => $asked->{'elapsed'},
+					truncated => $asked->{'truncated'},
+					rows => scalar @{ $asked->{'rows'} },
+				};
+			}
+			else {
+				$asked = guide_distill_model_rows($seeds,
+					model => $picked, url => $url, n => $n, vocab => $vocab);
+				$generation_meta = {
+					mode => 'model-per-action', model => $picked,
+					per_action => $n, asked => $asked->{'asked'},
+					rows => scalar @{ $asked->{'rows'} },
+				};
+			}
 			$synthetic = $asked->{'rows'};
 			$model_notes = $asked->{'errors'};
 			if (!@{$synthetic}) {
@@ -1133,14 +1637,24 @@ sub guide_distill_main {
 		close $fh;
 	}
 
-	my $result = guide_distill_compare($seeds, $synthetic,
-		folds => $folds, epochs => $epochs, dim => $dim,
-		logistic_dim => $logistic_dim, logistic_epochs => $logistic_epochs,
-		seed => $seed);
+	my $result = $chrono
+		? guide_distill_compare_chrono($seeds, $synthetic,
+			epochs => $epochs, dim => $dim,
+			logistic_dim => $logistic_dim, logistic_epochs => $logistic_epochs,
+			seed => $seed, holdout_frac => $holdout_frac)
+		: guide_distill_compare($seeds, $synthetic,
+			folds => $folds, epochs => $epochs, dim => $dim,
+			logistic_dim => $logistic_dim, logistic_epochs => $logistic_epochs,
+			seed => $seed);
 	$result->{'source'} = $source;
 	$result->{'generator'} = $generator;
 	$result->{'synthetic_rows'} = scalar @{$synthetic};
 	$result->{'model_notes'} = $model_notes;
+	$result->{'generation'} = $generation_meta if ref $generation_meta eq 'HASH';
+	$result->{'vocabulary'} = $vocab;
+	$result->{'action_counts'} = $counts;
+	$result->{'dropped_actions'} = $dropped;
+	$result->{'min_action_rows'} = $min_action_rows;
 	$result->{'volume'} = $volume if ref $volume eq 'HASH';
 
 	if ($json) {

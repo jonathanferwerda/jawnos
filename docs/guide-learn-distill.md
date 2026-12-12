@@ -19,7 +19,8 @@ perl scripts/guide_learn_distill.pl --dry-run      # template expander, no netwo
 perl scripts/guide_learn_distill.pl --self-test    # internal assertions, no network
 perl scripts/guide_learn_distill.pl                # local Ollama model, else expander
 perl scripts/guide_learn_distill.pl --live         # seed from guide_turn (mode=ro)
-perl scripts/guide_learn_distill.pl --out corpus.json --out-limit 20
+perl scripts/guide_learn_distill.pl --live --seed-calls --chrono \
+    --model qwen2.5:1.5b-instruct --per-seed 2 --out corpus.json
 ```
 
 - **Model mode** asks a local Ollama model at `http://127.0.0.1:11434` for
@@ -34,7 +35,19 @@ perl scripts/guide_learn_distill.pl --out corpus.json --out-limit 20
   lead-ins, tails and synonym swaps expand each seed into up to `--per-seed`
   variants. A test runs this mode.
 - **`--live`** reads `guide_turn` through the benchmark's `mode=ro` loader and
-  keeps only labelled successes, the same predicate the benchmark uses.
+  keeps only labelled successes, the same predicate the benchmark uses. Its
+  own actions become the closed vocabulary, and an action with fewer than
+  `--min-action-rows` labelled turns (default 5) is dropped so a class cannot
+  be trained or scored on a handful of rows.
+- **`--seed-calls`** asks the model once per seed, for `--per-seed`
+  paraphrases (use 2 for a bounded run), instead of once per action. The run
+  is capped at `--max-seeds` (default 120) and `--max-seconds` (default 1200).
+  The prompt names the seed, so the model rephrases a real turn rather than
+  inventing a class average.
+- **`--chrono`** scores a chronological split instead of grouped folds: the
+  oldest 70% of the seeds train and the newest 30% (`--holdout-frac`) are the
+  held-out real turns. On a live ledger this is the only honest held-out
+  slice; the grouped folds assume balanced hand-written classes.
 
 ## The pipeline
 
@@ -42,17 +55,20 @@ perl scripts/guide_learn_distill.pl --out corpus.json --out-limit 20
    (`guide_learn_fixture_rows`), or `guide_turn` with `--live`. A seed is
    `{ question, topic, window_app, action }` plus a position that orders the
    split.
-2. **Closed vocabulary.** Exactly the fixture's ten actions: `money`, `agenda`,
-   `recall`, `measure`, `records`, `person`, `find`, `weather`, `play_music`,
-   `open_app`. Anything else is dropped, not relabelled.
-3. **Generation.** In model mode the prompt names the action, shows the seed
-   questions for it, and asks for `--n` new paraphrases as
-   `{"paraphrases": ["..."]}`. In template mode `guide_distill_expand_question`
-   picks a lead-in family by the seed's first word (a WH-question takes
-   "can you tell me …", an imperative takes "can you …"), a tail, and a synonym
-   swap (`show me` → `list`, `where is` → `where's`, `how much time did i spend`
-   → `how long did i spend`, …). Guards stop "please … please" and a lead that
-   repeats the seed's opening.
+2. **Closed vocabulary.** The actions the seed rows name: the fixture's ten by
+   default, or the ledger's own set under `--live`. `--min-action-rows`
+   (default 5) drops a thin action from both the seeds and the vocabulary.
+   Anything else is dropped, not relabelled.
+3. **Generation.** In per-action model mode the prompt names the action, shows
+   the seed questions for it, and asks for `--n` paraphrases. In `--seed-calls`
+   mode it names one seed and asks for `--per-seed` paraphrases of it, bounded
+   by `--max-seeds` and `--max-seconds`; replies are
+   `{"paraphrases": ["..."]}`. In template mode
+   `guide_distill_expand_question` picks a lead-in family by the seed's first
+   word (a WH-question takes "can you tell me …", an imperative takes
+   "can you …"), a tail, and a synonym swap (`show me` → `list`, `where is` →
+   `where's`, `how much time did i spend` → `how long did i spend`, …). Guards
+   stop "please … please" and a lead that repeats the seed's opening.
 4. **Validation.** `guide_distill_rows_from_reply` unwraps a fenced block, a
    bare array, an array of objects or an object with a `paraphrases` array. A
    string takes the asked action; an object that names a *different* valid
@@ -132,30 +148,78 @@ Perceptron fold accuracies with augmentation: 0.73, 0.93, 0.87, 0.80.
 
 `perl scripts/guide_learn_distill.pl --live --db database/jawnos.db --dry-run`
 reads `guide_turn` through a `mode=ro` handle: **998 turns, 993 acting, 57
-labelled successes**. Two facts matter before reading its numbers:
+labelled successes**. The labels are `app` 23, `say` 10, `done` 10, `money` 5,
+`create` 4, `recall` 2, `page` 1, `play_music` 1, `measure` 1. With the default
+minimum of five labelled rows the vocabulary is **`app`, `done`, `money`,
+`say`**, and the five thin actions (`create`, `measure`, `page`, `play_music`,
+`recall`) are named as dropped. That leaves **48 seeds**.
 
-- **The fixture vocabulary covers only nine of the 57 turns.** The live labels
-  are `app` 23, `say` 10, `done` 10, `money` 5, `create` 4, `recall` 2,
-  `measure` 1, `play_music` 1, `page` 1; only `money`, `recall`, `measure` and
-  `play_music` are fixture actions. Nine live seeds (the turns in those four
-  actions) expand into 36 rows, and a model trained on those can only answer
-  four of the nine live labels, so the
-  synthetic-only rows (9–11% on the live turns) are an artefact of the label
-  mismatch, not a router judgement. A real run over the ledger needs the
-  ledger's action set as its vocabulary; this experiment keeps the fixture's
-  ten to stay comparable with the benchmark.
-- **On the real turns, augmentation changes nothing.** Seed-only versus
-  seed+synthetic: weighted memory 58% → 58% (0 fixed, 0 broken), perceptron
-  56% → 56% (2 fixed, 2 broken), logistic 67% → 67% (1 fixed, 1 broken) over
-  all 57 turns. The fixture's small template lift does not reproduce on real
-  phrasing.
+### The bounded model run
+
+Installed and used **`qwen2.5:1.5b-instruct`** (986 MB, the only installed
+model besides the embedding ones; the embedding models advertise no
+`completion` capability). The run was loopback only and read the live ledger
+through `mode=ro`:
+
+```
+perl scripts/guide_learn_distill.pl --live --db database/jawnos.db \
+  --seed-calls --model qwen2.5:1.5b-instruct --per-seed 2 \
+  --max-seeds 120 --max-seconds 1200 --chrono \
+  --out /tmp/guide-distill-live-qwen.json
+```
+
+**47 calls in 446 s**, no truncation, **89 valid synthetic rows** (`app` 41,
+`say` 20, `done` 18, `money` 10). One of the 48 seeds (`10%`, a `done` turn)
+has no letter and is not a valid question, so it is a seed for scoring but not
+a generation prompt. Two `app` replies were rejected, not relabelled: one
+answered in Chinese (`奏乐`, `启动音乐`) and one was a truncated JSON array.
+The corpus lives under `/tmp` and is not committed.
+
+### Real held-out turns
+
+The chronological split trains on the 34 oldest seeds and holds out the newest
+14. Class mix: train `{app 16, done 9, say 6, money 3}`, test `{app 7, say 4,
+money 2, done 1}`. One held-out row is 7.1 points, and the test has a single
+`done` row, so read the deltas as a direction, not a measurement.
+
+| train | model | accuracy | macro-F1 | fixed / broke |
+|---|---|---|---|---|
+| seed-only | memory | 36% | 0.34 | — |
+| seed-only | perceptron | **57%** | 0.47 | — |
+| seed-only | logistic | 57% | 0.47 | — |
+| seed+synth | memory | **64%** | **0.67** | 4 / 0 |
+| seed+synth | perceptron | 43% | 0.47 | 2 / 4 |
+| seed+synth | logistic | **64%** | 0.55 | 1 / 0 |
+| synth-only | memory | 43% | 0.44 | — |
+| synth-only | perceptron | 50% | 0.53 | — |
+| synth-only | logistic | 57% | 0.59 | — |
+
+The production weighted memory gains four real questions and breaks none; the
+logistic gains one and breaks none; the perceptron **loses** two and breaks
+four. The synthetic-only row is not better than seed+synthetic anywhere except
+the perceptron, so the model rows carry some signal but the augmentation is not
+uniformly good.
+
+On the generated slice (25 paraphrases of the held-out seeds) seed+synthetic
+beats seed-only for memory (32% → 68%) and logistic (48% → 68%), but that slice
+is built by the same model and is not the headline. The real-turn numbers are.
+
+### The earlier fixture-vocabulary run
+
+Before the live vocabulary changed, a `--dry-run` over the same ledger kept
+only the four fixture actions (`money`, `recall`, `measure`, `play_music`): nine
+seeds, 36 template rows, and no accuracy change on the 57 real turns. Those
+synthetic-only rows (9–11%) were an artefact of the label mismatch — four of
+nine live labels were outside the vocabulary — not a router judgement. That is
+why the live mode now takes the ledger's own closed vocabulary.
 
 ## What the numbers mean
 
-- **The effect is small and mostly noise.** One hand-written turn is 1.7
-  points. The memory's +4 and the logistic's +1 are a handful of questions; the
-  perceptron's 3-for-3 is a wash. None of this is a reason to wire synthetic
-  rows into training, and the spread across folds is larger than the deltas.
+- **The fixture effect is small and mostly noise.** One hand-written fixture
+  turn is 1.7 points. The memory's +4 and the logistic's +1 are a handful of
+  questions; the perceptron's 3-for-3 is a wash. None of this is a reason to
+  wire synthetic rows into training, and the spread across folds is larger than
+  the deltas.
 - **More paraphrases is not automatically more signal.** Template paraphrases
   share the seeds' vocabulary, so they teach the routers little that the seed
   set did not. The synthetic test slice is where that shows up: the perceptron
@@ -164,41 +228,50 @@ labelled successes**. Two facts matter before reading its numbers:
   dynamics without adding new phrasing. That is a warning about augmentation
   volume, not evidence it helps.
 - **The synthetic slice flatters.** It is scored on paraphrases of held-out
-  seeds, built by the same templates as the training rows, so a positive number
-  there partly measures the expander against itself. The hand-written slice is
-  the only one that speaks to real turns, and it is sixty rows.
-- **Model-generated paraphrases are untested.** Only embedding models were
-  installed when this ran (`mxbai-embed-large`, `all-minilm`,
-  `qwen3-embedding:0.6b`, `granite-embedding:278m`, `nomic-embed-text`; the
-  embedding ones report no `completion` capability), so the model path was
-  exercised only by its unit assertions. A generative model may produce more
-  varied phrases than the templates, or drift outside the action; the validator
-  drops the drift, and the hand-written slice would judge the rest.
+  seeds, built by the same model or templates as the training rows, so a
+  positive number there partly measures the generator against itself. The
+  hand-written fixture slice and the real `guide_turn` turns are the only ones
+  that speak to real phrasing.
+- **The live model is not a free win either.** On 14 real held-out turns the
+  production memory gained four questions and broke none, the logistic gained
+  one and broke none, and the perceptron lost two and broke four. The corpus
+  mirrors the ledger's noisy labels: under `done` the model wrote "I'm done."
+  and "Please confirm.", and under `say` it wrote "You need to check your libro
+  chequing account." The validator enforces the vocabulary and a question
+  shape; it cannot tell that a paraphrase has drifted from the action. A
+  +4/-0 on 14 rows is encouraging, not conclusive.
+- **Thin classes and labels are the bottleneck, not generation.** Five of the
+  nine live actions have fewer than five labelled turns, and one `done` seed
+  (`10%`) is not even a question. The minimum-row filter is what keeps a
+  macro-F1 from being computed over one or two rows; it also removes most of
+  the ledger's classes, so the honest comparison is four classes and 14 held-out
+  turns.
 
 ## Recommendation
 
-**Do not run distillation into production yet, and do not commit a generated
-corpus.** On the fixture the template expander is a wash for the two linear
-routers and a four-question lift for the production memory — too small to act
-on at this sample size, and the pipeline's own synthetic slice shows how easily
-augmentation can flatter itself. On the real ledger (57 labelled turns) the
-seed+synthetic training changed no router's accuracy at all, and the fixture
-vocabulary covered just nine of those turns. Distillation is worth running on
-the **real ledger** only when three things are true: the ledger has enough
-labelled successes to split honestly (the benchmark's gate, eight over two
-actions, is the floor), the run uses the ledger's own action vocabulary rather
-than the fixture's ten, and a local generative model is installed so the
-paraphrases are not templates. Even then, the model's contribution must be
-judged on real `guide_turn` turns, not on its own generated held-out set. Until
-then, the labelled-turn count remains the bottleneck, exactly as the benchmark
-and the LoRA experiment concluded.
+**Parked for production; the pipeline is worth re-running when the ledger
+grows.** The live model run is the first one that uses the ledger's own action
+vocabulary and scores a chronological held-out slice of real turns: the
+production memory clearly improves, but on 14 rows with one `done` test row,
+and with the perceptron moving the other way. Do not wire synthetic rows into
+the Guide and do not commit a generated corpus yet. Keep the model path and
+`--live --seed-calls --chrono` as the repeatable experiment; re-run it when the
+labelled successes are large enough for a held-out slice that covers every
+action with more than a row or two, and judge the model only on real
+`guide_turn` turns. The labelled-turn count remains the bottleneck, exactly as
+the benchmark and the LoRA experiment concluded.
 
 ## Files
 
 - `scripts/guide_learn_distill.pl` — the pipeline, expander, validator,
-  comparison and `--self-test`.
+  per-seed model loop, chronological split, comparison and `--self-test`.
 - `t/1253-guide-learn-distill.t` — runs `--self-test` and the offline dry run
-  with no model, no network and no torch, and pins the committed sample.
+  with no model, no network and no torch, exercises the per-seed loop with an
+  injected chat, the chronological split and the thin-action filter, and pins
+  the committed sample.
+- `t/1254-guide-learn-distill-live.t` — builds a temporary SQLite ledger and
+  checks the `mode=ro` live path: the success predicate, the ledger's own
+  vocabulary, the minimum-row drop and the chronological held-out slice.
 - `t/fixtures/guide-learn-distill-sample.json` — twenty expanded rows, the first
   twenty the expander produces; the test fails if it drifts.
 - `docs/guide-learn-bench.md` — the fixture, the routers and the data volume.

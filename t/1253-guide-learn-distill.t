@@ -14,6 +14,10 @@
 #           --dry-run run with no model, no network and no torch; a non-local
 #           Ollama URL is refused before any request; the committed sample
 #           under t/fixtures is the first twenty rows the expander produces.
+#           The live vocabulary is parameterised by the seed actions, a thin
+#           action is dropped by the minimum row count, the per-seed model loop
+#           caps and tags its rows with an injected chat, and the chronological
+#           comparison holds out the newest 30% and reports its class mix.
 
 use strict;
 use warnings;
@@ -110,6 +114,54 @@ my $cleaned = guide_distill_remove_leaks(
 is_deeply($cleaned, [ { question => 'play jazz', action => 'play_music' } ],
 	'a training row that duplicates a test question is removed');
 
+# ------------------------------------------------- live vocabulary and split
+is_deeply(guide_distill_vocabulary(
+	[ { action => 'app' }, { action => 'APP' }, { action => 'say' } ]),
+	[ 'app', 'say' ], 'the vocabulary is parameterised by the seed actions');
+my ($kept, $counts, $dropped) = guide_distill_filter_actions(
+	[ { action => 'app' }, { action => 'app' }, { action => 'say' } ], 2);
+is(scalar(@{$kept}), 2, 'the minimum count keeps the thick action');
+is($counts->{'app'}, 2, 'the action counts are reported');
+is_deeply($dropped, [ 'say' ], 'a thin action is named as dropped');
+
+my $stub_calls = 0;
+my $stub = sub {
+	$stub_calls++;
+	return { content => '{"paraphrases": ["please tell me my balance",'
+		. ' "what is my account balance?"]}' };
+};
+my $gen = guide_distill_model_rows_per_seed($seeds,
+	vocab => $vocab_list, model => 'stub', per_seed => 2,
+	max_seeds => 3, chat => $stub);
+is($gen->{'calls'}, 3, 'the per-seed loop honours the seed cap');
+is($gen->{'truncated'}, 'seed cap', 'the per-seed loop says why it stopped');
+ok(scalar(@{ $gen->{'rows'} }) > 0, 'the per-seed loop keeps validated rows');
+ok(!grep({ !defined $_->{'_seed_ix'} } @{ $gen->{'rows'} }),
+	'every per-seed row keeps its seed position');
+ok(!grep({ $_->{'_seed_ix'} > 2 } @{ $gen->{'rows'} }),
+	'no per-seed row comes from a seed past the cap');
+
+my $chrono = guide_distill_compare_chrono($seeds, $rows_a,
+	dim => 512, epochs => 3, logistic_dim => 512, logistic_epochs => 10,
+	holdout_frac => 0.3);
+is($chrono->{'protocol'}{'split'}, 'chronological',
+	'the chronological comparison names its split');
+is($chrono->{'protocol'}{'holdout_rows'}, 18,
+	'the chronological split holds out the newest 30%');
+is($chrono->{'protocol'}{'train_rows'}, 42,
+	'the chronological split trains on the older 70%');
+my ($real_cond) = grep {
+	$_->{'name'} eq 'seed-only' && $_->{'test_kind'} eq 'real'
+} @{ $chrono->{'conditions'} };
+ok($real_cond && $real_cond->{'test_rows'} == 18,
+	'the held-out real turns are scored');
+my $mix_train = $chrono->{'class_mix'}{'train'} || {};
+my $mix_test = $chrono->{'class_mix'}{'test'} || {};
+is(eval { my $s = 0; $s += $_ for values %{$mix_train}; $s }, 42,
+	'the class mix counts the training rows');
+is(eval { my $s = 0; $s += $_ for values %{$mix_test}; $s }, 18,
+	'the class mix counts the held-out rows');
+
 # ------------------------------------------------------------ self-test
 my $script = "$root/scripts/guide_learn_distill.pl";
 my $self_out = `$^X $script --self-test 2>&1`;
@@ -169,7 +221,20 @@ ok(!guide_distill_assert_local('http://ollama.example.com:11434'),
 	'a remote host is not accepted as local');
 ok(guide_distill_assert_local('http://127.0.0.1:11434'), 'loopback is accepted');
 
+# A timed-out transaction must be a recorded error, never a croak.
+my $dead_tx = bless { error => { message => 'Inactivity timeout' } },
+	'GuideDistillFakeTx';
+is(guide_distill_tx_error($dead_tx), 'Inactivity timeout',
+	'a transport timeout is reported as an error');
+is(guide_distill_tx_response($dead_tx), undef,
+	'no result is read from a failed transaction');
+
 done_testing();
+
+package GuideDistillFakeTx;
+sub error { $_[0]{'error'} }
+sub result { die 'result called on a failed transaction' }
+package main;
 
 sub json_file {
 	my ($path) = @_;
