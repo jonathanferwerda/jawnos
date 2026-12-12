@@ -789,6 +789,15 @@ function assistantSpeakChange() {
 	settingSetter({ app: '__president', setting: 'assistant_speech', device: 'all', value: on ? 'on' : 'off' });
 }
 
+// Brief answers: one setting for every associate, like the Confirm tick. On,
+// the prompt asks for a sentence or two and the value first; off allows a longer
+// explanation. The next turn reads the setting.
+function assistantBriefChange() {
+	var on = $(this).is(':checked');
+	$('.assistant_brief').prop('checked', on);
+	settingSetter({ app: '__president', setting: 'guide_brief', device: 'all', value: on ? 'on' : 'off' });
+}
+
 // How long the voice card stays up, in whole seconds: one setting for the house,
 // read as the card is drawn. Every open associate follows the press, and an
 // empty or non-numeric box (or one outside 3..300) is put back to 20.
@@ -974,6 +983,7 @@ function assistantBindHandlers(ctx) {
 	ctx.on(document, 'click', null, assistantConfigDismiss);
 	ctx.on(document, 'change', '.assistant_confirm', assistantConfirmChange);
 	ctx.on(document, 'change', '.assistant_confirm_delete', assistantConfirmDeleteChange);
+	ctx.on(document, 'change', '.assistant_brief', assistantBriefChange);
 	ctx.on(document, 'change', '.assistant_speak', assistantSpeakChange);
 	ctx.on(document, 'change', '.assistant_card_timeout', assistantCardTimeoutChange);
 	ctx.on(document, 'click', '.assistant_staged_open', assistantStagedOpenClick);

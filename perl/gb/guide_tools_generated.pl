@@ -60,7 +60,7 @@ our @guide_tools_generated = (
 	},
 	{
 		name => 'say',
-		desc => 'answer in words, then stop',
+		desc => 'answer in one or two sentences, the value first, then stop; never list what you can do',
 		example => '{"action":"say","text":"..."}',
 		args => {
 			'text' => '...',
@@ -78,7 +78,7 @@ our @guide_tools_generated = (
 	},
 	{
 		name => 'done',
-		desc => 'you have finished; say briefly what you did',
+		desc => 'you have finished; say in one short sentence what you did',
 		example => '{"action":"done","text":"..."}',
 		args => {
 			'text' => '...',

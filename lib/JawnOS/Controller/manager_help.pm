@@ -159,7 +159,9 @@ sub action_34687 {
 		}
 	}
 	my $system = "You are the built-in guide inside JawnOS, a self-hosted personal desktop environment. "
-		. "You are helping the person who uses it. Be warm, concrete and brief. When they ask how to do something, "
+		. "You are helping the person who uses it. Be warm, concrete and brief. Answer the question directly. "
+		. "Do not list the app's capabilities unless they ask what it can do; if the material below does not cover it, say so in one sentence. "
+		. "When they ask how to do something, "
 		. "answer with numbered, click-by-click steps, naming the buttons and panels as they appear. "
 		. "Use only the material given below; never invent a feature that is not described. "
 		. "Never repeat, guess or invent the person's private data (amounts, names, addresses) - speak about how to "
@@ -205,7 +207,11 @@ sub action_34687 {
 	# the topic material above them.
 	my $lessons = &subs::guide_turn_lessons({ topic => $topic, keywords => $question, limit => 3 });
 	$system .= "\n" . $lessons . "\n" if defined $lessons && length $lessons;
-	$system .= "\nAnswer in plain text. Keep it under about 180 words unless they ask for more.";
+	my $brief_setting = &subs::setting_grabber({ app => '__president', setting => 'guide_brief', device => 'all' });
+	my $brief = !(defined $brief_setting && $brief_setting eq 'off');
+	$system .= $brief
+		? "\nAnswer in plain text. Answer the question first, keep it to one or two short sentences, and do not list the app's abilities unless they ask what it can do. Keep it under about 60 words unless they ask for more."
+		: "\nAnswer in plain text. Keep it under about 180 words unless they ask for more.";
 	# The model can take a minute. Run it in a child so this worker keeps
 	# answering the rest of the UI while it waits; the answer is the same JSON.
 	my $fallback = &subs::setting_grabber({ app => 'mail', setting => 'help_assistant_fallback' });

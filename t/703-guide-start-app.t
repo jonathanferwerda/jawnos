@@ -185,8 +185,8 @@ is_deeply(
 		'the prompt keeps the command verb out of the query');
 	like($src, qr/Never read its list back as the answer to a/,
 		'the prompt forbids reading the catalogue back as an answer');
-	like($src, qr/if it returns nothing, ask one short question or say you/,
-		'the prompt asks or declines when capabilities is empty');
+	like($src, qr/If it returns nothing,\s+say in one short sentence that you cannot do it/,
+		'the prompt declines when capabilities is empty');
 }
 
 # ------------------------------------------------------ the answer cache key

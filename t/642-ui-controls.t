@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/page_agent.js public/js/manager/manager.js public/js/chunks/assistant.js public/js/manager/help.js lib/JawnOS/Controller/manager_help.pm perl/help.pl
+# tests-for: public/js/manager/page_agent.js public/js/manager/manager.js public/js/chunks/assistant.js public/js/manager/help.js lib/JawnOS/Controller/manager_help.pm perl/help.pl templates/manager.html.ep
 # covers:    The Guide's control agent. page_agent.js discovers image/icon controls
 #           with stable ids and hints, refuses an ambiguous name instead of
 #           pressing the first, and supports press, key, fill/type, select, focus,
@@ -35,9 +35,22 @@ subs::db_query('delete from guide_turn');
 my $root = root();
 my $page = read_file("$root/public/js/manager/page_agent.js");
 my $mgr  = read_file("$root/public/js/chunks/assistant.js");
+my $shell = read_file("$root/templates/manager.html.ep");
 my $help = read_file("$root/public/js/manager/help.js");
 my $ctrl = read_file("$root/lib/JawnOS/Controller/manager_help.pm");
 my $hpl  = read_file("$root/perl/help.pl");
+
+# The associate's Brief answers tick: one setting for every panel, written by
+# the handler and read by both prompts.
+like($shell, qr/class="assistant_brief"/, 'the associate panel has a Brief answers tick');
+like($shell, qr/setting => 'guide_brief'/, 'the tick reads the brief setting');
+like($mgr, qr/function assistantBriefChange/, 'the tick has a handler');
+like($mgr, qr/setting: 'guide_brief'/, 'and writes the setting');
+like($hpl, qr/guide_brief/, 'the action prompt reads the brief setting');
+like($ctrl, qr/guide_brief/, 'the help prompt reads it too');
+like($ctrl, qr/Answer the question directly/, 'the help prompt asks for the answer first');
+like($ctrl, qr/Do not list the app's capabilities/, 'and not a list of abilities');
+like($ctrl, qr/Keep it under about 60 words/, 'the brief word limit is in the help prompt');
 
 # ---------------------------------------------------------- the control catalogue
 like($page, qr/function pageAgentControls\(panel\)/, 'the app-scoped catalogue exists');

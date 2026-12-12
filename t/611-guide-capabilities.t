@@ -53,8 +53,12 @@ ok($live->{'request_tool'}, 'request_tool is live');
 	local *subs::agent_tool_active_bindings = sub { return [] };
 	my $prompt = help::actions_prompt(undef, 0, '');
 	like($prompt, qr/"action":"capabilities"/, 'the prompt offers capabilities');
-	like($prompt, qr/Before you say you cannot do something, use capabilities/,
-		'the prompt says to ask capabilities before refusing');
+	like($prompt, qr/capabilities is a lookup for choosing an action, never an answer/,
+		'the prompt says to ask capabilities before refusing, and never as the answer');
+	like($prompt, qr/Do not read its list back/, 'and forbids reading the capability list back');
+	like($prompt, qr/Keep a spoken answer to one or two sentences/, 'the default prompt asks for a brief answer');
+	like($prompt, qr/When a read returns an error or says it has no data/,
+		'and asks for the read error itself, not an explanation');
 
 	my $binding = { name => 'volume_down', desc => 'lower the volume',
 		words => 'turn the volume down', params => { app => 'sound', do => 'set_target' },
@@ -66,6 +70,23 @@ ok($live->{'request_tool'}, 'request_tool is live');
 	my $remote = help::actions_prompt({ say => 1, ask => 1 }, 0, '');
 	unlike($remote, qr/"action":"volume_down"/, 'the remote channel keeps its smaller list');
 	unlike($remote, qr/LIVE ABILITIES/, 'and is not handed the bindings');
+}
+
+# The Brief answers tick turns the sentence limit off without weakening the
+# rule that a capability list is never the answer.
+{
+	local *subs::setting_grabber = sub {
+		my ($q) = @_;
+		return 'off' if (($q->{'setting'} // '') eq 'guide_brief');
+		return '';
+	};
+	local *subs::agent_tool_active_bindings = sub { return [] };
+	my $prompt = help::actions_prompt(undef, 0, '');
+	unlike($prompt, qr/Keep a spoken answer to one or two sentences/, 'Brief answers off drops the sentence limit');
+	like($prompt, qr/Do not pad an answer with what you could do instead/,
+		'and keeps the answer-not-the-tool rule');
+	like($prompt, qr/capabilities is a lookup for choosing an action, never an answer/,
+		'and the no-capability-dump rule');
 }
 
 # ---------------------------------------------------------------- capabilities

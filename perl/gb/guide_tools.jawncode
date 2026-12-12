@@ -57,8 +57,8 @@
   (does (tool "close_app" (app $app)))
 )
 (define-capability (say)
-  (words "answer in words, then stop")
-  (desc "answer in words, then stop")
+  (words "answer in one or two sentences, the value first, then stop; never list what you can do")
+  (desc "answer in one or two sentences, the value first, then stop; never list what you can do")
   (surfaces :voice :guide :associate :script)
   (slots
     (text string "...")
@@ -75,8 +75,8 @@
   (does (tool "ask" (text $text)))
 )
 (define-capability (done)
-  (words "you have finished; say briefly what you did")
-  (desc "you have finished; say briefly what you did")
+  (words "you have finished; say in one short sentence what you did")
+  (desc "you have finished; say in one short sentence what you did")
   (surfaces :voice :guide :associate :script)
   (slots
     (text string "...")

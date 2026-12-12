@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5426 - Guide: answer the question first, and make brief answers a setting
 - v0.1.5425 - Pen rooms: Watch this run opens the queued Coding agent thread
 - v0.1.5424 - Health: feelings choose the body's weather, and a resolution clears the glow
 - v0.1.5423 - Pen rooms: sense reasons, automatic consult, and Send to Coding agent

@@ -4909,6 +4909,14 @@ sub actions_prompt {
 	# not offered and create says it writes straight in.
 	my $confirm_setting = &subs::setting_grabber({ app => '__president', setting => 'guide_confirm', device => 'all' });
 	my $auto_save = (defined $confirm_setting && $confirm_setting eq 'off');
+	# The Brief answers tick in the same panel: on by default. It never changes
+	# which action is chosen; it only asks for a sentence or two instead of an
+	# explanation, so the value comes first and the capability list stays out.
+	my $brief_setting = &subs::setting_grabber({ app => '__president', setting => 'guide_brief', device => 'all' });
+	my $brief = !(defined $brief_setting && $brief_setting eq 'off');
+	my $brief_rule = $brief
+		? "- Answer the question, not the tool. Keep a spoken answer to one or two sentences and put the value or result first. No preamble, no restating the question, and no menu of what you could do instead."
+		: "- Answer the question, not the tool. Do not pad an answer with what you could do instead.";
 	my $header = "You are the JawnOS Guide. You can explain things, and you can operate the screen\nfor the person. Reply with EXACTLY ONE JSON object and nothing else - no prose\naround it. Choose one action, or one program when the person asks for several\nthings in one breath:\n\n";
 	# An approved binding is live house data; an earlier refusal in this thread
 	# is not evidence about the newest line. Put it ahead of the tool list.
@@ -4970,13 +4978,13 @@ sub actions_prompt {
 - Ask capabilities only for "what can you do" or an ability you do not already
   know from the actions above, and give it the person's object words ("sausages",
   "the roof"), not the command verb. Never read its list back as the answer to a
-  specific command; if it returns nothing, ask one short question or say you
-  cannot. If capabilities has nothing, use consult_coding to ask the Coding agent
-  how the house does it. Use a control or anchor it names with page or
-  request_tool kind=gesture. For a code location, first try to express the
-  missing ability as a jawncode "source" so the compiler can make it a definition;
-  ask for kind=patch only when that source does not compile and the language lacks
-  the primitive. A consult never changes anything.
+  specific command; that list is for choosing an action. If it returns nothing,
+  say in one short sentence that you cannot do it. If capabilities has nothing,
+  use consult_coding to ask the Coding agent how the house does it. Use a control
+  or anchor it names with page or request_tool kind=gesture. For a code location,
+  first try to express the missing ability as a jawncode "source" so the compiler
+  can make it a definition; ask for kind=patch only when that source does not
+  compile and the language lacks the primitive. A consult never changes anything.
 CR
 	my $data_rule = !$data_offered ? '' : <<'DR';
 - For a counted, grouped, averaged or time-ranged question about the person's
@@ -4999,6 +5007,7 @@ Rules:
   pay, and never change anything else.
 - Choose only from the actions listed above, plus remember_rule and forget_rule
   (described below); there is no other verb here.
+$brief_rule
 - When the person names a photo, a record or an app to show them, use find first,
   then open what the result points at. If find returns an app, pass that exact app
   name to open_gallery - do not hand open_gallery a free-text name instead.
@@ -5012,6 +5021,8 @@ $data_rule
   question; the task is finished, so say so briefly and stop.
 - If a search turns up nothing, say so or ask a short question - do not keep
   searching the same way.
+- When a read returns an error or says it has no data, relay that in one short
+  sentence. Do not explain the action's limits or list what it can read.
 - Read the OBSERVATION lines in the conversation to see what each action did
   before choosing the next one.
 - The conversation may hold several USER lines. The earlier ones are history you
@@ -5098,12 +5109,12 @@ $update_rule
   appointment, or the room holds more than one, ask which before you generate;
   with no "app" the media waits in the Camera pool to be filed. It is slow, so
   say what you are making rather than making several at once.
-- Before you say you cannot do something, use capabilities with the person's own
-  object words, not the command verb. If it lists an action, run it with app
-  (that app and its "do"); if it lists a binding, call that binding by name. If
-  it returns nothing, ask one short question or say you cannot. Never repeat its
-  list as the answer to a specific command, and never claim an ability is missing
-  until capabilities has been asked and comes back with nothing.
+- capabilities is a lookup for choosing an action, never an answer. Ask it with
+  the person's own object words before you claim an ability is missing. If it
+  lists an action, run it with app (that app and its "do"); if it lists a
+  binding, call that binding by name. If it returns nothing, say in one short
+  sentence that you cannot do that yet. Do not read its list back, do not say
+  what you can do instead, and do not offer to add it unless the person asks.
 $consult_rule
 - When the person asks for an ability none of the actions above can do, say plainly
   that you cannot do it yet and offer to add it. Only after they agree, use
