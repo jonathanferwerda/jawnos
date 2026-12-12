@@ -226,7 +226,14 @@ PM
 		'and the full name resolves the same way');
 
 	(undef, $out) = where('Engine');
-	unlike($out, qr{^package\t}, 'an ambiguous last segment is not a package answer');
+	like($out, qr{^near package\tJawnOS::Audio::Engine\tlib/JawnOS/Audio/Engine\.pm$}m,
+		'an ambiguous last segment offers the audio engine');
+	like($out, qr{^near package\tJawnOS::Video::Engine\tlib/JawnOS/Video/Engine\.pm$}m,
+		'and the video engine');
+
+	(undef, $out) = where('subs');
+	unlike($out, qr{^(?:near )?package\t},
+		'a package spread over many files is not answered');
 
 	my ($miss) = where('No::Such::Package');
 	is($miss, 1, 'a package that does not exist is still a miss');

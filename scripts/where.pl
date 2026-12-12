@@ -296,13 +296,15 @@ sub package_files {
 
 # Answer a package query with the file that declares it. A full name looks for
 # an exact match, then for a package that ends with it on a `::` boundary
-# (`Audio::Engine` -> `JawnOS::Audio::Engine`). A bare word is answered only
-# when exactly one file declares that last segment, so `Manager` (dozens of
-# parts) or `Engine` (audio and video) still falls through to a mention search.
+# (`Audio::Engine` -> `JawnOS::Audio::Engine`). A bare word is answered when
+# exactly one file declares that last segment; a small ambiguity (two to five
+# packages) prints its candidates as `near package` leads, while a broad one
+# (`Manager`, `subs`) still falls through to a mention search.
 sub package_lookup {
 	my ($name) = @_;
 	my $map = package_files();
 	my @found;    # [ package, file ]
+	my $near = 0;
 
 	if ($name =~ /::/) {
 		my @pkgs;
@@ -314,18 +316,31 @@ sub package_lookup {
 	}
 	else {
 		my @pkgs = grep { (split /::/, $_)[-1] eq $name } sort keys %$map;
-		return 0 unless @pkgs == 1;
-		my @files = @{ $map->{ $pkgs[0] } };
-		return 0 unless @files == 1;
-		push @found, [ $pkgs[0], $files[0] ];
+		return 0 unless @pkgs;
+		if (@pkgs == 1) {
+			my @files = @{ $map->{ $pkgs[0] } };
+			return 0 unless @files == 1;
+			push @found, [ $pkgs[0], $files[0] ];
+		}
+		elsif (@pkgs <= 5) {
+			# A small ambiguity is a lead, not silence: Engine is audio and video.
+			$near = 1;
+			for my $pkg (@pkgs) {
+				push @found, map { [ $pkg, $_ ] } @{ $map->{$pkg} };
+			}
+		}
+		else {
+			return 0;
+		}
 	}
 
 	return 0 unless @found;
+	my $kind = $near ? 'near package' : 'package';
 	my %seen;
 	my $hits = 0;
 	for my $pair (@found) {
 		next if $seen{ $pair->[0] . "\0" . $pair->[1] }++;
-		print "package\t$pair->[0]\t", rel($pair->[1]), "\n";
+		print $kind, "\t$pair->[0]\t", rel($pair->[1]), "\n";
 		file_lookup(rel($pair->[1]));
 		last if ++$hits >= $limit;
 	}
