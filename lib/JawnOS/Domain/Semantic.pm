@@ -302,6 +302,58 @@ sub semantic_documents {
 			text => $text,
 		};
 	}
+	# The health vocabulary: every emotion, body part and ailment the Guide can
+	# hear, so a paraphrase reaches the feel action and carries the canonical
+	# reading. It is data, rebuilt with the rest of the index.
+	push @docs, @{ &semantic_health_vocabulary_documents() };
+	return \@docs;
+}
+
+# One document per health term. The aliases are head words, so the word the
+# person actually used ranks the term; the vocabulary payload rides to the
+# scope so the prompt can name the canonical feeling, kind and zone without a
+# second lookup.
+sub semantic_health_vocabulary_documents {
+	return [] unless defined &subs::health_vocabulary_terms;
+	my $terms = eval { &subs::health_vocabulary_terms() } || [];
+	my @docs;
+	foreach my $term ( @{$terms} ) {
+		next unless ref $term eq 'HASH';
+		my $id = $term->{'id'} // '';
+		my $kind_of = $term->{'kind_of'} // '';
+		next unless length $id && length $kind_of;
+		my @aliases = grep { defined && !ref && length } @{ $term->{'aliases'} || [] };
+		my $title = $term->{'label'} // $id;
+		my $head_text = join(' ', $title, @aliases);
+		my %head;
+		$head{$_} += 1 for keys %{ &semantic_tokens($head_text) };
+		my $body_text = join(' ', grep { defined && !ref && length }
+			$title, @aliases, $term->{'kind'} // '', $term->{'zone'} // '',
+			$term->{'weather'} // '', $term->{'subtype'} // '',
+			'health feel feeling body');
+		my %body;
+		$body{$_} += 1 for keys %{ &semantic_tokens($body_text) };
+		next unless %head || %body;
+		push @docs, {
+			id => 'health-vocab:' . $kind_of . ':' . $id,
+			kind => 'vocabulary',
+			app => 'health',
+			action => 'feel',
+			vocabulary => {
+				term => $id,
+				kind_of => $kind_of,
+				emotion => $term->{'emotion'} // '',
+				kind => $term->{'kind'} // '',
+				zone => $term->{'zone'} // '',
+				weather => $term->{'weather'} // '',
+				polarity => $term->{'polarity'} // 50,
+			},
+			title => $title,
+			head => \%head,
+			body => \%body,
+			text => join(' ', $head_text, $head_text, $body_text),
+		};
+	}
 	return \@docs;
 }
 
@@ -930,6 +982,39 @@ sub _semantic_action_scope {
 	return $scope;
 }
 
+# A health vocabulary row as a scope: it names one feeling or body word, so it
+# scopes to Health's feel action and carries the canonical reading. Unlike an
+# action, it does not wait for a write-intent word: "I have a headache" is a
+# read-shaped sentence that still means the feel action.
+sub _semantic_vocabulary_scope {
+	my ($row) = @_;
+	$row = {} unless ref $row eq 'HASH';
+	# The index row keeps only the vector fields; the document's own payload is
+	# read back from the catalogue, which is the authority for the term.
+	my $payload = $row->{'vocabulary'};
+	if (ref $payload ne 'HASH') {
+		my $docs = &semantic_documents();
+		my ($doc) = grep { ($_->{'id'} // '') eq ($row->{'id'} // '') } @{$docs};
+		$payload = ref $doc->{'vocabulary'} eq 'HASH' ? $doc->{'vocabulary'} : {};
+	}
+	my $topic = &semantic_topic_for_app('health');
+	my $scope = $topic ? eval {
+		&voice_funnel_scope_for($topic, { score => $row->{'score'}, why => 'semantic-vocabulary' })
+	} : undef;
+	if (!(ref $scope eq 'HASH' && $scope->{'ok'})) {
+		$scope = {
+			ok => 1, id => 'health', app => 'health', title => 'Health',
+			summary => '', briefing => '', verbs => {},
+			score => ($row->{'score'} // 0), why => 'semantic-vocabulary', confidence => '',
+		};
+	}
+	$scope->{'why'} = 'semantic-vocabulary';
+	$scope->{'app'} = 'health';
+	$scope->{'action'} = 'feel';
+	$scope->{'vocabulary'} = $payload;
+	return $scope;
+}
+
 # A help-topic row as a scope. The caller keeps the old threshold/margin rule.
 sub _semantic_topic_scope {
 	my ($row, $why) = @_;
@@ -968,6 +1053,23 @@ sub semantic_scope {
 	}
 	my $top = $matches[0];
 	my $second = @matches > 1 ? ($matches[1]{'score'} // 0) : 0;
+
+	# A health vocabulary hit is a reading of the person's words, not a write
+	# intent. It scopes to health/feel before the read/write guard, carrying the
+	# canonical term so the prompt can state it.
+	if (($top->{'kind'} // '') eq 'vocabulary') {
+		return { ok => 0, matches => \@matches } if ($top->{'score'} // 0) < $threshold;
+		# Two vocabulary terms in the same app/action do not compete the way two
+		# apps do: the scope is health/feel either way, and the prompt line names
+		# every term the words match. A near tie is not ambiguous here.
+		my $scope = &_semantic_vocabulary_scope($top);
+		return { ok => 0, matches => \@matches } unless $scope;
+		$scope->{'semantic'} = {
+			backend => $query->{'backend'}, score => ($top->{'score'} // 0),
+			id => ($top->{'id'} // ''), kind => 'vocabulary',
+		};
+		return $scope;
+	}
 
 	# The best action that fits the intent. A read action (or one from another
 	# app) at the top is not a candidate and cannot hijack the scope.

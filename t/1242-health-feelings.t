@@ -37,6 +37,8 @@ subtest 'the data file and its pure reads' => sub {
 	my $check = <<'JS';
 var m = require(process.argv[2]);
 var NOW = 1800000000000;
+// A server-supplied feeling, the shape health.js puts on window.JAWN_HEALTH_VOCABULARY.
+global.window = { JAWN_HEALTH_VOCABULARY: [ { label: 'Wistful', aliases: ['wistful'], weather: 'low' } ] };
 function feel(kind, polarity, intensity, ts) {
 	return ['feel', 'person', kind, 'none', intensity, polarity, ts, 'day'];
 }
@@ -56,6 +58,7 @@ var words = [
 	'I am feeling nervous',
 	'not feeling great',
 	"can't sleep",
+	'I feel wistful',
 	'a pensive grey day'
 ];
 var out = { environments: m.environments, staleMs: m.staleMs, moods: {}, scenes: {} };
@@ -120,6 +123,7 @@ JS
 	is($moods->{'I am feeling nervous'}, 'anxious', 'nervous is uneasy');
 	is($moods->{'not feeling great'}, 'low', 'a negated good is low');
 	is($moods->{"can't sleep"}, 'tired', "can't sleep is tired");
+	is($moods->{'I feel wistful'}, 'low', 'a server-supplied feeling seeds the weather');
 	is($moods->{'a pensive grey day'}, '', 'an unknown feeling is left to its numbers');
 
 	my $scenes = $data->{scenes} || {};

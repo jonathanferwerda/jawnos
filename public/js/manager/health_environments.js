@@ -135,6 +135,27 @@ function jawnHealthTokens(text) {
 	return out;
 }
 
+// The words the server knows, including every feeling the house has filed as
+// pos=feel. health.js fills window.JAWN_HEALTH_VOCABULARY from the page's
+// #health_vocabulary block; the static list below is the fallback for a page
+// that has no block (and for this file's node tests).
+function jawnHealthVocabularyMood(text) {
+	var list = (typeof window !== 'undefined' && window.JAWN_HEALTH_VOCABULARY) || [];
+	if (!list || !list.length) { return ''; }
+	var raw = ' ' + String(text === undefined || text === null ? '' : text)
+		.toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/^\s+|\s+$/g, '') + ' ';
+	for (var i = 0; i < list.length; i++) {
+		var term = list[i] || {};
+		var phrases = [term.label].concat(term.aliases || []);
+		for (var j = 0; j < phrases.length; j++) {
+			var phrase = ' ' + String(phrases[j] === undefined || phrases[j] === null ? '' : phrases[j])
+				.toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/^\s+|\s+$/g, '') + ' ';
+			if (phrase.length > 2 && raw.indexOf(phrase) >= 0) { return term.weather || ''; }
+		}
+	}
+	return '';
+}
+
 // A feeling's weather, from its own words. Empty when no word is known; the
 // caller then falls back to the feeling's polarity and intensity.
 function jawnHealthMoodForFeeling(text) {
@@ -162,6 +183,8 @@ function jawnHealthMoodForFeeling(text) {
 	var words = jawnHealthTokens(text);
 	var seen = {};
 	for (var i = 0; i < words.length; i++) { seen[words[i]] = 1; }
+	var serverMood = jawnHealthVocabularyMood(text);
+	if (serverMood) { return serverMood; }
 	for (var m = 0; m < JAWN_HEALTH_MOOD_WORDS.length; m++) {
 		var mood = JAWN_HEALTH_MOOD_WORDS[m][0];
 		var list = JAWN_HEALTH_MOOD_WORDS[m][1];
@@ -261,6 +284,7 @@ if (typeof window !== 'undefined') {
 	window.JawnHealthEnvironments = JAWN_HEALTH_ENVIRONMENTS;
 	window.JawnHealthEnvironmentFor = jawnHealthEnvironmentFor;
 	window.JawnHealthMoodForFeeling = jawnHealthMoodForFeeling;
+	window.JawnHealthVocabularyMood = jawnHealthVocabularyMood;
 	window.JawnHealthMoodForValence = jawnHealthMoodForValence;
 	window.JawnHealthSceneFor = jawnHealthSceneFor;
 	window.JawnHealthEnvironmentPropUrl = jawnHealthEnvironmentPropUrl;
@@ -271,6 +295,7 @@ if (typeof module !== 'undefined' && module.exports) {
 		staleMs: JAWN_HEALTH_ENVIRONMENT_STALE_MS,
 		forMood: jawnHealthEnvironmentFor,
 		moodForFeeling: jawnHealthMoodForFeeling,
+		vocabularyMood: jawnHealthVocabularyMood,
 		moodForValence: jawnHealthMoodForValence,
 		sceneFor: jawnHealthSceneFor,
 		propUrl: jawnHealthEnvironmentPropUrl

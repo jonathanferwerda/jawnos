@@ -256,10 +256,12 @@ our @app_actions_generated = (
 		params => {
 			'feeling' => 'the feeling, in a few words (required)',
 			'intensity' => 'how strong, 0 to 100',
+			'kind' => 'the body kind: pain, headache, sore_throat, cold, flu, fever, swelling, numbness, stiffness, fatigue, anxiety, low_mood or joy',
 			'notes' => 'the person\'s own words',
 			'person' => 'whose feeling, a person app; defaults to me',
 			'polarity' => 'how pleasant, 0 to 100',
 			'subtype' => 'physical, emotional or psychological',
+			'zone' => 'the body zone id: head, neck, lower_back, knee_left and the rest; knuckles -> hand_left or hand_right',
 		},
 		required => {
 			'feeling' => 'what you feel',

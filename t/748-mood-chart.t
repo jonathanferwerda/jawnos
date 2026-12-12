@@ -61,6 +61,7 @@ my $body = {
 	unlock => '',
 	now => 1764000000000,
 	private_open => 0,
+	health_vocabulary => [],
 	appointments => [],
 	appointment_zones => {},
 	clothing => [],

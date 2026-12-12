@@ -53,6 +53,18 @@ the newest feelings of the same two days, which is what makes an emotional feeli
 it has no body zone. `t/1242-health-feelings.t` pins the data, the word map, the staleness
 rule and the wiring.
 
+**One health vocabulary.** `lib/JawnOS/Domain/HealthVocabulary.pm` is the authority for the
+words: the static emotions with a weather and polarity, the aliases for every zone and kind,
+and every `pos=feel` app, merged on read so a manually added feeling joins the list. The most
+specific phrase wins ("overwhelmed with happiness" is bright, "sore throat" is a sore throat),
+and a side word narrows a paired zone (`knee_right`). `semantic_health_vocabulary_documents`
+adds one vector document per term, `semantic_scope` turns a hit into Health's `feel` action with
+the canonical term, and the Guide and voice prompts carry `health_vocabulary_prompt`'s reading.
+The `health_feel` jawncode capability gained `kind` and `zone` slots, so the typed Guide can pass
+the body reading through the action bridge; the body-map experience still checks the closed
+lists before it draws. `t/1245-health-vocabulary.t` and `t/1246-semantic-vocabulary.t` pin the words, the
+semantic scope, the manual-feel merge and the source hash.
+
 **Voice recording on an unlocked house.**
 - A single house-padlock gate at `voice_ingest` refuses a watch/deck clip before whisper when
   `Manager::padlock_global_locked()` is true: no command, no memo, no toggle.

@@ -332,6 +332,7 @@ function healthBind(win) {
 	var root = healthSelect(w, '#health');
 	if (!root.length) { return; }
 	healthLoadExperiences(w);
+	healthLoadVocabulary(w);
 	healthLoadProsody(w);
 	healthLoadFeelWeek(w);
 	healthLoadFeelCoding(w);
@@ -360,9 +361,20 @@ function healthLoadExperiences(win) {
 	var el = healthSelect(win, '#health_experiences');
 	var raw = el.length ? el.text() : '[]';
 	healthExperiences = [];
-	if (!raw) { return; }
 	try { healthExperiences = JSON.parse(raw) || []; } catch (e) { healthExperiences = []; }
 	if (!$.isArray(healthExperiences)) { healthExperiences = []; }
+}
+
+// The words the server knows for a feeling, a body part and a kind. Every
+// pos=feel app the house holds is in this list, so a manually added feeling
+// seeds the stage's weather without a code edit. health_environments.js
+// reads it before its static fallback.
+function healthLoadVocabulary(win) {
+	var el = healthSelect(win, '#health_vocabulary');
+	var list = [];
+	if (el.length) { try { list = JSON.parse(el.text()) || []; } catch (e) { list = []; } }
+	if (!$.isArray(list)) { list = []; }
+	if (typeof window !== 'undefined') { window.JAWN_HEALTH_VOCABULARY = list; }
 }
 
 function healthLoadProsody(win) {

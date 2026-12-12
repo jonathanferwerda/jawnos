@@ -501,6 +501,10 @@ sub voice_funnel_prompt_block($scope, $controls = undef, $text = '') {
 	if ($scope_ok) {
 		push @lines, 'MATCHED HELP TOPIC: ' . ($scope->{'title'} // '') . ' (app: ' . ($scope->{'app'} // '') . ').';
 		push @lines, $scope->{'briefing'} if length($scope->{'briefing'} // '');
+		if (($scope->{'app'} // '') eq 'health' && defined $text && length $text) {
+			my $vocab = eval { &subs::health_vocabulary_prompt($text) } || '';
+			push @lines, $vocab if length $vocab;
+		}
 	}
 	# The app-action bridge: the same intent selection the Guide act path uses,
 	# so the voice offers the action the question asked for even when the matched

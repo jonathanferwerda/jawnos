@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5434 - Health: one vocabulary for feelings, body parts and kinds
 - v0.1.5433 - Guide: remember the name the person chose
 - v0.1.5432 - Clothesline: 9pm preview, include/exclude proposals, review tokens
 - v0.1.5431 - Configure: queue the semantic rebuild and show its progress

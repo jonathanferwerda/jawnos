@@ -302,6 +302,8 @@ push @gb::app_actions_fallback, (
 			intensity => 'how strong, 0 to 100',
 			polarity => 'how pleasant, 0 to 100',
 			notes => 'the person\'s own words',
+			kind => 'the body kind: pain, headache, sore_throat, cold, flu, fever, swelling, numbness, stiffness, fatigue, anxiety, low_mood or joy',
+			zone => 'the body zone id: head, neck, lower_back, knee_left and the rest; knuckles -> hand_left or hand_right',
 		},
 		required => { feeling => 'what you feel' },
 		desc => 'record a feeling as a feel appointment with intensity and polarity',

@@ -844,6 +844,7 @@
 		</div>
 	</div>
 		<script type="application/json" id="health_experiences"><%== encode_json($experiences) %></script>
+		<script type="application/json" id="health_vocabulary"><%== encode_json($health_vocabulary || []) %></script>
 	<script type="application/json" id="health_persona_versions_json"><%== $persona_versions_json %></script>
 	<script type="application/json" id="health_persona_active_json"><%== encode_json($persona_active_uuid || '') %></script>
 	<script type="application/json" id="health_appointments"><%== $appointments_json %></script>

@@ -5155,6 +5155,10 @@ TXT
 		$prompt .= "\n" . $hint if defined $hint && length $hint;
 		my $lessons = &subs::guide_turn_lessons({ keywords => $match_text, limit => 3 });
 		$prompt .= "\n" . $lessons if defined $lessons && length $lessons;
+		if (($app // '') eq 'health') {
+			my $vocab = eval { &subs::health_vocabulary_prompt($match_text) } || '';
+			$prompt .= "\n" . $vocab if length $vocab;
+		}
 	}
 	# The House persona goes last, after the action rules and the EXACTLY ONE JSON
 	# contract: it shapes how a chosen action is phrased, never which action is

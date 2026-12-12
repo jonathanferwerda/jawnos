@@ -539,6 +539,7 @@ sub action_92311 {
 		coding_feel => ($permissive ? _health_coding_feel_on() : 0),
 		guide_feel => ($permissive ? _health_guide_feel_on() : 0),
 		feel_coding => ($permissive ? _health_feel_coding($mood_since) : []),
+		health_vocabulary => ($permissive ? &subs::health_emotions() : []),
 		thejawn_companion => ($permissive ? _health_thejawn_companion_on() : 0),
 		thejawn_companion_size => ($permissive ? _health_thejawn_companion_size() : 'medium'),
 		guide_character => $guide_character,
