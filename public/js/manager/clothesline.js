@@ -82,6 +82,43 @@ function clotheslineToggleApply(value) {
 		clotheslineHanger(wardrobe);
 	}
 }
+// A head is hung once per step, but it can reach a desk more than once as the
+// machine that pressed and the machines that synced the same press answer it.
+// The rail used to take each one as it came, so two lines a breath apart moved
+// the pill under a finger. Hold the newest line for a moment and while a
+// pointer is down; a burst then lands as one redraw.
+var clotheslineHeadPending = null;
+var clotheslineHeadTimer = null;
+var clotheslineHeadDown = 0;
+function clotheslineHeadApply(clothes) {
+	clotheslineHeadPending = clothes || [];
+	if (clotheslineHeadTimer) { clearTimeout(clotheslineHeadTimer); }
+	clotheslineHeadTimer = setTimeout(clotheslineHeadSettle, 400);
+}
+function clotheslineHeadSettle() {
+	clotheslineHeadTimer = null;
+	if (clotheslineHeadDown) { return; }
+	if (clotheslineHeadPending === null) { return; }
+	var clothes = clotheslineHeadPending;
+	clotheslineHeadPending = null;
+	if (typeof clotheslineEnabled != 'undefined' && typeof clothesLineBaseHeight != 'undefined') {
+		clothesLineHeight = (clotheslineEnabled && clothes.length) ? clothesLineBaseHeight : 0;
+	}
+	if (typeof clotheslineHanger == 'function') { clotheslineHanger(clothes); }
+	if (typeof deskPosition == 'function') { deskPosition(); }
+}
+if (typeof document != 'undefined' && document.addEventListener) {
+	// a press anywhere on the desk holds the line still until the finger lifts
+	document.addEventListener('pointerdown', function(){ clotheslineHeadDown = 1; }, true);
+	document.addEventListener('pointerup', function(){
+		clotheslineHeadDown = 0;
+		if (clotheslineHeadPending !== null) { clotheslineHeadApply(clotheslineHeadPending); }
+	}, true);
+	document.addEventListener('pointercancel', function(){
+		clotheslineHeadDown = 0;
+		if (clotheslineHeadPending !== null) { clotheslineHeadApply(clotheslineHeadPending); }
+	}, true);
+}
 function clotheslineHanger(clothes) {
 	if (!clotheslineEnabled) {
 		clothesLinePos['exists'] = 0;

@@ -803,8 +803,13 @@ function wsMessageDispatch(raw) {
 		}
 		else if ( data['type'] == 'clothesline' ) {
 			// The press's reply no longer waits for the re-hang; the new line is
-			// pushed when the fork finishes. Take it the same way the reply did.
-			if (typeof clotheslineHanger === 'function') {
+			// pushed when the fork finishes. Take it through the settle: a press
+			// and the machines that synced it can each push, and the rail must
+			// not move twice under the finger.
+			if (typeof clotheslineHeadApply === 'function') {
+				clotheslineHeadApply(data['clothesline'] || []);
+			}
+			else if (typeof clotheslineHanger === 'function') {
 				if (typeof clotheslineEnabled != 'undefined' && typeof clothesLineBaseHeight != 'undefined') {
 					clothesLineHeight = (clotheslineEnabled && (data['clothesline'] || []).length) ? clothesLineBaseHeight : 0;
 				}

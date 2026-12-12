@@ -168,6 +168,8 @@ like($audit, qr/head pills pressed within/, 'and reports shown-to-taken from the
 subs::preload('clothesline_head_stale', 'clothesline_last_step');
 ok(&subs::clothesline_head_stale({ last_step => 20000, at => 1000000 }, 1000, 1000000),
 	'a head built from a later step is newer than this machine');
+ok(&subs::clothesline_head_stale({ last_step => 20000, at => 1000000 }, 20000, 1000000),
+	'a machine at the same step adopts the hung head, so one press hangs one line');
 ok(!&subs::clothesline_head_stale({ last_step => 20000, at => 1000000 }, 30000, 1000000),
 	'a machine that has the later step is not behind');
 ok(!&subs::clothesline_head_stale({ last_step => 20000, at => 1000000 }, 1000, 1000000 + 11 * 60 * 1000),

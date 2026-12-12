@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5575 - clothesline: one head per step, and the rail holds a pushed line under a finger
 - v0.1.5574 - Video engine terminates remote desktop: str0m offerer in jawn-video, viewer branch for no-RTC engines
 - v0.1.5573 - Pen: its message rows move into pen_messages, with a one-time copy from the mailbox
 - v0.1.5572 - timeline: give the dot's ring a glow and clear the words from it

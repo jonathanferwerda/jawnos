@@ -389,7 +389,12 @@ sub clothesline_head_stale {
 	# A machine with no step of its own has not caught up with a head built from
 	# one; reuse it rather than replacing it with an empty day.
 	return 1 unless defined $local_last && $local_last =~ /^\d+$/;
-	return $stored > $local_last + 5000 ? 1 : 0;
+	# The same step adopts the stored head. A step reaches every machine, and the
+	# one that pressed is the one that should hang it: a machine at the same step
+	# that recomputed answered the same press a second time, so a start or stop
+	# landed as two or three heads a few seconds apart and the rail moved under
+	# the person's finger. Equal is not behind - it is the same step.
+	return $stored >= $local_last ? 1 : 0;
 }
 
 # The hour the day's last routine usually begins, read from the latest own
