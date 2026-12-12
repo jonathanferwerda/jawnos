@@ -193,4 +193,9 @@ like($route, qr/audio_level_timer/,
 like($route, qr/return if \$attempt >= 50;/,
 	'and the retry is bounded');
 
+like($js, qr/g\.compressor\.threshold\.setTargetAtTime\(threshold, now, 1\.2\)/,
+	'the leveller ramps in with its makeup, so engagement is not a sudden drop');
+like($js, qr/g\.leveler\.gain\.setTargetAtTime\(makeup, now, 1\.2\)/,
+	'on the same time constant as the squash it compensates');
+
 done_testing();

@@ -17360,13 +17360,17 @@ function musicLevellerApply(chain) {
 		release = 0.45;
 		makeup = Math.pow(10, musicLevellerMakeupDb(musicBaseline.mean) / 20);
 	}
+	// Ramp the compressor in on the makeup gain's own time constant: the
+	// squash landing in 50 ms while its makeup takes seconds reads as a
+	// sudden volume drop a few seconds into a cold track (the measurement
+	// landing is what engages this), even though the settled levels match.
 	try {
-		g.compressor.threshold.setTargetAtTime(threshold, now, 0.05);
-		g.compressor.knee.setTargetAtTime(knee, now, 0.05);
-		g.compressor.attack.setTargetAtTime(attack, now, 0.05);
-		g.compressor.release.setTargetAtTime(release, now, 0.05);
-		g.compressor.ratio.setTargetAtTime(ratio, now, 0.05);
-		g.leveler.gain.setTargetAtTime(makeup, now, 0.4);
+		g.compressor.threshold.setTargetAtTime(threshold, now, 1.2);
+		g.compressor.knee.setTargetAtTime(knee, now, 1.2);
+		g.compressor.attack.setTargetAtTime(attack, now, 1.2);
+		g.compressor.release.setTargetAtTime(release, now, 1.2);
+		g.compressor.ratio.setTargetAtTime(ratio, now, 1.2);
+		g.leveler.gain.setTargetAtTime(makeup, now, 1.2);
 	}
 	catch (e) {
 		g.compressor.threshold.value = threshold;

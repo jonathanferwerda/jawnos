@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5619 - Leveller engages on the makeup ramp, not ahead of it
 - v0.1.5618 - Music MSE probe: never trust WebKitGTK canPlayType claims
 - v0.1.5617 - GTK reload bypasses the HTTP cache
 - v0.1.5616 - desktop companion: tickling alone annoys him; a hover no longer flees
