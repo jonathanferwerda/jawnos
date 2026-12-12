@@ -99,6 +99,34 @@ sub coding_semantic_hint_wanted {
 	return 1;
 }
 
+# Which semantic delivery this run is under - the explicit tool, the automatic
+# prompt block, both, or neither - from the two machine settings. Snapshotted
+# into the run state at start so the ledger can price each mode afterwards
+# (scripts/coding_tools_audit.pl); a run whose settings flip mid-flight keeps
+# the mode it started under.
+sub coding_semantic_mode {
+	my $tool = eval { &subs::code_index_enabled() } ? 1 : 0;
+	my $block = eval { &subs::code_index_prompt_enabled() } ? 1 : 0;
+	return $tool && $block ? 'both' : $tool ? 'tool' : $block ? 'block' : 'off';
+}
+
+# Per-verb step counts for a run's steps: what the panel summary shows beside
+# the call count, and what the audit averages per mode. Pure.
+sub coding_tool_counts {
+	my ($steps) = @_;
+	my %counts;
+	return \%counts unless ref $steps eq 'ARRAY';
+	foreach my $step (@{$steps}) {
+		next unless ref $step eq 'HASH' && ref $step->{'action'} eq 'HASH';
+		my $verb = $step->{'action'}{'action'} // '';
+		next unless length $verb;
+		$counts{$verb}++;
+		$counts{'symread'}++
+			if $verb eq 'read' && defined $step->{'action'}{'symbol'} && length "$step->{'action'}{'symbol'}";
+	}
+	return \%counts;
+}
+
 # How many turns a child one parent hands a task to may take, and how many
 # children one run may use. A subagent is bounded on purpose: it is an
 # investigation, not a second run that can go on spending tokens by itself.
@@ -594,6 +622,8 @@ sub coding_run_view {
 		tokens_out   => $spend->{'tokens_out'},
 		started      => ($state->{'started'} // 0) + 0,
 		model_ms     => ($state->{'model_ms'} // 0) + 0,
+		semantic_mode => ($state->{'semantic_mode'} // ''),
+		tools        => &coding_tool_counts($state->{'steps'}),
 		steps        => (ref $state->{'steps'} eq 'ARRAY' ? $state->{'steps'} : []),
 		children     => ($state->{'children'} // 0) + 0,
 		current      => (ref $state->{'current'} eq 'HASH' ? $state->{'current'} : {}),
@@ -2115,6 +2145,8 @@ sub coding_run_push {
 		coding_started      => ($state->{'started'} // 0) + 0,
 		coding_finished     => ($state->{'finished'} // 0) + 0,
 		coding_model_ms     => ($state->{'model_ms'} // 0) + 0,
+		coding_semantic_mode => ($state->{'semantic_mode'} // ''),
+		coding_tools        => &coding_tool_counts($steps),
 		coding_steps        => [ @tail ],
 		coding_current      => (ref $state->{'current'} eq 'HASH' ? $state->{'current'} : {}),
 		coding_final        => ($state->{'final'} // ''),
@@ -2270,6 +2302,7 @@ sub coding_run_job {
 		task         => $task,
 		state        => 'active',
 		steps        => [],
+		semantic_mode => (eval { &coding_semantic_mode() } // ''),
 		( length $note_uuid ? ( note_uuid => $note_uuid ) : () ),
 		started      => &subs::rightNow(),
 		updated      => &subs::rightNow(),

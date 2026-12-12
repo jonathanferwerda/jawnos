@@ -153,7 +153,7 @@ function codingChatSend(mount) {
 // they produced, so a run that batched its reads reads as "6 model calls
 // for 20 steps" rather than twenty quiet steps. Once per run, and only
 // when the ledger banked calls for it (older runs bank none, no line).
-function codingChatBatchLine(mount, run, calls, stepsCount) {
+function codingChatBatchLine(mount, run, calls, stepsCount, mode, tools) {
 	var panel = codingChatPanel(mount);
 	if (!panel.length) { return; }
 	var n = parseInt(run, 10) || parseInt(panel.data('coding_run'), 10) || 0;
@@ -165,6 +165,17 @@ function codingChatBatchLine(mount, run, calls, stepsCount) {
 	var text = s > c
 		? codingT('Batching: {0} model calls for {1} steps ({2} per call).', c, s, (s / c).toFixed(1))
 		: codingT('{0} model calls for {1} steps.', c, s);
+	// The mode and tool mix ride along so each mode's cost stays visible
+	// run by run (scripts/coding_tools_audit.pl prices them over time).
+	var bits = [];
+	var modeLabel = { tool: codingT('semantic tool'), block: codingT('semantic block'), both: codingT('semantic tool+block'), off: codingT('no semantic') }[mode || ''];
+	if (modeLabel) { bits.push(modeLabel); }
+	var mix = (tools && typeof tools === 'object') ? tools : {};
+	['grep', 'locate', 'semantic', 'read'].forEach(function (k) {
+		var n = parseInt(mix[k], 10) || 0;
+		if (n > 0) { bits.push(k + ' ' + n); }
+	});
+	if (bits.length) { text += ' · ' + bits.join(' · '); }
 	codingChatAdd(mount, 'step', text);
 }
 
@@ -187,7 +198,7 @@ function codingChatPollApply(mount, run, r) {
 	var state = r.state || 'none';
 	if (state === 'finished') {
 		codingChatAdd(mount, 'guide', r.final || codingT('Done — now at version {0}.', (r.version || '?')));
-		codingChatBatchLine(mount, run || r.run, r.calls, (r.steps || []).length || r.batch_steps);
+		codingChatBatchLine(mount, run || r.run, r.calls, (r.steps || []).length || r.batch_steps, r.semantic_mode, r.tools);
 		if (r.title) { panel.data('title', r.title); if (panel.attr('spawned')) { codingChatTitleShow(panel); } }
 		codingFixesFetch(mount);
 		panel.data('coding_running', 0);
@@ -196,7 +207,7 @@ function codingChatPollApply(mount, run, r) {
 	}
 	if (state === 'failed') {
 		codingChatAdd(mount, 'guide', r.error || codingT('The coding run failed.'));
-		codingChatBatchLine(mount, run || r.run, r.calls, (r.steps || []).length || r.batch_steps);
+		codingChatBatchLine(mount, run || r.run, r.calls, (r.steps || []).length || r.batch_steps, r.semantic_mode, r.tools);
 		panel.data('coding_running', 0);
 		codingChatRunning(panel);
 		return false;
@@ -298,7 +309,7 @@ function codingChatReattach(panel) {
 					p.data('coding_steps_shown', steps.length);
 					p.data('coding_run', r.run || 0);
 					codingChatAdd(p, 'guide', r.final || codingT('Done — now at version {0}.', (r.version || '?')));
-					codingChatBatchLine(p, r.run, r.calls, steps.length);
+					codingChatBatchLine(p, r.run, r.calls, steps.length, r.semantic_mode, r.tools);
 					if (r.title) { p.data('title', r.title); }
 				}
 			}

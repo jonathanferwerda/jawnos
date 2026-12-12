@@ -161,6 +161,33 @@ ok(!&subs::coding_child_allowed('agent'), 'a child may not start another child')
 	is(&subs::coding_locate_bounce({ actions => [ { action => 'grep', pattern => 'x' } ] }, 0, 0), '',
 		'a batched grep does not bounce');
 
+	{
+		no warnings 'redefine';
+		my ($tool_on, $block_on) = (0, 0);
+		local *subs::code_index_enabled = sub { $tool_on };
+		local *subs::code_index_prompt_enabled = sub { $block_on };
+		is(&subs::coding_semantic_mode(), 'off', 'no semantic settings is the off mode');
+		$tool_on = 1;
+		is(&subs::coding_semantic_mode(), 'tool', 'the tool alone is the tool mode');
+		$block_on = 1;
+		is(&subs::coding_semantic_mode(), 'both', 'tool and block is the both mode');
+		$tool_on = 0;
+		is(&subs::coding_semantic_mode(), 'block', 'the block alone is the block mode');
+	}
+
+	is_deeply(&subs::coding_tool_counts([
+		{ action => { action => 'grep', pattern => 'x' } },
+		{ action => { action => 'read', path => 'a.pl', symbol => 'foo' } },
+		{ action => { action => 'read', path => 'a.pl', offset => 3 } },
+		{ action => { action => 'semantic', query => 'q' } },
+		{ action => { action => 'done', text => 'd' } },
+	]), { grep => 1, read => 2, symread => 1, semantic => 1, done => 1 },
+		'tool counts tally verbs and symbol reads');
+	like(source('lib/JawnOS/Domain/Coding.pm'), qr/semantic_mode => \(eval \{ &coding_semantic_mode\(\) \}/,
+		'the run state snapshots its semantic mode at start');
+	like(source('public/js/manager/coding.js'), qr/semantic block/,
+		'the panel summary names the semantic mode');
+
 	is(&subs::coding_run_calls('not-a-run'), 0, 'no banked calls for an id that is not a run');
 	is(&subs::coding_run_calls(undef), 0, 'no banked calls without a run id');
 	like(source('lib/JawnOS/Domain/Coding.pm'), qr/coding_calls/, 'the view and the push frame carry the banked call count');

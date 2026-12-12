@@ -333,6 +333,18 @@ over-patches), so it stays off. Ship **tool on, block off**; **block only** is t
 close, stable alternative. Phase 6 stays `[ ]` for the windowed split and the
 embedder choice.
 
+**Superseded in part (2026-12-12, later).** Post-batch A/B rounds on the edit
+task (4 interleaved trials per arm) put block-only at roughly half the tool arm's
+tokens and calls at equal reliability (121-128: block 3/4 clean, median 641k
+tokens vs tool 4/4, 1508k; final windowed round 129-140: both 3/4 at 1417k
+median, block 2/4, tool 1/4 - confounded by concurrent landings, n=4). The
+shipped default on this machine is now **block only** (`coding_semantic` off,
+`coding_semantic_prompt` on). The windowed split shipped (v0.1.5530: `name~N`
+window chunks past the 1600-char cap; index 11,487 -> 16,822 chunks). Every run
+now snapshots its mode and tool mix (`semantic_mode` in run state, panel summary
+line), priced over time by `scripts/coding_tools_audit.pl`. Phase 6 stays `[ ]`
+for the embedder choice.
+
 
 **Saving tokens and time (2026-12-12, discussion).** The A/B says the semantic
 layer is not the cost: the normal runs are ~25 calls / ~5 patches, and the

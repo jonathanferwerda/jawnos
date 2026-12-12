@@ -1221,6 +1221,8 @@ function codingChatPushApply(mount, run, f) {
 		finished: parseInt(f.coding_finished, 10) || 0,
 		model_ms: parseInt(f.coding_model_ms, 10) || 0,
 		batch_steps: parseInt(f.coding_steps_len, 10) || 0,
+		semantic_mode: f.coding_semantic_mode || '',
+		tools: f.coding_tools || null,
 		title: f.coding_title || '',
 		pending_commit: f.coding_pending_commit || {},
 		worker: 1
