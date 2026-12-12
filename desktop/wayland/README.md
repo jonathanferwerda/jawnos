@@ -52,7 +52,9 @@ sudo pacman -S mesa vulkan-intel intel-media-driver libva-utils
 # the session
 sudo pacman -S sway swaybg swayidle swaylock layer-shell-qt \
   foot fuzzel mako wl-clipboard grim slurp \
-  xdg-desktop-portal-wlr polkit-gnome wireplumber pipewire
+  xdg-desktop-portal-wlr polkit-gnome wireplumber pipewire pipewire-pulse
+# `pipewire-pulse` is the Pulse server Chromium needs for the view's audio;
+# `pipewire` alone does not provide it. `jawnos-audio` starts both at login.
 # optional: now-playing in the bar
 sudo pacman -S playerctl
 
@@ -70,7 +72,8 @@ sudo pacman -S zed
 | File | Goes to | What it does |
 |---|---|---|
 | `sway.conf` | `~/.config/sway/config` | floats Zed/foot/Nautilus, leaves the manager an ordinary tiled window, keybinds, starts the session and the bar |
-| `jawnos-session` | run from `sway.conf`'s `exec` | starts jawn (and the BLE bridge), waits for the port, then opens the view |
+| `jawnos-session` | run from `sway.conf`'s `exec` | starts the sound server, then jawn (and the BLE bridge), waits for the port, and opens the view |
+| `jawnos-audio` | run by `jawnos-session` | starts PipeWire, pipewire-pulse and WirePlumber when the session has not, and says so plainly when the view would have no audio |
 | `../jawnos-shell` | run from `sway.conf`'s `exec` | the JawnOS session bar (launcher, workspaces, focused app, today's app time, clock, optional now-playing) |
 | `../jawnos_desktop/shell.py` | imported by `jawnos-shell` | the bar's implementation |
 

@@ -7,6 +7,15 @@ set -eu
 JAWNOSCTL=${JAWNOSCTL:-$HOME/.local/bin/jawnosctl}
 JAWNOS_APP=${JAWNOS_APP:-$HOME/.local/share/jawnos/desktop/jawnos-desktop}
 
+# The view is Chromium, which plays every video and audio element through a
+# Pulse server (PulseAudio or pipewire-pulse) and has no ALSA output. Start the
+# server the packages install when the session did not; without it the view is
+# silent while an ALSA player outside it still works.
+JAWNOS_AUDIO=${JAWNOS_AUDIO:-$(dirname "$0")/jawnos-audio}
+if [ -x "$JAWNOS_AUDIO" ]; then
+	"$JAWNOS_AUDIO" || true
+fi
+
 # jawn (and the Bluetooth bridge, per the "BLE with jawn" setting).
 "$JAWNOSCTL" start || true
 

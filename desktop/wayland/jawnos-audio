@@ -1,0 +1,64 @@
+#!/bin/sh
+# Ensure the house view has a sound server.
+#
+# Qt WebEngine is Chromium: it plays every <audio>/<video> through the
+# PulseAudio API (a real PulseAudio, or pipewire-pulse's copy of it) and has no
+# ALSA output of its own. A session that starts the view with no Pulse server
+# therefore has silent video and audio, while an ALSA player outside the view
+# keeps working - the exact symptom of a machine whose mixer is fine but whose
+# browser is not.
+#
+# Start what the packages install when the session did not already start it (a
+# dev checkout run outside a systemd user session, for instance). If not even
+# the daemons are installed, say so plainly instead of coming up silent.
+#
+# Exit 0 when a Pulse socket is reachable (already, or started here), 1
+# otherwise.
+
+set -u
+
+runtime=${XDG_RUNTIME_DIR:-}
+if [ -z "$runtime" ]; then
+	runtime=/run/user/$(id -u)
+fi
+
+# Chromium needs the Pulse socket; a native `pipewire-0` alone does not serve
+# it. pipewire-pulse (or PulseAudio) provides `pulse/native`.
+pulse_up() {
+	[ -S "$runtime/pulse/native" ] && return 0
+	return 1
+}
+
+pulse_up && exit 0
+
+# A systemd user session can socket-activate the daemons. A bare session (or a
+# dev checkout) cannot, so fall back to the binaries themselves.
+if command -v systemctl >/dev/null 2>&1 &&
+	systemctl --user show-environment >/dev/null 2>&1; then
+	systemctl --user start pipewire.socket pipewire-pulse.socket wireplumber.service >/dev/null 2>&1 || true
+	pulse_up && exit 0
+fi
+
+if command -v pipewire >/dev/null 2>&1; then
+	pipewire >/dev/null 2>&1 &
+	if command -v pipewire-pulse >/dev/null 2>&1; then
+		pipewire-pulse >/dev/null 2>&1 &
+	fi
+	if command -v wireplumber >/dev/null 2>&1; then
+		wireplumber >/dev/null 2>&1 &
+	fi
+	i=0
+	while [ "$i" -lt 25 ]; do
+		pulse_up && exit 0
+		i=$((i + 1))
+		sleep 0.1
+	done
+fi
+
+echo "jawnos-audio: the house view has no PulseAudio/pipewire-pulse server." >&2
+echo "  Chromium (Qt WebEngine) plays video and audio through it and has no" >&2
+echo "  ALSA output, so media in the view will be silent while ALSA players" >&2
+echo "  outside it still work." >&2
+echo "  Debian: sudo apt install pipewire pipewire-pulse wireplumber" >&2
+echo "  Arch:   sudo pacman -S pipewire pipewire-pulse wireplumber" >&2
+exit 1
