@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5535 - timeline: fill a plated icon's dot and fit a bare glyph
 - v0.1.5534 - count proven Guide reads and prototype a router fine-tune
 - v0.1.5532 - Pen: only the room being edited draws its roster, and its saves merge atomically
 - v0.1.5531 - timeline: fit each appointment icon inside its dot

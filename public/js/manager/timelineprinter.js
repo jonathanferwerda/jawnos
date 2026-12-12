@@ -53,12 +53,12 @@ function timelinePrinter(appts,sort,offset) {
 	var bandHeight = 28;
 	// the occurrence mark is the same one the other printers draw: the app's
 	// colour in a disc with an ink edge. The pseudonym's icon sits in its
-	// middle: its opaque ink is measured and its furthest pixel fitted to the
-	// circle inside the edge, so the whole glyph is inside the dot - a square
-	// glyph lands corner-to-corner instead of having its corners clipped, and a
-	// narrow one is not left small in the middle. The edge is the Misc Button
-	// Border width, the one the clothesline and every pressed control wear, so
-	// the clip follows it too.
+	// middle and is measured: a plated set fills the dot - its plate's own
+	// circle reaches the edge and the clip rounds its square corners away -
+	// while the bare outline glyph is fitted inside it, so a square lands
+	// corner-to-corner instead of having its corners clipped and a narrow one
+	// is not left small. The edge is the Misc Button Border width, the one the
+	// clothesline and every pressed control wear, so the clip follows it too.
 	var dotRadius = 19;
 	var dotRing = (typeof jawnosButtonBorderWidth == 'function') ? jawnosButtonBorderWidth() : 2;
 	var dotHalo = 8;   // the theme's halo behind it, when the theme has one
@@ -215,9 +215,10 @@ function timelinePrinter(appts,sort,offset) {
 			}
 			ctx.restore();
 
-			// the pseudonym's own glyph, centred in the dot and fitted to it.
-			// It draws when the image loads, so it lands on top of the disc
-			// above; the round clip rounds anything that still pokes past.
+			// the pseudonym's own icon, centred in the dot and fitted to it:
+			// a plate fills it, a bare glyph fits inside it. It draws when the
+			// image loads, so it lands on top of the disc above; the round clip
+			// rounds anything that still pokes past.
 			pseudoGenerator(appts,l['type'], x - (dotIcon / 2), rowY - (dotIcon / 2), dotIcon, dotIconClip);
 
 			var labelX = x + 20;
@@ -302,8 +303,8 @@ var pseudonymIcons = {};
 // That margin is transparent, so scaling the whole image to the dot would scale
 // the empty space with it and leave the appointment's colour showing round the
 // glyph. Measure the opaque pixels once per icon instead: the bounds to crop
-// to, and how far the furthest pixel sits from their centre, which is the
-// extent the dot is fitted to.
+// to, how far the furthest pixel sits from their centre (a bare glyph is fitted
+// to that), and how near the ink ends (a plate is filled to that).
 function iconInk(img) {
 	var probe = 128;
 	var canvas = document.createElement('canvas');
@@ -342,7 +343,34 @@ function iconInk(img) {
 			}
 		}
 	}
-	return { x: left * kx, y: top * ky, w: (right - left + 1) * kx, h: (bottom - top + 1) * ky, maxr: maxr };
+	// how near the ink ends: the largest circle round the centre that stays
+	// opaque. March out along a set of rays and stop at the first clear pixel,
+	// so a gap (or an offset shadow) is not mistaken for solid plate.
+	var bins = 72;
+	var inr = probe;
+	for (var b = 0; b < bins; b++) {
+		var ang = ((b + 0.5) / bins) * Math.PI * 2;
+		var ca = Math.cos(ang), sa = Math.sin(ang);
+		var r = 0;
+		while (r < probe) {
+			var px = Math.round(cx + (ca * r));
+			var py = Math.round(cy + (sa * r));
+			if (px < 0 || py < 0 || px >= probe || py >= probe) { break; }
+			if (pixels[((py * probe) + px) * 4 + 3] <= 4) { break; }
+			r += 0.5;
+		}
+		if (r < inr) { inr = r; }
+	}
+	return { x: left * kx, y: top * ky, w: (right - left + 1) * kx, h: (bottom - top + 1) * ky, maxr: maxr, inr: inr * kx };
+}
+
+// A generated icon set either draws the glyph bare (outline) or wraps it in a
+// square plate (every other set). The icon path names its set, so the shape is
+// read from it; a hand-drawn or custom icon is neither, and is fitted, which is
+// the safe reading for a shape this cannot name.
+function iconPlated(src) {
+	var m = /\/icons\/sets\/([^\/]+)\//.exec(src || '');
+	return !!m && m[1].indexOf('outline') !== 0;
 }
 
 function pseudoGenerator(appts,type,x,y,size,roundRadius) {
@@ -365,8 +393,8 @@ function pseudoGenerator(appts,type,x,y,size,roundRadius) {
 			icon.img.src = src;
 		}
 		var draw = function(){
-			// a round radius fits the ink inside the circle and clips anything
-			// that still runs past it
+			// a round radius fits or fills the ink inside the circle and clips
+			// anything that still runs past it
 			if (roundRadius) {
 				ctx.save();
 				ctx.beginPath();
@@ -374,13 +402,18 @@ function pseudoGenerator(appts,type,x,y,size,roundRadius) {
 				ctx.clip();
 			}
 			if (roundRadius && icon.ink) {
-				// fit the furthest pixel to the circle inside the edge, so the
-				// glyph is as large as it can be without being cut: a square
-				// lands corner-to-corner inside the circle, a round glyph fills
-				// it. Half a pixel of gap keeps the edge's antialiasing off the
-				// ink.
 				var fit = roundRadius - 0.5;
-				var scale = icon.ink.maxr > 0 ? fit / icon.ink.maxr : (roundRadius * 2) / Math.max(icon.ink.w, icon.ink.h);
+				var radius = icon.ink.maxr;
+				if (iconPlated(src)) {
+					// a plate is meant to fill the dot: scale so the plate's own
+					// circle reaches the dot's, which leaves its square corners
+					// outside for the clip to round away.
+					radius = icon.ink.inr;
+				}
+				// a bare glyph fits instead: its furthest point meets the dot,
+				// so a square lands corner-to-corner and nothing is cut. Half a
+				// pixel of gap keeps the edge's antialiasing off the ink.
+				var scale = radius > 0 ? fit / radius : (roundRadius * 2) / Math.max(icon.ink.w, icon.ink.h);
 				var w = icon.ink.w * scale;
 				var h = icon.ink.h * scale;
 				ctx.drawImage(icon.img, icon.ink.x, icon.ink.y, icon.ink.w, icon.ink.h,
