@@ -13841,10 +13841,15 @@ function musicVideoMseLogTick() {
 	m.log_at = now;
 	var t = 0;
 	try { t = (m.overlay && m.overlay.currentTime) || 0; } catch (e) {}
+	var ov = m.overlay;
+	var rs = 0, pz = '?', rate = 0;
+	try { if (ov) { rs = ov.readyState || 0; pz = ov.paused ? 1 : 0; rate = ov.playbackRate || 0; } } catch (e) { }
 	musicVideoMseLog('tick file=' + m.file + ' song=' + m.song + ' stream=' + m.stream
 		+ ' span=' + musicVideoMseBufferedSpan().toFixed(1)
 		+ ' queue=' + m.queue.length + ' bytes=' + m.queue_bytes
-		+ ' t=' + t.toFixed(1) + ' resets=' + (m.resets || 0) + ' drops=' + (m.drops || 0));
+		+ ' t=' + t.toFixed(1) + ' rs=' + rs + ' pz=' + pz + ' rate=' + rate
+		+ ' anch=' + (m.anchored ? 1 : 0) + ' held=' + (m.held ? 1 : 0) + ' prim=' + (m.primary ? 1 : 0)
+		+ ' resets=' + (m.resets || 0) + ' drops=' + (m.drops || 0));
 }
 
 function musicVideoMseSupported(codec, audio, container) {

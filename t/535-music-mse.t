@@ -111,6 +111,7 @@ like($mse, qr/m\.overlay\.currentTime = at;/, 'the picture is moved onto the buf
 like($mse, qr/function musicVideoMseAnchorIfReady\(\)/, 'the anchor runs only when a frame is ready');
 like($mse, qr/m\.sb\.addEventListener\('updateend', parkOnce, \{ once: true \}\)/,
 	'the fresh source parks at the stream start on the first landed fragment (WebKitGTK no-ops an early park)');
+like($mse, qr/rs=' \+ rs/, 'the tick names readyState, paused, rate, anchored and held');
 like($mse, qr/musicVideoMseLog\._beaconAt/, 'the bounds log also beacons to the Manager (no console signal in WebKitGTK >= 2.52)');
 like($mse, qr|/manager/music/mse_log|, 'to the mse_log route');
 my $mse_route = read_file("$root/perl/Music/03_remote_video.pl");
