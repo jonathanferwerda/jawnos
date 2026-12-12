@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS.pm lib/JawnOS/Controller/ lib/JawnOS/Manager.pm lib/JawnOS/Manager/ lib/JawnOS/Routes.pm lib/JawnOS/Routes/ perl/Manager.pl perl/hooks.pl public/js/device.js public/js/universal.js public/js/universal/ templates/app_required.html.ep templates/gate.html.ep
+# tests-for: lib/JawnOS.pm lib/JawnOS/Controller/ lib/JawnOS/Manager.pm lib/JawnOS/Manager/ lib/JawnOS/Routes.pm lib/JawnOS/Routes/ perl/Manager.pl perl/hooks.pl public/js/device.js public/js/universal.js public/js/universal/ templates/app_required.html.ep templates/gate.html.ep templates/layouts/gate.html.ep
 # covers:    The gate template asks for $webauthn_available.
 
 use strict;
@@ -65,6 +65,20 @@ open(my $tf, '<', $template) or die "$template: $!\n";
 my $tpl = <$tf>;
 close $tf;
 like($tpl, qr/\$webauthn_available/, 'gate.html.ep uses $webauthn_available');
+
+# The gate is the house's front door, so it wears the boot splash's face: black
+# with the welcome mark lit in warm gold. It is painted in the template rather
+# than from the theme's gate surface, so it looks the same on every machine
+# before anyone has signed in.
+like($tpl, qr/background-color:\s*#000/i, 'the gate is painted black');
+like($tpl, qr/radial-gradient\(circle at 50% 24%/, 'a warm halo sits behind the mark');
+like($tpl, qr/#welcome_logo \{[^}]*drop-shadow/, 'the welcome mark carries a glow');
+like($tpl, qr/\@keyframes gate_glow/, 'and the glow breathes');
+like($tpl, qr/prefers-reduced-motion[^}]*#welcome_logo \{ animation:none/,
+	'the glow stills for reduced motion');
+my $gate_layout = read_file("$root/templates/layouts/gate.html.ep");
+like($gate_layout, qr/html, body \{ margin:0; background:#000; \}/,
+	'the layout paints the first frame black too, with no white flash');
 
 # A signed-in session must be able to pair from the app gate, which is the page
 # a reinstalled device lands on before the manager is reachable. device.js does

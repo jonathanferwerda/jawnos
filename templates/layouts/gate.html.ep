@@ -7,6 +7,10 @@
 
     <title><%= title %></title>
 
+		<%# the gate paints itself black in the body; this keeps the very first
+		    paint black instead of flashing the browser's white behind it %>
+		<style>html, body { margin:0; background:#000; }</style>
+
 		<meta charset="utf-8">
 		<meta name="viewport" content="width=device-width, initial-scale=1.0">
 		<script src="/js/jquery.js"></script>

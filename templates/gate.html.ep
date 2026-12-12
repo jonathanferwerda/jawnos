@@ -1,9 +1,34 @@
 
 % title 'Gate';
 <style>
-	body { text-align:center; background-color: <%= &subs::theme_surface_colour('gate') || (&subs::theme_is_dark() ? '#17181a' : '#DEDFD0') %> }
-	body.dark_theme { color:#e8e8e8; }
-	#welcome_logo { height: 180px; top:1px; border-radius: 5px; }
+	/* The gate is the house's front door, so it wears the same face as the boot
+	   splash: black, the welcome mark lit in warm gold. It is painted here
+	   rather than from the theme's gate surface because this page is shown
+	   before anyone signs in and should look the same on every machine. */
+	html, body { margin:0; min-height:100%; }
+	body {
+		text-align:center;
+		color:#e8e8e8;
+		background-color:#000;
+		background-image: radial-gradient(circle at 50% 24%,
+			rgba(255, 204, 0, .16) 0%, rgba(255, 204, 0, .045) 32%, #000 66%);
+		background-repeat:no-repeat;
+		background-size:100% 100vh;
+	}
+	/* a soft gold halo under the mark and a gold shadow on it; the two breathe
+	   together so the mark reads as lit rather than pasted on */
+	#welcome_logo {
+		height: 180px; top:1px; border-radius: 5px;
+		filter: drop-shadow(0 0 22px rgba(255, 220, 60, .48)) drop-shadow(0 0 52px rgba(255, 204, 0, .30));
+		animation: gate_glow 4.5s ease-in-out infinite;
+	}
+	@keyframes gate_glow {
+		0%, 100% { filter: drop-shadow(0 0 18px rgba(255, 220, 60, .36)) drop-shadow(0 0 44px rgba(255, 204, 0, .22)); }
+		50%      { filter: drop-shadow(0 0 28px rgba(255, 220, 60, .62)) drop-shadow(0 0 64px rgba(255, 204, 0, .42)); }
+	}
+	@media (prefers-reduced-motion: reduce) {
+		#welcome_logo { animation:none; }
+	}
 	.destination { height: 50%; background-color:black;}
 	.heading { text-align:center; height:32px; font-size: 28px; }
 	button { text-align:center; height: 32px; min-width: 30px; font-size: 20px; border-width 1px; border: solid; border-radius: 5px; }
@@ -80,7 +105,7 @@
 			<button id="share_recovery_start"><%= &subs::ui('Ask for shares') %></button>
 			<div id="share_recovery_code" style="font-family:monospace;font-size:28px;letter-spacing:4px;min-height:34px;"></div>
 			<div id="share_recovery_status" style="min-height:22px;max-width:520px;margin:0 auto;"></div>
-			<div style="font-size:13px;color:#777;max-width:520px;margin:6px auto 0;"><%= &subs::ui('On a device that holds a share, open Security → Recovery → Release a share. Any three shares rebuild the house key.') %></div>
+			<div style="font-size:13px;color:#9a9a9a;max-width:520px;margin:6px auto 0;"><%= &subs::ui('On a device that holds a share, open Security → Recovery → Release a share. Any three shares rebuild the house key.') %></div>
 		</div>
 	</div>
 <div id="device_door" style="margin-top:6px;">
@@ -89,7 +114,7 @@
 		<button id="approval_start">Ask to pair</button>
 		<div id="approval_code" style="font-family:monospace;font-size:28px;letter-spacing:4px;min-height:34px;"></div>
 		<div id="approval_status" style="min-height:22px;max-width:520px;margin:0 auto;"></div>
-		<div style="font-size:13px;color:#777;max-width:520px;margin:6px auto 0;"><%= &subs::ui('Pairing travels over the mesh: the approval can take a couple of minutes to reach this device. This page keeps checking and continues by itself.') %></div>
+		<div style="font-size:13px;color:#9a9a9a;max-width:520px;margin:6px auto 0;"><%= &subs::ui('Pairing travels over the mesh: the approval can take a couple of minutes to reach this device. This page keeps checking and continues by itself.') %></div>
 	</div>
 </div>
 <% if ($webauthn_available) { %>
