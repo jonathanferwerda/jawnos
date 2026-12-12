@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5437 - stage: reach the watch's own BLE bridge before named relay hosts
 - v0.1.5436 - Evaluation: sealed report history and persistent correlations
 - v0.1.5435 - Clothesline: a Review now button in the settings dialog
 - v0.1.5434 - Health: one vocabulary for feelings, body parts and kinds

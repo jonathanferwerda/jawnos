@@ -79,7 +79,9 @@ The watch's `WebServer` (`jw/jw_01_globals.ino`, port **3000**) registers `GET /
 `jw/jw_03_setup.ino`. `lib/JawnOS/Domain/Remotes.pm` uses it when its websocket frame does not land, so
 the manager can blast a learned remote over WiFi. The route hands `code` to `jw_ir_send_raw()`
 (`jw/jw_16_ir.ino`) — the same function the BLE `"ir"` raw message uses — so both roads parse, bound
-and transmit identically. WiFi must be up; BLE remains the fallback, and its message shape is unchanged.
+and transmit identically. WiFi must be up (the watch naps with its web server down); BLE remains the
+fallback, its message shape is unchanged, and the manager tries its own bridge before any named
+`relay_host` peer.
 
 ```
 GET /relay?component=ir&pin=2&code=<comma-separated us>&authorization=<token>&timestamp=<unix>&uuid=<id>&when=now

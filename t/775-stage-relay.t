@@ -1,9 +1,12 @@
 # tests-for: lib/JawnOS/Domain/Remotes.pm lib/JawnOS/Stage/Remote.pm lib/JawnOS/Stage/Driver.pm
 # covers:    The watch relay path. A watch paired to a phone cannot be dialled
-#            on the LAN, so the sender posts one signed BLE relay envelope to
-#            the named peer's /manager/ble/relay with the watch's `ir` message;
-#            the Stage IR send passes the device's relay host through, and a
-#            relay the peer accepted is reported as sent (via relay).
+#            on the LAN, so the sender tries this machine's own BLE bridge
+#            first (the phone need not name itself, because a self row never
+#            reaches remote_machine_lister), then posts one signed BLE relay
+#            envelope to a named peer's /manager/ble/relay with the watch's
+#            `ir` message; the Stage IR send passes the device's relay host
+#            through, and a relay either bridge accepted is reported as sent
+#            (via relay).
 
 use strict;
 use warnings;
@@ -47,9 +50,59 @@ require "$root/lib/JawnOS/Domain/Remotes.pm";
 	}
 }
 
+# This machine may itself be the watch's homebase. remote_machine_lister()
+# never carries a self row, so the phone that holds the watch's link must use
+# its own bridge; relay_host need not name it.
+{
+	my @local;
+	local *subs::ble_bridge_capable = sub { return 1 };
+	local *subs::ble_relay_route = sub {
+		my ($relay, $opts) = @_;
+		push @local, { relay => $relay, opts => $opts };
+		return 1;
+	};
+	local *subs::remote_machine_lister = sub { die 'the peer list must not be consulted' };
+	my $sent = subs::remote_relay_send({ chip_id => '4929592', seq => '9000,4500,560' });
+	is($sent, 1, 'the local bridge is a send');
+	is(scalar @local, 1, 'the local bridge is asked once');
+	is($local[0]{relay}{to}, '4929592', 'addressed to the watch chip');
+	is($local[0]{relay}{message}{type}, 'ir', 'the inner message is an IR command');
+	is($local[0]{relay}{message}{raw}, '9000,4500,560', 'with the captured sequence');
+	is($local[0]{relay}{message}{khz}, 38, 'at 38 kHz');
+	is_deeply($local[0]{opts}, { from_mesh => 1 }, 'delivered locally, never fanned out again');
+}
+
+# When this machine may not serve the chip, the same envelope goes to the peer.
+{
+	my $ua = FakeRelayUA->new;
+	local *subs::ble_bridge_capable = sub { return 1 };
+	local *subs::ble_relay_route = sub { return 0 };
+	local *Manager::remote_machine_by_words = sub { return 'phone-uuid' };
+	local *subs::remote_machine_lister = sub {
+		return { uuid => 'phone-uuid', signatorial => 'phone-sig', hostname => 'Phone' };
+	};
+	local *subs::remote_useragent_maker = sub {
+		return { ua => $ua, manager => 'https://phone.example' };
+	};
+	my $sent = subs::remote_relay_send({
+		chip_id => '4929592', seq => '1,2,3', relay_host => 'Phone',
+	});
+	is($sent, 1, 'the peer accepts it after the local bridge declines');
+	is(scalar @{ $ua->{'calls'} }, 1, 'the peer is asked once');
+}
+
+# A machine that cannot drive the bridge must not claim a send it cannot make.
+{
+	local *subs::ble_bridge_capable = sub { return 0 };
+	local *subs::ble_relay_route = sub { die 'the local bridge must not be called' };
+	my $sent = subs::remote_relay_send({ chip_id => '4929592', seq => '1,2,3' });
+	is($sent, 0, 'no local bridge and no named host sends nothing');
+}
+
 # One relay to one peer, through the signed rail.
 {
 	my $ua = FakeRelayUA->new;
+	local *subs::ble_bridge_capable = sub { return 0 };
 	local *Manager::remote_machine_by_words = sub { return 'phone-uuid' };
 	local *subs::remote_machine_lister = sub {
 		return { uuid => 'phone-uuid', signatorial => 'phone-sig', hostname => 'Phone', ip => '100.64.0.9', port => 45545 };
@@ -75,6 +128,7 @@ require "$root/lib/JawnOS/Domain/Remotes.pm";
 # A list of relay hosts is tried in order; a name with no machine is skipped.
 {
 	my $ua = FakeRelayUA->new;
+	local *subs::ble_bridge_capable = sub { return 0 };
 	local *Manager::remote_machine_by_words = sub {
 		my ($name) = @_;
 		return lc($name) eq 'phone' ? 'phone-uuid' : '';
@@ -145,6 +199,7 @@ require "$root/lib/JawnOS/Domain/Remotes.pm";
 # until a call has autoloaded that part, so the relay was skipped silently.
 {
 	my $ua = FakeRelayUA->new;
+	local *subs::ble_bridge_capable = sub { return 0 };
 	local *Manager::remote_machine_by_words;
 	local *subs::remote_machine_lister = sub {
 		return { uuid => 'laptop-uuid', signatorial => 'laptop-sig', hostname => 'Laptop', ip => '100.64.0.3', port => 45545 };
@@ -165,6 +220,7 @@ require "$root/lib/JawnOS/Domain/Remotes.pm";
 # ARRAY; the fallback must read it as a list all the same.
 {
 	my $ua = FakeRelayUA->new;
+	local *subs::ble_bridge_capable = sub { return 0 };
 	local *Manager::remote_machine_by_words;
 	local *subs::remote_machine_lister = sub {
 		my ($data) = @_;

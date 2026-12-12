@@ -332,18 +332,21 @@ replay through the same send path. The endpoint must be a configured blaster:
 an unconfigured watch is refused with its address/chip-id reason rather than
 storing a remote it cannot send.
 
-A watch is not always reachable on the LAN. The device record's `relay_host`
-names a peer whose BLE bridge holds the watch (usually `Phone`); `remote_send`
-tries the direct `address`/`port` first, then posts one signed BLE relay
-envelope to that peer's `/manager/ble/relay` with the watch's `ir` message. The
-watch unwraps the envelope and emits on GPIO 2; a relay the peer accepted is
-`sent` (the watch heard the bridge, so the step stays assumed). More than one
-host may be named, in the order to try them. The peer must be the machine the
-watch is paired to (its homebase); another machine's bridge refuses the
-envelope. Resolve the named host by calling the Manager resolver, never by
-testing `defined &...`: the manager and domain packages are lazy loaders, so
-those subs stay undefined until something calls them, and a `defined &` guard
-silently skips every relay.
+A watch is not always reachable on the LAN (it naps with its WiFi and web
+server down), so the send also has a Bluetooth road. `remote_send` tries the
+direct `address`/`port` first, then hands one BLE relay envelope with the
+watch's `ir` message to this machine's own bridge when it is bridge-capable and
+may serve the watch — the phone the watch is paired to need not name itself in
+`relay_host`, because `remote_machine_lister()` never carries a self row. If
+this machine cannot serve the chip, it posts the same envelope to each host
+named in `relay_host` (in order) on that peer's `/manager/ble/relay`. The watch
+unwraps the envelope and emits on GPIO 2; a relay the bridge accepted is
+`sent` (the watch heard the bridge, so the step stays assumed). The peer must
+be the machine the watch is paired to (its homebase); another machine's bridge
+refuses the envelope. Resolve the named host by calling the Manager resolver,
+never by testing `defined &...`: the manager and domain packages are lazy
+loaders, so those subs stay undefined until something calls them, and a
+`defined &` guard silently skips every relay.
 
 The Pico bench is the complement for a code no source carries. A receiver
 endpoint (`irrx` pins from the board's operator door or pins report) starts a

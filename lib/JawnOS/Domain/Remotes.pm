@@ -260,13 +260,33 @@ sub _relay_machine_uuid {
 }
 
 sub remote_relay_send {
+	# Carry one IR message to the watch over Bluetooth. The machine handling the
+	# send may itself be the watch's homebase (the phone the watch is paired to),
+	# and remote_machine_lister() drops a self row, so the named-host loop below
+	# cannot reach it. Try this machine's own bridge first, then the named peers:
+	# a machine that may not serve the chip returns 0 from ble_relay_route() and
+	# the peer road still runs, and a machine that is not bridge-capable never
+	# claims a send it cannot make.
 	my ($data) = @_;
 	$data = {} unless ref $data eq 'HASH';
 	my $chip_id = _relay_text($data->{'chip_id'});
 	my $seq = _relay_text($data->{'seq'});
 	my $hosts = _relay_text($data->{'relay_host'});
-	return 0 unless length $chip_id && length $seq && length $hosts;
+	return 0 unless length $chip_id && length $seq;
 	my $message = { type => 'ir', raw => $seq, khz => 38 };
+	my $envelope = sub {
+		return {
+			type    => 'relay',
+			to      => $chip_id,
+			from    => '',
+			id      => &subs::random_string_creator(18),
+			message => $message,
+		};
+	};
+	if (&subs::ble_bridge_capable()) {
+		return 1 if &subs::ble_relay_route($envelope->(), { from_mesh => 1 });
+	}
+	return 0 unless length $hosts;
 	for my $host ( grep { length } map { s/^\s+|\s+$//gr } split /,/, $hosts ) {
 		my $uuid = &_relay_machine_uuid($host);
 		next unless length $uuid;
@@ -276,17 +296,10 @@ sub remote_relay_send {
 			&subs::remote_useragent_maker({ rm => $rm, signatorial => $rm->{'signatorial'} })
 		};
 		next unless ref $peer eq 'HASH' && $peer->{'ua'} && $peer->{'manager'};
-		my $envelope = {
-			type    => 'relay',
-			to      => $chip_id,
-			from    => '',
-			id      => &subs::random_string_creator(18),
-			message => $message,
-		};
 		my $res = eval {
 			$peer->{'ua'}->inactivity_timeout(5)->post(
 				$peer->{'manager'} . '/manager/ble/relay' => form => {
-					payload => encode_json($envelope),
+					payload => encode_json($envelope->()),
 				}
 			)->result;
 		};
