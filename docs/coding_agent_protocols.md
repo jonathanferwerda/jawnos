@@ -70,10 +70,12 @@ Branch from `origin/working` and queue it with `scripts/land_enqueue.pl --trunk 
 bypassing the queue and the coordinator, and holding the shared landing lock starves every
 queued ticket — **unless the human owner has explicitly expressed permission for that specific
 landing**, and then only with `--owner-permission` (the script refuses without the flag; a
-`--dry-run` plan is the one exception, as it changes nothing). No expressed permission, no
-`agent_land`, however lone you believe you are: queueing works for a sole agent too, the
-coordinator drains even when the box looks quiet, and `agent_land` needs the owner's express
-word, not your judgement that the coast is clear. The pre-push hook refuses a `main` push
+`--dry-run` plan is the one exception, as it changes nothing). Sole agent? The worktree rule still holds —
+and the queue does too: queueing works for a sole agent, the coordinator drains
+even when the box looks quiet, and `agent_land` needs the owner's express word
+(`perl ~/jawnos/scripts/agent_land.pl --owner-permission`, only when the owner has explicitly
+expressed permission for that landing), not your judgement that the coast is clear. No expressed
+permission, no `agent_land`, however lone you believe you are. The pre-push hook refuses a `main` push
 neither tool marked. The primary-checkout recipe is the human owner's. Never push or restart
 by hand. Doc: `docs/AGENTS-concurrency.md`.
 

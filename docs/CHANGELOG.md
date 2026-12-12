@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5506 - restore the agents-map landing pins in gated form
+- scope t/lib JS fixtures to their tests instead of the full suite
 - v0.1.5505 - read-by-symbol, batch/prompt tuning, child patch scope fix
 - v0.1.5504 - show live landing progress in the Plat QA queue card
 - v0.1.5503 - block agent_land without the owner permission
