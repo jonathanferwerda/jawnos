@@ -4,7 +4,11 @@
 #            catalogued table, with epoch/money/duration coercion from the
 #            catalogue hints, a clamped limit, and the app_allow/visible_app row
 #            gate. Unknown tables, columns, ops, keys and values are refused by
-#            name. Also checks the prompt block is compact and cached.
+#            name, and a name the catalogue does not have refuses with the
+#            catalogue's own valid tables/columns/metrics in a bounded line, so
+#            a model corrects in one step. data_query_plan_refine moves only a
+#            previous plan's range for a bare period follow-up. Also checks the
+#            prompt block is compact and cached.
 
 use strict;
 use warnings;
@@ -269,6 +273,92 @@ for my $case (@refused) {
 	my $out = &subs::data_query_run($plan);
 	ok( !$out->{'ok'}, 'a bad plan is refused' );
 	like( $out->{'error'}, $pattern, "the refusal names the fault: $pattern" );
+}
+
+# --------------------------------------------------------------- named refusals
+# An unknown name is a one-step correction, not a dead end: the refusal names the
+# catalogue's own spelling for the valid tables, that table's columns, or the
+# metrics, in a bounded line the model can read.
+{
+	my $out = &subs::data_query_run({ table => 'no_such_table', metric => 'count' });
+	like( $out->{'error'}, qr/unknown table 'no_such_table'/, 'an unknown table is named' );
+	like( $out->{'error'}, qr/valid tables: .*\bdq_appointments\b/,
+		'and the valid tables are listed' );
+
+	$out = &subs::data_query_run({
+		table => 'dq_appointments', metric => 'sum', column => 'no_such_column',
+	});
+	like( $out->{'error'}, qr/unknown column 'no_such_column' on table 'dq_appointments'/,
+		'an unknown column is named with its table' );
+	like( $out->{'error'}, qr/valid columns: .*\btimestamp\b.*\btotal\b/,
+		'and that table\'s valid columns are listed' );
+
+	$out = &subs::data_query_run({ table => 'dq_appointments', metric => 'median' });
+	like( $out->{'error'}, qr/unknown metric 'median'/, 'an unknown metric is named' );
+	like( $out->{'error'}, qr/valid metrics: .*\bcount\b.*\brows\b.*\bsum\b/,
+		'and the valid metrics are listed' );
+
+	$out = &subs::data_query_run({ table => 'dq_appointments', metric => 'sum' });
+	like( $out->{'error'}, qr/metric 'sum' needs a column/, 'a column metric says it needs a column' );
+	like( $out->{'error'}, qr/valid columns: .*\btotal\b/, 'and which columns it may name' );
+
+	ok( length($out->{'error'}) <= 700, 'a refusal stays bounded' );
+
+	# The list is cut, not dumped, when the schema is larger than the line.
+	my $long = &subs::_data_query_brief_list([ map { "col$_" } 1 .. 40 ], 24);
+	like( $long, qr/\(and 16 more\)/, 'a long list says how many names it cut' );
+}
+
+# --------------------------------------------------------------- plan refining
+# A bare period follow-up moves only the range of the plan the previous turn
+# ran; the table, metric, filters, grouping and order survive, and an unknown
+# extra key never rides along.
+{
+	my $previous = {
+		table   => 'dq_appointments',
+		metric  => 'sum',
+		column  => 'total',
+		filters => [ { column => 'app', op => '=', value => 'alpha' } ],
+		group   => ['app'],
+		range   => { column => 'timestamp', from => '2026-01-01', to => '2026-01-31' },
+		order   => { column => 'total', dir => 'desc' },
+		limit   => 10,
+		model   => 'a plan is not an action',
+	};
+	my $refined = &subs::data_query_plan_refine($previous, {
+		from => '2026-02-01', to => '2026-02-28',
+	});
+	ok( ref $refined eq 'HASH', 'a period follow-up refines the previous plan' );
+	isnt( $refined, $previous, 'the refined plan is a new hash' );
+	is( $refined->{'table'}, 'dq_appointments', 'the table survives' );
+	is( $refined->{'metric'}, 'sum', 'the metric survives' );
+	is( $refined->{'column'}, 'total', 'the column survives' );
+	is_deeply( $refined->{'filters'}, $previous->{'filters'}, 'the filters survive' );
+	is_deeply( $refined->{'group'}, ['app'], 'the grouping survives' );
+	is_deeply( $refined->{'order'}, { column => 'total', dir => 'desc' }, 'the order survives' );
+	is( $refined->{'limit'}, 10, 'the limit survives' );
+	ok( !exists $refined->{'model'}, 'a key outside the plan is not carried' );
+	is_deeply( $refined->{'range'},
+		{ column => 'timestamp', from => '2026-02-01', to => '2026-02-28' },
+		'only the range moves, on the previous plan\'s own column' );
+
+	# A plan with no range yet lands on the table's epoch-millisecond column.
+	$refined = &subs::data_query_plan_refine(
+		{ table => 'dq_appointments', metric => 'count' },
+		{ from => '1796000000', to => '1797000000' },
+	);
+	is_deeply( $refined->{'range'},
+		{ column => 'timestamp', from => '1796000000', to => '1797000000' },
+		'a plan with no range gains one on the table\'s timestamp' );
+
+	ok( !defined &subs::data_query_plan_refine(
+			{ table => 'no_such_table', metric => 'count' },
+			{ from => '2026-02-01', to => '2026-02-28' },
+		), 'an unknown table cannot be refined' );
+	ok( !defined &subs::data_query_plan_refine(
+			{ table => 'dq_appointments', metric => 'count' },
+			{ from => '', to => '2026-02-28' },
+		), 'a missing bound cannot be refined' );
 }
 
 # --------------------------------------------------------------- privacy gate

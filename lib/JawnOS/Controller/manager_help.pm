@@ -2074,6 +2074,42 @@ sub _data_plan_normalize {
 	return \%plan;
 }
 
+# A bare period follow-up ("just this week's", "and last month") names no
+# subject of its own: the previous data turn's plan is the subject, and only its
+# range moves. The ledger redacts structured action args, so the plan comes from
+# the conversation memory, which keeps each data turn's plan beside its uuid. The
+# entry's `after` names the turn before it, so this reuses a plan only when the
+# turn immediately before was that data read - never a say/ask, and never a plan
+# that already failed. Undef means the model's own plan stands.
+sub _data_plan_period_followup {
+	my ($turn) = @_;
+	return undef unless defined $turn && length $turn;
+	my $found = eval {
+		&subs::db_select_simple('guide_turn', ['question', 'conversation'], { uuid => $turn })
+	};
+	my $row = $found ? ($found->hashes->[0] || undef) : undef;
+	return undef unless ref $row eq 'HASH';
+	my $refine = eval { &help::data_plan_period_refinement($row->{'question'}) };
+	return undef unless ref $refine eq 'HASH';
+	my $memory = eval { &subs::guide_memory_load($row->{'conversation'}) };
+	return undef unless ref $memory eq 'HASH';
+	my $plans = ref $memory->{'data_plans'} eq 'ARRAY' ? $memory->{'data_plans'} : [];
+	my ($current) = grep { ref $_ eq 'HASH' && ($_->{'uuid'} // '') eq "$turn" } reverse @$plans;
+	return undef unless ref $current eq 'HASH';
+	my $previous_uuid = $current->{'after'} // '';
+	return undef unless length $previous_uuid;
+	my ($previous) = grep { ref $_ eq 'HASH' && ($_->{'uuid'} // '') eq $previous_uuid } reverse @$plans;
+	return undef unless ref $previous eq 'HASH' && ref $previous->{'plan'} eq 'HASH';
+	return undef if ($previous->{'outcome'} // '') eq 'failed'
+		|| (exists $previous->{'ok'} && !$previous->{'ok'});
+	my $refined = eval {
+		&subs::data_query_plan_refine($previous->{'plan'}, {
+			from => $refine->{'from'}, to => $refine->{'to'},
+		})
+	};
+	return ref $refined eq 'HASH' ? $refined : undef;
+}
+
 # POST /manager/help/verb
 sub action_36856 {
 	my $c = shift;
@@ -2097,6 +2133,12 @@ sub action_36856 {
 		# back. The eval keeps this controller landing before the engine exists;
 		# a missing or failing engine is a named error the model can correct.
 		my %plan = %{ _data_plan_normalize($action) };
+		# A bare period follow-up refines the previous data plan rather than
+		# running a plan whose table the model guessed. A non-refinement, a
+		# previous turn that was not `data`, or a previous plan that failed leaves
+		# the model's plan alone.
+		my $refined = _data_plan_period_followup($turn);
+		%plan = %{$refined} if ref $refined eq 'HASH';
 		# A model may write a symbolic bound (`now`, `this year`); resolve it with
 		# the same reader the rule planner uses so the typed engine sees an instant.
 		my $resolved = eval { &subs::data_plan_resolve_bounds(\%plan) };

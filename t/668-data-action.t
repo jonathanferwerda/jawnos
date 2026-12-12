@@ -10,7 +10,10 @@
 #           named error and no terminal marker, so the model can correct it. Before the
 #           cells are spoken, the catalog's time/unit hint (or a name suffix)
 #           turns a millisecond duration into Xh Ym and a money column into $X.XX;
-#           counts and plain values stay raw. The typed engine is stubbed here.
+#           counts and plain values stay raw. A bare period follow-up ("just this
+#           week's") reuses the immediately previous data turn's plan and moves
+#           only its range; after a non-data turn or a failed plan the model's
+#           plan stands. The typed engine is stubbed here.
 
 use strict;
 use warnings;
@@ -49,10 +52,11 @@ require(root() . '/lib/JawnOS/Controller/manager_help.pm');
 # Run one data plan through the route with the typed engine stubbed.
 my @DATA_CALLS;
 sub run_data {
-	my ($action, $reply) = @_;
+	my ($action, $reply, $opts) = @_;
+	$opts ||= {};
 	my $c = DataActionTestController->new(param => {
 		action => encode_json($action),
-		turn   => '',
+		turn   => (defined $opts->{'turn'} ? $opts->{'turn'} : ''),
 		app    => '',
 	});
 	local *subs::data_query_run = sub {
@@ -276,6 +280,172 @@ sub run_data {
 	like($guide, qr/duration takes no column/i, 'the data line says duration takes no column');
 	like(subs::data_query_prompt_facts(), qr/duration .* takes no column/i,
 		'and the catalog facts repeat it');
+}
+
+# ---- a bare period follow-up refines the previous data plan ---------------
+# The ledger redacts structured action args, so the previous plan lives in the
+# conversation memory. A follow-up that only moves the period reuses it; a
+# previous turn that was not `data`, or a plan that failed, is never reused.
+{
+	my $conv = 'data-follow-ok';
+	my $previous_plan = {
+		table  => 'appointments',
+		metric => 'count',
+		range  => { column => 'timestamp', from => '2026-11-01', to => '2026-12-01' },
+	};
+	subs::db_insert('guide_turn', {
+		uuid => 'follow-turn-ok-1', timestamp => subs::rightNow(),
+		conversation => $conv, surface => 'act', device => 'data-action-test',
+		question => 'how many appointments last month', action => 'data',
+		answer => '', outcome => 'verified', action_ok => 1,
+	});
+	my $memory = subs::memory_new('guide', $conv, subs::rightNow());
+	$memory = subs::memory_focus_update($memory, {
+		turn => 1, timestamp => subs::rightNow() - 60_000,
+		question => 'how many appointments last month', app => 'calendar',
+		action => 'data', action_ok => 1, uuid => 'follow-turn-ok-1',
+		action_args => $previous_plan,
+	});
+	subs::guide_memory_save($conv, $memory);
+	subs::guide_memory_result('follow-turn-ok-1', 1, 'calendar', undef, 'verified');
+
+	$memory = subs::guide_memory_load($conv);
+	$memory = subs::memory_focus_update($memory, {
+		turn => 2, timestamp => subs::rightNow(),
+		question => "just this week's", app => 'calendar',
+		action => 'data', action_ok => 1, uuid => 'follow-turn-ok-2',
+		action_args => {
+			table => 'notes', metric => 'count',
+			range => { column => 'timestamp', from => 'model-a', to => 'model-b' },
+		},
+	});
+	subs::guide_memory_save($conv, $memory);
+	subs::db_insert('guide_turn', {
+		uuid => 'follow-turn-ok-2', timestamp => subs::rightNow(),
+		conversation => $conv, surface => 'act', device => 'data-action-test',
+		question => "just this week's", action => 'data',
+	});
+
+	@DATA_CALLS = ();
+	my $out = run_data(
+		{
+			action => 'data', table => 'notes', metric => 'count',
+			range => { column => 'timestamp', from => 'model-a', to => 'model-b' },
+		},
+		{ ok => 1, columns => ['count'], rows => [ { count => 1 } ], row_count => 1 },
+		{ turn => 'follow-turn-ok-2' },
+	);
+	my $plan = ($DATA_CALLS[0] || {})->{'plan'} || {};
+	is($plan->{'table'}, 'appointments',
+		'a bare period follow-up reuses the previous table');
+	is($plan->{'metric'}, 'count', 'and the previous metric');
+	my $range = $plan->{'range'} || {};
+	is($range->{'column'}, 'timestamp', 'the range stays on the plan\'s own time column');
+	like($range->{'from'}, qr/^\d{10,}$/, 'the new period start is an instant');
+	unlike(($range->{'from'} // ''), qr/^model-a$/, 'the model\'s guessed range is replaced');
+	like($out->{'observation'}, qr/Read the appointments table/,
+		'and the answer reads the previous plan\'s table');
+}
+
+# ---- a follow-up after a non-data turn is not a refinement ----------------
+{
+	my $conv = 'data-follow-say';
+	subs::db_insert('guide_turn', {
+		uuid => 'follow-turn-say-1', timestamp => subs::rightNow(),
+		conversation => $conv, surface => 'act', device => 'data-action-test',
+		question => 'how would you summarize this week?', action => 'ask',
+	});
+	my $memory = subs::memory_new('guide', $conv, subs::rightNow());
+	$memory = subs::memory_focus_update($memory, {
+		turn => 1, timestamp => subs::rightNow() - 60_000,
+		question => 'how would you summarize this week?', app => 'calendar',
+		action => 'ask', action_ok => 1, uuid => 'follow-turn-say-1',
+	});
+	subs::guide_memory_save($conv, $memory);
+
+	$memory = subs::guide_memory_load($conv);
+	$memory = subs::memory_focus_update($memory, {
+		turn => 2, timestamp => subs::rightNow(),
+		question => "just this week's", app => 'calendar',
+		action => 'data', action_ok => 1, uuid => 'follow-turn-say-2',
+		action_args => {
+			table => 'notes', metric => 'count',
+			range => { column => 'timestamp', from => 'model-a', to => 'model-b' },
+		},
+	});
+	subs::guide_memory_save($conv, $memory);
+	subs::db_insert('guide_turn', {
+		uuid => 'follow-turn-say-2', timestamp => subs::rightNow(),
+		conversation => $conv, surface => 'act', device => 'data-action-test',
+		question => "just this week's", action => 'data',
+	});
+
+	@DATA_CALLS = ();
+	run_data(
+		{
+			action => 'data', table => 'notes', metric => 'count',
+			range => { column => 'timestamp', from => 'model-a', to => 'model-b' },
+		},
+		{ ok => 0, error => 'unknown column for the test' },
+		{ turn => 'follow-turn-say-2' },
+	);
+	my $plan = ($DATA_CALLS[0] || {})->{'plan'} || {};
+	is($plan->{'table'}, 'notes',
+		'a period answer after a say/ask turn leaves the model plan alone');
+	is(($plan->{'range'} || {})->{'from'}, 'model-a', 'and its range is untouched');
+}
+
+# ---- a failed previous plan is never refined ------------------------------
+{
+	my $conv = 'data-follow-failed';
+	subs::db_insert('guide_turn', {
+		uuid => 'follow-turn-failed-1', timestamp => subs::rightNow(),
+		conversation => $conv, surface => 'act', device => 'data-action-test',
+		question => 'how many steps on average do i record a day', action => 'data',
+		outcome => 'failed',
+	});
+	my $memory = subs::memory_new('guide', $conv, subs::rightNow());
+	$memory = subs::memory_focus_update($memory, {
+		turn => 1, timestamp => subs::rightNow() - 60_000,
+		question => 'how many steps on average do i record a day', app => 'calendar',
+		action => 'data', action_ok => 1, uuid => 'follow-turn-failed-1',
+		action_args => {
+			table => 'appointments', metric => 'sum', column => 'amount',
+		},
+	});
+	subs::guide_memory_save($conv, $memory);
+	subs::guide_memory_result('follow-turn-failed-1', 0, undef, undef, 'failed');
+
+	$memory = subs::guide_memory_load($conv);
+	$memory = subs::memory_focus_update($memory, {
+		turn => 2, timestamp => subs::rightNow(),
+		question => "just this week's", app => 'calendar',
+		action => 'data', action_ok => 1, uuid => 'follow-turn-failed-2',
+		action_args => {
+			table => 'notes', metric => 'count',
+			range => { column => 'timestamp', from => 'model-a', to => 'model-b' },
+		},
+	});
+	subs::guide_memory_save($conv, $memory);
+	subs::db_insert('guide_turn', {
+		uuid => 'follow-turn-failed-2', timestamp => subs::rightNow(),
+		conversation => $conv, surface => 'act', device => 'data-action-test',
+		question => "just this week's", action => 'data',
+	});
+
+	@DATA_CALLS = ();
+	run_data(
+		{
+			action => 'data', table => 'notes', metric => 'count',
+			range => { column => 'timestamp', from => 'model-a', to => 'model-b' },
+		},
+		{ ok => 0, error => 'unknown column for the test' },
+		{ turn => 'follow-turn-failed-2' },
+	);
+	my $plan = ($DATA_CALLS[0] || {})->{'plan'} || {};
+	is($plan->{'table'}, 'notes',
+		'a failed previous plan is not refined');
+	is(($plan->{'range'} || {})->{'from'}, 'model-a', 'and the model range is untouched');
 }
 
 done_testing();

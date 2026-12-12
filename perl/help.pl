@@ -2654,6 +2654,44 @@ sub _data_plan_period_dates {
 	return ($from, $to);
 }
 
+# The filler a bare period follow-up may carry beside its period: "just this
+# week's", "and last month", "what about today". They add no subject of their
+# own, so the previous turn's plan is the subject.
+my %DATA_PLAN_REFINEMENT_FILLER = map { $_ => 1 } qw(
+	just only and or so but then now also too please ok okay
+	what about how much for of in on at the a an
+	same as before again it that
+);
+
+# A turn that only moves the period of the previous data question, with the
+# bounds it names. Recognised by subtraction: once the period phrase and the
+# connective words are gone, nothing may be left. A table, an app, a metric or
+# any other content is a new question, and returns undef so the model's own plan
+# stands.
+sub data_plan_period_refinement {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $norm = _data_plan_normal($question);
+	return undef unless length $norm;
+	my $period = _data_plan_period($norm, $question);
+	return undef unless ref $period eq 'HASH';
+	my ($from, $to) = _data_plan_period_dates($period);
+	return undef unless defined $from && defined $to && $from le $to;
+	my $rest = $norm;
+	$rest =~ s/(?<![a-z0-9])\Q$period->{'phrase'}\E(?![a-z0-9])/ /;
+	my @words = grep { length($_) > 1 && !$DATA_PLAN_REFINEMENT_FILLER{$_} }
+		split ' ', $rest;
+	return undef if @words;
+	return {
+		name    => $period->{'name'},
+		phrase  => $period->{'phrase'},
+		display => (defined $period->{'display'} && length $period->{'display'})
+			? $period->{'display'} : $period->{'phrase'},
+		from    => "$from",
+		to      => "$to",
+	};
+}
+
 # One DataCatalog call per name; a column hit does not name an entity, and the
 # winner must be a real table or house synonym and clearly ahead of the next
 # table. A tie is not guessed.

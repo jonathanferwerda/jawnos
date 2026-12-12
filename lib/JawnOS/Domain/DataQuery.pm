@@ -14,7 +14,14 @@ package subs;
 #   data_query_run($plan, %opts)  -> { ok, columns, rows, row_count, truncated,
 #                                      provenance, error } (executes)
 #   data_query_sql($plan)         -> { ok, sql, bind, error } (builds only)
+#   data_query_plan_refine($previous, { from, to })
+#                                 -> the previous plan with its range moved, or
+#                                    undef when it cannot carry one
 #   data_query_prompt_facts()     -> compact plan/table/unit summary for a prompt
+#
+# A refusal names the catalogue's own spelling for what it could not find
+# (valid tables, that table's columns, the metrics) in a bounded line, so a
+# model corrects in one step instead of guessing again.
 #
 # Plan:
 #   { table => 'appointments',
@@ -64,6 +71,12 @@ my %DATA_QUERY_ORDER_KEY = map { $_ => 1 } qw(column dir);
 
 my $DATA_QUERY_LIMIT_DEFAULT = 50;
 my $DATA_QUERY_LIMIT_MAX = 200;
+
+# A refusal names the catalogue's own names so a model corrects in one step; a
+# long schema is cut, never dumped into a prompt or a ledger row.
+my $DATA_QUERY_ERROR_MAX = 700;
+my $DATA_QUERY_TABLE_LIST_MAX = 30;
+my $DATA_QUERY_COLUMN_LIST_MAX = 24;
 
 # --- the public entry points -------------------------------------------------
 
@@ -207,31 +220,37 @@ sub _data_query_build($plan, $opts) {
 	}
 
 	my $table = $plan->{'table'};
-	return _data_query_fail('the plan needs a table')
-		unless defined $table && !ref $table && length $table;
+	unless (defined $table && !ref $table && length $table) {
+		my $valid = _data_query_valid_tables($DATA_QUERY_TABLE_LIST_MAX);
+		return _data_query_fail('the plan needs a table'
+			. (length $valid ? '; valid tables: ' . $valid : ''));
+	}
 	my $table_spec = &subs::data_catalog_table($table)
-		or return _data_query_fail("unknown table '$table'");
+		or return _data_query_fail(_data_query_unknown_table($table));
 
 	my $metric = lc($plan->{'metric'} // 'rows');
-	return _data_query_fail("unknown metric '$metric'")
+	return _data_query_fail(_data_query_unknown_metric($metric))
 		unless $DATA_QUERY_METRIC{$metric};
 
 	my $column = $plan->{'column'};
 	my $column_spec;
 	if (defined $column && length $column) {
 		$column_spec = _data_query_column($table, $column)
-			or return _data_query_fail("unknown column '$column' on table '$table'");
+			or return _data_query_fail(_data_query_unknown_column($table, $column));
 	}
 	if ($metric =~ /\A(?:sum|avg|min|max)\z/ && !$column_spec) {
-		return _data_query_fail("metric '$metric' needs a column");
+		return _data_query_fail("metric '$metric' needs a column; valid columns: "
+			. _data_query_valid_columns($table, $DATA_QUERY_COLUMN_LIST_MAX));
 	}
 	if ($metric eq 'duration') {
 		return _data_query_fail("metric 'duration' does not take a column")
 			if defined $column && length $column;
 		_data_query_column($table, 'timestamp')
-			or return _data_query_fail("metric 'duration' needs a timestamp column on table '$table'");
+			or return _data_query_fail("metric 'duration' needs a timestamp column on table '$table'; valid columns: "
+				. _data_query_valid_columns($table, $DATA_QUERY_COLUMN_LIST_MAX));
 		_data_query_column($table, 'stop_timestamp')
-			or return _data_query_fail("metric 'duration' needs a stop_timestamp column on table '$table'");
+			or return _data_query_fail("metric 'duration' needs a stop_timestamp column on table '$table'; valid columns: "
+				. _data_query_valid_columns($table, $DATA_QUERY_COLUMN_LIST_MAX));
 	}
 
 	my @where;
@@ -261,7 +280,7 @@ sub _data_query_build($plan, $opts) {
 		return _data_query_fail('the range needs a column')
 			unless defined $range_col && !ref $range_col && length $range_col;
 		my $range_spec = _data_query_column($table, $range_col)
-			or return _data_query_fail("unknown column '$range_col' on table '$table'");
+			or return _data_query_fail(_data_query_unknown_column($table, $range_col));
 		return _data_query_fail("range on '$range_col' needs from or to")
 			unless defined $range->{'from'} || defined $range->{'to'};
 		my $quote = _data_query_quote($range_col);
@@ -285,7 +304,7 @@ sub _data_query_build($plan, $opts) {
 			return _data_query_fail('a group column must be a name')
 				unless defined $name && !ref $name && length $name;
 			_data_query_column($table, $name)
-				or return _data_query_fail("unknown column '$name' on table '$table'");
+				or return _data_query_fail(_data_query_unknown_column($table, $name));
 			next if $seen{$name}++;
 			push @group, $name;
 		}
@@ -356,7 +375,8 @@ sub _data_query_build($plan, $opts) {
 			unless defined $order_column && !ref $order_column && length $order_column;
 		my $known = _data_query_column($table, $order_column)
 			|| (defined $alias && $order_column eq $alias);
-		return _data_query_fail("unknown order column '$order_column' on table '$table'")
+		return _data_query_fail("unknown order column '$order_column' on table '$table'"
+				. _data_query_column_hint($table))
 			unless $known;
 		$order_dir = lc($order->{'dir'} // 'asc');
 		$order_dir = 'asc' if $order_dir eq '';
@@ -411,7 +431,7 @@ sub _data_query_filter($table, $filter, $where, $bind) {
 	return 'a filter needs a column'
 		unless defined $column && !ref $column && length $column;
 	my $spec = _data_query_column($table, $column)
-		or return "unknown column '$column' on table '$table'";
+		or return _data_query_unknown_column($table, $column);
 	my $op = lc($filter->{'op'} // '');
 	return "unknown filter operator '$op'" unless $DATA_QUERY_OP{$op};
 	return "filter on '$column' needs a value" unless exists $filter->{'value'};
@@ -551,7 +571,111 @@ sub _data_query_quote($name) {
 }
 
 sub _data_query_fail($error) {
-	return { ok => 0, error => $error, sql => undef, bind => [] };
+	my $text = (defined $error && length "$error") ? "$error" : 'the plan was refused';
+	if (length($text) > $DATA_QUERY_ERROR_MAX) {
+		$text = substr($text, 0, $DATA_QUERY_ERROR_MAX - 3) . '...';
+	}
+	return { ok => 0, error => $text, sql => undef, bind => [] };
+}
+
+# --- the catalogue's own names, for a one-step correction --------------------
+
+# A bounded comma list: the first $max names, then how many were cut. Every
+# refusal below uses this, so no schema ever reaches a prompt whole.
+sub _data_query_brief_list($names, $max) {
+	my @all = grep { defined $_ && !ref $_ && length $_ } @{ ref $names eq 'ARRAY' ? $names : [] };
+	return '' unless @all;
+	my $cap = (defined $max && $max > 0) ? $max : scalar @all;
+	my @shown = @all > $cap ? @all[ 0 .. $cap - 1 ] : @all;
+	my $text = join(', ', @shown);
+	$text .= ' (and ' . (scalar(@all) - $cap) . ' more)' if @all > $cap;
+	return $text;
+}
+
+sub _data_query_valid_tables($max) {
+	my $tables = &subs::data_catalog_tables();
+	return '' unless ref $tables eq 'ARRAY' && @$tables;
+	return _data_query_brief_list($tables, $max);
+}
+
+sub _data_query_valid_columns($table, $max) {
+	my $spec = &subs::data_catalog_table($table);
+	return '' unless ref $spec eq 'HASH' && ref $spec->{'columns'} eq 'ARRAY';
+	return _data_query_brief_list([ map { $_->{'name'} } @{ $spec->{'columns'} } ], $max);
+}
+
+# The tail of an unknown-column refusal: the table's own columns. Empty when the
+# catalogue cannot answer, so the caller's sentence still reads whole.
+sub _data_query_column_hint($table) {
+	my $valid = _data_query_valid_columns($table, $DATA_QUERY_COLUMN_LIST_MAX);
+	return length $valid ? '; valid columns: ' . $valid : '';
+}
+
+sub _data_query_unknown_table($table) {
+	my $valid = _data_query_valid_tables($DATA_QUERY_TABLE_LIST_MAX);
+	return "unknown table '$table'" . (length $valid ? '; valid tables: ' . $valid : '');
+}
+
+sub _data_query_unknown_column($table, $column) {
+	return "unknown column '$column' on table '$table'" . _data_query_column_hint($table);
+}
+
+sub _data_query_unknown_metric($metric) {
+	return "unknown metric '$metric'; valid metrics: "
+		. join(', ', sort keys %DATA_QUERY_METRIC);
+}
+
+# --- refining the previous plan ---------------------------------------------
+
+# A follow-up that only moves the period ("just this week's") refines the plan
+# the previous turn ran instead of accepting the model's default table. The
+# previous plan's table, metric, column, filters, group, order and limit
+# survive; only the range moves. Returns a new plan, or undef when the previous
+# plan cannot carry a range (unknown table, no time column) - the caller then
+# runs the plan it already has, and the engine's refusal names what is wrong.
+sub data_query_plan_refine($previous, $range) {
+	return undef unless ref $previous eq 'HASH' && ref $range eq 'HASH';
+	my ($from, $to) = ($range->{'from'}, $range->{'to'});
+	return undef unless defined $from && defined $to
+		&& !ref $from && !ref $to && length "$from" && length "$to";
+
+	my %plan;
+	for my $key (sort keys %$previous) {
+		next unless $DATA_QUERY_PLAN_KEY{$key};
+		$plan{$key} = $previous->{$key};
+	}
+	my $table = $plan{'table'};
+	return undef unless defined $table && !ref $table && length $table;
+	return undef unless &subs::data_catalog_table($table);
+
+	my $column = _data_query_range_column($table, $plan{'range'}, "$from", "$to");
+	return undef unless defined $column;
+
+	$plan{'range'} = { column => $column, from => "$from", to => "$to" };
+	return \%plan;
+}
+
+# Which column the moved range lands on. The previous range's own column wins
+# when it can carry the new values: an epoch-millisecond column accepts both a
+# date and an instant, and a plain date column accepts the planner's ISO dates.
+# Otherwise the first epoch-millisecond column the table carries, or undef.
+sub _data_query_range_column($table, $previous_range, $from, $to) {
+	my $previous = ref $previous_range eq 'HASH' ? $previous_range->{'column'} : undef;
+	if (defined $previous && !ref $previous && length $previous) {
+		my $spec = &subs::data_catalog_column($table, $previous);
+		if (ref $spec eq 'HASH') {
+			my $date_only = $from =~ /\A\d{4}-\d{2}-\d{2}\z/
+				&& $to =~ /\A\d{4}-\d{2}-\d{2}\z/;
+			return $spec->{'name'}
+				if ($spec->{'time'} // '') eq 'epoch_ms' || $date_only;
+		}
+	}
+	for my $name (qw(timestamp created started opened_at server_time stop_timestamp)) {
+		my $spec = &subs::data_catalog_column($table, $name);
+		next unless ref $spec eq 'HASH' && ($spec->{'time'} // '') eq 'epoch_ms';
+		return $spec->{'name'};
+	}
+	return undef;
 }
 
 # An execution failure still returns the full result shape, with the SQL that

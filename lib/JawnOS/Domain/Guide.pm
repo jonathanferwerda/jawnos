@@ -2236,6 +2236,17 @@ sub guide_memory_result {
 					uuid => $uuid,
 				});
 			}
+			# A data turn's plan carries its own result, so a bare period follow-up
+			# never refines a plan that already failed.
+			if (ref $memory->{'data_plans'} eq 'ARRAY') {
+				foreach my $plan_turn (@{ $memory->{'data_plans'} }) {
+					next unless ref $plan_turn eq 'HASH'
+						&& ($plan_turn->{'uuid'} // '') eq $uuid;
+					$plan_turn->{'ok'} = $ok ? 1 : 0;
+					$plan_turn->{'outcome'} = substr("$outcome", 0, 25)
+						if defined $outcome && length $outcome;
+				}
+			}
 			guide_memory_save($key, $memory) ? 1 : 0;
 		}
 	};

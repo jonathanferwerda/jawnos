@@ -5,7 +5,10 @@
 #           recent window over messages and turn rows, recall query extraction,
 #           lexical ranking with recency, the summary trigger, and the bounded
 #           prompt block. A long conversation sends a short view, and a turn-5
-#           fact is still reachable through RECALLED.
+#           fact is still reachable through RECALLED. A data turn keeps a bounded
+#           copy of its plan beside the turn before it, so a bare period follow-up
+#           can refine the adjacent plan; the list is capped and a say turn adds
+#           none.
 
 use strict;
 use warnings;
@@ -436,6 +439,70 @@ sub tms { my ($n) = @_; return $NOW + $n * 60_000 }
 	my $single = { %$m, pending_choice => { %{ $m->{'pending_choice'} }, single => 1 } };
 	like(subs::memory_prompt_block($single, [], [], { now => $NOW }),
 		qr/Did you mean North Club\?/, 'a single contender is a yes/no question in the prompt');
+}
+
+# ---------------------------------------------------------------- data plans
+# The turn ledger redacts structured action args, so the memory keeps a bounded
+# copy of each data turn's plan. A follow-up needs the plan the immediately
+# previous turn ran, so every entry names the turn before it.
+{
+	my $m = subs::memory_new('guide', 'data-plans', $NOW);
+	$m = subs::memory_focus_update($m, {
+		turn => 1, timestamp => tms(1),
+		question => 'how many appointments last month', app => 'calendar',
+		action => 'data', action_ok => 1, uuid => 'turn-a',
+		action_args => {
+			table => 'appointments', metric => 'count',
+			range => { column => 'timestamp', from => '2026-11-01', to => '2026-12-01' },
+			filters => [ { column => 'app', op => '=', value => 'music' } ],
+			group => ['app'], limit => 10,
+			explain => 'not a plan key',
+			password => 'not kept',
+		},
+	});
+	is(scalar @{ $m->{'data_plans'} }, 1, 'a data turn keeps its plan');
+	my $entry = $m->{'data_plans'}[0];
+	is($entry->{'uuid'}, 'turn-a', 'the plan is keyed by its turn');
+	is($entry->{'after'}, '', 'the first plan names no turn before it');
+	is($entry->{'plan'}{'table'}, 'appointments', 'the table survives');
+	is($entry->{'plan'}{'metric'}, 'count', 'and the metric');
+	is($entry->{'plan'}{'range'}{'column'}, 'timestamp', 'and the range column');
+	is_deeply($entry->{'plan'}{'filters'},
+		[ { column => 'app', op => '=', value => 'music' } ], 'and its filters');
+	is_deeply($entry->{'plan'}{'group'}, ['app'], 'and its grouping');
+	is($entry->{'plan'}{'limit'}, 10, 'and its limit');
+	ok(!exists $entry->{'plan'}{'explain'}, 'a key outside the plan is dropped');
+	ok(!exists $entry->{'plan'}{'password'}, 'a payload outside the plan is not kept');
+
+	$m = subs::memory_focus_update($m, {
+		turn => 2, timestamp => tms(2), question => "just this week's",
+		app => 'calendar', action => 'data', action_ok => 1, uuid => 'turn-b',
+		action_args => { table => 'notes', metric => 'count' },
+	});
+	is(scalar @{ $m->{'data_plans'} }, 2, 'a second data turn adds its plan');
+	is($m->{'data_plans'}[1]{'uuid'}, 'turn-b', 'newest last');
+	is($m->{'data_plans'}[1]{'after'}, 'turn-a', 'and it names the turn before it');
+
+	$m = subs::memory_focus_update($m, {
+		turn => 3, timestamp => tms(3), question => 'thanks',
+		app => 'calendar', action => 'say', uuid => 'turn-say',
+	});
+	is(scalar @{ $m->{'data_plans'} }, 2, 'a say turn adds no plan');
+
+	my $stored = subs::memory_normalize($m);
+	is_deeply($stored->{'data_plans'}, $m->{'data_plans'},
+		'a stored memory keeps its bounded plans');
+
+	for my $n (4 .. 8) {
+		$m = subs::memory_focus_update($m, {
+			turn => $n, timestamp => tms($n), question => "and the month $n",
+			app => 'calendar', action => 'data', uuid => "turn-$n",
+			action_args => { table => 'notes', metric => 'count' },
+		});
+	}
+	is(scalar @{ $m->{'data_plans'} }, 4, 'the plan list is capped');
+	is($m->{'data_plans'}[-1]{'uuid'}, 'turn-8', 'the newest plan is kept');
+	isnt($m->{'data_plans'}[0]{'uuid'}, 'turn-a', 'and the oldest is dropped');
 }
 
 done_testing();

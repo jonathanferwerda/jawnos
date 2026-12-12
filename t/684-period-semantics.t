@@ -6,7 +6,10 @@
 #           spend route refuses an unknown period by name, the deterministic
 #           planner picks the right period and vendor, the money action carries
 #           it through unchanged, the data planner parses the same phrases, and
-#           the Guide's money tool names all three explicit periods.
+#           the Guide's money tool names all three explicit periods. A bare
+#           period follow-up ("just this week's", "and last month") is recognised
+#           as a refinement of the previous plan, and a question with content of
+#           its own is not.
 
 use strict;
 use warnings;
@@ -210,6 +213,47 @@ sub run_spend {
 	is($this_to, $NOW, 'and ends now, not at the next January');
 	my (undef, $week_to) = help::_data_plan_period_range('this_week');
 	is($week_to, $NOW, 'this_week ends now too');
+}
+
+# ------------------------------------------------- a bare period follow-up
+# "Just this week's" after a data turn names only a period: the previous plan is
+# the subject. The recognizer must accept the filler and refuse anything that
+# adds a subject of its own.
+{
+	no warnings 'redefine';
+	local *subs::rightNow = sub { $NOW };
+	local *subs::period_bounds = sub { return fake_bounds(@_) };
+	local *subs::clock_zone_house = sub { 'UTC' };
+	local *subs::clock_zone_text = sub {
+		my ($ms) = @_;
+		my @t = gmtime(int($ms / 1000));
+		return sprintf('%04d-%02d-%02d', $t[5] + 1900, $t[4] + 1, $t[3]);
+	};
+	my $week = help::data_plan_period_refinement("just this week's");
+	ok(ref $week eq 'HASH', 'a possessive bare period is a refinement');
+	is($week->{'name'}, 'this_week', 'and it names this week');
+	ok(defined $week->{'from'} && defined $week->{'to'}, 'with both bounds');
+	cmp_ok($week->{'to'}, '>', $week->{'from'}, 'the bounds are in order');
+
+	my $last = help::data_plan_period_refinement('and last month');
+	ok(ref $last eq 'HASH', 'a connective before the period is a refinement');
+	is($last->{'name'}, 'last_month', 'and it names last month');
+	like($last->{'from'}, qr/^\d{4}-\d{2}-\d{2}$/,
+		'a closed period keeps the planner\'s ISO dates');
+
+	my $today = help::data_plan_period_refinement('what about today?');
+	is($today && $today->{'name'}, 'today', '"what about" plus a period is a refinement');
+
+	for my $question (
+		'how many appointments last week',
+		"just this week's appointments",
+		'this week by app',
+		'how much time was that?',
+		'summarize this week',
+	) {
+		ok(!defined help::data_plan_period_refinement($question),
+			"a question with content is not a refinement: $question");
+	}
 }
 
 # ------------------------------------------------------------- the planner

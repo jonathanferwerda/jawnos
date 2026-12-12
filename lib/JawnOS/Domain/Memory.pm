@@ -75,6 +75,90 @@ sub _memory_text {
 	return $s;
 }
 
+# The bounded plan a data turn ran. The turn ledger redacts every structured
+# action argument, so the conversation memory is the only place a bare period
+# follow-up ("just this week's") can recover the previous plan. Only the typed
+# plan keys survive, only scalars and scalar lists, and the whole object is
+# capped so it can never grow a prompt or a setting.
+my $MEMORY_PLAN_CAP = 1800;
+my $MEMORY_PLAN_KEEP = 4;
+
+sub _memory_plan_value {
+	my ($value) = @_;
+	return undef if ref $value;
+	return _memory_text($value, 200);
+}
+
+sub _memory_plan {
+	my ($plan) = @_;
+	return undef unless ref $plan eq 'HASH';
+	my %out;
+	for my $key (qw(table metric column limit)) {
+		next unless exists $plan->{$key};
+		my $text = _memory_plan_value($plan->{$key});
+		$out{$key} = $text if defined $text && length $text;
+	}
+	if (ref $plan->{'filters'} eq 'ARRAY') {
+		my @filters;
+		for my $f (@{ $plan->{'filters'} }) {
+			last if @filters >= 8;
+			next unless ref $f eq 'HASH';
+			my %filter;
+			for my $key (qw(column op)) {
+				my $text = _memory_plan_value($f->{$key});
+				$filter{$key} = $text if defined $text && length $text;
+			}
+			my $value = $f->{'value'};
+			if (ref $value eq 'ARRAY') {
+				my @list;
+				for my $item (@$value) {
+					last if @list >= 20;
+					my $text = _memory_plan_value($item);
+					push @list, $text if defined $text && length $text;
+				}
+				$filter{'value'} = \@list if @list;
+			}
+			elsif (defined $value && !ref $value) {
+				my $text = _memory_plan_value($value);
+				$filter{'value'} = $text if defined $text && length $text;
+			}
+			push @filters, \%filter if %filter;
+		}
+		$out{'filters'} = \@filters if @filters;
+	}
+	if (ref $plan->{'range'} eq 'HASH') {
+		my %range;
+		for my $key (qw(column from to)) {
+			next unless exists $plan->{'range'}{$key};
+			my $text = _memory_plan_value($plan->{'range'}{$key});
+			$range{$key} = $text if defined $text && length $text;
+		}
+		$out{'range'} = \%range if %range;
+	}
+	if (ref $plan->{'group'} eq 'ARRAY') {
+		my @group;
+		for my $item (@{ $plan->{'group'} }) {
+			last if @group >= 4;
+			my $text = _memory_plan_value($item);
+			push @group, $text if defined $text && length $text;
+		}
+		$out{'group'} = \@group if @group;
+	}
+	if (ref $plan->{'order'} eq 'HASH') {
+		my %order;
+		for my $key (qw(column dir)) {
+			next unless exists $plan->{'order'}{$key};
+			my $text = _memory_plan_value($plan->{'order'}{$key});
+			$order{$key} = $text if defined $text && length $text;
+		}
+		$out{'order'} = \%order if %order;
+	}
+	return undef unless length $out{'table'} // '';
+	my $json = eval { encode_json \%out };
+	return undef unless defined $json && length $json && length($json) <= $MEMORY_PLAN_CAP;
+	return \%out;
+}
+
 sub _memory_subject_valid {
 	my ($h) = @_;
 	return 0 unless ref $h eq 'HASH';
@@ -296,6 +380,7 @@ sub memory_new {
 		summary => '',
 		recent => [],
 		pending_choice => undef,
+		data_plans => [],
 		archive => {
 			first_turn => undef,
 			last_turn => 0,
@@ -325,6 +410,7 @@ sub memory_normalize {
 		segments => [],
 		summary => _memory_text($memory->{'summary'}, $SUMMARY_CAP),
 		recent => [],
+		data_plans => [],
 		archive => {
 			first_turn => undef,
 			last_turn => 0,
@@ -442,6 +528,24 @@ sub memory_normalize {
 	}
 	$out->{'_switch'} = $memory->{'_switch'} ? 1 : 0 if exists $memory->{'_switch'};
 	$out->{'_switch_prev'} = _memory_text($memory->{'_switch_prev'}, 120) if exists $memory->{'_switch_prev'};
+	# The bounded plans of the newest data turns, oldest first. Each carries the
+	# turn before it, so only an adjacent data turn may be refined.
+	foreach my $entry (@{ ref $memory->{'data_plans'} eq 'ARRAY' ? $memory->{'data_plans'} : [] }) {
+		next unless ref $entry eq 'HASH';
+		my $plan = _memory_plan($entry->{'plan'});
+		next unless $plan;
+		my $turn = {
+			uuid => _memory_text($entry->{'uuid'}, 255),
+			after => _memory_text($entry->{'after'}, 255),
+			plan => $plan,
+		};
+		$turn->{'ok'} = $entry->{'ok'} ? 1 : 0 if exists $entry->{'ok'};
+		$turn->{'outcome'} = _memory_text($entry->{'outcome'}, 25)
+			if length($entry->{'outcome'} // '');
+		push @{ $out->{'data_plans'} }, $turn;
+	}
+	splice @{ $out->{'data_plans'} }, 0, @{ $out->{'data_plans'} } - $MEMORY_PLAN_KEEP
+		if @{ $out->{'data_plans'} } > $MEMORY_PLAN_KEEP;
 	return $out;
 }
 
@@ -470,6 +574,9 @@ sub memory_focus_update {
 	my $n = _memory_int($turn->{'turn'}) || (($memory->{'archive'}{'last_turn'} || 0) + 1);
 	$n = 1 if $n < 1;
 	$memory->{'updated'} = $ts;
+	# The turn before this one, read before the archive moves on. A data plan
+	# remembers it so a follow-up can prove the two turns are adjacent.
+	my $previous_turn = _memory_text($memory->{'archive'}{'last_uuid'}, 255);
 
 	my %last;
 	my $verb = $turn->{'action'} // '';
@@ -594,6 +701,28 @@ sub memory_focus_update {
 	$a->{'last_uuid'} = _memory_text($turn->{'uuid'}, 255)
 		if defined $turn->{'uuid'} && length $turn->{'uuid'};
 	$a->{'last_timestamp'} = $ts if $ts > ($a->{'last_timestamp'} || 0);
+
+	# A data turn's plan, bounded, so a bare period follow-up can refine it. The
+	# ledger redacts structured action args, so this is the only copy. The entry
+	# remembers the turn before it (`after`), so a follow-up only ever reuses an
+	# adjacent data plan - a period answer after a say/ask turn stays a new plan.
+	if ($verb eq 'data' && ref $turn->{'action_args'} eq 'HASH') {
+		my $plan = _memory_plan($turn->{'action_args'});
+		if ($plan) {
+			my $uuid = _memory_text($turn->{'uuid'}, 255);
+			my @kept = grep {
+				ref $_ eq 'HASH'
+					&& (!length($uuid) || ($_->{'uuid'} // '') ne $uuid)
+			} @{ ref $memory->{'data_plans'} eq 'ARRAY' ? $memory->{'data_plans'} : [] };
+			push @kept, {
+				uuid => $uuid,
+				after => $previous_turn,
+				plan => $plan,
+			};
+			splice @kept, 0, @kept - $MEMORY_PLAN_KEEP if @kept > $MEMORY_PLAN_KEEP;
+			$memory->{'data_plans'} = \@kept;
+		}
+	}
 	return $memory;
 }
 
