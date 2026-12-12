@@ -232,6 +232,36 @@
 		</div>
 	</details>
 
+	<%# The choice rescue card: how often a disambiguation follow-up was
+	   answered in prose and the server replayed the stored action. It reads
+	   the same banked Guide audit report; no extra schedule or write. %>
+	<details class="cfg-acc" data-acc="sys-choice-rescue">
+		<summary><%= &subs::ui('Choice rescue') %></summary>
+		<div class="cfg-card">
+			<%== &subs::help_note([ &subs::ui('When a name matches more than one thing, the Guide asks which one. This counts the follow-ups the model answered in prose, where the server replayed the action it was holding instead of losing the turn.'), &subs::ui('It reads the Guide audit report above, so running that audit refreshes this card.') ], topic => 'configure') %>
+			<% my $ga = $guide_audit || {}; %>
+			<% my $cr = (ref $ga->{'memory'} eq 'HASH' && ref $ga->{'memory'}{'choice_rescue'} eq 'HASH') ? $ga->{'memory'}{'choice_rescue'} : {}; %>
+			<% if ($ga->{'at'} && $ga->{'ok'} && exists $cr->{'total'}) { %>
+				<p class="cfg-note">
+				<b><%= &subs::ui('Choice rescue') %></b> &middot;
+				<%= &subs::ui('Last run') %> <span class="time" timestamp="<%= $ga->{'at'} %>"></span> &middot;
+				<%= &subs::ui('turns') %> <%= $ga->{'total'} || 0 %> &middot;
+				<%= &subs::ui('rescued') %> <%= $cr->{'total'} || 0 %> &middot;
+				<%= &subs::ui('rate') %> <%= $cr->{'rate'} || 0 %>%
+				<% my $by = ref $cr->{'by_reason'} eq 'HASH' ? $cr->{'by_reason'} : {}; %>
+				<% my @reasons = map { $_ . ' ' . ($by->{$_} || 0) } sort keys %{$by}; %>
+				<% if (@reasons) { %> &middot; <%= join(', ', @reasons) %><% } %>
+				</p>
+			<% } elsif ($ga->{'at'} && !$ga->{'ok'}) { %>
+				<p class="cfg-note"><%= &subs::ui('The last Guide audit failed. Run it again above.') %></p>
+			<% } elsif ($ga->{'at'}) { %>
+				<p class="cfg-note"><%= &subs::ui('This report predates the rescue count. Run the Guide audit again to fill it.') %></p>
+			<% } else { %>
+				<p class="cfg-note"><%= &subs::ui('No audit has run yet. Run the Guide audit above.') %></p>
+			<% } %>
+		</div>
+	</details>
+
 	<%# The persona audit: the House character's turns, versions and grants,
 	   on the same Butler/cadence pattern as the Guide audit. Strictly
 	   read-only; a run banks only its own report setting. %>
