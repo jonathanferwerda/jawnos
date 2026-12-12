@@ -174,6 +174,13 @@ like($js, qr/phase:\s*'finish'/, 'the finish phase compares the capture');
 like($js, qr/capture_name:\s*capture\.name/, 'naming the captured remote');
 like($js, qr/The Pico heard the watch/, 'and says when the emitter was heard');
 like($js, qr/stageRemoteView\(\)\.verify/, 'the verify state is per window');
+# The Remote for device is remembered per window, with a Generic sentinel.
+like($js, qr/function stageRemoteDeviceRead\s*\(/, 'the chosen device is read back');
+like($js, qr/function stageRemoteDeviceWrite\s*\(/, 'and written when it changes');
+like($js, qr/function stageRemoteRestoreDevice\s*\(/, 'the device list restores it');
+like($js, qr/stageRemoteDeviceWrite\(this,/, 'the picker saves its choice');
+like($js, qr/'stage_remote_device:'/, 'through browser storage');
+like($js, qr/stageRemoteGenericDevice/, 'including the Generic choice');
 
 # The send says which road carried it, and a failure carries the preflight that
 # names the stale LAN address or Bluetooth sighting.

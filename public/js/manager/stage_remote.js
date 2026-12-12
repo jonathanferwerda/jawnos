@@ -203,6 +203,7 @@ function stageRemoteLoadDevices(onDone, win) {
 			stageWindowBind(w);
 			if (response && response.ok && Array.isArray(response.devices)) {
 				stageRemoteDevices = response.devices;
+				stageRemoteRestoreDevice(w);
 				if (stageRemoteData) { stageRemoteRender(); }
 			}
 			if (typeof onDone === 'function') { onDone(response); }
@@ -231,6 +232,52 @@ function stageRemoteCandidateDevices() {
 // the select's value is the name. A uuid is only a fallback for an odd row.
 function stageRemoteDeviceKey(device) {
 	return stageRemoteTrim(device && device.name) || stageRemoteTrim(device && device.uuid);
+}
+
+// The handset's chosen device is remembered the same way the Stage pill is:
+// per window, with a house-wide fallback for a new window. The saved key is a
+// device name, so a renamed or removed device falls through to the default.
+var stageRemoteGenericDevice = '__generic__';
+
+function stageRemoteDeviceStoreKey(win) {
+	var id = (typeof stageWindowId === 'function') ? stageWindowId(win) : '';
+	return 'stage_remote_device:' + (id || 'main');
+}
+
+function stageRemoteDeviceRead(win) {
+	var key = '';
+	try { key = localStorage.getItem(stageRemoteDeviceStoreKey(win)) || ''; } catch (e) { key = ''; }
+	if (!key) {
+		try { key = localStorage.getItem('stage_remote_device') || ''; } catch (e) { key = ''; }
+	}
+	return key;
+}
+
+function stageRemoteDeviceWrite(win, key) {
+	var saved = String(key || '');
+	if (!saved) { saved = stageRemoteGenericDevice; }
+	try {
+		localStorage.setItem(stageRemoteDeviceStoreKey(win), saved);
+		localStorage.setItem('stage_remote_device', saved);
+	} catch (e) {}
+}
+
+function stageRemoteRestoreDevice(win) {
+	var view = stageRemoteView(win);
+	if (view.deviceId !== null && view.deviceId !== undefined && view.deviceId !== '') { return; }
+	var saved = stageRemoteDeviceRead(win);
+	if (!saved) { return; }
+	if (saved === stageRemoteGenericDevice) {
+		view.deviceId = '';
+		return;
+	}
+	var devices = stageRemoteCandidateDevices();
+	for (var i = 0; i < devices.length; i++) {
+		if (stageRemoteDeviceKey(devices[i]) === saved) {
+			view.deviceId = saved;
+			return;
+		}
+	}
 }
 
 function stageRemoteDeviceLabel(device) {
@@ -1070,6 +1117,7 @@ function stageRemoteHandset() {
 		choose.on('change', function () {
 			stageWindowBind($(this));
 			stageRemoteView().deviceId = String($(this).val() || '');
+			stageRemoteDeviceWrite(this, stageRemoteView().deviceId);
 			stageRemoteView().hpEcho = null;
 			stageRemoteView().probe = null;
 			stageRemoteView().verify = null;
