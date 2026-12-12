@@ -1672,7 +1672,10 @@ def main(argv=None):
             if closing.get("now"):
                 return
             try:
-                self.reload()
+                # QWebEnginePage has no reload() in this PySide6 binding (the
+                # view does); the page's own action is the spelling that also
+                # works for a popup whose parent is not a view.
+                self.triggerAction(QWebEnginePage.WebAction.Reload)
             except Exception as exc:  # the page went between signal and timer
                 sys.stderr.write(
                     "jawnos-qt: reload after renderer termination failed: %s\n"

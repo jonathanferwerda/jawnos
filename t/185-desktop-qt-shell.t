@@ -382,6 +382,8 @@ like($qt, qr/RENDER_RESTART_MAX[\s\S]{0,120}RENDER_RESTART_BACKOFF_MS/,
 	'with a capped restart budget');
 like($qt, qr/QTimer\.singleShot\(delay, self\._reload_after_termination\)/,
 	'which reloads after a pause');
+like($qt, qr/triggerAction\(QWebEnginePage\.WebAction\.Reload\)/,
+	'through the page action this binding exposes');
 like($qt, qr/NormalTerminationStatus/, 'a deliberate page close is not a crash');
 like($qt, qr/closing\.get\("now"\)/, 'and teardown does not schedule a reload');
 
