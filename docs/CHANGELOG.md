@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5531 - timeline: fit each appointment icon inside its dot
 - v0.1.5529 - window the code index: long functions get chunks past the embedder cap
 - v0.1.5528 - clothesline: keep a head position only when it clearly beats the rest
 - v0.1.5527 - bounce a first single grep to locate/semantic, once per coding run
