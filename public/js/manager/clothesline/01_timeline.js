@@ -602,6 +602,14 @@ $(document).on('contextmenu', function(e) {
 	if (!$(e.target).closest('.background').length) { $('.clothesline_menu').remove(); }
 });
 
+// A review that cannot start, or one the model cannot answer, says why under
+// the button; the settings stay open.
+function clotheslineReviewNote(text) {
+	var note = $('.clothes_eval_note').first();
+	if (note.length) { note.text(text || ''); return; }
+	if (text && typeof jawnosAlertText == 'function') { jawnosAlertText(text); }
+}
+
 // Review now starts a review on the queue and keeps the dialog responsive. The
 // status route is polled until the run record lands; then the dialog reloads in
 // place with the new report, token count and proposal.
@@ -619,14 +627,15 @@ $(document).on('click', '.clothes_eval_now', function(e) {
 		success: function(response) {
 			if (!response || !response.ok) {
 				btn.prop('disabled', false).text(label);
-				if (typeof jawnosAlertText == 'function') { jawnosAlertText((response && response.error) || jawnosT('The review could not start.')); }
+				clotheslineReviewNote((response && response.error) || jawnosT('The review could not start.'));
 				return;
 			}
+			clotheslineReviewNote('');
 			clotheslineReviewPoll(response.since || 0, btn, label);
 		},
 		error: function() {
 			btn.prop('disabled', false).text(label);
-			if (typeof jawnosAlertText == 'function') { jawnosAlertText(jawnosT('The review request failed.')); }
+			clotheslineReviewNote(jawnosT('The review request failed.'));
 		}
 	});
 });
@@ -643,7 +652,8 @@ function clotheslineReviewPoll(since, btn, label) {
 				var run = status && status.run;
 				if (run && run.timestamp && run.timestamp > since) {
 					if (run.outcome === 'failed') {
-						if (typeof jawnosAlertText == 'function') { jawnosAlertText(run.note || jawnosT('The review failed.')); }
+						btn.prop('disabled', false).text(label);
+						clotheslineReviewNote(run.note || jawnosT('The review failed.'));
 						return;
 					}
 					clotheslineSettings();
@@ -651,7 +661,7 @@ function clotheslineReviewPoll(since, btn, label) {
 				}
 				if (tries >= 150) {
 					btn.prop('disabled', false).text(label);
-					if (typeof jawnosAlertText == 'function') { jawnosAlertText(jawnosT('The review is still running.')); }
+					clotheslineReviewNote(jawnosT('The review is still running.'));
 					return;
 				}
 				setTimeout(poll, 2000);
@@ -659,7 +669,7 @@ function clotheslineReviewPoll(since, btn, label) {
 			error: function() {
 				if (tries >= 5) {
 					btn.prop('disabled', false).text(label);
-					if (typeof jawnosAlertText == 'function') { jawnosAlertText(jawnosT('The review request failed.')); }
+					clotheslineReviewNote(jawnosT('The review request failed.'));
 					return;
 				}
 				setTimeout(poll, 2000);

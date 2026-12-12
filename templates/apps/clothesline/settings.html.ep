@@ -9,6 +9,7 @@
 	<span class="clothes_eval_tokens" hint="<%= &subs::ui('Tokens the last review used') %>"><% if (defined $rep->{'tokens'}) { %><%= &subs::ui('Last review') %>: <%= $rep->{'tokens'} %> <%= &subs::ui('tokens') %><% } else { %><%= &subs::ui('No review yet') %><% } %></span>
 </label>
 <button type="button" class="clothes_eval_now" hint="<%= &subs::ui('Run the evaluation agent now') %>"><%= &subs::ui('Review now') %></button>
+<div class="clothes_eval_note" aria-live="polite"></div>
 <label class="clothes_anticipatory_toggle"><input type="checkbox" id="clothes_eval_auto"<% if ($settings->{'evaluation_auto'}) { %> checked<% } %>> <%= &subs::ui("Let the agent apply its suggestion automatically") %></label>
 <% my $pieces = &subs::evaluation_report_pieces($rep); %>
 <% if (($pieces->{'headline'} || '') =~ /\S/) { %>
@@ -155,6 +156,8 @@
 <style>
 	.clothes_anticipatory_toggle { display:block; margin:4px 0; cursor:var(--jawnos-cursor-pointer, pointer); }
 	.clothes_eval_tokens { margin:2px 0 4px; font-size:12px; opacity:.8; }
+	.clothes_eval_note { margin:2px 0 4px; font-size:12px; opacity:.85; }
+	.clothes_eval_note:empty { display:none; }
 	.clothes_eval_report { border:1px solid var(--line); border-radius:8px; padding:6px 8px; margin:6px 0; }
 	.clothes_eval_headline { display:block; }
 	.clothes_eval_body { white-space:pre-wrap; margin-top:4px; font-size:13px; }
