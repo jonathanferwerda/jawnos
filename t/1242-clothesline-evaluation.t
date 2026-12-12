@@ -200,6 +200,8 @@ use Mojo::Collection;
 	like($calls[0]{'user'}, qr/Write one line only/, 'the clothesline review is brief by default');
 	like($calls[0]{'user'}, qr/Keep the whole answer under 120 words/, 'and carries the hard cap');
 	like($calls[0]{'user'}, qr/keeps its steps together/, 'a split routine is merged in the plan');
+	like($calls[0]{'user'}, qr/moves that pill into the Night wave/, 'an early Night pill is moved');
+	is($calls[0]{'thinking'}, 0, 'the brief review runs without thinking');
 	like($calls[0]{'user'}, qr/candidate to exclude/, 'a repeated skip is a say candidate');
 	is($r->{'text'}, 'A brief answer.', 'the brief answer is the report');
 }
