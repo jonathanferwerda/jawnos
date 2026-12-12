@@ -290,9 +290,11 @@ sub action_45571 {
 				my $room_uuid = $m->{'conversation_uuid'} || $room_settings->{'chatbot_conversation'} || '';
 				my $room_conv = (ref $room_conversations eq 'HASH') ? $room_conversations->{$room_uuid} : undef;
 				my $room_participants = eval { &subs::pen_room_participants($room_conv) } || [];
+				my $room_senses = eval { &subs::pen_room_senses($room_conv) } || [];
 				if (scalar @{$room_participants}) {
 					my $schedule = &subs::pen_room_schedule($m->{'body'} || $m->{'msg'} || '', $room_participants, {
 						max_turns => (ref $room_conv eq 'HASH' ? $room_conv->{'pen_max_turns'} : undef),
+						senses => $room_senses,
 					});
 					my $round_started = (defined $m->{'timestamp'} && !ref $m->{'timestamp'} && "$m->{'timestamp'}" =~ /\A\d+\z/) ? $m->{'timestamp'} : 0;
 					my $round_msg_uuid = $m->{'uuid'} || '';
@@ -301,6 +303,7 @@ sub action_45571 {
 							conversation_uuid => $room_uuid,
 							conversation => $room_conv,
 							participants => $room_participants,
+							senses => $room_senses,
 							targets => $schedule->{'targets'},
 							msg => ($m->{'body'} || $m->{'msg'} || ''),
 							msg_uuid => $round_msg_uuid,

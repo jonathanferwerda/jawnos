@@ -163,6 +163,19 @@ $(document).on('change', '.pen_cast_model_all', function () {
 	penRoomSave(this);
 });
 
+// ---- room senses -----------------------------------------------------------
+// The sidebar's senses are read-only tools: the checked set is stored as the
+// conversation's `pen_senses` (empty means none), through the same queued
+// field-op save as the rest of the room.
+$(document).on('change', '.pen_sense', function () {
+	var block = $(this).closest('.chatbot_configure');
+	var uuid = block.attr('uuid');
+	if (!uuid) { return; }
+	var list = [];
+	block.find('.pen_sense:checked').each(function () { list.push($(this).attr('sense')); });
+	penRoomFieldSave(uuid, [{ scope: 'conversation', field: 'pen_senses', value: list.join(',') }], this);
+});
+
 // ---- @mention autocomplete ---------------------------------------------------
 // Typing @ in a Pen composer lists @all and the room's roster (the hidden
 // #pen_roster_data the sidebar render carries), filtered as you type.

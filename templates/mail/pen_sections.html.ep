@@ -7,6 +7,7 @@
 <% use Mojo::JSON qw/decode_json encode_json/; %>
 <% no warnings 'uninitialized'; %>
 % my $conversations = eval { return decode_json $settings->{'chatbot_conversations'} } || {};
+% my $sense_available = { map { $_->{'key'} => $_->{'available'} } @{ &subs::pen_room_senses({}, {}) } };
 % my $new_uuid = &subs::random_string_creator(35);
 % unshift @{$chatbot_models}, {};
 % $conversations->{$new_uuid} = { uuid => $new_uuid, model => $settings->{'chatbot_model'}, system_message => $settings->{'chatbot_system_message'}, server_time => &subs::rightNow() };
@@ -93,7 +94,14 @@
 					<option value="anonymous" <% if (($con->{'pen_identity'} // '') ne 'principal') { %>selected<% } %>><%= &subs::ui('Anonymous') %></option>
 					<option value="principal" <% if (($con->{'pen_identity'} // '') eq 'principal') { %>selected<% } %>><%= &subs::ui('The principal') %></option>
 				</select>
-			</label><br>
+			</label>
+			<label><%= &subs::ui('Senses') %>:</label>
+			<% my $sense_rows = eval { &subs::pen_room_senses($con, { available => $sense_available }) } || []; %>
+			<% foreach my $sense ( grep { ref $_ eq 'HASH' } @{$sense_rows} ) { %>
+			<label title="<%= $sense->{'why'} || &subs::ui('Read-only: it answers, it never changes anything.') %>"><input type="checkbox" class="pen_sense" sense="<%= $sense->{'key'} %>" <% if ($sense->{'enabled'}) { %>checked="checked"<% } %><% if (!$sense->{'available'}) { %> disabled="disabled"<% } %>> <%= &subs::format_name($sense->{'name'}) %></label>
+			<% } %>
+			<br>
+			<%= &subs::ui('Read-only senses: call one with @Name, and a character may ask it too; it answers, it never changes anything.') %><br>
 			<%= &subs::ui('Tick who is in this room. An unticked room is solo Pen. Call them with @Name, or @all. The header row selects for the whole table: the room-model picker applies to every character, and the Image/Audio/Video/See boxes set that column for everyone.') %><br>
 			<table class="pen_cast_table">
 				<colgroup><col class="pen_cast_c_in"><col class="pen_cast_c_name"><col class="pen_cast_c_model"><col class="pen_cast_c_kind"><col class="pen_cast_c_kind"><col class="pen_cast_c_kind"><col class="pen_cast_c_kind"></colgroup>
@@ -180,7 +188,11 @@
    my %active_data;
    foreach my $ruid ( keys %{$conversations} ) {
 	   my $rparts = eval { &subs::pen_room_participants($conversations->{$ruid}) } || [];
-	   $roster_data{$ruid} = [ map { { character => $_->{'character'}, key => $_->{'key'}, name => $_->{'name'} } } grep { ref $_ eq 'HASH' } @{$rparts} ];
+	   my $rsenses = eval { &subs::pen_room_senses($conversations->{$ruid}, { available => $sense_available }) } || [];
+	   $roster_data{$ruid} = [
+	     (map { { character => $_->{'character'}, key => $_->{'key'}, name => $_->{'name'} } } grep { ref $_ eq 'HASH' } @{$rparts}),
+	     (map { { character => '', key => $_->{'key'}, name => $_->{'name'}, sense => $_->{'key'} } } grep { ref $_ eq 'HASH' && $_->{'enabled'} } @{$rsenses}),
+	   ];
 	   my $ats = eval { &subs::setting_grabber({ app => 'mail', setting => 'pen_active_' . $ruid }) } || '';
 	   $active_data{$ruid} = $ats + 0 if defined $ats && !ref $ats && "$ats" =~ /\A\d+\z/;
    }

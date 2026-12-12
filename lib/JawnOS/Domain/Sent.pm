@@ -566,6 +566,155 @@ sub pen_room_participants {
 	return \@out;
 }
 
+# ---- Pen room senses -------------------------------------------------------
+# A room also carries read-only senses: the Coding agent reads the repo and
+# answers, the semantic index ranks the help topics, and the code index ranks
+# source symbols. They are tools with a voice, not cast members: a person or a
+# character calls one with @Name, and it never writes. Which are offered depends
+# on what this machine has configured; a room turns one off by storing its key
+# in `pen_senses` (a comma list; absent means every available sense).
+my @PEN_SENSE_ORDER = qw(coding semantic code);
+my %PEN_SENSE_DEF = (
+	coding => {
+		name => 'Coding agent',
+		aliases => [ 'Coding', 'Coder' ],
+		why => 'no Coding model is set (Configure -> Plat)',
+	},
+	semantic => {
+		name => 'Semantic index',
+		aliases => [ 'Semantic', 'Help index', 'Help' ],
+		why => 'the help index is not built',
+	},
+	code => {
+		name => 'Code index',
+		aliases => [ 'Code', 'Source index', 'Source' ],
+		why => 'the code index is off or not built',
+	},
+);
+
+sub pen_room_senses {
+	my ($conversation, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	# The probes read settings and stat the index files; a caller that already
+	# knows (the sidebar, a test) passes opts->{available} to probe once.
+	my $available = ref $opts->{'available'} eq 'HASH' ? $opts->{'available'} : undef;
+	unless ($available) {
+		my $coding_model = eval { &subs::setting_grabber({ app => 'mail', setting => 'coding_assistant' }) }
+			|| eval { &subs::setting_grabber({ app => 'mail', setting => 'help_assistant' }) };
+		my $semantic_ok = eval { -f &subs::semantic_index_path() } ? 1 : 0;
+		my $code_ok = eval { &subs::code_index_enabled() && -f &subs::code_index_path() } ? 1 : 0;
+		$available = {
+			coding => (defined $coding_model && length $coding_model) ? 1 : 0,
+			semantic => $semantic_ok,
+			code => $code_ok,
+		};
+	}
+	my $stored = (ref $conversation eq 'HASH') ? $conversation->{'pen_senses'} : undef;
+	my $explicit = defined $stored && !ref $stored;
+	my %on;
+	if ($explicit) {
+		$on{$_} = 1 for grep { $PEN_SENSE_DEF{$_} } split /,/, "$stored";
+	}
+	my @out;
+	foreach my $key ( @PEN_SENSE_ORDER ) {
+		my $def = $PEN_SENSE_DEF{$key};
+		my $avail = $available->{$key} ? 1 : 0;
+		my $enabled = $avail && ($explicit ? ($on{$key} ? 1 : 0) : 1);
+		push @out, {
+			key => $key,
+			name => $def->{'name'},
+			aliases => [ @{ $def->{'aliases'} } ],
+			available => $avail,
+			enabled => $enabled,
+			why => ($avail ? '' : $def->{'why'}),
+		};
+	}
+	return \@out;
+}
+
+# One read-only sense answer. A missing model or index is a plain answer, never
+# a failed turn.
+sub pen_room_sense_answer {
+	my ($sense, $question, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	$sense = (defined $sense && !ref $sense) ? "$sense" : '';
+	$question = (defined $question && !ref $question) ? "$question" : '';
+	$question =~ s/^\s+|\s+$//g;
+	$question = substr($question, 0, 600);
+	return { ok => 0, text => 'I need a question to answer.' } unless length $question;
+	if ($sense eq 'coding') {
+		my $r = eval { &subs::coding_consult($question,
+			app => ($opts->{'app'} // ''),
+			context => ($opts->{'context'} // ''),
+		) };
+		my $text = (ref $r eq 'HASH') ? ($r->{'ok'} ? ($r->{'text'} // '') : ($r->{'error'} // '')) : '';
+		$text = 'The Coding agent could not answer.' unless length $text;
+		return { ok => 1, text => substr($text, 0, 2000), sense => $sense };
+	}
+	if ($sense eq 'semantic') {
+		my $r = eval { &subs::semantic_query($question, { limit => 5 }) };
+		if (!(ref $r eq 'HASH' && $r->{'ok'})) {
+			my $why = (ref $r eq 'HASH' ? ($r->{'error'} // '') : '');
+			return { ok => 0, text => 'The semantic index is unavailable' . (length $why ? ': ' . $why : '') . '.', sense => $sense };
+		}
+		my @lines;
+		foreach my $m ( @{ $r->{'matches'} || [] } ) {
+			next unless ref $m eq 'HASH';
+			my $title = $m->{'title'} // $m->{'id'} // '';
+			my $app = $m->{'app'} // '';
+			my $kind = $m->{'kind'} // '';
+			push @lines, '- ' . $title . (length $app ? ' (' . $app . ')' : '') . (length $kind ? " \x{00b7} " . $kind : '');
+		}
+		return { ok => 1, text => (@lines ? join("\n", @lines) : 'No help topic matched.'), sense => $sense };
+	}
+	if ($sense eq 'code') {
+		my $r = eval { &subs::code_index_query($question, { limit => 6 }) };
+		if (!(ref $r eq 'HASH' && $r->{'ok'})) {
+			my $why = (ref $r eq 'HASH' ? ($r->{'error'} // '') : '');
+			return { ok => 0, text => 'The code index is unavailable' . (length $why ? ': ' . $why : '') . '.', sense => $sense };
+		}
+		my @lines;
+		foreach my $m ( @{ $r->{'matches'} || [] } ) {
+			next unless ref $m eq 'HASH';
+			push @lines, sprintf('%s:%s-%s  %s %s',
+				$m->{'path'} // '', $m->{'start'} // '', $m->{'end'} // '',
+				$m->{'kind'} // '', $m->{'name'} // '');
+		}
+		return { ok => 1, text => (@lines ? join("\n", @lines) : 'No source symbol matched.'), sense => $sense };
+	}
+	return { ok => 0, text => 'That sense is not available here.' };
+}
+
+# A cast reply may ask a sense by name ("@Coding, where is the seek control?").
+# Return the first enabled sense it names and the question after the mention,
+# or undef. One sense per reply keeps the loop bounded.
+sub pen_room_sense_mentions {
+	my ($text, $senses) = @_;
+	$text = (defined $text && !ref $text) ? "$text" : '';
+	$senses = [] unless ref $senses eq 'ARRAY';
+	return undef unless length $text;
+	my @phrases;
+	foreach my $s ( @{$senses} ) {
+		next unless ref $s eq 'HASH' && $s->{'enabled'} && $s->{'available'};
+		foreach my $p ( $s->{'name'}, @{ (ref $s->{'aliases'} eq 'ARRAY') ? $s->{'aliases'} : [] } ) {
+			next unless defined $p && !ref $p && length $p;
+			push @phrases, { phrase => $p, sense => $s };
+		}
+	}
+	@phrases = sort { length($b->{'phrase'}) <=> length($a->{'phrase'}) } @phrases;
+	foreach my $p ( @phrases ) {
+		my $re = '\\@' . quotemeta($p->{'phrase'}) . '(?=\s|,|;|:|\.|!|\?|$|\n)';
+		next unless $text =~ /$re/i;
+		my $after = substr($text, $+[0]);
+		$after =~ s/^[\s,;:.\-]+//;
+		$after =~ s/\s+$//;
+		$after = $text unless length $after;
+		$after = substr($after, 0, 400);
+		return { key => $p->{'sense'}{'key'}, name => $p->{'sense'}{'name'}, question => $after };
+	}
+	return undef;
+}
+
 # ---- Pen room field saves ----------------------------------------------
 # A sidebar edit saves only the field it changed, as an op, and the server
 # merges the ops into the current chatbot_conversations here. The old save
@@ -585,7 +734,7 @@ sub pen_room_participants {
 #       current name; field 'name' renames it ('' removes it)
 #   {scope:'custom_tick', name, on}
 #   {scope:'delete_conversation'}
-my %PEN_ROOM_CONVERSATION_FIELDS = map { $_ => 1 } qw(chatbot_conversation_name chatbot_model chatbot_system_message chatbot_topic pen_max_turns pen_media_max pen_rounds pen_chair pen_schedule pen_identity);
+my %PEN_ROOM_CONVERSATION_FIELDS = map { $_ => 1 } qw(chatbot_conversation_name chatbot_model chatbot_system_message chatbot_topic pen_max_turns pen_media_max pen_rounds pen_chair pen_schedule pen_identity pen_senses);
 my %PEN_ROOM_CHARACTER_FIELDS = map { $_ => 1 } qw(model system_message vision media);
 
 sub pen_room_apply_ops {
@@ -777,9 +926,29 @@ sub pen_room_schedule {
 	my ($msg, $participants, $opts) = @_;
 	$participants = [] unless ref $participants eq 'ARRAY';
 	$opts = {} unless ref $opts eq 'HASH';
+	my $senses = ref $opts->{'senses'} eq 'ARRAY' ? $opts->{'senses'} : [];
 	my $max = $opts->{'max_turns'};
 	$max = 6 unless defined $max && !ref $max && "$max" =~ /\A\d+\z/ && $max > 0;
-	my @by_name = sort { length($b->{'name'} || '') <=> length($a->{'name'} || '') } grep { ref $_ eq 'HASH' && length($_->{'name'} || '') } @{$participants};
+	# A leading @Name may name a cast member, a custom participant, or a sense.
+	# The longest phrase wins, so "@Coding agent" beats "@Code" and
+	# "@Mr. President" beats a shorter name it starts with.
+	my @by_phrase;
+	foreach my $p ( @{$participants} ) {
+		next unless ref $p eq 'HASH' && length($p->{'name'} || '');
+		push @by_phrase, { phrase => $p->{'name'}, target => $p };
+	}
+	foreach my $s ( @{$senses} ) {
+		next unless ref $s eq 'HASH' && $s->{'enabled'} && $s->{'available'};
+		my $target = {
+			key => $s->{'key'}, name => $s->{'name'}, sense => $s->{'key'},
+			character => '', model => '', system_message => '', media => [], vision => 0,
+		};
+		foreach my $phrase ( $s->{'name'}, @{ (ref $s->{'aliases'} eq 'ARRAY') ? $s->{'aliases'} : [] } ) {
+			next unless defined $phrase && !ref $phrase && length $phrase;
+			push @by_phrase, { phrase => $phrase, target => $target };
+		}
+	}
+	@by_phrase = sort { length($b->{'phrase'}) <=> length($a->{'phrase'}) } @by_phrase;
 	my @targets;
 	my %seen;
 	my $addressed = 0;
@@ -794,18 +963,24 @@ sub pen_room_schedule {
 			last;
 		}
 		my $hit;
-		foreach my $p (@by_name) {
-			my $pat = '\\@' . quotemeta($p->{'name'});
-			if ($rest =~ /^$pat(?:\s|,|;|:|\.|$)/i) { $hit = $p; last; }
+		foreach my $b ( @by_phrase ) {
+			my $pat = '\\@' . quotemeta($b->{'phrase'});
+			if ($rest =~ /^$pat(?:\s|,|;|:|\.|$)/i) { $hit = $b; last; }
 		}
 		last unless $hit;
 		$addressed = 1;
-		push @targets, $hit unless $seen{$hit->{'key'}}++;
-		$rest =~ s/^\@\Q$hit->{'name'}\E//i;
+		push @targets, $hit->{'target'} unless $seen{$hit->{'target'}{'key'}}++;
+		$rest =~ s/^\@\Q$hit->{'phrase'}\E//i;
 		$rest =~ s/^[\s,;:]+//;
 	}
 	@targets = @{$participants} unless scalar @targets;
 	splice(@targets, $max) if scalar @targets > $max;
+	# A sense answers what is left after the mentions; a cast turn reads the
+	# same message as its transcript's current user line.
+	foreach my $t ( @targets ) {
+		next unless ref $t eq 'HASH' && $t->{'sense'};
+		$t->{'sense_question'} = $rest;
+	}
 	return { targets => \@targets, addressed => ($addressed ? 1 : 0) };
 }
 
@@ -1419,6 +1594,15 @@ sub pen_room_run {
 	return { turns => 0, media_used => 0, stopped => 0 } unless length $uuid;
 	my $conv = ref $opts->{'conversation'} eq 'HASH' ? $opts->{'conversation'} : {};
 	my $participants = ref $opts->{'participants'} eq 'ARRAY' ? $opts->{'participants'} : [];
+	my $senses = ref $opts->{'senses'} eq 'ARRAY' ? $opts->{'senses'} : [];
+	my @active_senses = grep { ref $_ eq 'HASH' && $_->{'enabled'} && $_->{'available'} } @{$senses};
+	# The transcript and roster a cast speaker reads name the senses too, so a
+	# character knows it may ask them; the senses are not in `participants`, so
+	# @all and a plain message still invite the cast only.
+	my @roster = ( @{$participants}, map { {
+		key => $_->{'key'}, character => '', name => $_->{'name'},
+		model => '', system_message => '', media => [], vision => 0,
+	} } @active_senses );
 	my $controller = $opts->{'controller'};
 	my $me = (defined $opts->{'me'} && !ref $opts->{'me'}) ? "$opts->{'me'}" : '';
 	my $msg = (defined $opts->{'msg'} && !ref $opts->{'msg'}) ? "$opts->{'msg'}" : '';
@@ -1491,6 +1675,67 @@ sub pen_room_run {
 			last;
 		}
 		my $speaker = shift @queue;
+		# A sense reads, answers and posts its own row; it is never a chair,
+		# and it must not consume a pending chair turn.
+		if ($speaker->{'sense'}) {
+			my $question = (defined $speaker->{'sense_question'} && !ref $speaker->{'sense_question'})
+				? "$speaker->{'sense_question'}" : $msg;
+			my $answer = &pen_room_sense_answer($speaker->{'sense'}, $question, { context => $label });
+			my $text = (ref $answer eq 'HASH') ? ($answer->{'text'} // '') : '';
+			$text = 'I could not answer.' unless length $text;
+			my $html = &subs::html_text($text);
+			$html =~ s/\n/<br>/gi;
+			my $smesg = {
+				uuid => &subs::random_string_creator(25),
+				conversation_uuid => $uuid,
+				timestamp => &subs::rightNow(),
+				server_time => &subs::rightNow(),
+				manager_file => &subs::manager_file_maker('pen'),
+				person => $speaker->{'key'},
+				subject => $speaker->{'name'} || '',
+				status => 'public',
+				body => $html,
+				contact => 'pen',
+			};
+			eval { &subs::db_query('delete from mailbox where contact = ? and conversation_uuid is null', 'pen') };
+			eval { &subs::db_insert('mailbox', $smesg) };
+			eval {
+				&subs::db_update('mailbox', {
+					body => $html,
+					status => 'public',
+					server_time => &subs::rightNow(),
+				}, { uuid => $smesg->{'uuid'} });
+			};
+			$smesg->{'body'} = $html;
+			$smesg->{'decrypted'} = 'yes';
+			push @replies, { speaker => $speaker, text => $text };
+			$budget--;
+			if (ref $controller) {
+				my $envelope = eval {
+					$controller->render_to_string(
+						template => 'mail/message',
+						'm' => $smesg,
+						'me' => $me,
+					);
+				};
+				if (defined $envelope && length $envelope) {
+					$smesg->{'envelope'} = $envelope;
+					$smesg->{'type'} = 'message';
+					eval { &Websocket::mail_send($smesg) };
+				}
+			}
+			eval { &subs::db_query('delete from mailbox where contact = ? and conversation_uuid is null', 'pen') };
+			# A pending round still advances once the queue clears.
+			if (!scalar @queue && $round + 1 < $rounds) {
+				$round++;
+				my $chair = $chair_speaker->();
+				if (ref $chair eq 'HASH') {
+					push @queue, $chair;
+					$chair_pending = 1;
+				}
+			}
+			next;
+		}
 		my $is_chair = $chair_pending ? 1 : 0;
 		$chair_pending = 0;
 		my $mesg = {
@@ -1514,7 +1759,7 @@ sub pen_room_run {
 			conversation_uuid => $uuid,
 			type => 'chat',
 			pen_speaker => $speaker,
-			pen_participants => $participants,
+			pen_participants => \@roster,
 			pen_buffered => 1,
 			pen_media_budget => $media_cap - $media_used,
 			pen_chair_turn => $is_chair,
@@ -1542,6 +1787,18 @@ sub pen_room_run {
 		$mesg->{'body'} = $response_text;
 		$mesg->{'decrypted'} = 'yes';
 		push @replies, { speaker => $speaker, text => $plain };
+		# A cast reply may ask a sense by name; queue that one read before the
+		# next speaker, inside the same turn budget. A sense's own answer is
+		# never scanned, so the loop cannot feed itself.
+		my $sense_target;
+		my $sense_hit = &pen_room_sense_mentions($plain, \@active_senses);
+		if ($sense_hit && $budget > 0) {
+			$sense_target = {
+				key => $sense_hit->{'key'}, name => $sense_hit->{'name'}, sense => $sense_hit->{'key'},
+				character => '', model => '', system_message => '', media => [], vision => 0,
+				sense_question => $sense_hit->{'question'},
+			};
+		}
 		if (length($speaker->{'character'} || '')) {
 			my ($first_line) = split /\s*\n\s*/, $plain;
 			eval { &pen_char_memory_note($speaker->{'character'}, $label, $first_line) };
@@ -1580,6 +1837,9 @@ sub pen_room_run {
 				$chair_pending = 1;
 			}
 		}
+		# The sense the speaker asked runs next, before the invited chair or
+		# the next round; a closed topic (the `last` above) does not run it.
+		unshift @queue, $sense_target if $sense_target;
 	}
 	eval { &subs::setting_setter({ app => 'mail', setting => 'pen_active_' . $uuid, value => '' }) };
 	if (scalar @replies) {
@@ -1604,6 +1864,7 @@ sub pen_room_kick {
 	return 0 unless ref $conv eq 'HASH';
 	my $participants = eval { &pen_room_participants($conv) } || [];
 	return 0 unless scalar @{$participants};
+	my $senses = eval { &pen_room_senses($conv) } || [];
 	my $topic = (defined $conv->{'chatbot_topic'} && length $conv->{'chatbot_topic'}) ? "$conv->{'chatbot_topic'}" : '';
 	my $text = length $topic ? 'Discuss: ' . $topic : 'Continue the room discussion.';
 	my $suds = eval { &subs::suds_grabber() };
@@ -1627,12 +1888,13 @@ sub pen_room_kick {
 		1;
 	};
 	return 0 unless $inserted;
-	my $schedule = &pen_room_schedule($text, $participants, { max_turns => $conv->{'pen_max_turns'} });
+	my $schedule = &pen_room_schedule($text, $participants, { max_turns => $conv->{'pen_max_turns'}, senses => $senses });
 	my $controller = eval { &subs::c_maker() };
 	my $result = &pen_room_run({
 		conversation_uuid => $uuid,
 		conversation => $conv,
 		participants => $participants,
+		senses => $senses,
 		targets => $schedule->{'targets'},
 		msg => $text,
 		msg_uuid => $row_uuid,

@@ -125,13 +125,25 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       and unticking every media kind stores an empty list — none at all,
       where no list means every kind.
 
+## Phase 4 — read-only senses
+
+- [x] `@Coding`, `@Semantic` and `@Code` are implicit read-only participants
+      in every room. `@Coding` runs `coding_consult` (it reads the repo and
+      answers; it never writes), `@Semantic` ranks the help-topic index, and
+      `@Code` ranks source symbols when `coding_semantic` is on. A character
+      may ask one by writing its @Name; the runner enqueues one sense read per
+      reply, inside the same turn budget. The room bar names the enabled
+      senses, the sidebar has a Senses block, and an unavailable sense is
+      greyed out with the reason. Availability is checked per machine (a
+      Coding/Help model, the help index file, the code index gate).
+
 ## Later — needs a decision
 
 - Free discussion until quiet: a scheduler model call per step deciding who
   speaks next (extra call per turn; only worth it if round-robin feels stiff).
-- Read-only senses for characters (web measure/search results as room
-  context). Guide *write* tools stay with the Guide; a room character asking
-  for one should stage through the Guide, not act itself.
+- Guide *write* tools stay with the Guide; a room character asking for one
+  should stage through the Guide, not act itself. The read-only senses are
+  Phase 4 above.
 - Export/share a room transcript (mail it, file it in the Handbook).
 
 ## Constraints held throughout
