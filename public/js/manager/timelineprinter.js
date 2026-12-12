@@ -55,10 +55,12 @@ function timelinePrinter(appts,sort,offset) {
 	// colour in a disc with an ink edge. The pseudonym's icon sits in its
 	// middle and is measured: its opaque ink is scaled to fill the disc, so a
 	// plate or a bare glyph reaches the edge all round and no ring of the
-	// appointment colour is left between the icon and the edge; the clip
-	// rounds whatever runs past the circle. The edge is the Misc Button Border
-	// width, the one the clothesline and every pressed control wear, so the
-	// clip follows it too.
+	// appointment colour is left between the icon and the edge. The edge is
+	// stroked over the icon's own rim afterwards - its outer half is the
+	// crisp light/dark circle, and its inner half covers any light seam the
+	// icon set leaves at its border. It is the Misc Button Border width, the
+	// one the clothesline and every pressed control wear, floored at the
+	// default so a zero setting cannot erase it.
 	var dotRadius = 19;
 	var dotRing = (typeof jawnosButtonBorderWidth == 'function') ? jawnosButtonBorderWidth() : 2;
 	// the dot's crisp edge is never thinner than the default: a zero Button
@@ -66,7 +68,7 @@ function timelinePrinter(appts,sort,offset) {
 	dotRing = Math.max(dotRing, 2);
 	var dotHalo = 8;   // the theme's halo behind it, when the theme has one
 	var dotIcon = 36;  // the box the icon's ink is scaled to
-	var dotIconClip = dotRadius - (dotRing / 2); // the circle inside that edge
+	var dotIconClip = dotRadius + (dotRing / 2); // the icon tucks under the edge
 	var pad = 26;
 	var top = headerHeight + clothesLineHeight + 26;
 	var rows = 0;
@@ -192,9 +194,9 @@ function timelinePrinter(appts,sort,offset) {
 				ctx.restore();
 			}
 
-			// the dot: halo, the appointment's own colour in a disc, a thin ink
-			// edge - the same mark the other printers draw - and the span's start
-			// cap. The pseudonym's plate goes in its middle afterwards.
+			// the dot: halo, the appointment's own colour in a disc, and the
+			// span's start cap. The pseudonym's icon fills the middle and the
+			// dot's ink ring is stroked over its edge afterwards.
 			ctx.save();
 			if (halo) {
 				ctx.strokeStyle = halo;
@@ -205,11 +207,6 @@ function timelinePrinter(appts,sort,offset) {
 			}
 			if (typeof jawnosTextureFillCircle == 'function') { jawnosTextureFillCircle(ctx, x, rowY, dotRadius, colour, darkTheme); }
 			else { ctx.fillStyle = colour; ctx.beginPath(); ctx.arc(x, rowY, dotRadius, 0, (Math.PI * 2)); ctx.fill(); }
-			ctx.strokeStyle = ink;
-			ctx.lineWidth = dotRing;
-			ctx.beginPath();
-			ctx.arc(x, rowY, dotRadius, 0, (Math.PI * 2));
-			ctx.stroke();
 			if (startX != undefined) {
 				// the span's start wears the same small mark, so both ends of the
 				// band read as the timeline's own dots rather than two vocabularies
@@ -223,11 +220,17 @@ function timelinePrinter(appts,sort,offset) {
 			}
 			ctx.restore();
 
-			// the pseudonym's own icon, centred in the dot and fitted to it:
-			// a plate fills it, a bare glyph fits inside it. It draws when the
-			// image loads, so it lands on top of the disc above; the round clip
-			// rounds anything that still pokes past.
-			pseudoGenerator(appts,l['type'], x - (dotIcon / 2), rowY - (dotIcon / 2), dotIcon, dotIconClip);
+			// the pseudonym's own icon, centred in the dot and filling it, then
+			// the dot's ink ring over the icon's edge so it caps the icon's own
+			// rim and leaves no light seam between the icon and the ring. It
+			// draws when the image loads, so the ring is redrawn with it.
+			pseudoGenerator(appts, l['type'], x - (dotIcon / 2), rowY - (dotIcon / 2), dotIcon, dotIconClip, function(){
+				ctx.strokeStyle = ink;
+				ctx.lineWidth = dotRing;
+				ctx.beginPath();
+				ctx.arc(x, rowY, dotRadius, 0, (Math.PI * 2));
+				ctx.stroke();
+			});
 
 			var labelX = x + 20;
 			var labelEnd = labelX;
@@ -338,7 +341,7 @@ function iconInk(img) {
 	return { x: left * kx, y: top * ky, w: (right - left + 1) * kx, h: (bottom - top + 1) * ky };
 }
 
-function pseudoGenerator(appts,type,x,y,size,roundRadius) {
+function pseudoGenerator(appts,type,x,y,size,roundRadius,after) {
 	var pseudonym = $.grep(appts['__specs']['pseudonyms'], function(n, i){ // just use arr
 		return n['name'] == type;
 	});
@@ -382,6 +385,10 @@ function pseudoGenerator(appts,type,x,y,size,roundRadius) {
 				ctx.drawImage(icon.img, x, y, size, size);
 			}
 			if (roundRadius) { ctx.restore(); }
+			// a caller may need to lay something over the icon's edge; the
+			// timeline strokes the dot's ink ring here so it caps the icon's
+			// own rim instead of leaving a light seam inside it
+			if (after) { after(); }
 		};
 		if (icon.ready) {
 			draw();

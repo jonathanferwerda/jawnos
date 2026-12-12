@@ -51,8 +51,8 @@ like($src, qr/var dotRing = \(typeof jawnosButtonBorderWidth == 'function'\) \? 
 	'the ink edge follows the Button Border width');
 like($src, qr/dotRing = Math\.max\(dotRing, 2\);/,
 	'the crisp ring keeps at least the default width');
-like($src, qr/var dotIconClip = dotRadius - \(dotRing \/ 2\);/,
-	"the clip is the edge's inner radius at any width");
+like($src, qr/var dotIconClip = dotRadius \+ \(dotRing \/ 2\);/,
+	'the icon tucks under the edge so the ring can cap its rim');
 
 # the dot's ring is always drawn: the theme's halo, or a light/dark one from
 # the ink when the theme carries none
@@ -76,8 +76,10 @@ unlike($src, qr/iconPlated/, 'no set-specific fit is left, so no set leaves a ri
 unlike($src, qr/ink\.maxr|ink\.inr/, 'the furthest-point and nearest-edge fits are gone');
 like($src, qr/ctx\.arc\(x \+ \(size \/ 2\), y \+ \(size \/ 2\), roundRadius, 0, \(Math\.PI \* 2\)\);\s*\n\s*ctx\.clip\(\);/,
 	'the ink is clipped to the round radius before it is drawn');
-like($src, qr/ctx\.restore\(\);\s*\n\s*\/\/ the pseudonym's own icon.*?pseudoGenerator\(appts,l\['type'\], x - \(dotIcon \/ 2\).*?dotIconClip\)/s,
-	'the icon is drawn on top of the disc, rounded');
+like($src, qr/if \(after\) \{ after\(\); \}/,
+	'the caller may lay a mark over the icon after it draws');
+like($src, qr/pseudoGenerator\(appts, l\['type'\], x - \(dotIcon \/ 2\), rowY - \(dotIcon \/ 2\), dotIcon, dotIconClip, function\(\)\{.*?ctx\.arc\(x, rowY, dotRadius, 0, \(Math\.PI \* 2\)\);\s*\n\s*ctx\.stroke\(\);.*?\}\);/s,
+	'the icon is drawn, then the ink ring is stroked over its edge');
 
 # the slider previews live: the repaint hook redraws the timeline too
 my $taskbar = read_file("$root/public/js/manager/taskbar.js");

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5568 - timeline: cap the icon with the dot's ring
 - v0.1.5567 - Coding agent: a frame per tool call and a run stats line
 - v0.1.5566 - Health: a per-part symptom shelf, qualifiers, and a check-in conversation
 - v0.1.5565 - clothesline: a catalogue default is the session's step, not the person's
