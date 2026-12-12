@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5477 - Clothesline: review the head at the current time, not only the 9pm preview
 - v0.1.5476 - stage: remember the handset's Remote for device
 - v0.1.5475 - stage: remember the pill a window was on
 - v0.1.5474 - Clothesline: run the brief review without thinking, and move an early Night pill

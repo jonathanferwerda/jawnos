@@ -170,6 +170,8 @@ use Mojo::Collection;
 	is($calls[0]->{'role'}, 'eval_assistant', 'the evaluation role runs it');
 	like($calls[0]->{'system'}, qr/clothesline reviewer/, 'the rail prompt is used');
 	like($calls[0]->{'user'}, qr/shape of the day/, 'the shape instructions ride along');
+	like($calls[0]->{'user'}, qr/head at the current house time/, 'the full report leads with the current head');
+	like($calls[0]->{'system'}, qr/head can be longer than the reach/, 'the prompt explains the reach floor');
 	ok(exists $set{'__clothesline/evaluation_report'}, 'the report is banked on the rail scope');
 	ok(exists $set{'__clothesline/evaluation_headlines'}, 'the headline is banked for continuity');
 }
@@ -198,6 +200,7 @@ use Mojo::Collection;
 	local *subs::setting_setter = sub { return 1 };
 	my $r = &subs::clothesline_evaluation_agent();
 	like($calls[0]{'user'}, qr/Write one line only/, 'the clothesline review is brief by default');
+	like($calls[0]{'user'}, qr/current house time/, 'the review leads with the current head');
 	like($calls[0]{'user'}, qr/Keep the whole answer under 120 words/, 'and carries the hard cap');
 	like($calls[0]{'user'}, qr/keeps its steps together/, 'a split routine is merged in the plan');
 	like($calls[0]{'user'}, qr/moves that pill into the Night wave/, 'an early Night pill is moved');
