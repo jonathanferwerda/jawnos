@@ -137,6 +137,20 @@ like($panels, qr/closest\('\.coding_chat_subagent_frame'\)/,
 like($panels, qr/frame\.find\('\.coding_chat_subagent'\)/,
 	'and opens its body inside it');
 
+# ---- thinking and subagent frames take the room they are given --------------
+like($panels, qr/function codingChatFrameWays\b/, 'a thinking or subagent frame can be sized');
+like($panels, qr/coding_chat_frame_grip/, 'with a grip to drag it taller');
+like($panels, qr/coding_chat_frame_max/, 'and a mark to maximize it');
+like($panels, qr/codingChatFrameWays\(frame, head, body\)/, 'a finished turn\'s thinking takes both');
+like($panels, qr/codingChatFrameWays\(frame, head, box\)/, 'a finished subagent takes both');
+like($panels, qr/codingChatFrameWays\(whyFrame, whyHead, whyBody\)/, 'so does live thinking');
+like($panels, qr/codingChatFrameWays\(row, head, body, fstate\)/, 'and a live child row');
+like($panels, qr/coding_subagents_frame_states/, 'whose size survives the row rebuild as it streams');
+like($panels, qr/data-coding-frame-default-max/, 'and whose default height survives Show earlier');
+like($panels, qr/codingChatFrameSync\(row\)/, 'opening a child row reveals its controls');
+like($panels, qr/on\('click', '\.coding_chat_frame_max'/, 'maximizing is delegated, so a restored frame keeps it');
+like($panels, qr/on\('mousedown', '\.coding_chat_frame_grip'/, 'and so is the resize grip');
+
 # ---- subagents are Zed-style collapsible cards -----------------------------
 like($panels, qr/coding_chat_subagent_head/, 'a live subagent has a header card');
 like($panels, qr/coding_chat_subagent_body/, 'and a body that folds away');

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5589 - Coding agent: thinking and subagent frames resize and maximize
 - v0.1.5587 - fix the coding tools audit aggregation (grep list swallowed hash entries)
 - v0.1.5586 - coding_tools_audit.pl accepts --days N as well as --days=N
 - v0.1.5585 - Coding agent: thinking opens with the log

@@ -234,6 +234,125 @@ function codingChatRate(n) {
 	return n >= 100 ? String(Math.round(n)) : n.toFixed(1);
 }
 
+// ---- a frame you can size ---------------------------------------------------
+// A thinking or subagent frame holds a scroll area, so it carries the two ways
+// a person asks for more room: drag the lower-right grip for any height, or
+// press the mark in the header to take most of the log. Both controls show only
+// while the body is open. The state is the caller's object, which lets a live
+// child row rebuilt as it streams come back at the size it was given.
+function codingChatFrameSync(frame) {
+	if (!frame || !frame.length) { return; }
+	var body = frame.find('.coding_chat_frame_body').first();
+	var shown = frame[0] && frame[0].style.display !== 'none'
+		&& (!body.length || body[0].style.display !== 'none');
+	frame.find('.coding_chat_frame_max, .coding_chat_frame_grip').css('display', shown ? '' : 'none');
+}
+
+// The size a frame is drawn at survives a trip through outerHTML (the log's
+// window trim) because it is also on the frame as data attributes.
+function codingChatFrameState(frame, body) {
+	var state = frame.data('coding_frame_state');
+	if (state) { return state; }
+	state = {
+		height: parseInt(frame.attr('data-coding-frame-height'), 10) || 0,
+		max: frame.attr('data-coding-frame-max') === '1'
+	};
+	frame.data('coding_frame_state', state);
+	return state;
+}
+
+function codingChatFrameApply(frame) {
+	var body = frame.find('.coding_chat_frame_body').first();
+	if (!body.length) { return; }
+	var state = codingChatFrameState(frame, body);
+	var max = frame.find('.coding_chat_frame_max').first();
+	var default_max = frame.attr('data-coding-frame-default-max') || body[0].style.maxHeight || '260px';
+	if (state.max) {
+		var log = frame.closest('.coding_chat_log');
+		var avail = log.length ? Math.max(240, log.height() - 90) : 480;
+		body.css({ height: avail + 'px', maxHeight: 'none' });
+		max.text('⤡').attr('title', codingT('Restore this frame')).attr('aria-pressed', 'true');
+	}
+	else if (parseInt(state.height, 10) > 0) {
+		body.css({ height: parseInt(state.height, 10) + 'px', maxHeight: 'none' });
+		max.text('⤢').attr('title', codingT('Maximize this frame')).attr('aria-pressed', 'false');
+	}
+	else {
+		body.css({ height: '', maxHeight: default_max });
+		max.text('⤢').attr('title', codingT('Maximize this frame')).attr('aria-pressed', 'false');
+	}
+	frame.attr('data-coding-frame-height', parseInt(state.height, 10) || 0)
+		.attr('data-coding-frame-max', state.max ? '1' : '0');
+	codingChatFrameSync(frame);
+}
+
+function codingChatFrameWays(frame, head, body, state) {
+	if (!frame || !frame.length || !body || !body.length) { return; }
+	state = state || codingChatFrameState(frame, body);
+	frame.data('coding_frame_state', state);
+	frame.addClass('coding_chat_frame').css('position', 'relative');
+	body.addClass('coding_chat_frame_body');
+	var default_max = body[0].style.maxHeight || '260px';
+	frame.attr('data-coding-frame-default-max', default_max);
+	var max = $('<span class="coding_chat_frame_max" role="button" tabindex="0" aria-pressed="false" style="margin-left:auto;float:right;cursor:var(--jawnos-cursor-pointer, pointer);font-size:12px;opacity:.5;padding:0 2px;"></span>')
+		.text('⤢').attr('title', codingT('Maximize this frame'));
+	var grip = $('<div class="coding_chat_frame_grip" style="position:absolute;right:3px;bottom:3px;width:12px;height:12px;cursor:nwse-resize;opacity:.45;font-size:11px;line-height:12px;text-align:right;"></div>')
+		.text('◢').attr('title', codingT('Drag to make this frame taller'));
+	head.append(max);
+	frame.append(grip);
+	codingChatFrameApply(frame);
+}
+
+// The controls are delegated, so a frame restored by Show earlier keeps them.
+$(document).on('click', '.coding_chat_frame_max', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var frame = $(this).closest('.coding_chat_frame');
+	var state = codingChatFrameState(frame, frame.find('.coding_chat_frame_body').first());
+	state.max = !state.max;
+	codingChatFrameApply(frame);
+});
+$(document).on('keydown', '.coding_chat_frame_max', function (e) {
+	if (e.key === 'Enter' || e.key === ' ') {
+		e.preventDefault();
+		e.stopPropagation();
+		$(this).trigger('click');
+	}
+});
+$(document).on('dblclick', '.coding_chat_frame_grip', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var frame = $(this).closest('.coding_chat_frame');
+	var state = codingChatFrameState(frame, frame.find('.coding_chat_frame_body').first());
+	state.max = false;
+	state.height = 0;
+	codingChatFrameApply(frame);
+});
+$(document).on('mousedown', '.coding_chat_frame_grip', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var frame = $(this).closest('.coding_chat_frame');
+	var body = frame.find('.coding_chat_frame_body').first();
+	if (!body.length) { return; }
+	var state = codingChatFrameState(frame, body);
+	var startY = e.pageY;
+	var startH = body.outerHeight();
+	var last = startH;
+	var move = function (ev) {
+		last = Math.max(80, startH + (ev.pageY - startY));
+		body.css({ height: last + 'px', maxHeight: 'none' });
+	};
+	var up = function () {
+		$(document).off('mousemove.codingFrameGrip', move).off('mouseup.codingFrameGrip', up);
+		$('body').css('user-select', '');
+		state.max = false;
+		state.height = Math.round(last);
+		codingChatFrameApply(frame);
+	};
+	$('body').css('user-select', 'none');
+	$(document).on('mousemove.codingFrameGrip', move).on('mouseup.codingFrameGrip', up);
+});
+
 // The stats line above the composer: total elapsed, tokens up (what was sent)
 // and down (what the model wrote), and the generation rate. It is painted from
 // the run snapshot (poll or push) and re-painted once a second so the clock
@@ -419,12 +538,14 @@ function codingChatThoughtShow(mount, reasoning, container) {
 	var target = (container && container.length) ? container : log;
 	var label = codingT('thinking');
 	var frame = $('<div class="coding_chat_thought_frame" style="margin:5px 0;border:1px solid var(--line);border-radius:7px;background:rgba(0,0,0,.025);padding:4px 8px;"></div>');
-	frame.append($('<div class="coding_chat_thought_head" style="display:flex;align-items:baseline;gap:6px;"></div>')
-		.append($('<span class="coding_chat_thought_toggle" role="button" tabindex="0" aria-expanded="true" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.6;"></span>')
-			.text('▾ ' + label).data('coding_label', label).attr('data-coding-label', label)));
+	var head = $('<div class="coding_chat_thought_head" style="display:flex;align-items:baseline;gap:6px;"></div>');
+	head.append($('<span class="coding_chat_thought_toggle" role="button" tabindex="0" aria-expanded="true" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.6;"></span>')
+		.text('▾ ' + label).data('coding_label', label).attr('data-coding-label', label));
 	// open with the log: the reasoning is part of the work, and the frame's own
 	// scroll keeps it from crowding the step beside it
-	frame.append($('<div class="coding_chat_thought" style="white-space:pre-wrap;overflow-wrap:break-word;font-size:12px;opacity:.8;max-height:260px;overflow:auto;margin:4px 0 0;"></div>').text(why));
+	var body = $('<div class="coding_chat_thought" style="white-space:pre-wrap;overflow-wrap:break-word;font-size:12px;opacity:.8;max-height:260px;overflow:auto;margin:4px 0 0;"></div>').text(why);
+	frame.append(head).append(body);
+	codingChatFrameWays(frame, head, body);
 	target.append(frame);
 	if (target === log && typeof codingChatTrim === 'function') { codingChatTrim(mount); }
 }
@@ -434,6 +555,7 @@ $(document).on('click', '.coding_chat_thought_toggle', function () {
 	var box = frame.find('.coding_chat_thought').first();
 	var open = !box.is(':visible');
 	box.toggle(open);
+	codingChatFrameSync(frame);
 	$(this).attr('aria-expanded', open ? 'true' : 'false')
 		.text((open ? '▾ ' : '▸ ') + (codingChatLabel($(this)) || codingT('thinking')));
 });
@@ -455,9 +577,9 @@ function codingChatSubagentShow(mount, sub, container) {
 	if (task.length > 60) { task = task.slice(0, 60) + '…'; }
 	var label = codingT('subagent') + ': ' + task;
 	var frame = $('<div class="coding_chat_subagent_frame" style="margin:5px 0;border:1px solid var(--line);border-radius:7px;background:rgba(0,0,0,.025);padding:4px 8px;"></div>');
-	frame.append($('<div class="coding_chat_subagent_frame_head" style="display:flex;align-items:baseline;gap:6px;"></div>')
-		.append($('<span class="coding_chat_subagent_toggle" role="button" tabindex="0" aria-expanded="false" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.65;"></span>')
-			.text('▸ ' + label).data('coding_label', label).attr('data-coding-label', label)));
+	var head = $('<div class="coding_chat_subagent_frame_head" style="display:flex;align-items:baseline;gap:6px;"></div>');
+	head.append($('<span class="coding_chat_subagent_toggle" role="button" tabindex="0" aria-expanded="false" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.65;"></span>')
+		.text('▸ ' + label).data('coding_label', label).attr('data-coding-label', label));
 	var box = $('<div class="coding_chat_subagent" style="display:none;overflow-wrap:break-word;font-size:12px;opacity:.85;max-height:300px;overflow:auto;margin:4px 0 0;"></div>');
 	var children = Array.isArray(sub.steps) ? sub.steps : [];
 	children.forEach(function (child) {
@@ -476,7 +598,8 @@ function codingChatSubagentShow(mount, sub, container) {
 	if (end) {
 		box.append($('<div style="margin:3px 0 0;opacity:.75;font-style:italic;"></div>').text(end));
 	}
-	frame.append(box);
+	frame.append(head).append(box);
+	codingChatFrameWays(frame, head, box);
 	target.append(frame);
 	if (target === log && typeof codingChatTrim === 'function') { codingChatTrim(mount); }
 }
@@ -486,6 +609,7 @@ $(document).on('click', '.coding_chat_subagent_toggle', function () {
 	var box = frame.find('.coding_chat_subagent').first();
 	var open = !box.is(':visible');
 	box.toggle(open);
+	codingChatFrameSync(frame);
 	$(this).attr('aria-expanded', open ? 'true' : 'false')
 		.text((open ? '▾ ' : '▸ ') + (codingChatLabel($(this)) || ''));
 });
@@ -666,10 +790,12 @@ function codingChatLive(mount, current) {
 		block = $('<div class="coding_chat_live" style="margin:4px 0 0;"></div>');
 		var label = codingT('thinking');
 		var whyFrame = $('<div class="coding_chat_live_reasoning_frame" style="margin:0 0 4px;border:1px solid var(--line);border-radius:7px;background:rgba(0,0,0,.025);padding:4px 8px;"></div>');
-		whyFrame.append($('<div class="coding_chat_live_reasoning_head" style="display:flex;align-items:baseline;gap:6px;"></div>')
-			.append($('<span class="coding_chat_live_reasoning_toggle" role="button" tabindex="0" aria-expanded="true" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.6;display:block;"></span>')
-				.text('▾ ' + label).data('coding_label', label).attr('data-coding-label', label)));
-		whyFrame.append($('<div class="coding_chat_live_reasoning" style="white-space:pre-wrap;overflow-wrap:break-word;font-size:12px;opacity:.75;max-height:260px;overflow:auto;margin:4px 0 0;"></div>'));
+		var whyHead = $('<div class="coding_chat_live_reasoning_head" style="display:flex;align-items:baseline;gap:6px;"></div>');
+		whyHead.append($('<span class="coding_chat_live_reasoning_toggle" role="button" tabindex="0" aria-expanded="true" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.6;display:block;"></span>')
+			.text('▾ ' + label).data('coding_label', label).attr('data-coding-label', label));
+		var whyBody = $('<div class="coding_chat_live_reasoning" style="white-space:pre-wrap;overflow-wrap:break-word;font-size:12px;opacity:.75;max-height:260px;overflow:auto;margin:4px 0 0;"></div>');
+		whyFrame.append(whyHead).append(whyBody);
+		codingChatFrameWays(whyFrame, whyHead, whyBody);
 		block.append(whyFrame);
 		block.append($('<div class="coding_chat_live_text" style="white-space:pre-wrap;overflow-wrap:break-word;font-family:monospace;font-size:12px;max-height:120px;overflow:auto;background:rgba(0,0,0,.05);border-radius:5px;padding:3px 6px;"></div>'));
 		log.append(block);
@@ -690,6 +816,7 @@ function codingChatLive(mount, current) {
 	whyToggle.attr('aria-expanded', (why && whyOpen) ? 'true' : 'false')
 		.text((whyOpen ? '▾ ' : '▸ ') + (codingChatLabel(whyToggle) || codingT('thinking')));
 	saidEl.css('display', said ? '' : 'none');
+	codingChatFrameSync(whyFrameEl);
 	// a step appended below it leaves the live block above: bring it back down
 	if (block.next().length) { log.append(block); }
 	var node = log[0];
@@ -704,6 +831,7 @@ $(document).on('click', '.coding_chat_live_reasoning_toggle', function () {
 	var open = !was;
 	block.data('coding_live_reasoning_open', open);
 	block.find('.coding_chat_live_reasoning').first().toggle(open);
+	codingChatFrameSync(block.find('.coding_chat_live_reasoning_frame').first());
 	$(this).attr('aria-expanded', open ? 'true' : 'false')
 		.text((open ? '▾ ' : '▸ ') + (codingChatLabel($(this)) || codingT('thinking')));
 });
@@ -730,14 +858,17 @@ function codingChatSubagents(mount, current) {
 		block = $('<div class="coding_chat_subagents" style="margin:4px 0 0;font-size:12px;opacity:.7;"></div>');
 		log.append(block);
 	}
-	// Which child rows the person opened. The rows are rebuilt as a batch moves,
-	// so the open set lives on the block rather than on a row that is replaced.
+	// Which child rows the person opened, and how tall each one is. The rows are
+	// rebuilt as a batch moves, so both live on the block rather than on a row
+	// that is replaced.
 	var open = block.data('coding_subagents_open') || {};
+	var frame_states = block.data('coding_subagents_frame_states') || {};
 	block.find('.coding_chat_subagent_row').each(function () {
 		var slot = String($(this).attr('data-slot') || '');
 		if (slot !== '') { open[slot] = $(this).find('.coding_chat_subagent_body').first().is(':visible'); }
 	});
 	block.data('coding_subagents_open', open);
+	block.data('coding_subagents_frame_states', frame_states);
 	// a cheap signature: rebuild the rows only when the list, or a child's live
 	// state, reasoning or step, has moved
 	var first = kids[0] || {};
@@ -758,6 +889,7 @@ function codingChatSubagents(mount, current) {
 			var kid = (child && typeof child === 'object') ? child : {};
 			var slot = (kid.slot != null) ? String(kid.slot) : String(i);
 			var isOpen = !!open[slot];
+			var fstate = frame_states[slot] || (frame_states[slot] = {});
 			// One collapsible frame per child, the Zed shape: a header that names
 			// the task and its result, and a body that opens onto the live state, the
 			// child's folded reasoning and its one-line steps, scrolling inside it.
@@ -799,6 +931,7 @@ function codingChatSubagents(mount, current) {
 			}
 			row.append(head).append(body);
 			block.append(row);
+			codingChatFrameWays(row, head, body, fstate);
 		});
 	}
 	// a step appended below it leaves the block above: bring it back down
@@ -828,6 +961,7 @@ function codingChatSubagentRowToggle(head) {
 	if (!body.length) { return; }
 	var open = !body.is(':visible');
 	body.toggle(open);
+	codingChatFrameSync(row);
 	head.attr('aria-expanded', open ? 'true' : 'false');
 	row.find('.coding_chat_subagent_chev').first().text(open ? '▾' : '▸');
 	var block = row.closest('.coding_chat_subagents');
@@ -837,11 +971,11 @@ function codingChatSubagentRowToggle(head) {
 }
 
 $(document).on('click', '.coding_chat_subagent_head', function (e) {
-	if ($(e.target).closest('.coding_chat_subagent_why_toggle').length) { return; }
+	if ($(e.target).closest('.coding_chat_subagent_why_toggle, .coding_chat_frame_max').length) { return; }
 	codingChatSubagentRowToggle($(this));
 });
 $(document).on('keydown', '.coding_chat_subagent_head', function (e) {
-	if ($(e.target).closest('.coding_chat_subagent_why_toggle').length) { return; }
+	if ($(e.target).closest('.coding_chat_subagent_why_toggle, .coding_chat_frame_max').length) { return; }
 	if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); codingChatSubagentRowToggle($(this)); }
 });
 
