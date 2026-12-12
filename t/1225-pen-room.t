@@ -672,13 +672,24 @@ my $room = $conversations->{'room-a'};
 	like($mailbox_js, qr/function penRoomFieldSave\(uuid, ops, el, appSettings\)/,
 		'room fields ride the same queued field saves');
 	like($mailbox_js, qr/pen_room_ops: batches/, 'and the queue sends them for mail_checker to merge');
-	like(read_file("$root/lib/JawnOS/Manager/Part25.pm"), qr/pen_room_apply_ops\(\$conversations, \$batch->\{'uuid'\}, \$batch->\{'ops'\}\)/,
+	my $part25 = read_file("$root/lib/JawnOS/Manager/Part25.pm");
+	like($part25, qr/pen_room_apply_ops\(\$conversations, \$batch->\{'uuid'\}, \$batch->\{'ops'\}\)/,
 		'mail_checker merges the ops into the current setting before it renders');
+	like($part25, qr/\.pen_room_lock/, 'and holds a per-machine lock across the read, merge and write');
+	like($part25, qr/flock\(\$pen_lock, LOCK_EX\)/, 'so two windows cannot lose each other\'s field to a stale blob');
 	like(read_file("$root/public/js/manager/windows.js"), qr/v\.setAttribute\('timestamp', response_timestamp\)/,
 		'and a landed refresh advances its window stamp so a stale in-flight render cannot overwrite it');
 	like(read_file("$root/public/js/manager/pen.js"), qr/pen_custom_on'\)\.prop\('checked', true\)/,
 		'a named custom row ticks itself in');
 	like($sections, qr/pen_cast_table/, 'the roster is an even-spaced table');
+	my $editing_at = index($sections, '<% if ($editing) { %>');
+	my $controls_at = index($sections, 'class="pen_room_controls"');
+	ok($editing_at >= 0 && $controls_at > $editing_at,
+		'only the conversation being edited draws its model and room editor, not every room in the list');
+	my $pgroups_at = index($sections, 'my (%pgroups, @porder)');
+	my $conversation_loop_at = index($sections, 'foreach my $uuid');
+	ok($pgroups_at >= 0 && $pgroups_at < $conversation_loop_at,
+		'and the model catalogue is grouped once, not once per conversation');
 	like($sections, qr/pen_cast_all_media/, 'with header select-alls per media column');
 	like($sections, qr/pen_cast_model_all/, 'and a room-model picker applied to every character');
 	like($sections, qr/pen_cast_all_in/, 'and an everyone-in toggle');

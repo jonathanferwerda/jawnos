@@ -69,8 +69,18 @@ sub mail_checker($c) {
 	# A Pen sidebar edit arrives as field ops (penRoomFieldSave), merged into
 	# the current chatbot_conversations here rather than overwriting it with
 	# the sending window's snapshot: subs::pen_room_apply_ops.
+	#
+	# The read, merge and write are one critical section. The manager is
+	# pre-forked and the ops queue only serialises one browser window, so two
+	# windows (or a Pen and a Mailbox) saving at once otherwise both read the
+	# same blob and the second write drops the first window's field - the
+	# reported "I tick a character in and it reverts". A per-machine lock makes
+	# the merge atomic the way usual_task_replay does for a task list.
 	my $pen_room_ops = $incoming_data->{'pen_room_ops'};
 	if (ref $pen_room_ops eq 'ARRAY' && scalar @{$pen_room_ops}) {
+		my $pen_lock;
+		open($pen_lock, '>>', &subs::home('~/.president/.pen_room_lock'));
+		flock($pen_lock, LOCK_EX) if $pen_lock;
 		my $conversations = eval { return decode_json(&subs::setting_grabber({ app => 'mail', setting => 'chatbot_conversations' }) || '{}') } || {};
 		$conversations = {} unless ref $conversations eq 'HASH';
 		foreach my $batch (@{$pen_room_ops}) {
@@ -78,6 +88,7 @@ sub mail_checker($c) {
 			&subs::pen_room_apply_ops($conversations, $batch->{'uuid'}, $batch->{'ops'});
 		}
 		&subs::setting_setter({ app => 'mail', setting => 'chatbot_conversations', value => encode_json($conversations) });
+		if ($pen_lock) { flock($pen_lock, LOCK_UN); close($pen_lock); }
 	}
 
 	# The Email app owns exactly one section and never shows the umbrella's

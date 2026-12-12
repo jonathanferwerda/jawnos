@@ -114,7 +114,7 @@ $topic{'pen'} = {
 			'Pen is one window. Pressing its icon while it is open brings that window back instead of starting another, and a reload restores the one window rather than adding a copy of it.',
 		],
 		steps => [
-			'Open Pen, then the Menu to configure a conversation.',
+			'Open Pen, then the Menu to configure a conversation. The selected conversation shows its model, notes and room roster; pick another row to edit that one.',
 			'For a room: write the Topic, tick the cast who are in, set each character\'s model, media kinds and own system notes there, choose You are Anonymous or The principal, and tick the read-only Senses you want (@Coding, @Semantic, @Code). Consult automatically lets a character ask one on its own; Send to Coding agent under an answer hands the change to the Coding agent.',
 			'Write to the room with @Name, @all, or a plain message, and watch the faces answer in turn.',
 		],

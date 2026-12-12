@@ -123,7 +123,11 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       a second Pen/Mailbox window holding an older render cannot revert
       a change made in the first, saves from one window queue in order,
       and unticking every media kind stores an empty list — none at all,
-      where no list means every kind.
+      where no list means every kind. The merge holds a per-machine lock
+      across its read and write, so two windows saving at the same moment
+      cannot drop each other's field. Only the conversation being edited
+      draws its full roster; the rest are compact picker rows, so a Pen
+      window with several rooms does not render every room's catalogue.
 
 ## Phase 4 — read-only senses
 
