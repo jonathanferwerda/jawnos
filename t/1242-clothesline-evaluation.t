@@ -199,6 +199,8 @@ use Mojo::Collection;
 	my $r = &subs::clothesline_evaluation_agent();
 	like($calls[0]{'user'}, qr/Write one line only/, 'the clothesline review is brief by default');
 	like($calls[0]{'user'}, qr/Keep the whole answer under 120 words/, 'and carries the hard cap');
+	like($calls[0]{'user'}, qr/keeps its steps together/, 'a split routine is merged in the plan');
+	like($calls[0]{'user'}, qr/candidate to exclude/, 'a repeated skip is a say candidate');
 	is($r->{'text'}, 'A brief answer.', 'the brief answer is the report');
 }
 
@@ -286,6 +288,15 @@ use Mojo::Collection;
 	);
 	is_deeply([ map { $_->{'app'} } @{$head2} ], [ 'night_step' ],
 		'the current wave is kept even when its own hour is far ahead');
+}
+
+# ------------------------------------------------------------ the reach floor
+{
+	my $head = [ { app => 'a', wave => 16 }, { app => 'b', wave => 16 }, { app => 'c', wave => 18 } ];
+	is(scalar @{ &subs::clothesline_head_keep($head, 1, 16) }, 2, 'the reach keeps the current wave');
+	is(scalar @{ &subs::clothesline_head_keep($head, 3, 16) }, 3, 'a longer reach keeps more');
+	is(scalar @{ &subs::clothesline_head_keep($head, 0, 16) }, 2, 'zero reach still keeps the current wave');
+	is(scalar @{ &subs::clothesline_head_keep($head, 0, undef) }, 3, 'without a current wave the old rule stays');
 }
 
 # --------------------------------------------------- the 9pm preview boundary

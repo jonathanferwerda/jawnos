@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5467 - Clothesline: the routine under way keeps its steps; merge a split in the plan
 - v0.1.5466 - watch: a serial IR carrier diagnostic
 - v0.1.5465 - Music: bound the MSE window by bytes and log the night
 - v0.1.5464 - Coding agent: send a plainly-worded change to semantic first, not grep

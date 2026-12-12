@@ -404,8 +404,7 @@ like($self_tpl, qr/Pressed/, 'and how often a press followed');
 like($self_tpl, qr/clothes_selftest_missed/, 'and names the apps behind a missed showing');
 like($self_tpl, qr/\$st->\{'reach'\}/, 'and says where the head stops');
 my $hang_src = read_file("$root/lib/JawnOS/Domain/Hang.pm");
-like($hang_src, qr/clothesline_head_reach\(\)[\s\S]*?\$#head/,
-	'the rail trims the head to the measured reach');
+like($hang_src, qr/clothesline_head_keep/, 'the rail trims the head to the measured reach');
 like($hang_src, qr/!\$curated_day/,
 	'a day the person curated is left whole');
 
