@@ -4052,6 +4052,431 @@ sub ledger_write_intent {
 	return 0;
 }
 
+# The accounts a ledger write may name, from the same pos settings the
+# transaction form's account picker is built from. Empty when the database
+# cannot be read, so a caller can fall back or decline rather than guess.
+sub ledger_accounts {
+	return [] unless eval { defined &subs::db_raw };
+	my $rows = eval { &subs::db_raw("select app from settings where setting in ('pos','mab') and value='account' order by app") };
+	return [] unless ref $rows eq 'ARRAY';
+	my %seen;
+	my @apps = grep { length } map { ref $_ eq 'HASH' ? ($_->{'app'} // '') : '' } @{$rows};
+	@apps = grep { !$seen{$_}++ } @apps;
+	return \@apps;
+}
+
+# The prompt hint a ledger write needs. The model is offered record_spend but
+# cannot invent its two required values: the account and the category. The
+# accounts are the house's own; the category is the vendor or the item when the
+# words name no other app, and the movement (income or expense) is never the
+# category. Kept out of app_action_lines so it rides only on a money-write turn.
+sub ledger_prompt_block {
+	my ($text) = @_;
+	return '' unless defined $text && length $text && &ledger_write_intent($text);
+	my $accounts = &ledger_accounts();
+	return '' unless ref $accounts eq 'ARRAY' && @{$accounts};
+	my @named = map { &subs::format_name($_) } @{$accounts};
+	my ($default) = grep { $_ eq 'cash' } @{$accounts};
+	$default = $accounts->[0] unless defined $default && length $default;
+	return 'LEDGER ACCOUNTS - the person\'s accounts are: ' . join(', ', @named) . '. '
+		. 'The transaction\'s "account" is where the money moved; use ' . &subs::format_name($default)
+		. ' when the words name no account. The "app" is the category; use the vendor or the item as the app when no known category fits. '
+		. '"income" or "expense" is the movement, never the app. '
+		. 'A record_spend "total" is positive for income and negative for an expense.' . "\n";
+}
+
+# The amount a money write names, from a dollar sign or a currency word. A
+# comma is a decimal separator only in the 12,34 form; otherwise it groups
+# thousands. Returns (amount, currency code) or an empty list.
+sub _ledger_amount {
+	my ($flat) = @_;
+	my ($raw, $currency);
+	if ($flat =~ /\$\s*(\d{1,9}(?:[.,]\d{1,3})?)/) {
+		$raw = $1;
+	}
+	elsif ($flat =~ /\b(\d{1,9}(?:[.,]\d{1,3})?)\s*(dollars?|bucks?|usd|cad|euros?|pounds?)\b/) {
+		($raw, $currency) = ($1, $2);
+	}
+	else {
+		return ();
+	}
+	if ($raw =~ /,/) {
+		if ($raw =~ /^\d+,\d{1,2}$/) { $raw =~ s/,/./; }
+		else { $raw =~ s/,//g; }
+	}
+	$currency = lc($currency // '');
+	my %code = (
+		'dollar' => '', 'dollars' => '', 'buck' => '', 'bucks' => '',
+		'usd' => 'usd', 'cad' => 'cad', 'euro' => 'eur', 'euros' => 'eur',
+		'pound' => 'gbp', 'pounds' => 'gbp',
+	);
+	$currency = $code{$currency} // '';
+	my $amount = 0 + $raw;
+	return () unless $amount > 0;
+	return ($amount, $currency);
+}
+
+# What the money write was for. The common shapes are "sold a tablet to",
+# "bought coffee at", "a transaction for a tablet" and "income for a tablet
+# that was $270". The words after the item ("cash", "no tax", "paid") are
+# stripped so the item is the noun, not the rest of the sentence.
+sub _ledger_item {
+	my ($flat) = @_;
+	my @patterns = (
+		qr/\b(?:sold|sell|sells|sold|bought|buy|buys|purchased?|purchasing)\s+(?:a|an|the|my|our|your|his|her|their)?\s*([a-z0-9][a-z0-9 &'._-]{1,50}?)\s+(?:to|from|at|for|on)\b/,
+		qr/\b(?:transaction|ledger|expense|expenses|income|sale|purchase)\s+(?:for|of)\s+(?:a|an|the|my|our|your)?\s*([a-z0-9][a-z0-9 &'._-]{1,50}?)\s+(?:for|at|from|to|that|which|,|$)/,
+		qr/\bfor\s+(?:a|an|the|my|our|your)?\s*([a-z0-9][a-z0-9 &'._-]{1,50}?)\s+(?:that\s+was|which\s+was|for\s+\$|for\s+\d|,|$)/,
+	);
+	foreach my $re (@patterns) {
+		next unless $flat =~ $re;
+		my $item = $1;
+		$item =~ s/\s+(?:that\s+was|which\s+was).*$//;
+		$item =~ s/\s+(?:cash|no\s+tax|tax\s+free|paid|income|expense)\b.*$//;
+		$item =~ s/^\s+|\s+$//g;
+		return $item
+			if length $item && $item !~ /^(?:transaction|ledger|income|expense|sale|purchase|tax|amount|cash)$/;
+	}
+	return undef;
+}
+
+# Who was paid, or who paid. "to/from a marketplace user", "at the hardware
+# store", and a comma-separated "marketplace vendor" all name one. The role
+# word after the name is dropped; "store" and "shop" stay because they are
+# part of the name.
+sub _ledger_vendor {
+	my ($flat) = @_;
+	my $vendor;
+	if ($flat =~ /\b(?:to|from)\s+(?:a|an|the|my|our|your)?\s*([a-z0-9][a-z0-9 &'._-]{1,60}?)(?=\s+(?:for|at|on|with|and)\b|,|$)/) {
+		$vendor = $1;
+	}
+	elsif ($flat =~ /\bat\s+(?:the|a|an)?\s*([a-z0-9][a-z0-9 &'._-]{1,60}?)(?=\s+for\b|,|$)/) {
+		$vendor = $1;
+	}
+	if (!defined $vendor) {
+		foreach my $chunk ( split /\s*,\s*/, $flat ) {
+			next unless $chunk =~ /^\s*(?:the\s+)?([a-z0-9][a-z0-9 &'._-]{1,60}?)\s+(?:vendor|seller|buyer)\s*$/;
+			$vendor = $1;
+			last;
+		}
+	}
+	return undef unless defined $vendor;
+	$vendor =~ s/^\s+(?:the|a|an)\s+//;
+	$vendor =~ s/\s+(?:user|buyer|customer|person|seller|vendor)\s*$//;
+	$vendor =~ s/\s+(?:for|at|on|with|and)\b.*$//;
+	$vendor =~ s/^\s+|\s+$//g;
+	return length $vendor ? $vendor : undef;
+}
+
+# The account the words actually name, matched on its words (libro_chequing ->
+# "libro chequing"), or undef. The longest name wins so "libro chequing" is not
+# read as "chequing". No default is applied: an ask needs to know whether the
+# person named an account at all.
+sub _ledger_named_account {
+	my ($flat, $accounts) = @_;
+	$accounts = &ledger_accounts() unless ref $accounts eq 'ARRAY';
+	return undef unless ref $accounts eq 'ARRAY' && @{$accounts};
+	foreach my $acct ( sort { length($b) <=> length($a) || $a cmp $b } @{$accounts} ) {
+		next unless defined $acct && length $acct;
+		my $words = $acct;
+		$words =~ s/_/ /g;
+		my $re = join('\\s+', map { quotemeta($_) } split /\s+/, $words);
+		return $acct if $flat =~ /(?<![a-z0-9])$re(?![a-z0-9])/;
+	}
+	return undef;
+}
+
+# The account the money moved through: the longest named account wins, else the
+# caller's default, else cash, else the first account the house has.
+sub _ledger_account {
+	my ($flat, $opts) = @_;
+	my $accounts = ref $opts->{'accounts'} eq 'ARRAY' ? $opts->{'accounts'} : &ledger_accounts();
+	return undef unless ref $accounts eq 'ARRAY' && @{$accounts};
+	my $named = _ledger_named_account($flat, $accounts);
+	return $named if defined $named && length $named;
+	my $default = $opts->{'default_account'};
+	if (defined $default && length $default) {
+		return $default if grep { $_ eq $default } @{$accounts};
+		return $default;
+	}
+	my ($cash) = grep { $_ eq 'cash' } @{$accounts};
+	return $cash if defined $cash && length $cash;
+	return $accounts->[0];
+}
+
+# The category the transaction belongs to. A known app named by the item or
+# the vendor wins; otherwise the item or vendor slug is the category; the last
+# resort is the movement. Accounts are never categories.
+sub _ledger_category {
+	my ($flat, $item, $vendor, $movement, $opts) = @_;
+	my $known = $opts->{'known_apps'};
+	my $resolve = sub {
+		my ($word) = @_;
+		return undef unless defined $word && length $word;
+		my @tries = ($word);
+		my ($first) = grep { length } split /\s+/, $word;
+		push @tries, $first if defined $first && length $first && $first ne $word;
+		foreach my $try (@tries) {
+			if (ref $known eq 'HASH') {
+				my $norm = lc $try;
+				$norm =~ s/[^a-z0-9]+/_/g;
+				$norm =~ s/^_+|_+$//g;
+				return $norm if $known->{$norm};
+				next;
+			}
+			my $app = eval { _data_plan_app_resolve($try) };
+			return $app if defined $app && length $app;
+		}
+		return undef;
+	};
+	my $app = $resolve->($item);
+	return $app if defined $app && length $app;
+	$app = $resolve->($vendor);
+	return $app if defined $app && length $app;
+	if (defined $item && length $item) {
+		my $slug = &subs::unformat_name($item);
+		return $slug if length $slug;
+	}
+	if (defined $vendor && length $vendor) {
+		my $slug = &subs::unformat_name($vendor);
+		return $slug if length $slug;
+	}
+	return length($movement // '') ? $movement : undef;
+}
+
+# A moment the words name ("about 24h ago", "yesterday") as epoch ms. The
+# route takes an absolute timestamp; anything unreadable keeps the current
+# moment rather than a guess.
+sub _ledger_when {
+	my ($flat) = @_;
+	my $now = eval { &subs::rightNow() };
+	$now = time * 1000 unless defined $now && $now =~ /^\d+$/;
+	return $now - $1 * 3600 * 1000 if $flat =~ /\b(\d{1,3})\s*(?:h|hr|hrs|hours?)\s+ago\b/;
+	return $now - $1 * 60 * 1000 if $flat =~ /\b(\d{1,3})\s*(?:m|min|mins|minutes?)\s+ago\b/;
+	return $now - $1 * 24 * 3600 * 1000 if $flat =~ /\b(\d{1,2})\s*(?:d|days?)\s+ago\b/;
+	return $now - 24 * 3600 * 1000 if $flat =~ /\byesterday\b/;
+	return undef;
+}
+
+# The action a set of read parts becomes. Shared by the complete plan and the
+# draft answer so the sign and the tax switch are decided in one place.
+sub _ledger_action {
+	my ($parts) = @_;
+	$parts = {} unless ref $parts eq 'HASH';
+	my $movement = $parts->{'movement'} // '';
+	my $amount = 0 + ($parts->{'amount'} // 0);
+	my $signed = $movement eq 'expense' ? -abs($amount) : abs($amount);
+	my %params = (
+		account  => $parts->{'account'} // '',
+		app      => $parts->{'app'} // '',
+		movement => $movement,
+		total    => sprintf('%.2f', $signed),
+		amount   => sprintf('%.2f', $signed),
+		has_tax  => 'off',
+		tax      => '0',
+	);
+	$params{'item'} = $parts->{'item'} if defined $parts->{'item'} && length $parts->{'item'};
+	$params{'vendor'} = $parts->{'vendor'} if defined $parts->{'vendor'} && length $parts->{'vendor'};
+	$params{'currency'} = $parts->{'currency'} if defined $parts->{'currency'} && length $parts->{'currency'};
+	$params{'timestamp'} = $parts->{'when'} if defined $parts->{'when'};
+	return {
+		action => 'app',
+		app    => 'budget',
+		do     => 'record_spend',
+		params => \%params,
+		final  => 1,
+	};
+}
+
+# The params a draft holds: the action's own values except the account it is
+# still asking for. Amount and movement must be readable for a draft to exist.
+sub _ledger_draft_params {
+	my ($parts) = @_;
+	return {} unless ref $parts eq 'HASH';
+	return {} unless defined $parts->{'amount'} && length($parts->{'movement'} // '');
+	my %params = %{ &_ledger_action($parts)->{'params'} };
+	delete $params{'account'} unless defined $parts->{'account'} && length $parts->{'account'};
+	return \%params;
+}
+
+# The question a draft asks. The accounts are the person's own display names.
+sub _ledger_ask_text {
+	my ($accounts) = @_;
+	$accounts = &ledger_accounts() unless ref $accounts eq 'ARRAY';
+	my @named = grep { length } map { &subs::format_name($_) } @{ ref $accounts eq 'ARRAY' ? $accounts : [] };
+	return 'Which account should I record that in?' unless @named;
+	return 'Which account should I record that in: ' . join(', ', @named) . '?';
+}
+
+# Fill a draft's missing slot from the next line. Returns the updated draft when
+# a slot was filled but another remains, the finished app action when none does,
+# and undef when the line names nothing the draft is still asking for (so the
+# caller drops it and reads the line as a fresh request).
+sub ledger_draft_answer {
+	my ($draft, $text, $opts) = @_;
+	return undef unless ref $draft eq 'HASH';
+	return undef unless (($draft->{'kind'} // '') eq 'ledger_draft');
+	return undef unless defined $text && length "$text";
+	$opts = {} unless ref $opts eq 'HASH';
+	my $flat = lc "$text";
+	$flat =~ s/[\x{2018}\x{2019}]/'/g;
+	$flat =~ s/\s+/ /g;
+	$flat =~ s/^\s+|\s+$//g;
+	return undef unless length $flat;
+
+	my %parts = ref $draft->{'parts'} eq 'HASH' ? %{ $draft->{'parts'} } : ();
+	my $params = ref $draft->{'params'} eq 'HASH' ? $draft->{'params'} : {};
+	$parts{'movement'} = $params->{'movement'} if !defined $parts{'movement'} && defined $params->{'movement'};
+	$parts{'app'} = $params->{'app'} if !defined $parts{'app'} && defined $params->{'app'};
+	my $movement = $parts{'movement'} // '';
+
+	my @missing = ref $draft->{'missing'} eq 'ARRAY' ? @{ $draft->{'missing'} }
+		: (defined $draft->{'missing'} && length $draft->{'missing'} ? $draft->{'missing'} : ());
+	my %missing = map { $_ => 1 } grep { length } @missing;
+	my $answered = 0;
+
+	if ($missing{'account'} && !defined $parts{'account'}) {
+		my $accounts = ref $opts->{'accounts'} eq 'ARRAY' ? $opts->{'accounts'} : &ledger_accounts();
+		my $acct = _ledger_named_account($flat, $accounts);
+		if (defined $acct && length $acct) {
+			$parts{'account'} = $acct;
+			delete $missing{'account'};
+			$answered = 1;
+		}
+	}
+	if ($missing{'amount'} && !defined $parts{'amount'}) {
+		my ($amount, $currency) = _ledger_amount($flat);
+		if (defined $amount && $amount > 0) {
+			$parts{'amount'} = $amount;
+			$parts{'currency'} = $currency if defined $currency && length $currency;
+			delete $missing{'amount'};
+			$answered = 1;
+		}
+	}
+	if (($missing{'item'} || $missing{'vendor'}) && !defined $parts{'item'} && !defined $parts{'vendor'}) {
+		my $item = _ledger_item($flat);
+		my $vendor = _ledger_vendor($flat);
+		$parts{'item'} = $item if defined $item && length $item;
+		$parts{'vendor'} = $vendor if defined $vendor && length $vendor;
+		if (defined $parts{'item'} || defined $parts{'vendor'}) {
+			delete $missing{'item'};
+			delete $missing{'vendor'};
+			my $app = _ledger_category($flat, $parts{'item'}, $parts{'vendor'}, $movement, $opts);
+			$parts{'app'} = $app if defined $app && length $app;
+			$answered = 1;
+		}
+	}
+
+	return undef unless $answered;
+
+	if (keys %missing) {
+		my %draft = %{ $draft };
+		$draft{'parts'} = \%parts;
+		$draft{'params'} = _ledger_draft_params(\%parts);
+		$draft{'missing'} = (sort keys %missing)[0];
+		$draft{'text'} = _ledger_ask_text(
+			ref $opts->{'accounts'} eq 'ARRAY' ? $opts->{'accounts'} : &ledger_accounts());
+		return \%draft;
+	}
+
+	return _ledger_action(\%parts);
+}
+
+# Turn a clear money write in words into the Accounting record_spend action with
+# every required value filled. The model used to be offered the action and still
+# answer that it had no ledger write: the two required values (account and
+# category) were not in its prompt, so it could not fill them. This is the
+# deterministic path for the shapes people actually speak:
+#   "i sold a tablet to a marketplace user for $275, there was no tax on it"
+#   "make a transaction for tablet for $275, income, marketplace vendor, no tax"
+#   "record a $12 expense at the hardware store"
+# A read, a transfer (which needs a second account), a tax figure the plan
+# cannot compute, or an unclear amount returns undef so the model (now carrying
+# the account hint) keeps the turn. With `ask_missing`, a write that names no
+# account in a house with more than one returns an ask with the draft beside it,
+# so the next line can finish it instead of defaulting to cash.
+sub ledger_intent_plan {
+	my ($question, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	return undef unless defined $question && length "$question";
+	return undef unless &ledger_write_intent($question);
+
+	my $flat = lc "$question";
+	$flat =~ s/[\x{2018}\x{2019}]/'/g;
+	$flat =~ s/\s+/ /g;
+	$flat =~ s/^\s+|\s+$//g;
+
+	# A transfer needs both ends and one figure; this plan books one account.
+	return undef if $flat =~ /\btransfer(?:red|s|ring)?\b/;
+
+	# A tax figure (or a taxable total) needs arithmetic this plan cannot read.
+	my $no_tax = ($flat =~ /\b(?:no|without|zero|not?)\s+tax(?:es)?\b/
+		|| $flat =~ /\btax[-\s]?free\b/
+		|| $flat =~ /\b(?:tax\s+exempt|exempt\s+from\s+tax)\b/) ? 1 : 0;
+	return undef if !$no_tax && $flat =~ /\btax(?:es)?\b/;
+
+	my $movement;
+	if ($flat =~ /\brefund(?:ed)?\b/) {
+		return undef;
+	}
+	elsif ($flat =~ /\b(?:sold|sale|sell|earned|earn|income|receive[ds]?|deposit(?:ed)?|buyer)\b/) {
+		$movement = 'income';
+	}
+	elsif ($flat =~ /\b(?:bought|buy|purchase[ds]?|spent|spend|expense|expenses|charged)\b/) {
+		$movement = 'expense';
+	}
+	elsif ($flat =~ /\bpaid\b/) {
+		$movement = ($flat =~ /\b(?:paid\s+me|was\s+paid|got\s+paid|i\s+was\s+paid)\b/) ? 'income' : 'expense';
+	}
+	return undef unless defined $movement && length $movement;
+
+	my ($amount, $currency) = _ledger_amount($flat);
+	return undef unless defined $amount && $amount > 0;
+
+	my $item = _ledger_item($flat);
+	my $vendor = _ledger_vendor($flat);
+	# A shape with no item and no vendor has no category to file it under; the
+	# model (with the account hint) keeps that turn and can ask.
+	return undef if (!defined $item || !length $item) && (!defined $vendor || !length $vendor);
+	my $app = _ledger_category($flat, $item, $vendor, $movement, $opts);
+	return undef unless defined $app && length $app;
+
+	my $accounts = ref $opts->{'accounts'} eq 'ARRAY' ? $opts->{'accounts'} : &ledger_accounts();
+	my $account;
+	if ($opts->{'ask_missing'}) {
+		$account = _ledger_named_account($flat, $accounts);
+		if (!defined $account && ref $accounts eq 'ARRAY' && @{$accounts} > 1) {
+			my %parts = (
+				movement => $movement, amount => $amount, item => $item, vendor => $vendor,
+				app => $app, currency => $currency, when => _ledger_when($flat),
+			);
+			my $text = _ledger_ask_text($accounts);
+			return {
+				action => 'ask',
+				text   => $text,
+				draft  => {
+					kind    => 'ledger_draft',
+					app     => 'budget',
+					do      => 'record_spend',
+					params  => _ledger_draft_params(\%parts),
+					missing => 'account',
+					parts   => \%parts,
+					text    => $text,
+				},
+				final  => 1,
+			};
+		}
+	}
+	$account = _ledger_account($flat, $opts) unless defined $account && length $account;
+	return undef unless defined $account && length $account;
+
+	my %parts = (
+		account  => $account, movement => $movement, amount => $amount,
+		item     => $item, vendor => $vendor, app => $app,
+		currency => $currency, when => _ledger_when($flat),
+	);
+	return _ledger_action(\%parts);
+}
+
 # ---- starting a named thing ------------------------------------------------
 # "start sausages" names an appointment app, not a capability. The right action
 # is create with type start, which stages the session the appointment log

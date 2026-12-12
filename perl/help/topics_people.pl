@@ -301,7 +301,7 @@ $topic{'games'} = {
 };
 $topic{'budget'} = {
 		title => 'Accounting', category => 'apps', app => 'budget',
-		verified => '2026-12-07',
+		verified => '2026-12-11',
 		templates => [ 'templates/budget.html.ep', 'templates/budget_reconcile.html.ep', 'templates/budget/runway.html.ep', 'public/js/manager/budget.js' ],
 		controls => [ 'App', 'Configure', 'Movement' ],
 		summary => 'Accrual income statement and balance sheet, cash flow, runway (how long until the money runs out), available balance, account activity, trial balance, receivables, scheduled payables, the ledger and bank reconciliation.',
@@ -329,7 +329,7 @@ $topic{'budget'} = {
 			'Ask by voice how much you spent today, this week, this month or this year — name a vendor to narrow the total — or ask what bills are due. Ask which expense was the biggest in a period and the answer names the amount and the vendor. The spoken answer reads the same ledger and payables this app shows, and when nothing is owed it says nothing is due.',
 			'Ask "how much is left in my grocery budget" and the answer reads that app\'s own budget entry through the same calculator its budget light uses, saying what remains or how far over it is. Ask "when is rent due" (or "when does rent come out", "how long until rent is due") and the answer names the rent schedule\'s next due date and how many days away it is; no rent schedule is left to the Guide.',
 			'Ask by voice "pay the hydro bill" (or "pay rent", "pay the electric bill"): the oldest open bill owed to that vendor is found and its balance is paid from the first bank account, or name one with "from chequing". The payment is proposed first — say yes to run it. If no open bill matches, the Guide keeps the turn.',
-			'Ask the Guide to record a transaction in words: "I sold a tablet for $275" or "record a $40 expense at the hardware store". It stages the income or expense, with the vendor, item, tax and direction it read, for you to confirm; name the account, or it asks which one. The same action is offered whether you type in the Guide, ask the associate, or speak to the watch.',
+			'Ask the Guide to record a transaction in words: "I sold a tablet for $275" or "record a $40 expense at the hardware store". It stages the income or expense, with the vendor, item, tax and direction it read, for you to confirm - or records it at once when the Confirmation Requirement is off. Name the account to use another; with none named it asks which account when the house has more than one (and uses the only account when there is just one), then records it. The same action is offered whether you type in the Guide, ask the associate, or speak to the watch.',
 			'Payments named in bank notifications book themselves: the bill appears at the top of Payables already paid from the account the notification came from. Press Undo there if one was not a bill; a purchase an import already recorded is not booked twice.',
 			'Open Trial Balance to read the double-entry journal; press Rebuild journal after a change to the ledger or the invoices if the balances look stale.',
 			'To settle an account against its bank statement, choose Reconcile, pick the account and the file\'s date order, and import the file. Check the matches, set each unmatched line to Record or Ignore (untick a line to leave it alone), give it an app and a movement, type the statement ending balance, and press Reconcile.',

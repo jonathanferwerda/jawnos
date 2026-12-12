@@ -12,8 +12,46 @@ use strict;
 use warnings;
 use utf8;
 use JSON::PP ();
-use Mojo::JSON qw(encode_json);
+use Mojo::JSON qw(encode_json decode_json);
 use Time::HiRes qw(time);
+
+# The current index's backend/model, even when the file is an older version
+# that semantic_load ignores. A version bump must not silently downgrade a
+# model index to a hashed one.
+my $semantic_current_kind = sub {
+	my $current = &subs::semantic_load();
+	if (ref $current eq 'HASH') {
+		return {
+			backend => ($current->{'backend'} // ''),
+			model   => ($current->{'model'} // ''),
+		};
+	}
+	my $file = eval { &subs::semantic_index_path() } || '';
+	return {} unless length $file && -f $file;
+	my $raw = eval {
+		open(my $fh, '<', $file) or die "read $file: $!";
+		local $/;
+		my $text = <$fh>;
+		close $fh;
+		$text;
+	};
+	my $index = defined $raw ? eval { decode_json($raw) } : undef;
+	return {} unless ref $index eq 'HASH';
+	return {
+		backend => ($index->{'backend'} // ''),
+		model   => ($index->{'model'} // ''),
+	};
+};
+
+# A stale index waits for the cadence, but the tick also rebuilds it soon after
+# the help text or a learned turn changes. The report's attempt marker is the
+# clock, so a failed build is not retried every minute.
+my $SEMANTIC_STALE_COOLDOWN = 5 * 60 * 1000;
+# The stale probe builds the catalogue and reads the learned turns, so it runs
+# at most this often even when the index is current. A rebuild resets the
+# cooldown above; this keeps the probe itself off the minute loop.
+our $SEMANTIC_STALE_PROBE_AT = 0;
+our $SEMANTIC_STALE_PROBE_EVERY = 5 * 60 * 1000;
 
 # Off pauses the scheduled rebuild without losing the cadence; Run now still
 # works, and the index that exists keeps answering.
@@ -114,9 +152,23 @@ sub semantic_index_due {
 	return $now >= $at + $interval ? 1 : 0;
 }
 
+# The slow loop asks this every minute. The cadence is the usual reason; when
+# the cadence is not due, a stale index still rebuilds after the cooldown, so an
+# edited help topic or a new learned turn reaches the index without waiting for
+# the next scheduled run. A missing index is stale, so the first tick builds it.
+# Cadence off (or the Butler switch off) leaves the rebuild to Run now.
 sub semantic_index_tick {
-	return 0 unless &semantic_index_due();
-	return &semantic_index_run({ reason => 'schedule' }) ? 1 : 0;
+	return &semantic_index_run({ reason => 'schedule' }) ? 1 : 0 if &semantic_index_due();
+	return 0 unless &semantic_index_enabled();
+	return 0 unless &semantic_index_interval(&semantic_index_cadence());
+	my $now = &subs::rightNow();
+	my $report = &semantic_index_report();
+	my $tried = ($report->{'attempt'} || 0) + 0;
+	return 0 if $tried && ($now - $tried) < $SEMANTIC_STALE_COOLDOWN;
+	return 0 if $now - $SEMANTIC_STALE_PROBE_AT < $SEMANTIC_STALE_PROBE_EVERY;
+	$SEMANTIC_STALE_PROBE_AT = $now;
+	return 0 unless eval { &subs::semantic_index_stale({ learned => 1 }) };
+	return &semantic_index_run({ reason => 'stale' }) ? 1 : 0;
 }
 
 # Rebuild in kind: a model index stays a model index (same backend and model),
@@ -130,8 +182,9 @@ sub semantic_index_run {
 	$opt = {} unless ref $opt eq 'HASH';
 	my $started = time();
 	my $current = &subs::semantic_load();
-	my $backend = ($current && ($current->{'backend'} // '') ne '') ? $current->{'backend'} : 'hashed';
-	my $model = ($current && length($current->{'model'} // '')) ? $current->{'model'} : 'nomic-embed-text';
+	my $kind = $semantic_current_kind->();
+	my $backend = length($kind->{'backend'} // '') ? $kind->{'backend'} : 'hashed';
+	my $model = length($kind->{'model'} // '') ? $kind->{'model'} : 'nomic-embed-text';
 	my $result = eval {
 		&subs::semantic_build({
 			backend => $backend,

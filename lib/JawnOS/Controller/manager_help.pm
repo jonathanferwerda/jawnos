@@ -637,6 +637,71 @@ sub action_34818 {
 			return;
 		}
 	}
+	# A ledger write that named no account was held as a question, not a dead
+	# end: the draft is keyed to this device, and the next line that names the
+	# account finishes it. Taking with the draft kind leaves a real staged write
+	# untouched. A line that names nothing the draft asked for drops it and is
+	# read as a fresh request below.
+	my $ledger_draft = eval { &app_action_pending_take({ chip_id => $device, kind => 'ledger_draft' }) };
+	if (ref $ledger_draft eq 'HASH' && length $question) {
+		my $filled = eval { &help::ledger_draft_answer($ledger_draft, $question) };
+		if (ref $filled eq 'HASH' && ($filled->{'action'} // '') eq 'app') {
+			my %out = %{$filled};
+			delete $out{'final'};
+			my $verb = delete $out{'action'};
+			my $turn = &subs::guide_turn_open({
+				surface => 'act',
+				path => 'draft',
+				device => $device,
+				person => $person,
+				conversation => $conversation,
+				topic => $topic,
+				window_app => $window_app,
+				question => $question,
+				answer => '',
+				model => 'draft',
+				latency_ms => &subs::rightNow() - $started,
+				action => $verb,
+				action_args => \%out,
+				action_app => ($out{'app'} // ''),
+			});
+			&subs::guide_turn_prune() if int(rand(25)) == 0;
+			$c->render(json => {
+				action => { action => $verb, %out },
+				turn => $turn,
+				final => 1,
+			});
+			return;
+		}
+		if (ref $filled eq 'HASH') {
+			eval { &app_action_pending_store({ chip_id => $device }, $filled) };
+			my $ask = ($filled->{'text'} // '');
+			$ask = 'Which account should I record that in?' unless length $ask;
+			my $turn = &subs::guide_turn_open({
+				surface => 'act',
+				path => 'draft',
+				device => $device,
+				person => $person,
+				conversation => $conversation,
+				topic => $topic,
+				window_app => $window_app,
+				question => $question,
+				answer => $ask,
+				model => 'draft',
+				latency_ms => &subs::rightNow() - $started,
+				action => 'say',
+				action_ok => 1,
+				outcome => 'asked',
+			});
+			&subs::guide_turn_prune() if int(rand(25)) == 0;
+			$c->render(json => {
+				action => { action => 'say', text => $ask },
+				turn => $turn,
+				final => 1,
+			});
+			return;
+		}
+	}
 	# The allow-list is the same registry the prompt is built from, plus the
 	# runtime (learned) verbs; the page verb is only offered on a turn that
 	# actually carries a page. The Help window itself is the `guide`; a `?` button
@@ -668,7 +733,45 @@ sub action_34818 {
 	# start time. Each is a narrow, deterministic shape, so answer it here without a
 	# model turn and mark the reply final so the browser stops after the action.
 	if (length $question) {
-		my $intent = &help::media_intent_plan($question, app => $window_app)
+		my $ledger = &help::ledger_intent_plan($question, { ask_missing => 1 });
+		# The account is the one value a clear write may not be able to name.
+		# Ask which it is, hold the partial draft for this device, and let the
+		# next line finish it; a single-account house and a named account both
+		# stay on the deterministic complete-action path.
+		if (ref $ledger eq 'HASH' && ($ledger->{'action'} // '') eq 'ask'
+			&& ref $ledger->{'draft'} eq 'HASH' && $allowed->{'app'}) {
+			my $draft = { %{ $ledger->{'draft'} } };
+			$draft->{'kind'} = 'ledger_draft';
+			$draft->{'text'} = $ledger->{'text'} if defined $ledger->{'text'} && length $ledger->{'text'};
+			eval { &app_action_pending_store({ chip_id => $device }, $draft) };
+			my $ask = ($ledger->{'text'} // '');
+			$ask = 'Which account should I record that in?' unless length $ask;
+			my $turn = &subs::guide_turn_open({
+				surface => 'act',
+				path => 'draft',
+				device => $device,
+				person => $person,
+				conversation => $conversation,
+				topic => $topic,
+				window_app => $window_app,
+				question => $question,
+				answer => $ask,
+				model => 'intent',
+				latency_ms => &subs::rightNow() - $started,
+				action => 'say',
+				action_ok => 1,
+				outcome => 'asked',
+			});
+			&subs::guide_turn_prune() if int(rand(25)) == 0;
+			$c->render(json => {
+				action => { action => 'say', text => $ask },
+				turn => $turn,
+				final => 1,
+			});
+			return;
+		}
+		my $intent = $ledger
+			|| &help::media_intent_plan($question, app => $window_app)
 			|| &help::start_intent_plan($question)
 			|| &help::quick_reply_plan($question);
 		if (ref $intent eq 'HASH' && length($intent->{'action'} // '')
@@ -1271,6 +1374,12 @@ sub action_34818 {
 			action_allow => $allow,
 			cap_allow => $allow,
 		});
+		# A ledger write needs the account names the house actually has; the
+		# model cannot invent the two required values (account and category).
+		if (grep { $_ eq 'budget' } @{$action_apps}) {
+			my $ledger_hint = &help::ledger_prompt_block($question);
+			$system .= $ledger_hint if length $ledger_hint;
+		}
 	}
 	# The player's own state, so a plain "play music" resumes instead of searching
 	# the library again. Only a Music turn reads it; the helper's eval keeps a

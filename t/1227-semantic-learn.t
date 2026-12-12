@@ -1,8 +1,10 @@
 # tests-for: lib/JawnOS/Domain/Semantic.pm lib/JawnOS/Domain/SemanticIndex.pm lib/JawnOS/Domain/Ai2.pm lib/JawnOS/Domain/Guide.pm scripts/semantic_index.pl
 # covers:    the learned semantic layer: successful guide_turn rows become index
-#           documents, a learned hit scopes to its app and carries its action,
-#           the model build takes its own batch and timeout, and the scheduled
-#           rebuild runs in the index's own kind and banks a report.
+#           documents, a learned row with a do in action_args names the exact
+#           action, a learned hit scopes to its app and carries its action, the
+#           shared hint names app/do, the model build takes its own batch and
+#           timeout, and the scheduled rebuild runs in the index's own kind and
+#           banks a report.
 
 use strict;
 use warnings;
@@ -52,6 +54,31 @@ my @docs = (
 		ok(($learned->{'weight'} // 0) < 1, 'at a lower weight than the help pages');
 	}
 	&subs::db_query('delete from guide_turn where uuid = ?', $uuid);
+
+	# A confirmed app action records the exact do in action_args. Its learned
+	# document names that action and reads no other key.
+	my $act = 'test-semantic-learn-action-' . $$;
+	&subs::db_insert('guide_turn', {
+		uuid => $act,
+		timestamp => '' . int(time() * 1000),
+		question => 'zzqy sold a tablet for 275',
+		action => 'app',
+		action_args => '{"do":"record_spend","params":{"total":"zzparamsecret"}}',
+		action_app => 'budget',
+		verdict => '1',
+	});
+	$docs = &subs::semantic_learned_documents({ days => 1, limit => 50 });
+	my ($action_doc) = grep { ref $_ eq 'HASH' && ($_->{'text'} // '') =~ /zzqy/ } @{ $docs || [] };
+	ok($action_doc, 'a confirmed app action becomes a learned action document');
+	if ($action_doc) {
+		is($action_doc->{'kind'}, 'learned-action', 'marked as a learned action');
+		is($action_doc->{'action'}, 'record_spend', 'carrying the exact do');
+		is($action_doc->{'action_kind'}, 'write', 'and the registry read/write kind');
+		is($action_doc->{'app'}, 'budget', 'and its app');
+		like($action_doc->{'title'}, qr/Record Spend/, 'with a title that names the action');
+		unlike($action_doc->{'text'}, qr/zzparamsecret/, 'never reading a parameter value');
+	}
+	&subs::db_query('delete from guide_turn where uuid = ?', $act);
 
 	# A failed turn teaches nothing.
 	my $bad = 'test-semantic-learn-bad-' . $$;
@@ -118,6 +145,18 @@ my @docs = (
 	local *subs::semantic_scope = sub { return $scope };
 	my $hint = &subs::guide_turn_action_hint({ question => 'i sold a tablet for 275 and paid no tax' });
 	like($hint, qr/budget_record_spend/, 'the shared hint names the learned action');
+}
+
+# ---------------------------------------------------------------- the action hint
+# A scope that carries the exact action makes the shared hint name app/do, not
+# only the verb the turn used.
+{
+	local *subs::_guide_turn_action_hint_lexical = sub { return '' };
+	local *subs::semantic_scope = sub {
+		return { ok => 1, app => 'budget', action => 'record_spend', why => 'semantic-action' };
+	};
+	my $hint = &subs::guide_turn_action_hint({ question => 'i sold a tablet for 275' });
+	like($hint, qr{budget/record_spend}, 'the shared hint names the exact app action');
 }
 
 # ---------------------------------------------------------------- source hash

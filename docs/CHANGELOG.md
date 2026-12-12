@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5421 - Guide: record a transaction from words, ask for the account, and learn the action
 - v0.1.5420 - Configure -> QA: semantic switches for the coding agent
 - v0.1.5419 - Measures: answer step averages, weight extremes and spanned weight change
 - v0.1.5418 - docs: code-index live-shape smoke after the words/query fix

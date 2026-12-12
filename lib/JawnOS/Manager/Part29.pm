@@ -2277,6 +2277,12 @@ sub app_action_pending_take($opts) {
 	my $key = _app_action_pending_key($speaker);
 	my $where = { app => '__president', context => 'app_action_pending', subcontext => $key };
 	my $row = eval { &subs::cache_get($where) };
+	# A caller that names a kind only takes that kind: the typed path takes a
+	# ledger draft without disturbing a real staged write. Any other row is left
+	# in place for the speaker's next confirmation.
+	if (ref $row eq 'HASH' && defined $opts->{'kind'} && (($row->{'kind'} // '') ne $opts->{'kind'})) {
+		return undef;
+	}
 	&subs::cache_delete($where);
 	# A row was removed even if it was stale or for another speaker, so the
 	# Guide's strip must drop it either way.
@@ -2315,6 +2321,9 @@ sub app_action_pending_list($c, $device) {
 		next unless $id =~ /^[a-f0-9]{24}$/;
 		my $payload = eval { decode_sereal($row->{'data'}) };
 		next unless ref $payload eq 'HASH';
+		# A ledger draft is a question, not a confirmation card: the person
+		# answers it by name, not by pressing a Staged row.
+		next if ($payload->{'kind'} // '') eq 'ledger_draft';
 		my $at = defined $payload->{'at'} ? $payload->{'at'} : 0;
 		next if $now - $at > $app_action_pending_ttl;
 		# A learned verb is held for the same yes as an app write; its payload
@@ -2382,6 +2391,10 @@ sub app_action_pending_confirm($c, $id) {
 	);
 	my $raw = $q ? $q->hash : undef;
 	my $payload = $raw ? eval { decode_sereal($raw->{'data'}) } : undef;
+	# A draft is an unfinished question, not a proposal to run; refusing it here
+	# also keeps the row so the typed or spoken answer can still finish it.
+	return { ok => 0, error => 'That is a question, not a proposal.' }
+		if ref $payload eq 'HASH' && ($payload->{'kind'} // '') eq 'ledger_draft';
 	# Delete before running, and let the delete be the claim: of two requests
 	# that both read the row, exactly one DELETE reports a changed row. The
 	# other runs nothing, so a double press cannot run the action twice.

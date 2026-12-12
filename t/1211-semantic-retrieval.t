@@ -1,6 +1,7 @@
 # tests-for: lib/JawnOS/Domain/Semantic.pm lib/JawnOS/Domain/VoiceFunnel.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Ai2.pm scripts/semantic_index.pl
 # covers:    the local vector index over the help catalogue: a paraphrase with
-#           no exact lexical match is ranked to the Accounting topic, the
+#           no exact lexical match is ranked to the Accounting topic, an app
+#           action document ranks its own words and scopes to app+action, the
 #           pure-Perl and PDL backends agree, the source hash follows the
 #           documents, and voice_funnel_scope uses the semantic scope when the
 #           lexical matcher is empty. The model text leads with the head and its
@@ -69,6 +70,95 @@ my @docs = (
 	is($scope->{'why'}, 'semantic', 'by the semantic path');
 }
 
+# ---------------------------------------------------------------- app actions
+# The catalogue names topics, not actions. An action document (the shape
+# semantic_documents appends from @gb::app_actions) must let the ranker and the
+# scope name budget/record_spend, with no model call.
+{
+	my @with_action = (
+		@docs,
+		# The shape semantic_documents builds from the record_spend row: head from
+		# app, do and desc; body from desc and params. It does not repeat the
+		# query's own words (tablet, sold, 275), so the rank is earned.
+		{ id => 'action:budget/record_spend', kind => 'action', action_kind => 'write', app => 'budget',
+			action => 'record_spend', title => 'Record Spend',
+			head => { budget => 1, record => 1, spend => 1, ledger => 1, transaction => 1,
+				account => 1, income => 1, sale => 1, expense => 1, transfer => 1,
+				amount => 1, vendor => 1, item => 1, tax => 1 },
+			body => { ledger => 1, transaction => 1, account => 1, income => 1,
+				sale => 1, expense => 1, transfer => 1, amount => 1, vendor => 1, tax => 1 },
+			text => 'budget record spend record a ledger transaction in an account income a sale an expense or a transfer with the amount vendor item and tax' },
+	);
+	my $action_path = "$dir/action_index.json";
+	my $built = subs::semantic_build({ documents => \@with_action, dim => 128, path => $action_path });
+	ok($built->{'ok'}, 'the action index builds');
+	my $q = subs::semantic_query('I sold a tablet for $275', { path => $action_path, limit => 3 });
+	ok($q->{'ok'}, 'the action query runs');
+	is($q->{'matches'}[0]{'id'}, 'action:budget/record_spend', 'the action document ranks first for the sale words');
+	is($q->{'matches'}[0]{'action'}, 'record_spend', 'and carries the exact do');
+	my $scope = subs::semantic_scope('I sold a tablet for $275', { path => $action_path });
+	ok($scope->{'ok'}, 'the action scope is confident');
+	is($scope->{'app'}, 'budget', 'naming the app');
+	is($scope->{'action'}, 'record_spend', 'and the exact action');
+	is($scope->{'why'}, 'semantic-action', 'by the action path');
+}
+
+# ---------------------------------------------------------------- the intent guard
+# A read action and a wrong-app write action can score above the ledger action.
+# The scope must still choose budget/record_spend for a write phrase, and must
+# never choose the write action for a read phrase.
+{
+	my @intent_docs = (
+		{ id => 'budget', app => 'budget', title => 'Accounting',
+			text => 'record a sale income expense vendor tax account ledger transaction purchase' },
+		{ id => 'store', app => 'store', title => 'Store',
+			text => 'store till sale sold today register total' },
+		{ id => 'house', app => 'house', title => 'House',
+			text => 'laundry dry wash clothing house' },
+		{ id => 'action:store/sales_today', kind => 'action', action_kind => 'read',
+			app => 'store', action => 'sales_today', title => 'Sales Today',
+			head => { store => 1, sales => 1, sold => 1, sale => 1, today => 1, tablet => 1 },
+			body => { sold => 1, sale => 1, tablet => 1, today => 1, total => 1 },
+			text => 'store sales today sold sale tablet total' },
+		{ id => 'action:house/set_laundry', kind => 'action', action_kind => 'write',
+			app => 'house', action => 'set_laundry', title => 'Set Laundry',
+			head => { house => 1, laundry => 1, dry => 1, record => 1, sold => 1, sale => 1, tablet => 1 },
+			body => { laundry => 1, dry => 1, sold => 1, sale => 1, tablet => 1 },
+			text => 'house laundry dry record sold sale tablet' },
+		{ id => 'action:budget/record_spend', kind => 'action', action_kind => 'write',
+			app => 'budget', action => 'record_spend', title => 'Record Spend',
+			head => { budget => 1, record => 1, spend => 1, ledger => 1, transaction => 1,
+				account => 1, income => 1, sale => 1, expense => 1, transfer => 1,
+				amount => 1, vendor => 1, item => 1, tax => 1 },
+			body => { ledger => 1, transaction => 1, account => 1, income => 1,
+				sale => 1, expense => 1, transfer => 1, amount => 1, vendor => 1, tax => 1 },
+			text => 'budget record spend record a ledger transaction in an account income a sale an expense or a transfer with the amount vendor item and tax' },
+	);
+	my $intent_path = "$dir/intent_index.json";
+	my $built = subs::semantic_build({ documents => \@intent_docs, dim => 128, path => $intent_path });
+	ok($built->{'ok'}, 'the intent index builds');
+
+	# The wrong-app write action and the read action outscore record_spend, but
+	# the write intent picks the budget write action.
+	my $raw = subs::semantic_query('i sold a tablet for 275', { path => $intent_path, limit => 5 });
+	is($raw->{'matches'}[0]{'id'}, 'action:house/set_laundry', 'a wrong-app write action tops the raw ranking');
+	is($raw->{'matches'}[0]{'action_kind'}, 'write', 'and the query row carries its kind');
+	my $write = subs::semantic_scope('i sold a tablet for 275', { path => $intent_path });
+	ok($write->{'ok'}, 'the write scope is confident');
+	is($write->{'app'}, 'budget', 'it names Accounting');
+	is($write->{'action'}, 'record_spend', 'and the ledger write action, not the wrong app');
+
+	# A read phrase must not return the write action.
+	my $read = subs::semantic_scope('how much did I spend this week', { path => $intent_path });
+	isnt($read->{'action'}, 'record_spend', 'a read question never returns the write action');
+
+	# A read action loses to its own app's topic, and still names no write.
+	my $store_read = subs::semantic_scope('how much did the store sell this week', { path => $intent_path });
+	ok($store_read->{'ok'}, 'the store read scope is confident');
+	is($store_read->{'id'}, 'store', 'and falls back to the read action app topic');
+	isnt($store_read->{'action'}, 'record_spend', 'never naming the ledger write');
+}
+
 # ---------------------------------------------------------------- the fallback
 {
 	local *subs::voice_funnel_match = sub { return () };
@@ -92,6 +182,14 @@ my @docs = (
 	cmp_ok(scalar @{$catalog}, '>', 10, 'the help catalogue is a real document set');
 	my ($appt) = grep { ($_->{'id'} // '') eq 'appointments' } @{$catalog};
 	ok($appt, 'the appointments topic is a semantic document');
+	my ($action_doc) = grep { ($_->{'id'} // '') eq 'action:budget/record_spend' } @{$catalog};
+	ok($action_doc, 'the catalogue also carries an app-action document');
+	if ($action_doc) {
+		is($action_doc->{'kind'}, 'action', 'marked as an action');
+		is($action_doc->{'action_kind'}, 'write', 'with its read/write kind');
+		is($action_doc->{'app'}, 'budget', 'carrying its app');
+		is($action_doc->{'action'}, 'record_spend', 'and its do');
+	}
 	like(substr($appt->{'text'} // '', 0, 180), qr/Appointments.*calendar/i,
 		'the head and its aliases lead the embedded text');
 	like($appt->{'text'} // '', qr/Appointments.*Appointments/s,
@@ -100,6 +198,10 @@ my @docs = (
 	my $real = subs::semantic_build({ dim => 128, path => $real_path });
 	ok($real->{'ok'}, 'the real catalogue builds');
 	ok(!subs::semantic_index_stale({ path => $real_path }), 'and is not stale');
+	my $real_q = subs::semantic_query('i sold a tablet for 275', { path => $real_path, limit => 20 });
+	my ($read_action) = grep { ($_->{'id'} // '') eq 'action:store/sales_today' } @{ $real_q->{'matches'} || [] };
+	ok($read_action, 'the read action is in the real ranking');
+	is($read_action->{'action_kind'}, 'read', 'and its kind survives the hashed index and query');
 }
 
 # ---------------------------------------------------------------- the model backend
@@ -131,6 +233,19 @@ my @docs = (
 	my $scope = subs::semantic_scope('i sold a tablet for 275 and paid no tax', { path => $model_path });
 	ok($scope->{'ok'}, 'the model scope is confident');
 	is($scope->{'app'}, 'budget', 'and names Accounting');
+
+	# The model row and the query result keep the action kind too.
+	my $model_action_path = "$dir/model_action_index.json";
+	my @model_action_docs = (
+		{ id => 'action:store/sales_today', kind => 'action', action_kind => 'read',
+			app => 'store', action => 'sales_today', title => 'Sales Today',
+			text => 'store sales today sold sale tablet total' },
+	);
+	my $action_built = subs::semantic_build({ backend => 'ollama', model => 'test-embed',
+		documents => \@model_action_docs, path => $model_action_path });
+	ok($action_built->{'ok'}, 'the model action index builds');
+	my $action_q = subs::semantic_query('sales today', { path => $model_action_path, limit => 1 });
+	is($action_q->{'matches'}[0]{'action_kind'}, 'read', 'the model query row keeps the action kind');
 }
 
 # ---------------------------------------------------------------- incremental model build

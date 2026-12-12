@@ -541,6 +541,12 @@ sub voice_funnel_prompt_block($scope, $controls = undef, $text = '') {
 		cap_allow => $allow_cap,
 	});
 	push @lines, $action_block if length $action_block;
+	# A ledger write needs the account names the house actually has; the
+	# model cannot invent the two required values (account and category).
+	if (grep { $_ eq 'budget' } @{$action_apps}) {
+		my $ledger_hint = &help::ledger_prompt_block($text);
+		push @lines, $ledger_hint if length $ledger_hint;
+	}
 	return $identity unless @lines;
 	push @lines, 'Use this help as the source of truth for this app. If the request belongs to a different app, say so instead of guessing.';
 	return join("\n", @lines) . "\n" . $identity;

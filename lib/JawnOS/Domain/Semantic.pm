@@ -30,7 +30,9 @@ use File::Path ();
 use File::Slurp qw(read_file);
 use Mojo::JSON qw(encode_json decode_json);
 
-our $SEMANTIC_VERSION = 2;
+# The row shape gained action_kind in version 3, so an older file is ignored
+# and rebuilt rather than read with every action treated as a write.
+our $SEMANTIC_VERSION = 3;
 our $SEMANTIC_DIM = 512;
 our $SEMANTIC_THRESHOLD = 0.04;
 our $SEMANTIC_MARGIN = 0.005;
@@ -41,6 +43,11 @@ our $SEMANTIC_MARGIN = 0.005;
 our $SEMANTIC_LEARNED_DAYS = 90;
 our $SEMANTIC_LEARNED_LIMIT = 400;
 our $SEMANTIC_LEARNED_WEIGHT = 0.6;
+# A write-intent query should reach the write action, not only the app's help
+# topic: the word bag tends to favour a read action's name ("sales_today" for a
+# sale, "biggest_expense" for an expense). A modest bonus for a matching write
+# action lets it clear its own app's topic. Read actions are never boosted.
+our $SEMANTIC_ACTION_WRITE_BONUS = 1.25;
 our $HAVE_PDL;
 our $PDL_CHECKED = 0;
 our %SEMANTIC_CACHE;
@@ -72,6 +79,30 @@ sub semantic_pdl_available {
 }
 
 sub semantic_backend { return &semantic_pdl_available() ? 'pdl' : 'pure' }
+
+# The app-action registry is assembled by perl/gb/14 after the app-action parts.
+# The Guide and the manager load those parts, but scripts/semantic_index.pl
+# requires only the tools part, so its generated data can be absent. Load the
+# same loader once, harmlessly, when the registry is empty.
+sub _semantic_registry_ensure {
+	return if @gb::app_actions;
+	eval { require './perl/gb/14_app_actions_registry.pl' };
+	return;
+}
+
+# The read/write kind of a declared action, from the registry. A learned action
+# whose do is no longer declared has no kind; the caller treats it as a write.
+sub _semantic_action_kind {
+	my ($app, $do) = @_;
+	return '' unless defined $app && length $app && defined $do && length $do;
+	&_semantic_registry_ensure();
+	foreach my $act (@gb::app_actions) {
+		next unless ref $act eq 'HASH';
+		next unless ($act->{'app'} // '') eq $app && ($act->{'do'} // '') eq $do;
+		return (($act->{'kind'} // '') eq 'write') ? 'write' : 'read';
+	}
+	return '';
+}
 
 # The machine-local index. JAWNOS_SEMANTIC_INDEX points a test or a one-off run
 # at another file; otherwise it lives beside the tree's other runtime files.
@@ -191,6 +222,7 @@ sub _semantic_doc_fields {
 # the same help topic the lexical matcher reads, never a second copy.
 sub semantic_documents {
 	my @docs;
+	&_semantic_registry_ensure();
 	my $catalog = eval { &voice_funnel_catalog() } || [];
 	foreach my $entry (@{$catalog}) {
 		next unless ref $entry eq 'HASH';
@@ -231,6 +263,45 @@ sub semantic_documents {
 			text => $text,
 		};
 	}
+	# App actions are not help topics: the catalogue alone can rank "Accounting"
+	# but can never name "record_spend". One bounded document per declared action
+	# gives the semantic layer the exact action, while the app's topic still
+	# supplies the words and the briefing.
+	my %seen_action;
+	foreach my $act (@gb::app_actions) {
+		next unless ref $act eq 'HASH';
+		my $app = $act->{'app'} // '';
+		my $do = $act->{'do'} // '';
+		next unless length $app && length $do;
+		next if $seen_action{ $app . '/' . $do }++;
+		my $desc = $act->{'desc'} // '';
+		my $action_kind = (($act->{'kind'} // '') eq 'write') ? 'write' : 'read';
+		my $head_text = join(' ', $app, split(/_/, $do), $desc);
+		my %head;
+		$head{$_} += 1 for keys %{ &semantic_tokens($head_text) };
+		my @body_parts = ($desc);
+		my $params = ref $act->{'params'} eq 'HASH' ? $act->{'params'} : {};
+		foreach my $name (sort keys %{$params}) {
+			my $info = $params->{$name};
+			push @body_parts, join(' ', $name, (defined $info && !ref $info ? "$info" : ''));
+		}
+		my %body;
+		$body{$_} += 1 for keys %{ &semantic_tokens(join(' ', grep { defined && length } @body_parts)) };
+		next unless %head || %body;
+		my $text = join(' ', grep { defined && length } $head_text, $head_text, @body_parts);
+		$text = substr($text, 0, 4000) if length($text) > 4000;
+		push @docs, {
+			id => 'action:' . $app . '/' . $do,
+			kind => 'action',
+			action_kind => $action_kind,
+			app => $app,
+			action => $do,
+			title => join(' ', map { ucfirst } split(/_/, $do)),
+			head => \%head,
+			body => \%body,
+			text => $text,
+		};
+	}
 	return \@docs;
 }
 
@@ -248,12 +319,27 @@ sub semantic_index_documents {
 	return \@all;
 }
 
+# The exact app action a successful turn ran, taken from action_args alone. A
+# missing or malformed `do` is no action; no other key is ever read.
+sub _semantic_learned_do {
+	my ($args) = @_;
+	my $decoded = $args;
+	if (defined $args && !ref $args && length $args) {
+		$decoded = eval { decode_json $args };
+	}
+	return '' unless ref $decoded eq 'HASH';
+	my $do = $decoded->{'do'};
+	return '' if !defined $do || ref $do;
+	$do =~ s/^\s+|\s+$//g;
+	return $do;
+}
+
 # Successful acting turns from the Guide's own ledger, one document per distinct
 # question shape and action. Only a turn that worked is a label: a bad verdict,
 # a failed or undone outcome, or a turn with no action teaches nothing. The
 # question is the text (so the person's own words become a vector), the action
 # and app are the head, and nothing from action_args, an error or an answer is
-# ever read.
+# ever read except the one `do` that names the exact action.
 sub semantic_learned_documents {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -265,7 +351,7 @@ sub semantic_learned_documents {
 	my $since = int(time() * 1000) - $days * 86400 * 1000;
 	my $rs = eval {
 		&subs::db_query(
-			'select uuid, question, action, action_app, window_app from guide_turn'
+			'select uuid, question, action, action_args, action_app, window_app from guide_turn'
 			. " where action is not null and action <> '' and timestamp >= ?"
 			. ' and (verdict = ? or outcome in (?, ?))'
 			. ' and (verdict is null or verdict <> ?)'
@@ -288,21 +374,28 @@ sub semantic_learned_documents {
 		my $app = $row->{'action_app'} // '';
 		$app = $row->{'window_app'} // '' unless length $app;
 		next unless length $app;
+		# The action column names the verb ("app" for an app action); the exact
+		# action is the `do` inside action_args. Read only that key: a param, a
+		# note, an amount, an answer or an error never becomes index text.
+		my $do = &_semantic_learned_do($row->{'action_args'});
 		my @qtok = sort keys %{ &semantic_tokens($question) };
 		next unless @qtok;
-		my $key = $action . "\x1f" . $app . "\x1f" . join(' ', @qtok);
+		my $label = length($do) ? $do : $action;
+		my $key = $label . "\x1f" . $app . "\x1f" . join(' ', @qtok);
 		next if $seen{$key}++;
 		my %head;
-		$head{$_} += 2 for keys %{ &semantic_tokens(join(' ', split(/_/, $action), $app)) };
+		$head{$_} += 2 for keys %{ &semantic_tokens(
+			join(' ', split(/_/, $label), $app)) };
 		my %body;
 		$body{$_} += 1 for keys %{ &semantic_tokens($question) };
-		my $title = join(' ', map { ucfirst } split(/_/, $action));
+		my $title = join(' ', map { ucfirst } split(/_/, $label));
 		push @docs, {
 			id => 'learned:' . ($row->{'uuid'} // $key),
 			app => $app,
 			title => $title,
-			kind => 'learned',
-			action => $action,
+			kind => length($do) ? 'learned-action' : 'learned',
+			action => $label,
+			action_kind => length($do) ? &_semantic_action_kind($app, $do) : '',
 			head => \%head,
 			body => \%body,
 			text => join(' ', $title, $app, $question),
@@ -339,6 +432,7 @@ sub semantic_source_hash {
 		my ($head, $body) = &_semantic_doc_fields($doc);
 		push @parts, join("\x1e",
 			$doc->{'id'} // '', $doc->{'app'} // '', $doc->{'title'} // '',
+			$doc->{'kind'} // '', $doc->{'action_kind'} // '',
 			join(',', sort keys %{$head}), join(',', sort keys %{$body}),
 			($doc->{'text'} // ''),
 		);
@@ -380,6 +474,7 @@ sub _semantic_model_row {
 		title => ($doc->{'title'} // ''),
 		kind => ($doc->{'kind'} // ''),
 		action => ($doc->{'action'} // ''),
+		action_kind => ($doc->{'action_kind'} // ''),
 		text_hash => &_semantic_doc_text_hash($doc),
 		vector => \@vector,
 	};
@@ -396,6 +491,7 @@ sub _semantic_model_row_cached {
 		title => ($doc->{'title'} // ''),
 		kind => ($doc->{'kind'} // ''),
 		action => ($doc->{'action'} // ''),
+		action_kind => ($doc->{'action_kind'} // ''),
 		text_hash => &_semantic_doc_text_hash($doc),
 		vector => [ map { 0 + $_ } @{ ref $vector eq 'ARRAY' ? $vector : [] } ],
 	};
@@ -623,6 +719,7 @@ sub semantic_build {
 			title => ($docs->[$i]{'title'} // ''),
 			kind => ($docs->[$i]{'kind'} // ''),
 			action => ($docs->[$i]{'action'} // ''),
+			action_kind => ($docs->[$i]{'action_kind'} // ''),
 			text_hash => &_semantic_doc_text_hash($docs->[$i]),
 			head => \@head_vec,
 			body => \@body_vec,
@@ -748,6 +845,7 @@ sub semantic_query {
 			title => ($doc->{'title'} // ''),
 			kind => ($doc->{'kind'} // ''),
 			action => ($doc->{'action'} // ''),
+			action_kind => ($doc->{'action_kind'} // ''),
 			score => $scores[$i] + 0,
 		};
 	}
@@ -758,26 +856,186 @@ sub semantic_query {
 	return { ok => 1, backend => $backend, dim => $dim, matches => \@rows };
 }
 
+# An action document names a do; a plain learned document does not.
+sub _semantic_is_action {
+	my ($row) = @_;
+	my $kind = ref $row eq 'HASH' ? ($row->{'kind'} // '') : '';
+	return ($kind eq 'action' || $kind eq 'learned-action') ? 1 : 0;
+}
+
+# The query's intent, read-only. A ledger write is Accounting's own write; any
+# other write verb is a general write; a "how much/what did" question is a read
+# even when it carries money nouns. `_guide_write_intent` lives in Guide.pm and
+# is reached through the domain loader, so a missing Guide means no general
+# write intent rather than a die.
+sub _semantic_intent {
+	my ($text) = @_;
+	$text = defined $text ? "$text" : '';
+	return { kind => 'read', app => '' } unless length $text;
+	if (eval { &help::ledger_write_intent($text) }) {
+		return { kind => 'write', app => 'budget' };
+	}
+	my $flat = lc $text;
+	return { kind => 'read', app => '' }
+		if $flat =~ /\b(?:how\s+much|how\s+many|what\s+did|what\s+was|what(?:'s|s)|show|list|read|tell\s+me|balance|total\s+spent|spent\s+(?:this|today|yesterday))\b/;
+	return { kind => 'write', app => '' } if eval { &subs::_guide_write_intent($text) };
+	return { kind => 'read', app => '' };
+}
+
+# Whether an action row fits the intent: same read/write kind, and the intent's
+# app when it names one. A learned action whose do is no longer declared ran
+# successfully, so it is treated as a write for the filter.
+sub _semantic_action_matches_intent {
+	my ($row, $intent) = @_;
+	return 0 unless &_semantic_is_action($row);
+	my $want = ref $intent eq 'HASH' ? ($intent->{'kind'} // '') : '';
+	return 0 unless length $want;
+	my $have = $row->{'action_kind'} // '';
+	$have = 'write' unless length $have;
+	return 0 unless $have eq $want;
+	my $app = ref $intent eq 'HASH' ? ($intent->{'app'} // '') : '';
+	return 0 if length($app) && ($row->{'app'} // '') ne $app;
+	return 1;
+}
+
+# The scope an action row becomes: the app's help topic when one exists (so the
+# briefing and verbs still come from help), with the exact action carried.
+sub _semantic_action_scope {
+	my ($row, $score) = @_;
+	$row = {} unless ref $row eq 'HASH';
+	$score = $row->{'score'} unless defined $score;
+	my $app = $row->{'app'} // '';
+	my $do = $row->{'action'} // '';
+	my $topic = &semantic_topic_for_app($app);
+	my $scope = $topic ? eval {
+		&voice_funnel_scope_for($topic, { score => $score, why => 'semantic-action' })
+	} : undef;
+	if (!(ref $scope eq 'HASH' && $scope->{'ok'})) {
+		$scope = {
+			ok => 1,
+			id => length($app) ? $app : ($row->{'id'} // ''),
+			app => $app,
+			title => ($row->{'title'} // $app),
+			summary => '',
+			briefing => '',
+			verbs => {},
+			score => $score,
+			why => 'semantic-action',
+			confidence => '',
+		};
+	}
+	$scope->{'why'} = 'semantic-action';
+	$scope->{'app'} = $app if length $app;
+	$scope->{'action'} = $do;
+	return $scope;
+}
+
+# A help-topic row as a scope. The caller keeps the old threshold/margin rule.
+sub _semantic_topic_scope {
+	my ($row, $why) = @_;
+	return undef unless ref $row eq 'HASH' && length($row->{'id'} // '');
+	my $scope = eval {
+		&voice_funnel_scope_for($row->{'id'}, { score => $row->{'score'}, why => ($why // 'semantic') })
+	};
+	return (ref $scope eq 'HASH' && $scope->{'ok'}) ? $scope : undef;
+}
+
 # The scope the Guide and the voice should use, when the lexical matcher had
 # nothing (or a tie). A weak top, or two scores too close to call, is not a
-# scope: the caller keeps its old answer.
+# scope: the caller keeps its old answer. An action document only wins when its
+# read/write kind fits the query's intent and it clears its own app's best help
+# page; a mismatched action never overrides a topic.
 sub semantic_scope {
 	my ($text, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
-	my $query = &semantic_query($text, { %{$opts}, limit => 3 });
+	# Ask for enough rows to find the app's own topic and the best matching
+	# action; the ranking itself is unchanged.
+	my $query = &semantic_query($text, { %{$opts}, limit => 24 });
 	return { ok => 0 } unless $query->{'ok'} && ref $query->{'matches'} eq 'ARRAY' && @{ $query->{'matches'} };
-	my $top = $query->{'matches'}[0];
-	my $second = $query->{'matches'}[1]{'score'} // 0;
+	my @matches = @{ $query->{'matches'} };
 	my $threshold = defined $opts->{'threshold'} ? $opts->{'threshold'} : $SEMANTIC_THRESHOLD;
 	my $margin = defined $opts->{'margin'} ? $opts->{'margin'} : $SEMANTIC_MARGIN;
-	return { ok => 0, matches => $query->{'matches'} } if $top->{'score'} < $threshold;
-	return { ok => 0, matches => $query->{'matches'}, ambiguous => 1 }
+	my $intent = &_semantic_intent($text);
+	# A write phrase should reach the write action, not only a read action's name.
+	# The bonus applies only to a write action on a write-intent query.
+	if (($intent->{'kind'} // '') eq 'write') {
+		foreach my $row (@matches) {
+			next unless (($row->{'action_kind'} // '') eq 'write');
+			next unless &_semantic_is_action($row);
+			$row->{'score'} = ($row->{'score'} // 0) * $SEMANTIC_ACTION_WRITE_BONUS;
+		}
+		@matches = sort { $b->{'score'} <=> $a->{'score'} || $a->{'id'} cmp $b->{'id'} } @matches;
+	}
+	my $top = $matches[0];
+	my $second = @matches > 1 ? ($matches[1]{'score'} // 0) : 0;
+
+	# The best action that fits the intent. A read action (or one from another
+	# app) at the top is not a candidate and cannot hijack the scope.
+	my $candidate;
+	foreach my $row (@matches) {
+		next unless &_semantic_action_matches_intent($row, $intent);
+		$candidate = $row;
+		last;
+	}
+	if ($candidate) {
+		my $app = $candidate->{'app'} // '';
+		my ($topic) = grep {
+			!&_semantic_is_action($_)
+				&& (($_->{'app'} // '') eq $app)
+		} @matches;
+		my $topic_score = $topic ? ($topic->{'score'} // 0) : 0;
+		return { ok => 0, matches => \@matches } if ($candidate->{'score'} // 0) < $threshold;
+		if ($topic && $candidate->{'score'} < $topic_score) {
+			# The app's own help page is the better answer than a weak action.
+			return { ok => 0, matches => \@matches } if $topic_score < $threshold;
+			my $scope = &_semantic_topic_scope($topic, 'semantic');
+			return { ok => 0, matches => \@matches } unless $scope;
+			$scope->{'semantic'} = {
+				backend => $query->{'backend'}, score => $topic_score,
+				id => ($topic->{'id'} // ''), kind => ($topic->{'kind'} // ''),
+			};
+			return $scope;
+		}
+		return { ok => 0, matches => \@matches, ambiguous => 1 }
+			if $topic && $candidate->{'score'} - $topic_score < $margin;
+		my $scope = &_semantic_action_scope($candidate);
+		return { ok => 0, matches => \@matches } unless $scope;
+		$scope->{'semantic'} = {
+			backend => $query->{'backend'}, score => ($candidate->{'score'} // 0),
+			id => ($candidate->{'id'} // ''), kind => ($candidate->{'kind'} // ''),
+		};
+		return $scope;
+	}
+
+	# No action fits the intent. A mismatched action at the top falls through to
+	# the best help-topic hit rather than overriding help.
+	if (&_semantic_is_action($top)) {
+		my @topics = grep { !&_semantic_is_action($_) } @matches;
+		return { ok => 0, matches => \@matches } unless @topics;
+		my $topic = $topics[0];
+		my $ts = $topic->{'score'} // 0;
+		my $t2 = $topics[1] ? ($topics[1]{'score'} // 0) : 0;
+		return { ok => 0, matches => \@matches } if $ts < $threshold;
+		return { ok => 0, matches => \@matches, ambiguous => 1 } if $ts - $t2 < $margin;
+		my $scope = &_semantic_topic_scope($topic, 'semantic');
+		return { ok => 0, matches => \@matches } unless $scope;
+		$scope->{'semantic'} = {
+			backend => $query->{'backend'}, score => $ts,
+			id => ($topic->{'id'} // ''), kind => ($topic->{'kind'} // ''),
+		};
+		return $scope;
+	}
+
+	# The original help-topic / learned path.
+	return { ok => 0, matches => \@matches } if $top->{'score'} < $threshold;
+	return { ok => 0, matches => \@matches, ambiguous => 1 }
 		if $top->{'score'} - $second < $margin;
-	# A learned document names an action the person already used successfully.
-	# It has no help topic of its own, so the scope is the topic that owns its
-	# app, with the action carried alongside for the prompt and the executor.
+	my $kind = $top->{'kind'} // '';
 	my $scope;
-	if (($top->{'kind'} // '') eq 'learned') {
+	if ($kind eq 'learned') {
+		# A learned document names an action the person already used successfully.
+		# It has no help topic of its own, so the scope is the topic that owns its
+		# app, with the action carried alongside for the prompt and the executor.
 		my $app = $top->{'app'} // '';
 		my $topic = &semantic_topic_for_app($app);
 		$scope = $topic ? eval {
@@ -805,11 +1063,8 @@ sub semantic_scope {
 		};
 	}
 	else {
-		$scope = eval {
-			&voice_funnel_scope_for($top->{'id'}, { score => $top->{'score'}, why => 'semantic' })
-		};
-		return { ok => 0, matches => $query->{'matches'} }
-			unless ref $scope eq 'HASH' && $scope->{'ok'};
+		$scope = &_semantic_topic_scope($top, 'semantic');
+		return { ok => 0, matches => \@matches } unless $scope;
 	}
 	$scope->{'semantic'} = {
 		backend => $query->{'backend'},

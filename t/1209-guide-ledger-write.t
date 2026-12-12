@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Controller/manager_help.pm perl/help.pl perl/help/topics_functions.pl perl/gb/app_actions.jawncode
+# tests-for: lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Domain/Guide.pm perl/help.pl perl/help/topics_functions.pl perl/help/topics_people.pl perl/gb/app_actions.jawncode
 # covers:    A ledger write asked in words ("I sold a tablet for $275",
 #           "make a transaction ... income") is read as an intent and keeps the
 #           Accounting actions in the prompt even when another app (Music) is
@@ -21,6 +21,7 @@ require './perl/gb/03_engines_and_tools.pl';
 require './perl/help.pl';
 require JawnOS::Domain::Loader;
 require(root() . '/lib/JawnOS/Controller/manager_help.pm');
+require 'JawnOS/Manager/Part29.pm';
 
 # ---------------------------------------------------------------- the intent
 {
@@ -38,6 +39,112 @@ require(root() . '/lib/JawnOS/Controller/manager_help.pm');
 		'a bills-due read is not a write');
 	ok(!help::ledger_write_intent(q{play music}),
 		'an unrelated command is not a write');
+	ok(!subs::guide_turn_action_rule({ question =>
+		q{i had a transaction about 24h ago, income for a tablet that was $270 cash} }),
+		'the learned balance rule declines a ledger write');
+}
+
+# ---------------------------------------------------------------- the plan
+# The model cannot fill record_spend's two required values (account and
+# category) from the sentence, so the clear shapes become a finished action
+# here. A read, a transfer and a tax figure the plan cannot compute stay with
+# the model.
+{
+	my %opts = ( accounts => [ 'cash', 'koho' ], known_apps => { tablet => 1, hardware => 1 } );
+
+	my $sale = help::ledger_intent_plan(
+		q{i sold a tablet to a facebook marketplace user for $275, there was no tax on it}, \%opts);
+	ok(ref $sale eq 'HASH', 'a spoken sale is a plan');
+	is($sale->{'action'}, 'app', 'the plan is an app action');
+	is($sale->{'app'}, 'budget', 'the plan uses Accounting');
+	is($sale->{'do'}, 'record_spend', 'the plan records a transaction');
+	is($sale->{'params'}{'movement'}, 'income', 'a sale is income');
+	is($sale->{'params'}{'total'}, '275.00', 'the total is the sale price, positive');
+	is($sale->{'params'}{'amount'}, '275.00', 'the amount matches the total');
+	is($sale->{'params'}{'account'}, 'cash', 'no account named, so cash');
+	is($sale->{'params'}{'item'}, 'tablet', 'the item is the tablet');
+	is($sale->{'params'}{'vendor'}, 'facebook marketplace', 'the vendor is named');
+	is($sale->{'params'}{'app'}, 'tablet', 'a known app for the item is the category');
+	is($sale->{'params'}{'has_tax'}, 'off', 'no tax is recorded as off');
+
+	my $expense = help::ledger_intent_plan(q{record a $12 expense at the hardware store}, \%opts);
+	ok(ref $expense eq 'HASH', 'a spoken expense is a plan');
+	is($expense->{'params'}{'movement'}, 'expense', 'it is an expense');
+	is($expense->{'params'}{'total'}, '-12.00', 'an expense is written negative');
+	is($expense->{'params'}{'account'}, 'cash', 'the default account is cash');
+	is($expense->{'params'}{'vendor'}, 'hardware store', 'the store is the vendor');
+	is($expense->{'params'}{'app'}, 'hardware', 'the first known word of the vendor is the category');
+
+	my $dated = help::ledger_intent_plan(
+		q{i had a transaction about 24h ago, income for a tablet that was $270 cash, no tax, from a facebook marketplace buyer}, \%opts);
+	ok(ref $dated eq 'HASH', 'a past transaction is a plan');
+	is($dated->{'params'}{'account'}, 'cash', 'a named account wins');
+	is($dated->{'params'}{'total'}, '270.00', 'its amount is recorded');
+	ok(defined $dated->{'params'}{'timestamp'}, 'its moment is read');
+
+	ok(!help::ledger_intent_plan(q{how much did I spend this week}, \%opts), 'a read is not a plan');
+	ok(!help::ledger_intent_plan(q{make a transaction for tablet for $275, income, with 13% tax}, \%opts),
+		'a tax figure the plan cannot compute stays with the model');
+	ok(!help::ledger_intent_plan(q{transfer $50 from cash to koho}, \%opts), 'a transfer is not this plan');
+}
+
+# ---------------------------------------------------------------- the draft ask
+# A clear write that names no account in a house with more than one asks which
+# it is instead of guessing cash. The partial draft is kept so the next line
+# can finish the same action, with the sign and tax rules unchanged.
+{
+	my %opts = ( accounts => [ 'cash', 'koho' ], known_apps => { tablet => 1 } );
+	my $ask = help::ledger_intent_plan(
+		q{i sold a tablet to a facebook marketplace user for $275, there was no tax on it},
+		{ %opts, ask_missing => 1 });
+	ok(ref $ask eq 'HASH', 'a write with no account asks');
+	is($ask->{'action'}, 'ask', 'the plan asks rather than records');
+	like($ask->{'text'}, qr/Cash/, 'the ask names cash');
+	like($ask->{'text'}, qr/Koho/, 'and the other account');
+	ok($ask->{'final'}, 'the ask is final');
+	is($ask->{'draft'}{'kind'}, 'ledger_draft', 'the ask carries a draft');
+	is($ask->{'draft'}{'missing'}, 'account', 'the draft is missing the account');
+	ok(!defined $ask->{'draft'}{'params'}{'account'}, 'the draft does not default to cash');
+	is($ask->{'draft'}{'params'}{'total'}, '275.00', 'the draft keeps the signed amount');
+	is($ask->{'draft'}{'params'}{'movement'}, 'income', 'the draft keeps the direction');
+
+	my $done = help::ledger_draft_answer($ask->{'draft'}, 'cash', \%opts);
+	ok(ref $done eq 'HASH', 'the account answer completes the draft');
+	is($done->{'action'}, 'app', 'the answer becomes the app action');
+	is($done->{'params'}{'account'}, 'cash', 'with the named account');
+	is($done->{'params'}{'movement'}, 'income', 'and the original direction');
+	is($done->{'params'}{'total'}, '275.00', 'and the original amount');
+	is($done->{'params'}{'app'}, 'tablet', 'and the original category');
+	ok(!help::ledger_draft_answer($ask->{'draft'}, 'banana', \%opts),
+		'a line naming no account is not an answer');
+
+	my $cheq_opts = { accounts => [ 'chequing', 'koho' ], known_apps => { tablet => 1 } };
+	my $cheq = help::ledger_intent_plan(
+		q{i sold a tablet for $275, no tax}, { %$cheq_opts, ask_missing => 1 });
+	my $cheq_done = help::ledger_draft_answer($cheq->{'draft'}, 'the chequing account', $cheq_opts);
+	is($cheq_done->{'params'}{'account'}, 'chequing', 'an account named in words is matched');
+
+	my $solo = help::ledger_intent_plan(
+		q{record a $12 expense at the hardware store}, { accounts => ['cash'], ask_missing => 1 });
+	is($solo->{'action'}, 'app', 'a single-account house records without asking');
+	is($solo->{'params'}{'account'}, 'cash', 'and uses the only account');
+
+	my $named = help::ledger_intent_plan(
+		q{i sold a tablet for $275 cash, no tax}, { %opts, ask_missing => 1 });
+	is($named->{'action'}, 'app', 'a named account records without asking');
+	is($named->{'params'}{'account'}, 'cash', 'and uses the named account');
+}
+
+# ---------------------------------------------------------------- the hint
+# The model path keeps the turn when the plan declines, so the prompt must
+# still name the accounts record_spend requires.
+{
+	local *help::ledger_accounts = sub { [ 'cash', 'koho' ] };
+	my $hint = help::ledger_prompt_block(q{i sold a tablet for $275});
+	like($hint, qr/LEDGER ACCOUNTS/, 'a ledger write gets the account hint');
+	like($hint, qr/Cash.*Koho/, 'the hint names the real accounts');
+	like($hint, qr/negative for an expense/, 'the hint carries the sign');
+	is(help::ledger_prompt_block(q{how much did I spend this week}), '', 'a read gets no ledger hint');
 }
 
 # ---------------------------------------------------------------- the action
@@ -97,6 +204,7 @@ sub act_prompt {
 		local *help::data_plan_question = sub { undef };
 		local *Manager::guide_resolve_action = sub { $_[0] };
 		local *subs::appointment_names = sub { {} };
+		local *help::ledger_accounts = sub { [ 'cash', 'koho' ] };
 		local *subs::unformat_name = sub { lc $_[0] };
 		local *subs::guide_name_normalize = sub { lc $_[0] };
 		local *subs::guide_aka_read = sub { {} };
@@ -124,13 +232,65 @@ sub act_prompt {
 }
 
 {
-	my $out = act_prompt(q{i sold a tablet to a facebook marketplace user for $275, there was no tax on it},
+	my $out = act_prompt(q{make a transaction for tablet for $275, income, facebook marketplace vendor, with 13% tax},
 		{ app => 'music', title => 'Music' });
 	ok($out, 'the turn answers');
 	like($CAPTURED, qr/APP ACTIONS for budget/, 'Accounting actions are in the prompt while Music is in front');
 	like($CAPTURED, qr/"record_spend"/, 'and the ledger transaction write is offered');
 	like($CAPTURED, qr/income/, 'with the income direction');
 	like($CAPTURED, qr/APP ACTIONS for music/, 'the front window actions are still there');
+	like($CAPTURED, qr/LEDGER ACCOUNTS/, 'the prompt names the accounts the write needs');
+	like($CAPTURED, qr/Cash.*Koho/, 'with the house\'s own account names');
+}
+
+# A clear sale with no account is a question here, with no model turn: the
+# draft is held for the device, and the next line naming the account finishes
+# the same action.
+{
+	my $ask = act_prompt(q{i sold a tablet to a facebook marketplace user for $275, there was no tax on it},
+		{ app => 'music', title => 'Music' });
+	ok($ask, 'the sale turn answers');
+	is($ask->{'action'}{'action'}, 'say', 'the sale asks which account');
+	like($ask->{'action'}{'text'}, qr/Cash.*Koho/, 'the ask names the accounts');
+	ok($ask->{'final'}, 'the ask is final');
+	is($CAPTURED, '', 'the ask does not call the model');
+	my $ask_turn = subs::db_query('select path from guide_turn where uuid = ?', $ask->{'turn'})->hash;
+	is($ask_turn->{'path'}, 'draft', 'the ask turn is recorded as a draft');
+
+	my $done = act_prompt('cash', { app => 'music', title => 'Music' });
+	ok($done, 'the account turn answers');
+	is($done->{'action'}{'action'}, 'app', 'the answer becomes the app action');
+	is($done->{'action'}{'app'}, 'budget', 'it uses Accounting');
+	is($done->{'action'}{'do'}, 'record_spend', 'it records a transaction');
+	is($done->{'action'}{'params'}{'account'}, 'cash', 'with the named account');
+	is($done->{'action'}{'params'}{'movement'}, 'income', 'and the original direction');
+	is($done->{'action'}{'params'}{'total'}, '275.00', 'and the original amount');
+	ok($done->{'final'}, 'the completed action is final');
+	is($CAPTURED, '', 'the answer does not call the model');
+	my $done_turn = subs::db_query('select path from guide_turn where uuid = ?', $done->{'turn'})->hash;
+	is($done_turn->{'path'}, 'draft', 'the completion is recorded as a draft');
+}
+
+# ---------------------------------------------------------------- the held draft
+# A draft is a question, not a confirmation card: the held-write list hides it,
+# and Confirm refuses it without deleting it, so the answer can still finish it.
+{
+	my $id = Manager::app_action_pending_store({ chip_id => 'draft-list-test' }, {
+		kind => 'ledger_draft', app => 'budget', do => 'record_spend',
+		params => { total => '275.00', movement => 'income' },
+		missing => 'account', text => 'Which account should I record that in: Cash, Koho?',
+	});
+	ok($id =~ /^[a-f0-9]{24}$/, 'the draft is held');
+	local *Manager::help_app_visible = sub { 1 };
+	my $list = Manager::app_action_pending_list(undef, 'device123');
+	is_deeply([ grep { ($_->{'id'} // '') eq $id } @{ $list || [] } ], [],
+		'the held-write list hides a draft');
+	my $confirm = Manager::app_action_pending_confirm(undef, $id);
+	ok(!$confirm->{'ok'}, 'a draft cannot be confirmed as a proposal');
+	like($confirm->{'error'} // '', qr/question/, 'and is told it is a question');
+	my $still = Manager::app_action_pending_take({ chip_id => 'draft-list-test', kind => 'ledger_draft' });
+	ok(ref $still eq 'HASH' && ($still->{'kind'} // '') eq 'ledger_draft',
+		'the draft survives the refused confirm for its answer');
 }
 
 done_testing();

@@ -2262,7 +2262,17 @@ sub guide_turn_action_hint {
 	my $question = defined $opts->{'question'} ? "$opts->{'question'}" : '';
 	return '' unless length $question;
 	my $sem = eval { &subs::semantic_scope($question) };
-	my $learned = ref $sem eq 'HASH' ? ($sem->{'learned'} || {}) : {};
+	return '' unless ref $sem eq 'HASH';
+	# An action document (or a learned action turn) names the exact `do`; show it
+	# as app/do so the prompt points at the action the executor will accept.
+	my $do = $sem->{'action'} // '';
+	if (length $do) {
+		my $app = $sem->{'app'} // '';
+		my $label = length($app) && $do !~ m{/} ? $app . '/' . $do : $do;
+		return 'A similar request that worked used the action "' . $label
+			. '"; prefer it when it fits.';
+	}
+	my $learned = $sem->{'learned'} || {};
 	my $action = $learned->{'action'} // '';
 	return '' unless length $action;
 	return 'A similar request that worked used the action "' . $action
@@ -2306,6 +2316,8 @@ sub _guide_write_intent {
 	my %write = map { $_ => 1 } qw(
 		add create set delete remove pay send remind open play stop update undo buy sell confirm
 		start begin book schedule make save move delay reschedule postpone
+		transaction transactions income expense expenses sold bought earn earned
+		receive received deposit deposited withdraw withdrew refund refunded transfer record ledger charged
 	);
 	my $flat = lc(defined $text ? "$text" : '');
 	$flat =~ s/[^a-z0-9\s]//g;

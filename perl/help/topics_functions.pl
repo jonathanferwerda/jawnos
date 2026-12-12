@@ -93,8 +93,9 @@ $topic{'moves_ledger'} = {
 		related => [ 'warehouse', 'invoices_payments', 'budget' ]
 	};
 $topic{'transactions'} = {
-		title => 'Recording a transaction', category => 'functions', app => 'budget', verified => '2026-12-07',
+		title => 'Recording a transaction', category => 'functions', app => 'budget', verified => '2026-12-11',
 		summary => 'Enter what you spent or received from the record\'s own window.',
+		aliases => [ 'transaction', 'transactions', 'record a transaction', 'income', 'expense', 'sale', 'sold', 'bought', 'purchase', 'paid', 'payment', 'money in', 'money out', 'refund', 'transfer' ],
 		templates => [ 'templates/apps/app_details.html.ep', 'templates/apps/transaction/expense.html.ep', 'templates/apps/transaction/income.html.ep', 'templates/apps/transaction/refund.html.ep', 'templates/apps/transaction/transfer.html.ep', 'templates/apps/transaction/inventory.html.ep', 'templates/apps/transaction/models.html.ep', 'templates/apps/app_transaction.html.ep', 'public/js/manager/transaction.js' ],
 		body => [
 			'A transaction is the money side of a record. Open the app\'s window and press Transaction (the coin beside Measures and Tasks) to open the form; it opens with the type, project and account already chosen from the app\'s own settings.',

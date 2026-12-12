@@ -27,6 +27,12 @@ my $ledger = q{i sold a tablet to a facebook marketplace user for $275, there wa
 		'the front app stays first and the ledger intent adds Accounting');
 	my $plain = help::action_apps_for({ text => 'pause it', app => 'music' });
 	is_deeply($plain, ['music'], 'a follow-up with no ledger shape stays on the window app');
+
+	# The transactions topic carries the everyday ledger words as aliases, so the
+	# lexical matcher scopes a sale without depending on the semantic index.
+	my $scope = subs::voice_funnel_scope($ledger);
+	ok($scope->{'ok'}, 'the sale words scope on their own');
+	is($scope->{'app'}, 'budget', 'the sale words scope to Accounting');
 }
 
 # ---------------------------------------------------------------- the voice block
@@ -47,6 +53,23 @@ my $ledger = q{i sold a tablet to a facebook marketplace user for $275, there wa
 		undef, 'pause it');
 	like($plain, qr/APP ACTIONS for music/, 'a plain follow-up keeps Music');
 	unlike($plain, qr/APP ACTIONS for budget/, 'and does not add Accounting');
+}
+
+# ---------------------------------------------------------------- the voice plan
+{
+	my $plan = subs::voice_ledger_plan($ledger,
+		{ accounts => ['cash'], known_apps => { tablet => 1 } });
+	ok(ref $plan eq 'HASH', 'the voice turns a ledger write into a plan');
+	is($plan->{'app'}, 'budget', 'the voice plan uses Accounting');
+	is($plan->{'do'}, 'record_spend', 'the voice plan records a transaction');
+	is($plan->{'params'}{'movement'}, 'income', 'the voice plan knows the direction');
+	is($plan->{'params'}{'total'}, '275.00', 'the voice plan carries the amount');
+
+	my $ask = subs::voice_ledger_plan($ledger,
+		{ accounts => ['cash', 'koho'], known_apps => { tablet => 1 }, ask_missing => 1 });
+	ok(ref $ask eq 'HASH', 'the voice returns the ask when two accounts exist');
+	is($ask->{'action'}, 'ask', 'and does not guess an account');
+	is($ask->{'draft'}{'kind'}, 'ledger_draft', 'with a draft the next utterance can finish');
 }
 
 # ---------------------------------------------------------------- the device ceiling

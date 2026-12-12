@@ -2273,6 +2273,18 @@ sub _voice_new_conversation_asked {
 	return $said =~ /\A(?:(?:ok|okay|alright|hey jawn|jawn) )?(?:(?:let'?s|lets) )?(?:new (?:topic|conversation|thread)|start (?:over|fresh|again)|fresh (?:start|conversation)|forget (?:that|this|it))(?: (?:please|now))?\z/ ? 1 : 0;
 }
 
+# A spoken money write is the Accounting action with its account and category
+# already filled, so it does not depend on the model choosing an action whose
+# two required values are not in the sentence. The plan itself is tested beside
+# the Guide's; this wrapper keeps the voice call site one expression.
+sub voice_ledger_plan($text, $opts = undef) {
+	return undef unless defined $text && length $text;
+	return undef unless eval { &help::ledger_write_intent($text) };
+	my $plan = eval { &help::ledger_intent_plan($text, $opts) };
+	my $action = ref $plan eq 'HASH' ? ($plan->{'action'} // '') : '';
+	return ($action eq 'app' || $action eq 'ask') ? $plan : undef;
+}
+
 sub _voice_brain_turn {
 	# The voice assistant's brain: an utterance addressed to us that is not a
 	# plain start/stop command goes to the guide's action vocabulary, so a spoken
@@ -2437,6 +2449,33 @@ sub _voice_brain_turn {
 					return { handled => 1, action => 'program', said => $speech, dropped => 1 };
 				}
 				$log->info('voice: brain dropped the held program (not an answer)');
+			}
+			elsif (($pending->{'kind'} // '') eq 'ledger_draft') {
+				# The watch asked which account and held the partial write. The
+				# next utterance may name it; anything else is not an answer and
+				# the normal turn reads it (the take already dropped the draft).
+				my $filled = eval { &help::ledger_draft_answer($pending, $text) };
+				if (ref $filled eq 'HASH' && ($filled->{'action'} // '') eq 'app') {
+					my $r = eval { &Manager::app_action_execute(&subs::controller_builder(), $filled, {
+						voice => 1, voice_controls => $controls,
+						chip_id => ($meta->{'chip_id'} // ''), scope_app => '',
+					}) } || {};
+					my $speech = $r->{'speech'} || $r->{'error'} || '';
+					if (length $speech) {
+						$reply->($speech);
+						$log->info('voice: brain completed the ledger draft "' . $speech . '"');
+						return { handled => 1, action => 'app', said => $speech, app_action => $r, resumed => 1 };
+					}
+					return undef;
+				}
+				if (ref $filled eq 'HASH') {
+					my $ask = $filled->{'text'} || 'Which account should I record that in?';
+					eval { &Manager::app_action_pending_store({ chip_id => ($meta->{'chip_id'} // '') }, $filled) };
+					$reply->($ask);
+					$log->info('voice: brain asked again which ledger account');
+					return { handled => 1, action => 'ask', said => $ask };
+				}
+				$log->info('voice: brain dropped the ledger draft (not an answer)');
 			}
 			elsif ($answer eq 'yes' && ($pending->{'app'} // '') ne '') {
 				my $r = eval { &Manager::app_action_execute(&subs::controller_builder(), {
@@ -2763,12 +2802,41 @@ sub _voice_brain_turn {
 		}
 	}
 	$meta->{'voice_model'} = $fast || $model;
+	# A clear ledger write becomes the Accounting action here, with its account
+	# and category filled, before the model is asked. The action branch below
+	# runs it through the same executor (and the same confirmation rule) as a
+	# model-chosen app action. With more than one account and none named, ask
+	# which it is and hold the draft for this watch's next utterance.
+	my $ledger_plan = &voice_ledger_plan($text, { ask_missing => 1 });
+	if (ref $ledger_plan eq 'HASH' && ($ledger_plan->{'action'} // '') eq 'ask') {
+		my $draft = ref $ledger_plan->{'draft'} eq 'HASH' ? { %{ $ledger_plan->{'draft'} } } : undef;
+		my $ask = $ledger_plan->{'text'} || 'Which account should I record that in?';
+		if ($draft) {
+			$draft->{'kind'} = 'ledger_draft';
+			$draft->{'text'} = $ask;
+			eval { &Manager::app_action_pending_store({ chip_id => ($meta->{'chip_id'} // '') }, $draft) };
+		}
+		$reply->($ask);
+		$log->info('voice: brain asked which ledger account');
+		return { handled => 1, action => 'ask', said => $ask };
+	}
+	$verbs->{'app'} = 1 if ref $ledger_plan eq 'HASH';
 	my $brain_started = &subs::rightNow();
-	my ($out) = $fast
-		? &subs::evaluation_model_call_with_fallback($fast, $model, $system, 'USER: ' . $text . "\n\nReply with the single JSON action.", &subs::ai_role_thinking_effective('help_assistant'), 'help_assistant', { json => 1 })
-		: &subs::evaluation_model_call_role('help_assistant', $system, 'USER: ' . $text . "\n\nReply with the single JSON action.", &subs::ai_role_thinking_effective('help_assistant'), { json => 1 });
-	$log->info('voice: brain call ' . (&subs::rightNow() - $brain_started) . 'ms on ' . ($fast || $model)
-		. ' raw ' . (defined $out ? substr($out, 0, 240) : 'undef'));
+	my $out;
+	if (ref $ledger_plan eq 'HASH') {
+		$ledger_plan->{'det_ledger'} = 1;
+		$out = encode_json($ledger_plan);
+		$log->info('voice: ledger plan account=' . ($ledger_plan->{'params'}{'account'} // '')
+			. ' total=' . ($ledger_plan->{'params'}{'total'} // '')
+			. ' app=' . ($ledger_plan->{'params'}{'app'} // ''));
+	}
+	else {
+		($out) = $fast
+			? &subs::evaluation_model_call_with_fallback($fast, $model, $system, 'USER: ' . $text . "\n\nReply with the single JSON action.", &subs::ai_role_thinking_effective('help_assistant'), 'help_assistant', { json => 1 })
+			: &subs::evaluation_model_call_role('help_assistant', $system, 'USER: ' . $text . "\n\nReply with the single JSON action.", &subs::ai_role_thinking_effective('help_assistant'), { json => 1 });
+		$log->info('voice: brain call ' . (&subs::rightNow() - $brain_started) . 'ms on ' . ($fast || $model)
+			. ' raw ' . (defined $out ? substr($out, 0, 240) : 'undef'));
+	}
 	my $action = &json_from_model($out);
 	if ($action && ref $action eq 'HASH' && $action->{'action'}) {
 		$log->info('voice: brain action ' . $action->{'action'});
@@ -3242,7 +3310,9 @@ sub _voice_brain_turn {
 			# The held write is keyed to the watch that heard the proposal, so the
 			# staging turn must name the same chip the next turn will present.
 			chip_id => ($meta->{'chip_id'} // ''),
-			scope_app => ($scope && $scope->{'ok'}) ? ($scope->{'app'} // '') : '',
+			# A deterministic ledger plan names its own app (Accounting), so it
+			# is not narrowed to whatever topic the words happened to match.
+			scope_app => $action->{'det_ledger'} ? '' : (($scope && $scope->{'ok'}) ? ($scope->{'app'} // '') : ''),
 		}) } || {};
 		my $speech = $r->{'speech'} || $r->{'error'} || '';
 		return undef unless length $speech;
