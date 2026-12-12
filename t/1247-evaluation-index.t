@@ -35,6 +35,7 @@ my $state = { mode => 'on', model => 'nomic-embed-text' };
 		my ($p) = @_;
 		return $state->{'mode'} if ($p->{'setting'} // '') eq 'evaluation_semantic';
 		return $state->{'model'} if ($p->{'setting'} // '') eq 'evaluation_index_model';
+		return $state->{'request'} if ($p->{'setting'} // '') eq 'evaluation_index_request';
 		return undef;
 	};
 	*subs::semantic_index_path = sub { return '' };
@@ -122,8 +123,26 @@ my $tick_ok = &subs::evaluation_index_tick({ path => $tick_db });
 ok($tick_ok, 'the slow-loop tick builds the missing index');
 my $tick_status = &subs::evaluation_index_report({ path => $tick_db });
 is($tick_status->{'reports'}, 4, 'the tick indexed the reports');
-my $tick_again = &subs::evaluation_index_tick({ path => $tick_db });
-ok(!$tick_again, 'a second tick sees the index is current');
+my $tick_again;
+{
+	local *subs::evaluation_index_due = sub { return 0 };
+	$tick_again = &subs::evaluation_index_tick({ path => $tick_db });
+}
+ok(!$tick_again, 'a second tick with no request and no due work does nothing');
+$state->{'request'} = 9_999_999_999_999;
+{
+	local *subs::evaluation_index_due = sub { return 0 };
+	my $request_dir = tempdir(CLEANUP => 1);
+	my $request_ok = &subs::evaluation_index_tick({ path => "$request_dir/evaluation_index.db" });
+	ok($request_ok, 'a house request ticks even when the index is otherwise current');
+}
+my $requested_value;
+{
+	local *subs::setting_setter = sub { my ($p) = @_; $requested_value = $p->{'value'}; return 1 };
+	&subs::evaluation_index_request('test reason');
+}
+like($requested_value, qr/^\d+\|test reason$/, 'the post-run request names its reason');
+$state->{'request'} = '';
 my $arm_now = 1_800_000_000_000;
 my $arm_a = &subs::evaluation_index_arm('coffee', $arm_now);
 my $arm_b = &subs::evaluation_index_arm('coffee', $arm_now);

@@ -1,0 +1,20 @@
+[Unit]
+Description=JawnOS house
+Documentation=file:/home/jawn/jawnos/docs/hub-repair.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/jawnos
+Environment=HOME=%h
+ExecStart=/usr/bin/perl %h/jawnos/jawn
+Restart=on-failure
+RestartSec=15
+KillMode=control-group
+TimeoutStopSec=60
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

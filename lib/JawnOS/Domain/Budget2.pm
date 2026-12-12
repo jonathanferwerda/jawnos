@@ -1071,6 +1071,10 @@ sub evaluation_agent {
 		}
 		elsif (!$stored->{'duplicate'} && &subs::evaluation_index_enabled()) {
 			eval { &subs::evaluation_index_add($app, $report, $stored->{'uuid'}) };
+			# The local index is current; ask the other machines to refresh
+			# theirs, and fill this one now if the add left it incomplete.
+			eval { &subs::evaluation_index_request('evaluation run') };
+			eval { &subs::evaluation_index_tick() };
 		}
 	}
 	$restore_zone->() if $restore_zone;

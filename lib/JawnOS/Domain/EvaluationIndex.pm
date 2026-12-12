@@ -444,8 +444,15 @@ sub evaluation_index_tick {
 	my $path = $opts->{'path'} // &evaluation_index_path();
 	my $now = &rightNow();
 	my $last = eval { &cache_get({ app => '__president', context => 'evaluation_index_attempt', subcontext => 'tick' }) } || {};
-	return 0 if ref $last eq 'HASH' && ($last->{'at'} || 0) && ($now - $last->{'at'}) < $EVALUATION_INDEX_RETRY_MS;
-	return 0 unless &evaluation_index_due($opts);
+	# The cooldown is for a failed attempt; a successful build must not swallow a
+	# request that arrives a moment later.
+	return 0 if ref $last eq 'HASH' && !$last->{'ok'} && ($last->{'at'} || 0)
+		&& ($now - $last->{'at'}) < $EVALUATION_INDEX_RETRY_MS;
+	my $request = eval { &setting_grabber({ app => '__president', setting => 'evaluation_index_request', device => 'all' }) } || '';
+	my ($request_at) = $request =~ /^(\d+)/;
+	$request_at ||= 0;
+	my $requested = $request_at > (($last->{'request'} || 0) + 0);
+	return 0 unless $requested || &evaluation_index_due($opts);
 	my $dir = File::Basename::dirname($path);
 	File::Path::make_path($dir) unless -d $dir;
 	my $lock;
@@ -459,11 +466,26 @@ sub evaluation_index_tick {
 	my $ok = (ref $result eq 'HASH' && $result->{'ok'}) ? 1 : 0;
 	eval {
 		&cache_set({ app => '__president', context => 'evaluation_index_attempt', subcontext => 'tick', warranty => '1h' },
-			{ at => $now, ok => $ok, error => ($result->{'error'} // '') });
+			{ at => $now, ok => $ok, error => ($result->{'error'} // ''),
+		  request => ($ok ? $request_at : (($last->{'request'} || 0) + 0)) });
 		flock($lock, Fcntl::LOCK_UN());
 		close($lock);
 	};
 	return $ok;
+}
+
+# Ask every machine to refresh its own index after a report lands. The setting
+# is house-wide, so a peer that has the history synced but not the new report in
+# its vector file sees the request on its next tick.
+sub evaluation_index_request {
+	my ($reason) = @_;
+	my $now = &rightNow();
+	my $value = $now . '|' . (defined $reason && length $reason ? $reason : 'evaluation run');
+	eval {
+		&setting_setter({ app => '__president', setting => 'evaluation_index_request',
+			value => $value, device => 'all', timestamp => $now });
+	};
+	return $now;
 }
 
 1;

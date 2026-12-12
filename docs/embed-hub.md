@@ -352,6 +352,12 @@ Do not restart the JawnOS house to update the embed container. The two are
 independent; a house restart is only for app-source changes, through
 `scripts/restart.pl`.
 
+If the hub's JawnOS master is hung - `restart.pl --status` says no master while
+`./jawn` and `President.pl` are still running - run
+`ssh hub 'cd ~/jawnos && perl scripts/house_repair.pl'`. It stops the stale
+tree, installs and starts the user `jawnos.service`, and waits for the control
+socket. The full procedure is `docs/hub-repair.md`.
+
 If Docker ever stops starting inside the guest, check the Proxmox feature
 flags (`nesting=1,keyctl=1`), the cgroup controllers (`memory`, `pids`), and
 `overlay`. All three were present for this deployment.

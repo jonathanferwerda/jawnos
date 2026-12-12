@@ -111,7 +111,11 @@ The system prompt says these are precedent, not a template or a prediction. A
 failed lookup is no analogues, never a failed evaluation run.
 
 After a successful report is sealed, `evaluation_index_add` embeds just that
-report. A model change is a rebuild request, not a silent mix of vectors.
+report. A model change is a rebuild request, not a silent mix of vectors. The
+runner also writes `__president/evaluation_index_request` (house-wide) and
+runs the tick; every other machine sees the request on its next slow-loop pass
+and refreshes its own index. The request is a timestamp, so a machine that has
+already handled it does not build again.
 
 ## Deploying the fleet
 
