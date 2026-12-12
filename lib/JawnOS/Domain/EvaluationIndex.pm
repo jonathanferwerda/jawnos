@@ -25,6 +25,7 @@ no warnings 'experimental::signatures';
 no warnings 'experimental::args_array_with_signatures';
 
 use Digest::SHA qw(sha256_hex);
+use Encode qw(encode_utf8);
 use File::Basename ();
 use File::Path ();
 use JSON::PP ();
@@ -69,8 +70,10 @@ my $index_hash = sub {
 	my ($report, $text) = @_;
 	# The index only needs to know whether the embedded text changed; the report's
 	# own body hash covers the sealed JSON, which can differ without changing the
-	# text. One rule for build and add keeps an incremental row reusable.
-	return sha256_hex(defined $text ? $text : '');
+	# text. One rule for build and add keeps an incremental row reusable. The
+	# report text is a Perl character string; the digest wants UTF-8 bytes.
+	my $bytes = utf8::is_utf8($text) ? encode_utf8($text) : $text;
+	return sha256_hex(defined $bytes ? $bytes : '');
 };
 
 my $index_meta = sub {
@@ -292,7 +295,6 @@ sub evaluation_index_add {
 	my $text = $index_text->($report);
 	return { ok => 0, error => 'the report has no text' } unless length $text;
 	my $hash = $index_hash->($report, $text);
-	$hash = sha256_hex($text) unless length $hash;
 	my $old = $dbh->selectrow_hashref('select body_hash, model from report where uuid = ?', undef, $uuid) || {};
 	if (($old->{'body_hash'} // '') eq $hash && ($old->{'model'} // '') eq $model) {
 		$dbh->disconnect;

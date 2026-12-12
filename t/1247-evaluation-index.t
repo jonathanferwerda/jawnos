@@ -23,7 +23,7 @@ require JawnOS::Domain::EvaluationHistory;
 require JawnOS::Domain::Semantic;
 
 my @reports = (
-	{ uuid => 'u-coffee', app => 'coffee', timestamp => 1_000, body_hash => 'h-coffee', headline => 'Coffee pace', text => "Coffee pace\n\nThe morning cups climbed." },
+	{ uuid => 'u-coffee', app => 'coffee', timestamp => 1_000, body_hash => 'h-coffee', headline => 'Coffee pace', text => "Coffee pace\n\nThe morning cups climbed \x{2011}." },
 	{ uuid => 'u-sleep',  app => 'sleep',  timestamp => 2_000, body_hash => 'h-sleep',  headline => 'Sleep onset', text => "Sleep onset\n\nThe night moved later." },
 	{ uuid => 'u-water',  app => 'water',  timestamp => 3_000, body_hash => 'h-water',  headline => 'Water intake', text => "Water intake\n\nThe daily amount rose." },
 );
@@ -65,8 +65,14 @@ my ($fh, $dbfile) = tempfile('jawnos-evaluation-index-XXXXXX', TMPDIR => 1, UNLI
 close $fh;
 
 # --- build and query -------------------------------------------------------
-my $built = &subs::evaluation_index_build({ path => $dbfile, model => 'nomic-embed-text', batch => 2 });
+my @wide;
+my $built;
+{
+	local $SIG{__WARN__} = sub { push @wide, @_ };
+	$built = &subs::evaluation_index_build({ path => $dbfile, model => 'nomic-embed-text', batch => 2 });
+}
 ok($built->{'ok'}, 'the index builds');
+is(scalar(grep { /Wide character/ } @wide), 0, 'non-ASCII report text hashes without a wide-character warning');
 is($built->{'count'}, 3, 'three reports are indexed');
 is($built->{'embedded'}, 3, 'all three are embedded on the first build');
 is($built->{'dim'}, 4, 'the vector width is recorded');

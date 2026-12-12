@@ -508,7 +508,7 @@ sub evaluation_history_migrate {
 			foreach my $head ( @{$heads} ) {
 				next unless ref $head eq 'HASH' && defined $head->{'headline'} && length $head->{'headline'};
 				my $timestamp = $head->{'timestamp'} || $heads_row->{'timestamp'} || $now;
-				my $run = 'legacy-headline:' . $app . ':' . $timestamp . ':' . substr(sha256_hex($head->{'headline'}), 0, 12);
+				my $run = 'legacy-headline:' . $app . ':' . $timestamp . ':' . substr(sha256_hex(utf8::is_utf8($head->{'headline'}) ? encode_utf8($head->{'headline'}) : $head->{'headline'}), 0, 12);
 				next if $history_exists->($app, $run);
 				my $payload = {
 					schema => $EVALUATION_HISTORY_SCHEMA,
