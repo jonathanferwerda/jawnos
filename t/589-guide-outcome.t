@@ -15,6 +15,9 @@
 #           carries the outcome: a staged proposal names its staged id and confirm
 #           flag so the browser stops, a proved write carries its read-back, and a
 #           missed read-back appends the value it saw ("Observed: playing is 1").
+#           Both answer surfaces carry the short Rate this label beside the
+#           thumbs, and the verdict still lands on the two votes rather than the
+#           label.
 
 use strict;
 use warnings;
@@ -377,6 +380,24 @@ is($no_outcome->{'rendered'}->{'ok'}, 0, 'an empty outcome is refused by the rou
 	like($controller, qr/action_ok => \(defined \$verb_kind && \$verb_kind eq 'read'\) \? 1 : undef/,
 		'only a read verb is marked ok at insert time');
 	unlike($controller, qr/action_result_uuid => \(\$action && ref \$action/, 'the model no longer supplies the result');
+}
+
+# ---- the rate nudge -------------------------------------------------------
+# A short label beside the thumbs makes the feedback the ledger learns from
+# visible, on both surfaces, without turning the answer into a survey. The
+# verdict still lands on the two votes, not on the label.
+{
+	my $help = read_file(root() . '/public/js/manager/help.js');
+	like($help, qr/class="help_chat_rate"/, 'the Help answer carries a Rate this label');
+	like($help, qr/jawnosHelpTourText\('Rate this'\)/, 'the Help label is translated on demand');
+	like($help, qr/\.help_chat_vote'\)\.first\(\)\.attr\('verdict', 'good'\)/, 'the good verdict stays on the first vote');
+	like($help, qr/\.help_chat_vote'\)\.last\(\)\.attr\('verdict', 'bad'\)/, 'the bad verdict stays on the last vote');
+
+	my $assistant = read_file(root() . '/public/js/chunks/assistant.js');
+	like($assistant, qr/class="assistant_rate"/, 'the associate answer carries a Rate this label');
+	like($assistant, qr/jawnosT\('Rate this'\)/, 'the associate label is translated on demand');
+	like($assistant, qr/\.assistant_vote'\)\.first\(\)\.attr\('verdict', 'good'\)/, 'the associate good verdict stays on the first vote');
+	like($assistant, qr/\.assistant_vote'\)\.last\(\)\.attr\('verdict', 'bad'\)/, 'the associate bad verdict stays on the last vote');
 }
 
 done_testing();

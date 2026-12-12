@@ -250,10 +250,11 @@ function assistantGuideAnswer(panel, text, turn, question) {
 	if (!log.length) { return; }
 	var q = (question == null) ? '' : String(question);
 	var bar = $('<div class="assistant_thumbs" style="display:flex;gap:8px;justify-content:flex-start;margin:-2px 0 8px 4px;">'
-		+ '<span class="hover" style="cursor:var(--jawnos-cursor-pointer, pointer);opacity:.55;font-size:13px;" hint="This answer was good">👍</span>'
-		+ '<span class="hover" style="cursor:var(--jawnos-cursor-pointer, pointer);opacity:.55;font-size:13px;" hint="This answer was not good">👎</span></div>');
-	bar.find('span').first().attr('verdict', 'good');
-	bar.find('span').last().attr('verdict', 'bad');
+		+ '<span class="assistant_rate" style="opacity:.5;font-size:12px;align-self:center;">' + ((typeof jawnosT === 'function') ? jawnosT('Rate this') : 'Rate this') + '</span>'
+		+ '<span class="hover assistant_vote" style="cursor:var(--jawnos-cursor-pointer, pointer);opacity:.55;font-size:13px;" hint="This answer was good">👍</span>'
+		+ '<span class="hover assistant_vote" style="cursor:var(--jawnos-cursor-pointer, pointer);opacity:.55;font-size:13px;" hint="This answer was not good">👎</span></div>');
+	bar.find('.assistant_vote').first().attr('verdict', 'good');
+	bar.find('.assistant_vote').last().attr('verdict', 'bad');
 	bar.attr('data-turn', turn || '').attr('data-question', q).attr('data-answer', (text == null) ? '' : String(text));
 	log.append(bar);
 	log.scrollTop(log[0].scrollHeight);

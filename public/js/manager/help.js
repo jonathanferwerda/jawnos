@@ -340,10 +340,11 @@ function helpGuideAnswer(text, turn) {
 		if (jawnos_help_chat[i].role === 'user') { q = jawnos_help_chat[i].content; break; }
 	}
 	var bar = $('<div style="display:flex;gap:8px;justify-content:flex-start;margin:-2px 0 8px 4px;">'
-		+ '<span class="hover" style="cursor:var(--jawnos-cursor-pointer, pointer);opacity:.55;font-size:13px;" hint="This answer was good">👍</span>'
-		+ '<span class="hover" style="cursor:var(--jawnos-cursor-pointer, pointer);opacity:.55;font-size:13px;" hint="This answer was not good">👎</span></div>');
-	bar.find('span').first().attr('verdict', 'good');
-	bar.find('span').last().attr('verdict', 'bad');
+		+ '<span class="help_chat_rate" style="opacity:.5;font-size:12px;align-self:center;">' + jawnosHelpTourText('Rate this') + '</span>'
+		+ '<span class="hover help_chat_vote" style="cursor:var(--jawnos-cursor-pointer, pointer);opacity:.55;font-size:13px;" hint="This answer was good">👍</span>'
+		+ '<span class="hover help_chat_vote" style="cursor:var(--jawnos-cursor-pointer, pointer);opacity:.55;font-size:13px;" hint="This answer was not good">👎</span></div>');
+	bar.find('.help_chat_vote').first().attr('verdict', 'good');
+	bar.find('.help_chat_vote').last().attr('verdict', 'bad');
 	bar.attr('data-q', q).attr('data-a', text).attr('data-turn', turn || '');
 	log.append(bar);
 	log.scrollTop(log[0].scrollHeight);
