@@ -304,6 +304,44 @@ use Mojo::Collection;
 	is(scalar @{ &subs::clothesline_head_keep($head, 0, undef) }, 3, 'without a current wave the old rule stays');
 }
 
+# ------------------------------------------------------ the Night bedtime guard
+{
+	my $start = int(time()) * 1000 - 11 * 3600 * 1000;
+	my $now = $start + 11 * 3600 * 1000;
+	my @lt = localtime(int($start / 1000));
+	my $start_hour = $lt[2];
+	my $night = ($start_hour + 13) % 24;
+	local *subs::clock_zone_adopt = sub { return undef };
+	local *subs::clock_zone_house = sub { return 'UTC' };
+	local *subs::rightNow = sub { return $now };
+	my $daily = {
+		day => { start => $start },
+		running => { running_bed => 1 },
+		apps => {
+			sleep => { hour => $night },
+			bed => { hour => $night },
+			toothbrushing => { hour => $night },
+			dinner => { hour => ($start_hour + 9) % 24 },
+		},
+	};
+	is(&subs::clothesline_night_start($daily), $night, 'the Night start is the latest bedtime step');
+	my $early = &subs::clothesline_night_guard(
+		[ { app => 'dinner' }, { app => 'sleep' }, { app => 'bed' }, { app => 'toothbrushing' }, { app => 'running_bed' } ],
+		$daily, $now, {},
+	);
+	is_deeply([ map { $_->{'app'} } @{$early} ], [ 'dinner', 'running_bed' ], 'a bedtime step waits for the Night hour');
+	my $late = &subs::clothesline_night_guard(
+		[ { app => 'dinner' }, { app => 'sleep' }, { app => 'bed' } ],
+		$daily, $start + 15 * 3600 * 1000, {},
+	);
+	is_deeply([ map { $_->{'app'} } @{$late} ], [ 'dinner', 'sleep', 'bed' ], 'after the Night hour the bedtime steps stay');
+	my $included = &subs::clothesline_night_guard([ { app => 'sleep' } ], $daily, $now, { sleep => 'include' });
+	is_deeply([ map { $_->{'app'} } @{$included} ], [ 'sleep' ], 'an included bedtime step stays');
+	my $preview = { hour => 21, wave => { key => 'w8', label => 'Evening', hour => 19, apps => [ 'Sleep', 'Walk', 'Home', 'Kook' ] } };
+	is_deeply(&subs::clothesline_night_preview($preview, 23)->{'wave'}{'apps'}, [ 'Walk', 'Home', 'Kook' ], 'the 9pm preview drops the bedtime step');
+	is_deeply(&subs::clothesline_night_preview({ hour => 23, wave => { apps => [ 'Sleep' ] } }, 23)->{'wave'}{'apps'}, [ 'Sleep' ], 'at the Night hour the preview keeps it');
+}
+
 # --------------------------------------------------- the 9pm preview boundary
 {
 	my $waves = [

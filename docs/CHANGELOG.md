@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5479 - Clothesline: hold a bedtime step until the Night begins
 - v0.1.5478 - Fit the rest of the wardrobe to the J, and test every torso garment
 - v0.1.5477 - Clothesline: review the head at the current time, not only the 9pm preview
 - v0.1.5476 - stage: remember the handset's Remote for device
