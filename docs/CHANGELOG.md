@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5523 - let a batched symbol read pass whole: item cap 2400 to 6000 chars
 - v0.1.5521 - skip an identical hunk inside a multi-hunk patch instead of refusing it whole
 - v0.1.5519 - a patch with no path says what is missing, instead of "no such file"
 - v0.1.5517 - show the coding batching line: model calls for steps, in the summary

@@ -118,6 +118,17 @@ ok(!&subs::coding_child_allowed('agent'), 'a child may not start another child')
 	like($combined, qr/^\[1\/2\] read a\.pl\none\n/, 'the first batch answer is labelled with its ask');
 	like($combined, qr/\[2\/2\] grep needle\ntwo/, 'the second batch answer is labelled with its ask');
 
+	my $big = &subs::coding_batch_combine([
+		{ action => { action => 'read', path => 'big.js', symbol => 'bigFn' }, obs => ('x' x 3000) . 'TAILMARKER' },
+	]);
+	like($big, qr/TAILMARKER/, 'a whole-function batch item passes untrimmed (6000-char item cap)');
+	ok(index($big, 'batch item trimmed') < 0, 'and no trim marker rides along');
+
+	my $huge = &subs::coding_batch_combine([
+		map { { action => { action => 'read', path => "f$_.js" }, obs => 'y' x 6000 } } 1 .. 3,
+	]);
+	like($huge, qr/\[batch trimmed\]/, 'the whole batch observation stays capped');
+
 	like(&subs::coding_batch_bounce({ action => 'read', path => 'a.pl' }, 0, 0, 0),
 		qr/refused: that read can batch/, 'a parent single read bounces once');
 	is(&subs::coding_batch_bounce({ action => 'read', path => 'a.pl' }, 0, 1, 0), '',

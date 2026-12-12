@@ -126,12 +126,16 @@ our $coding_child_event_file_bytes = 200_000;
 # resend of the prompt and history) instead of one call per read. Bounded
 # like every other answer the loop hands back: at most this many actions,
 # each item trimmed to $coding_batch_item_chars, the whole observation to
-# $coding_batch_total_chars. Writes never batch: patch has its own
-# multi-hunk form, and run/test/say/done/agent stay single actions because
-# they act on the tree, the purse or the conversation itself.
+# $coding_batch_total_chars. The item cap has to pass a whole typical
+# function - probe-edit-3 gave up because batched symbol reads of the pin
+# helpers were cut at 2400 chars, before the pin-row text a patch needs
+# verbatim - so it sits at a full sub's worth, and the total still bounds
+# the turn. Writes never batch: patch has its own multi-hunk form, and
+# run/test/say/done/agent stay single actions because they act on the
+# tree, the purse or the conversation itself.
 our $coding_batch_max = 6;
-our $coding_batch_item_chars = 2400;
-our $coding_batch_total_chars = 8000;
+our $coding_batch_item_chars = 6000;
+our $coding_batch_total_chars = 14000;
 
 # The configured cap: Configure -> Plat -> Coding -> Subagents. A missing,
 # empty or non-numeric setting falls back to the same ten, zero turns
