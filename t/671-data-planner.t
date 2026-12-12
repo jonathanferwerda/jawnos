@@ -7,9 +7,10 @@
 #           catalogued table that carries a time column. It refuses a write, an
 #           unclear or tied entity, a question with no period or two periods,
 #           and a duration question whose rollup is absent. A steps question
-#           reads schema.sql's steps_daily view (an average of a day's summed
-#           readings, or a period's total) and is never planned when the view is
-#           absent. The act controller
+#           reads schema.sql's steps views (steps_daily per day and owning app,
+#           steps_daily_house per day for the whole house) for an average of a
+#           day's summed readings or a period's total, narrowing to the named
+#           activity's app, and is never planned when the view is absent. The act controller
 #           answers a confident plan with the `data` action and writes one
 #           surface act / path data turn; a low-confidence result still reaches
 #           the model.
@@ -70,6 +71,10 @@ my %CATALOG_TABLE = (
 	},
 	steps_daily => {
 		name => 'steps_daily',
+		columns => [ { name => 'day' }, { name => 'app' }, { name => 'steps' }, { name => 'readings' }, { name => 'last_ts' } ],
+	},
+	steps_daily_house => {
+		name => 'steps_daily_house',
 		columns => [ { name => 'day' }, { name => 'steps' }, { name => 'readings' }, { name => 'last_ts' } ],
 	},
 );
@@ -127,13 +132,15 @@ sub plan {
 	local *subs::data_catalog_table = sub {
 		my ($table) = @_;
 		return undef if !$DAILY_PRESENT && $table eq 'appointments_daily';
-		return undef if !$STEPS_PRESENT && $table eq 'steps_daily';
+		return undef if !$STEPS_PRESENT && ($table eq 'steps_daily' || $table eq 'steps_daily_house');
 		my $spec = $CATALOG_TABLE{$table} or return undef;
 		return $spec;
 	};
 	# The appointment layer's own membership and the Guide's name comparison,
-	# stubbed so the planner test does not read the live settings table.
-	local *subs::appointment_names = sub { { music => 1, programming => 1 } };
+	# stubbed so the planner test does not read the live settings table. `walk`
+	# is a real app here; there is deliberately no `run`, so an activity the
+	# house does not know refuses instead of becoming a whole-house read.
+	local *subs::appointment_names = sub { { music => 1, programming => 1, walk => 1 } };
 	local *subs::guide_aka_read = sub { { programming => [ 'code', 'prog' ] } };
 	local *subs::guide_aliases_read = sub { {} };
 	local *subs::guide_name_normalize = sub {
@@ -307,30 +314,33 @@ is(plan('how much time laundry this week'), undef,
 	$DAILY_PRESENT = 1;
 }
 
-# ---- a steps question reads the daily steps view ---------------------------
+# ---- a steps question reads the daily steps views --------------------------
 # The steps readings live inside appointments.measures (JSON), which no column
-# sum can total, so schema.sql's steps_daily view is the typed source: one row a
-# day. An average word asks the mean of a day's total; a period with a count word
-# asks that period's total.
+# sum can total, so schema.sql's views are the typed source: steps_daily is one
+# row per day and owning app, steps_daily_house is one row per day for the whole
+# house. An average word asks the mean of a day's total; a period with a count
+# word asks that period's total. A named activity narrows to the owning app.
 {
 	$STEPS_PRESENT = 1;
 	my $got = plan('how many steps on average do I record a day?');
 	ok($got, 'an average steps question gets a plan');
 	is($got->{'confidence'}, 0.9, 'the steps view is a clear source');
 	my $p = $got->{'plan'} || {};
-	is($p->{'table'}, 'steps_daily', 'the table is the steps view');
+	is($p->{'table'}, 'steps_daily_house', 'an unscoped mean reads the whole-house view');
 	is($p->{'metric'}, 'avg', 'an average asks the mean of a day');
 	is($p->{'column'}, 'steps', 'the column is steps');
 	ok(!$p->{'range'}, 'a question naming no period averages every recorded day');
+	ok(!$p->{'filters'}, 'no activity means no app filter');
 }
 {
-	my $got = plan('how many steps did I walk last week');
+	my $got = plan('how many steps did I record last week');
 	ok($got, 'a period steps count plans');
 	my $p = $got->{'plan'} || {};
-	is($p->{'table'}, 'steps_daily', 'it still reads the steps view');
+	is($p->{'table'}, 'steps_daily_house', 'an unscoped period total reads the whole-house view');
 	is($p->{'metric'}, 'sum', 'a period count asks the total');
 	is_deeply($p->{'range'}, { column => 'day', from => '2026-11-23', to => '2026-11-30' },
 		'last week is a day range, the same shape the duration rollup reads');
+	ok(!$p->{'filters'}, 'recording is not an activity');
 }
 {
 	my $got = plan('average steps per day this week');
@@ -339,11 +349,55 @@ is(plan('how much time laundry this week'), undef,
 	is($p->{'metric'}, 'avg', 'the average word wins over the period');
 	is_deeply($p->{'range'}, { column => 'day', from => '2026-11-30', to => '2026-12-06' },
 		'this week runs from Monday through today');
+	ok(!$p->{'filters'}, 'a day word is not an activity');
 }
+
+# ---- a named activity narrows to the app that owns the readings ------------
+{
+	my $got = plan('average steps for my walk');
+	ok($got, 'a possessive activity plans');
+	my $p = $got->{'plan'} || {};
+	is($p->{'table'}, 'steps_daily', 'an activity reads the per-app view');
+	is($p->{'metric'}, 'avg', 'it is still an average');
+	is_deeply($p->{'filters'}, [ { column => 'app', op => '=', value => 'walk' } ],
+		'the activity is the owning app filter');
+	ok(!$p->{'range'}, 'no period means every recorded day');
+}
+{
+	my $got = plan('how many steps on my walk last week');
+	ok($got, 'a possessive mid-sentence plans');
+	my $p = $got->{'plan'} || {};
+	is($p->{'table'}, 'steps_daily', 'it reads the per-app view');
+	is($p->{'metric'}, 'sum', 'the count word asks the period total');
+	is_deeply($p->{'filters'}, [ { column => 'app', op => '=', value => 'walk' } ],
+		'the activity filters the app');
+	is_deeply($p->{'range'}, { column => 'day', from => '2026-11-23', to => '2026-11-30' },
+		'with the period range');
+}
+{
+	my $got = plan('average steps walking this week');
+	ok($got, 'a locomotion word names the activity');
+	my $p = $got->{'plan'} || {};
+	is_deeply($p->{'filters'}, [ { column => 'app', op => '=', value => 'walk' } ],
+		'walking resolves to the walk app');
+}
+{
+	my $got = plan('how many steps did I walk last week');
+	ok($got, 'a walk verb plans as the walk activity');
+	my $p = $got->{'plan'} || {};
+	is($p->{'table'}, 'steps_daily', 'a named activity reads the per-app view');
+	is_deeply($p->{'filters'}, [ { column => 'app', op => '=', value => 'walk' } ],
+		'walk filters the app');
+	is($p->{'metric'}, 'sum', 'with the period total');
+}
+is(plan('average steps for my runs'), undef,
+	'an activity the house does not know is refused, not widened to the whole house');
 {
 	$STEPS_PRESENT = 0;
 	is(plan('how many steps on average do I record a day?'), undef,
 		'without the view the question is not planned into an invented table');
+	is(plan('average steps for my walk'), undef,
+		'without the view an activity question is not planned either');
 	$STEPS_PRESENT = 1;
 }
 is(plan('how many steps are in this process'), undef,

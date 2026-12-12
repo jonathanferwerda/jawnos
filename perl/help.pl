@@ -2973,20 +2973,79 @@ sub _data_plan_duration {
 	return \%plan;
 }
 
-# A steps question reads the `steps_daily` view (database/schema.sql): the health
+# The activity a steps question names, if any. A possessive ("my walk", "our
+# run", "the steps on my walk") or a way of moving ("walking", "running") names
+# an owner; the word is resolved through the appointment layer's own names, so a
+# guess never invents an app. Returns { app => <name> } when it resolves,
+# { app => undef } when the question clearly names an activity the house does
+# not know (the caller then refuses rather than reading the whole house), and
+# undef when the question is genuinely unscoped. `steps`, `day` and the period
+# words are not activities; `morning`/`evening` are not matched as gerunds
+# because only a small locomotion vocabulary is.
+sub _data_plan_steps_activity {
+	my ($text) = @_;
+	return undef unless defined $text && length $text;
+	my %skip = (%DATA_PLAN_STOP, %DATA_PLAN_ANALYTICAL);
+	$skip{$_} = 1 for qw(
+		step steps reading readings record recorded recording log logged entry
+		entries day days week weeks month months year years time date today yesterday
+	);
+	my %motion = map { $_ => 1 } qw(
+		walk walks walking walked run runs running ran jog jogs jogging jogged
+		hike hikes hiking hiked bike bikes biking biked cycle cycles cycling cycled
+		swim swims swimming swam
+	);
+	my @words;
+	# A possessive names the activity it belongs to. Stop and time words are
+	# skipped so "the steps" or "my day" do not become an unknown app. A bare
+	# "the" only counts before a locomotion word, so "the steps on the trail" is
+	# not mistaken for an unknown activity.
+	while ($text =~ /(?<![a-z0-9])(my|our|his|her|their|your|the)\s+([a-z][a-z0-9_-]{1,})(?![a-z0-9])/g) {
+		my ($determiner, $word) = ($1, $2);
+		next if $skip{$word};
+		next if $determiner eq 'the' && !$motion{$word};
+		push @words, $word;
+	}
+	# A locomotion verb names one without a possessive: "steps walking".
+	while ($text =~ /(?<![a-z0-9])([a-z][a-z0-9_-]{1,})(?![a-z0-9])/g) {
+		my $word = $1;
+		push @words, $word if $motion{$word};
+	}
+	return undef unless @words;
+	my %seen;
+	foreach my $word (@words) {
+		next if $seen{$word}++;
+		my $app = _data_plan_app_resolve_word($word);
+		return { app => $app } if defined $app && length $app;
+	}
+	return { app => undef };
+}
+
+# A steps question reads the steps views (database/schema.sql): the health
 # readings inside appointments.measures are JSON, so no column sum can total
 # them, while the view already sums one house-zone day per row. An average word
 # ("on average", "a day", "per day") asks for the mean of a day's total; a count
-# word asks for the period's total. The view is the catalog's spelling: without
-# it (an older install that has not run the migration) nothing is planned and the
-# model or the typed engine's own refusal takes the turn. `from`/`to` are the
-# period's bounds, or empty for a question that names no period.
+# word asks for the period's total. A named activity ("for my walk", "walking",
+# "my runs") narrows the read to the app that owns those readings; an activity
+# the house does not know is refused, never turned into a whole-house answer.
+# Without a named activity the whole-house daily total reads steps_daily_house,
+# so avg(steps) stays the mean of a day (steps_daily is per app, and averaging
+# its rows would average app-days). The views are the catalog's spelling:
+# without steps_daily (an older install that has not run the migration) nothing
+# is planned and the model or the typed engine's own refusal takes the turn.
+# `from`/`to` are the period's bounds, or empty for a question that names no
+# period.
 sub _data_plan_steps {
 	my ($text, $from, $to) = @_;
 	return undef unless defined $text && length $text;
 	return undef unless $text =~ /(?<![a-z0-9])steps?(?![a-z0-9])/;
 	my $cols = _data_plan_columns('steps_daily');
 	return undef unless $cols->{'day'} && $cols->{'steps'};
+	my $activity = _data_plan_steps_activity($text);
+	# An activity the house does not know is not guessed into a filter and not
+	# widened to the whole house: the model takes the turn and can name the apps.
+	return undef if $activity && !defined $activity->{'app'};
+	return undef if $activity && !$cols->{'app'};
 	my $average = $text =~ /(?<![a-z0-9])(?:average|avg|mean)(?:d|s)?(?![a-z0-9])/
 		|| $text =~ /(?<![a-z0-9])(?:a|per|each|every)\s+day(?![a-z0-9])/
 		|| $text =~ /(?<![a-z0-9])daily(?![a-z0-9])/;
@@ -2999,11 +3058,20 @@ sub _data_plan_steps {
 	# recorded day.
 	return undef if $metric eq 'sum'
 		&& !(defined $from && defined $to && length "$from" && length "$to");
+	# An unscoped read prefers the whole-house view; an older install that has
+	# only the pre-owner view still reads that (it was already whole-house).
+	my $table = 'steps_daily';
+	if (!$activity) {
+		my $house = _data_plan_columns('steps_daily_house');
+		$table = 'steps_daily_house' if $house->{'day'} && $house->{'steps'};
+	}
 	my %plan = (
-		table  => 'steps_daily',
+		table  => $table,
 		metric => $metric,
 		column => 'steps',
 	);
+	$plan{'filters'} = [ { column => 'app', op => '=', value => $activity->{'app'} } ]
+		if $activity;
 	# The view's day column is a date, not an instant: a running period's exact
 	# millisecond bounds become the house-zone date they fall on, as the daily
 	# duration read does.

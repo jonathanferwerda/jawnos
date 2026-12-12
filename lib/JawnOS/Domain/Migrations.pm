@@ -748,12 +748,21 @@ sub update_database($data) {
 			last_ts VARCHAR(25)
 		)',
 		'create unique index if not exists idx1_appointments_daily on appointments_daily (day, app, type)',
-		# The steps view (database/schema.sql, DataCatalog/DataQuery): the daily
+		# The steps views (database/schema.sql, DataCatalog/DataQuery): the daily
 		# sum of the steps a health reading logs in appointments.measures. A view,
-		# not a table, so nothing is refreshed or synced; the same statement lives
-		# in database/schema.sql and t/1253 answers a steps question through it.
-		q{create view if not exists steps_daily AS
+		# not a table, so nothing is refreshed or synced; the same statements live
+		# in database/schema.sql and t/1253 answers a steps question through them.
+		# steps_daily now carries the owning `app`, so an existing database's old
+		# day-only view must be dropped first: `create view if not exists` would
+		# otherwise keep the old shape. A view holds no rows, so the drop loses no
+		# data. steps_daily_house keeps the whole-house daily total that the
+		# unscoped mean reads; it is dropped before its source so the pair is
+		# recreated in dependency order.
+		'drop view if exists steps_daily_house',
+		'drop view if exists steps_daily',
+		q{create view steps_daily AS
 SELECT date(cast(coalesce(json_extract(j.value, '$.timestamp'), json_extract(j.value, '$.ts'), a.timestamp) as integer) / 1000, 'unixepoch', 'localtime') AS day,
+	a.app AS app,
 	sum(cast(json_extract(j.value, '$.steps') as integer)) AS steps,
 	count(*) AS readings,
 	max(cast(coalesce(json_extract(j.value, '$.timestamp'), json_extract(j.value, '$.ts'), a.timestamp) as integer)) AS last_ts
@@ -761,6 +770,13 @@ FROM appointments a, json_each(a.measures) j
 WHERE a.measures is not null and length(a.measures) > 2 and json_valid(a.measures)
 	and cast(coalesce(json_extract(j.value, '$.timestamp'), json_extract(j.value, '$.ts'), a.timestamp) as integer) between 946684800000 and 4102444800000
 	and json_extract(j.value, '$.steps') is not null
+GROUP BY day, app},
+		q{create view steps_daily_house AS
+SELECT day,
+	sum(steps) AS steps,
+	sum(readings) AS readings,
+	max(last_ts) AS last_ts
+FROM steps_daily
 GROUP BY day},
 		# The time-of-day rollup (lib/JawnOS/Domain/Rollup.pm): one row per app and
 		# kind (all/weekday/weekend), the rounded local start minute over the

@@ -418,18 +418,24 @@ CREATE TABLE IF NOT EXISTS appointments_daily (
 	last_ts VARCHAR(25)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx1_appointments_daily on appointments_daily (day, app, type);
--- The steps view answers "how many steps on average do I record a day" from the
--- health readings an app logs in appointments.measures (a JSON list; a reading
--- carries steps and its own timestamp or ts, falling back to the row's
--- timestamp). appointments_daily cannot sum a measure, and the typed engine
--- cannot sum JSON, so this view is the typed source: one row per house-zone day,
--- the summed readings and how many contributed. It is a view, not a table, so
--- there is nothing to refresh or sync, and its day is the same local day the
--- rollup's $ROW_DAY uses. Implausible instants (before 2000 or after 2100) are
--- left out so one bad row cannot skew the mean; a row whose measures is not
--- JSON is skipped by json_valid, never parsed.
-CREATE VIEW IF NOT EXISTS steps_daily AS
+-- The steps view answers "how many steps did I record" from the health readings
+-- an app logs in appointments.measures (a JSON list; a reading carries steps and
+-- its own timestamp or ts, falling back to the row's timestamp).
+-- appointments_daily cannot sum a measure, and the typed engine cannot sum JSON,
+-- so this view is the typed source: one row per house-zone day and owning app,
+-- the summed readings and how many contributed. `app` is the row's own app, the
+-- only owner the readings carry: the live rows spell it `jon_ferwerda`/`me`,
+-- while `pos` is the app's type (person/idea) rather than an activity and there
+-- is no `title` column. It is a view, not a table, so there is nothing to
+-- refresh or sync, and its day is the same local day the rollup's $ROW_DAY uses.
+-- Implausible instants (before 2000 or after 2100) are left out so one bad row
+-- cannot skew the mean; a row whose measures is not JSON is skipped by
+-- json_valid, never parsed. The old definition grouped by day alone, so it is
+-- dropped and recreated rather than left in place by `if not exists`.
+DROP VIEW IF EXISTS steps_daily;
+CREATE VIEW steps_daily AS
 SELECT date(cast(coalesce(json_extract(j.value, '$.timestamp'), json_extract(j.value, '$.ts'), a.timestamp) as integer) / 1000, 'unixepoch', 'localtime') AS day,
+	a.app AS app,
 	sum(cast(json_extract(j.value, '$.steps') as integer)) AS steps,
 	count(*) AS readings,
 	max(cast(coalesce(json_extract(j.value, '$.timestamp'), json_extract(j.value, '$.ts'), a.timestamp) as integer)) AS last_ts
@@ -437,6 +443,19 @@ FROM appointments a, json_each(a.measures) j
 WHERE a.measures is not null and length(a.measures) > 2 and json_valid(a.measures)
 	and cast(coalesce(json_extract(j.value, '$.timestamp'), json_extract(j.value, '$.ts'), a.timestamp) as integer) between 946684800000 and 4102444800000
 	and json_extract(j.value, '$.steps') is not null
+GROUP BY day, app;
+-- The whole-house steps view answers "how many steps on average do I record a
+-- day": one row per house-zone day, summing every app's readings, so avg(steps)
+-- is the mean daily total. steps_daily is per app, and averaging its rows would
+-- average app-days rather than days; this view is what keeps the unscoped mean
+-- exact. It reads the per-app view so both share one set of JSON guards.
+DROP VIEW IF EXISTS steps_daily_house;
+CREATE VIEW steps_daily_house AS
+SELECT day,
+	sum(steps) AS steps,
+	sum(readings) AS readings,
+	max(last_ts) AS last_ts
+FROM steps_daily
 GROUP BY day;
 -- The time-of-day rollup answers "what time do I usually start dinner/lunch":
 -- one row per app and kind, where kind is all, weekday or weekend. avg_start_min

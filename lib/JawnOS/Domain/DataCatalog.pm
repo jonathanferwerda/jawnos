@@ -10,7 +10,8 @@ package subs;
 # the set read from sqlite_master; only that verified spelling reaches a PRAGMA.
 # A view is catalogued beside the tables because the typed read engine may read
 # one: `steps_daily` (database/schema.sql) is the daily sum of the steps logged
-# inside appointments.measures, which no column sum can express.
+# inside appointments.measures per owning app, and `steps_daily_house` is the
+# whole-house daily total; no column sum can express either.
 #
 # PRAGMA metadata is cheap - no table scan - and is cached per table for the life
 # of the process. The live schema is the source of truth: `database/schema.sql`
@@ -58,7 +59,7 @@ my %DATA_CATALOG_SYNONYM = (
 	measure      => [qw(appointments warehouse model option subcategory)],
 	weight       => [qw(appointments warehouse)],
 	walk         => [qw(appointments continent)],
-	steps        => [qw(steps_daily appointments usage_sessions)],
+	steps        => [qw(steps_daily steps_daily_house appointments usage_sessions)],
 	sleep        => [qw(appointments)],
 	note         => [qw(notes mailbox)],
 	task         => [qw(appointments notes)],
