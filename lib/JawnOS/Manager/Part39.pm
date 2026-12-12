@@ -29,7 +29,9 @@ sub pen_thread_rows($c, $uuid) {
 		'select * from pen_messages where timestamp < ? and contact = ? and conversation_uuid = ? order by timestamp desc LIMIT 30',
 		&subs::rightNow(), 'pen', $conversation_uuid,
 	);
-	my $mails = $q ? $q->hashes : [];
+	# db_fresh hands back a result object on a store read and an arrayref on a
+	# fresh/fixture read; the mailbox renderer makes the same distinction.
+	my $mails = ref($q) eq 'ARRAY' ? $q : ($q ? $q->hashes : []);
 	# the old solo rows with no conversation were the Pen's before rooms
 	eval { &subs::db_query('delete from pen_messages where contact = ? and conversation_uuid is null', 'pen') };
 	foreach my $m ( @{$mails} ) {

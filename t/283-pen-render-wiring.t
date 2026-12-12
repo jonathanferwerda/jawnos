@@ -24,6 +24,7 @@ like($pen,  qr/\$config->\{\$device\}/, 'the Pen panel reads the device from the
 like($part, qr/\bdevice\s*=>\s*\$device\b/, 'pen_checker hands the panel its device');
 like($part, qr/config\s*=>\s*&subs::config_reader\(\)/, 'and its config');
 like($part, qr/from pen_messages/, 'and reads the Pen message table');
+like($part, qr/ref\(\$q\) eq 'ARRAY' \? \$q : \(\$q \? \$q->hashes/, 'and accepts both a store result and a fresh arrayref');
 like($pen,  qr/include\s+'pen\/conversation'/, 'the Pen conversation is its own include');
 like(read_file("$root/templates/pen/conversation.html.ep"), qr/stash\(\x27chat_ui\x27 => 0\)/, 'and sets the chat_ui flag the message pill reads');
 
