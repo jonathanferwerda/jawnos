@@ -53,12 +53,13 @@ function timelinePrinter(appts,sort,offset) {
 	var bandHeight = 28;
 	// the occurrence mark is the same one the other printers draw: the app's
 	// colour in a disc with an ink edge. The pseudonym's icon sits in its
-	// middle and is measured: a plated set fills the dot - its plate's own
-	// circle reaches the edge and the clip rounds its square corners away -
-	// while the bare outline glyph is fitted inside it, so a square lands
-	// corner-to-corner instead of having its corners clipped and a narrow one
-	// is not left small. The edge is the Misc Button Border width, the one the
-	// clothesline and every pressed control wear, so the clip follows it too.
+	// middle and is measured: a plated set fills the dot flush against the edge
+	// - its plate's own circle reaches the edge and the clip rounds its square
+	// corners away - while the bare outline glyph is fitted inside it, so a
+	// square lands corner-to-corner instead of having its corners clipped and a
+	// narrow one is not left small. The edge is the Misc Button Border width,
+	// the one the clothesline and every pressed control wear, so the clip
+	// follows it too.
 	var dotRadius = 19;
 	var dotRing = (typeof jawnosButtonBorderWidth == 'function') ? jawnosButtonBorderWidth() : 2;
 	var dotHalo = 8;   // the theme's halo behind it, when the theme has one
@@ -402,17 +403,14 @@ function pseudoGenerator(appts,type,x,y,size,roundRadius) {
 				ctx.clip();
 			}
 			if (roundRadius && icon.ink) {
-				var fit = roundRadius - 0.5;
-				var radius = icon.ink.maxr;
-				if (iconPlated(src)) {
-					// a plate is meant to fill the dot: scale so the plate's own
-					// circle reaches the dot's, which leaves its square corners
-					// outside for the clip to round away.
-					radius = icon.ink.inr;
-				}
-				// a bare glyph fits instead: its furthest point meets the dot,
-				// so a square lands corner-to-corner and nothing is cut. Half a
-				// pixel of gap keeps the edge's antialiasing off the ink.
+				var plated = iconPlated(src);
+				// a plate fills the dot flush against the ink edge - its own
+				// circle reaches the edge and the clip rounds its square corners
+				// away. A bare glyph fits instead, its furthest point just
+				// inside the edge, so a square lands corner-to-corner and nothing
+				// is cut; half a pixel of gap keeps the edge off the ink.
+				var fit = plated ? roundRadius : roundRadius - 0.5;
+				var radius = plated ? icon.ink.inr : icon.ink.maxr;
 				var scale = radius > 0 ? fit / radius : (roundRadius * 2) / Math.max(icon.ink.w, icon.ink.h);
 				var w = icon.ink.w * scale;
 				var h = icon.ink.h * scale;

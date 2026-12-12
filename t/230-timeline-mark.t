@@ -63,12 +63,12 @@ like($src, qr/var inr = probe;.*?if \(r < inr\) \{ inr = r; \}/s,
 like($src, qr/ctx\.drawImage\(icon\.img, icon\.ink\.x, icon\.ink\.y, icon\.ink\.w, icon\.ink\.h,/,
 	'the drawn ink is cropped to those bounds');
 
-# the set's shape picks the extent: a plated set fills to its nearest edge, a
-# bare glyph is fitted by its furthest point
+# the set's shape picks the extent: a plate fills flush to the edge, a bare
+# glyph is fitted half a pixel inside it
 like($src, qr/function iconPlated\(src\).*?m\[1\]\.indexOf\('outline'\) !== 0/s,
 	'a set is read as plated unless it is outline');
-like($src, qr/var radius = icon\.ink\.maxr;.*?if \(iconPlated\(src\)\) \{.*?radius = icon\.ink\.inr;.*?var scale = radius > 0 \? fit \/ radius :/s,
-	'a plate fills the dot and a bare glyph fits inside it');
+like($src, qr/var plated = iconPlated\(src\);.*?var fit = plated \? roundRadius : roundRadius - 0\.5;.*?var radius = plated \? icon\.ink\.inr : icon\.ink\.maxr;.*?var scale = radius > 0 \? fit \/ radius :/s,
+	'a plate fills flush to the dot and a bare glyph fits inside it');
 like($src, qr/ctx\.arc\(x \+ \(size \/ 2\), y \+ \(size \/ 2\), roundRadius, 0, \(Math\.PI \* 2\)\);\s*\n\s*ctx\.clip\(\);/,
 	'the ink is clipped to the round radius before it is drawn');
 like($src, qr/ctx\.restore\(\);\s*\n\s*\/\/ the pseudonym's own icon.*?pseudoGenerator\(appts,l\['type'\], x - \(dotIcon \/ 2\).*?dotIconClip\)/s,
