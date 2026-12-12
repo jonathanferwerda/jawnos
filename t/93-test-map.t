@@ -294,6 +294,34 @@ subtest 'gate mode pins an unmapped path instead of running everything' => sub {
 	like($out, qr/"unmapped":\["\Q$vendor\E"\]/, 'and the path is still named');
 };
 
+subtest 'a t/lib JS fixture scopes to its test, the shared Perl harness does not' => sub {
+	# Built at runtime: a literal here would be found in this test's own body
+	# and claim itself for the wrong reason.
+	my $mail_ws = join('/', 't', 'lib', 'mail_ws' . '_backoff.js');
+	my ($out, $rc) = run_tests_for('--files', $mail_ws, '--json');
+	is($rc, 0, 'the picker runs');
+	unlike($out, qr/"full":1/, 'a JS fixture does not force the full suite');
+	like($out, qr/"t\/50-mail-ws-backoff\.t"/,
+		'it selects the one test that loads it (by its $FindBin::Bin/lib idiom)');
+
+	my $console = join('/', 't', 'lib', 'console_router' . '_matrix.js');
+	($out, $rc) = run_tests_for('--files', $console, '--json');
+	is($rc, 0, 'the picker runs');
+	unlike($out, qr/"full":1/, 'a header-claimed JS fixture does not force the full suite');
+	like($out, qr/"t\/185-console-router\.t"/, 'and selects the test that declares it');
+
+	($out, $rc) = run_tests_for('--files', 't/lib/JawnOSTest.pm', '--json');
+	is($rc, 0, 'the picker runs');
+	like($out, qr/"full":1/,
+		'the shared Perl harness still forces the full suite (591 tests use it unnamed)');
+
+	my $ghost = join('/', 't', 'lib', 'ghost-fixture' . '.js');
+	($out, $rc) = run_tests_for('--files', $ghost, '--gate', '--json');
+	is($rc, 0, 'the picker runs');
+	unlike($out, qr/"full":1/,
+		'an unclaimed JS fixture is a gate pin, not the full suite');
+};
+
 subtest 'release mode narrows like the gate but keeps audits and nightly' => sub {
 	my ($out, $rc) = run_tests_for('--files', 'lib/JawnOS/Domain/Loader.pm', '--release', '--json');
 	is($rc, 0, 'the picker runs');

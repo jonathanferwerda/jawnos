@@ -193,6 +193,14 @@ sub tests_for_path {
 			if ($path =~ $re) { $claimed = 1; last }
 		}
 		$claimed = 1 if !$claimed && index($body{$test}, $path) >= 0;
+		# A t/lib JS fixture is loaded by its one test as
+		# "$FindBin::Bin/lib/<name>.js", which never spells the repo-relative
+		# t/lib/... the exact match above looks for - claim that idiom too.
+		# Scoped to t/lib JS fixtures, whose basenames are distinctive, so a
+		# stray "lib/<name>" mention is a load of that fixture, not a collision.
+		if (!$claimed && $path =~ m{^t/lib/([^/]+\.js)$}) {
+			$claimed = 1 if index($body{$test}, "lib/$1") >= 0;
+		}
 		push @hit, $test if $claimed;
 	}
 	return @hit;
@@ -323,9 +331,16 @@ my @every = sort keys %globs;
 # --- map the change ----------------------------------------------------------
 
 # A change under t/lib is in every test's process; no header can scope it.
+# That is true of the shared Perl harness (t/lib/*.pm: 591 tests `use
+# JawnOSTest` and 434 use RepoSource, none of them naming the path, so no
+# header or body tier can enumerate their users) - those stay full-suite.
+# A standalone JS fixture is different: exactly one test loads it, by header
+# claim or by the "$FindBin::Bin/lib/<name>.js" idiom tests_for_path claims,
+# so it scopes like any other claimed file. Unclaimed, it still fails safe
+# below (full suite, or the gate's t/00-load.t pin in --gate mode).
 sub forces_full_suite {
 	my $path = shift;
-	return 1 if $path =~ m{^t/lib/};
+	return 1 if $path =~ m{^t/lib/} && $path !~ /\.js$/;
 	return 0;
 }
 
