@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Sent.pm lib/JawnOS/Domain/People.pm lib/JawnOS/Domain/Crest.pm lib/JawnOS/Controller/mail_ws.pm lib/JawnOS/Controller/manager_pen.pm lib/JawnOS/Routes/manager_pen.pm lib/JawnOS/Manager/Part39.pm lib/JawnOS/Manager/Part25.pm perl/jobs.pl templates/pen/sections.html.ep templates/pen/sidebar.html.ep templates/pen/conversation.html.ep templates/apps/pen.html.ep public/js/manager/pen.js public/js/manager/windows.js perl/help/topics_apps.pl
+# tests-for: lib/JawnOS/Domain/Sent.pm lib/JawnOS/Domain/People.pm lib/JawnOS/Domain/Crest.pm lib/JawnOS/Controller/mail_ws.pm lib/JawnOS/Controller/manager_pen.pm lib/JawnOS/Routes/manager_pen.pm lib/JawnOS/Manager/Part39.pm lib/JawnOS/Manager/Part30.pm lib/JawnOS/Manager/Part25.pm perl/jobs.pl templates/pen/sections.html.ep templates/pen/sidebar.html.ep templates/pen/conversation.html.ep templates/apps/pen.html.ep public/js/manager/pen.js database/schema.sql public/js/manager/windows.js perl/help/topics_apps.pl
 # covers:    Pen rooms. A conversation's participants (cast characters with
 #           their own model, system notes and media kinds) normalise to one
 #           shape; @Name/@all/plain addressing schedules a bounded round; a
@@ -678,6 +678,7 @@ my $room = $conversations->{'room-a'};
 		'through the field apply');
 	like($sent_pen, qr/\.pen_room_lock/, 'and holds a per-machine lock across the read, merge and write');
 	like($sent_pen, qr/flock\(\$lock, LOCK_EX\)/, 'so two windows cannot lose each other\'s field to a stale blob');
+	like($sent_pen, qr/from pen_messages/, 'the thread, memory and stop check read Pen\'s own rows');
 	like(read_file("$root/public/js/manager/windows.js"), qr/v\.setAttribute\('timestamp', response_timestamp\)/,
 		'and a landed refresh advances its window stamp so a stale in-flight render cannot overwrite it');
 	like(read_file("$root/public/js/manager/pen.js"), qr/pen_custom_on'\)\.prop\('checked', true\)/,
@@ -726,6 +727,7 @@ my $room = $conversations->{'room-a'};
 	my $ws = read_file("$root/lib/JawnOS/Controller/mail_ws.pm");
 	like($ws, qr/pen_room_schedule/, 'the websocket path schedules the round');
 	like($ws, qr/pen_room_run/, 'and hands the round to the shared runner');
+	like($ws, qr/from pen_messages/, 'and catches a Pen window up from its own table');
 	my $sent_src = read_file("$root/lib/JawnOS/Domain/Sent.pm");
 	like($sent_src, qr/pen_stop_/, 'the runner reads the Stop stamp between speakers');
 	like($sent_src, qr/pen_active_/, 'stamping the conversation while a round runs');
@@ -742,6 +744,7 @@ my $room = $conversations->{'room-a'};
 	like($stop_ctl, qr/sub action_33101/, 'the sidebar action exists');
 	like($stop_ctl, qr/render_to_string\(\s*template => 'pen\/sections'/, 'and renders only the editor partial');
 	like($stop_ctl, qr/sub action_33103/, 'the field action exists');
+	like($stop_ctl, qr/db_delete\('pen_messages'/, 'a delete removes the conversation from Pen\'s own table');
 	like($sent_pen, qr/sub pen_room_merge_ops/, 'Pen stores its own conversation, not the mailbox blob');
 	like(read_file("$root/lib/JawnOS/Manager/Part39.pm"), qr/sub pen_sidebar_models/, 'and gathers the catalogue for the sidebar, not the window');
 
@@ -768,6 +771,11 @@ my $room = $conversations->{'room-a'};
 	my $composer = read_file("$root/templates/mail/conversation.html.ep");
 	like($composer, qr/pen_stop_button/, 'the composer carries the Stop button');
 
+	my $schema = read_file("$root/database/schema.sql");
+	like($schema, qr/CREATE TABLE "pen_messages"/, 'Pen has its own message table');
+	my $bootstrap = read_file("$root/lib/JawnOS/Manager/Part30.pm");
+	like($bootstrap, qr/create table if not exists pen_messages/, 'an existing house gains it on the next start');
+	like($bootstrap, qr/insert or ignore into pen_messages/, 'and the old mailbox rows move over once');
 	my $help = read_file("$root/perl/help/topics_apps.pl");
 	like($help, qr/\@all/, 'the Pen help topic teaches the room addressing');
 }

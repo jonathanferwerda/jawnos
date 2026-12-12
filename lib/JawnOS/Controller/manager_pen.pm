@@ -98,7 +98,7 @@ sub action_33105 {
 	return $c->render(json => { ok => 0, error => 'No conversation named.' })
 		unless $uuid =~ /\A[A-Za-z0-9_-]{1,80}\z/;
 	$next = '' unless $next =~ /\A[A-Za-z0-9_-]{1,80}\z/;
-	&subs::db_delete('mailbox', { conversation_uuid => $uuid });
+	&subs::db_delete('pen_messages', { conversation_uuid => $uuid });
 	&subs::pen_room_merge_ops([ { uuid => $uuid, ops => [ { scope => 'delete_conversation' } ] } ]);
 	&subs::pen_setting_set('chatbot_conversation', $next);
 	$c->render(json => { ok => 1, conversation_uuid => $next });

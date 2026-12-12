@@ -901,7 +901,7 @@ sub action_27643 {
 	foreach my $m ( @msgs ) {
 		my $body = &subs::html_text($m->{'content'});
 		$body =~ s/\n/<br>/g;
-		&subs::db_insert('mailbox', {
+		&subs::db_insert('pen_messages', {
 			uuid => &subs::random_string_creator(25),
 			timestamp => $base + (++$seq) * 1000,
 			server_time => $now,

@@ -82,6 +82,15 @@ CREATE TABLE "mailbox" (
 			manager_file VARCHAR(500),
 			status VARCHAR(25)
 		, project VARCHAR(255), club VARCHAR(255), team VARCHAR(255), community VARCHAR(255), contact VARCHAR(255), account VARCHAR(255), person VARCHAR(255), institution VARCHAR(255), government VARCHAR(255), corporation VARCHAR(255), place VARCHAR(255), vendor VARCHAR(255), event VARCHAR(255), ost VARCHAR(25), phone VARCHAR(25), email VARCHAR(255), subject VARCHAR(1000), attachments LONGTEXT, from_email VARCHAR(255), file LONGTEXT, sender VARCHAR(25), email_server VARCHAR(255), conversation_uuid VARCHAR(255), cc VARCHAR(1000), bcc VARCHAR(1000), seen VARCHAR(10), starred VARCHAR(10), thread VARCHAR(255), message_id VARCHAR(255), in_reply_to VARCHAR(255), thread_refs LONGTEXT);
+CREATE TABLE "pen_messages" (
+			uuid VARCHAR(255) unique,
+			timestamp VARCHAR(255),
+			server_time VARCHAR(255),
+			body LONGTEXT,
+			app VARCHAR(2000),
+			manager_file VARCHAR(500),
+			status VARCHAR(25)
+		, contact VARCHAR(255), person VARCHAR(255), ost VARCHAR(25), subject VARCHAR(1000), attachments LONGTEXT, conversation_uuid VARCHAR(255), cc VARCHAR(1000), seen VARCHAR(10), starred VARCHAR(10));
 CREATE TABLE "model" (
 			app VARCHAR(500),
 			name VARCHAR(500),
@@ -541,6 +550,8 @@ CREATE TRIGGER IF NOT EXISTS notes_fts_au AFTER UPDATE ON notes BEGIN INSERT INT
 CREATE INDEX idx1_backups on backups (signatorial,recipient);
 CREATE INDEX idx1_mailbox on mailbox (contact);
 CREATE INDEX idx2_mailbox on mailbox (community,club,team,project,account,person);
+CREATE INDEX idx1_pen_messages on pen_messages (conversation_uuid);
+CREATE INDEX idx2_pen_messages on pen_messages (contact, timestamp);
 CREATE INDEX idx2_backups on backups (recipient,signatorial);
 CREATE INDEX idx3_backups on backups (recipient,signatorial,ost,reason);
 CREATE INDEX idx4_backups on backups (recipient,signatorial,reason);

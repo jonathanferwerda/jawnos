@@ -143,8 +143,10 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       window; a failed thread read is the one fallback to a full render.
       Pen is its own app now: its routes (window, sidebar, thread, field,
       select, delete, ask, stop) live in `Controller/manager_pen.pm`, its
-      templates under `templates/pen/`, and its conversation store under app
-      `pen` (seeded once from the old `mail` rows, room memory included). The
+      templates under `templates/pen/`, its conversation store under app
+      `pen` (seeded once from the old `mail` rows, room memory included) and
+      its message rows in `pen_messages` (created on an existing house's next
+      start, with the old mailbox Pen rows copied and then cleared). The
       shared assistant role - model, fallback and solo notes - stays in
       `mail`, where Configure -> Plat writes it, and the message pill remains
       the shared `mail/message` partial.

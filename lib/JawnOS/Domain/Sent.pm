@@ -405,7 +405,7 @@ my $_pen_memory_recall = sub {
 	$exclude ||= {};
 	my $rows = eval {
 		&subs::db_query(
-			'select uuid, body, manager_file, timestamp from mailbox '
+			'select uuid, body, manager_file, timestamp from pen_messages '
 			. 'where contact = ? and conversation_uuid = ? '
 			. 'order by cast(timestamp as integer) desc, rowid desc limit ' . $PEN_MEMORY_ARCHIVE_SCAN,
 			'pen', $conversation,
@@ -1266,7 +1266,7 @@ sub pen_message {
 	unless (($data->{'type'} // '') eq 'assistant') {
 		my $rows = eval {
 			&subs::db_query(
-				'select uuid, body, manager_file, timestamp from mailbox '
+				'select uuid, body, manager_file, timestamp from pen_messages '
 				. 'where contact = ? and conversation_uuid = ? '
 				. 'order by cast(timestamp as integer) desc, rowid desc limit ' . ($PEN_MEMORY_RECENT + 2),
 				'pen', $conversation_uuid,
@@ -1343,7 +1343,7 @@ sub pen_message {
 			grep { ref $_ eq 'HASH' } @{ (ref $data->{'pen_participants'} eq 'ARRAY') ? $data->{'pen_participants'} : [] };
 		my $rows = eval {
 			&subs::db_query(
-				'select uuid, body, manager_file, person, attachments, timestamp from mailbox '
+				'select uuid, body, manager_file, person, attachments, timestamp from pen_messages '
 				. 'where contact = ? and conversation_uuid = ? '
 				. 'order by cast(timestamp as integer) desc, rowid desc limit 24',
 				'pen', $conversation_uuid,
@@ -1874,7 +1874,7 @@ sub pen_room_run {
 		}
 		my $newer = eval {
 			&subs::db_query(
-				'select uuid from mailbox where contact = ? and conversation_uuid = ? and status = ? and cast(timestamp as integer) > ? order by cast(timestamp as integer) desc limit 1',
+				'select uuid from pen_messages where contact = ? and conversation_uuid = ? and status = ? and cast(timestamp as integer) > ? order by cast(timestamp as integer) desc limit 1',
 				'pen', $uuid, 'sent', $start_stamp,
 			)->hashes;
 		} || [];
@@ -1913,10 +1913,10 @@ sub pen_room_run {
 				body => $html,
 				contact => 'pen',
 			};
-			eval { &subs::db_query('delete from mailbox where contact = ? and conversation_uuid is null', 'pen') };
-			eval { &subs::db_insert('mailbox', $smesg) };
+			eval { &subs::db_query('delete from pen_messages where contact = ? and conversation_uuid is null', 'pen') };
+			eval { &subs::db_insert('pen_messages', $smesg) };
 			eval {
-				&subs::db_update('mailbox', {
+				&subs::db_update('pen_messages', {
 					body => $html,
 					status => 'public',
 					server_time => &subs::rightNow(),
@@ -1940,7 +1940,7 @@ sub pen_room_run {
 					eval { &Websocket::mail_send($smesg) };
 				}
 			}
-			eval { &subs::db_query('delete from mailbox where contact = ? and conversation_uuid is null', 'pen') };
+			eval { &subs::db_query('delete from pen_messages where contact = ? and conversation_uuid is null', 'pen') };
 			# A pending round still advances once the queue clears.
 			if (!scalar @queue && $round + 1 < $rounds) {
 				$round++;
@@ -1965,8 +1965,8 @@ sub pen_room_run {
 			status => 'public',
 			contact => 'pen',
 		};
-		eval { &subs::db_query('delete from mailbox where contact = ? and conversation_uuid is null', 'pen') };
-		eval { &subs::db_insert('mailbox', $mesg) };
+		eval { &subs::db_query('delete from pen_messages where contact = ? and conversation_uuid is null', 'pen') };
+		eval { &subs::db_insert('pen_messages', $mesg) };
 		my $turn = {
 			msg => $msg,
 			uuid => $mesg->{'uuid'},
@@ -1988,12 +1988,12 @@ sub pen_room_run {
 		$plain =~ s/<[^>]+>//g;
 		$plain =~ s/^\s+|\s+$//g;
 		if (!length $plain || lc($plain) eq 'pass') {
-			eval { &subs::db_query('delete from mailbox where uuid = ?', $mesg->{'uuid'}) };
+			eval { &subs::db_query('delete from pen_messages where uuid = ?', $mesg->{'uuid'}) };
 			if ($is_chair) { @queue = (); last; }
 			next;
 		}
 		eval {
-			&subs::db_update('mailbox', {
+			&subs::db_update('pen_messages', {
 				body => $response_text,
 				status => 'public',
 				server_time => &subs::rightNow(),
@@ -2035,7 +2035,7 @@ sub pen_room_run {
 				eval { &Websocket::mail_send($mesg) };
 			}
 		}
-		eval { &subs::db_query('delete from mailbox where contact = ? and conversation_uuid is null', 'pen') };
+		eval { &subs::db_query('delete from pen_messages where contact = ? and conversation_uuid is null', 'pen') };
 
 		if ($is_chair) {
 			if ($plain =~ /\bClose\.?\s*$/i) {
@@ -2093,7 +2093,7 @@ sub pen_room_kick {
 	my $body = eval { &subs::note_encrypter($suds, $text) };
 	return 0 unless defined $body && length $body;
 	my $inserted = eval {
-		&subs::db_insert('mailbox', {
+		&subs::db_insert('pen_messages', {
 			uuid => $row_uuid,
 			timestamp => $stamp,
 			server_time => $stamp,

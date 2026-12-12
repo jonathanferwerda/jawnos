@@ -569,6 +569,36 @@ sub app_schema_ensure {
 		server_time VARCHAR(25),
 		ost VARCHAR(25))') };
 	eval { &subs::db_query('create index if not exists usage_sessions_started on usage_sessions(started_at)') };
+	# Pen's own message store. Created here as well as in schema.sql so an
+	# existing house gains it on the next start, and its old mailbox rows move
+	# over once; the copy is idempotent and the source is cleared only after
+	# every row is present.
+	eval { &subs::db_query('create table if not exists pen_messages (
+		uuid VARCHAR(255) unique,
+		timestamp VARCHAR(255),
+		server_time VARCHAR(255),
+		body LONGTEXT,
+		app VARCHAR(2000),
+		manager_file VARCHAR(500),
+		status VARCHAR(25),
+		contact VARCHAR(255),
+		person VARCHAR(255),
+		ost VARCHAR(25),
+		subject VARCHAR(1000),
+		attachments LONGTEXT,
+		conversation_uuid VARCHAR(255),
+		cc VARCHAR(1000),
+		seen VARCHAR(10),
+		starred VARCHAR(10))') };
+	eval { &subs::db_query('create index if not exists idx1_pen_messages on pen_messages(conversation_uuid)') };
+	eval { &subs::db_query('create index if not exists idx2_pen_messages on pen_messages(contact, timestamp)') };
+	eval { &subs::db_query(q{insert or ignore into pen_messages
+		(uuid,timestamp,server_time,body,app,manager_file,status,contact,person,ost,subject,attachments,conversation_uuid,cc,seen,starred)
+		select uuid,timestamp,server_time,body,app,manager_file,status,contact,person,ost,subject,attachments,conversation_uuid,cc,seen,starred
+		from mailbox where contact = ?}, 'pen') };
+	my $pen_source = eval { &subs::db_query('select count(*) as c from mailbox where contact = ?', 'pen')->hashes->[0]->{'c'} } || 0;
+	my $pen_copied = eval { &subs::db_query('select count(*) as c from pen_messages where contact = ?', 'pen')->hashes->[0]->{'c'} } || 0;
+	eval { &subs::db_query('delete from mailbox where contact = ?', 'pen') } if $pen_source <= $pen_copied;
 	# The keyboard's vault. Created here so an existing house gains it on the next
 	# start; `server_time` is what puts it on the ordinary sync rail.
 	eval { &subs::db_query('create table if not exists credentials (

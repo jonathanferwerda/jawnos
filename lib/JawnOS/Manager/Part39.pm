@@ -26,16 +26,16 @@ sub pen_thread_rows($c, $uuid) {
 	my $conversation_uuid = defined $uuid && length $uuid ? "$uuid" : ($settings->{'chatbot_conversation'} || '');
 	my $me = &manager_file_maker($c->session('name'));
 	my $q = &subs::db_fresh(
-		'select * from mailbox where timestamp < ? and contact = ? and conversation_uuid = ? order by timestamp desc LIMIT 30',
+		'select * from pen_messages where timestamp < ? and contact = ? and conversation_uuid = ? order by timestamp desc LIMIT 30',
 		&subs::rightNow(), 'pen', $conversation_uuid,
 	);
 	my $mails = $q ? $q->hashes : [];
 	# the old solo rows with no conversation were the Pen's before rooms
-	eval { &subs::db_query('delete from mailbox where contact = ? and conversation_uuid is null', 'pen') };
+	eval { &subs::db_query('delete from pen_messages where contact = ? and conversation_uuid is null', 'pen') };
 	foreach my $m ( @{$mails} ) {
 		if (($m->{'status'} // '') eq 'public' && $c->session('privilege') eq 'citizen') {
 			&subs::db_query(
-				'update mailbox set status=?, body =? where uuid =?',
+				'update pen_messages set status=?, body =? where uuid =?',
 				'sent',
 				&subs::note_encrypter(&subs::session_suds($c), $m->{'body'}, $m->{'timestamp'}),
 				$m->{'uuid'},

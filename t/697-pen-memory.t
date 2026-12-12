@@ -196,6 +196,7 @@ sub stored_memory {
 }
 
 my $SOURCE = read_file(root() . '/lib/JawnOS/Domain/Sent.pm');
+like($SOURCE, qr/from pen_messages/, 'the memory reads Pen rows from the Pen table');
 
 # ---------------------------------------------------------------- long thread: window, not archive
 {

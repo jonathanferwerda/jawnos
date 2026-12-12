@@ -230,8 +230,20 @@ sub action_45571 {
 				cc => ($group_thread && scalar @group_send ? join(', ', @group_send) : undef)
 			};
 			# filed words are stored; a visitor's room words are only ever heard
-			# live by whoever is tuned in, so they are never written down
-			&subs::db_insert('mailbox', $msg) if $filed;
+			# live by whoever is tuned in, so they are never written down. A
+			# Pen message belongs in Pen's own table, and only the columns that
+			# table has.
+			if ($filed) {
+				if (($m->{'mail_contact'} // '') eq 'pen') {
+					my %pen_msg = map { $_ => $msg->{$_} }
+						grep { exists $msg->{$_} }
+						qw(uuid timestamp server_time body manager_file status contact conversation_uuid attachments cc);
+					&subs::db_insert('pen_messages', \%pen_msg);
+				}
+				else {
+					&subs::db_insert('mailbox', $msg);
+				}
+			}
 			$m->{'ephemeral'} = 'yes' unless $filed;
 			$m->{'envelope'} = $c->render_to_string(
 				template => 'mail/message',
@@ -327,14 +339,14 @@ sub action_45571 {
 					status => 'public',
 					contact => 'pen'
 				};
-				&subs::db_query('delete from mailbox where contact = ? and conversation_uuid is null', 'pen');
-				&subs::db_insert('mailbox', $mesg);
+				&subs::db_query('delete from pen_messages where contact = ? and conversation_uuid is null', 'pen');
+				&subs::db_insert('pen_messages', $mesg);
 				&subs::subprocessor(sub {
 					eval { &subs::pen_setting_set('pen_active_' . $mesg->{'conversation_uuid'}, &subs::rightNow()) } if length($mesg->{'conversation_uuid'} || '');
 					$m->{'msg_data'} = $mesg;
 					$m->{'uuid'} = $mesg->{'uuid'};
 					my ($response_text,$attachments) = &subs::pen_message($m);
-					&subs::db_update('mailbox', {
+					&subs::db_update('pen_messages', {
 						body => $response_text,
 						status => 'public',
 						server_time => &subs::rightNow(),
@@ -357,7 +369,7 @@ sub action_45571 {
 					&Websocket::mail_send($mesg);
 					eval { &subs::pen_setting_set('pen_active_' . $mesg->{'conversation_uuid'}, '') } if length($mesg->{'conversation_uuid'} || '');
 
-					&subs::db_query('delete from mailbox where contact = ? and conversation_uuid is null', 'pen');
+					&subs::db_query('delete from pen_messages where contact = ? and conversation_uuid is null', 'pen');
 
 				}, { name => 'Mail Assistant' });
 				$mesg->{'envelope'} = $c->render_to_string(
@@ -464,7 +476,10 @@ sub action_45571 {
 			my $picker = $address->{'picker'} || {};
 			my $last_message = $m->{'last_message'} || 0;
 			my $q;
-			if ($address->{'thread'}) {
+			if (($address->{'contact'} // '') eq 'pen') {
+				$q = &subs::db_fresh('select * from pen_messages where timestamp > ? and contact = ? and coalesce(status, \'\') != \'ignored\' order by timestamp desc LIMIT 20', $last_message, 'pen');
+			}
+			elsif ($address->{'thread'}) {
 				$q = &subs::db_fresh('select * from mailbox where timestamp > ? and thread = ? and coalesce(status, \'\') != \'ignored\' order by timestamp desc LIMIT 20', $last_message, $address->{'thread'});
 			}
 			elsif ($address->{'phone'}) {
@@ -488,7 +503,7 @@ sub action_45571 {
 			my $messaging = ref($q) eq 'ARRAY' ? $q : $q->hashes;
 			foreach my $mess ( @{$messaging} ) {
 				if ($mess->{'status'} eq 'public' && $c->session('privilege') eq 'citizen') {
-					&subs::db_query('update mailbox set status=?, body =? where uuid =?', 'sent', &subs::note_encrypter(&subs::session_suds($c), $mess->{'body'}, $mess->{'timestamp'}), $mess->{'uuid'});
+					&subs::db_query('update ' . (($address->{'contact'} // '') eq 'pen' ? 'pen_messages' : 'mailbox') . ' set status=?, body =? where uuid =?', 'sent', &subs::note_encrypter(&subs::session_suds($c), $mess->{'body'}, $mess->{'timestamp'}), $mess->{'uuid'});
 				}
 				else {
 					$mess->{'body'} = &mail_text_chars(&subs::note_decrypter(&subs::suds_grabber(), $mess->{'body'}, $mess->{'ost'}));
