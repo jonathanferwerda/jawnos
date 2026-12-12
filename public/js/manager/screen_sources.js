@@ -96,9 +96,14 @@
 				// Other panels ask synchronously whether a Screen source
 				// exists at all (jgSourceKinds); this cached answer is it.
 				window.__jawnosVirtualScreen = found;
+				// A miss is not cached: device labels are empty until a
+				// permission grant in some engines, and the engine may
+				// feed the device later. The next ask enumerates again.
+				if (!found) { virtualDevicePromise = null; }
 				return found;
 			}).catch(function () {
 				window.__jawnosVirtualScreen = null;
+				virtualDevicePromise = null;
 				return null;
 			});
 		}

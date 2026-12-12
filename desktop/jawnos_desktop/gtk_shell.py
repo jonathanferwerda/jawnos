@@ -346,6 +346,9 @@ class WebViewPanel(Gtk.Box):
         self._manager_host = urlparse(self._manager_url).hostname or "127.0.0.1"
         # Geolocation is offered only where there is a real receiver (see _has_gps).
         self._gps = _has_gps(settings.get("jawn_dir"))
+        # The certificate anchors live under this tree; record it before any
+        # page exists so a TLS error can consult them (qt_shell does the same).
+        trust.set_tree(settings.get("jawn_dir"))
         self._login_pending = bool(login)
         self._gate_retries = 0
         # A reload that lands while the tree is restarting (an update, or a
@@ -646,7 +649,8 @@ class WebViewPanel(Gtk.Box):
             "  rtc: typeof RTCPeerConnection === 'function',"
             "  getUserMedia: !!md.getUserMedia,"
             "  displayCapture: !!md.getDisplayMedia,"
-            "  serviceWorkers: 'serviceWorker' in navigator"
+            "  serviceWorkers: 'serviceWorker' in navigator,"
+            "  secure: !!window.isSecureContext"
             " });"
             "})()"
         )
@@ -678,8 +682,14 @@ class WebViewPanel(Gtk.Box):
         if not isinstance(probed, dict):
             return
         for key in ("rtc", "getUserMedia", "displayCapture", "serviceWorkers"):
-            if key in probed:
-                self._caps[key] = bool(probed[key])
+            if key not in probed:
+                continue
+            # Media APIs are absent by design outside a secure context
+            # (about:blank, file://): that says nothing about the build,
+            # so only the rtc typeof is trusted from an insecure page.
+            if key != "rtc" and not probed.get("secure"):
+                continue
+            self._caps[key] = bool(probed[key])
         try:
             self.view.evaluate_javascript(
                 engines.caps_js("webkit", self._caps),
@@ -691,6 +701,12 @@ class WebViewPanel(Gtk.Box):
             sys.stderr.write("webkit-caps %s\n" % json.dumps(self._caps))
 
     def _on_load_changed(self, view, event):
+        if event == WebKit2.LoadEvent.STARTED:
+            # A new document starts from the declared floor again (the
+            # injected script is fixed at configure time), so let the
+            # finished load re-probe and correct it.
+            self._caps_probed = False
+            return
         if event != WebKit2.LoadEvent.FINISHED:
             return
         self._probe_caps()
@@ -925,19 +941,29 @@ class WebViewPanel(Gtk.Box):
         # keeps WebKit's error page: a house view must not learn to trust
         # whatever certificate a network presents. Peer windows keep their
         # own context above, whose policy is IGNORE for the signed-Go rail.
+        # GTlsCertificate carries "certificate-pem" (text) and
+        # "certificate" (DER bytes) -- there is no "pem" property; asking
+        # for one silently trusted nothing and blanked every load.
         pem = ""
-        for attr in ("pem",):
+        for attr in ("certificate-pem", "pem"):
             try:
                 pem = getattr(certificate, attr) or ""
-                break
-            except Exception:
-                continue
-        if not pem:
-            try:
-                pem = certificate.get_property("pem") or ""
             except Exception:
                 pem = ""
-        if not trust.pem_trusted(pem):
+            if not pem:
+                try:
+                    pem = certificate.get_property(attr) or ""
+                except Exception:
+                    pem = ""
+            if pem:
+                break
+        der = b""
+        try:
+            raw = certificate.get_property("certificate")
+            der = raw.get_data() if hasattr(raw, "get_data") else bytes(raw)
+        except Exception:
+            der = b""
+        if not trust.pem_trusted(pem) and not trust.der_trusted(der):
             return False
         host = "127.0.0.1"
         try:

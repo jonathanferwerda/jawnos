@@ -89,6 +89,11 @@ def _engine(argv):
             del args[index:index + 2]
         except IndexError:
             del args[index:index + 1]
+    for index, arg in enumerate(args):
+        if arg.startswith("--engine="):
+            engine = arg.split("=", 1)[1].strip().lower()
+            del args[index]
+            break
     return engine, args
 
 

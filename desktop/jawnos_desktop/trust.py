@@ -85,6 +85,22 @@ def trusted_digests():
     return digests
 
 
+def der_trusted(data):
+    """True when DER certificate bytes hash to one of this install's anchors.
+
+    For engines that hand the host DER rather than PEM (WebKitGTK's
+    GTlsCertificate ``certificate`` property). Same leaf-only caveat as
+    :func:`pem_trusted`.
+    """
+    if not data:
+        return False
+    try:
+        digest = hashlib.sha256(bytes(data)).hexdigest()
+    except Exception:
+        return False
+    return digest in trusted_digests()
+
+
 def pem_trusted(text):
     """True when a PEM block's digest is one of this install's anchors.
 

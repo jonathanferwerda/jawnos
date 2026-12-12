@@ -81,6 +81,8 @@ like($gtk_shell, qr/trust\.pem_trusted/, 'TLS errors go through the house trust 
 like($gtk_shell, qr/def probe_main/, 'and --probe measures a build before anyone chooses it');
 like($gtk_shell, qr/webkit-probe /, 'in the qt-probe shape');
 like($trust, qr/def pem_trusted/, 'the PEM trust answer lives in trust.py, shared by both shells');
+like($gtk_shell, qr/trust\.set_tree\(settings\.get\("jawn_dir"\)\)/,
+	'and the GTK shell records its tree anchors before any page loads');
 
 # --- the sidecar, page to host to Qt window -----------------------------------
 like($bridge, qr/def sidecar_argv/, 'the sidecar command is built beside Browse launcher');
@@ -107,5 +109,26 @@ like($screen_rs, qr/does not exist \(load the v4l2loopback module first\)/,
 	'a missing device is refused before ffmpeg spawns');
 like($video_bin, qr/"screen" => options\.screen = true/, 'the screen subcommand is wired in the bin');
 like($deps, qr/sub have_webkitgtk/, 'the dependency checker probes the opt-in engine');
+
+# --- review fixes: the certificate property names, per-load probing ----------
+like($gtk_shell, qr/certificate-pem/, 'the TLS handler asks GTlsCertificate for certificate-pem (there is no "pem" property)');
+like($trust, qr/def der_trusted/, 'and trust.py answers DER digests too');
+
+my $cert_home = tempdir(CLEANUP => 1);
+make_path("$cert_home/server");
+system("openssl req -x509 -newkey rsa:2048 -keyout /dev/null -out $cert_home/server/fullchain.pem -days 1 -nodes -subj /CN=engine-test >/dev/null 2>&1");
+SKIP: {
+	skip 'openssl is not available to mint a test certificate', 1
+		unless -s "$cert_home/server/fullchain.pem";
+	my $trust_probe = `cd "$root" && PYTHONPATH=desktop python3 -c 'import sys, base64, re; sys.path.insert(0, "desktop"); from jawnos_desktop import trust; trust.set_tree(sys.argv[1]); pem = open(sys.argv[1] + "/server/fullchain.pem").read(); der = base64.b64decode("".join(re.search(r"BEGIN CERTIFICATE-----(.*?)-----END", pem, re.S).group(1).split())); print(trust.pem_trusted(pem), trust.der_trusted(der), trust.pem_trusted("junk"), trust.der_trusted(b"junk"))' "$cert_home" 2>&1`;
+	like($trust_probe, qr/^True True False False\s*$/m,
+		'both trust answers accept this install leaf and refuse junk');
+}
+like($gtk_shell, qr/LoadEvent\.STARTED/,
+	'a new document re-arms the caps probe (the injected record is the declared floor)');
+like($picker, qr/if \(!found\) \{ virtualDevicePromise = null; \}/,
+	'a virtual-device miss is retried, not cached forever');
+my $eqform = `cd "$root" && python3 -c 'import runpy; m=runpy.run_path("desktop/jawnos-desktop"); print(m["_engine"](["--engine=webkit", "--webview"]))' 2>&1`;
+like($eqform, qr/\('webkit', \['--webview'\]\)/, 'the launcher parses --engine=<name> too');
 
 done_testing();
