@@ -8,6 +8,10 @@
 #            at the old track's position (3:12 of a song nobody chose). A cache
 #            already written that way still names the right track in `key`, so
 #            the restore now looks that up first and plays the row it finds.
+#            The cache also keeps the app's own gain in `app_volume`: `volume` is
+#            the displayed level, which is the system level while the bar is
+#            wired, and restoring that as the app gain attenuated the player
+#            twice (silent at a low system level).
 
 use strict;
 use warnings;
@@ -142,5 +146,16 @@ SKIP: {
 	is($call->('/play?track=bad%ZZ.mp3', 'first.mp3'), 'bad%ZZ.mp3',
 		'a malformed escape is kept raw rather than throwing');
 }
+
+# --- the app's own gain is the cache's app_volume ---------------------------
+# `volume` is the displayed level: while the bar is wired to the system mixer
+# it is the system level. Saving that as the app's gain made a mixer toggle
+# attenuate the app twice, which is silence at a low system level.
+like($music, qr/app_volume: master_volume/,
+	'the player cache carries the app\'s own gain');
+like($music, qr/typeof pd\.app_volume === 'number' && pd\.app_volume >= 0\.05/,
+	'the restore reads app_volume, not the displayed system level');
+like($music, qr/master_volume = \(typeof pd\.app_volume === 'number' && pd\.app_volume >= 0\.05\) \? pd\.app_volume : 1;/,
+	'an older cache is treated as unity once rather than as a leaked system level');
 
 done_testing();

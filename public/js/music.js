@@ -3913,7 +3913,16 @@ async function musicInit(method) {
 		// old autoplay-handshake value, so it is ignored. With the bar wired to the
 		// system mixer the element itself stays at full gain - the system channel is
 		// the level - so a saved app volume would otherwise attenuate twice.
-		if (!musicSystemWired && pd.volume && pd.volume >= 0.05) { master_volume = pd.volume; }
+		//
+		// `app_volume` is this app's own gain. `volume` is the level the player
+		// shows, which is the system level while the bar is wired; a cache written
+		// while wired therefore carries the system level in `volume`, and restoring
+		// that as the app gain attenuated twice - silent at a low system level. An
+		// older cache has only `volume`; treat it as unity once rather than trust a
+		// value that may be the system level.
+		if (!musicSystemWired) {
+			master_volume = (typeof pd.app_volume === 'number' && pd.app_volume >= 0.05) ? pd.app_volume : 1;
+		}
 		if (musicSystemWired) { master_volume = 1; }
 		if (!music_normalize && pd.normalize) { music_normalize = pd.normalize; }
 		// the player cache is live; the window shell can be a cached copy with an
@@ -4209,7 +4218,11 @@ function playerCacheSaver(type, force) {
 			album: current_entry ? (current_entry.display_album || current_entry.album || '') : '',
 			// a track from a remoted library lives on that peer, not on this one
 			remote_uuid: current_entry ? (current_entry.remote_uuid || '') : '',
-			volume: musicVolumeLevel(), 
+			volume: musicVolumeLevel(),
+			// this app's own gain, never the system level `volume` shows while the
+			// bar is wired; the restore reads it so a mixer toggle cannot attenuate
+			// the app twice
+			app_volume: master_volume,
 			muted: music_muted, 
 			state: state, 
 			// temporary diagnostic for the true-gapless splice; read from the
