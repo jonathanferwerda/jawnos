@@ -5284,7 +5284,7 @@ Rules:
 - When the work is done and shipped, reply with done and one short sentence.
 - When AGENTS.md is quoted below, follow it: it is the map of this codebase.
 TXT
-	$rules .= "- Use semantic when you cannot name the symbol or the app at all: the\n  code index ranks source symbols by meaning and returns path:start-end; read\n  that range instead of grepping for words you do not know.\n" if $sem_on;
+	$rules .= "- I usually describe a change the way a person would (\"put a Reset number 1\n  position row on his right-click menu\"), not the way the code is named. When the\n  task is a sentence like that, my first move is semantic, not grep: give it the\n  sentence and it ranks source symbols by meaning, so you get the function instead\n  of hunting for a name you do not know yet. Then read that exact range and change\n  it. Use locate for a name you already have, grep for a literal; reach for semantic\n  before you start guessing at function names.\n" if $sem_on;
 	return $header . $lines . "\n" . $rules;
 }
 

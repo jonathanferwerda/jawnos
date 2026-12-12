@@ -230,7 +230,7 @@ like($prompt, qr/roadmap, audit, handoff or design doc/, 'a roadmap or doc stays
 like($prompt, qr/app_actions\.jawncode or perl\/gb\/guide_tools\.jawncode/,
 	'a Guide capability edits jawncode');
 like($prompt, qr/tests_for on the changed paths/, 'the scoped tests run before the commit');
-like($prompt, qr/use semantic/i, 'the prompt says when to use semantic');
+like($prompt, qr/my first move is semantic, not grep/, 'the prompt says when to use semantic');
 like($prompt, qr/finish by landing/i, 'the prompt lands unless told otherwise');
 
 done_testing();
