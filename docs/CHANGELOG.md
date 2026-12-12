@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5473 - Hoodie: clip both panels flush to the J, and test the fit
 - v0.1.5472 - stage: verify a blaster's emitter with a Pico receiver
 - v0.1.5471 - Clothesline: show a one-line brief in full in the settings dialog
 - v0.1.5470 - Evaluation history: merge content duplicates as already synced

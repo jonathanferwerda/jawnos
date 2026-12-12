@@ -533,9 +533,96 @@ like($js, qr/today !== state\.outfitDay/, 'the draw loop re-picks the outfit whe
 like($js, qr/state\.opts\.outfit = thejawnFaceOutfitFor\(svg\)/, 'and the re-pick uses the same daily rotation as mount');
 like($face, qr/data-outfit="hoodie"/, 'the wardrobe has a hoodie');
 like($face, qr/data-outfit="hoodie"[^>]*clip-path="url\(#thejawn-body-clip\)"/, 'the hoodie is clipped to the J like the other torso outfits');
-like($face, qr/<path d="M 24 166 [^"]*L 78 230/, 'the hoodie reaches both sides of the J from collar to hem, so neither side shows skin');
+my $hoodie_group = ($face =~ /<g data-outfit="hoodie".*?<\/g>/s) ? $& : '';
+is(scalar(() = $hoodie_group =~ /<path\b/g), 5, 'the hoodie is two panels, a collar, two drawstrings and a pocket');
 like($face, qr/data-accessory="medal"/, 'Jawn has a medal accessory');
 like($js, qr/^function thejawnFaceAccessoriesFor/m, 'the accessory helper is top-level');
 like($js, qr/THEJAWN_DAILY_ACCESSORIES/, 'Jawn rotates an accessory a day');
+
+# --- the hoodie covers the silhouette on both sides --------------------------
+# The clip can only trim a panel back to the J's edge when the panel was drawn
+# past it. A panel whose outer edge stops inside the silhouette leaves a strip
+# of bare J between the outline and the cloth - the doctor coat's scrubs and
+# then the hoodie's left panel both shipped that way. The outfit groups are
+# static markup, so the check samples each hoodie panel's outer curve against
+# the J's own polygon: the edge must run outside it (or within the 3-unit body
+# stroke, which covers the boundary anyway).
+my $body_d = ($face =~ /id="thejawn-body-path"\s+d="([^"]+)"/) ? $1 : '';
+ok(length $body_d, 'the rig declares the body path the clip is cut from');
+
+my @j = ($body_d =~ /(-?[\d.]+)\s+(-?[\d.]+)/g);
+my @jpoly;
+push @jpoly, [ $j[$_], $j[ $_ + 1 ] ] for grep { $_ % 2 == 0 } 0 .. $#j;
+
+sub _pt_seg_dist {
+	my ($px, $py, $ax, $ay, $bx, $by) = @_;
+	my ($dx, $dy) = ($bx - $ax, $by - $ay);
+	my $len2 = $dx * $dx + $dy * $dy;
+	my $t = $len2 ? (($px - $ax) * $dx + ($py - $ay) * $dy) / $len2 : 0;
+	$t = 0 if $t < 0;
+	$t = 1 if $t > 1;
+	my ($qx, $qy) = ($ax + $t * $dx, $ay + $t * $dy);
+	return sqrt(($px - $qx) ** 2 + ($py - $qy) ** 2);
+}
+
+sub _in_j {
+	my ($px, $py) = @_;
+	my $in = 0;
+	for my $i (0 .. $#jpoly) {
+		my ($x1, $y1) = @{ $jpoly[$i] };
+		my ($x2, $y2) = @{ $jpoly[ ($i + 1) % @jpoly ] };
+		next unless ($y1 > $py) != ($y2 > $py);
+		my $x = $x1 + ($py - $y1) * ($x2 - $x1) / ($y2 - $y1);
+		$in = !$in if $px < $x;
+	}
+	return $in;
+}
+
+sub _edge_dist {
+	my ($px, $py) = @_;
+	my $best = 1e9;
+	for my $i (0 .. $#jpoly) {
+		my ($ax, $ay) = @{ $jpoly[$i] };
+		my ($bx, $by) = @{ $jpoly[ ($i + 1) % @jpoly ] };
+		my $d = _pt_seg_dist($px, $py, $ax, $ay, $bx, $by);
+		$best = $d if $d < $best;
+	}
+	return $best;
+}
+
+for my $side (qw(left right)) {
+	my $group = ($face =~ /<g data-outfit="hoodie".*?<\/g>/s) ? $& : '';
+	my @paths = ($group =~ /\bd="([^"]+)"/g);
+	my $panel = ($side eq 'left') ? $paths[0] : ($paths[1] || '');
+	ok(length $panel, "the hoodie has a $side panel") or next;
+
+	# The leading run after M, up to the first L, is the panel's outer edge;
+	# the Ls after it are the shoulder, the lapel and the hem.
+	my ($mx, $my, $curves) =
+		($panel =~ /\A\s*M\s*(-?[\d.]+)[ ,]+(-?[\d.]+)\s*((?:C\s*[-.\d ,]+)+)/);
+	ok(defined $curves, "the $side panel's outer edge is a curve") or next;
+
+	my @n = defined $curves ? ($curves =~ /(-?[\d.]+)/g) : ();
+	is(scalar(@n) % 6, 0, "the $side panel's outer edge is whole cubics");
+	my ($px, $py) = ($mx, $my);
+	my ($worst, $sampled) = (0, 0);
+	while (@n >= 6) {
+		my @c = splice(@n, 0, 6);
+		for my $k (1 .. 30) {
+			$sampled++;
+			my $t = $k / 30;
+			my $u = 1 - $t;
+			my $x = $u**3 * $px + 3 * $u**2 * $t * $c[0] + 3 * $u * $t**2 * $c[2] + $t**3 * $c[4];
+			my $y = $u**3 * $py + 3 * $u**2 * $t * $c[1] + 3 * $u * $t**2 * $c[3] + $t**3 * $c[5];
+			next unless _in_j($x, $y);
+			my $d = _edge_dist($x, $y);
+			$worst = $d if $d > $worst;
+		}
+		($px, $py) = @c[ 4, 5 ];
+	}
+	ok($sampled >= 30, "the $side panel's outer edge was sampled ($sampled points)");
+	cmp_ok($worst, '<=', 1.5,
+		"the $side hoodie panel runs past the J's edge, so no bare J shows beside it");
+}
 
 done_testing();
