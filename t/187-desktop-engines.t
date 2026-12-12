@@ -70,6 +70,25 @@ like($gtk_panel, qr/relaunch_argv/, 'dropping a pinned --engine flag on the way'
 like($gtk_panel, qr/from \. import gtk_shell/, 'the GTK panel embeds the GTK shell view');
 unlike($gtk_panel, qr/from \. import webview\b/, 'under the new module name, not the deleted one');
 
+# --- the GTK dashboard reads the shared status rule ---------------------------
+# The tray badge must read orange while a restart is in flight and red when
+# stopped, exactly like the Qt tray: both panels share core.jawn_status, and a
+# GTK version restart paints amber before its probe blocks (it used to keep a
+# private start clock, so only its own buttons ever showed amber).
+like($gtk_panel, qr/core\.jawn_status\(/,
+	'the GTK dashboard follows the shared starting/running/stopped rule');
+like($gtk_panel, qr/_TONES = \{"green": GREEN_RGB, "amber": AMBER_RGB, "red": RED_RGB, "dim": DIM_RGB\}/,
+	'looking its tones up in the same greens/ambers/reds');
+unlike($gtk_panel, qr/start_requested_at/, 'with no private copy of the start clock');
+like($gtk_panel, qr/core\.jawn_status\(False if self\._restarting else jawn_up\)/,
+	'a restart in flight reads as down even while the old master still answers');
+like($gtk_panel, qr/def _restart_all\(self\)/,
+	'holding that restart flag across the whole call');
+like($gtk_panel, qr/self\._restarting = True\s*\n\s*core\.mark_start_requested\(\)\s*\n\s*GLib\.idle_add\(self\._render, False, ble, tail\)/,
+	'and painting amber before a version restart blocks its probe');
+like($gtk_panel, qr/_safe_tray_apply\(self, colour\)/,
+	'so the tray badge mirrors the same colour');
+
 # --- the GTK shell ------------------------------------------------------------
 like($gtk_shell, qr/require_version\("WebKit2", "4\.1"\)/, 'the view loads WebKitGTK 4.1');
 like($gtk_shell, qr/enable-webrtc/, 'and asks the build for WebRTC where it has it');

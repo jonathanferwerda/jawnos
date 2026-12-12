@@ -62,6 +62,10 @@ AMBER_RGB = (0xFF / 255.0, 0xB0 / 255.0, 0x20 / 255.0)
 RED_RGB = (0xFF / 255.0, 0x45 / 255.0, 0x3A / 255.0)
 DIM_RGB = (0x8E / 255.0, 0x8E / 255.0, 0x8E / 255.0)
 
+# core.jawn_status() names a tone (green/amber/red); the dots and the tray badge
+# look it up here, so the GTK dashboard reads exactly like the Qt panel.
+_TONES = {"green": GREEN_RGB, "amber": AMBER_RGB, "red": RED_RGB, "dim": DIM_RGB}
+
 _CSS_APPLIED = False
 
 # The tray badge is drawn at this size; the pixbufs are cached per colour.
@@ -194,11 +198,13 @@ class Dashboard(Gtk.Window):
         self.settings = settings
         self._start_url = start_url
         self._running_engine = "webkit"
-        self.start_requested_at = 0.0
         self._web_panel = None
         self._view_version = ''
         self._web_failed = False
         self._quitting = False
+        # True for the length of a restart: the old master can still answer for
+        # a moment, and the tick must read that as "starting", not "running".
+        self._restarting = False
         self._guard_lock = threading.Lock()
         self._version_check_at = 0.0
         self._version_restart_at = 0.0
@@ -509,22 +515,32 @@ class Dashboard(Gtk.Window):
 
     def action_start(self):
         self._save()
-        self.start_requested_at = GLib.get_monotonic_time() / 1e6
         # jawn *and* the bridge: the checkbox promises they move together, and
         # starting jawn alone left the watch with nothing to talk to.
         self._async(lambda: core.start_all(
             self.settings["jawn_dir"], self.settings.get("ble_with_jawn", True)))
 
     def action_stop(self):
-        self.start_requested_at = 0.0
         self._async(lambda: core.stop_all(
             self.settings["jawn_dir"], self.settings.get("ble_with_jawn", True)))
 
     def action_restart(self):
         self._save()
-        self.start_requested_at = GLib.get_monotonic_time() / 1e6
-        self._async(lambda: core.restart_all(
-            self.settings["jawn_dir"], self.settings.get("ble_with_jawn", True)))
+        self._restarting = True
+        self._async(self._restart_all)
+
+    def _restart_all(self):
+        """Restart jawn while the panel keeps saying it is starting.
+
+        The tick keeps probing during the stop, and the old master can still
+        answer for a moment; reading that as "running" would clear the shared
+        start clock and drop the tray through green and red instead of amber.
+        Hold the flag for the whole call so the badge stays orange."""
+        try:
+            return core.restart_all(
+                self.settings["jawn_dir"], self.settings.get("ble_with_jawn", True))
+        finally:
+            self._restarting = False
 
     def action_open_ui(self):
         if not core.open_ui(self.settings["jawn_dir"]):
@@ -886,17 +902,22 @@ class Dashboard(Gtk.Window):
                     if jawn and now - self._version_restart_at >= 300:
                         stale = core.version_mismatch(settings["jawn_dir"])
                         if stale:
-                            							running, disk = stale
-                            							self._version_restart_at = now
-                            							ok, message = core.restart_all(
-                            								settings["jawn_dir"], settings.get("ble_with_jawn", True))
-                            							GLib.idle_add(self._say, ("restarted %s -> %s" % (running, disk))
-                            										  if ok else ("restart failed: %s" % message))
-                            							jawn = core.jawn_up(settings["jawn_dir"])
-                            							# The embedded view keeps the bundle it loaded; a manager
-                            							# restart for new code does not touch it. Reload it once the
-                            							# tree is answering, so a page is never left on old JS.
-                            							GLib.timeout_add_seconds(6, self._reload_web_view)
+                            running, disk = stale
+                            self._version_restart_at = now
+                            # This probe blocks until the tree answers again, so
+                            # paint the tray amber now instead of leaving the
+                            # green it last saw (the same rule the Qt shell uses).
+                            self._restarting = True
+                            core.mark_start_requested()
+                            GLib.idle_add(self._render, False, ble, tail)
+                            ok, message = self._restart_all()
+                            GLib.idle_add(self._say, ("restarted %s -> %s" % (running, disk))
+                                          if ok else ("restart failed: %s" % message))
+                            jawn = core.jawn_up(settings["jawn_dir"])
+                            # The embedded view keeps the bundle it loaded; a manager
+                            # restart for new code does not touch it. Reload it once the
+                            # tree is answering, so a page is never left on old JS.
+                            GLib.timeout_add_seconds(6, self._reload_web_view)
                     # The dashboard's own copy follows the repo's desktop tree,
                     # but only a VERSION bump may restart it: a working-tree
                     # edit changes the stamp without shipping anything, and
@@ -948,18 +969,12 @@ class Dashboard(Gtk.Window):
         self.update_button.set_sensitive(True)
 
     def _render(self, jawn_up, ble_up, tail=None):
-        if jawn_up:
-            self.start_requested_at = 0.0
-            js, colour = "running", GREEN_RGB
-        elif self.start_requested_at:
-            age = int(GLib.get_monotonic_time() / 1e6 - self.start_requested_at)
-            if age < 150:
-                js, colour = "starting... (%ds)" % age, AMBER_RGB
-            else:
-                js, colour = "not running", RED_RGB
-        else:
-            js, colour = "not running", RED_RGB
-        self.jawn_state.set_text("jawn  —  " + js)
+        # A restart in flight reads as down even if the old master still answers
+        # (the shared clock then paints amber with its age); otherwise the
+        # shared rule decides running/starting/stopped, exactly as in Qt.
+        label, tone = core.jawn_status(False if self._restarting else jawn_up)
+        colour = _TONES[tone]
+        self.jawn_state.set_text("jawn  —  " + label)
         self._set_dot(self.jawn_dot, colour)
         # The tray mirrors jawn's colour, so its state reads without the window.
         _safe_tray_apply(self, colour)
