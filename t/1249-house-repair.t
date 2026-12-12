@@ -25,6 +25,8 @@ like($source, qr/systemctl.*--user/s, 'it installs/enables the user unit');
 like($source, qr/jawnos\.service/, 'it names the unit');
 like($source, qr/--status/, 'it has a read-only status form');
 like($source, qr/restart\.pl/, 'it asks the master control socket');
+like($source, qr/11435/, 'it probes the hub-local Ollama');
+like($source, qr/ollama_embed_url/, 'it fills the local embed endpoint when the row is missing');
 
 my $unit_source = read_file($unit);
 like($unit_source, qr/^ExecStart=\/usr\/bin\/perl %h\/jawnos\/jawn$/m, 'the unit runs the house launcher');

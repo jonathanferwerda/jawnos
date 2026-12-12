@@ -115,6 +115,32 @@ if (!$linger) {
 	$linger = ($enable_code == 0) ? 1 : 0;
 }
 
+# A hub with a local Ollama and no embed-url row falls through to the hosted
+# endpoint, which answers Unauthorized. When the device has no row and no house
+# fallback, point it at the local daemon we can actually reach.
+sub repair_local_embed_url {
+	my ($root) = @_;
+	my $cwd = Cwd::getcwd();
+	chdir $root or return '';
+	require './perl/subroutines.pl';
+	my $setting = eval { subs::setting_grabber({ app => 'mail', setting => 'ollama_embed_url' }) };
+	if (defined $setting && length $setting) { chdir $cwd; return $setting }
+	my $all = eval { subs::setting_grabber({ app => 'mail', setting => 'ollama_embed_url', device => 'all' }) };
+	if (defined $all && length $all) { chdir $cwd; return $all }
+	require Mojo::UserAgent;
+	my $ua = Mojo::UserAgent->new(connect_timeout => 2, inactivity_timeout => 3, request_timeout => 4);
+	foreach my $port (11435, 11434) {
+		my $res = eval { $ua->get("http://127.0.0.1:$port/api/tags")->result };
+		next unless $res && $res->is_success;
+		my $url = "http://127.0.0.1:$port/api/embed";
+		my $ok = eval { subs::setting_setter({ app => 'mail', setting => 'ollama_embed_url',
+			device => subs::device_setter(), value => $url }) };
+		if ($ok) { chdir $cwd; return $url }
+	}
+	chdir $cwd;
+	return '';
+}
+
 my $ok = 0;
 for my $i (1 .. 90) {
 	sleep 1;
@@ -125,6 +151,8 @@ for my $i (1 .. 90) {
 		last;
 	}
 }
+my $embed_url = $ok ? repair_local_embed_url($root) : '';
+$report->{'embed_url'} = $embed_url if length $embed_url;
 $report->{'ok'} = $ok;
 $report->{'healthy'} = $ok;
 $report->{'status'} = $status;
@@ -136,6 +164,7 @@ if ($json) {
 	print "  control: $control\n";
 	print "  unit:    $unit_dst\n";
 	print "  linger:  " . ($linger ? 'yes' : 'no (enable it as root for a boot start)') . "\n";
+	print "  embed:   $embed_url\n" if length $embed_url;
 } else {
 	print STDERR "house_repair: the house did not come up; check `journalctl --user -u jawnos -n 100`\n";
 }

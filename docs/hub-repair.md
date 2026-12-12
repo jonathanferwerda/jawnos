@@ -26,6 +26,12 @@ monitor; it exits 0 only when the control socket answers.
    SSH session ending.
 6. Waits up to 90 seconds for `~/.president/control` and a started status.
 
+If the machine has a local Ollama on `11435` or `11434` and no
+`mail/ollama_embed_url` row, the repair also sets that local `/api/embed`
+endpoint for this device. That is the fix for an index build that answers
+`Unauthorized` on the hub: without the row it was falling through to the
+hosted endpoint.
+
 The unit runs `/usr/bin/perl %h/jawnos/jawn`, restarts on failure after 15
 seconds, and keeps the journal. It is the supervised start, not a detached
 shell process.
