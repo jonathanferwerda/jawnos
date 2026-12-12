@@ -71,6 +71,31 @@ sub coding_run_turn_max {
 	return $n;
 }
 
+# Whether the automatic code-index hint belongs in this run's prompt. The hint
+# costs prompt tokens on every turn, so only a vague first ask earns it: a task
+# that already names a path or a symbol tells the agent exactly where to look,
+# and a follow-up already has the thread in context. Pure, so the rule can be
+# tested without a repo or a model.
+sub coding_semantic_hint_wanted {
+	my ($task, $turns) = @_;
+	return 0 if defined $turns && $turns > 0;
+	$task = '' unless defined $task;
+	# A path token: a slash with a segment on each side.
+	return 0 if $task =~ m{(?:^|[\s(\"'])[\w.-]+/[\w.-]+};
+	foreach my $token ( split /\s+/, $task ) {
+		$token =~ s/^[^\w.\/-]+|[^\w.\/-]+$//g;
+		next unless length $token;
+		# A filename with a source extension.
+		return 0 if $token =~ /\.(?:pm|pl|js|ep|t|jawncode)$/i;
+		# A snake_case identifier, long enough to be a symbol rather than prose.
+		return 0 if $token =~ /_/ && length($token) > 6;
+		# A camelCase or PascalCase identifier with two or more humps.
+		my $humps = () = $token =~ /[a-z0-9][A-Z]/g;
+		return 0 if $humps >= 2;
+	}
+	return 1;
+}
+
 # How many turns a child one parent hands a task to may take, and how many
 # children one run may use. A subagent is bounded on purpose: it is an
 # investigation, not a second run that can go on spending tokens by itself.
@@ -1988,15 +2013,17 @@ sub coding_run_job {
 		# to be the clock; that moved to the instruction beside the history, so the
 		# prefix every turn sends is byte-identical and a provider can cache it.
 		my $system = &Manager::coding_system_prompt($conversation) . $child_note;
-		# Automatic retrieval: with the code index on, the task's likely hunks are
-		# in the prompt from turn one, so the agent does not have to choose a
-		# search tool. An empty block (off, no index, no match) leaves the old
-		# prompt unchanged.
-		if (eval { &subs::code_index_enabled() }) {
+		# The prior thread tells us whether this is a first ask or a follow-up. A
+		# follow-up already has the context, so the hint is for a vague first ask.
+		my $remembered = &Manager::coding_conversation_load($conversation);
+		my $turns = ref $remembered eq 'ARRAY' ? scalar @$remembered : 0;
+		# Automatic retrieval: the prompt switch is separate from the semantic
+		# tool, and code_index_context self-gates on it. An empty block (off, no
+		# index, no match) leaves the prompt unchanged.
+		if (eval { &subs::coding_semantic_hint_wanted($task, $turns) }) {
 			my $hint = eval { &subs::code_index_context($task, { repo => $subs::coding_repo_override, limit => 4 }) };
 			$system .= "\n" . $hint if defined $hint && length $hint;
 		}
-		my $remembered = &Manager::coding_conversation_load($conversation);
 		my @lines;
 		# The store keeps up to 200 turns; the prompt only needs the recent thread,
 		# so an old conversation cannot grow the model call without bound.

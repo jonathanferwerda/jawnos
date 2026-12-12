@@ -20,9 +20,11 @@ require JawnOS::Domain::Loader;
 require JawnOS::Domain::CodeIndex;
 
 my @subs = qw(
-	code_index_path code_index_model code_index_enabled code_index_text_hash
-	code_index_chunk_file code_index_chunks code_index_build code_index_query
-	code_index_context code_index_report _code_index_git_head _code_index_db _code_index_cosine
+	code_index_path code_index_model code_index_enabled code_index_prompt_enabled
+	code_index_text_hash _code_index_words _code_index_query_terms _code_index_chunk_words
+	_code_index_query_text _code_index_lexical_score code_index_chunk_file code_index_chunks
+	code_index_build code_index_query code_index_context code_index_report _code_index_git_head
+	_code_index_db _code_index_cosine
 );
 is_deeply(
 	[ grep { !subs::provides($_) } @subs ],
@@ -50,6 +52,21 @@ my $jc = subs::code_index_chunk_file('public/js/x.js', $js);
 is($jc->[0]{'id'}, 'public/js/x.js#pinSpot', 'a JS function is a chunk');
 is($jc->[0]{'kind'}, 'function', 'with its kind');
 
+# --- the words line ----------------------------------------------------------
+my $wc = subs::code_index_chunk_file('lib/JawnOS/CompanionMenu.pm',
+	"# Show the companion menu.\nsub thejawnCompanionMenuShow {\n\treturn 'right-click the menu';\n}\n");
+like($wc->[0]{'words'}, qr/\bcompanion\b/, 'the camelCase symbol expands to words');
+like($wc->[0]{'words'}, qr/\bmenu\b/, 'the path and doc words are there');
+like($wc->[0]{'words'}, qr/\bright\b/, 'a string literal from the body is included');
+like($wc->[0]{'text'}, qr/^lib\/JawnOS\/CompanionMenu\.pm:\d+-\d+ sub \S+\nwords: /m,
+	'the words line follows the header');
+is_deeply([subs::_code_index_words('thejawnCompanionMenuShow')],
+	['thejawn', 'companion', 'menu', 'show'], 'camelCase splits into its humps');
+
+my $long = "sub big {\n" . ('x' x 4000) . "\n}\n";
+my $lc = subs::code_index_chunk_file('lib/Big.pm', $long);
+cmp_ok(length($lc->[0]{'text'}), '<=', 1600, 'a chunk is capped at the embedder window');
+
 # --- the hash and the pure cosine -------------------------------------------
 is(subs::code_index_text_hash('abc'), subs::code_index_text_hash('abc'), 'the text hash is stable');
 isnt(subs::code_index_text_hash('abc'), subs::code_index_text_hash('abd'), 'and changes with the text');
@@ -66,6 +83,29 @@ is(subs::_code_index_cosine([1, 0], [0, 1]), 0, 'orthogonal vectors score 0');
 	ok(!subs::code_index_enabled(), 'an unset value is off');
 }
 
+{
+	local *subs::setting_grabber = sub { return undef };
+	ok(!subs::code_index_prompt_enabled(), 'the prompt block is off when unset');
+	local *subs::setting_grabber = sub { return $_[0]{'setting'} eq 'coding_semantic_prompt' ? 'on' : undef };
+	ok(subs::code_index_prompt_enabled(), 'coding_semantic_prompt enables the block');
+	local *subs::setting_grabber = sub { return $_[0]{'setting'} eq 'coding_semantic' ? 'on' : undef };
+	ok(!subs::code_index_prompt_enabled(), 'the tool switch does not enable the block');
+}
+
+# --- query shaping and the lexical score ------------------------------------
+my $task = "Add a test for the menu. Do not commit. Right-click the companion menu to show the overlay. Make sure it works.";
+my $shaped = subs::_code_index_query_text($task);
+like($shaped, qr/right-click/i, 'the substantive sentence survives shaping');
+unlike($shaped, qr/Add a test/i, 'the meta sentence is dropped');
+unlike($shaped, qr/Do not commit/i, 'the commit instruction is dropped');
+unlike($shaped, qr/make sure/i, 'and the make-sure instruction');
+
+my @terms = subs::_code_index_query_terms('show companion menu');
+ok(subs::_code_index_lexical_score(\@terms, 'companion menu show', 'lib/x.pm', 'x') > 0.9,
+	'a chunk whose words match scores high');
+is(subs::_code_index_lexical_score(\@terms, 'unrelated words', 'lib/y.pm', 'y'), 0,
+	'a chunk with none scores zero');
+
 like(read_file("$root/scripts/code_index.pl"), qr/'build'/, 'the CLI can build the index');
 
 # --- the automatic retrieval block -----------------------------------------
@@ -73,7 +113,7 @@ like(read_file("$root/scripts/code_index.pl"), qr/'build'/, 'the CLI can build t
 	my $tmp = tempdir(CLEANUP => 1);
 	make_path("$tmp/lib");
 	write_file("$tmp/lib/Thing.pm", "line one\nline two\nline three\n");
-	local *subs::code_index_enabled = sub { 1 };
+	local *subs::code_index_prompt_enabled = sub { 1 };
 	local *subs::code_index_query = sub {
 		return { ok => 1, model => 'granite', matches => [
 			{ path => 'lib/Thing.pm', start => 2, end => 3, name => 'thing', kind => 'sub', score => 0.9 },
@@ -82,8 +122,33 @@ like(read_file("$root/scripts/code_index.pl"), qr/'build'/, 'the CLI can build t
 	my $ctx = subs::code_index_context('where is thing', { repo => $tmp, limit => 1 });
 	like($ctx, qr/lib\/Thing\.pm:2-3/, 'the block names the hunk');
 	like($ctx, qr/line two/, 'and includes the code');
-	local *subs::code_index_enabled = sub { 0 };
+	like($ctx, qr/as it stands/, 'and does not tell the agent to re-read');
+	local *subs::code_index_prompt_enabled = sub { 0 };
 	is(subs::code_index_context('where is thing', { repo => $tmp }), '', 'off means no block');
+}
+
+# --- build + query ranking with a stubbed embedder --------------------------
+{
+	no warnings 'once';
+	my $tmp = tempdir(CLEANUP => 1);
+	make_path("$tmp/lib");
+	write_file("$tmp/lib/Menu.pm", "sub companionMenuShow {\n\treturn 'right-click the menu';\n}\n");
+	write_file("$tmp/lib/Calendar.pm", "sub calendarWidget {\n\treturn 'draw the month grid';\n}\n");
+	local *subs::rightNow = sub { 'now' };
+	local *subs::_semantic_normalize = sub { };
+	local *subs::_semantic_embed = sub {
+		my ($texts) = @_;
+		return { ok => 1, dim => 2, embeddings => [ map { [1, 0] } @$texts ] };
+	};
+	my $db = "$tmp/index.db";
+	my $built = subs::code_index_build({
+		repo => $tmp, model => 'stub', path => $db, paths => [ 'lib' ], indexed_commit => 'abc',
+	});
+	ok($built->{'ok'}, 'the index builds with a stubbed embedder');
+	# Every vector is identical, so only the lexical rerank can order the rows.
+	my $found = subs::code_index_query('show the companion menu', { path => $db, limit => 2 });
+	ok($found->{'ok'}, 'the query runs');
+	is($found->{'matches'}[0]{'name'}, 'companionMenuShow', 'the lexical match ranks first');
 }
 
 done_testing();

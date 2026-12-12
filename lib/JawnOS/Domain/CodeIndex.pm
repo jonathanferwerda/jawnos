@@ -17,8 +17,13 @@ use File::Find ();
 use File::Slurp ();
 
 our $CODE_INDEX_MODEL = 'granite-embedding:278m';
-our $CODE_INDEX_MAX_CHARS = 4000;
+# granite-embedding:278m has a 512-token context. A larger cap is silently
+# truncated by the embedder (verified: words appended past ~700 tokens leave the
+# cosine unchanged), so the chunk body is cut at the window. A long function is
+# truncated here; a windowed split of one symbol is a follow-up.
+our $CODE_INDEX_MAX_CHARS = 1600;
 our $CODE_INDEX_LIMIT = 8;
+our $CODE_INDEX_WORDS_MAX = 50;
 
 # The coding agent's surface. A full tree is a background build; the benchmark
 # and the first A/B use this scope so both sides see the same corpus.
@@ -43,9 +48,20 @@ sub code_index_model {
 }
 
 # Off unless a person turns it on: the tool is opt-in per the Phase 6 plan, and
-# the A/B toggles it.
+# the A/B toggles it. This switch governs the explicit `semantic` tool only.
 sub code_index_enabled {
 	my $v = eval { &setting_grabber({ app => 'mail', setting => 'coding_semantic' }) };
+	return 0 unless defined $v && length $v;
+	$v =~ s/^\s+|\s+$//g;
+	return $v =~ /^(?:1|on|yes|true)$/i ? 1 : 0;
+}
+
+# The automatic prompt block is its own opt-in, off when unset. It was once
+# gated by code_index_enabled(), which forced the person to enable a tool they
+# may not want (and which the A/B showed the model never used) just to get the
+# hint. A run can have the hint without the tool, or the tool without the hint.
+sub code_index_prompt_enabled {
+	my $v = eval { &setting_grabber({ app => 'mail', setting => 'coding_semantic_prompt' }) };
 	return 0 unless defined $v && length $v;
 	$v =~ s/^\s+|\s+$//g;
 	return $v =~ /^(?:1|on|yes|true)$/i ? 1 : 0;
@@ -54,6 +70,76 @@ sub code_index_enabled {
 sub code_index_text_hash {
 	my ($text) = @_;
 	return sha256_hex(defined $text ? $text : '');
+}
+
+# --- words ---------------------------------------------------------------
+# A chunk carries a deterministic words line as well as a vector: path words,
+# symbol words, doc-comment words and the body's string literals. The line is
+# what the lexical half of the query score reads, and it puts the task's own
+# vocabulary ("companion", "menu") into a chunk that otherwise held only the
+# camelCase symbol. One splitter serves both the index and the query so the two
+# sides agree on what a word is.
+my %CODE_INDEX_STOP = map { $_ => 1 } qw(
+	a an and are as at be but by do does for from has have if in into is it its
+	of on or that the their then there these this to was were will with you your
+	we our i me my he she they them his her not no can cannot
+);
+
+sub _code_index_words {
+	my ($text) = @_;
+	return () unless defined $text && length $text;
+	my @out;
+	foreach my $raw ( split /[^A-Za-z0-9_]+/, $text ) {
+		next unless length $raw;
+		foreach my $snake ( split /_+/, $raw ) {
+			next unless length $snake;
+			my @humps = split /(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/, $snake;
+			foreach my $part ( @humps ) {
+				next unless length $part;
+				my $word = lc $part;
+				next if length($word) < 2;
+				push @out, $word;
+			}
+		}
+	}
+	return @out;
+}
+
+# Query terms: the same split, minus a small stop list, first occurrence only.
+sub _code_index_query_terms {
+	my ($text) = @_;
+	my %seen;
+	my @terms;
+	for my $word ( &_code_index_words($text) ) {
+		next if $CODE_INDEX_STOP{$word};
+		next if $seen{$word}++;
+		push @terms, $word;
+	}
+	return @terms;
+}
+
+# The words a chunk indexes: path + symbol + doc comment + up to 20 distinct
+# string literals from the body, split, deduped, capped. Deterministic so a
+# rebuild reuses an unchanged chunk's vector.
+sub _code_index_chunk_words {
+	my ($path, $name, $kind, $doc, $body) = @_;
+	my @src = (defined $path ? $path : '', defined $name ? $name : '');
+	push @src, join(' ', @$doc) if ref $doc eq 'ARRAY' && @$doc;
+	my @lits;
+	if (defined $body && length $body) {
+		while ($body =~ /"([^"\n]{3,})"/g) { push @lits, $1 }
+		while ($body =~ /'([^'\n]{3,})'/g) { push @lits, $1 }
+	}
+	@lits = @lits[0 .. 19] if @lits > 20;
+	push @src, @lits;
+	my %seen;
+	my @out;
+	for my $word ( &_code_index_words(join(' ', @src)) ) {
+		next if $seen{$word}++;
+		push @out, $word;
+		last if @out >= $CODE_INDEX_WORDS_MAX;
+	}
+	return join(' ', @out);
 }
 
 # --- chunking ---------------------------------------------------------------
@@ -94,8 +180,11 @@ sub code_index_chunk_file {
 			$end = $j if $j < @lines;
 		}
 		my $body = join "\n", @lines[$i .. $end];
+		my $words = &_code_index_chunk_words($path, $name, $kind, \@doc, $body);
 		my $chunk = join "\n",
-			("$path:" . ($i + 1) . '-' . ($end + 1) . " $kind $name"), @doc, $body;
+			("$path:" . ($i + 1) . '-' . ($end + 1) . " $kind $name"),
+			(length $words ? "words: $words" : ()),
+			@doc, $body;
 		$chunk = substr($chunk, 0, $CODE_INDEX_MAX_CHARS);
 		my $base = "$path#$name";
 		my $id = $seen{$base}++ ? $base . ':' . ($i + 1) : $base;
@@ -106,6 +195,7 @@ sub code_index_chunk_file {
 			kind  => $kind,
 			start => $i + 1,
 			end   => $end + 1,
+			words => $words,
 			text  => $chunk,
 		};
 		$i = $end + 1;
@@ -168,8 +258,15 @@ sub _code_index_db {
 	});
 	return undef unless $dbh;
 	if ($create) {
-		$dbh->do('create table if not exists chunk (id text primary key, path text, name text, kind text, start int, "end" int, text_hash text, dim int, vector blob)');
+		$dbh->do('create table if not exists chunk (id text primary key, path text, name text, kind text, start int, "end" int, words text, text_hash text, dim int, vector blob)');
 		$dbh->do('create table if not exists meta (k text primary key, v text)');
+		# An index built before the words column has none; add it in place. A
+		# rebuild then fills it (the words line also changes the text hash, so
+		# every chunk re-embeds once).
+		my $cols = $dbh->selectall_arrayref('pragma table_info(chunk)', { Slice => {} }) || [];
+		unless (grep { ($_->{'name'} // '') eq 'words' } @$cols) {
+			$dbh->do('alter table chunk add column words text');
+		}
 	}
 	return $dbh;
 }
@@ -192,6 +289,13 @@ sub code_index_build {
 	my $rows = $dbh->selectall_arrayref('select id, text_hash, dim, vector from chunk', { Slice => {} });
 	foreach my $row ( @{ $rows || [] } ) {
 		$existing{ $row->{'id'} } = $row if defined $row->{'vector'} && length $row->{'vector'};
+	}
+	# A stored vector is only reusable for the model that made it. Without this
+	# check a model swap silently kept old-model vectors; when the dimension
+	# differs, code_index_query then drops every row and returns no match.
+	my ($meta_model) = $dbh->selectrow_array('select v from meta where k = ?', undef, 'model');
+	if (defined $meta_model && length $meta_model && $meta_model ne $model) {
+		%existing = ();
 	}
 
 	my (@need, @texts);
@@ -239,12 +343,12 @@ sub code_index_build {
 
 	$dbh->begin_work;
 	$dbh->do('delete from chunk');
-	my $ins = $dbh->prepare('insert or replace into chunk (id, path, name, kind, start, "end", text_hash, dim, vector) values (?,?,?,?,?,?,?,?,?)');
+	my $ins = $dbh->prepare('insert or replace into chunk (id, path, name, kind, start, "end", words, text_hash, dim, vector) values (?,?,?,?,?,?,?,?,?,?)');
 	my $n = 0;
 	foreach my $c ( @$chunks ) {
 		my $vec = $c->{'vector'};
 		next unless defined $vec && length $vec;
-		$ins->execute($c->{'id'}, $c->{'path'}, $c->{'name'}, $c->{'kind'}, $c->{'start'}, $c->{'end'}, $c->{'hash'}, $c->{'dim'} // 0, $vec);
+		$ins->execute($c->{'id'}, $c->{'path'}, $c->{'name'}, $c->{'kind'}, $c->{'start'}, $c->{'end'}, $c->{'words'}, $c->{'hash'}, $c->{'dim'} // 0, $vec);
 		$n++;
 	}
 	my $commit = (defined $opts->{'indexed_commit'} && length $opts->{'indexed_commit'})
@@ -263,6 +367,55 @@ sub code_index_build {
 		indexed_commit => $commit };
 }
 
+# The task prose minus its meta instructions: sentence by sentence, drop the
+# ones that tell the agent how to work ("add a test", "do not commit") and keep
+# the substantive description. Falls back to the whole text if nothing is left,
+# and caps at ~400 chars (the embedder's window is small and the tail is lost).
+my @CODE_INDEX_META_PREFIXES = (
+	'add a test', 'do not commit', 'stop when', 'say done',
+	'update the help topic', 'make sure',
+);
+
+sub _code_index_query_text {
+	my ($text) = @_;
+	return '' unless defined $text && length $text;
+	my $clean = $text;
+	$clean =~ s/\r//g;
+	my @keep;
+	foreach my $sentence ( split /(?<=[.!?])\s+|\n+/, $clean ) {
+		my $s = $sentence;
+		$s =~ s/^\s+|\s+$//g;
+		next unless length $s;
+		my $lc = lc $s;
+		my $meta = 0;
+		foreach my $prefix ( @CODE_INDEX_META_PREFIXES ) {
+			if (index($lc, $prefix) == 0) { $meta = 1; last }
+		}
+		next if $meta;
+		push @keep, $s;
+	}
+	my $out = join(' ', @keep);
+	$out = $clean unless length $out;
+	$out =~ s/\s+/ /g;
+	$out =~ s/^\s+|\s+$//g;
+	$out = substr($out, 0, 400);
+	$out =~ s/\s+$//;
+	return $out;
+}
+
+# The lexical half of the hybrid score: the share of the query terms a chunk's
+# own words, path or symbol name contain. 0..1, so the combined score can be
+# 0.75*cosine + 0.25*this.
+sub _code_index_lexical_score {
+	my ($terms, $words, $path, $name) = @_;
+	return 0 unless ref $terms eq 'ARRAY' && @$terms;
+	my %have;
+	$have{$_} = 1 for &_code_index_words(join(' ', grep { defined } $words, $path, $name));
+	my $hit = 0;
+	foreach my $term ( @$terms ) { $hit++ if $have{$term} }
+	return $hit / scalar @$terms;
+}
+
 sub code_index_query {
 	my ($text, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -278,10 +431,21 @@ sub code_index_query {
 	my $limit = int($opts->{'limit'} // $CODE_INDEX_LIMIT);
 	$limit = 1 if $limit < 1;
 	$limit = 20 if $limit > 20;
-	my $rows = $dbh->selectall_arrayref('select id, path, name, kind, start, "end", dim, vector from chunk', { Slice => {} }) || [];
+	my $min_score = defined $opts->{'min_score'} ? $opts->{'min_score'} + 0 : 0;
+	# A DB built before the words column has none; query it without rather than
+	# fail. The next build adds and fills it.
+	my $cols = $dbh->selectall_arrayref('pragma table_info(chunk)', { Slice => {} }) || [];
+	my $has_words = grep { ($_->{'name'} // '') eq 'words' } @$cols;
+	my $sql = 'select id, path, name, kind, start, "end"' . ($has_words ? ', words' : '')
+		. ', dim, vector from chunk';
+	my $rows = $dbh->selectall_arrayref($sql, { Slice => {} }) || [];
 	$dbh->disconnect;
 	return { ok => 0, error => 'the code index is empty' } unless @$rows;
-	my $emb = &_semantic_embed([$text], $model, { batch => 1, request_timeout => 30, connect_timeout => 8 });
+	# Embed the substantive prose, not the whole task: a sentence that says
+	# "add a test" or "do not commit" is not a description of the code.
+	my $query_text = &_code_index_query_text($text);
+	my @terms = &_code_index_query_terms($query_text);
+	my $emb = &_semantic_embed([$query_text], $model, { batch => 1, request_timeout => 30, connect_timeout => 8 });
 	return { ok => 0, error => ($emb->{'error'} // 'the embedding call failed') }
 		unless ref $emb eq 'HASH' && $emb->{'ok'};
 	my @query = map { 0 + $_ } @{ $emb->{'embeddings'}[0] || [] };
@@ -293,14 +457,26 @@ sub code_index_query {
 		next unless @vec && @vec == @query;
 		my $dot = 0;
 		$dot += $vec[$_] * $query[$_] for 0 .. $#query;
+		my $lex = &_code_index_lexical_score(\@terms, $row->{'words'}, $row->{'path'}, $row->{'name'});
+		my $score = 0.75 * $dot + 0.25 * $lex;
+		next if $score < $min_score;
 		push @scored, {
 			id => $row->{'id'}, path => $row->{'path'}, name => $row->{'name'},
 			kind => $row->{'kind'}, start => $row->{'start'}, end => $row->{'end'},
-			score => $dot,
+			score => $score,
 		};
 	}
 	@scored = sort { $b->{'score'} <=> $a->{'score'} || $a->{'id'} cmp $b->{'id'} } @scored;
-	@scored = @scored[0 .. $limit - 1] if @scored > $limit;
+	# Diversity: at most two chunks from one path, then fill to the limit.
+	my (@kept, %per_path);
+	foreach my $row ( @scored ) {
+		my $p = $row->{'path'} // '';
+		next if ($per_path{$p} // 0) >= 2;
+		$per_path{$p}++;
+		push @kept, $row;
+		last if @kept >= $limit;
+	}
+	@scored = @kept;
 	return { ok => 1, model => $model, dim => scalar @query, matches => \@scored };
 }
 
@@ -312,9 +488,12 @@ sub code_index_context {
 	my ($text, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
 	return '' unless defined $text && length $text;
-	return '' unless &code_index_enabled();
+	return '' unless &code_index_prompt_enabled();
 	my $repo = (defined $opts->{'repo'} && length $opts->{'repo'}) ? $opts->{'repo'} : &coding_repo();
-	my $found = eval { &code_index_query($text, { limit => ($opts->{'limit'} // 4) }) };
+	my $found = eval { &code_index_query($text, {
+		limit => ($opts->{'limit'} // 4),
+		min_score => (defined $opts->{'min_score'} ? $opts->{'min_score'} : 0.55),
+	}) };
 	return '' unless ref $found eq 'HASH' && $found->{'ok'};
 	my $rows = $found->{'matches'};
 	return '' unless ref $rows eq 'ARRAY' && @$rows;
@@ -334,7 +513,7 @@ sub code_index_context {
 		push @out, $path . ':' . $start . '-' . $end . ' ' . ($row->{'name'} // '') . "\n" . $range;
 	}
 	return '' unless @out;
-	return "Likely code for this task (from the code index; read the range before you change it):\n"
+	return "Likely code for this task (from the code index; this is the code as it stands):\n"
 		. join("\n\n", @out) . "\n";
 }
 

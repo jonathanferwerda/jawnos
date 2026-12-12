@@ -222,8 +222,12 @@ Guide's small per-device index keeps the hub.
    `.worktrees/`, `releases/`, `database/`).
 2. **Chunk at the symbol, not the file or a line window:** one chunk per Perl
    `sub`, JS `function`/method, template section, with its doc comment and a
-   header `path:start-end kind name`. Cap the body to the embedder's window
-   (`nomic-embed-text` is 2,048 tokens). ~10–15k chunks here.
+   header `path:start-end kind name`. Cap the body to the embedder's window:
+   the shipped default `granite-embedding:278m` has a 512-token context, so the
+   cap is **1,600 chars** (a larger cap is silently truncated by the model). A
+   chunk also carries a deterministic **words line** (path + symbol + doc words
+   and the body's string literals) for the lexical half of the score. ~10–15k
+   chunks here.
 3. **Embed** through the hub (`nomic-embed-text`, 768-d) via `_semantic_embed`.
 4. **Store in SQLite**, not the monolithic JSON: `code_chunk` (`id`, `path`,
    `start`, `end`, `kind`, `symbol`, `text_hash`, `vector BLOB` float32,
@@ -263,6 +267,33 @@ Guide's small per-device index keeps the hub.
   Guide's build and size, so the indexes stay separate.
 - `[x]` A `dev`-local bulk build, not the hub (the hub is `NUM_PARALLEL: "1"`);
   the hub only for small increments.
+
+**Built (2026-12-12, worktree `agent/code-index-core`).** The A/B regression
+fixed the consumer, not the corpus:
+
+- **Two switches.** `mail/coding_semantic` enables the explicit `semantic` tool;
+  `mail/coding_semantic_prompt` (default off) enables the automatic prompt
+  block. Before, one setting gated both, so the block forced the tool on and the
+  tool was still never called.
+- **The hint is for a vague first ask.** `coding_semantic_hint_wanted` skips it
+  when the task already names a path or a symbol, or when there is a prior
+  thread. The injected header now says "this is the code as it stands" rather
+  than telling the agent to re-read, which contradicted the prompt's no-re-read
+  rule.
+- **Query shaping and hybrid rerank.** The embedding query is the substantive
+  prose (meta sentences like "add a test" / "do not commit" are dropped, capped
+  at 400 chars). Results combine **0.75·cosine + 0.25·lexical** over the chunk's
+  words, path and name; the prompt block asks for a 0.55 floor and at most two
+  chunks per path. The tool's result shape is unchanged.
+- **Chunk window and words.** Chunks cap at **1,600 chars** (granite's 512-token
+  context) and carry the words line; a stored vector is reused only for the same
+  `meta.model`, so a model swap re-embeds rather than leaving rows the query
+  silently drops.
+
+Still open: a windowed split for functions longer than one chunk (they are
+currently truncated at 1,600 chars); a fresh A/B with the new settings; and
+choosing the shipped embedder (granite won the first bake-off, but the query
+model is still a follow-up). Phase 6 stays `[ ]`.
 
 
 **Open questions.**
@@ -423,3 +454,12 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   Guide index takes it from 71 s / 1.58 MB to 188 s / 4.76 MB (unchanged 1–2 s),
   so the indexes stay separate: Guide on the hub, code on `dev` local. Results
   and the gold set: `docs/code-index-embedders.md`. Phase 6 still `[ ]`.
+
+- 2026-12-12 — Phase 6 consumer fix (worktree `agent/code-index-core`). The A/B
+  semantic arm ran 2x longer/2x tokens and never called the `semantic` tool: the
+  automatic block was the cost. Split the switches
+  (`coding_semantic` tool, `coding_semantic_prompt` block, default off), gate the
+  block to a vague first ask, shape the query and add a 0.75/0.25
+  cosine/lexical rerank, cap chunks at 1,600 chars with a words line, and reuse
+  a vector only for the same model. Phase 6 stays `[ ]`; the follow-ups are a
+  windowed split and a fresh A/B.
