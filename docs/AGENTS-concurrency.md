@@ -411,6 +411,10 @@ rebase immediately before running the gate:
   work only there. The primary checkout is read-only for agents: a source write left in it makes
   `agent_land.pl` refuse every landing, not just yours. Generated artifacts that scripts stage in
   place — `releases/`, firmware `build/`, `.shots/` — are gitignored and are not source writes.
+- An audit that pins a count moves when the tree does: `t/97` pins the Configure route count, and
+  a route landing increments it. A branch made before that landing can show the old count as a
+  red while `origin/working` is green; rebase on `origin/working` before running the audit. The
+  queue rebases before its gate, so its verdict is the truthful one.
 - A worktree is a **checkout, not a clone**: it shares the one object store (`.git` stays one copy)
   and adds a full checkout of the tracked files — about 170 MB here, with the firmware fonts and
   images. History is never duplicated.

@@ -54,6 +54,8 @@ require "$root/scripts/agent_help.pl";
 	# summary and the thejawn bubble/voice slices add route and source names, so
 	# the ceiling carries those too.
 	cmp_ok(length $text, '<', 13_000, 'the default brief stays small');
+	# The count moves when a route lands. A branch made before that landing can
+	# show this red while the trunk is green; rebase on origin/working first.
 	like($text, qr/^routes \(145\)$/m, 'it counts every route');
 	like($text, qr/brace form: .*means/, 'and explains the shorthand');
 	like($text, qr{^  get\s+/manager/configure$}m, 'a parent route is printed whole');
