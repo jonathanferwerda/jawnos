@@ -32,10 +32,11 @@ subs::preload($_) for qw(
 	guide_turn_open guide_turn_result guide_turn_prune
 	guide_memory_load guide_memory_save guide_memory_note guide_memory_result
 	guide_memory_pending_get guide_memory_pending_set guide_memory_pending_clear
+	guide_memory_recall
 	memory_new memory_normalize memory_focus_update memory_window
 	memory_prompt_block memory_rank memory_recall_query memory_switch_detected
-	memory_storage_form memory_focus_fresh
-	db_query db_select_simple update_database
+	memory_storage_form memory_focus_fresh memory_recall_bounds memory_recall_period
+	db_query db_select_simple db_insert update_database
 	setting_setter setting_grabber rightNow device_setter
 	ai_role_thinking_effective ai_chat_parts_with_fallback ai_parts_text json_from_model
 );
@@ -141,6 +142,57 @@ my $DEVICE = 'context-memory-test';
 	});
 	my $after = subs::guide_memory_load($conv);
 	ok(!$after->{'pending_choice'}, 'an unconsumed choice is dropped on the next turn');
+}
+
+# ---------------------------------------------------------------- recall by period
+# "The one from yesterday" recalls only yesterday's turns; "I mentioned last week"
+# only last week's. The pending question's own row can be excluded by uuid rather
+# than by a row count.
+{
+	my $RECALL_NOW = 1_800_000_000_000;   # a Friday, so yesterday is in this week
+	local $subs::device = $DEVICE;
+	local *subs::rightNow = sub { $RECALL_NOW };
+	local *subs::device_setter = sub { $DEVICE };
+	local *subs::clock_zone_house = sub { 'UTC' };
+	my $conv = 'ctx-recall';
+	subs::db_query('delete from guide_turn where conversation = ?', $conv);
+
+	my $yesterday = $RECALL_NOW - 86_400_000;
+	my $last_week = $RECALL_NOW - 7 * 86_400_000;
+	subs::db_insert('guide_turn', {
+		uuid => 'rec-y-club', timestamp => $yesterday, device => $DEVICE,
+		conversation => $conv, surface => 'act', question => 'what about the club',
+		answer => 'You mean The Club.', topic => 'clubs',
+	});
+	subs::db_insert('guide_turn', {
+		uuid => 'rec-y-ask', timestamp => $yesterday + 1000, device => $DEVICE,
+		conversation => $conv, surface => 'act', question => 'which club did you mean',
+		answer => '', topic => 'clubs',
+	});
+	subs::db_insert('guide_turn', {
+		uuid => 'rec-w-music', timestamp => $last_week, device => $DEVICE,
+		conversation => $conv, surface => 'act', question => 'I mentioned music',
+		answer => 'The music app.', topic => 'music',
+	});
+
+	my $yesterday_rows = subs::guide_memory_recall($conv, 'the one from yesterday',
+		{ now => $RECALL_NOW, exclude_recent => 0 });
+	my @yuuids = map { $_->{'uuid'} } @{ $yesterday_rows };
+	ok(grep { $_ eq 'rec-y-club' } @yuuids, 'a yesterday turn is recalled by "the one from yesterday"');
+	ok(!(grep { $_ eq 'rec-w-music' } @yuuids), 'a last-week turn is not');
+	ok(grep { $_ eq 'rec-y-ask' } @yuuids, 'the ask row is recalled without an exclusion');
+
+	my $excluded = subs::guide_memory_recall($conv, 'the one from yesterday',
+		{ now => $RECALL_NOW, exclude_recent => 0, exclude_uuids => [ 'rec-y-ask' ] });
+	my @euuids = map { $_->{'uuid'} } @{ $excluded };
+	ok(!(grep { $_ eq 'rec-y-ask' } @euuids), 'the ask row is excluded by uuid');
+	ok(grep { $_ eq 'rec-y-club' } @euuids, 'and the other yesterday turn survives');
+
+	my $last_rows = subs::guide_memory_recall($conv, 'I mentioned last week',
+		{ now => $RECALL_NOW, exclude_recent => 0 });
+	my @luuids = map { $_->{'uuid'} } @{ $last_rows };
+	ok(grep { $_ eq 'rec-w-music' } @luuids, 'a last-week turn is recalled by "I mentioned last week"');
+	ok(!(grep { $_ eq 'rec-y-club' || $_ eq 'rec-y-ask' } @luuids), 'and no yesterday turn is');
 }
 
 # ---------------------------------------------------------------- turns + result

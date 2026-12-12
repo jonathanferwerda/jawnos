@@ -123,7 +123,7 @@ sub _guide_audit_recall_phrase {
 	my ($question) = @_;
 	return 0 unless defined $question && length $question;
 	my $flat = lc "$question";
-	return ($flat =~ /\b(?:earlier|before|previously|the\s+other\s+day|remember|we\s+(?:talked|spoke)\s+about|i\s+(?:said|mentioned|asked)|what\s+did\s+i\s+say|that\s+thing|the\s+one\s+where)\b/) ? 1 : 0;
+	return ($flat =~ /\b(?:earlier|before|previously|the\s+other\s+day|remember|we\s+(?:talked|spoke)\s+about|i\s+(?:said|mentioned|asked)|what\s+did\s+i\s+say|that\s+thing|the\s+one\s+where|the\s+one\s+from|the\s+thing\s+from|the\s+one\s+about)\b/) ? 1 : 0;
 }
 
 # The outcome labels the memory category treats as a miss. A bare pronoun that
@@ -166,6 +166,7 @@ sub guide_audit_report {
 	my (%memory_pronoun, $memory_recall_total, $memory_recall_success);
 	$memory_pronoun{$_} = 0 for qw(failed ignored unverified missing);
 	my (@memory_pronoun_items, @memory_recall_items);
+	my (%rescue, $rescue_total);
 	my @items;
 
 	foreach my $row ( @{$rows} ) {
@@ -174,6 +175,9 @@ sub guide_audit_report {
 		next unless defined $ts && "$ts" =~ /^\d+$/;
 		next if $ts < $window_start || $ts > $now;
 		$total++;
+
+		my $reason = lc($row->{'rescue'} // '');
+		if (length $reason) { $rescue_total++; $rescue{$reason}++; }
 
 		my $surface = lc($row->{'surface'} // '');
 		$surface = 'other' unless length $surface && $known_surface{$surface};
@@ -452,6 +456,11 @@ sub guide_audit_report {
 					  path => $_->{'path'}, question => _guide_audit_excerpt($_->{'question'}) }
 				} @recall_shown ],
 			},
+			choice_rescue => {
+				total => $rescue_total,
+				rate => _guide_audit_pct($rescue_total, $total),
+				by_reason => \%rescue,
+			},
 		},
 		candidates => \@candidates,
 	};
@@ -565,6 +574,11 @@ sub guide_audit_print {
 			(defined $it->{'path'} && length $it->{'path'}) ? "/$it->{'path'}" : '',
 			$it->{'question'};
 	}
+	my $cr = $mem->{'choice_rescue'} || {};
+	my $cr_by = $cr->{'by_reason'} || {};
+	my @cr_reasons = map { "$_ $cr_by->{$_}" } sort keys %{ $cr_by };
+	printf "choice rescue: %d turn(s), %d%% (%s)\n",
+		$cr->{'total'} // 0, $cr->{'rate'} // 0, (@cr_reasons ? join(', ', @cr_reasons) : 'none');
 
 	print "\n== LEARNED SIGNAL\n";
 	if (@{ $r->{'candidates'} }) {
@@ -614,8 +628,8 @@ guide_audit.pl - the Guide's turn ledger, measured over the last N days (read-on
 Reads guide_turn and prints volume (surface, path, cache), speed (avg/p50/p95,
 by path, fast share), quality (verdict, outcome, action_ok), what people ask
 (topics, verbs, repeated questions), the misses, a memory/recall check (bare
-pronoun misses, explicit recall success), a semantic-pressure verdict, and the
-rule candidates the ledger is ready to teach. Writes nothing.
+pronoun misses, explicit recall success, choice rescues), a semantic-pressure
+verdict, and the rule candidates the ledger is ready to teach. Writes nothing.
 USAGE
 		return 0;
 	}

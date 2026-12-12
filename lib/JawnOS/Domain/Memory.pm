@@ -771,12 +771,31 @@ sub memory_window {
 
 # ---------------------------------------------------------------- recall
 
+# The calendar period a line names, in period_bounds' vocabulary, or '' when it
+# names none. The more specific phrase is read first ("last week" before a bare
+# "week"), and the match is case-insensitive.
+sub memory_recall_period {
+	my ($text) = @_;
+	my $low = lc(defined $text ? "$text" : '');
+	return '' unless length $low;
+	return 'the other day' if $low =~ /\bthe\s+other\s+day\b/;
+	return 'last week' if $low =~ /\blast\s+week\b/;
+	return 'this week' if $low =~ /\bthis\s+week\b/;
+	return 'last month' if $low =~ /\blast\s+month\b/;
+	return 'this month' if $low =~ /\bthis\s+month\b/;
+	return 'last year' if $low =~ /\blast\s+year\b/;
+	return 'this year' if $low =~ /\bthis\s+year\b/;
+	return 'yesterday' if $low =~ /\byesterday\b/;
+	return 'today' if $low =~ /\btoday\b/;
+	return '';
+}
+
 sub memory_recall_query {
 	my ($text) = @_;
 	my $raw = defined $text ? "$text" : '';
 	my $flat = lc($raw);
 	my @terms = _memory_words($raw);
-	my $explicit = ($flat =~ /\b(?:earlier|previously|the\s+other\s+day|remember|we\s+(?:talked|spoke)\s+about|i\s+(?:said|mentioned|asked)|what\s+did\s+i\s+say|that\s+thing|the\s+one\s+where)\b/
+	my $explicit = ($flat =~ /\b(?:earlier|previously|the\s+other\s+day|remember|we\s+(?:talked|spoke)\s+about|i\s+(?:said|mentioned|asked)|what\s+did\s+i\s+say|that\s+thing|the\s+one\s+where|the\s+one\s+from|the\s+thing\s+from|the\s+one\s+about|the\s+one\s+i\s+(?:said|mentioned|asked))\b/
 		|| $flat =~ /\bbefore\s+(?:that|this|then|now)\b/) ? 1 : 0;
 	my (@entities, @run, %seen);
 	my $scan = $raw;
@@ -815,7 +834,64 @@ sub memory_recall_query {
 		entities => \@entities,
 		dates => \@dates,
 		explicit => $explicit,
+		period => memory_recall_period($raw),
 	};
+}
+
+# The start and end of the period a query names, on the same calendar
+# period_bounds reads; () when the line names no period. Yesterday and last
+# week are the period before today's own start, not "now minus a day": on the
+# clock-change day that subtraction lands on the wrong date. "The other day"
+# is the last seven days.
+sub memory_recall_bounds {
+	my ($query, $now) = @_;
+	my $period;
+	if (ref $query eq 'HASH') {
+		$period = $query->{'period'};
+		$period = memory_recall_period($query->{'raw'})
+			unless defined $period && length $period;
+	}
+	else {
+		$period = memory_recall_period($query);
+	}
+	$period = '' unless defined $period;
+	return () unless length $period;
+	$now = _memory_now() unless defined $now && $now =~ /^-?\d+(?:\.\d+)?$/;
+	$now = 0 + $now;
+	if ($period eq 'the other day') {
+		return ($now - 7 * 86_400_000, $now + 1);
+	}
+	my ($begin, $end);
+	if ($period eq 'today') {
+		($begin, $end) = &subs::period_bounds('day', $now);
+	}
+	elsif ($period eq 'yesterday') {
+		my ($today) = &subs::period_bounds('day', $now);
+		($begin, $end) = &subs::period_bounds('day', $today - 1);
+	}
+	elsif ($period eq 'this week') {
+		($begin, $end) = &subs::period_bounds('week', $now);
+	}
+	elsif ($period eq 'last week') {
+		my ($this) = &subs::period_bounds('week', $now);
+		($begin, $end) = &subs::period_bounds('week', $this - 1);
+	}
+	elsif ($period eq 'this month') {
+		($begin, $end) = &subs::period_bounds('month', $now);
+	}
+	elsif ($period eq 'last month') {
+		my ($this) = &subs::period_bounds('month', $now);
+		($begin, $end) = &subs::period_bounds('month', $this - 1);
+	}
+	elsif ($period eq 'this year') {
+		($begin, $end) = &subs::period_bounds('year', $now);
+	}
+	elsif ($period eq 'last year') {
+		my ($this) = &subs::period_bounds('year', $now);
+		($begin, $end) = &subs::period_bounds('year', $this - 1);
+	}
+	return () unless defined $begin && defined $end;
+	return ($begin, $end);
 }
 
 sub memory_rank {
@@ -828,10 +904,12 @@ sub memory_rank {
 	return [] unless @rows;
 	my $now = _memory_int($opts->{'now'}) || _memory_now();
 	my $limit = _memory_int($opts->{'limit'}) || $RECALL_CAP;
+	my $cap = _memory_int($opts->{'cap'}) || $RECALL_CAP;
 	$limit = 1 if $limit < 1;
-	$limit = $RECALL_CAP if $limit > $RECALL_CAP;
+	$limit = $cap if $limit > $cap;
 	my $exclude = $opts->{'exclude_uuid'};
 	my $conv = $opts->{'conversation'};
+	my $include_unscored = $opts->{'include_unscored'} ? 1 : 0;
 	my @terms = @{ $query->{'terms'} || [] };
 	my @entities = @{ $query->{'entities'} || [] };
 	my @dates = @{ $query->{'dates'} || [] };
@@ -873,7 +951,7 @@ sub memory_rank {
 			elsif ($days <= 7) { $score += 1.0; }
 			elsif ($days <= 30) { $score += 0.5; }
 		}
-		next if $score <= 0 && !($query->{'explicit'} && @entities);
+		next if $score <= 0 && !$include_unscored && !($query->{'explicit'} && @entities);
 		push @ranked, { %$r, score => $score };
 	}
 	@ranked = sort {
@@ -1066,6 +1144,7 @@ sub memory_prompt_block {
 		'RULES:',
 		'- Use CURRENT FOCUS for "it/that/them" unless the newest line names another subject.',
 		'- If the newest line refers to earlier content, use RECALLED and cite the turn/time.',
+		'- A time word ("yesterday", "last week") narrows RECALLED to that period; use those turns for "the one from ...".',
 		"- Do not carry over an earlier topic's subject unless the newest line refers to it.",
 		'- If the focus is stale or two subjects tie, ask one short question.',
 		'- Answer only the newest USER line; earlier lines are history you already answered.',

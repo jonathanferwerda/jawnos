@@ -658,6 +658,8 @@ sub guide_resolve_action {
 		my $pending = guide_memory_pending_get($conversation);
 		if (ref $pending eq 'HASH') {
 			my ($pick, $why) = &_guide_choice_pick($pending, $text);
+			$pick = &_guide_choice_pick_from_recall($pending, $conversation, $text)
+				if !defined $pick && (($why || '') eq 'unclear');
 			if (defined $pick) {
 				my $cands = ref $pending->{'candidates'} eq 'ARRAY' ? $pending->{'candidates'} : [];
 				my $chosen = $cands->[$pick];
@@ -750,6 +752,8 @@ sub guide_choice_rescue {
 	my $pending = guide_memory_pending_get($conversation);
 	return undef unless ref $pending eq 'HASH';
 	my ($pick, $why) = &_guide_choice_pick($pending, $text);
+	$pick = &_guide_choice_pick_from_recall($pending, $conversation, $text)
+		if !defined $pick && (($why || '') eq 'unclear');
 	if (defined $pick) {
 		my $cands = ref $pending->{'candidates'} eq 'ARRAY' ? $pending->{'candidates'} : [];
 		my $chosen = $cands->[$pick];
@@ -1175,6 +1179,50 @@ sub _guide_choice_pick {
 		return (undef, 'unclear') if @prefix > 1;
 	}
 	return (undef, 'unclear');
+}
+
+# A reply the short-choice reader could not place ("the one from yesterday")
+# is matched against the turns a named period recalls. A candidate is taken only
+# when exactly one of its app/name needles occurs in that recall; zero or more
+# than one stays unclear, so the house never guesses.
+sub _guide_choice_pick_from_recall {
+	my ($pending, $conversation, $text) = @_;
+	return undef unless ref $pending eq 'HASH';
+	return undef unless defined $conversation && length $conversation;
+	my $query = &subs::memory_recall_query(defined $text ? $text : '');
+	return undef unless $query->{'explicit'} || @{ $query->{'entities'} || [] };
+	my $recalled = &guide_memory_recall($conversation, $text, {
+		now => &subs::rightNow(),
+		limit => 12,
+		cap => 12,
+		exclude_recent => 0,
+		exclude_uuids => [ grep { defined && length } ($pending->{'turn_uuid'} // '') ],
+	});
+	return undef unless ref $recalled eq 'ARRAY' && @$recalled;
+	my $hay = join ' ', map {
+		my $row = $_;
+		join ' ', map {
+			(defined $row->{$_} && !ref $row->{$_}) ? &guide_name_normalize("$row->{$_}") : ''
+		} qw(question answer topic window_app)
+	} grep { ref $_ eq 'HASH' } @$recalled;
+	return undef unless length $hay;
+	my $candidates = ref $pending->{'candidates'} eq 'ARRAY' ? $pending->{'candidates'} : [];
+	my @hit;
+	foreach my $i (0 .. $#$candidates) {
+		my $cand = $candidates->[$i];
+		next unless ref $cand eq 'HASH';
+		my $found = 0;
+		foreach my $key (qw(app name)) {
+			my $val = $cand->{$key};
+			next if !defined $val || ref $val;
+			my $needle = &guide_name_normalize("$val");
+			next unless length $needle;
+			if (index($hay, $needle) >= 0) { $found = 1; last; }
+		}
+		push @hit, $i if $found;
+	}
+	return $hit[0] if @hit == 1;
+	return undef;
 }
 
 sub guide_name_normalize {
@@ -1769,6 +1817,7 @@ sub guide_turn_open {
 		latency_ms => defined $turn->{'latency_ms'} ? "$turn->{'latency_ms'}" : undef,
 		path => defined $turn->{'path'} ? substr("$turn->{'path'}", 0, 25) : undef,
 		cache_hit => defined $turn->{'cache_hit'} ? ($turn->{'cache_hit'} ? '1' : '0') : undef,
+		rescue => defined $turn->{'rescue'} ? substr("$turn->{'rescue'}", 0, 25) : undef,
 		error => $turn->{'error'},
 	);
 	my $inserted = &subs::db_insert('guide_turn', \%row);
@@ -2071,6 +2120,9 @@ sub guide_memory_recall {
 	$opts ||= {};
 	my $query = &subs::memory_recall_query(defined $text ? $text : '');
 	return [] unless $query->{'explicit'} || @{ $query->{'entities'} || [] };
+	# A named period ("yesterday", "last week") narrows the archive to its turns,
+	# so "the one from yesterday" cannot recall this morning's turn instead.
+	my ($from, $to) = &subs::memory_recall_bounds($query, $opts->{'now'} || &subs::rightNow());
 	my $rows = _guide_memory_archive_rows($conversation, $opts);
 	return [] unless @$rows;
 	my $skip = defined $opts->{'exclude_recent'} ? $opts->{'exclude_recent'} : 10;
@@ -2092,10 +2144,18 @@ sub guide_memory_recall {
 		}
 	}
 	my @cand = grep { !$exclude{$_->{'uuid'} // ''} } @$rows;
+	if (defined $from && defined $to) {
+		@cand = grep {
+			my $ts = $_->{'timestamp'};
+			(defined $ts && $ts =~ /^-?\d+(?:\.\d+)?$/ && $ts >= $from && $ts < $to) ? 1 : 0;
+		} @cand;
+	}
 	return [] unless @cand;
 	return &subs::memory_rank(\@cand, $query, {
 		now => $opts->{'now'} || &subs::rightNow(),
 		limit => $opts->{'limit'} || 5,
+		cap => $opts->{'cap'},
+		include_unscored => (defined $from ? 1 : 0),
 	});
 }
 

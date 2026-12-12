@@ -727,6 +727,7 @@ CREATE TABLE IF NOT EXISTS guide_turn (
 	latency_ms VARCHAR(25),
 	path VARCHAR(25),
 	cache_hit VARCHAR(5),
+	rescue VARCHAR(25),
 	error LONGTEXT
 );
 CREATE INDEX IF NOT EXISTS idx1_guide_turn ON guide_turn (timestamp);

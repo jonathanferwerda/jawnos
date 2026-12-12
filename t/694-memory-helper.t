@@ -9,6 +9,7 @@
 
 use strict;
 use warnings;
+no warnings 'once';
 use utf8;
 
 use FindBin;
@@ -17,7 +18,10 @@ use Test::More;
 use JawnOSTest;
 
 require JawnOS::Domain::Loader;
-subs::preload('memory_new');
+subs::preload($_) for qw(
+	memory_new memory_recall_query memory_recall_period memory_recall_bounds
+	memory_rank period_bounds clock_zone_house
+);
 
 my $NOW = 1_766_000_000_000;
 
@@ -157,6 +161,44 @@ sub tms { my ($n) = @_; return $NOW + $n * 60_000 }
 
 	my $excluded = subs::memory_rank(\@rows, 'cigarettes', { now => $NOW, exclude_uuid => 'u5' });
 	ok(!grep({ $_->{'uuid'} eq 'u5' } @$excluded), 'an excluded turn is not recalled');
+}
+
+# ---------------------------------------------------------------- recall periods
+# A named period is an explicit recall, and its bounds come off the house calendar
+# (period_bounds), so "yesterday" is a day and "last week" is the week before.
+{
+	local *subs::clock_zone_house = sub { 'UTC' };
+	my $one = subs::memory_recall_query('the one from yesterday');
+	is($one->{'explicit'}, 1, '"the one from yesterday" is an explicit recall');
+	is($one->{'period'}, 'yesterday', 'and names yesterday');
+	my $mentioned = subs::memory_recall_query('I mentioned last week');
+	is($mentioned->{'explicit'}, 1, '"I mentioned last week" is an explicit recall');
+	is($mentioned->{'period'}, 'last week', 'and names last week');
+
+	my $yesterday = $NOW - 86_400_000;
+	my ($yf, $yt) = subs::memory_recall_bounds($one, $NOW);
+	my ($day_from, $day_to) = subs::period_bounds('day', $yesterday);
+	is($yf, $day_from, 'yesterday bounds open at the house day start');
+	is($yt, $day_to, 'and close at the next day start');
+	ok($yesterday >= $yf && $yesterday < $yt, 'yesterday lies inside its bounds');
+	ok(!($NOW >= $yf && $NOW < $yt), 'today is outside the yesterday bounds');
+
+	my ($wf, $wt) = subs::memory_recall_bounds($mentioned, $NOW);
+	my ($week_from, $week_to) = subs::period_bounds('week', $NOW - 7 * 86_400_000);
+	is($wf, $week_from, 'last week bounds open at the previous week start');
+	is($wt, $week_to, 'and close at this week start');
+	ok($NOW - 7 * 86_400_000 >= $wf && $NOW - 7 * 86_400_000 < $wt,
+		'a turn from last week lies inside the last week bounds');
+	ok(!($yesterday >= $wf && $yesterday < $wt), 'yesterday is not in last week on a mid-week day');
+
+	my @period_rows = (
+		{ uuid => 'p1', timestamp => $yesterday, question => 'something else entirely', answer => '' },
+	);
+	my $default = subs::memory_rank(\@period_rows, $one, { now => $NOW });
+	is(scalar @{$default}, 0, 'a period row with no term match is dropped by default');
+	my $kept = subs::memory_rank(\@period_rows, $one, { now => $NOW, include_unscored => 1 });
+	is(scalar @{$kept}, 1, 'include_unscored keeps the period row');
+	is($kept->[0]{'uuid'}, 'p1', 'the kept row is the period row');
 }
 
 # ---------------------------------------------------------------- summary + storage

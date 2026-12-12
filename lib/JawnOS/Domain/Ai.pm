@@ -2211,6 +2211,7 @@ sub voice_brain {
 				outcome => $outcome,
 				model => $meta->{'voice_model'},
 				latency_ms => &subs::rightNow() - $started,
+				rescue => ($meta->{'_choice_rescue'} ? 'choice' : undef),
 				error => $result->{'error'},
 			});
 		};
@@ -2303,6 +2304,7 @@ sub _voice_brain_turn {
 	# say_it's own child, which touches no database.
 	my ($text, $meta) = @_;
 	$meta ||= {};
+	$meta->{'_choice_rescue'} = 0;
 	return undef unless defined $text && length $text;
 	# The device's voice controls (Embedded -> Voice controls). The wrapper sets
 	# this from the operator door; a direct caller with no policy keeps the old
@@ -2849,6 +2851,7 @@ sub _voice_brain_turn {
 	if (my $rescued = &subs::guide_choice_rescue($action,
 			conversation => ($meta->{'conversation'} // ''), question => $text)) {
 		$action = $rescued;
+		$meta->{'_choice_rescue'} = 1;
 	}
 	return undef unless $action && ref $action eq 'HASH' && $action->{'action'};
 	my $a = $action->{'action'};

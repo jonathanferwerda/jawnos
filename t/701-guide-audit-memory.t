@@ -30,6 +30,8 @@ is(_guide_audit_bare_pronoun(''), 0, 'an empty question is not bare');
 is(_guide_audit_recall_phrase('what did I say about cigarettes earlier'), 1,
 	'an explicit recall phrase is recognised');
 is(_guide_audit_recall_phrase('remember the money I spent'), 1, 'a remember phrase is recall');
+is(_guide_audit_recall_phrase('the one from yesterday'), 1, 'a period-named ellipsis is recall');
+is(_guide_audit_recall_phrase('I mentioned last week'), 1, 'a past mention with a period is recall');
 is(_guide_audit_recall_phrase('how do I play music?'), 0, 'an ordinary question is not recall');
 
 # --------------------------------------------------------------- fixtures
@@ -69,6 +71,11 @@ my @rows = (
 		topic => 'money', question => 'remember what I spent on cigarettes',
 		outcome => 'failed',
 	},
+	{   # 8 - a prose turn the house replayed as the pending choice
+		timestamp => $at->(8), surface => 'act', path => 'model',
+		topic => 'music', question => 'the second one is the club',
+		rescue => 'choice', outcome => 'verified',
+	},
 );
 
 my $report = guide_audit_report(\@rows, $now, days => 7, limit => 10);
@@ -104,6 +111,13 @@ is($recall{'what did I say about cigarettes earlier'}{'succeeded'}, 1,
 is($recall{'remember what I spent on cigarettes'}{'succeeded'}, 0,
 	'the failed recall is marked as a miss');
 
+# --------------------------------------------------------------- choice rescue
+my $rescue = $memory->{'choice_rescue'};
+ok($rescue, 'the report carries a choice-rescue block');
+is($rescue->{'total'}, 1, 'one turn was a choice rescue');
+is($rescue->{'by_reason'}{'choice'}, 1, 'counted under the choice reason');
+is($rescue->{'rate'}, 13, 'the rescue rate is a share of all eight turns');
+
 # --------------------------------------------------------------- the text report
 my $text = '';
 {
@@ -118,6 +132,8 @@ like($text, qr/explicit recall: 2 turn\(s\), succeeded 1, missed 1/,
 	'the recall counts are printed');
 like($text, qr/\[pronoun\] .*the one/, 'a pronoun miss is listed in words');
 like($text, qr/\[recall\] .*remember what I spent/, 'a recall turn is listed in words');
+like($text, qr/choice rescue: 1 turn\(s\), 13% \(choice 1\)/,
+	'the text report prints the choice-rescue line');
 
 # --------------------------------------------------------------- the JSON shape
 my $decoded = decode_json(encode_json($report));
@@ -126,6 +142,10 @@ is($decoded->{'memory'}{'pronoun_ellipsis'}{'total'}, 3,
 	'the pronoun total survives the JSON round trip');
 is($decoded->{'memory'}{'recall'}{'success'}, 1,
 	'the recall success count survives the JSON round trip');
+is($decoded->{'memory'}{'choice_rescue'}{'total'}, 1,
+	'--json carries the rescue total');
+is($decoded->{'memory'}{'choice_rescue'}{'by_reason'}{'choice'}, 1,
+	'and the rescue reason');
 
 # --------------------------------------------------------------- --help
 my $help = '';

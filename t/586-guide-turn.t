@@ -78,6 +78,7 @@ sub turns_where {
 my $schema = read_file(root() . '/database/schema.sql');
 like($schema, qr/CREATE TABLE IF NOT EXISTS guide_turn/, 'schema.sql declares the turn ledger');
 like($schema, qr/action_result_uuid/, 'the ledger carries an action result uuid');
+like($schema, qr/\brescue\s+VARCHAR\(25\)/i, 'schema.sql declares the rescue column');
 for my $index (qw(idx1_guide_turn idx2_guide_turn idx3_guide_turn idx4_guide_turn idx5_guide_turn)) {
 	like($schema, qr/\Q$index\E/, "schema.sql creates $index");
 }
@@ -88,6 +89,8 @@ ok((grep { $_ eq 'guide_turn' } @{ $checks->{'synced'} || [] }),
 my $migrations = read_file(root() . '/lib/JawnOS/Domain/Migrations.pm');
 like($migrations, qr/CREATE TABLE IF NOT EXISTS guide_turn/i,
 	'Migrations.pm creates the table idempotently');
+like($migrations, qr/alter\s+table\s+guide_turn\s+add\s+column\s+rescue/i,
+	'Migrations.pm adds the rescue column to an older ledger');
 like($migrations, qr/guide_turn_migrate/, 'Migrations.pm runs the one-time ring move');
 my $loader = read_file(root() . '/lib/JawnOS/Domain/Loader.pm');
 like($loader, qr/JawnOS::Domain::Guide' for qw\([^)]*\bguide_turn_open\b/,
@@ -138,6 +141,18 @@ is($error_row->{'error'}, 'the model timed out', 'the error is kept');
 ok(!defined $error_row->{'answer'} || $error_row->{'answer'} eq '',
 	'a failed turn carries no answer');
 is($error_row->{'latency_ms'}, '42', 'a failed turn still carries its latency');
+
+# A prose turn the house replayed as the pending choice records why it did.
+my $rescue_uuid = subs::guide_turn_open({
+	surface => 'act', path => 'model',
+	question => 'the one from yesterday', answer => '',
+	rescue => 'choice',
+});
+is(turn_by_uuid($rescue_uuid)->{'rescue'}, 'choice',
+	'a rescued turn keeps its rescue reason');
+my $plain_uuid = subs::guide_turn_open({ surface => 'ask', question => 'plain', answer => 'x' });
+ok(!defined turn_by_uuid($plain_uuid)->{'rescue'} || turn_by_uuid($plain_uuid)->{'rescue'} eq '',
+	'a turn not rescued carries no reason');
 
 # --------------------------------------------------------------- verdict/outcome
 is(subs::guide_turn_verdict($uuid, 1), 1, 'a good verdict updates the turn');

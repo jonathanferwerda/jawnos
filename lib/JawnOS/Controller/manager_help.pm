@@ -1570,9 +1570,11 @@ sub action_34818 {
 		my $action = &subs::json_from_model($text);
 		# A selection the model answered in prose is still a selection. Replay
 		# the stored pending action rather than losing the turn to a say/ask.
+		my $rescue_reason;
 		if (my $rescued = &subs::guide_choice_rescue($action,
 				conversation => $conversation, question => $question)) {
 			$action = $rescued;
+			$rescue_reason = 'choice';
 		}
 		if ($action && ref $action eq 'HASH') {
 			# Teaching a word for a thing is a write on this machine, not a client
@@ -1660,6 +1662,7 @@ sub action_34818 {
 			model => $model,
 			fallback => $fallback,
 			latency_ms => &subs::rightNow() - $started,
+			rescue => $rescue_reason,
 			action => $verb,
 			action_args => \%action_args,
 			action_ok => (defined $verb_kind && $verb_kind eq 'read') ? 1 : undef,

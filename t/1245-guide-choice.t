@@ -26,8 +26,10 @@ subs::preload($_) for qw(
 	guide_ask_candidates guide_resolve_action guide_resolve_target guide_target_label
 	guide_memory_load guide_memory_save guide_memory_note
 	guide_memory_pending_get guide_memory_pending_set guide_memory_pending_clear guide_choice_rescue
+	guide_memory_recall
 	memory_new memory_normalize memory_focus_update memory_storage_form
-	db_query update_database setting_setter setting_grabber rightNow device_setter
+	memory_recall_query memory_recall_bounds memory_recall_period
+	db_query db_insert update_database setting_setter setting_grabber rightNow device_setter
 );
 
 # One schema pass, then a clean set of guide memories so a pending choice never
@@ -291,6 +293,78 @@ sub fresh_pending {
 	ok($same->{'app'} ne 'garden_alpha' && $same->{'app'} ne 'garden_beta',
 		'two same-named contenders are not chosen');
 	ok(defined subs::guide_memory_pending_get($same_conv), 'and the choice is kept for another try');
+}
+
+# ---------------------------------------------------------------- choice from recall
+# A reply that names a period instead of a number ("the one from yesterday") picks
+# the candidate whose name the recalled turn mentions, but never guesses when both
+# candidates appear in that period.
+{
+	my $RECALL_NOW = 1_800_000_000_000;   # a Friday, so yesterday is in this week
+	local $subs::device = $DEVICE;
+	local *subs::rightNow = sub { $RECALL_NOW };
+	local *subs::device_setter = sub { $DEVICE };
+	local *subs::clock_zone_house = sub { 'UTC' };
+
+	my $yesterday = $RECALL_NOW - 86_400_000;
+	my $last_week = $RECALL_NOW - 7 * 86_400_000;
+
+	my $conv = 'choice-recall';
+	subs::guide_memory_pending_clear($conv);
+	subs::db_query('delete from guide_turn where conversation = ?', $conv);
+	subs::db_insert('guide_turn', {
+		uuid => 'recall-club', timestamp => $yesterday, device => $DEVICE,
+		conversation => $conv, surface => 'act', question => 'what about the club',
+		answer => 'You mean The Club.', topic => 'clubs',
+	});
+	subs::db_insert('guide_turn', {
+		uuid => 'recall-music', timestamp => $last_week, device => $DEVICE,
+		conversation => $conv, surface => 'act', question => 'I mentioned music',
+		answer => 'The music app.', topic => 'music',
+	});
+
+	subs::guide_memory_pending_set($conv, fresh_pending(shown($CAND{music}, $CAND{club})));
+	my $club = subs::guide_resolve_action(
+		{ action => 'open_app', app => 'the one from yesterday' },
+		conversation => $conv, question => 'the one from yesterday');
+	is($club->{'app'}, 'music_club', '"the one from yesterday" picks the club');
+	is($club->{'app_uuid'}, 'u-club', 'and carries its uuid');
+	like($club->{'app_label'} // '', qr/The Club/, 'and its label');
+	ok(!defined subs::guide_memory_pending_get($conv), 'and clears the choice');
+
+	subs::guide_memory_pending_set($conv, fresh_pending(shown($CAND{music}, $CAND{club})));
+	my $music = subs::guide_resolve_action(
+		{ action => 'open_app', app => 'I mentioned last week' },
+		conversation => $conv, question => 'I mentioned last week');
+	is($music->{'app'}, 'music', '"I mentioned last week" picks music');
+	is($music->{'app_uuid'}, 'u-music', 'and carries its uuid');
+	ok(!defined subs::guide_memory_pending_get($conv), 'and clears the choice');
+
+	# Two candidates in the same period is not a choice: the house must ask again.
+	my $both = 'choice-recall-both';
+	subs::guide_memory_pending_clear($both);
+	subs::db_query('delete from guide_turn where conversation = ?', $both);
+	subs::db_insert('guide_turn', {
+		uuid => 'both-club', timestamp => $yesterday, device => $DEVICE,
+		conversation => $both, surface => 'act', question => 'what about the club',
+		answer => '', topic => 'clubs',
+	});
+	subs::db_insert('guide_turn', {
+		uuid => 'both-music', timestamp => $yesterday + 1000, device => $DEVICE,
+		conversation => $both, surface => 'act', question => 'I mentioned music',
+		answer => '', topic => 'music',
+	});
+	subs::guide_memory_pending_set($both, fresh_pending(shown($CAND{music}, $CAND{club})));
+	my $unpicked;
+	{
+		local *subs::guide_resolve_target = sub { { ok => 0, reason => 'none', candidates => [] } };
+		$unpicked = subs::guide_resolve_action(
+			{ action => 'open_app', app => 'the one from yesterday' },
+			conversation => $both, question => 'the one from yesterday');
+	}
+	is($unpicked->{'app'}, 'the one from yesterday',
+		'two candidates in the period are not guessed between');
+	ok(defined subs::guide_memory_pending_get($both), 'and the choice is kept');
 }
 
 done_testing();

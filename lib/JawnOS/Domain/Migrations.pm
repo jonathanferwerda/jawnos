@@ -1084,6 +1084,9 @@ sub update_database($data) {
 		# Who was speaking on a turn: the person id the session or paired device
 		# resolved to. Only the id is stored - never a name or a credential.
 		'alter table guide_turn add column person VARCHAR(255)',
+		# Why a prose turn was replayed as the pending choice: 'choice' today.
+		# schema.sql carries it for a new database; an older one gets it here.
+		'alter table guide_turn add column rescue VARCHAR(25)',
 		# The Guide's tool holding table: a requested binding (closed JSON that maps
 		# words to a declared action) or a patch (whole files and a test, built by
 		# the Coding agent and merged on a repo machine). It syncs like every other

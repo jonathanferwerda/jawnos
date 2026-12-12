@@ -102,7 +102,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - device_requests (11): uuid, name, pubkey, agent, code, status, device_uuid, remote_address, timestamp, server_time, ost
 - devices (17): protocol, timestamp, hostname, port, uname, address, mac, name, ws, server_time, president, manager_password, uuid, domain, room, ost, chip_ids
 - evaluation_history (15): uuid, app, kind, timestamp, server_time, ost, device, model, depth, run, tokens_in, tokens_out, body, body_hash, schema_version
-- guide_turn (27): uuid, timestamp, ost, server_time, device, person, conversation, surface, topic, window_app, question, answer, action, action_args, action_ok, action_app, action_result_uuid, verdict, verdict_at, outcome, outcome_at, model, fallback, latency_ms, path, cache_hit, error
+- guide_turn (28): uuid, timestamp, ost, server_time, device, person, conversation, surface, topic, window_app, question, answer, action, action_args, action_ok, action_app, action_result_uuid, verdict, verdict_at, outcome, outcome_at, model, fallback, latency_ms, path, cache_hit, rescue, error
 - house_key_share_releases (9): uuid, request_uuid, set_id, share_index, holder_device, wrapped, created, server_time, ost
 - house_key_share_requests (11): uuid, code, asker_pubkey, name, need, available, set_id, status, created, server_time, ost
 - house_key_shares (11): uuid, set_id, share_index, holder_person, holder_device, alg, wrapped, status, created, server_time, ost
@@ -167,7 +167,7 @@ One app: `perl scripts/agent_help.pl <app>` prints its full operator contract.
 ## helpers
 
 790 Manager helpers across 38 parts: `lib/JawnOS/Manager/Index.pm` (%SUB) is the name map, `t/54-manager-split.t` keeps it complete.
-4501 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
+4504 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
 One helper: `perl scripts/where.pl app_release_sync`.
 
 ## firmware
