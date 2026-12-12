@@ -244,6 +244,10 @@ $DOMAIN_MODULE{$_} = 'JawnOS::Domain::Feel' for qw(health_feel_write health_pers
 # pos=feel app is merged on read, so a new feeling needs no code edit.
 $DOMAIN_MODULE{$_} = 'JawnOS::Domain::HealthVocabulary' for qw(health_vocabulary_terms health_vocabulary_lookup health_vocabulary_prompt health_emotions health_zone_terms health_kind_terms health_mood_for_words);
 
+# HealthLinks: the feeling-to-action links the Relational board keeps, read back
+# through people_index() for the Guide, the voice and the Health window.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::HealthLinks' for qw(health_feeling_actions health_action_feelings health_feeling_action_map health_feeling_links _health_links_index _health_links_clean _health_links_named);
+
 # The House persona: one character resolved once and projected to every
 # surface, with a bounded block and a house-wide settings override.
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::TheJawn' for qw(the_jawn_defaults the_jawn_persona the_jawn_speaking_persona the_jawn_relation_for the_jawn_block the_jawn_mirror the_jawn_persona_versions the_jawn_persona_save_draft the_jawn_persona_promote the_jawn_persona_revert the_jawn_persona_preview the_jawn_grants_read the_jawn_grants_write the_jawn_grant_for the_jawn_grant_add the_jawn_grant_revoke the_jawn_may);

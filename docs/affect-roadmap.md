@@ -62,8 +62,17 @@ adds one vector document per term, `semantic_scope` turns a hit into Health's `f
 the canonical term, and the Guide and voice prompts carry `health_vocabulary_prompt`'s reading.
 The `health_feel` jawncode capability gained `kind` and `zone` slots, so the typed Guide can pass
 the body reading through the action bridge; the body-map experience still checks the closed
-lists before it draws. `t/1245-health-vocabulary.t` and `t/1246-semantic-vocabulary.t` pin the words, the
+lists. `t/1245-health-vocabulary.t` and `t/1246-semantic-vocabulary.t` pin the words, the
 semantic scope, the manual-feel merge and the source hash.
+
+**Feelings and actions.** `lib/JawnOS/Domain/HealthLinks.pm` reads the links the Relational
+board keeps between a feeling (`pos=feel`) and an action (`pos=action`) through the same
+`people_index()` the board uses. `health_feeling_actions` and `health_action_feelings` name
+the other side; `health_feeling_action_map` is the one read the Health window uses to name the
+linked actions beside a recent feeling. The `feel_actions` Guide tool (declared in
+`guide_tools.jawncode`, read-only) answers "what helps when I feel discouraged?" and "how do I
+feel after walking?"; the spoken path gates it on the house padlock and the screen path on
+Health's media padlock. `t/1247-feel-actions.t` pins the read, the tool and the page.
 
 **Voice recording on an unlocked house.**
 - A single house-padlock gate at `voice_ingest` refuses a watch/deck clip before whisper when

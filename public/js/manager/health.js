@@ -26,6 +26,7 @@ var healthProsody = [];
 var healthProsodySummary = {};
 var healthFeelWeek = [];
 var healthFeelCoding = [];
+var healthFeelingActions = {};
 
 // The old page-wide view globals. The first window adopts them, so a single
 // window behaves exactly as it did; every later window starts from defaults.
@@ -333,6 +334,7 @@ function healthBind(win) {
 	if (!root.length) { return; }
 	healthLoadExperiences(w);
 	healthLoadVocabulary(w);
+	healthLoadFeelingActions(w);
 	healthLoadProsody(w);
 	healthLoadFeelWeek(w);
 	healthLoadFeelCoding(w);
@@ -375,6 +377,15 @@ function healthLoadVocabulary(win) {
 	if (el.length) { try { list = JSON.parse(el.text()) || []; } catch (e) { list = []; } }
 	if (!$.isArray(list)) { list = []; }
 	if (typeof window !== 'undefined') { window.JAWN_HEALTH_VOCABULARY = list; }
+}
+
+// The feeling -> linked action map the Relational board keeps. The Health page
+// reads it once; Now names the actions beside a recent feeling.
+function healthLoadFeelingActions(win) {
+	var el = healthSelect(win, '#health_feeling_actions');
+	var map = {};
+	if (el.length) { try { map = JSON.parse(el.text()) || {}; } catch (e) { map = {}; } }
+	healthFeelingActions = (map && typeof map === 'object' && !$.isArray(map)) ? map : {};
 }
 
 function healthLoadProsody(win) {
@@ -2012,9 +2023,15 @@ function healthRenderNowFeelings(win) {
 		try { when = new Date(r.ts).toLocaleString(); } catch (err) {}
 		var where = (r.zone && r.zone !== 'none') ? healthZoneLabel(r.zone) : '';
 		var tone = r.polarity >= 60 ? ' health_feel_positive' : (r.polarity <= 40 ? ' health_feel_negative' : '');
+		var linked = healthFeelingActions[r.kind] || [];
+		var linkedNames = [];
+		for (var li = 0; li < linked.length; li++) {
+			if (linked[li] && linked[li].name) { linkedNames.push(linked[li].name); }
+		}
 		html += '<div class="health_row"><span class="health_dot' + tone + '"></span>'
 			+ '<span>' + healthEsc(healthFeelingLabel(r.kind)) + '</span>'
 			+ (where ? '<span class="health_time">' + healthEsc(where) + '</span>' : '')
+			+ (linkedNames.length ? '<span class="health_time">' + healthT('Linked') + ': ' + healthEsc(linkedNames.join(', ')) + '</span>' : '')
 			+ '<span class="health_time">' + healthEsc(when) + '</span></div>';
 	}
 	box.html(html);

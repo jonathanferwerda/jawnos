@@ -622,6 +622,15 @@ our @guide_tools_generated = (
 		example => '{"action":"disoriented_cat_gentle"}',
 		args => {},
 	},
+	{
+		name => 'feel_actions',
+		desc => 'read the actions linked to a feeling in Relational, or the feelings linked to an action. Name a feeling ("discouraged") or an action ("walk"). Health must be unlocked',
+		example => '{"action":"feel_actions","feeling":"discouraged"}',
+		args => {
+			'doing' => 'walk',
+			'feeling' => 'discouraged',
+		},
+	},
 );
 
 1;

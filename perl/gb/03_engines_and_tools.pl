@@ -229,6 +229,9 @@ our @guide_tools_fallback = (
 	  desc => 'read who the person saw today and the next appointment: company, and who is coming back' },
 	{ name => 'disoriented_cat_gentle', args => {}, example => '{"action":"disoriented_cat_gentle"}',
 	  desc => 'read the rest suggestion for the week and the recurring health patterns from Health, gently. Health must be unlocked' },
+	{ name => 'feel_actions', args => { feeling => 'discouraged', doing => 'walk' },
+	  example => '{"action":"feel_actions","feeling":"discouraged"}',
+	  desc => 'read the actions linked to a feeling in Relational, or the feelings linked to an action. Name a feeling ("discouraged") or an action ("walk"). Health must be unlocked' },
 );
 
 # Build @guide_tools from the generated data module when it is present, keeping

@@ -936,6 +936,23 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 			if defined $action->{'query'} && !ref $action->{'query'};
 		return &_guide_primitive_execute($c, 'find', \%p, $action, $opts);
 	}
+	# The feeling-to-action links the Relational board keeps. A read; the feeling
+	# names are health data, so the spoken path uses the house padlock and the
+	# screen path the Health media padlock.
+	if ($name eq 'feel_actions') {
+		my $locked = eval { &padlock_global_locked() };
+		my $open = $opts->{'voice'}
+			? (defined $locked && !$locked)
+			: media_unlock_open($c, 'health');
+		return 'Health is locked.' unless $open;
+		my %p;
+		foreach my $k (qw(feeling doing)) {
+			next unless defined $action->{$k} && !ref $action->{$k};
+			$p{$k} = $action->{$k};
+		}
+		my $r = eval { &subs::health_feeling_links(\%p) } || {};
+		return ($r->{'speech'} // 'I could not read the links.');
+	}
 	# Opening a window is the browser's own press, sent through the server
 	# executor the voice already uses. Without this branch a program step such as
 	# {"action":"open_app","app":"music"} fell through to "no such command".

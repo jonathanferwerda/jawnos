@@ -122,6 +122,7 @@ my %body = (
 	now => 1764000000000,
 	private_open => 0,
 	health_vocabulary => [],
+	feeling_actions => {},
 	appointments => [],
 	appointment_zones => {},
 	clothing => [],

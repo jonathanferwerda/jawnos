@@ -30,6 +30,7 @@ my $body = {
 	now => 1764000000000,
 	private_open => 0,
 	health_vocabulary => [ { id => 'discouraged', label => 'Discouraged', weather => 'low', polarity => 28, aliases => ['discouraged', 'down'] } ],
+	feeling_actions => { discouraged => [ { app => 'walk', name => 'Walk' } ] },
 	appointments => [],
 	appointment_zones => {},
 	clothing => [],
@@ -110,6 +111,8 @@ is($@, '', 'the Health template renders without dying') or diag($@);
 like($html // '', qr/id="health"/, 'the app root is drawn');
 like($html // '', qr/id="health_vocabulary"/, 'the vocabulary block reaches the page');
 like($html // '', qr/discouraged/, 'with a vocabulary term');
+like($html // '', qr/id="health_feeling_actions"/, 'the feeling-action map reaches the page');
+like($html // '', qr/"walk"/, 'with a linked action');
 like($html // '', qr/data-pill="now"/, 'the Now pill is drawn');
 like($html // '', qr/data-pill="history"/, 'the History pill is drawn');
 like($html // '', qr/data-pill="designate"/, 'the Designate pill is drawn');
