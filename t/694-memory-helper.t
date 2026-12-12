@@ -287,4 +287,113 @@ sub tms { my ($n) = @_; return $NOW + $n * 60_000 }
 	like($block, qr/^RULES:/m, 'the rules survive the cap');
 }
 
+# ---------------------------------------------------------------- pending choice
+# The shortlist a disambiguation question leaves behind: an optional hash that
+# survives normalize and the storage form, caps its options at four, drops an
+# empty option (and an empty list), and reaches the prompt only while it is
+# fresh.
+{
+	my $m = subs::memory_new('guide', 'pending', $NOW);
+	$m->{'archive'}{'last_uuid'} = 'turn-ask';
+	$m->{'pending_choice'} = {
+		question => 'Which one did you mean?',
+		action => { action => 'open_app', app => 'music', model => 'drop', nested => { deep => 1 } },
+		candidates => [
+			{ kind => 'club', app => 'club_north', uuid => 'u-n', name => 'North Club', construct => 'club', label => 'North Club', score => 100, extra => 'drop' },
+			{ kind => 'club', app => 'club_south', uuid => 'u-s', name => 'South Club', construct => 'club', label => 'South Club', score => 95 },
+			{ kind => 'app', app => 'music', uuid => 'u-m', name => 'Music', construct => '', label => 'Music', score => 90 },
+			{ kind => 'person', app => 'alex', uuid => 'u-a', name => 'Alex', construct => 'person', label => 'Alex', score => 85 },
+			{ kind => 'app', app => 'fifth', uuid => 'u-5', name => 'Fifth', construct => '', label => 'Fifth', score => 80 },
+			{ kind => 'app', app => 'sixth', uuid => 'u-6', name => 'Sixth', construct => '', label => 'Sixth', score => 75 },
+			{},
+			{ kind => 'app', app => '', uuid => '', name => '', construct => '', label => '', score => 0 },
+		],
+		single => 0,
+		asked_at => $NOW,
+		turn_uuid => 'turn-ask',
+	};
+	my $n = subs::memory_normalize($m);
+	my $pc = $n->{'pending_choice'};
+	ok(ref $pc eq 'HASH', 'a pending choice survives normalize');
+	is($pc->{'question'}, 'Which one did you mean?', 'the question survives');
+	is($pc->{'action'}{'action'}, 'open_app', 'the pending action keeps its scalars');
+	is($pc->{'action'}{'app'}, 'music', 'including the app');
+	ok(!exists $pc->{'action'}{'nested'}, 'a nested value is not stored');
+	is(scalar @{ $pc->{'candidates'} }, 4, 'the candidate list is capped at four');
+	is($pc->{'candidates'}[0]{'name'}, 'North Club', 'the first contender is kept');
+	is($pc->{'candidates'}[0]{'construct'}, 'club', 'with its construct');
+	ok(!exists $pc->{'candidates'}[0]{'extra'}, 'and only the known fields');
+	is($pc->{'single'}, 0, 'a multi choice is not single');
+	is($pc->{'asked_at'}, $NOW, 'asked_at is an integer');
+	is($pc->{'turn_uuid'}, 'turn-ask', 'turn_uuid survives');
+
+	my $stored = subs::memory_storage_form($m);
+	is($stored->{'pending_choice'}{'question'}, 'Which one did you mean?',
+		'the storage form keeps the pending choice');
+	is(scalar @{ $stored->{'pending_choice'}{'candidates'} }, 4, 'with four candidates');
+	my $again = subs::memory_normalize($stored);
+	is_deeply($again->{'pending_choice'}, $stored->{'pending_choice'},
+		'normalize(storage_form) round-trips the pending choice');
+
+	# An empty option does not occupy one of the four slots.
+	my $gap = subs::memory_new('guide', 'pending-gap', $NOW);
+	$gap->{'pending_choice'} = {
+		question => 'Which?',
+		candidates => [
+			{},
+			{ kind => 'app', app => 'first', uuid => 'u-1', name => 'First', label => 'First', score => 100 },
+			{ kind => 'app', app => '', uuid => '', name => '', label => '', score => 0 },
+			{ kind => 'app', app => 'second', uuid => 'u-2', name => 'Second', label => 'Second', score => 90 },
+		],
+		single => 0, asked_at => $NOW,
+	};
+	my $gap_pc = subs::memory_normalize($gap)->{'pending_choice'};
+	is(scalar @{ $gap_pc->{'candidates'} }, 2, 'empty options are dropped, not counted');
+	is($gap_pc->{'candidates'}[0]{'app'}, 'first', 'the first real option is first');
+	is($gap_pc->{'candidates'}[1]{'app'}, 'second', 'and the second real option follows');
+
+	my $empty = subs::memory_new('guide', 'pending-empty', $NOW);
+	$empty->{'pending_choice'} = {
+		question => 'x', candidates => [ {}, { app => '' } ], single => 1, asked_at => $NOW,
+	};
+	ok(!exists subs::memory_normalize($empty)->{'pending_choice'},
+		'a pending choice with no usable option is dropped');
+}
+
+# ---------------------------------------------------------------- the pending prompt
+{
+	my $m = subs::memory_new('guide', 'pending-prompt', $NOW);
+	$m->{'archive'}{'last_uuid'} = 'turn-ask';
+	$m->{'pending_choice'} = {
+		question => 'Which one?',
+		action => { action => 'open_app', app => 'club' },
+		candidates => [
+			{ kind => 'club', app => 'club_north', uuid => 'u-n', name => 'North Club', construct => 'club', label => 'North Club', score => 100 },
+			{ kind => 'club', app => 'club_south', uuid => 'u-s', name => 'South Club', construct => 'club', label => 'South Club', score => 95 },
+		],
+		single => 0, asked_at => $NOW, turn_uuid => 'turn-ask',
+	};
+	my $block = subs::memory_prompt_block($m, [], [], { now => $NOW });
+	like($block, qr/^PENDING CHOICE:/m, 'a fresh pending choice reaches the prompt');
+	like($block, qr/^  1\. .*North Club/m, 'numbered option 1');
+	like($block, qr/^  2\. .*South Club/m, 'numbered option 2');
+	like($block, qr/app key: club_north/, 'with the app key the resolver needs');
+
+	my $untied = { %$m, pending_choice => { %{ $m->{'pending_choice'} }, turn_uuid => '' } };
+	like(subs::memory_prompt_block($untied, [], [], { now => $NOW }), qr/^PENDING CHOICE:/m,
+		'a fresh pending choice with no turn_uuid is still shown');
+
+	my $wrong = { %$m, pending_choice => { %{ $m->{'pending_choice'} }, turn_uuid => 'another-turn' } };
+	unlike(subs::memory_prompt_block($wrong, [], [], { now => $NOW }), qr/^PENDING CHOICE:/m,
+		'a pending choice tied to another turn is omitted');
+
+	my $old = { %$m, pending_choice => { %{ $m->{'pending_choice'} }, asked_at => $NOW - 601_000 } };
+	unlike(subs::memory_prompt_block($old, [], [], { now => $NOW }), qr/^PENDING CHOICE:/m,
+		'a pending choice older than ten minutes is omitted');
+
+	my $single = { %$m, pending_choice => { %{ $m->{'pending_choice'} }, single => 1 } };
+	like(subs::memory_prompt_block($single, [], [], { now => $NOW }),
+		qr/Did you mean North Club\?/, 'a single contender is a yes/no question in the prompt');
+}
+
 done_testing();

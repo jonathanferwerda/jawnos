@@ -504,7 +504,7 @@ sub people_chips {
 # back as the canonical key; a tie becomes an "ask" action, so the model does not
 # get to pick one John Smith for the person.
 sub guide_resolve_action {
-	my ($action) = @_;
+	my ($action, %opts) = @_;
 	return $action unless ref $action eq 'HASH';
 	my $a = $action->{'action'} || '';
 	# The model also names an appointment verb as an app action
@@ -650,6 +650,45 @@ sub guide_resolve_action {
 	my $text = $action->{'app'} || '';
 	return $action unless length $text;
 	return $action unless $needs{$a} || $a eq 'create' || $a eq 'generate';
+	# A short reply to the Guide's own question ("the club one", "1", "no")
+	# names a candidate the previous turn already listed. Read that pending
+	# choice before resolving this turn's words, which may be only the reply.
+	my $conversation = $opts{'conversation'} // '';
+	if (length $conversation) {
+		my $pending = guide_memory_pending_get($conversation);
+		if (ref $pending eq 'HASH') {
+			my ($pick, $why) = &_guide_choice_pick($pending, $text);
+			if (defined $pick) {
+				my $cands = ref $pending->{'candidates'} eq 'ARRAY' ? $pending->{'candidates'} : [];
+				my $chosen = $cands->[$pick];
+				if (ref $chosen eq 'HASH') {
+					my $app = $chosen->{'app'};
+					$app = $chosen->{'name'} if !defined $app || ref $app || !length "$app";
+					# The stored action is the request the person is answering. When
+					# the model repeats the same verb, keep its newly stated arguments
+					# (a new time, a changed note) over the stored ones, and keep the
+					# stored arguments it did not repeat. A different verb is the
+					# model's own action, so only its fields are used.
+					my $base = ref $pending->{'action'} eq 'HASH' ? $pending->{'action'} : {};
+					my %merged = (($base->{'action'} // '') eq ($action->{'action'} // ''))
+						? (%{$base}, %{$action}) : %{$action};
+					delete @merged{qw(pending candidates single text turn model thinking app_uuid app_label)};
+					$merged{'app'} = "$app" if defined $app && !ref $app && length "$app";
+					$merged{'app_uuid'} = "$chosen->{'uuid'}"
+						if defined $chosen->{'uuid'} && !ref $chosen->{'uuid'} && length "$chosen->{'uuid'}";
+					my $label = (defined $chosen->{'label'} && !ref $chosen->{'label'} && length "$chosen->{'label'}")
+						? "$chosen->{'label'}" : &guide_target_label($chosen);
+					$merged{'app_label'} = $label if length $label;
+					eval { guide_memory_pending_clear($conversation) };
+					return \%merged;
+				}
+			}
+			elsif (($why || '') eq 'negative') {
+				eval { guide_memory_pending_clear($conversation) };
+				return { action => 'say', text => 'Okay.' };
+			}
+		}
+	}
 	my $r = &guide_resolve_target($text, kind => 'app');
 	if ($r->{'ok'}) {
 		$action->{'app'} = $r->{'target'}->{'app'};
@@ -662,7 +701,19 @@ sub guide_resolve_action {
 		# still a question, and generate's app is optional.
 		my $cands = $r->{'candidates'} || [];
 		if ($r->{'reason'} eq 'ambiguous' && @{$cands}) {
-			return &guide_ask_candidates($text, $cands);
+			my $ask = &guide_ask_candidates($text, $cands);
+			if (length $conversation && @{ $ask->{'candidates'} || [] }) {
+				eval {
+					guide_memory_pending_set($conversation, {
+						question => $opts{'question'} // '',
+						action => &_guide_pending_action_copy($action),
+						candidates => $ask->{'candidates'},
+						single => $ask->{'single'},
+						asked_at => &subs::rightNow(),
+					});
+				};
+			}
+			return { action => 'ask', text => $ask->{'text'} };
 		}
 		delete $action->{'app'} if $a eq 'generate';
 		return $action;
@@ -670,7 +721,59 @@ sub guide_resolve_action {
 	# Opening an app we have never seen is allowed to fall through: the client
 	# simply does nothing, and an app may exist that the index does not list yet.
 	return $action if $a eq 'open_app' && $r->{'reason'} eq 'none';
-	return &guide_ask_candidates($text, $r->{'candidates'} || []);
+	my $ask = &guide_ask_candidates($text, $r->{'candidates'} || []);
+	if (length $conversation && @{ $ask->{'candidates'} || [] }) {
+		eval {
+			guide_memory_pending_set($conversation, {
+				question => $opts{'question'} // '',
+				action => &_guide_pending_action_copy($action),
+				candidates => $ask->{'candidates'},
+				single => $ask->{'single'},
+				asked_at => &subs::rightNow(),
+			});
+		};
+	}
+	return { action => 'ask', text => $ask->{'text'} };
+}
+
+# The model can answer a short selection with prose ("The second one is the
+# club.") or an ask instead of the pending action. When the newest line really
+# selects a fresh pending choice, replay the stored action instead of losing the
+# turn to words. A model action of any other kind is never overridden.
+sub guide_choice_rescue {
+	my ($action, %opts) = @_;
+	my $conversation = $opts{'conversation'} // '';
+	my $text = $opts{'question'} // '';
+	return undef unless length $conversation && length $text;
+	my $verb = (ref $action eq 'HASH' && defined $action->{'action'}) ? "$action->{'action'}" : '';
+	return undef if length $verb && $verb !~ /^(?:say|ask|done)$/;
+	my $pending = guide_memory_pending_get($conversation);
+	return undef unless ref $pending eq 'HASH';
+	my ($pick, $why) = &_guide_choice_pick($pending, $text);
+	if (defined $pick) {
+		my $cands = ref $pending->{'candidates'} eq 'ARRAY' ? $pending->{'candidates'} : [];
+		my $chosen = $cands->[$pick];
+		return undef unless ref $chosen eq 'HASH';
+		my $base = ref $pending->{'action'} eq 'HASH' ? $pending->{'action'} : {};
+		return undef unless length($base->{'action'} // '');
+		my %out = %{$base};
+		delete @out{qw(pending candidates single text turn model thinking app_uuid app_label)};
+		my $app = $chosen->{'app'};
+		$app = $chosen->{'name'} if !defined $app || ref $app || !length "$app";
+		$out{'app'} = "$app" if defined $app && !ref $app && length "$app";
+		$out{'app_uuid'} = "$chosen->{'uuid'}"
+			if defined $chosen->{'uuid'} && !ref $chosen->{'uuid'} && length "$chosen->{'uuid'}";
+		my $label = (defined $chosen->{'label'} && !ref $chosen->{'label'} && length "$chosen->{'label'}")
+			? "$chosen->{'label'}" : &guide_target_label($chosen);
+		$out{'app_label'} = $label if length $label;
+		eval { guide_memory_pending_clear($conversation) };
+		return \%out;
+	}
+	if (($why || '') eq 'negative') {
+		eval { guide_memory_pending_clear($conversation) };
+		return { action => 'say', text => 'Okay.' };
+	}
+	return undef;
 }
 
 # The person's own birthday as saved text, or '' when the house holds none.
@@ -912,10 +1015,166 @@ sub guide_ask_candidates {
 	my $top = @all ? $all[0]->{'score'} : 0;
 	# Only the real contenders: an exact tie, or the same prefix tier. A fuzzy
 	# "misc" beside "music" is not something to ask the person about.
-	my @labels = map { &guide_target_label($_) } grep { $_->{'score'} >= $top - 10 } @all;
-	@labels = @labels[0 .. 3] if scalar @labels > 4;
-	return { action => 'ask', text => 'Which one did you mean: ' . join('; ', @labels) . '?' } if @labels;
-	return { action => 'ask', text => 'I do not know "' . $text . '" yet.' };
+	my @contenders = grep { ref $_ eq 'HASH' && $_->{'score'} >= $top - 10 } @all;
+	my $more = scalar(@contenders) > 4;
+	my @shown;
+	foreach my $cand (@contenders) {
+		last if @shown >= 4;
+		my %copy = %{$cand};
+		$copy{'label'} = &guide_target_label($cand);
+		push @shown, \%copy;
+	}
+	my $ask_text = defined $text ? "$text" : '';
+	return { action => 'ask', text => 'I do not know "' . $ask_text . '" yet.', candidates => [], single => 0 }
+		unless @shown;
+	# One contender is a yes/no question: the person can answer "yes" or "no"
+	# instead of repeating the name.
+	return { action => 'ask', text => 'Did you mean ' . $shown[0]->{'label'} . '?', candidates => \@shown, single => 1 }
+		if @shown == 1;
+	my @numbered;
+	foreach my $i (0 .. $#shown) {
+		push @numbered, ($i + 1) . ') ' . $shown[$i]->{'label'};
+	}
+	my $question = 'Which one did you mean: ' . join('; ', @numbered) . '?';
+	$question .= ' (or name the one you mean)' if $more;
+	return { action => 'ask', text => $question, candidates => \@shown, single => 0 };
+}
+
+# A shallow copy of the action the Guide is holding open while it asks which
+# name the person meant. Only scalars survive: the model's own bookkeeping and
+# the question's own fields must not ride along into the next turn.
+sub _guide_pending_action_copy {
+	my ($action) = @_;
+	return {} unless ref $action eq 'HASH';
+	my %copy;
+	foreach my $key (keys %{$action}) {
+		my $val = $action->{$key};
+		next if ref $val;
+		$copy{$key} = $val;
+	}
+	delete @copy{qw(model thinking turn pending candidates single text raw)};
+	return \%copy;
+}
+
+# Read a reply to the Guide's own list of names. Returns the zero-based index
+# of the candidate the person chose and an empty reason, (0, '') for a yes to a
+# one-candidate question, (undef, 'negative') for a no, or (undef, 'unclear')
+# when nothing or more than one thing matches. It never guesses.
+sub _guide_choice_pick {
+	my ($pending, $text) = @_;
+	return (undef, 'unclear') unless ref $pending eq 'HASH';
+	my $candidates = ref $pending->{'candidates'} eq 'ARRAY' ? $pending->{'candidates'} : [];
+	my $count = scalar @{$candidates};
+	return (undef, 'unclear') unless $count;
+	my $single = $pending->{'single'} ? 1 : 0;
+	my $raw = defined $text ? "$text" : '';
+	$raw = lc $raw;
+	$raw =~ s/^\s+|\s+$//g;
+	$raw =~ s/[.!?,;:]+$//;
+	$raw =~ s/^\s+|\s+$//g;
+	return (undef, 'unclear') unless length $raw;
+	# The person often opens with "yes, ..." or "I mean ..."; drop those before
+	# reading the rest, so "yes, the club one" still names the club.
+	my $rest = $raw;
+	my @lead = ('i mean', 'yes', 'yeah', 'ok', 'okay', 'sure', 'please');
+	my $stripped = 1;
+	while ($stripped) {
+		$stripped = 0;
+		$rest =~ s/^\s*[,.!;:]+//;
+		$rest =~ s/^\s+//;
+		foreach my $word (@lead) {
+			if ($rest =~ /^\Q$word\E\b[\s,;:]*/i) {
+				$rest =~ s/^\Q$word\E\b[\s,;:]*//i;
+				$stripped = 1;
+				last;
+			}
+		}
+	}
+	$rest =~ s/^\s+|\s+$//g;
+	# A one-candidate question is a yes/no: "yes" takes it, "no" cancels.
+	if ($single) {
+		my $neg = length $rest ? $rest : $raw;
+		if ($neg =~ /^(?:no|nope|nah|neither|not\s+that|not\s+it|wrong|cancel|forget\s+it|never\s+mind)\b/i) {
+			return (undef, 'negative');
+		}
+		my $yes = length $rest ? $rest : $raw;
+		if (!length $yes
+			|| $yes =~ /^(?:yes|yeah|yep|sure|correct|right|that\s+one|do\s+it|go\s+ahead|please|ok|okay)\b/i) {
+			return (0, '');
+		}
+	}
+	# Numbered and ordinal answers: "1", "#2", "the second", "option 3 one".
+	my %ORD = (
+		'1' => 1, 'one' => 1, 'first' => 1, '1st' => 1,
+		'2' => 2, 'two' => 2, 'second' => 2, '2nd' => 2,
+		'3' => 3, 'three' => 3, 'third' => 3, '3rd' => 3,
+		'4' => 4, 'four' => 4, 'fourth' => 4, '4th' => 4,
+	);
+	my $ord = $rest;
+	$ord =~ s/^\s+//;
+	foreach (1 .. 3) {
+		$ord =~ s/^#\s*//;
+		last unless $ord =~ s/^(?:the|number|no\.?|option|choice)\s+//i;
+	}
+	$ord =~ s/^\s+//;
+	if ($ord =~ /^(1st|2nd|3rd|4th|first|second|third|fourth|one|two|three|four|1|2|3|4)(?:\s+(?:one|choice|option))?\.?$/i) {
+		my $n = $ORD{ lc $1 };
+		return ($n - 1, '') if defined $n && $n >= 1 && $n <= $count;
+	}
+	# "the club one" / "the app one"/ "the garden one": drop the article and
+	# the trailing "one", then read the word as a kind, a construct, or a name.
+	my $phrase = $rest;
+	$phrase =~ s/^\s+//;
+	$phrase =~ s/^the\s+//i;
+	$phrase =~ s/\s+(?:one|choice|option)\s*$//i;
+	$phrase =~ s/\s+$//;
+	my @kind_hit;
+	if ($phrase =~ /^([A-Za-z_]+)$/) {
+		my $word = lc $1;
+		foreach my $i (0 .. $#{$candidates}) {
+			my $cand = $candidates->[$i];
+			next unless ref $cand eq 'HASH';
+			my $kind = lc($cand->{'kind'} // '');
+			my $construct = lc($cand->{'construct'} // '');
+			push @kind_hit, $i if $kind eq $word || $construct eq $word;
+		}
+	}
+	return ($kind_hit[0], '') if @kind_hit == 1;
+	return (undef, 'unclear') if @kind_hit > 1;
+	# An exact or unambiguous prefix name, read on the whole reply and on the
+	# cleaned phrase so "the garden one" still finds Garden.
+	my @queries = ($rest);
+	push @queries, $phrase if length $phrase && $phrase ne $rest;
+	foreach my $q (@queries) {
+		my $query = &guide_name_normalize($q);
+		next unless length $query;
+		my (@exact, @prefix);
+		foreach my $i (0 .. $#{$candidates}) {
+			my $cand = $candidates->[$i];
+			next unless ref $cand eq 'HASH';
+			my %stems;
+			foreach my $key (qw(app name construct label)) {
+				my $val = $cand->{$key};
+				next if !defined $val || ref $val || !length "$val";
+				my $stem = &guide_name_normalize($val);
+				$stems{$stem} = 1 if length $stem;
+			}
+			my $exact = grep { $_ eq $query } keys %stems;
+			my $prefix = 0;
+			if (length($query) >= 3) {
+				foreach my $stem (keys %stems) {
+					if (index($stem, $query) == 0) { $prefix = 1; last; }
+				}
+			}
+			push @exact, $i if $exact;
+			push @prefix, $i if $prefix && !$exact;
+		}
+		return ($exact[0], '') if @exact == 1;
+		return (undef, 'unclear') if @exact > 1;
+		return ($prefix[0], '') if @prefix == 1;
+		return (undef, 'unclear') if @prefix > 1;
+	}
+	return (undef, 'unclear');
 }
 
 sub guide_name_normalize {
@@ -1615,6 +1874,63 @@ my $_guide_memory_unlock = sub {
 	close($fh);
 };
 
+# The question the Guide asked last turn, if the person has not answered it yet.
+# Fresh for ten minutes, and only while it still belongs to the newest folded
+# turn: a choice the next turn did not consume expires rather than surprising a
+# later one.
+sub guide_memory_pending_get {
+	my ($conversation) = @_;
+	return undef unless defined $conversation && length "$conversation";
+	my $memory = guide_memory_load($conversation);
+	my $pending = $memory->{'pending_choice'};
+	return undef unless ref $pending eq 'HASH';
+	my $asked = $pending->{'asked_at'};
+	return undef unless defined $asked && !ref $asked && $asked =~ /^\d+$/;
+	my $now = &subs::rightNow();
+	$now = time * 1000 unless defined $now && !ref $now && $now =~ /^\d+$/;
+	return undef if abs($now - $asked) > 600_000;
+	my $turn_uuid = defined $pending->{'turn_uuid'} ? "$pending->{'turn_uuid'}" : '';
+	if (length $turn_uuid) {
+		my $archive = ref $memory->{'archive'} eq 'HASH' ? $memory->{'archive'} : {};
+		my $last = defined $archive->{'last_uuid'} ? "$archive->{'last_uuid'}" : '';
+		return undef unless length $last && $turn_uuid eq $last;
+	}
+	return $pending;
+}
+
+sub guide_memory_pending_set {
+	my ($conversation, $pending) = @_;
+	return 0 unless defined $conversation && length "$conversation";
+	return 0 unless ref $pending eq 'HASH';
+	my $key = _guide_memory_conversation($conversation);
+	my $lock = $_guide_memory_lock->($key);
+	my $saved = eval {
+		my $memory = guide_memory_load($key);
+		$memory->{'pending_choice'} = $pending;
+		guide_memory_save($key, $memory);
+	};
+	my $error = $@;
+	$_guide_memory_unlock->($lock);
+	die $error if $error;
+	return $saved ? 1 : 0;
+}
+
+sub guide_memory_pending_clear {
+	my ($conversation) = @_;
+	return 0 unless defined $conversation && length "$conversation";
+	my $key = _guide_memory_conversation($conversation);
+	my $lock = $_guide_memory_lock->($key);
+	my $saved = eval {
+		my $memory = guide_memory_load($key);
+		delete $memory->{'pending_choice'};
+		guide_memory_save($key, $memory);
+	};
+	my $error = $@;
+	$_guide_memory_unlock->($lock);
+	die $error if $error;
+	return $saved ? 1 : 0;
+}
+
 # Fold one completed turn into its conversation's memory. The verb and app are
 # known when the ledger row is written, so the next prompt can say what the
 # Guide just did even though the assistant JSON is dropped from the transcript.
@@ -1666,6 +1982,20 @@ sub guide_memory_note {
 			app_names => (@app_names ? \@app_names : undef),
 			uuid => $uuid,
 		});
+		# A pending question lives exactly one turn. The asking turn stamps it
+		# with its own uuid; the next turn either consumes it (clear) or is a
+		# different turn, in which case it is stale and is dropped.
+		my $pending = $memory->{'pending_choice'};
+		if (ref $pending eq 'HASH') {
+			my $stamp = defined $pending->{'turn_uuid'} ? "$pending->{'turn_uuid'}" : '';
+			my $current = defined $uuid ? "$uuid" : '';
+			if (!length $stamp) {
+				$pending->{'turn_uuid'} = $current if length $current;
+			}
+			elsif ($stamp ne $current) {
+				delete $memory->{'pending_choice'};
+			}
+		}
 		&_guide_memory_refresh_summaries($memory);
 		guide_memory_save($key, $memory);
 	};

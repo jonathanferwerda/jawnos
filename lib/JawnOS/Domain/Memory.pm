@@ -295,6 +295,7 @@ sub memory_new {
 		segments => [],
 		summary => '',
 		recent => [],
+		pending_choice => undef,
 		archive => {
 			first_turn => undef,
 			last_turn => 0,
@@ -389,6 +390,54 @@ sub memory_normalize {
 		$out->{'archive'}{'last_timestamp'} = _memory_int($a->{'last_timestamp'});
 		if (defined $a->{'source'} && length $a->{'source'}) {
 			$out->{'archive'}{'source'} = _memory_text($a->{'source'}, 40);
+		}
+	}
+	# The shortlist the previous turn asked about. Additive and optional: the
+	# Guide writes it, Pen never does. A shortlist with no usable option is not
+	# a choice, so the whole field is dropped rather than stored empty.
+	if (ref $memory->{'pending_choice'} eq 'HASH') {
+		my $pc = $memory->{'pending_choice'};
+		my @cands;
+		foreach my $c (@{ ref $pc->{'candidates'} eq 'ARRAY' ? $pc->{'candidates'} : [] }) {
+			next unless ref $c eq 'HASH';
+			my $n = {
+				kind => _memory_text($c->{'kind'}, 40),
+				app => _memory_text($c->{'app'}, 120),
+				uuid => _memory_text($c->{'uuid'}, 255),
+				name => _memory_text($c->{'name'}, 160),
+				construct => _memory_text($c->{'construct'}, 60),
+				label => _memory_text($c->{'label'}, 220),
+				score => _memory_int($c->{'score'}),
+			};
+			next unless length($n->{'app'}) || length($n->{'name'})
+				|| length($n->{'label'}) || length($n->{'uuid'});
+			push @cands, $n;
+			last if @cands >= 4;
+		}
+		if (@cands) {
+			my $action = {};
+			if (ref $pc->{'action'} eq 'HASH') {
+				my $k = 0;
+				foreach my $key (sort keys %{ $pc->{'action'} }) {
+					my $v = $pc->{'action'}{$key};
+					next unless defined $v && !ref $v;
+					last if $k >= 12;
+					my $name = _memory_text($key, 40);
+					next unless length $name;
+					my $text = _memory_text($v, 200);
+					next unless length $text;
+					$action->{$name} = $text;
+					$k++;
+				}
+			}
+			$out->{'pending_choice'} = {
+				question => _memory_text($pc->{'question'}, 400),
+				action => $action,
+				candidates => \@cands,
+				single => $pc->{'single'} ? 1 : 0,
+				asked_at => _memory_int($pc->{'asked_at'}),
+				turn_uuid => _memory_text($pc->{'turn_uuid'}, 255),
+			};
 		}
 	}
 	$out->{'_switch'} = $memory->{'_switch'} ? 1 : 0 if exists $memory->{'_switch'};
@@ -951,6 +1000,64 @@ sub memory_prompt_block {
 		push @core, 'TOPIC SWITCH: ' . (length $prev ? "earlier \"$prev\"" : 'earlier subject')
 			. ' -> now ' . (length $nowl ? "\"$nowl\"" : 'a new subject') . '.';
 	}
+	# The disambiguation shortlist is a promise only while it is still this
+	# conversation's newest ask: within ten minutes, and either not tied to a
+	# turn or tied to the turn the archive last answered. A stale shortlist is
+	# dropped here so the model can never resolve an old choice by mistake.
+	my $pending_text = '';
+	my $pc = $memory->{'pending_choice'};
+	if (ref $pc eq 'HASH') {
+		my $asked = _memory_int($pc->{'asked_at'});
+		my $uuid = _memory_text($pc->{'turn_uuid'}, 255);
+		my $last_uuid = _memory_text($memory->{'archive'}{'last_uuid'}, 255);
+		my $fresh = $asked && abs($now - $asked) <= 600_000
+			&& (!length $uuid || $uuid eq $last_uuid);
+		if ($fresh) {
+			my $a = ref $pc->{'action'} eq 'HASH' ? $pc->{'action'} : {};
+			my $verb = '';
+			foreach my $k (qw(verb do action)) {
+				my $v = _memory_text($a->{$k}, 80);
+				if (length $v) { $verb = $v; last; }
+			}
+			my $app = _memory_text($a->{'app'}, 120);
+			my @opts;
+			foreach my $c (@{ ref $pc->{'candidates'} eq 'ARRAY' ? $pc->{'candidates'} : [] }) {
+				next unless ref $c eq 'HASH';
+				my $label = _memory_text($c->{'label'} || $c->{'name'} || $c->{'app'}, 220);
+				next unless length $label;
+				push @opts, { label => $label, key => _memory_text($c->{'app'}, 120) };
+				last if @opts >= 4;
+			}
+			if (@opts) {
+				my @lines;
+				if ($pc->{'single'}) {
+					my $o = $opts[0];
+					my $q = 'The previous turn asked: "Did you mean ' . $o->{'label'} . '?"';
+					$q .= ' Its app key is "' . $o->{'key'} . '".' if length $o->{'key'};
+					push @lines, 'PENDING CHOICE: ' . $q;
+				}
+				else {
+					push @lines, 'PENDING CHOICE: The previous turn asked which one you meant.';
+					my $i = 0;
+					foreach my $o (@opts) {
+						$i++;
+						my $line = "  $i. " . $o->{'label'};
+						$line .= ' (app key: ' . $o->{'key'} . ')' if length $o->{'key'};
+						push @lines, $line;
+					}
+				}
+				my @act;
+				push @act, $verb if length $verb;
+				push @act, 'app=' . $app if length $app;
+				push @lines, 'Pending action: ' . join(' ', @act) . '.' if @act;
+				push @lines, 'If the newest line selects one, run the pending action itself (not a say or ask) with its app key; otherwise ignore this block.';
+				$pending_text = join "\n", @lines;
+				# The options carry the choice; shorten an overlong section rather
+				# than let it crowd the prompt block.
+				$pending_text = substr($pending_text, 0, 600) if length($pending_text) > 600;
+			}
+		}
+	}
 	my @rec = _memory_recent_lines($recent);
 	my @recall = memory_recall_lines($recalled, { now => $now });
 	my $summary = _memory_text($memory->{'summary'}, 400);
@@ -968,6 +1075,7 @@ sub memory_prompt_block {
 	pop @rules if $opts->{'omit_final_guard'};
 	my $build = sub {
 		my @out = @core;
+		push @out, '', $pending_text if length $pending_text;
 		push @out, '', 'RECENT (verbatim, oldest to newest):', @rec if @rec;
 		push @out, '', 'EARLIER (summary): ' . $summary if length $summary;
 		push @out, '', 'RECALLED (from earlier in this conversation):', @recall if @recall;

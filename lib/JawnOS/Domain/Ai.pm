@@ -2844,11 +2844,17 @@ sub _voice_brain_turn {
 	else {
 		$log->info('voice: brain found no action in that reply');
 	}
+	# A selection the model answered in prose is still a selection: replay the
+	# stored pending action instead of losing the spoken turn.
+	if (my $rescued = &subs::guide_choice_rescue($action,
+			conversation => ($meta->{'conversation'} // ''), question => $text)) {
+		$action = $rescued;
+	}
 	return undef unless $action && ref $action eq 'HASH' && $action->{'action'};
 	my $a = $action->{'action'};
 	# Resolve the name before anything acts on it. A clear answer is rewritten
 	# to the canonical app key; a tie becomes a spoken question, never a guess.
-	$action = &subs::guide_resolve_action($action);
+	$action = &subs::guide_resolve_action($action, conversation => ($meta->{'conversation'} // ''), question => $text);
 	if (($action->{'action'} || '') eq 'ask') {
 		my $speech = $action->{'text'} || 'Which one did you mean?';
 		$reply->($speech);

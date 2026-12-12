@@ -1568,6 +1568,12 @@ sub action_34818 {
 			return;
 		}
 		my $action = &subs::json_from_model($text);
+		# A selection the model answered in prose is still a selection. Replay
+		# the stored pending action rather than losing the turn to a say/ask.
+		if (my $rescued = &subs::guide_choice_rescue($action,
+				conversation => $conversation, question => $question)) {
+			$action = $rescued;
+		}
 		if ($action && ref $action eq 'HASH') {
 			# Teaching a word for a thing is a write on this machine, not a client
 			# action: store it and answer in words.
@@ -1608,7 +1614,7 @@ sub action_34818 {
 				$action = { action => 'ask', text => 'I have not saved that yet. Should I?' };
 			}
 			else {
-				$action = &guide_resolve_action($action);
+				$action = &guide_resolve_action($action, conversation => $conversation, question => $question);
 			}
 		}
 		# The associate runs a reminder through the browser; a Clock notification

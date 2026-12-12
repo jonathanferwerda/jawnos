@@ -31,6 +31,7 @@ require 'JawnOS/Manager/Part29.pm';
 subs::preload($_) for qw(
 	guide_turn_open guide_turn_result guide_turn_prune
 	guide_memory_load guide_memory_save guide_memory_note guide_memory_result
+	guide_memory_pending_get guide_memory_pending_set guide_memory_pending_clear
 	memory_new memory_normalize memory_focus_update memory_window
 	memory_prompt_block memory_rank memory_recall_query memory_switch_detected
 	memory_storage_form memory_focus_fresh
@@ -68,6 +69,78 @@ my $DEVICE = 'context-memory-test';
 
 	my $other = subs::guide_memory_load('ctx-other');
 	ok(!$other->{'focus'}, 'a different conversation is separate');
+}
+
+# ---------------------------------------------------------------- pending choice memory
+{
+	local $subs::device = $DEVICE;
+	local *subs::rightNow = sub { $CLOCK };
+	local *subs::device_setter = sub { $DEVICE };
+	my $conv = 'ctx-pending';
+	subs::db_query("delete from settings where app = ? and setting like ?",
+		'__president', 'guide_memory_' . $conv);
+
+	my $choice = {
+		question => 'Which club did you mean?',
+		action => { action => 'open_app', app => 'club' },
+		candidates => [
+			{ kind => 'club', app => 'club_north', uuid => 'u-n', name => 'North Club', construct => 'club', label => 'North Club', score => 100 },
+			{ kind => 'club', app => 'club_south', uuid => 'u-s', name => 'South Club', construct => 'club', label => 'South Club', score => 95 },
+		],
+		single => 0,
+		asked_at => $CLOCK,
+	};
+
+	# set / get / clear round-trip
+	ok(subs::guide_memory_pending_set($conv, $choice), 'a pending choice saves');
+	my $got = subs::guide_memory_pending_get($conv);
+	ok(ref $got eq 'HASH', 'and reads back');
+	is($got->{'question'}, 'Which club did you mean?', 'with its question');
+	is(scalar @{ $got->{'candidates'} }, 2, 'and its candidates');
+	ok(subs::guide_memory_pending_clear($conv), 'the pending choice clears');
+	ok(!defined subs::guide_memory_pending_get($conv), 'and stays cleared');
+
+	# one conversation's choice is not another's
+	subs::guide_memory_pending_set('ctx-pending-other', { %$choice, turn_uuid => '' });
+	ok(!defined subs::guide_memory_pending_get($conv), 'another conversation keeps its own choice');
+	subs::guide_memory_pending_clear('ctx-pending-other');
+
+	# fresh only while it still belongs to the archive's newest turn
+	subs::guide_memory_note('ask-uuid', {
+		conversation => $conv, surface => 'act', timestamp => $CLOCK,
+		question => 'which club', action => 'ask',
+	});
+	subs::guide_memory_pending_set($conv, { %$choice, turn_uuid => 'ask-uuid' });
+	ok(subs::guide_memory_pending_get($conv), 'a choice tied to the newest turn is fresh');
+	subs::guide_memory_pending_set($conv, { %$choice, turn_uuid => 'other-uuid' });
+	ok(!defined subs::guide_memory_pending_get($conv), 'a choice tied to another turn is stale');
+	subs::guide_memory_pending_set($conv, { %$choice, turn_uuid => '' });
+	ok(subs::guide_memory_pending_get($conv), 'an untied fresh choice is fresh');
+
+	# fresh only within ten minutes
+	subs::guide_memory_pending_set($conv, { %$choice, asked_at => $CLOCK - 601_000 });
+	ok(!defined subs::guide_memory_pending_get($conv), 'a choice older than ten minutes is stale');
+	subs::guide_memory_pending_set($conv, { %$choice, asked_at => $CLOCK - 599_000 });
+	ok(subs::guide_memory_pending_get($conv), 'a choice just inside ten minutes is fresh');
+
+	# note stamps the asking turn, then drops an unconsumed choice on the next
+	subs::guide_memory_pending_clear($conv);
+	subs::guide_memory_pending_set($conv, { %$choice, asked_at => $CLOCK, turn_uuid => '' });
+	subs::guide_memory_note('ask-uuid', {
+		conversation => $conv, surface => 'act', timestamp => $CLOCK,
+		question => 'which club', action => 'ask',
+	});
+	my $stamped = subs::guide_memory_load($conv);
+	is(($stamped->{'pending_choice'} || {})->{'turn_uuid'}, 'ask-uuid',
+		'the asking turn stamps the pending choice with its uuid');
+	ok(subs::guide_memory_pending_get($conv), 'and the stamped choice is still fresh');
+
+	subs::guide_memory_note('next-uuid', {
+		conversation => $conv, surface => 'act', timestamp => $CLOCK + 1_000,
+		question => 'something else', action => 'say',
+	});
+	my $after = subs::guide_memory_load($conv);
+	ok(!$after->{'pending_choice'}, 'an unconsumed choice is dropped on the next turn');
 }
 
 # ---------------------------------------------------------------- turns + result
