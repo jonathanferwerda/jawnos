@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5601 - Music MSE bounds log beacons to the Manager so WebKitGTK leaves a trace
 - v0.1.5600 - Coding agent: the run's cost beside the conversation total
 - v0.1.5599 - desktop: GTK tray dot reads the shared start clock
 - v0.1.5598 - gate: black front door with the welcome mark lit in gold

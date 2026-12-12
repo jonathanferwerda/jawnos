@@ -13812,6 +13812,20 @@ var music_video_mse = {
 // the last buffered span and queue on disk.
 function musicVideoMseLog(text) {
 	try { console.info('jawnos-mse: ' + text); } catch (e) {}
+	// WebKitGTK >= 2.52 removed the console-message signal the shells
+	// routed this to mse.log with, so beacon the same line to the Manager
+	// (throttled: the tick already writes at most every 10 s, resets can
+	// burst). Best-effort; a missing route must never break playback.
+	try {
+		var now = Date.now();
+		if (musicVideoMseLog._beaconAt && now - musicVideoMseLog._beaconAt < 1000) { return; }
+		musicVideoMseLog._beaconAt = now;
+		fetch('/manager/music/mse_log', {
+			method: 'POST', keepalive: true,
+			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: 'text=' + encodeURIComponent('jawnos-mse: ' + text)
+		}).catch(function () {});
+	} catch (e) { }
 }
 
 function musicVideoMseSongKey(song) {

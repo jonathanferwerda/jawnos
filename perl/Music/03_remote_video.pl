@@ -864,6 +864,29 @@ Manager::app->routes->get('/manager/music/stream_health' => sub($c) {
 	$c->render(json => { fixed => $fixed, latency => $latency });
 });
 
+# The MSE bounds audit, beaconed by the page: WebKitGTK >= 2.52 has no
+# console-message signal for the desktop shells to route, so the page posts
+# the same lines here and they land in the same mse.log the Qt shell writes.
+Manager::app->routes->post('/manager/music/mse_log' => sub($c) {
+	my $text = $c->param('text') // '';
+	$text = '' if ref $text;
+	$text =~ s/[\r\n\t\x00-\x1f\x7f]+/ /g;
+	$text = substr($text, 0, 500);
+	my $base = $ENV{'XDG_STATE_HOME'} ? $ENV{'XDG_STATE_HOME'} . '/jawnos'
+		: ($ENV{'HOME'} ? $ENV{'HOME'} . '/.local/state/jawnos' : '');
+	my $ok = 0;
+	if (length $base && length $text) {
+		my @t = localtime;
+		my $stamp = sprintf('%04d-%02d-%02d %02d:%02d:%02d',
+			$t[5] + 1900, $t[4] + 1, $t[3], $t[2], $t[1], $t[0]);
+		if (open(my $fh, '>>', "$base/mse.log")) {
+			$ok = print $fh "$stamp $text\n" ? 1 : 0;
+			close $fh;
+		}
+	}
+	$c->render(json => { ok => $ok });
+});
+
 Manager::app->routes->get('/manager/music/receiver' => sub($c) {
 	$c->render(json => &music_receiver_state());
 });
