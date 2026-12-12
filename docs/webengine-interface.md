@@ -1,8 +1,9 @@
 # `jawnos-webengine` — the host seam under the desktop shell
 
-> **Status:** design sketch, 2026-12-06. Read this as a seam to evaluate later, not a pending
-> implementation. **D7 still stands** (`docs/platform-roadmap.md:50`): Qt WebEngine is the only
-> engine. Nothing here changes a launcher, an API or a test today.
+> **Status:** design sketch, 2026-12-06; option note 2026-12-12. Read this as a seam to evaluate
+> later, not a pending implementation. **D7 still stands** (`docs/platform-roadmap.md:54`): Qt
+> WebEngine is the default and only supported engine. Nothing here changes a launcher, an API or a
+> test today.
 
 ## 1. Purpose
 
@@ -132,12 +133,36 @@ second line of defence.
 - **Not writing an engine.** JawnOS hosts engines; it does not grow a renderer.
 - **Not forking Chromium.** A fork is an engine with an unbounded maintenance tail, and it would not
   make the seam smaller.
-- **Not changing D7 now.** Qt WebEngine remains the only engine (`docs/platform-roadmap.md:50`);
-  `choose_engine` continues to refuse anything but `qt` (`desktop/jawnos-desktop:69`), and no new
-  `--engine` value is promised.
+- **Not changing D7 today.** Qt WebEngine remains the default and only supported engine
+  (`docs/platform-roadmap.md:54`); `choose_engine` continues to refuse anything but `qt`
+  (`desktop/jawnos-desktop:69`), and no new `--engine` value is promised. §6 keeps the seam, not a
+  second shell.
 - **Not moving house APIs into the engine.** The app key, peer windows, Browse, media keep-awake and
   video embed stay in `bridge.py` and the page. An engine that learned them would become another
   JawnOS, not another engine.
+
+## 6. The option we keep (2026-12-12)
+
+D7 still stands: **Qt WebEngine is the default and the only engine the shell supports today.** The
+narrower point is that the shell should be able to host a second engine without becoming a second
+shell. That is the option — not a promise of a build, and not a change to `choose_engine`.
+
+The 2026-12-11 renderer work is a reminder of why: a dead renderer is a host problem the shell now
+recovers from (`desktop/jawnos_desktop/qt_shell.py`, `renderProcessTerminated`), not a reason to swap
+engines. Portability is the real trigger — a machine where `qt6-webengine` cannot be installed, or a
+measured engine that clears the house matrix below.
+
+| Candidate | What it buys | What it still lacks | Verdict |
+| --- | --- | --- | --- |
+| **WebKitGTK 4.1** | A smaller GTK-native host, packaged by most distros | `RTCPeerConnection` absent in the measured build; no host bridge since the old GTK shell was deleted | Browser-mode Manager only, or a fallback for a machine without Qt WebEngine. Not a full engine without an RTC stack and a `bridge.py` transport. |
+| **Ladybird** | An independent engine with a real RTC stack | VP8-only send, no `getDisplayMedia`, no host bridge | Watch it; re-measure before acting. It cannot host the chat/screening or the app key today. |
+| **WebView2** | Already the Windows lane (`webview/JawnOSShell.exe`) | The Linux seam does not cover it yet | The next engine to put behind the seam, because it already ships. |
+| **CEF / Electron / Servo** | — | CEF is Chromium with a larger release tail; Electron is a runtime, not a lighter engine; Servo lacks the web-platform surface and the bridge | Not worth hosting. |
+
+A candidate is a full engine only when it clears the rows the house needs — `rtc`, `get_user_media`,
+`display_capture`, `bridge`, `profiles`, `downloads` and the codecs in §3. Failing an optional row is
+browser mode; the degradation rules in §4 hide that surface rather than opening a control that cannot
+work. Until a candidate clears them, `choose_engine` keeps refusing anything but `qt`.
 
 What would make this real: a second engine worth hosting, and a measured matrix where it clears the
 rows the house needs. Until then this page is the yardstick, not a build plan.
