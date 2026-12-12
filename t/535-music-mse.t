@@ -109,8 +109,8 @@ like($mse, qr/if \(b && b\.length > 0\) \{ return b\.start\(0\); \}/,
 like($mse, qr/function musicVideoMseSeekToBuffered\(\)/, 'a helper parks the picture on the data');
 like($mse, qr/m\.overlay\.currentTime = at;/, 'the picture is moved onto the buffered start');
 like($mse, qr/function musicVideoMseAnchorIfReady\(\)/, 'the anchor runs only when a frame is ready');
-like($mse, qr/try \{ m\.overlay\.currentTime = m\.start \|\| 0; \} catch \(e\) \{\}/,
-	'the fresh source parks at the stream start at sourceopen');
+like($mse, qr/m\.sb\.addEventListener\('updateend', parkOnce, \{ once: true \}\)/,
+	'the fresh source parks at the stream start on the first landed fragment (WebKitGTK no-ops an early park)');
 like($mse, qr/Math\.abs\(diff\) > 0\.04/, 'jitter beyond 40 ms is corrected');
 like($mse, qr/m\.overlay\.playbackRate = base \* \(diff < 0 \? 1\.05 : 0\.95\)/,
 	'the jitter correction nudges the muted picture, never the sound');
@@ -1616,7 +1616,9 @@ if (msSeek) {
 }
 is(msSeek && msSeek.sb && msSeek.sb.timestampOffset, 30,
 	'primary seek: the fresh SourceBuffer is shifted to the target');
-is(primaryOverlay.currentTime, 30, 'primary seek: the picture parks at the target, not 0');
+engineAvi.message(new ArrayBuffer(4));
+if (msSeek && msSeek.sb) { msSeek.sb.updating = false; msSeek.sb.dispatch('updateend'); }
+ok(Math.abs(primaryOverlay.currentTime - 30) < 1, 'primary seek: the picture parks at the target on the first fragment, not 0');
 // The parked #video has no source, so its paused state cannot release the
 // overlay; the play intent set at load/play must. An appended fragment anchors
 // the primary picture and the intent starts it.

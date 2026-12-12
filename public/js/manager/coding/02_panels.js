@@ -296,7 +296,7 @@ function codingChatFrameWays(frame, head, body, state) {
 	frame.attr('data-coding-frame-default-max', default_max);
 	var max = $('<span class="coding_chat_frame_max" role="button" tabindex="0" aria-pressed="false" style="margin-left:auto;float:right;cursor:var(--jawnos-cursor-pointer, pointer);font-size:12px;opacity:.5;padding:0 2px;"></span>')
 		.text('⤢').attr('title', codingT('Maximize this frame'));
-	var grip = $('<div class="coding_chat_frame_grip" style="position:absolute;right:3px;bottom:3px;width:12px;height:12px;cursor:nwse-resize;opacity:.45;font-size:11px;line-height:12px;text-align:right;"></div>')
+	var grip = $('<div class="coding_chat_frame_grip" style="position:absolute;right:3px;bottom:3px;width:12px;height:12px;cursor:var(--jawnos-cursor-nwse-resize, nwse-resize);opacity:.45;font-size:11px;line-height:12px;text-align:right;"></div>')
 		.text('◢').attr('title', codingT('Drag to make this frame taller'));
 	head.append(max);
 	frame.append(grip);

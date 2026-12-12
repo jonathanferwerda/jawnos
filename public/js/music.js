@@ -14969,7 +14969,19 @@ function musicVideoMseOpenSource(codec, audio, container, mime) {
 			// A fresh buffer's media time starts at zero, but the picture's data
 			// begins at the song start; park the element there so the first
 			// fragment decodes instead of leaving currentTime at 0.
-			try { m.overlay.currentTime = m.start || 0; } catch (e) {}
+			// Park on the first landed fragment, not now: parking before any
+			// data is a no-op seek in WebKitGTK (element stays at 0, before
+			// the buffered range, black picture with live captions).
+			if (m.start) {
+				var parkOnce = function () {
+					try {
+						if (Math.abs((m.overlay.currentTime || 0) - m.start) > 0.5) {
+							m.overlay.currentTime = m.start;
+						}
+					} catch (e) { }
+				};
+				m.sb.addEventListener('updateend', parkOnce, { once: true });
+			}
 			m.sb.addEventListener('updateend', musicVideoMseAppended);
 		} catch (e) { musicVideoMseStop(); return; }
 		musicVideoMseFlush();
