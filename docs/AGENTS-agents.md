@@ -75,8 +75,12 @@ carry `host` from the panel, so a conversation picked up on the tablet reaches t
 sleeping the laptop does not stop a run on the host.
 - **Evaluation** — server-rendered rather than a client app: `templates/apps/evaluation*.ep` (the
   report block at an appointment's foot and in Configure → Misc), with `subs::evaluation_report_for`
-  (`Domain/Budget2.pm`) and `subs::evaluation_model_call*` (`Domain/Ai2.pm`). Reads measures and
-  the relationships between events, reports correlations and predictions; also feeds ghost appointments.
+  (`Domain/EvaluationHistory.pm`) and `subs::evaluation_model_call*` (`Domain/Ai2.pm`). Reads measures and
+  the relationships between events, reports correlations and predictions; every successful report is
+  sealed in `evaluation_history`, correlations require evidence to persist across reports, and the
+  read-only `scripts/evaluation_correlation_audit.pl` shows what would link or prune. `docs/evaluation-history.md`
+  is the schema, sealing and retention reference.
+  It also feeds ghost appointments.
 - **Pen** — `public/js/manager/pen.js` and `subs::pen_message` (`Domain/Sent.pm`); there is **no
   `pen.pl`**. General chat with memory that routes to audio, video and image generation
   (`ai_extract_generation_action`), then files the output into Studio, Marker or Music. It is the

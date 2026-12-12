@@ -1057,6 +1057,30 @@ sub update_database($data) {
 		'CREATE INDEX IF NOT EXISTS idx3_guide_turn ON guide_turn (topic, timestamp)',
 		'CREATE INDEX IF NOT EXISTS idx4_guide_turn ON guide_turn (verdict, timestamp)',
 		'CREATE INDEX IF NOT EXISTS idx5_guide_turn ON guide_turn (conversation, timestamp)',
+		# Every successful Evaluation report, sealed in the body and kept so the
+		# agent can see what it already said and require a relationship to persist
+		# before the house files or prunes it. server_time puts it on the peer sync;
+		# the report text stays sealed under the house key.
+		'create table if not exists evaluation_history (
+			uuid VARCHAR(255) unique,
+			app VARCHAR(255),
+			kind VARCHAR(25),
+			timestamp VARCHAR(25),
+			server_time VARCHAR(255),
+			ost VARCHAR(25),
+			device VARCHAR(255),
+			model VARCHAR(255),
+			depth VARCHAR(25),
+			run VARCHAR(255),
+			tokens_in VARCHAR(25),
+			tokens_out VARCHAR(25),
+			body LONGTEXT,
+			body_hash VARCHAR(64),
+			schema_version VARCHAR(10)
+		)',
+		'create index if not exists idx1_evaluation_history on evaluation_history (app, timestamp)',
+		'create index if not exists idx2_evaluation_history on evaluation_history (app, kind, timestamp)',
+		'create index if not exists idx3_evaluation_history on evaluation_history (run)',
 		# Who was speaking on a turn: the person id the session or paired device
 		# resolved to. Only the id is stored - never a name or a credential.
 		'alter table guide_turn add column person VARCHAR(255)',

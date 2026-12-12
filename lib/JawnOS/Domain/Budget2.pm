@@ -644,6 +644,10 @@ sub evaluation_agent {
 	# shorter windows hold too few days to say anything about a relationship
 	my $corr_since = $now - 30 * 86400000;
 	my $corr_days = &subs::evaluation_window_days($corr_since);
+	# The event/condition read is the one that needs a long memory: a pair that
+	# only turns up once a month still needs enough occurrences to stand out. The
+	# daily Pearson above stays at 30 days on purpose.
+	my $evidence_since = $now - &subs::evaluation_evidence_days() * 86400000;
 	my $mroll = $roll{'month'};
 	my $app_summary = sub {
 		my ($from, $owner) = @_;
@@ -781,17 +785,17 @@ sub evaluation_agent {
 	elsif (!$measure_app) {
 		# for one app, read what ran at the same time of day rather than how its
 		# daily totals rose and fell: the event read the daily correlation missed
-		$around = &subs::evaluation_context_scan($app, &subs::rightNow() - 60 * 86400000, 30 * 60000, 8);
+		$around = &subs::evaluation_context_scan($app, $evidence_since, 30 * 60000, 8);
 		# and the time each neighbour keeps - the median gap to the nearest episode
 		# of this app - so the relationship carries a lag, not only a co-occurrence
 		foreach my $entry ( @{$around} ) {
-			my $lag = &subs::evaluation_episode_lag($app, $entry->{'app'}, &subs::rightNow() - 90 * 86400000);
+			my $lag = &subs::evaluation_episode_lag($app, $entry->{'app'}, $evidence_since);
 			$entry->{'lag_minutes'} = $lag->{'median_minutes'} if defined $lag->{'median_minutes'};
 		}
 	}
 	# the conditions the app runs under: any app's numeric measures read around
 	# this app's episodes (walk in the cold, a flare in the damp)
-	my $conditions = ($global || $measure_app) ? [] : &subs::evaluation_conditions($app, &subs::rightNow() - 60 * 86400000, 8);
+	my $conditions = ($global || $measure_app) ? [] : &subs::evaluation_conditions($app, $evidence_since, 8);
 	my ($different, @open);
 	unless ($global || $measure_app) {
 		$different = &subs::measure_contrasts($app, $corr_days, $all_counts, $measures);
@@ -858,6 +862,11 @@ sub evaluation_agent {
 	# How much the answer should carry: brief is a headline only (cheap, for a
 	# daily run), full is the whole report
 	my $depth = $global ? 'full' : ((&subs::setting_grabber({ app => $app, setting => 'evaluation_depth' }) || '') eq 'brief' ? 'brief' : 'full');
+	# What the house has already said about this scope: a pair seen in these
+	# reports is a relationship the agent can name; one seen only now is a watch
+	# item. Keep the block bounded; it rides every run.
+	my $standing = eval { &subs::evaluation_history_standing($app, { runs => 30 }) } || [];
+	@{$standing} = @{$standing}[0 .. 19] if scalar @{$standing} > 20;
 	my $briefing = {
 		scope => $global ? 'the whole house' : $app,
 		time_zone => $zone,
@@ -891,8 +900,10 @@ sub evaluation_agent {
 		($last_report && !$measure_app ? (previous => $last_report) : ()),
 		(scalar @recent && !$measure_app ? (headlines => \@recent) : ()),
 		($since_last ? (since_last => $since_last) : ()),
+		(scalar @{$standing} ? (standing => $standing) : ()),
 	};
 	my $system = 'You are the evaluation agent of JawnOS, a house that logs its life as timed appointments. A briefing follows for one app (or the whole house). Its windows map measures the same activity over five spans - day (24 hours), week, month, year and all time - each with occurrences, days_active, per_day (occurrences divided by the span in days, so spans can be compared), total_duration and average_duration, and, for a single app, kinds (the appointment types, subtypes and projects that ran and the model or option names they carried, each counted). The week and month windows also carry daily_counts (one count per day as date:count); the month window also carries an hourly profile (hours 0-23) and a weekday profile (0 is Sunday). These five are what a trend is read from: a per_day that climbs from year to month to week is a pace that is rising. For a single app the briefing also says what it is (its pos and mab constructs) and may carry related (the apps the relational window ties to it, each with a Pearson correlation of the daily series over the last 30 days at the best lag; a positive lag_days means the related app trails this one), around (the apps whose occurrences fell within a half hour either side of this app\'s own occurrences more than chance would place them - each with hits (how many of this app\'s occurrences had it nearby), of (how many occurrences were scanned), lift (the multiple over chance) and offset_minutes (negative when it tends to come before this app, positive after) and, when the episode lists allow, lag_minutes (the median gap from this app\'s episodes to that app\'s nearest episode - negative when it usually comes first) - so a thing that consistently happens at the same time stands out where a correlation of daily totals would drown it in the calendar), different (the measures that stood out on the days this app ran, its mean on those days (on_days) against its mean on the other days (off_days), scaled by z) and tasks (what is still open). A pair or entry marked habit runs on nearly every day and its correlation is the calendar, not a cause. A thing need not be linked to be a cause. A previous report may ride along as previous - the text the last run left, with its date and model - headlines is the last ten headlines the house has seen for this scope, and since_last hands you each window as it was (was) and as it is now (now); together they say what has changed. depth says how much to write - brief means one line, full means the whole report. schedule, when it rides along, says how often this report is asked for on its own: cadence is one of hourly, daily, weekly, monthly, yearly or each_run (evaluated whenever the appointment itself runs), with days (the weekdays it runs on, for daily or weekly) and next_run (when a run is queued) when they apply. Each window also carries quantity where entries logged one - times (how many carried a quantity). serving, where the app records one, is the default size of a single unit (coffee logs \'10oz\' a cup) and fills the appointments that logged no quantity of their own; each window\'s quantity carries unit where the appointments logged one and amount_total / amount_per_day in that unit (and volume_ml), with defaulted_from_serving set when that filling happened - so a logged quantity is read as the amount it already is. Where an app logs its own readings (a measure typed in against an appointment), each window may also carry measurements: one entry per measure with readings (how many were logged) and, for a numeric reading, average, min, max, the latest value and latest_at; a text or select reading keeps its latest and the values seen; a measure the app defines also carries its unit and range. These are the numbers themselves, so a measure that drifts - a weight climbing, a pressure falling - is read from its latest against its average and its min and max, not only from the correlations it makes. Where an app recorded a place track (the continent table the GPS fills), each window may also carry continent: points (how many fixes), distance_km, duration_minutes, the bounds (north, south, east, west) and from/to (the first and last fix), and speed (average and max, in km/h; the average is derived from the distance and the time when the fixes carried no speed of their own) - so a walk is read as the movement it was. A run for one app may also carry episodes: the app\'s own activity gathered into the natural unit rather than a count per day - a night, a cup, a session, a walk - with gap_minutes (the gap that split one episode from the next), episodes, days, per_day, median_duration and longest_duration, onset_hours (how many episodes began in each hour of the clock, 0-23) and, where the app logs a quantity, quantity_total, quantity_per_episode, quantity_per_day and unit. Read them where a day\'s count hides the shape: a sleep is a night with an onset hour and a length, a coffee a cup at a time of day - give the typical onset and duration, not only the tally. A run for one app may also carry conditions: for each numeric measure any app logged - a weather app\'s temperature or humidity, a pollen count, a reading of your own - how its value sits against this app\'s activity, read two ways and both given. around weighs the windows around this app\'s episodes against its value everywhere else; day weighs the measure\'s mean on the days the app ran against the days it did not. Each reading carries its ratio, z (how far the shift stands out from the spread), n and direction (higher or lower), and the entry\'s own kind, on, off, ratio, z, n and direction are the stronger of the two. confidence says which readings stand as a condition - both (the two agree), day (only the whole-day reading does) or around (only the window reading does). Weigh them honestly: the day reading sets whole days against whole days, so the hour of the clock cancels and it is the one to trust where the measure follows the sun - a temperature, a humidity, a wind or a pollen count shifts with the hour, so an around that stands alone may be the time of day wearing the app\'s name, while a reading that stands at both is the surest and one that stands at day alone is sound; the measure\'s app is the condition\'s home. A run for one app may also carry trends: for each clock the inventory graphs - minute, hour, day, week, month and year - the counts of the last several periods as label=count pairs, oldest first, so the pace is read period by period (a week that fell away, a month that doubled). The newest pair is the period still running, so its count is written label=count/<percent>%, the percent saying how far through that period the run happened: a small count at a small percent is a period in progress, not a fall, so weigh it against its percent before calling the pace down. A period with nothing rides along as 0, but a scope whose whole window is empty is left out - never read its absence as a fall to nothing. Each scope also carries settings, the app\'s own configuration as it stands - its aliases (aka), its category and subcategory, its budget (what it is meant to run to), its default duration, cost and worth, its warranty, schedule and movement - so what the thing is, and what it expects of itself, is read from how it is set up. Where the app keeps a budget on its own period, budget_pace rides along: one entry per budgeted measure (occurences, duration, total) with the period, progress_percent (how far through it the run is), on_track (whether the value has kept its share of the period so far), value, budgeted (the whole period\'s budget), due_by_now (that share of it) and projected (what the current pace carries to the period\'s end) - so a part-run period is read as a pace, and on track or behind is called from on_track, not from the plain share. A window may carry away_days: that many days were an away period, and per_day is divided by the active days, so do not read the away gap as a fall to nothing. Use only the numbers given.';
+		$system .= ' A standing list may ride along: each entry is a pair the house has already seen in recent reports, with seen (how many reports named it), of (how many reports were read), first_seen and last_seen. A pair found only in this run is a watch item, not a relationship; name a relationship only when standing shows it persisted.';
 	# A scope whose appointments are measurements has no occurrence to appraise:
 	# the readings are the whole subject, so the model is told plainly not to
 	# invent a pace from the count of readings.
@@ -907,6 +918,7 @@ sub evaluation_agent {
 			? 'Write one line only - a headline, at most twenty words, no label and no headings - that states what the values did, or that they held if nothing changed. Nothing else.'
 			: 'Write one line only - a headline, at most twenty words, no label and no headings - that states what changed in the pace, or that it held if nothing did. Nothing else.')
 		: ($measure_app ? $measure_instructions : 'Begin with a single headline line - at most twenty words, no label - that names what the numbers showed, then a blank line. Use previous, headlines and since_last to say what changed since the last run - what the numbers now show that they did not - and leave out what has not changed, since the report is read against the last one. Then answer under exactly three headings: Trends, Correlations, Predictions. Under Trends compare the windows to say how the pace is changing - is per_day rising or falling from all time and year to month and week? - and whether sessions are getting longer or shorter, naming the kinds, models and projects the activity was made of and the tasks it serves, and giving the durations. Say first what this appointment is for - what the activity is - reading it from its name, its constructs and its kinds. Where the appointment measures something consumed or done (water drunk, teeth brushed, cigarettes), the windows\' quantity and its amount_per_day (and volume_ml when the unit converts) are how much actually happened: give the generally recommended or typical daily figure for a person (for water, several glasses to a few litres a day; for coffee, a few cups), then say where the logged amount sits against it - a plain guide, not medical advice. This is where a real change of pace lives, so say it plainly and do not dress a steady habit as a trend. Where the app logs measurements, say where each reading is going - the latest reading against the average and the min and max for that window - and hold the range the app is set to expect against it. Where a window carries continent, say how far the app went and how fast, and whether that is rising or falling across the windows. Read trends too: say whether the recent periods are rising or falling, not only what the aggregate windows show, and name the period a turn began at. Where episodes ride along, give the typical onset hour and the median and longest episode, and say whether the episodes are getting longer, shorter, earlier or later. The newest period is still running - its count carries the percent elapsed - so do not read a part-run period as a fall: call it in progress and judge its pace against the percent. Where budget_pace rides along, say plainly whether the app is on track for its budget - read on_track and progress_percent against value and due_by_now, and give the projected figure - and never call a young period behind. Under Correlations weigh related (a Pearson r of the daily series) and around (things that happened at the same time of day, by lift) together: say what r means here and whether the lag suggests one follows the other, say what around says - what consistently runs beside this app and which way, reading offset_minutes - and treat a measure in different as a suspect even when no pair clears the bar; name what was out of the ordinary on the app\'s own days, and call a habit pair what it is - two daily routines, not a finding. If nothing stands out, say so. Under Predictions give two or three concrete, falsifiable predictions for the coming weeks, ones the windows\' pattern actually carries - never a rule invented from a single day. If, and only if, the Correlations make one relationship certain - a non-habit pair with |r| >= 0.8 - end the answer with one line "Link: <app>" naming the app this one should be related to; otherwise end with "Link: none". A wrong link mislabels what an app is, so name one only when the numbers leave no doubt. Plain text.');
+	$instructions .= ' Where standing rides along, say how long a relationship has stood (seen, and of how many reports) and whether it is new.';
 	$instructions .= ' For the whole house, lead with the categories and the few apps that moved, then the environmental conditions. Do not enumerate the tail, and do not call a condition a cause.' if $global;
 	my $user = $instructions . "\n\n" . encode_json($briefing);
 	# The run id ties the model's ledger rows to this report: the call banks its
@@ -983,19 +995,23 @@ sub evaluation_agent {
 	# rest by hand. The bar is high, so this only ever adds a pair.
 	my ($autolinked, $pruned);
 	unless ($global || $measure_app) {
-		$autolinked = &subs::evaluation_autolink($app, &subs::rightNow() - 60 * 86400000, 8, $around);
+		$autolinked = &subs::evaluation_autolink($app, $evidence_since, 8, $around);
 		# a condition the app is strongly tied to is a relationship too, but only
 		# when the tie stands at the day as well - a thing that merely leans around
-		# may be the hour of the clock, not the app
+		# may be the hour of the clock, not the app. It must also have persisted
+		# across reports; one run is not a finding.
+		my %standing_by = map { join("\t", $_->{'kind'}, $_->{'app'}, ($_->{'measure'} // '')) => $_ } @{$standing};
 		foreach my $c ( @{$conditions} ) {
 			next if (($c->{'confidence'} // '') eq 'around');
 			next unless abs($c->{'z'}) >= 2 && defined $c->{'ratio'} && abs($c->{'ratio'} - 1) >= 0.25 && $c->{'n'} >= 8;
+			my $seen = $standing_by{ join("\t", 'conditions', $c->{'app'}, ($c->{'measure'} // '')) };
+			next unless $seen && ($seen->{'seen'} // 0) >= 2;
 			my $rel = &subs::evaluation_relate($app, $c->{'app'});
 			push @{$autolinked}, $rel if $rel && !$rel->{'skipped'};
 		}
 		# and take back the relationships that no longer hold up, the house's own
 		# and the ones drawn by hand alike
-		$pruned = &subs::evaluation_prune($app, &subs::rightNow() - 60 * 86400000, 4);
+		$pruned = &subs::evaluation_prune($app, $evidence_since, 4);
 	}
 	my $report = {
 		text => $text || ('The evaluation could not run: ' . $error),
@@ -1021,50 +1037,26 @@ sub evaluation_agent {
 		$linked ? (linked => $linked) : (),
 		($autolinked && scalar @{$autolinked} ? (autolinked => [ map { $_->{'app'} } @{$autolinked} ]) : ()),
 		($pruned && scalar @{$pruned} ? (pruned => $pruned) : ()),
+		evidence => {
+			related => \@related,
+			($around ? (around => $around) : ()),
+			conditions => $conditions,
+			different => $different,
+		},
 		timestamp => &subs::rightNow(),
 	};
-	# a run that could not reach the model must not erase the last report that
-	# did: the failed text is still returned to whoever asked, but the house
-	# keeps the good report until a run actually answers
-	my $previous = &subs::evaluation_report_for($app);
-	if (!$error || $previous->{'error'} || !(($previous->{'text'} || '') =~ /\S/)) {
-		&subs::cache_set({ app => $app, context => 'evaluation_report', warranty => '-1M' }, $report);
-		# the cache lives on the machine that ran the evaluation; a setting is what
-		# the rest of the house reads, so the report is written both places
-		&subs::setting_setter({ app => $app, setting => 'evaluation_report', value => encode_json($report) });
-		# a rolling list of the headlines the house has seen for this scope: a
-		# couple of tokens each, and the next run reads it back as continuity
-		my $headline = (&subs::evaluation_report_pieces($report))->{'headline'};
-		if (($headline || '') =~ /\S/) {
-			my @heads = @{ (&subs::evaluation_headline_list($app)) };
-			unshift @heads, { timestamp => $report->{'timestamp'}, headline => $headline };
-			splice(@heads, 40) if scalar @heads > 40;
-			&subs::setting_setter({ app => $app, setting => 'evaluation_headlines', value => encode_json(\@heads) });
+	# A failed run is not a report: the history keeps the last good one. A
+	# successful run is sealed and stored; a machine with no house key reports
+	# that it could not store, but never writes the report in plaintext.
+	if (!$error) {
+		my $stored = &subs::evaluation_report_store($app, $report);
+		if (!$stored->{'ok'}) {
+			$report->{'store_error'} = $stored->{'error'};
+			&subs::say_it('evaluation ' . $app . ': ' . $stored->{'error'});
 		}
 	}
 	$restore_zone->() if $restore_zone;
 	return $report;
-}
-
-# the report a scope last produced: the setting is what the whole house can
-# read, the cache is where it lived before it travelled
-sub evaluation_report_for {
-	my ($app) = @_;
-	$app = '__president' unless $app && $app ne '';
-	my $report = eval { return decode_json(&subs::setting_grabber({ app => $app, setting => 'evaluation_report' }) || '') } || &subs::cache_get({ app => $app, context => 'evaluation_report' }) || {};
-	# a run that could not reach the model is not a report, so it is not shown
-	# as one: the page reads "no report yet" until a run actually answers (the
-	# button still states the error it got live when one is asked for)
-	return {} if $report->{'error'};
-	return $report;
-}
-
-# the rolling headlines a scope has seen, newest first
-sub evaluation_headline_list {
-	my ($app) = @_;
-	$app = '__president' unless $app && $app ne '';
-	my $heads = eval { return decode_json(&subs::setting_grabber({ app => $app, setting => 'evaluation_headlines' }) || '') };
-	return ref $heads eq 'ARRAY' ? $heads : [];
 }
 
 # the report's text, split so that each app name inside it comes back as its

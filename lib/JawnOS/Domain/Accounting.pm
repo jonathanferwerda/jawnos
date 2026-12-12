@@ -565,6 +565,31 @@ sub purchase_source_uuid_parent {
 			&subs::say_it("backfill evaluation_days_all: set " . ($n || 0) . " evaluation schedule(s) to all days");
 			return 1;
 		},
+		'evaluation_history_v1' => sub {
+			# The report used to be one plaintext setting and a cache copy. Move
+			# each scope's report and headlines into the sealed evaluation_history
+			# table, and seal the legacy settings in place. A machine with no key
+			# leaves the pass for a later login; nothing is ever written in
+			# plaintext by this path.
+			my $has = eval { &subs::db_query("select 1 from sqlite_master where type = 'table' and name = 'evaluation_history'")->hashes->[0] };
+			return 0 unless $has;
+			my $rows = eval {
+				&subs::db_query(
+					"select distinct app from settings where app is not null and app != ''"
+					. " and setting in ('evaluation_report','evaluation_headlines')"
+				)->hashes
+			} || [];
+			return 1 unless scalar @{$rows};
+			my $key = eval { &subs::suds_grabber() } || '';
+			return 0 unless length $key;
+			my ($done, $failed) = (0, 0);
+			foreach my $row ( @{$rows} ) {
+				my $result = eval { &subs::evaluation_history_migrate($row->{'app'}) };
+				if ($result && $result->{'ok'}) { $done++ } else { $failed++ }
+			}
+			&subs::say_it('backfill evaluation_history_v1: sealed ' . $done . ' evaluation scope(s)');
+			return $failed ? 0 : 1;
+		},
 		'warranty_house_wide' => $collapse_warranty_house,
 		# The first pass recorded itself after it ran, but an app that gained its
 		# first warranty row afterwards (a device born with the `me` default, an

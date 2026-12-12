@@ -734,6 +734,26 @@ CREATE INDEX IF NOT EXISTS idx2_guide_turn ON guide_turn (device, timestamp);
 CREATE INDEX IF NOT EXISTS idx3_guide_turn ON guide_turn (topic, timestamp);
 CREATE INDEX IF NOT EXISTS idx4_guide_turn ON guide_turn (verdict, timestamp);
 CREATE INDEX IF NOT EXISTS idx5_guide_turn ON guide_turn (conversation, timestamp);
+CREATE TABLE IF NOT EXISTS evaluation_history (
+	uuid VARCHAR(255) unique,
+	app VARCHAR(255),
+	kind VARCHAR(25),
+	timestamp VARCHAR(25),
+	server_time VARCHAR(255),
+	ost VARCHAR(25),
+	device VARCHAR(255),
+	model VARCHAR(255),
+	depth VARCHAR(25),
+	run VARCHAR(255),
+	tokens_in VARCHAR(25),
+	tokens_out VARCHAR(25),
+	body LONGTEXT,
+	body_hash VARCHAR(64),
+	schema_version VARCHAR(10)
+);
+CREATE INDEX IF NOT EXISTS idx1_evaluation_history ON evaluation_history (app, timestamp);
+CREATE INDEX IF NOT EXISTS idx2_evaluation_history ON evaluation_history (app, kind, timestamp);
+CREATE INDEX IF NOT EXISTS idx3_evaluation_history ON evaluation_history (run);
 -- The Guide may name an ability it does not have; the holding table records the
 -- request. A `binding` is one closed JSON spec that maps words to an already
 -- declared action and is activated by a person; a `definition` stores a jawncode

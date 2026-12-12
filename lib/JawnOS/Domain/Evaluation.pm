@@ -46,6 +46,34 @@ our $say_quiet;
 # memo is short enough that a just-made change is seen on the next repaint.
 our %schedule_memo;
 
+# The event and condition read needs a longer memory than the 30-day daily
+# correlation: a pair that only appears once a month still needs enough
+# occurrences to stand out. A scope may narrow it, but never below 30 days or
+# beyond a year.
+sub evaluation_evidence_days {
+	my $v = eval { &subs::setting_grabber({ app => '__president', setting => 'evaluation_evidence_days', device => 'all' }) };
+	$v = 180 unless defined $v && $v =~ /^\d+$/;
+	$v = 30 if $v < 30;
+	$v = 365 if $v > 365;
+	return $v + 0;
+}
+
+# The evidence a scope has already seen, keyed by kind/app/measure. The briefing
+# carries the same list, so a run does not open the history twice; a caller
+# without a briefing (the backfill, a probe) asks the history directly.
+my $standing_index = sub {
+	my ($app, $briefing) = @_;
+	my $rows = (ref $briefing eq 'HASH' && ref $briefing->{'standing'} eq 'ARRAY')
+		? $briefing->{'standing'}
+		: eval { &subs::evaluation_history_standing($app, { runs => 30 }) } || [];
+	my %by;
+	foreach my $s ( @{$rows} ) {
+		next unless ref $s eq 'HASH';
+		$by{ join "\t", ($s->{'kind'} // ''), ($s->{'app'} // ''), ($s->{'measure'} // '') } = $s;
+	}
+	return \%by;
+};
+
 # The evaluation may name one relationship it is sure of. This checks the
 # naming against what the briefing actually showed - the pair must be there,
 # strong and not a daily habit - and then writes it the way the relational app
@@ -61,21 +89,33 @@ sub evaluation_linker {
 		my $c = $entry->{'correlation'} || {};
 		next if $c->{'habit'};
 		next unless defined $c->{'r'} && abs($c->{'r'}) >= 0.8;
-		$evidence = { r => $c->{'r'} };
+		$evidence = { kind => 'related', r => $c->{'r'} };
 		last;
 	}
 	unless ($evidence) {
 		foreach my $entry ( @{ $briefing->{'around'} || [] } ) {
 			next unless $entry->{'app'} eq $other || $entry->{'vs_app'} eq $other;
 			next if $entry->{'habit'};
-			next unless defined $entry->{'r'} && abs($entry->{'r'}) >= 0.8;
-			$evidence = { r => $entry->{'r'} };
-			last;
+			if (defined $entry->{'r'} && abs($entry->{'r'}) >= 0.8) {
+				$evidence = { kind => 'around', r => $entry->{'r'} };
+				last;
+			}
+			if (($entry->{'lift'} || 0) >= 3 && ($entry->{'hits'} || 0) >= 5) {
+				$evidence = { kind => 'around', lift => $entry->{'lift'}, hits => $entry->{'hits'} };
+				last;
+			}
 		}
 	}
 	return { app => $other, skipped => 'the pair was not certain in the briefing' } unless $evidence;
+	# One report is not a relationship. The pair must already have stood in the
+	# stored history, and for at least a week, before the model's naming files it.
+	my $standing = $standing_index->($app, $briefing);
+	my $seen = $standing->{ join "\t", $evidence->{'kind'}, $other, '' };
+	return { app => $other, skipped => 'the pair has not persisted across reports' }
+		unless $seen && ($seen->{'seen'} // 0) >= 2
+			&& ($seen->{'first_seen'} // 0) <= &subs::rightNow() - 7 * 86400000;
 	my $rel = &evaluation_relate($app, $other);
-	$rel->{'r'} = $evidence->{'r'} if $rel && !$rel->{'skipped'};
+	$rel->{'r'} = $evidence->{'r'} if $rel && !$rel->{'skipped'} && defined $evidence->{'r'};
 	return $rel;
 }
 
@@ -114,12 +154,19 @@ sub evaluation_autolink {
 	my ($app, $since, $cap, $candidates) = @_;
 	return [] unless $app && $app ne '__president';
 	$cap ||= 8;
-	$since ||= &subs::rightNow() - 60 * 86400000;
+	$since ||= &subs::rightNow() - &evaluation_evidence_days() * 86400000;
 	$candidates ||= &subs::evaluation_context_scan($app, $since, 30 * 60000, 16);
+	my $standing = $standing_index->($app);
+	my $now = &subs::rightNow();
 	my @filed;
 	foreach my $entry ( @{$candidates} ) {
 		last if scalar @filed >= $cap;
 		next unless ($entry->{'lift'} + 0) >= 3 && ($entry->{'hits'} + 0) >= 5;
+		# The event scan is a current read; the history is what says it keeps
+		# happening. Two reports over at least a week, or it stays a watch item.
+		my $seen = $standing->{ join "\t", 'around', $entry->{'app'}, '' };
+		next unless $seen && ($seen->{'seen'} // 0) >= 2
+			&& ($seen->{'first_seen'} // 0) <= $now - 7 * 86400000;
 		my $rel = &evaluation_relate($app, $entry->{'app'});
 		next if !$rel || $rel->{'skipped'};
 		$rel->{'lift'} = $entry->{'lift'};
@@ -165,7 +212,7 @@ sub evaluation_prune {
 	my ($app, $since, $cap) = @_;
 	return [] unless $app && $app ne '__president';
 	$cap ||= 4;
-	$since ||= &subs::rightNow() - 60 * 86400000;
+	$since ||= &subs::rightNow() - &evaluation_evidence_days() * 86400000;
 	my $count = &subs::db_query('select count(*) as n from appointments where app = ? and cast(timestamp as integer) >= ?', $app, $since)->hashes->[0]->{'n'} + 0;
 	return [] if $count < 10;
 	my $mine = &subs::settings_grabber({ app => $app, benign => 1 });
@@ -181,11 +228,25 @@ sub evaluation_prune {
 	return [] unless scalar @related;
 	my %lift = map { $_->{'app'} => ($_->{'lift'} + 0) } @{ &subs::evaluation_context_scan($app, $since, 30 * 60000, 24) };
 	my %cond = map { $_->{'app'} => 1 } grep { abs($_->{'z'}) >= 1.5 && (($_->{'confidence'} // '') ne 'around') } @{ &subs::evaluation_conditions($app, $since, 24) };
+	my $standing = $standing_index->($app);
+	my %standing_by_app;
+	foreach my $s ( values %{$standing} ) {
+		push @{ $standing_by_app{ $s->{'app'} } }, $s if $s->{'app'};
+	}
+	my $now = &subs::rightNow();
+	my $cadence = &evaluation_cadence($app);
+	my $interval = &evaluation_cadence_interval($cadence) || 0;
+	my $recent = $interval ? 2 * $interval : 45 * 86400000;
+	$recent = 45 * 86400000 if $recent < 45 * 86400000;
 	my @removed;
 	foreach my $other ( @related ) {
 		last if scalar @removed >= $cap;
 		next if ($lift{$other} // 0) >= 1.5;
 		next if $cond{$other};
+		# A pair the history has kept naming is not pruned on one quiet window.
+		my $persisted = grep { ($_->{'seen'} // 0) >= 2 && ($_->{'last_seen'} // 0) >= $now - $recent }
+			@{$standing_by_app{$other} || []};
+		next if $persisted;
 		my $r = &evaluation_unrelate($app, $other);
 		push @removed, $other if $r && $r->{'removed'};
 	}
@@ -472,7 +533,7 @@ sub nightly_evaluation_reconcile {
 						&& (($row->{'at'} || 0) + 0) < $boot_ms;
 					next unless $dead_own;
 				}
-				my $report = eval { decode_json(&subs::setting_grabber({ app => $app, setting => 'evaluation_report' }) || '') } || {};
+				my $report = &subs::evaluation_report_for($app);
 				my $last = ($report->{'timestamp'} || 0) + 0;
 				next if $last && ($now_ms - $last) < $interval * 1.15;
 				# one machine queues the catch-up: the same election the job uses,

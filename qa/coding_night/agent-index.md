@@ -82,7 +82,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 
 ## tables
 
-67 tables (database/schema.sql). Columns are inline; `perl scripts/agent_help.pl --schema <table>` adds the apps that use one.
+68 tables (database/schema.sql). Columns are inline; `perl scripts/agent_help.pl --schema <table>` adds the apps that use one.
 - agent_conversation (11): uuid, kind, name, title, preview, host, turns, created_at, updated_at, server_time, ost
 - agent_run (17): uuid, id, kind, name, host, state, task, model, started, updated, finished, final, error, version, state_json, server_time, ost
 - agent_step (10): uuid, run_id, seq, action_json, observation, reasoning, subagent_json, created_at, server_time, ost
@@ -101,6 +101,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - crypto_address (12): uuid, server_time, ost, app, asset, network, address, derivation, addr_index, path, invoice_uuid, issued_at
 - device_requests (11): uuid, name, pubkey, agent, code, status, device_uuid, remote_address, timestamp, server_time, ost
 - devices (17): protocol, timestamp, hostname, port, uname, address, mac, name, ws, server_time, president, manager_password, uuid, domain, room, ost, chip_ids
+- evaluation_history (15): uuid, app, kind, timestamp, server_time, ost, device, model, depth, run, tokens_in, tokens_out, body, body_hash, schema_version
 - guide_turn (27): uuid, timestamp, ost, server_time, device, person, conversation, surface, topic, window_app, question, answer, action, action_args, action_ok, action_app, action_result_uuid, verdict, verdict_at, outcome, outcome_at, model, fallback, latency_ms, path, cache_hit, error
 - house_key_share_releases (9): uuid, request_uuid, set_id, share_index, holder_device, wrapped, created, server_time, ost
 - house_key_share_requests (11): uuid, code, asker_pubkey, name, need, available, set_id, status, created, server_time, ost
@@ -166,7 +167,7 @@ One app: `perl scripts/agent_help.pl <app>` prints its full operator contract.
 ## helpers
 
 790 Manager helpers across 38 parts: `lib/JawnOS/Manager/Index.pm` (%SUB) is the name map, `t/54-manager-split.t` keeps it complete.
-4487 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
+4494 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
 One helper: `perl scripts/where.pl app_release_sync`.
 
 ## firmware
