@@ -94,6 +94,12 @@ like($gtk_panel, qr/show_web=not args\.panel or args\.webview or bool\(args\.url
 	'the GTK window opens on the JawnOS view, as the Qt shell does');
 like($gtk_panel, qr/help="open the control panel \(the default view is JawnOS\)"/,
 	'with --panel for the control panel');
+like($gtk_panel, qr/help="do not start jawn when it is down"/,
+	'and --no-start leaves a down tree alone, as in Qt');
+like($gtk_panel, qr/start_now=not args\.url and not args\.no_start/,
+	'the launch starts jawn when it is down, like the Qt shell');
+like($gtk_panel, qr/if start_now and not jawn:\s*\n(?:\s*#[^\n]*\n)*\s*core\.start_all/,
+	'from the first tick, before the status is painted');
 
 # --- the GTK shell ------------------------------------------------------------
 like($gtk_shell, qr/require_version\("WebKit2", "4\.1"\)/, 'the view loads WebKitGTK 4.1');

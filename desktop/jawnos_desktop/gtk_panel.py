@@ -192,7 +192,7 @@ def _restore_geometry(settings):
 
 
 class Dashboard(Gtk.Window):
-    def __init__(self, settings, start_requested=False, show_web=False, tray=True,
+    def __init__(self, settings, start_now=False, show_web=False, tray=True,
                  start_url=None):
         super().__init__(title="JawnOS")
         self.settings = settings
@@ -202,6 +202,9 @@ class Dashboard(Gtk.Window):
         self._view_version = ''
         self._web_failed = False
         self._quitting = False
+        # The launch's one automatic start; the first tick spends it, as the Qt
+        # supervisor's start_now does, so a deliberate Stop is not undone later.
+        self._start_now = start_now
         # True for the length of a restart: the old master can still answer for
         # a moment, and the tick must read that as "starting", not "running".
         self._restarting = False
@@ -880,9 +883,22 @@ class Dashboard(Gtk.Window):
     # ---- status ----
 
     def _tick(self):
+        # Spend the launch's automatic start on the UI thread, so two probes
+        # cannot both read it.
+        start_now = self._start_now
+        self._start_now = False
+
         def probe():
             settings = self.settings
             jawn = core.jawn_up(settings["jawn_dir"])
+            if start_now and not jawn:
+                # The window opens on the Manager, the same as the Qt shell, so
+                # a down tree is started now; the view's own gate retries wait
+                # for the port and the reload below catches a load that raced it.
+                core.start_all(settings["jawn_dir"],
+                               settings.get("ble_with_jawn", True))
+                GLib.idle_add(self._say, "starting jawn")
+                GLib.timeout_add_seconds(6, self._reload_web_view)
             if not jawn:
                 # A restart another process began (jawnosctl, scripts/restart.pl)
                 # was not marked in this process; adopt it for the badge.
@@ -1206,10 +1222,11 @@ def _start_indicator(window, menu):
         return None
 
 
-def run_dashboard(settings=None, tray=True, show_web=False, start_url=None):
+def run_dashboard(settings=None, tray=True, show_web=False, start_url=None,
+                  start_now=False):
     settings = settings or core.load_settings()
     window = Dashboard(settings, show_web=show_web, tray=tray,
-                         start_url=start_url)
+                         start_url=start_url, start_now=start_now)
     # Read the remembered state before the window is mapped: the state events
     # from showing it would otherwise overwrite what is being restored.
     want_fullscreen = bool(settings.get("fullscreen"))
@@ -1238,10 +1255,13 @@ def main(argv=None):
                         "instead of the stored ticket/manager")
     parser.add_argument("--panel", action="store_true",
                         help="open the control panel (the default view is JawnOS)")
+    parser.add_argument("--no-start", action="store_true",
+                        help="do not start jawn when it is down")
     args = parser.parse_args(argv)
     return run_dashboard(tray=not args.no_tray,
                          show_web=not args.panel or args.webview or bool(args.url),
-                         start_url=args.url)
+                         start_url=args.url,
+                         start_now=not args.url and not args.no_start)
 
 
 if __name__ == "__main__":

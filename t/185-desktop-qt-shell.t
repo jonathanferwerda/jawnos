@@ -162,6 +162,7 @@ like($entry, qr/JAWNOS_DESKTOP_ENGINE/, 'the engine can still be chosen by envir
 like($entry, qr/--engine/, 'and by flag');
 like($entry, qr/from jawnos_desktop\.qt_shell import main/, 'the Qt branch dispatches to qt_shell');
 like($entry, qr/from jawnos_desktop\.gtk_panel import main/, 'and the WebKitGTK branch to the GTK panel');
+unlike($entry, qr/a != "--no-start"/, 'passing --no-start through to the GTK dashboard');
 like($entry, qr/choose_engine\(requested, _saved_engine\(\)/,
 	'the saved panel setting is consulted when no flag or env names an engine');
 ok(-x $launcher, 'jawnos-qt is directly runnable');

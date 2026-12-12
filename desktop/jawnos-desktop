@@ -171,9 +171,7 @@ def main(argv=None):
     except Exception as exc:  # noqa: BLE001
         sys.stderr.write("jawnos-desktop: could not start WebKitGTK: %s\n" % exc)
         return 2
-    # --no-start is a Qt-shell option; the GTK dashboard starts jawn from its
-    # own buttons and does not take it.
-    args = [a for a in args if a != "--no-start"]
+    # --no-start is a Qt-shell spelling the GTK dashboard now takes too.
     return gtk_main(args)
 
 
