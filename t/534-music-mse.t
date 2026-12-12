@@ -597,6 +597,21 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	is($seek->{'master_sample'}, 600000, 'the seek is int(time * 48000)');
 	is($seek->{'rate'}, 48000, 'at 48 kHz');
 
+	# A play asks whether this route's run is still up. The answer names the
+	# announced stream and the sink this route dialled, so the browser can tell
+	# a live run from a dead socket or a stream another program replaced.
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'state', seq => 7,
+	}));
+	my ($state) = grep { ($_->{'type'} // '') eq 'state' } reverse sent_texts($c);
+	ok($state, 'a state ask is answered');
+	is($state->{'seq'}, 7, 'the ask sequence is echoed');
+	is($state->{'stream'}, $stream->{'stream'}, 'the answer names the announced stream');
+	is($state->{'started'}, 1, 'the route has started the run');
+	is($state->{'running'}, 1, 'the engine is running');
+	is($state->{'owner'}, 1, 'this route still owns it');
+	is($state->{'stream_sink'}, 1, 'and its stream sink is still there');
+
 	# A second start while this route's run is up is ignored.
 	my $actions_up = scalar engine_actions($log);
 	$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'start' }));

@@ -1875,6 +1875,40 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			}
 			return;
 		}
+		# The browser may hold a socket this machine no longer services (a
+		# suspended laptop, a recycled worker) and a stale MediaSource that still
+		# answers to play(). A play asks whether this route still owns the engine
+		# run for the picture it is showing; if not, it rebuilds the run at the
+		# second it left instead of resuming a dead stream. The answer names the
+		# stream id the browser last saw, so a replaced run is also detected.
+		if ($action eq 'state') {
+			my $status = eval { &JawnOS::Video::Engine::video_engine_status() };
+			my $running = (ref $status eq 'HASH' && $status->{'running'}) ? 1 : 0;
+			my $port = $st->{'port'} || 0;
+			my $stream_sink = 0;
+			if (ref $status eq 'HASH' && ref $status->{'sinks'} eq 'ARRAY') {
+				for my $sink (@{ $status->{'sinks'} }) {
+					next unless ref $sink eq 'HASH' && ($sink->{'name'} // '') eq 'stream';
+					my $sink_port = $sink->{'port'};
+					$stream_sink = 1
+						if $port && defined $sink_port && $sink_port == $port;
+				}
+			}
+			my $owner = (defined $music_video_engine_owner
+				&& $music_video_engine_owner eq $st->{'token'}) ? 1 : 0;
+			$reply->({
+				type        => 'state',
+				seq         => $d->{'seq'},
+				stream      => $st->{'id'} // '',
+				started     => $st->{'started'} ? 1 : 0,
+				running     => $running,
+				owner       => $owner,
+				stream_sink => $stream_sink,
+				paused      => (ref $status eq 'HASH' && $status->{'paused'}) ? 1 : 0,
+				time        => 0 + ($st->{'time'} // 0),
+			});
+			return;
+		}
 		if ($action eq 'seek') {
 			return unless $st->{'spec'} && !$st->{'closed'};
 			my $time = $d->{'time'};

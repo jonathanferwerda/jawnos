@@ -422,9 +422,13 @@
 					// The engine-primary overlay is the media element; #video is parked
 					// with no clock, so a tap on the picture goes through the same path as
 					// the play button: it drives the overlay, the play intent and the
-					// remote stream, and sets the glyph from the icon set.
-					if (typeof musicVideoPrimary == 'function' && musicVideoPrimary()
-						&& typeof musicPlayToggleLocal == 'function') {
+					// remote stream, and sets the glyph from the icon set. A released
+					// run (a sleep close, a recycled worker) has no primary overlay left,
+					// so the same path must also take the row when its engine needs a
+					// restart; otherwise the tap would play the blank parked element.
+					if (typeof musicPlayToggleLocal == 'function'
+						&& ((typeof musicVideoPrimary == 'function' && musicVideoPrimary())
+							|| (typeof musicVideoEngineResumeNeeded == 'function' && musicVideoEngineResumeNeeded()))) {
 						musicPlayToggleLocal();
 						return;
 					}

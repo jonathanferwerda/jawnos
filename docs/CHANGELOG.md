@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5410 - music: resume the video engine after a sleep; keep a rebuilding film's subtitles at the playhead
 - v0.1.5409 - guide: carry a bubble draft into the full panel and grow its composer
 
 ## 2026-12-11

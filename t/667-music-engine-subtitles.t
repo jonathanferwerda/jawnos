@@ -48,6 +48,11 @@ like($js, qr/function musicSubtitleOverlayPlace\(\)/, 'the line is laid on the p
 like($js, qr/function musicSubtitlePictureEl\(\)/, 'the picture is the engine overlay or #video');
 like($js, qr/function musicSubtitleNow\(v\)/, 'cues read the presented picture time');
 like($js, qr/musicPicture\.lag/, 'the measured picture lag is the correction');
+like($js, qr/music_video_mse\.awaiting \|\| !music_video_mse\.anchored/,
+	'a rebuilding engine clock is not read as the start of the episode');
+like($js, qr/now = at - program;/, 'the recorded playhead supplies the cue time instead');
+like($js, qr/v\.currentTime - \(primary \? program : 0\)/,
+	'the overlay\'s program clock is removed from the file-relative cue time');
 like($js, qr/else \{\s*musicSubtitleOverlayHide\(\);/, 'a film the engine does not draw clears the line');
 like($js, qr/class="music_subtitle_line"/, 'the line has its own span');
 like($style, qr/\.media_subtitle_overlay\.music_subtitle_overlay_thumb \{ z-index: 1300; \}/,

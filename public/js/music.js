@@ -5634,8 +5634,19 @@ function musicSubtitleCueAt(cues, now) {
 // slow engine picture makes every line early; musicPicture.lag is that gap in
 // seconds. A browser film measures a frame or so, so its cues barely move.
 function musicSubtitleNow(v) {
-	var now = (v && typeof v.currentTime === 'number') ? v.currentTime
+	var primary = (typeof music_video_mse != 'undefined' && music_video_mse && music_video_mse.primary);
+	var program = (typeof musicVideoProgramStart == 'function') ? musicVideoProgramStart() : 0;
+	var now = (v && typeof v.currentTime === 'number')
+		? (v.currentTime - (primary ? program : 0))
 		: ((typeof musicIntroNow === 'function') ? musicIntroNow() : 0);
+	// While the engine rebuilds its source (an in-place seek or a reconnect)
+	// its overlay is parked at zero; reading that clock paints the episode's
+	// opening cue for a moment. The recorded playhead is the second the person
+	// is actually at, and the overlay's clock is the program's absolute one.
+	if (primary && music_video_mse && (music_video_mse.awaiting || !music_video_mse.anchored)) {
+		var at = parseFloat(music_video_mse.playhead);
+		if (isFinite(at) && at > 0) { now = at - program; }
+	}
 	var lag = (typeof musicPicture !== 'undefined' && musicPicture)
 		? (parseFloat(musicPicture.lag) || 0) : 0;
 	if (lag > 0) { now -= lag; }
@@ -10406,28 +10417,38 @@ function musicPlayToggleLocal() {
 	// the overlay's.
 	var el = musicVideoClockEl() || tree.sound;
 	if (el.paused) {
-		// At crossfade 0 the current track is buffer-led: a resume starts the
-		// element as a silent clock and the decoded buffer together, so it never
-		// sounds from the element before the buffer. A failed or absent buffer
-		// falls back to the ordinary element play.
-		var zero_started = false;
-		if (active && !(music_crossfade > 0) && tree.songs && tree.songs[0] && tree.songs[0].type == 'audio') {
-			try { zero_started = musicZeroStartCurrent(el.currentTime, false); } catch (e) { zero_started = false; }
-		}
-		if (!zero_started) {
-			musicVolumeApply();
-			musicPlay();
-		}
-		tree.sound.state = 1;
-		if (active) { music_video_want_play = 1; }
-		// A released primary run has its clock parked at zero and a blank
-		// #video; the pause or reconnect recorded its second in start_at. The
-		// browser path's own element still answers for itself.
+		// The second the person left, read before a play changes the clock. A
+		// released primary run has its clock parked at zero and a blank #video;
+		// the pause or reconnect recorded its second in start_at. The browser
+		// path's own element still answers for itself.
 		var pause_clock = musicVideoClockEl() || tree.sound;
 		var at = (pause_clock && isFinite(pause_clock.currentTime) && pause_clock.currentTime > 0)
 			? pause_clock.currentTime
 			: ((tree.sound.start_at > 0) ? tree.sound.start_at : 0);
-		if (active && musicVideoEngineResumeNeeded()) {
+		tree.sound.state = 1;
+		if (active) { music_video_want_play = 1; }
+		// A paused engine picture must ask its route whether the run is still
+		// there before it resumes. A suspended machine or a recycled worker
+		// leaves an element that looks playable but has no engine behind it;
+		// the check rebuilds at `at` when the answer is no (or never comes).
+		var engine_resume = !!(active && musicVideoEngineResumeNeeded());
+		var engine_checked = !!(active && typeof musicVideoMsePlayCheck == 'function'
+			&& musicVideoMsePlayCheck(at));
+		if (!engine_checked && !engine_resume) {
+			// At crossfade 0 the current track is buffer-led: a resume starts the
+			// element as a silent clock and the decoded buffer together, so it never
+			// sounds from the element before the buffer. A failed or absent buffer
+			// falls back to the ordinary element play.
+			var zero_started = false;
+			if (active && !(music_crossfade > 0) && tree.songs && tree.songs[0] && tree.songs[0].type == 'audio') {
+				try { zero_started = musicZeroStartCurrent(el.currentTime, false); } catch (e) { zero_started = false; }
+			}
+			if (!zero_started) {
+				musicVolumeApply();
+				musicPlay();
+			}
+		}
+		if (engine_resume) {
 			if (at > 0) { tree.sound.start_at = at; }
 			musicVideoMseStart();
 			musicVideoMseMaybeStart();
@@ -10445,6 +10466,9 @@ function musicPlayToggleLocal() {
 		try { el.pause(); } catch (e) {}
 		tree.sound.state = 0;
 		if (active) { music_video_want_play = 0; }
+		// A play's liveness ask must not resume a picture the person has
+		// already paused again.
+		if (typeof musicVideoMseStateCancel == 'function') { musicVideoMseStateCancel(); }
 		musicPick('#play_logo').attr('src', jawnosPlayIcon());
 		if (active) {
 			remoteTrackToggle({
@@ -13491,6 +13515,13 @@ var MUSIC_MSE_HOLD_LIMIT_MS = 5000;
 // watchdog and still bounds the wait.
 var MUSIC_MSE_START_LIMIT_MS = 5000;
 
+// A play can land on a socket this machine no longer answers (a suspended
+// laptop, a recycled worker): the socket looks open here while the engine's
+// run is gone. Ask the route for its state before resuming, and if the answer
+// does not come back inside this window, rebuild the run instead of waiting on
+// a dead socket. A healthy answer arrives in one local round trip.
+var MUSIC_MSE_STATE_LIMIT_MS = 900;
+
 // A live engine stream never ends, so its SourceBuffer would keep every byte
 // since the start and eventually exhaust the browser's media quota (a black
 // stall, then a freeze). Keep this many seconds of played picture and prune
@@ -13693,6 +13724,10 @@ var music_video_mse = {
 	// The wall-clock stall poll, for the engine-primary path where the overlay
 	// itself is the only clock and a frozen element fires no timeupdate.
 	stall_timer: null,
+	// A play's liveness ask: the route answers whether its engine run is still
+	// up and still this stream. `state_seq` keeps a late answer from a previous
+	// ask from being mistaken for the current one.
+	state_check: null, state_seq: 0,
 	// A start held briefly for a cold track's whole-track normalization gain.
 	start_wait: null,
 	// The engine's `end` cannot be a one-shot: it races `sourceopen` (the source
@@ -14036,6 +14071,7 @@ function musicVideoMseListen() {
 		};
 		oh.pause = function() {
 			if (!musicVideoPrimary()) { return; }
+			musicVideoMseStateCancel();
 			// A reset parks the element while it rebuilds the source, and that can
 			// raise a pause of its own. It is not the person stopping: keep the play
 			// intent and the paused second a rebuild just recorded.
@@ -14435,6 +14471,86 @@ function musicVideoMseTransport(action) {
 	if (!m.active || !m.started || m.awaiting) { return; }
 	if (action == 'pause' && !m.anchored) { return; }
 	musicVideoMseControl(action, { time: (m.overlay && m.overlay.currentTime) || 0 });
+}
+
+// Forget a pending liveness ask without calling its callback: a stop or a new
+// run owns the answer now.
+function musicVideoMseStateCancel() {
+	var m = music_video_mse;
+	if (!m || !m.state_check) { return; }
+	if (m.state_check.timer) { try { clearTimeout(m.state_check.timer); } catch (e) {} }
+	m.state_check = null;
+}
+
+// Ask the route whether the run this picture belongs to is still up. `cb` gets
+// true only when the engine is running, this route still owns it, its stream
+// sink is the one this route dialled, and the stream id is the one the browser
+// has on screen. A socket that looks open here but is dead on the machine (a
+// suspended laptop, a recycled worker) never answers; the timer reports that
+// as not alive so a play rebuilds instead of resuming nothing.
+function musicVideoMseState(cb) {
+	var m = music_video_mse;
+	var ws = m && m.ws;
+	if (!m || !m.active || !ws || ws.readyState != 1) {
+		if (cb) { try { cb(false, null); } catch (e) {} }
+		return false;
+	}
+	musicVideoMseStateCancel();
+	var seq = (m.state_seq || 0) + 1;
+	m.state_seq = seq;
+	var check = { seq: seq, timer: null, done: false, finish: null };
+	check.finish = function (alive, d) {
+		if (check.done) { return; }
+		check.done = true;
+		if (check.timer) { try { clearTimeout(check.timer); } catch (e) {} }
+		if (m.state_check === check) { m.state_check = null; }
+		if (cb) { try { cb(!!alive, d || null); } catch (e) {} }
+	};
+	check.timer = setTimeout(function () {
+		if (m.state_check === check) { m.state_check = null; }
+		check.done = true;
+		if (cb) { try { cb(false, null); } catch (e) {} }
+	}, MUSIC_MSE_STATE_LIMIT_MS);
+	// Node's test harness must not stay alive for a browser timer.
+	if (check.timer && check.timer.unref) { try { check.timer.unref(); } catch (e) {} }
+	m.state_check = check;
+	musicVideoMseControl('state', { seq: seq });
+	return true;
+}
+
+// A play on an engine-primary picture must not trust an element that still
+// holds a paused MSE. Ask the route first: a live run only needs a resume, but
+// a run the engine no longer has (or one stuck with no frame) is rebuilt at
+// the second the person left. Returning false leaves the ordinary browser play
+// path to the caller.
+function musicVideoMsePlayCheck(at) {
+	var m = music_video_mse;
+	if (!m || !m.active || !musicVideoPrimary()) { return false; }
+	if (at > 0) {
+		m.playhead = at;
+		if (tree && tree.sound) { tree.sound.start_at = at; }
+	}
+	// A run already rebuilding, or one still waiting for its first fragment,
+	// will use the play intent when it anchors; a second ask would race it.
+	if (m.awaiting || m.reconnect_timer || (m.started && !m.anchored)) { return true; }
+	// No start is flying yet: an initial probe or a pending start will answer,
+	// but a run with nothing behind it must be rebuilt rather than waited on.
+	if (!m.started && !m.start_pending && !m.probe && m.start_timer == null) {
+		music_video_want_play = 1;
+		musicVideoMseReconnect();
+		return true;
+	}
+	musicVideoMseState(function (alive) {
+		if (!m.active || !musicVideoPrimary()) { return; }
+		if (alive && !musicVideoMsePictureStale()) {
+			musicVideoMseTransport('resume');
+			if (m.overlay) { try { m.overlay.play(); } catch (e) {} }
+			return;
+		}
+		music_video_want_play = 1;
+		musicVideoMseReconnect();
+	});
+	return true;
 }
 
 // The probe has chosen a path, so ask the engine to plan and run. It fires once:
@@ -14890,6 +15006,15 @@ function musicVideoMseMessage(raw) {
 	var d = null;
 	try { d = JSON.parse(raw); } catch (e) { return; }
 	if (!d) { return; }
+	if (d.type == 'state') {
+		var check = m.state_check;
+		if (!check) { return; }
+		if (d.seq != null && check.seq != null && String(d.seq) !== String(check.seq)) { return; }
+		var alive = !!(d.running && d.started && d.owner && d.stream_sink
+			&& d.stream && m.stream && String(d.stream) === String(m.stream));
+		check.finish(alive, d);
+		return;
+	}
 	if (d.type == 'probe') {
 		m.probe = d;
 		// `#video` already plays an audio-only file; there is no picture to run.
@@ -15079,6 +15204,9 @@ function musicVideoMseReconnect() {
 	m.stall_at = 0;
 	m.last_ov = null;
 	m.awaiting = true;
+	// A dead socket can still look open here; close our side so its late
+	// frames cannot arrive under the fresh run.
+	musicVideoMseCloseSocket(false);
 	musicVideoMseResetSource();
 	m.reconnect_timer = setTimeout(function() {
 		m.reconnect_timer = null;
@@ -15091,6 +15219,8 @@ function musicVideoMseConnect() {
 	var m = music_video_mse;
 	var v = m.original;
 	if (!m.active || !v) { return; }
+	// A liveness ask belongs to the socket it was sent on.
+	musicVideoMseStateCancel();
 	var ws;
 	try { ws = new WebSocket(musicVideoMseUrl()); }
 	catch (e) { musicVideoMseStop(); return; }
@@ -15296,6 +15426,7 @@ function musicVideoMseStop() {
 	if (m.start_wait) { try { clearTimeout(m.start_wait); } catch (e) {} m.start_wait = null; }
 	if (m.anchor_grace) { try { clearTimeout(m.anchor_grace); } catch (e) {} m.anchor_grace = null; }
 	musicVideoMseStartTimerCancel();
+	musicVideoMseStateCancel();
 	m.start_pending = false;
 	// A teardown forgets the engine's end: no pending retry, no fallback advance.
 	m.end_pending = false;

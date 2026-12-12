@@ -235,6 +235,17 @@ like($mse, qr/musicVideoMseTransport\('resume'\)/, 'play resumes it');
 like($mse, qr/musicVideoMseControl\(action, \{ time: \(m\.overlay && m\.overlay\.currentTime\) \|\| 0 \}\)/,
 	'and the paused second rides the control');
 
+# --- a play asks whether the engine run is still there ---------------------
+like($mse, qr/function musicVideoMseState\(cb\)/, 'a liveness ask exists');
+like($mse, qr/function musicVideoMsePlayCheck\(at\)/, 'and a play path that uses it');
+like($mse, qr/var MUSIC_MSE_STATE_LIMIT_MS = 900;/, 'a dead socket is reported inside a short window');
+like($mse, qr/musicVideoMseControl\('state', \{ seq: seq \}\)/, 'the ask carries a sequence');
+like($mse, qr/if \(d\.type == 'state'\) \{/, 'the client handles the state reply');
+like($mse, qr/d\.running && d\.started && d\.owner && d\.stream_sink/,
+	'only a running, owned, stream-sink run is alive');
+like($mse, qr/String\(d\.stream\) === String\(m\.stream\)/, 'and only for the stream on screen');
+like($mse, qr/musicVideoMseCloseSocket\(false\);/, 'a dead socket is closed before the rebuild');
+
 # --- the stylesheet ---------------------------------------------------------
 like($style, qr/#music_video_mse \{[^}]*position:\s*absolute[^}]*object-fit:\s*contain[^}]*background:\s*#000[^}]*pointer-events:\s*none/s,
 	'the stylesheet gives the overlay the picture geometry');
@@ -1637,6 +1648,85 @@ ok(!music_video_mse.overlay || music_video_mse.overlay.paused, 'non-primary paus
 v.paused = false;
 v.dispatch('play');
 is(controlCount(soundRun.sock, 'resume'), 1, 'non-primary play: the engine resumes');
+
+// --- a play asks whether the engine run is still there ----------------------
+// A suspended laptop or a recycled worker leaves a socket that looks open and
+// an MSE that still answers play(). The route's answer decides: a live run is
+// resumed, a dead or replaced one is rebuilt at the second the person left.
+var liveRun = mseStartAt(12);
+musicVideoMseStartRun();
+mseAppend(liveRun);
+music_video_mse.primary = true;
+music_video_want_play = 1;
+var liveOverlay = document.getElementById('music_video_mse');
+liveOverlay.paused = true;
+var liveBase = controlCount(liveRun.sock, 'resume');
+ok(musicVideoMsePlayCheck(12), 'play check: an anchored primary run is checked');
+is(controlCount(liveRun.sock, 'state'), 1, 'play check: the route is asked for its state');
+var liveAsk = lastControl(liveRun.sock, 'state');
+ok(liveAsk && liveAsk.seq != null, 'play check: the ask carries a sequence');
+liveRun.sock.message(JSON.stringify({
+	type: 'state', seq: liveAsk.seq, stream: music_video_mse.stream,
+	started: 1, running: 1, owner: 1, stream_sink: 1
+}));
+is(controlCount(liveRun.sock, 'resume') - liveBase, 1, 'play check: a live run is resumed');
+ok(!liveOverlay.paused, 'play check: the live picture plays');
+
+// A run the engine no longer has is rebuilt at the playhead, not resumed.
+var deadRun = mseStartAt(15);
+musicVideoMseStartRun();
+mseAppend(deadRun);
+music_video_mse.primary = true;
+music_video_want_play = 1;
+musicVideoMsePlayCheck(15);
+var deadAsk = lastControl(deadRun.sock, 'state');
+ok(deadAsk && deadAsk.seq != null, 'dead run: the state is asked');
+deadRun.sock.message(JSON.stringify({
+	type: 'state', seq: deadAsk.seq, stream: music_video_mse.stream,
+	started: 1, running: 0, owner: 1, stream_sink: 1
+}));
+ok(music_video_mse.awaiting || music_video_mse.reconnect_timer != null,
+	'dead run: the picture is rebuilt instead of resumed');
+is(music_video_mse.resume_at, 15, 'dead run: the rebuild resumes where it left');
+if (music_video_mse.reconnect_timer != null) {
+	clearTimeout(music_video_mse.reconnect_timer);
+	music_video_mse.reconnect_timer = null;
+}
+
+// A replaced stream is not the picture on screen, even if the engine is busy.
+var replacedRun = mseStartAt(18);
+musicVideoMseStartRun();
+mseAppend(replacedRun);
+music_video_mse.primary = true;
+music_video_want_play = 1;
+musicVideoMsePlayCheck(18);
+var replacedAsk = lastControl(replacedRun.sock, 'state');
+replacedRun.sock.message(JSON.stringify({
+	type: 'state', seq: replacedAsk.seq, stream: 'not-our-run',
+	started: 1, running: 1, owner: 1, stream_sink: 1
+}));
+ok(music_video_mse.awaiting || music_video_mse.reconnect_timer != null,
+	'replaced stream: the picture is rebuilt');
+if (music_video_mse.reconnect_timer != null) {
+	clearTimeout(music_video_mse.reconnect_timer);
+	music_video_mse.reconnect_timer = null;
+}
+
+// A socket this side still thinks is open but that has gone away is reported
+// not alive at once, so the tap rebuilds rather than waiting.
+var goneRun = mseStartAt(21);
+musicVideoMseStartRun();
+mseAppend(goneRun);
+music_video_mse.primary = true;
+music_video_want_play = 1;
+goneRun.sock.readyState = 3;
+musicVideoMsePlayCheck(21);
+ok(music_video_mse.awaiting || music_video_mse.reconnect_timer != null,
+	'gone socket: a play rebuilds the run');
+if (music_video_mse.reconnect_timer != null) {
+	clearTimeout(music_video_mse.reconnect_timer);
+	music_video_mse.reconnect_timer = null;
+}
 
 // Probe before metadata: the start waits, then fires once when the sound reports
 // metadata. musicVideoStart's loadedmetadata re-entry calls musicVideoMseMaybeStart

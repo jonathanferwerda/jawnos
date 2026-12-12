@@ -26,8 +26,8 @@ my $remote = read_file("$root/perl/Music/03_remote_video.pl");
 my $route  = read_file("$root/perl/Music/04_music_websockets.pl");
 
 # --- a tap on the picture toggles the engine-primary overlay ---------------
-like($script, qr/typeof musicVideoPrimary == 'function' && musicVideoPrimary\(\)[\s\S]*?typeof musicPlayToggleLocal == 'function'/,
-	'the picture click checks the engine-primary overlay');
+like($script, qr/typeof musicPlayToggleLocal == 'function'[\s\S]*?typeof musicVideoPrimary == 'function' && musicVideoPrimary\(\)[\s\S]*?typeof musicVideoEngineResumeNeeded == 'function' && musicVideoEngineResumeNeeded\(\)/,
+	'the picture click checks the engine-primary overlay and a released run');
 like($script, qr/typeof musicPlayToggleLocal == 'function'[\s\S]*?musicPlayToggleLocal\(\)/,
 	'and toggles through the play button path');
 

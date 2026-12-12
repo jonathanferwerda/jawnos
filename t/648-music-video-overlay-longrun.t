@@ -75,8 +75,10 @@ like($js, qr/m\.playhead = \(resume_at != null && resume_at > 0\) \? resume_at :
 	'a fresh run seeds it from the requested start');
 like($js, qr/function musicVideoEngineResumeNeeded\(\)/,
 	'a released engine run is known to need a restart');
-like($js, qr/if \(active && musicVideoEngineResumeNeeded\(\)\) \{[\s\S]*?musicVideoMseStart\(\);/,
-	'and a play starts it again at the paused second');
+like($js, qr/var engine_resume = !!\(active && musicVideoEngineResumeNeeded\(\)\);/,
+	'and a play knows a released engine run must restart');
+like($js, qr/if \(engine_resume\) \{[\s\S]*?musicVideoMseStart\(\);/,
+	'and starts it again at the paused second');
 
 like($js, qr/function musicVideoMseCaptureFrame\(\)/,
 	'a reset captures the presented frame');
