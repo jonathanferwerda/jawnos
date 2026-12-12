@@ -903,10 +903,12 @@ sub evaluation_agent {
 		(scalar @{$standing} ? (standing => $standing) : ()),
 	};
 	# When the report index is on, ask for past reports that look like this one.
-	# The index holds vectors only; the sealed winners are opened here for a
-	# headline and an excerpt. A failure is no analogues, never a failed report.
+	# In A/B mode the weekly arm decides whether this run sees analogues; the
+	# index still follows every new report so the next on-week has a corpus.
+	my $index_mode = &subs::evaluation_index_mode();
+	my $index_arm = &subs::evaluation_index_arm($app, $now);
 	my $analogues = [];
-	if (!$global && !$measure_app && &subs::evaluation_index_enabled()) {
+	if (!$global && !$measure_app && $index_arm) {
 		my $query_text = &subs::evaluation_index_query_text($app, $last_report, $briefing);
 		$analogues = &subs::evaluation_index_analogues($app, $query_text, 3);
 		$briefing->{'analogues'} = $analogues if ref $analogues eq 'ARRAY' && @{$analogues};
@@ -1047,6 +1049,9 @@ sub evaluation_agent {
 		$linked ? (linked => $linked) : (),
 		($autolinked && scalar @{$autolinked} ? (autolinked => [ map { $_->{'app'} } @{$autolinked} ]) : ()),
 		($pruned && scalar @{$pruned} ? (pruned => $pruned) : ()),
+		semantic_mode => $index_mode,
+		semantic_arm => ($index_mode eq 'ab' ? ($index_arm ? 'index' : 'none') : ($index_arm ? 'on' : 'off')),
+		analogue_count => scalar @{$analogues},
 		evidence => {
 			related => \@related,
 			($around ? (around => $around) : ()),

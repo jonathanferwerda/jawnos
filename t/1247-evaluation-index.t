@@ -14,7 +14,7 @@ no warnings 'once';
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
-use File::Temp qw(tempfile);
+use File::Temp qw(tempfile tempdir);
 use DBI;
 use JawnOSTest;
 
@@ -28,12 +28,12 @@ my @reports = (
 	{ uuid => 'u-water',  app => 'water',  timestamp => 3_000, body_hash => 'h-water',  headline => 'Water intake', text => "Water intake\n\nThe daily amount rose." },
 );
 
-my $state = { enabled => 1, model => 'nomic-embed-text' };
+my $state = { mode => 'on', model => 'nomic-embed-text' };
 {
 	no warnings 'redefine';
 	*subs::setting_grabber = sub {
 		my ($p) = @_;
-		return $state->{'enabled'} ? 'on' : 'off' if ($p->{'setting'} // '') eq 'evaluation_semantic';
+		return $state->{'mode'} if ($p->{'setting'} // '') eq 'evaluation_semantic';
 		return $state->{'model'} if ($p->{'setting'} // '') eq 'evaluation_index_model';
 		return undef;
 	};
@@ -105,10 +105,30 @@ is($changed->{'embedded'}, 4, 'every report is embedded under the new model');
 is($changed->{'model'}, 'another-model', 'the new model is recorded');
 
 # --- the setting gate and model default ------------------------------------
-$state->{'enabled'} = 0;
-is(&subs::evaluation_index_enabled(), 0, 'the index is off by default');
-$state->{'enabled'} = 1;
+$state->{'mode'} = 'off';
+is(&subs::evaluation_index_enabled(), 0, 'the index is off when the mode is off');
+$state->{'mode'} = 'on';
 is(&subs::evaluation_index_enabled(), 1, 'the setting turns it on');
+is(&subs::evaluation_index_mode(), 'on', 'the mode is on');
+my $tick_dir = tempdir(CLEANUP => 1);
+my $tick_db = "$tick_dir/evaluation_index.db";
+my $tick_ok = &subs::evaluation_index_tick({ path => $tick_db });
+ok($tick_ok, 'the slow-loop tick builds the missing index');
+my $tick_status = &subs::evaluation_index_report({ path => $tick_db });
+is($tick_status->{'reports'}, 4, 'the tick indexed the reports');
+my $tick_again = &subs::evaluation_index_tick({ path => $tick_db });
+ok(!$tick_again, 'a second tick sees the index is current');
+my $arm_now = 1_800_000_000_000;
+my $arm_a = &subs::evaluation_index_arm('coffee', $arm_now);
+my $arm_b = &subs::evaluation_index_arm('coffee', $arm_now);
+is($arm_a, $arm_b, 'the A/B arm is deterministic for a scope and week');
+ok($arm_a == 0 || $arm_a == 1, 'the A/B arm is yes or no');
+$state->{'mode'} = 'ab';
+is(&subs::evaluation_index_mode(), 'ab', 'the A/B mode is read');
+is(&subs::evaluation_index_enabled(), 1, 'A/B keeps the index enabled');
+$state->{'mode'} = 'off';
+is(&subs::evaluation_index_arm('coffee', $arm_now), 0, 'an off mode never arms');
+$state->{'mode'} = 'on';
 is(&subs::evaluation_index_model(), 'nomic-embed-text', 'the model setting wins');
 $state->{'model'} = '';
 is(&subs::evaluation_index_model(), 'nomic-embed-text', 'without a setting the benchmark winner is the default');

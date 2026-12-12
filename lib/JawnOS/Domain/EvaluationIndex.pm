@@ -34,6 +34,7 @@ our $EVALUATION_INDEX_MAX_CHARS = 4000;
 our $EVALUATION_INDEX_LIMIT = 3;
 our $EVALUATION_INDEX_MAX_LIMIT = 20;
 our $EVALUATION_INDEX_MODEL = 'nomic-embed-text';
+our $EVALUATION_INDEX_RETRY_MS = 3600000;
 
 my $index_db = sub {
 	my ($path, $create) = @_;
@@ -109,6 +110,15 @@ my $index_query_text = sub {
 	return substr($text, 0, 2000);
 };
 
+my $index_setting = sub {
+	my ($setting) = @_;
+	my $v = eval { &setting_grabber({ app => 'mail', setting => $setting }) };
+	if (!defined $v || ref $v || !length $v) {
+		$v = eval { &setting_grabber({ app => 'mail', setting => $setting, device => 'all' }) };
+	}
+	return (defined $v && !ref $v) ? $v : '';
+};
+
 sub evaluation_index_path {
 	my $dir = eval { &runtime_dir() };
 	$dir = '.' unless defined $dir && length $dir;
@@ -118,8 +128,8 @@ sub evaluation_index_path {
 # The model: an explicit setting wins; otherwise the Guide's model-backed index
 # is the house's prose embedder; otherwise the benchmark's winner.
 sub evaluation_index_model {
-	my $set = eval { &setting_grabber({ app => 'mail', setting => 'evaluation_index_model' }) };
-	if (defined $set && !ref $set && length $set) {
+	my $set = $index_setting->('evaluation_index_model');
+	if (length $set) {
 		$set =~ s/^\s+|\s+$//g;
 		return $set if length $set;
 	}
@@ -135,11 +145,32 @@ sub evaluation_index_model {
 	return $EVALUATION_INDEX_MODEL;
 }
 
-sub evaluation_index_enabled {
-	my $v = eval { &setting_grabber({ app => 'mail', setting => 'evaluation_semantic' }) };
-	return 0 unless defined $v && !ref $v && length $v;
+sub evaluation_index_mode {
+	my $v = $index_setting->('evaluation_semantic');
 	$v =~ s/^\s+|\s+$//g;
-	return $v =~ /^(?:1|on|yes|true)$/i ? 1 : 0;
+	return 'off' unless length $v;
+	return 'on' if $v =~ /^(?:1|on|yes|true)$/i;
+	return 'ab' if $v =~ /^ab$/i;
+	return 'off';
+}
+
+sub evaluation_index_enabled {
+	return &evaluation_index_mode() ne 'off' ? 1 : 0;
+}
+
+# A/B is a weekly switchback per scope: the same app is on one week and off
+# the next, so a time trend does not become a model effect. `on` is always on,
+# `off`/blank is always off. A global scope is never in the experiment.
+sub evaluation_index_arm {
+	my ($app, $now) = @_;
+	my $mode = &evaluation_index_mode();
+	return 0 if $mode eq 'off';
+	return 1 if $mode eq 'on';
+	return 0 unless defined $app && length $app && $app ne '__president';
+	$now ||= &rightNow();
+	my $week = int($now / (7 * 86400000));
+	my $hash = sha256_hex($app . '|' . $week);
+	return (hex(substr($hash, 0, 2)) % 2) ? 1 : 0;
 }
 
 # Build or refresh the index. A report whose uuid + body hash + model match
@@ -399,6 +430,38 @@ sub evaluation_index_due {
 	return 1 if (($row->{'n'} // 0) + 0) != (($report->{'reports'} // 0) + 0);
 	return 1 if (($row->{'m'} // 0) + 0) != (($report->{'max_timestamp'} // 0) + 0);
 	return 0;
+}
+
+# The slow-loop tick: build on this machine when the synced history moved, with
+# a non-blocking lock and an hour's backoff after a failure. Every machine that
+# can run an evaluation keeps its own vector file this way.
+sub evaluation_index_tick {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	return 0 unless &evaluation_index_enabled();
+	my $path = $opts->{'path'} // &evaluation_index_path();
+	my $now = &rightNow();
+	my $last = eval { &cache_get({ app => '__president', context => 'evaluation_index_attempt', subcontext => 'tick' }) } || {};
+	return 0 if ref $last eq 'HASH' && ($last->{'at'} || 0) && ($now - $last->{'at'}) < $EVALUATION_INDEX_RETRY_MS;
+	return 0 unless &evaluation_index_due($opts);
+	my $dir = File::Basename::dirname($path);
+	File::Path::make_path($dir) unless -d $dir;
+	my $lock;
+	unless (open($lock, '>>', $dir . '/evaluation_index.lock')) { return 0 }
+	require Fcntl;
+	unless (flock($lock, Fcntl::LOCK_EX() | Fcntl::LOCK_NB())) {
+		close($lock);
+		return 0;
+	}
+	my $result = eval { &evaluation_index_build({ %{$opts}, path => $path }) };
+	my $ok = (ref $result eq 'HASH' && $result->{'ok'}) ? 1 : 0;
+	eval {
+		&cache_set({ app => '__president', context => 'evaluation_index_attempt', subcontext => 'tick', warranty => '1h' },
+			{ at => $now, ok => $ok, error => ($result->{'error'} // '') });
+		flock($lock, Fcntl::LOCK_UN());
+		close($lock);
+	};
+	return $ok;
 }
 
 1;

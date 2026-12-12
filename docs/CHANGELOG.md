@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5458 - Evaluation: fleet index tick and A/B arm
 - v0.1.5457 - Guide audit: bucket the rescue trend at house midnight
 - v0.1.5456 - Clothesline: save the automatic switch and frequency as they change
 - v0.1.5455 - Evaluation: report index with nomic embeddings

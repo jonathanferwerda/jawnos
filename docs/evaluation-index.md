@@ -34,11 +34,12 @@ unchanged report keeps its vector.
 
 | setting | default | meaning |
 |---|---|---|
-| `mail/evaluation_semantic` | off | turn the index on for the Evaluation agent |
+| `mail/evaluation_semantic` | off | `off`, `on`, or `ab` (weekly switchback) |
 | `mail/evaluation_index_model` | blank | blank uses the Guide index's model, then `nomic-embed-text` |
 
-The index is off until the setting is on. Building it with the CLI does not
-turn it on.
+The device row is read first, then the house `all` row, so one `all` setting
+covers every device class. The index is off until the setting is `on` or `ab`.
+Building it with the CLI does not turn it on.
 
 ## Commands
 
@@ -63,6 +64,36 @@ perl scripts/evaluation_index.pl --build --path /tmp/evaluation_index.db --model
 
 The build writes only the index. `--report` and `--query` write nothing.
 
+## Every machine builds its own
+
+The history syncs; the index does not. Each device with an Evaluation ability
+builds its own `run/evaluation_index.db`:
+
+- `evaluation_index_tick` runs beside the Guide and code index ticks in
+  `job_evaluation_dispatch` (`perl/jobs.pl`). It checks whether the synced
+  history or the model moved, takes a non-blocking lock, builds incrementally,
+  and backs off for an hour after a failure.
+- The first build is the only expensive one: about 57 reports is a short build
+  on a computer; a phone should point `mail/ollama_embed_url` at its local
+  llama.cpp server or the hub, not at the hosted fallback.
+- A manual `--build` is still the way to fill a device immediately.
+- Set `mail/evaluation_semantic` with `device = all` to turn it on for the
+  phone, tablet, dev, hub and laptop together.
+
+## A/B
+
+`ab` assigns each scope by a stable hash of scope and week: a scope lands in
+the index arm or the control arm for that week, and the assignment changes week
+to week. Every report records `semantic_mode`, `semantic_arm` (`index` or
+`none`) and `analogue_count`; the index still follows every new report so the
+next index week has the corpus.
+
+`perl scripts/evaluation_index_ab.pl --days 28` is the read-only comparison:
+runs, tokens per run, analogues, report length, links, autolinks, prunes and
+errors per arm. It shows whether the arms are balanced enough to read; it does
+not claim a quality win from length or token count alone. `--json` is the
+machine form.
+
 ## How the agent uses it
 
 Before the model call, `evaluation_agent` builds a query from the previous
@@ -81,6 +112,28 @@ failed lookup is no analogues, never a failed evaluation run.
 
 After a successful report is sealed, `evaluation_index_add` embeds just that
 report. A model change is a rebuild request, not a silent mix of vectors.
+
+## Deploying the fleet
+
+1. Set `mail/evaluation_semantic` with `device = all` to `ab` (or `on`). The
+   house row is the fallback for every device class that has no row of its own.
+2. Let each machine update and restart. The slow-loop tick builds its own
+   `run/evaluation_index.db` when the synced history or model moved.
+3. On a device, verify and fill it now if needed:
+
+   ```sh
+   perl scripts/evaluation_index.pl --report
+   perl scripts/evaluation_index.pl --build --if-stale
+   ```
+
+4. The phone and tablet need an embed endpoint they can reach: their local
+   llama.cpp server or the hub. If neither is reachable the tick backs off for
+   an hour and the report still runs without analogues.
+5. Once both arms have reports, compare them:
+
+   ```sh
+   perl scripts/evaluation_index_ab.pl --days 28
+   ```
 
 ## Privacy
 
