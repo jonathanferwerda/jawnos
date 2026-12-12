@@ -1033,6 +1033,8 @@ function codingChatPushApply(mount, run, f) {
 		final: f.coding_final || '',
 		error: f.coding_error || '',
 		version: f.coding_version || '',
+		calls: parseInt(f.coding_calls, 10) || 0,
+		batch_steps: parseInt(f.coding_steps_len, 10) || 0,
 		title: f.coding_title || '',
 		pending_commit: f.coding_pending_commit || {},
 		worker: 1

@@ -149,6 +149,25 @@ function codingChatSend(mount) {
 	});
 }
 
+// The run summary's batching line: metered model calls against the steps
+// they produced, so a run that batched its reads reads as "6 model calls
+// for 20 steps" rather than twenty quiet steps. Once per run, and only
+// when the ledger banked calls for it (older runs bank none, no line).
+function codingChatBatchLine(mount, run, calls, stepsCount) {
+	var panel = codingChatPanel(mount);
+	if (!panel.length) { return; }
+	var n = parseInt(run, 10) || parseInt(panel.data('coding_run'), 10) || 0;
+	if (n && parseInt(panel.data('coding_batch_run'), 10) === n) { return; }
+	var c = parseInt(calls, 10) || 0;
+	var s = parseInt(stepsCount, 10) || 0;
+	if (!c || !s) { return; }
+	if (n) { panel.data('coding_batch_run', n); }
+	var text = s > c
+		? codingT('Batching: {0} model calls for {1} steps ({2} per call).', c, s, (s / c).toFixed(1))
+		: codingT('{0} model calls for {1} steps.', c, s);
+	codingChatAdd(mount, 'step', text);
+}
+
 // Apply one snapshot of a run. Returns true while polling should continue.
 function codingChatPollApply(mount, run, r) {
 	var panel = codingChatPanel(mount);
@@ -168,6 +187,7 @@ function codingChatPollApply(mount, run, r) {
 	var state = r.state || 'none';
 	if (state === 'finished') {
 		codingChatAdd(mount, 'guide', r.final || codingT('Done — now at version {0}.', (r.version || '?')));
+		codingChatBatchLine(mount, run || r.run, r.calls, (r.steps || []).length || r.batch_steps);
 		if (r.title) { panel.data('title', r.title); if (panel.attr('spawned')) { codingChatTitleShow(panel); } }
 		codingFixesFetch(mount);
 		panel.data('coding_running', 0);
@@ -176,6 +196,7 @@ function codingChatPollApply(mount, run, r) {
 	}
 	if (state === 'failed') {
 		codingChatAdd(mount, 'guide', r.error || codingT('The coding run failed.'));
+		codingChatBatchLine(mount, run || r.run, r.calls, (r.steps || []).length || r.batch_steps);
 		panel.data('coding_running', 0);
 		codingChatRunning(panel);
 		return false;
@@ -271,6 +292,7 @@ function codingChatReattach(panel) {
 					p.data('coding_steps_shown', steps.length);
 					p.data('coding_run', r.run || 0);
 					codingChatAdd(p, 'guide', r.final || codingT('Done — now at version {0}.', (r.version || '?')));
+					codingChatBatchLine(p, r.run, r.calls, steps.length);
 					if (r.title) { p.data('title', r.title); }
 				}
 			}

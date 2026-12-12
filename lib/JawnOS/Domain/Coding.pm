@@ -525,6 +525,17 @@ sub coding_worker_alive {
 	return 1;
 }
 
+# Metered model calls banked for a run: ai_spend holds one row per call, so
+# against the step count this is the batching ratio - steps per call above 1
+# rode in actions-batches. 0 when the ledger has no rows for the run (older
+# runs, unmetered calls), and the panel then shows no batching line.
+sub coding_run_calls {
+	my ($id) = @_;
+	return 0 unless defined $id && $id =~ /^[0-9]+$/;
+	my $row = eval { &subs::db_query('select count(*) as n from ai_spend where run = ?', "$id")->hashes->[0] };
+	return (ref $row eq 'HASH' ? ($row->{'n'} // 0) + 0 : 0);
+}
+
 sub coding_run_view {
 	my ($id) = @_;
 	my $state = &coding_run_state_load($id);
@@ -534,6 +545,7 @@ sub coding_run_view {
 		task         => ($state->{'task'} // ''),
 		state        => ($state->{'state'} // 'none'),
 		seq          => ($state->{'seq'} // 0) + 0,
+		calls        => &coding_run_calls($id),
 		steps        => (ref $state->{'steps'} eq 'ARRAY' ? $state->{'steps'} : []),
 		children     => ($state->{'children'} // 0) + 0,
 		current      => (ref $state->{'current'} eq 'HASH' ? $state->{'current'} : {}),
@@ -2012,6 +2024,7 @@ sub coding_run_push {
 		coding_updated      => ($state->{'updated'} // 0) + 0,
 		coding_step_start   => $from + 0,
 		coding_steps_len    => scalar @{$steps},
+		coding_calls        => &coding_run_calls($id),
 		coding_steps        => [ @tail ],
 		coding_current      => (ref $state->{'current'} eq 'HASH' ? $state->{'current'} : {}),
 		coding_final        => ($state->{'final'} // ''),

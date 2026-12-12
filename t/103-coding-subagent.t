@@ -132,6 +132,11 @@ ok(!&subs::coding_child_allowed('agent'), 'a child may not start another child')
 		qr/can batch/, 'a child single list bounces');
 	is(&subs::coding_batch_bounce({ action => 'grep', pattern => 'x' }, 1, 0, 0), '',
 		'a child grep does not bounce: it cannot batch alone');
+
+	is(&subs::coding_run_calls('not-a-run'), 0, 'no banked calls for an id that is not a run');
+	is(&subs::coding_run_calls(undef), 0, 'no banked calls without a run id');
+	like(source('lib/JawnOS/Domain/Coding.pm'), qr/coding_calls/, 'the view and the push frame carry the banked call count');
+	like(source('public/js/manager/coding.js'), qr/Batching: \{0\} model calls/, 'the panel summary carries the batching line');
 }
 
 ok(&subs::coding_child_run_ok('perl -c perl/Manager.pl'), 'a compile check is allowed');
