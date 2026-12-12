@@ -2,7 +2,10 @@
 
 The desktop engine is Qt WebEngine: Chromium, with the reference WebRTC
 implementation, which the chat and the screening's Connect me need. Browse and
-the session bar are Qt WebEngine too; there is no GTK/WebKitGTK fallback.
+the session bar are Qt WebEngine too. WebKitGTK is an opt-in second engine
+behind the launcher (``jawnos_desktop/gtk_shell.py``); this shell remains the
+default, and it is also the RTC sidecar a no-RTC engine spawns for a call
+(``--call``).
 
     ./desktop/jawnos-qt --url https://house.example:3000/manager
     ./desktop/jawnos-qt --probe     # WebRTC, media and bridge support, then exit
@@ -45,7 +48,7 @@ import threading
 import time
 from urllib.parse import urljoin, urlparse
 
-from . import bridge, core, errorpage, gps, gpu, theme, trust, webauthn
+from . import bridge, core, engine, errorpage, gps, gpu, theme, trust, webauthn
 from .core_paths import config_dir, data_dir, state_dir
 from .core_process import spawn_detached
 from .core_secrets import manager_host
@@ -794,6 +797,24 @@ _PROBE_JS = r"""
 
 _BLANK = "data:text/html,<html><body style='font-family:sans-serif'>JawnOS Qt probe</body></html>"
 
+# The RTC sidecar's entry into the page (--call): poll briefly for the
+# screening hook, which the Manager bundle defines as it loads, then ask it
+# to join. The poll is the page's own timer so a slow bundle still lands.
+_CALL_JOIN_JS = r"""
+(function () {
+  var tries = 0;
+  var timer = setInterval(function () {
+    tries++;
+    if (window.jawnosConnectMe) {
+      clearInterval(timer);
+      try { window.jawnosConnectMe(%s); } catch (e) { }
+    } else if (tries > 40) {
+      clearInterval(timer);
+    }
+  }, 250);
+})();
+"""
+
 
 def _probe_url():
     """A file:// page for --probe: the bridge needs a real origin.
@@ -1389,6 +1410,9 @@ def main(argv=None):
                         help="do not start jawn when the view opens")
     parser.add_argument("--panel", action="store_true",
                         help="open the control panel")
+    parser.add_argument("--call", metavar="HANDLE",
+                        help="after loading, ask the page to join the call "
+                             "(the RTC sidecar's entry; see bridge.sidecar_argv)")
     args = parser.parse_args(argv)
 
     # Before QApplication: Qt WebEngine reads the VA-API driver and the Chromium
@@ -2093,6 +2117,7 @@ def main(argv=None):
         if channel_js:
             source += channel_js + "\n"
         source += (_BRIDGE_SHIM_JS + "\n" + bridge.DESKTOP_MARKER_JS + "\n" +
+                   engine.caps_js("qt") + "\n" +
                    bridge.BROWSE_BRIDGE_JS + "\n" + bridge.MEDIA_MONITOR_JS + "\n" +
                    bridge.video_host_js(True, video_embed_enabled()))
         if momentum_enabled():
@@ -2195,7 +2220,7 @@ def main(argv=None):
         if action not in ("app_pubkey", "app_sign", "media_state",
                           "open_manager", "browse", "screen_list",
                           "screen_want", "screen_cancel", "resume_fullscreen",
-                          "video_embed"):
+                          "video_embed", "rtc_sidecar"):
             return
         # Only the manager's own origin may use the bridge. A public page
         # loaded in this view must not be able to borrow the app's key.
@@ -2253,6 +2278,29 @@ def main(argv=None):
             media["audio"] = bool(message.get("audio"))
             media["video"] = bool(message.get("video"))
             reconcile_media()
+            return
+        if action == "rtc_sidecar":
+            # This engine has RTC, so the sidecar is normally unreachable --
+            # a page under WebKitGTK asks its own shell. Answer here too so a
+            # stale page or a peer window gets a spawn, not silence.
+            msg_id = message.get("id") or ""
+            argv = bridge.sidecar_argv(message.get("call") or "")
+            ok = False
+            if argv:
+                try:
+                    spawn_detached(argv, DESKTOP_DIR,
+                                   os.path.join(state_dir(), "sidecar.log"))
+                    ok = True
+                except Exception:
+                    ok = False
+            if msg_id:
+                try:
+                    page_obj.runJavaScript(
+                        "window.__jawnAppResult && window.__jawnAppResult(%s, %s);"
+                        % (json.dumps(msg_id),
+                           json.dumps({"ok": ok})))
+                except Exception:
+                    pass
             return
         if action == "screen_list":
             # The page is about to ask getDisplayMedia for the choices; the
@@ -2413,7 +2461,8 @@ def main(argv=None):
         try:
             view._save_state()
             os.execv(sys.executable,
-                     [sys.executable, os.path.realpath(sys.argv[0])] + sys.argv[1:])
+                     [sys.executable, os.path.realpath(sys.argv[0])]
+                     + engine.relaunch_argv(sys.argv[1:]))
         except Exception as exc:
             sys.stderr.write(
                 "jawnos-qt: updated - close and reopen to run it (%s)\n" % exc)
@@ -2489,6 +2538,7 @@ def main(argv=None):
                     "show_view": show_window,
                     "show_log": show_log,
                     "restart": restart_self,
+                    "engine": "qt",
                 },
                 parent=view,
             )
@@ -2919,6 +2969,16 @@ def main(argv=None):
                 call_core(lambda t=ticket_used: store_ticket(t))
             ticket_won["ok"] = False
             gate_retry["attempts"] = 0
+            # The RTC sidecar (--call): this window exists because the
+            # engine the person chose has no RTCPeerConnection, so join the
+            # call from here once the Manager page is really up.
+            if getattr(args, "call", None) is not None and not getattr(
+                    page, "_jawn_call_fired", False):
+                page._jawn_call_fired = True
+                try:
+                    page.runJavaScript(_CALL_JOIN_JS % json.dumps(args.call))
+                except Exception:
+                    pass
         if migration_pending and on_manager:
             migration_pending = False
             _path, data = webkit_localstorage(host, port)

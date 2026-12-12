@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5542 - Desktop engines: WebKitGTK opt-in behind the panel selector, Qt sidecar for calls, capture in the video engine
 - v0.1.5541 - a short Rate this nudge beneath every Guide answer
 - v0.1.5541 - record the laptop router test: shelve the LoRA fine-tune
 - v0.1.5539 - Pen: the Menu fetches the room editor, and sidebar-only fields save without a redraw

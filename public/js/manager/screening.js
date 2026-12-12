@@ -41,10 +41,31 @@ function jawnScreenRtcStop(notify) {
 	if (was && notify !== false) { jawnScreenRtcSignal({ action: 'stop' }); }
 }
 
+// This window's engine has no RTCPeerConnection (WebKitGTK on Debian, for
+// one): the call belongs in a Qt window. Ask the desktop shell to open the
+// sidecar instead of opening a peer connection that cannot exist; the
+// sidecar's page hook (window.jawnosConnectMe) joins from there. A plain
+// browser has no bridge and keeps the honest refusal.
+function jawnScreenRtcSidecar(callId) {
+	try {
+		var handler = window.webkit && window.webkit.messageHandlers &&
+			window.webkit.messageHandlers.jawnos;
+		if (!handler) { return false; }
+		handler.postMessage(JSON.stringify({
+			action: 'rtc_sidecar', id: 'rtc-sidecar', call: callId || ''
+		}));
+		return true;
+	} catch (e) { return false; }
+}
+
 function jawnScreenRtcConnect(callId) {
 	if (jawnScreenRtc.pc) { jawnScreenRtcStop(); return; }
 	if (!window.RTCPeerConnection || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-		$('#jawn_screening #jawn_screening_note').text(jawnosT('This window cannot carry the call.'));
+		if (jawnScreenRtcSidecar(callId)) {
+			$('#jawn_screening #jawn_screening_note').text(jawnosT('Opening a call window\u2026'));
+		} else {
+			$('#jawn_screening #jawn_screening_note').text(jawnosT('This window cannot carry the call.'));
+		}
 		return;
 	}
 	jawnScreenRtcSignal({ action: 'start' });
@@ -89,6 +110,14 @@ function jawnScreenRtcConnect(callId) {
 		$('#jawn_screening #jawn_screening_note').text(jawnosT('The microphone could not be opened.') + ' ' + err);
 	});
 }
+
+// The desktop shell's entry for a sidecar window opened because the chosen
+// engine has no RTC (see jawnScreenRtcSidecar): join the screened call from
+// this Qt window. Guarded, so a second firing cannot toggle the call off.
+window.jawnosConnectMe = function (callId) {
+	if (jawnScreenRtc.pc) { return; }
+	jawnScreenRtcConnect(callId || jawnScreen.call || '');
+};
 
 function jawnScreenRtcPushed(data) {
 	if (!data || !jawnScreenRtc.pc) { return; }

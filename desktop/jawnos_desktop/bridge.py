@@ -391,6 +391,24 @@ def app_sign_b64(message_b64):
     return base64.b64encode(app_private_key().sign(raw)).decode("ascii")
 
 
+# ---- the RTC sidecar -------------------------------------------------------
+# An engine with no RTCPeerConnection (WebKitGTK on Debian, measured) cannot
+# carry a call in its own view. The page posts {action:"rtc_sidecar",
+# call:<id>} instead of opening a peer connection; the shell answers by
+# spawning this install's Qt entry with --call <id>, and the Qt shell's page
+# hook (window.jawnosConnectMe) joins the call there. The sidecar is a
+# sibling process on the shared Qt profile, so the session cookie and the
+# app key ride along exactly as in Browse.
+
+def sidecar_argv(call):
+    """The Qt sidecar command for one call, or None when there is no entry."""
+    from . import engine
+    launcher = engine.desktop_launcher()
+    if not launcher:
+        return None
+    return launcher + ["--engine", "qt", "--call", str(call or "")[:200]]
+
+
 def browse_launcher():
     """The jawnos-browse entry beside this package, or one on PATH.
 

@@ -21,12 +21,14 @@ from PySide6.QtCore import QSize, QTimer, Qt, Signal, Slot
 from PySide6.QtGui import QColor, QIcon, QPainter
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QDialog,
     QFrame,
     QHBoxLayout,
     QInputDialog,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -34,6 +36,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import DESKTOP_DIR, core, theme
+from . import engine as engines
 
 LOGO = os.path.join(DESKTOP_DIR, "icons", "jawnos.png")
 IS_WINDOWS = os.name == "nt"
@@ -237,7 +240,29 @@ class ControlPanel(QDialog):
             settings.addWidget(self.autostart)
         if self.ble_with_jawn is not None:
             settings.addWidget(self.ble_with_jawn)
-        settings.addWidget(self._button("Save settings", self._save, primary=True))
+        engine_label = QLabel("VIEW ENGINE")
+        engine_label.setObjectName("dim")
+        settings.addWidget(engine_label)
+        self.engine_combo = QComboBox()
+        self._running_engine = engines.normalize(
+            self.actions.get("engine") or "qt")
+        for label, value in (("Qt WebEngine", "qt"), ("WebKitGTK", "webkit")):
+            self.engine_combo.addItem(label, value)
+            ok, _reason = engines.available(value)
+            if not ok:
+                try:
+                    item = self.engine_combo.model().item(
+                        self.engine_combo.count() - 1)
+                    item.setEnabled(False)
+                except Exception:
+                    pass
+        self.engine_combo.currentIndexChanged.connect(
+            lambda _i: self._engine_note())
+        settings.addWidget(self.engine_combo)
+        self.engine_note = self._dim_label()
+        settings.addWidget(self.engine_note)
+        settings.addWidget(self._button(
+            "Save settings", self._save_settings_clicked, primary=True))
 
         app = self._card(column, "App")
         self.app_state = self._dim_label()
@@ -266,10 +291,46 @@ class ControlPanel(QDialog):
             if self.ble_with_jawn is not None:
                 self.ble_with_jawn.setChecked(
                     bool(self.settings.get("ble_with_jawn", True)))
+            saved = engines.normalize(self.settings.get("engine") or "")
+            index = self.engine_combo.findData(
+                saved if saved in engines.ENGINES else self._running_engine)
+            if index >= 0:
+                self.engine_combo.setCurrentIndex(index)
+            self._engine_note()
+
+    def _engine_choice(self):
+        data = self.engine_combo.currentData()
+        return data if isinstance(data, str) and data else self._running_engine
+
+    def _engine_note(self):
+        choice = self._engine_choice()
+        if choice != self._running_engine:
+            text = "applies when the desktop restarts"
+        else:
+            text = "running now"
+            if choice == "webkit":
+                text = ("WebKitGTK: calls open a Qt window (its own build "
+                        "may have no WebRTC)")
+        ok, reason = engines.available(choice)
+        if not ok and reason:
+            text = reason.splitlines()[0]
+        self.engine_note.setText(text)
+
+    def _save_settings_clicked(self):
+        self._save()
+        if self._engine_choice() != self._running_engine:
+            answer = QMessageBox.question(
+                self, "Restart desktop",
+                "The view engine changes on the next desktop restart. "
+                "Restart now?")
+            if answer == QMessageBox.StandardButton.Yes:
+                self.actions.get("restart", lambda: None)()
 
     def _save(self):
         self.settings["jawn_dir"] = os.path.expanduser(
             self.dir_entry.text().strip() or core.default_jawn_dir())
+        self.settings["engine"] = self._engine_choice()
+        self._engine_note()
         if self.ble_with_jawn is not None:
             self.settings["ble_with_jawn"] = self.ble_with_jawn.isChecked()
         core.save_settings(self.settings)

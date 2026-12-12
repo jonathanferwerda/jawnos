@@ -30,7 +30,8 @@ use std::time::Duration;
 use jawn_video::serve::{handle_line, Engine};
 
 /// The one-line usage string.
-const USAGE: &str = "usage: jawn-video --serve [--socket PATH] [--plan FILE]";
+const USAGE: &str = "usage: jawn-video --serve [--socket PATH] [--plan FILE]\n\
+                     jawn-video screen [--device /dev/video2] [--fps 15] [--region WxH+X+Y]";
 
 /// How long a probe of an existing socket waits for its peer to answer. A live
 /// engine answers in microseconds; this only bounds a wedged one.
@@ -70,6 +71,13 @@ fn run() -> Result<(), String> {
         println!("{USAGE}");
         return Ok(());
     }
+    if options.screen {
+        return run_screen(
+            options.device.unwrap_or_else(|| PathBuf::from("/dev/video2")),
+            options.fps,
+            options.region,
+        );
+    }
     if !options.serve {
         println!("{USAGE}");
         return Ok(());
@@ -91,6 +99,36 @@ struct Options {
     socket: Option<PathBuf>,
     /// `--plan FILE`: apply a stored plan before accepting clients.
     plan: Option<PathBuf>,
+    /// `screen`: capture the desktop into a virtual camera and run.
+    screen: bool,
+    /// `--device PATH`: the v4l2loopback device (screen mode).
+    device: Option<PathBuf>,
+    /// `--fps N`: the capture ceiling (screen mode, default 15).
+    fps: u32,
+    /// `--region GEOMETRY`: one grim region instead of the whole output.
+    region: Option<String>,
+}
+
+/// The screen subcommand: desktop frames from `GrimScreenSource` into the
+/// `V4l2Sink`, until one of them refuses or the process is stopped (the
+/// sink's Drop kills its ffmpeg child, so a stop never strands a writer).
+fn run_screen(device: PathBuf, fps: u32, region: Option<String>) -> Result<(), String> {
+    use jawn_video::{FrameRate, GrimScreenSource, Sink, Source, V4l2Sink};
+    let rate = FrameRate::hz(fps.max(1));
+    let mut source = GrimScreenSource::with_region(rate, region);
+    let mut sink = V4l2Sink::new(&device, rate);
+    eprintln!(
+        "jawn-video screen: capturing to {} at {} fps (ctrl-c stops)",
+        device.display(),
+        rate.as_f64()
+    );
+    loop {
+        let frame = source
+            .next_frame()
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "screen source ended".to_string())?;
+        sink.write(&frame).map_err(|error| error.to_string())?;
+    }
 }
 
 impl Options {
@@ -101,10 +139,28 @@ impl Options {
             help: false,
             socket: None,
             plan: None,
+            screen: false,
+            device: None,
+            fps: 15,
+            region: None,
         };
         while let Some(argument) = args.next() {
             match argument.as_str() {
+                "screen" => options.screen = true,
                 "--serve" => options.serve = true,
+                "--device" => {
+                    let value = args.next().ok_or("--device wants a path")?;
+                    options.device = Some(PathBuf::from(value));
+                }
+                "--fps" => {
+                    let value = args.next().ok_or("--fps wants a number")?;
+                    options.fps = value
+                        .parse()
+                        .map_err(|_| format!("--fps {value:?} is not a number"))?;
+                }
+                "--region" => {
+                    options.region = Some(args.next().ok_or("--region wants a geometry")?);
+                }
                 "--help" | "-h" => options.help = true,
                 "--socket" => {
                     let value = args.next().ok_or("--socket wants a path")?;

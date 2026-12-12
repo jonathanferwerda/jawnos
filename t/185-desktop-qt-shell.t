@@ -7,8 +7,8 @@
 #           a renderer is killed or traps, a video's fullscreen, and the opt-in
 #           native video child: its env-gated capability, the allowlisted
 #           video_embed request, the /play and geometry validation, and the
-#           same-profile child. The GTK dashboard and WebKitGTK view are
-#           deleted, not just unreachable.
+#           same-profile child. WebKitGTK is the opt-in second engine
+#           (t/187); this file pins the Qt shell and the launcher dispatch.
 
 use strict;
 use warnings;
@@ -160,25 +160,29 @@ like($treetickets, qr/\ATREE,ROOT\s*\z/,
 
 like($entry, qr/JAWNOS_DESKTOP_ENGINE/, 'the engine can still be chosen by environment');
 like($entry, qr/--engine/, 'and by flag');
-like($entry, qr/name in \("", "auto", "default", "qt"\)/,
-	'auto and qt both mean Qt WebEngine');
-like($entry, qr/from jawnos_desktop\.qt_shell import main/, 'Qt is the only branch');
-like($entry, qr/import PySide6\.QtWebEngineWidgets/,
-	'PySide6 with Qt WebEngine is probed before launch');
+like($entry, qr/from jawnos_desktop\.qt_shell import main/, 'the Qt branch dispatches to qt_shell');
+like($entry, qr/from jawnos_desktop\.gtk_panel import main/, 'and the WebKitGTK branch to the GTK panel');
+like($entry, qr/choose_engine\(requested, _saved_engine\(\)/,
+	'the saved panel setting is consulted when no flag or env names an engine');
 ok(-x $launcher, 'jawnos-qt is directly runnable');
 
-# The GTK/WebKitGTK path is gone, not merely unreachable.
-ok(!-e "$root/desktop/jawnos_desktop/ui.py", 'the GTK dashboard is deleted');
-ok(!-e "$root/desktop/jawnos_desktop/webview.py", 'the WebKitGTK view is deleted');
-unlike($entry, qr/^\s*(?:from|import)\s+gi\b/m, 'the entry does not import PyGObject');
-unlike($entry, qr/jawnos_desktop\.(?:ui|webview)|from gi[.]repository|Web[K]it2/,
-	'and names no GTK/WebKit module');
-unlike($install, qr/web[K]it2gtk|gir1[.]2-web[K]it2|gst-inspect|gstreamer1\.0/i,
-	'the installer no longer checks for WebKitGTK or GStreamer packages');
+# The second engine lives in gtk_shell.py/gtk_panel.py (t/187); the old
+# module names stay gone so nothing imports the pre-removal paths.
+ok(-e "$root/desktop/jawnos_desktop/gtk_shell.py", 'the WebKitGTK view exists under its new name');
+ok(-e "$root/desktop/jawnos_desktop/gtk_panel.py", 'and its GTK panel too');
+ok(!-e "$root/desktop/jawnos_desktop/ui.py", 'the old ui.py name stays deleted');
+ok(!-e "$root/desktop/jawnos_desktop/webview.py", 'the old webview.py name stays deleted');
+unlike($entry, qr/^\s*(?:from|import)\s+gi\b/m, 'the entry does not import PyGObject itself');
+unlike($entry, qr/jawnos_desktop\.(?:ui|webview)\b|from gi[.]repository/,
+	'and names no pre-removal GTK module');
+like($install, qr/web[kK]it2gtk-4\.1/,
+	'the installer names the WebKitGTK packages for the opt-in engine');
 like($install, qr/requires PySide6 with Qt WebEngine/,
-	'it says the Qt WebEngine view is required');
-unlike($deps, qr/web[K]it2gtk|have_webkit|gst-plugin-va/,
-	'the dependency checker no longer offers WebKitGTK or the VA GStreamer plugin');
+	'and still says the Qt WebEngine view is required');
+like($deps, qr/have_webkitgtk/,
+	'the dependency checker probes WebKitGTK (t/187 covers the engine registry)');
+like($deps, qr/gir1[.]2-web[kK]it2-4\.1/,
+	'and names its Debian packages');
 like($deps, qr/'gst-inspect-1\.0'[^\n]*optional\s*=>\s*1/,
 	'the video engine GStreamer tools are optional runtime rows, never a desktop requirement');
 like($package, qr/setdefault\("QT_QPA_PLATFORMTHEME", "generic"\)/,
@@ -193,13 +197,16 @@ SKIP: {
 	like($gtk, qr/^gtk-mapped False$/m, 'no libgtk is mapped under a GTK desktop');
 }
 
-# The engine resolver, without starting a GUI. Auto and qt are deterministic;
-# an explicit webkit request fails with a message that names the removal.
-my $choose = `cd "$root" && python3 -c 'import runpy; m=runpy.run_path("desktop/jawnos-desktop"); print(m["choose_engine"]("auto"), m["choose_engine"]("qt"))' 2>&1`;
-like($choose, qr/^qt qt$/m, 'the resolver returns Qt for auto and qt');
-my $webkit = `cd "$root" && python3 -c 'import runpy; m=runpy.run_path("desktop/jawnos-desktop"); print(m["choose_engine"]("webkit"))' 2>&1`;
-like($webkit, qr/WebKitGTK engine has been removed/,
-	'and refuses webkit with a clear message');
+# The engine resolver, without starting a GUI. Auto prefers Qt on a machine
+# that has it (and the fallback names Qt first where it has neither);
+# explicit qt/webkit are deterministic, and ladybird is refused by name.
+my $choose = `cd "$root" && python3 -c 'import runpy; m=runpy.run_path("desktop/jawnos-desktop"); print(m["choose_engine"]("auto"), m["choose_engine"]("qt"), m["choose_engine"]("webkit"))' 2>&1`;
+like($choose, qr/^qt qt webkit$/m, 'the resolver returns Qt for auto and qt, WebKitGTK for webkit');
+my $saved = `cd "$root" && python3 -c 'import runpy; m=runpy.run_path("desktop/jawnos-desktop"); print(m["choose_engine"]("", saved="webkit"))' 2>&1`;
+like($saved, qr/^webkit$/m, 'and a saved panel setting breaks an empty request');
+my $ladybird = `cd "$root" && python3 -c 'import runpy; m=runpy.run_path("desktop/jawnos-desktop"); print(m["choose_engine"]("ladybird"))' 2>&1`;
+like($ladybird, qr/Ladybird engine is deferred/,
+	'and refuses ladybird by name while it is deferred');
 
 # The page bridge: the shim the Qt shell installs gives the page the same
 # handlers WebKitGTK registers, and the shared module holds the key and scripts.
@@ -239,8 +246,8 @@ unlike($browse, qr/video_host_js/,
 	'Browse, a real browser, does not advertise native video hosting');
 
 # The action is allowlisted and follows the existing __jawnAppResult reply.
-like($qt, qr/"resume_fullscreen",\s*\n\s*"video_embed"\)/,
-	'video_embed is an allowlisted bridge action');
+like($qt, qr/"resume_fullscreen",\s*\n\s*"video_embed", "rtc_sidecar"\)/,
+	'video_embed (and the rtc sidecar) are allowlisted bridge actions');
 like($qt, qr/def video_embed_command\(message, view_obj\):/,
 	'one handler owns its four ops');
 like($qt, qr/state\["page"\]\.runJavaScript\(script\)/,

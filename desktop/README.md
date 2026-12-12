@@ -13,8 +13,10 @@ normal Linux desktop.
 
 It runs on any distribution: the only requirements are `python3`, BlueZ, and —
 for the GUI — PySide6 with **Qt WebEngine** (Chromium: the manager view, the
-separate **Browse** window, and the session bar). Qt WebEngine is the only
-engine and has WebRTC. Chat's SMS emoji want a colour emoji font (Noto Color
+separate **Browse** window, and the session bar), or the opt-in **WebKitGTK**
+manager view. Qt WebEngine is the default and has the full WebRTC stack;
+WebKitGTK's is probed at runtime (Debian's build has no `RTCPeerConnection`,
+so calls there open a Qt sidecar window). Chat's SMS emoji want a colour emoji font (Noto Color
 Emoji). Everything is per-user; nothing needs root.
 
 ## Layout
@@ -22,13 +24,16 @@ Emoji). Everything is per-user; nothing needs root.
 ```
 desktop/
   jawnosctl              the command line (start/stop/status/log/ble/…)
-  jawnos-desktop         the desktop window (Qt WebEngine)
+  jawnos-desktop         the desktop window (Qt default, WebKitGTK opt-in)
   jawnos-qt              the Qt WebEngine view directly
   jawnos-browse          the native Browse window (Qt WebEngine)
   jawnos-bt-daemon       the BLE bridge daemon (127.0.0.1:45999)
   jawnos_desktop/        the Python package behind the three tools
     core.py              the portable supervisor (ports, start/stop, settings)
+    engine.py            engine registry: availability + capabilities
     bridge.py            the toolkit-neutral page bridge (app key, scripts)
+    gtk_shell.py         the WebKitGTK view (opt-in engine)
+    gtk_panel.py         the GTK control panel + view for that engine
     ble.py               the BlueZ BLE bridge
     cli.py               jawnosctl
     qt_shell.py          the JawnOS view (Qt WebEngine / Chromium)
@@ -91,9 +96,14 @@ The default desktop view is **Qt WebEngine** (Chromium). Install it first:
 | Fedora | `python3-pyside6` `qt6-qtwebengine` `qt6-qtwayland` |
 
 `qt6-wayland` is the Qt Wayland platform plugin; a Sway session has no X server
-to fall back to. PySide6 with Qt WebEngine is **required**: `jawnos-desktop`
-exits with an error and the package hint when it cannot import it. There is no
-WebKitGTK fallback.
+to fall back to. PySide6 with Qt WebEngine is required for the Qt engine:
+`jawnos-desktop --engine qt` exits with an error and the package hint when it
+cannot import it. The opt-in second engine is **WebKitGTK** (`python-gobject` +
+`webkit2gtk-4.1` on Arch, `python3-gi` + `gir1.2-webkit2-4.1` +
+`gir1.2-gtk-3.0` on Debian); pick it in either control panel's Settings card
+("View engine") or with `--engine webkit`. `--engine auto` (the default when
+no engine is saved) prefers Qt and falls back to WebKitGTK, so a machine with
+only one installed still opens.
 
 `install.sh` checks for the Qt view and prints the right command for your
 distro if it is missing.
@@ -314,8 +324,8 @@ behaviour is unchanged.
 ## Media and video
 
 Qt WebEngine decodes media through **Chromium's** own media stack (FFmpeg +
-VA-API), so video quality follows Chromium and the GPU driver. There is no
-WebKitGTK/GStreamer path any more. Hardware decode needs the VA-API driver for
+VA-API), so video quality follows Chromium and the GPU driver; the WebKitGTK
+engine decodes through GStreamer instead. Hardware decode needs the VA-API driver for
 your GPU (the table below); without one, video decodes on the CPU and the rest
 of the view still uses the card.
 
@@ -323,9 +333,9 @@ The Music overlay's bounds audit is `~/.local/state/jawnos/mse.log`
 (`jawnos-mse:` lines with the file, stream, buffered span, queue bytes and
 reset/drop counts).
 
-`~/.config/jawnos/webkit.env` is kept as an escape hatch from the old GTK
-shell: Chromium reads only its non-`WEBKIT_*` keys (`JAWNOS_GPU`,
-`LIBVA_DRIVER_NAME`), and the `WEBKIT_*` switches are ignored.
+`~/.config/jawnos/webkit.env` is the WebKitGTK shell's escape hatch again
+(its `WEBKIT_*` renderer switches apply in that engine), and the Qt shell
+still reads its non-`WEBKIT_*` keys (`JAWNOS_GPU`, `LIBVA_DRIVER_NAME`).
 
 ### GPU on the Qt view
 
@@ -399,19 +409,39 @@ per-millisecond decay. A wheel the app handled itself is left alone, as are the
 wardrobe's canvases (they already glide). `JAWNOS_MOMENTUM=0` in
 `~/.config/jawnos/qt.env` turns it off.
 
-## Desktop engine: Qt WebEngine
+## Desktop engines: Qt WebEngine (default) and WebKitGTK (opt-in)
 
-The desktop shell is **Qt WebEngine** (Chromium), the only engine: it has the
+The desktop shell's default engine is **Qt WebEngine** (Chromium): it has the
 reference WebRTC implementation the chat and the screening's Connect me need,
-and it is the engine family Android's WebView already uses. Install it:
+and it is the engine family Android's WebView already uses. **WebKitGTK** is
+the opt-in second engine (the GTK panel in `gtk_panel.py` over the view in
+`gtk_shell.py`), chosen in either control panel's Settings card or on the
+command line. Both panels save the choice to the same `engine` setting and
+offer a restart into it; the precedence is `--engine` flag, then
+`JAWNOS_DESKTOP_ENGINE`, then the saved setting, then auto. Ladybird is
+deferred — it cannot be embedded yet — and the launcher refuses it by name.
+
+WebKitGTK's WebRTC is build-dependent and **probed, not assumed**: the shells
+publish `window.JawnDesktop.engine` (capabilities) at document start and the
+GTK shell corrects it from a page probe after the first load. Debian's
+WebKitGTK build has no `RTCPeerConnection` at all (measured 2026-12, see
+`docs/webengine-interface.md`); where the probe finds no RTC, Connect me and
+the call buttons open a **Qt sidecar window** (`jawnos-desktop --engine qt
+--call <id>`, spawned over the bridge) instead of a peer connection that
+cannot exist. Measure any machine before choosing:
 
     sudo pacman -S pyside6 qt6-webengine qt6-wayland        # Arch
     sudo apt install python3-pyside6.qtwebenginewidgets    # Debian 13
-    ./jawnos-desktop                  # Qt WebEngine
-    ./jawnos-desktop --engine qt      # explicit (auto is the default)
+    sudo pacman -S python-gobject webkit2gtk-4.1            # Arch, WebKitGTK
+    sudo apt install python3-gi gir1.2-webkit2-4.1          # Debian, WebKitGTK
+    ./jawnos-desktop                  # the saved engine (Qt by default)
+    ./jawnos-desktop --engine auto    # Qt if installed, else WebKitGTK
+    ./jawnos-desktop --engine qt      # explicit Qt WebEngine
+    ./jawnos-desktop --engine webkit  # explicit WebKitGTK
     ./jawnos-desktop --power-saver    # let Chromium throttle a hidden view
     ./desktop/jawnos-qt --url https://<house>:3000/manager
     ./desktop/jawnos-qt --probe       # WebRTC, media and bridge support
+    ./jawnos-desktop --engine webkit --probe   # the same facts for WebKitGTK
 
 By default the shell keeps a hidden or occluded window fully live: it sets
 `--disable-background-timer-throttling`, `--disable-backgrounding-occluded-windows`,

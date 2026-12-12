@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """jawnos-desktop -- the JawnOS desktop window.
 
-The shell is Qt WebEngine (Chromium), which has WebRTC. PySide6 with its
-QtWebEngine bindings is required; there is no GTK/WebKitGTK fallback any more.
+Two engines, both hosted by this entry point (see
+``jawnos_desktop/engine.py`` for the capability registry):
 
-    ./jawnos-desktop                  # Qt WebEngine
-    ./jawnos-desktop --engine auto    # the same thing (auto means Qt)
-    ./jawnos-desktop --engine qt      # and the explicit spelling
+    ./jawnos-desktop                  # the saved engine (default Qt WebEngine)
+    ./jawnos-desktop --engine auto    # Qt if installed, else WebKitGTK
+    ./jawnos-desktop --engine qt      # Qt WebEngine (Chromium, full WebRTC)
+    ./jawnos-desktop --engine webkit  # WebKitGTK (GTK shell; RTC is probed)
     ./jawnos-desktop --power-saver    # let Chromium throttle a hidden view
+
+Precedence: the ``--engine`` flag, then ``JAWNOS_DESKTOP_ENGINE``, then the
+``engine`` setting both control panels save, then auto. Ladybird is refused
+by name for now: it cannot be embedded yet (see engine.py).
 """
 import os
 import sys
@@ -16,7 +21,7 @@ _here = os.path.dirname(os.path.realpath(__file__))
 if _here not in sys.path:
     sys.path.insert(0, _here)
 
-ENGINES = ("auto", "qt")
+ENGINES = ("auto", "qt", "webkit")
 
 # Chromium throttles and eventually freezes a hidden or occluded page. The
 # desktop is a house view, not a battery-limited tab: behind Zed its socket
@@ -35,27 +40,26 @@ _CHROMIUM_FLAGS = (
     "--disable-features=IntensiveWakeUpThrottling,CalculateNativeWinOcclusion"
 )
 
-_QT_HINT = (
-    "jawnos-desktop: PySide6 with Qt WebEngine is required and could not be "
-    "imported.\n"
-    "  Arch:   sudo pacman -S pyside6 qt6-webengine qt6-wayland\n"
-    "  Debian: sudo apt install python3-pyside6.qtwebenginewidgets\n"
-    "  Fedora: sudo dnf install python3-pyside6 qt6-qtwebengine qt6-qtwayland\n")
-
 
 def _qt_available():
-    """True when PySide6 and its QtWebEngine bindings actually import.
+    """True when PySide6 and its Qt WebEngine bindings actually import."""
+    from jawnos_desktop import engine
+    return engine.qt_available()
 
-    find_spec() is too optimistic: the PySide6 module file can be present while
-    the matching Qt WebEngine library is not installed (Arch splits the binding
-    from qt6-webengine). Importing is safe without a display -- no QApplication
-    is created here -- and it is the same probe the dependency checker uses.
-    """
+
+def _webkit_available():
+    """True when PyGObject can load the WebKitGTK 4.1 typelib."""
+    from jawnos_desktop import engine
+    return engine.webkit_available()
+
+
+def _saved_engine():
+    """The engine saved by a control panel, or '' when none is recorded."""
     try:
-        import PySide6.QtWebEngineWidgets  # noqa: F401
-        return True
+        from jawnos_desktop import core
+        return (core.load_settings().get("engine") or "").strip().lower()
     except Exception:
-        return False
+        return ""
 
 
 def _power_saver(argv):
@@ -88,41 +92,84 @@ def _engine(argv):
     return engine, args
 
 
-def choose_engine(requested):
-    """Resolve the engine name; Qt WebEngine is the only engine."""
-    name = (requested or "auto").strip().lower()
-    if name in ("", "auto", "default", "qt"):
-        return "qt"
-    if name == "webkit":
+def choose_engine(requested, saved=None):
+    """Resolve the engine name: qt, or webkit, or a refusal that says why.
+
+    ``auto`` (and an empty request with no saved setting) prefers Qt
+    WebEngine and falls back to WebKitGTK, so a machine with only one of
+    the two installed still opens. An explicit name is honoured or refused
+    -- never silently swapped for the other engine.
+    """
+    from jawnos_desktop import engine as _engines
+    name = _engines.normalize(requested or (saved or ""))
+    if name == "auto":
+        if _engines.qt_available():
+            return "qt"
+        if _engines.webkit_available():
+            return "webkit"
+        return "qt"  # the refusal below names the Qt install hint first
+    if name in _engines.ENGINES:
+        return name
+    if name == "ladybird":
         raise ValueError(
-            "the WebKitGTK engine has been removed; Qt WebEngine is the only "
-            "engine")
-    raise ValueError("unknown engine %r (use qt or auto)" % requested)
+            "the Ladybird engine is deferred: it cannot be embedded in the "
+            "desktop yet (use qt or webkit)")
+    raise ValueError("unknown engine %r (use qt, webkit or auto)" % requested)
+
+
+def _drop_flag(args, flag):
+    """args with one ``--flag value`` pair removed (a Qt-only spelling)."""
+    args = list(args)
+    if flag in args:
+        index = args.index(flag)
+        del args[index:index + 2]
+    return args
 
 
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     # The power-saver choice must be known before the flags are set; the flag
-    # itself is consumed here so Qt never sees it.
+    # itself is consumed here so neither shell ever sees it.
     power_saver, args = _power_saver(args)
-    flags = _chromium_flags(power_saver)
-    if flags is not None:
-        os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", flags)
     requested, args = _engine(args)
     try:
-        choose_engine(requested)
+        engine = choose_engine(requested, _saved_engine() if not requested else None)
     except ValueError as exc:
         sys.stderr.write("jawnos-desktop: %s\n" % exc)
         return 2
-    if not _qt_available():
-        sys.stderr.write(_QT_HINT)
+    if engine == "qt":
+        flags = _chromium_flags(power_saver)
+        if flags is not None:
+            os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", flags)
+        if not _qt_available():
+            from jawnos_desktop import engine as _engines
+            sys.stderr.write("jawnos-desktop: %s\n" % _engines.QT_HINT)
+            return 2
+        try:
+            from jawnos_desktop.qt_shell import main as qt_main  # noqa: E402
+        except Exception as exc:  # noqa: BLE001
+            sys.stderr.write("jawnos-desktop: could not start Qt WebEngine: %s\n" % exc)
+            return 2
+        return qt_main(args)
+    # WebKitGTK: the GTK dashboard (control panel + embedded view). --call is
+    # a Qt-sidecar spelling and means nothing here; drop it rather than fail.
+    if not _webkit_available():
+        from jawnos_desktop import engine as _engines
+        sys.stderr.write("jawnos-desktop: %s\n" % _engines.WEBKIT_HINT)
         return 2
+    args = _drop_flag(args, "--call")
     try:
-        from jawnos_desktop.qt_shell import main as qt_main  # noqa: E402
+        if "--probe" in args:
+            from jawnos_desktop.gtk_shell import probe_main  # noqa: E402
+            return probe_main([a for a in args if a != "--probe"])
+        from jawnos_desktop.gtk_panel import main as gtk_main  # noqa: E402
     except Exception as exc:  # noqa: BLE001
-        sys.stderr.write("jawnos-desktop: could not start Qt WebEngine: %s\n" % exc)
+        sys.stderr.write("jawnos-desktop: could not start WebKitGTK: %s\n" % exc)
         return 2
-    return qt_main(args)
+    # --no-start is a Qt-shell option; the GTK dashboard starts jawn from its
+    # own buttons and does not take it.
+    args = [a for a in args if a != "--no-start"]
+    return gtk_main(args)
 
 
 if __name__ == "__main__":

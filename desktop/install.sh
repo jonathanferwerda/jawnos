@@ -71,9 +71,10 @@ if ! command -v bluetoothctl >/dev/null 2>&1; then
 fi
 fi
 
-# The desktop view is Qt WebEngine (Chromium). PySide6 with its QtWebEngine
-# bindings is required: there is no GTK/WebKitGTK fallback any more. Warn with
-# the exact command; the CLI still works without it, but the window will not.
+# The default desktop view is Qt WebEngine (Chromium), with WebKitGTK as
+# the opt-in second engine. PySide6 with its QtWebEngine bindings is the
+# default requirement; warn with the exact command. The CLI still works
+# without it, but the Qt window will not open.
 if [ "$WITH_HEADLESS" -eq 0 ]; then
 os_id=$( . /etc/os-release 2>/dev/null || true; echo "${ID:-}${ID_LIKE:-}" )
 if ! "$PYTHON" -c 'import PySide6.QtWebEngineWidgets' 2>/dev/null; then
@@ -94,7 +95,8 @@ if ! "$PYTHON" -c 'import PySide6.QtWebEngineWidgets' 2>/dev/null; then
 			echo "  package manager. Without them jawnos-desktop exits with an error."
 			;;
 	esac
-	echo "  (jawnos-desktop has no WebKitGTK fallback.)"
+	echo "  (Or install WebKitGTK -- python3-gi gir1.2-webkit2-4.1 on Debian,"
+	echo "   python-gobject webkit2gtk-4.1 on Arch -- and use --engine webkit.)"
 fi
 
 # Chat carries SMS, and a phone's message is full of emoji: without a colour

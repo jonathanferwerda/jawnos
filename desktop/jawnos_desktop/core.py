@@ -98,6 +98,10 @@ def load_settings():
         # The BLE bridge is BlueZ-only; Windows has no daemon to tie the start
         # or stop to. The panel hides the setting there as well.
         "ble_with_jawn": not IS_WINDOWS,
+        # The view engine the next launch uses ("qt" or "webkit"); the
+        # launcher's --engine flag and JAWNOS_DESKTOP_ENGINE env still win
+        # over it, and "auto" is launcher-only, never stored here.
+        "engine": "qt",
         # The window's state on the last quit, so the next launch (and the
         # post-update restart) comes back the same way: fullscreen or
         # maximized, otherwise at the last normal size and position. A size of

@@ -1,0 +1,111 @@
+# tests-for: desktop/jawnos_desktop/engine.py desktop/jawnos_desktop/gtk_shell.py desktop/jawnos_desktop/gtk_panel.py desktop/jawnos_desktop/qt_panel.py desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/bridge.py desktop/jawnos_desktop/core.py desktop/jawnos_desktop/trust.py public/js/manager/screening.js public/js/manager/screen_sources.js public/js/manager/junderground/01_junderground_iife.js engine/crates/jawn-video/src/screen.rs engine/crates/jawn-video/src/bin/jawn_video.rs scripts/jawnos_deps.pl
+# covers:    the desktop's second engine: the engine registry (qt default,
+#            webkit opt-in, ladybird deferred by name), the saved setting both
+#            panels write and the launcher reads, the capability record the
+#            shells publish and the GTK shell probes, the Qt sidecar a no-RTC
+#            engine spawns for Connect me, the virtual-screen fallback in the
+#            page, and the video engine's capture source and v4l2 sink.
+
+use strict;
+use warnings;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Temp qw(tempdir);
+use File::Path qw(make_path);
+use File::Slurp qw(read_file write_file);
+
+my $root = "$FindBin::Bin/..";
+my $engine = read_file("$root/desktop/jawnos_desktop/engine.py");
+my $gtk_shell = read_file("$root/desktop/jawnos_desktop/gtk_shell.py");
+my $gtk_panel = read_file("$root/desktop/jawnos_desktop/gtk_panel.py");
+my $qt_panel = read_file("$root/desktop/jawnos_desktop/qt_panel.py");
+my $qt_shell = read_file("$root/desktop/jawnos_desktop/qt_shell.py");
+my $bridge = read_file("$root/desktop/jawnos_desktop/bridge.py");
+my $core = read_file("$root/desktop/jawnos_desktop/core.py");
+my $trust = read_file("$root/desktop/jawnos_desktop/trust.py");
+my $screening = read_file("$root/public/js/manager/screening.js");
+my $picker = read_file("$root/public/js/manager/screen_sources.js");
+my $jg = read_file("$root/public/js/manager/junderground/01_junderground_iife.js");
+my $screen_rs = read_file("$root/engine/crates/jawn-video/src/screen.rs");
+my $video_bin = read_file("$root/engine/crates/jawn-video/src/bin/jawn_video.rs");
+my $deps = read_file("$root/scripts/jawnos_deps.pl");
+
+# --- the registry ------------------------------------------------------------
+like($engine, qr/ENGINES = \("qt", "webkit"\)/, 'qt and webkit are the engines');
+like($engine, qr/DEFERRED = \("ladybird",\)/, 'ladybird is reserved and deferred, not offered');
+like($engine, qr/def webkit_available/, 'WebKitGTK availability is probed, like Qt');
+like($engine, qr/gi\.require_version\("WebKit2", "4\.1"\)/, 'the probe asks for the 4.1 typelib');
+like($engine, qr/window\.JawnDesktop\.engine/, 'the caps record is published to the page');
+like($engine, qr/def relaunch_argv/, 'a restart after an engine change drops the old --engine flag');
+like($engine, qr/def desktop_launcher/, 'the sidecar launcher resolves this install entry');
+
+my $caps = `cd "$root" && PYTHONPATH=desktop python3 -c 'from jawnos_desktop import engine; print(engine.declared_capabilities("qt")["rtc"], engine.declared_capabilities("webkit")["rtc"], engine.declared_capabilities("webkit")["displayCapture"], engine.normalize("gtk"), engine.available("ladybird")[0], engine.relaunch_argv(["--engine", "qt", "--webview"]))' 2>&1`;
+like($caps, qr/^True False True webkit False \['--webview'\]$/m, 'Qt declares RTC, WebKitGTK the measured no-RTC floor with display capture');
+like($caps, qr/^True False True webkit False/m, 'the gtk spelling means webkit and ladybird is unavailable by name');
+
+# --- the saved setting --------------------------------------------------------
+my $home = tempdir(CLEANUP => 1);
+my $cfg = "$home/.config/jawnos";
+make_path($cfg);
+write_file("$cfg/desktop.json", '{"engine": "webkit", "bogus_key": 1}');
+my $loaded = `cd "$root" && HOME="$home" PYTHONPATH=desktop python3 -c '
+from jawnos_desktop import core
+s = core.load_settings()
+print(s.get("engine"), "bogus_key" in s)
+' 2>&1`;
+like($loaded, qr/^webkit False\s*$/m,
+	'the saved engine survives a settings round-trip (and unknown keys still drop)');
+like($core, qr/"engine": "qt"/, 'the default setting is qt');
+
+# --- both panels offer the choice and restart into it -------------------------
+like($qt_panel, qr/QComboBox/, 'the Qt panel has an engine selector');
+like($qt_panel, qr/WebKitGTK/, 'worded in the on-screen words');
+like($qt_panel, qr/_save_settings_clicked/, 'saving an engine change asks about restarting');
+like($qt_shell, qr/"engine": "qt"/, 'the Qt shell tells its panel which engine is running');
+like($gtk_panel, qr/engine_combo/, 'the GTK panel has the same selector');
+like($gtk_panel, qr/_restart_self/, 'and restarts into the choice');
+like($gtk_panel, qr/relaunch_argv/, 'dropping a pinned --engine flag on the way');
+like($gtk_panel, qr/from \. import gtk_shell/, 'the GTK panel embeds the GTK shell view');
+unlike($gtk_panel, qr/from \. import webview\b/, 'under the new module name, not the deleted one');
+
+# --- the GTK shell ------------------------------------------------------------
+like($gtk_shell, qr/require_version\("WebKit2", "4\.1"\)/, 'the view loads WebKitGTK 4.1');
+like($gtk_shell, qr/enable-webrtc/, 'and asks the build for WebRTC where it has it');
+like($gtk_shell, qr/_probe_caps/, 'then probes the loaded page for what the build carries');
+like($gtk_shell, qr/evaluate_javascript_finish/, 'reading the probe answer back');
+like($gtk_shell, qr/rtc_sidecar/, 'and answers a no-RTC page with the sidecar');
+like($gtk_shell, qr/bridge\.sidecar_argv/, 'spawning this install Qt entry');
+like($gtk_shell, qr/trust\.pem_trusted/, 'TLS errors go through the house trust anchors');
+like($gtk_shell, qr/def probe_main/, 'and --probe measures a build before anyone chooses it');
+like($gtk_shell, qr/webkit-probe /, 'in the qt-probe shape');
+like($trust, qr/def pem_trusted/, 'the PEM trust answer lives in trust.py, shared by both shells');
+
+# --- the sidecar, page to host to Qt window -----------------------------------
+like($bridge, qr/def sidecar_argv/, 'the sidecar command is built beside Browse launcher');
+like($bridge, qr/"--engine", "qt", "--call"/, 'as this entry with --engine qt --call');
+like($screening, qr/action: 'rtc_sidecar'/, 'Connect me asks for the sidecar where RTC is absent');
+like($screening, qr/window\.jawnosConnectMe = function/, 'and exposes the hook the sidecar window calls');
+like($screening, qr/if \(jawnScreenRtc\.pc\) \{ return; \}/, 'guarded so a refire cannot toggle a live call off');
+like($qt_shell, qr/"--call"/, 'the Qt shell takes --call');
+like($qt_shell, qr/_CALL_JOIN_JS/, 'and joins from the page hook once loaded');
+like($qt_shell, qr/jawnosConnectMe/, 'by that name');
+
+# --- the virtual screen fallback ----------------------------------------------
+like($picker, qr/virtualDevice/, 'the picker looks for the engine virtual screen device');
+like($picker, qr/deviceId: \{ exact:/, 'and captures it by exact device id through getUserMedia');
+like($picker, qr/__jawnosVirtualScreen/, 'caching the answer for synchronous source lists');
+like($jg, qr/__jawnosVirtualScreen/, 'junderground offers Screen from it too');
+like($jg, qr/JawnScreen\.capture\('screen:virtual'\)/, 'and captures through the picker');
+
+# --- the video engine half -----------------------------------------------------
+like($screen_rs, qr/pub struct GrimScreenSource/, 'the capture source is a Source in jawn-video');
+like($screen_rs, qr/pub struct V4l2Sink/, 'and the virtual camera is a Sink beside BroadcastSink');
+like($screen_rs, qr/pub fn v4l2_arguments/, 'with a pure, testable ffmpeg argument list');
+like($screen_rs, qr/does not exist \(load the v4l2loopback module first\)/,
+	'a missing device is refused before ffmpeg spawns');
+like($video_bin, qr/"screen" => options\.screen = true/, 'the screen subcommand is wired in the bin');
+like($deps, qr/sub have_webkitgtk/, 'the dependency checker probes the opt-in engine');
+
+done_testing();

@@ -557,7 +557,9 @@
 	// (or a source it registers on window.jawnosMediaSources).
 	function jgSourceKinds() {
 		var kinds = [['camera', jgT('Camera')], ['studio', jgT('Studio')], ['music', jgT('#video')], ['marker', jgT('Marker')]];
-		if (navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) {
+		// Native display capture, or the video engine's virtual screen
+		// device (screen_sources.js caches it on window.__jawnosVirtualScreen).
+		if ((navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) || window.__jawnosVirtualScreen) {
 			kinds.splice(1, 0, ['screen', jgT('Screen')]);
 		}
 		return kinds;
@@ -592,6 +594,8 @@
 				promise = Promise.resolve(registered());
 			} else if (navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) {
 				promise = navigator.mediaDevices.getDisplayMedia({ video: true });
+			} else if (window.JawnScreen && window.JawnScreen.capture) {
+				promise = window.JawnScreen.capture('screen:virtual');
 			} else {
 				promise = Promise.reject();
 			}
@@ -840,9 +844,12 @@
 			} }
 		];
 
-		if (navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) {
+		if ((navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) || window.__jawnosVirtualScreen) {
 			list.splice(1, 0, { id: 'screen', label: jgT('Screen'), kind: 'video', get: function () {
-				return navigator.mediaDevices.getDisplayMedia({ video: true });
+				if (navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) {
+					return navigator.mediaDevices.getDisplayMedia({ video: true });
+				}
+				return window.JawnScreen.capture('screen:virtual');
 			} });
 		}
 

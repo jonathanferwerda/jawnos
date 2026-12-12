@@ -73,8 +73,64 @@
 	// The rows are keyed by a stable per-request string (screen:0, window:2)
 	// because Qt's model has display names only; the shell finds the row by
 	// that key, then falls back to the name, then to the first screen.
+	// The video engine's virtual screen: portal capture in a device the
+	// engine feeds (see jawn-video's screen source). An engine with no
+	// getDisplayMedia at all can still share the screen through it, by
+	// name: the label is the contract, the deviceId the addressing.
+	var VIRTUAL_SCREEN_LABEL = /jawnos screen/i;
+	var virtualDevicePromise = null;
+
+	function virtualDevice() {
+		var media = navigator.mediaDevices;
+		if (!media || !media.enumerateDevices || !media.getUserMedia) {
+			return Promise.resolve(null);
+		}
+		if (!virtualDevicePromise) {
+			virtualDevicePromise = media.enumerateDevices().then(function (devices) {
+				var found = null;
+				(devices || []).forEach(function (d) {
+					if (d.kind === 'videoinput' && VIRTUAL_SCREEN_LABEL.test(d.label || '')) {
+						found = d;
+					}
+				});
+				// Other panels ask synchronously whether a Screen source
+				// exists at all (jgSourceKinds); this cached answer is it.
+				window.__jawnosVirtualScreen = found;
+				return found;
+			}).catch(function () {
+				window.__jawnosVirtualScreen = null;
+				return null;
+			});
+		}
+		return virtualDevicePromise;
+	}
+
+	function virtualCapture() {
+		return virtualDevice().then(function (dev) {
+			if (!dev) { throw new Error('screen capture is not available'); }
+			return navigator.mediaDevices.getUserMedia({
+				video: { deviceId: { exact: dev.deviceId } }
+			});
+		});
+	}
+
+	function hasDisplayMedia() {
+		var media = navigator.mediaDevices;
+		return !!(media && media.getDisplayMedia);
+	}
+
 	function list() {
-		if (!available()) { return Promise.resolve([]); }
+		if (!available()) {
+			// No bridge and no native picker: the virtual screen, if the
+			// engine is feeding one, is the only source there is.
+			if (hasDisplayMedia()) { return Promise.resolve([]); }
+			return virtualDevice().then(function (dev) {
+				return dev ? [{
+					id: 'screen:virtual', kind: 'screen', index: 0,
+					label: dev.label, name: dev.label
+				}] : [];
+			});
+		}
 		if (sources) { return Promise.resolve(sources); }
 		if (listing) { return listing; }
 		listing = whenReady('screen_list').then(function () {
@@ -114,7 +170,9 @@
 	function capture(id, name) {
 		var media = navigator.mediaDevices;
 		if (!media || !media.getDisplayMedia) {
-			return Promise.reject(new Error('screen capture is not available'));
+			// No native display capture in this engine: the video
+			// engine's virtual screen device, when one is feeding.
+			return virtualCapture();
 		}
 		var start = function () {
 			return media.getDisplayMedia({
@@ -129,10 +187,15 @@
 		}).then(start);
 	}
 
+	// Learn once, at load, whether a virtual screen device exists, so a
+	// synchronous source list can offer Screen without awaiting anything.
+	if (!hasDisplayMedia()) { virtualDevice(); }
+
 	window.JawnScreen = {
 		available: available,
 		list: list,
 		capture: capture,
+		virtualDevice: virtualDevice,
 		refresh: function () {
 			sources = null;
 			return list();

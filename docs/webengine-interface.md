@@ -1,16 +1,18 @@
 # `jawnos-webengine` — the host seam under the desktop shell
 
-> **Status:** design sketch, 2026-12-06; option note 2026-12-12. Read this as a seam to evaluate
-> later, not a pending implementation. **D7 still stands** (`docs/platform-roadmap.md:54`): Qt
-> WebEngine is the default and only supported engine. Nothing here changes a launcher, an API or a
-> test today.
+> **Status:** implemented in its small slice, 2026-12-12 (design sketch 2026-12-06; option
+> note 2026-12-12). `jawnos_desktop/engine.py` is the registry (availability + declared
+> capabilities; shells probe and correct), Qt WebEngine remains the default, and WebKitGTK
+> is an opt-in second engine with a Qt sidecar for calls its build cannot carry. Ladybird
+> stays deferred. **D7 is amended accordingly** (`docs/platform-roadmap.md`): Qt default,
+> WebKitGTK opt-in and capability-gated, no other engine promised.
 
 ## 1. Purpose
 
-`choose_engine` currently resolves a name (`auto` or `qt`) and refuses everything else
-(`desktop/jawnos-desktop:69`); `ENGINES` (`:18`) has two spellings for one engine. This note names a
-small house-owned interface, `jawnos-webengine`, that would sit between the shell and whichever
-engine is under it: engine facts in, house policy out.
+`choose_engine` resolves a name (`auto`, `qt` or `webkit`) and refuses everything else
+(`desktop/jawnos-desktop`); `ENGINES` in `jawnos_desktop/engine.py` is the one registry.
+This note named the small house-owned interface the registry implements: engine facts in,
+house policy out.
 
 Why it is worth naming even while unused:
 
@@ -141,11 +143,11 @@ second line of defence.
   video embed stay in `bridge.py` and the page. An engine that learned them would become another
   JawnOS, not another engine.
 
-## 6. The option we keep (2026-12-12)
+## 6. The option taken (2026-12-12)
 
-D7 still stands: **Qt WebEngine is the default and the only engine the shell supports today.** The
+**Qt WebEngine is the default; WebKitGTK is an opt-in second engine** (D7 amended). The
 narrower point is that the shell should be able to host a second engine without becoming a second
-shell. That is the option — not a promise of a build, and not a change to `choose_engine`.
+shell: a second engine is an implementation of the one seam, not a second shell.
 
 The 2026-12-11 renderer work is a reminder of why: a dead renderer is a host problem the shell now
 recovers from (`desktop/jawnos_desktop/qt_shell.py`, `renderProcessTerminated`), not a reason to swap
@@ -154,15 +156,17 @@ measured engine that clears the house matrix below.
 
 | Candidate | What it buys | What it still lacks | Verdict |
 | --- | --- | --- | --- |
-| **WebKitGTK 4.1** | A smaller GTK-native host, packaged by most distros | `RTCPeerConnection` absent in the measured build; no host bridge since the old GTK shell was deleted | Browser-mode Manager only, or a fallback for a machine without Qt WebEngine. Not a full engine without an RTC stack and a `bridge.py` transport. |
-| **Ladybird** | An independent engine with a real RTC stack | VP8-only send, no `getDisplayMedia`, no host bridge | Watch it; re-measure before acting. It cannot host the chat/screening or the app key today. |
+| **WebKitGTK 4.1** | A smaller GTK-native host, packaged by most distros | `RTCPeerConnection` absent in the measured (Debian) build; calls ride the Qt sidecar there | **Taken**, opt-in and capability-gated (`gtk_shell.py`, probed `rtc`; sidecar where absent). On builds that ship WebRTC it is a full engine. |
+| **Ladybird** | An independent engine with a real RTC stack | VP8-only send, no `getDisplayMedia`, no host bridge; not embeddable (LibWebView is a C++ application framework) and not distro-packaged | **Deferred.** Revisit only with an embedding story; the seam reserves the name and the launcher refuses it. |
 | **WebView2** | Already the Windows lane (`webview/JawnOSShell.exe`) | The Linux seam does not cover it yet | The next engine to put behind the seam, because it already ships. |
 | **CEF / Electron / Servo** | — | CEF is Chromium with a larger release tail; Electron is a runtime, not a lighter engine; Servo lacks the web-platform surface and the bridge | Not worth hosting. |
 
 A candidate is a full engine only when it clears the rows the house needs — `rtc`, `get_user_media`,
 `display_capture`, `bridge`, `profiles`, `downloads` and the codecs in §3. Failing an optional row is
 browser mode; the degradation rules in §4 hide that surface rather than opening a control that cannot
-work. Until a candidate clears them, `choose_engine` keeps refusing anything but `qt`.
+work. `choose_engine` refuses anything but `qt`/`webkit` (and `auto`).
 
-What would make this real: a second engine worth hosting, and a measured matrix where it clears the
-rows the house needs. Until then this page is the yardstick, not a build plan.
+What shipped (2026-12-12): `engine.py` registry (availability + declared capabilities,
+corrected by each shell's page probe), the resurrected GTK shell behind the same panel
+selector, and the Qt sidecar for calls on no-RTC builds. This page remains the yardstick
+for the next candidate.

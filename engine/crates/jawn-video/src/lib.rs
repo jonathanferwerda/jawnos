@@ -46,6 +46,7 @@ mod overlay;
 mod plan;
 mod publish;
 mod retime;
+mod screen;
 #[cfg(feature = "serve")]
 pub mod serve;
 mod sink;
@@ -75,6 +76,7 @@ pub use sink::{
     StreamSink, BROADCAST_MAX_CLIENTS, DEFAULT_RECORD_CRF, MAX_RECORD_CRF, PREVIEW_HEADER_LEN,
     PREVIEW_MAGIC, PREVIEW_VERSION,
 };
+pub use screen::{v4l2_arguments, GrimScreenSource, V4l2Sink};
 pub use source::{FrameRate, Source, SourceError, SourceInfo, TestPattern, TestPatternSource};
 pub use timeline::{BlendMode, TimelineOp, TimelinePlan, TimelineStage, WipeDirection};
 

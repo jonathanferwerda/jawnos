@@ -10,6 +10,9 @@ two things on a desktop:
     jawnos_desktop.cli    the ``jawnosctl`` command line
     jawnos_desktop.qt_shell  the default ``jawnos-desktop`` view (Qt WebEngine)
     jawnos_desktop.qt_panel  the Qt control panel (the admin window)
+    jawnos_desktop.engine    the engine registry (availability + capabilities)
+    jawnos_desktop.gtk_shell the opt-in WebKitGTK view
+    jawnos_desktop.gtk_panel the GTK control panel for that engine
     jawnos_desktop.shell  the Qt session bar
 
 The supervisor, ticket storage, shell command and GPU seam have Windows
@@ -36,4 +39,5 @@ PKG_DIR = os.path.dirname(os.path.abspath(__file__))
 # .../desktop/
 DESKTOP_DIR = os.path.dirname(PKG_DIR)
 
-__all__ = ["core", "bridge", "ble", "cli", "qt_shell", "qt_panel", "shell", "__version__", "PKG_DIR", "DESKTOP_DIR"]
+__all__ = ["core", "bridge", "ble", "cli", "engine", "gtk_shell", "gtk_panel",
+           "qt_shell", "qt_panel", "shell", "__version__", "PKG_DIR", "DESKTOP_DIR"]

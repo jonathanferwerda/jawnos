@@ -85,6 +85,31 @@ def trusted_digests():
     return digests
 
 
+def pem_trusted(text):
+    """True when a PEM block's digest is one of this install's anchors.
+
+    For engines that hand the host a certificate's PEM text rather than a
+    Qt error (WebKitGTK's GTlsCertificate). The chain question Qt answers
+    with certificateChain() does not arise there: WebKit asks about the
+    leaf, so a house-CA-signed leaf whose own bytes are not an anchor is
+    not trusted by digest alone -- the GTK shell keeps its peer-window
+    context for that case, and this answers only for the local Manager.
+    """
+    if not text:
+        return False
+    blocks = _PEM_BLOCK.findall(str(text))
+    digests = set()
+    for block in blocks:
+        body = block.replace(_BEGIN, "").replace(_END, "")
+        try:
+            der = base64.b64decode("".join(body.split()), validate=True)
+        except Exception:
+            continue
+        if der:
+            digests.add(hashlib.sha256(der).hexdigest())
+    return bool(digests and digests & trusted_digests())
+
+
 def _cert_der(cert):
     try:
         der = cert.toDer()

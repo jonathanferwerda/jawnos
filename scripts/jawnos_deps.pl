@@ -390,14 +390,17 @@ my @capabilities = (
 	}
 
 # --- desktop extras (opt-in: --desktop) -------------------------------------
-# The Linux desktop app's embedded view needs Qt WebEngine (PySide6); there is
-# no GTK/WebKitGTK fallback. Chat draws SMS emoji with a colour emoji font.
+# The Linux desktop app's default embedded view is Qt WebEngine (PySide6);
+# WebKitGTK is the opt-in second engine (also the auto fallback when Qt is
+# absent), so both are checked. Chat draws SMS emoji with a colour emoji font.
 # These are optional -- a headless server or the phone does not need them -- so
 # a missing extra never fails the check. They are only checked where there is a
 # desktop and a package manager to install them.
 my @desktop = (
 	{ label => 'PySide6 Qt WebEngine (desktop view)', check => \&have_qt_webengine,
 	  apt => 'python3-pyside6.qtwebenginewidgets', pacman => 'pyside6 qt6-webengine qt6-wayland', termux => '' },
+	{ label => 'WebKitGTK 4.1 (desktop view, opt-in engine)', check => \&have_webkitgtk,
+	  apt => 'python3-gi gir1.2-webkit2-4.1 gir1.2-gtk-3.0', pacman => 'python-gobject webkit2gtk-4.1', termux => '' },
 	{ label => 'Colour emoji font (Chat, SMS and the interface)', check => \&have_emoji_font,
 	  apt => 'fonts-noto-color-emoji', pacman => 'noto-fonts-emoji', termux => '' },
 	# The BLE bridge is a Python process beside the view: PyGObject owns its GLib
@@ -942,6 +945,15 @@ sub have_qt_webengine {
 	my $py = which('python3') || which('python');
 	return 0 unless $py;
 	my $code = 'import PySide6.QtWebEngineWidgets';
+	return system("$py -c '$code' >/dev/null 2>&1") == 0 ? 1 : 0;
+}
+
+# WebKitGTK is a PyGObject typelib, not a program: probe the import the
+# engine module itself makes (jawnos_desktop/engine.py webkit_available).
+sub have_webkitgtk {
+	my $py = which('python3') || which('python');
+	return 0 unless $py;
+	my $code = 'import gi; gi.require_version("WebKit2", "4.1"); from gi.repository import WebKit2';
 	return system("$py -c '$code' >/dev/null 2>&1") == 0 ? 1 : 0;
 }
 
@@ -1872,8 +1884,8 @@ if ($desktop && ($platform eq 'arch' || $platform eq 'debian')) {
 		print "desktop extras: all present\n";
 	}
 	else {
-		print "desktop extras missing (optional -- the desktop view needs Qt WebEngine,\n";
-		print "and emoji use the system font):\n";
+		print "desktop extras missing (optional -- the desktop view needs Qt WebEngine\n";
+		print "or WebKitGTK, and emoji use the system font):\n";
 		foreach my $d (@missing_desktop) {
 			printf "  - %-44s (%s)\n", $d->{'label'}, pkg_for($d);
 		}
