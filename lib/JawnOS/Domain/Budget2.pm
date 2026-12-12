@@ -453,6 +453,10 @@ sub evaluation_digest_fit {
 sub evaluation_agent {
 	my ($app, $period) = @_;
 	$app = '__president' unless $app && $app ne '';
+	# The rail is not an appointment scope: it has no rows in appointments, so it
+	# gets its own shape-first briefing and prompt. It still rides the same
+	# worker, cadence and ledger, and banks its report the same way.
+	return &subs::clothesline_evaluation_agent($period) if $app eq '__clothesline';
 	my $global = ($app eq '__president');
 	my $settings = &subs::settings_grabber({ app => 'mail', settings => [ 'eval_assistant' ] });
 	my $model = $settings->{'eval_assistant'};

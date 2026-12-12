@@ -6,7 +6,7 @@
 <% my @day_names = qw(Sunday Monday Tuesday Wednesday Thursday Friday Saturday); %>
 <% my $days_text = sub { my ($days) = @_; return '' unless ref $days eq 'ARRAY' && @{$days}; return join(', ', map { &subs::ui($day_names[$_]) } grep { defined $day_names[$_] } @{$days}); }; %>
 <% my $params_summary = sub { my ($h) = @_; return '' unless ref $h eq 'HASH'; my @p; foreach my $k (sort keys %{$h}) { my $v = $h->{$k}; my $shown = ref $v ? encode_json($v) : (defined $v ? "$v" : ''); push @p, $k . '=' . $shown; } return join(', ', @p); }; %>
-<% my $scope_label = sub { my ($scope) = @_; return ($scope eq '__president') ? &subs::ui('Whole house') : &subs::format_name($scope); }; %>
+<% my $scope_label = sub { my ($scope) = @_; return ($scope eq '__president') ? &subs::ui('Whole house') : ($scope eq '__clothesline' ? &subs::ui('The clothesline') : &subs::format_name($scope)); }; %>
 <% my %cadence_label = ( off => &subs::ui('Off'), hourly => &subs::ui('Hourly'), daily => &subs::ui('Daily'), weekly => &subs::ui('Weekly'), monthly => &subs::ui('Monthly'), yearly => &subs::ui('Yearly'), each_run => &subs::ui('Each run') ); %>
 <% my %state_label = ( active => &subs::ui('Active'), scheduled => &subs::ui('Scheduled'), on_demand => &subs::ui('On demand'), idle => &subs::ui('Idle') ); %>
 <% my $only = defined $only_section ? $only_section : ''; %>

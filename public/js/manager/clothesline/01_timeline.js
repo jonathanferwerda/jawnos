@@ -569,13 +569,19 @@ $(document).on('click', '#clothes_settings_save', function() {
 		on: $('#clothes_anticipatory_on').is(':checked') ? 1 : 0,
 		next_wave: $('#clothes_anticipatory_next').is(':checked') ? 1 : 0,
 		on_reset: $('#clothes_anticipatory_reset').is(':checked') ? 1 : 0,
+		evaluation_auto: $('#clothes_eval_auto').length ? ($('#clothes_eval_auto').is(':checked') ? 1 : 0) : undefined,
 		days: days
 	};
 	btn.prop('disabled', true);
 	$.ajax({
 		url: '/manager/clothesline/settings',
 		type: 'POST',
-		data: { value: JSON.stringify(payload), timestamp: Date.now() },
+		data: (function() {
+			var d = { value: JSON.stringify(payload), timestamp: Date.now() };
+			var cadence = $('#clothes_eval_cadence').val();
+			if (cadence) { d.cadence = cadence; }
+			return d;
+		})(),
 		success: function() {
 			if (typeof jawnosAlertClose == 'function') { jawnosAlertClose(); }
 			clotheslineRefresh();
@@ -594,6 +600,30 @@ $(document).on('contextmenu', function(e) {
 	// the right-press that opens the menu is the same event: only a press away
 	// from the rail puts it away
 	if (!$(e.target).closest('.background').length) { $('.clothesline_menu').remove(); }
+});
+
+// The agent's pending suggestion is accepted or dropped from the dialog. The
+// server validates it again and, on apply, re-hangs the line.
+function clotheslineProposal(action) {
+	$.ajax({
+		url: '/manager/clothesline/settings',
+		type: 'POST',
+		data: { action: action, timestamp: Date.now() },
+		success: function() {
+			if (typeof jawnosAlertClose == 'function') { jawnosAlertClose(); }
+			clotheslineRefresh();
+		}
+	});
+}
+
+$(document).on('click', '.clothes_proposal_apply', function(e) {
+	e.preventDefault();
+	clotheslineProposal('apply');
+});
+
+$(document).on('click', '.clothes_proposal_dismiss', function(e) {
+	e.preventDefault();
+	clotheslineProposal('dismiss');
 });
 
 function clotheslineSet(app, setting, value) {

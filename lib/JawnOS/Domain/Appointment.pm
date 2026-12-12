@@ -3014,14 +3014,16 @@ sub clothesline_sequence_anticipate {
 	else {
 		# The routine under way is always shown. The next routine's steps are shown
 		# only when the day's clock has come within the horizon of them; with none
-		# of them near, the next routine still leads rather than leaving the head
-		# empty. A hand-added pill is never trimmed.
+		# of them near, the head ends at the routine under way rather than pulling a
+		# far routine forward - a night's sleep offered at nine because the evening
+		# finished early is the case this refuses. The alphabetical rest still
+		# carries what belongs at the hour. A hand-added pill is never trimmed.
 		my @timed = grep {
 			$_->{'keep'} || $_->{'wave'} <= $current_wave
 			|| !defined $elapsed || !defined $_->{'off'}
 			|| $_->{'off'} <= $elapsed + $horizon
 		} @rows;
-		@out = @timed ? @timed : @rows;
+		@out = @timed;
 	}
 	@out = @out[0 .. $limit - 1] if @out > $limit;
 

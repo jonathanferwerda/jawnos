@@ -152,14 +152,17 @@ my $wone = subs::clothesline_sequence_anticipate($wscan, $base + 60000);
 is_deeply([ map { $_->{'app'} } @{$wone->{'list'}} ], [qw(wake_up pee water coffee)],
 	'the line shows the wave under way, and the next routine only when it is near');
 is($wone->{'current_wave'}, 0, 'the wave under way is the one the last finished step sits in');
+$wscan->{'done'} = { wake_up => 1, pee => 1, water => 1, coffee => 1 };
+my $wfar = subs::clothesline_sequence_anticipate($wscan, $base + 60000);
+is_deeply([ map { $_->{'app'} } @{$wfar->{'list'}} ], [], 'a finished routine does not pull a far next routine forward');
 
 $wscan->{'done'} = { wake_up => 1, pee => 1, water => 1, coffee => 1 };
-my $wtwo = subs::clothesline_sequence_anticipate($wscan, $base + 60000);
+my $wtwo = subs::clothesline_sequence_anticipate($wscan, $base + (3.5 * 60 * 60000));
 is_deeply([ map { $_->{'app'} } @{$wtwo->{'list'}} ], [qw(lunch tea)],
 	'the finished wake-up wave leaves the next routine, not the one after it');
 
 $wscan->{'done'} = { map { $_ => 1 } qw(wake_up pee water coffee lunch tea) };
-my $wthree = subs::clothesline_sequence_anticipate($wscan, $base + 60000);
+my $wthree = subs::clothesline_sequence_anticipate($wscan, $base + (9 * 60 * 60000));
 is_deeply([ map { $_->{'app'} } @{$wthree->{'list'}} ], [qw(bed)],
 	'the evening wave arrives once the lunch wave is done');
 

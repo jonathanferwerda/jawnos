@@ -522,6 +522,9 @@ sub action_41751 {
 		self_test => &subs::clothesline_self_test(14),
 		week => &subs::clothesline_anticipatory_week(),
 		apps => &subs::clothesline_anticipatory_apps(),
+		report => &subs::evaluation_report_for('__clothesline'),
+		cadence => &subs::evaluation_cadence('__clothesline'),
+		proposal => &subs::clothesline_proposal_get(),
 	);
 	$c->render(json => { html => $html });
 }
@@ -531,9 +534,23 @@ sub action_41751 {
 # (a null day returns it to the learned routine). The rail is re-hung at once.
 sub action_41752 {
 	my $c = shift;
+	# The pending suggestion is applied or dismissed from the same dialog, before
+	# the switches are read; applying re-hangs the line in the domain helper.
+	my $action = $c->param('action') // '';
+	if ($action eq 'apply' || $action eq 'dismiss') {
+		my $ok = ($action eq 'apply') ? &subs::clothesline_proposal_apply() : &subs::clothesline_proposal_dismiss();
+		return $c->render(json => { ok => ($ok ? 1 : 0) });
+	}
 	my $value = $c->param('value') // '';
 	my $payload = eval { decode_json $value } || {};
 	my $ok = &subs::clothesline_anticipatory_save($payload);
+	# The frequency the evaluation agent reviews the line is the same cadence the
+	# Intelligence app edits; saving it beside the switches keeps the setting and
+	# its schedule from drifting apart.
+	my $cadence = $c->param('cadence');
+	if (defined $cadence && length $cadence) {
+		eval { &subs::evaluation_cadence_apply('__clothesline', $cadence) };
+	}
 	&subs::hang_to_dry();
 	$c->render(json => { ok => ($ok ? 1 : 0) });
 }

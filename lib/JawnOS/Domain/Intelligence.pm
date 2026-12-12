@@ -287,7 +287,7 @@ sub intelligence_evaluations {
 		. "(setting like 'evaluation%' or setting like 'nightly_evaluation%')"
 		. " and app is not null and app != '' and app != 'global'"
 	);
-	my %scope = ( '__president' => 1 );
+	my %scope = ( '__president' => 1, '__clothesline' => 1 );
 	foreach my $r ( @{$setting_rows} ) {
 		my $app = $r->{'app'};
 		$scope{$app} = 1 if defined $app && length $app;
@@ -390,8 +390,8 @@ sub intelligence_evaluations {
 
 		push @out, {
 			scope          => $app,
-			label          => ($app eq '__president') ? 'Whole house' : $app,
-			sort_name      => ($app eq '__president') ? '' : lc(&subs::format_name($app)),
+			label          => ($app eq '__president') ? 'Whole house' : ($app eq '__clothesline' ? 'The clothesline' : $app),
+			sort_name      => ($app eq '__president' || $app eq '__clothesline') ? '' : lc(&subs::format_name($app)),
 			cadence        => $cadence,
 			days           => \@day_list,
 			days_all       => $days_all,

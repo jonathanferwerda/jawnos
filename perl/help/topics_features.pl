@@ -212,7 +212,7 @@ $topic{'start_menu'} = {
 	};
 $topic{'clothesline'} = {
 		title => 'The clothesline', category => 'features', app => 'clothesline',
-		controls => [ 'Say when this routine hangs, and the Guide will read it', 'Choose the budgets this hang may show', 'Choose whether this hang joins the anticipatory head' ],
+		controls => [ 'Say when this routine hangs, and the Guide will read it', 'Choose the budgets this hang may show', 'Choose whether this hang joins the anticipatory head', 'Choose how often the evaluation agent reviews the shape of the day', 'Let the agent apply its suggestion automatically' ],
 		verified => '2026-12-11',
 		summary => 'A rail that leads with the routine\'s next steps, then the rest of the hour.',
 		body => [
@@ -231,7 +231,8 @@ $topic{'clothesline'} = {
 			'Under the time slots the editor draws today\'s window flow: a bar for each window you opened, a row to an app, running across the day on the house clock, and a window still open is drawn darker than one you closed. It is built from the window events the desk records, so it shows the shape of the day you actually had rather than the one the line expected. A day with no windows to show leaves the strip away. The same flow is drawn as a quiet band along the foot of the rail itself, a mark for each window in its app\'s colour, so the shape of the day is there while you work: a few pixels are enough, and a rail too short to leave a clean margin leaves the band out.',
 			'The rail can be switched off altogether: the Show clothesline tick beside the time machine (the walkman\'s Configure) hides it and gives its band back to the view, and ticking it again hangs it at its configured height. Each app\'s own hang is still set from its Clothesline button in Configure -> App.',
 			'Each routine hangs as a pill in the material picked under Misc → Texture — plain (the original solid tile with its name printed plainly), round (a solid rounded pill), soft, glass, paper, fabric, wood or metal — sized to its own name, with the full name set in the Misc → Font face and printed in black or white (tinted with the app\'s colour) so it reads on the pane.',
-			'A textured pill goes down when you press it: its lit top edge becomes an inset shade for a moment, so the tile reads pressed-in rather than sticking up. Plain, round and classic settle the same quiet pixel and inset shade as every button now, without the canvas material.'
+			'A textured pill goes down when you press it: its lit top edge becomes an inset shade for a moment, so the tile reads pressed-in rather than sticking up. Plain, round and classic settle the same quiet pixel and inset shade as every button now, without the canvas material.',
+			'The Evaluation section asks the evaluation agent to review the shape of the day: choose Off, Daily, Weekly or Monthly. A review names any wave that arrived early or out of order, the pill and the gap behind it, and it waits under the select. When the shape needs a change, the agent also proposes a day or two - the full list of pills in their routines - and the dialog shows it with Apply and Dismiss; a day you curated yourself is never overwritten. The automatic option turns that proposal into the line on the next review without asking. The same frequency is the row named The clothesline in Intelligence -> Evaluations, and either control writes the one setting.'
 		],
 		related => [ 'appointments', 'tasks' ]
 	};

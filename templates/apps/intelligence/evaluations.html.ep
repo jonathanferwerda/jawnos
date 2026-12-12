@@ -29,7 +29,7 @@
 						<td data-sort="<%= lc($row->{'scope'} eq '__president' ? &subs::ui('Whole house') : &subs::format_name($row->{'scope'})) %>"><%= $scope_label->($row->{'scope'}) %></td>
 						<td data-sort="<%= lc($row->{'cadence'} eq 'each_run' ? &subs::ui('Each run') : ($cadence_label->{$row->{'cadence'}} || $row->{'cadence'})) %>">
 							<select class="intelligence_cadence" data-scope="<%= $row->{'scope'} %>" hint="<%= &subs::ui('How often this evaluation runs on its own') %>">
-								<% foreach my $c ( qw/off hourly daily weekly monthly yearly each_run/ ) { %>
+								<% foreach my $c ( @{ $row->{'scope'} eq '__clothesline' ? [qw/off hourly daily weekly monthly yearly/] : [qw/off hourly daily weekly monthly yearly each_run/] } ) { %>
 									<option value="<%= $c %>" <% if ($row->{'cadence'} eq $c) { %>selected<% } %>><%= $c eq 'each_run' ? &subs::ui('Each run') : ($cadence_label->{$c} || $c) %></option>
 								<% } %>
 							</select>

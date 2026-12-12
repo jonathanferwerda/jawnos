@@ -1,3 +1,37 @@
+<h3><%= &subs::ui('Evaluation') %></h3>
+<label class="clothes_anticipatory_toggle"><%= &subs::ui('Review the shape of the day') %>
+	<select id="clothes_eval_cadence" hint="<%= &subs::ui('How often the evaluation agent reviews the line and the shape of the day') %>">
+		<% foreach my $c ( [ 'off', 'Off' ], [ 'daily', 'Daily' ], [ 'weekly', 'Weekly' ], [ 'monthly', 'Monthly' ] ) { %>
+		<option value="<%= $c->[0] %>"<% if (($cadence || 'off') eq $c->[0]) { %> selected<% } %>><%= &subs::ui($c->[1]) %></option>
+		<% } %>
+	</select>
+</label>
+<label class="clothes_anticipatory_toggle"><input type="checkbox" id="clothes_eval_auto"<% if ($settings->{'evaluation_auto'}) { %> checked<% } %>> <%= &subs::ui("Let the agent apply its suggestion automatically") %></label>
+<% my $rep = ref $report eq 'HASH' ? $report : {}; %>
+<% my $pieces = &subs::evaluation_report_pieces($rep); %>
+<% if (($pieces->{'headline'} || '') =~ /\S/) { %>
+<div class="clothes_eval_report">
+	<b class="clothes_eval_headline"><%= $pieces->{'headline'} %></b>
+	<div class="clothes_eval_body"><% foreach my $chunk (@{ $pieces->{'chunks'} || [] }) { %><%= $chunk->{'text'} %><% } %></div>
+	<% if ($rep->{'model'} && defined $rep->{'timestamp'}) { %><p class="cfg-note"><%= $rep->{'model'} %><% if ($rep->{'machine'}) { %> on <%= $rep->{'machine'} %><% } %> &middot; <%= &subs::clock_zone_text($rep->{'timestamp'}, &subs::clock_zone_house()) %></p><% } %>
+</div>
+<% } else { %>
+<p class="cfg-note"><%= &subs::ui('The evaluation agent has not reviewed the line yet.') %></p>
+<% } %>
+<% my $prop = ref $proposal eq 'HASH' ? $proposal : {}; %>
+<% if (ref $prop->{'days'} eq 'HASH' && scalar keys %{ $prop->{'days'} }) { %>
+<div class="clothes_proposal">
+	<b class="clothes_eval_headline"><%= &subs::ui('The evaluation agent suggests a change') %></b>
+	<% if ($prop->{'note'}) { %><p class="cfg-note"><%= $prop->{'note'} %></p><% } %>
+	<% foreach my $key (sort keys %{ $prop->{'days'} }) { %>
+	<div class="clothes_proposal_day"><%= $key %>: <%= join(', ', map { &subs::format_name($_) } @{ $prop->{'days'}{$key}{'apps'} || [] }) %></div>
+	<% } %>
+	<div class="clothes_settings_actions">
+		<button type="button" class="clothes_proposal_apply"><%= &subs::ui('Apply') %></button>
+		<button type="button" class="clothes_proposal_dismiss"><%= &subs::ui('Dismiss') %></button>
+	</div>
+</div>
+<% } %>
 <h3><%= &subs::ui('Anticipatory clotheslines') %></h3>
 <label class="clothes_anticipatory_toggle"><input type="checkbox" id="clothes_anticipatory_on" data-reading="clothesline.anticipatory.on"<% if ($settings->{'on'}) { %> checked<% } %>> <%= &subs::ui('Show the anticipatory head') %></label>
 <label class="clothes_anticipatory_toggle"><input type="checkbox" id="clothes_anticipatory_next" data-reading="clothesline.anticipatory.next_wave"<% if ($settings->{'next_wave'}) { %> checked<% } %>> <%= &subs::ui("Include the next routine's pills") %></label>
@@ -113,6 +147,11 @@
 
 <style>
 	.clothes_anticipatory_toggle { display:block; margin:4px 0; cursor:var(--jawnos-cursor-pointer, pointer); }
+	.clothes_eval_report { border:1px solid var(--line); border-radius:8px; padding:6px 8px; margin:6px 0; }
+	.clothes_eval_headline { display:block; }
+	.clothes_eval_body { white-space:pre-wrap; margin-top:4px; font-size:13px; }
+	.clothes_proposal { border:1px solid var(--accent); border-radius:8px; padding:6px 8px; margin:6px 0; }
+	.clothes_proposal_day { font-size:13px; padding:2px 0; }
 	.clothes_selftest_verdict { margin:4px 0; }
 	.clothes_selftest_table { border-collapse:collapse; margin:4px 0 2px; }
 	.clothes_selftest_table th, .clothes_selftest_table td { padding:2px 12px 2px 0; text-align:left; }

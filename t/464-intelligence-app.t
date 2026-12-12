@@ -174,10 +174,10 @@ subs::preload($_) for qw(
 
 	my $rows = &subs::intelligence_evaluations();
 	my %by = map { $_->{'scope'} => $_ } @{$rows};
-	ok($by{'__president'} && $by{'mail'} && $by{'notes'}, 'every settings scope and the house is enumerated');
+	ok($by{'__president'} && $by{'__clothesline'} && $by{'mail'} && $by{'notes'}, 'every settings scope, the house and the rail are enumerated');
 	is($rows->[0]->{'scope'}, '__president', 'the whole house is the first row');
 	my @app_scopes = map { $_->{'scope'} } grep { $_->{'scope'} ne '__president' } @{$rows};
-	is_deeply(\@app_scopes, [ 'mail', 'notes' ], 'the app scopes are alphabetical');
+	is_deeply(\@app_scopes, [ '__clothesline', 'mail', 'notes' ], 'the rail then the app scopes alphabetically');
 	is($by{'mail'}->{'cadence'}, 'daily', 'the cadence is read per scope');
 	is_deeply($by{'mail'}->{'days'}, [ 1, 3 ], 'the daily weekdays are carried');
 	is($by{'mail'}->{'tokens_30d'}, 3000, 'the scope token split comes from the eval ledger');
@@ -189,6 +189,8 @@ subs::preload($_) for qw(
 	is($by{'mail'}->{'state'}, 'active', 'a recent daily run is Active');
 	is($by{'__president'}->{'state'}, 'on_demand', 'each_run is On demand');
 	is($by{'notes'}->{'state'}, 'idle', 'an off scope with no run is Idle');
+	is($by{'__clothesline'}->{'label'}, 'The clothesline', 'the rail is named for a person');
+	is($by{'__clothesline'}->{'state'}, 'idle', 'an off rail review is Idle');
 }
 # ------------------------------------------------------- spreading the schedules
 {
