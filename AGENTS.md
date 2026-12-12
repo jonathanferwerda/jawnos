@@ -39,8 +39,7 @@ or `--schema=<table>` gives every column, its type, the indexes and the apps tha
 - `perl scripts/code_index.pl --query "<words>"` — rank source symbols by meaning with the local
 code index (`granite-embedding:278m`), printing `path:start-end kind name`; use it when you cannot
 name the symbol. `--report` shows the chunk count, model and indexed commit. The index rebuilds
-itself after a landing; the Coding agent's `semantic` tool (Plat → QA) is the same index and is on
-by default.
+itself after a landing; the Coding agent's `semantic` tool (Plat → QA) reads the same index.
 - **`grep` is for what the indexes cannot know**: free text, a string literal, a comment, a value that
   is not a name. Everything else has a faster, correct answer above. If the locator is not helpful for
   something you needed, make it better in the same change — every agent reads it, so keep its
