@@ -1133,6 +1133,32 @@ sub _memory_recent_lines {
 	return @lines;
 }
 
+# The bounded question and answer one recalled turn contributes, clipped exactly
+# as the RECALLED block clips them. Both the block's lines and the opt-in
+# semantic re-rank read this, so a re-rank embeds the words the block shows and
+# the two can never drift apart.
+sub _memory_recall_parts {
+	my ($r) = @_;
+	return ('', '') unless ref $r eq 'HASH';
+	return (
+		_memory_text($r->{'question'}, 240),
+		_memory_text($r->{'answer'}, 320),
+	);
+}
+
+# The text a recalled turn would show in the RECALLED block, as one string for
+# the semantic re-rank: the same bounded USER and ANSWERED lines, without the
+# turn/time prefix (that is metadata, not meaning). A row with neither part is
+# empty, and the caller keeps its lexical order rather than embedding nothing.
+sub memory_recall_candidate_text {
+	my ($row) = @_;
+	my ($q, $a) = _memory_recall_parts($row);
+	my @parts;
+	push @parts, 'USER: ' . $q if length $q;
+	push @parts, 'ANSWERED: ' . $a if length $a;
+	return join "\n", @parts;
+}
+
 sub memory_recall_lines {
 	my ($recalled, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -1144,8 +1170,7 @@ sub memory_recall_lines {
 		my $ago = (defined $r->{'ago'} && length $r->{'ago'})
 			? $r->{'ago'} : _memory_ago($r->{'timestamp'}, $now);
 		my $where = join ', ', grep { length } ($turn ? "turn $turn" : (), $ago ? $ago : ());
-		my $q = _memory_text($r->{'question'}, 240);
-		my $a = _memory_text($r->{'answer'}, 320);
+		my ($q, $a) = _memory_recall_parts($r);
 		push @out, ($where ? "[$where] " : '') . 'USER: ' . $q if length $q;
 		push @out, ($where ? "[$where] " : '') . 'ANSWERED: ' . $a if length $a;
 	}

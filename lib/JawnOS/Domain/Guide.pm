@@ -2324,12 +2324,55 @@ sub guide_memory_recall {
 		} @cand;
 	}
 	return [] unless @cand;
-	return &subs::memory_rank(\@cand, $query, {
+	my $ranked = &subs::memory_rank(\@cand, $query, {
 		now => $opts->{'now'} || &subs::rightNow(),
 		limit => $opts->{'limit'} || 5,
 		cap => $opts->{'cap'},
 		include_unscored => (defined $from ? 1 : 0),
 	});
+	return $ranked unless ref $ranked eq 'ARRAY' && @$ranked > 1;
+	# Opt-in semantic re-rank, the same switch and helper the lessons block uses.
+	# The lexical order above is already bounded; a configured embedder only
+	# reorders those few rows by meaning, so a paraphrase can reach the earlier
+	# answer it means. Off by default, and every failure - no embedder, a slow
+	# provider, a bad vector - keeps the lexical order exactly.
+	my $semantic_setting = eval {
+		&subs::setting_grabber({ app => '__president', setting => 'guide_semantic_recall' })
+	};
+	return $ranked unless defined $semantic_setting
+		&& $semantic_setting =~ /^(?:1|on|yes|true|enabled)$/i;
+	my $question = defined $text ? "$text" : '';
+	return $ranked unless length $question;
+	# Embed exactly what the RECALLED block would show, never the archive: the
+	# candidate text is the same bounded USER/ANSWERED line the block prints.
+	my @candidates;
+	foreach my $row (@$ranked) {
+		my $candidate = &subs::memory_recall_candidate_text($row);
+		# A turn with neither question nor answer prints no line at all, so a
+		# re-rank has nothing to rank it by; keep the lexical order instead of
+		# embedding an empty text.
+		return $ranked unless length $candidate;
+		push @candidates, { row => $row, text => $candidate };
+	}
+	return $ranked if @candidates < 2;
+	my $rerank = eval {
+		&subs::semantic_rerank_rows($question, \@candidates, {
+			embedder => $opts->{'embedder'},
+			model => $opts->{'semantic_model'},
+			# A turn may not wait on a cold model: the lexical recall is already
+			# in hand, so the call gets the same short leash as the lessons
+			# re-rank.
+			connect_timeout => 2,
+			request_timeout => 4,
+			limit => scalar @candidates,
+		});
+	};
+	if (ref $rerank eq 'HASH' && $rerank->{'ok'}
+		&& ref $rerank->{'rows'} eq 'ARRAY'
+		&& @{ $rerank->{'rows'} } == @candidates) {
+		$ranked = [ map { $_->{'row'} } @{ $rerank->{'rows'} } ];
+	}
+	return $ranked;
 }
 
 # The browser executor reports what the write it ran made. Refine the focus's

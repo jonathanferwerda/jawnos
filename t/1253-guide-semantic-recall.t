@@ -202,7 +202,7 @@ subs::setting_deleter({ app => '__president', setting => 'guide_semantic_recall'
 	like($js, qr/setting:\s*'guide_semantic_recall'/,
 		'the panel script writes the guide_semantic_recall setting');
 	my $help = read_file(root() . '/perl/help/topics_configure.pl');
-	like($help, qr/Re-rank lessons by meaning is off by default/,
+	like($help, qr/Re-rank earlier answers by meaning is off by default/,
 		'and the Configure topic names the switch');
 }
 
