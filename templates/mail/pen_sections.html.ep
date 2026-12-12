@@ -18,16 +18,31 @@
 %# Only the conversation being edited draws its editor; the rest are compact
 %# picker rows, which keeps the window's render (and every save that re-renders
 %# it) in proportion to the room in front of the person.
-% my (%pgroups, @porder);
+% my (%pgroups, @porder, %model_label);
 % foreach my $cm ( @{$chatbot_models || []} ) {
 %     my $mid = $cm->{'model'} // '';
 %     next unless length $mid;
 %     my $g = $cm->{'group'} || '';
 %     push @porder, $g unless exists $pgroups{$g};
 %     push @{$pgroups{$g}}, $cm;
+%     $model_label{$mid} ||= $cm->{'short'} || $cm->{'name'} || $mid;
 % }
 % my $editing_uuid = $settings->{'chatbot_conversation'} || '';
 % $editing_uuid = $new_uuid unless length($editing_uuid) && $conversations->{$editing_uuid};
+<%# One catalogue for the editor's model pickers (the room model and every
+    character/custom row). Each select carries only its own current choice and
+    names this list; the picker reads the provider optgroups here, so the
+    catalogue is not repeated once per select. It is hidden and never a form
+    value. %>
+<select class="pen_model_catalogue" style="display:none;" aria-hidden="true" tabindex="-1">
+	<% foreach my $g ( @porder ) { %>
+	<optgroup label="<%= length($g) ? $g : 'Models' %>">
+		<% foreach my $cm ( @{$pgroups{$g} || []} ) { my $mid = $cm->{'model'} // ''; next unless length $mid; %>
+		<option value="<%= $mid %>"><%= $cm->{'short'} || $cm->{'name'} || $mid %><% if ($cm->{'trial'}) { %> · <%= &subs::ui('free trial') %><% } %></option>
+		<% } %>
+	</optgroup>
+	<% } %>
+</select>
 <% foreach my $uuid ( sort { $conversations->{$a}{'chatbot_conversation_name'} cmp $conversations->{$b}{'chatbot_conversation_name'} } keys %{$conversations} ) { %>
 	% next unless $conversations->{$uuid};
 	% my $con = $conversations->{$uuid};
@@ -43,14 +58,10 @@
 			<img src="<%= &subs::icon_for('/icons/trash.png') %>" hint="Delete" class="chatbot_conversation_delete little_thumb hover" style="vertical-align:bottom;">
 		<% } %>
 		<% if ($editing) { %>
-	    <select class="pen_settings jawnos_model_select" setting="chatbot_model" value="<%= $con->{'chatbot_model'} // '' %>">
+	    <select class="pen_settings jawnos_model_select" setting="chatbot_model" value="<%= $con->{'chatbot_model'} // '' %>" data-model-catalogue="pen">
 	      <option value="" <% if (!length($con->{'chatbot_model'} // '')) { %>selected<% } %>>— none —</option>
-	      <% foreach my $g ( @porder ) { %>
-	        <optgroup label="<%= length($g) ? $g : 'Models' %>">
-	          <% foreach my $cm ( @{$pgroups{$g}} ) { my $mid = $cm->{'model'} // ''; next unless length $mid; %>
-	            <option value="<%= $mid %>" <% if (($con->{'chatbot_model'} // '') eq $mid) { %>selected<% } %>><%= $cm->{'short'} || $cm->{'name'} || $mid %><% if ($cm->{'trial'}) { %> · <%= &subs::ui('free trial') %><% } %></option>
-	          <% } %>
-	        </optgroup>
+	      <% my $cur_model = $con->{'chatbot_model'} // ''; if (length $cur_model) { %>
+	      <option value="<%= $cur_model %>" data-model-current="1" selected="selected"><%= $model_label{$cur_model} || $cur_model %></option>
 	      <% } %>
 	    </select>
 		<br>
@@ -134,15 +145,8 @@
 				<thead><tr>
 					<th><input type="checkbox" class="pen_cast_all_in" title="<%= &subs::ui('Everyone in') %>"></th>
 					<th class="pen_cast_h_name"><%= &subs::ui('Character') %></th>
-					<th><select class="pen_cast_model_all" title="<%= &subs::ui('Apply this model to every character (empty follows the room model)') %>">
+					<th><select class="pen_cast_model_all" title="<%= &subs::ui('Apply this model to every character (empty follows the room model)') %>" data-model-catalogue="pen">
 						<option value="">— <%= &subs::ui('All: room model') %> —</option>
-						<% foreach my $g3 ( @porder ) { %>
-						<optgroup label="<%= length($g3) ? $g3 : 'Models' %>">
-							<% foreach my $cm3 ( @{$pgroups{$g3} || []} ) { my $mid3 = $cm3->{'model'} // ''; next unless length $mid3; %>
-							<option value="<%= $mid3 %>"><%= $cm3->{'short'} || $cm3->{'name'} || $mid3 %></option>
-							<% } %>
-						</optgroup>
-						<% } %>
 					</select></th>
 					<th><label><input type="checkbox" class="pen_cast_all_media" kind="image" title="<%= &subs::ui('All can make images') %>"> <%= &subs::ui('Image') %></label></th>
 					<th><label><input type="checkbox" class="pen_cast_all_media" kind="audio" title="<%= &subs::ui('All can make audio') %>"> <%= &subs::ui('Audio') %></label></th>
@@ -162,14 +166,10 @@
 				<tr class="pen_participant_row">
 					<td><input type="checkbox" class="pen_participant" character="<%= $cid %>" <% if ($part) { %>checked="checked"<% } %>></td>
 					<td class="pen_cast_name"><%= &subs::format_name($who->{'name'} || $cid) %></td>
-					<td><select class="pen_participant_model jawnos_model_select" character="<%= $cid %>" title="<%= &subs::ui('Model for this character (empty follows the room model)') %>">
+					<td><select class="pen_participant_model jawnos_model_select" character="<%= $cid %>" title="<%= &subs::ui('Model for this character (empty follows the room model)') %>" data-model-catalogue="pen">
 						<option value="" <% if (!length($cfg->{'model'} // '')) { %>selected<% } %>>— <%= &subs::ui('room model') %> —</option>
-						<% foreach my $g2 ( @porder ) { %>
-						<optgroup label="<%= length($g2) ? $g2 : 'Models' %>">
-							<% foreach my $cm2 ( @{$pgroups{$g2} || []} ) { my $mid2 = $cm2->{'model'} // ''; next unless length $mid2; %>
-							<option value="<%= $mid2 %>" <% if ((($cfg->{'model'} // '') eq $mid2)) { %>selected<% } %>><%= $cm2->{'short'} || $cm2->{'name'} || $mid2 %></option>
-							<% } %>
-						</optgroup>
+						<% my $cur_model = $cfg->{'model'} // ''; if (length $cur_model) { %>
+						<option value="<%= $cur_model %>" data-model-current="1" selected="selected"><%= $model_label{$cur_model} || $cur_model %></option>
 						<% } %>
 					</select></td>
 					<% foreach my $kind (qw(image audio video)) { %>
@@ -188,14 +188,10 @@
 				<tr class="pen_custom_row">
 					<td><input type="checkbox" class="pen_custom_on" <% if ($custom) { %>checked="checked"<% } %>></td>
 					<td class="pen_cast_name"><input class="pen_custom_name" style="width:92%;" data-pen-custom-name="<%= ref $custom eq 'HASH' ? &subs::format_name($custom->{'name'}) : '' %>" value="<%= ref $custom eq 'HASH' ? &subs::format_name($custom->{'name'}) : '' %>" placeholder="<%= &subs::ui('Custom name') %>"></td>
-					<td><select class="pen_custom_model jawnos_model_select" title="<%= &subs::ui('Model for this participant (empty follows the room model)') %>">
+					<td><select class="pen_custom_model jawnos_model_select" title="<%= &subs::ui('Model for this participant (empty follows the room model)') %>" data-model-catalogue="pen">
 						<option value="" <% if (!length($custom->{'model'} // '')) { %>selected<% } %>>— <%= &subs::ui('room model') %> —</option>
-						<% foreach my $g4 ( @porder ) { %>
-						<optgroup label="<%= length($g4) ? $g4 : 'Models' %>">
-							<% foreach my $cm4 ( @{$pgroups{$g4} || []} ) { my $mid4 = $cm4->{'model'} // ''; next unless length $mid4; %>
-							<option value="<%= $mid4 %>" <% if ((($custom->{'model'} // '') eq $mid4)) { %>selected<% } %>><%= $cm4->{'short'} || $cm4->{'name'} || $mid4 %></option>
-							<% } %>
-						</optgroup>
+						<% my $cur_model = $custom->{'model'} // ''; if (length $cur_model) { %>
+						<option value="<%= $cur_model %>" data-model-current="1" selected="selected"><%= $model_label{$cur_model} || $cur_model %></option>
 						<% } %>
 					</select></td>
 					<% foreach my $kind (qw(image audio video)) { %>

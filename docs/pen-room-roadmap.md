@@ -126,8 +126,9 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       where no list means every kind. The merge holds a per-machine lock
       across its read and write, so two windows saving at the same moment
       cannot drop each other's field. Only the conversation being edited
-      draws its full roster; the rest are compact picker rows, so a Pen
-      window with several rooms does not render every room's catalogue.
+      draws its full roster; the rest are compact picker rows, and the
+      selected room's model pickers share one hidden catalogue, so a Pen
+      window renders the model list once instead of once per picker.
 
 ## Phase 4 — read-only senses
 

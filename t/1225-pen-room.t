@@ -686,12 +686,18 @@ my $room = $conversations->{'room-a'};
 	my $controls_at = index($sections, 'class="pen_room_controls"');
 	ok($editing_at >= 0 && $controls_at > $editing_at,
 		'only the conversation being edited draws its model and room editor, not every room in the list');
-	my $pgroups_at = index($sections, 'my (%pgroups, @porder)');
+	my $pgroups_at = index($sections, 'my (%pgroups');
 	my $conversation_loop_at = index($sections, 'foreach my $uuid');
 	ok($pgroups_at >= 0 && $pgroups_at < $conversation_loop_at,
 		'and the model catalogue is grouped once, not once per conversation');
 	like($sections, qr/pen_cast_all_media/, 'with header select-alls per media column');
 	like($sections, qr/pen_cast_model_all/, 'and a room-model picker applied to every character');
+	like($sections, qr/class="pen_model_catalogue"/, 'one hidden catalogue feeds the room editor pickers');
+	like($sections, qr/data-model-catalogue="pen"/, 'and each model select names it instead of carrying the list');
+	like(read_file("$root/public/js/manager/model_picker.js"), qr/jawnosModelSelectSet/,
+		'the picker can set a catalogue select value the savers read');
+	like(read_file("$root/public/js/manager/pen.js"), qr/jawnosModelSelectSet/,
+		'and the room-model select-all sets it on every row');
 	like($sections, qr/pen_cast_all_in/, 'and an everyone-in toggle');
 	like($sections, qr/pen_custom_row/, 'plus custom participant rows');
 	like($sections, qr/pen_rounds/, 'rounds and chair controls');

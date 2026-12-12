@@ -93,8 +93,10 @@ my $six = render_sidebar(conversations(6));
 my $one_options = () = $one =~ /<option/g;
 my $six_options = () = $six =~ /<option/g;
 is($six_options, $one_options, 'six conversations cost the same model options as one');
-cmp_ok($six_options, '<', 600, 'and the catalogue is not repeated for every room');
+cmp_ok($six_options, '<', 120, 'the pickers carry only their own choice, not the whole list');
 
+is(scalar(() = $six =~ /class="pen_model_catalogue"/g), 1, 'one shared catalogue is rendered for the room editor');
+like($six, qr/data-model-catalogue="pen"/, 'and every model picker names it');
 is(scalar(() = $six =~ /class="pen_cast_table"/g), 1, 'one roster table is drawn');
 is(scalar(() = $six =~ /class="pen_room_controls"/g), 1, 'one room editor is drawn');
 is(scalar(() = $six =~ /class="chatbot_configure/g), 7, 'while every conversation still gets its picker row (plus the new one)');

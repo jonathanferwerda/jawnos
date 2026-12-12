@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5536 - Pen: one hidden model catalogue feeds the room editor, not one per picker
 - v0.1.5535 - timeline: fill a plated icon's dot and fit a bare glyph
 - v0.1.5534 - count proven Guide reads and prototype a router fine-tune
 - v0.1.5532 - Pen: only the room being edited draws its roster, and its saves merge atomically

@@ -52,20 +52,82 @@
 		else { panel.style.top = Math.max(margin, Math.min(below, vh - ph - margin)) + 'px'; }
 	}
 
+	// A select may name a shared catalogue instead of carrying every model
+	// itself. The Pen sidebar draws one hidden list for the room editor's
+	// model pickers (the room model and every character/custom row), so a
+	// window does not embed the whole catalogue once per select. Finding it
+	// beside the select keeps two windows' catalogues apart.
+	function catalogueFor(select) {
+		if (!select || !select.getAttribute || !select.getAttribute('data-model-catalogue')) { return null; }
+		var root = (select.closest && (select.closest('#mail_sidebar') || select.closest('.wind'))) || document;
+		return root.querySelector ? root.querySelector('select.pen_model_catalogue') : null;
+	}
+
+	function catalogueHasValue(catalogue, value) {
+		if (!catalogue) { return false; }
+		var options = catalogue.querySelectorAll('option');
+		for (var i = 0; i < options.length; i++) {
+			if (options[i].value === value) { return true; }
+		}
+		return false;
+	}
+
+	// Put a value on a select whose options come from the shared catalogue: the
+	// native select must hold the chosen option, or `.value` (and every saver
+	// reading it) silently falls back to ''. The same call is what the Pen
+	// header's "model for every character" uses on each row.
+	function setSelectValue(select, value, label) {
+		if (!select) { return null; }
+		if (value === '') { select.value = ''; return null; }
+		var current = null;
+		for (var i = 0; i < select.options.length; i++) {
+			if (select.options[i].getAttribute('data-model-current') !== null) { current = select.options[i]; break; }
+		}
+		if (!current) {
+			for (var j = 0; j < select.options.length; j++) {
+				if (select.options[j].value === value) { select.value = value; return select.options[j]; }
+			}
+			current = document.createElement('option');
+			current.setAttribute('data-model-current', '1');
+			select.appendChild(current);
+		}
+		current.value = value;
+		current.textContent = (label == null || label === '') ? value : label;
+		select.value = value;
+		return current;
+	}
+
 	// The select's options, in provider sections. A loose option (one the server
 	// did not put in an optgroup: "none", "Default model", a kept model) leads as
-	// its own section so it is never lost.
+	// its own section so it is never lost. A catalogue-backed select leads with
+	// its own empty/current options and takes the providers from the catalogue.
 	function sectionsOf(select) {
+		var catalogue = catalogueFor(select);
 		var loose = [];
 		var sections = [];
-		Array.prototype.forEach.call(select.children, function (node) {
+		var source = catalogue || select;
+		Array.prototype.forEach.call(source.children, function (node) {
 			if (node.tagName === 'OPTGROUP') {
 				sections.push({ label: node.label || 'Models', options: Array.prototype.slice.call(node.querySelectorAll('option')) });
 			}
-			else if (node.tagName === 'OPTION') {
+			else if (node.tagName === 'OPTION' && !catalogue) {
 				loose.push(node);
 			}
 		});
+		if (catalogue) {
+			// The select carries the empty choice and, when set, its current
+			// model. The empty choice leads; a current model the catalogue does
+			// not list stays selectable in the same section.
+			Array.prototype.forEach.call(select.children, function (node) {
+				if (node.tagName !== 'OPTION') { return; }
+				if (node.getAttribute('data-model-current') === null) { loose.push(node); }
+			});
+			var current = select.options[select.selectedIndex];
+			if (current && current.getAttribute('data-model-current') !== null
+				&& !catalogueHasValue(catalogue, current.value)) {
+				loose.push(current);
+			}
+		}
 		if (loose.length) {
 			sections.unshift({ label: select.getAttribute('data-loose-label') || 'General', options: loose });
 		}
@@ -73,8 +135,9 @@
 	}
 
 	function choose(select, button, option) {
-		if (select.value !== option.value) {
-			select.value = option.value;
+		var changed = select.value !== option.value;
+		setSelectValue(select, option.value, textOf(option));
+		if (changed) {
 			select.dispatchEvent(new Event('change', { bubbles: true }));
 		}
 		sync(select, button);
@@ -230,4 +293,5 @@
 	else { boot(); }
 
 	window.jawnosModelPickerScan = scan;
+	window.jawnosModelSelectSet = setSelectValue;
 } )();

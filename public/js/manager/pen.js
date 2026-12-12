@@ -159,7 +159,16 @@ $(document).on('change', '.pen_cast_all_vision', function () {
 
 $(document).on('change', '.pen_cast_model_all', function () {
 	var value = $(this).val() || '';
-	$(this).closest('.chatbot_configure').find('.pen_participant_model, .pen_custom_model').val(value);
+	var label = $(this).find('option:selected').text() || value;
+	// Each row's select carries only its own choice; the shared catalogue is
+	// one hidden list. Adding the option here is what lets .val() (and the
+	// field-op saver that reads it) see the header's model on every row.
+	var setModel = (typeof jawnosModelSelectSet === 'function')
+		? jawnosModelSelectSet
+		: function (select, model) { $(select).val(model); };
+	$(this).closest('.chatbot_configure').find('.pen_participant_model, .pen_custom_model').each(function () {
+		setModel(this, value, label);
+	});
 	penRoomSave(this);
 });
 
