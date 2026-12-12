@@ -117,6 +117,21 @@ ok(!&subs::coding_child_allowed('agent'), 'a child may not start another child')
 	]);
 	like($combined, qr/^\[1\/2\] read a\.pl\none\n/, 'the first batch answer is labelled with its ask');
 	like($combined, qr/\[2\/2\] grep needle\ntwo/, 'the second batch answer is labelled with its ask');
+
+	like(&subs::coding_batch_bounce({ action => 'read', path => 'a.pl' }, 0, 0, 0),
+		qr/refused: that read can batch/, 'a parent single read bounces once');
+	is(&subs::coding_batch_bounce({ action => 'read', path => 'a.pl' }, 0, 1, 0), '',
+		'no second bounce in one run');
+	is(&subs::coding_batch_bounce({ action => 'read', path => 'a.pl' }, 0, 0, 1), '',
+		'no bounce once a real batch has run');
+	is(&subs::coding_batch_bounce({ action => 'patch', path => 'a.pl' }, 0, 0, 0), '',
+		'a write verb never bounces');
+	is(&subs::coding_batch_bounce({ actions => [ { action => 'read', path => 'a.pl' } ] }, 0, 0, 0), '',
+		'a batch itself never bounces');
+	like(&subs::coding_batch_bounce({ action => 'list', path => 'lib' }, 1, 0, 0),
+		qr/can batch/, 'a child single list bounces');
+	is(&subs::coding_batch_bounce({ action => 'grep', pattern => 'x' }, 1, 0, 0), '',
+		'a child grep does not bounce: it cannot batch alone');
 }
 
 ok(&subs::coding_child_run_ok('perl -c perl/Manager.pl'), 'a compile check is allowed');
@@ -288,11 +303,12 @@ sub run_fake_job {
 	my ($state, $job, $calls, $executed, $snapshots, $saw_sink) = run_fake_job(sub {
 		my $n = shift;
 		return ('{"action":"agent","task":"find the cursor","scope":"read","paths":[]}', undef) if $n == 1;
-		return ('{"action":"read","path":"lib/JawnOS/Domain/Coding.pm"}', undef) if $n == 2;
-		return ('{"action":"done","text":"the cursor is in sync_cursors"}', undef) if $n == 3;
+		# The child's first single read bounces into a batch; resent alone, it runs.
+		return ('{"action":"read","path":"lib/JawnOS/Domain/Coding.pm"}', undef) if $n == 2 || $n == 3;
+		return ('{"action":"done","text":"the cursor is in sync_cursors"}', undef) if $n == 4;
 		return ('{"action":"done","text":"parent finished"}', undef);
 	});
-	is($calls, 4, 'the parent and the child each take their turns');
+	is($calls, 5, 'the parent and the child each take their turns');
 	ok($saw_sink, 'the parent passes an on_delta sink to the model');
 	is($state->{'state'}, 'finished', 'the parent run finishes');
 	is($state->{'final'}, 'parent finished', 'the parent keeps its own last word');
@@ -304,8 +320,10 @@ sub run_fake_job {
 	ok(ref $child eq 'HASH', 'the parent step carries the child record');
 	is($child->{'task'}, 'find the cursor', 'the child record keeps its task');
 	is($child->{'scope'}, 'read', 'the scope defaults to read');
-	is(scalar @{ $child->{'steps'} || [] }, 1, 'the child records the one read it did');
-	is($child->{'steps'}[0]{'action'}{'action'}, 'read', 'the child step is the read');
+	is(scalar @{ $child->{'steps'} || [] }, 2, 'the child records the bounce and the read it did');
+	is($child->{'steps'}[0]{'action'}{'action'}, 'read', 'the bounced step is the read');
+	like($child->{'steps'}[0]{'observation'}, qr/^refused: that read can batch/, 'the first single read bounces into a batch');
+	is($child->{'steps'}[1]{'action'}{'action'}, 'read', 'the resent read is the step that ran');
 	is($child->{'final'}, 'the cursor is in sync_cursors', 'the child final reaches the record');
 	is_deeply($executed, [ 'read', 'done' ], 'the parent never sends agent to the toolset');
 	ok($job->{'done'} && !$job->{'error'}, 'the Minion job is finished');

@@ -685,6 +685,27 @@ sub coding_batch_validate {
 	return ($list, undef);
 }
 
+# Whether a single batchable read is bounced back once, unexecuted, so the
+# model resends it inside an actions-batch. Prompting alone did not take:
+# three measured probes after the batch-by-default wording (v0.1.5509,
+# v0.1.5511) ran 49 read-only steps and not one batch - the first single
+# action sets the precedent the whole history then copies. One bounce per
+# run, and none once a real batch (>= 2 items) has run: a genuinely lone
+# read resends alone and executes, so dependent reads after the first cost
+# nothing extra. $bounced/$batched are the loop's flags; '' means run it.
+sub coding_batch_bounce {
+	my ($action, $child, $bounced, $batched) = @_;
+	return '' if $bounced || $batched;
+	return '' unless ref $action eq 'HASH' && !defined $action->{'actions'};
+	my %ok = $child
+		? map { $_ => 1 } qw(list read)
+		: map { $_ => 1 } qw(list read grep git tests_for locate help semantic);
+	return '' unless $ok{ $action->{'action'} // '' };
+	return $child
+		? "refused: that read can batch. Send ONE actions-batch - {\"actions\":[{...},{...}]} with up to $coding_batch_max list/read actions for every independent read you need next, and the answers come back together labelled [1/N]. Do not spend a turn per read. If this turn truly needs only this one read, send it alone again and it will run."
+		: "refused: that read can batch. Send ONE actions-batch - {\"actions\":[{...},{...}]} with up to $coding_batch_max read-only actions (list, read, grep, git, tests_for, locate, help, semantic) for every independent read you need next, and the answers come back together labelled [1/N]. Do not spend a turn per read. If this turn truly needs only this one read, send it alone again and it will run.";
+}
+
 # One line naming what a batch item asked for, capped, for its [i/n] header.
 sub coding_batch_label {
 	my ($action) = @_;
@@ -930,6 +951,7 @@ sub coding_run_subagent {
 			. 'ALLOWED PATHS: ' . (@paths ? join(', ', map { "$_" } @paths) : '(any in the repo; read only)');
 		my @lines = ($prompt);
 		my $turns = 0;
+		my ($batch_bounced, $batch_seen) = (0, 0);
 		my $parent = $opt->{'parent_pid'} || 0;
 		while ($turns++ < $coding_child_turns) {
 			# A child outlives nothing: if the process that started it is gone,
@@ -1003,7 +1025,12 @@ sub coding_run_subagent {
 			}
 			my $obs;
 			my @batch_steps;
-			if (defined $act->{'actions'}) {
+			my $bounce = &coding_batch_bounce($act, 1, $batch_bounced, $batch_seen);
+			if (length $bounce) {
+				$batch_bounced = 1;
+				$obs = $bounce;
+			}
+			elsif (defined $act->{'actions'}) {
 				# A child's batch is the list/read pair it may already use: its
 				# six turns go further when three files arrive in one answer.
 				my ($batch_list, $batch_err) = &coding_batch_validate($act, 1);
@@ -1018,6 +1045,7 @@ sub coding_run_subagent {
 						push @batch_steps, { action => $sub, observation => &coding_step_view($sobs) };
 					}
 					$obs = &coding_batch_combine(\@items);
+					$batch_seen = 1 if @{$batch_list} >= 2;
 				}
 			}
 			elsif (($verb eq 'write' || $verb eq 'patch') && $scope eq 'write') {
@@ -2198,6 +2226,7 @@ sub coding_run_job {
 		my @steps;
 		my $master = $ENV{JAWNOS_MASTER_PID} || 0;
 		my $tries = 0;
+		my ($batch_bounced, $batch_seen) = (0, 0);
 		# The live answer is for the wait, not for the record: each turn starts
 		# it empty, the sink below rewrites `current` while the model writes, and
 		# the step that follows replaces it.
@@ -2440,12 +2469,18 @@ sub coding_run_job {
 						push @batch_steps, { action => $sub, observation => &coding_step_view($sobs) };
 					}
 					$obs = &coding_batch_combine(\@items);
+					$batch_seen = 1 if @{$batch_list} >= 2;
 				}
 			}
 			else {
+				my $bounce = &coding_batch_bounce($action, 0, $batch_bounced, $batch_seen);
+				if (length $bounce) {
+					$batch_bounced = 1;
+					$obs = $bounce;
+				}
 				# A commit that follows a review uses the same touched set: the
 				# diff a person approved is the one the commit stages.
-				if (($action->{'action'} // '') eq 'commit' && &coding_review_setting()) {
+				elsif (($action->{'action'} // '') eq 'commit' && &coding_review_setting()) {
 					my @files = &coding_review_files(\%touched);
 					my $verdict = &coding_await_commit($id, $conversation, \@files);
 					if ($verdict eq 'rejected') {
@@ -2470,7 +2505,9 @@ sub coding_run_job {
 						last;
 					}
 				}
-				$obs = &Manager::coding_execute(undef, $action, \%touched);
+				if (!length $bounce) {
+					$obs = &Manager::coding_execute(undef, $action, \%touched);
+				}
 			}
 			# One step per batch item and per child, so a batch reads as the
 			# parallel work it was; the reasoning belongs to the turn, so only
