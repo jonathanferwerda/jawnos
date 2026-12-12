@@ -59,11 +59,15 @@ my $chat_openers = () = $chat =~ /windowMaker\(response\);/g;
 is($chat_openers, 1,
 	'while the Chat start-menu opener still opens a new window (LoRa is consolidated into Chat, with no opener of its own)');
 like($pen, qr/penRoomFieldSave\(uuid, ops, el\)/,
-	'Pen roster saves send field ops from inside the window (queued through mailMaker, never a whole snapshot)');
+	'Pen roster saves send field ops from inside the window, never a whole snapshot');
 like($mailbox, qr/function penRoomFieldFlush\(key\)/,
-	'and the field-save queue sends one render at a time per window');
+	'and the field-save queue sends one flight at a time per window');
+like($mailbox, qr/function penOpsNeedRefresh\(ops\)/,
+	'it knows which fields the window itself shows');
+like($mailbox, qr/function penFieldPost\(incoming, done\)/,
+	'and saves the rest without a render');
 like($mailbox, qr/mailMaker\(incoming, appArg, elArg, finish\)/,
-	'naming the window it came from, by id, so the render lands back on it');
+	'while a visible field still refreshes the window in place, by id');
 like($windows, qr/v\.setAttribute\('timestamp', response_timestamp\)/,
 	'a window whose refresh landed takes that render\'s stamp, so an older in-flight refresh cannot overwrite it');
 

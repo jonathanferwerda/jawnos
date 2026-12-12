@@ -128,7 +128,15 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       cannot drop each other's field. Only the conversation being edited
       draws its full roster; the rest are compact picker rows, and the
       selected room's model pickers share one hidden catalogue, so a Pen
-      window renders the model list once instead of once per picker.
+      window renders the model list once instead of once per picker. The
+      window itself carries only a small shell (the roster the composer's
+      @ autocomplete reads and the active stamps the spinner reads); the
+      editor body is fetched from /manager/pen/sidebar when the Menu opens.
+      A sidebar edit that changes only what a later reply may do (a model,
+      a media kind, a character's notes, a round cap) posts to
+      /manager/pen/field without re-rendering the window; an edit to what
+      the thread or the room bar shows (the room name/topic/identity, the
+      cast, the senses, a delete) still refreshes it.
 
 ## Phase 4 — read-only senses
 

@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Sent.pm lib/JawnOS/Domain/People.pm lib/JawnOS/Domain/Crest.pm lib/JawnOS/Controller/mail_ws.pm lib/JawnOS/Manager/Part25.pm perl/jobs.pl templates/mail/pen_sections.html.ep templates/mail/message.html.ep templates/apps/pen.html.ep public/js/manager/pen.js public/js/mailbox.js public/js/manager/windows.js perl/help/topics_mail.pl
+# tests-for: lib/JawnOS/Domain/Sent.pm lib/JawnOS/Domain/People.pm lib/JawnOS/Domain/Crest.pm lib/JawnOS/Controller/mail_ws.pm lib/JawnOS/Controller/manager_misc8.pm lib/JawnOS/Routes/manager_misc8.pm lib/JawnOS/Manager/Part25.pm perl/jobs.pl templates/mail/pen_sections.html.ep templates/mail/pen_sidebar.html.ep templates/mail/message.html.ep templates/apps/pen.html.ep public/js/manager/pen.js public/js/mailbox.js public/js/manager/windows.js perl/help/topics_mail.pl
 # covers:    Pen rooms. A conversation's participants (cast characters with
 #           their own model, system notes and media kinds) normalise to one
 #           shape; @Name/@all/plain addressing schedules a bounded round; a
@@ -671,7 +671,7 @@ my $room = $conversations->{'room-a'};
 	my $mailbox_js = read_file("$root/public/js/mailbox.js");
 	like($mailbox_js, qr/function penRoomFieldSave\(uuid, ops, el, appSettings\)/,
 		'room fields ride the same queued field saves');
-	like($mailbox_js, qr/pen_room_ops: batches/, 'and the queue sends them for mail_checker to merge');
+	like($mailbox_js, qr/pen_room_ops: plain/, 'and the queue sends them for mail_checker to merge');
 	my $part25 = read_file("$root/lib/JawnOS/Manager/Part25.pm");
 	like($part25, qr/pen_room_apply_ops\(\$conversations, \$batch->\{'uuid'\}, \$batch->\{'ops'\}\)/,
 		'mail_checker merges the ops into the current setting before it renders');
@@ -703,10 +703,19 @@ my $room = $conversations->{'room-a'};
 	like($sections, qr/pen_rounds/, 'rounds and chair controls');
 	like($sections, qr/pen_schedule/, 'and the autonomous schedule');
 	like($sections, qr/pen_media_max/, 'and the room media cap');
-	like($sections, qr/pen_roster_data/, 'and feeds the @ autocomplete');
+	my $shell = read_file("$root/templates/mail/pen_sidebar.html.ep");
+	like($shell, qr/data-pen-sidebar="1"/, 'the window carries a shell for the room editor');
+	like($shell, qr/pen_roster_data/, 'with the roster the @ autocomplete reads before the Menu opens');
+	like($shell, qr/pen_active_data/, 'and the active stamps the spinner reads');
+	unlike($shell, qr/pen_cast_table|pen_model_catalogue/, 'without building the editor or its catalogue');
 
 	my $pen_js = read_file("$root/public/js/manager/pen.js");
 	like($pen_js, qr/penMentionShow/, 'the composer autocompletes @mentions');
+	like($pen_js, qr/penSidebarLoad/, 'the Menu fetches the room editor body');
+	like($pen_js, qr{/manager/pen/sidebar}, 'from its own route');
+	like($mailbox_js, qr/penOpsNeedRefresh/, 'and a save knows which fields the window shows');
+	like($mailbox_js, qr/penFieldPost/, 'posting the rest through the save-only route');
+	like($mailbox_js, qr{/manager/pen/field}, 'so a model or note does not redraw the window');
 
 	my $ws = read_file("$root/lib/JawnOS/Controller/mail_ws.pm");
 	like($ws, qr/pen_room_schedule/, 'the websocket path schedules the round');
@@ -719,6 +728,13 @@ my $room = $conversations->{'room-a'};
 	like($stop_ctl, qr{sub action_27646}, 'the Stop action exists');
 	my $routes = read_file("$root/lib/JawnOS/Routes/manager_misc8.pm");
 	like($routes, qr{/manager/pen/stop}, 'and its route is registered');
+	like($routes, qr{27647, 'get', '/manager/pen/sidebar'}, 'the room editor body has its own route');
+	like($routes, qr{27648, 'post', '/manager/pen/field'}, 'and a sidebar-only field save route');
+	like($stop_ctl, qr/sub action_27647/, 'the sidebar action exists');
+	like($stop_ctl, qr/render_to_string\(\s*template => 'mail\/pen_sections'/, 'and renders only the editor partial');
+	like($stop_ctl, qr/sub action_27648/, 'the field action exists');
+	like($part25, qr/pen_save_only/, 'mail_checker stops before it renders for a save-only field');
+	like($part25, qr/sub pen_sidebar_models/, 'and gathers the catalogue for the sidebar, not the window');
 
 	my $pen_tpl = read_file("$root/templates/apps/pen.html.ep");
 	like($pen_tpl, qr/penRoomInitialise/, 'a fresh Pen window picks up running state');

@@ -967,4 +967,33 @@ sub action_27646 {
 	$c->render(json => { ok => 1, stopped => $stamp + 0 });
 }
 
+# GET /manager/pen/sidebar
+# The room editor body, fetched the first time the Menu opens. The window
+# itself carries only the shell (roster/active data), so opening Pen does not
+# build the conversation list, the model catalogue and the cast tables.
+sub action_27647 {
+	my $c = shift;
+	return $c->render(status => 403, text => '') unless $c->session('privilege') eq 'citizen';
+	my $settings = &subs::settings_grabber({ app => 'mail' });
+	my $html = $c->render_to_string(
+		template => 'mail/pen_sections',
+		settings => $settings,
+		chatbot_models => &pen_sidebar_models(),
+	);
+	$c->render(text => $html);
+}
+
+# POST /manager/pen/field
+# A sidebar edit that does not change anything the window shows (a model, a
+# media kind, notes) saves here: mail_checker applies the settings and ops and
+# stops before it renders, so the window is not rebuilt for a field it does
+# not display.
+sub action_27648 {
+	my $c = shift;
+	return $c->render(json => { ok => 0, error => 'citizen only' }) unless $c->session('privilege') eq 'citizen';
+	$c->stash('pen_save_only' => 1);
+	&mail_checker($c);
+	$c->render(json => { ok => 1 });
+}
+
 1;

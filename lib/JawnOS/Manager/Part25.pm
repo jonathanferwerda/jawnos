@@ -90,6 +90,10 @@ sub mail_checker($c) {
 		&subs::setting_setter({ app => 'mail', setting => 'chatbot_conversations', value => encode_json($conversations) });
 		if ($pen_lock) { flock($pen_lock, LOCK_UN); close($pen_lock); }
 	}
+	# A field save that needs no window redraw sets pen_save_only: the settings
+	# and ops above are the whole job. /manager/pen/field is the only caller
+	# that asks for it, and it answers JSON rather than a window.
+	if ($c->stash('pen_save_only')) { return { ok => 1 }; }
 
 	# The Email app owns exactly one section and never shows the umbrella's
 	# conversation, its dials, its friends list or the tickets. Building all of that
@@ -175,7 +179,6 @@ sub mail_checker($c) {
 		$settings->{'subsection'} = 'dial';
 	}
 	my $last_sc;
-	my $chatbot_models;
 
 	foreach my $scons ( sort { $a->{'order'} <=> $b->{'order'} } values %{$gb::social_constructs} ) {
 		my $sc = $scons->{'name'};
@@ -387,13 +390,9 @@ sub mail_checker($c) {
 	}
 	elsif ($settings->{'subsection'} eq 'pen') {
 
-	  # Every chat-capable model from every configured provider, not just the
-	  # local Ollama and Cloudflare probes: pen_model_choices flattens the shared
-	  # catalogue (bare Ollama, @cf/..., @device/model, provider:model) to the
-	  # picker's rows. Load Domain::Sent by its mapped sibling first, since the
-	  # chooser is a plain helper beside pen_model_list rather than its own entry.
-	  &subs::preload('pen_model_list');
-	  $chatbot_models = &subs::pen_model_choices(&subs::ai_catalogue_available(&subs::ai_model_catalogue('chat')));
+	  # The window carries the thread and the sidebar shell; the room editor
+	  # (and its model catalogue) comes from /manager/pen/sidebar when the Menu
+	  # opens, so this render does not probe the providers.
 		$q = &subs::db_fresh('select * from mailbox where timestamp < ? and contact = ? and conversation_uuid = ? order by timestamp desc LIMIT 30', $timestamp, 'pen', $settings->{'chatbot_conversation'});
 		&subs::db_query('delete from mailbox where contact = ? and conversation_uuid is null', 'pen');
 		$main_title = 'Pen';
@@ -554,8 +553,7 @@ sub mail_checker($c) {
 		me => $me,
 		incoming_data => $incoming_data,
 		main_title => $main_title,
-		lorawan => $lorawan,
-		chatbot_models => $chatbot_models
+		lorawan => $lorawan
 	};
 
 	my $contents = $c->render_to_string(
@@ -563,6 +561,14 @@ sub mail_checker($c) {
 	);
 
 	return { contents => $contents, mail => $mails };
+}
+
+# The room editor's pickers, from the shared catalogue. Kept out of the
+# window render: the sidebar asks for it only when the Menu opens, so opening
+# Pen does not probe the model providers for a panel nobody has opened.
+sub pen_sidebar_models {
+	&subs::preload('pen_model_list');
+	return &subs::pen_model_choices(&subs::ai_catalogue_available(&subs::ai_model_catalogue('chat')));
 }
 
 sub travel_nearby_items {

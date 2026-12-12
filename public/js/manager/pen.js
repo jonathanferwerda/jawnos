@@ -207,7 +207,7 @@ $(document).on('click', '.pen_send_coding', function () {
 	if (!text) { return; }
 	var topic = $.trim(win.find('#pen_room_bar .pen_room_topic').first().text() || '');
 	var sense = btn.attr('data-sense') || 'sense';
-	var uuid = win.find('.chatbot_configure.selected').attr('uuid') || '';
+	var uuid = (typeof penSelectedUuid === 'function') ? penSelectedUuid(this) : (win.find('.chatbot_configure.selected').attr('uuid') || '');
 	var source = '';
 	var srcSel = mailQuery(this, '.chatbot_configure.selected select[setting="pen_coding_source"]');
 	if (srcSel.length) { source = srcSel.val() || ''; }
@@ -268,7 +268,7 @@ $(document).on('change', '.pen_sense', function () {
 // Typing @ in a Pen composer lists @all and the room's roster (the hidden
 // #pen_roster_data the sidebar render carries), filtered as you type.
 function penMentionEntries(el) {
-	var uuid = mailQuery(el, '.chatbot_configure.selected').attr('uuid') || '';
+	var uuid = (typeof penSelectedUuid === 'function') ? penSelectedUuid(el) : (mailQuery(el, '.chatbot_configure.selected').attr('uuid') || '');
 	var roster = [];
 	try { roster = (JSON.parse(mailQuery(el, '#pen_roster_data').text() || '{}') || {})[uuid] || []; } catch (e) { roster = []; }
 	var entries = [{ name: 'all' }];
@@ -408,6 +408,67 @@ function penRoomPlaceholder(root) {
 
 $(function () { penRoomPlaceholder(); });
 
+// ---- the sidebar body, fetched when the Menu first opens --------------------
+// A Pen window carries only the sidebar shell (the hidden roster the composer's
+// @ autocomplete reads and the active stamps). The conversation list, the
+// model catalogue and the cast tables come from /manager/pen/sidebar the first
+// time the sidebar is shown, so opening Pen does not build a room editor the
+// person has not asked to see.
+function penSidebarShell(el) {
+	var win = mailWindowFor(el);
+	if (!win || !win.length) { return $(); }
+	return win.find('.pen_sidebar_body[data-pen-sidebar="1"]').first();
+}
+
+function penSidebarLoad(el, shell) {
+	if (!shell || !shell.length) { return; }
+	if (shell.attr('data-loaded') === '1' || shell.attr('data-loading') === '1') { return; }
+	shell.attr('data-loading', '1');
+	$.ajax({
+		url: '/manager/pen/sidebar',
+		type: 'GET',
+		dataType: 'html',
+		data: { timestamp: Date.now() },
+		success: function (html) {
+			shell.removeAttr('data-loading').attr('data-loaded', '1');
+			shell.html(html);
+			if (typeof jawnosModelPickerScan === 'function') { jawnosModelPickerScan(shell[0]); }
+			if (typeof penRoomInitialise === 'function') { penRoomInitialise(true); }
+		},
+		error: function () {
+			shell.removeAttr('data-loading');
+			var text = 'The room editor could not load. Press Menu to try again.';
+			if (typeof jawnosT === 'function') { text = jawnosT(text); }
+			shell.html($('<div class="pen_sidebar_placeholder" style="font-size:12px;opacity:.7;padding:8px;"></div>').text(text));
+		}
+	});
+}
+
+function penSidebarReload(el) {
+	var shell = penSidebarShell(el);
+	if (!shell.length) { return; }
+	shell.removeAttr('data-loaded').removeAttr('data-loading');
+	penSidebarLoad(el, shell);
+}
+
+// The field-save queue names the window it came from, by id; a save that
+// failed puts the server's state back on screen without a window render.
+function penSidebarReloadById(key) {
+	if (!key || key === 'pen-field-save') { return; }
+	var win = document.getElementById(key);
+	if (win) { penSidebarReload(win); }
+}
+
+$(document).on('click', '#mail_hamburger', function () {
+	var shell = penSidebarShell(this);
+	if (!shell.length) { return; }
+	// The mailbox handler toggled the sidebar first (it is bound before this
+	// file); only a sidebar that is now open needs its body fetched.
+	var sidebar = shell.closest('#mail_sidebar');
+	if (!sidebar.length || !sidebar.is(':visible')) { return; }
+	penSidebarLoad(this, shell);
+});
+
 // ---- running state: spinner in the Pen list + Stop ---------------------------
 // A conversation that is still taking its turns shows a spinner on its row in
 // the Pen list and a Stop button by the composer. Sending marks it running;
@@ -416,6 +477,7 @@ $(function () { penRoomPlaceholder(); });
 // a round runs, so a freshly opened Pen window can show the same state.
 function penRoomMarkWorking(root, uuid, quietMs) {
 	if (!root || !root.length || !uuid) { return; }
+	root.data('penWorkingUuid', uuid);
 	root.find('.chatbot_configure[uuid="' + uuid + '"] .pen_spinner').css('display', 'inline-block');
 	root.find('#pen_stop_button').show();
 	var timer = root.data('penRoomTimer');
@@ -425,15 +487,16 @@ function penRoomMarkWorking(root, uuid, quietMs) {
 
 function penRoomMarkIdle(root, uuid) {
 	if (!root || !root.length) { return; }
+	root.removeData('penWorkingUuid');
 	if (uuid) { root.find('.chatbot_configure[uuid="' + uuid + '"] .pen_spinner').hide(); }
 	root.find('#pen_stop_button').hide();
 }
 
-function penRoomInitialise() {
+function penRoomInitialise(force) {
 	penRoomPlaceholder();
 	$.each(document.querySelectorAll('#pen_active_data'), function (_, div) {
 		var root = $(div).closest('.wind');
-		if (!root.length || root.data('penRoomInit')) { return; }
+		if (!root.length || (!force && root.data('penRoomInit'))) { return; }
 		root.data('penRoomInit', 1);
 		var active = {};
 		try { active = JSON.parse($(div).text() || '{}') || {}; } catch (e) { active = {}; }
@@ -447,7 +510,7 @@ function penRoomInitialise() {
 $(document).on('click', '#send_it', function () {
 	if (!penMentionIsPen(this)) { return; }
 	var root = mailRoot(this);
-	var uuid = mailQuery(this, '.chatbot_configure.selected').attr('uuid') || '';
+	var uuid = (typeof penSelectedUuid === 'function') ? penSelectedUuid(this) : (mailQuery(this, '.chatbot_configure.selected').attr('uuid') || '');
 	penRoomMarkWorking(root, uuid, 60000);
 });
 
@@ -458,9 +521,18 @@ $(document).on('input', '#message', function () {
 
 $(document).on('penRoomMessage', function (event, detail) {
 	var uuid = (detail && detail.conversation_uuid) || '';
+	if (!uuid) { return; }
+	// The sidebar row may not be loaded yet, so mark the window by the selected
+	// conversation it carries in its shell; the room's spinner appears when the
+	// Menu loads, and the composer's Stop is live either way.
+	$('.wind[app="pen"], .wind[app="mailbox"]').each(function () {
+		var win = $(this);
+		var selected = (typeof penSelectedUuid === 'function') ? penSelectedUuid(win[0]) : '';
+		if (selected === uuid) { penRoomMarkWorking(win, uuid, 4000); }
+	});
 	$.each(document.querySelectorAll('.chatbot_configure.selected'), function (_, row) {
 		var rowUuid = $(row).attr('uuid') || '';
-		if (uuid && rowUuid !== uuid) { return; }
+		if (rowUuid !== uuid) { return; }
 		var root = $(row).closest('.wind');
 		if (root.length) { penRoomMarkWorking(root, rowUuid, 4000); }
 	});
@@ -468,7 +540,7 @@ $(document).on('penRoomMessage', function (event, detail) {
 
 $(document).on('click', '#pen_stop_button', function () {
 	var root = mailRoot(this);
-	var uuid = mailQuery(this, '.chatbot_configure.selected').attr('uuid') || '';
+	var uuid = root.data('penWorkingUuid') || ((typeof penSelectedUuid === 'function') ? penSelectedUuid(this) : (mailQuery(this, '.chatbot_configure.selected').attr('uuid') || ''));
 	penRoomMarkIdle(root, uuid);
 	$.ajax({
 		url: '/manager/pen/stop',

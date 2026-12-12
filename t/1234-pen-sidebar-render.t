@@ -1,11 +1,12 @@
-# tests-for: templates/mail/pen_sections.html.ep
+# tests-for: templates/mail/pen_sections.html.ep templates/mail/pen_sidebar.html.ep
 # covers:    The Pen sidebar draws the full model/room editor only for the
 #           conversation being edited; every other conversation is a compact
-#           picker row. A window with several rooms therefore does not embed
-#           the whole model catalogue once per room, which is what made the
-#           Pen window heavy and every save that re-rendered it spike the CPU.
-#           Renders the real partial through Mojo::Template with a stub domain
-#           layer, then compares one conversation against six.
+#           picker row, and the editor's pickers share one hidden model
+#           catalogue. A window with several rooms therefore does not embed
+#           the catalogue once per room. The window itself carries only the
+#           shell (roster and active stamps); the editor body is fetched when
+#           the Menu opens. Renders both real partials through Mojo::Template
+#           with a stub domain layer.
 
 use strict;
 use warnings;
@@ -87,6 +88,18 @@ sub conversations {
 	return \%conversations;
 }
 
+sub render_shell {
+	my ($conversations) = @_;
+	my $settings = {
+		chatbot_conversation => 'conv0',
+		chatbot_conversations => encode_json($conversations),
+	};
+	my $out = Mojo::Template->new(auto_escape => 1, vars => 1, name => 'pen_sidebar')
+		->render_file("$root/templates/mail/pen_sidebar.html.ep", { settings => $settings });
+	die "pen_sidebar did not render\n" if ref $out;
+	return $out;
+}
+
 my $one = render_sidebar(conversations(1));
 my $six = render_sidebar(conversations(6));
 
@@ -101,5 +114,15 @@ is(scalar(() = $six =~ /class="pen_cast_table"/g), 1, 'one roster table is drawn
 is(scalar(() = $six =~ /class="pen_room_controls"/g), 1, 'one room editor is drawn');
 is(scalar(() = $six =~ /class="chatbot_configure/g), 7, 'while every conversation still gets its picker row (plus the new one)');
 is(scalar(() = $one =~ /class="chatbot_configure/g), 2, 'one conversation renders its row plus the new one');
+
+# The window carries only the shell until the Menu asks for the editor.
+my $shell = render_shell(conversations(6));
+unlike($shell, qr/pen_cast_table|pen_model_catalogue|chatbot_configure/,
+	'the shell carries no room editor and no model catalogue');
+like($shell, qr/data-pen-sidebar="1"/, 'it marks the body the Menu will fetch');
+like($shell, qr/id="pen_selected_data"[^>]*uuid="conv0"/, 'and the conversation the composer sends to');
+like($shell, qr/id="pen_roster_data"/, 'and keeps the roster the @ autocomplete reads');
+like($shell, qr/id="pen_active_data"/, 'and the active stamps the spinner reads');
+is(scalar(() = $shell =~ /<option/g), 0, 'with no model options at all');
 
 done_testing();

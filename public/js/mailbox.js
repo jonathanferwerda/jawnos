@@ -1075,7 +1075,7 @@ function sendIt(el) {
 	var mail_thread = st ? st.thread : (localStorage.getItem('mail_thread') || '');
 	if (section == 'pen') {
 		mail_contact = 'pen';
-		conversation_uuid = mailQuery(el, '.chatbot_configure.selected').attr('uuid');
+		conversation_uuid = penSelectedUuid(el);
 		picked = {};
 	}
 	else if (section == 'sms') {
@@ -1886,17 +1886,52 @@ $(document).on('click', '.mail_qr_generator', function() {
 });
 
 // ---- Pen room field saves -------------------------------------------------
-// A Pen edit (a cast model or media tick here, a room field below) saves
-// only the field that changed: pen_room_ops, merged server-side into the
-// current chatbot_conversations by mail_checker (subs::pen_room_apply_ops).
-// The sending window's render is never uploaded as the new whole setting,
-// so another Pen or Mailbox window holding an older render cannot revert
-// this window's change when it saves (and the reverse). Saves from one
-// window queue and coalesce: one render in flight at a time, and ops made
-// during the flight ride the next one, so rapid ticks cannot land out of
-// order on the server either. The queue is keyed by the window the edit
-// came from, whose node survives in-place re-renders.
+// A Pen edit (a cast model or media tick here, a room field below) saves only
+// the field that changed: pen_room_ops, merged server-side into the current
+// chatbot_conversations by mail_checker (subs::pen_room_apply_ops). The
+// sending window's render is never uploaded as the new whole setting, so
+// another Pen or Mailbox window holding an older render cannot revert this
+// window's change (and the reverse). Saves from one window queue and coalesce:
+// one flight at a time, and ops made during the flight ride the next one.
+//
+// Only a field the window itself shows (a room name/topic/identity, the cast
+// list, the enabled senses, a delete) asks for a render. A model, a media kind
+// or a character's notes changes only what a future reply may do, so it posts
+// /manager/pen/field and the window is left alone. The queue is keyed by the
+// window the edit came from, whose node survives in-place re-renders.
 var penFieldSaves = {};
+
+// The selected Pen conversation, from the sidebar row when it is loaded or
+// from the window's shell when the Menu has not been opened yet. The composer
+// must not depend on the lazy sidebar for the conversation it sends to.
+function penSelectedUuid(el) {
+	var picked = mailQuery(el, '.chatbot_configure.selected').attr('uuid') || '';
+	if (picked) { return picked; }
+	var shell = mailQuery(el, '#pen_selected_data');
+	return shell.attr('uuid') || shell.attr('data-uuid') || '';
+}
+
+// The ops that change what the thread or the room bar shows. Everything else
+// (models, media kinds, vision, system notes, round caps) is sidebar-only.
+function penOpsNeedRefresh(ops) {
+	if (!ops || !ops.length) { return false; }
+	for (var i = 0; i < ops.length; i++) {
+		var op = ops[i] || {};
+		var scope = op.scope || '';
+		if (scope === 'tick' || scope === 'custom_tick' || scope === 'delete_conversation') { return true; }
+		if (scope === 'custom') {
+			if ((op.field || '') === 'name') { return true; }
+			continue;
+		}
+		if (scope === 'conversation') {
+			var field = op.field || '';
+			if (field === 'chatbot_conversation_name' || field === 'chatbot_topic'
+				|| field === 'pen_identity' || field === 'pen_senses') { return true; }
+		}
+	}
+	return false;
+}
+
 function penRoomFieldSave(uuid, ops, el, appSettings) {
 	if (!uuid || !ops || !ops.length) { return; }
 	var win = mailWindowFor(el);
@@ -1904,9 +1939,19 @@ function penRoomFieldSave(uuid, ops, el, appSettings) {
 	var key = wid || 'pen-field-save';
 	var st = penFieldSaves[key] || (penFieldSaves[key] = { inflight: false, pending: [], settings: [], app: '' });
 	if (win && win.length) { st.app = win.attr('app') || st.app; }
-	st.pending.push({ uuid: uuid, ops: ops });
+	st.pending.push({ uuid: uuid, ops: ops, refresh: penOpsNeedRefresh(ops) });
 	if (appSettings && appSettings.length) { st.settings = st.settings.concat(appSettings); }
 	penRoomFieldFlush(key);
+}
+function penFieldPost(incoming, done) {
+	$.ajax({
+		url: '/manager/pen/field',
+		type: 'POST',
+		dataType: 'json',
+		data: { incoming_data: JSON.stringify(incoming) },
+		success: function () { if (typeof done === 'function') { done(true); } },
+		error: function () { if (typeof done === 'function') { done(false); } }
+	});
 }
 function penRoomFieldFlush(key) {
 	var st = penFieldSaves[key];
@@ -1916,7 +1961,13 @@ function penRoomFieldFlush(key) {
 	var token = st.token;
 	var batches = st.pending; st.pending = [];
 	var appSettings = st.settings; st.settings = [];
-	var incoming = { pen_room_ops: batches };
+	var needRender = false;
+	var plain = [];
+	for (var i = 0; i < batches.length; i++) {
+		if (batches[i].refresh) { needRender = true; }
+		plain.push({ uuid: batches[i].uuid, ops: batches[i].ops });
+	}
+	var incoming = { pen_room_ops: plain };
 	if (appSettings.length) { incoming.settings = appSettings; }
 	// Refresh the window the edit came from, by id: the element that was
 	// edited may have been replaced by the previous render.
@@ -1924,17 +1975,25 @@ function penRoomFieldFlush(key) {
 	var elArg = winEl || null;
 	var appArg = winEl ? null : (st.app || null);
 	var landed = false;
-	var finish = function () {
+	var finish = function (ok) {
 		if (landed || st.token !== token) { return; }
 		landed = true;
 		st.inflight = false;
+		if (ok === false && !needRender && typeof penSidebarReloadById === 'function') {
+			penSidebarReloadById(key);
+		}
 		penRoomFieldFlush(key);
 	};
-	mailMaker(incoming, appArg, elArg, finish);
-	// mailMaker's done rides its success handler; if anything there throws
+	if (needRender) {
+		mailMaker(incoming, appArg, elArg, finish);
+	}
+	else {
+		penFieldPost(incoming, finish);
+	}
+	// The flight's done rides its success handler; if anything there throws
 	// first, the queue would wedge with every later save stuck behind it.
 	// A render is seconds at most: if this flight is still marked current
-	// long after, release it and let the pending ops ride the next render.
+	// long after, release it and let the pending ops ride the next flight.
 	setTimeout(function () {
 		if (st.token === token && st.inflight) { finish(); }
 	}, 20000);

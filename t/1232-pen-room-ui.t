@@ -69,7 +69,7 @@ like($js, qr/mailQuery\(this, '#mail_hamburger'\)/,
 like($js, qr/function penRoomPlaceholder\(/, 'pen.js can fill the placeholder for a reused window');
 like($js, qr/Message the room/, 'carrying the room wording');
 like($js, qr/Message Pen/, 'and the solo wording');
-like($js, qr/function penRoomInitialise\(\) \{\s*penRoomPlaceholder\(\)/,
+like($js, qr/function penRoomInitialise\(force\) \{\s*penRoomPlaceholder\(\)/,
 	'initialise fills the placeholder as well as the running state');
 
 # ---------------------------------------------------------------- resident/guest fixed
@@ -77,7 +77,7 @@ unlike($tpl, qr/section="dial"/, 'the leftover disabled Dial marker is gone');
 unlike($tpl, qr/disabled>Dial</, 'and the dead Dial button with it');
 like($tpl, qr/if \(\$privilege eq 'citizen'\) \{ %>\s*<div id="mail_sidebar"/s,
 	'only a citizen gets the sidebar');
-like($tpl, qr/include 'mail\/pen_sections'/, 'and with it the room setup');
+like($tpl, qr/include 'mail\/pen_sidebar'/, 'and with it the shell the Menu fills with the room setup');
 
 # ---------------------------------------------------------------- solo path preserved
 like($tpl, qr/section="pen"/, 'the hidden Pen section marker stays');

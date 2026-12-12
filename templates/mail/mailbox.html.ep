@@ -63,7 +63,7 @@
 					<%= include 'mail/email_folder', settings => $settings %>
 				<% } %>
 			<% } elsif ($settings->{'subsection'} eq 'pen') { %>
-				<%= include 'mail/pen_sections', settings => $settings, chatbot_models => $chatbot_models %>
+				<%= include 'mail/pen_sidebar', settings => $settings %>
 			<% } %>
 		</div>
 	<% } %>

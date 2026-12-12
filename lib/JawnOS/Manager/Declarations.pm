@@ -456,6 +456,7 @@ sub email_folder_counts;
 sub mail_scope_sections;
 sub mail_text_chars;
 sub mail_checker;
+sub pen_sidebar_models;
 sub travel_nearby_items;
 sub travel_grabber;
 sub travel_map_home_plate;
