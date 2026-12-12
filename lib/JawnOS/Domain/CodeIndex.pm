@@ -769,6 +769,37 @@ sub code_index_query {
 	return { ok => 1, model => $model, dim => scalar @query, matches => \@scored };
 }
 
+# Exact-name lookup over the chunk index, for read-by-symbol: every chunk
+# whose symbol is exactly $opts->{name} (and whose path is $opts->{path} when
+# given), best path order, capped at 21 so a caller can tell an overflow from
+# an exact count. No embedding call and no ranking: an exact name is a lookup,
+# not a search, and the semantic query's per-path diversity cap must not hide
+# a same-named definition. The ranges are the index's, from the last landed
+# build, so a caller that reads live files must re-validate them there (the
+# read tool re-chunks the live file and drops candidates that moved).
+sub code_index_get_by_name {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $name = $opts->{'name'} // '';
+	$name = "$name";
+	return { ok => 0, error => 'no name' } unless length $name;
+	my $path = $opts->{'path'} // &code_index_path();
+	my $dbh = &_code_index_db($path, 0);
+	return { ok => 0, error => 'the code index is not built' } unless $dbh;
+	my ($where, @args) = ('name = ?', $name);
+	if (defined $opts->{'filter_path'} && length $opts->{'filter_path'}) {
+		$where .= ' and path = ?';
+		push @args, $opts->{'filter_path'};
+	}
+	my $rows = eval {
+		$dbh->selectall_arrayref(
+			qq{select id, path, name, kind, start, "end" from chunk where $where order by path, start limit 21},
+			{ Slice => {} }, @args);
+	};
+	return { ok => 0, error => 'the code index is not built' } if $@ || !defined $rows;
+	return { ok => 1, matches => $rows };
+}
+
 # The top hunks for a task, as a block for the system prompt: the agent does not
 # have to choose a search tool, and the code is in context from the first turn.
 # Reads the range from the repo so the block is the code as it stands. Never

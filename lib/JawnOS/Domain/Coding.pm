@@ -666,7 +666,9 @@ sub coding_batch_validate {
 		my $verb = $sub->{'action'} // '';
 		return (undef, 'batch item ' . ($i + 1) . ' has no "action" verb')
 			unless length $verb;
-		return (undef, "batch item " . ($i + 1) . " ($verb) is not read-only; writes, patch, run, test, say/done and agent are sent alone, and a batch with one is refused whole")
+		return (undef, $child
+			? "batch item " . ($i + 1) . " ($verb): a subagent batch may carry only list and read; drop $verb or send an allowed verb alone"
+			: "batch item " . ($i + 1) . " ($verb) cannot batch; batch only list, read, grep, git, tests_for, locate, help, semantic - send $verb alone next turn")
 			unless $ok{$verb};
 	}
 	return ($list, undef);
@@ -901,7 +903,16 @@ sub coding_run_subagent {
 	my %touched;
 	eval {
 		my $system = &Manager::coding_system_prompt($opt->{'conversation'})
-			. "\n\nYou are a subagent. Do only the task below. Do not bump, commit, push or restart, and do not ask for another agent. Read what you need. When done, reply with done and a short summary.";
+			. "\n\nYou are a subagent. Do only the task below. Do not bump, commit, push or restart, and do not ask for another agent. Read what you need. When done, reply with done and a short summary."
+			# The prompt above is the parent's: its tool list and finishing
+			# routine promise verbs a child may not send, and a refusal burns
+			# one of its few turns. State the child's real vocabulary here,
+			# overriding the list, so nothing it sends is refused for scope.
+			. " Your verbs, overriding the list and rules above: list, read, run, say and done"
+			. ($scope eq 'write'
+				? ', plus patch and write only inside ALLOWED PATHS (every hunk path too)'
+				: '')
+			. ". Batch only list and read, up to 6, as one actions object, when several independent reads are needed. Every other verb above (grep, locate, semantic, git, tests_for, help, test, agent, bump, commit, push, restart, learn, and patch/write in read scope) will be refused, and the bump/commit/land finishing routine is the parent's, not yours.";
 		my $prompt = 'PARENT TASK: ' . ($opt->{'parent_task'} // '') . "\n"
 			. 'SUBAGENT TASK: ' . $task . "\n"
 			. 'SCOPE: ' . $scope . "\n"
@@ -919,7 +930,7 @@ sub coding_run_subagent {
 				$opt->{'model'}, $opt->{'fallback'},
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => join("\n", @lines) },
-				  { role => 'user', content => "Reply with the single next JSON action object, or one actions-batch of independent read-only actions.\n\n" . &coding_time_line() } ],
+				  { role => 'user', content => "Reply with the single next JSON action object, or - when several independent reads are needed - one actions-batch of up to 6 read-only actions. Do not spend a turn per read.\n\n" . &coding_time_line() } ],
 				$opt->{'thinking'}, 'coding_assistant', { run => $opt->{'run'} }
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
@@ -932,7 +943,7 @@ sub coding_run_subagent {
 					$opt->{'model'}, $opt->{'fallback'},
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => join("\n", @lines) },
-					  { role => 'user', content => "Reply with the single next JSON action object, or one actions-batch of independent read-only actions.\n\n" . &coding_time_line() } ],
+					  { role => 'user', content => "Reply with the single next JSON action object, or - when several independent reads are needed - one actions-batch of up to 6 read-only actions. Do not spend a turn per read.\n\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { run => $opt->{'run'} }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -958,7 +969,7 @@ sub coding_run_subagent {
 					$opt->{'model'}, $opt->{'fallback'},
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => join("\n", @lines) },
-					  { role => 'user', content => "Reply with the single next JSON action object, or one actions-batch of independent read-only actions.\n\n" . &coding_time_line() } ],
+					  { role => 'user', content => "Reply with the single next JSON action object, or - when several independent reads are needed - one actions-batch of up to 6 read-only actions. Do not spend a turn per read.\n\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { run => $opt->{'run'} }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -999,7 +1010,20 @@ sub coding_run_subagent {
 				}
 			}
 			elsif (($verb eq 'write' || $verb eq 'patch') && $scope eq 'write') {
-				$obs = &coding_child_write_ok($act->{'path'}, \@paths)
+				# Every path the patch will write, not just the top-level one:
+				# a multi-hunk patch may name a path per hunk, and checking
+				# only the top path let a hunk land outside the child's scope.
+				my @check_paths = ($act->{'path'});
+				if (ref $act->{'patches'} eq 'ARRAY') {
+					push @check_paths, map {
+						(ref $_ eq 'HASH' && defined $_->{'path'}) ? $_->{'path'} : $act->{'path'}
+					} @{ $act->{'patches'} };
+				}
+				my $write_ok = 1;
+				foreach my $p (@check_paths) {
+					$write_ok = 0 unless &coding_child_write_ok($p, \@paths);
+				}
+				$obs = $write_ok
 					? &Manager::coding_execute(undef, $act, \%touched)
 					: 'refused: that path is not one of this subagent\'s allowed paths';
 			}
@@ -2216,7 +2240,7 @@ sub coding_run_job {
 				$model, $fallback,
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => join("\n", @lines) },
-				  { role => 'user', content => "Reply with the single next JSON action object, or one actions-batch of independent read-only actions.\n\n" . &coding_time_line() } ],
+				  { role => 'user', content => "Reply with the single next JSON action object, or - when several independent reads are needed - one actions-batch of up to 6 read-only actions. Do not spend a turn per read.\n\n" . &coding_time_line() } ],
 				$thinking, 'coding_assistant', { on_delta => $sink, run => $id }
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
@@ -2232,7 +2256,7 @@ sub coding_run_job {
 					$model, $fallback,
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => join("\n", @lines) },
-					  { role => 'user', content => "Reply with the single next JSON action object, or one actions-batch of independent read-only actions.\n\n" . &coding_time_line() } ],
+					  { role => 'user', content => "Reply with the single next JSON action object, or - when several independent reads are needed - one actions-batch of up to 6 read-only actions. Do not spend a turn per read.\n\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { on_delta => $sink, run => $id }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -2258,7 +2282,7 @@ sub coding_run_job {
 					$model, $fallback,
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => join("\n", @lines) },
-					  { role => 'user', content => "Reply with the single next JSON action object, or one actions-batch of independent read-only actions.\n\n" . &coding_time_line() } ],
+					  { role => 'user', content => "Reply with the single next JSON action object, or - when several independent reads are needed - one actions-batch of up to 6 read-only actions. Do not spend a turn per read.\n\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { on_delta => $sink, run => $id }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');

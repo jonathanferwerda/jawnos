@@ -23,7 +23,7 @@ my @subs = qw(
 	code_index_path code_index_model code_index_enabled code_index_prompt_enabled
 	code_index_text_hash _code_index_words _code_index_query_terms _code_index_literal_words
 	_code_index_chunk_words _code_index_query_text _code_index_lexical_score _code_index_fts_match code_index_chunk_file
-	code_index_chunks code_index_build code_index_query code_index_context code_index_report
+	code_index_chunks code_index_build code_index_query code_index_get_by_name code_index_context code_index_report
 	_code_index_git_head _code_index_db _code_index_fts_present _code_index_cosine code_index_due code_index_tick
 );
 is_deeply(
@@ -201,6 +201,43 @@ like(read_file("$root/scripts/code_index.pl"), qr/'build'/, 'the CLI can build t
 	my $found = subs::code_index_query('show the companion menu', { path => $db, limit => 2 });
 	ok($found->{'ok'}, 'the query runs');
 	is($found->{'matches'}[0]{'name'}, 'companionMenuShow', 'the lexical match ranks first');
+}
+
+# --- exact-name lookup ---------------------------------------------------------
+{
+	no warnings 'once';
+	my $tmp = tempdir(CLEANUP => 1);
+	make_path("$tmp/lib");
+	write_file("$tmp/lib/Menu.pm", "sub companionMenuShow {\n\treturn 1;\n}\nsub other {\n\treturn 2;\n}\n");
+	write_file("$tmp/lib/Dup.pm", "sub companionMenuShow {\n\treturn 3;\n}\n");
+	local *subs::rightNow = sub { 'now' };
+	local *subs::_semantic_normalize = sub { };
+	local *subs::_semantic_embed = sub {
+		my ($texts) = @_;
+		return { ok => 1, dim => 2, embeddings => [ map { [1, 0] } @$texts ] };
+	};
+	my $db = "$tmp/index.db";
+	my $built = subs::code_index_build({
+		repo => $tmp, model => 'stub', path => $db, paths => [ 'lib' ], indexed_commit => 'abc',
+	});
+	ok($built->{'ok'}, 'the index builds for the by-name lookup');
+
+	my $by = subs::code_index_get_by_name({ name => 'companionMenuShow', path => $db });
+	ok($by->{'ok'}, 'the by-name lookup runs');
+	is(scalar @{ $by->{'matches'} }, 2, 'an exact name finds every definition of it');
+	is($by->{'matches'}[0]{'path'}, 'lib/Dup.pm', 'in path order, not ranked');
+
+	my $one = subs::code_index_get_by_name({
+		name => 'companionMenuShow', path => $db, filter_path => 'lib/Menu.pm' });
+	is(scalar @{ $one->{'matches'} }, 1, 'a path filter narrows to one file');
+	is($one->{'matches'}[0]{'start'}, 1, 'and carries the chunk range');
+	is($one->{'matches'}[0]{'end'}, 3, 'through the closing line');
+
+	my $none = subs::code_index_get_by_name({ name => 'companion', path => $db });
+	is(scalar @{ $none->{'matches'} }, 0, 'a substring is not an exact name');
+
+	my $missing = subs::code_index_get_by_name({ name => 'x', path => "$tmp/absent.db" });
+	ok(!$missing->{'ok'}, 'a missing index answers ok=>0, not a death');
 }
 
 # --- FTS5 / BM25 hybrid scoring ---------------------------------------------

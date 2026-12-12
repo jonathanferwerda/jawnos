@@ -86,11 +86,11 @@ ok(!&subs::coding_child_allowed('agent'), 'a child may not start another child')
 
 	($list, $err) = &subs::coding_batch_validate(
 		{ actions => [ { action => 'read', path => 'a.pl' }, { action => 'patch', path => 'a.pl' } ] }, 0);
-	ok(!defined $list && $err =~ /refused whole/, 'a batch carrying a write verb is refused whole');
+	ok(!defined $list && $err =~ /cannot batch/, 'a batch carrying a write verb is refused whole');
 
 	($list, $err) = &subs::coding_batch_validate(
 		{ actions => [ { action => 'run', command => 'perl -c x.pl' } ] }, 0);
-	ok(!defined $list && $err =~ /not read-only/, 'run never batches, even a compile check');
+	ok(!defined $list && $err =~ /cannot batch/, 'run never batches, even a compile check');
 
 	($list, $err) = &subs::coding_batch_validate(
 		{ actions => [ map { { action => 'read', path => "f$_.pl" } } 1 .. 7 ] }, 0);
@@ -333,6 +333,23 @@ sub run_fake_job {
 	ok(!grep({ $_ eq 'write' } @$executed), 'the toolset never ran the refused write');
 	is($state->{'state'}, 'finished', 'a refused child write does not fail the parent');
 	is($state->{'final'}, 'parent done', 'the parent finishes its own run');
+}
+
+# A write-scope child's multi-hunk patch is judged on every hunk path, not
+# just the top one: an allowed top path with a hunk outside the scope is
+# refused before the toolset ever sees it.
+{
+	my ($state, $job, $calls, $executed) = run_fake_job(sub {
+		my $n = shift;
+		return ('{"action":"agent","task":"edit it","scope":"write","paths":["lib/JawnOS/Domain"]}', undef) if $n == 1;
+		return ('{"action":"patch","path":"lib/JawnOS/Domain/Coding.pm","patches":[{"old":"a","new":"b"},{"path":"perl/help.pl","old":"c","new":"d"}]}', undef) if $n == 2;
+		return ('{"action":"done","text":"child done"}', undef) if $n == 3;
+		return ('{"action":"done","text":"parent done"}', undef);
+	});
+	my $child = $state->{'steps'}[0]{'subagent'};
+	like($child->{'steps'}[0]{'observation'}, qr/^refused:/,
+		'a hunk outside the write scope refuses the patch');
+	ok(!grep({ $_ eq 'patch' } @$executed), 'the toolset never ran the out-of-scope patch');
 }
 
 # The third child in one run is refused, and the parent is told why.
@@ -642,7 +659,7 @@ like($tools, qr/cannot ship/, 'the agent entry says it cannot ship');
 like($tools, qr/"tasks"/, 'the agent entry offers the batch form');
 like($tools, qr/at the same time/, 'the agent entry says a batch runs at once');
 like($tools, qr/name => 'patch'/, 'the Coding tool list offers patch');
-like($tools, qr/"offset"\s*:\s*10/, 'the read entry shows a range example');
+like($tools, qr/"symbol"\s*:\s*"coding_read_range"/, 'the read entry shows a symbol example');
 
 my $help = source('perl/help.pl');
 like($help, qr/Use agent for a self-contained investigation or a scoped edit/,

@@ -52,7 +52,7 @@ sub must_run {
 }
 
 # --- the tool list -----------------------------------------------------------
-my %want = map { $_ => 1 } qw(grep git tests_for test locate help semantic);
+my %want = map { $_ => 1 } qw(grep git tests_for test locate help semantic read);
 my %seen;
 for my $t ( @gb::coding_tools ) {
 	next unless $want{ $t->{'name'} };
@@ -254,6 +254,101 @@ subtest 'semantic ranks the code index and bundles context' => sub {
 	like(act({ action => 'semantic', query => 'x' }), qr/not enabled/, 'the tool is refused when it is off');
 };
 
+# --- read by symbol ------------------------------------------------------------
+subtest 'read by symbol returns exactly that sub, live' => sub {
+	require JawnOS::Domain::CodeIndex;
+	my $tmp = tempdir(CLEANUP => 1);
+	my $repo = "$tmp/repo";
+	make_path("$repo/lib");
+
+	no warnings 'redefine';
+	local *subs::coding_repo = sub { $repo };
+	local *Manager::coding_repo = sub { $repo };
+
+	my $thing = join("\n",
+		'package Thing;',
+		'sub first_sub {',
+		q{	return 'first-marker';},
+		'}',
+		'sub target_sub {',
+		q{	return 'target-marker';},
+		'}',
+		'sub third_sub {',
+		q{	return 'third-marker';},
+		'}',
+		'1;',
+		'');
+	write_file("$repo/lib/Thing.pm", $thing);
+
+	my $hit = act({ action => 'read', path => 'lib/Thing.pm', symbol => 'target_sub' });
+	like($hit, qr/^lib\/Thing\.pm:5-7 sub target_sub$/m, 'path+symbol names the live range');
+	like($hit, qr/target-marker/, 'and returns that sub only');
+	unlike($hit, qr/first-marker|third-marker/, 'without its neighbours');
+
+	my $range = act({ action => 'read', path => 'lib/Thing.pm', offset => 2, limit => 2 });
+	like($range, qr/first_sub/, 'offset reads are unchanged');
+
+	like(act({ action => 'read', path => 'lib/Thing.pm', symbol => 'nosuch' }),
+		qr/no symbol nosuch in lib\/Thing\.pm.*first_sub/s,
+		'an unknown symbol names the file symbols instead of guessing');
+
+	write_file("$repo/lib/Dup.pm", "package Dup;\nsub dup {\n\treturn 1;\n}\nsub dup {\n\treturn 2;\n}\n1;\n");
+	like(act({ action => 'read', path => 'lib/Dup.pm', symbol => 'dup' }),
+		qr/more than one dup in lib\/Dup\.pm/,
+		'a duplicated name in one file is listed, not read');
+
+	like(act({ action => 'read', path => '../outside.pm', symbol => 'target_sub' }),
+		qr/^refused:/, 'an escaping path is still refused with a symbol');
+	like(act({ action => 'read', path => 'lib/Thing.pm', symbol => '../x' }),
+		qr/^refused:/, 'a symbol that is not a name is refused');
+
+	# Symbol-only: the index proposes, the live file decides. A stale range
+	# (start 1) still returns the live lines.
+	{
+		local *subs::code_index_get_by_name = sub {
+			return { ok => 1, matches => [
+				{ id => 'lib/Thing.pm#target_sub', path => 'lib/Thing.pm', name => 'target_sub',
+				  kind => 'sub', start => 1, end => 1 },
+			] };
+		};
+		my $only = act({ action => 'read', symbol => 'target_sub' });
+		like($only, qr/^lib\/Thing\.pm:5-7 sub target_sub$/m,
+			'a stale indexed range is re-validated against the live file');
+	}
+
+	write_file("$repo/lib/Other.pm", "package Other;\nsub shared {\n\treturn 'other-shared';\n}\n1;\n");
+	write_file("$repo/lib/Thing2.pm", "package Thing2;\nsub shared {\n\treturn 'thing-shared';\n}\n1;\n");
+	{
+		local *subs::code_index_get_by_name = sub {
+			return { ok => 1, matches => [
+				{ id => 'lib/Other.pm#shared', path => 'lib/Other.pm', name => 'shared',
+				  kind => 'sub', start => 2, end => 4 },
+				{ id => 'lib/Thing2.pm#shared', path => 'lib/Thing2.pm', name => 'shared',
+				  kind => 'sub', start => 2, end => 4 },
+			] };
+		};
+		my $both = act({ action => 'read', symbol => 'shared' });
+		like($both, qr/defined in 2 places/, 'an ambiguous name lists its live places');
+		unlike($both, qr/other-shared|thing-shared/, 'and reads none of them');
+	}
+
+	{
+		local *subs::code_index_get_by_name = sub {
+			return { ok => 0, error => 'the code index is not built' };
+		};
+		like(act({ action => 'read', symbol => 'target_sub' }),
+			qr/no indexed definition of target_sub.*use locate/s,
+			'a missing index is a plain answer, not a death');
+	}
+
+	# A symbol longer than the 200-line read cap says so instead of truncating silently.
+	my $big = "package Big;\nsub big_sub {\n" . ("	# filler\n" x 210) . "	return 'end-marker';\n}\n1;\n";
+	write_file("$repo/lib/Big.pm", $big);
+	my $big_hit = act({ action => 'read', path => 'lib/Big.pm', symbol => 'big_sub' });
+	like($big_hit, qr/showing first 200 of \d+ lines/, 'a long symbol names the truncation');
+	unlike($big_hit, qr/end-marker/, 'and does not claim the lines it did not return');
+};
+
 # --- a write or patch that fails its checks is rolled back -------------------
 # The A/B run left a damaged file behind because the verifier only named the
 # breakage. A failed check now restores the previous content (or removes a file
@@ -369,5 +464,6 @@ like($prompt, qr/my first move is semantic, not grep/, 'the prompt says when to 
 like($prompt, qr/finish by landing/i, 'the prompt lands unless told otherwise');
 like($prompt, qr/Batch independent reads in one turn/, 'the prompt teaches the read-only batch');
 like($prompt, qr/"patches":\[\{"old":"\.\.\.","new":"\.\.\."\}\]/, 'the prompt teaches the multi-hunk patch');
+like($prompt, qr/read with "symbol"/, 'the prompt teaches read-by-symbol');
 
 done_testing();

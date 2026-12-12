@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5505 - read-by-symbol, batch/prompt tuning, child patch scope fix
 - v0.1.5504 - show live landing progress in the Plat QA queue card
 - v0.1.5503 - block agent_land without the owner permission
 - v0.1.5502 - themes: remember a Misc override for the theme it was chosen on

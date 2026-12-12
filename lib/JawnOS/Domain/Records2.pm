@@ -464,8 +464,32 @@ sub coding_propose_execute {
 		my $abs = &error_watch_path($action->{'path'});
 		return 'refused: that path is outside the repo or not allowed' unless $abs;
 		return 'no such file' unless -f $abs;
-		my $text = eval { read_file($abs) } // '';
+		my $text = &coding_text_chars(eval { read_file($abs) } // '');
 		$text =~ s/\x00//g;
+		# Read by symbol, as in the main read: the chunker's range over this
+		# live text, so a proposal turn asks for one sub instead of the file.
+		if (defined $action->{'symbol'} && length "$action->{'symbol'}") {
+			my $symbol = "$action->{'symbol'}";
+			my $rel = &error_watch_rel($action->{'path'});
+			my $chunks = eval { &code_index_chunk_file($rel, $text) } || [];
+			my @hits = grep { ($_->{'name'} // '') eq $symbol } @{$chunks};
+			if (@hits == 1) {
+				my $leaf = $hits[0];
+				my $count = $leaf->{'end'} - $leaf->{'start'} + 1;
+				my $shown = $count > 200 ? 200 : $count;
+				return "$rel:$leaf->{'start'}-$leaf->{'end'} $symbol\n"
+					. &coding_read_range($text, $leaf->{'start'}, $shown);
+			}
+			if (@hits > 1) {
+				return "more than one $symbol in $rel; read with offset instead";
+			}
+			return "no symbol $symbol in $rel";
+		}
+		# A range, as in the main read: a symbol lives in a range, not in a
+		# whole 40,000-char file the proposal loop then has to page through.
+		if (defined $action->{'offset'} || defined $action->{'limit'}) {
+			return &coding_read_range($text, $action->{'offset'}, $action->{'limit'});
+		}
 		if (length $text > 40000) { $text = substr($text, 0, 40000) . "\n... [trimmed]"; }
 		return length($text) ? $text : '(empty file)';
 	}

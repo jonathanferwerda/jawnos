@@ -3034,6 +3034,96 @@ sub coding_execute($c, $action, $touched) {
 		return join("\n", @names);
 	}
 	if ($a eq 'read') {
+		# Read by symbol: {"action":"read","symbol":"coding_read_range"} with
+		# an optional "path". The chunker runs on the live text, so the range
+		# is always the file as it stands in this run - never the code
+		# index's range from the last landed build, which the run's own
+		# patches may already have shifted. With no path, the index only
+		# proposes candidates by exact name; each is re-validated against its
+		# live file the same way before anything is read.
+		if (defined $action->{'symbol'} && length "$action->{'symbol'}") {
+			my $symbol = "$action->{'symbol'}";
+			return 'refused: read needs a symbol name like "coding_read_range"'
+				unless $symbol =~ /^[A-Za-z_\$][\w\$]*$/;
+			my $hits_in = sub {
+				my ($rel, $text) = @_;
+				my $chunks = eval { &subs::code_index_chunk_file($rel, $text) } || [];
+				return [ grep { ($_->{'name'} // '') eq $symbol } @{$chunks} ];
+			};
+			my $body_of = sub {
+				my ($rel, $text, $leaf) = @_;
+				my $count = $leaf->{'end'} - $leaf->{'start'} + 1;
+				my $shown = $count > 200 ? 200 : $count;
+				my $body = &subs::coding_read_range($text, $leaf->{'start'}, $shown);
+				$body = '' unless defined $body;
+				my $head = "$rel:$leaf->{'start'}-$leaf->{'end'} $leaf->{'kind'} $symbol";
+				$head .= " (showing first 200 of $count lines; read again with offset $leaf->{'start'})\n"
+					if $count > 200;
+				if (length($body) > 10000) {
+					$body = substr($body, 0, 9700) . "\n... [trimmed] ...\n" . substr($body, -300);
+				}
+				return "$head\n$body";
+			};
+			my $read_live = sub {
+				my ($abs) = @_;
+				my $text = &subs::coding_text_chars(eval { read_file($abs) } // '');
+				$text =~ s/\x00//g;
+				return $text;
+			};
+			if (defined $action->{'path'} && length "$action->{'path'}") {
+				my $abs = coding_path($action->{'path'});
+				return 'refused: that path is outside the repo or not allowed' unless $abs;
+				return 'no such file' unless -f $abs;
+				my $rel = coding_rel($action->{'path'});
+				my $text = $read_live->($abs);
+				my @hits = @{ $hits_in->($rel, $text) };
+				return $body_of->($rel, $text, $hits[0]) if @hits == 1;
+				if (@hits > 1) {
+					my $list = join("\n", map { "$rel:$_->{'start'}-$_->{'end'} $_->{'kind'} $_->{'name'}" } @hits);
+					return "more than one $symbol in $rel; read a range with offset instead:\n$list";
+				}
+				my $chunks = eval { &subs::code_index_chunk_file($rel, $text) } || [];
+				my (%seen_name, @names);
+				foreach my $c (@{$chunks}) {
+					my $nm = $c->{'name'} // '';
+					next unless length $nm && !$seen_name{$nm}++;
+					push @names, $nm;
+					last if @names >= 20;
+				}
+				return "no symbol $symbol in $rel"
+					. (@names ? ' (symbols the reader indexes here: ' . join(', ', @names) . ')' : '')
+					. '; locate finds declarations in files the reader does not cover (.ep, most JS, firmware)';
+			}
+			my $found = eval { &subs::code_index_get_by_name({ name => $symbol }) };
+			unless (ref $found eq 'HASH' && $found->{'ok'}) {
+				my $why = (ref $found eq 'HASH' ? ($found->{'error'} // '') : '');
+				return "no indexed definition of $symbol"
+					. (length $why ? " ($why)" : '')
+					. '; use locate with the name, or read with a path and symbol';
+			}
+			my @live;
+			my %seen_at;
+			foreach my $cand (@{ $found->{'matches'} || [] }) {
+				my $cpath = $cand->{'path'} // '';
+				next unless length $cpath;
+				my $abs = coding_path($cpath);
+				next unless $abs && -f $abs;
+				my $text = $read_live->($abs);
+				foreach my $leaf (@{ $hits_in->($cpath, $text) }) {
+					my $key = "$cpath:$leaf->{'start'}";
+					next if $seen_at{$key}++;
+					push @live, { rel => $cpath, text => $text, leaf => $leaf };
+				}
+			}
+			return $body_of->($live[0]{'rel'}, $live[0]{'text'}, $live[0]{'leaf'})
+				if @live == 1;
+			if (@live > 1) {
+				my @shown = @live > 8 ? @live[0 .. 7] : @live;
+				my $list = join("\n", map { "$_->{'rel'}:$_->{'leaf'}->{'start'}-$_->{'leaf'}->{'end'} $_->{'leaf'}->{'kind'} $_->{'leaf'}->{'name'}" } @shown);
+				return "$symbol is defined in " . scalar(@live) . " places (live); send read with a path to choose one:\n$list";
+			}
+			return "no live definition of $symbol in the files the index covers (it may be stale, renamed, or in a file the reader does not cover); use locate with the name, or read with a path and symbol";
+		}
 		my $abs = coding_path($action->{'path'});
 		return 'refused: that path is outside the repo or not allowed' unless $abs;
 		return 'no such file' unless -f $abs;

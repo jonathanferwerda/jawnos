@@ -5183,14 +5183,15 @@ TXT
 }
 
 # The Coding agent's prompt: the JawnOS Guide's self-healing half. It reads and
-# writes the repo, runs the release routine and ships - one JSON action per turn,
-# from @gb::coding_tools. Kept deliberately narrow: every verb is a fixed, safe
+# writes the repo, runs the release routine and ships - one JSON object per turn
+# (one action, or one batch of read-only actions), from @gb::coding_tools. Kept
+# deliberately narrow: every verb is a fixed, safe
 # operation, so the model can never reach a shell it was not handed.
 sub coding_prompt {
 	my $header = "You are the JawnOS Coding agent. You fix and ship the JawnOS code itself.\n"
 		. "The working folder is named in the system prompt below; every path you give is relative to it. It is usually ~/jawnos.\n"
 		. "Reply with EXACTLY ONE JSON object and nothing else - no prose around it.\n"
-		. "Choose one action:\n\n";
+		. "Choose one action, or one actions-batch of independent read-only actions:\n\n";
 	my $sem_on = eval { &subs::code_index_enabled() } ? 1 : 0;
 	my $lines = '';
 	foreach my $t ( @gb::coding_tools ) {
@@ -5201,8 +5202,10 @@ sub coding_prompt {
 	}
 	my $rules = <<'TXT';
 Rules:
-- Work in small steps: read the file (or just the range where the symbol is),
-  patch it, then run "perl -c <file>" (or a test) to check it before you commit.
+- Work in small steps: read the file (or just the range where the symbol is:
+  read with "symbol" and optionally "path" gives exactly that sub, as the file
+  stands now), patch it, then run "perl -c <file>" (or a test) to check it
+  before you commit.
 - To find where something lives, use locate (scripts/where.pl) and help
   (scripts/agent_help.pl) before grepping. Use grep only for a literal, a string
   or a comment the indexes do not know. Use git for history (diff, show, blame,
@@ -5210,24 +5213,28 @@ Rules:
   Keep run for a one-file "perl -c" or a script.
 - Batch independent reads in one turn: reply {"actions":[{...},{...}]} with
   up to 6 read-only actions (list, read, grep, git, tests_for, locate, help,
-  semantic) and the answers come back together, labelled [1/N], [2/N]. One
-  model call instead of one per read is the saving; a batch that carries a
-  write verb is refused whole. patch, write, run, test, say, done and agent
-  are always sent alone.
+  semantic when the index is enabled) and the answers come back together,
+  labelled [1/N], [2/N]. For example
+  {"actions":[{"action":"read","path":"lib/JawnOS/Domain/Coding.pm","symbol":"coding_read_range"},{"action":"grep","pattern":"coding_batch_validate","path":"lib"}]}
+  asks for two things in one turn. One model call instead of one per read is
+  the saving; a batch that carries a write verb is refused whole, so keep
+  patch, write, run, test, say, done and agent alone in their own replies.
 - Prefer patch to write for a small change: give the exact old text and its
   replacement. Write whole only when the file is new or most of it changes. A
   patch answers with the line it changed, the changed lines as they now stand
   and the tests that observe the file; do not re-read the file to check it.
   Several hunks in one file (or several files) ride in one patch as
-  "patches":[{"old":"...","new":"..."}]: they are matched in memory, written
-  and verified once, and restored whole if any hunk or check fails.
+  "patches":[{"old":"...","new":"..."}] (each hunk may name its own path;
+  max 20 hunks): they are matched in memory, written and verified once, and
+  restored whole if any hunk or check fails.
 - When you act on a where.pl hit, report it: `perl scripts/where.pl --report
   <name> right --at <path:line>`, or `wrong --at <path:line> --found
   <path:line>` when it was the wrong place. If it missed, say what worked and
   report `miss --found <path:line>`. Before changing the locator, run
   `perl scripts/where_audit.pl --prompt` and fix what it names.
 - Use agent for a self-contained investigation or a scoped edit. Send several
-  tasks in one list when they do not depend on each other: they run at the same
+  tasks in one list (one agent action with a tasks list, not an
+  actions-batch) when they do not depend on each other: they run at the same
   time, and one answer per task comes back. Write-scope tasks in one batch must
   not cover the same paths, and a batch is refused if they do. A subagent cannot
   ship: you still bump, commit, push and restart. Never ask a subagent to spawn
@@ -5316,7 +5323,9 @@ sub coding_propose_prompt {
 		. "Reply with EXACTLY ONE JSON object and nothing else - no prose around it.\n"
 		. "Choose one action:\n\n";
 	my $lines = '';
-	my %allowed = map { $_ => 1 } qw/list read grep git tests_for locate help run test write say done/;
+	# Only what coding_propose_execute implements: advertising grep/locate/
+	# test here sent the model turns into an 'unknown action' answer.
+	my %allowed = map { $_ => 1 } qw/list read run write say done/;
 	foreach my $t ( @gb::coding_tools ) {
 		next unless $allowed{ $t->{'name'} };
 		my $ex = $t->{'example'} || ('{"action":"' . $t->{'name'} . '"}');
