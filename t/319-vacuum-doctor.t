@@ -256,19 +256,30 @@ SKIP: {
 }
 
 # A table whose page cannot be read is salvaged into a fresh database, and the
-# original is kept beside it.
+# original is kept beside it. The fixture also carries an external-content FTS
+# table and a self-contained one: the salvage must not replay the FTS shadow
+# tables as plain tables, and must rebuild/copy the two virtual tables rather
+# than skip them.
 SKIP: {
-	skip 'page-level corruption needs sqlite3', 4 unless defined $tool && length $tool;
+	skip 'page-level corruption needs sqlite3', 7 unless defined $tool && length $tool;
+	skip 'sqlite3 lacks FTS5', 7
+		unless system($tool, ':memory:', 'create virtual table probe using fts5(x);') == 0;
 	my $cpath = "$dir/corrupt.db";
 	system($tool, $cpath,
 		'create table t(id integer primary key, a text, b text);'
 		. 'create index i on t(a);'
+		. 'create table base(id integer primary key, body text);'
+		. q{create virtual table base_fts using fts5(body, content='base', content_rowid='rowid');}
+		. 'create trigger base_ai after insert on base begin insert into base_fts(rowid, body) values (new.id, new.body); end;'
+		. 'create virtual table plain_fts using fts5(name, words);'
 		. 'with recursive c(x) as (select 1 union all select x+1 from c where x<500)'
 		. ' insert into t(a,b) select \'name-\'||x, \'payload-\'||x from c;'
+		. q{insert into base(body) values ('alpha'),('beta'),('gamma');}
+		. q{insert into plain_fts(name, words) values ('one','first'),('two','second'),('three','third');}
 	);
 	my $page = `$tool $cpath "select pageno from dbstat where name = 't' and pagetype = 'leaf' order by pageno limit 1"`;
 	chomp $page;
-	skip 'dbstat is not available', 4 unless $page =~ /^\d+$/;
+	skip 'dbstat is not available', 7 unless $page =~ /^\d+$/;
 	open(my $fh, '+<', $cpath) or die $!;
 	binmode $fh;
 	seek($fh, ($page - 1) * 4096 + 100, 0) or die $!;
@@ -284,8 +295,15 @@ SKIP: {
 	ok($result->{'ok'}, 'the salvage finishes');
 	ok(defined $result->{'snapshot'} && -e $result->{'snapshot'}, 'the original is kept');
 	my $fresh = Mojo::SQLite->new('sqlite:' . $cpath);
-	my $check = $fresh->db->query('pragma integrity_check')->arrays->[0][0];
+	my $fdb = $fresh->db;
+	my $check = $fdb->query('pragma integrity_check')->arrays->[0][0];
 	is($check, 'ok', 'the replaced database passes its integrity check');
+	is($fdb->query('select count(*) from base')->arrays->[0][0], 3,
+		'the FTS content table is copied');
+	is($fdb->query(q{select count(*) from base_fts where base_fts match 'alpha'})->arrays->[0][0], 1,
+		'the external-content FTS index is rebuilt');
+	is($fdb->query(q{select count(*) from plain_fts where plain_fts match 'first'})->arrays->[0][0], 1,
+		'the self-contained FTS index is copied');
 }
 
 # A range the engine refuses at every width costs one visit per rowid, so a

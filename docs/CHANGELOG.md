@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5491 - doctor: salvage a database that has FTS5 tables
 - v0.1.5490 - music video: retry the engine level fader while the transport starts
 - v0.1.5489 - session: start the Pulse server the view needs, and warn when it is absent
 - v0.1.5488 - Retire stale silence relay replays instead of re-muting peers

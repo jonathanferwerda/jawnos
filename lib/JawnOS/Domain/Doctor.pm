@@ -383,10 +383,31 @@ sub doctor_salvage {
 	my $newdb = "$temp/new.db";
 	my $schema_file = "$temp/schema.sql";
 
+	# FTS5 keeps a virtual table's index in shadow tables (`<name>_data`,
+	# `_idx`, `_content`, `_docsize`, `_config`). `.schema` lists those as plain
+	# CREATE TABLEs, so replaying it creates the shadows first and then the
+	# `CREATE VIRTUAL TABLE` fails because they already exist: the fresh file has
+	# no FTS table at all and the salvage refuses to replace. Drop the shadow
+	# definitions here; the virtual table recreates them, and the rows come back
+	# below (`rebuild` for external content, a copy for a self-contained table).
+	my %shadow;
+	my $fts_old = eval {
+		$db->query(q{select name from sqlite_master where type = 'table' and sql like 'CREATE VIRTUAL TABLE%USING fts5%'})->arrays;
+	} || [];
+	foreach my $row ( @{$fts_old} ) {
+		my $name = $row->[0];
+		next unless defined $name && length $name;
+		$shadow{$name . '_' . $_} = 1 for qw(data idx content docsize config);
+	}
+	my $shadow_re = join('|', map { quotemeta($_) } sort keys %shadow);
+
 	# The schema is the shape the new database is built to. If it cannot be
 	# read, a rebuild would silently drop whatever it did not see, so stop.
 	my $dump = 'sqlite3 ' . &shell_quote($database)
-		. q{ .schema 2>/dev/null | grep -vE 'sqlite_stat|sqlite_sequence' > } . &shell_quote($schema_file);
+		. q{ .schema 2>/dev/null | grep -vE 'sqlite_stat|sqlite_sequence' };
+	$dump .= ' | grep -vE ' . &shell_quote("^CREATE (TABLE|INDEX) '?(" . $shadow_re . ")'?")
+		if length $shadow_re;
+	$dump .= ' > ' . &shell_quote($schema_file);
 	system($dump);
 	unless (-e $schema_file && -s $schema_file) {
 		$out->{'error'} = 'could not read the schema; nothing was replaced';
@@ -415,6 +436,21 @@ sub doctor_salvage {
 	my $tables = eval {
 		$ndb->query(q{select name from main.sqlite_master where type = 'table' and name not like 'sqlite\_%' escape '\' order by name})->arrays;
 	} || [];
+	# The FTS virtual tables the fresh schema built. Their rows are not plain
+	# table rows: an external-content table (`content=`) rebuilds from the
+	# content table, while a self-contained one copies the columns it indexes.
+	my $fts_new = eval {
+		$ndb->query(q{select name, sql from main.sqlite_master where type = 'table' and sql like 'CREATE VIRTUAL TABLE%USING fts5%'})->hashes;
+	} || [];
+	my %fts;
+	foreach my $row ( @{$fts_new} ) {
+		next unless ref $row eq 'HASH' && defined $row->{'name'} && length $row->{'name'};
+		$fts{ $row->{'name'} } = $row->{'sql'} // '';
+	}
+	my %skip = %fts;
+	foreach my $name ( keys %fts ) {
+		$skip{$name . '_' . $_} = 1 for qw(data idx content docsize config);
+	}
 	# The schema is what the fresh file is built from. If corruption hid a table
 	# or one of its columns, a copy would silently drop what it could not see;
 	# refuse before anything is replaced.
@@ -425,6 +461,9 @@ sub doctor_salvage {
 	foreach my $row ( @{$old_tables} ) {
 		my $name = $row->[0];
 		next unless defined $name && length $name;
+		# A shadow table is rebuilt by its virtual table; its own columns are
+		# not part of the schema the fresh file is checked against.
+		next if $shadow{$name};
 		unless ($new_table{$name}) {
 			$out->{'error'} = 'the schema did not include ' . $name . '; nothing was replaced';
 			return $out;
@@ -441,8 +480,22 @@ sub doctor_salvage {
 	foreach my $row ( @{$tables} ) {
 		my $name = $row->[0];
 		next unless defined $name && length $name;
+		# The virtual and shadow tables are handled after the base tables.
+		next if $skip{$name};
 		$progress->('Salvaging ' . $name);
 		&doctor_salvage_table($ndb, $name, $out->{'salvaged'});
+	}
+	# FTS last: the content table has to exist before an external-content
+	# rebuild, and a self-contained table copies its own indexed columns.
+	foreach my $name ( sort keys %fts ) {
+		$progress->('Rebuilding ' . $name);
+		my $ident = &doctor_ident($name);
+		if (($fts{$name} // '') =~ /\bcontent\s*=/) {
+			eval { $ndb->query('insert into main.' . $ident . '(' . $ident . q{) values('rebuild')}) };
+		}
+		else {
+			eval { $ndb->query('insert into main.' . $ident . ' select * from old.' . $ident)->rows };
+		}
 	}
 	eval { $ndb->query('detach database old') };
 
