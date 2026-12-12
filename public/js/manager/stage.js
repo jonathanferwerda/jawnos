@@ -24,7 +24,7 @@ function stageNewState() {
 		scene: '',
 		lastRun: null,
 		mixer: { scene: '', notes: '', sourceMute: {}, shownLevel: {}, scroll: 0, timer: null },
-		remote: { target: '', deviceId: null, notes: '', search: '', hpEcho: null, learn: null, probe: null }
+		remote: { target: '', deviceId: null, notes: '', search: '', hpEcho: null, learn: null, probe: null, verify: null }
 	};
 }
 

@@ -23,7 +23,7 @@ var stageRemoteFetched = {};
 // The device registry the pill reads for its face and brand (shared records).
 var stageRemoteDevices = [];
 // A no-window fallback keeps the helpers usable in a bare test harness.
-var stageRemoteFallback = { target: '', deviceId: null, notes: '', search: '', hpEcho: null, learn: null, probe: null };
+var stageRemoteFallback = { target: '', deviceId: null, notes: '', search: '', hpEcho: null, learn: null, probe: null, verify: null };
 
 function stageRemoteView(win) {
 	if (typeof stageWindowFor === 'function') {
@@ -395,7 +395,7 @@ function stageRemoteFailureText(response) {
 	return detail ? text + ' ' + detail : text;
 }
 
-function stageRemotePost(url, data, onOk) {
+function stageRemotePost(url, data, onOk, onFail) {
 	var w = stageWindowBind();
 	$.ajax({ url: url, type: 'POST', dataType: 'json', data: data })
 		.done(function (response) {
@@ -414,6 +414,7 @@ function stageRemotePost(url, data, onOk) {
 				error: body.error || stageRemoteT('The request failed.'),
 				preflight: body.preflight,
 			}));
+			if (onFail) { onFail(xhr); }
 		});
 }
 
@@ -600,6 +601,212 @@ function stageRemoteProbePanel(endpoint) {
 	});
 	learn.on('click', function () { stageRemoteProbeStart(endpoint); });
 	panel.append(learn);
+	return panel;
+}
+
+// A Pico receiver can prove the emitter: it listens for the watch's send and
+// the captured sequence is compared to the one sent. The existing bench below
+// is still the place to learn a device's own remote.
+function stageRemoteVerifyStop(keep) {
+	var state = stageRemoteView().verify;
+	if (state && state.timer) {
+		clearTimeout(state.timer);
+		state.timer = null;
+	}
+	if (!keep) {
+		stageRemoteView().verify = null;
+		stageRemoteRender();
+	}
+}
+
+function stageRemoteVerifyRemote(blaster, device) {
+	var remotes = (blaster && Array.isArray(blaster.remotes)) ? blaster.remotes : [];
+	var map = stageRemoteDeviceRemotes(device);
+	var want = map[stageRemoteMapKey('Power')];
+	var fallback = '';
+	for (var i = 0; i < remotes.length; i++) {
+		var item = remotes[i];
+		if (!item || !item.name || item.pending) { continue; }
+		if (item.name === want) { return String(item.name); }
+		if (!fallback) { fallback = String(item.name); }
+	}
+	return fallback;
+}
+
+function stageRemoteVerifyStart(blaster, receiver, remote) {
+	stageRemoteVerifyStop(true);
+	var before = {};
+	(receiver.remotes || []).forEach(function (item) {
+		if (item && item.name) { before[String(item.name)] = true; }
+	});
+	var state = {
+		blaster: stageRemoteId(blaster),
+		receiver: stageRemoteId(receiver),
+		remote: remote,
+		before: before,
+		sent: null,
+		result: '',
+		timer: null,
+		stopAt: 0,
+		comparison: null,
+	};
+	stageRemoteView().verify = state;
+	stageRemoteRender();
+	stageRemotePost('/manager/stage/ir/verify', {
+		phase: 'start',
+		blaster: state.blaster,
+		receiver: state.receiver,
+		name: remote,
+	}, function (response) {
+		state.sent = response.sent;
+		if (response.receiver_started === 0) {
+			state.result = 'no_receiver';
+			stageRemoteRender();
+			return;
+		}
+		state.stopAt = Date.now() + (Number(response.capture_ms) || 3000) + 3500;
+		stageRemoteRender();
+		stageRemoteVerifyPoll();
+	}, function () {
+		if (stageRemoteView().verify === state) {
+			stageRemoteView().verify = null;
+			stageRemoteRender();
+		}
+	});
+}
+
+function stageRemoteVerifyPoll() {
+	var state = stageRemoteView().verify;
+	if (!state || state.result) { return; }
+	if (Date.now() > state.stopAt) {
+		state.result = 'none';
+		stageRemoteRender();
+		return;
+	}
+	$.ajax({ url: '/manager/stage/ir', type: 'GET', dataType: 'json', cache: false })
+		.done(function (response) {
+			if (!response || !response.ok || !Array.isArray(response.endpoints)) { return; }
+			stageRemoteData = response;
+			var receiver = stageRemoteEndpointById(state.receiver);
+			var remotes = (receiver && Array.isArray(receiver.remotes)) ? receiver.remotes : [];
+			var capture = null;
+			remotes.forEach(function (item) {
+				if (capture || !item || !item.pending || !item.name) { return; }
+				if (!state.before[String(item.name)]) { capture = item; }
+			});
+			if (!capture) {
+				state.timer = setTimeout(stageRemoteVerifyPoll, 700);
+				return;
+			}
+			$.ajax({
+				url: '/manager/stage/ir/verify',
+				type: 'POST',
+				dataType: 'json',
+				data: {
+					phase: 'finish',
+					blaster: state.blaster,
+					receiver: state.receiver,
+					name: state.remote,
+					sent: state.sent,
+					capture_name: capture.name,
+				},
+			})
+				.done(function (answer) {
+					if (stageRemoteView().verify !== state) { return; }
+					state.comparison = (answer && answer.comparison) || null;
+					state.result = (answer && answer.match) ? 'heard' : 'different';
+					stageRemoteLoad();
+				})
+				.fail(function () {
+					state.result = 'error';
+					stageRemoteRender();
+				});
+		})
+		.fail(function () {
+			state.timer = setTimeout(stageRemoteVerifyPoll, 700);
+		});
+}
+
+function stageRemoteVerifyPanel(receivers) {
+	var blasters = stageRemoteBlasters();
+	if (!blasters.length || !receivers.length) { return null; }
+	var blaster = stageRemoteTargetEndpoint();
+	if (!blaster) { return null; }
+	var device = stageRemoteSelectedDevice();
+	var remote = stageRemoteVerifyRemote(blaster, device);
+	var state = stageRemoteView().verify;
+	var active = state && state.blaster === stageRemoteId(blaster);
+	var panel = $('<section>', { 'class': 'stage_remote_learn_panel stage_remote_verify_panel' });
+	panel.append($('<h4>', { text: stageRemoteT('Verify the emitter') }));
+	if (active) {
+		var status = stageRemoteT('Listening on the Pico and sending') + ' ' + state.remote + '...';
+		if (state.result === 'heard') {
+			status = stageRemoteT('The Pico heard the watch. The emitter works.');
+		}
+		else if (state.result === 'different') {
+			status = stageRemoteT('The Pico heard a different code. The watch emitted, but not the selected remote.');
+		}
+		else if (state.result === 'none') {
+			status = stageRemoteT('The Pico heard nothing. Check the watch is aimed at the Pico sensor and close enough.');
+		}
+		else if (state.result === 'no_receiver') {
+			status = stageRemoteT('The Pico did not answer. Check its link and try again.');
+		}
+		else if (state.result === 'error') {
+			status = stageRemoteT('The comparison failed. Try again.');
+		}
+		panel.append($('<div>', { 'class': 'stage_remote_learn_wait', text: status }));
+		if (state.result) {
+			var again = $('<button>', {
+				type: 'button', 'class': 'stage_remote_learn_button stage_remote_verify_again',
+				text: stageRemoteT('Verify again'),
+			});
+			again.on('click', function () {
+				var receiver = stageRemoteEndpointById(state.receiver) || receivers[0];
+				stageRemoteVerifyStart(blaster, receiver, state.remote);
+			});
+			panel.append(again);
+		}
+		var stop = $('<button>', {
+			type: 'button', 'class': 'stage_remote_learn_button stage_remote_verify_stop',
+			text: stageRemoteT('Stop'),
+		});
+		stop.on('click', function () { stageRemoteVerifyStop(false); });
+		panel.append(stop);
+		return panel;
+	}
+
+	panel.append($('<p>', {
+		'class': 'stage_remote_learn_note',
+		text: remote
+			? stageRemoteT('Point the watch at the Pico sensor. The Pico listens, the watch sends') + ' ' + remote + ' ' + stageRemoteT('and the capture is compared to what was sent.')
+			: stageRemoteT('Store a remote on the blaster first, then verify it here.'),
+	}));
+	if (!remote) { return panel; }
+	var select = $('<select>', { 'class': 'stage_remote_verify_receiver' });
+	receivers.forEach(function (endpoint, index) {
+		select.append($('<option>', {
+			value: stageRemoteId(endpoint),
+			text: stageRemoteLabel(endpoint, index),
+		}));
+	});
+	var field = $('<label>', { 'class': 'stage_remote_field' });
+	field.append($('<span>', { text: stageRemoteT('Pico receiver') }));
+	field.append(select);
+	panel.append(field);
+	var verify = $('<button>', {
+		type: 'button', 'class': 'stage_remote_learn_button stage_remote_verify_start',
+		text: stageRemoteT('Verify'),
+	});
+	verify.on('click', function () {
+		var receiver = stageRemoteEndpointById(String(select.val() || '')) || receivers[0];
+		stageRemoteVerifyStart(blaster, receiver, remote);
+	});
+	panel.append(verify);
+	panel.append($('<p>', {
+		'class': 'stage_remote_learn_note',
+		text: stageRemoteT('If the Pico hears the watch but the device still does not respond, learn the device remote in the bench below.'),
+	}));
 	return panel;
 }
 
@@ -865,6 +1072,7 @@ function stageRemoteHandset() {
 			stageRemoteView().deviceId = String($(this).val() || '');
 			stageRemoteView().hpEcho = null;
 			stageRemoteView().probe = null;
+			stageRemoteView().verify = null;
 			stageRemoteRender();
 		});
 		picker.append(choose);
@@ -887,6 +1095,7 @@ function stageRemoteHandset() {
 			stageRemoteView().target = String($(this).val() || '');
 			stageRemoteView().hpEcho = null;
 			stageRemoteView().probe = null;
+			stageRemoteView().verify = null;
 			stageRemoteRender();
 		});
 		handset.append(select);
@@ -1593,6 +1802,8 @@ function stageRemoteLearnPanel() {
 		'class': 'stage_remote_learn_note',
 		text: stageRemoteT('Point the old remote at the Pico sensor and press the button. It is captured here, then named and sent by the watch.'),
 	}));
+	var verify = stageRemoteVerifyPanel(receivers);
+	if (verify) { panel.append(verify); }
 
 	receivers.forEach(function (endpoint, index) {
 		var id = stageRemoteId(endpoint);

@@ -888,6 +888,153 @@ sub stage_ir_probe {
 	return $result;
 }
 
+# The legs of a raw IR sequence as whole numbers, for the verify comparison.
+sub _seq_legs {
+	my ($seq) = @_;
+	return () unless defined $seq && !ref $seq && length $seq;
+	return map { 0 + $_ } grep { /^\d+$/ && $_ > 0 }
+		map { s/^\s+|\s+$//gr } split /,/, "$seq";
+}
+
+# Compare a captured sequence to the one sent. The Pico's receiver reports in
+# its own ticks and can lose a trailing leg, so the lengths may differ by one or
+# two; every other leg must be within 20% (at least 150 us). A single outlier is
+# tolerated, which keeps a trailing gap or a rounding step from failing a send
+# the person just watched work.
+sub stage_ir_seq_match {
+	my ($sent, $got) = @_;
+	my @a = _seq_legs($sent);
+	my @b = _seq_legs($got);
+	my %base = (
+		'sent_legs'    => scalar @a,
+		'capture_legs' => scalar @b,
+	);
+	return { %base, 'match' => 0, 'error' => 'no sequence to compare' } unless @a && @b;
+	return { %base, 'match' => 0, 'error' => 'the lengths differ too much' }
+		if abs(scalar(@a) - scalar(@b)) > 2;
+	my $n = @a < @b ? scalar @a : scalar @b;
+	my $bad = 0;
+	for my $i ( 0 .. $n - 1 ) {
+		my $x = $a[$i];
+		my $y = $b[$i];
+		my $tol = 0.20 * ($x > $y ? $x : $y);
+		$tol = 150 if $tol < 150;
+		$bad++ if abs($x - $y) > $tol;
+	}
+	my $score = $n ? 1 - ($bad / $n) : 0;
+	return {
+		%base,
+		'match'      => ($bad <= 1 && $score >= 0.9) ? 1 : 0,
+		'mismatched' => $bad,
+		'score'      => 0 + sprintf('%.2f', $score),
+	};
+}
+
+# POST /manager/stage/ir/verify
+#
+# The Pico's side of the emitter check: start a learn window on the receiver,
+# send the selected stored remote through the blaster, and later compare the
+# captured sequence to the sent one. The finish phase removes the capture it
+# compared, so a verify never leaves a pending remote behind.
+sub stage_ir_verify {
+	my ($data) = @_;
+	$data = {} unless ref $data eq 'HASH';
+	my $phase = lc _text($data->{'phase'}) || 'start';
+	my $blaster = stage_ir_endpoint(_text($data->{'blaster'}));
+	my $receiver = stage_ir_endpoint(_text($data->{'receiver'}));
+	return _unknown(_text($data->{'blaster'})) unless $blaster;
+	return { 'ok' => 0, 'error' => 'choose a Pico receiver to verify with' } unless $receiver;
+
+	if ($phase eq 'finish') {
+		my $sent = _text($data->{'sent'});
+		return { 'ok' => 0, 'error' => 'no sent sequence to compare' } unless length $sent;
+		my $capture_name = _text($data->{'capture_name'});
+		my $capture_seq = _text($data->{'capture'});
+		if (!length $capture_seq && length $capture_name && $receiver->{'source'} eq 'pico') {
+			my $stored = &subs::remote_store_read($receiver->{'edt'}, $receiver->{'chip_id'});
+			my $entry = ref $stored->{$capture_name} eq 'HASH' ? $stored->{$capture_name} : undef;
+			$capture_seq = _text($entry->{'seq'}) if $entry;
+		}
+		my $comparison = stage_ir_seq_match($sent, $capture_seq);
+		if (length $capture_name && $receiver->{'source'} eq 'pico') {
+			eval {
+				&subs::remote_store_delete({
+					'edt'     => $receiver->{'edt'},
+					'chip_id' => $receiver->{'chip_id'},
+					'name'    => $capture_name,
+				});
+			};
+		}
+		return {
+			'ok'         => 1,
+			'phase'      => 'finish',
+			'match'      => $comparison->{'match'} ? 1 : 0,
+			'comparison' => $comparison,
+			'sent'       => $sent,
+			'capture'    => $capture_seq,
+			'remote'     => _text($data->{'name'}),
+		};
+	}
+
+	if ($blaster->{'kind'} ne 'blaster') {
+		return { 'ok' => 0, 'error' => 'choose a blaster to send from' };
+	}
+	if ($receiver->{'source'} ne 'pico' || $receiver->{'kind'} ne 'receiver') {
+		return { 'ok' => 0, 'error' => 'choose a Pico receiver to verify with' };
+	}
+	my $name = _text($data->{'name'});
+	return { 'ok' => 0, 'error' => 'choose a stored remote to send' } unless length $name;
+	my $stored = &subs::remote_store_read($blaster->{'edt'}, $blaster->{'chip_id'});
+	my $entry = ref $stored->{$name} eq 'HASH' ? $stored->{$name} : undef;
+	return { 'ok' => 0, 'error' => 'that remote is not stored on the blaster' } unless $entry;
+	my $seq = _text($entry->{'seq'});
+	return { 'ok' => 0, 'error' => 'that remote has no sequence' } unless length $seq;
+	my $pin = defined $entry->{'pin'} ? $entry->{'pin'} : $blaster->{'pins'}[0];
+
+	my $rx_pin = _number($data->{'pin'});
+	$rx_pin = _number($receiver->{'pins'}[0]) unless defined $rx_pin;
+	my $ms = _number($data->{'ms'});
+	$ms = 3000 unless defined $ms && $ms >= 500 && $ms <= 10000;
+	my $learn = stage_ir_learn({
+		'endpoint' => $receiver->{'id'},
+		'pin'      => $rx_pin,
+		'ms'       => $ms,
+	});
+	return $learn unless $learn->{'ok'};
+
+	my $request = {
+		'edt'     => $blaster->{'edt'},
+		'chip_id' => $blaster->{'chip_id'},
+		'pin'     => $pin,
+		'seq'     => $seq,
+		'name'    => $name,
+	};
+	if ($blaster->{'source'} eq 'watch') {
+		return _watch_unconfigured($blaster) unless $blaster->{'configured'};
+		$request->{'address'} = _text($blaster->{'address'});
+		$request->{'port'} = _number($blaster->{'port'});
+		$request->{'relay_host'} = _text($blaster->{'relay_host'})
+			if length _text($blaster->{'relay_host'});
+	}
+	my $reply = eval { &subs::remote_send_seq($request) };
+	$reply = {} unless ref $reply eq 'HASH';
+	my $result = {
+		'ok'           => $reply->{'ok'} ? 1 : 0,
+		'phase'        => 'start',
+		'sent'         => $seq,
+		'pin'          => $pin,
+		'remote'       => $name,
+		'receiver'     => $receiver->{'id'},
+		'receiver_pin' => $rx_pin,
+		'capture_ms'   => $ms,
+		'sent_ok'      => $reply->{'sent'} ? 1 : 0,
+		'receiver_started' => $learn->{'sent'} ? 1 : 0,
+	};
+	$result->{'via'} = _text($reply->{'via'}) if length _text($reply->{'via'});
+	$result->{'error'} = _text($reply->{'error'}) if length _text($reply->{'error'});
+	return $result;
+}
+
 # POST /manager/stage/ir/delete
 sub stage_ir_delete {
 	my ($data) = @_;

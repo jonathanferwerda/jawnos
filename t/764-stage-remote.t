@@ -166,6 +166,14 @@ like($js, qr/response\.candidate/, 'reading the tried candidate');
 like($js, qr/That worked/, 'and a button for the code that answered');
 like($js, qr/function stageRemoteProbeWorked\s*\(/, 'which saves that candidate');
 like($js, qr/stageRemoteView\(\)\.probe/, 'the search state is per window');
+like($js, qr/function stageRemoteVerifyPanel\s*\(/, 'a Pico verify panel exists');
+like($js, qr/function stageRemoteVerifyStart\s*\(/, 'it starts a capture and a send');
+like($js, qr/function stageRemoteVerifyPoll\s*\(/, 'it polls for the capture');
+like($js, qr{url:\s*'/manager/stage/ir/verify'}, 'through the verify route');
+like($js, qr/phase:\s*'finish'/, 'the finish phase compares the capture');
+like($js, qr/capture_name:\s*capture\.name/, 'naming the captured remote');
+like($js, qr/The Pico heard the watch/, 'and says when the emitter was heard');
+like($js, qr/stageRemoteView\(\)\.verify/, 'the verify state is per window');
 
 # The send says which road carried it, and a failure carries the preflight that
 # names the stale LAN address or Bluetooth sighting.

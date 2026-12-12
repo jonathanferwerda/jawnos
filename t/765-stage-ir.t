@@ -50,7 +50,7 @@ require 'JawnOS/Controller/manager_stage.pm';
 package main;
 
 # --- the route rows and their actions ---------------------------------------
-subtest 'the six IR routes are registered and reach their actions' => sub {
+subtest 'the seven IR routes are registered and reach their actions' => sub {
 	my $routes = [ JawnOS::Routes::manager_stage->routes ];
 	my %by = map { lc($_->[1]) . ' ' . $_->[2] => $_ } @{$routes};
 	my @want = (
@@ -60,6 +60,7 @@ subtest 'the six IR routes are registered and reach their actions' => sub {
 		[ 'post', '/manager/stage/ir/send' ],
 		[ 'post', '/manager/stage/ir/delete' ],
 		[ 'post', '/manager/stage/ir/probe' ],
+		[ 'post', '/manager/stage/ir/verify' ],
 	);
 	for my $w ( @want ) {
 		my $row = $by{ $w->[0] . ' ' . $w->[1] };
@@ -524,6 +525,75 @@ subtest 'the Learn search uses a code store Power row first' => sub {
 	is($c->{'json'}{'candidate'}{'label'}, 'TV (IRDB) Power', 'the store Power row is first');
 	is($c->{'json'}{'candidate'}{'address'}, 64, 'with its address');
 	is($c->{'json'}{'candidate'}{'protocol'}, 'NEC', 'and its protocol');
+};
+
+subtest 'the Pico verify starts a capture, sends, and compares' => sub {
+	local *JawnOS::Stage::Remote::stage_ir_discover = $discover;
+	local *subs::remote_store_read = sub {
+		my ($edt, $chip_id) = @_;
+		return { 'watch power' => { seq => '9000,4500,560', pin => 2 } }
+			if ($chip_id // '') eq 'w1';
+		return {};
+	};
+	my @learn;
+	local *JawnOS::Stage::Remote::stage_ir_learn = sub {
+		my ($args) = @_;
+		push @learn, { %{$args} };
+		return { ok => 1, sent => 1, pin => $args->{'pin'} };
+	};
+	my @sent;
+	local *subs::remote_send_seq = sub {
+		my ($args) = @_;
+		push @sent, { %{$args} };
+		return { ok => 1, sent => 1, pin => 2, via => 'relay' };
+	};
+
+	my $c = FakeStageIrC->new({
+		phase => 'start',
+		blaster => 'watch:w1',
+		receiver => 'pico:chipA:receiver',
+		name => 'watch power',
+	});
+	Manager::action_53119($c);
+	my $json = $c->{'json'};
+	is($json->{'ok'}, 1, 'the verify starts');
+	is($json->{'sent'}, '9000,4500,560', 'and returns the sent sequence');
+	is($json->{'capture_ms'}, 3000, 'with the receiver window');
+	is($json->{'via'}, 'relay', 'on the send road');
+	is($learn[-1]{'endpoint'}, 'pico:chipA:receiver', 'the receiver starts listening');
+	is($sent[-1]{'seq'}, '9000,4500,560', 'the stored sequence is sent');
+	is($sent[-1]{'chip_id'}, 'w1', 'through the watch chip');
+	is($sent[-1]{'address'}, '192.168.1.9', 'and its address');
+
+	my @deleted;
+	local *subs::remote_store_delete = sub {
+		my ($args) = @_;
+		push @deleted, { %{$args} };
+		return { ok => 1, remotes => {} };
+	};
+	local *subs::remote_store_read = sub {
+		my ($edt, $chip_id) = @_;
+		return { 'learned 15 1' => { seq => '9000,4500,560', pin => 15 } }
+			if ($chip_id // '') eq 'chipA';
+		return {};
+	};
+	my $finish = FakeStageIrC->new({
+		phase => 'finish',
+		blaster => 'watch:w1',
+		receiver => 'pico:chipA:receiver',
+		name => 'watch power',
+		sent => '9000,4500,560',
+		capture_name => 'learned 15 1',
+	});
+	Manager::action_53119($finish);
+	is($finish->{'json'}{'match'}, 1, 'a matching capture verifies the emitter');
+	is($finish->{'json'}{'comparison'}{'sent_legs'}, 3, 'with the compared legs');
+	is($deleted[-1]{'name'}, 'learned 15 1', 'and the capture is removed');
+
+	my $near = JawnOS::Stage::Remote::stage_ir_seq_match('9000,4500,560', '8990,4480,560');
+	is($near->{'match'}, 1, 'a small timing difference still matches');
+	my $far = JawnOS::Stage::Remote::stage_ir_seq_match('9000,4500,560', '9000,4500,1200');
+	is($far->{'match'}, 0, 'a different leg does not match');
 };
 
 # --- remote_send_http honours the target's address and port ------------------

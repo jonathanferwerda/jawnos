@@ -41,8 +41,8 @@ like($stage, qr/scroll: 0,/, 'the scroll place is per window');
 like($stage, qr/editor: null,/, 'the open editor is per window');
 like($stage, qr/mixer: \{ scene: '', notes: '', sourceMute: \{\}, shownLevel: \{\}, scroll: 0, timer: null \}/,
 	'the mixer scene, source mutes, meters and rack scroll are per window');
-like($stage, qr/remote: \{ target: '', deviceId: null, notes: '', search: '', hpEcho: null, learn: null, probe: null \}/,
-	'the Remote emitter, device, search, learning bench and code search are per window');
+like($stage, qr/remote: \{ target: '', deviceId: null, notes: '', search: '', hpEcho: null, learn: null, probe: null, verify: null \}/,
+	'the Remote emitter, device, search, learning bench, code search and verify are per window');
 like($stage, qr/the stored scenes\n\/\/ and devices are the server's records/,
 	'the shared Stage records are named in a comment');
 like($stage, qr/stageWindowBind\(win\)/, 'an entry point binds its window');

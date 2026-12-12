@@ -360,6 +360,15 @@ That worked when the device answers; that candidate is saved as the remote
 (under the name the device's Power key already maps). Nothing is stored during
 the search.
 
+The Pico verify pairs a receiver with a blaster: `POST /manager/stage/ir/verify`
+starts the receiver's learn window, sends the selected stored remote through the
+blaster, and, when the capture arrives, compares the captured sequence to the
+sent one (`stage_ir_seq_match`, 20% or 150 us per leg, one outlier allowed). The
+finish phase deletes the capture, so a verify leaves no pending remote. It is
+the check for "the LED flashes but the device does not answer": if the Pico
+hears the watch, the emitter is good; if not, the fault is aim, range or the
+LED.
+
 The Pico bench is the complement for a code no source carries. A receiver
 endpoint (`irrx` pins from the board's operator door or pins report) starts a
 learn window through `/manager/stage/ir/learn`; the board captures the burst and

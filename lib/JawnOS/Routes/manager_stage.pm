@@ -24,6 +24,7 @@ sub routes {
 		[53116, 'post', '/manager/stage/ir/codes/paste',  'action_53116'],
 		[53117, 'post', '/manager/stage/ir/codes/setup',  'action_53117'],
 		[53118, 'post', '/manager/stage/ir/probe',        'action_53118'],
+		[53119, 'post', '/manager/stage/ir/verify',       'action_53119'],
 	);
 }
 

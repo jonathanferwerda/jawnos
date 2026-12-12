@@ -423,6 +423,27 @@ sub action_53118 {
 	}));
 }
 
+# POST /manager/stage/ir/verify
+#
+# The Pico side of the emitter check: start a capture on the receiver, send the
+# selected remote through the blaster, then compare the capture to the sent
+# sequence. The finish phase removes the capture that was compared.
+sub action_53119 {
+	my $c = shift;
+	require JawnOS::Stage::Remote;
+	$c->render(json => JawnOS::Stage::Remote::stage_ir_verify({
+		phase        => &stage_param($c, 'phase'),
+		blaster      => &stage_param($c, 'blaster'),
+		receiver     => &stage_param($c, 'receiver'),
+		name         => &stage_param($c, 'name'),
+		sent         => $c->param('sent'),
+		capture      => $c->param('capture'),
+		capture_name => &stage_param($c, 'capture_name'),
+		pin          => &stage_param($c, 'pin'),
+		ms           => &stage_param($c, 'ms'),
+	}));
+}
+
 # The page's one sentence about the last run. A run is the stored record the
 # runner wrote; with none, the page says so instead of inventing one.
 sub stage_last_run_note {
