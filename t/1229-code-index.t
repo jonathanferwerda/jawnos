@@ -91,6 +91,19 @@ my $long = "sub big {\n" . ('x' x 4000) . "\n}\n";
 my $lc = subs::code_index_chunk_file('lib/Big.pm', $long);
 cmp_ok(length($lc->[0]{'text'}), '<=', 1600, 'a chunk is capped at the embedder window');
 
+# A long body also gets window chunks covering what the primary cut off,
+# under suffixed names so exactly one chunk answers to the exact name.
+my $tail = "sub big {\n" . (("\tmy \$x = 'padding padding padding';\n") x 80) . "\treturn 'TAILMARKER';\n}\n";
+my $lw = subs::code_index_chunk_file('lib/Big.pm', $tail);
+ok(scalar @{$lw} >= 3, 'a long function gets window chunks past the primary');
+is($lw->[0]{'name'}, 'big', 'the primary chunk keeps the exact symbol name');
+like($lw->[-1]{'name'}, qr/^big~\d+$/, 'window chunks carry a suffixed name');
+like($lw->[-1]{'text'}, qr/TAILMARKER/, 'the last window carries the tail the primary cut');
+is($lw->[-1]{'end'}, 83, 'the last window ends at the function end');
+is(scalar(grep { $_->{'name'} eq 'big' } @{$lw}), 1,
+	'exactly one chunk answers to the exact name (read-by-symbol stays unambiguous)');
+cmp_ok(length($lw->[-1]{'text'}), '<=', 1600, 'a window chunk is capped at the embedder window too');
+
 # --- the hash and the pure cosine -------------------------------------------
 is(subs::code_index_text_hash('abc'), subs::code_index_text_hash('abc'), 'the text hash is stable');
 isnt(subs::code_index_text_hash('abc'), subs::code_index_text_hash('abd'), 'and changes with the text');

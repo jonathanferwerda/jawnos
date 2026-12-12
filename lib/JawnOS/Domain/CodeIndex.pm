@@ -19,9 +19,13 @@ use File::Slurp ();
 our $CODE_INDEX_MODEL = 'granite-embedding:278m';
 # granite-embedding:278m has a 512-token context. A larger cap is silently
 # truncated by the embedder (verified: words appended past ~700 tokens leave the
-# cosine unchanged), so the chunk body is cut at the window. A long function is
-# truncated here; a windowed split of one symbol is a follow-up.
+# cosine unchanged), so the chunk body is cut at the window. A function longer
+# than the window also gets window chunks (name~2, name~3, ...) covering the
+# rest of its body, so a query for its tail still finds it; the primary chunk
+# keeps the exact symbol name, so read-by-symbol stays unambiguous.
 our $CODE_INDEX_MAX_CHARS = 1600;
+our $CODE_INDEX_WINDOW_CHARS = 1100;
+our $CODE_INDEX_WINDOWS_MAX = 7;
 our $CODE_INDEX_LIMIT = 8;
 our $CODE_INDEX_WORDS_MAX = 80;
 
@@ -180,8 +184,9 @@ sub _code_index_chunk_words {
 }
 
 # --- chunking ---------------------------------------------------------------
-# One chunk per top-level Perl sub / JS function: a header, the doc comment, and
-# the body, capped. Pure: a path and its text in, chunk hashes out.
+# One primary chunk per top-level Perl sub / JS function: a header, the doc
+# comment, and the body, capped - plus window chunks (name~2, ...) past the
+# cap for long bodies. Pure: a path and its text in, chunk hashes out.
 sub code_index_chunk_file {
 	my ($path, $text) = @_;
 	return [] unless defined $path && defined $text && length $text;
@@ -239,11 +244,11 @@ sub code_index_chunk_file {
 		# only, so it cannot rank on borrowed words.
 		my $comment_src = (@doc || length($body) < 400) ? \@doc : \@regional;
 		my $words = &_code_index_chunk_words($path, $name, $kind, $comment_src, $body);
-		my $chunk = join "\n",
+		my $full = join "\n",
 			("$path:" . ($i + 1) . '-' . ($end + 1) . " $kind $name"),
 			(length $words ? "words: $words" : ()),
 			@doc, $body;
-		$chunk = substr($chunk, 0, $CODE_INDEX_MAX_CHARS);
+		my $chunk = substr($full, 0, $CODE_INDEX_MAX_CHARS);
 		my $base = "$path#$name";
 		my $id = $seen{$base}++ ? $base . ':' . ($i + 1) : $base;
 		push @out, {
@@ -256,6 +261,43 @@ sub code_index_chunk_file {
 			words => $words,
 			text  => $chunk,
 		};
+		if (length $full > $CODE_INDEX_MAX_CHARS) {
+			# Window chunks over the body lines, ~$CODE_INDEX_WINDOW_CHARS
+			# each: segment 1 is the primary's span, so windows start at
+			# segment 2. Same words line on every window (computed from the
+			# whole body), suffixed name so exactly one chunk answers to the
+			# exact symbol name.
+			my @blines = @lines[$i .. $end];
+			my @segs;
+			my ($seg_start, $seg_text) = (0, '');
+			foreach my $li (0 .. $#blines) {
+				if (length $seg_text
+					&& length($seg_text) + length($blines[$li]) + 1 > $CODE_INDEX_WINDOW_CHARS) {
+					push @segs, [$seg_start, $li - 1, $seg_text];
+					$seg_start = $li;
+					$seg_text = '';
+				}
+				$seg_text .= ($seg_text eq '' ? '' : "\n") . $blines[$li];
+			}
+			push @segs, [$seg_start, $#blines, $seg_text] if length $seg_text;
+			foreach my $si (1 .. $#segs) {
+				last if $si > $CODE_INDEX_WINDOWS_MAX;
+				my ($s0, $s1, $stext) = @{ $segs[$si] };
+				my $whead = "$path:" . ($i + $s0 + 1) . '-' . ($i + $s1 + 1) . " $kind $name";
+				my $wtxt = join "\n",
+					($whead, (length $words ? "words: $words" : ()), @doc, $stext);
+				push @out, {
+					id    => $id . '~' . ($si + 1),
+					path  => $path,
+					name  => $name . '~' . ($si + 1),
+					kind  => $kind,
+					start => $i + $s0 + 1,
+					end   => $i + $s1 + 1,
+					words => $words,
+					text  => substr($wtxt, 0, $CODE_INDEX_MAX_CHARS),
+				};
+			}
+		}
 		$i = $end + 1;
 	}
 	return \@out;
