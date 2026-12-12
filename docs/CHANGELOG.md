@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5558 - timeline: always draw the dot's ring
 - v0.1.5557 - timeline: fill the dot with the icon's ink, so no colour shows inside the edge
 - v0.1.5556 - Desktop engines review fixes: real GTlsCertificate property names, trust anchors recorded, caps re-probed per load
 - v0.1.5555 - timeline: keep the span's start a small dot

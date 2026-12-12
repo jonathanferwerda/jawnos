@@ -89,6 +89,11 @@ function timelinePrinter(appts,sort,offset) {
 	var ink = (typeof jawnosPrinterInk == 'function') ? jawnosPrinterInk() : jawnosInk();
 	var darkTheme = (typeof jawnosDeskDark == 'function') ? jawnosDeskDark() : ((typeof jawnosTextureDark == 'function') ? jawnosTextureDark() : false);
 	var halo = typeof jawnosPrinterHalo == 'function' ? jawnosPrinterHalo() : undefined;
+	// the dot's ring is not optional: over a plain desk the theme may carry no
+	// halo, so draw a light/dark one from the ink itself rather than leave the
+	// dot without its edge
+	if (!halo && typeof jawnosInkHalo == 'function') { halo = jawnosInkHalo(ink); }
+	if (!halo) { halo = ink; }
 
 	// the rail the rows are hung from runs from the top of the clothesline - the
 	// taskbar's own edge when one is worn at the top - down to the canvas's foot

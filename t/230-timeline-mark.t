@@ -52,6 +52,13 @@ like($src, qr/var dotRing = \(typeof jawnosButtonBorderWidth == 'function'\) \? 
 like($src, qr/var dotIconClip = dotRadius - \(dotRing \/ 2\);/,
 	"the clip is the edge's inner radius at any width");
 
+# the dot's ring is always drawn: the theme's halo, or a light/dark one from
+# the ink when the theme carries none
+like($src, qr/if \(!halo && typeof jawnosInkHalo == 'function'\) \{ halo = jawnosInkHalo\(ink\); \}/,
+	'a missing theme halo falls back to a light/dark ring');
+like($src, qr/if \(!halo\) \{ halo = ink; \}/,
+	'and the ring is never left out entirely');
+
 # the icon's opaque ink is measured once it loads: its bounds, cropped to
 like($src, qr/icon\.ink = iconInk\(icon\.img\)/, 'the icon is measured for its opaque ink');
 like($src, qr/getImageData\(0, 0, probe, probe\)/, 'the measurement reads the icon\'s pixels');
