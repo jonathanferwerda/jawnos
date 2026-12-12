@@ -228,11 +228,13 @@
 				</g>
 			</g>
 			<%# The suit: a dark jacket, white shirt and a tie, open
-			    below the mouth, with a pocket square. %>
+			    below the mouth, with a pocket square. The panels run out
+			    past the J's edge so the clip trims them flush: a panel
+			    that stops inside leaves a strip of bare J beside it. %>
 			<g data-outfit="suit" clip-path="url(#thejawn-body-clip)" style="display:none">
-				<path d="M 28 166 C 18 190 24 216 46 228 L 76 228 L 74 196 L 64 178 Z"
+				<path d="M 21 165 C 4 172 2 210 2 228 L 76 228 L 74 196 L 64 178 Z"
 				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 145 166 C 146 186 138 204 128 216 C 120 224 112 230 106 233 L 112 228 L 114 196 L 124 178 Z"
+				<path d="M 147 167 C 196 172 196 203 196 233 L 106 233 L 112 228 L 114 196 L 124 178 Z"
 				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
 				<path d="M 76 188 L 112 188 L 106 210 L 94 216 L 82 210 Z"
 				      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
@@ -243,13 +245,15 @@
 				<path d="M 110 225 L 126 225" stroke="var(--thejawn-ink)" stroke-width="1.6" stroke-linecap="round"/>
 			</g>
 			<%# Jeans: a waistband below the mouth and two denim legs that
-			    follow the curve of the J's foot, with cuffs and pockets. %>
+			    follow the curve of the J's foot, with cuffs and pockets.
+			    The band and both legs run out past the J's edge and the
+			    clip trims them, so no bare hip shows beside the denim. %>
 			<g data-outfit="jeans" clip-path="url(#thejawn-body-clip)" style="display:none">
-				<path d="M 56 204 L 92 204 L 90 236 L 66 236 C 58 228 54 216 56 204 Z"
+				<path d="M 20 202 L 92 204 L 90 236 L 62 236 C 30 232 10 218 12 200 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 96 204 L 132 204 C 136 216 132 228 122 236 L 98 236 Z"
+				<path d="M 96 204 L 168 204 C 178 218 160 232 140 236 L 98 236 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 54 196 Q 94 190 134 196 L 134 206 Q 94 200 54 206 Z"
+				<path d="M 8 194 Q 94 188 190 194 L 190 208 Q 94 202 8 208 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
 				<path d="M 94 204 L 94 218" fill="none" stroke="var(--thejawn-ink)" stroke-width="1.6" stroke-linecap="round"/>
 				<circle cx="94" cy="199" r="2" fill="var(--thejawn-yellow, #fbea00)" stroke="var(--thejawn-ink)" stroke-width="1.2"/>
@@ -258,11 +262,13 @@
 				<path d="M 57 224 L 91 224 M 97 224 C 110 228 122 228 130 222"
 				      fill="none" stroke="var(--thejawn-ink)" stroke-width="1.5" stroke-linecap="round" opacity="0.6"/>
 			</g>
-			<%# The leather jacket: dark panels with side collars, a zip and a belt. %>
+			<%# The leather jacket: dark panels with side collars, a zip and
+			    a belt. The panels run out past the J's edge and the clip
+			    trims them, so no bare J shows beside the jacket. %>
 			<g data-outfit="leather_jacket" clip-path="url(#thejawn-body-clip)" style="display:none">
-				<path d="M 30 168 C 22 190 28 214 48 224 L 78 224 L 76 196 L 68 180 Z"
+				<path d="M 22 165 C 4 172 2 210 2 224 L 78 224 L 76 196 L 68 180 Z"
 				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 145 168 C 146 186 138 204 128 216 C 120 224 110 230 104 231 L 110 224 L 112 196 L 120 180 Z"
+				<path d="M 147 167 C 196 172 196 202 196 231 L 104 231 L 110 224 L 112 196 L 120 180 Z"
 				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
 				<path d="M 68 180 L 48 167 L 66 173 L 66 185 Z M 120 180 L 140 167 L 122 173 L 122 185 Z"
 				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>

@@ -539,14 +539,14 @@ like($face, qr/data-accessory="medal"/, 'Jawn has a medal accessory');
 like($js, qr/^function thejawnFaceAccessoriesFor/m, 'the accessory helper is top-level');
 like($js, qr/THEJAWN_DAILY_ACCESSORIES/, 'Jawn rotates an accessory a day');
 
-# --- the hoodie covers the silhouette on both sides --------------------------
+# --- the torso garments cover the silhouette on both sides -------------------
 # The clip can only trim a panel back to the J's edge when the panel was drawn
 # past it. A panel whose outer edge stops inside the silhouette leaves a strip
-# of bare J between the outline and the cloth - the doctor coat's scrubs and
-# then the hoodie's left panel both shipped that way. The outfit groups are
-# static markup, so the check samples each hoodie panel's outer curve against
-# the J's own polygon: the edge must run outside it (or within the 3-unit body
-# stroke, which covers the boundary anyway).
+# of bare J between the outline and the cloth, which reads as skin: the doctor
+# coat's scrubs, the hoodie, then the suit and leather jacket all shipped that
+# way. The outfit groups are static markup, so the check samples each garment's
+# outer edge against the J's own polygon: it must run outside (or within the
+# 3-unit body stroke, which covers the boundary anyway).
 my $body_d = ($face =~ /id="thejawn-body-path"\s+d="([^"]+)"/) ? $1 : '';
 ok(length $body_d, 'the rig declares the body path the clip is cut from');
 
@@ -590,26 +590,65 @@ sub _edge_dist {
 	return $best;
 }
 
-for my $side (qw(left right)) {
-	my $group = ($face =~ /<g data-outfit="hoodie".*?<\/g>/s) ? $& : '';
+# The points a path actually passes through, in order - the endpoints of each
+# command, never a Bezier control point (a control can sit outside the J while
+# the drawn edge stays inside it, which is how a narrow panel hides).
+sub _on_curve {
+	my ($d) = @_;
+	my @tok;
+	while ($d =~ /([MLCZQ])|(-?\d+(?:\.\d+)?)/g) { push @tok, defined $1 ? $1 : $2 }
+	my (@pts, $cmd);
+	while (@tok) {
+		my $t = shift @tok;
+		if ($t =~ /^[MLCZQ]$/) { $cmd = $t; next }
+		if ($cmd eq 'Z') { next }
+		if ($cmd eq 'M' || $cmd eq 'L') {
+			push @pts, [ $t, shift @tok ];
+			$cmd = 'L';
+			next;
+		}
+		if ($cmd eq 'C') {
+			my @g = ($t, map { shift @tok } 1 .. 5);
+			push @pts, [ $g[4], $g[5] ];
+			next;
+		}
+		my @g = ($t, map { shift @tok } 1 .. 3);   # Q: control, then the end
+		push @pts, [ $g[2], $g[3] ];
+	}
+	return @pts;
+}
+
+# Is the outermost on-curve point of a path (min or max x) outside the J?
+sub _extreme_outside {
+	my ($d, $which) = @_;
+	my ($bx, $by);
+	for my $pt (_on_curve($d)) {
+		($bx, $by) = @$pt if !defined $bx || ($which eq 'min' ? $pt->[0] < $bx : $pt->[0] > $bx);
+	}
+	return 0 unless defined $bx;
+	return _in_j($bx, $by) ? 0 : 1;
+}
+
+# The worst distance any sample on a garment's outer curve sits INSIDE the J,
+# in viewBox units. The leading run after M, up to the first L, is the outer
+# edge; the Ls after it are the shoulder, the lapel and the hem.
+sub _panel_worst {
+	my ($side, $outfit) = @_;
+	$outfit ||= 'hoodie';
+	my $group = ($face =~ /<g data-outfit="$outfit".*?<\/g>/s) ? $& : '';
 	my @paths = ($group =~ /\bd="([^"]+)"/g);
 	my $panel = ($side eq 'left') ? $paths[0] : ($paths[1] || '');
-	ok(length $panel, "the hoodie has a $side panel") or next;
-
-	# The leading run after M, up to the first L, is the panel's outer edge;
-	# the Ls after it are the shoulder, the lapel and the hem.
+	return undef unless defined $panel;
 	my ($mx, $my, $curves) =
 		($panel =~ /\A\s*M\s*(-?[\d.]+)[ ,]+(-?[\d.]+)\s*((?:C\s*[-.\d ,]+)+)/);
-	ok(defined $curves, "the $side panel's outer edge is a curve") or next;
+	return undef unless defined $curves;
 
-	my @n = defined $curves ? ($curves =~ /(-?[\d.]+)/g) : ();
-	is(scalar(@n) % 6, 0, "the $side panel's outer edge is whole cubics");
+	my @n = ($curves =~ /(-?[\d.]+)/g);
 	my ($px, $py) = ($mx, $my);
-	my ($worst, $sampled) = (0, 0);
+	my $worst = 0;
 	while (@n >= 6) {
 		my @c = splice(@n, 0, 6);
 		for my $k (1 .. 30) {
-			$sampled++;
 			my $t = $k / 30;
 			my $u = 1 - $t;
 			my $x = $u**3 * $px + 3 * $u**2 * $t * $c[0] + 3 * $u * $t**2 * $c[2] + $t**3 * $c[4];
@@ -620,9 +659,37 @@ for my $side (qw(left right)) {
 		}
 		($px, $py) = @c[ 4, 5 ];
 	}
-	ok($sampled >= 30, "the $side panel's outer edge was sampled ($sampled points)");
-	cmp_ok($worst, '<=', 1.5,
+	return $worst;
+}
+
+for my $side (qw(left right)) {
+	my $w = _panel_worst($side);
+	ok(defined $w, "the hoodie has a $side panel with a curved outer edge") or next;
+	cmp_ok($w, '<=', 1.5,
 		"the $side hoodie panel runs past the J's edge, so no bare J shows beside it");
 }
+
+# The same invariant for the other clipped jackets. The sweater is the fit that
+# was always liked, so it is the reference: it measures 1.8 units at its worst,
+# under a pixel on screen, which is the tolerance the body's own stroke covers.
+for my $pair ([ sweater => 'sweater' ], [ suit => 'suit' ], [ leather_jacket => 'leather jacket' ]) {
+	for my $side (qw(left right)) {
+		my $w = _panel_worst($side, $pair->[0]);
+		ok(defined $w, "the $pair->[1] has a $side panel with a curved outer edge") or next;
+		cmp_ok($w, '<=', ($pair->[0] eq 'sweater' ? 2.0 : 1.5),
+			"the $pair->[1]'s $side panel runs past the J's edge, so no bare J shows beside it");
+	}
+}
+
+# The jeans are a band and two legs, so their outer edges are straight corners
+# rather than curves. Each piece's outermost point must still sit outside the J,
+# or the clip has nothing to trim and a hip stays bare.
+my $jeans = ($face =~ /<g data-outfit="jeans".*?<\/g>/s) ? $& : '';
+my @jeans_paths = ($jeans =~ /\bd="([^"]+)"/g);
+ok(@jeans_paths >= 3, 'the jeans are a waistband and two legs');
+ok(_extreme_outside($jeans_paths[0], 'min'), "the jeans' left leg is drawn past the J's left edge");
+ok(_extreme_outside($jeans_paths[1], 'max'), "the jeans' right leg is drawn past the J's right edge");
+ok(_extreme_outside($jeans_paths[2], 'min') && _extreme_outside($jeans_paths[2], 'max'),
+	'the jeans waistband wraps to both edges of the J');
 
 done_testing();

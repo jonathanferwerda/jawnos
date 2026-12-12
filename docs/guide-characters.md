@@ -212,9 +212,13 @@ Health self outline is a cartoon figure whose hair, proportions, build and
 belly all answer the listed body metrics. A later wardrobe pass gave every
 data character a second non-plain outfit and one accessory, rotating on the
 same calendar day as the outfit, and gave Jawn a hoodie and a medal. A torso outfit clipped to the J must draw
-its outer edge past the silhouette and let the clip trim it: a panel that stops
-inside the edge leaves a strip of bare J beside it, which is what the hoodie did
-on his left until its two panels were widened to x2 and x196.
+its outer edge past the silhouette and let the clip trim it: a piece that stops
+inside the edge leaves a strip of bare J beside it, which reads as skin. The
+hoodie's left panel, both suit panels and both leather-jacket panels shipped
+that way and now run out to x2/x196; the jeans, which are a band and two legs
+rather than panels, had the same trouble at the hips until its band and both
+legs were widened. `t/764` samples every one of those edges against the J's own
+polygon, so the next garment cannot ship with a strip beside it.
 
 ## Voice and part
 
