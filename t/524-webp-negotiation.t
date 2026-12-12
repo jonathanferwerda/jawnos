@@ -1,7 +1,7 @@
 # tests-for: lib/JawnOS.pm
-# covers:    A public PNG is replaced by its lossless WebP cache sidecar when
-#            the browser accepts image/webp; otherwise, and on a stale or
-#            missing sidecar, the PNG is served untouched.
+# covers:    A public PNG or an icon-set SVG is replaced by its lossless WebP
+#            cache sidecar when the browser accepts image/webp; otherwise, and
+#            on a stale or missing sidecar, the source is served untouched.
 
 use strict;
 use warnings;
@@ -78,6 +78,17 @@ $app->home(Mojo::Home->new($tmp));
 $app->static->paths([$public]);
 JawnOS::install_webp_negotiation($app);
 $app->routes->get('/images/logo.png' => sub { shift->reply->static('images/logo.png') });
+
+# The icon-set SVG reference uses the same sidecar path; the server returns the
+# rasterized WebP with the .svg URL, so the browser builds no SVG document.
+my $svg_bytes = '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><rect width="512" height="512" fill="#333"/></svg>';
+my $svg_sidecar = "$subs::HOME_DIR/.president/asset_webp/public/images/icon.svg.webp";
+write_raw("$public/images/icon.svg", $svg_bytes);
+write_raw($svg_sidecar, $webp);
+my $svg_mtime = (stat "$public/images/icon.svg")[9];
+utime($svg_mtime + 10, $svg_mtime + 10, $svg_sidecar) or die "utime svg sidecar: $!";
+$app->routes->get('/images/icon.svg' => sub { shift->reply->static('images/icon.svg') });
+
 my $t = Test::Mojo->new($app);
 
 $t->get_ok('/images/logo.png', { Accept => 'image/webp' })->status_is(200);
@@ -107,5 +118,15 @@ unlink $sidecar;
 $t->get_ok('/images/logo.png', { Accept => 'image/webp' })->status_is(200);
 is($t->tx->res->headers->content_type, 'image/png', 'no sidecar means no WebP');
 is($t->tx->res->body, $png, 'the PNG is served');
+
+# --- the icon-set SVG reference ------------------------------------------------
+$t->get_ok('/images/icon.svg', { Accept => 'image/webp' })->status_is(200);
+is($t->tx->res->headers->content_type, 'image/webp',
+	'the SVG reference serves its WebP sidecar');
+is($t->tx->res->body, $webp, 'the raster bytes are served, not the SVG');
+$t->get_ok('/images/icon.svg')->status_is(200);
+is($t->tx->res->headers->content_type, 'image/svg+xml',
+	'a browser without WebP gets the SVG');
+is($t->tx->res->body, $svg_bytes, 'the SVG is untouched');
 
 done_testing();

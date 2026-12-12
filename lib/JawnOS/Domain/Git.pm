@@ -433,7 +433,7 @@ sub git_watcher_check {
 	if ($webp_refresh && -f './scripts/optimize_images.pl') {
 		my $webp_dir = &subs::home('~/.president/asset_webp');
 		my $webp_pid = open(my $webp_fh, '-|', $^X, './scripts/optimize_images.pl',
-			'--webp-cache', $webp_dir, '--webp-cache-only');
+			'--webp-cache', $webp_dir, '--webp-cache-only', '--min-bytes', '0');
 		if ($webp_pid) {
 			my @webp_out = <$webp_fh>;
 			close $webp_fh;

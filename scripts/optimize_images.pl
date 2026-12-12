@@ -125,8 +125,9 @@ unless ($tool) {
 	exit 0;
 }
 
-# Collect PNGs first, sorted and de-duplicated, so a repeated path cannot make
-# a file be counted (or compressed) twice.
+# Collect PNGs and the icon-set SVGs first, sorted and de-duplicated, so a
+# repeated path cannot make a file be counted (or compressed) twice. The SVGs
+# only feed the WebP cache: they are never rewritten as PNGs.
 my (@files, %seen);
 for my $path (@paths) {
 	unless (-e $path) {
@@ -134,14 +135,14 @@ for my $path (@paths) {
 		next;
 	}
 	if (!-d $path) {
-		push @files, $path if -f $path && $path =~ /\.png\z/i && !-l $path;
+		push @files, $path if -f $path && $path =~ /\.(?:png|svg)\z/i && !-l $path;
 		next;
 	}
 	find({
 		no_chdir => 1,
 		wanted => sub {
 			my $name = $File::Find::name;
-			return unless -f $name && $name =~ /\.png\z/i;
+			return unless -f $name && $name =~ /\.(?:png|svg)\z/i;
 			return if -l $name;    # replacing a symlink would replace the link itself
 			push @files, $name;
 		},
@@ -149,7 +150,7 @@ for my $path (@paths) {
 }
 @files = sort grep { !$seen{$_}++ } @files;
 
-print STDERR "optimize_images: no .png files under @paths\n" unless @files || $quiet;
+print STDERR "optimize_images: no .png or .svg files under @paths\n" unless @files || $quiet;
 
 my ($considered, $improved, $failed) = (0, 0, 0);
 my ($raw_bytes, $new_bytes) = (0, 0);
@@ -166,10 +167,13 @@ push @png_flags, ('-colors', '256') if $lossy;
 for my $file (@files) {
 	my ($size, $mtime) = (stat $file)[7, 9];
 	next unless defined $size && $size >= $min_bytes;
+	my $is_svg = $file =~ /\.svg\z/i;
 
 	# --webp-cache-only refreshes the mirror and skips the PNG pass entirely:
-	# a pull hook must not decode 4,000 images to learn that none moved.
-	if (!$webp_cache_only) {
+	# a pull hook must not decode 4,000 images to learn that none moved. An SVG
+	# only feeds the cache below; the PNG pass and the .webp sidecar would
+	# replace or sit beside a vector source they must never rewrite.
+	if (!$webp_cache_only && !$is_svg) {
 		$considered++;
 		$raw_bytes += $size;
 
@@ -220,8 +224,9 @@ for my $file (@files) {
 
 	# WebP is additive: the PNG stays and keeps its references. Encoding it
 	# from the (possibly just rewritten) PNG means the report shows what the
-	# .webp would add on top of the lossless pass.
-	if ($webp) {
+	# .webp would add on top of the lossless pass. An SVG has no beside-the-source
+	# .webp: its raster belongs only in the content-negotiation cache below.
+	if ($webp && !$is_svg) {
 		my $w = encode($file, '.webp', undef, @meta_flags, '-quality', '82');
 		if ($w->{'error'}) {
 			warn "webp skip $file: $w->{'error'}\n";
@@ -251,10 +256,12 @@ for my $file (@files) {
 	}
 
 	# The content-negotiation cache: a lossless WebP the app serves when a
-	# browser sends Accept: image/webp. The reference (the .png) never changes
-	# and a lossless encode cannot move a pixel; a candidate that would grow is
-	# dropped. This is a cache, not an inventory edit, so naming --webp-cache
-	# writes it; --write still governs the PNG replacement above.
+	# browser sends Accept: image/webp. The reference (the .png or the SVG)
+	# never changes and a lossless encode cannot move a pixel; a PNG candidate
+	# that would grow is dropped. An SVG is different: its 1 KB source is tiny
+	# and the raster is what the renderer needs, so the WebP is written even when
+	# it is larger than the vector. This is a cache, not an inventory edit, so
+	# naming --webp-cache writes it; --write still governs the PNG replacement.
 	if (defined $webp_cache && length $webp_cache) {
 		my $rel = File::Spec->abs2rel(File::Spec->rel2abs($file), $root);
 		my $target = "$webp_cache/$rel.webp";
@@ -279,7 +286,13 @@ for my $file (@files) {
 		else {
 			my $temp_dir = dirname($target);
 			make_path(dirname($target));
-			my $w = encode($file, '.webp', $temp_dir, '-define', 'webp:lossless=true');
+			my @cache_flags = ('-define', 'webp:lossless=true');
+			# An icon-set SVG is rendered at its display/2x size; the 512-square
+			# intrinsic is four times more pixels than the desk ever draws. The
+			# transparent background keeps the plate's rounded corners.
+			push @cache_flags, ('-background', 'none', '-resize', '128x128')
+				if $is_svg;
+			my $w = encode($file, '.webp', $temp_dir, @cache_flags);
 			if ($w->{'error'}) {
 				warn "webp-cache skip $file: $w->{'error'}\n";
 			}
@@ -287,7 +300,7 @@ for my $file (@files) {
 				warn "webp-cache skip $file: encoder produced no WebP\n";
 				unlink $w->{'path'};
 			}
-			elsif ($w->{'size'} >= $size) {
+			elsif (!$is_svg && $w->{'size'} >= $size) {
 				unlink $w->{'path'};
 				# The candidate would grow, and any old sidecar is for older bytes:
 				# drop both so the runtime falls back to the PNG.

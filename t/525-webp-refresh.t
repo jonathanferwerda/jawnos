@@ -18,6 +18,7 @@ like($git, qr/webp_cache_refresh/, 'a host without systemd opts in through confi
 like($git, qr/asset_webp/, 'it targets the per-machine mirror');
 like($git, qr/optimize_images\.pl/s, 'it runs the image script');
 like($git, qr/--webp-cache-only/, 'and uses the fast cache-only pass');
+like($git, qr/'--min-bytes',\s*'0'/, 'the pull-time pass includes the small SVG sources');
 
 my $unit = read_file("$root/desktop/systemd/jawnos.service.in");
 like($unit, qr/^Environment=JAWNOS_WEBP_REFRESH=1$/m,
@@ -26,5 +27,9 @@ like($unit, qr/^Environment=JAWNOS_WEBP_REFRESH=1$/m,
 my $script = read_file("$root/scripts/optimize_images.pl");
 like($script, qr/'webp-cache-only'/, 'the script offers the cache-only flag');
 like($script, qr/if \(!\$webp_cache_only\)/, 'and skips the PNG pass when it is set');
+like($script, qr/my \$is_svg = \$file =~ /, 'the cache knows a vector source');
+like($script, qr/'-resize', '128x128'/, 'and rasters it at the display/2x size');
+like($script, qr/!\$is_svg && \$w->\{'size'\} >= \$size/,
+	'a tiny SVG raster is not dropped for being larger than the vector');
 
 done_testing();

@@ -347,11 +347,14 @@ sub compress_public_asset {
 	return 1;
 }
 
-# Serve a lossless WebP sidecar for a public PNG when the browser accepts it.
-# The URL and the .png reference do not change, so this is invisible to the
-# page; a missing or stale sidecar leaves the PNG alone. Unlike the gzip hook
-# this never encodes at request time: an ImageMagick process per image is far
-# too expensive, so scripts/optimize_images.pl --webp-cache is the only writer.
+# Serve a lossless WebP sidecar for a public PNG or icon-set SVG when the
+# browser accepts it. The URL and the reference do not change, so this is
+# invisible to the page; a missing or stale sidecar leaves the source alone.
+# For an SVG this is the raster: the browser decodes a bitmap instead of
+# building a full SVG document (a Window, StyleEngine and 512-square surface)
+# per icon. Unlike the gzip hook this never encodes at request time: an
+# ImageMagick process per image is far too expensive, so
+# scripts/optimize_images.pl --webp-cache is the only writer.
 sub negotiate_public_webp {
 	my ($c, $res, $asset) = @_;
 	my $path = $asset->path;
@@ -384,16 +387,19 @@ sub negotiate_public_webp {
 	return 1;
 }
 
-# A second after_dispatch hook, after compression: the gzip hook ignores
-# image/png, so this one sees the untouched PNG asset and may swap its WebP
-# representation. The gzip hook must run first; it leaves a PNG alone.
+# The image representation is chosen before compression: the gzip hook leaves
+# a PNG alone, and an icon-set SVG would otherwise be gzipped into a memory body
+# before this hook could see its file asset. Running first lets a PNG or SVG
+# swap to its WebP sidecar; the compression hook then sees image/webp and
+# leaves it alone (the gzip list is css/js/svg). A source with no sidecar still
+# falls through to gzip.
 sub install_webp_negotiation {
 	my ($app) = @_;
 	$app->hook(after_dispatch => sub {
 		my $c = shift;
 		my $res = $c->res;
 		my $type = $res->headers->content_type;
-		return unless defined $type && lc($type) =~ m{^image/png\b};
+		return unless defined $type && lc($type) =~ m{^image/(?:png|svg\+xml)\b};
 		my $content = $res->content;
 		my $asset = $content->isa('Mojo::Content::Single') ? $content->asset : undef;
 		return unless $asset && $asset->isa('Mojo::Asset::File');
@@ -572,11 +578,10 @@ sub startup {
 	# after_dispatch sees the finished response exactly once, just before it is
 	# written, which is the only place every route's HTML, JSON, CSS and static
 	# file meets.
-	install_response_compression($self);
-
-	# The image representation is chosen after gzip; the gzip hook ignores a PNG,
-	# so this one sees the untouched file and serves a WebP sidecar when offered.
+	# The WebP sidecar is chosen first: an SVG must reach it as a file asset, not
+	# as the gzipped memory body the compression hook would make of it.
 	install_webp_negotiation($self);
+	install_response_compression($self);
 
 	# around_dispatch is the only place with both ends of a request, so the
 	# slow-request line is timed here rather than in each route.

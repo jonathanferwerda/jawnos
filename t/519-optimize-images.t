@@ -177,6 +177,26 @@ my $before_size = length $before;
 		'cache-only never touches the PNG');
 	like($out, qr/^webp cache: 1\b/m, 'the cache summary is printed');
 	unlike($out, qr/^files considered:/m, 'the PNG pass is skipped');
+
+	# An icon-set SVG feeds the same cache as a 128-square raster even though the
+	# vector source is ~1 KB and the WebP is larger: the browser must decode a
+	# bitmap, not build a full SVG document per icon. The source is never rewritten.
+	make_path("$proj/public/icons/sets/gnome_dark");
+	my $svg_src = read_file("$root/public/icons/sets/gnome_dark/play.svg");
+	write_file("$proj/public/icons/sets/gnome_dark/play.svg", $svg_src);
+	my $svg_sidecar = "$cache/public/icons/sets/gnome_dark/play.svg.webp";
+	($rc, $out, $err) = run_script(
+		'--root', $proj, '--paths', 'public/icons', '--min-bytes', '0',
+		'--webp-cache', $cache, '--webp-cache-only',
+	);
+	is($rc, 0, 'the SVG cache run exits 0') or diag($err);
+	is(read_file("$proj/public/icons/sets/gnome_dark/play.svg"), $svg_src,
+		'the SVG source is untouched');
+	ok(-s $svg_sidecar, 'the SVG gets a WebP sidecar');
+	my $svg_webp = read_file($svg_sidecar, binmode => ':raw');
+	is(substr($svg_webp, 0, 4), 'RIFF', 'the SVG sidecar is a RIFF file');
+	is(substr($svg_webp, 8, 4), 'WEBP', 'and names WebP');
+	like($out, qr/^webp cache: 1\b/m, 'the summary counts the SVG raster');
 }
 
 done_testing();

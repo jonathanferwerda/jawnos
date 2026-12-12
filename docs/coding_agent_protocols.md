@@ -127,8 +127,11 @@ One thread = one task; checkpoint in `.shots/AGENT-CHECKPOINT.md`. Rules: `docs/
   the banked report.
 - **Changing the icon set refreshes its WebP mirror.** `public/icons/sets/build.js` (and any
   `icon_set` change) rewrites PNGs under `public/icons`; in the same change run
-  `perl scripts/optimize_images.pl --paths public/icons public/images --webp-cache ~/.president/asset_webp --webp-cache-only`.
-  Until it runs `lib/JawnOS.pm` serves the PNG fallback: correct, just larger.
+  `perl scripts/optimize_images.pl --paths public/icons public/images --webp-cache ~/.president/asset_webp --webp-cache-only --min-bytes 0`.
+  The set SVGs are part of that pass: each is rendered to a display/2x WebP, and `lib/JawnOS.pm`
+  serves that WebP for the `.svg` reference, so the browser decodes a bitmap instead of building an
+  SVG document (Window, StyleEngine and 512-square surface) per icon. Until it runs the SVG itself
+  is served: correct, just much larger in the renderer.
 - **Appointments that do not match what the person remembers** (still open from hours ago, far longer
   than usual, or cut short) are checked before anything is edited: `perl scripts/records_audit.pl`
   (dry run; `--all` for full history). Repair rules and `records_recover.pl`: `docs/AGENTS-records.md`.

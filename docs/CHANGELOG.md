@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5486 - Icons: rasterize the set SVGs into the WebP sidecar
 - v0.1.5485 - coding tools: bundle semantic context and roll back a failed write
 - v0.1.5484 - CodeIndex: add FTS5/BM25 hybrid scoring
 - v0.1.5483 - roadmap: record the next Phase 6 levers for saving tokens
