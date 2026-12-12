@@ -355,32 +355,53 @@ sub clothesline_head_keep {
 	return [ @{$head}[0 .. $keep - 1] ];
 }
 
-# The hour the Night's bedtime steps usually begin, from the latest of the
-# three bedtime apps the day knows. undef when the day has none.
+# The hour the day's last routine usually begins, read from the latest own
+# hour the day knows (a step after midnight counts as later). No app is named,
+# so a house whose bedtime app is called anything still has a Night.
 sub clothesline_night_start {
 	my ($daily) = @_;
 	return undef unless ref $daily eq 'HASH' && ref $daily->{'apps'} eq 'HASH';
+	my $clock = sub { my $h = shift; return $h < 5 ? $h + 24 : $h; };
 	my @hours;
-	foreach my $app ( qw(sleep bed toothbrushing) ) {
-		my $row = $daily->{'apps'}{$app};
+	foreach my $row ( values %{ $daily->{'apps'} } ) {
 		next unless ref $row eq 'HASH' && defined $row->{'hour'} && $row->{'hour'} =~ /^\d+$/;
 		push @hours, 0 + $row->{'hour'};
 	}
 	return undef unless @hours;
-	my ($latest) = sort { $b <=> $a } @hours;
+	my ($latest) = sort { $clock->($b) <=> $clock->($a) } @hours;
 	return $latest;
 }
 
-# A Night bedtime step is not carried before the Night's own first hour: a day
-# that learned Sleep in the Evening wave, or an order that jumped the Night
-# early, must not put Sleep/Bed/Toothbrushing in the head at nine. The guard
-# uses the day's elapsed time, so after midnight the Night is under way and the
-# pills stay. A running step and one the person included are never trimmed.
+# The apps that belong to that last routine: an own hour at or within an hour
+# of the Night start. No app name is special, so "bedtime" works as well as
+# "sleep".
+sub clothesline_bedtime_apps {
+	my ($daily, $night_hour) = @_;
+	return {} unless ref $daily eq 'HASH' && ref $daily->{'apps'} eq 'HASH';
+	return {} unless defined $night_hour && $night_hour =~ /^\d+$/;
+	my $clock = sub { my $h = shift; return $h < 5 ? $h + 24 : $h; };
+	my $night_clock = $clock->($night_hour);
+	my %bedtime;
+	foreach my $app ( keys %{ $daily->{'apps'} } ) {
+		my $row = $daily->{'apps'}{$app};
+		next unless ref $row eq 'HASH' && defined $row->{'hour'} && $row->{'hour'} =~ /^\d+$/;
+		$bedtime{$app} = 1 if $clock->($row->{'hour'}) >= $night_clock - 1;
+	}
+	return \%bedtime;
+}
+
+# A bedtime step is not carried before the Night's own first hour: a day that
+# learned it in the Evening wave, or an order that jumped the Night early,
+# must not put a bedtime pill in the head at nine. The guard uses the day's
+# elapsed time, so after midnight the Night is under way and the pills stay.
+# A running step and one the person included are never trimmed.
 sub clothesline_night_guard {
 	my ($anticipated, $daily, $now, $say) = @_;
 	$anticipated = [] unless ref $anticipated eq 'ARRAY';
 	my $night_hour = &clothesline_night_start($daily);
 	return $anticipated unless defined $night_hour;
+	my $bedtime = &clothesline_bedtime_apps($daily, $night_hour);
+	return $anticipated unless %{$bedtime};
 	$now = &rightNow() unless defined $now && $now =~ /^\d+$/;
 	$say = {} unless ref $say eq 'HASH';
 	my $start = (ref $daily->{'day'} eq 'HASH' && defined $daily->{'day'}{'start'}) ? $daily->{'day'}{'start'}
@@ -394,11 +415,10 @@ sub clothesline_night_guard {
 	my $night_off = (($night_hour - $start_hour) % 24) * 3600000;
 	return $anticipated if $elapsed >= $night_off;
 	my $running = ref $daily->{'running'} eq 'HASH' ? $daily->{'running'} : {};
-	my %night = map { $_ => 1 } qw(sleep bed toothbrushing);
 	return [ grep {
 		my $app = ref $_ eq 'HASH' ? $_->{'app'} : undef;
 		my $keep = 1;
-		if (defined $app && $night{$app} && !$running->{$app} && ($say->{$app} || '') ne 'include') { $keep = 0; }
+		if (defined $app && $bedtime->{$app} && !$running->{$app} && ($say->{$app} || '') ne 'include') { $keep = 0; }
 		$keep;
 	} @{$anticipated} ];
 }
@@ -406,17 +426,14 @@ sub clothesline_night_guard {
 # The 9pm preview is a clock reading, not the live head: drop the Night's
 # bedtime pills from the wave it shows while the Night is still ahead.
 sub clothesline_night_preview {
-	my ($preview, $night_hour) = @_;
+	my ($preview, $night_hour, $bedtime) = @_;
 	return $preview unless ref $preview eq 'HASH' && defined $night_hour && $night_hour =~ /^\d+$/;
 	return $preview unless defined $preview->{'hour'} && $preview->{'hour'} =~ /^\d+$/ && $preview->{'hour'} < $night_hour;
-	my %night = map { $_ => 1 } qw(sleep bed toothbrushing);
-	my $strip = sub {
-		my ($list) = @_;
-		return [ grep { !$night{ lc($_ || '') } } @{ $list || [] } ];
-	};
+	return $preview unless ref $bedtime eq 'HASH' && %{$bedtime};
+	my %name = map { &format_name($_) => 1 } keys %{$bedtime};
 	my $copy = { %{$preview} };
 	$copy->{'wave'} = { %{ $preview->{'wave'} || {} } };
-	$copy->{'wave'}{'apps'} = $strip->($preview->{'wave'}{'apps'});
+	$copy->{'wave'}{'apps'} = [ grep { !$name{$_} } @{ $preview->{'wave'}{'apps'} || [] } ];
 	return $copy;
 }
 
@@ -1112,7 +1129,8 @@ sub clothesline_evaluation_briefing {
 	}
 		my $preview = &clothesline_head_preview(\@waves, 21);
 	my $night_hour = &clothesline_night_start($scan);
-	$preview = &clothesline_night_preview($preview, $night_hour);
+	my $bedtime = &clothesline_bedtime_apps($scan, $night_hour);
+	$preview = &clothesline_night_preview($preview, $night_hour, $bedtime);
 		# The person's own include/exclude, so the model does not propose against it.
 		my %say_now;
 		my $say_rows = eval { &db_query("select app, value from settings where setting = 'clothesline' and app != '__president' and value is not null")->hashes } || [];

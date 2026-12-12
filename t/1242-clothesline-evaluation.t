@@ -16,6 +16,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use File::Slurp qw(read_file);
+use Time::Local qw(timelocal);
 use Mojo::JSON qw(encode_json);
 
 require JawnOS::Domain::Hang;
@@ -306,14 +307,14 @@ use Mojo::Collection;
 
 # ------------------------------------------------------ the Night bedtime guard
 {
-	my $start = int(time()) * 1000 - 11 * 3600 * 1000;
+	my @today = localtime();
+	my $start = timelocal(0, 0, 10, $today[3], $today[4], $today[5]) * 1000;
 	my $now = $start + 11 * 3600 * 1000;
-	my @lt = localtime(int($start / 1000));
-	my $start_hour = $lt[2];
-	my $night = ($start_hour + 13) % 24;
+	my $night = 23;
 	local *subs::clock_zone_adopt = sub { return undef };
 	local *subs::clock_zone_house = sub { return 'UTC' };
 	local *subs::rightNow = sub { return $now };
+	local *subs::format_name = sub { my $n = shift; $n =~ s/_/ /g; return ucfirst($n); };
 	my $daily = {
 		day => { start => $start },
 		running => { running_bed => 1 },
@@ -321,12 +322,16 @@ use Mojo::Collection;
 			sleep => { hour => $night },
 			bed => { hour => $night },
 			toothbrushing => { hour => $night },
-			dinner => { hour => ($start_hour + 9) % 24 },
+			bedtime => { hour => $night },
+			dinner => { hour => 19 },
 		},
 	};
 	is(&subs::clothesline_night_start($daily), $night, 'the Night start is the latest bedtime step');
+	my $bedtime = &subs::clothesline_bedtime_apps($daily, $night);
+	ok($bedtime->{'sleep'} && $bedtime->{'bed'} && $bedtime->{'toothbrushing'} && $bedtime->{'bedtime'}, 'any bedtime app is found');
+	ok(!$bedtime->{'dinner'}, 'an evening app is not a bedtime app');
 	my $early = &subs::clothesline_night_guard(
-		[ { app => 'dinner' }, { app => 'sleep' }, { app => 'bed' }, { app => 'toothbrushing' }, { app => 'running_bed' } ],
+		[ { app => 'dinner' }, { app => 'sleep' }, { app => 'bed' }, { app => 'toothbrushing' }, { app => 'bedtime' }, { app => 'running_bed' } ],
 		$daily, $now, {},
 	);
 	is_deeply([ map { $_->{'app'} } @{$early} ], [ 'dinner', 'running_bed' ], 'a bedtime step waits for the Night hour');
@@ -338,8 +343,8 @@ use Mojo::Collection;
 	my $included = &subs::clothesline_night_guard([ { app => 'sleep' } ], $daily, $now, { sleep => 'include' });
 	is_deeply([ map { $_->{'app'} } @{$included} ], [ 'sleep' ], 'an included bedtime step stays');
 	my $preview = { hour => 21, wave => { key => 'w8', label => 'Evening', hour => 19, apps => [ 'Sleep', 'Walk', 'Home', 'Kook' ] } };
-	is_deeply(&subs::clothesline_night_preview($preview, 23)->{'wave'}{'apps'}, [ 'Walk', 'Home', 'Kook' ], 'the 9pm preview drops the bedtime step');
-	is_deeply(&subs::clothesline_night_preview({ hour => 23, wave => { apps => [ 'Sleep' ] } }, 23)->{'wave'}{'apps'}, [ 'Sleep' ], 'at the Night hour the preview keeps it');
+	is_deeply(&subs::clothesline_night_preview($preview, 23, { sleep => 1 })->{'wave'}{'apps'}, [ 'Walk', 'Home', 'Kook' ], 'the 9pm preview drops the bedtime step');
+	is_deeply(&subs::clothesline_night_preview({ hour => 23, wave => { apps => [ 'Sleep' ] } }, 23, { sleep => 1 })->{'wave'}{'apps'}, [ 'Sleep' ], 'at the Night hour the preview keeps it');
 }
 
 # --------------------------------------------------- the 9pm preview boundary

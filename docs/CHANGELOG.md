@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5482 - Clothesline: read the Night from the day, not from app names
 - v0.1.5481 - roadmap: record the Phase 6 A/B verdict
 - v0.1.5480 - Theme: repaint the room without re-fetching every icon
 - v0.1.5479 - Clothesline: hold a bedtime step until the Night begins
