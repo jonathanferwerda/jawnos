@@ -309,14 +309,13 @@ function thejawnFaceBlink(t, mood) {
 	return 0;
 }
 
-/* The calm blink: the one bit of life a settled face keeps. It is slower and
-   longer than the lively blink - a quiet, almost sleepy flutter every 8-16
-   seconds - so he still reads as awake without the constant motion Calm is
-   meant to stop. Seeded by the mood and a 60 second block like the lively
+/* The calm blink: the one bit of life a settled face keeps. It is a short,
+   quiet flutter every 8-16 seconds - the old, longer blink read as uncanny, so
+   it stays brief. Seeded by the mood and a 60 second block like the lively
    blink, so a fixed t always gives the same blink. */
 var THEJAWN_FACE_CALM_BLINK_MIN = 8;
 var THEJAWN_FACE_CALM_BLINK_SPAN = 8;
-var THEJAWN_FACE_CALM_BLINK_LENGTH = 0.7;
+var THEJAWN_FACE_CALM_BLINK_LENGTH = 0.4;
 
 /* The calm blink at t, plus how many seconds until the next one starts (0 while
    one is open), so the calm loop can wake exactly for its one movement. A blink
@@ -361,9 +360,10 @@ var THEJAWN_FACE_ACT_START = 7;
 var THEJAWN_FACE_ACT_LENGTH = 3.5;
 
 /* The calm status: no breath, gaze drift or secondary motion, and one quiet act
-   every couple of minutes. A slow blink is the one bit of life left, so he
-   still reads as awake. Dance is left out on purpose - it would defeat the
-   point of asking him to settle. */
+   every couple of minutes. A short blink is the one idle life left, so he
+   still reads as awake, and a pointer gaze and a hover reaction still reach
+   him. Dance is left out on purpose - it would defeat the point of asking him
+   to settle. */
 var THEJAWN_FACE_CALM_ACT_SLOT = 120;
 var THEJAWN_FACE_CALM_ACT_START = 60;
 var THEJAWN_FACE_CALM_ACTS = ['look', 'stretch', 'yawn', 'wink', 'doze'];
@@ -434,10 +434,11 @@ function thejawnFaceMouthRest(t, mood) {
 
 /* Pure: mood + seconds + opts -> every parameter the rig reads.
    opts.motion is the desktop status: active (the full life), calm (no breath,
-   gaze drift or secondary motion, a slow blink now and then, and one quiet act
-   every couple of minutes) or idle (still). opts.reducedMotion keeps the mood
-   but removes the bob, blink and gaze drift, so the same call at any t returns
-   the same still face; it wins over motion. opts.attentive stops the idle acts
+   gaze drift or secondary motion, a short blink now and then, a pointer gaze,
+   and one quiet act every couple of minutes) or idle (still).
+   opts.reducedMotion keeps the mood but removes the bob, blink and gaze drift,
+   so the same call at any t returns the same still face; it wins over motion.
+   opts.attentive stops the idle acts
    (he is being used); opts.idleBase waits for the screen to be idle before any
    act; opts.idlePaused keeps them still while the window is not in front; and
    opts.act/actPhase force one for a caller (active only). */
@@ -475,10 +476,10 @@ function thejawnFaceState(mood, t, opts) {
 	params.blink = blink;
 	params.bob = params.posture + (lively ? breath * 1.2 : 0);
 	/* A host's own gaze target (the pointer) replaces the preset's, but the idle
-	   drift and any act's glance still ride on top of it. Calm and idle keep the
-	   preset's forward look: tracking the pointer is exactly the constant motion
-	   those statuses are meant to stop. */
-	var baseGaze = (still || calm) ? params.gaze : (opts.gazeBase || opts.gaze || params.gaze);
+	   drift and any act's glance still ride on top of it. Calm follows the
+	   pointer without the drift; idle keeps the preset's forward look, because
+	   it is the completely still status. */
+	var baseGaze = still ? params.gaze : (opts.gazeBase || opts.gaze || params.gaze);
 	params.gaze = {
 		x: thejawnFaceClamp(baseGaze.x + driftX, -1, 1),
 		y: thejawnFaceClamp(baseGaze.y + driftY, -1, 1)
@@ -929,7 +930,8 @@ function thejawnFaceBusy(state) {
 	var opts = state.opts || {};
 	var motion = state.motion || 'active';
 	/* An attentive face runs at the display rate so the pointer's gaze glides;
-	   calm and idle do not track the pointer, so they stay on the slow timer. */
+	   calm follows the pointer at the idle frame rate through its rest
+	   interval, and idle stays on the slow timer. */
 	if (opts.attentive && motion === 'active') { return true; }
 	if (state.moodFrom && state.moodAt !== null) { return true; }
 	if (state.lastAct) { return true; }
@@ -941,13 +943,18 @@ function thejawnFaceBusy(state) {
 
 /* A calm resting face does not need 20 fps to do nothing; one poll a second is
    enough to catch the sparse act, and the act itself returns to the display
-   rate through thejawnFaceBusy while it plays. The one movement it keeps is the
-   calm blink, so the poll wakes sooner when one is due and runs at a few frames
-   a second while it closes and opens. */
+   rate through thejawnFaceBusy while it plays. It keeps two movements: the
+   calm blink, and the pointer gaze. The poll wakes sooner when either is due,
+   and follows the gaze at the idle frame rate while it eases. */
 var THEJAWN_FACE_CALM_BLINK_FRAME_MS = 120;
 
 function thejawnFaceRestInterval(state) {
 	if (!state || state.motion !== 'calm') { return THEJAWN_FACE_IDLE_FRAME_MS; }
+	var gaze = state.gaze;
+	if (gaze && (Math.abs(Number(gaze.x) || 0) > THEJAWN_FACE_GAZE_EPSILON
+		|| Math.abs(Number(gaze.y) || 0) > THEJAWN_FACE_GAZE_EPSILON)) {
+		return THEJAWN_FACE_IDLE_FRAME_MS;
+	}
 	var info = thejawnFaceCalmBlinkInfo(state.lastSeconds || 0, state.mood);
 	if (info.wait <= 0) { return THEJAWN_FACE_CALM_BLINK_FRAME_MS; }
 	return Math.max(THEJAWN_FACE_IDLE_FRAME_MS, Math.min(1000, info.wait * 1000));
@@ -984,6 +991,8 @@ function thejawnFaceMount(svg, opts) {
 	var state = existing || (svg.__thejawnFace = {});
 	state.raf = null;
 	state.timer = null;
+	/* A host that changes the gaze or the mood outside a frame asks for one. */
+	state.wake = null;
 	state.mood = thejawnFaceMoodName(opts.mood || svg.getAttribute('data-mood'));
 	state.moodFrom = null;
 	state.moodAt = null;
@@ -1014,7 +1023,7 @@ function thejawnFaceMount(svg, opts) {
 			if (Object.prototype.hasOwnProperty.call(state.opts, key)) { out[key] = state.opts[key]; }
 		}
 		out.reducedMotion = state.reduced;
-		if (state.opts.gaze && state.motion === 'active') {
+		if (state.opts.gaze && state.motion !== 'idle') {
 			var gx = Number(state.opts.gaze.x), gy = Number(state.opts.gaze.y);
 			if (!state.gaze) {
 				state.gaze = { x: isFinite(gx) ? gx : 0, y: isFinite(gy) ? gy : 0 };
@@ -1076,6 +1085,9 @@ function thejawnFaceMount(svg, opts) {
 			state.moodFrom = null;
 			state.moodAt = null;
 			draw(0);
+		} else if (typeof state.wake === 'function') {
+			/* A hover reaction must read at once, not on the next calm poll. */
+			state.wake();
 		}
 	};
 
@@ -1160,6 +1172,19 @@ function thejawnFaceMount(svg, opts) {
 				draw(now / 1000 - state.start);
 				lastDrawAt = now;
 			}
+			schedule();
+		};
+		/* A host's gaze change outside the loop wakes it at once: draw the new
+		   target, then let the normal schedule decide the rate. A frame already
+		   at the display rate just reads state.opts on its next pass. */
+		state.wake = function () {
+			if (state !== svg.__thejawnFace || svg.isConnected === false) { return; }
+			if (state.timer == null && state.raf) { return; }
+			if (state.timer != null) { clearTimeout(state.timer); state.timer = null; }
+			if (state.raf) { cancelAnimationFrame(state.raf); state.raf = null; }
+			var at = nowMs();
+			draw(at / 1000 - state.start);
+			lastDrawAt = at;
 			schedule();
 		};
 		state.raf = requestAnimationFrame(frame);

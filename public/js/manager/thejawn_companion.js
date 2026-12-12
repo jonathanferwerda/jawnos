@@ -29,8 +29,9 @@ var thejawnCompanionAreas = [];
 var thejawnCompanionManualSpot = null;
 
 /* The three desktop statuses, from the right-click / long-press menu. Active is
-   the full life; calm keeps him still apart from a slow blink and one quiet act
-   every couple of minutes; idle is no animation at all. */
+   the full life; calm keeps him still apart from a short blink, the pointer
+   gaze, a hover reaction and one quiet act every couple of minutes; idle is no
+   animation at all. */
 var THEJAWN_COMPANION_STATUSES = ['active', 'calm', 'idle'];
 
 /* A finite number, or the fallback. Mirrors the face module's clamp. */
@@ -2184,7 +2185,10 @@ function thejawnCompanionAvoidTick() {
 		if (state) {
 			state.opts = state.opts || {};
 			var gaze = state.opts.gaze;
-			if (!gaze || gaze.x !== 0 || gaze.y !== 0) { state.opts.gaze = { x: 0, y: 0 }; }
+			if (!gaze || gaze.x !== 0 || gaze.y !== 0) {
+				state.opts.gaze = { x: 0, y: 0 };
+				if (state.motion !== 'idle' && typeof state.wake === 'function') { state.wake(); }
+			}
 		}
 	}
 	var drag_el = thejawnCompanionEl();
@@ -2232,9 +2236,10 @@ function thejawnCompanionSetFaceAct(act, loop, speed) {
 /* The hover annoyance: the mouse entering him starts it; leaving him gives a
    short grace, then he settles. The stage is driven by the elapsed hover. */
 function thejawnCompanionAnnoyBegin() {
-	/* Calm and idle do not react to a hover: the request is for fewer moving
-	   parts, not the same performance at a slower pace. */
-	if (thejawnCompanionStatus() !== 'active') { return; }
+	/* Calm still gets annoyed when the pointer comes at him; only Idle, the
+	   completely still status, stays out of it. The calm face shows the mood
+	   even though it plays no forced act. */
+	if (thejawnCompanionStatus() === 'idle') { return; }
 	var now = Date.now();
 	if (thejawnCompanionRunUntil || now < thejawnCompanionAnnoyCooldownUntil) { return; }
 	if (!thejawnCompanionAnnoyStart) {
@@ -2375,9 +2380,10 @@ function thejawnCompanionTrackPointer(e) {
 	var x = thejawnCompanionNum(e && e.clientX, 0);
 	var y = thejawnCompanionNum(e && e.clientY, 0);
 	thejawnCompanionLastMoveAt = Date.now();
-	/* Calm and idle keep the preset's forward look; only Active follows the
-	   pointer. The activity clock above still runs, so idle acts keep waiting. */
-	if (thejawnCompanionStatus() !== 'active') { return; }
+	/* Calm follows the pointer too; only Idle, the completely still status,
+	   keeps the preset's forward look. The activity clock above still runs, so
+	   idle acts keep waiting. */
+	if (thejawnCompanionStatus() === 'idle') { return; }
 	var rect = el[0].getBoundingClientRect ? el[0].getBoundingClientRect() : null;
 	if (!rect) { return; }
 	var svg = el[0].querySelector ? el[0].querySelector('svg') : null;
@@ -2385,7 +2391,15 @@ function thejawnCompanionTrackPointer(e) {
 	if (state) {
 		var v = thejawnCompanionViewport();
 		state.opts = state.opts || {};
+		var hadGaze = !!(state.opts.gaze
+			&& (state.opts.gaze.x !== 0 || state.opts.gaze.y !== 0));
 		state.opts.gaze = thejawnCompanionGaze(rect, x, y, v.w, v.h);
+		/* A calm face rests on a one-second timer, but follows an active gaze
+		   at its own frame rate. Only the first aim after a rest wakes it; the
+		   running gaze loop reads the newer target on its next pass. */
+		if (!hadGaze && state.motion !== 'idle' && typeof state.wake === 'function') {
+			state.wake();
+		}
 	}
 }
 

@@ -212,9 +212,9 @@ moods.forEach(function (mood) {
 	check(a.bob === a.posture, mood + ' bobs under reduced motion');
 });
 
-/* the calm status: no breath, gaze drift or secondary motion; a slow blink now
-   and then; one quiet act every couple of minutes; no pointer gaze or forced
-   performance */
+/* the calm status: no breath, gaze drift or secondary motion; a short blink now
+   and then; one quiet act every couple of minutes; the pointer gaze still
+   reaches it; no forced performance */
 var calmRest = state('calm', 0.5, { motion: 'calm' });
 var calmLater = state('calm', 37.25, { motion: 'calm' });
 function withoutBlink(s) { var c = JSON.parse(JSON.stringify(s)); c.blink = 0; return c; }
@@ -228,6 +228,11 @@ for (var calmT = 0; calmT < 60; calmT += 0.05) {
 	if (state('calm', calmT, { motion: 'calm' }).blink > 0.99) { calmBlink = calmT; break; }
 }
 check(calmBlink !== null, 'a calm face still blinks now and then');
+var calmBlinkStart = calmBlink, calmBlinkEnd = calmBlink;
+while (calmBlinkStart > 0 && state('calm', calmBlinkStart, { motion: 'calm' }).blink > 0) { calmBlinkStart -= 0.01; }
+while (calmBlinkEnd < 60 && state('calm', calmBlinkEnd, { motion: 'calm' }).blink > 0) { calmBlinkEnd += 0.01; }
+check(calmBlinkEnd - calmBlinkStart < 0.5,
+	'the calm blink is a short flutter, not a long stare (' + (calmBlinkEnd - calmBlinkStart).toFixed(2) + 's)');
 check(state('calm', 0.5, { motion: 'idle' }).blink === 0, 'idle does not blink');
 check(sandbox.thejawnFaceRestInterval({ motion: 'calm', lastSeconds: 0.5, mood: 'calm' }) >= 900,
 	'the calm poll rests a full second when no blink is due');
@@ -240,8 +245,10 @@ check(state('calm', 61, { motion: 'calm' }).act !== '', 'calm plays its first qu
 check(state('calm', 130, { motion: 'calm' }).act === '', 'calm is quiet between its two-minute slots');
 check(state('calm', 181, { motion: 'calm' }).act !== '', 'calm plays again a couple of minutes later');
 check(state('calm', 61, { motion: 'calm' }).act !== 'dance', 'calm never dances');
-check(state('calm', 1, { motion: 'calm', gaze: { x: 1, y: 1 } }).gaze.x < 0.2,
-	'calm does not track the pointer');
+check(state('calm', 1, { motion: 'calm', gaze: { x: 1, y: 1 } }).gaze.x > 0.9,
+	'calm still follows the pointer');
+check(state('calm', 1, { motion: 'idle', gaze: { x: 1, y: 1 } }).gaze.x < 0.2,
+	'idle keeps the forward look');
 check(state('calm', 1, { motion: 'calm', act: 'dance', actLoop: true }).act === '',
 	'calm ignores a forced act');
 var idleState = state('calm', 61, { motion: 'idle' });
@@ -437,6 +444,18 @@ runTimersUntil(calmBase + 5000);
 check(painted <= calmPainted + 7, 'calm rests on a one-second timer');
 runTimersUntil(calmBase + 62000);
 check(calmController.lastAct !== '', 'a calm face still plays its quiet act');
+runTimersUntil(calmBase + 70000);
+for (var settleFrame = 0; settleFrame < 3; settleFrame++) { pumpFrame(calmBase + 70000 + settleFrame); }
+check(calmController.lastAct === '', 'the quiet act has ended');
+/* a pointer aim wakes the one-second calm poll and follows at the idle rate */
+var calmGazePainted = painted;
+calmController.opts.gaze = { x: 1, y: 0 };
+calmController.wake();
+runTimersUntil(calmBase + 70600);
+check(painted - calmGazePainted >= 10,
+	'a calm gaze wakes the face at the idle frame rate (' + (painted - calmGazePainted) + ' frames)');
+check(calmController.gaze && Math.abs(calmController.gaze.x - 1) < 0.05,
+	'the calm gaze eases toward the pointer');
 calmController.stop();
 
 /* the daily wardrobe and the accessory both follow the calendar day */
@@ -489,7 +508,7 @@ else {
 	like($js, qr/THEJAWN_FACE_PRESETS/, 'the module carries the mood presets');
 	like($js, qr/prefers-reduced-motion/, 'the module honors prefers-reduced-motion');
 	like($js, qr/THEJAWN_FACE_CALM_ACT_SLOT/, 'the module carries the calm two-minute cadence');
-	like($js, qr/THEJAWN_FACE_CALM_BLINK_LENGTH/, 'the module keeps a slow blink in calm');
+	like($js, qr/THEJAWN_FACE_CALM_BLINK_LENGTH/, 'the module keeps a short blink in calm');
 	like($js, qr/function\s+thejawnFaceMotionName\s*\(/, 'the module names the three motion modes');
 	like($js, qr/THEJAWN_FACE_IDLE_FPS/, 'the module caps the resting frame rate');
 	like($js, qr/requestAnimationFrame/, 'the module runs an idle frame loop');

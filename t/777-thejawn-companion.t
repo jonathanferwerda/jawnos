@@ -230,7 +230,14 @@ like($companion, qr{url:\s*'/manager/setting_setter'|'/manager/setting_setter'},
 like($companion, qr/jawnosContextMenuOn\('#thejawn_companion'\)/, 'a long press opens the menu through the shell helper');
 like($companion, qr/'contextmenu', '#thejawn_companion'/, 'a right-click opens the menu');
 like($companion, qr/role="menuitemradio"/, 'the status rows are radio items');
-like($companion, qr/thejawnCompanionStatus\(\) !== 'active'\) \{ return; \}/, 'calm and idle do not start hover reactions');
+like($companion, qr/thejawnCompanionStatus\(\) === 'idle'\) \{ return; \}/,
+	'calm still reacts to a hover; only idle holds still');
+my ($annoy_begin) = $companion =~ /(function thejawnCompanionAnnoyBegin\b.*?\n\})/s;
+my ($track_pointer) = $companion =~ /(function thejawnCompanionTrackPointer\b.*?\n\})/s;
+ok(defined $annoy_begin && defined $track_pointer, 'the hover and pointer helpers are readable');
+unlike($annoy_begin // '', qr/!== 'active'/, 'calm is not treated like idle for a hover');
+unlike($track_pointer // '', qr/!== 'active'/, 'and calm is not treated like idle for the gaze');
+like($companion, qr/state\.wake\(\)/, 'the pointer wakes a calm face so the gaze glides');
 like($manager_ep, qr/setting\s*=>\s*'thejawn_companion_status'\s*\}/, 'the shell reads the status for this machine');
 like($manager_ep, qr/data-status=/, 'the shell carries the status to the script');
 like($manager_ep, qr/\.thejawn_companion_menu/, 'the shell styles the status menu');
@@ -239,6 +246,10 @@ like($misc, qr/\$setting \/\/ ''\) eq 'thejawn_companion_status'/, 'the generic 
 like($misc, qr/\$value eq 'active' \|\| \$value eq 'calm' \|\| \$value eq 'idle'/, 'and refuses a value outside the set');
 like($help, qr/Right-click him, or long-press him on a phone, for Status/, 'the Health topic explains the status menu');
 like($help, qr/Calm stops the constant motion/, 'the topic explains Calm');
+like($help, qr/Calm stops the constant motion.*eyes following the pointer/s,
+	'the topic says calm still follows the pointer');
+like($help, qr/Calm stops the constant motion.*hover still taking him from perturbed/s,
+	'and still reacts to a hover');
 like($help, qr/Idle holds him completely still/, 'and Idle');
 
 # --- the pure helpers, driven in node like the face rig ---------------------
