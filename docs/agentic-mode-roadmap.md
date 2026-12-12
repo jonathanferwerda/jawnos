@@ -334,6 +334,43 @@ close, stable alternative. Phase 6 stays `[ ]` for the windowed split and the
 embedder choice.
 
 
+**Saving tokens and time (2026-12-12, discussion).** The A/B says the semantic
+layer is not the cost: the normal runs are ~25 calls / ~5 patches, and the
+expensive ones are 55–56 calls / 12–19 patches — rework, not search. A better
+embedder would not have touched those. The leverage is turns and patches:
+
+- **Context bundle.** Make `semantic` return the top hit's code plus the
+  `tests_for` paths for its source and the app's help topic, not just
+  `path:start-end`. That removes the follow-up read, the `tests_for` call and the
+  help search — 2–4 turns on the "add a test / update the help topic" class —
+  and reuses `scripts/tests_for.pl` and `scripts/agent_help.pl`.
+- **Post-patch syntax gate.** Run `perl -c` and `node --check` (and a template
+  compile) after a patch and refuse a broken file. The 2M-token runs were patch
+  collisions and a damaged JS file; stopping after the first bad patch is the
+  largest available saving.
+- **Hybrid FTS5/BM25 + vector.** Index `path`, `name` and `words` in FTS5 and
+  combine BM25 with cosine, so the top 2 are precise and the block carries two
+  functions instead of four. The FTS5 pattern already exists in `AgentTools.pm`
+  (`jawncode_index_fts`).
+- **Call/reference graph.** From the top hit, include callers/callees and the
+  state it writes (the menu case still grepped for
+  `thejawnCompanionManualSpot`), so the edit site's dependencies arrive with it.
+- **Repo map.** A compact symbol map for the top file (names + ranges) instead
+  of four full functions cuts the block from ~6.8k chars to ~1–2k, at the cost
+  of a read turn; aider-style and task-dependent.
+- **Code-specific embedder / longer window.** The bake-off's next lever, but
+  retrieval already ranks the A/B task #1; marginal unless recall fails.
+- **Exact-name short-circuit and query cache.** If the query names a symbol, run
+  `where.pl` first and skip the embed; key the embed by task hash + commit.
+
+What will not help: a bigger embedder alone; enabling both switches (measured
+744k, 33 calls, 8.6 patches, two 55–56-call runaways); indexing more of the tree
+without a map; a second LLM reranker.
+
+Try first: the context bundle and the post-patch syntax gate, then FTS5 if the
+bundle still carries neighbours. Score the next A/B on calls and patches
+(25 → ~18–20, 5 → 3–4, and no 2M tail), not on grep count.
+
 **Open questions.**
 
 - **Embedder:** `nomic-embed-text` is general; a code embedder
@@ -544,3 +581,9 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   embedding model is a search-behaviour/reliability win (half the greps, no
   failures), not a token/time saving. Ship tool on, block off; block only is the
   fallback; never both. Phase 6 stays `[ ]`.
+
+- 2026-12-12 — Phase 6 next levers (worktree `agent/code-index-next`). The
+  semantic layer is at token/time parity; the cost is turns and rework. Recorded
+  the context-bundle, post-patch syntax-gate, FTS5/BM25, call-graph and repo-map
+  ideas, with the bundle and syntax gate first; the next A/B scores calls and
+  patches, not greps. Phase 6 stays `[ ]`.
