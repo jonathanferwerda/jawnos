@@ -22,7 +22,7 @@ use File::Slurp qw(read_file);
 my $root = "$FindBin::Bin/..";
 my $js   = read_file("$root/public/js/music.js");
 
-like($js, qr/var MUSIC_MSE_KEEP = 60;/, 'the buffer keeps a bounded tail');
+like($js, qr/var MUSIC_MSE_KEEP = 20;/, 'the buffer keeps a bounded tail');
 like($js, qr/var MUSIC_MSE_STALL_MS = 4000;/, 'a stall limit is defined');
 like($js, qr/function musicVideoMsePrune\(\)/, 'there is a prune step');
 like($js, qr/m\.sb\.remove\(start, keepFrom\)/, 'it removes the played tail');
@@ -34,9 +34,10 @@ like($js, qr/h\.timeupdate = function\(\) \{ musicVideoMseSync\(false\); musicVi
 	'timeupdate runs the watchdog');
 like($js, qr/m\.pruning = false;/, 'a prune in flight is tracked');
 
-like($js, qr/var MUSIC_MSE_QUEUE_MAX = 120;/, 'the pending fragment queue is bounded');
-like($js, qr/if \(m\.queue\.length > MUSIC_MSE_QUEUE_MAX\) \{/, 'a queue that deep drops the run');
-like($js, qr/m\.queue = \[\];\s*\n\s*musicVideoMseReconnect\(\);/,
+like($js, qr/var MUSIC_MSE_QUEUE_MAX = 30;/, 'the pending fragment queue is bounded');
+like($js, qr/var MUSIC_MSE_QUEUE_BYTES = 48 \* 1024 \* 1024;/, 'and bounded by bytes, not only fragments');
+like($js, qr/if \(queued > MUSIC_MSE_QUEUE_MAX \|\| queued_bytes > MUSIC_MSE_QUEUE_BYTES\) \{/, 'a queue that deep or that large drops the run');
+like($js, qr/m\.queue = \[\];\s*\n\s*m\.queue_bytes = 0;\s*\n\s*musicVideoMseReconnect\(\);/,
 	'and reconnects (keeping the held frame) instead of growing until the renderer is killed');
 like($js, qr/var DELAY = 3000;/, 'the montage poll backs off');
 like($js, qr/if \(document\.hidden\) \{ again\(folder\); return; \}/, 'and pauses while the page is hidden');
@@ -47,7 +48,7 @@ like($js, qr/: \(m\.resume_at != null \? m\.resume_at : at\);/, 'and the hello p
 like($js, qr/musicVideoMseStart\(ovt\);/, 'a stall restart resumes at the picture');
 like($js, qr/musicVideoMseReconnect\(\);/, 'a deep queue reconnects instead of cold-restarting');
 
-like($js, qr{var MUSIC_MSE_BUFFER_MAX = 180;}, 'a hard buffered ceiling is defined');
+like($js, qr{var MUSIC_MSE_BUFFER_MAX = 60;}, 'a hard buffered ceiling is defined');
 like($js, qr{m\.queue = \[\];\s*\n\s*// A prune's remove is in flight[\s\S]*?m\.pruning = false;},
 	'a source reset clears an in-flight prune');
 like($js, qr{if \(!m\.queue\.length\) \{ musicVideoMsePrune\(\); return; \}}, 'the idle edge prunes');

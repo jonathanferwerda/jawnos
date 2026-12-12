@@ -13540,8 +13540,10 @@ var MUSIC_MSE_STATE_LIMIT_MS = 900;
 // A live engine stream never ends, so its SourceBuffer would keep every byte
 // since the start and eventually exhaust the browser's media quota (a black
 // stall, then a freeze). Keep this many seconds of played picture and prune
-// the rest; a frozen picture this long is reconnected to the sound.
-var MUSIC_MSE_KEEP = 60;
+// the rest; a frozen picture this long is reconnected to the sound. Twenty
+// seconds still covers the overlay's poster and a short back-seek; the old
+// sixty held minutes of picture at a high bitrate for no viewing benefit.
+var MUSIC_MSE_KEEP = 20;
 var MUSIC_MSE_STALL_MS = 4000;
 // The primary path has no independent clock to fire timeupdate, so it is
 // sampled on a wall clock instead.
@@ -13564,15 +13566,25 @@ var MUSIC_VIDEO_USER_PAUSE_MS = 2000;
 // A slow append pipeline must not grow the queue without bound: the engine
 // streams in real time, so a queue this deep means the picture has fallen far
 // behind. Drop the run and let it reconnect at the sound instead of letting the
-// tab's memory climb until the renderer is killed (a black window).
-var MUSIC_MSE_QUEUE_MAX = 120;
+// tab's memory climb until the renderer is killed (a black window). The byte
+// cap is the one that matters at a high bitrate: thirty large fragments could
+// still be minutes of encoded picture, while 48 MB covers the stream's lead
+// with room for a slow append.
+var MUSIC_MSE_QUEUE_MAX = 30;
+var MUSIC_MSE_QUEUE_BYTES = 48 * 1024 * 1024;
 
 // The prune is the normal bound, but it must not be the only one: a seek or a
 // reconnect can replace the source while a remove is in flight, and a stalled
 // append can skip the idle edge the prune runs on. Past this much buffered
 // picture a live run is simply wrong, so reconnect at the picture's second
 // rather than let the renderer grow until Chromium traps (a black window).
-var MUSIC_MSE_BUFFER_MAX = 180;
+// Sixty seconds is ample for the stream's five-second lead and keeps a 4K
+// buffer to a bounded slice instead of three minutes of picture.
+var MUSIC_MSE_BUFFER_MAX = 60;
+
+// The bounds log (see musicVideoMseLog) is written at most this often, so a
+// night's replay is a readable trace rather than a per-append flood.
+var MUSIC_MSE_LOG_MS = 10000;
 
 // The engine's `end` can race the source: it may arrive before `sourceopen` has
 // made the SourceBuffer, or while that buffer is `updating` (where endOfStream()
@@ -13773,8 +13785,40 @@ var music_video_mse = {
 	// endOfStream() throws). Keep the request pending and retry it from each
 	// updateend, then arm one fallback to advance the queue if `ended` never
 	// fires. `end_advanced` is the one-shot guard both paths share.
-	end_pending: false, end_advanced: false, end_timer: null, end_last: 0
+	end_pending: false, end_advanced: false, end_timer: null, end_last: 0,
+	// The bounds audit: the queued bytes beside the fragment count, the track
+	// identity a reset must change, and the counters/clock the log line carries.
+	// `song` is the same key the Music queue uses (musicSongKey), so a new row
+	// for the same file still resets the source.
+	queue_bytes: 0, song: '', resets: 0, drops: 0, log_at: 0
 };
+
+// The MSE bounds audit and the track identity. The line goes through
+// console.info under a prefix the Qt shell routes to
+// ~/.local/state/jawnos/mse.log, so a night that ends in a black window leaves
+// the last buffered span and queue on disk.
+function musicVideoMseLog(text) {
+	try { console.info('jawnos-mse: ' + text); } catch (e) {}
+}
+
+function musicVideoMseSongKey(song) {
+	if (!song) { return ''; }
+	return String(song.file_uuid || song.file || '');
+}
+
+function musicVideoMseLogTick() {
+	var m = music_video_mse;
+	if (!m.active) { return; }
+	var now = Date.now();
+	if (m.log_at && now - m.log_at < MUSIC_MSE_LOG_MS) { return; }
+	m.log_at = now;
+	var t = 0;
+	try { t = (m.overlay && m.overlay.currentTime) || 0; } catch (e) {}
+	musicVideoMseLog('tick file=' + m.file + ' song=' + m.song + ' stream=' + m.stream
+		+ ' span=' + musicVideoMseBufferedSpan().toFixed(1)
+		+ ' queue=' + m.queue.length + ' bytes=' + m.queue_bytes
+		+ ' t=' + t.toFixed(1) + ' resets=' + (m.resets || 0) + ' drops=' + (m.drops || 0));
+}
 
 function musicVideoMseSupported(codec, audio, container) {
 	try {
@@ -14728,6 +14772,11 @@ function musicVideoMseStartTimerCancel() {
 
 function musicVideoMseResetSource() {
 	var m = music_video_mse;
+	// Capture the run being dropped before the queue/source below are cleared:
+	// the log line is the record a night's black window is read from.
+	var span = musicVideoMseBufferedSpan();
+	var queued = (m.queue && m.queue.length) || 0;
+	var queued_bytes = m.queue_bytes || 0;
 	// A reset that is not a teardown keeps the picture: the frame on screen now
 	// becomes the overlay's poster until the fresh stream decodes.
 	if (!m.freeze && m.revealed && m.overlay && (m.overlay.readyState || 0) >= 2) {
@@ -14751,6 +14800,11 @@ function musicVideoMseResetSource() {
 	if (m.end_timer != null) { try { clearTimeout(m.end_timer); } catch (e) {} m.end_timer = null; }
 	m.stall_at = 0;
 	m.last_ov = null;
+	musicVideoMseLog('reset file=' + m.file + ' song=' + m.song + ' stream=' + m.stream
+		+ ' span=' + span.toFixed(1) + ' queue=' + queued + ' bytes=' + queued_bytes
+		+ ' resets=' + ((m.resets || 0) + 1));
+	m.resets = (m.resets || 0) + 1;
+	m.queue_bytes = 0;
 	m.stream = '';
 	// The new source has no frame yet. When the reset kept (or fell back to) a
 	// presented frame it is the poster; otherwise stay hidden until the next
@@ -14916,6 +14970,7 @@ function musicVideoMseFlush() {
 	// queue never quite empties would otherwise never prune at all.
 	if (!m.queue.length) { musicVideoMsePrune(); return; }
 	var chunk = m.queue.shift();
+	m.queue_bytes = Math.max(0, (m.queue_bytes || 0) - ((chunk && chunk.byteLength) || 0));
 	try {
 		m.sb.appendBuffer(chunk);
 	} catch (e) {
@@ -14929,6 +14984,7 @@ function musicVideoMseFlush() {
 				if (keepFrom <= 1) { musicVideoMseReconnect(); return; }
 				m.sb.remove(Math.max(0, t - 30), keepFrom);
 				m.queue.unshift(chunk);
+				m.queue_bytes += (chunk && chunk.byteLength) || 0;
 			} catch (e2) { musicVideoMseReconnect(); }
 			return;
 		}
@@ -14971,7 +15027,14 @@ function musicVideoMseBufferedSpan() {
 function musicVideoMseBoundCheck() {
 	var m = music_video_mse;
 	if (!m.active || m.awaiting || !m.overlay) { return; }
-	if (musicVideoMseBufferedSpan() > MUSIC_MSE_BUFFER_MAX) { musicVideoMseReconnect(); }
+	var span = musicVideoMseBufferedSpan();
+	if (span > MUSIC_MSE_BUFFER_MAX) {
+		m.drops = (m.drops || 0) + 1;
+		musicVideoMseLog('bound span=' + span.toFixed(1) + ' max=' + MUSIC_MSE_BUFFER_MAX
+			+ ' queue=' + m.queue.length + ' bytes=' + m.queue_bytes
+			+ ' drops=' + m.drops);
+		musicVideoMseReconnect();
+	}
 }
 
 // A frozen picture must not stay frozen: if the overlay's own clock has not
@@ -15162,6 +15225,7 @@ function musicVideoMseAppended() {
 	// Keep the buffer bounded; a live stream never ends on its own.
 	musicVideoMsePrune();
 	musicVideoMseBoundCheck();
+	musicVideoMseLogTick();
 }
 
 function musicVideoMseBinary(data) {
@@ -15170,13 +15234,21 @@ function musicVideoMseBinary(data) {
 	// source buffer, so they are dropped until the new `stream` reply arrives.
 	if (!m.active || !data || m.awaiting) { return; }
 	m.queue.push(data);
+	m.queue_bytes = (m.queue_bytes || 0) + ((data && data.byteLength) || 0);
 	// The engine streams in real time; if appends fall this far behind, the
 	// memory would keep climbing until the renderer is killed (a black window).
 	// Drop the run and reconnect at the live second, holding the presented frame.
-	if (m.queue.length > MUSIC_MSE_QUEUE_MAX) {
+	var queued = m.queue.length;
+	var queued_bytes = m.queue_bytes;
+	if (queued > MUSIC_MSE_QUEUE_MAX || queued_bytes > MUSIC_MSE_QUEUE_BYTES) {
 		// Drop the run, not the picture: a reconnect holds the presented frame
 		// as the poster while it re-anchors at the live second.
+		m.drops = (m.drops || 0) + 1;
+		musicVideoMseLog('drop queue=' + queued + ' bytes=' + queued_bytes
+			+ ' limit=' + MUSIC_MSE_QUEUE_MAX + '/' + MUSIC_MSE_QUEUE_BYTES
+			+ ' drops=' + m.drops);
 		m.queue = [];
+		m.queue_bytes = 0;
 		musicVideoMseReconnect();
 		return;
 	}
@@ -15287,7 +15359,10 @@ function musicVideoMseMessage(raw) {
 		// the stream while the client kept playing, and the fresh bytes cannot
 		// share the old buffer. On an in-place seek the client already reset the
 		// source before asking, so m.ms is null there and this is a no-op.
-		if (m.ms && d.stream && d.stream != m.stream) { musicVideoMseResetSource(); }
+		if (m.ms && d.stream && d.stream != m.stream) {
+			musicVideoMseLog('stream old=' + m.stream + ' new=' + d.stream);
+			musicVideoMseResetSource();
+		}
 		m.stream = d.stream || '';
 		m.start = d.start || 0;
 		m.audio = d.audio_codec || '';
@@ -15591,11 +15666,14 @@ function musicVideoMseStart(resume_at) {
 	var v = musicVideoMseOriginal();
 	if (!v || !v.tagName || v.tagName.toLowerCase() != 'video') { return; }
 	var file = String(tree.songs[0].file || '');
+	var song_key = musicVideoMseSongKey(tree.songs[0]);
 	var audio_master = ((music_video.local_audio || 'browser') == 'engine') ? 'engine' : 'browser';
 	// A local-engine change restarts the picture even for the same element and
 	// file; an unchanged mode only refreshes the layout. The audio path is part
-	// of that identity: switching it changes what the stream carries.
-	if (m.active && m.original === v && m.file === file && m.mode === mode && m.audio_master === audio_master) { musicVideoMseLayout(); return; }
+	// of that identity: switching it changes what the stream carries. The song
+	// key is part of it too: a new queue row resets the source even when it
+	// happens to name the same file.
+	if (m.active && m.original === v && m.file === file && m.song === song_key && m.mode === mode && m.audio_master === audio_master) { musicVideoMseLayout(); return; }
 	// A restart keeps the playhead the person was watching. Capture it before
 	// Stop tears the overlay down; an engine-only row parks #video blank, so the
 	// requested start is the fallback.
@@ -15613,6 +15691,7 @@ function musicVideoMseStart(resume_at) {
 	m.last_tick = musicVideoWakeNow();
 	m.wake_at = 0;
 	m.file = file;
+	m.song = song_key;
 	m.mode = mode;
 	m.audio_master = audio_master;
 	m.original = v;
@@ -15693,6 +15772,7 @@ function musicVideoMseStop() {
 	m.overlay = null;
 	m.original = null;
 	m.file = '';
+	m.song = '';
 	m.mode = '';
 	m.audio_master = '';
 	if (typeof musicVolumeApply == 'function') { try { musicVolumeApply(); } catch (e) {} }
@@ -15711,9 +15791,11 @@ function musicVideoStart(local_only) {
 	var v = tree && tree.sound;
 	var file = (tree && tree.songs && tree.songs[0] && tree.songs[0].type == 'video')
 		? String(tree.songs[0].file || '') : '';
+	var song_key = musicVideoMseSongKey(tree && tree.songs && tree.songs[0]);
 	// A metadata re-entry for the same video must not tear down the probe it is
 	// waiting on; only a different song or element stops the current run.
-	if (!(music_video_mse.active && music_video_mse.original === v && music_video_mse.file === file)) {
+	if (!(music_video_mse.active && music_video_mse.original === v
+		&& music_video_mse.file === file && music_video_mse.song === song_key)) {
 		musicVideoStop();
 	}
 	if (!tree || !tree.songs || !tree.songs[0] || tree.songs[0].type != 'video') { return; }

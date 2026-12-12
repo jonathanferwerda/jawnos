@@ -38,9 +38,10 @@ ok(defined $mse && length $mse, 'the Music MSE block is present and marked');
 $mse = '' unless defined $mse;
 
 # --- the contract the soak relies on ----------------------------------------
-like($mse, qr/var MUSIC_MSE_KEEP = 60;/, 'the played tail is kept for one minute');
-like($mse, qr/var MUSIC_MSE_QUEUE_MAX = 120;/, 'the append queue is bounded at 120 fragments');
-like($mse, qr/var MUSIC_MSE_BUFFER_MAX = 180;/, 'the hard buffered ceiling is three minutes');
+like($mse, qr/var MUSIC_MSE_KEEP = 20;/, 'the played tail is kept for twenty seconds');
+like($mse, qr/var MUSIC_MSE_QUEUE_MAX = 30;/, 'the append queue is bounded at 30 fragments');
+like($mse, qr/var MUSIC_MSE_QUEUE_BYTES = 48 \* 1024 \* 1024;/, 'and at 48 MB');
+like($mse, qr/var MUSIC_MSE_BUFFER_MAX = 60;/, 'the hard buffered ceiling is one minute');
 like($mse, qr/var MUSIC_MSE_END_FALLBACK_MS = 3000;/, 'the end fallback is a bounded three seconds');
 like($mse, qr/function musicVideoMseBufferedSpan\(\)/, 'the buffered span is observable');
 like($mse, qr/if \(keepFrom <= start \+ 1\) \{ return; \}/,

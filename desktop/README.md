@@ -319,6 +319,10 @@ WebKitGTK/GStreamer path any more. Hardware decode needs the VA-API driver for
 your GPU (the table below); without one, video decodes on the CPU and the rest
 of the view still uses the card.
 
+The Music overlay's bounds audit is `~/.local/state/jawnos/mse.log`
+(`jawnos-mse:` lines with the file, stream, buffered span, queue bytes and
+reset/drop counts).
+
 `~/.config/jawnos/webkit.env` is kept as an escape hatch from the old GTK
 shell: Chromium reads only its non-`WEBKIT_*` keys (`JAWNOS_GPU`,
 `LIBVA_DRIVER_NAME`), and the `WEBKIT_*` switches are ignored.

@@ -612,6 +612,14 @@ start takes the engine path.
   sheet building in the background no longer competes with the rest of the UI for the browser's
   per-host connections.
 
+- **The window is bounded in bytes and the night is logged.** The queue now stops at 30 fragments
+  or 48 MB (`MUSIC_MSE_QUEUE_BYTES`), the played tail at 20 s (`MUSIC_MSE_KEEP`) and the buffered
+  span at 60 s (`MUSIC_MSE_BUFFER_MAX`). A reset, a bound/drop and a stream change are logged, and a
+  live run writes a `jawnos-mse:` line every 10 s to `~/.local/state/jawnos/mse.log` with the file,
+  stream, buffered span, queue length/bytes and reset/drop counts; the Qt shell routes the prefix
+  from the page console (`desktop/jawnos_desktop/qt_shell.py`). A night that ends in a black window
+  leaves the last window on disk.
+
 - **A source reset cannot disable the buffer prune.** The MSE overlay prunes its played tail on each
   append, but a seek or a reconnect can replace the SourceBuffer while a prune's `remove()` is in
   flight; its `updateend` never arrives, so the in-flight flag used to stay set and pruning was

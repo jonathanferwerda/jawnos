@@ -387,6 +387,13 @@ like($qt, qr/triggerAction\(QWebEnginePage\.WebAction\.Reload\)/,
 like($qt, qr/NormalTerminationStatus/, 'a deliberate page close is not a crash');
 like($qt, qr/closing\.get\("now"\)/, 'and teardown does not schedule a reload');
 
+# The Music overlay's bounds audit is a page console line; the shell routes its
+# prefix to a state log so a night that ends in a black window leaves the last
+# buffered span and queue on disk.
+like($qt, qr/javaScriptConsoleMessage/, 'the page console is received');
+like($qt, qr/jawnos-mse:/, 'the Music overlay prefix is recognised');
+like($qt, qr/mse\.log/, 'and written to a state log');
+
 # The classifier, without Qt: same-origin (loopback and a known house host) is
 # the Manager, any other http(s) is Browse, a known scheme is the desktop, and
 # file:, javascript:, about:blank, an empty request and a bare relative URL are

@@ -170,13 +170,27 @@ like($js, qr/musicVideoMseControl\('replan', plan\)/,
 	'the live replan sends that plan');
 like($js, qr/if \(m\.started && ws && ws\.readyState == 1\) \{[\s\S]*?musicVideoMseControl\('replan'/,
 	'the live replan path does not stop or start the engine');
-like($js, qr/if \(m\.ms && d\.stream && d\.stream != m\.stream\) \{ musicVideoMseResetSource\(\); \}/,
+like($js, qr/if \(m\.ms && d\.stream && d\.stream != m\.stream\) \{[\s\S]*?musicVideoMseResetSource\(\);\s*\}/,
 	'a stream naming a new run resets the source buffer (a rebind fallback)');
 like($mse, qr/ws\.onerror = function\(\) \{ if \(m\.ws === ws\) \{ m\.ws = null; musicVideoMseReconnect\(\); \}/,
 	'a socket error falls back');
 like($mse, qr/ws\.onclose = function\(\) \{ if \(m\.ws === ws\) \{ m\.ws = null; musicVideoMseReconnect\(\); \}/,
 	'a socket close falls back');
 like($mse, qr/m\.overlay\.parentNode\.removeChild\(m\.overlay\)/, 'the overlay is removed on fallback/stop');
+
+# --- the bounds are bytes, not only fragments; the night is logged ----------
+like($js, qr/var MUSIC_MSE_KEEP = 20;/, 'the played tail is 20 s');
+like($js, qr/var MUSIC_MSE_QUEUE_MAX = 30;/, 'the queue is capped at 30 fragments');
+like($js, qr/var MUSIC_MSE_QUEUE_BYTES = 48 \* 1024 \* 1024;/, 'and at 48 MB');
+like($js, qr/var MUSIC_MSE_BUFFER_MAX = 60;/, 'the buffered ceiling is 60 s');
+like($js, qr/m\.queue_bytes = \(m\.queue_bytes \|\| 0\) \+/, 'the queue counts bytes as it fills');
+like($js, qr/m\.queue_bytes = Math\.max\(0,/, 'and subtracts them as it appends');
+like($js, qr/musicVideoMseLog\('reset/, 'a reset records the run it dropped');
+like($js, qr/musicVideoMseLog\('(bound|drop)/, 'a bound/drop records the span and queue');
+like($js, qr/musicVideoMseLogTick\(\)/, 'and a periodic tick records the live window');
+like($js, qr/jawnos-mse:/, 'under the MSE log prefix');
+like($js, qr/musicVideoMseSongKey/, 'the track identity is part of the run');
+like($js, qr/m\.song = song_key;/, 'and a new row resets the source');
 
 # --- start only when it makes sense ----------------------------------------
 like($mse, qr/tree\.songs\[0\]\.type != 'video'/, 'only a video song starts the overlay');

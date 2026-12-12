@@ -1623,6 +1623,34 @@ def main(argv=None):
                 except Exception:
                     pass
 
+        def javaScriptConsoleMessage(self, level, message, line_number, source_id):
+            """Route the Music overlay's ``jawnos-mse:`` lines to the state log.
+
+            Qt WebEngine's console otherwise only reaches the app's stderr, which
+            is a noisy place to read a night's bounds audit. The Music overlay
+            writes the buffered span, queue depth/bytes and reset/drop counters
+            under this prefix; keep those lines in ``mse.log`` beside the other
+            state logs and leave every other console message to Qt.
+            """
+            text = str(message or "")
+            if text.startswith("jawnos-mse:"):
+                try:
+                    path = os.path.join(state_dir(), "mse.log")
+                    with open(path, "a", encoding="utf-8") as fh:
+                        fh.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), text))
+                except Exception:
+                    pass
+                try:
+                    sys.stderr.write(text + "\n")
+                except Exception:
+                    pass
+                return
+            try:
+                super().javaScriptConsoleMessage(
+                    level, message, line_number, source_id)
+            except Exception:
+                pass
+
         def _requested_window(self, request):
             try:
                 url = request.requestedUrl().toString()
