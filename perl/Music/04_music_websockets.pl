@@ -943,15 +943,35 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	# trim. `gain` on `transport start` is the metronome's gain (ClickSpec), so a
 	# track started with the player's volume would click at that volume. Instead
 	# the transport starts silent and this moves Studio channel 1 through the
-	# same `param` a live slider uses. The call is a no-op until the transport is
-	# playing, and eval keeps a paused or failed engine out of the route.
-	my $audio_apply_level = sub {
+	# same `param` a live slider uses.
+	#
+	# The start reply comes back before the engine's start worker has installed
+	# the session, so a `param` sent right after it is refused ("no transport is
+	# playing") while the transport is still `starting`. Dropping that refusal
+	# left the channel on its silent default: the whole film played with no sound
+	# until someone happened to move the volume. Retry until the fader takes,
+	# within a window that covers the build, and never past the run that asked.
+	my $audio_apply_level;
+	$audio_apply_level = sub {
+		my ($attempt) = @_;
 		return unless $st->{'audio_started'} && $st->{'audio_clips'};
 		return if defined $music_video_audio_owner
 			&& $music_video_audio_owner ne $st->{'token'};
-		eval {
+		my $reply = eval {
 			&JawnOS::Audio::Engine::audio_engine_param(0, 'gain', $st->{'audio_level'}, 'transport');
 		};
+		return if ref $reply eq 'HASH' && $reply->{'ok'};
+		$attempt = 0 unless defined $attempt;
+		return if $attempt >= 50;
+		return if $st->{'audio_level_timer'};
+		my $token = $st->{'token'};
+		$st->{'audio_level_timer'} = Mojo::IOLoop->timer(0.1 => sub {
+			delete $st->{'audio_level_timer'};
+			return if $st->{'closed'} || !$st->{'audio_started'};
+			return if defined $music_video_audio_owner
+				&& $music_video_audio_owner ne $token;
+			$audio_apply_level->($attempt + 1);
+		});
 	};
 
 	# The transport's current position in seconds, for a restart that must not

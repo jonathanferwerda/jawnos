@@ -8,9 +8,11 @@
 #            time display, rate, and the reconnect hello) reads and drives the
 #            overlay when it is primary; the library lists the engine-only
 #            suffixes only where music_video_engine_ready() says the audio path
-#            is served, hides those rows under the Browser selector, and leaves
-#            the browser <track> out for them. Static checks; the gate itself is
-#            exercised in t/535 and the sink in the Rust tests.
+#            hides those rows under the Browser selector, and leaves the
+#            browser <track> out for them; and the engine level fader retries while
+#            the transport is still starting, so a refused param cannot leave the
+#            film mute. Static checks; the gate itself is exercised in t/535 and the
+#            sink in the Rust tests.
 
 use strict;
 use warnings;
@@ -176,5 +178,19 @@ like($js, qr/function musicVideoNormReady\(\)/, 'a cold start can wait for the w
 like($js, qr/function musicVideoClientAudioFx\(\)/, 'the client says when its graph owns the effects');
 like($route, qr/\$plan->\{'mux_audio'\} && !\$st->\{'client_audio_fx'\}/,
 	'and the muxed stream stays raw when the client graph already applies them');
+
+# --- the level fader survives the transport's asynchronous start -----------
+# The engine's start worker installs the session after the command answers, so
+# a param sent immediately is refused while the transport is still `starting`.
+# Dropping that refusal left channel 1 on its silent default and the film played
+# mute until the volume moved. The route has to retry, bounded.
+like($route, qr/my \$reply = eval \{\s*&JawnOS::Audio::Engine::audio_engine_param/,
+	'the level apply reads the engine\'s answer instead of dropping it');
+like($route, qr/return if ref \$reply eq 'HASH' && \$reply->\{'ok'\};/,
+	'and a refused fader is a reason to retry');
+like($route, qr/audio_level_timer/,
+	'it retries after the transport finishes starting');
+like($route, qr/return if \$attempt >= 50;/,
+	'and the retry is bounded');
 
 done_testing();
