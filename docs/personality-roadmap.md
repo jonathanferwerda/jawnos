@@ -771,13 +771,16 @@ so a pointer below him turns the pupils down (five pixels) and lowers the lids a
 reading as a straight stare; the body dips 1.6px with it. A test pins that a nearby pointer below
 produces a real downward gaze.
 
-**He can be chased off.** Rapid pointer movement over him fills a chase meter — about a second
-and a half of real back-and-forth. At the top he slips off the nearest edge, waits a beat, then
-peeks a corner of his face back onto the glass. The pointer finding that peek sends him off again,
-and the next peek comes from a different corner; a still pointer holds him at the corner, and a few
-seconds after it moves he walks slowly back to his usual spot. The meter, the corner choice and the edge spots are pure helpers
-(`thejawnCompanionChaseStep`, `thejawnCompanionPeekCorner`, `thejawnCompanionCornerSpot`), pinned
-by `t/777`.
+**He can be tickled off.** A still hover only holds his attention; it no longer winds him up or
+makes him run. Rapid pointer movement over him fills a chase meter — about a second and a half of
+real back-and-forth — and the meter walks him from perturbed through annoyed to raging with his arms
+going. At the top he slips off the nearest edge, waits a beat, then peeks a corner of his face back
+onto the glass. The pointer finding that peek sends him off again, and the next peek comes from a
+different corner; a still pointer holds him at the corner, and a few seconds after it moves he walks
+slowly back to his usual spot. When the tickle stops, the meter cools and the mood steps back down to
+calm. The meter, the mood ladder, the corner choice and the edge spots are pure helpers
+(`thejawnCompanionChaseStep`, `thejawnCompanionChaseMoodFor`, `thejawnCompanionPeekCorner`,
+`thejawnCompanionCornerSpot`), pinned by `t/777`.
 
 **A phone has a keyboard.** The glass is the visual viewport. A focused bubble waits out the
 keyboard animation and steps him — and the bubble above him — back into the visible band on

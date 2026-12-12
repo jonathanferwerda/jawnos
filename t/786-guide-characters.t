@@ -290,7 +290,7 @@ like($editor, qr/#health_guide_speaking_name/, 'the editor keeps the character n
 my $companion = read_file("$root/public/js/manager/thejawn_companion.js");
 like($companion, qr/data-character/, 'the desktop companion reads its character');
 like($companion, qr/thejawnFaceOutfitFor/, 'and uses the shared outfit helper');
-like($companion, qr/thejawnCompanionAnnoyStageFor/, 'the companion builds the hover stages');
+like($companion, qr/thejawnCompanionChaseMoodFor/, 'the companion builds the tickle mood ladder');
 like($companion, qr/thejawnCompanionDragReaction/, 'and the drag reactions');
 
 # --- the help and the authoring tools ---------------------------------------

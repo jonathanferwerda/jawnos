@@ -336,15 +336,10 @@ var thejawnCompanionAvoidMargin = 8;
 var thejawnCompanionGazeScale = 1.4;
 var thejawnCompanionGazeIdleMs = 2500;
 
-/* The hover annoyance builds in stages, then he runs; the drag reaction is
-   chosen from the pointer speed and how long the drag has lasted. */
-var THEJAWN_ANNOY_ANGRY_MS = 5000;
-var THEJAWN_ANNOY_RAGE_MS = 10000;
-var THEJAWN_ANNOY_RUN_MS = 20000;
-var THEJAWN_ANNOY_RUN_SETTLE_MS = 10000;
-var THEJAWN_ANNOY_RUN_HOP_MS = 1200;
-var THEJAWN_ANNOY_LEAVE_GRACE_MS = 700;
-var THEJAWN_ANNOY_COOLDOWN_MS = 2500;
+/* The drag reaction is chosen from the pointer speed and how long the drag
+   has lasted. The old hover annoyance is gone: a still hover no longer winds
+   him up. Only a tickle (rapid movement over him) fills the chase meter, and
+   the meter alone walks him up the mood ladder below. */
 var THEJAWN_DRAG_RAGE_MS = 10000;
 var THEJAWN_DRAG_MEDIUM = 0.25;
 var THEJAWN_DRAG_FAST = 0.80;
@@ -544,14 +539,17 @@ function thejawnCompanionGaze(rect, px, py, vw, vh) {
 	};
 }
 
-/* The hover annoyance in stages: a little perturbed, then angry, then
-   raging, then he gives up and runs. Pure, so the timing is testable. */
-function thejawnCompanionAnnoyStageFor(elapsed) {
-	var ms = thejawnCompanionNum(elapsed, 0);
-	if (ms >= THEJAWN_ANNOY_RUN_MS) { return 'run'; }
-	if (ms >= THEJAWN_ANNOY_RAGE_MS) { return 'raging'; }
-	if (ms >= THEJAWN_ANNOY_ANGRY_MS) { return 'angry'; }
-	return 'perturbed';
+/* The tickle mood ladder: a fifth of the chase meter reads perturbed, half
+   reads annoyed, four-fifths reads raging with the arms going, and full sends
+   him off the edge. Pure, so t/777 drives every step. */
+function thejawnCompanionChaseMoodFor(heat, full) {
+	var h = Math.max(0, thejawnCompanionNum(heat, 0));
+	var f = Math.max(1, thejawnCompanionNum(full, THEJAWN_CHASE_FULL_MS));
+	var ratio = h / f;
+	if (ratio >= 0.8) { return 'raging'; }
+	if (ratio >= 0.5) { return 'annoyed'; }
+	if (ratio >= 0.2) { return 'perturbed'; }
+	return '';
 }
 
 /* One chase sample: the pointer's speed and whether it is over him. While it
@@ -1265,11 +1263,7 @@ function thejawnCompanionArmDrag(el) {
 		thejawnCompanionSuppressClickUntil = 0;
 		thejawnCompanionDragStartedAt = started;
 		thejawnCompanionDragReactionState = '';
-		thejawnCompanionAnnoyStart = 0;
-		thejawnCompanionAnnoyStage = '';
-		thejawnCompanionAnnoyLeftAt = 0;
-		thejawnCompanionRunUntil = 0;
-		thejawnCompanionRunNext = 0;
+		thejawnCompanionChaseReset();
 		thejawnCompanionSetFaceAct('');
 		thejawnCompanionSetFaceMood(el, thejawnCompanionHomeMood);
 		el.removeClass('thejawn_companion_moving');
@@ -1310,7 +1304,6 @@ function thejawnCompanionArmDrag(el) {
 		thejawnCompanionSetFaceAct('');
 		thejawnCompanionSetFaceMood(el, thejawnCompanionHomeMood);
 		if (!thejawnCompanionHovering) { thejawnCompanionRefreshAttentive(); }
-		if (thejawnCompanionHovering) { thejawnCompanionAnnoyBegin(); }
 		if (wasMoved) {
 			/* A drop is one of the three usual spots, and it is where he will
 			   return to when a window that covered it moves away. */
@@ -2014,18 +2007,12 @@ $(document).on('click', '.thejawn_bubble_close', function (e) {
 });
 
 /* --- the living desktop ----------------------------------------------------
-   The pointer aim, the hover annoyance, the drag reactions and the window-avoidance poll. These
+   The pointer aim, the tickle chase, the drag reactions and the window-avoidance poll. These
    touch the DOM, so the pure helpers above carry the decisions and this block
    only reads boxes, writes the mood and moves him. */
 
 var thejawnCompanionAvoidTimer = null;
 var thejawnCompanionLastMoveAt = 0;
-var thejawnCompanionAnnoyStart = 0;
-var thejawnCompanionAnnoyStage = '';
-var thejawnCompanionAnnoyLeftAt = 0;
-var thejawnCompanionAnnoyCooldownUntil = 0;
-var thejawnCompanionRunUntil = 0;
-var thejawnCompanionRunNext = 0;
 var thejawnCompanionDragStartedAt = 0;
 var thejawnCompanionDragReactionState = '';
 /* The chase meter and the hide/peek trip it can end in. A hidden or peeking
@@ -2034,6 +2021,7 @@ var thejawnCompanionDragReactionState = '';
 var thejawnCompanionChaseHeat = 0;
 var thejawnCompanionChaseAt = 0;
 var thejawnCompanionChaseLast = null;
+var thejawnCompanionChaseMood = '';
 var thejawnCompanionHideState = '';
 var thejawnCompanionHideCorner = -1;
 var thejawnCompanionHideTimer = null;
@@ -2179,7 +2167,6 @@ function thejawnCompanionAvoid() {
 	if (!el.length || !el[0] || el[0].style.display === 'none') { return false; }
 	/* He is off the glass on purpose; the avoid poll must not haul him back. */
 	if (thejawnCompanionHideState) { return false; }
-	if (thejawnCompanionRunUntil) { return false; }
 	if (el.hasClass('thejawn_companion_dragging')) { return false; }
 	var rect = el[0].getBoundingClientRect ? el[0].getBoundingClientRect() : null;
 	if (!rect || rect.width < 2 || rect.height < 2) { return false; }
@@ -2306,7 +2293,7 @@ function thejawnCompanionAvoidTick() {
 		var watchSvg = drag_el.find('svg')[0];
 		if (watchSvg) { thejawnFaceWatchShuffle(watchSvg); }
 	}
-	thejawnCompanionAnnoyTick();
+	thejawnCompanionChaseIdleTick();
 	thejawnCompanionAvoid();
 }
 
@@ -2339,53 +2326,24 @@ function thejawnCompanionSetFaceAct(act, loop, speed) {
 	}
 }
 
-/* The hover annoyance: the mouse entering him starts it; leaving him gives a
-   short grace, then he settles. The stage is driven by the elapsed hover. */
-function thejawnCompanionAnnoyBegin() {
-	/* Calm still gets annoyed when the pointer comes at him; only Idle, the
-	   completely still status, stays out of it. The calm face shows the mood
-	   even though it plays no forced act. */
-	if (thejawnCompanionStatus() === 'idle') { return; }
-	var now = Date.now();
-	if (thejawnCompanionRunUntil || now < thejawnCompanionAnnoyCooldownUntil) { return; }
-	if (!thejawnCompanionAnnoyStart) {
-		thejawnCompanionAnnoyStart = now;
-		thejawnCompanionAnnoyStage = '';
-		thejawnCompanionAnnoyLeftAt = 0;
+/* The tickle mood ladder in the DOM: apply a step only when it changes, so the
+   face rig blends once and the arms do not restart every pointer sample. */
+function thejawnCompanionChaseMoodApply(el, mood) {
+	mood = mood || '';
+	if (mood === thejawnCompanionChaseMood) { return; }
+	thejawnCompanionChaseMood = mood;
+	if (mood === 'raging') {
+		thejawnCompanionSetFaceMood(el, 'raging');
+		thejawnCompanionSetFaceAct('rage', true, 2.4);
 	}
-}
-
-function thejawnCompanionAnnoyLeave() {
-	if (!thejawnCompanionAnnoyStart || thejawnCompanionRunUntil) { return; }
-	thejawnCompanionAnnoyLeftAt = Date.now();
-}
-
-function thejawnCompanionAnnoyEnd(el) {
-	thejawnCompanionAnnoyStart = 0;
-	thejawnCompanionAnnoyStage = '';
-	thejawnCompanionAnnoyLeftAt = 0;
-	thejawnCompanionSetFaceAct('');
-	thejawnCompanionSetFaceMood(el || thejawnCompanionEl(), thejawnCompanionHomeMood);
-}
-
-function thejawnCompanionRunAway() {
-	var el = thejawnCompanionEl();
-	if (!el.length || !el[0]) { return; }
-	var g = thejawnCompanionGlass(el);
-	var left = Math.round(Math.random() * Math.max(0, g.vw - g.w));
-	var top = Math.round(Math.random() * Math.max(0, g.vh - g.h));
-	el.addClass('thejawn_companion_moving');
-	thejawnCompanionPlace(el, { left: left, top: top });
-	if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
-	setTimeout(function () { el.removeClass('thejawn_companion_moving'); thejawnCompanionSettleBubble(el); }, 340);
-}
-
-function thejawnCompanionReturnHome(el) {
-	if (!el || !el.length) { el = thejawnCompanionEl(); }
-	if (!el.length) { return; }
-	el.addClass('thejawn_companion_moving');
-	thejawnCompanionRestore(el);
-	setTimeout(function () { el.removeClass('thejawn_companion_moving'); thejawnCompanionSettleBubble(el); }, 340);
+	else if (mood) {
+		thejawnCompanionSetFaceMood(el, mood);
+		thejawnCompanionSetFaceAct('');
+	}
+	else {
+		thejawnCompanionSetFaceAct('');
+		thejawnCompanionSetFaceMood(el, thejawnCompanionHomeMood);
+	}
 }
 
 /* Put him at an exact spot, off the glass included: hide and peek use this,
@@ -2403,6 +2361,7 @@ function thejawnCompanionChaseReset() {
 	thejawnCompanionChaseHeat = 0;
 	thejawnCompanionChaseAt = 0;
 	thejawnCompanionChaseLast = null;
+	thejawnCompanionChaseMood = '';
 }
 
 function thejawnCompanionHideClearTimers() {
@@ -2420,11 +2379,6 @@ function thejawnCompanionHideNow() {
 	thejawnCompanionHideClearTimers();
 	thejawnCompanionChaseReset();
 	thejawnCompanionPeekMoved = false;
-	thejawnCompanionAnnoyStart = 0;
-	thejawnCompanionAnnoyStage = '';
-	thejawnCompanionAnnoyLeftAt = 0;
-	thejawnCompanionRunUntil = 0;
-	thejawnCompanionRunNext = 0;
 	thejawnCompanionHovering = false;
 	thejawnCompanionSetFaceAct('');
 	thejawnCompanionSetFaceMood(el, thejawnCompanionHomeMood);
@@ -2553,70 +2507,22 @@ function thejawnCompanionApplyDragReaction(reaction) {
 	}
 }
 
-function thejawnCompanionAnnoyTick() {
+/* When the pointer stops tickling, the chase meter cools and the mood steps
+   back down to calm. The 300ms poll calls this; an active pointer resets
+   ChaseAt on every sample, so this never fights a live tickle. */
+function thejawnCompanionChaseIdleTick() {
+	if (!thejawnCompanionChaseHeat && !thejawnCompanionChaseMood) { return; }
+	if (thejawnCompanionHideState) { return; }
 	var el = thejawnCompanionEl();
 	if (!el.length || !el[0] || el[0].style.display === 'none') { return; }
-	if (thejawnCompanionHideState) { return; }
+	if (thejawnCompanionStatus() === 'idle') { return; }
 	var now = Date.now();
-	if (thejawnCompanionRunUntil) {
-		if (now < thejawnCompanionRunUntil) {
-			if (now >= thejawnCompanionRunNext) {
-				thejawnCompanionRunAway();
-				thejawnCompanionRunNext = now + THEJAWN_ANNOY_RUN_HOP_MS;
-			}
-			return;
-		}
-		thejawnCompanionRunUntil = 0;
-		thejawnCompanionRunNext = 0;
-		thejawnCompanionAnnoyStart = 0;
-		thejawnCompanionAnnoyStage = '';
-		thejawnCompanionAnnoyCooldownUntil = now + THEJAWN_ANNOY_COOLDOWN_MS;
-		thejawnCompanionSetFaceAct('');
-		thejawnCompanionSetFaceMood(el, thejawnCompanionHomeMood);
-		thejawnCompanionReturnHome(el);
-		return;
-	}
-	if (!thejawnCompanionAnnoyStart) { return; }
-	if (el.hasClass('thejawn_companion_dragging')) { return; }
-	if (!thejawnCompanionHovering) {
-		if (thejawnCompanionAnnoyLeftAt && now - thejawnCompanionAnnoyLeftAt >= THEJAWN_ANNOY_LEAVE_GRACE_MS) {
-			thejawnCompanionAnnoyEnd(el);
-		}
-		return;
-	}
-	thejawnCompanionAnnoyLeftAt = 0;
-	var stage = thejawnCompanionAnnoyStageFor(now - thejawnCompanionAnnoyStart);
-	if (stage === 'run') {
-		thejawnCompanionAnnoyStage = 'run';
-		thejawnCompanionRunUntil = now + THEJAWN_ANNOY_RUN_SETTLE_MS;
-		thejawnCompanionRunNext = now;
-		thejawnCompanionSetFaceMood(el, 'raging');
-		thejawnCompanionSetFaceAct('rage', true, 3);
-		thejawnCompanionRunAway();
-		thejawnCompanionRunNext = now + THEJAWN_ANNOY_RUN_HOP_MS;
-		return;
-	}
-	if (stage === 'raging') {
-		if (thejawnCompanionAnnoyStage !== 'raging') {
-			thejawnCompanionAnnoyStage = 'raging';
-			thejawnCompanionSetFaceMood(el, 'raging');
-			thejawnCompanionSetFaceAct('rage', true, 2.4);
-		}
-		return;
-	}
-	if (stage === 'angry') {
-		if (thejawnCompanionAnnoyStage !== 'angry') {
-			thejawnCompanionAnnoyStage = 'angry';
-			thejawnCompanionSetFaceMood(el, 'annoyed');
-			thejawnCompanionSetFaceAct('');
-		}
-		return;
-	}
-	if (thejawnCompanionAnnoyStage !== 'perturbed') {
-		thejawnCompanionAnnoyStage = 'perturbed';
-		thejawnCompanionSetFaceMood(el, 'perturbed');
-		thejawnCompanionSetFaceAct('');
-	}
+	var dt = thejawnCompanionChaseAt > 0 ? Math.max(0, now - thejawnCompanionChaseAt) : 0;
+	if (dt < 180) { return; }
+	var heat = Math.max(0, thejawnCompanionChaseHeat - dt * THEJAWN_CHASE_COOL);
+	thejawnCompanionChaseHeat = heat;
+	thejawnCompanionChaseAt = now;
+	thejawnCompanionChaseMoodApply(el, thejawnCompanionChaseMoodFor(heat, THEJAWN_CHASE_FULL_MS));
 }
 
 /* One pointer sample: aim the eyes at the pointer. */
@@ -2688,6 +2594,7 @@ function thejawnCompanionChaseSample(e) {
 		{ rapid: THEJAWN_CHASE_RAPID, full: THEJAWN_CHASE_FULL_MS, cool: THEJAWN_CHASE_COOL });
 	thejawnCompanionChaseHeat = step.heat;
 	thejawnCompanionChaseAt = step.at;
+	thejawnCompanionChaseMoodApply(el, thejawnCompanionChaseMoodFor(step.heat, THEJAWN_CHASE_FULL_MS));
 	if (step.hide) { thejawnCompanionHideNow(); }
 }
 
@@ -2708,12 +2615,6 @@ function thejawnCompanionSet(on) {
 		el.removeClass('thejawn_companion_returning');
 		thejawnCompanionHovering = false;
 		thejawnCompanionLastMoveAt = 0;
-		thejawnCompanionAnnoyStart = 0;
-		thejawnCompanionAnnoyStage = '';
-		thejawnCompanionAnnoyLeftAt = 0;
-		thejawnCompanionAnnoyCooldownUntil = 0;
-		thejawnCompanionRunUntil = 0;
-		thejawnCompanionRunNext = 0;
 		thejawnCompanionDragStartedAt = 0;
 		thejawnCompanionDragReactionState = '';
 		thejawnCompanionRestore(el);
@@ -2741,11 +2642,6 @@ function thejawnCompanionSet(on) {
 		thejawnCompanionManualSpot = null;
 		thejawnCompanionSuppressClickUntil = 0;
 		thejawnCompanionObstaclesCache = { at: 0, controls: [], soft: [] };
-		thejawnCompanionAnnoyStart = 0;
-		thejawnCompanionAnnoyStage = '';
-		thejawnCompanionAnnoyLeftAt = 0;
-		thejawnCompanionRunUntil = 0;
-		thejawnCompanionRunNext = 0;
 		thejawnCompanionDragStartedAt = 0;
 		thejawnCompanionDragReactionState = '';
 		thejawnCompanionSetFaceAct('');
@@ -2756,15 +2652,10 @@ function thejawnCompanionSet(on) {
 }
 
 /* Switching status is live: the face remounts on the new motion mode, any
-   running hover/drag act is dropped, and the choice is saved for this machine
+   running drag act is dropped, and the choice is saved for this machine
    through the shell's generic setting setter. */
 function thejawnCompanionStopReactions() {
 	thejawnCompanionHideCancel();
-	thejawnCompanionAnnoyStart = 0;
-	thejawnCompanionAnnoyStage = '';
-	thejawnCompanionAnnoyLeftAt = 0;
-	thejawnCompanionRunUntil = 0;
-	thejawnCompanionRunNext = 0;
 	thejawnCompanionDragStartedAt = 0;
 	thejawnCompanionDragReactionState = '';
 	thejawnCompanionSetFaceAct('');
@@ -2991,10 +2882,10 @@ $(document).on('keydown.jawnosCompanionMenu', function (e) {
 	if (e.key === 'Escape' || e.which === 27) { thejawnCompanionMenuClose(); }
 });
 
-/* A hover starts the annoyance: a little perturbed, then angry, then raging,
-   and after twenty seconds he runs. Leaving him gives a short grace before he
-   settles. Attentiveness still suspends the idle repertoire while you are
-   with him. */
+/* A hover only holds his attention: it suspends the idle repertoire while the
+   person is with him, and leaves the mood alone. Tickling (rapid pointer
+   movement over him) is what fills the chase meter and walks him up the mood
+   ladder; a still hover never winds him up. */
 $(document).on('mouseenter', '#thejawn_companion', function () {
 	/* A peek is a test: the pointer finding him again sends him straight back
 	   into hiding, and the next peek picks another corner. */
@@ -3004,13 +2895,10 @@ $(document).on('mouseenter', '#thejawn_companion', function () {
 	}
 	thejawnCompanionHovering = thejawnCompanionCanHover();
 	thejawnCompanionRefreshAttentive();
-	if (!thejawnCompanionHovering) { return; }
-	thejawnCompanionAnnoyBegin();
 });
 $(document).on('mouseleave', '#thejawn_companion', function () {
 	thejawnCompanionHovering = false;
 	thejawnCompanionRefreshAttentive();
-	thejawnCompanionAnnoyLeave();
 });
 
 /* A focused bubble input is the person using him on a phone: keep the bubble
