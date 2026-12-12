@@ -590,6 +590,27 @@ $(document).on('click', '#clothes_settings_save', function() {
 	});
 });
 
+// The automatic-apply switch and the review frequency are settings, not part of
+// the week's curation: saving them as they change means the dialog remembers
+// them without a trip to the Save button at the foot.
+function clotheslineSaveSwitches() {
+	var payload = {
+		on: $('#clothes_anticipatory_on').is(':checked') ? 1 : 0,
+		next_wave: $('#clothes_anticipatory_next').is(':checked') ? 1 : 0,
+		on_reset: $('#clothes_anticipatory_reset').is(':checked') ? 1 : 0,
+		evaluation_auto: $('#clothes_eval_auto').is(':checked') ? 1 : 0,
+		days: {}
+	};
+	var data = { value: JSON.stringify(payload), timestamp: Date.now() };
+	var cadence = $('#clothes_eval_cadence').val();
+	if (cadence) { data.cadence = cadence; }
+	$.ajax({ url: '/manager/clothesline/settings', type: 'POST', data: data });
+}
+
+$(document).on('change', '#clothes_eval_auto, #clothes_eval_cadence', function() {
+	clotheslineSaveSwitches();
+});
+
 $(document).on('click', function(e) {
 	if (!$(e.target).closest('.clothes_day_find_box').length) {
 		$('.clothes_day_find_list').empty().hide();

@@ -294,6 +294,25 @@ use Mojo::Collection;
 	is(ref $job->{'finished'}, 'HASH', 'the job finishes');
 }
 
+# --------------------------------------------------- the settings save on change
+{
+	my %set;
+	local *subs::setting_setter = sub {
+		my ($a) = @_;
+		$set{ ($a->{'app'} // '') . '/' . ($a->{'setting'} // '') } = $a->{'value'};
+		return 1;
+	};
+	local *subs::setting_grabber = sub {
+		my ($a) = @_;
+		return $set{ ($a->{'app'} // '') . '/' . ($a->{'setting'} // '') };
+	};
+	local *subs::evaluation_schedule_arrange = sub { return 1 };
+	local *subs::nightly_evaluation_schedule = sub { return undef };
+	&subs::evaluation_cadence_apply('__clothesline', 'daily');
+	is($set{'__clothesline/evaluation_cadence'}, 'daily', 'the dialog frequency is stored');
+	is(&subs::evaluation_cadence('__clothesline'), 'daily', 'and read back');
+}
+
 # ------------------------------------------------------- the dialog wiring
 {
 	my $root = "$FindBin::Bin/..";
@@ -317,6 +336,7 @@ use Mojo::Collection;
 	like($js, qr{action: 'review'}, 'Review now enqueues a review');
 	like($js, qr{action: 'review_status'}, 'Review now polls the status');
 	like($js, qr/clotheslineReviewNote/, 'a failed review stays in the dialog');
+	like($js, qr/clotheslineSaveSwitches/, 'the new controls save on change');
 	like($ctrl, qr/clothesline_review_now/, 'the dialog queues the review');
 	like($ctrl, qr/clothesline_review_status/, 'the dialog reads the review status');
 	like($intel, qr/class="intelligence_eval_now"/, 'the Intelligence row carries Review now');

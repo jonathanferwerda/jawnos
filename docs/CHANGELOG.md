@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5456 - Clothesline: save the automatic switch and frequency as they change
 - v0.1.5455 - Evaluation: report index with nomic embeddings
 - v0.1.5454 - Guide audit: label the rescue trend on the house clock
 - v0.1.5453 - t/97: explain the stale-base route-count red

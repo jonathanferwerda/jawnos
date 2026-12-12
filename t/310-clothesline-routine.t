@@ -727,6 +727,10 @@ is($saved->{'next_wave'}, 0, 'the next-routine switch is stored');
 is($saved->{'on_reset'}, 0, 'the press switch is stored');
 is_deeply($saved->{'days'}{'2026-11-16'}, [ 'coffee', 'water' ], 'a curated day is stored in order');
 ok(!exists $saved->{'days'}{'2026-11-17'}, 'a null day returns to the learned routine');
+subs::clothesline_anticipatory_save({ evaluation_auto => 1 });
+is(subs::clothesline_anticipatory_settings()->{'evaluation_auto'}, 1, 'the automatic apply is stored');
+subs::clothesline_anticipatory_save({ evaluation_auto => 0 });
+is(subs::clothesline_anticipatory_settings()->{'evaluation_auto'}, 0, 'and cleared');
 
 subs::clothesline_anticipatory_save({ days => { '2026-11-18' => {
 	apps => [ 'coffee', 'yogurt', 'banana' ],
