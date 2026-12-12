@@ -10,7 +10,7 @@
 #            table and a blank app, and never dies a request. The anticipatory
 #            settings dialog runs a self-test over the opens and their presses,
 #            and says when the alphabetical rest is doing the work instead. A
-#            head position stays while its opened pills land at least as often
+#            head position stays while its opened pills land clearly more often
 #            as the rest does, not at a fixed 80%; a navigation-automation row
 #            is not a press. The clothesline utility banks a 90-day second-order
 #            predictor and the press reads that cache.
@@ -372,7 +372,7 @@ is($shown2->{'apps'}[0]{'shown'}, 8, 'with every showing counted');
 is($shown2->{'apps'}[0]{'taken'}, 0, 'and none taken');
 is($exposed->{'reach'}, 1, 'a position that is shown and ignored ends the head');
 
-# A position is kept while it turns into presses at least as often as the
+# A position is kept while it turns into presses clearly more often than the
 # alphabetical rest does. Here every head position lands 75% and the tail 50%,
 # so the old absolute 80% bar would have cut the head and the new rule keeps it.
 &clear_telemetry();
@@ -393,7 +393,7 @@ for my $i (0 .. 3) {
 my $beats = &subs::clothesline_open_stats(14);
 is($beats->{'head'}{'rate'}, 75, 'the head positions land three of four');
 is($beats->{'tail'}{'rate'}, 50, 'the tail lands two of four');
-is($beats->{'reach_bar'}, 50, 'the bar is the tail rate');
+is($beats->{'reach_bar'}, 55, 'the bar is the tail rate plus five points');
 is($beats->{'reach'}, 0, 'a head that beats the rest keeps its positions, even below 80%');
 
 # An opened position that lands is kept even when a different app shown at the

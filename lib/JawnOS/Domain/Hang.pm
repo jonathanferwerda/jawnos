@@ -262,18 +262,20 @@ sub clothesline_open_stats {
 	}
 	# How many leading positions still turn into appointments. A position with
 	# too few opens and too few showings is not judged. The bar is the
-	# alphabetical rest's own open rate: a position stays in the head while it
-	# turns into a press at least as often as the rest does. Opens are the direct
-	# evidence; the shown rate is reported but does not cut on its own, because
-	# every re-hang counts as a new showing and a pill left for later is not a
-	# wrong prediction. A position with no opens at all and almost nothing taken
-	# in many showings is dead and still ends the head. Zero means "show the
-	# whole head" (nothing measured is failing, or there is too little history
-	# to act on). One is the floor: the person turned the head on, so its best
-	# guess keeps its place.
+	# alphabetical rest's own open rate, plus a five-point margin: a position
+	# stays in the head while it turns into a press clearly more often than the
+	# rest does, not merely as often. Opens are the direct evidence; the shown
+	# rate is reported but does not cut on its own, because every re-hang counts
+	# as a new showing and a pill left for later is not a wrong prediction. A
+	# position with no opens at all and almost nothing taken in many showings is
+	# dead and still ends the head. Zero means "show the whole head" (nothing
+	# measured is failing, or there is too little history to act on). One is the
+	# floor: the person turned the head on, so its best guess keeps its place.
 	my $head_rate = $rate->($count{'head'}{'opens'}, $count{'head'}{'taken'});
 	my $tail_rate = $rate->($count{'tail'}{'opens'}, $count{'tail'}{'taken'});
-	my $reach_bar = (defined $tail_rate && $tail_rate > 50) ? $tail_rate : 50;
+	my $reach_bar = defined $tail_rate ? $tail_rate + 5 : 50;
+	$reach_bar = 50 if $reach_bar < 50;
+	$reach_bar = 95 if $reach_bar > 95;
 	my $reach = 0;
 	if ($total >= 8 || $hang_total >= 8) {
 		foreach my $r ( @ranks ) {

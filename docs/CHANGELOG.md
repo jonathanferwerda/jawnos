@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5528 - clothesline: keep a head position only when it clearly beats the rest
 - v0.1.5527 - bounce a first single grep to locate/semantic, once per coding run
 - v0.1.5526 - clothesline: stop learning navigation sessions, steady the head, dispatch a phone's review
 - v0.1.5525 - calm companion: keep the pointer gaze, the hover reaction and a short blink
