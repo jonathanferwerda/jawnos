@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5515 - label batched coding steps so the record shows the batch
 - v0.1.5514 - downloads: the app release names 0.118.408 (jawnos-app-1406-0.118.408.apk)
 - v0.1.5512 - bounce the coding run's first single read into an actions-batch
 - v0.1.5511 - make the actions-batch the coding loop's default reply

@@ -335,6 +335,23 @@ sub run_fake_job {
 	is($live->{'current'}{'state'}, 'thinking', 'the live line is a thinking state');
 }
 
+# A parent batch of reads lands as labelled steps, so the record shows the
+# batch rode in one reply instead of reading as two single steps.
+{
+	my ($state, $job, $calls, $executed) = run_fake_job(sub {
+		my $n = shift;
+		return ('{"actions":[{"action":"read","path":"a.pl"},{"action":"grep","pattern":"needle","path":"lib"}]}', undef) if $n == 1;
+		return ('{"action":"done","text":"batched"}', undef);
+	});
+	is($calls, 2, 'one batch reply and the done take two calls');
+	is($state->{'state'}, 'finished', 'the batched run finishes');
+	is(scalar @{ $state->{'steps'} || [] }, 3, 'the batch items and the done are recorded');
+	like($state->{'steps'}[0]{'observation'}, qr/^\[1\/2\] read a\.pl\nok/, 'the first batch step carries its [1/N] label');
+	like($state->{'steps'}[1]{'observation'}, qr/^\[2\/2\] grep lib\nok/, 'the second batch step carries its label');
+	is_deeply($executed, [ 'read', 'grep', 'done' ], 'both batch items execute in the one turn');
+	ok($job->{'done'} && !$job->{'error'}, 'the Minion job is finished');
+}
+
 # A read-scope child that tries to write is refused, and the toolset never sees
 # the write; the parent still finishes.
 {

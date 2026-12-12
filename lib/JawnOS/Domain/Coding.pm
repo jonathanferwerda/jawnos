@@ -1039,10 +1039,15 @@ sub coding_run_subagent {
 				}
 				else {
 					my @items;
-					foreach my $sub (@{$batch_list}) {
+					foreach my $batch_idx (0 .. $#{$batch_list}) {
+						my $sub = $batch_list->[$batch_idx];
 						my $sobs = &Manager::coding_execute(undef, $sub, \%touched);
 						push @items, { action => $sub, obs => (defined $sobs ? $sobs : '') };
-						push @batch_steps, { action => $sub, observation => &coding_step_view($sobs) };
+						# Labelled like the combined answer the model sees, so the
+						# stored step itself shows it rode in a batch - unlabelled,
+						# batch items persisted as ordinary single steps and the
+						# batching read as not taken.
+						push @batch_steps, { action => $sub, observation => '[' . ($batch_idx + 1) . '/' . scalar(@{$batch_list}) . '] ' . &coding_batch_label($sub) . "\n" . &coding_step_view($sobs) };
 					}
 					$obs = &coding_batch_combine(\@items);
 					$batch_seen = 1 if @{$batch_list} >= 2;
@@ -2463,10 +2468,15 @@ sub coding_run_job {
 				}
 				else {
 					my @items;
-					foreach my $sub (@{$batch_list}) {
+					foreach my $batch_idx (0 .. $#{$batch_list}) {
+						my $sub = $batch_list->[$batch_idx];
 						my $sobs = &Manager::coding_execute(undef, $sub, \%touched);
 						push @items, { action => $sub, obs => (defined $sobs ? $sobs : '') };
-						push @batch_steps, { action => $sub, observation => &coding_step_view($sobs) };
+						# Labelled like the combined answer the model sees, so the
+						# stored step itself shows it rode in a batch - unlabelled,
+						# batch items persisted as ordinary single steps and the
+						# batching read as not taken.
+						push @batch_steps, { action => $sub, observation => '[' . ($batch_idx + 1) . '/' . scalar(@{$batch_list}) . '] ' . &coding_batch_label($sub) . "\n" . &coding_step_view($sobs) };
 					}
 					$obs = &coding_batch_combine(\@items);
 					$batch_seen = 1 if @{$batch_list} >= 2;
