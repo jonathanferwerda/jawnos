@@ -908,6 +908,80 @@ sub semantic_query {
 	return { ok => 1, backend => $backend, dim => $dim, matches => \@rows };
 }
 
+# Re-rank a caller's already-bounded candidate list by meaning. The caller hands
+# the person's question and the few lexical rows it chose, each as a hash with a
+# 'text' string; this embeds the question and those texts and orders them by
+# cosine. Only the caller's set is ever embedded - never the ledger - and the
+# caller's own hashes come back, so its block shape does not change. Every
+# failure (no embedder, a timeout, a missing or wrong-width vector) answers
+# ok => 0 and the caller keeps its lexical order; a re-rank is a preference,
+# never a dependency.
+sub semantic_rerank_rows {
+	my ($question, $rows, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	return { ok => 0, error => 'no candidates to re-rank' }
+		unless ref $rows eq 'ARRAY' && @{$rows} > 1;
+	$question = defined $question ? "$question" : '';
+	return { ok => 0, error => 'no question to re-rank by' } unless length $question;
+	my @texts = ($question);
+	foreach my $row (@{$rows}) {
+		next unless ref $row eq 'HASH';
+		push @texts, (defined $row->{'text'} ? "$row->{'text'}" : '');
+	}
+	return { ok => 0, error => 'a candidate has no text' } unless @texts == @{$rows} + 1;
+	# A caller (or a test) may inject the embedder; otherwise the same
+	# model-backed helper the index uses, with its short failure cooldown. The
+	# model defaults to the index's own so a query vector matches a built index.
+	my $embedder = ref $opts->{'embedder'} eq 'CODE' ? $opts->{'embedder'} : \&_semantic_embed;
+	my $model = (defined $opts->{'model'} && length $opts->{'model'})
+		? "$opts->{'model'}" : 'nomic-embed-text';
+	my %embed_opts;
+	$embed_opts{'connect_timeout'} = int($opts->{'connect_timeout'})
+		if defined $opts->{'connect_timeout'};
+	$embed_opts{'request_timeout'} = int($opts->{'request_timeout'})
+		if defined $opts->{'request_timeout'};
+	my $emb = eval { $embedder->(\@texts, $model, \%embed_opts) };
+	return { ok => 0, error => ($@ || 'the embedding service is unavailable') }
+		unless ref $emb eq 'HASH';
+	return { ok => 0, error => (($emb->{'error'} // '') || 'the embedding service is unavailable') }
+		unless $emb->{'ok'};
+	my $vectors = ref $emb->{'embeddings'} eq 'ARRAY' ? $emb->{'embeddings'} : [];
+	return { ok => 0, error => 'the embedding service returned no vectors' }
+		unless @{$vectors} == @texts;
+	my @query = map { 0 + $_ } @{ ref $vectors->[0] eq 'ARRAY' ? $vectors->[0] : [] };
+	my $dim = scalar @query;
+	return { ok => 0, error => 'the query embedding is empty' } unless $dim;
+	&_semantic_normalize(\@query);
+	my @scored;
+	for my $i (0 .. $#{$rows}) {
+		my $vector = ref $vectors->[$i + 1] eq 'ARRAY' ? $vectors->[$i + 1] : [];
+		return { ok => 0, error => 'a candidate embedding width does not match the query' }
+			unless scalar(@{$vector}) == $dim;
+		my @candidate = map { 0 + $_ } @{$vector};
+		&_semantic_normalize(\@candidate);
+		push @scored, {
+			row => $rows->[$i],
+			index => $i,
+			score => &_semantic_dot(\@candidate, \@query),
+		};
+	}
+	# A tie keeps the lexical order (the caller's index), so the same fixture
+	# ranks the same way twice.
+	@scored = sort {
+		$b->{'score'} <=> $a->{'score'} || $a->{'index'} <=> $b->{'index'}
+	} @scored;
+	my $limit = defined $opts->{'limit'} ? int($opts->{'limit'}) : scalar @scored;
+	$limit = 1 if $limit < 1;
+	$limit = scalar @scored if $limit > @scored;
+	@scored = @scored[0 .. $limit - 1];
+	return {
+		ok => 1,
+		dim => $dim,
+		rows => [ map { $_->{'row'} } @scored ],
+		scores => [ map { $_->{'score'} } @scored ],
+	};
+}
+
 # An action document names a do; a plain learned document does not.
 sub _semantic_is_action {
 	my ($row) = @_;

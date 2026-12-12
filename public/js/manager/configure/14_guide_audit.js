@@ -190,6 +190,11 @@ $(document).on('change', '.semantic_index_enabled', function() {
 	$('#system_setting_lister').trigger('click');
 });
 
+$(document).on('change', '.guide_semantic_recall', function() {
+	var box = $(this);
+	settingSetter({ app: '__president', setting: 'guide_semantic_recall', value: box.is(':checked') ? 'on' : 'off' });
+});
+
 $(document).on('change', '.semantic_index_batch', function() {
 	var pick = $(this);
 	settingSetter({ app: '__president', setting: 'semantic_index_batch', value: pick.val() });

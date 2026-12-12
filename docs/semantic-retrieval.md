@@ -66,6 +66,28 @@ scope. The app-action selection is separate (`help::action_apps_for`): the
 question's intent and the ledger-write shape (`help::ledger_write_intent`) add
 the app whose action was asked for.
 
+## The lesson re-rank (opt-in)
+
+`guide_turn_lessons` builds the prompt's "earlier answers that worked" block
+from a bounded lexical read of `guide_turn` (topic, keywords, window app and
+conversation, at most 40 candidates). `semantic_rerank_rows` can reorder just
+that candidate list by meaning: it embeds the person's question and each
+candidate's question and answer (the same clipped text the block shows), scores
+them by cosine, and returns the caller's own rows in the new order. The block
+shape, caps and private-data rules are unchanged, and the ledger is never
+embedded wholesale.
+
+The switch is **`guide_semantic_recall`** (`__president`), **off by default**,
+with a checkbox in Configure → Sys → Semantic index ("Re-rank lessons by
+meaning"). Off means the lexical path runs byte-for-byte as before and makes no
+embedding call. On means one embedding request per turn that has a question and
+at least two candidates, with a short 2s connect / 4s request leash. Every
+failure — no embedder or key, a timeout, a missing or wrong-width vector — is
+`ok => 0` at the `semantic_rerank_rows` boundary, and the caller keeps exactly
+the lexical block. The re-rank is a preference for a paraphrase, never a
+dependency of the turn. It embeds directly; it does not need a built index, so
+it works on a machine that has an embedder but no `run/semantic_index.json`.
+
 ## Model embeddings
 
 The default backend is `hashed` (deterministic, offline, free). A model

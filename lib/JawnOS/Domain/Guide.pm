@@ -2464,6 +2464,46 @@ sub guide_turn_lessons {
 		$s = substr($s, 0, $cap) if length($s) > $cap;
 		return $s;
 	};
+	# Opt-in semantic re-rank. The lexical rows above are the whole candidate set
+	# (already bounded by guide_turn_recent); a configured embedder only reorders
+	# them by meaning, so a paraphrase can reach the earlier answer it means. The
+	# switch is off by default, and every failure - no embedder, a slow provider,
+	# a bad vector - leaves $rows exactly as the lexical path returned it.
+	my $semantic_setting = eval {
+		&subs::setting_grabber({ app => '__president', setting => 'guide_semantic_recall' })
+	};
+	if (defined $semantic_setting && $semantic_setting =~ /^(?:1|on|yes|true|enabled)$/i) {
+		my $question = defined $opts->{'question'} ? "$opts->{'question'}" : '';
+		$question = "$opts->{'keywords'}"
+			if !length($question) && defined $opts->{'keywords'};
+		if (length $question) {
+			my @candidates;
+			foreach my $row ( @{ $rows || [] } ) {
+				my $a = $clean->($row->{'answer'}, $GUIDE_LESSONS_A);
+				next unless length $a;
+				my $q = $clean->($row->{'question'}, $GUIDE_LESSONS_Q);
+				push @candidates, { row => $row, text => "Q: $q A: $a" };
+			}
+			if (@candidates > 1) {
+				my $rerank = eval {
+					&subs::semantic_rerank_rows($question, \@candidates, {
+						embedder => $opts->{'embedder'},
+						model => $opts->{'semantic_model'},
+						# A turn may not wait on a cold model: the lexical fallback
+						# is already in hand, so the call gets a short leash.
+						connect_timeout => 2,
+						request_timeout => 4,
+						limit => scalar @candidates,
+					});
+				};
+				if (ref $rerank eq 'HASH' && $rerank->{'ok'}
+					&& ref $rerank->{'rows'} eq 'ARRAY'
+					&& @{ $rerank->{'rows'} } == @candidates) {
+					$rows = [ map { $_->{'row'} } @{ $rerank->{'rows'} } ];
+				}
+			}
+		}
+	}
 	my $header = 'Earlier answers that worked for this person (use them for style and facts; never repeat private data):';
 	my @lines;
 	my $chars = length($header) + 1;
