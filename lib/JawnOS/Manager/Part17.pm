@@ -748,10 +748,20 @@ sub merge_table_rows {
 									# the row count is what says "not here yet"; a natural router match
 									# above makes it an update of the survivor.
 									if (scalar @resulters == 0 && !$natural_uuid) {
-										my $inserted = eval { &subs::db_insert($q,$r)};
-										if ($@) { push @insert_errors, ($r->{'uuid'} || '?') . ': ' . ($@ =~ s/\s+/ /gr); }
-										elsif ($inserted) { $rows_inserted++; }
-										else { push @insert_errors, ($r->{'uuid'} || '?') . ': refused'; }
+										# evaluation_history's unique key is its content, not the
+										# peer's uuid: two machines can migrate the same report under
+										# different row ids. That is already merged, not a refusal.
+										my $content_dup = ($q eq 'evaluation_history')
+											? &subs::evaluation_history_content_exists($r) : 0;
+										if ($content_dup) {
+											$rows_updated++;
+										}
+										else {
+											my $inserted = eval { &subs::db_insert($q,$r)};
+											if ($@) { push @insert_errors, ($r->{'uuid'} || '?') . ': ' . ($@ =~ s/\s+/ /gr); }
+											elsif ($inserted) { $rows_inserted++; }
+											else { push @insert_errors, ($r->{'uuid'} || '?') . ': refused'; }
+										}
 									}
 									else {
 										my $peer_time = ($r->{'server_time'} // 0) + 0;

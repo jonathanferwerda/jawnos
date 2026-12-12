@@ -354,6 +354,25 @@ sub evaluation_history_report_by_uuid {
 	return $report;
 }
 
+# The merge contract is the content, not the peer's row id: two machines that
+# migrated the same legacy report can hold it under different uuids. A sync row
+# that matches an existing app/kind/time/body hash is already merged.
+sub evaluation_history_content_exists {
+	my ($row) = @_;
+	return 0 unless ref $row eq 'HASH';
+	my $hash = $row->{'body_hash'} // '';
+	return 0 unless length $hash;
+	my $hit = eval {
+		&subs::db_select('evaluation_history', ['uuid'], {
+			app => $row->{'app'} // '',
+			kind => $row->{'kind'} // '',
+			timestamp => $row->{'timestamp'} // '',
+			body_hash => $hash,
+		})->hashes->[0];
+	};
+	return $hit ? 1 : 0;
+}
+
 sub evaluation_history_evidence {
 	my ($app, $limit) = @_;
 	my $reports = &evaluation_history_reports($app, $limit);

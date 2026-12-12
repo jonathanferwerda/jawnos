@@ -132,6 +132,11 @@ sub make_report {
 	my $heads = &subs::evaluation_headline_list('coffee', 10);
 	is(scalar @{$heads}, 1, 'the headline list reads the history');
 	is($heads->[0]->{'headline'}, 'Headline line', 'the headline is the report\'s first line');
+	my $history_row = $db->query("select app, kind, timestamp, body_hash from evaluation_history where app = 'coffee' limit 1")->hash;
+	ok(&subs::evaluation_history_content_exists($history_row), 'the content duplicate is recognized');
+	my %different = %{$history_row};
+	$different{'body_hash'} = 'not-the-same';
+	ok(!&subs::evaluation_history_content_exists(\%different), 'a different body hash is a new report');
 	my $legacy_count = $db->query("select count(*) as n from settings where app = 'coffee' and setting = 'evaluation_report'")->hash;
 	is($legacy_count->{'n'} + 0, 0, 'a new run writes no plaintext report setting');
 	my $cache_count = $db->query("select count(*) as n from cache where app = 'coffee' and context = 'evaluation_report'")->hash;
