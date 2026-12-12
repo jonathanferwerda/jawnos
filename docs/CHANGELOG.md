@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5551 - guide-learn-bench: compare a plain/rich logistic regression with the perceptron
 - v0.1.5550 - Pen: selecting or deleting a conversation swaps only the thread, never the window
 - v0.1.5549 - Measure a house picture's light or dark tone at upload
 - v0.1.5548 - timeline: give the span's start the same ring-and-icon dot
