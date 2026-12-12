@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5488 - Retire stale silence relay replays instead of re-muting peers
 - v0.1.5487 - code_index CLI: fix --root option ref and add a CLI test
 - v0.1.5486 - Icons: rasterize the set SVGs into the WebP sidecar
 - v0.1.5485 - coding tools: bundle semantic context and roll back a failed write

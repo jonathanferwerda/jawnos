@@ -804,6 +804,28 @@ sub remote_relay_queue_run {
 		return 0;
 	}
 	my $now = &subs::rightNow();
+	# A silence message is a transient mixer state, not a durable setting. The
+	# authoritative answer is the shared silence_state row, which the settings
+	# sync carries; a queued copy older than the press window is a replay, and
+	# applying it hours later re-mutes a house that has already woken (or
+	# re-silences a session the person stopped). Retire it before selection so
+	# it is neither delivered nor queued again.
+	my @kept;
+	my $retired = 0;
+	foreach my $item ( @{$queue} ) {
+		if (ref $item eq 'HASH' && ($item->{'path'} // '') eq '/manager/silence/peer') {
+			my $sent = $item->{'server_time'};
+			$sent = $item->{'extra'}->{'server_time'}
+				if (!defined $sent || !length $sent) && ref $item->{'extra'} eq 'HASH';
+			if (defined $sent && $sent =~ /^\s*\d+\s*$/
+				&& $now - (0 + $sent) > &subs::stale_action_ms()) {
+				$retired = 1;
+				next;
+			}
+		}
+		push @kept, $item;
+	}
+	$queue = \@kept if $retired;
 	my (@take, @untouched);
 	foreach my $item ( @{$queue} ) {
 		next unless ref $item eq 'HASH' && $item->{'path'};
@@ -834,6 +856,13 @@ sub remote_relay_queue_run {
 		else { push @untouched, $item; }
 	}
 	unless (scalar @take) {
+		if ($retired) {
+			&subs::setting_setter({
+				app => '__president',
+				setting => 'remote_relay_queue',
+				value => encode_json($queue),
+			});
+		}
 		&_relay_queue_release();
 		return 0;
 	}

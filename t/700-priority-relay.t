@@ -2,7 +2,8 @@
 # covers:    The priority relay queue: a newer change to the same setting
 #            replaces the queued copy, a priority item is held past the headless
 #            thirty-minute/thirty-try bound, a per-peer drain leaves another
-#            peer's items alone, and the high-sensitivity path list plus the
+#            peer's items alone, a stale silence replay is retired instead of
+#            re-muting the peer, and the high-sensitivity path list plus the
 #            availability drains are wired where a returning peer is noticed.
 
 use strict;
@@ -20,6 +21,7 @@ use JawnOSTest;
 # dependencies (a module compiled inside the stub scope would replace them).
 subs::preload('remote_relay_queue_push');
 subs::preload('remote_relay_queue_run');
+subs::preload('stale_action_ms');
 
 my %store;
 my $now = 1_800_000_000_000;
@@ -124,6 +126,34 @@ sub queue {
 	is(subs::remote_relay_queue_run({ only_signatorial => 'sig-b' }), 1,
 		'a drain by signatorial delivers the named machine');
 	is(scalar @{queue()}, 0, 'and the queue is empty');
+
+	# --- a stale silence replay is retired; a fresh one is delivered ----------
+	{
+		my $asked = 0;
+		local *subs::relay_headless = sub { $asked++; return '{"ok":1}' };
+		$store{'remote_relay_queue'} = encode_json([]);
+		subs::remote_relay_queue_push({
+			path => '/manager/silence/peer', remote_uuid => 'uuid-a', signatorial => 'sig-a',
+			key => '__president/silence_state', params => { active => 1 },
+			expect_json => 1, priority => 1,
+			server_time => $now - 16 * 60 * 1000,
+		});
+		is(subs::remote_relay_queue_run(), 0,
+			'a silence replay older than the press window is not delivered');
+		is($asked, 0, 'and the peer is never asked');
+		is(scalar @{queue()}, 0, 'the stale replay is retired from the queue');
+
+		$store{'remote_relay_queue'} = encode_json([]);
+		subs::remote_relay_queue_push({
+			path => '/manager/silence/peer', remote_uuid => 'uuid-a', signatorial => 'sig-a',
+			key => '__president/silence_state', params => { active => 1 },
+			expect_json => 1, priority => 1,
+			server_time => $now - 60 * 1000,
+		});
+		is(subs::remote_relay_queue_run(), 1, 'a fresh silence message is still delivered');
+		is($asked, 1, 'through the relay');
+		is(scalar @{queue()}, 0, 'and leaves the queue');
+	}
 }
 
 # --- a queued GET keeps its params on the query -----------------------------
