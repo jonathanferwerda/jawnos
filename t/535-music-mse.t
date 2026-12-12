@@ -246,6 +246,37 @@ like($mse, qr/d\.running && d\.started && d\.owner && d\.stream_sink/,
 like($mse, qr/String\(d\.stream\) === String\(m\.stream\)/, 'and only for the stream on screen');
 like($mse, qr/musicVideoMseCloseSocket\(false\);/, 'a dead socket is closed before the rebuild');
 
+# --- a sleep/wake re-checks the engine, never a paused picture --------------
+like($mse, qr/var MUSIC_MSE_WAKE_GAP_MS = 4000;/, 'a wall-clock gap marks a sleep/wake');
+like($mse, qr/var MUSIC_MSE_WAKE_COOLDOWN_MS = 3000;/, 'a wake re-check has a cooldown');
+like($mse, qr/function musicVideoWakeCheck\(trigger\)/, 'the wake decision is one function');
+like($mse, qr/if \(!m \|\| \(!music_video_want_play && !m\.auto_paused\)\) \{ return false; \}/,
+	'the wake resumes for a play intent or an automatic pause');
+like($mse, qr/var MUSIC_VIDEO_USER_PAUSE_MS = 2000;/, 'a user-pause mark has a short life');
+like($mse, qr/function musicVideoUserPauseMark\(\)/, 'the transport can mark a real user pause');
+like($mse, qr/function musicVideoUserPauseTake\(\)/, 'the pause handler consumes the mark');
+like($mse, qr/function musicVideoUserPauseClear\(\)/, 'a real play can clear the mark');
+like($mse, qr/oh\.play = function\(\) \{[\s\S]*?musicVideoUserPauseClear\(\);/, 'the overlay play clears the user-pause mark');
+like($js, qr/musicVideoUserPauseClear\(\);/, 'the transport play clears the user-pause mark');
+like($mse, qr/if \(musicVideoUserPauseTake\(\)\) \{/, 'a user pause is told apart from an automatic one');
+like($mse, qr/m\.auto_paused = !!music_video_want_play;/, 'an automatic pause keeps the play intent');
+like($js, qr/if \(typeof musicVideoUserPauseMark == 'function'\) \{ musicVideoUserPauseMark\(\); \}/,
+	'the transport marks a user pause before it pauses');
+like($mse, qr/if \(m\.active\) \{[\s\S]*?musicVideoMsePlayCheck\(at\)/,
+	'and reuses the play liveness/rebuild path');
+like($mse, qr/musicVideoEngineResumeNeeded\(\)\) \{[\s\S]*?musicVideoMseStart\(\);/,
+	'a run released while asleep is started again');
+like($mse, qr/last_tick && now - m\.last_tick >= MUSIC_MSE_WAKE_GAP_MS/,
+	'the stall poll notices the clock jump');
+like($mse, qr/addEventListener\('visibilitychange'/, 'a visible page is a secondary trigger');
+like($mse, qr/addEventListener\('pageshow'/, 'pageshow is a secondary trigger');
+like($mse, qr/addEventListener\('focus'/, 'focus is a secondary trigger');
+like($mse, qr/addEventListener\('online'/, 'online is a secondary trigger');
+like($mse, qr/if \(kind != 'visibility' && kind != 'pageshow'\)/,
+	'focus and online only re-check after a clock jump');
+like($mse, qr/if \(typeof document != 'undefined' && document\.hidden\) \{ return false; \}/,
+	'a hidden page never resumes');
+
 # --- the stylesheet ---------------------------------------------------------
 like($style, qr/#music_video_mse \{[^}]*position:\s*absolute[^}]*object-fit:\s*contain[^}]*background:\s*#000[^}]*pointer-events:\s*none/s,
 	'the stylesheet gives the overlay the picture geometry');
@@ -599,6 +630,10 @@ JS
 	# MSE region; carry the real function in.
 	my ($engine_only_fn) = $js =~ /(function musicEngineOnlyFile\(name\) \{.*?\n\})/s;
 	print $fh $engine_only_fn, "\n" if $engine_only_fn;
+	# EngineResumeNeeded sits outside the marked MSE region; the wake path asks it
+	# whether a released engine row must be started again.
+	my ($resume_needed_fn) = $js =~ /(function musicVideoEngineResumeNeeded\(\) \{.*?\n\})/s;
+	print $fh $resume_needed_fn, "\n" if $resume_needed_fn;
 	# EngineReplan sits just outside the marked MSE region; carry it in so the
 	# harness can drive a live FX replan and the fallback path.
 	my ($replan_fn) = $js =~ /(function musicVideoEngineReplan\(\) \{.*?\n\})/s;
@@ -1727,6 +1762,198 @@ if (music_video_mse.reconnect_timer != null) {
 	clearTimeout(music_video_mse.reconnect_timer);
 	music_video_mse.reconnect_timer = null;
 }
+
+	// --- a sleep/wake re-checks the engine, but only if it was playing --------
+	// A paused picture must survive a sleep untouched; a playing one is resumed
+	// or rebuilt at the second it left. The clock gap a sleep leaves is handled by
+	// the stall poll, and the page's own return events are the secondary triggers.
+	music_video.local_engine = 'compat';
+
+	// Paused before sleep: the wake does nothing at all.
+	music_video_want_play = 0;
+	var pausedWake = mseStartAt(12);
+	musicVideoMseStartRun();
+	mseAppend(pausedWake);
+	music_video_mse.primary = true;
+	var pausedOverlay = document.getElementById('music_video_mse');
+	pausedOverlay.paused = true;
+	music_video_mse.wake_at = 0;
+	var pausedAsk = controlCount(pausedWake.sock, 'state');
+	ok(musicVideoWakeCheck('clock') === false, 'wake: a picture paused before sleep is not resumed');
+	is(controlCount(pausedWake.sock, 'state'), pausedAsk, 'wake: a paused picture sends no liveness ask');
+	is(controlCount(pausedWake.sock, 'resume'), 0, 'wake: no resume control for a paused picture');
+	ok(pausedOverlay.paused, 'wake: the paused picture stays paused');
+
+	// A real person's pause (marked just before the element pauses) clears the
+	// play intent; the wake leaves the picture paused.
+	music_video_want_play = 1;
+	var userWake = mseStartAt(12);
+	musicVideoMseStartRun();
+	mseAppend(userWake);
+	music_video_mse.primary = true;
+	var userOverlay = document.getElementById('music_video_mse');
+	musicVideoUserPauseMark();
+	userOverlay.paused = true;
+	userOverlay.dispatch('pause');
+	is(music_video_want_play, 0, 'user pause: the play intent is cleared');
+	ok(!music_video_mse.auto_paused, 'user pause: the run is not marked auto-paused');
+	music_video_mse.wake_at = 0;
+	var userAsk = controlCount(userWake.sock, 'state');
+	ok(musicVideoWakeCheck('clock') === false, 'user pause then wake: no resume');
+	is(controlCount(userWake.sock, 'state'), userAsk, 'user pause then wake: no liveness ask');
+	ok(userOverlay.paused, 'user pause then wake: the picture stays paused');
+
+	// An automatic pause (a machine sleep or a media suspend) has no user mark:
+	// the play intent and playhead are kept so the wake resumes or rebuilds.
+	music_video_want_play = 1;
+	music_video_user_pause_at = 0;
+	var autoWake = mseStartAt(12);
+	musicVideoMseStartRun();
+	mseAppend(autoWake);
+	music_video_mse.primary = true;
+	var autoOverlay = document.getElementById('music_video_mse');
+	autoOverlay.paused = true;
+	autoOverlay.dispatch('pause');
+	is(music_video_want_play, 1, 'auto pause: the play intent is kept');
+	ok(music_video_mse.auto_paused, 'auto pause: the run is marked auto-paused');
+	is(music_video_mse.playhead, 12, 'auto pause: the playhead is kept');
+	music_video_mse.wake_at = 0;
+	ok(musicVideoWakeCheck('clock') === true, 'auto pause then wake: the run is re-checked');
+	var autoAsk = lastControl(autoWake.sock, 'state');
+	ok(autoAsk && autoAsk.seq != null, 'auto pause then wake: the route is asked');
+	autoWake.sock.message(JSON.stringify({
+		type: 'state', seq: autoAsk.seq, stream: music_video_mse.stream,
+		started: 1, running: 1, owner: 1, stream_sink: 1
+	}));
+	ok(!autoOverlay.paused, 'auto pause then wake: the picture plays again');
+
+	// A mark left by a user pause must not survive a real play: pause, play
+	// again, then sleep must still auto-resume.
+	music_video_want_play = 1;
+	music_video_user_pause_at = 0;
+	var replayWake = mseStartAt(12);
+	musicVideoMseStartRun();
+	mseAppend(replayWake);
+	music_video_mse.primary = true;
+	var replayOverlay = document.getElementById('music_video_mse');
+	musicVideoUserPauseMark();
+	ok(music_video_user_pause_at > 0, 'replay: a user pause is marked');
+	replayOverlay.paused = false;
+	replayOverlay.dispatch('play');
+	is(music_video_user_pause_at, 0, 'replay: a real play clears the user-pause mark');
+	replayOverlay.paused = true;
+	replayOverlay.dispatch('pause');
+	ok(music_video_mse.auto_paused, 'replay: the later automatic pause is marked auto-paused');
+	music_video_mse.wake_at = 0;
+	ok(musicVideoWakeCheck('clock') === true, 'replay: the wake still resumes after a play');
+	var replayAsk = lastControl(replayWake.sock, 'state');
+	ok(replayAsk && replayAsk.seq != null, 'replay: the route is asked to resume');
+	replayWake.sock.message(JSON.stringify({
+		type: 'state', seq: replayAsk.seq, stream: music_video_mse.stream,
+		started: 1, running: 1, owner: 1, stream_sink: 1
+	}));
+	ok(!replayOverlay.paused, 'replay: the picture plays again');
+
+	// Playing before sleep: the route is asked, and a live run is resumed.
+	music_video_want_play = 1;
+	var liveWake = mseStartAt(12);
+	musicVideoMseStartRun();
+	mseAppend(liveWake);
+	music_video_mse.primary = true;
+	var liveWakeOverlay = document.getElementById('music_video_mse');
+	liveWakeOverlay.paused = true;
+	music_video_mse.wake_at = 0;
+	ok(musicVideoWakeCheck('clock') === true, 'wake: a picture that was playing is re-checked');
+	var liveWakeAsk = lastControl(liveWake.sock, 'state');
+	ok(liveWakeAsk && liveWakeAsk.seq != null, 'wake: the route is asked whether the run survived');
+	liveWake.sock.message(JSON.stringify({
+		type: 'state', seq: liveWakeAsk.seq, stream: music_video_mse.stream,
+		started: 1, running: 1, owner: 1, stream_sink: 1
+	}));
+	is(controlCount(liveWake.sock, 'resume'), 1, 'wake: a live run is resumed');
+	ok(!liveWakeOverlay.paused, 'wake: the live picture plays again');
+
+	// A run the engine lost across the sleep is rebuilt at the presented second.
+	var deadWake = mseStartAt(15);
+	musicVideoMseStartRun();
+	mseAppend(deadWake);
+	music_video_mse.primary = true;
+	music_video_mse.wake_at = 0;
+	var deadWakeOverlay = document.getElementById('music_video_mse');
+	deadWakeOverlay.paused = true;
+	musicVideoWakeCheck('clock');
+	var deadWakeAsk = lastControl(deadWake.sock, 'state');
+	deadWake.sock.message(JSON.stringify({
+		type: 'state', seq: deadWakeAsk.seq, stream: music_video_mse.stream,
+		started: 1, running: 0, owner: 1, stream_sink: 1
+	}));
+	ok(music_video_mse.awaiting || music_video_mse.reconnect_timer != null,
+		'wake: a run the engine lost is rebuilt');
+	is(music_video_mse.resume_at, 15, 'wake: the rebuild resumes at the presented second');
+	if (music_video_mse.reconnect_timer != null) {
+		clearTimeout(music_video_mse.reconnect_timer);
+		music_video_mse.reconnect_timer = null;
+	}
+
+	// A run released while asleep is started again at the recorded second.
+	musicVideoMseStop();
+	music_video_want_play = 1;
+	tree.songs[0].type = 'video';
+	tree.songs[0].file = '/films/probe.avi';
+	v.currentTime = 0;
+	tree.sound.start_at = 33;
+	music_video_mse.playhead = 33;
+	music_video_mse.wake_at = 0;
+	var releasedSockets = sockets.length;
+	ok(musicVideoWakeCheck('clock') === true, 'wake: a released engine run is started again');
+	is(sockets.length, releasedSockets + 1, 'wake: the restart opens a fresh engine socket');
+	ok(music_video_mse.active, 'wake: the engine run is active again');
+	var releasedSock = sockets[sockets.length - 1];
+	releasedSock.open();
+	var releasedHello = JSON.parse(releasedSock.sent[0]);
+	is(releasedHello.time, 33, 'wake: the restart hello carries the recorded second');
+
+	// A hidden page is never resumed.
+	var hiddenWake = mseStartAt(20);
+	musicVideoMseStartRun();
+	mseAppend(hiddenWake);
+	music_video_mse.primary = true;
+	music_video_mse.wake_at = 0;
+	document.hidden = true;
+	var hiddenAsk = controlCount(hiddenWake.sock, 'state');
+	ok(musicVideoWakeCheck('clock') === false, 'wake: a hidden page is not resumed');
+	is(controlCount(hiddenWake.sock, 'state'), hiddenAsk, 'wake: a hidden page sends no ask');
+	document.hidden = false;
+
+	// A cooldown stops a retry storm while a rebuild is already under way.
+	var coolWake = mseStartAt(25);
+	musicVideoMseStartRun();
+	mseAppend(coolWake);
+	music_video_mse.primary = true;
+	music_video_mse.wake_at = 0;
+	var coolOverlay = document.getElementById('music_video_mse');
+	coolOverlay.paused = true;
+	ok(musicVideoWakeCheck('clock') === true, 'wake: the first re-check is taken');
+	is(controlCount(coolWake.sock, 'state'), 1, 'wake: it sends one liveness ask');
+	var coolAsk = controlCount(coolWake.sock, 'state');
+	ok(musicVideoWakeCheck('clock') === false, 'wake: a second re-check inside the cooldown is skipped');
+	is(controlCount(coolWake.sock, 'state'), coolAsk, 'wake: the cooldown sends no second ask');
+
+	// Focus alone is not a wake; a focus after a clock jump is.
+	var focusWake = mseStartAt(30);
+	musicVideoMseStartRun();
+	mseAppend(focusWake);
+	music_video_mse.primary = true;
+	music_video_mse.wake_at = 0;
+	music_video_mse.last_tick = Date.now();
+	var focusAsk = controlCount(focusWake.sock, 'state');
+	musicVideoWakeEvent('focus');
+	is(controlCount(focusWake.sock, 'state'), focusAsk, 'wake: focus without a clock jump does not resume');
+	music_video_mse.last_tick = Date.now() - (MUSIC_MSE_WAKE_GAP_MS + 1000);
+	musicVideoWakeEvent('focus');
+	is(controlCount(focusWake.sock, 'state'), focusAsk + 1, 'wake: focus after a clock jump re-checks the engine');
+	musicVideoMseStop();
+	music_video_want_play = 0;
 
 // Probe before metadata: the start waits, then fires once when the sound reports
 // metadata. musicVideoStart's loadedmetadata re-entry calls musicVideoMseMaybeStart

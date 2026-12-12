@@ -2906,10 +2906,15 @@ function musicTransportRun(action, opts) {
 	}
 	if (action == 'open') { return true; }
 	if (action == 'stop') {
+		// A stop is a person's action too: mark it before the clock pauses, so the
+		// overlay's pause handler does not mark the run auto-paused and let a wake
+		// restart what the person just stopped.
+		if (typeof musicVideoUserPauseMark == 'function') { musicVideoUserPauseMark(); }
 		try { if (clock) { clock.pause(); } } catch (e) {}
 		try { if (sound && sound !== clock) { sound.pause(); } } catch (e) {}
 		sound.state = 0;
 		if (typeof music_video_want_play !== 'undefined') { music_video_want_play = 0; }
+		if (typeof music_video_mse != 'undefined' && music_video_mse) { music_video_mse.auto_paused = false; }
 		pick('#play_logo').attr('src', jawnosPlayIcon());
 		remoteTrackToggle({ file: (tree.songs[0] ? tree.songs[0].file : ''), toggle: 'off', seek: (clock ? clock.currentTime : sound.currentTime) });
 		playerCacheSaver(undefined, true);
@@ -10427,6 +10432,11 @@ function musicPlayToggleLocal() {
 			: ((tree.sound.start_at > 0) ? tree.sound.start_at : 0);
 		tree.sound.state = 1;
 		if (active) { music_video_want_play = 1; }
+		if (typeof music_video_mse != 'undefined' && music_video_mse) { music_video_mse.auto_paused = false; }
+		// A real play cancels a user-pause mark still inside its window, so a
+		// pause-then-play before a sleep cannot make the sleep's own pause look
+		// like the person stopping.
+		if (typeof musicVideoUserPauseClear == 'function') { musicVideoUserPauseClear(); }
 		// A paused engine picture must ask its route whether the run is still
 		// there before it resumes. A suspended machine or a recycled worker
 		// leaves an element that looks playable but has no engine behind it;
@@ -10463,9 +10473,14 @@ function musicPlayToggleLocal() {
 		}
 	}
 	else {
+		// A real person's pause is marked before the element pauses, so the
+		// overlay's own pause handler does not mistake it for a sleep or an
+		// external pause and keep the play intent for the wake to resume.
+		if (typeof musicVideoUserPauseMark == 'function') { musicVideoUserPauseMark(); }
 		try { el.pause(); } catch (e) {}
 		tree.sound.state = 0;
 		if (active) { music_video_want_play = 0; }
+		if (typeof music_video_mse != 'undefined' && music_video_mse) { music_video_mse.auto_paused = false; }
 		// A play's liveness ask must not resume a picture the person has
 		// already paused again.
 		if (typeof musicVideoMseStateCancel == 'function') { musicVideoMseStateCancel(); }
@@ -13532,6 +13547,20 @@ var MUSIC_MSE_STALL_MS = 4000;
 // sampled on a wall clock instead.
 var MUSIC_MSE_STALL_POLL_MS = 1000;
 
+// A machine sleep or a frozen tab stops the timers without any media event; the
+// clock jumps by far more than one poll when it resumes. A gap this large is a
+// wake, and the engine is re-checked once at the second it left.
+var MUSIC_MSE_WAKE_GAP_MS = 4000;
+// One wake re-check per window keeps a reconnect that is already rebuilding
+// from being asked again by every later trigger.
+var MUSIC_MSE_WAKE_COOLDOWN_MS = 3000;
+
+// A real person's pause and a browser/OS pause (a machine sleep, a media
+// suspend, an external pause) look alike on the element. The transport marks
+// the user's intent just before it pauses; the overlay's pause handler consumes
+// the mark. A pause with no mark keeps the play intent so a wake can resume.
+var MUSIC_VIDEO_USER_PAUSE_MS = 2000;
+
 // A slow append pipeline must not grow the queue without bound: the engine
 // streams in real time, so a queue this deep means the picture has fallen far
 // behind. Drop the run and let it reconnect at the sound instead of letting the
@@ -13722,8 +13751,11 @@ var music_video_mse = {
 	// The start-once grace for a live stream that never reaches HAVE_FUTURE_DATA.
 	anchor_grace: null,
 	// The wall-clock stall poll, for the engine-primary path where the overlay
-	// itself is the only clock and a frozen element fires no timeupdate.
-	stall_timer: null,
+	// itself is the only clock and a frozen element fires no timeupdate. The last
+	// tick and the last wake re-check let a sleep's clock jump be seen once and a
+	// rebuild be asked only once. `auto_paused` records a pause the person did
+	// not ask for (a sleep or a media suspend), whose play intent the wake keeps.
+	stall_timer: null, last_tick: 0, wake_at: 0, auto_paused: false,
 	// A play's liveness ask: the route answers whether its engine run is still
 	// up and still this stream. `state_seq` keeps a late answer from a previous
 	// ask from being mistaken for the current one.
@@ -13983,6 +14015,25 @@ function musicVideoPlayGlyph(playing) {
 	try { mse_pick('#play_logo').attr('src', playing ? jawnosPauseIcon() : jawnosPlayIcon()); } catch (e) {}
 }
 
+// The person's pause is marked just before the transport pauses the element,
+// so the overlay's own pause handler can tell it apart from a browser or OS
+// pause. The mark is short-lived: a pause event that never reaches this path
+// cannot leak into a later automatic pause.
+var music_video_user_pause_at = 0;
+function musicVideoUserPauseMark() {
+	music_video_user_pause_at = musicVideoWakeNow();
+}
+function musicVideoUserPauseClear() {
+	music_video_user_pause_at = 0;
+}
+function musicVideoUserPauseTake() {
+	var at = music_video_user_pause_at;
+	music_video_user_pause_at = 0;
+	if (!at) { return false; }
+	var now = musicVideoWakeNow();
+	return (now >= at && now - at < MUSIC_VIDEO_USER_PAUSE_MS);
+}
+
 function musicVideoMseListen() {
 	var m = music_video_mse;
 	var v = m.original;
@@ -14046,6 +14097,11 @@ function musicVideoMseListen() {
 		oh.play = function() {
 			if (!musicVideoPrimary()) { return; }
 			music_video_want_play = 1;
+			m.auto_paused = false;
+			// A real play cancels any pause mark still inside its window, so a
+			// pause-then-play before a sleep cannot make the sleep's own pause look
+			// like the person stopping.
+			musicVideoUserPauseClear();
 			if (tree && tree.sound) { tree.sound.state = 1; }
 			// A run can be up but have nothing on screen: a long pause can let its
 			// relay die while the client keeps the element, and a reset can leave it
@@ -14086,9 +14142,18 @@ function musicVideoMseListen() {
 				if (tree && tree.sound) { tree.sound.start_at = at; }
 			}
 			musicVideoMseTransport('pause');
-			music_video_want_play = 0;
-			if (tree && tree.sound) { tree.sound.state = 0; }
-			musicVideoPlayGlyph(false);
+			// A pause the person asked for clears the intent and stays paused. A
+			// pause with no user mark is the browser or the OS (a machine sleep, a
+			// media suspend, an external pause): keep the intent and mark the run
+			// auto-paused so the wake check resumes it at `at`.
+			if (musicVideoUserPauseTake()) {
+				m.auto_paused = false;
+				music_video_want_play = 0;
+				if (tree && tree.sound) { tree.sound.state = 0; }
+				musicVideoPlayGlyph(false);
+			} else {
+				m.auto_paused = !!music_video_want_play;
+			}
 		};
 		oh.timeupdate = function() {
 			if (!musicVideoPrimary() || !m.overlay) { return; }
@@ -14916,6 +14981,113 @@ function musicVideoMseStallCheck(now) {
 	}
 }
 
+// The wall clock as the wake detector reads it. Date.now() jumps forward when
+// the machine sleeps or the tab is frozen, which no timer or media event
+// reports.
+function musicVideoWakeNow() {
+	return (typeof Date !== 'undefined' && Date.now) ? Date.now() : 0;
+}
+
+// The second the picture was at: the live clock when it has one, else the last
+// presented second a reset recorded, else the requested start.
+function musicVideoWakePlayhead() {
+	var m = music_video_mse;
+	var clock = musicVideoClockEl() || (tree && tree.sound) || null;
+	var at = 0;
+	try { at = (clock && isFinite(clock.currentTime)) ? clock.currentTime : 0; } catch (e) { at = 0; }
+	if (at <= 0.5 && m.playhead > 0.5) { at = m.playhead; }
+	if (at <= 0.5 && tree && tree.sound && tree.sound.start_at > 0.5) { at = tree.sound.start_at; }
+	return (at > 0.5) ? at : 0;
+}
+
+// After a sleep or a frozen tab, re-check the engine - but only for a person
+// who was playing. A picture paused before the sleep stays paused at its
+// second with the glyph on Play. A live run is resumed, a dead or replaced one
+// is rebuilt at the playhead, and a run fully released while asleep is started
+// again; all through the same path a play uses, never a second control.
+function musicVideoWakeCheck(trigger) {
+	var m = music_video_mse;
+	if (!m || (!music_video_want_play && !m.auto_paused)) { return false; }
+	var song = tree && tree.songs && tree.songs[0];
+	if (!song || song.type != 'video') { return false; }
+	if ((music_video.local_engine || 'compat') == 'browser') { return false; }
+	if (typeof document != 'undefined' && document.hidden) { return false; }
+	var now = musicVideoWakeNow();
+	if (m.wake_at && now - m.wake_at < MUSIC_MSE_WAKE_COOLDOWN_MS) { return false; }
+	m.wake_at = now;
+	// The clock that stood still across the sleep is not a stall; the wake owns
+	// the re-check, so start the watchdog's baseline afresh.
+	m.stall_at = 0;
+	m.last_ov = null;
+	var at = musicVideoWakePlayhead();
+	// A run still up: ask the route whether it survived the sleep. PlayCheck
+	// resumes a live run, and rebuilds a dead or replaced one at `at`.
+	if (m.active) {
+		// The muted engine picture follows the browser sound, whose own element
+		// resumes it; the wake only drives the engine-primary media element.
+		if (!m.primary) { return false; }
+		// The wake is itself the play intent: an automatic pause kept it set, and
+		// a cleared intent with the auto mark still means "was playing".
+		music_video_want_play = 1;
+		m.auto_paused = false;
+		if (at > 0) { m.playhead = at; }
+		if (typeof musicVideoMsePlayCheck == 'function') { musicVideoMsePlayCheck(at); }
+		return true;
+	}
+	// The run was released while asleep: start the engine again at the second
+	// the person left, only for a row the engine owns.
+	if (typeof musicVideoEngineResumeNeeded == 'function' && musicVideoEngineResumeNeeded()) {
+		music_video_want_play = 1;
+		m.auto_paused = false;
+		if (at > 0) {
+			m.playhead = at;
+			if (tree && tree.sound) { tree.sound.start_at = at; }
+		}
+		musicVideoMseStart();
+		musicVideoMseMaybeStart();
+		return true;
+	}
+	return false;
+}
+
+// The secondary wake triggers. A page that really left and came back (hidden ->
+// visible, or a restored page) is a wake even on a sleep too short for the
+// poll's own gap. Focus or online while the page stayed visible is not: it only
+// re-checks when the wall clock jumped. All of them stay silent for a paused
+// player.
+function musicVideoWakeEvent(kind) {
+	var m = music_video_mse;
+	if (!m || (!music_video_want_play && !m.auto_paused)) { return; }
+	if (typeof document != 'undefined' && document.hidden) { return; }
+	if (kind != 'visibility' && kind != 'pageshow') {
+		var now = musicVideoWakeNow();
+		if (!(m.last_tick && now - m.last_tick >= MUSIC_MSE_WAKE_GAP_MS)) { return; }
+	}
+	musicVideoWakeCheck(kind);
+}
+
+// Arm the wake triggers once. The listeners outlive any one run: a released
+// engine row still needs a restart after the machine wakes.
+var music_video_wake_armed = false;
+function musicVideoWakeWatch() {
+	if (music_video_wake_armed) { return; }
+	music_video_wake_armed = true;
+	try {
+		if (typeof document != 'undefined' && document.addEventListener) {
+			document.addEventListener('visibilitychange', function() {
+				if (!document.hidden) { musicVideoWakeEvent('visibility'); }
+			});
+		}
+	} catch (e) {}
+	try {
+		if (typeof window != 'undefined' && window.addEventListener) {
+			window.addEventListener('pageshow', function() { musicVideoWakeEvent('pageshow'); });
+			window.addEventListener('focus', function() { musicVideoWakeEvent('focus'); });
+			window.addEventListener('online', function() { musicVideoWakeEvent('online'); });
+		}
+	} catch (e) {}
+}
+
 // The primary run needs its own watchdog: the overlay is the only clock, so a
 // frozen element stops firing timeupdate. A wall-clock poll notices the quiet
 // clock and reconnects; the chain stops with the run.
@@ -14925,7 +15097,18 @@ function musicVideoMseStallWatch() {
 	m.stall_timer = setTimeout(function() {
 		m.stall_timer = null;
 		if (!m.active) { return; }
-		musicVideoMseStallCheck(Date.now());
+		var now = Date.now();
+		// A jump far past the poll interval is the machine waking or the tab
+		// thawing, not a slow frame. Re-check the engine once and skip the stall
+		// test this tick, so the wake and the watchdog do not both rebuild.
+		if (m.last_tick && now - m.last_tick >= MUSIC_MSE_WAKE_GAP_MS) {
+			m.last_tick = now;
+			musicVideoWakeCheck('clock');
+			musicVideoMseStallWatch();
+			return;
+		}
+		m.last_tick = now;
+		musicVideoMseStallCheck(now);
 		musicVideoMseStallWatch();
 	}, MUSIC_MSE_STALL_POLL_MS);
 	// Node's test harness must not stay alive for a browser timer.
@@ -15399,6 +15582,8 @@ function musicVideoMseStart(resume_at) {
 	musicVideoMseStop();
 	m.active = true;
 	m.reconnect_attempts = 0;
+	m.last_tick = musicVideoWakeNow();
+	m.wake_at = 0;
 	m.file = file;
 	m.mode = mode;
 	m.audio_master = audio_master;
@@ -15416,6 +15601,7 @@ function musicVideoMseStart(resume_at) {
 	musicVideoMseListen();
 	musicVideoMseConnect();
 	musicVideoMseStallWatch();
+	musicVideoWakeWatch();
 }
 
 function musicVideoMseStop() {
@@ -15451,6 +15637,10 @@ function musicVideoMseStop() {
 	m.seek_pending = false;
 	if (m.reconnect_timer) { try { clearTimeout(m.reconnect_timer); } catch (e) {} m.reconnect_timer = null; }
 	if (m.stall_timer != null) { try { clearTimeout(m.stall_timer); } catch (e) {} m.stall_timer = null; }
+	m.last_tick = 0;
+	m.wake_at = 0;
+	m.auto_paused = false;
+	music_video_user_pause_at = 0;
 	m.pruning = false;
 	m.stall_at = 0;
 	m.last_ov = null;
