@@ -1,0 +1,128 @@
+{
+  "version": 1,
+  "notes": "Synthetic Evaluation reports. No house data. One document per scope; 60 queries, four per report, with direct, paraphrase, measure, correlation, typo and prediction shapes.",
+  "reports": [
+    {
+      "id": "coffee",
+      "text": "Coffee: the morning cups climbed\n\nTrends: The last 30 days show 2.1 cups a day against 1.6 for the year; the week is 2.4 cups. The latest logged quantity was 10 oz, and the serving default fills a cup with 10 oz. The habit held across weekends.\n\nCorrelations: Coffee runs beside a later sleep onset; the daily series correlates at r = 0.71 with a one-day lag, and the event scan puts the coffee within 20 minutes of waking. The pair is not a calendar habit.\n\nPredictions: Expect the 7-day pace to stay above 2 cups; a day without coffee should show an earlier sleep onset."
+    },
+    {
+      "id": "sleep",
+      "text": "Sleep: onset moved later and nights shortened\n\nTrends: Median onset moved from 22:40 to 23:25 over the month; median duration fell from 7.4 to 6.6 hours, and the longest night was 8.1 hours. Episodes began later on weekdays than weekends.\n\nCorrelations: The later onset lines up with the coffee pace, with coffee leading by a day. Resting in the afternoon rose on the shortest nights.\n\nPredictions: If the current pace holds, the median night will stay under 7 hours; an earlier coffee cutoff should pull onset back."
+    },
+    {
+      "id": "water",
+      "text": "Water: intake rose but stayed under the daily guide\n\nTrends: 1.8 L a day over the week against 1.4 L for the year; the latest reading was 2.1 L. The daily count is up, but the per-day amount is still below the several-litres guide for an adult.\n\nCorrelations: Hotter days and a higher temperature reading pull water up; the day contrast is stronger than the around contrast.\n\nPredictions: Expect the weekly amount to stay near 2 L; a hot spell should add a glass or two."
+    },
+    {
+      "id": "walk",
+      "text": "Walk: longer walks, slower pace\n\nTrends: Distance rose to 4.8 km a day from 3.6 km for the year, while average speed fell from 4.9 to 4.3 km/h. The longest walk was 9.2 km. Weekend walks are longer.\n\nCorrelations: Walks are more likely on colder mornings; temperature sits lower around the episodes, and the day reading agrees.\n\nPredictions: The next week should keep the longer distance and the slower average, unless the weather turns warm."
+    },
+    {
+      "id": "toothbrushing",
+      "text": "Toothbrushing: a steady twice-daily habit\n\nTrends: The pace held at 1.9 sessions a day across the week, month and year; the weekday and weekend shapes are almost identical. The longest gap was 15 hours.\n\nCorrelations: Nothing stands out; the routine is the calendar, not a finding.\n\nPredictions: Expect the same twice-daily pattern; a missed evening should show a single 24-hour gap."
+    },
+    {
+      "id": "meditation",
+      "text": "Meditation: sessions lengthened and the afternoon rest fell\n\nTrends: Median session length rose from 11 to 17 minutes; sessions per day held at one. The longest session was 25 minutes.\n\nCorrelations: Longer sessions line up with less resting in the afternoon, r = -0.62, and with a slightly earlier sleep onset.\n\nPredictions: If the longer sessions continue, afternoon rest should stay lower; a skipped day should bring the rest back."
+    },
+    {
+      "id": "programming",
+      "text": "Programming: longer late-night sessions\n\nTrends: Daily coding time rose from 1.2 to 2.4 hours; the median session is now 95 minutes, and 60% of sessions begin after 21:00. The week is the busiest window.\n\nCorrelations: Late coding runs beside tetris, lift 3.1, and a later sleep onset; the event scan puts tetris within 25 minutes after the session.\n\nPredictions: Expect the late-night share to stay above half; an earlier stop should pull sleep onset forward."
+    },
+    {
+      "id": "weather",
+      "text": "Weather: warm and humid, with the house more active\n\nTrends: The 30-day temperature averaged 21.4 C against 17.8 C for the year; humidity averaged 68%. The latest reading was 23.1 C. The range is wide but the trend is up.\n\nCorrelations: House activity rises with temperature at r = 0.64 over the last 30 days; the day reading is the honest one because the hour cancels.\n\nPredictions: A warm week should keep house activity above the yearly pace; a cold snap should pull it back."
+    },
+    {
+      "id": "guitar",
+      "text": "Guitar: weekday practice fell, weekends held\n\nTrends: Weekday practice dropped to 12 minutes from 24; weekend practice held at 35 minutes. The month average is 18 minutes, and the last session was 40 minutes.\n\nCorrelations: Guitar sits beside music listening and a later dinner on weekends; the pair is a weekend routine, not a cause.\n\nPredictions: Expect the weekend share to stay high; a weekday session should stay under 20 minutes."
+    },
+    {
+      "id": "dinner",
+      "text": "Dinner: later and larger\n\nTrends: Median dinner moved from 18:20 to 19:05; the quantity per entry rose from 1.0 to 1.3 servings. The last dinner was at 19:40.\n\nCorrelations: Later dinners line up with the markets spend and a later sleep onset; grocery spend leads dinner by a day.\n\nPredictions: Expect dinner to stay after 19:00; a market day should bring a larger entry."
+    },
+    {
+      "id": "wash_hands",
+      "text": "Wash hands: stable, with a cold-season bump\n\nTrends: The pace held at 6.2 times a day; the cold months show 7.1 against 5.8 in the warm months. The habit is steady across weekdays and weekends.\n\nCorrelations: The cold-season bump follows the temperature reading; the day contrast is weak but consistent.\n\nPredictions: Expect the colder weeks to stay above six; a warm week should return to five or six."
+    },
+    {
+      "id": "tv",
+      "text": "TV: more late-night viewing\n\nTrends: Daily viewing rose from 48 to 76 minutes; 55% of sessions start after 22:00. The longest session was 2.4 hours.\n\nCorrelations: Late viewing lines up with a later sleep onset, r = 0.59, and with programming sessions after 21:00.\n\nPredictions: Expect the late share to stay above half; an earlier stop should shorten the next night's onset."
+    },
+    {
+      "id": "markets",
+      "text": "Markets: grocery spend climbed\n\nTrends: The 30-day grocery spend rose from 410 to 485; the per-trip amount is up 12% against the year. The latest trip was 96.\n\nCorrelations: Spend leads dinner quantity by a day and rises with the price index; the pair is not a daily habit.\n\nPredictions: Expect the next trip to stay above 90; a cheaper week should pull the per-trip amount down."
+    },
+    {
+      "id": "resting",
+      "text": "Resting: more daytime rest\n\nTrends: Daytime rest rose from 18 to 34 minutes a day; the median rest is 25 minutes, and the longest was 70 minutes. The rise is strongest on weekdays.\n\nCorrelations: Resting rises when sleep is shortest, r = -0.57, and when meditation sessions are skipped.\n\nPredictions: Expect the next short night to bring a longer rest; a full night should keep rest under 30 minutes."
+    },
+    {
+      "id": "yogurt",
+      "text": "Yogurt: a steady breakfast item\n\nTrends: The pace held at 0.8 servings a day; the week and month are unchanged. The quantity is one serving, and the serving default is 170 g.\n\nCorrelations: Yogurt sits beside breakfast and coffee in the morning window; the pair is a daily routine.\n\nPredictions: Expect the morning serving to continue; a skipped breakfast should remove it."
+    }
+  ],
+  "queries": [
+    { "q": "What changed in my coffee pace?", "target": "coffee", "group": "direct" },
+    { "q": "The morning drink whose daily count climbed above its yearly average", "target": "coffee", "group": "paraphrase" },
+    { "q": "How many cups a day and how does that compare with the usual guide?", "target": "coffee", "group": "measure" },
+    { "q": "Which drink's rise lines up with a later sleep onset?", "target": "coffee", "group": "correlation" },
+    { "q": "Did my sleep onset move later this month?", "target": "sleep", "group": "direct" },
+    { "q": "The night's median length and the longest night", "target": "sleep", "group": "measure" },
+    { "q": "Which night got shorter after the morning coffee?", "target": "sleep", "group": "correlation" },
+    { "q": "What did it predict for the median night if the pace holds?", "target": "sleep", "group": "prediction" },
+    { "q": "How much water am I drinking a day?", "target": "water", "group": "direct" },
+    { "q": "The intake that rose but is still under the several-litres guide", "target": "water", "group": "paraphrase" },
+    { "q": "Which reading climbs on hot days?", "target": "water", "group": "correlation" },
+    { "q": "What should a hot spell add to my daily amount?", "target": "water", "group": "prediction" },
+    { "q": "Are my walks longer and slower?", "target": "walk", "group": "direct" },
+    { "q": "The distance and average speed of the long outdoor movement", "target": "walk", "group": "paraphrase" },
+    { "q": "What weather makes the walk more likely?", "target": "walk", "group": "correlation" },
+    { "q": "What did it predict for distance and speed next week?", "target": "walk", "group": "prediction" },
+    { "q": "Did my tooth brushing habit change?", "target": "toothbrushing", "group": "direct" },
+    { "q": "The steady twice-daily routine that is the calendar, not a finding", "target": "toothbrushing", "group": "paraphrase" },
+    { "q": "How ofen do I brush my teeth?", "target": "toothbrushing", "group": "typo" },
+    { "q": "What would a missed evening look like?", "target": "toothbrushing", "group": "prediction" },
+    { "q": "Are my meditation sessions getting longer?", "target": "meditation", "group": "direct" },
+    { "q": "The quiet sitting whose median length rose to seventeen minutes", "target": "meditation", "group": "paraphrase" },
+    { "q": "Which practice lines up with less afternoon rest?", "target": "meditation", "group": "correlation" },
+    { "q": "What should happen to afternoon rest if the longer sessions continue?", "target": "meditation", "group": "prediction" },
+    { "q": "Is my coding time rising?", "target": "programming", "group": "direct" },
+    { "q": "The late-night work whose sessions now run ninety-five minutes", "target": "programming", "group": "paraphrase" },
+    { "q": "Which game shows up right after a late coding session?", "target": "programming", "group": "correlation" },
+    { "q": "What did it predict for the late-night share?", "target": "programming", "group": "prediction" },
+    { "q": "What is the temperature and humidity doing?", "target": "weather", "group": "direct" },
+    { "q": "The warm, humid reading whose latest value was 23.1", "target": "weather", "group": "measure" },
+    { "q": "Which environmental reading moves with the house's activity?", "target": "weather", "group": "correlation" },
+    { "q": "What should a cold snap do to house activity?", "target": "weather", "group": "prediction" },
+    { "q": "Is my guitar practice falling on weekdays?", "target": "guitar", "group": "direct" },
+    { "q": "The instrument whose weekend sessions held while weekdays fell", "target": "guitar", "group": "paraphrase" },
+    { "q": "Which weekend routine sits beside music listening and a later dinner?", "target": "guitar", "group": "correlation" },
+    { "q": "What did it predict for a weekday session?", "target": "guitar", "group": "prediction" },
+    { "q": "Is dinner getting later and larger?", "target": "dinner", "group": "direct" },
+    { "q": "The evening meal whose median moved to 19:05", "target": "dinner", "group": "paraphrase" },
+    { "q": "Which spend leads the larger dinner by a day?", "target": "dinner", "group": "correlation" },
+    { "q": "What should a market day do to the entry size?", "target": "dinner", "group": "prediction" },
+    { "q": "How often am I washing my hands?", "target": "wash_hands", "group": "direct" },
+    { "q": "The steady habit with a cold-season bump", "target": "wash_hands", "group": "paraphrase" },
+    { "q": "How ofen do I wash my hands in the cold months?", "target": "wash_hands", "group": "typo" },
+    { "q": "What should a warm week do to the pace?", "target": "wash_hands", "group": "prediction" },
+    { "q": "Is my TV viewing getting later?", "target": "tv", "group": "direct" },
+    { "q": "The screen time whose late-night share passed half", "target": "tv", "group": "paraphrase" },
+    { "q": "Which evening screen habit follows a late coding session?", "target": "tv", "group": "correlation" },
+    { "q": "What should an earlier stop do to the next night?", "target": "tv", "group": "prediction" },
+    { "q": "Is grocery spend climbing?", "target": "markets", "group": "direct" },
+    { "q": "The shopping trips whose per-trip amount rose twelve percent", "target": "markets", "group": "paraphrase" },
+    { "q": "Which spend leads dinner quantity by a day?", "target": "markets", "group": "correlation" },
+    { "q": "What should a cheaper week do to the per-trip amount?", "target": "markets", "group": "prediction" },
+    { "q": "Am I resting more during the day?", "target": "resting", "group": "direct" },
+    { "q": "The daytime pause that rose on weekdays", "target": "resting", "group": "paraphrase" },
+    { "q": "Which habit rises when sleep is shortest?", "target": "resting", "group": "correlation" },
+    { "q": "What should a full night do to the rest?", "target": "resting", "group": "prediction" },
+    { "q": "Is my yogurt habit steady?", "target": "yogurt", "group": "direct" },
+    { "q": "The breakfast item that held at 0.8 servings a day", "target": "yogurt", "group": "paraphrase" },
+    { "q": "Which morning routine sits beside breakfast and coffee?", "target": "yogurt", "group": "correlation" },
+    { "q": "What happens to the serving when breakfast is skipped?", "target": "yogurt", "group": "prediction" }
+  ]
+}

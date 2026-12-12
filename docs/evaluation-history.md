@@ -125,14 +125,20 @@ is read-only. It prints each current neighbour and condition with its
 would be pruned. `--help` names the options. Run it on a scope before expecting
 a link to appear; an app that is not on a cadence has no reports to persist.
 
-## Later: embeddings
+## Embeddings
 
 With a sealed history there is finally a corpus. A separate, machine-local
-index (modelled on `CodeIndex`, not the Guide's help index) can embed each
+index (modelled on `CodeIndex`, not the Guide's help index) will embed each
 report's headline and text, reuse a row by `body_hash`, and retrieve a few
 `analogues` for the briefing. The report body stays sealed at rest; the index
-is derived and never syncs. That is a later phase, behind its own setting and
-benchmark.
+is derived and never syncs.
+
+The embedder comparison is `docs/evaluation-index-embedders.md`: 15 synthetic
+reports and exactly 60 queries, scored at top-1/3/5 and MRR. `nomic-embed-text`
+won on top-1 and MRR and is shared with the Guide; the index stays separate.
+The benchmark is `qa/evaluation-index/bench.pl` and the corpus is
+`qa/evaluation-index/fixture.json`. The index itself is still the next phase,
+behind its own setting.
 
 ## Tests
 
