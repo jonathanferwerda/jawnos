@@ -279,6 +279,8 @@ like $migrations, qr/alter table ai_spend add column model/, 'and the model colu
 like $migrations, qr/alter table ai_spend add column role/, 'and the role column';
 like $migrations, qr/idx_ai_spend_minute/, 'and an index on the minute';
 like $migrations, qr/idx_ai_spend_provider/, 'and one on provider and minute';
+like $migrations, qr/idx_ai_spend_run on ai_spend \(run\)/,
+	'and a run index, so a live run reads its own tokens without scanning the ledger';
 like $migrations, qr/drop index if exists idx_ai_spend\b/, 'and drops the old unique hourly index';
 like $migrations, qr/idx_ai_spend_daily_day/, 'and indexes the rollup by day for the year read';
 unlike $migrations, qr/create unique index if not exists idx_ai_spend\b/,

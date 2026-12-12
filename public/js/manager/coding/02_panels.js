@@ -407,10 +407,10 @@ $(document).on('click', '.coding_chat_earlier_button', function () {
 	codingChatEarlier($(this).closest('.coding_chat').attr('mount'));
 });
 
-// One step's reasoning: a closed toggle and the block it opens. Thinking is
-// folded away by default - the log reads as the work, not the model's working -
-// and a step with no reasoning draws nothing. The text is always set with
-// .text(), never .html().
+// One step's reasoning: its own frame, folded away by default - the log reads
+// as the work, not the model's working - and a step with no reasoning draws
+// nothing. Opening the header scrolls the thinking inside the frame rather
+// than growing the whole log. The text is always set with .text(), never .html().
 function codingChatThoughtShow(mount, reasoning, container) {
 	var why = (typeof reasoning === 'string') ? $.trim(reasoning) : '';
 	if (!why) { return; }
@@ -418,14 +418,18 @@ function codingChatThoughtShow(mount, reasoning, container) {
 	if (!log.length) { return; }
 	var target = (container && container.length) ? container : log;
 	var label = codingT('thinking');
-	target.append($('<span class="coding_chat_thought_toggle" role="button" tabindex="0" aria-expanded="false" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.55;margin-left:6px;"></span>')
-		.text('▸ ' + label).data('coding_label', label).attr('data-coding-label', label));
-	target.append($('<div class="coding_chat_thought" style="white-space:pre-wrap;overflow-wrap:break-word;font-size:12px;opacity:.75;max-height:220px;overflow:auto;border-left:2px solid var(--line);padding:2px 6px;margin:3px 0 6px;display:none;"></div>').text(why));
+	var frame = $('<div class="coding_chat_thought_frame" style="margin:5px 0;border:1px solid var(--line);border-radius:7px;background:rgba(0,0,0,.025);padding:4px 8px;"></div>');
+	frame.append($('<div class="coding_chat_thought_head" style="display:flex;align-items:baseline;gap:6px;"></div>')
+		.append($('<span class="coding_chat_thought_toggle" role="button" tabindex="0" aria-expanded="false" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.6;"></span>')
+			.text('▸ ' + label).data('coding_label', label).attr('data-coding-label', label)));
+	frame.append($('<div class="coding_chat_thought" style="display:none;white-space:pre-wrap;overflow-wrap:break-word;font-size:12px;opacity:.8;max-height:260px;overflow:auto;margin:4px 0 0;"></div>').text(why));
+	target.append(frame);
 	if (target === log && typeof codingChatTrim === 'function') { codingChatTrim(mount); }
 }
 
 $(document).on('click', '.coding_chat_thought_toggle', function () {
-	var box = $(this).next('.coding_chat_thought');
+	var frame = $(this).closest('.coding_chat_thought_frame');
+	var box = frame.find('.coding_chat_thought').first();
 	var open = !box.is(':visible');
 	box.toggle(open);
 	$(this).attr('aria-expanded', open ? 'true' : 'false')
@@ -435,11 +439,12 @@ $(document).on('keydown', '.coding_chat_thought_toggle', function (e) {
 	if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $(this).trigger('click'); }
 });
 
-// A delegated step: what the agent handed to a subagent and what came back. The
-// line stays a closed toggle so the chat still reads as one column; opening it
-// shows the child steps, each child's own folded reasoning, and the final answer
-// (or the error). This is the Zed shape: one summary line, everything under it
-// collapsible. Every piece of content is set with .text().
+// A delegated step: what the agent handed to a subagent and what came back. Its
+// own frame, closed until it is clicked so the chat still reads as one column;
+// opening it shows the child steps, each child's own folded reasoning, and the
+// final answer (or the error), scrolling inside the frame. This is the Zed
+// shape: one summary frame, everything under it collapsible. Every piece of
+// content is set with .text().
 function codingChatSubagentShow(mount, sub, container) {
 	var log = codingChatPanel(mount).find('.coding_chat_log');
 	if (!log.length || !sub || typeof sub !== 'object') { return; }
@@ -447,9 +452,11 @@ function codingChatSubagentShow(mount, sub, container) {
 	var task = $.trim(String(sub.task == null ? '' : sub.task));
 	if (task.length > 60) { task = task.slice(0, 60) + '…'; }
 	var label = codingT('subagent') + ': ' + task;
-	var toggle = $('<span class="coding_chat_subagent_toggle" role="button" tabindex="0" aria-expanded="false" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.6;margin-left:6px;"></span>')
-		.text('▸ ' + label).data('coding_label', label).attr('data-coding-label', label);
-	var box = $('<div class="coding_chat_subagent" style="display:none;overflow-wrap:break-word;font-size:12px;opacity:.8;max-height:220px;overflow:auto;border-left:2px solid var(--line);padding:2px 6px;margin:3px 0 6px;"></div>');
+	var frame = $('<div class="coding_chat_subagent_frame" style="margin:5px 0;border:1px solid var(--line);border-radius:7px;background:rgba(0,0,0,.025);padding:4px 8px;"></div>');
+	frame.append($('<div class="coding_chat_subagent_frame_head" style="display:flex;align-items:baseline;gap:6px;"></div>')
+		.append($('<span class="coding_chat_subagent_toggle" role="button" tabindex="0" aria-expanded="false" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.65;"></span>')
+			.text('▸ ' + label).data('coding_label', label).attr('data-coding-label', label)));
+	var box = $('<div class="coding_chat_subagent" style="display:none;overflow-wrap:break-word;font-size:12px;opacity:.85;max-height:300px;overflow:auto;margin:4px 0 0;"></div>');
 	var children = Array.isArray(sub.steps) ? sub.steps : [];
 	children.forEach(function (child) {
 		var a = (child && child.action) || {};
@@ -467,12 +474,14 @@ function codingChatSubagentShow(mount, sub, container) {
 	if (end) {
 		box.append($('<div style="margin:3px 0 0;opacity:.75;font-style:italic;"></div>').text(end));
 	}
-	target.append(toggle).append(box);
+	frame.append(box);
+	target.append(frame);
 	if (target === log && typeof codingChatTrim === 'function') { codingChatTrim(mount); }
 }
 
 $(document).on('click', '.coding_chat_subagent_toggle', function () {
-	var box = $(this).next('.coding_chat_subagent');
+	var frame = $(this).closest('.coding_chat_subagent_frame');
+	var box = frame.find('.coding_chat_subagent').first();
 	var open = !box.is(':visible');
 	box.toggle(open);
 	$(this).attr('aria-expanded', open ? 'true' : 'false')
@@ -557,10 +566,10 @@ codingChatStepsShow = function (mount, steps) {
 		wrap.append($('<div class="coding_chat_step_detail" style="display:none;text-align:left;white-space:pre-wrap;overflow-wrap:break-word;font-family:monospace;font-size:12px;max-height:260px;overflow:auto;background:rgba(0,0,0,.05);border-radius:5px;padding:4px 6px;margin:4px 0 0;"></div>'));
 		group.append(wrap);
 		log.append(group);
-		// reasoning and a delegated card belong to their tool, so they live inside
-		// its frame rather than trailing under it
-		codingChatThoughtShow(mount, s.reasoning, wrap);
-		if (s.subagent && typeof s.subagent === 'object') { codingChatSubagentShow(mount, s.subagent, wrap); }
+		// the turn's thinking and any delegated card are their own frames beside
+		// the tool's, and the group keeps them together through a window trim
+		codingChatThoughtShow(mount, s.reasoning, group);
+		if (s.subagent && typeof s.subagent === 'object') { codingChatSubagentShow(mount, s.subagent, group); }
 		// The foot of the frame, below everything it holds: how long this tool
 		// took. An older run kept no time, and draws no foot rather than a false 0s.
 		var ms = parseInt(s.ms, 10);
@@ -654,18 +663,23 @@ function codingChatLive(mount, current) {
 	if (!block.length) {
 		block = $('<div class="coding_chat_live" style="margin:4px 0 0;"></div>');
 		var label = codingT('thinking');
-		block.append($('<span class="coding_chat_live_reasoning_toggle" role="button" tabindex="0" aria-expanded="false" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.55;display:block;"></span>')
-			.text('▸ ' + label).data('coding_label', label).attr('data-coding-label', label));
-		block.append($('<div class="coding_chat_live_reasoning" style="display:none;white-space:pre-wrap;overflow-wrap:break-word;font-size:12px;opacity:.6;max-height:160px;overflow:auto;border-left:2px solid var(--line);padding:2px 6px;margin:0 0 3px;"></div>'));
+		var whyFrame = $('<div class="coding_chat_live_reasoning_frame" style="margin:0 0 4px;border:1px solid var(--line);border-radius:7px;background:rgba(0,0,0,.025);padding:4px 8px;"></div>');
+		whyFrame.append($('<div class="coding_chat_live_reasoning_head" style="display:flex;align-items:baseline;gap:6px;"></div>')
+			.append($('<span class="coding_chat_live_reasoning_toggle" role="button" tabindex="0" aria-expanded="false" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.6;display:block;"></span>')
+				.text('▸ ' + label).data('coding_label', label).attr('data-coding-label', label)));
+		whyFrame.append($('<div class="coding_chat_live_reasoning" style="display:none;white-space:pre-wrap;overflow-wrap:break-word;font-size:12px;opacity:.75;max-height:260px;overflow:auto;margin:4px 0 0;"></div>'));
+		block.append(whyFrame);
 		block.append($('<div class="coding_chat_live_text" style="white-space:pre-wrap;overflow-wrap:break-word;font-family:monospace;font-size:12px;max-height:120px;overflow:auto;background:rgba(0,0,0,.05);border-radius:5px;padding:3px 6px;"></div>'));
 		log.append(block);
 	}
+	var whyFrameEl = block.find('.coding_chat_live_reasoning_frame').first();
 	var whyToggle = block.find('.coding_chat_live_reasoning_toggle').first();
 	var whyEl = block.find('.coding_chat_live_reasoning').first();
 	var saidEl = block.find('.coding_chat_live_text').first();
 	if (whyEl.text() !== why) { whyEl.text(why); }
 	if (saidEl.text() !== said) { saidEl.text(said); }
 	var whyOpen = !!block.data('coding_live_reasoning_open');
+	whyFrameEl.css('display', why ? '' : 'none');
 	whyToggle.css('display', why ? 'block' : 'none');
 	whyEl.css('display', (why && whyOpen) ? '' : 'none');
 	whyToggle.attr('aria-expanded', (why && whyOpen) ? 'true' : 'false')
@@ -737,10 +751,10 @@ function codingChatSubagents(mount, current) {
 			var kid = (child && typeof child === 'object') ? child : {};
 			var slot = (kid.slot != null) ? String(kid.slot) : String(i);
 			var isOpen = !!open[slot];
-			// One collapsible card per child, the Zed shape: a header that names the
-			// task and its result, and a body that opens onto the live state, the
-			// child's folded reasoning and its one-line steps.
-			var row = $('<div class="coding_chat_subagent_row" style="overflow-wrap:break-word;margin:1px 0;"></div>').attr('data-slot', slot);
+			// One collapsible frame per child, the Zed shape: a header that names
+			// the task and its result, and a body that opens onto the live state, the
+			// child's folded reasoning and its one-line steps, scrolling inside it.
+			var row = $('<div class="coding_chat_subagent_row" style="overflow-wrap:break-word;margin:4px 0;border:1px solid var(--line);border-radius:7px;background:rgba(0,0,0,.025);padding:4px 8px;"></div>').attr('data-slot', slot);
 			var head = $('<div class="coding_chat_subagent_head" role="button" tabindex="0" style="cursor:var(--jawnos-cursor-pointer, pointer);"></div>')
 				.attr('aria-expanded', isOpen ? 'true' : 'false');
 			head.append($('<span class="coding_chat_subagent_chev" style="opacity:.5;"></span>').text(isOpen ? '▾' : '▸'));
@@ -753,7 +767,7 @@ function codingChatSubagents(mount, current) {
 			head.append($('<span class="coding_chat_subagent_said"></span>')
 				.text(saidText)
 				.css('color', (kid.ok === 0 || kid.ok === '0') ? '#c33' : ''));
-			var body = $('<div class="coding_chat_subagent_live coding_chat_subagent_body" style="display:' + (isOpen ? 'block' : 'none') + ';margin:1px 0 2px 10px;"></div>');
+			var body = $('<div class="coding_chat_subagent_live coding_chat_subagent_body" style="display:' + (isOpen ? 'block' : 'none') + ';margin:4px 0 0;max-height:260px;overflow:auto;"></div>');
 			// what a child is doing while it works: its state, latest reasoning and
 			// one-line steps. Every piece is set with .text(), never .html().
 			if (st === 'thinking' || st === 'acting') {

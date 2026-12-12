@@ -112,6 +112,22 @@ like($panels, qr/coding_chat_live_reasoning_toggle/, 'live thinking has its own 
 like($panels, qr/coding_chat_live_reasoning" style="display:none/,
 	'and is closed by default while the answer streams');
 like($panels, qr/coding_live_reasoning_open/, 'opening it is remembered for that turn');
+like($panels, qr/coding_chat_thought_frame/, 'a finished turn\'s thinking is its own frame');
+like($panels, qr/coding_chat_live_reasoning_frame/, 'and live thinking is framed the same way');
+like($panels, qr/class="coding_chat_subagent_frame"[^>]*border:1px solid var\(--line\)/,
+	'a finished subagent is a frame too');
+like($panels, qr/class="coding_chat_subagent_row"[^>]*border:1px solid var\(--line\)/,
+	'each live child subagent is framed');
+like($panels, qr/coding_chat_subagent_body" style="display:[^"]*max-height:260px;overflow:auto/,
+	'and its body scrolls inside the frame');
+like($panels, qr/closest\('\.coding_chat_thought_frame'\)/,
+	'the thinking header finds its own frame');
+like($panels, qr/frame\.find\('\.coding_chat_thought'\)/,
+	'and opens the body inside it');
+like($panels, qr/closest\('\.coding_chat_subagent_frame'\)/,
+	'a subagent header finds its own frame');
+like($panels, qr/frame\.find\('\.coding_chat_subagent'\)/,
+	'and opens its body inside it');
 
 # ---- subagents are Zed-style collapsible cards -----------------------------
 like($panels, qr/coding_chat_subagent_head/, 'a live subagent has a header card');

@@ -529,6 +529,9 @@ sub update_database($data) {
 		'create index if not exists idx_ai_spend_provider on ai_spend (provider, minute)',
 		'create index if not exists idx_ai_spend_app on ai_spend (app, minute)',
 		'create index if not exists idx_ai_spend_role on ai_spend (role, minute)',
+		# A live Coding run reads its own token counts as it goes (the panel's
+		# stats line), so the run index keeps that read off a full ledger scan.
+		'create index if not exists idx_ai_spend_run on ai_spend (run)',
 		# The ledger's day rollup: one row per natural key, so a panel can read a
 		# day's spend without scanning every call. The uuid is derived from that
 		# key (ai_spend_daily_uuid), so a peer's sync updates the row it already

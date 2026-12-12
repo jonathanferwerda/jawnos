@@ -179,6 +179,7 @@ is(subs::access_app_for_path('/manager/wellness'), 'records', 'the Health page i
 is(subs::access_app_for_path('/manager/office'), 'office', 'the Office app is office');
 is(subs::access_app_for_path('/manager/office/file'), 'office', 'an Office file is office');
 is(subs::access_app_for_path('/manager/sco/arm'), 'reception', 'the phone reception is reception');
+is(subs::access_app_for_path('/manager/remote_engine'), 'device', 'the video engine viewer transport is device');
 is(subs::access_app_for_path('/manager/setting_setter'), 'core', 'a settings write is a shared rail');
 is(subs::access_app_for_path('/manager/ws'), 'core', 'the websocket is a shared rail');
 is(subs::access_app_for_path('/manager'), 'core', 'the bare desk is core');
