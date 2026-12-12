@@ -14,6 +14,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use Mojo::JSON qw(decode_json encode_json);
+use Time::Local qw(timegm);
 
 my $root = "$FindBin::Bin/..";
 require "$root/scripts/guide_audit.pl";
@@ -119,12 +120,20 @@ is($rescue->{'by_reason'}{'choice'}, 1, 'counted under the choice reason');
 is($rescue->{'rate'}, 13, 'the rescue rate is a share of all eight turns');
 my $trend = $rescue->{'trend'};
 ok(ref $trend eq 'ARRAY', 'the report carries a rescue trend');
-is(scalar @$trend, 7, 'with one bucket for each day in the window');
+is(scalar @$trend, 8, 'with a bucket for each house day the window touches');
 is($trend->[-1]{'turns'}, 8, 'the newest bucket counts the turns');
 is($trend->[-1]{'rescues'}, 1, 'and the rescue');
 is($trend->[-1]{'rate'}, 13, 'with its rate');
 is($trend->[0]{'label'}, 'May 10', 'the oldest label is on the house clock');
-is($trend->[-1]{'label'}, 'May 16', 'and so is the newest');
+is($trend->[-1]{'label'}, 'May 17', 'and so is the newest');
+is($trend->[0]{'turns'}, 0, 'the partial first day has no rows');
+
+# A spring-forward day is still one bucket, and the next local day follows it.
+my $dst_now = timegm(30, 30, 4, 9, 2, 126) * 1000; # 2026-03-09 04:30 UTC
+my $dst = _guide_audit_rescue_trend([], $dst_now - 2 * 86_400_000, $dst_now, 2, 'America/New_York');
+is(scalar @$dst, 4, 'the trend covers each local day across a DST change');
+is($dst->[2]{'label'}, 'Mar 08', 'the spring-forward day is a bucket');
+is($dst->[3]{'label'}, 'Mar 09', 'and the next local day follows it');
 
 # --------------------------------------------------------------- the text report
 my $text = '';

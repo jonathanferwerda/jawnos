@@ -17,6 +17,7 @@ use strict;
 use warnings;
 use FindBin;
 use POSIX qw(strftime tzset);
+use Time::Local qw(timegm timelocal);
 require Mojo::JSON;
 
 # Short words that carry no topic. Mirrors the stop list in
@@ -66,62 +67,93 @@ sub _guide_audit_pct {
 	return int($part / $whole * 100 + 0.5);
 }
 
-# One bucket's date and label on the house clock, not the worker's. The zone is
-# made current for the call and put back afterwards, so a report can be read in
-# the person's calendar while the audit's own process keeps its zone.
-sub _guide_audit_zone_label {
-	my ($ms, $zone) = @_;
+# Make the house zone current for a block of calculations, and return the
+# coderef that puts the worker's zone back. The zone is the person's calendar,
+# not the box's; the caller adopts it once so every boundary and label uses the
+# same clock.
+sub _guide_audit_zone_adopt {
+	my ($zone) = @_;
 	$zone = 'UTC' unless defined $zone && length $zone;
 	my $had = exists $ENV{'TZ'};
 	my $old = $ENV{'TZ'};
 	$ENV{'TZ'} = $zone;
 	tzset();
-	my @t = localtime(int($ms / 1000));
-	my ($key, $label) = (strftime('%Y-%m-%d', @t), strftime('%b %d', @t));
-	if ($had) { $ENV{'TZ'} = $old } else { delete $ENV{'TZ'} }
-	tzset();
-	return ($key, $label);
+	return sub {
+		if ($had) { $ENV{'TZ'} = $old } else { delete $ENV{'TZ'} }
+		tzset();
+	};
 }
 
-# The choice-rescue rate over the report window, one bucket per day (or week
-# for a monthly or yearly window), oldest first. A bucket is one bar in the Sys
-# card; the newest 31 are kept so a yearly report stays a readable sparkline.
+# A stable count of local calendar days. The local Y/M/D is read off the house
+# clock, then timegm treats that calendar date as UTC so the number steps by one
+# per day regardless of a 23- or 25-hour daylight-saving day.
+sub _guide_audit_local_daynum {
+	my ($ms) = @_;
+	my @lt = localtime(int($ms / 1000));
+	return int(timegm(0, 0, 0, $lt[3], $lt[4], $lt[5]) / 86_400);
+}
+
+# The local midnight that starts a calendar-day number, in epoch milliseconds.
+sub _guide_audit_daynum_start {
+	my ($daynum) = @_;
+	my @u = gmtime($daynum * 86_400);
+	return timelocal(0, 0, 0, $u[3], $u[4], $u[5]) * 1000;
+}
+
+# The choice-rescue rate over the report window, one bucket per house calendar
+# day (or house week for a monthly or yearly window), oldest first. A bucket is
+# one bar in the Sys card; the newest 31 are kept so a yearly report stays a
+# readable sparkline. The first and last day can be partial, because the report
+# window starts and ends at the moment it runs, not at midnight.
 sub _guide_audit_rescue_trend {
 	my ($points, $window_start, $now, $days, $zone) = @_;
 	$points = [] unless ref $points eq 'ARRAY';
 	$days = 7 unless defined $days && $days =~ /^\d+$/ && $days > 0;
-	my $bucket_ms = $days <= 31 ? 86_400_000 : 7 * 86_400_000;
-	my $count = int((($now - $window_start) + $bucket_ms - 1) / $bucket_ms);
-	$count = 1 if $count < 1;
-	if ($count > 31) {
-		$window_start += ($count - 31) * $bucket_ms;
-		$count = 31;
-	}
-	my @buckets;
-	for my $i (0 .. $count - 1) {
-		my $start = $window_start + $i * $bucket_ms;
-		my ($key, $label) = _guide_audit_zone_label($start, $zone);
-		push @buckets, {
-			key     => $key,
-			label   => $label,
-			turns   => 0,
-			rescues => 0,
-		};
-	}
-	foreach my $p (@$points) {
-		next unless ref $p eq 'HASH';
-		my $ts = $p->{'ts'};
-		next unless defined $ts && "$ts" =~ /^\d+$/;
-		my $i = int(($ts - $window_start) / $bucket_ms);
-		$i = $count - 1 if $i >= $count && $ts <= $now;
-		next if $i < 0 || $i >= $count;
-		$buckets[$i]{'turns'}++;
-		$buckets[$i]{'rescues'}++ if $p->{'rescue'};
-	}
-	foreach my $b (@buckets) {
-		$b->{'rate'} = _guide_audit_pct($b->{'rescues'}, $b->{'turns'});
-	}
-	return \@buckets;
+	my $step = $days <= 31 ? 1 : 7;
+	my $restore = _guide_audit_zone_adopt($zone);
+	my $out = eval {
+		my $first = _guide_audit_local_daynum($window_start);
+		my $last  = _guide_audit_local_daynum($now);
+		if ($step == 7) {
+			my @lt = localtime(int($window_start / 1000));
+			$first -= $lt[6];   # Sunday starts the house week
+		}
+		my $count = int(($last - $first) / $step) + 1;
+		$count = 1 if $count < 1;
+		if ($count > 31) {
+			$first += ($count - 31) * $step;
+			$count = 31;
+		}
+		my @buckets;
+		for my $i (0 .. $count - 1) {
+			my $start = _guide_audit_daynum_start($first + $i * $step);
+			my @lt = localtime(int($start / 1000));
+			push @buckets, {
+				key     => strftime('%Y-%m-%d', @lt),
+				label   => strftime('%b %d', @lt),
+				turns   => 0,
+				rescues => 0,
+			};
+		}
+		foreach my $p (@$points) {
+			next unless ref $p eq 'HASH';
+			my $ts = $p->{'ts'};
+			next unless defined $ts && "$ts" =~ /^\d+$/;
+			my $daynum = _guide_audit_local_daynum($ts);
+			my $i = int(($daynum - $first) / $step);
+			next if $i < 0 || $i >= $count;
+			$buckets[$i]{'turns'}++;
+			$buckets[$i]{'rescues'}++ if $p->{'rescue'};
+		}
+		foreach my $b (@buckets) {
+			$b->{'rate'} = _guide_audit_pct($b->{'rescues'}, $b->{'turns'});
+		}
+		\@buckets;
+	};
+	my $error = $@;
+	$restore->() if ref $restore eq 'CODE';
+	die $error if $error;
+	return $out;
 }
 
 # Nearest-rank percentile: ceil(p/100 * n), clamped to the list. A small,
