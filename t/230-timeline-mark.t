@@ -1,8 +1,8 @@
 # tests-for: public/js/manager/timelineprinter.js public/js/manager/taskbar.js
 # covers:    the timeline's occurrence mark is the printer family's mark - the
 #            appointment colour in a disc with an ink edge whose width follows
-#            the Misc Button Border - with a plated icon filling that disc and a
-#            bare glyph fitted inside it.
+#            the Misc Button Border - with the icon's ink scaled to fill that
+#            disc, so no ring of colour is left between the icon and the edge.
 
 use strict;
 use warnings;
@@ -32,18 +32,18 @@ like($src, qr/jawnosTextureFillCircle\(ctx, gx, rowY, dotRadius, colour, darkThe
 like($src, qr/ctx\.strokeStyle = ink;\s*\n\s*ctx\.lineWidth = dotRing;\s*\n\s*ctx\.beginPath\(\);\s*\n\s*ctx\.arc\(gx, rowY, dotRadius/,
 	'with the same ink edge');
 
-# --- a plate fills the disc, a bare glyph fits inside it ---------------------
+# --- the icon fills the disc ------------------------------------------------
 # Icon sets are one of two shapes: every set but outline wraps the glyph in a
 # square plate, and outline draws it bare, while all leave a transparent margin.
-# The printer measures the opaque pixels. A plate is filled to the dot, so its
-# own circle reaches the edge and the clip rounds its square corners away; a
-# bare glyph is fitted, so its furthest point meets the circle and a square
-# lands corner-to-corner instead of being cut.
+# The printer measures the opaque pixels once: the bounds are cropped to, and
+# the longest side is scaled to the dot's own square, so the plate or the bare
+# glyph covers the disc up to the edge and no ring of the appointment colour is
+# left inside it. The clip rounds whatever runs past the circle.
 my ($radius) = $src =~ /var dotRadius = (\d+);/;
 my ($icon)   = $src =~ /var dotIcon = (\d+);/;
 ok(defined $radius && defined $icon, 'the disc and icon box sizes were read');
 cmp_ok($radius, '>=', 19, 'the disc is big enough for a legible icon');
-cmp_ok($icon, '>=', 34, 'the icon is given a large box to fit or fill');
+cmp_ok($icon, '>=', 34, 'the icon is given a large box to fill');
 
 # the edge is the Misc Button Border width, shared with the clothesline and
 # every pressed control; the clip is derived from it so the ink still meets it
@@ -52,23 +52,19 @@ like($src, qr/var dotRing = \(typeof jawnosButtonBorderWidth == 'function'\) \? 
 like($src, qr/var dotIconClip = dotRadius - \(dotRing \/ 2\);/,
 	"the clip is the edge's inner radius at any width");
 
-# the icon's opaque ink is measured once it loads: its bounds, its furthest
-# point from their centre, and how near the ink ends
+# the icon's opaque ink is measured once it loads: its bounds, cropped to
 like($src, qr/icon\.ink = iconInk\(icon\.img\)/, 'the icon is measured for its opaque ink');
 like($src, qr/getImageData\(0, 0, probe, probe\)/, 'the measurement reads the icon\'s pixels');
-like($src, qr/var maxr = 0;.*?var dx = \(rx - cx\) \* kx;.*?if \(dist > maxr\) \{ maxr = dist; \}/s,
-	'it measures the furthest opaque pixel from the ink centre');
-like($src, qr/var inr = probe;.*?if \(r < inr\) \{ inr = r; \}/s,
-	'it measures the nearest edge, the largest opaque circle');
 like($src, qr/ctx\.drawImage\(icon\.img, icon\.ink\.x, icon\.ink\.y, icon\.ink\.w, icon\.ink\.h,/,
 	'the drawn ink is cropped to those bounds');
 
-# the set's shape picks the extent: a plate fills flush to the edge, a bare
-# glyph is fitted half a pixel inside it
-like($src, qr/function iconPlated\(src\).*?m\[1\]\.indexOf\('outline'\) !== 0/s,
-	'a set is read as plated unless it is outline');
-like($src, qr/var plated = iconPlated\(src\);.*?var fit = plated \? roundRadius : roundRadius - 0\.5;.*?var radius = plated \? icon\.ink\.inr : icon\.ink\.maxr;.*?var scale = radius > 0 \? fit \/ radius :/s,
-	'a plate fills flush to the dot and a bare glyph fits inside it');
+# the ink's longest side spans the dot's square, so the icon fills it; the clip
+# rounds whatever runs past the circle, and no per-set fit is left to gap
+like($src, qr/var scale = \(roundRadius \* 2\) \/ Math\.max\(icon\.ink\.w, icon\.ink\.h\);/,
+	'the ink is scaled so its longest side spans the dot');
+like($src, qr/var w = icon\.ink\.w \* scale;/, 'and both sides take that scale');
+unlike($src, qr/iconPlated/, 'no set-specific fit is left, so no set leaves a ring');
+unlike($src, qr/ink\.maxr|ink\.inr/, 'the furthest-point and nearest-edge fits are gone');
 like($src, qr/ctx\.arc\(x \+ \(size \/ 2\), y \+ \(size \/ 2\), roundRadius, 0, \(Math\.PI \* 2\)\);\s*\n\s*ctx\.clip\(\);/,
 	'the ink is clipped to the round radius before it is drawn');
 like($src, qr/ctx\.restore\(\);\s*\n\s*\/\/ the pseudonym's own icon.*?pseudoGenerator\(appts,l\['type'\], x - \(dotIcon \/ 2\).*?dotIconClip\)/s,
