@@ -212,7 +212,8 @@ $topic{'start_menu'} = {
 	};
 $topic{'clothesline'} = {
 		title => 'The clothesline', category => 'features', app => 'clothesline',
-		controls => [ 'Say when this routine hangs, and the Guide will read it', 'Choose the budgets this hang may show', 'Choose whether this hang joins the anticipatory head', 'Choose how often the evaluation agent reviews the shape of the day', 'Let the agent apply its suggestion automatically' ],
+		templates => [ 'templates/apps/clothesline.html.ep', 'templates/apps/clothesline/settings.html.ep', 'public/js/manager/clothesline.js' ],
+		controls => [ 'Say when this routine hangs, and the Guide will read it', 'Choose the budgets this hang may show', 'Choose whether this hang joins the anticipatory head', 'How often the evaluation agent reviews the line and the shape of the day', 'Let the agent apply its suggestion automatically' ],
 		verified => '2026-12-11',
 		summary => 'A rail that leads with the routine\'s next steps, then the rest of the hour.',
 		body => [
