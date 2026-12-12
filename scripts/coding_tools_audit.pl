@@ -21,8 +21,15 @@ use JSON::PP ();
 
 my $days = 7;
 my $json_out = 0;
-for my $arg (@ARGV) {
+while (@ARGV) {
+	my $arg = shift @ARGV;
 	if ($arg =~ /^--days=(\d+)$/) { $days = $1 + 0; }
+	elsif ($arg eq '--days') {
+		my $n = shift @ARGV;
+		die "usage: perl scripts/coding_tools_audit.pl [--days N] [--json]\n"
+			unless defined $n && $n =~ /^\d+$/;
+		$days = $n + 0;
+	}
 	elsif ($arg eq '--json') { $json_out = 1; }
 	elsif ($arg eq '--help' || $arg eq '-h') {
 		print "usage: perl scripts/coding_tools_audit.pl [--days N] [--json]\n";
