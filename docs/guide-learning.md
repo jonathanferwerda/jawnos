@@ -274,8 +274,13 @@ The one GPU experiment worth trying at that point is a **router fine-tune**, not
 a custom LLM: a LoRA adapter on a small open model that answers the single JSON
 action, measured against the perceptron port on the same split.
 `docs/guide-router-lora.md` and `qa/guide_router_lora_bench.py` hold the
-harness; the baseline reproduces the Perl report (77.8% / 0.767 on the fixture),
-and the LoRA numbers are still to be run on a GPU.
+harness; the baseline reproduces the Perl report (77.8% / 0.767 on the fixture).
+
+That experiment has now been run on the laptop's CPU (its Iris Xe iGPU is not a
+PyTorch XPU): a 360M-parameter LoRA ties the perceptron at 77.8% / 0.780 after
+three epochs, at about a second per routing decision versus two milliseconds for
+the whole perceptron run. The fine-tune is **shelved**; the harness stays for a
+future GPU and a larger ledger.
 
 ## Next
 

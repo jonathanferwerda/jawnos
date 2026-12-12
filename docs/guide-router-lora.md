@@ -88,18 +88,34 @@ python3 qa/guide_router_lora_bench.py --ledger /tmp/guide-router.db --lora ...
 `--ledger` with fewer than ten labelled rows refuses to run: the perceptron has
 nothing to learn from, and neither does a fine-tune.
 
-## The numbers on this box
+## The laptop test (December 2026)
 
-Only the baseline has been measured here; there is no GPU and no
-torch/transformers/peft in the tree's Python, so the LoRA path is written and
-`--plan`-able but unrun. The baseline row is:
+The best GPU in the house is the laptop's Intel Iris Xe iGPU. It is not a
+PyTorch XPU: the XPU backend targets Arc-class Intel GPUs, and
+`torch.xpu.is_available()` is false on the laptop. The test therefore ran on
+that machine's CPU (i5-1235U, 12 threads, 15 GB RAM), which is fast enough for
+a bounded run — the iGPU buys nothing here.
 
-| model | accuracy | macro-F1 | coverage |
-|---|---|---|---|
-| perceptron (port) | 77.8% | 0.767 | 100% |
-| majority | 5.6% | — | — |
+Setup: a Python 3.14 venv with `torch 2.15.0+cpu`, `transformers 5.27.1`,
+`peft 0.22.0`, under `~/.cache/guide-router-lora` on the laptop.
+`HuggingFaceTB/SmolLM2-360M-Instruct`, chronological 42/18, batch 1, max length
+256.
 
-Record the LoRA rows here when it is run. Do not compare against the fixture's
+| model | epochs | accuracy | macro-F1 | per-decision latency | wall clock |
+|---|---|---|---|---|---|
+| perceptron (port) | — | 77.8% | 0.767 | 2 ms (train + 18 predictions) | <1 s |
+| LoRA | 1 | 72.2% | 0.797 | — | ~1 min train, 5:46 incl. download |
+| LoRA | 3 | 77.8% | 0.780 | 1,080 ms | 3:39 total (195 s train) |
+
+At three epochs the small model ties the perceptron on accuracy and edges it by
+0.013 macro-F1 over 18 rows, while taking about a thousand times longer for each
+routing decision. It also emitted `shuffle`, an action outside the closed
+vocabulary, which the guard would reject and fall back from.
+
+**Decision: shelve the fine-tune.** A tie on a hand-written fixture is not a
+reason to add a torch sidecar to a self-hosted desktop. Revisit only with a real
+GPU *and* a few thousand real labelled `guide_turn` rows; the harness stays as
+the measurement tool for that day. Do not compare against the fixture's
 optimism: the fixture is hand-written, so a fine-tune that wins on it may still
 lose on real paraphrases.
 
