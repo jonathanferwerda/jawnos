@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5447 - stage: the Remote pill says which road carried a send
 - v0.1.5446 - Configure: show the Guide choice-rescue rate
 - v0.1.5445 - Evaluation: benchmark embedders for report retrieval
 - v0.1.5444 - Desktop: use the page action for renderer recovery

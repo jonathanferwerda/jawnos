@@ -156,6 +156,17 @@ like($js, qr/\bbits:\s*bitsValue\b/, 'the bit count');
 like($js, qr/\brepeats:\s*repeatsValue\b/, 'and the repeat count');
 like($js, qr/stageRemoteWhole/, 'it checks whole numbers before posting');
 
+# The send says which road carried it, and a failure carries the preflight that
+# names the stale LAN address or Bluetooth sighting.
+like($js, qr/function stageRemoteRoadText\s*\(/, 'the note names the road a send took');
+like($js, qr/'Sent over Bluetooth\.'/, 'Bluetooth for the relay road');
+like($js, qr/'Sent over the LAN\.'/, 'the LAN for the HTTP road');
+like($js, qr/function stageRemotePreflightText\s*\(/, 'a failure reads the preflight');
+like($js, qr/preflight\.address_stale/, 'the stored LAN address can be flagged stale');
+like($js, qr/preflight\.sighting_stale/, 'and the Bluetooth sighting too');
+like($js, qr/function stageRemoteFailureText\s*\(/, 'the error and the preflight share one note');
+like($js, qr/response\.via/, 'the success note reads the via field');
+
 # --------------------------------------------------------------- honest errors
 like($js, qr/endpoint\.configured/, 'an unconfigured endpoint is noticed');
 like($js, qr/is not configured/, 'and reported as a named error');

@@ -26,6 +26,7 @@ subs::preload($_) for qw(
 	remote_store_read remote_store_add remote_store_delete
 	remote_learn_start remote_send remote_send_http
 	embedded_operator_door device_command_lock board_host_allowed
+	ble_bridge_capable ble_owns ble_device_specs ble_chip_record ble_presence_window
 );
 
 require 'JawnOS/Routes.pm';
@@ -408,6 +409,38 @@ subtest 'send refuses a missing watch address instead of faking a send' => sub {
 	Manager::action_53111($missing);
 	is($missing->{'json'}{'ok'}, 0, 'a missing remote is refused');
 	like($missing->{'json'}{'error'}, qr/unknown remote/, 'with the store reason');
+};
+
+subtest 'a failed watch send carries the preflight that names the stale road' => sub {
+	local *JawnOS::Stage::Remote::stage_ir_discover = $discover;
+	local *subs::remote_store_read = $store;
+	local *subs::remote_send = sub { return { ok => 1, sent => 0 } };
+
+	my $now = 1_800_000_000_000;
+	local *subs::rightNow = sub { return $now };
+	local *subs::ble_bridge_capable = sub { return 1 };
+	local *subs::ble_owns = sub { return 1 };
+	local *subs::ble_device_specs = sub { return { computer => 'phone@house' } };
+	local *subs::ble_presence_window = sub { return 7_200_000 };
+	local *subs::ble_chip_record = sub {
+		return {
+			id => 'w1', ip => '192.168.1.50', bluetooth => 'AA:BB:CC:DD:EE:FF',
+			ble_seen => $now - 3 * 60 * 60 * 1000,
+		};
+	};
+
+	my $c = FakeStageIrC->new({ endpoint => 'watch:w1', name => 'watch power' });
+	Manager::action_53111($c);
+	is($c->{'json'}{'error'}, 'the watch did not answer', 'the named error still says no answer');
+	my $pf = $c->{'json'}{'preflight'};
+	ok(ref $pf eq 'HASH', 'the failure carries a preflight');
+	is($pf->{'address'}, '192.168.1.9', 'the stored LAN address is reported');
+	is($pf->{'sighting'}{'ip'}, '192.168.1.50', 'the last Bluetooth sighting address');
+	is($pf->{'address_stale'}, 1, 'a sighting on another address marks the stored one stale');
+	is($pf->{'sighting_stale'}, 1, 'a sighting older than the presence window is stale');
+	is($pf->{'bridge_capable'}, 1, 'this machine can drive the bridge');
+	is($pf->{'this_homebase'}, 1, 'and it is the watch homebase');
+	is($pf->{'homebase'}, 'phone@house', 'the operator door names the paired machine');
 };
 
 # --- remote_send_http honours the target's address and port ------------------

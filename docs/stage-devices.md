@@ -346,7 +346,10 @@ be the machine the watch is paired to (its homebase); another machine's bridge
 refuses the envelope. Resolve the named host by calling the Manager resolver,
 never by testing `defined &...`: the manager and domain packages are lazy
 loaders, so those subs stay undefined until something calls them, and a
-`defined &` guard silently skips every relay.
+`defined &` guard silently skips every relay. The Remote pill's send response
+also carries a read-only `preflight` (the stored address, the last Bluetooth
+sighting and its age, the bridge's availability and the named homebase), so a
+failure names the stale road instead of only "the watch did not answer".
 
 The Pico bench is the complement for a code no source carries. A receiver
 endpoint (`irrx` pins from the board's operator door or pins report) starts a

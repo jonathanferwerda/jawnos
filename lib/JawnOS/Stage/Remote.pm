@@ -568,6 +568,49 @@ sub stage_ir_save {
 	};
 }
 
+# The read-only picture behind a watch send: the LAN address the endpoint holds,
+# the last Bluetooth sighting this machine has (with its age), whether this
+# machine can drive the bridge and whether the watch is paired to it, and the
+# machine the operator door names. It writes nothing; it reports the same state
+# the sender reads, so a failure can say which road is stale instead of only
+# "the watch did not answer".
+sub _ir_preflight {
+	my ($endpoint) = @_;
+	return undef unless ref $endpoint eq 'HASH' && ($endpoint->{'source'} // '') eq 'watch';
+	my $edt = _text($endpoint->{'edt'}) || 'watch';
+	my $chip_id = _text($endpoint->{'chip_id'});
+	my $address = _text($endpoint->{'address'});
+	my $out = {
+		'source'         => 'watch',
+		'address'        => $address,
+		'port'           => _number($endpoint->{'port'}),
+		'relay_host'     => _text($endpoint->{'relay_host'}),
+		'bridge_capable' => eval { &subs::ble_bridge_capable() ? 1 : 0 } || 0,
+		'this_homebase'  => eval { &subs::ble_owns($edt, $chip_id) ? 1 : 0 } || 0,
+	};
+	my $specs = eval { &subs::ble_device_specs($edt, $chip_id) };
+	$out->{'homebase'} = _text($specs->{'computer'}) if ref $specs eq 'HASH';
+	my $sighting = eval { &subs::ble_chip_record($chip_id) };
+	if (ref $sighting eq 'HASH' && length _text($sighting->{'id'})) {
+		my $seen = 0 + ($sighting->{'ble_seen'} || $sighting->{'server_time'} || 0);
+		my $now = eval { &subs::rightNow() } || 0;
+		my $ip = _text($sighting->{'ip'});
+		$out->{'sighting'} = {
+			'ip'        => $ip,
+			'mac'       => _text($sighting->{'bluetooth'}),
+			'last_seen' => $seen,
+			'age_ms'    => ($seen && $now && $now >= $seen) ? ($now - $seen) : undef,
+		};
+		$out->{'address_stale'} = (length $ip && length $address && $ip ne $address) ? 1 : 0;
+		my $window = eval { &subs::ble_presence_window() } || 7200000;
+		$out->{'sighting_stale'} = ($seen && $now && ($now - $seen) > $window) ? 1 : 0;
+	}
+	else {
+		$out->{'sighting_missing'} = 1;
+	}
+	return $out;
+}
+
 # POST /manager/stage/ir/send
 sub stage_ir_send {
 	my ($data) = @_;
@@ -575,6 +618,8 @@ sub stage_ir_send {
 	my $id = _text($data->{'endpoint'});
 	my $endpoint = stage_ir_endpoint($id);
 	return _unknown($id) unless $endpoint;
+	my $preflight = _ir_preflight($endpoint);
+	my %preflight = $preflight ? ('preflight' => $preflight) : ();
 
 	my $name = _text($data->{'name'});
 	return {
@@ -582,6 +627,7 @@ sub stage_ir_send {
 		'sent'     => 0,
 		'error'    => 'name required',
 		'endpoint' => $endpoint->{'id'},
+		%preflight,
 	} unless length $name;
 
 	if ($endpoint->{'kind'} ne 'blaster') {
@@ -592,6 +638,7 @@ sub stage_ir_send {
 			'endpoint' => $endpoint->{'id'},
 			'name'     => $name,
 			'pin'      => _number($endpoint->{'pins'}[0]),
+			%preflight,
 		};
 	}
 
@@ -601,7 +648,11 @@ sub stage_ir_send {
 		'name'    => $name,
 	};
 	if ($endpoint->{'source'} eq 'watch') {
-		return _watch_unconfigured($endpoint) unless $endpoint->{'configured'};
+		unless ($endpoint->{'configured'}) {
+			my $unconfigured = _watch_unconfigured($endpoint);
+			$unconfigured->{'preflight'} = $preflight if $preflight;
+			return $unconfigured;
+		}
 		# Dial the watch's own relay, not the board's WebServer: the address and
 		# port ride the endpoint, and remote_send_http honours them. When the watch
 		# is paired to a phone instead, relay_host names the peer whose BLE bridge
@@ -622,6 +673,7 @@ sub stage_ir_send {
 			'error'    => 'the IR sender failed: ' . $error,
 			'endpoint' => $endpoint->{'id'},
 			'name'     => $name,
+			%preflight,
 		};
 	}
 	$reply = {} unless ref $reply eq 'HASH';
@@ -631,6 +683,7 @@ sub stage_ir_send {
 		'endpoint' => $endpoint->{'id'},
 		'name'     => $name,
 		'pin'      => _number($reply->{'pin'}),
+		%preflight,
 	};
 	$result->{'error'} = _text($reply->{'error'})
 		if length _text($reply->{'error'});

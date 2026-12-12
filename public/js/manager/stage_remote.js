@@ -333,26 +333,86 @@ function stageRemoteNotice(text) {
 
 // ------------------------------------------------------------------ writing
 
+// Which road carried a send: the returned `via` names the watch's LAN relay,
+// the board's socket, or the Bluetooth bridge. The note says it, so a person
+// knows whether the watch was reached over WiFi or over the bridge.
+function stageRemoteRoadText(via) {
+	if (via === 'relay') { return stageRemoteT('Sent over Bluetooth.'); }
+	if (via === 'http') { return stageRemoteT('Sent over the LAN.'); }
+	if (via === 'board') { return stageRemoteT('Sent over the board.'); }
+	return stageRemoteT('Done.');
+}
+
+// A sighting's age in the words a person reads, not a millisecond count.
+function stageRemoteAgeText(ms) {
+	if (ms === null || ms === undefined) { return stageRemoteT('at an unknown time'); }
+	var mins = Math.max(0, Math.round(ms / 60000));
+	if (mins < 1) { return stageRemoteT('just now'); }
+	if (mins < 60) { return mins + ' ' + stageRemoteT('min ago'); }
+	var hours = Math.round(mins / 60);
+	if (hours < 48) { return hours + ' ' + stageRemoteT('h ago'); }
+	return Math.round(hours / 24) + ' ' + stageRemoteT('d ago');
+}
+
+// The read-only preflight the send route returns for a watch: the stored LAN
+// address, the last Bluetooth sighting and its age, whether this machine can
+// use the bridge, and which machine the watch is paired to. A failure shows it
+// beside the named error, so a stale LAN address or an old sighting is visible.
+function stageRemotePreflightText(preflight) {
+	if (!preflight || preflight.source !== 'watch') { return ''; }
+	var parts = [];
+	if (preflight.address) {
+		parts.push(stageRemoteT('LAN address') + ' ' + preflight.address
+			+ (preflight.address_stale ? ' ' + stageRemoteT('(stale)') : ''));
+	}
+	var sighting = preflight.sighting || null;
+	if (sighting && sighting.ip) {
+		parts.push(stageRemoteT('Bluetooth sighting') + ' ' + stageRemoteAgeText(sighting.age_ms)
+			+ ' ' + stageRemoteT('at') + ' ' + sighting.ip
+			+ (preflight.sighting_stale ? ' ' + stageRemoteT('(stale)') : ''));
+	}
+	else if (sighting) {
+		parts.push(stageRemoteT('Bluetooth sighting') + ' ' + stageRemoteAgeText(sighting.age_ms)
+			+ (preflight.sighting_stale ? ' ' + stageRemoteT('(stale)') : ''));
+	}
+	else {
+		parts.push(stageRemoteT('no Bluetooth sighting on this machine'));
+	}
+	parts.push(preflight.bridge_capable
+		? stageRemoteT('Bluetooth is available here')
+		: stageRemoteT('Bluetooth is not available here'));
+	if (preflight.homebase) {
+		parts.push(stageRemoteT('paired to') + ' ' + preflight.homebase
+			+ (preflight.this_homebase ? ' ' + stageRemoteT('(this machine)') : ''));
+	}
+	return parts.join(' · ');
+}
+
+function stageRemoteFailureText(response) {
+	var text = (response && response.error) || stageRemoteT('That did not take.');
+	var detail = stageRemotePreflightText(response && response.preflight);
+	return detail ? text + ' ' + detail : text;
+}
+
 function stageRemotePost(url, data, onOk) {
 	var w = stageWindowBind();
 	$.ajax({ url: url, type: 'POST', dataType: 'json', data: data })
 		.done(function (response) {
 			stageWindowBind(w);
 			if (!response || !response.ok || (response.error && response.sent === 0)) {
-				stageRemoteError((response && response.error)
-					|| stageRemoteT('That did not take.'));
+				stageRemoteError(stageRemoteFailureText(response));
 				return;
 			}
 			if (onOk) { onOk(response); }
-			stageRemoteNotice((response && response.speech) || stageRemoteT('Done.'));
+			stageRemoteNotice((response && response.speech) || stageRemoteRoadText(response && response.via));
 		})
 		.fail(function (xhr) {
 			stageWindowBind(w);
-			var message = '';
-			if (xhr && xhr.responseJSON && xhr.responseJSON.error) {
-				message = xhr.responseJSON.error;
-			}
-			stageRemoteError(message || stageRemoteT('The request failed.'));
+			var body = (xhr && xhr.responseJSON) || {};
+			stageRemoteError(stageRemoteFailureText({
+				error: body.error || stageRemoteT('The request failed.'),
+				preflight: body.preflight,
+			}));
 		});
 }
 
