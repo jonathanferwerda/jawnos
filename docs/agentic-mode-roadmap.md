@@ -304,9 +304,34 @@ fixed the consumer, not the corpus:
   still trimmed.
 
 Still open: a windowed split for functions longer than one chunk (they are
-currently truncated at 1,600 chars); a fresh A/B with the new settings; and
-choosing the shipped embedder (granite won the first bake-off, but the query
-model is still a follow-up). Phase 6 stays `[ ]`.
+currently truncated at 1,600 chars), and choosing the shipped embedder (granite
+won the first bake-off; the A/B verdict is below). Phase 6 stays `[ ]`.
+
+**A/B verdict (2026-12-12).** Four post-fix rounds plus the four original pairs
+(31 runs). The original "semantic is 2x worse" was one pair, not the feature:
+three of four original pairs were cheaper with semantic (ab 8.5M→4.3M, ab2
+3.5M→0.2M, ab3 0.90M→0.59M); only ab5, the first pair with the automatic
+block, regressed (756k→2.13M, 33→79 calls). The tool itself never caused it.
+
+After the fixes and the prompt rewrite ("my first move is semantic, not grep"),
+the 5-trial rounds give:
+
+| arm | tokens | calls | wall | greps | semantic/run | failures |
+|---|---|---|---|---|---|---|
+| tool | 406–437k | 25 | 30–57s | 3.8–4.2 | 1.2 | 0 |
+| block | 375–425k | 22–23 | 33–41s | 3.6–5.2 | 0 | 0 |
+| off | 400–459k | 26 | 38–41s | 7.2–8.4 | 0 | 0 in r2/r3 (a give-up in r0, an error in r1) |
+| both | 744k | 33 | 40s | 5.6 | 0.8 | 0, but 2 of 5 runs at 55–56 calls / 1.2–1.6M |
+
+The embedding model is **not a token or time saver**: tool and block sit at
+parity with off, and cloud latency moves the round-to-round winner. Its durable
+effect is **search behaviour and reliability** — about half the greps of off and
+no hard failures in the post-fix rounds. The block delivers that without asking
+the model to choose; the tool is cheaper on prompt tokens and, after the rewrite,
+fires every run. Both together is not additive (the model keeps confirming and
+over-patches), so it stays off. Ship **tool on, block off**; **block only** is the
+close, stable alternative. Phase 6 stays `[ ]` for the windowed split and the
+embedder choice.
 
 
 **Open questions.**
@@ -511,3 +536,11 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   is left alone. The Guide index now also rebuilds on the next tick when its
   help catalogue hash is stale (a help-topic change), behind the 5-minute
   failure backoff. Phase 6 stays `[ ]`.
+
+- 2026-12-12 — Phase 6 A/B verdict (worktree `agent/code-index-verdict`). Four
+  post-fix rounds plus the four original pairs. The original 2x was the pre-fix
+  block (ab5); the tool was cheaper in 3 of 4 original pairs. Post-fix tool
+  406–437k, block 375–425k, off 400–459k, both 744k with a runaway tail. The
+  embedding model is a search-behaviour/reliability win (half the greps, no
+  failures), not a token/time saving. Ship tool on, block off; block only is the
+  fallback; never both. Phase 6 stays `[ ]`.

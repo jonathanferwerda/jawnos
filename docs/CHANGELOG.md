@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5481 - roadmap: record the Phase 6 A/B verdict
 - v0.1.5480 - Theme: repaint the room without re-fetching every icon
 - v0.1.5479 - Clothesline: hold a bedtime step until the Night begins
 - v0.1.5478 - Fit the rest of the wardrobe to the J, and test every torso garment
