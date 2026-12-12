@@ -3,11 +3,12 @@
 #           page in Chromium, which is the engine with WebRTC, the ticket cookie
 #           kept on disk, microphone/camera grants, the house's own certificate
 #           accepted, the page bridge, supervision, the control panel's look and
-#           tray, the GPU flags that keep the embedded card in use, a video's
-#           fullscreen, and the opt-in native video child: its env-gated
-#           capability, the allowlisted video_embed request, the /play and
-#           geometry validation, and the same-profile child. The GTK dashboard
-#           and WebKitGTK view are deleted, not just unreachable.
+#           tray, the GPU flags that keep the embedded card in use, a reload when
+#           a renderer is killed or traps, a video's fullscreen, and the opt-in
+#           native video child: its env-gated capability, the allowlisted
+#           video_embed request, the /play and geometry validation, and the
+#           same-profile child. The GTK dashboard and WebKitGTK view are
+#           deleted, not just unreachable.
 
 use strict;
 use warnings;
@@ -369,6 +370,20 @@ like($qt, qr/def _launch_browse/, 'an outside link starts Browse');
 like($qt, qr/bridge\.browse_launcher\(\)/, 'through the shared launcher');
 like($qt, qr/_launch_browse\(\n\s+url, manager_base,/, 'the bridge action uses it too');
 like($qt, qr/"--mode", mode/, 'with the same argv as before');
+
+# A renderer is a separate Chromium process: earlyoom can SIGTERM it under
+# memory pressure and Blink can trap it (int3/SIGTRAP), while this process and
+# the window survive. The page must ask for a new renderer instead of keeping
+# its black ground, and a page that kills every renderer must not reload in a
+# tight loop.
+like($qt, qr/renderProcessTerminated/, 'a terminated renderer is noticed');
+like($qt, qr/def _renderer_terminated/, 'and handled on the page');
+like($qt, qr/RENDER_RESTART_MAX[\s\S]{0,120}RENDER_RESTART_BACKOFF_MS/,
+	'with a capped restart budget');
+like($qt, qr/QTimer\.singleShot\(delay, self\._reload_after_termination\)/,
+	'which reloads after a pause');
+like($qt, qr/NormalTerminationStatus/, 'a deliberate page close is not a crash');
+like($qt, qr/closing\.get\("now"\)/, 'and teardown does not schedule a reload');
 
 # The classifier, without Qt: same-origin (loopback and a known house host) is
 # the Manager, any other http(s) is Browse, a known scheme is the desktop, and

@@ -420,6 +420,12 @@ Chromium throttle the hidden view, spending less of the battery; the page's own
 visibility handling (`public/js/manager/websocket.js`) rebuilds the socket and
 re-syncs when the window comes back. The default is unchanged.
 
+A renderer is a separate Chromium process: under memory pressure earlyoom can
+`SIGTERM` it, and Blink can trap it with `int3` (SIGTRAP). The window and the
+shell survive a dead renderer, so the page is reloaded after a short pause (with
+a slower retry when the page kills several renderers in a row) instead of
+leaving the black ground it was painted with.
+
 It uses the same stored ticket as always: loading the ticket URL
 mints the session cookie, and the shell then loads the Manager on that host.
 The profile (`~/.config/jawnos/qt-webengine`) keeps the cookie across launches.

@@ -75,6 +75,16 @@ EXTERNAL_SCHEMES = frozenset({
 # The shell's own origin: the Manager may always open a window on loopback.
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
+# A renderer is a separate Chromium process. earlyoom can SIGTERM it under
+# memory pressure and a Blink CHECK can trap it (int3/SIGTRAP); the browser
+# process and the window survive, but the view keeps its black ground until
+# the page is reloaded. Reload after a short pause; if the page kills several
+# renderers in a row, back off so a deterministic crash is not a tight loop.
+RENDER_RESTART_DELAY_MS = 1500
+RENDER_RESTART_WINDOW_S = 120
+RENDER_RESTART_MAX = 3
+RENDER_RESTART_BACKOFF_MS = 15000
+
 
 def classify_new_window(url, manager_host="", allowed_hosts=()):
     """Where a ``window.open``/``target=_blank`` URL belongs.
@@ -1505,6 +1515,9 @@ def main(argv=None):
     # registers a teardown here so the child is forgotten before the profile is
     # released (a QWebEnginePage must not outlive its QWebEngineProfile).
     video_embeds = {"teardowns": []}
+    # Set just before the shell tears its pages down. A renderer that exits
+    # during the sweep must not schedule a reload against a page being deleted.
+    closing = {"now": False}
 
     class JawnView(QWebEngineView):
         """The view, and the window state also kept in desktop.json."""
@@ -1602,6 +1615,13 @@ def main(argv=None):
                     self._signal_ok = True
                 except Exception:
                     self._signal_ok = False
+            self._renderer_deaths = []
+            if hasattr(self, "renderProcessTerminated"):
+                try:
+                    self.renderProcessTerminated.connect(
+                        self._renderer_terminated)
+                except Exception:
+                    pass
 
         def _requested_window(self, request):
             try:
@@ -1612,6 +1632,51 @@ def main(argv=None):
                 self._on_new_window(url)
             except Exception:
                 pass
+
+        def _renderer_terminated(self, status, exit_code):
+            """Reload after the page's renderer is killed or traps.
+
+            The renderer is its own Chromium process: earlyoom can SIGTERM it
+            under memory pressure and a Blink CHECK can trap it (int3/SIGTRAP).
+            The page and this process survive, but the view keeps its black
+            ground until a navigation asks for a new renderer (2026-12-11).
+            A page that kills every renderer must not reload in a tight loop,
+            so more than RENDER_RESTART_MAX deaths inside
+            RENDER_RESTART_WINDOW_S back off to RENDER_RESTART_BACKOFF_MS.
+            """
+            if closing.get("now"):
+                return
+            try:
+                if (status == QWebEnginePage.RenderProcessTerminationStatus
+                        .NormalTerminationStatus):
+                    return
+            except Exception:
+                pass
+            now = time.monotonic()
+            self._renderer_deaths = [
+                at for at in self._renderer_deaths
+                if now - at < RENDER_RESTART_WINDOW_S]
+            self._renderer_deaths.append(now)
+            delay = RENDER_RESTART_DELAY_MS
+            if len(self._renderer_deaths) > RENDER_RESTART_MAX:
+                delay = RENDER_RESTART_BACKOFF_MS
+            try:
+                sys.stderr.write(
+                    "jawnos-qt: renderer terminated (status=%s, exit=%s); "
+                    "reloading in %d ms\n" % (status, exit_code, delay))
+            except Exception:
+                pass
+            QTimer.singleShot(delay, self._reload_after_termination)
+
+        def _reload_after_termination(self):
+            if closing.get("now"):
+                return
+            try:
+                self.reload()
+            except Exception as exc:  # the page went between signal and timer
+                sys.stderr.write(
+                    "jawnos-qt: reload after renderer termination failed: %s\n"
+                    % exc)
 
         def createWindow(self, window_type):
             # Old bindings only: the engine loads the URL into the page this
@@ -2923,6 +2988,7 @@ def main(argv=None):
             pass
 
     code = app.exec()
+    closing["now"] = True
     _close_shell_pages()
     return code
 
