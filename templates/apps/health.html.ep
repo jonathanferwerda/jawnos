@@ -171,32 +171,76 @@
 	color: inherit;
 	cursor: var(--jawnos-cursor-pointer, pointer);
 }
-/* The scene is a mood, not a picture per feeling: a gradient and drifting
-   motes that interpolate between a bright day and a dark wood. */
+/* The body's weather: the newest feeling picks a place from
+   health_environments.js, and healthSceneApply in health.js paints its palette,
+   edge props, orb and (in a house or a cave) window and lamp. With no feeling
+   in the last two days no palette is set, so the plain calm gradient below is
+   the blank slate the stage had before places existed. */
 #health .health_scene {
 	position: absolute;
 	inset: 0;
-	background: linear-gradient(170deg, #cfe9d4 0%, #e8f2d6 55%, #d6e6c4 100%);
-	transition: background 900ms ease;
 	z-index: 0;
+	overflow: hidden;
+	background: linear-gradient(170deg, var(--env-sky, #cfe9d4) 0%, var(--env-sky2, #e8f2d6) 58%, var(--env-ground, #d6e6c4) 58%, var(--env-ground2, #b8d3a8) 100%);
+	transition: background 900ms ease;
 }
+#health .health_scene[data-kind="house"] {
+	background:
+		repeating-linear-gradient(90deg, rgba(255,255,255,0.10) 0 26px, rgba(0,0,0,0.035) 26px 52px),
+		linear-gradient(170deg, var(--env-sky, #d9cdb6) 0%, var(--env-sky2, #d9cdb6) 58%, var(--env-ground, #9c6d3f) 58%, var(--env-ground2, #6d4728) 100%);
+}
+#health .health_scene[data-kind="cave"] {
+	background: radial-gradient(ellipse at 50% 30%, var(--env-sky2, #3d2f40) 0%, var(--env-sky, #2b2232) 62%, var(--env-ground, #241c2a) 100%);
+}
+#health .health_scene[data-kind="underwater"] {
+	background: linear-gradient(180deg, var(--env-sky, #1293b8) 0%, var(--env-sky2, #0a5d7d) 62%, var(--env-ground, #1c7d72) 62%, var(--env-ground2, #083642) 100%);
+}
+#health .health_scene [hidden] { display: none; }
 #health .health_scene::before,
 #health .health_scene::after {
 	content: "";
 	position: absolute;
 	width: 12px; height: 12px;
 	border-radius: 50%;
-	background: rgba(255,255,255,0.75);
+	background: var(--env-accent, rgba(255,255,255,0.75));
+	opacity: 0.7;
 	animation: healthFloat 11s ease-in-out infinite;
 }
 #health .health_scene::before { left: 14%; top: 30%; }
 #health .health_scene::after { left: 72%; top: 58%; animation-delay: -4s; width: 8px; height: 8px; }
-#health .health_scene[data-mood="joy"] { background: linear-gradient(170deg, #d8f0e0 0%, #fbf7c8 55%, #d8ecc8 100%); }
-#health .health_scene[data-mood="low"] { background: linear-gradient(170deg, #22302c 0%, #313a44 55%, #1c2328 100%); }
-#health .health_scene[data-mood="anxious"] { background: linear-gradient(170deg, #5a4b6b 0%, #7a6b8d 55%, #454059 100%); }
-#health .health_scene[data-mood="unwell"] { background: linear-gradient(170deg, #d9d2c4 0%, #c9c0ae 55%, #b8b0a0 100%); }
-#health .health_scene[data-mood="low"]::before,
-#health .health_scene[data-mood="low"]::after { background: rgba(190,220,255,0.35); }
+#health .health_scene[data-particles="none"]::before,
+#health .health_scene[data-particles="none"]::after { display: none; }
+#health .health_scene_orb {
+	position: absolute; right: 10%; top: 9%;
+	width: 46px; height: 46px; border-radius: 50%;
+	background: radial-gradient(circle, var(--env-accent, #ffe86b) 0%, rgba(255,232,107,0.18) 55%, rgba(255,232,107,0) 72%);
+}
+#health .health_scene_window {
+	position: absolute; left: 8%; top: 10%;
+	width: 24%; height: 30%;
+	background: linear-gradient(#122245, #35558a);
+	border: 4px solid rgba(255,255,255,0.8);
+	box-sizing: border-box; border-radius: 3px;
+}
+#health .health_scene_window::before {
+	content: ""; position: absolute; right: 16%; top: 14%;
+	width: 12px; height: 12px; border-radius: 50%;
+	background: var(--env-accent, #ffe9a6);
+}
+#health .health_scene_lamp {
+	position: absolute; right: 10%; top: 10%;
+	width: 14%; aspect-ratio: 1; border-radius: 50%;
+	background: radial-gradient(circle, var(--env-accent, #ffe9a6) 0%, transparent 70%);
+	opacity: 0.85;
+}
+#health .health_scene_prop { position: absolute; width: 48px; height: 48px; object-fit: contain; opacity: 0.92; }
+#health .health_scene_prop_left { left: 6%; bottom: 9%; }
+#health .health_scene_prop_right { right: 6%; bottom: 9%; }
+#health .health_scene_rug {
+	position: absolute; left: 50%; bottom: 3%; transform: translateX(-50%);
+	width: 58%; height: 11%; border-radius: 50%;
+	background: var(--env-accent, rgba(150,70,60,0.5)); opacity: 0.35;
+}
 #health #health_body {
 	position: relative;
 	z-index: 1;
@@ -318,6 +362,8 @@
 #health .health_place { font: inherit; font-size: 12px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line, rgba(0,0,0,0.3)); background: var(--panel-2); color: inherit; cursor: var(--jawnos-cursor-pointer, pointer); }
 #health .health_place_on { background: #2b6; color: #08110a; border-color: #1d5c46; }
 #health .health_dot { width: 10px; height: 10px; border-radius: 50%; flex: 0 0 auto; }
+#health .health_dot.health_feel_positive { background: #2b6; }
+#health .health_dot.health_feel_negative { background: #7a4bd0; }
 #health .health_time { opacity: 0.7; font-size: 12px; }
 #health .health_actions { display: flex; gap: 8px; margin-top: 8px; }
 #health .health_action {
@@ -399,12 +445,19 @@
 			<option value="<%= $s->{'app'} %>"<%= ($s->{'app'} eq ($subject || '')) ? ' selected' : '' %>><%= $s->{'me'} ? &subs::ui('Me') . ' - ' . $s->{'name'} : $s->{'name'} %></option>
 <% } %>
 		</select>
-		<input id="health_feel_text" class="health_input health_feel_input" type="text" placeholder="<%= &subs::ui('tired, anxious, sore back...') %>">
+		<input id="health_feel_text" class="health_input health_feel_input" type="text" placeholder="<%= &subs::ui('excited, discouraged, sore back, headache went away...') %>">
 		<button type="button" id="health_feel_save" class="health_action"><%= &subs::ui('Record') %></button>
 	</div>
 	<div class="health_note" id="health_feel_note" role="status" aria-live="polite"></div>
 	<div class="health_stage">
-		<div class="health_scene" data-mood="calm"></div>
+		<div class="health_scene" data-mood="calm">
+			<div class="health_scene_window" hidden></div>
+			<div class="health_scene_lamp" hidden></div>
+			<div class="health_scene_orb" hidden></div>
+			<img class="health_scene_prop health_scene_prop_left" alt="" hidden>
+			<img class="health_scene_prop health_scene_prop_right" alt="" hidden>
+			<div class="health_scene_rug" hidden></div>
+		</div>
 		<svg id="health_body" viewBox="0 0 220 460" preserveAspectRatio="xMidYMid meet" aria-label="<%= &subs::ui('Body') %>"></svg>
 		<button type="button" id="health_zoom_back" class="health_chip health_zoom_back" hidden><%= &subs::ui('Zoom out') %></button>
 		<div id="health_guide_room" class="health_guide_room" data-kind="house" hidden>
@@ -428,6 +481,8 @@
 		<div class="health_zone_hint" id="health_zone_hint"></div>
 	</div>
 	<div id="health_now" class="health_panel">
+		<div class="health_note"><%= &subs::ui('Feeling now') %></div>
+		<div id="health_now_feelings" class="health_list"></div>
 		<div class="health_note"><%= &subs::ui('What you are feeling now.') %></div>
 		<div id="health_now_list" class="health_list"></div>
 		<div class="health_note"><%= &subs::ui('Wearing now') %></div>

@@ -31,6 +31,27 @@ notice the day before the person has to say it. Two halves matter and are differ
   share. It files a `pos=feel` appointment with `measures {intensity, polarity}`, a `subtype`,
   a `source`, the subject person, and — when a body kind and zone are named — a body-map
   experience, the way Weather writes a reading and a station appointment.
+- A description that says an ailment has eased ("my headache went away", "my back feels a
+  lot better") is read before the model: `_health_feel_resolve` in the controller removes the
+  matching body-map experiences, stops their sessions, and writes the improvement as a gentle
+  `better` feel row. The common phrase works even when the model names nothing, and it is the
+  end of a record rather than a second ailment. The parse prompt names the allowed zones and
+  kinds, and maps everyday words onto them (knuckles to the hand, blurred vision to the eye,
+  back to upper/lower back, left/right picking the side).
+
+**The body's weather.** `public/js/manager/health_environments.js` gives the Health stage the
+same kind of place the Guide's characters stand in: a painter family (`outdoors`, `house`,
+`cave`, `underwater`), a palette, particles, an orb, and pictures from the house's own folders.
+The newest feeling (or body-map entry) chooses one of eight weathers — bright, low, anxious,
+angry, tired, unwell, tender, calm — through a word list that covers the emotional vocabulary
+(excited, discouraged, giddy, nervous, ecstatic, horny, overwhelmed with happiness) and a
+valence/intensity fallback for an unknown word. `healthSceneApply` paints the palette as CSS
+variables, stands the place's first pictures at the stage edges, and shows a window in a house
+and a lamp in a house or a cave. A record older than two days leaves the scene blank, the plain gradient
+Health had before places existed, so the weather is never last week's. The Now pill also lists
+the newest feelings of the same two days, which is what makes an emotional feeling visible when
+it has no body zone. `t/1242-health-feelings.t` pins the data, the word map, the staleness
+rule and the wiring.
 
 **Voice recording on an unlocked house.**
 - A single house-padlock gate at `voice_ingest` refuses a watch/deck clip before whisper when

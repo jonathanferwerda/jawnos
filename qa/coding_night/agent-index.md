@@ -32,7 +32,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - gallery (topic gallery): 2 file(s), 8 route(s)
 - games (topic games): 4 file(s), 18 route(s)
 - handbook (topic handbook): 2 file(s), 9 route(s)
-- health (topic health): 15 file(s), 2 route(s)
+- health (topic health): 16 file(s), 2 route(s)
 - help (topic help_app): 8 file(s), 54 route(s)
 - house (topic house): 0 file(s), 3 route(s)
 - ide (topic ide): 10 file(s), 10 route(s)

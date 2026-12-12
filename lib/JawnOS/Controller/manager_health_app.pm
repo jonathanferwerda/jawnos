@@ -1212,6 +1212,16 @@ sub action_92331 {
 		my $notes = _health_feel_merge($context, $text);
 		my $structured = length($c->param('subtype') // '') || length($c->param('intensity') // '')
 			|| length($c->param('polarity') // '') || length($c->param('kind') // '');
+		# A description that says an ailment has eased is the end of a record,
+		# not a new feeling. The deterministic read runs before the model, so the
+		# common phrase works even when the model names nothing.
+		if (!$structured) {
+			my $resolved = _health_feel_resolve($c, $notes, $c->param('person'), $c->param('source'));
+			if (ref $resolved eq 'HASH' && $resolved->{'ok'}) {
+				$c->render(json => $resolved);
+				return;
+			}
+		}
 		# A free description ("tired and a bit anxious") is split into the feelings
 		# it names; a short single feeling, or one that already carries structure,
 		# is written as it was posted. A follow-up is always read with the model,
@@ -2152,17 +2162,23 @@ sub _health_feel_parse {
 	$text = _health_text($text, 500);
 	$context = _health_text($context, 500);
 	return [] unless length $text || length $context;
+	my $zones = join(', ', sort keys %{ subs::health_zone_names() });
+	my $kinds = join(', ', sort keys %{ subs::health_kind_names() });
 	my $system = 'You read one description of how a person feels and split it into separate feelings. '
 		. 'Reply with exactly one JSON object and nothing else. '
 		. 'When the words name one or more feelings, reply '
 		. '{"feelings":[{"feeling":"a short snake_case name",'
 		. '"subtype":"physical|emotional|psychological","intensity":0-100,"polarity":0-100,'
-		. '"kind":"pain|headache|sore_throat|cold|flu|fever|swelling|numbness|stiffness|fatigue|anxiety|low_mood|joy or empty",'
-		. '"zone":"a body zone or empty"}]}. '
+		. '"kind":"' . $kinds . ' or empty",'
+		. '"zone":"' . $zones . ' or empty"}]}. '
 		. 'When the words cannot name a feeling - or they clearly point at a body part but do not name which part - '
 		. 'reply {"ask":"one short question","feelings":[]} and nothing else. '
 		. 'intensity is how strong; polarity is how pleasant (0 unpleasant, 100 pleasant). '
-		. 'Use one entry per distinct feeling. Never invent a feeling the words do not support.';
+		. 'Use one entry per distinct feeling. Never invent a feeling the words do not support. '
+		. 'Everyday words map onto the zone list: knuckles and fingers to hand_left or hand_right, '
+		. 'blurred or blurry vision to eye_left or eye_right, back to upper_back or lower_back, '
+		. 'belly to abdomen, and a side word (left, right) picks the matching side. '
+		. 'Emotional states (excited, discouraged, giddy, nervous, ecstatic, horny) use an emotional subtype and no kind or zone.';
 	my $user = '';
 	$user .= 'EARLIER: ' . $context . "\n\n" if length $context;
 	$user .= 'USER: ' . $text . "\n\nReply with the JSON object.";
@@ -2177,6 +2193,152 @@ sub _health_feel_parse {
 	my $ask = _health_text((ref $raw eq 'HASH' ? $raw->{'ask'} : ''), 160);
 	return { ask => $ask } if length $ask;
 	return $clean;
+}
+
+# ---- a resolution ("my headache went away") --------------------------------
+# A description that says an ailment or a place has eased is the end of a
+# feeling, not a new one. This read is deterministic so the common phrase works
+# even when the model names nothing; anything else still goes to the model.
+
+my $health_resolve_re = qr{
+	\b(?:
+		went\s+away | gone | cleared\s+up | cleared | stopped | no\s+longer |
+		subsided | eased | easing | improved | improving | resolved |
+		back\s+to\s+normal |
+		(?:feels?|feeling|is|are|got|getting)\s+
+			(?:a\s+(?:lot|bit)\s+|much\s+|so\s+much\s+)?better |
+		less\s+(?:sore|painful|pain|stiff|tight|numb|swollen|achy) |
+		not\s+(?:sore|hurting|painful|achy) | pain[- ]free | symptom[- ]free
+	)\b
+}xi;
+
+my @health_resolve_kinds = (
+	[ headache    => qr/\b(?:headache|migraine)\b/i ],
+	[ sore_throat => qr/\bsore\s+throat\b|\bthroat\b/i ],
+	[ cold        => qr/\bcold\b/i ],
+	[ flu         => qr/\bflu\b/i ],
+	[ fever       => qr/\bfever\b/i ],
+	[ swelling    => qr/\b(?:swelling|swollen|puffy|puffiness)\b/i ],
+	[ numbness    => qr/\b(?:numb|numbness|tingl\w*)\b/i ],
+	[ stiffness   => qr/\b(?:stiff|stiffness|tight)\b/i ],
+	[ fatigue     => qr/\b(?:tired|fatigue|fatigued|exhaust\w*|worn\s+out)\b/i ],
+	[ anxiety     => qr/\b(?:anxious|anxiety|stressed|stress)\b/i ],
+	[ low_mood    => qr/\b(?:depress\w*|low(?!\s+back)|sad|down)\b/i ],
+	[ joy         => qr/\b(?:joy|happy|happiness)\b/i ],
+	[ pain        => qr/\b(?:pain|painful|ache|aching|sore|hurt|hurting|throbbing|cramp\w*)\b/i ],
+);
+
+my @health_resolve_places = (
+	[ qr/\bhead\b/i, [qw(head)] ],
+	[ qr/\bface\b/i, [qw(face)] ],
+	[ qr/\bjaw\b/i, [qw(jaw)] ],
+	[ qr/\bthroat\b/i, [qw(throat)] ],
+	[ qr/\bneck\b/i, [qw(neck)] ],
+	[ qr/\bchest\b/i, [qw(chest)] ],
+	[ qr/\bstomach\b/i, [qw(stomach)] ],
+	[ qr/\b(?:belly|abdomen)\b/i, [qw(abdomen)] ],
+	[ qr/\bpelvis\b/i, [qw(pelvis)] ],
+	[ qr/\b(?:butt|buttocks)\b/i, [qw(buttocks)] ],
+	[ qr/\bback\b/i, [qw(upper_back lower_back)] ],
+	[ qr/\bshoulders?\b/i, [qw(shoulder_left shoulder_right)] ],
+	[ qr/\belbows?\b/i, [qw(elbow_left elbow_right)] ],
+	[ qr/\bwrists?\b/i, [qw(wrist_left wrist_right)] ],
+	[ qr/\bknuckles?\b/i, [qw(finger_left finger_right hand_left hand_right)] ],
+	[ qr/\bfingers?\b/i, [qw(finger_left finger_right)] ],
+	[ qr/\bhands?\b/i, [qw(hand_left hand_right)] ],
+	[ qr/\bknees?\b/i, [qw(knee_left knee_right)] ],
+	[ qr/\bthighs?\b/i, [qw(thigh_left thigh_right)] ],
+	[ qr/\bshins?\b/i, [qw(shin_left shin_right)] ],
+	[ qr/\b(?:calf|calves)\b/i, [qw(shin_left shin_right)] ],
+	[ qr/\bankles?\b/i, [qw(ankle_left ankle_right)] ],
+	[ qr/\bfeet\b|\bfoot\b/i, [qw(foot_left foot_right)] ],
+	[ qr/\btoes?\b/i, [qw(toe_left toe_right)] ],
+	[ qr/\beyes?\b|\bvision\b/i, [qw(eye_left eye_right)] ],
+	[ qr/\bears?\b/i, [qw(ear_left ear_right)] ],
+	[ qr/\bmind\b/i, [qw(mind)] ],
+);
+
+sub _health_resolve_kind {
+	my ($text) = @_;
+	for my $row (@health_resolve_kinds) {
+		return $row->[0] if $text =~ $row->[1];
+	}
+	return undef;
+}
+
+sub _health_resolve_zones {
+	my ($text) = @_;
+	my $side = ($text =~ /\bright\b/i) ? 'right' : (($text =~ /\bleft\b/i) ? 'left' : '');
+	my (@out, %seen);
+	for my $row (@health_resolve_places) {
+		next unless $text =~ $row->[0];
+		for my $zone ( @{ $row->[1] } ) {
+			next if $side && $zone =~ /_(left|right)$/ && $1 ne $side;
+			next if $seen{$zone}++;
+			push @out, $zone;
+		}
+	}
+	return @out;
+}
+
+sub _health_feel_resolve {
+	my ($c, $text, $person, $source) = @_;
+	return undef unless defined $text && length $text;
+	my $lc = lc $text;
+	$lc =~ s/\s+/ /g;
+	return undef unless $lc =~ $health_resolve_re;
+	my $kind = _health_resolve_kind($lc);
+	my @zones = _health_resolve_zones($lc);
+	return undef unless defined $kind || @zones;
+	my $list = _health_experiences();
+	my (@kept, @gone);
+	for my $e ( @{$list} ) {
+		my $matches = 1;
+		$matches = 0 if defined $kind && (($e->{'kind'} // '') ne $kind);
+		if (@zones) {
+			my $zone = $e->{'zone'} // '';
+			$matches = 0 unless grep { $_ eq $zone } @zones;
+		}
+		if ($matches) { push @gone, $e; } else { push @kept, $e; }
+	}
+	my $sessions = _health_appointment_sessions();
+	my %stopped;
+	for my $e ( @gone ) {
+		my $appt = $e->{'appt_uuid'} // '';
+		if ($appt =~ /^[A-Za-z0-9_-]{1,90}$/ && !$stopped{$appt}++) {
+			_health_stop_session($c, $appt, 'health');
+		}
+		my $sid = $e->{'uuid'} // '';
+		my $session = ($sid && ref $sessions->{$sid} eq 'HASH') ? $sessions->{$sid} : undef;
+		if ($session && !$stopped{ $session->{'uuid'} }++) {
+			_health_stop_session($c, $session->{'uuid'}, $session->{'app'});
+		}
+		delete $sessions->{$sid} if $sid;
+	}
+	# A named body or ailment with a resolution phrase is a relief even when no
+	# record matches it (the first time it is said, or after the glow was taken
+	# away by hand). Writing the improvement keeps the phrase out of the model,
+	# which would otherwise read "my headache went away" as a current headache.
+	if (@gone) {
+		&subs::setting_setter({ app => 'health', setting => 'experiences', value => encode_json(\@kept) });
+		&subs::setting_setter({ app => 'health', setting => 'appointment_sessions', value => encode_json($sessions) });
+	}
+
+	# The improvement is a feeling of its own: gentle, pleasant, and carrying the
+	# words the person used. It keeps the change on the Mood chart and lets the
+	# body's weather settle after the ailment's experience is gone.
+	my $relief = _health_feel_write($c, {
+		feeling => 'better', subtype => 'physical', intensity => 30, polarity => 72,
+		notes => $text, source => $source, person => $person,
+	});
+	my $appointment = (ref $relief eq 'HASH' && $relief->{'ok'} && ref $relief->{'appointment'} eq 'HASH')
+		? $relief->{'appointment'} : undef;
+	return {
+		ok => 1,
+		resolved => [ map { { kind => $_->{'kind'}, zone => $_->{'zone'} } } @gone ],
+		experiences => \@kept,
+		($appointment ? (feelings => [ $appointment ]) : ()),
+	};
 }
 
 1;

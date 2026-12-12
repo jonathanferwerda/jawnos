@@ -346,6 +346,7 @@ function healthBind(win) {
 	healthZoomSync(w);
 	healthDrawFigure(w);
 	healthRenderNow(w);
+	healthRenderNowFeelings(w);
 	healthRenderHistory(w);
 	healthRenderDesignate(w);
 	healthRenderMood(w);
@@ -1899,7 +1900,112 @@ function healthDrawFigure(win) {
 			if (n > 1) { svg.append('<text class="health_marker_count" x="' + ma.cx + '" y="' + (ma.cy + 3) + '">' + n + '</text>'); }
 		});
 	}
-	root.find('.health_scene').attr('data-mood', healthMood(healthExperiences));
+	healthSceneApply(w);
+}
+
+// The body's weather: the newest feeling (or body-map entry) picks one of the
+// environments in health_environments.js. The stage's palette becomes CSS
+// variables, the place's first pictures stand at its edges, and a house or a
+// cave shows its window and lamp. With no feeling in the last two days the
+// scene goes back to the plain stage Health already had (blank).
+function healthSceneApply(win) {
+	var w = healthWind(win);
+	var el = healthSelect(w, '#health .health_scene');
+	if (!el.length || !el[0]) { return; }
+	var node = el[0];
+	var now = parseInt(healthSelect(w, '#health').attr('data-now') || '0', 10) || Date.now();
+	var scene = (typeof jawnHealthSceneFor === 'function')
+		? jawnHealthSceneFor(healthFeelWeek, healthExperiences, now)
+		: { fresh: false, mood: 'blank', environment: null };
+	var env = scene && scene.fresh ? scene.environment : null;
+	var vars = ['--env-sky', '--env-sky2', '--env-ground', '--env-ground2', '--env-accent'];
+	if (!env) {
+		el.attr('data-mood', 'calm').removeAttr('data-kind').removeAttr('data-particles').removeAttr('title');
+		for (var v = 0; v < vars.length; v++) { node.style.removeProperty(vars[v]); }
+		healthSelect(w, '#health .health_scene_orb, #health .health_scene_window, #health .health_scene_lamp, #health .health_scene_rug, #health .health_scene_prop').attr('hidden', 'hidden');
+		return;
+	}
+	el.attr('data-mood', scene.mood || 'calm');
+	el.attr('data-kind', env.kind || 'outdoors');
+	el.attr('data-particles', env.particles || 'none');
+	var palette = {
+		'--env-sky': env.sky, '--env-sky2': env.sky2 || env.sky,
+		'--env-ground': env.ground, '--env-ground2': env.ground2 || env.ground,
+		'--env-accent': env.accent
+	};
+	for (var name in palette) {
+		if (/^#[0-9a-f]{6}$/i.test(palette[name] || '')) { node.style.setProperty(name, palette[name]); }
+	}
+	if (env.name) { el.attr('title', env.name); } else { el.removeAttr('title'); }
+	var orb = healthSelect(w, '#health .health_scene_orb');
+	if (env.kind === 'outdoors' && env.orb && env.orb !== 'none') { orb.removeAttr('hidden'); } else { orb.attr('hidden', 'hidden'); }
+	var windowEl = healthSelect(w, '#health .health_scene_window');
+	var lampEl = healthSelect(w, '#health .health_scene_lamp');
+	if (env.kind === 'house') { windowEl.removeAttr('hidden'); } else { windowEl.attr('hidden', 'hidden'); }
+	if (env.kind === 'house' || env.kind === 'cave') { lampEl.removeAttr('hidden'); } else { lampEl.attr('hidden', 'hidden'); }
+	healthSelect(w, '#health .health_scene_rug').removeAttr('hidden');
+	var left = healthSelect(w, '#health .health_scene_prop_left');
+	var right = healthSelect(w, '#health .health_scene_prop_right');
+	if (typeof jawnHealthEnvironmentPropUrl === 'function' && env.props && env.props.length) {
+		left.attr('src', jawnHealthEnvironmentPropUrl(env.props[0])).removeAttr('hidden');
+		right.attr('src', jawnHealthEnvironmentPropUrl(env.props[1] || env.props[0])).removeAttr('hidden');
+	} else { left.attr('hidden', 'hidden'); right.attr('hidden', 'hidden'); }
+}
+
+// The words a feeling slug came from, in reading order, for the Now list.
+function healthFeelingLabel(slug) {
+	var words = String(slug || '').replace(/_/g, ' ').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '');
+	words = words.replace(/\b\w/g, function(ch) { return ch.toUpperCase(); });
+	return healthT(words);
+}
+
+// The newest feelings in the same two-day window the stage's weather uses:
+// one row per feeling, newest first. The body map keeps the physical ones;
+// this list is what makes an emotional feeling visible in Now too.
+function healthRecentFeelings(now) {
+	var cutoff = (parseInt(now, 10) || Date.now()) - (2 * 24 * 60 * 60 * 1000);
+	var seen = {};
+	var out = [];
+	for (var i = (healthFeelWeek || []).length - 1; i >= 0; i--) {
+		var row = healthFeelWeek[i];
+		if (!row || row[0] !== 'feel') { continue; }
+		var ts = parseFloat(row[6]) || 0;
+		if (!ts || ts < cutoff) { continue; }
+		var kind = String(row[2] || '');
+		if (!kind || seen[kind]) { continue; }
+		seen[kind] = 1;
+		out.push({
+			kind: kind, zone: String(row[3] || ''),
+			intensity: parseFloat(row[4]) || 0, polarity: parseFloat(row[5]) || 50, ts: ts
+		});
+		if (out.length >= 5) { break; }
+	}
+	return out;
+}
+
+function healthRenderNowFeelings(win) {
+	var w = healthWind(win);
+	var box = healthSelect(w, '#health_now_feelings');
+	if (!box.length) { return; }
+	var now = parseInt(healthSelect(w, '#health').attr('data-now') || '0', 10) || Date.now();
+	var rows = healthRecentFeelings(now);
+	if (!rows.length) {
+		box.html('<div class="health_note">' + healthT('Nothing in the last two days.') + '</div>');
+		return;
+	}
+	var html = '';
+	for (var i = 0; i < rows.length; i++) {
+		var r = rows[i];
+		var when = '';
+		try { when = new Date(r.ts).toLocaleString(); } catch (err) {}
+		var where = (r.zone && r.zone !== 'none') ? healthZoneLabel(r.zone) : '';
+		var tone = r.polarity >= 60 ? ' health_feel_positive' : (r.polarity <= 40 ? ' health_feel_negative' : '');
+		html += '<div class="health_row"><span class="health_dot' + tone + '"></span>'
+			+ '<span>' + healthEsc(healthFeelingLabel(r.kind)) + '</span>'
+			+ (where ? '<span class="health_time">' + healthEsc(where) + '</span>' : '')
+			+ '<span class="health_time">' + healthEsc(when) + '</span></div>';
+	}
+	box.html(html);
 }
 
 function healthZoneLabel(zone) {

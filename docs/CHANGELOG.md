@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5424 - Health: feelings choose the body's weather, and a resolution clears the glow
 - v0.1.5423 - Pen rooms: sense reasons, automatic consult, and Send to Coding agent
 - v0.1.5422 - code index: 10k prompt block and slow-loop refresh after a landing
 - v0.1.5421 - Guide: record a transaction from words, ask for the account, and learn the action
