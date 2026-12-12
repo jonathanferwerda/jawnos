@@ -288,11 +288,13 @@ fixed the consumer, not the corpus:
   result shape is unchanged.
 - **Chunk window and words.** Chunks cap at **1,600 chars** (granite's 512-token
   context) and carry an 80-word line: the body's filtered string literals first,
-  then the symbol, the path, and the comment text in the preceding ~80 lines (so
-  a doc comment 60 lines away still counts). A stored vector is reused only for
-  the same `meta.model`, so a model swap re-embeds rather than leaving rows the
-  query silently drops. The prompt block reads 1,600 chars and keeps the last
-  ~300 when a range is still trimmed.
+  then the symbol, the path, and either the adjacent doc or — only for a long
+  (≥400-char) function with no adjacent doc — the comment text in the preceding
+  ~80 lines, so a doc comment 60 lines away still counts but a 3-line wrapper
+  cannot borrow it. A stored vector is reused only for the same `meta.model`, so
+  a model swap re-embeds rather than leaving rows the query silently drops. The
+  prompt block reads 3,000 chars and keeps the last ~300 when a range is still
+  trimmed.
 
 Still open: a windowed split for functions longer than one chunk (they are
 currently truncated at 1,600 chars); a fresh A/B with the new settings; and
@@ -476,5 +478,14 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   literals → symbol → path → regional comments, and caps at 80. A one-file probe
   over `thejawn_companion.js` now ranks `thejawnCompanionMenuShow` **#2**
   (combined 0.684; #1 is its near-twin `thejawnCompanionMenuClose` at 0.688).
-  The per-path cap is 4, chunk reads are 1,600 chars with a 300-char tail, and a
+  The per-path cap is 4, chunk reads are 3,000 chars with a 300-char tail, and a
   bare `on/off` no longer counts as a path. Phase 6 stays `[ ]`.
+
+- 2026-12-12 — Phase 6 consumer fix, tuning (worktree
+  `agent/code-index-core-tune`). Regional comments now feed the words line only
+  for a long (≥400-char) function with no adjacent doc, so the 3-line
+  `thejawnCompanionMenuClose`/`MenuLabel` wrappers no longer outrank the menu
+  builder. The same probe now puts `thejawnCompanionMenuShow` **#1** (0.684);
+  they fall out of the top 10. The prompt block reads 3,000 chars — the menu
+  range is 2,944, so 2,600 still trimmed its tail — and renders the pin-row
+  label whole. Phase 6 stays `[ ]`.

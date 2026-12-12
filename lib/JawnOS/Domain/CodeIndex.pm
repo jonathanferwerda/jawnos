@@ -202,7 +202,9 @@ sub code_index_chunk_file {
 		}
 		# Regional comments: every comment line in the preceding ~80 lines, not
 		# only the contiguous block above the declaration. A menu's doc comment
-		# can sit 60 lines away; the words line still needs its vocabulary.
+		# can sit 60 lines away; a long function with no adjacent doc still needs
+		# its vocabulary. Short functions do not: a 3-line wrapper would embed
+		# almost nothing but the shared words line and outrank its real caller.
 		my @regional;
 		my $r = $i - 1;
 		my $floor = $i - 80;
@@ -227,7 +229,11 @@ sub code_index_chunk_file {
 			$end = $j if $j < @lines;
 		}
 		my $body = join "\n", @lines[$i .. $end];
-		my $words = &_code_index_chunk_words($path, $name, $kind, \@regional, $body);
+		# A long function with no adjacent doc earns the regional harvest; a
+		# short wrapper or one that already has its doc uses the adjacent doc
+		# only, so it cannot rank on borrowed words.
+		my $comment_src = (@doc || length($body) < 400) ? \@doc : \@regional;
+		my $words = &_code_index_chunk_words($path, $name, $kind, $comment_src, $body);
 		my $chunk = join "\n",
 			("$path:" . ($i + 1) . '-' . ($end + 1) . " $kind $name"),
 			(length $words ? "words: $words" : ()),
@@ -545,7 +551,10 @@ sub code_index_context {
 	return '' unless ref $found eq 'HASH' && $found->{'ok'};
 	my $rows = $found->{'matches'};
 	return '' unless ref $rows eq 'ARRAY' && @$rows;
-	my $max_chars = int($opts->{'max_chars'} // 1600);
+	my $max_chars = int($opts->{'max_chars'} // 3000);
+	# The menu builder's source range is ~2,944 chars, so 2,600 still trimmed its
+	# tail. 3,000 includes the whole function. A range longer than this keeps its
+	# head and a ~300-char tail so the end of the function is visible.
 	my @out;
 	foreach my $row ( @$rows ) {
 		my $path = $row->{'path'} // '';

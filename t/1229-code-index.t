@@ -63,11 +63,22 @@ like($wc->[0]{'text'}, qr/^lib\/JawnOS\/CompanionMenu\.pm:\d+-\d+ sub \S+\nwords
 is_deeply([subs::_code_index_words('thejawnCompanionMenuShow')],
 	['thejawn', 'companion', 'menu', 'show'], 'camelCase splits into its humps');
 
-# Regional comments: a comment 60 lines away still feeds the words line.
-my $reg = "// The menu offers Active Calm Idle modes.\n\nvar filler = 1;\n\nfunction statusMenu() {\n\treturn 'Set as number 1 position';\n}\n";
+# Regional comments: a comment 60 lines away still feeds a long function.
+my $reg = "// The menu offers Active Calm Idle modes.\n\nvar filler = 1;\n\nfunction statusMenu() {\n\tvar pad = '" . ('x' x 420) . "';\n\treturn 'Set as number 1 position';\n}\n";
 my $rc = subs::code_index_chunk_file('public/js/status.js', $reg);
-like($rc->[0]{'words'}, qr/\bcalm\b/, 'a non-contiguous regional comment contributes words');
+like($rc->[0]{'words'}, qr/\bcalm\b/, 'a non-contiguous regional comment feeds a long function');
 like($rc->[0]{'words'}, qr/\bposition\b/, 'a phrase literal contributes its words');
+
+# A short wrapper does not borrow a distant region's words.
+my $short = "// The menu offers Active Calm Idle modes.\n\nvar filler = 1;\n\nfunction tinyMenu() {\n\treturn true;\n}\n";
+my $sc = subs::code_index_chunk_file('public/js/status.js', $short);
+unlike($sc->[0]{'words'}, qr/\bcalm\b/, 'a short function does not inherit a distant regional comment');
+like($sc->[0]{'words'}, qr/\btiny\b/, 'but it still carries its own symbol words');
+
+# A short function with an adjacent doc uses that doc.
+my $adj = "# The pinned spot menu.\nfunction smallThing() {\n\treturn 'x';\n}\n";
+my $ad = subs::code_index_chunk_file('public/js/adj.js', $adj);
+like($ad->[0]{'words'}, qr/\bpinned\b/, 'an adjacent doc is used even for a short function');
 
 # Literal filtering: keep a capitalized word or a phrase, drop DOM/code noise.
 my $lit = "function statusMenu() {\n\tel.setAttribute('role', 'menuitemradio');\n\tlabel('Active');\n\tlabel('div');\n}\n";
@@ -138,6 +149,31 @@ like(read_file("$root/scripts/code_index.pl"), qr/'build'/, 'the CLI can build t
 	like($ctx, qr/as it stands/, 'and does not tell the agent to re-read');
 	local *subs::code_index_prompt_enabled = sub { 0 };
 	is(subs::code_index_context('where is thing', { repo => $tmp }), '', 'off means no block');
+}
+
+# A range the size of the menu builder (~2,950 chars) fits whole; a longer one
+# keeps its head and a tail after the marker.
+{
+	my $tmp = tempdir(CLEANUP => 1);
+	make_path("$tmp/lib");
+	my $body = join '', map { sprintf("line %03d %s\n", $_, 'y' x 40) } 1 .. 100;
+	write_file("$tmp/lib/Long.pm", $body);
+	local *subs::code_index_prompt_enabled = sub { 1 };
+	local *subs::code_index_query = sub {
+		return { ok => 1, model => 'granite', matches => [
+			{ path => 'lib/Long.pm', start => 1, end => 30, name => 'big', kind => 'sub', score => 0.9 },
+		] };
+	};
+	my $whole = subs::code_index_context('big thing', { repo => $tmp, limit => 1 });
+	unlike($whole, qr/\[trimmed\]/, 'a range under 3,000 chars is whole');
+	local *subs::code_index_query = sub {
+		return { ok => 1, model => 'granite', matches => [
+			{ path => 'lib/Long.pm', start => 1, end => 100, name => 'big', kind => 'sub', score => 0.9 },
+		] };
+	};
+	my $cut = subs::code_index_context('big thing', { repo => $tmp, limit => 1 });
+	like($cut, qr/\[trimmed\]/, 'a range over 3,000 chars is trimmed');
+	like($cut, qr/line 100/, 'and keeps the last line');
 }
 
 # --- build + query ranking with a stubbed embedder --------------------------
