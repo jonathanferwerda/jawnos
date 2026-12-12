@@ -56,8 +56,20 @@ is_deeply(
 
 is_deeply(
 	&subs::coding_parse_action('{"action":"grep","path":"a"}{"action":"read","path":"b"}'),
-	{ action => 'grep', path => 'a' },
-	'the first of several actions in one reply is taken'
+	{ actions => [ { action => 'grep', path => 'a' }, { action => 'read', path => 'b' } ] },
+	'several read-only actions in one reply become one batch'
+);
+
+is_deeply(
+	&subs::coding_parse_action('{"action":"read","path":"a"}{"action":"patch","path":"b","old":"x","new":"y"}'),
+	{ action => 'read', path => 'a' },
+	'a reply mixing a write verb still takes its first action alone'
+);
+
+is_deeply(
+	&subs::coding_parse_action('Here: {"action":"locate","name":"x"} and {"action":"read","path":"b","symbol":"s"} done.'),
+	{ actions => [ { action => 'locate', name => 'x' }, { action => 'read', path => 'b', symbol => 's' } ] },
+	'read-only actions wrapped in prose also batch'
 );
 
 {

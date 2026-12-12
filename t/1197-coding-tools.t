@@ -465,5 +465,7 @@ like($prompt, qr/finish by landing/i, 'the prompt lands unless told otherwise');
 like($prompt, qr/Batch independent reads in one turn/, 'the prompt teaches the read-only batch');
 like($prompt, qr/"patches":\[\{"old":"\.\.\.","new":"\.\.\."\}\]/, 'the prompt teaches the multi-hunk patch');
 like($prompt, qr/read with "symbol"/, 'the prompt teaches read-by-symbol');
+like($prompt, qr/up to 6 independent read-only actions in ONE reply/, 'the tool list itself shows the batch shape');
+like($prompt, qr/delegate the reading/, 'the prompt tells the agent to delegate wide investigations');
 
 done_testing();

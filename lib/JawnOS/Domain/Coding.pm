@@ -596,8 +596,14 @@ sub coding_parse_action {
 		&& (($action->{'action'} // '') ne ''
 			|| (ref $action->{'actions'} eq 'ARRAY' && @{ $action->{'actions'} }));
 	# A model sometimes emits several JSON actions in one reply, or prose around
-	# them. Scan for the first complete object and take that one: the loop is
-	# one action per turn, and the rest of the reply is not a final answer.
+	# them. Collect every complete object: one returns itself (the old
+	# behaviour), several return as one batch when every one of them is a
+	# read-only action the batch validator accepts - a model that reaches for
+	# parallel calls gets them, in the one turn it already spent. A reply
+	# mixing a write verb in falls back to its first object alone, exactly as
+	# before, so nothing is ever reordered into an execution it did not ask
+	# for in that order.
+	my @found;
 	my ($depth, $start, $in_string, $escape) = (0, -1, 0, 0);
 	for my $i ( 0 .. length($text) - 1 ) {
 		my $ch = substr($text, $i, 1);
@@ -614,12 +620,17 @@ sub coding_parse_action {
 		next unless $depth == 0 && $start >= 0;
 		my $candidate = substr($text, $start, $i - $start + 1);
 		my $obj = eval { decode_json $candidate };
-		return $obj if ref $obj eq 'HASH'
+		if (ref $obj eq 'HASH'
 			&& (($obj->{'action'} // '') ne ''
-				|| (ref $obj->{'actions'} eq 'ARRAY' && @{ $obj->{'actions'} }));
+				|| (ref $obj->{'actions'} eq 'ARRAY' && @{ $obj->{'actions'} }))) {
+			push @found, $obj;
+		}
 		$start = -1;
 	}
-	return undef;
+	return undef unless @found;
+	return $found[0] if @found == 1;
+	my ($list, $err) = &coding_batch_validate({ actions => \@found }, 0);
+	return $err ? $found[0] : { actions => $list };
 }
 
 # A reply that was an attempted action but did not parse: it opens a JSON

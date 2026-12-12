@@ -5200,6 +5200,10 @@ sub coding_prompt {
 		my $gap = ' ' x (length($ex) < 62 ? (62 - length($ex)) : 2);
 		$lines .= '  ' . $ex . $gap . $t->{'desc'} . "\n";
 	}
+	# The batch shape sits with the tool list, not only in the rules below:
+	# a model that spends one turn per read has usually only read the list.
+	$lines .= '  {"actions":[{"action":"read","path":"lib/JawnOS/Domain/Coding.pm","symbol":"coding_read_range"},{"action":"grep","pattern":"coding_batch_validate","path":"lib"}]}'
+		. "  up to 6 independent read-only actions in ONE reply; answers come back together labelled [1/N]\n";
 	my $rules = <<'TXT';
 Rules:
 - Work in small steps: read the file (or just the range where the symbol is:
@@ -5232,10 +5236,13 @@ Rules:
   <path:line>` when it was the wrong place. If it missed, say what worked and
   report `miss --found <path:line>`. Before changing the locator, run
   `perl scripts/where_audit.pl --prompt` and fix what it names.
-- Use agent for a self-contained investigation or a scoped edit. Send several
-  tasks in one list (one agent action with a tasks list, not an
-  actions-batch) when they do not depend on each other: they run at the same
-  time, and one answer per task comes back. Write-scope tasks in one batch must
+- Use agent for a self-contained investigation or a scoped edit. When a task
+  spans files or layers you will not yourself edit, delegate the reading:
+  subagents investigate in parallel on their own turns and hand back one
+  summary you can act on, which is cheaper than reading everything into this
+  conversation. Send several tasks in one list (one agent action with a tasks
+  list, not an actions-batch) when they do not depend on each other: they run at the same time, and one answer per task comes back. Write-scope tasks in
+  one batch must
   not cover the same paths, and a batch is refused if they do. A subagent cannot
   ship: you still bump, commit, push and restart. Never ask a subagent to spawn
   another.
