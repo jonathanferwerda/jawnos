@@ -92,8 +92,8 @@ my @MEASURES = (
 	{ key => 'blood_pressure', value => '118/76', ts => $now - 5 * 86400000 },
 	{ key => 'steps',  value => '8400',   ts => $yday },
 );
-my %MEASURE_KEY = (sleep => 'sleep', 'blood pressure' => 'blood_pressure', 'blood_pressure' => 'blood_pressure', steps => 'steps');
-my %MEASURE_UNIT = (sleep => 'hours', blood_pressure => '', steps => 'steps');
+my %MEASURE_KEY = (sleep => 'sleep', 'blood pressure' => 'blood_pressure', 'blood_pressure' => 'blood_pressure', steps => 'steps', weight => 'weight');
+my %MEASURE_UNIT = (sleep => 'hours', blood_pressure => '', steps => 'steps', weight => 'lb');
 my @MEASURES_LIVE = @MEASURES;
 local *subs::_voice_funnel_measure_key = sub {
 	my ($app, $words) = @_;
@@ -303,6 +303,27 @@ sub matrix {
 	]);
 	@MEASURES_LIVE = grep { $_->{'key'} ne 'blood_pressure' } @MEASURES;
 	ok(!defined answer_life('when did i last take my blood pressure'), 'no blood-pressure reading is a decline');
+	@MEASURES_LIVE = @MEASURES;
+}
+
+# ============================================================ 142 measure extremes and spans
+{
+	my $day = 86400000;
+	my $now2 = &subs::rightNow();
+	@MEASURES_LIVE = (
+		{ key => 'weight', value => '180', ts => $now2 - 180 * $day },
+		{ key => 'weight', value => '170', ts => $now2 - 2 * $day },
+		{ key => 'weight', value => '174', ts => $now2 - $day },
+		{ key => 'steps',  value => '1000', ts => $now2 - 8 * 3600000 },
+		{ key => 'steps',  value => '3000', ts => $now2 - 2 * 3600000 },
+		{ key => 'steps',  value => '4000', ts => $now2 - $day },
+	);
+	matrix('measure/extremes', \&answer_life, [
+		[ q{what is the least i've ever weighed}, 'measure', qr/lowest recorded weight was 170 lb/ ],
+		[ 'can you tell me the most i have ever weighed', 'measure', qr/highest recorded weight was 180 lb/ ],
+		[ 'how much weight have i gained in the last 6 months', 'measure', qr/lost 6 lb over the last 6 months/ ],
+		[ 'how many steps on average do i take a day', 'measure', qr/4,000 steps a day this month/ ],
+	]);
 	@MEASURES_LIVE = @MEASURES;
 }
 

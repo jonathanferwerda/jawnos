@@ -860,6 +860,85 @@ require "$FindBin::Bin/../lib/JawnOS/Manager/Part28.pm";
 	like($sleep->{'speech'}, qr/You slept 7\.5 hours last night/, 'the sleep is spoken');
 }
 
+# ------------------------------------------------------------ measure spans
+# The shapes a single reading cannot answer: the per-day step average, a day by
+# part of the day, an all-time weight low or high, and a weight change over a
+# named span. Each is answered without a model.
+{
+	my $now = &subs::rightNow();
+	my $day = 86400000;
+	my ($today_begin) = &subs::period_bounds('day', $now);
+	my @rows = (
+		{ uuid => 'sp1', timestamp => $now - 180 * $day, measures => encode_json([ { weight => 180.0, ts => $now - 180 * $day } ]) },
+		{ uuid => 'sp2', timestamp => $now - 2 * $day,   measures => encode_json([ { weight => 170.0, ts => $now - 2 * $day } ]) },
+		{ uuid => 'sp3', timestamp => $now - 1 * $day,   measures => encode_json([ { weight => 172.0, ts => $now - 1 * $day } ]) },
+		{ uuid => 'sp4', timestamp => $now,              measures => encode_json([ { weight => 174.0, ts => $now } ]) },
+		{ uuid => 'ss1', timestamp => $now - 1 * $day,   measures => encode_json([ { steps => 4000, ts => $now - 1 * $day } ]) },
+		{ uuid => 'ss2', timestamp => $today_begin + 3600000,  measures => encode_json([ { steps => 1000, ts => $today_begin + 3600000 } ]) },
+		{ uuid => 'ss3', timestamp => $today_begin + 13 * 3600000, measures => encode_json([ { steps => 3000, ts => $today_begin + 13 * 3600000 } ]) },
+	);
+	local *subs::db_query = sub {
+		my ($sql, @args) = @_;
+		return bless { rows => [] }, 'FakeQuery' unless $sql =~ /from appointments/;
+		my ($from, $to) = @args[2, 3];
+		my @sel = grep {
+			(!defined $from || $_->{'timestamp'} >= $from) && (!defined $to || $_->{'timestamp'} < $to)
+		} @rows;
+		return bless { rows => \@sel }, 'FakeQuery';
+	};
+	local *subs::setting_grabber = sub {
+		my ($q) = @_;
+		my $setting = $q->{'setting'} // '';
+		return '8000steps/day' if $setting eq 'budget';
+		return '{"weight":{"unit":"lb"},"steps":{"unit":"steps"}}' if $setting eq 'app_measures';
+		return '';
+	};
+	local *subs::settings_grabber = sub { return {} };
+	local *subs::db_select = sub {
+		my ($table, $cols, $params) = @_;
+		return bless { rows => [ { app => 'jon_ferwerda', name => 'Jonathan Ferwerda' } ] }, 'FakeQuery' if ($table // '') eq 'people';
+		return bless { rows => [] }, 'FakeQuery' unless ($table // '') eq 'settings';
+		return bless { rows => [ { value => 'lb' } ] }, 'FakeQuery' if (($params || {})->{'setting'} // '') eq 'unit';
+		return bless { rows => [ { value => '8000steps/day' } ] }, 'FakeQuery' if (($params || {})->{'setting'} // '') eq 'budget';
+		return bless { rows => [] }, 'FakeQuery';
+	};
+
+	my $change = &subs::voice_funnel_measure_answer('how much weight have i gained in the last 6 months');
+	ok($change && $change->{'handled'}, 'a weight change over a span is answered');
+	like($change->{'speech'}, qr/over the last 6 months/, 'the span is spoken');
+	like($change->{'speech'}, qr/lost 6 lb/, 'the difference is spoken');
+
+	my $low = &subs::voice_funnel_measure_answer("what is the least i've ever weighed");
+	ok($low && $low->{'handled'}, 'the all-time low is answered');
+	like($low->{'speech'}, qr/lowest recorded weight was 170 lb/, 'the low is spoken');
+
+	my $high = &subs::voice_funnel_measure_answer('can you tell me the most i have ever weighed');
+	ok($high && $high->{'handled'}, 'the all-time high is answered');
+	like($high->{'speech'}, qr/highest recorded weight was 180 lb/, 'the high is spoken');
+
+	my $avg = &subs::voice_funnel_measure_answer('how many steps on average do i take a day');
+	ok($avg && $avg->{'handled'}, 'the per-day step average is answered');
+	like($avg->{'speech'}, qr/4,000 steps a day this month/, 'the average is spoken');
+
+	my $parts = &subs::voice_funnel_measure_answer('what time did i walk today');
+	ok($parts && $parts->{'handled'}, 'the day by part of the day is answered');
+	like($parts->{'speech'}, qr/steps in the (?:morning|afternoon|evening|night)/, 'the parts are spoken');
+}
+
+# The measure verb hands its when and reading to help_measure; the executor
+# used to drop them, so "what do I currently weigh" read the projection.
+{
+	require "$FindBin::Bin/../lib/JawnOS/Manager/Part28.pm";
+	local *Manager::guide_resolve_action = sub { return $_[0] };
+	local *Manager::help_measure = sub {
+		return { text => 'Measure ' . join('|', map { defined $_ ? $_ : '' } @_) };
+	};
+	my $out = Manager::remote_command_execute({}, {
+		action => 'measure', measure => 'weight', period => 'year', when => 'last', reading => 'weight',
+	});
+	like($out, qr/weight\|year\|\|last\|weight/, 'the measure action passes period, when and reading');
+}
+
 # No reading is not an answer: the Guide keeps the turn.
 {
 	local *subs::db_query = sub { return bless { rows => [] }, 'FakeQuery' };

@@ -1700,14 +1700,34 @@ sub voice_funnel_measure_answer($text, $meta = {}) {
 	$low =~ s/[\x{2018}\x{2019}]/'/g;
 	$low =~ s/\s+/ /g;
 	my ($measure, $period, $when, $reading, $average);
+	# A span named in the question ("the last 6 months", "past 3 weeks") is the
+	# period a change or an average reads over.
+	my $span;
+	if ($low =~ /\b(?:last|past|previous|trailing)\s+(?:the\s+)?(\d+)\s+(minute|hour|day|week|month|year)s?\b/
+		|| $low =~ /\b(?:in|over|during)\s+(?:the\s+)?(\d+)\s+(minute|hour|day|week|month|year)s?\b/) {
+		$span = $1 . ' ' . $2 . ($1 == 1 ? '' : 's');
+	}
 
 	if (($low =~ /\b(?:average|mean|averaged|averaging)\b/)
 		&& $low =~ /\bweigh(?:t|ts|ed|ing|s)?\b/) {
 		($measure, $average) = ('weight', 1);
 	}
+	elsif ($low =~ /\bweigh(?:t|ts|ed|ing)?\b/ && $low =~ /\b(?:least|lowest|lightest|minimum|min)\b/
+		&& $low =~ /\b(?:ever|all\s+time|recorded|weighed|weigh\s+in)\b/) {
+		($measure, $when) = ('weight', 'low');
+	}
+	elsif ($low =~ /\bweigh(?:t|ts|ed|ing)?\b/
+		&& ($low =~ /\b(?:highest|heaviest|maximum|max)\b/ || $low =~ /\bmost\b(?!\s+recent)/)
+		&& $low =~ /\b(?:ever|all\s+time|recorded|weighed|weigh\s+in)\b/) {
+		($measure, $when) = ('weight', 'high');
+	}
 	elsif ($low =~ /\bweigh(?:ed|ing|s)?\b/ && $low =~ /\b(?:when|what\s+day|how\s+long\s+ago)\b/
 		&& $low =~ /\b(?:last|latest|most\s+recent)\b/) {
 		($measure, $when) = ('weight', 'last');
+	}
+	elsif (defined $span && $low =~ /\bweigh(?:t|ts|ed|ing)?\b/
+		&& $low =~ /\b(?:gain(?:ed|ing)?|lost|losing|loss|lose|trend|trending|direction|progress|going)\b/) {
+		($measure, $period, $when) = ('weight', $span, 'change');
 	}
 	elsif ($low =~ /\bweigh(?:t|ts)?\b/ && $low =~ /\b(?:trend|trending|gaining|losing|lost|gained|direction|progress|going)\b/) {
 		($measure, $when) = ('weight', 'trend');
@@ -1719,6 +1739,17 @@ sub voice_funnel_measure_answer($text, $meta = {}) {
 	elsif ($low =~ /\bstep(?:s)?\b/ && $low =~ /\b(?:goal|target|budget)\b/
 		&& $low =~ /\b(?:on\s+track|on\s+target|am\s+i|how\s+am\s+i|doing|reach|reached|meet|hit)\b/) {
 		($measure, $when) = ('steps', 'goal');
+	}
+	elsif ($low =~ /\bstep(?:s)?\b/ && $low =~ /\b(?:avg|average|mean|per\s+day|a\s+day|daily)\b/) {
+		my $p = defined $span ? $span
+			: $low =~ /\bthis\s+week\b|\bweek\b/ ? 'week'
+			: $low =~ /\bthis\s+year\b|\byear\b/ ? 'year'
+			: 'month';
+		($measure, $period, $when) = ('steps', $p, 'average');
+	}
+	elsif ($low =~ /\b(?:step(?:s)?|walk(?:ed|ing)?)\b/
+		&& $low =~ /\b(?:what\s+time|when\s+did|part\s+of\s+the\s+day|morning|afternoon|evening|night|breakdown|hourly|by\s+hour)\b/) {
+		($measure, $period, $when) = ('steps', 'day', 'parts');
 	}
 	elsif ($low =~ /\bstep(?:s)?\b/
 		&& ($low =~ /\b(?:how\s+many|take|took|walked|count|number)\b/ || $low =~ /\b(?:today|this\s+week)\b/)) {

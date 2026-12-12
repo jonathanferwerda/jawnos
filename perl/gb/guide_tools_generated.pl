@@ -157,14 +157,14 @@ our @guide_tools_generated = (
 	},
 	{
 		name => 'measure',
-		desc => 'answer a measured question: "walk" sums the distance walked over the period (day, week, month, year); "weight" reads the person\'s latest weight and projects when the target (their set budget) is reached - add "when":"last" for the last weigh-in and its date, or "when":"trend" for the recent pace; "steps" sums the steps over the period, or with "when":"goal" reads the step budget against the count; "sleep" reads last night; "today" lists what was measured today; "reading" with "reading":"a measure name" reads that measure\'s latest value',
+		desc => 'answer a measured question. "weight": the latest weight (projecting the set budget) - add "when":"last" for the last weigh-in and its date, "when":"trend" for the recent pace, "when":"low" or "high" for the all-time lightest or heaviest reading, or "when":"change" with "period" set to a span such as "6 months" for how much was gained or lost across it. "steps": the period\'s total, or with "when":"goal" the step budget against the count, with "when":"average" the per-day average across "period", or with "when":"parts" the day by part of the day. "walk" sums the distance walked over "period"; "sleep" reads last night; "today" lists what was measured today; "reading" with "reading":"a measure name" reads that measure\'s latest value',
 		example => '{"action":"measure","measure":"weight","when":"last"}',
 		args => {
 			'measure' => 'walk, weight, steps, sleep, today or reading',
-			'period' => 'month',
+			'period' => 'day, week, month, year, or a span such as 6 months',
 			'reading' => 'a measure name',
 			'target' => '180',
-			'when' => 'last, trend, goal or last night',
+			'when' => 'last, trend, low, high, change, average, parts, goal or last night',
 		},
 		peer => 1,
 	},

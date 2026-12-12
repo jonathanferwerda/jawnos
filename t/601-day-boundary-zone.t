@@ -104,4 +104,19 @@ my $part28 = read_file(root() . '/lib/JawnOS/Manager/Part28.pm');
 like($part28, qr/clock_zone_adopt\(&subs::clock_zone_house\(\)\)/,
 	'help_where parses a written moment in the house zone');
 
+# --- a span is not a calendar period ---------------------------------------
+{
+	no warnings 'redefine';
+	local *subs::clock_zone_house = sub { 'UTC' };
+	my $now = ts(2026, 12, 4, 12, 0);
+	my ($from, $to, $label, $unit, $count) = subs::period_span('6 months', $now);
+	is($unit, 'month', 'a span keeps its unit');
+	is($count, 6, 'and its count');
+	is($to, $now, 'and ends now');
+	is($from, $now - 180 * 86400 * 1000, 'six 30-day months back');
+	like($label, qr/over the last 6 months/, 'the label reads in a sentence');
+	my (undef, undef, $month_label) = subs::period_span('month', $now);
+	is($month_label, 'this month', 'a calendar month keeps its own label');
+}
+
 done_testing();

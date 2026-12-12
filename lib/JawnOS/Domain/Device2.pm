@@ -443,6 +443,34 @@ sub period_bounds {
 	return ($begin, $end, $fraction);
 }
 
+# A period in the person's words to its bounds. The calendar words (day, week,
+# month, year) still come from period_bounds, so "this week" is the calendar
+# week; a count ("6 months", "90 days", "last 3 weeks") is a span ending now.
+# Returns start, end, a label that reads in a sentence ("this month", "over the
+# last 6 months"), the unit and the count.
+sub period_span {
+	my ($period, $now) = @_;
+	$now = &rightNow() unless defined $now;
+	my $p = lc(defined $period ? $period : '');
+	$p =~ s/[\x{2018}\x{2019}]/'/g;
+	$p =~ s/^\s+|\s+$//g;
+	$p =~ s/\s+/ /g;
+	$p =~ s/^the\s+//;
+	$p =~ s/^(?:last|past|previous|trailing)\s+//;
+	if ($p =~ /^(\d+)\s*(minute|hour|day|week|month|year)s?$/) {
+		my ($n, $unit) = (0 + $1, $2);
+		my $ms = { minute => 60000, hour => 3600000, day => 86400000,
+			week => 7 * 86400000, month => 30 * 86400000, year => 365 * 86400000 }->{$unit};
+		my $label = 'over the last ' . $n . ' ' . $unit . ($n == 1 ? '' : 's');
+		return ($now - $n * $ms, $now, $label, $unit, $n);
+	}
+	my $unit = $p =~ /^(minute|hour|day|week|month|year)$/ ? $p : 'month';
+	my ($from, $to) = &period_bounds($unit, $now);
+	my $label = { minute => 'this minute', hour => 'this hour', day => 'today',
+		week => 'this week', month => 'this month', year => 'this year' }->{$unit};
+	return ($from, $to, $label, $unit, 1);
+}
+
 # the label of each of the last $n periods of a scope, oldest first, in the same
 # form the SQL bucket produces
 sub period_trend_labels {

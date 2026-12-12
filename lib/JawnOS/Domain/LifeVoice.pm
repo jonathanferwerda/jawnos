@@ -74,6 +74,12 @@ sub voice_life_answer($text, $meta = {}) {
 	return $answer if $answer;
 	$answer = &_life_measure_last_answer($low);
 	return $answer if $answer;
+	$answer = &_life_measure_average_answer($low);
+	return $answer if $answer;
+	$answer = &_life_measure_extreme_answer($low);
+	return $answer if $answer;
+	$answer = &_life_measure_change_answer($low);
+	return $answer if $answer;
 	$answer = &_life_budget_answer($low);
 	return $answer if $answer;
 	$answer = &_life_rent_answer($low);
@@ -743,8 +749,52 @@ sub _life_measure_last_answer($low) {
 	return { handled => 1, kind => 'measure', measure => $r->{'key'}, speech => $text, %$r };
 }
 
+# "how many steps on average do I take a day", "what's my average step count
+# this month". The per-day mean over the days that carry a reading.
+sub _life_measure_average_answer($low) {
+	return undef unless $low =~ /\bsteps?\b/;
+	return undef unless $low =~ /\b(?:avg|average|mean|per\s+day|a\s+day|daily)\b/;
+	my $period = $low =~ /\b(?:this|last)\s+week\b|\bweek\b/ ? 'week'
+		: $low =~ /\b(?:this|last)\s+year\b|\byear\b/ ? 'year'
+		: $low =~ /\b(?:this|last)\s+month\b|\bmonth\b/ ? 'month' : 'month';
+	my $r = &life_measure_answer('average', 'steps', $period);
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	return { handled => 1, kind => 'measure', measure => 'steps', when => 'average', speech => $r->{'text'}, %$r };
+}
+
+# "what is the least I've ever weighed", "the most I have ever weighed". The
+# all-time extreme, named with the day it was recorded.
+sub _life_measure_extreme_answer($low) {
+	return undef unless $low =~ /\bweigh(?:t|ts|ed|ing)?\b/;
+	my $mode;
+	if ($low =~ /\b(?:least|lowest|lightest|minimum|min)\b/) { $mode = 'low'; }
+	elsif ($low =~ /\b(?:highest|heaviest|maximum|max)\b/ || $low =~ /\bmost\b(?!\s+recent)/) { $mode = 'high'; }
+	return undef unless $mode;
+	return undef unless $low =~ /\b(?:ever|all\s+time|recorded|weighed|weigh\s+in)\b/;
+	my $r = &life_measure_answer($mode, 'weight');
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	return { handled => 1, kind => 'measure', measure => 'weight', when => $mode, speech => $r->{'text'}, %$r };
+}
+
+# "how much weight have I gained in the last 6 months", "how much have I lost
+# this year". A named span turns the trend question into a change over it.
+sub _life_measure_change_answer($low) {
+	return undef unless $low =~ /\bweigh(?:t|ts|ed|ing)?\b/;
+	return undef unless $low =~ /\b(?:gain(?:ed|ing)?|lost|losing|loss|lose)\b/;
+	my $span;
+	if ($low =~ /\b(\d+)\s+(day|week|month|year)s?\b/) {
+		$span = $1 . ' ' . $2 . ($1 == 1 ? '' : 's');
+	}
+	elsif ($low =~ /\b(?:this|last)\s+(week|month|year)\b/) { $span = $1; }
+	return undef unless defined $span;
+	my $r = &life_measure_answer('change', 'weight', $span);
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	return { handled => 1, kind => 'measure', measure => 'weight', when => 'change', speech => $r->{'text'}, %$r };
+}
+
 # One measure question reduced to data, shared by the resolver and the
-# /manager/measures/answer route. mode is reading, period or goal.
+# /manager/measures/answer route. mode is reading, period, average, change, low,
+# high or goal.
 sub life_measure_answer($mode, $measure, $period = 'week', $date = undef) {
 	$mode = lc(defined $mode ? $mode : '');
 	$measure = '' unless defined $measure;
@@ -826,6 +876,96 @@ sub life_measure_answer($mode, $measure, $period = 'week', $date = undef) {
 			period => $unit_span, count => $count, nights => $nights,
 			value => $sum, unit => $unit, text => $text,
 		};
+	}
+
+	# The numeric readings of this measure, oldest first. A non-numeric reading
+	# (blood pressure "118/76") is not a value to average or compare.
+	my $entries = eval { &_voice_funnel_measure_entries($app) } || [];
+	my $all = [ grep {
+		($_->{'key'} // '') eq $key
+		&& ($_->{'value'} // '') =~ /^-?[0-9]+(?:\.[0-9]+)?$/
+	} @{$entries} ];
+
+	# the all-time lightest or heaviest reading
+	if ($mode eq 'low' || $mode eq 'high') {
+		my $high = $mode eq 'high';
+		return { ok => 0, error => 'I have no ' . lc($label) . ' readings.' } unless scalar @{$all};
+		my ($pick);
+		foreach my $e ( @{$all} ) {
+			$pick = $e if !$pick || ($high ? $e->{'value'} > $pick->{'value'} : $e->{'value'} < $pick->{'value'});
+		}
+		my $at = localtime(int(($pick->{'ts'} // 0) / 1000))->strftime('%A, %B %d, %Y');
+		my $value = &_life_number($pick->{'value'});
+		my $text = $high
+			? 'Your highest recorded ' . lc($label) . ' was ' . $value . (length $unit ? ' ' . $unit : '') . ', on ' . $at . '.'
+			: 'Your lowest recorded ' . lc($label) . ' was ' . $value . (length $unit ? ' ' . $unit : '') . ', on ' . $at . '.';
+		return { ok => 1, mode => $mode, key => $key, label => $label,
+			value => $pick->{'value'}, timestamp => $pick->{'ts'}, unit => $unit, text => $text };
+	}
+
+	# the change between the reading at the start of the span and the latest
+	if ($mode eq 'change') {
+		my $now = &rightNow();
+		my ($from, $to, $span_label) = &period_span($period, $now);
+		return { ok => 0, error => 'I could not read that period.' } unless defined $from && defined $to;
+		my ($base) = grep { $_->{'ts'} <= $from } reverse @{$all};
+		my @in = grep { $_->{'ts'} >= $from && (!defined $to || $_->{'ts'} <= $to) } @{$all};
+		$base = $in[0] if !$base && @in;
+		my $latest = @in ? $in[-1] : (@{$all} ? $all->[-1] : undef);
+		return { ok => 0, error => 'I have no ' . lc($label) . ' readings ' . $span_label . '.' }
+			unless $base && $latest && $base->{'ts'} != $latest->{'ts'};
+		my $delta = $latest->{'value'} - $base->{'value'};
+		my $from_value = &_life_number($base->{'value'});
+		my $to_value = &_life_number($latest->{'value'});
+		my $from_at = localtime(int($base->{'ts'} / 1000))->strftime('%B %d, %Y');
+		my $to_at = localtime(int($latest->{'ts'} / 1000))->strftime('%B %d, %Y');
+		my $shown = length $unit ? ' ' . $unit : '';
+		my $text;
+		if (abs($delta) < 0.05) {
+			$text = 'Your ' . lc($label) . ' is about the same ' . $span_label . ', at ' . $to_value . $shown . '.';
+		}
+		else {
+			my $dir = $delta > 0 ? 'gained' : 'lost';
+			$text = 'You have ' . $dir . ' ' . &_life_number(abs($delta)) . $shown
+				. ' ' . $span_label . ', from ' . $from_value . $shown . ' on ' . $from_at
+				. ' to ' . $to_value . $shown . ' on ' . $to_at . '.';
+		}
+		return { ok => 1, mode => 'change', key => $key, label => $label, delta => $delta,
+			value => $latest->{'value'}, from => $base->{'value'}, from_ts => $base->{'ts'},
+			timestamp => $latest->{'ts'}, unit => $unit, text => $text };
+	}
+
+	# the average over the span: steps per day with a reading, another measure
+	# per reading
+	if ($mode eq 'average') {
+		my $now = &rightNow();
+		my ($from, $to, $span_label) = &period_span($period, $now);
+		return { ok => 0, error => 'I could not read that period.' } unless defined $from && defined $to;
+		my @in = grep { $_->{'ts'} >= $from && (!defined $to || $_->{'ts'} < $to) } @{$all};
+		return { ok => 0, error => 'I have no ' . lc($label) . ' readings ' . $span_label . '.' } unless @in;
+		if ($key =~ /steps?/) {
+			my (%day, %seen);
+			foreach my $e ( @in ) {
+				my $d = localtime(int($e->{'ts'} / 1000))->strftime('%Y-%m-%d');
+				$day{$d} += $e->{'value'};
+				$seen{$d} = 1;
+			}
+			my $days = scalar keys %seen;
+			my $total = 0;
+			$total += $_ for values %day;
+			my $mean = $days ? $total / $days : 0;
+			my $text = 'You averaged ' . &_life_number($mean) . ' steps a day ' . $span_label
+				. ', across ' . ($days == 1 ? 'one day' : $days . ' days') . ' with readings.';
+			return { ok => 1, mode => 'average', key => $key, label => $label, period => $period,
+				days => $days, value => $mean, total => $total, unit => $unit, text => $text };
+		}
+		my $sum = 0;
+		$sum += $_->{'value'} for @in;
+		my $mean = $sum / scalar @in;
+		my $text = 'Your ' . lc($label) . ' averaged ' . &_life_number($mean) . (length $unit ? ' ' . $unit : '')
+			. ' ' . $span_label . ' over ' . (scalar(@in) == 1 ? 'one reading' : scalar(@in) . ' readings') . '.';
+		return { ok => 1, mode => 'average', key => $key, label => $label, period => $period,
+			count => scalar @in, value => $mean, unit => $unit, text => $text };
 	}
 
 	if ($mode eq 'goal') {

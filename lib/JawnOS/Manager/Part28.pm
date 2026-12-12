@@ -254,6 +254,53 @@ sub help_measure($measure, $period, $target, $when = undef, $reading = undef) {
 			my $text = 'Your step goal is ' . $target . ' a ' . lc($scope) . '; you are at ' . $value . ' today, so you are ' . $on . '.';
 			return { measure => 'steps', when => 'goal', target => $b->{'budgeted'}, value => $b->{'value'}, on_track => ($b->{'on_track'} // ''), text => $text };
 		}
+		# the per-day average over the period, over the days that carry a
+		# reading: a day with none is no data, not a zero in the mean
+		if ($when =~ /^(?:average|avg|mean|per[_ ]?day|daily)$/) {
+			my ($from, $to, $label) = &subs::period_span($period, $now);
+			return { measure => 'steps', when => 'average', count => 0, error => 'I could not read that period.' }
+				unless defined $from && defined $to;
+			my $pts = &subs::_voice_funnel_measure_readings($person, 'steps', $from, $to);
+			return { measure => 'steps', when => 'average', count => 0, error => 'I have no step readings ' . $label . '.' } unless scalar @{$pts};
+			my (%day, %seen);
+			foreach my $p ( @{$pts} ) {
+				my $d = localtime(int($p->{'ts'} / 1000))->strftime('%Y-%m-%d');
+				$day{$d} += $p->{'value'};
+				$seen{$d} = 1;
+			}
+			my $days = scalar keys %seen;
+			my $total = 0;
+			$total += $_ for values %day;
+			my $mean = $days ? $total / $days : 0;
+			my $text = 'You averaged ' . &subs::_voice_funnel_measure_number($mean) . ' steps a day ' . $label
+				. ', across ' . ($days == 1 ? 'one day' : $days . ' days') . ' with readings.';
+			return { measure => 'steps', when => 'average', period => $period, count => $days,
+				total => $total, value => $mean, text => $text };
+		}
+		# the day's steps by part of the day, for "when did I walk"
+		if ($when =~ /^(?:parts?|part[_ ]?of[_ ]?day|by[_ ]?hour|hourly|breakdown|when)$/) {
+			my ($from, $to) = &subs::period_bounds('day', $now);
+			my $pts = &subs::_voice_funnel_measure_readings($person, 'steps', $from, $to);
+			return { measure => 'steps', when => 'parts', count => 0, error => 'I have no step readings today.' } unless scalar @{$pts};
+			my @order = (
+				[ 'night', 0, 6 ], [ 'morning', 6, 12 ],
+				[ 'afternoon', 12, 18 ], [ 'evening', 18, 24 ],
+			);
+			my (%sum, %seen);
+			foreach my $p ( @{$pts} ) {
+				my $hour = (localtime(int($p->{'ts'} / 1000)))[2];
+				my ($part) = map { $_->[0] } grep { $hour >= $_->[1] && $hour < $_->[2] } @order;
+				next unless defined $part;
+				$sum{$part} += $p->{'value'};
+				$seen{$part} = 1;
+			}
+			my @said = map { &subs::_voice_funnel_measure_number($sum{$_->[0]}) . ' steps in the ' . $_->[0] }
+				grep { $seen{$_->[0]} } @order;
+			return { measure => 'steps', when => 'parts', count => scalar @said, error => 'I have no step readings today.' }
+				unless @said;
+			my $text = 'Today you walked ' . &subs::_voice_funnel_list(@said) . '.';
+			return { measure => 'steps', when => 'parts', count => scalar @said, text => $text };
+		}
 		my $unit = ($period =~ /^(day|week|month|year)$/) ? $period : 'day';
 		my ($from, $to) = &subs::period_bounds($unit, $now);
 		return { measure => 'steps', period => $unit, count => 0, error => 'I have no step readings.' } unless defined $from && defined $to;
@@ -292,6 +339,57 @@ sub help_measure($measure, $period, $target, $when = undef, $reading = undef) {
 			my $clock = &subs::_voice_funnel_agenda_clock($last->{'ts'});
 			my $text = sprintf('You last weighed yourself on %s at %s: %s %s.', $at, $clock, &subs::_voice_funnel_measure_number($last->{'value'}), $unit);
 			return { measure => 'weight', when => 'last', unit => $unit, value => $last->{'value'}, timestamp => $last->{'ts'}, text => $text };
+		}
+		# the all-time lightest or heaviest reading the house recorded
+		if ($when =~ /^(?:low|lowest|least|lightest|minimum|min)$/
+			|| $when =~ /^(?:high|highest|heaviest|maximum|max|most)$/) {
+			my $high = $when =~ /^(?:high|highest|heaviest|maximum|max|most)$/;
+			my $readings = &subs::_voice_funnel_measure_readings($person, 'weight');
+			return { measure => 'weight', when => ($high ? 'high' : 'low'), count => 0, error => 'I have no weight readings logged yet.' }
+				unless scalar @{$readings};
+			my ($pick);
+			foreach my $r ( @{$readings} ) {
+				$pick = $r if !$pick || ($high ? $r->{'value'} > $pick->{'value'} : $r->{'value'} < $pick->{'value'});
+			}
+			my $at = localtime(int($pick->{'ts'} / 1000))->strftime('%A, %B %d, %Y');
+			my $value = &subs::_voice_funnel_measure_number($pick->{'value'});
+			my $text = $high
+				? 'Your highest recorded weight was ' . $value . ' ' . $unit . ' on ' . $at . '.'
+				: 'Your lowest recorded weight was ' . $value . ' ' . $unit . ' on ' . $at . '.';
+			return { measure => 'weight', when => ($high ? 'high' : 'low'), unit => $unit, value => $pick->{'value'}, timestamp => $pick->{'ts'}, text => $text };
+		}
+		# the change between the reading at the start of the span and the latest;
+		# a named span with the older "trend" word reads as this change too
+		if ($when =~ /^(?:change|gain|gained|lost|loss|losing|difference)$/
+			|| ($when =~ /trend/ && $period =~ /\d+\s*(?:minute|hour|day|week|month|year)/)) {
+			my ($from, $to, $label) = &subs::period_span($period, $now);
+			return { measure => 'weight', when => 'change', count => 0, error => 'I could not read that period.' }
+				unless defined $from && defined $to;
+			my $readings = &subs::_voice_funnel_measure_readings($person, 'weight');
+			my ($base) = grep { $_->{'ts'} <= $from } reverse @{$readings};
+			my @in = grep { $_->{'ts'} >= $from && (!defined $to || $_->{'ts'} <= $to) } @{$readings};
+			$base = $in[0] if !$base && @in;
+			my $latest = @in ? $in[-1] : (@{$readings} ? $readings->[-1] : undef);
+			return { measure => 'weight', when => 'change', count => 0, error => 'I have no weight readings ' . $label . '.' }
+				unless $base && $latest && $base->{'ts'} != $latest->{'ts'};
+			my $delta = $latest->{'value'} - $base->{'value'};
+			my $from_value = &subs::_voice_funnel_measure_number($base->{'value'});
+			my $to_value = &subs::_voice_funnel_measure_number($latest->{'value'});
+			my $from_at = localtime(int($base->{'ts'} / 1000))->strftime('%B %d, %Y');
+			my $to_at = localtime(int($latest->{'ts'} / 1000))->strftime('%B %d, %Y');
+			my $text;
+			if (abs($delta) < 0.05) {
+				$text = 'Your weight is about the same ' . $label . ', at ' . $to_value . ' ' . $unit . '.';
+			}
+			else {
+				my $dir = $delta > 0 ? 'gained' : 'lost';
+				$text = 'You have ' . $dir . ' ' . &subs::_voice_funnel_measure_number(abs($delta)) . ' ' . $unit
+					. ' ' . $label . ', from ' . $from_value . ' ' . $unit . ' on ' . $from_at
+					. ' to ' . $to_value . ' ' . $unit . ' on ' . $to_at . '.';
+			}
+			return { measure => 'weight', when => 'change', unit => $unit, delta => $delta,
+				from => $base->{'value'}, from_ts => $base->{'ts'}, value => $latest->{'value'},
+				timestamp => $latest->{'ts'}, text => $text };
 		}
 		if (!$target) {
 			my $budgets = &subs::db_select('settings', ['value'], { app => $person, setting => 'budget' })->hashes;
@@ -932,7 +1030,7 @@ sub remote_command_execute($c, $action, $opts = undef) {
 		return scalar(@{$list}) > 1 ? ('now playing ' . scalar(@{$list}) . ' matches') : ('now playing ' . $r->{'title'});
 	}
 	if ($a eq 'measure') {
-		my $r = help_measure($action->{'measure'}, $action->{'period'}, $action->{'target'});
+		my $r = help_measure($action->{'measure'}, $action->{'period'}, $action->{'target'}, $action->{'when'}, $action->{'reading'});
 		return $r->{'text'} || $r->{'error'} || 'I measured nothing.';
 	}
 	if ($a eq 'where_when') {

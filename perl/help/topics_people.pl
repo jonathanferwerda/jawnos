@@ -125,7 +125,7 @@ $topic{'measures'} = {
 		title => 'Measures', category => 'apps', app => 'measures',
 		templates => [ 'templates/measures/measures.html.ep', 'templates/measures/edit.html.ep' ],
 		controls => [ 'The unit this row is kept in', 'Ranges, multiple-selects and free values', 'Attach this row to an app measure' ],
-		verified => '2026-12-03',
+		verified => '2026-12-12',
 		summary => 'Track a value over time, such as your weight, steps or sleep.',
 		aliases => [ 'steps', 'sleep', 'weight', 'reading' ],
 		body => [
@@ -133,6 +133,7 @@ $topic{'measures'} = {
 			'Each row in the window is a unit the house knows. Attach one to a measure an app records, and the PV column shows that app\'s latest value. Currency and coin rows take their PV from the live rate snapshot the Crypto panel reads: one unit valued in the house\'s reporting currency, with the coins the Crypto panel offers getting a row of their own. The column fills when the snapshot refreshes and whenever this window opens, so a price is readable here without visiting the panel.',
 			'The keyboard\'s calculator uses the same units: type a quantity such as 32.33L or 5jpy and every other unit of that kind is offered beside it.',
 			'Voice answers the measures without a model. "When did I last weigh myself" gives the last reading and its date, "what\'s my weight trend" gives the recent pace, "how many steps did I take today" (or this week) sums the step readings, and "am I on track for my step goal" reads the budget against them. "What did I measure today" lists the day\'s readings, "what\'s my latest reading for weight" names that measure\'s newest value, and "how much did I sleep last night" answers when a sleep measure is recorded. "How\'s my sleep been this week" totals and averages the week\'s sleep, "did I hit my step goal yesterday" reads the goal at that day rather than today, and "when did I last take my blood pressure" names the newest reading and the day it was taken.',
+			'It also reads the shapes a single reading cannot. "How many steps on average do I record a day" gives the per-day mean over the days that carry a reading (name a week, month, year or a span such as 6 months), and "what time did I walk today" breaks the day into morning, afternoon, evening and night. "What is the least I\'ve ever weighed" and "the most I\'ve ever weighed" name the all-time low and high with their dates, and "how much weight have I gained in the last 6 months" compares the reading at the start of any named span with the latest.',
 		],
 		steps => [
 			'Open Measures and pick the kind of value: a range, a multiple-select, or a free number.',

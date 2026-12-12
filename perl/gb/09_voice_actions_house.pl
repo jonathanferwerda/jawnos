@@ -1273,13 +1273,13 @@ push @gb::app_actions_fallback, (
 		app => 'measures', do => 'answer', kind => 'read',
 		method => 'get', route => '/manager/measures/answer',
 		params => {
-			mode => 'reading for the newest value, period for a total, goal for the step goal (reading by default)',
+			mode => 'reading for the newest value, period for a total, average for a per-day or per-reading mean, change for the difference across the period, low or high for the all-time extreme, goal for the step goal (reading by default)',
 			measure => 'the measure in words: blood pressure, sleep, steps or weight (required)',
-			period => 'day, week, month or year, for a period total, optional (week by default)',
+			period => 'day, week, month, year, or a span such as 6 months, for period, average or change, optional (week by default)',
 			date => 'today, yesterday or the moment to read, optional',
 		},
 		required => { measure => 'the measure to read' },
-		desc => 'read a measure\'s newest value, a period total or the step goal',
+		desc => 'read a measure\'s newest value, a period total, a per-day average, a change across a span, an all-time low or high, or the step goal',
 		speech => sub {
 			my ($d) = @_;
 			$d = {} unless ref $d eq 'HASH';
