@@ -18,7 +18,7 @@ use strict;
 use warnings;
 use FindBin;
 
-my ($days, $json, $help, $replay, $replay_step, $show_hangs, $hangs_limit) = (7, 0, 0, 0, 5, 0, 20);
+my ($days, $json, $help, $replay, $replay_step, $show_hangs, $hangs_limit, $forecast_days) = (7, 0, 0, 0, 5, 0, 20, 0);
 for (my $i = 0; $i < @ARGV; $i++) {
 	$days = $ARGV[$i + 1] if $ARGV[$i] eq '--days' && defined $ARGV[$i + 1] && $ARGV[$i + 1] =~ /^[0-9]+$/;
 	$json = 1 if $ARGV[$i] eq '--json';
@@ -28,17 +28,22 @@ for (my $i = 0; $i < @ARGV; $i++) {
 		$show_hangs = 1;
 		$hangs_limit = 0 + $ARGV[$i + 1] if defined $ARGV[$i + 1] && $ARGV[$i + 1] =~ /^[1-9][0-9]*$/;
 	}
+	if ($ARGV[$i] eq '--forecast') {
+		$forecast_days = 2;
+		$forecast_days = 0 + $ARGV[$i + 1] if defined $ARGV[$i + 1] && $ARGV[$i + 1] =~ /^[1-7]$/;
+	}
 	$help = 1 if $ARGV[$i] eq '--help' || $ARGV[$i] eq '-h';
 }
 if ($help) {
 	print <<'USAGE';
 clothesline_audit.pl - the learned day, over the last N days (read-only)
 
-  perl scripts/clothesline_audit.pl [--days N] [--json] [--hangs [N]]
+  perl scripts/clothesline_audit.pl [--days N] [--json] [--hangs [N]] [--forecast [N]]
 
   --days N        how many calendar days back to report (default 7)
   --json          print the same report as a JSON structure
   --hangs [N]     print the newest N hung heads (default 20)
+  --forecast [N]  emulate the next N days' heads, routine by routine (default 2)
   --replay        replay the head over each day's steps and report its lead
   --replay-step N replay every Nth step (default 5; a smaller number is slower)
   --help          this text
@@ -48,7 +53,10 @@ tag) the way the clothesline does, then prints each learned day, the profile
 summary and the night window on the house clock. --replay rebuilds the head at
 each sampled step and compares its wave with the wave the canonical day's own
 offsets put the person in, then checks whether the first pill was the step they
-pressed next within ten minutes. Writes nothing.
+pressed next within ten minutes. --forecast walks the next days routine by
+routine, taking the routines before each hour as done, and prints the head the
+rail would hang then; a day the person preprogrammed is their own list. Writes
+nothing.
 USAGE
 	exit 0;
 }
@@ -601,6 +609,22 @@ else {
 			my $shown = join(' -> ', @pills[0 .. (@pills > 5 ? 4 : $#pills)]);
 			$shown = '(none)' unless length $shown;
 			printf "  head now: %s  (wave %d)\n", $shown, $d->{'head'}{'current_wave'};
+		}
+		print "\n";
+	}
+}
+
+print "== FORECAST\n" if $forecast_days;
+if ($forecast_days) {
+	my $fc = eval { &subs::clothesline_anticipatory_forecast($now, days => $forecast_days) } || [];
+	if (!@{$fc}) {
+		print "no day to emulate: too few runs to place a rest.\n";
+	}
+	foreach my $day ( @{$fc} ) {
+		printf "%s  %s%s\n", $day->{'key'}, $day->{'label'}, ($day->{'curated'} ? ' (preprogrammed' . (length($day->{'source'}) ? ', ' . $day->{'source'} : '') . ')' : ' (learned)');
+		foreach my $r ( @{ $day->{'routines'} || [] } ) {
+			my @pills = @{ $r->{'head'} || [] };
+			printf "  %s %-9s -> %s\n", $r->{'at_text'}, (defined $r->{'label'} ? $r->{'label'} : ''), (@pills ? join(', ', @pills) : '(empty)');
 		}
 		print "\n";
 	}

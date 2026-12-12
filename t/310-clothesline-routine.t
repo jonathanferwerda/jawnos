@@ -1573,6 +1573,56 @@ ok($pool_have{'coffee'}, 'a habit whose own hang is on now joins the ranker pool
 ok(!$pool_have{'dinner'}, 'a habit the clothesline keeps for later does not');
 ok($pool_have{'reddit'} && $pool_have{'water'}, "the day's own steps stay in the pool");
 
+# A preprogrammed day is emulated routine by routine: the routines before each
+# hour are taken, the rest are not, so the head at the evening is the evening's
+# own pills and never the morning's.
+my $fc_mid = JawnOSTest::ts(2026, 11, 16, 0, 0);
+my $fc_morning = $fc_mid + 9 * 3600000;
+my $fc_evening = $fc_mid + 18 * 3600000;
+my $fc_night = $fc_mid + 23 * 3600000;
+my $fc_scan = {
+	apps => {
+		pee => { hour => 9, due => 1 }, water => { hour => 9, due => 1 },
+		dinner => { hour => 18, due => 1 }, bed => { hour => 23, due => 1 },
+	},
+	pause => 6 * 3600 * 1000,
+	sessions => [],
+};
+my $fc_day = {
+	key => '2026-11-16', label => 'Monday, November 16', source => 'person', curated => 1,
+	scan => $fc_scan,
+	phases => [
+		{ key => 'w0', label => 'Morning', hour => 9, apps => [qw(pee water)] },
+		{ key => 'w1', label => 'Evening', hour => 18, apps => [qw(dinner)] },
+		{ key => 'w2', label => 'Night', hour => 23, apps => [qw(bed)] },
+	],
+	ats => [ $fc_morning, $fc_evening, $fc_night ],
+	start => $fc_morning,
+	seq => [qw(pee water dinner bed)],
+	waves => [ 0, 0, 1, 2 ],
+	times => [ $fc_morning, $fc_morning, $fc_evening, $fc_night ],
+};
+my $fc = subs::clothesline_forecast_day($fc_day, next_wave => 1, line => []);
+is_deeply($fc->{'routines'}[0]{'head'}, [qw(pee water)], 'the preprogrammed morning opens with its own pills');
+is_deeply($fc->{'routines'}[1]{'head'}, [qw(dinner)], 'the evening opens with the evening pill, not the taken morning');
+is_deeply($fc->{'routines'}[2]{'head'}, [qw(bed)], 'and the night opens with the night pill');
+
+# The learned build the rail and the forecast share: the day's own order, with
+# the ranker's prior deciding among pills the history cannot separate.
+my $build_at = JawnOSTest::ts(2026, 11, 16, 9, 5);
+my $build_scan = {
+	apps => { pee => { hour => 9, due => 1 }, water => { hour => 9, due => 1 }, dinner => { hour => 18, due => 1 } },
+	sessions => [ { seq => [qw(pee water dinner)], times => [] } ],
+	last_two => [], done => {}, done_ms => {},
+	day => { start => JawnOSTest::ts(2026, 11, 16, 9, 0) },
+	current => { start => JawnOSTest::ts(2026, 11, 16, 9, 0) },
+	pause => 6 * 3600 * 1000,
+};
+my $build = subs::clothesline_head_build($build_scan, $build_at, line => [], next_wave => 1,
+	model => { gtotal => 1, trans => {}, from => {} });
+is_deeply([ map { $_->{'app'} } @{ $build->{'head'} } ], [qw(pee water)],
+	'the learned build leads with the day in its learned order');
+
 # The scan hands the predictor the last two completed steps it needs.
 my $last_two_scan = subs::clothesline_routine_scan(
 	[ row('first_last', JawnOSTest::ts(2026, 11, 15, 9, 0)),

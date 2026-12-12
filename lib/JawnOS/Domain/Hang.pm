@@ -443,7 +443,7 @@ sub clothesline_night_guard {
 	$say = {} unless ref $say eq 'HASH';
 	my $start = (ref $daily->{'day'} eq 'HASH' && defined $daily->{'day'}{'start'}) ? $daily->{'day'}{'start'}
 		: (ref $daily->{'current'} eq 'HASH' && defined $daily->{'current'}{'start'}) ? $daily->{'current'}{'start'} : undef;
-	return $anticipated unless defined $start && $now > $start;
+	return $anticipated unless defined $start && $now >= $start;
 	my $restore = &clock_zone_adopt(&clock_zone_house());
 	my $start_hour = (localtime(int($start / 1000)))[2];
 	$restore->() if $restore;
@@ -553,15 +553,15 @@ sub clothesline_app_setting {
 	return (defined $row && defined $row->{'value'}) ? $row->{'value'} : '';
 }
 
-sub hang_to_dry {
-	my %opt = @_;
-	my $server_time = &rightNow();
+# The line's tail: the apps whose own hang wears at $server_time, with the
+# person's say over the head and the phrases that ran out and were read again.
+# The rail and the forecast read it the same way, so a future hour's tail is the
+# one that hour would really have. Nothing is written here; the caller saves a
+# renewed phrase after the line is read.
+sub clothesline_line_tail {
+	my ($server_time) = @_;
+	$server_time = &rightNow() unless defined $server_time && $server_time =~ /^\d+$/;
 	my $returner = [];
-	# The person's own settings for the anticipatory head: on or off, whether the
-	# next routine's pills ride along, whether a press recomputes it, and the
-	# per-day lists they curated. Read once, used by the head below.
-	my $anticipatory = &clothesline_anticipatory_settings();
-
 	# The line is the House's: every app's hang is one row every machine reads,
 	# whichever device wrote it. The `all` row wins; otherwise the newest copy,
 	# so the phone's hang is on the laptop's line before either saved the House
@@ -619,6 +619,22 @@ sub hang_to_dry {
 		}
 
 	}
+	return { line => $returner, say => \%say, hidden => \%hidden, renew => \%renew };
+}
+
+sub hang_to_dry {
+	my %opt = @_;
+	my $server_time = &rightNow();
+	# The person's own settings for the anticipatory head: on or off, whether the
+	# next routine's pills ride along, whether a press recomputes it, and the
+	# per-day lists they curated. Read once, used by the head below.
+	my $anticipatory = &clothesline_anticipatory_settings();
+	# The line's tail and the person's say over the head, read once.
+	my $tail = &clothesline_line_tail($server_time);
+	my $returner = $tail->{'line'};
+	my %say = %{ $tail->{'say'} };
+	my %hidden = %{ $tail->{'hidden'} };
+	my %renew = %{ $tail->{'renew'} };
 	# a renewed phrase is saved once, after every row has been read
 	foreach my $app ( sort keys %renew ) {
 		&setting_setter({ app => $app, setting => 'clothesline', value => encode_json($renew{$app}), device => 'all' });
@@ -654,46 +670,13 @@ sub hang_to_dry {
 				if defined $head_meta->{'current_wave'} && $head_meta->{'current_wave'} =~ /^\d+$/;
 		}
 		if (!@{$anticipated}) {
-			# Every app's days and the order the day runs in. The appointment scan
-			# reads only the steps the person starts and stops themselves, so a task
-			# or a default option does not teach the line a routine of its own.
+			# The learned head, built by the same sub the forecast uses, so a
+			# future hour's head is the one the rail would really hang then.
 			$daily = &clothesline_daily_hours();
-			my $anticipation = &clothesline_sequence_anticipate($daily, $server_time, limit => 40,
-				next_wave => ($anticipatory->{'next_wave'} ? 1 : 0));
-			$anticipated = &clothesline_anticipatory_habits($anticipation->{'list'} || [], $daily, rhythms_only => 1);
-			$head_wave = $anticipation->{'current_wave'};
-			# The line leads with the step the person is most likely to press next.
-			# The transitions of their own recent days re-rank the head, and a learned
-			# habit or a pill from the alphabetical rest is promoted when it is the
-			# likelier next step. The rest of the routine keeps its order. A habit the
-			# clothesline puts at another hour is not in the pool: the ranker may not
-			# pull the evening's dinner into a midday head.
-			my $pool = &clothesline_head_pool($anticipation->{'list'} || [], $daily, $returner);
-			my %pool_seen = map { $_->{'app'} => 1 } grep { ref $_ eq 'HASH' && defined $_->{'app'} } @{$pool};
-			foreach my $item ( @{$returner} ) {
-				next unless ref $item eq 'HASH' && defined $item->{'app'} && length $item->{'app'};
-				next if $pool_seen{$item->{'app'}}++;
-				push @{$pool}, { app => $item->{'app'}, wave => ($head_wave || 0) };
-			}
-			my $ranked = &clothesline_next_step_order($daily, $server_time, $pool, head => $anticipated);
-			my @leading;
-			if (@{$ranked}) {
-				my $top_n = scalar(@{$anticipated}) + 2;
-				$top_n = 8 if $top_n > 8;
-				my $last = $top_n - 1 > $#{$ranked} ? $#{$ranked} : $top_n - 1;
-				@leading = @{$ranked}[0 .. $last];
-			}
-			my %leading = map { $_->{'app'} => 1 } @leading;
-			push @leading, grep { !$leading{$_->{'app'}}++ } @{$anticipated};
-			$anticipated = \@leading;
-			# The anticipate step already sets a running step at the place the
-			# routine usually stops it. Only a session the sequence does not name at
-			# all - one started out of its order, or off its day - is put at the head
-			# here, so a running app never falls off the line.
-			my $running = ($daily->{'current'} && $daily->{'current'}{'running'}) ? $daily->{'current'}{'running'} : undef;
-			if (defined $running && length $running && !grep { $_->{'app'} eq $running } @{$anticipated}) {
-				unshift @{$anticipated}, { app => $running, wave => ($anticipation->{'current_wave'} || 0) };
-			}
+			my $build = &clothesline_head_build($daily, $server_time,
+				line => $returner, say => \%say, next_wave => $anticipatory->{'next_wave'});
+			$anticipated = $build->{'head'};
+			$head_wave = $build->{'wave'};
 		}
 	}
 	# The sequence, the habits and the predictor each choose a pill; the last two
@@ -882,6 +865,67 @@ sub hang_to_dry {
 
 }
 
+# The learned head the rail hangs, built from a routine scan: the sequence's
+# next steps, a learned habit that is due, and the predictor's re-rank, all
+# trimmed to the day's horizon and its night. The rail calls this with the live
+# scan; the forecast calls it with a scan built from a future hour, so both
+# heads come from the same rules. $scan carries the day's apps and where the
+# person stands; %opt: line (the tail now), say, next_wave, model (a test's).
+sub clothesline_head_build {
+	my ($scan, $server_time, %opt) = @_;
+	$scan = {} unless ref $scan eq 'HASH';
+	$server_time = &rightNow() unless defined $server_time && $server_time =~ /^\d+$/;
+	my $line = ref $opt{'line'} eq 'ARRAY' ? $opt{'line'} : [];
+	my $say = ref $opt{'say'} eq 'HASH' ? $opt{'say'} : {};
+	my $next_wave = $opt{'next_wave'} ? 1 : 0;
+	my %model = (ref $opt{'model'} eq 'HASH' ? (model => $opt{'model'}) : ());
+	# Every app's days and the order the day runs in. The appointment scan reads
+	# only the steps the person starts and stops themselves, so a task or a
+	# default option does not teach the line a routine of its own.
+	my $anticipation = &clothesline_sequence_anticipate($scan, $server_time, limit => 40, next_wave => $next_wave);
+	my $current_wave = $anticipation->{'current_wave'} || 0;
+	my $anticipated = &clothesline_anticipatory_habits($anticipation->{'list'} || [], $scan, rhythms_only => 1);
+	# The line leads with the step the person is most likely to press next. The
+	# transitions of their own recent days re-rank the head, and a learned habit
+	# or a pill from the alphabetical rest is promoted when it is the likelier
+	# next step. The rest of the routine keeps its order. A habit the clothesline
+	# puts at another hour is not in the pool: the ranker may not pull the
+	# evening's dinner into a midday head.
+	my $pool = &clothesline_head_pool($anticipation->{'list'} || [], $scan, $line);
+	my %pool_seen = map { $_->{'app'} => 1 } grep { ref $_ eq 'HASH' && defined $_->{'app'} } @{$pool};
+	foreach my $item ( @{$line} ) {
+		next unless ref $item eq 'HASH' && defined $item->{'app'} && length $item->{'app'};
+		next if $pool_seen{$item->{'app'}}++;
+		push @{$pool}, { app => $item->{'app'}, wave => ($current_wave || 0) };
+	}
+	my $ranked = &clothesline_next_step_order($scan, $server_time, $pool, head => $anticipated, %model);
+	my @leading;
+	if (@{$ranked}) {
+		my $top_n = scalar(@{$anticipated}) + 2;
+		$top_n = 8 if $top_n > 8;
+		my $last = $top_n - 1 > $#{$ranked} ? $#{$ranked} : $top_n - 1;
+		@leading = @{$ranked}[0 .. $last];
+	}
+	my %leading = map { $_->{'app'} => 1 } @leading;
+	push @leading, grep { !$leading{$_->{'app'}}++ } @{$anticipated};
+	$anticipated = \@leading;
+	# The anticipate step already sets a running step at the place the routine
+	# usually stops it. Only a session the sequence does not name at all - one
+	# started out of its order, or off its day - is put at the head here, so a
+	# running app never falls off the line.
+	my $running = ($scan->{'current'} && $scan->{'current'}{'running'}) ? $scan->{'current'}{'running'} : undef;
+	if (defined $running && length $running && !grep { $_->{'app'} eq $running } @{$anticipated}) {
+		unshift @{$anticipated}, { app => $running, wave => $current_wave };
+	}
+	# The sequence, the habits and the predictor each choose a pill; the last two
+	# can name a later routine without the sequence's horizon, so the whole head is
+	# read against the day once more. A running step and one the person included
+	# are never trimmed.
+	$anticipated = &clothesline_head_horizon($anticipated, $scan, $server_time, $say, $current_wave);
+	$anticipated = &clothesline_night_guard($anticipated, $scan, $server_time, $say);
+	return { head => $anticipated, wave => $current_wave, list => $anticipation->{'list'} || [] };
+}
+
 # The pills still inside the day's horizon. The sequence applies this to the
 # next routine; the habits and the predictor can name a later routine without it,
 # so the same rule is applied to the whole head. A pill whose learned hour is
@@ -897,7 +941,7 @@ sub clothesline_head_horizon {
 	$current_wave = undef unless defined $current_wave && $current_wave =~ /^\d+$/;
 	my $start = (ref $daily->{'day'} eq 'HASH' && defined $daily->{'day'}{'start'}) ? $daily->{'day'}{'start'}
 		: (ref $daily->{'current'} eq 'HASH' && defined $daily->{'current'}{'start'}) ? $daily->{'current'}{'start'} : undef;
-	return $anticipated unless defined $start && $now > $start;
+	return $anticipated unless defined $start && $now >= $start;
 	my $elapsed = $now - $start;
 	my $horizon = 90 * 60 * 1000;
 	my $restore = &clock_zone_adopt(&clock_zone_house());
@@ -1234,10 +1278,18 @@ sub clothesline_evaluation_briefing {
 					key => $d->{'key'},
 					label => $d->{'label'},
 					today => ($n == 0 ? 1 : 0),
+					curated => ($d->{'override'} ? 1 : 0),
+					source => ($d->{'source'} || ''),
 					learned => [ @{ (ref $d->{'learned'} eq 'ARRAY' ? $d->{'learned'} : []) } ],
 					phases => [ map {
 						{ key => $_->{'key'}, label => $_->{'label'}, (defined $_->{'hour'} ? (hour => 0 + $_->{'hour'}) : ()), apps => [ @{ $_->{'apps'} || [] } ] }
 					} grep { ref $_ eq 'HASH' } @{ $d->{'learned_phases'} || [] } ],
+					# the person's own list for the day, when they preprogrammed one
+					(($d->{'override'} && ref $d->{'phases'} eq 'ARRAY')
+						? (planned => [ map {
+							{ key => $_->{'key'}, label => $_->{'label'}, (defined $_->{'hour'} ? (hour => 0 + $_->{'hour'}) : ()), apps => [ @{ $_->{'apps'} || [] } ] }
+						} grep { ref $_ eq 'HASH' } @{ $d->{'phases'} } ])
+						: ()),
 				};
 			}
 		}
@@ -1272,6 +1324,32 @@ sub clothesline_evaluation_briefing {
 		};
 	}
 	splice(@ranks, 8) if @ranks > 8;
+	# The days ahead, routine by routine: the head each would hang, emulated in
+	# the day's own order. A preprogrammed day is the person's list; the others
+	# are learned. The briefing keeps one sample per named routine (the first of
+	# the Morning, Midday, Afternoon, Evening and Night) and six pills, so a
+	# review reads the shape without paying for every wave.
+	my $forecast_raw = eval { &clothesline_anticipatory_forecast($now, days => 2) } || [];
+	my @forecast;
+	foreach my $d ( @{$forecast_raw} ) {
+		next unless ref $d eq 'HASH';
+		my (%seen, @routines);
+		foreach my $r ( @{ $d->{'routines'} || [] } ) {
+			next unless ref $r eq 'HASH';
+			my $label = defined $r->{'label'} ? $r->{'label'} : '';
+			next if $seen{$label}++;
+			my @head = @{ ref $r->{'head'} eq 'ARRAY' ? $r->{'head'} : [] };
+			splice(@head, 6) if @head > 6;
+			push @routines, { at => ($r->{'at_text'} || ''), label => $label, head => \@head };
+			last if @routines >= 5;
+		}
+		push @forecast, {
+			key => $d->{'key'}, label => $d->{'label'},
+			curated => ($d->{'curated'} ? 1 : 0),
+			source => ($d->{'source'} || ''),
+			routines => \@routines,
+		};
+	}
 	my $hangs = eval {
 		&db_query(
 			"select timestamp, source, current_wave, wave_count, head from clothesline_hangs"
@@ -1311,6 +1389,7 @@ sub clothesline_evaluation_briefing {
 		head => \@head,
 		preview => $preview,
 		week => \@week_out,
+		forecast => \@forecast,
 		self_test => {
 			ok => ($self->{'ok'} ? 1 : 0),
 			days => 0 + ($self->{'days'} || 0),
@@ -1376,10 +1455,10 @@ sub clothesline_evaluation_agent {
 	my $now_text = &clock_zone_text($now, $zone);
 	my $briefing = &clothesline_evaluation_briefing($now);
 	my $depth = ((&setting_grabber({ app => '__clothesline', setting => 'evaluation_depth' }) || '') eq 'full') ? 'full' : 'brief';
-	my $system = 'You are the clothesline reviewer of JawnOS, a house that logs its life as timed appointments. The clothesline is a rail along the top of the desktop that leads with the next steps of the person\'s routine, grouped into waves (morning, midday, afternoon, evening, night). Each wave is learned from the hours its pills usually happen. The rail reads the day by the order the person takes it, not by the clock, so a wave can arrive early when the person finishes the one before it sooner than usual. The head leads with the routine under way and may carry the next one only when its first steps fall within the next ninety minutes, so a wave whose first step is hours away belongs in the tail, not the head. A briefing follows: now is the house clock; today.waves lists each wave with its learned hour and its steps, each with its own learned hour, recent_days (how many of the last fourteen days it happened) and cadence (the rhythm in days, 1 for a daily step); head is the pills actually hung now, in rank order, each with its wave and learned hour; the 9pm preview is a separate clock check, not the current head; self_test is the last two weeks of pill opens - head and tail opens and taken, the reach the extra positions the self-test keeps (the routine under way keeps its own steps, so the head can be longer than the reach), and per-position shown/opens/rate with the apps that were shown and not taken; recent_hangs is the heads the rail hung over the last week, newest first; week is the next seven days from today, each with its key, label, learned pills and their learned sections; preview is the head at 9pm on the clock: the wave under way and the next wave and its learned hour, how many minutes away it is, and whether the ninety-minute head would already carry it; settings carries the head switches and say, the apps the person already set to include or exclude by hand, which you must not propose against. Use only the numbers given. The house\'s time zone is ' . $zone . '; it is ' . $now_text . ' there now. When you name an hour, write it in ' . $zone . ', never UTC.';
+	my $system = 'You are the clothesline reviewer of JawnOS, a house that logs its life as timed appointments. The clothesline is a rail along the top of the desktop that leads with the next steps of the person\'s routine, grouped into waves (morning, midday, afternoon, evening, night). Each wave is learned from the hours its pills usually happen. The rail reads the day by the order the person takes it, not by the clock, so a wave can arrive early when the person finishes the one before it sooner than usual. The head leads with the routine under way and may carry the next one only when its first steps fall within the next ninety minutes, so a wave whose first step is hours away belongs in the tail, not the head. A briefing follows: now is the house clock; today.waves lists each wave with its learned hour and its steps, each with its own learned hour, recent_days (how many of the last fourteen days it happened) and cadence (the rhythm in days, 1 for a daily step); head is the pills actually hung now, in rank order, each with its wave and learned hour; the 9pm preview is a separate clock check, not the current head; self_test is the last two weeks of pill opens - head and tail opens and taken, the reach the extra positions the self-test keeps (the routine under way keeps its own steps, so the head can be longer than the reach), and per-position shown/opens/rate with the apps that were shown and not taken; recent_hangs is the heads the rail hung over the last week, newest first; week is the next seven days from today, each with its key, label, curated (the person preprogrammed the day), source, learned pills and their learned sections, and planned - the person\'s own pills and routines for a preprogrammed day; forecast is the next two days routine by routine, each with the hour it starts and the head the rail would hang then, emulated in the day\'s own order (the routines before that hour taken, the rest not), so read it to judge a planned day before it happens; preview is the head at 9pm on the clock: the wave under way and the next wave and its learned hour, how many minutes away it is, and whether the ninety-minute head would already carry it; settings carries the head switches and say, the apps the person already set to include or exclude by hand, which you must not propose against. Use only the numbers given. The house\'s time zone is ' . $zone . '; it is ' . $now_text . ' there now. When you name an hour, write it in ' . $zone . ', never UTC.';
 	my $instructions = $depth eq 'brief'
-		? 'Write one line only - a headline, at most twenty words, no label and no headings - saying what the head holds at the current house time (now) and whether it sits at its learned hours or a wave is early or late; then the 9pm preview as a separate clock check: which pills it would show at nine and when the next routine begins. If the head shows fewer pills than the routine, say whether the self-test reach trimmed it or a routine is split across waves; if it is split, propose a day that keeps its steps together. If the current head or the 9pm preview shows a Night pill (Sleep, Bed, Toothbrushing) while the Night routine begins later, propose a day that moves that pill into the Night wave. Keep the whole answer under 120 words. If the shape needs a change, end with one line: Plan: {"days":{"YYYY-MM-DD":{"apps":["app","app"],"sections":{"app":"w0"}}},"say":{"app":"include"},"note":"..."} - the full list per day, in order, copied from the learned day and changed only where the shape is wrong, using only the day keys and apps in the briefing. If no change is needed, end with: Plan: none. Use say only for an app the person has not set by hand (settings.say names those); a pill the self-test shows repeatedly as shown but not taken is a candidate to exclude. Write nothing after the Plan line.'
-		: 'Begin with a single headline line - at most twenty words, no label - that names the shape of the day: whether the waves are arriving in their usual hours or one has drifted, or that the shape held. Then a blank line. Then answer under exactly three headings: Shape, Drift, Predictions. Under Shape start with the head at the current house time (now): the pills actually hung, their waves and learned hours, and whether they sit at their learned hours. Then walk today\'s waves in order, giving each wave\'s learned hour and its first step, and say whether the day\'s order still matches the hours. Give the 9pm preview the briefing carries: which pills the head would show at nine, and when the next routine begins; if the next routine is more than ninety minutes away, say it is not in the head. Under Drift compare the head and the recent hangs against those hours: name every pill offered before its wave\'s usual hour (for example, a night\'s sleep offered at 9pm when it usually begins after 11pm), give the pill, the hour it was offered and the hour it usually happens, and say whether the learned hour is wrong or the order brought the wave forward. If none drifted, say so. Under Predictions give two or three concrete, falsifiable things to watch in the coming week. If the head is short, say whether the self-test reach trimmed it or a routine is split across several waves with the same hour; if it is the split, propose a day that keeps those steps together; if the current head or the 9pm preview shows a Night pill while the Night routine begins later, propose a day that moves it into the Night wave. Keep the whole answer under 400 words; the Plan line is outside that count. Plain text. If the shape needs a change, end with one line: Plan: {"days":{"YYYY-MM-DD":{"apps":["app","app"],"sections":{"app":"w0"}}},"say":{"app":"include"},"note":"the night was moved later"} - the full list per day, in order, copied from the learned day and changed only where the shape is wrong, using only the day keys and apps in the briefing. If no change is needed, end with: Plan: none. Use say only for an app the person has not set by hand (settings.say names those): include joins the head and exclude leaves it to the tail; a pill the self-test shows repeatedly as shown but not taken is a candidate to exclude. Write nothing after the Plan line.';
+		? 'Write one line only - a headline, at most twenty words, no label and no headings - saying what the head holds at the current house time (now) and whether it sits at its learned hours or a wave is early or late; then the 9pm preview as a separate clock check: which pills it would show at nine and when the next routine begins. If the head shows fewer pills than the routine, say whether the self-test reach trimmed it or a routine is split across waves; if it is split, propose a day that keeps its steps together. If the current head or the 9pm preview shows a Night pill (Sleep, Bed, Toothbrushing) while the Night routine begins later, propose a day that moves that pill into the Night wave. If forecast shows a preprogrammed day whose head at one of its routines is wrong, make that the point. Keep the whole answer under 120 words. If the shape needs a change, end with one line: Plan: {"days":{"YYYY-MM-DD":{"apps":["app","app"],"sections":{"app":"w0"}}},"say":{"app":"include"},"note":"..."} - the full list per day, in order, copied from the learned day and changed only where the shape is wrong, using only the day keys and apps in the briefing. If no change is needed, end with: Plan: none. Use say only for an app the person has not set by hand (settings.say names those); a pill the self-test shows repeatedly as shown but not taken is a candidate to exclude. Write nothing after the Plan line.'
+		: 'Begin with a single headline line - at most twenty words, no label - that names the shape of the day: whether the waves are arriving in their usual hours or one has drifted, or that the shape held. Then a blank line. Then answer under exactly three headings: Shape, Drift, Predictions. Under Shape start with the head at the current house time (now): the pills actually hung, their waves and learned hours, and whether they sit at their learned hours. Then walk today\'s waves in order, giving each wave\'s learned hour and its first step, and say whether the day\'s order still matches the hours. Give the 9pm preview the briefing carries: which pills the head would show at nine, and when the next routine begins; if the next routine is more than ninety minutes away, say it is not in the head. Under Drift compare the head and the recent hangs against those hours: name every pill offered before its wave\'s usual hour (for example, a night\'s sleep offered at 9pm when it usually begins after 11pm), give the pill, the hour it was offered and the hour it usually happens, and say whether the learned hour is wrong or the order brought the wave forward. If none drifted, say so. Under Predictions give two or three concrete, falsifiable things to watch in the coming week, and read the forecast for the next two days: for each preprogrammed day (week.curated and week.planned), say whether each routine would hang its own pills at its hour, and name any routine that would open with a pill from another routine or drop one the person planned. If the head is short, say whether the self-test reach trimmed it or a routine is split across several waves with the same hour; if it is the split, propose a day that keeps those steps together; if the current head or the 9pm preview shows a Night pill while the Night routine begins later, propose a day that moves it into the Night wave. Keep the whole answer under 400 words; the Plan line is outside that count. Plain text. If the shape needs a change, end with one line: Plan: {"days":{"YYYY-MM-DD":{"apps":["app","app"],"sections":{"app":"w0"}}},"say":{"app":"include"},"note":"the night was moved later"} - the full list per day, in order, copied from the learned day and changed only where the shape is wrong, using only the day keys and apps in the briefing. If no change is needed, end with: Plan: none. Use say only for an app the person has not set by hand (settings.say names those): include joins the head and exclude leaves it to the tail; a pill the self-test shows repeatedly as shown but not taken is a candidate to exclude. Write nothing after the Plan line.';
 	my $user = $instructions . "\n\n" . encode_json($briefing);
 	my $run = 'eval_' . md5_sum('__clothesline|' . $now . '|' . rand());
 	my ($text, $error);
@@ -1785,6 +1864,209 @@ sub clothesline_anticipatory_phases {
 			|| $a->{'wave'} <=> $b->{'wave'}
 			|| $a->{'key'} cmp $b->{'key'}
 	} @phases ];
+}
+
+# One day's routines and the head each would hang, emulated in the day's own
+# order: the routines before a moment are taken and the rest are not, and the
+# same anticipate/rank/horizon the rail runs answers. A curated day is the
+# person's own list, shown whole as the rail shows it. $day carries the phases,
+# their start moments (ats), the day's sequence and, for a curated day, the
+# times the sequence keeps. Nothing is written.
+sub clothesline_forecast_day {
+	my ($day, %opt) = @_;
+	return undef unless ref $day eq 'HASH';
+	my $phases = ref $day->{'phases'} eq 'ARRAY' ? $day->{'phases'} : [];
+	my $ats = ref $day->{'ats'} eq 'ARRAY' ? $day->{'ats'} : [];
+	my $scan = ref $day->{'scan'} eq 'HASH' ? $day->{'scan'} : {};
+	my $start = $day->{'start'};
+	my $seq = ref $day->{'seq'} eq 'ARRAY' ? $day->{'seq'} : [];
+	my $waves = ref $day->{'waves'} eq 'ARRAY' ? $day->{'waves'} : [];
+	my $times = ref $day->{'times'} eq 'ARRAY' ? $day->{'times'} : [];
+	my $curated = $day->{'curated'} ? 1 : 0;
+	return undef unless @{$phases} && @{$ats} >= @{$phases} && defined $start && $start =~ /^\d+$/;
+	return undef if $curated && (!@{$seq} || @{$times} < @{$seq});
+	my $say = ref $opt{'say'} eq 'HASH' ? $opt{'say'} : {};
+	my $next_wave = $opt{'next_wave'} ? 1 : 0;
+	my $line_at = sub {
+		my ($at) = @_;
+		if (ref $opt{'line_of'} eq 'CODE') {
+			my $t = &{ $opt{'line_of'} }($at);
+			return ref $t eq 'HASH' ? ($t->{'line'} || []) : (ref $t eq 'ARRAY' ? $t : []);
+		}
+		return ref $opt{'line'} eq 'ARRAY' ? $opt{'line'} : [];
+	};
+	my $restore = &clock_zone_adopt(&clock_zone_house());
+	my (@out, @done_order);
+	for my $p ( 0 .. $#{$phases} ) {
+		# The routines before this one are taken; this one has not started.
+		my (%done, %done_ms);
+		for my $q ( 0 .. $p - 1 ) {
+			my $ms = $ats->[$q];
+			foreach my $app ( @{ $phases->[$q]{'apps'} || [] } ) {
+				next unless defined $app && length $app;
+				$done{$app}++;
+				push @{$done_ms{$app}}, $ms;
+			}
+		}
+		my @last_two = @done_order ? @done_order[($#done_order > 0 ? $#done_order - 1 : 0) .. $#done_order] : ();
+		my $synth = {
+			%{$scan},
+			sessions => ($curated ? [] : (ref $scan->{'sessions'} eq 'ARRAY' ? $scan->{'sessions'} : [])),
+			done => \%done,
+			done_ms => \%done_ms,
+			last_two => \@last_two,
+			day => { start => $start },
+			current => { start => $start, running => undef },
+		};
+		my @head;
+		if ($curated) {
+			my $got = &clothesline_sequence_anticipate($synth, $ats->[$p],
+				limit => 40, sequence => $seq, waves => $waves, times => $times,
+				force_due => 1, next_wave => $next_wave);
+			@head = map { $_->{'app'} } @{ $got->{'list'} || [] };
+		}
+		else {
+			my $built = &clothesline_head_build($synth, $ats->[$p],
+				line => &{$line_at}($ats->[$p]), say => $say, next_wave => $next_wave,
+				(ref $opt{'model'} eq 'HASH' ? (model => $opt{'model'}) : ()));
+			@head = map { $_->{'app'} } @{ $built->{'head'} || [] };
+		}
+		splice(@head, 8) if @head > 8;
+		push @out, {
+			key => $phases->[$p]{'key'},
+			label => $phases->[$p]{'label'},
+			hour => (defined $phases->[$p]{'hour'} ? 0 + $phases->[$p]{'hour'} : undef),
+			at => 0 + $ats->[$p],
+			at_text => POSIX::strftime('%H:%M', localtime($ats->[$p] / 1000)),
+			head => \@head,
+		};
+		push @done_order, grep { defined $_ && length $_ } @{ $phases->[$p]{'apps'} || [] };
+	}
+	$restore->() if $restore;
+	return { key => $day->{'key'}, label => $day->{'label'}, source => $day->{'source'}, curated => $curated, routines => \@out };
+}
+
+# The next days' heads, routine by routine: the learned day for every day and,
+# where the person preprogrammed a day, their own list, each moment placed by
+# that day's clock and answered by the rail's own build. The evaluation agent
+# reads this to judge a planned day before it happens. $now, %opt: days (how
+# many, 2 by default and 7 at most).
+sub clothesline_anticipatory_forecast {
+	my ($now, %opt) = @_;
+	$now = &rightNow() unless defined $now && $now =~ /^\d+$/;
+	my $days = (defined $opt{'days'} && $opt{'days'} =~ /^\d+$/ && $opt{'days'} > 0) ? 0 + $opt{'days'} : 2;
+	$days = 7 if $days > 7;
+	my $s = &clothesline_anticipatory_settings();
+	my $restore = &clock_zone_adopt(&clock_zone_house());
+	my @lt = localtime(int($now / 1000));
+	my $midnight = timelocal(0, 0, 0, $lt[3], $lt[4], $lt[5]) * 1000;
+	my $tail_now = &clothesline_line_tail($now);
+	my $say = $tail_now->{'say'};
+	my $next_wave = $s->{'next_wave'} ? 1 : 0;
+	my @out;
+	for my $n ( 0 .. $days - 1 ) {
+		my $mid = &calendar_shift($midnight, $n, 'day');
+		my $morning = $mid + 9 * 3600000;
+		my $key = &day_key($morning);
+		my $scan = eval { &clothesline_daily_hours($morning) } || {};
+		next unless ref $scan eq 'HASH';
+		my $value = $s->{'days'}{$key};
+		my ($apps, $sections);
+		if (ref $value eq 'ARRAY') { $apps = $value; }
+		elsif (ref $value eq 'HASH' && ref $value->{'apps'} eq 'ARRAY') {
+			$apps = $value->{'apps'};
+			$sections = ref $value->{'sections'} eq 'HASH' ? $value->{'sections'} : {};
+		}
+		my $curated = ref $apps eq 'ARRAY' && @{$apps} ? 1 : 0;
+		my $source = !defined $value ? '' : (ref $value eq 'HASH' && ($value->{'source'} // '') eq 'agent') ? 'agent' : 'person';
+		my $ant = &clothesline_sequence_anticipate($scan, $morning, limit => 400, all_waves => 1);
+		my $rows = &clothesline_anticipatory_habits([ grep { defined $_ && length $_ } @{ $ant->{'list'} || [] } ], $scan);
+		my ($phases, $seq, $waves, $times, $start, @ats);
+		if ($curated) {
+			my @keep = grep { defined $_ && length $_ && !&clothesline_app_off_line($_) } @{$apps};
+			$phases = &clothesline_anticipatory_phases(\@keep, $rows, $scan, $sections || {});
+			next unless ref $phases eq 'ARRAY' && @{$phases};
+			# the day's own clock: each routine starts at its learned hour, and a
+			# night after eleven is the next calendar morning
+			my (@sq, @wv, @tm);
+			my ($at0, $prev);
+			for my $p ( 0 .. $#{$phases} ) {
+				my $hour = (defined $phases->[$p]{'hour'} && $phases->[$p]{'hour'} =~ /^\d+$/) ? 0 + $phases->[$p]{'hour'} : 9;
+				my $clock = $hour < 5 ? $hour + 24 : $hour;
+				if (!defined $at0) { $at0 = $mid + $hour * 3600000; $prev = $clock; }
+				else {
+					my $adv = $clock - $prev;
+					$adv += 24 if $adv <= 0 && $clock != $prev;
+					$at0 += $adv * 3600000;
+					$prev = $clock;
+				}
+				$ats[$p] = $at0;
+				foreach my $app ( @{ $phases->[$p]{'apps'} || [] } ) {
+					next unless defined $app && length $app;
+					push @sq, $app;
+					push @wv, $p;
+					push @tm, $at0;
+				}
+			}
+			next unless @sq;
+			($seq, $waves, $times, $start) = (\@sq, \@wv, \@tm, $tm[0]);
+		}
+		else {
+			my $canon = &clothesline_sequence_canonical($scan->{'sessions'}, $scan->{'start_app'});
+			next unless ref $canon eq 'HASH' && ref $canon->{'seq'} eq 'ARRAY' && @{ $canon->{'seq'} }
+				&& ref $canon->{'times'} eq 'ARRAY' && @{ $canon->{'times'} };
+			$seq = $canon->{'seq'};
+			$waves = ref $canon->{'waves'} eq 'ARRAY' ? $canon->{'waves'} : [];
+			my $ct = $canon->{'times'};
+			my @c0 = localtime(int($ct->[0] / 1000));
+			my $tod = $c0[2] * 3600 + $c0[1] * 60 + $c0[0];
+			$start = $mid + $tod * 1000;
+			# The learned day's own routines are its waves, one sample at each
+			# wave's first step. The phases read the day's apps once each, which
+			# is right for the dialog but collapses a step the day keeps twice
+			# (the water and the vape), so the forecast reads the waves here.
+			my %by_wave;
+			for my $i ( 0 .. $#{$seq} ) {
+				my $w = defined $waves->[$i] ? $waves->[$i] : 0;
+				my $off = defined $ct->[$i] ? $ct->[$i] - $ct->[0] : 0;
+				push @{ $by_wave{$w} }, { app => $seq->[$i], off => $off };
+			}
+			my @ph;
+			for my $w ( sort { $a <=> $b } keys %by_wave ) {
+				my $min = (sort { $a <=> $b } map { $_->{'off'} } @{ $by_wave{$w} })[0];
+				my $at_ms = $start + (defined $min ? $min : 0);
+				my @t = localtime(int($at_ms / 1000));
+				$ats[scalar @ph] = $at_ms;
+				push @ph, {
+					key => 'w' . $w,
+					label => &clothesline_anticipatory_wave_name($t[2]),
+					hour => $t[2],
+					apps => [ map { $_->{'app'} } @{ $by_wave{$w} } ],
+				};
+			}
+			$phases = \@ph;
+			next unless @{$phases};
+		}
+		my $day = {
+			key => $key,
+			label => POSIX::strftime('%A, %B %d', localtime($mid / 1000)),
+			source => $source,
+			curated => $curated,
+			scan => $scan,
+			phases => $phases,
+			ats => \@ats,
+			start => $start,
+			seq => $seq,
+			waves => $waves,
+			times => $times,
+		};
+		my $fc = &clothesline_forecast_day($day,
+			say => $say, next_wave => $next_wave,
+			line_of => sub { &clothesline_line_tail($_[0]) });
+		push @out, $fc if ref $fc eq 'HASH';
+	}
+	$restore->() if $restore;
+	return \@out;
 }
 
 # The habits one day's shape leaves out. The routine is read from the one day

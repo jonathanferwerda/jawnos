@@ -3044,7 +3044,9 @@ sub clothesline_sequence_anticipate {
 	my $day_start = (ref $scan->{'day'} eq 'HASH' && defined $scan->{'day'}{'start'}) ? $scan->{'day'}{'start'}
 		: (ref $scan->{'current'} eq 'HASH' && defined $scan->{'current'}{'start'}) ? $scan->{'current'}{'start'}
 		: undef;
-	my $elapsed = (defined $day_start && defined $now && $now > $day_start) ? $now - $day_start : undef;
+	# A moment equal to the day's start is the day's first minute, not a moment
+	# with no clock: elapsed time zero still trims a far routine from the head.
+	my $elapsed = (defined $day_start && defined $now && $now >= $day_start) ? $now - $day_start : undef;
 	for my $i ( 0 .. $#{$seq} ) {
 		my $app = $seq->[$i];
 		if (!$all && ($left2{$app} //= ($done->{$app} || 0)) > 0) { $left2{$app}--; next; }

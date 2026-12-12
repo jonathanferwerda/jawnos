@@ -56,12 +56,26 @@ use Mojo::Collection;
 	local *subs::clothesline_house_day = sub { return ( '2026-12-11', 21, 0 ) };
 	local *subs::clothesline_anticipatory_week = sub {
 		return [ {
-			today => 1, label => 'Friday, December 11', override => 0,
+			today => 1, label => 'Friday, December 11', override => 1,
 			learned => [ 'wake_up', 'coffee', 'dinner', 'sleep' ],
 			phases => [
 				{ key => 'w0', label => 'Morning', hour => 8,  apps => [ 'wake_up', 'coffee' ] },
 				{ key => 'w1', label => 'Evening', hour => 19, apps => [ 'dinner' ] },
 				{ key => 'w2', label => 'Night',   hour => 23, apps => [ 'sleep' ] },
+			],
+			learned_phases => [
+				{ key => 'w0', label => 'Morning', hour => 8,  apps => [ 'wake_up', 'coffee' ] },
+				{ key => 'w1', label => 'Evening', hour => 19, apps => [ 'dinner' ] },
+				{ key => 'w2', label => 'Night',   hour => 23, apps => [ 'sleep' ] },
+			],
+		} ];
+	};
+	local *subs::clothesline_anticipatory_forecast = sub {
+		return [ {
+			key => '2026-12-12', label => 'Saturday, December 12', source => 'person', curated => 1,
+			routines => [
+				{ key => 'w0', label => 'Morning', hour => 8, at => 1_800_000_000_000, at_text => '08:00', head => [ 'wake_up', 'coffee' ] },
+				{ key => 'w1', label => 'Evening', hour => 19, at => 1_800_039_600_000, at_text => '19:00', head => [ 'dinner' ] },
 			],
 		} ];
 	};
@@ -122,6 +136,13 @@ use Mojo::Collection;
 	is($b->{'preview'}->{'next'}->{'in_minutes'}, 120, 'and it is two hours away');
 	ok(!$b->{'preview'}->{'next'}->{'in_head'}, 'so it is not in the head');
 	is_deeply($b->{'settings'}->{'say'}, {}, 'no hand-set say by default');
+	is($b->{'week'}[0]{'curated'}, 1, 'a preprogrammed day is marked in the week');
+	is(scalar @{ $b->{'week'}[0]{'planned'} || [] }, 3, 'and its own routines ride along');
+	is($b->{'forecast'}[0]{'curated'}, 1, 'the preprogrammed day is forecast');
+	is_deeply($b->{'forecast'}[0]{'routines'}[0]{'head'}, [qw(wake_up coffee)],
+		'with the head its morning would hang');
+	is_deeply($b->{'forecast'}[0]{'routines'}[1]{'head'}, [qw(dinner)],
+		'and the evening its evening would hang');
 }
 
 # --------------------------------------------------------------- the agent run
