@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5596 - Coding agent: the conversation's estimated cost above the composer
 - v0.1.5595 - Update now answers before the restart
 - v0.1.5593 - coding tools audit: no numeric warning on runs with empty timestamps
 - v0.1.5592 - Music MSE: park the overlay on the first landed fragment, not at sourceopen

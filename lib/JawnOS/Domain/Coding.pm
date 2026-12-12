@@ -417,6 +417,25 @@ sub coding_conversation_archived_set {
 	return ($on ? 1 : 0);
 }
 
+# The moment a conversation was last emptied. The thread keeps one name, so a
+# Forget or a Delete starts a new thread under it; spend banked before that
+# moment belongs to the old thread and must not appear in the new one's cost.
+# One value for the house, like the archive flag.
+sub coding_conversation_epoch {
+	my ($conversation) = @_;
+	my $name = &coding_conversation_key($conversation);
+	my $v = &subs::setting_grabber({ app => '__president', setting => 'coding_conversation_epoch_' . $name, device => 'all' });
+	return (defined $v && $v =~ /^[0-9]+$/) ? $v + 0 : 0;
+}
+
+sub coding_conversation_epoch_bump {
+	my ($conversation) = @_;
+	my $name = &coding_conversation_key($conversation);
+	my $now = &subs::rightNow();
+	&subs::setting_setter({ app => '__president', setting => 'coding_conversation_epoch_' . $name, value => $now, device => 'all' });
+	return $now + 0;
+}
+
 # Snapshot a run for the panel. `steps` is the whole list, so a poller can
 # render only the new tail; observations in it are already trimmed. The setting
 # stays the live snapshot the panel polls; the table is the durable history.
@@ -539,6 +558,8 @@ sub coding_run_current {
 	return {
 		run => 0, conversation => $conversation, state => 'none', steps => [], current => {},
 		calls => 0, tokens_in => 0, tokens_out => 0, started => 0, model_ms => 0,
+		conversation_calls => 0, conversation_tokens_in => 0, conversation_tokens_out => 0,
+		cost => 0, cost_currency => '', cost_text => '',
 		worker => &coding_worker_alive(),
 	} unless defined $id && $id =~ /^[0-9]+$/;
 	return &coding_run_view($id);
@@ -602,6 +623,76 @@ sub coding_run_spend {
 	return $spend;
 }
 
+# Spend banked for a whole conversation, across every run it has had. The live
+# run's own count is in coding_run_spend; this is the thread's lifetime, the
+# number the stats line shows as the conversation's cost. Runs are joined by the
+# durable agent_run name, and nothing started before the conversation's epoch
+# counts: a Forget or a Delete begins a fresh thread under the same name, and the
+# money the old one spent must not follow it. A short cache keeps the poll and the
+# streaming push from scanning the ledger several times a second.
+our %coding_conversation_spend_cache;
+sub coding_conversation_spend {
+	my ($conversation) = @_;
+	my $name = &coding_conversation_key($conversation);
+	my $now = Time::HiRes::time() * 1000;
+	my $cached = $coding_conversation_spend_cache{$name};
+	if ($cached && $now - $cached->{'at'} < 2000) {
+		return $cached;
+	}
+	my $epoch = eval { &coding_conversation_epoch($name) } || 0;
+	my $row = eval {
+		&subs::db_query(
+			'select count(*) as calls,'
+			. ' coalesce(sum(s.tokens_in), 0) as tokens_in,'
+			. ' coalesce(sum(s.tokens_out), 0) as tokens_out'
+			. ' from ai_spend s join agent_run r on r.id = s.run'
+			. ' where r.kind = ? and r.name = ?'
+			. ' and (? = 0 or cast(coalesce(nullif(r.started, \'\'), 0) as integer) >= ?)',
+			'coding', $name, $epoch, $epoch
+		)->hashes->[0];
+	};
+	my $spend = { at => $now, calls => 0, tokens_in => 0, tokens_out => 0 };
+	if (ref $row eq 'HASH') {
+		$spend->{'calls'}      = ($row->{'calls'} // 0) + 0;
+		$spend->{'tokens_in'}  = ($row->{'tokens_in'} // 0) + 0;
+		$spend->{'tokens_out'} = ($row->{'tokens_out'} // 0) + 0;
+	}
+	$coding_conversation_spend_cache{$name} = $spend;
+	if (keys %coding_conversation_spend_cache > 100) {
+		delete @coding_conversation_spend_cache{ grep { $now - ($coding_conversation_spend_cache{$_}{'at'} // 0) > 60_000 } keys %coding_conversation_spend_cache };
+	}
+	return $spend;
+}
+
+# The thread's spend priced at the house's inferred rate. `per_k` is what the
+# balance readings say a thousand tokens cost (ai_token_price); the text is
+# ready for the stats line, so the browser does not need the currency picker or
+# a second money format. An unpriced conversation keeps an empty text and the
+# display says it does not know.
+sub coding_conversation_cost {
+	my ($conversation) = @_;
+	my $spend = &coding_conversation_spend($conversation);
+	my $tokens = ($spend->{'tokens_in'} || 0) + ($spend->{'tokens_out'} || 0);
+	my $cost = {
+		conversation_calls      => $spend->{'calls'} || 0,
+		conversation_tokens_in  => $spend->{'tokens_in'} || 0,
+		conversation_tokens_out => $spend->{'tokens_out'} || 0,
+		cost         => 0,
+		cost_currency => '',
+		cost_text     => '',
+	};
+	return $cost unless $tokens > 0;
+	my $per_k = eval { &subs::ai_token_price('1w') };
+	return $cost unless defined $per_k && $per_k > 0;
+	my $money = $per_k * $tokens / 1000;
+	my $currency = eval { &subs::crypto_report_currency() } || 'USD';
+	$cost->{'cost'} = $money;
+	$cost->{'cost_currency'} = $currency;
+	$cost->{'cost_text'} = &subs::currency_money($money) . ' ' . $currency;
+	$cost->{'price_per_k'} = $per_k;
+	return $cost;
+}
+
 sub coding_run_calls {
 	my ($id) = @_;
 	return (&coding_run_spend($id))->{'calls'};
@@ -638,6 +729,11 @@ sub coding_run_view {
 		cancel       => ($state->{'cancel'} // 0) ? 1 : 0,
 		worker       => &coding_worker_alive(),
 	};
+	# The thread's lifetime spend, priced from the balance readings, sits beside
+	# the run's own token counts: the line says what this conversation has cost,
+	# not only what the current run has spent so far.
+	my $cost = &coding_conversation_cost($view->{'conversation'});
+	$view->{$_} = $cost->{$_} for keys %{$cost};
 	# A run whose job row vanished (the master wipes ~/.president/minion.db on
 	# a reload) and whose worker never wrote a finish is stale, not forever
 	# queued. Say so instead of leaving the panel polling.
@@ -2130,10 +2226,12 @@ sub coding_run_push {
 	# current. The ledger read is cached for two seconds: the streaming sink
 	# pushes far more often than the spend can move.
 	my $spend = &coding_run_spend($id, 2000);
+	$conversation = defined $conversation && length $conversation
+		? "$conversation" : ($state->{'conversation'} // '');
+	my $cost = &coding_conversation_cost($conversation);
 	my $frame = {
 		coding_run          => $id + 0,
-		coding_conversation => defined $conversation && length $conversation
-			? "$conversation" : ($state->{'conversation'} // ''),
+		coding_conversation => $conversation,
 		coding_seq          => ($state->{'seq'} // 0) + 0,
 		coding_state        => ($state->{'state'} // ''),
 		coding_updated      => ($state->{'updated'} // 0) + 0,
@@ -2142,6 +2240,9 @@ sub coding_run_push {
 		coding_calls        => $spend->{'calls'},
 		coding_tokens_in    => $spend->{'tokens_in'},
 		coding_tokens_out   => $spend->{'tokens_out'},
+		coding_cost         => $cost->{'cost'} || 0,
+		coding_cost_currency => ($cost->{'cost_currency'} // ''),
+		coding_cost_text    => ($cost->{'cost_text'} // ''),
 		coding_started      => ($state->{'started'} // 0) + 0,
 		coding_finished     => ($state->{'finished'} // 0) + 0,
 		coding_model_ms     => ($state->{'model_ms'} // 0) + 0,

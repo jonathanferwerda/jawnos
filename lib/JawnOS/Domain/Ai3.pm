@@ -250,6 +250,85 @@ sub ai_balance_source_publish {
 	return defined $result ? 1 : 0;
 }
 
+# The money a balance series lost over a window: each drop between two readings
+# is a spend, and a rise is a top-up rather than a negative fall. Points are
+# { t => milliseconds, v => amount }; the series is sorted here so a stored
+# history need not be. Points outside the window are dropped, so the fall is the
+# window's own. Pure, so the price can be pinned without a provider or a
+# database.
+sub ai_balance_fall {
+	my ($points, $since, $until) = @_;
+	my @p = sort { $a->{'t'} <=> $b->{'t'} }
+		grep {
+			ref $_ eq 'HASH' && defined $_->{'t'} && defined $_->{'v'}
+				&& (!defined $since || $_->{'t'} >= $since)
+				&& (!defined $until || $_->{'t'} <= $until)
+		} @{ ref $points eq 'ARRAY' ? $points : [] };
+	my $fall = 0;
+	for my $i ( 1 .. $#p ) {
+		my $drop = $p[ $i - 1 ]{'v'} - $p[$i]{'v'};
+		$fall += $drop if $drop > 0;
+	}
+	return $fall;
+}
+
+# What the house pays per thousand tokens, inferred from the balance readings
+# the Cost pill charts: the money every account lost over the window divided by
+# the tokens the same accounts' model calls banked in it. The provider names do
+# not always match the account name (ollama_cloud and ollama_remote draw on the
+# ollama account), so a ledger row is counted when its provider is an account or
+# starts with the account and an underscore. The reading is cached for ten
+# minutes: an estimate that moves with every poll would be noise, and the
+# balance itself only refreshes every ten. Undefined until an account has both a
+# balance history and priced tokens, so a display can say it does not know
+# rather than show a made-up zero.
+our %ai_token_price_cache;
+sub ai_token_price {
+	my ($window) = @_;
+	$window = '1w' unless defined $window && length $window;
+	my $now = &subs::rightNow();
+	my $cached = $ai_token_price_cache{$window};
+	return $cached->{'per_k'} if $cached && $now - $cached->{'at'} < 600000;
+	my $report = eval { &subs::ai_balance_report() } || {};
+	my $history = (ref $report eq 'HASH' && ref $report->{'history'} eq 'HASH') ? $report->{'history'} : {};
+	my $span = &ai_window_span_ms($window, $now);
+	my $since = $now - $span;
+	my $base = uc(eval { &subs::crypto_report_currency() } || 'USD');
+	my @accounts = grep { ref $history->{$_} eq 'ARRAY' && @{ $history->{$_} } } keys %{$history};
+	my $fall = 0;
+	foreach my $account (@accounts) {
+		my $series = $history->{$account};
+		my $last = $series->[-1];
+		my $from = uc($last->{'c'} // '');
+		$from = $base unless length $from;
+		my $rate = ($from eq $base) ? 1 : eval { &subs::exchange_rate($from, $base) };
+		next unless defined $rate && $rate > 0;
+		$fall += &ai_balance_fall($series, $since, $now) * $rate;
+	}
+	my $tokens = 0;
+	if (@accounts) {
+		my $rows = eval {
+			&subs::db_query(
+				'select provider, sum(coalesce(tokens_in, 0) + coalesce(tokens_out, 0)) as tokens'
+				. ' from ai_spend where minute >= ? group by provider',
+				&subs::ai_spend_minute_key($since))->hashes;
+		};
+		foreach my $row ( @{ ref $rows eq 'ARRAY' ? $rows : [] } ) {
+			my $provider = $row->{'provider'} // '';
+			next unless grep {
+				$provider eq $_ || index($provider, $_ . '_') == 0
+			} @accounts;
+			$tokens += ($row->{'tokens'} // 0) + 0;
+		}
+	}
+	my $per_k = ($tokens > 0 && $fall > 0) ? ($fall / $tokens) * 1000 : undef;
+	$ai_token_price_cache{$window} = { at => $now, per_k => $per_k };
+	if (keys %ai_token_price_cache > 8) {
+		delete @ai_token_price_cache{ grep { $now - ($ai_token_price_cache{$_}{'at'} // 0) > 3600000 } keys %ai_token_price_cache };
+	}
+	return $per_k;
+}
+
 # The balance document from ollama.com's GET /api/balance, as a Cost row. A
 # current plan reports the remaining included credits for the period, that
 # period's allowance, and any separate purchased credits; the row's available

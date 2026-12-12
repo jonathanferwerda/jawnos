@@ -17,7 +17,7 @@ use JawnOSTest;
 # The domain layer is lazy: load the real definitions before the local *subs::
 # stubs below, or a later module load would replace them.
 subs::preload($_) for qw(crypto_rates_read crypto_report_currency exchange_rate);
-subs::preload($_) for qw(ai_spend_since ai_spend_buckets ai_spend_roles ai_spend_minute_ms ai_spend_minute_key ai_spend_sessions ai_spend_daily_buckets ai_spend_daily_roles ai_spend_daily_since ai_balance_external_daily ai_balance_runway_words ai_balance_runway_at_label ai_balance_role_label ai_balance_active_html ai_balance_roles_html);
+subs::preload($_) for qw(ai_spend_since ai_spend_buckets ai_spend_roles ai_spend_minute_ms ai_spend_minute_key ai_spend_sessions ai_spend_daily_buckets ai_spend_daily_roles ai_spend_daily_since ai_balance_external_daily ai_balance_fall ai_token_price ai_balance_runway_words ai_balance_runway_at_label ai_balance_role_label ai_balance_active_html ai_balance_roles_html);
 subs::preload($_) for qw(ai_ollama_balance_row ai_ollama_balance_source);
 subs::preload($_) for qw(ai_code_parse ai_code_point ai_code_merge ai_code_history ai_code_seed ai_code_capture ai_code_refresh ai_code_window ai_code_buckets ai_code_chart ai_code_bars);
 
@@ -361,6 +361,46 @@ package main;
 	is &subs::ai_spend_since(), ts(2026, 11, 2, 10, 5), 'the ledger start is read back as an instant';
 	local *subs::db_query = sub { FakeSince->new([ { m => undef } ]) };
 	ok !defined &subs::ai_spend_since(), 'an empty ledger has no start';
+}
+
+# ---- the inferred token price ----------------------------------------------
+# The price the stats line prices a conversation with: the money a balance fell
+# over a window divided by the tokens the same account's calls banked in it. A
+# rise is a top-up, not a negative spend, and a reading outside the window is
+# not part of its fall.
+is &subs::ai_balance_fall([
+	{ t => 3000, v => 10 },
+	{ t => 1000, v => 20 },
+	{ t => 2000, v => 15 },
+	{ t => 4000, v => 18 },
+], 1000, 3000), 10, 'only the drops inside the window count, in clock order';
+is &subs::ai_balance_fall([ { t => 1000, v => 20 }, { t => 2000, v => 30 } ], 1000), 0,
+	'a top-up is a rise, not a negative fall';
+is &subs::ai_balance_fall([], 1000), 0, 'no readings is no fall';
+{
+	no warnings 'redefine';
+	local %subs::ai_token_price_cache = ();
+	local *subs::rightNow = sub { return 1_000_000_000 };
+	local *subs::crypto_report_currency = sub { return 'USD' };
+	local *subs::ai_spend_minute_key = sub { return '2026-01-01 00:00' };
+	local *subs::ai_balance_report = sub {
+		return { history => { ollama => [
+			{ t => 1_000_000_000 - 7 * 86400000, v => 20, c => 'USD' },
+			{ t => 1_000_000_000 - 86400000, v => 10, c => 'USD' },
+		] } };
+	};
+	local *subs::db_query = sub {
+		return FakeSince->new([
+			{ provider => 'ollama_cloud', tokens => 8000 },
+			{ provider => 'ollama_remote', tokens => 2000 },
+			{ provider => 'cloudflare', tokens => 50000 },
+		]);
+	};
+	is &subs::ai_token_price('1w'), 1,
+		'the fall over the week prices the account\'s own and aliased tokens, not a free provider\'s';
+	local %subs::ai_token_price_cache = ();
+	local *subs::ai_balance_report = sub { return { history => {} } };
+	ok !defined &subs::ai_token_price('1w'), 'with no balance history there is no price to show';
 }
 
 # ---- the ledger's minutes and sessions --------------------------------------

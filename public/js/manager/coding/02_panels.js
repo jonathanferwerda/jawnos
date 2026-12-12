@@ -382,6 +382,12 @@ function codingChatStatsPaint(panel) {
 	bar.find('.coding_chat_stats_rate')
 		.text(codingT('{0} tok/s', codingChatRate(rate)))
 		.attr('title', modelMs > 0 ? codingT('Output tokens against model time') : codingT('Output tokens against elapsed time'));
+	var cost = String(panel.data('coding_cost_text') || '');
+	bar.find('.coding_chat_stats_cost')
+		.text(cost || '—')
+		.attr('title', cost
+			? codingT('Estimated cost of the whole conversation: {0}', cost)
+			: codingT('Cost is estimated from the provider balance; this conversation has no priced spend yet.'));
 }
 
 // Take the run's own numbers from a snapshot. `started` is the worker's clock,
@@ -403,6 +409,9 @@ function codingChatStatsShow(mount, r) {
 	if (r.tokens_in !== undefined) { panel.data('coding_tokens_in', parseInt(r.tokens_in, 10) || 0); }
 	if (r.tokens_out !== undefined) { panel.data('coding_tokens_out', parseInt(r.tokens_out, 10) || 0); }
 	if (r.model_ms !== undefined) { panel.data('coding_model_ms', parseInt(r.model_ms, 10) || 0); }
+	if (r.cost_text !== undefined) { panel.data('coding_cost_text', r.cost_text ? String(r.cost_text) : ''); }
+	if (r.cost !== undefined) { panel.data('coding_cost', parseFloat(r.cost) || 0); }
+	if (r.cost_currency !== undefined) { panel.data('coding_cost_currency', r.cost_currency || ''); }
 	codingChatStatsPaint(panel);
 }
 
@@ -424,6 +433,9 @@ function codingChatStatsReset(mount) {
 	if (!panel.length) { return; }
 	panel.removeData('coding_started')
 		.removeData('coding_finished')
+		.removeData('coding_cost_text')
+		.removeData('coding_cost')
+		.removeData('coding_cost_currency')
 		.data('coding_tokens_in', 0)
 		.data('coding_tokens_out', 0)
 		.data('coding_model_ms', 0);
@@ -1358,6 +1370,9 @@ function codingChatPushApply(mount, run, f) {
 		calls: parseInt(f.coding_calls, 10) || 0,
 		tokens_in: parseInt(f.coding_tokens_in, 10) || 0,
 		tokens_out: parseInt(f.coding_tokens_out, 10) || 0,
+		cost: parseFloat(f.coding_cost) || 0,
+		cost_currency: f.coding_cost_currency || '',
+		cost_text: f.coding_cost_text || '',
 		started: parseInt(f.coding_started, 10) || 0,
 		finished: parseInt(f.coding_finished, 10) || 0,
 		model_ms: parseInt(f.coding_model_ms, 10) || 0,

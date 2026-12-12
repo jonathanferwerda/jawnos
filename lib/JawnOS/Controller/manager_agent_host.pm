@@ -161,6 +161,7 @@ sub action_41207 {
 	$conversation =~ s/[^A-Za-z0-9_-]//g;
 	$conversation = 'coding' unless length $conversation;
 	coding_conversation_save($conversation, []);
+	&subs::coding_conversation_epoch_bump($conversation);
 	&agent_registry_note('coding', $conversation, []);
 	$c->render(json => { ok => 1, conversation => $conversation });
 }

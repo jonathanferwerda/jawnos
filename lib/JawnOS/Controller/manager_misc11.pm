@@ -523,6 +523,9 @@ sub action_37256 {
 	}
 	&subs::setting_deleter({ app => '__president', setting => 'coding_archived_' . $name, device => 'all' }) if $kind eq 'coding';
 	&subs::setting_deleter({ app => '__president', setting => 'agent_host_' . $name }) if $kind eq 'coding';
+	# A conversation deleted starts fresh if the name is ever used again; spend
+	# from the deleted thread stays in the ledger but is not the new one's.
+	&subs::coding_conversation_epoch_bump($name) if $kind eq 'coding';
 	&agent_registry_forget($kind, $name);
 	$c->render(json => { ok => 1, kind => $kind, name => $name });
 }
@@ -943,6 +946,7 @@ sub action_37338 {
 		return;
 	}
 	coding_conversation_save($conversation, []);
+	&subs::coding_conversation_epoch_bump($conversation);
 	&agent_registry_note('coding', $conversation, []);
 	$c->render(json => { ok => 1, conversation => $conversation });
 }

@@ -354,6 +354,7 @@ $(document).on('click', '.coding_chat_forget', function () {
 	var panel = $(this).closest('.coding_chat');
 	$.post('/manager/coding/forget', { conversation: panel.attr('conversation') || panel.attr('mount'), host: panel.data('coding_host') || 'local' }, function () {
 		panel.find('.coding_chat_log').empty();
+		if (typeof codingChatStatsReset === 'function') { codingChatStatsReset(panel); }
 		codingChatAdd(panel, 'step', 'Conversation forgotten.');
 	});
 });
