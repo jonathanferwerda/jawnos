@@ -521,6 +521,10 @@ sub action_19179 {
 		refresh_rate_enabled => &subs::refresh_rate_enabled(),
 		refresh_rate_cadence => &subs::refresh_rate_cadence(),
 		refresh_rate_next => &subs::refresh_rate_next(),
+		coding_tools_audit => &subs::coding_tools_audit_report(),
+		coding_tools_audit_enabled => &subs::coding_tools_audit_enabled(),
+		coding_tools_audit_cadence => &subs::coding_tools_audit_cadence(),
+		coding_tools_audit_next => &subs::coding_tools_audit_next(),
 		semantic_index => &subs::semantic_index_report(),
 		semantic_index_running => &subs::semantic_index_running(),
 		semantic_index_requested => &subs::semantic_index_requested_peek(),
@@ -893,6 +897,18 @@ sub action_19403 {
 		marginal     => $report->{'marginal'} || 0,
 		rate_product => $report->{'rate_product'} || 0,
 		error        => $report->{'error'} || '',
+	});
+}
+
+# POST /manager/configure/coding_tools_audit/run
+sub action_19407 {
+	my $c = shift;
+	my $ok = &subs::coding_tools_audit_run({ reason => 'button' });
+	my $report = &subs::coding_tools_audit_report();
+	return $c->render(json => {
+		ok    => $ok ? 1 : 0,
+		at    => $report->{'at'} || 0,
+		error => $report->{'error'} || '',
 	});
 }
 

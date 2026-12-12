@@ -758,6 +758,7 @@ sub job_evaluation_dispatch {
 		eval { &subs::guide_audit_tick(); };
 		eval { &subs::persona_audit_tick(); };
 		eval { &subs::refresh_rate_tick(); };
+		eval { &subs::coding_tools_audit_tick(); };
 		eval { &subs::semantic_index_tick(); };
 		eval { &subs::code_index_tick(); };
 		eval { &subs::evaluation_index_tick(); };

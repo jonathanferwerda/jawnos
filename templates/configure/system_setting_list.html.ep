@@ -370,6 +370,44 @@
 		</div>
 	</details>
 
+	<%# The coding tools audit: prices each coding search mode (semantic tool,
+	   prompt block, both, off) from the run ledger, on the same
+	   Butler/cadence/banked-report pattern. Strictly read-only. %>
+	<details class="cfg-acc" data-acc="sys-coding-tools-audit">
+		<summary><%= &subs::ui('Coding tools audit') %></summary>
+		<div class="cfg-card">
+			<%== &subs::help_note([ &subs::ui('Prices each coding search mode from the run ledger: runs, finishes, median steps, model calls and tokens, and the mean tool mix per mode.'), &subs::ui('The report is kept with the house, so every machine shows the latest run.') ], topic => 'configure') %>
+			<p class="cfg-note">
+			<label class="cfg-note" hint="<%= &subs::ui('Off pauses the scheduled report; Run audit now still works.') %>"><input type="checkbox" class="coding_tools_audit_enabled" data-reading="configure.system.coding_tools_audit_enabled"<% if ($coding_tools_audit_enabled) { %> checked<% } %>> <%= &subs::ui('Butler on') %></label>
+			<label><%= &subs::ui('Run on its own') %>
+				<select class="coding_tools_audit_cadence" data-reading="configure.system.coding_tools_audit_cadence" hint="<%= &subs::ui('How often the coding tools audit runs on its own. Off leaves it to the button.') %>">
+				<% foreach my $c (qw/off daily weekly monthly/) { %>
+					<option value="<%= $c %>"<% if ((($coding_tools_audit_cadence || 'weekly') eq $c)) { %> selected<% } %>><%= &subs::format_name($c) %></option>
+				<% } %>
+				</select>
+			</label>
+			<button type="button" class="button coding_tools_audit_run"><%= &subs::ui('Run audit now') %></button>
+			<% if ($coding_tools_audit_enabled && $coding_tools_audit_next) { %>
+				<span class="cfg-note"><%= &subs::ui('Next run') %> <span class="time" timestamp="<%= $coding_tools_audit_next %>"></span></span>
+			<% } %>
+			</p>
+			<% my $ct = $coding_tools_audit || {}; %>
+			<% if ($ct->{'at'}) { %>
+				<p class="cfg-note">
+				<%= &subs::ui('Last run') %> <span class="time" timestamp="<%= $ct->{'at'} %>"></span>
+				<% if ($ct->{'machine'}) { %><% my $machine_label = $machine_name{$ct->{'machine'}} || $ct->{'machine'}; %><% my $run_line = &subs::ui('Run on {0}.'); %><% $run_line =~ s/\{0\}/$machine_label/; %> &middot; <%= $run_line %><% } %>
+				<% if (!$ct->{'ok'}) { %> &middot; <%= &subs::ui('failed') %>: <%= $ct->{'error'} || '' %><% } %>
+				</p>
+				<% my $ct_modes = $ct->{'modes'} || {}; %>
+				<% foreach my $m (qw(block tool both off unknown)) { my $r = $ct_modes->{$m}; next unless $r; %>
+					<p class="cfg-note"><%= $m %>: <%= $r->{'runs'} || 0 %> <%= &subs::ui('runs') %> &middot; <%= $r->{'finished'} || 0 %> <%= &subs::ui('finished') %> &middot; <%= int(($r->{'tin_med'} || 0) / 1000) %>k <%= &subs::ui('tokens median') %> &middot; grep <%= sprintf('%.1f', $r->{'tools_mean'}{'grep'} || 0) %>/run &middot; locate <%= sprintf('%.1f', $r->{'tools_mean'}{'locate'} || 0) %>/run</p>
+				<% } %>
+			<% } else { %>
+				<p class="cfg-note"><%= &subs::ui('No report has run yet.') %></p>
+			<% } %>
+		</div>
+	</details>
+
 	<%# The semantic index: the local vector index over the help catalogue and the
 	   Guide's successful turns. Unlike the audits, the index is machine-local, so
 	   this panel reports and rebuilds this machine's own file. %>

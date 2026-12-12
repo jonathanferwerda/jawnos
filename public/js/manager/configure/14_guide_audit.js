@@ -75,6 +75,30 @@ $(document).on('change', '.refresh_rate_enabled', function() {
 	$('#system_setting_lister').trigger('click');
 });
 
+// The coding tools audit: the same run-now and cadence pattern as the audits.
+$(document).on('click', '.coding_tools_audit_run', function() {
+	var b = $(this);
+	var text = b.text();
+	b.prop('disabled', true).text('... ' + text);
+	$.post('/manager/configure/coding_tools_audit/run', function() {
+		b.prop('disabled', false).text(text);
+		$('#system_setting_lister').trigger('click');
+	}).fail(function() {
+		b.prop('disabled', false).text(text);
+	});
+});
+
+$(document).on('change', '.coding_tools_audit_cadence', function() {
+	var pick = $(this);
+	settingSetter({ app: '__president', setting: 'coding_tools_audit_cadence', value: pick.val() });
+});
+
+$(document).on('change', '.coding_tools_audit_enabled', function() {
+	var box = $(this);
+	settingSetter({ app: '__president', setting: 'coding_tools_audit_enabled', value: box.is(':checked') ? 'on' : 'off' });
+	$('#system_setting_lister').trigger('click');
+});
+
 // The semantic index: the same run-now and cadence pattern, plus the two build
 // knobs a slow machine needs. Each machine rebuilds its own index.
 var semanticIndexPoll = null;
