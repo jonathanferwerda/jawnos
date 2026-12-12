@@ -16,7 +16,8 @@ read-only for agents, even a lone one. Make one before the first edit —
 
 ## Look it up — do not grep for it
 
-Two commands read the tree's test-checked indexes. **Reach for them before `grep`** — a grep answers
+Two commands read the tree's test-checked indexes, and a third ranks code by meaning. **Reach for
+them before `grep`** — a grep answers
 "this string appears here", not "this is where that lives".
 
 - `perl scripts/where.pl <name>` — one line, `file:line`: a Manager helper, a domain sub, a route
@@ -35,13 +36,18 @@ Configure → System runs it on a cadence or on demand (Butler on pauses the sch
 - `perl scripts/agent_help.pl <app>` — what an app is made of: sources, the routes that reach it,
 the tables and settings it touches, the tests that claim its files, and its own comments. `--schema`
 or `--schema=<table>` gives every column, its type, the indexes and the apps that use the table.
+- `perl scripts/code_index.pl --query "<words>"` — rank source symbols by meaning with the local
+code index (`granite-embedding:278m`), printing `path:start-end kind name`; use it when you cannot
+name the symbol. `--report` shows the chunk count, model and indexed commit. The index rebuilds
+itself after a landing; the Coding agent's `semantic` tool (Plat → QA) is the same index and is on
+by default.
 - **`grep` is for what the indexes cannot know**: free text, a string literal, a comment, a value that
   is not a name. Everything else has a faster, correct answer above. If the locator is not helpful for
   something you needed, make it better in the same change — every agent reads it, so keep its
   `file:line` output and `t/96`/`t/93` green.
 
 The indexes are pinned by `t/54` (helpers), `t/58` (routes), `t/91` (domain subs), `t/11` (help),
-`t/99` (untested files): a stale index fails the push.
+`t/99` (untested files), and the code index by `t/1229`/`t/1231`: a stale index fails the push.
 
 ---
 
