@@ -7,7 +7,8 @@
 #            rather than left frozen. Static checks; the wire is exercised in
 #            t/535 and the live run in the Qt WebEngine. A reset that is not a
 #            teardown holds the presented frame as a poster instead of revealing the
-#            blank #video.
+#            blank #video, and a seek whose own capture fails holds the last good
+#            frame.
 
 use strict;
 use warnings;
@@ -90,6 +91,9 @@ like($js, qr/try \{ m\.overlay\.removeAttribute\('poster'\); \} catch \(e\) \{\}
 	'a revealed frame clears the poster');
 like($js, qr/if \(m\.revealed \|\| m\.freeze\) \{ style \+= 'background:#000;'; \}/,
 	'the overlay stays visible while the held frame shows');
+like($js, qr/function musicVideoMseRememberFrame\(\)/, 'a reveal remembers the last good frame');
+like($js, qr/if \(!m\.freeze && m\.last_frame\) \{ m\.freeze = m\.last_frame; \}/,
+	'a reset without a capture holds the last good frame, never the parked #video');
 
 # The engine's `end` races sourceopen and an updating SourceBuffer. It is held
 # pending and retried from both edges, and a fallback advances the queue if the

@@ -13733,6 +13733,12 @@ var music_video_mse = {
 	// on screen until the fresh stream decodes instead of the brief black of
 	// the parked blank #video. Cleared when a real frame is revealed again.
 	freeze: '',
+	// The most recent frame this run captured successfully, kept across resets.
+	// A seek's own capture can come back empty (a transient below current data,
+	// a canvas refusal), so the curtain falls back to this last good frame
+	// instead of hiding the overlay and exposing the parked #video. Refreshed on
+	// every reveal and cleared with the run on a teardown.
+	last_frame: '',
 	// Anchoring state: the picture and the sound are held at `start` until the
 	// first fragment is decoded, then released together. `awaiting` drops the
 	// previous run's bytes while a seek rebuilds the source.
@@ -13913,8 +13919,21 @@ function musicVideoMseReveal() {
 		m.revealed = true;
 		m.freeze = '';
 		try { m.overlay.removeAttribute('poster'); } catch (e) {}
+		// This is now the freshest frame on screen: remember it so the next seek
+		// still has a curtain to fall back to if its own capture comes back empty.
+		musicVideoMseRememberFrame();
 		musicVideoMseLayout();
 	});
+}
+
+// Keep the freshest frame this run has presented. A seek's own capture is the
+// accurate one (the frame on screen at that instant); this refresh on a reveal
+// gives the next seek a fallback if its capture comes back empty.
+function musicVideoMseRememberFrame() {
+	var m = music_video_mse;
+	if (!m.overlay || (m.overlay.readyState || 0) < 2) { return; }
+	var frame = musicVideoMseCaptureFrame();
+	if (frame) { m.last_frame = frame; }
 }
 
 // The engine cut to the next episode. The stream and the picture continue, so
@@ -14713,6 +14732,9 @@ function musicVideoMseResetSource() {
 	// becomes the overlay's poster until the fresh stream decodes.
 	if (!m.freeze && m.revealed && m.overlay && (m.overlay.readyState || 0) >= 2) {
 		m.freeze = musicVideoMseCaptureFrame();
+		// A successful capture is the newest good frame; keep it for a later seek
+		// whose own capture may fail at that instant.
+		if (m.freeze) { m.last_frame = m.freeze; }
 	}
 	musicVideoMseHoldCancel();
 	if (m.start_wait) { try { clearTimeout(m.start_wait); } catch (e) {} m.start_wait = null; }
@@ -14730,11 +14752,17 @@ function musicVideoMseResetSource() {
 	m.stall_at = 0;
 	m.last_ov = null;
 	m.stream = '';
-	// The new source has no frame yet. When a reset kept the presented frame it
-	// is the poster; otherwise stay hidden until the next fragment decodes.
+	// The new source has no frame yet. When the reset kept (or fell back to) a
+	// presented frame it is the poster; otherwise stay hidden until the next
+	// fragment decodes.
 	m.revealed = false;
 	m.reveal_requested = false;
 	if (m.overlay) {
+		// The seek curtain: this reset could not always grab the frame on screen
+		// (a transient below current data, a refused canvas), so fall back to the
+		// last frame the run held. Either way the overlay stays painted while the
+		// fresh source decodes; hiding it would expose the parked blank #video.
+		if (!m.freeze && m.last_frame) { m.freeze = m.last_frame; }
 		if (m.freeze) { try { m.overlay.setAttribute('poster', m.freeze); } catch (e) {} }
 		else { try { m.overlay.removeAttribute('poster'); } catch (e) {} }
 		musicVideoMseLayout();
@@ -15591,6 +15619,7 @@ function musicVideoMseStart(resume_at) {
 	m.revealed = false;
 	m.reveal_requested = false;
 	m.freeze = '';
+	m.last_frame = '';
 	m.probe = null;
 	m.started = false;
 	m.start_pending = false;
@@ -15622,6 +15651,9 @@ function musicVideoMseStop() {
 	m.revealed = false;
 	m.reveal_requested = false;
 	m.freeze = '';
+	// A teardown forgets the held frame too, so a later run never inherits this
+	// one's picture as its seek curtain.
+	m.last_frame = '';
 	// A stream that failed while the sound was held must not leave it paused.
 	if (m.held && m.original && m.original.paused) {
 		try { m.original.play(); } catch (e) {}

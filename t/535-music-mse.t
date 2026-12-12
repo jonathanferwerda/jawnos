@@ -8,7 +8,8 @@
 #            untouched remote /manager/music/video?browser=1 path. The browser
 #            half runs in node when node is present; the static checks always
 #            run. A reset that is not a teardown holds the presented frame as the
-#            overlay's poster, so a reconnect or seek cannot reveal the blank #video.
+#            overlay's poster, so a reconnect or seek cannot reveal the blank #video;
+#            a seek whose own capture is empty holds the last good frame instead.
 
 use strict;
 use warnings;
@@ -154,6 +155,9 @@ like($mse, qr/m\.awaiting = true;/, 'the replaced run\'s bytes are dropped while
 like($mse, qr/if \(!m\.active \|\| !data \|\| m\.awaiting\) \{ return; \}/,
 	'stale bytes are never appended to the fresh source');
 like($mse, qr/musicVideoMseResetSource\(\)/, 'the source buffer is rebuilt on the new start');
+like($mse, qr/function musicVideoMseRememberFrame\(\)/, 'a reveal remembers the last good frame');
+like($mse, qr/if \(!m\.freeze && m\.last_frame\) \{ m\.freeze = m\.last_frame; \}/,
+	'a reset whose own capture fails falls back to that frame');
 like($mse, qr/if \(ws\) \{ try \{ ws\.close\(\); \} catch \(e\) \{\} \}/,
 	'a missing socket still takes the full reconnect');
 like($mse, qr/musicVideoMseConnect\(\)/, 'the fallback reconnects');
@@ -1019,6 +1023,79 @@ flushRAF();
 ok(music_video_mse.revealed, 'the fresh frame is revealed');
 is(music_video_mse.freeze, '', 'the held frame is cleared');
 is(music_video_mse.overlay.getAttribute('poster'), null, 'and the poster is removed');
+
+// --- a seek holds a frame through the engine's rebuild ---------------------
+// A chapter jump (or an auto-skipped intro) resets the source in place. The
+// frame on screen becomes the poster and the overlay stays painted until the
+// fresh stream decodes, so the parked blank #video and the player chrome never
+// show through the engine's seek gap.
+var curtainRun = mseStartAt(20);
+mseAppend(curtainRun);
+var curtainOverlay = document.getElementById('music_video_mse');
+curtainOverlay.videoWidth = 640;
+curtainOverlay.videoHeight = 360;
+ok(music_video_mse.revealed, 'seek curtain: a frame is on screen before the seek');
+var curtainSeeks = controlCount(curtainRun.sock, 'seek');
+musicVideoMseSeek(120);
+is(controlCount(curtainRun.sock, 'seek') - curtainSeeks, 1,
+	'seek curtain: one in-place engine seek is sent');
+is(music_video_mse.freeze, 'data:image/jpeg;base64,FRAME',
+	'seek curtain: the seek captures the presented frame');
+is(curtainOverlay.getAttribute('poster'), 'data:image/jpeg;base64,FRAME',
+	'seek curtain: the captured frame becomes the poster');
+ok(!/opacity\s*:\s*0/.test(curtainOverlay.getAttribute('style') || ''),
+	'seek curtain: the overlay stays visible through the seek');
+
+// --- a seek whose own capture fails still holds the last good frame -------
+// The canvas can refuse a draw (a transient below current data, a protected
+// surface), leaving the seek-time capture empty. The run remembered its last
+// presented frame, so the curtain holds that instead of hiding the overlay.
+var fallbackRun = mseStartAt(40);
+var fallbackOverlay = document.getElementById('music_video_mse');
+fallbackOverlay.videoWidth = 640;
+fallbackOverlay.videoHeight = 360;
+// This reveal's frame is recognizable, so the fallback cannot be mistaken for
+// a fresh capture. The capture draws into a fresh canvas, so the fixed JPEG the
+// fake canvas returns is what it reads.
+var realToDataURL = FakeEl.prototype.toDataURL;
+FakeEl.prototype.toDataURL = function() { return 'data:image/jpeg;base64,LAST'; };
+mseAppend(fallbackRun);
+FakeEl.prototype.toDataURL = realToDataURL;
+is(music_video_mse.last_frame, 'data:image/jpeg;base64,LAST',
+	'seek curtain: a reveal remembers the last good frame');
+// The seek-time capture now returns empty, as an unavailable canvas would.
+fallbackOverlay.videoWidth = 0;
+fallbackOverlay.videoHeight = 0;
+musicVideoMseSeek(240);
+is(music_video_mse.freeze, 'data:image/jpeg;base64,LAST',
+	'seek curtain: an empty capture falls back to the last good frame');
+is(fallbackOverlay.getAttribute('poster'), 'data:image/jpeg;base64,LAST',
+	'seek curtain: the last good frame becomes the poster');
+ok(!/opacity\s*:\s*0/.test(fallbackOverlay.getAttribute('style') || ''),
+	'seek curtain: the overlay is not hidden when the capture fails');
+
+// --- a fresh frame replaces the held curtain ------------------------------
+var curtainSock = music_video_mse.ws;
+curtainSock.message(JSON.stringify({
+	type: 'stream', stream: 'curtain2', start: 240, format: 'fmp4', codec: 'avc1.42C01F'
+}));
+var curtainMs = music_video_mse.ms;
+curtainMs.readyState = 'open';
+curtainMs.dispatch('sourceopen');
+// The decoded frame is a different capture from the held fallback.
+fallbackOverlay.videoWidth = 640;
+fallbackOverlay.videoHeight = 360;
+FakeEl.prototype.toDataURL = function() { return 'data:image/jpeg;base64,FRESH'; };
+curtainSock.message(new ArrayBuffer(4));
+curtainMs.sb.updating = false;
+curtainMs.sb.dispatch('updateend');
+flushRAF();
+FakeEl.prototype.toDataURL = realToDataURL;
+ok(music_video_mse.revealed, 'seek curtain: the fresh frame is revealed');
+is(music_video_mse.freeze, '', 'seek curtain: the held curtain is cleared');
+is(fallbackOverlay.getAttribute('poster'), null, 'seek curtain: the poster is removed');
+is(music_video_mse.last_frame, 'data:image/jpeg;base64,FRESH',
+	'seek curtain: the last good frame is replaced by the fresh one');
 
 // --- an over-long buffer reconnects instead of growing ---------------------
 var boundRun = mseStartAt(5);
