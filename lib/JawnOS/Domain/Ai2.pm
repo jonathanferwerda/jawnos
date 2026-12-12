@@ -2196,6 +2196,12 @@ sub evaluation_model_available {
 		my $settings = &subs::settings_grabber({ app => 'mail', settings => [ 'cloudflare_account', 'cloudflare_token' ] });
 		return ($settings->{'cloudflare_account'} && $settings->{'cloudflare_token'}) ? 1 : 0;
 	}
+	# Ollama's cloud is called directly with the house key, so every device that
+	# has the key can reach it even with no local daemon. The role chooser
+	# already placed the model; this is the same readiness the provider card uses.
+	if ($provider eq 'ollama_cloud') {
+		return &ai_provider_ready('ollama_cloud') ? 1 : 0;
+	}
 	# A peer's own Ollama: the advert is the truth, so a model the peer no
 	# longer lists is not called, however recently the role named it.
 	if ($provider eq 'ollama_remote') {

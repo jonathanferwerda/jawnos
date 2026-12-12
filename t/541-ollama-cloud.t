@@ -1,7 +1,8 @@
 # tests-for: lib/JawnOS/Domain/Ai2.pm lib/JawnOS/Domain/Device2.pm lib/JawnOS/Domain/Loader.pm perl/crew.pl
 # covers:    Ollama's cloud is called directly at ollama.com with the house API
-#            key, so a device with no daemon can use it; the public catalogue
-#            and the one house-wide list of enabled cloud models.
+#            key, so a device with no daemon can use it; the public catalogue,
+#            the one house-wide list of enabled cloud models, and the
+#            evaluation readiness check that reads the same key.
 
 use strict;
 use warnings;
@@ -19,7 +20,7 @@ subs::preload($_) for qw(
 	ai_wire_message ai_ollama_cloud_catalogue_from_doc ai_ollama_cloud_names
 	ai_ollama_cloud_models ai_ollama_cloud_set ai_model_catalogue
 	ai_provider_ready pen_model_list cloudflare_model_list ai_chat_raw
-	ai_key_settings settings_grabber suds_grabber
+	ai_key_settings settings_grabber suds_grabber evaluation_model_available
 );
 
 { package TestRows; sub hashes { return [] } }
@@ -37,6 +38,20 @@ is(subs::ai_model_bucket('ollama_cloud:gemma4:31b'), 'ollama_cloud',
 	'the cloud transport has its own budget bucket');
 is(subs::ai_model_paid('ollama_cloud:gemma4:31b'), 1,
 	'and is billable, so the bucket guard applies');
+
+# The evaluation readiness check must recognise the same cloud model the role
+# chooser placed. Before this, choose_model said the cloud model was available
+# and evaluation_model_available said it was not, so a phone with the key still
+# answered "no evaluation agent is reachable".
+{
+	no warnings 'redefine';
+	local *subs::ai_provider_ready = sub { 1 };
+	ok(subs::evaluation_model_available('ollama_cloud:deepseek-v4.1-flash:1017'),
+		'a cloud model is available when the house has the Ollama key');
+	local *subs::ai_provider_ready = sub { 0 };
+	ok(!subs::evaluation_model_available('ollama_cloud:deepseek-v4.1-flash:1017'),
+		'and not when the key is missing');
+}
 
 # The direct API takes the same message shape as the local daemon, images
 # included, or a cloud vision model would silently lose them.

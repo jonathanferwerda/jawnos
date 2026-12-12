@@ -46,7 +46,7 @@ close $cfg;
 my $db_file = "$dir/database/jawnos.db";
 my $sql = Mojo::SQLite->new("sqlite:$db_file");
 my $dbh = $sql->db;
-$dbh->query(q{create table appointments (app varchar(500), timestamp varchar(25), stop_timestamp varchar(25), type varchar(500), source varchar(100), source_uuid varchar(255))});
+$dbh->query(q{create table appointments (app varchar(500), timestamp varchar(25), stop_timestamp varchar(25), type varchar(500), source varchar(100), source_uuid varchar(255), subtype varchar(255))});
 $dbh->query(q{create table settings (setting varchar(50), value varchar(50), timestamp varchar(25), id integer primary key autoincrement, app varchar(50), server_time varchar(500), device varchar(255))});
 $dbh->query(q{create table websockets (timestamp varchar(255), server_time varchar(255), connected varchar(25), type varchar(25), browser_tab_id varchar(255), user_agent text, remote_address varchar(255))});
 $dbh->query(q{insert into settings (setting, value, app, device) values (?, ?, ?, ?)}, 'clock_timezone', 'UTC', 'misc', 'computer');

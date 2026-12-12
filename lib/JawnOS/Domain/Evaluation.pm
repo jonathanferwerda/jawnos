@@ -437,6 +437,54 @@ sub evaluation_auto_here {
 	return ($device eq 'server' || $device eq 'computer') ? 1 : 0;
 }
 
+# Address a one-off evaluation to a machine that can carry it. A phone or tablet
+# may ask for a review, but the model and its key live on a server or a
+# computer; this writes the same dispatched assignment the scheduled sweep
+# writes, and that machine's dispatch tick turns it into a local queue job.
+# Returns the owner, or '' when no ready server or computer is known.
+sub evaluation_manual_assign {
+	my ($key) = @_;
+	$key = '' unless defined $key;
+	return '' unless $key =~ /^eval:/;
+	my $me = &ai_house_me();
+	return '' unless length $me;
+	my $now = &subs::rightNow();
+	my $existing = eval { &subs::db_select('ai_jobs', undef, { job => $key })->hashes->[0] };
+	if ($existing && (($existing->{'state'} || '') =~ /^(?:dispatched|running)$/)
+		&& (($existing->{'at'} || 0) + 0) > $now - 15 * 60 * 1000
+		&& (($existing->{'owner'} || '') ne '')) {
+		return $existing->{'owner'};
+	}
+	my %ready = map { $_ => 1 } grep { defined $_ && length $_ } &ai_house_members(1);
+	my %auto;
+	foreach my $rm ( @{ &subs::db_select('remote_machines', [ 'signatorial', 'device' ], {})->hashes || [] } ) {
+		my $device = $rm->{'device'} // '';
+		next unless $device eq 'server' || $device eq 'computer';
+		$auto{ $rm->{'signatorial'} || '' } = $device;
+	}
+	my $me_device = &subs::device_setter() // '';
+	$auto{$me} = $me_device if $me_device eq 'server' || $me_device eq 'computer';
+	my @workers = grep { $_ ne $me && $ready{$_} && $auto{$_} } sort keys %ready;
+	return '' unless @workers;
+	my @servers = grep { $auto{$_} eq 'server' } @workers;
+	my @pool = @servers ? @servers : @workers;
+	my $owner = (sort { &ai_job_rank($key, $a) <=> &ai_job_rank($key, $b) } @pool)[0];
+	return '' unless defined $owner && length $owner;
+	eval { &subs::db_delete('ai_jobs', { job => $key }) };
+	my $ok = eval {
+		&subs::db_insert('ai_jobs', {
+			uuid => &ai_job_uuid($key),
+			job => $key,
+			owner => $owner,
+			at => $now,
+			state => 'dispatched',
+			server_time => $now,
+		});
+		1;
+	};
+	return $ok ? $owner : '';
+}
+
 sub evaluation_run_trigger {
 	my ($app, $appt) = @_;
 	return unless $app && $app ne '__president';

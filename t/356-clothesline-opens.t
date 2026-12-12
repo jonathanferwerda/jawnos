@@ -9,9 +9,11 @@
 #            helper reads the last hung head for the rank, tolerates a missing
 #            table and a blank app, and never dies a request. The anticipatory
 #            settings dialog runs a self-test over the opens and their presses,
-#            and says when the alphabetical rest is doing the work instead. The
-#            clothesline utility banks a 90-day second-order predictor and the
-#            press reads that cache.
+#            and says when the alphabetical rest is doing the work instead. A
+#            head position stays while its opened pills land at least as often
+#            as the rest does, not at a fixed 80%; a navigation-automation row
+#            is not a press. The clothesline utility banks a 90-day second-order
+#            predictor and the press reads that cache.
 
 use strict;
 use warnings;
@@ -243,6 +245,18 @@ $selftest = &subs::clothesline_self_test(14);
 is($selftest->{'accuracy'}, 80, 'eight of ten head opens is 80%');
 is($selftest->{'verdict'}, 'below_target', '80% is helpful but below the 90% target');
 
+# A navigation-automation row is not the person's press, even though it shares
+# the empty source old rows have. It must not turn an opened pill into a taken
+# one.
+&clear_telemetry();
+my $nav_at = $selftest_now - 120000;
+&selftest_open('nav_pressed', $nav_at, 1, 1);
+$old->query(q{insert into appointments (app, uuid, type, timestamp, source, source_uuid, subtype) values (?,?,?,?,?,?,?)},
+	'nav_pressed', 'self-nav-press', 'stop', $nav_at + 60000, '', '', 'navigation');
+my $nav_stats = &subs::clothesline_open_stats(14);
+is($nav_stats->{'head'}{'opens'}, 1, 'the navigation app was opened from the head');
+is($nav_stats->{'head'}{'taken'}, 0, 'but its navigation session is not the person pressing it');
+
 # A head-led window with presses says it is on target.
 &clear_telemetry();
 for my $i (0 .. 9) {
@@ -358,8 +372,34 @@ is($shown2->{'apps'}[0]{'shown'}, 8, 'with every showing counted');
 is($shown2->{'apps'}[0]{'taken'}, 0, 'and none taken');
 is($exposed->{'reach'}, 1, 'a position that is shown and ignored ends the head');
 
-# Exposure trims a position the opens alone would keep: both positions were
-# opened and taken, but the second was shown eight times and never pressed.
+# A position is kept while it turns into presses at least as often as the
+# alphabetical rest does. Here every head position lands 75% and the tail 50%,
+# so the old absolute 80% bar would have cut the head and the new rule keeps it.
+&clear_telemetry();
+for my $rank ( 1 .. 3 ) {
+	for my $i (0 .. 3) {
+		my $at = $selftest_now - 3600000 + ($rank * 10 + $i) * 1000;
+		my $app = 'beats_' . $rank . '_' . $i;
+		&selftest_open($app, $at, 1, $rank);
+		&selftest_press($app, $at + 60000) if $i < 3;
+	}
+}
+for my $i (0 .. 3) {
+	my $at = $selftest_now - 1800000 + $i * 1000;
+	my $app = 'beats_tail_' . $i;
+	&selftest_open($app, $at, 0, '');
+	&selftest_press($app, $at + 60000) if $i < 2;
+}
+my $beats = &subs::clothesline_open_stats(14);
+is($beats->{'head'}{'rate'}, 75, 'the head positions land three of four');
+is($beats->{'tail'}{'rate'}, 50, 'the tail lands two of four');
+is($beats->{'reach_bar'}, 50, 'the bar is the tail rate');
+is($beats->{'reach'}, 0, 'a head that beats the rest keeps its positions, even below 80%');
+
+# An opened position that lands is kept even when a different app shown at the
+# same position was ignored. The shown rate is reported, not used to cut the
+# head, because every re-hang counts as a fresh showing.
+&clear_telemetry();
 for my $i (0 .. 3) {
 	my $at = $selftest_now - 1800000 + $i * 1000;
 	my $app1 = 'opened_one_' . $i;
@@ -373,7 +413,7 @@ $exposed = &subs::clothesline_open_stats(14);
 my ($opened2) = grep { $_->{'rank'} == 2 } @{ $exposed->{'ranks'} };
 is($opened2->{'opens'}, 4, 'the opens say position two landed');
 is($opened2->{'rate'}, 100, 'and all four were taken');
-is($exposed->{'reach'}, 1, 'but the showings still end the head at one');
+is($exposed->{'reach'}, 0, 'the opens keep a position that lands, whatever a different showing did');
 
 # The heavy predictor: the utility banks a 90-day first- and second-order
 # model, and a press reads that cache.

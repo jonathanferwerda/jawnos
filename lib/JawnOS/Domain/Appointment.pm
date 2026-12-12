@@ -1619,7 +1619,7 @@ sub clothesline_place_history($now) {
 	$now ||= &rightNow();
 	my $fallback = sub {
 		my $since = $now - (60 * 86400 * 1000);
-		return (&db_query(q{select app, timestamp, stop_timestamp, type, source, source_uuid from appointments where timestamp >= ? and timestamp <= ? and type in (?, ?, ?) and (coalesce(source,'') in ('press','nfc','manual') or (coalesce(source,'') = '' and coalesce(source_uuid,'') = ''))}, $since, $now, 'usual', 'stop', 'start')->hashes->to_array, 60, 14);
+		return (&db_query(q{select app, timestamp, stop_timestamp, type, source, source_uuid from appointments where timestamp >= ? and timestamp <= ? and type in (?, ?, ?) and (coalesce(source,'') in ('press','nfc','manual') or (coalesce(source,'') = '' and coalesce(source_uuid,'') = '')) and coalesce(subtype,'') != 'navigation'}, $since, $now, 'usual', 'stop', 'start')->hashes->to_array, 60, 14);
 	};
 	my $place = &clothesline_current_place($now);
 	return $fallback->() unless $place;
@@ -1684,10 +1684,29 @@ sub clothesline_place_history($now) {
 		push @args, $v->[0], $v->[1];
 	}
 	my $rows = eval {
-		&db_query(q{select app, timestamp, stop_timestamp, type, source, source_uuid from appointments where type in (?, ?, ?) and (coalesce(source,'') in ('press','nfc','manual') or (coalesce(source,'') = '' and coalesce(source_uuid,'') = '')) and (} . join(' or ', @where) . ')', @args)->hashes->to_array;
+		&db_query(q{select app, timestamp, stop_timestamp, type, source, source_uuid from appointments where type in (?, ?, ?) and (coalesce(source,'') in ('press','nfc','manual') or (coalesce(source,'') = '' and coalesce(source_uuid,'') = '')) and coalesce(subtype,'') != 'navigation' and (} . join(' or ', @where) . ')', @args)->hashes->to_array;
 	} || [];
 	return $place->{'home'} ? $home_fallback->() : ([], 14, 14) unless @{$rows};
 	return ($home_rows->($rows), $window_days, $session_days);
+}
+
+# The newest step the person actually took, for the line's cross-machine
+# freshness check. It reads the same rows the routine learns from: the person's
+# own press, tag or hand-picked option, never a navigation-automation session
+# and never a future plan.
+sub clothesline_last_step {
+	my ($now) = @_;
+	$now = &rightNow() unless defined $now && $now =~ /^\d+$/;
+	my $row = eval {
+		&db_query(q{select cast(timestamp as integer) as ts from appointments
+			where cast(timestamp as integer) <= ?
+			  and type in (?, ?, ?)
+			  and (lower(coalesce(source,'')) in ('press','nfc','manual')
+			       or (coalesce(source,'') = '' and coalesce(source_uuid,'') = ''))
+			  and coalesce(subtype,'') != 'navigation'
+			order by cast(timestamp as integer) desc limit 1}, $now, 'usual', 'stop', 'start')->hashes->[0];
+	};
+	return (ref $row eq 'HASH' && defined $row->{'ts'} && $row->{'ts'} =~ /^\d+$/) ? 0 + $row->{'ts'} : undef;
 }
 
 # The local day a moment belongs to, as an integer that steps by one each
@@ -2762,6 +2781,7 @@ sub clothesline_predictor_build {
 			  and type in (?, ?)
 			  and (lower(coalesce(source,'')) in ('press','nfc','manual')
 			       or (coalesce(source,'') = '' and coalesce(source_uuid,'') = ''))
+			  and coalesce(subtype,'') != 'navigation'
 			order by cast(timestamp as integer)}, $since, $now, 'usual', 'stop')->hashes->to_array;
 	} || [];
 	my %by_day;

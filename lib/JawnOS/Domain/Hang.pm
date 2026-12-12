@@ -145,7 +145,8 @@ sub clothesline_open_stats {
 			where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ?
 			  and type in (?, ?)
 			  and (lower(coalesce(source,'')) in ('press','nfc','manual')
-			       or (coalesce(source,'') = '' and coalesce(source_uuid,'') = ''))},
+			       or (coalesce(source,'') = '' and coalesce(source_uuid,'') = ''))
+			  and coalesce(subtype,'') != 'navigation'},
 			$since, $now + $window, 'usual', 'stop')->hashes->to_array;
 	} || [];
 	my %press;
@@ -260,26 +261,37 @@ sub clothesline_open_stats {
 		};
 	}
 	# How many leading positions still turn into appointments. A position with
-	# too few opens and too few showings is not judged; the first judged position
-	# under the bar ends the head there, whether it was opened and abandoned or
-	# shown and ignored. Zero means "show the whole head" (nothing measured is
-	# failing, or there is too little history to act on). One is the floor: the
-	# person turned the head on, so its best guess keeps its place.
+	# too few opens and too few showings is not judged. The bar is the
+	# alphabetical rest's own open rate: a position stays in the head while it
+	# turns into a press at least as often as the rest does. Opens are the direct
+	# evidence; the shown rate is reported but does not cut on its own, because
+	# every re-hang counts as a new showing and a pill left for later is not a
+	# wrong prediction. A position with no opens at all and almost nothing taken
+	# in many showings is dead and still ends the head. Zero means "show the
+	# whole head" (nothing measured is failing, or there is too little history
+	# to act on). One is the floor: the person turned the head on, so its best
+	# guess keeps its place.
+	my $head_rate = $rate->($count{'head'}{'opens'}, $count{'head'}{'taken'});
+	my $tail_rate = $rate->($count{'tail'}{'opens'}, $count{'tail'}{'taken'});
+	my $reach_bar = (defined $tail_rate && $tail_rate > 50) ? $tail_rate : 50;
 	my $reach = 0;
 	if ($total >= 8 || $hang_total >= 8) {
 		foreach my $r ( @ranks ) {
 			my $opened = $r->{'opens'} >= $min_rank_opens;
 			my $shown = $r->{'shown'} >= $min_shown;
 			next unless $opened || $shown;
-			my $failed = ($opened && defined $r->{'rate'} && $r->{'rate'} < $threshold)
-				|| ($shown && defined $r->{'shown_rate'} && $r->{'shown_rate'} < $threshold);
+			my $failed = 0;
+			if ($opened && defined $r->{'rate'}) {
+				$failed = 1 if $r->{'rate'} < $reach_bar;
+			}
+			elsif ($shown && defined $r->{'shown_rate'}) {
+				$failed = 1 if ($r->{'opens'} || 0) == 0 && $r->{'shown_rate'} < 5;
+			}
 			next unless $failed;
 			$reach = $r->{'rank'} > 1 ? $r->{'rank'} - 1 : 1;
 			last;
 		}
 	}
-	my $head_rate = $rate->($count{'head'}{'opens'}, $count{'head'}{'taken'});
-	my $tail_rate = $rate->($count{'tail'}{'opens'}, $count{'tail'}{'taken'});
 	return {
 		ok => 1,
 		days => $days,
@@ -293,6 +305,7 @@ sub clothesline_open_stats {
 		threshold => $threshold,
 		min_rank_opens => $min_rank_opens,
 		min_rank_shown => $min_shown,
+		reach_bar => $reach_bar,
 		hangs => { known => $hangs_known, total => $hang_total },
 		ranks => \@ranks,
 		reach => $reach,
@@ -353,6 +366,28 @@ sub clothesline_head_keep {
 	my $keep = $reach > $current ? $reach : $current;
 	return $head unless $keep > 0 && $keep < scalar @{$head};
 	return [ @{$head}[0 .. $keep - 1] ];
+}
+
+# Whether a hung head is newer than this machine's own copy of the day. The line
+# is House-wide, but each machine hangs it from the rows it can see; a press
+# that syncs elsewhere first leaves this machine behind. When the stored head
+# was built from a later step, the machine reuses it instead of overwriting it
+# with an older view. A stale marker is only trusted while it is fresh: a line
+# hung long ago does not keep every machine from recomputing.
+sub clothesline_head_stale {
+	my ($meta, $local_last, $now) = @_;
+	return 0 unless ref $meta eq 'HASH';
+	$now = &rightNow() unless defined $now && $now =~ /^\d+$/;
+	my $stored = $meta->{'last_step'};
+	my $at = $meta->{'at'};
+	return 0 unless defined $stored && $stored =~ /^\d+$/;
+	return 0 unless defined $at && $at =~ /^\d+$/;
+	return 0 if $now - $at > 10 * 60 * 1000;
+	return 0 unless $stored;
+	# A machine with no step of its own has not caught up with a head built from
+	# one; reuse it rather than replacing it with an empty day.
+	return 1 unless defined $local_last && $local_last =~ /^\d+$/;
+	return $stored > $local_last + 5000 ? 1 : 0;
 }
 
 # The hour the day's last routine usually begins, read from the latest own
@@ -591,6 +626,13 @@ sub hang_to_dry {
 	# what belongs on the line follows alphabetically. An app in the head is not
 	# repeated in the tail, and a step the routine takes twice is one name in the
 	# head - the next time it comes round.
+	# The freshness marker the last hang left with the House: the step it was
+	# built from, when it was hung and the wave it was on. A machine whose own
+	# rows end before that step reuses the hung head instead of replacing it
+	# with an older view; the marker is only fresh for a little while.
+	my $head_meta = eval { decode_json(&clothesline_house_setting('__president', 'clothesline_meta') || '') } || {};
+	my $local_last = &clothesline_last_step($server_time);
+	my $reuse_stored = ($opt{'reuse_head'} || &clothesline_head_stale($head_meta, $local_last, $server_time)) ? 1 : 0;
 	my $anticipated = [];
 	my ($daily, $reused);
 	my ($head_source, $head_wave) = ('learned', undef);
@@ -598,13 +640,16 @@ sub hang_to_dry {
 	$reused = 0;
 	if ($anticipatory->{'on'}) {
 		# A press can reuse the head already hung (the person asked that a press
-		# not recompute it), so a routine scan only runs when it is wanted.
-		if ($opt{'reuse_head'}) {
+		# not recompute it), and a machine behind the newest step reuses it too,
+		# so a routine scan only runs when it is wanted.
+		if ($reuse_stored) {
 			my $stored = eval { decode_json &clothesline_house_setting('__president', 'clothesline') } || [];
 			$anticipated = [ map { { app => $_->{'app'}, wave => (defined $_->{'wave'} ? $_->{'wave'} : 0) } }
 				grep { ref $_ eq 'HASH' && $_->{'head'} && defined $_->{'app'} && length $_->{'app'} } @{$stored} ];
 			$reused = @{$anticipated} ? 1 : 0;
 			$head_source = 'reused' if $reused;
+			$head_wave = 0 + $head_meta->{'current_wave'}
+				if defined $head_meta->{'current_wave'} && $head_meta->{'current_wave'} =~ /^\d+$/;
 		}
 		if (!@{$anticipated}) {
 			# Every app's days and the order the day runs in. The appointment scan
@@ -762,6 +807,11 @@ sub hang_to_dry {
 	# alphabetical rest begins.
 	foreach my $item ( @head ) { $item->{'head'} = 1; }
 	@{$returner} = @{ &clothesline_line_order(\@head, $returner) };
+	# A machine behind the newest step must not record a head the House has
+	# already moved past: the exposure that counts is the one the fresh head
+	# showed. This also keeps the line itself from being overwritten below.
+	my $head_fresh = eval { decode_json(&clothesline_house_setting('__president', 'clothesline_meta') || '') } || {};
+	return 0 if &clothesline_head_stale($head_fresh, $local_last, $server_time);
 	# The exposure half of the opens telemetry: the head that was just hung, with
 	# its waves and the day it was read from. The helper is telemetry-only and
 	# writes only when the head changes; a failure never blocks the rail.
@@ -790,6 +840,12 @@ sub hang_to_dry {
 		}
 	}, { name => 'clothesline centreview cacher' });
 	my $jreturner = encode_json $returner;
+	# Re-read the freshness marker after the scan: another machine may have hung
+	# a head from a later step while this one was reading. A machine that has not
+	# caught up leaves that head and its own line alone rather than replacing
+	# them with an older view.
+	my $fresh_meta = eval { decode_json(&clothesline_house_setting('__president', 'clothesline_meta') || '') } || {};
+	return 0 if &clothesline_head_stale($fresh_meta, $local_last, $server_time);
 	# The rail is a cache of the line and belongs to the House too, so a device
 	# whose clothesline utility is off still reads the line another machine hung.
 	# Skip an identical write: this runs every five minutes and a changed stamp
@@ -797,6 +853,26 @@ sub hang_to_dry {
 	my $previous = eval { &setting_grabber({ app => '__president', setting => 'clothesline', device => 'all' }) };
 	unless (defined $previous && $previous eq $jreturner) {
 		&setting_setter({ app => '__president', setting => 'clothesline', value => $jreturner, device => 'all' });
+	}
+	# The marker the next hang compares against. It moves when the person takes a
+	# step or the routine moves to another wave, not on every poll.
+	my $meta_last = defined $local_last ? $local_last : 0;
+	my $meta_wave = defined $head_wave && $head_wave =~ /^\d+$/ ? 0 + $head_wave : 0;
+	my $meta_moved = !defined $fresh_meta->{'last_step'}
+		|| $meta_last > ($fresh_meta->{'last_step'} || 0)
+		|| (($fresh_meta->{'current_wave'} // '') ne $meta_wave);
+	if ($meta_moved) {
+		&setting_setter({
+			app => '__president',
+			setting => 'clothesline_meta',
+			value => encode_json({
+				last_step => $meta_last,
+				at => $server_time,
+				current_wave => $meta_wave,
+				device => (defined $device ? $device : ''),
+			}),
+			device => 'all',
+		});
 	}
 	return 0;
 
@@ -1532,10 +1608,17 @@ sub clothesline_review_now {
 	my $key = 'eval:__clothesline';
 	my $job = eval { &db_select('ai_jobs', undef, { job => $key })->hashes->[0] } || {};
 	my $now = &rightNow();
-	if (($job->{'state'} || '') eq 'running' && (($job->{'at'} || 0) + 0) > $now - 15 * 60 * 1000) {
-		return '';  # already running; the caller polls
+	if ((($job->{'state'} || '') =~ /^(?:running|dispatched)$/) && (($job->{'at'} || 0) + 0) > $now - 15 * 60 * 1000) {
+		return '';  # already running or waiting for its owner; the caller polls
 	}
-	return 'no evaluation agent is reachable from this machine' unless &evaluation_agent_ready();
+	if (!&evaluation_agent_ready()) {
+		# A phone or tablet may still ask: hand the one-off to a ready server or
+		# computer, the same way the scheduled dispatch does. The phone polls the
+		# shared job row and the report syncs back.
+		my $owner = eval { &evaluation_manual_assign($key) } || '';
+		return '' if length $owner;
+		return 'no evaluation agent is reachable from this machine';
+	}
 	my $ok = eval {
 		&minion_grabber()->enqueue(
 			'appointment_evaluation' => [ { app => '__clothesline', each_run => 1, manual => 1 } ],
@@ -1550,7 +1633,7 @@ sub clothesline_review_status {
 	my $key = 'eval:__clothesline';
 	my $job = eval { &db_select('ai_jobs', undef, { job => $key })->hashes->[0] } || {};
 	my $now = &rightNow();
-	my $running = (($job->{'state'} || '') eq 'running' && (($job->{'at'} || 0) + 0) > $now - 15 * 60 * 1000) ? 1 : 0;
+	my $running = (($job->{'state'} || '') =~ /^(?:running|dispatched)$/ && (($job->{'at'} || 0) + 0) > $now - 15 * 60 * 1000) ? 1 : 0;
 	my $runs = eval { decode_json(&setting_grabber({ app => '__clothesline', setting => 'evaluation_runs' }) || '') } || [];
 	my $last = (ref $runs eq 'ARRAY' && ref $runs->[0] eq 'HASH') ? $runs->[0] : {};
 	my $report = eval { &evaluation_report_for('__clothesline') } || {};

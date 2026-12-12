@@ -1,10 +1,11 @@
-# tests-for: database/schema.sql lib/JawnOS/Domain/Migrations.pm lib/JawnOS/Domain/Hang.pm lib/JawnOS/Domain/Sync.pm lib/JawnOS/Domain/DataCatalog.pm lib/JawnOS/Domain/Loader.pm perl/Alarm.pl scripts/clothesline_audit.pl
+# tests-for: database/schema.sql lib/JawnOS/Domain/Migrations.pm lib/JawnOS/Domain/Hang.pm lib/JawnOS/Domain/Appointment.pm lib/JawnOS/Domain/Sync.pm lib/JawnOS/Domain/DataCatalog.pm lib/JawnOS/Domain/Loader.pm perl/Alarm.pl scripts/clothesline_audit.pl
 # covers:    clothesline_hangs keeps the head the rail actually hung: the pills
 #            with their waves, the day and profile they were read from, and the
 #            source (learned, curated or reused). The helper writes one row only
 #            when the head changes, the table arrives for a fresh and an existing
 #            database, rides the sync rail, expires with the opens, and the audit
-#            reads it as the exposure half of shown-to-taken.
+#            reads it as the exposure half of shown-to-taken. A machine behind
+#            the newest step reuses the hung head instead of overwriting it.
 
 use strict;
 use warnings;
@@ -159,5 +160,34 @@ like($catalog, qr/clothesline_hangs/, 'the table is named in the data catalog');
 my $audit = read_file("$root/scripts/clothesline_audit.pl");
 like($audit, qr/clothesline_hangs/, 'the audit reads the hangs');
 like($audit, qr/head pills pressed within/, 'and reports shown-to-taken from the heads');
+
+# ---------------------------------------------------------------- freshness
+# The line is House-wide but every machine builds it from its own rows. A
+# machine that has not seen the newest step must reuse the hung head instead of
+# overwriting it with an older view.
+subs::preload('clothesline_head_stale', 'clothesline_last_step');
+ok(&subs::clothesline_head_stale({ last_step => 20000, at => 1000000 }, 1000, 1000000),
+	'a head built from a later step is newer than this machine');
+ok(!&subs::clothesline_head_stale({ last_step => 20000, at => 1000000 }, 30000, 1000000),
+	'a machine that has the later step is not behind');
+ok(!&subs::clothesline_head_stale({ last_step => 20000, at => 1000000 }, 1000, 1000000 + 11 * 60 * 1000),
+	'a marker older than the freshness window is not trusted');
+ok(!&subs::clothesline_head_stale({ last_step => 20000 }, 1000, 1000000),
+	'a marker with no hang time is not trusted');
+ok(&subs::clothesline_head_stale({ last_step => 20000, at => 1000000 }, undef, 1000000),
+	'a machine with no step of its own reuses the hung head');
+
+my $last_now = 1_800_000_000_000;
+$old->query(q{delete from appointments where uuid like 'test-last-%'});
+$old->query(q{insert into appointments (uuid, app, timestamp, type, source, source_uuid, subtype) values (?,?,?,?,?,?,?)},
+	'test-last-press', 'test_last_press', $last_now - 120000, 'stop', 'press', '', '');
+$old->query(q{insert into appointments (uuid, app, timestamp, type, source, source_uuid, subtype) values (?,?,?,?,?,?,?)},
+	'test-last-nav', 'test_last_nav', $last_now - 60000, 'stop', '', '', 'navigation');
+is(&subs::clothesline_last_step($last_now), $last_now - 120000,
+	'the last step is the press, not the newer navigation row');
+$old->query(q{delete from appointments where uuid like 'test-last-%'});
+
+like($loader, qr/clothesline_head_stale/, 'the freshness helper is in the domain name map');
+like($loader, qr/clothesline_last_step/, 'the last-step helper is in the domain name map');
 
 done_testing();

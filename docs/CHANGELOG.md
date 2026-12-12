@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5526 - clothesline: stop learning navigation sessions, steady the head, dispatch a phone's review
 - v0.1.5525 - calm companion: keep the pointer gaze, the hover reaction and a short blink
 - v0.1.5523 - let a batched symbol read pass whole: item cap 2400 to 6000 chars
 - v0.1.5521 - skip an identical hunk inside a multi-hunk patch instead of refusing it whole

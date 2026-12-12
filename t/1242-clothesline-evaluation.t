@@ -6,7 +6,9 @@
 #            clothesline agent sends the shape-first prompt under the evaluation
 #            role, attributes the run to __clothesline, banks the report and its
 #            headline, and never touches the head. evaluation_agent delegates the
-#            rail scope instead of walking the appointment windows.
+#            rail scope instead of walking the appointment windows. A phone or
+#            tablet with no model hands Review now to a ready server or computer
+#            through the same dispatched assignment the schedule uses.
 
 use strict;
 use warnings;
@@ -372,7 +374,11 @@ use Mojo::Collection;
 	is_deeply($queue->{'queued'}[0]{'args'}, [ { app => '__clothesline', each_run => 1, manual => 1 } ], 'the rail is manual and each_run');
 
 	local *subs::evaluation_agent_ready = sub { return 0 };
+	local *subs::evaluation_manual_assign = sub { return '' };
 	is(&subs::clothesline_review_now(), 'no evaluation agent is reachable from this machine', 'no model here refuses the review');
+
+	local *subs::evaluation_manual_assign = sub { return 'computer' };
+	is(&subs::clothesline_review_now(), '', 'a phone hands the review to a ready computer');
 
 	local *subs::evaluation_agent_ready = sub { return 1 };
 	local *subs::db_select = sub { return FakeRows->new([ { job => 'eval:__clothesline', state => 'running', at => 1_800_000_000_000 } ]) };
@@ -380,6 +386,37 @@ use Mojo::Collection;
 	local *subs::minion_grabber = sub { return $again };
 	is(&subs::clothesline_review_now(), '', 'a live run is not restarted');
 	is(scalar @{ $again->{'queued'} }, 0, 'and nothing is queued again');
+}
+
+# ------------------------------------------------------- the manual dispatch
+{
+	my (@deleted, $inserted);
+	local *subs::rightNow = sub { return 1_800_000_000_000 };
+	local *subs::ai_house_me = sub { return 'phone' };
+	local *subs::device_setter = sub { return 'mobile' };
+	local *subs::ai_house_members = sub { return ( 'server1', 'table' ) };
+	local *subs::db_select = sub {
+		my ($table) = @_;
+		return FakeRows->new([]) if ($table // '') eq 'ai_jobs';
+		return FakeRows->new([
+			{ signatorial => 'server1', device => 'server' },
+			{ signatorial => 'table', device => 'computer' },
+			{ signatorial => 'phone', device => 'mobile' },
+		]) if ($table // '') eq 'remote_machines';
+		return FakeRows->new([]);
+	};
+	local *subs::db_delete = sub { push @deleted, $_[1]{'job'} };
+	local *subs::db_insert = sub { $inserted = $_[1] };
+	local *subs::ai_job_rank = sub { return 0 };
+	local *subs::ai_job_uuid = sub { return 'uuid-' . $_[0] };
+	my $owner = &subs::evaluation_manual_assign('eval:__clothesline');
+	is($owner, 'server1', 'the dispatch picks the ready server');
+	is_deeply(\@deleted, ['eval:__clothesline'], 'the old assignment is cleared');
+	is($inserted->{'owner'}, 'server1', 'the assignment names the server');
+	is($inserted->{'state'}, 'dispatched', 'and waits for that machine to claim it');
+	is($inserted->{'job'}, 'eval:__clothesline', 'under the rail scope');
+	local *subs::ai_house_members = sub { return () };
+	is(&subs::evaluation_manual_assign('eval:__clothesline'), '', 'no ready worker leaves the review unqueued');
 }
 
 # ------------------------------------------------------------ the review status
@@ -393,6 +430,8 @@ use Mojo::Collection;
 	is($st->{'run'}{'timestamp'}, 1_800_000_000_500, 'the newest run rides along');
 	is($st->{'run'}{'tokens'}, 42, 'its tokens ride along');
 	is($st->{'report'}{'model'}, 'test-model', 'the report rides along');
+	local *subs::db_select = sub { return FakeRows->new([ { job => 'eval:__clothesline', state => 'dispatched', at => 1_800_000_000_000 } ]) };
+	is((&subs::clothesline_review_status())->{'running'}, 1, 'a dispatched job reads running until its owner claims it');
 }
 
 # ------------------------------------------------------------ the review mark

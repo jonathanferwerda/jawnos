@@ -18,7 +18,8 @@
 #            every press re-hangs the line in the reply instead of waiting for
 #            the poll. Only the appointments the person starts and stops
 #            themselves are learned; a task or default step stays with its
-#            parent. The days are the ground the person is on (home, a friend's,
+#            parent, and a navigation-automation session is not the person's
+#            step. The days are the ground the person is on (home, a friend's,
 #            a hotel), read on the house clock, not the box's UTC. The
 #            alphabetical tail carries only an app whose own time slots or
 #            budget say it is on now, plus a running app that has time slots
@@ -958,6 +959,33 @@ ok(!grep { $_ eq 'secret_thing' } @{ $today_card->{'apps'} }, 'a curated private
 ok(grep { $_ eq 'coffee' } @{ $today_card->{'apps'} }, 'and the public one is kept');
 subs::clothesline_anticipatory_save({ days => { $today_key => undef } });
 
+# A navigation-automation session is not a step the person took. It shares the
+# empty source old rows have, so the history read must exclude it by subtype;
+# otherwise a drive to a store becomes a routine pill.
+{
+	my $now = subs::rightNow();
+	my $press = 'test_press_step';
+	my $nav = 'test_navigation_oneoff';
+	my $press_uuid = 'test-press-' . int($now);
+	my $nav_uuid = 'test-nav-' . int($now);
+	subs::db_insert('appointments', {
+		uuid => $press_uuid, app => $press, timestamp => $now - 120000,
+		server_time => $now - 120000, ost => $now - 120000,
+		type => 'stop', source => 'press', source_uuid => '',
+	});
+	subs::db_insert('appointments', {
+		uuid => $nav_uuid, app => $nav, timestamp => $now - 60000,
+		server_time => $now - 60000, ost => $now - 60000,
+		type => 'stop', subtype => 'navigation', source => '', source_uuid => '',
+	});
+	local *subs::clothesline_current_place = sub { return undef };
+	my ($history) = subs::clothesline_place_history($now);
+	my %apps = map { $_->{'app'} => 1 } grep { ref $_ eq 'HASH' } @{ $history || [] };
+	ok($apps{$press}, 'a press is a step the day learns');
+	ok(!$apps{$nav}, 'a navigation-automation session is not a step the day learns');
+	subs::db_delete('appointments', { uuid => $_ }) for ($press_uuid, $nav_uuid);
+}
+
 my $handed = subs::clothesline_daily_hours(JawnOSTest::ts(2026, 11, 16, 12, 0),
 	history => [ [ row('handed_app', JawnOSTest::ts(2026, 11, 15, 9, 0)) ], 60, 14 ]);
 ok($handed->{'apps'}{'handed_app'}, 'the history handed in is the one the day reads');
@@ -990,6 +1018,8 @@ like($appointment, qr/sub clothesline_place_history/, 'a place away is learned f
 like($appointment, qr/clothesline_canonical_sessions\(\\\@sessions/, 'the canonical vote is over completed days only');
 my @history_manual = ($appointment =~ /coalesce\(source,''?\) in \('press','nfc','manual'\)/g);
 is(scalar @history_manual, 2, 'both history reads count a model or option picked by hand');
+my @history_nav = ($appointment =~ /coalesce\(subtype,''\) != 'navigation'/g);
+is(scalar @history_nav, 4, 'every day read leaves a navigation-automation session out');
 my @origin_manual = ($appointment =~ /\$origin ne 'press' && \$origin ne 'nfc' && \$origin ne 'manual'/g);
 is(scalar @origin_manual, 3, 'the rests, the day and the scan all count it as the person\'s own');
 like($appointment, qr/\$opt\{'all_waves'\}/, 'the whole day can be asked for, not only the head');
@@ -1000,6 +1030,10 @@ like($appointment, qr/clock_zone_house/, 'the scan runs on the house clock, not 
 my $hang = read_file(repo_root() . '/lib/JawnOS/Domain/Hang.pm');
 like($hang, qr/my \$history = \[ &clothesline_place_history\(\$now\) \]/,
 	'the settings dialog reads the history once for the whole week');
+like($hang, qr/coalesce\(subtype,''\) != 'navigation'/,
+	'the opens read leaves a navigation-automation session out');
+like($hang, qr/clothesline_head_stale/,
+	'the rail will not overwrite a head built from a later step');
 like($hang, qr/phases => &clothesline_anticipatory_phases/,
 	'and hands the template the day drawn as routines');
 my $settings_ep = read_file(repo_root() . '/templates/apps/clothesline/settings.html.ep');
