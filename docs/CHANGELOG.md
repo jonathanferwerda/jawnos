@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5561 - Guide: an appointment asked in words reaches the Guide's create, not Office's
 - v0.1.5560 - Pen: its own routes, templates and conversation store, apart from the mailbox
 - v0.1.5559 - Guide: opt-in semantic re-rank of lesson recall
 - v0.1.5558 - timeline: always draw the dot's ring

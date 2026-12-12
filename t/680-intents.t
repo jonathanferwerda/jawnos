@@ -30,7 +30,7 @@ use JawnOSTest;
 require './perl/help.pl';
 
 subs::preload($_) for qw(
-	guide_turn_open update_database guide_resolve_action
+	guide_turn_open update_database guide_resolve_action guide_appointment_intent
 	guide_birthday_intent guide_own_birthday_text
 	birthday_directory saved_birthday_ms resolve_when clock_zone_adopt
 );
@@ -368,6 +368,117 @@ subs::db_query('delete from guide_turn');
 		is($up->{'app'}, 'brian_coulbeck', 'and keeps the person app it named');
 		ok(!exists $up->{'do'}, 'the app action do is gone');
 	}
+}
+
+# ---- an appointment reached through the in-front app's create --------------
+# The live turn "start an appointment with brian couldbeck on jan 14 2027 3pm"
+# chose office_app's declared create, which requires a document kind, and
+# failed. An appointment asked for in words is the Guide's own create: re-shape
+# it with only the fields the model wrote, and never take a document, sheet,
+# playlist or another app's create.
+{
+	local *subs::guide_resolve_target = sub {
+		my ($text) = @_;
+		if (lc($text // '') =~ /brian\s+could?beck/) {
+			return { ok => 1, target => { app => 'brian_coulbeck', uuid => 'person-uuid',
+				kind => 'person', name => 'Brian Coulbeck' } };
+		}
+		return { ok => 0, reason => 'none', candidates => [] };
+	};
+	local *subs::guide_target_label = sub { return 'Brian Coulbeck (person)' };
+
+	my $q = 'start an appointment with brian couldbeck on jan 14 2027 3pm';
+	ok(subs::guide_appointment_intent($q), 'an appointment with a start verb is appointment intent');
+	ok(!subs::guide_appointment_intent('what is on my calendar'), 'a read with no write verb is not');
+	ok(!subs::guide_appointment_intent('make a document for the budget'), 'a request with no appointment noun is not');
+
+	my $got = subs::guide_resolve_action({
+		action => 'app', app => 'office_app', do => 'create',
+		params => { kind => 'writer', name => 'Brian Coulbeck', start => '2027-01-14T15:00:00-05:00' },
+	}, question => $q);
+	is($got->{'action'}, 'create', 'the Office create becomes the Guide appointment create');
+	is($got->{'app'}, 'brian_coulbeck', 'the named person is the appointment app');
+	is($got->{'title'}, 'Brian Coulbeck', 'the title is the name the model wrote');
+	is($got->{'when'}, '2027-01-14T15:00:00', 'the moment keeps the wall time, dropping the guessed offset');
+	ok(!exists $got->{'do'}, 'no app action do is left');
+	ok(!exists $got->{'params'}, 'the Office params are not carried');
+	ok(!exists $got->{'kind'}, 'the document kind is not carried');
+
+	my $top = subs::guide_resolve_action({
+		action => 'app', app => 'office_app', do => 'create',
+		title => 'Dentist', when => 'tomorrow at 3pm',
+	}, question => 'book a dentist appointment for tomorrow at 3pm');
+	is($top->{'action'}, 'create', 'top-level fields re-shape too');
+	is($top->{'title'}, 'Dentist', 'the title is carried');
+	is($top->{'when'}, 'tomorrow at 3pm', 'the moment is carried');
+
+	my $ask = subs::guide_resolve_action({
+		action => 'app', app => 'office_app', do => 'create',
+		params => { kind => 'writer', title => 'Dentist' },
+	}, question => $q);
+	is($ask->{'action'}, 'ask', 'a title with no moment asks instead of landing at now');
+	like($ask->{'text'}, qr/When should that appointment be\?/, 'the ask names the missing moment');
+
+	my $empty = subs::guide_resolve_action({
+		action => 'app', app => 'office_app', do => 'create',
+		params => { kind => 'writer' },
+	}, question => $q);
+	is($empty->{'action'}, 'app', 'a create with no appointment field is left to fail closed');
+	ok(!defined $empty->{'title'}, 'and no title is invented');
+
+	my $claim = subs::guide_resolve_action({
+		action => 'app', app => 'office_app', do => 'create',
+		text => 'Appointment with Brian Coulbeck has been scheduled.',
+		params => { kind => 'writer', when => '2027-01-14T15:00' },
+	}, question => $q);
+	is($claim->{'action'}, 'app', 'a prose claim is not taken as an appointment title');
+	ok(!defined $claim->{'title'}, 'and the claim is not carried');
+
+	# Another app's own create is the request, even beside an appointment word.
+	my $doc = subs::guide_resolve_action({
+		action => 'app', app => 'office_app', do => 'create',
+		params => { kind => 'writer', title => 'Meeting notes' },
+	}, question => 'make a document for my appointment');
+	is($doc->{'action'}, 'app', 'a document request keeps its Office create');
+	is($doc->{'do'}, 'create', 'its do is unchanged');
+	is($doc->{'app'}, 'office_app', 'and its app is unchanged');
+
+	my $sheet = subs::guide_resolve_action({
+		action => 'app', app => 'office_app', do => 'create',
+		params => { kind => 'sheet', title => 'Meeting budget' },
+	}, question => 'create a sheet for the meeting');
+	is($sheet->{'action'}, 'app', 'a sheet request is not an appointment');
+
+	my $music = subs::guide_resolve_action({
+		action => 'app', app => 'music', do => 'create',
+		params => { title => 'Party mix' },
+	}, question => 'make a playlist for the event');
+	is($music->{'action'}, 'app', 'a playlist request is not an appointment');
+	is($music->{'do'}, 'create', 'and keeps its create');
+
+	my $tune = subs::guide_resolve_action({
+		action => 'app', app => 'music', do => 'create',
+		params => { title => 'Party mix' },
+	}, question => 'create music for the event');
+	is($tune->{'action'}, 'app', 'a music create is never captured as an appointment');
+
+	my $plain = subs::guide_resolve_action({
+		action => 'app', app => 'office_app', do => 'create',
+		params => { kind => 'writer', title => 'Dentist', when => 'tomorrow at 3pm' },
+	}, question => 'start the blender');
+	is($plain->{'action'}, 'app', 'a question with no appointment noun is left alone');
+
+	# A declared create that already makes an appointment is the right target.
+	local @gb::app_actions = (@gb::app_actions,
+		{ app => 'calendar', do => 'create', kind => 'write',
+			desc => 'create an appointment at a moment' });
+	my $cal = subs::guide_resolve_action({
+		action => 'app', app => 'calendar', do => 'create',
+		params => { title => 'Dentist', when => '2027-01-14T15:00' },
+	}, question => $q);
+	is($cal->{'action'}, 'app', 'a create that already makes an appointment is untouched');
+	is($cal->{'app'}, 'calendar', 'and keeps its own app');
+	is($cal->{'do'}, 'create', 'and its own do');
 }
 
 # ---- birthdays: the seed config, the count, and the save --------------------

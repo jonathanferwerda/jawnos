@@ -500,6 +500,102 @@ sub people_chips {
 	return \@chips;
 }
 
+# Whether a question asks for an appointment, meeting or event: a write verb
+# next to one of those nouns. The model sometimes reaches for the window app's
+# own create ({app:"office_app", do:"create", params:{kind:"writer"}}) for a
+# request that has nothing to do with that app, which fails on a required slot
+# the request never wanted.
+sub guide_appointment_intent {
+	my ($question) = @_;
+	return 0 unless defined $question && !ref $question && length $question;
+	return 0 unless $question =~ /\b(?:appointments?|meetings?|events?)\b/i;
+	return 0 unless $question =~ /\b(?:create|add|set|schedule|book|make|start)\b/i;
+	return 1;
+}
+
+# Nouns that belong to another app's create. A question naming one is asking
+# for that create even when an appointment shares the sentence ("make a
+# document for my appointment", "make a playlist for the event"), so it is left
+# as the model wrote it.
+my $GUIDE_CREATE_OTHER = qr/\b(?:documents?|docs?|pdfs?|reports?|papers?|essays?|articles?|sheets?|slides?|spreadsheets?|presentations?|writer|office|files?|csv|tsv|playlists?|songs?|albums?|tracks?|stations?|genres?|music|audio|videos?|movies?|films?|images?|photos?|notes?|memos?|letters?|emails?|drafts?|folders?|tasks?|lists?|alarms?|timers?|reminders?)\b/i;
+
+# Does this app's declared create already make an appointment? Its own registry
+# words are the test: a create whose description names an appointment, meeting,
+# event, calendar or schedule is the target the sentence asked for, and a
+# registry with no rows at all cannot be judged, so it is treated as a match
+# and the action is left alone.
+sub _guide_app_create_appointment {
+	my ($app) = @_;
+	$app = '' unless defined $app && !ref $app;
+	my $known = 0;
+	foreach my $row (@gb::app_actions_fallback, @gb::app_actions) {
+		next unless ref $row eq 'HASH';
+		$known = 1;
+		next unless ($row->{'app'} // '') eq $app && ($row->{'do'} // '') eq 'create';
+		my $text = '';
+		foreach my $key (qw(desc words answers confirm)) {
+			my $v = $row->{$key};
+			next unless defined $v;
+			$text .= ' ' . (ref $v eq 'ARRAY' ? join(' ', @{$v}) : (!ref $v ? $v : ''));
+		}
+		return 1 if $text =~ /\b(?:appointments?|meetings?|events?|calendar|schedule)\b/i;
+	}
+	return $known ? 0 : 1;
+}
+
+# The fields an appointment create reads, in the model's own many spellings.
+my @GUIDE_APPOINTMENT_FIELDS = qw(
+	title name person subject summary text when start datetime starts_at schedule
+	scheduled_at begins_at at time date notes duration type
+);
+my @GUIDE_APPOINTMENT_TITLES = qw(title name person subject summary text);
+
+# A chosen app's own create is not the Guide's appointment create when the
+# question asks for an appointment and that create does not. Carry the fields
+# the model actually wrote into the create the Guide owns; invent no title,
+# moment, location or note. A create that names another noun, one that already
+# makes an appointment, and one carrying no appointment field are left alone,
+# so the action still fails closed rather than becoming a guess. A title with
+# no moment is a question, not an appointment at now.
+sub _guide_app_create_appointment_reshape {
+	my ($action, $question) = @_;
+	return undef unless ref $action eq 'HASH';
+	return undef unless (($action->{'action'} // '') eq 'app') && lc($action->{'do'} // '') eq 'create';
+	return undef unless &guide_appointment_intent($question);
+	# The sentence asks for another app's create as well, so its own noun wins.
+	return undef if $question =~ $GUIDE_CREATE_OTHER;
+	my $chosen = $action->{'app'} // '';
+	return undef if &_guide_app_create_appointment($chosen);
+	my %carry;
+	foreach my $bag (undef, qw(params body fields)) {
+		my $src = defined $bag ? $action->{$bag} : $action;
+		next unless ref $src eq 'HASH';
+		foreach my $key (@GUIDE_APPOINTMENT_FIELDS) {
+			next if exists $carry{$key};
+			my $v = $src->{$key};
+			next unless defined $v && !ref $v && length "$v";
+			$carry{$key} = $v;
+		}
+	}
+	# "Appointment ... has been scheduled" is a claim, not a title.
+	if (exists $carry{'text'} && $carry{'text'} =~ /\b(?:created|saved|scheduled|booked|added|made|confirmed)\b/i) {
+		delete $carry{'text'};
+	}
+	my $has_title = 0;
+	foreach my $key (@GUIDE_APPOINTMENT_TITLES) {
+		$has_title = 1 if defined $carry{$key} && length $carry{$key};
+	}
+	my $has_when = 0;
+	foreach my $key (qw(when start datetime starts_at schedule scheduled_at begins_at at time date)) {
+		$has_when = 1 if defined $carry{$key} && length $carry{$key};
+	}
+	# With no title there is nothing to file; with a title but no moment the
+	# appointment would land at now, so ask instead of inventing the time.
+	return undef unless $has_title;
+	return { action => 'ask', text => &subs::ui('When should that appointment be?') } unless $has_when;
+	return { action => 'create', %carry };
+}
+
 # Resolve the app a Guide action names before it runs. A clear answer is written
 # back as the canonical key; a tie becomes an "ask" action, so the model does not
 # get to pick one John Smith for the person.
@@ -525,6 +621,16 @@ sub guide_resolve_action {
 			$action->{'action'} = 'update';
 			delete $action->{'do'};
 			$a = 'update';
+		}
+	}
+	# An appointment asked for in words, answered with the in-front app's own
+	# create ({action:"app", app:"office_app", do:"create"}), is the Guide's
+	# appointment create, not that app's document. Re-shape it here, before the
+	# flattening below, so the fields the model wrote keep the spelling it used.
+	if ($a eq 'app' && lc($action->{'do'} // '') eq 'create') {
+		if (defined(my $shaped = &_guide_app_create_appointment_reshape($action, $opts{'question'}))) {
+			$action = $shaped;
+			$a = $action->{'action'} || '';
 		}
 	}
 	# The model often nests a write's arguments under "params" (the shape an app
