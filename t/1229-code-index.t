@@ -305,15 +305,17 @@ like(read_file("$root/scripts/code_index.pl"), qr/'build'/, 'the CLI can build t
 	no warnings 'once';
 	my $tmp = tempdir(CLEANUP => 1);
 	my $db  = "$tmp/index.db";
-	my $heads = 0;
+	my $head = 'start';
 	local *subs::rightNow = sub { 'now' };
 	local *subs::_semantic_normalize = sub { };
 	local *subs::_semantic_embed = sub {
 		my ($texts) = @_;
 		return { ok => 1, dim => 2, embeddings => [ map { [1, 0] } @$texts ] };
 	};
-	local *subs::_code_index_git_head = sub { return $heads++ ? 'end' : 'start' };
+	local *subs::_code_index_git_head = sub { return $head };
 	local *subs::code_index_chunks = sub {
+		# The checkout fast-forwards while the build is reading the tree.
+		$head = 'end';
 		return [ { id => 'x#f', path => 'x', name => 'f', kind => 'sub',
 			start => 1, end => 3, words => '', text => "sub f {\n\t1;\n}\n" } ];
 	};

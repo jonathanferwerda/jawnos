@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5497 - make the index-stamp test move the head during the walk
 - v0.1.5496 - stamp the code index at read time and near a guessed route
 - v0.1.5495 - silence: give the channels back when a hold's snapshot is lost
 - v0.1.5494 - music: keep the app's own gain out of the system-mixer level
