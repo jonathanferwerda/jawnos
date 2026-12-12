@@ -397,7 +397,13 @@ class WebViewPanel(Gtk.Box):
             self.view.go_back()
 
     def view_reload(self):
-        self.view.reload()
+        # Bypass the HTTP cache: WebKitGTK happily serves a stale bundle
+        # on a soft reload (the Manager bundle URL is unversioned), which
+        # left a session running pre-fix page code across version bumps.
+        try:
+            self.view.reload_bypass_cache()
+        except Exception:
+            self.view.reload()
 
     def view_home(self):
         self.load(self._manager_url)

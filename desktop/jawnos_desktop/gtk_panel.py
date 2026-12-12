@@ -722,7 +722,7 @@ class Dashboard(Gtk.Window):
         """Reload the embedded manager after the tree restarted onto new code."""
         if self._web_panel is not None:
             try:
-                self._web_panel.view.reload()
+                self._web_panel.view_reload()
             except Exception:
                 pass
         return False

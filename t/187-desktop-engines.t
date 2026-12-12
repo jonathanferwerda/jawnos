@@ -188,5 +188,6 @@ like($music, qr/try \{ m\.sb\.timestampOffset = m\.start \|\| 0; \} catch/,
 	'and the same for timestampOffset');
 like($music, qr/parkUntilLanded/, 'the element parks only once media is actually buffered (WebKitGTK no-ops an early seek)');
 like($music, qr/m\.sb\.addEventListener\('updateend', parkUntilLanded\);/, 'the park retries on updateend until it lands in a buffered range');
+like($gtk_shell, qr/reload_bypass_cache\(\)/, 'a GTK reload bypasses the HTTP cache (the bundle URL is unversioned)');
 
 done_testing();
