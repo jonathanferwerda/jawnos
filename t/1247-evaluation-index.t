@@ -143,7 +143,18 @@ is(&subs::evaluation_index_model(), 'nomic-embed-text', 'without a setting the b
 my $query = &subs::evaluation_index_query_text('coffee', { text => 'The cups climbed.' }, {});
 like($query, qr/coffee/, 'the query text names the scope');
 like($query, qr/cups climbed/, 'and carries the previous report');
-my $first = &subs::evaluation_index_query_text('coffee', undef, { constructs => [ 'action' ], tasks => [ { task => 'buy beans' } ] });
+	my $first = &subs::evaluation_index_query_text('coffee', undef, { constructs => [ 'action' ], tasks => [ { task => 'buy beans' } ] });
 like($first, qr/buy beans/, 'with no previous report the current task is the query');
+
+# --- the CLI's default argument shape -------------------------------------
+{
+	my $script = "$FindBin::Bin/../scripts/evaluation_index.pl";
+	open(my $cli, '-|', $^X, $script, '--self-test') or die "self-test: $!";
+	local $/;
+	my $out = <$cli> // '';
+	close $cli;
+	is($? >> 8, 0, 'the index CLI self-test exits zero');
+	like($out, qr/self-test OK/, 'the CLI reports the default argument shape');
+}
 
 done_testing();

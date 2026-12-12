@@ -14,7 +14,7 @@ use warnings;
 use FindBin;
 use JSON::PP ();
 
-my ($build, $report, $query, $app, $limit, $model, $path, $batch, $if_stale, $json, $help) = (0, 0, 0, '', 0, '', '', 0, 0, 0, 0);
+my ($build, $report, $query, $app, $limit, $model, $path, $batch, $if_stale, $json, $help, $self_test) = (0, 0, '', '', 0, '', '', 0, 0, 0, 0, 0);
 my @args = @ARGV;
 while (@args) {
 	my $a = shift @args;
@@ -28,6 +28,7 @@ while (@args) {
 	if ($a eq '--batch') { $batch = shift @args; next; }
 	if ($a eq '--if-stale') { $if_stale = 1; next; }
 	if ($a eq '--json') { $json = 1; next; }
+	if ($a eq '--self-test') { $self_test = 1; next; }
 	if ($a eq '--help' || $a eq '-h') { $help = 1; next; }
 	print STDERR "evaluation_index: unknown option $a\n";
 	exit 2;
@@ -50,10 +51,19 @@ evaluation_index.pl - the Evaluation report index (machine-local, vector-only)
   --model     override the chosen embedder (default: the Guide's model)
   --batch     texts per embedding request (default 32)
   --json      the machine form
+  --self-test validate the argument defaults, no house needed
   --help      this text
 
 Build writes run/evaluation_index.db. Report and query write nothing.
 USAGE
+	exit 0;
+}
+
+if ($self_test) {
+	die "evaluation_index self-test: query default is not empty\n" if defined $query && length $query;
+	die "evaluation_index self-test: report default is set\n" if $report;
+	die "evaluation_index self-test: build default is set\n" if $build;
+	print "self-test OK\n";
 	exit 0;
 }
 
