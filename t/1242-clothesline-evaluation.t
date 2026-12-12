@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Hang.pm lib/JawnOS/Domain/Budget2.pm lib/JawnOS/Controller/manager_misc12.pm templates/apps/clothesline/settings.html.ep templates/apps/intelligence.html.ep
+# tests-for: lib/JawnOS/Domain/Hang.pm lib/JawnOS/Domain/Budget2.pm lib/JawnOS/Controller/manager_misc12.pm public/js/manager/clothesline/01_timeline.js templates/apps/clothesline/settings.html.ep templates/apps/intelligence.html.ep
 # covers:    The rail as an evaluation scope. The briefing carries the learned
 #            waves with their hours, the head actually hung enriched with each
 #            pill's own hour, the self-test ranks and the recent hangs, so an
@@ -231,6 +231,10 @@ use Mojo::Collection;
 	like($tpl, qr/clothes_eval_auto/, 'the dialog carries the automatic-apply switch');
 	like($tpl, qr/clothes_eval_tokens/, 'the dialog shows the review tokens');
 	like($tpl, qr/clothes_proposal_day/, 'the dialog draws the proposal rows');
+	like($tpl, qr/clothes_eval_now/, 'the dialog carries the Review now button');
+	my $js = read_file("$root/public/js/manager/clothesline/01_timeline.js");
+	like($js, qr{inventory/evaluate}, 'Review now posts to the evaluation route');
+	like($js, qr/app: '__clothesline'/, 'Review now names the rail scope');
 }
 
 # ------------------------------------------------------------ the plan line
