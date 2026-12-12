@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Guide action-router experiment: a LoRA fine-tune vs the pure-Perl perceptron.
 
+Status: an experiment, run December 2026 and shelved. Nothing in the Guide
+calls it; it exists as a measurement tool for a future GPU and a larger ledger.
+
 The Guide's flow errors are mostly routing errors: which action to take next,
 and with which slots. The existing production router is the pure-Perl hashed
 perceptron in ``lib/JawnOS/Domain/Guide.pm`` (``guide_turn_action_hint`` /

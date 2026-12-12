@@ -1,5 +1,9 @@
 # Guide action-router experiment: a LoRA fine-tune vs the perceptron
 
+**Status:** an experiment, run December 2026 and shelved. It is not wired into
+the Guide: nothing in `lib/` or `perl/` calls a fine-tuned model. The harness
+stays as a measurement tool for a future GPU and a larger ledger.
+
 The Guide's conversation-flow failures are mostly **routing** failures: which
 action to take next, and with which slots. The production router is a pure-Perl
 hashed perceptron (`guide_turn_action_hint`, `guide_turn_action_fast`,
