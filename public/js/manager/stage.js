@@ -84,13 +84,46 @@ function stageWindowId(el) {
 	return w.length ? String(w.attr('id') || '') : '';
 }
 
-// The slot for one window. The first window simply starts from these defaults,
-// so a single Stage behaves exactly as it did.
+// The pill a window last showed. Scenes is the first landing; after that the
+// window returns to the pill the person left it on. The key is per window so
+// two Stage windows can sit on different pills; a new window with a new id
+// still opens on the last pill used anywhere.
+var stagePillNames = ['mixer', 'scenes', 'devices', 'remote'];
+
+function stagePillKey(id) {
+	return 'stage_pill:' + (id || 'main');
+}
+
+function stagePillValid(value) {
+	return stagePillNames.indexOf(String(value || '')) >= 0;
+}
+
+function stagePillRead(id) {
+	var pill = '';
+	try { pill = localStorage.getItem(stagePillKey(id)) || ''; } catch (e) { pill = ''; }
+	if (!stagePillValid(pill)) {
+		try { pill = localStorage.getItem('stage_pill') || ''; } catch (e) { pill = ''; }
+	}
+	return stagePillValid(pill) ? pill : 'scenes';
+}
+
+function stagePillWrite(id, pill) {
+	if (!stagePillValid(pill)) { return; }
+	try {
+		localStorage.setItem(stagePillKey(id), pill);
+		localStorage.setItem('stage_pill', pill);
+	} catch (e) {}
+}
+
+// The slot for one window. A new window starts from these defaults except the
+// pill, which is the one the person last used (Scenes on the first visit), so a
+// reload does not send them back to Scenes.
 function stageWindowSlot(id) {
 	id = String(id || '');
 	if (!Object.prototype.hasOwnProperty.call(stageWindows, id)) {
 		var st = stageNewState();
 		st.id = id;
+		st.pill = stagePillRead(id);
 		stageWindows[id] = st;
 	}
 	return stageWindows[id];
@@ -237,6 +270,7 @@ function stageShowPill(name, win) {
 	if (!pill.length) { return; }
 	var st = stageWindowFor(w);
 	if (st) { st.pill = name; }
+	stagePillWrite(st ? st.id : stageWindowId(w), name);
 	scope.find('.stage_pill').removeClass('is-active').attr('aria-selected', 'false');
 	pill.addClass('is-active').attr('aria-selected', 'true');
 	scope.find('.stage_pane').attr('hidden', 'hidden').removeClass('is-active');

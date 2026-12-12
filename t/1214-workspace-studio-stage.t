@@ -37,6 +37,10 @@ like($stage, qr/function stagePick\(win, selector\)/, 'every lookup can go throu
 like($stage, qr/\.replace\(\/#\(\[A-Za-z0-9_\\-\]\+\)\/g, '\[id="\$1"\]'\)/,
 	'inner ids are queried inside that window');
 like($stage, qr/pill: 'scenes',/, 'the active pill is per window');
+like($stage, qr/function stagePillRead\b/, 'the last pill is read for the window');
+like($stage, qr/function stagePillWrite\b/, 'and written when the pill changes');
+like($stage, qr/st\.pill = stagePillRead\(id\);/, 'a new window starts on the remembered pill');
+like($stage, qr/localStorage\.setItem\(stagePillKey\(id\), pill\);/, 'through browser storage');
 like($stage, qr/scroll: 0,/, 'the scroll place is per window');
 like($stage, qr/editor: null,/, 'the open editor is per window');
 like($stage, qr/mixer: \{ scene: '', notes: '', sourceMute: \{\}, shownLevel: \{\}, scroll: 0, timer: null \}/,
