@@ -134,6 +134,19 @@ our $social_constructs = {
 	events => { name => 'events', list => [], sing => 'event', def => 'now', order => 10 },
 };
 
+# The Relational board is wider than the mailbox's address tuple. A feeling is
+# an app the Health writer files (pos=feel) and an action is an activity
+# (pos=action); the board can link the two, and the house already keeps those
+# apps and their sc_feel/sc_action links. They are deliberately NOT in
+# $social_constructs: mail_construct_columns() derives the mailbox tuple from
+# that hash, and a feeling has no mailbox column. Everything the Relational
+# window reads uses this wider list; the mailbox keeps the social one.
+our $relational_constructs = {
+	%{$social_constructs},
+	feelings => { name => 'feelings', list => [], sing => 'feel', def => undef, order => 11 },
+	actions  => { name => 'actions',  list => [], sing => 'action', def => undef, order => 12 },
+};
+
 our $relationals = {};
 
 foreach my $p ( keys %{$pos} ) {

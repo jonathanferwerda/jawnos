@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5429 - Relational: feelings and actions are board kinds
 - v0.1.5428 - Pen rooms: pick the IDE coding thread whose settings the handoff copies
 - v0.1.5427 - Pen handoff: new IDE thread with the IDE coding settings and host
 - v0.1.5426 - Guide: answer the question first, and make brief answers a setting

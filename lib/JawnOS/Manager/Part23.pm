@@ -154,7 +154,7 @@ sub card_of_the_year() {
 sub relational_social_sing {
 	my ($entry) = @_;
 	return '' unless ref $entry eq 'HASH';
-	my %social = map { $_->{'sing'} => 1 } values %{$gb::social_constructs};
+	my %social = map { $_->{'sing'} => 1 } values %{$gb::relational_constructs};
 	return $entry->{'pos'} if ($entry->{'pos'} || '') ne '' && $social{ $entry->{'pos'} };
 	return $entry->{'mab'} if ($entry->{'mab'} || '') ne '' && $social{ $entry->{'mab'} };
 	return '';
@@ -178,7 +178,7 @@ sub relational_workspace {
 	$focus = '' unless defined $focus && length $focus && $apps{$focus}
 		&& !(($apps{$focus}->{'house_uuid'} || '') ne '');
 	my $colours = &relational_colours();
-	my %social_by_sing = map { $_->{'sing'} => $_ } values %{$gb::social_constructs};
+	my %social_by_sing = map { $_->{'sing'} => $_ } values %{$gb::relational_constructs};
 	my $type_label = sub {
 		my ($scons) = @_;
 		my $key = 'construct.' . $scons->{'name'};
@@ -187,7 +187,7 @@ sub relational_workspace {
 		return &subs::format_name($scons->{'name'});
 	};
 	my @types;
-	foreach my $scons ( sort { $a->{'order'} <=> $b->{'order'} } values %{$gb::social_constructs} ) {
+	foreach my $scons ( sort { $a->{'order'} <=> $b->{'order'} } values %{$gb::relational_constructs} ) {
 		my @rows;
 		foreach my $app ( sort keys %apps ) {
 			my $entry = $apps{$app};
@@ -338,9 +338,9 @@ sub relational_link {
 	return 0 unless $f && $m;
 	# an imported construct belongs to another house: its links are theirs
 	return 0 if ($f->{'house_uuid'} || '') ne '' || ($m->{'house_uuid'} || '') ne '';
-	my $scons = $gb::social_constructs->{$type};
+	my $scons = $gb::relational_constructs->{$type};
 	unless ($scons) {
-		($scons) = grep { $_->{'sing'} eq $type } values %{$gb::social_constructs};
+		($scons) = grep { $_->{'sing'} eq $type } values %{$gb::relational_constructs};
 	}
 	return 0 unless $scons;
 	my $sing = $scons->{'sing'};

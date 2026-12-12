@@ -794,6 +794,13 @@ What is already in the tree:
   for rows already filed under one). The mailbox reader, the list, delete, the
   websocket filer, the depublicizer and `/watch/chat_received` all derive the
   tuple from the hash now, and the People app grows a tab per kind on its own.
+- *(2026-12-11)* The **Relational board** reads a wider list,
+  `$gb::relational_constructs`, the social tuple plus `feelings` (`feel`) and
+  `actions` (`action`), so a feeling the Health app files can be linked to an
+  activity the house does. The **mailbox tuple stays** `$gb::social_constructs`:
+  `mail_construct_columns()` must never grow a feeling or action column. The
+  board's library, its drop groups and `relational_link()` use the wider list;
+  the Guide's name resolver and the People chips keep reading the social one.
 - `$gb::master_plan` (`perl/gb/07_master_plan.pl` 8) is a code-resident
   containment tree (team → clubs → communities → projects). It is read by one
   template, the ticket-request team dropdown
