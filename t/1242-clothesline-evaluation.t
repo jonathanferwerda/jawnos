@@ -174,6 +174,71 @@ use Mojo::Collection;
 	ok(exists $set{'__clothesline/evaluation_headlines'}, 'the headline is banked for continuity');
 }
 
+# --------------------------------------------------- brief by default and retry
+{
+	my @calls;
+	local *subs::rightNow = sub { return 1_800_000_000_000 };
+	local *subs::clock_zone_text = sub { return '9:00pm EST' };
+	local *subs::clock_zone_house = sub { return 'America/New_York' };
+	local *subs::clothesline_evaluation_briefing = sub { return { now => { hour => 21 } } };
+	local *subs::settings_grabber = sub { return { eval_assistant => 'test-model' } };
+	local *subs::setting_grabber = sub { return ''; };
+	local *subs::evaluation_agent_ready = sub { return 1 };
+	local *subs::ai_role_thinking_effective = sub { return 1 };
+	local *subs::evaluation_model_call_role = sub {
+		my ($role, $system, $user, $thinking, $opt) = @_;
+		push @calls, { user => $user, thinking => $thinking };
+		return ( 'A brief answer.', undef );
+	};
+	local *subs::db_query = sub { return FakeRows->new([]) };
+	local *subs::evaluation_report_for = sub { return {} };
+	local *subs::evaluation_report_pieces = sub { return { headline => 'A brief answer.', chunks => [] } };
+	local *subs::evaluation_headline_list = sub { return [] };
+	local *subs::cache_set = sub { return 1 };
+	local *subs::setting_setter = sub { return 1 };
+	my $r = &subs::clothesline_evaluation_agent();
+	like($calls[0]{'user'}, qr/Write one line only/, 'the clothesline review is brief by default');
+	like($calls[0]{'user'}, qr/Keep the whole answer under 120 words/, 'and carries the hard cap');
+	is($r->{'text'}, 'A brief answer.', 'the brief answer is the report');
+}
+
+# ------------------------------------------------------- an empty answer is retried
+{
+	my @calls;
+	local *subs::rightNow = sub { return 1_800_000_000_000 };
+	local *subs::clock_zone_text = sub { return '9:00pm EST' };
+	local *subs::clock_zone_house = sub { return 'America/New_York' };
+	local *subs::clothesline_evaluation_briefing = sub { return { now => { hour => 21 } } };
+	local *subs::settings_grabber = sub { return { eval_assistant => 'test-model' } };
+	local *subs::setting_grabber = sub { return ''; };
+	local *subs::evaluation_agent_ready = sub { return 1 };
+	local *subs::ai_role_thinking_effective = sub { return 1 };
+	local *subs::evaluation_model_call_role = sub {
+		my ($role, $system, $user, $thinking, $opt) = @_;
+		push @calls, $thinking;
+		return (@calls == 1 ? (undef, 'the model returned nothing readable') : ('The retry answered.', undef));
+	};
+	local *subs::db_query = sub { return FakeRows->new([]) };
+	local *subs::evaluation_report_for = sub { return {} };
+	local *subs::evaluation_report_pieces = sub { return { headline => 'The retry answered.', chunks => [] } };
+	local *subs::evaluation_headline_list = sub { return [] };
+	local *subs::cache_set = sub { return 1 };
+	local *subs::setting_setter = sub { return 1 };
+	my $r = &subs::clothesline_evaluation_agent();
+	is(scalar @calls, 2, 'an empty answer is retried once');
+	is($calls[1], 0, 'the retry asks for no thinking');
+	is($r->{'text'}, 'The retry answered.', 'the retry answer is used');
+}
+
+# --------------------------------------------------------------- the word cap
+{
+	my $long = join(' ', ('word') x 300);
+	my $cut = &subs::clothesline_trim_words($long, 50);
+	my @w = split /\s+/, $cut;
+	ok(scalar(@w) <= 51, 'the word cap holds');
+	like($cut, qr/\.\.\.$/, 'a cut report ends with an ellipsis');
+}
+
 # --------------------------------------------------------- the scope delegation
 {
 	my $called = 0;
@@ -205,6 +270,7 @@ use Mojo::Collection;
 			night_step => { hour => $night },
 			running_night => { hour => $night },
 			included_night => { hour => $night },
+			future_step => { hour => $night },
 		},
 	};
 	my $head = &subs::clothesline_head_horizon(
@@ -214,6 +280,12 @@ use Mojo::Collection;
 	my @apps = map { $_->{'app'} } @{$head};
 	is_deeply(\@apps, [ 'near_step', 'running_night', 'included_night' ],
 		'a night step waits for its hour; a running or included step stays');
+	my $head2 = &subs::clothesline_head_horizon(
+		[ { app => 'night_step', wave => 16 }, { app => 'future_step', wave => 18 } ],
+		$daily, $now, {}, 16,
+	);
+	is_deeply([ map { $_->{'app'} } @{$head2} ], [ 'night_step' ],
+		'the current wave is kept even when its own hour is far ahead');
 }
 
 # --------------------------------------------------- the 9pm preview boundary

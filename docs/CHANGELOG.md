@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5462 - Clothesline: brief reviews by default, a word cap, and an empty-answer retry
 - v0.1.5461 - Evaluation index: keep the CLI report path out of query
 - v0.1.5460 - stage: a Learn search for a blaster's Power code
 - v0.1.5459 - Evaluation index: hash report text as UTF-8 bytes

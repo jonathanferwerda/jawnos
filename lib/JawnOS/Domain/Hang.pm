@@ -551,7 +551,7 @@ sub hang_to_dry {
 	# read against the day once more. A running step and one the person included are
 	# never trimmed.
 	if ($daily && !$reused) {
-		$anticipated = &clothesline_head_horizon($anticipated, $daily, $server_time, \%say);
+		$anticipated = &clothesline_head_horizon($anticipated, $daily, $server_time, \%say, $head_wave);
 	}
 	my %have = map { $_->{'app'} => $_ } @{$returner};
 	my @head;
@@ -707,11 +707,12 @@ sub hang_to_dry {
 # night's sleep is not offered at nine because the evening finished early. A
 # running step and one the person included are never trimmed.
 sub clothesline_head_horizon {
-	my ($anticipated, $daily, $now, $say) = @_;
+	my ($anticipated, $daily, $now, $say, $current_wave) = @_;
 	$anticipated = [] unless ref $anticipated eq 'ARRAY';
 	return $anticipated unless ref $daily eq 'HASH' && ref $daily->{'apps'} eq 'HASH';
 	$now = &rightNow() unless defined $now && $now =~ /^\d+$/;
 	$say = {} unless ref $say eq 'HASH';
+	$current_wave = undef unless defined $current_wave && $current_wave =~ /^\d+$/;
 	my $start = (ref $daily->{'day'} eq 'HASH' && defined $daily->{'day'}{'start'}) ? $daily->{'day'}{'start'}
 		: (ref $daily->{'current'} eq 'HASH' && defined $daily->{'current'}{'start'}) ? $daily->{'current'}{'start'} : undef;
 	return $anticipated unless defined $start && $now > $start;
@@ -726,7 +727,9 @@ sub clothesline_head_horizon {
 		my $app = ref $_ eq 'HASH' ? $_->{'app'} : undef;
 		my $keep = 0;
 		if (defined $app && length $app) {
+			my $wave = ref $_ eq 'HASH' && defined $_->{'wave'} && $_->{'wave'} =~ /^\d+$/ ? 0 + $_->{'wave'} : undef;
 			if ($running->{$app} || ($say->{$app} || '') eq 'include') { $keep = 1; }
+			elsif (defined $wave && defined $current_wave && $wave <= $current_wave) { $keep = 1; }
 			else {
 				my $row = $daily->{'apps'}{$app};
 				my $hour = ref $row eq 'HASH' ? $row->{'hour'} : undef;
@@ -1136,6 +1139,31 @@ sub clothesline_evaluation_briefing {
 	};
 }
 
+# Keep a report to a hard word cap without losing its first line or its
+# paragraphs. The Plan line is taken out before this runs, so a capped report
+# still carries its proposal.
+sub clothesline_trim_words {
+	my ($text, $cap) = @_;
+	$text = '' unless defined $text;
+	$cap = 400 unless defined $cap && $cap =~ /^\d+$/ && $cap > 0;
+	my @lines = split /\n/, $text, -1;
+	my $words = 0;
+	my @out;
+	foreach my $line ( @lines ) {
+		if ($line !~ /\S/) { push @out, $line; next; }
+		my @w = split /\s+/, $line;
+		if ($words + scalar(@w) > $cap) {
+			my $take = $cap - $words;
+			push @out, join(' ', @w[0 .. $take - 1]) . '...' if $take > 0;
+			$words = $cap;
+			last;
+		}
+		push @out, $line;
+		$words += scalar(@w);
+	}
+	return join("\n", @out);
+}
+
 # The evaluation run for the rail. The report is what the Intelligence app and
 # the clothesline settings show; the head is not touched here. It reads the
 # learned shape and the hung head, sends them with a shape-first prompt, and
@@ -1149,16 +1177,22 @@ sub clothesline_evaluation_agent {
 	my $zone = &clock_zone_house();
 	my $now_text = &clock_zone_text($now, $zone);
 	my $briefing = &clothesline_evaluation_briefing($now);
-	my $depth = ((&setting_grabber({ app => '__clothesline', setting => 'evaluation_depth' }) || '') eq 'brief') ? 'brief' : 'full';
+	my $depth = ((&setting_grabber({ app => '__clothesline', setting => 'evaluation_depth' }) || '') eq 'full') ? 'full' : 'brief';
 	my $system = 'You are the clothesline reviewer of JawnOS, a house that logs its life as timed appointments. The clothesline is a rail along the top of the desktop that leads with the next steps of the person\'s routine, grouped into waves (morning, midday, afternoon, evening, night). Each wave is learned from the hours its pills usually happen. The rail reads the day by the order the person takes it, not by the clock, so a wave can arrive early when the person finishes the one before it sooner than usual. The head leads with the routine under way and may carry the next one only when its first steps fall within the next ninety minutes, so a wave whose first step is hours away belongs in the tail, not the head. A briefing follows: now is the house clock; today.waves lists each wave with its learned hour and its steps, each with its own learned hour, recent_days (how many of the last fourteen days it happened) and cadence (the rhythm in days, 1 for a daily step); head is the pills actually hung now, in rank order, each with its wave and learned hour; self_test is the last two weeks of pill opens - head and tail opens and taken, the reach the head was trimmed to, and per-position shown/opens/rate with the apps that were shown and not taken; recent_hangs is the heads the rail hung over the last week, newest first; week is the next seven days from today, each with its key, label, learned pills and their learned sections; preview is the head at 9pm on the clock: the wave under way and the next wave and its learned hour, how many minutes away it is, and whether the ninety-minute head would already carry it; settings carries the head switches and say, the apps the person already set to include or exclude by hand, which you must not propose against. Use only the numbers given. The house\'s time zone is ' . $zone . '; it is ' . $now_text . ' there now. When you name an hour, write it in ' . $zone . ', never UTC.';
 	my $instructions = $depth eq 'brief'
-		? 'Write one line only - a headline, at most twenty words, no label and no headings - saying whether today\'s waves are arriving at their usual hours or one has drifted, and the 9pm preview: which pills the head would show at nine and when the next routine begins. Nothing else.'
-		: 'Begin with a single headline line - at most twenty words, no label - that names the shape of the day: whether the waves are arriving in their usual hours or one has drifted, or that the shape held. Then a blank line. Then answer under exactly three headings: Shape, Drift, Predictions. Under Shape walk today\'s waves in order, giving each wave\'s learned hour and its first step, and say whether the day\'s order still matches the hours. Give the 9pm preview the briefing carries: which pills the head would show at nine, and when the next routine begins; if the next routine is more than ninety minutes away, say it is not in the head. Under Drift compare the head and the recent hangs against those hours: name every pill offered before its wave\'s usual hour (for example, a night\'s sleep offered at 9pm when it usually begins after 11pm), give the pill, the hour it was offered and the hour it usually happens, and say whether the learned hour is wrong or the order brought the wave forward. If none drifted, say so. Under Predictions give two or three concrete, falsifiable things to watch in the coming week. Plain text. If the shape needs a change, end with one line: Plan: {"days":{"YYYY-MM-DD":{"apps":["app","app"],"sections":{"app":"w0"}}},"say":{"app":"include"},"note":"the night was moved later"} - the full list per day, in order, copied from the learned day and changed only where the shape is wrong, using only the day keys and apps in the briefing. If no change is needed, end with: Plan: none. Use say only for an app the person has not set by hand (settings.say names those): include joins the head and exclude leaves it to the tail. Write nothing after the Plan line.';
+		? 'Write one line only - a headline, at most twenty words, no label and no headings - saying whether today\'s waves are arriving at their usual hours or one has drifted, and the 9pm preview: which pills the head would show at nine and when the next routine begins. If the head shows fewer pills than the routine, say whether the self-test reach trimmed it or a routine is split across waves. Keep the whole answer under 120 words. If the shape needs a change, end with one line: Plan: {"days":{"YYYY-MM-DD":{"apps":["app","app"],"sections":{"app":"w0"}}},"say":{"app":"include"},"note":"..."} - the full list per day, in order, copied from the learned day and changed only where the shape is wrong, using only the day keys and apps in the briefing. If no change is needed, end with: Plan: none. Use say only for an app the person has not set by hand (settings.say names those). Write nothing after the Plan line.'
+		: 'Begin with a single headline line - at most twenty words, no label - that names the shape of the day: whether the waves are arriving in their usual hours or one has drifted, or that the shape held. Then a blank line. Then answer under exactly three headings: Shape, Drift, Predictions. Under Shape walk today\'s waves in order, giving each wave\'s learned hour and its first step, and say whether the day\'s order still matches the hours. Give the 9pm preview the briefing carries: which pills the head would show at nine, and when the next routine begins; if the next routine is more than ninety minutes away, say it is not in the head. Under Drift compare the head and the recent hangs against those hours: name every pill offered before its wave\'s usual hour (for example, a night\'s sleep offered at 9pm when it usually begins after 11pm), give the pill, the hour it was offered and the hour it usually happens, and say whether the learned hour is wrong or the order brought the wave forward. If none drifted, say so. Under Predictions give two or three concrete, falsifiable things to watch in the coming week. If the head is short, say whether the self-test reach trimmed it or a routine is split across several waves with the same hour; if it is the split, propose a day that keeps those steps together. Keep the whole answer under 400 words; the Plan line is outside that count. Plain text. If the shape needs a change, end with one line: Plan: {"days":{"YYYY-MM-DD":{"apps":["app","app"],"sections":{"app":"w0"}}},"say":{"app":"include"},"note":"the night was moved later"} - the full list per day, in order, copied from the learned day and changed only where the shape is wrong, using only the day keys and apps in the briefing. If no change is needed, end with: Plan: none. Use say only for an app the person has not set by hand (settings.say names those): include joins the head and exclude leaves it to the tail. Write nothing after the Plan line.';
 	my $user = $instructions . "\n\n" . encode_json($briefing);
 	my $run = 'eval_' . md5_sum('__clothesline|' . $now . '|' . rand());
 	my ($text, $error);
 	if ($model && &evaluation_agent_ready()) {
-		($text, $error) = &evaluation_model_call_role('eval_assistant', $system, $user, &ai_role_thinking_effective('eval_assistant'), { app => '__clothesline', run => $run });
+		my $thinking = &ai_role_thinking_effective('eval_assistant');
+		($text, $error) = &evaluation_model_call_role('eval_assistant', $system, $user, $thinking, { app => '__clothesline', run => $run });
+		# A model can spend its whole output on reasoning and return no text; one
+		# plain retry gets the answer.
+		if (!defined $text || $text !~ /\S/) {
+			($text, $error) = &evaluation_model_call_role('eval_assistant', $system, $user, 0, { app => '__clothesline', run => $run });
+		}
 	}
 	elsif ($model) {
 		$error = 'no evaluation agent is reachable from this machine';
@@ -1183,6 +1217,8 @@ sub clothesline_evaluation_agent {
 	# applies it or turned on the automatic apply.
 	my ($prose, $plan) = &clothesline_evaluation_split_plan($text);
 	$text = $prose if defined $prose && length $prose;
+	my $cap = $depth eq 'brief' ? 120 : 400;
+	$text = &clothesline_trim_words($text, $cap) if defined $text && length $text;
 	my $proposal = $plan ? &clothesline_evaluation_proposal($plan, $briefing) : undef;
 	my %proposal_summary;
 	my $applied;
