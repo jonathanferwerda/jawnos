@@ -199,9 +199,10 @@ sub data_query_prompt_facts() {
 		. 'total/amount/balance are dollars. appointments_timeofday.avg_start_min is '
 		. 'minutes after midnight for one app and kind. steps_daily is one row per '
 		. 'day of the person\'s steps (day, steps, readings), house walking '
-		. 'included. steps_per_session is one row per walk/drive session '
-		. '(session_app, session_day, steps, readings); steps_in_session is one row '
-		. 'per reading with its enclosing session. A date accepts epoch ms, ISO Z, '
+		. 'included. steps_per_session is one row per action session '
+		. '(steps_best, estimated); steps_best is measured or an estimate, '
+		. 'say about. steps_in_session '
+		. 'is one row per reading with its session. A date accepts epoch ms, ISO Z, '
 		. 'or YYYY-MM-DD. Read-only: never insert, update or delete.';
 
 	$DATA_QUERY_PROMPT_FACTS = $text;

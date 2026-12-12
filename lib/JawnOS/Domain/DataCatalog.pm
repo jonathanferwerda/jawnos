@@ -132,7 +132,7 @@ my %DATA_CATALOG_EPOCH_MS_COLUMN = map { $_ => 1 } qw(
 # `latency_ms` say it in the name. `appointments_daily.total_ms` is the summed
 # duration of a day's appointments, so a `sum(total_ms)` plan carries ms too.
 my %DATA_CATALOG_DURATION_MS_COLUMN = map { $_ => 1 } qw(
-	duration idle_ms latency_ms total_ms
+	duration duration_ms idle_ms latency_ms total_ms
 );
 
 # --- tables ------------------------------------------------------------------

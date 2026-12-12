@@ -2277,40 +2277,66 @@ sub action_36856 {
 				return 0 + $v;
 			};
 			my $cell = sub {
-				my ($col, $value) = @_;
+				my ($col, $value, $row) = @_;
 				return '' unless defined $value;
+				my $name = defined $col ? "$col" : '';
+				# The estimate flag reads as a word, not a bare 1/0.
+				return ($value ? 'estimated' : 'measured') if $name eq 'estimated';
 				my $type = $kind->($col);
+				my $text;
 				if ($type eq 'duration') {
 					my $n = $number->($value);
-					return "$value" unless defined $n;
-					my $sign = $n < 0 ? '-' : '';
-					my $secs = int(abs($n) / 1000);
-					my $h = int($secs / 3600);
-					my $m = int(($secs % 3600) / 60);
-					my $s = $secs % 60;
-					return $sign . $h . 'h ' . $m . 'm' if $h > 0;
-					return $sign . $m . 'm' if $m > 0;
-					return $sign . $s . 's';
+					if (!defined $n) {
+						$text = "$value";
+					}
+					else {
+						my $sign = $n < 0 ? '-' : '';
+						my $secs = int(abs($n) / 1000);
+						my $h = int($secs / 3600);
+						my $m = int(($secs % 3600) / 60);
+						my $s = $secs % 60;
+						$text = $sign . $h . 'h ' . $m . 'm' if $h > 0;
+						$text = $sign . $m . 'm' if !defined $text && $m > 0;
+						$text = $sign . $s . 's' if !defined $text;
+					}
 				}
-				if ($type eq 'dollars' || $type eq 'cents') {
+				elsif ($type eq 'dollars' || $type eq 'cents') {
 					my $n = $number->($value);
-					return "$value" unless defined $n;
-					$n = $n / 100 if $type eq 'cents';
-					return sprintf('$%.2f', $n);
+					if (!defined $n) {
+						$text = "$value";
+					}
+					else {
+						$n = $n / 100 if $type eq 'cents';
+						$text = sprintf('$%.2f', $n);
+					}
 				}
-				return "$value";
+				else {
+					$text = "$value";
+				}
+				# A row that says it is estimated must not read as a measured
+				# count: the ~ marks the imputed steps_best beside it.
+				if (ref $row eq 'HASH' && $row->{'estimated'} && $name =~ /(?:^|_)steps_best\z/) {
+					$text = '~' . $text;
+				}
+				return $text;
 			};
 			my @shown = @{$rows};
 			@shown = @shown[0 .. 9] if @shown > 10;
 			foreach my $row ( @shown ) {
 				if (ref $row eq 'HASH') {
-					$obs .= "\n" . join(' | ', map { $cell->($_, $row->{$_}) } @{$cols});
+					$obs .= "\n" . join(' | ', map { $cell->($_, $row->{$_}, $row) } @{$cols});
 				}
 				elsif (ref $row eq 'ARRAY') {
-					$obs .= "\n" . join(' | ', map { $cell->($cols->[$_] // '', $row->[$_]) } 0 .. $#$row);
+					$obs .= "\n" . join(' | ', map { $cell->($cols->[$_] // '', $row->[$_], undef) } 0 .. $#$row);
 				}
 			}
 			$obs .= "\n..." if @{$rows} > 10;
+			# A session with no reading is estimated from the activity's own
+			# measured rate. Say so, so an imputed count is not spoken as a
+			# measured one; a daily total (steps_daily.steps) is still exact.
+			if ($table eq 'steps_per_session' && ($plan{'column'} // '') eq 'steps_best') {
+				$obs .= "\nA session with no step readings is estimated from that activity's measured rate; say about or estimated, not an exact count.";
+			}
 			$ok = 1;
 			$outcome = 'ran';
 			$terminal = 1;

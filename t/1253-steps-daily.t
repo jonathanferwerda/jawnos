@@ -4,13 +4,20 @@
 #           database/schema.sql declares three read-only views: steps_daily (the
 #           whole person's house-zone day, house walking included),
 #           steps_in_session (each reading tagged with the walk/drive action
-#           window that encloses it) and steps_per_session (the per-session
-#           rollup). A sandbox database built from database/schema.sql proves the
-#           session join: readings inside a walk count toward that walk, readings
-#           outside do not, a drive tags its readings driving, an overlap takes
-#           the latest start and the reading appears once, and a pos='idea' walk
-#           row is not a session. The daily total still includes the outside
-#           (house) readings. The catalogue exposes the views; a walk question
+#           window that encloses it, widened by a named 2-minute buffer) and
+#           steps_per_session (the per-session rollup: every action session, with
+#           an activity-rate estimate for one that has no reading). A sandbox
+#           database built from database/schema.sql proves the session join:
+#           readings inside a walk count toward that walk, readings outside do
+#           not, a late reading inside the buffer counts and a 5-minute-late one
+#           does not, a drive tags its readings driving and its rate never feeds
+#           the walk, an overlap takes the latest start and the reading appears
+#           once, and a pos='idea' walk row is not a session. A walk with no
+#           reading is estimated from measured walk sessions (10 min/1000 steps
+#           gives 100/min, so a 20-minute walk is 2000 and the mean is 1500);
+#           an activity with no measured session invents nothing and its mean is
+#           null, not zero. The daily total still includes the outside (house)
+#           readings. The catalogue exposes the views; a walk question
 #           reads steps_per_session filtered by session_app while a daily
 #           question reads steps_daily; an unknown activity is refused, not
 #           widened. With the views absent the planner invents nothing and the
@@ -51,6 +58,14 @@ for my $name (qw(steps_daily steps_in_session steps_per_session)) {
 	ok( defined $view_sql{$name} && length $view_sql{$name},
 		"schema.sql declares the $name view" );
 }
+
+# The late-reading window is one named value, referenced on both sides, so the
+# buffer cannot drift between the before-start and after-stop bounds.
+my $in_session_sql = $view_sql{'steps_in_session'} // '';
+like( $in_session_sql, qr/session_buffer\(ms\)\s+AS\s+\(VALUES\s*\(120000\)\)/,
+	'the 2-minute buffer is a single named value in the session view' );
+is( scalar( () = $in_session_sql =~ /SELECT\s+ms\s+FROM\s+session_buffer/gi ), 2,
+	'and both sides of the window reference that one value' );
 
 sub clear_catalog {
 	no warnings 'once';
@@ -177,11 +192,15 @@ is_deeply( \@view_order,
 # ------------------------------------------------------- the session rollup
 my $sessions = $dbh->selectall_arrayref(
 	'select session_app, session_uuid, session_start, session_stop, session_day,
-		steps, readings from steps_per_session order by session_start', { Slice => {} });
-is( scalar @{$sessions}, 4, 'one row per enclosing action session' );
+		steps, readings, duration_ms, rate_per_min, estimated_steps, steps_best, estimated
+		from steps_per_session order by session_start', { Slice => {} });
+is( scalar @{$sessions}, 4, 'one row per action session (all four have readings here)' );
 my %session = map { $_->{'session_uuid'} => $_ } @{$sessions};
 is( 0 + $session{'w1'}{'steps'}, 1000, 'the first walk sums its two readings' );
 is( 0 + $session{'w1'}{'readings'}, 2, 'with their count' );
+is( 0 + $session{'w1'}{'duration_ms'}, 3600000, 'its duration is the real 60-minute window' );
+is( 0 + $session{'w1'}{'steps_best'}, 1000, 'a measured session\'s best is its measured steps' );
+is( 0 + $session{'w1'}{'estimated'}, 0, 'and it is not flagged estimated' );
 is( 0 + $session{'w2'}{'steps'}, 25, 'the second walk keeps only its own reading' );
 is( 0 + $session{'d1'}{'steps'}, 50, 'the first drive sums its reading' );
 is( 0 + $session{'d2'}{'steps'}, 70, 'the overlapping drive keeps the overlap reading' );
@@ -214,6 +233,122 @@ is( 0 + $session_steps, 1145,
 	'the session total is smaller: house walking is in the day, not in a walk' );
 
 $dbh->disconnect;
+
+# ------------------------------------------------------- estimates and buffer
+# A second sandbox isolates the estimate fixture: w1 is a 10-minute walk with
+# 1000 measured steps, so the walk rate is 100 steps/min and the 20-minute
+# unmeasured w2 estimates 2000. The drive's reading is measured for driving only
+# (its 300 steps over 30 minutes would move the walk rate to 32.5 if it leaked).
+my $est_dir = tempdir(CLEANUP => 1);
+copy( root() . '/database/schema.sql', "$est_dir/schema.sql" )
+	or die "copy schema.sql: $!";
+my $est = &subs::database_bootstrap(dir => $est_dir);
+ok( defined $est && -s $est, 'a second sandbox builds for the estimate fixture' );
+my $edbh = DBI->connect("dbi:SQLite:dbname=$est", '', '',
+	{ RaiseError => 1, PrintError => 0 });
+ok($edbh, 'the estimate database opens');
+
+sub est_row {
+	my (%row) = @_;
+	$edbh->do(
+		'insert into appointments (app, timestamp, stop_timestamp, pos, measures, uuid)
+			values (?, ?, ?, ?, ?, ?)',
+		undef,
+		map { $row{$_} } qw(app timestamp stop_timestamp pos measures uuid)
+	);
+}
+
+my $feb1 = ts(2026, 2, 1, 10, 0, 0);
+my $feb2 = $feb1 + $day_ms;
+my $feb3 = $feb2 + $day_ms;
+
+# w1: a 10-minute walk with 1000 measured steps.
+est_row(app => 'walk', timestamp => $feb1, stop_timestamp => $at->($feb1, 10),
+	pos => 'action', measures => undef, uuid => 'ew1');
+est_row(app => 'me', timestamp => $feb1, stop_timestamp => undef, pos => 'person', uuid => 'er1',
+	measures => '[{"steps":1000,"timestamp":' . $at->($feb1, 5) . '}]');
+# w2: a 20-minute walk with no reading.
+est_row(app => 'walk', timestamp => $feb2, stop_timestamp => $at->($feb2, 20),
+	pos => 'action', measures => undef, uuid => 'ew2');
+# A drive reading: it feeds the driving rate, never the walk rate.
+est_row(app => 'driving', timestamp => $feb3, stop_timestamp => $at->($feb3, 30),
+	pos => 'action', measures => undef, uuid => 'ed1');
+est_row(app => 'me', timestamp => $feb3, stop_timestamp => undef, pos => 'person', uuid => 'er2',
+	measures => '[{"steps":300,"timestamp":' . $at->($feb3, 10) . '}]');
+
+# The buffer: b1 gets a reading 1 minute after its stop; b2 gets one 5 minutes
+# after its stop, outside the 2-minute window.
+my $feb4 = $feb3 + $day_ms;
+est_row(app => 'buffer', timestamp => $feb4, stop_timestamp => $at->($feb4, 30),
+	pos => 'action', measures => undef, uuid => 'eb1');
+est_row(app => 'me', timestamp => $feb4, stop_timestamp => undef, pos => 'person', uuid => 'er3',
+	measures => '[{"steps":600,"timestamp":' . $at->($feb4, 31) . '}]');
+my $feb5 = $feb4 + $day_ms;
+est_row(app => 'buffer', timestamp => $feb5, stop_timestamp => $at->($feb5, 30),
+	pos => 'action', measures => undef, uuid => 'eb2');
+est_row(app => 'me', timestamp => $feb5, stop_timestamp => undef, pos => 'person', uuid => 'er4',
+	measures => '[{"steps":999,"timestamp":' . $at->($feb5, 35) . '}]');
+
+# Nothing recorded for stillness: no rate, so no estimate and a null mean. These
+# sit on their own days so they never overlap a measured walk.
+my $feb6 = $feb5 + $day_ms;
+my $feb7 = $feb6 + $day_ms;
+est_row(app => 'stillness', timestamp => $feb6, stop_timestamp => $at->($feb6, 10),
+	pos => 'action', measures => undef, uuid => 'es1');
+est_row(app => 'stillness', timestamp => $feb7, stop_timestamp => $at->($feb7, 20),
+	pos => 'action', measures => undef, uuid => 'es2');
+
+my $est_rows = $edbh->selectall_arrayref(
+	'select session_app, session_uuid, steps, readings, duration_ms, rate_per_min,
+		estimated_steps, steps_best, estimated from steps_per_session
+		order by session_start, session_uuid', { Slice => {} });
+my %est = map { $_->{'session_uuid'} => $_ } @{$est_rows};
+
+is( sprintf('%.1f', $est{'ew1'}{'rate_per_min'}), '100.0',
+	'the walk rate is its measured steps per minute (1000 over 10)' );
+is( 0 + $est{'ew1'}{'estimated'}, 0, 'a measured walk is not estimated' );
+ok( !defined $est{'ew1'}{'estimated_steps'},
+	'a measured session carries no estimate of its own' );
+is( 0 + $est{'ew1'}{'steps_best'}, 1000, 'its best is the measured steps' );
+is( 0 + $est{'ew2'}{'steps'}, 0, 'an unmeasured walk reports zero measured steps' );
+is( 0 + $est{'ew2'}{'readings'}, 0, 'and no readings' );
+is( 0 + $est{'ew2'}{'duration_ms'}, 1200000, 'with its real 20-minute duration, no buffer' );
+is( 0 + $est{'ew2'}{'estimated_steps'}, 2000, 'the 20-minute walk estimates 100 * 20' );
+is( 0 + $est{'ew2'}{'steps_best'}, 2000, 'and steps_best is that estimate' );
+is( 0 + $est{'ew2'}{'estimated'}, 1, 'flagged estimated' );
+is( sprintf('%.1f', $est{'ed1'}{'rate_per_min'}), '10.0',
+	'the drive has its own rate, 300 over 30' );
+is( 0 + $est{'ew2'}{'estimated_steps'}, 2000,
+	'the drive reading never feeds the walk rate' );
+
+my ($est_avg) = $edbh->selectrow_array(
+	"select avg(steps_best) from steps_per_session where session_app = 'walk'");
+is( sprintf('%.1f', $est_avg), '1500.0',
+	'average steps per walk includes the imputed 2000, not just the measured 1000' );
+my ($measured_avg) = $edbh->selectrow_array(
+	"select avg(steps) from steps_per_session where session_app = 'walk'");
+is( sprintf('%.1f', $measured_avg), '500.0',
+	'a measured-only mean would count the silent walk as zero' );
+
+my ($after_one) = $edbh->selectrow_array(
+	'select session_uuid from steps_in_session where ts = ?', undef, $at->($feb4, 31));
+is( $after_one, 'eb1', 'a reading 1 minute after a stop still belongs to the session' );
+my ($after_five) = $edbh->selectrow_array(
+	'select session_uuid from steps_in_session where ts = ?', undef, $at->($feb5, 35));
+ok( !defined $after_five, 'a reading 5 minutes after a stop is outside the buffer' );
+my ($b1_readings) = $edbh->selectrow_array(
+	'select readings from steps_per_session where session_uuid = ?', undef, 'eb1');
+is( 0 + $b1_readings, 1, 'the buffered reading is counted for its walk' );
+
+ok( !defined $est{'es1'}{'steps_best'},
+	'an activity with no measured session has no estimate to invent' );
+ok( !defined $est{'es1'}{'estimated_steps'}, 'so its estimated_steps is null' );
+is( 0 + $est{'es1'}{'estimated'}, 0, 'and the flag stays zero' );
+my ($still_avg) = $edbh->selectrow_array(
+	"select avg(steps_best) from steps_per_session where session_app = 'stillness'");
+ok( !defined $still_avg, 'its mean is unknown, never reported as zero' );
+
+$edbh->disconnect;
 
 # ------------------------------------------------------- absent views
 # An older install that has not run the migration has no view. The planner must
@@ -255,6 +390,8 @@ is( ref $session_spec, 'HASH', 'the catalogue describes the per-session view' );
 my %session_cols = map { $_->{'name'} => 1 } @{ $session_spec->{'columns'} || [] };
 ok( $session_cols{'session_app'} && $session_cols{'session_day'} && $session_cols{'steps'},
 	'the session rollup carries its app, start day and steps' );
+ok( $session_cols{'steps_best'} && $session_cols{'estimated'} && $session_cols{'duration_ms'},
+	'and the estimate columns a session answer needs' );
 
 # ------------------------------------------------------- the planner
 my $walk = help::data_plan_question('average steps per walk');
@@ -263,7 +400,8 @@ ok( ref $walk eq 'HASH' && ref $walk->{'plan'} eq 'HASH',
 my $walk_plan = $walk->{'plan'} || {};
 is( $walk_plan->{'table'}, 'steps_per_session', 'the walk question reads the session rollup' );
 is( $walk_plan->{'metric'}, 'avg', 'the metric is avg' );
-is( $walk_plan->{'column'}, 'steps', 'the column is steps' );
+is( $walk_plan->{'column'}, 'steps_best',
+	'the column is steps_best, so an unmeasured walk is estimated, not dropped' );
 is_deeply( $walk_plan->{'filters'},
 	[ { column => 'session_app', op => '=', value => 'walk' } ],
 	'the activity word resolves to the session app, never the reading owner' );
@@ -273,6 +411,7 @@ my $walk_sum = help::_data_plan_steps('how many steps on my walk', '2026-01-05',
 ok( ref $walk_sum eq 'HASH', 'a period walk total plans' );
 is( $walk_sum->{'table'}, 'steps_per_session', 'it reads the session rollup' );
 is( $walk_sum->{'metric'}, 'sum', 'a count word asks the total' );
+is( $walk_sum->{'column'}, 'steps_best', 'and sums the measured-or-estimated steps' );
 is_deeply( $walk_sum->{'range'},
 	{ column => 'session_day', from => '2026-01-05', to => '2026-01-07' },
 	'the period applies to the session start day, consistently with the daily read' );

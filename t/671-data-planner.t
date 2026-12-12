@@ -80,6 +80,9 @@ my %CATALOG_TABLE = (
 			{ name => 'session_app' }, { name => 'session_uuid' },
 			{ name => 'session_start' }, { name => 'session_stop' },
 			{ name => 'session_day' }, { name => 'steps' }, { name => 'readings' },
+			{ name => 'duration_ms' }, { name => 'rate_per_min' },
+			{ name => 'estimated_steps' }, { name => 'steps_best' },
+			{ name => 'estimated' },
 		],
 	},
 );
@@ -370,7 +373,8 @@ is(plan('how many steps are in this process'), undef,
 	my $p = $got->{'plan'} || {};
 	is($p->{'table'}, 'steps_per_session', 'the walk question reads the session rollup');
 	is($p->{'metric'}, 'avg', 'the metric is avg');
-	is($p->{'column'}, 'steps', 'the column is steps');
+	is($p->{'column'}, 'steps_best',
+		'the column is steps_best, so an unmeasured walk is estimated rather than dropped');
 	is_deeply($p->{'filters'}, [ { column => 'session_app', op => '=', value => 'walk' } ],
 		'the activity resolves to the session app, never the reading owner');
 	ok(!$p->{'range'}, 'a question naming no period averages every walk');
@@ -381,6 +385,7 @@ is(plan('how many steps are in this process'), undef,
 	my $p = $got->{'plan'} || {};
 	is($p->{'table'}, 'steps_per_session', 'it still reads the session rollup');
 	is($p->{'metric'}, 'sum', 'a count word asks the total');
+	is($p->{'column'}, 'steps_best', 'a walk total reads the measured-or-estimated steps');
 	is_deeply($p->{'filters'}, [ { column => 'session_app', op => '=', value => 'walk' } ],
 		'and filters walk sessions');
 	is_deeply($p->{'range'}, { column => 'session_day', from => '2026-12-05', to => '2026-12-06' },

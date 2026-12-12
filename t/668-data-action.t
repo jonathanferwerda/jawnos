@@ -150,6 +150,46 @@ sub run_data {
 	like($out->{'observation'}, qr/\$42\.50/, 'a money column is formatted as $42.50');
 }
 
+# ---- an estimated value is spoken as an estimate, not a measured count -----
+{
+	my $out = run_data(
+		{
+			action => 'data', table => 'steps_per_session', metric => 'avg',
+			column => 'steps_best',
+			filters => [ { column => 'session_app', op => '=', value => 'walk' } ],
+		},
+		{
+			ok => 1,
+			columns => ['avg_steps_best'],
+			rows => [ { avg_steps_best => 1500 } ],
+			row_count => 1,
+		},
+	);
+	is($out->{'ok'}, 1, 'the walk average succeeds');
+	like($out->{'observation'}, qr/estimated/i,
+		'an aggregate of steps_best tells the model it includes an estimate');
+	like($out->{'observation'}, qr/about or estimated/i,
+		'and says to speak it as about');
+}
+{
+	my $out = run_data(
+		{ action => 'data', table => 'steps_per_session', metric => 'rows' },
+		{
+			ok => 1,
+			columns => [ 'session_uuid', 'steps_best', 'estimated' ],
+			rows => [
+				{ session_uuid => 'w1', steps_best => 1000, estimated => 0 },
+				{ session_uuid => 'w2', steps_best => 2000, estimated => 1 },
+			],
+			row_count => 2,
+		},
+	);
+	like($out->{'observation'}, qr/1000 \| measured/,
+		'a measured row stays an exact count');
+	like($out->{'observation'}, qr/~2000 \| estimated/,
+		'an estimated row is marked ~N and carries the estimated flag');
+}
+
 # ---- a failed plan is not terminal, so the model can correct it ------------
 {
 	my $out = run_data(
@@ -308,6 +348,10 @@ sub run_data {
 	like($guide, qr/duration takes no column/i, 'the data line says duration takes no column');
 	like(subs::data_query_prompt_facts(), qr/duration .* takes no column/i,
 		'and the catalog facts repeat it');
+	like(subs::data_query_prompt_facts(), qr/steps_per_session .*steps_best/i,
+		'the facts name steps_best for a session question');
+	like(subs::data_query_prompt_facts(), qr/say about/i,
+		'and tell the model to speak an estimate as about');
 }
 
 # ---- a bare period follow-up refines the previous data plan ---------------

@@ -754,11 +754,13 @@ sub update_database($data) {
 		# The steps views (database/schema.sql, DataCatalog/DataQuery): the daily
 		# sum of the steps a health reading logs in appointments.measures (the
 		# whole person, house walking included), the reading tagged with its
-		# enclosing action session, and the per-session rollup. These are views,
-		# not tables, so nothing is refreshed or synced. Drop and recreate them in
-		# dependency order so an existing database gets the new shape; the same
-		# statements live in database/schema.sql and t/1253 answers a walk's steps
-		# through them.
+		# enclosing action session (widened by the named 2-minute session_buffer
+		# so a late reading still lands), and the per-session rollup that keeps a
+		# row for every action session and estimates the unmeasured ones from the
+		# activity's measured rate. These are views, not tables, so nothing is
+		# refreshed or synced. Drop and recreate them in dependency order so an
+		# existing database gets the new shape; the same statements live in
+		# database/schema.sql and t/1253 answers a walk's steps through them.
 		'drop view if exists steps_per_session',
 		'drop view if exists steps_in_session',
 		'drop view if exists steps_daily',
@@ -773,11 +775,13 @@ WHERE a.measures is not null and length(a.measures) > 2 and json_valid(a.measure
 	and json_extract(j.value, '$.steps') is not null
 GROUP BY day},
 		q{create view if not exists steps_in_session AS
+WITH session_buffer(ms) AS (VALUES (120000))
 SELECT r.ts AS ts,
 	r.steps AS steps,
 	r.owner_app AS owner_app,
 	w.app AS session_app,
 	w.uuid AS session_uuid,
+	w.rowid AS session_rowid,
 	cast(w.timestamp as integer) AS session_start,
 	cast(w.stop_timestamp as integer) AS session_stop,
 	date(cast(w.timestamp as integer) / 1000, 'unixepoch', 'localtime') AS session_day
@@ -797,21 +801,75 @@ LEFT JOIN appointments w ON w.rowid = (
 		and w2.rowid != r.reading_rowid
 		and cast(w2.timestamp as integer) > 0
 		and cast(w2.stop_timestamp as integer) >= cast(w2.timestamp as integer)
-		and r.ts between cast(w2.timestamp as integer) and cast(w2.stop_timestamp as integer)
+		and r.ts between cast(w2.timestamp as integer) - (SELECT ms FROM session_buffer)
+			and cast(w2.stop_timestamp as integer) + (SELECT ms FROM session_buffer)
 	ORDER BY cast(w2.timestamp as integer) desc, w2.rowid desc
 	LIMIT 1
 )},
 		q{create view if not exists steps_per_session AS
+WITH session_rows AS (
+	SELECT w.rowid AS session_rowid,
+		w.app AS session_app,
+		w.uuid AS session_uuid,
+		cast(w.timestamp as integer) AS session_start,
+		cast(w.stop_timestamp as integer) AS session_stop,
+		date(cast(w.timestamp as integer) / 1000, 'unixepoch', 'localtime') AS session_day,
+		coalesce(r.steps, 0) AS steps,
+		coalesce(r.readings, 0) AS readings,
+		cast(w.stop_timestamp as integer) - cast(w.timestamp as integer) AS duration_ms
+	FROM appointments w
+	LEFT JOIN (
+		SELECT session_rowid, sum(steps) AS steps, count(*) AS readings
+		FROM steps_in_session
+		WHERE session_rowid is not null
+		GROUP BY session_rowid
+	) r ON r.session_rowid = w.rowid
+	WHERE w.pos = 'action'
+		and cast(w.timestamp as integer) > 0
+		and cast(w.stop_timestamp as integer) >= cast(w.timestamp as integer)
+),
+activity_rates AS (
+	SELECT session_app,
+		sum(steps) AS measured_steps,
+		sum(duration_ms) AS measured_duration_ms
+	FROM session_rows
+	WHERE readings > 0
+	GROUP BY session_app
+),
+scored AS (
+	SELECT s.session_app AS session_app,
+		s.session_uuid AS session_uuid,
+		s.session_start AS session_start,
+		s.session_stop AS session_stop,
+		s.session_day AS session_day,
+		s.steps AS steps,
+		s.readings AS readings,
+		s.duration_ms AS duration_ms,
+		CASE WHEN a.measured_duration_ms > 0
+			THEN a.measured_steps * 60000.0 / a.measured_duration_ms
+			ELSE NULL END AS rate_per_min,
+		CASE WHEN s.readings = 0 AND a.measured_duration_ms > 0
+			THEN cast(round((a.measured_steps * 60000.0 / a.measured_duration_ms)
+				* (s.duration_ms / 60000.0)) as integer)
+			ELSE NULL END AS estimated_steps
+	FROM session_rows s
+	LEFT JOIN activity_rates a ON a.session_app = s.session_app
+)
 SELECT session_app AS session_app,
 	session_uuid AS session_uuid,
 	session_start AS session_start,
 	session_stop AS session_stop,
 	session_day AS session_day,
-	sum(steps) AS steps,
-	count(*) AS readings
-FROM steps_in_session
-WHERE session_uuid is not null
-GROUP BY session_uuid, session_app, session_start, session_stop, session_day},
+	steps AS steps,
+	readings AS readings,
+	duration_ms AS duration_ms,
+	rate_per_min AS rate_per_min,
+	estimated_steps AS estimated_steps,
+	CASE WHEN readings > 0 THEN steps
+		WHEN estimated_steps is not null THEN estimated_steps
+		ELSE NULL END AS steps_best,
+	CASE WHEN readings = 0 AND estimated_steps is not null THEN 1 ELSE 0 END AS estimated
+FROM scored},
 		# The time-of-day rollup (lib/JawnOS/Domain/Rollup.pm): one row per app and
 		# kind (all/weekday/weekend), the rounded local start minute over the
 		# plausible past starts. `if not exists` keeps it a no-op on a database

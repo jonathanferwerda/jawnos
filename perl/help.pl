@@ -3040,12 +3040,13 @@ sub _data_plan_steps_session {
 # A steps question reads the person's step readings. The PERSON owns the
 # readings; a walk or a drive is an ACTIVITY SESSION (appointments pos='action'
 # with a stop), a time window, not the owner. "steps during my walk" therefore
-# reads the `steps_per_session` view (database/schema.sql), which groups the
-# readings inside a walk session, while "steps today" reads `steps_daily`, the
-# whole person's day with walking around the house included. The activity word
-# resolves to the SESSION app, never to the reading's own app. An average word
-# ("on average", "a day", "per day") asks for the mean of a day's or a session's
-# total; a count word asks for the period's total. The views are the catalog's
+# reads the `steps_per_session` view (database/schema.sql), which rolls up the
+# readings inside a walk session and estimates a walk with no reading from the
+# same activity's measured rate (steps_best), while "steps today" reads
+# `steps_daily`, the whole person's day with walking around the house included.
+# The activity word resolves to the SESSION app, never to the reading's own app.
+# An average word ("on average", "a day", "per day") asks for the mean of a day's
+# or a session's total; a count word asks for the period's total. The views are the catalog's
 # spelling: without them (an older install that has not run the migration)
 # nothing is planned and the model or the typed engine's own refusal takes the
 # turn. `from`/`to` are the period's bounds, or empty for a question that names
@@ -3059,9 +3060,19 @@ sub _data_plan_steps {
 	return undef if $unknown_activity;
 	my $table = defined $session_app ? 'steps_per_session' : 'steps_daily';
 	my $cols = _data_plan_columns($table);
+	# A session question reads steps_best: the measured steps when the session
+	# has readings, otherwise the estimate from the same activity's measured
+	# rate. A view that predates the estimate still answers from measured `steps`;
+	# with neither column there is no source and the model takes the turn.
+	my $column = 'steps';
 	if (defined $session_app) {
-		return undef unless $cols->{'steps'} && $cols->{'session_app'}
-			&& $cols->{'session_day'};
+		return undef unless $cols->{'session_app'} && $cols->{'session_day'};
+		if ($cols->{'steps_best'}) {
+			$column = 'steps_best';
+		}
+		elsif (!$cols->{'steps'}) {
+			return undef;
+		}
 	}
 	else {
 		return undef unless $cols->{'day'} && $cols->{'steps'};
@@ -3082,7 +3093,7 @@ sub _data_plan_steps {
 	my %plan = (
 		table  => $table,
 		metric => $metric,
-		column => 'steps',
+		column => $column,
 	);
 	$plan{'filters'} = [ { column => 'session_app', op => '=', value => $session_app } ]
 		if defined $session_app;

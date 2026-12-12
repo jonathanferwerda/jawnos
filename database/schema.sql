@@ -445,6 +445,23 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx1_appointments_daily on appointments_daily 
 -- `steps_per_session` is the per-session rollup. A reading inside an overlap
 -- belongs to the session with the LATEST start, so it appears once.
 --
+-- A reading that lands a little late (or early) still belongs to the session:
+-- the window is widened by 120000 ms (2 minutes) before the start through 2
+-- minutes after the stop. That buffer is named once as `session_buffer(ms)` in
+-- `steps_in_session` and referenced from both sides of the window; the session's
+-- own start and stop (and so its duration_ms) never include it.
+--
+-- `steps_per_session` has a row for EVERY action session, with or without a
+-- reading. `steps` is the measured sum (0 when there was no reading) and
+-- `readings` its count. A session with no reading is estimated from the mean
+-- rate of the sessions of the SAME session_app that do have readings:
+-- `rate_per_min = sum(measured steps) / sum(measured duration minutes)`, and
+-- `estimated_steps = round(rate_per_min * duration_ms / 60000)`. `steps_best`
+-- is the measured `steps` when readings > 0, else `estimated_steps`, and
+-- `estimated` marks the latter. An activity with no measured session at all has
+-- no rate, so its estimate is null: it is excluded from a mean, never counted
+-- as zero.
+--
 -- Implausible instants (before 2000 or after 2100) are left out so one bad row
 -- cannot skew a mean; a row whose measures is not JSON is skipped by json_valid,
 -- never parsed. Only a reading carrying $.steps contributes to any of these.
@@ -459,17 +476,20 @@ WHERE a.measures is not null and length(a.measures) > 2 and json_valid(a.measure
 	and json_extract(j.value, '$.steps') is not null
 GROUP BY day;
 -- One row per step reading, tagged with the action session whose window encloses
--- its instant. `owner_app` is the app that logged the reading; `session_app` and
--- `session_uuid` identify the walk/drive session, and are null when no session
+-- its instant (widened by the named session_buffer on each side). `owner_app` is
+-- the app that logged the reading; `session_app`, `session_uuid` and
+-- `session_rowid` identify the walk/drive session, and are null when no session
 -- encloses the reading. The correlated pick of w.rowid takes the session with the
 -- latest start (rowid breaks a tie), so overlapping sessions never duplicate a
 -- reading. A pos='idea' row is not a session; only pos='action' wins.
 CREATE VIEW IF NOT EXISTS steps_in_session AS
+WITH session_buffer(ms) AS (VALUES (120000))
 SELECT r.ts AS ts,
 	r.steps AS steps,
 	r.owner_app AS owner_app,
 	w.app AS session_app,
 	w.uuid AS session_uuid,
+	w.rowid AS session_rowid,
 	cast(w.timestamp as integer) AS session_start,
 	cast(w.stop_timestamp as integer) AS session_stop,
 	date(cast(w.timestamp as integer) / 1000, 'unixepoch', 'localtime') AS session_day
@@ -489,25 +509,84 @@ LEFT JOIN appointments w ON w.rowid = (
 		and w2.rowid != r.reading_rowid
 		and cast(w2.timestamp as integer) > 0
 		and cast(w2.stop_timestamp as integer) >= cast(w2.timestamp as integer)
-		and r.ts between cast(w2.timestamp as integer) and cast(w2.stop_timestamp as integer)
+		and r.ts between cast(w2.timestamp as integer) - (SELECT ms FROM session_buffer)
+			and cast(w2.stop_timestamp as integer) + (SELECT ms FROM session_buffer)
 	ORDER BY cast(w2.timestamp as integer) desc, w2.rowid desc
 	LIMIT 1
 );
--- The per-session rollup: one row per action session that encloses at least one
--- step reading, with the session's own start and stop, the house-zone day of the
--- start, the summed steps and how many readings contributed. A session with no
--- step reading has no row.
+-- The per-session rollup: one row per action session, with or without a reading.
+-- `steps` is the measured sum (0 when there was no reading) and `readings` its
+-- count; `duration_ms` is the session's own start..stop, without the buffer.
+-- `rate_per_min` is the activity's measured steps per minute, `estimated_steps`
+-- the round of it over an unmeasured session's duration, `steps_best` the
+-- measured value when there are readings else the estimate, and `estimated` is 1
+-- when `steps_best` came from that estimate. A session of an activity with no
+-- measured session at all has null estimated_steps/steps_best: nothing is
+-- invented and a mean skips it rather than counting zero.
 CREATE VIEW IF NOT EXISTS steps_per_session AS
+WITH session_rows AS (
+	SELECT w.rowid AS session_rowid,
+		w.app AS session_app,
+		w.uuid AS session_uuid,
+		cast(w.timestamp as integer) AS session_start,
+		cast(w.stop_timestamp as integer) AS session_stop,
+		date(cast(w.timestamp as integer) / 1000, 'unixepoch', 'localtime') AS session_day,
+		coalesce(r.steps, 0) AS steps,
+		coalesce(r.readings, 0) AS readings,
+		cast(w.stop_timestamp as integer) - cast(w.timestamp as integer) AS duration_ms
+	FROM appointments w
+	LEFT JOIN (
+		SELECT session_rowid, sum(steps) AS steps, count(*) AS readings
+		FROM steps_in_session
+		WHERE session_rowid is not null
+		GROUP BY session_rowid
+	) r ON r.session_rowid = w.rowid
+	WHERE w.pos = 'action'
+		and cast(w.timestamp as integer) > 0
+		and cast(w.stop_timestamp as integer) >= cast(w.timestamp as integer)
+),
+activity_rates AS (
+	SELECT session_app,
+		sum(steps) AS measured_steps,
+		sum(duration_ms) AS measured_duration_ms
+	FROM session_rows
+	WHERE readings > 0
+	GROUP BY session_app
+),
+scored AS (
+	SELECT s.session_app AS session_app,
+		s.session_uuid AS session_uuid,
+		s.session_start AS session_start,
+		s.session_stop AS session_stop,
+		s.session_day AS session_day,
+		s.steps AS steps,
+		s.readings AS readings,
+		s.duration_ms AS duration_ms,
+		CASE WHEN a.measured_duration_ms > 0
+			THEN a.measured_steps * 60000.0 / a.measured_duration_ms
+			ELSE NULL END AS rate_per_min,
+		CASE WHEN s.readings = 0 AND a.measured_duration_ms > 0
+			THEN cast(round((a.measured_steps * 60000.0 / a.measured_duration_ms)
+				* (s.duration_ms / 60000.0)) as integer)
+			ELSE NULL END AS estimated_steps
+	FROM session_rows s
+	LEFT JOIN activity_rates a ON a.session_app = s.session_app
+)
 SELECT session_app AS session_app,
 	session_uuid AS session_uuid,
 	session_start AS session_start,
 	session_stop AS session_stop,
 	session_day AS session_day,
-	sum(steps) AS steps,
-	count(*) AS readings
-FROM steps_in_session
-WHERE session_uuid is not null
-GROUP BY session_uuid, session_app, session_start, session_stop, session_day;
+	steps AS steps,
+	readings AS readings,
+	duration_ms AS duration_ms,
+	rate_per_min AS rate_per_min,
+	estimated_steps AS estimated_steps,
+	CASE WHEN readings > 0 THEN steps
+		WHEN estimated_steps is not null THEN estimated_steps
+		ELSE NULL END AS steps_best,
+	CASE WHEN readings = 0 AND estimated_steps is not null THEN 1 ELSE 0 END AS estimated
+FROM scored;
 -- The time-of-day rollup answers "what time do I usually start dinner/lunch":
 -- one row per app and kind, where kind is all, weekday or weekend. avg_start_min
 -- is the mean local house-zone start minute of day (0..1439, rounded) over the
