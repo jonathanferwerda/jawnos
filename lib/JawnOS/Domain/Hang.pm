@@ -741,6 +741,42 @@ sub clothesline_head_horizon {
 	} @{$anticipated} ];
 }
 
+# The head at a given house hour, read from the learned day's waves: the wave
+# under way, the next wave's learned hour, how many minutes away it is, and
+# whether the ninety-minute head would already carry it. This is the plain clock
+# reading the person asks for (at nine, the night is two hours off), not the
+# order-and-elapsed rule the rail itself runs.
+sub clothesline_head_preview {
+	my ($waves, $hour) = @_;
+	$waves = [] unless ref $waves eq 'ARRAY';
+	$hour = 21 unless defined $hour && $hour =~ /^\d+$/;
+	my @w = sort { ($a->{'hour'} // 999) <=> ($b->{'hour'} // 999) }
+		grep { ref $_ eq 'HASH' && defined $_->{'hour'} && $_->{'hour'} =~ /^\d+$/ } @{$waves};
+	return undef unless @w;
+	my ($current, $next);
+	foreach my $w ( @w ) {
+		if ($w->{'hour'} <= $hour) { $current = $w; }
+		elsif (!$next) { $next = $w; }
+	}
+	$current ||= $w[0];
+	my $in = defined $next ? (($next->{'hour'} - $hour) + 24) % 24 : undef;
+	my $in_minutes = defined $in ? $in * 60 : undef;
+	my $names = sub {
+		my ($list) = @_;
+		return [ map { ref $_ eq 'HASH' ? ($_->{'name'} || $_->{'app'}) : $_ } @{ $list || [] } ];
+	};
+	return {
+		hour => 0 + $hour,
+		label => &clothesline_hour_word($hour),
+		wave => { key => $current->{'key'}, label => $current->{'label'}, hour => 0 + $current->{'hour'}, apps => $names->($current->{'apps'}) },
+		($next ? (next => {
+			key => $next->{'key'}, label => $next->{'label'}, hour => 0 + $next->{'hour'},
+			in_minutes => $in_minutes, in_head => ($in_minutes <= 90 ? 1 : 0),
+			apps => $names->($next->{'apps'}),
+		}) : ()),
+	};
+}
+
 # The house clock's parts in the panel's own words: a saved time slot ('9am',
 # 'Sun', 'Nov') is picked against these. The box keeps UTC, so this one read
 # adopts the house zone instead of trusting the worker's clock.
@@ -986,11 +1022,22 @@ sub clothesline_evaluation_briefing {
 			apps => \@pills,
 		};
 	}
+		my $preview = &clothesline_head_preview(\@waves, 21);
+		# The person's own include/exclude, so the model does not propose against it.
+		my %say_now;
+		my $say_rows = eval { &db_query("select app, value from settings where setting = 'clothesline' and app != '__president' and value is not null")->hashes } || [];
+		foreach my $r ( @{$say_rows} ) {
+			next unless ref $r eq 'HASH' && defined $r->{'app'} && length $r->{'app'};
+			my $cl = eval { decode_json($r->{'value'}) } || {};
+			next unless ref $cl eq 'HASH';
+			my $v = $cl->{'anticipatory'};
+			$say_now{$r->{'app'}} = $v if defined $v && ($v eq 'include' || $v eq 'exclude');
+		}
 		# The next seven days from today, so a proposal always covers the week ahead
 		# rather than the calendar week that may be mostly past.
 		my @week_out;
 		if (ref $week eq 'ARRAY' && @{$week}) {
-			my ($wi) = grep { ref $week->[$_] eq 'HASH' && $week->[$_]{'key'} eq $today_key } 0 .. $#{$week};
+			my ($wi) = grep { ref $week->[$_] eq 'HASH' && defined $week->[$_]{'key'} && $week->[$_]{'key'} eq $today_key } 0 .. $#{$week};
 			$wi = 0 unless defined $wi;
 			for my $n ( 0 .. 6 ) {
 				my $d = $week->[ ($wi + $n) % scalar(@{$week}) ];
@@ -1065,6 +1112,7 @@ sub clothesline_evaluation_briefing {
 			next_wave => ($s->{'next_wave'} ? 1 : 0),
 			on_reset => ($s->{'on_reset'} ? 1 : 0),
 			curated_days => scalar keys %{ $s->{'days'} || {} },
+			say => \%say_now,
 		},
 		today => {
 			label => ($today->{'label'} || ''),
@@ -1073,6 +1121,7 @@ sub clothesline_evaluation_briefing {
 			waves => \@waves,
 		},
 		head => \@head,
+		preview => $preview,
 		week => \@week_out,
 		self_test => {
 			ok => ($self->{'ok'} ? 1 : 0),
@@ -1101,10 +1150,10 @@ sub clothesline_evaluation_agent {
 	my $now_text = &clock_zone_text($now, $zone);
 	my $briefing = &clothesline_evaluation_briefing($now);
 	my $depth = ((&setting_grabber({ app => '__clothesline', setting => 'evaluation_depth' }) || '') eq 'brief') ? 'brief' : 'full';
-	my $system = 'You are the clothesline reviewer of JawnOS, a house that logs its life as timed appointments. The clothesline is a rail along the top of the desktop that leads with the next steps of the person\'s routine, grouped into waves (morning, midday, afternoon, evening, night). Each wave is learned from the hours its pills usually happen. The rail reads the day by the order the person takes it, not by the clock, so a wave can arrive early when the person finishes the one before it sooner than usual. The head leads with the routine under way and may carry the next one only when its first steps fall within the next ninety minutes, so a wave whose first step is hours away belongs in the tail, not the head. A briefing follows: now is the house clock; today.waves lists each wave with its learned hour and its steps, each with its own learned hour, recent_days (how many of the last fourteen days it happened) and cadence (the rhythm in days, 1 for a daily step); head is the pills actually hung now, in rank order, each with its wave and learned hour; self_test is the last two weeks of pill opens - head and tail opens and taken, the reach the head was trimmed to, and per-position shown/opens/rate with the apps that were shown and not taken; recent_hangs is the heads the rail hung over the last week, newest first; week is the next seven days from today, each with its key, label, learned pills and their learned sections; settings carries the head switches. Use only the numbers given. The house\'s time zone is ' . $zone . '; it is ' . $now_text . ' there now. When you name an hour, write it in ' . $zone . ', never UTC.';
+	my $system = 'You are the clothesline reviewer of JawnOS, a house that logs its life as timed appointments. The clothesline is a rail along the top of the desktop that leads with the next steps of the person\'s routine, grouped into waves (morning, midday, afternoon, evening, night). Each wave is learned from the hours its pills usually happen. The rail reads the day by the order the person takes it, not by the clock, so a wave can arrive early when the person finishes the one before it sooner than usual. The head leads with the routine under way and may carry the next one only when its first steps fall within the next ninety minutes, so a wave whose first step is hours away belongs in the tail, not the head. A briefing follows: now is the house clock; today.waves lists each wave with its learned hour and its steps, each with its own learned hour, recent_days (how many of the last fourteen days it happened) and cadence (the rhythm in days, 1 for a daily step); head is the pills actually hung now, in rank order, each with its wave and learned hour; self_test is the last two weeks of pill opens - head and tail opens and taken, the reach the head was trimmed to, and per-position shown/opens/rate with the apps that were shown and not taken; recent_hangs is the heads the rail hung over the last week, newest first; week is the next seven days from today, each with its key, label, learned pills and their learned sections; preview is the head at 9pm on the clock: the wave under way and the next wave and its learned hour, how many minutes away it is, and whether the ninety-minute head would already carry it; settings carries the head switches and say, the apps the person already set to include or exclude by hand, which you must not propose against. Use only the numbers given. The house\'s time zone is ' . $zone . '; it is ' . $now_text . ' there now. When you name an hour, write it in ' . $zone . ', never UTC.';
 	my $instructions = $depth eq 'brief'
-		? 'Write one line only - a headline, at most twenty words, no label and no headings - saying whether today\'s waves are arriving at their usual hours or one has drifted, and name the pill and the gap if one has. Nothing else.'
-		: 'Begin with a single headline line - at most twenty words, no label - that names the shape of the day: whether the waves are arriving in their usual hours or one has drifted, or that the shape held. Then a blank line. Then answer under exactly three headings: Shape, Drift, Predictions. Under Shape walk today\'s waves in order, giving each wave\'s learned hour and its first step, and say whether the day\'s order still matches the hours. Under Drift compare the head and the recent hangs against those hours: name every pill offered before its wave\'s usual hour (for example, a night\'s sleep offered at 9pm when it usually begins after 11pm), give the pill, the hour it was offered and the hour it usually happens, and say whether the learned hour is wrong or the order brought the wave forward. If none drifted, say so. Under Predictions give two or three concrete, falsifiable things to watch in the coming week. Plain text. If the shape needs a change, end with one line: Plan: {"days":{"YYYY-MM-DD":{"apps":["app","app"],"sections":{"app":"w0"}}},"note":"the night was moved later"} - the full list per day, in order, copied from the learned day and changed only where the shape is wrong, using only the day keys and apps in the briefing. If no change is needed, end with: Plan: none. Write nothing after the Plan line.';
+		? 'Write one line only - a headline, at most twenty words, no label and no headings - saying whether today\'s waves are arriving at their usual hours or one has drifted, and the 9pm preview: which pills the head would show at nine and when the next routine begins. Nothing else.'
+		: 'Begin with a single headline line - at most twenty words, no label - that names the shape of the day: whether the waves are arriving in their usual hours or one has drifted, or that the shape held. Then a blank line. Then answer under exactly three headings: Shape, Drift, Predictions. Under Shape walk today\'s waves in order, giving each wave\'s learned hour and its first step, and say whether the day\'s order still matches the hours. Give the 9pm preview the briefing carries: which pills the head would show at nine, and when the next routine begins; if the next routine is more than ninety minutes away, say it is not in the head. Under Drift compare the head and the recent hangs against those hours: name every pill offered before its wave\'s usual hour (for example, a night\'s sleep offered at 9pm when it usually begins after 11pm), give the pill, the hour it was offered and the hour it usually happens, and say whether the learned hour is wrong or the order brought the wave forward. If none drifted, say so. Under Predictions give two or three concrete, falsifiable things to watch in the coming week. Plain text. If the shape needs a change, end with one line: Plan: {"days":{"YYYY-MM-DD":{"apps":["app","app"],"sections":{"app":"w0"}}},"say":{"app":"include"},"note":"the night was moved later"} - the full list per day, in order, copied from the learned day and changed only where the shape is wrong, using only the day keys and apps in the briefing. If no change is needed, end with: Plan: none. Use say only for an app the person has not set by hand (settings.say names those): include joins the head and exclude leaves it to the tail. Write nothing after the Plan line.';
 	my $user = $instructions . "\n\n" . encode_json($briefing);
 	my $run = 'eval_' . md5_sum('__clothesline|' . $now . '|' . rand());
 	my ($text, $error);
@@ -1145,6 +1194,7 @@ sub clothesline_evaluation_agent {
 		$proposal_summary{'proposal'} = {
 			days => [ sort keys %{ $proposal->{'days'} } ],
 			(defined $proposal->{'note'} ? (note => $proposal->{'note'}) : ()),
+			(ref $proposal->{'say'} eq 'HASH' && scalar keys %{ $proposal->{'say'} } ? (say => { %{ $proposal->{'say'} } }) : ()),
 		};
 		$proposal_summary{'applied'} = $applied if defined $applied;
 	}
@@ -1201,14 +1251,15 @@ sub clothesline_evaluation_split_plan {
 
 sub clothesline_evaluation_proposal {
 	my ($plan, $briefing) = @_;
-	return undef unless ref $plan eq 'HASH' && ref $plan->{'days'} eq 'HASH';
+	return undef unless ref $plan eq 'HASH' && (ref $plan->{'days'} eq 'HASH' || ref $plan->{'say'} eq 'HASH');
 	my $week = ref $briefing->{'week'} eq 'ARRAY' ? $briefing->{'week'} : [];
 	my %day = map { $_->{'key'} => $_ } grep { ref $_ eq 'HASH' && defined $_->{'key'} } @{$week};
-	return undef unless %day;
+	return undef unless %day || ref $plan->{'say'} eq 'HASH';
 	my $apps = &clothesline_anticipatory_apps();
 	my %known = map { $_->{'app'} => 1 } grep { ref $_ eq 'HASH' } @{$apps};
 	my %out;
-	foreach my $key ( sort keys %{ $plan->{'days'} } ) {
+		my $plan_days = ref $plan->{'days'} eq 'HASH' ? $plan->{'days'} : {};
+	foreach my $key ( sort keys %{$plan_days} ) {
 		next unless defined $key && $key =~ /^\d{4}-\d{2}-\d{2}$/ && $day{$key};
 		my $raw = $plan->{'days'}{$key};
 		next unless ref $raw eq 'HASH' && ref $raw->{'apps'} eq 'ARRAY';
@@ -1230,11 +1281,24 @@ sub clothesline_evaluation_proposal {
 		next unless @keep;
 		$out{$key} = { apps => \@keep, (%sections ? (sections => \%sections) : ()), source => 'agent' };
 	}
-	return undef unless %out;
+	my %say;
+	if (ref $plan->{'say'} eq 'HASH') {
+		foreach my $app ( sort keys %{ $plan->{'say'} } ) {
+			next unless defined $app && !ref $app && length $app && $known{$app};
+			my $v = $plan->{'say'}{$app};
+			next unless defined $v && ($v eq 'include' || $v eq 'exclude');
+			# The person's own include/exclude wins; the briefing names those so the
+			# model does not propose against them, and the apply guards it again.
+			next if ref $briefing->{'settings'} eq 'HASH' && ref $briefing->{'settings'}{'say'} eq 'HASH' && defined $briefing->{'settings'}{'say'}{$app};
+			$say{$app} = $v;
+		}
+	}
+	return undef unless %out || %say;
 	my $note = $plan->{'note'};
 	$note = substr("$note", 0, 500) if defined $note && length "$note" > 500;
 	return {
 		days => \%out,
+		(%say ? (say => \%say) : ()),
 		(defined $note && $note =~ /\S/ ? (note => "$note") : ()),
 		timestamp => &rightNow(),
 	};
@@ -1244,7 +1308,7 @@ sub clothesline_proposal_get {
 	my $raw = eval { &clothesline_house_setting('__clothesline', 'clothesline_proposal') } || '';
 	return {} unless $raw =~ /\S/;
 	my $p = eval { decode_json($raw) };
-	return (ref $p eq 'HASH' && ref $p->{'days'} eq 'HASH' && scalar keys %{ $p->{'days'} }) ? $p : {};
+	return (ref $p eq 'HASH' && ((ref $p->{'days'} eq 'HASH' && scalar keys %{ $p->{'days'} }) || (ref $p->{'say'} eq 'HASH' && scalar keys %{ $p->{'say'} }))) ? $p : {};
 }
 
 sub clothesline_proposal_dismiss {
@@ -1255,13 +1319,14 @@ sub clothesline_proposal_dismiss {
 sub clothesline_proposal_apply {
 	my ($proposal) = @_;
 	$proposal = &clothesline_proposal_get() unless ref $proposal eq 'HASH';
-	return 0 unless ref $proposal eq 'HASH' && ref $proposal->{'days'} eq 'HASH';
+	return 0 unless ref $proposal eq 'HASH' && (ref $proposal->{'days'} eq 'HASH' || ref $proposal->{'say'} eq 'HASH');
 	my $s = &clothesline_anticipatory_settings();
 	my ($today) = &clothesline_house_day();
 	my $apps = &clothesline_anticipatory_apps();
 	my %known = map { $_->{'app'} => 1 } grep { ref $_ eq 'HASH' } @{$apps};
 	my %payload;
-	foreach my $key ( sort keys %{ $proposal->{'days'} } ) {
+		my $prop_days = ref $proposal->{'days'} eq 'HASH' ? $proposal->{'days'} : {};
+	foreach my $key ( sort keys %{$prop_days} ) {
 		next unless defined $key && $key =~ /^\d{4}-\d{2}-\d{2}$/ && $key ge $today;
 		my $existing = $s->{'days'}{$key};
 		# A day the person curated themselves is never overwritten; only an agent
@@ -1282,8 +1347,23 @@ sub clothesline_proposal_apply {
 		next unless @keep;
 		$payload{$key} = { apps => \@keep, (%sections ? (sections => \%sections) : ()), source => 'agent' };
 	}
-	return 0 unless %payload;
-	&clothesline_anticipatory_save({ days => \%payload });
+	my $say = ref $proposal->{'say'} eq 'HASH' ? $proposal->{'say'} : {};
+	my @say_applied;
+	foreach my $app ( sort keys %{$say} ) {
+		next unless defined $app && !ref $app && length $app && $known{$app};
+		my $v = $say->{$app};
+		next unless defined $v && ($v eq 'include' || $v eq 'exclude');
+		my $cl = eval { decode_json(&clothesline_app_setting($app)) } || {};
+		next unless ref $cl eq 'HASH';
+		my $current = $cl->{'anticipatory'} || 'default';
+		# The person's own include/exclude wins; the agent only sets a default.
+		next unless $current eq 'default';
+		$cl->{'anticipatory'} = $v;
+		&setting_setter({ app => $app, setting => 'clothesline', value => encode_json($cl), device => 'all' });
+		push @say_applied, $app;
+	}
+	return 0 unless %payload || @say_applied;
+	&clothesline_anticipatory_save({ days => \%payload }) if %payload;
 	&setting_setter({ app => '__clothesline', setting => 'clothesline_proposal', value => '', device => 'all' });
 	&hang_to_dry();
 	return 1;

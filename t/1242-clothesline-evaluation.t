@@ -99,6 +99,12 @@ use Mojo::Collection;
 	is($b->{'self_test'}->{'ranks'}[0]->{'missed'}[0]->{'app'}, 'sleep', 'a shown-but-not-taken pill is named');
 	is(scalar @{ $b->{'recent_hangs'} }, 1, 'the recent hangs ride along');
 	is($b->{'recent_hangs'}[0]->{'apps'}[0], 'sleep', 'the hung pills are named');
+	is($b->{'preview'}->{'hour'}, 21, 'the 9pm preview rides along');
+	is($b->{'preview'}->{'wave'}->{'label'}, 'Evening', 'at nine the evening is under way');
+	is($b->{'preview'}->{'next'}->{'hour'}, 23, 'the night is the next wave');
+	is($b->{'preview'}->{'next'}->{'in_minutes'}, 120, 'and it is two hours away');
+	ok(!$b->{'preview'}->{'next'}->{'in_head'}, 'so it is not in the head');
+	is_deeply($b->{'settings'}->{'say'}, {}, 'no hand-set say by default');
 }
 
 # --------------------------------------------------------------- the agent run
@@ -196,6 +202,18 @@ use Mojo::Collection;
 		'a night step waits for its hour; a running or included step stays');
 }
 
+# --------------------------------------------------- the 9pm preview boundary
+{
+	my $waves = [
+		{ key => 'w0', label => 'Evening', hour => 19, apps => [ { app => 'dinner', name => 'dinner' } ] },
+		{ key => 'w1', label => 'Night', hour => 22, apps => [ { app => 'sleep', name => 'sleep' } ] },
+	];
+	my $p = &subs::clothesline_head_preview($waves, 21);
+	is($p->{'next'}->{'in_minutes'}, 60, 'the night is one hour away');
+	ok($p->{'next'}->{'in_head'}, 'so the head carries it');
+	is_deeply($p->{'next'}->{'apps'}, [ 'sleep' ], 'the preview names the next pills');
+}
+
 # ------------------------------------------------------- the dialog wiring
 {
 	my $root = "$FindBin::Bin/..";
@@ -211,6 +229,8 @@ use Mojo::Collection;
 	like($ctrl, qr/clothesline_proposal_dismiss/, 'the dialog dismisses the suggestion');
 	like($tpl, qr/clothes_proposal_apply/, 'the dialog carries the Apply button');
 	like($tpl, qr/clothes_eval_auto/, 'the dialog carries the automatic-apply switch');
+	like($tpl, qr/clothes_eval_tokens/, 'the dialog shows the review tokens');
+	like($tpl, qr/clothes_proposal_day/, 'the dialog draws the proposal rows');
 }
 
 # ------------------------------------------------------------ the plan line
@@ -253,6 +273,15 @@ use Mojo::Collection;
 	is($p->{'days'}{'2026-12-12'}{'source'}, 'agent', 'the proposal is tagged agent');
 	my $p2 = &subs::clothesline_evaluation_proposal({ days => { '2026-12-12' => { apps => [ 'water' ] } } }, $briefing);
 	is($p2->{'days'}{'2026-12-12'}{'sections'}{'water'}, 'w0', 'an unnamed pill inherits its learned section');
+	my $psay = &subs::clothesline_evaluation_proposal({ say => { coffee => 'include', sleep => 'exclude', bogus => 'include', water => 'nonsense' } }, $briefing);
+	is_deeply($psay->{'say'}, { coffee => 'include', sleep => 'exclude' }, 'a say plan keeps the valid directions and drops the rest');
+	my $ponly = &subs::clothesline_evaluation_proposal({ say => { water => 'include' } }, $briefing);
+	ok($ponly && $ponly->{'say'}{'water'}, 'a say-only plan is a proposal');
+	is_deeply($ponly->{'days'}, {}, 'with no curated days');
+	$briefing->{'settings'} = { say => { coffee => 'include' } };
+	my $pguard = &subs::clothesline_evaluation_proposal({ say => { coffee => 'exclude', water => 'include' } }, $briefing);
+	is_deeply($pguard->{'say'}, { water => 'include' }, 'a say the person set by hand is not proposed against');
+	delete $briefing->{'settings'};
 }
 
 # ---------------------------------------------------------- applying a proposal
@@ -283,6 +312,31 @@ use Mojo::Collection;
 	is($saved{'days'}{'2026-12-13'}{'source'}, 'agent', 'the applied day stays agent');
 }
 
+# ------------------------------------------------- applying an include/exclude
+{
+	my %writes;
+	local *subs::clothesline_anticipatory_settings = sub { return { days => {} } };
+	local *subs::clothesline_house_day = sub { return ( '2026-12-12', 9, 0 ) };
+	local *subs::clothesline_anticipatory_apps = sub { return [ { app => 'coffee' }, { app => 'water' } ] };
+	local *subs::clothesline_anticipatory_save = sub { return 1 };
+	local *subs::hang_to_dry = sub { return 0 };
+	local *subs::clothesline_app_setting = sub {
+		my ($app) = @_;
+		return encode_json({ anticipatory => 'default' }) if $app eq 'coffee';
+		return encode_json({ anticipatory => 'exclude' }) if $app eq 'water';
+		return '';
+	};
+	local *subs::setting_setter = sub {
+		my ($args) = @_;
+		$writes{ $args->{'app'} . '/' . $args->{'setting'} } = $args->{'value'};
+		return 1;
+	};
+	my $ok = &subs::clothesline_proposal_apply({ days => {}, say => { coffee => 'include', water => 'include' } });
+	is($ok, 1, 'a say-only proposal applies');
+	like($writes{'coffee/clothesline'} // '', qr/"anticipatory":"include"/, 'a default app takes the agent say');
+	ok(!exists $writes{'water/clothesline'}, 'a hand-set app keeps its own say');
+}
+
 # ---------------------------------------------------------- auto-apply on a run
 {
 	my ($applied, $stored);
@@ -307,7 +361,7 @@ use Mojo::Collection;
 	local *subs::evaluation_headline_list = sub { return [] };
 	local *subs::cache_set = sub { return 1 };
 	local *subs::clothesline_evaluation_proposal = sub {
-		return { days => { '2026-12-12' => { apps => [ 'sleep' ], source => 'agent' } } };
+		return { days => { '2026-12-12' => { apps => [ 'sleep' ], source => 'agent' } }, say => { coffee => 'include' } };
 	};
 	local *subs::clothesline_anticipatory_settings = sub { return { evaluation_auto => 1 } };
 	local *subs::clothesline_proposal_apply = sub { $applied = 1; return 1 };
@@ -321,6 +375,7 @@ use Mojo::Collection;
 	ok($applied, 'the automatic apply runs when it is on');
 	is($report->{'applied'}, 1, 'the report records the apply');
 	is($report->{'proposal'}{'days'}[0], '2026-12-12', 'the report names the proposed day');
+	is($report->{'proposal'}{'say'}{'coffee'}, 'include', 'the report names the head change');
 	unlike($report->{'text'}, qr/Plan:/, 'the plan line is not in the prose');
 }
 

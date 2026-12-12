@@ -1,13 +1,14 @@
 <h3><%= &subs::ui('Evaluation') %></h3>
+<% my $rep = ref $report eq 'HASH' ? $report : {}; %>
 <label class="clothes_anticipatory_toggle"><%= &subs::ui('Review the shape of the day') %>
 	<select id="clothes_eval_cadence" hint="<%= &subs::ui('How often the evaluation agent reviews the line and the shape of the day') %>">
 		<% foreach my $c ( [ 'off', 'Off' ], [ 'daily', 'Daily' ], [ 'weekly', 'Weekly' ], [ 'monthly', 'Monthly' ] ) { %>
 		<option value="<%= $c->[0] %>"<% if (($cadence || 'off') eq $c->[0]) { %> selected<% } %>><%= &subs::ui($c->[1]) %></option>
 		<% } %>
 	</select>
+	<span class="clothes_eval_tokens" hint="<%= &subs::ui('Tokens the last review used') %>"><% if (defined $rep->{'tokens'}) { %><%= &subs::ui('Last review') %>: <%= $rep->{'tokens'} %> <%= &subs::ui('tokens') %><% } else { %><%= &subs::ui('No review yet') %><% } %></span>
 </label>
 <label class="clothes_anticipatory_toggle"><input type="checkbox" id="clothes_eval_auto"<% if ($settings->{'evaluation_auto'}) { %> checked<% } %>> <%= &subs::ui("Let the agent apply its suggestion automatically") %></label>
-<% my $rep = ref $report eq 'HASH' ? $report : {}; %>
 <% my $pieces = &subs::evaluation_report_pieces($rep); %>
 <% if (($pieces->{'headline'} || '') =~ /\S/) { %>
 <div class="clothes_eval_report">
@@ -19,12 +20,17 @@
 <p class="cfg-note"><%= &subs::ui('The evaluation agent has not reviewed the line yet.') %></p>
 <% } %>
 <% my $prop = ref $proposal eq 'HASH' ? $proposal : {}; %>
-<% if (ref $prop->{'days'} eq 'HASH' && scalar keys %{ $prop->{'days'} }) { %>
+<% my $prop_has_days = ref $prop->{'days'} eq 'HASH' && scalar keys %{ $prop->{'days'} }; %>
+<% my $prop_has_say = ref $prop->{'say'} eq 'HASH' && scalar keys %{ $prop->{'say'} }; %>
+<% if ($prop_has_days || $prop_has_say) { %>
 <div class="clothes_proposal">
 	<b class="clothes_eval_headline"><%= &subs::ui('The evaluation agent suggests a change') %></b>
 	<% if ($prop->{'note'}) { %><p class="cfg-note"><%= $prop->{'note'} %></p><% } %>
 	<% foreach my $key (sort keys %{ $prop->{'days'} }) { %>
 	<div class="clothes_proposal_day"><%= $key %>: <%= join(', ', map { &subs::format_name($_) } @{ $prop->{'days'}{$key}{'apps'} || [] }) %></div>
+	<% } %>
+	<% if ($prop_has_say) { %>
+	<div class="clothes_proposal_day"><%= &subs::ui('Head') %>: <%= join(', ', map { ($prop->{'say'}{$_} eq 'include' ? &subs::ui('Include') : &subs::ui('Exclude')) . ' ' . &subs::format_name($_) } sort keys %{ $prop->{'say'} }) %></div>
 	<% } %>
 	<div class="clothes_settings_actions">
 		<button type="button" class="clothes_proposal_apply"><%= &subs::ui('Apply') %></button>
@@ -147,6 +153,7 @@
 
 <style>
 	.clothes_anticipatory_toggle { display:block; margin:4px 0; cursor:var(--jawnos-cursor-pointer, pointer); }
+	.clothes_eval_tokens { margin:2px 0 4px; font-size:12px; opacity:.8; }
 	.clothes_eval_report { border:1px solid var(--line); border-radius:8px; padding:6px 8px; margin:6px 0; }
 	.clothes_eval_headline { display:block; }
 	.clothes_eval_body { white-space:pre-wrap; margin-top:4px; font-size:13px; }
