@@ -115,6 +115,7 @@ like($mse, qr/musicVideoMseLog\._beaconAt/, 'the bounds log also beacons to the 
 like($mse, qr|/manager/music/mse_log|, 'to the mse_log route');
 my $mse_route = read_file("$root/perl/Music/03_remote_video.pl");
 like($mse_route, qr|/manager/music/mse_log|, 'the Manager appends beaconed lines to mse.log');
+like($mse_route, qr/my \$printed = print \$fh/, 'the beacon print is its own statement (the ternary form wrote a bare 1)');
 like($mse, qr/Math\.abs\(diff\) > 0\.04/, 'jitter beyond 40 ms is corrected');
 like($mse, qr/m\.overlay\.playbackRate = base \* \(diff < 0 \? 1\.05 : 0\.95\)/,
 	'the jitter correction nudges the muted picture, never the sound');

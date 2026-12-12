@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5609 - MSE beacon route: print is its own statement (ternary form wrote a bare 1)
 - v0.1.5608 - desktop: GTK launch starts jawn when it is down
 - v0.1.5607 - Health: record a feeling as a session and ask a new condition about privacy
 - v0.1.5606 - Music MSE probe: full_play also requires a demuxable container

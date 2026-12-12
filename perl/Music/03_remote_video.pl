@@ -880,7 +880,10 @@ Manager::app->routes->post('/manager/music/mse_log' => sub($c) {
 		my $stamp = sprintf('%04d-%02d-%02d %02d:%02d:%02d',
 			$t[5] + 1900, $t[4] + 1, $t[3], $t[2], $t[1], $t[0]);
 		if (open(my $fh, '>>', "$base/mse.log")) {
-			$ok = print $fh "$stamp $text\n" ? 1 : 0;
+			# Separate statement: `print $fh $text ? 1 : 0` would parse as
+			# print($fh, ($text ? 1 : 0)) and write a bare "1" per beacon.
+			my $printed = print $fh "$stamp $text\n";
+			$ok = $printed ? 1 : 0;
 			close $fh;
 		}
 	}
