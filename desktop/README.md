@@ -421,6 +421,10 @@ offer a restart into it; the precedence is `--engine` flag, then
 `JAWNOS_DESKTOP_ENGINE`, then the saved setting, then auto. Ladybird is
 deferred — it cannot be embedded yet — and the launcher refuses it by name.
 
+The GTK window opens on the JawnOS view, as the Qt shell does; its control
+panel is the `--panel` flag, the page's start-menu admin icon, or Ctrl+Shift+D
+(its tray menu's **Show Dashboard** comes back to it too).
+
 WebKitGTK's WebRTC is build-dependent and **probed, not assumed**: the shells
 publish `window.JawnDesktop.engine` (capabilities) at document start and the
 GTK shell corrects it from a page probe after the first load. Debian's

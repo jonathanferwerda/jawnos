@@ -2711,6 +2711,9 @@ def main(argv=None):
                         # answered; load it again once the tree is up.
                         self.reload.emit()
                 jawn = core.jawn_up(jawn_dir)
+                if not jawn:
+                    # A restart another process began was not marked here.
+                    core.jawn_booting()
                 ble = core.ble_up()
                 self.status.emit(jawn, ble)
                 now = time.monotonic()

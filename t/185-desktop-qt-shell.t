@@ -893,6 +893,30 @@ like($core_process, qr/def restart_jawn[^\n]*\n(?:.*\n)*?\s+_core\.mark_start_re
 	'and a restart marks it before the stop, so it never flashes red');
 like($core, qr/clear_start_requested\(\)/, 'a deliberate stop clears it');
 
+# A restart another process began (jawnosctl, scripts/restart.pl) marks no
+# clock here, so a port that is down while a jawn master is alive is adopted as
+# a boot: amber for the usual window, red once no master is left.
+my $booting = `cd "$root" && PYTHONPATH=desktop python3 -c '
+from jawnos_desktop import core
+core.clear_start_requested()
+core._jawn_master_pids = lambda: [1234]
+core.is_held = lambda: False
+a = core.jawn_booting()
+b = bool(core.start_requested_at())
+core.clear_start_requested()
+core.is_held = lambda: True
+c = core.jawn_booting()
+core.clear_start_requested()
+core.is_held = lambda: False
+core._jawn_master_pids = lambda: []
+d = core.jawn_booting()
+print(a, b, c, d)
+' 2>&1`;
+like($booting, qr/^True True False False$/m,
+	'a master alive with no deliberate stop adopts a boot another process began');
+like($qt, qr/core\.jawn_booting\(\)/, 'the Qt supervisor adopts it for its tray');
+like($panel, qr/core\.jawn_booting\(\)/, 'and so does the control panel');
+
 # The self-update marker moved off the deleted GTK dashboard: a repo desktop
 # tree counts only when it has the Qt shell.
 my $ready = `cd "$root" && PYTHONPATH=desktop python3 -c '

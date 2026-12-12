@@ -462,6 +462,9 @@ class ControlPanel(QDialog):
                 jawn_dir = self._dir()
                 data["folder"] = jawn_dir
                 data["jawn"] = core.jawn_up(jawn_dir)
+                if not data["jawn"]:
+                    # A restart another process began was not marked here.
+                    core.jawn_booting()
                 data["ble"] = core.ble_up()
                 if want_tail:
                     self._tail_at = now

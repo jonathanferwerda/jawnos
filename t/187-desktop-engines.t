@@ -88,6 +88,12 @@ like($gtk_panel, qr/self\._restarting = True\s*\n\s*core\.mark_start_requested\(
 	'and painting amber before a version restart blocks its probe');
 like($gtk_panel, qr/_safe_tray_apply\(self, colour\)/,
 	'so the tray badge mirrors the same colour');
+like($gtk_panel, qr/core\.jawn_booting\(\)/,
+	'and adopts a restart another process began');
+like($gtk_panel, qr/show_web=not args\.panel or args\.webview or bool\(args\.url\)/,
+	'the GTK window opens on the JawnOS view, as the Qt shell does');
+like($gtk_panel, qr/help="open the control panel \(the default view is JawnOS\)"/,
+	'with --panel for the control panel');
 
 # --- the GTK shell ------------------------------------------------------------
 like($gtk_shell, qr/require_version\("WebKit2", "4\.1"\)/, 'the view loads WebKitGTK 4.1');

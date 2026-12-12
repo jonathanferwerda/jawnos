@@ -445,12 +445,12 @@ def clear_start_requested():
 
 
 def jawn_status(jawn_up, now=None):
-    """``(label, tone)`` for jawn's status line and the tray badge.
+    """``(label, tone)`` for jawn's status line, the tray badge and the session bar.
 
     ``tone`` is green, amber or red. Running is green; a start/restart this
-    process asked for and that is younger than ``STARTING_WINDOW`` is amber
-    with its age; anything else is red. The panel, the tray badge and the
-    session bar all read this one rule.
+    process asked for (or adopted with :func:`jawn_booting`) and that is younger
+    than ``STARTING_WINDOW`` is amber with its age; anything else is red. The Qt
+    panel, the tray badge and the GTK dashboard all read this one rule.
     """
     if jawn_up:
         clear_start_requested()
@@ -461,6 +461,24 @@ def jawn_status(jawn_up, now=None):
         if age < STARTING_WINDOW:
             return "starting... (%ds)" % age, "amber"
     return "not running", "red"
+
+
+def jawn_booting():
+    """Adopt a boot/restart this process did not ask for.
+
+    Another process (``jawnosctl``, ``scripts/restart.pl``, an autostart) can
+    take the tree down and back up; this process's own start clock is never
+    marked, so a port that is down while a jawn master process is alive reads
+    as stopped. When no deliberate Stop holds the tree, mark the clock once so
+    the shared :func:`jawn_status` paints amber for ``STARTING_WINDOW`` (then
+    red if the tree never answers). Callers ask only while the port is down.
+    """
+    if start_requested_at():
+        return True
+    if is_held() or not _jawn_master_pids():
+        return False
+    mark_start_requested()
+    return True
 
 
 def jawn_health(jawn_dir, timeout=2.5, port=None):

@@ -883,6 +883,10 @@ class Dashboard(Gtk.Window):
         def probe():
             settings = self.settings
             jawn = core.jawn_up(settings["jawn_dir"])
+            if not jawn:
+                # A restart another process began (jawnosctl, scripts/restart.pl)
+                # was not marked in this process; adopt it for the badge.
+                core.jawn_booting()
             ble = core.ble_up()
             now = time.monotonic()
             # The tunnel's own state is a CLI call, so read it every few
@@ -1233,10 +1237,10 @@ def main(argv=None):
     parser.add_argument("--url", help="load this URL in the embedded view "
                         "instead of the stored ticket/manager")
     parser.add_argument("--panel", action="store_true",
-                        help="open the control panel (the default view here)")
+                        help="open the control panel (the default view is JawnOS)")
     args = parser.parse_args(argv)
     return run_dashboard(tray=not args.no_tray,
-                         show_web=args.webview or bool(args.url),
+                         show_web=not args.panel or args.webview or bool(args.url),
                          start_url=args.url)
 
 
