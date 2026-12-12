@@ -2,7 +2,7 @@
 % title 'Gate';
 <style>
 	/* The gate is the house's front door, so it wears the same face as the boot
-	   splash: black, the welcome mark lit in warm gold. It is painted here
+	   splash: black, the Jawn mark lit in warm gold. It is painted here
 	   rather than from the theme's gate surface because this page is shown
 	   before anyone signs in and should look the same on every machine. */
 	html, body { margin:0; min-height:100%; }
@@ -17,7 +17,7 @@
 	}
 	/* a soft gold halo under the mark and a gold shadow on it; the two breathe
 	   together so the mark reads as lit rather than pasted on */
-	#welcome_logo {
+	#gate_mark {
 		height: 180px; top:1px; border-radius: 5px;
 		filter: drop-shadow(0 0 22px rgba(255, 220, 60, .48)) drop-shadow(0 0 52px rgba(255, 204, 0, .30));
 		animation: gate_glow 4.5s ease-in-out infinite;
@@ -27,7 +27,7 @@
 		50%      { filter: drop-shadow(0 0 28px rgba(255, 220, 60, .62)) drop-shadow(0 0 64px rgba(255, 204, 0, .42)); }
 	}
 	@media (prefers-reduced-motion: reduce) {
-		#welcome_logo { animation:none; }
+		#gate_mark { animation:none; }
 	}
 	.destination { height: 50%; background-color:black;}
 	.heading { text-align:center; height:32px; font-size: 28px; }
@@ -66,7 +66,7 @@
 	}
 </style>
 
-<img id="welcome_logo" src="<%= &subs::icon_for('/icons/logos/WelcomeLogo.png') %>" hint="Welcome" >
+<img id="gate_mark" src="<%= &subs::icon_for('/images/jbuttons/logo1.png') %>" hint="Jawn" >
 
 <br>
 <button id="admin_panel_button" style="display:none;" onClick="if (window.JawnAdmin && window.JawnAdmin.open) { window.JawnAdmin.open(); }">Admin Panel</button>
