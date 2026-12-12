@@ -79,7 +79,7 @@ foreach my $run (@{$runs}) {
 	}
 	my ($calls, $tin) = $dbh->selectrow_array(
 		'select count(*), coalesce(sum(tokens_in),0) from ai_spend where run = ?', undef, "$id");
-	my $wall = (defined $run->{'finished'} && defined $run->{'started'})
+	my $wall = (($run->{'finished'} // 0) && ($run->{'started'} // 0))
 		? ($run->{'finished'} - $run->{'started'}) / 1000 : 0;
 	my $finished = (($run->{'state'} // '') eq 'finished' && !(($run->{'error'} // '') =~ /\S/)
 		&& !(($run->{'final'} // '') =~ $FAIL)) ? 1 : 0;
