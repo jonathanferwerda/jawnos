@@ -414,6 +414,14 @@ function jawnosThemeBundleApply(bundle, appt) {
 	var sig = ('signature' in bundle) ? ('' + bundle.signature) : '';
 	var current = document.body.getAttribute('data-theme-sig') || '';
 	if (sig && sig === current) { return; }
+	// The room (background/accent) can move with a running appointment without
+	// changing the glyphs. The base signature is the part a kept window and its
+	// icons depend on; compare it so a room-only push does not re-request every
+	// SVG from /manager/icons. The icon set itself is compared just below.
+	var before_icon_set = document.body.getAttribute('data-icon-set') || '';
+	var base_sig = ('base_signature' in bundle && bundle.base_signature) ? ('' + bundle.base_signature) : '';
+	var current_base = document.body.getAttribute('data-theme-base-sig') || '';
+	var base_changed = !base_sig || base_sig !== current_base;
 	if (bundle.background) {
 		document.body.style.backgroundColor = bundle.background;
 	}
@@ -450,18 +458,21 @@ function jawnosThemeBundleApply(bundle, appt) {
 	// the layout canvas is painted from those computed variables, not from CSS:
 	// repaint it or the wallpaper and the drawn rows stay in the old theme
 	jawnosThemeLayoutRepaint();
-	if ('icon_set' in bundle) { document.body.setAttribute('data-icon-set', bundle.icon_set || ''); }
+	var icons_changed = false;
+	if ('icon_set' in bundle) {
+		var next_icon_set = bundle.icon_set || '';
+		icons_changed = next_icon_set !== before_icon_set;
+		document.body.setAttribute('data-icon-set', next_icon_set);
+	}
 	if ('cursor_set' in bundle) { jawnosCursorApply(bundle.cursor_set || ''); }
 	if (typeof bundle.cursor_css === 'string') { jawnosCursorCssApply(bundle.cursor_css); }
-	if (typeof jawnosReloadIcons === 'function') { setTimeout(jawnosReloadIcons, 60); }
+	if (typeof jawnosReloadIcons === 'function') { setTimeout(function () { jawnosReloadIcons(icons_changed); }, 60); }
 	if (sig) { document.body.setAttribute('data-theme-sig', sig); }
 	// The stable part of the dressing: the room (background/accent) can move
 	// with a running appointment without invalidating a kept window or picture.
-	if ('base_signature' in bundle && bundle.base_signature) {
-		document.body.setAttribute('data-theme-base-sig', '' + bundle.base_signature);
-	}
+	if (base_sig) { document.body.setAttribute('data-theme-base-sig', base_sig); }
 	// the kept prediction pictures wear the old dressing now (only if the base moved)
-	jawnosThemeEmergeReset();
+	if (base_changed) { jawnosThemeEmergeReset(); }
 }
 $(function () { jawnosApplyInk('', true); jawnosCursorInlineGuard(); });
 
@@ -492,8 +503,9 @@ function nowIconApply(state) {
 // bundle can arrive together, and one round of the dock is enough.
 var jawnos_icon_redraw_timer = null;
 
-function jawnosReloadIcons() {
+function jawnosReloadIcons(icons_changed) {
 	try {
+	if (icons_changed !== false) {
 		// The desktop's own buttons were rendered with the old set, and only the
 		// server knows where a path lives in the new one, so ask it for those
 		// paths again and swap the sources. Icons rendered through icon_path()
@@ -501,7 +513,9 @@ function jawnosReloadIcons() {
 		// appointment wrapper - carry no jawnos_icon attribute, so their current
 		// src is asked for instead: the server re-maps its basename into the cut
 		// that is now showing. Without them a light/dark change left those icons
-		// on the old cut (the yellow taskbar tiles were the visible case).
+		// on the old cut (the yellow taskbar tiles were the visible case). A
+		// room-only theme push passes false, because the set/cut did not move and
+		// every source would come back identical.
 		var nodes = $('[jawnos_icon], img[src*="/icons/sets/"], img[src*="/icons/original/"]');
 		if (nodes.length > 0) {
 			var paths = [];
@@ -523,6 +537,7 @@ function jawnosReloadIcons() {
 				}
 			});
 		}
+	}
 		// The start menu keeps its markup per tab, so the paths baked into it are
 		// stale the moment the cut changes; drop that cache now so reopening a tab
 		// cannot put the old cut back.

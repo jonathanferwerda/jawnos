@@ -1,5 +1,5 @@
 # tests-for: public/js/universal/05_theme_ink_icon_swap.js public/js/manager/desk.js
-# covers:    A real theme change repaints the desk in place: the icon swap and the start-menu/taskbar chrome follow the new dressing, but no app window is re-opened, so Music keeps playing and Configure keeps its place.
+# covers:    A real theme change repaints the desk in place: the icon swap and the start-menu/taskbar chrome follow the new dressing, but no app window is re-opened, so Music keeps playing and Configure keeps its place. A room-only push (a running appointment's background/accent) does not re-request every SVG source or reap the kept prediction pictures; only an icon-set/cut or base-signature change does.
 
 use strict;
 use warnings;
@@ -33,7 +33,7 @@ my $js = js_source('public/js/universal/05_theme_ink_icon_swap.js');
 unlike($js, qr/\$\(\s*['"]\.wind['"]\s*\)\s*\.each\s*\(.*?appWindowOpener/s,
 	'the theme refresh does not re-open every .wind');
 
-my ($reload_body) = $js =~ /function\s+jawnosReloadIcons\s*\(\s*\)\s*\{(.*?)\n\}/s;
+my ($reload_body) = $js =~ /function\s+jawnosReloadIcons\s*\(\s*(?:icons_changed)?\s*\)\s*\{(.*?)\n\}/s;
 ok(defined $reload_body && length $reload_body, 'the reload-icons body is found');
 unlike($reload_body // '', qr/appWindowOpener|appointmentGrabber/,
 	'the reload-icons body re-renders no window, so stateful apps keep their state');
@@ -63,14 +63,24 @@ like($js, qr/if\s*\(\s*sig\s*&&\s*sig\s*===\s*current\s*\)\s*\{\s*return;\s*\}/,
 	'an unchanged signature is a no-op before any repaint');
 like($js, qr/document\.body\.setAttribute\(\s*['"]data-theme-sig['"]\s*,\s*sig\s*\)/,
 	'a landed bundle records its signature');
-like($js, qr/document\.body\.setAttribute\(\s*['"]data-theme-base-sig['"]\s*,\s*''\s*\+\s*bundle\.base_signature\)/,
+like($js, qr/document\.body\.setAttribute\(\s*['"]data-theme-base-sig['"]\s*,\s*base_sig\)/,
 	'and the stable base, so a running appointment does not reap the predictions');
+like($js, qr/var\s+before_icon_set\s*=\s*document\.body\.getAttribute\(\s*['"]data-icon-set['"]\s*\)/,
+	'the current icon set is captured before the push');
+like($js, qr/var\s+icons_changed\s*=\s*false;/,
+	'the push starts with the glyphs unchanged');
+like($js, qr/if\s*\(\s*icons_changed\s*!==\s*false\s*\)\s*\{/,
+	'a room-only push does not re-request every SVG source');
+like($js, qr/var\s+base_changed\s*=\s*!base_sig\s*\|\|\s*base_sig\s*!==\s*current_base;/,
+	'the stable base signature decides the prediction reset');
+like($js, qr/if\s*\(\s*base_changed\s*\)\s*\{\s*jawnosThemeEmergeReset\(\);\s*\}/,
+	'a room-only push keeps the kept prediction pictures');
 
 # --- the bundle still drives the live paint and the chrome refresh ----------
 
 like($js, qr/jawnosApplyInk\(\s*bundle\.accent\s*\|\|\s*['"]{2}\s*\)/,
 	'the ink pass still repaints the live variables');
-like($js, qr/setTimeout\(\s*jawnosReloadIcons\s*,\s*60\s*\)/,
+like($js, qr/setTimeout\(\s*function\s*\(\s*\)\s*\{\s*jawnosReloadIcons\(\s*icons_changed\s*\);\s*\}\s*,\s*60\s*\)/,
 	'a real theme change still asks for the icon/chrome refresh');
 
 # --- the layout canvas follows the theme as well ----------------------------
