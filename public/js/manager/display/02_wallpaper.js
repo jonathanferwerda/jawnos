@@ -168,8 +168,16 @@ function displayWallpaperPickFromCatalog(win, value) {
 		return null;
 	}
 	if (value === 'shuffle') {
-		var pool = (displayCatalog.house || []).slice();
-		pool = pool.concat(displayCatalog.landscapes || []);
+		// The server's pick already keeps to the theme's tone; this local
+		// fallback does the same so a desk never flashes a daylight still under
+		// dark chrome. An entry with no tone stays eligible: nothing measured it.
+		var tone = $('body').hasClass('dark_theme') ? 'dark' : 'light';
+		var all = (displayCatalog.house || []).concat(displayCatalog.landscapes || []);
+		var pool = [];
+		for (var k = 0; k < all.length; k++) {
+			var entryTone = all[k].tone || '';
+			if (!entryTone || entryTone === tone) { pool.push(all[k]); }
+		}
 		if (!pool.length) { return { kind: 'plain', opacity: opacity }; }
 		var picked = pool[Math.floor(Math.random() * pool.length)];
 		if (picked.uuid) { return { kind: 'house', house: picked, tone: picked.tone, opacity: opacity }; }

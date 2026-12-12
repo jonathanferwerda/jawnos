@@ -156,6 +156,52 @@ ok($pick->{'kind'} eq 'house' || $pick->{'kind'} eq 'landscape',
 is($pick->{'shuffle'}, 1, 'and reports that it was a shuffle');
 is($pick->{'timeout'}, 300, 'with the default five-minute timeout');
 
+# --- a shuffle keeps to the theme's tone ------------------------------------
+# A dark theme draws only dark pictures and a light theme only light ones, so a
+# shuffled desk never flashes a daylight scene under dark chrome. A picture that
+# names no tone (a house upload nobody measured) stays eligible, because the
+# desk cannot prove it wrong; only a labelled picture of the opposite tone is
+# refused.
+my $toned = &subs::wallpaper_tone_pool([
+	{ tone => 'dark', title => 'night' },
+	{ tone => 'light', title => 'day' },
+	{ title => 'unmeasured' },
+], 'dark');
+is_deeply([ map { $_->{'title'} } @{$toned} ], [ 'night', 'unmeasured' ],
+	'a dark pool keeps dark and unmeasured pictures and drops a light one');
+$toned = &subs::wallpaper_tone_pool([
+	{ tone => 'dark' }, { tone => 'light' }, {}
+], 'light');
+is(scalar @{$toned}, 2, 'a light pool keeps light and unmeasured pictures');
+
+&subs::setting_setter({ app => 'misc', setting => 'wallpaper', value => 'shuffle', device => $ME });
+&subs::setting_setter({ app => 'misc', setting => 'appearance_theme', value => 'nord', device => 'all' });
+&subs::setting_setter({ app => 'misc', setting => 'appearance_theme', value => 'nord', device => $CLASS });
+$subs::theme_state_memo = undef;
+my %shuffled;
+foreach my $step ( 0 .. 40 ) {
+	local *subs::rightNow = sub { 1_000_000_000 + $step * 300_000 };
+	my $one = &subs::wallpaper_pick($ME);
+	$shuffled{ $one->{'tone'} // '' }++;
+	is($one->{'tone'}, 'dark', "a dark theme's shuffle draws a dark picture (window $step)");
+}
+ok($shuffled{'dark'}, 'the dark shuffle really drew pictures');
+
+&subs::setting_setter({ app => 'misc', setting => 'appearance_theme', value => 'jawnfish', device => 'all' });
+&subs::setting_setter({ app => 'misc', setting => 'appearance_theme', value => 'jawnfish', device => $CLASS });
+$subs::theme_state_memo = undef;
+%shuffled = ();
+foreach my $step ( 0 .. 40 ) {
+	local *subs::rightNow = sub { 2_000_000_000 + $step * 300_000 };
+	my $one = &subs::wallpaper_pick($ME);
+	$shuffled{ $one->{'tone'} // '' }++;
+	is($one->{'tone'}, 'light', "a light theme's shuffle draws a light picture (window $step)");
+}
+ok($shuffled{'light'}, 'the light shuffle really drew pictures');
+&subs::setting_setter({ app => 'misc', setting => 'appearance_theme', value => '', device => 'all' });
+&subs::setting_setter({ app => 'misc', setting => 'appearance_theme', value => '', device => $CLASS });
+$subs::theme_state_memo = undef;
+
 # --- Follow theme ----------------------------------------------------------
 # An unset value is Follow theme now: the active theme's own wallpaper, so a
 # dark theme lands on its dark picture without an explicit pick on every device.
@@ -284,6 +330,8 @@ like($wallpaper_js, qr/response\.appts\['__specs'\]\['wallpaper'\] = pick/,
 like($wallpaper_js, qr/displayWallpaperOpenSelected/, 'the selected picture opens its group');
 like($wallpaper_js, qr/tone: landscapes\[i\]\.tone/, 'a local landscape pick carries the catalog tone');
 like($wallpaper_js, qr/tone: picked\.tone/, 'and a local shuffle pick carries its tone');
+like($wallpaper_js, qr/entryTone === tone/, 'a local shuffle keeps to the theme\'s light or dark tone');
+like($wallpaper_js, qr/hasClass\('dark_theme'\)/, 'and reads the dark theme from the page');
 like($printer, qr/displayWallpaperHold/, 'the painter prefers the held pick');
 like($printer, qr/function backgroundToneApply/, 'the painter publishes the backdrop tone');
 like($printer, qr/function backgroundToneProbe/, 'and samples a picture that names none');

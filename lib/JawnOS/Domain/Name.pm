@@ -1083,9 +1083,9 @@ sub setting_read_cascade {
 # picker and the desk's painter, so a tile and the picture it applies can never
 # disagree. Each entry carries a `group` (landscape, photo or art), a `category`
 # for the picker's collapsible sections, and a `tone` (light or dark) so a
-# theme's dark cut can name a dark picture. An entry that names no tone keeps
-# '', which asks the backdrop painter to sample the picture rather than assume
-# a daylight scene.
+# theme's dark cut can name a dark picture and a shuffle can keep to the theme's
+# own tone. An entry that names no tone keeps '', which asks the backdrop painter
+# to sample the picture rather than assume a daylight scene.
 our $wallpaper_dir = '/images/screensavers/landscapes/';
 
 # The tree holding the manifest. A packaged install answers from install_dir;
@@ -1206,12 +1206,29 @@ sub wallpaper_shuffle_index {
 	return $hash % $count;
 }
 
+# The shuffle pool for one theme tone. A picture labelled the opposite of the
+# theme is left out, so a dark desk never shuffles in a daylight landscape (and
+# a light one never a night sky). A picture that names no tone - a house upload
+# nobody measured, or a catalogue written before tones existed - cannot be
+# proven either way, so it stays eligible; only a labelled picture is refused.
+sub wallpaper_tone_pool {
+	my ($pool, $tone) = @_;
+	return [] unless ref $pool eq 'ARRAY';
+	$tone = ($tone // '') eq 'dark' ? 'dark' : 'light';
+	return [ grep {
+		my $entry_tone = ref $_ eq 'HASH' ? ($_->{'tone'} // '') : '';
+		$entry_tone eq '' || $entry_tone eq $tone;
+	} @{$pool} ];
+}
+
 # The wallpaper the desk should paint, resolved for one device. The shape is
 # what backgroundprinter.js reads: kind is plain, landscape or house; a
 # landscape carries its URL, a house pick carries the catalog entry. With no
 # explicit pick (or the theme value) the active theme's own wallpaper is used,
 # so switching to a dark theme lands on the dark picture that theme names. A
-# shuffled picture is stable for wallpaper_timeout seconds, then changes.
+# shuffled picture is stable for wallpaper_timeout seconds, then changes, and
+# is drawn from the theme's own tone (a dark theme shuffles dark pictures, a
+# light theme light ones).
 sub wallpaper_pick {
 	my $device = shift;
 	my $value = &misc_setting('wallpaper', $device);
@@ -1246,7 +1263,10 @@ sub wallpaper_pick {
 		return { value => $clean, kind => 'house', house => $house, tone => ($house->{'tone'} // ''), opacity => $opacity + 0 } if $house;
 	}
 	if ($clean eq 'shuffle') {
-		my @pool = ( @{ &wallpaper_house() }, @{ &wallpaper_landscapes() } );
+		my @pool = @{ &wallpaper_tone_pool(
+			[ @{ &wallpaper_house() }, @{ &wallpaper_landscapes() } ],
+			&theme_is_dark() ? 'dark' : 'light',
+		) };
 		if (scalar @pool) {
 			my $timeout = &wallpaper_timeout($device);
 			# Seed with the machine, not just the clock: two desks that shuffle on the
