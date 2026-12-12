@@ -407,10 +407,10 @@ $(document).on('click', '.coding_chat_earlier_button', function () {
 	codingChatEarlier($(this).closest('.coding_chat').attr('mount'));
 });
 
-// One step's reasoning: its own frame, folded away by default - the log reads
-// as the work, not the model's working - and a step with no reasoning draws
-// nothing. Opening the header scrolls the thinking inside the frame rather
-// than growing the whole log. The text is always set with .text(), never .html().
+// One step's reasoning: its own frame, open with the log - the thinking is part
+// of the work - and a step with no reasoning draws nothing. The frame scrolls
+// the thinking rather than growing the whole log, and its header folds it away.
+// The text is always set with .text(), never .html().
 function codingChatThoughtShow(mount, reasoning, container) {
 	var why = (typeof reasoning === 'string') ? $.trim(reasoning) : '';
 	if (!why) { return; }
@@ -420,9 +420,11 @@ function codingChatThoughtShow(mount, reasoning, container) {
 	var label = codingT('thinking');
 	var frame = $('<div class="coding_chat_thought_frame" style="margin:5px 0;border:1px solid var(--line);border-radius:7px;background:rgba(0,0,0,.025);padding:4px 8px;"></div>');
 	frame.append($('<div class="coding_chat_thought_head" style="display:flex;align-items:baseline;gap:6px;"></div>')
-		.append($('<span class="coding_chat_thought_toggle" role="button" tabindex="0" aria-expanded="false" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.6;"></span>')
-			.text('▸ ' + label).data('coding_label', label).attr('data-coding-label', label)));
-	frame.append($('<div class="coding_chat_thought" style="display:none;white-space:pre-wrap;overflow-wrap:break-word;font-size:12px;opacity:.8;max-height:260px;overflow:auto;margin:4px 0 0;"></div>').text(why));
+		.append($('<span class="coding_chat_thought_toggle" role="button" tabindex="0" aria-expanded="true" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.6;"></span>')
+			.text('▾ ' + label).data('coding_label', label).attr('data-coding-label', label)));
+	// open with the log: the reasoning is part of the work, and the frame's own
+	// scroll keeps it from crowding the step beside it
+	frame.append($('<div class="coding_chat_thought" style="white-space:pre-wrap;overflow-wrap:break-word;font-size:12px;opacity:.8;max-height:260px;overflow:auto;margin:4px 0 0;"></div>').text(why));
 	target.append(frame);
 	if (target === log && typeof codingChatTrim === 'function') { codingChatTrim(mount); }
 }
@@ -564,12 +566,12 @@ codingChatStepsShow = function (mount, steps) {
 			.text('▸ ' + summary).data('coding_label', summary).attr('data-coding-label', summary));
 		wrap.append(head);
 		wrap.append($('<div class="coding_chat_step_detail" style="display:none;text-align:left;white-space:pre-wrap;overflow-wrap:break-word;font-family:monospace;font-size:12px;max-height:260px;overflow:auto;background:rgba(0,0,0,.05);border-radius:5px;padding:4px 6px;margin:4px 0 0;"></div>'));
-		group.append(wrap);
-		log.append(group);
-		// the turn's thinking and any delegated card are their own frames beside
-		// the tool's, and the group keeps them together through a window trim
+		// The thinking that chose this tool comes first, then the tool, then any
+		// delegated card; the group keeps them together through a window trim.
 		codingChatThoughtShow(mount, s.reasoning, group);
+		group.append(wrap);
 		if (s.subagent && typeof s.subagent === 'object') { codingChatSubagentShow(mount, s.subagent, group); }
+		log.append(group);
 		// The foot of the frame, below everything it holds: how long this tool
 		// took. An older run kept no time, and draws no foot rather than a false 0s.
 		var ms = parseInt(s.ms, 10);
@@ -646,12 +648,12 @@ function codingChatNowText(line) {
 	return line.data('coding_now_text') || '';
 }
 
-// The partial model output of the turn in flight: its reasoning, folded behind
-// a closed toggle, above the raw partial answer in a monospace-ish block. The
-// thinking is deliberately hidden while it streams - the answer is what the
-// person is waiting to read - and opening the toggle is per turn. Either half may
-// be absent; with neither (or once the run has settled) the block comes away. It
-// sits at the very foot of the log, below the Thinking/Running line.
+// The partial model output of the turn in flight: its reasoning in a frame that
+// starts open - the thinking is part of the work - above the raw partial answer
+// in a monospace-ish block. Closing the toggle is per turn and remembered while
+// the turn streams. Either half may be absent; with neither (or once the run has
+// settled) the block comes away. It sits at the very foot of the log, below the
+// Thinking/Running line.
 function codingChatLive(mount, current) {
 	var log = codingChatPanel(mount).find('.coding_chat_log');
 	if (!log.length) { return; }
@@ -665,9 +667,9 @@ function codingChatLive(mount, current) {
 		var label = codingT('thinking');
 		var whyFrame = $('<div class="coding_chat_live_reasoning_frame" style="margin:0 0 4px;border:1px solid var(--line);border-radius:7px;background:rgba(0,0,0,.025);padding:4px 8px;"></div>');
 		whyFrame.append($('<div class="coding_chat_live_reasoning_head" style="display:flex;align-items:baseline;gap:6px;"></div>')
-			.append($('<span class="coding_chat_live_reasoning_toggle" role="button" tabindex="0" aria-expanded="false" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.6;display:block;"></span>')
-				.text('▸ ' + label).data('coding_label', label).attr('data-coding-label', label)));
-		whyFrame.append($('<div class="coding_chat_live_reasoning" style="display:none;white-space:pre-wrap;overflow-wrap:break-word;font-size:12px;opacity:.75;max-height:260px;overflow:auto;margin:4px 0 0;"></div>'));
+			.append($('<span class="coding_chat_live_reasoning_toggle" role="button" tabindex="0" aria-expanded="true" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.6;display:block;"></span>')
+				.text('▾ ' + label).data('coding_label', label).attr('data-coding-label', label)));
+		whyFrame.append($('<div class="coding_chat_live_reasoning" style="white-space:pre-wrap;overflow-wrap:break-word;font-size:12px;opacity:.75;max-height:260px;overflow:auto;margin:4px 0 0;"></div>'));
 		block.append(whyFrame);
 		block.append($('<div class="coding_chat_live_text" style="white-space:pre-wrap;overflow-wrap:break-word;font-family:monospace;font-size:12px;max-height:120px;overflow:auto;background:rgba(0,0,0,.05);border-radius:5px;padding:3px 6px;"></div>'));
 		log.append(block);
@@ -678,7 +680,10 @@ function codingChatLive(mount, current) {
 	var saidEl = block.find('.coding_chat_live_text').first();
 	if (whyEl.text() !== why) { whyEl.text(why); }
 	if (saidEl.text() !== said) { saidEl.text(said); }
-	var whyOpen = !!block.data('coding_live_reasoning_open');
+	// open until a person closes it: the thinking is part of the turn
+	var whyOpen = block.data('coding_live_reasoning_open');
+	if (whyOpen === undefined) { whyOpen = true; }
+	whyOpen = !!whyOpen;
 	whyFrameEl.css('display', why ? '' : 'none');
 	whyToggle.css('display', why ? 'block' : 'none');
 	whyEl.css('display', (why && whyOpen) ? '' : 'none');
@@ -694,7 +699,9 @@ function codingChatLive(mount, current) {
 
 $(document).on('click', '.coding_chat_live_reasoning_toggle', function () {
 	var block = $(this).closest('.coding_chat_live');
-	var open = !block.data('coding_live_reasoning_open');
+	var was = block.data('coding_live_reasoning_open');
+	if (was === undefined) { was = true; }
+	var open = !was;
 	block.data('coding_live_reasoning_open', open);
 	block.find('.coding_chat_live_reasoning').first().toggle(open);
 	$(this).attr('aria-expanded', open ? 'true' : 'false')

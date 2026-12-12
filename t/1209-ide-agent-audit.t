@@ -97,7 +97,7 @@ like($agent_js, qr/ollama: 'Ollama \(local\)'/,
 		'the panel copy is bounded separately from what the model received');
 }
 
-# ---- thinking is folded, the data is not -----------------------------------
+# ---- thinking is framed and open, the data is not ---------------------------
 like($panels, qr/function codingChatStepDetailText\b/, 'a step can show its whole answer');
 like($panels, qr/function codingChatStepToggle\b/, 'and opens from one line');
 like($panels, qr/coding_chat_step_detail/, 'the detail is a fold in the log');
@@ -109,9 +109,17 @@ like($panels, qr/function codingChatDuration\b/, 'a duration reads in one voice 
 like($panels, qr/JSON\.stringify\(copy, null, 2\)/,
 	'the action is shown as the model sent it, a write\'s whole content included');
 like($panels, qr/coding_chat_live_reasoning_toggle/, 'live thinking has its own toggle');
-like($panels, qr/coding_chat_live_reasoning" style="display:none/,
-	'and is closed by default while the answer streams');
-like($panels, qr/coding_live_reasoning_open/, 'opening it is remembered for that turn');
+like($panels, qr/coding_chat_live_reasoning" style="white-space:pre-wrap/,
+	'and opens with the turn while the answer streams');
+like($panels, qr/if \(whyOpen === undefined\) \{ whyOpen = true; \}/,
+	'the live frame starts open until a person closes it');
+like($panels, qr/coding_live_reasoning_open/, 'closing it is remembered for that turn');
+like($panels, qr/coding_chat_thought_toggle" role="button" tabindex="0" aria-expanded="true"/,
+	'a finished turn\'s thinking opens with the log');
+like($panels, qr/coding_chat_thought" style="white-space:pre-wrap/,
+	'and its body is the frame\'s scroll area');
+like($panels, qr/if \(was === undefined\) \{ was = true; \}/,
+	'a click folds it away, and the next one opens it again');
 like($panels, qr/coding_chat_thought_frame/, 'a finished turn\'s thinking is its own frame');
 like($panels, qr/coding_chat_live_reasoning_frame/, 'and live thinking is framed the same way');
 like($panels, qr/class="coding_chat_subagent_frame"[^>]*border:1px solid var\(--line\)/,
