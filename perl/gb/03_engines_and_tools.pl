@@ -424,7 +424,7 @@ our @coding_tools = (
 	{ name => 'help', example => '{"action":"help","app":"coding"}',
 		desc => 'an app\'s facts from scripts/agent_help.pl: its sources, routes, tables and the tests that claim them' },
 	{ name => 'semantic', example => '{"action":"semantic","query":"where the companion chooses his usual desktop spot"}',
-		desc => 'a first move for a change described in plain words ("add a Reset row to his right-click menu"): give it that sentence and it ranks source symbols by meaning, returning path:start-end to read. Use locate for a name you already have and grep for a literal' },
+		desc => 'a first move for a change described in plain words ("add a Reset row to his right-click menu"): give it that sentence and it ranks source symbols by meaning, then returns the best match\'s code, the tests that observe it, and a help lead (plus path:start-end for every match). Use locate for a name you already have and grep for a literal' },
 	{ name => 'write', example => '{"action":"write","path":"help.pl","content":"...the whole file..."}',
 		desc => 'write a whole file inside the repo, replacing it; give the complete new contents, not a diff' },
 	{ name => 'patch', example => '{"action":"patch","path":"help.pl","old":"the exact text","new":"its replacement"}',

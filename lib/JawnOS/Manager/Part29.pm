@@ -2965,6 +2965,26 @@ our $coding_tool_run = sub {
 	return ($buf, $ok, $timed_out);
 };
 
+# Compile a Perl file the tree was just told to write. perl -c runs the file's
+# BEGIN blocks, so this is safe only after the write (against the tree that is
+# about to be tested), never against a proposal. Returns the first error line,
+# capped, or '' when it compiles. Only .pm/.pl/.t are compiled here; the other
+# extensions are the verifier's job. The compile runs with the repo as its cwd
+# so `-Ilib` names the tree's own library.
+our $coding_compile_check = sub {
+	my ($abs) = @_;
+	return '' unless defined $abs && length $abs;
+	return '' unless $abs =~ /\.(?:pm|pl|t)$/;
+	my $repo = coding_repo();
+	my ($out, $ok) = $coding_tool_run->([ $^X, '-Ilib', '-c', $abs ], 30, $repo);
+	return '' if $ok;
+	$out = '' unless defined $out;
+	my ($line) = grep { /\S/ } split /\n/, $out;
+	$line = 'perl -c failed' unless defined $line;
+	$line =~ s/^\s+|\s+$//g;
+	return substr($line, 0, 300);
+};
+
 # Cap what a tool hands back to the model: a bounded number of lines and bytes,
 # with a marker so the agent knows the answer was cut. An empty answer is left
 # empty for the caller to name (no matches / no output), not padded here.
@@ -3189,12 +3209,66 @@ sub coding_execute($c, $action, $touched) {
 				$row->{'score'} // 0, $row->{'path'} // '', $row->{'start'} // '',
 				$row->{'end'} // '', $row->{'kind'} // '', $row->{'name'} // '');
 		}
+		# The first match carries the code it points at, the tests that observe it
+		# and a help lead, so a plain-words first move does not need a follow-up
+		# read, tests_for and locate. Any unavailable piece is simply omitted.
+		my $top = $rows->[0];
+		if (ref $top eq 'HASH') {
+			my $top_path = $top->{'path'} // '';
+			my $abs = length $top_path ? coding_path($top_path) : undef;
+			if ($abs && -f $abs) {
+				my $text = &subs::coding_text_chars(eval { read_file($abs) } // '');
+				$text =~ s/\x00//g;
+				my $start = $top->{'start'};
+				my $end   = $top->{'end'};
+				my $limit = ( defined $start && defined $end
+					&& $start =~ /^\d+$/ && $end =~ /^\d+$/ )
+					? ($end - $start + 1) : undef;
+				my $code = &subs::coding_read_range($text, $start, $limit);
+				if (length $code && $code ne 'no such range') {
+					if (length $code > 2000) {
+						$code = substr($code, 0, 2000) . "\n... [trimmed]";
+					}
+					$out .= "\nbest match (" . $top_path . "):\n" . $code . "\n";
+				}
+			}
+			my $repo = coding_repo();
+			# The helper answers a row per test; keep five distinct t paths.
+			if (length $top_path && -f "$repo/scripts/tests_for.pl") {
+				my ($tout) = $coding_tool_run->(
+					[ $^X, "$repo/scripts/tests_for.pl", $top_path ], 30, $repo);
+				my (%seen_t, @tests);
+				for my $word ( split /\s+/, ($tout // '') ) {
+					next unless $word =~ m{^(t/[\w./-]+\.t)$};
+					next if $seen_t{$1}++;
+					push @tests, $1;
+					last if @tests >= 5;
+				}
+				$out .= "tests that observe it:\n" . join("\n", @tests) . "\n" if @tests;
+			}
+			# where.pl names the help topic a file is covered by, when one is.
+			if (length $top_path && -f "$repo/scripts/where.pl") {
+				my ($wout) = $coding_tool_run->(
+					[ $^X, "$repo/scripts/where.pl", $top_path ], 30, $repo);
+				my $lead;
+				for my $line ( split /\n/, ($wout // '') ) {
+					next unless length $line && $line =~ /help::/;
+					$lead = $line;
+					last;
+				}
+				if (defined $lead) {
+					$lead = substr($lead, 0, 300);
+					$out .= "help lead: " . $lead . "\n";
+				}
+			}
+		}
 		return $coding_tool_cap->($out);
 	}
 	if ($a eq 'patch') {
 		my $abs = coding_path($action->{'path'});
 		return 'refused: that path is outside the repo or not allowed' unless $abs;
 		return 'no such file' unless -f $abs;
+		my $rel = coding_rel($action->{'path'});
 		my $text = &subs::coding_text_chars(eval { read_file($abs) } // '');
 		$text =~ s/\x00//g;
 		my ($patched, $at, $count, $why) = &subs::coding_patch_text(
@@ -3202,31 +3276,51 @@ sub coding_execute($c, $action, $touched) {
 		return $why if defined $why;
 		my $write_error = &subs::coding_write_file($abs, $patched);
 		return $write_error if length $write_error;
-		$touched->{ coding_rel($action->{'path'}) } = 1 if $touched;
-		# The same verifier as write: a patch that breaks the file is named now,
-		# not at the commit that refuses it.
-		my $problem = &subs::coding_verify_text(coding_rel($action->{'path'}), $patched);
+		$touched->{ $rel } = 1 if $touched;
+		# The verifier and the compile run after the write, against the tree that
+		# would be tested. A file that fails is put back: a broken tree is worse
+		# than the change not being made.
+		my $problem = &subs::coding_verify_text($rel, $patched);
+		$problem = $coding_compile_check->($abs) unless length $problem;
+		if (length $problem) {
+			&subs::coding_write_file($abs, $text);
+			delete $touched->{$rel} if $touched;
+			return "refused: the patch breaks $rel: $problem; the file was restored to its previous content.";
+		}
 		return 'patched ' . ($action->{'path'} // '') . " at line $at"
-			. ($action->{'all'} ? " ($count matches)" : '')
-			. ($problem ? ' - IT DOES NOT PASS THE VERIFIER: ' . $problem . '; correct it with another patch' : '');
+			. ($action->{'all'} ? " ($count matches)" : '');
 	}
 	if ($a eq 'write') {
 		my $abs = coding_path($action->{'path'});
 		return 'refused: that path is outside the repo or not allowed' unless $abs;
+		my $rel = coding_rel($action->{'path'});
 		my $content = $action->{'content'};
 		$content = '' unless defined $content;
+		my $existed = -f $abs ? 1 : 0;
+		my $previous = $existed ? &subs::coding_text_chars(eval { read_file($abs) } // '') : undef;
+		$previous =~ s/\x00//g if defined $previous;
 		require File::Basename;
 		my $dir = File::Basename::dirname($abs);
 		if (!-d $dir) { require File::Path; File::Path::make_path($dir); }
 		my $why = &subs::coding_write_file($abs, $content);
 		return $why if length $why;
-		$touched->{ coding_rel($action->{'path'}) } = 1 if $touched;
-		# tell the agent at once when what it just wrote cannot parse, so it can
-		# correct the file before it tries to commit (the commit action refuses a
-		# change that does not verify)
-		my $problem = &subs::coding_verify_text(coding_rel($action->{'path'}), $content);
-		return 'wrote ' . length($content) . ' bytes to ' . ($action->{'path'} // '')
-			. ($problem ? ' - IT DOES NOT PASS THE VERIFIER: ' . $problem . '; write the file whole and correct it' : '');
+		$touched->{ $rel } = 1 if $touched;
+		# tell the agent at once when what it just wrote cannot parse or compile,
+		# and put the tree back: a broken file must not survive a failed write.
+		my $problem = &subs::coding_verify_text($rel, $content);
+		$problem = $coding_compile_check->($abs) unless length $problem;
+		if (length $problem) {
+			if ($existed) {
+				&subs::coding_write_file($abs, $previous);
+			}
+			else {
+				unlink $abs;
+			}
+			delete $touched->{$rel} if $touched;
+			return 'refused: writing ' . $rel . ' breaks it: ' . $problem
+				. ($existed ? '; the file was restored to its previous content.' : '; the file was removed.');
+		}
+		return 'wrote ' . length($content) . ' bytes to ' . ($action->{'path'} // '');
 	}
 	if ($a eq 'run') {
 		my $cmd = $action->{'command'} // '';

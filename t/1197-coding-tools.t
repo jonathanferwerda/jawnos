@@ -199,9 +199,36 @@ subtest 'locate and help call the repo scripts' => sub {
 		'help refuses a non-app name');
 };
 
-# --- semantic ranks the code index -------------------------------------------
-subtest 'semantic ranks the code index' => sub {
+# --- semantic ranks the code index and bundles the best match ---------------
+# The ranked list is only the start: the first match now carries its code, the
+# tests that observe it and a help lead, so a plain-words first move does not
+# need a follow-up read, tests_for and locate.
+subtest 'semantic ranks the code index and bundles context' => sub {
 	local *subs::code_index_enabled = sub { 1 };
+
+	my $tmp = tempdir(CLEANUP => 1);
+	my $repo = "$tmp/repo";
+	make_path("$repo/lib/JawnOS/Domain", "$repo/scripts");
+	# A source file whose match at lines 382-421 holds a marker, so the best
+	# match's code is distinct from the one-line rank and proves the bundle read
+	# the file. Filler above places the sub where the stub match points.
+	my $source = join('', map { "# filler $_\n" } 1 .. 381)
+		. "sub coding_run_enqueue {\n\treturn 'QUEUED_CODE_MARKER';\n}\n"
+		. join('', map { "# tail $_\n" } 1 .. 60);
+	write_file("$repo/lib/JawnOS/Domain/Coding.pm", $source);
+	# tests_for names six distinct t paths; the bundle keeps the first five.
+	write_file("$repo/scripts/tests_for.pl",
+		'print "changed: 1\n  lib/JawnOS/Domain/Coding.pm '
+		. 't/901-obs.t t/902-obs.t t/903-obs.t t/904-obs.t t/905-obs.t t/906-obs.t\n";');
+	# where.pl prints a plain line then the help-topic line; the bundle takes the
+	# first line that names a help topic.
+	write_file("$repo/scripts/where.pl",
+		'print "lib/JawnOS/Domain/Coding.pm\t(no help topic names this file)\n";'
+		. 'print "help::coding\tperl/help/topics_coding.pl:5\n";');
+
+	no warnings 'redefine';
+	local *subs::coding_repo = sub { $repo };
+	local *Manager::coding_repo = sub { $repo };
 	local *subs::code_index_query = sub {
 		my ($q, $o) = @_;
 		return { ok => 1, model => 'granite-embedding:278m',
@@ -213,11 +240,67 @@ subtest 'semantic ranks the code index' => sub {
 	like($got, qr/granite/, 'the answer names the model');
 	like($got, qr/lib\/JawnOS\/Domain\/Coding\.pm:382-421/, 'and returns the hunk it matched');
 	like($got, qr/coding_run_enqueue/, 'with the symbol name');
+	like($got, qr/best match \(lib\/JawnOS\/Domain\/Coding\.pm\):/, 'the best match names the file');
+	like($got, qr/QUEUED_CODE_MARKER/, 'the best match carries its code');
+	like($got, qr/tests that observe it:.*t\/901-obs\.t/s, 'the tests that observe it are listed');
+	like($got, qr/t\/905-obs\.t/, 'up to five of them');
+	unlike($got, qr/t\/906-obs\.t/, 'and no more than five');
+	like($got, qr/help lead: help::coding/, 'the help lead names the topic');
+
 	like(act({ action => 'semantic' }), qr/^refused:/, 'semantic needs a query');
 	local *subs::code_index_query = sub { return { ok => 0, error => 'the code index is not built' } };
 	like(act({ action => 'semantic', query => 'x' }), qr/unavailable/, 'a missing index is a plain answer');
 	local *subs::code_index_enabled = sub { 0 };
 	like(act({ action => 'semantic', query => 'x' }), qr/not enabled/, 'the tool is refused when it is off');
+};
+
+# --- a write or patch that fails its checks is rolled back -------------------
+# The A/B run left a damaged file behind because the verifier only named the
+# breakage. A failed check now restores the previous content (or removes a file
+# that was not there) and says so, so a broken tree never survives the write.
+subtest 'a write or patch that fails its checks is rolled back' => sub {
+	my $tmp = tempdir(CLEANUP => 1);
+	my $repo = "$tmp/repo";
+	make_path("$repo/lib");
+
+	no warnings 'redefine';
+	local *subs::coding_repo = sub { $repo };
+	local *Manager::coding_repo = sub { $repo };
+
+	# A verifier failure on a patch restores the file it was told to change.
+	my $original = "package Thing;\nour \$v = 1;\n1;\n";
+	write_file("$repo/lib/Thing.pm", $original);
+	local *subs::coding_verify_text = sub { 'BROKEN_VERIFY' };
+	my $bad = act({ action => 'patch', path => 'lib/Thing.pm',
+		old => 'our $v = 1;', new => 'our $v = 2;' });
+	like($bad, qr/^refused:.*restored/,
+		'a patch that fails the verifier is refused and restored');
+	is(read_file("$repo/lib/Thing.pm"), $original,
+		'and the file bytes are unchanged');
+
+	# The same patch with a passing verifier stays (and compiles).
+	local *subs::coding_verify_text = sub { '' };
+	my $ok = act({ action => 'patch', path => 'lib/Thing.pm',
+		old => 'our $v = 1;', new => 'our $v = 2;' });
+	like($ok, qr/^patched /, 'a patch that passes is applied');
+	like(read_file("$repo/lib/Thing.pm"), qr/our \$v = 2;/,
+		'and the change is on disk');
+
+	# A Perl file that does not compile is removed when it did not exist before.
+	my $wbad = act({ action => 'write', path => 'lib/Broken.pm',
+		content => "package Broken;\nsub {\n" });
+	like($wbad, qr/^refused: writing lib\/Broken\.pm breaks it:.*removed/,
+		'a Perl file that does not compile is refused and removed');
+	ok(!-f "$repo/lib/Broken.pm", 'and it is gone from the tree');
+
+	# Writing over a file with a compile error restores its previous content.
+	write_file("$repo/lib/Good.pm", "package Good;\n1;\n");
+	my $wrestore = act({ action => 'write', path => 'lib/Good.pm',
+		content => "package Good;\nsub {\n" });
+	like($wrestore, qr/^refused: writing lib\/Good\.pm breaks it:.*restored/,
+		'overwriting with a broken file is refused and restored');
+	is(read_file("$repo/lib/Good.pm"), "package Good;\n1;\n",
+		'and the previous content is back');
 };
 
 # --- the prompt names the definition of done --------------------------------
