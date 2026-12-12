@@ -200,10 +200,14 @@ $(document).on('click', '.pen_send_coding', function () {
 	var sense = btn.attr('data-sense') || 'sense';
 	var uuid = win.find('.chatbot_configure.selected').attr('uuid') || '';
 	var source = '';
-	try {
-		var ide = JSON.parse(sessionStorage.getItem('ide_agent_selected') || 'null');
-		if (ide && ide.name) { source = ide.name; }
-	} catch (e) {}
+	var srcSel = mailQuery(this, '.chatbot_configure.selected select[setting="pen_coding_source"]');
+	if (srcSel.length) { source = srcSel.val() || ''; }
+	if (!source) {
+		try {
+			var ide = JSON.parse(sessionStorage.getItem('ide_agent_selected') || 'null');
+			if (ide && ide.name) { source = ide.name; }
+		} catch (e) {}
+	}
 	var task = 'From a Pen room conversation' + (topic ? ' about "' + topic + '"' : '') + ': the ' + sense + ' answered:\n\n' + text + '\n\nMake the change this describes. Follow the repo rules, check it compiles, and land it the usual way.';
 	task = task.slice(0, 4000);
 	btn.prop('disabled', true);

@@ -144,6 +144,9 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       Coding agent's own run queue (`POST /manager/coding/heal`); the room
       never writes itself. A **Watch this run** link opens that thread in the
       IDE's agent surface (the rail shows it on every device).
+      The room's Coding thread source picker (`pen_coding_source`) names the
+      IDE thread to copy from; Automatic follows the IDE thread last selected,
+      else the newest.
 - [x] Per-room `pen_consult`: when on, a character may ask an enabled,
       available sense by replying with one JSON action (`coding`/`semantic`/
       `code`); the runner appends the observation and re-asks, at most twice a

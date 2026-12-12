@@ -635,6 +635,53 @@ sub pen_room_senses {
 	return \@out;
 }
 
+# The IDE threads a Pen handoff can copy its settings from. Built from the
+# synced per-conversation settings (so a thread whose run lives on the dev box
+# is still listed on this machine), newest first by the IDE's timestamped name.
+# A registry row supplies a human title when this machine has one.
+sub pen_coding_threads {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my %title;
+	my $registry = eval { &subs::agent_store_registry() } || [];
+	foreach my $row ( @{$registry} ) {
+		next unless ref $row eq 'HASH' && ($row->{'kind'} // '') eq 'coding';
+		my $name = $row->{'name'} // '';
+		next unless length $name && length($row->{'title'} // '');
+		$title{$name} = $row->{'title'};
+	}
+	my $rows = eval {
+		&subs::db_query(q{select setting from settings where app = ? and setting like ?},
+			'__president', 'coding_model_ide_agent_%')->hashes;
+	} || [];
+	my @ranked;
+	foreach my $row ( @{$rows} ) {
+		next unless ref $row eq 'HASH';
+		my ($ms) = ($row->{'setting'} // '') =~ /^coding_model_ide_agent_(\d+)$/;
+		push @ranked, [ $ms + 0, 'ide_agent_' . $ms ] if defined $ms && length $ms;
+	}
+	@ranked = sort { $b->[0] <=> $a->[0] } @ranked;
+	my @out;
+	my %seen;
+	foreach my $pair ( @ranked ) {
+		my $name = $pair->[1];
+		next if $seen{$name}++;
+		my $cfg = eval { &subs::coding_conversation_config($name) } || {};
+		my $model = $cfg->{'model'} // '';
+		$model =~ s{^.*/}{};
+		my $level = ($cfg->{'thinking'} // '') eq 'on' ? ($cfg->{'thinking_level'} // '') : '';
+		push @out, {
+			name => $name,
+			title => ($title{$name} || $name),
+			model => $model,
+			level => $level,
+			host => ($cfg->{'host'} // ''),
+		};
+		last if @out >= 12;
+	}
+	return \@out;
+}
+
 # One read-only sense answer. A missing model or index is a plain answer, never
 # a failed turn.
 sub pen_room_sense_answer {
@@ -771,7 +818,7 @@ sub pen_extract_consult_action {
 #       current name; field 'name' renames it ('' removes it)
 #   {scope:'custom_tick', name, on}
 #   {scope:'delete_conversation'}
-my %PEN_ROOM_CONVERSATION_FIELDS = map { $_ => 1 } qw(chatbot_conversation_name chatbot_model chatbot_system_message chatbot_topic pen_max_turns pen_media_max pen_rounds pen_chair pen_schedule pen_identity pen_senses pen_consult);
+my %PEN_ROOM_CONVERSATION_FIELDS = map { $_ => 1 } qw(chatbot_conversation_name chatbot_model chatbot_system_message chatbot_topic pen_max_turns pen_media_max pen_rounds pen_chair pen_schedule pen_identity pen_senses pen_consult pen_coding_source);
 my %PEN_ROOM_CHARACTER_FIELDS = map { $_ => 1 } qw(model system_message vision media);
 
 sub pen_room_apply_ops {

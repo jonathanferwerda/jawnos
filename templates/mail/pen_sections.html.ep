@@ -8,6 +8,7 @@
 <% no warnings 'uninitialized'; %>
 % my $conversations = eval { return decode_json $settings->{'chatbot_conversations'} } || {};
 % my $sense_available = { map { $_->{'key'} => $_->{'available'} } @{ &subs::pen_room_senses({}, {}) } };
+% my @coding_threads = @{ &subs::pen_coding_threads() };
 % my $new_uuid = &subs::random_string_creator(35);
 % unshift @{$chatbot_models}, {};
 % $conversations->{$new_uuid} = { uuid => $new_uuid, model => $settings->{'chatbot_model'}, system_message => $settings->{'chatbot_system_message'}, server_time => &subs::rightNow() };
@@ -109,6 +110,15 @@
 				</select>
 			</label><br>
 			<%= &subs::ui('When on, a character may ask an enabled, available sense on its own; it still answers in its own voice.') %><br>
+			<label><%= &subs::ui('Coding thread source') %>
+				<select class="pen_settings" setting="pen_coding_source">
+					<option value="" <% if (!length($con->{'pen_coding_source'} // '')) { %>selected<% } %>><%= &subs::ui('Automatic - the IDE thread you last selected, else the newest') %></option>
+					<% foreach my $thread ( @coding_threads ) { %>
+					<option value="<%= $thread->{'name'} %>" <% if (($con->{'pen_coding_source'} // '') eq $thread->{'name'}) { %>selected<% } %>><%= $thread->{'title'} %><% if (length $thread->{'model'}) { %> — <%= $thread->{'model'} %><% } %><% if (length $thread->{'level'}) { %> · <%= $thread->{'level'} %><% } %></option>
+					<% } %>
+				</select>
+			</label><br>
+			<%= &subs::ui('The IDE thread whose model, thinking and host the Send to Coding agent handoff copies.') %><br>
 			<%= &subs::ui('Tick who is in this room. An unticked room is solo Pen. Call them with @Name, or @all. The header row selects for the whole table: the room-model picker applies to every character, and the Image/Audio/Video/See boxes set that column for everyone.') %><br>
 			<table class="pen_cast_table">
 				<colgroup><col class="pen_cast_c_in"><col class="pen_cast_c_name"><col class="pen_cast_c_model"><col class="pen_cast_c_kind"><col class="pen_cast_c_kind"><col class="pen_cast_c_kind"><col class="pen_cast_c_kind"></colgroup>

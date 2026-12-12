@@ -23,7 +23,7 @@ use JawnOSTest;
 require JawnOS::Domain::Loader;
 
 subs::preload($_) for qw(
-	pen_message pen_room_senses pen_room_sense_answer pen_room_sense_mentions
+	pen_message pen_room_senses pen_coding_threads pen_room_sense_answer pen_room_sense_mentions
 	pen_room_schedule pen_room_run pen_room_participants pen_room_media_kinds pen_room_apply_ops
 	random_string_creator rightNow manager_file_maker html_text
 	db_query db_insert db_update database_grabber setting_grabber setting_setter suds_grabber
@@ -67,6 +67,38 @@ my $SENSES = [
 
 	my $none = subs::pen_room_senses({ pen_senses => '' }, { available => $avail });
 	is(scalar(grep { $_->{'enabled'} } @$none), 0, 'an empty pen_senses list turns every sense off');
+}
+
+# ---------------------------------------------------------------- the source op
+{
+	my $convs = { 'room-x' => { chatbot_model => 'room-model', participants => [] } };
+	subs::pen_room_apply_ops($convs, 'room-x', [
+		{ scope => 'conversation', field => 'pen_coding_source', value => 'ide_agent_123' },
+	]);
+	is($convs->{'room-x'}{'pen_coding_source'}, 'ide_agent_123',
+		'a coding thread source op lands');
+}
+
+# ---------------------------------------------------------------- the source list
+{
+	local *subs::db_query = sub {
+		return FakeRows->new([
+			{ setting => 'coding_model_ide_agent_2' },
+			{ setting => 'coding_model_ide_agent_10' },
+		]);
+	};
+	local *subs::agent_store_registry = sub {
+		return [ { kind => 'coding', name => 'ide_agent_10', title => 'Newer thread' } ];
+	};
+	local *subs::coding_conversation_config = sub {
+		return { model => '@Table/deepseek-v4.1-flash:cloud', thinking => 'on', thinking_level => 'high', host => 'dev' };
+	};
+	my $threads = subs::pen_coding_threads();
+	is(scalar @{$threads}, 2, 'two IDE threads are listed');
+	is($threads->[0]{'name'}, 'ide_agent_10', 'newest first');
+	is($threads->[0]{'title'}, 'Newer thread', 'with the registry title');
+	is($threads->[0]{'model'}, 'deepseek-v4.1-flash:cloud', 'and the short model');
+	is($threads->[0]{'level'}, 'high', 'and the thinking level');
 }
 
 # ---------------------------------------------------------------- scheduling
@@ -309,6 +341,7 @@ my $SENSES = [
 	like($sections, qr/pen_room_senses/, 'and asks which senses are available');
 	like($sections, qr/'Senses'/, 'under a Senses label');
 	like($sections, qr/sense => \$_->\{'key'\}/, 'the roster data carries the enabled senses for @ autocomplete');
+	like($sections, qr/setting="pen_coding_source"/, 'the sidebar has a coding thread source picker');
 
 	like(read_file("$root/templates/apps/pen.html.ep"), qr/pen_senses/, 'the room bar names the enabled senses');
 
@@ -322,6 +355,7 @@ my $SENSES = [
 	like($js, qr/ideAgentSelect\(conv, host\)/, 'selecting the new thread in the IDE');
 	like($js, qr/sessionStorage.setItem\('ide_agent_selected'/, 'remembering the IDE thread for the boot');
 	like($js, qr/source: source/, 'naming the IDE thread as the handoff settings source');
+	like($js, qr/select\[setting="pen_coding_source"\]/, 'pen.js reads the room picker before the IDE fallback');
 	like(read_file("$root/lib/JawnOS/Controller/manager_misc11.pm"), qr/host => \$host/,
 		'the heal route returns the host the run was queued on');
 	like(read_file("$root/lib/JawnOS/Controller/manager_misc11.pm"), qr/coding_conversation_config_set\(\$conversation,/,
