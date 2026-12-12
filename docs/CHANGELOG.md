@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5413 - qa: bench the shipped CodeIndex path with long-task gold
 - v0.1.5412 - code index: split the prompt switch, gate and shape the hint, cap chunks
 - v0.1.5411 - Pen rooms: anonymous or principal identity, with a room bar and composer hint
 - v0.1.5410 - music: resume the video engine after a sleep; keep a rebuilding film's subtitles at the playhead
