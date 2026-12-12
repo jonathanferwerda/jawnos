@@ -383,6 +383,11 @@ $(document).on('click', '.padlock_biometric, #locked_biometric', function () {
 // The computer's own reader, for an in-app padlock as well as the lock screen.
 // The Gate's locked page has its own copy; this one lives with the partial so
 // the music, folders and gallery padlocks get the same way in.
+function jawnLocalFingerprintRetryText(n, total) {
+	var text = 'Fingerprint not accepted. Try again ({0} of {1})...';
+	if (typeof jawnosT === 'function') { return jawnosT(text, n, total); }
+	return text.replace('{0}', n).replace('{1}', total);
+}
 $(document).on('click', '.padlock_fingerprint', function () {
 	var button = $(this);
 	if (window.jawnos_local_fingerprint === 0) { return; }
@@ -413,27 +418,44 @@ $(document).on('click', '.padlock_fingerprint', function () {
 			: (e === 'no device') ? t('That screen is not known to the house.')
 			: t('Fingerprint not accepted.'));
 	};
-	var poll = function (token, tries) {
+	// The reader is ready for another finger straight away. Five more reads in a
+	// row save a press between them; after the sixth refusal the button comes
+	// back, so a later press starts another five. Nothing here locks the house.
+	var max_retries = 5;
+	var poll = function (token, tries, attempt) {
 		tries = tries || 0;
 		$.ajax({ url: '/manager/security/fingerprint_unlock_status', type: 'GET', data: { token: token, browser_tab_id: jawnosMediaTab(), device_uuid: jawnDeviceUuid() }, cache: false })
 			.then(function (res) {
 				if (res && res.pending) {
-					if (tries > 30) { finish({ ok: 0, error: 'timeout' }); return; }
-					setTimeout(function () { poll(token, tries + 1); }, 700);
+					if (tries > 30) { retryOrFinish({ ok: 0, error: 'timeout' }, attempt); return; }
+					setTimeout(function () { poll(token, tries + 1, attempt); }, 700);
 					return;
 				}
-				finish(res);
+				retryOrFinish(res, attempt);
 			})
-			.catch(function () { finish({ ok: 0, error: 'unavailable' }); });
+			.catch(function () { retryOrFinish({ ok: 0, error: 'unavailable' }, attempt); });
+	};
+	var retryOrFinish = function (res, attempt) {
+		if (res && res.ok) { finish(res); return; }
+		var e = (res && res.error) || '';
+		if ((e === 'not accepted' || e === 'timeout') && attempt <= max_retries) {
+			setTimeout(function () { start(attempt + 1); }, 250);
+			return;
+		}
+		finish(res);
+	};
+	var start = function (attempt) {
+		if (attempt > 1) { say(jawnLocalFingerprintRetryText(attempt - 1, max_retries)); }
+		else { say(t('Touch the fingerprint reader now...')); }
+		$.ajax({ url: '/manager/security/fingerprint_unlock', type: 'POST', data: { mode: mode, browser_tab_id: jawnosMediaTab(), device_uuid: jawnDeviceUuid() }, cache: false })
+			.then(function (res) {
+				if (res && res.pending && res.token) { poll(res.token, 0, attempt); return; }
+				retryOrFinish(res, attempt);
+			})
+			.catch(function () { retryOrFinish({ ok: 0, error: 'unavailable' }, attempt); });
 	};
 	button.prop('disabled', true);
 	if (typeof jawnPadlockArtLocked === 'function') { jawnPadlockArtLocked(false, button); }
-	say(t('Touch the fingerprint reader now...'));
-	$.ajax({ url: '/manager/security/fingerprint_unlock', type: 'POST', data: { mode: mode, browser_tab_id: jawnosMediaTab(), device_uuid: jawnDeviceUuid() }, cache: false })
-		.then(function (res) {
-			if (res && res.pending && res.token) { poll(res.token, 0); return; }
-			finish(res);
-		})
-		.catch(function () { finish({ ok: 0, error: 'unavailable' }); });
+	start(1);
 });
 

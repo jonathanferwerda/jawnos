@@ -446,6 +446,8 @@ like(read_file("$root/public/js/manager/security.js"), qr/#padlock_key_show[\s\S
 	'and the button opens the key page');
 like($key_script, qr/Nothing is locked here\. Unlock the whole house/,
 	'the key page offers the house open when its own state is open');
+like(read_file("$root/public/js/manager/manager/11_lock_session.js"), qr/max_retries = 5/,
+	'the Go approval retries the local reader five more times');
 
 diag("split scripts found: $splits; core entries: " . scalar(@core)
 	. "; lazy apps: " . scalar(keys %apps));

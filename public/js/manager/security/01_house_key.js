@@ -320,18 +320,32 @@
 	function localReader() {
 		var d = $.Deferred();
 		var tab = (typeof jawnosMediaTab === 'function' ? jawnosMediaTab() : '');
-		$.post('/manager/security/fingerprint_unlock', { mode: 'security', browser_tab_id: tab }, function (r) {
-			if (!r || !r.pending || !r.token) { d.reject(r || { error: 'no reader' }); return; }
-			var tries = 0;
-			(function poll() {
-				if (tries++ > 18) { d.reject({ error: 'timeout' }); return; }
-				$.get('/manager/security/fingerprint_unlock_status', { token: r.token, browser_tab_id: tab }, function (s) {
-					if (s && s.pending) { setTimeout(poll, 1200); return; }
-					if (s && s.ok && s.unlock) { d.resolve(String(s.unlock)); return; }
-					d.reject(s || { error: 'not accepted' });
-				}, 'json').fail(function () { d.reject({ error: 'reader error' }); });
-			})();
-		}, 'json').fail(function () { d.reject({ error: 'no reader' }); });
+		// A refusal re-arms the reader for five more reads in a row; the sixth
+		// refusal rejects, and the person can press again. No lockout.
+		var max_retries = 5;
+		function retryOrFinish(s, attempt) {
+			if (s && s.ok && s.unlock) { d.resolve(String(s.unlock)); return; }
+			var e = (s && s.error) || '';
+			if ((e === 'not accepted' || e === 'timeout') && attempt <= max_retries) {
+				setTimeout(function () { once(attempt + 1); }, 250);
+				return;
+			}
+			d.reject(s || { error: 'not accepted' });
+		}
+		function once(attempt) {
+			$.post('/manager/security/fingerprint_unlock', { mode: 'security', browser_tab_id: tab }, function (r) {
+				if (!r || !r.pending || !r.token) { d.reject(r || { error: 'no reader' }); return; }
+				var tries = 0;
+				(function poll() {
+					if (tries++ > 18) { retryOrFinish({ error: 'timeout' }, attempt); return; }
+					$.get('/manager/security/fingerprint_unlock_status', { token: r.token, browser_tab_id: tab }, function (s) {
+						if (s && s.pending) { setTimeout(poll, 1200); return; }
+						retryOrFinish(s || { error: 'not accepted' }, attempt);
+					}, 'json').fail(function () { retryOrFinish({ error: 'reader error' }, attempt); });
+				})();
+			}, 'json').fail(function () { d.reject({ error: 'no reader' }); });
+		}
+		once(1);
 		return d.promise();
 	}
 

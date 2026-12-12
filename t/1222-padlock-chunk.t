@@ -66,6 +66,16 @@ like($universal_06, qr/function jawnPadlockSignOpen\(/,
 	'the pairing-key sign-open stays universal');
 unlike($universal_06, qr/function jawnPadlockKeyCheck\(/,
 	'the biometric part does not carry the manager poll');
+like($universal_06, qr/function jawnLocalFingerprintRetryText\(/,
+	'the local reader has its retry line');
+like($universal_06, qr/max_retries = 5/,
+	'five more reads follow a refusal');
+like($universal_06, qr/attempt <= max_retries/,
+	'and a refused print re-arms the reader');
+like($locked, qr/max_retries = 5/,
+	'the locked screen reads again five times');
+like($locked, qr/Fingerprint not accepted\. Try again/,
+	'and says to try again');
 
 # The homepage's own download handler moved with its page, not into the chunk.
 like($homepage, qr/\$\(document\)\.on\('click', '#download_program'/,

@@ -20,6 +20,10 @@ my $rd = read_file("$root/public/js/manager/configure/02_remote_devices.js");
 # it: the server's refusal was shown as a message and the revoke never ran.
 like($house, qr{var guarded = /\^\\/manager\\/security\\//},
 	'every Security action is replayed after the fingerprint');
+like($house, qr/max_retries = 5/,
+	'the local reader asks for five more reads after a refusal');
+like($house, qr/function retryOrFinish\(/,
+	'and re-arms instead of locking the person out');
 unlike($house, qr{var guarded = /[^\n]*lockdown_unlock},
 	'the incomplete allowlist is gone');
 

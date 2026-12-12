@@ -266,26 +266,40 @@ function jawnosGoPrompt(r, uuid, manager) {
 			})
 			.fail(function () { failed(); });
 	}
-	function startFingerprint() {
+	// A refused print re-arms the reader for five more reads in a row; the sixth
+	// refusal returns the screen to its buttons. No lockout.
+	var max_retries = 5;
+	function fpRetryText(n, total) {
+		return (typeof jawnosT === 'function')
+			? jawnosT('Fingerprint not accepted. Try again ({0} of {1})...', n, total)
+			: 'Fingerprint not accepted. Try again (' + n + ' of ' + total + ')...';
+	}
+	function startFingerprint(attempt) {
+		attempt = attempt || 1;
 		disable([askBtn]);
-		wait(t('Touch the fingerprint reader now...'));
+		wait(attempt > 1 ? fpRetryText(attempt - 1, max_retries) : t('Touch the fingerprint reader now...'));
 		$.ajax({ url: '/manager/security/fingerprint_unlock', type: 'POST', data: { purpose: 'go', request_id: r.request_id, timestamp: Date.now() }, dataType: 'json', cache: false })
 			.done(function (res) {
-				if (res && res.pending && res.token) { pollPrint(res.token, 0); return; }
+				if (res && res.pending && res.token) { pollPrint(res.token, 0, attempt); return; }
 				failed();
 			})
 			.fail(function () { failed(); });
 	}
-	function pollPrint(token, tries) {
+	function pollPrint(token, tries, attempt) {
 		$.ajax({ url: '/manager/security/fingerprint_unlock_status', type: 'GET', data: { token: token, timestamp: Date.now() }, dataType: 'json', cache: false })
 			.done(function (res) {
 				if (done) { return; }
 				if (res && res.pending) {
 					if (tries > 30) { wait(t('The reader timed out.')); enable(true); return; }
-					setTimeout(function () { pollPrint(token, tries + 1); }, 700);
+					setTimeout(function () { pollPrint(token, tries + 1, attempt); }, 700);
 					return;
 				}
 				if (res && res.ok) { wait(t('Approved. Opening...')); poll(); return; }
+				var e = (res && res.error) || '';
+				if ((e === 'not accepted' || e === 'timeout') && attempt <= max_retries) {
+					setTimeout(function () { startFingerprint(attempt + 1); }, 250);
+					return;
+				}
 				failed();
 			})
 			.fail(function () { failed(); });
