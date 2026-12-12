@@ -278,6 +278,35 @@ $(document).on('keydown', '#message', function (e) {
 	}
 });
 
+// ---- the room bar -----------------------------------------------------------
+// The bar (templates/apps/pen.html.ep) is the room's front door: Edit opens the
+// same roster sidebar the hamburger toggles, in this window only.
+$(document).on('click', '#pen_room_edit', function () {
+	var hamburger = mailQuery(this, '#mail_hamburger');
+	if (hamburger.length) { hamburger.trigger('click'); }
+});
+
+// The shared composer has no placeholder for the pen's non-chat render. The
+// template sets it on render; this fills it again for a window whose render
+// script did not run, without overwriting a placeholder already there.
+function penRoomPlaceholder(root) {
+	var wins = (root && root.length) ? root : $('.wind[app="pen"]');
+	wins.each(function () {
+		var win = $(this);
+		if (!win.is('.wind[app="pen"]')) { win = win.closest('.wind[app="pen"]'); }
+		if (!win.length) { return; }
+		var composer = win.find('#message');
+		if (!composer.length || composer.attr('placeholder')) { return; }
+		var text = win.find('#pen_room_bar').length
+			? 'Message the room — type @ to call someone'
+			: 'Message Pen';
+		if (typeof jawnosT === 'function') { text = jawnosT(text); }
+		composer.attr('placeholder', text);
+	});
+}
+
+$(function () { penRoomPlaceholder(); });
+
 // ---- running state: spinner in the Pen list + Stop ---------------------------
 // A conversation that is still taking its turns shows a spinner on its row in
 // the Pen list and a Stop button by the composer. Sending marks it running;
@@ -300,6 +329,7 @@ function penRoomMarkIdle(root, uuid) {
 }
 
 function penRoomInitialise() {
+	penRoomPlaceholder();
 	$.each(document.querySelectorAll('#pen_active_data'), function (_, div) {
 		var root = $(div).closest('.wind');
 		if (!root.length || root.data('penRoomInit')) { return; }

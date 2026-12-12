@@ -585,7 +585,7 @@ sub pen_room_participants {
 #       current name; field 'name' renames it ('' removes it)
 #   {scope:'custom_tick', name, on}
 #   {scope:'delete_conversation'}
-my %PEN_ROOM_CONVERSATION_FIELDS = map { $_ => 1 } qw(chatbot_conversation_name chatbot_model chatbot_system_message chatbot_topic pen_max_turns pen_media_max pen_rounds pen_chair pen_schedule);
+my %PEN_ROOM_CONVERSATION_FIELDS = map { $_ => 1 } qw(chatbot_conversation_name chatbot_model chatbot_system_message chatbot_topic pen_max_turns pen_media_max pen_rounds pen_chair pen_schedule pen_identity);
 my %PEN_ROOM_CHARACTER_FIELDS = map { $_ => 1 } qw(model system_message vision media);
 
 sub pen_room_apply_ops {
@@ -1134,9 +1134,14 @@ sub pen_message {
 		# the speaker's own notes — then the media instruction narrowed to
 		# the kinds this character may make, and only while the room's
 		# per-message media budget lasts.
+		# The person is anonymous unless the room explicitly opts in to
+		# knowing them as the principal; the cast then learns a name and
+		# private context only when the room says so.
+		my $identity = (ref $conversation eq 'HASH' && ($conversation->{'pen_identity'} // '') eq 'principal')
+			? 'principal' : 'anonymous';
 		my @parts;
 		if (length($speaker->{'character'} || '')) {
-			my $block = eval { &subs::the_jawn_block('pen', { character => $speaker->{'character'}, relation => 'principal' }) };
+			my $block = eval { &subs::the_jawn_block('pen', { character => $speaker->{'character'}, relation => $identity }) };
 			push @parts, $block if defined $block && length $block;
 		}
 		push @parts, 'CHARACTER - you are ' . ($speaker->{'name'} || 'Pen') . '.' unless scalar @parts;
@@ -1145,9 +1150,13 @@ sub pen_message {
 		}
 		my @others = map { ($_->{'name'} || '') } grep { ref $_ eq 'HASH' && ($_->{'key'} || '') ne ($speaker->{'key'} || '') }
 			@{ (ref $data->{'pen_participants'} eq 'ARRAY') ? $data->{'pen_participants'} : [] };
-		my $roster = 'You are in a group conversation with the person (addressed as You)';
+		my $roster = ($identity eq 'principal')
+			? 'You are in a group conversation with the person (addressed as You)'
+			: 'You are in a group conversation with the person (addressed as You; you do not know their name or private details)';
 		$roster .= ' and ' . join(', ', @others) if scalar @others;
-		$roster .= '. Speak only as ' . ($speaker->{'name'} || 'Pen') . ', briefly and in character. '
+		$roster .= '.';
+		$roster .= ' Do not ask for or infer their name, contact details, or private records.' if $identity ne 'principal';
+		$roster .= ' Speak only as ' . ($speaker->{'name'} || 'Pen') . ', briefly and in character. '
 			. 'Address the others by name, and never write another speaker\'s words. '
 			. 'If you have nothing new to add, reply with exactly the one word: PASS';
 		push @parts, $roster;

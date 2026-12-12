@@ -6,45 +6,93 @@
     carries: only the conversation picker, and no section switcher, because the
     pen is the one section this app owns. The hidden marker below is what tells
     the shared sender and the socket which section the window is. %>
+<% use Mojo::JSON qw/decode_json encode_json/; %>
 <% no warnings 'uninitialized'; %>
 <style>
 	/* The Pen window is the container now, not a strip above it: #mail fills
-	   the window contents, the conversation (and, when the hamburger opens it,
-	   the sidebar) fills #mail and scrolls inside it, and the hamburger sits
-	   inside the window at its top-left corner rather than in a header row
-	   with a title the window frame already carries. Scoped to the Pen window
-	   so the shared conversation partial keeps the Mailbox umbrella's sizing.
-	   The !important heights beat the partial's inline 89%/87% (the mailbox
-	   list yields its height to the composer instead of pushing it out). */
-	.wind[app="pen"] #mail { position:relative; height:100%; box-sizing:border-box; overflow:hidden; }
+	   the window contents and lays the room bar, the conversation and (when the
+	   hamburger opens it) the sidebar in one column, so the thread shrinks to
+	   the space the bar leaves instead of pushing the composer out. Scoped to
+	   the Pen window so the shared conversation partial keeps the Mailbox
+	   umbrella's sizing. The !important height beats the partial's inline 89%. */
+	.wind[app="pen"] #mail { position:relative; height:100%; box-sizing:border-box; overflow:hidden; display:flex; flex-direction:column; }
 	.wind[app="pen"] #mail_hamburger { position:absolute; top:6px; left:6px; z-index:6; }
-	.wind[app="pen"] #conversation { height:100% !important; box-sizing:border-box; display:flex; flex-direction:column; }
-	.wind[app="pen"] #mailbox { flex:1 1 auto; height:auto !important; min-height:0; box-sizing:border-box; padding-top:44px; }
-	.wind[app="pen"] #mail_sidebar { height:100% !important; box-sizing:border-box; padding-top:44px; }
+	/* A room's compact bar: its topic, who is in it, whose room it is, and the
+	   door to the roster. It sits over the thread so a room reads as a room
+	   without opening the sidebar; solo Pen renders no bar at all. */
+	.wind[app="pen"] #pen_room_bar { flex:0 0 auto; display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:6px 8px 0 8px; padding:4px 8px; background:var(--panel); border:1px solid var(--line); border-radius:10px; color:var(--ink); font-size:12px; line-height:1.4; }
+	.wind[app="pen"] #mail.pen_has_menu #pen_room_bar { margin-left:44px; }
+	.wind[app="pen"] #pen_room_bar .pen_room_topic { font-weight:bold; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+	.wind[app="pen"] #pen_room_bar .pen_room_with { flex:1 1 8em; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; opacity:.85; }
+	.wind[app="pen"] #pen_room_bar .pen_room_identity { flex:0 0 auto; padding:1px 7px; border-radius:999px; background:var(--accent-soft,var(--line)); color:var(--ink); font-size:11px; white-space:nowrap; }
+	.wind[app="pen"] #pen_room_edit { flex:0 0 auto; margin-left:auto; }
+	/* The bar takes its height first; the thread and the sidebar share what is
+	   left, so neither claims the whole window and pushes the composer out. */
+	.wind[app="pen"] #conversation { flex:1 1 auto; height:auto !important; min-height:0; box-sizing:border-box; display:flex; flex-direction:column; }
+	.wind[app="pen"] #mailbox { flex:1 1 auto; height:auto !important; min-height:0; box-sizing:border-box; padding-top:8px; }
+	.wind[app="pen"] #mail.pen_has_menu #mailbox { padding-top:44px; }
+	.wind[app="pen"] #mail_sidebar { flex:1 1 auto; height:auto !important; min-height:0; box-sizing:border-box; padding-top:44px; }
+	/* the bar already clears the hamburger, so a room's thread need not repeat
+	   that gap above its first message */
+	.wind[app="pen"] #pen_room_bar + #conversation #mailbox { padding-top:6px; }
 	.mailbox_message[ephemeral="yes"] > span { border-style: dashed; }
 	/* a room character's animated face / a crest photo at the head of their pill (the chat shell carries the same rules in chat.css) */
 	#mail .sender_picture { display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; margin-right:5px; border-radius:50%; overflow:hidden; vertical-align:middle; background:var(--panel); border:1px solid var(--line); }
 	#mail .sender_picture img { width:100%; height:100%; object-fit:cover; display:block; }
 	#mail .sender_face svg { width:26px; height:26px; display:block; }
 </style>
-<div id="mail" style="width:100%;background-color:var(--window,var(--panel));color:var(--ink);">
-	<img src="<%= &subs::icon_for('/images/make believe/burger.png') %>" hint="Menu" class="little_thumb hover" id="mail_hamburger">
+<% my $privilege = $c->session('privilege'); %>
+<div id="mail"<% if ($privilege eq 'citizen') { %> class="pen_has_menu"<% } %> style="width:100%;background-color:var(--window,var(--panel));color:var(--ink);">
+	<%# the hamburger opens the roster sidebar; only a citizen has one, so a
+	    visitor gets no toggle that would hide the thread with nothing to show %>
+	<% if ($privilege eq 'citizen') { %>
+		<img src="<%= &subs::icon_for('/images/make believe/burger.png') %>" hint="Menu" class="little_thumb hover" id="mail_hamburger">
+	<% } %>
 	<%# the section marker sendIt and mailAddressGrabber read: this window is the
 	    pen, whatever the umbrella's switcher was last left on %>
 	<span class="mail_subsection active" section="pen" style="display:none;"></span>
-	<%= include 'mail/conversation', mail => $mail, incoming_data => $incoming_data, chat_ui => 0 %>
-	<% my $privilege = $c->session('privilege'); %>
-	<% if ($privilege eq 'citizen' || $privilege eq 'resident' || $privilege eq 'guest') { %>
-		<div id="mail_sidebar" class="theme_surface" style="width:100%;height:100%;<% if ($incoming_data->{'sidebar'} != 1) { %>display:none;<% } %>background-color:<%= $config->{$device}->{'mail_sidebar_container'}->{'background_colour'} || 'var(--panel)' %>;border:solid;border-radius:20px;border-width:3px;overflow:scroll;">
+	<%# The selected conversation, when it is a room, gets a compact bar above
+	    the thread: the topic, the cast, and whose room it is. Solo Pen has no
+	    participants and so renders no bar. %>
+	<% my $pen_conversations = eval { decode_json($settings->{'chatbot_conversations'} || '{}') } || {}; %>
+	<% $pen_conversations = {} unless ref $pen_conversations eq 'HASH'; %>
+	<% my $pen_conversation = $pen_conversations->{ $settings->{'chatbot_conversation'} || '' }; %>
+	<% my $pen_participants = (ref $pen_conversation eq 'HASH') ? (eval { &subs::pen_room_participants($pen_conversation) } || []) : []; %>
+	<% if (@$pen_participants) { %>
+		<% my $pen_topic = $pen_conversation->{'chatbot_topic'} // ''; $pen_topic =~ s/^\s+|\s+$//g; %>
+		<% my $pen_room_name = $pen_conversation->{'chatbot_conversation_name'} // ''; $pen_room_name =~ s/^\s+|\s+$//g; %>
+		<% my $pen_title = length($pen_topic) ? $pen_topic : (length($pen_room_name) ? &subs::format_name($pen_room_name) : &subs::ui('Room')); %>
+		<div id="pen_room_bar">
+			<span class="pen_room_topic"><%= $pen_title %></span>
+			<span class="pen_room_with"><%= &subs::ui('with') %> <%= join(', ', map { &subs::format_name($_->{'name'}) } @$pen_participants) %></span>
+			<span class="pen_room_identity"><%= (($pen_conversation->{'pen_identity'} // '') eq 'principal') ? &subs::ui('Principal') : &subs::ui('Anonymous') %></span>
 			<% if ($privilege eq 'citizen') { %>
-				<%= include 'mail/pen_sections', settings => $settings, chatbot_models => $chatbot_models %>
-			<% } else { %>
-				<button class="mail_subsection active" section="dial" disabled>Dial</button>
+				<button type="button" id="pen_room_edit" hint="<%= &subs::ui('Edit the room') %>" aria-label="<%= &subs::ui('Edit') %>"><%= &subs::ui('Edit') %></button>
 			<% } %>
+		</div>
+	<% } %>
+	<%# a visitor has no sidebar, so never render the thread hidden waiting for it %>
+	<% $incoming_data->{'sidebar'} = 0 if $privilege ne 'citizen'; %>
+	<%= include 'mail/conversation', mail => $mail, incoming_data => $incoming_data, chat_ui => 0 %>
+	<%# only a citizen edits the room; the visitor branch used to carry a dead
+	    disabled "Dial" button left over from the mailbox %>
+	<% if ($privilege eq 'citizen') { %>
+		<div id="mail_sidebar" class="theme_surface" style="width:100%;height:100%;<% if ($incoming_data->{'sidebar'} != 1) { %>display:none;<% } %>background-color:<%= $config->{$device}->{'mail_sidebar_container'}->{'background_colour'} || 'var(--panel)' %>;border:solid;border-radius:20px;border-width:3px;overflow:scroll;">
+			<%= include 'mail/pen_sections', settings => $settings, chatbot_models => $chatbot_models %>
 		</div>
 	<% } %>
 </div>
 <script>
 	last_mail_message = Date.now();
-	try { if (typeof penRoomInitialise === 'function') { penRoomInitialise(); } } catch (e) {}
+	try {
+		// The shared composer has no placeholder for the pen's non-chat render;
+		// a room explains @addressing, and solo Pen says who it is talking to.
+		var pen_room_placeholder = <%== encode_json( @$pen_participants ? &subs::ui('Message the room — type @ to call someone') : &subs::ui('Message Pen') ) %>;
+		var pen_room_windows = document.querySelectorAll('.wind[app="pen"]');
+		for (var pen_i = 0; pen_i < pen_room_windows.length; pen_i++) {
+			var pen_message = pen_room_windows[pen_i].querySelector('#message');
+			if (pen_message) { pen_message.setAttribute('placeholder', pen_room_placeholder); }
+		}
+		if (typeof penRoomInitialise === 'function') { penRoomInitialise(); }
+	} catch (e) {}
 </script>

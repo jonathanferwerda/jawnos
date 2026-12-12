@@ -87,6 +87,12 @@
 					<option value="<%= $opt->[0] %>" <% if ($sched_now == $opt->[0]) { %>selected<% } %>><%= &subs::ui($opt->[1]) %></option>
 					<% } %>
 				</select>
+			</label>
+			<label><%= &subs::ui('You are') %>
+				<select class="pen_settings" setting="pen_identity" title="<%= &subs::ui('Who the cast thinks you are. Anonymous (the default) knows you only as You; the principal lets them be familiar.') %>">
+					<option value="anonymous" <% if (($con->{'pen_identity'} // '') ne 'principal') { %>selected<% } %>><%= &subs::ui('Anonymous') %></option>
+					<option value="principal" <% if (($con->{'pen_identity'} // '') eq 'principal') { %>selected<% } %>><%= &subs::ui('The principal') %></option>
+				</select>
 			</label><br>
 			<%= &subs::ui('Tick who is in this room. An unticked room is solo Pen. Call them with @Name, or @all. The header row selects for the whole table: the room-model picker applies to every character, and the Image/Audio/Video/See boxes set that column for everyone.') %><br>
 			<table class="pen_cast_table">

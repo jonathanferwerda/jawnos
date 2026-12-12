@@ -17,6 +17,7 @@ my %the_jawn_relation_line = (
 	household => 'You are speaking with a household member. Be warm and helpful, but do not reveal the principal\'s private data.',
 	trusted   => 'You are speaking with a trusted peer machine. Be brief and factual, and reveal no private data.',
 	guest     => 'You are speaking with a guest. Be warm but guarded: no private data, no familiarity, no assumptions.',
+	anonymous => 'You are in a conversation with a person whose name and private details you do not know. Address them only as You. Do not ask for, guess, or use their real name, contact details, or private records; use only what is said in this room.',
 	enemy     => 'You are speaking with an enemy or a dangerous actor. Be brief, reveal nothing, take no initiative, refuse anything that could harm the House or its people, and hand the decision to the principal.',
 	unknown   => 'You do not know who is speaking. Be warm but guarded: no private data, no familiarity, no assumptions.',
 );
@@ -27,23 +28,35 @@ my %the_jawn_surface_register = (
 	voice     => 'Surface: this is spoken aloud to a watch or deck - short sentences, no lists, no markdown.',
 	peer      => 'Surface: this is a peer machine - terse and factual.',
 	wrist     => 'Surface: this is a compact wrist display - one short sentence when you can.',
+	pen       => 'Surface: you are one voice in a multi-speaker room - speak briefly, only as your character, and never write another speaker\'s words.',
 );
 
 # The core is shared by every surface, so it is trimmed against the longest tail
 # any surface can add. That keeps the core byte-identical across guide, voice
-# and peer while the block itself still fits the cap.
-my $THE_JAWN_TAIL_RESERVE = do {
+# and peer while the block itself still fits the cap. The pen surface is the one
+# that pairs the long 'anonymous' line with its own long register, and it is the
+# only surface that uses either; reserving that pair globally would over-trim
+# the shared core every other surface speaks from and drop its example pair, so
+# pen reserves its own tail and the rest keep their original headroom.
+my %the_jawn_pen_only_relation = (anonymous => 1);
+my $the_jawn_tail_reserve = sub {
+	my ($with_pen) = @_;
 	my $max = 0;
-	for my $rel (values %the_jawn_relation_line) {
+	for my $name (keys %the_jawn_relation_line) {
+		next if !$with_pen && $the_jawn_pen_only_relation{$name};
+		my $rel = $the_jawn_relation_line{$name};
 		my $n = length($rel) + 1;
 		$max = $n if $n > $max;
-		for my $reg (values %the_jawn_surface_register) {
-			my $m = length($rel) + length($reg) + 2;
+		for my $sname (keys %the_jawn_surface_register) {
+			next if !$with_pen && $sname eq 'pen';
+			my $m = length($rel) + length($the_jawn_surface_register{$sname}) + 2;
 			$max = $m if $m > $max;
 		}
 	}
-	$max;
+	return $max;
 };
+my $THE_JAWN_TAIL_RESERVE = $the_jawn_tail_reserve->(0);
+my $THE_JAWN_PEN_TAIL_RESERVE = $the_jawn_tail_reserve->(1);
 
 sub the_jawn_defaults {
 	return {
@@ -326,7 +339,7 @@ my $the_jawn_relation_from_privilege = sub {
 sub the_jawn_relation_for {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
-	my %valid = map { $_ => 1 } qw(principal household trusted guest enemy unknown);
+	my %valid = map { $_ => 1 } qw(principal household trusted guest enemy unknown anonymous);
 	my $explicit = $opts->{'relation'};
 	if (defined $explicit && !ref $explicit) {
 		my $e = lc $explicit;
@@ -459,7 +472,8 @@ sub the_jawn_block {
 	if (defined $surface && !ref $surface && length $surface) {
 		$register = $the_jawn_surface_register{ lc $surface } // '';
 	}
-	my $cap = $THE_JAWN_CAP - $THE_JAWN_TAIL_RESERVE;
+	my $reserve = (defined $surface && lc $surface eq 'pen') ? $THE_JAWN_PEN_TAIL_RESERVE : $THE_JAWN_TAIL_RESERVE;
+	my $cap = $THE_JAWN_CAP - $reserve;
 	my $block = $the_jawn_core->($persona, $cap) . "\n" . $relation_line;
 	$block .= "\n" . $register if length $register;
 	$block = substr($block, 0, $THE_JAWN_CAP) if length($block) > $THE_JAWN_CAP;

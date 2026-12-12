@@ -31,6 +31,13 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       `the_jawn_block('pen', {character => …})` — same voice overlay the Guide
       speaks with — plus room topic, roster line, and the participant's own
       system notes. The House charter never moves.
+- [x] Per-room identity (`pen_identity`): the cast knows the person only as
+      "You" unless the room chooses `principal` — `anonymous` is the default
+      relation line, so no name, contact details, or private records are
+      asked for, guessed, or used. The roster line is identity-aware, and the
+      Pen surface register keeps each speaker to a brief, in-character voice.
+      The sidebar control saves through the same field-op path as the other
+      room settings.
 - [x] Per-character model in the Pen sidebar roster (empty = room model =
       today's conversation model); room topic, turn cap and media cap sit
       beside the existing name/model/system controls.
