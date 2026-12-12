@@ -297,4 +297,31 @@ like(read_file("$root/scripts/code_index.pl"), qr/'build'/, 'the CLI can build t
 	ok(!$paths{'templates/apps/thing.html.ep'}, 'a template page is not a code chunk');
 }
 
+# --- the commit is captured before the tree is read --------------------------
+# A full build can run for many minutes and the checkout may fast-forward while
+# the vectors embed. The stamp must name the commit the corpus was read at, not
+# the head reached by the time the build finished.
+{
+	no warnings 'once';
+	my $tmp = tempdir(CLEANUP => 1);
+	my $db  = "$tmp/index.db";
+	my $heads = 0;
+	local *subs::rightNow = sub { 'now' };
+	local *subs::_semantic_normalize = sub { };
+	local *subs::_semantic_embed = sub {
+		my ($texts) = @_;
+		return { ok => 1, dim => 2, embeddings => [ map { [1, 0] } @$texts ] };
+	};
+	local *subs::_code_index_git_head = sub { return $heads++ ? 'end' : 'start' };
+	local *subs::code_index_chunks = sub {
+		return [ { id => 'x#f', path => 'x', name => 'f', kind => 'sub',
+			start => 1, end => 3, words => '', text => "sub f {\n\t1;\n}\n" } ];
+	};
+	my $built = subs::code_index_build({ repo => $tmp, model => 'stub', path => $db });
+	ok($built->{'ok'}, 'the index builds with a moving head');
+	my $rep = subs::code_index_report({ path => $db });
+	is($rep->{'indexed_commit'}, 'start',
+		'the stamp names the commit the corpus was read at, not the head at the end');
+}
+
 done_testing();

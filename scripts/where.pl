@@ -951,6 +951,56 @@ sub route_action {
 	return $hits;
 }
 
+# A path that is not a route is often a sibling or a plural of one that is:
+# /manager/appointments is not a route, but the appointment views and the
+# writer beside it carry the word. Rank the table by the leaf segment the
+# query shares with a route segment, so a guessed path still lands on the
+# real ones. A leaf carried by more than half the routes (manager) is not
+# evidence; matching an app namespace instead of the leaf is how /watch and
+# /music guesses became false hits.
+sub route_near {
+	my ($path) = @_;
+
+	my @rows;
+	my %df;
+	for my $file (@route_files) {
+		my $text = slurp($file) // next;
+		my $n    = 0;
+		for my $row (split /\n/, $text, -1) {
+			$n++;
+			my ($method, $p, $action) =
+				$row =~ /\[\s*\d+\s*,\s*'(\w+)'\s*,\s*'([^']*)'\s*,\s*'(\w+)'\s*\]/ or next;
+			my @seg = grep { length } split m{/}, $p;
+			push @rows, [ $file, $n, $method, $p, $action, [ map { lc } @seg ] ];
+			$df{ lc $_ }++ for @seg;
+		}
+	}
+	return () unless @rows;
+
+	my @seg = grep { length } split m{/}, $path;
+	my $leaf = lc(pop(@seg) // '');
+	return () unless length($leaf) >= 5;
+	return () if (($df{$leaf} // 0) * 2) > @rows;
+
+	my @scored;
+	for my $r (@rows) {
+		my $score = 0;
+		for my $s (@{ $r->[5] }) {
+			next unless length $s >= 5;
+			if ($s eq $leaf) { $score = 2; last }
+			$score = 1 if index($s, $leaf) >= 0 || index($leaf, $s) >= 0;
+		}
+		push @scored, [ $score, $r ] if $score;
+	}
+	@scored = sort {
+		$b->[0] <=> $a->[0]
+			|| $a->[1][3] cmp $b->[1][3]
+			|| $a->[1][0] cmp $b->[1][0]
+			|| $a->[1][1] <=> $b->[1][1]
+	} @scored;
+	return map { $_->[1] } @scored;
+}
+
 sub route_path {
 	my ($path) = @_;
 	my $hits = 0;
@@ -1017,6 +1067,14 @@ sub route_path {
 				last if ++$hits >= $limit;
 			}
 			last if $hits >= $limit;
+		}
+	}
+
+	# Not a prefix either: a sibling or a plural still shares a word.
+	if (!$hits) {
+		for my $r (route_near($path)) {
+			print 'near route', "\t", rel($r->[0]), ":$r->[1]\t$r->[2] $r->[3] -> $r->[4]\n";
+			last if ++$hits >= $limit;
 		}
 	}
 	warn "where: no route for $path\n" unless $hits;

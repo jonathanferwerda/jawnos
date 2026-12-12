@@ -386,6 +386,11 @@ sub code_index_build {
 	my $request_timeout = int($opts->{'request_timeout'} // 300);
 	$request_timeout = 5 if $request_timeout < 5;
 	my $started = time;
+	# Capture the commit before the walk. A full build can run for many minutes,
+	# and the checkout may fast-forward while its vectors embed; stamping the
+	# head at the end named a commit the chunks were never read at.
+	my $commit = (defined $opts->{'indexed_commit'} && length $opts->{'indexed_commit'})
+		? $opts->{'indexed_commit'} : &_code_index_git_head($repo);
 	my $chunks = &code_index_chunks($repo, $opts->{'paths'});
 	return { ok => 0, error => 'no chunks to index' } unless ref $chunks eq 'ARRAY' && @$chunks;
 	my $dbh = &_code_index_db($path, 1);
@@ -479,8 +484,6 @@ sub code_index_build {
 			$fins->finish;
 		}
 	}
-	my $commit = (defined $opts->{'indexed_commit'} && length $opts->{'indexed_commit'})
-		? $opts->{'indexed_commit'} : &_code_index_git_head($repo);
 	my %meta = (
 		model => $model, count => $n, dim => $dim, repo => $repo,
 		indexed_commit => $commit, built_at => &rightNow(), fts => $fts,

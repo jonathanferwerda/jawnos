@@ -168,4 +168,27 @@ PL
 		'and says so, because an empty answer reads as a topic that does not exist');
 }
 
+# --- a plural path finds the routes that carry its word ----------------------
+{
+	my $tmp = tempdir(CLEANUP => 1);
+	make_path("$tmp/lib/JawnOS/Routes");
+	write_file("$tmp/lib/JawnOS/Routes/probe.pm", <<'PM');
+our @probe_routes = (
+	[100, 'get', '/probe/wellness/appointments', 'action_100'],
+	[101, 'post', '/probe/appointment/writer', 'action_101'],
+	[102, 'get', '/probe/unrelated', 'action_102'],
+);
+PM
+	my ($code, $out) = where('--root', $tmp, '/probe/appointments');
+	is($code, 0, 'a plural path resolves through the routes that carry its word');
+	like($out, qr{^near route\tlib/JawnOS/Routes/probe\.pm:\d+\tget /probe/wellness/appointments -> action_100$}m,
+		'the route with the exact word comes first');
+	like($out, qr{^near route\tlib/JawnOS/Routes/probe\.pm:\d+\tpost /probe/appointment/writer -> action_101$}m,
+		'and the singular sibling');
+	unlike($out, qr{/probe/unrelated}, 'an unrelated route stays out');
+
+	my ($miss) = where('--root', $tmp, '/probe/nothing_here');
+	is($miss, 1, 'a path with no shared word is still a miss');
+}
+
 done_testing();
