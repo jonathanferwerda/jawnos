@@ -354,6 +354,22 @@ sub counts {
 	return \%c;
 }
 
+# Live progress for the Plat -> QA panel: while a wave runs, each running
+# ticket's result carries the stage it is in ({ phase, scope, tests }) so the
+# card can show real progress instead of a bare "running" for the whole
+# suite. A landed or refused ticket overwrites result whole, and a requeue
+# clears it, so a phase never outlives the attempt that wrote it. Only
+# running tickets are stamped; a ticket refused mid-wave keeps its result.
+sub stamp_phase {
+	my ($dir, $tickets, $phase, %extra) = @_;
+	for my $t (@{$tickets || []}) {
+		next unless ($t->{'state'} // '') eq 'running';
+		$t->{'result'} = { phase => $phase, %extra };
+		write_ticket($dir, $t);
+	}
+	return;
+}
+
 # A ticket left running by a coordinator that died is not live: its pid is gone.
 # Requeue it so the next drain picks it up; the branch is on origin either way.
 sub reap {
@@ -367,6 +383,7 @@ sub reap {
 		$t->{'state'}      = 'queued';
 		$t->{'pid'}        = 0;
 		$t->{'started_at'} = 0;
+		$t->{'result'}     = {};
 		$t->{'not_before'} = time;
 		$t->{'reaped_at'}  = time;
 		write_ticket($dir, $t);

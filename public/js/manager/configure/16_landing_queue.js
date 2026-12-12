@@ -54,6 +54,30 @@ function landQueueAge(seconds) {
 	return Math.floor(s / 86400) + 'd';
 }
 
+// How long a running ticket has been in flight, at two units so a wave in
+// its suite reads as progress that moves ("3m 12s"), refreshed each paint.
+function landQueueElapsed(seconds) {
+	var n = Number(seconds);
+	if (!n || !isFinite(n)) { return ''; }
+	var s = Math.max(0, Math.floor(Date.now() / 1000 - n));
+	if (s < 60) { return s + 's'; }
+	var m = Math.floor(s / 60);
+	if (m < 60) { return m + 'm ' + (s % 60) + 's'; }
+	return Math.floor(m / 60) + 'h ' + (m % 60) + 'm';
+}
+
+function landQueuePhaseNote(ticket) {
+	var words = { integrating: 'integrating', suite: 'in its suite', pushing: 'pushing' };
+	var word = words[ticket.phase];
+	if (!word) { return ''; }
+	var note = landQueueT(word);
+	if (ticket.phase === 'suite') {
+		if (ticket.scope === 'full') { note += ' (' + landQueueT('full') + ')'; }
+		else if (ticket.tests) { note += ' · ' + ticket.tests + ' ' + landQueueT('tests'); }
+	}
+	return note;
+}
+
 function landQueueStateWord(state) {
 	var words = {
 		queued: 'Queued', running: 'Running', landed: 'Landed', refused: 'Refused',
@@ -74,7 +98,12 @@ function landQueueRow(ticket, withTimes) {
 	if (ticket.position) {
 		$('<span>').addClass('cfg-note').text('#' + ticket.position).appendTo(head);
 	}
-	$('<strong>').text(landQueueStateWord(ticket.state)).appendTo(head);
+	// A running ticket whose coordinator pid is gone on the queue's machine
+	// is not work in flight: the next drain requeues it. Say so stale, rather
+	// than dressing a dead wave as a live one. pid_alive is only ever 0 or 1
+	// (never guessed remotely), so absence stays a plain Running.
+	var stale = ticket.state === 'running' && !!ticket.pid && ticket.pid_alive === 0;
+	$('<strong>').text(stale ? landQueueT('Stale running') : landQueueStateWord(ticket.state)).appendTo(head);
 	$('<span>').text(ticket.id || '').appendTo(head);
 	$('<span>').text(ticket.branch || '').css({ 'font-family': 'monospace' }).appendTo(head);
 	row.append(head);
@@ -83,7 +112,23 @@ function landQueueRow(ticket, withTimes) {
 	if (ticket.box || ticket.agent) {
 		meta.push([ticket.box, ticket.agent].filter(function(v) { return !!v; }).join('/'));
 	}
-	if (ticket.state === 'running' && ticket.pid) { meta.push('pid ' + ticket.pid); }
+	if (ticket.state === 'running') {
+		var phase = landQueuePhaseNote(ticket);
+		if (phase) { meta.push(phase); }
+		var elapsed = landQueueElapsed(ticket.started_at || ticket.start_time);
+		if (elapsed) { meta.push(landQueueT('for') + ' ' + elapsed); }
+		if (Number(ticket.attempts) > 1) {
+			meta.push(landQueueT('attempt') + ' ' + ticket.attempts);
+		}
+	}
+	if (ticket.state === 'running' && ticket.pid) {
+		if (ticket.pid_alive === 0) {
+			meta.push(landQueueT('coordinator pid') + ' ' + ticket.pid + ' ' + landQueueT('gone'));
+		}
+		else {
+			meta.push('pid ' + ticket.pid);
+		}
+	}
 	if (ticket.submitted_at) { meta.push(landQueueT('waiting') + ' ' + landQueueAge(ticket.submitted_at)); }
 	if (withTimes) { meta.push(landQueueTime(ticket.start_time) + ' - ' + landQueueTime(ticket.end_time)); }
 	if (ticket.reason) { meta.push(ticket.reason); }

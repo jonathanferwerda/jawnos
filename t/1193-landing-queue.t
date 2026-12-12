@@ -142,4 +142,50 @@ my $template = read_file("$FindBin::Bin/../templates/configure/landing_queue.htm
 like($template, qr/id="landing_queue_live"/, 'the card has a live list');
 like($template, qr/id="landing_queue_history"/, 'the card has a history drawer');
 
+# --- live progress: phase, attempts, and a coordinator pid that is gone ----
+# A ticket left "running" by a dead coordinator must not read like work in
+# flight: the row carries attempts, the wave phase the coordinator stamped,
+# and pid_alive for the pid it names, re-checked when a summary is served.
+my $kid = fork();
+die "fork: $!" unless defined $kid;
+if (!$kid) { exit 0; }
+waitpid($kid, 0);
+write_ticket('00000080', state => 'running', submitted_at => 4000, started_at => 4100,
+	pid => $$, attempts => 3, result => { phase => 'suite', scope => 'full', tests => 42 });
+write_ticket('00000081', state => 'running', submitted_at => 4001, started_at => 4101,
+	pid => $kid, attempts => 1, result => { phase => 'bogus', scope => 'weird', tests => 'x' });
+
+my $live_snap = &subs::land_queue_build($queue);
+my ($alive) = grep { $_->{'id'} eq '00000080' } @{ $live_snap->{'live'} };
+my ($dead)  = grep { $_->{'id'} eq '00000081' } @{ $live_snap->{'live'} };
+my ($wait)  = grep { $_->{'id'} eq '00000001' } @{ $live_snap->{'live'} };
+ok($alive && $dead && $wait, 'the live-progress tickets are in the live list');
+is($alive->{'pid_alive'}, 1, 'a running ticket on a live pid reads alive');
+is($alive->{'phase'}, 'suite', 'its stamped suite phase is carried');
+is($alive->{'scope'}, 'full', 'and the suite scope');
+is($alive->{'tests'}, 42, 'and the suite size');
+is($alive->{'attempts'}, 3, 'and its attempt count');
+is($dead->{'pid_alive'}, 0, 'a running ticket on a reaped pid reads not alive (stale)');
+ok(!exists $dead->{'phase'}, 'an unrecognised phase is dropped, not forwarded');
+ok(!exists $dead->{'scope'}, 'an unrecognised scope is dropped');
+ok(!exists $dead->{'tests'}, 'a non-numeric test count is dropped');
+ok(!defined $wait->{'pid_alive'}, 'a queued ticket has no pid liveness to claim');
+
+# The summary re-checks liveness at serve time (a snapshot cached by dir
+# mtime cannot notice a coordinator dying mid-suite), unless the snapshot's
+# authority is explicitly remote - then the pid belongs to that machine.
+my $manual = { ok => 1, counts => {}, recent => [],
+	live => [ { id => 'x', state => 'running', pid => $$, pid_alive => 0, phase => 'suite' } ] };
+is(&subs::land_queue_summary($manual)->{'live'}[0]{'pid_alive'}, 1,
+	'a summary re-checks the pid instead of serving the build-time answer');
+$manual->{'authority'} = { local => 0 };
+is(&subs::land_queue_summary($manual)->{'live'}[0]{'pid_alive'}, 0,
+	'a remote authority snapshot keeps its own machine\'s answer');
+
+my $js = read_file("$FindBin::Bin/../public/js/manager/configure/16_landing_queue.js");
+like($js, qr/Stale running/, 'the card words a dead-pid running ticket as stale');
+like($js, qr/landQueueElapsed/, 'the card shows how long a running ticket has been going');
+like($js, qr/coordinator pid/, 'and names the coordinator pid that is gone');
+like($js, qr/landQueuePhaseNote/, 'and the wave phase a running ticket is in');
+
 done_testing();

@@ -141,7 +141,35 @@ sub land_queue_dir {
 	return length $land_dir_memo ? $land_dir_memo : undef;
 }
 
-# One ticket as the card holds it. No result, no excerpt, no worktree.
+# Is the coordinator pid a ticket names still alive on the machine that
+# reads the queue? It is built and served on that machine (the authority), so
+# the check is local. Undef means "cannot know": no pid, or a pid that is not
+# a number. A zombie is dead for this purpose - its parent has not reaped it
+# only because the parent is gone too.
+sub land_queue_pid_alive {
+	my ($pid) = @_;
+	return undef unless defined $pid && $pid =~ /^\d+$/ && $pid > 0;
+	return 0 unless kill(0, $pid);
+	if (open(my $fh, '<', "/proc/$pid/status")) {
+		while (my $line = <$fh>) {
+			if ($line =~ /^State:\s*(\S)/) {
+				close $fh;
+				return $1 eq 'Z' ? 0 : 1;
+			}
+		}
+		close $fh;
+	}
+	return 1;
+}
+
+my %LAND_PHASES = map { $_ => 1 } qw(integrating suite pushing);
+my %LAND_SCOPES = map { $_ => 1 } qw(full paths none);
+
+# One ticket as the card holds it. No result excerpt, no worktree. A running
+# ticket also carries the coordinator's live progress (its wave phase from
+# LandQueue::stamp_phase, its attempt count) and whether the pid it names is
+# alive here, so a ticket left "running" by a dead coordinator reads as stale
+# instead of indistinguishable from work in flight.
 sub land_queue_ticket {
 	my ($ticket) = @_;
 	return undef unless ref $ticket eq 'HASH';
@@ -151,7 +179,8 @@ sub land_queue_ticket {
 	my $started   = &land_queue_number($ticket->{'started_at'});
 	my $finished  = &land_queue_number($ticket->{'finished_at'});
 	my $start     = $started || $submitted;
-	return {
+	my $pid       = int($ticket->{'pid'} // 0);
+	my %row = (
 		id           => &land_queue_text($ticket->{'id'}),
 		state        => $state,
 		branch       => &land_queue_text($ticket->{'branch'}),
@@ -164,8 +193,21 @@ sub land_queue_ticket {
 		start_time   => $start ? int($start) : 0,
 		end_time     => $finished ? int($finished) : 0,
 		position     => 0,
-		pid          => int($ticket->{'pid'} // 0),
-	};
+		pid          => $pid,
+		attempts     => int($ticket->{'attempts'} // 0),
+		pid_alive    => ($state eq 'running' && $pid > 0)
+			? &land_queue_pid_alive($pid) : undef,
+	);
+	if ($state eq 'running' && ref $ticket->{'result'} eq 'HASH') {
+		my $phase = $ticket->{'result'}{'phase'} // '';
+		$row{'phase'} = $phase if $LAND_PHASES{$phase};
+		my $scope = $ticket->{'result'}{'scope'} // '';
+		$row{'scope'} = $scope if $LAND_SCOPES{$scope};
+		my $tests = $ticket->{'result'}{'tests'};
+		$row{'tests'} = int($tests)
+			if defined $tests && $tests =~ /^\d+$/;
+	}
+	return \%row;
 }
 
 # Read the queue and shape it. This is the only full read; the watcher calls it
@@ -292,6 +334,28 @@ sub land_queue_history {
 	};
 }
 
+# The live rows as a summary serves them, with each running ticket's pid
+# re-checked now. A snapshot is cached by the queue directory's mtime, and a
+# suite runs for minutes without writing a ticket, so a pid_alive frozen at
+# build time would keep calling a dead coordinator alive for the whole wave.
+# The re-check is only ours to make when this machine is the queue's machine:
+# a snapshot whose authority is explicitly remote names a pid on that other
+# machine, and its own summary already answered for it.
+sub land_queue_live_rows {
+	my ($snap) = @_;
+	my $live = (ref $snap eq 'HASH' && ref $snap->{'live'} eq 'ARRAY')
+		? $snap->{'live'} : [];
+	return $live
+		if ref $snap->{'authority'} eq 'HASH'
+			&& exists $snap->{'authority'}{'local'}
+			&& !$snap->{'authority'}{'local'};
+	return [ map {
+		(ref $_ eq 'HASH' && ($_->{'state'} // '') eq 'running' && ($_->{'pid'} // 0) > 0)
+			? { %$_, pid_alive => &land_queue_pid_alive($_->{'pid'}) }
+			: $_
+	} @{$live} ];
+}
+
 # What a thirty-second refresh needs: counts, the live tickets, the last few
 # finished ones, and the timestamps. History is a separate, on-demand request.
 sub land_queue_summary {
@@ -301,7 +365,7 @@ sub land_queue_summary {
 		ok            => ($snap->{'ok'} // 1),
 		empty         => ($snap->{'empty'} ? 1 : 0),
 		counts        => $snap->{'counts'} || { map { $_ => 0 } @STATES },
-		live          => $snap->{'live'} || [],
+		live          => &land_queue_live_rows($snap),
 		recent        => $snap->{'recent'} || [],
 		total         => ($snap->{'total'} // 0),
 		history_total => ($snap->{'history_total'} // 0),
@@ -319,8 +383,11 @@ sub land_queue_signature {
 	my ($snap) = @_;
 	$snap = {} unless ref $snap eq 'HASH';
 	my $counts = $snap->{'counts'} || {};
-	my $live = join(',', map { ($_->{'id'} // '') . ':' . ($_->{'state'} // '') }
-		@{ $snap->{'live'} || [] });
+	my $live = join(',', map {
+		($_->{'id'} // '') . ':' . ($_->{'state'} // '')
+			. ':' . ($_->{'phase'} // '') . ':' . ($_->{'attempts'} // 0)
+			. ':' . (defined $_->{'pid_alive'} ? $_->{'pid_alive'} : '')
+	} @{ $snap->{'live'} || [] });
 	my $recent = join(',', map { ($_->{'id'} // '') . ':' . ($_->{'state'} // '') }
 		@{ $snap->{'recent'} || [] });
 	return join('|',

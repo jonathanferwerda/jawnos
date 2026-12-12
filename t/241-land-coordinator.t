@@ -1830,4 +1830,42 @@ subtest 'a trunk that never fast-forwards refuses the ticket as blocked after tw
 		'and the message names the moving trunk');
 };
 
+# --- live progress stamps --------------------------------------------------
+# The coordinator stamps each wave stage onto its running tickets so the
+# Plat -> QA panel shows real progress; a reaped ticket's stale phase is
+# cleared with the rest of its dead attempt.
+subtest 'stamp_phase writes progress to running tickets only, and reap clears it' => sub {
+	require "$real/scripts/land_lib.pl";
+	my $dir = tempdir(CLEANUP => 1);
+	my %base = (branch => 'agent/x', sha => 'abc', base => 'def', submitted_at => 1000);
+	my $run = { %base, id => '00000001', state => 'running', pid => $$,
+		attempts => 2, started_at => 1100, result => { phase => 'integrating' } };
+	my $queued = { %base, id => '00000002', state => 'queued', pid => 0,
+		attempts => 0, result => {} };
+	LandQueue::write_ticket($dir, $run);
+	LandQueue::write_ticket($dir, $queued);
+
+	LandQueue::stamp_phase($dir, [$run, $queued], 'suite', scope => 'full', tests => 42);
+	my $after = LandQueue::read_ticket("$dir/00000001.json");
+	is($after->{'result'}{'phase'}, 'suite', 'the running ticket carries the suite phase');
+	is($after->{'result'}{'scope'}, 'full', 'and the scope');
+	is($after->{'result'}{'tests'}, 42, 'and the test count');
+	my $after_q = LandQueue::read_ticket("$dir/00000002.json");
+	is_deeply($after_q->{'result'}, {}, 'a queued ticket is not stamped');
+
+	my $kid = fork();
+	die "fork: $!" unless defined $kid;
+	if (!$kid) { exit 0; }
+	waitpid($kid, 0);
+	my $dead = { %base, id => '00000003', state => 'running', pid => $kid,
+		attempts => 1, started_at => 1100, result => { phase => 'suite', scope => 'full' } };
+	LandQueue::write_ticket($dir, $dead);
+	my @reaped = LandQueue::reap($dir);
+	ok((grep { $_ eq '00000003' } @reaped), 'the dead running ticket is reaped');
+	ok(!(grep { $_ eq '00000001' } @reaped), 'the live running ticket is left alone');
+	my $reaped = LandQueue::read_ticket("$dir/00000003.json");
+	is($reaped->{'state'}, 'queued', 'the reaped ticket is queued again');
+	is_deeply($reaped->{'result'}, {}, 'and its stale phase is cleared');
+};
+
 done_testing();

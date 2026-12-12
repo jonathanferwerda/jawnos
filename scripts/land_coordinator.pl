@@ -274,6 +274,7 @@ sub run_wave {
 		$t->{'pid'}        = $$;
 		$t->{'started_at'} = $now;
 		$t->{'attempts'}   = ($t->{'attempts'} // 0) + 1;
+		$t->{'result'}     = { phase => 'integrating' };
 		LandQueue::write_ticket($dir, $t);
 		LandQueue::event($dir, {
 			event => 'started', id => $t->{'id'}, branch => $t->{'branch'},
@@ -393,6 +394,11 @@ sub run_wave {
 		: $scope eq 'none' ? 'no test observes this wave; the suite is skipped'
 		: 'the wave\'s suite is scoped to ' . scalar(@$scoped) . ' test(s)';
 	logit($scope_note) if $scope ne 'full' || !$opt->{'apply'};
+	# The suite is the long stage: stamp it (with the selection's scope and
+	# size) so the panel shows live progress through the wave, not a bare
+	# "running" from the first minute to the push.
+	LandQueue::stamp_phase($dir, [ map { $_->{'ticket'} } @integrated ], 'suite',
+		scope => $scope, (defined $test_count ? (tests => $test_count) : ()));
 	my $suite_start = time;
 	my $suite_class = 'pass';
 	my @failed;
@@ -488,6 +494,7 @@ sub run_wave {
 	}
 
 	local $ENV{'JAWNOS_SUITE_ALREADY_RUN'} = 1;
+	LandQueue::stamp_phase($dir, [ map { $_->{'ticket'} } @integrated ], 'pushing');
 	my ($prc, $pout) = git_in($tmp, 'push', 'origin', "HEAD:refs/heads/$opt->{'trunk'}");
 	my $push_class   = '';
 	my $push_msg     = '';
@@ -955,6 +962,7 @@ sub requeue {
 		$t->{'state'}      = 'queued';
 		$t->{'pid'}        = 0;
 		$t->{'started_at'} = 0;
+		$t->{'result'}     = {};
 		$t->{'not_before'} = $at;
 		LandQueue::write_ticket($dir, $t);
 	}
