@@ -310,9 +310,13 @@
 				<circle cx="104" cy="18" r="6" fill="var(--thejawn-yellow, #fbea00)" stroke="var(--thejawn-ink)" stroke-width="2"/>
 			</g>
 			<%# The hoodie: soft indigo panels with a drawstring collar and a
-			    front pocket, clipped to the J so nothing hangs past the body. %>
+			    front pocket, clipped to the J so nothing hangs past the body.
+			    Each panel starts on its own side of the J's edge (x38 right,
+			    x24 left, where the silhouette turns under the hook) and the
+			    left panel reaches the hem at y228, so neither side leaves a
+			    strip of J showing below the collar. %>
 			<g data-outfit="hoodie" clip-path="url(#thejawn-body-clip)" style="display:none">
-				<path d="M 30 168 C 18 192 24 218 48 230 L 78 230 C 66 216 64 196 72 180 C 56 187 40 182 30 168 Z"
+				<path d="M 24 166 C 16 192 24 218 48 230 L 78 230 C 66 216 64 196 72 180 C 56 187 40 182 30 168 Z"
 				      fill="#5b4bb8" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
 				<path d="M 145 168 C 146 188 138 206 128 218 C 120 226 112 230 106 233 L 110 228 L 112 196 L 122 180 Z"
 				      fill="#5b4bb8" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>

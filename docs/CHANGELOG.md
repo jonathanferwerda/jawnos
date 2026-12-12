@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5469 - Hoodie: fit both panels to the J so neither side shows skin
 - v0.1.5468 - House repair: set the local embed endpoint
 - v0.1.5467 - Clothesline: the routine under way keeps its steps; merge a split in the plan
 - v0.1.5466 - watch: a serial IR carrier diagnostic

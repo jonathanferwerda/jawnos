@@ -211,7 +211,10 @@ either side, while the doctor coat keeps its original unclipped dimensions
 Health self outline is a cartoon figure whose hair, proportions, build and
 belly all answer the listed body metrics. A later wardrobe pass gave every
 data character a second non-plain outfit and one accessory, rotating on the
-same calendar day as the outfit, and gave Jawn a hoodie and a medal.
+same calendar day as the outfit, and gave Jawn a hoodie and a medal; the hoodie's two panels start on
+x38 (right) and x24 (left), the points where the J's edge turns under the
+hook, and the left one reaches the hem, so no strip of J shows below the collar
+on either side.
 
 ## Voice and part
 

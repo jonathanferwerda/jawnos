@@ -532,6 +532,8 @@ like($js, qr/state\.dailyOutfit = !!opts\.daily \|\| !outfitGiven/,
 like($js, qr/today !== state\.outfitDay/, 'the draw loop re-picks the outfit when the calendar day changes');
 like($js, qr/state\.opts\.outfit = thejawnFaceOutfitFor\(svg\)/, 'and the re-pick uses the same daily rotation as mount');
 like($face, qr/data-outfit="hoodie"/, 'the wardrobe has a hoodie');
+like($face, qr/data-outfit="hoodie"[^>]*clip-path="url\(#thejawn-body-clip\)"/, 'the hoodie is clipped to the J like the other torso outfits');
+like($face, qr/<path d="M 24 166 [^"]*L 78 230/, 'the hoodie reaches both sides of the J from collar to hem, so neither side shows skin');
 like($face, qr/data-accessory="medal"/, 'Jawn has a medal accessory');
 like($js, qr/^function thejawnFaceAccessoriesFor/m, 'the accessory helper is top-level');
 like($js, qr/THEJAWN_DAILY_ACCESSORIES/, 'Jawn rotates an accessory a day');
