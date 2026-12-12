@@ -602,31 +602,27 @@ $(document).on('contextmenu', function(e) {
 	if (!$(e.target).closest('.background').length) { $('.clothesline_menu').remove(); }
 });
 
-// The agent's pending suggestion is accepted or dropped from the dialog. The
-// server validates it again and, on apply, re-hangs the line.
-// Review now runs the evaluation agent on the rail at once. The route records
-// the run and its tokens; the dialog reopens with the new report, tokens and
-// proposal, or shows the model's error when the run fails.
+// Review now starts a review on the queue and keeps the dialog responsive. The
+// status route is polled until the run record lands; then the dialog reloads in
+// place with the new report, token count and proposal.
 $(document).on('click', '.clothes_eval_now', function(e) {
 	e.preventDefault();
 	var btn = $(this);
 	if (btn.prop('disabled')) { return; }
 	var label = btn.text();
 	btn.prop('disabled', true).text(jawnosT('Reviewing...'));
+	var since = Date.now();
 	$.ajax({
-		url: '/manager/inventory/evaluate',
+		url: '/manager/clothesline/settings',
 		type: 'POST',
-		data: { app: '__clothesline', timestamp: Date.now() },
+		data: { action: 'review', timestamp: since },
 		success: function(response) {
-			var report = response && response.evaluation_report;
-			if (typeof jawnosAlertClose == 'function') { jawnosAlertClose(); }
-			if (report && report.error) {
-				var message = report.text || report.error;
-				if (typeof jawnosAlertText == 'function') { jawnosAlertText(message); }
-				else if (typeof jawnosAlert == 'function') { jawnosAlert($('<p>').text(message).html()); }
+			if (!response || !response.ok) {
+				btn.prop('disabled', false).text(label);
+				if (typeof jawnosAlertText == 'function') { jawnosAlertText((response && response.error) || jawnosT('The review could not start.')); }
 				return;
 			}
-			clotheslineSettings();
+			clotheslineReviewPoll(response.since || 0, btn, label);
 		},
 		error: function() {
 			btn.prop('disabled', false).text(label);
@@ -635,6 +631,46 @@ $(document).on('click', '.clothes_eval_now', function(e) {
 	});
 });
 
+function clotheslineReviewPoll(since, btn, label) {
+	var tries = 0;
+	var poll = function() {
+		tries++;
+		$.ajax({
+			url: '/manager/clothesline/settings',
+			type: 'POST',
+			data: { action: 'review_status', timestamp: Date.now() },
+			success: function(status) {
+				var run = status && status.run;
+				if (run && run.timestamp && run.timestamp > since) {
+					if (run.outcome === 'failed') {
+						if (typeof jawnosAlertText == 'function') { jawnosAlertText(run.note || jawnosT('The review failed.')); }
+						return;
+					}
+					clotheslineSettings();
+					return;
+				}
+				if (tries >= 150) {
+					btn.prop('disabled', false).text(label);
+					if (typeof jawnosAlertText == 'function') { jawnosAlertText(jawnosT('The review is still running.')); }
+					return;
+				}
+				setTimeout(poll, 2000);
+			},
+			error: function() {
+				if (tries >= 5) {
+					btn.prop('disabled', false).text(label);
+					if (typeof jawnosAlertText == 'function') { jawnosAlertText(jawnosT('The review request failed.')); }
+					return;
+				}
+				setTimeout(poll, 2000);
+			}
+		});
+	};
+	setTimeout(poll, 1200);
+}
+
+// The agent's pending suggestion is accepted or dropped from the dialog. The
+// server validates it again and, on apply, re-hangs the line.
 function clotheslineProposal(action) {
 	$.ajax({
 		url: '/manager/clothesline/settings',

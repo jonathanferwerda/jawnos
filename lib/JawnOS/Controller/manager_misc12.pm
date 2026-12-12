@@ -541,6 +541,14 @@ sub action_41752 {
 		my $ok = ($action eq 'apply') ? &subs::clothesline_proposal_apply() : &subs::clothesline_proposal_dismiss();
 		return $c->render(json => { ok => ($ok ? 1 : 0) });
 	}
+	if ($action eq 'review') {
+		my $since = &subs::clothesline_review_mark();
+		my $error = &subs::clothesline_review_now();
+		return $c->render(json => { ok => ($error ? 0 : 1), error => $error, since => $since });
+	}
+	if ($action eq 'review_status') {
+		return $c->render(json => &subs::clothesline_review_status());
+	}
 	my $value = $c->param('value') // '';
 	my $payload = eval { decode_json $value } || {};
 	my $ok = &subs::clothesline_anticipatory_save($payload);

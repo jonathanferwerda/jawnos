@@ -571,7 +571,7 @@ sub appointment_evaluation_job {
 	# A job queued before this machine stopped scheduling (a restart, or a policy
 	# change with one still waiting behind the worker's delay) must not run on a
 	# phone or tablet.
-	unless (&evaluation_auto_here()) {
+	unless ($data->{'manual'} || &evaluation_auto_here()) {
 		$job->finish({ app => $app, skipped => 'automatic evaluations run on a server or a computer' });
 		return;
 	}
@@ -588,6 +588,7 @@ sub appointment_evaluation_job {
 	# working machine becomes a candidate and a capable peer is asked instead.
 	unless (&subs::evaluation_agent_ready()) {
 		$log->info('evaluation ' . $app . ': no reachable evaluation agent on this machine; standing down') if defined $log;
+		&subs::evaluation_run_record($app, { timestamp => &subs::rightNow(), machine => $here, model => '', outcome => 'failed', note => 'no evaluation agent reachable here' }) if $data->{'manual'};
 		$job->finish({ app => $app, skipped => 'no evaluation agent reachable here' });
 		return;
 	}

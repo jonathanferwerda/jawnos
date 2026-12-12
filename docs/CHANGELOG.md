@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5442 - Clothesline: run reviews on the queue, and offer Review now in Intelligence
 - v0.1.5441 - AGENTS: add the semantic code index lookup for outside editors
 - v0.1.5440 - Guide: remember time-word follow-ups and count choice rescues
 - v0.1.5439 - Health: read the feeling-to-action links in the Guide and on Now

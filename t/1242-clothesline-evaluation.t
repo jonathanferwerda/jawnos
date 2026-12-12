@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Hang.pm lib/JawnOS/Domain/Budget2.pm lib/JawnOS/Controller/manager_misc12.pm public/js/manager/clothesline/01_timeline.js templates/apps/clothesline/settings.html.ep templates/apps/intelligence.html.ep
+# tests-for: lib/JawnOS/Domain/Hang.pm lib/JawnOS/Domain/Budget2.pm lib/JawnOS/Domain/Evaluation.pm lib/JawnOS/Controller/manager_misc12.pm public/js/manager/clothesline/01_timeline.js public/js/manager/intelligence.js templates/apps/clothesline/settings.html.ep templates/apps/intelligence.html.ep templates/apps/intelligence/evaluations.html.ep
 # covers:    The rail as an evaluation scope. The briefing carries the learned
 #            waves with their hours, the head actually hung enriched with each
 #            pill's own hour, the self-test ranks and the recent hangs, so an
@@ -20,12 +20,26 @@ use Mojo::JSON qw(encode_json);
 
 require JawnOS::Domain::Hang;
 require JawnOS::Domain::Budget2;
+require JawnOS::Domain::Evaluation;
 
 {
 	package FakeRows;
 	sub new   { my ($class, $rows) = @_; return bless { rows => $rows || [] }, $class }
 	sub hashes { return Mojo::Collection->new(@{ $_[0]->{'rows'} }) }
 	sub hash   { return $_[0]->{'rows'}->[0] }
+}
+
+{
+	package FakeQueue;
+	sub new { return bless { queued => [] }, shift }
+	sub enqueue { my ($self, $task, $args, $opt) = @_; push @{ $self->{'queued'} }, { task => $task, args => $args, opt => $opt }; return 'job-1'; }
+}
+
+{
+	package FakeJob;
+	sub new { return bless { finished => undef, failed => undef }, shift }
+	sub finish { $_[0]->{'finished'} = $_[1]; return 1 }
+	sub fail { $_[0]->{'failed'} = $_[1]; return 1 }
 }
 
 use Mojo::Collection;
@@ -214,6 +228,72 @@ use Mojo::Collection;
 	is_deeply($p->{'next'}->{'apps'}, [ 'sleep' ], 'the preview names the next pills');
 }
 
+# ---------------------------------------------------------------- the review now
+{
+	my $queue = FakeQueue->new;
+	local *subs::rightNow = sub { return 1_800_000_000_000 };
+	local *subs::db_select = sub { return FakeRows->new([]) };
+	local *subs::evaluation_agent_ready = sub { return 1 };
+	local *subs::minion_grabber = sub { return $queue };
+	my $error = &subs::clothesline_review_now();
+	is($error, '', 'a manual review queues');
+	is($queue->{'queued'}[0]{'task'}, 'appointment_evaluation', 'the evaluation job is queued');
+	is_deeply($queue->{'queued'}[0]{'args'}, [ { app => '__clothesline', each_run => 1, manual => 1 } ], 'the rail is manual and each_run');
+
+	local *subs::evaluation_agent_ready = sub { return 0 };
+	is(&subs::clothesline_review_now(), 'no evaluation agent is reachable from this machine', 'no model here refuses the review');
+
+	local *subs::evaluation_agent_ready = sub { return 1 };
+	local *subs::db_select = sub { return FakeRows->new([ { job => 'eval:__clothesline', state => 'running', at => 1_800_000_000_000 } ]) };
+	my $again = FakeQueue->new;
+	local *subs::minion_grabber = sub { return $again };
+	is(&subs::clothesline_review_now(), '', 'a live run is not restarted');
+	is(scalar @{ $again->{'queued'} }, 0, 'and nothing is queued again');
+}
+
+# ------------------------------------------------------------ the review status
+{
+	local *subs::rightNow = sub { return 1_800_000_000_000 };
+	local *subs::db_select = sub { return FakeRows->new([ { job => 'eval:__clothesline', state => 'running', at => 1_800_000_000_000 } ]) };
+	local *subs::setting_grabber = sub { return encode_json([ { timestamp => 1_800_000_000_500, outcome => 'ran', tokens => 42, note => '' } ]) };
+	local *subs::evaluation_report_for = sub { return { timestamp => 1_800_000_000_400, tokens => 42, model => 'test-model' } };
+	my $st = &subs::clothesline_review_status();
+	is($st->{'running'}, 1, 'a live job reads running');
+	is($st->{'run'}{'timestamp'}, 1_800_000_000_500, 'the newest run rides along');
+	is($st->{'run'}{'tokens'}, 42, 'its tokens ride along');
+	is($st->{'report'}{'model'}, 'test-model', 'the report rides along');
+}
+
+# ------------------------------------------------------------ the review mark
+{
+	local *subs::setting_grabber = sub { return encode_json([ { timestamp => 123 } ]) };
+	is(&subs::clothesline_review_mark(), 123, 'the mark is the newest run');
+}
+
+# ------------------------------------------------------- a manual job runs anywhere
+{
+	my (@runs, $claimed, $noted);
+	local *subs::vacation_active = sub { return 1 };
+	local *subs::evaluation_auto_here = sub { return 0 };
+	local *subs::ai_house_me = sub { return 'me-box' };
+	local *subs::setting_grabber = sub { return 'me-box' };
+	local *subs::settings_grabber = sub { return { eval_assistant => 'test-model' } };
+	local *subs::evaluation_agent_ready = sub { return 1 };
+	local *subs::ai_job_claim = sub { $claimed = 1; return 1 };
+	local *subs::evaluation_agent = sub { return { text => 'ok', tokens => 7, timestamp => 123 } };
+	local *subs::evaluation_run_record = sub { my ($app, $rec) = @_; push @runs, { app => $app, %$rec }; return 1 };
+	local *subs::ai_job_note = sub { $noted = 1; return 1 };
+	local *subs::rightNow = sub { return 1_800_000_000_000 };
+	my $job = FakeJob->new;
+	&subs::appointment_evaluation_job($job, { app => '__clothesline', each_run => 1, manual => 1 });
+	ok($claimed, 'a manual run claims the rail job');
+	ok($noted, 'the job notes the run');
+	is($runs[0]{'app'}, '__clothesline', 'the run is recorded on the rail scope');
+	is($runs[0]{'outcome'}, 'ran', 'and it ran');
+	is($runs[0]{'tokens'}, 7, 'and its tokens ride along');
+	is(ref $job->{'finished'}, 'HASH', 'the job finishes');
+}
+
 # ------------------------------------------------------- the dialog wiring
 {
 	my $root = "$FindBin::Bin/..";
@@ -233,8 +313,14 @@ use Mojo::Collection;
 	like($tpl, qr/clothes_proposal_day/, 'the dialog draws the proposal rows');
 	like($tpl, qr/clothes_eval_now/, 'the dialog carries the Review now button');
 	my $js = read_file("$root/public/js/manager/clothesline/01_timeline.js");
-	like($js, qr{inventory/evaluate}, 'Review now posts to the evaluation route');
-	like($js, qr/app: '__clothesline'/, 'Review now names the rail scope');
+	like($js, qr{action: 'review'}, 'Review now enqueues a review');
+	like($js, qr{action: 'review_status'}, 'Review now polls the status');
+	like($ctrl, qr/clothesline_review_now/, 'the dialog queues the review');
+	like($ctrl, qr/clothesline_review_status/, 'the dialog reads the review status');
+	like($intel, qr/class="intelligence_eval_now"/, 'the Intelligence row carries Review now');
+	my $intel_js = read_file("$root/public/js/manager/intelligence.js");
+	like($intel_js, qr/intelligence_eval_now/, 'the Intelligence row button has a handler');
+	like($intel_js, qr{action: 'review_status'}, 'the Intelligence row polls the status');
 }
 
 # ------------------------------------------------------------ the plan line

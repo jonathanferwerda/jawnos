@@ -1369,6 +1369,61 @@ sub clothesline_proposal_apply {
 	return 1;
 }
 
+# A person's Review now: one manual run of the rail's evaluation on the queue,
+# not in the request. The job is the scheduled one, marked manual so a phone or
+# tablet may start it and the vacation skip does not apply; the dialog polls the
+# status route until the run record lands.
+sub clothesline_review_now {
+	my $key = 'eval:__clothesline';
+	my $job = eval { &db_select('ai_jobs', undef, { job => $key })->hashes->[0] } || {};
+	my $now = &rightNow();
+	if (($job->{'state'} || '') eq 'running' && (($job->{'at'} || 0) + 0) > $now - 15 * 60 * 1000) {
+		return '';  # already running; the caller polls
+	}
+	return 'no evaluation agent is reachable from this machine' unless &evaluation_agent_ready();
+	my $ok = eval {
+		&minion_grabber()->enqueue(
+			'appointment_evaluation' => [ { app => '__clothesline', each_run => 1, manual => 1 } ],
+			{ attempts => 2 },
+		);
+		1;
+	};
+	return $ok ? '' : 'the review could not be queued';
+}
+
+sub clothesline_review_status {
+	my $key = 'eval:__clothesline';
+	my $job = eval { &db_select('ai_jobs', undef, { job => $key })->hashes->[0] } || {};
+	my $now = &rightNow();
+	my $running = (($job->{'state'} || '') eq 'running' && (($job->{'at'} || 0) + 0) > $now - 15 * 60 * 1000) ? 1 : 0;
+	my $runs = eval { decode_json(&setting_grabber({ app => '__clothesline', setting => 'evaluation_runs' }) || '') } || [];
+	my $last = (ref $runs eq 'ARRAY' && ref $runs->[0] eq 'HASH') ? $runs->[0] : {};
+	my $report = eval { &evaluation_report_for('__clothesline') } || {};
+	return {
+		ok => 1,
+		running => $running,
+		run => {
+			timestamp => 0 + ($last->{'timestamp'} || 0),
+			outcome => ($last->{'outcome'} || ''),
+			note => ($last->{'note'} || ''),
+			tokens => 0 + ($last->{'tokens'} || 0),
+		},
+		report => {
+			timestamp => 0 + ($report->{'timestamp'} || 0),
+			tokens => 0 + ($report->{'tokens'} || 0),
+			model => ($report->{'model'} || ''),
+		},
+	};
+}
+
+# The newest run the rail has, so a poll can tell the run it started from one
+# that was already there without comparing the browser's clock to the house's.
+sub clothesline_review_mark {
+	my $runs = eval { decode_json(&setting_grabber({ app => '__clothesline', setting => 'evaluation_runs' }) || '') } || [];
+	my $last = (ref $runs eq 'ARRAY' && ref $runs->[0] eq 'HASH') ? $runs->[0] : {};
+	return 0 + ($last->{'timestamp'} || 0);
+}
+
 # The current week, Monday first: the learned head for each day, and the
 # person's own list where they curated one. The dialog walks these. A day is
 # shown as the waves the routine keeps - the morning, the midday, the

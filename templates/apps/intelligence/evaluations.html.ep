@@ -20,6 +20,7 @@
 					<th class="intelligence_sort" data-sort-key="tokens30" data-sort-type="num" role="button" tabindex="0"><%= &subs::ui('Tokens 30d') %></th>
 					<th class="intelligence_sort" data-sort-key="lasttokens" data-sort-type="num" role="button" tabindex="0"><%= &subs::ui('Last run tokens') %></th>
 					<th class="intelligence_sort" data-sort-key="avg" data-sort-type="num" role="button" tabindex="0"><%= &subs::ui('Average per run') %></th>
+					<th><%= &subs::ui('Run') %></th>
 				</tr></thead>
 				<tbody>
 				<% my $evaluations = (ref $d->{'evaluations'} eq 'ARRAY') ? $d->{'evaluations'} : []; %>
@@ -52,6 +53,11 @@
 						<td class="intelligence_num" data-reading="intelligence.evaluation.<%= $row->{'scope'} %>.tokens_30d" data-sort="<%= $row->{'tokens_30d'} || 0 %>"><%= $num->($row->{'tokens_30d'}) %></td>
 						<td class="intelligence_num" data-reading="intelligence.evaluation.<%= $row->{'scope'} %>.last_run_tokens" data-sort="<%= $row->{'last_run_tokens'} || 0 %>"><%= $num->($row->{'last_run_tokens'}) %></td>
 						<td class="intelligence_num" data-reading="intelligence.evaluation.<%= $row->{'scope'} %>.avg_per_run" data-sort="<%= $row->{'avg_per_run'} || 0 %>"><%= $num->($row->{'avg_per_run'}) %></td>
+						<td class="intelligence_run_cell">
+							<% if ($row->{'scope'} eq '__clothesline') { %>
+							<button type="button" class="intelligence_eval_now" data-scope="<%= $row->{'scope'} %>" hint="<%= &subs::ui('Run the evaluation agent now') %>"><%= &subs::ui('Review now') %></button>
+							<% } %>
+						</td>
 					</tr>
 				<% } %>
 				</tbody>

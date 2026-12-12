@@ -412,6 +412,75 @@ $(document).on('keydown', function(event) {
 document.addEventListener('scroll', function() { intelligenceDaysClose(); }, true);
 $(window).on('resize', function() { intelligenceDaysClose(); });
 
+// --- Review now, from the Evaluations row -----------------------------------
+// The same on-demand run as the clothesline settings: enqueue, poll the status,
+// then reload the section so the row's last run, tokens and state are fresh.
+$(document).on('click', '#intelligence .intelligence_eval_now', function(e) {
+	e.preventDefault();
+	var btn = $(this);
+	if (btn.prop('disabled')) { return; }
+	var label = btn.text();
+	btn.prop('disabled', true).text(jawnosT('Reviewing...'));
+	intelligenceNote('');
+	var since = Date.now();
+	$.ajax({
+		url: '/manager/clothesline/settings',
+		type: 'POST',
+		data: { action: 'review', timestamp: since },
+		success: function(response) {
+			if (!response || !response.ok) {
+				btn.prop('disabled', false).text(label);
+				intelligenceNote((response && response.error) || jawnosT('The review could not start.'));
+				return;
+			}
+			intelligenceReviewPoll(response.since || 0, btn, label);
+		},
+		error: function() {
+			btn.prop('disabled', false).text(label);
+			intelligenceNote(jawnosT('The review request failed.'));
+		}
+	});
+});
+
+function intelligenceReviewPoll(since, btn, label) {
+	var tries = 0;
+	var poll = function() {
+		tries++;
+		$.ajax({
+			url: '/manager/clothesline/settings',
+			type: 'POST',
+			data: { action: 'review_status', timestamp: Date.now() },
+			success: function(status) {
+				var run = status && status.run;
+				if (run && run.timestamp && run.timestamp > since) {
+					if (run.outcome === 'failed') {
+						btn.prop('disabled', false).text(label);
+						intelligenceNote(run.note || jawnosT('The review failed.'));
+						return;
+					}
+					intelligenceSectionLoad('evaluations');
+					return;
+				}
+				if (tries >= 150) {
+					btn.prop('disabled', false).text(label);
+					intelligenceNote(jawnosT('The review is still running.'));
+					return;
+				}
+				setTimeout(poll, 2000);
+			},
+			error: function() {
+				if (tries >= 5) {
+					btn.prop('disabled', false).text(label);
+					intelligenceNote(jawnosT('The review request failed.'));
+					return;
+				}
+				setTimeout(poll, 2000);
+			}
+		});
+	};
+	setTimeout(poll, 1200);
+}
+
 // --- sorting the Evaluations table -------------------------------------------
 // Every header cell sorts its column; pressing it again reverses the order. The
 // server puts data-sort on each cell (a lowercased label, an epoch, or a raw
