@@ -467,7 +467,15 @@ sub action_10222 {
 	$result->{'version'} = &subs::jawn_version();
 	if ($restart) {
 		my $how = $result->{'status'} || 'updated';
-		$c->on(finish => sub { &subs::restart_request('Update now from the Dev panel (' . $how . ')') });
+		# The master stops this worker once the response is on the wire, but the
+		# browser has not read it yet. A restart on the finish event raced the
+		# socket, so the Dev panel's error handler said "could not update" for an
+		# update that had worked. Let the reply land, then ask for the restart.
+		$c->on(finish => sub {
+			Mojo::IOLoop->timer(2 => sub {
+				&subs::restart_request('Update now from the Dev panel (' . $how . ')');
+			});
+		});
 	}
 	$c->render(json => $result);
 }
