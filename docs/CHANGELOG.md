@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5572 - timeline: give the dot's ring a glow and clear the words from it
 - v0.1.5571 - Guide: re-rank the archive RECALL by meaning, opt-in
 - v0.1.5570 - Health: open the symptom shelf on Now, and keep custom descriptors
 - v0.1.5569 - Narrow the sole-owner create rewrite to the owner's own vocabulary

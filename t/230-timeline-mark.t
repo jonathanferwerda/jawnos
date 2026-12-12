@@ -81,6 +81,16 @@ like($src, qr/if \(after\) \{ after\(\); \}/,
 like($src, qr/pseudoGenerator\(appts, l\['type'\], x - \(dotIcon \/ 2\), rowY - \(dotIcon \/ 2\), dotIcon, dotIconClip, function\(\)\{.*?ctx\.arc\(x, rowY, dotRadius, 0, \(Math\.PI \* 2\)\);\s*\n\s*ctx\.stroke\(\);.*?\}\);/s,
 	'the icon is drawn, then the ink ring is stroked over its edge');
 
+# --- the ring glows, and the words stand clear of it ------------------------
+# a soft radial glow in the appointment's colour sits outside the ring; the
+# row's name starts past the glow rather than inside the halo
+like($src, qr/var glowReach = 12;/, 'the glow has a fixed, soft reach');
+like($src, qr/var timelineGlow = function\(cx, cy, colour, alpha\) \{.*?createRadialGradient\(cx, cy, dotEdge, cx, cy, dotEdge \+ glowReach\)/s,
+	'it fades from the ring outward in the appointment colour');
+like($src, qr/timelineGlow\(x, rowY, colour\);/, 'the occurrence wears it');
+like($src, qr/timelineGlow\(gx, rowY, colour, 0\.12\);/, 'a ghost wears a fainter one');
+like($src, qr/var labelX = x \+ dotEdge \+ 14;/, 'the name starts past the glow, not inside the halo');
+
 # the slider previews live: the repaint hook redraws the timeline too
 my $taskbar = read_file("$root/public/js/manager/taskbar.js");
 like($taskbar, qr/function jawnosButtonBorderRepaint\(\).*?timelinePrinter\(appts\)/s,

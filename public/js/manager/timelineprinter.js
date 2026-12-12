@@ -110,6 +110,21 @@ function timelinePrinter(appts,sort,offset) {
 	// dot wide - the widest ring it wears - so the whole circle stays visible
 	var dotEdge = dotRadius + (halo ? dotHalo : dotRing) / 2;
 	var column = canvas.width - dotEdge * 2;
+	// the ring wears a soft glow in the appointment's colour, and the row's
+	// words stand clear of it rather than starting inside the halo
+	var glowReach = 12;
+	var timelineGlow = function(cx, cy, colour, alpha) {
+		var grad = ctx.createRadialGradient(cx, cy, dotEdge, cx, cy, dotEdge + glowReach);
+		grad.addColorStop(0, colour);
+		grad.addColorStop(1, 'rgba(0,0,0,0)');
+		ctx.save();
+		ctx.globalAlpha = (alpha == undefined) ? 0.35 : alpha;
+		ctx.fillStyle = grad;
+		ctx.beginPath();
+		ctx.arc(cx, cy, dotEdge + glowReach, 0, (Math.PI * 2));
+		ctx.fill();
+		ctx.restore();
+	};
 	// a ghost carries no percent of its own: it is placed from its moment the way
 	// an edge-pinned row is, clamped to the same 0..2 a true percent runs over
 	var ghostPct = function(l) {
@@ -197,6 +212,7 @@ function timelinePrinter(appts,sort,offset) {
 			// the dot: halo, the appointment's own colour in a disc, and the
 			// span's start cap. The pseudonym's icon fills the middle and the
 			// dot's ink ring is stroked over its edge afterwards.
+			timelineGlow(x, rowY, colour);
 			ctx.save();
 			if (halo) {
 				ctx.strokeStyle = halo;
@@ -232,7 +248,7 @@ function timelinePrinter(appts,sort,offset) {
 				ctx.stroke();
 			});
 
-			var labelX = x + 20;
+			var labelX = x + dotEdge + 14;
 			var labelEnd = labelX;
 			var nameOnThisDot = false;
 			if (!named) {
@@ -260,6 +276,7 @@ function timelinePrinter(appts,sort,offset) {
 			var gx = dotEdge + (column * ghostPct(gh) / 2);
 			ctx.save();
 			ctx.globalAlpha = 0.3;
+			timelineGlow(gx, rowY, colour, 0.12);
 			var gStartPct = parseFloat(gh[scope + '_start_percent']);
 			if ( !isFinite(gStartPct) && gh['duration'] ) {
 				gStartPct = (gh['timestamp'] - gh['duration'] - appts['__specs']['start']) / (appts['__specs']['timestamp'] - appts['__specs']['start']);
