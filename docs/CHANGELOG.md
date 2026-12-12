@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5555 - timeline: keep the span's start a small dot
 - v0.1.5554 - Fill tones for a house catalogue made before they were measured
 - v0.1.5553 - Guide: one honesty pass, one repeat guard, and dates that are dates
 - v0.1.5552 - guide data: name the catalog on refusal, refine a bare period plan
