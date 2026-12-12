@@ -76,7 +76,9 @@ var JAWN_HEALTH_PHYSICAL_MOODS = {
 	pain: 'unwell', headache: 'unwell', sore_throat: 'unwell',
 	cold: 'unwell', flu: 'unwell', fever: 'unwell',
 	swelling: 'unwell', numbness: 'unwell', stiffness: 'unwell',
-	fatigue: 'tired', anxiety: 'anxious', low_mood: 'low', joy: 'bright'
+	fatigue: 'tired', anxiety: 'anxious', low_mood: 'low', joy: 'bright',
+	itch: 'unwell', rash: 'unwell', lesion: 'unwell', weakness: 'unwell',
+	sensory: 'unwell', sick: 'unwell', breath: 'unwell', heart: 'unwell'
 };
 
 // The feeling words, by weather. The first list that owns a word wins, so a

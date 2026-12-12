@@ -518,12 +518,17 @@ sub action_92311 {
 		($guide_data && $guide_partial eq 'persona/character') ? (character => $guide_data) : ()
 	);
 	my $guide_speaking = eval { &subs::the_jawn_speaking_persona({ character => $guide_character }) } || {};
+	my $health_logic = $permissive
+		? &subs::health_logic_derive({ since => $mood_since, now => &subs::rightNow() })
+		: { ok => 0, error => 'locked' };
+	my @health_experiences = $permissive ? @{ _health_experiences() } : ();
+	my $checkin = $permissive ? _health_checkin_questions($health_logic, \@health_experiences) : [];
 	my $content = $c->render_to_string(
 		template => 'apps/health',
 		locked => ($permissive ? 0 : 1),
 		unlock => $unlock,
 		profile => _health_profile(),
-		experiences => ($permissive ? _health_experiences() : []),
+		experiences => ($permissive ? \@health_experiences : []),
 		private_open => $private_open,
 		subjects => ($permissive ? _health_subjects() : []),
 		subject => $subject,
@@ -540,6 +545,8 @@ sub action_92311 {
 		guide_feel => ($permissive ? _health_guide_feel_on() : 0),
 		feel_coding => ($permissive ? _health_feel_coding($mood_since) : []),
 		health_vocabulary => ($permissive ? &subs::health_emotions() : []),
+		health_zone_symptoms => ($permissive ? _health_zone_symptoms() : { zones => {}, parts => {} }),
+		health_checkin => $checkin,
 		feeling_actions => ($permissive ? &subs::health_feeling_action_map() : {}),
 		thejawn_companion => ($permissive ? _health_thejawn_companion_on() : 0),
 		thejawn_companion_size => ($permissive ? _health_thejawn_companion_size() : 'medium'),
@@ -554,7 +561,7 @@ sub action_92311 {
 		initiative_machines => $initiative_machines,
 		initiative_machine => $initiative_machine,
 		dictate_mic => ($permissive ? &subs::health_dictate_mic() : 'auto'),
-		health_logic => ($permissive ? &subs::health_logic_derive({ since => $mood_since, now => &subs::rightNow() }) : { ok => 0, error => 'locked' }),
+		health_logic => $health_logic,
 		persona => $persona_state->{'persona'},
 		persona_versions => $persona_state->{'versions'},
 		persona_active_uuid => $persona_state->{'active_uuid'},
@@ -794,6 +801,13 @@ sub action_92315 {
 		next unless ref $e eq 'HASH';
 		my $zone = $e->{'zone'} // '';
 		my $kind = $e->{'kind'} // '';
+		my $symptom = lc(_health_text($e->{'symptom'} // '', 40));
+		$symptom =~ s/[^a-z0-9_]+/_/g;
+		$symptom = '' unless subs::health_symptom_meta($symptom);
+		if (!$kind && $symptom) {
+			my $meta = subs::health_symptom_meta($symptom) || {};
+			$kind = $meta->{'kind'} // '';
+		}
 		$zone = subs::health_zone_alias()->{$zone} if exists subs::health_zone_alias()->{$zone};
 		next unless subs::health_zone_names()->{$zone} && subs::health_kind_names()->{$kind};
 		my $sev = $e->{'severity'};
@@ -809,6 +823,23 @@ sub action_92315 {
 		# use, so an unknown or damaged part is simply not kept.
 		my $part = $e->{'part'} // '';
 		$part = '' unless (!ref $part && $part =~ /^[A-Za-z0-9_]{1,40}$/);
+		my %extra;
+		$extra{'symptom'} = $symptom if $symptom;
+		foreach my $field (qw(pattern onset trend evidence certainty care treatment_response)) {
+			my $value = lc(_health_text($e->{$field} // '', 30));
+			next unless length $value;
+			my $check = subs->can('health_symptom_' . $field . '_ok');
+			my $ok = $check ? eval { $check->($value) } : 0;
+			$extra{$field} = $value if $ok;
+		}
+		foreach my $field (qw(surface extent severity_word treatment)) {
+			my $value = _health_text($e->{$field} // '', $field eq 'treatment' ? 120 : 60);
+			$extra{$field} = $value if length $value;
+		}
+		my $feel_slug = lc(_health_text($e->{'feeling'} // '', 80));
+		$feel_slug =~ s/[^a-z0-9]+/_/g;
+		$feel_slug =~ s/^_+|_+$//g;
+		$extra{'feeling'} = substr($feel_slug, 0, 60) if length $feel_slug;
 		my $appt_uuid = $e->{'appt_uuid'} // '';
 		$appt_uuid = '' unless $appt_uuid =~ /^[A-Za-z0-9_-]{1,90}$/;
 		# The stored entry keeps its session when the client did not echo it.
@@ -817,16 +848,26 @@ sub action_92315 {
 			$appt_uuid = $was if $was =~ /^[A-Za-z0-9_-]{1,90}$/;
 		}
 		if (!length $appt_uuid && length $start_uuid && $start_uuid eq $uuid) {
+			my $label = $symptom && subs::health_symptom_meta($symptom)
+				? subs::health_symptom_meta($symptom)->{'label'}
+				: &subs::format_name($kind);
+			my $place = $part ? &subs::format_name($part) . ' - ' . &subs::format_name($zone)
+				: &subs::format_name($zone);
+			my @bits = ($label . ' - ' . $place);
+			push @bits, $extra{'pattern'} if $extra{'pattern'};
+			push @bits, $extra{'onset'} if $extra{'onset'};
+			push @bits, $extra{'trend'} if $extra{'trend'};
 			my $appt = eval {
 				&appointment_writer($c, {
 					app => 'health',
 					type => 'start',
 					timestamp => &subs::rightNow(),
-					notes => &subs::format_name($kind) . ' - ' . &subs::format_name($zone),
+					notes => join(', ', @bits),
 					data => encode_json({
 						source => 'self_experience',
 						kind => $kind,
 						zone => $zone,
+						(%extra),
 					}),
 				});
 			};
@@ -837,6 +878,7 @@ sub action_92315 {
 			uuid => $uuid,
 			($part ? (part => $part) : ()),
 			($appt_uuid ? (appt_uuid => $appt_uuid) : ()),
+			(%extra),
 		};
 	}
 	# An experience the person took away takes its session with it.
@@ -1201,6 +1243,15 @@ sub action_92331 {
 	my $zones = _health_appointment_zones();
 	my $sessions = _health_appointment_sessions();
 
+	# One answer to a check-in question ("still there", "a little better",
+	# "gone", "it is back"). It refreshes or clears the record it asks about
+	# rather than adding a second glow, and still leaves a feeling row.
+	if ($op eq 'checkin') {
+		my $r = _health_checkin_answer($c, $c->param('id'), $c->param('answer'),
+			$c->param('person'), $c->param('source'));
+		$c->render(json => $r);
+		return;
+	}
 	# A self-report of a feeling. A voice or Guide turn posts `feeling` without an
 	# op, so infer it: the person's words become a pos=feel appointment and, when a
 	# body kind and zone are named, a body-map experience too.
@@ -1212,37 +1263,37 @@ sub action_92331 {
 		# not repeated when it is already part of the earlier description.
 		my $context = _health_text($c->param('context'), 500);
 		my $notes = _health_feel_merge($context, $text);
-		my $structured = length($c->param('subtype') // '') || length($c->param('intensity') // '')
-			|| length($c->param('polarity') // '') || length($c->param('kind') // '');
 		# A description that says an ailment has eased is the end of a record,
-		# not a new feeling. The deterministic read runs before the model, so the
-		# common phrase works even when the model names nothing.
-		if (!$structured) {
-			my $resolved = _health_feel_resolve($c, $notes, $c->param('person'), $c->param('source'));
+		# not a new feeling. The deterministic read runs before the model, and
+		# even when a Guide turn supplied a kind: "my eczema is a lot better"
+		# must not become a second, fresh ailment. An explicit trend of worse or
+		# same is not a resolution.
+		my $trend = lc(_health_text($c->param('trend') // '', 30));
+		if ($trend !~ /^(?:worse|same)$/) {
+			my $resolved = _health_feel_resolve($c, $notes, $c->param('person'), $c->param('source'), {
+				symptom => $c->param('symptom'), kind => $c->param('kind'),
+				zone => $c->param('zone'), trend => $trend,
+			});
 			if (ref $resolved eq 'HASH' && $resolved->{'ok'}) {
 				$c->render(json => $resolved);
 				return;
 			}
 		}
-		# A free description ("tired and a bit anxious") is split into the feelings
-		# it names; a short single feeling, or one that already carries structure,
-		# is written as it was posted. A follow-up is always read with the model,
-		# because the answer only means something against the earlier words.
-		if (!$structured && (length $context || $text =~ /\s/ || length($text) > 24)) {
+		# A free description ("tired and a bit anxious", or a Guide turn that
+		# happens to carry a kind) is split into the observations it names. A
+		# short single feeling with structure is written as it was posted; a
+		# follow-up is always read with the model, because the answer only means
+		# something against the earlier words.
+		if (length $context || $text =~ /\s/ || length($text) > 24) {
 			my $split = length $context
 				? _health_feel_parse($text, $context)
 				: _health_feel_parse($text);
-			# The words were too vague to name a feeling (or the body part they
-			# point at): ask one short question and write nothing yet. The combined
-			# words go back as the context for the answer.
-			if (ref $split eq 'HASH' && length($split->{'ask'} // '')
-				&& !(ref $split->{'feelings'} eq 'ARRAY' && @{$split->{'feelings'}})) {
-				$c->render(json => { ok => 0, ask => $split->{'ask'}, context => $notes });
-				return;
-			}
-			if (ref $split eq 'ARRAY' && @{$split}) {
+			my $clean = ref $split eq 'HASH' ? ($split->{'feelings'} || [])
+				: (ref $split eq 'ARRAY' ? $split : []);
+			my $ask = ref $split eq 'HASH' ? _health_text($split->{'ask'} // '', 160) : '';
+			if (ref $clean eq 'ARRAY' && @{$clean}) {
 				my @written;
-				foreach my $f ( @{$split} ) {
+				foreach my $f ( @{$clean} ) {
 					my $r = _health_feel_write($c, {
 						%{$f},
 						person => $c->param('person'),
@@ -1252,9 +1303,18 @@ sub action_92331 {
 					push @written, $r->{'appointment'} if $r->{'ok'} && ref $r->{'appointment'} eq 'HASH';
 				}
 				if (@written) {
-					$c->render(json => { ok => 1, feelings => \@written });
+					$c->render(json => {
+						ok => 1, feelings => \@written,
+						(length $ask ? (ask => $ask, context => $notes) : ()),
+					});
 					return;
 				}
+			}
+			# Nothing clear yet: ask one short question and write nothing. The
+			# combined words go back as the context for the answer.
+			if (length $ask) {
+				$c->render(json => { ok => 0, ask => $ask, context => $notes });
+				return;
 			}
 		}
 		my $r = _health_feel_write($c, {
@@ -1262,7 +1322,14 @@ sub action_92331 {
 			subtype => $c->param('subtype'), intensity => $c->param('intensity'),
 			polarity => $c->param('polarity'), source => $c->param('source'),
 			notes => (length $context ? $notes : $c->param('notes')), kind => $c->param('kind'),
-			zone => $c->param('zone'),
+			zone => $c->param('zone'), symptom => $c->param('symptom'),
+			zone_raw => $c->param('zone_raw'), part => $c->param('part'),
+			surface => $c->param('surface'), extent => $c->param('extent'),
+			severity_word => $c->param('severity_word'), pattern => $c->param('pattern'),
+			onset => $c->param('onset'), trend => $trend,
+			evidence => $c->param('evidence'), certainty => $c->param('certainty'),
+			care => $c->param('care'), treatment => $c->param('treatment'),
+			treatment_response => $c->param('treatment_response'),
 		});
 		$c->render(json => $r);
 		return;
@@ -1926,6 +1993,192 @@ sub _health_experiences {
 	return \@keep;
 }
 
+# The per-part shelf the page embeds: every zone's qualified descriptors, and
+# every close-up part's extra descriptors. The client merges a tapped part's
+# rows with its zone's and the general shelf, so one map serves both layers.
+my $HEALTH_ZONE_SYMPTOMS;
+sub _health_zone_symptoms {
+	return $HEALTH_ZONE_SYMPTOMS if $HEALTH_ZONE_SYMPTOMS;
+	my %zones;
+	for my $zone ( sort keys %{ subs::health_zone_names() } ) {
+		$zones{$zone} = subs::health_symptom_candidates($zone, '');
+	}
+	my %parts;
+	for my $part ( @{ subs::health_symptom_part_ids() } ) {
+		$parts{$part} = subs::health_symptom_candidates('', $part);
+	}
+	$HEALTH_ZONE_SYMPTOMS = { zones => \%zones, parts => \%parts };
+	return $HEALTH_ZONE_SYMPTOMS;
+}
+
+# A short, data-grounded check-in: what is still on the record, and what keeps
+# coming back. One question at a time; the client advances. Every question names
+# its answer texts so the reply is the same everyday phrase the window already
+# understands. Read-only.
+sub _health_checkin_questions {
+	my ($derived, $experiences) = @_;
+	$derived = {} unless ref $derived eq 'HASH';
+	my $list = ref $experiences eq 'ARRAY' ? $experiences : _health_experiences();
+	my %by_slot;
+	my @out;
+	for my $e ( reverse @{$list} ) {
+		next unless ref $e eq 'HASH';
+		my $symptom = $e->{'symptom'} // '';
+		my $meta = $symptom ? (subs::health_symptom_meta($symptom) || {}) : {};
+		my $label = $meta->{'label'} || &subs::format_name($e->{'kind'} // '');
+		my $place = &subs::format_name($e->{'part'} || $e->{'zone'} || '');
+		next unless length $label && length $place;
+		$by_slot{ join('|', $e->{'zone'} // '', $e->{'kind'} // '') } = 1 if length($e->{'kind'} // '');
+		$by_slot{ join('|', $e->{'zone'} // '', $symptom) } = 1 if length $symptom;
+		push @out, {
+			id => 'exp:' . ($e->{'uuid'} // ''),
+			kind => 'experience', zone => ($e->{'zone'} // ''), part => ($e->{'part'} // ''),
+			feeling => ($e->{'feeling'} // ''), symptom => $symptom,
+			body_kind => ($e->{'kind'} // ''),
+			question => &subs::ui('You noted') . ' ' . lc($label) . ' ' . &subs::ui('at the')
+				. ' ' . lc($place) . '. ' . &subs::ui('Is it still there?'),
+			options => [
+				{ answer => 'still',  label => &subs::ui('Still there') },
+				{ answer => 'better', label => &subs::ui('A little better') },
+				{ answer => 'gone',   label => &subs::ui('Gone') },
+			],
+			say => {
+				still => 'my ' . lc($place) . ' is still there: ' . lc($label),
+				better => 'my ' . lc($place) . ' is a little better: ' . lc($label),
+				gone => 'my ' . lc($place) . ' is gone: ' . lc($label),
+			},
+		};
+		last if @out >= 4;
+	}
+	# A recurrence the record already glows is not asked twice.
+	my @recur = @{ $derived->{'recur_symptom'} || [] };
+	push @recur, @{ $derived->{'recur'} || [] } unless @recur;
+	my %asked;
+	for my $fact ( @recur ) {
+		next unless ref $fact eq 'ARRAY' && @{$fact} >= 4;
+		my $zone = $fact->[2] // '';
+		my $key = $fact->[3] // '';
+		next unless length $zone && length $key;
+		next if $by_slot{ join('|', $zone, $key) };
+		next if $asked{ join('|', $zone, $key) }++;
+		my $symptom = subs::health_symptom_meta($key) ? $key : '';
+		my $meta = $symptom ? (subs::health_symptom_meta($symptom) || {}) : {};
+		my $label = $meta->{'label'} || &subs::format_name($key);
+		my $place = &subs::format_name($zone);
+		push @out, {
+			id => 'recur:' . $zone . ':' . $key,
+			kind => 'recur', zone => $zone, symptom => $symptom,
+			body_kind => $key,
+			question => &subs::ui('You noted') . ' ' . lc($label) . ' ' . &subs::ui('at the')
+				. ' ' . lc($place) . ' ' . &subs::ui('three times in three days. Is it back now?'),
+			options => [
+				{ answer => 'back',    label => &subs::ui('It is back') },
+				{ answer => 'not_now', label => &subs::ui('Not right now') },
+			],
+			say => {
+				back => 'my ' . lc($place) . ' is back: ' . lc($label),
+				not_now => 'it has not come back',
+			},
+		};
+		last if @out >= 6;
+	}
+	return \@out;
+}
+
+# One answer to a check-in question. Unlike a fresh feeling, "still there"
+# refreshes the row it asks about instead of adding a duplicate glow; "better"
+# keeps it and lowers the severity; "gone" removes it and stops its session.
+sub _health_checkin_answer {
+	my ($c, $id, $answer, $person, $source) = @_;
+	$id = _health_text($id, 160);
+	$answer = lc(_health_text($answer, 20));
+	return { ok => 0, error => 'bad question' } unless $id =~ /^(?:exp:[A-Za-z0-9_-]{1,80}|recur:[A-Za-z0-9_]{1,40}:[A-Za-z0-9_]{1,40})$/;
+	return { ok => 0, error => 'bad answer' } unless $answer =~ /^(?:still|better|gone|back|not_now)$/;
+	my $list = _health_experiences();
+	my $sessions = _health_appointment_sessions();
+	my $now = &subs::rightNow();
+	# "Not right now" is a real answer to a recurrence question and writes
+	# nothing, so the conversation can move on without inventing a record.
+	return { ok => 1, answer => $answer, id => $id, experiences => $list }
+		if $answer eq 'not_now';
+	my ($zone, $kind, $symptom, $part, $feeling, $severity) = ('', '', '', '', '', 0.6);
+	my $changed = 0;
+	if ($id =~ /^exp:([A-Za-z0-9_-]{1,80})$/) {
+		my $uuid = $1;
+		my @kept;
+		for my $e ( @{$list} ) {
+			if (($e->{'uuid'} // '') ne $uuid) { push @kept, $e; next; }
+			$zone = $e->{'zone'} // '';
+			$kind = $e->{'kind'} // '';
+			$symptom = $e->{'symptom'} // '';
+			$part = $e->{'part'} // '';
+			$feeling = $e->{'feeling'} // '';
+			$severity = $e->{'severity'} || 0.6;
+			$changed = 1;
+			if ($answer eq 'gone') {
+				my $appt = $e->{'appt_uuid'} // '';
+				_health_stop_session($c, $appt, 'health') if $appt =~ /^[A-Za-z0-9_-]{1,90}$/;
+				my $session = ref $sessions->{$uuid} eq 'HASH' ? $sessions->{$uuid} : undef;
+				_health_stop_session($c, $session->{'uuid'}, $session->{'app'}) if $session;
+				delete $sessions->{$uuid};
+				next;
+			}
+			if ($answer eq 'better') {
+				$e->{'severity'} = 0 + sprintf('%.2f', $severity * 0.6);
+				$e->{'severity'} = 0.1 if $e->{'severity'} < 0.1;
+				$e->{'trend'} = 'better';
+				$severity = $e->{'severity'};
+			} elsif ($answer eq 'still') {
+				$e->{'trend'} = 'same';
+			}
+			$e->{'ts'} = 0 + $now;
+			push @kept, $e;
+		}
+		$list = \@kept;
+	} elsif ($id =~ /^recur:([A-Za-z0-9_]{1,40}):([A-Za-z0-9_]{1,40})$/) {
+		$zone = $1;
+		$kind = $2;
+		$symptom = subs::health_symptom_meta($kind) ? $kind : '';
+		if ($answer eq 'back') {
+			my $meta = $symptom ? (subs::health_symptom_meta($symptom) || {}) : {};
+			$kind = $meta->{'kind'} if !length($kind) || !subs::health_kind_names()->{$kind};
+			$kind = $meta->{'kind'} if $symptom && subs::health_kind_names()->{ $meta->{'kind'} // '' };
+			$severity = 0.6;
+			my %entry = (zone => $zone, kind => $kind, severity => $severity, ts => 0 + $now,
+				uuid => &subs::random_string_creator(18));
+			$entry{'symptom'} = $symptom if $symptom;
+			$entry{'feeling'} = $symptom || $kind;
+			push @{$list}, \%entry;
+			$changed = 1;
+		}
+	}
+	return { ok => 0, error => 'no such record' } unless $changed;
+	&subs::setting_setter({ app => 'health', setting => 'experiences', value => encode_json($list) });
+	&subs::setting_setter({ app => 'health', setting => 'appointment_sessions', value => encode_json($sessions) });
+
+	my $meta = $symptom ? (subs::health_symptom_meta($symptom) || {}) : {};
+	my $label = $meta->{'label'} || &subs::format_name($kind || 'feeling');
+	my $place = &subs::format_name($part || $zone);
+	my $trend = $answer eq 'gone' ? 'cleared' : ($answer eq 'better' ? 'better' : ($answer eq 'back' ? 'worse' : 'same'));
+	my $feel = $answer eq 'gone' ? 'better' : ($answer eq 'better' ? 'improving' : ($answer eq 'back' ? 'worse' : 'still_there'));
+	# The experience list is already the authority for this answer, so the feel
+	# row carries the words without re-adding a second glow of its own.
+	my $r = _health_feel_write($c, {
+		feeling => $feel, subtype => 'physical',
+		intensity => $answer eq 'gone' ? 30 : ($answer eq 'better' ? 40 : 55),
+		polarity => $answer eq 'gone' ? 72 : ($answer eq 'better' ? 65 : 35),
+		notes => 'check-in: ' . lc($label) . ' at the ' . lc($place) . ' - ' . $answer,
+		source => $source, person => $person,
+		trend => $trend,
+	});
+	return {
+		ok => 1, answer => $answer, id => $id,
+		experiences => $list,
+		((ref $r eq 'HASH' && $r->{'ok'} && ref $r->{'appointment'} eq 'HASH')
+			? (feelings => [ $r->{'appointment'} ]) : ()),
+	};
+}
+
 # The appointment-to-zone map, as uuid => zone. Only known zones are kept, so a
 # damaged row cannot put a glow nowhere.
 sub _health_appointment_zones {
@@ -2106,12 +2359,18 @@ sub _health_feel_write {
 sub _health_feel_clean {
 	my ($raw) = @_;
 	my $list = (ref $raw eq 'ARRAY') ? $raw
+		: (ref $raw eq 'HASH' && ref $raw->{'observations'} eq 'ARRAY') ? $raw->{'observations'}
 		: (ref $raw eq 'HASH' && ref $raw->{'feelings'} eq 'ARRAY') ? $raw->{'feelings'}
 		: [];
 	my @out;
+	my %severity = (mild => 30, slight => 30, moderate => 55, bad => 75,
+		severe => 90, awful => 90, 'pretty bad' => 78, 'a little' => 25);
 	foreach my $row ( @{$list} ) {
 		next unless ref $row eq 'HASH';
-		my $feeling = lc(_health_text($row->{'feeling'} // $row->{'kind'} // '', 80));
+		my $symptom = lc(_health_text($row->{'symptom'} // '', 40));
+		$symptom =~ s/[^a-z0-9_]+/_/g;
+		$symptom = '' unless subs::health_symptom_meta($symptom);
+		my $feeling = lc(_health_text($row->{'feeling'} // $row->{'kind'} // $symptom // '', 80));
 		$feeling =~ s/[^a-z0-9]+/_/g;
 		$feeling =~ s/^_+|_+$//g;
 		$feeling = substr($feeling, 0, 60);
@@ -2121,16 +2380,56 @@ sub _health_feel_clean {
 		$subtype = '' unless $subtype =~ /^(?:physical|emotional|psychological)$/;
 		my $kind = lc(_health_text($row->{'kind'} // '', 40));
 		$kind = '' unless subs::health_kind_names()->{$kind};
-		my $zone = $row->{'zone'} // '';
+		if (!$kind && $symptom) {
+			my $meta = subs::health_symptom_meta($symptom) || {};
+			$kind = $meta->{'kind'} if subs::health_kind_names()->{ $meta->{'kind'} // '' };
+		}
+		my $zone_in = _health_text($row->{'zone'} // '', 80);
+		my $zone = $zone_in;
 		$zone = subs::health_zone_alias()->{$zone} if exists subs::health_zone_alias()->{$zone};
 		$zone = '' unless subs::health_zone_names()->{$zone};
+		my $zone_raw = _health_text($row->{'zone_raw'} // '', 80);
+		$zone_raw = $zone_in if !length $zone_raw && !length $zone && length $zone_in;
+		my $part = lc(_health_text($row->{'part'} // '', 40));
+		$part =~ s/[^a-z0-9_]+/_/g;
+		$part = '' unless $part =~ /^[a-z0-9_]{1,40}$/;
+		if (!length $zone && length $part) {
+			my $code = subs->can('health_part_default_zone');
+			$zone = $code ? eval { $code->($part) } || '' : '';
+		}
+		my $severity_word = lc(_health_text($row->{'severity_word'} // '', 40));
+		my $intensity = _health_clamp_number($row->{'intensity'}, 0, 100, undef);
+		if (!defined $intensity && length $severity_word && defined $severity{$severity_word}) {
+			$intensity = $severity{$severity_word};
+		}
+		my %obs;
+		foreach my $field (qw(pattern onset trend evidence certainty care treatment_response)) {
+			my $value = lc(_health_text($row->{$field} // '', 30));
+			next unless length $value;
+			my $check = subs->can('health_symptom_' . $field . '_ok');
+			my $ok = $check ? eval { $check->($value) } : 0;
+			$obs{$field} = $value if $ok;
+		}
+		my $treatment = _health_text($row->{'treatment'} // '', 120);
+		$obs{'treatment'} = $treatment if length $treatment;
+		my $surface = _health_text($row->{'surface'} // '', 60);
+		$obs{'surface'} = $surface if length $surface;
+		my $extent = _health_text($row->{'extent'} // '', 60);
+		$obs{'extent'} = $extent if length $extent;
+		my $quote = _health_text($row->{'quote'} // '', 300);
+		$obs{'quote'} = $quote if length $quote;
+		$obs{'severity_word'} = $severity_word if length $severity_word;
+		$obs{'zone_raw'} = $zone_raw if length $zone_raw && !length $zone;
 		push @out, {
 			feeling => $feeling,
 			($subtype ? (subtype => $subtype) : ()),
 			($kind ? (kind => $kind) : ()),
 			($zone ? (zone => $zone) : ()),
-			intensity => _health_clamp_number($row->{'intensity'}, 0, 100, 60),
+			($symptom ? (symptom => $symptom) : ()),
+			($part ? (part => $part) : ()),
+			intensity => defined $intensity ? $intensity : 60,
 			polarity => _health_clamp_number($row->{'polarity'}, 0, 100, 50),
+			%obs,
 		};
 		last if @out >= 8;
 	}
@@ -2166,20 +2465,42 @@ sub _health_feel_parse {
 	return [] unless length $text || length $context;
 	my $zones = join(', ', sort keys %{ subs::health_zone_names() });
 	my $kinds = join(', ', sort keys %{ subs::health_kind_names() });
-	my $system = 'You read one description of how a person feels and split it into separate feelings. '
+	my $symptoms = join(', ', map { $_->{'id'} } @{ subs::health_symptom_terms() });
+	my $system = 'You read one description of how a person feels and split it into separate observations. '
 		. 'Reply with exactly one JSON object and nothing else. '
-		. 'When the words name one or more feelings, reply '
-		. '{"feelings":[{"feeling":"a short snake_case name",'
+		. 'Shape: {"observations":[{"feeling":"a short snake_case name",'
 		. '"subtype":"physical|emotional|psychological","intensity":0-100,"polarity":0-100,'
 		. '"kind":"' . $kinds . ' or empty",'
-		. '"zone":"' . $zones . ' or empty"}]}. '
-		. 'When the words cannot name a feeling - or they clearly point at a body part but do not name which part - '
-		. 'reply {"ask":"one short question","feelings":[]} and nothing else. '
+		. '"symptom":"one of ' . $symptoms . ' or empty",'
+		. '"zone":"' . $zones . ' or empty","zone_raw":"the body word the person used when it is not on the zone list",'
+		. '"part":"a close-up part id such as tongue, knuckle, wrist, palm, nostril, eyelid, or empty",'
+		. '"surface":"dorsal|palmar|front|back|side or empty","extent":"dot|patch|area|whole|little|many or empty",'
+		. '"severity_word":"mild|moderate|bad|severe or empty",'
+		. '"pattern":"constant|intermittent|once or empty","onset":"now|today|days|weeks|longer or empty",'
+		. '"trend":"worse|same|better|cleared or empty",'
+		. '"evidence":"sign|sensation|worry|unknown or empty",'
+		. '"certainty":"stated|hedged|unknown or empty","care":"none|check|urgent or empty",'
+		. '"treatment":"the cream, pill or other thing they used, or empty",'
+		. '"treatment_response":"better|same|worse or empty","quote":"the words that named this observation"}],'
+		. '"ask":[{"text":"one short question","field":"zone|symptom|onset|pattern|side or empty"}]}. '
+		. 'One observation per body part and per symptom. A sentence that names two sides, two parts or two symptoms '
+		. 'is several observations. "My tongue stings and I can\'t taste anything" is two observations on the same part. '
+		. '"My right hand has eczema ... my left hand has one small dot" is two observations, one per side, each with its own '
+		. 'extent and severity. A treatment and its response ("I put on a cream yesterday and it is a lot better") belong on '
+		. 'the observation they describe, with trend better; "not totally clear" is better, not cleared. '
+		. 'evidence is sign for something that can be seen or felt from outside (a rash, a mole, a swelling), sensation for '
+		. 'something only the person can feel (a sting, an itch, a pop), worry for a concern with no sign or sensation, and '
+		. 'unknown when the words do not say. certainty is hedged for "I think", "maybe", "probably"; never guess. '
+		. 'care is check when the person wants it looked at ("should get this checked out"), urgent only when they say it is urgent. '
+		. 'Do not diagnose and do not name a condition as a fact; record the descriptor the words support. '
 		. 'intensity is how strong; polarity is how pleasant (0 unpleasant, 100 pleasant). '
-		. 'Use one entry per distinct feeling. Never invent a feeling the words do not support. '
+		. 'Never invent a body part, symptom or severity the words do not support. '
+		. 'If a body word is not on the zone list, put it in zone_raw and leave zone empty rather than asking where. '
+		. 'Only ask when the words name no body part at all and the symptom cannot name one; never ask for something already said. '
+		. 'Ask at most one question, and still return every observation that is already clear. '
 		. 'Everyday words map onto the zone list: knuckles and fingers to hand_left or hand_right, '
 		. 'blurred or blurry vision to eye_left or eye_right, back to upper_back or lower_back, '
-		. 'belly to abdomen, and a side word (left, right) picks the matching side. '
+		. 'belly to abdomen, crotch or groin to pelvis, and a side word (left, right) picks the matching side. '
 		. 'Emotional states (excited, discouraged, giddy, nervous, ecstatic, horny) use an emotional subtype and no kind or zone.';
 	my $user = '';
 	$user .= 'EARLIER: ' . $context . "\n\n" if length $context;
@@ -2191,10 +2512,12 @@ sub _health_feel_parse {
 	};
 	my $raw = eval { &subs::json_from_model($out) } || {};
 	my $clean = _health_feel_clean($raw);
-	return $clean if ref $clean eq 'ARRAY' && @{$clean};
 	my $ask = _health_text((ref $raw eq 'HASH' ? $raw->{'ask'} : ''), 160);
-	return { ask => $ask } if length $ask;
-	return $clean;
+	if (ref $raw eq 'HASH' && ref $raw->{'ask'} eq 'ARRAY' && @{ $raw->{'ask'} }) {
+		my $first = $raw->{'ask'}[0];
+		$ask = _health_text(ref $first eq 'HASH' ? $first->{'text'} : $first, 160) unless length $ask;
+	}
+	return { feelings => $clean, ask => $ask };
 }
 
 # ---- a resolution ("my headache went away") --------------------------------
@@ -2209,6 +2532,8 @@ my $health_resolve_re = qr{
 		back\s+to\s+normal |
 		(?:feels?|feeling|is|are|got|getting)\s+
 			(?:a\s+(?:lot|bit)\s+|much\s+|so\s+much\s+)?better |
+		(?:it'?s|that'?s)\s+(?:a\s+(?:lot|bit)\s+|much\s+|so\s+much\s+)?better |
+		(?:a\s+lot\s+|much\s+|so\s+much\s+)?better\s+now |
 		less\s+(?:sore|painful|pain|stiff|tight|numb|swollen|achy) |
 		not\s+(?:sore|hurting|painful|achy) | pain[- ]free | symptom[- ]free
 	)\b
@@ -2234,24 +2559,62 @@ sub _health_resolve_zones {
 }
 
 sub _health_feel_resolve {
-	my ($c, $text, $person, $source) = @_;
+	my ($c, $text, $person, $source, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
 	return undef unless defined $text && length $text;
 	my $lc = lc $text;
 	$lc =~ s/\s+/ /g;
 	return undef unless $lc =~ $health_resolve_re;
-	my $kind = _health_resolve_kind($lc);
+	# "better" and "not totally clear" are an improvement, not a clearance. The
+	# glow stays and its severity falls; only the clearance words remove it.
+	my $cleared = $lc =~ /\b(?:went away|gone|cleared up|cleared|stopped|no longer|not (?:sore|hurting|painful|achy|itchy)(?: anymore)?|back to normal|resolved|pain[- ]free|symptom[- ]free)\b/ ? 1 : 0;
+	my $mods = eval { &subs::health_symptom_modifiers($lc) } || {};
+	my $symptom = _health_text($opts->{'symptom'} // '', 40);
+	$symptom = '' unless subs::health_symptom_meta($symptom);
+	if (!length $symptom) {
+		my $hit = eval { &subs::health_symptom_lookup($lc) } || [];
+		$symptom = $hit->[0]{'symptom'} if ref $hit eq 'ARRAY' && @{$hit};
+	}
+	my $kind = _health_text($opts->{'kind'} // '', 40);
+	$kind = '' unless subs::health_kind_names()->{$kind};
+	$kind = _health_resolve_kind($lc) unless length $kind;
+	if (!length $kind && length $symptom) {
+		my $meta = subs::health_symptom_meta($symptom) || {};
+		$kind = $meta->{'kind'} if subs::health_kind_names()->{ $meta->{'kind'} // '' };
+	}
 	my @zones = _health_resolve_zones($lc);
-	return undef unless defined $kind || @zones;
+	@zones = (_health_text($opts->{'zone'} // '', 40)) if !@zones && length($opts->{'zone'} // '');
+	return undef unless defined $kind || $symptom || @zones;
+	my %zone = map { $_ => 1 } @zones;
+	my $symptom_meta = length $symptom ? (subs::health_symptom_meta($symptom) || {}) : {};
+	my $symptom_kind = $symptom_meta->{'kind'} // '';
 	my $list = _health_experiences();
-	my (@kept, @gone);
+	my (@kept, @gone, @improved);
+	my $now = &subs::rightNow();
 	for my $e ( @{$list} ) {
 		my $matches = 1;
-		$matches = 0 if defined $kind && (($e->{'kind'} // '') ne $kind);
-		if (@zones) {
-			my $zone = $e->{'zone'} // '';
-			$matches = 0 unless grep { $_ eq $zone } @zones;
+		if (length $symptom) {
+			my $e_sym = $e->{'symptom'} // '';
+			my $e_kind = $e->{'kind'} // '';
+			# A descriptor the record names is the precise match. A legacy row
+			# with no symptom is matched by the descriptor's broad family, so an
+			# old "rash" row still answers "my eczema is better".
+			$matches = 0 unless ($e_sym eq $symptom)
+				|| (!length $e_sym && length $symptom_kind && $e_kind eq $symptom_kind);
+		} elsif (length $kind) {
+			$matches = 0 unless (($e->{'kind'} // '') eq $kind);
 		}
-		if ($matches) { push @gone, $e; } else { push @kept, $e; }
+		if (@zones && !$zone{ $e->{'zone'} // '' }) { $matches = 0; }
+		if (!$matches) { push @kept, $e; next; }
+		if ($cleared) { push @gone, $e; }
+		else {
+			$e->{'severity'} = 0 + sprintf('%.2f', ($e->{'severity'} || 0.6) * 0.6);
+			$e->{'severity'} = 0.1 if $e->{'severity'} < 0.1;
+			$e->{'trend'} = 'better';
+			$e->{'ts'} = 0 + $now;
+			push @improved, $e;
+			push @kept, $e;
+		}
 	}
 	my $sessions = _health_appointment_sessions();
 	my %stopped;
@@ -2271,7 +2634,7 @@ sub _health_feel_resolve {
 	# record matches it (the first time it is said, or after the glow was taken
 	# away by hand). Writing the improvement keeps the phrase out of the model,
 	# which would otherwise read "my headache went away" as a current headache.
-	if (@gone) {
+	if (@gone || @improved) {
 		&subs::setting_setter({ app => 'health', setting => 'experiences', value => encode_json(\@kept) });
 		&subs::setting_setter({ app => 'health', setting => 'appointment_sessions', value => encode_json($sessions) });
 	}
@@ -2280,14 +2643,22 @@ sub _health_feel_resolve {
 	# words the person used. It keeps the change on the Mood chart and lets the
 	# body's weather settle after the ailment's experience is gone.
 	my $relief = _health_feel_write($c, {
-		feeling => 'better', subtype => 'physical', intensity => 30, polarity => 72,
+		feeling => $cleared ? 'better' : 'improving', subtype => 'physical',
+		intensity => $cleared ? 30 : 40, polarity => $cleared ? 72 : 65,
 		notes => $text, source => $source, person => $person,
+		($symptom ? (symptom => $symptom) : ()),
+		($symptom_kind ? (kind => $symptom_kind) : ()),
+		(($opts->{'zone'} // '') ? (zone => $opts->{'zone'}) : ()),
+		(($mods->{'treatment'} // '') ? (treatment => $mods->{'treatment'}) : ()),
+		(($mods->{'treatment_response'} // '') ? (treatment_response => $mods->{'treatment_response'}) : ()),
+		trend => $cleared ? 'cleared' : 'better',
 	});
 	my $appointment = (ref $relief eq 'HASH' && $relief->{'ok'} && ref $relief->{'appointment'} eq 'HASH')
 		? $relief->{'appointment'} : undef;
 	return {
 		ok => 1,
-		resolved => [ map { { kind => $_->{'kind'}, zone => $_->{'zone'} } } @gone ],
+		resolved => [ map { { kind => $_->{'kind'}, zone => $_->{'zone'}, ($_->{'symptom'} ? (symptom => $_->{'symptom'}) : ()) } } @gone ],
+		improved => [ map { { kind => $_->{'kind'}, zone => $_->{'zone'}, severity => $_->{'severity'}, ($_->{'symptom'} ? (symptom => $_->{'symptom'}) : ()) } } @improved ],
 		experiences => \@kept,
 		($appointment ? (feelings => [ $appointment ]) : ()),
 	};

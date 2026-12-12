@@ -77,10 +77,10 @@ sub _health_projection_recur_sentence {
 # them at the point of display, as the Health template does with subs::ui. The
 # peer and wrist surfaces are a compact count rather than a sentence each.
 sub _health_projection_text {
-	my ($surface, $suggest, $recur) = @_;
+	my ($surface, $suggest, $recur, $recur_sym) = @_;
 	if ($surface eq 'peer' || $surface eq 'wrist') {
 		my $rest = scalar @{ $suggest || [] };
-		my $back = scalar @{ $recur || [] };
+		my $back = scalar @{ $recur || [] } + scalar @{ $recur_sym || [] };
 		return [] unless $rest || $back;
 		return [ sprintf(_health_projection_ui('Rest suggestions: %d. Recurrences: %d.'), $rest, $back) ]
 			if $rest && $back;
@@ -90,6 +90,7 @@ sub _health_projection_text {
 	my @text;
 	push @text, _health_projection_suggest_sentence($_) for @{ $suggest || [] };
 	push @text, _health_projection_recur_sentence($_) for @{ $recur || [] };
+	push @text, _health_projection_recur_sentence($_) for @{ $recur_sym || [] };
 	return \@text;
 }
 
@@ -113,20 +114,26 @@ sub health_logic_projection {
 		$derived = { ok => 0, error => 'derive_failed' } unless ref $derived eq 'HASH';
 	}
 
-	my ($suggest, $recur) = ([], []);
+	my ($suggest, $recur, $recur_sym) = ([], [], []);
 	if ($derived->{ok}) {
-		$suggest = _health_projection_sort($derived->{suggest_rest});
-		$recur   = _health_projection_sort($derived->{recur});
+		$suggest   = _health_projection_sort($derived->{suggest_rest});
+		$recur     = _health_projection_sort($derived->{recur});
+		$recur_sym = _health_projection_sort($derived->{recur_symptom});
+		# A descriptor whose id equals its broad kind is the same recurrence the
+		# kind rule already reported; say it once.
+		my %seen = map { join('|', $_->[2] // '', $_->[3] // '') => 1 } @$recur;
+		$recur_sym = [ grep { !$seen{ join('|', $_->[2] // '', $_->[3] // '') } } @$recur_sym ];
 	}
 
-	my @facts = (@$suggest, @$recur);
+	my @facts = (@$suggest, @$recur, @$recur_sym);
 	my $out = {
 		ok           => 1,
 		surface      => $surface,
 		facts        => \@facts,
 		suggest_rest => $suggest,
 		recur        => $recur,
-		text         => _health_projection_text($surface, $suggest, $recur),
+		recur_symptom => $recur_sym,
+		text         => _health_projection_text($surface, $suggest, $recur, $recur_sym),
 	};
 	$out->{error} = $derived->{error} if !$derived->{ok} && defined $derived->{error};
 	return $out;

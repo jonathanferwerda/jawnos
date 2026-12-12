@@ -120,9 +120,14 @@ sub resolve {
 );
 {
 	my $r = resolve('my back feels a lot better now');
-	ok(ref $r eq 'HASH' && $r->{'ok'}, 'a back that feels better resolves');
-	is_deeply($r->{'resolved'}, [ { kind => 'pain', zone => 'lower_back' } ], 'the back pain is removed');
-	is($r->{'experiences'}[0]{'kind'}, 'headache', 'the headache is kept');
+	ok(ref $r eq 'HASH' && $r->{'ok'}, 'a back that feels better is read');
+	is_deeply($r->{'resolved'}, [], '"a lot better" is not "gone": nothing is removed');
+	is(scalar @{ $r->{'improved'} || [] }, 1, 'the back is improved');
+	is($r->{'improved'}[0]{'zone'}, 'lower_back', 'and it is the back');
+	cmp_ok($r->{'improved'}[0]{'severity'}, '<', 0.8, 'its severity falls');
+	is(scalar @{ $r->{'experiences'} || [] }, 2, 'both records are kept');
+	my ($head) = grep { ($_->{'kind'} || '') eq 'headache' } @{ $r->{'experiences'} || [] };
+	ok($head, 'the headache is kept');
 }
 
 @experiences = (

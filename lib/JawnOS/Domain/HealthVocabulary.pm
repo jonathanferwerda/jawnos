@@ -94,6 +94,385 @@ my %HEALTH_WEATHER_POLARITY = (
 	anxious => 30, angry => 24, tired => 32, unwell => 28,
 );
 
+# ---- the symptom shelf -----------------------------------------------------
+# The qualified potentials a body part offers when it is tapped: an itchy
+# back, a back with a rash, a sore back. A descriptor is not a diagnosis; it
+# is the concrete thing the person can point at, kept as a closed id so the
+# record, the Guide and the derivation all speak one vocabulary.
+#
+# Each row carries:
+#   id      stable slug kept on the experience and in the feeling's data
+#   label   the words on the button
+#   kind    the broad kind it glows as (Domain::Feel's kind list)
+#   aliases the everyday words the resolver hears
+#   care    the person's own intent (never our advice): '' / check / urgent
+my @HEALTH_SYMPTOMS = (
+	# pain family
+	{ id => 'sore',        label => 'Sore',              kind => 'pain',
+		aliases => [qw(sore soreness painful pain ache aching hurt hurts hurting)] },
+	{ id => 'sharp',       label => 'Sharp',             kind => 'pain',
+		aliases => ['sharp', 'shooting', 'stabbing', 'knife-like', 'electric', 'radiating'] },
+	{ id => 'dull',        label => 'Dull ache',         kind => 'pain',
+		aliases => ['dull', 'dull ache', 'dull pain'] },
+	{ id => 'throbbing',   label => 'Throbbing',         kind => 'pain',
+		aliases => [qw(throbbing pounding pulsing beating)] },
+	{ id => 'cramp',       label => 'Cramp',             kind => 'pain',
+		aliases => ['cramp', 'cramps', 'cramping', 'spasm', 'spasming', 'charley horse'] },
+	{ id => 'pressure',    label => 'Pressure',          kind => 'pain',
+		aliases => [qw(pressure heaviness heavy)] },
+	{ id => 'tender',      label => 'Tender to touch',   kind => 'pain',
+		aliases => ['tender', 'sensitive', 'sore to touch', 'hurts to touch'] },
+	{ id => 'burning',     label => 'Burning',           kind => 'pain',
+		aliases => [qw(burning burn burns burnt scalding)] },
+	{ id => 'stinging',    label => 'Stinging',          kind => 'pain',
+		aliases => [qw(stinging sting stings smarting prickly)] },
+	# skin family
+	{ id => 'itchy',       label => 'Itchy',             kind => 'itch',
+		aliases => [qw(itch itchy itching scratchy scratch scratches)] },
+	{ id => 'rash',        label => 'Rash',              kind => 'rash',
+		aliases => [qw(rash rashes rashing rashy broken out outbreak eruption)] },
+	{ id => 'eczema',      label => 'Eczema',            kind => 'rash',
+		aliases => ['eczema', 'dermatitis', 'atopic'] },
+	{ id => 'hives',       label => 'Hives',             kind => 'rash',
+		aliases => [qw(hives welts nettle rash)] },
+	{ id => 'acne',        label => 'Acne or pimples',   kind => 'rash',
+		aliases => [qw(acne pimple pimples spot spots breakout)] },
+	{ id => 'red',         label => 'Red or inflamed',   kind => 'rash',
+		aliases => [qw(red redness flushed inflamed inflammation)] },
+	{ id => 'blister',     label => 'Blister',           kind => 'rash',
+		aliases => [qw(blister blisters vesicle)] },
+	{ id => 'dry',         label => 'Dry or cracked',    kind => 'rash',
+		aliases => [qw(dry dryness flaky flaking cracked cracking peeling)] },
+	{ id => 'sunburn',     label => 'Sunburn',           kind => 'rash',
+		aliases => ['sunburn', 'sunburned', 'burnt by the sun'] },
+	{ id => 'discharge',   label => 'Discharge or oozing', kind => 'rash',
+		aliases => [qw(discharge oozing weeping pus pus-filled crusty)] },
+	{ id => 'boil',        label => 'Boil or cyst',      kind => 'rash',
+		aliases => [qw(boil abscess cyst cyst-like)] },
+	{ id => 'mole',        label => 'Mole or spot',      kind => 'lesion',
+		aliases => ['mole', 'moles', 'freckle', 'lesion', 'wart', 'skin tag', 'growth', 'changing mole', 'dark spot'],
+		care => 'check' },
+	{ id => 'lump',        label => 'Lump or bump',      kind => 'lesion',
+		aliases => [qw(lump lumps bump bumps knot nodule mass)] },
+	{ id => 'bruise',      label => 'Bruise',            kind => 'lesion',
+		aliases => ['bruise', 'bruised', 'black and blue', 'hematoma'] },
+	{ id => 'cut',         label => 'Cut or graze',      kind => 'lesion',
+		aliases => [qw(cut cuts graze grazed scrape scraped scratch wound)] },
+	{ id => 'nail_change', label => 'Nail change',       kind => 'lesion',
+		aliases => ['nail', 'nails', 'toenail', 'fingernail', 'ingrown nail', 'discoloured nail', 'brittle nail'] },
+	# swelling, numbness, stiffness, weakness
+	{ id => 'swollen',     label => 'Swollen',           kind => 'swelling',
+		aliases => [qw(swollen swelling puffy puffiness puffed edema oedema)] },
+	{ id => 'full',        label => 'Full or bloated',   kind => 'swelling',
+		aliases => [qw(full fullness bloated bloating distended)] },
+	{ id => 'numb',        label => 'Numb',              kind => 'numbness',
+		aliases => [qw(numb numbness dead deadened)] },
+	{ id => 'tingling',    label => 'Tingling',          kind => 'numbness',
+		aliases => ['tingling', 'tingle', 'pins and needles', 'prickling'] },
+	{ id => 'stiff',       label => 'Stiff',             kind => 'stiffness',
+		aliases => [qw(stiff stiffness tight tightness rigid)] },
+	{ id => 'weak',        label => 'Weak',              kind => 'weakness',
+		aliases => [qw(weak weakness wobbly giving way give way)] },
+	{ id => 'dizzy',       label => 'Dizzy',             kind => 'weakness',
+		aliases => [qw(dizzy dizziness lightheaded vertigo faint faintness)] },
+	{ id => 'tremor',      label => 'Tremor or shake',   kind => 'weakness',
+		aliases => [qw(tremor tremble trembling shake shaking shaky)] },
+	# senses and ears
+	{ id => 'ringing',     label => 'Ringing',           kind => 'sensory',
+		aliases => ['ringing', 'tinnitus', 'buzz', 'buzzing', 'humming'] },
+	{ id => 'popping',     label => 'Popping or clicking', kind => 'sensory',
+		aliases => ['popping', 'pop', 'pops', 'clicking', 'click', 'clicks', 'crackle', 'crackling'] },
+	{ id => 'blocked',     label => 'Blocked or stuffy', kind => 'sensory',
+		aliases => ['blocked', 'stuffy', 'congested', 'congestion', 'plugged', 'fullness in the ear'] },
+	{ id => 'hearing_loss', label => 'Muffled hearing',  kind => 'sensory',
+		aliases => ['muffled', 'hearing loss', 'cant hear', 'can\'t hear', 'hard of hearing'] },
+	{ id => 'blurry',      label => 'Blurry vision',     kind => 'sensory',
+		aliases => ['blurry', 'blurred', 'double vision', 'vision change', 'vision is blurry', 'cant see clearly'] },
+	{ id => 'gritty',      label => 'Gritty or sandy eye', kind => 'sensory',
+		aliases => ['gritty', 'sandy', 'foreign body', 'something in my eye'] },
+	{ id => 'watery',      label => 'Watery',            kind => 'sensory',
+		aliases => [qw(watery watering tears teary)] },
+	{ id => 'lid_swelling', label => 'Puffy eyelid',     kind => 'sensory',
+		aliases => ['puffy eyelid', 'lid swelling', 'stye', 'swollen eyelid'] },
+	{ id => 'light_sensitive', label => 'Light hurts',   kind => 'sensory',
+		aliases => ['light hurts', 'photophobia', 'sensitive to light', 'bright light hurts'] },
+	{ id => 'taste_loss',  label => 'Can\'t taste',      kind => 'sensory',
+		aliases => ['cant taste', 'can\'t taste', 'lost taste', 'no taste', 'taste is gone', 'metallic taste', 'taste change'] },
+	{ id => 'smell_loss',  label => 'Can\'t smell',      kind => 'sensory',
+		aliases => ['cant smell', 'can\'t smell', 'lost smell', 'no smell', 'smell is gone'] },
+	{ id => 'foggy',       label => 'Foggy',             kind => 'sensory',
+		aliases => ['foggy', 'brain fog', 'fog', 'spaced out'] },
+	# stomach and whole-body illness
+	{ id => 'nausea',      label => 'Nausea',            kind => 'sick',
+		aliases => ['nausea', 'nauseous', 'queasy', 'sick to my stomach', 'want to vomit'] },
+	{ id => 'vomit',       label => 'Vomiting',          kind => 'sick',
+		aliases => ['vomit', 'vomiting', 'throwing up', 'threw up'] },
+	{ id => 'diarrhea',    label => 'Diarrhea',          kind => 'sick',
+		aliases => ['diarrhea', 'diarrhoea', 'loose stools', 'the runs'] },
+	{ id => 'constipation', label => 'Constipation',     kind => 'sick',
+		aliases => ['constipation', 'constipated', 'cant go'] },
+	{ id => 'heartburn',   label => 'Heartburn',         kind => 'sick',
+		aliases => ['heartburn', 'reflux', 'acid', 'acid reflux'] },
+	{ id => 'fever',       label => 'Fever',             kind => 'fever',
+		aliases => [qw(fever feverish chills temperature)] },
+	{ id => 'cold',        label => 'Cold symptoms',     kind => 'cold',
+		aliases => ['cold', 'runny nose', 'sneezing', 'sniffles', 'congested nose', 'head cold'] },
+	{ id => 'flu',         label => 'Flu-like',          kind => 'flu',
+		aliases => ['flu', 'influenza', 'body aches', 'aching all over'] },
+	{ id => 'fatigue',     label => 'Tired',             kind => 'fatigue',
+		aliases => ['tired', 'fatigue', 'fatigued', 'exhausted', 'wiped', 'no energy', 'drained'] },
+	# chest, breath and heart
+	{ id => 'cough',       label => 'Cough',             kind => 'breath',
+		aliases => [qw(cough coughing hacking)] },
+	{ id => 'breathless',  label => 'Short of breath',   kind => 'breath',
+		aliases => ['short of breath', 'breathless', 'cant breathe', 'can\'t breathe', 'winded', 'out of breath', 'gasping'] },
+	{ id => 'wheeze',      label => 'Wheezing',          kind => 'breath',
+		aliases => [qw(wheeze wheezing whistle whistling)] },
+	{ id => 'sprain',      label => 'Sprain or twist',   kind => 'pain',
+		aliases => [qw(sprain sprained twisted rolled)] },
+	{ id => 'heel_pain',   label => 'Heel or arch pain', kind => 'pain',
+		aliases => ['heel pain', 'arch pain', 'plantar', 'plantar fasciitis'] },
+	{ id => 'bleeding',    label => 'Bleeding',          kind => 'lesion',
+		aliases => [qw(bleeding bleeds blood)] },
+	{ id => 'ulcer',       label => 'Ulcer or sore',     kind => 'lesion',
+		aliases => [qw(ulcer ulcerated canker sore)] },
+	{ id => 'sensitive',   label => 'Sensitive',         kind => 'pain',
+		aliases => [qw(sensitive sensitivity)] },
+	{ id => 'broken',      label => 'Broken or chipped', kind => 'lesion',
+		aliases => [qw(broken chipped fractured)] },
+	{ id => 'ingrown',     label => 'Ingrown',           kind => 'lesion',
+		aliases => [qw(ingrown ingrowing)] },
+	{ id => 'cold_sore',   label => 'Cold sore',         kind => 'rash',
+		aliases => ['cold sore', 'cold sores', 'herpes labialis'] },
+	{ id => 'tightness',   label => 'Chest tightness',   kind => 'breath',
+		aliases => ['chest tightness', 'tight chest', 'band around my chest', 'chest pressure'] },
+	{ id => 'palpitations', label => 'Palpitations',     kind => 'heart',
+		aliases => ['palpitations', 'heart racing', 'racing heart', 'pounding heart', 'skipped beat', 'fluttering'] },
+	# throat and head
+	{ id => 'sore_throat', label => 'Sore throat',       kind => 'sore_throat',
+		aliases => ['sore throat', 'throat pain', 'scratchy throat', 'painful throat'] },
+	{ id => 'hoarse',      label => 'Hoarse',            kind => 'sore_throat',
+		aliases => [qw(hoarse raspy voice)] },
+	{ id => 'swollen_glands', label => 'Swollen glands', kind => 'sore_throat',
+		aliases => ['swollen glands', 'glands', 'lymph nodes', 'swollen lymph'] },
+	{ id => 'lump_feeling', label => 'Lump in throat',   kind => 'sore_throat',
+		aliases => ['lump in my throat', 'something stuck in my throat', 'globus'] },
+	{ id => 'difficulty_swallowing', label => 'Hard to swallow', kind => 'sore_throat',
+		aliases => ['hard to swallow', 'difficulty swallowing', 'painful swallow', 'cant swallow'] },
+	{ id => 'headache',    label => 'Headache',          kind => 'headache',
+		aliases => [qw(headache headaches migraine migraines)] },
+	# mind
+	{ id => 'anxiety',     label => 'Anxious',           kind => 'anxiety',
+		aliases => [qw(anxious anxiety nervous worried worry stressed stress uneasy)] },
+	{ id => 'panic',       label => 'Panic',             kind => 'anxiety',
+		aliases => ['panic', 'panic attack', 'panicky', 'dread'] },
+	{ id => 'low_mood',    label => 'Low mood',          kind => 'low_mood',
+		aliases => ['low mood', 'depressed', 'depression', 'sad', 'down', 'hopeless', 'unhappy'] },
+	{ id => 'insomnia',    label => 'Can\'t sleep',      kind => 'low_mood',
+		aliases => ['insomnia', 'cant sleep', 'can\'t sleep', 'trouble sleeping', 'awake all night'] },
+	{ id => 'forgetful',   label => 'Forgetful',         kind => 'sensory',
+		aliases => [qw(forgetful forgetfulness memory memory loss)] },
+	{ id => 'racing_thoughts', label => 'Racing thoughts', kind => 'anxiety',
+		aliases => ['racing thoughts', 'mind racing', 'thoughts racing'] },
+	{ id => 'clumsiness',  label => 'Clumsy',            kind => 'weakness',
+		aliases => [qw(clumsy clumsiness unsteady dropping things)] },
+	# waterworks and belly
+	{ id => 'urination_pain', label => 'Pain when peeing', kind => 'sick',
+		aliases => ['pain when peeing', 'painful urination', 'burning when i pee', 'hurts to pee', 'pain when i urinate'] },
+	{ id => 'urination_frequent', label => 'Peeing often', kind => 'sick',
+		aliases => ['peeing often', 'frequent urination', 'need to pee all the time', 'always need to pee'] },
+	{ id => 'urination_urgency', label => 'Urgency',     kind => 'sick',
+		aliases => ['urgency', 'cant hold it', 'can\'t hold it', 'sudden need to pee'] },
+	{ id => 'blood_in_urine', label => 'Blood in urine', kind => 'lesion',
+		aliases => ['blood in urine', 'blood in my pee', 'blood when i pee', 'bloody urine'] },
+	{ id => 'gas',          label => 'Gas',              kind => 'sick',
+		aliases => [qw(gas gassy wind flatulence farting)] },
+	{ id => 'gurgling',     label => 'Gurgling',         kind => 'sick',
+		aliases => [qw(gurgling rumbling stomach churning)] },
+	{ id => 'appetite_loss', label => 'Off my food',     kind => 'sick',
+		aliases => ['off my food', 'no appetite', 'lost appetite', 'not hungry', 'appetite loss'] },
+	{ id => 'thirst',       label => 'Very thirsty',     kind => 'sick',
+		aliases => [qw(thirst thirsty dehydrated)] },
+	{ id => 'hiccups',      label => 'Hiccups',          kind => 'sick',
+		aliases => [qw(hiccups hiccup hiccuping)] },
+	# head and senses
+	{ id => 'hair_loss',    label => 'Hair falling out', kind => 'lesion',
+		aliases => ['hair falling out', 'hair loss', 'losing hair', 'bald patch', 'thinning hair'] },
+	{ id => 'sinus_pressure', label => 'Sinus pressure', kind => 'pain',
+		aliases => ['sinus pressure', 'sinus pain', 'sinuses', 'face pressure'] },
+	{ id => 'nosebleed',    label => 'Nosebleed',        kind => 'lesion',
+		aliases => [qw(nosebleed nosebleeds bleeding nose)] },
+	{ id => 'runny',        label => 'Runny',            kind => 'cold',
+		aliases => ['runny nose', 'running nose', 'dripping nose', 'watery nose'] },
+	{ id => 'sneeze',       label => 'Sneezing',         kind => 'cold',
+		aliases => [qw(sneeze sneezing sneezes)] },
+	{ id => 'phlegm',       label => 'Phlegm',           kind => 'breath',
+		aliases => [qw(phlegm sputum mucus chesty)] },
+	{ id => 'floaters',     label => 'Floaters',         kind => 'sensory',
+		aliases => [qw(floaters floaty spots in vision)] },
+	{ id => 'sweating',     label => 'Sweating',         kind => 'fever',
+		aliases => [qw(sweating sweaty sweats night sweats)] },
+	{ id => 'sleepiness',   label => 'Sleepy',           kind => 'fatigue',
+		aliases => [qw(sleepy sleepiness drowsy drowsiness)] },
+	# joints and teeth
+	{ id => 'grinding',     label => 'Grinding',         kind => 'stiffness',
+		aliases => [qw(grinding grinds crunching)] },
+	{ id => 'locking',      label => 'Locking',          kind => 'stiffness',
+		aliases => [qw(locking locks locked stuck)] },
+	{ id => 'giving_way',   label => 'Gives way',        kind => 'weakness',
+		aliases => ['gives way', 'giving way', 'gave way', 'buckling', 'collapsing'] },
+	{ id => 'gum_bleeding', label => 'Bleeding gums',    kind => 'lesion',
+		aliases => ['bleeding gums', 'gums bleed', 'blood when brushing'] },
+	{ id => 'tooth_sensitive', label => 'Sensitive tooth', kind => 'pain',
+		aliases => ['sensitive tooth', 'sensitive teeth', 'tooth sensitivity', 'hurts with cold'] },
+	{ id => 'tooth_loose',  label => 'Loose tooth',      kind => 'lesion',
+		aliases => [qw(loose tooth wobbly tooth)] },
+	{ id => 'chipped',      label => 'Chipped tooth',    kind => 'lesion',
+		aliases => ['chipped tooth', 'chipped', 'broken tooth'] },
+	{ id => 'taste_change', label => 'Taste change',     kind => 'sensory',
+		aliases => ['taste change', 'tastes different', 'metallic taste', 'everything tastes'] },
+	{ id => 'bad_breath',   label => 'Bad breath',       kind => 'sick',
+		aliases => ['bad breath', 'halitosis', 'breath smells'] },
+);
+
+my %HEALTH_SYMPTOM = map { $_->{'id'} => $_ } @HEALTH_SYMPTOMS;
+
+# The descriptors every part may offer, in the order they are shown.
+my @HEALTH_SYMPTOM_GENERAL = qw(
+	sore aching sharp dull throbbing burning stinging tender pressure
+	itchy rash red dry swollen numb tingling stiff weak mole lump bruise cut blister
+);
+
+# Extra descriptors by body zone. A zone not named here still gets the general
+# shelf; these are the ones that make sense on that part and nowhere else.
+my %HEALTH_SYMPTOM_ZONE = (
+	head      => [qw(headache dizzy light_sensitive foggy pressure hair_loss forgetful racing_thoughts sinus_pressure)],
+	face      => [qw(acne dry rash swollen tingling numb sunburn sinus_pressure nosebleed runny sneeze)],
+	jaw       => [qw(click lock stiff ache swollen)],
+	throat    => [qw(sore_throat hoarse swollen_glands lump_feeling difficulty_swallowing)],
+	neck      => [qw(stiff swollen_glands ache sharp)],
+	chest     => [qw(cough breathless wheeze palpitations tightness heartburn phlegm sweating)],
+	stomach   => [qw(nausea heartburn full bloated cramp gas gurgling appetite_loss thirst hiccups)],
+	upper_back => [qw(sharp stiff cramp)],
+	lower_back => [qw(sharp stiff cramp)],
+	abdomen   => [qw(nausea vomit diarrhea constipation full bloated cramp gas gurgling appetite_loss thirst hiccups)],
+	pelvis    => [qw(itchy discharge burning pressure urination_pain urination_frequent urination_urgency blood_in_urine)],
+	buttocks  => [qw(itchy rash boil)],
+	hip_left  => [qw(ache stiff click locking giving_way grinding)],
+	hip_right => [qw(ache stiff click locking giving_way grinding)],
+	shoulder_left => [qw(ache stiff weak click locking giving_way grinding)],
+	shoulder_right => [qw(ache stiff weak click locking giving_way grinding)],
+	upper_arm_left => [qw(ache weak cramp)],
+	upper_arm_right => [qw(ache weak cramp)],
+	forearm_left => [qw(ache weak tingling)],
+	forearm_right => [qw(ache weak tingling)],
+	elbow_left => [qw(ache stiff swollen click locking grinding)],
+	elbow_right => [qw(ache stiff swollen click locking grinding)],
+	wrist_left => [qw(ache stiff swollen tingling click locking grinding)],
+	wrist_right => [qw(ache stiff swollen tingling click locking grinding)],
+	hand_left => [qw(itchy rash dry cracked numb tingling swollen cut blister)],
+	hand_right => [qw(itchy rash dry cracked numb tingling swollen cut blister)],
+	finger_left => [qw(itchy rash swollen stiff numb tingling cut nail_change)],
+	finger_right => [qw(itchy rash swollen stiff numb tingling cut nail_change)],
+	thigh_left => [qw(ache cramp weak numb)],
+	thigh_right => [qw(ache cramp weak numb)],
+	shin_left => [qw(cramp ache swollen bruise)],
+	shin_right => [qw(cramp ache swollen bruise)],
+	knee_left => [qw(ache stiff swollen click weak locking giving_way grinding)],
+	knee_right => [qw(ache stiff swollen click weak locking giving_way grinding)],
+	ankle_left => [qw(sprain swollen stiff ache weak giving_way locking)],
+	ankle_right => [qw(sprain swollen stiff ache weak giving_way locking)],
+	foot_left => [qw(itchy rash blister swollen cramp numb tingling heel_pain nail_change)],
+	foot_right => [qw(itchy rash blister swollen cramp numb tingling heel_pain nail_change)],
+	toe_left => [qw(itchy rash swollen cramp numb nail_change)],
+	toe_right => [qw(itchy rash swollen cramp numb nail_change)],
+	eye_left => [qw(blurry gritty red swollen discharge light_sensitive itchy watery lid_swelling floaters)],
+	eye_right => [qw(blurry gritty red swollen discharge light_sensitive itchy watery lid_swelling floaters)],
+	ear_left => [qw(ringing popping blocked discharge ache itchy hearing_loss)],
+	ear_right => [qw(ringing popping blocked discharge ache itchy hearing_loss)],
+	mind => [qw(anxiety panic low_mood foggy insomnia fatigue sleepiness sweating)],
+);
+
+# A close-up can offer finer descriptors than its body zone (the tongue can
+# sting and lose taste; a knuckle can click). The id is the close-up part id
+# from public/js/manager/health.js.
+my %HEALTH_SYMPTOM_PART = (
+	tongue => [qw(stinging taste_loss taste_change sore swollen numb burning)],
+	mouth => [qw(sore ulcer bleeding taste_loss taste_change dry bad_breath gum_bleeding tooth_sensitive tooth_loose chipped)],
+	gums => [qw(bleeding gum_bleeding sore swollen tender tooth_sensitive)],
+	tooth => [qw(ache sharp sensitive tooth_sensitive swollen broken chipped tooth_loose grinding)],
+	uvula => [qw(swollen sore)],
+	palate => [qw(sore burning swollen)],
+	lip => [qw(dry cracked sore blister cold_sore)],
+	nostril => [qw(blocked discharge dry bleeding runny nosebleed sneeze)],
+	septum => [qw(sore dry bleeding nosebleed)],
+	eyelid => [qw(swollen itchy gritty lid_swelling)],
+	iris => [qw(blurry light_sensitive pain)],
+	pupil => [qw(blurry light_sensitive)],
+	knuckle => [qw(ache stiff swollen click dry cracked)],
+	fingertip => [qw(numb tingling cut dry cracked)],
+	fingernail => [qw(nail_change cut)],
+	palm => [qw(itchy rash dry cracked)],
+	heel => [qw(heel_pain dry cracked)],
+	arch => [qw(heel_pain cramp)],
+	ball => [qw(ache cramp)],
+	toenail => [qw(nail_change ingrown)],
+	sole => [qw(itchy rash dry cracked)],
+	spine => [qw(ache stiff sharp)],
+	shoulder_blade => [qw(ache stiff sharp)],
+	sacrum => [qw(ache stiff)],
+	tailbone => [qw(ache sharp)],
+	appendix => [qw(sharp ache tender)],
+	kidney => [qw(ache sharp)],
+	bladder => [qw(burning pressure)],
+	heart => [qw(palpitations tightness)],
+	lung => [qw(cough breathless wheeze phlegm)],
+	stomach_organ => [qw(nausea heartburn full)],
+	liver => [qw(ache fullness)],
+);
+
+# The modifiers a symptom may carry. Closed so the record and the model share
+# one vocabulary; an unknown value is dropped rather than guessed.
+my %HEALTH_EVIDENCE = (
+	sign      => 'a sign I can see or feel from outside',
+	sensation => 'a sensation only I can feel',
+	worry     => 'a worry without a sign or sensation yet',
+	unknown   => 'not sure',
+);
+my %HEALTH_PATTERN = (
+	constant    => 'there all the time',
+	intermittent => 'comes and goes',
+	once        => 'happened once',
+);
+my %HEALTH_ONSET = (
+	now    => 'just now',
+	today  => 'today',
+	days   => 'a few days',
+	weeks  => 'weeks',
+	longer => 'longer',
+);
+my %HEALTH_TREND = (
+	worse   => 'getting worse',
+	same    => 'about the same',
+	better  => 'better',
+	cleared => 'gone',
+);
+my %HEALTH_CERTAINTY = (
+	stated  => 'said plainly',
+	hedged  => 'hedged ("I think", "maybe")',
+	unknown => 'not sure',
+);
+my %HEALTH_CARE = (
+	none   => 'no special concern',
+	check  => 'wants it checked',
+	urgent => 'wants help now',
+);
+my %HEALTH_TREATMENT_RESPONSE = (
+	better => 'better',
+	same   => 'about the same',
+	worse  => 'worse',
+);
+
 # The body zones a person names, and the everyday words for them. A generic
 # word appears on both sides; a side word in the sentence narrows it in
 # health_vocabulary_lookup(). The ids are Domain::Feel's zones.
@@ -109,7 +488,7 @@ my %HEALTH_ZONE_WORDS = (
 	lower_back => ['lower back', 'lumbar', 'lumbago'] ,
 	abdomen => [qw(abdomen belly tummy)] ,
 	buttocks => [qw(buttocks butt rear)] ,
-	pelvis => [qw(pelvis groin)] ,
+	pelvis => [qw(pelvis groin crotch privates)] ,
 	hip_left => ['left hip'] ,
 	hip_right => ['right hip'] ,
 	shoulder_left => ['left shoulder'] ,
@@ -219,6 +598,14 @@ my @HEALTH_KIND_WORDS = (
 	[ low_mood    => ['low mood', 'depressed', 'depression', 'sad', 'down', 'discouraged', 'hopeless', 'unhappy'] ],
 	[ joy         => ['joy', 'happy', 'happiness', 'excited', 'ecstatic', 'giddy', 'elated'] ],
 	[ pain        => [qw(pain painful ache aching sore hurt hurts hurting throbbing cramp cramps)] ],
+	[ itch        => [qw(itch itchy itching scratchy)] ],
+	[ rash        => [qw(rash rashes rashing rashy eczema dermatitis hives welts blister acne redness inflamed)] ],
+	[ lesion      => [qw(lesion mole lump bump wart bruise cut graze wound bleeding)] ],
+	[ weakness    => [qw(weak weakness wobbly dizzy lightheaded vertigo tremor trembling)] ],
+	[ sensory     => ['sensory', 'ringing', 'tinnitus', 'popping', 'blocked', 'muffled', 'blurry', 'blurred', 'numb taste', 'cant taste', 'can\'t taste', 'lost taste', 'cant smell', 'can\'t smell', 'light hurts'] ],
+	[ sick        => [qw(nausea nauseous queasy vomit vomiting diarrhea constipation bloated heartburn reflux)] ],
+	[ breath      => ['breath', 'breathless', 'short of breath', 'wheeze', 'wheezing', 'cough', 'coughing', 'chest tightness'] ],
+	[ heart       => ['heart', 'palpitations', 'heart racing', 'racing heart', 'skipped beat'] ],
 );
 
 # Lowercase, every run of non-letters and non-digits to one space, padded so a
@@ -363,6 +750,281 @@ sub health_vocabulary_terms {
 # The terms the words name. Emotions, kinds and zones are separate lists so a
 # caller can read the emotion and the body reading from one pass. A side word
 # narrows a paired zone; a "low back" is not a low mood.
+# ---- the symptom shelf's read side -----------------------------------------
+
+sub health_symptom_terms {
+	my @out;
+	foreach my $row (@HEALTH_SYMPTOMS) {
+		push @out, {
+			id => $row->{'id'}, kind_of => 'symptom', symptom => $row->{'id'},
+			label => $row->{'label'}, kind => $row->{'kind'},
+			aliases => [ @{ $row->{'aliases'} || [] } ],
+			($row->{'care'} ? (care => $row->{'care'}) : ()),
+		};
+	}
+	return \@out;
+}
+
+sub health_symptom_meta {
+	my ($id) = @_;
+	return undef unless defined $id && !ref $id && length $id;
+	return $HEALTH_SYMPTOM{$id};
+}
+
+# The shelf one part offers: the close-up's own descriptors first, then the
+# zone's, then the general ones. Deduped, in that order, and never empty.
+sub health_symptom_candidates {
+	my ($zone, $part) = @_;
+	$zone = '' if !defined $zone || ref $zone;
+	$part = '' if !defined $part || ref $part;
+	my (@ids, %seen);
+	my $add = sub {
+		foreach my $id ( @{ $_[0] || [] } ) {
+			next unless $HEALTH_SYMPTOM{$id} && !$seen{$id}++;
+			push @ids, $id;
+		}
+	};
+	$add->($HEALTH_SYMPTOM_PART{$part}) if length $part;
+	$add->($HEALTH_SYMPTOM_ZONE{$zone}) if length $zone;
+	$add->(\@HEALTH_SYMPTOM_GENERAL);
+	my @out;
+	foreach my $id (@ids) {
+		my $row = $HEALTH_SYMPTOM{$id};
+		push @out, {
+			id => $id, label => $row->{'label'}, kind => $row->{'kind'},
+			($row->{'care'} ? (care => $row->{'care'}) : ()),
+		};
+	}
+	return \@out;
+}
+
+# The symptom the words name, most specific first. A phrase beats a word:
+# "can't taste" is taste loss before it is a sore tongue.
+sub health_symptom_lookup {
+	my ($text) = @_;
+	my $hay = $normal->($text);
+	return [] unless length $hay > 2;
+	my @rows;
+	foreach my $term ( @{ health_symptom_terms() } ) {
+		my $score = $best->($hay, [ $term->{'label'}, @{ $term->{'aliases'} || [] } ]);
+		next unless $score;
+		push @rows, [ $term, $score ];
+	}
+	# The prompt names every descriptor the words carry; the resolver takes the
+	# first, so the longest phrase is first ("can't taste" before "sore").
+	return [ map { $_->[0] } sort { $b->[1] <=> $a->[1] || $a->[0]{'id'} cmp $b->[0]{'id'} } @rows ];
+}
+
+# The modifiers a sentence carries. Deterministic and bounded: the model still
+# does the hard reading, but the everyday shapes ("about 20 minutes ago", "it's
+# better now", "every couple of minutes", "I should get it checked") read the
+# same way in the window, the Guide and the voice.
+sub health_symptom_modifiers {
+	my ($text) = @_;
+	my $lc = lc(defined $text ? "$text" : '');
+	my %out;
+	$out{'evidence'} = 'sign'
+		if $lc =~ /\b(?:i can see|can see|visible|it looks like|there(?:'s| is) a|there are|i noticed|showed up|appeared)\b/;
+	$out{'evidence'} = 'worry'
+		if $lc =~ /\b(?:i think i (?:might )?have|i'?m worried|worried about|i'?m concerned|concerned about|i suspect|maybe i have|should get (?:it|this|that) checked|should get checked|get (?:it|this|that) checked|check (?:it|this|that) out|see a doctor|ask (?:a|the) doctor)\b/;
+	$out{'evidence'} = 'sensation'
+		if !defined $out{'evidence'}
+		&& $lc =~ /\b(?:feels?|feeling|sensation|stings?|stinging|aches?|aching|hurts?|hurting|itch(?:es|y|ing)?|numb|tingl(?:e|ing)|burn(?:s|ing)?|pop(?:s|ping)?|ring(?:s|ing)?)\b/;
+	$out{'evidence'} = 'unknown'
+		if !defined $out{'evidence'} && $lc =~ /\b(?:not sure|unsure|dunno|don'?t know)\b/;
+	$out{'certainty'} = 'hedged'
+		if $lc =~ /\b(?:i think|maybe|probably|might|may have|perhaps|possibly|not sure|unsure)\b/;
+	$out{'certainty'} = 'stated'
+		if !defined $out{'certainty'} && $lc =~ /\b(?:definitely|for sure|certain|sure|i have|there is|there'?s)\b/;
+
+	$out{'pattern'} = 'intermittent'
+		if $lc =~ /\b(?:comes? and goes?|on and off|off and on|every (?:couple|couple of|few|so often|now and then)|\bintermittent\b|\bsometimes\b|\boccasionally\b|now and then|every \d+ (?:minutes?|hours?)|off and on)\b/;
+	$out{'pattern'} = 'constant'
+		if $lc =~ /\b(?:all the time|constant(?:ly)?|always|non-?stop|never goes away|persistent)\b/;
+	$out{'pattern'} = 'once'
+		if !defined $out{'pattern'} && $lc =~ /\b(?:once|one time|a single time|happened once)\b/;
+
+	$out{'onset'} = 'now'
+		if $lc =~ /\b(?:just now|right now|a (?:few )?(?:seconds?|minutes?) ago|\d+ minutes? ago|this minute)\b/;
+	$out{'onset'} = 'today'
+		if !defined $out{'onset'} && $lc =~ /\b(?:today|this morning|this afternoon|this evening|earlier today)\b/;
+	$out{'onset'} = 'days'
+		if !defined $out{'onset'} && $lc =~ /\b(?:yesterday|last night|a (?:couple of|couple|few) days?|\d+ days? ago|since (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b/;
+	$out{'onset'} = 'weeks'
+		if !defined $out{'onset'} && $lc =~ /\b(?:weeks?|a few weeks|\d+ weeks? ago|last month)\b/;
+	$out{'onset'} = 'longer'
+		if !defined $out{'onset'} && $lc =~ /\b(?:months?|years?|for a long time|as long as i can remember|ages)\b/;
+
+	$out{'trend'} = 'worse'
+		if $lc =~ /\b(?:worse|getting worse|worsening|flared up|flare[- ]?up)\b/;
+	$out{'trend'} = 'better'
+		if $lc =~ /\b(?:better|improving|improved|easing|eased|calming down|settling|less (?:sore|painful|itchy|swollen)|not (?:as|so) bad)\b/;
+	$out{'trend'} = 'cleared'
+		if $lc =~ /\b(?:gone|cleared up|cleared|went away|no longer|back to normal|resolved|symptom[- ]free)\b/;
+	$out{'trend'} = 'same'
+		if !defined $out{'trend'} && $lc =~ /\b(?:about the same|same as before|no change|unchanged|still there|still (?:sore|itchy|hurting))\b/;
+
+	$out{'care'} = 'urgent'
+		if $lc =~ /\b(?:urgent|emergency|right away|can'?t wait|severe|unbearable|worst ever)\b/;
+	$out{'care'} = 'check'
+		if !defined $out{'care'}
+		&& $lc =~ /\b(?:get (?:it|this|that) checked(?: out)?|get checked(?: out)?|should get checked(?: out)?|check (?:it|this|that) out|see (?:a|the) doctor|ask (?:a|the) doctor|should be looked at|worth checking)\b/;
+
+	if ($lc =~ /\b(?:better|improving|improved|eased|easing)\b/
+		&& $lc =~ /\b(?:cream|ointment|lotion|medication|medicine|pill|tablet|ibuprofen|paracetamol|acetaminophen|antihistamine|antibiotic|steroid|ice|heat|rest)\b/) {
+		$out{'treatment_response'} = 'better';
+	}
+	if ($lc =~ /\b(?:put on|applied|used|took|started|tried|rubbed on)\s+([a-z0-9][a-z0-9 '\-]{1,60})/) {
+		my $t = $1;
+		$t =~ s/\s+(?:yesterday|today|last night|this morning|and|but)\b.*$//;
+		$t =~ s/^\s+|\s+$//g;
+		$out{'treatment'} = $t if length $t;
+	}
+	$out{'treatment_response'} = 'worse'
+		if $lc =~ /\b(?:made it worse|getting worse after)\b/;
+	return \%out;
+}
+
+# The evidence/pattern/onset/trend/care words a window or a model may use. The
+# caller passes one of these ids; anything else is dropped.
+sub health_symptom_vocab {
+	return {
+		evidence => [ map { { id => $_, label => $HEALTH_EVIDENCE{$_} } } sort keys %HEALTH_EVIDENCE ],
+		pattern  => [ map { { id => $_, label => $HEALTH_PATTERN{$_} } } sort keys %HEALTH_PATTERN ],
+		onset    => [ map { { id => $_, label => $HEALTH_ONSET{$_} } } sort keys %HEALTH_ONSET ],
+		trend    => [ map { { id => $_, label => $HEALTH_TREND{$_} } } sort keys %HEALTH_TREND ],
+		certainty => [ map { { id => $_, label => $HEALTH_CERTAINTY{$_} } } sort keys %HEALTH_CERTAINTY ],
+		care     => [ map { { id => $_, label => $HEALTH_CARE{$_} } } sort keys %HEALTH_CARE ],
+		treatment_response => [ map { { id => $_, label => $HEALTH_TREATMENT_RESPONSE{$_} } } sort keys %HEALTH_TREATMENT_RESPONSE ],
+	};
+}
+
+# A symptom that names its own place when the sentence does not. Kept separate
+# from the kind defaults so "I can't taste anything" lands on the tongue, not
+# on the whole face.
+my %HEALTH_SYMPTOM_DEFAULT_ZONE = (
+	headache => 'head', sore_throat => 'throat', hoarse => 'throat',
+	swollen_glands => 'neck', lump_feeling => 'throat',
+	difficulty_swallowing => 'throat',
+	nausea => 'stomach', vomit => 'stomach', diarrhea => 'abdomen',
+	constipation => 'abdomen', heartburn => 'stomach', full => 'stomach',
+	cough => 'chest', breathless => 'chest', wheeze => 'chest',
+	tightness => 'chest', palpitations => 'chest',
+	taste_loss => 'face', smell_loss => 'face',
+);
+my %HEALTH_SYMPTOM_DEFAULT_PART = (
+	taste_loss => 'tongue', smell_loss => 'nostril',
+);
+# A close-up word in the sentence names the finer part beside its zone.
+my %HEALTH_PART_WORDS = (
+	tongue => 'tongue', mouth => 'mouth', gums => 'gums', tooth => 'tooth',
+	teeth => 'tooth', uvula => 'uvula', palate => 'palate', lip => 'lip',
+	lips => 'lip', nostril => 'nostril', nostrils => 'nostril', septum => 'septum',
+	eyelid => 'eyelid', eyelids => 'eyelid', iris => 'iris', pupil => 'pupil',
+	knuckle => 'knuckle', knuckles => 'knuckle', fingertip => 'fingertip',
+	fingertips => 'fingertip', fingernail => 'fingernail', fingernails => 'fingernail',
+	palm => 'palm', palms => 'palm', heel => 'heel', heels => 'heel',
+	arch => 'arch', sole => 'sole', soles => 'sole', toenail => 'toenail',
+	toenails => 'toenail', spine => 'spine', sacrum => 'sacrum',
+	tailbone => 'tailbone', appendix => 'appendix', kidney => 'kidney',
+	kidneys => 'kidney', bladder => 'bladder', lung => 'lung', lungs => 'lung',
+);
+
+# A close-up part that is not paired names the body zone it sits in, so a
+# "stinging tongue" still lands on the body map. A paired part (a finger, an
+# eye) is left alone: guessing its side would be worse than leaving it in the
+# words for the model to place.
+my %HEALTH_PART_ZONE = (
+	scalp => 'head', hair => 'head', forehead => 'head', temple => 'head',
+	nape => 'neck', cheek => 'face', chin => 'jaw', adam_apple => 'throat',
+	tongue => 'jaw', mouth => 'jaw', gums => 'jaw', tooth => 'jaw',
+	palate => 'jaw', lip => 'face', nostril => 'face', septum => 'face',
+	uvula => 'throat',
+	spine => 'lower_back', shoulder_blade => 'upper_back',
+	sacrum => 'pelvis', tailbone => 'pelvis',
+	heart => 'chest', lung => 'chest', stomach_organ => 'stomach',
+	liver => 'abdomen', kidney => 'lower_back', bladder => 'pelvis',
+	appendix => 'abdomen',
+);
+
+sub health_part_default_zone { return $HEALTH_PART_ZONE{ $_[0] // '' } || '' }
+sub health_symptom_part_ids { return [ sort keys %HEALTH_SYMPTOM_PART ] }
+sub health_symptom_zone_ids { return [ sort keys %HEALTH_SYMPTOM_ZONE ] }
+
+sub health_symptom_default_zone { return $HEALTH_SYMPTOM_DEFAULT_ZONE{ $_[0] // '' } || '' }
+sub health_symptom_default_part { return $HEALTH_SYMPTOM_DEFAULT_PART{ $_[0] // '' } || '' }
+
+sub health_part_from_text {
+	my ($text) = @_;
+	my $hay = $normal->($text);
+	my $best = '';
+	my $best_len = 0;
+	foreach my $word ( keys %HEALTH_PART_WORDS ) {
+		my $p = $normal->($word);
+		next unless index($hay, $p) >= 0;
+		if (length($p) > $best_len) { $best = $HEALTH_PART_WORDS{$word}; $best_len = length $p; }
+	}
+	return $best;
+}
+
+# A long description is several clauses, and each may name its own side and
+# its own symptom ("my right hand ... my left hand ..."). The single whole-text
+# lookup keeps one side, so the Guide's read splits first. Each reading is
+# independent; the model still does the final parse for the window.
+sub health_symptom_readings {
+	my ($text) = @_;
+	my $s = defined $text ? "$text" : '';
+	$s =~ s/\s+/ /g;
+	my @clauses = split /\s*(?:[.;]|\bbut\b|\bhowever\b|\balso\b|\band my\b|\band i\b|\bthen my\b|\bwhile my\b|\bwhereas\b)\s*/i, $s;
+	my @out;
+	my %seen;
+	foreach my $clause (@clauses) {
+		$clause =~ s/^\s+|\s+$//g;
+		next unless length $clause > 3;
+		my $hit = health_vocabulary_lookup($clause);
+		my $symptoms = $hit->{'symptoms'} || [];
+		my $zones = $hit->{'zones'} || [];
+		my $kinds = $hit->{'kinds'} || [];
+		my $part = health_part_from_text($clause);
+		my $mods = $hit->{'modifiers'} || {};
+		my $zone = '';
+		if (@{$zones}) { $zone = $zones->[0]{'zone'} // ''; }
+		if (!length $part && @{$symptoms}) {
+			$part = $HEALTH_SYMPTOM_DEFAULT_PART{ $symptoms->[0]{'symptom'} } // '';
+		}
+		# The finer part's own place wins: a taste loss on the tongue is a jaw
+		# finding, not a whole-face one.
+		if (!length $zone && length $part) {
+			$zone = $HEALTH_PART_ZONE{$part} // '';
+		}
+		if (!length $zone && @{$symptoms}) {
+			$zone = $HEALTH_SYMPTOM_DEFAULT_ZONE{ $symptoms->[0]{'symptom'} } // '';
+		}
+		my $kind = @{$symptoms} ? $symptoms->[0]{'kind'} : (@{$kinds} ? $kinds->[0]{'kind'} : '');
+		next unless @{$symptoms} || @{$kinds} || @{$zones};
+		my $key = join('|', $zone, $part, (map { $_->{'symptom'} } @{$symptoms}), $kind);
+		next if $seen{$key}++;
+		push @out, {
+			text => $clause,
+			zone => $zone, part => $part, kind => $kind,
+			symptoms => [ map { $_->{'symptom'} } @{$symptoms} ],
+			modifiers => $mods,
+		};
+		last if @out >= 12;
+	}
+	return \@out;
+}
+
+sub health_symptom_evidence_ok { return defined $_[0] && !ref $_[0] && $HEALTH_EVIDENCE{ $_[0] } ? 1 : 0 }
+sub health_symptom_pattern_ok  { return defined $_[0] && !ref $_[0] && $HEALTH_PATTERN{ $_[0] } ? 1 : 0 }
+sub health_symptom_onset_ok    { return defined $_[0] && !ref $_[0] && $HEALTH_ONSET{ $_[0] } ? 1 : 0 }
+sub health_symptom_trend_ok    { return defined $_[0] && !ref $_[0] && $HEALTH_TREND{ $_[0] } ? 1 : 0 }
+sub health_symptom_care_ok     { return defined $_[0] && !ref $_[0] && $HEALTH_CARE{ $_[0] } ? 1 : 0 }
+sub health_symptom_certainty_ok { return defined $_[0] && !ref $_[0] && $HEALTH_CERTAINTY{ $_[0] } ? 1 : 0 }
+sub health_symptom_treatment_response_ok {
+	return defined $_[0] && !ref $_[0] && $HEALTH_TREATMENT_RESPONSE{ $_[0] } ? 1 : 0;
+}
+
 sub health_vocabulary_lookup {
 	my ($text, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -410,10 +1072,13 @@ sub health_vocabulary_lookup {
 		my %seen;
 		@{$zone_terms} = grep { $seen{ $_->{'zone'} }++ ? 0 : 1 } @{$zone_terms};
 	}
+	my $symptom_terms = health_symptom_lookup($text);
 	return {
-		emotions => $emotion_terms,
-		kinds    => $kind_terms,
-		zones    => $zone_terms,
+		emotions  => $emotion_terms,
+		kinds     => $kind_terms,
+		zones     => $zone_terms,
+		symptoms  => $symptom_terms,
+		modifiers => health_symptom_modifiers($text),
 	};
 }
 
@@ -439,6 +1104,18 @@ sub health_vocabulary_prompt {
 	if (@{$zones}) {
 		push @lines, 'HEALTH VOCABULARY: the body zone is ' . join(' or ', map { '"' . $_->{'zone'} . '"' } @{$zones}) . '.';
 	}
+	my $symptoms = $hit->{'symptoms'} || [];
+	if (@{$symptoms}) {
+		push @lines, 'HEALTH VOCABULARY: the symptom is '
+			. join(' or ', map { '"' . $_->{'symptom'} . '" (' . $_->{'kind'} . ')' } @{$symptoms}) . '.';
+	}
+	my $mods = $hit->{'modifiers'} || {};
+	my @mods;
+	for my $key (qw(evidence certainty pattern onset trend care treatment_response)) {
+		push @mods, "$key=$mods->{$key}" if defined $mods->{$key} && length $mods->{$key};
+	}
+	push @lines, 'HEALTH VOCABULARY: the words also say ' . join(', ', @mods) . '.'
+		if @mods;
 	return join("\n", @lines);
 }
 

@@ -72,6 +72,8 @@ my $body = {
 	initiative_machine => 'Kitchen',
 	dictate_mic => 'native',
 	health_logic => { ok => 0, error => 'locked' },
+	health_zone_symptoms => { zones => {}, parts => {} },
+	health_checkin => [],
 	persona => {
 		name => 'Jawn',
 		self_description => 'I am the voice of this House.',

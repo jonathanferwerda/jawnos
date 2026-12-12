@@ -3285,6 +3285,11 @@ sub _voice_brain_turn {
 			subtype => $p->{'subtype'}, intensity => $p->{'intensity'},
 			polarity => $p->{'polarity'}, notes => $p->{'notes'},
 			kind => $p->{'kind'}, zone => $p->{'zone'}, source => 'voice',
+			symptom => $p->{'symptom'}, zone_raw => $p->{'zone_raw'},
+			part => $p->{'part'}, pattern => $p->{'pattern'}, onset => $p->{'onset'},
+			trend => $p->{'trend'}, evidence => $p->{'evidence'},
+			certainty => $p->{'certainty'}, care => $p->{'care'},
+			treatment => $p->{'treatment'}, treatment_response => $p->{'treatment_response'},
 			prosody => $meta->{'prosody'},
 			# The whole clip is a recording; a source the person turned off must
 			# not attach its acoustic data to the feeling either.

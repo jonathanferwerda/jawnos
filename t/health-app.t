@@ -432,4 +432,14 @@ is($measured->{'sources'}->{'weight_kg'}, 'measurement', 'the weight is marked a
 is($measured->{'sources'}->{'height_cm'}, 'measurement', 'the height is marked as measured');
 cmp_ok($measured->{'age'}, '>=', 40, 'the birthday gives an age');
 
+# --- the symptom shelf and the check-in ---------------------------------------
+like($template, qr/id="health_symptom_picker"/, 'the stage carries the symptom picker');
+like($template, qr/id="health_zone_symptoms"/, 'the page embeds the zone symptom shelf');
+like($template, qr/id="health_checkin"/, 'the page embeds the check-in questions');
+like($template, qr/id="health_feel_thread"/, 'the prompt has a conversation area');
+like($js_source, qr/function healthSymptomCandidates/, 'the client merges part and zone descriptors');
+like($js_source, qr/data-symptom="/, 'a descriptor row carries its own attribute');
+like($js_source, qr/op: 'checkin'/, 'a check-in answer posts to the check-in op');
+like($js_source, qr/function healthRenderFeelThread/, 'the client renders the conversation');
+
 done_testing();

@@ -79,9 +79,9 @@ sub run_feel {
 	is($r->{'context'}, 'I feel off', 'the earlier words come back for the follow-up');
 	is(scalar @writes, 0, 'nothing is written while the window asks');
 	is(scalar @calls, 1, 'the model was asked once');
-	like($calls[0]{'system'}, qr/\{"ask":"one short question"/,
+	like($calls[0]{'system'}, qr/"ask":\[\{"text":"one short question"/,
 		'the system prompt carries the ask form');
-	like($calls[0]{'system'}, qr/Never invent a feeling/,
+	like($calls[0]{'system'}, qr/Never invent/,
 		'and keeps the no-invention rule');
 	unlike($calls[0]{'user'}, qr/EARLIER:/,
 		'a first turn has no earlier description');

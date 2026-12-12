@@ -11,6 +11,77 @@ use File::Path qw(make_path);
 use File::Spec ();
 use JSON::PP qw(encode_json decode_json);
 
+# The observation vocabulary lives in Domain::HealthVocabulary. Feel is loaded
+# first on the voice path, so pull the shelf in lazily and never assume it:
+# an unloaded vocabulary simply means the qualifiers are dropped, not guessed.
+sub _feel_vocab_loaded {
+	return 1 if defined &subs::health_symptom_meta;
+	my $ok = eval { require JawnOS::Domain::HealthVocabulary; 1 };
+	return $ok ? 1 : 0;
+}
+
+sub _feel_slug_field {
+	my ($value, $max) = @_;
+	return '' if !defined $value || ref $value;
+	my $s = lc "$value";
+	$s =~ s/[^a-z0-9_]+/_/g;
+	$s =~ s/^_+|_+$//g;
+	$s = substr($s, 0, $max || 40);
+	$s =~ s/_+$//;
+	return $s;
+}
+
+sub _feel_word_field {
+	my ($value, $max) = @_;
+	return '' if !defined $value || ref $value;
+	my $s = "$value";
+	$s =~ s/^\s+|\s+$//g;
+	$s =~ s/\s+/ /g;
+	return substr($s, 0, $max || 120);
+}
+
+# The qualifiers a feeling may carry beside its zone and kind. Closed where the
+# house has a closed set; a value the vocabulary does not know is dropped, never
+# guessed. This is what lets the record say "itchy, comes and goes, just now,
+# a sensation I feel, wants it checked" instead of a bare severity.
+sub _feel_observation {
+	my ($p) = @_;
+	$p ||= {};
+	my %m;
+	my $loaded = _feel_vocab_loaded();
+	my $symptom = _feel_slug_field($p->{'symptom'}, 40);
+	if (length $symptom && $loaded && defined &subs::health_symptom_meta) {
+		my $meta = eval { &subs::health_symptom_meta($symptom) };
+		$m{'symptom'} = $symptom if ref $meta eq 'HASH';
+	}
+	$m{'zone_raw'} = _feel_word_field($p->{'zone_raw'}, 80) if length _feel_word_field($p->{'zone_raw'}, 80);
+	$m{'part'} = _feel_slug_field($p->{'part'}, 40) if length _feel_slug_field($p->{'part'}, 40);
+	$m{'surface'} = _feel_word_field($p->{'surface'}, 60) if length _feel_word_field($p->{'surface'}, 60);
+	$m{'extent'} = _feel_word_field($p->{'extent'}, 60) if length _feel_word_field($p->{'extent'}, 60);
+	$m{'severity_word'} = _feel_word_field($p->{'severity_word'}, 40) if length _feel_word_field($p->{'severity_word'}, 40);
+	$m{'quote'} = _feel_word_field($p->{'quote'}, 300) if length _feel_word_field($p->{'quote'}, 300);
+	$m{'treatment'} = _feel_word_field($p->{'treatment'}, 120) if length _feel_word_field($p->{'treatment'}, 120);
+	my %check = (
+		pattern => 'health_symptom_pattern_ok',
+		onset => 'health_symptom_onset_ok',
+		trend => 'health_symptom_trend_ok',
+		evidence => 'health_symptom_evidence_ok',
+		certainty => 'health_symptom_certainty_ok',
+		care => 'health_symptom_care_ok',
+		treatment_response => 'health_symptom_treatment_response_ok',
+	);
+	foreach my $field ( sort keys %check ) {
+		my $value = _feel_slug_field($p->{$field}, 30);
+		next unless length $value;
+		next unless $loaded;
+		my $code = subs->can($check{$field});
+		next unless $code;
+		my $ok = eval { $code->($value) };
+		$m{$field} = $value if $ok;
+	}
+	return \%m;
+}
+
 # The body map's zones and the feelings it draws. The Health controller keeps
 # its own copy for validation and the page's drawing; t/738 pins the two lists
 # together so they cannot drift.
@@ -29,6 +100,7 @@ my %zone_names = map { $_ => 1 } @zone_ids;
 my @kind_ids = qw(
 	pain headache sore_throat cold flu fever swelling numbness
 	stiffness fatigue anxiety low_mood joy
+	itch rash lesion weakness sensory sick breath heart
 );
 my %kind_names = map { $_ => 1 } @kind_ids;
 my %zone_alias = (
@@ -246,6 +318,25 @@ sub health_feel_write {
 	my $source = lc(_feel_text($p->{'source'} // 'self', 20));
 	$source = 'self' unless $source =~ /^(?:self|voice|guide|associate|prosody|coding)$/;
 	my $notes = _feel_text($p->{'notes'} // $words, 500);
+	my $obs = _feel_observation($p);
+	# The broad kind still drives the glow; when the shelf named a symptom but
+	# the caller did not name a kind, the symptom's own family supplies it.
+	my $kind = lc(_feel_text($p->{'kind'} // '', 40));
+	if (!$kind_names{$kind} && $obs->{'symptom'} && defined &subs::health_symptom_meta) {
+		my $meta = eval { &subs::health_symptom_meta($obs->{'symptom'}) };
+		$kind = $meta->{'kind'} if ref $meta eq 'HASH' && $kind_names{ $meta->{'kind'} // '' };
+	}
+	my $zone = $p->{'zone'} // '';
+	$zone = $zone_alias{$zone} if exists $zone_alias{$zone};
+	if (!length $zone && $obs->{'symptom'} && defined &subs::health_symptom_default_zone) {
+		$zone = eval { &subs::health_symptom_default_zone($obs->{'symptom'}) } || '';
+	}
+	if (!length($obs->{'part'} // '') && $obs->{'symptom'} && defined &subs::health_symptom_default_part) {
+		$obs->{'part'} = eval { &subs::health_symptom_default_part($obs->{'symptom'}) } || '';
+	}
+	if (!length $zone && length($obs->{'part'} // '') && defined &subs::health_part_default_zone) {
+		$zone = eval { &subs::health_part_default_zone($obs->{'part'}) } || '';
+	}
 	my $subject = health_person_app(&subs::unformat_name($p->{'person'} // ''));
 	$subject = health_subject() unless length $subject;
 	# When the words did not say how strong, the voice's own energy fills the
@@ -316,22 +407,27 @@ sub health_feel_write {
 					voiced => 0 + ($prosody->{'voiced'} || 0),
 				}) : ()),
 				(%signals ? (signals => \%signals) : ()),
+				(%{$obs}),
 			}),
 		});
 	};
 	return { ok => 0, error => 'the feeling could not be written' }
 		unless ref $appt eq 'HASH' && ($appt->{'uuid'} || '') =~ /^[A-Za-z0-9_-]{1,90}$/;
 
-	my $kind = lc(_feel_text($p->{'kind'} // '', 40));
-	my $zone = $p->{'zone'} // '';
-	$zone = $zone_alias{$zone} if exists $zone_alias{$zone};
 	if ($kind_names{$kind} && $zone_names{$zone}) {
 		my $list = _feel_experiences();
 		my $severity = $intensity > 0 ? $intensity / 100 : 0.6;
-		push @{$list}, {
+		my %entry = (
 			zone => $zone, kind => $kind, severity => 0 + $severity, ts => 0 + $now,
 			uuid => &subs::random_string_creator(18), appt_uuid => $appt->{'uuid'},
-		};
+			feeling => $feeling,
+		);
+		# The descriptor and its qualifiers ride beside the zone and kind so the
+		# map and the doctor-facing record name the actual thing (itchy, rash,
+		# mole), not only the broad family.
+		foreach my $key (keys %{$obs}) { $entry{$key} = $obs->{$key}; }
+		delete $entry{'zone_raw'} unless length($entry{'zone_raw'} // '');
+		push @{$list}, \%entry;
 		&subs::setting_setter({ app => 'health', setting => 'experiences', value => encode_json($list) });
 	}
 
@@ -776,10 +872,54 @@ sub health_guide_feel {
 	my $question = _feel_text($opts->{'question'} // '', 1000);
 	return { ok => 0, skipped => 'empty' } unless length $question;
 	my @found;
+	# The physical read first: a clause that names a body part and a symptom is
+	# more specific than the generic "sore" rule, and carries the descriptor,
+	# the qualifiers and the evidence the record needs.
+	my @physical;
+	if (defined &subs::health_symptom_readings) {
+		my $readings = eval { &subs::health_symptom_readings($question) } || [];
+		my %seen;
+		foreach my $r ( @{$readings} ) {
+			next unless ref $r eq 'HASH';
+			my $symptom = (ref $r->{'symptoms'} eq 'ARRAY' && @{ $r->{'symptoms'} }) ? $r->{'symptoms'}[0] : '';
+			my $kind = $r->{'kind'} // '';
+			next unless (length $symptom || length $kind) && (length($r->{'zone'} // '') || length $symptom);
+			my $meta = length $symptom ? (eval { &subs::health_symptom_meta($symptom) } || {}) : {};
+			$kind = $meta->{'kind'} if !length $kind && length($meta->{'kind'} // '');
+			next unless length $kind;
+			my $key = join('|', $r->{'zone'} // '', $kind, $symptom);
+			next if $seen{$key}++;
+			my $mods = ref $r->{'modifiers'} eq 'HASH' ? $r->{'modifiers'} : {};
+			my $trend = $mods->{'trend'} // '';
+			my $feeling = ($trend eq 'cleared') ? 'better'
+				: ($trend eq 'better') ? 'improving'
+				: ($symptom || $kind);
+			my %row = (
+				feeling => $feeling, subtype => 'physical', intensity => 55, polarity => 32,
+				($trend =~ /^(?:better|cleared)$/ ? () : (kind => $kind, zone => $r->{'zone'} // '')),
+				($symptom ? (symptom => $symptom) : ()),
+				($r->{'part'} ? (part => $r->{'part'}) : ()),
+				($mods->{'pattern'} ? (pattern => $mods->{'pattern'}) : ()),
+				($mods->{'onset'} ? (onset => $mods->{'onset'}) : ()),
+				($mods->{'trend'} ? (trend => $mods->{'trend'}) : ()),
+				($mods->{'evidence'} ? (evidence => $mods->{'evidence'}) : ()),
+				($mods->{'certainty'} ? (certainty => $mods->{'certainty'}) : ()),
+				($mods->{'care'} ? (care => $mods->{'care'}) : ()),
+				($mods->{'treatment'} ? (treatment => $mods->{'treatment'}) : ()),
+				($mods->{'treatment_response'} ? (treatment_response => $mods->{'treatment_response'}) : ()),
+			);
+			push @physical, \%row;
+			last if @physical >= 4;
+		}
+	}
 	foreach my $rule (@guide_feel_rules) {
+		# The specific physical read already speaks for "sore"/"ache"; the
+		# generic rule would add a second, coarser row for the same words.
+		next if @physical && $rule->{'feeling'} eq 'sore';
 		push @found, $rule if $question =~ $rule->{'re'};
 		last if scalar @found >= 3;
 	}
+	push @found, @physical;
 	return { ok => 0, skipped => 'no-feeling' } unless @found;
 	my $now = &subs::rightNow();
 	$now = time * 1000 unless defined $now && "$now" =~ /^\d+$/;
@@ -790,15 +930,20 @@ sub health_guide_feel {
 	my @written;
 	foreach my $rule (@found) {
 		next if &_guide_feel_day_taken($conversation, $day, $rule->{'feeling'});
+		my %extra;
+		foreach my $key (qw(symptom zone part pattern onset trend evidence certainty care treatment treatment_response)) {
+			$extra{$key} = $rule->{$key} if defined $rule->{$key} && !ref $rule->{$key} && length $rule->{$key};
+		}
 		my $r = eval {
 			&health_feel_write(&subs::controller_builder(), {
 				feeling => $rule->{'feeling'},
 				subtype => $rule->{'subtype'},
 				intensity => $rule->{'intensity'},
 				polarity => $rule->{'polarity'},
-				notes => 'said to the Guide: ' . $rule->{'feeling'},
+				notes => 'said to the Guide: ' . $question,
 				source => 'guide',
 				signals => { basis => 'words', surface => $surface },
+				%extra,
 			});
 		};
 		next unless ref $r eq 'HASH' && $r->{'ok'};

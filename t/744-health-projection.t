@@ -175,6 +175,8 @@ my %body = (
 	voice_look => 1,
 	voice_profiles => [],
 	health_logic => $logic,
+	health_zone_symptoms => { zones => {}, parts => {} },
+	health_checkin => [],
 );
 
 my $render = sub {

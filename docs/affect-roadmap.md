@@ -26,18 +26,30 @@ notice the day before the person has to say it. Two halves matter and are differ
   `lib/JawnOS/Controller/manager_health_app.pm`). A description is split into the feelings it
   names by the model and cleaned to the closed kind/zone vocabulary. When the words are too vague
   to name a feeling (or the body part they point at), the window asks one short follow-up and
-  records the answer with the first words (`_health_feel_parse`/`_health_feel_merge`).
+  records the answer with the first words (`_health_feel_parse`/`_health_feel_merge`). A long
+  description is split into one observation per body part, side and symptom; the parse carries
+  the qualified descriptor (itch, rash, mole, stinging, popping, taste loss), the side and finer
+  part, the pattern and onset, the trend, the evidence (`sign`, `sensation`, `worry`, `unknown`),
+  the certainty, whether the person wants it checked, and a named treatment with its response.
+  A tap on a body part in Designate opens the same closed shelf for that part instead of writing
+  the one draft kind (`health_symptom_candidates`, `_health_zone_symptoms`). Below the prompt,
+  a one-question-at-a-time check-in asks about the symptoms still on the record and the ones the
+  Datalog recurrence finds, and its answers refresh, lower or clear the row they ask about
+  (`_health_checkin_questions`/`_health_checkin_answer`).
 - `lib/JawnOS/Domain/Feel.pm` holds `health_feel_write`, the one writer the window and the voice
   share. It files a `pos=feel` appointment with `measures {intensity, polarity}`, a `subtype`,
   a `source`, the subject person, and — when a body kind and zone are named — a body-map
   experience, the way Weather writes a reading and a station appointment.
-- A description that says an ailment has eased ("my headache went away", "my back feels a
-  lot better") is read before the model: `_health_feel_resolve` in the controller removes the
-  matching body-map experiences, stops their sessions, and writes the improvement as a gentle
-  `better` feel row. The common phrase works even when the model names nothing, and it is the
-  end of a record rather than a second ailment. The parse prompt names the allowed zones and
-  kinds, and maps everyday words onto them (knuckles to the hand, blurred vision to the eye,
-  back to upper/lower back, left/right picking the side).
+- A description that says an ailment has cleared ("my headache went away", "it is gone") is read
+  before the model: `_health_feel_resolve` in the controller removes the matching body-map
+  experiences, stops their sessions, and writes the relief as a gentle `better` feel row. A
+  description that says it has only eased ("my back feels a lot better", "not totally clear")
+  keeps the record, lowers its severity and notes the trend, so a cream that helped is not
+  mistaken for a cure. The common phrase works even when the model names nothing, and it is a
+  response to a record rather than a second ailment. The parse prompt names the allowed zones,
+  kinds and descriptors, and maps everyday words onto them (knuckles to the hand, blurred vision
+  to the eye, back to upper/lower back, left/right picking the side, crotch to the pelvis). An
+  unknown body word is kept as `zone_raw` rather than dropped or asked back.
 
 **The body's weather.** `public/js/manager/health_environments.js` gives the Health stage the
 same kind of place the Guide's characters stand in: a painter family (`outdoors`, `house`,

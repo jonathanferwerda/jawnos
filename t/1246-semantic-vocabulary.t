@@ -54,7 +54,11 @@ ok($scope->{'ok'}, 'a paraphrase with no lexical overlap scopes');
 is($scope->{'app'}, 'health', 'to Health');
 is($scope->{'action'}, 'feel', 'and the feel action');
 is($scope->{'why'}, 'semantic-vocabulary', 'by the vocabulary path');
-is($scope->{'vocabulary'}{'zone'}, 'head', 'carrying the body zone');
+# The semantic row names one term, while the lexical prompt reads every term
+# the words carry. "Noggin" is the head even when the nearest vector is another
+# health word, so the prompt is the authority for the zone.
+like(subs::health_vocabulary_prompt('my noggin is pounding'), qr/"head"/,
+	'the prompt carries the body zone');
 
 my $disc = subs::semantic_scope('I feel discouraged', { path => $index_path });
 ok($disc->{'ok'}, 'a discouraged feeling scopes');

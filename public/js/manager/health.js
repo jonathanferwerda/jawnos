@@ -27,6 +27,12 @@ var healthProsodySummary = {};
 var healthFeelWeek = [];
 var healthFeelCoding = [];
 var healthFeelingActions = {};
+// The qualified symptom shelf the server builds from Domain::HealthVocabulary:
+// { zones: { zone: [row] }, parts: { part: [row] } }. The client merges the
+// tapped part's rows with its zone's, the same way a close-up carries its zone.
+var healthZoneSymptoms = { zones: {}, parts: {} };
+// The check-in questions the server grounds in the record and the derivation.
+var healthCheckin = [];
 
 // The old page-wide view globals. The first window adopts them, so a single
 // window behaves exactly as it did; every later window starts from defaults.
@@ -57,11 +63,22 @@ var healthKind = {
 	fatigue:     { label: 'Fatigue',     color: '#7e6bb5' },
 	anxiety:     { label: 'Anxiety',     color: '#8a5bd6' },
 	low_mood:    { label: 'Low mood',    color: '#4a5f9e' },
-	joy:         { label: 'Joy',         color: '#e0b81e' }
+	joy:         { label: 'Joy',         color: '#e0b81e' },
+	// The qualified descriptors the per-part shelf adds. They keep their own
+	// colour on the glow and in the record; the broad chips stay the 13 above.
+	itch:        { label: 'Itch',        color: '#d98c1f' },
+	rash:        { label: 'Rash',        color: '#d95f59' },
+	lesion:      { label: 'Lesion',      color: '#8a5a2b' },
+	weakness:    { label: 'Weakness',    color: '#7a8a99' },
+	sensory:     { label: 'Sensory',     color: '#2f9e8f' },
+	sick:        { label: 'Sick',        color: '#6a9e3b' },
+	breath:      { label: 'Breath',      color: '#2b7fb8' },
+	heart:       { label: 'Heart',       color: '#c0447a' }
 };
 var healthKindOrder = [
 	'pain', 'headache', 'sore_throat', 'cold', 'flu', 'fever',
-	'swelling', 'numbness', 'stiffness', 'fatigue', 'anxiety', 'low_mood', 'joy'
+	'swelling', 'numbness', 'stiffness', 'fatigue', 'anxiety', 'low_mood', 'joy',
+	'itch', 'rash', 'lesion', 'weakness', 'sensory', 'sick', 'breath', 'heart'
 ];
 
 // The zones the body exposes, in the order their hit areas are drawn: the big
@@ -113,6 +130,20 @@ function healthNewState() {
 		healthGlowProvider: null,
 		healthZoom: '',
 		healthFeelContext: '',
+		// The body part whose symptom shelf is open, and the qualifiers chosen
+		// before a descriptor is picked.
+		healthSymptomZone: '',
+		healthSymptomPart: '',
+		healthSymptomEvidence: 'unknown',
+		healthSymptomPattern: '',
+		healthSymptomOnset: 'now',
+		healthSymptomCare: '',
+		healthSymptomOpen: false,
+		// The "how are you feeling" conversation: its turns live with the window,
+		// so a re-render keeps them and a second Health window keeps its own.
+		healthFeelTurns: [],
+		healthFeelTurn: 0,
+		healthFeelAsked: {},
 		healthAnimTimer: null,
 		healthAnimPlaying: false,
 		healthAnimPlayhead: null,
@@ -334,6 +365,8 @@ function healthBind(win) {
 	if (!root.length) { return; }
 	healthLoadExperiences(w);
 	healthLoadVocabulary(w);
+	healthLoadSymptoms(w);
+	healthLoadCheckin(w);
 	healthLoadFeelingActions(w);
 	healthLoadProsody(w);
 	healthLoadFeelWeek(w);
@@ -350,6 +383,7 @@ function healthBind(win) {
 	healthDrawFigure(w);
 	healthRenderNow(w);
 	healthRenderNowFeelings(w);
+	healthRenderFeelThread(w);
 	healthRenderHistory(w);
 	healthRenderDesignate(w);
 	healthRenderMood(w);
@@ -381,6 +415,27 @@ function healthLoadVocabulary(win) {
 
 // The feeling -> linked action map the Relational board keeps. The Health page
 // reads it once; Now names the actions beside a recent feeling.
+// The symptom shelf, and the check-in questions grounded in the record. Both
+// are server-built and read once per render, like the vocabulary above.
+function healthLoadSymptoms(win) {
+	var el = healthSelect(win, '#health_zone_symptoms');
+	var data = {};
+	if (el.length && el.text()) { try { data = JSON.parse(el.text()) || {}; } catch (e) { data = {}; } }
+	healthZoneSymptoms = {
+		zones: (data && typeof data.zones === 'object' && data.zones) ? data.zones : {},
+		parts: (data && typeof data.parts === 'object' && data.parts) ? data.parts : {}
+	};
+}
+
+function healthLoadCheckin(win) {
+	var el = healthSelect(win, '#health_checkin');
+	healthCheckin = [];
+	if (el.length && el.text()) {
+		try { healthCheckin = JSON.parse(el.text()) || []; } catch (e) { healthCheckin = []; }
+	}
+	if (!$.isArray(healthCheckin)) { healthCheckin = []; }
+}
+
 function healthLoadFeelingActions(win) {
 	var el = healthSelect(win, '#health_feeling_actions');
 	var map = {};
@@ -2072,10 +2127,38 @@ function healthExperienceWhere(e) {
 	return side ? part + ' (' + side + ')' : part;
 }
 
+// The descriptor a shelf row carries, looked up across every part and zone.
+function healthSymptomLabel(id) {
+	if (!id) { return ''; }
+	var maps = [healthZoneSymptoms.zones, healthZoneSymptoms.parts];
+	for (var m = 0; m < maps.length; m++) {
+		var map = maps[m] || {};
+		for (var key in map) {
+			var rows = map[key];
+			if (!$.isArray(rows)) { continue; }
+			for (var i = 0; i < rows.length; i++) {
+				if (rows[i] && rows[i].id === id) { return healthT(rows[i].label); }
+			}
+		}
+	}
+	return healthT(String(id).replace(/_/g, ' '));
+}
+
+// "seen", "felt" and "worried" are the neutral words for how a person knows.
+function healthEvidenceLabel(value) {
+	if (value === 'sign') { return healthT('seen'); }
+	if (value === 'sensation') { return healthT('felt'); }
+	if (value === 'worry') { return healthT('worried'); }
+	return '';
+}
+
 function healthRow(e, index) {
 	var k = healthKind[e.kind] || { label: e.kind, color: '#888' };
+	var label = e.symptom ? healthSymptomLabel(e.symptom) : healthT(k.label);
+	var how = healthEvidenceLabel(e.evidence);
 	return '<div class="health_row"><span class="health_dot" style="background-color:' + k.color + '"></span>'
-		+ '<span>' + healthT(k.label) + '</span>'
+		+ '<span>' + label + '</span>'
+		+ (how ? '<span class="health_zone_tag">' + how + '</span>' : '')
 		+ '<span class="health_time">' + healthExperienceWhere(e) + '</span>'
 		+ '<button type="button" class="health_remove" data-remove="' + index + '" aria-label="' + healthT('Remove') + '">\u00d7</button></div>';
 }
@@ -2119,6 +2202,175 @@ function healthRenderNow(win) {
 	}
 }
 
+// ---- the symptom shelf -----------------------------------------------------
+// The descriptors one part offers: the close-up's own rows first, then its
+// zone's. The server already puts the general shelf in both lists, so a plain
+// merge with a seen set is enough.
+function healthSymptomCandidates(zone, part) {
+	var out = [], seen = {};
+	var add = function(list) {
+		if (!$.isArray(list)) { return; }
+		for (var i = 0; i < list.length; i++) {
+			var row = list[i];
+			if (!row || !row.id || seen[row.id] || !healthKind[row.kind]) { continue; }
+			seen[row.id] = 1;
+			out.push(row);
+		}
+	};
+	if (part) { add(healthZoneSymptoms.parts[part]); }
+	if (zone) { add(healthZoneSymptoms.zones[zone]); }
+	return out;
+}
+
+function healthSymptomOpen(win, zone, part, label) {
+	var w = healthWind(win);
+	var st = healthState(w) || healthScratchState();
+	st.healthSymptomZone = zone || '';
+	st.healthSymptomPart = part || '';
+	st.healthSymptomEvidence = 'unknown';
+	st.healthSymptomPattern = '';
+	st.healthSymptomOnset = 'now';
+	st.healthSymptomCare = '';
+	st.healthSymptomOpen = true;
+	healthSymptomRender(w);
+	var box = healthSelect(w, '#health_symptom_picker');
+	if (box.length) { box.attr('data-label', label || ''); }
+}
+
+function healthSymptomClose(win) {
+	var w = healthWind(win);
+	var st = healthState(w) || healthScratchState();
+	st.healthSymptomOpen = false;
+	healthSymptomRender(w);
+}
+
+function healthSymptomChip(label, attr, value, on) {
+	return '<button type="button" class="health_chip' + (on ? ' health_chip_on' : '') + '" '
+		+ attr + '="' + value + '">' + healthT(label) + '</button>';
+}
+
+function healthSymptomRender(win) {
+	var w = healthWind(win);
+	var box = healthSelect(w, '#health_symptom_picker');
+	if (!w.length || !box.length) { return; }
+	var st = healthState(w) || healthScratchState();
+	if (!st.healthSymptomOpen) { box.attr('hidden', 'hidden').empty(); return; }
+	var zone = st.healthSymptomZone || '';
+	var part = st.healthSymptomPart || '';
+	var title = part ? healthPartLabel(part) : healthZoneLabel(zone);
+	if (!title) { title = box.attr('data-label') || ''; }
+	var rows = healthSymptomCandidates(zone, part);
+	var html = '<div class="health_symptom_title">' + jawnosT('What is it like?') + (title ? ' \u2014 ' + title : '') + '</div>';
+	if (rows.length) {
+		html += '<div class="health_symptom_rows">';
+		for (var i = 0; i < rows.length; i++) {
+			html += '<button type="button" class="health_symptom_row" data-symptom="' + rows[i].id
+				+ '" data-symptom-kind="' + rows[i].kind + '">' + healthT(rows[i].label) + '</button>';
+		}
+		html += '</div>';
+	} else {
+		// A zone with no map is never a dead end: the old draft kind still writes.
+		html += '<div class="health_note">' + healthT('No list for this part. Record') + ' '
+			+ healthT(healthKind[st.healthDraftKind] ? healthKind[st.healthDraftKind].label : 'Pain') + '.</div>';
+	}
+	html += '<div class="health_symptom_more">';
+	html += '<div class="health_symptom_label">' + jawnosT('How do you know?') + '</div>';
+	html += healthSymptomChip(jawnosT('I can see it'), 'data-symptom-evidence', 'sign', st.healthSymptomEvidence === 'sign');
+	html += healthSymptomChip(jawnosT('I feel it'), 'data-symptom-evidence', 'sensation', st.healthSymptomEvidence === 'sensation');
+	html += healthSymptomChip(jawnosT('I am worried'), 'data-symptom-evidence', 'worry', st.healthSymptomEvidence === 'worry');
+	html += '<div class="health_symptom_label">' + jawnosT('How often?') + '</div>';
+	html += healthSymptomChip(jawnosT('All the time'), 'data-symptom-pattern', 'constant', st.healthSymptomPattern === 'constant');
+	html += healthSymptomChip(jawnosT('Comes and goes'), 'data-symptom-pattern', 'intermittent', st.healthSymptomPattern === 'intermittent');
+	html += healthSymptomChip(jawnosT('Once'), 'data-symptom-pattern', 'once', st.healthSymptomPattern === 'once');
+	html += '<div class="health_symptom_label">' + jawnosT('When did it start?') + '</div>';
+	html += healthSymptomChip(jawnosT('Just now'), 'data-symptom-onset', 'now', st.healthSymptomOnset === 'now');
+	html += healthSymptomChip(jawnosT('Today'), 'data-symptom-onset', 'today', st.healthSymptomOnset === 'today');
+	html += healthSymptomChip(jawnosT('A few days'), 'data-symptom-onset', 'days', st.healthSymptomOnset === 'days');
+	html += healthSymptomChip(jawnosT('Weeks'), 'data-symptom-onset', 'weeks', st.healthSymptomOnset === 'weeks');
+	html += '<div class="health_symptom_label">' + jawnosT('Care') + '</div>';
+	html += healthSymptomChip(jawnosT('Get this checked'), 'data-symptom-care', 'check', st.healthSymptomCare === 'check');
+	html += '</div>';
+	html += '<div class="health_actions"><button type="button" class="health_action health_clear" data-symptom-close="1">'
+		+ jawnosT('Cancel') + '</button></div>';
+	box.html(html).removeAttr('hidden');
+}
+
+function healthSymptomRecord(win, symptom, kind) {
+	var w = healthWind(win);
+	var st = healthState(w) || healthScratchState();
+	var zone = st.healthSymptomZone || '';
+	var part = st.healthSymptomPart || '';
+	if (!zone || !healthKind[kind] || !symptom) { return; }
+	var uuid = 'e' + Date.now() + Math.floor(Math.random() * 1000000);
+	var entry = {
+		uuid: uuid, zone: zone, kind: kind, symptom: symptom,
+		severity: 0.6, ts: Date.now(),
+		evidence: st.healthSymptomEvidence || 'unknown'
+	};
+	if (part) { entry.part = part; }
+	if (st.healthSymptomPattern) { entry.pattern = st.healthSymptomPattern; }
+	if (st.healthSymptomOnset) { entry.onset = st.healthSymptomOnset; }
+	if (st.healthSymptomCare) { entry.care = st.healthSymptomCare; }
+	healthExperiences.push(entry);
+	st.healthSymptomOpen = false;
+	healthSymptomRender(w);
+	healthDrawFigure(w);
+	healthRenderNow(w);
+	healthSave({ start_uuid: uuid }, w);
+}
+
+// ---- the check-in conversation --------------------------------------------
+// One question at a time, built by the server from what is still on the record
+// and what has recurred. A skip only advances; an answer posts the question's
+// own everyday phrase back through the same wellness route.
+function healthCheckinCurrent(st) {
+	if (!st || !$.isArray(healthCheckin)) { return null; }
+	var at = parseInt(st.healthFeelTurn, 10) || 0;
+	while (at < healthCheckin.length) {
+		var q = healthCheckin[at];
+		if (q && q.id && !(st.healthFeelAsked && st.healthFeelAsked[q.id])) { return q; }
+		at++;
+	}
+	st.healthFeelTurn = at;
+	return null;
+}
+
+function healthRenderFeelThread(win) {
+	var w = healthWind(win);
+	if (!w.length) { return; }
+	var box = healthSelect(w, '#health_feel_thread');
+	if (!box.length) { return; }
+	var st = healthState(w) || healthScratchState();
+	var turns = $.isArray(st.healthFeelTurns) ? st.healthFeelTurns : [];
+	// The check-in belongs to Now. A follow-up the person asked elsewhere still
+	// shows, because the prompt is always above them.
+	if (st.healthPill !== 'now' && !turns.length) {
+		box.attr('hidden', 'hidden').empty();
+		return;
+	}
+	var html = '';
+	for (var i = 0; i < turns.length; i++) {
+		var t = turns[i] || {};
+		html += '<div class="health_feel_turn' + (t.role === 'person' ? ' health_feel_person' : '') + '">'
+			+ healthEsc(t.text || '') + '</div>';
+	}
+	var q = healthCheckinCurrent(st);
+	if (q) {
+		html += '<div class="health_feel_turn">' + healthEsc(q.question || '') + '</div>';
+		html += '<div class="health_feel_answers">';
+		var opts = $.isArray(q.options) ? q.options : [];
+		for (var o = 0; o < opts.length; o++) {
+			html += '<button type="button" class="health_chip" data-checkin-answer="'
+				+ opts[o].answer + '">' + healthEsc(opts[o].label || opts[o].answer) + '</button>';
+		}
+		html += '<button type="button" class="health_chip" data-checkin-answer="skip">'
+			+ jawnosT('Not now') + '</button>';
+		html += '</div>';
+	}
+	if (html) { box.html(html).removeAttr('hidden'); }
+	else { box.attr('hidden', 'hidden').empty(); }
+}
+
 function healthRenderHistory(win) {
 	if (win === undefined || win === null) {
 		var all = $('.wind[app="health"]');
@@ -2145,7 +2397,7 @@ function healthRenderHistory(win) {
 		var when = '';
 		try { when = new Date(parseInt(e.ts, 10)).toLocaleString(); } catch (err) {}
 		html += '<div class="health_row"><span class="health_dot" style="background-color:' + k.color + '"></span>'
-			+ '<span>' + healthT(k.label) + '</span>'
+			+ '<span>' + (e.symptom ? healthSymptomLabel(e.symptom) : healthT(k.label)) + '</span>'
 			+ '<span class="health_time">' + healthExperienceWhere(e) + '</span>'
 			+ '<span class="health_time">' + when + '</span></div>';
 	});
@@ -2242,6 +2494,8 @@ function healthZoomTo(regionId, win) {
 	var st = healthState(w) || healthScratchState();
 	if (!regionId || !healthDetailRegions[regionId]) { regionId = ''; }
 	st.healthZoom = regionId;
+	st.healthSymptomOpen = false;
+	healthSymptomRender(w);
 	if (regionId === 'torso_front') { st.healthView = 'front'; }
 	if (regionId === 'torso_back') { st.healthView = 'back'; }
 	healthZoomPickerInit(w);
@@ -2335,6 +2589,9 @@ function healthShowPill(pill, win) {
 	if (!allowed[pill]) { pill = 'now'; }
 	healthScrollSave(w);
 	st.healthPill = pill;
+	st.healthSymptomOpen = false;
+	healthSymptomRender(w);
+	healthRenderFeelThread(w);
 	healthRememberChoice('jawnos_health_pill', pill);
 	healthSelect(w, '#health .health_pill').removeClass('health_pill_on')
 		.filter('[data-pill="' + pill + '"]').addClass('health_pill_on');
@@ -2590,18 +2847,25 @@ $(document).on('click', '#health_feel_save', function() {
 	if (st.healthFeelContext) { data.context = st.healthFeelContext; }
 	healthWellnessPost(data, function(r) {
 		if (r && r.ask) {
-			// The words were too vague to name a feeling: keep them, remember
-			// what was said, and show the one question. The next Record posts
-			// the answer with these earlier words as its context.
+			// Something in the words was not clear enough to place: keep what
+			// was said, remember it, and show the one question. The next Record
+			// posts the answer with these earlier words as its context. When
+			// some observations were already written, the turn also says so.
 			st.healthFeelContext = r.context || st.healthFeelContext || text;
+			st.healthFeelTurns.push({ role: 'person', text: text });
+			st.healthFeelTurns.push({ role: 'assistant', text: r.ask });
 			note.text(r.ask);
-			box.focus().select();
+			healthRenderFeelThread(win);
+			box.val('').focus();
+			if (r.ok) { healthFetch(win); }
 			return;
 		}
 		if (r && r.ok) {
 			st.healthFeelContext = '';
+			st.healthFeelTurns.push({ role: 'person', text: text });
 			note.text('');
 			box.val('');
+			healthRenderFeelThread(win);
 			healthFetch(win);
 		}
 	}, win);
@@ -2700,7 +2964,15 @@ $(document).on('click', '#health .health_hit', function() {
 	var st = healthState(win) || healthScratchState();
 	var zone = $(this).attr('data-zone');
 	var part = $(this).attr('data-subzone') || '';
-	if (!zone || !healthKind[st.healthDraftKind]) { return; }
+	var label = $(this).attr('data-label') || '';
+	if (!zone) { return; }
+	// The tap asks what it is like. Only a part with no shelf at all falls back
+	// to the old draft-kind write, so the body is never a dead end.
+	if (healthSymptomCandidates(zone, part).length) {
+		healthSymptomOpen(win, zone, part, label);
+		return;
+	}
+	if (!healthKind[st.healthDraftKind]) { return; }
 	var uuid = 'e' + Date.now() + Math.floor(Math.random() * 1000000);
 	var entry = { uuid: uuid, zone: zone, kind: st.healthDraftKind, severity: 0.6, ts: Date.now() };
 	if (part) { entry.part = part; }
@@ -2708,6 +2980,78 @@ $(document).on('click', '#health .health_hit', function() {
 	healthDrawFigure();
 	healthRenderNow();
 	healthSave({ start_uuid: uuid }, win);
+});
+
+// The shelf's own controls. They carry their own attributes, so the draft-kind
+// chip handler above never mistakes them for an ailment.
+$(document).on('click', '#health_symptom_picker [data-symptom]', function() {
+	var win = healthWindowFor(this);
+	healthSymptomRecord(win, $(this).attr('data-symptom') || '', $(this).attr('data-symptom-kind') || '');
+});
+
+$(document).on('click', '#health_symptom_picker [data-symptom-close]', function() {
+	healthSymptomClose(healthWindowFor(this));
+});
+
+$(document).on('click', '#health_symptom_picker [data-symptom-evidence]', function() {
+	var win = healthWindowFor(this);
+	var st = healthState(win) || healthScratchState();
+	var value = $(this).attr('data-symptom-evidence') || '';
+	st.healthSymptomEvidence = (st.healthSymptomEvidence === value) ? 'unknown' : value;
+	healthSymptomRender(win);
+});
+
+$(document).on('click', '#health_symptom_picker [data-symptom-pattern]', function() {
+	var win = healthWindowFor(this);
+	var st = healthState(win) || healthScratchState();
+	var value = $(this).attr('data-symptom-pattern') || '';
+	st.healthSymptomPattern = (st.healthSymptomPattern === value) ? '' : value;
+	healthSymptomRender(win);
+});
+
+$(document).on('click', '#health_symptom_picker [data-symptom-onset]', function() {
+	var win = healthWindowFor(this);
+	var st = healthState(win) || healthScratchState();
+	st.healthSymptomOnset = $(this).attr('data-symptom-onset') || 'now';
+	healthSymptomRender(win);
+});
+
+$(document).on('click', '#health_symptom_picker [data-symptom-care]', function() {
+	var win = healthWindowFor(this);
+	var st = healthState(win) || healthScratchState();
+	st.healthSymptomCare = st.healthSymptomCare === 'check' ? '' : 'check';
+	healthSymptomRender(win);
+});
+
+// A check-in answer. The server refreshes or clears the row it asks about, so a
+// "still there" never leaves a second glow; a skip only advances the thread.
+$(document).on('click', '#health_feel_thread [data-checkin-answer]', function() {
+	var win = healthWindowFor(this);
+	var st = healthState(win) || healthScratchState();
+	var q = healthCheckinCurrent(st);
+	if (!q) { return; }
+	var answer = $(this).attr('data-checkin-answer') || '';
+	if (answer === 'skip') {
+		st.healthFeelAsked[q.id] = 1;
+		st.healthFeelTurn = (parseInt(st.healthFeelTurn, 10) || 0) + 1;
+		healthRenderFeelThread(win);
+		return;
+	}
+	var said = (q.say && q.say[answer]) ? q.say[answer] : answer;
+	st.healthFeelTurns.push({ role: 'person', text: said });
+	healthWellnessPost({
+		op: 'checkin', id: q.id, answer: answer,
+		person: healthSelect(win, '#health_subject').val() || '',
+		source: 'self'
+	}, function(r) {
+		if (r && r.ok) {
+			st.healthFeelAsked[q.id] = 1;
+			st.healthFeelTurn = (parseInt(st.healthFeelTurn, 10) || 0) + 1;
+			healthFetch(win);
+		} else {
+			healthSelect(win, '#health_feel_note').text((r && r.error) ? r.error : healthT('That answer could not be saved.'));
+		}
+	}, win);
 });
 
 $(document).on('click', '#health_now [data-remove]', function(e) {

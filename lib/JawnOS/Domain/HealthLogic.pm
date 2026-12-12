@@ -39,6 +39,16 @@ sub health_logic_program {
   (lt ?t1 ?t2)
   (lt ?t2 ?t3)
   (within ?t1 ?t3 259200000))
+; The finer recurrence: the same qualified descriptor (itch, rash, popping)
+; in the same place, three times inside 72 hours. The broad kind still answers
+; when a row predates the descriptor.
+(rule (recur_symptom ?p ?z ?s ?d)
+  (exp_sym ?p ?z ?s ?sev1 ?t1 ?day1)
+  (exp_sym ?p ?z ?s ?sev2 ?t2 ?day2)
+  (exp_sym ?p ?z ?s ?sev3 ?t3 ?d)
+  (lt ?t1 ?t2)
+  (lt ?t2 ?t3)
+  (within ?t1 ?t3 259200000))
 PROGRAM
 }
 
@@ -161,6 +171,13 @@ sub _health_logic_facts_from {
 			_health_logic_number($row->{severity}, 0),
 			$ts, $day_of->($ts),
 		]);
+		my $symptom = lc(_health_logic_text($row->{symptom}));
+		$symptom = $kind unless length $symptom;
+		$push->([
+			'exp_sym', $who, $zone, $symptom,
+			_health_logic_number($row->{severity}, 0),
+			$ts, $day_of->($ts),
+		]);
 	}
 
 	if (ref $summary eq 'HASH' && $summary->{low}) {
@@ -239,6 +256,8 @@ sub _health_logic_read_experiences {
 			person   => $person,
 			zone     => _health_logic_text($row->{zone}),
 			kind     => _health_logic_text($row->{kind}),
+			symptom  => _health_logic_text($row->{symptom}),
+			part     => _health_logic_text($row->{part}),
 			severity => _health_logic_number($row->{severity}, 0),
 			ts       => $ts,
 		};
@@ -326,6 +345,7 @@ sub health_logic_derive {
 		ok           => 1,
 		flat         => $by->{flat} || [],
 		recur        => $by->{recur} || [],
+		recur_symptom => $by->{recur_symptom} || [],
 		suggest_rest => $by->{suggest_rest} || [],
 		facts        => $eval->{facts} || [],
 		steps        => $eval->{steps} || 0,
