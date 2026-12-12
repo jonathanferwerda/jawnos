@@ -2973,6 +2973,51 @@ sub _data_plan_duration {
 	return \%plan;
 }
 
+# A steps question reads the `steps_daily` view (database/schema.sql): the health
+# readings inside appointments.measures are JSON, so no column sum can total
+# them, while the view already sums one house-zone day per row. An average word
+# ("on average", "a day", "per day") asks for the mean of a day's total; a count
+# word asks for the period's total. The view is the catalog's spelling: without
+# it (an older install that has not run the migration) nothing is planned and the
+# model or the typed engine's own refusal takes the turn. `from`/`to` are the
+# period's bounds, or empty for a question that names no period.
+sub _data_plan_steps {
+	my ($text, $from, $to) = @_;
+	return undef unless defined $text && length $text;
+	return undef unless $text =~ /(?<![a-z0-9])steps?(?![a-z0-9])/;
+	my $cols = _data_plan_columns('steps_daily');
+	return undef unless $cols->{'day'} && $cols->{'steps'};
+	my $average = $text =~ /(?<![a-z0-9])(?:average|avg|mean)(?:d|s)?(?![a-z0-9])/
+		|| $text =~ /(?<![a-z0-9])(?:a|per|each|every)\s+day(?![a-z0-9])/
+		|| $text =~ /(?<![a-z0-9])daily(?![a-z0-9])/;
+	my $total = $text =~ /(?<![a-z0-9])(?:how\s+many|count|counts|counted|number|total|sum)(?![a-z0-9])/;
+	my $metric = $average ? 'avg' : $total ? 'sum' : undef;
+	return undef unless defined $metric;
+	# A bare "how many steps ..." with no period may be a how-to question
+	# ("how many steps are in this process"), not a step count. A total therefore
+	# needs a named period; an average word is unambiguous and may cover every
+	# recorded day.
+	return undef if $metric eq 'sum'
+		&& !(defined $from && defined $to && length "$from" && length "$to");
+	my %plan = (
+		table  => 'steps_daily',
+		metric => $metric,
+		column => 'steps',
+	);
+	# The view's day column is a date, not an instant: a running period's exact
+	# millisecond bounds become the house-zone date they fall on, as the daily
+	# duration read does.
+	if (defined $from && defined $to && !ref $from && !ref $to
+		&& length "$from" && length "$to") {
+		my $day_from = ($from =~ /^\d{10,}$/) ? _data_plan_date($from) : $from;
+		my $day_to   = ($to   =~ /^\d{10,}$/) ? _data_plan_date($to)   : $to;
+		$day_from = $from unless defined $day_from;
+		$day_to = $to unless defined $day_to;
+		$plan{'range'} = { column => 'day', from => "$day_from", to => "$day_to" };
+	}
+	return \%plan;
+}
+
 # The app filter a plan carries, if any.
 sub _data_plan_plan_app {
 	my ($plan) = @_;
@@ -4821,9 +4866,19 @@ sub data_plan_question {
 	return $duration_follow if ref $duration_follow eq 'HASH';
 
 	my $period = _data_plan_period($norm, $question);
+	my $period_named = $period ? 1 : 0;
+	my ($from, $to);
+	if ($period) {
+		($from, $to) = _data_plan_period_dates($period);
+		$period = undef unless defined $from && defined $to && $from le $to;
+	}
+	# A named period whose bounds cannot be read is not guessed. A steps question
+	# ("how many steps on average do I record a day") has no calendar phrase of
+	# its own, so this read runs before the period requirement below.
+	return undef if $period_named && !$period;
+	my $steps = _data_plan_steps($norm, $from, $to);
+	return { plan => $steps, confidence => 0.9 } if $steps;
 	return undef unless $period;
-	my ($from, $to) = _data_plan_period_dates($period);
-	return undef unless defined $from && defined $to && $from le $to;
 
 	my $text = $norm;
 	$text =~ s/(?<![a-z0-9])\Q$period->{'phrase'}\E(?![a-z0-9])/ /;

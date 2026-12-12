@@ -6,7 +6,10 @@
 #           daily rollup when that table exists, and a plain count on another
 #           catalogued table that carries a time column. It refuses a write, an
 #           unclear or tied entity, a question with no period or two periods,
-#           and a duration question whose rollup is absent. The act controller
+#           and a duration question whose rollup is absent. A steps question
+#           reads schema.sql's steps_daily view (an average of a day's summed
+#           readings, or a period's total) and is never planned when the view is
+#           absent. The act controller
 #           answers a confident plan with the `data` action and writes one
 #           surface act / path data turn; a low-confidence result still reaches
 #           the model.
@@ -65,10 +68,15 @@ my %CATALOG_TABLE = (
 		name => 'appointments_daily',
 		columns => [ { name => 'day' }, { name => 'app' }, { name => 'total_ms' } ],
 	},
+	steps_daily => {
+		name => 'steps_daily',
+		columns => [ { name => 'day' }, { name => 'steps' }, { name => 'readings' }, { name => 'last_ts' } ],
+	},
 );
 
 # The duration branch now runs its own query and says the span, so the stub in
 # plan() returns whatever the current test sets here.
+my $STEPS_PRESENT = 1;
 our $DATA_QUERY_REPLY = { ok => 0, error => 'no query reply set' };
 our $LAST_QUERY_PLAN;
 
@@ -119,6 +127,7 @@ sub plan {
 	local *subs::data_catalog_table = sub {
 		my ($table) = @_;
 		return undef if !$DAILY_PRESENT && $table eq 'appointments_daily';
+		return undef if !$STEPS_PRESENT && $table eq 'steps_daily';
 		my $spec = $CATALOG_TABLE{$table} or return undef;
 		return $spec;
 	};
@@ -298,6 +307,48 @@ is(plan('how much time laundry this week'), undef,
 	$DAILY_PRESENT = 1;
 }
 
+# ---- a steps question reads the daily steps view ---------------------------
+# The steps readings live inside appointments.measures (JSON), which no column
+# sum can total, so schema.sql's steps_daily view is the typed source: one row a
+# day. An average word asks the mean of a day's total; a period with a count word
+# asks that period's total.
+{
+	$STEPS_PRESENT = 1;
+	my $got = plan('how many steps on average do I record a day?');
+	ok($got, 'an average steps question gets a plan');
+	is($got->{'confidence'}, 0.9, 'the steps view is a clear source');
+	my $p = $got->{'plan'} || {};
+	is($p->{'table'}, 'steps_daily', 'the table is the steps view');
+	is($p->{'metric'}, 'avg', 'an average asks the mean of a day');
+	is($p->{'column'}, 'steps', 'the column is steps');
+	ok(!$p->{'range'}, 'a question naming no period averages every recorded day');
+}
+{
+	my $got = plan('how many steps did I walk last week');
+	ok($got, 'a period steps count plans');
+	my $p = $got->{'plan'} || {};
+	is($p->{'table'}, 'steps_daily', 'it still reads the steps view');
+	is($p->{'metric'}, 'sum', 'a period count asks the total');
+	is_deeply($p->{'range'}, { column => 'day', from => '2026-11-23', to => '2026-11-30' },
+		'last week is a day range, the same shape the duration rollup reads');
+}
+{
+	my $got = plan('average steps per day this week');
+	ok($got, 'an average with a period plans');
+	my $p = $got->{'plan'} || {};
+	is($p->{'metric'}, 'avg', 'the average word wins over the period');
+	is_deeply($p->{'range'}, { column => 'day', from => '2026-11-30', to => '2026-12-06' },
+		'this week runs from Monday through today');
+}
+{
+	$STEPS_PRESENT = 0;
+	is(plan('how many steps on average do I record a day?'), undef,
+		'without the view the question is not planned into an invented table');
+	$STEPS_PRESENT = 1;
+}
+is(plan('how many steps are in this process'), undef,
+	'a bare how-many-steps question with no period is not read as a step count');
+
 # ---- another catalogued table counts over its own time column --------------
 {
 	my $got = plan('how many notes this week');
@@ -434,6 +485,27 @@ my $confident_plan = {
 	);
 	is($out->{'action'}{'action'}, 'say', 'an undecided planner leaves the model path unchanged');
 	is($calls, 1, 'the model still runs');
+}
+
+# ---- a failed program keeps the refusal the act route spoke ----------------
+# The program branch runs its steps here rather than in the browser, so no
+# /manager/help/verb call follows; it must record the named refusal itself or the
+# turn keeps a null error and the next audit reconstructs the cause from args.
+{
+	local *Manager::guide_verb_execute = sub {
+		return { ok => 0, error => 'no such command: widget', speech => 'No such command: widget.' };
+	};
+	my ($out) = act(
+		'do the widget thing then answer',
+		undef,
+		'{"action":"program","steps":[{"action":"widget"}]}',
+	);
+	is($out->{'action'}{'action'}, 'say', 'a failed program answers in words');
+	is($out->{'action'}{'text'}, 'No such command: widget.', 'with the refusal it spoke');
+	my $row = subs::db_query('select * from guide_turn where uuid = ?', $out->{'turn'})->hashes->[0];
+	is($row->{'outcome'}, 'failed', 'the program turn records failed');
+	is($row->{'action_ok'}, '0', 'and is not ok');
+	is($row->{'error'}, 'No such command: widget.', 'and keeps the named refusal in error');
 }
 
 done_testing();

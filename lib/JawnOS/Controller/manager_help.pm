@@ -1785,7 +1785,8 @@ sub action_34818 {
 				$p_ok = 0;
 				$p_outcome = 'failed';
 			}
-			&subs::guide_turn_result($turn, $p_ok, $p_app, $p_uuid, $p_outcome)
+			&subs::guide_turn_result($turn, $p_ok, $p_app, $p_uuid, $p_outcome,
+					undef, ($p_ok ? undef : $speech))
 				if defined $turn && length $turn;
 			my $out = { action => { action => 'say', text => $speech }, raw => $text, turn => $turn };
 			$out->{'thinking'} = $reason if length $reason;
@@ -2406,7 +2407,12 @@ sub action_36856 {
 	# read counts as a success without waiting for a thumbs-up; the client's
 	# later weak 'ran' cannot downgrade it (guide_turn_result's monotonic rule).
 	$outcome = 'verified' if $ok && $terminal;
-	&subs::guide_turn_result($turn, $ok, $app, $result_uuid, $outcome)
+	# A failed turn keeps the sentence that named the failure, so a later audit
+	# reads why the verb failed instead of reconstructing it from action_args.
+	# The outcome still follows the monotonic rule in guide_turn_result.
+	my $turn_error = (!$ok && defined $observation && !ref $observation && length $observation)
+		? $observation : undef;
+	&subs::guide_turn_result($turn, $ok, $app, $result_uuid, $outcome, undef, $turn_error)
 		if defined $turn && length $turn;
 	# The turn's own question, surface, window and device name the cache key. It
 	# is computed once so a failed read can clear the entry a previous success

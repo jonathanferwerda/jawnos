@@ -3,11 +3,14 @@ package subs;
 # DataCatalog: read-only metadata about the house database.
 #
 # This is the semantic layer a future "ask any data question" capability checks
-# before it writes SQL: which tables exist, what their columns and indexes are,
-# where a house word like "person" or "money" lives, and how sensitive a column
-# is. It never selects rows, never counts them, and never interpolates a caller's
-# table name into SQL. Every name is first looked up in the set read from
-# sqlite_master; only that verified spelling reaches a PRAGMA.
+# before it writes SQL: which tables and views exist, what their columns and
+# indexes are, where a house word like "person" or "money" lives, and how
+# sensitive a column is. It never selects rows, never counts them, and never
+# interpolates a caller's table name into SQL. Every name is first looked up in
+# the set read from sqlite_master; only that verified spelling reaches a PRAGMA.
+# A view is catalogued beside the tables because the typed read engine may read
+# one: `steps_daily` (database/schema.sql) is the daily sum of the steps logged
+# inside appointments.measures, which no column sum can express.
 #
 # PRAGMA metadata is cheap - no table scan - and is cached per table for the life
 # of the process. The live schema is the source of truth: `database/schema.sql`
@@ -17,7 +20,7 @@ package subs;
 # the domain actually stores.
 #
 # The public shape:
-#   data_catalog_tables()          -> [ sorted table names ]
+#   data_catalog_tables()          -> [ sorted table and view names ]
 #   data_catalog_table($table)     -> { name, columns, indexes, foreign_keys }
 #   data_catalog_search($text)     -> [ { table, column, match, score } ]
 #   data_catalog_column($t, $c)    -> column spec + privacy/time/unit hints
@@ -55,7 +58,7 @@ my %DATA_CATALOG_SYNONYM = (
 	measure      => [qw(appointments warehouse model option subcategory)],
 	weight       => [qw(appointments warehouse)],
 	walk         => [qw(appointments continent)],
-	steps        => [qw(appointments usage_sessions)],
+	steps        => [qw(steps_daily appointments usage_sessions)],
 	sleep        => [qw(appointments)],
 	note         => [qw(notes mailbox)],
 	task         => [qw(appointments notes)],
@@ -131,12 +134,13 @@ my %DATA_CATALOG_DURATION_MS_COLUMN = map { $_ => 1 } qw(
 
 # --- tables ------------------------------------------------------------------
 
-# The sorted tables in the live schema. `sqlite_%` is SQLite's own bookkeeping,
-# not house data, so it is left out of the catalogue.
+# The sorted tables and views in the live schema. `sqlite_%` is SQLite's own
+# bookkeeping, not house data, so it is left out of the catalogue. A view is
+# included so a typed read can name it; it is read-only by construction.
 sub data_catalog_tables() {
 	return $DATA_CATALOG_TABLES if $DATA_CATALOG_TABLES;
 	my $rows = &subs::db_query(
-		q{select name from sqlite_master where type = 'table' and name not like 'sqlite\_%' escape '\' order by name}
+		q{select name from sqlite_master where type in ('table', 'view') and name not like 'sqlite\_%' escape '\' order by name}
 	);
 	my @names = sort grep { defined $_ && length $_ }
 		map { $_->{'name'} } @{ ($rows ? $rows->hashes : []) || [] };

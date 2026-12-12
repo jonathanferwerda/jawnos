@@ -3,7 +3,10 @@
 #           ledger. guide_turn_result sets action_ok/app/result_uuid and the
 #           outcome (default worked/failed, an empty outcome refused); an
 #           outcome only strengthens within one turn, so a later weak 'ran' never
-#           replaces a verified/confirmed success or a failed/undone turn. The
+#           replaces a verified/confirmed success or a failed/undone turn. A
+#           failure may carry the named refusal it already spoke (bounded and
+#           credential-redacted) in guide_turn.error, and the kept failed
+#           outcome still wins over a later weak report. The
 #           POST /manager/help/outcome route updates the named turn and answers
 #           ok:0 for an unknown one. The act controller marks a read verb ok at
 #           insert time and leaves a write verb null for the executor to fill.
@@ -95,6 +98,40 @@ is(subs::guide_turn_result($failed_uuid, 1, undef, undef, 'ran'), 1,
 $row = turn_by_uuid($failed_uuid);
 is($row->{'outcome'}, 'failed', 'a terminal failure is not upgraded by a weak ran');
 is($row->{'action_ok'}, '0', 'and action_ok stays 0');
+ok(!defined $row->{'error'}, 'a failure with no named error leaves the column null');
+
+# A failed turn keeps the refusal its caller already spoke, so the next audit
+# reads the cause instead of reconstructing it from action_args.
+my $error_uuid = open_write_turn();
+my $named_refusal = "unknown table 'steps' ; valid tables: appointments, notes";
+is(subs::guide_turn_result($error_uuid, 0, undef, undef, 'failed', undef, $named_refusal), 1,
+	'a failure with a named error is recorded');
+$row = turn_by_uuid($error_uuid);
+is($row->{'error'}, $named_refusal, 'the named refusal lands in the error column');
+is($row->{'outcome'}, 'failed', 'and the outcome stays failed');
+is(subs::guide_turn_result($error_uuid, 1, undef, undef, 'ran', undef, undef), 1,
+	'a later weak report still updates the row');
+$row = turn_by_uuid($error_uuid);
+is($row->{'outcome'}, 'failed', 'the monotonic rule still keeps the failure');
+is($row->{'action_ok'}, '0', 'and action_ok stays 0');
+is($row->{'error'}, $named_refusal, 'while the recorded error is kept');
+
+# The ledger is not a place for a secret: the same discipline action_args gets
+# replaces a credential-shaped assignment, and the text is bounded.
+my $redact_uuid = open_write_turn();
+is(subs::guide_turn_result($redact_uuid, 0, undef, undef, 'failed', undef,
+	"login failed for password=hunter2 and token: abc123 at /tmp/x.pm line 9"), 1,
+	'a failure with an error is recorded');
+$row = turn_by_uuid($redact_uuid);
+like($row->{'error'}, qr/password=\[redacted\]/, 'a password assignment is redacted');
+like($row->{'error'}, qr/token=\[redacted\]/, 'a token assignment is redacted');
+unlike($row->{'error'}, qr/hunter2|abc123/, 'the secret values never reach the ledger');
+
+my $long_uuid = open_write_turn();
+subs::guide_turn_result($long_uuid, 0, undef, undef, 'failed', undef, 'x' x 900);
+$row = turn_by_uuid($long_uuid);
+cmp_ok(length($row->{'error'} // ''), '<=', 500, 'a long error is bounded');
+like($row->{'error'}, qr/\.\.\.\z/, 'and the cut is marked');
 
 my $staged_uuid = open_write_turn();
 is(subs::guide_turn_result($staged_uuid, 1, 'market', 'st-1', 'staged'), 1,

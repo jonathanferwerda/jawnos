@@ -5,10 +5,12 @@
 #
 # Prints what the Guide has actually done: how many turns, on which surface and
 # path, how fast, how the person rated them, what they asked, and where the
-# answer missed. The last block is the learned signal - the repeated shapes
-# guide_rule_candidates is ready to teach. The report exists so the person can
-# decide whether the lexical/fast path is enough or semantic retrieval (an
-# embedding index, PDL) is warranted at the volume they actually have.
+# answer missed - including the named error a failed turn kept, so the cause is
+# read from the ledger instead of reconstructed from action_args. The last block
+# is the learned signal - the repeated shapes guide_rule_candidates is ready to
+# teach. The report exists so the person can decide whether the lexical/fast
+# path is enough or semantic retrieval (an embedding index, PDL) is warranted at
+# the volume they actually have.
 #
 # Strictly read-only: it reads guide_turn, prints, and writes nothing to the
 # database, a setting or a file. The maths lives in guide_audit_report() so a
@@ -257,11 +259,16 @@ sub guide_audit_report {
 	my ($action_yes, $action_no, $action_unknown) = (0, 0, 0);
 	my (%sig_count, %sig_question, %sig_ts);
 	my (%memory_pronoun, $memory_recall_total, $memory_recall_success);
+	$memory_recall_total = $memory_recall_success = 0;
 	$memory_pronoun{$_} = 0 for qw(failed ignored unverified missing);
 	my (@memory_pronoun_items, @memory_recall_items);
 	my (%rescue, $rescue_total);
 	my @rescue_points;
 	my @items;
+	# A failed turn keeps the sentence that named the failure (guide_turn.error).
+	# Counted here so the report can say why verbs failed; earlier audits had to
+	# reconstruct a cause from action_args.
+	my ($error_turns, %errors) = (0);
 
 	foreach my $row ( @{$rows} ) {
 		next unless ref $row eq 'HASH';
@@ -356,6 +363,12 @@ sub guide_audit_report {
 			}
 		}
 
+		my $error = _guide_audit_excerpt($row->{'error'}, 200);
+		if (length $error) {
+			$error_turns++;
+			$errors{$error}++;
+		}
+
 		push @items, {
 			ts => $ts,
 			surface => $surface,
@@ -365,6 +378,7 @@ sub guide_audit_report {
 			action_ok => $action_ok,
 			topic => $topic,
 			sig => $sig,
+			error => $error,
 			question => defined $row->{'question'} ? "$row->{'question'}" : '',
 		};
 	}
@@ -437,6 +451,7 @@ sub guide_audit_report {
 			kinds => \@kinds,
 			topic => $it->{'topic'},
 			path => $it->{'path'},
+			error => $it->{'error'},
 			question => _guide_audit_excerpt($it->{'question'}),
 			priority => $priority,
 			ts => $it->{'ts'},
@@ -447,8 +462,15 @@ sub guide_audit_report {
 	my @miss_shown = @miss;
 	@miss_shown = @miss_shown[0 .. $limit - 1] if @miss_shown > $limit;
 	my @miss_out = map {
-		{ kinds => $_->{'kinds'}, topic => $_->{'topic'}, path => $_->{'path'}, question => $_->{'question'} }
+		{ kinds => $_->{'kinds'}, topic => $_->{'topic'}, path => $_->{'path'},
+		  error => $_->{'error'}, question => $_->{'question'} }
 	} @miss_shown;
+	my $miss_with_error = scalar grep { defined $_->{'error'} && length $_->{'error'} } @miss;
+
+	# The distinct recorded errors, most common first, capped like every list.
+	my @error_top = map { { error => $_, n => $errors{$_} } }
+		sort { $errors{$b} <=> $errors{$a} || $a cmp $b } keys %errors;
+	@error_top = @error_top[0 .. $limit - 1] if @error_top > $limit;
 
 	my $sufficient = (!$miss_total && $fast_share >= 50) ? 1 : 0;
 	my $pressure_text;
@@ -509,6 +531,11 @@ sub guide_audit_report {
 				failed => $action_no,
 				unknown => $action_unknown,
 			},
+			errors => {
+				turns => $error_turns,
+				distinct => scalar keys %errors,
+				top => \@error_top,
+			},
 		},
 		asks => {
 			topics => \@top_topics,
@@ -522,6 +549,7 @@ sub guide_audit_report {
 			unverified => $unverified,
 			repeated => $miss_repeated,
 			repeated_signatures => scalar(grep { $sig_count{$_} >= 2 } keys %sig_count),
+			with_error => $miss_with_error,
 			items => \@miss_out,
 			semantic_pressure => {
 				sufficient => $sufficient,
@@ -610,6 +638,12 @@ sub guide_audit_print {
 	print 'outcome: ', (@outcomes || @extra ? join(', ', @outcomes, @extra) : '(none)'), "\n";
 	printf "action_ok: ok %d, failed %d, unknown %d\n",
 		$q->{'action_ok'}{'ok'}, $q->{'action_ok'}{'failed'}, $q->{'action_ok'}{'unknown'};
+	# The named failure each failed turn kept. A count alone leaves the reader
+	# with the old work of reconstructing the cause from args.
+	printf "turns with a recorded error: %d\n", $q->{'errors'}{'turns'} // 0;
+	foreach my $er ( @{ $q->{'errors'}{'top'} || [] } ) {
+		printf "  %dx %s\n", $er->{'n'}, $er->{'error'};
+	}
 
 	my $a = $r->{'asks'};
 	print "\n== WHAT PEOPLE ASK\n";
@@ -641,6 +675,8 @@ sub guide_audit_print {
 				(defined $it->{'topic'} && length $it->{'topic'}) ? $it->{'topic'} : '-',
 				(defined $it->{'path'} && length $it->{'path'}) ? "/$it->{'path'}" : '',
 				$it->{'question'};
+			printf "    error: %s\n", $it->{'error'}
+				if defined $it->{'error'} && length $it->{'error'};
 		}
 	}
 	# An unverified write is inconclusive, not a definite miss: show it on its own

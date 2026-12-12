@@ -2398,7 +2398,10 @@ sub guide_turn_outcome {
 # it touched and the uuid of the thing it made. The outcome rides on the same row
 # as the thumbs, so a turn knows both how good the answer was and whether the
 # change landed. An omitted outcome defaults to worked/failed; a supplied empty
-# one is refused, as guide_turn_outcome refuses one.
+# one is refused, as guide_turn_outcome refuses one. The optional `error` is the
+# named refusal the caller already spoke (a data plan's catalogue error, an app
+# verb's "no such command"); it lands in guide_turn.error so the next audit reads
+# the cause instead of reconstructing it from action_args.
 #
 # Outcomes only strengthen within one turn. A strong success (verified or
 # confirmed) and a terminal failure (failed or undone) are never overwritten by
@@ -2415,8 +2418,28 @@ sub _guide_outcome_keep {
 	return 0;
 }
 
+my $GUIDE_TURN_ERROR_MAX = 500;
+
+# The error a failed turn keeps is the sentence that was already said: schema
+# names and the caller's own words, never a value the engine read. It is still
+# free text from a database driver, so it is bounded like every ledger field and
+# a credential-shaped assignment is replaced, the same discipline
+# guide_turn_open applies to action_args.
+sub _guide_turn_error_text {
+	my ($text) = @_;
+	return undef unless defined $text && !ref $text && length $text;
+	$text = "$text";
+	$text =~ s/[\x00-\x1f\x7f]+/ /g;
+	$text =~ s/\s+/ /g;
+	$text =~ s/^\s+|\s+$//g;
+	$text =~ s/\b((?:pass(?:word|wd)?|token|secret|pin|credential|api[ _-]?key|authorization))\b\s*[:=]\s*\S+/$1=[redacted]/gi;
+	$text = substr($text, 0, $GUIDE_TURN_ERROR_MAX - 3) . '...'
+		if length($text) > $GUIDE_TURN_ERROR_MAX;
+	return length $text ? $text : undef;
+}
+
 sub guide_turn_result {
-	my ($uuid, $ok, $app, $result_uuid, $outcome, $answer) = @_;
+	my ($uuid, $ok, $app, $result_uuid, $outcome, $answer, $error) = @_;
 	return 0 unless defined $uuid && length $uuid;
 	if (defined $outcome && length $outcome) {
 		$outcome = substr("$outcome", 0, 25);
@@ -2451,6 +2474,8 @@ sub guide_turn_result {
 	# A terminal read answers in its observation; the browser reports it here so
 	# the turn (and the lessons built from it) carries what the person was told.
 	$set{'answer'} = substr("$answer", 0, 8000) if defined $answer && length $answer;
+	my $error_text = _guide_turn_error_text($error);
+	$set{'error'} = $error_text if defined $error_text;
 	my $res = &subs::db_update('guide_turn', \%set, { uuid => $uuid });
 	# The executor knows what the action touched; refine the conversation's LAST
 	# ACTION so the next prompt can say what just happened.

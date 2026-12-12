@@ -5,7 +5,8 @@
 #           average by path, the fast/funnel vs model/remote share, verdict,
 #           outcome and action_ok counts, top topics and verbs with failures,
 #           repeated question signatures, the miss list with short excerpts and
-#           the semantic-pressure verdict, and passes guide_rule_candidates()
+#           the named error each failed turn kept, the semantic-pressure verdict,
+#           and passes guide_rule_candidates()
 #           through. A verified outcome is counted and printed; an unverified one
 #           gets its own count and line but is not a failed/undone miss. The JSON shape carries the same report, and --help exits 0
 #           without opening a database.
@@ -53,10 +54,11 @@ my @rows = (
 		topic => 'weather', question => 'what is the weather today?',
 		latency_ms => 400, cache_hit => '0', verdict => '0',
 	},
-	{   # 5 - a model action that failed
+	{   # 5 - a model action that failed, with the named refusal it spoke
 		timestamp => $at->(5), surface => 'act', path => 'model',
 		topic => 'mail', question => 'send a message to testing',
 		latency_ms => 500, action => 'message', action_ok => '0', outcome => 'failed',
+		error => "no such command 'message'",
 	},
 	{   # 6 - a model ask with a bad verdict and an undone outcome
 		timestamp => $at->(6), surface => 'ask', path => 'model',
@@ -167,12 +169,34 @@ my ($failed_item) = grep { ($_->{'question'} // '') =~ /send a message/ } @{ $mi
 ok($failed_item, 'the failed action is listed');
 is_deeply($failed_item->{'kinds'}, ['outcome'], 'and is marked as an outcome miss');
 is($failed_item->{'topic'}, 'mail', 'with its topic');
+is($failed_item->{'error'}, "no such command 'message'",
+	'and the named error the turn kept, so the cause needs no args');
+is($misses->{'with_error'}, 1, 'one miss carries a recorded error');
+is($report->{'quality'}{'errors'}{'turns'}, 1, 'one turn in the window recorded an error');
+is($report->{'quality'}{'errors'}{'distinct'}, 1, 'with one distinct error');
+is($report->{'quality'}{'errors'}{'top'}[0]{'n'}, 1, 'and the top list counts it');
+is($report->{'quality'}{'errors'}{'top'}[0]{'error'}, "no such command 'message'",
+	'the top list carries the error text');
 is($misses->{'semantic_pressure'}{'sufficient'}, 0,
 	'misses mean the lexical/fast path is not called sufficient');
 like($misses->{'semantic_pressure'}{'text'}, qr/6 miss\(es\)/,
 	'the pressure verdict names the number of misses');
 like($misses->{'semantic_pressure'}{'text'}, qr/semantic retrieval/,
 	'and suggests semantic retrieval');
+
+# The human report names the recorded error twice: a count beside action_ok and
+# the sentence on the miss line, so a reader does not have to dig into args.
+my $report_text = '';
+{
+	local *STDOUT;
+	open(STDOUT, '>', \$report_text) or die "capture stdout: $!";
+	guide_audit_print($report);
+}
+like($report_text, qr/turns with a recorded error: 1/,
+	'the human report counts turns with an error');
+like($report_text, qr/no such command 'message'/, 'and prints the error sentence');
+like($report_text, qr/^    error: no such command 'message'$/m,
+	'the miss list names the error under its question');
 
 # --------------------------------------------------------------- learned signal
 is(scalar @{ $report->{'candidates'} }, 2, 'both rule candidates pass through');

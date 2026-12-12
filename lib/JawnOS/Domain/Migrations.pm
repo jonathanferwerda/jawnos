@@ -748,6 +748,20 @@ sub update_database($data) {
 			last_ts VARCHAR(25)
 		)',
 		'create unique index if not exists idx1_appointments_daily on appointments_daily (day, app, type)',
+		# The steps view (database/schema.sql, DataCatalog/DataQuery): the daily
+		# sum of the steps a health reading logs in appointments.measures. A view,
+		# not a table, so nothing is refreshed or synced; the same statement lives
+		# in database/schema.sql and t/1253 answers a steps question through it.
+		q{create view if not exists steps_daily AS
+SELECT date(cast(coalesce(json_extract(j.value, '$.timestamp'), json_extract(j.value, '$.ts'), a.timestamp) as integer) / 1000, 'unixepoch', 'localtime') AS day,
+	sum(cast(json_extract(j.value, '$.steps') as integer)) AS steps,
+	count(*) AS readings,
+	max(cast(coalesce(json_extract(j.value, '$.timestamp'), json_extract(j.value, '$.ts'), a.timestamp) as integer)) AS last_ts
+FROM appointments a, json_each(a.measures) j
+WHERE a.measures is not null and length(a.measures) > 2 and json_valid(a.measures)
+	and cast(coalesce(json_extract(j.value, '$.timestamp'), json_extract(j.value, '$.ts'), a.timestamp) as integer) between 946684800000 and 4102444800000
+	and json_extract(j.value, '$.steps') is not null
+GROUP BY day},
 		# The time-of-day rollup (lib/JawnOS/Domain/Rollup.pm): one row per app and
 		# kind (all/weekday/weekend), the rounded local start minute over the
 		# plausible past starts. `if not exists` keeps it a no-op on a database

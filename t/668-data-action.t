@@ -7,7 +7,9 @@
 #           through subs::data_query_run and answers with a terminal observation
 #           naming the table and row count, recorded outcome verified (a
 #           terminal read is its own read-back); a failed plan is ok=0 with the
-#           named error and no terminal marker, so the model can correct it. Before the
+#           named error and no terminal marker, so the model can correct it, and
+#           the failed turn keeps that named refusal in guide_turn.error.
+#           Before the
 #           cells are spoken, the catalog's time/unit hint (or a name suffix)
 #           turns a millisecond duration into Xh Ym and a money column into $X.XX;
 #           counts and plain values stay raw. A bare period follow-up ("just this
@@ -157,6 +159,32 @@ sub run_data {
 	is($out->{'ok'}, 0, 'a failed data read fails');
 	like($out->{'error'}, qr/unknown_column:x/, 'the failure carries the named error');
 	ok(!exists $out->{'terminal'}, 'a failed data read carries no terminal marker');
+}
+
+# ---- a failed data turn keeps the named refusal on its ledger row ---------
+# The audit used to reconstruct a cause from action_args. The verb route now
+# passes the sentence it already returned into guide_turn.error, and the turn
+# still records the failed outcome.
+{
+	subs::db_insert('guide_turn', {
+		uuid => 'data-fail-error', timestamp => subs::rightNow(),
+		conversation => 'data-fail-error', surface => 'act',
+		device => 'data-action-test', question => 'how many widgets',
+		action => 'data',
+	});
+	my $out = run_data(
+		{ action => 'data', table => 'appointments', metric => 'count' },
+		{ ok => 0, error => 'unknown_column:x' },
+		{ turn => 'data-fail-error' },
+	);
+	is($out->{'ok'}, 0, 'the failed read still fails the turn');
+	my $row = subs::db_query(
+		'select error, outcome, action_ok from guide_turn where uuid = ?', 'data-fail-error'
+	)->hashes->[0];
+	is($row->{'error'}, 'Data query failed: unknown_column:x',
+		'the named refusal lands in error');
+	is($row->{'outcome'}, 'failed', 'the turn keeps the failed outcome');
+	is($row->{'action_ok'}, '0', 'and is not ok');
 }
 
 # ---- a symbolic bound is resolved before the engine sees it ----------------
