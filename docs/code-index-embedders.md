@@ -21,18 +21,25 @@ model, builds an index, and scores a gold set.
   `coding.js`. The full surface is **4,812 chunks** by the shipped chunker;
   `--paths` samples a subtree or file list and `--limit N` caps by whole files,
   keeping any file that holds a gold target.
-- **Chunk:** the shipped `code_index_chunk_file` — one per top-level
-  `sub`/`function`: a header (`path:start-end kind name`), the doc comment, and
-  the body, capped.
-- **Chunk window:** `granite-embedding:278m` has a **512-token** context. The
-  chunk-text change in `CodeIndex.pm` caps a chunk at **1,600 chars** (it was
-  4,000 when the model table below was measured) and adds a plain-words line.
+- **Chunk text:** the shipped `code_index_chunk_file` — one per top-level
+  `sub`/`function`: a header (`path:start-end kind name`), a **words** line, the
+  doc comment, then the body. The words line is the filtered body string
+  literals, then the symbol words, then the path words, then comments — the
+  adjacent doc, or, for a long (~400+ char) function with no adjacent doc, the
+  regional comments from the preceding ~80 lines, so a short wrapper cannot
+  rank on borrowed words. Capped at **80 words**.
+- **Embedding cap:** 1,600 chars (`$CODE_INDEX_MAX_CHARS`), below the embedder's
+  **512-token** window. The prompt block reads up to **3,000 chars** of the
+  matched range (a longer range keeps a ~300-char tail); 3,000 renders the
+  companion menu whole, with no trim marker.
+- **Query:** hybrid — 0.75 × cosine + 0.25 × lexical over the chunk's words,
+  path and symbol — then at most four chunks per path.
 - **Gold set:** short natural-language phrases **and** long imperative task
   prose of the shape the production prompt sends; one expected symbol each.
   Short and long are scored separately.
 - **Score:** the expected symbol ranked in the top-1 / top-3 / top-5. The
-  shipped query caps its own limit, so a miss is reported as "not in the top 5",
-  not as an exact out-of-five rank.
+  shipped query caps its own limit and keeps four chunks per path, so a miss is
+  "not in the top 5" (four, in a one-file sample).
 
 ## Results (210 chunks, 19 queries)
 
@@ -55,12 +62,15 @@ Cold-load is removed by a warmup; times are wall-clock for the build of the
 
 The 19 short phrases above do not predict what the production prompt does. The
 Coding prompt sends **long imperative task prose**, not a phrase. This is the
-regression the short-only gold set missed: on the live house index the full task
-prose ranked `thejawnCompanionMenuShow` **67/611**, while a distilled query put
-it at **2** and a bare words line at **1** (reported live A/B, not measured by
-this harness).
+regression the short-only gold set missed: before the fix, on the live house
+index the full task prose ranked `thejawnCompanionMenuShow` **67/611**, while a
+distilled query put it at **2** and a bare words line at **1** (reported live
+A/B, not measured by this harness).
 
-The bench now scores both shapes. Smoke run on the current tree, one file:
+The bench scores both shapes. Same one-file sample, before and after the
+words/query fix:
+
+### Post-fix (v0.1.5416, shipped)
 
 ```
 JAWNOS_OLLAMA_EMBED_URL=http://127.0.0.1:11434/api/embed \
@@ -70,21 +80,36 @@ JAWNOS_OLLAMA_EMBED_URL=http://127.0.0.1:11434/api/embed \
 ```
 
 - **Sample:** 127 chunks (one file, `thejawn_companion.js`), of 4,812 on the
-  full surface; 27 s build, 4.70 chunks/s, 768-d, 0.53 MB.
-- **Short queries** (2 whose target is in the sample): top-1 **2/2**, top-3
-  **2/2**, top-5 **2/2**.
-- **Long queries** (4 whose target is in the sample): top-1 **1/4**, top-3
-  **1/4**, top-5 **2/4**.
+  full surface; 39 s build, 3.26 chunks/s, 768-d, 0.53 MB.
 - **The A/B task**, verbatim ("Add a Reset number 1 position row to the desktop
-  Jawn's right-click menu … Do not commit or land …"), scored **rank 0** (not
-  top-5); the distilled version scored **rank 0** too. `thejawnCompanionRestore`
-  ranked **1** and `thejawnCompanionHomeTarget` **5** under long prose.
+  Jawn's right-click menu … Do not commit or land …"), ranked **#1**; the
+  distilled version also **#1**. The probe that shipped the fix reports the
+  combined score **0.684** and a rendered prompt block containing "Set as number
+  1 position" with no `[trimmed]` marker.
+- **Short queries** (2 whose target is in the sample): top-1 1/2, top-3 2/2,
+  top-5 2/2.
+- **Long queries** (4 whose target is in the sample): top-1 **3/4**, top-3 3/4,
+  top-5 3/4.
+- **All live queries** (6): top-1 4/6, top-3 5/6, top-5 5/6.
 
-**Caveat:** this is a one-file sample of the surface, not a full re-measure. It
-reproduces the *shape* of the problem — a long task buries the right symbol that
-a short phrase reaches — but the absolute ranks, and the effect of the
-`words`-line and 1,600-char changes, need the full-surface run (see the
-follow-up). The full-surface re-measure is intentionally a separate step.
+### Baseline (v0.1.5413, before the words/query fix)
+
+- **Sample:** 127 chunks, 27 s build, 4.70 chunks/s, 768-d, 0.53 MB.
+- **The A/B task** ranked **0** (not top-5); the distilled version **0** too.
+- **Short:** top-1 2/2, top-3 2/2, top-5 2/2.
+- **Long:** top-1 1/4, top-3 1/4, top-5 2/4.
+- `thejawnCompanionRestore` ranked 1 and `thejawnCompanionHomeTarget` 5 under
+  long prose.
+
+The long-task shape is what moved: top-1 **1/4 → 3/4** and the A/B task from
+not-top-5 to **#1**. One short phrase ("the companion home spot") slipped from
+rank 1 to rank 2, so short top-1 is 1/2 here vs 2/2 before — the words line is
+tuned for task prose, not the phrase.
+
+**Caveat:** this is a one-file sample of the surface, not a full re-measure; the
+full-surface run is still pending. The shipped query keeps at most four chunks
+per path, so a one-file sample returns four matches per query and "top-5" is
+effectively "top-4"; a rank of 0 there means "not among the four returned".
 
 ## What the misses say
 
@@ -101,9 +126,8 @@ The same few queries miss on every model:
   (granite rank 2, qwen 4, mxbai 3; `coding_action_tasks` wins).
 
 That is a **chunk-text** problem as much as a model one: the doc comment rarely
-names the concept in the person's words. Putting the path, the symbol and a
-plain-words line at the top of the chunk will move these more than a bigger
-embedder.
+names the concept in the person's words. The words line added in v0.1.5416 is
+that fix; the model table above predates it.
 
 The rest of the ranking:
 
@@ -144,13 +168,14 @@ build stays 71 s / 1.58 MB, and only the embed service is shared.
 ## Caveats
 
 - The model table is a 210-chunk sample, not the full surface; the live-shape
-  section is a one-file smoke run. Extend the samples in the full re-measure.
+  section is a one-file smoke run. The full-surface re-measure is still pending.
 - One CPU box. The hub's latency and a GPU change the absolute times, not the
   ranking.
 - Chunks were capped at 4,000 chars when the model table was measured; the
   shipped cap is 1,600 chars, below the embedder's 512-token window.
-- `code_index_query` caps its limit, so the bench reports top-5 membership, not
-  an exact rank beyond 5.
+- `code_index_query` caps its limit (20) and keeps at most four chunks per path,
+  so a one-file sample returns four matches and reports top-4 membership, not an
+  exact rank beyond 4.
 
 ## Reproduce
 

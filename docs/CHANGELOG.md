@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5418 - docs: code-index live-shape smoke after the words/query fix
 - v0.1.5417 - Pen rooms: read-only @Coding, @Semantic and @Code senses
 - v0.1.5416 - code index: include the menu whole; stop wrappers borrowing the region
 - v0.1.5415 - code index: harvest regional comments before the word cap
