@@ -26,12 +26,17 @@ our $CODE_INDEX_LIMIT = 8;
 our $CODE_INDEX_WORDS_MAX = 80;
 
 # The coding agent's surface. A full tree is a background build; the benchmark
-# and the first A/B use this scope so both sides see the same corpus.
+# and the first A/B use this scope so both sides see the same corpus. It covers
+# lib/, the service scripts and the shared tools because a plain-words first ask
+# lands on the Manager parts and route controllers as often as on Domain, and
+# scripts/ is what the ask then runs. The public/js tree stays out: it is twice
+# the chunk count again for a rarer query, and where.pl already returns a JS
+# declaration's body by name. The chunker reads .pm/.pl/.js only, so a template
+# page or firmware sketch adds nothing even if its folder is listed.
 our @CODE_INDEX_DEFAULT = qw(
-	lib/JawnOS/Domain
-	lib/JawnOS/Manager/Part29.pm
-	perl/crew.pl
-	perl/help.pl
+	lib
+	perl
+	scripts
 	public/js/manager/thejawn_companion.js
 	public/js/manager/coding.js
 );

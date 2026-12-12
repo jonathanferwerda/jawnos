@@ -275,4 +275,26 @@ like(read_file("$root/scripts/code_index.pl"), qr/'build'/, 'the CLI can build t
 	is($found->{'matches'}[0]{'name'}, 'menuShow', 'and the lexical match is still first');
 }
 
+# --- the default surface -----------------------------------------------------
+# A plain-words first ask lands on a Manager part, a route controller or a
+# shared tool, not only on Domain; the default must scan all three. The
+# chunker reads code extensions only, so a template page adds nothing.
+{
+	my $tmp = tempdir(CLEANUP => 1);
+	make_path("$tmp/lib/JawnOS/Manager", "$tmp/lib/JawnOS/Controller",
+		"$tmp/perl", "$tmp/scripts", "$tmp/templates/apps");
+	write_file("$tmp/lib/JawnOS/Manager/Part99.pm", "sub manager_helper_x {\n\t1;\n}\n");
+	write_file("$tmp/lib/JawnOS/Controller/thing.pm", "sub action_9999 {\n\t1;\n}\n");
+	write_file("$tmp/perl/service_thing.pl", "sub service_thing {\n\t1;\n}\n");
+	write_file("$tmp/scripts/tool_thing.pl", "sub tool_thing {\n\t1;\n}\n");
+	write_file("$tmp/templates/apps/thing.html.ep", "sub not_a_chunk {\n\t1;\n}\n");
+	my $c = subs::code_index_chunks($tmp);
+	my %paths = map { $_->{'path'} => 1 } @$c;
+	ok($paths{'lib/JawnOS/Manager/Part99.pm'}, 'the default covers the Manager parts');
+	ok($paths{'lib/JawnOS/Controller/thing.pm'}, 'and the route controllers');
+	ok($paths{'perl/service_thing.pl'}, 'and the service scripts');
+	ok($paths{'scripts/tool_thing.pl'}, 'and the shared tools');
+	ok(!$paths{'templates/apps/thing.html.ep'}, 'a template page is not a code chunk');
+}
+
 done_testing();
