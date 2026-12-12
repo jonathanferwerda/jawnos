@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Name.pm lib/JawnOS/Domain/Contrast.pm perl/subroutines.pl lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_display_app.pm lib/JawnOS/Routes/manager_display_app.pm lib/JawnOS/Manager/Core1_tables_hooks.pm lib/JawnOS/Routes.pm lib/JawnOS/Controller/manager_misc6.pm templates/apps/display.html.ep templates/display/device_picker.html.ep templates/configure/misc_setting_list.html.ep templates/padlock.html.ep templates/start_menu/start_menu.html.ep public/js/manager/display.js public/js/manager/display/ public/js/chunks/backgroundprinter.js public/js/manager/desk.js public/js/screensaver.js public/js/manager/manager/07_timeshift.js public/images/wallpapers/ perl/help/topics_apps.pl perl/help/topics_features.pl
+# tests-for: lib/JawnOS/Domain/Name.pm lib/JawnOS/Domain/Contrast.pm perl/subroutines.pl lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_display_app.pm lib/JawnOS/Controller/manager_configure3.pm lib/JawnOS/Manager/Part13.pm lib/JawnOS/Routes/manager_display_app.pm lib/JawnOS/Manager/Core1_tables_hooks.pm lib/JawnOS/Routes.pm lib/JawnOS/Controller/manager_misc6.pm templates/apps/display.html.ep templates/display/device_picker.html.ep templates/configure/misc_setting_list.html.ep templates/padlock.html.ep templates/start_menu/start_menu.html.ep public/js/manager/display.js public/js/manager/display/ public/js/chunks/backgroundprinter.js public/js/manager/desk.js public/js/screensaver.js public/js/manager/manager/07_timeshift.js public/images/wallpapers/ perl/help/topics_apps.pl perl/help/topics_features.pl
 # covers:    The Display app: a misc setting reads the device row first, then its
 #            class, then the house row; the wallpaper catalog and pick; and the
 #            route, help, menu and script wiring.
@@ -159,9 +159,9 @@ is($pick->{'timeout'}, 300, 'with the default five-minute timeout');
 # --- a shuffle keeps to the theme's tone ------------------------------------
 # A dark theme draws only dark pictures and a light theme only light ones, so a
 # shuffled desk never flashes a daylight scene under dark chrome. A picture that
-# names no tone (a house upload nobody measured) stays eligible, because the
-# desk cannot prove it wrong; only a labelled picture of the opposite tone is
-# refused.
+# names no tone (a house upload made before tones were measured) stays eligible,
+# because the desk cannot prove it wrong; only a labelled picture of the opposite
+# tone is refused.
 my $toned = &subs::wallpaper_tone_pool([
 	{ tone => 'dark', title => 'night' },
 	{ tone => 'light', title => 'day' },
@@ -173,6 +173,30 @@ $toned = &subs::wallpaper_tone_pool([
 	{ tone => 'dark' }, { tone => 'light' }, {}
 ], 'light');
 is(scalar @{$toned}, 2, 'a light pool keeps light and unmeasured pictures');
+
+# --- a house picture is measured when it is uploaded ------------------------
+# The picture's tone is read from its own bytes while they are still plain, so
+# a house picture joins the catalogue knowing which side it belongs to. A
+# machine with neither ImageMagick nor ffmpeg cannot answer, and the entry stays
+# unmeasured (eligible for either theme) rather than guessed.
+my $photo_dir = "$repo/public/images/wallpapers/photos";
+my $dark_probe = &subs::wallpaper_image_tone("$photo_dir/astronomy-01-andromeda.jpg");
+SKIP: {
+	skip 'no ImageMagick or ffmpeg to measure a picture tone', 3 unless length $dark_probe;
+	is($dark_probe, 'dark', 'a night photograph measures dark');
+	is(&subs::wallpaper_image_tone("$photo_dir/cartoons-02-polar-bear.jpg"), 'light',
+		'a daylight photograph measures light');
+	is(&subs::wallpaper_image_tone("$repo/public/images/wallpapers/aurora-dark.svg"), 'dark',
+		'a transparent wallpaper reads its own colours, not the space behind them');
+}
+is(&subs::wallpaper_image_tone('/no/such/picture.jpg'), '',
+	'a picture that cannot be read stays unmeasured');
+my $uploader = read_file("$repo/lib/JawnOS/Manager/Part13.pm");
+like($uploader, qr/\$data->\{'type'\}.*eq 'image'.*wallpaper_image_tone/s,
+	'the upload measures an image before file_encrypter seals it');
+my $configure3 = read_file("$repo/lib/JawnOS/Controller/manager_configure3.pm");
+like($configure3, qr/elsif \(\$function eq 'background'\) \{.*?wallpaper_image_tone/s,
+	'and a background added without a tone is measured while it is still plain');
 
 &subs::setting_setter({ app => 'misc', setting => 'wallpaper', value => 'shuffle', device => $ME });
 &subs::setting_setter({ app => 'misc', setting => 'appearance_theme', value => 'nord', device => 'all' });

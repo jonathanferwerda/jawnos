@@ -77,6 +77,15 @@ sub image_magick_command {
 our ($APP, $ws_live_window, $encoder, $decoder, $tuuid, $thread_uuid, $universal_splitter, $database, $sql, $remote_input_clipboard, $config_file, $config, $logfile, $log, $environment, $random_caching_string, $duty_file, $main_process, $device, $user_agent, %time_machine_guide_cache, @media_unlock_apps, %help_search_tables, %media_type_for_ext, %file_relay_down, @appointments, @results, %market_payment_family, @manager_bundle_files, $manager_bundle_cache, $js_minifier, %app_release_sha, %folders_desk_not_app, $jg_body, $remote_input_geometry_at, $remote_input_geometry_cache, %remote_input_ua, %remote_input_ws, %remote_input_rm, %remote_input_ws_failed, $public_ip_memo, $coding_protocols, $coding_protocols_mtime, $app_schema_done, $fingerprint_checked_at, $fingerprint_ok, %padlock_time_memo, %credential_browser_app, %app_gate_shadow_seen, $ws_server, %mailws_untrusted_rate);
 
 sub thumbnail_creator($data) {
+	# A picture's light/dark tone is measured while its bytes are still plain,
+	# before file_encrypter seals it. The Display app's shuffle uses it to keep a
+	# house picture on the theme's own side; an unreadable or already sealed file
+	# keeps no tone and stays eligible for either theme.
+	if (($data->{'type'} // '') eq 'image' && !defined $data->{'tone'}
+		&& defined $data->{'f'} && length $data->{'f'} && $data->{'f'} !~ /\.enc$/i) {
+		my $tone = &subs::wallpaper_image_tone($data->{'f'});
+		$data->{'tone'} = $tone if length $tone;
+	}
 	# A TIFF/XCF/HEIC capture has no WebView-renderable form; make the preview
 	# while the plain file is still here (the encrypter seals it afterwards).
 	# preload is the mapped File.pm entry that defines file_preview_maker.

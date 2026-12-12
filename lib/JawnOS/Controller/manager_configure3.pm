@@ -353,6 +353,14 @@ sub action_15000 {
 				push @{$maps}, $fi;
 			}
 			elsif ($function eq 'background') {
+				# A picture uploaded before tones were measured gets one here when
+				# its bytes are still plain; a sealed file keeps no tone and stays
+				# eligible for either theme.
+				my $tone = $fi->{'tone'} // '';
+				if (!length $tone && ($fi->{'f'} // '') !~ /\.enc$/i) {
+					$tone = &subs::wallpaper_image_tone($fi->{'f'});
+					$fi->{'tone'} = $tone if length $tone;
+				}
 				push @{$backgrounds}, $fi;
 			}
 			elsif ($function eq 'diagram') {

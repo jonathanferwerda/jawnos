@@ -1209,8 +1209,9 @@ sub wallpaper_shuffle_index {
 # The shuffle pool for one theme tone. A picture labelled the opposite of the
 # theme is left out, so a dark desk never shuffles in a daylight landscape (and
 # a light one never a night sky). A picture that names no tone - a house upload
-# nobody measured, or a catalogue written before tones existed - cannot be
-# proven either way, so it stays eligible; only a labelled picture is refused.
+# made before a tone was measured, or a catalogue written before tones existed -
+# cannot be proven either way, so it stays eligible; only a labelled picture is
+# refused.
 sub wallpaper_tone_pool {
 	my ($pool, $tone) = @_;
 	return [] unless ref $pool eq 'ARRAY';
@@ -1219,6 +1220,42 @@ sub wallpaper_tone_pool {
 		my $entry_tone = ref $_ eq 'HASH' ? ($_->{'tone'} // '') : '';
 		$entry_tone eq '' || $entry_tone eq $tone;
 	} @{$pool} ];
+}
+
+# The light or dark tone of a picture file, measured when a house picture joins
+# the background catalogue. The desk only needs the average brightness, so the
+# picture is scaled to one pixel and compared with the same 0.5 luminance line
+# theme_state uses. ImageMagick reads the many formats the gallery accepts
+# (SVG included) and is tried first; ffmpeg answers when it is absent. A file
+# neither tool can read returns '', so the entry stays unmeasured rather than
+# guessed, and an unlabelled picture stays eligible for either theme.
+sub wallpaper_image_tone {
+	my ($path) = @_;
+	return '' unless defined $path && length $path && -r $path;
+	my $quoted = &shell_quote($path);
+	my $probe = sub {
+		my ($command) = @_;
+		my $out = '';
+		eval {
+			local $SIG{ALRM} = sub { die "tone probe timed out\n" };
+			alarm 8;
+			$out = `$command`;
+			alarm 0;
+		};
+		alarm 0;
+		return $out;
+	};
+	foreach my $magick (qw(magick convert)) {
+		my $mean = $probe->($magick . ' ' . $quoted . ' -alpha off -colorspace gray -resize 1x1! -format "%[fx:mean]" info: 2>/dev/null');
+		$mean =~ s/\s+//g;
+		return $mean < 0.5 ? 'dark' : 'light'
+			if $mean =~ /^(?:0(?:\.\d+)?|1(?:\.0+)?)$/;
+	}
+	my $rgb = $probe->('ffmpeg -nostdin -v error -i ' . $quoted . ' -vf scale=1:1 -frames:v 1 -f rawvideo -pix_fmt rgb24 - 2>/dev/null');
+	return '' unless length $rgb >= 3;
+	my ($r, $g, $b) = unpack('C3', $rgb);
+	my $lum = (0.2126 * $r + 0.7152 * $g + 0.0722 * $b) / 255;
+	return $lum < 0.5 ? 'dark' : 'light';
 }
 
 # The wallpaper the desk should paint, resolved for one device. The shape is
