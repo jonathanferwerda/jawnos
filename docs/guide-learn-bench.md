@@ -60,18 +60,19 @@ perl scripts/guide_learn_bench.pl --try-pdl             # the local PDL attempt
 
 ## Data volume
 
-**The live ledger (3 Dec 2026).** `guide_turn` holds **43 turns, all 43
-acting**, but **0 labelled successes** under the success predicate: 37 have no
-verdict and no outcome, and 6 have outcome `ran` (the action executed but was
-never confirmed or rated). `guide_turn_action_hint` is therefore silent on this
-machine today, and a perceptron has nothing to train on. The `--live` run
-reports this rather than inventing examples.
+**The live ledger (12 Dec 2026).** `guide_turn` holds **998 turns, 993
+acting, 57 labelled successes** under the success predicate. The labels are
+concentrated in a few actions: `app` 23, `say` 10, `done` 10, `money` 5,
+`create` 4, `recall` 2, `measure` 1, `play_music` 1, `page` 1. The chronological
+run on those 57 (40 train / 17 test) scores weighted memory 18%, plain
+perceptron 12% and plain logistic 29%, so on real turns the perceptron is not
+yet a win; the volume is still small and the class mix is lopsided.
 
-That count predates the terminal-read labelling: a successful terminal read, a
+The earlier reading — 3 Dec 2026 — was **43 turns, all 43 acting, and 0
+labelled successes**: 37 had no verdict and no outcome, 6 had outcome `ran`.
+That reading predates the terminal-read labelling: a successful terminal read, a
 fast server-side read and a cache hit now record `verified`, and outcomes no
-longer downgrade, so proven reads accumulate without a thumbs-up. Re-run
-`--live` on a ledger written after that change before reading the zero as
-current.
+longer downgrade, so proven reads accumulate without a thumbs-up.
 
 **The fixture.** 60 hand-written labelled turns over ten actions the Guide
 actually uses (`money`, `agenda`, `recall`, `measure`, `records`, `person`,
@@ -155,10 +156,10 @@ this ledger can justify.
 1. **Does the perceptron beat the weighted memory at the current volume?** On
    the fixture, yes: +17 accuracy points chronologically (61% → 78%) and +40
    under leave-one-out (43% → 83%), with a higher macro-F1, full coverage and
-   about 7× lower prediction latency. On the house's real ledger, the question
-   cannot be answered: there are zero labelled successes, so neither the memory
-   nor a perceptron can be trained. The mechanism is promising; the data is not
-   there yet.
+   about 7× lower prediction latency. On the live ledger (57 labelled turns,
+   12 Dec 2026) it does not: 12% versus the memory's 18%, while the plain
+   logistic reaches 29%. The mechanism is promising; the real-turn volume and
+   class balance are not there yet.
 2. **Does a linear classifier over richer features beat the perceptron?** The
    plain logistic regression does, by a modest margin (+11 chronological, +3.4
    LOO accuracy). The *richer* features do not: character grams and the topic ×
@@ -173,7 +174,7 @@ this ledger can justify.
 4. **Is PDL installable/viable here?** No, not in a bounded attempt: the local
    build timed out at 180 s without producing PDL, it is absent from the
    installer set, and it would add a heavy toolchain to every machine for a
-   43-row ledger.
+   ledger whose labelled successes number in the dozens.
 5. **Recommendation: keep the weighted memory now.** Do not adopt PDL or
    embeddings at this volume. When the real ledger accumulates enough labelled
    successes — the fixture's six paraphrases per action already show the
@@ -190,9 +191,11 @@ The honest caveat: the fixture is hand-written, so every edge over the memory
 is optimistic, and the rich-feature loss is at least as much a fact about 42
 training rows as about the features themselves. The gate for acting on any of
 this is real `guide_turn` rows that were rated good or confirmed, which
-`perl scripts/guide_audit.pl --days 7` already counts. Re-run `--live` once that
-count is non-zero; the fixture cannot settle the choice between the plain
-perceptron and the plain logistic model.
+`perl scripts/guide_audit.pl --days 7` already counts. The live reading on
+12 Dec 2026 (57 labelled, 29% for the plain logistic) is the first real-turn
+signal, and it does not yet beat the memory by enough to switch; the fixture
+still cannot settle the choice between the plain perceptron and the plain
+logistic model.
 
 ## Related
 
@@ -201,3 +204,5 @@ perceptron and the plain logistic model.
   `scripts/guide_audit.pl`.
 - The test that exercises this benchmark on fixtures and without PDL:
   `t/597-guide-learn-bench.t`.
+- Synthetic paraphrases over the same fixture and vocabulary, and whether they
+  help: `docs/guide-learn-distill.md`.

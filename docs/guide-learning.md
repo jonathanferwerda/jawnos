@@ -270,6 +270,14 @@ leave-one-out by more than a turn or two, neither is worth a Python/PyTorch
 sidecar at this label volume, and the live ledger still has zero successes to
 train on. The gate is labelled turns, not the toolchain.
 
+Synthetic paraphrases were the data-side experiment: `docs/guide-learn-distill.md`
+asks a local generative model (or a deterministic template expander) for more
+labelled questions over the same ten actions, validates every reply against the
+closed vocabulary, and scores seed-only versus seed+synthetic training. On the
+fixture it is a wash for the perceptron and the logistic router and a
+four-question lift for the weighted memory, so it also stays an experiment until
+the ledger has real labelled turns and a local model is installed.
+
 The one GPU experiment worth trying at that point is a **router fine-tune**, not
 a custom LLM: a LoRA adapter on a small open model that answers the single JSON
 action, measured against the perceptron port on the same split.

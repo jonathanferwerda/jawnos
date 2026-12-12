@@ -1,0 +1,122 @@
+[
+   {
+      "action" : "money",
+      "question" : "please how much money do i have available",
+      "topic" : "budget",
+      "window_app" : "accounting"
+   },
+   {
+      "action" : "money",
+      "question" : "hey, how much money do i have available for me",
+      "topic" : "budget",
+      "window_app" : "accounting"
+   },
+   {
+      "action" : "money",
+      "question" : "can you tell me how much money do i have available",
+      "topic" : "budget",
+      "window_app" : "accounting"
+   },
+   {
+      "action" : "money",
+      "question" : "could you tell me how much money do i have available please",
+      "topic" : "budget",
+      "window_app" : "accounting"
+   },
+   {
+      "action" : "agenda",
+      "question" : "please what is on my calendar today",
+      "topic" : "appointments",
+      "window_app" : "clock"
+   },
+   {
+      "action" : "agenda",
+      "question" : "hey, what is on my calendar today for me",
+      "topic" : "appointments",
+      "window_app" : "clock"
+   },
+   {
+      "action" : "agenda",
+      "question" : "can you tell me what is on my calendar today",
+      "topic" : "appointments",
+      "window_app" : "clock"
+   },
+   {
+      "action" : "agenda",
+      "question" : "could you tell me what is on my calendar today please",
+      "topic" : "appointments",
+      "window_app" : "clock"
+   },
+   {
+      "action" : "recall",
+      "question" : "please how much programming have i done this week",
+      "topic" : "recall",
+      "window_app" : "clock"
+   },
+   {
+      "action" : "recall",
+      "question" : "hey, how much programming have i done this week for me",
+      "topic" : "recall",
+      "window_app" : "clock"
+   },
+   {
+      "action" : "recall",
+      "question" : "can you tell me how much programming have i done this week",
+      "topic" : "recall",
+      "window_app" : "clock"
+   },
+   {
+      "action" : "recall",
+      "question" : "could you tell me how much programming have i done this week please",
+      "topic" : "recall",
+      "window_app" : "clock"
+   },
+   {
+      "action" : "measure",
+      "question" : "please what is my latest weight",
+      "topic" : "measures",
+      "window_app" : "measures"
+   },
+   {
+      "action" : "measure",
+      "question" : "hey, what is my latest weight for me",
+      "topic" : "measures",
+      "window_app" : "measures"
+   },
+   {
+      "action" : "measure",
+      "question" : "can you tell me what is my latest weight",
+      "topic" : "measures",
+      "window_app" : "measures"
+   },
+   {
+      "action" : "measure",
+      "question" : "could you tell me what is my latest weight please",
+      "topic" : "measures",
+      "window_app" : "measures"
+   },
+   {
+      "action" : "records",
+      "question" : "please list my notes from yesterday",
+      "topic" : "records",
+      "window_app" : "records"
+   },
+   {
+      "action" : "records",
+      "question" : "hey, list my notes from yesterday for me",
+      "topic" : "records",
+      "window_app" : "records"
+   },
+   {
+      "action" : "records",
+      "question" : "can you list my notes from yesterday",
+      "topic" : "records",
+      "window_app" : "records"
+   },
+   {
+      "action" : "records",
+      "question" : "could you list my notes from yesterday please",
+      "topic" : "records",
+      "window_app" : "records"
+   }
+]
