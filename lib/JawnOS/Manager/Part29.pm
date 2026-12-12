@@ -3393,6 +3393,7 @@ sub coding_execute($c, $action, $touched) {
 		# Group by file, in the order given, reading each file once and
 		# applying its hunks to the text in memory.
 		my (%orig, %cur, %abs_of, @files);
+		my $applied = 0;
 		foreach my $h (@hunks) {
 			my $abs = coding_path($h->{'path'});
 			return 'refused: that path is outside the repo or not allowed' unless $abs;
@@ -3408,12 +3409,25 @@ sub coding_execute($c, $action, $touched) {
 			}
 			my ($patched, $at, $count, $why) = &subs::coding_patch_text(
 				$cur{$rel}, $h->{'old'}, $h->{'new'}, $h->{'all'});
-			return 'refused: hunk for ' . ($h->{'path'} // '') . ': ' . $why . '; nothing was written.'
-				if defined $why;
+			if (defined $why) {
+				# An identical hunk inside a multi-hunk patch is a no-op
+				# drafted against text that already stands that way
+				# (probe-edit-3/6): skip it by name and land the rest,
+				# instead of refusing the whole patch for one hunk that
+				# asks for nothing. A lone identical hunk still refuses.
+				if ($why =~ /identical/ && scalar(@hunks) > 1) {
+					$h->{'skipped'} = 1;
+					next;
+				}
+				return 'refused: hunk for ' . ($h->{'path'} // '') . ': ' . $why . '; nothing was written.';
+			}
 			$cur{$rel} = $patched;
 			$h->{'rel'} = $rel;
 			$h->{'count'} = $count;
+			$applied++;
 		}
+		return 'refused: every hunk in this patch already stands as written (old and new identical); nothing was written.'
+			unless $applied;
 		my @written;
 		foreach my $rel (@files) {
 			my $write_error = &subs::coding_write_file($abs_of{$rel}, $cur{$rel});
@@ -3443,6 +3457,10 @@ sub coding_execute($c, $action, $touched) {
 		# so the test run starts from the answer instead of a tests_for call.
 		my $out = '';
 		foreach my $h (@hunks) {
+			if ($h->{'skipped'}) {
+				$out .= 'skipped ' . ($h->{'path'} // '') . ': hunk already stands as written (old and new identical)' . "\n";
+				next;
+			}
 			my $final = $cur{ $h->{'rel'} };
 			my $new = defined $h->{'new'} ? "$h->{'new'}" : '';
 			my $pos = length $new ? index($final, $new) : -1;

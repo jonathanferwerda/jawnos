@@ -467,6 +467,26 @@ subtest 'a multi-hunk patch applies together, shows its hunks and lists tests' =
 		'and the first file changed');
 	is(read_file("$repo/lib/Other.pm"), "package Other;\nour \$x = 5;\n1;\n",
 		'and the second file changed');
+
+	# An identical hunk among real ones is skipped by name, not fatal
+	# (probe-edit-3/6: one no-op hunk refused a whole multi-hunk patch).
+	my $mixed = act({ action => 'patch', path => 'lib/Thing.pm', patches => [
+		{ old => 'our $v = 5;', new => 'our $v = 5;' },
+		{ old => 'our $w = 2;', new => 'our $w = 7;' },
+	] });
+	like($mixed, qr/^skipped lib\/Thing\.pm/m, 'an identical hunk in a multi-hunk patch is skipped by name');
+	like($mixed, qr/our \$w = 7;/, 'and the real hunk still lands');
+	is(read_file("$repo/lib/Thing.pm"), "package Thing;\nour \$v = 5;\nour \$w = 7;\n1;\n",
+		'and only the real hunk changed');
+
+	# A patch of only identical hunks is still refused whole.
+	my $allskip = act({ action => 'patch', path => 'lib/Thing.pm', patches => [
+		{ old => 'our $v = 5;', new => 'our $v = 5;' },
+		{ old => 'our $w = 7;', new => 'our $w = 7;' },
+	] });
+	like($allskip, qr/^refused: every hunk/, 'a patch of only identical hunks is refused whole');
+	is(read_file("$repo/lib/Thing.pm"), "package Thing;\nour \$v = 5;\nour \$w = 7;\n1;\n",
+		'and the file is unchanged');
 };
 
 # --- the prompt names the definition of done --------------------------------
