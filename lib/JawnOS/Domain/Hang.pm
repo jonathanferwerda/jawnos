@@ -665,8 +665,10 @@ sub hang_to_dry {
 			# The line leads with the step the person is most likely to press next.
 			# The transitions of their own recent days re-rank the head, and a learned
 			# habit or a pill from the alphabetical rest is promoted when it is the
-			# likelier next step. The rest of the routine keeps its order.
-			my $pool = &clothesline_anticipatory_habits($anticipation->{'list'} || [], $daily);
+			# likelier next step. The rest of the routine keeps its order. A habit the
+			# clothesline puts at another hour is not in the pool: the ranker may not
+			# pull the evening's dinner into a midday head.
+			my $pool = &clothesline_head_pool($anticipation->{'list'} || [], $daily, $returner);
 			my %pool_seen = map { $_->{'app'} => 1 } grep { ref $_ eq 'HASH' && defined $_->{'app'} } @{$pool};
 			foreach my $item ( @{$returner} ) {
 				next unless ref $item eq 'HASH' && defined $item->{'app'} && length $item->{'app'};
@@ -1871,6 +1873,29 @@ sub clothesline_anticipatory_habits {
 		splice @out, $at, 0, { app => $new->{'app'}, wave => $wave };
 	}
 	return \@out;
+}
+
+# The next-step predictor's candidate pool: the routine's own steps, plus the
+# learned habits whose own hang is on the line now. The alphabetical rest is
+# added after this, and the pool stays the routine and the habits that belong
+# at this hour: a habit the clothesline puts at five o'clock is not the next
+# step at one, however a rare transition points. $line is the apps whose hang
+# wears now (the rail's own tail), so the ranker can promote a habit to the
+# head but never past its registration.
+sub clothesline_head_pool {
+	my ($rows, $scan, $line) = @_;
+	$rows = [] unless ref $rows eq 'ARRAY';
+	my $pool = &clothesline_anticipatory_habits($rows, $scan);
+	my %in_head = map { $_->{'app'} => 1 } grep { ref $_ eq 'HASH' && defined $_->{'app'} } @{$rows};
+	my %line_now;
+	foreach my $item ( ref $line eq 'ARRAY' ? @{$line} : () ) {
+		next unless ref $item eq 'HASH' && defined $item->{'app'} && length $item->{'app'};
+		$line_now{ $item->{'app'} } = 1;
+	}
+	return [ grep {
+		ref $_ eq 'HASH' && defined $_->{'app'} && length $_->{'app'}
+			&& ($in_head{ $_->{'app'} } || $line_now{ $_->{'app'} })
+	} @{$pool} ];
 }
 
 # The word a wave is called by, from the hour its first step usually happens.

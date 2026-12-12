@@ -2709,8 +2709,12 @@ sub clothesline_next_step_order {
 	# line still predicts on a machine whose utility is off.
 	my $model = ref $opt{'model'} eq 'HASH' ? $opt{'model'}
 		: eval { &cache_get({ app => '__president', context => 'clothesline_predictor' }) };
-	my (%trans, %from, %global, %trans2, %from2);
+	my (%trans, %from, %global, %trans2, %from2, %trans2n, %from2n);
 	my $gtotal = 0;
+	# Whether the counts the support floor below reads are raw sightings. A
+	# heavy model built before the raw counts were kept answers by its weighted
+	# counts instead, and the utility's next rebuild replaces it.
+	my $raw_support = 1;
 	if (ref $model eq 'HASH' && ($model->{'gtotal'} || 0) > 0
 		&& ref $model->{'trans'} eq 'HASH' && ref $model->{'from'} eq 'HASH') {
 		%trans = %{ $model->{'trans'} };
@@ -2718,6 +2722,11 @@ sub clothesline_next_step_order {
 		%global = ref $model->{'global'} eq 'HASH' ? %{ $model->{'global'} } : ();
 		%trans2 = ref $model->{'trans2'} eq 'HASH' ? %{ $model->{'trans2'} } : ();
 		%from2 = ref $model->{'from2'} eq 'HASH' ? %{ $model->{'from2'} } : ();
+		if (ref $model->{'trans2n'} eq 'HASH') {
+			%trans2n = %{ $model->{'trans2n'} };
+			%from2n = ref $model->{'from2n'} eq 'HASH' ? %{ $model->{'from2n'} } : ();
+		}
+		else { $raw_support = 0; }
 		$gtotal = $model->{'gtotal'};
 	}
 	else {
@@ -2735,6 +2744,8 @@ sub clothesline_next_step_order {
 					my $prev = $seq[$i-1];
 					$trans2{$prev}{$a}{$b}++;
 					$from2{$prev}{$a}++;
+					$trans2n{$prev}{$a}{$b}++;
+					$from2n{$prev}{$a}++;
 				}
 			}
 		}
@@ -2750,6 +2761,15 @@ sub clothesline_next_step_order {
 		# first-order one is the backoff that keeps a quiet history usable.
 		my $p2 = (defined $prev && defined $last && $from2{$prev}{$last})
 			? (($trans2{$prev}{$last}{$app} || 0) / $from2{$prev}{$last}) : undef;
+		# A triple seen once is not a prediction: one sighting reads as certainty
+		# and can lift a step the day keeps hours away over the routine in hand.
+		# Two sightings are the least that may lead; below that the pair answers.
+		if (defined $p2) {
+			my $support = $raw_support
+				? ($trans2n{$prev}{$last}{$app} || 0)
+				: ($trans2{$prev}{$last}{$app} || 0);
+			$p2 = undef if $support < 2;
+		}
 		my $g = $gtotal ? (($global{$app} || 0) / $gtotal) : 0;
 		my $p = defined $p2 ? $p2 : $p1;
 		push @scored, {
@@ -2790,7 +2810,7 @@ sub clothesline_predictor_build {
 		next unless defined $r->{'timestamp'} && $r->{'timestamp'} =~ /^\d+$/;
 		push @{ $by_day{ &clothesline_day_index($r->{'timestamp'}) } }, { app => $r->{'app'}, ts => 0 + $r->{'timestamp'} };
 	}
-	my (%trans, %from, %global, %trans2, %from2);
+	my (%trans, %from, %global, %trans2, %from2, %trans2n, %from2n);
 	my $gtotal = 0;
 	foreach my $day ( sort { $a <=> $b } keys %by_day ) {
 		my @steps = sort { $a->{'ts'} <=> $b->{'ts'} } @{ $by_day{$day} };
@@ -2807,10 +2827,17 @@ sub clothesline_predictor_build {
 				my $p = $steps[$i-1]{'app'};
 				$trans2{$p}{$a}{$b} += $w;
 				$from2{$p}{$a} += $w;
+				# The weighted count says how much a habit counts now; the raw
+				# count says how often it was seen at all. The predictor's
+				# support floor reads the sightings, so one recent day cannot
+				# pass for a habit the way its 3x weight would.
+				$trans2n{$p}{$a}{$b}++;
+				$from2n{$p}{$a}++;
 			}
 		}
 	}
 	return {
+		model_v => 2,
 		built_at => $now,
 		days => $days,
 		rows => scalar @{$rows},
@@ -2820,16 +2847,21 @@ sub clothesline_predictor_build {
 		global => \%global,
 		trans2 => \%trans2,
 		from2 => \%from2,
+		trans2n => \%trans2n,
+		from2n => \%from2n,
 	};
 }
 
 # The clothesline utility's refresh: build the heavy model when the banked one
-# is missing or older than six hours. A press never pays this; it reads the
+# is missing, older than six hours, or from before the raw sighting counts (the
+# predictor's support floor reads those). A press never pays this; it reads the
 # cache. Returns 1 when it built and banked a model.
 sub clothesline_predictor_refresh {
 	my $now = &rightNow();
 	my $cached = eval { &cache_get({ app => '__president', context => 'clothesline_predictor' }) };
 	return 0 if ref $cached eq 'HASH' && ($cached->{'gtotal'} || 0) > 0
+		&& ($cached->{'model_v'} || 0) >= 2
+		&& ref $cached->{'trans2n'} eq 'HASH'
 		&& ($cached->{'built_at'} || 0) > $now - (6 * 3600 * 1000);
 	my $model = &clothesline_predictor_build(90);
 	return 0 unless ref $model eq 'HASH' && ($model->{'gtotal'} || 0) > 0;

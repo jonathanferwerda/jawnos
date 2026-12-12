@@ -1522,6 +1522,57 @@ my $heavy_order = subs::clothesline_next_step_order($heavy_scan, JawnOSTest::ts(
 	head => [ { app => 'a', wave => 0 }, { app => 'b', wave => 0 } ], model => $heavy_model);
 is($heavy_order->[0]{'app'}, 'd', 'the second-order transition leads after a -> b');
 
+# A second-order triple seen once is not a prediction: one sighting reads as
+# certainty, so a step the day keeps hours away must not lead on it. The pair
+# a -> b is followed by d once and by c three times, so d's triple is a single
+# sighting and the pair's own answer, c, leads instead.
+my @lead_cands = map { { app => $_, wave => 0 } } qw(a b c d);
+my $one_off_scan = {
+	sessions => [
+		{ seq => [qw(a b d)], times => [] },
+		{ seq => [qw(q b c)], times => [] },
+		{ seq => [qw(q b c)], times => [] },
+		{ seq => [qw(q b c)], times => [] },
+	],
+	last_two => [qw(a b)], last => { app => 'b' },
+};
+my $one_off_order = subs::clothesline_next_step_order($one_off_scan, JawnOSTest::ts(2026, 11, 15, 12, 0),
+	[ @lead_cands ], head => [ { app => 'a', wave => 0 }, { app => 'b', wave => 0 } ], model => {});
+is($one_off_order->[0]{'app'}, 'c', 'a second-order triple seen once does not lead; the pair answers');
+
+# Two sightings are enough for the triple to lead again.
+my $twice_scan = {
+	sessions => [
+		{ seq => [qw(a b d)], times => [] },
+		{ seq => [qw(a b d)], times => [] },
+		{ seq => [qw(q b c)], times => [] },
+		{ seq => [qw(q b c)], times => [] },
+		{ seq => [qw(q b c)], times => [] },
+	],
+	last_two => [qw(a b)], last => { app => 'b' },
+};
+my $twice_order = subs::clothesline_next_step_order($twice_scan, JawnOSTest::ts(2026, 11, 15, 12, 0),
+	[ @lead_cands ], head => [ { app => 'a', wave => 0 }, { app => 'b', wave => 0 } ], model => {});
+is($twice_order->[0]{'app'}, 'd', 'a second-order triple seen twice leads');
+
+# The ranker's pool keeps the day's own steps and a habit whose own hang is on
+# the line now; a habit the clothesline keeps for a later hour stays out, so a
+# rare transition cannot pull the evening into the middle of the day.
+my $pool_rows = [ { app => 'reddit', wave => 2 }, { app => 'water', wave => 2 } ];
+my $pool_scan = {
+	apps => {
+		reddit => { due => 1, hour => 13, recent_days => 9, cadence => 1 },
+		water  => { due => 1, hour => 13, recent_days => 9, cadence => 1 },
+		coffee => { due => 1, hour => 13, recent_days => 9, cadence => 1 },
+		dinner => { due => 1, hour => 17, recent_days => 9, cadence => 1 },
+	},
+};
+my $pool = subs::clothesline_head_pool($pool_rows, $pool_scan, [ { app => 'coffee' } ]);
+my %pool_have = map { $_->{'app'} => 1 } @{$pool};
+ok($pool_have{'coffee'}, 'a habit whose own hang is on now joins the ranker pool');
+ok(!$pool_have{'dinner'}, 'a habit the clothesline keeps for later does not');
+ok($pool_have{'reddit'} && $pool_have{'water'}, "the day's own steps stay in the pool");
+
 # The scan hands the predictor the last two completed steps it needs.
 my $last_two_scan = subs::clothesline_routine_scan(
 	[ row('first_last', JawnOSTest::ts(2026, 11, 15, 9, 0)),
