@@ -307,10 +307,15 @@ sub evaluation_headline_list {
 # embedding index. The body is opened here and never written back.
 sub evaluation_history_reports {
 	my ($app, $limit, $since) = @_;
-	$app = '__president' unless defined $app && length $app;
+	my $all = defined $app && ($app eq '*' || $app eq '__all__');
+	$app = '__president' unless $all || (defined $app && length $app);
 	$limit = $EVALUATION_HISTORY_STANDING_RUNS unless defined $limit && $limit =~ /^\d+$/ && $limit > 0;
-	my $sql = "select * from evaluation_history where app = ? and kind = 'report'";
-	my @bind = ($app);
+	my $sql = "select * from evaluation_history where kind = 'report'";
+	my @bind;
+	unless ($all) {
+		$sql .= ' and app = ?';
+		push @bind, $app;
+	}
 	if (defined $since && $since =~ /^\d+$/ && $since > 0) {
 		$sql .= ' and cast(timestamp as integer) >= ?';
 		push @bind, $since;
@@ -323,9 +328,30 @@ sub evaluation_history_reports {
 		my $report = $history_row_payload->($row);
 		next unless ref $report eq 'HASH';
 		$report->{'timestamp'} = ($row->{'timestamp'} || 0) + 0;
+		$report->{'uuid'} = $row->{'uuid'} || '';
+		$report->{'body_hash'} = $row->{'body_hash'} || '';
+		$report->{'app'} = $row->{'app'} || $app;
 		push @out, $report;
 	}
 	return \@out;
+}
+
+# One report by its row id, for an index hit that must not read the whole
+# history. The same sealed body and metadata as the list read.
+sub evaluation_history_report_by_uuid {
+	my ($uuid) = @_;
+	return {} unless defined $uuid && length $uuid;
+	my $row = eval {
+		&subs::db_query("select * from evaluation_history where uuid = ? and kind = 'report' limit 1", $uuid)->hashes->[0];
+	};
+	return {} unless ref $row eq 'HASH';
+	my $report = $history_row_payload->($row);
+	return {} unless ref $report eq 'HASH';
+	$report->{'timestamp'} = ($row->{'timestamp'} || 0) + 0;
+	$report->{'uuid'} = $row->{'uuid'} || '';
+	$report->{'body_hash'} = $row->{'body_hash'} || '';
+	$report->{'app'} = $row->{'app'} || '';
+	return $report;
 }
 
 sub evaluation_history_evidence {
@@ -450,7 +476,7 @@ sub evaluation_history_migrate {
 		my $report = eval { decode_json($legacy->{'plain'}) };
 		if (ref $report eq 'HASH') {
 			my $timestamp = $report->{'timestamp'} || $legacy->{'timestamp'} || $now;
-			my $run = 'legacy-report:' . $legacy->{'rid'};
+			my $run = 'legacy-report:' . $app . ':' . $timestamp . ':' . substr(sha256_hex($legacy->{'plain'}), 0, 12);
 			unless ($history_exists->($app, $run)) {
 				my $payload = $history_payload->($report);
 				my $row = $payload ? $history_insert->($app, 'report', $timestamp, $run, $payload, {
@@ -482,7 +508,7 @@ sub evaluation_history_migrate {
 			foreach my $head ( @{$heads} ) {
 				next unless ref $head eq 'HASH' && defined $head->{'headline'} && length $head->{'headline'};
 				my $timestamp = $head->{'timestamp'} || $heads_row->{'timestamp'} || $now;
-				my $run = 'legacy-headline:' . $heads_row->{'rid'} . ':' . $timestamp;
+				my $run = 'legacy-headline:' . $app . ':' . $timestamp . ':' . substr(sha256_hex($head->{'headline'}), 0, 12);
 				next if $history_exists->($app, $run);
 				my $payload = {
 					schema => $EVALUATION_HISTORY_SCHEMA,

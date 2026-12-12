@@ -87,6 +87,13 @@ weekly scope about 52, and a long hourly scope stops at 1,000 rows.
 4. Returns `0` when there is no house key, so the pass retries on the next
    login. It never writes plaintext.
 
+Concurrent workers could run the legacy migration before any of them recorded
+the backfill; the same report or headline then landed once per worker. The
+migration now keeps one row per `app`, `kind`, `timestamp` and `body_hash`, and
+`idx4_evaluation_history_unique` enforces that for every later write. Legacy
+run ids are stable by scope, time and content, so a retry skips a row it
+already wrote.
+
 ## Correlations require persistence
 
 The event/condition read now uses `evaluation_evidence_days` (default 180,
@@ -127,18 +134,18 @@ a link to appear; an app that is not on a cadence has no reports to persist.
 
 ## Embeddings
 
-With a sealed history there is finally a corpus. A separate, machine-local
-index (modelled on `CodeIndex`, not the Guide's help index) will embed each
-report's headline and text, reuse a row by `body_hash`, and retrieve a few
-`analogues` for the briefing. The report body stays sealed at rest; the index
-is derived and never syncs.
+With a sealed history there is finally a corpus. `EvaluationIndex.pm` keeps a
+machine-local, vector-only index in `run/evaluation_index.db`: one row per
+report with its uuid, scope, time, text hash and vector, and no report prose.
+A query opens only the winning sealed reports for a headline and excerpt.
 
 The embedder comparison is `docs/evaluation-index-embedders.md`: 15 synthetic
 reports and exactly 60 queries, scored at top-1/3/5 and MRR. `nomic-embed-text`
 won on top-1 and MRR and is shared with the Guide; the index stays separate.
 The benchmark is `qa/evaluation-index/bench.pl` and the corpus is
-`qa/evaluation-index/fixture.json`. The index itself is still the next phase,
-behind its own setting.
+`qa/evaluation-index/fixture.json`. The index is off until
+`mail/evaluation_semantic` is on; `scripts/evaluation_index.pl --build` fills it,
+and the architecture, settings and privacy are `docs/evaluation-index.md`.
 
 ## Tests
 

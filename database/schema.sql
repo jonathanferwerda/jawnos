@@ -755,6 +755,7 @@ CREATE TABLE IF NOT EXISTS evaluation_history (
 CREATE INDEX IF NOT EXISTS idx1_evaluation_history ON evaluation_history (app, timestamp);
 CREATE INDEX IF NOT EXISTS idx2_evaluation_history ON evaluation_history (app, kind, timestamp);
 CREATE INDEX IF NOT EXISTS idx3_evaluation_history ON evaluation_history (run);
+CREATE UNIQUE INDEX IF NOT EXISTS idx4_evaluation_history_unique ON evaluation_history (app, kind, timestamp, body_hash);
 -- The Guide may name an ability it does not have; the holding table records the
 -- request. A `binding` is one closed JSON spec that maps words to an already
 -- declared action and is activated by a person; a `definition` stores a jawncode

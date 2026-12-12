@@ -1081,6 +1081,12 @@ sub update_database($data) {
 		'create index if not exists idx1_evaluation_history on evaluation_history (app, timestamp)',
 		'create index if not exists idx2_evaluation_history on evaluation_history (app, kind, timestamp)',
 		'create index if not exists idx3_evaluation_history on evaluation_history (run)',
+		# Concurrent workers could run the legacy migration before any of them
+		# recorded the backfill; the same report or headline then landed once per
+		# worker. Keep one row per scope/kind/time/content and make that the
+		# contract for every later write.
+		'delete from evaluation_history where rowid not in (select min(rowid) from evaluation_history group by app, kind, timestamp, body_hash)',
+		'create unique index if not exists idx4_evaluation_history_unique on evaluation_history (app, kind, timestamp, body_hash)',
 		# Who was speaking on a turn: the person id the session or paired device
 		# resolved to. Only the id is stored - never a name or a credential.
 		'alter table guide_turn add column person VARCHAR(255)',

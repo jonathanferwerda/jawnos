@@ -1,0 +1,123 @@
+# tests-for: lib/JawnOS/Domain/EvaluationIndex.pm lib/JawnOS/Domain/EvaluationHistory.pm lib/JawnOS/Domain/Budget2.pm lib/JawnOS/Domain/Loader.pm scripts/evaluation_index.pl
+# covers:    The machine-local Evaluation report index. Build embeds the sealed
+#            reports into a vector-only SQLite file, reuses an unchanged row,
+#            queries the nearest report and opens only the winner for its
+#            excerpt, appends one report incrementally, re-embeds on a model
+#            change, and keeps the index off until the setting is on. No report
+#            text is stored in the index.
+
+use strict;
+use warnings;
+use utf8;
+no warnings 'once';
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use Test::More;
+use File::Temp qw(tempfile);
+use DBI;
+use JawnOSTest;
+
+require JawnOS::Domain::EvaluationIndex;
+require JawnOS::Domain::EvaluationHistory;
+require JawnOS::Domain::Semantic;
+
+my @reports = (
+	{ uuid => 'u-coffee', app => 'coffee', timestamp => 1_000, body_hash => 'h-coffee', headline => 'Coffee pace', text => "Coffee pace\n\nThe morning cups climbed." },
+	{ uuid => 'u-sleep',  app => 'sleep',  timestamp => 2_000, body_hash => 'h-sleep',  headline => 'Sleep onset', text => "Sleep onset\n\nThe night moved later." },
+	{ uuid => 'u-water',  app => 'water',  timestamp => 3_000, body_hash => 'h-water',  headline => 'Water intake', text => "Water intake\n\nThe daily amount rose." },
+);
+
+my $state = { enabled => 1, model => 'nomic-embed-text' };
+{
+	no warnings 'redefine';
+	*subs::setting_grabber = sub {
+		my ($p) = @_;
+		return $state->{'enabled'} ? 'on' : 'off' if ($p->{'setting'} // '') eq 'evaluation_semantic';
+		return $state->{'model'} if ($p->{'setting'} // '') eq 'evaluation_index_model';
+		return undef;
+	};
+	*subs::semantic_index_path = sub { return '' };
+	*subs::evaluation_history_reports = sub { return [ map { { %{$_} } } @reports ] };
+	*subs::evaluation_history_report_by_uuid = sub {
+		my ($uuid) = @_;
+		my ($found) = grep { $_->{'uuid'} eq $uuid } @reports;
+		return $found ? { %{$found} } : {};
+	};
+	*subs::_semantic_embed = sub {
+		my ($texts, $model, $opts) = @_;
+		my @out;
+		foreach my $text ( @{$texts} ) {
+			my @v = (0.01, 0.01, 0.01, 0.01);
+			$v[0] += 1 if $text =~ /coffee/i;
+			$v[1] += 1 if $text =~ /sleep/i;
+			$v[2] += 1 if $text =~ /water/i;
+			$v[3] += 1 if $text =~ /walk/i;
+			push @out, \@v;
+		}
+		return { ok => 1, model => $model, dim => 4, embeddings => \@out };
+	};
+	*subs::clock_zone_house = sub { return 'UTC' };
+	*subs::clock_zone_text = sub { my ($ts, $zone) = @_; return 'at-' . $ts };
+}
+
+my ($fh, $dbfile) = tempfile('jawnos-evaluation-index-XXXXXX', TMPDIR => 1, UNLINK => 1);
+close $fh;
+
+# --- build and query -------------------------------------------------------
+my $built = &subs::evaluation_index_build({ path => $dbfile, model => 'nomic-embed-text', batch => 2 });
+ok($built->{'ok'}, 'the index builds');
+is($built->{'count'}, 3, 'three reports are indexed');
+is($built->{'embedded'}, 3, 'all three are embedded on the first build');
+is($built->{'dim'}, 4, 'the vector width is recorded');
+my $db = DBI->connect("dbi:SQLite:dbname=$dbfile", '', '', { RaiseError => 1, PrintError => 0 });
+my $text_columns = $db->selectall_arrayref('pragma table_info(report)', { Slice => {} }) || [];
+is(scalar(grep { ($_->{'name'} // '') =~ /^(?:text|body|excerpt)$/ } @{$text_columns}), 0, 'the index stores no report text column');
+$db->disconnect;
+
+my $found = &subs::evaluation_index_query('coffee', 'coffee morning drink pace', { path => $dbfile, limit => 1 });
+ok($found->{'ok'}, 'a query answers');
+is($found->{'matches'}->[0]->{'app'}, 'coffee', 'the coffee report wins its query');
+like($found->{'matches'}->[0]->{'excerpt'}, qr/morning cups/, 'the winner is opened for an excerpt');
+is($found->{'matches'}->[0]->{'at'}, 'at-1000', 'the report time is formatted');
+
+my $global = &subs::evaluation_index_query('', 'water amount', { path => $dbfile, limit => 1 });
+is($global->{'matches'}->[0]->{'app'}, 'water', 'a query with no scope searches every report');
+
+# --- incremental build -----------------------------------------------------
+my $reused = &subs::evaluation_index_build({ path => $dbfile, model => 'nomic-embed-text' });
+ok($reused->{'ok'}, 'an unchanged build succeeds');
+is($reused->{'embedded'}, 0, 'an unchanged report keeps its vector');
+
+# --- one report appended ---------------------------------------------------
+push @reports, { uuid => 'u-walk', app => 'walk', timestamp => 4_000, body_hash => 'h-walk', headline => 'Walk pace', text => "Walk pace\n\nThe walk got longer." };
+my $added = &subs::evaluation_index_add('walk', $reports[-1], 'u-walk', { path => $dbfile });
+ok($added->{'ok'}, 'a new report appends to the index');
+my $status = &subs::evaluation_index_report({ path => $dbfile });
+is($status->{'reports'}, 4, 'the index now holds four reports');
+my $after_add = &subs::evaluation_index_build({ path => $dbfile, model => 'nomic-embed-text' });
+is($after_add->{'embedded'}, 0, 'the appended report is reused by the next build');
+
+# --- a model change re-embeds ---------------------------------------------
+my $changed = &subs::evaluation_index_build({ path => $dbfile, model => 'another-model' });
+ok($changed->{'ok'}, 'a model change rebuilds');
+is($changed->{'embedded'}, 4, 'every report is embedded under the new model');
+is($changed->{'model'}, 'another-model', 'the new model is recorded');
+
+# --- the setting gate and model default ------------------------------------
+$state->{'enabled'} = 0;
+is(&subs::evaluation_index_enabled(), 0, 'the index is off by default');
+$state->{'enabled'} = 1;
+is(&subs::evaluation_index_enabled(), 1, 'the setting turns it on');
+is(&subs::evaluation_index_model(), 'nomic-embed-text', 'the model setting wins');
+$state->{'model'} = '';
+is(&subs::evaluation_index_model(), 'nomic-embed-text', 'without a setting the benchmark winner is the default');
+
+# --- query text ------------------------------------------------------------
+my $query = &subs::evaluation_index_query_text('coffee', { text => 'The cups climbed.' }, {});
+like($query, qr/coffee/, 'the query text names the scope');
+like($query, qr/cups climbed/, 'and carries the previous report');
+my $first = &subs::evaluation_index_query_text('coffee', undef, { constructs => [ 'action' ], tasks => [ { task => 'buy beans' } ] });
+like($first, qr/buy beans/, 'with no previous report the current task is the query');
+
+done_testing();

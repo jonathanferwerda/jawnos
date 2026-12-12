@@ -80,7 +80,9 @@ sleeping the laptop does not stop a run on the host.
   sealed in `evaluation_history`, correlations require evidence to persist across reports, and the
   read-only `scripts/evaluation_correlation_audit.pl` shows what would link or prune. `docs/evaluation-history.md`
   is the schema, sealing and retention reference; `qa/evaluation-index/bench.pl` and
-  `docs/evaluation-index-embedders.md` are the report-retrieval embedder benchmark.
+  `docs/evaluation-index-embedders.md` are the report-retrieval embedder benchmark, and
+  `docs/evaluation-index.md` with `scripts/evaluation_index.pl` is the machine-local
+  vector-only index behind the optional `analogues` block.
   It also feeds ghost appointments.
 - **Pen** — `public/js/manager/pen.js` and `subs::pen_message` (`Domain/Sent.pm`); there is **no
   `pen.pl`**. General chat with memory that routes to audio, video and image generation

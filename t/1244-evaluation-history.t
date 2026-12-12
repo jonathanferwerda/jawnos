@@ -272,8 +272,10 @@ sub make_report {
 	my $schema = source('database/schema.sql');
 	like($schema, qr/CREATE TABLE IF NOT EXISTS evaluation_history/, 'schema.sql carries the history table');
 	like($schema, qr/idx1_evaluation_history ON evaluation_history \(app, timestamp\)/, 'schema.sql carries the app/time index');
+	like($schema, qr/idx4_evaluation_history_unique ON evaluation_history \(app, kind, timestamp, body_hash\)/, 'schema.sql carries the content uniqueness index');
 	my $migrations = source('lib/JawnOS/Domain/Migrations.pm');
 	like($migrations, qr/create table if not exists evaluation_history/, 'the migration creates the history table');
+	like($migrations, qr/delete from evaluation_history where rowid not in \(select min\(rowid\) from evaluation_history group by app, kind, timestamp, body_hash\)/, 'the migration dedupes legacy rows before the unique index');
 	my $loader = source('lib/JawnOS/Domain/Loader.pm');
 	like($loader, qr/JawnOS::Domain::EvaluationHistory' for qw\([^)]*evaluation_report_store/, 'the history module is in the domain loader');
 }
