@@ -121,6 +121,41 @@ sub guide_find_target($app, $opts) {
 	return $rows->[0];
 }
 
+# A correction that names only the year ("i meant 2027") or only the month and
+# day ("no, 2-27") moves that part of the appointment's own date and keeps the
+# rest, read in the house zone the way the person reads the row. A plain
+# resolver read "2027" as December 11 2027 and "2-27" as now, so a correction
+# moved the appointment to the wrong day instead of only the part named.
+sub guide_correction_ms($when, $target) {
+	my $raw = defined $when ? "$when" : '';
+	$raw =~ s/^\s+|\s+$//g;
+	return undef unless length $raw;
+	my $t = ref $target eq 'HASH' ? $target->{'timestamp'} : undef;
+	return undef unless defined $t && $t =~ /^\d+$/;
+	# Read the appointment's own fields the way the person reads the row, in the
+	# house zone, then hand the explicit moment back to the same resolver with
+	# that zone current - so a correction moves only the part it names and keeps
+	# the clock time the row already has.
+	my $zone = eval { &subs::clock_zone_house() } || '';
+	my ($year, $month, $day, $clock)
+		= map { &subs::clock_zone_text($t, ($zone || undef), $_) } ('%Y', '%m', '%d', '%H:%M');
+	return undef unless "$year$month$day" =~ /^\d{8}$/ && $clock =~ /^\d{2}:\d{2}$/;
+	my $phrase;
+	if ($raw =~ /^(\d{4})$/) {
+		$phrase = sprintf('%04d-%02d-%02d %s', $1, $month, $day, $clock);
+	}
+	elsif ($raw =~ /^(\d{1,2})\s*[-\/]\s*(\d{1,2})$/) {
+		my ($mo, $dy) = (0 + $1, 0 + $2);
+		return undef unless $mo >= 1 && $mo <= 12 && $dy >= 1 && $dy <= 31;
+		$phrase = sprintf('%04d-%02d-%02d %s', $year, $mo, $dy, $clock);
+	}
+	else { return undef; }
+	my $restore = length $zone ? eval { &subs::clock_zone_adopt($zone) } : undef;
+	my $ms = &guide_when_ms($phrase);
+	$restore->() if ref $restore eq 'CODE';
+	return $ms;
+}
+
 # The fields a change would set, read from the person's words: "delay" pushes the
 # moment later by the length they gave, "when" moves it to a named time instead,
 # "duration" sets how long it lasts, "notes" replaces the note. Only the fields
@@ -132,7 +167,8 @@ sub guide_update_changes($target, $p) {
 		$c{'timestamp'} = ($target->{'timestamp'} + 0) + $ms if defined $ms && $ms != 0;
 	}
 	if (defined $p->{'when'} && $p->{'when'} =~ /\S/) {
-		my $w = &guide_when_ms($p->{'when'});
+		my $w = &guide_correction_ms($p->{'when'}, $target);
+		$w = &guide_when_ms($p->{'when'}) unless defined $w;
 		$c{'timestamp'} = $w if defined $w;
 	}
 	if (defined $p->{'duration'} && $p->{'duration'} =~ /\S/) {
@@ -2257,11 +2293,56 @@ sub _app_action_pending_key($speaker) {
 	return substr(md5_sum('app_action_pending|' . $speaker), 0, 24);
 }
 
+# Is a new proposal the same write as the row already held? Only the fields that
+# decide what runs are compared, in a canonical form, so a model's extra key or
+# a different key order is still the same write.
+sub _app_action_pending_same($held, $row) {
+	return 0 unless ref $held eq 'HASH' && ref $row eq 'HASH';
+	# Only a write that names what it runs is compared this way. A ledger draft
+	# or a promote carries its own fields and is never a duplicate of another.
+	my $kind = $row->{'kind'} // '';
+	return 0 unless (length($row->{'app'} // '') && length($row->{'do'} // ''))
+		|| $kind eq 'verb' || $kind eq 'program';
+	foreach my $k (qw(kind app do action)) {
+		my $a = defined $held->{$k} ? "$held->{$k}" : '';
+		my $b = defined $row->{$k} ? "$row->{$k}" : '';
+		return 0 unless $a eq $b;
+	}
+	my $canon = sub {
+		my ($v) = @_;
+		return '{}' if !defined $v;
+		return eval {
+			encode_json({ map { $_ => $v->{$_} } sort keys %{$v} })
+		} || '';
+	};
+	return 0 unless $canon->($held->{'params'}) eq $canon->($row->{'params'});
+	return 0 unless $canon->($held->{'args'}) eq $canon->($row->{'args'});
+	my $steps = sub {
+		my ($s) = @_;
+		return '' unless ref $s eq 'ARRAY';
+		return eval { encode_json($s) } || '';
+	};
+	return ($steps->($held->{'steps'}) eq $steps->($row->{'steps'})) ? 1 : 0;
+}
+
 # Hold one action for the speaker. Returns the opaque id reported as `staged`.
-sub app_action_pending_store($opts, $payload) {
+# The same write asked again while it is still held keeps the row already
+# waiting and returns its id unchanged: a model that repeats itself must not
+# stack a second "should I?" behind the first, and the TTL does not slide.
+sub app_action_pending_store($opts, $payload, $repeat_out = undef) {
 	my $speaker = _app_action_pending_speaker($opts);
 	my $key = _app_action_pending_key($speaker);
 	my %row = %{ $payload || {} };
+	$$repeat_out = 0 if ref $repeat_out eq 'SCALAR';
+	my $held = eval { &subs::cache_get({
+		app => '__president', context => 'app_action_pending', subcontext => $key,
+	}) };
+	if (ref $held eq 'HASH' && ($held->{'speaker'} // '') eq $speaker
+		&& &subs::rightNow() - ($held->{'at'} // 0) <= $app_action_pending_ttl
+		&& &_app_action_pending_same($held, \%row)) {
+		$$repeat_out = 1 if ref $repeat_out eq 'SCALAR';
+		return $key;
+	}
 	$row{'speaker'} = $speaker;
 	$row{'at'} = &subs::rightNow();
 	&subs::cache_set({
@@ -2786,13 +2867,15 @@ sub app_action_execute($c, $action, $opts) {
 		# a confirmation the controller can resume, so the model is never asked to
 		# reconstruct the same action (which it often re-staged). The browser has
 		# a screen and the same confirm gate; it only proposes.
+		my $repeat = 0;
 		my $staged = app_action_pending_store($opts, {
 			app => $entry->{'app'}, do => $entry->{'do'},
 			params => { %vals }, scope_app => $scope,
-		});
+		}, \$repeat);
 		return {
-			ok => 0, confirm => 1, staged => $staged,
-			speech => $question . ($opts->{'voice'} ? ' Say yes to confirm.' : ''),
+			ok => 0, confirm => 1, staged => $staged, repeat => ($repeat ? 1 : 0),
+			speech => ($repeat ? 'That is still waiting for your yes.' : $question)
+				. ($opts->{'voice'} && !$repeat ? ' Say yes to confirm.' : ''),
 		};
 	}
 	# The app's own route, from the server's own route table.

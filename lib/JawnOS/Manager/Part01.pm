@@ -355,6 +355,26 @@ sub guide_when_ms {
 	my $now = &subs::rightNow();
 	return $now unless defined $when && $when =~ /\S/;
 	return $when + 0 if $when =~ /^\s*\d{12,}\s*$/;
+	# A month-day pair the person typed ("2-27", "2/27") is a date, not a
+	# subtraction and not a length. Read it on the current house year, keeping
+	# the time of day; the update path anchors a bare year to the appointment it
+	# corrects, so "i meant 2027, no 2-27" moves only the year.
+	if ($when =~ /^\s*(\d{1,2})\s*[-\/]\s*(\d{1,2})\s*$/) {
+		my ($mo, $dy) = (0 + $1, 0 + $2);
+		if ($mo >= 1 && $mo <= 12 && $dy >= 1 && $dy <= 31) {
+			my $zone = eval { &subs::clock_zone_house() } || '';
+			my $year = &subs::clock_zone_text($now, ($zone || undef), '%Y');
+			my $clock = &subs::clock_zone_text($now, ($zone || undef), '%H:%M');
+			if ($year =~ /^\d{4}$/ && $clock =~ /^\d{2}:\d{2}$/) {
+				# the fields are the person's clock, so the resolver must read
+				# them in that same zone, not in the worker's
+				my $restore = length $zone ? eval { &subs::clock_zone_adopt($zone) } : undef;
+				my $ms = &time_machine_resolve(sprintf('%04d-%02d-%02d %s', $year, $mo, $dy, $clock), $now);
+				$restore->() if ref $restore eq 'CODE';
+				return $ms if defined $ms;
+			}
+		}
+	}
 	return &time_machine_resolve($when, $now);
 }
 
@@ -368,6 +388,21 @@ sub guide_duration_ms {
 	my ($phrase, $type, $anchor) = @_;
 	return undef unless defined $phrase && $phrase =~ /\S/;
 	$phrase = &subs::number_words_to_digits($phrase);
+	# A phrase that names a date or a clock time is not a length. The number
+	# scan below reads every number it meets as minutes, so "2-27" became 29
+	# minutes and "jan 14 2-27 3pm" became 46 - which is how a 2027 appointment
+	# was filed as a 27-minute one. A length is a phrase with a unit word, or a
+	# single bare number; anything else is a date the caller should resolve.
+	my $with_unit = $phrase =~ /(?<![a-z])\d+(?:\.\d+)?\s*(?:ms|milli(?:second)?s?|sec(?:ond)?s?|s|min(?:ute)?s?|m|hr?s?|h|days?|d|w(?:ee)?ks?|w|months?|M|y(?:ea)?rs?|y)(?![a-z])/;
+	if (!$with_unit) {
+		return undef if $phrase =~ /\d\s*[-\/]\s*\d/;
+		return undef if $phrase =~ /\d{1,2}:\d{2}/;
+		return undef if $phrase =~ /\b\d{1,2}\s*(?:am|pm)\b/i;
+		my @nums = ($phrase =~ /(?<![a-z0-9])(\d+(?:\.\d+)?)(?![a-z0-9])/gi);
+		return undef if @nums > 1;
+		# a bare four-digit year ("2027") is a year, never a length
+		return undef if @nums == 1 && $nums[0] =~ /^\d{4}$/ && $nums[0] >= 1900 && $nums[0] <= 2200;
+	}
 	my %mult = (
 		ms => 1, millisecond => 1, milliseconds => 1,
 		s => 1000, sec => 1000, secs => 1000, second => 1000, seconds => 1000,

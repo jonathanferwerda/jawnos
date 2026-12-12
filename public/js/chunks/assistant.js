@@ -554,8 +554,15 @@ function assistantLastUserLine(panel) {
 // A stable signature of a proposed action: the same action proposed twice in one
 // run has the same string, whatever order the model's keys arrived in.
 function assistantActionSig(a) {
+	// What the action does, not the advice beside it: an "expect" is a read-back
+	// to try, and the same write with and without one is the same attempt.
+	var effect = {};
+	Object.keys(a || {}).forEach(function (k) {
+		if (k === 'expect' || k === 'thinking' || k === 'model' || k === 'final' || k === 'raw') { return; }
+		effect[k] = a[k];
+	});
 	try {
-		return JSON.stringify(a || {}, function (k, v) {
+		return JSON.stringify(effect, function (k, v) {
 			if (v && typeof v === 'object' && !$.isArray(v)) {
 				var sorted = {};
 				Object.keys(v).sort().forEach(function (key) { sorted[key] = v[key]; });
@@ -657,11 +664,14 @@ function assistantGuideStep(panel, n, run) {
 				if (assistantTalking(panel)) { assistantConversationListen(panel, spoke); }
 				return;
 			}
-			// Repeat guard: the same action again is not a new attempt, whether it
-			// worked or failed. Answer with the last success, or the previous
+			// Repeat guard: an action this run has already tried is not a new
+			// attempt, whether it worked or failed. Every signature seen so far
+			// counts, so a model that alternates two spellings of the same write
+			// cannot slip past. Answer with the last success, or the previous
 			// observation when nothing has worked yet.
 			var sig = assistantActionSig(a);
-			if (run && run.sig === sig) {
+			var seen = (run && run.seen) || {};
+			if (seen[sig]) {
 				var wonRepeat = run.lastOk
 					|| ((run.result && run.result.ok && run.result.outcome !== 'unverified') ? { obs: run.obs, turn: run.turn } : null);
 				var prev = wonRepeat ? wonRepeat.obs : (run.obs || 'I already tried that.');
@@ -672,6 +682,7 @@ function assistantGuideStep(panel, n, run) {
 				if (assistantTalking(panel)) { assistantConversationListen(panel, prev_spoke); }
 				return;
 			}
+			seen[sig] = 1;
 			assistantChatAdd(panel, 'step', (typeof helpActionLabel === 'function') ? helpActionLabel(a) : 'Working…');
 			assistantRemember(panel, 'assistant', JSON.stringify(a));
 			if (typeof helpDoAction !== 'function') { assistantChatAdd(panel, 'step', 'The guide is not available.'); return; }
@@ -697,7 +708,7 @@ function assistantGuideStep(panel, n, run) {
 				}
 				var nextOk = (result.ok && result.outcome !== 'unverified' && obs)
 					? { obs: obs, turn: r && r.turn } : (run && run.lastOk);
-				assistantGuideStep(panel, n + 1, { sig: sig, obs: obs, result: result, turn: r && r.turn, lastOk: nextOk, speaker: speaker });
+				assistantGuideStep(panel, n + 1, { sig: sig, seen: seen, obs: obs, result: result, turn: r && r.turn, lastOk: nextOk, speaker: speaker });
 			}, r && r.turn, panel);
 		},
 		error: function () { assistantChatAdd(panel, 'step', 'The guide could not be reached.'); }

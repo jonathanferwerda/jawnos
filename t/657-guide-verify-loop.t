@@ -53,9 +53,20 @@ like( $mgr, qr/function assistantActionSig\(a\)/, 'the associate has the same st
 like( $wiring, qr/function helpAgentStep\(n, run\)/, 'the Guide loop threads a run' );
 like( $mgr, qr/function assistantGuideStep\(panel, n, run\)/, 'the associate loop threads a run' );
 
-# the repeat guard
-like( $wiring, qr/if \(run && run\.sig === sig\)/, 'the Guide loop refuses a repeated action' );
-like( $mgr, qr/if \(run && run\.sig === sig\)/, 'the associate refuses a repeated action' );
+# the repeat guard: every action the run has tried, not only the one before it
+like( $wiring, qr/var seen = \(run && run\.seen\) \|\| \{\};/, 'the Guide loop remembers every action it tried' );
+like( $mgr, qr/var seen = \(run && run\.seen\) \|\| \{\};/, 'the associate remembers every action it tried' );
+like( $wiring, qr/if \(seen\[sig\]\) \{/, 'the Guide loop refuses an action this run already tried' );
+like( $mgr, qr/if \(seen\[sig\]\) \{/, 'the associate refuses an action this run already tried' );
+like( $wiring, qr/seen\[sig\] = 1;/, 'the Guide records the action before it runs' );
+like( $mgr, qr/seen\[sig\] = 1;/, 'the associate records the action before it runs' );
+like( $wiring, qr/seen: seen/, 'the Guide threads the tried set to the next step' );
+like( $mgr, qr/seen: seen/, 'the associate threads the tried set to the next step' );
+# the signature is the action's effect: an expectation does not make it new
+like( $wiring, qr/k === 'expect'/, 'the Guide signature ignores an expectation' );
+like( $mgr, qr/k === 'expect'/, 'the associate signature ignores an expectation' );
+unlike( $wiring, qr/return JSON\.stringify\(a \|\| \{\}, function/, 'the Guide no longer signs the raw action' );
+unlike( $mgr, qr/return JSON\.stringify\(a \|\| \{\}, function/, 'the associate no longer signs the raw action' );
 like( $wiring, qr/run\.lastOk/, 'the Guide loop remembers the last success' );
 like( $mgr, qr/run\.lastOk/, 'the associate remembers the last success' );
 like( $wiring, qr/wonRepeat \? wonRepeat\.obs : \(run\.obs \|\| 'I already tried that\.'\)/, 'the Guide answers with the last success or the previous observation' );

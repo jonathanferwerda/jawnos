@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Controller/manager_help.pm scripts/guide_audit.pl
+# tests-for: lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Manager/Part29.pm scripts/guide_audit.pl
 # covers:    A bare confirmation on a machine holding a pending action resumes
 #           that held action through the Manager helper instead of asking the
 #           model to reconstruct it. The turn is written with path 'confirm',
@@ -8,7 +8,10 @@
 #           _guide_confirmation_line accepts bare yes forms and refuses a
 #           refusal or a command riding on a yes. The controller prompt appends
 #           a MUSIC NOW block only on a Music turn and only from the player
-#           state it read. The audit tallies the new 'confirm' path.
+#           state it read. The audit tallies the new 'confirm' path. The same
+#           write asked again while it is held keeps the row already waiting and
+#           is reported as a repeat, so a model that repeats itself cannot stack
+#           a second proposal.
 
 use strict;
 use warnings;
@@ -214,6 +217,37 @@ my $seed_id;
 	my $still = Manager::app_action_pending_list($cmd, 'computer');
 	is(scalar @{ $still || [] }, 1, 'a new command leaves the held write in place');
 	is($exec_calls, 1, 'and runs nothing through the executor');
+}
+
+# ------------------------------------------------------------ the held write once
+# A model that repeats the same write must not stack a second "should I?" behind
+# the first. The store keeps the row already waiting and says it is a repeat; a
+# different write still replaces it, and the TTL does not slide on a repeat.
+{
+	local $subs::device = 'guide-hold-test';
+	local *subs::rightNow = sub { $clock };
+	local *Manager::help_app_visible = sub { 1 };
+	local *Manager::media_unlock_device = sub { 'computer' };
+	subs::db_query('delete from cache where app = ? and context = ?', '__president', 'app_action_pending');
+	my $repeat = 1;
+	my $first = Manager::app_action_pending_store({},
+		{ app => 'music', do => 'transport', params => { action => 'pause' } });
+	my $second = Manager::app_action_pending_store({},
+		{ app => 'music', do => 'transport', params => { action => 'pause' } }, \$repeat);
+	is($second, $first, 'the same write keeps the row already held');
+	is($repeat, 1, 'and is reported as a repeat');
+	my $list = Manager::app_action_pending_list(undef, 'computer');
+	is(scalar @{ $list || [] }, 1, 'so only one proposal is waiting');
+
+	$repeat = 0;
+	my $different = Manager::app_action_pending_store({},
+		{ app => 'music', do => 'transport', params => { action => 'play' } }, \$repeat);
+	is($different, $first, 'the speaker keeps one held id');
+	is($repeat, 0, 'a different write is not a repeat');
+	my $taken = Manager::app_action_pending_take({});
+	is($taken->{'params'}{'action'}, 'play', 'and it replaces the held row');
+	my $left = Manager::app_action_pending_list(undef, 'computer');
+	is(scalar @{ $left || [] }, 0, 'the block leaves no held write behind');
 }
 
 # ------------------------------------------------------------ the audit path

@@ -88,8 +88,8 @@ like( $help, qr/staged: !!\(r\.staged \|\| r\.outcome === 'staged'\)/, 'a verb r
 like( $help, qr/verified: r\.verified \? true : undefined/, 'a verb result carries the read-back verdict' );
 like( $wiring, qr/result\.staged \|\| result\.verified/, 'the Guide window stops on a held or proven write' );
 like( $mgr, qr/result\.staged \|\| result\.verified/, 'the associate stops on a held or proven write' );
-like( $wiring, qr/if \(run && run\.sig === sig\)/, 'the Guide window refuses a repeated action' );
-like( $mgr, qr/if \(run && run\.sig === sig\)/, 'the associate refuses a repeated action' );
+like( $wiring, qr/if \(seen\[sig\]\) \{/, 'the Guide window refuses an action the run already tried' );
+like( $mgr, qr/if \(seen\[sig\]\) \{/, 'the associate refuses an action the run already tried' );
 like( $wiring, qr/run\.lastOk/, 'the Guide window remembers the last success' );
 like( $mgr, qr/run\.lastOk/, 'the associate remembers the last success' );
 like( $wiring, qr/var won = \(run && run\.result && run\.result\.ok/, 'the Guide cap reports the last success instead of the canned failure' );

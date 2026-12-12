@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5553 - Guide: one honesty pass, one repeat guard, and dates that are dates
 - v0.1.5552 - guide data: name the catalog on refusal, refine a bare period plan
 - v0.1.5551 - guide-learn-bench: compare a plain/rich logistic regression with the perceptron
 - v0.1.5550 - Pen: selecting or deleting a conversation swaps only the thread, never the window

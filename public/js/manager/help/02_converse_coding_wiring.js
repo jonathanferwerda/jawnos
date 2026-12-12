@@ -351,11 +351,18 @@ $(document).on('click', '.help_chat_thought_toggle', function () {
 	$(this).siblings('.help_chat_thought').first().toggle();
 });
 
-// A stable signature of a proposed action: the same action proposed twice in one
-// run has the same string, whatever order the model's keys arrived in.
+// A stable signature of what a proposed action does. The model's advice beside
+// the action is not part of it: an "expect" is a read-back to try, and the same
+// write with and without one is still the same attempt. Without this, a model
+// that alternated the two spellings slipped past the repeat guard six times.
 function helpActionSig(a) {
+	var effect = {};
+	Object.keys(a || {}).forEach(function (k) {
+		if (k === 'expect' || k === 'thinking' || k === 'model' || k === 'final' || k === 'raw') { return; }
+		effect[k] = a[k];
+	});
 	try {
-		return JSON.stringify(a || {}, function (k, v) {
+		return JSON.stringify(effect, function (k, v) {
 			if (v && typeof v === 'object' && !$.isArray(v)) {
 				var sorted = {};
 				Object.keys(v).sort().forEach(function (key) { sorted[key] = v[key]; });
@@ -451,16 +458,21 @@ function helpAgentStep(n, run) {
 				helpGuideAnswer(text, r && r.turn);
 				return;
 			}
-			// Repeat guard: the same action again is not a new attempt, whether it
-			// worked or failed. Answer with the last success, or the previous
-			// observation when nothing has worked yet.
+			// Repeat guard: an action this run has already tried is not a new
+			// attempt, whether it worked or failed. Every signature seen so far
+			// counts, not only the one before it: a model that alternates two
+			// spellings of the same write would otherwise look new each step and
+			// reach the six-step cap without changing anything. Answer with the
+			// last success, or the previous observation when nothing has worked.
 			var sig = helpActionSig(a);
-			if (run && run.sig === sig) {
+			var seen = (run && run.seen) || {};
+			if (seen[sig]) {
 				var wonRepeat = run.lastOk
 					|| ((run.result && run.result.ok && run.result.outcome !== 'unverified') ? { obs: run.obs, turn: run.turn } : null);
 				helpAgentAnswer(wonRepeat ? wonRepeat.obs : (run.obs || 'I already tried that.'), wonRepeat ? wonRepeat.turn : run.turn);
 				return;
 			}
+			seen[sig] = 1;
 			helpChatAdd('step', helpActionLabel(a));
 			jawnos_help_chat.push({ role: 'assistant', content: JSON.stringify(a) });
 			// the Help window is not attached to a page, so its page actions act on
@@ -503,7 +515,7 @@ function helpAgentStep(n, run) {
 				}
 				var nextOk = (result.ok && result.outcome !== 'unverified' && obs)
 					? { obs: obs, turn: r && r.turn } : (run && run.lastOk);
-				helpAgentStep(n + 1, { sig: sig, obs: obs, result: result, turn: r && r.turn, lastOk: nextOk, speaker: speaker });
+				helpAgentStep(n + 1, { sig: sig, seen: seen, obs: obs, result: result, turn: r && r.turn, lastOk: nextOk, speaker: speaker });
 			}, r && r.turn, null);
 		},
 		error: function () { helpChatAdd('step', 'The guide could not be reached.'); }

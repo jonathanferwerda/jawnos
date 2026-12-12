@@ -1,9 +1,11 @@
-# tests-for: lib/JawnOS/Domain/Guide.pm lib/JawnOS/Manager/Part28.pm lib/JawnOS/Domain/Resolve.pm lib/JawnOS/Controller/manager_help.pm
+# tests-for: lib/JawnOS/Domain/Guide.pm lib/JawnOS/Manager/Part01.pm lib/JawnOS/Manager/Part28.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Domain/Resolve.pm lib/JawnOS/Controller/manager_help.pm
 # covers:    A Guide create keeps the moment the person named even when the model
 #           nests it under params or spells it start/datetime, a future create
 #           with no type becomes a start instead of a stop, promote refuses to
-#           report "saved" when the writer wrote no row, and a prose claim of a
-#           save is turned back into a question.
+#           report "saved" when the writer wrote no row, a prose claim of a
+#           save is turned back into a question, a phrase carrying a date is
+#           never read as a length, and a correction ("i meant 2027, no 2-27")
+#           moves only the part of the date it names.
 
 use strict;
 use warnings;
@@ -17,11 +19,14 @@ use File::Slurp qw(read_file);
 use JawnOSTest;
 
 require JawnOS::Domain::Loader;
+require 'JawnOS/Manager/Part01.pm';
 require 'JawnOS/Manager/Part28.pm';
+require 'JawnOS/Manager/Part29.pm';
 
 subs::preload($_) for qw(
-	guide_resolve_action guide_when_ms guide_duration_ms format_name unformat_name
-	rightNow clock_zone_text device_setter db_insert db_select db_update
+	guide_resolve_action guide_when_ms guide_duration_ms guide_correction_ms
+	guide_update_changes format_name unformat_name
+	rightNow clock_zone_text clock_zone_house clock_zone_adopt device_setter db_insert db_select db_update
 	random_string_creator resolve_when
 );
 
@@ -264,6 +269,67 @@ subs::preload($_) for qw(
 	my $help = read_file(root() . '/lib/JawnOS/Controller/manager_help.pm');
 	like($help, qr/I have not saved that yet\. Should I\?/,
 		'a prose claim of a saved appointment is turned into a question');
+}
+
+# ---------------------------------------------------------------- the date fragment
+# "start brian coulbeck jan 14 2-27 3pm" was filed as a 27-minute appointment:
+# the length reader summed every number it met. A phrase that names a date or a
+# clock time is not a length, a bare year is not a length, and "2-27" is
+# February 27 rather than "now" or a subtraction.
+{
+	is(&Manager::guide_duration_ms('2-27', 'usual'), undef,
+		'a month-day pair is not a length');
+	is(&Manager::guide_duration_ms('jan 14 2-27 3pm', 'usual'), undef,
+		'a phrase carrying a date and a clock time is not a length');
+	is(&Manager::guide_duration_ms('2027', 'usual'), undef,
+		'a bare year is not a length');
+	is(&Manager::guide_duration_ms('27', 'usual'), 1620000,
+		'a single bare number is still minutes');
+	is(&Manager::guide_duration_ms('1 hour 30 minutes', 'usual'), 5400000,
+		'a spelled-out length still reads');
+	is(&Manager::guide_duration_ms('5m', 'usual'), 300000,
+		'a compact length still reads');
+
+	my $now = &JawnOSTest::ts(2026, 12, 10, 12, 0, 0);
+	local *subs::rightNow = sub { return $now };
+	my $feb = &Manager::guide_when_ms('2-27');
+	is(&JawnOSTest::ymd($feb), '2026-02-27',
+		'a month-day pair reads as that date in the current year');
+	my @f = localtime($feb / 1000);
+	is($f[2], 12, 'and keeps the time of day it was said at');
+	my $slash = &Manager::guide_when_ms('2/27');
+	is(&JawnOSTest::ymd($slash), '2026-02-27', 'the slash form reads the same way');
+}
+
+# ---------------------------------------------------------------- the correction
+# "i meant 2027, no 2-27" moves only the part it names: the year, or the month
+# and day, keeping the appointment's own clock time. Read in the house zone, the
+# way the person reads the row.
+{
+	my $target = {
+		app => 'brian_coulbeck', type => 'start',
+		timestamp => &Manager::guide_when_ms('2026-01-14 15:00'),
+	};
+	my $year = &Manager::guide_update_changes($target, { when => '2027' });
+	is(&JawnOSTest::ymd($year->{'timestamp'}), '2027-01-14',
+		'a bare year moves the year and keeps the month and day');
+	my @y = localtime($year->{'timestamp'} / 1000);
+	is($y[2], 15, 'and keeps the clock time the appointment had');
+
+	my $md = &Manager::guide_update_changes($target, { when => '2-27' });
+	is(&JawnOSTest::ymd($md->{'timestamp'}), '2026-02-27',
+		'a month-day correction moves the day and keeps the year');
+	my @m = localtime($md->{'timestamp'} / 1000);
+	is($m[2], 15, 'and its clock time');
+
+	my $full = &Manager::guide_update_changes($target, { when => '2027-03-04 09:30' });
+	my @g = localtime($full->{'timestamp'} / 1000);
+	is(&JawnOSTest::ymd($full->{'timestamp'}), '2027-03-04', 'a full moment still moves everything');
+	is($g[2], 9, 'including the hour');
+	is($g[1], 30, 'and the minute');
+
+	ok(!defined &Manager::guide_correction_ms('sometime soon', $target),
+		'a phrase that anchors no part of the date is left to the resolver');
 }
 
 done_testing();

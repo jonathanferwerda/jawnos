@@ -4,7 +4,10 @@
 #           Accounting actions in the prompt even when another app (Music) is
 #           the window in front. The transaction topic names the budget app, the
 #           record_spend action carries income/expense/transfer, and a read
-#           ("how much did I spend") is not a write.
+#           ("how much did I spend") is not a write. The Guide's honesty pass
+#           refuses a prose claim, a write verb carrying only the claim, and any
+#           claim made after the run's own last step failed, while a truthful
+#           failure line and a create with its fields are left alone.
 
 use strict;
 use warnings;
@@ -291,6 +294,64 @@ sub act_prompt {
 	my $still = Manager::app_action_pending_take({ chip_id => 'draft-list-test', kind => 'ledger_draft' });
 	ok(ref $still eq 'HASH' && ($still->{'kind'} // '') eq 'ledger_draft',
 		'the draft survives the refused confirm for its answer');
+}
+
+# ---------------------------------------------------------------- the honesty pass
+# A sentence that reports a write is checked against what the run actually did.
+# These are the shapes from the failed bubble: a prose claim, a write verb
+# carrying only the sentence, and a claim made after the previous step failed.
+{
+	my $ask = qr/^I have not saved that yet\. Should I\?$/;
+
+	my $prose = Manager::guide_honesty_action(
+		{ action => 'say', text => 'Appointment with Brian Coulbeck on Jan 14 2027 at 3:00 PM has been scheduled.' },
+		'start an appointment with brian couldbeck on jan 14 2027 3pm', 'honesty-1');
+	is($prose->{'action'}, 'ask', 'a prose claim of a scheduled appointment is not an answer');
+	like($prose->{'text'}, $ask, 'and becomes a question');
+
+	my $wearing = Manager::guide_honesty_action(
+		{ action => 'create', text => 'Appointment with Brian Coulbeck has been scheduled.' },
+		'start an appointment with brian couldbeck', 'honesty-2');
+	is($wearing->{'action'}, 'ask', 'a create carrying only the claim writes nothing, so it cannot say it did');
+	like($wearing->{'text'}, $ask, 'and asks instead');
+
+	my $real = Manager::guide_honesty_action(
+		{ action => 'create', app => 'brian_coulbeck', title => 'Brian Coulbeck', when => '2027-01-14 15:00' },
+		'start an appointment with brian coulbeck on jan 14 2027 3pm', 'honesty-3');
+	ok(!defined $real, 'a create that carries its fields is left for the resolver');
+
+	my $negative = Manager::guide_honesty_action(
+		{ action => 'say', text => 'I could not save that appointment.' },
+		'start an appointment', 'honesty-4');
+	ok(!defined $negative, 'a line that reports the failure is already the truth');
+
+	my $rule = Manager::guide_honesty_action(
+		{ action => 'say', text => 'Remembered: skip the music without asking.' },
+		'skip this track without asking', 'honesty-5');
+	is($rule->{'action'}, 'ask', 'a narrated rule is still a proposal');
+
+	# The run's own last step failed: the next sentence cannot report the write.
+	local *subs::guide_memory_load = sub {
+		return { focus => { last_action => { action => 'app', app => 'brian_coulbeck', ok => 0, outcome => 'failed' } } };
+	};
+	my $after = Manager::guide_honesty_action(
+		{ action => 'say', text => 'Brian Coulbeck now has the appointment scheduled.' },
+		'i meant 2027, no 2-27', 'honesty-6');
+	is($after->{'action'}, 'ask', 'a claim after a failed step is refused');
+	like($after->{'text'}, qr/did not go through/, 'and says the step did not land');
+
+	local *subs::guide_memory_load = sub {
+		return { focus => { last_action => { action => 'app', app => 'brian_coulbeck', ok => 1, outcome => 'verified' } } };
+	};
+	my $ok_after = Manager::guide_honesty_action(
+		{ action => 'say', text => 'Brian Coulbeck now has the appointment scheduled.' },
+		'i meant 2027', 'honesty-7');
+	ok(!defined $ok_after, 'a claim after a step that landed is left alone');
+
+	local *subs::guide_memory_load = sub { return {} };
+	my $none = Manager::guide_honesty_action(
+		{ action => 'say', text => 'Done.' }, 'thanks', 'honesty-8');
+	ok(!defined $none, 'a plain reply is not a claim');
 }
 
 done_testing();

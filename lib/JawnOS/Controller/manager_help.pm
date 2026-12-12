@@ -454,6 +454,95 @@ sub _guide_observation_failed {
 	return ("$observation" =~ $GUIDE_READ_FAILURE) ? 1 : 0;
 }
 
+# The verbs that say a write is already done. The executor decides whether it
+# is; this only spots the claim so it can be checked against what the run did.
+my $GUIDE_WRITE_CLAIM = qr/\b(?:created|saved|scheduled|booked|added|made|recorded|filed|logged|moved|changed|updated|deleted|removed|cancelled|canceled|stopped|started|staged|promoted|confirmed)\b/i;
+
+# The fields that mean a write verb actually carries a write. A verb that names
+# none of them is only carrying a sentence.
+my @GUIDE_WRITE_FIELDS = qw(
+	app app_uuid title when date start starts_at datetime schedule scheduled_at
+	at time duration type notes text_body params fields body name person subject summary
+);
+
+sub _guide_write_payload_empty {
+	my ($action) = @_;
+	return 1 unless ref $action eq 'HASH';
+	foreach my $k ( @GUIDE_WRITE_FIELDS ) {
+		my $v = $action->{$k};
+		next unless defined $v;
+		return 0 if !ref $v && length "$v";
+		return 0 if ref $v eq 'HASH' && scalar keys %{$v};
+		return 0 if ref $v eq 'ARRAY' && scalar @{$v};
+	}
+	return 1;
+}
+
+# What this conversation's last action actually did, as the Guide's own memory
+# recorded it when the executor reported back. A model's account of itself is
+# not evidence; this is.
+sub _guide_last_action_state {
+	my ($conversation) = @_;
+	return {} unless defined $conversation && length "$conversation";
+	my $memory = eval { &subs::guide_memory_load($conversation) };
+	return {} unless ref $memory eq 'HASH' && ref $memory->{'focus'} eq 'HASH';
+	my $last = $memory->{'focus'}->{'last_action'};
+	return ref $last eq 'HASH' ? $last : {};
+}
+
+sub _guide_last_action_failed {
+	my ($conversation) = @_;
+	my $last = &_guide_last_action_state($conversation);
+	return 0 unless scalar keys %{$last};
+	my $outcome = lc($last->{'outcome'} // '');
+	return 1 if $outcome eq 'failed' || $outcome eq 'undone';
+	return 0 if length $outcome;
+	return (defined $last->{'ok'} && !$last->{'ok'}) ? 1 : 0;
+}
+
+# One honesty pass over a model action, before it reaches a client or an
+# executor. Returns the action to use instead when a claim cannot stand, and
+# undef when the action is left for guide_resolve_action to shape. Every case
+# here is a class, not a phrase: a narration of a write, a write verb with no
+# write in it, and a claim made after the run's own last step failed.
+sub guide_honesty_action {
+	my ($action, $question, $conversation) = @_;
+	return undef unless ref $action eq 'HASH';
+	my $a = $action->{'action'} // '';
+	my $text = (defined $action->{'text'} && !ref $action->{'text'}) ? $action->{'text'} : '';
+	# A behavioural rule saved in words, without remember_rule, is a proposal.
+	if ($a eq 'say' && $text =~ /^\s*Remembered:/i) {
+		return { action => 'ask', text => 'I can remember that, but I have not saved it yet. Should I?' };
+	}
+	return undef unless length $text;
+	# A line that already reports a failure is the truth, not a claim.
+	return undef if &_guide_observation_failed($text);
+	return undef unless $text =~ $GUIDE_WRITE_CLAIM;
+	$question = '' unless defined $question;
+	my $appointment_ask = $question =~ /\bappointment\b/i
+		&& $question =~ /\b(?:create|add|set|schedule|book|make|start|save|put)\b/i;
+	# An appointment asked for in words and answered in prose is a question, not
+	# a save: no create ran to save it.
+	if ($a =~ /^(?:say|ask|done)$/ && $appointment_ask
+		&& $text =~ /\b(?:appointment|meeting|event)\b[^.]{0,120}\b(?:created|saved|scheduled|booked|added|made)\b/i) {
+		return { action => 'ask', text => 'I have not saved that yet. Should I?' };
+	}
+	# A write verb carrying only the sentence and none of the fields that write
+	# is the same claim in a write's clothes: "create" with nothing but
+	# "Appointment ... has been scheduled." would fail on the missing moment
+	# after the screen had already shown the sentence.
+	if ($a =~ /^(?:create|remind|update|delete|stop|promote|schedule)$/
+		&& &_guide_write_payload_empty($action)) {
+		return { action => 'ask', text => 'I have not saved that yet. Should I?' };
+	}
+	# The run's own last step is the record of what happened. When it failed, a
+	# later sentence that says the write landed is a guess, not a result.
+	if ($a =~ /^(?:say|ask|done)$/ && &_guide_last_action_failed($conversation)) {
+		return { action => 'ask', text => 'That did not go through, so it is not saved. Should I try it again?' };
+	}
+	return undef;
+}
+
 # The Guide's prompt is a compact memory view, not the whole transcript: the
 # current focus, the action it last took, and a bounded recent window. The
 # archive stays in guide_turn; subs::memory_prompt_block turns the memory object
@@ -1607,20 +1696,12 @@ sub action_34818 {
 				my $r = &guide_rule_forget($which);
 				$action = { action => $r->{'ok'} ? 'say' : 'ask', text => $r->{'text'} || '' };
 			}
-			# A model that narrates "Remembered:" without calling remember_rule
-			# must not tell the person a rule was saved. Present it as a proposal.
-			elsif (($action->{'action'} || '') eq 'say'
-				&& ($action->{'text'} // '') =~ /^\s*Remembered:/i) {
-				$action = { action => 'ask', text => 'I can remember that, but I have not saved it yet. Should I?' };
-			}
-			# A model that says an appointment was created or saved without calling
-			# create must not tell the person it is done. Present it as a question,
-			# the same honesty the "Remembered:" guard keeps.
-			elsif (($action->{'action'} // '') =~ /^(?:say|ask|done)$/
-				&& $question =~ /\bappointment\b/i
-				&& $question =~ /\b(?:create|add|set|schedule|book|make|start|save|put)\b/i
-				&& ($action->{'text'} // '') =~ /\b(?:appointment|meeting|event)\b[^.]{0,120}\b(?:created|saved|scheduled|booked|added|made)\b/i) {
-				$action = { action => 'ask', text => 'I have not saved that yet. Should I?' };
+			# A model that narrates a write it never made must not tell the person
+			# it is done. One pass owns that honesty: a remembered rule, an
+			# appointment answered in prose, a write verb carrying only the
+			# sentence, and a claim made after the run's own last step failed.
+			elsif (defined(my $honest = &guide_honesty_action($action, $question, $conversation))) {
+				$action = $honest;
 			}
 			else {
 				$action = &guide_resolve_action($action, conversation => $conversation, question => $question);
