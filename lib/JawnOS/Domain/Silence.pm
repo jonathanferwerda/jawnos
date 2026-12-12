@@ -782,7 +782,25 @@ sub silence_local_reconcile {
 		$silence_local_retry_count = 0;
 		return 1;
 	}
-	return 0 unless ref $snap eq 'HASH';
+	# A lost snapshot must not leave the channels muted for good. The hold mutes
+	# `alarm`, `phone` and `music` together; a person mutes one. So the whole set
+	# muted while the house is audible is a lost hold: give the three back at the
+	# volumes the channels setting still holds. Without this, a hold whose
+	# snapshot was lost (an old boot wipe, the give-up after a refusing mixer)
+	# left the music channel at 0 and every video and track silent.
+	unless (ref $snap eq 'HASH') {
+		my $channels = eval { &subs::sound_channels() } || {};
+		if (ref $channels eq 'HASH'
+			&& $channels->{'alarm'} && $channels->{'phone'} && $channels->{'music'}
+			&& $channels->{'alarm'}->{'muted'} && $channels->{'phone'}->{'muted'}
+			&& $channels->{'music'}->{'muted'}) {
+			foreach my $name (qw(alarm phone music)) {
+				eval { &subs::sound_channel_set($name, $channels->{$name}->{'volume'}, 0) };
+			}
+			return 1;
+		}
+		return 0;
+	}
 	&silence_local_touch($snap);
 	my $now = eval { &subs::rightNow() } || (time * 1000);
 	return 0 if $silence_local_retry_at

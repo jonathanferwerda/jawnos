@@ -524,6 +524,40 @@ $NOW += 61000;
 is(subs::silence_local_reconcile(), 0, 'the second refusal is reported');
 ok(!-e $subs::SILENCE_LOCAL_FILE, 'and the record is dropped, not retried forever');
 
+# A lost snapshot must not leave the channels muted. The hold mutes all three
+# together; a person mutes one. So all three muted with no snapshot is a lost
+# hold and is given back at the volumes the channels setting still holds.
+reset_all();
+{
+	no warnings 'redefine';
+	local *subs::sound_channels = sub {
+		return {
+			music => { volume => 25, muted => 1 },
+			phone => { volume => 27, muted => 1 },
+			alarm => { volume => 57, muted => 1 },
+		};
+	};
+	local *subs::sound_channel_set = sub {
+		my ($name, $volume, $muted) = @_;
+		push @CHANNEL, "$name|" . (defined $volume ? $volume : '') . '|' . (defined $muted ? $muted : '');
+		return { ok => 1 };
+	};
+	@CHANNEL = ();
+	is(subs::silence_local_reconcile(), 1, 'an audible house with all channels muted is a lost hold');
+	is_deeply(\@CHANNEL, [ 'alarm|57|0', 'phone|27|0', 'music|25|0' ],
+		'and all three are given back at their stored volumes');
+	@CHANNEL = ();
+	local *subs::sound_channels = sub {
+		return {
+			music => { volume => 25, muted => 1 },
+			phone => { volume => 27, muted => 0 },
+			alarm => { volume => 57, muted => 0 },
+		};
+	};
+	is(subs::silence_local_reconcile(), 0, 'one muted channel is the person, not a lost hold');
+	is_deeply(\@CHANNEL, [], 'and it is left alone');
+}
+
 # A stop releases even when the box was unticked before the stop arrived.
 reset_all();
 $STORE{'mirror|silence|all'} = 'checked';
