@@ -268,6 +268,46 @@ $(document).on('change', '#qa_warden_report', function() {
 	});
 });
 
+// The coding agent's two semantic switches. Both are sent on every change so one
+// post keeps the pair in step; only the literal on is on, as the server reads it.
+$(document).on('change', '#qa_semantic_tool', function() {
+	var box = $('#qa_semantic_tool_status');
+	box.text('');
+	$.post('/manager/configure/qa_device_target', {
+		field: 'semantic',
+		semantic_tool: $('#qa_semantic_tool').is(':checked') ? 'on' : 'off',
+		semantic_prompt: $('#qa_semantic_prompt').is(':checked') ? 'on' : 'off'
+	}, function(res) {
+		if (!res || !res.ok) {
+			box.text((res && res.error) || qaT('Could not save the choice.'));
+			return;
+		}
+		box.text(qaT('Saved.'));
+		setTimeout(function() { box.text(''); }, 2000);
+	}).fail(function() {
+		box.text(qaT('Could not save the choice.'));
+	});
+});
+
+$(document).on('change', '#qa_semantic_prompt', function() {
+	var box = $('#qa_semantic_prompt_status');
+	box.text('');
+	$.post('/manager/configure/qa_device_target', {
+		field: 'semantic',
+		semantic_tool: $('#qa_semantic_tool').is(':checked') ? 'on' : 'off',
+		semantic_prompt: $('#qa_semantic_prompt').is(':checked') ? 'on' : 'off'
+	}, function(res) {
+		if (!res || !res.ok) {
+			box.text((res && res.error) || qaT('Could not save the choice.'));
+			return;
+		}
+		box.text(qaT('Saved.'));
+		setTimeout(function() { box.text(''); }, 2000);
+	}).fail(function() {
+		box.text(qaT('Could not save the choice.'));
+	});
+});
+
 $(document).on('click', '#qa_schedule_save', function() {
 	var button = $(this);
 	var status = $('#qa_schedule_status');

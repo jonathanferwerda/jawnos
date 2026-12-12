@@ -1211,6 +1211,17 @@ sub action_50002 {
 		$c->render(json => &subs::qa_coding_lanes_save($c->param('lanes')));
 		return;
 	}
+	# The coding agent's two semantic switches. Each is on only for the literal
+	# `on`; anything else is off, so a hand-made POST cannot store a new state.
+	# No device is named, so the write lands on this machine's own row.
+	if (($c->param('field') // '') eq 'semantic') {
+		my $tool   = (($c->param('semantic_tool')   // '') eq 'on') ? 'on' : 'off';
+		my $prompt = (($c->param('semantic_prompt') // '') eq 'on') ? 'on' : 'off';
+		&subs::setting_setter({ app => 'mail', setting => 'coding_semantic',        value => $tool });
+		&subs::setting_setter({ app => 'mail', setting => 'coding_semantic_prompt', value => $prompt });
+		$c->render(json => { ok => 1, tool => $tool, prompt => $prompt });
+		return;
+	}
 	# The warden's report switch. Only the literal off is off; a hand-made POST
 	# cannot store a sentence or turn an unknown value into a new state.
 	if (($c->param('field') // '') eq 'warden_report') {

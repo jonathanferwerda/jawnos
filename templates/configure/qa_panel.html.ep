@@ -21,6 +21,8 @@
 	);
 	my $qa_times = &subs::qa_times_read();
 	my $qa_warden_report = &subs::setting_grabber({ app => '__president', setting => 'qa_warden_report', device => 'all' });
+	my $qa_semantic_tool = &subs::code_index_enabled();
+	my $qa_semantic_prompt = &subs::code_index_prompt_enabled();
 	my $qa_local_ok = &subs::qa_device_kind_eligible(&subs::device_setter());
 	my $qa_label = sub {
 		my ($rm) = @_;
@@ -67,6 +69,18 @@
 		<span id="qa_warden_report_status" class="cfg-note" style="margin:0 0 0 8px;"></span>
 	</div>
 	<%== &subs::help_note([ &subs::ui('The land warden rescues refused tickets the coordinator leaves; ticked, it files one Handbook note when a ticket needs a person - a conflict, a red suite, a timeout or a missing commit.'), &subs::ui('The nightly systemd timer reads this setting through qa/device_target.pl. The unit must be installed on every machine that might be chosen; the machine that is not chosen skips its run, and the chosen one runs it. The weekly artefact build stays wherever its toolchain is (mkosi, qemu, a full JDK) - it does not follow this choice.') ], topic => 'configure') %>
+</div>
+<div class="cfg-card">
+	<h3 style="margin-top:0;"><%= &subs::ui('Coding agent') %></h3>
+	<div class="cfg-row">
+		<label style="display:block;"><input type="checkbox" id="qa_semantic_tool" <% if ($qa_semantic_tool) { %>checked="checked"<% } %>> <%= &subs::ui('Semantic code search tool') %></label>
+		<span id="qa_semantic_tool_status" class="cfg-note" style="margin:0 0 0 8px;"></span>
+	</div>
+	<div class="cfg-row">
+		<label style="display:block;"><input type="checkbox" id="qa_semantic_prompt" <% if ($qa_semantic_prompt) { %>checked="checked"<% } %>> <%= &subs::ui('Semantic code hint in the prompt') %></label>
+		<span id="qa_semantic_prompt_status" class="cfg-note" style="margin:0 0 0 8px;"></span>
+	</div>
+	<%== &subs::help_note(&subs::ui('The semantic code search tool lets the coding agent rank source symbols by meaning, so it finds a helper it would otherwise only guess at. The semantic code hint adds likely hunks to the first prompt when the ask is vague; it is skipped when the task already names a path or a symbol, or when it is a follow-up. Both are off by default. The code index they read must be built, and it is refreshed automatically after each landing.'), topic => 'configure') %>
 </div>
 <div class="cfg-card">
 	<h3 style="margin-top:0;"><%= &subs::lang('configure.qa_schedule') %></h3>

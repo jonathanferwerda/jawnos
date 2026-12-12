@@ -386,6 +386,10 @@ unlike($panel, qr/id="qa_ux_model"/, 'the QA Nightly tab no longer carries it');
 like($panel, qr/50-jawn-schedule\.conf/, 'the panel explains the drop-in');
 like($panel, qr/id="qa_warden_report"/, 'the panel carries the warden report switch');
 like($panel, qr/Report warden results in the Handbook/, 'and says where the report goes');
+like($panel, qr/id="qa_semantic_tool"/, 'the panel carries the semantic tool switch');
+like($panel, qr/id="qa_semantic_prompt"/, 'the panel carries the semantic prompt switch');
+like($panel, qr/Semantic code search tool/, 'and labels the semantic tool switch');
+like($panel, qr/Semantic code hint in the prompt/, 'and labels the semantic prompt switch');
 
 my $js = read_file("$root/public/js/manager/configure/07_qa_nightly.js");
 like($js, qr{/manager/configure/qa_schedule'}, 'the script reads the schedule');
@@ -397,6 +401,9 @@ like($js, qr/qaRunPollStart/, 'the script polls the job state');
 like($js, qr/function qaApplyOff/, 'the script knows how to stand the controls down');
 like($js, qr/if \(r\.off\)/, 'the script renders the off state');
 like($js, qr/'#qa_warden_report'/, 'the script listens to the warden report switch');
+like($js, qr/'#qa_semantic_tool'/, 'the script listens to the semantic tool switch');
+like($js, qr/'#qa_semantic_prompt'/, 'the script listens to the semantic prompt switch');
+like($js, qr/field: 'semantic'/, 'the script posts the semantic field');
 
 my $controller = read_file("$root/lib/JawnOS/Controller/manager_configure2.pm");
 like($controller, qr/qa_times_save\(/, 'the save route validates server-side');
@@ -408,6 +415,8 @@ like($controller, qr/verb => 'qa_run_now'/, 'a remote Run now uses the signed ra
 like($controller, qr/qa_schedule_for\(/, 'the schedule route asks the chosen machine');
 like($controller, qr/field.*ux_model/s, 'the target route saves the UX model field');
 like($controller, qr/field.*warden_report/s, 'and the warden report switch');
+like($controller, qr/field.*semantic/s, 'and the two semantic switches');
+like($controller, qr/coding_semantic_prompt/, 'writes the prompt switch beside the tool switch');
 
 my $routes = read_file("$root/lib/JawnOS/Routes/manager_configure2.pm");
 like($routes, qr{'/manager/configure/qa_schedule', 'action_50004'}, 'the schedule route is registered');
@@ -431,6 +440,8 @@ my $help = read_file("$root/perl/help/topics_configure.pl");
 like($help, qr/Nightly schedule/, 'the Configure help topic explains the schedule');
 like($help, qr/Run now/, 'and the Run now trigger');
 like($help, qr/Report warden results in the Handbook/, 'and the warden report switch');
+like($help, qr/Semantic code search tool/, 'and the semantic code search tool switch');
+like($help, qr/Semantic code hint in the prompt/, 'and the semantic code hint switch');
 like($help, qr/UX judgement model/, 'and the UX model field');
 
 {
