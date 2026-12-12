@@ -14992,14 +14992,21 @@ function musicVideoMseOpenSource(codec, audio, container, mime) {
 			// data is a no-op seek in WebKitGTK (element stays at 0, before
 			// the buffered range, black picture with live captions).
 			if (m.start) {
-				var parkOnce = function () {
+				// Retry the park on each updateend until it lands (and stop
+				// once anchored): a park issued before any media is buffered
+				// is a no-op seek in WebKitGTK - the element stays at 0 in
+				// front of the buffered range and never presents a frame,
+				// however long the stream runs (laptop, 2026-12-12).
+				var parkUntilLanded = function () {
+					if (m.anchored || !m.sb) { return; }
 					try {
-						if (Math.abs((m.overlay.currentTime || 0) - m.start) > 0.5) {
+						if (m.sb.buffered && m.sb.buffered.length
+							&& Math.abs((m.overlay.currentTime || 0) - m.start) > 0.5) {
 							m.overlay.currentTime = m.start;
 						}
 					} catch (e) { }
 				};
-				m.sb.addEventListener('updateend', parkOnce, { once: true });
+				m.sb.addEventListener('updateend', parkUntilLanded);
 			}
 			m.sb.addEventListener('updateend', musicVideoMseAppended);
 		} catch (e) { musicVideoMseStop(); return; }

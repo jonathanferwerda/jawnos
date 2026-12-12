@@ -109,7 +109,7 @@ like($mse, qr/if \(b && b\.length > 0\) \{ return b\.start\(0\); \}/,
 like($mse, qr/function musicVideoMseSeekToBuffered\(\)/, 'a helper parks the picture on the data');
 like($mse, qr/m\.overlay\.currentTime = at;/, 'the picture is moved onto the buffered start');
 like($mse, qr/function musicVideoMseAnchorIfReady\(\)/, 'the anchor runs only when a frame is ready');
-like($mse, qr/m\.sb\.addEventListener\('updateend', parkOnce, \{ once: true \}\)/,
+like($mse, qr/m\.sb\.addEventListener\('updateend', parkUntilLanded\);/,
 	'the fresh source parks at the stream start on the first landed fragment (WebKitGTK no-ops an early park)');
 like($mse, qr/rs=' \+ rs/, 'the tick names readyState, paused, rate, anchored and held');
 like($mse, qr/musicVideoMseLog\._beaconAt/, 'the bounds log also beacons to the Manager (no console signal in WebKitGTK >= 2.52)');

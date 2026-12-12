@@ -186,7 +186,7 @@ like($music, qr/try \{ m\.sb\.mode = 'segments'; \} catch/,
 	'a SourceBuffer that refuses mode does not lose the stream');
 like($music, qr/try \{ m\.sb\.timestampOffset = m\.start \|\| 0; \} catch/,
 	'and the same for timestampOffset');
-like($music, qr/parkOnce/, 'the element parks only after the first fragment lands (WebKitGTK no-ops an early seek)');
-like($music, qr/m\.sb\.addEventListener\('updateend', parkOnce, \{ once: true \}\)/, 'once, on the first updateend');
+like($music, qr/parkUntilLanded/, 'the element parks only once media is actually buffered (WebKitGTK no-ops an early seek)');
+like($music, qr/m\.sb\.addEventListener\('updateend', parkUntilLanded\);/, 'the park retries on updateend until it lands in a buffered range');
 
 done_testing();
