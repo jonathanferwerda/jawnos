@@ -108,14 +108,18 @@ my %report;
 foreach my $mode (sort keys %by_mode) {
 	my $rows = $by_mode{$mode};
 	my $with_tests = grep { $_->{'test_any'} } @{$rows};
+	# Hoisted out of the hash below: a grep's list would otherwise swallow
+	# the following hash entries as its own list.
+	my $finished_n = grep { $_->{'finished'} } @{$rows};
+	my $testpass_n = grep { $_->{'test_pass'} } @{$rows};
 	my %tools;
 	foreach my $k (qw(grep locate semantic read symread patch)) {
 		$tools{$k} = mean([ map { $_->{'tools'}{$k} // 0 } @{$rows} ]);
 	}
 	$report{$mode} = {
 		runs        => scalar @{$rows},
-		finished    => 0 + grep { $_->{'finished'} } @{$rows},
-		test_pass   => 0 + grep { $_->{'test_pass'} } @{$rows},
+		finished    => 0 + $finished_n,
+		test_pass   => 0 + $testpass_n,
 		test_runs   => 0 + $with_tests,
 		steps_med   => med([ map { $_->{'steps'} } @{$rows} ]),
 		calls_med   => med([ map { $_->{'calls'} } @{$rows} ]),
