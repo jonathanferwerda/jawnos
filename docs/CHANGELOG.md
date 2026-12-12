@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5603 - Coding agent: the cost labels read in every interface language
 - v0.1.5602 - Health: file a feeling at the time it began, and put the input under the answers
 - v0.1.5601 - Music MSE bounds log beacons to the Manager so WebKitGTK leaves a trace
 - v0.1.5600 - Coding agent: the run's cost beside the conversation total

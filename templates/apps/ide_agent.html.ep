@@ -307,13 +307,13 @@
 				</label>
 			</div>
 			<div class="coding_chat_log" style="flex:1;min-height:0;overflow-y:auto;padding:8px;"></div>
-			<div class="coding_chat_stats" style="display:flex;align-items:center;gap:10px;padding:4px 8px 0;font-size:11px;opacity:.65;white-space:nowrap;overflow:hidden;">
+			<div class="coding_chat_stats" data-run-label="<%= &subs::lang('coding.run_cost') %>" data-total-label="<%= &subs::lang('coding.total_cost') %>" style="display:flex;align-items:center;gap:10px;padding:4px 8px 0;font-size:11px;opacity:.65;white-space:nowrap;overflow:hidden;">
 				<span class="coding_chat_stats_elapsed" hint="Time this run has taken">—</span>
 				<span class="coding_chat_stats_in" hint="Tokens up: what the run sent to the model">↑ 0</span>
 				<span class="coding_chat_stats_out" hint="Tokens down: what the model wrote">↓ 0</span>
 				<span class="coding_chat_stats_rate" hint="Tokens the model writes per second">0 tok/s</span>
-				<span class="coding_chat_stats_run_cost" hint="Estimated cost of this run">Run —</span>
-				<span class="coding_chat_stats_cost" hint="Estimated cost of the whole conversation">Total —</span>
+				<span class="coding_chat_stats_run_cost" hint="Estimated cost of this run"><%= &subs::lang('coding.run_cost') %> —</span>
+				<span class="coding_chat_stats_cost" hint="Estimated cost of the whole conversation"><%= &subs::lang('coding.total_cost') %> —</span>
 			</div>
 			<div class="coding_chat_composer" style="display:flex;gap:6px;align-items:flex-end;padding:6px;border-top:1px solid var(--line);">
 				<textarea class="coding_chat_input ide_agent_input" rows="2" placeholder="Tell the coding agent what to change…"

@@ -383,14 +383,16 @@ function codingChatStatsPaint(panel) {
 		.text(codingT('{0} tok/s', codingChatRate(rate)))
 		.attr('title', modelMs > 0 ? codingT('Output tokens against model time') : codingT('Output tokens against elapsed time'));
 	var cost = String(panel.data('coding_cost_text') || '');
+	var totalLabel = String(bar.attr('data-total-label') || 'Total');
 	bar.find('.coding_chat_stats_cost')
-		.text(cost ? codingT('Total {0}', cost) : codingT('Total —'))
+		.text(cost ? totalLabel + ' ' + cost : totalLabel + ' —')
 		.attr('title', cost
 			? codingT('Estimated cost of the whole conversation: {0}', cost)
 			: codingT('Cost is estimated from the provider balance; this conversation has no priced spend yet.'));
 	var runCost = String(panel.data('coding_run_cost_text') || '');
+	var runLabel = String(bar.attr('data-run-label') || 'Run');
 	bar.find('.coding_chat_stats_run_cost')
-		.text(runCost ? codingT('Run {0}', runCost) : codingT('Run —'))
+		.text(runCost ? runLabel + ' ' + runCost : runLabel + ' —')
 		.attr('title', runCost
 			? codingT('Estimated cost of this run: {0}', runCost)
 			: codingT('Cost is estimated from the provider balance; this run has no priced spend yet.'));

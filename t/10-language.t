@@ -1,4 +1,4 @@
-# tests-for: perl/language.pl
+# tests-for: perl/language.pl perl/language/*.pl
 # covers:    The core interface catalog (language.pl).
 
 use strict;

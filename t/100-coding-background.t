@@ -370,10 +370,14 @@ like(source('templates/apps/coding_chat.html.ep'), qr/class="coding_chat_stats_c
 	'and the conversation cost beside the tokens');
 like(source('templates/apps/coding_chat.html.ep'), qr/class="coding_chat_stats_run_cost"/,
 	'and the run cost beside the total');
+like(source('templates/apps/coding_chat.html.ep'), qr/coding\.run_cost/,
+	'and the run and total labels come from the core catalog');
 like(source('templates/apps/ide_agent.html.ep'), qr/class="coding_chat_stats_cost"/,
 	'the IDE panel carries it too');
 like(source('templates/apps/ide_agent.html.ep'), qr/class="coding_chat_stats_run_cost"/,
 	'and the run cost');
+like(source('templates/apps/ide_agent.html.ep'), qr/data-run-label=.*coding\.run_cost/,
+	'with the translated labels written onto the stats line');
 like(source('public/js/manager/coding/01_fixes.js'), qr/\.coding_chat_stats.*show \? 'none'/s,
 	'and the fixes view hides it along with the composer');
 
