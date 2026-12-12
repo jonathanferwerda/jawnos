@@ -2750,7 +2750,7 @@ sub _health_feel_resolve {
 	my (@kept, @gone, @improved);
 	my $now = &subs::rightNow();
 	for my $e ( @{$list} ) {
-		next if $e->{'historical'};
+		if ($e->{'historical'}) { push @kept, $e; next; }
 		my $matches = 1;
 		if (length $symptom) {
 			my $e_sym = $e->{'symptom'} // '';

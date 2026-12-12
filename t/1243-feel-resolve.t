@@ -209,6 +209,19 @@ sub run_feel {
 }
 
 {
+	@experiences = (
+		{ uuid => 'e1', kind => 'headache', zone => 'head', ts => 1000, historical => 1 },
+		{ uuid => 'e2', kind => 'pain', zone => 'lower_back', ts => 2000 },
+	);
+	my $r = run_feel(op => '', feeling => 'my headache went away', source => 'self');
+	is($r->{'ok'}, 1, 'a resolution with a historical row still answers');
+	is(scalar @{ $r->{'resolved'} || [] }, 0, 'and does not resolve the historical row again');
+	is(scalar @{ $r->{'experiences'} || [] }, 2, 'the historical row is kept in the list');
+	is($r->{'experiences'}[0]{'uuid'}, 'e1', 'by its own uuid');
+	ok($r->{'experiences'}[0]{'historical'}, 'and its historical mark');
+}
+
+{
 	@experiences = ( { uuid => 'e1', kind => 'headache', zone => 'head', ts => 1000 } );
 	my $r = run_feel(op => '', feeling => "I'm feeling excited", source => 'self');
 	is($r->{'ok'}, 1, 'an ordinary feeling records normally');
