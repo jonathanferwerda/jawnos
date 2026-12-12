@@ -62,8 +62,6 @@ like($pen, qr/penRoomFieldSave\(uuid, ops, el\)/,
 	'Pen roster saves send field ops from inside the window, never a whole snapshot');
 like($mailbox, qr/function penRoomFieldFlush\(key\)/,
 	'and the field-save queue sends one flight at a time per window');
-like($mailbox, qr/function penOpsNeedRefresh\(ops\)/,
-	'a delete is the one sidebar save that still takes a full render');
 like($mailbox, qr/function penOpsNeedBar\(ops\)/,
 	'a visible field asks for the bar to be updated in place');
 like($mailbox, qr/function penFieldPost\(incoming, done\)/,
@@ -74,8 +72,16 @@ like($pen, qr/function penRoomBarRefresh\(el\)/,
 	'from the sidebar the person just edited');
 like($pen, qr/data\[uuid\] = roster/, 'rewriting the @ roster for the edited conversation');
 like($pen, qr/bar\.remove\(\)/, 'and taking the bar away when the room is empty');
-like($mailbox, qr/mailMaker\(incoming, appArg, elArg, finish\)/,
-	'while a delete still refreshes the window in place, by id');
+like($mailbox, qr/function penConversationSelect\(el, uuid\)/,
+	'selecting a conversation shows the new thread in place');
+like($mailbox, qr/function penConversationDelete\(el, uuid\)/,
+	'and a delete picks the next conversation before it shows it');
+like($pen, qr/function penThreadReload\(win\)/, 'the thread is re-read without a window render');
+like($pen, qr/function penConversationShow\(win, uuid\)/, 'and the shell and picker follow the choice');
+unlike($mailbox, qr/mailMaker\(incoming, appArg, elArg, finish\)/,
+	'so no sidebar save replaces the window');
+like($pen, qr/mailMaker\(null, win\.attr\('app'\) \|\| 'pen', win\[0\]\)/,
+	'only a failed thread read falls back to the window render');
 like($windows, qr/v\.setAttribute\('timestamp', response_timestamp\)/,
 	'a window whose refresh landed takes that render\'s stamp, so an older in-flight refresh cannot overwrite it');
 

@@ -420,10 +420,12 @@ function penSidebarShell(el) {
 	return win.find('.pen_sidebar_body[data-pen-sidebar="1"]').first();
 }
 
-function penSidebarLoad(el, shell) {
+function penSidebarLoad(el, shell, after) {
 	if (!shell || !shell.length) { return; }
 	if (shell.attr('data-loaded') === '1' || shell.attr('data-loading') === '1') { return; }
 	shell.attr('data-loading', '1');
+	var sidebar = shell.closest('#mail_sidebar');
+	var scroll = sidebar.length ? sidebar.scrollTop() : 0;
 	$.ajax({
 		url: '/manager/pen/sidebar',
 		type: 'GET',
@@ -432,8 +434,10 @@ function penSidebarLoad(el, shell) {
 		success: function (html) {
 			shell.removeAttr('data-loading').attr('data-loaded', '1');
 			shell.html(html);
+			if (sidebar.length) { sidebar.scrollTop(scroll); }
 			if (typeof jawnosModelPickerScan === 'function') { jawnosModelPickerScan(shell[0]); }
 			if (typeof penRoomInitialise === 'function') { penRoomInitialise(true); }
+			if (typeof after === 'function') { after(); }
 		},
 		error: function () {
 			shell.removeAttr('data-loading');
@@ -444,11 +448,11 @@ function penSidebarLoad(el, shell) {
 	});
 }
 
-function penSidebarReload(el) {
+function penSidebarReload(el, after) {
 	var shell = penSidebarShell(el);
 	if (!shell.length) { return; }
 	shell.removeAttr('data-loaded').removeAttr('data-loading');
-	penSidebarLoad(el, shell);
+	penSidebarLoad(el, shell, after);
 }
 
 // The field-save queue names the window it came from, by id; a save that
@@ -468,7 +472,10 @@ function penRoomBarRefresh(el) {
 	var win = mailWindowFor(el);
 	if (!win || !win.length) { return; }
 	var block = win.find('.chatbot_configure.selected').first();
-	if (!block.length) { return; }
+	if (!block.length) {
+		if (win.attr('app') === 'pen') { win.find('#pen_room_bar').remove(); }
+		return;
+	}
 	var uuid = block.attr('uuid') || '';
 	var t = function (text) { return (typeof jawnosT === 'function') ? jawnosT(text) : text; };
 	var topic = $.trim(block.find('textarea[setting="chatbot_topic"]').val() || '');
@@ -545,6 +552,52 @@ function penRoomBarRefreshById(key) {
 	if (!key || key === 'pen-field-save') { return; }
 	var win = document.getElementById(key);
 	if (win) { penRoomBarRefresh(win); }
+}
+
+// ---- a conversation switch, shown in place ---------------------------------
+// Selecting a conversation or deleting one posts the chosen uuid and then
+// swaps only the thread and the editor. The bar, the shell's selected uuid and
+// the picker follow; the window itself is never replaced.
+function penThreadReload(win) {
+	if (!win || !win.length) { return; }
+	$.ajax({
+		url: '/manager/pen',
+		type: 'GET',
+		dataType: 'html',
+		data: { timestamp: Date.now() },
+		success: function (html) {
+			var parsed = $('<div>').append($.parseHTML(html, document, false));
+			var fresh = parsed.find('#conversation').first();
+			if (!fresh.length) { return; }
+			var current = win.find('#conversation').first();
+			var hidden = current.length ? (current.css('display') === 'none') : win.find('#mail_sidebar').is(':visible');
+			if (current.length) { current.replaceWith(fresh); }
+			else { win.find('#mail').first().append(fresh); }
+			if (hidden) { win.find('#conversation').hide(); }
+			if (typeof penRoomPlaceholder === 'function') { penRoomPlaceholder(win); }
+			if (typeof mailScrollBottom === 'function') { mailScrollBottom('load', win); }
+			if (typeof penRoomInitialise === 'function') { penRoomInitialise(true); }
+		},
+		error: function () {
+			// The one fallback that may replace the window, so a failed thread
+			// read never leaves the old conversation under the new selection.
+			if (typeof mailMaker === 'function') { mailMaker(null, win.attr('app') || 'pen', win[0]); }
+		}
+	});
+}
+
+function penConversationShow(win, uuid) {
+	if (!win || !win.length) { return; }
+	win.find('#pen_selected_data').attr('uuid', uuid || '');
+	win.find('.chatbot_configure').removeClass('selected');
+	var block = uuid ? win.find('.chatbot_configure[uuid="' + uuid + '"]').first() : $();
+	if (block.length) { block.addClass('selected'); }
+	win.find('.chatbot_conversation_select').prop('checked', false);
+	if (block.length) { block.find('.chatbot_conversation_select').prop('checked', true); }
+	penThreadReload(win);
+	// The editor belongs to the selected conversation; fetch it for the new
+	// choice, then rebuild the bar from it.
+	penSidebarReload(win, function () { penRoomBarRefresh(win); });
 }
 
 $(document).on('click', '#mail_hamburger', function () {

@@ -713,11 +713,14 @@ my $room = $conversations->{'room-a'};
 	like($pen_js, qr/penMentionShow/, 'the composer autocompletes @mentions');
 	like($pen_js, qr/penSidebarLoad/, 'the Menu fetches the room editor body');
 	like($pen_js, qr{/manager/pen/sidebar}, 'from its own route');
-	like($mailbox_js, qr/penOpsNeedRefresh/, 'and a delete is the only save that still renders the window');
 	like($mailbox_js, qr/penOpsNeedBar/, 'a visible field asks for an in-place bar update');
 	like($pen_js, qr/penRoomBarRefresh/, 'which rebuilds the bar and the @ roster from the sidebar');
 	like($mailbox_js, qr/penFieldPost/, 'posting the rest through the save-only route');
 	like($mailbox_js, qr{/manager/pen/field}, 'so a model or note does not redraw the window');
+	like($mailbox_js, qr/function penConversationSelect/, 'and a conversation select swaps the thread in place');
+	like($mailbox_js, qr/function penConversationDelete/, 'a delete picks the next before it swaps');
+	like($pen_js, qr/penThreadReload/, 'the thread is re-read without a window render');
+	unlike($mailbox_js, qr/penOpsNeedRefresh/, 'so no sidebar save takes a full render');
 
 	my $ws = read_file("$root/lib/JawnOS/Controller/mail_ws.pm");
 	like($ws, qr/pen_room_schedule/, 'the websocket path schedules the round');

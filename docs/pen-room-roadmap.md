@@ -137,8 +137,10 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       /manager/pen/field without re-rendering the window. An edit to what
       the room bar shows (the room name/topic/identity, a cast tick or
       custom name, the senses) rebuilds the bar and the @ roster in place
-      from the sidebar, so the editor keeps its focus; only a conversation
-      delete still refreshes the window.
+      from the sidebar, so the editor keeps its focus. Selecting or deleting
+      a conversation swaps only the thread and the editor (a delete picks
+      the next real conversation first), so no sidebar action replaces the
+      window; a failed thread read is the one fallback to a full render.
 
 ## Phase 4 — read-only senses
 
