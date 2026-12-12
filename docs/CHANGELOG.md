@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5431 - Configure: queue the semantic rebuild and show its progress
 - v0.1.5430 - Clothesline: evaluation oversight, a later-wave guard, and proposals
 - v0.1.5429 - Relational: feelings and actions are board kinds
 - v0.1.5428 - Pen rooms: pick the IDE coding thread whose settings the handoff copies

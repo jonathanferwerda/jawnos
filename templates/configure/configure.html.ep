@@ -41,6 +41,13 @@
 	.cfg-scroll th, .cfg-scroll td { border:1px solid var(--line); padding:5px 8px; text-align:left; vertical-align:top; }
 	.cfg-scroll th { background:var(--panel); font-size:88%; }
 	.cfg button, .cfg .button { font:inherit; padding:6px 12px; border-radius:calc(var(--jawnos-corner, 12px) * .6); border:1px solid var(--line); background:var(--panel-2, var(--panel)); color:var(--ink); cursor:var(--jawnos-cursor-pointer, pointer); white-space:nowrap; }
+	#configure .semantic_index_status { display:none; align-items:center; gap:6px; font-size:13px; opacity:.85; margin-left:6px; }
+	#configure .semantic_index_status.is-on { display:inline-flex; }
+	#configure .semantic_index_spinner { width:11px; height:11px; border:2px solid var(--line); border-top-color:var(--accent); border-radius:50%; animation:semantic_index_spin 1s linear infinite; }
+	@keyframes semantic_index_spin { to { transform:rotate(360deg); } }
+	#configure .semantic_index_result { font-size:13px; margin-left:6px; }
+	#configure .semantic_index_result.ok { color:var(--accent); }
+	#configure .semantic_index_result.bad { color:var(--warning, var(--accent)); }
 	.cfg .cfg-inline { flex:1 1 220px; min-width:0; display:flex; gap:8px; align-items:center; }
 	.cfg .cfg-inline > input { flex:1 1 auto; min-width:0; box-sizing:border-box; padding:7px 9px; border-radius:calc(var(--jawnos-corner, 12px) * .6); border:1px solid var(--line); background:var(--panel); color:var(--ink); font:inherit; }
 	/* A model select shares its row with the Test button, so it takes the same

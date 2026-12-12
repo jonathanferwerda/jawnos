@@ -77,15 +77,105 @@ $(document).on('change', '.refresh_rate_enabled', function() {
 
 // The semantic index: the same run-now and cadence pattern, plus the two build
 // knobs a slow machine needs. Each machine rebuilds its own index.
+var semanticIndexPoll = null;
+var semanticIndexClock = null;
+
+function semanticIndexElapsed(ms) {
+	var sec = Math.max(0, Math.floor(ms / 1000));
+	var min = Math.floor(sec / 60);
+	sec = sec % 60;
+	return min + ':' + (sec < 10 ? '0' : '') + sec;
+}
+
+function semanticIndexBusy(button, startedAt, queued) {
+	var status = $('.semantic_index_status');
+	if (!status.length) { return; }
+	status.addClass('is-on').css('display', '');
+	status.find('.semantic_index_label').text(queued ? jawnosT('Queued') : jawnosT('Running'));
+	if (semanticIndexClock) { clearInterval(semanticIndexClock); }
+	var since = status.find('.semantic_index_since');
+	since.text(semanticIndexElapsed(Date.now() - startedAt));
+	semanticIndexClock = setInterval(function() {
+		since.text(semanticIndexElapsed(Date.now() - startedAt));
+	}, 1000);
+}
+
+function semanticIndexDone(button, data) {
+	if (semanticIndexClock) { clearInterval(semanticIndexClock); semanticIndexClock = null; }
+	var b = $(button);
+	b.prop('disabled', false).text(b.data('semanticText') || b.text());
+	$('.semantic_index_status').removeClass('is-on').css('display', 'none');
+	var ok = !!(data && data.ok);
+	var text = ok
+		? ('\u2713 ' + jawnosT('Rebuilt') + ' ' + (data.count || 0) + ' ' + jawnosT('topics') + ' (' + (data.seconds || 0) + 's)')
+		: ('\u2717 ' + ((data && data.error) ? data.error : jawnosT('failed')));
+	$('.semantic_index_result').removeClass('ok bad').addClass(ok ? 'ok' : 'bad').text(text);
+	$('#system_setting_lister').trigger('click');
+	setTimeout(function() {
+		var again = $('.semantic_index_result');
+		if (again.length) { again.removeClass('ok bad').addClass(ok ? 'ok' : 'bad').text(text); }
+	}, 1500);
+}
+
+function semanticIndexPollStatus(button, startedAt, previousAttempt, queued) {
+	if (semanticIndexPoll) { clearTimeout(semanticIndexPoll); }
+	if (Date.now() - startedAt > 45 * 60 * 1000) {
+		semanticIndexDone(button, { ok: 0, error: jawnosT('The rebuild did not start.') });
+		return;
+	}
+	$.getJSON('/manager/configure/semantic_index/status', function(data) {
+		if (data && data.running) {
+			semanticIndexBusy(button, data.started || startedAt, false);
+			semanticIndexPoll = setTimeout(function() { semanticIndexPollStatus(button, startedAt, previousAttempt, false); }, 5000);
+			return;
+		}
+		if (data && data.queued) {
+			semanticIndexBusy(button, data.queued_at || startedAt, true);
+			semanticIndexPoll = setTimeout(function() { semanticIndexPollStatus(button, startedAt, previousAttempt, true); }, 5000);
+			return;
+		}
+		if (data && data.attempt && data.attempt > previousAttempt) {
+			semanticIndexDone(button, data);
+			return;
+		}
+		if (Date.now() - startedAt > 3 * 60 * 1000) {
+			semanticIndexDone(button, { ok: 0, error: jawnosT('The rebuild did not start.') });
+			return;
+		}
+		semanticIndexPoll = setTimeout(function() { semanticIndexPollStatus(button, startedAt, previousAttempt, queued); }, 5000);
+	}).fail(function() {
+		semanticIndexPoll = setTimeout(function() { semanticIndexPollStatus(button, startedAt, previousAttempt, queued); }, 10000);
+	});
+}
+
 $(document).on('click', '.semantic_index_run', function() {
 	var b = $(this);
+	if (b.prop('disabled')) { return; }
 	var text = b.text();
-	b.prop('disabled', true).text('... ' + text);
-	$.post('/manager/configure/semantic_index/run', function() {
-		b.prop('disabled', false).text(text);
-		$('#system_setting_lister').trigger('click');
-	}).fail(function() {
-		b.prop('disabled', false).text(text);
+	b.data('semanticText', text).prop('disabled', true);
+	var startedAt = Date.now();
+	var previousAttempt = parseInt(b.attr('data-semantic-attempt'), 10) || 0;
+	$('.semantic_index_result').removeClass('ok bad').text('');
+	semanticIndexBusy(b, startedAt, true);
+	$.ajax({
+		url: '/manager/configure/semantic_index/run',
+		type: 'POST',
+		timeout: 0,
+		success: function(data) {
+			if (data && data.running) {
+				semanticIndexBusy(b, startedAt, false);
+				semanticIndexPollStatus(b, startedAt, previousAttempt, false);
+				return;
+			}
+			if (data && data.ok) {
+				semanticIndexPollStatus(b, startedAt, previousAttempt, true);
+				return;
+			}
+			semanticIndexDone(b, data || { ok: 0, error: jawnosT('The rebuild could not be started.') });
+		},
+		error: function() {
+			semanticIndexDone(b, { ok: 0, error: jawnosT('The rebuild request could not be sent.') });
+		}
 	});
 });
 

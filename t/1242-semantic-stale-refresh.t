@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/SemanticIndex.pm scripts/semantic_index.pl
+# tests-for: lib/JawnOS/Domain/SemanticIndex.pm lib/JawnOS/Controller/manager_configure4.pm lib/JawnOS/Routes/manager_configure4.pm scripts/semantic_index.pl
 # covers:    the slow-loop stale refresh: a stale index rebuilds with reason
 #            'stale' when the cadence is not due, the report's attempt marker
 #            holds it to one try per cooldown, a current index does not run, and
@@ -16,6 +16,7 @@ use File::Temp qw(tempfile);
 
 my $root = "$FindBin::Bin/..";
 require "$root/lib/JawnOS/Domain/SemanticIndex.pm";
+require "$root/lib/JawnOS/Controller/manager_configure4.pm";
 
 my $cooldown = 5 * 60 * 1000;
 my $real_semantic_index_run = \&subs::semantic_index_run;
@@ -30,6 +31,25 @@ local *subs::rightNow = sub { return $now };
 local *subs::semantic_index_due = sub { return $stub{'due'} ? 1 : 0 };
 local *subs::semantic_index_enabled = sub { return $stub{'enabled'} ? 1 : 0 };
 local *subs::semantic_index_cadence = sub { return $stub{'cadence'} };
+local *subs::ai_house_me = sub { return 'testhouse' };
+my %cache;
+local *subs::cache_get = sub {
+	my ($where) = @_;
+	my $key = ($where->{'context'} // '') . '|' . ($where->{'subcontext'} // '');
+	return $cache{$key};
+};
+local *subs::cache_set = sub {
+	my ($where, $data) = @_;
+	my $key = ($where->{'context'} // '') . '|' . ($where->{'subcontext'} // '');
+	$cache{$key} = { %{ ref $data eq 'HASH' ? $data : {} } };
+	return 1;
+};
+local *subs::cache_delete = sub {
+	my ($where) = @_;
+	my $key = ($where->{'context'} // '') . '|' . ($where->{'subcontext'} // '');
+	delete $cache{$key};
+	return 1;
+};
 local *subs::semantic_index_report = sub { return $report };
 local *subs::semantic_index_stale = sub {
 	my ($opt) = @_;
@@ -84,6 +104,31 @@ $stub{'enabled'} = 1;
 $stub{'cadence'} = 'off';
 is(&subs::semantic_index_tick(), 0, 'cadence off leaves the stale refresh to the button');
 is(scalar @runs, 3, 'neither off path ran the build');
+
+# A queued Run now is taken before the cadence and stale checks, even with the
+# Butler switch off: the button must still work when the schedule is paused.
+{
+	$stub{'due'} = 0;
+	$stub{'cadence'} = 'daily';
+	$stub{'stale'} = 1;
+	$stub{'enabled'} = 0;
+	subs::semantic_index_requested_store('button');
+	ok(subs::semantic_index_requested_peek()->{'at'}, 'the button request is held');
+	my $before = scalar @runs;
+	is(subs::semantic_index_tick(), 1, 'the tick takes the queued request');
+	is(scalar @runs, $before + 1, 'and runs once');
+	is($runs[-1], 'button', 'with the button reason');
+	ok(!%{ subs::semantic_index_requested_peek() }, 'and the request is taken');
+	$stub{'enabled'} = 1;
+}
+
+# The running marker is what the card shows while the build is in flight.
+{
+	subs::semantic_index_mark_running('button');
+	ok(subs::semantic_index_running()->{'at'}, 'the running marker is visible');
+	subs::semantic_index_clear_running();
+	ok(!%{ subs::semantic_index_running() }, 'and clears when the build ends');
+}
 
 # The CLI's bare build keeps the current index's kind.
 require "$root/scripts/semantic_index.pl";
@@ -157,6 +202,33 @@ ok(!defined $model, 'and the model unset');
 	ok(subs::semantic_index_run({ reason => 'stale' }), 'the stale run completes');
 	is($captured->{'backend'}, 'ollama', 'and keeps the model backend across a version bump');
 	is($captured->{'model'}, 'nomic-embed-text', 'and its model');
+}
+
+# The Run now route queues and returns; the status route reports the state the
+# card polls, so a page reload still sees a queued or running build.
+{
+	package StatusCtl;
+	sub new { return bless {}, shift }
+	sub render { my ($self, %args) = @_; $self->{'json'} = $args{'json'}; return 1 }
+}
+{
+	local *subs::semantic_index_running = sub { return {} };
+	local *subs::semantic_index_requested_store = sub { return 1 };
+	my $c = StatusCtl->new;
+	Manager::action_19404($c);
+	ok($c->{'json'}{'queued'}, 'Run now queues the rebuild');
+}
+{
+	local *subs::semantic_index_report = sub {
+		return { at => 10, count => 325, learned => 43, seconds => 12,
+			backend => 'ollama', model => 'nomic-embed-text', stale => 0 };
+	};
+	local *subs::semantic_index_running = sub { return { at => 20 } };
+	local *subs::semantic_index_requested_peek = sub { return {} };
+	my $c = StatusCtl->new;
+	Manager::action_19405($c);
+	ok($c->{'json'}{'running'}, 'the status reports a running rebuild');
+	is($c->{'json'}{'count'}, 325, 'and the last finished count');
 }
 
 done_testing();

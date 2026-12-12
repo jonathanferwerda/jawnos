@@ -27,6 +27,7 @@ sub routes {
 	[19402, 'post', '/manager/configure/persona_audit/run', 'action_19402'],
 	[19403, 'post', '/manager/configure/refresh_rate/run', 'action_19403'],
 	[19404, 'post', '/manager/configure/semantic_index/run', 'action_19404'],
+	[19405, 'get', '/manager/configure/semantic_index/status', 'action_19405'],
 	[19422, 'post', '/manager/configure/utility_controller/peer', 'action_19422'],
 	[19440, 'post', '/manager/configure/ollama_cloud', 'action_19440'],
 	[60001, 'post', '/manager/vacation/start', 'action_60001'],

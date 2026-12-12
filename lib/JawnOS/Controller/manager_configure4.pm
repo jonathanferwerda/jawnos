@@ -519,6 +519,8 @@ sub action_19179 {
 		refresh_rate_cadence => &subs::refresh_rate_cadence(),
 		refresh_rate_next => &subs::refresh_rate_next(),
 		semantic_index => &subs::semantic_index_report(),
+		semantic_index_running => &subs::semantic_index_running(),
+		semantic_index_requested => &subs::semantic_index_requested_peek(),
 		semantic_index_enabled => &subs::semantic_index_enabled(),
 		semantic_index_cadence => &subs::semantic_index_cadence(),
 		semantic_index_next => &subs::semantic_index_next(),
@@ -892,20 +894,43 @@ sub action_19403 {
 }
 
 # POST /manager/configure/semantic_index/run
+# Queue the rebuild for the slow loop and return at once. A first model build
+# can take many minutes; holding the request open let a browser timeout or a
+# restart lose it and left the card saying the last run was a day old.
 sub action_19404 {
 	my $c = shift;
-	my $ok = &subs::semantic_index_run({ reason => 'button' });
-	my $report = &subs::semantic_index_report();
+	my $running = &subs::semantic_index_running();
 	return $c->render(json => {
-		ok      => $ok ? 1 : 0,
-		at      => $report->{'at'} || 0,
-		count   => $report->{'count'} || 0,
-		backend => $report->{'backend'} || '',
-		model   => $report->{'model'} || '',
-		learned => $report->{'learned'} || 0,
-		stale   => $report->{'stale'} || 0,
-		seconds => $report->{'seconds'} || 0,
-		error   => $report->{'error'} || '',
+		ok => 0, running => 1,
+		error => &subs::ui('A rebuild is already running.'),
+	}) if %$running;
+	&subs::semantic_index_requested_store('button');
+	return $c->render(json => { ok => 1, queued => 1 });
+}
+
+# GET /manager/configure/semantic_index/status
+# The card polls this while a request is queued or a build is running, so the
+# spinner and the finished checkmark survive a page reload or a lost POST.
+sub action_19405 {
+	my $c = shift;
+	my $report = &subs::semantic_index_report();
+	my $running = &subs::semantic_index_running();
+	my $requested = &subs::semantic_index_requested_peek();
+	return $c->render(json => {
+		ok        => ($report->{'ok'} ? 1 : 0),
+		queued    => (%$requested ? 1 : 0),
+		running   => (%$running ? 1 : 0),
+		started   => ($running->{'at'} // 0),
+		queued_at => ($requested->{'at'} // 0),
+		at        => ($report->{'at'} // 0),
+		attempt   => ($report->{'attempt'} // 0),
+		count     => ($report->{'count'} // 0),
+		learned   => ($report->{'learned'} // 0),
+		seconds   => ($report->{'seconds'} // 0),
+		backend   => ($report->{'backend'} // ''),
+		model     => ($report->{'model'} // ''),
+		stale     => ($report->{'stale'} // 0),
+		error     => ($report->{'error'} // ''),
 	});
 }
 

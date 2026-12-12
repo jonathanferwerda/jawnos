@@ -14,6 +14,7 @@ use utf8;
 use JSON::PP ();
 use Mojo::JSON qw(encode_json decode_json);
 use Time::HiRes qw(time);
+use Fcntl qw(:flock);
 
 # The current index's backend/model, even when the file is an older version
 # that semantic_load ignores. A version bump must not silently downgrade a
@@ -161,7 +162,107 @@ sub semantic_index_due {
 # edited help topic or a new learned turn reaches the index without waiting for
 # the next scheduled run. A missing index is stale, so the first tick builds it.
 # Cadence off (or the Butler switch off) leaves the rebuild to Run now.
+# A Run now request is held in this machine's cache for the slow loop, so the
+# button returns at once instead of holding an HTTP request open for the whole
+# build. The loop takes it on its next pass.
+sub semantic_index_requested_store {
+	my ($reason) = @_;
+	my $me = &ai_house_me() || 'me';
+	eval {
+		&subs::cache_set({
+			app => '__president', context => 'semantic_index_requested',
+			subcontext => $me, warranty => '-15m',
+		}, { at => &subs::rightNow(), reason => ($reason // 'button') });
+	};
+	return 1;
+}
+
+sub semantic_index_requested_peek {
+	my $me = &ai_house_me() || 'me';
+	my $row = eval {
+		&subs::cache_get({ app => '__president', context => 'semantic_index_requested', subcontext => $me });
+	};
+	return {} unless ref $row eq 'HASH';
+	return {} if &subs::rightNow() - ($row->{'at'} || 0) > 15 * 60 * 1000;
+	return $row;
+}
+
+sub semantic_index_requested_take {
+	my $me = &ai_house_me() || 'me';
+	my $where = { app => '__president', context => 'semantic_index_requested', subcontext => $me };
+	my $row = eval { &subs::cache_get($where) };
+	eval { &subs::cache_delete($where) } if ref $row eq 'HASH';
+	return {} unless ref $row eq 'HASH';
+	return {} if &subs::rightNow() - ($row->{'at'} || 0) > 15 * 60 * 1000;
+	return $row;
+}
+
+# The running marker is what the card shows while a build holds the lock. The
+# first model build can take more than ten minutes; a killed build's marker
+# expires on its own, and the lock still keeps the next build from overlapping.
+sub semantic_index_running {
+	my $me = &ai_house_me() || 'me';
+	my $row = eval {
+		&subs::cache_get({ app => '__president', context => 'semantic_index_running', subcontext => $me });
+	};
+	return {} unless ref $row eq 'HASH';
+	return {} if &subs::rightNow() - ($row->{'at'} || 0) > 30 * 60 * 1000;
+	return $row;
+}
+
+sub semantic_index_mark_running {
+	my ($reason) = @_;
+	my $me = &ai_house_me() || 'me';
+	eval {
+		&subs::cache_set({
+			app => '__president', context => 'semantic_index_running',
+			subcontext => $me, warranty => '-30m',
+		}, { at => &subs::rightNow(), reason => ($reason // '') });
+	};
+	return 1;
+}
+
+sub semantic_index_clear_running {
+	my $me = &ai_house_me() || 'me';
+	eval {
+		&subs::cache_delete({ app => '__president', context => 'semantic_index_running', subcontext => $me });
+	};
+	return 1;
+}
+
+# One build at a time on this machine. A queued button request and the stale
+# tick can meet; the second one returns without starting another model run.
+my $SEMANTIC_LOCK;
+sub semantic_index_lock {
+	return undef if $SEMANTIC_LOCK;
+	my $dir = eval { &subs::runtime_dir() } || '.';
+	my $file = $dir . '/semantic_index.lock';
+	open(my $fh, '>>', $file) or return undef;
+	unless (flock($fh, LOCK_EX | LOCK_NB)) {
+		close $fh;
+		return undef;
+	}
+	$SEMANTIC_LOCK = $fh;
+	return $fh;
+}
+
+sub semantic_index_unlock {
+	return 1 unless $SEMANTIC_LOCK;
+	close $SEMANTIC_LOCK;
+	undef $SEMANTIC_LOCK;
+	return 1;
+}
+
 sub semantic_index_tick {
+	my $requested = &semantic_index_requested_take();
+	if (%$requested) {
+		my $reason = $requested->{'reason'} || 'button';
+		my $ok = &semantic_index_run({ reason => $reason });
+		# A build already holding the lock is not a failure of the request:
+		# put it back so the next pass runs it.
+		&semantic_index_requested_store($reason) if !$ok && %{ &semantic_index_running() };
+		return $ok ? 1 : 0;
+	}
 	return &semantic_index_run({ reason => 'schedule' }) ? 1 : 0 if &semantic_index_due();
 	return 0 unless &semantic_index_enabled();
 	return 0 unless &semantic_index_interval(&semantic_index_cadence());
@@ -184,6 +285,9 @@ sub semantic_index_tick {
 sub semantic_index_run {
 	my ($opt) = @_;
 	$opt = {} unless ref $opt eq 'HASH';
+	my $lock = &semantic_index_lock();
+	return 0 unless $lock;
+	&semantic_index_mark_running($opt->{'reason'});
 	my $started = time();
 	my $current = &subs::semantic_load();
 	my $kind = $semantic_current_kind->();
@@ -217,6 +321,8 @@ sub semantic_index_run {
 		reason   => ($opt->{'reason'} // ''),
 		error    => ($ok ? '' : ($result->{'error'} // 'unknown error')),
 	};
+	&semantic_index_clear_running();
+	&semantic_index_unlock();
 	&semantic_index_bank($report);
 	return $ok ? 1 : 0;
 }

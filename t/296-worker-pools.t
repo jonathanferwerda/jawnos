@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Workers.pm lib/JawnOS/Domain/Render.pm perl/President.pl perl/President/prefork_autoscale.pl perl/utility_jobs.pl lib/JawnOS/Domain/Calendar.pm perl/hooks.pl lib/JawnOS/Controller/manager_configure4.pm lib/JawnOS/Routes/manager_configure4.pm templates/configure/system_setting_list.html.ep templates/configure/utility_controller.html.ep templates/configure/utility_pools.html.ep templates/configure/utility_chip.html.ep public/js/manager/configure/03_platform_misc.js lib/JawnOS/Domain/Loader.pm
+# tests-for: lib/JawnOS/Domain/Workers.pm lib/JawnOS/Domain/Render.pm perl/President.pl perl/President/prefork_autoscale.pl perl/utility_jobs.pl lib/JawnOS/Domain/Calendar.pm perl/hooks.pl lib/JawnOS/Controller/manager_configure4.pm lib/JawnOS/Routes/manager_configure4.pm templates/configure/system_setting_list.html.ep templates/configure/utility_controller.html.ep templates/configure/utility_pools.html.ep templates/configure/utility_chip.html.ep public/js/manager/configure/03_platform_misc.js public/js/manager/configure/14_guide_audit.js lib/JawnOS/Domain/Loader.pm
 # covers:    the worker pools behind Configure -> Sys -> Workers: the device
 #           defaults, the min/max range read from the settings table (with
 #           config.json and the old main_workers keys as fallbacks), the save
@@ -227,6 +227,16 @@ like( $js, qr/'\.utility_pool_editor \.utility_pool_members'/, 'and so are the d
 # The tile tells the person what a job costs: the last attempt's runtime.
 my $chip = read_file("$root/templates/configure/utility_chip.html.ep");
 like( $chip, qr/utility_job_runtime/, 'the job chip shows how long the last run took' );
+like( $chip, qr/utility_job_runtime_line/, 'runtime and rolling sit on their own lines');
+
+# The semantic card queues Run now and polls the status route, so a many-minute
+# build shows Queued/Running and then a finished checkmark instead of leaving the
+# old "last run" line on screen.
+my $semantic_js = read_file("$root/public/js/manager/configure/14_guide_audit.js");
+like( $panel, qr/semantic_index_status/, 'the semantic card has a running status' );
+like( $panel, qr/data-semantic-attempt=/, 'and remembers the last run it started from');
+like( $semantic_js, qr#/manager/configure/semantic_index/status#, 'Run now polls the semantic status route');
+like( $semantic_js, qr/semanticIndexDone/, 'and paints the finished checkmark');
 like( $chip, qr/duration_sayer\(\$row->\{'last_runtime'\} \/ 1000\)/, 'as a compact duration' );
 my $scheduler = read_file("$root/perl/utility_jobs.pl");
 like( $scheduler, qr/my \$run_started = &subs::rightNow\(\)/, 'the runner starts a clock for each job' );

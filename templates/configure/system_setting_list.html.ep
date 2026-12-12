@@ -361,12 +361,19 @@
 				<% } %>
 				</select>
 			</label>
-			<button type="button" class="button semantic_index_run"><%= &subs::ui('Run now') %></button>
+			<% my $si = $semantic_index || {}; my $si_run = $semantic_index_running || {}; my $si_req = $semantic_index_requested || {}; my $si_busy = $si_run->{'at'} || $si_req->{'at'} || 0; %>
+			<button type="button" class="button semantic_index_run" data-semantic-attempt="<%= $si->{'attempt'} || 0 %>"><%= &subs::ui('Run now') %></button>
+			<span class="semantic_index_status<% if ($si_busy) { %> is-on<% } %>"<% if (!$si_busy) { %> style="display:none;"<% } %>>
+				<span class="semantic_index_spinner"></span>
+				<span class="semantic_index_status_text"><span class="semantic_index_label"><% if ($si_run->{'at'}) { %><%= &subs::ui('Running') %><% } elsif ($si_req->{'at'}) { %><%= &subs::ui('Queued') %><% } %></span>
+					<span class="semantic_index_since"><%= $si_busy ? &subs::clock_zone_text($si_busy, undef, '%I:%M%p') : '' %></span>
+				</span>
+			</span>
+			<span class="semantic_index_result"></span>
 			<% if ($semantic_index_enabled && $semantic_index_next) { %>
 				<span class="cfg-note"><%= &subs::ui('Next run') %> <span class="time" timestamp="<%= $semantic_index_next %>"></span></span>
 			<% } %>
 			</p>
-			<% my $si = $semantic_index || {}; %>
 			<% if ($si->{'at'}) { %>
 				<p class="cfg-note">
 				<%= &subs::ui('Last run') %> <span class="time" timestamp="<%= $si->{'at'} %>"></span>
