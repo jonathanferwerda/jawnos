@@ -365,7 +365,58 @@ sub health_feel_write {
 		$intensity_source = 'prosody';
 	}
 	my $now = &subs::rightNow();
-
+	# The moment the words name, not the moment they were typed. The parser
+	# passes the time it read from an observation's own quote; otherwise the
+	# whole description is read here, so the window and the voice agree. A
+	# moment cannot be in the future, and no record is filed more than five
+	# years back.
+	my $at = 0;
+	my $onset_text = (!ref $p->{'onset_text'} && defined $p->{'onset_text'}) ? "$p->{'onset_text'}" : '';
+	my $physical = ($subtype eq 'physical')
+		|| ($kind_names{$kind} && $zone_names{$zone})
+		|| length($obs->{'symptom'} // '');
+	if (defined $p->{'started_at'} && !ref $p->{'started_at'} && $p->{'started_at'} =~ /^\d{10,16}$/) {
+		$at = 0 + $p->{'started_at'};
+	}
+	if (!$at && $physical && defined &subs::health_symptom_onset_moment) {
+		my $m = eval { &subs::health_symptom_onset_moment($notes, $now) };
+		if (ref $m eq 'HASH' && defined $m->{'at'}) {
+			$at = 0 + $m->{'at'};
+			$onset_text = $m->{'text'} if !length $onset_text && !ref $m->{'text'} && defined $m->{'text'};
+		}
+	}
+	$at = $now unless $at > 0 && $at <= $now;
+	my $oldest = $now - 5 * 365 * 24 * 60 * 60 * 1000;
+	$at = $oldest if $at < $oldest;
+	# The length the words gave, kept on the row and (when it is a sane episode)
+	# on the appointment's own duration, so a "20 minutes" is not lost.
+	my $duration_ms = 0;
+	my $duration_text = '';
+	if (exists $p->{'duration_ms'}) {
+		if (defined $p->{'duration_ms'} && !ref $p->{'duration_ms'} && $p->{'duration_ms'} =~ /^\d{10,}$/) {
+			$duration_ms = 0 + $p->{'duration_ms'};
+			$duration_text = (!ref $p->{'duration_text'} && defined $p->{'duration_text'}) ? "$p->{'duration_text'}" : '';
+		}
+	}
+	elsif ($physical && defined &subs::health_symptom_duration) {
+		my $d = eval { &subs::health_symptom_duration($notes) };
+		if (ref $d eq 'HASH' && $d->{'ms'}) {
+			$duration_ms = 0 + $d->{'ms'};
+			$duration_text = $d->{'text'} // '';
+		}
+	}
+	$duration_ms = 0 unless $duration_ms > 0 && $duration_ms <= 30 * 24 * 60 * 60 * 1000;
+	# The record's own name, so the Appointments list reads "Digestive issues"
+	# rather than the row's type word.
+	my $title = length($obs->{'custom'} // '') ? $obs->{'custom'} : '';
+	if (!length $title && $obs->{'symptom'} && defined &subs::health_symptom_meta) {
+		my $meta = eval { &subs::health_symptom_meta($obs->{'symptom'}) };
+		$title = $meta->{'label'} if ref $meta eq 'HASH' && length($meta->{'label'} // '');
+	}
+	$title = &subs::format_name($feeling) if !length $title && defined &subs::format_name;
+	$title = $feeling if !length $title;
+	$title = &subs::format_name($kind) if !length $title && length $kind && defined &subs::format_name;
+	$title = $kind if !length $title && length $kind;
 	# A derived reading may carry a bounded set of signals (a coding session's
 	# follow-ups and outcome, say) beside the feeling, the same way a spoken one
 	# carries prosody. Never a raw sentence: a short scalar per named signal.
@@ -385,16 +436,22 @@ sub health_feel_write {
 	eval { &subs::setting_setter({ app => $feeling, setting => 'pos', value => 'feel' }) };
 	my $measure = {
 		intensity => "$intensity", polarity => "$polarity",
-		ts => "$now", uuid => &subs::random_string_creator(11),
+		ts => "$at", uuid => &subs::random_string_creator(11),
 	};
 	my $appt = eval {
 		&Manager::appointment_writer($c, {
-			app => $feeling, pos => 'feel', type => 'note', timestamp => $now,
+			app => $feeling, pos => 'feel', type => 'note', timestamp => $at,
 			notes => $notes, measures => encode_json([ $measure ]), source => $source,
+			($duration_ms ? (duration => $duration_ms) : ()),
 			data => encode_json({
 				feeling => $feeling, subtype => $subtype,
 				source => $source, person => $subject,
+				title => $title,
 				intensity_source => $intensity_source,
+				($at != $now ? (onset_at => 0 + $at) : ()),
+				(length $onset_text ? (onset_text => $onset_text) : ()),
+				($duration_ms ? (duration_ms => 0 + $duration_ms) : ()),
+				(length $duration_text ? (duration_text => $duration_text) : ()),
 				($calibration ? (intensity_calibration => {
 					a => 0 + ($calibration->{'a'} // 0),
 					b => 0 + ($calibration->{'b'} // 250),
@@ -424,7 +481,7 @@ sub health_feel_write {
 		my $list = _feel_experiences();
 		my $severity = $intensity > 0 ? $intensity / 100 : 0.6;
 		my %entry = (
-			zone => $zone, kind => $kind, severity => 0 + $severity, ts => 0 + $now,
+			zone => $zone, kind => $kind, severity => 0 + $severity, ts => 0 + $at,
 			uuid => &subs::random_string_creator(18), appt_uuid => $appt->{'uuid'},
 			feeling => $feeling,
 		);
@@ -463,7 +520,12 @@ sub health_feel_write {
 		appointment => {
 			uuid => $appt->{'uuid'}, app => $feeling, feeling => $feeling,
 			subtype => $subtype, intensity => 0 + $intensity, polarity => 0 + $polarity,
-			source => $source, person => $subject, timestamp => 0 + $now,
+			source => $source, person => $subject, timestamp => 0 + $at,
+			title => $title,
+			($kind_names{$kind} ? (kind => $kind) : ()),
+			($zone_names{$zone} ? (zone => $zone) : ()),
+			(length $onset_text ? (onset_text => $onset_text) : ()),
+			($duration_ms ? (duration => 0 + $duration_ms, (length $duration_text ? (duration_text => $duration_text) : ())) : ()),
 		},
 		($promoted ? (promoted => [ {
 			id => $promoted->{'id'}, label => $promoted->{'label'}, kind => $promoted->{'kind'},

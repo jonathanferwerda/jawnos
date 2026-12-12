@@ -438,8 +438,10 @@
 #health .health_symptom_more .health_chip { font-size: 12px; padding: 2px 8px; }
 #health .health_symptom_more .health_chip_on { background: rgba(43,102,102,0.22); }
 #health .health_symptom_label { font-size: 11px; opacity: 0.7; margin: 5px 0 2px 0; }
-#health .health_feel_thread { margin: 2px 0 4px 0; display: flex; flex-direction: column; gap: 4px; }
+#health .health_feel_thread { margin: 2px 0 4px 0; display: flex; flex-direction: column; gap: 4px; max-height: 32vh; overflow-y: auto; }
 #health .health_feel_thread[hidden] { display: none; }
+#health .health_feel_tools { display: flex; flex-wrap: wrap; gap: 6px; }
+#health .health_feel_tools[hidden] { display: none; }
 #health .health_feel_turn { font-size: 13px; padding: 4px 8px; border-radius: 8px; background: rgba(43,102,102,0.10); }
 #health .health_feel_turn.health_feel_person { background: rgba(43,102,102,0.22); align-self: flex-end; }
 #health .health_feel_answers { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -466,6 +468,12 @@
 		<button type="button" class="health_pill" data-pill="mood" role="tab"><%= &subs::ui('Mood') %></button>
 		<button type="button" class="health_pill" data-pill="guide" role="tab"><%= &subs::ui('Guide') %></button>
 	</div>
+	<div id="health_feel_thread" class="health_feel_thread" hidden></div>
+	<div class="health_note" id="health_feel_note" role="status" aria-live="polite"></div>
+	<div class="health_feel_tools" id="health_feel_tools" hidden>
+		<button type="button" class="health_chip" id="health_feel_hide"><%= &subs::ui('Hide conversation') %></button>
+		<button type="button" class="health_chip" id="health_feel_clear"><%= &subs::ui('Clear conversation') %></button>
+	</div>
 	<div class="health_bar health_subject_bar">
 		<label class="health_subject_label" for="health_subject"><%= &subs::ui('How are you feeling?') %></label>
 		<select id="health_subject" class="health_input">
@@ -476,8 +484,6 @@
 		<input id="health_feel_text" class="health_input health_feel_input" type="text" placeholder="<%= &subs::ui('excited, discouraged, sore back, headache went away...') %>">
 		<button type="button" id="health_feel_save" class="health_action"><%= &subs::ui('Record') %></button>
 	</div>
-	<div class="health_note" id="health_feel_note" role="status" aria-live="polite"></div>
-	<div id="health_feel_thread" class="health_feel_thread" hidden></div>
 	<div class="health_stage">
 		<div class="health_scene" data-mood="calm">
 			<div class="health_scene_window" hidden></div>

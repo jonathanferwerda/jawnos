@@ -2216,7 +2216,7 @@ sub _health_checkin_answer {
 		polarity => $answer eq 'gone' ? 72 : ($answer eq 'better' ? 65 : 35),
 		notes => 'check-in: ' . lc($label) . ' at the ' . lc($place) . ' - ' . $answer,
 		source => $source, person => $person,
-		trend => $trend,
+		started_at => $now, duration_ms => 0, trend => $trend,
 	});
 	return {
 		ok => 1, answer => $answer, id => $id,
@@ -2475,6 +2475,20 @@ sub _health_feel_clean {
 		$obs{'quote'} = $quote if length $quote;
 		$obs{'severity_word'} = $severity_word if length $severity_word;
 		$obs{'zone_raw'} = $zone_raw if length $zone_raw && !length $zone;
+		# The observation's own words carry the time it began and how long it
+		# lasted. Read them here so two observations in one sentence can sit at
+		# their own moments, and let the shared writer fall back to the whole
+		# description when the quote named no time.
+		my $timing = length($quote)
+			? $quote
+			: _health_text($row->{'started'} // $row->{'when'} // '', 120);
+		my $physical = ($subtype eq 'physical') || length($zone) || length($symptom);
+		my $started = ($physical && length $timing)
+			? eval { &subs::health_symptom_onset_moment($timing) }
+			: undef;
+		my $lasting = ($physical && length $timing)
+			? eval { &subs::health_symptom_duration($timing) }
+			: undef;
 		push @out, {
 			feeling => $feeling,
 			($subtype ? (subtype => $subtype) : ()),
@@ -2486,6 +2500,14 @@ sub _health_feel_clean {
 			intensity => defined $intensity ? $intensity : 60,
 			polarity => _health_clamp_number($row->{'polarity'}, 0, 100, 50),
 			%obs,
+			(ref $started eq 'HASH' && $started->{'at'}
+				? (started_at => 0 + $started->{'at'},
+					(length($started->{'text'} // '') ? (onset_text => $started->{'text'}) : ()))
+				: ()),
+			(ref $lasting eq 'HASH' && $lasting->{'ms'}
+				? (duration_ms => 0 + $lasting->{'ms'},
+					(length($lasting->{'text'} // '') ? (duration_text => $lasting->{'text'}) : ()))
+				: ()),
 		};
 		last if @out >= 8;
 	}
@@ -2538,7 +2560,8 @@ sub _health_feel_parse {
 		. '"evidence":"sign|sensation|worry|unknown or empty",'
 		. '"certainty":"stated|hedged|unknown or empty","care":"none|check|urgent or empty",'
 		. '"treatment":"the cream, pill or other thing they used, or empty",'
-		. '"treatment_response":"better|same|worse or empty","quote":"the words that named this observation"}],'
+		. '"treatment_response":"better|same|worse or empty","quote":"the words that named this observation",'
+		. '"started":"the words in the person\'s own text that say when it began or how long it lasted (for example 20 minutes, around 10am, since this morning), or empty"}],'
 		. '"ask":[{"text":"one short question","field":"zone|symptom|onset|pattern|side or empty"}]}. '
 		. 'One observation per body part and per symptom. A sentence that names two sides, two parts or two symptoms '
 		. 'is several observations. "My tongue stings and I can\'t taste anything" is two observations on the same part. '
@@ -2704,6 +2727,7 @@ sub _health_feel_resolve {
 		feeling => $cleared ? 'better' : 'improving', subtype => 'physical',
 		intensity => $cleared ? 30 : 40, polarity => $cleared ? 72 : 65,
 		notes => $text, source => $source, person => $person,
+		started_at => $now, duration_ms => 0,
 		($symptom ? (symptom => $symptom) : ()),
 		($symptom_kind ? (kind => $symptom_kind) : ()),
 		(($opts->{'zone'} // '') ? (zone => $opts->{'zone'}) : ()),

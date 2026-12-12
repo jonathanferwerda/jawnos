@@ -31,7 +31,14 @@ notice the day before the person has to say it. Two halves matter and are differ
   the qualified descriptor (itch, rash, mole, stinging, popping, taste loss), the side and finer
   part, the pattern and onset, the trend, the evidence (`sign`, `sensation`, `worry`, `unknown`),
   the certainty, whether the person wants it checked, and a named treatment with its response.
-  A tap on a body part in Designate or Now opens the same closed shelf for that part instead of
+  The time the words give is read deterministically (`health_symptom_onset_moment` and
+  `health_symptom_duration` in `lib/JawnOS/Domain/HealthVocabulary.pm`): a clock time, a day part,
+  a day or weekday, a span or a bucket word sets the record's own moment, and a stated length
+  rides on the row, so a feeling is filed at 10am for 20 minutes rather than at the time it was
+  typed. The input sits under the conversation, and Hide/Clear conversation fold or empty the
+  thread. A new record on a front-only or back-only zone turns the body to that side, so its glow
+  is never hidden by the other view. A tap on a body part in Designate or Now opens the same closed
+  shelf for that part instead of
   writing the one draft kind (`health_symptom_candidates`, `_health_zone_symptoms`). A descriptor
   outside the shelf is kept as the person's own short `custom` words beside the broad kind, so an
   unusual symptom is not dropped or forced into the nearest match. Three uses of the same words

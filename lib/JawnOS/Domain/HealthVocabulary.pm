@@ -19,6 +19,7 @@ use strict;
 use warnings;
 use utf8;
 use JSON::PP qw(decode_json);
+use POSIX ();
 
 # Canonical emotions: the feeling a person names, the weather it makes on the
 # stage, the pleasantness the Mood chart gives it, and the words that mean it.
@@ -979,6 +980,181 @@ sub health_symptom_modifiers {
 	$out{'treatment_response'} = 'worse'
 		if $lc =~ /\b(?:made it worse|getting worse after)\b/;
 	return \%out;
+}
+
+# The moment the words say a symptom began. The parse already keeps the coarse
+# onset bucket; this reads the actual time so a feeling is filed when it
+# happened, not when the sentence was typed. The shapes are the everyday ones a
+# person uses: a clock time ("around 10am"), a day part ("this morning", "last
+# night"), a day ("yesterday"), a weekday ("since Monday"), a span ("for three
+# days", "20 minutes ago") and the vague bucket words ("a few days", "weeks").
+# A phrase with a clock time wins, because it is the most precise; a day part
+# beats a span, and a span beats a bucket. Returns { at => epoch_ms, text => the
+# words it read } or undef. Never a future moment: a bare clock time already
+# past today is today, otherwise it is the day before.
+sub health_symptom_onset_moment {
+	my ($text, $now) = @_;
+	$now = &rightNow() unless defined $now && !ref $now && $now =~ /^\d{10,16}$/;
+	$now = 0 + ($now || 0);
+	return undef unless $now > 0;
+	my $t = lc(defined $text ? "$text" : '');
+	$t =~ s/['\x{2019}]//g;
+	$t =~ s/\s+/ /g;
+	return undef unless length $t;
+
+	my @n = localtime(int($now / 1000));
+	my $at_day = sub {
+		my ($hour, $min, $sec, $off) = @_;
+		$off ||= 0;
+		my $e = eval { POSIX::mktime($sec || 0, $min || 0, $hour || 0, $n[3] + $off, $n[4], $n[5]) };
+		return defined $e ? $e * 1000 : undef;
+	};
+	my $yesterday = $t =~ /\b(?:yesterday|last night)\b/ ? 1 : 0;
+	my $today = $t =~ /\b(?:today|tonight|this morning|this afternoon|this evening|earlier today)\b/ ? 1 : 0;
+
+	# A clock time: "around 10am", "at 6:30 pm", "since 14:00". The day word
+	# beside it decides the day; a bare time is the most recent occurrence.
+	if ($t =~ /\b(?:at|around|about|by|since|from)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/
+		|| $t =~ /\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/
+		|| $t =~ /\b(?:at|around|about|by|since|from)\s+(\d{1,2}):(\d{2})\b/) {
+		my ($hour, $min, $ap) = ($1 + 0, ($2 // 0) + 0, $3);
+		$hour += 12 if defined $ap && $ap eq 'pm' && $hour < 12;
+		$hour = 0 if defined $ap && $ap eq 'am' && $hour == 12;
+		if ($hour <= 23 && $min <= 59) {
+			my $at = $at_day->($hour, $min, 0, $yesterday ? -1 : 0);
+			if (defined $at) {
+				if ($at > $now) { $at = $today ? $now : $at_day->($hour, $min, 0, $yesterday ? -2 : -1); }
+				return { at => $at, text => $& } if defined $at && $at > 0;
+			}
+		}
+	}
+
+	# A day part without a clock time. "Earlier today" is a few hours back, not
+	# the moment the words were typed, and never before midnight.
+	if ($t =~ /\b(?:just now|right now|this minute)\b/) {
+		return { at => $now, text => $& };
+	}
+	if ($t =~ /\bearlier today\b/) {
+		my $midnight = $at_day->(0, 0, 0, 0);
+		my $at = $now - 4 * 60 * 60 * 1000;
+		$at = $midnight if defined $midnight && $at < $midnight;
+		return { at => $at, text => 'earlier today' };
+	}
+	my %part = (
+		'this morning' => [ 8, 0 ], 'this afternoon' => [ 13, 0 ],
+		'this evening' => [ 18, 0 ], 'tonight' => [ 20, 0 ],
+		'last night' => [ 22, 0 ],
+	);
+	foreach my $phrase ( sort { length($b) <=> length($a) } keys %part ) {
+		next unless index($t, $phrase) >= 0;
+		my ($hour, $min) = @{ $part{$phrase} };
+		my $at = $at_day->($hour, $min, 0, $phrase eq 'last night' ? -1 : 0);
+		next unless defined $at;
+		$at = $now if $phrase ne 'last night' && $at > $now;
+		return { at => $at, text => $phrase };
+	}
+	if ($t =~ /\byesterday\b/) {
+		my $at = $at_day->($n[2], $n[1], 0, -1);
+		return { at => $at, text => 'yesterday' } if defined $at;
+	}
+	if ($t =~ /\btoday\b/) {
+		return { at => $now, text => 'today' };
+	}
+
+	# A weekday named after since/on/from/last: the most recent one, at nine in
+	# the morning, because the words name a day rather than an hour.
+	my %dow = (sunday => 0, monday => 1, tuesday => 2, wednesday => 3,
+		thursday => 4, friday => 5, saturday => 6);
+	if ($t =~ /\b(?:since|on|from|last|this)\s+(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/) {
+		my $word = $1;
+		my $back = ($n[6] - $dow{$word}) % 7;
+		$back += 7 if $back < 0;
+		$back = 7 if $back == 0 && $t =~ /\blast\s+\Q$word\E\b/;
+		my $e = eval { POSIX::mktime(0, 0, 9, $n[3] - $back, $n[4], $n[5]) };
+		if (defined $e) {
+			my $at = $e * 1000;
+			$at = $now if $at > $now;
+			return { at => $at, text => $word };
+		}
+	}
+
+	# A span: "3 days ago", "for twenty minutes", "over the last two weeks".
+	my $count = qr/(?:\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|a few|a couple of|a couple|couple of)/;
+	my $units = qr/(seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?)/;
+	my ($span_count, $span_unit, $span_text);
+	if ($t =~ /\b(?:for|since|over\s+the\s+(?:last|past)|in\s+the\s+(?:last|past))\s+(?:the\s+)?(?:last|past)?\s*($count)\s+($units)\b/) {
+		($span_count, $span_unit, $span_text) = ($1, $2, $&);
+	}
+	elsif ($t =~ /\b($count)\s+($units)\s+(?:ago|before)\b/) {
+		($span_count, $span_unit, $span_text) = ($1, $2, $&);
+	}
+	if (defined $span_count) {
+		my $ms = &_health_span_ms($span_count, $span_unit);
+		return { at => $now - $ms, text => $span_text } if defined $ms && $ms > 0;
+	}
+
+	# The vague bucket words, anchored at the start of the bucket. These are the
+	# same words the coarse onset reader knows, so a "few weeks" story still
+	# lands weeks back rather than at the moment it was typed.
+	my %bucket = (
+		'a couple of days' => 2, 'a couple days' => 2, 'couple of days' => 2,
+		'a few days' => 3, 'few days' => 3, 'days' => 3,
+		'a few weeks' => 21, 'few weeks' => 21, 'weeks' => 14,
+		'last month' => 30, 'months' => 90,
+		'years' => 730, 'a long time' => 365, 'ages' => 365,
+	);
+	foreach my $phrase ( sort { length($b) <=> length($a) } keys %bucket ) {
+		next unless $t =~ /\b\Q$phrase\E\b/;
+		my $ms = $bucket{$phrase} * 24 * 60 * 60 * 1000;
+		return { at => $now - $ms, text => $phrase };
+	}
+	return undef;
+}
+
+# A number word and a unit as milliseconds, capped at five years so a stray
+# "for a hundred years" cannot file the row in another century.
+sub _health_span_ms {
+	my ($count, $unit) = @_;
+	$count = lc(defined $count ? "$count" : '');
+	$unit = lc(defined $unit ? "$unit" : '');
+	my %word = (
+		a => 1, an => 1, one => 1, two => 2, three => 3, four => 4, five => 5,
+		six => 6, seven => 7, eight => 8, nine => 9, ten => 10, eleven => 11,
+		twelve => 12, fifteen => 15, twenty => 20, thirty => 30,
+		'a few' => 3, 'a couple of' => 2, 'a couple' => 2, 'couple of' => 2,
+	);
+	my $n = $count =~ /^\d+$/ ? $count + 0 : ($word{$count} // 0);
+	return undef unless $n > 0;
+	my $unit_ms = $unit =~ /^sec/ ? 1000
+		: $unit =~ /^min/ ? 60 * 1000
+		: $unit =~ /^h/ ? 60 * 60 * 1000
+		: $unit =~ /^d/ ? 24 * 60 * 60 * 1000
+		: $unit =~ /^w/ ? 7 * 24 * 60 * 60 * 1000
+		: $unit =~ /^mo/ ? 30 * 24 * 60 * 60 * 1000
+		: $unit =~ /^y/ ? 365 * 24 * 60 * 60 * 1000
+		: 0;
+	return undef unless $unit_ms;
+	my $ms = $n * $unit_ms;
+	my $max = 5 * 365 * 24 * 60 * 60 * 1000;
+	$ms = $max if $ms > $max;
+	return $ms;
+}
+
+# The length the words give a symptom ("for 20 minutes", "lasted about two
+# hours"). Only the shapes with an explicit length word count; a bare "20" is
+# not a length. Returns { ms => milliseconds, text => the words } or undef.
+sub health_symptom_duration {
+	my ($text) = @_;
+	my $t = lc(defined $text ? "$text" : '');
+	$t =~ s/['\x{2019}]//g;
+	$t =~ s/\s+/ /g;
+	my $count = qr/(?:\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|a few|a couple of|a couple|couple of)/;
+	my $units = qr/(seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?)/;
+	return undef unless $t =~ /\b(?:for|lasting|lasted|duration\s+of)\s+(?:about\s+|around\s+|roughly\s+)?(?:the\s+)?(?:last|past)?\s*($count)\s+($units)\b/;
+	my ($n, $unit, $words) = ($1, $2, $&);
+	my $ms = &_health_span_ms($n, $unit);
+	return undef unless defined $ms && $ms > 0;
+	return { ms => $ms, text => $words };
 }
 
 # The evidence/pattern/onset/trend/care words a window or a model may use. The

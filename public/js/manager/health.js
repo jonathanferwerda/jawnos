@@ -148,6 +148,7 @@ function healthNewState() {
 		healthFeelTurns: [],
 		healthFeelTurn: 0,
 		healthFeelAsked: {},
+		healthFeelHidden: false,
 		healthAnimTimer: null,
 		healthAnimPlaying: false,
 		healthAnimPlayhead: null,
@@ -1919,6 +1920,8 @@ function healthDrawFigure(win) {
 	var view = (st.healthView === 'back') ? 'back' : 'front';
 	var glow = (typeof st.healthGlowProvider === 'function') ? st.healthGlowProvider(w) : healthExperiences;
 	var region = st.healthZoom ? healthDetailRegions[st.healthZoom] : null;
+	st.healthOffView = 0;
+	st.healthOffViewSide = '';
 	if (region && region.art) {
 		// A close-up: the same part, larger, with its finer parts. Glows and
 		// appointment rings land on the finer part when they name one, and on
@@ -1967,6 +1970,17 @@ function healthDrawFigure(win) {
 				+ '" cx="' + a.cx + '" cy="' + a.cy + '" r="' + r + '" fill="' + k.color
 				+ '" filter="url(#health_blur)"></circle>');
 		});
+		// Some zones are drawn on one side only. Count the glows the other side
+		// would show, so the hint can say why this figure is quiet.
+		var offView = 0;
+		var offSide = st.healthView === 'back' ? 'front' : 'back';
+		var otherAnchors = healthZoneAnchors(g, offSide);
+		$.each(glow, function(i, e) {
+			if (!e || !e.zone || anchors[e.zone] || !healthKind[e.kind]) { return; }
+			if (otherAnchors[e.zone]) { offView++; }
+		});
+		st.healthOffView = offView;
+		st.healthOffViewSide = offSide;
 		// Appointments sit on the body as a dashed ring; several on one zone show a
 		// count. They are a record, not a current feeling, so they do not animate.
 		var markerZones = {};
@@ -1983,6 +1997,7 @@ function healthDrawFigure(win) {
 		});
 	}
 	healthSceneApply(w);
+	healthZoneHintRestore(w);
 }
 
 // The body's weather: the newest feeling (or body-map entry) picks one of the
@@ -2386,8 +2401,23 @@ function healthRenderFeelThread(win) {
 	var st = healthState(w) || healthScratchState();
 	var turns = $.isArray(st.healthFeelTurns) ? st.healthFeelTurns : [];
 	// The check-in belongs to Now. A follow-up the person asked elsewhere still
-	// shows, because the prompt is always above them.
-	if (st.healthPill !== 'now' && !turns.length) {
+	// shows, because the input now sits below the thread.
+	var onNow = st.healthPill === 'now';
+	var q = (onNow || turns.length) ? healthCheckinCurrent(st) : null;
+	var tools = healthSelect(w, '#health_feel_tools');
+	var has = turns.length > 0 || !!q;
+	if (tools.length) {
+		if (has) { tools.removeAttr('hidden'); } else { tools.attr('hidden', 'hidden'); }
+	}
+	var toggle = healthSelect(w, '#health_feel_hide');
+	if (toggle.length) {
+		toggle.text(st.healthFeelHidden ? healthT('Show conversation') : healthT('Hide conversation'));
+	}
+	if (!onNow && !turns.length) {
+		box.attr('hidden', 'hidden').empty();
+		return;
+	}
+	if (st.healthFeelHidden) {
 		box.attr('hidden', 'hidden').empty();
 		return;
 	}
@@ -2397,7 +2427,6 @@ function healthRenderFeelThread(win) {
 		html += '<div class="health_feel_turn' + (t.role === 'person' ? ' health_feel_person' : '') + '">'
 			+ healthEsc(t.text || '') + '</div>';
 	}
-	var q = healthCheckinCurrent(st);
 	if (q) {
 		html += '<div class="health_feel_turn">' + healthEsc(q.question || '') + '</div>';
 		html += '<div class="health_feel_answers">';
@@ -2477,6 +2506,37 @@ function healthSyncViewChips(win) {
 		.filter('[data-view="' + st.healthView + '"]').addClass('health_chip_on');
 }
 
+// A few torso and face zones are drawn on one side only: the belly is on the
+// front, the back muscles on the back. When a newly recorded feeling lands on
+// the other side, follow it, so the body shows the spot instead of a figure
+// with nothing lit.
+function healthZoneViewSide(zone) {
+	zone = String(zone || '');
+	if (zone === 'upper_back' || zone === 'lower_back' || zone === 'buttocks') { return 'back'; }
+	if (zone === 'stomach' || zone === 'abdomen' || zone === 'face' || zone === 'jaw' || zone === 'throat' || zone === 'chest') { return 'front'; }
+	return '';
+}
+
+function healthEnsureViewForZone(win, zone) {
+	var w = healthWind(win);
+	if (!w.length) { return false; }
+	var st = healthState(w) || healthScratchState();
+	var side = healthZoneViewSide(zone);
+	if (!side || st.healthView === side) { return false; }
+	st.healthView = side;
+	healthRememberChoice('jawnos_health_view', side);
+	healthSyncViewChips(w);
+	if (st.healthZoom) {
+		var region = healthDetailRegions[st.healthZoom];
+		if (!region || !healthDetailPartFor(region, side, zone, '')) { st.healthZoom = ''; }
+		else { st.healthZoom = healthZoomRegionForView(st.healthZoom, side); }
+		healthZoomSync(w);
+	}
+	healthDrawFigure(w);
+	healthRenderNow(w);
+	return true;
+}
+
 // The two torso halves are separate close-ups; the Front/Back chips switch
 // between them, while every other part is one drawing whose surface changes.
 function healthZoomRegionForView(regionId, view) {
@@ -2512,6 +2572,10 @@ function healthZoneHintRestore(win) {
 	if (!hint.length) { return; }
 	if (st.healthZoom && healthDetailRegions[st.healthZoom]) {
 		hint.text(healthT(healthDetailRegions[st.healthZoom].label));
+	} else if (st.healthOffView > 0) {
+		hint.text(healthT(st.healthOffViewSide === 'back'
+			? 'Feelings on the back - press Back'
+			: 'Feelings on the front - press Front'));
 	} else {
 		hint.text(healthT('Pick a part to zoom in'));
 	}
@@ -2900,21 +2964,64 @@ $(document).on('click', '#health_feel_save', function() {
 			st.healthFeelContext = r.context || st.healthFeelContext || text;
 			st.healthFeelTurns.push({ role: 'person', text: text });
 			st.healthFeelTurns.push({ role: 'assistant', text: r.ask });
+			st.healthFeelHidden = false;
 			note.text(r.ask);
 			healthRenderFeelThread(win);
 			box.val('').focus();
-			if (r.ok) { healthFetch(win); }
+			if (r.ok) { healthFeelFollowZones(win, r); healthFetch(win); }
 			return;
 		}
 		if (r && r.ok) {
 			st.healthFeelContext = '';
 			st.healthFeelTurns.push({ role: 'person', text: text });
+			st.healthFeelHidden = false;
 			note.text('');
 			box.val('');
 			healthRenderFeelThread(win);
+			healthFeelFollowZones(win, r);
 			healthFetch(win);
 		}
 	}, win);
+});
+
+// A new feeling may land on a zone the current side of the body does not draw
+// (the belly is on the front, the back muscles on the back). Follow it, so the
+// body shows the spot rather than a quiet figure.
+function healthFeelFollowZones(win, r) {
+	if (!r || !r.ok) { return; }
+	var zones = [];
+	if (r.appointment && r.appointment.zone) { zones.push(r.appointment.zone); }
+	if ($.isArray(r.feelings)) {
+		for (var i = 0; i < r.feelings.length; i++) {
+			var z = r.feelings[i] && r.feelings[i].zone;
+			if (z) { zones.push(z); }
+		}
+	}
+	for (var j = 0; j < zones.length; j++) {
+		if (healthEnsureViewForZone(win, zones[j])) { break; }
+	}
+}
+
+// Hide keeps the thread; Clear empties it and its context, so the next topic
+// starts clean. Both are window state, never a record.
+$(document).on('click', '#health_feel_hide', function() {
+	var win = healthWindowFor(this);
+	var st = healthState(win) || healthScratchState();
+	st.healthFeelHidden = !st.healthFeelHidden;
+	healthRenderFeelThread(win);
+});
+
+$(document).on('click', '#health_feel_clear', function() {
+	var win = healthWindowFor(this);
+	var st = healthState(win) || healthScratchState();
+	st.healthFeelTurns = [];
+	st.healthFeelContext = '';
+	st.healthFeelAsked = {};
+	st.healthFeelTurn = 0;
+	st.healthFeelHidden = true;
+	healthSelect(win, '#health_feel_text').val('');
+	healthSelect(win, '#health_feel_note').text('');
+	healthRenderFeelThread(win);
 });
 
 // A pill press, a kind press, a span press, a view press and a zone press are

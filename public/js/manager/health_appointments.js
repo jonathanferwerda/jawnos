@@ -75,6 +75,18 @@ function healthAppointmentDate(ts) {
 	return d.toLocaleDateString() + ' ' + d.toLocaleTimeString();
 }
 
+// The length a record carries, as words a person reads (20 min, 1h 30m).
+function healthAppointmentDuration(value) {
+	var ms = parseInt(value, 10);
+	if (!isFinite(ms) || ms <= 0) { return ''; }
+	var mins = Math.round(ms / 60000);
+	if (mins < 1) { return '<1m'; }
+	if (mins < 60) { return mins + 'm'; }
+	var hours = Math.floor(mins / 60);
+	var rest = mins % 60;
+	return rest ? (hours + 'h ' + rest + 'm') : (hours + 'h');
+}
+
 function healthAppointmentsTruncate(text, max) {
 	text = (text === undefined || text === null) ? '' : String(text);
 	if (text.length <= max) { return text; }
@@ -103,6 +115,8 @@ function healthRenderAppointments(win) {
 			if (st.healthAssignUuid && st.healthAssignUuid === row.uuid) { line.addClass('health_row_on'); }
 			var when = healthAppointmentDate(row.timestamp);
 			if (when) { line.append($('<span class="health_time"></span>').text(when)); }
+			var length = healthAppointmentDuration(row.duration);
+			if (length) { line.append($('<span class="health_time"></span>').text(length)); }
 			line.append($('<span class="health_label"></span>').text(row.title || row.app || ''));
 			if (row.private) {
 				line.append($('<span class="health_zone_tag"></span>').text(healthT('Private')));

@@ -437,6 +437,14 @@ like($template, qr/id="health_symptom_picker"/, 'the stage carries the symptom p
 like($template, qr/id="health_zone_symptoms"/, 'the page embeds the zone symptom shelf');
 like($template, qr/id="health_checkin"/, 'the page embeds the check-in questions');
 like($template, qr/id="health_feel_thread"/, 'the prompt has a conversation area');
+my $thread_at = index($template, 'id="health_feel_thread"');
+my $input_at = index($template, 'id="health_feel_text"');
+ok($thread_at >= 0 && $input_at > $thread_at, 'the input sits under the conversation');
+like($template, qr/id="health_feel_hide"/, 'the conversation can fold');
+like($template, qr/id="health_feel_clear"/, 'and clear to a new topic');
+like($js_source, qr/function healthEnsureViewForZone/, 'a new symptom turns the body to its side');
+like($js_source, qr/function healthFeelFollowZones/, 'the recorded zone is followed after a write');
+like($appointments_js, qr/function healthAppointmentDuration/, 'the appointment list shows a stated length');
 like($js_source, qr/function healthSymptomCandidates/, 'the client merges part and zone descriptors');
 like($js_source, qr/data-symptom="/, 'a descriptor row carries its own attribute');
 like($js_source, qr/st\.healthPill !== 'designate' && st\.healthPill !== 'now'/,
