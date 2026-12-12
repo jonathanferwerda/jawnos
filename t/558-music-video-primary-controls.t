@@ -112,6 +112,12 @@ like($js, qr/function musicOverlayCaptureWanted\(\)[\s\S]*?Keep it on the elemen
 like($js, qr/function musicStreamStart[\s\S]{0,1400}?musicVideoGraphAttach/,
 	'a remote output joins the overlay to the graph');
 like($js, qr/createMediaElementSource\(o\)/, 'the overlay is captured as its own source');
+like($js, qr/function musicVideoGraphAttach\(\)[\s\S]*?musicStreamHealthPing\(\)/,
+	'capturing the overlay re-pings the stream health (its pre-capture level stays on the Pulse stream)');
+like($js, qr/musicVisual\.el = el;[\s\S]{0,600}?musicStreamHealthPing\(\)/,
+	'capturing the element re-pings the stream health too');
+like($js, qr/musicVisual\.overlaySource\)\s*\|\|/,
+	'a captured overlay counts as graph-carried for the stream-health level');
 like($js, qr/overlaySource\.connect\(g\.compressor\)/, 'the overlay joins the shared chain');
 like($js, qr/function musicVideoGraphDetach\(\)/, 'the overlay source has a release helper');
 like($js, qr/musicVisual\.overlaySource && musicVisual\.overlayEl === primaryEl/,

@@ -543,6 +543,7 @@ function musicStreamHealthPing() {
 		// itself; otherwise WebKit has mapped the slider onto the stream and
 		// raising it here would play louder than the slider says.
 		var full = (musicVisual && tree && tree.sound && musicVisual.el === tree.sound)
+			|| (musicVisual && musicVisual.overlaySource)
 			|| (musicSystemWired && musicLocalVolume() > 0);
 		$.ajax({
 			url: '/manager/music/stream_health?full=' + (full ? '1' : '0'),
@@ -17188,6 +17189,10 @@ function musicAudioGraph() {
 		musicNormalizeParams();
 		musicBaselineApply();
 		musicVolumeApply();
+		// The element carried the slider level onto its Pulse stream before
+		// this capture; now the graph carries it, so the stream belongs back
+		// at full scale (the health ping, debounced) or the two multiply.
+		try { musicStreamHealthPing(); } catch (e) {}
 		if (musicStreamTap.node && musicVisual.remoteTapNode !== musicStreamTap.node) {
 			musicVisual.remoteTapNode = musicStreamTap.node;
 			musicVisual.remoteGain.connect(musicStreamTap.node);
@@ -17234,6 +17239,12 @@ function musicVideoGraphAttach() {
 	// Captured: the element is a pass-through and the graph carries the level.
 	try { o.muted = false; o.volume = 1; } catch (e) {}
 	try { musicVolumeApply(); } catch (e) {}
+	// Before the capture the overlay carried the slider level itself, and
+	// Chromium leaves that level on the Pulse stream (a captured element's
+	// volume=1 does not re-push it), so the graph level would multiply the
+	// stream's and the sound dips a moment after the anchor. Re-ping the
+	// stream health now that the graph carries the level.
+	try { musicStreamHealthPing(); } catch (e) {}
 }
 
 // Guards the attach against re-entering through musicAudioGraph's own
