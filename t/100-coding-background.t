@@ -345,25 +345,35 @@ like($domain, qr/coding-queue\.db/, 'the queue has a file the master reload does
 	like($view, qr/started\s*=>/, 'and the run clock');
 	like($view, qr/model_ms\s*=>/, 'and the model time behind tok/s');
 	like($view, qr/coding_conversation_cost\(\$view->\{'conversation'\}\)/, 'and the thread\'s lifetime spend');
+	like($view, qr/coding_tokens_cost/, 'and the run\'s own spend priced the same way');
+	like($view, qr/\{'run_cost_text'\}/, 'the run cost text rides the snapshot');
 	like(sub_body($domain, 'coding_run_spend'), qr/from ai_spend where run = \?/,
 		'a run\'s tokens come from the ledger, so a subagent\'s spend is included');
 	my $thread = sub_body($domain, 'coding_conversation_spend');
 	like($thread, qr/from ai_spend s join agent_run r on r\.id = s\.run/,
 		'the conversation total joins each run to its durable name');
 	like($thread, qr/coding_conversation_epoch/, 'and stops at the moment the thread was last emptied');
-	like(sub_body($domain, 'coding_conversation_cost'), qr/ai_token_price\('1w'\)/,
-		'the thread is priced at the house\'s inferred per-thousand rate');
+	like(sub_body($domain, 'coding_tokens_cost'), qr/ai_token_price\('1w'\)/,
+		'the run and the thread are priced at the house\'s inferred per-thousand rate');
+	like(sub_body($domain, 'coding_conversation_cost'), qr/coding_tokens_cost/,
+		'and the thread uses the same price as the run');
 	like(sub_body($domain, 'coding_run_push'), qr/coding_tokens_out/,
 		'the live frame carries the same counts, so a push-driven run keeps the line current');
 	like(sub_body($domain, 'coding_run_push'), qr/coding_cost_text/,
 		'and the conversation cost');
+	like(sub_body($domain, 'coding_run_push'), qr/coding_run_cost_text/,
+		'and the run cost beside it');
 }
 like(source('templates/apps/coding_chat.html.ep'), qr/class="coding_chat_stats"/,
 	'the floating panel has the run stats line above its composer');
 like(source('templates/apps/coding_chat.html.ep'), qr/class="coding_chat_stats_cost"/,
 	'and the conversation cost beside the tokens');
+like(source('templates/apps/coding_chat.html.ep'), qr/class="coding_chat_stats_run_cost"/,
+	'and the run cost beside the total');
 like(source('templates/apps/ide_agent.html.ep'), qr/class="coding_chat_stats_cost"/,
 	'the IDE panel carries it too');
+like(source('templates/apps/ide_agent.html.ep'), qr/class="coding_chat_stats_run_cost"/,
+	'and the run cost');
 like(source('public/js/manager/coding/01_fixes.js'), qr/\.coding_chat_stats.*show \? 'none'/s,
 	'and the fixes view hides it along with the composer');
 

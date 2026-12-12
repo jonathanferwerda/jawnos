@@ -384,10 +384,16 @@ function codingChatStatsPaint(panel) {
 		.attr('title', modelMs > 0 ? codingT('Output tokens against model time') : codingT('Output tokens against elapsed time'));
 	var cost = String(panel.data('coding_cost_text') || '');
 	bar.find('.coding_chat_stats_cost')
-		.text(cost || '—')
+		.text(cost ? codingT('Total {0}', cost) : codingT('Total —'))
 		.attr('title', cost
 			? codingT('Estimated cost of the whole conversation: {0}', cost)
 			: codingT('Cost is estimated from the provider balance; this conversation has no priced spend yet.'));
+	var runCost = String(panel.data('coding_run_cost_text') || '');
+	bar.find('.coding_chat_stats_run_cost')
+		.text(runCost ? codingT('Run {0}', runCost) : codingT('Run —'))
+		.attr('title', runCost
+			? codingT('Estimated cost of this run: {0}', runCost)
+			: codingT('Cost is estimated from the provider balance; this run has no priced spend yet.'));
 }
 
 // Take the run's own numbers from a snapshot. `started` is the worker's clock,
@@ -412,6 +418,9 @@ function codingChatStatsShow(mount, r) {
 	if (r.cost_text !== undefined) { panel.data('coding_cost_text', r.cost_text ? String(r.cost_text) : ''); }
 	if (r.cost !== undefined) { panel.data('coding_cost', parseFloat(r.cost) || 0); }
 	if (r.cost_currency !== undefined) { panel.data('coding_cost_currency', r.cost_currency || ''); }
+	if (r.run_cost_text !== undefined) { panel.data('coding_run_cost_text', r.run_cost_text ? String(r.run_cost_text) : ''); }
+	if (r.run_cost !== undefined) { panel.data('coding_run_cost', parseFloat(r.run_cost) || 0); }
+	if (r.run_cost_currency !== undefined) { panel.data('coding_run_cost_currency', r.run_cost_currency || ''); }
 	codingChatStatsPaint(panel);
 }
 
@@ -436,6 +445,9 @@ function codingChatStatsReset(mount) {
 		.removeData('coding_cost_text')
 		.removeData('coding_cost')
 		.removeData('coding_cost_currency')
+		.removeData('coding_run_cost_text')
+		.removeData('coding_run_cost')
+		.removeData('coding_run_cost_currency')
 		.data('coding_tokens_in', 0)
 		.data('coding_tokens_out', 0)
 		.data('coding_model_ms', 0);
@@ -1373,6 +1385,9 @@ function codingChatPushApply(mount, run, f) {
 		cost: parseFloat(f.coding_cost) || 0,
 		cost_currency: f.coding_cost_currency || '',
 		cost_text: f.coding_cost_text || '',
+		run_cost: parseFloat(f.coding_run_cost) || 0,
+		run_cost_currency: f.coding_run_cost_currency || '',
+		run_cost_text: f.coding_run_cost_text || '',
 		started: parseInt(f.coding_started, 10) || 0,
 		finished: parseInt(f.coding_finished, 10) || 0,
 		model_ms: parseInt(f.coding_model_ms, 10) || 0,

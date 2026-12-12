@@ -560,6 +560,7 @@ sub coding_run_current {
 		calls => 0, tokens_in => 0, tokens_out => 0, started => 0, model_ms => 0,
 		conversation_calls => 0, conversation_tokens_in => 0, conversation_tokens_out => 0,
 		cost => 0, cost_currency => '', cost_text => '',
+		run_cost => 0, run_cost_currency => '', run_cost_text => '',
 		worker => &coding_worker_alive(),
 	} unless defined $id && $id =~ /^[0-9]+$/;
 	return &coding_run_view($id);
@@ -664,23 +665,13 @@ sub coding_conversation_spend {
 	return $spend;
 }
 
-# The thread's spend priced at the house's inferred rate. `per_k` is what the
-# balance readings say a thousand tokens cost (ai_token_price); the text is
-# ready for the stats line, so the browser does not need the currency picker or
-# a second money format. An unpriced conversation keeps an empty text and the
-# display says it does not know.
-sub coding_conversation_cost {
-	my ($conversation) = @_;
-	my $spend = &coding_conversation_spend($conversation);
-	my $tokens = ($spend->{'tokens_in'} || 0) + ($spend->{'tokens_out'} || 0);
-	my $cost = {
-		conversation_calls      => $spend->{'calls'} || 0,
-		conversation_tokens_in  => $spend->{'tokens_in'} || 0,
-		conversation_tokens_out => $spend->{'tokens_out'} || 0,
-		cost         => 0,
-		cost_currency => '',
-		cost_text     => '',
-	};
+# Turn a token count into the house's money estimate. Both the live run and the
+# whole thread are priced through this, so the two figures read at the same rate.
+# An unpriced ledger keeps an empty text and the display says it does not know.
+sub coding_tokens_cost {
+	my ($tokens) = @_;
+	$tokens = (defined $tokens && $tokens =~ /^[0-9]+$/) ? $tokens + 0 : 0;
+	my $cost = { cost => 0, cost_currency => '', cost_text => '' };
 	return $cost unless $tokens > 0;
 	my $per_k = eval { &subs::ai_token_price('1w') };
 	return $cost unless defined $per_k && $per_k > 0;
@@ -691,6 +682,22 @@ sub coding_conversation_cost {
 	$cost->{'cost_text'} = &subs::currency_money($money) . ' ' . $currency;
 	$cost->{'price_per_k'} = $per_k;
 	return $cost;
+}
+
+# The thread's spend priced at the house's inferred rate. `per_k` is what the
+# balance readings say a thousand tokens cost (ai_token_price); the text is
+# ready for the stats line, so the browser does not need the currency picker or
+# a second money format.
+sub coding_conversation_cost {
+	my ($conversation) = @_;
+	my $spend = &coding_conversation_spend($conversation);
+	my $tokens = ($spend->{'tokens_in'} || 0) + ($spend->{'tokens_out'} || 0);
+	return {
+		conversation_calls      => $spend->{'calls'} || 0,
+		conversation_tokens_in  => $spend->{'tokens_in'} || 0,
+		conversation_tokens_out => $spend->{'tokens_out'} || 0,
+		%{ &coding_tokens_cost($tokens) },
+	};
 }
 
 sub coding_run_calls {
@@ -729,9 +736,13 @@ sub coding_run_view {
 		cancel       => ($state->{'cancel'} // 0) ? 1 : 0,
 		worker       => &coding_worker_alive(),
 	};
-	# The thread's lifetime spend, priced from the balance readings, sits beside
-	# the run's own token counts: the line says what this conversation has cost,
-	# not only what the current run has spent so far.
+	# The run's own spend and the thread's lifetime spend, both priced from the
+	# balance readings, sit beside the token counts: the line says what this run
+	# has cost so far and what the whole conversation has cost.
+	my $run_cost = &coding_tokens_cost(($spend->{'tokens_in'} || 0) + ($spend->{'tokens_out'} || 0));
+	$view->{'run_cost'} = $run_cost->{'cost'};
+	$view->{'run_cost_currency'} = $run_cost->{'cost_currency'};
+	$view->{'run_cost_text'} = $run_cost->{'cost_text'};
 	my $cost = &coding_conversation_cost($view->{'conversation'});
 	$view->{$_} = $cost->{$_} for keys %{$cost};
 	# A run whose job row vanished (the master wipes ~/.president/minion.db on
@@ -2228,6 +2239,7 @@ sub coding_run_push {
 	my $spend = &coding_run_spend($id, 2000);
 	$conversation = defined $conversation && length $conversation
 		? "$conversation" : ($state->{'conversation'} // '');
+	my $run_cost = &coding_tokens_cost(($spend->{'tokens_in'} || 0) + ($spend->{'tokens_out'} || 0));
 	my $cost = &coding_conversation_cost($conversation);
 	my $frame = {
 		coding_run          => $id + 0,
@@ -2240,6 +2252,9 @@ sub coding_run_push {
 		coding_calls        => $spend->{'calls'},
 		coding_tokens_in    => $spend->{'tokens_in'},
 		coding_tokens_out   => $spend->{'tokens_out'},
+		coding_run_cost     => $run_cost->{'cost'} || 0,
+		coding_run_cost_currency => ($run_cost->{'cost_currency'} // ''),
+		coding_run_cost_text => ($run_cost->{'cost_text'} // ''),
 		coding_cost         => $cost->{'cost'} || 0,
 		coding_cost_currency => ($cost->{'cost_currency'} // ''),
 		coding_cost_text    => ($cost->{'cost_text'} // ''),

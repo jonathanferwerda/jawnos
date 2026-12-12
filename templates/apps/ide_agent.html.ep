@@ -312,7 +312,8 @@
 				<span class="coding_chat_stats_in" hint="Tokens up: what the run sent to the model">↑ 0</span>
 				<span class="coding_chat_stats_out" hint="Tokens down: what the model wrote">↓ 0</span>
 				<span class="coding_chat_stats_rate" hint="Tokens the model writes per second">0 tok/s</span>
-				<span class="coding_chat_stats_cost" hint="Estimated cost of the whole conversation">—</span>
+				<span class="coding_chat_stats_run_cost" hint="Estimated cost of this run">Run —</span>
+				<span class="coding_chat_stats_cost" hint="Estimated cost of the whole conversation">Total —</span>
 			</div>
 			<div class="coding_chat_composer" style="display:flex;gap:6px;align-items:flex-end;padding:6px;border-top:1px solid var(--line);">
 				<textarea class="coding_chat_input ide_agent_input" rows="2" placeholder="Tell the coding agent what to change…"

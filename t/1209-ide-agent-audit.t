@@ -183,6 +183,7 @@ like($panels, qr/coding_chat_subagent_why_toggle/, 'each child\'s reasoning is f
 	ok(exists $frames[0]{'coding_tokens_out'}, 'and down');
 	ok(exists $frames[0]{'coding_started'}, 'and the run clock');
 	ok(exists $frames[0]{'coding_cost_text'}, 'and the conversation cost');
+	ok(exists $frames[0]{'coding_run_cost_text'}, 'and the run cost beside it');
 	push @{ $state->{'steps'} }, { action => { action => 'done' }, observation => 'b' };
 	$state->{'seq'} = 8;
 	&subs::coding_run_push(99001, 'pushconv', $state);
@@ -205,9 +206,11 @@ like($panels, qr/coding_chat_subagent_why_toggle/, 'each child\'s reasoning is f
 	like(sub_body($coding, 'coding_run_view'), qr/tokens_out\s*=>/, 'and down');
 	like(sub_body($coding, 'coding_run_view'), qr/model_ms\s*=>/, 'and the model time behind tok/s');
 	like(sub_body($coding, 'coding_run_view'), qr/coding_conversation_cost/, 'and the thread\'s estimated cost');
+	like(sub_body($coding, 'coding_run_view'), qr/coding_tokens_cost/, 'and the run\'s estimated cost');
 	like(sub_body($coding, 'coding_run_spend'), qr/from ai_spend where run = \?/,
 		'the token counts include a subagent\'s metered calls');
 	like(sub_body($coding, 'coding_run_push'), qr/coding_cost_text/, 'the push carries the conversation cost too');
+	like(sub_body($coding, 'coding_run_push'), qr/coding_run_cost_text/, 'and the run cost');
 	like(sub_body($coding, 'coding_run_state_save'), qr/\$state->\{'seq'\}/, 'the save advances it');
 	like(sub_body($coding, 'coding_run_push'), qr/coding_step_start/, 'the push names the step index');
 	like(sub_body($coding, 'coding_run_push'), qr/coding_seq/, 'and the sequence');
