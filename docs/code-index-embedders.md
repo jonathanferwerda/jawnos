@@ -35,8 +35,12 @@ model, builds an index, and scores a gold set.
   tradeoff is token cost: a default 10,000 reads every matched function in full,
   paid once per vague first ask (`coding_semantic_prompt`), not per turn. The
   embedding cap is unrelated and stays 1,600.
-- **Query:** hybrid — 0.75 × cosine + 0.25 × lexical over the chunk's words,
-  path and symbol — then at most four chunks per path.
+- **Query:** hybrid over three signals. When the SQLite build has FTS5, the
+  chunk's `path`, `name` and `words` are mirrored into `chunk_fts`; the query
+  runs a quoted, OR-joined match and uses **0.6 × cosine + 0.2 × lexical +
+  0.2 × BM25** (BM25 normalised 0..1 across the candidates). Without FTS5, or
+  when no term survives, it keeps the earlier **0.75 × cosine + 0.25 ×
+  lexical**. Either way it keeps at most four chunks per path.
 - **Gold set:** short natural-language phrases **and** long imperative task
   prose of the shape the production prompt sends; one expected symbol each.
   Short and long are scored separately.

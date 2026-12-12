@@ -348,10 +348,13 @@ embedder would not have touched those. The leverage is turns and patches:
   compile) after a patch and refuse a broken file. The 2M-token runs were patch
   collisions and a damaged JS file; stopping after the first bad patch is the
   largest available saving.
-- **Hybrid FTS5/BM25 + vector.** Index `path`, `name` and `words` in FTS5 and
-  combine BM25 with cosine, so the top 2 are precise and the block carries two
-  functions instead of four. The FTS5 pattern already exists in `AgentTools.pm`
-  (`jawncode_index_fts`).
+- **Hybrid FTS5/BM25 + vector (built 2026-12-12).** `path`, `name` and `words`
+  are mirrored into an FTS5 `chunk_fts` table in the build transaction; the
+  query combines **0.6·cosine + 0.2·lexical + 0.2·BM25** (BM25 normalised
+  0..1 across the candidates) and keeps **0.75/0.25 cosine + lexical** as the
+  fallback when FTS5 is absent or no term survives. Next lever: the sharper top
+  2 lets the block carry two functions instead of four. The FTS5 pattern is the
+  one in `AgentTools.pm` (`jawncode_index_fts`).
 - **Call/reference graph.** From the top hit, include callers/callees and the
   state it writes (the menu case still grepped for
   `thejawnCompanionManualSpot`), so the edit site's dependencies arrive with it.
@@ -587,3 +590,14 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   the context-bundle, post-patch syntax-gate, FTS5/BM25, call-graph and repo-map
   ideas, with the bundle and syntax gate first; the next A/B scores calls and
   patches, not greps. Phase 6 stays `[ ]`.
+
+- 2026-12-12 — Phase 6 FTS5/BM25 hybrid (worktree `agent/code-index-fts`).
+  `CodeIndex.pm` now builds an FTS5 `chunk_fts` mirror over `(id, path, name,
+  words)` inside the build transaction and scores a query **0.6·cosine +
+  0.2·lexical + 0.2·BM25** (BM25 normalised 0..1 across candidates), falling
+  back to 0.75/0.25 when FTS5 is absent or the match string is empty. A missing
+  mirror on an index that has rows makes `code_index_due` fire, so the next
+  tick fills it from the reused vectors (`embedded=0`); a build on an engine
+  without FTS5 records `fts=0` and is not retriggered. `t/1229` covers the
+  mirror, the exact-name rank, the fallback after a drop, and the due check.
+  Phase 6 stays `[ ]`.

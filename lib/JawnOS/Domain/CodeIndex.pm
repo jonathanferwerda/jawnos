@@ -343,8 +343,27 @@ sub _code_index_db {
 		unless (grep { ($_->{'name'} // '') eq 'words' } @$cols) {
 			$dbh->do('alter table chunk add column words text');
 		}
+		# The FTS5 mirror of the chunk text, for BM25 in the hybrid query. An
+		# SQLite without FTS5 fails the create and is left without a mirror: the
+		# query keeps its cosine+lexical score and the build records fts=0, so
+		# nothing downstream treats the absence as an error.
+		eval {
+			$dbh->do("create virtual table if not exists chunk_fts using fts5(id, path, name, words, tokenize='unicode61')");
+			1;
+		};
 	}
 	return $dbh;
+}
+
+# Whether the FTS5 mirror exists, asked of an open handle. Read-only, so a
+# missing table (an SQLite without FTS5, or an index built before the mirror)
+# is a false, never an error.
+sub _code_index_fts_present {
+	my ($dbh) = @_;
+	return 0 unless $dbh;
+	my $row = $dbh->selectrow_array(
+		"select 1 from sqlite_master where type = 'table' and name = 'chunk_fts'");
+	return $row ? 1 : 0;
 }
 
 # Build or refresh the index. An unchanged chunk (same id and text hash) keeps
@@ -429,17 +448,37 @@ sub code_index_build {
 	$dbh->do('delete from chunk');
 	my $ins = $dbh->prepare('insert or replace into chunk (id, path, name, kind, start, "end", words, text_hash, dim, vector) values (?,?,?,?,?,?,?,?,?,?)');
 	my $n = 0;
+	my @written;
 	foreach my $c ( @$chunks ) {
 		my $vec = $c->{'vector'};
 		next unless defined $vec && length $vec;
 		$ins->execute($c->{'id'}, $c->{'path'}, $c->{'name'}, $c->{'kind'}, $c->{'start'}, $c->{'end'}, $c->{'words'}, $c->{'hash'}, $c->{'dim'} // 0, $vec);
+		push @written, $c;
 		$n++;
+	}
+	$ins->finish;
+	# The FTS5 mirror, cleared and repopulated from the rows just written. An
+	# engine without FTS5 (no table, or the mirror missing for any reason) skips
+	# it and records fts=0; the build never fails for the mirror.
+	my $fts = 0;
+	if (defined $dbh->do('delete from chunk_fts')) {
+		my $fins = $dbh->prepare('insert into chunk_fts (id, path, name, words) values (?,?,?,?)');
+		if ($fins) {
+			$fts = 1;
+			foreach my $c ( @written ) {
+				unless ($fins->execute($c->{'id'}, $c->{'path'}, $c->{'name'}, $c->{'words'} // '')) {
+					$fts = 0;
+					last;
+				}
+			}
+			$fins->finish;
+		}
 	}
 	my $commit = (defined $opts->{'indexed_commit'} && length $opts->{'indexed_commit'})
 		? $opts->{'indexed_commit'} : &_code_index_git_head($repo);
 	my %meta = (
 		model => $model, count => $n, dim => $dim, repo => $repo,
-		indexed_commit => $commit, built_at => &rightNow(),
+		indexed_commit => $commit, built_at => &rightNow(), fts => $fts,
 	);
 	foreach my $k ( sort keys %meta ) {
 		$dbh->do('insert or replace into meta (k,v) values (?,?)', undef, $k, $meta{$k});
@@ -448,7 +487,7 @@ sub code_index_build {
 	$dbh->disconnect;
 	return { ok => 1, path => $path, model => $model, count => $n,
 		embedded => scalar @need, dim => $dim, seconds => time - $started,
-		indexed_commit => $commit };
+		indexed_commit => $commit, fts => $fts };
 }
 
 # A working tree at $commit for a build. The primary checkout may be on another
@@ -493,6 +532,13 @@ sub code_index_due {
 	my $report = &code_index_report($opts);
 	return 0 unless ref $report eq 'HASH' && $report->{'ok'};
 	return 0 if (($report->{'model'} // '') ne &code_index_model());
+	# A schema upgrade: rows were built before the FTS5 mirror existed, so the
+	# next tick can populate it from the reused vectors (embedded=0). A build on
+	# an engine without FTS5 records fts=0, so its absent mirror is expected and
+	# never retriggers a rebuild.
+	return 1 if ($report->{'chunks'} // 0) > 0
+		&& !$report->{'fts_table'}
+		&& !(defined $report->{'fts'} && $report->{'fts'} eq '0');
 	my $commit = (defined $opts->{'commit'} && length $opts->{'commit'})
 		? $opts->{'commit'} : &code_index_tracked_commit($repo);
 	return (($report->{'indexed_commit'} // '') ne $commit) ? 1 : 0;
@@ -589,6 +635,25 @@ sub _code_index_lexical_score {
 	return $hit / scalar @$terms;
 }
 
+# An FTS5 MATCH string from the query terms: each term quoted, OR-joined. The
+# words splitter already yields lowercase alnum/underscore tokens, so no FTS
+# syntax survives; the guard filters defensively anyway. Empty when no term is
+# left, which makes the query keep its cosine+lexical score.
+sub _code_index_fts_match {
+	my ($terms) = @_;
+	return '' unless ref $terms eq 'ARRAY' && @$terms;
+	my %seen;
+	my @quoted;
+	foreach my $term ( @$terms ) {
+		next unless defined $term && !ref $term;
+		next unless $term =~ /^[A-Za-z0-9_]+$/;
+		next if length $term < 2;
+		next if $seen{$term}++;
+		push @quoted, '"' . $term . '"';
+	}
+	return join(' OR ', @quoted);
+}
+
 sub code_index_query {
 	my ($text, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -612,18 +677,48 @@ sub code_index_query {
 	my $sql = 'select id, path, name, kind, start, "end"' . ($has_words ? ', words' : '')
 		. ', dim, vector from chunk';
 	my $rows = $dbh->selectall_arrayref($sql, { Slice => {} }) || [];
-	$dbh->disconnect;
-	return { ok => 0, error => 'the code index is empty' } unless @$rows;
 	# Embed the substantive prose, not the whole task: a sentence that says
 	# "add a test" or "do not commit" is not a description of the code.
 	my $query_text = &_code_index_query_text($text);
 	my @terms = &_code_index_query_terms($query_text);
+	# BM25 candidates from the FTS5 mirror, when it exists. The raw score is
+	# -bm25 (higher is better); it is normalised to 0..1 below. A missing table
+	# or an empty match keeps the cosine+lexical fallback.
+	my %bm25;
+	my $fts_match = '';
+	if (&_code_index_fts_present($dbh)) {
+		$fts_match = &_code_index_fts_match(\@terms);
+		if (length $fts_match) {
+			my $frows = $dbh->selectall_arrayref(
+				'select id, bm25(chunk_fts) as rank from chunk_fts where chunk_fts match ?',
+				{ Slice => {} }, $fts_match) || [];
+			foreach my $f ( @$frows ) {
+				next unless defined $f->{'id'} && defined $f->{'rank'};
+				my $v = -$f->{'rank'};
+				$bm25{ $f->{'id'} } = $v
+					if !exists $bm25{ $f->{'id'} } || $v > $bm25{ $f->{'id'} };
+			}
+		}
+	}
+	$dbh->disconnect;
+	return { ok => 0, error => 'the code index is empty' } unless @$rows;
 	my $emb = &_semantic_embed([$query_text], $model, { batch => 1, request_timeout => 30, connect_timeout => 8 });
 	return { ok => 0, error => ($emb->{'error'} // 'the embedding call failed') }
 		unless ref $emb eq 'HASH' && $emb->{'ok'};
 	my @query = map { 0 + $_ } @{ $emb->{'embeddings'}[0] || [] };
 	return { ok => 0, error => 'the query embedding is empty' } unless @query;
 	&_semantic_normalize(\@query);
+	# Normalise the BM25 candidates to 0..1. With no spread (one candidate, or
+	# ties) the best scores 1; a row outside the mirror scores 0.
+	my ($bm_min, $bm_max);
+	if (%bm25) {
+		$bm_min = $bm_max = (values %bm25)[0];
+		foreach my $v ( values %bm25 ) {
+			$bm_min = $v if $v < $bm_min;
+			$bm_max = $v if $v > $bm_max;
+		}
+	}
+	my $hybrid = length $fts_match ? 1 : 0;
 	my @scored;
 	foreach my $row ( @$rows ) {
 		my @vec = unpack('f*', $row->{'vector'} // '');
@@ -631,7 +726,19 @@ sub code_index_query {
 		my $dot = 0;
 		$dot += $vec[$_] * $query[$_] for 0 .. $#query;
 		my $lex = &_code_index_lexical_score(\@terms, $row->{'words'}, $row->{'path'}, $row->{'name'});
-		my $score = 0.75 * $dot + 0.25 * $lex;
+		my $score;
+		if ($hybrid) {
+			my $fts_norm = 0;
+			if (defined $bm_max && exists $bm25{ $row->{'id'} }) {
+				$fts_norm = ($bm_max > $bm_min)
+					? ($bm25{ $row->{'id'} } - $bm_min) / ($bm_max - $bm_min)
+					: 1;
+			}
+			$score = 0.6 * $dot + 0.2 * $lex + 0.2 * $fts_norm;
+		}
+		else {
+			$score = 0.75 * $dot + 0.25 * $lex;
+		}
 		next if $score < $min_score;
 		push @scored, {
 			id => $row->{'id'}, path => $row->{'path'}, name => $row->{'name'},
@@ -712,8 +819,9 @@ sub code_index_report {
 	my $meta = $dbh->selectall_arrayref('select k, v from meta', { Slice => {} }) || [];
 	my %m = map { $_->{'k'} => $_->{'v'} } @{$meta};
 	my ($count) = $dbh->selectrow_array('select count(*) from chunk');
+	my $fts_table = &_code_index_fts_present($dbh);
 	$dbh->disconnect;
-	return { ok => 1, path => $path, %m, chunks => ($count + 0) };
+	return { ok => 1, path => $path, %m, chunks => ($count + 0), fts_table => $fts_table };
 }
 
 # A pure cosine, for tests and for a caller that has unpacked vectors.

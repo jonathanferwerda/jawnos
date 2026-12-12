@@ -22,9 +22,9 @@ require JawnOS::Domain::CodeIndex;
 my @subs = qw(
 	code_index_path code_index_model code_index_enabled code_index_prompt_enabled
 	code_index_text_hash _code_index_words _code_index_query_terms _code_index_literal_words
-	_code_index_chunk_words _code_index_query_text _code_index_lexical_score code_index_chunk_file
+	_code_index_chunk_words _code_index_query_text _code_index_lexical_score _code_index_fts_match code_index_chunk_file
 	code_index_chunks code_index_build code_index_query code_index_context code_index_report
-	_code_index_git_head _code_index_db _code_index_cosine code_index_due code_index_tick
+	_code_index_git_head _code_index_db _code_index_fts_present _code_index_cosine code_index_due code_index_tick
 );
 is_deeply(
 	[ grep { !subs::provides($_) } @subs ],
@@ -201,6 +201,54 @@ like(read_file("$root/scripts/code_index.pl"), qr/'build'/, 'the CLI can build t
 	my $found = subs::code_index_query('show the companion menu', { path => $db, limit => 2 });
 	ok($found->{'ok'}, 'the query runs');
 	is($found->{'matches'}[0]{'name'}, 'companionMenuShow', 'the lexical match ranks first');
+}
+
+# --- FTS5 / BM25 hybrid scoring ---------------------------------------------
+{
+	no warnings 'once';
+	my $tmp = tempdir(CLEANUP => 1);
+	make_path("$tmp/lib");
+	write_file("$tmp/lib/CompanionMenu.pm",
+		"sub companionMenuShow {\n\treturn 'open the companion overlay';\n}\n");
+	write_file("$tmp/lib/Calendar.pm",
+		"sub calendarWidget {\n\treturn 'draw the month grid';\n}\n");
+	local *subs::rightNow = sub { 'now' };
+	local *subs::_semantic_normalize = sub { };
+	local *subs::_semantic_embed = sub {
+		my ($texts) = @_;
+		return { ok => 1, dim => 2, embeddings => [ map { [1, 0] } @$texts ] };
+	};
+	my $db = "$tmp/index.db";
+	my $built = subs::code_index_build({
+		repo => $tmp, model => 'stub', path => $db, paths => [ 'lib' ], indexed_commit => 'abc',
+	});
+	ok($built->{'ok'}, 'the index builds with a stubbed embedder');
+	# Every vector is identical, so only BM25 and the lexical score can order.
+	my $found = subs::code_index_query('companionMenuShow', { path => $db, limit => 2 });
+	ok($found->{'ok'}, 'the hybrid query runs');
+	is($found->{'matches'}[0]{'name'}, 'companionMenuShow', 'the exact name ranks first');
+
+	SKIP: {
+		skip 'this SQLite has no FTS5', 5 unless $built->{'fts'};
+		my $rep = subs::code_index_report({ path => $db });
+		ok($rep->{'fts_table'}, 'the build creates the chunk_fts table');
+		# Drop the mirror: the query falls back to cosine + lexical.
+		require DBI;
+		my $dbh = DBI->connect("dbi:SQLite:dbname=$db", '', '',
+			{ RaiseError => 0, PrintError => 0 });
+		ok($dbh, 'the index opens for the fallback probe');
+		$dbh->do('drop table chunk_fts');
+		$dbh->disconnect;
+		my $fallback = subs::code_index_query('companionMenuShow', { path => $db, limit => 2 });
+		ok($fallback->{'ok'}, 'the query still works without the mirror');
+		is($fallback->{'matches'}[0]{'name'}, 'companionMenuShow',
+			'and still ranks the exact name first');
+		# A rows-but-no-mirror index is a schema upgrade: the tick rebuilds it
+		# (vectors reused) rather than leaving the query on the fallback.
+		local *subs::code_index_model = sub { 'stub' };
+		ok(subs::code_index_due({ path => $db, repo => $tmp, commit => 'abc' }),
+			'a missing mirror marks the index due to rebuild');
+	}
 }
 
 # --- a single file can fill four slots -------------------------------------
