@@ -16,16 +16,20 @@ no warnings 'redefine';
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
+use Mojo::JSON qw(encode_json decode_json);
 use File::Slurp qw(read_file);
 use JawnOSTest;
 
 require JawnOS::Domain::Loader;
 
 subs::preload($_) for qw(
-	pen_room_senses pen_room_sense_answer pen_room_sense_mentions
-	pen_room_schedule pen_room_run pen_room_participants
+	pen_message pen_room_senses pen_room_sense_answer pen_room_sense_mentions
+	pen_room_schedule pen_room_run pen_room_participants pen_room_media_kinds pen_room_apply_ops
 	random_string_creator rightNow manager_file_maker html_text
-	db_query db_insert db_update setting_grabber setting_setter suds_grabber
+	db_query db_insert db_update database_grabber setting_grabber setting_setter suds_grabber
+	ai_generation_instruction ai_extract_generation_action ai_first_json_object
+	ai_role_thinking_effective ai_chat_parts_with_fallback unix_socket_sender
+	note_encrypter note_decrypter memory_prompt_block memory_recall_query
 );
 
 package TestLog;
@@ -52,7 +56,7 @@ my $SENSES = [
 	my %by = map { $_->{'key'} => $_ } @$rows;
 	ok($by{'coding'}{'available'} && $by{'coding'}{'enabled'}, 'coding is on when a model is set');
 	ok($by{'semantic'}{'available'} && $by{'semantic'}{'enabled'}, 'semantic is on when the index is built');
-	ok(!$by{'code'}{'available'} && !$by{'code'}{'enabled'}, 'code is off when the index is off');
+	ok(!$by{'code'}{'available'} && $by{'code'}{'enabled'}, 'code is still part of the room when its index is off, so @Code can answer with the reason');
 	like($by{'code'}{'why'}, qr/code index/, 'and says why');
 
 	my $only = subs::pen_room_senses({ pen_senses => 'coding' }, { available => $avail });
@@ -109,6 +113,12 @@ my $SENSES = [
 
 # ---------------------------------------------------------------- the answers
 {
+	# The answer helpers are read-only; give the availability probes a pass so
+	# the test exercises the formatting, not this machine's configuration.
+	local *subs::setting_grabber = sub { return 'coding-model' };
+	local *subs::semantic_index_path = sub { return __FILE__ };
+	local *subs::code_index_enabled = sub { return 1 };
+	local *subs::code_index_path = sub { return __FILE__ };
 	local *subs::coding_consult = sub { return { ok => 1, text => 'the seek control is in Music' } };
 	local *subs::semantic_query = sub {
 		return { ok => 1, matches => [ { title => 'Music', app => 'music', kind => 'topic', score => 0.9 } ] };
@@ -175,6 +185,7 @@ my $SENSES = [
 		targets => [ {
 			key => 'coding', name => 'Coding agent', sense => 'coding',
 			sense_question => 'how does the rota work?',
+			available => 1,
 			character => '', model => '', system_message => '', media => [], vision => 0,
 		} ],
 		msg => '@Coding how does the rota work?',
@@ -188,6 +199,101 @@ my $SENSES = [
 	is($inserted[0]{'subject'}, 'Coding agent', 'wearing its name');
 	like($inserted[0]{'body'}, qr/coding answered: how does the rota work\?/, 'with its answer as the body');
 	is($settings{"mail\x1fpen_active_room-sense"}, '', 'the running stamp clears');
+
+	# An unavailable sense still answers: with its reason, not the cast.
+	@inserted = ();
+	my $un = subs::pen_room_run({
+		conversation_uuid => 'room-un',
+		conversation => { chatbot_topic => 'The rota' },
+		participants => $CAST,
+		senses => [ { key => 'coding', name => 'Coding agent', available => 0, enabled => 1, why => 'no Coding model is set' } ],
+		targets => [ {
+			key => 'coding', name => 'Coding agent', sense => 'coding',
+			sense_question => 'how?', available => 0, why => 'no Coding model is set',
+			character => '', model => '', system_message => '', media => [], vision => 0,
+		} ],
+		msg => '@Coding how?',
+		msg_uuid => 'u1',
+		start_stamp => 0,
+		max_turns => 1,
+	});
+	is($un->{'turns'}, 1, 'an unavailable sense still takes its turn');
+	like($inserted[0]{'body'}, qr/Coding agent is unavailable: no Coding model is set/,
+		'and answers with the reason');
+}
+
+# ---------------------------------------------------------------- automatic consult
+{
+	my $conversation = {
+		uuid => 'room-auto',
+		chatbot_topic => 'The rota',
+		pen_consult => 1,
+		participants => [ { character => 'froggoli' } ],
+	};
+	my $blob = encode_json({ 'room-auto' => $conversation });
+	my $captured;
+	my @replies = (
+		'{"action":"coding","question":"where is the seek control?"}',
+		'The seek control is in Music.',
+	);
+	local $subs::log = bless {}, 'TestLog';
+	local *subs::settings_grabber = sub {
+		return {
+			chatbot_conversations => $blob,
+			chatbot_model => 'room-model',
+			chatbot_model_fallback => 'fallback-model',
+			text_to_image_assistant => 'img',
+			text_to_audio_assistant => 'audio',
+			text_to_video_assistant => 'video',
+		};
+	};
+	local *subs::setting_grabber = sub { return undef };
+	local *subs::setting_setter = sub { return 1 };
+	local *subs::database_grabber = sub { return () };
+	local *subs::suds_grabber = sub { return undef };
+	local *subs::rightNow = sub { return 1_800_000_000_000 };
+	local *subs::unix_socket_sender = sub { return 1 };
+	local *subs::manager_file_maker = sub { return $_[0] eq 'pen' ? 'pen-reply' : 'jane' };
+	local *subs::html_text = sub { return defined $_[0] ? $_[0] : '' };
+	local *subs::note_encrypter = sub { return defined $_[1] ? 'SEALED:' . $_[1] : undef };
+	local *subs::note_decrypter = sub { my $c = $_[1]; return '' unless defined $c; $c =~ s/^SEALED://; return $c; };
+	local *subs::db_query = sub { return FakeRows->new([]) };
+	local *subs::ai_role_thinking_effective = sub { return 0 };
+	local *subs::ai_chat_parts_with_fallback = sub {
+		my ($model, $fallback, $messages, $thinking, $role, $wire) = @_;
+		$captured = $messages;
+		my $reply = shift @replies;
+		$wire->{'on_delta'}->('text', $reply) if $wire && $wire->{'on_delta'};
+		return ([], undef);
+	};
+	local *subs::generate_ai_media = sub { return (undef, undef) };
+	local *subs::pen_room_senses = sub { return $SENSES };
+	local *subs::pen_room_sense_answer = sub {
+		my ($sense, $question) = @_;
+		return { ok => 1, text => 'seek is in Music (' . $question . ')' };
+	};
+	local *Websocket::mail_send = sub { return 1 };
+	local *Websocket::send = sub { return 1 };
+	local *Websocket::console_command = sub { return 'console' };
+
+	my $participants = subs::pen_room_participants($conversation);
+	my ($reply) = subs::pen_message({
+		msg => 'Where is the seek control?',
+		uuid => 'turn-auto',
+		msg_data => { uuid => 'turn-auto' },
+		conversation_uuid => 'room-auto',
+		type => 'chat',
+		mail_contact => 'pen',
+		pen_speaker => $participants->[0],
+		pen_participants => $participants,
+		pen_buffered => 1,
+		pen_media_budget => 0,
+	});
+	is($reply, 'The seek control is in Music.', 'the consult loop returns the final answer, not the JSON');
+	my $joined = join "\n", map { $_->{'content'} } @{ $captured || [] };
+	like($joined, qr/READ-ONLY SENSES/, 'the room was offered the senses');
+	like($joined, qr/OBSERVATION \(coding\)/, 'the observation rides back into the next model turn');
+	like($joined, qr/seek is in Music/, 'with the sense answer');
 }
 
 # ---------------------------------------------------------------- the wiring is present
@@ -209,6 +315,13 @@ my $SENSES = [
 	my $js = read_file("$root/public/js/manager/pen.js");
 	like($js, qr/\.pen_sense/, 'pen.js saves the sense toggles');
 	like($js, qr/field: 'pen_senses'/, 'as the conversation pen_senses field');
+	like($js, qr/pen_send_coding/, 'pen.js handles the Send to Coding agent button');
+	like($js, qr{/manager/coding/heal}, 'and hands the change to the Coding agent run queue');
+	like($sections, qr/pen_consult/, 'the sidebar has the automatic-consult control');
+	like(read_file("$root/templates/mail/message.html.ep"), qr/pen_send_coding/,
+		'a sense answer offers Send to Coding agent');
+	like(read_file("$root/lib/JawnOS/Domain/Sent.pm"), qr/pen_extract_consult_action/,
+		'the room turn parses a consult action');
 
 	like(read_file("$root/lib/JawnOS/Domain/Loader.pm"), qr/pen_room_senses/,
 		'the domain loader knows the new subs');

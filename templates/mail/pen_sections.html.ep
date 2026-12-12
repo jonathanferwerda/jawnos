@@ -102,6 +102,13 @@
 			<% } %>
 			<br>
 			<%= &subs::ui('Read-only senses: call one with @Name, and a character may ask it too; it answers, it never changes anything.') %><br>
+			<label><%= &subs::ui('Consult automatically') %>
+				<select class="pen_settings" setting="pen_consult">
+					<option value="" <% if (!length($con->{'pen_consult'} // '')) { %>selected<% } %>><%= &subs::ui('Off') %></option>
+					<option value="1" <% if (length($con->{'pen_consult'} // '')) { %>selected<% } %>><%= &subs::ui('On') %></option>
+				</select>
+			</label><br>
+			<%= &subs::ui('When on, a character may ask an enabled, available sense on its own; it still answers in its own voice.') %><br>
 			<%= &subs::ui('Tick who is in this room. An unticked room is solo Pen. Call them with @Name, or @all. The header row selects for the whole table: the room-model picker applies to every character, and the Image/Audio/Video/See boxes set that column for everyone.') %><br>
 			<table class="pen_cast_table">
 				<colgroup><col class="pen_cast_c_in"><col class="pen_cast_c_name"><col class="pen_cast_c_model"><col class="pen_cast_c_kind"><col class="pen_cast_c_kind"><col class="pen_cast_c_kind"><col class="pen_cast_c_kind"></colgroup>

@@ -163,6 +163,44 @@ $(document).on('change', '.pen_cast_model_all', function () {
 	penRoomSave(this);
 });
 
+// ---- Send a sense answer to the Coding agent --------------------------------
+// A sense answer can name the change; this hands it to the Coding agent's own
+// run queue (POST /manager/coding/heal), which reads/writes the repo, checks
+// it and lands it. Pressing the button is the person's confirmation.
+$(document).on('click', '.pen_send_coding', function () {
+	var btn = $(this);
+	var win = btn.closest('.wind');
+	var msg = btn.closest('.mailbox_message');
+	var text = $.trim(msg.find('.mailbox_message_contents').first().text() || '');
+	if (!text) { return; }
+	var topic = $.trim(win.find('#pen_room_bar .pen_room_topic').first().text() || '');
+	var sense = btn.attr('data-sense') || 'sense';
+	var uuid = win.find('.chatbot_configure.selected').attr('uuid') || '';
+	var task = 'From a Pen room conversation' + (topic ? ' about "' + topic + '"' : '') + ': the ' + sense + ' answered:\n\n' + text + '\n\nMake the change this describes. Follow the repo rules, check it compiles, and land it the usual way.';
+	task = task.slice(0, 4000);
+	btn.prop('disabled', true);
+	var label = btn.text();
+	btn.text(typeof jawnosT === 'function' ? jawnosT('Sending…') : 'Sending…');
+	$.ajax({
+		url: '/manager/coding/heal',
+		type: 'POST',
+		dataType: 'json',
+		data: { task: task, conversation: 'pen-' + (uuid || 'room') },
+		success: function (r) {
+			if (!r || r.error) {
+				btn.prop('disabled', false).text(label);
+				btn.after($('<span class="pen_send_coding_note"></span>').text((r && r.error) || 'The Coding agent could not start.'));
+				return;
+			}
+			btn.text((typeof jawnosT === 'function' ? jawnosT('Queued run') : 'Queued run') + ' #' + (r.run || '?'));
+		},
+		error: function () {
+			btn.prop('disabled', false).text(label);
+			btn.after($('<span class="pen_send_coding_note"></span>').text('The Coding agent could not start.'));
+		}
+	});
+});
+
 // ---- room senses -----------------------------------------------------------
 // The sidebar's senses are read-only tools: the checked set is stored as the
 // conversation's `pen_senses` (empty means none), through the same queued

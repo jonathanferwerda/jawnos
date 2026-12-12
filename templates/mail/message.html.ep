@@ -34,6 +34,9 @@
 		<% } elsif ($incoming) { %>
 			<span style="float:left;border:solid;border-radius:5px;background-color:var(--chat-bubble-them,var(--panel-2));color:var(--ink);width:80%;overflow-wrap:break-word;"><span class="time" timestamp="<%= $m->{'timestamp'} %>"></span> <% if (length($sender->{'character'} || '')) { %><span class="sender_picture sender_face" title="<%= $sender_label %>"><% if ($sender->{'character'} eq 'jawn') { %><%== $c->render_to_string(template => 'persona/face') %><% } else { %><%== $sender->{'face_html'} || '' %><% } %></span><% } elsif (length($sender->{'src'} || '')) { %><span class="sender_picture"><img src="<%= $sender->{'src'} %>" alt=""></span><% } %><b><%= $sender_label %></b><br>
 				<span style="float:left;padding-left:5px;" class="mailbox_message_contents" uuid="<%= $m->{'uuid'} %>"><%= $body_text %></span>
+				<% if (($m->{'contact'} // '') eq 'pen' && ($m->{'person'} // '') =~ /\A(?:coding|semantic|code)\z/ && ($c->session('privilege') // '') eq 'citizen') { %>
+					<br><button type="button" class="pen_send_coding" data-sense="<%= $m->{'person'} %>"><%= &subs::ui('Send to Coding agent') %></button>
+				<% } %>
 			</span>
 		<% } else { %>
 			<span style="float:right;border:solid;border-radius:5px;background-color:var(--chat-bubble-me,var(--accent-soft,var(--panel-2)));color:var(--ink);width:80%;overflow-wrap:break-word;">

@@ -26,6 +26,8 @@
 	.wind[app="pen"] #pen_room_bar .pen_room_with { flex:1 1 8em; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; opacity:.85; }
 	.wind[app="pen"] #pen_room_bar .pen_room_identity { flex:0 0 auto; padding:1px 7px; border-radius:999px; background:var(--accent-soft,var(--line)); color:var(--ink); font-size:11px; white-space:nowrap; }
 	.wind[app="pen"] #pen_room_bar .pen_room_senses { flex:0 0 auto; font-size:11px; opacity:.8; }
+	.wind[app="pen"] .pen_send_coding { margin-top:6px; font-size:11px; }
+	.wind[app="pen"] .pen_send_coding_note { display:block; margin-top:2px; font-size:11px; opacity:.8; }
 	.wind[app="pen"] #pen_room_edit { flex:0 0 auto; margin-left:auto; }
 	/* The bar takes its height first; the thread and the sidebar share what is
 	   left, so neither claims the whole window and pushes the composer out. */
@@ -68,7 +70,7 @@
 			<span class="pen_room_with"><%= &subs::ui('with') %> <%= join(', ', map { &subs::format_name($_->{'name'}) } @$pen_participants) %></span>
 			<span class="pen_room_identity"><%= (($pen_conversation->{'pen_identity'} // '') eq 'principal') ? &subs::ui('Principal') : &subs::ui('Anonymous') %></span>
 			<% my $pen_sense_rows = eval { &subs::pen_room_senses($pen_conversation) } || []; %>
-			<% my @pen_senses_on = grep { ref $_ eq 'HASH' && $_->{'enabled'} } @{$pen_sense_rows}; %>
+			<% my @pen_senses_on = grep { ref $_ eq 'HASH' && $_->{'enabled'} && $_->{'available'} } @{$pen_sense_rows}; %>
 			<% if (@pen_senses_on) { %><span class="pen_room_senses" title="<%= &subs::ui('Read-only senses: they answer, they never change anything') %>"><%= join(" \x{00b7} ", map { &subs::format_name($_->{'name'}) } @pen_senses_on) %></span><% } %>
 			<% if ($privilege eq 'citizen') { %>
 				<button type="button" id="pen_room_edit" hint="<%= &subs::ui('Edit the room') %>" aria-label="<%= &subs::ui('Edit') %>"><%= &subs::ui('Edit') %></button>

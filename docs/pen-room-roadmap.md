@@ -136,6 +136,15 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       senses, the sidebar has a Senses block, and an unavailable sense is
       greyed out with the reason. Availability is checked per machine (a
       Coding/Help model, the help index file, the code index gate).
+- [x] An unavailable sense still answers with its reason instead of falling
+      back to the cast.
+- [x] A sense answer carries **Send to Coding agent**, which hands the answer
+      and the room topic to the Coding agent's own run queue
+      (`POST /manager/coding/heal`); the room never writes itself.
+- [x] Per-room `pen_consult`: when on, a character may ask an enabled,
+      available sense by replying with one JSON action (`coding`/`semantic`/
+      `code`); the runner appends the observation and re-asks, at most twice a
+      turn, and the final answer is the speaker's bubble.
 
 ## Later — needs a decision
 

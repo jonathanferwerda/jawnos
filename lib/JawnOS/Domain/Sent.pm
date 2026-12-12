@@ -619,7 +619,10 @@ sub pen_room_senses {
 	foreach my $key ( @PEN_SENSE_ORDER ) {
 		my $def = $PEN_SENSE_DEF{$key};
 		my $avail = $available->{$key} ? 1 : 0;
-		my $enabled = $avail && ($explicit ? ($on{$key} ? 1 : 0) : 1);
+		# enabled is the room's choice, not availability: an unavailable sense is
+		# still offered, so asking it answers with the reason rather than falling
+		# back to the cast. Availability travels separately for the UI.
+		my $enabled = $explicit ? ($on{$key} ? 1 : 0) : 1;
 		push @out, {
 			key => $key,
 			name => $def->{'name'},
@@ -643,6 +646,10 @@ sub pen_room_sense_answer {
 	$question = substr($question, 0, 600);
 	return { ok => 0, text => 'I need a question to answer.' } unless length $question;
 	if ($sense eq 'coding') {
+		my $coding_model = eval { &subs::setting_grabber({ app => 'mail', setting => 'coding_assistant' }) }
+			|| eval { &subs::setting_grabber({ app => 'mail', setting => 'help_assistant' }) };
+		return { ok => 0, text => 'The Coding agent is unavailable: no Coding model is set (Configure -> Plat).', sense => $sense }
+			unless defined $coding_model && length $coding_model;
 		my $r = eval { &subs::coding_consult($question,
 			app => ($opts->{'app'} // ''),
 			context => ($opts->{'context'} // ''),
@@ -652,6 +659,8 @@ sub pen_room_sense_answer {
 		return { ok => 1, text => substr($text, 0, 2000), sense => $sense };
 	}
 	if ($sense eq 'semantic') {
+		return { ok => 0, text => 'The semantic index is unavailable: the help index is not built.', sense => $sense }
+			unless eval { -f &subs::semantic_index_path() };
 		my $r = eval { &subs::semantic_query($question, { limit => 5 }) };
 		if (!(ref $r eq 'HASH' && $r->{'ok'})) {
 			my $why = (ref $r eq 'HASH' ? ($r->{'error'} // '') : '');
@@ -668,6 +677,8 @@ sub pen_room_sense_answer {
 		return { ok => 1, text => (@lines ? join("\n", @lines) : 'No help topic matched.'), sense => $sense };
 	}
 	if ($sense eq 'code') {
+		return { ok => 0, text => 'The code index is unavailable: the code index is off or not built.', sense => $sense }
+			unless eval { &subs::code_index_enabled() && -f &subs::code_index_path() };
 		my $r = eval { &subs::code_index_query($question, { limit => 6 }) };
 		if (!(ref $r eq 'HASH' && $r->{'ok'})) {
 			my $why = (ref $r eq 'HASH' ? ($r->{'error'} // '') : '');
@@ -695,7 +706,7 @@ sub pen_room_sense_mentions {
 	return undef unless length $text;
 	my @phrases;
 	foreach my $s ( @{$senses} ) {
-		next unless ref $s eq 'HASH' && $s->{'enabled'} && $s->{'available'};
+		next unless ref $s eq 'HASH' && $s->{'enabled'};
 		foreach my $p ( $s->{'name'}, @{ (ref $s->{'aliases'} eq 'ARRAY') ? $s->{'aliases'} : [] } ) {
 			next unless defined $p && !ref $p && length $p;
 			push @phrases, { phrase => $p, sense => $s };
@@ -710,9 +721,35 @@ sub pen_room_sense_mentions {
 		$after =~ s/\s+$//;
 		$after = $text unless length $after;
 		$after = substr($after, 0, 400);
-		return { key => $p->{'sense'}{'key'}, name => $p->{'sense'}{'name'}, question => $after };
+		return { key => $p->{'sense'}{'key'}, name => $p->{'sense'}{'name'}, question => $after,
+			available => ($p->{'sense'}{'available'} ? 1 : 0), why => ($p->{'sense'}{'why'} // '') };
 	}
 	return undef;
+}
+
+# Read the one JSON object a room speaker may use to consult a sense on its
+# own (the per-room `pen_consult` switch). The whole reply must be the object,
+# so a quoted example in prose is never executed. Only an enabled and
+# available sense is accepted.
+sub pen_extract_consult_action {
+	my ($text, $senses) = @_;
+	$text = defined $text ? "$text" : '';
+	my $trim = $text;
+	$trim =~ s/^\s+|\s+$//g;
+	return undef unless $trim =~ /^\{/;
+	my $action = eval { decode_json($trim) };
+	return undef unless ref $action eq 'HASH';
+	my $kind = (defined $action->{'action'} && !ref $action->{'action'}) ? "$action->{'action'}" : '';
+	return undef unless $kind =~ /\A(?:coding|semantic|code)\z/;
+	my %ok = map { $_->{'key'} => 1 }
+		grep { ref $_ eq 'HASH' && $_->{'enabled'} && $_->{'available'} }
+		@{ (ref $senses eq 'ARRAY') ? $senses : [] };
+	return undef unless $ok{$kind};
+	my $q = $action->{'question'} // $action->{'query'} // $action->{'text'} // '';
+	$q = '' if ref $q;
+	$q =~ s/^\s+|\s+$//g;
+	return undef unless length $q;
+	return { kind => $kind, question => substr($q, 0, 600) };
 }
 
 # ---- Pen room field saves ----------------------------------------------
@@ -734,7 +771,7 @@ sub pen_room_sense_mentions {
 #       current name; field 'name' renames it ('' removes it)
 #   {scope:'custom_tick', name, on}
 #   {scope:'delete_conversation'}
-my %PEN_ROOM_CONVERSATION_FIELDS = map { $_ => 1 } qw(chatbot_conversation_name chatbot_model chatbot_system_message chatbot_topic pen_max_turns pen_media_max pen_rounds pen_chair pen_schedule pen_identity pen_senses);
+my %PEN_ROOM_CONVERSATION_FIELDS = map { $_ => 1 } qw(chatbot_conversation_name chatbot_model chatbot_system_message chatbot_topic pen_max_turns pen_media_max pen_rounds pen_chair pen_schedule pen_identity pen_senses pen_consult);
 my %PEN_ROOM_CHARACTER_FIELDS = map { $_ => 1 } qw(model system_message vision media);
 
 sub pen_room_apply_ops {
@@ -938,10 +975,11 @@ sub pen_room_schedule {
 		push @by_phrase, { phrase => $p->{'name'}, target => $p };
 	}
 	foreach my $s ( @{$senses} ) {
-		next unless ref $s eq 'HASH' && $s->{'enabled'} && $s->{'available'};
+		next unless ref $s eq 'HASH' && $s->{'enabled'};
 		my $target = {
 			key => $s->{'key'}, name => $s->{'name'}, sense => $s->{'key'},
 			character => '', model => '', system_message => '', media => [], vision => 0,
+			available => ($s->{'available'} ? 1 : 0), why => ($s->{'why'} // ''),
 		};
 		foreach my $phrase ( $s->{'name'}, @{ (ref $s->{'aliases'} eq 'ARRAY') ? $s->{'aliases'} : [] } ) {
 			next unless defined $phrase && !ref $phrase && length $phrase;
@@ -1364,6 +1402,26 @@ sub pen_message {
 	if (length $memory_block) {
 		$system_message = length $system_message ? $system_message . "\n\n" . $memory_block : $memory_block;
 	}
+	# Automatic consult (per-room `pen_consult`): a character may ask a
+	# read-only sense when it cannot answer from the room. Only a room speaker
+	# uses this; solo Pen and the named @Sense turns are unchanged.
+	my @consult_senses;
+	if ($speaker && ref $conversation eq 'HASH' && $conversation->{'pen_consult'}) {
+		my $all_senses = eval { &pen_room_senses($conversation) } || [];
+		@consult_senses = grep { ref $_ eq 'HASH' && $_->{'enabled'} && $_->{'available'} } @{$all_senses};
+		if (@consult_senses) {
+			my @lines = ( 'READ-ONLY SENSES - consult one when you cannot answer from this room:' );
+			foreach my $s ( @consult_senses ) {
+				my $args = ($s->{'key'} eq 'coding')
+					? '{"action":"coding","question":"..."}'
+					: '{"action":"' . $s->{'key'} . '","query":"..."}';
+				push @lines, '- ' . $args . ' asks the ' . $s->{'name'} . '.';
+			}
+			push @lines, 'Reply with exactly one such JSON object and nothing else when you need one; otherwise answer normally in your own voice. Never claim you changed anything; the senses only read.';
+			my $block = join "\n", @lines;
+			$system_message = length $system_message ? $system_message . "\n\n" . $block : $block;
+		}
+	}
 
 	# The wire is the shared AI layer, so a conversation may name any model the
 	# house can reach - a bare Ollama id, @cf/..., @device/model, or
@@ -1415,46 +1473,74 @@ sub pen_message {
 	# The helper already tries the conversation's model and then the configured
 	# fallback, so an outage costs one answer, not a hand-rolled retry loop.
 	# count_unmetered is the contract with the ledger: a provider that reports no
-	# usage still records the call (and the app that made it).
-	my ($parts, $wire_error) = &subs::ai_chat_parts_with_fallback(
-		$model,
-		$settings->{'chatbot_model_fallback'},
-		$messages,
-		$thinking,
-		$role,
-		{ on_delta => $sink, app => 'pen', count_unmetered => 1 }
-	);
-	if ($wire_error) {
-		# Both the conversation's model and its fallback were tried inside the
-		# helper; there is no third model to guess at, so the window keeps what it
-		# already showed and the caller gets that.
-		$log->info('Pen: ' . $model . ' and its fallback failed: ' . $wire_error);
-	}
-	elsif (!$streamed) {
-		# Cloudflare and a peer's Ollama answer whole, and a provider that ignores
-		# the stream flag sends one JSON body; the reply is sent once instead.
-		my $wire_text = join '', map { $_->{'text'} } grep { ($_->{'type'} || '') eq 'text' } @{$parts || []};
-		if (length $wire_text) {
-			$accumulated_text = unidecode($wire_text);
-			$response_text = &subs::html_text($accumulated_text);
-			$response_text =~ s/\n/<br>/gi;
-			unless ($data->{'pen_buffered'}) {
-				if ($data->{'type'} eq 'assistant') {
-					&Websocket::send('tab', {
-						console => &Websocket::console_command('setHtml', $data->{'uuid'}, $response_text)
-					});
-				}
-				else {
-					&Websocket::mail_send({
-						type => 'writing',
-						uuid => $msg_data->{'uuid'} || $data->{'uuid'},
-						new_text => $response_text,
-						all_text => $response_text,
-						mail_contact => 'pen'
-					});
+	# usage still records the call (and the app that made it). A room that lets
+	# its characters consult a sense runs this up to twice, appending the
+	# observation as a user turn; the final text is the speaker's bubble.
+	my $consult_used = 0;
+	my ($parts, $wire_error);
+	while (1) {
+		$accumulated_text = '';
+		$response_text = '';
+		$streamed = 0;
+		($parts, $wire_error) = &subs::ai_chat_parts_with_fallback(
+			$model,
+			$settings->{'chatbot_model_fallback'},
+			$messages,
+			$thinking,
+			$role,
+			{ on_delta => $sink, app => 'pen', count_unmetered => 1 }
+		);
+		if ($wire_error) {
+			# Both the conversation's model and its fallback were tried inside the
+			# helper; there is no third model to guess at, so the window keeps what it
+			# already showed and the caller gets that.
+			$log->info('Pen: ' . $model . ' and its fallback failed: ' . $wire_error);
+		}
+		elsif (!$streamed) {
+			# Cloudflare and a peer's Ollama answer whole, and a provider that ignores
+			# the stream flag sends one JSON body; the reply is sent once instead.
+			my $wire_text = join '', map { $_->{'text'} } grep { ($_->{'type'} || '') eq 'text' } @{$parts || []};
+			if (length $wire_text) {
+				$accumulated_text = unidecode($wire_text);
+				$response_text = &subs::html_text($accumulated_text);
+				$response_text =~ s/\n/<br>/gi;
+				unless ($data->{'pen_buffered'}) {
+					if ($data->{'type'} eq 'assistant') {
+						&Websocket::send('tab', {
+							console => &Websocket::console_command('setHtml', $data->{'uuid'}, $response_text)
+						});
+					}
+					else {
+						&Websocket::mail_send({
+							type => 'writing',
+							uuid => $msg_data->{'uuid'} || $data->{'uuid'},
+							new_text => $response_text,
+							all_text => $response_text,
+							mail_contact => 'pen'
+						});
+					}
 				}
 			}
 		}
+		last unless @consult_senses && $consult_used < 2;
+		my $ask = &pen_extract_consult_action($accumulated_text, \@consult_senses);
+		last unless $ask;
+		my $answer = &pen_room_sense_answer($ask->{'kind'}, $ask->{'question'}, {
+			context => (ref $conversation eq 'HASH' ? ($conversation->{'chatbot_topic'} // '') : ''),
+		});
+		my $obs = (ref $answer eq 'HASH' ? ($answer->{'text'} // '') : '');
+		$obs = 'The sense did not answer.' unless length $obs;
+		push @{$messages}, { role => 'assistant', content => $accumulated_text };
+		push @{$messages}, {
+			role => 'user',
+			content => 'OBSERVATION (' . $ask->{'kind'} . "):\n" . substr($obs, 0, 2000)
+				. "\n\nNow answer in your own voice. Do not mention this lookup.",
+		};
+		$consult_used++;
+	}
+	# A model that keeps asking after the cap gets a plain answer, not JSON.
+	if (@consult_senses && $consult_used >= 2 && &pen_extract_consult_action($accumulated_text, \@consult_senses)) {
+		$accumulated_text = 'I could not answer that from the senses.';
 	}
 	my $attachments = [];
 	# Read the reply for a media request: the explicit JSON action the system
@@ -1680,7 +1766,15 @@ sub pen_room_run {
 		if ($speaker->{'sense'}) {
 			my $question = (defined $speaker->{'sense_question'} && !ref $speaker->{'sense_question'})
 				? "$speaker->{'sense_question'}" : $msg;
-			my $answer = &pen_room_sense_answer($speaker->{'sense'}, $question, { context => $label });
+			my $answer;
+			if (defined $speaker->{'available'} && !$speaker->{'available'}) {
+				my $why = (defined $speaker->{'why'} && !ref $speaker->{'why'}) ? "$speaker->{'why'}" : '';
+				$answer = { ok => 0, text => ($speaker->{'name'} || 'That sense') . ' is unavailable'
+					. (length $why ? ': ' . $why : '') . '.' };
+			}
+			else {
+				$answer = &pen_room_sense_answer($speaker->{'sense'}, $question, { context => $label });
+			}
 			my $text = (ref $answer eq 'HASH') ? ($answer->{'text'} // '') : '';
 			$text = 'I could not answer.' unless length $text;
 			my $html = &subs::html_text($text);
@@ -1797,6 +1891,8 @@ sub pen_room_run {
 				key => $sense_hit->{'key'}, name => $sense_hit->{'name'}, sense => $sense_hit->{'key'},
 				character => '', model => '', system_message => '', media => [], vision => 0,
 				sense_question => $sense_hit->{'question'},
+				available => ($sense_hit->{'available'} ? 1 : 0),
+				why => ($sense_hit->{'why'} // ''),
 			};
 		}
 		if (length($speaker->{'character'} || '')) {
