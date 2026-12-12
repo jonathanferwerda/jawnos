@@ -254,6 +254,25 @@ my @mention_files = (
 	@perl_extra_mention, @js_files, @template_files, @embedded_files,
 );
 
+# A bare filename is a real query: `watch.pl` should answer with the file, not
+# the comments that mention it. Every source group above is already in memory,
+# so this map costs one pass and no extra walk.
+my %basename;
+{
+	my %seen;
+	for my $file (@manager_files, @domain_files, @controller_files, @route_files,
+		@perl_extra_files, @service_files, @js_files, @template_files, @embedded_files)
+	{
+		next if $seen{$file}++;
+		my ($base) = $file =~ m{([^/]+)\z} or next;
+		$basename{ lc $base } //= [];
+		push @{ $basename{ lc $base } }, $file;
+	}
+}
+# The extensions a bare filename may carry. A version string or a number is
+# not a file, so an unknown extension falls through to the symbol lookup.
+my %FILE_EXT = map { $_ => 1 } qw(pm pl t js ep ino c h cc cpp hpp py);
+
 sub source_files {
 	my (%spec) = @_;
 	my %ext    = map { $_ => 1 } @{ $spec{'ext'} };
@@ -451,6 +470,22 @@ sub lookup {
 
 	return route_path($raw) if $raw =~ m{^/};
 	return route_action($name) if $name =~ /^action_\d+$/;
+
+	# A bare filename (`watch.pl`, `SystemMix.pm`) is a file query, not a
+	# symbol: answer with the file, and the topic that names it when one does.
+	if ($name !~ m{/} && $name =~ /\.([A-Za-z0-9]+)\z/ && $FILE_EXT{ lc $1 }) {
+		my @files = grep { -f $_ } @{ $basename{ lc $name } || [] };
+		if (@files) {
+			my $hits = 0;
+			for my $file (sort @files) {
+				my $rel = rel($file);
+				print "file\t$rel\n";
+				file_lookup($rel);
+				last if ++$hits >= $limit;
+			}
+			return $hits;
+		}
+	}
 
 	my @order = $hint && $hint eq 'domain' ? qw(domain manager) : qw(manager domain);
 	for my $which (@order) {

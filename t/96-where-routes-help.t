@@ -191,4 +191,23 @@ PM
 	is($miss, 1, 'a path with no shared word is still a miss');
 }
 
+# --- a bare filename answers with the file, not the comments that name it ---
+{
+	my ($code, $out) = where('watch.pl');
+	is($code, 0, 'a bare filename resolves');
+	like($out, qr{^file\tperl/watch\.pl$}m, 'to the file itself');
+
+	(undef, $out) = where('SystemMix.pm');
+	like($out, qr{^file\tlib/JawnOS/Audio/SystemMix\.pm$}m,
+		'a lib file resolves by its basename');
+
+	(undef, $out) = where('gallery.html.ep');
+	like($out, qr{^file\ttemplates/apps/gallery\.html\.ep$}m,
+		'a template resolves by its full basename');
+	like($out, qr{^named by help::gallery\t}m, 'with the topic that names it');
+
+	my ($miss) = where('nothing.xyz');
+	is($miss, 1, 'an unknown extension still falls through to a miss');
+}
+
 done_testing();
