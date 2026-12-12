@@ -210,4 +210,26 @@ PM
 	is($miss, 1, 'an unknown extension still falls through to a miss');
 }
 
+# --- a package name answers with the file that declares it -------------------
+{
+	my ($code, $out) = where('SystemMix');
+	is($code, 0, 'a bare package last segment resolves');
+	like($out, qr{^package\tJawnOS::Audio::SystemMix\tlib/JawnOS/Audio/SystemMix\.pm$}m,
+		'to the file that declares the package');
+
+	(undef, $out) = where('Audio::Engine');
+	like($out, qr{^package\tJawnOS::Audio::Engine\tlib/JawnOS/Audio/Engine\.pm$}m,
+		'a package suffix resolves to its file');
+
+	(undef, $out) = where('JawnOS::Audio::SystemMix');
+	like($out, qr{^package\tJawnOS::Audio::SystemMix\tlib/JawnOS/Audio/SystemMix\.pm$}m,
+		'and the full name resolves the same way');
+
+	(undef, $out) = where('Engine');
+	unlike($out, qr{^package\t}, 'an ambiguous last segment is not a package answer');
+
+	my ($miss) = where('No::Such::Package');
+	is($miss, 1, 'a package that does not exist is still a miss');
+}
+
 done_testing();

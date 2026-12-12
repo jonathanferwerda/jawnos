@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5499 - resolve a Perl package name to the file that declares it
 - v0.1.5498 - resolve a bare filename to its file, not its mentions
 - v0.1.5497 - make the index-stamp test move the head during the walk
 - v0.1.5496 - stamp the code index at read time and near a guessed route

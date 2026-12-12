@@ -273,6 +273,65 @@ my %basename;
 # not a file, so an unknown extension falls through to the symbol lookup.
 my %FILE_EXT = map { $_ => 1 } qw(pm pl t js ep ino c h cc cpp hpp py);
 
+# A Perl package name (`JawnOS::Audio::SystemMix`, or `Audio::Engine` for a
+# suffix) names a file, not a sub. Build the map lazily: most lookups never ask
+# for a package, and the walk reads only the Perl sources the locator lists.
+# Tests are left out, so a fixture's `package Thing;` cannot answer a query.
+my $package_map;
+sub package_files {
+	return $package_map if defined $package_map;
+	my %map;
+	for my $file (@manager_files, @domain_files, @controller_files, @route_files,
+		@perl_extra_mention, @service_files)
+	{
+		my $text = slurp($file) // next;
+		my %declared;
+		while ($text =~ /^\s*package\s+([A-Za-z_]\w*(?:::\w+)*)\s*;/mg) {
+			push @{ $map{$1} }, $file unless $declared{$1}++;
+		}
+	}
+	$package_map = \%map;
+	return $package_map;
+}
+
+# Answer a package query with the file that declares it. A full name looks for
+# an exact match, then for a package that ends with it on a `::` boundary
+# (`Audio::Engine` -> `JawnOS::Audio::Engine`). A bare word is answered only
+# when exactly one file declares that last segment, so `Manager` (dozens of
+# parts) or `Engine` (audio and video) still falls through to a mention search.
+sub package_lookup {
+	my ($name) = @_;
+	my $map = package_files();
+	my @found;    # [ package, file ]
+
+	if ($name =~ /::/) {
+		my @pkgs;
+		if ($map->{$name}) { @pkgs = ($name) }
+		else { @pkgs = grep { /\Q::$name\E\z/ } sort keys %$map }
+		for my $pkg (@pkgs) {
+			push @found, map { [ $pkg, $_ ] } @{ $map->{$pkg} };
+		}
+	}
+	else {
+		my @pkgs = grep { (split /::/, $_)[-1] eq $name } sort keys %$map;
+		return 0 unless @pkgs == 1;
+		my @files = @{ $map->{ $pkgs[0] } };
+		return 0 unless @files == 1;
+		push @found, [ $pkgs[0], $files[0] ];
+	}
+
+	return 0 unless @found;
+	my %seen;
+	my $hits = 0;
+	for my $pair (@found) {
+		next if $seen{ $pair->[0] . "\0" . $pair->[1] }++;
+		print "package\t$pair->[0]\t", rel($pair->[1]), "\n";
+		file_lookup(rel($pair->[1]));
+		last if ++$hits >= $limit;
+	}
+	return $hits;
+}
+
 sub source_files {
 	my (%spec) = @_;
 	my %ext    = map { $_ => 1 } @{ $spec{'ext'} };
@@ -487,6 +546,13 @@ sub lookup {
 		}
 	}
 
+	# A package is a file query too: `JawnOS::Audio::SystemMix`, or the suffix
+	# `Audio::Engine`. The bare last segment is a fallback after declarations.
+	if ($name =~ /::/) {
+		my $pkg = package_lookup($name);
+		return $pkg if $pkg;
+	}
+
 	my @order = $hint && $hint eq 'domain' ? qw(domain manager) : qw(manager domain);
 	for my $which (@order) {
 		if ($which eq 'manager' && exists $helper_part{$name}) {
@@ -549,6 +615,13 @@ sub lookup {
 		my $auto = @decl == 1 && !is_perl($decl[0][0]);
 		print_declaration($name, $_->[0], $_->[1], $auto) for @decl;
 		return scalar @decl;
+	}
+
+	# A bare word may be a package's last segment (`SystemMix`), but a sub of
+	# that name already won above and an ambiguous package falls through.
+	if ($name !~ /::/) {
+		my $pkg = package_lookup($name);
+		return $pkg if $pkg;
 	}
 
 	# Nothing declares it: show the lines that mention it, with their text. A
