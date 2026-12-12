@@ -591,6 +591,40 @@ sub action_37291 {
 	my $conversation = $c->param('conversation') || 'coding';
 	$conversation =~ s/[^A-Za-z0-9_-]//g;
 	$conversation = 'coding' unless length $conversation;
+	# A Pen handoff runs like the IDE thread the person is watching: copy that
+	# thread's model, thinking switch and level, folder and host into the new
+	# thread before the run is queued. The Pen sends the IDE's selected thread in
+	# `source`; with none, the newest IDE agent thread that has settings stands in
+	# (`coding_model_ide_agent_<ms>`). An ordinary IDE send names neither, so its
+	# own conversation is untouched.
+	my $source = $c->param('source') // '';
+	$source =~ s/[^A-Za-z0-9_-]//g;
+	if (!length $source && $conversation =~ /\Apen-/) {
+		my $rows = eval {
+			&subs::db_query(q{select setting from settings where app = ? and setting like ?},
+				'__president', 'coding_model_ide_agent_%')->hashes;
+		} || [];
+		my @ranked;
+		foreach my $row ( @{$rows} ) {
+			next unless ref $row eq 'HASH';
+			my ($ms) = ($row->{'setting'} // '') =~ /^coding_model_ide_agent_(\d+)$/;
+			push @ranked, [ $ms + 0, 'ide_agent_' . $ms ] if defined $ms && length $ms;
+		}
+		@ranked = sort { $b->[0] <=> $a->[0] } @ranked;
+		$source = $ranked[0][1] if @ranked;
+	}
+	if (length $source && $source ne $conversation) {
+		my $src = &subs::coding_conversation_config($source);
+		if (ref $src eq 'HASH') {
+			&subs::coding_conversation_config_set($conversation, {
+				model => $src->{'model'},
+				thinking => $src->{'thinking'},
+				thinking_level => $src->{'thinking_level'},
+				folder => $src->{'folder'},
+				host => $src->{'host'},
+			});
+		}
+	}
 	# The pane sends the model and thinking it is showing with the task, so a
 	# change is effective even if the settings write that saved it is still in
 	# flight. Only the fields present are touched.
@@ -646,6 +680,9 @@ sub action_37291 {
 		$c->render(json => { error => 'Could not queue the run: ' . $why });
 		return;
 	}
+	# The rail needs a row for the thread this run belongs to; the note also
+	# gives a new thread its title from the task.
+	&agent_registry_note('coding', $conversation, [ { role => 'user', content => $task } ]);
 	$c->render(json => { ok => 1, run => $run, conversation => $conversation, queued => 1, host => $host });
 }
 

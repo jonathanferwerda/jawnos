@@ -167,6 +167,29 @@ $(document).on('change', '.pen_cast_model_all', function () {
 // A sense answer can name the change; this hands it to the Coding agent's own
 // run queue (POST /manager/coding/heal), which reads/writes the repo, checks
 // it and lands it. Pressing the button is the person's confirmation.
+// Open the queued thread in the IDE's agent surface, on the device or peer that
+// owns it. The thread is in the rail, so another device can pick it up too.
+function penWatchRun(conv, host) {
+	host = host || 'local';
+	try { sessionStorage.setItem('ide_agent_selected', JSON.stringify({ name: conv, host: host })); } catch (e) {}
+	var select = function () {
+		if ($('#ide_agent').length && typeof ideAgentSelect === 'function') {
+			ideAgentSelect(conv, host);
+			return true;
+		}
+		return false;
+	};
+	if (select()) { return; }
+	if ($('#ide').length && typeof ideAgentModeSet === 'function') { ideAgentModeSet('agent'); }
+	else { $.post('/manager/ide/mode', { mode: 'agent' }); }
+	if (typeof appWindowOpener === 'function') { appWindowOpener('ide', Date.now(), { visible: 'yes' }); }
+	var tries = 0;
+	var timer = setInterval(function () {
+		if (select()) { clearInterval(timer); }
+		else if (++tries > 80) { clearInterval(timer); }
+	}, 250);
+}
+
 $(document).on('click', '.pen_send_coding', function () {
 	var btn = $(this);
 	var win = btn.closest('.wind');
@@ -176,6 +199,11 @@ $(document).on('click', '.pen_send_coding', function () {
 	var topic = $.trim(win.find('#pen_room_bar .pen_room_topic').first().text() || '');
 	var sense = btn.attr('data-sense') || 'sense';
 	var uuid = win.find('.chatbot_configure.selected').attr('uuid') || '';
+	var source = '';
+	try {
+		var ide = JSON.parse(sessionStorage.getItem('ide_agent_selected') || 'null');
+		if (ide && ide.name) { source = ide.name; }
+	} catch (e) {}
 	var task = 'From a Pen room conversation' + (topic ? ' about "' + topic + '"' : '') + ': the ' + sense + ' answered:\n\n' + text + '\n\nMake the change this describes. Follow the repo rules, check it compiles, and land it the usual way.';
 	task = task.slice(0, 4000);
 	btn.prop('disabled', true);
@@ -185,7 +213,7 @@ $(document).on('click', '.pen_send_coding', function () {
 		url: '/manager/coding/heal',
 		type: 'POST',
 		dataType: 'json',
-		data: { task: task, conversation: 'pen-' + (uuid || 'room') },
+		data: { task: task, conversation: 'pen-' + (uuid || 'room'), source: source },
 		success: function (r) {
 			if (!r || r.error) {
 				btn.prop('disabled', false).text(label);
@@ -199,9 +227,7 @@ $(document).on('click', '.pen_send_coding', function () {
 			var watch = $('<button type="button" class="pen_watch_run"></button>')
 				.text(typeof jawnosT === 'function' ? jawnosT('Watch this run') : 'Watch this run');
 			watch.on('click', function () {
-				if (typeof codingChatOpenConversation === 'function') {
-					codingChatOpenConversation(conv, host);
-				}
+				penWatchRun(conv, host);
 			});
 			btn.after(watch);
 		},

@@ -138,11 +138,12 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       Coding/Help model, the help index file, the code index gate).
 - [x] An unavailable sense still answers with its reason instead of falling
       back to the cast.
-- [x] A sense answer carries **Send to Coding agent**, which hands the answer
-      and the room topic to the Coding agent's own run queue
-      (`POST /manager/coding/heal`); the room never writes itself.
-      A **Watch this run** link reopens the Coding agent's panel on the
-      queued thread and host.
+- [x] A sense answer carries **Send to Coding agent**, which creates a new
+      IDE thread, copies the source IDE thread's model, thinking, level,
+      folder and host into it, and hands the answer and room topic to the
+      Coding agent's own run queue (`POST /manager/coding/heal`); the room
+      never writes itself. A **Watch this run** link opens that thread in the
+      IDE's agent surface (the rail shows it on every device).
 - [x] Per-room `pen_consult`: when on, a character may ask an enabled,
       available sense by replying with one JSON action (`coding`/`semantic`/
       `code`); the runner appends the observation and re-asks, at most twice a
