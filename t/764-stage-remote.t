@@ -156,6 +156,17 @@ like($js, qr/\bbits:\s*bitsValue\b/, 'the bit count');
 like($js, qr/\brepeats:\s*repeatsValue\b/, 'and the repeat count');
 like($js, qr/stageRemoteWhole/, 'it checks whole numbers before posting');
 
+# The blaster Learn search: a short list of common Power codes, stepped on the
+# Remote pill, with the candidate saved when the device answers.
+like($js, qr/function stageRemoteProbePanel\s*\(/, 'a blaster has a Learn search panel');
+like($js, qr/function stageRemoteProbeStart\s*\(/, 'it starts a search');
+like($js, qr/function stageRemoteProbeStep\s*\(/, 'it steps the candidates');
+like($js, qr{url:\s*'/manager/stage/ir/probe'}, 'through the probe route');
+like($js, qr/response\.candidate/, 'reading the tried candidate');
+like($js, qr/That worked/, 'and a button for the code that answered');
+like($js, qr/function stageRemoteProbeWorked\s*\(/, 'which saves that candidate');
+like($js, qr/stageRemoteView\(\)\.probe/, 'the search state is per window');
+
 # The send says which road carried it, and a failure carries the preflight that
 # names the stale LAN address or Bluetooth sighting.
 like($js, qr/function stageRemoteRoadText\s*\(/, 'the note names the road a send took');

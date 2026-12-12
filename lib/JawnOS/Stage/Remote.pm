@@ -29,6 +29,29 @@ use JawnOS::Stage::Devices ();
 my $WATCH_PORT = 3000;
 my $WATCH_PIN  = 2;
 
+# The short Power list the Remote pill's Learn search tries when a brand has no
+# code source of its own. A search is a short list, not a brute force: the
+# person stops it on the code the device answered. The raw Polaroid entry is a
+# TV remote from Flipper-IRDB (MODEL #315); the NEC rows are the common TV power
+# commands at the addresses a Polaroid set may share with its DVD player.
+my @PROBE_COMMON = (
+	{
+		'label'    => 'Polaroid TV (MODEL #315)',
+		'protocol' => '',
+		'seq'      => '714,861,123,468,123,271,123,271,123,468,123,271,123,468,320,468,'
+		            . '320,271,123,8662,714,861,320,271,320,468,320,468,320,271,320,468,'
+		            . '320,271,123,271,123,468,320,8662',
+	},
+	{ 'label' => 'NEC 32 / 12', 'protocol' => 'NEC', 'address' => 32, 'command' => 12 },
+	{ 'label' => 'NEC 32 / 13', 'protocol' => 'NEC', 'address' => 32, 'command' => 13 },
+	{ 'label' => 'NEC 32 / 15', 'protocol' => 'NEC', 'address' => 32, 'command' => 15 },
+	{ 'label' => 'NEC 32 / 16', 'protocol' => 'NEC', 'address' => 32, 'command' => 16 },
+	{ 'label' => 'NEC 32 / 17', 'protocol' => 'NEC', 'address' => 32, 'command' => 17 },
+	{ 'label' => 'NEC 0 / 12',  'protocol' => 'NEC', 'address' => 0,  'command' => 12 },
+	{ 'label' => 'NEC 4 / 12',  'protocol' => 'NEC', 'address' => 4,  'command' => 12 },
+	{ 'label' => 'NEC 8 / 12',  'protocol' => 'NEC', 'address' => 8,  'command' => 12 },
+);
+
 sub _text {
 	my ($value) = @_;
 	return '' if !defined $value || ref $value;
@@ -690,6 +713,172 @@ sub stage_ir_send {
 	$result->{'via'} = _text($reply->{'via'}) if length _text($reply->{'via'});
 	if (!$result->{'ok'} && !length($result->{'error'} // '')) {
 		$result->{'error'} = 'the remote was not sent';
+	}
+	elsif ($result->{'ok'} && !$result->{'sent'}) {
+		$result->{'error'} = $endpoint->{'source'} eq 'watch'
+			? 'the watch did not answer'
+			: 'the board did not answer';
+	}
+	return $result;
+}
+
+# The candidates the Remote pill's Learn search tries, in order: the code
+# store's own Power rows for the selected brand/kind first (so a brand with a
+# real source uses it), then the built-in common set. Regenerated from the
+# request each step; only the step index carries between calls.
+sub stage_ir_probe_candidates {
+	my ($data) = @_;
+	$data = {} unless ref $data eq 'HASH';
+	my $brand = lc _text($data->{'brand'});
+	my $kind  = lc _text($data->{'kind'});
+	my @out;
+	my %seen;
+
+	if (length $brand) {
+		my @kinds = $kind eq 'screen' ? ( 'screen', 'tv' ) : ( length $kind ? ($kind) : () );
+		my $sql = 'select * from stage_remote_code where lower(brand) = ? '
+			. (@kinds ? 'and lower(kind) in (' . join(',', ('?') x scalar @kinds) . ') ' : '')
+			. 'and (lower(label) like ? or lower(button) like ?) order by model, button limit 24';
+		my $rows = eval {
+			&subs::db_query($sql, $brand, @kinds, '%power%', '%power%')->hashes;
+		} || [];
+		my %source;
+		for my $row ( @{$rows} ) {
+			next unless ref $row eq 'HASH';
+			my $key = _text($row->{'source_uuid'}) || _text($row->{'model'});
+			next if length $key && $source{$key}++;
+			my $protocol = _text($row->{'protocol'}) || 'NEC';
+			my $seq = _text($row->{'seq'});
+			if (!length $seq) {
+				next unless lc $protocol eq 'nec';
+				$seq = stage_ir_nec_seq(
+					$row->{'address'}, $row->{'command'},
+					$row->{'bits'} // 32, $row->{'repeats'} // 1,
+				);
+			}
+			next unless length $seq;
+			next if $seen{$seq}++;
+			my $name = _text($row->{'label'}) || _text($row->{'button'}) || 'Power';
+			my $model = _text($row->{'model'});
+			push @out, {
+				'label'    => (length $model ? $model . ' ' : '') . $name,
+				'name'     => $name,
+				'protocol' => $protocol,
+				'address'  => 0 + ($row->{'address'} // 0),
+				'command'  => 0 + ($row->{'command'} // 0),
+				'bits'     => 0 + ($row->{'bits'} // 32),
+				'repeats'  => 0 + ($row->{'repeats'} // 1),
+				'seq'      => $seq,
+			};
+			last if scalar @out >= 6;
+		}
+	}
+
+	my @common = @PROBE_COMMON;
+	@common = grep { index(lc($_->{'label'}), 'polaroid') < 0 } @common
+		if length $brand && $brand ne 'polaroid';
+	for my $common ( @common ) {
+		my %candidate = %{$common};
+		$candidate{'bits'} = 32 unless defined $candidate{'bits'};
+		$candidate{'repeats'} = 1 unless defined $candidate{'repeats'};
+		$candidate{'name'} = 'Power' unless defined $candidate{'name'};
+		$candidate{'seq'} = stage_ir_nec_seq(
+			$candidate{'address'}, $candidate{'command'},
+			$candidate{'bits'}, $candidate{'repeats'},
+		) unless length($candidate{'seq'} // '') || !defined $candidate{'address'};
+		next unless length($candidate{'seq'} // '');
+		next if $seen{$candidate{'seq'}}++;
+		push @out, \%candidate;
+	}
+	return \@out;
+}
+
+# POST /manager/stage/ir/probe
+#
+# Try one candidate from the Learn search. The page calls this with the next
+# step and stops on the code the device answered; nothing is stored until the
+# user saves that candidate as the remote.
+sub stage_ir_probe {
+	my ($data) = @_;
+	$data = {} unless ref $data eq 'HASH';
+	my $id = _text($data->{'endpoint'});
+	my $endpoint = stage_ir_endpoint($id);
+	return _unknown($id) unless $endpoint;
+	if ($endpoint->{'kind'} ne 'blaster') {
+		return {
+			'ok'    => 0,
+			'done'  => 1,
+			'error' => 'that endpoint only receives IR; choose a blaster to search',
+		};
+	}
+
+	my $candidates = stage_ir_probe_candidates($data);
+	my $total = scalar @{$candidates};
+	my $step = _number($data->{'step'});
+	$step = 0 unless defined $step && $step >= 0;
+	return {
+		'ok'    => 0,
+		'done'  => 1,
+		'total' => $total,
+		'error' => 'no more codes to try',
+	} if $step >= $total;
+
+	my $candidate = $candidates->[$step];
+	my $preflight = _ir_preflight($endpoint);
+	my $request = {
+		'edt'     => $endpoint->{'edt'},
+		'chip_id' => $endpoint->{'chip_id'},
+		'pin'     => _number($endpoint->{'pins'}[0]),
+		'seq'     => $candidate->{'seq'},
+		'name'    => $candidate->{'label'},
+	};
+	if ($endpoint->{'source'} eq 'watch') {
+		unless ($endpoint->{'configured'}) {
+			my $unconfigured = _watch_unconfigured($endpoint);
+			$unconfigured->{'preflight'} = $preflight if $preflight;
+			$unconfigured->{'total'} = $total;
+			return $unconfigured;
+		}
+		$request->{'address'} = _text($endpoint->{'address'});
+		$request->{'port'} = _number($endpoint->{'port'});
+		$request->{'relay_host'} = _text($endpoint->{'relay_host'})
+			if length _text($endpoint->{'relay_host'});
+	}
+
+	my $reply = eval { &subs::remote_send_seq($request) };
+	if ($@) {
+		my $error = "$@";
+		$error =~ s/\s+\z//;
+		return {
+			'ok'        => 0,
+			'sent'      => 0,
+			'endpoint'  => $endpoint->{'id'},
+			'step'      => $step,
+			'total'     => $total,
+			'next'      => $step + 1,
+			'done'      => ($step + 1 >= $total) ? 1 : 0,
+			'candidate' => $candidate,
+			'error'     => 'the IR sender failed: ' . $error,
+			($preflight ? ('preflight' => $preflight) : ()),
+		};
+	}
+	$reply = {} unless ref $reply eq 'HASH';
+	my $result = {
+		'ok'        => $reply->{'ok'} ? 1 : 0,
+		'sent'      => $reply->{'sent'} ? 1 : 0,
+		'endpoint'  => $endpoint->{'id'},
+		'step'      => $step,
+		'total'     => $total,
+		'next'      => $step + 1,
+		'done'      => ($step + 1 >= $total) ? 1 : 0,
+		'candidate' => $candidate,
+		'pin'       => _number($reply->{'pin'}),
+	};
+	$result->{'error'} = _text($reply->{'error'}) if length _text($reply->{'error'});
+	$result->{'via'} = _text($reply->{'via'}) if length _text($reply->{'via'});
+	$result->{'preflight'} = $preflight if $preflight;
+	if (!$result->{'ok'} && !length($result->{'error'} // '')) {
+		$result->{'error'} = 'the code was not sent';
 	}
 	elsif ($result->{'ok'} && !$result->{'sent'}) {
 		$result->{'error'} = $endpoint->{'source'} eq 'watch'

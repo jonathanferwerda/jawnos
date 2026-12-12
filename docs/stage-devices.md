@@ -351,6 +351,15 @@ also carries a read-only `preflight` (the stored address, the last Bluetooth
 sighting and its age, the bridge's availability and the named homebase), so a
 failure names the stale road instead of only "the watch did not answer".
 
+The Remote pill's Learn search is the blaster's version of the Pico bench. It
+steps a short list of common Power codes — the code store's matching Power rows
+first, then a built-in set (the Polaroid TV raw code and common NEC power
+addresses) — sending each through `remote_send_seq`, which takes a sequence
+without a store row. The page shows the candidate, and the person presses
+That worked when the device answers; that candidate is saved as the remote
+(under the name the device's Power key already maps). Nothing is stored during
+the search.
+
 The Pico bench is the complement for a code no source carries. A receiver
 endpoint (`irrx` pins from the board's operator door or pins report) starts a
 learn window through `/manager/stage/ir/learn`; the board captures the burst and

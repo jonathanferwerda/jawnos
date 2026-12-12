@@ -407,6 +407,22 @@ sub action_53117 {
 	}));
 }
 
+# POST /manager/stage/ir/probe
+#
+# Try one candidate from the Remote pill's Learn search. The page steps the
+# list; the person stops on the code the device answered and saves it. The
+# probe sends without storing anything.
+sub action_53118 {
+	my $c = shift;
+	require JawnOS::Stage::Remote;
+	$c->render(json => JawnOS::Stage::Remote::stage_ir_probe({
+		endpoint => &stage_param($c, 'endpoint'),
+		brand    => &stage_param($c, 'brand'),
+		kind     => &stage_param($c, 'kind'),
+		step     => &stage_param($c, 'step'),
+	}));
+}
+
 # The page's one sentence about the last run. A run is the stored record the
 # runner wrote; with none, the page says so instead of inventing one.
 sub stage_last_run_note {

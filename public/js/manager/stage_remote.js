@@ -2,8 +2,9 @@
 // learning bench. The handset sends through the chosen IR blaster (the watch
 // when it is configured); the library turns a public Toshiba or Polaroid code
 // set into named remotes; a Pico receiver captures a button from an old remote
-// and lets the person name it. Every write goes through the Stage IR routes,
-// and a failure is a named error, never a pretended send.
+// and lets the person name it. A blaster's Learn search tries a few common
+// Power codes and saves the one the device answered. Every write goes through
+// the Stage IR routes, and a failure is a named error, never a pretended send.
 //
 // The handset is drawn for the right hand: it sits against the right edge of
 // the pane with a forearm and a watch behind it, so the wrist that emits the IR
@@ -22,7 +23,7 @@ var stageRemoteFetched = {};
 // The device registry the pill reads for its face and brand (shared records).
 var stageRemoteDevices = [];
 // A no-window fallback keeps the helpers usable in a bare test harness.
-var stageRemoteFallback = { target: '', deviceId: null, notes: '', search: '', hpEcho: null, learn: null };
+var stageRemoteFallback = { target: '', deviceId: null, notes: '', search: '', hpEcho: null, learn: null, probe: null };
 
 function stageRemoteView(win) {
 	if (typeof stageWindowFor === 'function') {
@@ -439,6 +440,169 @@ function stageRemoteFlash(button, ok) {
 	}, 520);
 }
 
+// A blaster's Learn search: the page steps a short list of common Power codes
+// through /manager/stage/ir/probe. The person stops on the code the device
+// answered, and that candidate is saved as the remote. Nothing is stored until
+// that save.
+function stageRemoteProbeStop(keep) {
+	var state = stageRemoteView().probe;
+	if (state && state.timer) {
+		clearTimeout(state.timer);
+		state.timer = null;
+	}
+	if (!keep) {
+		stageRemoteView().probe = null;
+		stageRemoteRender();
+	}
+}
+
+function stageRemoteProbeStart(endpoint) {
+	stageRemoteProbeStop(true);
+	var state = {
+		endpoint: stageRemoteId(endpoint),
+		current: 0,
+		next: 0,
+		total: 0,
+		candidate: null,
+		timer: null,
+		finished: false,
+	};
+	stageRemoteView().probe = state;
+	stageRemoteRender();
+	stageRemoteProbeStep(endpoint, state);
+}
+
+function stageRemoteProbeStep(endpoint, state) {
+	state.timer = null;
+	var device = stageRemoteSelectedDevice();
+	$.ajax({
+		url: '/manager/stage/ir/probe',
+		type: 'POST',
+		dataType: 'json',
+		data: {
+			endpoint: stageRemoteId(endpoint),
+			brand: device ? (device.brand || '') : '',
+			kind: device ? (device.kind || '') : '',
+			step: state.next,
+		},
+	})
+		.done(function (response) {
+			if (stageRemoteView().probe !== state) { return; }
+			if (!response || !response.ok || !response.candidate
+				|| (response.error && response.sent === 0)) {
+				stageRemoteProbeStop(false);
+				stageRemoteError(stageRemoteFailureText(response));
+				return;
+			}
+			state.candidate = response.candidate;
+			state.current = response.step;
+			state.next = response.next;
+			state.total = response.total || (response.step + 1);
+			state.finished = !!response.done;
+			stageRemoteRender();
+			if (!state.finished) {
+				state.timer = setTimeout(function () {
+					stageRemoteProbeStep(endpoint, state);
+				}, 2500);
+			}
+		})
+		.fail(function (xhr) {
+			if (stageRemoteView().probe !== state) { return; }
+			stageRemoteProbeStop(false);
+			var body = (xhr && xhr.responseJSON) || {};
+			stageRemoteError(stageRemoteFailureText({
+				error: body.error || stageRemoteT('The request failed.'),
+				preflight: body.preflight,
+			}));
+		});
+}
+
+function stageRemoteProbeWorked(endpoint) {
+	var state = stageRemoteView().probe;
+	if (!state || !state.candidate) {
+		stageRemoteError(stageRemoteT('No code has been tried yet.'));
+		return;
+	}
+	var candidate = state.candidate;
+	var device = stageRemoteSelectedDevice();
+	var map = stageRemoteDeviceRemotes(device);
+	var fallback = map[stageRemoteMapKey('Power')]
+		|| ((device && device.brand ? device.brand + ' ' : '') + 'Power');
+	if (typeof jawnosPrompt !== 'function') { return; }
+	jawnosPrompt(stageRemoteT('Name this remote'), fallback, function (value) {
+		var name = stageRemoteTrim(value);
+		if (!name) {
+			stageRemoteError(stageRemoteT('A remote needs a name before it can be saved.'));
+			return;
+		}
+		var data = {
+			endpoint: stageRemoteId(endpoint),
+			name: name,
+			seq: candidate.seq,
+			pin: (Array.isArray(endpoint.pins) && endpoint.pins.length) ? endpoint.pins[0] : undefined,
+		};
+		if (candidate.protocol === 'NEC') {
+			data.protocol = 'NEC';
+			data.address = candidate.address;
+			data.command = candidate.command;
+			data.bits = candidate.bits;
+			data.repeats = candidate.repeats;
+		}
+		stageRemotePost('/manager/stage/ir/save', data, function () {
+			stageRemoteView().probe = null;
+			stageRemoteLoad();
+		});
+	});
+}
+
+function stageRemoteProbePanel(endpoint) {
+	var id = stageRemoteId(endpoint);
+	var state = stageRemoteView().probe;
+	var panel = $('<section>', { 'class': 'stage_remote_learn_panel stage_remote_probe' });
+	panel.append($('<h4>', { text: stageRemoteT('Learn the remote') }));
+	if (state && state.endpoint === id) {
+		var progress = state.candidate
+			? stageRemoteT('Trying') + ' ' + (state.current + 1) + ' '
+				+ stageRemoteT('of') + ' ' + state.total
+				+ (state.candidate.label ? ': ' + state.candidate.label : '')
+			: stageRemoteT('Starting...');
+		panel.append($('<div>', { 'class': 'stage_remote_learn_wait', text: progress }));
+		if (state.finished) {
+			panel.append($('<p>', {
+				'class': 'stage_remote_learn_note',
+				text: stageRemoteT('The list ended. Press That worked if the device responded.'),
+			}));
+		}
+		var worked = $('<button>', {
+			type: 'button', 'class': 'stage_remote_learn_button stage_remote_probe_worked',
+			text: stageRemoteT('That worked'),
+		});
+		worked.on('click', function () { stageRemoteProbeWorked(endpoint); });
+		var stop = $('<button>', {
+			type: 'button', 'class': 'stage_remote_learn_button stage_remote_probe_stop',
+			text: stageRemoteT('Stop'),
+		});
+		stop.on('click', function () { stageRemoteProbeStop(false); });
+		panel.append(worked);
+		panel.append(stop);
+		return panel;
+	}
+
+	panel.append($('<p>', {
+		'class': 'stage_remote_learn_note',
+		text: endpoint && endpoint.source === 'watch'
+			? stageRemoteT('Point the watch at the device and press Learn. It tries a few common Power codes; press That worked when the device responds.')
+			: stageRemoteT('Point the blaster at the device and press Learn. It tries a few common Power codes; press That worked when the device responds.'),
+	}));
+	var learn = $('<button>', {
+		type: 'button', 'class': 'stage_remote_learn_button stage_remote_probe_start',
+		text: stageRemoteT('Learn'),
+	});
+	learn.on('click', function () { stageRemoteProbeStart(endpoint); });
+	panel.append(learn);
+	return panel;
+}
+
 // ----------------------------------------------------------------- rendering
 
 function stageRemoteRender() {
@@ -700,6 +864,7 @@ function stageRemoteHandset() {
 			stageWindowBind($(this));
 			stageRemoteView().deviceId = String($(this).val() || '');
 			stageRemoteView().hpEcho = null;
+			stageRemoteView().probe = null;
 			stageRemoteRender();
 		});
 		picker.append(choose);
@@ -721,6 +886,7 @@ function stageRemoteHandset() {
 			stageWindowBind($(this));
 			stageRemoteView().target = String($(this).val() || '');
 			stageRemoteView().hpEcho = null;
+			stageRemoteView().probe = null;
 			stageRemoteRender();
 		});
 		handset.append(select);
@@ -1624,6 +1790,7 @@ function stageRemoteCard(endpoint, index) {
 	// A blaster keeps the manual form: a pasted raw sequence or a NEC address
 	// and command from a chart. A receiver is learned in the bench above.
 	if (endpoint && endpoint.kind === 'blaster' && endpoint.configured && !error) {
+		card.append(stageRemoteProbePanel(endpoint));
 		card.append(stageRemoteCodeForm(id, pins));
 	}
 
@@ -1648,9 +1815,10 @@ function stageRemoteEndpointError(endpoint, label) {
 	return '';
 }
 
-// A blaster has no receiver, so it cannot learn. A person can still name a raw
-// sequence (the comma-separated microseconds an alarm clock learns or a code
-// list gives) and store it here, or give a NEC address and command from a
+// A blaster has no receiver, so it cannot learn a burst. The Learn search above
+// tries common Power codes; this form is the manual fallback. A person can name
+// a raw sequence (the comma-separated microseconds an alarm clock learns or a
+// code list gives) and store it here, or give a NEC address and command from a
 // manufacturer's code chart and let the backend build the same frame the watch
 // would. Either way a send replays the stored sequence unchanged. The watch
 // keeps its one emitter pin, which the backend forces when it saves.

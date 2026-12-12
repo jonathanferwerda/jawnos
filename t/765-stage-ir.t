@@ -50,7 +50,7 @@ require 'JawnOS/Controller/manager_stage.pm';
 package main;
 
 # --- the route rows and their actions ---------------------------------------
-subtest 'the five IR routes are registered and reach their actions' => sub {
+subtest 'the six IR routes are registered and reach their actions' => sub {
 	my $routes = [ JawnOS::Routes::manager_stage->routes ];
 	my %by = map { lc($_->[1]) . ' ' . $_->[2] => $_ } @{$routes};
 	my @want = (
@@ -59,6 +59,7 @@ subtest 'the five IR routes are registered and reach their actions' => sub {
 		[ 'post', '/manager/stage/ir/save' ],
 		[ 'post', '/manager/stage/ir/send' ],
 		[ 'post', '/manager/stage/ir/delete' ],
+		[ 'post', '/manager/stage/ir/probe' ],
 	);
 	for my $w ( @want ) {
 		my $row = $by{ $w->[0] . ' ' . $w->[1] };
@@ -441,6 +442,88 @@ subtest 'a failed watch send carries the preflight that names the stale road' =>
 	is($pf->{'bridge_capable'}, 1, 'this machine can drive the bridge');
 	is($pf->{'this_homebase'}, 1, 'and it is the watch homebase');
 	is($pf->{'homebase'}, 'phone@house', 'the operator door names the paired machine');
+};
+
+subtest 'the Learn search sends a candidate without storing it' => sub {
+	local *JawnOS::Stage::Remote::stage_ir_discover = $discover;
+	local *subs::remote_store_read = $store;
+	my @sent;
+	local *subs::remote_send_seq = sub {
+		my ($args) = @_;
+		push @sent, { %{$args} };
+		return { ok => 1, sent => 1, pin => 2, via => 'relay' };
+	};
+	local *subs::ble_bridge_capable = sub { return 1 };
+	local *subs::ble_owns = sub { return 1 };
+	local *subs::ble_device_specs = sub { return { computer => 'phone@house' } };
+	local *subs::ble_chip_record = sub { return undef };
+
+	my $c = FakeStageIrC->new({
+		endpoint => 'watch:w1', step => 0, brand => '', kind => '',
+	});
+	Manager::action_53118($c);
+	my $json = $c->{'json'};
+	is($json->{'ok'}, 1, 'the first candidate is sent');
+	is($json->{'sent'}, 1, 'and reported sent');
+	is($json->{'via'}, 'relay', 'on the relay road');
+	is($json->{'step'}, 0, 'the step is echoed');
+	is($json->{'next'}, 1, 'with the next step');
+	is($json->{'done'}, 0, 'and more candidates remain');
+	is($json->{'candidate'}{'label'}, 'Polaroid TV (MODEL #315)', 'the raw Polaroid TV code is first');
+	like($json->{'candidate'}{'seq'}, qr/^714,861,/, 'and carries its raw sequence');
+	is($sent[-1]{'chip_id'}, 'w1', 'the candidate goes to the watch chip');
+	is($sent[-1]{'address'}, '192.168.1.9', 'through its address');
+	is($sent[-1]{'port'}, 3000, 'and relay port');
+	is($sent[-1]{'seq'}, $json->{'candidate'}{'seq'}, 'the exact candidate sequence');
+
+	my $past = FakeStageIrC->new({
+		endpoint => 'watch:w1', step => 99, brand => '', kind => '',
+	});
+	Manager::action_53118($past);
+	is($past->{'json'}{'ok'}, 0, 'a step past the list is refused');
+	is($past->{'json'}{'done'}, 1, 'and marked done');
+
+	my $receiver = FakeStageIrC->new({
+		endpoint => 'pico:chipA:receiver', step => 0, brand => '', kind => '',
+	});
+	Manager::action_53118($receiver);
+	is($receiver->{'json'}{'ok'}, 0, 'a receiver cannot run the search');
+	like($receiver->{'json'}{'error'}, qr/blaster/, 'and says to choose a blaster');
+};
+
+subtest 'the Learn search uses a code store Power row first' => sub {
+	package FakeStageRows;
+	sub hashes { return $_[0]->{'rows'} }
+	package main;
+	local *JawnOS::Stage::Remote::stage_ir_discover = $discover;
+	local *subs::remote_store_read = $store;
+	local *subs::remote_send_seq = sub { return { ok => 1, sent => 1, pin => 2, via => 'relay' } };
+	local *subs::ble_bridge_capable = sub { return 0 };
+	local *subs::ble_owns = sub { return 0 };
+	local *subs::ble_device_specs = sub { return {} };
+	local *subs::ble_chip_record = sub { return undef };
+	local *subs::db_query = sub {
+		return bless { rows => [ {
+			'source_uuid' => 'src_toshiba',
+			'model'       => 'TV (IRDB)',
+			'button'      => 'Power',
+			'label'       => 'Power',
+			'protocol'    => 'NEC',
+			'address'     => 64,
+			'command'     => 2,
+			'bits'        => 32,
+			'repeats'     => 1,
+			'seq'         => '9000,4500,560',
+		} ] }, 'FakeStageRows';
+	};
+
+	my $c = FakeStageIrC->new({
+		endpoint => 'watch:w1', step => 0, brand => 'Toshiba', kind => 'tv',
+	});
+	Manager::action_53118($c);
+	is($c->{'json'}{'candidate'}{'label'}, 'TV (IRDB) Power', 'the store Power row is first');
+	is($c->{'json'}{'candidate'}{'address'}, 64, 'with its address');
+	is($c->{'json'}{'candidate'}{'protocol'}, 'NEC', 'and its protocol');
 };
 
 # --- remote_send_http honours the target's address and port ------------------

@@ -160,6 +160,30 @@ sub remote_send {
 	my $seq = $entry->{'seq'};
 	return { ok => 0, error => 'remote has no seq' } unless defined $seq && length $seq;
 
+	return _remote_deliver($data, $pin, $seq, $name);
+}
+
+sub remote_send_seq {
+	# Replay a sequence the caller already built, without a store row. The
+	# Remote pill's Learn search uses this to try a candidate Power code: the
+	# same socket/HTTP/BLE roads as a stored remote, and nothing written.
+	my ($data) = @_;
+	$data = {} unless ref $data eq 'HASH';
+	my $chip_id = $data->{'chip_id'} || '';
+	return { ok => 0, error => 'no chip' } unless defined $chip_id && length $chip_id;
+	my $seq = &remote_seq_clean($data->{'seq'});
+	return { ok => 0, error => 'remote has no seq' } unless defined $seq && length $seq;
+	my $name = defined $data->{'name'} ? $data->{'name'} : '';
+	$name =~ s/^\s+|\s+$//g;
+	$name = 'probe' unless length $name;
+	return _remote_deliver($data, $data->{'pin'}, $seq, $name);
+}
+
+sub _remote_deliver {
+	my ($data, $pin, $seq, $name) = @_;
+	my $edt = $data->{'edt'} || 'microcontroller';
+	my $chip_id = $data->{'chip_id'} || '';
+
 	my $uuid = &subs::random_string_creator();
 	my $timestamp = &subs::rightNow();
 	my $appt_uuid = $data->{'appt_uuid'};

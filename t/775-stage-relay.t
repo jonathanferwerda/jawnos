@@ -246,4 +246,29 @@ like($remotes, qr/sub remote_relay_send/, 'the sender defines the peer relay');
 like($remotes, qr/if \(!\$sent && defined \$data->\{'relay_host'\}/,
 	'it tries the relay only after the direct road did not answer');
 
+# A sequence the caller already built (the Learn search) replays through the
+# same roads without a store row.
+{
+	local *subs::device_ws_write_frame = sub { return 1 };
+	local *subs::remote_send_http = sub { return 1 };
+	my $sent = subs::remote_send_seq({
+		edt => 'watch', chip_id => 'w1', pin => 2, seq => '9000,4500,560',
+		name => 'candidate', address => '192.168.1.9', port => 3000,
+	});
+	is($sent->{'ok'}, 1, 'a built sequence sends without a store row');
+	is($sent->{'sent'}, 1, 'and reports delivery');
+	is($sent->{'via'}, 'http', 'on the target road');
+	is($sent->{'pin'}, 2, 'with the pin');
+	is($sent->{'name'}, 'candidate', 'and the candidate name');
+}
+{
+	local *subs::remote_send_http = sub { return 0 };
+	local *subs::remote_relay_send = sub { return 1 };
+	my $sent = subs::remote_send_seq({
+		edt => 'watch', chip_id => 'w1', pin => 2, seq => '9000,4500,560',
+		address => '192.168.1.9', port => 3000, relay_host => 'Phone',
+	});
+	is($sent->{'via'}, 'relay', 'a built sequence falls back to the relay');
+}
+
 done_testing();
