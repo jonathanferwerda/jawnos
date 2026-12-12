@@ -1,4 +1,4 @@
-# tests-for: desktop/jawnos_desktop/engine.py desktop/jawnos_desktop/gtk_shell.py desktop/jawnos_desktop/gtk_panel.py desktop/jawnos_desktop/qt_panel.py desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/bridge.py desktop/jawnos_desktop/core.py desktop/jawnos_desktop/trust.py public/js/manager/screening.js public/js/manager/screen_sources.js public/js/manager/junderground/01_junderground_iife.js engine/crates/jawn-video/src/screen.rs engine/crates/jawn-video/src/bin/jawn_video.rs engine/crates/jawn-video/src/remote.rs engine/crates/jawn-video/src/remote_session.rs engine/crates/jawn-video/src/remote_chunk.rs engine/crates/jawn-video/src/remote_turn.rs engine/crates/jawn-video/src/serve.rs lib/JawnOS/Video/Engine.pm lib/JawnOS/Controller/manager_misc2.pm lib/JawnOS/Routes/manager_misc2.pm scripts/jawnos_deps.pl
+# tests-for: desktop/jawnos_desktop/engine.py desktop/jawnos_desktop/gtk_shell.py desktop/jawnos_desktop/gtk_panel.py desktop/jawnos_desktop/qt_panel.py desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/bridge.py desktop/jawnos_desktop/core.py desktop/jawnos_desktop/trust.py public/js/manager/screening.js public/js/manager/screen_sources.js public/js/music.js public/js/manager/junderground/01_junderground_iife.js engine/crates/jawn-video/src/screen.rs engine/crates/jawn-video/src/bin/jawn_video.rs engine/crates/jawn-video/src/remote.rs engine/crates/jawn-video/src/remote_session.rs engine/crates/jawn-video/src/remote_chunk.rs engine/crates/jawn-video/src/remote_turn.rs engine/crates/jawn-video/src/serve.rs lib/JawnOS/Video/Engine.pm lib/JawnOS/Controller/manager_misc2.pm lib/JawnOS/Routes/manager_misc2.pm scripts/jawnos_deps.pl
 # covers:    the desktop's second engine: the engine registry (qt default,
 #            webkit opt-in, ladybird deferred by name), the saved setting both
 #            panels write and the launcher reads, the capability record the
@@ -138,5 +138,18 @@ like($jg, qr/window\.jawnosJoinCall = function/, 'and the sidecar window joins b
 like($jg, qr/jgPost\('\/manager\/junderground\/join'/, 'through the ordinary join grant, not a special path');
 like($qt_shell, qr/window\.jawnosJoinCall/, 'the Qt --call hook dispatches mesh specs to it');
 like($qt_shell, qr/JSON\.parse\(spec\)/, 'parsing the spec the page posted');
+
+# --- laptop findings: gate retries, mse telemetry, SourceBuffer guards -------
+like($gtk_shell, qr/delay = 2000 if self\._gate_retries <= 3 else 30000/,
+	'gate retries slow down but never give up (a Manager restart can outlast three)');
+like($gtk_shell, qr/self\._gate_retries = 0/,
+	'and reset once a load proves the session again');
+like($gtk_shell, qr/console-message/, 'the GTK shell routes page console lines');
+like($gtk_shell, qr/jawnos-mse:/, 'the Music bounds audit reaches mse.log here too, as on Qt');
+my $music = read_file("$root/public/js/music.js");
+like($music, qr/try \{ m\.sb\.mode = 'segments'; \} catch/,
+	'a SourceBuffer that refuses mode does not lose the stream');
+like($music, qr/try \{ m\.sb\.timestampOffset = m\.start \|\| 0; \} catch/,
+	'and the same for timestampOffset');
 
 done_testing();

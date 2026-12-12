@@ -35,6 +35,8 @@ If a site asks for something we do not recognise, we deny it by default.
 import glob
 import json
 import os
+import sys
+import time
 from urllib.parse import urljoin, urlparse
 
 from . import DESKTOP_DIR, bridge, core, trust  # noqa: E402
@@ -566,6 +568,7 @@ class WebViewPanel(Gtk.Box):
             ))
         except Exception:
             pass
+        view.connect("console-message", self._on_console_message)
         view.connect("load-changed", self._on_load_changed)
         view.connect("load-failed", self._on_load_failed)
         view.connect("load-failed-with-tls-errors", self._on_tls_error)
@@ -700,6 +703,31 @@ class WebViewPanel(Gtk.Box):
             import sys
             sys.stderr.write("webkit-caps %s\n" % json.dumps(self._caps))
 
+    def _on_console_message(self, _view, message):
+        """Route the Music overlay's ``jawnos-mse:`` lines to the state log.
+
+        The Qt shell does the same in ``JawnPage.javaScriptConsoleMessage``;
+        without it the bounds audit is invisible in this engine (a black
+        video window left no trace on the laptop, 2026-12-12). Other
+        console lines keep WebKit's own handling.
+        """
+        try:
+            text = message.get_text() or ""
+        except Exception:
+            return False
+        if text.startswith("jawnos-mse:"):
+            try:
+                with open(os.path.join(core.state_dir(), "mse.log"), "a",
+                          encoding="utf-8") as fh:
+                    fh.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), text))
+            except OSError:
+                pass
+            try:
+                sys.stderr.write(text + "\n")
+            except Exception:
+                pass
+        return False
+
     def _on_load_changed(self, view, event):
         if event == WebKit2.LoadEvent.STARTED:
             # A new document starts from the declared floor again (the
@@ -726,10 +754,18 @@ class WebViewPanel(Gtk.Box):
             return
         # Landing on the gate means the session cookie did not take. Go through
         # the ticket again (which mints a fresh session) rather than re-asking for
-        # the manager, which would only gate again.
-        if (view.get_title() or "").strip().lower() == "gate" and self._gate_retries < 3:
+        # the manager, which would only gate again. A Manager restart mid-run
+        # lands here too (its session secret rotates under the view), and three
+        # quick retries can expire inside that window, leaving the Gate up
+        # forever (seen on the laptop, 2026-12-12): keep retrying at a slow
+        # cadence while the Gate persists, and reset the count on any load
+        # that proves the session again.
+        if (view.get_title() or "").strip().lower() == "gate":
             self._gate_retries += 1
-            GLib.timeout_add(2000, self._retry_login)
+            delay = 2000 if self._gate_retries <= 3 else 30000
+            GLib.timeout_add(delay, self._retry_login)
+        else:
+            self._gate_retries = 0
 
     def _after_login(self):
         self.load(self._manager_url)

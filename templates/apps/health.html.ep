@@ -427,7 +427,7 @@
 #health .health_symptom_picker[hidden] { display: none; }
 #health .health_symptom_title { font-size: 13px; font-weight: 600; margin: 0 0 6px 0; }
 #health .health_symptom_rows { display: flex; flex-wrap: wrap; gap: 4px; }
-#health .health_symptom_row { font: inherit; font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line, rgba(0,0,0,0.3)); background: var(--panel); color: inherit; cursor: pointer; }
+#health .health_symptom_row { font: inherit; font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line, rgba(0,0,0,0.3)); background: var(--panel); color: inherit; cursor: var(--jawnos-cursor-pointer, pointer); }
 #health .health_symptom_row:hover, #health .health_symptom_row:focus { background: rgba(43,102,102,0.18); }
 #health .health_symptom_row[data-promoted="1"] { border-color: rgba(224,184,30,0.75); }
 #health .health_symptom_custom { margin-top: 7px; padding-top: 6px; border-top: 1px solid var(--line, rgba(0,0,0,0.18)); }

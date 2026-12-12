@@ -14959,10 +14959,13 @@ function musicVideoMseOpenSource(codec, audio, container, mime) {
 		if (m.ms !== ms) { return; }
 		try {
 			m.sb = ms.addSourceBuffer(m.mime);
-			m.sb.mode = 'segments';
+			// 'segments' is the default mode; an engine whose SourceBuffer
+			// rejects the assignment (WebKitGTK builds vary) must not lose
+			// the whole stream to it.
+			try { m.sb.mode = 'segments'; } catch (e) { }
 			// The engine's fMP4 timeline starts at zero; the route's `start` is
 			// the song position, so shift the appended data onto that clock.
-			m.sb.timestampOffset = m.start || 0;
+			try { m.sb.timestampOffset = m.start || 0; } catch (e) { }
 			// A fresh buffer's media time starts at zero, but the picture's data
 			// begins at the song start; park the element there so the first
 			// fragment decodes instead of leaving currentTime at 0.
