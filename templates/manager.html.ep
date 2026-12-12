@@ -273,11 +273,13 @@
 		border-top: 2px solid var(--line);
 		border-right: 2px solid var(--line);
 	}
-	#thejawn_companion .thejawn_bubble_row { display: flex; gap: 4px; margin-top: 6px; align-items: center; }
+	#thejawn_companion .thejawn_bubble_row { display: flex; gap: 4px; margin-top: 6px; align-items: flex-end; }
 	#thejawn_companion .thejawn_bubble_input {
 		flex: 1 1 auto; min-width: 0;
-		font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 8px;
+		font: inherit; font-size: 13px; line-height: 1.35; padding: 4px 8px; border-radius: 8px;
 		border: 1px solid var(--line); background: var(--panel-2); color: inherit;
+		box-sizing: border-box; min-height: 28px; resize: none; overflow-y: auto;
+		user-select: text; -webkit-user-select: text;
 	}
 	#thejawn_companion .thejawn_bubble_open {
 		flex: 0 0 auto; width: 28px; height: 28px; line-height: 1;
@@ -299,7 +301,7 @@
 				<div class="thejawn_bubble_reply"></div>
 			</div>
 			<div class="thejawn_bubble_row">
-				<input type="text" class="thejawn_bubble_input" placeholder="<%= &subs::ui('Ask') %> <%= $companion_name %>…" aria-label="<%= &subs::ui('Ask') %> <%= $companion_name %>">
+				<textarea class="thejawn_bubble_input" rows="1" placeholder="<%= &subs::ui('Ask') %> <%= $companion_name %>…" aria-label="<%= &subs::ui('Ask') %> <%= $companion_name %>"></textarea>
 				<button type="button" class="thejawn_bubble_open" aria-label="<%= &subs::ui('Open the Guide chat') %>" hint="<%= &subs::ui('Open the Guide chat') %>">⤢</button>
 			</div>
 			<div class="thejawn_bubble_actions">

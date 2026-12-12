@@ -73,7 +73,7 @@ my $defaults = read_file($defaults_path);
 my $help = read_file($help_path);
 
 # ---------------------------------------------------------------- the script
-like($companion, qr/find\('\.thejawn_bubble_input'\)\.val\(''\)/,
+like($companion, qr/var input = bubble\.find\('\.thejawn_bubble_input'\);\s*\n\s*input\.val\(''\);/,
 	'sending from the bubble clears its input, so a sent line does not reopen');
 like($companion, qr{url:\s*'/manager/help/act'}, 'the bubble runs the Guide action turn');
 like($companion, qr/helpDoAction\(a,/, 'and executes it through the shared whitelist');
@@ -85,6 +85,12 @@ like($companion, qr/thejawnBubbleAffirmative\(said\)/, 'an affirmative promotes 
 like($companion, qr/A new line is not answered yet/, 'a new line clears the previous answer before asking');
 like($companion, qr/function thejawnBubbleChatReply\s*\(/, 'the answer is written into the bubble');
 unlike($companion, qr/assistantAsk\(panel\)/, 'the bubble no longer opens the associate to send');
+like($companion, qr/function thejawnBubbleGrowInput\s*\(/, 'the bubble composer grows as the words wrap');
+like($companion, qr/\$\(document\)\.on\('input', '\.thejawn_bubble_input'/, 'typing regrows the bubble composer');
+like($companion, qr/\(e\.key === 'Enter' \|\| e\.which === 13\) && !e\.shiftKey/, 'Shift+Enter inserts a line instead of sending');
+like($companion, qr/var draft = input\.length \? \$\.trim\(input\.val\(\) \|\| ''\) : '';/, 'expanding keeps the half-written line');
+like($companion, qr/question\.val\(draft\);/, 'the full Guide receives the bubble draft');
+like($companion, qr/if \(moved && input\.length\)/, 'the bubble keeps a draft that had nowhere to go');
 like($companion, qr/^function thejawnCompanionClampPos\s*\(/m, 'the clamp helper is top-level');
 like($companion, qr/^function thejawnCompanionMoved\s*\(/m, 'the drag-threshold helper is top-level');
 like($companion, qr/^function thejawnCompanionSet\s*\(/m, 'the live show/hide entry point exists');
@@ -518,6 +524,9 @@ unlike($manager_ep, qr/hint="[^"]*Drag Jawn/, 'the companion carries no hover hi
 	like($manager_ep, qr/thejawn_bubble_chat/, 'the shell ships the in-place chat');
 	like($manager_ep, qr/thejawn_bubble_you/, 'the chat keeps the person line');
 	like($manager_ep, qr/thejawn_bubble_reply/, 'and the reply line');
+	like($manager_ep, qr/<textarea[^>]*class="thejawn_bubble_input"/, 'the bubble composer is a textarea that can grow');
+	like($manager_ep, qr/class="thejawn_bubble_input"[^>]*rows="1"/, 'the composer starts one line tall');
+	unlike($manager_ep, qr/<input[^>]*class="thejawn_bubble_input"/, 'the composer is no longer a single-line input');
 like($manager_ep, qr/the_jawn_mood_name/, 'the shell seeds his mood from the house mood');
 
 # ---------------------------------------------------------------- the bundle

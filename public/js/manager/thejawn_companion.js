@@ -1268,6 +1268,17 @@ function thejawnBubbleEl() {
 	return $('#thejawn_companion .thejawn_bubble');
 }
 
+/* The composer starts on one line and grows as the words wrap, using the
+   associate's own sizing; a taller bubble is re-placed so it still hangs on
+   the glass. */
+function thejawnBubbleGrowInput(input) {
+	var box = (input && input.jquery) ? input : $(input);
+	if (!box.length || typeof assistantGrowInput != 'function') { return; }
+	var before = box.outerHeight();
+	assistantGrowInput(box);
+	if (box.outerHeight() !== before) { thejawnBubblePlace(thejawnCompanionEl()); }
+}
+
 var thejawnBubbleChatOpen = false;
 var thejawnBubbleChatSeq = 0;
 
@@ -1544,6 +1555,7 @@ function thejawnBubbleShow(bubble, focusInput) {
 	var verdicts = (kind === 'rest' || kind === 'agenda');
 	el.find('.thejawn_bubble_more, .thejawn_bubble_less').css('display', verdicts ? '' : 'none');
 	el.removeAttr('hidden');
+	thejawnBubbleGrowInput(el.find('.thejawn_bubble_input').first());
 	thejawnBubblePlace(thejawnCompanionEl());
 	thejawnCompanionRefreshAttentive();
 	/* Ready for input when he was clicked to it — a poll that merely
@@ -1568,6 +1580,7 @@ function thejawnBubbleShowLocal(text, focusInput) {
 	el.attr('data-kind', 'local');
 	el.find('.thejawn_bubble_more, .thejawn_bubble_less').css('display', 'none');
 	el.removeAttr('hidden');
+	thejawnBubbleGrowInput(el.find('.thejawn_bubble_input').first());
 	thejawnBubblePlace(thejawnCompanionEl());
 	thejawnCompanionRefreshAttentive();
 	if (focusInput) {
@@ -1806,7 +1819,9 @@ function thejawnBubbleSend(text) {
 	if (!said) { return; }
 	var bubble = thejawnBubbleEl();
 	if (!bubble.length) { return; }
-	bubble.find('.thejawn_bubble_input').val('');
+	var input = bubble.find('.thejawn_bubble_input');
+	input.val('');
+	thejawnBubbleGrowInput(input);
 	thejawnBubbleConsumeLine();
 	var chat = bubble.find('.thejawn_bubble_chat');
 	if (!chat.length) { return; }
@@ -1834,6 +1849,9 @@ function thejawnBubbleHandoff(panel) {
 }
 
 function thejawnBubbleOpen() {
+	var bubble = thejawnBubbleEl();
+	var input = bubble.find('.thejawn_bubble_input').first();
+	var draft = input.length ? $.trim(input.val() || '') : '';
 	thejawnBubbleAck('seen');
 	thejawnBubbleHide(true);
 	thejawnBubbleShownId = '';
@@ -1844,7 +1862,26 @@ function thejawnBubbleOpen() {
 		panel = thejawnCompanionOpen();
 	}
 	thejawnBubbleHandoff(panel);
-	if (panel && panel.length) { panel.find('.assistant_question').first().focus(); }
+	var moved = false;
+	if (panel && panel.length) {
+		var question = panel.find('.assistant_question').first();
+		/* A line begun in the bubble moves to the full panel instead of making
+		   the person type it again. It is not sent: the panel waits for them. */
+		if (draft && question.length) {
+			question.val(draft);
+			if (typeof assistantGrowInput == 'function') { assistantGrowInput(question); }
+			moved = true;
+		}
+		question.focus();
+		if (draft && question.length && question[0].setSelectionRange) {
+			question[0].setSelectionRange(draft.length, draft.length);
+		}
+	}
+	/* Keep the draft when there was nowhere to put it, rather than losing it. */
+	if (moved && input.length) {
+		input.val('');
+		thejawnBubbleGrowInput(input);
+	}
 }
 
 $(document).on('click', '.thejawn_bubble_open', function (e) {
@@ -1853,7 +1890,8 @@ $(document).on('click', '.thejawn_bubble_open', function (e) {
 });
 
 $(document).on('keydown', '.thejawn_bubble_input', function (e) {
-	if (e.key === 'Enter' || e.which === 13) {
+	/* Enter sends; Shift+Enter is the person's own line break. */
+	if ((e.key === 'Enter' || e.which === 13) && !e.shiftKey) {
 		e.preventDefault();
 		e.stopPropagation();
 		thejawnBubbleSend($(this).val());
@@ -1862,6 +1900,11 @@ $(document).on('keydown', '.thejawn_bubble_input', function (e) {
 		e.stopPropagation();
 		thejawnBubbleHide(true);
 	}
+});
+/* Words that outgrow the bubble's width wrap, and the composer grows a line
+   rather than hiding the rest. */
+$(document).on('input', '.thejawn_bubble_input', function () {
+	thejawnBubbleGrowInput(this);
 });
 $(document).on('click', '.thejawn_bubble_more', function (e) {
 	e.stopPropagation();

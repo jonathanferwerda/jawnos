@@ -3,6 +3,10 @@
 Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
+## 2026-12-12
+
+- v0.1.5409 - guide: carry a bubble draft into the full panel and grow its composer
+
 ## 2026-12-11
 
 - v0.1.5408 - downloads: the app release names 0.118.407 (jawnos-app-1405-0.118.407.apk)
