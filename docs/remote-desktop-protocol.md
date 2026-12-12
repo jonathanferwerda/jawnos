@@ -22,6 +22,15 @@ The checkpoint carries Motion JPEG over a WebSocket; production carries the
 same messages over a WebRTC data channel, bound by section 10, with the
 switch as the rendezvous only.
 
+**2026-12-12 addendum:** the viewer role has a second implementation. Where
+the page's engine has no `RTCPeerConnection` (WebKitGTK on Debian/Ladybird),
+the video engine (`jawn-video`, `remote` feature) terminates the data
+channel itself: it creates the offer, the page relays offer/answer/ICE over
+the room socket unchanged, and JRC1 JSON + Motion JPEG pictures cross
+`remote_poll` on the engine control socket. The wire contract above is
+unchanged; only the endpoint process differs. Screening and house mesh
+calls still need a page peer connection (or the Qt sidecar).
+
 ## 1. Roles and transport
 
 - **Agent** (the controlled endpoint) is the client. It dials out; a customer

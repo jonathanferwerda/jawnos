@@ -2001,4 +2001,49 @@ sub action_99757 {
 	$c->render(json => { ok => 1, online => $online });
 }
 
+# POST /manager/remote_engine
+# The video engine's remote-desktop viewer transport. The page brokers the
+# room signaling itself (the switch socket needs no RTC) and this action
+# passes the SDP/ICE strings and JRC1 relays to the engine session, which
+# terminates the data channel -- so the viewer works in an engine with no
+# RTCPeerConnection. Body: {action: begin|answer|ice|input|camera|poll|
+# close, ...}; the reply is the engine's, relayed as-is.
+sub action_9311 {
+	my $c = shift;
+	unless (($c->session('authentication') || '') eq 'approved'
+		&& ($c->session('privilege') || '') eq 'citizen') {
+		return $c->render(json => { ok => 0, error => 'denied' });
+	}
+	my $body = eval { $c->req->json } || {};
+	$body = {} unless ref $body eq 'HASH';
+	my $action = $body->{'action'} || $c->param('action') || '';
+	require JawnOS::Video::Engine;
+	my $reply;
+	if ($action eq 'begin') {
+		$reply = JawnOS::Video::Engine::video_engine_remote_begin($body->{'ice_servers'});
+	}
+	elsif ($action eq 'answer') {
+		$reply = JawnOS::Video::Engine::video_engine_remote_answer($body->{'sdp'});
+	}
+	elsif ($action eq 'ice') {
+		$reply = JawnOS::Video::Engine::video_engine_remote_ice($body->{'candidate'});
+	}
+	elsif ($action eq 'input') {
+		$reply = JawnOS::Video::Engine::video_engine_remote_input($body->{'message'});
+	}
+	elsif ($action eq 'camera') {
+		$reply = JawnOS::Video::Engine::video_engine_remote_camera($body->{'jpeg_b64'});
+	}
+	elsif ($action eq 'poll') {
+		$reply = JawnOS::Video::Engine::video_engine_remote_poll();
+	}
+	elsif ($action eq 'close') {
+		$reply = JawnOS::Video::Engine::video_engine_remote_close();
+	}
+	else {
+		$reply = { ok => 0, error => 'unknown remote engine action' };
+	}
+	$c->render(json => $reply);
+}
+
 1;

@@ -38,6 +38,21 @@ like($js, qr/newer\(msg, latest\)/, 'a newer msg abandons an incomplete older on
 like($js, qr/entry\.parts !== parts/, 'a parts disagreement drops the message');
 
 like($js, qr/CHANNEL_LABEL = 'jawnos-remote'/, 'the data channel is labelled jawnos-remote');
+
+# The engine transport: where the page engine has no RTCPeerConnection the
+# video engine terminates the data channel instead (signaling unchanged).
+like($js, qr/typeof RTCPeerConnection === 'undefined'\) \{\s*\n\s*\/\/ No RTC in this engine/,
+	'a missing RTCPeerConnection falls to the engine transport, not a refusal');
+like($js, qr/function startEnginePeer\(\)/, 'the engine peer is a stand-in pc/dc pair');
+like($js, qr/\/manager\/remote_engine/, 'brokering strings to the engine over the Manager route');
+like($js, qr/engineCall\('begin'/, 'begin asks the engine for its offer');
+like($js, qr/engineCall\('answer'/, 'the agent answer is fed to the engine');
+like($js, qr/engineCall\('ice'/, 'and trickled ICE both ways');
+like($js, qr/engineCall\('input'/, 'outbound JSON reassembles to one engine input');
+like($js, qr/engineCall\('camera'/, 'and outbound camera frames ride the same path');
+like($js, qr/feed\(KIND_FRAME/, 'inbound pictures re-enter the shared JRC1 receive path');
+like($js, qr/feed\(KIND_JSON/, 'and inbound JSON takes the same road to deliver');
+unlike($js, qr/This browser has no WebRTC\./, 'the old flat refusal is gone');
 like($js, qr/createDataChannel\(CHANNEL_LABEL, \{ ordered: true \}\)/, 'one ordered data channel is created');
 like($js, qr/stun:stun\.l\.google\.com:19302/, 'a public STUN default is present');
 like($js, qr/ice_servers/, 'the room hello can supply ICE servers');

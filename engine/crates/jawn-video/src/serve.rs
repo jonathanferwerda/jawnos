@@ -484,6 +484,10 @@ pub struct Engine {
     worker: Option<JoinHandle<()>>,
     /// A recording armed for the next start while no worker runs.
     armed_record: Option<RecordRequest>,
+    /// The live remote-desktop viewer session, when one is open. Owned by
+    /// the control thread; the session itself runs on its own thread.
+    #[cfg(all(feature = "remote", feature = "serve"))]
+    remote: Option<crate::RemoteHost>,
 }
 
 impl Engine {
@@ -528,6 +532,8 @@ impl Engine {
             stop: Arc::new(AtomicBool::new(false)),
             worker: None,
             armed_record: None,
+            #[cfg(all(feature = "remote", feature = "serve"))]
+            remote: None,
         }
     }
 
@@ -655,6 +661,8 @@ fn handle_video(engine: &mut Engine, object: &Map<String, Value>) -> String {
         "overlay" => overlay_command(engine, object),
         "record" => record_command(engine, object),
         "broadcast_quality" => broadcast_quality_command(engine, object),
+        "remote_begin" | "remote_answer" | "remote_ice" | "remote_input" | "remote_camera"
+        | "remote_poll" | "remote_close" => remote_command(engine, object, action),
         "status" => status_command(engine),
         other => error_line(format_args!(
             "unknown video action {other:?}; expected plan, replan, start, stop, pause, resume, switch, seek, clock, overlay, record, broadcast_quality or status"
@@ -2565,6 +2573,161 @@ fn validate_dimensions(width: u32, height: u32) -> Result<(), String> {
 // --- reply helpers ----------------------------------------------------------
 
 /// One compact error object.
+/// The remote-desktop viewer session commands (`remote_begin` and friends).
+///
+/// Signaling stays with the page (it relays the offer/answer/ICE over the
+/// room socket as it does for a browser peer); these commands feed the
+/// engine session strings the page carries. `remote_poll` is the return
+/// path: JRC1 JSON events verbatim, pictures base64 and coalesced to the
+/// newest frame, so a slow poll cannot queue a backlog of stale screens.
+#[cfg(all(feature = "remote", feature = "serve"))]
+fn remote_command(engine: &mut Engine, object: &Map<String, Value>, action: &str) -> String {
+    use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+    use crate::remote_session::IceServer;
+    use crate::RemoteEvent;
+
+    fn no_session() -> String {
+        error_line("no remote session is open (remote_begin first)")
+    }
+
+    match action {
+        "remote_begin" => {
+            if engine.remote.is_some() {
+                return error_line("a remote session is already open");
+            }
+            let mut servers: Vec<IceServer> = Vec::new();
+            if let Some(list) = object.get("ice_servers").and_then(Value::as_array) {
+                for entry in list {
+                    let mut urls: Vec<String> = Vec::new();
+                    match entry.get("urls") {
+                        Some(Value::String(one)) => urls.push(one.clone()),
+                        Some(Value::Array(many)) => {
+                            urls.extend(many.iter().filter_map(Value::as_str).map(str::to_string));
+                        }
+                        _ => {}
+                    }
+                    if urls.is_empty() {
+                        continue;
+                    }
+                    servers.push(IceServer {
+                        urls,
+                        username: entry.get("username").and_then(Value::as_str).map(str::to_string),
+                        credential: entry
+                            .get("credential")
+                            .and_then(Value::as_str)
+                            .map(str::to_string),
+                    });
+                }
+            }
+            match crate::RemoteHost::begin(servers) {
+                Ok((host, offer)) => {
+                    engine.remote = Some(host);
+                    json!({ "ok": 1, "offer": offer }).to_string()
+                }
+                Err(error) => error_line(error),
+            }
+        }
+        "remote_answer" => {
+            let Some(host) = &engine.remote else {
+                return no_session();
+            };
+            let Some(sdp) = object.get("sdp").and_then(Value::as_str) else {
+                return error_line("remote_answer needs an \"sdp\" string");
+            };
+            match host.answer(sdp) {
+                Ok(()) => json!({ "ok": 1 }).to_string(),
+                Err(error) => error_line(error),
+            }
+        }
+        "remote_ice" => {
+            let Some(host) = &engine.remote else {
+                return no_session();
+            };
+            let Some(candidate) = object.get("candidate").cloned() else {
+                return error_line("remote_ice needs a \"candidate\" object");
+            };
+            match host.remote_candidate(candidate) {
+                Ok(()) => json!({ "ok": 1 }).to_string(),
+                Err(error) => error_line(error),
+            }
+        }
+        "remote_input" => {
+            let Some(host) = &engine.remote else {
+                return no_session();
+            };
+            let Some(message) = object.get("message") else {
+                return error_line("remote_input needs a \"message\"");
+            };
+            let payload = match serde_json::to_vec(message) {
+                Ok(payload) => payload,
+                Err(error) => return error_line(format!("message does not encode: {error}")),
+            };
+            match host.send_json(payload) {
+                Ok(()) => json!({ "ok": 1 }).to_string(),
+                Err(error) => error_line(error),
+            }
+        }
+        "remote_camera" => {
+            let Some(host) = &engine.remote else {
+                return no_session();
+            };
+            let Some(text) = object.get("jpeg_b64").and_then(Value::as_str) else {
+                return error_line("remote_camera needs a \"jpeg_b64\" string");
+            };
+            match B64.decode(text) {
+                Ok(jpeg) => match host.send_camera(jpeg) {
+                    Ok(()) => json!({ "ok": 1 }).to_string(),
+                    Err(error) => error_line(error),
+                },
+                Err(error) => error_line(format!("jpeg_b64 does not decode: {error}")),
+            }
+        }
+        "remote_poll" => {
+            let Some(host) = &mut engine.remote else {
+                return no_session();
+            };
+            let (events, closed) = host.poll();
+            // Keep only the newest picture: a poller behind a live session
+            // wants the current screen, not every frame it missed.
+            let last_picture = events.iter().rposition(|e| matches!(e, RemoteEvent::Picture(_)));
+            let mut out: Vec<Value> = Vec::new();
+            for (index, event) in events.into_iter().enumerate() {
+                match event {
+                    RemoteEvent::ChannelOpen => out.push(json!({ "type": "open" })),
+                    RemoteEvent::Json(text) => out.push(json!({ "type": "json", "text": text })),
+                    RemoteEvent::Picture(jpeg) => {
+                        if Some(index) == last_picture {
+                            out.push(json!({ "type": "picture", "jpeg_b64": B64.encode(jpeg) }));
+                        }
+                    }
+                    RemoteEvent::Candidate(text) => {
+                        let candidate: Value = serde_json::from_str(&text)
+                            .unwrap_or(Value::String(text));
+                        out.push(json!({ "type": "candidate", "candidate": candidate }));
+                    }
+                    RemoteEvent::Closed(reason) => {
+                        out.push(json!({ "type": "closed", "reason": reason }));
+                    }
+                }
+            }
+            json!({ "ok": 1, "events": out, "closed": closed }).to_string()
+        }
+        "remote_close" => {
+            engine.remote = None;
+            json!({ "ok": 1 }).to_string()
+        }
+        other => error_line(format_args!("unknown remote action {other:?}")),
+    }
+}
+
+#[cfg(not(all(feature = "remote", feature = "serve")))]
+fn remote_command(_engine: &mut Engine, _object: &Map<String, Value>, _action: &str) -> String {
+    error_line(
+        "the video engine was built without the remote feature \
+         (rebuild with --features serve,remote)",
+    )
+}
+
 fn error_line(message: impl std::fmt::Display) -> String {
     json!({ "ok": 0, "error": message.to_string() }).to_string()
 }

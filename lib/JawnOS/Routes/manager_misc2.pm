@@ -54,6 +54,8 @@ sub routes {
 	[9743, 'get', '/manager/backup_serve', 'action_9743'],
 	[9301, 'get', '/manager/remote', 'action_9301'],
 	[9302, 'post', '/manager/remote/start', 'action_9302'],
+	# The video engine's remote viewer transport (signaling stays page-side).
+	[9311, 'post', '/manager/remote_engine', 'action_9311'],
 	[9306, 'post', '/manager/remote/revoke', 'action_9306'],
 	# Remote access from an appointment: mint an 8-character code the customer
 	# types at the customer site, list the waiting sessions, and confirm one so

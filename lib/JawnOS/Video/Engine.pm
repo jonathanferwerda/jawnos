@@ -265,6 +265,61 @@ sub video_engine_record {
 	return video_engine_command($request);
 }
 
+# --- remote desktop, terminated in the engine ------------------------------
+# The page brokers signaling over its room socket (no RTC needed for that)
+# and these calls feed the strings across: begin returns the engine's SDP
+# offer, answer/ice deliver the agent's side, input/camera carry JRC1
+# messages up, poll drains JSON events and the newest picture (base64)
+# down. One session at a time; the engine refuses a second begin.
+
+sub video_engine_remote_begin {
+	my ($ice_servers) = @_;
+	return video_engine_command({
+		cmd => 'video', action => 'remote_begin',
+		ice_servers => (ref $ice_servers eq 'ARRAY' ? $ice_servers : []),
+	});
+}
+
+sub video_engine_remote_answer {
+	my ($sdp) = @_;
+	return video_engine_command({
+		cmd => 'video', action => 'remote_answer',
+		sdp => (defined $sdp && !ref $sdp ? $sdp : ''),
+	});
+}
+
+sub video_engine_remote_ice {
+	my ($candidate) = @_;
+	return video_engine_command({
+		cmd => 'video', action => 'remote_ice',
+		candidate => $candidate,
+	});
+}
+
+sub video_engine_remote_input {
+	my ($message) = @_;
+	return video_engine_command({
+		cmd => 'video', action => 'remote_input',
+		message => $message,
+	});
+}
+
+sub video_engine_remote_camera {
+	my ($jpeg_b64) = @_;
+	return video_engine_command({
+		cmd => 'video', action => 'remote_camera',
+		jpeg_b64 => (defined $jpeg_b64 && !ref $jpeg_b64 ? $jpeg_b64 : ''),
+	});
+}
+
+sub video_engine_remote_poll {
+	return video_engine_command({ cmd => 'video', action => 'remote_poll' });
+}
+
+sub video_engine_remote_close {
+	return video_engine_command({ cmd => 'video', action => 'remote_close' });
+}
+
 # A live control: `name` is `effect.control` (brightness.level), and bypass is a
 # parameter rather than a new plan. The value is the plan's natural unit.
 sub video_engine_param {

@@ -167,7 +167,7 @@ sub gstreamer_available {
 	return 1;
 }
 
-my @features = ('serve');
+my @features = ('serve', 'remote');
 if ( gstreamer_available() ) {
 	push @features, 'gst';
 }
@@ -181,18 +181,30 @@ my %seen;
 @features = grep { !$seen{$_}++ } @features;
 my $features = join( ',', @features );
 
-my @cmd = (
-	$cargo, 'build',
-	'--manifest-path', $manifest,
-	'-p', 'jawn-video',
-	'--bin', 'jawn-video',
-	'--features', $features,
-	'-j', '4',
-);
-push @cmd, '--release' unless $debug;
-print "build: @cmd\n";
+sub run_build {
+	my ($feature_list) = @_;
+	my @cmd = (
+		$cargo, 'build',
+		'--manifest-path', $manifest,
+		'-p', 'jawn-video',
+		'--bin', 'jawn-video',
+		'--features', $feature_list,
+		'-j', '4',
+	);
+	push @cmd, '--release' unless $debug;
+	print "build: @cmd\n";
+	return system(@cmd);
+}
 
-my $status = system(@cmd);
+my $status = run_build($features);
+if ( $status != 0 && $features =~ /(?:^|,)remote(?:,|$)/ ) {
+	# The remote transport pulls a C crypto build (aws-lc) some machines
+	# cannot make. The engine is optional and the browser path still
+	# works; stage the serve-only build rather than staging nothing.
+	my $fallback = join( ',', grep { $_ ne 'remote' } split /,/, $features );
+	print "remote: build with the remote feature failed; staging without it ($fallback)\n";
+	$status = run_build($fallback);
+}
 die "cargo build failed (exit " . ( $status >> 8 ) . ")\n" if $status != 0;
 
 my $target_dir = ( defined $ENV{'CARGO_TARGET_DIR'} && length $ENV{'CARGO_TARGET_DIR'} )

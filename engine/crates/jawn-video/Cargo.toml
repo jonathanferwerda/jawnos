@@ -30,6 +30,20 @@ gst = [
 # control socket is how the manager drives the engine (docs/video-engine.md
 # §4.1, §4.5).
 serve = ["dep:serde_json"]
+# The remote-desktop viewer endpoint (`src/remote*.rs`): a str0m data-channel
+# session (the transport `remote/agent` proves on the agent side) so the
+# engine can be the viewer when the page's engine has no RTCPeerConnection.
+# Opt-in like `gst`: it pulls tokio/str0m/native-tls into the build.
+remote = [
+    "dep:str0m",
+    "dep:tokio",
+    "dep:sha1",
+    "dep:sha2",
+    "dep:native-tls",
+    "dep:tokio-native-tls",
+    "dep:jpeg-decoder",
+    "dep:base64",
+]
 
 # The frame-graph process. `required-features` keeps it invisible to a plain
 # `cargo test` while still building it for anyone who asks for `serve`.
@@ -46,3 +60,13 @@ gstreamer-pbutils = { version = "0.25", optional = true }
 # One JSON object per line on the control socket. Optional so the default
 # build links nothing.
 serde_json = { version = "1", optional = true }
+str0m = { version = "0.26.0", optional = true, default-features = false, features = ["aws-lc-rs"] }
+tokio = { version = "1.54.1", optional = true, default-features = false, features = [
+    "rt", "macros", "net", "time", "io-util", "sync",
+] }
+sha1 = { version = "0.11.0", optional = true }
+sha2 = { version = "0.10", optional = true }
+native-tls = { version = "0.2.18", optional = true }
+tokio-native-tls = { version = "0.3.1", optional = true }
+jpeg-decoder = { version = "0.3", optional = true }
+base64 = { version = "0.22", optional = true }

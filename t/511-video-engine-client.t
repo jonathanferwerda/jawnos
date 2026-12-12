@@ -144,7 +144,7 @@ sub logged_requests {
 }
 
 SKIP: {
-	skip 'no UNIX control socket on Windows', 36 if $^O eq 'MSWin32';
+	skip 'no UNIX control socket on Windows', 55 if $^O eq 'MSWin32';
 
 	my ($path, $log, $pid) = start_mock(
 		reply => '{"ok":1,"running":false,"frames":12,"source":"test","sinks":[]}');
@@ -184,10 +184,25 @@ SKIP: {
 	my $record_stopped = JawnOS::Video::Engine::video_engine_record(0);
 	ok($record_stopped->{'ok'}, 'record off returns the decoded reply');
 
+	my $remote_began = JawnOS::Video::Engine::video_engine_remote_begin([{ urls => 'stun:stun.l.google.com:19302' }]);
+	ok($remote_began->{'ok'}, 'remote begin returns the decoded reply');
+	my $remote_answered = JawnOS::Video::Engine::video_engine_remote_answer('v=0 remote-answer');
+	ok($remote_answered->{'ok'}, 'remote answer returns the decoded reply');
+	my $remote_iced = JawnOS::Video::Engine::video_engine_remote_ice({ candidate => 'candidate:1 1 udp 1 127.0.0.1 9 typ host', sdpMid => '0', sdpMLineIndex => 0 });
+	ok($remote_iced->{'ok'}, 'remote ice returns the decoded reply');
+	my $remote_input = JawnOS::Video::Engine::video_engine_remote_input({ type => 'input', key => 'x' });
+	ok($remote_input->{'ok'}, 'remote input returns the decoded reply');
+	my $remote_camera = JawnOS::Video::Engine::video_engine_remote_camera('/wAA=');
+	ok($remote_camera->{'ok'}, 'remote camera returns the decoded reply');
+	my $remote_polled = JawnOS::Video::Engine::video_engine_remote_poll();
+	ok($remote_polled->{'ok'}, 'remote poll returns the decoded reply');
+	my $remote_closed = JawnOS::Video::Engine::video_engine_remote_close();
+	ok($remote_closed->{'ok'}, 'remote close returns the decoded reply');
+
 	my @seen = logged_requests($log);
-	is(scalar @seen, 10, 'one request per wrapper call, over separate connections');
+	is(scalar @seen, 17, 'one request per wrapper call, over separate connections');
 	is_deeply([ map { $_->{'cmd'} } @seen ],
-		[qw(video video video video video video video param video video)], 'each wrapper sends its own cmd');
+		[qw(video video video video video video video param video video video video video video video video video)], 'each wrapper sends its own cmd');
 
 	is($seen[0]{'action'}, 'status', 'available probes with a status command');
 	is($seen[1]{'action'}, 'plan', 'plan sends the plan action');
@@ -214,6 +229,19 @@ SKIP: {
 	ok(!$seen[9]{'on'}, 'record off carries on false');
 	ok(!exists $seen[9]{'path'}, 'record off sends no path');
 	ok(!exists $seen[9]{'crf'}, 'record off sends no quality');
+
+	is($seen[10]{'action'}, 'remote_begin', 'remote begin sends its action');
+	is($seen[10]{'ice_servers'}[0]{'urls'}, 'stun:stun.l.google.com:19302', 'and forwards the ICE servers');
+	is($seen[11]{'action'}, 'remote_answer', 'remote answer sends its action');
+	is($seen[11]{'sdp'}, 'v=0 remote-answer', 'and forwards the SDP');
+	is($seen[12]{'action'}, 'remote_ice', 'remote ice sends its action');
+	is($seen[12]{'candidate'}{'candidate'}, 'candidate:1 1 udp 1 127.0.0.1 9 typ host', 'and forwards the candidate object');
+	is($seen[13]{'action'}, 'remote_input', 'remote input sends its action');
+	is($seen[13]{'message'}{'key'}, 'x', 'and forwards the logical message');
+	is($seen[14]{'action'}, 'remote_camera', 'remote camera sends its action');
+	is($seen[14]{'jpeg_b64'}, '/wAA=', 'and forwards the frame');
+	is($seen[15]{'action'}, 'remote_poll', 'remote poll sends its action');
+	is($seen[16]{'action'}, 'remote_close', 'remote close sends its action');
 
 	kill 'KILL', $pid;
 	waitpid($pid, 0);

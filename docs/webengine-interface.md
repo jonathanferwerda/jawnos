@@ -156,7 +156,7 @@ measured engine that clears the house matrix below.
 
 | Candidate | What it buys | What it still lacks | Verdict |
 | --- | --- | --- | --- |
-| **WebKitGTK 4.1** | A smaller GTK-native host, packaged by most distros | `RTCPeerConnection` absent in the measured (Debian) build; calls ride the Qt sidecar there | **Taken**, opt-in and capability-gated (`gtk_shell.py`, probed `rtc`; sidecar where absent). On builds that ship WebRTC it is a full engine. |
+| **WebKitGTK 4.1** | A smaller GTK-native host, packaged by most distros | `RTCPeerConnection` absent in the measured (Debian) build; screening rides the Qt sidecar there, remote desktop now terminates in the video engine (`jawn-video` `remote` feature, no Chromium needed) | **Taken**, opt-in and capability-gated (`gtk_shell.py`, probed `rtc`). On builds that ship WebRTC it is a full engine. |
 | **Ladybird** | An independent engine with a real RTC stack | VP8-only send, no `getDisplayMedia`, no host bridge; not embeddable (LibWebView is a C++ application framework) and not distro-packaged | **Deferred.** Revisit only with an embedding story; the seam reserves the name and the launcher refuses it. |
 | **WebView2** | Already the Windows lane (`webview/JawnOSShell.exe`) | The Linux seam does not cover it yet | The next engine to put behind the seam, because it already ships. |
 | **CEF / Electron / Servo** | — | CEF is Chromium with a larger release tail; Electron is a runtime, not a lighter engine; Servo lacks the web-platform surface and the bridge | Not worth hosting. |

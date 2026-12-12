@@ -325,8 +325,10 @@
 	function ensurePeer() {
 		if (W.pc) { return W.pc; }
 		if (typeof RTCPeerConnection === 'undefined') {
-			status(T('This browser has no WebRTC.'));
-			return null;
+			// No RTC in this engine (WebKitGTK on Debian, Ladybird): the
+			// video engine terminates the data channel instead. Signaling
+			// above stays the room socket's; only the peer moves.
+			return startEnginePeer();
 		}
 		var pc;
 		try {
@@ -365,6 +367,150 @@
 			note(T('No data channel after 15 seconds.'));
 			shutdown();
 		}, OPEN_TIMEOUT);
+		return pc;
+	}
+
+	// ---- the video-engine transport -------------------------------------
+	// A stand-in peer for engines with no RTCPeerConnection. The Manager
+	// route /manager/remote_engine brokers strings to the engine session
+	// (jawn-video's remote feature): begin returns the SDP offer, answer
+	// and trickled ICE go up, input and camera go up as logical messages,
+	// and poll drains the agent's JSON events plus the newest picture.
+	// Downward logical messages are re-chunked through the same JRC1
+	// envelope wireChannel reassembles, so every handler below (hello
+	// gate, drawFrame, deliver) is shared unchanged with the RTC path.
+	function engineCall(action, body) {
+		var payload = { action: action };
+		if (body) {
+			for (var k in body) { if (Object.prototype.hasOwnProperty.call(body, k)) { payload[k] = body[k]; } }
+		}
+		return fetch('/manager/remote_engine', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(payload)
+		}).then(function (r) { return r.json(); });
+	}
+
+	function bytesToB64(bytes) {
+		var bin = '';
+		var step = 0x8000;
+		for (var i = 0; i < bytes.length; i += step) {
+			bin += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+		}
+		return btoa(bin);
+	}
+
+	function b64ToBytes(b64) {
+		var bin = atob(b64);
+		var out = new Uint8Array(bin.length);
+		for (var i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }
+		return out;
+	}
+
+	function stopEnginePoll() {
+		if (W.engineTimer) { clearInterval(W.engineTimer); W.engineTimer = null; }
+	}
+
+	function startEnginePeer() {
+		var outRx = new Reassembler();
+		var pc = {
+			localDescription: null,
+			remoteDescription: null,
+			signalingState: 'new',
+			onicecandidate: null,
+			onconnectionstatechange: null,
+			_offerP: null,
+			createOffer: function () {
+				if (!pc._offerP) {
+					pc._offerP = engineCall('begin', { ice_servers: W.iceServers || DEFAULT_ICE })
+						.then(function (r) {
+							if (!r || !r.ok || !r.offer) { throw new Error('engine offer refused'); }
+							return { type: 'offer', sdp: r.offer };
+						});
+				}
+				return pc._offerP;
+			},
+			setLocalDescription: function (desc) {
+				pc.localDescription = desc;
+				pc.signalingState = 'have-local-offer';
+				return Promise.resolve();
+			},
+			setRemoteDescription: function (desc) {
+				return engineCall('answer', { sdp: desc.sdp }).then(function (r) {
+					if (!r || !r.ok) { throw new Error('engine answer refused'); }
+					pc.remoteDescription = desc;
+				});
+			},
+			addIceCandidate: function (candidate) {
+				return engineCall('ice', { candidate: candidate }).then(function () {});
+			},
+			close: function () {
+				stopEnginePoll();
+				engineCall('close', {}).catch(function () {});
+			}
+		};
+		pc.onicecandidate = function (event) {
+			if (!event.candidate) { return; }
+			roomSend({ type: 'ice', candidate: event.candidate });
+		};
+		var dc = {
+			binaryType: '',
+			readyState: 'connecting',
+			onopen: null, onmessage: null, onclose: null, onerror: null,
+			send: function (data) {
+				// Outbound JRC1 chunks from sendObject/sendCamera land
+				// here; reassemble to the logical message the engine
+				// session expects, exactly once.
+				var done;
+				try { done = outRx.accept(data); } catch (e) { return; }
+				if (!done) { return; }
+				if (done.kind === KIND_JSON) {
+					var msg;
+					try { msg = JSON.parse(utf8Decode(done.bytes)); } catch (e) { return; }
+					engineCall('input', { message: msg }).catch(function () {});
+				} else if (done.kind === KIND_CAMERA) {
+					engineCall('camera', { jpeg_b64: bytesToB64(toBytes(done.bytes)) })
+						.catch(function () {});
+				}
+			},
+			close: function () {
+				dc.readyState = 'closed';
+				pc.close();
+			}
+		};
+		W.pc = pc;
+		W.dc = dc;
+		wireChannel(dc);
+		W.engineMsg = 0;
+		function feed(kind, bytes) {
+			W.engineMsg = (W.engineMsg + 1) >>> 0;
+			var chunks = encode(kind, W.engineMsg, bytes);
+			for (var i = 0; i < chunks.length; i++) {
+				if (dc.onmessage) { dc.onmessage({ data: chunks[i] }); }
+			}
+		}
+		W.engineTimer = setInterval(function () {
+			engineCall('poll', {}).then(function (r) {
+				if (!r || !r.ok || !Array.isArray(r.events)) { return; }
+				for (var i = 0; i < r.events.length; i++) {
+					var ev = r.events[i];
+					if (ev.type === 'open') {
+						dc.readyState = 'open';
+						if (dc.onopen) { dc.onopen(); }
+					} else if (ev.type === 'json') {
+						feed(KIND_JSON, utf8Encode(ev.text || ''));
+					} else if (ev.type === 'picture' && ev.jpeg_b64) {
+						feed(KIND_FRAME, b64ToBytes(ev.jpeg_b64));
+					} else if (ev.type === 'candidate' && pc.onicecandidate) {
+						pc.onicecandidate({ candidate: ev.candidate });
+					} else if (ev.type === 'closed') {
+						stopEnginePoll();
+						if (dc.onclose) { dc.onclose(); }
+					}
+				}
+			}).catch(function () {});
+		}, 120);
+		note(T('No WebRTC in this engine; the video engine carries the session.'));
 		return pc;
 	}
 
