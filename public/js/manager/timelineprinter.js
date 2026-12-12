@@ -61,6 +61,9 @@ function timelinePrinter(appts,sort,offset) {
 	// clip follows it too.
 	var dotRadius = 19;
 	var dotRing = (typeof jawnosButtonBorderWidth == 'function') ? jawnosButtonBorderWidth() : 2;
+	// the dot's crisp edge is never thinner than the default: a zero Button
+	// Border must not leave the circle without its ring
+	dotRing = Math.max(dotRing, 2);
 	var dotHalo = 8;   // the theme's halo behind it, when the theme has one
 	var dotIcon = 36;  // the box the icon's ink is scaled to
 	var dotIconClip = dotRadius - (dotRing / 2); // the circle inside that edge

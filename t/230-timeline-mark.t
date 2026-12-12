@@ -49,6 +49,8 @@ cmp_ok($icon, '>=', 34, 'the icon is given a large box to fill');
 # every pressed control; the clip is derived from it so the ink still meets it
 like($src, qr/var dotRing = \(typeof jawnosButtonBorderWidth == 'function'\) \? jawnosButtonBorderWidth\(\) : 2;/,
 	'the ink edge follows the Button Border width');
+like($src, qr/dotRing = Math\.max\(dotRing, 2\);/,
+	'the crisp ring keeps at least the default width');
 like($src, qr/var dotIconClip = dotRadius - \(dotRing \/ 2\);/,
 	"the clip is the edge's inner radius at any width");
 
