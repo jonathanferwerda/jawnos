@@ -225,6 +225,21 @@ function relationalMemberHtml(member) {
 		+ '</div>';
 }
 
+function relationalDetailsLinksHtml(data) {
+	var memberships = data.memberships || {};
+	var parts = [];
+	Object.keys(memberships).forEach(function(name) {
+		var list = memberships[name] || [];
+		if (!list.length) { return; }
+		var type = (data.types || []).filter(function(t) { return t.name === name; })[0] || {};
+		parts.push('<div class="relational_details_group"><strong>' + relationalEsc(type.label || name) + ':</strong> '
+			+ list.map(function(m) { return relationalEsc(m.name); }).join(', ') + '</div>');
+	});
+	if (!parts.length) { return ''; }
+	return '<div class="relational_details_links"><span>' + relationalEsc((data.labels && data.labels.linked) || 'Linked') + '</span>'
+		+ parts.join('') + '</div>';
+}
+
 function relationalBoardHtml(st, data) {
 	if (!data.focus) { return relationalOverviewHtml(data); }
 	var focus = data.focus;
@@ -234,6 +249,7 @@ function relationalBoardHtml(st, data) {
 	var details = '<div class="relational_details" style="display:none">'
 		+ '<label>POS <select class="relational_pos">' + relationalPosOptions(data, focus.pos) + '</select></label>'
 		+ '<label>MAB <select class="relational_mab">' + relationalMabOptions(data, focus.mab) + '</select></label>'
+		+ relationalDetailsLinksHtml(data)
 		+ '</div>';
 	var columns = (data.types || []).filter(function(type) {
 		return !data.focus || !data.focus.type || type.name !== data.focus.type;

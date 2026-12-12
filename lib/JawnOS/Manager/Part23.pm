@@ -288,6 +288,7 @@ sub relational_workspace {
 			overview => &subs::ui('Choose a construct to work on'),
 			focus_hint => &subs::ui('Drag a construct from the left into one of these groups, or press + on a card.'),
 			all_constructs => &subs::ui('All constructs'),
+			linked => &subs::ui('Linked'),
 		},
 	};
 }

@@ -20,7 +20,12 @@ use JSON::PP qw(decode_json);
 
 my $root = "$FindBin::Bin/..";
 require "$root/lib/JawnOS/Domain/Feel.pm";
+require "$root/lib/JawnOS/Domain/HealthVocabulary.pm";
 require "$root/lib/JawnOS/Controller/manager_health_app.pm";
+
+package FakeQuery;
+sub hashes { return [] }
+package main;
 
 package ResolveController;
 sub new {
@@ -41,6 +46,14 @@ package main;
 
 my (@experiences, @settings, @writes, @stops, @calls, $parsed);
 $parsed = {};
+local *subs::format_name = sub {
+	my ($w) = @_;
+	$w = '' unless defined $w;
+	$w =~ s/_/ /g;
+	$w =~ s/\b(\w)/\U$1/g;
+	return $w;
+};
+local *subs::db_query = sub { return bless {}, 'FakeQuery' };
 local *Manager::media_unlock_open = sub { return 1 };
 local *Manager::_health_appointment_zones = sub { return {} };
 local *Manager::_health_appointment_sessions = sub { return {} };
@@ -125,9 +138,19 @@ sub resolve {
 
 @experiences = ( { uuid => 'e1', kind => 'headache', zone => 'head', ts => 1000 } );
 {
+	@experiences = ( { uuid => 'e1', kind => 'headache', zone => 'head', ts => 1000 } );
 	my $r = resolve("I'm feeling excited");
 	ok(!defined $r, 'an ordinary feeling is not a resolution');
 	is(scalar @writes, 0, 'and nothing is written by the resolver');
+}
+
+# The resolver reads the one vocabulary now, with no default zone.
+{
+	is(Manager::_health_resolve_kind('my sore throat is awful'), 'sore_throat', 'the specific kind wins');
+	is(Manager::_health_resolve_kind('my lower back hurts'), 'pain', 'a body word is pain');
+	is_deeply([ Manager::_health_resolve_zones('my right knee') ], ['knee_right'], 'a side word narrows the zone');
+	is_deeply([ Manager::_health_resolve_zones('my lower back') ], ['lower_back'], 'the lower back is the lower back');
+	is_deeply([ Manager::_health_resolve_zones('my headache') ], [], 'a resolution does not invent a default zone');
 }
 
 {

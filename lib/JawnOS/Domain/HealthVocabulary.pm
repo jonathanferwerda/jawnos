@@ -364,7 +364,12 @@ sub health_vocabulary_terms {
 # caller can read the emotion and the body reading from one pass. A side word
 # narrows a paired zone; a "low back" is not a low mood.
 sub health_vocabulary_lookup {
-	my ($text) = @_;
+	my ($text, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	# The prompt wants a kind's default place (a headache is at the head); a
+	# resolution must not invent one, or "my headache went away" would miss a
+	# headache recorded at another zone.
+	my $with_defaults = exists $opts->{'defaults'} ? ($opts->{'defaults'} ? 1 : 0) : 1;
 	my $hay = $normal->($text);
 	my $side = ($hay =~ /\b right \b/) ? 'right' : (($hay =~ /\b left \b/) ? 'left' : '');
 	my $low_back = $hay =~ /\b low back \b/ ? 1 : 0;
@@ -391,7 +396,7 @@ sub health_vocabulary_lookup {
 	my $emotion_terms = $most_specific->(\@emotions);
 	my $kind_terms = $most_specific->(\@kinds);
 	my $zone_terms = $most_specific->(\@zones);
-	if (!@{$zone_terms}) {
+	if ($with_defaults && !@{$zone_terms}) {
 		my %by_zone = map { $_->{'zone'} => $_ } @{ health_zone_terms() };
 		foreach my $term ( @{$kind_terms} ) {
 			my $zone = $HEALTH_KIND_DEFAULT_ZONE{ $term->{'kind'} // '' };

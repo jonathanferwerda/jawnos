@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/HealthLinks.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part29.pm perl/gb/03_engines_and_tools.pl perl/gb/guide_tools.jawncode perl/gb/guide_tools_generated.pl lib/JawnOS/Controller/manager_health_app.pm templates/apps/health.html.ep public/js/manager/health.js perl/help/topics_apps.pl perl/help/topics_people.pl docs/affect-roadmap.md
+# tests-for: lib/JawnOS/Domain/HealthLinks.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Manager/Part23.pm perl/gb/03_engines_and_tools.pl perl/gb/guide_tools.jawncode perl/gb/guide_tools_generated.pl lib/JawnOS/Controller/manager_health_app.pm templates/apps/health.html.ep public/js/manager/health.js public/js/manager/relational.js templates/relational/workspace.html.ep perl/help/topics_apps.pl perl/help/topics_people.pl docs/affect-roadmap.md
 # covers:    The Relational board's feeling-to-action links are read back for
 #            the Guide, the voice and the Health window: both directions, the
 #            map the page names beside a recent feeling, the read-only
@@ -103,6 +103,12 @@ like($js, qr/healthT\('Linked'\)/, 'with a translated label');
 my $help = read_file("$root/perl/help/topics_apps.pl") . read_file("$root/perl/help/topics_people.pl");
 like($help, qr/Now names those actions beside it|names those linked actions beside a recent feeling/,
 	'the help says where the links appear');
+my $relational = read_file("$root/public/js/manager/relational.js");
+like($relational, qr/function relationalDetailsLinksHtml/, 'the Relational Details panel has a links section');
+like($relational, qr/relational_details_links/, 'with its class');
+my $part23 = read_file("$root/lib/JawnOS/Manager/Part23.pm");
+like($part23, qr/linked => &subs::ui\('Linked'\)/, 'the workspace labels the section');
+like($help, qr/Details shows the links this construct has/, 'and the Relational help says what Details shows');
 my $doc = read_file("$root/docs/affect-roadmap.md");
 like($doc, qr/HealthLinks\.pm/, 'the affect roadmap names the read');
 like($doc, qr/feel_actions/, 'and the tool');

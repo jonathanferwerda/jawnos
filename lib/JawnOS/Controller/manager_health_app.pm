@@ -2214,73 +2214,23 @@ my $health_resolve_re = qr{
 	)\b
 }xi;
 
-my @health_resolve_kinds = (
-	[ headache    => qr/\b(?:headache|migraine)\b/i ],
-	[ sore_throat => qr/\bsore\s+throat\b|\bthroat\b/i ],
-	[ cold        => qr/\bcold\b/i ],
-	[ flu         => qr/\bflu\b/i ],
-	[ fever       => qr/\bfever\b/i ],
-	[ swelling    => qr/\b(?:swelling|swollen|puffy|puffiness)\b/i ],
-	[ numbness    => qr/\b(?:numb|numbness|tingl\w*)\b/i ],
-	[ stiffness   => qr/\b(?:stiff|stiffness|tight)\b/i ],
-	[ fatigue     => qr/\b(?:tired|fatigue|fatigued|exhaust\w*|worn\s+out)\b/i ],
-	[ anxiety     => qr/\b(?:anxious|anxiety|stressed|stress)\b/i ],
-	[ low_mood    => qr/\b(?:depress\w*|low(?!\s+back)|sad|down)\b/i ],
-	[ joy         => qr/\b(?:joy|happy|happiness)\b/i ],
-	[ pain        => qr/\b(?:pain|painful|ache|aching|sore|hurt|hurting|throbbing|cramp\w*)\b/i ],
-);
-
-my @health_resolve_places = (
-	[ qr/\bhead\b/i, [qw(head)] ],
-	[ qr/\bface\b/i, [qw(face)] ],
-	[ qr/\bjaw\b/i, [qw(jaw)] ],
-	[ qr/\bthroat\b/i, [qw(throat)] ],
-	[ qr/\bneck\b/i, [qw(neck)] ],
-	[ qr/\bchest\b/i, [qw(chest)] ],
-	[ qr/\bstomach\b/i, [qw(stomach)] ],
-	[ qr/\b(?:belly|abdomen)\b/i, [qw(abdomen)] ],
-	[ qr/\bpelvis\b/i, [qw(pelvis)] ],
-	[ qr/\b(?:butt|buttocks)\b/i, [qw(buttocks)] ],
-	[ qr/\bback\b/i, [qw(upper_back lower_back)] ],
-	[ qr/\bshoulders?\b/i, [qw(shoulder_left shoulder_right)] ],
-	[ qr/\belbows?\b/i, [qw(elbow_left elbow_right)] ],
-	[ qr/\bwrists?\b/i, [qw(wrist_left wrist_right)] ],
-	[ qr/\bknuckles?\b/i, [qw(finger_left finger_right hand_left hand_right)] ],
-	[ qr/\bfingers?\b/i, [qw(finger_left finger_right)] ],
-	[ qr/\bhands?\b/i, [qw(hand_left hand_right)] ],
-	[ qr/\bknees?\b/i, [qw(knee_left knee_right)] ],
-	[ qr/\bthighs?\b/i, [qw(thigh_left thigh_right)] ],
-	[ qr/\bshins?\b/i, [qw(shin_left shin_right)] ],
-	[ qr/\b(?:calf|calves)\b/i, [qw(shin_left shin_right)] ],
-	[ qr/\bankles?\b/i, [qw(ankle_left ankle_right)] ],
-	[ qr/\bfeet\b|\bfoot\b/i, [qw(foot_left foot_right)] ],
-	[ qr/\btoes?\b/i, [qw(toe_left toe_right)] ],
-	[ qr/\beyes?\b|\bvision\b/i, [qw(eye_left eye_right)] ],
-	[ qr/\bears?\b/i, [qw(ear_left ear_right)] ],
-	[ qr/\bmind\b/i, [qw(mind)] ],
-);
-
+# The words come from the one health vocabulary (Domain::HealthVocabulary); this
+# file keeps only the resolution phrase. Default zones are off: a resolution
+# must match the zones the person actually said, so "my headache went away"
+# still clears a headache recorded at any zone.
 sub _health_resolve_kind {
 	my ($text) = @_;
-	for my $row (@health_resolve_kinds) {
-		return $row->[0] if $text =~ $row->[1];
-	}
+	my $hit = eval { &subs::health_vocabulary_lookup($text, { defaults => 0 }) } || {};
+	my $kinds = ref $hit->{'kinds'} eq 'ARRAY' ? $hit->{'kinds'} : [];
+	return $kinds->[0]{'kind'} if @{$kinds};
 	return undef;
 }
 
 sub _health_resolve_zones {
 	my ($text) = @_;
-	my $side = ($text =~ /\bright\b/i) ? 'right' : (($text =~ /\bleft\b/i) ? 'left' : '');
-	my (@out, %seen);
-	for my $row (@health_resolve_places) {
-		next unless $text =~ $row->[0];
-		for my $zone ( @{ $row->[1] } ) {
-			next if $side && $zone =~ /_(left|right)$/ && $1 ne $side;
-			next if $seen{$zone}++;
-			push @out, $zone;
-		}
-	}
-	return @out;
+	my $hit = eval { &subs::health_vocabulary_lookup($text, { defaults => 0 }) } || {};
+	my $zones = ref $hit->{'zones'} eq 'ARRAY' ? $hit->{'zones'} : [];
+	return map { $_->{'zone'} } @{$zones};
 }
 
 sub _health_feel_resolve {
