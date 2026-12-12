@@ -1481,8 +1481,10 @@ is(startCount(mkvSock), 1, 'MKV the browser rejects: the engine carries its soun
 ok(music_video_mse.active, 'MKV rejected: the overlay stays active');
 ok(music_video_mse.primary, 'MKV rejected: the overlay is the media element');
 
-// MKV the browser plays whole (H.264/AAC): full_play is true, so compatibility
-// leaves it in the browser. The live Doctor Who file is this case.
+// MKV the browser claims to play whole (H.264/AAC): full_play still needs a
+// demuxable container, and Matroska is not one (WebKitGTK claims AVI/MKV types
+// it then cannot decode), so compatibility goes engine-primary here too.
+// The live Doctor Who file is this case.
 var mkvPlayProbe = {
 	type: 'probe', file: '/films/probe.mkv', container: 'matroska', format: 'matroska',
 	video_codec: 'h264', audio_codec: 'aac', width: 1280, height: 720, fps: 30, duration: 80,
@@ -1491,8 +1493,9 @@ var mkvPlayProbe = {
 };
 v.playableTypes = ['video/x-matroska'];
 var mkvPlaySock = probeOpen(mkvPlayProbe, true);
-is(startCount(mkvPlaySock), 0, 'MKV the browser plays whole: compatibility keeps the browser');
-ok(!music_video_mse.active, 'MKV full play: the overlay stops');
+is(startCount(mkvPlaySock), 1, 'MKV the browser claims: compatibility still starts the engine');
+ok(music_video_mse.active, 'MKV claimed playable: the overlay stays active');
+ok(music_video_mse.primary, 'MKV claimed playable: the overlay is the media element');
 
 // Audio-only: #video already plays it, so there is nothing for the overlay.
 v.playableTypes = [];
@@ -1568,7 +1571,7 @@ ok(!music_video_mse.primary, 'Engine: H.264 keeps the browser sound');
 v.playableTypes = ['video/x-matroska'];
 var engineMkvPlay = probeOpen(mkvPlayProbe, true);
 is(startCount(engineMkvPlay), 1, 'Engine: an MKV the browser plays whole draws the engine picture');
-ok(!music_video_mse.primary, 'Engine: that MKV keeps the browser sound');
+ok(music_video_mse.primary, 'Engine: that MKV is engine-primary (Matroska is not demuxable for the browser-sound path)');
 // AVI: the browser can neither demux the container nor play its audio, so there
 // is no sound and no metadata to wait for. Picture-only starts at once.
 v.playableTypes = ['audio/mpeg'];

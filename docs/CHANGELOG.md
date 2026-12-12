@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5606 - Music MSE probe: full_play also requires a demuxable container
 - v0.1.5605 - desktop: GTK opens on the JawnOS view; both panels adopt outside restarts
 - v0.1.5604 - gate: wear the Jawn mark, not the welcome art
 - v0.1.5603 - Coding agent: the cost labels read in every interface language

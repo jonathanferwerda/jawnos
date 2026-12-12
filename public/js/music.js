@@ -15359,13 +15359,18 @@ function musicVideoMseMessage(raw) {
 		var full_mime = (d.container_mime && vcodec)
 			? (d.container_mime + '; codecs="' + vcodec + (acodec ? ', ' + acodec : '') + '"')
 			: '';
-		var full_play = !!(v && v.canPlayType && full_mime && v.canPlayType(full_mime) !== '');
+		var demuxable = /^(?:mp4|webm|mov)$/i.test(String(d.container || ''));
+		// full_play also requires a demuxable container: WebKitGTK's GStreamer
+		// answers "probably" for AVI mimes it then cannot actually decode in
+		// the web process (plays a second, then errors and skips the track),
+		// while Chromium answers "" and takes the engine path. AVI/MPEG/MKV
+		// therefore go engine-primary even when canPlayType claims them.
+		var full_play = !!(demuxable && v && v.canPlayType && full_mime && v.canPlayType(full_mime) !== '');
 		// Only a container the browser demuxes, with audio it can decode, may take
 		// the muted engine picture while #video keeps the sound. AVI/MPEG and an
 		// unplayable Matroska do not: they take the primary engine path, where the
 		// muxed stream carries both picture and sound.
 		var audio_ok = !!(v && v.canPlayType && d.audio_mime && v.canPlayType(d.audio_mime) !== '');
-		var demuxable = /^(?:mp4|webm|mov)$/i.test(String(d.container || ''));
 		var browser_av = !full_play && demuxable && audio_ok;
 		// A pedalboard that is on forces the engine even in Compatibility: a
 		// playable file would otherwise keep the browser picture and the pedals
