@@ -35,7 +35,7 @@ GetOptions(
 	'if-due'            => \$if_due,
 	'build-timeout=i'   => \$build_timeout,
 	'connect-timeout=i' => \$connect_timeout,
-	'root=s'            => $root,
+	'root=s'            => \$root,
 	'help|h'            => \$help,
 ) or exit 2;
 
