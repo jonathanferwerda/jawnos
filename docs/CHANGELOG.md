@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5471 - Clothesline: show a one-line brief in full in the settings dialog
 - v0.1.5470 - Evaluation history: merge content duplicates as already synced
 - v0.1.5469 - Hoodie: fit both panels to the J so neither side shows skin
 - v0.1.5468 - House repair: set the local embed endpoint

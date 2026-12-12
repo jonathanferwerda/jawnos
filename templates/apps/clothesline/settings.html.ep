@@ -11,11 +11,11 @@
 <button type="button" class="clothes_eval_now" hint="<%= &subs::ui('Run the evaluation agent now') %>"><%= &subs::ui('Review now') %></button>
 <div class="clothes_eval_note" aria-live="polite"></div>
 <label class="clothes_anticipatory_toggle"><input type="checkbox" id="clothes_eval_auto"<% if ($settings->{'evaluation_auto'}) { %> checked<% } %>> <%= &subs::ui("Let the agent apply its suggestion automatically") %></label>
-<% my $pieces = &subs::evaluation_report_pieces($rep); %>
-<% if (($pieces->{'headline'} || '') =~ /\S/) { %>
+<% my $shown = &subs::clothesline_report_show($rep); %>
+<% if (($shown->{'headline'} || '') =~ /\S/) { %>
 <div class="clothes_eval_report">
-	<b class="clothes_eval_headline"><%= $pieces->{'headline'} %></b>
-	<div class="clothes_eval_body"><% foreach my $chunk (@{ $pieces->{'chunks'} || [] }) { %><%= $chunk->{'text'} %><% } %></div>
+	<b class="clothes_eval_headline"><%= $shown->{'headline'} %></b>
+	<% if (($shown->{'body'} || '') =~ /\S/) { %><div class="clothes_eval_body"><%= $shown->{'body'} %></div><% } %>
 	<% if ($rep->{'model'} && defined $rep->{'timestamp'}) { %><p class="cfg-note"><%= $rep->{'model'} %><% if ($rep->{'machine'}) { %> on <%= $rep->{'machine'} %><% } %> &middot; <%= &subs::clock_zone_text($rep->{'timestamp'}, &subs::clock_zone_house()) %></p><% } %>
 </div>
 <% } else { %>

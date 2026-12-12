@@ -396,6 +396,24 @@ use Mojo::Collection;
 	is(&subs::evaluation_cadence('__clothesline'), 'daily', 'and read back');
 }
 
+# ---------------------------------------------------------- the dialog report
+{
+	local *subs::evaluation_report_pieces = sub {
+		return { headline => 'A shortened headline', chunks => [ { text => '' } ] };
+	};
+	my $show = &subs::clothesline_report_show({ text => 'The whole one-line report, longer than the shortened headline.' });
+	is($show->{'headline'}, 'The whole one-line report, longer than the shortened headline.', 'a one-line brief is shown whole');
+	is($show->{'body'}, '', 'and has no body');
+}
+{
+	local *subs::evaluation_report_pieces = sub {
+		return { headline => 'Head', chunks => [ { text => 'Body' } ] };
+	};
+	my $show = &subs::clothesline_report_show({ text => "Head\n\nBody" });
+	is($show->{'headline'}, 'Head', 'a longer report keeps its headline');
+	is($show->{'body'}, 'Body', 'and its body');
+}
+
 # ------------------------------------------------------- the dialog wiring
 {
 	my $root = "$FindBin::Bin/..";
@@ -404,7 +422,7 @@ use Mojo::Collection;
 	like($ctrl, qr/evaluation_cadence_apply\('__clothesline'/, 'the dialog saves the same cadence the Intelligence app edits');
 	my $tpl = read_file("$root/templates/apps/clothesline/settings.html.ep");
 	like($tpl, qr/id="clothes_eval_cadence"/, 'the dialog carries the frequency select');
-	like($tpl, qr/evaluation_report_pieces/, 'the dialog shows the last review');
+	like($tpl, qr/clothesline_report_show/, 'the dialog shows the last review');
 	my $intel = read_file("$root/templates/apps/intelligence/evaluations.html.ep");
 	like($intel, qr/__clothesline.*qw\/off hourly daily weekly monthly yearly\//, 'the rail row offers no each_run');
 	like($ctrl, qr/clothesline_proposal_apply/, 'the dialog applies the suggestion');

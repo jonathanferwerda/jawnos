@@ -1183,6 +1183,19 @@ sub clothesline_trim_words {
 	return join("\n", @out);
 }
 
+# The dialog's view of a report: a one-line brief is shown whole, because
+# evaluation_report_pieces shortens a headline for the accordion and a brief
+# report has no body to carry the rest. A longer report keeps its headline and
+# body.
+sub clothesline_report_show {
+	my ($report) = @_;
+	$report = {} unless ref $report eq 'HASH';
+	my $pieces = &evaluation_report_pieces($report);
+	my $body = join '', map { defined $_->{'text'} ? $_->{'text'} : '' } @{ $pieces->{'chunks'} || [] };
+	my $headline = length($body) ? ($pieces->{'headline'} || '') : ($report->{'text'} || '');
+	return { headline => $headline, body => $body };
+}
+
 # The evaluation run for the rail. The report is what the Intelligence app and
 # the clothesline settings show; the head is not touched here. It reads the
 # learned shape and the hung head, sends them with a shape-first prompt, and
