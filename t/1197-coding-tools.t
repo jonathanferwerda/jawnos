@@ -438,6 +438,13 @@ subtest 'a multi-hunk patch applies together, shows its hunks and lists tests' =
 	like($bad, qr/^refused:.*nothing was written/, 'a hunk with no match refuses the patch whole');
 	is(read_file("$repo/lib/Thing.pm"), $before, 'and the file is unchanged');
 
+	# A patch with no path anywhere names what is missing (probe-edit-1: a
+	# 9-hunk patch with no path at all answered "no such file" and the run
+	# gave up hunting for a checkout problem instead of adding the path).
+	my $nopath = act({ action => 'patch', patches => [ { old => 'our $v = 2;', new => 'our $v = 9;' } ] });
+	like($nopath, qr/^refused:.*needs a "path"/, 'a patch with no path anywhere names the missing path');
+	is(read_file("$repo/lib/Thing.pm"), $before, 'and the file is unchanged');
+
 	# A verifier failure after the write restores every file.
 	{
 		local *subs::coding_verify_text = sub { 'BROKEN_VERIFY' };
@@ -448,6 +455,18 @@ subtest 'a multi-hunk patch applies together, shows its hunks and lists tests' =
 		like($vbad, qr/^refused:.*every file was restored/, 'a failed check restores a multi-hunk patch whole');
 		is(read_file("$repo/lib/Thing.pm"), $before, 'and both hunks are put back');
 	}
+
+	# A path on each hunk applies across files in one patch.
+	write_file("$repo/lib/Other.pm", "package Other;\nour \$x = 1;\n1;\n");
+	my $perhunk = act({ action => 'patch', patches => [
+		{ path => 'lib/Thing.pm', old => 'our $v = 2;', new => 'our $v = 5;' },
+		{ path => 'lib/Other.pm', old => 'our $x = 1;', new => 'our $x = 5;' },
+	] });
+	like($perhunk, qr/^patched /, 'a patch with a path on each hunk applies across files');
+	is(read_file("$repo/lib/Thing.pm"), "package Thing;\nour \$v = 5;\nour \$w = 2;\n1;\n",
+		'and the first file changed');
+	is(read_file("$repo/lib/Other.pm"), "package Other;\nour \$x = 5;\n1;\n",
+		'and the second file changed');
 };
 
 # --- the prompt names the definition of done --------------------------------

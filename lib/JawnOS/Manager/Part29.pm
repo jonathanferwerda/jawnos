@@ -3383,13 +3383,20 @@ sub coding_execute($c, $action, $touched) {
 			push @hunks, { path => $action->{'path'}, old => $action->{'old'},
 				new => $action->{'new'}, all => $action->{'all'} };
 		}
+		# A hunk with no path anywhere used to answer "no such file", which
+		# sent the model hunting for a checkout problem instead of naming
+		# the fix: say what is missing.
+		foreach my $h (@hunks) {
+			return 'refused: every patch hunk needs a "path" (give one "path" on the patch for all hunks, or a "path" on each hunk), and nothing was written.'
+				unless defined $h->{'path'} && length $h->{'path'};
+		}
 		# Group by file, in the order given, reading each file once and
 		# applying its hunks to the text in memory.
 		my (%orig, %cur, %abs_of, @files);
 		foreach my $h (@hunks) {
 			my $abs = coding_path($h->{'path'});
 			return 'refused: that path is outside the repo or not allowed' unless $abs;
-			return 'no such file' unless -f $abs;
+			return 'no such file: ' . $h->{'path'} unless -f $abs;
 			my $rel = coding_rel($h->{'path'});
 			unless (exists $orig{$rel}) {
 				my $text = &subs::coding_text_chars(eval { read_file($abs) } // '');
