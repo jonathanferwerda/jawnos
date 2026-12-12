@@ -21,10 +21,10 @@ require JawnOS::Domain::CodeIndex;
 
 my @subs = qw(
 	code_index_path code_index_model code_index_enabled code_index_prompt_enabled
-	code_index_text_hash _code_index_words _code_index_query_terms _code_index_chunk_words
-	_code_index_query_text _code_index_lexical_score code_index_chunk_file code_index_chunks
-	code_index_build code_index_query code_index_context code_index_report _code_index_git_head
-	_code_index_db _code_index_cosine
+	code_index_text_hash _code_index_words _code_index_query_terms _code_index_literal_words
+	_code_index_chunk_words _code_index_query_text _code_index_lexical_score code_index_chunk_file
+	code_index_chunks code_index_build code_index_query code_index_context code_index_report
+	_code_index_git_head _code_index_db _code_index_cosine
 );
 is_deeply(
 	[ grep { !subs::provides($_) } @subs ],
@@ -62,6 +62,19 @@ like($wc->[0]{'text'}, qr/^lib\/JawnOS\/CompanionMenu\.pm:\d+-\d+ sub \S+\nwords
 	'the words line follows the header');
 is_deeply([subs::_code_index_words('thejawnCompanionMenuShow')],
 	['thejawn', 'companion', 'menu', 'show'], 'camelCase splits into its humps');
+
+# Regional comments: a comment 60 lines away still feeds the words line.
+my $reg = "// The menu offers Active Calm Idle modes.\n\nvar filler = 1;\n\nfunction statusMenu() {\n\treturn 'Set as number 1 position';\n}\n";
+my $rc = subs::code_index_chunk_file('public/js/status.js', $reg);
+like($rc->[0]{'words'}, qr/\bcalm\b/, 'a non-contiguous regional comment contributes words');
+like($rc->[0]{'words'}, qr/\bposition\b/, 'a phrase literal contributes its words');
+
+# Literal filtering: keep a capitalized word or a phrase, drop DOM/code noise.
+my $lit = "function statusMenu() {\n\tel.setAttribute('role', 'menuitemradio');\n\tlabel('Active');\n\tlabel('div');\n}\n";
+my $lc2 = subs::code_index_chunk_file('public/js/status.js', $lit);
+like($lc2->[0]{'words'}, qr/\bactive\b/, 'a capitalized literal is kept');
+unlike($lc2->[0]{'words'}, qr/\bmenuitemradio\b/, 'a noise literal is dropped');
+unlike($lc2->[0]{'words'}, qr/\bdiv\b/, 'a lone lowercase class literal is dropped');
 
 my $long = "sub big {\n" . ('x' x 4000) . "\n}\n";
 my $lc = subs::code_index_chunk_file('lib/Big.pm', $long);
@@ -149,6 +162,30 @@ like(read_file("$root/scripts/code_index.pl"), qr/'build'/, 'the CLI can build t
 	my $found = subs::code_index_query('show the companion menu', { path => $db, limit => 2 });
 	ok($found->{'ok'}, 'the query runs');
 	is($found->{'matches'}[0]{'name'}, 'companionMenuShow', 'the lexical match ranks first');
+}
+
+# --- a single file can fill four slots -------------------------------------
+{
+	no warnings 'once';
+	my $tmp = tempdir(CLEANUP => 1);
+	make_path("$tmp/lib");
+	my $src = "sub menuShow {\n\treturn 'companion menu';\n}\n";
+	$src .= "sub helper$_ {\n\treturn $_;\n}\n" for 1 .. 4;
+	write_file("$tmp/lib/Many.pm", $src);
+	local *subs::rightNow = sub { 'now' };
+	local *subs::_semantic_normalize = sub { };
+	local *subs::_semantic_embed = sub {
+		my ($texts) = @_;
+		return { ok => 1, dim => 2, embeddings => [ map { [1, 0] } @$texts ] };
+	};
+	my $db = "$tmp/index.db";
+	my $built = subs::code_index_build({
+		repo => $tmp, model => 'stub', path => $db, paths => [ 'lib' ], indexed_commit => 'abc',
+	});
+	ok($built->{'ok'}, 'the single-file index builds');
+	my $found = subs::code_index_query('companion menu show', { path => $db, limit => 4 });
+	is(scalar @{ $found->{'matches'} }, 4, 'one path can fill four slots');
+	is($found->{'matches'}[0]{'name'}, 'menuShow', 'and the lexical match is still first');
 }
 
 done_testing();

@@ -23,7 +23,7 @@ our $CODE_INDEX_MODEL = 'granite-embedding:278m';
 # truncated here; a windowed split of one symbol is a follow-up.
 our $CODE_INDEX_MAX_CHARS = 1600;
 our $CODE_INDEX_LIMIT = 8;
-our $CODE_INDEX_WORDS_MAX = 50;
+our $CODE_INDEX_WORDS_MAX = 80;
 
 # The coding agent's surface. A full tree is a background build; the benchmark
 # and the first A/B use this scope so both sides see the same corpus.
@@ -118,27 +118,59 @@ sub _code_index_query_terms {
 	return @terms;
 }
 
-# The words a chunk indexes: path + symbol + doc comment + up to 20 distinct
-# string literals from the body, split, deduped, capped. Deterministic so a
-# rebuild reuses an unchanged chunk's vector.
-sub _code_index_chunk_words {
-	my ($path, $name, $kind, $doc, $body) = @_;
-	my @src = (defined $path ? $path : '', defined $name ? $name : '');
-	push @src, join(' ', @$doc) if ref $doc eq 'ARRAY' && @$doc;
+# Literals that are code or DOM plumbing, not domain vocabulary. A standalone
+# one is dropped; inside a phrase ("right click") the words stay.
+my %CODE_INDEX_LITERAL_NOISE = map { $_ => 1 } qw(
+	div span button class role type data aria checked menuitemradio
+	true false null undefined function none click
+);
+
+# Words from the body's string literals. The body here is the whole function,
+# before the 1,600-char window cuts it, so a label near the end still counts.
+# Keep a phrase (it has a space) or a capitalized word ("Active"); drop a lone
+# lowercase identifier or class name ("menuitemradio").
+sub _code_index_literal_words {
+	my ($body) = @_;
+	return () unless defined $body && length $body;
 	my @lits;
-	if (defined $body && length $body) {
-		while ($body =~ /"([^"\n]{3,})"/g) { push @lits, $1 }
-		while ($body =~ /'([^'\n]{3,})'/g) { push @lits, $1 }
+	while ($body =~ /"([^"\n]{2,})"/g) { push @lits, $1 }
+	while ($body =~ /'([^'\n]{2,})'/g) { push @lits, $1 }
+	my @out;
+	foreach my $lit ( @lits ) {
+		my $s = $lit;
+		$s =~ s/^\s+|\s+$//g;
+		next unless length $s;
+		next if $CODE_INDEX_LITERAL_NOISE{ lc $s };
+		my $phrase = $s =~ /\s/ ? 1 : 0;
+		my $capitalized = $s =~ /^[A-Z]/ ? 1 : 0;
+		next unless $phrase || $capitalized;
+		foreach my $word ( &_code_index_words($s) ) {
+			next if $CODE_INDEX_LITERAL_NOISE{$word};
+			push @out, $word;
+		}
 	}
-	@lits = @lits[0 .. 19] if @lits > 20;
-	push @src, @lits;
+	return @out;
+}
+
+# The words a chunk indexes, in priority order: the body's string literals,
+# then the symbol, then the path, then the regional comment text. Deduped and
+# capped. Deterministic so a rebuild reuses an unchanged chunk's vector.
+sub _code_index_chunk_words {
+	my ($path, $name, $kind, $regional, $body) = @_;
 	my %seen;
 	my @out;
-	for my $word ( &_code_index_words(join(' ', @src)) ) {
-		next if $seen{$word}++;
-		push @out, $word;
-		last if @out >= $CODE_INDEX_WORDS_MAX;
-	}
+	my $push = sub {
+		return if @out >= $CODE_INDEX_WORDS_MAX;
+		foreach my $word ( @_ ) {
+			next if $seen{$word}++;
+			push @out, $word;
+			last if @out >= $CODE_INDEX_WORDS_MAX;
+		}
+	};
+	$push->( &_code_index_literal_words($body) );
+	$push->( &_code_index_words($name) ) if defined $name && length $name;
+	$push->( &_code_index_words($path) ) if defined $path && length $path;
+	$push->( &_code_index_words(join(' ', @$regional)) ) if ref $regional eq 'ARRAY' && @$regional;
 	return join(' ', @out);
 }
 
@@ -168,6 +200,21 @@ sub code_index_chunk_file {
 			unshift @doc, $lines[$d];
 			$d--;
 		}
+		# Regional comments: every comment line in the preceding ~80 lines, not
+		# only the contiguous block above the declaration. A menu's doc comment
+		# can sit 60 lines away; the words line still needs its vocabulary.
+		my @regional;
+		my $r = $i - 1;
+		my $floor = $i - 80;
+		$floor = 0 if $floor < 0;
+		while ($r >= $floor) {
+			my $cl = $lines[$r];
+			if ($cl =~ /^\s*(?:#|\/\/|\*|\/\*)/) {
+				$cl =~ s{^\s*(?:\/\/+|#+|\/\*+|\*+)\s*}{};
+				push @regional, $cl if length $cl;
+			}
+			$r--;
+		}
 		my $open = () = $line =~ /\{/g;
 		my $close = () = $line =~ /\}/g;
 		my $end = $i;
@@ -180,7 +227,7 @@ sub code_index_chunk_file {
 			$end = $j if $j < @lines;
 		}
 		my $body = join "\n", @lines[$i .. $end];
-		my $words = &_code_index_chunk_words($path, $name, $kind, \@doc, $body);
+		my $words = &_code_index_chunk_words($path, $name, $kind, \@regional, $body);
 		my $chunk = join "\n",
 			("$path:" . ($i + 1) . '-' . ($end + 1) . " $kind $name"),
 			(length $words ? "words: $words" : ()),
@@ -467,11 +514,12 @@ sub code_index_query {
 		};
 	}
 	@scored = sort { $b->{'score'} <=> $a->{'score'} || $a->{'id'} cmp $b->{'id'} } @scored;
-	# Diversity: at most two chunks from one path, then fill to the limit.
+	# Diversity: at most four chunks from one path (or the limit when smaller),
+	# then fill to the limit. A file can hold the edit site and its neighbours.
 	my (@kept, %per_path);
 	foreach my $row ( @scored ) {
 		my $p = $row->{'path'} // '';
-		next if ($per_path{$p} // 0) >= 2;
+		next if ($per_path{$p} // 0) >= 4;
 		$per_path{$p}++;
 		push @kept, $row;
 		last if @kept >= $limit;
@@ -497,7 +545,7 @@ sub code_index_context {
 	return '' unless ref $found eq 'HASH' && $found->{'ok'};
 	my $rows = $found->{'matches'};
 	return '' unless ref $rows eq 'ARRAY' && @$rows;
-	my $max_chars = int($opts->{'max_chars'} // 1200);
+	my $max_chars = int($opts->{'max_chars'} // 1600);
 	my @out;
 	foreach my $row ( @$rows ) {
 		my $path = $row->{'path'} // '';
@@ -509,7 +557,14 @@ sub code_index_context {
 		my $file = eval { File::Slurp::read_file($abs) } // '';
 		my $range = &coding_read_range($file, $start, $end - $start + 1);
 		next unless defined $range && length $range;
-		$range = substr($range, 0, $max_chars) . "\n... [trimmed]" if length $range > $max_chars;
+		if (length $range > $max_chars) {
+			# Keep the end of the function visible: a tail of ~300 chars after
+			# the marker, so the closing logic is not cut away.
+			my $tail = $max_chars > 900 ? 300 : int($max_chars / 3);
+			my $head = $max_chars - $tail;
+			$head = 1 if $head < 1;
+			$range = substr($range, 0, $head) . "\n... [trimmed] ...\n" . substr($range, -$tail);
+		}
 		push @out, $path . ':' . $start . '-' . $end . ' ' . ($row->{'name'} // '') . "\n" . $range;
 	}
 	return '' unless @out;

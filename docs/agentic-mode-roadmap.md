@@ -283,12 +283,16 @@ fixed the consumer, not the corpus:
 - **Query shaping and hybrid rerank.** The embedding query is the substantive
   prose (meta sentences like "add a test" / "do not commit" are dropped, capped
   at 400 chars). Results combine **0.75·cosine + 0.25·lexical** over the chunk's
-  words, path and name; the prompt block asks for a 0.55 floor and at most two
-  chunks per path. The tool's result shape is unchanged.
+  words, path and name; the prompt block asks for a 0.55 floor and at most four
+  chunks per path (a file can hold the edit site and its neighbours). The tool's
+  result shape is unchanged.
 - **Chunk window and words.** Chunks cap at **1,600 chars** (granite's 512-token
-  context) and carry the words line; a stored vector is reused only for the same
-  `meta.model`, so a model swap re-embeds rather than leaving rows the query
-  silently drops.
+  context) and carry an 80-word line: the body's filtered string literals first,
+  then the symbol, the path, and the comment text in the preceding ~80 lines (so
+  a doc comment 60 lines away still counts). A stored vector is reused only for
+  the same `meta.model`, so a model swap re-embeds rather than leaving rows the
+  query silently drops. The prompt block reads 1,600 chars and keeps the last
+  ~300 when a range is still trimmed.
 
 Still open: a windowed split for functions longer than one chunk (they are
 currently truncated at 1,600 chars); a fresh A/B with the new settings; and
@@ -463,3 +467,14 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   cosine/lexical rerank, cap chunks at 1,600 chars with a words line, and reuse
   a vector only for the same model. Phase 6 stays `[ ]`; the follow-ups are a
   windowed split and a fresh A/B.
+
+- 2026-12-12 — Phase 6 consumer fix, validation follow-up (worktree
+  `agent/code-index-core-fix`). The first words line let path/symbol/HTML noise
+  fill its 50-word cap before the menu labels, so the exact A/B task put the
+  edit site 2nd. The line now harvests regional comments (the preceding ~80
+  lines, not just the contiguous block), filters DOM/code literal noise, orders
+  literals → symbol → path → regional comments, and caps at 80. A one-file probe
+  over `thejawn_companion.js` now ranks `thejawnCompanionMenuShow` **#2**
+  (combined 0.684; #1 is its near-twin `thejawnCompanionMenuClose` at 0.688).
+  The per-path cap is 4, chunk reads are 1,600 chars with a 300-char tail, and a
+  bare `on/off` no longer counts as a path. Phase 6 stays `[ ]`.

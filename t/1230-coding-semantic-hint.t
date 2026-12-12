@@ -23,6 +23,13 @@ ok(!subs::coding_semantic_hint_wanted('update t/1229-code-index.t', 0),
 ok(!subs::coding_semantic_hint_wanted('edit Coding.pm', 0),
 	'a bare file name with a source extension suppresses the hint');
 
+ok(!subs::coding_semantic_hint_wanted('public/js/x.js', 0),
+	'a JS path suppresses the hint');
+ok(!subs::coding_semantic_hint_wanted('fix coding_run_job', 0),
+	'a snake_case symbol suppresses the hint');
+ok(subs::coding_semantic_hint_wanted('fix the on/off toggle', 0),
+	'a bare on/off is prose, not a path, so it still wants the hint');
+
 ok(!subs::coding_semantic_hint_wanted('thejawnCompanionMenuShow is broken', 0),
 	'a camelCase identifier suppresses the hint');
 ok(!subs::coding_semantic_hint_wanted('code_index_enabled should default off', 0),

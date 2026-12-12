@@ -80,13 +80,15 @@ sub coding_semantic_hint_wanted {
 	my ($task, $turns) = @_;
 	return 0 if defined $turns && $turns > 0;
 	$task = '' unless defined $task;
-	# A path token: a slash with a segment on each side.
-	return 0 if $task =~ m{(?:^|[\s(\"'])[\w.-]+/[\w.-]+};
 	foreach my $token ( split /\s+/, $task ) {
-		$token =~ s/^[^\w.\/-]+|[^\w.\/-]+$//g;
+		$token =~ s/^[^\w.\/~-]+|[^\w.\/~-]+$//g;
 		next unless length $token;
-		# A filename with a source extension.
-		return 0 if $token =~ /\.(?:pm|pl|js|ep|t|jawncode)$/i;
+		# A path: a source extension, two or more slashes, or an explicit
+		# `./`, `~/` or `/` prefix. A bare `on/off` or `24/7` is prose, not a path.
+		my $slashes = () = $token =~ m{/}g;
+		return 0 if $token =~ /\.(?:pm|pl|js|ep|t|jawncode)$/i
+			|| $slashes >= 2
+			|| $token =~ m{^(?:\./|~/|/)};
 		# A snake_case identifier, long enough to be a symbol rather than prose.
 		return 0 if $token =~ /_/ && length($token) > 6;
 		# A camelCase or PascalCase identifier with two or more humps.

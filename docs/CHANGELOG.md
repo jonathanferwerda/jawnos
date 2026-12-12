@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5415 - code index: harvest regional comments before the word cap
 - v0.1.5414 - music: hold the last good frame through an engine seek
 - music: resume a video the machine slept through, but keep a person's pause
 - v0.1.5413 - qa: bench the shipped CodeIndex path with long-task gold
