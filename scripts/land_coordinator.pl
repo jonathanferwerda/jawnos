@@ -640,8 +640,6 @@ sub run_wave {
 		git_in($root, 'push', 'origin', '--delete', $t->{'branch'});
 	}
 
-	cleanup_train($root, $tmp, $parent);
-
 	# A working-trunk coordinator must not move the primary checkout: the app
 	# follows main, and only the promotion job moves it. --no-apply is that mode.
 	my ($applied, $apply_why) = $opt->{'apply'} ? apply_primary($primary, $opt->{'trunk'}) : (1, '');
@@ -670,6 +668,12 @@ sub run_wave {
 	elsif ($opt->{'apply'} && !$applied) {
 		logit("landed, but the primary checkout did not take it: $apply_why");
 	}
+
+	# The coding index follows the landed trunk on the dev box. The train is
+	# still the tip the push wrote, so this is the same commit the coding agents
+	# branch from. Best effort: a machine without an index does nothing.
+	refresh_code_index($primary, $tmp, $opt->{'trunk'});
+	cleanup_train($root, $tmp, $parent);
 
 	release($lock);
 	LandQueue::event($dir, {
@@ -831,6 +835,51 @@ sub regenerate {
 	local $ENV{'JAWNOS_ALLOW_DIRTY_PRIMARY'} = 1;
 	my ($rc, $out) = git_in($tmp, 'commit', '--amend', '--no-edit');
 	logit("could not fold the regenerated indexes into the tip: $out") if $rc != 0;
+}
+
+# Best-effort Coding-agent index refresh after a wave. The index is machine
+# local and only exists on the dev box; when this machine has one, build only
+# the delta the wave just landed. The train worktree is the pushed tip, so the
+# index follows the same commit the coding agents branch from. A build already
+# running holds its own lock and is left alone; the child is bounded so a slow
+# or missing embedding model can never hold the landing.
+sub refresh_code_index {
+	my ($primary, $train, $trunk) = @_;
+	# Only the landed trunk (working) is what the coding agents branch from; a
+	# main-trunk run must not flip the index back to main.
+	return unless (defined $trunk ? $trunk : '') eq 'working';
+	return unless defined $primary && length $primary && -f "$primary/run/code_index.db";
+	my $script = "$primary/scripts/code_index.pl";
+	return unless -f $script;
+	require POSIX;
+	require File::Spec;
+	my $pid = fork();
+	return unless defined $pid;
+	if (!$pid) {
+		open(STDOUT, '>', File::Spec->devnull);
+		open(STDERR, '>', File::Spec->devnull);
+		exec($^X, $script, '--build', '--if-due', '--repo', $train,
+			'--build-timeout', '30', '--connect-timeout', '4') or POSIX::_exit(127);
+	}
+	my $deadline = time + 90;
+	while (1) {
+		my $done = waitpid($pid, POSIX::WNOHANG());
+		if ($done == $pid) {
+			# A skipped build (nothing due, or another build holds the lock) exits
+			# 0; a missing flag or a crashed child is a log line, never a failed
+			# landing.
+			logit('code index refresh failed') if ($? >> 8) != 0;
+			return;
+		}
+		last if time >= $deadline;
+		select(undef, undef, undef, 0.25);
+	}
+	kill 'TERM', $pid;
+	select(undef, undef, undef, 0.5);
+	kill 'KILL', $pid;
+	waitpid($pid, 0);
+	logit('code index refresh timed out; the slow loop will catch up');
+	return;
 }
 
 sub run_suite {

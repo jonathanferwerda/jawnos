@@ -1,8 +1,9 @@
 # tests-for: lib/JawnOS/Domain/CodeIndex.pm lib/JawnOS/Domain/SemanticIndex.pm lib/JawnOS/Domain/Loader.pm perl/jobs.pl
 # covers:    the slow-loop refresh: code_index_due compares the indexed commit to
-#            the working head (a model mismatch never re-embeds), code_index_tick
-#            builds under a non-blocking lock, and semantic_index_due rebuilds the
-#            Guide index when the help catalogue is stale.
+#            the tracked trunk (the default checkout follows origin/working, a
+#            model mismatch never re-embeds), code_index_tick builds under a
+#            non-blocking lock, and semantic_index_due rebuilds the Guide index
+#            when the help catalogue is stale.
 
 use strict;
 use warnings;
@@ -11,7 +12,7 @@ no warnings 'once';
 
 use FindBin;
 use lib "$FindBin::Bin/../lib";
-use File::Slurp qw(read_file);
+use File::Slurp qw(read_file write_file);
 use File::Temp qw(tempdir);
 use Test::More;
 
@@ -20,7 +21,7 @@ require JawnOS::Domain::Loader;
 require JawnOS::Domain::CodeIndex;
 require JawnOS::Domain::SemanticIndex;
 
-my @subs = qw(code_index_due code_index_tick);
+my @subs = qw(code_index_due code_index_tick code_index_tracked_commit);
 is_deeply(
 	[ grep { !subs::provides($_) } @subs ],
 	[],
@@ -49,6 +50,7 @@ like(read_file("$root/perl/jobs.pl"), qr/&subs::code_index_tick\(\)/,
 	is($builds, 1, 'the build runs once');
 	is($built->{'repo'}, $tmp, 'the build is handed the repo');
 	is($built->{'model'}, 'm1', 'and the current model');
+	is($built->{'indexed_commit'}, 'new', 'and the commit the tick followed');
 
 	# The recorded commit already matches: nothing to do.
 	$report = { ok => 1, model => 'm1', indexed_commit => 'new' };
@@ -79,6 +81,62 @@ like(read_file("$root/perl/jobs.pl"), qr/&subs::code_index_tick\(\)/,
 	is($builds, 0, 'and starts nothing');
 	flock($held, Fcntl::LOCK_UN());
 	close($held);
+}
+
+# --- the default checkout follows the landed trunk, not main -----------------
+# The primary the app runs sits on main, but coding runs branch from
+# origin/working. A wave that moves working must be due even when main's HEAD
+# did not move, or the landing refresh and the slow loop fight over the index.
+{
+	my $repo = tempdir(CLEANUP => 1);
+	local *subs::home = sub { return $repo };
+	local *subs::_code_index_git_ref = sub {
+		my ($r, $ref) = @_;
+		return 'worktip' if defined $ref && $ref eq 'origin/working';
+		return 'mainhead';
+	};
+	local *subs::code_index_model = sub { return 'm1' };
+	my $report = { ok => 1, model => 'm1', indexed_commit => 'mainhead' };
+	local *subs::code_index_report = sub { return $report };
+
+	is(&subs::code_index_tracked_commit($repo), 'worktip',
+		'the default checkout tracks origin/working, not HEAD');
+	ok(&subs::code_index_due({ repo => $repo }),
+		'a moved working tip is due even when the checkout did not move');
+
+	$report = { ok => 1, model => 'm1', indexed_commit => 'worktip' };
+	ok(!&subs::code_index_due({ repo => $repo }),
+		'an index on the working tip is not due');
+
+	# A repo that is not the default checkout has no trunk convention: HEAD.
+	my $other = tempdir(CLEANUP => 1);
+	is(&subs::code_index_tracked_commit($other), 'mainhead',
+		'another repository follows its own HEAD');
+}
+
+# --- a tracked commit that is not HEAD gets its own tree --------------------
+{
+	local %ENV = %ENV;
+	delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR)};
+	my $repo = tempdir(CLEANUP => 1);
+	my $git = sub {
+		return system('git', '-C', $repo,
+			'-c', 'user.name=index test', '-c', 'user.email=index@example.test', @_);
+	};
+	$git->('init', '-q', '-b', 'main');
+	write_file("$repo/file.txt", "one\n");
+	$git->('add', 'file.txt');
+	is($git->('commit', '-q', '-m', 'one'), 0, 'the fixture commits');
+	my $first = `git -C "$repo" rev-parse HEAD`;
+	chomp $first;
+	write_file("$repo/file.txt", "two\n");
+	$git->('commit', '-q', '-am', 'two');
+
+	my ($tree, $done) = &subs::code_index_tree($repo, $first);
+	isnt($tree, $repo, 'a commit that is not HEAD gets its own tree');
+	is(read_file("$tree/file.txt"), "one\n", 'the tree is at the requested commit');
+	$done->();
+	ok(!-d $tree, 'and the tree is removed after the build');
 }
 
 # --- the Guide index rebuilds when its catalogue goes stale -----------------

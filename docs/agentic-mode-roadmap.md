@@ -233,15 +233,17 @@ Guide's small per-device index keeps the hub.
    `start`, `end`, `kind`, `symbol`, `text_hash`, `vector BLOB` float32,
    `indexed_commit`). ~3 KB/chunk → ~40 MB. PDL cosine is milliseconds; pure
    Perl over 10–15k×768 is ~0.1–1 s.
-5. **Maintain incrementally:** stable id `path#symbol`; on each landed wave (or
-   every 10–15 min on the slow loop) diff `origin/working`, re-chunk changed
-   files, upsert changed chunks, delete removed. `semantic_build` already
-   reuses a vector by `id` + `text_hash` (`Semantic.pm:491`); the work is the
-   delta, not the tree. **Built 2026-12-12:** `code_index_due` compares
-   `indexed_commit` to `git rev-parse HEAD` (a model mismatch never starts a
-   full re-embed) and `code_index_tick` builds under a non-blocking
-   `run/code_index.lock` on the same slow loop as the Guide's
-   `semantic_index_tick`.
+5. **Maintain incrementally:** stable id `path#symbol`; on each landed wave,
+   diff `origin/working`, re-chunk changed files, upsert changed chunks, delete
+   removed. `semantic_build` already reuses a vector by `id` + `text_hash`
+   (`Semantic.pm:491`); the work is the delta, not the tree. **Built
+   2026-12-12:** the landing coordinator refreshes from the train worktree
+   after a wave (`refresh_code_index`), so the index is on the tip the coding
+   agents branch from; the slow loop (`code_index_tick`, under
+   `run/code_index.lock`) is the safety net for a missed landing or a restart.
+   The default checkout tracks `origin/working`, not its own `HEAD` (main);
+   another repository follows its `HEAD`. A model mismatch never starts a full
+   re-embed.
 6. **Query and tool:** `{"action":"semantic","query":…}` returns
    `path:start-end  symbol  kind  score` plus the first line, top 6–8; the
    agent then `read`s that range. Best result is hybrid: `locate`/lexical/
@@ -315,9 +317,11 @@ model is still a follow-up). Phase 6 stays `[ ]`.
 - **Scope:** include `t/`? (the agent reads tests often) — likely yes.
 - **Chunk bodies:** signature + doc comment only, or the body capped? The body
   improves recall but costs vectors.
-- **Where it runs (settled 2026-12-12):** the slow loop
-  (`code_index_tick`, next to `semantic_index_tick`); `indexed_commit` makes a
-  lag visible. A model mismatch is left to an explicit build, never the loop.
+- **Where it runs:** the landing coordinator refreshes the delta from the train
+  tip on each wave; the slow loop (`code_index_tick`, next to
+  `semantic_index_tick`) catches a missed landing or a restart.
+  `indexed_commit` makes a lag visible. A model mismatch is left to an explicit
+  build, never the loop.
 - **Storage:** SQLite `BLOB` now; a vector extension or ANN only if it grows.
 
 **Risks.**

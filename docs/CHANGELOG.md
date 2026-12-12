@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5450 - code index: refresh on every landing from the landed trunk
 - v0.1.5449 - Roadmap: keep the option of a second UI engine
 - v0.1.5448 - Health: one resolver vocabulary; Relational Details shows the links
 - v0.1.5447 - stage: the Remote pill says which road carried a send

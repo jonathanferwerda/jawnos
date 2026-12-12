@@ -94,6 +94,20 @@ print "restarted\n";
 exit 0;
 PL
 
+my $CODE_INDEX_STUB = <<'PL';
+#!/usr/bin/perl
+use strict; use warnings;
+my $dir = $ENV{'LAND_TEST_DIR'} || die "no LAND_TEST_DIR\n";
+my $repo = '';
+for my $i (0 .. $#ARGV) {
+	$repo = $ARGV[$i + 1] if $ARGV[$i] eq '--repo' && $i < $#ARGV;
+}
+open(my $fh, '>>', "$dir/code_index") or die $!;
+print $fh join(' ', @ARGV), ' repo_exists=', (($repo && -d $repo) ? 1 : 0), "\n";
+close $fh;
+exit 0;
+PL
+
 sub sh {
 	delete local @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR)};
 	my @cmd = @_;
@@ -142,7 +156,7 @@ sub fixture {
 	write_file("$primary/README", "base\n");
 	write_file("$primary/docs/CHANGELOG.md",
 		"# Changelog\n\n## 2026-01-01\n\n- v0.1.1 - base\n");
-	write_file("$primary/.gitignore", ".shots/\nconfig.json\ndatabase/\n");
+	write_file("$primary/.gitignore", ".shots/\nconfig.json\ndatabase/\nrun/\n");
 	write_file("$primary/perl/language.pl", "# language\n");
 	write_file("$primary/lib/JawnOS/Manager/Index.pm", "# index\n");
 	write_file("$primary/scripts/run_tests.pl", $SUITE);
@@ -424,6 +438,33 @@ subtest 'two branches land in one wave, with one suite and one restart' => sub {
 	my $wave = eval { JSON::PP->new->decode($wave_line // '') } || {};
 	is_deeply($wave->{'tickets'}, [$t1->{'id'}, $t2->{'id'}],
 		'the landed wave names the tickets it landed, not null');
+};
+
+subtest 'a landing refreshes the coding index from the landed tip' => sub {
+	my $f = fixture();
+	make_working($f);
+	git($f->{'wt1'}, 'checkout', '-B', 'agent/one', 'origin/working');
+	# The index is machine-local and this box has one; the stub stands in for the
+	# real build so the test can see what the coordinator handed it.
+	write_file("$f->{'primary'}/scripts/code_index.pl", $CODE_INDEX_STUB);
+	make_path("$f->{'primary'}/run");
+	write_file("$f->{'primary'}/run/code_index.db", "index\n");
+
+	commit_file($f->{'wt1'}, 'one.txt', "one\n", 'one: add a branch');
+	my ($c, $o) = enqueue($f, $f->{'wt1'}, '--trunk', 'working');
+	is($c, 0, 'the branch enqueues against working') or diag($o);
+
+	my ($rc, $out) = coordinator($f, '--trunk', 'working', '--no-apply',
+		'--train-size', '1', '--jobs', '1');
+	is($rc, 0, 'the working coordinator drains') or diag($out);
+
+	my @calls = lines("$f->{'marker'}/code_index");
+	is(scalar @calls, 1, 'the wave refreshed the index once');
+	like($calls[0] // '', qr/--build/, 'it built the index');
+	like($calls[0] // '', qr/--if-due/, 'asking for the delta only');
+	like($calls[0] // '', qr/--repo \S+/, 'against the train worktree');
+	like($calls[0] // '', qr/repo_exists=1/,
+		'while it still holds the landed tip');
 };
 
 subtest 'an assets-only wave skips the restart and marks the move' => sub {

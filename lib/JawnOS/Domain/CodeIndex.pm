@@ -291,17 +291,39 @@ sub code_index_chunks {
 }
 
 
-sub _code_index_git_head {
-	my ($repo) = @_;
+sub _code_index_git_ref {
+	my ($repo, $ref) = @_;
 	return '' unless defined $repo && length $repo;
+	$ref = 'HEAD' unless defined $ref && length $ref;
 	my $out = '';
-	if (open(my $fh, '-|', 'git', '-C', $repo, 'rev-parse', 'HEAD')) {
+	if (open(my $fh, '-|', 'git', '-C', $repo, 'rev-parse', '--verify', '--quiet', $ref)) {
 		local $/;
 		$out = <$fh> // '';
 		close $fh;
 	}
 	$out =~ s/\s+//g;
-	return $out;
+	return $out =~ /^[0-9a-f]{7,40}$/ ? $out : '';
+}
+
+sub _code_index_git_head {
+	my ($repo) = @_;
+	return &_code_index_git_ref($repo, 'HEAD');
+}
+
+# The commit the index follows. The default checkout is the primary the app
+# runs (main), but the Coding agent branches from origin/working, so the index
+# tracks the landed trunk instead. Another repository has no such convention
+# and follows its own HEAD.
+sub code_index_tracked_commit {
+	my ($repo) = @_;
+	$repo = &coding_repo() unless defined $repo && length $repo;
+	return '' unless defined $repo && length $repo;
+	my $default = eval { &subs::home('~/jawnos') } // '';
+	if (!length $default || $repo ne $default) {
+		return &_code_index_git_head($repo);
+	}
+	my $commit = &_code_index_git_ref($repo, 'origin/working');
+	return length $commit ? $commit : &_code_index_git_head($repo);
 }
 
 sub _code_index_db {
@@ -333,6 +355,12 @@ sub code_index_build {
 	my $repo = defined $opts->{'repo'} && length $opts->{'repo'} ? $opts->{'repo'} : &coding_repo();
 	my $model = $opts->{'model'} // &code_index_model();
 	my $path = $opts->{'path'} // &code_index_path();
+	# A landing-time refresh must not hold a wave on a slow model: the caller can
+	# shorten both timeouts. The defaults stay the manual build's long wait.
+	my $connect_timeout = int($opts->{'connect_timeout'} // 8);
+	$connect_timeout = 1 if $connect_timeout < 1;
+	my $request_timeout = int($opts->{'request_timeout'} // 300);
+	$request_timeout = 5 if $request_timeout < 5;
 	my $started = time;
 	my $chunks = &code_index_chunks($repo, $opts->{'paths'});
 	return { ok => 0, error => 'no chunks to index' } unless ref $chunks eq 'ARRAY' && @$chunks;
@@ -377,7 +405,9 @@ sub code_index_build {
 			my $last = $i + $batch - 1 < $#texts ? $i + $batch - 1 : $#texts;
 			my @slice = @texts[$i .. $last];
 			my $emb = &_semantic_embed(\@slice, $model, {
-				batch => scalar @slice, request_timeout => 300, connect_timeout => 8,
+				batch => scalar @slice,
+				request_timeout => $request_timeout,
+				connect_timeout => $connect_timeout,
 			});
 			unless (ref $emb eq 'HASH' && $emb->{'ok'}) {
 				$dbh->disconnect;
@@ -421,10 +451,41 @@ sub code_index_build {
 		indexed_commit => $commit };
 }
 
-# True when the index lags the tree and a slow-loop build is worth starting. A
-# model mismatch does not count: that would throw away every vector, and a full
-# re-embed belongs to a person's explicit build, not a background tick. The
-# build records the head it indexed, so a landed wave shows as a lag.
+# A working tree at $commit for a build. The primary checkout may be on another
+# branch (main) while the index follows origin/working, so a detached worktree
+# reads the trunk without moving that checkout. Returns ($dir, $done): $dir is
+# the repo itself when it already is at the commit, and $done is a cleanup sub
+# that never dies.
+sub code_index_tree {
+	my ($repo, $commit) = @_;
+	$repo = &coding_repo() unless defined $repo && length $repo;
+	my $none = sub { return 1 };
+	return ($repo, $none) unless defined $commit && length $commit;
+	return ($repo, $none) if &_code_index_git_head($repo) eq $commit;
+	require File::Temp;
+	require File::Path;
+	local %ENV = %ENV;
+	delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR)};
+	my $dir = File::Temp::tempdir('jawn-code-index-XXXXXX', TMPDIR => 1, CLEANUP => 1);
+	my $rc = system('git', '-C', $repo, 'worktree', 'add', '--quiet', '--detach', '--force', $dir, $commit);
+	if ($rc != 0) {
+		# tempdir() made the directory; git did not adopt it. No tree means no
+		# build: indexing the checkout here would mislabel main as the trunk.
+		eval { File::Path::remove_tree($dir) };
+		return (undef, $none);
+	}
+	my $done = sub {
+		eval { system('git', '-C', $repo, 'worktree', 'remove', '--force', $dir) };
+		eval { File::Path::remove_tree($dir) };
+		return 1;
+	};
+	return ($dir, $done);
+}
+
+# True when the index lags the commit it follows and a build is worth starting.
+# A model mismatch does not count: that would throw away every vector, and a
+# full re-embed belongs to a person's explicit build, not a background tick.
+# The build records the commit it indexed, so a landed wave shows as a lag.
 sub code_index_due {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -432,19 +493,23 @@ sub code_index_due {
 	my $report = &code_index_report($opts);
 	return 0 unless ref $report eq 'HASH' && $report->{'ok'};
 	return 0 if (($report->{'model'} // '') ne &code_index_model());
-	my $head = &_code_index_git_head($repo);
-	return (($report->{'indexed_commit'} // '') ne $head) ? 1 : 0;
+	my $commit = (defined $opts->{'commit'} && length $opts->{'commit'})
+		? $opts->{'commit'} : &code_index_tracked_commit($repo);
+	return (($report->{'indexed_commit'} // '') ne $commit) ? 1 : 0;
 }
 
-# The slow-loop tick: build when a landed commit moved the head. The lock is
-# non-blocking so a build already running — a previous tick, or the
-# orchestrator's full build — is left alone; the build is incremental, so a
-# failed attempt is cheap to retry. Never dies.
+# The slow-loop tick: build when the tracked trunk moved. The lock is
+# non-blocking so a build already running — a previous tick, or a landing-time
+# refresh — is left alone; the build is incremental, so a failed attempt is
+# cheap to retry. Never dies.
 sub code_index_tick {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
 	my $repo = (defined $opts->{'repo'} && length $opts->{'repo'}) ? $opts->{'repo'} : &coding_repo();
-	return 0 unless &code_index_due({ %$opts, repo => $repo });
+	my $commit = (defined $opts->{'commit'} && length $opts->{'commit'})
+		? $opts->{'commit'} : &code_index_tracked_commit($repo);
+	return 0 unless length $commit;
+	return 0 unless &code_index_due({ %$opts, repo => $repo, commit => $commit });
 	my $path = (defined $opts->{'path'} && length $opts->{'path'}) ? $opts->{'path'} : &code_index_path();
 	require File::Basename;
 	my $lock_path = File::Basename::dirname($path) . '/code_index.lock';
@@ -455,7 +520,20 @@ sub code_index_tick {
 		close($lock);
 		return 0;
 	}
-	my $built = eval { &code_index_build({ repo => $repo, model => &code_index_model() }) };
+	my ($tree, $done) = &code_index_tree($repo, $commit);
+	unless (defined $tree && length $tree) {
+		eval { flock($lock, Fcntl::LOCK_UN()) };
+		close($lock);
+		return 0;
+	}
+	my %build = (
+		repo => $tree, model => &code_index_model(), indexed_commit => $commit,
+	);
+	foreach my $k (qw(paths batch request_timeout connect_timeout)) {
+		$build{$k} = $opts->{$k} if defined $opts->{$k};
+	}
+	my $built = eval { &code_index_build(\%build) };
+	$done->();
 	my $ok = (ref $built eq 'HASH' && $built->{'ok'}) ? 1 : 0;
 	eval { flock($lock, Fcntl::LOCK_UN()) };
 	close($lock);
