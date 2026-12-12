@@ -173,6 +173,8 @@
 	#thejawn_companion { cursor: var(--jawnos-cursor-grab, grab); touch-action: none; user-select: none; -webkit-user-select: none; }
 	#thejawn_companion.thejawn_companion_dragging { cursor: var(--jawnos-cursor-grabbing, grabbing); }
 	#thejawn_companion.thejawn_companion_moving { transition: left .28s ease, top .28s ease; }
+	/* The trip back from a peek is a slow walk home, not another hop. */
+	#thejawn_companion.thejawn_companion_moving.thejawn_companion_returning { transition: left 1.6s ease, top 1.6s ease; }
 	/* A lifted card, not a sticker: the face casts a soft shadow on the desktop. */
 	#thejawn_companion svg {
 		display: block; width: 100%; height: 100%; pointer-events: none;

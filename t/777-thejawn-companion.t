@@ -35,6 +35,10 @@
 #            An open start menu is one window: its scrolled-out rows are not
 #            separate obstacles below it, so the clear band under the sheet reads
 #            clear and he steps down into it instead of onto the menu.
+#            A chase meter fills under rapid pointer movement over him; at full
+#            he hides off the glass, peeks back from a corner, hides again to a
+#            different corner while the pointer keeps at him, and walks slowly
+#            home once it stops.
 
 use strict;
 use warnings;
@@ -127,6 +131,18 @@ like($companion, qr/^function thejawnCompanionDragReaction\s*\(/m, 'the drag rea
 like($companion, qr/^function thejawnCompanionAnnoyBegin\s*\(/m, 'a hover begins the annoyance');
 like($companion, qr/^function thejawnCompanionRunAway\s*\(/m, 'the runaway is its own step');
 like($companion, qr/^function thejawnCompanionReturnHome\s*\(/m, 'and it finds his place again');
+like($companion, qr/^function thejawnCompanionChaseStep\s*\(/m, 'the chase meter is a pure helper');
+like($companion, qr/^function thejawnCompanionPeekCorner\s*\(/m, 'the next peek corner never repeats the one just left');
+like($companion, qr/^function thejawnCompanionCornerSpot\s*\(/m, 'a corner spot hides or peeks him at the edge');
+like($companion, qr/^function thejawnCompanionHideNow\s*\(/m, 'a full chase meter hides him off the glass');
+like($companion, qr/^function thejawnCompanionPeek\s*\(/m, 'and he peeks back out from a corner');
+like($companion, qr/^function thejawnCompanionReturnHomeSlow\s*\(/m, 'an ignored peek walks him home slowly');
+like($companion, qr/THEJAWN_PEEK_FRACTION/, 'only a corner of him peeks back');
+like($companion, qr/thejawnCompanionChaseSample\(e\)/, 'pointer movement feeds the chase meter');
+like($companion, qr/thejawnCompanionHideState === 'peek'/, 'a hover on the peek sends him back into hiding');
+like($companion, qr/thejawn_companion_returning/, 'the way home wears its own slow transition');
+like($companion, qr/if \(thejawnCompanionHideState\) \{ return false; \}/,
+	'the avoidance poll leaves a hidden companion off the glass');
 like($companion, qr/^function thejawnCompanionSetFaceAct\s*\(/m, 'the companion can force an act');
 like($companion, qr/^function thejawnCompanionTrackPointer\s*\(/m, 'the pointer tracker is top-level');
 like($companion, qr/^function thejawnCompanionAvoid\s*\(/m, 'the avoidance step is top-level');
@@ -489,6 +505,44 @@ check(sandbox.thejawnCompanionAnnoyStageFor(4999) === 'perturbed', 'just under f
 check(sandbox.thejawnCompanionAnnoyStageFor(5000) === 'angry', 'five seconds is angry');
 check(sandbox.thejawnCompanionAnnoyStageFor(10000) === 'raging', 'ten seconds is raging');
 check(sandbox.thejawnCompanionAnnoyStageFor(20000) === 'run', 'twenty seconds and he runs');
+/* the chase: only rapid movement over him fills the meter, and leaving him
+   alone lets it cool before he is driven off the glass */
+var chase = { heat: 0, at: 1000 };
+chase = sandbox.thejawnCompanionChaseStep(chase, { now: 1100, speed: 0.8, over: true }, { rapid: 0.5, full: 200, cool: 0.5 });
+check(chase.heat === 100 && chase.hide === false, 'rapid movement over him heats the chase meter');
+chase = sandbox.thejawnCompanionChaseStep(chase, { now: 1200, speed: 0.8, over: true }, { rapid: 0.5, full: 200, cool: 0.5 });
+check(chase.heat === 200 && chase.hide === true, 'a full meter tells him to hide');
+chase = sandbox.thejawnCompanionChaseStep({ heat: 150, at: 1000 }, { now: 1100, speed: 0.1, over: true }, { rapid: 0.5, full: 200, cool: 0.5 });
+check(chase.heat === 100 && chase.hide === false, 'a slow pointer over him cools the meter');
+chase = sandbox.thejawnCompanionChaseStep({ heat: 150, at: 1000 }, { now: 1100, speed: 0.8, over: false }, { rapid: 0.5, full: 200, cool: 0.5 });
+check(chase.heat === 100, 'fast movement away from him does not heat it');
+chase = sandbox.thejawnCompanionChaseStep({ heat: 190, at: 1000 }, { now: 1100, speed: 0, over: false }, { rapid: 0.5, full: 200, cool: 5 });
+check(chase.heat === 0, 'the meter never drops below zero');
+var chaseFirst = sandbox.thejawnCompanionChaseStep({ heat: 0, at: 0 }, { now: 999999, speed: 1, over: true }, { rapid: 0.5, full: 200 });
+check(chaseFirst.heat === 0, 'the first sample starts the clock instead of filling the meter');
+check(sandbox.thejawnCompanionChaseStep({ heat: 999, at: 1000 }, { now: 1100, speed: 1, over: true }, { full: 200 }).heat === 200,
+	'the meter is capped at full');
+/* a corner is never reused for the next peek */
+for (var pc = 0; pc < 40; pc++) {
+	var pickedCorner = sandbox.thejawnCompanionPeekCorner(2, 4, pc / 40);
+	check(pickedCorner !== 2, 'the next peek avoids the corner just used');
+	check(pickedCorner >= 0 && pickedCorner < 4, 'the next peek is one of the four corners');
+}
+check(sandbox.thejawnCompanionPeekCorner(0, 4, 0) === 1, 'the first allowed corner is picked at roll zero');
+check(sandbox.thejawnCompanionPeekCorner(0, 1, 0.5) === 0, 'a single-corner glass still returns a corner');
+/* hidden and peeking spots at each edge, above the taskbar */
+var hideTL = sandbox.thejawnCompanionCornerSpot(0, 72, 86, 800, 600, 0, 40, 0, 0);
+check(hideTL.left === -72 && hideTL.top === -86, 'top-left hide is fully past both edges: ' + JSON.stringify(hideTL));
+var hideBR = sandbox.thejawnCompanionCornerSpot(3, 72, 86, 800, 600, 0, 40, 0, 0);
+check(hideBR.left === 800 && hideBR.top === 600, 'bottom-right hide is fully past both edges, below the bar: ' + JSON.stringify(hideBR));
+var hideTP = sandbox.thejawnCompanionCornerSpot(1, 72, 86, 800, 600, 40, 0, 0, 0);
+check(hideTP.left === 800 && hideTP.top === -86, 'a top-bar hide is still fully above the screen: ' + JSON.stringify(hideTP));
+var peekTL = sandbox.thejawnCompanionCornerSpot(0, 72, 86, 800, 600, 20, 40, 16, 20);
+check(peekTL.left === -56 && peekTL.top === -46, 'top-left peek leaves a corner under the ceiling: ' + JSON.stringify(peekTL));
+var peekBR = sandbox.thejawnCompanionCornerSpot(3, 72, 86, 800, 600, 0, 40, 16, 20);
+check(peekBR.left === 784 && peekBR.top === 540, 'bottom-right peek leaves a corner above the bar: ' + JSON.stringify(peekBR));
+check(sandbox.thejawnCompanionCornerSpot(7, 72, 86, 800, 600, 0, 0, 0, 0).left === 800,
+	'corners wrap instead of going off the list');
 check(sandbox.thejawnCompanionDragReaction(0.1, 0) === 'happy', 'a slow drag is happy');
 check(sandbox.thejawnCompanionDragReaction(0.3, 0) === 'dizzy', 'a medium drag is dizzy');
 check(sandbox.thejawnCompanionDragReaction(0.9, 0) === 'puke', 'a fast drag is sick');

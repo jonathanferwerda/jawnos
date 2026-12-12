@@ -349,6 +349,20 @@ var THEJAWN_DRAG_RAGE_MS = 10000;
 var THEJAWN_DRAG_MEDIUM = 0.25;
 var THEJAWN_DRAG_FAST = 0.80;
 
+/* Rapid pointer movement over him is a chase. A meter fills while the pointer
+   is over him and moving fast, cools when it slows or wanders away, and at the
+   top he slips off the edge of the glass. He peeks back from a corner; keep at
+   him and he hides again and peeks from another corner, and once the pointer
+   leaves him alone he makes his way slowly home. The numbers are the feel:
+   about a second and a half of real back-and-forth fills the meter. */
+var THEJAWN_CHASE_RAPID = 0.5;        /* px/ms counts as a chase */
+var THEJAWN_CHASE_FULL_MS = 1500;     /* rapid movement over him to fill */
+var THEJAWN_CHASE_COOL = 0.2;         /* heat lost per ms when not rapid */
+var THEJAWN_HIDE_PEEK_MS = 900;       /* hidden this long, then a peek */
+var THEJAWN_PEEK_PATIENCE_MS = 5000;  /* an ignored peek goes home after this */
+var THEJAWN_RETURN_MS = 1600;         /* the slow way back */
+var THEJAWN_PEEK_FRACTION = 0.3;      /* how much of him peeks out */
+
 function thejawnCompanionBox(left, top, w, h) {
 	return { left: left, top: top, right: left + w, bottom: top + h };
 }
@@ -538,6 +552,66 @@ function thejawnCompanionAnnoyStageFor(elapsed) {
 	if (ms >= THEJAWN_ANNOY_RAGE_MS) { return 'raging'; }
 	if (ms >= THEJAWN_ANNOY_ANGRY_MS) { return 'angry'; }
 	return 'perturbed';
+}
+
+/* One chase sample: the pointer's speed and whether it is over him. While it
+   is over him and moving at least `rapid` px/ms the meter fills by the elapsed
+   time; otherwise it cools. Full means he has had enough. Pure, so t/777 can
+   drive it with made-up samples. */
+function thejawnCompanionChaseStep(state, sample, o) {
+	state = state || {};
+	sample = sample || {};
+	o = o || {};
+	var now = thejawnCompanionNum(sample.now, 0);
+	var at = thejawnCompanionNum(state.at, 0);
+	/* No previous sample means no elapsed time: the first fast move over him
+	   starts the clock rather than filling the meter with the whole page age. */
+	var dt = at > 0 ? Math.max(0, now - at) : 0;
+	var heat = Math.max(0, thejawnCompanionNum(state.heat, 0));
+	var rapid = Math.max(0, thejawnCompanionNum(o.rapid, THEJAWN_CHASE_RAPID));
+	var full = Math.max(1, thejawnCompanionNum(o.full, THEJAWN_CHASE_FULL_MS));
+	var cool = Math.max(0, thejawnCompanionNum(o.cool, THEJAWN_CHASE_COOL));
+	var speed = Math.max(0, thejawnCompanionNum(sample.speed, 0));
+	if (sample.over && speed >= rapid) { heat += dt; }
+	else { heat -= dt * cool; }
+	heat = thejawnNumClamp(heat, 0, full);
+	return { heat: heat, at: now, hide: heat >= full };
+}
+
+/* The next corner to peek from: any of the four but the one he just used. */
+function thejawnCompanionPeekCorner(exclude, count, roll) {
+	var n = Math.max(1, Math.round(thejawnCompanionNum(count, 4)));
+	var skip = Math.round(thejawnCompanionNum(exclude, -1));
+	var allowed = [];
+	for (var i = 0; i < n; i++) { if (i !== skip) { allowed.push(i); } }
+	if (!allowed.length) { return 0; }
+	var r = thejawnCompanionNum(roll, Math.random());
+	r = ((r % 1) + 1) % 1;
+	return allowed[Math.min(allowed.length - 1, Math.floor(r * allowed.length))];
+}
+
+/* Where a corner puts him. `showW`/`showH` are the pixels of him left visible:
+   zero hides him completely past that edge, a small number leaves a corner of
+   his face peeking back onto the glass. Corners are 0 top-left, 1 top-right,
+   2 bottom-left, 3 bottom-right. Pure. */
+function thejawnCompanionCornerSpot(corner, w, h, vw, vh, limit, bar, showW, showH) {
+	var width = Math.max(0, thejawnCompanionNum(w, 72));
+	var height = Math.max(0, thejawnCompanionNum(h, 86));
+	var glassW = Math.max(width, thejawnCompanionNum(vw, width));
+	var glassH = Math.max(height, thejawnCompanionNum(vh, height));
+	var topEdge = Math.max(0, thejawnCompanionNum(limit, 0));
+	var bottomEdge = Math.max(topEdge, glassH - Math.max(0, thejawnCompanionNum(bar, 0)));
+	var sw = thejawnNumClamp(thejawnCompanionNum(showW, 0), 0, width);
+	var sh = thejawnNumClamp(thejawnCompanionNum(showH, 0), 0, height);
+	var c = ((Math.round(thejawnCompanionNum(corner, 0)) % 4) + 4) % 4;
+	var left, top;
+	/* A peek keeps its sliver on the visible side of the taskbar; a full hide
+	   goes past the real edge of the glass, since he draws above the bar. */
+	if (c === 0) { left = -width + sw; top = sh > 0 ? topEdge - height + sh : -height; }
+	else if (c === 1) { left = glassW - sw; top = sh > 0 ? topEdge - height + sh : -height; }
+	else if (c === 2) { left = -width + sw; top = sh > 0 ? bottomEdge - sh : glassH; }
+	else { left = glassW - sw; top = sh > 0 ? bottomEdge - sh : glassH; }
+	return { left: Math.round(left), top: Math.round(top) };
 }
 
 /* What a drag does to him: happy when slow, dizzy at a medium pace, sick at
@@ -901,6 +975,7 @@ function thejawnCompanionSettleBubble(el) {
    oscillate. */
 function thejawnCompanionKeepVisible(el) {
 	if (!el || !el.length || !el[0] || el[0].style.display === 'none') { return false; }
+	if (thejawnCompanionHideState) { return false; }
 	var view = thejawnCompanionVisualViewport();
 	var rect = el[0].getBoundingClientRect ? el[0].getBoundingClientRect() : null;
 	if (!rect || rect.height < 2) { return false; }
@@ -954,6 +1029,7 @@ function thejawnCompanionTextInputFocused() {
 
 function thejawnCompanionDodgeKeyboard() {
 	if (thejawnCompanionCanHover()) { return false; }
+	if (thejawnCompanionHideState) { return false; }
 	if (!thejawnCompanionTextInputFocused()) { return false; }
 	if (thejawnCompanionDodgeFrom) { return false; }
 	var el = thejawnCompanionEl();
@@ -995,6 +1071,7 @@ function thejawnCompanionDodgeKeyboard() {
 
 function thejawnCompanionUndodgeKeyboard() {
 	if (!thejawnCompanionDodgeFrom) { return false; }
+	if (thejawnCompanionHideState) { return false; }
 	if (thejawnCompanionTextInputFocused()) { return false; }
 	/* A browser that resizes the visual viewport for the keyboard still reports
 	   the short pane while it animates closed; keep the dodged spot until it is
@@ -1162,6 +1239,8 @@ function thejawnCompanionArmDrag(el) {
 	el.on('pointerdown', function (e) {
 		/* The bubble's own buttons press; they never start a drag. */
 		if ($(e.target).closest('.thejawn_bubble').length) { return; }
+		/* A hiding or peeking companion is not there to be grabbed. */
+		if (thejawnCompanionHideState) { return; }
 		if (e.button !== undefined && e.button !== 0) { return; }
 		var box = el[0].getBoundingClientRect();
 		var started = Date.now();
@@ -1246,6 +1325,9 @@ function thejawnCompanionArmDrag(el) {
 function thejawnCompanionSize(size) {
 	var el = thejawnCompanionEl();
 	if (!el.length) { return; }
+	/* A size change while he is off the glass brings him back at the new size
+	   rather than clamping the hidden spot onto the screen. */
+	if (thejawnCompanionHideState) { thejawnCompanionHideCancel(el); }
 	var px = thejawnCompanionSizePx(size, el.attr('data-compact') === '1');
 	el.attr('data-size', String(size || 'medium').toLowerCase());
 	el.css({ width: px.w + 'px', height: px.h + 'px' });
@@ -1937,6 +2019,16 @@ var thejawnCompanionRunUntil = 0;
 var thejawnCompanionRunNext = 0;
 var thejawnCompanionDragStartedAt = 0;
 var thejawnCompanionDragReactionState = '';
+/* The chase meter and the hide/peek trip it can end in. A hidden or peeking
+   companion is off the glass, so the avoidance poll and the keyboard keep
+   their hands off him until he is home again. */
+var thejawnCompanionChaseHeat = 0;
+var thejawnCompanionChaseAt = 0;
+var thejawnCompanionChaseLast = null;
+var thejawnCompanionHideState = '';
+var thejawnCompanionHideCorner = -1;
+var thejawnCompanionHideTimer = null;
+var thejawnCompanionReturnTimer = null;
 
 function thejawnCompanionViewport() {
 	var view = thejawnCompanionVisualViewport();
@@ -2073,6 +2165,8 @@ function thejawnCompanionSoft(force) {
 function thejawnCompanionAvoid() {
 	var el = thejawnCompanionEl();
 	if (!el.length || !el[0] || el[0].style.display === 'none') { return false; }
+	/* He is off the glass on purpose; the avoid poll must not haul him back. */
+	if (thejawnCompanionHideState) { return false; }
 	if (thejawnCompanionRunUntil) { return false; }
 	if (el.hasClass('thejawn_companion_dragging')) { return false; }
 	var rect = el[0].getBoundingClientRect ? el[0].getBoundingClientRect() : null;
@@ -2282,6 +2376,130 @@ function thejawnCompanionReturnHome(el) {
 	setTimeout(function () { el.removeClass('thejawn_companion_moving'); thejawnCompanionSettleBubble(el); }, 340);
 }
 
+/* Put him at an exact spot, off the glass included: hide and peek use this,
+   since the ordinary place clamps him back inside the glass. */
+function thejawnCompanionPlaceExact(el, pos) {
+	pos = pos || {};
+	el.css({
+		left: Math.round(thejawnCompanionNum(pos.left, 0)) + 'px',
+		top: Math.round(thejawnCompanionNum(pos.top, 0)) + 'px',
+		right: 'auto', bottom: 'auto'
+	});
+}
+
+function thejawnCompanionChaseReset() {
+	thejawnCompanionChaseHeat = 0;
+	thejawnCompanionChaseAt = 0;
+	thejawnCompanionChaseLast = null;
+}
+
+function thejawnCompanionHideClearTimers() {
+	if (thejawnCompanionHideTimer) { clearTimeout(thejawnCompanionHideTimer); thejawnCompanionHideTimer = null; }
+	if (thejawnCompanionReturnTimer) { clearTimeout(thejawnCompanionReturnTimer); thejawnCompanionReturnTimer = null; }
+}
+
+/* He has had enough of the chase: slide out past the edge he came in by and
+   wait before peeking. Hiding from a peek keeps that same corner so the move
+   is a straight retreat, not a visible sweep across the screen; the next peek
+   picks a different corner while he is still fully off the glass. */
+function thejawnCompanionHideNow() {
+	var el = thejawnCompanionEl();
+	if (!el.length || !el[0] || el[0].style.display === 'none') { return false; }
+	thejawnCompanionHideClearTimers();
+	thejawnCompanionChaseReset();
+	thejawnCompanionAnnoyStart = 0;
+	thejawnCompanionAnnoyStage = '';
+	thejawnCompanionAnnoyLeftAt = 0;
+	thejawnCompanionRunUntil = 0;
+	thejawnCompanionRunNext = 0;
+	thejawnCompanionHovering = false;
+	thejawnCompanionSetFaceAct('');
+	thejawnCompanionSetFaceMood(el, thejawnCompanionHomeMood);
+	thejawnBubbleHide(true);
+	var g = thejawnCompanionGlass(el);
+	var corner = thejawnCompanionHideCorner;
+	if (corner < 0) { corner = thejawnCompanionPeekCorner(-1); }
+	thejawnCompanionHideCorner = corner;
+	var off = thejawnCompanionCornerSpot(corner, g.w, g.h, g.vw, g.vh, g.limit, g.bar, 0, 0);
+	thejawnCompanionHideState = 'hidden';
+	el.removeClass('thejawn_companion_returning');
+	el.addClass('thejawn_companion_moving');
+	thejawnCompanionPlaceExact(el, off);
+	thejawnCompanionHideTimer = setTimeout(function () {
+		thejawnCompanionHideTimer = null;
+		thejawnCompanionPeek(el);
+	}, THEJAWN_HIDE_PEEK_MS);
+	return true;
+}
+
+/* Peek back from a corner after the hidden beat. The move to a new corner is
+   made with no transition while he is still fully off the glass, so the only
+   part the person sees is the corner easing back into view. */
+function thejawnCompanionPeek(el) {
+	if (!el || !el.length) { el = thejawnCompanionEl(); }
+	if (!el.length || !el[0] || el[0].style.display === 'none') { return; }
+	if (thejawnCompanionHideState !== 'hidden') { return; }
+	thejawnCompanionHideClearTimers();
+	var g = thejawnCompanionGlass(el);
+	var corner = thejawnCompanionPeekCorner(thejawnCompanionHideCorner);
+	thejawnCompanionHideCorner = corner;
+	var pw = Math.max(8, Math.round(g.w * THEJAWN_PEEK_FRACTION));
+	var ph = Math.max(8, Math.round(g.h * THEJAWN_PEEK_FRACTION));
+	var off = thejawnCompanionCornerSpot(corner, g.w, g.h, g.vw, g.vh, g.limit, g.bar, 0, 0);
+	var peek = thejawnCompanionCornerSpot(corner, g.w, g.h, g.vw, g.vh, g.limit, g.bar, pw, ph);
+	el.removeClass('thejawn_companion_moving');
+	thejawnCompanionPlaceExact(el, off);
+	if (el[0].offsetWidth !== undefined) { void el[0].offsetWidth; }
+	thejawnCompanionHideState = 'peek';
+	el.addClass('thejawn_companion_moving');
+	thejawnCompanionPlaceExact(el, peek);
+	thejawnCompanionSetFaceMood(el, 'annoyed');
+	thejawnCompanionHideTimer = setTimeout(function () {
+		thejawnCompanionHideTimer = null;
+		if (thejawnCompanionHideState === 'peek') { thejawnCompanionReturnHomeSlow(el); }
+	}, THEJAWN_PEEK_PATIENCE_MS);
+}
+
+/* The coast is clear: let him walk his usual spot back under him over a slow
+   transition, then hand him back to the ordinary desktop manners. */
+function thejawnCompanionReturnHomeSlow(el) {
+	if (!el || !el.length) { el = thejawnCompanionEl(); }
+	if (!el.length || !el[0]) { return false; }
+	thejawnCompanionHideClearTimers();
+	thejawnCompanionChaseReset();
+	thejawnCompanionHideState = 'returning';
+	thejawnCompanionHideCorner = -1;
+	thejawnCompanionHovering = false;
+	thejawnCompanionSetFaceAct('');
+	thejawnCompanionSetFaceMood(el, thejawnCompanionHomeMood);
+	el.removeClass('thejawn_companion_moving');
+	el.addClass('thejawn_companion_moving thejawn_companion_returning');
+	thejawnCompanionRestore(el);
+	thejawnCompanionReturnTimer = setTimeout(function () {
+		thejawnCompanionReturnTimer = null;
+		thejawnCompanionHideState = '';
+		el.removeClass('thejawn_companion_moving thejawn_companion_returning');
+		thejawnCompanionSettleBubble(el);
+	}, THEJAWN_RETURN_MS + 120);
+	return true;
+}
+
+/* Forget a hide, a peek or a return at once (he was turned off, his status
+   changed, or the page is being resized out from under him). */
+function thejawnCompanionHideCancel(el) {
+	var was = thejawnCompanionHideState;
+	thejawnCompanionHideClearTimers();
+	thejawnCompanionHideState = '';
+	thejawnCompanionHideCorner = -1;
+	thejawnCompanionChaseReset();
+	if (!el || !el.length) { el = thejawnCompanionEl(); }
+	if (el.length) {
+		el.removeClass('thejawn_companion_moving thejawn_companion_returning');
+		if (was) { thejawnCompanionRestore(el); }
+	}
+	return was;
+}
+
 function thejawnCompanionApplyDragReaction(reaction) {
 	if (thejawnCompanionStatus() !== 'active') { return; }
 	if (!reaction || reaction === thejawnCompanionDragReactionState) { return; }
@@ -2309,6 +2527,7 @@ function thejawnCompanionApplyDragReaction(reaction) {
 function thejawnCompanionAnnoyTick() {
 	var el = thejawnCompanionEl();
 	if (!el.length || !el[0] || el[0].style.display === 'none') { return; }
+	if (thejawnCompanionHideState) { return; }
 	var now = Date.now();
 	if (thejawnCompanionRunUntil) {
 		if (now < thejawnCompanionRunUntil) {
@@ -2403,6 +2622,44 @@ function thejawnCompanionTrackPointer(e) {
 	}
 }
 
+/* Pointer samples feed the chase meter. Speed is measured between any two
+   samples, but only a fast sample over him heats it; the bubble is the person
+   talking to him, not chasing him. A peeking corner counts: keep at it and he
+   hides again, and the peek's patience is what eventually takes him home. */
+function thejawnCompanionChaseSample(e) {
+	var now = Date.now();
+	var x = thejawnCompanionNum(e && e.clientX, 0);
+	var y = thejawnCompanionNum(e && e.clientY, 0);
+	var last = thejawnCompanionChaseLast;
+	var speed = 0;
+	if (last && now > last.at) {
+		var dx = x - last.x, dy = y - last.y;
+		speed = Math.sqrt(dx * dx + dy * dy) / (now - last.at);
+	}
+	thejawnCompanionChaseLast = { x: x, y: y, at: now };
+	var el = thejawnCompanionEl();
+	if (!el.length || !el[0] || el[0].style.display === 'none'
+		|| thejawnCompanionStatus() === 'idle') {
+		thejawnCompanionChaseReset();
+		return;
+	}
+	if (el.hasClass('thejawn_companion_dragging')) { thejawnCompanionChaseReset(); return; }
+	if (thejawnCompanionHideState === 'hidden') { thejawnCompanionChaseReset(); return; }
+	var rect = el[0].getBoundingClientRect ? el[0].getBoundingClientRect() : null;
+	if (!rect) { return; }
+	var onBubble = !!(e && e.target && typeof $ !== 'undefined'
+		&& $(e.target).closest('.thejawn_bubble').length);
+	var over = !onBubble && x >= rect.left && x <= rect.right
+		&& y >= rect.top && y <= rect.bottom;
+	var step = thejawnCompanionChaseStep(
+		{ heat: thejawnCompanionChaseHeat, at: thejawnCompanionChaseAt },
+		{ now: now, speed: speed, over: over },
+		{ rapid: THEJAWN_CHASE_RAPID, full: THEJAWN_CHASE_FULL_MS, cool: THEJAWN_CHASE_COOL });
+	thejawnCompanionChaseHeat = step.heat;
+	thejawnCompanionChaseAt = step.at;
+	if (step.hide) { thejawnCompanionHideNow(); }
+}
+
 /* Show or hide him, live: the Health toggle calls this in the tab it was
    pressed in, and the server-rendered data-on decides every fresh load. */
 function thejawnCompanionSet(on) {
@@ -2412,6 +2669,11 @@ function thejawnCompanionSet(on) {
 		thejawnCompanionMountFace(el);
 		thejawnCompanionArmDrag(el);
 		el.css('display', '');
+		thejawnCompanionHideClearTimers();
+		thejawnCompanionHideState = '';
+		thejawnCompanionHideCorner = -1;
+		thejawnCompanionChaseReset();
+		el.removeClass('thejawn_companion_returning');
 		thejawnCompanionHovering = false;
 		thejawnCompanionLastMoveAt = 0;
 		thejawnCompanionAnnoyStart = 0;
@@ -2433,6 +2695,11 @@ function thejawnCompanionSet(on) {
 		thejawnCompanionAvoidStop();
 		thejawnBubbleStop();
 		thejawnCompanionMenuClose();
+		thejawnCompanionHideClearTimers();
+		thejawnCompanionHideState = '';
+		thejawnCompanionHideCorner = -1;
+		thejawnCompanionChaseReset();
+		el.removeClass('thejawn_companion_moving thejawn_companion_returning');
 		thejawnCompanionHovering = false;
 		clearTimeout(thejawnCompanionDodgeTimer);
 		thejawnCompanionDodgeTimer = null;
@@ -2459,6 +2726,7 @@ function thejawnCompanionSet(on) {
    running hover/drag act is dropped, and the choice is saved for this machine
    through the shell's generic setting setter. */
 function thejawnCompanionStopReactions() {
+	thejawnCompanionHideCancel();
 	thejawnCompanionAnnoyStart = 0;
 	thejawnCompanionAnnoyStage = '';
 	thejawnCompanionAnnoyLeftAt = 0;
@@ -2629,6 +2897,8 @@ var thejawnCompanionDoubleMs = 320;
 $(document).on('click', '#thejawn_companion', function (e) {
 	/* A bubble button already handled its own press. */
 	if ($(e.target).closest('.thejawn_bubble').length) { return; }
+	/* A hiding or peeking corner is not a button. */
+	if (thejawnCompanionHideState) { return; }
 	/* A drag never opens the bubble, even when a phone synthesises a click at
 	   the end of it. The distance guard is the second half of the same rule. */
 	if (Date.now() < thejawnCompanionSuppressClickUntil) { return; }
@@ -2654,6 +2924,7 @@ $(document).on('click', '#thejawn_companion', function (e) {
 $(document).on('keydown', '#thejawn_companion', function (e) {
 	/* Enter/Space on a bubble button is that button's press, not his. */
 	if ($(e.target).closest('.thejawn_bubble').length) { return; }
+	if (thejawnCompanionHideState) { return; }
 	/* The keyboard's context-menu key (or Shift+F10) opens the status menu at
 	   his foot, so the status is reachable without a right-click. */
 	if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
@@ -2672,6 +2943,7 @@ $(document).on('keydown', '#thejawn_companion', function (e) {
    same event on a phone, opens the status menu. */
 $(document).on('contextmenu', '#thejawn_companion', function (e) {
 	if ($(e.target).closest('.thejawn_bubble').length) { return; }
+	if (thejawnCompanionHideState) { return; }
 	e.preventDefault();
 	e.stopPropagation();
 	thejawnCompanionMenuShow(e.clientX, e.clientY);
@@ -2691,6 +2963,12 @@ $(document).on('keydown.jawnosCompanionMenu', function (e) {
    settles. Attentiveness still suspends the idle repertoire while you are
    with him. */
 $(document).on('mouseenter', '#thejawn_companion', function () {
+	/* A peek is a test: the pointer finding him again sends him straight back
+	   into hiding, and the next peek picks another corner. */
+	if (thejawnCompanionHideState === 'peek') {
+		thejawnCompanionHideNow();
+		return;
+	}
 	thejawnCompanionHovering = thejawnCompanionCanHover();
 	thejawnCompanionRefreshAttentive();
 	if (!thejawnCompanionHovering) { return; }
@@ -2731,6 +3009,9 @@ $(document).on('focusin focusout', function (e) {
 function thejawnCompanionReflow() {
 	var el = thejawnCompanionEl();
 	if (!el.length) { return; }
+	/* The hide/peek trip owns his position until it is over; re-clamping a
+	   hidden spot would drag him back onto the glass. */
+	if (thejawnCompanionHideState) { return; }
 	var left = parseFloat(el.css('left')), top = parseFloat(el.css('top'));
 	if (isFinite(left) && isFinite(top)) { thejawnCompanionPlace(el, { left: left, top: top }); }
 	thejawnBubblePlace(el);
@@ -2745,6 +3026,7 @@ function thejawnCompanionReflow() {
 $(document).on('pointermove', function (e) {
 	thejawnCompanionNoteActivity();
 	thejawnCompanionTrackPointer(e);
+	thejawnCompanionChaseSample(e);
 });
 $(document).on('keydown pointerdown wheel touchstart input', function () {
 	thejawnCompanionNoteActivity();

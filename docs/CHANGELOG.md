@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5611 - desktop companion: a rapid chase hides him, peeks a corner, and walks him home
 - v0.1.5610 - Health: keep a historical experience when a resolution rewrites the list
 - v0.1.5609 - MSE beacon route: print is its own statement (ternary form wrote a bare 1)
 - v0.1.5608 - desktop: GTK launch starts jawn when it is down
