@@ -26,6 +26,12 @@ sub source {
 	return read_file("$root/$rel");
 }
 
+sub sub_body {
+	my ($text, $name) = @_;
+	my ($body) = $text =~ /sub\s+\Q$name\E\s*(?:\([^)]*\))?\s*\{(.*?)\n\}/s;
+	return defined $body ? $body : '';
+}
+
 sub put {
 	my ($path, $text) = @_;
 	open(my $fh, '>', $path) or die "open $path: $!";
@@ -680,6 +686,7 @@ sub run_fake_job {
 	ok(!($state{999}{'children'} // 0), 'and no child is counted');
 	like($state{999}{'steps'}[0]{'observation'}, qr/may both write/, 'the refusal names the clash');
 	is($state{999}{'state'}, 'finished', 'the parent continues after the refusal');
+	ok(defined $state{999}{'steps'}[0]{'ms'}, 'the refused step still carries the time its frame shows');
 }
 
 # The view says how much of the subagent budget the run has used, so a panel can
@@ -692,6 +699,13 @@ sub run_fake_job {
 	my $view = &subs::coding_run_view(11);
 	is($view->{'children'}, 3, 'the view says how many subagents the run has used');
 }
+# A child's generation time comes back with its record; a forked child cannot
+# write the parent's snapshot, so the parent adds it up for the stats line.
+my $coding_src = source('lib/JawnOS/Domain/Coding.pm');
+like(sub_body($coding_src, 'coding_run_subagent'), qr/\$record->\{'model_ms'\} = \$model_ms/,
+	'a subagent returns the time its own model calls took');
+like(sub_body($coding_src, 'coding_run_job'), qr/\$r->\{'model_ms'\} \/\/ 0/,
+	'and the parent adds every child\'s time to the run');
 
 # --- patch: exact, unique, and small ----------------------------------------
 {

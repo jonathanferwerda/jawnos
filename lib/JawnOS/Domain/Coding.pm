@@ -30,6 +30,7 @@ use Digest::SHA ();
 use POSIX ();
 use Cwd ();
 use IO::Handle ();
+use Time::HiRes ();
 use JawnOS::Platform::Process ();
 
 # The coding queue is its own SQLite file, not the tree's minion.db. The master
@@ -507,8 +508,11 @@ sub coding_run_current {
 	$conversation =~ s/[^A-Za-z0-9_-]//g;
 	$conversation = 'coding' unless length $conversation;
 	my $id = &subs::setting_grabber({ app => '__president', setting => 'coding_run_for_' . $conversation });
-	return { run => 0, conversation => $conversation, state => 'none', steps => [], current => {}, worker => &coding_worker_alive() }
-		unless defined $id && $id =~ /^[0-9]+$/;
+	return {
+		run => 0, conversation => $conversation, state => 'none', steps => [], current => {},
+		calls => 0, tokens_in => 0, tokens_out => 0, started => 0, model_ms => 0,
+		worker => &coding_worker_alive(),
+	} unless defined $id && $id =~ /^[0-9]+$/;
 	return &coding_run_view($id);
 }
 
@@ -529,27 +533,67 @@ sub coding_worker_alive {
 	return 1;
 }
 
-# Metered model calls banked for a run: ai_spend holds one row per call, so
-# against the step count this is the batching ratio - steps per call above 1
-# rode in actions-batches. 0 when the ledger has no rows for the run (older
-# runs, unmetered calls), and the panel then shows no batching line.
+# Metered model calls banked for a run, with the tokens they spent: ai_spend
+# holds one row per call, so against the step count this is the batching ratio -
+# steps per call above 1 rode in actions-batches - and tokens_in/out are the
+# run's own token up and down. Every row the run's calls wrote (the parent's and
+# a forked subagent's alike) names the run, so the sum is the whole run. 0 when
+# the ledger has no rows for it (older runs, unmetered calls).
+#
+# A live run is read from this in the poll and in every push, so a short cache
+# keeps a chatty worker (a snapshot every 700 ms while the model streams) from
+# scanning the ledger that often; the poll asks for a fresher answer than the
+# push. The cache is per process and only ever grows per run id in flight.
+our %coding_run_spend_cache;
+sub coding_run_spend {
+	my ($id, $ttl) = @_;
+	my $empty = { calls => 0, tokens_in => 0, tokens_out => 0 };
+	return $empty unless defined $id && $id =~ /^[0-9]+$/;
+	my $now = Time::HiRes::time() * 1000;
+	my $cached = $coding_run_spend_cache{$id};
+	if ($cached && (!defined $ttl || $now - $cached->{'at'} < $ttl)) {
+		return $cached;
+	}
+	my $row = eval {
+		&subs::db_query(
+			'select count(*) as n,'
+			. ' coalesce(sum(tokens_in), 0) as tokens_in,'
+			. ' coalesce(sum(tokens_out), 0) as tokens_out'
+			. ' from ai_spend where run = ?', "$id")->hashes->[0];
+	};
+	my $spend = { at => $now, %{$empty} };
+	if (ref $row eq 'HASH') {
+		$spend->{'calls'}      = ($row->{'n'} // 0) + 0;
+		$spend->{'tokens_in'}  = ($row->{'tokens_in'} // 0) + 0;
+		$spend->{'tokens_out'} = ($row->{'tokens_out'} // 0) + 0;
+	}
+	$coding_run_spend_cache{$id} = $spend;
+	if (keys %coding_run_spend_cache > 200) {
+		delete @coding_run_spend_cache{ grep { $now - ($coding_run_spend_cache{$_}{'at'} // 0) > 60_000 } keys %coding_run_spend_cache };
+	}
+	return $spend;
+}
+
 sub coding_run_calls {
 	my ($id) = @_;
-	return 0 unless defined $id && $id =~ /^[0-9]+$/;
-	my $row = eval { &subs::db_query('select count(*) as n from ai_spend where run = ?', "$id")->hashes->[0] };
-	return (ref $row eq 'HASH' ? ($row->{'n'} // 0) + 0 : 0);
+	return (&coding_run_spend($id))->{'calls'};
 }
 
 sub coding_run_view {
 	my ($id) = @_;
 	my $state = &coding_run_state_load($id);
+	my $spend = &coding_run_spend($id, 500);
 	my $view = {
 		run          => (defined $id && $id =~ /^[0-9]+$/) ? $id + 0 : 0,
 		conversation => ($state->{'conversation'} // ''),
 		task         => ($state->{'task'} // ''),
 		state        => ($state->{'state'} // 'none'),
 		seq          => ($state->{'seq'} // 0) + 0,
-		calls        => &coding_run_calls($id),
+		calls        => $spend->{'calls'},
+		tokens_in    => $spend->{'tokens_in'},
+		tokens_out   => $spend->{'tokens_out'},
+		started      => ($state->{'started'} // 0) + 0,
+		model_ms     => ($state->{'model_ms'} // 0) + 0,
 		steps        => (ref $state->{'steps'} eq 'ARRAY' ? $state->{'steps'} : []),
 		children     => ($state->{'children'} // 0) + 0,
 		current      => (ref $state->{'current'} eq 'HASH' ? $state->{'current'} : {}),
@@ -936,6 +980,7 @@ sub coding_unwrap_final {
 sub coding_run_subagent {
 	my ($opt) = @_;
 	$opt = {} unless ref $opt eq 'HASH';
+	my $child_t0 = Time::HiRes::time();
 	my $action = ref $opt->{'action'} eq 'HASH' ? $opt->{'action'} : {};
 	my $task = $action->{'task'} // '';
 	$task = "$task";
@@ -956,17 +1001,29 @@ sub coding_run_subagent {
 		$record->{'error'} = $depth >= 1
 			? 'a subagent may not start another subagent'
 			: "this run has already used its $max subagents";
+		$record->{'ms'} = int((Time::HiRes::time() - $child_t0) * 1000);
 		return $record;
 	}
 	if ($scope eq 'write') {
 		my @given = grep { defined $_ && length "$_" } @paths;
 		unless (@given) {
 			$record->{'error'} = 'write scope needs a non-empty paths list';
+			$record->{'ms'} = int((Time::HiRes::time() - $child_t0) * 1000);
 			return $record;
 		}
 	}
 	my %touched;
+	# The child's generation time comes back with its record, so the parent's
+	# tok/s counts the subagent calls that spent the run's tokens too (a forked
+	# child cannot write the parent's snapshot).
+	my $model_ms = 0;
 	eval {
+		my $timed_model = sub {
+			my $t0 = Time::HiRes::time();
+			my ($p, $e) = &subs::ai_chat_parts_with_fallback(@_);
+			$model_ms += int((Time::HiRes::time() - $t0) * 1000);
+			return ($p, $e);
+		};
 		my $system = &Manager::coding_system_prompt($opt->{'conversation'})
 			. "\n\nYou are a subagent. Do only the task below. Do not bump, commit, push or restart, and do not ask for another agent. Read what you need. When done, reply with done and a short summary."
 			# The prompt above is the parent's: its tool list and finishing
@@ -992,7 +1049,7 @@ sub coding_run_subagent {
 			die "the parent process is gone\n" if $parent && !kill(0, $parent);
 			my $empty_retry = 0;
 			my $parse_retry = 0;
-			my ($parts, $err) = &subs::ai_chat_parts_with_fallback(
+			my ($parts, $err) = $timed_model->(
 				$opt->{'model'}, $opt->{'fallback'},
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => join("\n", @lines) },
@@ -1005,7 +1062,7 @@ sub coding_run_subagent {
 			if (($err || !defined $text || !length $text) && !$empty_retry) {
 				$empty_retry = 1;
 				push @lines, 'INSTRUCTION: The previous reply contained no JSON action. Reply with the single next JSON action object now, and nothing else.';
-				($parts, $err) = &subs::ai_chat_parts_with_fallback(
+				($parts, $err) = $timed_model->(
 					$opt->{'model'}, $opt->{'fallback'},
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => join("\n", @lines) },
@@ -1031,7 +1088,7 @@ sub coding_run_subagent {
 			if (!$act && !$parse_retry && &coding_looks_like_action($text)) {
 				$parse_retry = 1;
 				push @lines, 'INSTRUCTION: Your previous reply was not one complete JSON action object. Do not use XML or tool-call tags. Reply with exactly one complete action object (a batch of read-only actions counts as one), on one line, and nothing else.';
-				($parts, $err) = &subs::ai_chat_parts_with_fallback(
+				($parts, $err) = $timed_model->(
 					$opt->{'model'}, $opt->{'fallback'},
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => join("\n", @lines) },
@@ -1140,6 +1197,7 @@ sub coding_run_subagent {
 		$err =~ s/\s+$//;
 		$record->{'error'} = $err;
 	}
+	$record->{'model_ms'} = $model_ms;
 	# What the child wrote is the parent's business too: the commit that follows
 	# stages this set, and a write made by a subagent used to vanish from it.
 	$record->{'touched'} = [ sort keys %touched ];
@@ -1147,6 +1205,7 @@ sub coding_run_subagent {
 		my $last = @{$record->{'steps'}} ? $record->{'steps'}[-1]{'observation'} : '';
 		$record->{'final'} = length $last ? $last : 'stopped after ' . scalar(@{$record->{'steps'}}) . ' steps';
 	}
+	$record->{'ms'} = int((Time::HiRes::time() - $child_t0) * 1000);
 	return $record;
 }
 
@@ -2036,6 +2095,11 @@ sub coding_run_push {
 	$coding_push_steps_sent{$id} = scalar @{$steps};
 	my $terminal = ($state->{'state'} // '') eq 'finished' || ($state->{'state'} // '') eq 'failed';
 	delete $coding_push_steps_sent{$id} if $terminal;
+	# The panel's stats line (elapsed, tokens up/down, tok/s) rides the same
+	# frame as the steps, so a push-driven run does not need the poll to keep it
+	# current. The ledger read is cached for two seconds: the streaming sink
+	# pushes far more often than the spend can move.
+	my $spend = &coding_run_spend($id, 2000);
 	my $frame = {
 		coding_run          => $id + 0,
 		coding_conversation => defined $conversation && length $conversation
@@ -2045,7 +2109,12 @@ sub coding_run_push {
 		coding_updated      => ($state->{'updated'} // 0) + 0,
 		coding_step_start   => $from + 0,
 		coding_steps_len    => scalar @{$steps},
-		coding_calls        => &coding_run_calls($id),
+		coding_calls        => $spend->{'calls'},
+		coding_tokens_in    => $spend->{'tokens_in'},
+		coding_tokens_out   => $spend->{'tokens_out'},
+		coding_started      => ($state->{'started'} // 0) + 0,
+		coding_finished     => ($state->{'finished'} // 0) + 0,
+		coding_model_ms     => ($state->{'model_ms'} // 0) + 0,
 		coding_steps        => [ @tail ],
 		coding_current      => (ref $state->{'current'} eq 'HASH' ? $state->{'current'} : {}),
 		coding_final        => ($state->{'final'} // ''),
@@ -2316,7 +2385,18 @@ sub coding_run_job {
 			# history grows only at its tail each turn, so it is a strict prefix of
 			# the next turn's request and the provider's cache reaches it. The
 			# instruction carries the clock and stays outside that prefix.
-			my ($parts, $err) = &subs::ai_chat_parts_with_fallback(
+			#
+			# A model call is timed as it is made: the stats line reads output
+			# tokens against this time, so tok/s is generation speed rather than
+			# the whole run's wall clock (which includes tools and review waits).
+			my $timed_model = sub {
+				my $t0 = Time::HiRes::time();
+				my ($p, $e) = &subs::ai_chat_parts_with_fallback(@_);
+				$state->{'model_ms'} = ($state->{'model_ms'} || 0)
+					+ int((Time::HiRes::time() - $t0) * 1000);
+				return ($p, $e);
+			};
+			my ($parts, $err) = $timed_model->(
 				$model, $fallback,
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => join("\n", @lines) },
@@ -2332,7 +2412,7 @@ sub coding_run_job {
 			if (($err || !defined $text || !length $text) && !$empty_retry) {
 				$empty_retry = 1;
 				push @lines, 'INSTRUCTION: The previous reply contained no JSON action. Reply with the single next JSON action object now, and nothing else.';
-				($parts, $err) = &subs::ai_chat_parts_with_fallback(
+				($parts, $err) = $timed_model->(
 					$model, $fallback,
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => join("\n", @lines) },
@@ -2358,7 +2438,7 @@ sub coding_run_job {
 			if (!$action && !$parse_retry && &coding_looks_like_action($text)) {
 				$parse_retry = 1;
 				push @lines, 'INSTRUCTION: Your previous reply was not one complete JSON action object. Do not use XML or tool-call tags. Reply with exactly one complete action object (a batch of read-only actions counts as one), on one line, and nothing else.';
-				($parts, $err) = &subs::ai_chat_parts_with_fallback(
+				($parts, $err) = $timed_model->(
 					$model, $fallback,
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => join("\n", @lines) },
@@ -2399,6 +2479,10 @@ sub coding_run_job {
 			my @children;
 			my @batch_steps;
 			my $stop_after = '';
+			# How long the tool ran, for the frame's foot. Each batch item carries
+			# its own time; a single action (or a subagent batch) uses the whole
+			# block's.
+			my $tool_t0 = Time::HiRes::time();
 			if (($action->{'action'} // '') eq 'agent') {
 				my @tasks = &coding_action_tasks($action);
 				# A reply with two hundred tasks must not fill the run state: keep
@@ -2487,8 +2571,10 @@ sub coding_run_job {
 				push @children, &coding_child_refused({ task => '' }, "$extra more tasks were not attempted") if $extra;
 				$obs = join("\n", map { &coding_child_line($_) } @children);
 				$obs = 'no task to run' unless length $obs;
-				# A subagent's writes are the parent's to commit.
+				# A subagent's writes are the parent's to commit, and its model
+				# time joins the run's so tok/s counts the whole run's work.
 				foreach my $r ( @children ) {
+					$state->{'model_ms'} = ($state->{'model_ms'} || 0) + ($r->{'model_ms'} // 0);
 					foreach my $f ( ref $r->{'touched'} eq 'ARRAY' ? @{ $r->{'touched'} } : () ) { $touched{$f} = 1; }
 				}
 			}
@@ -2505,13 +2591,15 @@ sub coding_run_job {
 					my @items;
 					foreach my $batch_idx (0 .. $#{$batch_list}) {
 						my $sub = $batch_list->[$batch_idx];
+						my $item_t0 = Time::HiRes::time();
 						my $sobs = &Manager::coding_execute(undef, $sub, \%touched);
+						my $item_ms = int((Time::HiRes::time() - $item_t0) * 1000);
 						push @items, { action => $sub, obs => (defined $sobs ? $sobs : '') };
 						# Labelled like the combined answer the model sees, so the
 						# stored step itself shows it rode in a batch - unlabelled,
 						# batch items persisted as ordinary single steps and the
-						# batching read as not taken.
-						push @batch_steps, { action => $sub, observation => '[' . ($batch_idx + 1) . '/' . scalar(@{$batch_list}) . '] ' . &coding_batch_label($sub) . "\n" . &coding_step_view($sobs) };
+						# batching read as not taken. Each item keeps its own time.
+						push @batch_steps, { action => $sub, observation => '[' . ($batch_idx + 1) . '/' . scalar(@{$batch_list}) . '] ' . &coding_batch_label($sub) . "\n" . &coding_step_view($sobs), ms => $item_ms };
 					}
 					$obs = &coding_batch_combine(\@items);
 					$batch_seen = 1 if @{$batch_list} >= 2;
@@ -2561,9 +2649,11 @@ sub coding_run_job {
 					$obs = &Manager::coding_execute(undef, $action, \%touched);
 				}
 			}
+			my $tool_ms = int((Time::HiRes::time() - $tool_t0) * 1000);
 			# One step per batch item and per child, so a batch reads as the
 			# parallel work it was; the reasoning belongs to the turn, so only
-			# its first step carries it.
+			# its first step carries it. Each step keeps how long its tool took,
+			# which the frame shows at its foot.
 			if (@batch_steps) {
 				my $first = 1;
 				foreach my $s (@batch_steps) {
@@ -2577,14 +2667,17 @@ sub coding_run_job {
 				foreach my $r ( @children ) {
 					my $s = { action => $action, observation => &coding_step_view(&coding_child_line($r)), subagent => $r };
 					$s->{'reasoning'} = &coding_reasoning_view($reasoning) if $first && length $reasoning;
+					$s->{'ms'} = ($r->{'ms'} // $tool_ms) + 0;
 					$first = 0;
 					push @steps, $s;
 				}
 			}
 			else {
 				my $step = { action => $action, observation => &coding_step_view($obs) };
+				$step->{'ms'} = $tool_ms;
 				$step->{'reasoning'} = &coding_reasoning_view($reasoning) if length $reasoning;
 				$step->{'subagent'} = $children[0] if ref $children[0] eq 'HASH';
+				$step->{'ms'} = ($children[0]{'ms'} // $tool_ms) + 0 if ref $children[0] eq 'HASH';
 				push @steps, $step;
 			}
 			push @lines, 'ACTION: ' . encode_json($action);

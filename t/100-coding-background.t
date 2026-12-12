@@ -200,6 +200,8 @@ sub run_fake_job {
 	is($state->{'final'}, 'all done', 'the last word reaches the panel');
 	is(scalar @{ $state->{'steps'} || [] }, 2, 'both steps are in the record');
 	is($state->{'steps'}[0]{'reasoning'}, 'why 1', 'the reasoning is kept beside the step');
+	ok(defined $state->{'steps'}[0]{'ms'}, 'a step records how long its tool took for the frame foot');
+	ok(defined $state->{'model_ms'}, 'and the run times the model calls behind tok/s');
 	ok(!exists $state->{'current'}, 'no live line is left on a finished run');
 	is($state->{'title'}, 'A title', 'the registry title is carried back');
 	is($state->{'version'}, '9.9.9', 'the version is carried back');
@@ -333,7 +335,24 @@ like($domain, qr/coding-queue\.db/, 'the queue has a file the master reload does
 	like($body, qr/coding_conversation_save/, 'the finished turn joins the remembered conversation');
 	like($body, qr/agent_registry_note/, 'the agents list learns the run');
 	like($body, qr/\-40 \.\. \-1/, 'the model context is bounded to the last 40 remembered turns');
+	like($body, qr/my \$timed_model = sub/, 'each model call is timed as it is made');
+	like($body, qr/\$step->\{'ms'\} = \$tool_ms/, 'and each step keeps how long its tool took');
 }
+{
+	my $view = sub_body($domain, 'coding_run_view');
+	like($view, qr/tokens_in\s*=>\s*\$spend->\{'tokens_in'\}/, 'the snapshot carries tokens up');
+	like($view, qr/tokens_out\s*=>\s*\$spend->\{'tokens_out'\}/, 'and tokens down');
+	like($view, qr/started\s*=>/, 'and the run clock');
+	like($view, qr/model_ms\s*=>/, 'and the model time behind tok/s');
+	like(sub_body($domain, 'coding_run_spend'), qr/from ai_spend where run = \?/,
+		'a run\'s tokens come from the ledger, so a subagent\'s spend is included');
+	like(sub_body($domain, 'coding_run_push'), qr/coding_tokens_out/,
+		'the live frame carries the same counts, so a push-driven run keeps the line current');
+}
+like(source('templates/apps/coding_chat.html.ep'), qr/class="coding_chat_stats"/,
+	'the floating panel has the run stats line above its composer');
+like(source('public/js/manager/coding/01_fixes.js'), qr/\.coding_chat_stats.*show \? 'none'/s,
+	'and the fixes view hides it along with the composer');
 
 # --- the live snapshot is dual-written to the durable store ------------------
 {

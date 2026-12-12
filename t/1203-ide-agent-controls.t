@@ -60,6 +60,11 @@ like($agent_tpl, qr/id="ide_agent_folder_list"/, 'the folder box offers the conf
 like($agent_tpl, qr/class="ide_agent_trash[ "]/s, 'the rail has a trash button');
 like($agent_tpl, qr/Choose a conversation, or start a new one/, 'an empty pane still points at the rail');
 like($agent_tpl, qr/class="ide_agent_empty_open/, 'and offers a Conversations button for a phone');
+like($agent_tpl, qr/class="coding_chat_stats"/, 'the inline chat has the run stats line');
+like($agent_tpl, qr/coding_chat_stats_elapsed.*coding_chat_stats_rate/s,
+	'with elapsed, tokens up and down, and the rate');
+ok(index($agent_tpl, 'coding_chat_stats') < index($agent_tpl, 'coding_chat_composer'),
+	'and it sits right above the input panel');
 
 like($agent_js, qr/function ideAgentModelsShow\b/, 'the model catalogue renders into the picker');
 like($agent_js, qr/function ideAgentConfigSave\b/, 'a change is saved against the conversation');

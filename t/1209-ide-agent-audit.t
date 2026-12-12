@@ -101,6 +101,11 @@ like($agent_js, qr/ollama: 'Ollama \(local\)'/,
 like($panels, qr/function codingChatStepDetailText\b/, 'a step can show its whole answer');
 like($panels, qr/function codingChatStepToggle\b/, 'and opens from one line');
 like($panels, qr/coding_chat_step_detail/, 'the detail is a fold in the log');
+like($panels, qr/class="coding_chat_step"[^>]*border:1px solid var\(--line\)/,
+	'a tool call is its own framed container, not a bare line');
+like($panels, qr/coding_chat_step_ms/, 'and carries the time it took at the foot of the frame');
+like($panels, qr/coding_chat_now_ms/, 'a tool call still running shows its clock at the foot of the same frame');
+like($panels, qr/function codingChatDuration\b/, 'a duration reads in one voice across the frames and the stats line');
 like($panels, qr/JSON\.stringify\(copy, null, 2\)/,
 	'the action is shown as the model sent it, a write\'s whole content included');
 like($panels, qr/coding_chat_live_reasoning_toggle/, 'live thinking has its own toggle');
@@ -136,6 +141,9 @@ like($panels, qr/coding_chat_subagent_why_toggle/, 'each child\'s reasoning is f
 	is($frames[0]{'coding_steps_len'}, 1, 'and names the step count');
 	is(scalar @{ $frames[0]{'coding_steps'} }, 1, 'and carries the new step');
 	is($frames[0]{'coding_current'}{'live_text'}, 'hi', 'and the live line');
+	ok(exists $frames[0]{'coding_tokens_in'}, 'and the tokens up, so the stats line moves on a push');
+	ok(exists $frames[0]{'coding_tokens_out'}, 'and down');
+	ok(exists $frames[0]{'coding_started'}, 'and the run clock');
 	push @{ $state->{'steps'} }, { action => { action => 'done' }, observation => 'b' };
 	$state->{'seq'} = 8;
 	&subs::coding_run_push(99001, 'pushconv', $state);
@@ -154,6 +162,11 @@ like($panels, qr/coding_chat_subagent_why_toggle/, 'each child\'s reasoning is f
 }
 {
 	like(sub_body($coding, 'coding_run_view'), qr/seq\s*=>/, 'the poll snapshot carries the sequence');
+	like(sub_body($coding, 'coding_run_view'), qr/tokens_in\s*=>/, 'and the tokens up');
+	like(sub_body($coding, 'coding_run_view'), qr/tokens_out\s*=>/, 'and down');
+	like(sub_body($coding, 'coding_run_view'), qr/model_ms\s*=>/, 'and the model time behind tok/s');
+	like(sub_body($coding, 'coding_run_spend'), qr/from ai_spend where run = \?/,
+		'the token counts include a subagent\'s metered calls');
 	like(sub_body($coding, 'coding_run_state_save'), qr/\$state->\{'seq'\}/, 'the save advances it');
 	like(sub_body($coding, 'coding_run_push'), qr/coding_step_start/, 'the push names the step index');
 	like(sub_body($coding, 'coding_run_push'), qr/coding_seq/, 'and the sequence');
@@ -204,6 +217,18 @@ like($agent_js, qr/ide_agent_rail_limit/, 'the rail is a window too');
 like($agent_js, qr/ide_agent_sig/, 'and skips a rebuild that changes nothing');
 like($agent_js, qr/ide_agent_more_button/, 'with Show more');
 like($agent_js, qr/ide_agent_host_sig/, 'the host picker is not rebuilt every poll');
+
+# ---- the stats line above the composer --------------------------------------
+like($panels, qr/function codingChatStatsShow\b/, 'a run snapshot feeds the stats line');
+like($panels, qr/function codingChatStatsPaint\b/, 'which paints elapsed, tokens and rate');
+like($panels, qr/coding_chat_stats_elapsed/, 'the total elapsed clock');
+like($panels, qr/coding_chat_stats_in/, 'tokens up');
+like($panels, qr/coding_chat_stats_out/, 'tokens down');
+like($panels, qr/coding_chat_stats_rate/, 'and tok/s');
+like($panels, qr/setInterval\(function \(\) \{/, 'a one-second tick keeps the clocks moving between snapshots');
+like($agent_js, qr/codingChatStatsBegin\(panel\)/, 'the IDE starts the clock with the ask');
+like($agent_js, qr/codingChatStatsReset\(panel\)/, 'and clears it when a thread is selected');
+like($panels, qr/codingChatStatsBegin\(mount\)/, 'the floating panel starts its clock the same way');
 
 # ---- and the history lives on the server, not in the browser ----------------
 like($part29, qr/sub coding_conversation_save\b/, 'the transcript is saved by the coding conversation');

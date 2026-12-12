@@ -581,6 +581,8 @@ function ideAgentSelect(name, host, title) {
 	panel.attr('conversation', name).data('coding_host', host);
 	panel.find('.coding_chat_log').empty();
 	panel.find('.coding_chat_input').val('');
+	// a fresh thread starts with an empty stats line; the reattach fills it in
+	if (typeof codingChatStatsReset === 'function') { codingChatStatsReset(panel); }
 	$('#ide_agent .ide_agent_empty').hide();
 	panel.css('display', 'flex');
 	var pick = $('#ide_agent .ide_agent_host_pick');
@@ -659,6 +661,8 @@ function ideAgentSend() {
 	panel.removeData('coding_seq');
 	codingChatAdd('ide_agent', 'user', task);
 	codingChatAdd('ide_agent', 'step', ideAgentT('Coding — reading and changing the repo…'));
+	// the clock and the token counts start with this ask, not the queue's reply
+	if (typeof codingChatStatsBegin === 'function') { codingChatStatsBegin(panel); }
 	panel.data('coding_running', 1);
 	codingChatRunning(panel);
 

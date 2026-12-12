@@ -114,6 +114,7 @@ function codingChatSpawn(mount, wanted, host) {
 	clone.find('.coding_fixes_panel').css('display', 'none');
 	clone.find('.coding_chat_log').css('display', '');
 	clone.find('.coding_chat_composer').css('display', 'flex');
+	if (typeof codingChatStatsReset === 'function') { codingChatStatsReset(clone); }
 	clone.css({ display: 'flex', position: 'fixed', right: 'auto', bottom: 'auto', left: (24 + jawnos_coding_agents * 26) + 'px', top: (40 + jawnos_coding_agents * 26) + 'px' });
 	$(document.body).append(clone);
 	codingChatArmAll(document.body);
@@ -203,6 +204,130 @@ function codingChatBrief(text, limit) {
 	if (out.length > max) { out = out.slice(0, max) + '…'; }
 	return out;
 }
+
+// ---- how long it took -------------------------------------------------------
+// A tool call is a frame with its own time at the foot, the way Zed draws one:
+// sub-second keeps a decimal, a minute rolls to "1m 4s". The same formatter is
+// the run's total and the live line's clock, so the panel reads in one voice.
+function codingChatDuration(ms) {
+	var n = Number(ms);
+	if (!isFinite(n) || n < 0) { n = 0; }
+	var s = n / 1000;
+	if (s < 60) { return (s < 10 ? s.toFixed(1) : Math.round(s)) + 's'; }
+	var m = Math.floor(s / 60);
+	var r = Math.round(s % 60);
+	return m + 'm ' + r + 's';
+}
+
+// Tokens read compactly: 1,240 is 1.2k, 1,240,000 is 1.2M. The exact count is
+// in the element's title, so a small bar still holds the whole number.
+function codingChatCount(n) {
+	n = Number(n) || 0;
+	if (n >= 1000000) { return (n / 1000000).toFixed(1) + 'M'; }
+	if (n >= 1000) { return (n / 1000).toFixed(1) + 'k'; }
+	return String(Math.round(n));
+}
+
+function codingChatRate(n) {
+	n = Number(n) || 0;
+	if (!isFinite(n) || n <= 0) { return '0'; }
+	return n >= 100 ? String(Math.round(n)) : n.toFixed(1);
+}
+
+// The stats line above the composer: total elapsed, tokens up (what was sent)
+// and down (what the model wrote), and the generation rate. It is painted from
+// the run snapshot (poll or push) and re-painted once a second so the clock
+// moves between snapshots; tokens only move when an answer lands.
+function codingChatStatsPaint(panel) {
+	if (!panel || !panel.length) { return; }
+	var bar = panel.find('.coding_chat_stats');
+	if (!bar.length) { return; }
+	var started = parseInt(panel.data('coding_started'), 10) || 0;
+	var finished = parseInt(panel.data('coding_finished'), 10) || 0;
+	var tokensIn = parseInt(panel.data('coding_tokens_in'), 10) || 0;
+	var tokensOut = parseInt(panel.data('coding_tokens_out'), 10) || 0;
+	var modelMs = parseInt(panel.data('coding_model_ms'), 10) || 0;
+	var end = finished || Date.now();
+	var elapsedMs = started ? Math.max(0, end - started) : 0;
+	var secs = modelMs > 0 ? (modelMs / 1000) : (elapsedMs / 1000);
+	var rate = (secs > 0 && tokensOut > 0) ? (tokensOut / secs) : 0;
+	bar.find('.coding_chat_stats_elapsed')
+		.text(started ? codingChatDuration(elapsedMs) : '—')
+		.attr('title', started ? new Date(started).toLocaleString() : '');
+	bar.find('.coding_chat_stats_in')
+		.text('↑ ' + codingChatCount(tokensIn))
+		.attr('title', codingT('{0} tokens up: sent to the model', tokensIn));
+	bar.find('.coding_chat_stats_out')
+		.text('↓ ' + codingChatCount(tokensOut))
+		.attr('title', codingT('{0} tokens down: written by the model', tokensOut));
+	bar.find('.coding_chat_stats_rate')
+		.text(codingT('{0} tok/s', codingChatRate(rate)))
+		.attr('title', modelMs > 0 ? codingT('Output tokens against model time') : codingT('Output tokens against elapsed time'));
+}
+
+// Take the run's own numbers from a snapshot. `started` is the worker's clock,
+// so the total does not include the browser's trip to the queue.
+function codingChatStatsShow(mount, r) {
+	var panel = codingChatPanel(mount);
+	if (!panel.length || !r) { return; }
+	var started = parseInt(r.started, 10) || 0;
+	var finished = parseInt(r.finished, 10) || 0;
+	if (started) { panel.data('coding_started', started); }
+	if (finished) { panel.data('coding_finished', finished); }
+	if (r.state === 'finished' || r.state === 'failed') {
+		if (!finished) { panel.data('coding_finished', Date.now()); }
+	}
+	else if (r.state === 'active' || r.state === 'thinking' || r.state === 'queued' || r.state === 'subagents' || r.state === 'awaiting_approval') {
+		// a fresh run is not finished, whatever an older snapshot said
+		panel.removeData('coding_finished');
+	}
+	if (r.tokens_in !== undefined) { panel.data('coding_tokens_in', parseInt(r.tokens_in, 10) || 0); }
+	if (r.tokens_out !== undefined) { panel.data('coding_tokens_out', parseInt(r.tokens_out, 10) || 0); }
+	if (r.model_ms !== undefined) { panel.data('coding_model_ms', parseInt(r.model_ms, 10) || 0); }
+	codingChatStatsPaint(panel);
+}
+
+// A new ask starts the clock at once, before the queue answers; the worker's
+// own `started` replaces it on the first snapshot.
+function codingChatStatsBegin(mount) {
+	var panel = codingChatPanel(mount);
+	if (!panel.length) { return; }
+	panel.data('coding_started', Date.now())
+		.removeData('coding_finished')
+		.data('coding_tokens_in', 0)
+		.data('coding_tokens_out', 0)
+		.data('coding_model_ms', 0);
+	codingChatStatsPaint(panel);
+}
+
+function codingChatStatsReset(mount) {
+	var panel = codingChatPanel(mount);
+	if (!panel.length) { return; }
+	panel.removeData('coding_started')
+		.removeData('coding_finished')
+		.data('coding_tokens_in', 0)
+		.data('coding_tokens_out', 0)
+		.data('coding_model_ms', 0);
+	codingChatStatsPaint(panel);
+}
+
+// The snapshots arrive on their own pace; the clocks must still move between
+// them. One tick for every panel (each keeps its own start): the total elapsed
+// above the composer and the current step's time in the live line.
+setInterval(function () {
+	$('.coding_chat').each(function () {
+		var panel = $(this);
+		if (panel.data('coding_started') || panel.data('coding_finished')) { codingChatStatsPaint(panel); }
+		var line = panel.find('.coding_chat_now').first();
+		if (line.length) {
+			var since = parseInt(line.data('coding_now_since'), 10) || 0;
+			var foot = line.find('.coding_chat_now_ms').first();
+			if (foot.length && foot.is(':visible') && since) {
+				foot.text(codingChatDuration(Date.now() - since));
+			}
+		}
+	});
+}, 1000);
 
 // ---- a windowed log ---------------------------------------------------------
 // A long thread must not become a long document. The log keeps a window of the
@@ -406,8 +531,11 @@ $(document).on('keydown', '.coding_chat_step_line', function (e) {
 	if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); codingChatStepToggle($(this)); }
 });
 
-// The index's step renderer, with the reasoning (and any delegated work) drawn
-// underneath each step.
+// The index's step renderer. Each tool call is its own frame - the Zed shape:
+// a titled container that opens onto the whole answer, holding its reasoning
+// and any delegated card, with how long it took at the foot. One group is one
+// step, so the window trims a whole frame and its folds together, never half a
+// step. The id is what the lazily built detail reads after a trim.
 codingChatStepsShow = function (mount, steps) {
 	var panel = codingChatPanel(mount);
 	var log = panel.find('.coding_chat_log');
@@ -417,21 +545,28 @@ codingChatStepsShow = function (mount, steps) {
 		var a = s.action || {};
 		var obs = codingChatBrief(s.observation);
 		var summary = codingChatLine(a) + (obs ? (' → ' + obs) : '');
-		// One group is one step: its line, its folded reasoning and any delegated
-		// card. The window trims whole groups, so a restore can never leave half a
-		// step behind. The id is what the lazily built detail reads after a trim.
 		var group = $('<div class="coding_chat_step_group"></div>');
-		var wrap = $('<div class="coding_chat_step" style="text-align:center;margin:5px 0;"></div>').data('coding_step', s);
+		var wrap = $('<div class="coding_chat_step" style="margin:6px 0;border:1px solid var(--line);border-radius:7px;background:rgba(0,0,0,.035);padding:5px 8px;"></div>').data('coding_step', s);
 		var id = 's' + (++coding_step_uid);
 		store[id] = s;
 		wrap.attr('data-coding-step-id', id);
-		wrap.append($('<span class="chat_step coding_chat_step_line" role="button" tabindex="0" aria-expanded="false" style="cursor:var(--jawnos-cursor-pointer, pointer);"></span>')
+		var head = $('<div class="coding_chat_step_head" style="display:flex;align-items:baseline;gap:6px;"></div>');
+		head.append($('<span class="chat_step coding_chat_step_line" role="button" tabindex="0" aria-expanded="false" style="flex:1;min-width:0;cursor:var(--jawnos-cursor-pointer, pointer);overflow-wrap:break-word;font-style:normal;opacity:.9;font-size:12px;"></span>')
 			.text('▸ ' + summary).data('coding_label', summary).attr('data-coding-label', summary));
+		wrap.append(head);
 		wrap.append($('<div class="coding_chat_step_detail" style="display:none;text-align:left;white-space:pre-wrap;overflow-wrap:break-word;font-family:monospace;font-size:12px;max-height:260px;overflow:auto;background:rgba(0,0,0,.05);border-radius:5px;padding:4px 6px;margin:4px 0 0;"></div>'));
 		group.append(wrap);
 		log.append(group);
-		codingChatThoughtShow(mount, s.reasoning, group);
-		if (s.subagent && typeof s.subagent === 'object') { codingChatSubagentShow(mount, s.subagent, group); }
+		// reasoning and a delegated card belong to their tool, so they live inside
+		// its frame rather than trailing under it
+		codingChatThoughtShow(mount, s.reasoning, wrap);
+		if (s.subagent && typeof s.subagent === 'object') { codingChatSubagentShow(mount, s.subagent, wrap); }
+		// The foot of the frame, below everything it holds: how long this tool
+		// took. An older run kept no time, and draws no foot rather than a false 0s.
+		var ms = parseInt(s.ms, 10);
+		if (!isNaN(ms) && ms >= 0) {
+			wrap.append($('<div class="coding_chat_step_ms" style="text-align:right;font-size:11px;opacity:.5;margin-top:3px;"></div>').text(codingChatDuration(ms)));
+		}
 	});
 	panel.data('coding_steps', store);
 	if (typeof codingChatTrim === 'function') { codingChatTrim(mount); }
@@ -456,24 +591,50 @@ function codingChatNow(mount, current) {
 		var done = parseInt(c.done, 10) || 0;
 		text = codingT('subagents_running') + (total ? ' ' + done + '/' + total : '');
 	}
+	var acting = (state === 'acting');
+	var since = parseInt(c.at, 10) || 0;
 	var line = log.find('.coding_chat_now').first();
 	if (!text) { line.remove(); return; }
 	var node = log[0];
 	var scroll = false;
 	if (!line.length) {
-		line = $('<div class="coding_chat_now" style="text-align:center;font-size:12px;opacity:.6;font-style:italic;margin:4px 0;"></div>');
-		line.text(text);
+		// A tool call in flight is already its own frame, the shape it becomes
+		// when it lands: a header line and the running clock at the foot.
+		// Thinking and delegating stay the quiet centred line.
+		line = $('<div class="coding_chat_now"></div>');
+		line.append($('<div class="coding_chat_now_head" style="overflow-wrap:break-word;"></div>'));
+		line.append($('<div class="coding_chat_now_ms" style="text-align:right;font-size:11px;opacity:.5;margin-top:3px;"></div>'));
 		log.append(line);
 		scroll = true;
 	}
-	else {
-		if (line.text() !== text) { line.text(text); }
+	else if (line.next().length) {
 		// a step appended below it leaves the live line above: bring it back down
-		if (line.next().length) { log.append(line); }
-		if (node) { scroll = (node.scrollHeight - node.scrollTop - node.clientHeight) < 60; }
+		log.append(line);
+		scroll = true;
 	}
+	line.css(acting ? {
+		margin: '6px 0', border: '1px solid var(--line)', borderRadius: '7px',
+		background: 'rgba(0,0,0,.035)', padding: '5px 8px', textAlign: 'left',
+		fontSize: '13px', opacity: '1', fontStyle: 'normal'
+	} : {
+		margin: '4px 0', border: '0', borderRadius: '0', background: 'transparent',
+		padding: '0', textAlign: 'center', fontSize: '12px', opacity: '.6', fontStyle: 'italic'
+	});
+	line.data('coding_now_text', text).data('coding_now_since', since);
+	var head = line.find('.coding_chat_now_head').first();
+	if (head.text() !== text) { head.text(text); }
+	var foot = line.find('.coding_chat_now_ms').first();
+	foot.css('display', acting ? '' : 'none')
+		.text(acting && since ? codingChatDuration(Date.now() - since) : '');
+	if (node && !scroll) { scroll = (node.scrollHeight - node.scrollTop - node.clientHeight) < 60; }
 	if (scroll && node) { node.scrollTop = node.scrollHeight; }
 	if (typeof codingChatTrim === 'function') { codingChatTrim(mount); }
+}
+
+// The live line's words. Reading them from `data` lets the one-second tick
+// refresh the head without another snapshot; the foot's clock is its own.
+function codingChatNowText(line) {
+	return line.data('coding_now_text') || '';
 }
 
 // The partial model output of the turn in flight: its reasoning, folded behind
@@ -685,6 +846,10 @@ codingChatPollApply = function (mount, run, r) {
 		var stale = panel.find('.coding_chat_review');
 		if (stale.length && (parseInt(stale.data('coding_review_run'), 10) || 0) !== owner) { stale.remove(); }
 		return again;
+	}
+	// the stats line moves with the same snapshot, poll or push
+	if (r && (r.started !== undefined || r.tokens_in !== undefined || r.tokens_out !== undefined)) {
+		codingChatStatsShow(mount, r);
 	}
 	var state = (r && r.state) || 'none';
 	var current = again ? (r && r.current) : null;
@@ -915,6 +1080,8 @@ codingChatSend = function (mount) {
 			}
 		}
 		codingChatReviewClear(mount);
+		// the clock and the counts start with this ask, not with the queue's reply
+		codingChatStatsBegin(mount);
 	}
 	return codingChatSendCore(mount);
 };
@@ -1034,6 +1201,11 @@ function codingChatPushApply(mount, run, f) {
 		error: f.coding_error || '',
 		version: f.coding_version || '',
 		calls: parseInt(f.coding_calls, 10) || 0,
+		tokens_in: parseInt(f.coding_tokens_in, 10) || 0,
+		tokens_out: parseInt(f.coding_tokens_out, 10) || 0,
+		started: parseInt(f.coding_started, 10) || 0,
+		finished: parseInt(f.coding_finished, 10) || 0,
+		model_ms: parseInt(f.coding_model_ms, 10) || 0,
 		batch_steps: parseInt(f.coding_steps_len, 10) || 0,
 		title: f.coding_title || '',
 		pending_commit: f.coding_pending_commit || {},

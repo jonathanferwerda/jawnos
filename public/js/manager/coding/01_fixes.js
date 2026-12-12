@@ -12,6 +12,7 @@ function codingFixesShow(mount, show) {
 	var panel = codingChatPanel(mount);
 	panel.find('.coding_fixes_panel').css('display', show ? 'flex' : 'none');
 	panel.find('.coding_chat_log').css('display', show ? 'none' : '');
+	panel.find('.coding_chat_stats').css('display', show ? 'none' : 'flex');
 	panel.find('.coding_chat_composer').css('display', show ? 'none' : 'flex');
 	if (show) { codingFixesFetch(mount); }
 }

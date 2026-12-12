@@ -268,6 +268,12 @@ function codingChatReattach(panel) {
 			if (!p.length || !r) { return; }
 			var state = r.state || 'none';
 			var steps = r.steps || [];
+			// the run's own clock and tokens are part of what a re-opened panel
+			// shows; a conversation that never ran keeps an empty line
+			if (typeof codingChatStatsShow === 'function') {
+				if (state === 'none' || state === 'stale') { codingChatStatsReset(p); }
+				else { codingChatStatsShow(p, r); }
+			}
 			if (state === 'queued' || state === 'active') {
 				var shown = parseInt(p.data('coding_steps_shown'), 10) || 0;
 				if (shown > steps.length) { shown = 0; }
