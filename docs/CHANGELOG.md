@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5511 - make the actions-batch the coding loop's default reply
 - v0.1.5509 - collect parallel JSON actions into one batch, prompt the delegation
 - v0.1.5507 - help: retire control names the audit can no longer read
 - configure: leaving the field saves a value the keys typed

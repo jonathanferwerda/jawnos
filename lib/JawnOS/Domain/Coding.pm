@@ -941,7 +941,7 @@ sub coding_run_subagent {
 				$opt->{'model'}, $opt->{'fallback'},
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => join("\n", @lines) },
-				  { role => 'user', content => "Reply with the single next JSON action object, or - when several independent reads are needed - one actions-batch of up to 6 read-only actions. Do not spend a turn per read.\n\n" . &coding_time_line() } ],
+				  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_time_line() } ],
 				$opt->{'thinking'}, 'coding_assistant', { run => $opt->{'run'} }
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
@@ -954,7 +954,7 @@ sub coding_run_subagent {
 					$opt->{'model'}, $opt->{'fallback'},
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => join("\n", @lines) },
-					  { role => 'user', content => "Reply with the single next JSON action object, or - when several independent reads are needed - one actions-batch of up to 6 read-only actions. Do not spend a turn per read.\n\n" . &coding_time_line() } ],
+					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { run => $opt->{'run'} }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -980,7 +980,7 @@ sub coding_run_subagent {
 					$opt->{'model'}, $opt->{'fallback'},
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => join("\n", @lines) },
-					  { role => 'user', content => "Reply with the single next JSON action object, or - when several independent reads are needed - one actions-batch of up to 6 read-only actions. Do not spend a turn per read.\n\n" . &coding_time_line() } ],
+					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { run => $opt->{'run'} }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -2251,7 +2251,7 @@ sub coding_run_job {
 				$model, $fallback,
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => join("\n", @lines) },
-				  { role => 'user', content => "Reply with the single next JSON action object, or - when several independent reads are needed - one actions-batch of up to 6 read-only actions. Do not spend a turn per read.\n\n" . &coding_time_line() } ],
+				  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_time_line() } ],
 				$thinking, 'coding_assistant', { on_delta => $sink, run => $id }
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
@@ -2267,7 +2267,7 @@ sub coding_run_job {
 					$model, $fallback,
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => join("\n", @lines) },
-					  { role => 'user', content => "Reply with the single next JSON action object, or - when several independent reads are needed - one actions-batch of up to 6 read-only actions. Do not spend a turn per read.\n\n" . &coding_time_line() } ],
+					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { on_delta => $sink, run => $id }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -2293,7 +2293,7 @@ sub coding_run_job {
 					$model, $fallback,
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => join("\n", @lines) },
-					  { role => 'user', content => "Reply with the single next JSON action object, or - when several independent reads are needed - one actions-batch of up to 6 read-only actions. Do not spend a turn per read.\n\n" . &coding_time_line() } ],
+					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { on_delta => $sink, run => $id }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');

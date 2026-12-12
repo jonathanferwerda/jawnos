@@ -5191,7 +5191,7 @@ sub coding_prompt {
 	my $header = "You are the JawnOS Coding agent. You fix and ship the JawnOS code itself.\n"
 		. "The working folder is named in the system prompt below; every path you give is relative to it. It is usually ~/jawnos.\n"
 		. "Reply with EXACTLY ONE JSON object and nothing else - no prose around it.\n"
-		. "Choose one action, or one actions-batch of independent read-only actions:\n\n";
+		. "Choose an actions-batch of the independent reads you need next, or one single action:\n\n";
 	my $sem_on = eval { &subs::code_index_enabled() } ? 1 : 0;
 	my $lines = '';
 	foreach my $t ( @gb::coding_tools ) {
@@ -5215,8 +5215,9 @@ Rules:
   or a comment the indexes do not know. Use git for history (diff, show, blame,
   log). Use tests_for to find which tests observe a path, then test to run them.
   Keep run for a one-file "perl -c" or a script.
-- Batch independent reads in one turn: reply {"actions":[{...},{...}]} with
-  up to 6 read-only actions (list, read, grep, git, tests_for, locate, help,
+- Batch by default: gather every independent read the next step needs into
+  one turn - reply {"actions":[{...},{...}]} with up to 6 read-only actions
+  (list, read, grep, git, tests_for, locate, help,
   semantic when the index is enabled) and the answers come back together,
   labelled [1/N], [2/N]. For example
   {"actions":[{"action":"read","path":"lib/JawnOS/Domain/Coding.pm","symbol":"coding_read_range"},{"action":"grep","pattern":"coding_batch_validate","path":"lib"}]}

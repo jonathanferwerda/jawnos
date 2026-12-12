@@ -163,7 +163,7 @@ like($part29, qr/coding_conversation_folder/, 'read from the conversation');
 my $job = sub_body($coding, 'coding_run_job');
 like($job, qr/my \$system = &Manager::coding_system_prompt\(\$conversation\)/, 'one system prompt is built for the run');
 like($job, qr/\{ role => 'user', content => join\("\\n", \@lines\) \}/, 'the history is its own message so it can be cached');
-like($job, qr/Reply with the single next JSON action/, 'the instruction is the volatile tail');
+like($job, qr/Reply with one actions-batch of every independent read/, 'the instruction is the volatile tail');
 like($job, qr/coding_time_line\(\)/, 'the clock rides the tail, not the prefix');
 
 like($ai2, qr/sub ai_wire_cache_mark\b/, 'the wire marks a conversation cache breakpoint');
