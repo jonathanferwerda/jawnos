@@ -54,6 +54,7 @@ local *subs::format_name = sub {
 	return $w;
 };
 local *subs::db_query = sub { return bless {}, 'FakeQuery' };
+local *subs::db_raw = sub { return [ { uuid => 'existing' } ] };
 local *Manager::media_unlock_open = sub { return 1 };
 local *Manager::_health_appointment_zones = sub { return {} };
 local *Manager::_health_appointment_sessions = sub { return {} };

@@ -406,6 +406,18 @@ sub health_feel_write {
 		}
 	}
 	$duration_ms = 0 unless $duration_ms > 0 && $duration_ms <= 30 * 24 * 60 * 60 * 1000;
+	# A feeling the person states is a session: a current one starts it, a
+	# historical one is a closed episode (start, then stop at its end). A
+	# derived/check-in annotation stays a plain note. The model's tense read is
+	# the first answer; a stated length whose end is already past is historical
+	# even when the model did not say so.
+	my $state = lc(_feel_text($p->{'state'} // '', 20));
+	$state = '' unless $state =~ /^(?:current|historical)$/;
+	$state = 'historical' if !length $state && $duration_ms && ($at + $duration_ms) <= $now - 60_000;
+	$state = 'current' unless length $state;
+	my $historical = $state eq 'historical' ? 1 : 0;
+	my $session = exists $p->{'session'} ? ($p->{'session'} ? 1 : 0) : 1;
+	$session = 0 if $source eq 'coding' || $source eq 'prosody';
 	# The record's own name, so the Appointments list reads "Digestive issues"
 	# rather than the row's type word.
 	my $title = length($obs->{'custom'} // '') ? $obs->{'custom'} : '';
@@ -440,13 +452,13 @@ sub health_feel_write {
 	};
 	my $appt = eval {
 		&Manager::appointment_writer($c, {
-			app => $feeling, pos => 'feel', type => 'note', timestamp => $at,
+			app => $feeling, pos => 'feel', type => ($session ? 'start' : 'note'), timestamp => $at,
 			notes => $notes, measures => encode_json([ $measure ]), source => $source,
-			($duration_ms ? (duration => $duration_ms) : ()),
 			data => encode_json({
 				feeling => $feeling, subtype => $subtype,
 				source => $source, person => $subject,
-				title => $title,
+				title => $title, state => $state,
+				($historical ? (historical => 1) : ()),
 				intensity_source => $intensity_source,
 				($at != $now ? (onset_at => 0 + $at) : ()),
 				(length $onset_text ? (onset_text => $onset_text) : ()),
@@ -475,6 +487,20 @@ sub health_feel_write {
 	};
 	return { ok => 0, error => 'the feeling could not be written' }
 		unless ref $appt eq 'HASH' && ($appt->{'uuid'} || '') =~ /^[A-Za-z0-9_-]{1,90}$/;
+	# A past episode is closed at its own end, so the row reads as a stop with a
+	# length instead of an open session that started at breakfast. A zero-length
+	# episode (only "this morning" was said) still closes, at its onset.
+	my $closed = 0;
+	if ($session && $historical) {
+		my $stop_at = $duration_ms ? $at + $duration_ms : $at;
+		$stop_at = $now if $stop_at > $now;
+		my $stop = eval {
+			&Manager::appointment_writer($c, {
+				app => $feeling, type => 'stop', uuid => $appt->{'uuid'}, timestamp => $stop_at,
+			});
+		};
+		$closed = (ref $stop eq 'HASH') ? 1 : 0;
+	}
 
 	my $promoted;
 	if ($kind_names{$kind} && $zone_names{$zone}) {
@@ -484,6 +510,7 @@ sub health_feel_write {
 			zone => $zone, kind => $kind, severity => 0 + $severity, ts => 0 + $at,
 			uuid => &subs::random_string_creator(18), appt_uuid => $appt->{'uuid'},
 			feeling => $feeling,
+			($session && $historical && $closed ? (historical => 1) : ()),
 		);
 		# The descriptor and its qualifiers ride beside the zone and kind so the
 		# map and the doctor-facing record name the actual thing (itchy, rash,
@@ -521,7 +548,9 @@ sub health_feel_write {
 			uuid => $appt->{'uuid'}, app => $feeling, feeling => $feeling,
 			subtype => $subtype, intensity => 0 + $intensity, polarity => 0 + $polarity,
 			source => $source, person => $subject, timestamp => 0 + $at,
-			title => $title,
+			title => $title, state => $state,
+			type => ($session ? (($historical && $closed) ? 'stop' : 'start') : 'note'),
+			($session && $historical && $closed ? (historical => 1) : ()),
 			($kind_names{$kind} ? (kind => $kind) : ()),
 			($zone_names{$zone} ? (zone => $zone) : ()),
 			(length $onset_text ? (onset_text => $onset_text) : ()),

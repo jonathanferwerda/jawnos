@@ -1002,6 +1002,12 @@ sub health_symptom_onset_moment {
 	$t =~ s/\s+/ /g;
 	return undef unless length $t;
 
+	# The words name a clock the person reads, not the server's. Adopt the
+	# house's zone for the arithmetic and put the worker's own zone back after,
+	# so "10am" is ten where the person is even on a UTC box.
+	my $restore = eval { &subs::clock_zone_adopt(&subs::clock_zone_house()) };
+	my $compute = sub {
+
 	my @n = localtime(int($now / 1000));
 	my $at_day = sub {
 		my ($hour, $min, $sec, $off) = @_;
@@ -1109,6 +1115,11 @@ sub health_symptom_onset_moment {
 		return { at => $now - $ms, text => $phrase };
 	}
 	return undef;
+
+	};
+	my $out = eval { $compute->() };
+	$restore->() if ref $restore eq 'CODE';
+	return $out;
 }
 
 # A number word and a unit as milliseconds, capped at five years so a stray

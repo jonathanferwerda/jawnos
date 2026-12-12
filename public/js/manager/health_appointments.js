@@ -77,7 +77,7 @@ function healthAppointmentDate(ts) {
 
 // The length a record carries, as words a person reads (20 min, 1h 30m).
 function healthAppointmentDuration(value) {
-	var ms = parseInt(value, 10);
+	var ms = Math.abs(parseInt(value, 10));
 	if (!isFinite(ms) || ms <= 0) { return ''; }
 	var mins = Math.round(ms / 60000);
 	if (mins < 1) { return '<1m'; }

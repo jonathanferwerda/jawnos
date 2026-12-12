@@ -149,6 +149,7 @@ function healthNewState() {
 		healthFeelTurn: 0,
 		healthFeelAsked: {},
 		healthFeelHidden: false,
+		healthFeelPrivacy: false,
 		healthAnimTimer: null,
 		healthAnimPlaying: false,
 		healthAnimPlayhead: null,
@@ -1918,7 +1919,9 @@ function healthDrawFigure(win) {
 	var st = healthState(w) || healthScratchState();
 	var profile = healthProfile(w);
 	var view = (st.healthView === 'back') ? 'back' : 'front';
-	var glow = (typeof st.healthGlowProvider === 'function') ? st.healthGlowProvider(w) : healthExperiences;
+	var glow = (typeof st.healthGlowProvider === 'function')
+		? st.healthGlowProvider(w)
+		: $.grep(healthExperiences, function(e) { return !(e && e.historical); });
 	var region = st.healthZoom ? healthDetailRegions[st.healthZoom] : null;
 	st.healthOffView = 0;
 	st.healthOffViewSide = '';
@@ -2011,8 +2014,9 @@ function healthSceneApply(win) {
 	if (!el.length || !el[0]) { return; }
 	var node = el[0];
 	var now = parseInt(healthSelect(w, '#health').attr('data-now') || '0', 10) || Date.now();
+	var sceneList = $.grep(healthExperiences || [], function(e) { return !(e && e.historical); });
 	var scene = (typeof jawnHealthSceneFor === 'function')
-		? jawnHealthSceneFor(healthFeelWeek, healthExperiences, now)
+		? jawnHealthSceneFor(healthFeelWeek, sceneList, now)
 		: { fresh: false, mood: 'blank', environment: null };
 	var env = scene && scene.fresh ? scene.environment : null;
 	var vars = ['--env-sky', '--env-sky2', '--env-ground', '--env-ground2', '--env-accent'];
@@ -2198,11 +2202,15 @@ function healthRenderNow(win) {
 	var w = healthWind(win);
 	var list = healthSelect(w, '#health_now_list');
 	if (!list.length) { return; }
-	if (!healthExperiences.length) {
+	var nowRows = $.grep(healthExperiences || [], function(e) { return !(e && e.historical); });
+	if (!nowRows.length) {
 		list.html('<div class="health_note">' + healthT('Nothing recorded. Use Designate to add what you feel.') + '</div>');
 	} else {
 		var html = '';
-		$.each(healthExperiences, function(i, e) { html += healthRow(e, i); });
+		$.each(healthExperiences, function(i, e) {
+			if (e && e.historical) { return; }
+			html += healthRow(e, i);
+		});
 		list.html(html);
 	}
 	var worn = healthSelect(w, '#health_now_worn');
@@ -2403,9 +2411,9 @@ function healthRenderFeelThread(win) {
 	// The check-in belongs to Now. A follow-up the person asked elsewhere still
 	// shows, because the input now sits below the thread.
 	var onNow = st.healthPill === 'now';
-	var q = (onNow || turns.length) ? healthCheckinCurrent(st) : null;
+	var q = (!st.healthFeelPrivacy && (onNow || turns.length)) ? healthCheckinCurrent(st) : null;
 	var tools = healthSelect(w, '#health_feel_tools');
-	var has = turns.length > 0 || !!q;
+	var has = turns.length > 0 || !!q || !!st.healthFeelPrivacy;
 	if (tools.length) {
 		if (has) { tools.removeAttr('hidden'); } else { tools.attr('hidden', 'hidden'); }
 	}
@@ -2438,6 +2446,13 @@ function healthRenderFeelThread(win) {
 		html += '<button type="button" class="health_chip" data-checkin-answer="skip">'
 			+ jawnosT('Not now') + '</button>';
 		html += '</div>';
+	}
+	if (st.healthFeelPrivacy) {
+		html += '<div class="health_feel_answers">'
+			+ '<button type="button" class="health_chip" data-privacy-answer="private">'
+			+ jawnosT('Keep private') + '</button>'
+			+ '<button type="button" class="health_chip" data-privacy-answer="public">'
+			+ jawnosT('Visible as usual') + '</button></div>';
 	}
 	if (html) { box.html(html).removeAttr('hidden'); }
 	else { box.attr('hidden', 'hidden').empty(); }
@@ -2950,6 +2965,16 @@ $(document).on('click', '#health_feel_save', function() {
 	var note = healthSelect(win, '#health_feel_note');
 	var text = (box.val() || '').replace(/^\s+|\s+$/g, '');
 	if (!text) { return; }
+	// While the window waits for the privacy answer, the box accepts a typed
+	// yes/no as well as the two chips; anything else leaves the question up.
+	if (st.healthFeelPrivacy) {
+		var say = /^(?:yes|y|private|keep private|hide|hidden)$/i.test(text) ? 'private'
+			: (/^(?:no|n|public|visible|show)$/i.test(text) ? 'public' : '');
+		if (!say) { note.text(jawnosT('Should this stay private?')); return; }
+		box.val('');
+		healthFeelPrivacySend(win, say);
+		return;
+	}
 	var data = {
 		op: 'feel', feeling: text, notes: text, source: 'self',
 		person: healthSelect(win, '#health_subject').val() || ''
@@ -2965,6 +2990,7 @@ $(document).on('click', '#health_feel_save', function() {
 			st.healthFeelTurns.push({ role: 'person', text: text });
 			st.healthFeelTurns.push({ role: 'assistant', text: r.ask });
 			st.healthFeelHidden = false;
+			st.healthFeelPrivacy = r.privacy ? true : false;
 			note.text(r.ask);
 			healthRenderFeelThread(win);
 			box.val('').focus();
@@ -2975,6 +3001,7 @@ $(document).on('click', '#health_feel_save', function() {
 			st.healthFeelContext = '';
 			st.healthFeelTurns.push({ role: 'person', text: text });
 			st.healthFeelHidden = false;
+			st.healthFeelPrivacy = false;
 			note.text('');
 			box.val('');
 			healthRenderFeelThread(win);
@@ -3002,6 +3029,46 @@ function healthFeelFollowZones(win, r) {
 	}
 }
 
+// Answer the privacy question for a new condition: the pending description is
+// sent again with the choice, so the same parse writes it and the app's
+// visibility is set once.
+function healthFeelPrivacySend(win, answer) {
+	if (answer !== 'private' && answer !== 'public') { return; }
+	var w = healthWindowFor(win);
+	var st = healthState(w) || healthScratchState();
+	var pending = st.healthFeelContext || '';
+	if (!pending) { return; }
+	st.healthFeelPrivacy = false;
+	st.healthFeelTurns.push({ role: 'person', text: answer === 'private' ? jawnosT('Keep private') : jawnosT('Visible as usual') });
+	healthRenderFeelThread(w);
+	healthWellnessPost({
+		op: 'feel', feeling: pending, context: pending, privacy: answer,
+		person: healthSelect(w, '#health_subject').val() || ''
+	}, function(r) {
+		if (r && r.ask) {
+			st.healthFeelContext = r.context || pending;
+			st.healthFeelTurns.push({ role: 'assistant', text: r.ask });
+			st.healthFeelHidden = false;
+			st.healthFeelPrivacy = r.privacy ? true : false;
+			healthSelect(w, '#health_feel_note').text(r.ask);
+			healthRenderFeelThread(w);
+			return;
+		}
+		if (r && r.ok) {
+			st.healthFeelContext = '';
+			st.healthFeelPrivacy = false;
+			healthSelect(w, '#health_feel_note').text('');
+			healthRenderFeelThread(w);
+			healthFeelFollowZones(w, r);
+			healthFetch(w);
+		}
+	}, w);
+}
+
+$(document).on('click', '#health_feel_thread [data-privacy-answer]', function() {
+	healthFeelPrivacySend(healthWindowFor(this), $(this).attr('data-privacy-answer') || '');
+});
+
 // Hide keeps the thread; Clear empties it and its context, so the next topic
 // starts clean. Both are window state, never a record.
 $(document).on('click', '#health_feel_hide', function() {
@@ -3019,6 +3086,7 @@ $(document).on('click', '#health_feel_clear', function() {
 	st.healthFeelAsked = {};
 	st.healthFeelTurn = 0;
 	st.healthFeelHidden = true;
+	st.healthFeelPrivacy = false;
 	healthSelect(win, '#health_feel_text').val('');
 	healthSelect(win, '#health_feel_note').text('');
 	healthRenderFeelThread(win);

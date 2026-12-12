@@ -23,6 +23,8 @@ my $root = JawnOSTest::root();
 require "$root/lib/JawnOS/Domain/HealthVocabulary.pm";
 require "$root/lib/JawnOS/Domain/Feel.pm";
 require "$root/lib/JawnOS/Controller/manager_health_app.pm";
+require "$root/lib/JawnOS/Domain/Clock.pm";
+local *subs::clock_zone_house = sub { return 'UTC' };
 
 my $NOW = 1797110757000; # 2026-12-12 21:25:57 UTC
 my $DAY = 24 * 60 * 60 * 1000;
@@ -85,25 +87,58 @@ is($cleaned->[0]{'duration_ms'}, 20 * 60 * 1000, 'the quote sets its length');
 
 	my $r = subs::health_feel_write(undef, {
 		feeling => 'stomach pain', subtype => 'physical', kind => 'pain', zone => 'stomach',
-		source => 'self', notes => 'had a sore stomach around 10am for 20 minutes',
+		source => 'self', state => 'historical',
+		notes => 'had a sore stomach around 10am for 20 minutes',
 	});
 	ok($r->{'ok'}, 'the feeling writes');
+	is($wrote[0]{'type'}, 'start', 'a stated feeling starts a session');
 	is($wrote[0]{'timestamp'}, ts(2026, 12, 12, 10, 0, 0), 'the appointment sits at the named moment');
-	is($wrote[0]{'duration'}, 20 * 60 * 1000, 'the appointment carries the length');
+	ok(!defined $wrote[0]{'duration'}, 'the start is not given a length of its own');
+	is($wrote[1]{'type'}, 'stop', 'a historical feeling is closed');
+	is($wrote[1]{'uuid'}, 'feel-onset', 'the stop names the start');
+	is($wrote[1]{'timestamp'}, ts(2026, 12, 12, 10, 20, 0), 'and stops at the end of the stated length');
 	my $data = eval { decode_json($wrote[0]{'data'}) } || {};
 	is($data->{'duration_text'}, 'for 20 minutes', 'the row keeps the words for the length');
 	is($data->{'onset_text'}, 'around 10am', 'the row keeps the words for the moment');
 	is($data->{'title'}, 'Stomach Pain', 'the row carries its own name');
+	is($data->{'state'}, 'historical', 'the row says it is history');
+	is($data->{'historical'}, 1, 'and carries the historical mark');
 	my $measure = eval { decode_json($wrote[0]{'measures'}) } || [];
 	is($measure->[0]{'ts'}, ts(2026, 12, 12, 10, 0, 0), 'the measure sits at the named moment');
 	is($r->{'appointment'}{'timestamp'}, ts(2026, 12, 12, 10, 0, 0), 'the answer reports that moment');
+	is($r->{'appointment'}{'type'}, 'stop', 'the answer says the session is closed');
+	is($r->{'appointment'}{'duration'}, 20 * 60 * 1000, 'the answer reports the length');
 
 	subs::health_feel_write(undef, {
 		feeling => 'happy', subtype => 'emotional', source => 'self',
 		notes => 'i have had a few good days',
 	});
-	is($wrote[1]{'timestamp'}, $NOW, 'an emotional feeling is not backdated by a vague span');
-	ok(!defined $wrote[1]{'duration'} || !length $wrote[1]{'duration'}, 'and it takes no episode length');
+	is($wrote[2]{'timestamp'}, $NOW, 'an emotional feeling is not backdated by a vague span');
+	is($wrote[2]{'type'}, 'start', 'a current feeling starts its session');
+	ok(!defined $wrote[2]{'duration'}, 'and takes no episode length');
+}
+
+# A current physical feeling starts and stays open.
+{
+	no warnings 'redefine';
+	my @wrote;
+	local *Manager::appointment_writer = sub { my ($c, $a) = @_; push @wrote, $a; return { uuid => 'feel-open' }; };
+	local *subs::setting_setter = sub { return 1 };
+	local *subs::rightNow = sub { return $NOW };
+	local *subs::random_string_creator = sub { return 'r' x ($_[0] || 11) };
+	local *subs::health_person_app = sub { return '' };
+	local *subs::health_subject = sub { return '' };
+	local *subs::format_name = sub { return 'Sick' };
+	my $r = subs::health_feel_write(undef, {
+		feeling => 'digestive issues', subtype => 'physical', kind => 'sick', zone => 'abdomen',
+		source => 'self', state => 'current', notes => 'digestive issues since this morning',
+	});
+	ok($r->{'ok'}, 'a current feeling writes');
+	is(scalar @wrote, 1, 'a current feeling writes one start, with no stop');
+	is($wrote[0]{'type'}, 'start', 'and it is a start');
+	is($wrote[0]{'timestamp'}, ts(2026, 12, 12, 8, 0, 0), 'at this morning');
+	is($r->{'appointment'}{'type'}, 'start', 'the answer says it is open');
+	ok(!$r->{'appointment'}{'historical'}, 'and not historical');
 }
 
 # A moment given explicitly is not re-read and cannot sit ahead of now.
@@ -138,12 +173,16 @@ like($js, qr/function healthFeelFollowZones\b/, 'the recorded zone is followed a
 like($js, qr/function healthZoneViewSide\b/, 'a zone knows its side');
 like($js, qr/st\.healthFeelHidden = true/, 'Clear folds the thread');
 like($js, qr/#health_feel_clear/, 'Clear has its handler');
+like($js, qr/data-privacy-answer="private"/, 'a new condition offers a private answer');
+like($js, qr/function healthFeelPrivacySend\b/, 'and posts the chosen visibility with the description');
 like($appointments_js, qr/function healthAppointmentDuration\b/, 'the appointment list shows the length');
 
 # --- the help and the roadmap stay in step ----------------------------------
 my $help = read_file("$root/perl/help/topics_apps.pl");
 like($help, qr/Hide conversation/, 'the help names Hide conversation');
 like($help, qr/Clear conversation/, 'the help names Clear conversation');
+like($help, qr/Should this stay private\?/, 'the help names the privacy question');
+like($help, qr/Keep private/, 'and its answer');
 like($help, qr/around 10am/, 'the help says when the time is read');
 my $doc = read_file("$root/docs/affect-roadmap.md");
 like($doc, qr/health_symptom_onset_moment/, 'the roadmap names the onset reader');

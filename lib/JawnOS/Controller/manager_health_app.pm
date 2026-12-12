@@ -1305,6 +1305,12 @@ sub action_92331 {
 		# must not become a second, fresh ailment. An explicit trend of worse or
 		# same is not a resolution.
 		my $trend = lc(_health_text($c->param('trend') // '', 30));
+		# A new feeling app is a new condition, and a health condition is not
+		# shown on the clothesline, the start menu and every other app unless the
+		# person says so. Ask once, before writing; the answer sets the app's
+		# visibility. An app with a record already keeps the choice it has.
+		my $privacy = lc(_health_text($c->param('privacy') // '', 20));
+		$privacy = '' unless $privacy =~ /^(?:private|public)$/;
 		if ($trend !~ /^(?:worse|same)$/) {
 			my $resolved = _health_feel_resolve($c, $notes, $c->param('person'), $c->param('source'), {
 				symptom => $c->param('symptom'), kind => $c->param('kind'),
@@ -1328,6 +1334,14 @@ sub action_92331 {
 				: (ref $split eq 'ARRAY' ? $split : []);
 			my $ask = ref $split eq 'HASH' ? _health_text($split->{'ask'} // '', 160) : '';
 			if (ref $clean eq 'ARRAY' && @{$clean}) {
+				my @new_apps = _health_new_feel_apps($clean);
+				if (!length $privacy && @new_apps) {
+					$c->render(json => {
+						ok => 0, ask => &subs::ui('Should this stay private?'),
+						privacy => 1, context => $notes,
+					});
+					return;
+				}
 				my @written;
 				foreach my $f ( @{$clean} ) {
 					my $r = _health_feel_write($c, {
@@ -1338,6 +1352,7 @@ sub action_92331 {
 					});
 					push @written, $r->{'appointment'} if $r->{'ok'} && ref $r->{'appointment'} eq 'HASH';
 				}
+				_health_feel_set_privacy($_, $privacy) for $privacy ? @new_apps : ();
 				if (@written) {
 					$c->render(json => {
 						ok => 1, feelings => \@written,
@@ -1352,6 +1367,15 @@ sub action_92331 {
 				$c->render(json => { ok => 0, ask => $ask, context => $notes });
 				return;
 			}
+		}
+		my $direct_app = _health_feel_app_name($text);
+		my $direct_new = ($direct_app && !_health_feel_app_exists($direct_app)) ? 1 : 0;
+		if ($direct_new && !length $privacy) {
+			$c->render(json => {
+				ok => 0, ask => &subs::ui('Should this stay private?'),
+				privacy => 1, context => $notes,
+			});
+			return;
 		}
 		my $r = _health_feel_write($c, {
 			feeling => $text, person => $c->param('person'),
@@ -1368,6 +1392,7 @@ sub action_92331 {
 			care => $c->param('care'), treatment => $c->param('treatment'),
 			treatment_response => $c->param('treatment_response'),
 		});
+		_health_feel_set_privacy($direct_app, $privacy) if $direct_new && length $privacy;
 		$c->render(json => $r);
 		return;
 	}
@@ -2064,6 +2089,7 @@ sub _health_checkin_questions {
 	my @out;
 	for my $e ( reverse @{$list} ) {
 		next unless ref $e eq 'HASH';
+		next if $e->{'historical'};
 		my $symptom = $e->{'symptom'} // '';
 		my $custom = $e->{'custom'} // '';
 		$custom = '' if ref $custom;
@@ -2216,7 +2242,7 @@ sub _health_checkin_answer {
 		polarity => $answer eq 'gone' ? 72 : ($answer eq 'better' ? 65 : 35),
 		notes => 'check-in: ' . lc($label) . ' at the ' . lc($place) . ' - ' . $answer,
 		source => $source, person => $person,
-		started_at => $now, duration_ms => 0, trend => $trend,
+		started_at => $now, duration_ms => 0, session => 0, trend => $trend,
 	});
 	return {
 		ok => 1, answer => $answer, id => $id,
@@ -2399,6 +2425,51 @@ sub _health_feel_write {
 	return &subs::health_feel_write(@_);
 }
 
+# The app a direct feeling would be filed under, using the same slug the writer
+# uses. '' when the words name no app.
+sub _health_feel_app_name {
+	my ($text) = @_;
+	return '' unless defined $text && !ref $text && length $text;
+	my $app = eval { &subs::_feel_slug(&subs::_feel_text($text, 80)) } || '';
+	return $app =~ /^[a-z0-9_]{1,60}$/ ? $app : '';
+}
+
+# A condition's app exists once the house holds a record filed under it. The
+# first record of a new condition is the moment to ask whether it stays private.
+sub _health_feel_app_exists {
+	my ($app) = @_;
+	return 0 unless defined $app && $app =~ /^[a-z0-9_]{1,60}$/;
+	my $row = eval { (&subs::db_raw('select uuid from appointments where app = ? limit 1', $app))->[0] };
+	return ref $row eq 'HASH' ? 1 : 0;
+}
+
+# The new apps among a parse's observations, in first-seen order.
+sub _health_new_feel_apps {
+	my ($clean) = @_;
+	return () unless ref $clean eq 'ARRAY';
+	my (%seen, @out);
+	foreach my $f ( @{$clean} ) {
+		next unless ref $f eq 'HASH';
+		my $app = $f->{'feeling'} // '';
+		next unless $app =~ /^[a-z0-9_]{1,60}$/ && !$seen{$app}++;
+		push @out, $app unless _health_feel_app_exists($app);
+	}
+	return @out;
+}
+
+# Set a new feeling app's visibility. Private is the house lock: the app's
+# records are hidden everywhere until the private fingerprint grant is open.
+sub _health_feel_set_privacy {
+	my ($app, $privacy) = @_;
+	return 0 unless defined $app && $app =~ /^[a-z0-9_]{1,60}$/;
+	return 0 unless defined $privacy && $privacy =~ /^(?:private|public)$/;
+	my $ok = eval {
+		&subs::setting_setter({ app => $app, setting => 'visible', value => $privacy, device => 'all' });
+		1;
+	};
+	return $ok ? 1 : 0;
+}
+
 # Reduce the model's feelings to the closed vocabulary the write accepts: an
 # unknown kind or zone is dropped, the numbers are clamped, and each feeling is
 # slugged. The model only names what it read; this is the gate that trusts none
@@ -2433,6 +2504,8 @@ sub _health_feel_clean {
 		next unless length $feeling;
 		my $subtype = lc(_health_text($row->{'subtype'} // '', 20));
 		$subtype = '' unless $subtype =~ /^(?:physical|emotional|psychological)$/;
+		my $state = lc(_health_text($row->{'state'} // '', 20));
+		$state = '' unless $state =~ /^(?:current|historical)$/;
 		my $kind = lc(_health_text($row->{'kind'} // '', 40));
 		$kind = '' unless subs::health_kind_names()->{$kind};
 		if (!$kind && $symptom) {
@@ -2492,6 +2565,7 @@ sub _health_feel_clean {
 		push @out, {
 			feeling => $feeling,
 			($subtype ? (subtype => $subtype) : ()),
+			($state ? (state => $state) : ()),
 			($kind ? (kind => $kind) : ()),
 			($zone ? (zone => $zone) : ()),
 			($symptom ? (symptom => $symptom) : ()),
@@ -2561,13 +2635,16 @@ sub _health_feel_parse {
 		. '"certainty":"stated|hedged|unknown or empty","care":"none|check|urgent or empty",'
 		. '"treatment":"the cream, pill or other thing they used, or empty",'
 		. '"treatment_response":"better|same|worse or empty","quote":"the words that named this observation",'
-		. '"started":"the words in the person\'s own text that say when it began or how long it lasted (for example 20 minutes, around 10am, since this morning), or empty"}],'
+		. '"started":"the words in the person\'s own text that say when it began or how long it lasted (for example 20 minutes, around 10am, since this morning), or empty",'
+		. '"state":"current|historical"}],'
 		. '"ask":[{"text":"one short question","field":"zone|symptom|onset|pattern|side or empty"}]}. '
 		. 'One observation per body part and per symptom. A sentence that names two sides, two parts or two symptoms '
 		. 'is several observations. "My tongue stings and I can\'t taste anything" is two observations on the same part. '
 		. '"My right hand has eczema ... my left hand has one small dot" is two observations, one per side, each with its own '
 		. 'extent and severity. A treatment and its response ("I put on a cream yesterday and it is a lot better") belong on '
 		. 'the observation they describe, with trend better; "not totally clear" is better, not cleared. '
+		. 'state is historical when the words say the feeling happened and ended - past tense ("I had", "it was", "yesterday", '
+		. '"this morning for 20 minutes") - and current when it is still going ("I have", "still", "since", "right now"). '
 		. 'evidence is sign for something that can be seen or felt from outside (a rash, a mole, a swelling), sensation for '
 		. 'something only the person can feel (a sting, an itch, a pop), worry for a concern with no sign or sensation, and '
 		. 'unknown when the words do not say. certainty is hedged for "I think", "maybe", "probably"; never guess. '
@@ -2673,6 +2750,7 @@ sub _health_feel_resolve {
 	my (@kept, @gone, @improved);
 	my $now = &subs::rightNow();
 	for my $e ( @{$list} ) {
+		next if $e->{'historical'};
 		my $matches = 1;
 		if (length $symptom) {
 			my $e_sym = $e->{'symptom'} // '';
@@ -2727,7 +2805,7 @@ sub _health_feel_resolve {
 		feeling => $cleared ? 'better' : 'improving', subtype => 'physical',
 		intensity => $cleared ? 30 : 40, polarity => $cleared ? 72 : 65,
 		notes => $text, source => $source, person => $person,
-		started_at => $now, duration_ms => 0,
+		started_at => $now, duration_ms => 0, session => 0,
 		($symptom ? (symptom => $symptom) : ()),
 		($symptom_kind ? (kind => $symptom_kind) : ()),
 		(($opts->{'zone'} // '') ? (zone => $opts->{'zone'}) : ()),

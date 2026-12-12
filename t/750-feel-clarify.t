@@ -19,6 +19,7 @@ use File::Slurp qw(read_file);
 my $root = "$FindBin::Bin/..";
 
 require "$root/lib/JawnOS/Domain/Feel.pm";
+require "$root/lib/JawnOS/Domain/HealthVocabulary.pm";
 require "$root/lib/JawnOS/Controller/manager_health_app.pm";
 
 # ---------------------------------------------------------------- fixtures
@@ -56,6 +57,7 @@ sub run_feel {
 	local *Manager::media_unlock_open = sub { return 1 };
 	local *Manager::_health_appointment_zones = sub { return {} };
 	local *Manager::_health_appointment_sessions = sub { return [] };
+	local *subs::db_raw = sub { return [ { uuid => 'existing' } ] };
 	local *subs::private_reachable_now = sub { return 0 };
 	local *subs::private_revealed = sub { return 0 };
 	local *subs::ai_role_thinking_effective = sub { return '' };
@@ -128,6 +130,56 @@ sub run_feel {
 	is($writes[0]{'notes'}, 'tired and a bit anxious',
 		'the one-call path keeps the words');
 	is(scalar @calls, 1, 'and still asks the model once');
+}
+
+# ---------------------------------------------------------------- privacy
+{
+	no warnings 'redefine';
+	my @privacy;
+	local *Manager::media_unlock_open = sub { return 1 };
+	local *Manager::_health_appointment_zones = sub { return {} };
+	local *Manager::_health_appointment_sessions = sub { return [] };
+	local *subs::private_reachable_now = sub { return 0 };
+	local *subs::private_revealed = sub { return 0 };
+	local *subs::ai_role_thinking_effective = sub { return '' };
+	local *subs::json_from_model = sub { return $parsed };
+	local *subs::evaluation_model_call_role = sub {
+		my ($role, $system, $user) = @_;
+		push @calls, { role => $role, system => $system, user => $user };
+		return ('stubbed', undef);
+	};
+	local *Manager::_health_feel_write = sub {
+		my ($c, $p) = @_;
+		push @writes, { %{$p} };
+		return { ok => 1, appointment => { feeling => $p->{'feeling'} } };
+	};
+	local *subs::db_raw = sub { return [] };
+	local *subs::setting_setter = sub {
+		my ($s) = @_;
+		push @privacy, { %{ $s || {} } };
+		return 1;
+	};
+	$parsed = { feelings => [ {
+		feeling => 'digestive_issues', subtype => 'physical', kind => 'sick',
+		zone => 'abdomen', quote => 'digestive issues since this morning',
+	} ] };
+	my $r = run_feel(op => '', feeling => 'digestive issues since this morning', source => 'self');
+	is($r->{'privacy'}, 1, 'a new condition asks about privacy');
+	like($r->{'ask'}, qr/private/i, 'and the question names it');
+	is(scalar @writes, 0, 'nothing is written before the answer');
+	is($r->{'context'}, 'digestive issues since this morning',
+		'the description comes back for the answer');
+
+	my $r2 = run_feel(
+		op => '', feeling => 'digestive issues since this morning',
+		context => $r->{'context'}, privacy => 'private', source => 'self',
+	);
+	is($r2->{'ok'}, 1, 'the answered condition records');
+	is(scalar @writes, 1, 'one feeling is written');
+	is(scalar @privacy, 1, 'one visibility is set');
+	is($privacy[0]{'app'}, 'digestive_issues', 'on the feeling app');
+	is($privacy[0]{'value'}, 'private', 'to private');
+	is($privacy[0]{'device'}, 'all', 'for the whole house');
 }
 
 # ---------------------------------------------------------------- the window

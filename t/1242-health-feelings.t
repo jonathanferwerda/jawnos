@@ -143,7 +143,8 @@ JS
 
 # --- the stage paints the data ----------------------------------------------
 like($health_js, qr/function healthSceneApply\(win\)/, 'health.js applies the chosen place');
-like($health_js, qr/jawnHealthSceneFor\(healthFeelWeek, healthExperiences, now\)/, 'from the feel facts, the experiences and the page clock');
+like($health_js, qr/jawnHealthSceneFor\(healthFeelWeek, sceneList, now\)/, 'from the feel facts, the current experiences and the page clock');
+like($health_js, qr/sceneList = \$\.grep\(healthExperiences/, 'a historical experience is left out of the weather');
 like($health_js, qr/health_scene_orb, #health \.health_scene_window, #health \.health_scene_lamp/, 'the orb, window and lamp follow the family');
 like($health_js, qr/jawnHealthEnvironmentPropUrl/, 'the place pictures are real house pictures');
 like($health_js, qr/function healthRenderNowFeelings\(win\)/, 'Now lists the recent feelings');

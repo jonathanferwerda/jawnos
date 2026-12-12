@@ -35,7 +35,10 @@ notice the day before the person has to say it. Two halves matter and are differ
   `health_symptom_duration` in `lib/JawnOS/Domain/HealthVocabulary.pm`): a clock time, a day part,
   a day or weekday, a span or a bucket word sets the record's own moment, and a stated length
   rides on the row, so a feeling is filed at 10am for 20 minutes rather than at the time it was
-  typed. The input sits under the conversation, and Hide/Clear conversation fold or empty the
+  typed. A stated feeling is a session: a current one starts it, and one the words call history is
+  closed at its own end (a stop with its length); a derived or check-in annotation stays a note.
+  The first record of a new condition asks whether it stays private, which sets that app's
+  visibility. The input sits under the conversation, and Hide/Clear conversation fold or empty the
   thread. A new record on a front-only or back-only zone turns the body to that side, so its glow
   is never hidden by the other view. A tap on a body part in Designate or Now opens the same closed
   shelf for that part instead of
