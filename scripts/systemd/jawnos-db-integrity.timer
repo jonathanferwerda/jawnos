@@ -1,0 +1,12 @@
+[Unit]
+Description=JawnOS database integrity check every six hours
+
+[Timer]
+# quick_check is read-only and takes no write lock; it needs no stopped-tree
+# window. Persistent catches a missed run up after a boot.
+OnCalendar=*-*-* 00,06,12,18:00:00
+Persistent=true
+Unit=jawnos-db-integrity.service
+
+[Install]
+WantedBy=timers.target

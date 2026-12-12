@@ -1,0 +1,22 @@
+[Unit]
+Description=JawnOS database integrity check (read-only SQLite quick_check)
+Documentation=file:/home/jawn/jawnos/scripts/systemd/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=jawn
+WorkingDirectory=/home/jawn/jawnos
+Environment=HOME=/home/jawn
+# quick_check takes no write lock, so this runs whether or not the house is up.
+# A damaged page or a mismatched index exits 1, which marks the unit failed and
+# leaves the offending lines in the journal.
+ExecStart=/usr/bin/perl /home/jawn/jawnos/scripts/db_integrity.pl
+Nice=10
+IOSchedulingClass=idle
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

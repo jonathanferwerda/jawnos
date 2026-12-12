@@ -23,6 +23,28 @@ The service checks `~/.president/control` first. While the tree is up it prints
 `perl scripts/db_maintenance.pl --apply` (or `--dry-run` to report only); add
 `--db PATH` for a scratch copy.
 
+## jawnos-db-integrity
+
+Every six hours, a read-only `PRAGMA quick_check` through DBD::SQLite (the
+engine the app uses). It takes no write lock, so it runs whether or not the
+house is up; it needs no stopped-tree window. A damaged page, or an index that
+no longer matches its table, exits 1, so the unit is marked failed and the
+journal names the lines. The verdict is also written to
+`~/.local/state/jawnos/db_integrity.json` for the Sys panel and the Guide.
+Install it beside the maintenance timer:
+
+```
+sudo cp scripts/systemd/jawnos-db-integrity.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now jawnos-db-integrity.timer
+systemctl list-timers jawnos-db-integrity.timer --no-pager
+```
+
+The system `sqlite3` may disagree about an expression index whose key carries
+a decimal (a cross-version note, not damage). The check uses the app's engine,
+which is the authority. Run it by hand with `perl scripts/db_integrity.pl` (or
+`--db PATH --json` for a scratch copy).
+
 ## jawnos-land-*
 
 The landing coordinator, promotion and warden units. Their install and

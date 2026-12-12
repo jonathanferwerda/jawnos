@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5493 - db: a six-hourly read-only quick_check, and the report it leaves
 - v0.1.5492 - widen the coding index to lib, perl and scripts
 - v0.1.5491 - doctor: salvage a database that has FTS5 tables
 - v0.1.5490 - music video: retry the engine level fader while the transport starts
