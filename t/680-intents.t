@@ -623,8 +623,8 @@ sub act {
 		'the wiring carries final from the act response');
 	like($js, qr/if \(final && result\.ok\) \{/,
 		'and stops after a successful final action');
-	like($js, qr/helpAgentAnswer\(obs, r && r\.turn\)/,
-		'answering with the final observation');
+	like($js, qr/helpAgentAnswer\(obs, r && r\.turn, result\.outcome \|\| 'ran'\)/,
+		'answering with the final observation and the outcome it had');
 }
 
 done_testing();

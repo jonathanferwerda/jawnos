@@ -5,8 +5,9 @@
 #           the plan line and the "catalog is the authority" rule while a voice
 #           prompt never offers it. POST /manager/help/verb runs a data plan
 #           through subs::data_query_run and answers with a terminal observation
-#           naming the table and row count; a failed plan is ok=0 with the named
-#           error and no terminal marker, so the model can correct it. Before the
+#           naming the table and row count, recorded outcome verified (a
+#           terminal read is its own read-back); a failed plan is ok=0 with the
+#           named error and no terminal marker, so the model can correct it. Before the
 #           cells are spoken, the catalog's time/unit hint (or a name suffix)
 #           turns a millisecond duration into Xh Ym and a money column into $X.XX;
 #           counts and plain values stay raw. The typed engine is stubbed here.
@@ -77,7 +78,7 @@ sub run_data {
 	);
 	is($out->{'ok'}, 1, 'the data read succeeds');
 	is($out->{'terminal'}, 1, 'a succeeded data read is terminal');
-	is($out->{'outcome'}, 'ran', 'the outcome is ran');
+	is($out->{'outcome'}, 'verified', 'a terminal read is its own read-back, so it is verified');
 	like($out->{'observation'}, qr/appointments/, 'the observation names the table');
 	like($out->{'observation'}, qr/\b1 row\b/, 'and the row count');
 	like($out->{'observation'}, qr/music/, 'and shows a returned row');

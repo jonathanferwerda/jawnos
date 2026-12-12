@@ -19,8 +19,20 @@ what is built, how it learns without a training job, and what the next layer is.
   a lesson (the state may have settled after the read).
 - An app write or page action the executor read back as changed records
   `outcome = 'verified'` (`POST /manager/help/verb`,
-  `manager_help.pm:1033`). That is a success even without a thumbs-up; a
-  verified turn that also carries a thumbs-down is still not a success.
+  `lib/JawnOS/Controller/manager_help.pm`). That is a success even without a
+  thumbs-up; a verified turn that also carries a thumbs-down is still not a
+  success.
+- A **terminal read** is its own read-back: the query ran and its observation is
+  the answer. A successful terminal read is labelled `verified` too, on the
+  server path and when the browser shows it, so the safe reads that fill most of
+  the ledger count as proven turns without waiting for a rating. A fast
+  server-side read (`money`, a named machine's play) and a cache hit are
+  labelled the same way.
+- Outcomes only strengthen within one turn. A `verified` or `confirmed` row, and
+  a `failed` or `undone` row, is never replaced by a later weak `ran` report from
+  a second client callback (the browser used to post `ran` after a read-back had
+  already proved the write, and again when it showed a read answer). Each step of
+  a run has its own turn uuid, so a genuine retry is still a new row.
 - The ledger is `guide_turn` (`database/schema.sql:657`), one row per answer,
   syncs like the other tables, prunes after `guide_ledger_days` (90 by default),
   and redacts `action_args` before it stores them. The `person` column holds the
@@ -257,6 +269,13 @@ and `docs/guide-learn-python.md`. Neither beat the pure-Perl perceptron under
 leave-one-out by more than a turn or two, neither is worth a Python/PyTorch
 sidecar at this label volume, and the live ledger still has zero successes to
 train on. The gate is labelled turns, not the toolchain.
+
+The one GPU experiment worth trying at that point is a **router fine-tune**, not
+a custom LLM: a LoRA adapter on a small open model that answers the single JSON
+action, measured against the perceptron port on the same split.
+`docs/guide-router-lora.md` and `qa/guide_router_lora_bench.py` hold the
+harness; the baseline reproduces the Perl report (77.8% / 0.767 on the fixture),
+and the LoRA numbers are still to be run on a GPU.
 
 ## Next
 

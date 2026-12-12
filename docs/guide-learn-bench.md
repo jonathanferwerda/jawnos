@@ -55,6 +55,12 @@ never confirmed or rated). `guide_turn_action_hint` is therefore silent on this
 machine today, and a perceptron has nothing to train on. The `--live` run
 reports this rather than inventing examples.
 
+That count predates the terminal-read labelling: a successful terminal read, a
+fast server-side read and a cache hit now record `verified`, and outcomes no
+longer downgrade, so proven reads accumulate without a thumbs-up. Re-run
+`--live` on a ledger written after that change before reading the zero as
+current.
+
 **The fixture.** 60 hand-written labelled turns over ten actions the Guide
 actually uses (`money`, `agenda`, `recall`, `measure`, `records`, `person`,
 `find`, `weather`, `play_music`, `open_app`), six paraphrases each, with the

@@ -1134,6 +1134,9 @@ sub action_34818 {
 					latency_ms => &subs::rightNow() - $started,
 					action => 'say',
 					action_ok => 1,
+					# The cached answer came from a terminal read that proved
+					# itself; a cache hit is the same proven read answered again.
+					outcome => 'verified',
 				});
 				&subs::guide_turn_prune() if int(rand(25)) == 0;
 				$c->render(json => {
@@ -1199,6 +1202,10 @@ sub action_34818 {
 				action => $verb,
 				action_args => $fast->{'params'},
 				action_ok => 1,
+				# A server-side read (money, a named machine's play) answered
+				# here, so its observation is the read-back; a read handed to the
+				# browser reports its own outcome later.
+				outcome => (length $answer ? 'verified' : undef),
 			});
 			&subs::guide_turn_prune() if int(rand(25)) == 0;
 			$c->render(json => { action => $reply, turn => $turn, learned => 1 });
@@ -2271,6 +2278,11 @@ sub action_36856 {
 		$outcome = 'failed';
 		$terminal = 0;
 	}
+	# A terminal read that returned its observation is its own read-back: the
+	# query ran and the answer is what came back. Label it verified so a proven
+	# read counts as a success without waiting for a thumbs-up; the client's
+	# later weak 'ran' cannot downgrade it (guide_turn_result's monotonic rule).
+	$outcome = 'verified' if $ok && $terminal;
 	&subs::guide_turn_result($turn, $ok, $app, $result_uuid, $outcome)
 		if defined $turn && length $turn;
 	# The turn's own question, surface, window and device name the cache key. It

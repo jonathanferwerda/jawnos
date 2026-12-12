@@ -2265,6 +2265,11 @@ sub guide_turn_outcome {
 	my ($uuid, $outcome) = @_;
 	return 0 unless defined $uuid && length $uuid;
 	return 0 unless defined $outcome && length $outcome;
+	# The same monotonic rule guide_turn_result keeps: a proven turn is not
+	# downgraded by a later weak report.
+	my $found = &subs::db_select_simple('guide_turn', ['outcome'], { uuid => $uuid });
+	my $old = $found ? ($found->hashes->[0] || {})->{'outcome'} : undef;
+	return 1 if _guide_outcome_keep($old);
 	my $res = &subs::db_update('guide_turn', {
 		outcome => substr("$outcome", 0, 25),
 		outcome_at => &subs::rightNow(),
@@ -2277,6 +2282,22 @@ sub guide_turn_outcome {
 # as the thumbs, so a turn knows both how good the answer was and whether the
 # change landed. An omitted outcome defaults to worked/failed; a supplied empty
 # one is refused, as guide_turn_outcome refuses one.
+#
+# Outcomes only strengthen within one turn. A strong success (verified or
+# confirmed) and a terminal failure (failed or undone) are never overwritten by
+# a weaker report from a later client callback: the browser posts 'ran' when it
+# shows a read answer, and an old client posts 'ran' again after the server
+# already proved the write, which used to replace the stronger outcome and left
+# the turn uncounted. Each step of a run has its own turn uuid, so this cannot
+# hide a genuine retry.
+sub _guide_outcome_keep {
+	my ($current) = @_;
+	return 0 unless defined $current && length $current;
+	return 1 if $current eq 'verified' || $current eq 'confirmed';
+	return 1 if $current eq 'failed' || $current eq 'undone';
+	return 0;
+}
+
 sub guide_turn_result {
 	my ($uuid, $ok, $app, $result_uuid, $outcome, $answer) = @_;
 	return 0 unless defined $uuid && length $uuid;
@@ -2289,11 +2310,25 @@ sub guide_turn_result {
 	else {
 		$outcome = $ok ? 'worked' : 'failed';
 	}
+	# Keep the stronger outcome a row already carries; the answer and the rest of
+	# the result still land.
+	my $kept = 0;
+	if (length $outcome) {
+		my $found = &subs::db_select_simple('guide_turn', ['outcome'], { uuid => $uuid });
+		my $old = $found ? ($found->hashes->[0] || {})->{'outcome'} : undef;
+		if (_guide_outcome_keep($old)) {
+			$outcome = $old;
+			$kept = 1;
+		}
+	}
+	my $effective_ok = $kept
+		? (($outcome eq 'verified' || $outcome eq 'confirmed') ? 1 : 0)
+		: ($ok ? 1 : 0);
 	my %set = (
-		action_ok => $ok ? 1 : 0,
+		action_ok => $effective_ok,
 		outcome => $outcome,
-		outcome_at => &subs::rightNow(),
 	);
+	$set{'outcome_at'} = &subs::rightNow() unless $kept;
 	$set{'action_app'} = substr("$app", 0, 255) if defined $app && length $app;
 	$set{'action_result_uuid'} = substr("$result_uuid", 0, 255) if defined $result_uuid && length $result_uuid;
 	# A terminal read answers in its observation; the browser reports it here so
@@ -2302,10 +2337,10 @@ sub guide_turn_result {
 	my $res = &subs::db_update('guide_turn', \%set, { uuid => $uuid });
 	# The executor knows what the action touched; refine the conversation's LAST
 	# ACTION so the next prompt can say what just happened.
-	eval { &guide_memory_result($uuid, $ok, $app, $result_uuid, $outcome) }
+	eval { &guide_memory_result($uuid, $effective_ok, $app, $result_uuid, $outcome) }
 		if $res && $res->rows;
-	eval { &subs::the_jawn_mood_event($ok ? 'success' : 'failure') }
-		if $res && $res->rows;
+	eval { &subs::the_jawn_mood_event($effective_ok ? 'success' : 'failure') }
+		if $res && $res->rows && !$kept;
 	return ($res && $res->rows) ? 1 : 0;
 }
 

@@ -28,7 +28,9 @@ not waive the tick.
 
 A `verified` or `confirmed` action is a completion: the browser loop stops on
 the read-back and shows its observation, so the audit does not require a later
-`say`/`done`. A run with an earlier orphan step and a verified finish is
+`say`/`done`. A terminal read that returned its observation is labelled
+`verified` as well (the read is its own read-back), so a clean read finish is
+also a completion. A run with an earlier orphan step and a verified finish is
 therefore clean.
 
 ## Usage

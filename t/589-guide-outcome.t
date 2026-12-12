@@ -1,7 +1,9 @@
 # tests-for: lib/JawnOS/Domain/Guide.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Routes/manager_help.pm lib/JawnOS/Routes.pm public/js/manager/help.js public/js/manager/help/02_converse_coding_wiring.js public/js/chunks/assistant.js
 # covers:    The browser executor reports a write back onto the Guide's turn
 #           ledger. guide_turn_result sets action_ok/app/result_uuid and the
-#           outcome (default worked/failed, an empty outcome refused); the
+#           outcome (default worked/failed, an empty outcome refused); an
+#           outcome only strengthens within one turn, so a later weak 'ran' never
+#           replaces a verified/confirmed success or a failed/undone turn. The
 #           POST /manager/help/outcome route updates the named turn and answers
 #           ok:0 for an unknown one. The act controller marks a read verb ok at
 #           insert time and leaves a write verb null for the executor to fill.
@@ -72,6 +74,37 @@ is($row->{'action_app'}, 'market', 'the acted app is stored');
 is($row->{'action_result_uuid'}, 'result-7', 'the result uuid is stored');
 is($row->{'outcome'}, 'confirmed', 'the given outcome is stored');
 ok(length($row->{'outcome_at'} // ''), 'the outcome time is stamped');
+
+# Outcomes only strengthen within one turn. The browser posts 'ran' when it
+# shows a read answer and an old client re-posts 'ran' after the server already
+# proved the write; neither may replace a verified/confirmed row.
+is(subs::guide_turn_result($uuid, 1, 'market', 'result-7b', 'ran'), 1,
+	'a later weak result still updates the turn');
+$row = turn_by_uuid($uuid);
+is($row->{'outcome'}, 'confirmed', 'a confirmed outcome is not downgraded to ran');
+is($row->{'action_ok'}, '1', 'and the turn stays ok');
+
+my $failed_uuid = open_write_turn();
+is(subs::guide_turn_result($failed_uuid, 0, undef, undef, 'failed'), 1,
+	'a failure is recorded');
+is(subs::guide_turn_result($failed_uuid, 1, undef, undef, 'ran'), 1,
+	'a later ran still answers ok');
+$row = turn_by_uuid($failed_uuid);
+is($row->{'outcome'}, 'failed', 'a terminal failure is not upgraded by a weak ran');
+is($row->{'action_ok'}, '0', 'and action_ok stays 0');
+
+my $staged_uuid = open_write_turn();
+is(subs::guide_turn_result($staged_uuid, 1, 'market', 'st-1', 'staged'), 1,
+	'a staged proposal is recorded');
+is(subs::guide_turn_result($staged_uuid, 1, 'market', 'st-1', 'confirmed'), 1,
+	'a confirmation still upgrades it');
+$row = turn_by_uuid($staged_uuid);
+is($row->{'outcome'}, 'confirmed', 'staged upgrades to confirmed');
+
+# guide_turn_outcome keeps the same rule.
+is(subs::guide_turn_outcome($uuid, 'ran'), 1, 'guide_turn_outcome answers ok on a proven turn');
+$row = turn_by_uuid($uuid);
+is($row->{'outcome'}, 'confirmed', 'and leaves the confirmed outcome intact');
 
 my $default_uuid = open_write_turn();
 is(subs::guide_turn_result($default_uuid, 1, '', '', undef), 1,

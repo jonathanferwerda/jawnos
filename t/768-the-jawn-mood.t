@@ -378,9 +378,9 @@ like($verdict_body, qr/if \$res && \$res->rows;/,
 my ($result_body) = $guide_src =~ /sub guide_turn_result\s*\{(.*?)^\}/ms;
 ok(defined $result_body, 'guide_turn_result was found');
 like($result_body,
-	qr/eval\s*\{\s*&subs::the_jawn_mood_event\(\$ok \? 'success' : 'failure'\)\s*\}/,
+	qr/eval\s*\{\s*&subs::the_jawn_mood_event\(\$effective_ok \? 'success' : 'failure'\)\s*\}/,
 	'the result feeds success or failure to the mood');
-like($result_body, qr/if \$res && \$res->rows;/,
-	'the result event runs only after a rows update');
+like($result_body, qr/if \$res && \$res->rows && !\$kept;/,
+	'the result event runs only after a rows update and not on a kept outcome');
 
 done_testing();

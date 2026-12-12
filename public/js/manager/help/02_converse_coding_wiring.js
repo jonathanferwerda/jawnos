@@ -366,15 +366,18 @@ function helpActionSig(a) {
 	} catch (e) { return String((a && a.action) || ''); }
 }
 
-// Show an observation as the answer and stop this user run.
-function helpAgentAnswer(obs, turn) {
+// Show an observation as the answer and stop this user run. The outcome the
+// step actually had rides along: a read-back or a terminal read is 'verified',
+// a held write is 'staged'. The server refuses to downgrade a stronger outcome
+// it already recorded, so an older path that sends 'ran' cannot erase it.
+function helpAgentAnswer(obs, turn, outcome) {
 	jawnos_help_chat.push({ role: 'assistant', content: obs });
 	helpGuideAnswer(obs, turn);
 	// A terminal read's observation is the answer the person asked for; report
 	// it back so the turn ledger (and the lessons built from it) keeps what was
 	// said instead of an empty answer.
 	if (turn && obs) {
-		$.post('/manager/help/outcome', { turn: turn, ok: 1, answer: obs, outcome: 'ran' });
+		$.post('/manager/help/outcome', { turn: turn, ok: 1, answer: obs, outcome: outcome || 'ran' });
 	}
 }
 
@@ -474,7 +477,7 @@ function helpAgentStep(n, run) {
 					// ledger turn carries the answer that was shown instead
 					// of an empty answer and no outcome.
 					if ((r && r.turn) && obs === friendly && !(result && result.staged)) {
-						$.post('/manager/help/outcome', { turn: r.turn, ok: 1, answer: friendly, outcome: 'ran' });
+						$.post('/manager/help/outcome', { turn: r.turn, ok: 1, answer: friendly, outcome: (result && result.outcome) || 'verified' });
 					}
 					return;
 				}
@@ -482,20 +485,20 @@ function helpAgentStep(n, run) {
 				// whose stated expectation came true: the work is done, so show it.
 				if (result.staged || result.verified
 					|| (a.action === 'page' && a.expect && result.ok && result.changed !== false)) {
-					helpAgentAnswer(obs, r && r.turn);
+					helpAgentAnswer(obs, r && r.turn, result.outcome || (result.staged ? 'staged' : 'verified'));
 					return;
 				}
 				// A terminal read's observation *is* the answer the person asked
 				// for (money, records, recall, ...), so answer with it rather than
 				// asking the model for another action until the six-step cap.
 				if (result.terminal && result.ok) {
-					helpAgentAnswer(obs, r && r.turn);
+					helpAgentAnswer(obs, r && r.turn, result.outcome || 'verified');
 					return;
 				}
 				// A finalized intent is the whole turn: show what it observed and stop
 				// rather than asking the model for another step.
 				if (final && result.ok) {
-					helpAgentAnswer(obs, r && r.turn);
+					helpAgentAnswer(obs, r && r.turn, result.outcome || 'ran');
 					return;
 				}
 				var nextOk = (result.ok && result.outcome !== 'unverified' && obs)

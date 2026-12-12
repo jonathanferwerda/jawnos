@@ -314,6 +314,7 @@ is($row->{'path'}, 'fast', 'the fast turn names path fast');
 is($row->{'action'}, 'money', 'the fast turn records money');
 is($row->{'model'}, 'learned', 'the fast turn records the learned model');
 is($row->{'action_ok'}, '1', 'the read is recorded ok');
+is($row->{'outcome'}, 'verified', 'a server-side read is its own read-back, so it is verified');
 is($row->{'answer'}, 'You have 42.00 available.', 'the answer is the speech');
 is($row->{'question'}, 'money available', 'the question is kept');
 is(decode_json($row->{'action_args'})->{'mode'}, 'available', 'the params ride as action_args');
@@ -336,6 +337,7 @@ $row = turn_by_uuid($r->{'turn'});
 is($row->{'path'}, 'fast', 'the agenda turn is path fast');
 is($row->{'action'}, 'agenda', 'the agenda turn records its action');
 is($row->{'answer'}, '', 'a browser-run read has no server answer yet');
+ok(!defined $row->{'outcome'}, 'a browser-run read is not labelled before the browser reports');
 is(decode_json($row->{'action_args'})->{'period'}, 'today', 'the period rides as action_args');
 
 # A learned read answers without a model selected: the fast branch runs before

@@ -174,6 +174,7 @@ sub run_verb {
 	is($row->{'path'}, 'cache', 'the cached turn names path cache');
 	is($row->{'action'}, 'say', 'the cached turn records say');
 	is($row->{'action_ok'}, '1', 'the cached turn is recorded ok');
+	is($row->{'outcome'}, 'verified', 'the cached turn is a proven read answered again');
 	is($row->{'answer'}, 'You have $42.00 available.', 'the cached answer is kept on the turn');
 	is($row->{'cache_hit'}, '1', 'the cached turn marks a cache hit');
 

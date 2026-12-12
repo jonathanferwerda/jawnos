@@ -1,11 +1,15 @@
 # tests-for: lib/JawnOS/Controller/manager_help.pm public/js/manager/help/02_converse_coding_wiring.js public/js/manager/help.js
 # covers:    a server-side read whose observation is the answer ends the Guide's
-#           step loop. POST /manager/help/verb carries terminal=1 only for a
-#           non-app read in the terminal set that succeeded with outcome 'ran';
-#           a find that may need a following step is not terminal, a capabilities
+#           step loop and counts as a proven turn. POST /manager/help/verb
+#           carries terminal=1 only for a non-app read in the terminal set that
+#           succeeded, and labels that terminal read outcome 'verified' (the read
+#           is its own read-back) so the ledger counts it without a thumbs-up; a
+#           find that may need a following step is not terminal, a capabilities
 #           lookup is not terminal (the model reads its catalogue and answers),
-#           and a failed money read is never terminal. The client's result object
-#           carries the marker and the step loop stops to answer on it.
+#           and a failed money read is never terminal. The client's result
+#           object carries the marker, the step loop stops to answer on it, and
+#           the answer reports the outcome it actually had rather than a flat
+#           'ran' the server would keep as the stronger value.
 
 use strict;
 use warnings;
@@ -55,7 +59,7 @@ sub run_read {
 		'You have $1234.56 available.');
 	is($out->{'ok'}, 1, 'the money read succeeds');
 	is($out->{'observation'}, 'You have $1234.56 available.', 'the observation is the answer');
-	is($out->{'outcome'}, 'ran', 'the outcome is ran');
+	is($out->{'outcome'}, 'verified', 'a terminal read is its own read-back, so it is verified');
 	is($out->{'terminal'}, 1, 'a succeeded money read is terminal');
 }
 
@@ -101,8 +105,8 @@ sub run_read {
 	# answer on a turn that answered.
 	like($wiring, qr/obs === friendly/,
 		'the friendly branch recognises a read speaking its own observation');
-	like($wiring, qr/answer: friendly, outcome: 'ran'/,
-		'and reports the shown answer on the turn');
+	like($wiring, qr/answer: friendly, outcome: \(result && result\.outcome\) \|\| 'verified'/,
+		'and reports the shown answer on the turn as verified (or the stronger outcome it already had)');
 }
 
 done_testing();
