@@ -241,7 +241,14 @@ sub usual_appointment_maker {
 
 	if (($m->{'save_app'} || '') eq 'on' && $model->{'uuid'}) {
 		$data->{'seen'} = 'yes';
-		&source_appt_writer($m,$data,'model');
+		# A default the catalogue starts for the session is the session's step,
+		# not the person's: the clothesline leaves it out however the session was
+		# begun. The press's own source can be `manual` (a hand-started app), so
+		# it must not ride into the child - only the selector routes name a
+		# model or option the person picked, and they do not come through here.
+		my %default_child = %{$data};
+		delete $default_child{'source'};
+		&source_appt_writer($m,\%default_child,'model');
 	}
 
 	my $def_options = &subs::db_select('option', undef, { app => $app, def => 'on' })->hashes;
@@ -261,7 +268,11 @@ sub usual_appointment_maker {
 		};
 		if ($do->{'save_app'} eq 'on') {
 			$data->{'seen'} = 'yes';
-			&source_appt_writer($do,$data,'option');
+			# the same rule as the default model above: a catalogue default is
+			# the session's step, not the person's, whatever began the session
+			my %default_child = %{$data};
+			delete $default_child{'source'};
+			&source_appt_writer($do,\%default_child,'option');
 		}
 	}
 	if (scalar @{$options}) {

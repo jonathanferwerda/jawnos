@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5565 - clothesline: a catalogue default is the session's step, not the person's
 - v0.1.5564 - timeline: keep the dot's ring at least the default width
 - v0.1.5563 - Guide data path: typed steps read and a named error on failed turns
 - v0.1.5562 - Guide distillation experiment: synthetic paraphrases for the action router

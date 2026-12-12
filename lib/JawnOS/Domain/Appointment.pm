@@ -1609,6 +1609,63 @@ sub clothesline_current_place($now) {
 	return $place;
 }
 
+# A model or option the catalogue starts for a session is the session's step,
+# not the person's. The writer names it `default`, but a build before that fix
+# carried the parent's `manual` origin into the child, so the line learned the
+# app's own default every time it started - programming's vibe_coding, say.
+# Read the parent's model and option lists: a child the parent names at the
+# parent's own timestamp is that default, however its source was written. A
+# model the person picked by hand is named at the pick's timestamp, so the
+# child stays their step. Marks the row in place; the readers skip it.
+sub clothesline_default_children {
+	my ($rows) = @_;
+	return $rows unless ref $rows eq 'ARRAY';
+	my %by_uuid;
+	foreach my $r ( @{$rows} ) {
+		next unless ref $r eq 'HASH' && defined $r->{'uuid'} && length $r->{'uuid'};
+		push @{ $by_uuid{ $r->{'uuid'} } }, $r;
+	}
+	foreach my $r ( @{$rows} ) {
+		next unless ref $r eq 'HASH';
+		next unless lc($r->{'source'} // '') eq 'manual';
+		next unless defined $r->{'uuid'} && length $r->{'uuid'};
+		my $app = defined $r->{'app'} ? $r->{'app'} : '';
+		next unless length $app;
+		# the session that wrote the child is named by source_uuid; a hand-built
+		# pair may share the uuid itself, so read both keys
+		my @parents;
+		if (defined $r->{'source_uuid'} && length $r->{'source_uuid'}) {
+			push @parents, @{ $by_uuid{ $r->{'source_uuid'} } || [] };
+		}
+		if (!defined $r->{'source_uuid'} || $r->{'source_uuid'} ne $r->{'uuid'}) {
+			push @parents, @{ $by_uuid{ $r->{'uuid'} } || [] };
+		}
+		foreach my $parent ( @parents ) {
+			next if $parent == $r;
+			next if (($parent->{'app'} // '') eq $app);
+			# the session's model, and each option it started
+			my @entries;
+			if (defined $parent->{'model'} && length $parent->{'model'}) {
+				my $m = eval { decode_json($parent->{'model'}) };
+				push @entries, $m if ref $m eq 'HASH';
+			}
+			if (defined $parent->{'options'} && length $parent->{'options'}) {
+				my $o = eval { decode_json($parent->{'options'}) };
+				push @entries, grep { ref $_ eq 'HASH' } @{$o} if ref $o eq 'ARRAY';
+			}
+			foreach my $entry ( @entries ) {
+				next unless &unformat_name($entry->{'name'} // '') eq $app;
+				next unless defined $entry->{'timestamp'} && defined $parent->{'timestamp'};
+				next unless (0 + $entry->{'timestamp'}) == (0 + $parent->{'timestamp'});
+				$r->{'clothesline_default'} = 1;
+				last;
+			}
+			last if $r->{'clothesline_default'};
+		}
+	}
+	return $rows;
+}
+
 # The appointments of the stays at the current ground. Home reads its last two
 # months; a place away reads every visit it has, so a return to the same friend
 # or hotel resumes what the line learned there, and a first visit learns from
@@ -1619,7 +1676,8 @@ sub clothesline_place_history($now) {
 	$now ||= &rightNow();
 	my $fallback = sub {
 		my $since = $now - (60 * 86400 * 1000);
-		return (&db_query(q{select app, timestamp, stop_timestamp, type, source, source_uuid from appointments where timestamp >= ? and timestamp <= ? and type in (?, ?, ?) and (coalesce(source,'') in ('press','nfc','manual') or (coalesce(source,'') = '' and coalesce(source_uuid,'') = '')) and coalesce(subtype,'') != 'navigation'}, $since, $now, 'usual', 'stop', 'start')->hashes->to_array, 60, 14);
+		my $rows = &db_query(q{select app, timestamp, stop_timestamp, type, source, source_uuid, uuid, model, options from appointments where timestamp >= ? and timestamp <= ? and type in (?, ?, ?) and (coalesce(source,'') in ('press','nfc','manual') or (coalesce(source,'') = '' and coalesce(source_uuid,'') = '')) and coalesce(subtype,'') != 'navigation'}, $since, $now, 'usual', 'stop', 'start')->hashes->to_array;
+		return (&clothesline_default_children($rows), 60, 14);
 	};
 	my $place = &clothesline_current_place($now);
 	return $fallback->() unless $place;
@@ -1684,9 +1742,10 @@ sub clothesline_place_history($now) {
 		push @args, $v->[0], $v->[1];
 	}
 	my $rows = eval {
-		&db_query(q{select app, timestamp, stop_timestamp, type, source, source_uuid from appointments where type in (?, ?, ?) and (coalesce(source,'') in ('press','nfc','manual') or (coalesce(source,'') = '' and coalesce(source_uuid,'') = '')) and coalesce(subtype,'') != 'navigation' and (} . join(' or ', @where) . ')', @args)->hashes->to_array;
+		&db_query(q{select app, timestamp, stop_timestamp, type, source, source_uuid, uuid, model, options from appointments where type in (?, ?, ?) and (coalesce(source,'') in ('press','nfc','manual') or (coalesce(source,'') = '' and coalesce(source_uuid,'') = '')) and coalesce(subtype,'') != 'navigation' and (} . join(' or ', @where) . ')', @args)->hashes->to_array;
 	} || [];
 	return $place->{'home'} ? $home_fallback->() : ([], 14, 14) unless @{$rows};
+	&clothesline_default_children($rows);
 	return ($home_rows->($rows), $window_days, $session_days);
 }
 
@@ -1751,6 +1810,7 @@ sub clothesline_rest_episodes {
 		my $ms = $r->{'timestamp'};
 		next unless defined $app && length $app && defined $ms && $ms =~ /^\d+(?:\.\d+)?$/ && $ms > 0;
 		my $origin = lc($r->{'source'} // '');
+		$origin = 'default' if $r->{'clothesline_default'};
 		if ($origin ne 'press' && $origin ne 'nfc' && $origin ne 'manual') { next if defined $r->{'source_uuid'} && length $r->{'source_uuid'}; }
 		my $type = lc($r->{'type'} || '');
 		next unless $type eq 'usual' || $type eq 'stop';
@@ -1916,6 +1976,7 @@ sub clothesline_day_segments {
 		my $ms = $r->{'timestamp'};
 		next unless defined $app && length $app && defined $ms && $ms =~ /^\d+(?:\.\d+)?$/ && $ms > 0;
 		my $origin = lc($r->{'source'} // '');
+		$origin = 'default' if $r->{'clothesline_default'};
 		if ($origin ne 'press' && $origin ne 'nfc' && $origin ne 'manual') { next if defined $r->{'source_uuid'} && length $r->{'source_uuid'}; }
 		my $type = lc($r->{'type'} || '');
 		next unless $type eq 'usual' || $type eq 'stop';
@@ -2163,6 +2224,9 @@ sub clothesline_routine_scan {
 	# this the line would lead with nothing and say nothing about it.
 	$rows = eval { [ $rows->each ] } if ref $rows && ref $rows ne 'ARRAY';
 	$rows = [] unless ref $rows eq 'ARRAY';
+	# A caller may hand the rows straight in (the audits and tests do), so the
+	# catalogue-default mark is made here too - the history already carries it.
+	&clothesline_default_children($rows);
 	$now = &rightNow() unless defined $now;
 	my $window = $opt{'window_days'} || 60;
 	my $session_days = $opt{'session_days'} || 14;
@@ -2231,6 +2295,7 @@ sub clothesline_routine_scan {
 		# whatever started it. A row written before the source was kept answers by
 		# whether it has a parent.
 		my $origin = lc($r->{'source'} // '');
+		$origin = 'default' if $r->{'clothesline_default'};
 		if ($origin ne 'press' && $origin ne 'nfc' && $origin ne 'manual') {
 			next if defined $r->{'source_uuid'} && length $r->{'source_uuid'};
 		}
@@ -2796,7 +2861,7 @@ sub clothesline_predictor_build {
 	my $now = &rightNow();
 	my $since = $now - ($days * 86400 * 1000);
 	my $rows = eval {
-		&db_query(q{select app, timestamp from appointments
+		&db_query(q{select app, timestamp, uuid, model, options from appointments
 			where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ?
 			  and type in (?, ?)
 			  and (lower(coalesce(source,'')) in ('press','nfc','manual')
@@ -2804,9 +2869,11 @@ sub clothesline_predictor_build {
 			  and coalesce(subtype,'') != 'navigation'
 			order by cast(timestamp as integer)}, $since, $now, 'usual', 'stop')->hashes->to_array;
 	} || [];
+	&clothesline_default_children($rows);
 	my %by_day;
 	foreach my $r ( @{$rows} ) {
 		next unless ref $r eq 'HASH' && defined $r->{'app'} && length $r->{'app'};
+		next if $r->{'clothesline_default'};
 		next unless defined $r->{'timestamp'} && $r->{'timestamp'} =~ /^\d+$/;
 		push @{ $by_day{ &clothesline_day_index($r->{'timestamp'}) } }, { app => $r->{'app'}, ts => 0 + $r->{'timestamp'} };
 	}
@@ -2837,7 +2904,7 @@ sub clothesline_predictor_build {
 		}
 	}
 	return {
-		model_v => 2,
+		model_v => 3,
 		built_at => $now,
 		days => $days,
 		rows => scalar @{$rows},
@@ -2860,7 +2927,7 @@ sub clothesline_predictor_refresh {
 	my $now = &rightNow();
 	my $cached = eval { &cache_get({ app => '__president', context => 'clothesline_predictor' }) };
 	return 0 if ref $cached eq 'HASH' && ($cached->{'gtotal'} || 0) > 0
-		&& ($cached->{'model_v'} || 0) >= 2
+		&& ($cached->{'model_v'} || 0) >= 3
 		&& ref $cached->{'trans2n'} eq 'HASH'
 		&& ($cached->{'built_at'} || 0) > $now - (6 * 3600 * 1000);
 	my $model = &clothesline_predictor_build(90);

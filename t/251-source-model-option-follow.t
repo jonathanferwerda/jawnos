@@ -221,6 +221,30 @@ $gb::database_holder = {
 	my $inherited = $db->query('select * from appointments where app = ?', 'parent-cream-test')->hash;
 	is($inherited->{'source'}, 'default', "a parent row's own origin never becomes the child's");
 
+	# A default model the catalogue starts for a session begun by hand is the
+	# session's step, not the person's. The press's `manual` origin used to ride
+	# into the child, so the clothesline learned programming's own vibe_coding
+	# every time it started. The default chain now drops that origin and the
+	# child says default.
+	$db->insert('model', {
+		app => 'prog-test', name => 'vibe-test', uuid => 'model-vibe',
+		def => 'on', save_app => 'on', quantity => 1, unit => 'session',
+	});
+	my $manual_start = 'prog-parent-manual';
+	$db->insert('appointments', {
+		app => 'prog-test', uuid => $manual_start, type => 'stop',
+		timestamp => $now - 300_000, stop_timestamp => $now, duration => -300_000,
+		server_time => $now, seen => 'yes', stop_seen => 'yes',
+	});
+	&subs::usual_appointment_maker(
+		{ app => 'prog-test', uuid => $manual_start, type => 'stop', timestamp => $now - 300_000,
+		  duration => -300_000, source => 'manual' },
+		{}
+	);
+	my $vibe = $db->query('select * from appointments where app = ?', 'vibe-test')->hash;
+	ok($vibe && $vibe->{'uuid'}, 'a default model child of a hand-started session is written');
+	is($vibe->{'source'}, 'default', 'and it is the session\'s step, not the person\'s');
+
 	# The child's app key is unformatted: an option named `Cream Test` writes the
 	# existing `cream_test` app, and the recursion check looks there too.
 	my $tea_cap = 'tea-uuid-capital';

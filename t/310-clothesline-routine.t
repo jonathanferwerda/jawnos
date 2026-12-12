@@ -893,6 +893,17 @@ my @origin_rows = (
 	{ app => 'tagged', timestamp => JawnOSTest::ts(2026, 11, 15, 12, 5), type => 'stop', source => 'nfc' },
 	{ app => 'picked', timestamp => JawnOSTest::ts(2026, 11, 15, 12, 7), type => 'stop', source => 'manual', source_uuid => 'lunch-parent' },
 	{ app => 'legacy_child', timestamp => JawnOSTest::ts(2026, 11, 15, 12, 6), type => 'stop', source_uuid => 'old-parent' },
+	# The build before the writer fix gave a catalogue default its parent's
+	# `manual` origin, so programming's own default model was learned every time.
+	# The parent names it at the parent's timestamp: that is a default, however
+	# the child's source was written. A model picked by hand is named at the
+	# pick's timestamp instead, so it stays the person's step.
+	{ app => 'programming', uuid => 'prog-parent', timestamp => JawnOSTest::ts(2026, 11, 15, 12, 8), type => 'start', source => 'manual',
+	  model => '{"name":"vibe_coding","timestamp":' . JawnOSTest::ts(2026, 11, 15, 12, 8) . ',"uuid":"model-vibe"}' },
+	{ app => 'vibe_coding', uuid => 'prog-parent', timestamp => JawnOSTest::ts(2026, 11, 15, 12, 8), type => 'stop', source => 'manual', source_uuid => 'prog-parent' },
+	{ app => 'programming2', uuid => 'prog-parent-2', timestamp => JawnOSTest::ts(2026, 11, 15, 12, 9), type => 'start', source => 'manual',
+	  model => '{"name":"vibe_picked","timestamp":' . JawnOSTest::ts(2026, 11, 15, 12, 10) . ',"uuid":"model-picked"}' },
+	{ app => 'vibe_picked', uuid => 'prog-parent-2', timestamp => JawnOSTest::ts(2026, 11, 15, 12, 9), type => 'stop', source => 'manual', source_uuid => 'prog-parent-2' },
 );
 my $oscan = subs::clothesline_routine_scan(\@origin_rows, JawnOSTest::ts(2026, 11, 15, 13, 0),
 	window_days => 60, session_days => 14);
@@ -904,6 +915,8 @@ ok(!$oscan->{'apps'}{'milk'}, 'a default option is not the person\'s step');
 ok(!$oscan->{'apps'}{'brushing_hair'}, 'nor is a task\'s checkbox');
 ok(!$oscan->{'apps'}{'repeat'}, 'nor a schedule\'s repeat');
 ok(!$oscan->{'apps'}{'legacy_child'}, 'a child with no origin still belongs to its parent');
+ok(!$oscan->{'apps'}{'vibe_coding'}, 'a default model the app starts is the session\'s step, not the person\'s');
+ok($oscan->{'apps'}{'vibe_picked'}, 'a model the person picked by hand is still their step');
 
 # --- what never belongs on the line ----------------------------------------
 # a caller's number is filed as its own app; a named contact with a number is a
