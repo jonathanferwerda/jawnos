@@ -111,6 +111,8 @@ like($mse, qr/m\.overlay\.currentTime = at;/, 'the picture is moved onto the buf
 like($mse, qr/function musicVideoMseAnchorIfReady\(\)/, 'the anchor runs only when a frame is ready');
 like($mse, qr/m\.sb\.addEventListener\('updateend', parkUntilLanded\);/,
 	'the fresh source parks at the stream start on the first landed fragment (WebKitGTK no-ops an early park)');
+like($mse, qr/var webkit_gtk =/, 'WebKitGTK claims are never trusted for the browser paths');
+like($mse, qr/var full_play = !webkit_gtk/, 'full_play is off there');
 like($mse, qr/rs=' \+ rs/, 'the tick names readyState, paused, rate, anchored and held');
 like($mse, qr/musicVideoMseLog\._beaconAt/, 'the bounds log also beacons to the Manager (no console signal in WebKitGTK >= 2.52)');
 like($mse, qr|/manager/music/mse_log|, 'to the mse_log route');
@@ -226,7 +228,7 @@ like($mse, qr/if \(!d\.video_codec\) \{ musicVideoMseStop\(\); return; \}/,
 	'an audio-only probe stops the overlay');
 like($mse, qr/function musicVideoMseCodecOf\(mime\)/,
 	'a helper reads a codec out of a probe MIME');
-ok(index($mse, 'var full_play = !!(') >= 0,
+ok(index($mse, 'var full_play = !webkit_gtk') >= 0,
 	'full_play asks whether the browser plays the file whole');
 ok(index($mse, "v.canPlayType(full_mime) !== ''") >= 0,
 	'full_play is canPlayType on the combined MIME');

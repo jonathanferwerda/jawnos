@@ -15377,13 +15377,20 @@ function musicVideoMseMessage(raw) {
 		// the web process (plays a second, then errors and skips the track),
 		// while Chromium answers "" and takes the engine path. AVI/MPEG/MKV
 		// therefore go engine-primary even when canPlayType claims them.
-		var full_play = !!(demuxable && v && v.canPlayType && full_mime && v.canPlayType(full_mime) !== '');
+		// In the WebKitGTK shell neither answer can be trusted: its GStreamer
+		// claims every container "probably" (AVI included) and then fails to
+		// decode files in the web process, so compat's browser picture and
+		// the browser-sound clock both stall. There the engine always
+		// carries picture and sound (the caps record names the engine).
+		var webkit_gtk = !!(window.JawnDesktop && window.JawnDesktop.engine
+			&& window.JawnDesktop.engine.kind === 'webkitgtk');
+		var full_play = !webkit_gtk && !!(demuxable && v && v.canPlayType && full_mime && v.canPlayType(full_mime) !== '');
 		// Only a container the browser demuxes, with audio it can decode, may take
 		// the muted engine picture while #video keeps the sound. AVI/MPEG and an
 		// unplayable Matroska do not: they take the primary engine path, where the
 		// muxed stream carries both picture and sound.
 		var audio_ok = !!(v && v.canPlayType && d.audio_mime && v.canPlayType(d.audio_mime) !== '');
-		var browser_av = !full_play && demuxable && audio_ok;
+		var browser_av = !webkit_gtk && !full_play && demuxable && audio_ok;
 		// A pedalboard that is on forces the engine even in Compatibility: a
 		// playable file would otherwise keep the browser picture and the pedals
 		// would appear to do nothing. The container still decides `primary`: a

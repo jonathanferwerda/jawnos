@@ -73,11 +73,11 @@ like($js, qr/var has_audio = !!d\.audio_codec;/, 'the probe reads the source aud
 like($js, qr/function musicVideoMseCodecOf/, 'a helper reads a codec out of a probe MIME');
 ok(index($js, 'var full_mime = (d.container_mime && vcodec)') >= 0,
 	'the probe builds the combined video+audio MIME');
-ok(index($js, 'var full_play = !!(') >= 0,
+ok(index($js, 'var full_play = !webkit_gtk') >= 0,
 	'the browser is asked whether it plays the file whole');
 ok(index($js, "v.canPlayType(full_mime) !== ''") >= 0,
 	'full_play is canPlayType on the combined MIME');
-ok(index($js, 'var browser_av = !full_play && demuxable && audio_ok;') >= 0,
+ok(index($js, 'var browser_av = !webkit_gtk && !full_play && demuxable && audio_ok;') >= 0,
 	'only a demuxable container with playable audio takes the muted picture');
 ok(index($js, 'var demuxable = /^(?:mp4|webm|mov)$/i.test') >= 0,
 	'the demuxable set is mp4, webm and mov only');
