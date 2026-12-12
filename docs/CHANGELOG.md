@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5597 - GTK shell: guard the removed console-message signal, walk ticket candidates like Qt
 - v0.1.5596 - Coding agent: the conversation's estimated cost above the composer
 - v0.1.5595 - Update now answers before the restart
 - v0.1.5593 - coding tools audit: no numeric warning on runs with empty timestamps

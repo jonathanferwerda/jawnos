@@ -138,9 +138,13 @@ like($jg, qr/window\.jawnosJoinCall = function/, 'and the sidecar window joins b
 like($jg, qr/jgPost\('\/manager\/junderground\/join'/, 'through the ordinary join grant, not a special path');
 like($qt_shell, qr/window\.jawnosJoinCall/, 'the Qt --call hook dispatches mesh specs to it');
 like($qt_shell, qr/JSON\.parse\(spec\)/, 'parsing the spec the page posted');
+like($gtk_shell, qr/def _ticket_candidates/, 'the GTK shell walks ticket candidates like Qt');
+like($gtk_shell, qr/ticket_candidates\(jawn_dir\)/, 'stored first, then the tree ticket a rotation writes');
+like($gtk_shell, qr/_store_ticket\(self\._login_url\)/, 'and stores the winning ticket back');
+like($gtk_shell, qr/try:\s*\n\s*view\.connect\("console-message"/, 'console routing is guarded (WebKitGTK >= 2.52 has no such signal)');
 
 # --- laptop findings: gate retries, mse telemetry, SourceBuffer guards -------
-like($gtk_shell, qr/delay = 2000 if self\._gate_retries <= 3 else 30000/,
+like($gtk_shell, qr/delay = 2000 if self\._gate_retries <= 3 else 10000/,
 	'gate retries slow down but never give up (a Manager restart can outlast three)');
 like($gtk_shell, qr/self\._gate_retries = 0/,
 	'and reset once a load proves the session again');

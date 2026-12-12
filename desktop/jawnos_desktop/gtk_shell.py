@@ -271,6 +271,29 @@ def ticket_url():
         return None
 
 
+def _ticket_candidates(jawn_dir):
+    """Every login ticket this launch may try, best first (Qt's list)."""
+    try:
+        from .qt_shell import ticket_candidates
+        return ticket_candidates(jawn_dir)
+    except Exception:
+        ticket = ticket_url()
+        return [ticket] if ticket else []
+
+
+def _store_ticket(url):
+    """Persist a ticket that just proved itself (Qt's store-back)."""
+    try:
+        from .qt_shell import store_ticket
+        return store_ticket(url)
+    except Exception:
+        try:
+            from . import secrets
+            return secrets.store(url)
+        except Exception:
+            return False, ""
+
+
 class WebViewPanel(Gtk.Box):
     """The embedded JawnOS view: a compact nav strip over the WebView.
 
@@ -342,7 +365,15 @@ class WebViewPanel(Gtk.Box):
         # does not redirect on its own. The manager is addressed on the ticket's
         # own host, where that cookie is scoped (see manager_url). The ticket URL
         # is kept so a gated landing can go through it again for a fresh session.
-        login = None if start_url else ticket_url()
+        # Ticket candidates, best first (stored, then the tree's .shots):
+        # a rotation leaves the stored ticket refused while the tree's is
+        # fresh, and reusing the dead one loops the Gate forever. The Qt
+        # shell heals the same way (ticket_candidates + store-back).
+        self._ticket_candidates = [] if start_url else _ticket_candidates(
+            settings.get("jawn_dir"))
+        self._ticket_index = 0
+        self._ticket_stored = False
+        login = self._ticket_candidates[0] if self._ticket_candidates else None
         self._login_url = login
         self._manager_url = manager_url_override or manager_url(settings["jawn_dir"], start_url or login)
         self._manager_host = urlparse(self._manager_url).hostname or "127.0.0.1"
@@ -568,7 +599,13 @@ class WebViewPanel(Gtk.Box):
             ))
         except Exception:
             pass
-        view.connect("console-message", self._on_console_message)
+        # WebKitGTK >= 2.52 removed the console-message signal entirely;
+        # telemetry is best-effort and must never stop the shell starting
+        # (an unguarded connect here crashed every launch on the laptop).
+        try:
+            view.connect("console-message", self._on_console_message)
+        except Exception:
+            pass
         view.connect("load-changed", self._on_load_changed)
         view.connect("load-failed", self._on_load_failed)
         view.connect("load-failed-with-tls-errors", self._on_tls_error)
@@ -762,16 +799,27 @@ class WebViewPanel(Gtk.Box):
         # that proves the session again.
         if (view.get_title() or "").strip().lower() == "gate":
             self._gate_retries += 1
-            delay = 2000 if self._gate_retries <= 3 else 30000
+            delay = 2000 if self._gate_retries <= 3 else 10000
             GLib.timeout_add(delay, self._retry_login)
         else:
             self._gate_retries = 0
+            # This load proved the session: persist whichever ticket won,
+            # so the next launch (and the next restart's Gate) starts
+            # from a live one, as the Qt shell does.
+            if self._login_url and not self._ticket_stored:
+                self._ticket_stored = True
+                _store_ticket(self._login_url)
 
     def _after_login(self):
         self.load(self._manager_url)
         return False
 
     def _retry_login(self):
+        # Walk the candidates before repeating one: a rotated-out ticket
+        # will gate forever, the tree's fresh one mints at once.
+        if self._ticket_index + 1 < len(self._ticket_candidates):
+            self._ticket_index += 1
+            self._login_url = self._ticket_candidates[self._ticket_index]
         if self._login_url:
             self._login_pending = True
         self.load(self._login_url or self._manager_url)
