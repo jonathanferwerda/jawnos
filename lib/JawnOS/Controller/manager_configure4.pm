@@ -405,6 +405,16 @@ sub action_19033 {
 	$c->param('app' => $renamed_to) if $renamed_to && $renamed_to ne $c->param('app');
 	# changing the theme of an app that is running re-paints the desktop now
 	&subs::appointment_theme_push() if $setting eq 'theme';
+	# A warranty answers as JSON with the canonical value the server stored, so
+	# the panel can show "-10y" for "10y" in place (and keep the light-green
+	# edge on the field) instead of redrawing the card around it. Answer before
+	# the redraw below: the value is already written, and a failure building
+	# the card must not turn a saved warranty into a silent no-op.
+	if ($setting eq 'warranty') {
+		&Websocket::send($app, { console => &Websocket::console_command('setAppointmentAttr', $app, $setting, $value)});
+		$c->render(json => { ok => 1, app => $app, setting => $setting, value => $value });
+		return;
+	}
 	undef @appointments;
 	my $appts = &log_reader({ app => $c->param('app'), view => 'appointment_display' });
 	my $measures = eval { decode_json $appts->{$app}->{'setting'}->{'app_measures'} } || {};
@@ -442,13 +452,6 @@ sub action_19033 {
 	}
 
 	&Websocket::send($app, { console => &Websocket::console_command('setAppointmentAttr', $app, $setting, $value)});
-	# A warranty answers as JSON with the canonical value the server stored, so
-	# the panel can show "-10y" for "10y" in place (and keep the light-green
-	# edge on the field) instead of redrawing the card around it.
-	if ($setting eq 'warranty') {
-		$c->render(json => { ok => 1, app => $app, setting => $setting, value => $value });
-		return;
-	}
 	if ($source eq 'panel') {
 
 		my $window = &centre_view_grabber({ c => $c, app => $c->param('app'), timestamp => $timestamp, cached => 'no' });

@@ -539,22 +539,56 @@ function jawnosConfigureFlash(input, ok) {
 	}, 5000));
 }
 
+// The value a Configure save posts for this element, read the one way the
+// change handler below reads it: a checkbox as on/off, a multiple select as
+// a JSON array, anything else as its value.
+function jawnosConfigureSaveValue(el) {
+	var e = $(el);
+	if (e.attr('type') == 'checkbox') {
+		return e.prop('checked') ? 'on' : 'off';
+	}
+	var value = e.val();
+	if (e.attr('multiple')) {
+		value = JSON.stringify(value);
+	}
+	return value;
+}
+
+// Saving on blur alone is not enough. A change event fires on blur only for
+// an edit the browser made itself; a value written by script - the soft
+// keyboard's keys go in with setRangeText/value= - fires no change at all
+// when the field loses focus, so a warranty typed on the keys and left was
+// never posted. Remember the value at focus, and on focusout post any value
+// that moved and is not already in flight from a native change.
+$(document).on('focusin', '.configure_input', function() {
+	var e = $(this);
+	e.data('configure_focus_value', jawnosConfigureSaveValue(e));
+	e.removeData('configure_inflight_value');
+});
+
+$(document).on('focusout', '.configure_input', function() {
+	var e = $(this);
+	var focus_value = e.data('configure_focus_value');
+	if (focus_value === undefined) { return; }
+	var current = jawnosConfigureSaveValue(e);
+	if (current === focus_value) { return; }
+	if (current === e.data('configure_inflight_value')) { return; }
+	e.trigger('change');
+});
+
 $(document).on('change', '.configure_input', function(e) {
 	var e = $(this);
 	url = '/manager/configure';
 	var setting = e.attr('setting');
 	var app = e.attr('app');
 	var button = $('.app_configure_toggle[setting="' + setting + '"][app="' + app + '"]');
-	var value = e.val();
-	if (e.attr('type') == 'checkbox') {
-		value = e.prop('checked') ? 'on' : 'off';
-	}
+	var value = jawnosConfigureSaveValue(e);
+	// marked before the request leaves, so the focusout fallback above does
+	// not post the same value a second time when the native change raced it
+	e.data('configure_inflight_value', value);
 	var parent = e.closest('.appointment_configuration_cell');
 	var display = parent.find('.appointment_display');
 	var timestamp = Date.now();
-	if (e.attr('multiple')) {
-		value = JSON.stringify(value);
-	}
 	// The same controls also sit in the Notifications app's Appointments view,
 	// which has no appointment card to redraw: it names itself so the answer
 	// comes back as JSON rather than as a display.
@@ -602,7 +636,10 @@ $(document).on('change', '.configure_input', function(e) {
 			else {
 				jawnosConfigureFlash(e, true);
 			}
-		}
+		},
+		// a refused request (no citizen session, a server error) used to leave
+		// no sign at all; the red edge is the only honest answer
+		error: function() { jawnosConfigureFlash(e, false); }
 	});
 });
 

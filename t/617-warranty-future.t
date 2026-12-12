@@ -1,10 +1,11 @@
-# tests-for: lib/JawnOS/Domain/Resolve.pm lib/JawnOS/Controller/manager_configure4.pm lib/JawnOS/Controller/manager_misc14.pm lib/JawnOS/Manager/Part14.pm public/js/manager/configure.js public/js/manager/configure/04_currency_backup.js public/js/manager/time_preview.js public/js/manager/soft_keyboard/03_convert.js public/css/manager.css perl/help/topics_mail.pl perl/help/topics_features.pl perl/help/topics_configure.pl
+# tests-for: lib/JawnOS/Domain/Resolve.pm lib/JawnOS/Controller/manager_configure4.pm lib/JawnOS/Controller/manager_misc14.pm lib/JawnOS/Manager/Part14.pm public/js/manager/configure.js public/js/manager/configure/04_currency_backup.js public/js/manager/time_preview.js public/js/manager/soft_keyboard/03_convert.js public/css/manager.css perl/help/topics_mail.pl perl/help/topics_features.pl perl/help/topics_configure.pl t/lib/configure_blur_save.js
 # covers:    A warranty is always a moment ahead of its record. A length typed
 #            either way ("10y", "-10y") is stored in the house's negative form
 #            and reads ahead; a written date behind now is refused, the
 #            appointment field wears a red edge, and the press keeps the app's
 #            default. A Configure input that saved wears a light-green edge for
-#            five seconds.
+#            five seconds. Leaving the field saves it even when the keys wrote
+#            the value by script (no native change fires for those edits).
 
 use strict;
 use warnings;
@@ -48,8 +49,8 @@ like($configure, qr/warranty_setting_normalize\(\$value/,
 	'the Configure save normalizes a warranty before writing it');
 like($configure, qr/warranty_not_ahead/,
 	'a refused warranty answers with an error the field can show');
-like($configure, qr/if \(\$setting eq 'warranty'\) \{\s*\$c->render\(json/,
-	'the saved warranty comes back as JSON with its canonical value');
+like($configure, qr/if \(\$setting eq 'warranty'\) \{\s*&Websocket::send.*\$c->render\(json/s,
+	'the saved warranty comes back as JSON with its canonical value, before the redraw');
 
 my $preview = read_file(root() . '/lib/JawnOS/Controller/manager_misc14.pm');
 like($preview, qr/my \$warranty_anchor =/,
@@ -76,6 +77,39 @@ like($configure_js, qr/configure_saved/, 'the flash is the light-green class');
 like($configure_js, qr/response\.ok === 0/, 'a refused save is not painted as saved');
 my $grabber = read_file(root() . '/public/js/manager/configure/04_currency_backup.js');
 like($grabber, qr/data\['flash'\]/, 'a redrawn ability carries the flash to its new input');
+
+# --- leaving the field saves a script-written value ---------------------------
+# The soft keys write with setRangeText/value=, and Chromium fires no change
+# on blur for those edits, so a warranty typed on the keys and left never
+# posted. The panel snapshots the value at focus and posts any moved value
+# on focusout, once.
+like($configure_js, qr/function jawnosConfigureSaveValue/, 'one reader of the value a save posts');
+like($configure_js, qr/\$\(document\)\.on\('focusin', '\.configure_input'/,
+	'the value at focus is remembered');
+like($configure_js, qr/\$\(document\)\.on\('focusout', '\.configure_input'/,
+	'leaving the field is a save too');
+like($configure_js, qr/configure_inflight_value/, 'a native change in flight is not posted twice');
+like($configure_js, qr/error: function\(\) \{ jawnosConfigureFlash\(e, false\); \}/,
+	'a refused request wears the red edge instead of silence');
+
+my $node = `command -v node 2>/dev/null`;
+chomp $node if defined $node;
+if ($node && -x $node) {
+	my $cmd = $node . ' "' . $FindBin::Bin . '/lib/configure_blur_save.js" "' . root() . '/public/js/manager/configure.js" 2>&1';
+	my $out = `$cmd`;
+	my $status = $? >> 8;
+	my @lines = grep { /^(?:not )?ok / } split /\n/, $out;
+	ok(scalar @lines >= 8, 'the blur-save harness ran');
+	for my $line (@lines) {
+		my ($verdict, $name) = $line =~ /^(ok|not ok) (.*)$/;
+		ok($verdict eq 'ok', $name);
+	}
+	is($status, 0, 'the blur-save harness exits clean');
+}
+else {
+	skip 'node is not installed', 10;
+}
+
 
 my $kb = read_file(root() . '/public/js/manager/soft_keyboard/03_convert.js');
 unlike($kb, qr/jawnSoftContext == 'warranty'\) \{ v = '-'/,
