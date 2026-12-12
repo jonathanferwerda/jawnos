@@ -131,4 +131,12 @@ like($picker, qr/if \(!found\) \{ virtualDevicePromise = null; \}/,
 my $eqform = `cd "$root" && python3 -c 'import runpy; m=runpy.run_path("desktop/jawnos-desktop"); print(m["_engine"](["--engine=webkit", "--webview"]))' 2>&1`;
 like($eqform, qr/\('webkit', \['--webview'\]\)/, 'the launcher parses --engine=<name> too');
 
+# --- the mesh-call sidecar ----------------------------------------------------
+like($jg, qr/function jgSidecarMesh\(handle, room\)/, 'the mesh asks for a sidecar where RTC is absent');
+like($jg, qr/kind: 'mesh'/, 'as a JSON spec the Qt hook can dispatch on');
+like($jg, qr/window\.jawnosJoinCall = function/, 'and the sidecar window joins by that hook');
+like($jg, qr/jgPost\('\/manager\/junderground\/join'/, 'through the ordinary join grant, not a special path');
+like($qt_shell, qr/window\.jawnosJoinCall/, 'the Qt --call hook dispatches mesh specs to it');
+like($qt_shell, qr/JSON\.parse\(spec\)/, 'parsing the spec the page posted');
+
 done_testing();

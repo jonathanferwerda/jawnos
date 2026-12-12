@@ -803,11 +803,18 @@ _BLANK = "data:text/html,<html><body style='font-family:sans-serif'>JawnOS Qt pr
 _CALL_JOIN_JS = r"""
 (function () {
   var tries = 0;
+  var spec = %s;
+  if (typeof spec === 'string' && spec.charAt(0) === '{') {
+    try { spec = JSON.parse(spec); } catch (e) { }
+  }
   var timer = setInterval(function () {
     tries++;
-    if (window.jawnosConnectMe) {
+    if (spec && typeof spec === 'object' && window.jawnosJoinCall) {
       clearInterval(timer);
-      try { window.jawnosConnectMe(%s); } catch (e) { }
+      try { window.jawnosJoinCall(spec); } catch (e) { }
+    } else if (window.jawnosConnectMe) {
+      clearInterval(timer);
+      try { window.jawnosConnectMe(typeof spec === 'object' ? '' : spec); } catch (e) { }
     } else if (tries > 40) {
       clearInterval(timer);
     }

@@ -197,10 +197,74 @@
 		jgRenderMedia(handle, room);
 	}
 
+	// No RTCPeerConnection in this engine (WebKitGTK on Debian, Ladybird):
+	// the mesh belongs in a Qt sidecar window. Ask the desktop shell once
+	// per call object; the sidecar re-joins the same room as its own peer
+	// (window.jawnosJoinCall below) and carries the audio there.
+	function jgSidecarMesh(handle, room) {
+		var call = jgCall(handle, room);
+		if (!call || call.sidecarAsked) { return; }
+		call.sidecarAsked = true;
+		try {
+			var handler = window.webkit && window.webkit.messageHandlers &&
+				window.webkit.messageHandlers.jawnos;
+			if (!handler) { return; }
+			var ticket = $.trim($('#jg_ticket').val() || '').slice(0, 60);
+			handler.postMessage(JSON.stringify({
+				action: 'rtc_sidecar', id: 'rtc-sidecar',
+				call: JSON.stringify({
+					kind: 'mesh',
+					handle: String(handle || '').slice(0, 60),
+					room: String(room || '').slice(0, 60),
+					ticket: ticket
+				})
+			}));
+			$('#jg_status').text(jgT('Opening a call window…'));
+		} catch (e) { }
+	}
+
+	// The desktop shell's entry for a sidecar window opened because this
+	// engine has no RTC (see jgSidecarMesh): join the room from this Qt
+	// window. The join grant and socket are the ordinary ones; the switch
+	// URL comes from the saved config because the panel may not be open.
+	window.jawnosJoinCall = function (spec) {
+		if (!spec || typeof spec !== 'object') { return; }
+		var handle = String(spec.handle || '');
+		var room = String(spec.room || '');
+		if (!handle || !room || jgCall(handle, room)) { return; }
+		var ticket = String(spec.ticket || '');
+		function join(url) {
+			if (url) {
+				if (!$('#jg_url').length) {
+					$('<input type="hidden" id="jg_url">').appendTo(document.body);
+				}
+				$('#jg_url').val(url);
+			}
+			jgPost('/manager/junderground/join', { handle: handle, room: room, ticket: ticket }, function (r) {
+				if (r.error) { $('#jg_status').text(r.error); return; }
+				var call = jgCall(handle, room);
+				if (call && r.role) { call.role = r.role; }
+				jgPresence[handle + '/' + room] = r.presence_id;
+				$('#jg_status').text((r.role || 'guest') + (r.ticketed ? ' · ' + jgT('pass') : ''));
+				jgSocketOpen(handle, room, r.grant);
+				jgOpen(handle, room);
+			});
+		}
+		var existing = $.trim($('#jg_url').val() || '');
+		if (existing) { join(); }
+		else {
+			$.getJSON('/manager/junderground/config', function (r) { join(r.url || ''); });
+		}
+	};
+
 	function jgPeer(handle, room, jti) {
 		var call = jgCall(handle, room);
 		if (!call || !jti) { return null; }
 		if (call.pcs[jti]) { return call.pcs[jti]; }
+		if (typeof RTCPeerConnection === 'undefined') {
+			jgSidecarMesh(handle, room);
+			return null;
+		}
 
 		var pc = new RTCPeerConnection({ iceServers: call.ice || [] });
 		call.pcs[jti] = pc;

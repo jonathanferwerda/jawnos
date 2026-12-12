@@ -396,7 +396,9 @@ def app_sign_b64(message_b64):
 # carry a call in its own view. The page posts {action:"rtc_sidecar",
 # call:<id>} instead of opening a peer connection; the shell answers by
 # spawning this install's Qt entry with --call <id>, and the Qt shell's page
-# hook (window.jawnosConnectMe) joins the call there. The sidecar is a
+# hook joins the call there: a plain id is a screening Connect me
+# (window.jawnosConnectMe), a JSON spec {"kind":"mesh",handle,room,ticket}
+# is a junderground mesh join (window.jawnosJoinCall). The sidecar is a
 # sibling process on the shared Qt profile, so the session cookie and the
 # app key ride along exactly as in Browse.
 
