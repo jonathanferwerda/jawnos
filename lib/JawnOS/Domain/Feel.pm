@@ -419,6 +419,7 @@ sub health_feel_write {
 	return { ok => 0, error => 'the feeling could not be written' }
 		unless ref $appt eq 'HASH' && ($appt->{'uuid'} || '') =~ /^[A-Za-z0-9_-]{1,90}$/;
 
+	my $promoted;
 	if ($kind_names{$kind} && $zone_names{$zone}) {
 		my $list = _feel_experiences();
 		my $severity = $intensity > 0 ? $intensity / 100 : 0.6;
@@ -433,6 +434,27 @@ sub health_feel_write {
 		foreach my $key (keys %{$obs}) { $entry{$key} = $obs->{$key}; }
 		delete $entry{'zone_raw'} unless length($entry{'zone_raw'} // '');
 		push @{$list}, \%entry;
+		# A custom phrase used three times joins the shelf; its stable id is
+		# written onto every matching row so the recurrence can see it.
+		if (length($entry{'custom'} // '')) {
+			eval { require JawnOS::Domain::HealthSymptom; 1 }
+				unless defined &subs::health_symptom_custom_note;
+			my $r = eval {
+				&subs::health_symptom_custom_note({
+					custom => $entry{'custom'}, kind => $kind, zone => $zone,
+					part => $entry{'part'}, now => $now,
+				});
+			};
+			$promoted = $r if ref $r eq 'HASH' && $r->{'promoted'} && length($r->{'id'} // '');
+			my $id = eval { &subs::health_symptom_promoted_id($entry{'custom'}) } || '';
+			if (length $id) {
+				for my $e ( @{$list} ) {
+					next unless ($e->{'custom'} // '') eq $entry{'custom'};
+					next if length($e->{'symptom'} // '');
+					$e->{'symptom'} = $id;
+				}
+			}
+		}
 		&subs::setting_setter({ app => 'health', setting => 'experiences', value => encode_json($list) });
 	}
 
@@ -443,6 +465,9 @@ sub health_feel_write {
 			subtype => $subtype, intensity => 0 + $intensity, polarity => 0 + $polarity,
 			source => $source, person => $subject, timestamp => 0 + $now,
 		},
+		($promoted ? (promoted => [ {
+			id => $promoted->{'id'}, label => $promoted->{'label'}, kind => $promoted->{'kind'},
+		} ]) : ()),
 	};
 }
 

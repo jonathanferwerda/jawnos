@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/HealthVocabulary.pm lib/JawnOS/Domain/Feel.pm lib/JawnOS/Domain/HealthLogic.pm lib/JawnOS/Controller/manager_health_app.pm
+# tests-for: lib/JawnOS/Domain/HealthVocabulary.pm lib/JawnOS/Domain/HealthSymptom.pm lib/JawnOS/Domain/Feel.pm lib/JawnOS/Domain/HealthLogic.pm lib/JawnOS/Controller/manager_health_app.pm
 # covers:    The qualified symptom shelf. Every body part offers the descriptors
 #            that fit it; every descriptor maps to a real kind; the everyday
 #            examples resolve their symptom, side, pattern, onset, trend,
@@ -21,6 +21,7 @@ use JSON::PP qw(encode_json decode_json);
 my $root = "$FindBin::Bin/..";
 require "$root/lib/JawnOS/Domain/Feel.pm";
 require "$root/lib/JawnOS/Domain/HealthVocabulary.pm";
+require "$root/lib/JawnOS/Domain/HealthSymptom.pm";
 require "$root/lib/JawnOS/Domain/HealthLogic.pm";
 require "$root/lib/JawnOS/Controller/manager_health_app.pm";
 
@@ -162,6 +163,47 @@ is($bespoke->[0]{'kind'}, 'pain', 'the broad kind still carries the glow');
 	};
 	my $stored = Manager::_health_experiences();
 	is($stored->[0]{'custom'}, 'electric zaps', 'the stored experience keeps the custom words');
+}
+
+# ---------------------------------------------------------------- promotion
+# The third use of the same custom words joins the shelf with a stable id,
+# its own label and the places it was used.
+{
+	my %store;
+	local *subs::setting_grabber = sub {
+		my ($o) = @_;
+		return $store{ $o->{'setting'} } // '';
+	};
+	local *subs::setting_setter = sub {
+		my ($o) = @_;
+		$store{ $o->{'setting'} } = $o->{'value'};
+		return 1;
+	};
+	my @notes;
+	for my $n (1 .. 3) {
+		push @notes, subs::health_symptom_custom_note({
+			custom => $n == 2 ? 'Electric  zaps' : 'Electric zaps',
+			kind => 'pain', zone => 'head', now => 1_764_000_000_000 + $n,
+		});
+	}
+	is($notes[0]{'count'}, 1, 'the first use counts');
+	ok(!$notes[0]{'promoted'}, 'and does not promote');
+	is($notes[1]{'count'}, 2, 'the second use counts the same phrase');
+	ok(!$notes[1]{'promoted'}, 'and still does not promote');
+	is($notes[2]{'count'}, 3, 'the third use counts');
+	ok($notes[2]{'promoted'}, 'and promotes');
+	my $id = $notes[2]{'id'} // '';
+	like($id, qr/^custom_electric_zaps$/, 'the id is a stable custom slug');
+	is($notes[2]{'kind'}, 'pain', 'the broad kind is kept');
+	my $meta = subs::health_symptom_meta($id);
+	ok(ref $meta eq 'HASH' && $meta->{'promoted'}, 'the promoted id is a shelf descriptor');
+	my @head = map { $_->{'id'} } @{ subs::health_symptom_candidates('head', '') };
+	ok(grep { $_ eq $id } @head, 'it appears on the part where it was used');
+	my @hand = map { $_->{'id'} } @{ subs::health_symptom_candidates('hand_left', '') };
+	ok(!grep { $_ eq $id } @hand, 'and not on an unrelated part');
+	is(subs::health_symptom_promoted_id('Electric  Zaps'), $id, 'the words find the promoted id');
+	my @terms = map { $_->{'id'} } @{ subs::health_symptom_terms() };
+	ok(grep { $_ eq $id } @terms, 'the parser vocabulary carries it');
 }
 
 # ---------------------------------------------------------------- the write

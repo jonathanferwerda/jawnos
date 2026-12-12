@@ -76,6 +76,10 @@ local *subs::setting_setter = sub {
 	push @settings, { %{ $opts || {} } };
 	return 1;
 };
+# The resolver reads the promoted-symptom shelf; this test has none, and the
+# stub keeps that read from loading the real settings module over the local
+# setter above.
+local *subs::setting_grabber = sub { return '' };
 
 sub clear_state {
 	@settings = ();

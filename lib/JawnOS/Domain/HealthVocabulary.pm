@@ -18,6 +18,7 @@ package subs;
 use strict;
 use warnings;
 use utf8;
+use JSON::PP qw(decode_json);
 
 # Canonical emotions: the feeling a person names, the weather it makes on the
 # stage, the pleasantness the Mood chart gives it, and the words that mean it.
@@ -752,6 +753,62 @@ sub health_vocabulary_terms {
 # narrows a paired zone; a "low back" is not a low mood.
 # ---- the symptom shelf's read side -----------------------------------------
 
+# A custom phrase promoted after three uses lives in settings, not in the
+# static table. The memo is short so a promotion made in another worker shows
+# up on the next page without a restart; HealthSymptom calls the refresh after
+# its own write.
+my $PROMOTED_CACHE;
+my $PROMOTED_AT = 0;
+
+sub health_symptom_catalog_refresh {
+	$PROMOTED_CACHE = undef;
+	$PROMOTED_AT = 0;
+	return 1;
+}
+
+sub health_symptom_promoted_list {
+	my $now = time;
+	return $PROMOTED_CACHE if $PROMOTED_CACHE && $now - $PROMOTED_AT < 5;
+	my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'custom_symptoms' }) };
+	my $list = (defined $raw && !ref $raw && length $raw) ? eval { decode_json($raw) } : [];
+	$list = [] unless ref $list eq 'ARRAY';
+	my @out = grep {
+		ref $_ eq 'HASH'
+			&& ($_->{'id'} // '') =~ /^custom_[a-z0-9_]{1,40}$/
+			&& length($_->{'key'} // $_->{'label'} // '')
+	} @{$list};
+	$PROMOTED_CACHE = \@out;
+	$PROMOTED_AT = $now;
+	return $PROMOTED_CACHE;
+}
+
+# A cheap change marker for the controller's per-part cache: a new promotion or
+# a new use of an existing one changes the count or the last timestamp.
+sub health_symptom_catalog_stamp {
+	my $list = health_symptom_promoted_list();
+	my $last = 0;
+	foreach my $row ( @{$list} ) {
+		$last = $row->{'last'} if defined $row->{'last'} && $row->{'last'} =~ /^\d+$/ && $row->{'last'} > $last;
+	}
+	return scalar(@{$list}) . ':' . $last;
+}
+
+sub health_symptom_promoted_id {
+	my ($text) = @_;
+	return '' if !defined $text || ref $text;
+	my $s = lc "$text";
+	$s =~ s/[\x00-\x1f\x7f]+/ /g;
+	$s =~ s/\s+/ /g;
+	$s =~ s/^\s+|\s+$//g;
+	return '' unless length $s;
+	foreach my $row ( @{ health_symptom_promoted_list() } ) {
+		my $key = $row->{'key'} // '';
+		my $label = $row->{'label'} // '';
+		return $row->{'id'} if $key eq $s || lc($label) eq $s;
+	}
+	return '';
+}
+
 sub health_symptom_terms {
 	my @out;
 	foreach my $row (@HEALTH_SYMPTOMS) {
@@ -762,13 +819,33 @@ sub health_symptom_terms {
 			($row->{'care'} ? (care => $row->{'care'}) : ()),
 		};
 	}
+	foreach my $row ( @{ health_symptom_promoted_list() } ) {
+		next unless ref $row eq 'HASH';
+		my $id = $row->{'id'} // '';
+		next if $HEALTH_SYMPTOM{$id};
+		push @out, {
+			id => $id, kind_of => 'symptom', symptom => $id,
+			label => ($row->{'label'} // $row->{'key'} // $id),
+			kind => ($row->{'kind'} // 'pain'),
+			aliases => [ $row->{'key'} // '', $row->{'label'} // '' ],
+			promoted => 1,
+		};
+	}
 	return \@out;
 }
 
 sub health_symptom_meta {
 	my ($id) = @_;
 	return undef unless defined $id && !ref $id && length $id;
-	return $HEALTH_SYMPTOM{$id};
+	return $HEALTH_SYMPTOM{$id} if $HEALTH_SYMPTOM{$id};
+	foreach my $row ( @{ health_symptom_promoted_list() } ) {
+		return {
+			id => $row->{'id'}, label => ($row->{'label'} // $row->{'key'} // $row->{'id'}),
+			kind => ($row->{'kind'} // 'pain'), aliases => [ $row->{'key'} // '' ],
+			promoted => 1,
+		} if ($row->{'id'} // '') eq $id;
+	}
+	return undef;
 }
 
 # The shelf one part offers: the close-up's own descriptors first, then the
@@ -788,7 +865,26 @@ sub health_symptom_candidates {
 	$add->($HEALTH_SYMPTOM_ZONE{$zone}) if length $zone;
 	$add->(\@HEALTH_SYMPTOM_GENERAL);
 	my @out;
+	my %out_seen;
+	# Promoted descriptors lead: they are the person's own words and should be
+	# the first thing they see on the part they used them for.
+	foreach my $row ( @{ health_symptom_promoted_list() } ) {
+		next unless ref $row eq 'HASH';
+		my $id = $row->{'id'} // '';
+		next unless length $id && !$out_seen{$id}++;
+		my $zones = ref $row->{'zones'} eq 'HASH' ? $row->{'zones'} : {};
+		my $parts = ref $row->{'parts'} eq 'HASH' ? $row->{'parts'} : {};
+		my $match = $row->{'any'}
+			|| (length $zone && $zones->{$zone})
+			|| (length $part && $parts->{$part});
+		next unless $match;
+		push @out, {
+			id => $id, label => ($row->{'label'} // $row->{'key'} // $id),
+			kind => ($row->{'kind'} // 'pain'), promoted => 1,
+		};
+	}
 	foreach my $id (@ids) {
+		next if $out_seen{$id}++;
 		my $row = $HEALTH_SYMPTOM{$id};
 		push @out, {
 			id => $id, label => $row->{'label'}, kind => $row->{'kind'},

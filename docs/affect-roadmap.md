@@ -34,7 +34,11 @@ notice the day before the person has to say it. Two halves matter and are differ
   A tap on a body part in Designate or Now opens the same closed shelf for that part instead of
   writing the one draft kind (`health_symptom_candidates`, `_health_zone_symptoms`). A descriptor
   outside the shelf is kept as the person's own short `custom` words beside the broad kind, so an
-  unusual symptom is not dropped or forced into the nearest match. Below the prompt,
+  unusual symptom is not dropped or forced into the nearest match. Three uses of the same words
+  promote them into the shelf (`lib/JawnOS/Domain/HealthSymptom.pm`): they get a stable
+  `custom_<slug>` id, their own star mark, the most-used kind and the places they were used, and the
+  matching experiences are re-pointed at the id so the Datalog recurrence sees them like any other
+  descriptor. Below the prompt,
   a one-question-at-a-time check-in asks about the symptoms still on the record and the ones the
   Datalog recurrence finds, and its answers refresh, lower or clear the row they ask about
   (`_health_checkin_questions`/`_health_checkin_answer`).

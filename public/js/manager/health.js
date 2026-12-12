@@ -2270,8 +2270,11 @@ function healthSymptomRender(win) {
 	if (rows.length) {
 		html += '<div class="health_symptom_rows">';
 		for (var i = 0; i < rows.length; i++) {
+			var promoted = rows[i].promoted
+				? ' data-promoted="1" title="' + jawnosT('From your own words') + '"' : '';
 			html += '<button type="button" class="health_symptom_row" data-symptom="' + rows[i].id
-				+ '" data-symptom-kind="' + rows[i].kind + '">' + healthT(rows[i].label) + '</button>';
+				+ '" data-symptom-kind="' + rows[i].kind + '"' + promoted + '>'
+				+ (rows[i].promoted ? '\u2726 ' : '') + healthT(rows[i].label) + '</button>';
 		}
 		html += '</div>';
 	} else {
@@ -2667,6 +2670,9 @@ function healthSave(options, win) {
 	$.post('/manager/wellness/experiences', payload, function(r) {
 		if (r && r.ok) {
 			healthExperiences = r.experiences || [];
+			// A third use promotes the phrase into the shelf; refetch so the
+			// picker and the rest of the page carry its new id.
+			if (r.promoted) { healthFetch(w); return; }
 			healthDrawFigure();
 			healthRenderNow();
 			healthRenderHistory();

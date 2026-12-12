@@ -888,6 +888,32 @@ sub action_92315 {
 			(%extra),
 		};
 	}
+	# A custom phrase used three times joins the shelf. Only a genuinely new row
+	# counts; the whole-list save is not a second use. The note keeps its own
+	# record, and the promoted id is applied to every matching row, old and new,
+	# so the Datalog recurrence can see the phrase too.
+	eval { require JawnOS::Domain::HealthSymptom; 1 }
+		unless defined &subs::health_symptom_custom_note;
+	my @promoted;
+	for my $e ( @clean ) {
+		next unless length($e->{'custom'} // '') && !length($e->{'symptom'} // '');
+		next if ref $old{ $e->{'uuid'} // '' } eq 'HASH';
+		my $r = eval {
+			&subs::health_symptom_custom_note({
+				custom => $e->{'custom'}, kind => $e->{'kind'},
+				zone => $e->{'zone'}, part => $e->{'part'}, now => $e->{'ts'},
+			});
+		};
+		next unless ref $r eq 'HASH' && $r->{'ok'} && length($r->{'id'} // '');
+		next unless $r->{'promoted'} || $r->{'changed'};
+		push @promoted, { id => $r->{'id'}, label => $r->{'label'}, kind => $r->{'kind'} };
+	}
+	for my $e ( @clean ) {
+		next unless length($e->{'custom'} // '') && !length($e->{'symptom'} // '');
+		my $id = eval { &subs::health_symptom_promoted_id($e->{'custom'}) } || '';
+		$e->{'symptom'} = $id if length $id;
+	}
+
 	# An experience the person took away takes its session with it.
 	my %keep = map { $_->{'uuid'} => 1 } @clean;
 	foreach my $uuid ( keys %old ) {
@@ -904,7 +930,10 @@ sub action_92315 {
 		};
 	}
 	&subs::setting_setter({ app => 'health', setting => 'experiences', value => encode_json(\@clean) });
-	$c->render(json => { ok => 1, experiences => \@clean });
+	$c->render(json => {
+		ok => 1, experiences => \@clean,
+		(@promoted ? (promoted => \@promoted) : ()),
+	});
 }
 
 # POST /manager/wellness/appearance
@@ -2005,8 +2034,11 @@ sub _health_experiences {
 # every close-up part's extra descriptors. The client merges a tapped part's
 # rows with its zone's and the general shelf, so one map serves both layers.
 my $HEALTH_ZONE_SYMPTOMS;
+my $HEALTH_ZONE_SYMPTOMS_STAMP = '';
 sub _health_zone_symptoms {
-	return $HEALTH_ZONE_SYMPTOMS if $HEALTH_ZONE_SYMPTOMS;
+	my $stamp = eval { &subs::health_symptom_catalog_stamp() } || '';
+	return $HEALTH_ZONE_SYMPTOMS
+		if $HEALTH_ZONE_SYMPTOMS && $HEALTH_ZONE_SYMPTOMS_STAMP eq $stamp;
 	my %zones;
 	for my $zone ( sort keys %{ subs::health_zone_names() } ) {
 		$zones{$zone} = subs::health_symptom_candidates($zone, '');
@@ -2016,6 +2048,7 @@ sub _health_zone_symptoms {
 		$parts{$part} = subs::health_symptom_candidates('', $part);
 	}
 	$HEALTH_ZONE_SYMPTOMS = { zones => \%zones, parts => \%parts };
+	$HEALTH_ZONE_SYMPTOMS_STAMP = $stamp;
 	return $HEALTH_ZONE_SYMPTOMS;
 }
 

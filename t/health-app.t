@@ -444,7 +444,12 @@ like($js_source, qr/st\.healthPill !== 'designate' && st\.healthPill !== 'now'/,
 like($js_source, qr/data-symptom-add=/, 'the shelf has a custom add control');
 like($js_source, qr/function healthSymptomRecordCustom/, 'the client records a custom descriptor');
 like($js_source, qr/entry\.custom = custom/, 'and keeps its words on the experience');
+like($js_source, qr/data-promoted="1"/, 'a promoted descriptor carries its own mark');
+like($js_source, qr/if \(r\.promoted\) \{ healthFetch\(w\); return; \}/,
+	'a promotion refetches the page so the shelf carries it');
 like($template, qr/health_symptom_custom_row/, 'the shelf styles the custom row');
+like($controller, qr/health_symptom_custom_note/, 'the experience route notes a custom use');
+like($controller, qr/health_symptom_promoted_id/, 'and applies the promoted id to matching rows');
 like($js_source, qr/op: 'checkin'/, 'a check-in answer posts to the check-in op');
 like($js_source, qr/function healthRenderFeelThread/, 'the client renders the conversation');
 

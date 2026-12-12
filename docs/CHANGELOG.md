@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5579 - Health: promote a custom symptom after three uses
 - v0.1.5578 - Mesh calls join through the Qt sidecar where the page engine has no RTC
 - v0.1.5577 - Pen: the thread reads a fresh arrayref as well as a store result (a 500 on open)
 - v0.1.5576 - Guide distill: live vocabulary, per-seed model run, chronological split
