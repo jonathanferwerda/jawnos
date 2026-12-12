@@ -1,4 +1,4 @@
-# tests-for: jw/jw_16_ir.ino jw/jw_05_loop2.ino jw/jw_01_globals.ino jw/jw.ino
+# tests-for: jw/jw_16_ir.ino jw/jw_05_loop2.ino jw/jw_01_globals.ino jw/jw_13_serial_lowpower.ino jw/jw.ino
 # covers:    the watch is the house's IR blaster: a BLE "ir" message (NEC or a
 #            learned raw sequence) is dispatched from loop2 to jw_16, sent on
 #            GPIO 2 through the ESP32 RMT peripheral, and answered honestly over
@@ -20,6 +20,7 @@ my $ir   = $read->('jw/jw_16_ir.ino');
 my $loop = $read->('jw/jw_05_loop2.ino');
 my $glob = $read->('jw/jw_01_globals.ino');
 my $idx  = $read->('jw/jw.ino');
+my $serial = $read->('jw/jw_13_serial_lowpower.ino');
 
 # --- (a) the emitter is the S3's own pin, not LilyGoLib's V3 macro ----------
 like($glob, qr/#define JW_IR_PIN\s+2\b/, 'the emitter is GPIO 2');
@@ -66,6 +67,19 @@ like($ir, qr/if \(idx >= b\.cap\) \{ b\.overflow = true; return; \}/,
 like($loop, qr/String\(\(const char \*\)btMsg\["type"\]\) == "ir"/, 'loop2 recognises the ir type');
 like($loop, qr/jw_ir_handle\(btMsg\);/, 'and hands the whole message to the IR part');
 like($glob, qr/void jw_ir_handle\(JSONVar &m\);/, 'the entry point is declared before loop2 uses it');
+
+# --- (f) the USB diagnostic names the carrier and can send a test frame -----
+like($ir, qr/esp_err_t carrier_err = rmt_apply_carrier\(jw_ir_chan, &carrier\);/,
+	'the carrier apply result is checked');
+like($ir, qr/\[ir\] carrier %s %u Hz duty/, 'the carrier result is logged');
+like($ir, qr/\[ir\] transmit %s symbols=%d/, 'the transmit result is logged');
+like($ir, qr/bool jw_ir_test_nec\(int \*symbols_out, const char \*\*error\)/,
+	'a known NEC frame can be sent by the console');
+like($serial, qr/line == "irtest"/, 'the console accepts irtest');
+like($serial, qr/what == "burst" \|\| what == "on" \|\| what == "off"/,
+	'with burst, on and off variants');
+like($serial, qr/jw_ir_send_raw\(String\("200000"\), khz/,
+	'the burst is a 200 ms mark at the chosen carrier');
 
 # --- (f) the reply is honest -----------------------------------------------
 like($ir, qr/void jw_ir_handle\(JSONVar &m\) \{/, 'the handler takes the parsed message');

@@ -72,6 +72,10 @@ TX characteristic (`ble_send`, the same `ir_result` path every other watch messa
   or `ok:0` with a named `error` (`bad_raw`, `bad_protocol`, `too_long`, `tx_failed`, `no_mem`).
 - Sending runs on the ESP32 RMT peripheral on GPIO 2; nothing busy-waits the carrier. The staged image
   is built with `perl scripts/stage_firmware.pl --build --bump --target watch --from origin/working`.
+- A watch on USB has a console diagnostic: `irtest` sends one known NEC frame, `irtest burst` / `irtest on`
+  a 200 ms 38 kHz burst, and `irtest off` the same burst with the carrier disabled. The transmitter logs
+  `[ir] carrier <status> <Hz> duty` and `[ir] transmit <status> symbols=N`, so a silent LED is told
+  apart from an unmodulated one.
 
 ### HTTP relay (the manager's `remote_send_http` path)
 

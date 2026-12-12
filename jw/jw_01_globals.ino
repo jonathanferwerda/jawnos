@@ -39,6 +39,7 @@ static void com_stream_abort();
 // seen yet when jw_03 is preprocessed).
 #define JW_IR_PIN 2
 bool jw_ir_send_raw(const String &raw, uint32_t khz, int *symbols_out, const char **error);
+bool jw_ir_test_nec(int *symbols_out, const char **error);
 void jw_ir_handle(JSONVar &m);
 
 // lv_label_set_text() frees and reallocates the label's text and invalidates the

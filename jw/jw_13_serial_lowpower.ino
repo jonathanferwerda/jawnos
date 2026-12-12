@@ -405,6 +405,30 @@ static void tilt_serial_command(String line) {
     Serial.printf("[blesimframe] %d round(s)\n", rounds);
     xTaskCreatePinnedToCore(blesimframe_task, "bleSimTask", 3584, (void *)(intptr_t)rounds, 1, NULL, 0);
   }
+  else if (line == "irtest" || line.startsWith("irtest ")) {
+    // A watch on USB can prove the emitter's carrier: `irtest` sends one known
+    // NEC frame, `irtest burst`/`on` a 200 ms 38 kHz burst, and `irtest off`
+    // the same burst with the carrier disabled. The transmitter logs the
+    // carrier result, so a silent LED is told apart from an unmodulated one.
+    String what = (line == "irtest") ? String("nec") : line.substring(7);
+    what.trim();
+    int symbols = 0;
+    const char *error = nullptr;
+    bool ok = false;
+    if (what == "nec") {
+      ok = jw_ir_test_nec(&symbols, &error);
+    }
+    else if (what == "burst" || what == "on" || what == "off") {
+      uint32_t khz = (what == "off") ? 0 : 38;
+      ok = jw_ir_send_raw(String("200000"), khz, &symbols, &error);
+    }
+    else {
+      Serial.println("[ir] use irtest, irtest burst, irtest on or irtest off");
+      return;
+    }
+    Serial.printf("[ir] irtest %s symbols=%d ok=%d error=%s\n",
+                  what.c_str(), symbols, ok ? 1 : 0, error ? error : "-");
+  }
 }
 
 static void tilt_serial_poll() {

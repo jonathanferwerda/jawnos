@@ -30,6 +30,7 @@
 // delayMicroseconds() the way the Pico's bit-banged blaster does.
 
 #include <driver/rmt_tx.h>
+#include <esp_err.h>
 
 #define JW_IR_RES_HZ        1000000u
 #define JW_IR_MAX_LEGS      1024
@@ -193,16 +194,25 @@ static bool jw_ir_transmit(jw_ir_builder &b, uint32_t khz) {
   rmt_carrier_config_t carrier = {};
   carrier.frequency_hz = khz ? khz * 1000u : 0;
   carrier.duty_cycle = JW_IR_DUTY;   // a fraction, not a percentage
-  rmt_apply_carrier(jw_ir_chan, &carrier);
+  esp_err_t carrier_err = rmt_apply_carrier(jw_ir_chan, &carrier);
+  Serial.printf("[ir] carrier %s %u Hz duty %.2f\n",
+                esp_err_to_name(carrier_err), (unsigned)carrier.frequency_hz, carrier.duty_cycle);
+  if (carrier_err != ESP_OK) {
+    return false;
+  }
 
   rmt_transmit_config_t tx = {};
   tx.loop_count = 0;                 // send once
   tx.flags.eot_level = 0;
-  if (rmt_transmit(jw_ir_chan, jw_ir_enc, b.sym,
-                   (size_t)symbols * sizeof(rmt_symbol_word_t), &tx) != ESP_OK) {
+  esp_err_t tx_err = rmt_transmit(jw_ir_chan, jw_ir_enc, b.sym,
+                                  (size_t)symbols * sizeof(rmt_symbol_word_t), &tx);
+  if (tx_err != ESP_OK) {
+    Serial.printf("[ir] transmit %s\n", esp_err_to_name(tx_err));
     return false;
   }
-  return rmt_tx_wait_all_done(jw_ir_chan, 3000) == ESP_OK;
+  esp_err_t wait_err = rmt_tx_wait_all_done(jw_ir_chan, 3000);
+  Serial.printf("[ir] transmit %s symbols=%d\n", esp_err_to_name(wait_err), symbols);
+  return wait_err == ESP_OK;
 }
 
 // Build and send one raw mark/space sequence on JW_IR_PIN. Shared by the BLE
@@ -232,6 +242,23 @@ bool jw_ir_send_raw(const String &raw, uint32_t khz, int *symbols_out, const cha
   if (symbols_out) { *symbols_out = symbols; }
   free(sym);
   if (!ok) {
+    if (error) { *error = "tx_failed"; }
+    return false;
+  }
+  return true;
+}
+
+// The serial `irtest` command: one known NEC frame through the same builder and
+// transmitter as a real send, so a watch on USB can show the carrier result.
+bool jw_ir_test_nec(int *symbols_out, const char **error) {
+  if (symbols_out) { *symbols_out = 0; }
+  if (error) { *error = nullptr; }
+  rmt_symbol_word_t sym[64];
+  jw_ir_builder b = { sym, 64, 0, false };
+  jw_ir_push_nec(b, jw_ir_nec_code(32, 14), 32);
+  int symbols = (b.halves + 1) / 2;
+  if (symbols_out) { *symbols_out = symbols; }
+  if (!jw_ir_transmit(b, 38)) {
     if (error) { *error = "tx_failed"; }
     return false;
   }
