@@ -455,6 +455,42 @@ subs::db_query('delete from guide_turn');
 	}, question => 'make a playlist for the event');
 	is($music->{'action'}, 'app', 'a playlist request is not an appointment');
 	is($music->{'do'}, 'create', 'and keeps its create');
+	is($music->{'app'}, 'music', 'and stays on music, not the only declared create owner');
+
+	my $mix = subs::guide_resolve_action({
+		action => 'app', app => 'music', do => 'create',
+		params => { title => 'Party mix' },
+	}, question => 'create a music playlist');
+	is($mix->{'app'}, 'music', 'create a music playlist stays music');
+	is($mix->{'action'}, 'app', 'and stays an app action');
+	is($mix->{'do'}, 'create', 'with its create do');
+
+	# A document request beside an appointment word is still Office's create,
+	# even when the model named an app that never declared it.
+	my $docGuess = subs::guide_resolve_action({
+		action => 'app', app => 'programming', do => 'create',
+		params => { kind => 'writer', title => 'Meeting notes' },
+	}, question => 'make a document for my appointment');
+	is($docGuess->{'app'}, 'office_app', 'a document request reaches Office through the rewrite');
+	is($docGuess->{'do'}, 'create', 'and keeps its create');
+
+	# "start an appointment" is the reshape's create, never a moved app action.
+	my $start = subs::guide_resolve_action({
+		action => 'app', app => 'office_app', do => 'create',
+		params => { title => 'Dentist', when => 'tomorrow at 3pm' },
+	}, question => 'start an appointment');
+	is($start->{'action'}, 'create', 'start an appointment reaches the Guide create');
+	is($start->{'title'}, 'Dentist', 'with the title the model wrote');
+	is($start->{'when'}, 'tomorrow at 3pm', 'and its moment');
+	ok(!exists $start->{'do'}, 'no app action do is left');
+
+	# A create the request cannot be matched to is left to fail closed.
+	my $unmatched = subs::guide_resolve_action({
+		action => 'app', app => 'programming', do => 'create',
+		params => { title => 'Something' },
+	}, question => 'create a gizmo for the widget');
+	is($unmatched->{'app'}, 'programming', 'an unmatched create is left as written');
+	is($unmatched->{'do'}, 'create', 'and keeps its do for the executor to refuse');
 
 	my $tune = subs::guide_resolve_action({
 		action => 'app', app => 'music', do => 'create',

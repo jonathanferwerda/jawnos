@@ -543,6 +543,55 @@ sub _guide_app_create_appointment {
 	return $known ? 0 : 1;
 }
 
+# Words that belong to no app's create: a request saying one of them is not
+# naming what the create makes. "blank", "house", "office" and "page" would
+# otherwise match every Office request (its desc uses them), and "title" is a
+# slot name rather than a noun the person asked for.
+my %GUIDE_CREATE_STOPWORD = map { $_ => 1 } qw(
+	a an the and or as of to in on with for from please can you it this that my
+	create make new blank house office page optional kind title
+);
+
+# Does the request name what this app's own declared create makes? The
+# registry row's param and required values are the vocabulary ("writer, sheet
+# or slides" for Office), so a request that never says one of them cannot be
+# that create. An app with no create row has no vocabulary, and an unreadable
+# question matches nothing: the caller leaves the action as written.
+sub _guide_app_create_asked {
+	my ($app, $question) = @_;
+	$app = '' unless defined $app && !ref $app;
+	return 0 unless defined $question && !ref $question && length $question;
+	my %vocab;
+	foreach my $row (@gb::app_actions_fallback, @gb::app_actions) {
+		next unless ref $row eq 'HASH';
+		next unless ($row->{'app'} // '') eq $app && ($row->{'do'} // '') eq 'create';
+		foreach my $bag ($row->{'params'}, $row->{'required'}) {
+			next unless ref $bag eq 'HASH';
+			foreach my $v (values %{$bag}) {
+				next if !defined $v || ref $v;
+				foreach my $w (map { lc } ($v =~ /([A-Za-z]+)/g)) {
+					next if length($w) < 3 || $GUIDE_CREATE_STOPWORD{$w};
+					$vocab{$w} = 1;
+					(my $sing = $w) =~ s/s$//;
+					$vocab{$sing} = 1 if length($sing) >= 3 && !$GUIDE_CREATE_STOPWORD{$sing};
+				}
+			}
+		}
+	}
+	return 0 unless %vocab;
+	my %asked;
+	foreach my $w (map { lc } ($question =~ /([A-Za-z]+)/g)) {
+		next if length($w) < 3 || $GUIDE_CREATE_STOPWORD{$w};
+		$asked{$w} = 1;
+		(my $sing = $w) =~ s/s$//;
+		$asked{$sing} = 1 if length($sing) >= 3 && !$GUIDE_CREATE_STOPWORD{$sing};
+	}
+	foreach my $w (keys %vocab) {
+		return 1 if $asked{$w};
+	}
+	return 0;
+}
+
 # The fields an appointment create reads, in the model's own many spellings.
 my @GUIDE_APPOINTMENT_FIELDS = qw(
 	title name person subject summary text when start datetime starts_at schedule
@@ -714,6 +763,14 @@ sub guide_resolve_action {
 	# capability): that shape only fails closed. When the do it named
 	# belongs to exactly one app in the registry, that app is what it
 	# meant; a do several apps carry stays as written and fails closed.
+	# A create is narrower. The request must name that app's own create
+	# vocabulary (a document, sheet, slides or writer for Office). An
+	# appointment-only request never reaches here: the reshape above owns
+	# it, and an appointment word beside the owner's own noun ("make a
+	# document for my appointment") is that noun's request, so the
+	# vocabulary is the test. A music/playlist/song create is never an
+	# Office document, and a create the request cannot be matched to stays
+	# as written and fails closed rather than guessing.
 	if ($a eq 'app' && length($action->{'app'} // '') && length($action->{'do'} // '')) {
 		my %owner;
 		my $fallback_rows = \@gb::app_actions_fallback;
@@ -723,7 +780,17 @@ sub guide_resolve_action {
 			$owner{ $row->{'app'} } = 1 if length($row->{'app'} // '');
 		}
 		my @owners = keys %owner;
-		$action->{'app'} = $owners[0] if @owners == 1;
+		if (@owners == 1) {
+			my $question = $opts{'question'} // '';
+			$question = '' if ref $question;
+			if (lc($action->{'do'} // '') ne 'create') {
+				$action->{'app'} = $owners[0];
+			}
+			elsif ($question !~ /\b(?:music|playlists?|songs?|albums?|tracks?|stations?|genres?|audio)\b/i
+				&& &_guide_app_create_asked($owners[0], $question)) {
+				$action->{'app'} = $owners[0];
+			}
+		}
 	}
 	# A create or remind whose title is a person's name (or "their appointment")
 	# belongs in that person's own app. Both models guess the app wildly
