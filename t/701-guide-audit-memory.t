@@ -117,6 +117,12 @@ ok($rescue, 'the report carries a choice-rescue block');
 is($rescue->{'total'}, 1, 'one turn was a choice rescue');
 is($rescue->{'by_reason'}{'choice'}, 1, 'counted under the choice reason');
 is($rescue->{'rate'}, 13, 'the rescue rate is a share of all eight turns');
+my $trend = $rescue->{'trend'};
+ok(ref $trend eq 'ARRAY', 'the report carries a rescue trend');
+is(scalar @$trend, 7, 'with one bucket for each day in the window');
+is($trend->[-1]{'turns'}, 8, 'the newest bucket counts the turns');
+is($trend->[-1]{'rescues'}, 1, 'and the rescue');
+is($trend->[-1]{'rate'}, 13, 'with its rate');
 
 # --------------------------------------------------------------- the text report
 my $text = '';
@@ -134,6 +140,7 @@ like($text, qr/\[pronoun\] .*the one/, 'a pronoun miss is listed in words');
 like($text, qr/\[recall\] .*remember what I spent/, 'a recall turn is listed in words');
 like($text, qr/choice rescue: 1 turn\(s\), 13% \(choice 1\)/,
 	'the text report prints the choice-rescue line');
+like($text, qr/choice rescue trend:/, 'the text report prints the trend');
 
 # --------------------------------------------------------------- the JSON shape
 my $decoded = decode_json(encode_json($report));
@@ -146,6 +153,8 @@ is($decoded->{'memory'}{'choice_rescue'}{'total'}, 1,
 	'--json carries the rescue total');
 is($decoded->{'memory'}{'choice_rescue'}{'by_reason'}{'choice'}, 1,
 	'and the rescue reason');
+is($decoded->{'memory'}{'choice_rescue'}{'trend'}[-1]{'rescues'}, 1,
+	'--json carries the trend');
 
 # --------------------------------------------------------------- --help
 my $help = '';

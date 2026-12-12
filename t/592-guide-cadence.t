@@ -287,6 +287,7 @@ like($tpl, qr/waived_but_staged/, 'and the no-confirmation-rule summary');
 like($tpl, qr/data-acc="sys-choice-rescue"/, 'the Sys panel has the choice rescue card');
 like($tpl, qr/choice_rescue/, 'the card reads the rescue report');
 like($tpl, qr/by_reason/, 'and its reasons');
+like($tpl, qr/cfg-rescue-trend/, 'the card draws the rescue trend');
 like(read_file("$root/perl/help/topics_configure.pl"), qr/Choice rescue card/,
 	'the Configure help topic names the choice rescue card');
 

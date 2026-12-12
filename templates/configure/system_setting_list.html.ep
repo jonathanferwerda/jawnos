@@ -252,6 +252,15 @@
 				<% my @reasons = map { $_ . ' ' . ($by->{$_} || 0) } sort keys %{$by}; %>
 				<% if (@reasons) { %> &middot; <%= join(', ', @reasons) %><% } %>
 				</p>
+				<% my $trend = ref $cr->{'trend'} eq 'ARRAY' ? $cr->{'trend'} : []; %>
+				<% if (scalar(@$trend) > 1) { %>
+					<div class="cfg-rescue-trend" style="display:flex;align-items:flex-end;gap:2px;height:40px;margin-top:4px" aria-label="<%= &subs::ui('Choice rescue rate over time') %>">
+					<% foreach my $p (@$trend) { %>
+						<span title="<%= $p->{'label'} || '' %>: <%= $p->{'rescues'} || 0 %>/<%= $p->{'turns'} || 0 %> (<%= $p->{'rate'} || 0 %>%)" style="display:inline-block;width:6px;height:<%= 4 + int((($p->{'rate'} || 0) * 0.36)) %>px;background:currentColor;opacity:0.65"></span>
+					<% } %>
+					</div>
+					<p class="cfg-note"><%= &subs::ui('Rescue rate over time, oldest to newest.') %></p>
+				<% } %>
 			<% } elsif ($ga->{'at'} && !$ga->{'ok'}) { %>
 				<p class="cfg-note"><%= &subs::ui('The last Guide audit failed. Run it again above.') %></p>
 			<% } elsif ($ga->{'at'}) { %>

@@ -16,6 +16,7 @@
 use strict;
 use warnings;
 use FindBin;
+use POSIX qw(strftime);
 require Mojo::JSON;
 
 # Short words that carry no topic. Mirrors the stop list in
@@ -63,6 +64,46 @@ sub _guide_audit_pct {
 	my ($part, $whole) = @_;
 	return 0 unless $whole;
 	return int($part / $whole * 100 + 0.5);
+}
+
+# The choice-rescue rate over the report window, one bucket per day (or week
+# for a monthly or yearly window), oldest first. A bucket is one bar in the Sys
+# card; the newest 31 are kept so a yearly report stays a readable sparkline.
+sub _guide_audit_rescue_trend {
+	my ($points, $window_start, $now, $days) = @_;
+	$points = [] unless ref $points eq 'ARRAY';
+	$days = 7 unless defined $days && $days =~ /^\d+$/ && $days > 0;
+	my $bucket_ms = $days <= 31 ? 86_400_000 : 7 * 86_400_000;
+	my $count = int((($now - $window_start) + $bucket_ms - 1) / $bucket_ms);
+	$count = 1 if $count < 1;
+	if ($count > 31) {
+		$window_start += ($count - 31) * $bucket_ms;
+		$count = 31;
+	}
+	my @buckets;
+	for my $i (0 .. $count - 1) {
+		my $start = $window_start + $i * $bucket_ms;
+		push @buckets, {
+			key     => strftime('%Y-%m-%d', gmtime($start / 1000)),
+			label   => strftime('%b %d', gmtime($start / 1000)),
+			turns   => 0,
+			rescues => 0,
+		};
+	}
+	foreach my $p (@$points) {
+		next unless ref $p eq 'HASH';
+		my $ts = $p->{'ts'};
+		next unless defined $ts && "$ts" =~ /^\d+$/;
+		my $i = int(($ts - $window_start) / $bucket_ms);
+		$i = $count - 1 if $i >= $count && $ts <= $now;
+		next if $i < 0 || $i >= $count;
+		$buckets[$i]{'turns'}++;
+		$buckets[$i]{'rescues'}++ if $p->{'rescue'};
+	}
+	foreach my $b (@buckets) {
+		$b->{'rate'} = _guide_audit_pct($b->{'rescues'}, $b->{'turns'});
+	}
+	return \@buckets;
 }
 
 # Nearest-rank percentile: ceil(p/100 * n), clamped to the list. A small,
@@ -167,6 +208,7 @@ sub guide_audit_report {
 	$memory_pronoun{$_} = 0 for qw(failed ignored unverified missing);
 	my (@memory_pronoun_items, @memory_recall_items);
 	my (%rescue, $rescue_total);
+	my @rescue_points;
 	my @items;
 
 	foreach my $row ( @{$rows} ) {
@@ -178,6 +220,7 @@ sub guide_audit_report {
 
 		my $reason = lc($row->{'rescue'} // '');
 		if (length $reason) { $rescue_total++; $rescue{$reason}++; }
+		push @rescue_points, { ts => 0 + $ts, rescue => (length $reason ? 1 : 0) };
 
 		my $surface = lc($row->{'surface'} // '');
 		$surface = 'other' unless length $surface && $known_surface{$surface};
@@ -460,6 +503,7 @@ sub guide_audit_report {
 				total => $rescue_total,
 				rate => _guide_audit_pct($rescue_total, $total),
 				by_reason => \%rescue,
+				trend => _guide_audit_rescue_trend(\@rescue_points, $window_start, $now, $days),
 			},
 		},
 		candidates => \@candidates,
@@ -579,6 +623,12 @@ sub guide_audit_print {
 	my @cr_reasons = map { "$_ $cr_by->{$_}" } sort keys %{ $cr_by };
 	printf "choice rescue: %d turn(s), %d%% (%s)\n",
 		$cr->{'total'} // 0, $cr->{'rate'} // 0, (@cr_reasons ? join(', ', @cr_reasons) : 'none');
+	my $cr_trend = $cr->{'trend'} || [];
+	if (@$cr_trend) {
+		my @shown = @$cr_trend;
+		splice(@shown, 0, @shown - 12) if @shown > 12;
+		print 'choice rescue trend: ', join(', ', map { ($_->{'label'} || '') . ' ' . ($_->{'rate'} || 0) . '%' } @shown), "\n";
+	}
 
 	print "\n== LEARNED SIGNAL\n";
 	if (@{ $r->{'candidates'} }) {
@@ -628,7 +678,7 @@ guide_audit.pl - the Guide's turn ledger, measured over the last N days (read-on
 Reads guide_turn and prints volume (surface, path, cache), speed (avg/p50/p95,
 by path, fast share), quality (verdict, outcome, action_ok), what people ask
 (topics, verbs, repeated questions), the misses, a memory/recall check (bare
-pronoun misses, explicit recall success, choice rescues), a semantic-pressure
+pronoun misses, explicit recall success, choice rescues and their trend), a semantic-pressure
 verdict, and the rule candidates the ledger is ready to teach. Writes nothing.
 USAGE
 		return 0;
