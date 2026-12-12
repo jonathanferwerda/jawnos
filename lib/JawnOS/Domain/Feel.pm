@@ -54,6 +54,11 @@ sub _feel_observation {
 		my $meta = eval { &subs::health_symptom_meta($symptom) };
 		$m{'symptom'} = $symptom if ref $meta eq 'HASH';
 	}
+	my $custom = _feel_word_field($p->{'custom'}, 80);
+	if (!length $custom && length $symptom && !$m{'symptom'}) {
+		$custom = _feel_word_field($p->{'symptom'}, 80);
+	}
+	$m{'custom'} = $custom if length $custom;
 	$m{'zone_raw'} = _feel_word_field($p->{'zone_raw'}, 80) if length _feel_word_field($p->{'zone_raw'}, 80);
 	$m{'part'} = _feel_slug_field($p->{'part'}, 40) if length _feel_slug_field($p->{'part'}, 40);
 	$m{'surface'} = _feel_word_field($p->{'surface'}, 60) if length _feel_word_field($p->{'surface'}, 60);

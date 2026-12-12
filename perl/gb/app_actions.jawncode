@@ -313,6 +313,7 @@
   (slots
     (care string "none, check (wants it checked) or urgent")
     (certainty string "stated, hedged or unknown")
+    (custom string "the person's own short words when the descriptor is not on the shelf")
     (evidence string "sign (seen or felt from outside), sensation (only felt), worry or unknown")
     (feeling string "the feeling, in a few words (required)" required "what you feel")
     (intensity string "how strong, 0 to 100")
@@ -331,7 +332,7 @@
     (zone string "the body zone id: head, neck, lower_back, knee_left and the rest; knuckles -> hand_left or hand_right")
     (zone_raw string "the body word the person used when it is not on the zone list; leave zone empty instead of asking")
   )
-  (does (app "health" "feel" (care $care) (certainty $certainty) (evidence $evidence) (feeling $feeling) (intensity $intensity) (kind $kind) (notes $notes) (onset $onset) (part $part) (pattern $pattern) (person $person) (polarity $polarity) (subtype $subtype) (symptom $symptom) (treatment $treatment) (treatment_response $treatment_response) (trend $trend) (zone $zone) (zone_raw $zone_raw)))
+  (does (app "health" "feel" (care $care) (certainty $certainty) (custom $custom) (evidence $evidence) (feeling $feeling) (intensity $intensity) (kind $kind) (notes $notes) (onset $onset) (part $part) (pattern $pattern) (person $person) (polarity $polarity) (subtype $subtype) (symptom $symptom) (treatment $treatment) (treatment_response $treatment_response) (trend $trend) (zone $zone) (zone_raw $zone_raw)))
 )
 (define-capability (box_office_requests)
   (words "read the pending requests waiting at the door")

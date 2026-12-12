@@ -148,6 +148,22 @@ my $unknown = Manager::_health_feel_clean({
 is($unknown->[0]{'zone_raw'}, 'tail', 'an unknown body word is preserved, not dropped');
 ok(!defined $unknown->[0]{'zone'}, 'and the zone stays empty');
 
+# A descriptor outside the closed shelf keeps the person's own words.
+my $bespoke = Manager::_health_feel_clean({
+	observations => [ { feeling => 'zapping', kind => 'pain', zone => 'head', symptom => 'zapping' } ],
+});
+is($bespoke->[0]{'custom'}, 'zapping', 'an unknown descriptor is kept as custom words');
+ok(!defined $bespoke->[0]{'symptom'}, 'and is not forced into a closed symptom id');
+is($bespoke->[0]{'kind'}, 'pain', 'the broad kind still carries the glow');
+
+{
+	local *subs::setting_grabber = sub {
+		return encode_json([ { zone => 'head', kind => 'pain', custom => 'electric zaps', ts => 1_764_000_000_000 } ]);
+	};
+	my $stored = Manager::_health_experiences();
+	is($stored->[0]{'custom'}, 'electric zaps', 'the stored experience keeps the custom words');
+}
+
 # ---------------------------------------------------------------- the write
 my @wrote;
 {
@@ -163,6 +179,15 @@ my @wrote;
 	is($data->{'symptom'}, 'eczema', 'the row keeps the descriptor');
 	is($data->{'evidence'}, 'sign', 'and the evidence');
 	is($data->{'treatment'}, 'anzupgo cream', 'and the treatment');
+
+	@wrote = ();
+	my $custom = subs::health_feel_write(undef, {
+		feeling => 'zapping', subtype => 'physical', kind => 'pain',
+		custom => 'electric zaps', zone => 'head', person => 'jon_ferwerda', source => 'self',
+	});
+	ok($custom->{'ok'}, 'the writer accepts custom words');
+	my $cdata = eval { decode_json($wrote[0]{'data'}) } || {};
+	is($cdata->{'custom'}, 'electric zaps', 'the row keeps the custom words');
 }
 
 # ---------------------------------------------------------------- the Guide
@@ -225,6 +250,12 @@ my ($recur_q) = grep { ($_->{'kind'} // '') eq 'recur' } @{$questions};
 ok($recur_q, 'one asks about the recurrence');
 like($recur_q->{'question'}, qr/popping/i, 'naming the repeated descriptor');
 is($recur_q->{'say'}{'back'}, 'my ear left is back: popping or clicking', 'with a phrase the writer understands');
+
+my $custom_q = Manager::_health_checkin_questions({}, [
+	{ uuid => 'e9', kind => 'pain', zone => 'head', custom => 'electric zaps', severity => 0.5, ts => 1 },
+]);
+like($custom_q->[0]{'question'}, qr/electric zaps/i, 'a custom descriptor is asked about in its own words');
+is($custom_q->[0]{'say'}{'gone'}, 'my head is gone: electric zaps', 'and answered in its own words');
 
 # One answer refreshes the record instead of adding a second glow.
 {

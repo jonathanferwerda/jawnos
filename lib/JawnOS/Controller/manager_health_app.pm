@@ -825,6 +825,12 @@ sub action_92315 {
 		$part = '' unless (!ref $part && $part =~ /^[A-Za-z0-9_]{1,40}$/);
 		my %extra;
 		$extra{'symptom'} = $symptom if $symptom;
+		# A descriptor outside the shelf keeps the person's own short words; it
+		# is text beside the closed symptom id, never a replacement for it.
+		my $custom = _health_text($e->{'custom'} // '', 80);
+		$custom =~ s/[\x00-\x1f\x7f]+/ /g;
+		$custom =~ s/^\s+|\s+$//g;
+		$extra{'custom'} = $custom if length $custom;
 		foreach my $field (qw(pattern onset trend evidence certainty care treatment_response)) {
 			my $value = lc(_health_text($e->{$field} // '', 30));
 			next unless length $value;
@@ -848,9 +854,10 @@ sub action_92315 {
 			$appt_uuid = $was if $was =~ /^[A-Za-z0-9_-]{1,90}$/;
 		}
 		if (!length $appt_uuid && length $start_uuid && $start_uuid eq $uuid) {
-			my $label = $symptom && subs::health_symptom_meta($symptom)
-				? subs::health_symptom_meta($symptom)->{'label'}
-				: &subs::format_name($kind);
+			my $label = length $custom ? $custom
+				: ($symptom && subs::health_symptom_meta($symptom)
+					? subs::health_symptom_meta($symptom)->{'label'}
+					: &subs::format_name($kind));
 			my $place = $part ? &subs::format_name($part) . ' - ' . &subs::format_name($zone)
 				: &subs::format_name($zone);
 			my @bits = ($label . ' - ' . $place);
@@ -1323,6 +1330,7 @@ sub action_92331 {
 			polarity => $c->param('polarity'), source => $c->param('source'),
 			notes => (length $context ? $notes : $c->param('notes')), kind => $c->param('kind'),
 			zone => $c->param('zone'), symptom => $c->param('symptom'),
+			custom => $c->param('custom'),
 			zone_raw => $c->param('zone_raw'), part => $c->param('part'),
 			surface => $c->param('surface'), extent => $c->param('extent'),
 			severity_word => $c->param('severity_word'), pattern => $c->param('pattern'),
@@ -2024,8 +2032,11 @@ sub _health_checkin_questions {
 	for my $e ( reverse @{$list} ) {
 		next unless ref $e eq 'HASH';
 		my $symptom = $e->{'symptom'} // '';
+		my $custom = $e->{'custom'} // '';
+		$custom = '' if ref $custom;
 		my $meta = $symptom ? (subs::health_symptom_meta($symptom) || {}) : {};
-		my $label = $meta->{'label'} || &subs::format_name($e->{'kind'} // '');
+		my $label = length $custom ? $custom
+			: ($meta->{'label'} || &subs::format_name($e->{'kind'} // ''));
 		my $place = &subs::format_name($e->{'part'} || $e->{'zone'} || '');
 		next unless length $label && length $place;
 		$by_slot{ join('|', $e->{'zone'} // '', $e->{'kind'} // '') } = 1 if length($e->{'kind'} // '');
@@ -2101,7 +2112,7 @@ sub _health_checkin_answer {
 	# nothing, so the conversation can move on without inventing a record.
 	return { ok => 1, answer => $answer, id => $id, experiences => $list }
 		if $answer eq 'not_now';
-	my ($zone, $kind, $symptom, $part, $feeling, $severity) = ('', '', '', '', '', 0.6);
+	my ($zone, $kind, $symptom, $part, $feeling, $severity, $custom) = ('', '', '', '', '', 0.6, '');
 	my $changed = 0;
 	if ($id =~ /^exp:([A-Za-z0-9_-]{1,80})$/) {
 		my $uuid = $1;
@@ -2111,6 +2122,8 @@ sub _health_checkin_answer {
 			$zone = $e->{'zone'} // '';
 			$kind = $e->{'kind'} // '';
 			$symptom = $e->{'symptom'} // '';
+			$custom = $e->{'custom'} // '';
+			$custom = '' if ref $custom;
 			$part = $e->{'part'} // '';
 			$feeling = $e->{'feeling'} // '';
 			$severity = $e->{'severity'} || 0.6;
@@ -2157,7 +2170,8 @@ sub _health_checkin_answer {
 	&subs::setting_setter({ app => 'health', setting => 'appointment_sessions', value => encode_json($sessions) });
 
 	my $meta = $symptom ? (subs::health_symptom_meta($symptom) || {}) : {};
-	my $label = $meta->{'label'} || &subs::format_name($kind || 'feeling');
+	my $label = length $custom ? $custom
+		: ($meta->{'label'} || &subs::format_name($kind || 'feeling'));
 	my $place = &subs::format_name($part || $zone);
 	my $trend = $answer eq 'gone' ? 'cleared' : ($answer eq 'better' ? 'better' : ($answer eq 'back' ? 'worse' : 'same'));
 	my $feel = $answer eq 'gone' ? 'better' : ($answer eq 'better' ? 'improving' : ($answer eq 'back' ? 'worse' : 'still_there'));
@@ -2367,10 +2381,18 @@ sub _health_feel_clean {
 		severe => 90, awful => 90, 'pretty bad' => 78, 'a little' => 25);
 	foreach my $row ( @{$list} ) {
 		next unless ref $row eq 'HASH';
-		my $symptom = lc(_health_text($row->{'symptom'} // '', 40));
-		$symptom =~ s/[^a-z0-9_]+/_/g;
-		$symptom = '' unless subs::health_symptom_meta($symptom);
-		my $feeling = lc(_health_text($row->{'feeling'} // $row->{'kind'} // $symptom // '', 80));
+		my $symptom_in = lc(_health_text($row->{'symptom'} // '', 40));
+		$symptom_in =~ s/[^a-z0-9_]+/_/g;
+		my $symptom = subs::health_symptom_meta($symptom_in) ? $symptom_in : '';
+		# A descriptor the closed shelf does not know is kept as the person's own
+		# short words, not dropped. The broad kind still carries the glow.
+		my $custom = _health_text($row->{'custom'} // '', 80);
+		$custom =~ s/[\x00-\x1f\x7f]+/ /g;
+		$custom =~ s/^\s+|\s+$//g;
+		$custom = _health_text($row->{'symptom'} // '', 80) if !length $custom && length $symptom_in && !$symptom;
+		$custom =~ s/[\x00-\x1f\x7f]+/ /g;
+		$custom =~ s/^\s+|\s+$//g;
+		my $feeling = lc(_health_text($row->{'feeling'} // $row->{'kind'} // $symptom // $custom // '', 80));
 		$feeling =~ s/[^a-z0-9]+/_/g;
 		$feeling =~ s/^_+|_+$//g;
 		$feeling = substr($feeling, 0, 60);
@@ -2426,6 +2448,7 @@ sub _health_feel_clean {
 			($kind ? (kind => $kind) : ()),
 			($zone ? (zone => $zone) : ()),
 			($symptom ? (symptom => $symptom) : ()),
+			($custom ? (custom => $custom) : ()),
 			($part ? (part => $part) : ()),
 			intensity => defined $intensity ? $intensity : 60,
 			polarity => _health_clamp_number($row->{'polarity'}, 0, 100, 50),
@@ -2472,6 +2495,7 @@ sub _health_feel_parse {
 		. '"subtype":"physical|emotional|psychological","intensity":0-100,"polarity":0-100,'
 		. '"kind":"' . $kinds . ' or empty",'
 		. '"symptom":"one of ' . $symptoms . ' or empty",'
+		. '"custom":"the person\'s own short words when the descriptor is not on that list, or empty",'
 		. '"zone":"' . $zones . ' or empty","zone_raw":"the body word the person used when it is not on the zone list",'
 		. '"part":"a close-up part id such as tongue, knuckle, wrist, palm, nostril, eyelid, or empty",'
 		. '"surface":"dorsal|palmar|front|back|side or empty","extent":"dot|patch|area|whole|little|many or empty",'
@@ -2495,6 +2519,7 @@ sub _health_feel_parse {
 		. 'Do not diagnose and do not name a condition as a fact; record the descriptor the words support. '
 		. 'intensity is how strong; polarity is how pleasant (0 unpleasant, 100 pleasant). '
 		. 'Never invent a body part, symptom or severity the words do not support. '
+		. 'If the descriptor is not on the symptom list, put the person\'s own short words in custom and leave symptom empty. '
 		. 'If a body word is not on the zone list, put it in zone_raw and leave zone empty rather than asking where. '
 		. 'Only ask when the words name no body part at all and the symptom cannot name one; never ask for something already said. '
 		. 'Ask at most one question, and still return every observation that is already clear. '

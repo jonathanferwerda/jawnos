@@ -3285,7 +3285,7 @@ sub _voice_brain_turn {
 			subtype => $p->{'subtype'}, intensity => $p->{'intensity'},
 			polarity => $p->{'polarity'}, notes => $p->{'notes'},
 			kind => $p->{'kind'}, zone => $p->{'zone'}, source => 'voice',
-			symptom => $p->{'symptom'}, zone_raw => $p->{'zone_raw'},
+			symptom => $p->{'symptom'}, custom => $p->{'custom'}, zone_raw => $p->{'zone_raw'},
 			part => $p->{'part'}, pattern => $p->{'pattern'}, onset => $p->{'onset'},
 			trend => $p->{'trend'}, evidence => $p->{'evidence'},
 			certainty => $p->{'certainty'}, care => $p->{'care'},

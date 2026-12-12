@@ -138,6 +138,10 @@ function healthNewState() {
 		healthSymptomPattern: '',
 		healthSymptomOnset: 'now',
 		healthSymptomCare: '',
+		// A descriptor outside the closed shelf: the person's own words and the
+		// broad family it should glow as.
+		healthSymptomCustom: '',
+		healthSymptomCustomKind: 'pain',
 		healthSymptomOpen: false,
 		// The "how are you feeling" conversation: its turns live with the window,
 		// so a re-render keeps them and a second Health window keeps its own.
@@ -2154,7 +2158,7 @@ function healthEvidenceLabel(value) {
 
 function healthRow(e, index) {
 	var k = healthKind[e.kind] || { label: e.kind, color: '#888' };
-	var label = e.symptom ? healthSymptomLabel(e.symptom) : healthT(k.label);
+	var label = e.custom ? healthEsc(e.custom) : (e.symptom ? healthSymptomLabel(e.symptom) : healthT(k.label));
 	var how = healthEvidenceLabel(e.evidence);
 	return '<div class="health_row"><span class="health_dot" style="background-color:' + k.color + '"></span>'
 		+ '<span>' + label + '</span>'
@@ -2231,6 +2235,8 @@ function healthSymptomOpen(win, zone, part, label) {
 	st.healthSymptomPattern = '';
 	st.healthSymptomOnset = 'now';
 	st.healthSymptomCare = '';
+	st.healthSymptomCustom = '';
+	st.healthSymptomCustomKind = healthKind[st.healthDraftKind] ? st.healthDraftKind : 'pain';
 	st.healthSymptomOpen = true;
 	healthSymptomRender(w);
 	var box = healthSelect(w, '#health_symptom_picker');
@@ -2269,10 +2275,24 @@ function healthSymptomRender(win) {
 		}
 		html += '</div>';
 	} else {
-		// A zone with no map is never a dead end: the old draft kind still writes.
-		html += '<div class="health_note">' + healthT('No list for this part. Record') + ' '
-			+ healthT(healthKind[st.healthDraftKind] ? healthKind[st.healthDraftKind].label : 'Pain') + '.</div>';
+		// A zone with no map is never a dead end: the custom row below still writes.
+		html += '<div class="health_note">' + healthT('No list for this part. Use something else below.') + '</div>';
 	}
+	html += '<div class="health_symptom_custom">'
+		+ '<label class="health_symptom_label" for="health_symptom_custom">' + jawnosT('Something else') + '</label>'
+		+ '<div class="health_symptom_custom_row">'
+		+ '<input id="health_symptom_custom" class="health_symptom_custom_input" type="text" maxlength="80" '
+		+ 'placeholder="' + jawnosT('in your own words') + '" value="' + healthEsc(st.healthSymptomCustom || '') + '">'
+		+ '<select id="health_symptom_custom_kind" class="health_symptom_custom_kind" aria-label="' + jawnosT('Kind') + '">';
+	for (var k = 0; k < healthKindOrder.length; k++) {
+		var kk = healthKindOrder[k];
+		if (!healthKind[kk]) { continue; }
+		html += '<option value="' + kk + '"' + (kk === st.healthSymptomCustomKind ? ' selected' : '') + '>'
+			+ healthT(healthKind[kk].label) + '</option>';
+	}
+	html += '</select>'
+		+ '<button type="button" class="health_action" data-symptom-add="1">' + jawnosT('Add') + '</button>'
+		+ '</div></div>';
 	html += '<div class="health_symptom_more">';
 	html += '<div class="health_symptom_label">' + jawnosT('How do you know?') + '</div>';
 	html += healthSymptomChip(jawnosT('I can see it'), 'data-symptom-evidence', 'sign', st.healthSymptomEvidence === 'sign');
@@ -2295,28 +2315,48 @@ function healthSymptomRender(win) {
 	box.html(html).removeAttr('hidden');
 }
 
-function healthSymptomRecord(win, symptom, kind) {
+// Push one chosen descriptor with the qualifiers the person already set. The
+// custom row uses the same path, so a descriptor outside the shelf keeps its
+// words and still glows as the family the person picked.
+function healthSymptomPush(win, symptom, kind, custom) {
 	var w = healthWind(win);
 	var st = healthState(w) || healthScratchState();
 	var zone = st.healthSymptomZone || '';
 	var part = st.healthSymptomPart || '';
-	if (!zone || !healthKind[kind] || !symptom) { return; }
+	if (!zone || !healthKind[kind] || (!symptom && !custom)) { return; }
 	var uuid = 'e' + Date.now() + Math.floor(Math.random() * 1000000);
-	var entry = {
-		uuid: uuid, zone: zone, kind: kind, symptom: symptom,
-		severity: 0.6, ts: Date.now(),
-		evidence: st.healthSymptomEvidence || 'unknown'
-	};
+	var entry = { uuid: uuid, zone: zone, kind: kind, severity: 0.6, ts: Date.now() };
+	if (symptom) { entry.symptom = symptom; }
+	if (custom) { entry.custom = custom; }
 	if (part) { entry.part = part; }
+	entry.evidence = st.healthSymptomEvidence || 'unknown';
 	if (st.healthSymptomPattern) { entry.pattern = st.healthSymptomPattern; }
 	if (st.healthSymptomOnset) { entry.onset = st.healthSymptomOnset; }
 	if (st.healthSymptomCare) { entry.care = st.healthSymptomCare; }
 	healthExperiences.push(entry);
 	st.healthSymptomOpen = false;
+	st.healthSymptomCustom = '';
 	healthSymptomRender(w);
 	healthDrawFigure(w);
 	healthRenderNow(w);
 	healthSave({ start_uuid: uuid }, w);
+}
+
+function healthSymptomRecord(win, symptom, kind) {
+	healthSymptomPush(win, symptom, kind, '');
+}
+
+function healthSymptomRecordCustom(win) {
+	var w = healthWind(win);
+	var st = healthState(w) || healthScratchState();
+	var input = healthSelect(w, '#health_symptom_custom');
+	var pick = healthSelect(w, '#health_symptom_custom_kind');
+	var words = (input.length ? input.val() : st.healthSymptomCustom) || '';
+	words = String(words).replace(/^\s+|\s+$/g, '').slice(0, 80);
+	if (!words) { if (input.length) { input.focus(); } return; }
+	st.healthSymptomCustom = words;
+	st.healthSymptomCustomKind = (pick.length ? pick.val() : st.healthSymptomCustomKind) || 'pain';
+	healthSymptomPush(w, '', st.healthSymptomCustomKind, words);
 }
 
 // ---- the check-in conversation --------------------------------------------
@@ -2397,7 +2437,7 @@ function healthRenderHistory(win) {
 		var when = '';
 		try { when = new Date(parseInt(e.ts, 10)).toLocaleString(); } catch (err) {}
 		html += '<div class="health_row"><span class="health_dot" style="background-color:' + k.color + '"></span>'
-			+ '<span>' + (e.symptom ? healthSymptomLabel(e.symptom) : healthT(k.label)) + '</span>'
+			+ '<span>' + (e.custom ? healthEsc(e.custom) : (e.symptom ? healthSymptomLabel(e.symptom) : healthT(k.label))) + '</span>'
 			+ '<span class="health_time">' + healthExperienceWhere(e) + '</span>'
 			+ '<span class="health_time">' + when + '</span></div>';
 	});
@@ -2958,10 +2998,12 @@ $(document).on('mouseout', '#health .health_hit', function() {
 
 $(document).on('click', '#health .health_hit', function() {
 	var win = healthWindowFor(this);
-	if (healthSelect(win, '#health_designate').is(':hidden')) { return; }
+	var st = healthState(win) || healthScratchState();
+	// A part records from Designate and from Now. The other pills keep the tap
+	// for reading and the double-click for the close-up.
+	if (st.healthPill !== 'designate' && st.healthPill !== 'now') { return; }
 	// A picked appointment owns the next body tap; health_search.js places it.
 	if (typeof healthSearchPick !== 'undefined' && healthSearchPick) { return; }
-	var st = healthState(win) || healthScratchState();
 	var zone = $(this).attr('data-zone');
 	var part = $(this).attr('data-subzone') || '';
 	var label = $(this).attr('data-label') || '';
@@ -2987,6 +3029,29 @@ $(document).on('click', '#health .health_hit', function() {
 $(document).on('click', '#health_symptom_picker [data-symptom]', function() {
 	var win = healthWindowFor(this);
 	healthSymptomRecord(win, $(this).attr('data-symptom') || '', $(this).attr('data-symptom-kind') || '');
+});
+
+$(document).on('input', '#health_symptom_custom', function() {
+	var win = healthWindowFor(this);
+	var st = healthState(win) || healthScratchState();
+	st.healthSymptomCustom = $(this).val() || '';
+});
+
+$(document).on('change', '#health_symptom_custom_kind', function() {
+	var win = healthWindowFor(this);
+	var st = healthState(win) || healthScratchState();
+	st.healthSymptomCustomKind = $(this).val() || 'pain';
+});
+
+$(document).on('click', '#health_symptom_picker [data-symptom-add]', function() {
+	healthSymptomRecordCustom(healthWindowFor(this));
+});
+
+$(document).on('keydown', '#health_symptom_custom', function(e) {
+	if (e.key === 'Enter' || e.keyCode === 13) {
+		e.preventDefault();
+		healthSymptomRecordCustom(healthWindowFor(this));
+	}
 });
 
 $(document).on('click', '#health_symptom_picker [data-symptom-close]', function() {

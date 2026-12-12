@@ -304,6 +304,7 @@ push @gb::app_actions_fallback, (
 			notes => 'the person\'s own words',
 			kind => 'the body kind: pain, headache, sore_throat, cold, flu, fever, swelling, numbness, stiffness, fatigue, anxiety, low_mood, joy, itch, rash, lesion, weakness, sensory, sick, breath or heart',
 			symptom => 'the qualified descriptor: itch, rash, eczema, mole, lump, stinging, burning, popping, ringing, blocked, taste_loss, smell_loss, breathless, palpitations and the rest',
+			custom => 'the person\'s own short words when the descriptor is not on the shelf',
 			zone => 'the body zone id: head, neck, lower_back, knee_left and the rest; knuckles -> hand_left or hand_right',
 			zone_raw => 'the body word the person used when it is not on the zone list; leave zone empty instead of asking',
 			part => 'a close-up part id such as tongue, knuckle, wrist, palm, nostril or eyelid',

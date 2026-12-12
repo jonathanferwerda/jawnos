@@ -256,6 +256,7 @@ our @app_actions_generated = (
 		params => {
 			'care' => 'none, check (wants it checked) or urgent',
 			'certainty' => 'stated, hedged or unknown',
+			'custom' => 'the person\'s own short words when the descriptor is not on the shelf',
 			'evidence' => 'sign (seen or felt from outside), sensation (only felt), worry or unknown',
 			'feeling' => 'the feeling, in a few words (required)',
 			'intensity' => 'how strong, 0 to 100',
