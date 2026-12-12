@@ -237,7 +237,11 @@ Guide's small per-device index keeps the hub.
    every 10–15 min on the slow loop) diff `origin/working`, re-chunk changed
    files, upsert changed chunks, delete removed. `semantic_build` already
    reuses a vector by `id` + `text_hash` (`Semantic.pm:491`); the work is the
-   delta, not the tree.
+   delta, not the tree. **Built 2026-12-12:** `code_index_due` compares
+   `indexed_commit` to `git rev-parse HEAD` (a model mismatch never starts a
+   full re-embed) and `code_index_tick` builds under a non-blocking
+   `run/code_index.lock` on the same slow loop as the Guide's
+   `semantic_index_tick`.
 6. **Query and tool:** `{"action":"semantic","query":…}` returns
    `path:start-end  symbol  kind  score` plus the first line, top 6–8; the
    agent then `read`s that range. Best result is hybrid: `locate`/lexical/
@@ -293,8 +297,9 @@ fixed the consumer, not the corpus:
   ~80 lines, so a doc comment 60 lines away still counts but a 3-line wrapper
   cannot borrow it. A stored vector is reused only for the same `meta.model`, so
   a model swap re-embeds rather than leaving rows the query silently drops. The
-  prompt block reads 3,000 chars and keeps the last ~300 when a range is still
-  trimmed.
+  prompt block reads up to 10,000 chars (so a matched function arrives whole;
+  the token cost is per vague first ask) and keeps the last ~300 when a range is
+  still trimmed.
 
 Still open: a windowed split for functions longer than one chunk (they are
 currently truncated at 1,600 chars); a fresh A/B with the new settings; and
@@ -310,8 +315,9 @@ model is still a follow-up). Phase 6 stays `[ ]`.
 - **Scope:** include `t/`? (the agent reads tests often) — likely yes.
 - **Chunk bodies:** signature + doc comment only, or the body capped? The body
   improves recall but costs vectors.
-- **Where it runs:** the slow loop or after each landed wave; `indexed_commit`
-  makes a lag visible.
+- **Where it runs (settled 2026-12-12):** the slow loop
+  (`code_index_tick`, next to `semantic_index_tick`); `indexed_commit` makes a
+  lag visible. A model mismatch is left to an explicit build, never the loop.
 - **Storage:** SQLite `BLOB` now; a vector extension or ANN only if it grows.
 
 **Risks.**
@@ -489,3 +495,15 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   they fall out of the top 10. The prompt block reads 3,000 chars — the menu
   range is 2,944, so 2,600 still trimmed its tail — and renders the pin-row
   label whole. Phase 6 stays `[ ]`.
+
+- 2026-12-12 — Phase 6 incremental refresh (worktree
+  `agent/code-index-refresh`). The prompt block now reads up to 10,000 chars, so
+  a matched function arrives whole (the menu builder's 2,944 no longer trims);
+  the tradeoff is token cost, paid once per vague first ask rather than per
+  turn. On the slow loop, `code_index_due` fires when `indexed_commit` lags
+  `git rev-parse HEAD` (a model mismatch never starts a full re-embed) and
+  `code_index_tick` builds under a non-blocking `run/code_index.lock`, so a
+  landed wave refreshes the index without a hand build and a running full build
+  is left alone. The Guide index now also rebuilds on the next tick when its
+  help catalogue hash is stale (a help-topic change), behind the 5-minute
+  failure backoff. Phase 6 stays `[ ]`.

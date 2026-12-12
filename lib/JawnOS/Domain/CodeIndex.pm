@@ -290,6 +290,7 @@ sub code_index_chunks {
 	return \@chunks;
 }
 
+
 sub _code_index_git_head {
 	my ($repo) = @_;
 	return '' unless defined $repo && length $repo;
@@ -418,6 +419,47 @@ sub code_index_build {
 	return { ok => 1, path => $path, model => $model, count => $n,
 		embedded => scalar @need, dim => $dim, seconds => time - $started,
 		indexed_commit => $commit };
+}
+
+# True when the index lags the tree and a slow-loop build is worth starting. A
+# model mismatch does not count: that would throw away every vector, and a full
+# re-embed belongs to a person's explicit build, not a background tick. The
+# build records the head it indexed, so a landed wave shows as a lag.
+sub code_index_due {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $repo = (defined $opts->{'repo'} && length $opts->{'repo'}) ? $opts->{'repo'} : &coding_repo();
+	my $report = &code_index_report($opts);
+	return 0 unless ref $report eq 'HASH' && $report->{'ok'};
+	return 0 if (($report->{'model'} // '') ne &code_index_model());
+	my $head = &_code_index_git_head($repo);
+	return (($report->{'indexed_commit'} // '') ne $head) ? 1 : 0;
+}
+
+# The slow-loop tick: build when a landed commit moved the head. The lock is
+# non-blocking so a build already running — a previous tick, or the
+# orchestrator's full build — is left alone; the build is incremental, so a
+# failed attempt is cheap to retry. Never dies.
+sub code_index_tick {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $repo = (defined $opts->{'repo'} && length $opts->{'repo'}) ? $opts->{'repo'} : &coding_repo();
+	return 0 unless &code_index_due({ %$opts, repo => $repo });
+	my $path = (defined $opts->{'path'} && length $opts->{'path'}) ? $opts->{'path'} : &code_index_path();
+	require File::Basename;
+	my $lock_path = File::Basename::dirname($path) . '/code_index.lock';
+	require Fcntl;
+	my $lock;
+	unless (open($lock, '>>', $lock_path)) { return 0; }
+	unless (flock($lock, Fcntl::LOCK_EX() | Fcntl::LOCK_NB())) {
+		close($lock);
+		return 0;
+	}
+	my $built = eval { &code_index_build({ repo => $repo, model => &code_index_model() }) };
+	my $ok = (ref $built eq 'HASH' && $built->{'ok'}) ? 1 : 0;
+	eval { flock($lock, Fcntl::LOCK_UN()) };
+	close($lock);
+	return $ok;
 }
 
 # The task prose minus its meta instructions: sentence by sentence, drop the
@@ -551,10 +593,12 @@ sub code_index_context {
 	return '' unless ref $found eq 'HASH' && $found->{'ok'};
 	my $rows = $found->{'matches'};
 	return '' unless ref $rows eq 'ARRAY' && @$rows;
-	my $max_chars = int($opts->{'max_chars'} // 3000);
-	# The menu builder's source range is ~2,944 chars, so 2,600 still trimmed its
-	# tail. 3,000 includes the whole function. A range longer than this keeps its
-	# head and a ~300-char tail so the end of the function is visible.
+	my $max_chars = int($opts->{'max_chars'} // 10000);
+	# The block can carry the whole function now: 10,000 chars holds a large
+	# builder (the companion menu's range is ~2,944) with no trim, so the token
+	# cost is paid per vague first ask, not per turn. A range longer than this
+	# keeps its head and a ~300-char tail so the end of the function is visible;
+	# the embedding cap ($CODE_INDEX_MAX_CHARS) is unrelated and stays at 1,600.
 	my @out;
 	foreach my $row ( @$rows ) {
 		my $path = $row->{'path'} // '';

@@ -148,6 +148,10 @@ sub semantic_index_due {
 	# A failed run leaves `at` where it was; the attempt marker keeps the tick
 	# from retrying a broken build every minute.
 	return 0 if $attempt && !$report->{'ok'} && ($now - $attempt) < 5 * 60 * 1000;
+	# A help-topic change (or a new learned turn) marks the catalogue hash stale;
+	# rebuild on the next tick rather than waiting out the cadence. The backoff
+	# above still keeps a failing build from hammering the model.
+	return 1 if eval { &subs::semantic_index_stale({ learned => 1 }) };
 	return 1 unless $at;
 	return $now >= $at + $interval ? 1 : 0;
 }

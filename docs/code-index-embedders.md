@@ -29,9 +29,12 @@ model, builds an index, and scores a gold set.
   regional comments from the preceding ~80 lines, so a short wrapper cannot
   rank on borrowed words. Capped at **80 words**.
 - **Embedding cap:** 1,600 chars (`$CODE_INDEX_MAX_CHARS`), below the embedder's
-  **512-token** window. The prompt block reads up to **3,000 chars** of the
-  matched range (a longer range keeps a ~300-char tail); 3,000 renders the
-  companion menu whole, with no trim marker.
+  **512-token** window. The prompt block reads up to **10,000 chars** of the
+  matched range (a longer range keeps a ~300-char tail), so a matched function
+  arrives whole; the companion menu's ~2,944-char range has no trim marker. The
+  tradeoff is token cost: a default 10,000 reads every matched function in full,
+  paid once per vague first ask (`coding_semantic_prompt`), not per turn. The
+  embedding cap is unrelated and stays 1,600.
 - **Query:** hybrid — 0.75 × cosine + 0.25 × lexical over the chunk's words,
   path and symbol — then at most four chunks per path.
 - **Gold set:** short natural-language phrases **and** long imperative task

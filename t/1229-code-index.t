@@ -24,7 +24,7 @@ my @subs = qw(
 	code_index_text_hash _code_index_words _code_index_query_terms _code_index_literal_words
 	_code_index_chunk_words _code_index_query_text _code_index_lexical_score code_index_chunk_file
 	code_index_chunks code_index_build code_index_query code_index_context code_index_report
-	_code_index_git_head _code_index_db _code_index_cosine
+	_code_index_git_head _code_index_db _code_index_cosine code_index_due code_index_tick
 );
 is_deeply(
 	[ grep { !subs::provides($_) } @subs ],
@@ -151,12 +151,12 @@ like(read_file("$root/scripts/code_index.pl"), qr/'build'/, 'the CLI can build t
 	is(subs::code_index_context('where is thing', { repo => $tmp }), '', 'off means no block');
 }
 
-# A range the size of the menu builder (~2,950 chars) fits whole; a longer one
-# keeps its head and a tail after the marker.
+# The default block carries the whole function (10,000 chars). A range longer
+# than that keeps its head and a tail; an explicit max_chars cuts a smaller one.
 {
 	my $tmp = tempdir(CLEANUP => 1);
 	make_path("$tmp/lib");
-	my $body = join '', map { sprintf("line %03d %s\n", $_, 'y' x 40) } 1 .. 100;
+	my $body = join '', map { sprintf("line %03d %s\n", $_, 'y' x 40) } 1 .. 220;
 	write_file("$tmp/lib/Long.pm", $body);
 	local *subs::code_index_prompt_enabled = sub { 1 };
 	local *subs::code_index_query = sub {
@@ -165,15 +165,18 @@ like(read_file("$root/scripts/code_index.pl"), qr/'build'/, 'the CLI can build t
 		] };
 	};
 	my $whole = subs::code_index_context('big thing', { repo => $tmp, limit => 1 });
-	unlike($whole, qr/\[trimmed\]/, 'a range under 3,000 chars is whole');
+	unlike($whole, qr/\[trimmed\]/, 'a short range is whole');
 	local *subs::code_index_query = sub {
 		return { ok => 1, model => 'granite', matches => [
-			{ path => 'lib/Long.pm', start => 1, end => 100, name => 'big', kind => 'sub', score => 0.9 },
+			{ path => 'lib/Long.pm', start => 1, end => 180, name => 'big', kind => 'sub', score => 0.9 },
 		] };
 	};
-	my $cut = subs::code_index_context('big thing', { repo => $tmp, limit => 1 });
-	like($cut, qr/\[trimmed\]/, 'a range over 3,000 chars is trimmed');
-	like($cut, qr/line 100/, 'and keeps the last line');
+	my $big = subs::code_index_context('big thing', { repo => $tmp, limit => 1 });
+	unlike($big, qr/\[trimmed\]/, 'a ~9,000-char range is not trimmed by default');
+	like($big, qr/line 180/, 'and the whole function is there');
+	my $cut = subs::code_index_context('big thing', { repo => $tmp, limit => 1, max_chars => 2000 });
+	like($cut, qr/\[trimmed\]/, 'an explicit max_chars cuts a longer range');
+	like($cut, qr/line 180/, 'and keeps the last line');
 }
 
 # --- build + query ranking with a stubbed embedder --------------------------
