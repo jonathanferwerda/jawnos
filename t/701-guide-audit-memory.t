@@ -78,7 +78,7 @@ my @rows = (
 	},
 );
 
-my $report = guide_audit_report(\@rows, $now, days => 7, limit => 10);
+my $report = guide_audit_report(\@rows, $now, days => 7, limit => 10, zone => 'America/New_York');
 my $memory = $report->{'memory'};
 ok($memory, 'the report carries a memory block');
 
@@ -123,6 +123,8 @@ is(scalar @$trend, 7, 'with one bucket for each day in the window');
 is($trend->[-1]{'turns'}, 8, 'the newest bucket counts the turns');
 is($trend->[-1]{'rescues'}, 1, 'and the rescue');
 is($trend->[-1]{'rate'}, 13, 'with its rate');
+is($trend->[0]{'label'}, 'May 10', 'the oldest label is on the house clock');
+is($trend->[-1]{'label'}, 'May 16', 'and so is the newest');
 
 # --------------------------------------------------------------- the text report
 my $text = '';

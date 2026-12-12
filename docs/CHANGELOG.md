@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5454 - Guide audit: label the rescue trend on the house clock
 - v0.1.5453 - t/97: explain the stale-base route-count red
 - v0.1.5452 - Configure: trend the Guide choice-rescue rate
 - v0.1.5451 - Clothesline: keep a failed review's message under the button

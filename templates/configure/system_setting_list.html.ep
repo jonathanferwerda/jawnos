@@ -238,7 +238,7 @@
 	<details class="cfg-acc" data-acc="sys-choice-rescue">
 		<summary><%= &subs::ui('Choice rescue') %></summary>
 		<div class="cfg-card">
-			<%== &subs::help_note([ &subs::ui('When a name matches more than one thing, the Guide asks which one. This counts the follow-ups the model answered in prose, where the server replayed the action it was holding instead of losing the turn.'), &subs::ui('It reads the Guide audit report above, so running that audit refreshes this card.') ], topic => 'configure') %>
+			<%== &subs::help_note([ &subs::ui('When a name matches more than one thing, the Guide asks which one. This counts the follow-ups the model answered in prose, where the server replayed the action it was holding instead of losing the turn.'), &subs::ui('It reads the Guide audit report above, so running that audit refreshes this card. Dates use the house clock.') ], topic => 'configure') %>
 			<% my $ga = $guide_audit || {}; %>
 			<% my $cr = (ref $ga->{'memory'} eq 'HASH' && ref $ga->{'memory'}{'choice_rescue'} eq 'HASH') ? $ga->{'memory'}{'choice_rescue'} : {}; %>
 			<% if ($ga->{'at'} && $ga->{'ok'} && exists $cr->{'total'}) { %>

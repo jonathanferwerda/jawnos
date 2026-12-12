@@ -16,7 +16,7 @@
 use strict;
 use warnings;
 use FindBin;
-use POSIX qw(strftime);
+use POSIX qw(strftime tzset);
 require Mojo::JSON;
 
 # Short words that carry no topic. Mirrors the stop list in
@@ -66,11 +66,28 @@ sub _guide_audit_pct {
 	return int($part / $whole * 100 + 0.5);
 }
 
+# One bucket's date and label on the house clock, not the worker's. The zone is
+# made current for the call and put back afterwards, so a report can be read in
+# the person's calendar while the audit's own process keeps its zone.
+sub _guide_audit_zone_label {
+	my ($ms, $zone) = @_;
+	$zone = 'UTC' unless defined $zone && length $zone;
+	my $had = exists $ENV{'TZ'};
+	my $old = $ENV{'TZ'};
+	$ENV{'TZ'} = $zone;
+	tzset();
+	my @t = localtime(int($ms / 1000));
+	my ($key, $label) = (strftime('%Y-%m-%d', @t), strftime('%b %d', @t));
+	if ($had) { $ENV{'TZ'} = $old } else { delete $ENV{'TZ'} }
+	tzset();
+	return ($key, $label);
+}
+
 # The choice-rescue rate over the report window, one bucket per day (or week
 # for a monthly or yearly window), oldest first. A bucket is one bar in the Sys
 # card; the newest 31 are kept so a yearly report stays a readable sparkline.
 sub _guide_audit_rescue_trend {
-	my ($points, $window_start, $now, $days) = @_;
+	my ($points, $window_start, $now, $days, $zone) = @_;
 	$points = [] unless ref $points eq 'ARRAY';
 	$days = 7 unless defined $days && $days =~ /^\d+$/ && $days > 0;
 	my $bucket_ms = $days <= 31 ? 86_400_000 : 7 * 86_400_000;
@@ -83,9 +100,10 @@ sub _guide_audit_rescue_trend {
 	my @buckets;
 	for my $i (0 .. $count - 1) {
 		my $start = $window_start + $i * $bucket_ms;
+		my ($key, $label) = _guide_audit_zone_label($start, $zone);
 		push @buckets, {
-			key     => strftime('%Y-%m-%d', gmtime($start / 1000)),
-			label   => strftime('%b %d', gmtime($start / 1000)),
+			key     => $key,
+			label   => $label,
 			turns   => 0,
 			rescues => 0,
 		};
@@ -192,6 +210,8 @@ sub guide_audit_report {
 	my $limit = (defined $opts{'limit'} && $opts{'limit'} =~ /^\d+$/ && $opts{'limit'} > 0)
 		? int($opts{'limit'}) : 10;
 	my $window_start = $now - $days * 86400 * 1000;
+	my $zone = (defined $opts{'zone'} && !ref $opts{'zone'} && length $opts{'zone'})
+		? "$opts{'zone'}" : ($ENV{'TZ'} || 'UTC');
 
 	my %by_surface = map { $_ => 0 } qw(ask act voice legacy remote other);
 	my %by_path = map { $_ => 0 } qw(fast funnel model confirm remote legacy other);
@@ -503,7 +523,7 @@ sub guide_audit_report {
 				total => $rescue_total,
 				rate => _guide_audit_pct($rescue_total, $total),
 				by_reason => \%rescue,
-				trend => _guide_audit_rescue_trend(\@rescue_points, $window_start, $now, $days),
+				trend => _guide_audit_rescue_trend(\@rescue_points, $window_start, $now, $days, $zone),
 			},
 		},
 		candidates => \@candidates,
@@ -717,6 +737,7 @@ USAGE
 		limit => $limit,
 		candidates => $candidates,
 		database => $db_path,
+		zone => (eval { &subs::clock_zone_house() } || 'UTC'),
 	);
 
 	if ($json) {
