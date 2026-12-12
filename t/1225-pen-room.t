@@ -713,7 +713,9 @@ my $room = $conversations->{'room-a'};
 	like($pen_js, qr/penMentionShow/, 'the composer autocompletes @mentions');
 	like($pen_js, qr/penSidebarLoad/, 'the Menu fetches the room editor body');
 	like($pen_js, qr{/manager/pen/sidebar}, 'from its own route');
-	like($mailbox_js, qr/penOpsNeedRefresh/, 'and a save knows which fields the window shows');
+	like($mailbox_js, qr/penOpsNeedRefresh/, 'and a delete is the only save that still renders the window');
+	like($mailbox_js, qr/penOpsNeedBar/, 'a visible field asks for an in-place bar update');
+	like($pen_js, qr/penRoomBarRefresh/, 'which rebuilds the bar and the @ roster from the sidebar');
 	like($mailbox_js, qr/penFieldPost/, 'posting the rest through the save-only route');
 	like($mailbox_js, qr{/manager/pen/field}, 'so a model or note does not redraw the window');
 

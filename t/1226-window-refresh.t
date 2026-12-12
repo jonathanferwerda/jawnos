@@ -63,11 +63,19 @@ like($pen, qr/penRoomFieldSave\(uuid, ops, el\)/,
 like($mailbox, qr/function penRoomFieldFlush\(key\)/,
 	'and the field-save queue sends one flight at a time per window');
 like($mailbox, qr/function penOpsNeedRefresh\(ops\)/,
-	'it knows which fields the window itself shows');
+	'a delete is the one sidebar save that still takes a full render');
+like($mailbox, qr/function penOpsNeedBar\(ops\)/,
+	'a visible field asks for the bar to be updated in place');
 like($mailbox, qr/function penFieldPost\(incoming, done\)/,
-	'and saves the rest without a render');
+	'a sidebar-only field posts without a render');
+like($mailbox, qr/penRoomBarRefreshById\(key\)/,
+	'and a visible field updates the bar without replacing the window');
+like($pen, qr/function penRoomBarRefresh\(el\)/,
+	'from the sidebar the person just edited');
+like($pen, qr/data\[uuid\] = roster/, 'rewriting the @ roster for the edited conversation');
+like($pen, qr/bar\.remove\(\)/, 'and taking the bar away when the room is empty');
 like($mailbox, qr/mailMaker\(incoming, appArg, elArg, finish\)/,
-	'while a visible field still refreshes the window in place, by id');
+	'while a delete still refreshes the window in place, by id');
 like($windows, qr/v\.setAttribute\('timestamp', response_timestamp\)/,
 	'a window whose refresh landed takes that render\'s stamp, so an older in-flight refresh cannot overwrite it');
 

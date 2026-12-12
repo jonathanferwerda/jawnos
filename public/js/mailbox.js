@@ -1911,18 +1911,29 @@ function penSelectedUuid(el) {
 	return shell.attr('uuid') || shell.attr('data-uuid') || '';
 }
 
-// The ops that change what the thread or the room bar shows. Everything else
-// (models, media kinds, vision, system notes, round caps) is sidebar-only.
+// The only sidebar save that still needs the whole window is a delete: the
+// conversation and its thread are gone, so the picker and the thread must be
+// rebuilt. Everything else is applied without a render.
 function penOpsNeedRefresh(ops) {
+	if (!ops || !ops.length) { return false; }
+	for (var i = 0; i < ops.length; i++) {
+		if ((ops[i] || {}).scope === 'delete_conversation') { return true; }
+	}
+	return false;
+}
+
+// A save that changes what the room bar (or the @ roster) shows: the server
+// still applies the op, but the window can update those few nodes in place
+// instead of rendering the thread again. Models, media kinds, vision, system
+// notes and round caps change only what a later reply may do, so they need
+// neither a render nor a bar update.
+function penOpsNeedBar(ops) {
 	if (!ops || !ops.length) { return false; }
 	for (var i = 0; i < ops.length; i++) {
 		var op = ops[i] || {};
 		var scope = op.scope || '';
-		if (scope === 'tick' || scope === 'custom_tick' || scope === 'delete_conversation') { return true; }
-		if (scope === 'custom') {
-			if ((op.field || '') === 'name') { return true; }
-			continue;
-		}
+		if (scope === 'tick' || scope === 'custom_tick') { return true; }
+		if (scope === 'custom' && (op.field || '') === 'name') { return true; }
 		if (scope === 'conversation') {
 			var field = op.field || '';
 			if (field === 'chatbot_conversation_name' || field === 'chatbot_topic'
@@ -1939,7 +1950,7 @@ function penRoomFieldSave(uuid, ops, el, appSettings) {
 	var key = wid || 'pen-field-save';
 	var st = penFieldSaves[key] || (penFieldSaves[key] = { inflight: false, pending: [], settings: [], app: '' });
 	if (win && win.length) { st.app = win.attr('app') || st.app; }
-	st.pending.push({ uuid: uuid, ops: ops, refresh: penOpsNeedRefresh(ops) });
+	st.pending.push({ uuid: uuid, ops: ops, refresh: penOpsNeedRefresh(ops), bar: penOpsNeedBar(ops) });
 	if (appSettings && appSettings.length) { st.settings = st.settings.concat(appSettings); }
 	penRoomFieldFlush(key);
 }
@@ -1962,9 +1973,11 @@ function penRoomFieldFlush(key) {
 	var batches = st.pending; st.pending = [];
 	var appSettings = st.settings; st.settings = [];
 	var needRender = false;
+	var needBar = false;
 	var plain = [];
 	for (var i = 0; i < batches.length; i++) {
 		if (batches[i].refresh) { needRender = true; }
+		if (batches[i].bar) { needBar = true; }
 		plain.push({ uuid: batches[i].uuid, ops: batches[i].ops });
 	}
 	var incoming = { pen_room_ops: plain };
@@ -1981,6 +1994,9 @@ function penRoomFieldFlush(key) {
 		st.inflight = false;
 		if (ok === false && !needRender && typeof penSidebarReloadById === 'function') {
 			penSidebarReloadById(key);
+		}
+		if (ok !== false && !needRender && needBar && typeof penRoomBarRefreshById === 'function') {
+			penRoomBarRefreshById(key);
 		}
 		penRoomFieldFlush(key);
 	};

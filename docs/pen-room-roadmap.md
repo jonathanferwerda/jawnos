@@ -134,9 +134,11 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       editor body is fetched from /manager/pen/sidebar when the Menu opens.
       A sidebar edit that changes only what a later reply may do (a model,
       a media kind, a character's notes, a round cap) posts to
-      /manager/pen/field without re-rendering the window; an edit to what
-      the thread or the room bar shows (the room name/topic/identity, the
-      cast, the senses, a delete) still refreshes it.
+      /manager/pen/field without re-rendering the window. An edit to what
+      the room bar shows (the room name/topic/identity, a cast tick or
+      custom name, the senses) rebuilds the bar and the @ roster in place
+      from the sidebar, so the editor keeps its focus; only a conversation
+      delete still refreshes the window.
 
 ## Phase 4 — read-only senses
 

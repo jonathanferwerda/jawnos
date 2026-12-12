@@ -459,6 +459,94 @@ function penSidebarReloadById(key) {
 	if (win) { penSidebarReload(win); }
 }
 
+// ---- the room bar, updated in place ----------------------------------------
+// A visible-field save (a tick, a custom name, the room name/topic/identity or
+// the senses) changes only the bar above the thread and the roster the @
+// autocomplete reads. Rebuild those two from the sidebar the person just
+// edited instead of replacing the window and reloading the editor.
+function penRoomBarRefresh(el) {
+	var win = mailWindowFor(el);
+	if (!win || !win.length) { return; }
+	var block = win.find('.chatbot_configure.selected').first();
+	if (!block.length) { return; }
+	var uuid = block.attr('uuid') || '';
+	var t = function (text) { return (typeof jawnosT === 'function') ? jawnosT(text) : text; };
+	var topic = $.trim(block.find('textarea[setting="chatbot_topic"]').val() || '');
+	var name = $.trim(block.find('input[setting="chatbot_conversation_name"]').val() || '');
+	var identity = $.trim(block.find('select[setting="pen_identity"] option:selected').text() || '');
+	var people = [];
+	var roster = [];
+	block.find('.pen_participant:checked').each(function () {
+		var cid = $(this).attr('character') || '';
+		var who = $.trim($(this).closest('tr').find('.pen_cast_name').first().text() || '');
+		if (!cid && !who) { return; }
+		people.push(who || cid);
+		roster.push({ character: cid, key: cid, name: who || cid });
+	});
+	block.find('.pen_custom_row').each(function () {
+		var row = $(this);
+		if (!row.find('.pen_custom_on').is(':checked')) { return; }
+		var who = $.trim(row.find('.pen_custom_name').val() || '');
+		if (!who) { return; }
+		var key = 'pen-' + who.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+		people.push(who);
+		roster.push({ character: '', key: key, name: who });
+	});
+	var senses = [];
+	block.find('.pen_sense:checked:not(:disabled)').each(function () {
+		var key = $(this).attr('sense') || '';
+		var label = $.trim($(this).closest('label').text() || '');
+		if (!key) { return; }
+		senses.push(label || key);
+		roster.push({ character: '', key: key, name: label || key, sense: key });
+	});
+	// the roster the composer's @ autocomplete reads
+	var roster_div = win.find('#pen_roster_data').first();
+	if (roster_div.length && uuid) {
+		var data = {};
+		try { data = JSON.parse(roster_div.text() || '{}') || {}; } catch (e) { data = {}; }
+		data[uuid] = roster;
+		roster_div.text(JSON.stringify(data));
+	}
+	// the compact bar exists only in the Pen app; the Mailbox umbrella's pen
+	// section has no bar to update.
+	if (win.attr('app') !== 'pen') { return; }
+	var bar = win.find('#pen_room_bar').first();
+	if (!people.length) {
+		if (bar.length) { bar.remove(); }
+		return;
+	}
+	if (!bar.length) {
+		bar = $('<div id="pen_room_bar"></div>');
+		bar.append('<span class="pen_room_topic"></span><span class="pen_room_with"></span><span class="pen_room_identity"></span>');
+		bar.append($('<button type="button" id="pen_room_edit"></button>')
+			.text(t('Edit'))
+			.attr('hint', t('Edit the room'))
+			.attr('aria-label', t('Edit')));
+		win.find('#conversation').first().before(bar);
+	}
+	bar.children('.pen_room_topic').text(topic || name || t('Room'));
+	bar.children('.pen_room_with').text(t('with') + ' ' + people.join(', '));
+	bar.children('.pen_room_identity').text(identity || t('Anonymous'));
+	var sense_span = bar.children('.pen_room_senses');
+	if (senses.length) {
+		if (!sense_span.length) {
+			sense_span = $('<span class="pen_room_senses"></span>');
+			var edit = bar.children('#pen_room_edit');
+			if (edit.length) { edit.before(sense_span); } else { bar.append(sense_span); }
+		}
+		sense_span.text(senses.join(' \u00b7 '));
+		sense_span.attr('title', t('Read-only senses: they answer, they never change anything'));
+	}
+	else if (sense_span.length) { sense_span.remove(); }
+}
+
+function penRoomBarRefreshById(key) {
+	if (!key || key === 'pen-field-save') { return; }
+	var win = document.getElementById(key);
+	if (win) { penRoomBarRefresh(win); }
+}
+
 $(document).on('click', '#mail_hamburger', function () {
 	var shell = penSidebarShell(this);
 	if (!shell.length) { return; }

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-12
 
+- v0.1.5544 - Pen: a room edit updates the bar and @ roster in place instead of redrawing the window
 - v0.1.5543 - mark the router fine-tune as a shelved experiment
 - v0.1.5542 - Desktop engines: WebKitGTK opt-in behind the panel selector, Qt sidecar for calls, capture in the video engine
 - v0.1.5541 - a short Rate this nudge beneath every Guide answer
