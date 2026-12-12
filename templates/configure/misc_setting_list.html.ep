@@ -173,7 +173,9 @@
 	    override on top of it (and Follow theme clears it); with none it is the
 	    desk's own value. %>
 	<% my $corner_setting = $active_theme ? 'corner_override' : 'corner_radius'; %>
-	<% my $corner_stored = &subs::setting_grabber({ app => 'misc', setting => $corner_setting, device => $dev }) || ''; %>
+	<% my $corner_stored = $active_theme
+			? (&subs::theme_override('corner_override', $active_theme) || '')
+			: (&subs::setting_grabber({ app => 'misc', setting => $corner_setting, device => $dev }) || ''); %>
 	<% my $corner_value = ($corner_stored =~ /^\s*(\d{1,2})/) ? $1 : &subs::corner_radius(); %>
 	<%# the desk's own corner, for the moment a theme is deselected while this
 	    panel is open: the slider then becomes the Misc one again %>
@@ -219,7 +221,7 @@
 	<div class="cfg-row">
 		<label><b>Texture</b></label>
 		<% my $current_texture = $active_theme
-			? (&subs::setting_grabber({ app => 'misc', setting => 'texture_override', device => $dev }) || '')
+			? (&subs::theme_override('texture_override', $active_theme) || '')
 			: &subs::texture_name(); %>
 		<select class="misc_setting" data-reading="configure.misc.<%= &subs::html_name($dev) %>.<%= $active_theme ? 'texture_override' : 'texture' %>" setting="<%= $active_theme ? 'texture_override' : 'texture' %>" device="<%= $dev %>">
 			<% if ($active_theme) { %>
@@ -243,7 +245,7 @@
 	<div class="cfg-row">
 		<label><b>Icon Set</b></label>
 		<% my $current_icon_set = $active_theme
-			? (&subs::setting_grabber({ app => 'misc', setting => 'icon_set_override', device => $dev }) || '')
+			? (&subs::theme_override('icon_set_override', $active_theme) || '')
 			: (&subs::setting_grabber({ app => 'misc', setting => 'icon_set', device => $dev }) || ''); %>
 		<select class="misc_setting" data-reading="configure.misc.<%= &subs::html_name($dev) %>.<%= $active_theme ? 'icon_set_override' : 'icon_set' %>" setting="<%= $active_theme ? 'icon_set_override' : 'icon_set' %>" device="<%= $dev %>">
 			<% if ($active_theme) { %>
@@ -261,7 +263,7 @@
 	<div class="cfg-row">
 		<label><b><%= &subs::ui('Cursor Set') %></b></label>
 		<% my $current_cursor_set = $active_theme
-			? (&subs::setting_grabber({ app => 'misc', setting => 'cursor_set_override', device => $dev }) || '')
+			? (&subs::theme_override('cursor_set_override', $active_theme) || '')
 			: (&subs::setting_grabber({ app => 'misc', setting => 'cursor_set', device => $dev }) || ''); %>
 		<select class="misc_setting" data-reading="configure.misc.<%= &subs::html_name($dev) %>.<%= $active_theme ? 'cursor_set_override' : 'cursor_set' %>" setting="<%= $active_theme ? 'cursor_set_override' : 'cursor_set' %>" device="<%= $dev %>">
 			<% if ($active_theme) { %>
@@ -294,7 +296,7 @@
 			<% } %>
 		</select>
 	</div>
-	<%== &subs::help_note(&subs::ui('A theme carries its own icon set, cursor and material. Follow theme uses those; another choice overrides them for this machine while the theme is active. With no theme active, the choices here are the desk\'s own.'), topic => 'configure') %>
+	<%== &subs::help_note(&subs::ui('A theme carries its own icon set, cursor and material. Follow theme uses those; another choice overrides them for this machine while the theme is active, and is remembered for that theme when it returns - after an appointment that wears another theme stops, or when it is picked again. With no theme active, the choices here are the desk\'s own.'), topic => 'configure') %>
 	<div class="cfg-row">
 		<label><b>Appointment Colours</b></label>
 		<button id="appt_colour_update" class="hover">Re-theme appointments</button>
@@ -933,9 +935,9 @@
 		var system = $('.misc_setting[setting="cursor_set"][device="' + themePanelDevice() + '"]').val() || '';
 		jawnosPreviewCursors(t && t.cursor_set ? t.cursor_set : system);
 	}
-	// A card carries the theme's own corner, and the server hands the corner back
-	// to the theme when one is picked (an older override no longer masks it). Paint
-	// it at once and move this panel's slider with it, rather than waiting on the
+	// A card carries the theme's own corner, and the server hands the desk that
+	// theme's remembered corner override when one is set, else its own. Paint
+	// the card's corner at once and move this panel's slider with it, rather than waiting on the
 	// websocket push. System (no theme) hands the slider back to the Misc value,
 	// which is what the push falls back to as well.
 	function jawnosThemeCornerPanel(slug) {

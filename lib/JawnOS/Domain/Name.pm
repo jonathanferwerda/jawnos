@@ -481,6 +481,17 @@ sub setting_setter {
 	if (!$sync && ($app // '') eq 'me' && ($setting // '') eq 'my_name') {
 		$my_name_before = &setting_grabber({ app => 'me', setting => 'my_name', device => $dev });
 	}
+	# The system theme this pick replaces, read before the write below lands:
+	# a global theme override from before overrides were per-theme belongs to
+	# it, so the appearance_theme branch can file it under that theme instead
+	# of letting it follow the desk onto the next one.
+	my $appearance_before;
+	if (!$sync && ($app // '') eq 'misc' && ($setting // '') eq 'appearance_theme') {
+		# this device's own row, not the cascade: the Misc route writes the
+		# signatorial row and then the device row, and the second write must
+		# still see the theme its own row is replacing
+		$appearance_before = &setting_grabber({ app => 'misc', setting => 'appearance_theme', device => $dev });
+	}
 	if (($setting // '') eq 'toggle') {
 		# Store the event on the manager's clock so the next comparison is honest;
 		# a seconds stamp from an older caller is not a 1970 event.
@@ -637,6 +648,17 @@ sub setting_setter {
 		}
 	}
 
+	# A theme override belongs to the theme in charge when it was chosen: file
+	# it under that theme's slug (the subsetting), so the choice is remembered
+	# for that theme when it returns and does not dress the theme that
+	# replaced it. A peer replay keeps the subsetting its row arrived with.
+	if (!$sync && ($app // '') eq 'misc' && !(defined $subsetting && length $subsetting)
+		&& grep { $_ eq ($setting // '') } qw(texture_override icon_set_override cursor_set_override corner_override)) {
+		my $bundle = eval { &active_theme_bundle() };
+		my $slug = (ref $bundle eq 'HASH') ? ($bundle->{'slug'} // '') : '';
+		$subsetting = &theme_canonical($slug) if length $slug;
+	}
+
 	# A row is keyed by (app, setting, device, subsetting). The delete that clears the
 	# previous row used '=', so an undef in ANY key column matched nothing (SQL
 	# 'x = NULL' is never true): every write left its predecessor behind and cost/…
@@ -719,23 +741,45 @@ sub setting_setter {
 		&cache_delete({ app => '__president', context => 'config' });
 		&cache_delete({ context => 'template' });
 		&cache_delete({ context => 'header' });
-		# A named theme carries its own corner. Picking one hands the corner back
-		# to the theme: an explicit Misc override chosen under the last theme would
-		# otherwise mask every theme's radius, so the gallery would look as if the
-		# radii were all the same. The slider is free again, and Follow theme stops
-		# being the only way back to the theme's own corner.
-		if (!$sync && defined $value && length $value) {
-			my %cleared;
-			foreach my $corner_device ( $dev, &signatorial_designer() ) {
-				next unless defined $corner_device && length $corner_device && !$cleared{$corner_device}++;
-				my $stale = &setting_grabber({ app => 'misc', setting => 'corner_override', device => $corner_device });
-				next unless defined $stale && length $stale;
-				# sync marks this as a follow-on write: the push below carries the
-				# effective corner once, not once per cleared row
-				&setting_setter({
-					app => 'misc', setting => 'corner_override', value => '',
-					device => $corner_device, timestamp => $timestamp, sync => 1
-				});
+		# Overrides are remembered per theme, so picking a theme hands the desk
+		# that theme's own remembered choices, or its defaults where it has
+		# none. The exception is a global override row written before
+		# overrides were per-theme: it belongs to the theme this pick replaces,
+		# so file it under that theme's slug and clear the global row. The
+		# theme being picked then wears its own dressing instead of the last
+		# theme's customization, and picking the old theme back restores it.
+		# (This also retires the old corner-only clearing, which threw the
+		# customization away outright.)
+		if (!$sync && defined $appearance_before && length $appearance_before) {
+			my $previous = &theme_canonical($appearance_before);
+			my %filed;
+			foreach my $override_device ( $dev, &signatorial_designer() ) {
+				next unless defined $override_device && length $override_device && !$filed{$override_device}++;
+				foreach my $override_setting ( qw(texture_override icon_set_override cursor_set_override corner_override) ) {
+					my $legacy_rows = eval {
+						&db_query(
+							"select value from settings where app = 'misc' and setting = ? and device = ? and subsetting is null order by server_time desc limit 1",
+							$override_setting, $override_device
+						)->hashes
+					} || [];
+					next unless scalar @{$legacy_rows};
+					my $legacy = $legacy_rows->[0]->{'value'};
+					next unless defined $legacy && length $legacy;
+					my $already = &setting_grabber({ app => 'misc', setting => $override_setting, device => $override_device, subsetting => $previous });
+					# sync marks these as follow-on writes: the push below
+					# carries the effective dressing once, not once per row
+					unless (defined $already) {
+						&setting_setter({
+							app => 'misc', setting => $override_setting, value => $legacy,
+							device => $override_device, subsetting => $previous,
+							timestamp => $timestamp, sync => 1
+						});
+					}
+					&setting_setter({
+						app => 'misc', setting => $override_setting, value => '',
+						device => $override_device, timestamp => $timestamp, sync => 1
+					});
+				}
 			}
 		}
 		&appointment_theme_push() unless $sync;
@@ -1256,7 +1300,7 @@ sub texture_name {
 		# what a desk with no theme in charge wears.
 		my $bundle = &active_theme_bundle();
 		if ($bundle->{'slug'}) {
-			my $override = &misc_setting('texture_override');
+			my $override = &theme_override('texture_override', $bundle->{'slug'});
 			if (defined $override && length $override && grep { $_ eq $override } @gb::textures) {
 				$value = $override;
 			}
@@ -1285,7 +1329,7 @@ sub corner_radius {
 	my $value;
 	my $bundle = &active_theme_bundle();
 	if ($bundle->{'slug'}) {
-		my $override = &misc_setting('corner_override');
+		my $override = &theme_override('corner_override', $bundle->{'slug'});
 		if (defined $override && $override =~ /^\s*(\d{1,2})\s*(?:px)?\s*$/) {
 			$value = $1 + 0;
 		}

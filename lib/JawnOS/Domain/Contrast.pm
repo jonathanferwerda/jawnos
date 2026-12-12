@@ -355,6 +355,52 @@ sub active_theme_bundle {
 	return $system;
 }
 
+# The Misc override chosen on top of one named theme: the texture, icon set,
+# cursor set or corner a person picked while $slug was in charge. Overrides
+# are keyed by theme (the settings subsetting is the slug), so a customization
+# made for one theme is remembered for it when it is restored - by an
+# appointment starting and stopping, or by picking it in the gallery again -
+# and never leaks onto the theme that replaced it. A row stored with an empty
+# value is the person's Follow theme choice for that theme and is
+# authoritative: it blocks any older global row. A global row from before
+# overrides were per-theme (no subsetting) is read only for the Misc system
+# theme, the desk it was chosen on, so it is restored with that theme and
+# stays off an appointment's theme. Undef means the theme's own choice stands.
+sub theme_override {
+	my ($setting, $slug) = @_;
+	return undef unless defined $setting && length $setting && defined $slug && length $slug;
+	$slug = &theme_canonical($slug);
+	my @order;
+	my $machine = &signatorial_designer();
+	my $class = &device_setter();
+	push @order, $machine if defined $machine && length $machine;
+	push @order, $class if defined $class && length $class;
+	push @order, 'all';
+	my %seen;
+	foreach my $device (@order) {
+		next if $seen{$device}++;
+		my $value = &setting_grabber({ app => 'misc', setting => $setting, device => $device, subsetting => $slug });
+		return $value if defined $value;
+	}
+	my $picked = &misc_setting('appearance_theme');
+	$picked = '' unless defined $picked && length $picked && &theme_known($picked);
+	$picked = 'deepjawn' if !length $picked && (($class // '') eq 'controller');
+	my $system = length $picked ? &theme_canonical($picked) : '';
+	return undef unless $system eq $slug;
+	%seen = ();
+	foreach my $device (@order) {
+		next if $seen{$device}++;
+		my $rows = eval {
+			&db_query(
+				"select value from settings where app = 'misc' and setting = ? and device = ? and subsetting is null order by server_time desc limit 1",
+				$setting, $device
+			)->hashes
+		} || [];
+		return $rows->[0]->{'value'} if scalar @{$rows};
+	}
+	return undef;
+}
+
 # A scheme's manager surface and its window surface. The palette is applied
 # across @gb::misc_settings by index, so the manager is the same colour the Misc
 # panel writes into manager_background_colour when the scheme is picked; the
@@ -969,7 +1015,7 @@ sub icon_set {
 	# keep Deepjawn's paint and still use another set of icons.
 	my $bundle = &active_theme_bundle();
 	if ($bundle->{'slug'}) {
-		my $override = &misc_setting('icon_set_override');
+		my $override = &theme_override('icon_set_override', $bundle->{'slug'});
 		if (defined $override && length $override && grep { $_ eq $override } @gb::icon_sets) {
 			$set = $override;
 		}
@@ -1001,7 +1047,7 @@ sub cursor_set {
 	my $set = '';
 	my $bundle = &active_theme_bundle();
 	if ($bundle->{'slug'}) {
-		my $override = &misc_setting('cursor_set_override');
+		my $override = &theme_override('cursor_set_override', $bundle->{'slug'});
 		if (defined $override && length $override && grep { $_ eq $override } @gb::cursor_sets) {
 			$set = $override;
 		}
