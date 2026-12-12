@@ -625,6 +625,7 @@ sub action_37291 {
 			# the local rail. Its turns are proxied from the host.
 			&agent_registry_note('coding', $conversation, [ { role => 'user', content => $task } ]);
 		}
+		$reply->{'host'} = $host if ref $reply eq 'HASH';
 		$c->render(json => $reply);
 		return;
 	}
@@ -645,7 +646,7 @@ sub action_37291 {
 		$c->render(json => { error => 'Could not queue the run: ' . $why });
 		return;
 	}
-	$c->render(json => { ok => 1, run => $run, conversation => $conversation, queued => 1 });
+	$c->render(json => { ok => 1, run => $run, conversation => $conversation, queued => 1, host => $host });
 }
 
 # The state of one run, or of the newest run for a conversation. This is what

@@ -141,6 +141,8 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
 - [x] A sense answer carries **Send to Coding agent**, which hands the answer
       and the room topic to the Coding agent's own run queue
       (`POST /manager/coding/heal`); the room never writes itself.
+      A **Watch this run** link reopens the Coding agent's panel on the
+      queued thread and host.
 - [x] Per-room `pen_consult`: when on, a character may ask an enabled,
       available sense by replying with one JSON action (`coding`/`semantic`/
       `code`); the runner appends the observation and re-asks, at most twice a

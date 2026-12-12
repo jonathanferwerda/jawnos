@@ -317,6 +317,12 @@ my $SENSES = [
 	like($js, qr/field: 'pen_senses'/, 'as the conversation pen_senses field');
 	like($js, qr/pen_send_coding/, 'pen.js handles the Send to Coding agent button');
 	like($js, qr{/manager/coding/heal}, 'and hands the change to the Coding agent run queue');
+	like($js, qr/pen_watch_run/, 'and offers Watch this run after queueing');
+	like($js, qr/codingChatOpenConversation\(conv, host\)/, 'opening the coding panel on the queued host');
+	like(read_file("$root/lib/JawnOS/Controller/manager_misc11.pm"), qr/host => \$host/,
+		'the heal route returns the host the run was queued on');
+	like(read_file("$root/public/js/manager/coding/02_panels.js"), qr/function codingChatOpenConversation\(name, host\)/,
+		'the coding panel accepts the host');
 	like($sections, qr/pen_consult/, 'the sidebar has the automatic-consult control');
 	like(read_file("$root/templates/mail/message.html.ep"), qr/pen_send_coding/,
 		'a sense answer offers Send to Coding agent');

@@ -27,6 +27,7 @@
 	.wind[app="pen"] #pen_room_bar .pen_room_identity { flex:0 0 auto; padding:1px 7px; border-radius:999px; background:var(--accent-soft,var(--line)); color:var(--ink); font-size:11px; white-space:nowrap; }
 	.wind[app="pen"] #pen_room_bar .pen_room_senses { flex:0 0 auto; font-size:11px; opacity:.8; }
 	.wind[app="pen"] .pen_send_coding { margin-top:6px; font-size:11px; }
+	.wind[app="pen"] .pen_watch_run { margin:6px 0 0 6px; font-size:11px; }
 	.wind[app="pen"] .pen_send_coding_note { display:block; margin-top:2px; font-size:11px; opacity:.8; }
 	.wind[app="pen"] #pen_room_edit { flex:0 0 auto; margin-left:auto; }
 	/* The bar takes its height first; the thread and the sidebar share what is

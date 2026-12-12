@@ -80,7 +80,7 @@ function codingChatArmAll(root) {
 	});
 }
 
-function codingChatSpawn(mount, wanted) {
+function codingChatSpawn(mount, wanted, host) {
 	var src = mount ? codingChatPanel(mount) : $('.coding_chat').first();
 	// Re-opening a named conversation must not make a second panel when one is
 	// already there (two restore passes can race the terminal's first window).
@@ -104,6 +104,7 @@ function codingChatSpawn(mount, wanted) {
 	}
 	var clone = src.clone();
 	clone.attr('id', 'coding_chat_' + name).attr('mount', name).attr('conversation', name).attr('spawned', '1');
+	if (host) { clone.data('coding_host', host); }
 	clone.removeAttr('drag_armed');
 	if (src.attr('source_window')) { clone.attr('source_window', src.attr('source_window')); }
 	clone.removeClass('ui-draggable ui-draggable-disabled ui-draggable-handle ui-draggable-dragging');
@@ -150,22 +151,23 @@ function codingChatHydrate(mount) {
 // Open the conversation `name`: a panel already wearing it comes forward; else
 // one is made - a clone of any open coding panel, or (with none on screen) the
 // terminal is opened first, since that is where a coding panel lives.
-function codingChatOpenConversation(name) {
+function codingChatOpenConversation(name, host) {
 	var existing = $('.coding_chat').filter(function () { return ($(this).attr('conversation') || $(this).attr('mount')) === name; });
 	if (existing.length) {
 		var panel = existing.first();
+		if (host) { panel.data('coding_host', host); }
 		jawnos_coding_top += 1;
 		panel.css({ display: 'flex', 'z-index': jawnos_coding_top });
 		panel.find('.coding_chat_input').focus();
 		return panel;
 	}
-	if ($('.coding_chat').length) { return codingChatSpawn(null, name); }
+	if ($('.coding_chat').length) { return codingChatSpawn(null, name, host); }
 	if (typeof appWindowOpener === 'function') {
 		appWindowOpener('terminal', Date.now(), { visible: 'yes' });
 		var tries = 0;
 		var timer = setInterval(function () {
 			tries += 1;
-			if ($('.coding_chat').length) { clearInterval(timer); codingChatSpawn(null, name); }
+			if ($('.coding_chat').length) { clearInterval(timer); codingChatSpawn(null, name, host); }
 			else if (tries > 40) { clearInterval(timer); }
 		}, 250);
 	}

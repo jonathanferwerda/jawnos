@@ -192,7 +192,18 @@ $(document).on('click', '.pen_send_coding', function () {
 				btn.after($('<span class="pen_send_coding_note"></span>').text((r && r.error) || 'The Coding agent could not start.'));
 				return;
 			}
+			var conv = r.conversation || ('pen-' + (uuid || 'room'));
+			var host = r.host || 'local';
+			btn.data('coding_conversation', conv).data('coding_host', host);
 			btn.text((typeof jawnosT === 'function' ? jawnosT('Queued run') : 'Queued run') + ' #' + (r.run || '?'));
+			var watch = $('<button type="button" class="pen_watch_run"></button>')
+				.text(typeof jawnosT === 'function' ? jawnosT('Watch this run') : 'Watch this run');
+			watch.on('click', function () {
+				if (typeof codingChatOpenConversation === 'function') {
+					codingChatOpenConversation(conv, host);
+				}
+			});
+			btn.after(watch);
 		},
 		error: function () {
 			btn.prop('disabled', false).text(label);
