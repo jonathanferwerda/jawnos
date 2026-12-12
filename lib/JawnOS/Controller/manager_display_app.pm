@@ -13,6 +13,7 @@ package Manager;
 use strict;
 use warnings;
 use utf8;
+use Mojo::IOLoop;
 use Mojo::JSON qw(decode_json encode_json);
 
 # The device a page block may name: this machine's own row, one of the device
@@ -30,6 +31,24 @@ sub action_99900 {
 	my $c = shift;
 	my $signatorial = &subs::signatorial_designer();
 	my $class = &subs::device_setter();
+	# A house picture catalogued before tones were measured is placed the next
+	# time Display opens: this request has the house key, so a sealed picture can
+	# be opened once and measured. Run it behind the response, and a claim keeps a
+	# page refresh from forking a second copy; a dead claim expires after five
+	# minutes. The batch is small so an old shelf fills over a few visits.
+	my $house_raw = &subs::setting_grabber({ app => 'marker', setting => 'backgrounds' }) || '';
+	my $house_list = eval { decode_json($house_raw) } || [];
+	my $needs_fill = grep { ref $_ eq 'HASH' && !length($_->{'tone'} // '') } @{ ref $house_list eq 'ARRAY' ? $house_list : [] };
+	my $claim = &subs::setting_grabber({ app => '__president', setting => 'wallpaper_tone_fill' }) || '';
+	my $now = &subs::rightNow();
+	if ($needs_fill && ($claim !~ /^\d+$/ || $now - $claim > 300_000)) {
+		&subs::setting_setter({ app => '__president', setting => 'wallpaper_tone_fill', value => $now });
+		eval { &subs::subprocessor(sub {
+			Mojo::IOLoop->reset;
+			eval { &subs::wallpaper_house_tones_backfill(4) };
+			&subs::setting_setter({ app => '__president', setting => 'wallpaper_tone_fill', value => '' });
+		}, { name => 'wallpaper tones', warranty => '120s' }) };
+	}
 	my (@devices, %seen);
 	foreach my $device ( $signatorial, @gb::device_types ) {
 		next unless defined $device && length $device;

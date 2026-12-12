@@ -19,6 +19,7 @@ use File::Copy;
 use File::Find;
 use File::Path;
 use File::Slurp;
+use File::Temp qw(tempfile);
 use IPC::Open2;
 use JSON::PP ();
 use List::Util qw(shuffle);
@@ -1256,6 +1257,99 @@ sub wallpaper_image_tone {
 	my ($r, $g, $b) = unpack('C3', $rgb);
 	my $lum = (0.2126 * $r + 0.7152 * $g + 0.0722 * $b) / 255;
 	return $lum < 0.5 ? 'dark' : 'light';
+}
+
+# Measure the house pictures whose catalogue row still names no tone. This is
+# the one-time backfill for pictures catalogued before tones were measured: a
+# sealed picture is opened with the house's own key (and the security passwords
+# file_decrypter tries), measured in a short-lived temp file, and the row is
+# written back with its tone. The work is capped per call so an old shelf is
+# filled over a few visits instead of making one page wait; a picture that will
+# not open, or that neither probe tool can read, is left for a later pass.
+sub wallpaper_house_tones_backfill {
+	my ($limit, $secrets, $standards) = @_;
+	$limit = 3 unless defined $limit && $limit =~ /^\d+$/ && $limit > 0;
+	my $raw = eval { &setting_grabber({ app => 'marker', setting => 'backgrounds' }) } || '';
+	my $list = eval { decode_json($raw) } || [];
+	return 0 unless ref $list eq 'ARRAY' && scalar @{$list};
+	my @missing = grep { ref $_ eq 'HASH' && !length($_->{'tone'} // '') } @{$list};
+	return 0 unless @missing;
+
+	my @secrets;
+	if (ref $secrets ne 'ARRAY') {
+		@secrets = ();
+		my $suds = eval { &suds_grabber() } || '';
+		push @secrets, $suds if length $suds;
+		my $passwords = eval { &db_query('select * from security where level != ? and level != ? order by server_time DESC', 'padlock', 'door')->hashes } || [];
+		foreach my $p ( @{$passwords} ) {
+			my $secret = &decrypter($suds, $p->{'credential'});
+			push @secrets, $secret if defined $secret && length $secret;
+		}
+	}
+	else {
+		@secrets = @{$secrets};
+	}
+	$standards = [ &note_encryption_standards() ] unless ref $standards eq 'ARRAY';
+
+	my %filled;
+	foreach my $entry (@missing) {
+		last if scalar(keys %filled) >= $limit;
+		my $file = $entry->{'f'} // '';
+		next unless length $file && -r $file;
+		my $tone = '';
+		if ($file =~ /\.enc$/i) {
+			next unless scalar @secrets;
+			my @try = @{$standards};
+			if (($entry->{'app'} // '') ne '' && ($entry->{'app_uuid'} // '') =~ /^[A-Za-z0-9_-]{1,80}$/) {
+				my $row = eval { &db_select('appointments', undef, { uuid => $entry->{'app_uuid'}, app => $entry->{'app'} })->hashes->[0] };
+				my $own = $row ? ($row->{'encryption_standard'} // '') : '';
+				unshift @try, $own if length $own && !grep { $_ eq $own } @try;
+			}
+			my $opened = &sealed_file_open($file, \@secrets, \@try, 0, sub { return &plaintext_verdict($_[0]); });
+			next unless $opened && defined $opened->{'data'} && length $opened->{'data'};
+			my ($fh, $tmp) = tempfile(SUFFIX => '.picture', UNLINK => 0);
+			next unless $fh;
+			binmode $fh;
+			my $wrote = print $fh $opened->{'data'};
+			$wrote = 0 unless close $fh;
+			if ($wrote) {
+				$tone = &wallpaper_image_tone($tmp);
+			}
+			unlink $tmp;
+		}
+		else {
+			$tone = &wallpaper_image_tone($file);
+		}
+		next unless length $tone;
+		$filled{ $entry->{'uuid'} // $entry->{'f'} // '' } = 1;
+		$entry->{'tone'} = $tone;
+	}
+	return 0 unless scalar keys %filled;
+
+	# Merge into the catalogue as it stands now, not the copy this call read, so
+	# a tone measured here never writes an older picture, or a concurrent
+	# removal, back over a newer row.
+	my $fresh_raw = eval { &setting_grabber({ app => 'marker', setting => 'backgrounds' }) } || '';
+	my $fresh = eval { decode_json($fresh_raw) } || [];
+	if (ref $fresh eq 'ARRAY') {
+		my %tone_for;
+		foreach my $entry (@missing) {
+			my $key = $entry->{'uuid'} // $entry->{'f'} // '';
+			$tone_for{$key} = $entry->{'tone'} if length($entry->{'tone'} // '');
+		}
+		my $changed = 0;
+		foreach my $entry (@{$fresh}) {
+			next unless ref $entry eq 'HASH' && !length($entry->{'tone'} // '');
+			my $key = $entry->{'uuid'} // $entry->{'f'} // '';
+			next unless length $tone_for{$key};
+			$entry->{'tone'} = $tone_for{$key};
+			$changed = 1;
+		}
+		if ($changed) {
+			&setting_setter({ app => 'marker', setting => 'backgrounds', value => encode_json($fresh) });
+		}
+	}
+	return scalar keys %filled;
 }
 
 # The wallpaper the desk should paint, resolved for one device. The shape is

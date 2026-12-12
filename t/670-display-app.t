@@ -8,7 +8,7 @@ use warnings;
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
-use File::Slurp qw(read_file);
+use File::Slurp qw(read_file write_file);
 use Mojo::JSON qw(encode_json decode_json);
 use JawnOSTest;
 
@@ -198,6 +198,45 @@ my $configure3 = read_file("$repo/lib/JawnOS/Controller/manager_configure3.pm");
 like($configure3, qr/elsif \(\$function eq 'background'\) \{.*?wallpaper_image_tone/s,
 	'and a background added without a tone is measured while it is still plain');
 
+# --- the one-time backfill places an old house catalogue --------------------
+# A picture catalogued before tones existed is measured the next time Display
+# opens. A sealed picture is opened with the house key (and the security
+# passwords file_decrypter tries here represented by the test secret), measured,
+# and the catalogue row is written back. A batch is capped so an old shelf fills
+# over a few visits.
+if (length $dark_probe) {
+	require File::Temp;
+	require File::Path;
+	my $root = File::Temp::tempdir(CLEANUP => 1);
+	my $night = "$root/night.jpg";
+	my $day = "$root/day.jpg";
+	my $sealed = "$root/night.jpg.enc";
+	write_file($night, read_file("$photo_dir/astronomy-01-andromeda.jpg"));
+	write_file($day, read_file("$photo_dir/cartoons-02-polar-bear.jpg"));
+	my $secret = 'wallpaper-tone-fixture';
+	my $sealed_ok = &subs::seal_file($night, $sealed, $secret, 'aes-256-ctr');
+	SKIP: {
+		skip 'no cipher here to seal the fixture picture', 6 unless $sealed_ok;
+		my $old = [
+			{ uuid => 'plaindark1', f => $night },
+			{ uuid => 'plainlight2', f => $day },
+			{ uuid => 'sealeddark3', f => $sealed },
+		];
+		&subs::setting_setter({ app => 'marker', setting => 'backgrounds', value => encode_json($old) });
+		is(&subs::wallpaper_house_tones_backfill(2, [$secret], ['aes-256-ctr']), 2,
+			'a capped batch fills the plaintext pictures');
+		my $after = decode_json(&subs::setting_grabber({ app => 'marker', setting => 'backgrounds' }));
+		is($after->[0]->{'tone'} // '', 'dark', 'the first picture measures dark');
+		is($after->[1]->{'tone'} // '', 'light', 'the second measures light');
+		ok(!length($after->[2]->{'tone'} // ''), 'the sealed picture waits for a later visit');
+		is(&subs::wallpaper_house_tones_backfill(5, [$secret], ['aes-256-ctr']), 1,
+			'the next visit opens the sealed picture');
+		$after = decode_json(&subs::setting_grabber({ app => 'marker', setting => 'backgrounds' }));
+		is($after->[2]->{'tone'} // '', 'dark', 'and measures it through the house key');
+		unlink $night, $day, $sealed;
+	}
+}
+
 &subs::setting_setter({ app => 'misc', setting => 'wallpaper', value => 'shuffle', device => $ME });
 &subs::setting_setter({ app => 'misc', setting => 'appearance_theme', value => 'nord', device => 'all' });
 &subs::setting_setter({ app => 'misc', setting => 'appearance_theme', value => 'nord', device => $CLASS });
@@ -283,6 +322,7 @@ my $controller = read_file("$repo/lib/JawnOS/Controller/manager_display_app.pm")
 like($controller, qr/sub action_99900\b/, 'the page action exists');
 like($controller, qr/sub action_99901\b/, 'the save action exists');
 like($controller, qr/sub action_99902\b/, 'the remove action exists');
+like($controller, qr/wallpaper_house_tones_backfill/, 'the page action starts the old-catalogue tone backfill');
 
 require "$repo/perl/help.pl";
 ok(ref $help::topic{'display'} eq 'HASH', 'the help registry has a Display topic');
