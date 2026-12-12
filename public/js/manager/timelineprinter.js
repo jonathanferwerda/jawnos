@@ -52,14 +52,15 @@ function timelinePrinter(appts,sort,offset) {
 	// to sit inside it, rather than the name overflowing a thin line
 	var bandHeight = 28;
 	// the occurrence mark is the same one the other printers draw: the app's
-	// colour in a disc with an ink edge. The pseudonym's icon sits in its
-	// middle and is measured: a plated set fills the dot flush against the edge
-	// - its plate's own circle reaches the edge and the clip rounds its square
-	// corners away - while the bare outline glyph is fitted inside it, so a
-	// square lands corner-to-corner instead of having its corners clipped and a
-	// narrow one is not left small. The edge is the Misc Button Border width,
-	// the one the clothesline and every pressed control wear, so the clip
-	// follows it too.
+	// colour in a disc with an ink edge, worn by both the occurrence and the
+	// span's start so the two ends of a band match. The pseudonym's icon sits
+	// in its middle and is measured: a plated set fills the dot flush against
+	// the edge - its plate's own circle reaches the edge and the clip rounds
+	// its square corners away - while the bare outline glyph is fitted inside
+	// it, so a square lands corner-to-corner instead of having its corners
+	// clipped and a narrow one is not left small. The edge is the Misc Button
+	// Border width, the one the clothesline and every pressed control wear, so
+	// the clip follows it too.
 	var dotRadius = 19;
 	var dotRing = (typeof jawnosButtonBorderWidth == 'function') ? jawnosButtonBorderWidth() : 2;
 	var dotHalo = 8;   // the theme's halo behind it, when the theme has one
@@ -116,6 +117,29 @@ function timelinePrinter(appts,sort,offset) {
 		if ( i.match(/^__/) ) { return true; }
 		if ( !v.setting || !v.list || v.list.length == 0 ) { return true; }
 		var colour = jawnosApptColour(v.setting) || ink;
+		// the timeline's own mark: the theme's halo, the appointment's colour
+		// in a disc, an ink edge, and the pseudonym's icon inside it. The
+		// occurrence and the span's start both wear it, so the two ends of a
+		// band read as one timeline rather than a dot and a pinprick.
+		var timelineDot = function(cx, cy, type) {
+			ctx.save();
+			if (halo) {
+				ctx.strokeStyle = halo;
+				ctx.lineWidth = dotHalo;
+				ctx.beginPath();
+				ctx.arc(cx, cy, dotRadius, 0, (Math.PI * 2));
+				ctx.stroke();
+			}
+			if (typeof jawnosTextureFillCircle == 'function') { jawnosTextureFillCircle(ctx, cx, cy, dotRadius, colour, darkTheme); }
+			else { ctx.fillStyle = colour; ctx.beginPath(); ctx.arc(cx, cy, dotRadius, 0, (Math.PI * 2)); ctx.fill(); }
+			ctx.strokeStyle = ink;
+			ctx.lineWidth = dotRing;
+			ctx.beginPath();
+			ctx.arc(cx, cy, dotRadius, 0, (Math.PI * 2));
+			ctx.stroke();
+			ctx.restore();
+			pseudoGenerator(appts, type, cx - (dotIcon / 2), cy - (dotIcon / 2), dotIcon, dotIconClip);
+		};
 		var rowY;
 		if (v['placement_number']) {
 			rowY = v['placement_number'];
@@ -169,11 +193,12 @@ function timelinePrinter(appts,sort,offset) {
 			if ( isFinite(startPct) ) {
 				startPct = Math.min(Math.max(startPct, 0), 2);
 				startX = dotEdge + (column * startPct / 2);
-				// the band is a bandHeight-wide stroke with round caps, so it reaches
-				// half that past each of its ends - back from the dot for an ordinary
-				// row, and ahead of it to the rail for one that is still running
-				rowLeft = Math.min(rowLeft, Math.min(startX, x) - (bandHeight / 2));
-				rowRight = Math.max(rowRight, Math.max(startX, x) + (bandHeight / 2));
+				// the band is a bandHeight-wide stroke with round caps, and its
+				// start now wears the full dot mark: the row's extent takes the
+				// wider of the two so the start dot answers a press too
+				var bandEdge = Math.max(bandHeight / 2, dotRadius);
+				rowLeft = Math.min(rowLeft, Math.min(startX, x) - bandEdge);
+				rowRight = Math.max(rowRight, Math.max(startX, x) + bandEdge);
 				ctx.save();
 				ctx.globalAlpha = 0.3;
 				ctx.lineCap = 'round';
@@ -185,42 +210,11 @@ function timelinePrinter(appts,sort,offset) {
 				ctx.restore();
 			}
 
-			// the dot: halo, the appointment's own colour in a disc, a thin ink
-			// edge - the same mark the other printers draw - and the span's start
-			// cap. The pseudonym's plate goes in its middle afterwards.
-			ctx.save();
-			if (halo) {
-				ctx.strokeStyle = halo;
-				ctx.lineWidth = dotHalo;
-				ctx.beginPath();
-				ctx.arc(x, rowY, dotRadius, 0, (Math.PI * 2));
-				ctx.stroke();
-			}
-			if (typeof jawnosTextureFillCircle == 'function') { jawnosTextureFillCircle(ctx, x, rowY, dotRadius, colour, darkTheme); }
-			else { ctx.fillStyle = colour; ctx.beginPath(); ctx.arc(x, rowY, dotRadius, 0, (Math.PI * 2)); ctx.fill(); }
-			ctx.strokeStyle = ink;
-			ctx.lineWidth = dotRing;
-			ctx.beginPath();
-			ctx.arc(x, rowY, dotRadius, 0, (Math.PI * 2));
-			ctx.stroke();
-			if (startX != undefined) {
-				// the span's start wears the same small mark, so both ends of the
-				// band read as the timeline's own dots rather than two vocabularies
-				if (typeof jawnosTextureFillCircle == 'function') { jawnosTextureFillCircle(ctx, startX, rowY, 5, colour, darkTheme); }
-				else { ctx.fillStyle = colour; ctx.beginPath(); ctx.arc(startX, rowY, 5, 0, (Math.PI * 2)); ctx.fill(); }
-				ctx.strokeStyle = ink;
-				ctx.lineWidth = 1.5;
-				ctx.beginPath();
-				ctx.arc(startX, rowY, 5, 0, (Math.PI * 2));
-				ctx.stroke();
-			}
-			ctx.restore();
-
-			// the pseudonym's own icon, centred in the dot and fitted to it:
-			// a plate fills it, a bare glyph fits inside it. It draws when the
-			// image loads, so it lands on top of the disc above; the round clip
-			// rounds anything that still pokes past.
-			pseudoGenerator(appts,l['type'], x - (dotIcon / 2), rowY - (dotIcon / 2), dotIcon, dotIconClip);
+			// the occurrence and the span's start both wear the timeline's own
+			// ring-and-icon mark, so the two ends of a band match and the icon
+			// sits inside the ring instead of a bare pinprick at one end.
+			timelineDot(x, rowY, l['type']);
+			if (startX != undefined) { timelineDot(startX, rowY, l['type']); }
 
 			var labelX = x + 20;
 			var labelEnd = labelX;

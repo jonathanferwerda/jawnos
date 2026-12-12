@@ -1,8 +1,9 @@
 # tests-for: public/js/manager/timelineprinter.js public/js/manager/taskbar.js
 # covers:    the timeline's occurrence mark is the printer family's mark - the
 #            appointment colour in a disc with an ink edge whose width follows
-#            the Misc Button Border - with a plated icon filling that disc and a
-#            bare glyph fitted inside it.
+#            the Misc Button Border - worn by both the occurrence and the span's
+#            start, with a plated icon filling that disc and a bare glyph fitted
+#            inside it.
 
 use strict;
 use warnings;
@@ -19,10 +20,18 @@ my $src  = read_file("$root/public/js/manager/timelineprinter.js");
 # --- the mark matches the other printers ------------------------------------
 # calendar, clockface and continent all fill the occurrence with the app's
 # colour and outline it in ink; the timeline was the one that inverted the two.
-like($src, qr/jawnosTextureFillCircle\(ctx, x, rowY, dotRadius, colour, darkTheme\)/,
+# The occurrence and the span's start wear the same mark, so the two ends of a
+# band match and the icon sits inside the ring rather than a pinprick at one end.
+like($src, qr/jawnosTextureFillCircle\(ctx, cx, cy, dotRadius, colour, darkTheme\)/,
 	'the occurrence is filled with the appointment colour');
-like($src, qr/ctx\.strokeStyle = ink;\s*\n\s*ctx\.lineWidth = dotRing;\s*\n\s*ctx\.beginPath\(\);\s*\n\s*ctx\.arc\(x, rowY, dotRadius/,
+like($src, qr/ctx\.strokeStyle = ink;\s*\n\s*ctx\.lineWidth = dotRing;\s*\n\s*ctx\.beginPath\(\);\s*\n\s*ctx\.arc\(cx, cy, dotRadius/,
 	'and edged in ink, the family grammar');
+like($src, qr/var timelineDot = function\(cx, cy, type\)/,
+	'the ring-and-icon mark is drawn once, for both ends');
+like($src, qr/timelineDot\(x, rowY, l\['type'\]\);\s*\n\s*if \(startX != undefined\) \{ timelineDot\(startX, rowY, l\['type'\]\); \}/,
+	"the occurrence and the span's start both wear it");
+unlike($src, qr/arc\(startX, rowY, 5/,
+	'no bare pinprick is left at the start of a span');
 unlike($src, qr/ctx\.fillStyle = ink;/,
 	'no data mark is filled with ink any more');
 
@@ -71,8 +80,8 @@ like($src, qr/var plated = iconPlated\(src\);.*?var fit = plated \? roundRadius 
 	'a plate fills flush to the dot and a bare glyph fits inside it');
 like($src, qr/ctx\.arc\(x \+ \(size \/ 2\), y \+ \(size \/ 2\), roundRadius, 0, \(Math\.PI \* 2\)\);\s*\n\s*ctx\.clip\(\);/,
 	'the ink is clipped to the round radius before it is drawn');
-like($src, qr/ctx\.restore\(\);\s*\n\s*\/\/ the pseudonym's own icon.*?pseudoGenerator\(appts,l\['type'\], x - \(dotIcon \/ 2\).*?dotIconClip\)/s,
-	'the icon is drawn on top of the disc, rounded');
+like($src, qr/ctx\.restore\(\);\s*\n\s*pseudoGenerator\(appts, type, cx - \(dotIcon \/ 2\), cy - \(dotIcon \/ 2\), dotIcon, dotIconClip\);/,
+	'the icon is drawn inside the ring, rounded');
 
 # the slider previews live: the repaint hook redraws the timeline too
 my $taskbar = read_file("$root/public/js/manager/taskbar.js");
