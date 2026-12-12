@@ -110,10 +110,16 @@ user for the exact file/folder/name. A wrong guess costs far more tokens than a 
 
 Branch from `origin/working` and queue it with `scripts/land_enqueue.pl --trunk working --wait`
 — sole agent or not: agents never land on `main`. `main` moves only through the promoter
-(`scripts/land_promote.pl`). Sole agent? The worktree rule still holds — only the landing
-method changes: `perl ~/jawnos/scripts/agent_land.pl`, run from the worktree root, whose lock
-guards both. The pre-push hook refuses a `main` push neither tool marked. The primary-checkout
-recipe is the human owner's. Never push or restart by hand. Doc: `docs/AGENTS-concurrency.md`.
+(`scripts/land_promote.pl`). **Never run `scripts/agent_land.pl`** — it pushes `main` directly,
+bypassing the queue and the coordinator, and holding the shared landing lock starves every
+queued ticket — **unless the human owner has explicitly expressed permission for that specific
+landing**, and then only with `--owner-permission` (the script refuses without the flag; a
+`--dry-run` plan is the one exception, as it changes nothing). No expressed permission, no
+`agent_land`, however lone you believe you are: queueing works for a sole agent too, the
+coordinator drains even when the box looks quiet, and `agent_land` needs the owner's express
+word, not your judgement that the coast is clear. The pre-push hook refuses a `main` push
+neither tool marked. The primary-checkout recipe is the human owner's. Never push or restart
+by hand. Doc: `docs/AGENTS-concurrency.md`.
 
 ## Crash-resilient agent work
 
@@ -262,7 +268,9 @@ translatable in the same change:
   a new app page a help topic with `app => <name>` (`t/11`).
 - **Cap parallel jobs on this shared box:** `pio run -j 4`, `gradle --max-workers=4`, `make -j4`.
 - **Land once, wait, then repair or stop.** Commit in the worktree, queue it with
-  `scripts/land_enqueue.pl --trunk working --wait`, read the verdict. Repair a refused `rebase`,
+  `scripts/land_enqueue.pl --trunk working --wait`, read the verdict. Never substitute
+  `scripts/agent_land.pl` (a direct `main` land) unless the owner has explicitly expressed
+  permission for it — `--owner-permission`, and the script refuses without it. Repair a refused `rebase`,
   `suite` or `commit` once, re-enqueue; report. Second refusal stops `--keep` for work that
   continues or a handoff. A docs/roadmap-only landing skips the suite, so prose costs no test time.
   The commit identity: `docs/AGENTS-concurrency.md`.

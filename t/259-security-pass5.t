@@ -53,6 +53,31 @@ for my $cmd ( 'perl scripts/x $(id)', 'perl scripts/x `id`', 'prove t/ "q"', 'gi
 	like($out, qr/^refused:/, "coding run '$cmd' is refused");
 }
 
+# --- the coding run verb refuses the direct main land -----------------------
+# agent_land.pl pushes main bypassing the queue; a mistaken run held the
+# shared gate while queued tickets waited (2026-12-12). The parent may run it
+# only with --owner-permission (the owner's expressed permission), and the
+# script refuses without the flag too. A compile check is not the lander.
+{
+	my $out = Manager::coding_execute(undef,
+		{ action => 'run', command => 'perl scripts/agent_land.pl' }, {});
+	like($out, qr/^refused: .*agent_land\.pl lands directly on main/s,
+		'coding run of agent_land.pl without the flag is refused');
+	like($out, qr/land_enqueue\.pl --trunk working --wait/,
+		'and is pointed at the queue instead');
+	like($out, qr/--owner-permission/, 'and names the permission flag');
+
+	# The pass-through shapes cannot be executed here: this file loads Part29
+	# alone, without the Manager aliases a passing run resolves its repo
+	# through. Their shape is asserted on the source instead (the script's
+	# own gate is exercised for real in t/171, flag included).
+	my $part29 = source('lib/JawnOS/Manager/Part29.pm');
+	like($part29, qr/Run agent_land only with --owner-permission/,
+		'the guard\'s one exception is the owner-permission flag');
+	like($part29, qr/\^perl\\s\+scripts\\/,
+		'and it scopes to the invoker shape, so a `perl -c` syntax check is not the lander');
+}
+
 # --- source shapes ----------------------------------------------------------
 my $ws = source('lib/JawnOS/Controller/manager_ws.pm');
 like($ws, qr/privilege_is_house\(\$c->session\('privilege'\)\)/, 'the socket asks for house privilege');

@@ -22,12 +22,25 @@
 # *primary* checkout (the master does not pull on restart) and restarts, so the
 # dev server is always on what was just landed.
 #
+# This is the owner's emergency hand-land: it pushes main directly, bypassing
+# the queue, the coordinator and the promotion, and while it holds the shared
+# landing lock the coordinator cannot drain at all. Agents must not run it on
+# their own initiative - a lone agent misjudging itself sole is how the queue
+# starved (2026-12-12: a mistaken run held the gate while three tickets waited).
+# A real run therefore requires --owner-permission, which may be passed only
+# when the human owner has explicitly expressed permission for this landing.
+# Without it the script refuses before anything moves (a --dry-run plan changes
+# nothing and needs no flag). The normal agent landing is the queue:
+#   perl scripts/land_enqueue.pl --trunk working --wait
+#
 # The generated agent index and the baked protocols describe the tree, so they
 # are refreshed on the rebased tip before the suite: a landing that rebases onto
 # a newer trunk must test the tree it is about to push.
 #
-#   perl scripts/agent_land.pl                  land the current branch
-#   perl scripts/agent_land.pl --branch agent/pen
+#   perl scripts/agent_land.pl --owner-permission   land the current branch on
+#                                               main (owner's expressed
+#                                               permission only; see above)
+#   perl scripts/agent_land.pl --branch agent/pen --owner-permission
 #   perl scripts/agent_land.pl --dry-run        print the plan, change nothing
 #   perl scripts/agent_land.pl --no-restart
 #   perl scripts/agent_land.pl --defer-restart  stop before the restart; the
@@ -103,6 +116,7 @@ GetOptions(
 	'json'          => \$opt{'json'},
 	'defer-restart' => \$opt{'defer_restart'},
 	'no-restart'    => sub { $opt{'restart'} = 0 },
+	'owner-permission' => \$opt{'owner_permission'},
 	'keep'       => sub { $opt{'remove'} = 0 },
 	'remove'     => sub { $opt{'remove'} = 1; $opt{'force'} = 1 },
 	'dry-run'    => \$opt{'dry'},
@@ -243,7 +257,24 @@ if ($opt{'dry'}) {
 	say_step("would fast-forward the primary checkout at $primary");
 	say_step($opt{'restart'} ? 'would restart the dev server unless the landing changed only assets' : 'would not restart (--no-restart)');
 	say_step($opt{'remove'} ? 'would remove this worktree afterwards' : 'would leave the worktree in place');
+	say_step('a real run also needs --owner-permission (the owner\'s expressed permission to land on main)')
+		unless $opt{'owner_permission'};
 	exit 0;
+}
+
+# --- the owner's expressed permission, or no hand-land ---------------------
+# agent_land pushes main directly and holds the shared landing lock while the
+# suite runs, so a mistaken run starves the coordinator for its whole duration.
+# An agent reaches for it by mistake (it is the old sole-agent recipe, and a
+# lone agent cannot know it is not sole), so the flag is the gate: without the
+# owner's explicitly expressed permission for this landing there is no run at
+# all - no backup push, no lock, nothing moved. Agents queue instead, sole or
+# not; queueing to working works for a lone agent too.
+unless ($opt{'owner_permission'}) {
+	refuse('agent_land.pl lands directly on main, bypassing the queue, the coordinator and the promotion. '
+		. 'Agents land by queueing instead: commit, then `perl scripts/land_enqueue.pl --trunk working --wait`. '
+		. 'This hand-land may run only with --owner-permission, and only when the human owner has explicitly '
+		. 'expressed permission for this landing - never on an agent\'s own initiative.', 'no_owner_permission');
 }
 
 # --- refuse before anything moves -----------------------------------------
@@ -699,10 +730,15 @@ sub restart_and_verify {
 sub usage {
 	my ($code) = @_;
 	print STDERR <<'USAGE';
-agent_land.pl - land one agent's branch onto the trunk, once, behind a lock
-  perl scripts/agent_land.pl [--branch B] [--trunk main] [--jobs N] [--wait 300]
-                             [--dry-run] [--no-restart] [--defer-restart]
+agent_land.pl - land one agent's branch onto main, once, behind a lock
+  perl scripts/agent_land.pl --owner-permission [--branch B] [--trunk main]
+                             [--jobs N] [--wait 300] [--dry-run]
+                             [--no-restart] [--defer-restart]
                              [--json] [--keep] [--reason TEXT]
+  A real run requires --owner-permission: the human owner's explicitly
+  expressed permission for this landing on main. Agents normally queue with
+  `perl scripts/land_enqueue.pl --trunk working --wait` instead. A --dry-run
+  plan changes nothing and needs no flag.
 USAGE
 	exit $code;
 }

@@ -3425,6 +3425,22 @@ sub coding_execute($c, $action, $touched) {
 		return 'refused: --output writes a file' if $cmd =~ /\s--output(?:=|\s|$)/;
 		return 'refused: only git remote -v is read-only'
 			if $cmd =~ /\bgit\s+remote\b/ && $cmd !~ /\bgit\s+remote\s+-v\s*$/;
+		# agent_land.pl pushes main directly, bypassing the queue and the
+		# coordinator (a mistaken run held the landing gate for fourteen
+		# minutes on 2026-12-12 while three queued tickets waited). The
+		# parent may run it only with --owner-permission, and only when the
+		# owner has explicitly expressed permission for this landing; a
+		# subagent may not run it at all (coding_child_run_ok). A compile
+		# check (`perl -c scripts/agent_land.pl`) is not this shape and
+		# stays allowed. The script itself refuses without the flag too.
+		if ($cmd =~ /^perl\s+scripts\/[\w.\/-]*agent_land\.pl(?:\s|$)/) {
+			my @words = split /\s+/, $cmd;
+			return 'refused: scripts/agent_land.pl lands directly on main, bypassing the queue and the coordinator; '
+				. 'queue instead with `perl scripts/land_enqueue.pl --trunk working --wait`. '
+				. 'Run agent_land only with --owner-permission, and only when the owner has explicitly expressed '
+				. 'permission for this landing'
+				unless grep { $_ eq '--owner-permission' || /^--owner-permission=/ } @words;
+		}
 		my $repo = coding_repo();
 		my $out = `cd "$repo" && $cmd 2>&1`;
 		$out = '' unless defined $out;

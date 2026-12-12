@@ -5249,6 +5249,11 @@ Rules:
   conversation runs in its own worktree, so after the commit ship with
   `perl scripts/land_enqueue.pl --trunk working --wait` through run; push and
   restart are refused there, and the lander runs the suite and lands the branch.
+  Never run `perl scripts/agent_land.pl` through run: it lands directly on
+  `main`, bypassing the queue, and the run tool refuses it. The one exception
+  is `--owner-permission`, and only when the owner has explicitly expressed
+  permission for that landing in this conversation; the script refuses
+  without the flag either way.
   Commit as the subject "v<version> - <summary>" once bumped. Unless the task
   says to show the change first or not to land, finish by landing it; if it does
   say so, stop after the change and say what you would commit - do not commit.

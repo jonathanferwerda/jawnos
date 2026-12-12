@@ -39,8 +39,10 @@ re-enqueued branch does not double-record.
 
 ## Which landing method
 
-Three paths, and the condition picks one. Agents queue; a lone agent on a quiet box may land the
-branch itself; the primary-checkout recipe is the human owner's alone.
+Three paths, and the condition picks one. Agents queue — a lone agent too. The direct
+`agent_land.pl` hand-land is the owner's emergency path and now refuses to run at all without
+`--owner-permission` (the owner's explicitly expressed permission for that landing; a `--dry-run`
+plan needs no flag); the primary-checkout recipe is the human owner's alone.
 
 - **Queue it** (`perl scripts/land_enqueue.pl --trunk working --wait`, the default for agents; use
   it whenever more than one agent is working):
@@ -51,11 +53,17 @@ branch itself; the primary-checkout recipe is the human owner's alone.
   longer ancestors and `git branch -d` declines: the verdict prints the two commands that do work,
   `git worktree remove <dir>` and `git branch -D <branch>`. A refused ticket keeps the worktree:
   repair it once (see below) and enqueue again; never run `agent_land.pl` on the same branch.
-- **Land it yourself** (`perl ~/jawnos/scripts/agent_land.pl`, from the worktree root): the owner's
-  emergency path; one agent at the gate, which the lock makes safe. It bumps `VERSION`, runs the
-  suite once, pushes, restarts and removes the worktree. It moves **main directly**, bypassing
-  `working` and its promotion; do not use it for normal work. `--keep` is only for work that
-  continues (an open checkpoint) or a handoff; a refusal keeps the worktree anyway.
+- **Land it yourself — only with the owner's expressed permission**
+  (`perl ~/jawnos/scripts/agent_land.pl --owner-permission`, from the worktree root): the owner's
+  emergency path; one agent at the gate, which the lock makes safe. Without `--owner-permission`
+  the script refuses before anything moves. That flag may be passed only when the human owner has
+  explicitly expressed permission for this landing — never because an agent judges itself sole
+  (2026-12-12: a lone agent's mistaken run held the shared gate for fourteen minutes while three
+  queued tickets waited and the coordinator reported the gate busy every ten seconds). It bumps
+  `VERSION`, runs the suite once, pushes, restarts and removes the worktree. It moves **main
+  directly**, bypassing `working` and its promotion; do not use it for normal work — queueing
+  works for a sole agent too. `--keep` is only for work that continues (an open checkpoint) or a
+  handoff; a refusal keeps the worktree anyway.
 - **Hand-land as the owner** (the human-only path): only when you are the **sole agent on this box
   and the primary checkout is yours** — no other agent is working and no queue is draining. Then
   `perl scripts/version_bump.pl` → commit with `JAWNOS_ALLOW_PRIMARY_COMMIT=1` → `git push` →
@@ -109,7 +117,8 @@ cannot reach the server should not be pushed as though it did.
 
 ## The gate, step by step
 
-`perl ~/jawnos/scripts/agent_land.pl`, run **from the worktree root**, lands it. Run the primary
+`perl ~/jawnos/scripts/agent_land.pl --owner-permission`, run **from the worktree root** (with the
+owner's explicitly expressed permission; a `--dry-run` plan needs no flag), lands it. Run the primary
 checkout's copy, not the worktree's: a worktree holds its own checkout of the lander, so an agent whose
 worktree is behind runs an older lander — the one before backup branches were deleted, or before the
 bare-repo guard. The path is only how the script is found; it still works on the checkout you are in.
@@ -178,7 +187,8 @@ verdict yet. On 1, read the class:
 A second refusal ends the attempt. On 2, the ticket is still queued: report "queued, not landed" with
 its id and keep the worktree.
 
-For the lone-agent lander (`agent_land.pl`), the lander is the last step, not a loop. When it exits
+For the permission-gated hand-land (`agent_land.pl --owner-permission`), the lander is the last
+step, not a loop. When it exits
 non-zero, the run is over: report the refusal with its reason and stop. Do not re-run it hoping the
 lock or a flaky test has cleared, and do not fall back to `git push` and `restart.pl` by hand — that
 is how two agents resume sweeping each other's work. A landing takes a minute or two (rebase, one
@@ -220,11 +230,13 @@ nothing — ignored files such as `.shots/`, `releases/` and the live database d
 loop event says why. The first run creates `origin/working` from `origin/main`.
 
 A direct commit to main (or `agent_land.pl`) breaks the fast-forward promotion: main must stay an
-ancestor of working. The hand-land path is the owner's emergency route, not the normal one.
+ancestor of working. The hand-land path is the owner's emergency route — gated on
+`--owner-permission` so a mistaken agent run refuses outright — not the normal one.
 
 ## The landing queue and the train
 
-Queueing is the agent default; the lander is the lone agent's shortcut on a quiet box.
+Queueing is the agent default, sole agent included; the lander is the owner's permission-gated
+emergency path, not a lone agent's shortcut.
 `perl scripts/land_enqueue.pl --trunk working --wait` from the worktree validates the branch, backs
 it up to origin and writes a ticket in `<git-common-dir>/land-queue/`. With `--authority <host>` the
 ticket is written
@@ -453,7 +465,9 @@ rebase immediately before running the gate:
   ports stay fixed (3000/3001/3001). Do not run a server from a worktree, and do not run
   server-binding tests in parallel with another agent.
 - `perl/` and `lib/` are reached by cwd-relative `require`, so run commands from the worktree root.
-- Land from here with `perl ~/jawnos/scripts/agent_land.pl`, the **primary checkout's** copy: a
+- Land from here only with the owner's expressed permission, with
+  `perl ~/jawnos/scripts/agent_land.pl --owner-permission`, the **primary checkout's** copy (agents
+  otherwise queue with `land_enqueue.pl`): a
   worktree's own copy can be behind. The gate refuses while the primary checkout has tracked changes,
   so keep that checkout clean. A successful landing deletes this worktree; `--keep` leaves it
   standing (a refused landing always keeps it).

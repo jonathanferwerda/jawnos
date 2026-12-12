@@ -284,6 +284,10 @@ sub land {
 	local $ENV{'JAWNOS_ASSET_REVISION_FILE'} = "$f->{'marker'}/asset-revision";
 	my $cwd = getcwd();
 	chdir $f->{'wt'} or die "chdir worktree: $!";
+	# Every landing here is the owner's permitted hand-land; the flagless
+	# refusal has its own subtest below, calling the script directly.
+	unshift @args, '--owner-permission'
+		unless grep { $_ eq '--owner-permission' } @args;
 	my ($code, $out) = sh($^X, 'scripts/agent_land.pl', @args);
 	chdir $cwd or die "chdir back: $!";
 	return ($code, $out);
@@ -320,6 +324,40 @@ subtest 'a dry run reports the plan and touches nothing' => sub {
 	my (undef, $base)   = git($f->{'primary'}, 'rev-parse', 'main');
 	is($origin, $base, 'origin/main did not move');
 	is(read_file("$f->{'primary'}/VERSION"), "0.1.1\n", 'and VERSION did not move');
+};
+
+# --- no owner permission, no hand-land ------------------------------------
+
+subtest 'without --owner-permission the lander refuses before anything moves' => sub {
+	my $f = fixture();
+	commit_in_worktree($f, 'note.txt', "a\n", 'v0.1.1 - add a note');
+
+	# Call the script directly, not through land(): the helper adds the flag.
+	local $ENV{'AGENT_LAND_TEST_DIR'} = $f->{'marker'};
+	local $ENV{'JAWNOS_TEST_SLOTS_DIR'} = "$f->{'marker'}/slots";
+	local $ENV{'JAWNOS_ASSET_REVISION_FILE'} = "$f->{'marker'}/asset-revision";
+	my $cwd = getcwd();
+	chdir $f->{'wt'} or die "chdir worktree: $!";
+	my ($rc, $out) = sh($^X, 'scripts/agent_land.pl');
+	my ($drc, $dout) = sh($^X, 'scripts/agent_land.pl', '--dry-run');
+	chdir $cwd or die "chdir back: $!";
+
+	is($rc, 1, 'the lander refuses');
+	like($out, qr/lands directly on main, bypassing the queue/,
+		'and says the hand-land bypasses the queue');
+	like($out, qr/land_enqueue\.pl --trunk working --wait/,
+		'and names the queue agents use instead');
+	like($out, qr/--owner-permission/, 'and the flag the owner\'s permission is passed with');
+	is($drc, 0, 'a dry-run plan still prints without the flag (it changes nothing)');
+	like($dout, qr/would lock/, 'and the plan is the usual one');
+
+	my ($brc, $backup) = git($f->{'primary'}, 'rev-parse', '--verify', '-q', 'origin/agent/task');
+	ok($brc != 0, 'no branch backup was pushed - the refusal precedes every side effect');
+	ok(!-e "$f->{'marker'}/suite",   'no suite ran');
+	ok(!-e "$f->{'marker'}/restart", 'nothing restarted');
+	my (undef, $origin) = git($f->{'primary'}, 'rev-parse', 'origin/main');
+	my (undef, $base)   = git($f->{'primary'}, 'rev-parse', 'main');
+	is($origin, $base, 'origin/main did not move');
 };
 
 # --- the gate refuses before it pushes ------------------------------------
