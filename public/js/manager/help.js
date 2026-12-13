@@ -462,6 +462,8 @@ function helpActionLabel(a) {
 	if (a.action === 'security_query') { return 'Checking your security…'; }
 	if (a.action === 'sound_query') { return 'Reading your sound…'; }
 	if (a.action === 'notifications_query') { return 'Reading your notifications…'; }
+	if (a.action === 'stage_query') { return 'Reading your Stage scenes…'; }
+	if (a.action === 'ide_query') { return 'Reading your IDE…'; }
 	if (a.action === 'agenda') { return (String(a.which || '').toLowerCase() === 'next') ? 'Checking your next appointment…' : 'Reading your calendar…'; }
 	if (a.action === 'froggoli_quick') { return 'Finding the next thing…'; }
 	if (a.action === 'shrobbes_stores') { return 'Checking the stores…'; }
@@ -1182,6 +1184,13 @@ function helpDoAction(a, cb, turn, panel) {
 			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your Stage scenes.', '', { ok: false }); return; }
 			cb(r.speech || '', r.speech || '', { ok: true });
 		}).fail(function () { cb('I could not read your Stage scenes.', '', { ok: false }); });
+		return;
+	}
+	if (a.action === 'ide_query') {
+		$.get('/manager/help/ide_query', { mode: a.mode || '', name: a.name || '', file: a.file || '', q: a.q || '', search: a.search || '', count: a.count || '', timestamp: a.timestamp || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your IDE.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read your IDE.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'agenda') {

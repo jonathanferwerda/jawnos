@@ -6125,6 +6125,68 @@ sub stage_intent_plan {
 	};
 }
 
+# IDE: save the file the panel has open. The shape is detected here (one
+# named open file, or exactly one file open for "the file"/"it"), but no
+# save stages yet: the buffer's full words live in the browser's
+# IndexedDB draft, and there is no confirmation-gated handoff that carries
+# them to /manager/ide/save. The ide save action requires `content`, and
+# the generic executor collapses newlines and caps a value at 500
+# characters, so staging now would half-succeed and could mangle a file.
+# Every save command therefore declines until the browser hands the open
+# buffer over with the person's yes (browser draft -> confirmation-gated
+# full text -> ide/save). Reads still route to ide_query.
+sub ide_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $flat = lc "$question";
+	$flat =~ s/[\x{2018}\x{2019}]/'/g;
+	$flat =~ s/\s+/ /g;
+	$flat =~ s/^\s+|\s+$//g;
+	$flat =~ s/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)//;
+	$flat =~ s/\s*(?:please|now)\s*[.!]*\s*$//;
+	$flat =~ s/[.!]\s*$//;
+	return undef unless length $flat;
+	return undef unless $flat =~ /^save\b/;
+	return undef if $flat =~ /\b(?:as|copy|everything|all|both|and|then|close|quit|restart|reload|delete|remove|create|new|open)\b/;
+
+	my $rest = $flat;
+	$rest =~ s/^save\s+//;
+	$rest =~ s/\s+(?:in|from)\s+(?:the\s+)?(?:ide|editor)\b.*$//;
+	my $named = $rest;
+	$named =~ s/^(?:the\s+|this\s+|that\s+|my\s+)//;
+	$named =~ s/^(?:open|current)\s+//;
+	$named =~ s/^file\s+//;
+	$named =~ s/\s+(?:file|tab|buffer)$//;
+	$named =~ s/^\s+|\s+$//g;
+	my $unnamed = !length($named) || $named =~ /^(?:it|that|this|file|tab|buffer|changes?|edits?)$/;
+
+	my $tabs = eval { &subs::_guide_ide_tabs() } || [];
+	return undef unless ref $tabs eq 'ARRAY';
+	my @open = grep { ref $_ eq 'HASH' && $_->{'open'} } @{$tabs};
+	return undef unless @open;
+
+	my $pick;
+	if ($unnamed) {
+		return undef unless @open == 1;
+		$pick = $open[0];
+	}
+	else {
+		my ($found, $how) = eval { &subs::_guide_ide_find(\@open, $named) };
+		return undef unless ref $found eq 'HASH' && length($how // '');
+		$pick = $found;
+	}
+	return undef if $pick->{'sealed'};
+	my $file = eval { &subs::_guide_ide_clean($pick->{'path'}) } || '';
+	return undef unless length $file;
+
+	# TODO: the buffer handoff is not built. Until the browser's IndexedDB
+	# draft can be carried as full text through a confirmation-gated save to
+	# ide/save, every save declines here rather than staging a plan the
+	# executor's content gate (one line, 500 characters) would half-write.
+	# t/1416-ide-query.t carries the TODO assertion for this gap.
+	return undef;
+}
+
 # Turn a clear mark-mail-read command into its staged email action:
 #   "mark all my mail read"
 #   "mark the inbox read"

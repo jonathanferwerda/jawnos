@@ -745,6 +745,20 @@ our @guide_tools_generated = (
 		},
 	},
 	{
+		name => 'ide_query',
+		desc => 'answer an IDE question from the IDE panel\'s own remembered record, read-only: the surface mode (Files or Agent), the folder the tree is rooted in, the files open in the editor tabs with the active one marked, one named open or remembered file (a sealed file is named sealed), the folders unfolded in the tree, every file the panel remembers as open or closed, and counts. Set "mode" to status, tabs, tab, active, folders, recent or counts; "name" names the one file, and loose names settle only on exactly one match. The editor\'s text, its buffer and a bounded excerpt are not read here: the buffer lives in the browser, not in the panel\'s stored settings or cache, so those modes decline with that reason. Saved-versus-unsaved state, the tree\'s children (listed live from disk), and editor theme/wrap/font (the house theme\'s) decline too. Coding conversations, threads, turns and runs stay the Coding agent\'s, the terminal stays Terminal\'s, office documents stay Office\'s and Notes stays Notes\'. Saving a file stages the existing ide save action through help::ide_intent_plan, which names the open file but never supplies its words; this tool only reads, never opens, saves, closes, deletes or reads a file.',
+		example => '{"action":"ide_query","mode":"tabs"}',
+		args => {
+			'count' => '10',
+			'file' => 'testing',
+			'mode' => 'status',
+			'name' => 'testing',
+			'q' => 'testing',
+			'search' => 'testing',
+			'timestamp' => 'a moment in epoch milliseconds',
+		},
+	},
+	{
 		name => 'agenda',
 		desc => 'answer what is on the person\'s calendar: set "period" to today, tomorrow or this week to list that period\'s appointments, or set "which" to next for their next appointment. It reads only the appointments they can see, grouped by day; never guess an appointment',
 		example => '{"action":"agenda","period":"today"}',

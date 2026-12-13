@@ -1936,6 +1936,10 @@ sub _voice_funnel_warehouse_params {
 	}
 	# Duration questions are the inventory panel's, however they end.
 	return undef if $low =~ /\bhow\s+(?:many|much)\b.*\b(?:hours|minutes|time)\b/ && $low !~ /\b(?:on hand|in stock|shelf|stock|arrived|purchases?)\b/;
+	# The IDE panel's open tabs and file counts are the ide lane's, not a
+	# shelf search ("how many files are open in the IDE?" was being read
+	# as a level lookup).
+	return undef if $low =~ /\bide\b|\beditor\b|\btree\b|\bunfolded\b|\bopen\s+tabs?\b|\btabs?\s+(?:are\s+)?open\b/;
 	# A live balance ("the balance of my koho account") is the money tool's;
 	# the warehouse accounts are only the anchored snapshots, so only an
 	# anchored balance question is the shelf's.
@@ -2755,6 +2759,10 @@ sub _voice_funnel_email_params {
 	$low =~ s/[\x{2018}\x{2019}]/'/g;
 	return undef if $low =~ /\bbudget\b/;
 	return undef if $low =~ /\b(?:shopping|wish)\s+list\b/;
+	# The IDE panel's root, unfolded folders, open tabs and file counts are
+	# the ide lane's, not a mail folder list ("what folders are unfolded in
+	# the IDE?" was being read as the mailbox's folders).
+	return undef if $low =~ /\bide\b|\beditor\b|\btree\b|\bunfolded\b|\bopen\s+tabs?\b|\btabs?\s+(?:are\s+)?open\b/;
 	# Folders-app shapes with no mail word are the folders tool's: its queue,
 	# free space, and a named home folder's listing ("what's in the
 	# Documents folder?"), never a mail folder list. A plain "which folders
@@ -4634,6 +4642,9 @@ sub _voice_funnel_folders_params {
 	return undef unless length $low;
 
 	# --- declines: the neighbours' and every command shape, first ---
+	# The IDE panel's root, unfolded folders, open tabs and file counts are
+	# the ide lane's, not a home folder listing (the IDE seam).
+	return undef if $low =~ /\bide\b|\beditor\b|\btree\b|\bunfolded\b|\bopen\s+tabs?\b|\btabs?\s+(?:are\s+)?open\b/;
 	return undef if $low =~ /\b(?:gallery|photos?|pictures?|albums?)\b/;
 	return undef if $low =~ /\b(?:music|songs?|tracks?|singers?|now\s+playing)\b|\bplay\s+(?:music|a\s+song|some\s+music)\b/;
 	return undef if $low =~ /\b(?:seal|unseal|encrypt|decrypt|reseal|shred)\b/;
@@ -5559,6 +5570,147 @@ sub voice_funnel_stage_answer {
 	return { handled => 1, kind => 'stage_query', mode => $params->{'mode'}, speech => $r->{'speech'} };
 }
 
+# Turn an IDE-shaped question into guide_ide_answer arguments, or undef
+# when the shape does not settle. Only reads of the panel's remembered
+# record are claimed: the surface mode (Files/Agent), the tree's root,
+# the open tabs and the active one, the unfolded folders, the remembered
+# files and counts. The decline list is deliberate:
+# - coding conversations, threads, turns and runs decline (Coding's);
+# - the terminal and its commands decline (Terminal's);
+# - Office documents decline (Office's);
+# - Notes declines (Notes' own app);
+# - the Folders app's jobs/listings decline;
+# - the tree's children decline (the panel lists them live from disk);
+# - file content, the buffer and excerpts decline (the text lives in the
+#   browser, not in the panel's stored record);
+# - saved-versus-unsaved declines (the draft is the browser's);
+# - editor theme/wrap/font decline (the house theme owns them);
+# - every command declines: opening, closing, creating or deleting a file
+#   stays with the IDE window, and saving stages through
+#   help::ide_intent_plan's ide save action. This parser only reads.
+sub _voice_funnel_ide_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	$low =~ s/\s+/ /g;
+	$low =~ s/^\s+|\s+$//g;
+	$low =~ s/[?.!]+\s*$//;
+	return undef unless length $low;
+
+	# The IDE's own mode question is a status read, not a coding ask.
+	my $mode_ask = $low =~ /\bwhat\s+mode\s+is\s+(?:the\s+)?(?:ide|editor)\b/
+		|| $low =~ /\b(?:is|are)\s+(?:the\s+)?(?:ide|editor)\s+(?:in\s+)?(?:the\s+)?(?:files|agent)\s+mode\b/;
+
+	# --- declines: the neighbours' shapes, first ---
+	# Coding agent conversations, threads, turns and runs are Coding's.
+	return undef if !$mode_ask && $low =~ /\bcoding\b|\bagents?\b|\bthreads?\b|\bconversations?\b|\bturns?\b|\bsubagents?\b|\bsteer\b|\bmodels?\b|\btokens?\b|\btranscript\b/;
+	# The terminal and every command shape are the Terminal's.
+	return undef if $low =~ /\bterminals?\b|\bshells?\b|\bbash\b|\bcommand\s+line\b|\bcommands?\b/;
+	# Office documents are Office's own shapes.
+	return undef if $low =~ /\boffice\b|\bdocuments?\b|\bpdfs?\b|\bspreadsheets?\b|\bslides?\b|\bdeck\b|\bword\s+file\b/;
+	# Notes is its own app (a file called notes.txt still reads).
+	return undef if $low =~ /\bnotes\b(?!\s*\.)/;
+	# The Folders app's listing/job shapes are not the IDE tree.
+	return undef if $low =~ /\bfolders?\b/
+		&& $low !~ /\bide\b|\beditor\b|\btree\b|\bunfolded\b/
+		&& $low =~ /\blist\b|\bjobs?\b|\bqueue\b|\bspace\b|\bseal\w*\b|\bbackground\b|\bwhat\b|\bwhich\b|\bshow\b/;
+	# The tree's children are listed live by the panel, not stored.
+	return undef if $low =~ /\bwhat(?:'s| is)\s+in\s+(?:the\s+)?(?:folder|tree|directory)\b/
+		|| $low =~ /\blist\s+(?:the\s+)?files?\s+in\b/
+		|| $low =~ /\bchildren\b|\bshow\s+me\s+the\s+tree\b/;
+	# The editor's text, buffer and excerpts are never read.
+	return undef if $low =~ /\bcontents?\b|\btext\s+of\b|\bbuffer\b|\bexcerpt\b|\bwhat\s+does\b.*\bsay\b/
+		|| $low =~ /\bread\s+(?:the\s+|that\s+|this\s+)?file\b|\bcode\s+in\b|\blines?\s+of\b/;
+	# Saved-versus-unsaved is the browser's draft, not the panel's record.
+	return undef if $low =~ /\bunsaved\b|\bdirty\b|\bmodified\b|\buncommitted\b|\b(?:is|are)\s+(?:it|the file|the tab)\s+saved\b/;
+	# The editor's theme, wrapping and font are the house theme's.
+	return undef if $low =~ /\bthemes?\b|\bwrap(?:ping|s)?\b|\bfonts?\b|\bcolou?rs?\b/;
+	# Every command; the staged ide save plan owns the save shapes.
+	return undef if $low =~ /^(?:please\s+)?(?:open|close|save|write|create|delete|remove|edit|new|switch|press|commit)\b/
+		|| $low =~ /\b(?:open|close|save|create|delete|remove|edit|switch)\s+(?:the\s+|this\s+|that\s+|my\s+)?(?:file|tab|editor|ide|buffer)\b/;
+
+	# Only the IDE's own words are claimed; a bare file talk stays the model's.
+	my $ctx = $low =~ /\bide\b|\beditor\b|\btree\b|\btabs?\b|\bopen\s+(?:files?|tabs?)\b|\bfiles?\s+(?:are\s+)?open\b|\btabs?\s+(?:are\s+)?open\b|\bunfolded\b|\bactive\s+(?:file|tab)\b/;
+	return undef unless $ctx;
+
+	# The active tab, before the one-file shapes it resembles.
+	if ($low =~ /\bwhich\s+(?:file|tab)\s+is\s+active\b/
+		|| $low =~ /\bwhat(?:'s| is)\s+(?:the\s+)?active\s+(?:file|tab)\b/
+		|| $low =~ /\bactive\s+(?:file|tab)\b/) {
+		return { mode => 'active' };
+	}
+
+	# One named file: is X open?
+	my $name;
+	$name = $1 if $low =~ /\bis\s+(.+?)\s+open\s+in\s+(?:the\s+)?(?:ide|editor)\b/;
+	$name = $1 if !defined $name && $low =~ /\bis\s+(?:the\s+)?file\s+(.+?)\s+open\b/;
+	$name = $1 if !defined $name && $low =~ /\bwhat\s+about\s+(.+?)\s+(?:in\s+(?:the\s+)?(?:ide|editor)|as\s+a\s+tab)\b/;
+	$name = $1 if !defined $name && $low =~ /\b(?:is|check)\s+(?:the\s+)?(?:file\s+)?(.+?)\s+open\b/;
+	if (defined $name) {
+		$name =~ s/^\s+|\s+$//g;
+		$name =~ s/^(?:the\s+)//;
+		$name =~ s/\s+(?:please|open)$//;
+		return { mode => 'tabs' } if $name =~ /^(?:a\s+|any\s+|the\s+)?(?:files?|tabs?|buffer)$/;
+		return { mode => 'tab', name => $name } if length $name;
+	}
+	# Counts, before the lists they count.
+	if ($low =~ /\bhow\s+many\s+(?:files?|tabs?)\s+(?:are\s+)?open\b/
+		|| $low =~ /\bhow\s+many\s+(?:open\s+)?(?:files?|tabs?)\b/
+		|| $low =~ /\bhow\s+many\s+folders?\s+(?:are\s+)?unfolded\b/) {
+		return { mode => 'counts' };
+	}
+	# Folders unfolded and the tree's root.
+	if ($low =~ /\bunfolded\s+folders?\b/
+		|| $low =~ /\bfolders?\s+(?:are\s+)?unfolded\b/
+		|| $low =~ /\bwhich\s+folders?\s+(?:are\s+)?(?:open|unfolded)\b/
+		|| $low =~ /\bwhat\s+(?:folder|root)\s+(?:is\s+)?(?:the\s+)?(?:ide|editor)\b/
+		|| $low =~ /\bwhich\s+folder\s+(?:is\s+)?(?:the\s+)?(?:ide|editor)\s+(?:working\s+)?in\b/
+		|| $low =~ /\bwhere\s+is\s+(?:the\s+)?ide\s+(?:working|rooted)\b/) {
+		return { mode => 'folders' };
+	}
+	# The files the panel remembers.
+	if ($low =~ /\brecent\s+(?:ide\s+)?files?\b/
+		|| $low =~ /\bfiles?\s+the\s+ide\s+(?:remembers|has\s+opened)\b/
+		|| $low =~ /\bwhat\s+files?\s+has\s+(?:the\s+)?ide\s+opened\b/) {
+		return { mode => 'recent' };
+	}
+	# The open tabs.
+	if ($low =~ /\bwhat\s+(?:files?|tabs?)\s+(?:are\s+)?open\b/
+		|| $low =~ /\bwhich\s+(?:files?|tabs?)\s+(?:are\s+)?open\b/
+		|| $low =~ /\b(?:which|what)\s+(?:file|tab)\s+(?:is\s+)?open\b/
+		|| $low =~ /\bwhich\s+files?\s+(?:does|do)\s+(?:the\s+)?ide\s+(?:have\s+)?open\b/
+		|| $low =~ /\b(?:is|are)\s+there\s+(?:any\s+)?(?:files?|tabs?)\s+open\b/
+		|| $low =~ /\bis\s+(?:a\s+|the\s+|any\s+)?(?:file|tab|buffer)\s+open\b/
+		|| $low =~ /\b(?:files?|tabs?)\s+open\s+in\s+(?:the\s+)?(?:ide|editor)\b/
+		|| $low =~ /\bwhat(?:'s| is)\s+open\s+in\s+(?:the\s+)?(?:ide|editor)\b/
+		|| $low =~ /\blist\s+(?:the\s+)?open\s+(?:files?|tabs?)\b/
+		|| $low =~ /\bshow\s+(?:me\s+)?(?:the\s+)?open\s+(?:files?|tabs?)\b/
+		|| $low =~ /\blist\s+(?:my\s+|the\s+)?(?:ide\s+)?(?:tabs?|open\s+files?)\b/
+		|| $low =~ /^\s*open\s+(?:files?|tabs?)\s*$/) {
+		return { mode => 'tabs' };
+	}
+	# The whole remembered status.
+	if ($low =~ /\bide\s+(?:status|overview|record)\b/
+		|| $low =~ /\bwhat(?:'s| is)\s+(?:the\s+)?ide\b/
+		|| $low =~ /^\s*ide\s*$/
+		|| $low =~ /\bide\b[^.]*\b(?:status|state|stored|record)\b/
+		|| $low =~ /\bhow\s+is\s+(?:the\s+)?ide\b/
+		|| $mode_ask) {
+		return { mode => 'status' };
+	}
+	return undef;
+}
+
+sub voice_funnel_ide_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_ide_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_ide_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'} && defined $r->{'speech'};
+	return { handled => 1, kind => 'ide_query', mode => $params->{'mode'}, speech => $r->{'speech'} };
+}
+
 # ---- measures --------------------------------------------------------------
 # A measure is recorded on the person's own app: each measure appointment
 # carries an array in `measures`, and one element of that array is one reading
@@ -6251,6 +6403,14 @@ sub voice_funnel_fast($text, $meta = {}) {
 	return $sound if $sound;
 	my $stage = &voice_funnel_stage_answer($text, $meta);
 	return $stage if $stage;
+	# The IDE panel's remembered record: the Files or Agent mode, the tree's
+	# root, the open tabs and the active one, the unfolded folders, the
+	# remembered files and counts. Coding conversations, the terminal,
+	# Office documents, Notes, the Folders app's jobs, the tree's children,
+	# file text and buffers, saved state, editor theme/wrap/font and every
+	# command decline in the parser - it only reads.
+	my $ide = &voice_funnel_ide_answer($text, $meta);
+	return $ide if $ide;
 	# The Notifications panel's own notices: the list, the latest, unread
 	# and seen, a word/tag/app search, counts and status. Reminders (the
 	# clock lane), email/chat/phone notification sources named by name,

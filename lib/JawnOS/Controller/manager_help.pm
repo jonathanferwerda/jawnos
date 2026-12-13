@@ -1093,6 +1093,7 @@ sub action_34818 {
 			|| &help::sound_intent_plan($question)
 			|| &help::notifications_intent_plan($question)
 			|| &help::stage_intent_plan($question)
+			|| &help::ide_intent_plan($question)
 			|| &help::delayed_intent_plan($question)
 			|| &help::start_intent_plan($question)
 			|| &help::quick_reply_plan($question);
@@ -2000,8 +2001,7 @@ sub action_34818 {
 		my %GUIDE_READ_VERB = map { $_ => 1 } qw(
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
-			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query sound_query
-			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query sound_query notifications_query stage_query
+			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query sound_query notifications_query stage_query ide_query
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
@@ -3929,6 +3929,33 @@ sub action_37752 {
 	$c->render(json => {
 		ok => 1, speech => ($r->{'speech'} // ''),
 	});
+}
+
+# The IDE answer: the IDE panel's own remembered record - the Files or
+# Agent mode, the tree's root, the open tabs and the one marked active,
+# the unfolded folders, the files the panel remembers and counts.
+# guide_ide_answer only reads the panel's stored settings: it never
+# opens, saves, closes or deletes a file, never reads a file's text, and
+# names a sealed file as sealed. Saving stays with the staged ide save
+# action through help::ide_intent_plan. This route only passes the
+# answer through, unchanged.
+# GET /manager/help/ide_query
+sub action_37753 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_ide_answer({
+			mode => $c->param('mode') || '',
+			name => $c->param('name') || '',
+			file => $c->param('file') || '',
+			q => $c->param('q') || '',
+			search => $c->param('search') || '',
+			count => $c->param('count') || '',
+			timestamp => $c->param('timestamp') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read your IDE.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }
 
 # The agenda answer the watch's fast resolver gives, for the Guide window and its
