@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/windows/02_fit.js public/js/manager/windows.js public/js/manager/windows/03_stack.js public/css/manager.css
+# tests-for: public/js/manager/windows/02_fit.js public/js/manager/windows.js public/js/manager/windows/03_stack.js public/css/manager.css templates/layouts/manager.html.ep
 # covers:    a drag to either edge draws the half the window will take, from one
 #            shared geometry, and a window dragged out of a half (or a maximize)
 #            is re-anchored so it stays under the pointer instead of trailing it.
@@ -19,6 +19,7 @@ use RepoSource;
 
 my $root = repo_root();
 my $fit     = read_file("$root/public/js/manager/windows/02_fit.js");
+my $layout  = read_file("$root/templates/layouts/manager.html.ep");
 my $windows = read_file("$root/public/js/manager/windows.js");
 my $stack   = read_file("$root/public/js/manager/windows/03_stack.js");
 my $css     = read_file("$root/public/css/manager.css");
@@ -561,6 +562,117 @@ JS
 	my $foot_rc = $? >> 8;
 	diag($foot_out) if $foot_rc;
 	is($foot_rc, 0, 'a bar change re-fits the half and the maximize');
+}
+
+# --- the page zoom is the divisor of every desk measurement ------------------
+# The page's UI zoom paints a CSS pixel larger than a screen pixel, while the
+# viewport is still counted in screen pixels. A half, a fit or the backdrop's
+# share taken straight from the viewport therefore lands past the edge the
+# person can see: a window keeps its pixel height and its foot is cut off, and
+# the left/right split falls beyond the visual middle. One reader on the layout
+# answers the factor, and the half desk, the fit, the maximize and the backdrop
+# share all divide by it.
+like($layout, qr/function jawnosZoomFactor\(\)/, 'the layout has one reader for the page zoom');
+like($layout, qr/jawnos_zoom_factor_memo = pct \/ 100;/, 'it answers a factor');
+like($layout, qr/var raw = \(document\.documentElement\.style\.zoom \|\| ''\)/, 'read from the root the zoom is applied to');
+like($fit, qr/function windowHalfDesk\(\)/, 'the half desk is one helper');
+like($fit, qr/\$\(window\)\.width\(\) \/ zoom/, 'and it divides the viewport by the factor');
+like($fit, qr/var viewW = view\.width \/ zoom;/, 'the window fit does too');
+like($stack, qr/var half_share = Math\.round\(5000 \/ zoom\) \/ 100;/, 'the backdrop half is a zoom-correct share');
+unlike($stack, qr/\$\(window\)\.width\(\) \/ 2/, 'not a pixel half of the viewport');
+
+SKIP: {
+	skip 'node is needed to play a zoomed half', 1 unless $node && -x $node;
+
+	my ($zfh, $zoom_harness) = tempfile(SUFFIX => '.js', UNLINK => 1);
+	print $zfh <<'JS';
+'use strict';
+const fs = require('fs');
+const vm = require('vm');
+const windowStub = { width: 1920, height: 1080, visualViewport: null };
+
+function chain() {
+	return {
+		length: 0,
+		on: function () { return this; },
+		closest: function () { return { length: 0 }; },
+		offset: function () { return { top: 0 }; },
+		width: function () { return 0; },
+		height: function () { return 0; },
+		css: function () { return this; }
+	};
+}
+function $(sel) {
+	if (sel === windowStub) {
+		return {
+			on: function () { return this; },
+			width: function () { return windowStub.width; },
+			height: function () { return windowStub.height; }
+		};
+	}
+	return chain();
+}
+
+const sandbox = {
+	window: windowStub,
+	document: {},
+	navigator: { userAgent: 'test' },
+	$: $,
+	Math: Math,
+	console: console,
+	headerHeight: 40,
+	windowBottomClearance: function () { return 0; },
+	windowPhoneChecker: function () { return false; },
+	jawnosZoomFactor: function () { return 2; }
+};
+vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), sandbox);
+
+let failures = 0;
+function eq(name, got, want) {
+	if (got === want) { console.log('ok - ' + name); }
+	else { failures++; console.log('not ok - ' + name + ': ' + got + ' != ' + want); }
+}
+
+// At 200% the visible desk is half the viewport: 1920 screen pixels are 960
+// CSS pixels, so a half is 480 wide and the visible middle sits at 480.
+let r = sandbox.windowHalfRect('left');
+eq('a zoomed left half is half of the visible desk', r.width, 480);
+eq('and starts at the edge', r.left, 0);
+r = sandbox.windowHalfRect('right');
+eq('a zoomed right half starts at the visible middle', r.left, 480);
+eq('and is the same width', r.width, 480);
+
+// The snap writes a percentage of the viewport, so the share that lands on the
+// visible middle at 200% is a quarter, not a half.
+let style = {};
+let win = {
+	length: 1,
+	0: { getBoundingClientRect: function () { return null; } },
+	attr: function () { return ''; },
+	css: function (k, v) {
+		if (k && typeof k === 'object') {
+			for (var n in k) { style[n] = k[n]; }
+			return this;
+		}
+		if (v === undefined) { return (style[k] === undefined) ? '' : String(style[k]); }
+		style[k] = v;
+		return this;
+	}
+};
+sandbox.windowDimensionSetter = function () {};
+sandbox.windowHalfski(win, 'right');
+eq('the snapped half is half the visible width', style.width, '50%');
+eq('and its left is the visible middle', style.left, '25%');
+
+process.exit(failures ? 1 : 0);
+JS
+	close $zfh;
+
+	my $zoom_out = `$node "$zoom_harness" "$root/public/js/manager/windows/02_fit.js" 2>&1`;
+	my $zoom_rc = $? >> 8;
+	diag($zoom_out) if $zoom_rc;
+	is($zoom_rc, 0, 'a half is read and written against the zoomed desk');
 }
 
 done_testing();

@@ -267,7 +267,7 @@
 
 	<section class="display_card" data-card="zoom" data-group="accessibility" style="display:none">
 		<h3><%= &subs::ui('Accessibility') %></h3>
-		<p class="display_note"><%= &subs::ui('Scale the whole manager from 20% to 200%. The change previews as you drag and is saved for this device.') %></p>
+		<p class="display_note"><%= &subs::ui('Scale the whole manager from 20% to 200%. The new scale lands when you let go of the slider and is saved for this device; windows are re-fitted to it, so nothing is cut off at the bottom.') %></p>
 		<div class="display_slider_row">
 			<b><%= &subs::lang('display.zoom') %></b>
 			<input type="range" id="display_zoom" min="20" max="200" step="10" value="<%= &subs::html_text($current_state->{'ui_zoom'} || 100) %>">

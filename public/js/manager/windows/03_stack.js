@@ -785,11 +785,17 @@ function windowDimensionSetter(w) {
 		if (pinned) {
 			settingSetter({ 'app': app, 'setting': 'dimensions', 'value': dimensions });
 		}
-		if ((width / $(window).width()) > .95) {
+		// The page's UI zoom paints a CSS pixel larger than a screen pixel: a
+		// window's left and width are CSS pixels while the viewport is screen
+		// pixels. Comparing them through one desk width keeps a half a half at
+		// every zoom instead of reading a zoomed half as a free window.
+		var desk_width = (typeof windowHalfDesk == 'function') ? windowHalfDesk().width : $(window).width();
+		if (!(desk_width > 0)) { desk_width = $(window).width(); }
+		if ((width / desk_width) > .95) {
 			w.attr('view', 'max');
-		} else if (left <= 1 && (right <= ($(window).width() / 2 + 5) && right >= ($(window).width() / 2 - 5))) {
+		} else if (left <= 1 && (right <= (desk_width / 2 + 5) && right >= (desk_width / 2 - 5))) {
 			w.attr('view', 'left');
-		} else if (right > $(window).width() - 1 && (left >= ($(window).width() / 2 - 5) && left <= ($(window).width() /2 + 5))) {
+		} else if (right > desk_width - 1 && (left >= (desk_width / 2 - 5) && left <= (desk_width / 2 + 5))) {
 			w.attr('view', 'right');
 		} else { 
 			w.attr('view', '');
@@ -870,9 +876,16 @@ function windowBackgroundAdjuster(data) {
 	var layout = localStorage.getItem('layout') || '';
 	var layout_el = layout ? document.getElementById(layout) : null;
 	var full = (leftFree == rightFree) ? 1 : 0;
-	var half = full ? 0 : ($(window).width() / 2);
-	var width = full ? '100%' : (half + 'px');
-	var left = full ? '0px' : ((leftFree == 1) ? '0%' : (half + 'px'));
+	// The layer behind a snapped window gives way to the visible half. A pixel
+	// half of the viewport paints through the page's UI zoom and lands past the
+	// window's own edge, so both shares are written as percentages: they are
+	// measured against the viewport and land on the glass at every zoom.
+	var zoom = (typeof jawnosZoomFactor == 'function') ? jawnosZoomFactor() : 1;
+	if (!(zoom > 0)) { zoom = 1; }
+	var half_share = Math.round(5000 / zoom) / 100;
+	if (!(half_share > 0 && half_share < 100)) { half_share = 50; }
+	var width = full ? '100%' : (half_share + '%');
+	var left = full ? '0px' : ((leftFree == 1) ? '0%' : (half_share + '%'));
 	// Every other printer canvas fills the desk. The layers that give way to a
 	// snapped window are placed below - the timeline is the current layout canvas,
 	// and it draws at #background's width - so they are left out of this reset;

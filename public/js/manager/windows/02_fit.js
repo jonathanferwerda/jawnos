@@ -60,12 +60,25 @@ function windowMinimizer(timestamp,app) {
 // leaves free, half the screen wide, on the named side. windowHalfski applies
 // it and the drag preview draws it, so the highlight is exactly where the
 // window will land.
+//
+// A pixel length inside the page is painted through the page's UI zoom, but
+// $(window).width()/height() report the viewport in real screen pixels. Writing
+// half of the viewport straight into a CSS length therefore paints past the
+// visual middle when the zoom is not 100%, so every measurement here is divided
+// by the zoom factor first: the half is half of what the person can see.
+function windowHalfDesk() {
+	var zoom = (typeof jawnosZoomFactor == 'function') ? jawnosZoomFactor() : 1;
+	if (!(zoom > 0)) { zoom = 1; }
+	return { width: $(window).width() / zoom, height: $(window).height() / zoom, zoom: zoom };
+}
+
 function windowHalfRect(side) {
 	// the top sits flush under a taskbar on the top edge - headerHeight is the
 	// bar's own height - so the titlebar is not tucked under the bar. (The old
 	// reservedSpots['header'] + 2 left a 2px overlap.)
 	var ok = (typeof headerHeight != 'undefined') ? headerHeight : (reservedSpots['header'] || 0);
-	var ww = $(window).width();
+	var desk = windowHalfDesk();
+	var ww = desk.width;
 	// The half window reaches the foot of the screen, stopping only for what
 	// holds the bottom edge: a bottom taskbar, and the strip a bottom dock keeps
 	// on screen while it is tucked (windowBottomClearance carries both). That
@@ -74,8 +87,9 @@ function windowHalfRect(side) {
 	// hiding under it. While the search rides the dock its panel may be out, so
 	// the foot also stops on the dock's own top edge. A see-through dock that keeps
 	// the search elsewhere leaves no strip, so nothing is added for it and the
-	// half runs under its faces.
-	var foot = $(window).height() - windowBottomClearance();
+	// half runs under its faces. The dock's offset is a painted length already,
+	// so it is not divided again.
+	var foot = desk.height - windowBottomClearance();
 	var search_in_dock = $('#search_entanglement').closest('#pseudonym_home').length > 0;
 	var dock_on_bottom = (typeof jawnosDockTop == 'function' && !jawnosDockTop())
 		&& (typeof jawnosSideDock == 'function' && !jawnosSideDock())
@@ -90,7 +104,10 @@ function windowHalfRect(side) {
 		left: right ? (ww / 2) : 0,
 		top: ok,
 		width: ww / 2,
-		height: foot - ok
+		height: foot - ok,
+		// the factor the measurement was divided by, so the snap can write the
+		// same half as a share of the viewport rather than half of its pixels
+		zoom: desk.zoom
 	};
 }
 
@@ -101,7 +118,7 @@ function windowHalfSide(win, left, width) {
 	win = $(win);
 	var view = win.attr('view');
 	if (view == 'left' || view == 'right') { return view; }
-	var ww = $(window).width();
+	var ww = windowHalfDesk().width;
 	if (!ww) { return ''; }
 	// windowFit already measured the box it is about to fit
 	if (left === undefined) { left = parseFloat(win.css('left')); }
@@ -122,7 +139,7 @@ var JAWNOS_HALF_EDGE = 32;
 
 function windowHalfEdgeAt(x) {
 	if (typeof x != 'number' || !isFinite(x)) { return ''; }
-	var ww = $(window).width();
+	var ww = windowHalfDesk().width;
 	if (!ww) { return ''; }
 	var edge = jawnosWindowFitTune('--window_half_edge', JAWNOS_HALF_EDGE);
 	if (x <= edge) { return 'left'; }
@@ -148,11 +165,15 @@ function windowHalfski(win,side) {
 				var measured = el.getBoundingClientRect();
 				if (measured && measured.width && measured.height) { before = measured; }
 			}
+			// A pixel width is painted through the page's UI zoom, so it is written
+			// as the half the person can see, not half a viewport's screen pixels.
+			var half_percent = Math.round(5000 / box.zoom) / 100;
+			if (!(half_percent > 0 && half_percent < 100)) { half_percent = 50; }
 			win.css({
 				'position':'fixed',
 				'height': box.height,
 				'width': '50%',
-				'left': (to == 'right') ? '50%' : '0%',
+				'left': (to == 'right') ? half_percent + '%' : '0%',
 				'top': box.top
 			});
 			windowDimensionSetter(win);
@@ -286,16 +307,17 @@ function windowMaximizer(timestamp, app) {
 // so the two can never disagree.
 function windowMaxRect() {
 	var top = windowTopLimit();
+	var desk = windowHalfDesk();
 	if (windowPhoneChecker()) {
 		var hidden = (typeof jawnosDockIconsHidden == 'function') && jawnosDockIconsHidden();
-		var tall = hidden ? Math.max(200, $(window).height() - top - windowBottomClearance() - 6) : null;
+		var tall = hidden ? Math.max(200, desk.height - top - windowBottomClearance() - 6) : null;
 		return { left: '0px', top: top, width: '98%', height: tall ? tall + 'px' : '80%' };
 	}
 	return {
 		left: '0px',
 		top: top,
 		width: '100%',
-		height: Math.max(200, $(window).height() - top - windowBottomClearance()) + 'px'
+		height: Math.max(200, desk.height - top - windowBottomClearance()) + 'px'
 	};
 }
 // The foot a window owns can move without the window being touched: the dock's
@@ -869,8 +891,15 @@ function windowFit(win) {
 	// fit_height the way back would inherit
 	if (win.hasClass('window_full_viewport') || win.hasClass('window_music_full')) { return; }
 	var view = windowViewport();
-	var viewW = view.width;
-	var viewH = view.height;
+	// The page's UI zoom paints a pixel length larger than the screen pixel it
+	// counts, while the viewport is measured in screen pixels. Dividing by the
+	// zoom factor compares two lengths in the same units, so a window keeps its
+	// pixel size but is not left hanging off the bottom edge at a scale above
+	// 100%.
+	var zoom = (typeof jawnosZoomFactor == 'function') ? jawnosZoomFactor() : 1;
+	if (!(zoom > 0)) { zoom = 1; }
+	var viewW = view.width / zoom;
+	var viewH = view.height / zoom;
 	if (windowPhoneChecker()) {
 		windowPhoneFit(win);
 	}
