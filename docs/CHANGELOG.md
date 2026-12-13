@@ -3,6 +3,10 @@
 Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
+## 2026-12-13
+
+- v0.1.5621 - Pin the overlay level at creation and at the anchor
+
 ## 2026-12-12
 
 - v0.1.5620 - Stream health re-pings when the graph captures the element

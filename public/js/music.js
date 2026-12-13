@@ -536,8 +536,16 @@ function musicStreamSendJson(obj) {
 // manager to lift a level PulseAudio's stream-restore may have left on it. The
 // stream is a pass-through (the graph or the system mixer is the level), so it
 // belongs at 100% and unmuted. A short wait lets the sink input appear first.
-function musicStreamHealthPing() {
+function musicStreamHealthPing(again) {
 	clearTimeout(musicStream.health);
+	// One follow-up ping a few seconds later: the browser can re-assert the
+	// element's pre-capture level onto the stream after the first ping has
+	// already lifted it, which reads as a late volume drop. The follow-up
+	// re-lifts it; `again` keeps it to exactly one extra ping.
+	if (!again) {
+		clearTimeout(musicStream.health2);
+		musicStream.health2 = setTimeout(function() { musicStreamHealthPing(true); }, 2500);
+	}
 	musicStream.health = setTimeout(function() {
 		// Only ask for full scale when the element is not carrying the level
 		// itself; otherwise WebKit has mapped the slider onto the stream and
@@ -14081,6 +14089,11 @@ function musicVideoMseEnsureOverlay(v) {
 		o.setAttribute('muted', '');
 		o.setAttribute('playsinline', '');
 		o.setAttribute('webkit-playsinline', '');
+		// A fresh element defaults to volume 1.0. Until a later volume apply
+		// pins the slider, the anchor can play it at full scale and the
+		// level then steps down mid-track — the heard volume dip. Pin the
+		// slider level now; the muted-picture path ignores it.
+		try { o.volume = (typeof musicLocalVolume == 'function') ? musicLocalVolume() : 1; } catch (e) {}
 		// Autoplay is not set here: a page reload that restores a paused video
 		// must stay paused. The `stream` handler arms it only when the run's own
 		// resume state says the person left it playing; the anchor plays explicitly.
@@ -14476,6 +14489,10 @@ function musicVideoMseAnchor() {
 		try { m.overlay.currentTime = t; } catch (e) {}
 		try { m.overlay.playbackRate = m.original.playbackRate || 1; } catch (e) {}
 	}
+	// Pin the level before any play below: a recreated overlay still carries
+	// the element default (1.0), so the anchor would start loud and the next
+	// volume apply would step it down to the slider a few seconds in.
+	if (typeof musicVolumeApply == 'function') { try { musicVolumeApply(); } catch (e) {} }
 	if (m.resume) {
 		try { m.overlay.play(); } catch (e) {}
 		if (!m.primary) { try { m.original.play(); } catch (e) {} }

@@ -118,6 +118,12 @@ like($js, qr/musicVisual\.el = el;[\s\S]{0,600}?musicStreamHealthPing\(\)/,
 	'capturing the element re-pings the stream health too');
 like($js, qr/musicVisual\.overlaySource\)\s*\|\|/,
 	'a captured overlay counts as graph-carried for the stream-health level');
+like($js, qr/function musicVideoMseEnsureOverlay\(v\)[\s\S]{0,900}?o\.volume = \(typeof musicLocalVolume/,
+	'a fresh overlay is pinned to the slider level, not the element default 1.0');
+like($js, qr/function musicVideoMseAnchor\(\)[\s\S]{0,2600}?musicVolumeApply\(\);/,
+	'the anchor re-pins the level before it plays the overlay');
+like($js, qr/musicStream\.health2 = setTimeout\(function\(\) \{ musicStreamHealthPing\(true\); \}, 2500\)/,
+	'the stream-health ping schedules one late follow-up for a re-asserted stream level');
 like($js, qr/overlaySource\.connect\(g\.compressor\)/, 'the overlay joins the shared chain');
 like($js, qr/function musicVideoGraphDetach\(\)/, 'the overlay source has a release helper');
 like($js, qr/musicVisual\.overlaySource && musicVisual\.overlayEl === primaryEl/,
