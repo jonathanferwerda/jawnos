@@ -1000,6 +1000,7 @@ sub coding_run_view {
 	my $from = (defined $opts->{'from'} && $opts->{'from'} =~ /^\d+$/) ? $opts->{'from'} + 0 : 0;
 	$from = 0 if $from > scalar @{$all_steps};
 	my @tail = $from < scalar @{$all_steps} ? @{$all_steps}[ $from .. $#{$all_steps} ] : ();
+	my $window_trim = ref $state->{'window_trim'} eq 'HASH' ? $state->{'window_trim'} : {};
 	my $view = {
 		run          => (defined $id && $id =~ /^[0-9]+$/) ? $id + 0 : 0,
 		conversation => ($state->{'conversation'} // ''),
@@ -1016,6 +1017,14 @@ sub coding_run_view {
 		model_ms     => ($state->{'model_ms'} // 0) + 0,
 		semantic_mode => ($state->{'semantic_mode'} // ''),
 		tools        => &coding_tool_counts($all_steps),
+		# What the model window cost this run: how many turns sent a shortened
+		# history, and what that saved. A run that never trimmed reads zeros, and
+		# the panel says nothing. The durable record keeps every step regardless.
+		window_trim  => {
+			trims        => ($window_trim->{'trims'} // 0) + 0,
+			chars_elided => ($window_trim->{'chars_elided'} // 0) + 0,
+			tokens_saved => ($window_trim->{'tokens_saved'} // 0) + 0,
+		},
 		step_start   => $from,
 		steps_len    => scalar @{$all_steps},
 		steps        => \@tail,
@@ -1392,8 +1401,80 @@ sub coding_batch_combine {
 # record (the state's steps, the ledger, the transcript) keeps every byte, so
 # the panel and the next thread read the whole run.
 our $coding_window_recent = 8;      # newest turns kept in full
-our $coding_window_cap = 60000;     # characters (~15k tokens): the hard ceiling
+our $coding_window_cap = 60000;     # characters (~15k tokens): when no context is known
 our $coding_window_summary_bytes = 220;
+# The budget's conservative ratio. English and source code run about four
+# characters to a token, so a window planned at three leaves a quarter of its
+# room in hand for the tokenizer to disagree with us.
+our $coding_window_token_chars = 3;
+# The smallest window worth sending: a task line and the newest tail. A role
+# context too small for anything more still gets this, and the staged
+# degradation above it still applies.
+our $coding_window_floor = 4000;
+# What a count of characters is worth in tokens, for the counter a person
+# reads. Four characters to a token is the house's prompt estimator's ratio
+# (ai_ollama_prompt_tokens); the budget above plans at three, so it
+# under-fills rather than overruns.
+our $coding_window_estimate_chars = 4;
+
+# The window's character cap for a model's context. num_ctx is the model's whole
+# window, and the system prompt and the output budget are spent from it too, so
+# only what is left may carry the run's history. `undef` (a provider that does
+# not report a window) keeps the fixed fallback. Pure: nothing is read here, so
+# the arithmetic is testable without a model or a machine.
+sub coding_window_budget {
+	my ($num_ctx, $system_chars, $output_tokens) = @_;
+	return $coding_window_cap
+		unless defined $num_ctx && !ref $num_ctx && $num_ctx =~ /^\d+$/ && $num_ctx > 0;
+	$system_chars = 0 unless defined $system_chars && !ref $system_chars && $system_chars =~ /^\d+$/;
+	$output_tokens = 0 unless defined $output_tokens && !ref $output_tokens && $output_tokens =~ /^\d+$/;
+	# One system message costs a few tokens of framing on top of its text.
+	my $system_tokens = int(($system_chars + $coding_window_token_chars - 1) / $coding_window_token_chars) + 4;
+	my $cap = int(($num_ctx - $system_tokens - $output_tokens) * $coding_window_token_chars);
+	return $cap < $coding_window_floor ? $coding_window_floor : $cap;
+}
+
+# The window's cap for a model, resolved from the role's own context. Only a
+# local daemon's window is knowable here: the machine, the role setting and the
+# caller's choice are what decide it, and a cloud model's window is its
+# provider's business (the fixed fallback keeps the old behaviour). A :cloud id
+# runs on Ollama's hardware even through a local alias, so it keeps the
+# fallback too: its 1M window is not this machine's memory.
+sub coding_window_cap_for {
+	my ($model, $system_chars, $thinking) = @_;
+	$model = '' unless defined $model && !ref $model;
+	return $coding_window_cap unless length $model;
+	my $provider = eval { &subs::ai_model_provider($model) } // '';
+	return $coding_window_cap
+		unless $provider eq 'ollama' && $model !~ /:[\w.-]*cloud\b/i;
+	my $opt = eval { &subs::ai_ollama_role_override('coding_assistant') };
+	$opt = {} unless ref $opt eq 'HASH';
+	my $num_ctx = eval { &subs::ai_ollama_num_ctx($model, &subs::ai_mem_available(), 'coding_assistant', $opt) };
+	return $coding_window_cap unless defined $num_ctx && $num_ctx =~ /^\d+$/;
+	my $output = eval { &subs::ai_ollama_predict_budget($model, 'coding_assistant', $opt, $thinking) };
+	$output = 0 unless defined $output && $output =~ /^\d+$/;
+	return &coding_window_budget($num_ctx, $system_chars, $output);
+}
+
+# Add one turn's trim to the run's counters. Pure: it returns a new hash, so a
+# test can prove what a trim counts without running a job. `full_chars` is the
+# run stream that would have been sent and `sent_chars` what the window sent;
+# the difference is the characters this turn did not pay for. The token figure
+# follows from the whole running total, so it cannot drift from the char count.
+sub coding_window_trim_note {
+	my ($trim, $full_chars, $sent_chars) = @_;
+	$trim = {} unless ref $trim eq 'HASH';
+	$full_chars = 0 unless defined $full_chars && !ref $full_chars && $full_chars =~ /^\d+$/;
+	$sent_chars = 0 unless defined $sent_chars && !ref $sent_chars && $sent_chars =~ /^\d+$/;
+	my $saved = $full_chars - $sent_chars;
+	$saved = 0 if $saved < 0;
+	my $chars = ($trim->{'chars_elided'} // 0) + $saved;
+	return {
+		trims        => ($trim->{'trims'} // 0) + 1,
+		chars_elided => $chars,
+		tokens_saved => int($chars / $coding_window_estimate_chars),
+	};
+}
 
 # What one action asked for, in a line: the verb and its target. `command` and
 # `task` are here because a run and an agent step name their work there, not in
@@ -1437,12 +1518,13 @@ sub coding_window_summary {
 	return "STEP (elided): $what -> $said";
 }
 
-# The model window from the run's line stream. Returns { text, chars, steps,
-# elided, omitted, capped, trimmed }. `recent` and `cap` may be overridden for a
-# test; `protect` is a list of turn indexes kept verbatim while the cap allows
-# them (the turns that staged a command for the person's yes). The newest turn
-# is always whole, whatever its size, because it is the observation the next
-# answer reads.
+# The model window from the run's line stream. Returns { text, chars, full_chars,
+# steps, elided, omitted, capped, trimmed }. `recent` and `cap` may be overridden
+# for a test; `protect` is a list of turn indexes kept verbatim while the cap
+# allows them (the turns that staged a command for the person's yes). The newest
+# turn is always whole, whatever its size, because it is the observation the
+# next answer reads. `full_chars` is the stream that would have been sent
+# without a window, so a caller can count what a trim saved.
 sub coding_model_window {
 	my ($lines, $opt) = @_;
 	$opt = {} unless ref $opt eq 'HASH';
@@ -1533,6 +1615,7 @@ sub coding_model_window {
 	return {
 		text    => $text,
 		chars   => length $text,
+		full_chars => length join("\n", @in),
 		steps   => $n,
 		elided  => $elided,
 		omitted => $omitted,
@@ -1768,6 +1851,10 @@ sub coding_run_subagent {
 			. 'ALLOWED PATHS: ' . (@paths ? join(', ', map { "$_" } @paths) : '(any in the repo; read only)');
 		my @lines = ($prompt);
 		my $turns = 0;
+		# A child's window is sized the same way: the role's context, less its
+		# own system prompt and the output budget. Its stream is short (six
+		# turns), so this mostly matters on a small local window.
+		my $window_cap = &coding_window_cap_for($opt->{'model'}, length $system_full, $opt->{'thinking'});
 		my ($batch_bounced, $batch_seen) = (0, 0);
 		my $parent = $opt->{'parent_pid'} || 0;
 		while ($turns++ < $coding_child_turns) {
@@ -1777,7 +1864,7 @@ sub coding_run_subagent {
 			my $empty_retry = 0;
 			my $parse_retry = 0;
 			my $system = &coding_protocols_call($turns, $coding_child_turns) eq 'digest' ? $system_digest : $system_full;
-			my $window_now = sub { &coding_model_window(\@lines) };
+			my $window_now = sub { &coding_model_window(\@lines, { cap => $window_cap }) };
 			my ($parts, $err) = $timed_model->(
 				$opt->{'model'}, $opt->{'fallback'},
 				[ { role => 'system', content => $system },
@@ -3128,6 +3215,12 @@ sub coding_run_job {
 				$system_digest .= "\n" . $hint;
 			}
 		}
+		# The window is sized to the role's context. The system prompt and the
+		# output budget are spent from num_ctx too, so only what is left may
+		# carry the history; the full prompt is what it is sized against
+		# because the first call sends that. A model whose window this house
+		# cannot know keeps the fixed fallback.
+		my $window_cap = &coding_window_cap_for($model, length $system_full, $thinking);
 		my @lines;
 		# The store keeps up to 200 turns; the prompt only needs the recent thread,
 		# so an old conversation cannot grow the model call without bound.
@@ -3234,8 +3327,20 @@ sub coding_run_job {
 			# The window is rebuilt at each call so a retry's INSTRUCTION is in
 			# it, the same way the old whole-stream send behaved. Nothing durable
 			# is dropped: @lines and the state's steps keep the run entire.
+			#
+			# One trim is counted per turn, not per call: a turn can call the
+			# model three times (an empty retry, a parse retry) and counting
+			# each would triple what the same history saved, while the first
+			# call is the one the turn's history actually cost.
+			my $window_counted = 0;
 			my $window_now = sub {
-				my $w = &coding_model_window(\@lines, { protect => [ keys %staged_turn ] });
+				my $w = &coding_model_window(\@lines, { protect => [ keys %staged_turn ], cap => $window_cap });
+				if ($w->{'trimmed'} && !$window_counted++) {
+					$state->{'window_trim'} = &coding_window_trim_note(
+						$state->{'window_trim'}, $w->{'full_chars'}, $w->{'chars'});
+					$state->{'updated'} = &subs::rightNow();
+					&coding_run_state_save($id, $state);
+				}
 				if ($w->{'trimmed'} && !$window_logged) {
 					$window_logged = 1;
 					eval { &subs::log_writer('coding run ' . $id . ': model window trimmed to '

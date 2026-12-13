@@ -20,6 +20,12 @@ my $root = "$FindBin::Bin/..";
 
 require JawnOS::Domain::Coding;
 require JawnOS::Domain::Misc;
+# Ai2 sizes the model window from the role's context and answers the model call;
+# Device2 resolves which provider a model id points at. Both are lazy modules:
+# load them before the stubs below, or a load inside the run would replace the
+# stub with the real call.
+require JawnOS::Domain::Ai2;
+require JawnOS::Domain::Device2;
 
 sub source {
 	my ($rel) = @_;

@@ -672,6 +672,27 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   prompt names no tool the run cannot use, and an unoffered verb (or a `run`
   command that misses its whitelist) gets one hard refusal that names the allowed
   verbs; the same verb refused twice ends the run with a `done`-style answer and
-  `stop_reason: refused twice: <verb>` on the run instead of looping. Still open
-  from this slice: trimming the protocols block on a follow-up run, and eliding
-  old observations from the model window while the run record keeps them.
+  `stop_reason: refused twice: <verb>` on the run instead of looping. The two
+  context savings this slice left open followed in v0.1.5703: the protocols
+  block is sent in full on the first call and as a digest after it
+  (`coding_protocols_call`), and old observations are elided from the model
+  window while the run record keeps them (`coding_model_window`).
+
+- 2026-12-13 — The window follows the role's context (worktree
+  `agent/coding-window-budget`). The fixed 60,000-character cap became a budget
+  sized from the model's own window: `coding_window_budget` is the pure
+  arithmetic, `(num_ctx − system-prompt tokens − output budget) × 3` characters,
+  with the system prompt's characters converted at the same conservative ratio
+  (three to a token, so the window under-fills rather than overruns) and the
+  output budget read from `ai_ollama_predict_budget`. `coding_window_cap_for`
+  resolves the role's `num_ctx` through `ai_ollama_num_ctx` for a local daemon
+  model and keeps the 60,000-character fallback for a cloud, remote or
+  non-Ollama model, whose window this house cannot size; a context with no room
+  left gets a 4,000-character floor so the task and the newest tail still fit.
+  The subagent's window is sized the same way. Each trimmed turn is counted once
+  on the run (`window_trim`: `trims`, `chars_elided`, `tokens_saved` at four
+  characters to a token, the house prompt estimator's ratio);
+  `coding_run_view` exposes the three, and the panel's run summary prints
+  `Window: N trims, … chars elided (~… tok); the run record keeps every step`
+  only when a trim happened. `t/1364` covers the arithmetic, the fallback, the
+  counters, the view and the line.

@@ -1,9 +1,10 @@
-# tests-for: lib/JawnOS/Domain/Coding.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Domain/Loader.pm
+# tests-for: lib/JawnOS/Domain/Coding.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Domain/Loader.pm public/js/manager/coding.js
 # covers:    the two Coding-context savings - the protocols sent in full on a
 #           run's first model call and as a digest after it, and the model
 #           window that elides old observations in the prompt while the run
-#           record keeps them whole, with a hard cap and a staged action kept
-#           verbatim.
+#           record keeps them whole, with a cap sized from the role's context
+#           and a staged action kept verbatim; and the trim counters the run
+#           view carries and the panel's window line draws.
 
 use strict;
 use warnings;
@@ -69,13 +70,13 @@ like($coding_src, qr/my \$system = &coding_protocols_call\(\$turns, \$coding_chi
 	'a subagent does the same across its own turns');
 like($coding_src, qr/protocols => 'digest'/, 'and builds the digest prompt');
 like($coding_src, qr/my \$window_now = sub \{/, 'the model window is built instead of the whole stream');
-like($coding_src, qr/coding_model_window\(\\\@lines, \{ protect => \[ keys %staged_turn \] \}\)/,
+like($coding_src, qr/coding_model_window\(\\\@lines, \{ protect => \[ keys %staged_turn \], cap => \$window_cap \}\)/,
 	'the staged turns are protected from elision');
 like($coding_src, qr/log_writer\('coding run ' \. \$id \. ': model window trimmed to '/,
 	'a trim is logged');
 my $loader_src = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 like($loader_src, qr/coding_protocols_call coding_semantic_hint_wanted/, 'the protocol choice is in the domain map');
-like($loader_src, qr/coding_window_label coding_window_summary coding_model_window/,
+like($loader_src, qr/coding_window_label coding_window_summary coding_window_budget coding_window_cap_for coding_window_trim_note coding_model_window/,
 	'and the window helpers are too');
 
 # ---- the window: old observations elided, the record whole ------------------
@@ -133,5 +134,92 @@ is(subs::coding_model_window([], {})->{'text'}, '', 'no lines make an empty wind
 is(subs::coding_model_window([ 'TASK: only'], {})->{'text'}, 'TASK: only',
 	'a task with no steps is sent unchanged');
 ok(!subs::coding_model_window([ 'TASK: only'], {})->{'trimmed'}, 'and is not called trimmed');
+
+# ---- the cap is sized from the role's context ------------------------------
+# (num_ctx - system-prompt tokens - output budget) * 3 chars per token, with
+# the system prompt's characters converted at the same conservative ratio.
+is(subs::coding_window_budget(32768, 12000, 8192), 3 * (32768 - 4004 - 8192),
+	'the cap is the context left after the system prompt and output budget');
+my $cap_16 = subs::coding_window_budget(16384, 12000, 8192);
+my $cap_32 = subs::coding_window_budget(32768, 12000, 8192);
+my $cap_64 = subs::coding_window_budget(65536, 12000, 8192);
+cmp_ok($cap_64, '>', $cap_32, 'a larger context gets a larger window');
+cmp_ok($cap_32, '>', $cap_16, 'a smaller context gets a smaller window');
+cmp_ok(subs::coding_window_budget(32768, 24000, 8192), '<', $cap_32,
+	'a longer system prompt leaves the history less room');
+cmp_ok(subs::coding_window_budget(32768, 12000, 16384), '<', $cap_32,
+	'a larger output budget leaves the history less room');
+is(subs::coding_window_budget(8192, 12000, 8192), 4000,
+	'a context with no room left still gets the task-and-tail floor');
+is(subs::coding_window_budget(undef, 12000, 8192), 60000,
+	'an unknown context keeps the 60,000 fallback');
+is(subs::coding_window_budget(0, 0, 0), 60000, 'a context of zero is unknown too');
+is(subs::coding_window_cap_for('openai:gpt-5', 12000, ''),
+	60000, 'a model whose window this house cannot know keeps the fallback');
+is(subs::coding_window_cap_for(undef, 12000, ''), 60000, 'a run with no model keeps it too');
+
+# ---- the counters ----------------------------------------------------------
+is_deeply(
+	subs::coding_window_trim_note(undef, 50000, 8000),
+	{ trims => 1, chars_elided => 42000, tokens_saved => 10500 },
+	'one trim counts the elided characters and their tokens');
+my $once = subs::coding_window_trim_note(undef, 50000, 8000);
+is_deeply(
+	subs::coding_window_trim_note($once, 60000, 30000),
+	{ trims => 2, chars_elided => 72000, tokens_saved => 18000 },
+	'a second trim adds to the run totals');
+is(subs::coding_window_trim_note(undef, 100, 200)->{'chars_elided'}, 0,
+	'a window larger than the stream saved nothing');
+is($w->{'full_chars'}, length($stream), 'the window reports the stream it started from');
+cmp_ok($w->{'chars'}, '<', $w->{'full_chars'}, 'and the bytes a trim kept out of the prompt');
+
+# ---- the panel reads them --------------------------------------------------
+my $view = do {
+	no warnings 'redefine';
+	local *subs::coding_run_state_load = sub {
+		{
+			conversation => 'coding', state => 'finished', steps => [],
+			window_trim => { trims => 3, chars_elided => 42180, tokens_saved => 10545 },
+		}
+	};
+	local *subs::coding_run_spend = sub { { calls => 6, tokens_in => 100, tokens_out => 50, tokens_cached => 0 } };
+	local *subs::coding_conversation_cost = sub { {} };
+	local *subs::coding_minion = sub { die "no database in this test\n" };
+	local *subs::coding_worker_alive = sub { 0 };
+	subs::coding_run_view(7);
+};
+is_deeply($view->{'window_trim'},
+	{ trims => 3, chars_elided => 42180, tokens_saved => 10545 },
+	'the run view exposes the trim counters');
+my $plain = do {
+	no warnings 'redefine';
+	local *subs::coding_run_state_load = sub { { conversation => 'coding', state => 'finished', steps => [] } };
+	local *subs::coding_run_spend = sub { { calls => 1, tokens_in => 1, tokens_out => 1 } };
+	local *subs::coding_conversation_cost = sub { {} };
+	local *subs::coding_minion = sub { die "no database in this test\n" };
+	local *subs::coding_worker_alive = sub { 0 };
+	subs::coding_run_view(8);
+};
+is_deeply($plain->{'window_trim'}, { trims => 0, chars_elided => 0, tokens_saved => 0 },
+	'a run that never trimmed reads zeros');
+
+my $js = read_file("$root/public/js/manager/coding.js");
+like($js, qr/function codingChatWindowLine\(mount, run, trim\)/, 'the panel has a window summary line');
+like($js, qr/var trims = parseInt\(t\.trims, 10\) \|\| 0;\n\tif \(trims < 1\) \{ return; \}/,
+	'it draws nothing when the run never trimmed');
+like($js, qr/trims, codingChatCount\(chars\), codingChatCount\(tok\)/,
+	'and otherwise names the trims, the characters and the tokens');
+like($js, qr/codingChatWindowLine\(mount, run \|\| r\.run, r\.window_trim\)/,
+	'a finished run draws it from the run view');
+like($js, qr/codingChatWindowLine\(p, r\.run, r\.window_trim\)/,
+	'a restored run draws it too');
+like($coding_src, qr/my \$window_cap = &coding_window_cap_for\(\$model, length \$system_full, \$thinking\)/,
+	'the run sizes its window from the role context');
+like($coding_src, qr/cap => \$window_cap \}/, 'and the window is built with that cap');
+like($coding_src, qr/coding_window_trim_note\(\n?\s*\$state->\{'window_trim'\}/,
+	'a trim updates the run counters');
+my $loader_now = read_file("$root/lib/JawnOS/Domain/Loader.pm");
+like($loader_now, qr/coding_window_budget coding_window_cap_for coding_window_trim_note/,
+	'the new window helpers are in the domain map');
 
 done_testing();

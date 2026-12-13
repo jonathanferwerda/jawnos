@@ -266,6 +266,24 @@ function codingChatBatchLine(mount, run, calls, stepsCount, mode, tools) {
 	codingChatAdd(mount, 'step', text);
 }
 
+// The run summary's window line: how many turns had to send a shortened
+// history and what that saved. A run that never trimmed says nothing, and the
+// run record still holds every step the window left out.
+function codingChatWindowLine(mount, run, trim) {
+	var panel = codingChatPanel(mount);
+	if (!panel.length) { return; }
+	var t = trim || {};
+	var trims = parseInt(t.trims, 10) || 0;
+	if (trims < 1) { return; }
+	var n = parseInt(run, 10) || parseInt(panel.data('coding_run'), 10) || 0;
+	if (n && parseInt(panel.data('coding_window_run'), 10) === n) { return; }
+	if (n) { panel.data('coding_window_run', n); }
+	var chars = parseInt(t.chars_elided, 10) || 0;
+	var tok = parseInt(t.tokens_saved, 10) || 0;
+	codingChatAdd(mount, 'step', codingT('Window: {0} trims, {1} chars elided (~{2} tok); the run record keeps every step.',
+		trims, codingChatCount(chars), codingChatCount(tok)));
+}
+
 // Apply one snapshot of a run. Returns true while polling should continue.
 function codingChatPollApply(mount, run, r) {
 	var panel = codingChatPanel(mount);
@@ -295,6 +313,7 @@ function codingChatPollApply(mount, run, r) {
 	if (state === 'finished') {
 		codingChatAdd(mount, 'guide', r.final || codingT('Done — now at version {0}.', (r.version || '?')));
 		codingChatBatchLine(mount, run || r.run, r.calls, total || r.batch_steps, r.semantic_mode, r.tools);
+		codingChatWindowLine(mount, run || r.run, r.window_trim);
 		codingChatAccessLine(mount, run || r.run, r.access, r.phase);
 		if (r.title) { panel.data('title', r.title); if (panel.attr('spawned')) { codingChatTitleShow(panel); } }
 		codingFixesFetch(mount);
@@ -305,6 +324,7 @@ function codingChatPollApply(mount, run, r) {
 	if (state === 'failed') {
 		codingChatAdd(mount, 'guide', r.error || codingT('The coding run failed.'));
 		codingChatBatchLine(mount, run || r.run, r.calls, (r.steps || []).length || r.batch_steps, r.semantic_mode, r.tools);
+		codingChatWindowLine(mount, run || r.run, r.window_trim);
 		codingChatAccessLine(mount, run || r.run, r.access, r.phase);
 		panel.data('coding_running', 0);
 		codingChatRunning(panel);
@@ -418,6 +438,7 @@ function codingChatReattach(panel) {
 					p.data('coding_run', r.run || 0);
 					codingChatAdd(p, 'guide', r.final || codingT('Done — now at version {0}.', (r.version || '?')));
 					codingChatBatchLine(p, r.run, r.calls, total, r.semantic_mode, r.tools);
+					codingChatWindowLine(p, r.run, r.window_trim);
 					codingChatAccessLine(p, r.run, r.access, r.phase);
 					if (r.title) { p.data('title', r.title); }
 				}
