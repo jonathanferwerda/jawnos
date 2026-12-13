@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5792 - Sweep probe threads too: titled-but-empty artifacts leave the rail
 - v0.1.5791 - gallery media appointments: clean naming, play-session capture, search exclusion, Media tab
 - v0.1.5790 - Sweep empty untitled threads from the rail automatically
 - v0.1.5789 - Guide: security answers, fingerprint gate and their fast paths (read-only; no secrets spoken)

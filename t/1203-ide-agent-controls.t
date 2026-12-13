@@ -140,10 +140,11 @@ ok(index($delete_local, 'agent_registry_forget') < index($delete_local, 'coding_
 my $part30 = source('lib/JawnOS/Manager/Part30.pm');
 $part30 =~ s/[^\x00-\x7F]/ /g;
 my $adopt = sub_body($part30, 'agent_registry_adopt');
-like($adopt, qr/coding_conversation_delete\('coding', \$name, undef\)/,
+like($adopt, qr/coding_conversation_delete\(\$kind, \$name, undef\)/,
 	'the rail listing sweeps empty untitled threads');
 like($adopt, qr/agent_adopt_swept_at/, 'throttled to one attempt per name per minute');
-like($adopt, qr/coding_conversation_load\(\$name\)/, 'only when the store really has no turns for it');
+like($adopt, qr/_conversation_load\(\$name\)/, 'only when the store really has no turns for it');
+like($adopt, qr/probe/i, 'titled rows sweep only when probe-named');
 like($agent_host, qr/sub agent_host_agents_forget/, 'the peer-list memo can be busted after a delete');
 like($misc_ctrl, qr/scalar \@\{\$transcript\} \? &agent_registry_note/,
 	'an empty transcript save does not resurrect a deleted thread');

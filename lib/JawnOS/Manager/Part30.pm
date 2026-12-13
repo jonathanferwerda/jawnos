@@ -80,20 +80,24 @@ sub agent_registry_adopt {
 	}
 	# Sweep started-but-empty threads: registered on + New or first keystroke,
 	# never written in or sent from - untitled and turn-less in the store too.
-	# One attempt per name per minute in this process; a refusal (a sleeping
-	# peer) simply retries on a later listing.
+	# A titled row is swept only when it is a probe artifact (test fixtures
+	# that leaked into the live registry): a real titled thread whose turns
+	# were merely forgotten stays. One attempt per name per minute in this
+	# process; a refusal (a sleeping peer) simply retries on a later listing.
 	foreach my $r (@{$rows}) {
-		next unless (($r->{'kind'} || '') eq 'coding');
-		next if length($r->{'title'} // '');
+		my $kind = $r->{'kind'} || '';
+		next unless $kind eq 'coding' || $kind eq 'guide';
 		next if (($r->{'turns'} // 0) > 0);
 		my $name = $r->{'name'} // '';
 		next unless length $name;
-		my $last = $agent_adopt_swept_at{$name} // 0;
+		next if length($r->{'title'} // '') && $name !~ /probe/i;
+		my $key = "$kind/$name";
+		my $last = $agent_adopt_swept_at{$key} // 0;
 		next if (time - $last) < 60;
-		$agent_adopt_swept_at{$name} = time;
-		my $turns = eval { &coding_conversation_load($name) } || [];
+		$agent_adopt_swept_at{$key} = time;
+		my $turns = eval { $kind eq 'guide' ? &guide_conversation_load($name) : &coding_conversation_load($name) } || [];
 		next if ref $turns eq 'ARRAY' && @{$turns};
-		eval { &subs::coding_conversation_delete('coding', $name, undef) };
+		eval { &subs::coding_conversation_delete($kind, $name, undef) };
 	}
 	return $found;
 }
