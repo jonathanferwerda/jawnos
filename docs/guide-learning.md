@@ -64,7 +64,10 @@ crowd out the vocabulary. The report over the same rows is
 `perl scripts/guide_audit.pl --days 7`: volume, speed, verdict/outcome, misses,
 repeats and the rule candidates. It now tallies `verified` and `unverified`
 outcomes beside the other outcome states, so a write the executor read back is
-visible even without a thumbs-up.
+visible even without a thumbs-up. Its cache line counts a turn that checked the
+short answer cache and missed as well as a hit, so the rate has a real
+denominator, and the report carries Pen's own answer-cache counter beside it
+(Pen has no turn ledger, so that counter is not windowed).
 
 ## Completion audit
 

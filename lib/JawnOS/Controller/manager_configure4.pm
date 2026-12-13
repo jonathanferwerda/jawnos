@@ -513,6 +513,7 @@ sub action_19179 {
 		guide_audit_enabled => &subs::guide_audit_enabled(),
 		guide_audit_cadence => &subs::guide_audit_cadence(),
 		guide_audit_next => &subs::guide_audit_next(),
+		pen_answer_cache => &subs::pen_answer_cache_stats(),
 		persona_audit => &subs::persona_audit_report(),
 		persona_audit_enabled => &subs::persona_audit_enabled(),
 		persona_audit_cadence => &subs::persona_audit_cadence(),

@@ -9,7 +9,8 @@
 #           and passes guide_rule_candidates()
 #           through. A verified outcome is counted and printed; an unverified one
 #           gets its own count and line but is not a failed/undone miss. The JSON shape carries the same report, and --help exits 0
-#           without opening a database.
+#           without opening a database. The Pen answer-cache counter rides beside
+#           the Guide's windowed cache-hit block, printed as its own line.
 
 use strict;
 use warnings;
@@ -89,7 +90,8 @@ my $candidates = [
 ];
 
 my $report = guide_audit_report(\@rows, $now,
-	days => 7, limit => 10, candidates => $candidates, database => '/tmp/jawnos.db');
+	days => 7, limit => 10, candidates => $candidates, database => '/tmp/jawnos.db',
+	pen_answer_cache => { hits => 7, misses => 3, updated => 1_900_000_000_000 });
 
 # --------------------------------------------------------------- volume
 is($report->{'total'}, 8, 'the window holds eight turns and drops the old one');
@@ -106,6 +108,19 @@ is($report->{'volume'}{'paths'}{'legacy'}, 1, 'one legacy turn');
 is($report->{'volume'}{'cache_hit'}{'hits'}, 2, 'two cache hits');
 is($report->{'volume'}{'cache_hit'}{'known'}, 4, 'four turns say whether they hit');
 is($report->{'volume'}{'cache_hit'}{'rate'}, 50, 'the cache-hit rate is 50 percent');
+
+# ---- the Pen answer cache rides beside the Guide's figures -----------------
+is($report->{'pen_answer_cache'}{'hits'}, 7, 'the Pen answer-cache hits are carried');
+is($report->{'pen_answer_cache'}{'misses'}, 3, 'with its misses');
+is($report->{'pen_answer_cache'}{'known'}, 10, 'the total is hits plus misses, so both denominate the rate');
+is($report->{'pen_answer_cache'}{'rate'}, 70, 'the Pen hit rate is 70 percent');
+is($report->{'pen_answer_cache'}{'updated'}, 1_900_000_000_000, 'and when it was last written rides along');
+{
+	my $bare = guide_audit_report(\@rows, $now, days => 7, limit => 10);
+	is($bare->{'pen_answer_cache'}{'known'}, 0, 'a caller that passes no counter gets a zero block');
+	is($bare->{'pen_answer_cache'}{'rate'}, 0, 'and a zero rate rather than a divide-by-zero');
+	ok(!exists $bare->{'pen_answer_cache'}{'updated'}, 'with no made-up update time');
+}
 
 # --------------------------------------------------------------- speed
 is($report->{'speed'}{'count'}, 7, 'seven turns carry a numeric latency');
@@ -267,6 +282,18 @@ like($verified_text, qr/outcome:.*verified 1.*unverified 1/,
 like($verified_text, qr/outcome unverified \(inconclusive\): 1/,
 	'the human report labels unverified on its own line');
 
+# --------------------------------------------------------------- the cache text
+my $cache_text = '';
+{
+	local *STDOUT;
+	open(STDOUT, '>', \$cache_text) or die "capture stdout: $!";
+	guide_audit_print($report);
+}
+like($cache_text, qr/guide answer cache: 2 hit\(s\) of 4 turn\(s\) that checked it \(50%\)/,
+	'the Guide line counts the hits of the turns that checked the cache');
+like($cache_text, qr/pen answer cache:\s+7 hit\(s\) of 10 solo turn\(s\) \(70%\)/,
+	'the Pen line carries its own counter and rate');
+
 # --------------------------------------------------------------- JSON shape
 my $json = encode_json($report);
 my $decoded = decode_json($json);
@@ -280,6 +307,7 @@ is(ref $decoded->{'misses'}{'semantic_pressure'}, 'HASH', 'misses carries the pr
 is(ref $decoded->{'candidates'}, 'ARRAY', 'the learned signal passes through JSON');
 is($decoded->{'speed'}{'p95'}, 700, 'the percentiles survive the JSON round trip');
 is($decoded->{'volume'}{'cache_hit'}{'rate'}, 50, 'the cache rate survives the JSON round trip');
+is($decoded->{'pen_answer_cache'}{'rate'}, 70, 'the Pen answer-cache rate survives too');
 unlike($json, qr/SECRETANSWER/, 'an answer never reaches the report');
 unlike($json, qr/SECRETARGS/, 'action_args never reach the report');
 
@@ -296,5 +324,6 @@ is($?, 0, '--help exits 0');
 like($help, qr/guide_audit\.pl/, 'the help names the script');
 like($help, qr/--days N/, 'the help lists the window option');
 like($help, qr/--json/, 'the help lists the JSON option');
+like($help, qr/Pen/, 'the help names the Pen answer cache it also reads');
 
 done_testing();

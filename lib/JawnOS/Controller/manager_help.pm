@@ -1289,10 +1289,14 @@ sub action_34818 {
 	# fills after a terminal read, so the same question does not pay a model turn
 	# again. Only a stored answer with a future expiry is used; the key binds the
 	# words to the act surface, the window, this machine, the person and the
-	# resolved conversation.
+	# resolved conversation. Whether this turn actually looked is remembered:
+	# the model path below records an explicit miss, so the audit's known count
+	# is the real denominator instead of the hits alone.
+	my $guide_cache_checked = 0;
 	if (length $question) {
 		my $ckey = &_guide_answer_key($question, 'act', $window_app, $device, $person, $conversation);
 		if (length $ckey) {
+			$guide_cache_checked = 1;
 			my $cached = &subs::cache_get({
 				app => $GUIDE_ANSWER_APP,
 				context => $GUIDE_ANSWER_CONTEXT,
@@ -1752,6 +1756,9 @@ sub action_34818 {
 				error => $message,
 				model => $model,
 				fallback => $fallback,
+				# A model turn on a question that reached the lookup is a miss:
+				# without the explicit 0 the audit counts only the hits.
+				cache_hit => $guide_cache_checked ? 0 : undef,
 				latency_ms => &subs::rightNow() - $started,
 			});
 			&subs::guide_turn_prune() if int(rand(25)) == 0;
@@ -1844,6 +1851,9 @@ sub action_34818 {
 			answer => $answer,
 			model => $model,
 			fallback => $fallback,
+			# The lookup above was consulted and missed; the audit needs the 0
+			# to count the miss beside every hit.
+			cache_hit => $guide_cache_checked ? 0 : undef,
 			latency_ms => &subs::rightNow() - $started,
 			rescue => $rescue_reason,
 			action => $verb,

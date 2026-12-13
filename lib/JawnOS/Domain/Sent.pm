@@ -1480,6 +1480,44 @@ sub _pen_answer_stamp {
 	return &_pen_answer_digest($raw);
 }
 
+# The answer cache's own counter, one small row in Pen's own settings: how many
+# solo lookups hit and how many missed, and when it was last written. No words,
+# no ids and no per-conversation detail, so it stays bounded and carries no
+# private data. It exists because Pen has no turn ledger: without it the audit
+# could say the cache exists but never whether it earns its keep.
+my $PEN_ANSWER_STATS_SETTING = 'answer_cache_stats';
+
+sub pen_answer_cache_stats {
+	my $raw = eval { &subs::pen_setting_get($PEN_ANSWER_STATS_SETTING) };
+	my $stats = {};
+	if (defined $raw && !ref $raw && length $raw) {
+		my $decoded = eval { decode_json($raw) };
+		$stats = $decoded if ref $decoded eq 'HASH';
+	}
+	my $out = { hits => 0, misses => 0 };
+	foreach my $kind (qw(hits misses)) {
+		my $value = $stats->{$kind};
+		$out->{$kind} = (defined $value && !ref $value && "$value" =~ /^\d+$/) ? 0 + $value : 0;
+	}
+	my $updated = $stats->{'updated'};
+	$out->{'updated'} = 0 + $updated
+		if defined $updated && !ref $updated && "$updated" =~ /^\d+$/;
+	return $out;
+}
+
+# Count one lookup. A read-modify-write is enough here: a count lost to two
+# turns racing costs one number, never correctness, and the row is rewritten
+# whole so it cannot grow.
+sub pen_answer_cache_count {
+	my ($kind) = @_;
+	my $which = (defined $kind && $kind eq 'miss') ? 'misses' : 'hits';
+	my $stats = &subs::pen_answer_cache_stats();
+	$stats->{$which} = ($stats->{$which} || 0) + 1;
+	$stats->{'updated'} = &subs::rightNow();
+	eval { &subs::pen_setting_set($PEN_ANSWER_STATS_SETTING, encode_json($stats)) };
+	return $stats;
+}
+
 sub pen_message {
 	my $data = shift;
 	my $msg = $data->{'msg'};
@@ -1916,8 +1954,12 @@ sub pen_message {
 			&& (0 + $cached->{'expires'}) > &subs::rightNow()) {
 			# A hit is a plain solo answer: no model call, no media, no fold. The
 			# first turn already folded its memory and wrote its archive row.
+			&subs::pen_answer_cache_count('hit');
 			return ($cached->{'answer'}, []);
 		}
+		# The lookup ran and found nothing usable: count the miss, so the audit
+		# can read a real hit rate instead of the hits alone.
+		&subs::pen_answer_cache_count('miss');
 	}
 	# Automatic consult (per-room `pen_consult`): a character may ask a
 	# read-only sense when it cannot answer from the room. Only a room speaker

@@ -12,9 +12,10 @@
 # path is enough or semantic retrieval (an embedding index, PDL) is warranted at
 # the volume they actually have.
 #
-# Strictly read-only: it reads guide_turn, prints, and writes nothing to the
-# database, a setting or a file. The maths lives in guide_audit_report() so a
-# test can drive it with fixture rows and no database; main() is the CLI.
+# Strictly read-only: it reads guide_turn and Pen's small answer-cache counter,
+# prints, and writes nothing to the database, a setting or a file. The maths
+# lives in guide_audit_report() so a test can drive it with fixture rows and no
+# database; main() is the CLI.
 use strict;
 use warnings;
 use FindBin;
@@ -496,6 +497,15 @@ sub guide_audit_report {
 	my @candidates = ref $opts{'candidates'} eq 'ARRAY' ? @{ $opts{'candidates'} } : ();
 	@candidates = @candidates[0 .. $limit - 1] if @candidates > $limit;
 
+	# Pen's counter is handed in as an option, which keeps this function pure and
+	# testable; a caller that passes nothing gets a zero block rather than a guess.
+	my $pen_cache = ref $opts{'pen_answer_cache'} eq 'HASH' ? $opts{'pen_answer_cache'} : {};
+	my $pen_hits = (defined $pen_cache->{'hits'} && "$pen_cache->{'hits'}" =~ /^\d+$/)
+		? 0 + $pen_cache->{'hits'} : 0;
+	my $pen_misses = (defined $pen_cache->{'misses'} && "$pen_cache->{'misses'}" =~ /^\d+$/)
+		? 0 + $pen_cache->{'misses'} : 0;
+	my $pen_known = $pen_hits + $pen_misses;
+
 	my $report = {
 		generated_at => $now,
 		days => $days,
@@ -509,6 +519,18 @@ sub guide_audit_report {
 				known => $cache_known,
 				rate => _guide_audit_pct($cache_hits, $cache_known),
 			},
+		},
+		# Pen has no turn ledger, so its solo answer cache keeps its own small
+		# running counter (hits, misses, when it was last written). It sits beside
+		# the Guide's windowed cache_hit figures rather than inside them: one can
+		# be windowed, the other cannot, so the report names the scopes apart.
+		pen_answer_cache => {
+			hits => $pen_hits,
+			misses => $pen_misses,
+			known => $pen_known,
+			rate => _guide_audit_pct($pen_hits, $pen_known),
+			(defined $pen_cache->{'updated'} && "$pen_cache->{'updated'}" =~ /^\d+$/
+				? (updated => 0 + $pen_cache->{'updated'}) : ()),
 		},
 		speed => {
 			count => scalar @latency,
@@ -607,8 +629,20 @@ sub guide_audit_print {
 	print "\n== VOLUME\n";
 	print 'surfaces: ', (@surfaces ? join(', ', @surfaces) : '(none)'), "\n";
 	print 'paths:    ', (@paths ? join(', ', @paths) : '(none)'), "\n";
-	printf "cache hit: %d/%d (%d%%)\n",
+	# Name the scope: the Guide's figure counts the turns that actually checked
+	# the cache, hit and miss alike, so the rate has a real denominator instead
+	# of the hits alone. Pen's own counter sits on the next line because it has
+	# no turn ledger to window.
+	printf "guide answer cache: %d hit(s) of %d turn(s) that checked it (%d%%)\n",
 		$v->{'cache_hit'}{'hits'}, $v->{'cache_hit'}{'known'}, $v->{'cache_hit'}{'rate'};
+	my $pen_cache = $r->{'pen_answer_cache'} || {};
+	if (($pen_cache->{'known'} || 0) > 0) {
+		printf "pen answer cache:   %d hit(s) of %d solo turn(s) (%d%%)\n",
+			$pen_cache->{'hits'} || 0, $pen_cache->{'known'} || 0, $pen_cache->{'rate'} || 0;
+	}
+	else {
+		print "pen answer cache:   no solo turn has checked it yet\n";
+	}
 
 	my $sp = $r->{'speed'};
 	print "\n== SPEED\n";
@@ -763,7 +797,8 @@ guide_audit.pl - the Guide's turn ledger, measured over the last N days (read-on
   --json      print the same report as one JSON object
   --help      this text
 
-Reads guide_turn and prints volume (surface, path, cache), speed (avg/p50/p95,
+Reads guide_turn and prints volume (surface, path, the Guide's answer-cache hit
+rate with its misses, Pen's own answer-cache counter), speed (avg/p50/p95,
 by path, fast share), quality (verdict, outcome, action_ok), what people ask
 (topics, verbs, repeated questions), the misses, a memory/recall check (bare
 pronoun misses, explicit recall success, choice rescues and their trend), a semantic-pressure
@@ -800,10 +835,16 @@ USAGE
 	my $candidates = eval { &subs::guide_rule_candidates() };
 	$candidates = [] unless ref $candidates eq 'ARRAY';
 
+	# Pen's own answer-cache counter, read beside the ledger. A failure to read
+	# it is an empty block, never a failed report over the Guide's turns.
+	my $pen_answer_cache = eval { &subs::pen_answer_cache_stats() };
+	$pen_answer_cache = {} unless ref $pen_answer_cache eq 'HASH';
+
 	my $report = guide_audit_report($rows, $now,
 		days => $days,
 		limit => $limit,
 		candidates => $candidates,
+		pen_answer_cache => $pen_answer_cache,
 		database => $db_path,
 		zone => (eval { &subs::clock_zone_house() } || 'UTC'),
 	);

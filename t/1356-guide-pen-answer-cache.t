@@ -180,6 +180,10 @@ sub run_verb {
 	is($calls, 1, 'the first question reaches the model');
 	my $turn = $first->{'turn'};
 	ok(defined $turn && length $turn, 'the model turn is written');
+	# The audit's denominator is only honest when a checked-and-missed question
+	# says so: the act path looked in the cache and found nothing.
+	is(turn_by_uuid($turn)->{'cache_hit'}, '0',
+		'a model turn on a question that checked the cache records an explicit miss');
 
 	my $verb = run_verb({ action => 'money', mode => 'available' }, $turn,
 		'You have $42.00 available.');
@@ -188,6 +192,8 @@ sub run_verb {
 	my ($again, $calls2) = run_act('how much money do i have', '{"action":"money","mode":"available"}', 'person-a', 'jawn');
 	is($calls2, 0, 'the same person and character answer without the model');
 	is($again->{'action'}{'text'}, 'You have $42.00 available.', 'the cached observation is the answer');
+	is(turn_by_uuid($again->{'turn'})->{'cache_hit'}, '1',
+		'the cache turn records its hit beside the miss');
 
 	my ($other_person, $calls3) = run_act($question, '{"action":"money","mode":"available"}', 'person-b', 'jawn');
 	is($calls3, 1, 'a second person on the same device misses the first person\'s answer');
@@ -357,6 +363,16 @@ sub pen_cache_rows {
 	return $rows ? ($rows->{'c'} + 0) : 0;
 }
 
+# The counter the production code wrote, read from the same stubbed settings
+# store pen_call uses. The stubs are local to pen_call, so a post-call read
+# through the real subs::pen_answer_cache_stats would reach the real database.
+sub pen_counter {
+	my $raw = $SETTINGS{ 'pen' . "\x1f" . 'answer_cache_stats' };
+	return {} unless defined $raw && length $raw;
+	my $stats = eval { decode_json($raw) };
+	return ref $stats eq 'HASH' ? $stats : {};
+}
+
 # A repeated solo turn answers from cache without the model.
 {
 	clear_pen_cache();
@@ -370,9 +386,18 @@ sub pen_cache_rows {
 	is($first, 'A calm answer.', 'and returns its reply');
 	ok(pen_cache_rows() > 0, 'a plain solo reply is cached');
 
+	my $after_miss = pen_counter();
+	is($after_miss->{'misses'}, 1, 'the first solo lookup counts a miss in the Pen counter');
+	is($after_miss->{'hits'}, 0, 'with no hit yet');
+	ok($after_miss->{'updated'} > 0, 'and the counter says when it was last written');
+
 	my ($second) = pen_call('conv-solo', 'hello pen');
 	is($MODEL_CALLS, 0, 'the same turn answers without another model call');
 	is($second, 'A calm answer.', 'and the cached reply is the answer');
+
+	my $after_hit = pen_counter();
+	is($after_hit->{'hits'}, 1, 'the repeated solo turn counts a hit');
+	is($after_hit->{'misses'}, 1, 'and leaves the miss count where it was');
 }
 
 # A new message misses; an expired entry falls through.
@@ -394,6 +419,9 @@ sub pen_cache_rows {
 	my ($expired) = pen_call('conv-solo', 'a different question');
 	is($MODEL_CALLS, 1, 'an expired Pen entry falls through to the model');
 	is($expired, 'Another answer.', 'and answers again');
+	my $expired_stats = pen_counter();
+	is($expired_stats->{'hits'}, 1, 'the counter keeps the one hit');
+	is($expired_stats->{'misses'}, 2, 'and counts the expired lookup as a second miss');
 	$CLOCK -= 46_000;
 }
 
@@ -489,6 +517,9 @@ sub pen_cache_rows {
 		});
 		is($MODEL_CALLS, 1, 'the room turn reaches the model');
 		is(pen_cache_rows(), 0, 'a room turn is never cached');
+		my $room_stats = pen_counter();
+		ok(!$room_stats->{'hits'}, 'a room turn never counts a Pen answer-cache hit');
+		ok(!$room_stats->{'misses'}, 'or a miss');
 	}
 }
 

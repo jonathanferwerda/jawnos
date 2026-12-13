@@ -278,6 +278,12 @@ like($tpl, qr/class="guide_audit_enabled"/, 'with the butler switch');
 like($tpl, qr/class="guide_audit_cadence"/, 'the cadence');
 like($tpl, qr/class="button guide_audit_run"/, 'and the run-now button');
 like($tpl, qr/semantic_pressure/, 'showing the semantic-pressure line');
+like($tpl, qr/Answer cache/, 'the card names the answer cache');
+like($tpl, qr/Pen answers/, 'and the Pen answer line beside the Guide\'s');
+like($tpl, qr/pen_answer_cache/, 'reading the Pen counter the controller passes in');
+like(read_file("$root/lib/JawnOS/Controller/manager_configure4.pm"),
+	qr/pen_answer_cache => &subs::pen_answer_cache_stats\(\)/,
+	'the Sys panel load reads the live Pen counter');
 like($tpl, qr/Completion audit/, 'the Sys panel names the completion audit');
 like($tpl, qr/completion/, 'and shows the completion report');
 like($tpl, qr/repeat_failed/, 'with the repeated-failure summary');
@@ -299,6 +305,8 @@ like(read_file("$root/perl/help/topics_configure.pl"), qr/turn ledger/,
 	'and says what it reads');
 like(read_file("$root/perl/help/topics_configure.pl"), qr/completion and loop audit/,
 	'and names the completion/loop audit');
+like(read_file("$root/perl/help/topics_configure.pl"), qr/Pen answers/,
+	'and the Pen answer-cache line the card shows');
 
 my $js = read_file("$root/public/js/manager/configure/14_guide_audit.js");
 like($js, qr#/manager/configure/guide_audit/run#, 'the script posts the run route');

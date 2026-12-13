@@ -156,7 +156,7 @@
 	<details class="cfg-acc" data-acc="sys-guide-audit">
 		<summary><%= &subs::ui('Guide audit') %></summary>
 		<div class="cfg-card">
-			<%== &subs::help_note([ &subs::ui('Reads the Guide\'s turn ledger and reports how many turns it answered, how many stayed on the fast path, how fast, and where the answer missed.'), &subs::ui('The report is kept with the house, so every machine shows the latest run.') ], topic => 'configure') %>
+			<%== &subs::help_note([ &subs::ui('Reads the Guide\'s turn ledger and reports how many turns it answered, how many stayed on the fast path, how fast, where the answer missed, and how often the short answer cache answered a repeat - a turn that checked the cache and missed counts too, so the rate has a real denominator. Pen has no turn ledger, so its own answer cache keeps a running hit and miss counter, shown on the same line.'), &subs::ui('The report is kept with the house, so every machine shows the latest run.') ], topic => 'configure') %>
 			<p class="cfg-note">
 			<label class="cfg-note" hint="<%= &subs::ui('Off pauses the scheduled audit; Run audit now still works, and the turn ledger keeps recording.') %>"><input type="checkbox" class="guide_audit_enabled" data-reading="configure.system.guide_audit_enabled"<% if ($guide_audit_enabled) { %> checked<% } %>> <%= &subs::ui('Butler on') %></label>
 			<label><%= &subs::ui('Run on its own') %>
@@ -229,6 +229,18 @@
 			<% } else { %>
 				<p class="cfg-note"><%= &subs::ui('No audit has run yet.') %></p>
 			<% } %>
+			<%# Both answer caches, side by side. The Guide's figures are the banked
+			   report's own window (a turn that checked the cache counts as a hit or
+			   a miss); Pen keeps its own running counter, read live here so it never
+			   waits for an audit run. %>
+			<% my $gac = (ref $ga->{'volume'} eq 'HASH' && ref $ga->{'volume'}{'cache_hit'} eq 'HASH') ? $ga->{'volume'}{'cache_hit'} : {}; %>
+			<% my $pac = $pen_answer_cache || {}; %>
+			<p class="cfg-note">
+			<b><%= &subs::ui('Answer cache') %></b> &middot;
+			<%= &subs::ui('Guide') %> <% if ($ga->{'at'} && exists $gac->{'known'}) { %><%= $gac->{'hits'} || 0 %>/<%= $gac->{'known'} || 0 %> (<%= $gac->{'rate'} || 0 %>%)<% } else { %>&mdash;<% } %> &middot;
+			<%= &subs::ui('Pen answers') %> <%= $pac->{'hits'} || 0 %>/<%= $pac->{'known'} || 0 %> (<%= $pac->{'rate'} || 0 %>%)
+			<% if ($pac->{'updated'}) { %> &middot; <%= &subs::ui('last checked') %> <span class="time" timestamp="<%= $pac->{'updated'} %>"></span><% } %>
+			</p>
 		</div>
 	</details>
 
