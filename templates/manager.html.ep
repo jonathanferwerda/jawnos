@@ -213,9 +213,9 @@
 		bottom: calc(100% + 12px);
 		left: 50%;
 		transform: translateX(-50%);
-		width: 230px;
+		width: 240px;
 		box-sizing: border-box;
-		padding: 8px 10px;
+		padding: 9px 11px;
 		border: 2px solid var(--line);
 		border-radius: 12px;
 		background: var(--panel);
@@ -224,15 +224,35 @@
 		cursor: var(--jawnos-cursor-default, default);
 	}
 	#thejawn_companion .thejawn_bubble[hidden] { display: none; }
+	/* The tail is a real triangle, with a border triangle behind it, so it
+	   reads as the character's speech rather than a floating diamond. */
+	#thejawn_companion .thejawn_bubble::before,
 	#thejawn_companion .thejawn_bubble::after {
 		content: "";
 		position: absolute;
-		left: var(--thejawn-arrow-x, 50%); bottom: -9px;
-		width: 14px; height: 14px;
-		transform: translateX(-50%) rotate(45deg);
-		background: var(--panel);
-		border-right: 2px solid var(--line);
-		border-bottom: 2px solid var(--line);
+		left: var(--thejawn-arrow-x, 50%);
+		width: 0; height: 0;
+		transform: translateX(-50%);
+		border-left: 10px solid transparent;
+		border-right: 10px solid transparent;
+	}
+	#thejawn_companion .thejawn_bubble::before {
+		bottom: -14px;
+		border-top: 14px solid var(--line);
+	}
+	#thejawn_companion .thejawn_bubble::after {
+		bottom: -12px;
+		border-top: 12px solid var(--panel);
+	}
+	#thejawn_companion .thejawn_bubble_top {
+		display: flex; justify-content: flex-end; gap: 4px;
+		margin: -2px -2px 5px;
+	}
+	#thejawn_companion .thejawn_bubble_top button {
+		width: 24px; height: 24px; padding: 0; line-height: 1;
+		font: inherit; font-size: 14px; border-radius: 7px;
+		border: 1px solid var(--line); background: var(--panel-2); color: inherit;
+		cursor: var(--jawnos-cursor-pointer, pointer);
 	}
 	#thejawn_companion .thejawn_bubble_text { font-size: 13px; line-height: 1.4; overflow-wrap: break-word; }
 	/* The in-place chat: one question and one answer at a time. */
@@ -255,45 +275,61 @@
 		border: 1px solid var(--line); background: var(--panel-2); color: inherit;
 		cursor: var(--jawnos-cursor-pointer, pointer);
 	}
-	#thejawn_companion .thejawn_bubble_actions .thejawn_bubble_close { margin-left: auto; padding: 3px 7px; }
+
 	/* Near the top of the glass the bubble hangs below him, tail up. */
 	#thejawn_companion .thejawn_bubble.thejawn_bubble_below { bottom: auto; top: calc(100% + 12px); }
+	#thejawn_companion .thejawn_bubble.thejawn_bubble_below::before,
 	#thejawn_companion .thejawn_bubble.thejawn_bubble_below::after {
-		bottom: auto; top: -9px;
-		border-right: none; border-bottom: none;
-		border-left: 2px solid var(--line);
-		border-top: 2px solid var(--line);
+		bottom: auto;
+		border-top: 0;
+		border-left: 10px solid transparent;
+		border-right: 10px solid transparent;
 	}
-	/* Beside him: the tail turns to the edge that faces his face. */
+	#thejawn_companion .thejawn_bubble.thejawn_bubble_below::before {
+		top: -14px; border-bottom: 14px solid var(--line);
+	}
+	#thejawn_companion .thejawn_bubble.thejawn_bubble_below::after {
+		top: -12px; border-bottom: 12px solid var(--panel);
+	}
+	/* Beside him: the tail turns to the edge that faces his face and points
+	   at the mouth, so the line reads as his speech, not the bubble's. */
+	#thejawn_companion .thejawn_bubble.thejawn_bubble_right::before,
 	#thejawn_companion .thejawn_bubble.thejawn_bubble_right::after {
-		left: -9px; right: auto; bottom: auto;
+		left: auto; right: auto; bottom: auto;
 		top: var(--thejawn-arrow-y, 50%);
-		transform: translateY(-50%) rotate(45deg);
-		border-right: none; border-top: none;
-		border-left: 2px solid var(--line);
-		border-bottom: 2px solid var(--line);
+		transform: translateY(-50%);
+		border-left: 0;
+		border-top: 10px solid transparent;
+		border-bottom: 10px solid transparent;
+	}
+	#thejawn_companion .thejawn_bubble.thejawn_bubble_right::before {
+		left: -14px; border-right: 14px solid var(--line);
+	}
+	#thejawn_companion .thejawn_bubble.thejawn_bubble_right::after {
+		left: -12px; border-right: 12px solid var(--panel);
+	}
+	#thejawn_companion .thejawn_bubble.thejawn_bubble_left::before,
+	#thejawn_companion .thejawn_bubble.thejawn_bubble_left::after {
+		left: auto; right: auto; bottom: auto;
+		top: var(--thejawn-arrow-y, 50%);
+		transform: translateY(-50%);
+		border-right: 0;
+		border-top: 10px solid transparent;
+		border-bottom: 10px solid transparent;
+	}
+	#thejawn_companion .thejawn_bubble.thejawn_bubble_left::before {
+		right: -14px; border-left: 14px solid var(--line);
 	}
 	#thejawn_companion .thejawn_bubble.thejawn_bubble_left::after {
-		left: auto; right: -9px; bottom: auto;
-		top: var(--thejawn-arrow-y, 50%);
-		transform: translateY(-50%) rotate(45deg);
-		border-left: none; border-bottom: none;
-		border-top: 2px solid var(--line);
-		border-right: 2px solid var(--line);
+		right: -12px; border-left: 12px solid var(--panel);
 	}
-	#thejawn_companion .thejawn_bubble_row { display: flex; gap: 4px; margin-top: 6px; align-items: flex-end; }
+	#thejawn_companion .thejawn_bubble_row { margin-top: 6px; }
 	#thejawn_companion .thejawn_bubble_input {
-		flex: 1 1 auto; min-width: 0;
+		width: 100%;
 		font: inherit; font-size: 13px; line-height: 1.35; padding: 4px 8px; border-radius: 8px;
 		border: 1px solid var(--line); background: var(--panel-2); color: inherit;
 		box-sizing: border-box; min-height: 28px; resize: none; overflow-y: auto;
 		user-select: text; -webkit-user-select: text;
-	}
-	#thejawn_companion .thejawn_bubble_open {
-		flex: 0 0 auto; width: 28px; height: 28px; line-height: 1;
-		font-size: 15px; border-radius: 8px;
-		border: 1px solid var(--line); background: var(--panel-2); color: inherit;
-		cursor: var(--jawnos-cursor-pointer, pointer);
 	}
 	</style>
 	<div id="thejawn_companion" role="button" tabindex="0" aria-label="<%= $companion_name %>"
@@ -304,6 +340,10 @@
 		style="position:fixed;right:16px;bottom:64px;width:<%= $companion_dim->[0] %>px;height:<%= $companion_dim->[1] %>px;z-index:990000;display:<%= $companion_on ? '' : 'none' %>;">
 		<%= include $companion_part, %companion_face_args %>
 		<div class="thejawn_bubble" hidden>
+			<div class="thejawn_bubble_top">
+				<button type="button" class="thejawn_bubble_open" aria-label="<%= &subs::ui('Open the Guide chat') %>" hint="<%= &subs::ui('Open the Guide chat') %>">⤢</button>
+				<button type="button" class="thejawn_bubble_close" aria-label="<%= &subs::ui('Dismiss') %>">×</button>
+			</div>
 			<div class="thejawn_bubble_text"></div>
 			<div class="thejawn_bubble_chat" hidden>
 				<div class="thejawn_bubble_you"></div>
@@ -311,12 +351,10 @@
 			</div>
 			<div class="thejawn_bubble_row">
 				<textarea class="thejawn_bubble_input" rows="1" placeholder="<%= &subs::ui('Ask') %> <%= $companion_name %>…" aria-label="<%= &subs::ui('Ask') %> <%= $companion_name %>"></textarea>
-				<button type="button" class="thejawn_bubble_open" aria-label="<%= &subs::ui('Open the Guide chat') %>" hint="<%= &subs::ui('Open the Guide chat') %>">⤢</button>
 			</div>
 			<div class="thejawn_bubble_actions">
 				<button type="button" class="thejawn_bubble_more"><%= &subs::ui('More like this') %></button>
 				<button type="button" class="thejawn_bubble_less"><%= &subs::ui('Less often') %></button>
-				<button type="button" class="thejawn_bubble_close" aria-label="<%= &subs::ui('Dismiss') %>">×</button>
 			</div>
 		</div>
 	</div>

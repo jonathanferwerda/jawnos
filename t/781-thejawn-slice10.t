@@ -58,6 +58,9 @@ like($manager_ep, qr/thejawn_bubble_chat/, 'the bubble carries the in-place chat
 like($manager_ep, qr/thejawn_bubble_you/, 'the chat carries the person line');
 like($manager_ep, qr/thejawn_bubble_reply/, 'and the reply line');
 like($manager_ep, qr/thejawn_bubble_open/, 'the bubble carries the open icon');
+like($manager_ep, qr/thejawn_bubble_top/, 'the open and close controls ride at the top');
+like($manager_ep, qr/width:\s*240px/, 'the bubble is about ten pixels wider');
+like($manager_ep, qr/\.thejawn_bubble_input\s*\{[^}]*width:\s*100%;/, 'the input spans the bubble');
 like($manager_ep, qr/thejawn_bubble_below/, 'the shell styles the below flip');
 like($manager_ep, qr/thejawn_bubble_right/, 'the shell styles the right side');
 like($manager_ep, qr/thejawn_bubble_left/, 'the shell styles the left side');

@@ -731,7 +731,7 @@ function thejawnBubblePlacement(face, vw, vh, bubbleW, bubbleH, controls, window
 	var faceTop = thejawnCompanionNum(face.top, 0);
 	var faceW = Math.max(0, thejawnCompanionNum(face.w, 72));
 	var faceH = Math.max(0, thejawnCompanionNum(face.h, 86));
-	var bw = Math.max(0, thejawnCompanionNum(bubbleW, 230));
+	var bw = Math.max(0, thejawnCompanionNum(bubbleW, 240));
 	var bh = Math.max(0, thejawnCompanionNum(bubbleH, 110));
 	var glassW = Math.max(bw, thejawnCompanionNum(vw, faceLeft + faceW + bw + 16));
 	var glassH = Math.max(bh, thejawnCompanionNum(vh, faceTop + faceH + bh + 16));
@@ -788,13 +788,16 @@ function thejawnBubblePlacement(face, vw, vh, bubbleW, bubbleH, controls, window
 	var absLeft = faceLeft + best.left, absTop = faceTop + best.top;
 	var minX = Math.min(18, bw / 2), maxX = Math.max(minX, bw - 18);
 	var minY = Math.min(18, bh / 2), maxY = Math.max(minY, bh - 18);
+	/* The side tail leaves from the mouth, not the middle of the body, so it
+	   reads as the character speaking. */
+	var mouthY = faceTop + faceH * 0.62;
 	return {
 		left: Math.round(best.left - faceLeft),
 		top: Math.round(best.top - faceTop),
 		below: best.side === 'below',
 		side: best.side,
 		arrowX: Math.round(thejawnNumClamp(faceLeft + faceW / 2 - absLeft, minX, maxX)),
-		arrowY: Math.round(thejawnNumClamp(faceTop + faceH / 2 - absTop, minY, maxY))
+		arrowY: Math.round(thejawnNumClamp(mouthY - absTop, minY, maxY))
 	};
 }
 
