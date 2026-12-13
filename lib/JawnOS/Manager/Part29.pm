@@ -3878,7 +3878,7 @@ sub coding_system_prompt {
 	# prompt is built once per run, so reading them here is what makes them
 	# effective.
 	my $access = eval { &subs::coding_conversation_access($conversation) };
-	$access = 'sandbox' unless defined $access && $access eq 'off';
+	$access = 'sandbox' unless defined $access && ($access eq 'off' || $access eq 'guard');
 	my $system = &help::coding_prompt($access, $phase);
 	my $folder = eval { &subs::coding_conversation_folder($conversation) };
 	$folder = &subs::home('~/jawnos') unless defined $folder && length $folder;

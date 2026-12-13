@@ -55,6 +55,20 @@ my $saved;
 	like($out->{'error'}, qr/stop the run/, 'and says to stop it');
 }
 
+# The worker owns a queued run and compacts its own thread before the first call;
+# that is not a second writer, so it may skip the live-run refusal.
+{
+	no warnings 'redefine';
+	local *Manager::coding_conversation_load = sub { turns(8) };
+	local *Manager::coding_conversation_save = sub { my ($name, $list) = @_; $saved = $list; 1 };
+	local *subs::coding_run_current = sub { { state => 'queued' } };
+	local *subs::coding_conversation_config = sub { { model => 'fake-model', fallback => '' } };
+	local *subs::ai_chat_parts_with_fallback = sub { return ( [ { type => 'text', text => 'the handoff' } ], undef ) };
+	my $out = &subs::coding_conversation_compact('ide', { force => 1 });
+	is($out->{'ok'}, 1, 'the worker compacts a queued thread before its run');
+	is(scalar @{$saved}, 3, 'into the note and the last two turns');
+}
+
 {
 	no warnings 'redefine';
 	local *Manager::coding_conversation_load = sub { turns(4) };
@@ -86,7 +100,8 @@ like($template, qr/coding_chat_stop.*coding_chat_compact.*coding_chat_forget/s,
 	'and compact sits between stop and forget');
 
 my $js = read_file("$root/public/js/manager/coding.js");
-like($js, qr/\.coding_chat_compact/, 'the compact press has a handler');
+like($js, qr/function codingChatCompact\b/, 'the compact press has a helper');
+like($js, qr{/\^\\/compact\$/i\.test\(task\)}, 'and /compact runs the same helper');
 like($js, qr{'/manager/coding/compact'}, 'and posts to its route');
 
 my $routes = read_file("$root/lib/JawnOS/Routes/manager_misc11.pm");
@@ -102,7 +117,7 @@ like($loader, qr/coding_conversation_compact/, 'the helper is in the domain map'
 
 my $help = read_file("$root/perl/help/topics_apps.pl");
 like($help, qr/'Compact this conversation'/, 'the help topic names Compact');
-like($help, qr/Compact turns the thread/, 'and says what it does');
+like($help, qr/Compact \(or typing \/compact in the composer\) turns the thread/, 'and says what it does');
 
 my $coding = read_file("$root/lib/JawnOS/Domain/Coding.pm");
 like($coding, qr/cache_rate\s+=>/, 'the run view carries the cache rate');

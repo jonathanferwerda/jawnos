@@ -56,8 +56,13 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   holds, the panel offers **Queue the branch**, and `scripts/coding_land_audit.pl` reports any
   worktree left ahead of the trunk (read-only). A branch the queue refuses for a conflict is
   rebased with `scripts/coding_rebase.pl` (fetch, name the conflicted files, `--continue`/`--abort`);
-  `run` still refuses a raw `git rebase`. **Compact** replaces a long thread's earlier turns
-  with a handoff note and keeps its last two; stop, compact and forget are buttons in its bar, and Access is a dropdown. The
+  `run` still refuses a raw `git rebase`. **Compact** (the bar's button or `/compact` in the
+  composer) replaces a long thread's earlier turns with a handoff note and keeps its last two, and
+  a thread past 24 turns (or 120k characters) is compacted on its own before the next run starts;
+  stop, compact and forget are buttons in its bar, and Access is a dropdown. The instruction beside
+  each turn names it (`Turn 37 of 250`), and past half the budget it tells the agent to write and
+  finish rather than survey; **Guard** and **Off** let one `terminal` call chain a whole survey
+  (`rg …; sed …; git log …`), which replaces several turns. The configured budget is capped at 300.
   per-call ledger records the cached share of the input (`ai_spend.tokens_cached`), so a run's cache
   hit rate is read from the same table. Investigates with read-only tools — path-scoped `grep`,
   `git` diff/show/blame/log, `where.pl`/`agent_help.pl` (`locate`/`help`) and `tests_for`/`test` —
@@ -100,7 +105,7 @@ the same change.
 | `semantic` | `perl scripts/code_index.pl --query` |
 | `write`, `patch` | `write`, `edit` |
 | `run` (closed whitelist) | the shell (unrestricted) |
-| `terminal` (Off access only; a destructive command is staged) | the shell (unrestricted) |
+| `terminal` (Guard: a destructive command is staged; Off: no guard) | the shell (unrestricted) |
 | `agent` | `subagent` |
 | `bump`, `commit` | edit `VERSION`, `git commit` |
 | `learn` | edit `perl/gb/*.jawncode` and regenerate |

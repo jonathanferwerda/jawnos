@@ -737,6 +737,17 @@ function ideAgentSend() {
 	var task = $.trim(input.val() || '');
 	if (!task) { return; }
 	var host = panel.data('coding_host') || 'local';
+	// /compact is a command, not a task: it folds the thread into a handoff
+	// note instead of starting a run, through the same helper the button uses.
+	if (/^\/compact$/i.test(task)) {
+		input.val('');
+		if (typeof jawnosDraftClear === 'function' && typeof codingChatDraftKey === 'function') {
+			jawnosDraftClear(codingChatDraftKey(panel));
+		}
+		codingChatAdd('ide_agent', 'user', task);
+		if (typeof codingChatCompact === 'function') { codingChatCompact(panel); }
+		return;
+	}
 	input.val('');
 	if (typeof jawnosDraftClear === 'function' && typeof codingChatDraftKey === 'function') {
 		jawnosDraftClear(codingChatDraftKey(panel));

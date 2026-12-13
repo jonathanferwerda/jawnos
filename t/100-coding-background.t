@@ -374,7 +374,7 @@ like(source('lib/JawnOS/Domain/Coding.pm'), qr/incomplete JSON action/,
 # --- the turn budget ---------------------------------------------------------
 {
 	local *subs::setting_grabber = sub { my ($a) = @_; return $a->{'setting'} eq 'coding_turns' ? '999' : undef };
-	is(&subs::coding_run_turn_max(), 500, 'a turn budget above five hundred is clamped to five hundred');
+	is(&subs::coding_run_turn_max(), 300, 'a turn budget above three hundred is clamped to three hundred');
 }
 {
 	local *subs::setting_grabber = sub { my ($a) = @_; return $a->{'setting'} eq 'coding_turns' ? '1' : undef };
@@ -775,14 +775,14 @@ like($storage_js, qr/terminalOpener\(\{ 'window_maker': 'yes', 'terminal_id':/,
 my $template = source('templates/apps/coding_chat.html.ep');
 like($template, qr/coding_chat_stop/, 'the panel carries the stop control');
 
-# --- the turn budget is capped at 500 --------------------------------------
+# --- the turn budget is capped at 300 --------------------------------------
 {
 	local *subs::setting_grabber = sub {
 		my ($a) = @_;
 		return '9999' if ref $a eq 'HASH' && ($a->{'setting'} // '') eq 'coding_turns';
 		return undef;
 	};
-	is(&subs::coding_run_turn_max(), 500, 'a huge coding_turns is capped at 500');
+	is(&subs::coding_run_turn_max(), 300, 'a huge coding_turns is capped at 300');
 }
 {
 	local *subs::setting_grabber = sub { return '80' };

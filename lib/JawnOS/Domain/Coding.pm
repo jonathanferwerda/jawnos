@@ -68,8 +68,48 @@ sub coding_run_turn_max {
 	return $coding_run_turns unless defined $n && "$n" =~ /^\d+$/;
 	$n = $n + 0;
 	return 8 if $n < 8;
-	return 500 if $n > 500;
+	# The high end is 300: a run that has not written anything by then is
+	# surveying, and a larger budget only pays for more of the same.
+	return 300 if $n > 300;
 	return $n;
+}
+
+# The instruction beside the history names the turn and its budget. A model
+# cannot manage a budget it cannot see: past the halfway mark it is told to
+# write with what it has and finish, rather than survey the tree for another
+# turn. Pure, so the wording is tested without a run.
+sub coding_turn_note {
+	my ($turn, $turn_max) = @_;
+	$turn = (defined $turn && "$turn" =~ /^\d+$/) ? $turn + 0 : 0;
+	$turn_max = (defined $turn_max && "$turn_max" =~ /^\d+$/) ? $turn_max + 0 : 0;
+	return '' unless $turn > 0 && $turn_max > 0;
+	my $note = "Turn $turn of $turn_max.";
+	if ($turn * 2 > $turn_max) {
+		$note .= " You are past half the turn budget: write what you have now"
+			. " (patch, test, bump, commit, land). Do not survey further; if"
+			. " something is still missing, say what it is and stop.";
+	}
+	return $note;
+}
+
+# Whether a thread has grown enough that its next run should compact before it
+# starts. The whole thread is re-sent on every model call, so past this size the
+# cost is paid on every turn; a compacted thread keeps the meaning in one
+# handoff note and its last two turns. A normal thread is left alone, and the
+# threshold is high enough that a quick follow-up never pays for a summary.
+sub coding_compact_wanted {
+	my ($turns) = @_;
+	return 0 unless ref $turns eq 'ARRAY';
+	return 0 if @{$turns} < 20;
+	my $chars = 0;
+	foreach my $m (@{$turns}) {
+		next unless ref $m eq 'HASH';
+		my $text = defined $m->{'content'} ? "$m->{'content'}" : '';
+		$chars += length $text;
+	}
+	return 1 if @{$turns} >= 24;
+	return 1 if $chars >= 120_000;
+	return 0;
 }
 
 # Which form of the codebase protocols a model call carries: 'full' on the
@@ -622,10 +662,12 @@ sub coding_conversation_config_set {
 # Compact a conversation into a handoff note plus its last two turns. A long
 # coding thread re-sends every earlier turn on each run; a compacted thread keeps
 # the meaning and drops the transcript. The summary is the thread's own model, so
-# it reads the same words the next run will. Refused while a run is live: the
-# worker owns the thread until it settles.
+# it reads the same words the next run will. A person's press is refused while a
+# run is live; the worker itself may compact its own queued thread before the
+# first call, with { force => 1 }.
 sub coding_conversation_compact {
-	my ($conversation) = @_;
+	my ($conversation, $opt) = @_;
+	$opt = {} unless ref $opt eq 'HASH';
 	$conversation = &coding_conversation_key($conversation);
 	my $turns = &Manager::coding_conversation_load($conversation);
 	return { ok => 0, error => 'this conversation is empty' }
@@ -634,8 +676,11 @@ sub coding_conversation_compact {
 		if @{$turns} < 6;
 	my $current = &coding_run_current($conversation);
 	my $state = $current->{'state'} // '';
+	# The worker compacts its own thread before the run starts, when the queued
+	# state is live but nobody else is writing; a person's press still waits for
+	# a stopped run.
 	return { ok => 0, error => 'stop the run before compacting this conversation' }
-		if $state =~ /^(?:queued|active|thinking|subagents|awaiting_approval)$/;
+		if !$opt->{'force'} && $state =~ /^(?:queued|active|thinking|subagents|awaiting_approval)$/;
 	my $config = &coding_conversation_config($conversation);
 	my $model = $config->{'model'} // '';
 	my $fallback = $config->{'fallback'} // '';
@@ -654,10 +699,12 @@ sub coding_conversation_compact {
 		$transcript .= $role . ': ' . $text . "\n\n";
 	}
 	$transcript = substr($transcript, 0, 60000);
-	my $system = "You are compacting a coding conversation for the next turn. "
-		. "Write a plain handoff note under 400 words: the task, what was changed and where, "
-		. "what was tried and failed, what remains, and any command or setting the next turn needs. "
-		. "Keep names, routes and file paths exact. Do not greet, do not use headings, and do not invent anything.";
+	my $system = "You are compacting a coding conversation for a fresh agent that will not see the transcript. "
+		. "Write a handoff note it can act on, under 500 words, with these short headings on their own lines: "
+		. "Objective; Requirements; Decisions; Work state; Next move; Files; Context. "
+		. "Work state gives Completed, Active and Blocked in one line each. "
+		. "Keep every file path, symbol, route, command, setting and version exact; say what was tried and failed; "
+		. "do not greet, do not invent, and do not restate the request in general terms.";
 	my ($parts, $err) = &subs::ai_chat_parts_with_fallback(
 		$model, $fallback,
 		[ { role => 'system', content => $system },
@@ -1944,7 +1991,7 @@ sub coding_run_subagent {
 				$opt->{'model'}, $opt->{'fallback'},
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => $window_now->()->{'text'} },
-				  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_time_line() } ],
+				  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
 				$opt->{'thinking'}, 'coding_assistant', { run => $opt->{'run'}, json => 1 }
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
@@ -1957,7 +2004,7 @@ sub coding_run_subagent {
 					$opt->{'model'}, $opt->{'fallback'},
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $window_now->()->{'text'} },
-					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_time_line() } ],
+					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { run => $opt->{'run'}, json => 1 }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -1983,7 +2030,7 @@ sub coding_run_subagent {
 					$opt->{'model'}, $opt->{'fallback'},
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $window_now->()->{'text'} },
-					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_time_line() } ],
+					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { run => $opt->{'run'}, json => 1 }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -3304,6 +3351,18 @@ sub coding_run_job {
 	$note_uuid =~ s/[^A-Za-z0-9_-]//g;
 	my $pen_uuid = $data->{'pen_uuid'} // '';
 	$pen_uuid =~ s/[^A-Za-z0-9_-]//g;
+	# A long thread is compacted before this run's own state goes active, while
+	# the queue's `queued` state is the only marker. A failure leaves the thread
+	# as it was; the run still starts.
+	my $auto_compact = '';
+	my $prior = &Manager::coding_conversation_load($conversation);
+	if (&coding_compact_wanted($prior)) {
+		my $result = eval { &subs::coding_conversation_compact($conversation, { force => 1 }) };
+		if (ref $result eq 'HASH' && $result->{'ok'}) {
+			$auto_compact = ($result->{'before'} // 0) . ' turns into '
+				. ($result->{'after'} // 0) . ' before this run started';
+		}
+	}
 	my $access = &subs::coding_conversation_access($conversation);
 	my $phase = &subs::coding_task_phase($task);
 	my $state = {
@@ -3314,6 +3373,7 @@ sub coding_run_job {
 		steps        => [],
 		access       => $access,
 		phase        => $phase,
+		( length $auto_compact ? ( compacted => $auto_compact ) : () ),
 		semantic_mode => (eval { &coding_semantic_mode() } // ''),
 		( length $note_uuid ? ( note_uuid => $note_uuid ) : () ),
 		# The build this run started on. A bump does not touch it: the worker
@@ -3401,6 +3461,12 @@ sub coding_run_job {
 		eval { &Manager::agent_registry_note('coding', $conversation, $remembered) };
 		my %touched;
 		my @steps;
+		if (length $auto_compact) {
+			push @steps, {
+				action      => { action => 'compact' },
+				observation => "Compacted the earlier thread into a handoff note ($auto_compact).",
+			};
+		}
 		my $master = $ENV{JAWNOS_MASTER_PID} || 0;
 		my $tries = 0;
 		my ($batch_bounced, $batch_seen) = (0, 0);
@@ -3520,7 +3586,7 @@ sub coding_run_job {
 				$model, $fallback,
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => $window_now->()->{'text'} },
-				  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_time_line() } ],
+				  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
 				$thinking, 'coding_assistant', { on_delta => $sink, run => $id, json => 1 }
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
@@ -3536,7 +3602,7 @@ sub coding_run_job {
 					$model, $fallback,
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $window_now->()->{'text'} },
-					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_time_line() } ],
+					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { on_delta => $sink, run => $id, json => 1 }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -3562,7 +3628,7 @@ sub coding_run_job {
 					$model, $fallback,
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $window_now->()->{'text'} },
-					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_time_line() } ],
+					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { on_delta => $sink, run => $id, json => 1 }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');

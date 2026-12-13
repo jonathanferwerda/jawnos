@@ -200,9 +200,13 @@ Tools:
   the cache write where a provider reports it) is parsed from Anthropic,
   OpenAI/DeepSeek and Gemini usage, the run view carries the rate and the panel
   shows it on the input count, and `scripts/coding_tools_audit.pl` prices the
-  cached share per mode. A long thread can be compacted from the panel: the
-  summary and its last two turns replace the transcript, and stop, compact and
-  forget are buttons.
+  cached share per mode. A long thread can be compacted from the panel or with
+  `/compact`: the handoff note and its last two turns replace the transcript,
+  and a thread past 24 turns (or 120k characters) is compacted on its own before
+  the next run. Stop, compact and forget are buttons. Each turn's instruction
+  names the turn and the budget (capped at 300), and past half it tells the
+  agent to write and finish instead of surveying; with Guard or Off one
+  `terminal` call may chain a whole survey, so several reads cost one turn.
 - `[x]` A refused rebase has a sanctioned path: `scripts/coding_rebase.pl`
   fetches `origin/working` and rebases the conversation worktree, stops on a
   conflict naming the files, stages a resolved file on `--continue` (refusing

@@ -131,7 +131,7 @@ subtest 'sandbox does not offer the shell and refuses it' => sub {
 	like($guard, qr/Access is Guard in this conversation/, 'and states the mode');
 	like($guard, qr/is staged: the person sees the exact command/, 'and that a destructive command stages');
 	like($guard, qr/repair scripts or the app's own routes first/, 'and prefers the repair scripts for a database');
-	like($guard, qr/Never print a secret/, 'and never print a secret');
+	like($guard, qr/Never print a\s+secret/, 'and never print a secret');
 
 	my $off = help::coding_prompt('off');
 	like($off, qr/\{"action":"terminal","command"/, 'the off prompt lists the terminal too');

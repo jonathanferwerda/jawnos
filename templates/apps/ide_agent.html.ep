@@ -281,6 +281,7 @@
 			<div class="coding_chat_header" style="display:flex;align-items:center;gap:6px;padding:6px 8px;border-bottom:1px solid var(--line);cursor:var(--jawnos-cursor-default, default);">
 				<span class="ide_agent_chat_title" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:bold;opacity:.85;">Agent</span>
 				<span class="ide_agent_chat_run" hint="Run number" style="font-size:11px;opacity:.5;font-variant-numeric:tabular-nums;white-space:nowrap;">#—</span>
+				<button type="button" class="coding_chat_compact hover" aria-label="<%= &subs::ui('Compact this conversation') %>" hint="Compact this conversation's history into a short handoff note (or type /compact)" style="font:inherit;font-size:12px;padding:2px 7px;border-radius:5px;border:1px solid var(--line);background:transparent;color:inherit;opacity:.7;cursor:var(--jawnos-cursor-pointer, pointer);">compact</button>
 				<button type="button" class="coding_chat_stop ide_agent_stop hover" hint="Stop after the step it is on" style="display:none;font:inherit;font-size:12px;padding:2px 7px;border-radius:5px;border:1px solid var(--line);background:transparent;color:inherit;opacity:.7;cursor:var(--jawnos-cursor-pointer, pointer);">stop</button>
 				<select class="ide_agent_access hover" hint="Access: Off is a shell with no guard; Guard is a shell that asks before a destructive command; Sandbox is the repo tools only." style="font:inherit;font-size:12px;padding:2px 4px;border-radius:5px;border:1px solid var(--line);background:transparent;color:inherit;opacity:.7;cursor:var(--jawnos-cursor-pointer, pointer);"><option value="off">Off</option><option value="guard">Guard</option><option value="sandbox" selected>Sandbox</option></select>
 				<button type="button" class="coding_chat_forget ide_agent_forget hover" hint="Forget this conversation" style="font:inherit;font-size:12px;padding:2px 7px;border-radius:5px;border:1px solid var(--line);background:transparent;color:inherit;opacity:.7;cursor:var(--jawnos-cursor-pointer, pointer);">forget</button>
@@ -318,7 +319,7 @@
 				<span class="coding_chat_stats_cost" hint="Estimated cost of the whole conversation"><%= &subs::lang('coding.total_cost') %> —</span>
 			</div>
 			<div class="coding_chat_composer" style="display:flex;gap:6px;align-items:flex-end;padding:6px;border-top:1px solid var(--line);">
-				<textarea class="coding_chat_input ide_agent_input" rows="2" placeholder="Tell the coding agent what to change…"
+				<textarea class="coding_chat_input ide_agent_input" rows="2" placeholder="Tell the coding agent what to change… (/compact compacts)"
 					style="flex:1;box-sizing:border-box;min-height:40px;max-height:120px;resize:none;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:6px 8px;font-family:inherit;"></textarea>
 				<button type="button" class="coding_chat_send ide_agent_send button" hint="Send to the coding agent"
 					style="padding:8px 12px;border-radius:8px;border:2px solid var(--line);cursor:var(--jawnos-cursor-pointer, pointer);font-weight:bold;">Send</button>

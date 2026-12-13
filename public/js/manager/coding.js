@@ -195,6 +195,17 @@ function codingChatSend(mount) {
 	var input = panel.find('.coding_chat_input');
 	var task = $.trim(input.val() || '');
 	if (!task) { return; }
+	// /compact is a command, not a task: it folds the thread into a handoff
+	// note instead of starting a run. The compact button calls the same helper.
+	if (/^\/compact$/i.test(task)) {
+		input.val('');
+		if (typeof jawnosDraftClear === 'function' && typeof codingChatDraftKey === 'function') {
+			jawnosDraftClear(codingChatDraftKey(panel));
+		}
+		codingChatAdd(mount, 'user', task);
+		codingChatCompact(panel);
+		return;
+	}
 	input.val('');
 	if (typeof jawnosDraftClear === 'function' && typeof codingChatDraftKey === 'function') {
 		jawnosDraftClear(codingChatDraftKey(panel));
@@ -528,10 +539,15 @@ $(document).on('click', '.coding_chat_forget', function () {
 		codingChatAdd(panel, 'step', 'Conversation forgotten.');
 	});
 });
-$(document).on('click', '.coding_chat_compact', function () {
-	var panel = $(this).closest('.coding_chat');
-	var button = $(this);
-	if (!panel.length) { return; }
+// Compact the thread into a handoff note. The button and the /compact command
+// share this helper, so the two paths behave the same: one request, one note,
+// and a refused live run leaves the log as it was.
+function codingChatCompact(panel, button) {
+	panel = panel && panel.length ? codingChatPanel(panel) : codingChatPanel(panel);
+	if (!panel || !panel.length) { return; }
+	if (panel.data('coding_compacting')) { return; }
+	panel.data('coding_compacting', 1);
+	button = button && button.length ? button : panel.find('.coding_chat_compact');
 	button.prop('disabled', true).css('opacity', '.5');
 	codingChatAdd(panel, 'step', codingT('Compacting the conversation into a handoff note…'));
 	$.ajax({
@@ -555,9 +571,14 @@ $(document).on('click', '.coding_chat_compact', function () {
 			codingChatAdd(panel, 'step', codingT('The conversation could not be compacted.'));
 		},
 		complete: function () {
+			panel.removeData('coding_compacting');
 			button.prop('disabled', false).css('opacity', '');
 		}
 	});
+}
+
+$(document).on('click', '.coding_chat_compact', function () {
+	codingChatCompact($(this).closest('.coding_chat'), $(this));
 });
 $(document).on('keydown', '.coding_chat_input', function (e) {
 	if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); codingChatSend($(this).closest('.coding_chat')); }
