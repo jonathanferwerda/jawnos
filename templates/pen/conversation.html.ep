@@ -23,6 +23,7 @@
 			<%= include 'mail/message', m => $m, me => $me %>
 		<% } %>
 	</div>
+	<button type="button" id="pen_new_pill" class="pen_new_pill" hidden><%= &subs::ui('New message') %></button>
 	<div id="just_hit_send" style="text-align:center;">
 		<%# the paperclip: files ride the message, as they did in the umbrella %>
 		<img id="mail_paperclip" src="<%= &subs::icon_path('paperclip', '/images/decipherable/file.png') %>" hint="Attach a file" class="little_thumb hover">

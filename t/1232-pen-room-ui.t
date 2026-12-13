@@ -41,14 +41,20 @@ like($tpl, qr/id="pen_room_edit"/, 'and an Edit button opens the roster');
 like($tpl, qr/if \(\$privilege eq 'citizen'\) \{ %>\s*<button[^>]*id="pen_room_edit"/s,
 	'Edit is offered to citizens only');
 
-# the bar is gated on the conversation having participants, so solo Pen stays clean
-my $gate = index($tpl, 'if (@$pen_participants)');
+# the bar is gated on there being a selected conversation at all
+my $gate = index($tpl, "if (ref \$pen_conversation eq 'HASH')");
 my $bar  = index($tpl, 'id="pen_room_bar"');
-ok($gate >= 0 && $bar > $gate, 'the bar is gated on the room having participants (no bar for solo Pen)');
+ok($gate >= 0 && $bar > $gate, 'the bar is gated on a selected conversation existing');
 
 # and it sits above the shared conversation include
 my $conversation = index($tpl, "include 'pen/conversation'");
 ok($bar >= 0 && $conversation > $bar, 'the bar is rendered above the conversation thread');
+
+# the bar names the selected thread even when it is solo, so the thread in
+# front of the person is never anonymous
+like($tpl, qr/if \(ref \$pen_conversation eq 'HASH'\) \{ %>\s*<% my \$pen_topic/s,
+	'the bar renders for any selected conversation, solo included');
+unlike($tpl, qr/Solo Pen has no\s+participants and so renders no bar/, 'and not only for rooms');
 
 # ---------------------------------------------------------------- flex layout
 like($tpl, qr/\.wind\[app="pen"\] #mail \{[^}]*display:flex; flex-direction:column/,

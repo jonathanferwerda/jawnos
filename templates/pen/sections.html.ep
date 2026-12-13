@@ -62,6 +62,7 @@
 		<input class="pen_settings" setting="chatbot_conversation_name" value="<%= &subs::format_name($con->{'chatbot_conversation_name'}) %>">
 		<% if ($uuid ne $new_uuid) { %>
 			<input class="chatbot_conversation_select" type="checkbox" <% if ($uuid eq $settings->{'chatbot_conversation'}) { %>checked="checked"<% } %> style="vertical-align:bottom;">
+			<% if ($uuid eq $settings->{'chatbot_conversation'}) { %><span class="pen_current_badge"><%= &subs::ui('Current') %></span><% } else { %><button type="button" class="pen_conversation_open"><%= &subs::ui('Open') %></button><% } %>
 			<img src="<%= &subs::icon_for('/icons/trash.png') %>" hint="Delete" class="chatbot_conversation_delete little_thumb hover" style="vertical-align:bottom;">
 		<% } %>
 		<% if ($editing) { %>

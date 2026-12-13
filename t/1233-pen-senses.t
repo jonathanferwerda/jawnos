@@ -127,6 +127,20 @@ my $SENSES = [
 	my $off = [ { %{ $SENSES->[0] }, enabled => 0 } ];
 	$s = subs::pen_room_schedule('@Coding how?', $CAST, { senses => $off });
 	is_deeply([ map { $_->{'key'} } @{ $s->{'targets'} } ], [qw(froggoli president)], 'a disabled sense falls back to the room');
+
+	# A sense named with @ mid-line is consulted too: with no leading
+	# address it is the only target, after a leading cast address it rides
+	# along, and a bare name without @ in the person's line is not a call.
+	$s = subs::pen_room_schedule('You can ask @Coding agent what jawnos is', $CAST, { senses => $SENSES });
+	is(scalar @{ $s->{'targets'} }, 1, 'a mid-line @sense is the only target');
+	is($s->{'targets'}[0]{'sense'}, 'coding', 'as the coding sense');
+	like($s->{'targets'}[0]{'sense_question'}, qr/what jawnos is/, 'with the question after the mention');
+
+	$s = subs::pen_room_schedule('@Froggoli ask @Coding agent what is this?', $CAST, { senses => $SENSES });
+	is_deeply([ map { $_->{'key'} } @{ $s->{'targets'} } ], [qw(froggoli coding)], 'after a leading cast address the sense rides along');
+
+	$s = subs::pen_room_schedule('the coding agent is great', $CAST, { senses => $SENSES });
+	is_deeply([ map { $_->{'key'} } @{ $s->{'targets'} } ], [qw(froggoli president)], 'a bare name in the person\'s line does not schedule a sense');
 }
 
 # ---------------------------------------------------------------- a reply asks a sense
@@ -141,6 +155,22 @@ my $SENSES = [
 	like($ask->{'question'}, qr/^about the rota\./, 'with its question');
 
 	is(subs::pen_room_sense_mentions('nothing to ask here', $SENSES), undef, 'no mention gives no sense');
+
+	# Cast speakers address a sense by its bare name with a question, as
+	# they actually write; that consults it. The same name in an attendee
+	# list with no question, or mid-sentence, is only talk.
+	$ask = subs::pen_room_sense_mentions('Coding agent -- what is jawnos, and who is it for?', $SENSES);
+	ok($ask, 'a bare sense address with a question is found');
+	is($ask->{'key'}, 'coding', 'as the coding sense');
+	like($ask->{'question'}, qr/what is jawnos/, 'carrying the question after the name');
+
+	$ask = subs::pen_room_sense_mentions("Short answer.\n\nFroggoli, Coding agent -- what is this?", $SENSES);
+	is($ask->{'key'}, 'coding', 'and in an addressed list');
+
+	is(subs::pen_room_sense_mentions('Coding agent, Semantic index -- bring one bit that annoys you.', $SENSES), undef,
+		'an attendee list with no question is not a consult');
+	is(subs::pen_room_sense_mentions('I like the coding agent -- it reads the whole repo.', $SENSES), undef,
+		'a name mid-sentence is not an address');
 }
 
 # ---------------------------------------------------------------- the answers

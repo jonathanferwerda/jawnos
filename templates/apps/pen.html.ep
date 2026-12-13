@@ -58,6 +58,18 @@
 	.wind[app="pen"] .mailbox_message > span > span { float:none !important; }
 	.wind[app="pen"] .mailbox_message_contents { float:none !important; display:block; white-space:pre-wrap; }
 	.wind[app="pen"] .mailbox_message.msg_out .mail_message_attachments { text-align:right; }
+	/* which conversation is showing, at a glance: the bar above the thread
+	   always names it, the editor row wears a Current badge and a bar down
+	   its left edge, and every other row carries an Open button */
+	.wind[app="pen"] .chatbot_configure.selected { box-shadow: inset 4px 0 0 var(--accent,#4f8cff); }
+	.wind[app="pen"] .pen_current_badge { padding:1px 7px; border-radius:999px; background:var(--accent,#4f8cff); color:var(--accent-ink,#fff); font-size:11px; white-space:nowrap; vertical-align:bottom; }
+	.wind[app="pen"] .pen_conversation_open { margin-left:4px; vertical-align:bottom; }
+	/* the new-message pill: shown only while the person is reading up the
+	   thread and a reply lands below (pen.js drops it when they reach the
+	   foot again or press it) */
+	.wind[app="pen"] #conversation { position:relative; }
+	.wind[app="pen"] .pen_new_pill { position:absolute; right:16px; bottom:78px; z-index:8; padding:6px 14px; border-radius:999px; background:var(--accent,#4f8cff); color:var(--accent-ink,#fff); border:1px solid var(--line); font-size:13px; }
+	.wind[app="pen"] .pen_new_pill[hidden] { display:none !important; }
 </style>
 <% my $privilege = $c->session('privilege'); %>
 <div id="mail"<% if ($privilege eq 'citizen') { %> class="pen_has_menu"<% } %> style="width:100%;background-color:var(--window,var(--panel));color:var(--ink);">
@@ -69,9 +81,9 @@
 	<%# the section marker sendIt and mailAddressGrabber read: this window is the
 	    pen, whatever the umbrella's switcher was last left on %>
 	<span class="mail_subsection active" section="pen" style="display:none;"></span>
-	<%# The selected conversation, when it is a room, gets a compact bar above
-	    the thread: the topic, the cast, and whose room it is. Solo Pen has no
-	    participants and so renders no bar. %>
+	<%# The selected conversation always gets a compact bar above the thread
+	    naming it: a room's topic, cast and identity, or solo Pen's name, so
+	    the thread in front of the person is never anonymous. %>
 	<% my $pen_conversations = eval { decode_json($settings->{'chatbot_conversations'} || '{}') } || {}; %>
 	<% $pen_conversations = {} unless ref $pen_conversations eq 'HASH'; %>
 	<% my $pen_conversation = $pen_conversations->{ $settings->{'chatbot_conversation'} || '' }; %>
@@ -81,14 +93,14 @@
 	    room/identity edit rebuilds the same label %>
 	<% my $pen_live_person = (ref $pen_live eq 'HASH') ? $pen_live : undef; %>
 	<% my $pen_live_label = (ref $pen_live_person eq 'HASH' && defined $pen_live_person->{'name'} && length $pen_live_person->{'name'}) ? &subs::format_name($pen_live_person->{'name'}) : ''; %>
-	<% if (@$pen_participants) { %>
+	<% if (ref $pen_conversation eq 'HASH') { %>
 		<% my $pen_topic = $pen_conversation->{'chatbot_topic'} // ''; $pen_topic =~ s/^\s+|\s+$//g; %>
 		<% my $pen_room_name = $pen_conversation->{'chatbot_conversation_name'} // ''; $pen_room_name =~ s/^\s+|\s+$//g; %>
-		<% my $pen_title = length($pen_topic) ? $pen_topic : (length($pen_room_name) ? &subs::format_name($pen_room_name) : &subs::ui('Room')); %>
+		<% my $pen_title = length($pen_topic) ? $pen_topic : (length($pen_room_name) ? &subs::format_name($pen_room_name) : &subs::ui(@$pen_participants ? 'Room' : 'Pen')); %>
 		<div id="pen_room_bar">
 			<span class="pen_room_topic"><%= $pen_title %></span>
-			<span class="pen_room_with"><%= &subs::ui('with') %> <%= join(', ', map { &subs::format_name($_->{'name'}) } @$pen_participants) %></span>
-			<span class="pen_room_identity"><%= (($pen_conversation->{'pen_identity'} // '') eq 'principal') ? &subs::ui('Principal') : &subs::ui('Anonymous') %></span>
+			<% if (@$pen_participants) { %><span class="pen_room_with"><%= &subs::ui('with') %> <%= join(', ', map { &subs::format_name($_->{'name'}) } @$pen_participants) %></span>
+			<span class="pen_room_identity"><%= (($pen_conversation->{'pen_identity'} // '') eq 'principal') ? &subs::ui('Principal') : &subs::ui('Anonymous') %></span><% } %>
 			<%# whom a principal room is addressing: the live session's principal
 			    when one is present, else the scheduled principal; an anonymous
 			    room names nobody %>
@@ -96,7 +108,7 @@
 			<% if (length $pen_owner_label) { %><span class="pen_room_owner"><%= &subs::ui('as') %> <%= $pen_owner_label %></span><% } %>
 			<% my $pen_sense_rows = eval { &subs::pen_room_senses($pen_conversation) } || []; %>
 			<% my @pen_senses_on = grep { ref $_ eq 'HASH' && $_->{'enabled'} && $_->{'available'} } @{$pen_sense_rows}; %>
-			<% if (@pen_senses_on) { %><span class="pen_room_senses" title="<%= &subs::ui('Read-only senses: they answer, they never change anything') %>"><%= join(" \x{00b7} ", map { &subs::format_name($_->{'name'}) } @pen_senses_on) %></span><% } %>
+			<% if (@$pen_participants && @pen_senses_on) { %><span class="pen_room_senses" title="<%= &subs::ui('Read-only senses: they answer, they never change anything') %>"><%= join(" \x{00b7} ", map { &subs::format_name($_->{'name'}) } @pen_senses_on) %></span><% } %>
 			<% if ($privilege eq 'citizen') { %>
 				<button type="button" id="pen_room_edit" hint="<%= &subs::ui('Edit the room') %>" aria-label="<%= &subs::ui('Edit') %>"><%= &subs::ui('Edit') %></button>
 			<% } %>

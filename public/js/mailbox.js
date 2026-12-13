@@ -1528,6 +1528,7 @@ function mailWebSocketStart() {
 		mailwsLastAnswer = Date.now();
 		var data = JSON.parse(event.data);
 		if (data.type == 'message') {
+			var penPinned = (typeof penIsPinned === 'function') ? penIsPinned(mailwsWindow) : null;
 			if (data.envelope) {
 				// the pen's reply arrives after its placeholder, so a uuid already
 				// on screen is replaced instead of doubled. A delivery that carries
@@ -1547,8 +1548,9 @@ function mailWebSocketStart() {
 				}
 			}
 			if (typeof chatDressMessages === 'function') { chatDressMessages(mailwsWindow); }
-			mailScrollBottom(undefined, mailwsWindow);
+			if (penPinned !== false) { mailScrollBottom(undefined, mailwsWindow); }
 			if (typeof chatKeepPinned === 'function') { chatKeepPinned(mailwsWindow); }
+			if (typeof penMailArrived === 'function') { penMailArrived(mailwsWindow, penPinned); }
 			last_mail_message = Date.now();
 			if ((data.contact || data.mail_contact || '') === 'pen') {
 				try { $(document).trigger('penRoomMessage', [{ conversation_uuid: data.conversation_uuid || '' }]); } catch (e) {}
@@ -1556,6 +1558,7 @@ function mailWebSocketStart() {
 			appointment_chron();
 		}
 		else if (data.type == 'refresher') {
+			var penPinned = (typeof penIsPinned === 'function') ? penIsPinned(mailwsWindow) : null;
 			// messages that arrived while the socket was down, each with its own
 			// envelope rendered by the server
 			$.each(data.messages, function(i,v) {
@@ -1565,8 +1568,9 @@ function mailWebSocketStart() {
 				last_mail_message = Date.now();
 			});
 			if (typeof chatDressMessages === 'function') { chatDressMessages(mailwsWindow); }
-			mailScrollBottom(undefined, mailwsWindow);
+			if (penPinned !== false) { mailScrollBottom(undefined, mailwsWindow); }
 			if (typeof chatKeepPinned === 'function') { chatKeepPinned(mailwsWindow); }
+			if (typeof penMailArrived === 'function' && data.messages && data.messages.length) { penMailArrived(mailwsWindow, penPinned); }
 			appointment_chron();
 		}
 		else if (data.type == 'writing') {
@@ -1575,9 +1579,11 @@ function mailWebSocketStart() {
 			if (data['mail_contact'] == 'assistant') {
 				mailQuery(mailwsWindow, '.assistant_content[uuid="' + data.uuid + '"]').html(data.all_text);
 			} else {
+				var penPinned = (typeof penIsPinned === 'function') ? penIsPinned(mailwsWindow) : null;
 				mailQuery(mailwsWindow, '.mailbox_message_contents[uuid="' + data.uuid + '"]').html(data.all_text);
-				mailScrollBottom(undefined, mailwsWindow);
+				if (penPinned !== false) { mailScrollBottom(undefined, mailwsWindow); }
 				if (typeof chatKeepPinned === 'function') { chatKeepPinned(mailwsWindow); }
+				if (typeof penMailArrived === 'function') { penMailArrived(mailwsWindow, penPinned); }
 			}
 		}
 

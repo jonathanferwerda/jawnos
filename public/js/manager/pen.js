@@ -606,7 +606,7 @@ function penRoomBarRefresh(el) {
 	if (!win || !win.length) { return; }
 	var block = win.find('.chatbot_configure.selected').first();
 	if (!block.length) {
-		if (win.attr('app') === 'pen') { win.find('#pen_room_bar').remove(); }
+		if (win.attr('app') === 'pen' && !(typeof penSelectedUuid === 'function' && penSelectedUuid(win[0]))) { win.find('#pen_room_bar').remove(); }
 		return;
 	}
 	var uuid = block.attr('uuid') || '';
@@ -664,10 +664,6 @@ function penRoomBarRefresh(el) {
 	// section has no bar to update.
 	if (win.attr('app') !== 'pen') { return; }
 	var bar = win.find('#pen_room_bar').first();
-	if (!people.length) {
-		if (bar.length) { bar.remove(); }
-		return;
-	}
 	if (!bar.length) {
 		bar = $('<div id="pen_room_bar"></div>');
 		bar.append('<span class="pen_room_topic"></span><span class="pen_room_with"></span><span class="pen_room_identity"></span><span class="pen_room_owner"></span>');
@@ -677,11 +673,11 @@ function penRoomBarRefresh(el) {
 			.attr('aria-label', t('Edit')));
 		win.find('#conversation').first().before(bar);
 	}
-	bar.children('.pen_room_topic').text(topic || name || t('Room'));
-	bar.children('.pen_room_with').text(t('with') + ' ' + people.join(', '));
-	bar.children('.pen_room_identity').text(identity || t('Anonymous'));
+	bar.children('.pen_room_topic').text(topic || name || (people.length ? t('Room') : t('Pen')));
+	bar.children('.pen_room_with').text(t('with') + ' ' + people.join(', ')).toggle(!!people.length);
+	bar.children('.pen_room_identity').text(identity || t('Anonymous')).toggle(!!people.length);
 	var owner_span = bar.children('.pen_room_owner');
-	if (identity_val === 'principal' && owner_label) {
+	if (people.length && identity_val === 'principal' && owner_label) {
 		if (!owner_span.length) {
 			owner_span = $('<span class="pen_room_owner"></span>');
 			bar.children('.pen_room_identity').after(owner_span);
@@ -690,7 +686,7 @@ function penRoomBarRefresh(el) {
 	}
 	else if (owner_span.length) { owner_span.remove(); }
 	var sense_span = bar.children('.pen_room_senses');
-	if (senses.length) {
+	if (people.length && senses.length) {
 		if (!sense_span.length) {
 			sense_span = $('<span class="pen_room_senses"></span>');
 			var edit = bar.children('#pen_room_edit');
@@ -822,11 +818,72 @@ function penRoomInitialise(force) {
 	});
 }
 
+// ---- following the thread: autoscroll unless reading up ---------------------
+// mailws.onmessage (mailbox.js) asks penIsPinned before it appends and
+// penMailArrived after: pinned to the foot, a new message (or a streaming
+// delta) follows it down; reading up the thread, it leaves the scroll alone
+// and raises the New message pill instead. A scroll back to the foot, or
+// pressing the pill, drops the pill again.
+function penNearBottom(box) {
+	if (!box || !box.length || !box[0]) { return true; }
+	var el = box[0];
+	return (el.scrollHeight - el.scrollTop - el.clientHeight) <= 80;
+}
+
+function penNewPillShow(win, show) {
+	if (!win || !win.length) { return; }
+	var pill = win.find('.pen_new_pill').first();
+	if (pill.length) { pill.prop('hidden', !show); }
+}
+
+function penIsPinned(el) {
+	var win = mailWindowFor(el);
+	if (!win || !win.length || !win.is('.wind[app="pen"]')) { return null; }
+	var box = win.find('#mailbox').first();
+	if (!box.length) { return true; }
+	var st = (typeof mailState === 'function') ? mailState(win) : null;
+	if (st && typeof st.penPinned === 'boolean') { return st.penPinned; }
+	return penNearBottom(box);
+}
+
+function penMailArrived(el, wasPinned) {
+	var win = mailWindowFor(el);
+	if (!win || !win.length || !win.is('.wind[app="pen"]')) { return; }
+	if (wasPinned === false) {
+		penNewPillShow(win, true);
+	}
+	else {
+		penNewPillShow(win, false);
+		var st = (typeof mailState === 'function') ? mailState(win) : null;
+		if (st) { st.penPinned = true; }
+	}
+}
+
+$(document).on('scroll', '.wind[app="pen"] #mailbox', function () {
+	var win = mailWindowFor(this);
+	var st = (typeof mailState === 'function') ? mailState(win) : null;
+	if (!st) { return; }
+	st.penPinned = penNearBottom($(this));
+	if (st.penPinned) { penNewPillShow(win, false); }
+});
+
+$(document).on('click', '.pen_new_pill', function () {
+	var win = mailWindowFor(this);
+	var box = win.find('#mailbox').first();
+	if (box.length && box[0]) { box.scrollTop(box[0].scrollHeight); }
+	var st = (typeof mailState === 'function') ? mailState(win) : null;
+	if (st) { st.penPinned = true; }
+	penNewPillShow(win, false);
+});
+
 $(document).on('click', '#send_it', function () {
 	if (!penMentionIsPen(this)) { return; }
 	var root = mailRoot(this);
 	var uuid = (typeof penSelectedUuid === 'function') ? penSelectedUuid(this) : (mailQuery(this, '.chatbot_configure.selected').attr('uuid') || '');
 	penRoomMarkWorking(root, uuid, 60000);
+	var send_st = (typeof mailState === 'function') ? mailState(mailWindowFor(this)) : null;
+	if (send_st) { send_st.penPinned = true; }
+	penNewPillShow(mailWindowFor(this), false);
 	// The mailbox has sent and emptied the field by now (it is bound before
 	// this file), so the line it carried is no longer an unsent draft.
 	penDraftSent(this);
@@ -1077,6 +1134,23 @@ $(document).on('change', '.chatbot_conversation_select', function() {
 	var configure = $(this).closest('.chatbot_configure');
 	var uuid = configure.attr('uuid');
 	penConversationSelect(this, uuid);
+});
+
+// Opening a conversation is pressing its Open button (the selected row
+// wears Current instead), or pressing anywhere on its row that is not one
+// of its controls: the checkbox alone was a mystery.
+$(document).on('click', '.pen_conversation_open', function() {
+	var configure = $(this).closest('.chatbot_configure');
+	var uuid = configure.attr('uuid');
+	penConversationSelect(this, uuid);
+});
+
+$(document).on('click', '.chatbot_configure', function(e) {
+	if (!$(this).closest('.wind[app="pen"]').length) { return; }
+	if ($(e.target).closest('input, select, textarea, button, img, label').length) { return; }
+	if ($(this).hasClass('selected')) { return; }
+	if (!$(this).find('.chatbot_conversation_select').length) { return; }
+	penConversationSelect(this, $(this).attr('uuid') || '');
 });
 
 $(document).on('click', '.chatbot_conversation_delete', function() {

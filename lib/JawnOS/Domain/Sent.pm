@@ -986,6 +986,23 @@ sub pen_room_sense_mentions {
 		return { key => $p->{'sense'}{'key'}, name => $p->{'sense'}{'name'}, question => $after,
 			available => ($p->{'sense'}{'available'} ? 1 : 0), why => ($p->{'sense'}{'why'} // '') };
 	}
+	# A bare address works too, as cast speakers actually write ("Coding
+	# agent -- what is this?"): the name opens a line, a sentence or a list
+	# of the people addressed, and a question follows in the same breath.
+	# Without the question mark a name among the attendees is just talk,
+	# not a consult, so it never fires.
+	foreach my $p ( @phrases ) {
+		my $re = '(?:^|\n|(?<=[.!?])\s+|,\s+)' . quotemeta($p->{'phrase'}) . '(?=[\s,;:\x{2014}.\-]|$)';
+		next unless $text =~ /$re/i;
+		my $after = substr($text, $+[0]);
+		$after =~ s/^[\s,;:.\x{2014}-]+//;
+		$after =~ s/\s+$//;
+		next unless length $after;
+		next unless substr($after, 0, 300) =~ /\?/;
+		$after = substr($after, 0, 400);
+		return { key => $p->{'sense'}{'key'}, name => $p->{'sense'}{'name'}, question => $after,
+			available => ($p->{'sense'}{'available'} ? 1 : 0), why => ($p->{'sense'}{'why'} // '') };
+	}
 	return undef;
 }
 
@@ -1287,13 +1304,35 @@ sub pen_room_schedule {
 		$rest =~ s/^\@\Q$hit->{'phrase'}\E//i;
 		$rest =~ s/^[\s,;:]+//;
 	}
+	# A sense named with @ anywhere in the line is consulted too ("ask
+	# @Coding agent what this is"): with no leading address it is the only
+	# target, as a leading one would be; after a leading cast address it
+	# rides along after them. The question is what follows the mention.
+	{
+		my $whole = defined $msg && !ref $msg ? "$msg" : '';
+		foreach my $b ( @by_phrase ) {
+			next unless ref $b->{'target'} eq 'HASH' && $b->{'target'}{'sense'};
+			my $pat = '\\@' . quotemeta($b->{'phrase'});
+			next unless $whole =~ /$pat(?=\s|,|;|:|\.|!|\?|$)/i;
+			my $key = $b->{'target'}{'key'};
+			next if $seen{$key}++;
+			my $after = substr($whole, $+[0]);
+			$after =~ s/^[\s,;:.\-]+//;
+			$after =~ s/\s+$//;
+			$after = $whole unless length $after;
+			my $target = { %{ $b->{'target'} }, sense_question => substr($after, 0, 600) };
+			push @targets, $target;
+			$addressed = 1;
+			last;
+		}
+	}
 	@targets = @{$participants} unless scalar @targets;
 	splice(@targets, $max) if scalar @targets > $max;
 	# A sense answers what is left after the mentions; a cast turn reads the
 	# same message as its transcript's current user line.
 	foreach my $t ( @targets ) {
 		next unless ref $t eq 'HASH' && $t->{'sense'};
-		$t->{'sense_question'} = $rest;
+		$t->{'sense_question'} = $rest unless length($t->{'sense_question'} // '');
 	}
 	return { targets => \@targets, addressed => ($addressed ? 1 : 0) };
 }
@@ -1973,6 +2012,12 @@ sub pen_message {
 			. 'Address the others by name, and never write another speaker\'s words. '
 			. 'If you have nothing new to add, reply with exactly the one word: PASS';
 		push @parts, $roster;
+		my @sense_names = map { $_->{'name'} } grep { ref $_ eq 'HASH' && $_->{'sense'} && length($_->{'name'} || '') }
+			@{ (ref $data->{'pen_participants'} eq 'ARRAY') ? $data->{'pen_participants'} : [] };
+		if (scalar @sense_names) {
+			push @parts, 'Read-only helpers in this room: ' . join(', ', @sense_names)
+				. '. Address one by name with a question when you need what it knows; it answers in its own bubble. Never write a helper\'s words.';
+		}
 		if (ref $conversation eq 'HASH' && defined $conversation->{'chatbot_system_message'} && length $conversation->{'chatbot_system_message'}) {
 			push @parts, 'Room notes: ' . $conversation->{'chatbot_system_message'};
 		}

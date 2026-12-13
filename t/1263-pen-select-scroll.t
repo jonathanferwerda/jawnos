@@ -1,0 +1,70 @@
+# tests-for: templates/pen/sections.html.ep templates/pen/conversation.html.ep templates/apps/pen.html.ep public/js/manager/pen.js public/js/mailbox.js lib/JawnOS/Domain/Sent.pm
+# covers:    Choosing a Pen conversation, and following its thread. Every
+#           non-current row carries an Open button and pressing the row
+#           itself (outside its controls) opens it; the current row wears
+#           a Current badge and an edge bar. A new message autoscrolls
+#           only while the window is pinned to the foot; reading up the
+#           thread holds the scroll and raises the New message pill,
+#           which the foot, a press, or sending drops again. A cast
+#           speaker is told the room's read-only helpers answer when
+#           addressed by name (t/1233 covers the invocation itself).
+
+use strict;
+use warnings;
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use JawnOSTest;
+use RepoSource;
+
+my $root = repo_root();
+my $sections = read_file("$root/templates/pen/sections.html.ep");
+my $conv     = read_file("$root/templates/pen/conversation.html.ep");
+my $pen_tpl  = read_file("$root/templates/apps/pen.html.ep");
+my $pen_js   = read_file("$root/public/js/manager/pen.js");
+my $mail_js  = read_file("$root/public/js/mailbox.js");
+my $sent     = read_file("$root/lib/JawnOS/Domain/Sent.pm");
+
+# ---------------------------------------------------------------- choosing
+like($sections, qr/class="pen_current_badge"/, 'the current conversation row wears a Current badge');
+like($sections, qr/class="pen_conversation_open"/, 'every other row carries an Open button');
+like($sections, qr/\$uuid eq \$settings->\{'chatbot_conversation'\}\) \{ %><span class="pen_current_badge"/,
+	'the badge rides only on the selected row');
+like($pen_tpl, qr/\.chatbot_configure\.selected \{ box-shadow: inset 4px 0 0/,
+	'and the selected row carries an edge bar in the Pen panel');
+like($pen_js, qr/\$\(document\)\.on\('click', '\.pen_conversation_open'/,
+	'Open presses through to the conversation switch');
+like($pen_js, qr/\$\(document\)\.on\('click', '\.chatbot_configure'/,
+	'pressing the row itself opens it too');
+like($pen_js, qr/closest\('input, select, textarea, button, img, label'\)/,
+	'except on its own controls, so editing and deleting never switch by accident');
+
+# ---------------------------------------------------------------- following
+like($conv, qr/id="pen_new_pill" class="pen_new_pill" hidden/,
+	'the conversation carries the hidden New message pill');
+like($conv, qr/&subs::ui\('New message'\)/, 'worded New message, translatable');
+like($pen_tpl, qr/\.pen_new_pill\[hidden\] \{ display:none !important; \}/,
+	'hidden until a message lands while reading up');
+like($pen_js, qr/function penIsPinned\(el\)/, 'pen.js answers whether a Pen window is pinned to the foot');
+like($pen_js, qr/function penMailArrived\(el, wasPinned\)/, 'and is told of each arrival');
+like($pen_js, qr/\$\(document\)\.on\('click', '\.pen_new_pill'/,
+	'the pill is pressable');
+like($pen_js, qr/scrollTop\(box\[0\]\.scrollHeight\)/, 'and pressing it goes to the foot');
+like($pen_js, qr/send_st\.penPinned = true/, 'sending a line of your own re-pins the thread');
+
+my $pinned_checks = () = $mail_js =~ /penIsPinned\(mailwsWindow\)/g;
+cmp_ok($pinned_checks, '>=', 3, 'the socket asks before appending (message, refresher, streaming)');
+my $arrived = () = $mail_js =~ /penMailArrived\(mailwsWindow, penPinned\)/g;
+cmp_ok($arrived, '>=', 3, 'and reports the arrival after (message, refresher, streaming)');
+my $gated = () = $mail_js =~ /penPinned !== false\) \{ mailScrollBottom/g;
+cmp_ok($gated, '>=', 3, 'so autoscroll holds only while pinned, on every arrival road');
+
+# ---------------------------------------------------------------- helpers told
+like($sent, qr/Read-only helpers in this room: /,
+	'a speaker is told the helpers answer when addressed by name');
+like($sent, qr/Never write a helper\\'s words\./, 'and never to write their words itself');
+
+done_testing();

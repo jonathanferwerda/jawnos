@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5685 - pen: clearer conversation choice, pinned scroll pill, senses reachable by name
 - v0.1.5684 - Guide: cut the answer-cache breakdown by device on the Sys card and audit
 - v0.1.5683 - coding agent: a sanctioned rebase, and the thread's tokens in the bar
 - v0.1.5682 - Guide/Pen: show the per-machine answer-cache breakdown on the Sys card
