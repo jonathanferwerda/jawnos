@@ -59,6 +59,7 @@ sub action_33103 {
 	my $c = shift;
 	return $c->render(json => { ok => 0, error => 'citizen only' }) unless $c->session('privilege') eq 'citizen';
 	my $data = eval { decode_json $c->param('incoming_data') } || {};
+	$data = {} unless ref $data eq 'HASH';
 	foreach my $ps ( @{ (ref $data->{'settings'} eq 'ARRAY') ? $data->{'settings'} : [] } ) {
 		next unless ref $ps eq 'HASH';
 		my $setting = $ps->{'setting'} // '';

@@ -1,4 +1,4 @@
-# tests-for: templates/mail/message.html.ep templates/apps/pen.html.ep lib/JawnOS/Domain/Sent.pm
+# tests-for: templates/mail/message.html.ep templates/apps/pen.html.ep lib/JawnOS/Domain/Sent.pm lib/JawnOS/Controller/manager_pen.pm
 # covers:    Pen's bubbles and single escaping. A Pen reply is filed as plain
 #           words and escaped once by the template (a legacy escaped body is
 #           decoded once, its <br> breaks become newlines, a made picture's
@@ -131,5 +131,12 @@ like($sent, qr/return \(\$plain_return,\$attachments\);/,
 unlike($sent, qr/body => \$html,/, 'sense rows are filed plain, not escaped HTML');
 like($sent, qr/my \$PEN_ANSWER_VERSION = 'v2';/,
 	'and the short answer cache drops its escaped v1 answers');
+
+# ---------------------------------------------------------------- headless kink
+# A field save whose incoming_data decodes to a non-hash (a bare ops array)
+# used to die "Not a HASH reference" (500): the route now empties it.
+my $pen_ctl = read_file("$root/lib/JawnOS/Controller/manager_pen.pm");
+like($pen_ctl, qr/\$data = \{\} unless ref \$data eq 'HASH';/,
+	'a non-hash field payload is emptied, not a 500');
 
 done_testing();
