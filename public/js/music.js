@@ -15006,6 +15006,10 @@ function musicVideoMseOpenSource(codec, audio, container, mime) {
 			// The engine's fMP4 timeline starts at zero; the route's `start` is
 			// the song position, so shift the appended data onto that clock.
 			try { m.sb.timestampOffset = m.start || 0; } catch (e) { }
+			// Reassigning the element's src to a fresh MediaSource makes
+			// WebKitGTK's GStreamer backend drop the element volume back to
+			// its 1.0 default; re-pin the slider level for the new source.
+			if (typeof musicVolumeApply == 'function') { try { musicVolumeApply(); } catch (e) { } }
 			// A fresh buffer's media time starts at zero, but the picture's data
 			// begins at the song start; park the element there so the first
 			// fragment decodes instead of leaving currentTime at 0.
@@ -15286,6 +15290,17 @@ function musicVideoMseAppended() {
 	// An updateend follows an append or a prune's remove; either way it is now
 	// safe to touch the buffer again.
 	m.pruning = false;
+	// WebKitGTK resets the overlay volume to 1.0 when its MediaSource is
+	// replaced, after the anchor has already pinned the slider (laptop diag
+	// 2026-12-12: 0.33 at anchor, 1.0 half a second later, for the rest of
+	// the run -- heard as loud, then a drop at the next apply). Re-pin here,
+	// on every landed fragment, whenever the element carries the level.
+	try {
+		if (m.primary && m.overlay && !(typeof musicVisual !== 'undefined' && musicVisual && musicVisual.overlaySource)) {
+			var want_vol = musicLocalVolume();
+			if (Math.abs((m.overlay.volume || 0) - want_vol) > 0.001) { m.overlay.volume = want_vol; }
+		}
+	} catch (e) { }
 	musicVideoMseFlush();
 	// A queued end could not call endOfStream() while the buffer was updating;
 	// this idle edge is where it can finally run.

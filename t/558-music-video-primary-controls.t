@@ -124,6 +124,10 @@ like($js, qr/function musicVideoMseAnchor\(\)[\s\S]{0,2600}?musicVolumeApply\(\)
 	'the anchor re-pins the level before it plays the overlay');
 like($js, qr/musicStream\.health2 = setTimeout\(function\(\) \{ musicStreamHealthPing\(true\); \}, 2500\)/,
 	'the stream-health ping schedules one late follow-up for a re-asserted stream level');
+like($js, qr/function musicVideoMseAppended\(\)[\s\S]{0,900}?m\.overlay\.volume = want_vol/,
+	'every landed fragment re-pins the overlay level (WebKitGTK resets it on a new MediaSource)');
+like($js, qr/m\.sb\.timestampOffset = m\.start \|\| 0;[\s\S]{0,500}?musicVolumeApply\(\);/,
+	'a fresh source buffer re-applies the level at source-open');
 like($js, qr/overlaySource\.connect\(g\.compressor\)/, 'the overlay joins the shared chain');
 like($js, qr/function musicVideoGraphDetach\(\)/, 'the overlay source has a release helper');
 like($js, qr/musicVisual\.overlaySource && musicVisual\.overlayEl === primaryEl/,
