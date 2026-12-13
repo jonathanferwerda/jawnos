@@ -422,6 +422,52 @@ like($picker_js, qr/state\.wallpaper_timeout/,
 	'a tab change shows the device timeout');
 my $display_tpl = read_file("$repo/templates/apps/display.html.ep");
 like($display_tpl, qr/data-value="theme"/, 'the page offers Follow theme');
+
+# --- the zoom slider remembers, and the scale lands on release --------------
+# The slider sits inside the page the zoom scales: previewing on every drag
+# moved the thumb out from under the hand, so the release could land on a value
+# nobody chose, or on none at all, and a dragged zoom was never remembered. A
+# drag now only moves the reading; the release saves the number, this machine
+# wears it at once, and the windows are re-fitted to the new desk.
+my $zoom_card_js = read_file("$repo/public/js/manager/display/04_zoom.js");
+like($display_tpl, qr/id="display_zoom"[^>]*min="20"[^>]*max="200"/,
+	'the Accessibility card carries the zoom slider');
+like($picker_js, qr/#display_zoom'\)\.val\(state\.ui_zoom/,
+	'opening or switching a device sets the slider from its saved value');
+like($picker_js, qr/#display_zoom_value'\)\.text\(state\.ui_zoom/,
+	'and the reading beside it');
+like($zoom_card_js, qr/off\('input\.display_zoom'\)\.on\('input\.display_zoom', '#display_zoom'/,
+	'the slider has one input handler');
+unlike($zoom_card_js, qr/if \(s && !s\.remote && typeof jawnosZoomApply === 'function'\) \{ jawnosZoomApply\(value\); \}/,
+	'a drag no longer repaints the desk under the hand');
+like($zoom_card_js, qr/value < 20 \|\| value > 200/,
+	'the chosen scale stays inside the slider range');
+like($zoom_card_js, qr/displaySave\(self, s\.device, \{ ui_zoom: value \}, function\(response\)/,
+	'the release saves the chosen scale for the device');
+like($zoom_card_js, qr/jawnosZoomApply\(value\);/, 'and this machine wears it at once');
+like($zoom_card_js, qr/windowFitAllSoon\(\);/, 'the windows are re-fitted to the new desk');
+like($zoom_card_js, qr/if \(local\) \{ displayDeviceApply\(self, s\.device\); \}/,
+	'a refused save puts the reading back on the saved value');
+my $display_topics = read_file("$repo/perl/help/topics_apps.pl");
+like($display_topics, qr/Letting go saves the value for the selected device and this screen wears it at once/,
+	'the help says the scale lands when you let go');
+like($zoom_card_js, qr/function displayZoomLive\(\)/,
+	'one helper reads the scale the page is wearing');
+like($zoom_card_js, qr/typeof jawnosZoomFactor == 'function'/,
+	'from the root reader the layout publishes');
+like($zoom_card_js, qr/pct < 20 \|\| pct > 200/,
+	'kept inside the slider range');
+like($zoom_card_js, qr/function displayZoomSync\(win, device\)/,
+	'one helper paints it into the slider');
+like($zoom_card_js, qr/#display_zoom'\)\.val\(live\)/,
+	'so an opened Accessibility card shows the scale in force');
+like($zoom_card_js, qr/#display_zoom_value'\)\.text\(live\)/,
+	'and its reading beside it');
+like($zoom_card_js, qr/device !== me\) \{ return 0; \}/,
+	'and a class or remote row leaves the slider to the saved value');
+like($display_topics, qr/splits the screen at the middle of what you can see/,
+	'the topic describes the zoom-correct half snap');
+
 like($display_tpl, qr/<details class="display_wallpaper_group"/,
 	'and one collapsible group per wallpaper category');
 like($display_tpl, qr/id="display_wallpaper_timeout"/, 'and the shuffle timeout select');
