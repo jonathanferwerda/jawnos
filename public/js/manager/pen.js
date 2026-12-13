@@ -758,6 +758,13 @@ function penRoomBarRefresh(el) {
 			.attr('aria-label', t('Stop'))
 			.attr('title', t('Stop the room'))
 			.hide());
+		bar.append($('<button type="button" id="pen_room_flow"></button>')
+			.attr('data-flow', 'fluid')
+			.attr('hint', t('Flow'))
+			.attr('aria-label', t('Flow'))
+			.attr('title', t('Switch between Fluid and Round-robin while the room talks'))
+			.text(t('Fluid'))
+			.hide());
 		win.find('#conversation').first().before(bar);
 	}
 	// The bar lives beside the hamburger in the top row; a dynamically built
@@ -787,6 +794,17 @@ function penRoomBarRefresh(el) {
 		sense_span.attr('title', t('Read-only senses: they answer, they never change anything'));
 	}
 	else if (sense_span.length) { sense_span.remove(); }
+	// Flow: the bar is the quick switch while the room talks. Read the editor's
+	// current selects so the bar and the panel never disagree.
+	var flow_select = block.find('select[setting="pen_flow"]');
+	var flow_val = flow_select.length ? (flow_select.val() || 'fluid') : 'fluid';
+	var free_select = block.find('select[setting="pen_free"]');
+	var free_on = free_select.length ? /^(?:1|on|yes|true)$/i.test(free_select.val() || '') : 0;
+	var flow_btn = bar.children('#pen_room_flow');
+	if (flow_btn.length) {
+		flow_btn.attr('data-flow', flow_val).text(flow_val === 'fluid' ? t('Fluid') : t('Round-robin'));
+		flow_btn.toggle(!!free_on && people.length > 1);
+	}
 	// The bar's Stop belongs with the selected room's running state, which the
 	// list row's spinner carries when the list has been loaded; with no row,
 	// keep the state the bar already shows.
@@ -1115,6 +1133,22 @@ $(document).on('click', '#pen_room_stop', function () {
 	penRoomStop(this, (typeof penSelectedUuid === 'function') ? penSelectedUuid(this) : '');
 });
 
+// Flow is a quick switch in the bar while the room is talking. The runner
+// re-reads pen_flow between turns, so the save changes the next speaker, not
+// just the next message.
+$(document).on('click', '#pen_room_flow', function () {
+	var el = this;
+	var uuid = (typeof penSelectedUuid === 'function') ? penSelectedUuid(el) : '';
+	if (!uuid) { return; }
+	var win = mailWindowFor(el);
+	var t = function (text) { return (typeof jawnosT === 'function') ? jawnosT(text) : text; };
+	var next = (($(el).attr('data-flow') || 'fluid') === 'fluid') ? 'round' : 'fluid';
+	$(el).attr('data-flow', next).text(next === 'fluid' ? t('Fluid') : t('Round-robin'));
+	var flow_select = win.find('.chatbot_configure.selected select[setting="pen_flow"]');
+	if (flow_select.length) { flow_select.val(next); }
+	penRoomFieldSave(uuid, [{ scope: 'conversation', field: 'pen_flow', value: next }], el);
+});
+
 $(document).on('click', '.pen_conv_stop', function (e) {
 	e.stopPropagation();
 	var row = $(this).closest('.pen_conv_row').first();
@@ -1202,7 +1236,7 @@ function penOpsNeedBar(ops) {
 		if (scope === 'conversation') {
 			var field = op.field || '';
 			if (field === 'chatbot_conversation_name' || field === 'chatbot_topic'
-				|| field === 'pen_identity' || field === 'pen_senses') { return true; }
+				|| field === 'pen_identity' || field === 'pen_senses' || field === 'pen_flow') { return true; }
 		}
 	}
 	return false;
@@ -1345,6 +1379,7 @@ $(document).on('change', '.pen_settings', function() {
 	// cap only matters while free run is on, so its row follows the switch.
 	if (setting === 'pen_free') {
 		$(this).closest('.chatbot_configure').find('.pen_free_row').toggle(/^(?:1|on|yes|true)$/i.test(value));
+		$(this).closest('.wind').find('#pen_room_flow').toggle(/^(?:1|on|yes|true)$/i.test(value));
 		try {
 			var free_div = $(this).closest('.wind').find('#pen_free_data').first();
 			if (free_div.length) {
@@ -1353,6 +1388,13 @@ $(document).on('change', '.pen_settings', function() {
 				free_div.text(JSON.stringify(free_map));
 			}
 		} catch (e) {}
+	}
+	if (setting === 'pen_flow') {
+		var flow_t = function (text) { return (typeof jawnosT === 'function') ? jawnosT(text) : text; };
+		var bar_flow = $(this).closest('.wind').find('#pen_room_flow');
+		if (bar_flow.length) {
+			bar_flow.attr('data-flow', value).text(value === 'fluid' ? flow_t('Fluid') : flow_t('Round-robin'));
+		}
 	}
 	// Only the shared assistant role's own defaults are app settings; every
 	// conversation field rides the op into the Pen store.

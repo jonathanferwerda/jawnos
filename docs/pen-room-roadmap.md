@@ -137,6 +137,10 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       toward the Free run cap. Round-robin keeps the old rotation. An explicit
       @Name/@all still keeps the speakers the person asked for.
 
+      The bar's Flow button toggles the two during a run; the runner re-reads
+      `pen_flow` with the caps between turns, so the switch lands on the next
+      speaker. A pending sense stays queued through the switch.
+
 - [x] Room owner (`pen_owner`): a principal room may name the principal it
       speaks as, so a scheduled room need not always run as the fixed house
       owner. The picker sits beside You are (a person app or people-row uuid

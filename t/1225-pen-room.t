@@ -228,13 +228,14 @@ my $room = $conversations->{'room-a'};
 	is(subs::pen_room_flow({ pen_flow => 'round' }), 'round', 'round is the other choice');
 	is(subs::pen_room_flow({ pen_flow => 'wat' }), 'fluid', 'an unknown flow falls back to fluid');
 	local *subs::pen_setting_get = sub {
-		return encode_json({ 'room-live' => { pen_free_turns => 6, pen_media_max => 1 } });
+		return encode_json({ 'room-live' => { pen_free_turns => 6, pen_media_max => 1, pen_flow => 'round' } });
 	};
 	my $caps = subs::pen_room_live_caps('room-live', { free_turns => 24, media_cap => 2 });
 	is($caps->{'free_turns'}, 6, 'the live read takes the conversation free cap');
 	is($caps->{'media_cap'}, 1, 'and its media cap');
-	my $fallback = subs::pen_room_live_caps('room-missing', { free_turns => 12, media_cap => 4 });
-	is_deeply($fallback, { free_turns => 12, media_cap => 4 }, 'a missing room keeps the run values');
+	is($caps->{'flow'}, 'round', 'and its flow');
+	my $fallback = subs::pen_room_live_caps('room-missing', { free_turns => 12, media_cap => 4, flow => 'round' });
+	is_deeply($fallback, { free_turns => 12, media_cap => 4, flow => 'round' }, 'a missing room keeps the run values, flow included');
 }
 
 # ----------------------------------------------------------------- field saves
@@ -627,6 +628,7 @@ my $room = $conversations->{'room-a'};
 	my $live_cap_after = 0;
 	my $live_cap_to = 0;
 	my $live_media_to;
+	my $live_flow_to;
 	my $live_replies = 0;
 	seed_rows('room-a', [
 		{ uuid => 'u0', body => 'Discuss the rota', person => '', manager_file => 'jane',
@@ -703,6 +705,7 @@ my $room = $conversations->{'room-a'};
 		if (ref $convs eq 'HASH' && ref $convs->{'room-a'} eq 'HASH') {
 			$convs->{'room-a'}{'pen_free_turns'} = $live_cap_to if $live_cap_to;
 			$convs->{'room-a'}{'pen_media_max'} = $live_media_to if defined $live_media_to;
+			$convs->{'room-a'}{'pen_flow'} = $live_flow_to if defined $live_flow_to;
 			$SETTINGS{"pen\x1fchatbot_conversations"} = encode_json($convs);
 		}
 	};
@@ -888,6 +891,22 @@ my $room = $conversations->{'room-a'};
 			'the chair opens, then the director speaks invisibly between the replies');
 		@director_replies = ();
 	}
+
+	# Switching Flow during a run takes effect on the next speaker.
+	{
+		my $switch_room = { %$room, pen_free => 1, pen_flow => 'fluid', pen_free_turns => 4 };
+		$seed_kick->('u-switch');
+		$SETTINGS{"pen\x1fchatbot_conversations"} = encode_json({ 'room-a' => $switch_room });
+		@run_replies = ('Alien answers.', 'Froggoli follows.', 'President follows.');
+		@chair_replies = ('Welcome. Invite: @Alien');
+		@director_replies = ();
+		$live_replies = 0; $live_cap_after = 2; $live_cap_to = 4; $live_media_to = undef; $live_flow_to = 'round';
+		my $switch = $free_run->(room => $switch_room, msg_uuid => 'u-switch', max_turns => 4);
+		is($switch->{'turns'}, 4, 'the switched room shows the chair and three round lines');
+		is_deeply([ @insert_people[0 .. 3] ], [qw(president alien froggoli president)],
+			'after the switch the rotation follows the last speaker, not the director');
+		$live_cap_after = 0; $live_flow_to = undef;
+	}
 }
 
 # ---------------------------------------------------------------- the tick queues the kick
@@ -1046,6 +1065,9 @@ my $room = $conversations->{'room-a'};
 	my $pen_tpl = read_file("$root/templates/apps/pen.html.ep");
 	like($pen_tpl, qr/penRoomInitialise/, 'a fresh Pen window picks up running state');
 	like($pen_tpl, qr/id="pen_room_stop"/, 'the room bar carries Stop beside Edit');
+	like($pen_tpl, qr/id="pen_room_flow"/, 'and the Flow toggle');
+	like($pen_js, qr/#pen_room_flow/, 'pen.js toggles the flow');
+	like($pen_js, qr/field === 'pen_flow'/, 'and refreshes the bar after the save');
 	like($pen_tpl, qr/pen_setting_get\('pen_active_/, 'and reads the room running state from the Pen store');
 	unlike($pen_tpl, qr/font-size:20px/, 'no Pen label strip sits above the conversation (the window frame carries the title)');
 	like($pen_tpl, qr/\.wind\[app="pen"\] #pen_top_row #mail_hamburger \{ position:static/, 'the hamburger sits in the top row with the room bar');

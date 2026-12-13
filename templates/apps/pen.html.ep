@@ -29,6 +29,7 @@
 	.wind[app="pen"] #pen_room_bar .pen_room_owner { flex:0 0 auto; max-width:14em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; opacity:.85; }
 	.wind[app="pen"] #pen_room_bar .pen_room_senses { flex:0 0 auto; font-size:11px; opacity:.8; }
 	.wind[app="pen"] #pen_room_bar #pen_room_stop { flex:0 0 auto; width:auto; padding:0 7px; line-height:1.4; }
+	.wind[app="pen"] #pen_room_bar #pen_room_flow { flex:0 0 auto; width:auto; padding:0 7px; line-height:1.4; }
 	.wind[app="pen"] .pen_send_coding { margin-top:6px; font-size:11px; }
 	.wind[app="pen"] .pen_watch_run { margin:6px 0 0 6px; font-size:11px; }
 	.wind[app="pen"] .pen_send_coding_note { display:block; margin-top:2px; font-size:11px; opacity:.8; }
@@ -112,6 +113,8 @@
 	<% $pen_conversations = {} unless ref $pen_conversations eq 'HASH'; %>
 	<% my $pen_conversation = $pen_conversations->{ $settings->{'chatbot_conversation'} || '' }; %>
 	<% my $pen_participants = (ref $pen_conversation eq 'HASH') ? (eval { &subs::pen_room_participants($pen_conversation) } || []) : []; %>
+	<% my $pen_is_free = (ref $pen_conversation eq 'HASH' && defined $pen_conversation->{'pen_free'} && !ref $pen_conversation->{'pen_free'} && $pen_conversation->{'pen_free'} =~ /\A(?:1|on|yes|true)\z/i) ? 1 : 0; %>
+	<% my $pen_flow = (ref $pen_conversation eq 'HASH') ? (eval { &subs::pen_room_flow($pen_conversation) } || 'fluid') : 'fluid'; %>
 	<% my $pen_active_ts = eval { &subs::pen_setting_get('pen_active_' . ($settings->{'chatbot_conversation'} || '')) } || ''; %>
 	<% my $pen_is_running = (defined $pen_active_ts && !ref $pen_active_ts && "$pen_active_ts" =~ /\A\d+\z/ && ((&subs::rightNow() + 0) - $pen_active_ts) < 180000 && ((&subs::rightNow() + 0) - $pen_active_ts) >= 0) ? 1 : 0; %>
 	<%# the live session principal the bar names when one is present; the
@@ -138,6 +141,7 @@
 			<% if ($privilege eq 'citizen') { %>
 				<button type="button" id="pen_room_edit" hint="<%= &subs::ui('Edit the room') %>" aria-label="<%= &subs::ui('Edit') %>" aria-expanded="false"><%= &subs::ui('Edit') %></button>
 				<button type="button" id="pen_room_stop" hint="<%= &subs::ui('Stop the room') %>" aria-label="<%= &subs::ui('Stop') %>" title="<%= &subs::ui('Stop the room') %>"<% if (!$pen_is_running) { %> style="display:none;"<% } %>>&#9632;</button>
+				<button type="button" id="pen_room_flow" data-flow="<%= $pen_flow %>" hint="<%= &subs::ui('Flow') %>" aria-label="<%= &subs::ui('Flow') %>" title="<%= &subs::ui('Switch between Fluid and Round-robin while the room talks') %>"<% if (!$pen_is_free || scalar(@$pen_participants) < 2) { %> style="display:none;"<% } %>><%= $pen_flow eq 'fluid' ? &subs::ui('Fluid') : &subs::ui('Round-robin') %></button>
 			<% } %>
 		</div>
 	<% } %>

@@ -1245,6 +1245,8 @@ sub pen_room_live_caps {
 		? $fallback->{'free_turns'} + 0 : $PEN_FREE_DEFAULT_TURNS;
 	my $media_cap = (defined $fallback->{'media_cap'} && !ref $fallback->{'media_cap'} && "$fallback->{'media_cap'}" =~ /\A\d+\z/)
 		? $fallback->{'media_cap'} + 0 : 2;
+	my $flow = (defined $fallback->{'flow'} && !ref $fallback->{'flow'} && ($fallback->{'flow'} eq 'round' || $fallback->{'flow'} eq 'fluid'))
+		? $fallback->{'flow'} : 'fluid';
 	$uuid = (defined $uuid && !ref $uuid) ? "$uuid" : '';
 	my $blob = do {
 		local $subs::setting_memo_on = 0;
@@ -1252,10 +1254,11 @@ sub pen_room_live_caps {
 	};
 	my $convs = eval { decode_json($blob) } || {};
 	my $c = (ref $convs eq 'HASH' && length $uuid) ? $convs->{$uuid} : undef;
-	return { free_turns => $free_turns, media_cap => $media_cap } unless ref $c eq 'HASH';
+	return { free_turns => $free_turns, media_cap => $media_cap, flow => $flow } unless ref $c eq 'HASH';
 	return {
 		free_turns => &pen_room_free_turns($c),
 		media_cap => &pen_room_media_cap($c),
+		flow => &pen_room_flow($c),
 	};
 }
 
@@ -2793,9 +2796,9 @@ sub pen_room_run {
 		if (ref $chair eq 'HASH') { push @queue, $chair; $chair_pending = 1; }
 	}
 	while (scalar @queue) {
-		# Both caps are per-conversation and are read again here, so a sidebar
-		# edit lands on the turns still to come.
-		my $caps = &pen_room_live_caps($uuid, { free_turns => $free_turns, media_cap => $media_cap });
+		# Both caps and the flow are per-conversation and are read again here,
+		# so a sidebar (or bar) edit lands on the turns still to come.
+		my $caps = &pen_room_live_caps($uuid, { free_turns => $free_turns, media_cap => $media_cap, flow => &pen_room_flow($conv) });
 		$media_cap = $caps->{'media_cap'};
 		if ($free) {
 			if ($caps->{'free_turns'} != $free_turns) {
@@ -2807,6 +2810,25 @@ sub pen_room_run {
 		}
 		elsif ($budget <= 0) {
 			last;
+		}
+		# A Flow edit while the room is talking switches the order for the next
+		# speaker: Fluid hands the choice to the director, Round-robin resumes
+		# the rotation after the last line. A pending sense stays queued.
+		my $live_fluid = $free && scalar @{$participants} > 1 && (($caps->{'flow'} // 'fluid') eq 'fluid');
+		if ($live_fluid != $fluid) {
+			$fluid = $live_fluid;
+			$director_pending = 0;
+			$chair_pending = 0;
+			my @pending_senses = grep { ref $_ eq 'HASH' && $_->{'sense'} } @queue;
+			@queue = @pending_senses;
+			if (!scalar @queue) {
+				if ($fluid) { $queue_director->(); }
+				else {
+					my @rot = @{ $rotation_from->($last_speaker) };
+					if (length $last_speaker && scalar @rot && lc($rot[0]{'name'} || '') eq lc($last_speaker)) { shift @rot; }
+					@queue = @rot;
+				}
+			}
 		}
 		# Keep the running stamp fresh so a window opened mid-run still shows
 		# the spinner and Stop; a free run can outlive the 3-minute window.
