@@ -62,11 +62,18 @@ is(lasting('for a few days')->{'ms'}, 3 * $DAY, 'a few days is three');
 is(lasting('sore stomach around 10am'), undef, 'a bare clock time is not a length');
 
 # --- the parse hangs the time on the observation ----------------------------
-my $cleaned = Manager::_health_feel_clean({ observations => [ {
-	feeling => 'stomach_pain', subtype => 'physical', symptom => 'cramp',
-	kind => 'pain', zone => 'stomach', intensity => 50, polarity => 20,
-	quote => 'sore stomach around 10am for 20 minutes',
-} ] });
+# The cleaner reads the worker's real now when no observation carries one, so
+# pin it to the test's own moment: a bare "around 10am" is the most recent 10am,
+# and without the pin this assertion would mean a different day each day it runs.
+my $cleaned;
+{
+	local *subs::rightNow = sub { return $NOW };
+	$cleaned = Manager::_health_feel_clean({ observations => [ {
+		feeling => 'stomach_pain', subtype => 'physical', symptom => 'cramp',
+		kind => 'pain', zone => 'stomach', intensity => 50, polarity => 20,
+		quote => 'sore stomach around 10am for 20 minutes',
+	} ] });
+}
 is(ref $cleaned, 'ARRAY', 'the parse is cleaned');
 is($cleaned->[0]{'started_at'}, ts(2026, 12, 12, 10, 0, 0), 'the quote sets the observation moment');
 is($cleaned->[0]{'duration_ms'}, 20 * 60 * 1000, 'the quote sets its length');
