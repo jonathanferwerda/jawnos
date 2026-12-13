@@ -17,7 +17,8 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
-use File::Slurp qw(read_file);
+use File::Path qw(make_path);
+use File::Slurp qw(read_file write_file);
 use File::Temp qw(tempdir);
 use IPC::Open3 qw(open3);
 use Mojo::JSON qw(decode_json);
@@ -437,6 +438,44 @@ subtest 'auto approve skips the approval pauses and commands may batch' => sub {
 	my (undef, $cerr) = &subs::coding_batch_validate(
 		{ actions => [ { action => 'run', command => 'x' } ] }, 1, {}, 'guard');
 	like($cerr, qr/subagent batch/, 'but never in a subagent batch');
+};
+
+# --- the primary checkout refuses writes -----------------------------------------
+subtest 'the primary checkout refuses writes at every access level' => sub {
+	# A fixture repo standing in for ~/jawnos, so the guard is exercised the
+	# same way under the suite runner's temp HOME as on a dev box.
+	my $home = tempdir(CLEANUP => 1);
+	my $primary = "$home/jawnos";
+	make_path("$primary");
+	write_file("$primary/AGENTS.md", "# AGENTS.md fixture\n");
+	write_file("$primary/.gitignore", "run/\n");
+	my $git = sub { system('git', '-C', $primary, '-c', 'user.name=House', '-c', 'user.email=house@test', @_) == 0 };
+	ok($git->('init', '-q'), 'the fixture primary is a git repo') or return;
+	ok($git->('add', '-A') && $git->('commit', '-qm', 'base'), 'with its tree committed');
+
+	no warnings 'redefine';
+	local *subs::home = sub {
+		my ($p) = @_;
+		$p = '' unless defined $p;
+		$p =~ s{^~}{$home};
+		return $p;
+	};
+	local *Manager::coding_repo = sub { $primary };
+	local $subs::coding_repo_override = $primary;
+	my $before = read_file("$primary/AGENTS.md");
+	my $obs = Manager::coding_execute(undef, { action => 'write', path => 'AGENTS.md', content => "x\n" }, {}, {});
+	like($obs, qr/read-only for agents/, 'a write to the primary is refused citing the worktree rule');
+	is(read_file("$primary/AGENTS.md"), $before, 'and nothing was written');
+	$obs = Manager::coding_execute(undef, { action => 'patch', path => 'AGENTS.md', old => '# AGENTS.md', new => '# X' }, {}, {});
+	like($obs, qr/read-only for agents/, 'a patch to the primary is refused too');
+	$obs = Manager::coding_execute(undef, { action => 'terminal', command => 'echo hi' }, {}, { access => 'off' });
+	like($obs, qr/read-only for agents/, 'terminal too, even with access off');
+	$obs = Manager::coding_execute(undef, { action => 'write', path => '.shots/probe-auto-approve.tmp', content => "ok\n" }, {}, {});
+	like($obs, qr/^wrote/, '.shots scratch stays writable');
+	unlink "$primary/.shots/probe-auto-approve.tmp";
+	$obs = Manager::coding_execute(undef, { action => 'write', path => 'run/probe-auto-approve.txt', content => "ok\n" }, {}, {});
+	like($obs, qr/^wrote/, 'and a gitignored file stays writable');
+	unlink "$primary/run/probe-auto-approve.txt";
 };
 
 # --- only the offered tools are named, and a repeat refusal stops the run ----

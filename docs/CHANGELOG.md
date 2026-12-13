@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5766 - Coding executor: the primary checkout refuses writes, worktree or nothing
+- Coding threads: auto-approve, batched commands, land --allow-dirty
 - v0.1.5765 - pen: a free-run room keeps talking until quiet
 - v0.1.5764 - video supervisor: replace an engine whose stream run never produces a frame
 - v0.1.5763 - music: a stream that never carried a fragment is a failed start, not the end of the film

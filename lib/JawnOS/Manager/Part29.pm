@@ -3122,6 +3122,23 @@ our $coding_which = sub {
 # are the same ones help::coding_prompt offers (gb::coding_tools).
 sub coding_execute($c, $action, $touched, $opt = undef) {
 	my $a = $action->{'action'} // '';
+	# The primary checkout is read-only for agents at every access level:
+	# a write there cannot be landed over and blocks other landings. The
+	# run's worktree is where writes belong; .shots/ scratch and gitignored
+	# files are not the tree's history, so they stay writable. Access Off
+	# does not lift this - it widens the shell, not the tree.
+	my $primary_write_block = sub {
+		my ($rel) = @_;
+		$rel = '' unless defined $rel;
+		return '' if $rel eq '.shots' || index($rel, '.shots/') == 0;
+		my $repo_now = coding_repo();
+		my $primary_now = &subs::coding_real_path(&subs::home('~/jawnos'));
+		my $repo_real = &subs::coding_real_path($repo_now);
+		return '' unless length $primary_now && length $repo_real && $repo_real eq $primary_now;
+		my (undef, $ignored) = $subs::coding_git_run->('git', '-C', $repo_now, 'check-ignore', '-q', '--', $rel);
+		return '' if $ignored;
+		return 'refused: ' . (length $rel ? "$rel is" : 'this is') . ' in the primary checkout, which is read-only for agents at every access level - writes belong in a worktree. Make one from the repo root (git worktree add .worktrees/<task> -b agent/<task> origin/working), run the thread there (its Folder), and write there instead. (.shots/ and gitignored files are exempt.)';
+	};
 	if ($a eq 'list') {
 		my $abs = coding_path($action->{'path'});
 		return 'refused: that path is outside the repo or not allowed' unless $abs;
@@ -3521,6 +3538,8 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		foreach my $h (@hunks) {
 			return 'refused: every patch hunk needs a "path" (give one "path" on the patch for all hunks, or a "path" on each hunk), and nothing was written.'
 				unless defined $h->{'path'} && length $h->{'path'};
+			my $blocked = $primary_write_block->(coding_rel($h->{'path'}));
+			return $blocked if length $blocked;
 		}
 		# Group by file, in the order given, reading each file once and
 		# applying its hunks to the text in memory.
@@ -3630,6 +3649,8 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $abs = coding_path($action->{'path'});
 		return 'refused: that path is outside the repo or not allowed' unless $abs;
 		my $rel = coding_rel($action->{'path'});
+		my $blocked = $primary_write_block->($rel);
+		return $blocked if length $blocked;
 		my $content = $action->{'content'};
 		$content = '' unless defined $content;
 		my $existed = -f $abs ? 1 : 0;
@@ -3705,6 +3726,10 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $access = (ref $opt eq 'HASH' && ($opt->{'access'} // '') =~ /^(?:off|guard)$/) ? $opt->{'access'} : 'sandbox';
 		return 'refused: this conversation is in Sandbox access, so there is no shell. The person can switch it to Guard or Off in the coding bar; until then use read, patch, run and test.'
 			unless $access eq 'off' || $access eq 'guard';
+		# No shell writes to the primary checkout either, at any access level:
+		# read-only probes have the run verb and the read tools there.
+		my $blocked = $primary_write_block->('');
+		return $blocked if length $blocked;
 		my $cmd = $action->{'command'} // '';
 		$cmd = "$cmd";
 		$cmd =~ s/^\s+|\s+$//g;
