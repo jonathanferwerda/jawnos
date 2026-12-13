@@ -384,8 +384,8 @@ like(source('public/js/manager/coding/01_fixes.js'), qr/\.coding_chat_stats.*sho
 # --- the live snapshot is dual-written to the durable store ------------------
 {
 	my $body = sub_body($domain, 'coding_run_state_save');
-	like($body, qr/agent_store_run_save\(\$id,\s*\$state\)/,
-		'the live snapshot is dual-written to agent_run/agent_step');
+	like($body, qr/agent_store_run_save\(\$id,\s*\$state,\s*\$json\)/,
+		'the live snapshot is dual-written to agent_run/agent_step, encoded once');
 	like($body, qr/eval \{ &subs::agent_store_run_save/,
 		'and a store failure cannot fail the live save');
 }

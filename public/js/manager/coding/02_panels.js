@@ -1250,7 +1250,11 @@ codingChatPoll = function (mount, run) {
 			type: 'GET',
 			dataType: 'json',
 			cache: false,
-			data: { id: run, host: p.data('coding_host') || 'local' },
+			data: {
+				id: run,
+				from: parseInt(p.data('coding_steps_shown'), 10) || 0,
+				host: p.data('coding_host') || 'local'
+			},
 			success: function (r) {
 				// a peer that is restarting answers with { error } and no state:
 				// that is a transient, not a finished or stale run

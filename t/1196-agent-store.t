@@ -59,6 +59,7 @@ package main;
 
 my (%TABLES, %SETTINGS);
 my $uuid_seq = 0;
+my $INSERTS = 0;
 my $clock = 1000;
 my @LOGS;
 
@@ -95,6 +96,7 @@ sub fake_rows {
 		$row{'ost'} = $clock unless defined $row{'ost'};
 		$row{'server_time'} = $clock unless defined $row{'server_time'};
 		push @{ $TABLES{$table} ||= [] }, \%row;
+		$INSERTS++;
 		return 1;
 	};
 	local *subs::db_update = sub {
@@ -267,13 +269,30 @@ sub fake_rows {
 	is(decode_json($steps[0]{'action_json'})->{'path'}, 'a', 'the action is stored as JSON');
 	is(decode_json($steps[0]{'subagent_json'})->{'name'}, 'kid', 'the subagent is stored as JSON');
 
+	my $writes = $INSERTS;
+	subs::agent_store_run_save(77, $state);
+	is($INSERTS, $writes, 'an unchanged snapshot writes nothing (a live tick is not history)');
+
 	$state->{'steps'} = [ $state->{'steps'}[0] ];
 	subs::agent_store_run_save(77, $state);
 	@steps = grep { $_->{'run_id'} eq '77' } @{ $TABLES{'agent_step'} };
-	is(scalar @steps, 1, 'a second save replaces the step rows');
+	is(scalar @steps, 1, 'a second save replaces the step rows when the list shrank');
 	is_deeply(subs::agent_store_run_load(77), $state, 'the durable state loads back');
 	is_deeply(subs::agent_store_run_load(999), {}, 'an unknown run is empty');
 	is(subs::agent_store_run_save('x', {}), 0, 'a non-numeric run id is refused');
+
+	my $store = source('lib/JawnOS/Domain/AgentStore.pm');
+	like($store, qr/sub _agent_store_run_signature\b/,
+		'a durable signature names what is history and what is a live tick');
+	my $save = sub_body($store, 'agent_store_run_save');
+	like($save, qr/return 1 if \$memo->\{'sig'\} eq \$sig/,
+		'an unchanged signature skips the write');
+	like($save, qr/for \(my \$seq = \$from; \$seq < \$steps_n/,
+		'only the steps the table does not hold are inserted');
+	like($save, qr/if \(\$steps_n < \$from\)/,
+		'a shrunken list is the one case that starts over');
+	like($save, qr/select count\(\*\) as n from agent_step where run_id = \?/,
+		'a fresh process starts from the rows already there');
 
 	# ---- a missing table falls back, it does not die ---------------------
 	{
@@ -356,8 +375,12 @@ sub fake_rows {
 	unlike($part29, qr/- 40 if/, 'the 40-turn truncation is gone');
 
 	my $coding = source('lib/JawnOS/Domain/Coding.pm');
-	like(sub_body($coding, 'coding_run_state_save'), qr/agent_store_run_save\(\$id, \$state\)/,
-		'the run snapshot is dual-written');
+	like(sub_body($coding, 'coding_run_state_save'),
+		qr/my \$json = encode_json\(\$state\)/,
+		'the run snapshot is encoded once');
+	like(sub_body($coding, 'coding_run_state_save'),
+		qr/agent_store_run_save\(\$id, \$state, \$json\)/,
+		'and handed to the durable write, so it is not encoded twice');
 	like(sub_body($coding, 'coding_run_state_load'), qr/agent_store_run_load\(\$id\)/,
 		'a missing snapshot falls back to the store');
 	like(sub_body($coding, 'coding_run_job'), qr/-40 \.\. -1/,

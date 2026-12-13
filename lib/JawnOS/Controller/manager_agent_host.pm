@@ -67,7 +67,7 @@ sub action_41203 {
 	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
 	my $id = $c->param('id') // '';
 	my $view;
-	if ($id =~ /^[0-9]+$/) { $view = &subs::coding_run_view($id); }
+	if ($id =~ /^[0-9]+$/) { $view = &subs::coding_run_view($id, { from => $c->param('from') }); }
 	else {
 		my $conversation = $c->param('conversation') || 'coding';
 		$view = &subs::coding_run_current($conversation);

@@ -723,11 +723,14 @@ sub action_37569 {
 	if ($host ne 'local' && $rm) {
 		my %params = (conversation => $conversation);
 		$params{'id'} = $id if $id =~ /^[0-9]+$/;
+		# The panel sends the step count it already holds; carry it over the
+		# rail too, so a peer-hosted run answers with the same short tail.
+		$params{'from'} = $c->param('from') if defined $c->param('from');
 		$c->render(json => &subs::agent_host_forward($host, 'get', '/manager/agent/host/run', \%params));
 		return;
 	}
 	if ($id =~ /^[0-9]+$/) {
-		$c->render(json => &subs::coding_run_view($id));
+		$c->render(json => &subs::coding_run_view($id, { from => $c->param('from') }));
 		return;
 	}
 	$c->render(json => &subs::coding_run_current($conversation));

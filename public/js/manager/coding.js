@@ -197,16 +197,22 @@ function codingChatPollApply(mount, run, r) {
 	if (r.run) { panel.data('coding_run', r.run); }
 	else if (run) { panel.data('coding_run', run); }
 	var steps = r.steps || [];
+	// The poll asks from the step it already holds; the answer is that tail and
+	// where it starts, so a long run is not re-drawn or re-sent every second.
+	var start = parseInt(r.step_start, 10) || 0;
+	var total = parseInt(r.steps_len, 10);
+	if (!isFinite(total) || total < start + steps.length) { total = start + steps.length; }
 	var shown = parseInt(panel.data('coding_steps_shown'), 10) || 0;
-	if (shown > steps.length) { shown = 0; }
-	if (steps.length > shown) {
-		codingChatStepsShow(mount, steps.slice(shown));
-		panel.data('coding_steps_shown', steps.length);
+	if (shown > total) { shown = 0; }
+	var skip = Math.max(0, shown - start);
+	if (skip < steps.length) {
+		codingChatStepsShow(mount, steps.slice(skip));
 	}
+	if (total > shown) { panel.data('coding_steps_shown', total); }
 	var state = r.state || 'none';
 	if (state === 'finished') {
 		codingChatAdd(mount, 'guide', r.final || codingT('Done — now at version {0}.', (r.version || '?')));
-		codingChatBatchLine(mount, run || r.run, r.calls, (r.steps || []).length || r.batch_steps, r.semantic_mode, r.tools);
+		codingChatBatchLine(mount, run || r.run, r.calls, total || r.batch_steps, r.semantic_mode, r.tools);
 		if (r.title) { panel.data('title', r.title); if (panel.attr('spawned')) { codingChatTitleShow(panel); } }
 		codingFixesFetch(mount);
 		panel.data('coding_running', 0);
@@ -292,6 +298,9 @@ function codingChatReattach(panel) {
 			if ((p.attr('conversation') || p.attr('mount')) !== conv) { return; }
 			var state = r.state || 'none';
 			var steps = r.steps || [];
+			var start = parseInt(r.step_start, 10) || 0;
+			var total = parseInt(r.steps_len, 10);
+			if (!isFinite(total) || total < start + steps.length) { total = start + steps.length; }
 			// the run's own clock and tokens are part of what a re-opened panel
 			// shows; a conversation that never ran keeps an empty line
 			if (typeof codingChatStatsShow === 'function') {
@@ -300,11 +309,12 @@ function codingChatReattach(panel) {
 			}
 			if (state === 'queued' || state === 'active') {
 				var shown = parseInt(p.data('coding_steps_shown'), 10) || 0;
-				if (shown > steps.length) { shown = 0; }
-				if (steps.length > shown) {
-					codingChatStepsShow(p, steps.slice(shown));
-					p.data('coding_steps_shown', steps.length);
+				if (shown > total) { shown = 0; }
+				var skip = Math.max(0, shown - start);
+				if (skip < steps.length) {
+					codingChatStepsShow(p, steps.slice(skip));
 				}
+				if (total > shown) { p.data('coding_steps_shown', total); }
 				var run = r.run || p.data('coding_run') || 0;
 				if (run) {
 					p.data('coding_run', run);
@@ -319,10 +329,10 @@ function codingChatReattach(panel) {
 				var log = p.find('.coding_chat_log');
 				if (log.length && !log.html()) {
 					codingChatStepsShow(p, steps);
-					p.data('coding_steps_shown', steps.length);
+					p.data('coding_steps_shown', total);
 					p.data('coding_run', r.run || 0);
 					codingChatAdd(p, 'guide', r.final || codingT('Done — now at version {0}.', (r.version || '?')));
-					codingChatBatchLine(p, r.run, r.calls, steps.length, r.semantic_mode, r.tools);
+					codingChatBatchLine(p, r.run, r.calls, total, r.semantic_mode, r.tools);
 					if (r.title) { p.data('title', r.title); }
 				}
 			}

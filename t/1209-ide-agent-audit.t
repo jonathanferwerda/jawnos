@@ -35,6 +35,7 @@ my $msg_js   = source('public/js/manager/websocket/01_message_handler.js');
 my $coding   = source('lib/JawnOS/Domain/Coding.pm');
 my $agent_host = source('lib/JawnOS/Domain/AgentHost.pm');
 my $host_ctrl = source('lib/JawnOS/Controller/manager_agent_host.pm');
+my $misc11   = source('lib/JawnOS/Controller/manager_misc11.pm');
 my $host_routes = source('lib/JawnOS/Routes/manager_agent_host.pm');
 my $loader   = source('lib/JawnOS/Domain/Loader.pm');
 my $worker   = source('perl/Coding.pl');
@@ -249,6 +250,25 @@ like($panels, qr/coding_relay/, 'the browser accepts a relayed frame');
 	is(&subs::agent_host_relay_subscribe(99003, 'me'), 0, 'the host does not relay to itself');
 	&subs::agent_host_relay_forget(99003);
 	is_deeply(&subs::agent_host_relay_targets(99003), [], 'forgetting drops the list');
+}
+
+# ---- the poll carries only the step tail the panel has not drawn ------------
+{
+	my $view = sub_body($coding, 'coding_run_view');
+	like($view, qr/step_start\s*=>\s*\$from/, 'the view names where its step tail starts');
+	like($view, qr/steps_len\s*=>\s*scalar \@\{\$all_steps\}/, 'and how many steps the run has');
+	like($view, qr/\@\{\$all_steps\}\[ \$from \.\. \$#\{\$all_steps\} \]/,
+		'and slices the list from that step');
+	like($misc11, qr/coding_run_view\(\$id, \{ from => \$c->param\('from'\) \}\)/,
+		'the poll hands the step count it holds to the view');
+	like($host_ctrl, qr/coding_run_view\(\$id, \{ from => \$c->param\('from'\) \}\)/,
+		'and a peer-hosted run does the same over the rail');
+	like($panels, qr/from: parseInt\(p\.data\('coding_steps_shown'\), 10\) \|\| 0/,
+		'the poller sends its own step count');
+	like($coding_js, qr/var start = parseInt\(r\.step_start, 10\)/,
+		'and the reply is drawn from where it starts');
+	like($coding_js, qr/var total = parseInt\(r\.steps_len, 10\)/,
+		'with the run total kept for the step count and the batching line');
 }
 
 # ---- the history is a window, not a document --------------------------------

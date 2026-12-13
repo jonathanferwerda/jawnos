@@ -512,14 +512,17 @@ sub coding_run_state_save {
 	# carry it, so a frame that arrives late (or a poll that started before a
 	# push) can be dropped instead of drawing the log backwards.
 	$state->{'seq'} = (defined $state->{'seq'} ? $state->{'seq'} : 0) + 1;
+	my $json = encode_json($state);
 	&subs::setting_setter({
 		app     => '__president',
 		setting => 'coding_run_' . $id,
-		value   => encode_json($state),
+		value   => $json,
 	});
 	# Dual-write. A missing or malformed table must never fail the live run, so
-	# the durable copy is best-effort and its own module swallows the reason.
-	eval { &subs::agent_store_run_save($id, $state) };
+	# the durable copy is best-effort and its own module swallows the reason. The
+	# encoded snapshot is handed over, so the durable row does not encode the
+	# whole run a second time on every step.
+	eval { &subs::agent_store_run_save($id, $state, $json) };
 	return 1;
 }
 
@@ -774,9 +777,19 @@ sub coding_run_calls {
 }
 
 sub coding_run_view {
-	my ($id) = @_;
+	my ($id, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
 	my $state = &coding_run_state_load($id);
 	my $spend = &coding_run_spend($id, 500);
+	my $all_steps = ref $state->{'steps'} eq 'ARRAY' ? $state->{'steps'} : [];
+	# A poller already holds the steps it has drawn; `from` sends only the new
+	# tail. A long run's whole step list (a write's full content included) was
+	# re-sent every second, which cost more on the wire and in the decode than
+	# drawing the one or two new steps did. A missing or out-of-range value
+	# sends the whole list, so a first look (and an older caller) still works.
+	my $from = (defined $opts->{'from'} && $opts->{'from'} =~ /^\d+$/) ? $opts->{'from'} + 0 : 0;
+	$from = 0 if $from > scalar @{$all_steps};
+	my @tail = $from < scalar @{$all_steps} ? @{$all_steps}[ $from .. $#{$all_steps} ] : ();
 	my $view = {
 		run          => (defined $id && $id =~ /^[0-9]+$/) ? $id + 0 : 0,
 		conversation => ($state->{'conversation'} // ''),
@@ -792,8 +805,10 @@ sub coding_run_view {
 		started      => ($state->{'started'} // 0) + 0,
 		model_ms     => ($state->{'model_ms'} // 0) + 0,
 		semantic_mode => ($state->{'semantic_mode'} // ''),
-		tools        => &coding_tool_counts($state->{'steps'}),
-		steps        => (ref $state->{'steps'} eq 'ARRAY' ? $state->{'steps'} : []),
+		tools        => &coding_tool_counts($all_steps),
+		step_start   => $from,
+		steps_len    => scalar @{$all_steps},
+		steps        => \@tail,
 		children     => ($state->{'children'} // 0) + 0,
 		current      => (ref $state->{'current'} eq 'HASH' ? $state->{'current'} : {}),
 		pending_commit => (ref $state->{'pending_commit'} eq 'HASH' ? $state->{'pending_commit'} : {}),

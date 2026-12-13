@@ -519,7 +519,11 @@ else {
 like($js, qr/^function thejawnFaceState/m, 'thejawnFaceState is a top-level function');
 like($js, qr/^function thejawnFaceApply/m, 'thejawnFaceApply is a top-level function');
 like($js, qr/^function thejawnFaceMount/m, 'thejawnFaceMount is a top-level function');
-like($js, qr/setProperty\('--thejawn-valence'/, 'the apply path exposes CSS custom properties');
+like($js, qr/setVar\('--thejawn-valence'/, 'the apply path exposes CSS custom properties');
+like($js, qr/^function thejawnFaceSet/m, 'an unchanged SVG attribute is not rewritten');
+like($js, qr/^function thejawnFaceShow/m, 'a group already shown or hidden is not restyled');
+like($js, qr/thejawnFaceSet\(rig, 'transform'/, 'the rig moves through the guarded writer');
+like($js, qr/thejawnFaceShow\(outfits\[o\]/, 'and so do the outfit groups');
 like($js, qr/gazeY \* 5/, 'the pupils travel five pixels vertically');
 like($js, qr/eyeLidY \+= gazeY/, 'a downward gaze lowers the lids');
 like($js, qr/lookDown \* 1\.6/, 'and dips the body a little');

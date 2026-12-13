@@ -216,21 +216,57 @@ sub agent_store_registry_forget {
 	return $ok ? 1 : 0;
 }
 
-# Dual-write a run snapshot: agent_run carries the summary and the whole state,
-# agent_step one row per step. The live snapshot stays in settings; this is the
-# durable history a later screen reads. Returns false when the tables are
-# unavailable so the live path is unaffected.
+# Per-process memory of what the durable tables already hold for a run. The
+# worker appends steps; the manager may also save (a cancel), so a fresh entry
+# starts from the row count rather than 0 and never re-inserts what is there.
+our %agent_store_run_memo;
+
+# The fields worth a durable rewrite. `current`, the token counts, `seq` and
+# `updated` move on every live tick; writing the whole state for those was the
+# bulk of a long run's database work, and none of it is history.
+sub _agent_store_run_signature {
+	my ($id, $state, $kind, $name, $steps_n) = @_;
+	my $pending = ref $state->{'pending_commit'} eq 'HASH'
+		? (eval { encode_json($state->{'pending_commit'}) } // '') : '';
+	my $land = ref $state->{'land'} eq 'HASH'
+		? (eval { encode_json($state->{'land'}) } // '') : '';
+	return join("\x1f",
+		$kind, $name,
+		($state->{'state'} // ''), $steps_n,
+		($state->{'final'} // ''), ($state->{'error'} // ''),
+		($state->{'version'} // ''), ($state->{'finished'} // ''),
+		($state->{'title'} // ''), ($state->{'worktree'} // ''),
+		($state->{'host'} // ''), ($state->{'model'} // ''),
+		($state->{'cancel'} ? 1 : 0), ($state->{'land_pending'} // 0),
+		length($pending), $pending, length($land), $land);
+}
+
 sub agent_store_run_save {
-	my ($id, $state) = @_;
+	my ($id, $state, $json) = @_;
 	return 0 unless defined $id && $id =~ /^[0-9]+$/ && ref $state eq 'HASH';
 	return 0 unless &agent_store_ready();
 	my $kind = &_agent_store_kind($state->{'kind'});
 	my $name = &_agent_store_name($state->{'conversation'});
 	$name = 'coding' unless length $name;
+	my $steps = ref $state->{'steps'} eq 'ARRAY' ? $state->{'steps'} : [];
+	my $steps_n = scalar @{$steps};
+	my $sig = &_agent_store_run_signature($id, $state, $kind, $name, $steps_n);
+	my $now = &_agent_store_now();
+	my $memo = $agent_store_run_memo{$id};
+	if (!$memo) {
+		# First save in this process: the worker and the manager can each save
+		# the same run, so trust the table's count, not 0.
+		my $have = eval {
+			&subs::db_query('select count(*) as n from agent_step where run_id = ?', "$id")->hashes->[0]{'n'};
+		} || 0;
+		$memo = { steps => $have + 0, sig => '' };
+		$agent_store_run_memo{$id} = $memo;
+	}
+	# A live tick changes only what the panel draws, not the durable record.
+	return 1 if $memo->{'sig'} eq $sig && $memo->{'steps'} == $steps_n;
 	my $host = (defined $state->{'host'} && length $state->{'host'})
 		? $state->{'host'}
 		: ($kind eq 'guide' ? '' : (&subs::agent_host_for($name) // ''));
-	my $now = &_agent_store_now();
 	my %row = (
 		id         => "$id",
 		kind       => $kind,
@@ -245,7 +281,8 @@ sub agent_store_run_save {
 		final      => ($state->{'final'} // ''),
 		error      => ($state->{'error'} // ''),
 		version    => ($state->{'version'} // ''),
-		state_json => (eval { encode_json($state) } // '{}'),
+		state_json => ((defined $json && !ref $json && length $json)
+			? $json : (eval { encode_json($state) } // '{}')),
 	);
 	my $existing = eval { &subs::db_select('agent_run', undef, { id => "$id" })->hashes->[0] };
 	my $ok = eval {
@@ -260,11 +297,16 @@ sub agent_store_run_save {
 		1;
 	};
 	return 0 unless $ok;
-	# Replace, never append: agent_step is a picture of the current steps.
-	eval { &subs::db_delete('agent_step', { run_id => "$id" }) };
-	my $steps = ref $state->{'steps'} eq 'ARRAY' ? $state->{'steps'} : [];
-	my $seq = 0;
-	foreach my $step ( @{$steps} ) {
+	# Steps are appended, never rewritten: a snapshot save at each step used to
+	# delete and re-insert the whole list, which is quadratic over a long run.
+	# A list that shrank (a compaction) is the one case that starts over.
+	my $from = $memo->{'steps'} + 0;
+	if ($steps_n < $from) {
+		eval { &subs::db_delete('agent_step', { run_id => "$id" }) };
+		$from = 0;
+	}
+	for (my $seq = $from; $seq < $steps_n; $seq++) {
+		my $step = $steps->[$seq];
 		next unless ref $step eq 'HASH';
 		my $action = ref $step->{'action'} eq 'HASH' ? $step->{'action'} : {};
 		my $observation = &_agent_store_view($step->{'observation'}, 'observation');
@@ -284,7 +326,15 @@ sub agent_store_run_save {
 				created_at    => ($step->{'at'} // $now),
 			});
 		};
-		$seq++;
+	}
+	$memo->{'steps'} = $steps_n;
+	$memo->{'sig'} = $sig;
+	$memo->{'at'} = $now;
+	# A worker handles many runs over its life; keep the memo bounded.
+	if (keys %agent_store_run_memo > 500) {
+		my @stale = sort { ($agent_store_run_memo{$a}{'at'} // 0) <=> ($agent_store_run_memo{$b}{'at'} // 0) }
+			keys %agent_store_run_memo;
+		delete @agent_store_run_memo{ @stale[ 0 .. 99 ] };
 	}
 	return 1;
 }

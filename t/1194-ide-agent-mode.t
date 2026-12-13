@@ -145,7 +145,8 @@ unlike($coding_js, qr/codingChatAdd\(mount, 'step',[^\n]*reading and changing/,
 	'and the floating panel does too');
 
 my $panels = source('public/js/manager/coding/02_panels.js');
-like($panels, qr/data: \{ id: run, host: p\.data\('coding_host'\) \|\| 'local' \}/, 'the poll carries the host');
+like($panels, qr/data: \{\s*id: run,\s*from: parseInt\(p\.data\('coding_steps_shown'\), 10\) \|\| 0,\s*host: p\.data\('coding_host'\) \|\| 'local'\s*\}/s,
+	'the poll carries the host and the step the panel already holds');
 like($panels, qr/data: \{ id: run, host: panel\.data\('coding_host'\) \|\| 'local' \}/, 'a review post carries the host');
 like($panels, qr/data: \{ conversation: conv, host: panel\.data\('coding_host'\) \|\| 'local' \}/, 'the awaiting-approval reattach carries the host');
 ok(index($panels, ':not([inline])') >= 0, 'the inline guard is kept');

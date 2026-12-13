@@ -688,6 +688,24 @@ function thejawnFaceById(svg, id) {
 
 /* Apply a parameter set to the rig. opts.outfit and opts.accessories override
    the set, so a caller can dress the same face without touching the mood. */
+// An SVG attribute write is a style/layout invalidation even when the value is
+// the one already there. The face loop runs at 20 fps and most of its parts do
+// not move between frames, so write only a value that changed. This is the
+// difference between a resting face laying itself out 20 times a second and
+// only when a blink, gaze or breath actually moves.
+function thejawnFaceSet(el, name, value) {
+	if (!el) { return; }
+	if (el.getAttribute(name) === value) { return; }
+	el.setAttribute(name, value);
+}
+
+// A hidden/visible group is a style write too; skip the one it already has.
+function thejawnFaceShow(el, show) {
+	if (!el) { return; }
+	var want = show ? '' : 'none';
+	if (el.style.display !== want) { el.style.display = want; }
+}
+
 function thejawnFaceApply(svg, params, opts) {
 	if (!svg || !params) { return null; }
 	opts = opts || {};
@@ -702,7 +720,7 @@ function thejawnFaceApply(svg, params, opts) {
 		/* sway is the dance beat; everything turns about the same centre so the
 		   ground shadow stays put and the face never leaves the viewBox. A gaze
 		   below him also dips the whole face a little, so looking down reads. */
-		rig.setAttribute('transform',
+		thejawnFaceSet(rig, 'transform',
 			'translate(0 ' + (bob + lookDown * 1.6).toFixed(2) + ') '
 			+ 'translate(100 140) rotate(' + (tilt + sway).toFixed(2) + ') scale(' + scale.toFixed(4) + ') translate(-100 -140)');
 	}
@@ -714,14 +732,14 @@ function thejawnFaceApply(svg, params, opts) {
 	if (!isFinite(cx)) { cx = 96; }
 	if (!isFinite(cy)) { cy = 172; }
 	var mouthPath = thejawnFaceMouthPath(cx, cy, params.mouthAperture, params.mouthCurve, params.mouthClose);
-	if (mouth) { mouth.setAttribute('d', mouthPath); }
-	if (rim) { rim.setAttribute('d', mouthPath); }
+	thejawnFaceSet(mouth, 'd', mouthPath);
+	thejawnFaceSet(rim, 'd', mouthPath);
 	/* Data characters fill the counter (Jawn, the logo, keeps the hole):
 	   the interior and the teeth clip follow the same lens. */
 	var mouthFill = thejawnFaceById(svg, 'thejawn-mouth-fill');
-	if (mouthFill) { mouthFill.setAttribute('d', mouthPath); }
+	thejawnFaceSet(mouthFill, 'd', mouthPath);
 	var mouthFillClip = thejawnFaceById(svg, 'thejawn-mouth-fill-clip');
-	if (mouthFillClip) { mouthFillClip.setAttribute('d', mouthPath); }
+	thejawnFaceSet(mouthFillClip, 'd', mouthPath);
 
 	var gazeX = params.gaze ? params.gaze.x : 0;
 	var gazeY = params.gaze ? params.gaze.y : 0;
@@ -739,22 +757,16 @@ function thejawnFaceApply(svg, params, opts) {
 	var sides = ['left', 'right'];
 	for (var i = 0; i < sides.length; i++) {
 		var side = sides[i];
-		var sclera = thejawnFaceById(svg, 'thejawn-sclera-' + side);
-		if (sclera) { sclera.setAttribute('ry', scleraRy.toFixed(2)); }
-		var scleraOutline = thejawnFaceById(svg, 'thejawn-sclera-outline-' + side);
-		if (scleraOutline) { scleraOutline.setAttribute('ry', scleraRy.toFixed(2)); }
-		var pupil = thejawnFaceById(svg, 'thejawn-pupil-' + side);
-		if (pupil) {
-			pupil.setAttribute('transform',
-				'translate(' + (gazeX * 5).toFixed(2) + ' ' + (gazeY * 5).toFixed(2) + ')');
-		}
-		var dot = thejawnFaceById(svg, 'thejawn-pupil-dot-' + side);
-		if (dot) { dot.setAttribute('r', pupilR.toFixed(2)); }
+		thejawnFaceSet(thejawnFaceById(svg, 'thejawn-sclera-' + side), 'ry', scleraRy.toFixed(2));
+		thejawnFaceSet(thejawnFaceById(svg, 'thejawn-sclera-outline-' + side), 'ry', scleraRy.toFixed(2));
+		thejawnFaceSet(thejawnFaceById(svg, 'thejawn-pupil-' + side), 'transform',
+			'translate(' + (gazeX * 5).toFixed(2) + ' ' + (gazeY * 5).toFixed(2) + ')');
+		thejawnFaceSet(thejawnFaceById(svg, 'thejawn-pupil-dot-' + side), 'r', pupilR.toFixed(2));
 		var lid = thejawnFaceById(svg, 'thejawn-lid-' + side);
 		if (lid) {
 			var eyeLidY = ((wink === 1 && side === 'left') || (wink === 2 && side === 'right')) ? 0 : lidY;
 			if (gazeY > 0) { eyeLidY += gazeY * 18; }
-			lid.setAttribute('transform', 'translate(0 ' + eyeLidY.toFixed(2) + ')');
+			thejawnFaceSet(lid, 'transform', 'translate(0 ' + eyeLidY.toFixed(2) + ')');
 		}
 		var brow = thejawnFaceById(svg, 'thejawn-brow-' + side);
 		if (brow) {
@@ -762,9 +774,9 @@ function thejawnFaceApply(svg, params, opts) {
 			var angle = (side === 'left' ? 1 : -1)
 				* ((Number(params.valence) || 0) * 5 + furrow * 14);
 			var lift = -(Number(params.browRaise) || 0) * 5 + furrow * 3;
-			brow.setAttribute('transform',
+			thejawnFaceSet(brow, 'transform',
 				'translate(0 ' + lift.toFixed(2) + ') rotate(' + angle.toFixed(2) + ' ' + bx + ' 88)');
-			brow.setAttribute('opacity', (0.5 + 0.5 * (Number(params.browRaise) || 0)).toFixed(2));
+			thejawnFaceSet(brow, 'opacity', (0.5 + 0.5 * (Number(params.browRaise) || 0)).toFixed(2));
 		}
 	}
 
@@ -774,8 +786,8 @@ function thejawnFaceApply(svg, params, opts) {
 	var arms = thejawnFaceClamp(Number(params.arms) || 0, 0, 1);
 	var armsGroup = thejawnFaceById(svg, 'thejawn-arms');
 	if (armsGroup) {
-		armsGroup.setAttribute('opacity', arms.toFixed(3));
-		armsGroup.setAttribute('transform', 'translate(0 ' + (-5 * arms).toFixed(2) + ')');
+		thejawnFaceSet(armsGroup, 'opacity', arms.toFixed(3));
+		thejawnFaceSet(armsGroup, 'transform', 'translate(0 ' + (-5 * arms).toFixed(2) + ')');
 		var armSides = [ [ 'left', 1 ], [ 'right', -1 ] ];
 		for (var as = 0; as < armSides.length; as++) {
 			var armSide = armSides[as][0];
@@ -790,17 +802,16 @@ function thejawnFaceApply(svg, params, opts) {
 			var armOpen = Number(armEl.getAttribute('data-arm-open'));
 			if (!isFinite(armOpen) || armOpen <= 0) { armOpen = 145; }
 			var armWave = Number(params.armWave) || 0;
-			armEl.setAttribute('transform',
+			thejawnFaceSet(armEl, 'transform',
 				'rotate(' + (armDir * armOpen * arms + armDir * armWave * 22).toFixed(2) + ' ' + armPx + ' ' + armPy + ')');
 		}
 	}
 
 	var outfit = opts.outfit || params.outfit || 'doctor';
-	svg.setAttribute('data-outfit', outfit);
+	thejawnFaceSet(svg, 'data-outfit', outfit);
 	var outfits = svg.querySelectorAll ? svg.querySelectorAll('g[data-outfit]') : [];
 	for (var o = 0; o < outfits.length; o++) {
-		outfits[o].style.display =
-			(outfits[o].getAttribute('data-outfit') === outfit) ? '' : 'none';
+		thejawnFaceShow(outfits[o], outfits[o].getAttribute('data-outfit') === outfit);
 	}
 
 	var accessories = opts.accessories || params.accessories || [];
@@ -810,7 +821,7 @@ function thejawnFaceApply(svg, params, opts) {
 	var props = svg.querySelectorAll ? svg.querySelectorAll('[data-accessory]') : [];
 	for (var a = 0; a < props.length; a++) {
 		var name = props[a].getAttribute('data-accessory');
-		props[a].style.display = (accessories.indexOf(name) >= 0) ? '' : 'none';
+		thejawnFaceShow(props[a], accessories.indexOf(name) >= 0);
 	}
 
 	/* Secondary motion. Every [data-motion] group is a tail, a lock of hair, a
@@ -833,13 +844,13 @@ function thejawnFaceApply(svg, params, opts) {
 		var base = part.getAttribute('data-motion-base');
 		if (base === null) {
 			base = part.getAttribute('transform') || '';
-			part.setAttribute('data-motion-base', base);
+			thejawnFaceSet(part, 'data-motion-base', base);
 		}
 		var gesture = part.getAttribute('data-gesture') || '';
 		if (params.reducedMotion) {
-			if (base) { part.setAttribute('transform', base); }
-			else { part.removeAttribute('transform'); }
-			if (gesture === 'tongue') { part.setAttribute('opacity', '0'); }
+			if (base) { thejawnFaceSet(part, 'transform', base); }
+			else if (part.getAttribute('transform') !== null) { part.removeAttribute('transform'); }
+			if (gesture === 'tongue') { thejawnFaceSet(part, 'opacity', '0'); }
 			continue;
 		}
 		var pivot = (part.getAttribute('data-pivot') || '100 120').replace(/^\s+|\s+$/g, '').split(/\s+/);
@@ -876,7 +887,7 @@ function thejawnFaceApply(svg, params, opts) {
 			var dx = reach * envelope * Math.cos(radians);
 			var dy = reach * envelope * Math.sin(radians);
 			transform = 'translate(' + dx.toFixed(2) + ' ' + dy.toFixed(2) + ') ' + transform;
-			part.setAttribute('opacity', envelope > 0.02 ? '1' : '0');
+			thejawnFaceSet(part, 'opacity', envelope > 0.02 ? '1' : '0');
 		} else if (gesture === 'twitch') {
 			var tPeriod = Number(part.getAttribute('data-period'));
 			if (!isFinite(tPeriod) || tPeriod <= 0) { tPeriod = 6; }
@@ -885,27 +896,28 @@ function thejawnFaceApply(svg, params, opts) {
 			var twitch = thejawnFaceMotionPulse(motionSeconds, tPeriod, tLength, phase);
 			transform = 'rotate(' + (angle + swing * 0.8 * twitch).toFixed(2) + ' ' + px + ' ' + py + ')';
 		}
-		part.setAttribute('transform', base ? base + ' ' + transform : transform);
+		thejawnFaceSet(part, 'transform', base ? base + ' ' + transform : transform);
 	}
 
 	var temp = Number(params.colorTemperature) || 0;
-	var warm = thejawnFaceById(svg, 'thejawn-warm');
-	var cool = thejawnFaceById(svg, 'thejawn-cool');
-	if (warm) { warm.setAttribute('opacity', (temp > 0 ? temp * 0.16 : 0).toFixed(3)); }
-	if (cool) { cool.setAttribute('opacity', (temp < 0 ? -temp * 0.16 : 0).toFixed(3)); }
+	thejawnFaceSet(thejawnFaceById(svg, 'thejawn-warm'), 'opacity', (temp > 0 ? temp * 0.16 : 0).toFixed(3));
+	thejawnFaceSet(thejawnFaceById(svg, 'thejawn-cool'), 'opacity', (temp < 0 ? -temp * 0.16 : 0).toFixed(3));
 
 	/* The same numbers as custom properties, for a host that wants to style
 	   around the face without reading the parameter object. */
 	if (svg.style && svg.style.setProperty) {
-		svg.style.setProperty('--thejawn-valence', (Number(params.valence) || 0).toFixed(3));
-		svg.style.setProperty('--thejawn-arousal', (Number(params.arousal) || 0).toFixed(3));
-		svg.style.setProperty('--thejawn-openness', (Number(params.openness) || 0).toFixed(3));
-		svg.style.setProperty('--thejawn-attention', (Number(params.attention) || 0).toFixed(3));
-		svg.style.setProperty('--thejawn-temperature', temp.toFixed(3));
-		svg.style.setProperty('--thejawn-blink', (Number(params.blink) || 0).toFixed(3));
+		var setVar = function (name, value) {
+			if (svg.style.getPropertyValue(name) !== value) { svg.style.setProperty(name, value); }
+		};
+		setVar('--thejawn-valence', (Number(params.valence) || 0).toFixed(3));
+		setVar('--thejawn-arousal', (Number(params.arousal) || 0).toFixed(3));
+		setVar('--thejawn-openness', (Number(params.openness) || 0).toFixed(3));
+		setVar('--thejawn-attention', (Number(params.attention) || 0).toFixed(3));
+		setVar('--thejawn-temperature', temp.toFixed(3));
+		setVar('--thejawn-blink', (Number(params.blink) || 0).toFixed(3));
 	}
 
-	if (params.mood) { svg.setAttribute('data-mood', params.mood); }
+	if (params.mood) { thejawnFaceSet(svg, 'data-mood', params.mood); }
 	return params;
 }
 
