@@ -11,7 +11,11 @@
 #           always-on block stays bounded. Solo Pen carries the one-to-one
 #           pen_solo register while a room keeps the multi-speaker pen register.
 #           A new Pen row is attributable by `person`, and the session's person
-#           is derived from the session or the paired device.
+#           is derived from the session or the paired device. The person's own
+#           row carries an explicit `app = 'person'` marker (the uuid shape is
+#           only the legacy fallback), and a scheduled principal room with no
+#           session inherits the house owner's person layer while an anonymous
+#           one stays anonymous; a live session person still wins.
 
 use strict;
 use warnings;
@@ -29,7 +33,7 @@ use JawnOSTest;
 require JawnOS::Domain::Loader;
 
 subs::preload($_) for qw(
-	pen_message pen_person_identity pen_room_participants
+	pen_message pen_person_identity pen_person_marker pen_room_person pen_room_kick pen_room_participants
 	memory_new memory_normalize memory_storage_form memory_focus_update
 	memory_window memory_prompt_block memory_rank memory_recall_query memory_recall_lines
 	memory_summary_should_refresh memory_segment_summary
@@ -88,6 +92,24 @@ my @ALLOW_FALLBACK;
 			chatbot_model => 'room-model', chatbot_topic => 'The rota',
 			participants => [ { character => 'jawn' } ],
 		},
+		'room-mark' => {
+			uuid => 'room-mark', chatbot_conversation_name => 'Marked room',
+			chatbot_model => 'room-model', chatbot_topic => 'The rota',
+			pen_identity => 'principal',
+			participants => [ { character => 'jawn' }, { character => '', name => 'Ghost' } ],
+		},
+		'room-sched-open' => {
+			uuid => 'room-sched-open', chatbot_conversation_name => 'Scheduled principal room',
+			chatbot_model => 'room-model', chatbot_topic => 'The rota',
+			pen_identity => 'principal', pen_schedule => 1440,
+			participants => [ { character => 'jawn' } ],
+		},
+		'room-sched-shut' => {
+			uuid => 'room-sched-shut', chatbot_conversation_name => 'Scheduled anonymous room',
+			chatbot_model => 'room-model', chatbot_topic => 'The rota',
+			pen_schedule => 1440,
+			participants => [ { character => 'jawn' } ],
+		},
 	}),
 );
 
@@ -101,6 +123,7 @@ sub row {
 		body => $a{'body'} // '',
 		manager_file => $a{'manager_file'} // 'jane',
 		person => (exists $a{'person'} ? $a{'person'} : ''),
+		app => (exists $a{'app'} ? $a{'app'} : ''),
 		timestamp => $a{'timestamp'} // ($CLOCK - ($seq * 60_000)),
 		contact => 'pen',
 		conversation_uuid => $a{'conversation_uuid'} // '',
@@ -454,11 +477,56 @@ seed_person('conv-now', [
 	unlike($shut_system, qr/\QJane\E/, 'the name does not leak in another form');
 }
 
+# ---------------------------------------------------------------- an explicit person marker
+{
+	my $base = $CLOCK + 3_000;
+	push @ALL_ROWS, row(
+		uuid => 'room-mark-p0', body => 'marked person line', manager_file => 'jane',
+		conversation_uuid => 'room-mark', person => 'owner', app => 'person', timestamp => $base,
+	);
+	push @ALL_ROWS, row(
+		uuid => 'room-mark-c0', body => 'cast line', manager_file => 'pen-reply',
+		conversation_uuid => 'room-mark', person => 'ghost', timestamp => $base + 1_000,
+	);
+	push @ALL_ROWS, row(
+		uuid => 'room-mark-u0', body => 'old person line', manager_file => 'jane',
+		conversation_uuid => 'room-mark', person => $JANE, timestamp => $base + 2_000,
+	);
+	my @roster = (
+		{ key => 'jawn', character => 'jawn', name => 'Jawn', model => '', system_message => '', media => [], vision => 0 },
+		{ key => 'ghost', character => '', name => 'Ghost', model => '', system_message => '', media => [], vision => 0 },
+	);
+	my ($reply, $messages) = call_pen(
+		conversation_uuid => 'room-mark',
+		msg => 'the newest line',
+		type => 'chat',
+		pen_speaker => $roster[0],
+		pen_participants => \@roster,
+		pen_buffered => 1,
+		pen_person => $JANE,
+		pen_person_name => 'Jane',
+		pen_person_relation => 'principal',
+	);
+	my $user_text = join "\n",
+		map { $_->{'content'} // '' }
+		grep { ref $_ eq 'HASH' && ($_->{'role'} // '') eq 'user' } @{$messages};
+	like($user_text, qr/^You: marked person line$/m,
+		'the explicit marker reads a short person id as You');
+	like($user_text, qr/^Ghost: cast line$/m,
+		'a cast row keeps its own name, never You');
+	like($user_text, qr/^You: old person line$/m,
+		'a row written before the marker still reads as You by its uuid shape');
+	unlike($user_text, qr/^owner: /m, 'the marked row never takes a cast name');
+	is(subs::pen_person_marker(), 'person', 'the marker value is the row contract');
+}
+
 # ---------------------------------------------------------------- the archive row is attributable
 {
 	my $ws = read_file($ROOT . '/lib/JawnOS/Controller/mail_ws.pm');
 	like($ws, qr/\$pen_msg\{'person'\}\s*=\s*\$pen_person_uuid/,
 		'the person\'s own Pen row stores its person');
+	like($ws, qr/\$pen_msg\{'app'\}\s*=\s*&subs::pen_person_marker\(\)/,
+		'and marks that row explicitly as the person, not by uuid shape');
 	like($ws, qr/\$mesg->\{'person'\}\s*=\s*\$pen_person_uuid/,
 		'and the solo reply row is attributable too');
 	like($ws, qr/person\s*=>\s*\$pen_person_uuid/, 'the room run is handed the person');
@@ -509,6 +577,80 @@ seed_person('conv-now', [
 	($uuid, $name, $relation) = subs::pen_person_identity(FakeSession->new(person_uuid => 'guest-uuid'));
 	is($relation, 'guest', 'a guest stays a guest');
 	is($name, 'Sam', 'with their own name');
+}
+
+# ---------------------------------------------------------------- a scheduled room inherits the owner
+{
+	my @people = (
+		{ uuid => 'owner', name => 'Gou', app => '', privilege => 'citizen', status => 'active' },
+		{ uuid => $JANE, name => 'Jane', app => 'jawn', privilege => 'citizen', status => 'active' },
+	);
+	local *subs::db_select = sub {
+		my ($table, $cols, $where) = @_;
+		my @hit = grep {
+			($_->{'uuid'} // '') eq ($where->{'uuid'} // '')
+				&& (!defined $where->{'status'} || ($_->{'status'} // '') eq $where->{'status'})
+		} @people;
+		return FakeRows->new(\@hit);
+	};
+
+	my @inherited = subs::pen_room_person({ pen_identity => 'principal' });
+	is_deeply(\@inherited, [ 'owner', 'Gou', 'principal' ],
+		'a scheduled principal room with no session inherits the house owner');
+
+	my @none = subs::pen_room_person({ pen_identity => 'anonymous' });
+	is_deeply(\@none, [ '', '', '' ], 'a scheduled anonymous room stays anonymous');
+
+	my @live = subs::pen_room_person(
+		{ pen_identity => 'principal' },
+		FakeSession->new(person_uuid => $JANE),
+	);
+	is_deeply(\@live, [ $JANE, 'Jane', 'principal' ],
+		'a live session person wins over the derived owner');
+}
+
+# ---------------------------------------------------------------- the kicked room carries its person
+{
+	my ($INSERTED, $RUN_OPTS);
+	local *subs::pen_settings = sub {
+		return { chatbot_conversations => $MAIL_SETTINGS{'chatbot_conversations'} };
+	};
+	local *subs::pen_room_participants = sub {
+		return [ { key => 'jawn', character => 'jawn', name => 'Jawn', model => '', system_message => '', media => [], vision => 0 } ];
+	};
+	local *subs::pen_room_senses = sub { return [] };
+	local *subs::pen_room_schedule = sub { return { targets => [] } };
+	local *subs::pen_room_run = sub { $RUN_OPTS = $_[0]; return { turns => 1 } };
+	local *subs::db_insert = sub { $INSERTED = $_[1]; return 1 };
+	local *subs::random_string_creator = sub { return 'kick-row' };
+	local *subs::manager_file_maker = sub { return 'jane' };
+	local *subs::note_encrypter = sub { return defined $_[1] ? 'SEALED:' . $_[1] : undef };
+	local *subs::suds_grabber = sub { return 'test-suds' };
+	local *subs::rightNow = sub { return $CLOCK };
+	local *subs::c_maker = sub { return undef };
+	local *subs::db_select = sub {
+		my ($table, $cols, $where) = @_;
+		my @hit = grep { ($_->{'uuid'} // '') eq 'owner' } (
+			{ uuid => 'owner', name => 'Gou', app => '', privilege => 'citizen', status => 'active' },
+		);
+		return FakeRows->new(\@hit);
+	};
+
+	my $turns = subs::pen_room_kick('room-sched-open');
+	is($turns, 1, 'the scheduled principal room runs a turn');
+	is($INSERTED->{'person'}, 'owner', 'its opening row is attributed to the owner');
+	is($INSERTED->{'app'}, 'person', 'and carries the explicit person marker');
+	is($RUN_OPTS->{'person'}, 'owner', 'the round is handed the owner');
+	is($RUN_OPTS->{'person_name'}, 'Gou', 'with their name');
+	is($RUN_OPTS->{'person_relation'}, 'principal', 'and the principal relation');
+
+	$INSERTED = undef;
+	$RUN_OPTS = undef;
+	subs::pen_room_kick('room-sched-shut');
+	ok(!exists $INSERTED->{'person'}, 'a scheduled anonymous room attributes nobody');
+	ok(!exists $INSERTED->{'app'}, 'and marks no row as the person');
+	is($RUN_OPTS->{'person'}, '', 'the round is handed no person');
+	is($RUN_OPTS->{'person_relation'}, '', 'and no relation');
 }
 
 # ---------------------------------------------------------------- bounded by construction

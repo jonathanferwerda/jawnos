@@ -351,6 +351,15 @@ my $PEN_PERSON_BLOCK_CAP = 700;     # characters of block
 my $PEN_PERSON_RECALL_SCAN = 200;   # rows read on a person recall turn only
 my $PEN_PERSON_RECALL_LIMIT = 5;    # turns ranked into RECALLED
 my $PEN_PERSON_TOTAL_CAP = 1600;    # block plus recalled lines together
+# `app` is free on a Pen row (the mailbox's app column, never read by the Pen),
+# so the person's own turn is marked explicitly instead of being recognized by
+# the shape of its person uuid. The room transcript reads this marker first and
+# keeps the uuid-shape test only for rows written before the marker existed.
+my $PEN_PERSON_ROW_MARK = 'person';
+# `people_owner_ensure` fixes the house principal at this uuid; a scheduled room
+# reads that row without creating it (a tick must not mint an identity). An
+# anonymous room, or a house with no owner row, inherits nobody.
+my $PEN_OWNER_UUID = 'owner';
 
 my $_pen_memory_key = sub {
 	my ($conversation) = @_;
@@ -1363,6 +1372,13 @@ sub pen_char_memory_block {
 	return $block;
 }
 
+# The explicit marker on the person's own Pen row. A writer sets it with
+# `app = pen_person_marker()`; a cast row keeps its speaker key in `person` and
+# is never marked. The value names the row's owner, not the column's app.
+sub pen_person_marker {
+	return $PEN_PERSON_ROW_MARK;
+}
+
 # The person behind a turn. The session knows them; a paired device that has
 # been claimed knows them too. Only the uuid travels into pen_messages and the
 # prompt window; the name is used for the identity line and the person block,
@@ -1604,7 +1620,7 @@ sub pen_message {
 			grep { ref $_ eq 'HASH' } @{ (ref $data->{'pen_participants'} eq 'ARRAY') ? $data->{'pen_participants'} : [] };
 		my $rows = eval {
 			&subs::db_query(
-				'select uuid, body, manager_file, person, attachments, timestamp from pen_messages '
+				'select uuid, body, manager_file, person, app, attachments, timestamp from pen_messages '
 				. 'where contact = ? and conversation_uuid = ? '
 				. 'order by cast(timestamp as integer) desc, rowid desc limit 24',
 				'pen', $conversation_uuid,
@@ -1650,14 +1666,23 @@ sub pen_message {
 			}
 			next unless length $text && $text =~ /[A-Za-z0-9\[\]().!?,]/;
 			my $who = (defined $st->{'person'} && !ref $st->{'person'}) ? $st->{'person'} : '';
+			my $marked_person = (defined $st->{'app'} && !ref $st->{'app'} && $st->{'app'} eq $PEN_PERSON_ROW_MARK) ? 1 : 0;
 			my ($role, $content);
 			if (length $who && $who eq ($speaker->{'key'} || '')) {
 				($role, $content) = ('assistant', $text);
 			}
+			elsif ($marked_person) {
+				# The explicit marker the writer put on the person's own row.
+				# It wins over the uuid's shape, so the fixed 'owner' uuid and
+				# any other short person id read as You.
+				($role, $content) = ('user', 'You: ' . $text);
+				$latest_user = $text;
+			}
 			elsif (length $who && !$speaker_name{$who} && $who =~ /\A[A-Za-z0-9]{20,}\z/) {
-				# A person uuid (this session's, or someone else's newer row):
-				# the person's own line, the same voice as the older
-				# un-attributed "You:" rows. A cast key is never this shape.
+				# A row written before the marker existed: a person uuid (this
+				# session's, or someone else's newer row) is the person's own
+				# line, the same voice as the older un-attributed "You:" rows.
+				# A cast key is never this shape.
 				($role, $content) = ('user', 'You: ' . $text);
 				$latest_user = $text;
 			}
@@ -2474,6 +2499,32 @@ sub pen_room_run {
 	return { turns => scalar @replies, media_used => $media_used, stopped => $stopped };
 }
 
+# The person a room run speaks for when no live session carried one. A live
+# session's person always wins. With none, only a room that opted in to knowing
+# the principal inherits the house owner's person row; an anonymous room, a room
+# with no owner row, or an owner whom the relation does not call the principal
+# names nobody. The websocket path passes its own `pen_person_identity`, which is
+# the same live value, so this fallback is the scheduled room's only source.
+sub pen_room_person {
+	my ($conversation, $c) = @_;
+	if (ref $c && eval { $c->can('session') }) {
+		my ($uuid, $name, $relation) = &pen_person_identity($c);
+		return ($uuid, $name, $relation) if defined $uuid && length $uuid;
+	}
+	return ('', '', '') unless ref $conversation eq 'HASH';
+	return ('', '', '') unless (($conversation->{'pen_identity'} // '') eq 'principal');
+	my $row = eval {
+		&subs::db_select('people', undef, { uuid => $PEN_OWNER_UUID, status => 'active' })->hash;
+	};
+	return ('', '', '') unless ref $row eq 'HASH';
+	return ('', '', '') unless defined $row->{'uuid'} && !ref $row->{'uuid'} && length "$row->{'uuid'}";
+	my $name = (defined $row->{'name'} && !ref $row->{'name'}) ? "$row->{'name'}" : '';
+	$name =~ s/^\s+|\s+$//g;
+	my $relation = eval { &subs::the_jawn_relation_for({ person => $row }) } || '';
+	return ('', '', '') unless $relation eq 'principal';
+	return ("$row->{'uuid'}", $name, $relation);
+}
+
 # Kick one scheduled room: file the topic as the opening line and run a
 # round under the same caps and stamps as a written one. The tick owns the
 # due arithmetic; this owns the turn.
@@ -2492,22 +2543,28 @@ sub pen_room_kick {
 	my $text = length $topic ? 'Discuss: ' . $topic : 'Continue the room discussion.';
 	my $suds = eval { &subs::suds_grabber() };
 	return 0 unless defined $suds && length "$suds";
+	my ($owner_uuid, $owner_name, $owner_relation) = &pen_room_person($conv);
 	my $stamp = eval { &subs::rightNow() } || 0;
 	my $row_uuid = &subs::random_string_creator(25);
 	my $me_file = eval { &subs::manager_file_maker('') } || '';
 	my $body = eval { &subs::note_encrypter($suds, $text) };
 	return 0 unless defined $body && length $body;
+	my %opening = (
+		uuid => $row_uuid,
+		timestamp => $stamp,
+		server_time => $stamp,
+		body => $body,
+		manager_file => $me_file,
+		status => 'sent',
+		contact => 'pen',
+		conversation_uuid => $uuid,
+	);
+	if (length $owner_uuid) {
+		$opening{'person'} = $owner_uuid;
+		$opening{'app'} = $PEN_PERSON_ROW_MARK;
+	}
 	my $inserted = eval {
-		&subs::db_insert('pen_messages', {
-			uuid => $row_uuid,
-			timestamp => $stamp,
-			server_time => $stamp,
-			body => $body,
-			manager_file => $me_file,
-			status => 'sent',
-			contact => 'pen',
-			conversation_uuid => $uuid,
-		});
+		&subs::db_insert('pen_messages', \%opening);
 		1;
 	};
 	return 0 unless $inserted;
@@ -2528,6 +2585,9 @@ sub pen_room_kick {
 		rounds => $conv->{'pen_rounds'},
 		chair_key => $conv->{'pen_chair'},
 		media_cap => $conv->{'pen_media_max'},
+		person => $owner_uuid,
+		person_name => $owner_name,
+		person_relation => $owner_relation,
 	});
 	return ($result && $result->{'turns'}) ? $result->{'turns'} + 0 : 0;
 }

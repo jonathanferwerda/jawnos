@@ -252,6 +252,7 @@ sub action_45571 {
 						grep { exists $msg->{$_} }
 						qw(uuid timestamp server_time body manager_file status contact conversation_uuid attachments cc);
 					$pen_msg{'person'} = $pen_person_uuid if length $pen_person_uuid;
+					$pen_msg{'app'} = &subs::pen_person_marker() if length $pen_person_uuid;
 					&subs::db_insert('pen_messages', \%pen_msg);
 				}
 				else {

@@ -17,9 +17,12 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       (character id, optional model, optional system notes, media kinds),
       `pen_max_turns`, `pen_media_max`. A conversation with no participants is
       solo Pen, unchanged.
-- [x] Speaker attribution per `mailbox` row in the `person` column (empty on
-      Pen rows today); the binary user/assistant role mapping becomes
-      own/pinned-other/labelled-others.
+- [x] Speaker attribution per `pen_messages` row in the `person` column: a
+      cast row carries its speaker key, the person's own row carries their
+      person uuid plus the explicit `app = 'person'` marker, and the binary
+      user/assistant role mapping becomes own/pinned-other/labelled-others. A
+      row written before the marker still reads as the person by its uuid
+      shape, so an old room transcript does not change voice.
 - [x] `@Name` addressing (leading mentions, longest-name match so
       `@Mr. President` works), `@all`/`@everyone`, and a plain message in a
       room inviting every participant once. **Turn cap** (`pen_max_turns`,
@@ -106,13 +109,19 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       is kicked by the `pen rooms` job tick when due and not already
       running — the topic is filed as the opening line and a round runs
       under the same turn/media/stop caps, spinner and stamps as a written
-      one. The round loop itself (`pen_room_run`) is shared by the
-      websocket path and the tick.
+      one. A scheduled room has no session, so a principal room inherits the
+      house owner's person row for that round (identity line, persona,
+      mirror, person memory and the opening row's attribution); an anonymous
+      scheduled room inherits nobody and stays anonymous. The round loop
+      itself (`pen_room_run`) is shared by the websocket path and the tick.
 
 - [x] Person continuity, the same layer the Guide has. A Pen turn carries the
       person behind it — the session's person, else the person its paired
       device belongs to — and new `pen_messages` rows store `person`, so the
-      archive is attributable. Solo Pen with a known principal names them,
+      archive is attributable. The person's own row also carries the explicit
+      `app = 'person'` marker, so the room transcript reads it as You by the
+      marker rather than by the uuid's shape; a cast row keeps its speaker key
+      and is never marked. Solo Pen with a known principal names them,
       carries the house persona block and the delivery mirror, and adds a
       bounded “what you know about <name>” block from that person's own turns
       in other conversations; cross-conversation recall reads the synced
@@ -120,7 +129,10 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       per conversation (never one thread's question with another's answer),
       and skips the current thread. A room gets the name and the person layer
       only with `pen_identity=principal`; an anonymous room gets nothing new
-      and the cast's own cross-room note stays person-free. Bounds: 40 rows
+      and the cast's own cross-room note stays person-free. A scheduled room
+      has no session, so a principal room takes the house owner's person row
+      for its round (the live session's person always wins when there is one);
+      an anonymous scheduled room stays anonymous. Bounds: 40 rows
       for the always-on block, 200 for recall, six subjects and 700 characters
       for the block; no model call for memory, and no full-archive read on a
       neutral turn. Because `pen_messages` syncs, a phone and a laptop share
