@@ -1013,6 +1013,18 @@ body.dark_theme #taskbar { background-image: linear-gradient(rgba(255,255,255,.0
 .coding_chat.ui-draggable-dragging .coding_chat_header,
 #jawnos_agents.ui-draggable-dragging .jawnos_agents_header { cursor: var(--jawnos-cursor-grabbing, grabbing); }
 
+/* The Coding agent's Sandbox control is one press, not a menu: it wears the
+   accent fill while the conversation is sandbox and a plain face while Off.
+   The button's face is set inline (so it stands alone in either bar), and the
+   highlight has to paint over that face. */
+.coding_chat_access.on,
+.ide_agent_access.on {
+	background-color: var(--accent-soft, #e6effb) !important;
+	border-color: var(--accent-line, #2f6cc4) !important;
+	opacity: 1 !important;
+	font-weight: bold !important;
+}
+
 /* a press that opens a window beats while the server answers */
 .jawnos_loading { animation: jawnos_loading_pulse .7s ease-in-out infinite; }
 @keyframes jawnos_loading_pulse {

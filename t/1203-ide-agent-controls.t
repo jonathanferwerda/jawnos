@@ -210,7 +210,7 @@ like($panels, qr/coding_poll_errors/, 'with a bounded failure count');
 like($panels, qr/r\.error && !r\.state/, 'and a peer error is not read as a dead run');
 
 # ---- the help topic keeps up with the controls -----------------------------
-like($help, qr/'Model', 'Access', 'Think', 'Level', 'Trash'/, 'the IDE topic names the new controls');
+like($help, qr/'Model', 'Sandbox', 'Think', 'Level', 'Trash'/, 'the IDE topic names the new controls');
 like($help, qr/'Folder'/, 'and the working folder');
 like($help, qr/Trash beside \+ New/, 'the trash is described in the on-screen words');
 like($help, qr/'Select all', 'Archive', 'Restore', 'Delete', 'Clear'/, 'the IDE topics name the bulk bar controls');

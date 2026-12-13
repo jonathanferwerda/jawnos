@@ -82,13 +82,24 @@ function codingAsk(message, yes) {
 // always had; Off adds a terminal, and a command that could destroy something
 // waits for the person's yes. Turning it off is a deliberate press with one
 // question first.
+function codingChatAccessPaint(panel, mode) {
+	var on = (mode !== 'off');
+	var button = panel.find('.coding_chat_access');
+	if (!button.length) { return; }
+	button
+		.toggleClass('on', on)
+		.attr('aria-pressed', on ? 'true' : 'false')
+		.attr('hint', on
+			? 'Sandbox is on: this conversation has the repo tools only, no shell. Press to give it a shell (Off); a destructive command still waits for your yes.'
+			: 'Sandbox is off: this conversation has a shell. Press to turn Sandbox back on, the repo tools only.');
+}
+
 function codingChatAccessApply(panel, mode) {
 	panel = panel && panel.length ? panel : codingChatPanel(panel);
 	if (!panel || !panel.length) { return; }
 	var value = (mode === 'off') ? 'off' : 'sandbox';
 	panel.data('coding_access', value);
-	var pick = panel.find('.coding_chat_access');
-	if (pick.length) { pick.val(value); }
+	codingChatAccessPaint(panel, value);
 }
 
 function codingChatAccessSync(panel) {
@@ -435,16 +446,12 @@ $(document).on('click', '.coding_chat_close', function () {
 	else { panel.hide(); }
 });
 $(document).on('click', '.coding_chat_send', function () { codingChatSend($(this).closest('.coding_chat')); });
-$(document).on('change', '.coding_chat_access', function () {
-	var pick = $(this);
-	var panel = pick.closest('.coding_chat');
+$(document).on('click', '.coding_chat_access', function () {
+	var panel = $(this).closest('.coding_chat');
 	var now = panel.data('coding_access') || 'sandbox';
-	var want = pick.val() === 'off' ? 'off' : 'sandbox';
-	if (want === now) { return; }
-	if (want === 'off') {
+	if (now !== 'off') {
 		// Turning a shell on is the person's deliberate choice, so it is asked
-		// for once and the picker shows what is still in force until they say yes.
-		pick.val(now);
+		// for once and the button stays lit until they say yes.
 		codingAsk(
 			codingT('Off gives this conversation a shell on the machine it runs on. A command that could destroy something still waits for your yes. Turn access off?'),
 			function () { codingChatAccessSave(panel, 'off'); }

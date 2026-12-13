@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Coding.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Domain/Render.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Controller/manager_agent_host.pm perl/gb/03_engines_and_tools.pl perl/gb/coding_tools.jawncode perl/help.pl perl/help/topics_apps.pl templates/apps/ide_agent.html.ep templates/apps/coding_chat.html.ep public/js/manager/coding.js public/js/manager/ide_agent.js public/js/manager/coding/02_panels.js docs/AGENTS-agents.md docs/agentic-mode-roadmap.md docs/jawncode.md t/1259-jawncode-coding-tools-flip.t
+# tests-for: lib/JawnOS/Domain/Coding.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Domain/Render.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Controller/manager_agent_host.pm perl/gb/03_engines_and_tools.pl perl/gb/coding_tools.jawncode perl/help.pl perl/help/topics_apps.pl templates/apps/ide_agent.html.ep templates/apps/coding_chat.html.ep public/js/manager/coding.js public/js/manager/ide_agent.js public/js/manager/coding/02_panels.js public/css/manager.css docs/AGENTS-agents.md docs/agentic-mode-roadmap.md docs/jawncode.md t/1259-jawncode-coding-tools-flip.t
 # covers:    The Coding agent's per-conversation access mode. Sandbox is
 #            today's verbs and no shell; Off adds one terminal verb that runs
 #            on the machine the conversation runs on. The mode defaults to
@@ -7,8 +7,8 @@
 #            something is staged with its reason and waits for the person's
 #            yes; a benign one runs at once. A one-off peer host is refused
 #            with the host picker named (ssh is the fallback). The run record
-#            carries the mode and the command, and the bar has a Sandbox/Off
-#            selector that asks once before turning off.
+#            carries the mode and the command, and the bar has a Sandbox
+#            button that is lit while it is on and asks once before turning off.
 
 use strict;
 use warnings;
@@ -337,16 +337,37 @@ subtest 'the bar carries a Sandbox/Off selector per conversation' => sub {
 	my $host_ctrl = source('lib/JawnOS/Controller/manager_agent_host.pm');
 	my $help = source('perl/help/topics_apps.pl');
 
-	like($ide_tpl, qr/class="ide_agent_access"/, 'the IDE agent bar has an access picker');
-	like($ide_tpl, qr/<option value="sandbox">Sandbox<\/option>/, 'with Sandbox');
-	like($ide_tpl, qr/<option value="off">Off<\/option>/, 'and Off');
-	like($chat_tpl, qr/class="coding_chat_access\b/, 'the floating panel has one too');
+	like($ide_tpl, qr/<button type="button" class="ide_agent_access\b[^>]*aria-pressed="true"[^>]*>Sandbox<\/button>/,
+		'the IDE agent header has a Sandbox button, lit by default');
+	unlike($ide_tpl, qr/<select class="ide_agent_access"/, 'and no access selector');
+	like($ide_tpl, qr/<button type="button" class="coding_chat_stop ide_agent_stop\b/,
+		'stop is a real button');
+	like($ide_tpl, qr/<button type="button" class="coding_chat_forget ide_agent_forget\b/,
+		'forget is a real button');
+	like($chat_tpl, qr/<button type="button" class="coding_chat_access\b[^>]*aria-pressed="true"[^>]*>Sandbox<\/button>/,
+		'the floating panel carries the same lit Sandbox button');
+	unlike($chat_tpl, qr/<select class="coding_chat_access"/, 'with no access selector');
 
-	like($ide_js, qr/function ideAgentAccessChanged\b/, 'the IDE saves a change');
+	like($ide_js, qr/function ideAgentAccessToggle\b/, 'the IDE toggles access on a press');
+	like($ide_js, qr/toggleClass\('on', on\)/, 'lighting the button while sandbox');
+	like($ide_js, qr/\.attr\('aria-pressed', on \? 'true' : 'false'\)/,
+		'and tracking aria-pressed');
+	like($ide_js, qr/\$\(document\)\.on\('click', '#ide_agent \.ide_agent_access'/,
+		'bound to a click');
+	unlike($ide_js, qr/\.on\('change', '#ide_agent \.ide_agent_access'/,
+		'not a change handler');
 	like($ide_js, qr/ideAgentConfigSave\(\{ access: 'off' \}\)/, 'through the conversation config');
 	like($ide_js, qr/jawnosConfirm\(ask, yes\)/, 'asking once before turning it off');
 	like($ide_js, qr/access: panel\.data\('coding_access'\)/, 'and the task carries the mode');
-	like($coding_js, qr/function codingChatAccessSave\b/, 'the panel saves it too');
+	like($coding_js, qr/function codingChatAccessPaint\b/, 'the panel paints the button');
+	like($coding_js, qr/toggleClass\('on', on\)/, 'lighting it as well');
+	like($coding_js, qr/\.attr\('aria-pressed', on \? 'true' : 'false'\)/,
+		'and tracking aria-pressed');
+	like($coding_js, qr/\$\(document\)\.on\('click', '\.coding_chat_access'/,
+		'also on a click');
+	unlike($coding_js, qr/on\('change', '\.coding_chat_access'/,
+		'and not on a change');
+	like($coding_js, qr/function codingChatAccessSave\b/, 'the panel saves it');
 	like($coding_js, qr/function codingChatAccessSync\b/, 'and reads it back from the thread');
 	like($coding_js, qr{/manager/coding/config}, 'through the config route');
 	like($coding_js, qr/function codingAsk\b/, 'with one question before Off');
@@ -366,8 +387,9 @@ subtest 'the bar carries a Sandbox/Off selector per conversation' => sub {
 		'the host stores the choice where the run happens');
 	like($host_ctrl, qr/coding_pending_terminal/, 'and relays a staged command to the gateway');
 
-	like($help, qr/'Model', 'Access', 'Think'/, 'the help topic names the control');
-	like($help, qr/Access is the thread\\'s own reach/, 'and explains it in the on-screen words');
+	like($help, qr/'Model', 'Sandbox', 'Think'/, 'the help topic names the control');
+	like($help, qr/Sandbox in the chat\\'s header is the thread\\'s own reach/,
+		'and explains it in the on-screen words');
 };
 
 # --- only the offered tools are named, and a repeat refusal stops the run ----
