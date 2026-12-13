@@ -673,6 +673,16 @@ sub search_app_matches($search, $device = undef) {
 	my $like = '%' . $search . '%';
 	my $plain = sub { my $s = lc($_[0] // ''); $s =~ s/_/ /g; return $s };
 	my $needle = $plain->($search);
+	# Music plays are filed under the track's own name with account gallery
+	# (historical rows may carry only source music); those pseudo-apps belong
+	# to the Media tab, never the Apps tab. A built-in the house knows by
+	# name keeps its place, the dock's rule in action_26091.
+	my %gallery_only;
+	my $gallery_rows = eval { &subs::db_query("select distinct app from appointments where (account = ? or source = ?) and app is not null and app != ''", 'gallery', 'music')->hashes } || [];
+	foreach my $row ( @{$gallery_rows} ) {
+		my $gapp = $row->{'app'};
+		$gallery_only{$gapp} = 1 if defined $gapp && length $gapp && !$gb::known_appts->{$gapp};
+	}
 	my %aka_only;
 	my %seen;
 	my @apps;
@@ -680,6 +690,7 @@ sub search_app_matches($search, $device = undef) {
 		my ($app) = @_;
 		return unless defined $app && length $app;
 		return if $app =~ /^__/;
+		return if $gallery_only{$app};
 		return if $seen{$app}++;
 		# A hidden app stays out until this screen's own reveal says otherwise;
 		# the private Unlock mints exactly that grant, so the app comes back
@@ -719,6 +730,99 @@ sub search_app_matches($search, $device = undef) {
 			name => &subs::format_name($app),
 			icon => &search_index_icon({ app => $app })
 		};
+	}
+	return \@out;
+}
+
+# The Media tab. A play is an appointment the music player wrote under the
+# track's own name (account gallery, or the older source music rows), so the
+# stats are read from those rows grouped by the file's digest when the row
+# carries one: the same song moved to a new path is one group, and the path
+# it wears is the newest play's. Plays are the count, last the newest play,
+# frac the average listen-through where a position was kept, month the
+# busiest month and tod_min the average minute of the day, both read in the
+# house zone. A hidden (private) track stays out until this screen's reveal.
+sub search_media_matches($search, $device = undef) {
+	$search = &subs::unformat_name($search || '');
+	return [] unless length $search;
+	my $like = '%' . $search . '%';
+	# The group's identity: the digest a play carries, then a media key, then
+	# the file (or the track's name when there is no file). json_valid keeps a
+	# row whose data is not JSON a row, grouped by its file, instead of an
+	# error that empties the whole answer.
+	my $key = q{coalesce(case when json_valid(data) then json_extract(data,'$.digest') end, case when json_valid(data) then json_extract(data,'$.media_key') end, nullif(file,''), app)};
+	my $frac = q{case when json_valid(data) and json_type(data,'$.pos_s') in ('integer','real') and json_type(data,'$.dur_s') in ('integer','real') and json_extract(data,'$.dur_s') > 0 then min(1.0, max(0.0, json_extract(data,'$.pos_s') * 1.0 / json_extract(data,'$.dur_s'))) end};
+	my $pred = q{(account = ? or source = ?) and (app like ? or file like ? or notes like ?)};
+	my @pred_params = ('gallery', 'music', $like, $like, $like);
+	# SQLite's localtime buckets follow the process zone, so adopt the house
+	# zone for the reads below and put the old one back afterwards.
+	my $zone = eval { &subs::clock_zone_house() };
+	$zone = 'America/New_York' unless defined $zone && length $zone;
+	my $restore = eval { &subs::clock_zone_adopt($zone) };
+	my @out;
+	{
+		# Bare app/file come from the row that carries the one max() - the
+		# newest play - which is the group may be read under (checked in
+		# t/1407 against a moved file). The wider limit leaves room for
+		# hidden groups the rule below drops before the cap of 40.
+		my $sql = "select app, file, $key as gk, count(*) as plays, max(cast(timestamp as integer)) as last, avg($frac) as frac, avg(case when cast(timestamp as integer) > 0 then cast(strftime('%H', cast(timestamp as integer) / 1000, 'unixepoch', 'localtime') as integer) * 60 + cast(strftime('%M', cast(timestamp as integer) / 1000, 'unixepoch', 'localtime') as integer) end) as tod from appointments where $pred group by gk order by plays desc, last desc limit 120";
+		my $res = eval { &subs::db_query($sql, @pred_params) };
+		my @rows;
+		if ($res) {
+			my $h = eval { $res->hashes };
+			@rows = @{$h} if defined $h;
+		}
+		my @groups;
+		foreach my $row ( @rows ) {
+			my $app = $row->{'app'};
+			next unless defined $app && length $app;
+			next if &help_app_hidden($app)
+				&& !(defined $device && length $device && &help_app_visible($app, $device));
+			push @groups, $row;
+			last if scalar @groups >= 40;
+		}
+		if (@groups) {
+			# the busiest month per group, read over the capped groups only
+			my %month_of;
+			my $ph = join ',', ('?') x scalar @groups;
+			my $msql = "select gk, cast(strftime('%m', cast(timestamp as integer) / 1000, 'unixepoch', 'localtime') as integer) as m, count(*) as n from (select $key as gk, timestamp from appointments where $pred) where gk in ($ph) and cast(timestamp as integer) > 0 group by gk, m";
+			my $mres = eval { &subs::db_query($msql, @pred_params, map { $_->{'gk'} } @groups) };
+			my @mrows;
+			if ($mres) {
+				my $mh = eval { $mres->hashes };
+				@mrows = @{$mh} if defined $mh;
+			}
+			if (@mrows) {
+				my %best;
+				foreach my $mr ( @mrows ) {
+					my $gk = $mr->{'gk'};
+					my $m = $mr->{'m'};
+					next unless defined $gk && defined $m && $m >= 1 && $m <= 12;
+					my $cur = $best{$gk};
+					if (!$cur || $mr->{'n'} > $cur->{'n'} || ($mr->{'n'} == $cur->{'n'} && $m < $cur->{'m'})) {
+						$best{$gk} = { m => 0 + $m, n => $mr->{'n'} };
+					}
+				}
+				%month_of = map { $_ => $best{$_}{'m'} } keys %best;
+			}
+			my $icon = &search_index_icon({ app => 'music' });
+			foreach my $row ( @groups ) {
+				push @out, {
+					name => &subs::format_name($row->{'app'}),
+					app => $row->{'app'},
+					file => ($row->{'file'} // ''),
+					plays => 0 + ($row->{'plays'} // 0),
+					last => 0 + ($row->{'last'} // 0),
+					frac => defined $row->{'frac'} ? 0 + $row->{'frac'} : undef,
+					month => exists $month_of{$row->{'gk'}} ? $month_of{$row->{'gk'}} : undef,
+					tod_min => defined $row->{'tod'} ? int($row->{'tod'} + 0.5) : undef,
+					icon => $icon,
+				};
+			}
+		}
+	}
+	if (ref $restore eq 'CODE') {
+		eval { $restore->() };
 	}
 	return \@out;
 }

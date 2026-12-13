@@ -144,6 +144,7 @@
 	<div id="search_app_tabs">
 		<button type="button" class="search_app_tab" data-tab="all"><%= &subs::lang('search.all') %></button>
 		<button type="button" class="search_app_tab" data-tab="apps"><%= &subs::lang('search.apps') %></button>
+		<button type="button" class="search_app_tab" data-tab="media"><%= &subs::lang('search.media') %></button>
 		<button type="button" class="search_app_tab" data-tab="web"><%= &subs::lang('search.web') %></button>
 		<button type="button" class="search_app_tab" data-tab="ai"><%= &subs::lang('search.ai') %></button>
 		<button type="button" id="search_app_gear" class="search_app_gear" hint="<%= &subs::ui('Search engines') %>">&#9881;</button>

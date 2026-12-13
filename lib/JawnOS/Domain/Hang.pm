@@ -1193,12 +1193,25 @@ sub clothesline_anticipatory_save {
 # The apps the dialog may put in a day: every app the appointment log knows,
 # under its printed name, minus the ones the rail already keeps off the desk.
 sub clothesline_anticipatory_apps {
+	# Music plays are filed under the track's own name (account gallery, or
+	# the older source music rows); a track is a play, not a pill the line
+	# may offer. A built-in the house knows by name keeps its place.
+	my %gallery_only;
+	my $known_appts;
+	{ no warnings 'once'; $known_appts = $gb::known_appts; }
+	$known_appts = {} unless ref $known_appts eq 'HASH';
+	my $gallery_rows = eval { &db_query("select distinct app from appointments where (account = 'gallery' or source = 'music') and app is not null and app != ''")->hashes } || [];
+	foreach my $r ( @{$gallery_rows} ) {
+		my $app = $r->{'app'};
+		$gallery_only{$app} = 1 if defined $app && length $app && !$known_appts->{$app};
+	}
 	my $rows = eval { &db_query("select distinct app from appointments where app is not null and app != '' order by app")->hashes } || [];
 	my %seen;
 	my @apps;
 	foreach my $r ( @{$rows} ) {
 		my $app = $r->{'app'};
 		next unless defined $app && length $app;
+		next if $gallery_only{$app};
 		next if $seen{$app}++;
 		next if eval { &clothesline_app_off_line($app) };
 		push @apps, { app => $app, name => &format_name($app) };
@@ -1208,6 +1221,7 @@ sub clothesline_anticipatory_apps {
 	foreach my $r ( @{$clothes} ) {
 		my $app = &unformat_name($r->{'app'});
 		next unless length $app && !$seen{$app}++;
+		next if $gallery_only{$app};
 		next if eval { &clothesline_app_off_line($app) };
 		push @apps, { app => $app, name => &format_name($app) };
 	}

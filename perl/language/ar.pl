@@ -243,6 +243,7 @@ $catalog{'ar'} = {
 		'common.save' => 'حفظ',
 		'common.search' => 'بحث',
 		'search.apps' => 'التطبيقات',
+		'search.media' => 'وسائط',
 		'search.all' => 'الكل',
 		'search.engines' => 'محركات البحث',
 		'search.find_engine' => 'العثور على محرك',

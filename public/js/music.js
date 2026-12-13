@@ -7972,6 +7972,13 @@ function mediaMaker(data) {
 						var clock = musicWindowIsActive(win_id) ? (musicVideoClockEl() || tree.sound) : tree.sound;
 						var cursor = clock.currentTime;
 						var file_cursor = cursor - (musicWindowIsActive(win_id) ? musicVideoProgramStart() : 0);
+						if (tree && tree._play_session && isFinite(file_cursor)) {
+							var session_entry = ((typeof musicCurrentEntry == 'function') ? musicCurrentEntry() : null) || (tree.songs && tree.songs[0]) || {};
+							var session_file = session_entry.file || session_entry.filename || '';
+							if (tree._play_session.file && tree._play_session.file == session_file) {
+								tree._play_session.pos = Math.max(tree._play_session.pos || 0, file_cursor);
+							}
+						}
 						var now_ms = Date.now();
 						var last_cursor = clock.sync_cursor;
 						var last_wall = clock.sync_wall;
@@ -8093,7 +8100,7 @@ function mediaMaker(data) {
 						else {
 							tree.sound.pause();
 							musicPick('.playing').removeClass('playing');
-							if (active) { musicAppointmentWriter('stop','no'); }
+							if (active) { musicPlaySessionStop(); }
 							musicKeepalive(musicWindowAnyPlaying());
 							musicGaplessDispose();
 							return;
@@ -8317,7 +8324,26 @@ function musicTitleMaker(object) {
 		};
 	}
 	else {
-		return (artist || '') + ' - ' + (album || '') + ' - ' + (song || '');
+		// Cleaned join of artist - album - song: omit empty parts, drop
+		// the album when the song is an episode code (it already carries
+		// the season), and drop a part that repeats the previous kept
+		// part (a movie folder named for its title).
+		var dropAlbum = /^S\d{1,3}[EXM]\d{1,3}$/i.test(song || '');
+		var parts = [artist, album, song];
+		var kept = [];
+		for (var pi = 0; pi < parts.length; pi++) {
+			var part = parts[pi];
+			if (part == undefined || part == '') { continue; }
+			if (pi == 1 && dropAlbum) { continue; }
+			if (kept.length && String(part).toLowerCase() === String(kept[kept.length - 1]).toLowerCase()) { continue; }
+			kept.push(part);
+		}
+		var cleaned = kept.join(' - ');
+		if (cleaned == '') {
+			var base = String(entry.file || '').split(/[\\/]/).pop() || '';
+			cleaned = base.replace(/\.[^.]*$/, '');
+		}
+		return cleaned;
 	}
 }
 
@@ -10353,20 +10379,37 @@ $(document).on('click', '.music_cancel_subtitles', function (e) {
 });
 
 
+function musicPlaySessionStop() {
+	if (!tree || !tree._play_session) { return; }
+	var session = tree._play_session;
+	// Clear before the post so a second caller (nextTrack then playing_now,
+	// onended then a gapless hand-over) cannot stop the same session twice.
+	tree._play_session = null;
+	$.ajax({
+		url: '/manager/reset',
+		type: 'POST',
+		data: {
+			app: session.name,
+			type: 'stop',
+			account: 'gallery',
+			source: 'music',
+			file: session.file,
+			uuid: session.uuid || '',
+			pos_s: session.pos,
+			dur_s: session.dur,
+			media_key: session.media_key || '',
+			timestamp: Date.now()
+		}
+	});
+}
+
 function musicAppointmentWriter(type,mute) {
 	// the appointment names the queue's track, mounted or not
 	var entry = musicCurrentEntry() || {};
 	var duration = tree.sound.duration;
-	var album = entry.display_album || entry.album || '';
-	var artist = entry.display_artist || entry.artist || '';
 	var song = entry.display_track || entry.song || '';
-	// the appointment reads album - artist - track, and a part that is not there
-	// is left out rather than written as 'undefined'
-	var words = [];
-	if (album != undefined && album != '') { words.push(album); }
-	if (artist != undefined && artist != '') { words.push(artist); }
-	if (song != undefined && song != '') { words.push(song); }
-	words = words.join(' - ');
+	// the appointment's words are the same cleaned name the title carries
+	var words = musicTitleMaker();
 	var filename = entry.file || entry.filename || '';
 	var timestamp = Date.now();
 	var musicData = { 
@@ -10377,6 +10420,7 @@ function musicAppointmentWriter(type,mute) {
 		source: 'music',
 		unit: tree.sound.duration + 's',
 		file: filename,
+		media_key: entry.file_uuid || '',
 		notes: musicTitleMaker(),
 		mute: mute,
 		words: words,
@@ -10389,11 +10433,27 @@ function musicAppointmentWriter(type,mute) {
 
 	};
 	if (song != undefined && type != 'data_entry') {
+		// The session exists from the press, not from the reply: a skip
+		// before the start lands must still stop this play, and the tick
+		// may already have moved pos. The reply only fills in the uuid.
+		if (type == 'start') {
+			tree._play_session = {
+				uuid: null,
+				file: filename,
+				name: musicData.app,
+				dur: duration,
+				pos: 0,
+				media_key: entry.file_uuid || ''
+			};
+		}
 		$.ajax({
 			url: '/manager/reset',
 			type: 'POST',
 			data: musicData,
 			success:function(response) {
+				if (type == 'start' && tree._play_session && tree._play_session.file == filename && response && response.uuid) {
+					tree._play_session.uuid = response.uuid;
+				}
 				continent_record(musicTitleMaker(),timestamp);
 			}
 		});
@@ -10535,6 +10595,7 @@ $(document).on('click', '#prev', function() {
 });
 
 function prevTrack() {
+	musicPlaySessionStop();
 	// a manual Previous leaves any crossfade-0 buffer chain to the ordinary load
 	if (typeof musicZero != 'undefined') { musicZeroStop(); }
 	musicGaplessRetireStop();
@@ -10545,6 +10606,7 @@ function prevTrack() {
 }
 
 function nextTrack() {
+	musicPlaySessionStop();
 	// The zero splice calls nextTrack itself to hand the queue over; only a
 	// person's Next stops the buffer first. `musicZero.promoting` tells it apart.
 	if (typeof musicZero != 'undefined' && !musicZero.promoting) { musicZeroStop(); }
@@ -10610,6 +10672,7 @@ function thisTrack(item) {
 	else if (typeof item == 'string') { key = item; }
 	else if (item && typeof item == 'object') { key = musicSongKey(item); }
 	if (!key) { return; }
+	if (key != tree.current_track) { musicPlaySessionStop(); }
 	treeMaker();
 	for (var n = 0; n < tree.all_songs.length; n++) {
 		if (tree.all_songs[n] && (musicSongKey(tree.all_songs[n]) === key
@@ -11395,7 +11458,7 @@ function searchMusic(data) {
 
 function playing_now(movement) {
 	if (movement != 'update') {
-		musicAppointmentWriter('stop');
+		musicPlaySessionStop();
 	}
 	// Marked by key, never by #track_<number>: after a search re-render the numbers
 	// have moved on, so a number marked whichever track now sat there - or nothing

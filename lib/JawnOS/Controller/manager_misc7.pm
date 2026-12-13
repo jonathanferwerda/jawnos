@@ -574,10 +574,14 @@ sub action_26091 {
 		next unless defined $r->{'app'} && length $r->{'app'};
 		$settings_by_app{$r->{'app'}}->{$r->{'setting'}}->{$r->{'device'} || ''} = { value => $r->{'value'}, server_time => $r->{'server_time'} };
 	}
-	# the music player writes the tracks it plays with account gallery, and the
-	# dock's search is not the place for those to surface as apps
+	# the music player writes the tracks it plays with account gallery (the
+	# older rows carry only source music), and the dock's search is not the
+	# place for those to surface as apps. A table with no source column yet
+	# reads the gallery rows alone, as before.
 	my $gallery = {};
-	foreach my $g ( @{ &subs::db_query('select distinct app from appointments where account = ? and app is not null', 'gallery')->hashes } ) {
+	my $gallery_rows = eval { &subs::db_query('select distinct app from appointments where (account = ? or source = ?) and app is not null', 'gallery', 'music')->hashes };
+	$gallery_rows = eval { &subs::db_query('select distinct app from appointments where account = ? and app is not null', 'gallery')->hashes } unless ref $gallery_rows eq 'ARRAY';
+	foreach my $g ( @{ $gallery_rows || [] } ) {
 		$gallery->{$g->{'app'}} = 1;
 	}
 	my (@apps, %indexed);
@@ -660,7 +664,9 @@ sub action_26142 {
 		# the music player writes the tracks it plays with account gallery, and the
 		# dock's search is not the place for those to surface as apps. Visibility is
 		# read through the same rule as everywhere else, not as one exact value.
-		my $rows = &subs::db_query('select DISTINCT(app) from settings where device = ? and setting=? and app like ? and app not in (select distinct app from appointments where account = ? and app is not null) LIMIT 40', $device, 'visible', $search, 'gallery')->hashes;
+		my $rows = eval { &subs::db_query('select DISTINCT(app) from settings where device = ? and setting=? and app like ? and app not in (select distinct app from appointments where (account = ? or source = ?) and app is not null) LIMIT 40', $device, 'visible', $search, 'gallery', 'music')->hashes };
+		$rows = eval { &subs::db_query('select DISTINCT(app) from settings where device = ? and setting=? and app like ? and app not in (select distinct app from appointments where account = ? and app is not null) LIMIT 40', $device, 'visible', $search, 'gallery')->hashes } unless ref $rows eq 'ARRAY';
+		$rows = [] unless ref $rows eq 'ARRAY';
 		my @apps;
 		foreach my $row ( @{$rows} ) {
 			next if &help_app_hidden($row->{'app'})
@@ -726,6 +732,13 @@ sub action_26236 {
 	my $c = shift;
 	my $apps = &search_app_matches($c->param('search'), &media_unlock_device($c));
 	$c->render(json => { apps => $apps });
+}
+
+# GET /manager/search/media
+sub action_26362 {
+	my $c = shift;
+	my $media = &search_media_matches($c->param('search'), &media_unlock_device($c));
+	$c->render(json => { media => $media });
 }
 
 # GET /manager/search/engines

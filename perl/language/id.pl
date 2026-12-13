@@ -243,6 +243,7 @@ $catalog{'id'} = {
 		'common.save' => 'Simpan',
 		'common.search' => 'Cari',
 		'search.apps' => 'Aplikasi',
+		'search.media' => 'Media',
 		'search.all' => 'Semua',
 		'search.engines' => 'Mesin pencari',
 		'search.find_engine' => 'Cari mesin',

@@ -169,6 +169,7 @@ sub manager_reset($c) {
 	my $capture_machine = $c->param('remote_signatorial') || '';
 	my $capture_here = ($capture_machine eq '' || $capture_machine eq &subs::signatorial_designer()) ? 1 : 0;
 	my $source = $c->param('source');
+	my $account = $c->param('account');
 	# What this request writes is the person's own step: a press on the rail or on
 	# a window's button. db_insert stamps each row with this, so the clothesline
 	# can tell the person's steps from a task's checkbox or a default option.
@@ -317,6 +318,19 @@ sub manager_reset($c) {
 			}
 			$jdata = encode_json $dat;
 		}
+		# A music play is filed by content, not by the path it sat at when it
+		# played: the digest of the local file (when the server holds it) is
+		# the durable identity across moves, and media_key - the file_uuid
+		# the client sent - is the fallback for a file the server cannot
+		# digest. A record's own jdata above is left untouched.
+		if (($source // '') eq 'music' && !defined $jdata) {
+			my %music_data;
+			my $digest = ($file && -e $file) ? eval { &subs::music_media_digest($file) } : undef;
+			$music_data{'digest'} = $digest if defined $digest && length $digest;
+			my $media_key = $c->param('media_key');
+			$music_data{'media_key'} = $media_key if defined $media_key && length $media_key;
+			$jdata = encode_json(\%music_data) if keys %music_data;
+		}
 
 		# The parent this hand-made session belongs to: a catalogue name is not
 		# unique (programming is an option of laydown, office and garage_office),
@@ -355,6 +369,7 @@ sub manager_reset($c) {
 			'pos' => $pos,
 			warranty => $warranty + (abs $duration),
 			source => $source,
+			account => $account,
 			uuid => $uuid,
 			seen => $seen,
 			source_uuid => $source_uuid,
@@ -536,6 +551,28 @@ sub manager_reset($c) {
 			else {
 				$type = $o->{'type'};
 			}
+			# A music stop names how far the play got. Merge those readings
+			# into the row's data JSON (keeping the digest, recorder and
+			# anything already there); a row whose data does not decode
+			# keeps its original text rather than losing it.
+			# A stop that names no account keeps the row's own: writing the
+			# absent parameter would NULL the gallery a music start filed.
+			my $account_write = (defined $account && length $account) ? $account : $o->{'account'};
+			my $stop_data = $o->{'data'};
+			my $pos_s = $c->param('pos_s');
+			my $dur_s = $c->param('dur_s');
+			my $stop_media_key = $c->param('media_key');
+			if ((defined $pos_s && $pos_s =~ /\A-?\d+(?:\.\d+)?\z/)
+				|| (defined $dur_s && $dur_s =~ /\A-?\d+(?:\.\d+)?\z/)
+				|| (defined $stop_media_key && length $stop_media_key)) {
+				my $existing_data = eval { (defined $o->{'data'} && length $o->{'data'}) ? decode_json($o->{'data'}) : {} };
+				if (!$@ && ref $existing_data eq 'HASH') {
+					$existing_data->{'pos_s'} = $pos_s + 0 if defined $pos_s && $pos_s =~ /\A-?\d+(?:\.\d+)?\z/;
+					$existing_data->{'dur_s'} = $dur_s + 0 if defined $dur_s && $dur_s =~ /\A-?\d+(?:\.\d+)?\z/;
+					$existing_data->{'media_key'} = $stop_media_key if defined $stop_media_key && length $stop_media_key;
+					$stop_data = eval { encode_json($existing_data) } || $o->{'data'};
+				}
+			}
 			if ($seen eq 'yes') {
 
 				&subs::db_update('appointments', {
@@ -549,6 +586,8 @@ sub manager_reset($c) {
 					'pos' => $pos,
 					warranty => $warranty,
 					source => $source,
+					account => $account_write,
+					data => $stop_data,
 					stop_seen => $timestamp <= &subs::rightNow() + 1000 ? 'yes' : undef,
 					stop_timestamp => $timestamp,
 				}, {
@@ -567,6 +606,8 @@ sub manager_reset($c) {
 					'pos' => $pos,
 					warranty => $warranty,
 					source => $source,
+					account => $account_write,
+					data => $stop_data,
 					stop_seen => $timestamp <= &subs::rightNow() + 1000 ? 'yes' : undef,
 					stop_timestamp => $timestamp >= &subs::rightNow() + 1000 ? $timestamp : undef,
 				}, {

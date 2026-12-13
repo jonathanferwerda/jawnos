@@ -23,8 +23,8 @@ my $tpl  = read_file("$root/templates/apps/search.html.ep");
 like($tpl, qr/data-tab="all"/, 'the template has an All tab');
 like($tpl, qr/data-tab="all"[\s\S]*?data-tab="apps"/, 'it sits before the Apps tab');
 like($tpl, qr/&subs::lang\('search\.all'\)/, 'labelled from the search.all key');
-like($js, qr/tab === 'all'[\s\S]*?tab : 'all'/, 'storedTab accepts all and defaults to it');
-like($js, qr/tab === 'all' \|\| tab === 'apps' \|\| tab === 'web' \|\| tab === 'ai'/, 'the open function accepts all');
+like($js, qr/tab === 'all' \|\| tab === 'apps' \|\| tab === 'media'[\s\S]*?tab : 'all'/, 'storedTab accepts all and media and defaults to all');
+like($js, qr/tab === 'all' \|\| tab === 'apps' \|\| tab === 'media' \|\| tab === 'web' \|\| tab === 'ai'/, 'the open function accepts all, media included');
 
 # --- run takes a full flag --------------------------------------------------
 # A debounced keystroke is a cheap run; a tab, Enter, a chip or the All tab's

@@ -125,8 +125,8 @@ like($js, qr/tree\.sound\.addEventListener\('seeked', in_window\(function\(\) \{
 like($js, qr/if \(method != 'benign' && typeof musicZero != 'undefined'\) \{ musicZeroStop\(\); \}/,
 	'a new load stops the crossfade-0 buffer, while a benign re-render leaves it');
 
-like($js, qr/function prevTrack\(\) \{\s*\/\/ a manual Previous[\s\S]*?musicZeroStop\(\);/,
-	'Previous stops the crossfade-0 buffer');
+like($js, qr/function prevTrack\(\) \{\s*musicPlaySessionStop\(\);\s*\/\/ a manual Previous[\s\S]*?musicZeroStop\(\);/,
+	'Previous stops the play session, then the crossfade-0 buffer');
 
 like($js, qr/if \(typeof musicZero != 'undefined'\) \{ musicZeroStop\(\); \}\s*if \(typeof musicBufferCross != 'undefined' && musicBufferCross\) \{\s*musicBufferCrossStop\(\);/,
 	'closing the audio graph stops the crossfade-0 buffer');

@@ -243,6 +243,7 @@ $catalog{'bn'} = {
 		'common.save' => 'সংরক্ষণ করুন',
 		'common.search' => 'খুঁজুন',
 		'search.apps' => 'অ্যাপস',
+		'search.media' => 'মিডিয়া',
 		'search.all' => 'সব',
 		'search.engines' => 'সার্চ ইঞ্জিন',
 		'search.find_engine' => 'ইঞ্জিন খুঁজুন',

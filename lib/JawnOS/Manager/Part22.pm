@@ -555,10 +555,20 @@ sub internet_app_catalog {
 	# launcher icon. Visibility is loaded in one pass because this is the whole
 	# house's record list, not a handful of built-ins.
 	if ($any_appt) {
+		# Music plays are filed under the track's own name (account gallery,
+		# or the older source music rows); a track is not an app a site may
+		# belong to. A built-in the house knows by name keeps its place.
+		my %gallery_only;
+		my $gallery_rows = eval { &subs::db_query("select distinct app from appointments where (account = 'gallery' or source = 'music') and app is not null and app != ''")->hashes } || [];
+		foreach my $gr ( @{$gallery_rows} ) {
+			my $gapp = $gr->{'app'};
+			$gallery_only{$gapp} = 1 if defined $gapp && length $gapp && !$gb::known_appts->{$gapp};
+		}
 		my $appt_rows = eval { &subs::db_query("select distinct app from appointments where app is not null and app != ''")->hashes } || [];
 		my @names = sort grep { defined $_ && length $_ && $_ !~ /^__/ } map { $_->{'app'} } @{$appt_rows};
 		&subs::app_visibility_preload(\@names) if $visible_only;
 		foreach my $app ( @names ) {
+			next if $gallery_only{$app};
 			next if $seen{$app}++;
 			next if $visible_only && &subs::app_hidden_now($app);
 			push @apps, { app => $app, title => &subs::format_name($app) };

@@ -243,6 +243,7 @@ $catalog{'pa'} = {
 		'common.save' => 'ਸੰਭਾਲੋ',
 		'common.search' => 'ਖੋਜੋ',
 		'search.apps' => 'ਐਪਾਂ',
+		'search.media' => 'ਮੀਡੀਆ',
 		'search.all' => 'ਸਾਰੇ',
 		'search.engines' => 'ਖੋਜ ਇੰਜਣ',
 		'search.find_engine' => 'ਇੰਜਣ ਲੱਭੋ',

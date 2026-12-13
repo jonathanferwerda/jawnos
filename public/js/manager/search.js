@@ -1,8 +1,9 @@
-// Search is one window with four contexts: All (the house's apps and records,
-// with the web loaded on request), Apps (the house's appointments and apps), Web
+// Search is one window with five contexts: All (the house's apps and records,
+// with the web loaded on request), Apps (the house's appointments and apps),
+// Media (what you have watched and played, with its plays and last time), Web
 // (the engines that are switched on), and AI (a conversation with the model
 // chosen in its own row). Only the active tab is asked, and the tab is
-// remembered, so a search never mixes the four. A web result opens the JawnOS
+// remembered, so a search never mixes them. A web result opens the JawnOS
 // Browser - the Search window itself stays where it is. The gear on the tabs row
 // opens the engine settings (searchable, enabled engines first) and a Browser
 // button can add a site. Typing offers recommendations (history, the Guide's
@@ -29,7 +30,7 @@
 	function storedTab() {
 		var tab = '';
 		try { tab = localStorage.getItem(TAB_KEY) || ''; } catch (e) { tab = ''; }
-		return (tab === 'all' || tab === 'apps' || tab === 'web' || tab === 'ai') ? tab : 'all';
+		return (tab === 'all' || tab === 'apps' || tab === 'media' || tab === 'web' || tab === 'ai') ? tab : 'all';
 	}
 
 	function saveTab(tab) {
@@ -100,7 +101,7 @@
 	// never a half-typed one, so the list is worth clicking. Each mode keeps ten,
 	// in the overall newest-first order.
 	function recentSave(q, tab) {
-		if (tab !== 'all' && tab !== 'apps' && tab !== 'web') { return; }
+		if (tab !== 'all' && tab !== 'apps' && tab !== 'media' && tab !== 'web') { return; }
 		var mark = state.privateUnlocked ? 1 : 0;
 		var out = [{ q: q, tab: tab, private: mark }];
 		$.each(recentLoad(), function (i, entry) {
@@ -158,7 +159,7 @@
 	function markTabs() {
 		$('#search_app .search_app_tab').removeClass('selected')
 			.filter('[data-tab="' + state.tab + '"]').addClass('selected');
-		$('#search_app').toggleClass('ai_mode', state.tab === 'ai').toggleClass('web_mode', state.tab === 'web');
+		$('#search_app').toggleClass('ai_mode', state.tab === 'ai').toggleClass('web_mode', state.tab === 'web').toggleClass('media_mode', state.tab === 'media');
 		webPaint();
 		layout();
 	}
@@ -238,6 +239,76 @@
 		row.append($('<div class="search_app_text"></div>')
 			.append($('<div class="search_app_title"></div>').text(entry.name || entry.app)));
 		return row;
+	}
+
+	// A media result is a file you played or watched, not an app to open: its
+	// own row and click (below) play it through Music instead of
+	// jawnosSearchOpen, which would open a pseudo-app window for the file.
+	var MEDIA_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June',
+		'July', 'August', 'September', 'October', 'November', 'December'];
+
+	function mediaTodBucket(todMin) {
+		if (todMin == null) { return ''; }
+		var m = Number(todMin);
+		if (!isFinite(m)) { return ''; }
+		if (m < 300) { return T('at night'); }
+		if (m < 720) { return T('in the morning'); }
+		if (m < 1020) { return T('in the afternoon'); }
+		if (m < 1320) { return T('in the evening'); }
+		return T('at night');
+	}
+
+	function mediaSnippet(entry) {
+		var parts = [];
+		var plays = (entry.plays == null) ? 0 : entry.plays;
+		parts.push(plays + ' ' + T('plays'));
+		if (entry.frac != null) {
+			parts.push(Math.round(Number(entry.frac) * 100) + '% ' + T('watched'));
+		}
+		if (entry.last != null) {
+			var when = new Date(Number(entry.last));
+			if (!isNaN(when.getTime())) {
+				parts.push(T('last') + ' ' + when.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }));
+			}
+		}
+		if (entry.month != null) {
+			var month = Number(entry.month);
+			if (month >= 1 && month <= 12) {
+				parts.push(T('mostly') + ' ' + T(MEDIA_MONTHS[month - 1]));
+			}
+		}
+		var tod = mediaTodBucket(entry.tod_min);
+		if (tod) { parts.push(tod); }
+		return parts.join(' · ');
+	}
+
+	function mediaRow(entry) {
+		entry = entry || {};
+		var file = (entry.file == null) ? '' : String(entry.file);
+		var row = $('<div class="search_app_row search_app_media"></div>')
+			.attr('file', file).attr('app', entry.app || '');
+		var src = entry.icon || '';
+		// A video's picture is its own thumb, as Gallery draws it
+		// (manager_gallery.pm: file_open with thumb=ya and the file's stamp).
+		if (file && /\.(mp4|mkv|webm|mov|avi|m4v|ogv|mpg|mpeg|3gp)$/i.test(file)) {
+			src = '/file_open?file=' + encodeURIComponent(file) + '&app=music&thumb=ya&timestamp=' + encodeURIComponent(entry.last == null ? '' : entry.last);
+		}
+		if (src) {
+			row.append($('<img class="search_app_icon" alt="">').attr('src', src));
+		}
+		row.append($('<div class="search_app_text"></div>')
+			.append($('<div class="search_app_title"></div>').text(entry.name || file))
+			.append($('<div class="search_app_snippet"></div>').text(mediaSnippet(entry))));
+		return row;
+	}
+
+	function mediaSection(list) {
+		var box = $('<div>');
+		$.each(list || [], function (i, entry) { box.append(mediaRow(entry)); });
+		if (!(list || []).length) {
+			box.append($('<div class="search_app_note"></div>').text(T('Nothing watched or played matches')));
+		}
+		return box;
 	}
 
 	// The apps that match, then the house's own records drawn underneath them.
@@ -749,6 +820,7 @@
 			if (tab === 'ai') { renderThread(); return; }
 			if (recentRender()) { return; }
 			if (tab === 'apps') { note(T('Type a name to find an app.')); }
+			else if (tab === 'media') { note(T('Type to search what you have watched and played')); }
 			else if (tab === 'web') { note(T('Type a search and press Enter.')); }
 			else { note(T('Type a name to search.')); }
 			return;
@@ -788,6 +860,17 @@
 				recordsDone = true;
 				records = null;
 				draw();
+			});
+			return;
+		}
+
+		if (tab === 'media') {
+			busy(T('Searching...'));
+			$.getJSON('/manager/search/media', { search: q, device_uuid: deviceUuid() }, function (data) {
+				if (seq !== state.seq) { return; }
+				results().empty().append(mediaSection((data && data.media) || []));
+			}).fail(function () {
+				if (seq === state.seq) { note(T('The house did not answer.')); }
 			});
 			return;
 		}
@@ -940,7 +1023,7 @@
 	// window last remembered (the start menu's Search icon).
 	window.jawnosSearchAppOpen = function (search, tab) {
 		var q = (search == null) ? '' : String(search);
-		if (tab === 'all' || tab === 'apps' || tab === 'web' || tab === 'ai') { saveTab(tab); }
+		if (tab === 'all' || tab === 'apps' || tab === 'media' || tab === 'web' || tab === 'ai') { saveTab(tab); }
 		$('#search_results').hide();
 		$('#start_menu').hide();
 		if (typeof pseudonymHomeHider === 'function') { pseudonymHomeHider(pseudonymHIntervals); }
@@ -1101,7 +1184,7 @@
 		e.preventDefault();
 		var q = $(this).attr('data-q') || '';
 		var tab = $(this).attr('data-tab') || '';
-		if (tab === 'all' || tab === 'apps' || tab === 'web' || tab === 'ai') { saveTab(tab); }
+		if (tab === 'all' || tab === 'apps' || tab === 'media' || tab === 'web' || tab === 'ai') { saveTab(tab); }
 		$('#search_app_input').val(q);
 		run(true);
 	});
@@ -1130,6 +1213,14 @@
 	$(document).on('click', '.search_app_app', function () {
 		var app = $(this).attr('app');
 		if (app && typeof jawnosSearchOpen === 'function') { jawnosSearchOpen(app); }
+	});
+
+	// A media row plays its file in Music; it must not go through
+	// jawnosSearchOpen like an app row, which would open a pseudo-app window.
+	$(document).on('click', '.search_app_media', function () {
+		var file = $(this).attr('file');
+		if (file && typeof musicPlayFiles === 'function') { musicPlayFiles([file]); }
+		else if (typeof jawnosSearchOpen === 'function') { jawnosSearchOpen('music'); }
 	});
 
 	$(document).on('click', '.search_app_web', function (e) {

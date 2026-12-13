@@ -17,6 +17,7 @@ sub routes {
 	[26142, 'get', '/manager/keyup_search', 'action_26142'],
 	[26178, 'get', '/manager/search', 'action_26178'],
 	[26236, 'get', '/manager/search/apps', 'action_26236'],
+	[26362, 'get', '/manager/search/media', 'action_26362'],
 	[26296, 'get', '/manager/search/engines', 'action_26296'],
 	[26305, 'post', '/manager/search/engines/toggle', 'action_26305'],
 	[26321, 'post', '/manager/search/engines/remove', 'action_26321'],

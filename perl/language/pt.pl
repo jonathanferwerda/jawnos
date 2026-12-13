@@ -243,6 +243,7 @@ $catalog{'pt'} = {
 		'common.save' => 'Guardar',
 		'common.search' => 'Pesquisar',
 		'search.apps' => 'Aplicativos',
+		'search.media' => 'Mídia',
 		'search.all' => 'Tudo',
 		'search.engines' => 'Mecanismos de busca',
 		'search.find_engine' => 'Encontrar um mecanismo',

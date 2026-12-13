@@ -669,6 +669,7 @@ our %SUB = (
 	'search_index_icon'                      => 'JawnOS/Manager/Part21.pm',
 	'search_index_setting'                   => 'JawnOS/Manager/Part21.pm',
 	'search_index_signature'                 => 'JawnOS/Manager/Part21.pm',
+	'search_media_matches'                   => 'JawnOS/Manager/Part21.pm',
 	'search_web_matches'                     => 'JawnOS/Manager/Part22.pm',
 	'search_image_results'                   => 'JawnOS/Manager/Part22.pm',
 	'search_wiki_summary'                    => 'JawnOS/Manager/Part22.pm',
