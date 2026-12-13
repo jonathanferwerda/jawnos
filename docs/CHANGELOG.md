@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5771 - pen: the free-run cap is a room control
 - v0.1.5770 - Batch rollback: never delete a file too large to snapshot
 - v0.1.5769 - Guide: chat answers, staged-text plan and their fast path
 - v0.1.5768 - Coding batches: write and patch may batch, rolled back whole on refusal

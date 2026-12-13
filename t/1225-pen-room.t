@@ -274,6 +274,8 @@ my $room = $conversations->{'room-a'};
 	is($convs->{'room-a'}{'pen_free'}, '1', 'the free-run switch is a room field');
 	subs::pen_room_apply_ops($convs, 'room-a', [ { scope => 'conversation', field => 'pen_free', value => '0' } ]);
 	is($convs->{'room-a'}{'pen_free'}, '0', 'and turns off again');
+	subs::pen_room_apply_ops($convs, 'room-a', [ { scope => 'conversation', field => 'pen_free_turns', value => '12' } ]);
+	is($convs->{'room-a'}{'pen_free_turns'}, '12', 'the free-run cap is a room field too');
 
 	subs::pen_room_apply_ops($convs, 'room-a', [ { scope => 'tick', character => 'president', on => 0 } ]);
 	ok(!$char_entry->($convs->{'room-a'}{'participants'}, 'president'), 'ticking out leaves the room');
@@ -749,15 +751,26 @@ my $room = $conversations->{'room-a'};
 		is($quiet->{'turns'}, 0, 'and files no bubble for any of it');
 	}
 
-	# The safety ceiling holds even when the chair never tires.
+	# The room's cap holds even when the chair never tires.
 	{
 		my $cap_room = { %$room, pen_free => 1 };
 		$seed_kick->('u-cap');
 		@run_replies = map { "Line $_." } 1 .. 40;
 		@chair_replies = map { 'Invite: @Froggoli' } 1 .. 20;
 		my $cap = $free_run->(room => $cap_room, msg_uuid => 'u-cap');
-		is($cap->{'turns'}, 24, 'the free-run ceiling is a hard cap on model calls');
-		is($cap->{'reason'}, 'cap', 'and says it hit the ceiling');
+		is($cap->{'turns'}, 24, 'the default free-run cap is 24 model calls');
+		is($cap->{'reason'}, 'cap', 'and says it hit the cap');
+	}
+
+	# A shorter cap is the room's own choice.
+	{
+		my $short_room = { %$room, pen_free => 1, pen_free_turns => 12 };
+		$seed_kick->('u-short');
+		@run_replies = map { "Line $_." } 1 .. 40;
+		@chair_replies = map { 'Invite: @Froggoli' } 1 .. 20;
+		my $short = $free_run->(room => $short_room, msg_uuid => 'u-short');
+		is($short->{'turns'}, 12, 'the room\'s Free run cap bounds the run');
+		is($short->{'reason'}, 'cap', 'and still reports the cap');
 	}
 }
 
@@ -838,6 +851,8 @@ my $room = $conversations->{'room-a'};
 	like($sections, qr/pen_rounds/, 'rounds and chair controls');
 	like($sections, qr/pen_schedule/, 'and the autonomous schedule');
 	like($sections, qr/setting="pen_free"/, 'and the free-run switch');
+	like($sections, qr/setting="pen_free_turns"/, 'with the free-run cap beside it');
+	like($sections, qr/pen_free_row/, 'which hides while free run is off');
 	like($sections, qr/pen_media_max/, 'and the room media cap');
 	my $shell = read_file("$root/templates/pen/sidebar.html.ep");
 	like($shell, qr/data-pen-sidebar="1"/, 'the window carries a shell for the room editor');
@@ -850,6 +865,7 @@ my $room = $conversations->{'room-a'};
 	like($pen_js, qr/penMentionShow/, 'the composer autocompletes @mentions');
 	like($pen_js, qr/penRoomIsFree/, 'a free-run room keeps its Stop timer alive for the round');
 	like($pen_js, qr/setting === 'pen_free'/, 'and an edit updates the free-run map at once');
+	like($pen_js, qr/pen_free_row/, 'and shows or hides the cap with the switch');
 	like($pen_js, qr/penRoomIdle/, 'and clears it when the runner says the round is over');
 	like(read_file("$root/public/js/mailbox.js"), qr/data\.type == 'pen_room_idle'/, 'the idle frame reaches the Pen window');
 	like($pen_js, qr/penSidebarLoad/, 'the Menu fetches the room editor body');
@@ -871,7 +887,8 @@ my $room = $conversations->{'room-a'};
 	like($sent_src, qr/pen_stop_/, 'the runner reads the Stop stamp between speakers');
 	like($sent_src, qr/pen_active_/, 'stamping the conversation while a round runs');
 	like($sent_src, qr/\$conv->\{'pen_free'\}/, 'and reads the room\'s free-run switch');
-	like($sent_src, qr/PEN_FREE_MAX_TURNS/, 'under a hard free-run ceiling');
+	like($sent_src, qr/\$conv->\{'pen_free_turns'\}/, 'and its cap');
+	like($sent_src, qr/PEN_FREE_TURN_CHOICES/, 'under the room\'s free-run cap');
 	like($sent_src, qr/pen_room_idle/, 'and tells the window when the round is over');
 
 	my $stop_ctl = read_file("$root/lib/JawnOS/Controller/manager_pen.pm");

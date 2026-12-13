@@ -1249,8 +1249,10 @@ $(document).on('change', '.pen_settings', function() {
 		$(this).closest('.chatbot_configure').find('.pen_owner_row').toggle(value === 'principal');
 	}
 	// Keep the shell's free-run map in step with an edit in this window, so a
-	// message sent right after ticking Free run gets the long Stop timer.
+	// message sent right after ticking Free run gets the long Stop timer. The
+	// cap only matters while free run is on, so its row follows the switch.
 	if (setting === 'pen_free') {
+		$(this).closest('.chatbot_configure').find('.pen_free_row').toggle(/^(?:1|on|yes|true)$/i.test(value));
 		try {
 			var free_div = $(this).closest('.wind').find('#pen_free_data').first();
 			if (free_div.length) {

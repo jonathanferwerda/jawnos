@@ -118,10 +118,11 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
 - [x] Free run (`pen_free`): with the room switch on, the loop keeps asking
       the chair after each rotation instead of stopping at the room's own
       Speaker/Rounds caps. It ends when the chair says Close., a whole
-      rotation of speakers replies PASS (nothing new), the safety ceiling is
-      reached (24 model calls or ten minutes), or the person stops it; the
-      Stop button and a newer message are read between every speaker, as in
-      a normal round. A scheduled room starts a free run at its cadence
+      rotation of speakers replies PASS (nothing new), the room's Free run
+      cap is reached (`pen_free_turns`: 12, 24, 48 or 96 model calls, with a
+      wall-clock bound of about five minutes per twelve), or the person stops
+      it; the Stop button and a newer message are read between every speaker,
+      as in a normal round. A scheduled room starts a free run at its cadence
       rather than one bounded round, and every turn is still ledgered.
 
 - [x] Room owner (`pen_owner`): a principal room may name the principal it

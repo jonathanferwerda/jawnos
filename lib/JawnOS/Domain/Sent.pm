@@ -1191,17 +1191,19 @@ sub pen_extract_consult_action {
 #       current name; field 'name' renames it ('' removes it)
 #   {scope:'custom_tick', name, on}
 #   {scope:'delete_conversation'}
-my %PEN_ROOM_CONVERSATION_FIELDS = map { $_ => 1 } qw(chatbot_conversation_name chatbot_model chatbot_system_message chatbot_topic pen_max_turns pen_media_max pen_rounds pen_chair pen_schedule pen_free pen_identity pen_owner pen_senses pen_consult pen_coding_source);
+my %PEN_ROOM_CONVERSATION_FIELDS = map { $_ => 1 } qw(chatbot_conversation_name chatbot_model chatbot_system_message chatbot_topic pen_max_turns pen_media_max pen_rounds pen_chair pen_schedule pen_free pen_free_turns pen_identity pen_owner pen_senses pen_consult pen_coding_source);
 my %PEN_ROOM_CHARACTER_FIELDS = map { $_ => 1 } qw(model system_message vision media);
 
 # A free-run room keeps talking after the first round: the chair is asked
 # again once each rotation empties, and the room stops when the chair closes
-# it, a whole rotation of speakers says PASS (nothing new), or these two
-# safety bounds are reached. They are deliberately generous but finite, so a
-# room left on can never spend without a ceiling; Stop still halts it between
-# speakers at any point.
-my $PEN_FREE_MAX_TURNS = 24;        # model calls across one free run
-my $PEN_FREE_DEADLINE_MS = 600_000; # ten minutes of wall clock
+# it, a whole rotation of speakers says PASS (nothing new), or the room's
+# Free run cap is reached. The cap is one control: a turn count from the
+# closed set, with a wall-clock bound proportional to it (~25 s a turn), so
+# the two safety bounds move together and a room left on can never spend
+# without a ceiling. Stop still halts it between speakers at any point.
+my @PEN_FREE_TURN_CHOICES = (12, 24, 48, 96);
+my $PEN_FREE_DEFAULT_TURNS = 24;    # model calls across one free run
+my $PEN_FREE_MS_PER_TURN = 25_000;  # ~5 min at 12, ~10 at 24, ~20 at 48, ~40 at 96
 
 sub pen_room_apply_ops {
 	my ($conversations, $uuid, $ops) = @_;
@@ -2593,10 +2595,11 @@ sub pen_message {
 # across the whole message. Between rounds the chair may invite the next
 # speaker ("Invite: @Name") or close the topic ("Close."). A free-run room
 # (`pen_free`) keeps asking the chair after each rotation instead of stopping
-# at the room's own caps, up to the larger safety ceiling; it ends when the
-# chair closes, a whole rotation says PASS, the ceiling or deadline is hit, or
-# the person stops it. Folds one shared room-memory note per message and one
-# cross-room note per character turn.
+# at the room's own caps, up to its Free run cap (`pen_free_turns`, with a
+# proportional wall-clock bound); it ends when the chair closes, a whole
+# rotation says PASS, the cap or deadline is hit, or the person stops it.
+# Folds one shared room-memory note per message and one cross-room note per
+# character turn.
 # $opts: conversation_uuid, conversation, participants, targets, msg,
 # msg_uuid, start_stamp, controller (may be undef), me, max_turns, rounds,
 # chair_key, media_cap, free (default: the conversation's `pen_free`), person,
@@ -2632,11 +2635,14 @@ sub pen_room_run {
 		return (defined $v && !ref $v && "$v" =~ /\A\d+\z/ && $v > 0) ? $v + 0 : $default;
 	};
 	my $budget = $pos_int->($opts->{'max_turns'}, 6);
-	# A free run owns a larger, still finite ceiling: the room's own speaker
-	# cap would end it after the first burst, which is the behaviour free run
-	# is meant to pass. The wall clock is the second bound.
-	$budget = $PEN_FREE_MAX_TURNS if $free && $budget < $PEN_FREE_MAX_TURNS;
-	my $deadline = $free ? ((eval { &subs::rightNow() } || 0) + $PEN_FREE_DEADLINE_MS) : 0;
+	# A free run owns the room's Free run cap (a turn count from the closed
+	# set), never less than the first burst; the wall clock scales with it.
+	# The room's own Speaker cap would end the run after that burst, which is
+	# the behaviour free run is meant to pass.
+	my $free_turns = $pos_int->($conv->{'pen_free_turns'}, $PEN_FREE_DEFAULT_TURNS);
+	$free_turns = $PEN_FREE_DEFAULT_TURNS unless grep { $_ == $free_turns } @PEN_FREE_TURN_CHOICES;
+	$budget = $free_turns if $free && $budget < $free_turns;
+	my $deadline = $free ? ((eval { &subs::rightNow() } || 0) + $free_turns * $PEN_FREE_MS_PER_TURN) : 0;
 	my $rounds = $pos_int->($opts->{'rounds'}, 1);
 	$rounds = 3 if $rounds > 3;
 	my $media_cap = (defined $opts->{'media_cap'} && !ref $opts->{'media_cap'} && "$opts->{'media_cap'}" =~ /\A\d+\z/) ? $opts->{'media_cap'} + 0 : 2;
