@@ -315,6 +315,14 @@ set (tired, stressed, anxious, sad, frustrated, happy and a physical complaint) 
 instead, so the rules are the fallback and the parser is the read. The Health Guide panel's portrait
 stays; the duplicate portrait at the top of Now is gone.
 
+**Conversation memory and the old bubble (built).** After the per-character key, an ambient thread
+reads the pre-upgrade `thejawn_bubble` archive and copies its working memory once, so an upgrade does
+not start blank. That carry-over is a courtesy with an expiry: it applies only while the newest legacy
+turn (and the working memory's `updated`) is within 365 days, or `__president/guide_legacy_max_days`
+when the person sets it. A stale legacy thread is left where it is, never deleted, but it is not
+replayed into every new character or device key; the new key starts clean. A named conversation never
+falls back to the old bubble, fresh or stale.
+
 **Behaviour-only friction (built).** A run with no emotional words can still be rough. The same call
 keeps a bounded per-conversation history (`health/coding_friction`, seven days, twenty entries) of
 `failed`, `cancelled` and `retry` signals, where a retry is the same task signature after a failed or

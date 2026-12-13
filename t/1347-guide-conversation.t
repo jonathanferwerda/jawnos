@@ -8,7 +8,9 @@
 #           controller folds the archive into the working memory, and the archive
 #           stands in for a thread a fresh device has never saved. After the
 #           upgrade the new ambient key reads the old thejawn_bubble turns and
-#           copies its working memory once, while a named thread never does.
+#           copies its working memory once, while a named thread never does; the
+#           carry-over expires after a year (or __president/guide_legacy_max_days),
+#           leaving a stale legacy thread in place but unread.
 
 use strict;
 use warnings;
@@ -26,6 +28,7 @@ local $ENV{HOME} = sandbox();
 
 subs::preload($_) for qw(
 	guide_active_character guide_conversation_key guide_legacy_conversation_key
+	guide_legacy_max_days
 	guide_transcript_from_archive
 	guide_memory_hydrate guide_memory_load guide_memory_save guide_memory_note
 	guide_turn_open guide_rows_announce_now update_database db_query db_insert
@@ -263,6 +266,129 @@ subtest 'a fresh ambient key with no old turns stays empty' => sub {
 	is($memory->{'conversation'}, $fresh, 'a plain fresh memory names its own key');
 	is_deeply($memory->{'recent'}, [], 'and carries nothing from the old thread');
 	ok(!length($memory->{'archive'}{'last_uuid'} // ''), 'with no archive turn behind it');
+};
+
+# ------------------------------------- the carry-over expires on its own
+# The old bubble is an upgrade courtesy, not a permanent inheritance. A thread
+# that went quiet longer than the limit is not replayed into every new key, and
+# the legacy rows are left exactly where they are.
+my $DAY_MS = 86_400_000;
+my $STALE_KEY = 'character:jawn:person:p-legacy-age';
+
+sub clear_target {
+	my ($key) = @_;
+	subs::db_query('delete from guide_turn where conversation = ?', $key);
+	subs::db_query('delete from settings where app = ? and setting = ?', '__president', 'guide_memory_' . $key);
+}
+
+# Land one legacy turn and one legacy working memory, both aged by the caller.
+# A stale read may never touch either, so each case starts from the same clean
+# pair and is free to inspect them afterwards.
+sub legacy_thread {
+	my (%o) = @_;
+	my $turn_age = defined $o{'turn_age'} ? $o{'turn_age'} : 1_000;
+	my $mem_age = defined $o{'mem_age'} ? $o{'mem_age'} : $turn_age;
+	clear_target($STALE_KEY);
+	subs::db_query('delete from guide_turn where conversation = ?', $LEGACY);
+	subs::db_query('delete from settings where app = ? and setting = ?', '__president', 'guide_memory_' . $LEGACY);
+	subs::db_query('delete from settings where app = ? and setting = ?', '__president', 'guide_legacy_max_days');
+	subs::setting_setter({ app => '__president', setting => 'guide_legacy_max_days', value => "$o{'max_days'}" })
+		if defined $o{'max_days'};
+	my $uuid = subs::guide_turn_open({
+		surface => 'ask', conversation => $LEGACY, device => 'guide-conversation-test',
+		question => 'old question', answer => 'old answer',
+		timestamp => $NOW - $turn_age,
+	});
+	my $old = subs::memory_new('guide', $LEGACY, $NOW - $mem_age);
+	$old->{'summary'} = 'legacy marker';
+	ok(subs::guide_memory_save($LEGACY, $old), 'the legacy working memory is stored');
+	return $uuid;
+}
+
+subtest 'the limit defaults to a year and the setting overrides it' => sub {
+	subs::db_query('delete from settings where app = ? and setting = ?', '__president', 'guide_legacy_max_days');
+	is(subs::guide_legacy_max_days(), 365, 'the carry-over defaults to 365 days');
+	subs::setting_setter({ app => '__president', setting => 'guide_legacy_max_days', value => '30' });
+	is(subs::guide_legacy_max_days(), 30, 'the setting narrows it');
+	subs::setting_setter({ app => '__president', setting => 'guide_legacy_max_days', value => 'nonsense' });
+	is(subs::guide_legacy_max_days(), 365, 'a value that is not a day count falls back to the default');
+	subs::setting_setter({ app => '__president', setting => 'guide_legacy_max_days', value => '0' });
+	is(subs::guide_legacy_max_days(), 365, 'and zero does not mean forever');
+	subs::db_query('delete from settings where app = ? and setting = ?', '__president', 'guide_legacy_max_days');
+};
+
+subtest 'a legacy thread inside the limit still carries over' => sub {
+	my $uuid = legacy_thread(turn_age => $DAY_MS);
+	my $transcript = subs::guide_transcript_from_archive($STALE_KEY, { device => 'guide-conversation-test' });
+	is(scalar @{$transcript}, 2, 'a month-old bubble is still the thread behind the new key');
+	ok(subs::guide_memory_hydrate($STALE_KEY, { device => 'guide-conversation-test' }), 'and its turns hydrate the new key');
+	my $copied = subs::guide_memory_load($STALE_KEY);
+	is($copied->{'archive'}{'last_uuid'}, $uuid, 'the working memory knows the legacy turn');
+};
+
+subtest 'a stale legacy thread is not carried' => sub {
+	my $uuid = legacy_thread(turn_age => 400 * $DAY_MS);
+	my $legacy_rows_before = scalar @{ memory_key_rows($LEGACY) };
+	my $legacy_mem_before = subs::setting_grabber({ app => '__president', setting => 'guide_memory_' . $LEGACY });
+
+	is(scalar @{ subs::guide_transcript_from_archive($STALE_KEY, { device => 'guide-conversation-test' }) }, 0,
+		'a year-old bubble is not replayed into the new key');
+	is(subs::guide_memory_hydrate($STALE_KEY, { device => 'guide-conversation-test' }), 0, 'and nothing hydrates');
+	my $memory = subs::guide_memory_load($STALE_KEY);
+	is($memory->{'conversation'}, $STALE_KEY, 'the new key starts clean under its own name');
+	ok(!length($memory->{'summary'} // ''), 'with none of the old thread\'s remembered focus');
+	ok(!length($memory->{'archive'}{'last_uuid'} // ''), 'and no archive turn behind it');
+	ok(!defined subs::setting_grabber({ app => '__president', setting => 'guide_memory_' . $STALE_KEY }),
+		'no working memory row is invented under the new key');
+
+	# House data is not destroyed by ignoring it.
+	is(scalar @{ memory_key_rows($LEGACY) }, $legacy_rows_before, 'the stale legacy archive is left untouched');
+	is(subs::setting_grabber({ app => '__president', setting => 'guide_memory_' . $LEGACY }), $legacy_mem_before,
+		'and so is the stale legacy working memory');
+	is(memory_key_rows($LEGACY)->[0]{'uuid'}, $uuid, 'the stale row is still the turn that was there');
+};
+
+subtest 'the setting moves the line for both sources' => sub {
+	# Ten days old: over a five-day limit, under a thirty-day one.
+	legacy_thread(turn_age => 10 * $DAY_MS, max_days => 5);
+	is(scalar @{ subs::guide_transcript_from_archive($STALE_KEY, { device => 'guide-conversation-test' }) }, 0,
+		'a ten-day bubble is stale under a five-day limit');
+	is(subs::guide_memory_hydrate($STALE_KEY, { device => 'guide-conversation-test' }), 0, 'so it does not hydrate');
+	is(subs::guide_memory_load($STALE_KEY)->{'summary'}, '',
+		'and its working memory is not copied');
+
+	legacy_thread(turn_age => 10 * $DAY_MS, max_days => 30);
+	is(scalar @{ subs::guide_transcript_from_archive($STALE_KEY, { device => 'guide-conversation-test' }) }, 2,
+		'the same bubble is fresh under a thirty-day limit');
+	is(subs::guide_memory_load($STALE_KEY)->{'summary'}, 'legacy marker',
+		'and its working memory is copied');
+	subs::db_query('delete from settings where app = ? and setting = ?', '__president', 'guide_legacy_max_days');
+};
+
+subtest 'the memory is judged by its own updated field' => sub {
+	# A fresh archive with an old working memory: the turns are read, but the
+	# remembered focus is not carried, because the memory says it is old.
+	legacy_thread(turn_age => 1_000, mem_age => 400 * $DAY_MS);
+	is(scalar @{ subs::guide_transcript_from_archive($STALE_KEY, { device => 'guide-conversation-test' }) }, 2,
+		'a recent turn still shows');
+	is(subs::guide_memory_load($STALE_KEY)->{'summary'}, '',
+		'while a year-old working memory is not copied');
+};
+
+subtest 'a named conversation is untouched by a stale legacy thread either way' => sub {
+	legacy_thread(turn_age => 400 * $DAY_MS);
+	my $named = 'assistant_expiry_probe';
+	is(subs::guide_transcript_from_archive($named, { device => 'guide-conversation-test' })->[0], undef,
+		'a named thread reads no legacy turns');
+	is(subs::guide_memory_hydrate($named, { device => 'guide-conversation-test' }), 0,
+		'and hydration reads nothing for it');
+	is(subs::guide_memory_load($named)->{'summary'}, '',
+		'and no legacy memory is copied into it');
+
+	legacy_thread(turn_age => 1_000);
+	is(scalar @{ subs::guide_transcript_from_archive($named, { device => 'guide-conversation-test' }) }, 0,
+		'even a fresh legacy bubble stays out of a named thread');
+	ok(scalar @{ memory_key_rows($LEGACY) }, 'while the legacy archive still has turns');
 };
 
 # --------------------------------------------------- the wiring this depends on

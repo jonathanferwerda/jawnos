@@ -2082,7 +2082,19 @@ sub guide_conversation_key {
 # named conversation has no legacy thread, so it is its own legacy key and they
 # never look anywhere else. The fallback is the same for every character and
 # every device, because the old thread was one conversation.
-my $GUIDE_LEGACY_AMBIENT = 'thejawn_bubble';
+#
+# The carry-over is a one-time upgrade courtesy, not a permanent inheritance: a
+# legacy thread that went quiet longer ago than $GUIDE_LEGACY_MAX_DAYS is not
+# the conversation this person is having, so it is not replayed into every new
+# character or device key forever. The old rows and the old memory row stay
+# where they are (house data is never silently destroyed); the readers simply
+# stop looking at them, and the new key starts clean. The limit is read from
+# __president/guide_legacy_max_days when set so a house can narrow it and a test
+# can move the clock; a malformed or non-positive value falls back to the
+# constant.
+my $GUIDE_LEGACY_AMBIENT  = 'thejawn_bubble';
+my $GUIDE_LEGACY_MAX_DAYS = 365;
+my $GUIDE_DAY_MS          = 86_400_000;
 
 sub guide_legacy_conversation_key {
 	my ($conversation) = @_;
@@ -2091,6 +2103,48 @@ sub guide_legacy_conversation_key {
 	return $GUIDE_LEGACY_AMBIENT if $key =~ /^character:/;
 	return $key;
 }
+
+sub guide_legacy_max_days {
+	my $raw = eval {
+		&subs::setting_grabber({ app => '__president', setting => 'guide_legacy_max_days' })
+	};
+	my $days = (defined $raw && !ref $raw && $raw =~ /^\s*(\d+)\s*$/) ? int($1) : 0;
+	return $days > 0 ? $days : $GUIDE_LEGACY_MAX_DAYS;
+}
+
+# One clock for both sources: a stamp is fresh when it is no older than the
+# limit. A missing or unreadable stamp cannot prove freshness, so it is stale.
+my $_guide_legacy_fresh = sub {
+	my ($stamp) = @_;
+	return 0 unless defined $stamp && !ref $stamp && $stamp =~ /^\d+$/;
+	my $now = eval { &subs::rightNow() };
+	$now = int(time() * 1000) unless defined $now && $now =~ /^\d+$/;
+	return $stamp >= $now - guide_legacy_max_days() * $GUIDE_DAY_MS ? 1 : 0;
+};
+
+# The newest turn a legacy archive holds. Rows are oldest first, so the last
+# numeric stamp is the newest; the whole thread is judged by it, never by an
+# old row at the front.
+my $_guide_legacy_rows_fresh = sub {
+	my ($rows) = @_;
+	return 0 unless ref $rows eq 'ARRAY' && @{$rows};
+	my $newest = 0;
+	foreach my $row ( @{$rows} ) {
+		next unless ref $row eq 'HASH';
+		my $ts = $row->{'timestamp'};
+		next unless defined $ts && !ref $ts && $ts =~ /^\d+$/;
+		$newest = $ts if $ts > $newest;
+	}
+	return $newest && $_guide_legacy_fresh->($newest) ? 1 : 0;
+};
+
+# The working memory tells its own age through `updated`, the newest turn it
+# folded. A row that never recorded one is not carried.
+my $_guide_legacy_memory_fresh = sub {
+	my ($memory) = @_;
+	return 0 unless ref $memory eq 'HASH';
+	return $_guide_legacy_fresh->($memory->{'updated'});
+};
 
 sub _guide_memory_conversation {
 	my ($conversation) = @_;
@@ -2113,7 +2167,9 @@ sub guide_memory_load {
 	# behind survives the upgrade, and leave the old row where an older build
 	# still looks for it. A named conversation's legacy key is itself, so this
 	# never copies another thread's memory into it, and once the new row exists
-	# every later load reads it instead of copying again.
+	# every later load reads it instead of copying again. A legacy memory whose
+	# `updated` is older than the limit is stale: it is left alone, not copied,
+	# and the new key starts clean.
 	if (ref $memory ne 'HASH') {
 		my $legacy = guide_legacy_conversation_key($key);
 		if ($legacy ne $key) {
@@ -2121,7 +2177,7 @@ sub guide_memory_load {
 				&subs::setting_grabber({ app => '__president', setting => $GUIDE_MEMORY_PREFIX . $legacy })
 			};
 			my $old = (defined $old_raw && length $old_raw) ? eval { decode_json $old_raw } : undef;
-			if (ref $old eq 'HASH') {
+			if (ref $old eq 'HASH' && $_guide_legacy_memory_fresh->($old)) {
 				$old = &subs::memory_normalize($old);
 				$old->{'conversation'} = $key;
 				&guide_memory_save($key, $old);
@@ -2340,12 +2396,16 @@ sub guide_memory_hydrate {
 	unless (ref $rows eq 'ARRAY' && @{$rows}) {
 		# An ambient key minted by the upgrade has no archive of its own yet;
 		# the turns before it are the old bubble's. Read those with the same
-		# bound, and only when the new key is empty, so a thread that has begun
-		# never gains another's turns. A named conversation's legacy key is
-		# itself, so it reads nothing extra and never merges the old thread.
+		# bound, and only when the new key is empty and that thread is still
+		# inside the carry-over limit, so a thread that has begun never gains
+		# another's turns and a year-old one is not resurrected. A named
+		# conversation's legacy key is itself, so it reads nothing extra and
+		# never merges the old thread.
 		my $legacy = guide_legacy_conversation_key($key);
-		$rows = _guide_memory_archive_rows($legacy, { %{$opts}, rows_limit => 40 })
-			if $legacy ne $key;
+		if ($legacy ne $key) {
+			my $old_rows = _guide_memory_archive_rows($legacy, { %{$opts}, rows_limit => 40 });
+			$rows = $old_rows if $_guide_legacy_rows_fresh->($old_rows);
+		}
 	}
 	return 0 unless ref $rows eq 'ARRAY' && @{$rows};
 	my $lock = $_guide_memory_lock->($key);
@@ -2568,12 +2628,16 @@ sub guide_transcript_from_archive {
 	unless (ref $rows eq 'ARRAY' && @{$rows}) {
 		# After the per-character upgrade an ambient key starts with no turns
 		# of its own; the thread behind it is the old bubble's. Read that one
-		# with the same budget, and only when the new key is empty, so a thread
-		# that has begun never gains another's turns. A named conversation is
-		# its own legacy key, so it reads once and never merges the old thread.
+		# with the same budget, and only when the new key is empty and that
+		# thread is still inside the carry-over limit, so a thread that has
+		# begun never gains another's turns and a year-old one is not replayed
+		# as if it were today's. A named conversation is its own legacy key, so
+		# it reads once and never merges the old thread.
 		my $legacy = guide_legacy_conversation_key($conversation);
-		$rows = _guide_memory_archive_rows($legacy, \%archive)
-			if $legacy ne (defined $conversation ? "$conversation" : '');
+		if ($legacy ne (defined $conversation ? "$conversation" : '')) {
+			my $old_rows = _guide_memory_archive_rows($legacy, \%archive);
+			$rows = $old_rows if $_guide_legacy_rows_fresh->($old_rows);
+		}
 	}
 	my @out;
 	foreach my $row ( @{$rows} ) {
