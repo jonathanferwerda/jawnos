@@ -233,6 +233,10 @@ the live database do not count — and the loop event says why. The first testin
 `origin/testing` from `origin/main`; the release creates a missing `origin/testing` from
 `origin/main`, then reports nothing to do until the testing job advances it.
 
+Both steps pin the source and destination to SHAs when they start, and test and push those SHAs. A
+wave that lands while the suite runs therefore cannot change the tree the destination receives; the
+next run picks up the newer tip.
+
 `--promote-now` on the coordinator is the opt-in for a box that should move the candidate as each
 drain lands; it runs the same `--trunk working --main testing --no-apply --no-restart` step. The
 shipped unit does not pass it, so `working` can carry changes for days without the candidate or the

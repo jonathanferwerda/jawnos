@@ -27,6 +27,9 @@ my $seed    = "$tmp/seed";
 my $primary = "$tmp/primary";
 my $qa      = "$tmp/qa";
 my $marker  = "$tmp/suite-ran";
+# A shell command the fake suite runs mid-flight, so a test can move the source
+# branch while the promoter is testing its snapshot.
+our $ADVANCE = '';
 
 sub run {
 	my ($cwd, @args) = @_;
@@ -51,6 +54,7 @@ sub run_promote {
 	local $ENV{'JAWNOS_QA_ROOT'} = $qa;
 	local $ENV{'JAWNOS_TEST_SLOTS_DIR'} = "$tmp/slots";
 	local $ENV{'HOME'} = $tmp;
+	local $ENV{'LAND_TEST_ADVANCE'} = $ADVANCE;
 	my ($wtr, $rdr);
 	# The same handle for the child's stdout and stderr merges the two, so one
 	# read cannot deadlock on a pipe the other side is waiting to drain.
@@ -82,6 +86,9 @@ write_file("$seed/scripts/run_tests.pl", <<"PL");
 open(my \$fh, '>>', '$marker') or die \$!;
 print \$fh "ran\\n";
 close \$fh;
+if (my \$advance = \$ENV{'LAND_TEST_ADVANCE'}) {
+	system(\$advance);
+}
 exit 0;
 PL
 chmod 0755, "$seed/scripts/run_tests.pl";
@@ -147,12 +154,23 @@ run($seed, 'add', '-A');
 run($seed, 'commit', '-qm', 'v0.1.3 - hand moved');
 run($seed, 'push', '-q', 'origin', 'testing');
 my $hand_sha = capture($seed, 'rev-parse', 'testing');
+# Move testing again while the release suite runs. The release pinned the tip
+# before the suite; main must receive that snapshot, not the newer commit.
+$ADVANCE = "cd $seed && git fetch -q origin && git checkout -q -B testing origin/testing"
+	. " && echo race >> race.txt && git add race.txt"
+	. " && git commit -qm 'race: testing moved' && git push -q origin testing";
 my ($hrc, $hout) = run_promote('--once', '--trunk', 'testing', '--main', 'main', '--no-restart');
+$ADVANCE = '';
 is($hrc, 0, 'the release of a hand-moved candidate exits 0') or diag($hout);
 run($primary, 'fetch', '-q', 'origin');
 ok(-e $marker, 'an untrusted candidate runs the suite');
+my $race_sha = capture($primary, 'rev-parse', 'origin/testing');
+isnt($race_sha, $hand_sha, 'testing moved while the release suite ran');
 is(capture($primary, 'rev-parse', 'origin/main'), $hand_sha,
-	'and only a green suite moves main');
+	'only a green suite moves main, and it is the tested snapshot');
 is(read_file("$primary/code.txt"), "three\n", 'the primary carries the hand-moved tree');
+ok(!-e "$primary/race.txt", 'the race commit stayed off main');
+`git -C "$primary" cat-file -e origin/main:race.txt 2>&1`;
+isnt($? >> 8, 0, 'main does not hold the untested race tree');
 
 done_testing();

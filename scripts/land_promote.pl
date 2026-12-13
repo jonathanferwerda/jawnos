@@ -43,8 +43,10 @@
 # log says why.
 #
 # It bootstraps a missing source from the destination (working from main), and a
-# missing middle tier from main (testing on its first run). One promotion at a
-# time; a held land lock is a later look, not a failure.
+# missing middle tier from main (testing on its first run). Both tips are pinned
+# by SHA when the run starts, so a wave that lands while the suite runs cannot
+# change what the destination receives; the next run picks up the newer tip. One
+# promotion at a time; a held land lock is a later look, not a failure.
 
 use strict;
 use warnings;
@@ -182,17 +184,30 @@ if (!ref_exists($working)) {
 	}
 }
 
-my ($arc) = git_in($primary, 'merge-base', '--is-ancestor', $main, $working);
-if ($arc != 0) {
-	print STDERR "land_promote: $main is not an ancestor of $working; reconcile by hand\n";
-	event('diverged', working => ref_sha($working), main => ref_sha($main));
+# Pin both tips before anything tests or moves. The suite can outlive a landing
+# wave; a ref that moves under it would make the destination receive a tip this
+# run never tested. Every decision and the push below use these SHAs, not the
+# moving refs, so the candidate and the release are always the tree the suite
+# actually ran on.
+my $working_sha = ref_sha($working);
+my $main_sha = ref_sha($main);
+if (!length $working_sha || !length $main_sha) {
+	print STDERR "land_promote: cannot resolve $working or $main\n";
+	event('missing', working => $working_sha, main => $main_sha);
 	exit 0;
 }
 
-my (undef, $ahead) = git_in($primary, 'rev-list', '--count', "$main..$working");
+my ($arc) = git_in($primary, 'merge-base', '--is-ancestor', $main_sha, $working_sha);
+if ($arc != 0) {
+	print STDERR "land_promote: $main is not an ancestor of $working; reconcile by hand\n";
+	event('diverged', working => $working_sha, main => $main_sha);
+	exit 0;
+}
+
+my (undef, $ahead) = git_in($primary, 'rev-list', '--count', "$main_sha..$working_sha");
 if (($ahead // '') eq '0') {
 	print "land_promote: $working has nothing new for $main\n";
-	event('nothing', working => ref_sha($working), main => ref_sha($main));
+	event('nothing', working => $working_sha, main => $main_sha);
 	exit 0;
 }
 
@@ -210,8 +225,6 @@ my $log = "$qa_root/promote-$stamp.log";
 # overwrites the slot. The release promotion reads the source branch's record
 # first and only then the slot, so a working wave after the candidate promotion
 # cannot erase the evidence the release trusts.
-my $working_sha = ref_sha($working);
-my $main_sha = ref_sha($main);
 my $tested = LandQueue::tested_read($dir, $opt{'trunk'});
 if (!$tested || ($tested->{'sha'} // '') ne $working_sha) {
 	my $global = LandQueue::tested_read($dir);
@@ -245,7 +258,7 @@ if ($trusted) {
 }
 else {
 	make_path($promote_root) unless -d $promote_root;
-	my ($wrc, $wout) = git_in($primary, 'worktree', 'add', '--detach', $wt, $working);
+	my ($wrc, $wout) = git_in($primary, 'worktree', 'add', '--detach', $wt, $working_sha);
 	if ($wrc != 0) {
 		print STDERR "land_promote: could not create the promotion worktree: $wout\n";
 		event('worktree_failed', working => $working_sha, main => $main_sha);
@@ -260,7 +273,7 @@ else {
 	# The delta is between the origin refs the promotion is deciding on,
 	# never the primary's local branches (its local main follows working
 	# through the code sync and would shrink the delta to nothing).
-	my @delta = LandQueue::changed_files($primary, $main, $working);
+	my @delta = LandQueue::changed_files($primary, $main_sha, $working_sha);
 	my ($scope, $tests) = LandQueue::suite_scope_for($wt, \@delta, 'release');
 	my @suite_args = $scope eq 'paths' ? @$tests : ();
 	print "land_promote: $working was not fully tested; the release gate runs "
@@ -329,7 +342,7 @@ $subject = '' unless defined $subject;
 $subject =~ s/^\s*v?\d+\.\d+\.\d+\s*-\s*//;
 $subject =~ s/\s+$//;
 
-my ($prc, $pout) = push_tested($primary, "$working:refs/heads/$opt{'main'}");
+my ($prc, $pout) = push_tested($primary, "$working_sha:refs/heads/$opt{'main'}");
 if ($prc != 0) {
 	git_in($primary, 'worktree', 'remove', '--force', $wt) if $worktree_made;
 	print STDERR "land_promote: the $opt{'main'} push was refused: $pout\n";
@@ -439,7 +452,9 @@ land_promote.pl - test a source branch and fast-forward a destination to it
   runs the release-tier suite for the files changed since main (the full
   nightly suite when the picker cannot scope the delta). Only then does it
   fast-forward the destination and, unless --no-apply, the primary checkout.
-  It never rebases or integrates a ticket.
+  Both tips are pinned by SHA at the start, so a wave landing during the suite
+  cannot change what the destination receives. It never rebases or integrates a
+  ticket.
 USAGE
 	exit $code;
 }
