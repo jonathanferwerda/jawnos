@@ -163,7 +163,7 @@
 	    face partial; every other character renders from its data file, so the
 	    desktop companion is the same character as the pill's portrait. %>
 	<% my $companion_character = eval {
-		&subs::guide_character_normalize(&subs::setting_grabber({ app => 'health', setting => 'guide_character', device => 'all' }));
+		&subs::guide_character_normalize(&subs::guide_character_setting('guide_character'));
 	} || 'jawn'; %>
 	<% my $companion_shuffle_minutes = eval { &subs::guide_character_shuffle_minutes() } || 720; %>
 	<% my $companion_part = eval { &subs::guide_character_partial($companion_character) } || 'persona/face'; %>

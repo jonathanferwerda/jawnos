@@ -149,6 +149,12 @@ for my $id (@cast) {
 	} else {
 		unlike($svg, qr/id="thejawn-mouth-teeth"/, "$id's filled mouth stays dark");
 	}
+	if ($id eq 'disoriented_cat') {
+		for my $outfit (qw(cardigan gown plain)) {
+			like($data->{clothes}{$outfit}, qr/clip-path=["']url\(#disoriented-body-clip\)["']/,
+				"the cat's $outfit is clipped to its body, so no sleeve hangs past the right side");
+		}
+	}
 	if ($id eq 'strawbeery') {
 		like($svg, qr/data-motion=["']lock["']/, 'Strawbeery has full hair with front locks');
 		like($svg, qr/thejawn_tooth_gap/, 'Strawbeery has a subtle gap in her front teeth');
@@ -246,6 +252,36 @@ like($controller, qr/setting => 'guide_character'[^\n]*device => 'all'/, 'the ch
 like($controller, qr/guide_speaking_name/, 'the controller reads the speaking name');
 like($controller, qr/guide_character_role/, 'and the role');
 like($controller, qr/name => \$name/, 'the picker reply names the character');
+like($controller, qr/guide_character_setting\('guide_character'\)/, 'the controller reads the house row with this machine as fallback');
+
+# A machine that chose Shuffle, or a cadence, before the house-wide split kept
+# its choice on its own row. Without the fallback the readers see no house row
+# and quietly fall back to Jawn, which is exactly how a Shuffle desktop became
+# a bow tie.
+{
+	local *subs::setting_grabber = sub {
+		my ($opts) = @_;
+		return (($opts->{'device'} || '') eq 'all') ? 'shuffle' : 'froggoli';
+	};
+	is(subs::guide_character_setting('guide_character'), 'shuffle', 'the house-wide Guide choice wins');
+}
+{
+	local *subs::setting_grabber = sub {
+		my ($opts) = @_;
+		return (($opts->{'device'} || '') eq 'all') ? undef : 'shuffle';
+	};
+	is(subs::guide_character_setting('guide_character'), 'shuffle', 'a per-machine Guide choice is read when the house row is absent');
+}
+{
+	local *subs::setting_grabber = sub {
+		my ($opts) = @_;
+		return (($opts->{'device'} || '') eq 'all') ? undef : 30;
+	};
+	is(subs::guide_character_shuffle_minutes(), 30, 'a per-machine Shuffle cadence is read when the house row is absent');
+}
+like(read_file("$root/templates/manager.html.ep"), qr/guide_character_setting/, 'the companion reads the same fallback');
+like(read_file("$root/lib/JawnOS/Domain/Guide.pm"), qr/guide_character_setting/, 'the active-character reader uses it');
+like(read_file("$root/lib/JawnOS/Domain/TheJawn.pm"), qr/guide_character_setting/, 'and so does the speaking persona');
 
 my $health_js = read_file("$root/public/js/manager/health.js");
 like($health_js, qr/#health_guide_character/, 'the picker has its change handler');

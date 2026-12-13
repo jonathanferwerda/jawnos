@@ -173,7 +173,7 @@ sub _health_thejawn_companion_size {
 # Jawn is the default and the hand-written rig; the others render from their
 # data file. An unknown or unreadable id falls back to Jawn.
 sub _health_guide_character {
-	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_character', device => 'all' }) };
+	my $value = &subs::guide_character_setting('guide_character');
 	return &subs::guide_character_normalize($value);
 }
 

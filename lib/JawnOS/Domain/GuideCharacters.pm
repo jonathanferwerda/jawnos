@@ -106,11 +106,24 @@ sub guide_character_shuffle_minutes_list {
 	} } @GUIDE_SHUFFLE_MINUTES ];
 }
 
+# One Guide character setting, house-wide first and this machine's row as
+# the fallback. The picker writes house-wide now, but a machine that chose
+# Shuffle or a cadence before that split kept the choice on its own row; without
+# the fallback the manager reads no house row and quietly falls back to Jawn.
+sub guide_character_setting {
+	my ($name) = @_;
+	$name = 'guide_character' unless defined $name && length $name;
+	my $value = eval { &subs::setting_grabber({ app => 'health', setting => $name, device => 'all' }) };
+	$value = eval { &subs::setting_grabber({ app => 'health', setting => $name }) }
+		unless defined $value && !ref $value && length $value;
+	return $value;
+}
+
 # The stored Shuffle cadence (house-wide, like the character choice), or
 # the twelve-hour default when no setting row exists yet. Reading the
 # setting is guarded: outside the manager (tests, tools) there is none.
 sub guide_character_shuffle_minutes {
-	my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_character_shuffle_minutes', device => 'all' }) };
+	my $raw = &guide_character_setting('guide_character_shuffle_minutes');
 	return guide_character_shuffle_minutes_normalize($raw);
 }
 

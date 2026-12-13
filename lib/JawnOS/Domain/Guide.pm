@@ -2069,7 +2069,7 @@ my $GUIDE_AMBIENT_CONVERSATIONS = { '' => 1, thejawn_bubble => 1, help => 1 };
 # house-wide setting; Shuffle resolves to this slot's avatar so a thread follows
 # the character the person is actually talking to.
 sub guide_active_character {
-	my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_character', device => 'all' }) };
+	my $raw = &subs::guide_character_setting('guide_character');
 	my $id = eval { &subs::guide_character_normalize($raw) } // 'jawn';
 	$id = eval { &subs::guide_character_shuffle_id() } || 'jawn' if $id eq 'shuffle';
 	return $id;

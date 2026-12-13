@@ -14,7 +14,9 @@ mood transition, or the gaze returning to centre returns it to the display's
 rate.
 
 The chosen character is a house-wide setting, `health/guide_character`, picked
-in **Health → Guide → Guide character**. The same avatar is drawn on the Guide
+in **Health → Guide → Guide character**. A machine that chose a character or
+Shuffle cadence before the setting became house-wide keeps its own row, and the
+readers fall back to it when no house row exists (`guide_character_setting`). The same avatar is drawn on the Guide
 pill's portrait, in the large scene on the Guide stage, and on the desktop
 companion. Each avatar dresses for the day: Jawn rotates his wardrobe (the
 hoodie joined it) and wears an accessory (the suit keeps its tie), and every
@@ -91,7 +93,11 @@ broken one.
   calendar day (three days before it repeats), exactly as Jawn rotates his
   thirteen-outfit wardrobe; a data character with only one outfit keeps it.
   Clothes paint after the eyes and mouth, so leave the mouth (around
-  `x 93, y 170`) clear.
+  `x 93, y 170`) clear. A torso outfit that can hang past the silhouette
+  should clip itself to the character's body, as the Disoriented Cat's
+  cardigan, gown and pyjamas do with `disoriented-body-clip`: the template has
+  no body clip for data characters, so an unclipped sleeve or hem shows beside
+  the right edge instead of on the body.
 - `accessories` — an object of name → raw SVG. The rig wears one a day on the
   same calendar day as the outfit, so a character with two accessories changes
   the prop as it changes clothes; each data character ships one. An explicit

@@ -281,7 +281,7 @@ sub the_jawn_speaking_persona {
 	my $persona = &the_jawn_persona($opts);
 	return $persona if ref $opts->{'persona'} eq 'HASH';
 	my $id = exists $opts->{'character'} ? $opts->{'character'} : eval {
-		&subs::setting_grabber({ app => 'health', setting => 'guide_character', device => 'all' })
+		&subs::guide_character_setting('guide_character')
 	};
 	$id = eval { &subs::guide_character_normalize($id) } // 'jawn';
 	return $persona if !defined $id || $id eq 'jawn';
