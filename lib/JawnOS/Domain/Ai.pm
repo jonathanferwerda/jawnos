@@ -1949,7 +1949,7 @@ our %VOICE_VERB_GROUP = (
 	find => 'records', lookup => 'records', weather => 'records', history => 'records',
 	person => 'records', place => 'records', note => 'records', task => 'records',
 	measure => 'records', agenda => 'records', recall => 'records', travel => 'records',
-	media => 'records', money => 'records', records => 'records', brief => 'records', inventory_query => 'records', warehouse_query => 'records', budget_query => 'records', accounting_query => 'records', market_query => 'records', email_query => 'records', gallery_query => 'records', news_query => 'records', store_query => 'records', office_query => 'records', music_query => 'records', people_query => 'records', travel_query => 'records', appointments_query => 'records', studio_query => 'records',
+	media => 'records', money => 'records', records => 'records', brief => 'records', inventory_query => 'records', warehouse_query => 'records', budget_query => 'records', accounting_query => 'records', market_query => 'records', email_query => 'records', gallery_query => 'records', news_query => 'records', store_query => 'records', office_query => 'records', music_query => 'records', people_query => 'records', travel_query => 'records', appointments_query => 'records', studio_query => 'records', synth_query => 'records',
 	capabilities => 'records', translate => 'records', translate_languages => 'records',
 	create => 'records', remind => 'records', update => 'records', delete => 'records',
 	undo => 'records', promote => 'records', discard => 'records', stop => 'records',
@@ -1974,7 +1974,7 @@ our %VOICE_VERB_GROUP = (
 
 our %VOICE_READ_VERB = map { $_ => 1 } qw(
 	find lookup weather history person place note task measure agenda recall
-	travel media money records brief capabilities translate translate_languages inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query
+	travel media money records brief capabilities translate translate_languages inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query
 	jawn_house froggoli_quick shrobbes_stores pillow_rest president_record sun_day strawbeery_kitchen
 	leonard_wander appetite_wants alien_outside canary_alerts squirrelly_lost madam_quiet
 	doctor_check scarapy_route lilys_boyfriend_company disoriented_cat_gentle

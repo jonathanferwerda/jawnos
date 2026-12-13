@@ -5170,6 +5170,35 @@ sub people_intent_plan {
 	};
 }
 
+# Synth commands decline here, deliberately: there is no staged synth
+# app action to route a preset choice or a knob turn to. The Synth
+# window's chosen sound and patch live in that window (in-memory state
+# and localStorage), and the server-side patch route is the Studio
+# engine's, sounding only while its transport plays - staging either
+# from here would be inventing a write. So every shape declines and is
+# left to the model and the Synth panel itself: preset selects, named
+# control sets in or out of range, octave, arpeggiator, sequencer, mono
+# and MIDI shapes alike, as do the neighbours' own lanes (playback,
+# Studio transport and pedals, volume). Reads settle in synth_query.
+sub synth_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $flat = lc "$question";
+	$flat =~ s/[\x{2018}\x{2019}]/'/g;
+	$flat =~ s/\s+/ /g;
+	$flat =~ s/^\s+|\s+$//g;
+	$flat =~ s/^(?:please\s+)//;
+	$flat =~ s/\s*(?:please|now)\s*[.!]*\s*$//;
+	$flat =~ s/[.!]\s*$//;
+	return undef unless length $flat;
+	# No staged synth action exists for any of these, in range or out.
+	return undef if $flat =~ /\b(?:synth|synthesi[sz]er|preset|patch)\b/
+		&& $flat =~ /^(?:set|turn|switch|change|load|select|choose|use|make|put|raise|lower|boost|cut)\b/;
+	return undef if $flat =~ /^(?:set|turn|switch|change|load|select|choose|use|make|put|raise|lower)\b.*\b(?:cutoff|resonance|attack|decay|sustain|release|detune|lfo|drive|octave|arpeggiator|sequencer|mono|glide)\b/;
+	return undef if $flat =~ /\bvolume\b|\bstudio\b|\btransport\b|\bpedals?\b/;
+	return undef;
+}
+
 # Turn a clear leave/arrive duty command into its staged travel action:
 #   "stop the music when I leave home"
 #   "when I leave the house, turn the music off"

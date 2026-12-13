@@ -569,6 +569,22 @@ our @guide_tools_generated = (
 		},
 	},
 	{
+		name => 'synth_query',
+		desc => 'answer a synth question from the Synth preset library the Synth window offers: the instruments and their sounds, the sounds matching words, one named sound read with its voice engine, waveform and voice count, one named sound\'s named control (filter cutoff or resonance, filter envelope, attack, decay, sustain or release, detune, LFO rate or pitch, drive, voices, wave, transpose, noise, damping or brightness) and all its knob values. Set "mode" to status, counts, families, family (one instrument in "family", "count" of its sounds), presets (sounds matching "q", optionally in one "family"), preset (one sound in "name" or "preset"), control (one sound and one "control"), or controls (one sound\'s knob values). The sound chosen in the open Synth window, with its octave, arpeggiator, sequencer, mono and MIDI-learn state, lives in that window and is not read here. Playback stays the music tools, the Studio engine, pedals and transport stay the Studio tools, and volume stays the sound app\'s; choosing a sound or turning a knob has no staged synth action and declines rather than guessing. It never guesses a sound, an instrument or a control',
+		example => '{"action":"synth_query","mode":"presets"}',
+		args => {
+			'control' => 'filter cutoff',
+			'count' => '5',
+			'family' => 'Bass',
+			'mode' => 'presets',
+			'name' => 'Concert Grand',
+			'preset' => 'Concert Grand',
+			'q' => 'grand',
+			'search' => 'grand',
+			'timestamp' => 'a moment in epoch milliseconds',
+		},
+	},
+	{
 		name => 'agenda',
 		desc => 'answer what is on the person\'s calendar: set "period" to today, tomorrow or this week to list that period\'s appointments, or set "which" to next for their next appointment. It reads only the appointments they can see, grouped by day; never guess an appointment',
 		example => '{"action":"agenda","period":"today"}',

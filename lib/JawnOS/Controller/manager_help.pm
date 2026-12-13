@@ -967,6 +967,7 @@ sub action_34818 {
 			|| &help::people_intent_plan($question)
 			|| &help::travel_intent_plan($question)
 			|| &help::studio_intent_plan($question)
+			|| &help::synth_intent_plan($question)
 			|| &help::delayed_intent_plan($question)
 			|| &help::start_intent_plan($question)
 			|| &help::quick_reply_plan($question);
@@ -1838,7 +1839,7 @@ sub action_34818 {
 		my %GUIDE_READ_VERB = map { $_ => 1 } qw(
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
-			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query
+			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
@@ -3304,6 +3305,36 @@ sub action_37741 {
 		});
 	} || {};
 	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read the studio.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
+# The synth answer: the Synth preset library as the Synth window offers
+# it - the instruments and their sounds, the sounds matching words, one
+# named sound and its named controls. "mode" picks the shape; "family"
+# names an instrument, "name"/"preset" a sound, "q" words to match and
+# "control" one control of a named sound. The sound chosen in the open
+# Synth window lives in that window and is declined, not guessed;
+# playback stays the music tools', Studio transport and pedals stay the
+# Studio lanes', and volume stays the sound app's.
+# GET /manager/help/synth_query
+sub action_37742 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_synth_answer({
+			mode => $c->param('mode') || '',
+			family => $c->param('family') || '',
+			name => $c->param('name') || '',
+			preset => $c->param('preset') || '',
+			q => $c->param('q') || '',
+			search => $c->param('search') || '',
+			control => $c->param('control') || '',
+			index => $c->param('index') || '',
+			count => $c->param('count') || '',
+			timestamp => $c->param('timestamp') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read the Synth library.') })
 		unless ref $r eq 'HASH' && $r->{'ok'};
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }

@@ -4019,6 +4019,134 @@ sub voice_funnel_studio_answer {
 	return { handled => 1, kind => 'studio', mode => $params->{'mode'}, speech => $r->{'speech'} };
 }
 
+# Turn a synth-shaped question into guide_synth_answer arguments, or
+# undef when the shape does not settle. This parser is reads only, over
+# the Synth preset library: the instruments and their sounds, sounds
+# matching words, one named sound, and one named sound's named control
+# or all its knobs. It declines, so their own lanes keep them: music
+# playback (play, pause, stop, skip, next track, what's playing),
+# Studio transport, pedals, routing and recording, volume (the sound
+# app), the sound chosen in the open Synth window (window-local state
+# with no server source), and every command - choosing a sound or
+# turning a knob has no staged synth action, so synth_intent_plan
+# declines it on the Guide screen. The synth_query tool still answers
+# the shaped forms when the model calls it.
+sub _voice_funnel_synth_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	$low =~ s/\s+/ /g;
+	$low =~ s/^\s+|\s+$//g;
+	$low =~ s/[.!?]+\s*$//;
+	return undef unless length $low;
+
+	# Volume is the sound app's, never a synth control read here.
+	return undef if $low =~ /\bvolume\b/;
+	# Studio transport, pedals, routing and recording are Studio lanes.
+	return undef if $low =~ /\b(?:studio|transport|pedalboards?|pedals?|bounce|mixer|routing|recording|recorded)\b/;
+	# Music playback and its library shapes are the music lanes'.
+	return undef if $low =~ /\bepisodes?\b|\bqueue\b|\bplaylist\b|\bartist\b|\balbum\b/;
+	return undef if $low =~ /^(?:please\s+)?(?:play|pause|resume|stop|toggle|skip|next|previous|prev)\b/;
+	return undef if $low =~ /\bwhat(?:'s| is)\s+playing\b/
+		|| $low =~ /\bwhat\s+(?:song|track)\s+is\b/
+		|| $low =~ /\bnext\s+(?:song|track)\b/;
+	# The open window's chosen sound, octave, arpeggiator, sequencer,
+	# mono, glide and MIDI-learn state live in that window; no server
+	# source backs a spoken read of them.
+	return undef if $low =~ /\bcurrently\s+(?:loaded|selected|chosen|set)\b|\bcurrent\s+(?:preset|sound|patch)\b|\bwhat\s+preset\s+(?:is|am i)\b|\bwhat\s+sound\s+(?:is|am i)\b|\bwhich\s+(?:preset|sound)\s+(?:is|am i)\b/;
+	return undef if $low =~ /\b(?:arpeggiator|sequencer|midi\s+learn)\b.*\b(?:on|off|set|speed|rate|pattern|octaves?|playing)\b/
+		&& $low !~ /\b(?:how many|list|show|which|what sounds|what presets)\b/;
+	# Commands never become reads here.
+	return undef if $low =~ /^(?:please\s+)?(?:set|turn|switch|change|load|select|choose|use|make|put|raise|lower|boost|cut|enable|disable)\b/;
+
+	my $clean_name = sub {
+		my ($v) = @_;
+		$v = '' unless defined $v;
+		$v =~ s/^\s+|\s+$//g;
+		$v =~ s/\s+(?:please|now|today)$//;
+		$v =~ s/^\s+|\s+$//g;
+		$v =~ s/^(?:the\s+)//;
+		$v =~ s/\s+(?:synth\s+)?(?:preset|sound|patch)$//;
+		$v =~ s/^\s+|\s+$//g;
+		return $v;
+	};
+	my $control_word = '(?:filter\s+(?:cutoff|envelope|env|attack|decay|sustain|release|type|q)|oscillator\s+[12]\s+detune|osc[12]\s+detune|lfo\s+(?:rate|pitch|cutoff|speed)|cutoff|resonance|attack|decay|sustain|release|detune|drive|transpose|damping|brightness|waveform|voices?)';
+
+	# One named sound's named control, asked as a reading.
+	if ($low =~ /\b($control_word)\b.*\b(?:of|for|in|on)\s+(.+?)$/) {
+		my $control = $1;
+		my $name = $clean_name->($2);
+		return { mode => 'control', control => $control, name => $name } if length $name;
+	}
+	if ($low =~ /\b(?:what(?:'s| is)|the)\s+($control_word)\b.*\b(?:of|for|in|on)\s+(.+?)$/) {
+		my $control = $1;
+		my $name = $clean_name->($2);
+		return { mode => 'control', control => $control, name => $name } if length $name;
+	}
+	# All of one sound's knob values.
+	if ($low =~ /\b(?:knobs?|all values|control values)\b.*\b(?:of|for)\s+(.+?)$/) {
+		my $name = $clean_name->($1);
+		return { mode => 'controls', name => $name } if length $name;
+	}
+	# One sound's counts over the library.
+	if ($low =~ /\bhow\s+many\s+(?:synth\s+)?(?:sounds?|presets?|instruments?|families)\b/) {
+		return { mode => 'counts' };
+	}
+	# The instruments themselves.
+	if ($low =~ /\bsynth\b.*\b(?:instruments?|families)\b/
+		|| ($low =~ /\b(?:which|what|list|show)\b.*\binstruments?\b/ && $low =~ /\bsynth\b/)) {
+		return { mode => 'families' };
+	}
+	# One instrument's sounds.
+	if ($low =~ /\b(?:sounds?|presets?)\s+(?:are\s+there\s+|are\s+|is\s+)?(?:in|under|of)\s+(?:the\s+)?(.+?)(?:\s+(?:family|instrument))?$/
+		|| $low =~ /\bwhat\s+(?:sounds?|presets?)\s+does\s+(.+?)\s+have\b/
+		|| $low =~ /\b(.+?)\s+(?:family|instrument)\b.*\b(?:sounds?|presets?)\b/) {
+		my $name = $clean_name->($1);
+		return { mode => 'family', family => $name } if length $name && $name !~ /^(?:synth|the synth)$/;
+	}
+	# Sounds matching words.
+	if ($low =~ /\b(?:find|search(?:\s+for)?|looking\s+for)\b.*?\b(?:presets?|sounds?)\s+(?:called\s+|named\s+|matching\s+|for\s+|like\s+)?(.+?)$/
+		|| $low =~ /\b(?:presets?|sounds?)\s+(?:called|named|matching)\s+(.+?)$/) {
+		my $q = $clean_name->($1);
+		$q =~ s/^(?:a\s+|an\s+|the\s+)//;
+		return { mode => 'presets', q => $q } if length $q;
+	}
+	# One named sound read whole.
+	if ($low =~ /\bwhat\s+does\s+(.+?)\s+sound\s+like\b/) {
+		my $name = $clean_name->($1);
+		return { mode => 'preset', name => $name } if length $name;
+	}
+	if ($low =~ /\b(?:tell\s+me\s+about|describe|read|what\s+is|what(?:'s))\s+(?:the\s+)?(.+?)(?:\s+(?:synth\s+)?(?:preset|sound|patch))?$/) {
+		my $name = $clean_name->($1);
+		$name =~ s/\s+sounds?$//;
+		return { mode => 'preset', name => $name }
+			if length $name && $low =~ /\b(?:synth|preset|sound|patch)\b/
+			&& $name !~ /^(?:the\s+)?synth$/ && $name !~ /^in\b/ && $name !~ /\blibrary\b/
+			&& $name !~ /\b(?:sounds|presets) (?:are|in|does)\b/;
+	}
+	# The sounds as a list, and the library as a whole.
+	if ($low =~ /\b(?:list|show)\b.*\b(?:synth\s+)?(?:presets?|sounds?)\b/
+		|| $low =~ /\bwhat\s+(?:presets?|sounds?)\s+(?:are\s+)?(?:there|in the synth)\b/) {
+		return { mode => 'presets' };
+	}
+	if ($low =~ /\bsynth\s+(?:library|status|summary)\b/
+		|| $low =~ /\b(?:library|status|summary)\b.*\bsynth\b/) {
+		return { mode => 'status' };
+	}
+	return undef;
+}
+
+sub voice_funnel_synth_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_synth_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_synth_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	return { handled => 1, kind => 'synth', mode => $params->{'mode'}, speech => $r->{'speech'} };
+}
+
+
 # ---- measures --------------------------------------------------------------
 # A measure is recorded on the person's own app: each measure appointment
 # carries an array in `measures`, and one element of that array is one reading
@@ -4612,6 +4740,12 @@ sub voice_funnel_fast($text, $meta = {}) {
 	# presets, measuring and every command decline in the parser.
 	my $studio = &voice_funnel_studio_answer($text, $meta);
 	return $studio if $studio;
+	# The Synth preset library: instruments, sounds matching words, one
+	# sound and its named controls. Music playback, Studio transport
+	# and pedals, volume, the open window's chosen sound and every
+	# command decline in the parser (see it).
+	my $synth = &voice_funnel_synth_answer($text, $meta);
+	return $synth if $synth;
 	# Wave 2's family resolvers: travel distance/nearest/named moment, media
 	# counts/next episode, and the daily shapes. Each returns undef when it is not
 	# sure, so the natural-language Guide keeps the turn.
