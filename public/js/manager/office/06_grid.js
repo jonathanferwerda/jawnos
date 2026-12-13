@@ -588,6 +588,7 @@ function officeGridClose() {
 	if (officeSheetEdit && officeSheetEdit.dirty && typeof jawnosDocPut == 'function') {
 		jawnosDocPut(officeSheetDocKey(officeSheetEdit), officeSheetEdit.model, officeSheetDocBase(officeSheetEdit));
 	}
+	if (officeSheetEdit && typeof officeLocalCopyNotice == 'function') { officeLocalCopyNotice('', '', null); }
 	officeGridCancelFrame();
 	officeGridWin = null;
 	officeGridPendingSaveCallbacks = [];
@@ -685,7 +686,9 @@ function officeGridDocRestore(state, win, onDone) {
 		officeWindowBind(win);
 		if (!rec || !rec.model || !Array.isArray(rec.model.sheets) || !rec.model.sheets.length) { done(false); return; }
 		if (String(rec.base || '') !== base) {
-			officeStatus(jawnosT('A local copy of this sheet from an earlier version is kept.'), false, win);
+			// The saved sheet moved on: its model stands and the copy waits.
+			// Discard on the notice drops the copy for good (office.js).
+			officeLocalCopyNotice(jawnosT('A local copy of this sheet from an earlier version is kept.'), key, win);
 			done(false);
 			return;
 		}
@@ -705,9 +708,11 @@ function officeGridDocRestore(state, win, onDone) {
 
 // A save that wrote the whole live model clears the local copy; a save with
 // newer edits waiting behind it keeps a copy of them, over the saved version.
+// Either way the kept-copy notice no longer describes what is stored.
 function officeGridDocAfterSave(state, keep) {
 	var key = officeSheetDocKey(state);
 	if (!key) { return; }
+	if (typeof officeLocalCopyNotice == 'function') { officeLocalCopyNotice('', '', null); }
 	if (keep) {
 		if (typeof jawnosDocNote == 'function') { jawnosDocNote(key, state.model, officeSheetDocBase(state)); }
 		return;

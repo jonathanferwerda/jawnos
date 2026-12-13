@@ -1195,6 +1195,34 @@ function officeStatus(text, is_error, win) {
 	status.toggle(!!text);
 }
 
+// A local copy the server's newer model kept instead of laying it over the
+// document is the person's to throw away. The notice under the status line
+// carries Discard, which drops this browser's copy (12_documents.js) so the
+// saved document stands, and takes the notice away with it. An empty message
+// clears the notice.
+function officeLocalCopyNotice(message, key, win) {
+	var w = officeWindowResolve(win);
+	if (!w.length) { return; }
+	var notice = $(w[0].querySelectorAll('#office_local_notice'));
+	if (!notice.length) { return; }
+	notice.empty();
+	if (!message) {
+		notice.attr('hidden', 'hidden');
+		return;
+	}
+	notice.append($('<span class="office_notice_text"></span>').text(message));
+	var discard = $('<button type="button" class="office_notice_discard" hint="Discard"></button>')
+		.text((typeof jawnosT === 'function') ? jawnosT('Discard') : 'Discard');
+	discard.on('click', function (e) {
+		if (e && e.preventDefault) { e.preventDefault(); }
+		if (e && e.stopPropagation) { e.stopPropagation(); }
+		if (key && typeof jawnosDocClear == 'function') { jawnosDocClear(key); }
+		officeLocalCopyNotice('', '', win);
+	});
+	notice.append(discard);
+	notice.removeAttr('hidden');
+}
+
 function officePreviewBody(win) {
 	var w = officeWindowResolve(win);
 	if (!w.length) { return $(); }

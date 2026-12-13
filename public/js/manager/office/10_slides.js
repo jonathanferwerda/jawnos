@@ -308,7 +308,8 @@ function officeSlidesCollectCharts(slide) {
 function officeSlidesSetShapeText(model, slideIndex, shapeId, text) {
 	if (!model || !Array.isArray(model.slides)) { return false; }
 	var slide = model.slides[Math.floor(Number(slideIndex))];
-	var shape = officeSlidesFindShape(slide, shapeId);
+	// Deep: a grouped shape's words are its own, edited through the group.
+	var shape = officeSlidesFindShapeDeep(slide, shapeId);
 	if (!shape || shape.type === 'image') { return false; }
 	shape.text = String(text === null || text === undefined ? '' : text);
 	return true;
@@ -676,6 +677,7 @@ function officeSlidesClose() {
 		if (officeSlidesEdit.dirty && typeof jawnosDocPut == 'function') {
 			jawnosDocPut(officeSlidesDocKey(officeSlidesEdit), officeSlidesEdit.model, officeSlidesDocBase(officeSlidesEdit));
 		}
+		if (typeof officeLocalCopyNotice == 'function') { officeLocalCopyNotice('', '', null); }
 	}
 	officeSlidesPendingSaveCallbacks = [];
 	officeSlidesEdit = null;
@@ -718,7 +720,9 @@ function officeSlidesDocRestore(state, win, onDone) {
 		officeWindowBind(win);
 		if (!rec || !rec.model || !Array.isArray(rec.model.slides)) { done(false); return; }
 		if (String(rec.base || '') !== base) {
-			officeStatus(jawnosT('A local copy of this presentation from an earlier version is kept.'), false, win);
+			// The saved deck moved on: its model stands and the copy waits.
+			// Discard on the notice drops the copy for good (office.js).
+			officeLocalCopyNotice(jawnosT('A local copy of this presentation from an earlier version is kept.'), key, win);
 			done(false);
 			return;
 		}
@@ -737,10 +741,12 @@ function officeSlidesDocRestore(state, win, onDone) {
 }
 
 // A save that wrote the whole live deck clears the local copy; a save with
-// newer edits behind it keeps a copy of them over the saved version.
+// newer edits behind it keeps a copy of them over the saved version. Either way
+// the kept-copy notice no longer describes what is stored.
 function officeSlidesDocAfterSave(state, keep) {
 	var key = officeSlidesDocKey(state);
 	if (!key) { return; }
+	if (typeof officeLocalCopyNotice == 'function') { officeLocalCopyNotice('', '', null); }
 	if (keep) {
 		if (typeof jawnosDocNote == 'function') { jawnosDocNote(key, state.model, officeSlidesDocBase(state)); }
 		return;
@@ -758,6 +764,22 @@ function officeSlidesHistoryKey(state, slideIndex, shapeId, notes) {
 	return notes ? (head + ':notes') : (head + ':shape:' + String(shapeId || ''));
 }
 
+// Every text box of a slide, in one walk: its own title and text shapes and,
+// nested as deep as the deck groups them, the text boxes inside a group. The
+// person types in a grouped text box exactly as in any other, so the words, the
+// drafts and the versions are all read through here.
+function officeSlidesWalkTextShapes(slide, visit) {
+	if (!slide || typeof visit !== 'function') { return; }
+	var walk = function(list) {
+		(Array.isArray(list) ? list : []).forEach(function(shape) {
+			if (!shape || typeof shape !== 'object') { return; }
+			if (shape.type === 'title' || shape.type === 'text') { visit(shape); }
+			if (shape.type === 'group') { walk(shape.children); }
+		});
+	};
+	walk(slide.shapes);
+}
+
 function officeSlidesHistoryText(state, slideIndex, shapeId, notes) {
 	state = state || (typeof officeSlidesEdit !== 'undefined' ? officeSlidesEdit : null);
 	var slide = (state && state.model && Array.isArray(state.model.slides))
@@ -765,7 +787,7 @@ function officeSlidesHistoryText(state, slideIndex, shapeId, notes) {
 		: null;
 	if (!slide) { return ''; }
 	if (notes) { return String(slide.notes || ''); }
-	var shape = officeSlidesFindShape(slide, shapeId);
+	var shape = officeSlidesFindShapeDeep(slide, shapeId);
 	return shape ? String(shape.text || '') : '';
 }
 
@@ -785,8 +807,7 @@ function officeSlidesHistoryBases(state) {
 	slides.forEach(function(slide, index) {
 		if (!slide) { return; }
 		out[officeSlidesHistoryKey(state, index, '', true)] = String(slide.notes || '');
-		(Array.isArray(slide.shapes) ? slide.shapes : []).forEach(function(shape) {
-			if (!shape || (shape.type !== 'title' && shape.type !== 'text')) { return; }
+		officeSlidesWalkTextShapes(slide, function(shape) {
 			out[officeSlidesHistoryKey(state, index, shape.id, false)] = String(shape.text || '');
 		});
 	});
@@ -808,10 +829,8 @@ function officeSlidesHistorySnapshot(state) {
 	slides.forEach(function(slide, index) {
 		if (!slide) { return; }
 		officeSlidesHistorySnapshotField(state, index, '', true);
-		(Array.isArray(slide.shapes) ? slide.shapes : []).forEach(function(shape) {
-			if (shape && (shape.type === 'title' || shape.type === 'text')) {
-				officeSlidesHistorySnapshotField(state, index, shape.id, false);
-			}
+		officeSlidesWalkTextShapes(slide, function(shape) {
+			officeSlidesHistorySnapshotField(state, index, shape.id, false);
 		});
 	});
 }
@@ -823,10 +842,8 @@ function officeSlidesHistoryClearDrafts(state) {
 	slides.forEach(function(slide, index) {
 		if (!slide) { return; }
 		jawnosTextDraftClear(officeSlidesHistoryKey(state, index, '', true));
-		(Array.isArray(slide.shapes) ? slide.shapes : []).forEach(function(shape) {
-			if (shape && (shape.type === 'title' || shape.type === 'text')) {
-				jawnosTextDraftClear(officeSlidesHistoryKey(state, index, shape.id, false));
-			}
+		officeSlidesWalkTextShapes(slide, function(shape) {
+			jawnosTextDraftClear(officeSlidesHistoryKey(state, index, shape.id, false));
 		});
 	});
 }
@@ -1542,7 +1559,7 @@ function officeSlidesRenderChartEditors(stageWrap, slide) {
 	});
 }
 
-function officeSlidesAppendShape(parentEl, slide, shape, editable, deep) {
+function officeSlidesAppendShape(parentEl, slide, shape, editable) {
 		if (!shape || typeof shape !== 'object') { return; }
 		if (shape.type === 'title' || shape.type === 'text') {
 			var holder = document.createElement('div');
@@ -1563,9 +1580,10 @@ function officeSlidesAppendShape(parentEl, slide, shape, editable, deep) {
 					area.setAttribute('aria-label', jawnosT('Slide text'));
 				}
 				holder.appendChild(area);
-				// A grouped shape's words are edited through its group; History
-				// belongs to the slide's own text boxes.
-				if (!deep) { holder.appendChild(officeSlidesHistoryButton('text', shape.id)); }
+				// A grouped shape's text box carries its own History too: its
+				// key names the child, so the group's place and the other
+				// children's words are untouched.
+				holder.appendChild(officeSlidesHistoryButton('text', shape.id));
 			}
 			else {
 				var para = document.createElement('p');
@@ -1640,7 +1658,7 @@ function officeSlidesAppendShape(parentEl, slide, shape, editable, deep) {
 		var fakeSlide = { layout: slide.layout, shapes: Array.isArray(shape.children) ? shape.children : [] };
 		fakeSlide.shapes.forEach(function(child) {
 			if (child && typeof child === 'object') {
-				officeSlidesAppendShape(groupHolder, fakeSlide, child, editable, true);
+				officeSlidesAppendShape(groupHolder, fakeSlide, child, editable);
 			}
 		});
 		if (editable) {

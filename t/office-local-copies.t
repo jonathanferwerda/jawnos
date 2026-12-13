@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/office/12_documents.js public/js/manager/office/06_grid.js public/js/manager/office/10_slides.js public/js/manager/office.js perl/help/topics_apps.pl
+# tests-for: public/js/manager/office/12_documents.js public/js/manager/office/06_grid.js public/js/manager/office/10_slides.js public/js/manager/office.js templates/apps/office_app.html.ep perl/help/topics_apps.pl
 # covers:    virtual local copies of an Office spreadsheet and presentation in
 #            the browser's document store (jawnos_documents): the model written
 #            as the person edits, restored on reopen only over the same saved
@@ -58,6 +58,22 @@ like($grid, qr/if \(officeSheetEdit && officeSheetEdit\.dirty && typeof jawnosDo
 	'closing keeps the unsaved model');
 like($grid, qr/officeGridDocAfterSave\(state, false\);/, 'a successful save clears the copy');
 like($grid, qr/officeGridDocAfterSave\(state, true\);/, 'a save with newer edits keeps them');
+like($grid, qr/officeLocalCopyNotice\(jawnosT\('A local copy of this sheet from an earlier version is kept\.'\), key, win\)/,
+	'the kept sheet copy is reported with the notice that can drop it');
+like($grid, qr/officeLocalCopyNotice\('', '', null\)/, 'a save or a close takes the notice away');
+
+# --- the kept copy is the person's to discard --------------------------------
+# The notice beside the status carries an explicit Discard, which clears the
+# browser's copy (jawnosDocClear) so the newer saved document stands.
+like($office, qr/function officeLocalCopyNotice\(message, key, win\)/, 'one helper shows the kept-copy notice');
+like($office, qr/if \(key && typeof jawnosDocClear == 'function'\) \{ jawnosDocClear\(key\); \}/,
+	'its Discard clears that copy');
+like($office, qr/officeLocalCopyNotice\('', '', win\);/, 'and takes the notice away with it');
+like($office, qr/class="office_notice_discard" hint="Discard"/, 'the notice carries an explicit Discard control');
+like($templ, qr/<div id="office_local_notice" hidden><\/div>/, 'the window holds the notice beside the status');
+like($templ, qr/#office #office_local_notice\[hidden\] \{ display: none; \}/, 'hidden until a copy is kept');
+like($templ, qr/#office \.office_notice_discard \{/, 'the Discard control has its own look');
+like($slides, qr/officeLocalCopyNotice\('', '', null\)/, 'the deck save and close take the notice away too');
 
 # --- the presentation's copy -------------------------------------------------
 like($slides, qr/'office-slides:' \+ state\.uuid/, 'a deck is keyed by its own uuid');
@@ -71,6 +87,8 @@ like($slides, qr/if \(officeSlidesEdit\.dirty && typeof jawnosDocPut == 'functio
 	'closing keeps the unsaved deck');
 like($slides, qr/officeSlidesDocAfterSave\(state, false\);/, 'a successful save clears it');
 like($slides, qr/officeSlidesDocAfterSave\(state, true\);/, 'a save with newer edits keeps them');
+like($slides, qr/officeLocalCopyNotice\(jawnosT\('A local copy of this presentation from an earlier version is kept\.'\), key, win\)/,
+	'the kept deck copy is reported with the notice that can drop it');
 
 # --- the deck's text history -------------------------------------------------
 like($slides, qr/function officeSlidesHistoryKey\(state, slideIndex, shapeId, notes\)/,
@@ -102,6 +120,26 @@ like($slides, qr/officeSlidesMarkDirty\(\);\n\tofficeSlidesRender\(\);/, 'then m
 like($templ, qr/#office \.office_slides_notes_head \{ display: flex;/, 'the notes header holds its History control');
 like($templ, qr/#office \.office_slides_shape_history \{ position: absolute;/, 'a text box\'s History sits in its corner');
 
+# --- a grouped shape's text box has its own History --------------------------
+# The deck's History reached only top-level shapes; a text box inside a group is
+# edited like any other, so the lookup walks groups, the walk collects every box
+# (its own words, draft and versions), and the button is drawn on the child.
+like($slides, qr/function officeSlidesWalkTextShapes\(slide, visit\)/, 'one walk reaches every text box, grouped or not');
+like($slides, qr/if \(shape\.type === 'group'\) \{ walk\(shape\.children\); \}/, 'and goes down through a group');
+like($slides, qr/officeSlidesWalkTextShapes\(slide, function\(shape\) \{\n\t\t\tout\[officeSlidesHistoryKey/,
+	'the words each box opened with include grouped boxes');
+like($slides, qr/officeSlidesWalkTextShapes\(slide, function\(shape\) \{\n\t\t\tofficeSlidesHistorySnapshotField/,
+	'a save takes a version of a grouped box too');
+like($slides, qr/officeSlidesWalkTextShapes\(slide, function\(shape\) \{\n\t\t\tjawnosTextDraftClear/,
+	'and the drafts are cleared for them');
+like($slides, qr/var shape = officeSlidesFindShapeDeep\(slide, shapeId\);\n\tif \(!shape \|\| shape\.type === 'image'\)/,
+	'a text box\'s words are set through the deep lookup');
+like($slides, qr/var shape = officeSlidesFindShapeDeep\(slide, shapeId\);\n\treturn shape \? String\(shape\.text/,
+	'and History reads a grouped box through it');
+like($slides, qr/officeSlidesAppendShape\(groupHolder, fakeSlide, child, editable\);/, 'a grouped child is drawn like any other shape');
+unlike($slides, qr/if \(!deep\)/, 'so its History is no longer skipped');
+like($slides, qr/holder\.appendChild\(officeSlidesHistoryButton\('text', shape\.id\)\);/, 'every editable text box carries History');
+
 # --- closing a window keeps both copies --------------------------------------
 like($office, qr/12_documents\.js/, 'the document store is one of the Office parts');
 like($office, qr/jawnosDocPut\(officeSheetDocKey\(slot\.officeSheetEdit\), slot\.officeSheetEdit\.model, officeSheetDocBase\(slot\.officeSheetEdit\)\)/,
@@ -115,6 +153,9 @@ like($help, qr/keeps a copy of the sheet in this browser/, 'the help names the s
 like($help, qr/keeps a copy of the deck in this browser/, 'and the presentation copy');
 like($help, qr/a successful save clears the copy/, 'including when it goes away');
 like($help, qr/History beside a slide\\'s text box and beside Speaker notes/, 'the deck History control');
+like($help, qr/and beside a text box inside a group/, 'and a grouped text box carries History too');
+like($help, qr/Discard on the notice throws the earlier copy away/, 'the help names Discard on the kept-copy notice');
+like($help, qr/'Discard'/, 'and Discard is one of the Office controls');
 like($help, qr/it restores words only/, 'and the text-only boundary');
 
 # --- the pure helpers under node ---------------------------------------------
@@ -156,11 +197,17 @@ const body = [
 	extract(grid, 'officeSheetDocKey'),
 	extract(grid, 'officeSheetDocBase'),
 	extract(slides, 'officeSlidesFindShape'),
+	extract(slides, 'officeSlidesFindShapeDeep'),
+	extract(slides, 'officeSlidesSetShapeText'),
 	extract(slides, 'officeSlidesHistoryKey'),
-	extract(slides, 'officeSlidesHistoryText')
+	extract(slides, 'officeSlidesHistoryText'),
+	extract(slides, 'officeSlidesWalkTextShapes'),
+	extract(slides, 'officeSlidesHistoryBases')
 ].join('\n');
 vm.runInContext(body + '\nthis.api = { jawnosDocPlain, jawnosDocParse, jawnosDocEqual,'
-	+ ' officeSheetDocKey, officeSheetDocBase, officeSlidesHistoryKey, officeSlidesHistoryText };\n', sandbox);
+	+ ' officeSheetDocKey, officeSheetDocBase, officeSlidesFindShape, officeSlidesFindShapeDeep,'
+	+ ' officeSlidesSetShapeText, officeSlidesHistoryKey, officeSlidesHistoryText,'
+	+ ' officeSlidesWalkTextShapes, officeSlidesHistoryBases };\n', sandbox);
 const api = sandbox.api;
 
 function eq(actual, expected, what) {
@@ -205,6 +252,37 @@ const slideModel = { uuid: 'd1', model: { slides: [
 eq(api.officeSlidesHistoryText(slideModel, 0, 'x1', false), 'Hello', 'the title words');
 eq(api.officeSlidesHistoryText(slideModel, 0, '', true), 'say this', 'the notes words');
 eq(api.officeSlidesHistoryText(slideModel, 3, 'x1', false), '', 'a slide that is not there has no words');
+
+// A text box inside a group is a box of its own: its words are read and written
+// through the group, and it keeps the stream named by its own id.
+const grouped = { uuid: 'g1', model: { slides: [
+	{ notes: '', shapes: [
+		{ id: 'x1', type: 'title', text: 'Top' },
+		{ id: 'x2', type: 'group', children: [
+			{ id: 'x3', type: 'text', text: 'Inside' },
+			{ id: 'x4', type: 'group', children: [ { id: 'x5', type: 'text', text: 'Deeper' } ] }
+		] }
+	] }
+] } };
+eq(api.officeSlidesHistoryText(grouped, 0, 'x3', false), 'Inside', 'a grouped box reads its words');
+eq(api.officeSlidesHistoryText(grouped, 0, 'x5', false), 'Deeper', 'a box inside a nested group too');
+eq(api.officeSlidesSetShapeText(grouped.model, 0, 'x3', 'Changed'), true, 'a grouped box takes new words');
+eq(grouped.model.slides[0].shapes[1].children[0].text, 'Changed', 'through its own place in the model');
+eq(api.officeSlidesSetShapeText(grouped.model, 0, 'x5', 'Bottom'), true, 'so does a nested one');
+eq(grouped.model.slides[0].shapes[1].children[1].children[0].text, 'Bottom', 'without touching its group');
+eq(grouped.model.slides[0].shapes[1].children[0].id, 'x3', 'and the group keeps its children');
+const bases = api.officeSlidesHistoryBases(grouped);
+eq(Object.keys(bases).sort(), [
+	'office-slides:g1:s0:notes',
+	'office-slides:g1:s0:shape:x1',
+	'office-slides:g1:s0:shape:x3',
+	'office-slides:g1:s0:shape:x5'
+], 'every text box has its own base, grouped or not');
+eq(bases['office-slides:g1:s0:shape:x3'], 'Changed', 'a grouped box\'s base is its own words');
+eq(bases['office-slides:g1:s0:shape:x5'], 'Bottom', 'and the nested box\'s is too');
+const walked = [];
+api.officeSlidesWalkTextShapes(grouped.model.slides[0], (shape) => { walked.push(shape.id); });
+eq(walked, ['x1', 'x3', 'x5'], 'the walk visits the top box and the grouped boxes in order');
 
 console.log('ok');
 PROBE
