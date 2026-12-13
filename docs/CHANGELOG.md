@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5743 - Guide: people answers, relationship plan and their fast paths
 - v0.1.5742 - landing: add the testing candidate between working and main
 - v0.1.5741 - IDE agent: fold thread settings behind a Configure button
 - v0.1.5740 - Guide: music answers, player commands and their fast paths

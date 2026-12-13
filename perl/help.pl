@@ -5118,6 +5118,58 @@ sub music_intent_plan {
 	return undef;
 }
 
+# Turn a clear relationship command into its staged people action:
+#   "make testing a friend"
+#   "set testing's relationship to stranger"
+#   "mark testing as an enemy"
+# The returned plan is the executor's to stage - this plan never
+# writes. The people app action (people/friend) is the one staged
+# write the People panel already offers the Guide, and it stages only
+# when the named person settles on exactly one roster entry, so a
+# guessed person is never reclassified. Creating a person has no
+# staged app action - the panel and Relational make people - and
+# editing contact lines, birthdays, roles or till access likewise
+# stay with the panel, so those shapes decline here rather than
+# inventing a write. Read questions stay with people_query.
+sub people_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $flat = lc "$question";
+	$flat =~ s/[\x{2018}\x{2019}]/'/g;
+	$flat =~ s/\s+/ /g;
+	$flat =~ s/^\s+|\s+$//g;
+	$flat =~ s/^(?:please\s+)//;
+	$flat =~ s/\s*(?:please|now)\s*[.!]*\s*$//;
+	$flat =~ s/[.!]\s*$//;
+	return undef unless length $flat;
+	# Reads never become writes.
+	return undef if $flat =~ /^(?:what|how|when|where|who|why|is|are|was|were|show|read|list|tell)\b/;
+	# The relational board is not this panel, and a role or PIN change
+	# is the panel's own editor, never this staged action.
+	return undef if $flat =~ /\brelational\b|\bboard\b|\brole\b/;
+	return undef if $flat =~ /\b(?:edit|update|change)\b.*\b(?:phone|email|birthday|contact|address|pin|tag)\b/;
+	return undef if $flat =~ /'s\s+(?:phone|email|birthday|address|(?:till\s+)?pin|tag)\b/ && $flat !~ /relationship/;
+
+	my ($name, $value);
+	if ($flat =~ /^(?:make|mark)\s+(.+?)\s+(?:a\s+|an\s+|as\s+an?\s+|as\s+a\s+)?(friend|stranger|enemy)$/
+		|| $flat =~ /^set\s+(?:the\s+)?(.+?)'s\s+relationship\s+to\s+(friend|stranger|enemy)$/
+		|| $flat =~ /^(?:change|update)\s+(?:the\s+)?(.+?)'s\s+relationship\s+to\s+(friend|stranger|enemy)$/) {
+		($name, $value) = ($1, $2);
+	}
+	return undef unless defined $name && defined $value && $value =~ /^(?:friend|stranger|enemy)$/;
+	$name =~ s/^\s+|\s+$//g;
+	$name =~ s/^the\s+//;
+	$name =~ s/\s+(?:please|now)$//;
+	return undef unless length $name;
+	my $entry = eval { &subs::_guide_people_find_one($name) };
+	return undef unless ref $entry eq 'HASH' && length($entry->{'app'} // '');
+	return {
+		action => 'app', app => 'people', do => 'friend',
+		params => { app => $entry->{'app'}, source => 'people', value => $value },
+		final => 1,
+	};
+}
+
 # Turn a clear mark-mail-read command into its staged email action:
 #   "mark all my mail read"
 #   "mark the inbox read"

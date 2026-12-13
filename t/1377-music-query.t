@@ -469,7 +469,7 @@ like($tool->{'desc'} // '', qr/what comes next/, 'its words name the queue');
 ok($tool && ($tool->{'args'} // {})->{'setting'}, 'it takes a setting');
 my ($fallback) = grep { ($_->{'name'} // '') eq 'music_query' } @gb::guide_tools_fallback;
 ok($fallback, 'the hand-written fallback row is in step');
-is(scalar @gb::guide_tools, 77, 'the registry now holds 77 tools');
+is(scalar @gb::guide_tools, 78, 'the registry now holds 78 tools');
 is(eval { &subs::voice_verb_group('music_query') }, 'records', 'its voice group resolves to records');
 
 my %route = map { lc($_->[1]) . ' ' . $_->[2] => $_->[3] } @{ JawnOS::Routes->table };

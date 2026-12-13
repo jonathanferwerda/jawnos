@@ -566,7 +566,7 @@ my %guide_program_read_verb = map { $_ => 1 } qw(
 	say ask done find lookup weather history person place note task measure
 	agenda recall travel media money records brief capabilities translate
 	translate_languages play_music open_app close_app open_gallery show_place
-	where_when help compute inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query
+	where_when help compute inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query
 );
 
 sub _guide_program_step_writes($step) {
@@ -1419,6 +1419,7 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		store_query => { path => '/manager/help/store_query', keys => [qw(mode item search q order customer cx uuid period group type category count timestamp)] },
 		office_query => { path => '/manager/help/office_query', keys => [qw(mode kind status visibility owner q search title uuid version variable count timestamp)] },
 		music_query => { path => '/manager/help/music_query', keys => [qw(mode setting index name count timestamp)] },
+		people_query => { path => '/manager/help/people_query', keys => [qw(mode name q search group relationship which days period app uuid count timestamp)] },
 	);
 	if ($read_route{$name}) {
 		my $spec = $read_route{$name};

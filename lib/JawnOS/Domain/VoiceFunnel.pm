@@ -3283,6 +3283,233 @@ sub voice_funnel_music_answer {
 	return { handled => 1, kind => 'music', mode => $params->{'mode'}, speech => $r->{'speech'} };
 }
 
+# Turn a people-shaped question into guide_people_answer arguments, or
+# undef when the shape does not settle. This parser is reads only, over
+# the People panel itself: the roster and its search, who is in a named
+# group, which groups a person is in, the coming birthdays, counts,
+# the groups and the staff roles. It declines, so their own lanes keep
+# them: the person answer's spoken shapes ("who is X", "what's X's
+# phone/birthday/age", "how do I know X", "how old is X"), the history
+# answer's last/first/next-saw and visit shapes, the agenda's
+# appointment shapes, health feelings and the relational board (not
+# people-panel reads), mail/photo/news/money/note/task shapes, and
+# every command (the staged people/friend action is planned on the
+# Guide screen by people_intent_plan). The people_query tool still
+# answers one-person and seen reads when the model calls it.
+sub _voice_funnel_people_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	$low =~ s/\s+/ /g;
+	$low =~ s/^\s+|\s+$//g;
+	$low =~ s/[.!?]+\s*$//;
+	return undef unless length $low;
+
+	# Health feelings and the relational board are not this panel.
+	return undef if $low =~ /\bhealth\b|\bfeelings?\b|\bmood\b|\brelational\b|\bboard\b|\bhow am i feeling\b|\bhow do i feel\b/;
+	# Other panels' shapes keep their own parsers.
+	return undef if $low =~ /\b(?:unread|inbox|mailbox|headlines?|magazine|photos?|gallery|pictures?|agenda|calendar|checklist|weather|forecast|balance|budget|money)\b/;
+	return undef if $low =~ /\b[\w']+\s+(?:note|notes|task|tasks)\b/ && $low !~ /\bwith notes\b/;
+	return undef if $low =~ /\bnext\s+appointment\b|\bappointments?\b.*\bwith\b|\bon\s+my\s+(?:calendar|agenda)\b/;
+	# Commands never become reads here.
+	return undef if $low =~ /^(?:please\s+)?(?:add|create|delete|remove|update|change|set|make|assign|rename|forget|edit|send|call|message|book|schedule|save)\b/;
+	return undef if $low =~ /\bmake\b.*\b(?:friend|stranger|enemy)\b/;
+
+	# The person answer's own contact, birthday, age and relationship
+	# shapes, verbatim in kind.
+	return undef if $low =~ /\bhow\s+old\s+(?:is|was|are)\s+.+$/
+		|| $low =~ /\bwhat\s+age\s+(?:is|was)\s+.+$/
+		|| $low =~ /\bwhen\s+(?:was|were)\s+.+\s+born\b/
+		|| $low =~ /\bhow\s+do\s+(?:i|we|you)\s+know\s+.+$/
+		|| $low =~ /\bwhat(?:'s|s|\s+is)\s+(?:my|our)\s+relationship\s+(?:to|with)\s+.+$/
+		|| $low =~ /\bwhat(?:'s|s|\s+is|\s+are)\s+.+?'s\s+(?:phone(?:\s+number)?|mobile|cell(?:ular)?|number|e-?mail(?:\s+address)?|mail|birthday|age)\b/
+		|| $low =~ /\bwhen(?:'s|s|\s+is|\s+was)\s+.+?'s\s+birthdays?\b/;
+	# The history answer's own last/first/next and visit shapes.
+	return undef if $low =~ /\bwhen\s+did\s+i\b/
+		|| $low =~ /\bwhen\b[^?]*\b(?:saw|see|seen|visit(?:ed|s)?|met)\b/
+		|| $low =~ /\b(?:last|first|next|previous|latest)\b[^?]*\b(?:saw|see|seen|visit(?:ed|s)?|met|been)\b/
+		|| $low =~ /\bhow\s+many\s+times\b[^?]*\b(?:see|saw|seen|visit|met)\b/
+		|| $low =~ /\bhave\s+(?:i|we)\s+(?:seen|visited|met)\b|\bdid\s+(?:i|we)\s+(?:see|visit|meet)\b|\bhow\s+long\s+(?:ago|since)\b[^?]*\b(?:see|saw|seen|visit|met)\b/;
+
+	my $clean_name = sub {
+		my ($v) = @_;
+		$v = '' unless defined $v;
+		$v =~ s/^\s+|\s+$//g;
+		$v =~ s/\s+(?:please|now|today)$//;
+		$v =~ s/^\s+|\s+$//g;
+		$v =~ s/^(?:the\s+)//;
+		return $v;
+	};
+	my %category = (
+		communities => 'communities', community => 'communities',
+		clubs => 'clubs', club => 'clubs',
+		teams => 'teams', team => 'teams',
+		projects => 'projects', project => 'projects',
+		institutions => 'institutions', institution => 'institutions',
+		governments => 'governments', government => 'governments',
+		corporations => 'corporations', corporation => 'corporations',
+		places => 'places', place => 'places',
+		vendors => 'vendors', vendor => 'vendors',
+		events => 'events', event => 'events',
+	);
+
+	# Who holds a named role.
+	if ($low =~ /\bwho\s+(?:holds|has)\s+(?:the\s+)?(.+?)\s+role\b/) {
+		my $name = $clean_name->($1);
+		return { mode => 'role', name => $name } if length $name;
+	}
+	# One person's roles, asked by name.
+	if ($low =~ /\bwhat\s+roles?\b.*\b(?:does|do)\s+(.+?)\s+have\b/) {
+		my $name = $clean_name->($1);
+		return { mode => 'person', name => $name } if length $name;
+	}
+	if ($low =~ /\bwhich\s+roles?\b.*\b(?:does|do)\s+(.+?)\s+(?:hold|have)\b/) {
+		my $name = $clean_name->($1);
+		return { mode => 'person', name => $name } if length $name;
+	}
+	if ($low =~ /\bwhat\s+are\s+(.+?)'s\s+roles?\b/) {
+		my $name = $clean_name->($1);
+		return { mode => 'person', name => $name } if length $name;
+	}
+
+	# The coming birthdays, as a list (one person's own birthday
+	# question declined above).
+	if ($low =~ /\bbirthdays?\b/
+		&& ($low =~ /\b(?:whose|who|what|any|upcoming|coming|how\s+many)\b/
+			|| $low =~ /\bnext\s+birthday\b/
+			|| $low =~ /\bbirthdays?\s+(?:this|next)\s+(?:week|month|year)\b/
+			|| $low =~ /\bwhen\s+(?:are|is)\s+(?:the\s+)?next\b/)) {
+		my $days = 30;
+		if ($low =~ /\bnext\s+(\d+)\s+days?\b/ || $low =~ /\bin\s+(\d+)\s+days?\b/) { $days = $1 + 0; }
+		elsif ($low =~ /\btoday\b/) { $days = 1; }
+		elsif ($low =~ /\btomorrow\b/) { $days = 2; }
+		elsif ($low =~ /\b(?:this|next)\s+week\b/) { $days = 7; }
+		elsif ($low =~ /\b(?:this|next)\s+month\b/) { $days = 31; }
+		elsif ($low =~ /\b(?:this|next)\s+year\b/) { $days = 366; }
+		$days = 366 if $days > 366;
+		$days = 1 if $days < 1;
+		return { mode => 'birthdays', days => $days };
+	}
+
+	# Membership: who is in a named group, and the members of one.
+	if ($low =~ /\bwho\s+(?:is|are)\s+in\s+(?:the\s+)?(.+)$/) {
+		my $where = $clean_name->($1);
+		return { mode => 'list' } if $where =~ /^(?:my|the|our)\s+(?:people\s+)?list$/ || $where eq 'my people list';
+		return { mode => 'group', name => $where } if length $where;
+	}
+	if ($low =~ /\bwho\s+(?:are|is)\s+(?:the\s+)?members?\s+of\s+(.+)$/) {
+		my $where = $clean_name->($1);
+		return { mode => 'group', name => $where } if length $where;
+	}
+	if ($low =~ /\b(?:show|list|what|who)\b[^?]*\bmembers?\s+of\s+(.+)$/) {
+		my $where = $clean_name->($1);
+		return { mode => 'group', name => $where } if length $where;
+	}
+	if ($low =~ /\bwhich\s+(communities|community|clubs?|teams?|projects?|institutions?|governments?|corporations?|places?|vendors?|events?)\b[^?]*\b(?:is|are|was|were)\s+(.+)$/
+		|| $low =~ /\bwhat\s+(communities|community|clubs?|teams?|projects?|institutions?|governments?|corporations?|places?|vendors?|events?)\b[^?]*\b(?:is|are)\s+(.+?)\s+in$/) {
+		my $group = $category{$1};
+		my $name = $clean_name->($2);
+		$name =~ s/\s+in$//;
+		return { mode => 'group', group => $group, name => $name } if $group && length $name && $name ne 'there';
+	}
+	if ($low =~ /\bwhat\s+groups?\s+is\s+(.+?)\s+in$/) {
+		my $name = $clean_name->($1);
+		return { mode => 'group', name => $name } if length $name;
+	}
+	if ($low =~ /\bpeople\s+in\s+(.+)$/) {
+		my $where = $clean_name->($1);
+		my $group = $category{ $where };
+		return { mode => 'list', group => $group } if $group;
+		return { mode => 'group', name => $where } if length $where;
+	}
+
+	# The roster, its search and its relationship slices.
+	if ($low =~ /\bpeople\b/ && $low =~ /\b(?:find|search|looking\s+for)\b.*\bfor\s+(.+)$/) {
+		my $q = $clean_name->($1);
+		return { mode => 'list', search => $q } if length $q;
+	}
+	if ($low =~ /\bpeople\s+(?:called|named)\s+(.+)$/) {
+		my $q = $clean_name->($1);
+		return { mode => 'list', search => $q } if length $q;
+	}
+	if ($low =~ /\bwho\s+are\s+(?:my|our)\s+(friends?|strangers?|enemies?)\b/) {
+		my $rel = $1;
+		$rel =~ s/s$//;
+		return { mode => 'list', relationship => $rel };
+	}
+	if ($low =~ /\bwho\s+is\s+on\s+(?:my|the|our)\s+people\s+list\b/) {
+		return { mode => 'list' };
+	}
+	if ($low =~ /\b(?:list|show|read|who|what)\b.*\b(?:my|our|the)\s+(people|friends|strangers|enemies)\b/) {
+		if ($low =~ /\b(friends?|strangers?|enemies?)\b/) {
+			my $rel = $1;
+			$rel =~ s/s$//;
+			return { mode => 'list', relationship => $rel };
+		}
+		return { mode => 'list' };
+	}
+	if ($low =~ /\bpeople\s+list\b/) {
+		return { mode => 'list' } if $low =~ /\b(?:show|list|read|who|what)\b/;
+	}
+
+	# Counts over the roster, its groups and its roles.
+	if ($low =~ /\bhow\s+many\s+(?:people|friends?|strangers?|enemies?|roles?)\b/
+		|| $low =~ /\bhow\s+many\s+(?:communities|clubs|teams|projects|institutions|governments|corporations|places|vendors|events)\b/
+		|| $low =~ /\bpeople\s+(?:counts?|summary|numbers?)\b/) {
+		return { mode => 'counts' };
+	}
+
+	# The groups: one named category, or the whole shelf of them.
+	my @cats;
+	foreach my $word (keys %category) {
+		push @cats, $category{$word} if $low =~ /\b$word\b/;
+	}
+	my %seen_cat;
+	@cats = grep { !$seen_cat{$_}++ } @cats;
+	if ($low =~ /\b(?:show|list|which|what)\b/ && @cats >= 2) {
+		return { mode => 'groups' };
+	}
+	if ($low =~ /\b(?:show|list|which|what|my|are\s+there)\b/ && @cats == 1
+		&& $low !~ /\bpeople\b/) {
+		return { mode => 'group', group => $cats[0] };
+	}
+	if ($low =~ /\bwhat\s+groups?\b|\b(?:show|list)\s+(?:me\s+)?(?:my\s+|the\s+)?groups?\b|\bgroups?\s+are\s+there\b/) {
+		return { mode => 'groups' };
+	}
+
+	# The staff roles as a list.
+	if ($low =~ /\bstaff\s+roles?\b/
+		|| $low =~ /\b(?:list|show)\s+(?:me\s+)?(?:the\s+)?roles?\b/
+		|| $low =~ /^what\s+roles?\s+(?:are|is)\s+there\b/) {
+		return { mode => 'roles' };
+	}
+
+	# "Who is X" is the person answer's own shape; the roster shapes
+	# above have already had their chance to settle.
+	return undef if $low =~ /\bwho(?:'s|\s+(?:is|was|are))\s+.+$/;
+
+	# One person in full, asked as a reading rather than a who-is.
+	if ($low =~ /^tell\s+me\s+about\s+(.+)$/) {
+		my $name = $clean_name->($1);
+		return { mode => 'person', name => $name } if length $name;
+	}
+	if ($low =~ /\b(?:show|read|tell\s+me\s+about)\b.*\bthe\s+person\s+(.+)$/) {
+		my $name = $clean_name->($1);
+		return { mode => 'person', name => $name } if length $name;
+	}
+	return undef;
+}
+
+sub voice_funnel_people_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_people_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_people_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	return { handled => 1, kind => 'people', mode => $params->{'mode'}, speech => $r->{'speech'} };
+}
+
 # ---- measures --------------------------------------------------------------
 # A measure is recorded on the person's own app: each measure appointment
 # carries an array in `measures`, and one element of that array is one reading
@@ -3852,6 +4079,12 @@ sub voice_funnel_fast($text, $meta = {}) {
 	# answer's own now-playing/next shapes decline here (see the parser).
 	my $music = &voice_funnel_music_answer($text, $meta);
 	return $music if $music;
+	# The People panel itself: the roster, who is in a named group,
+	# the coming birthdays, counts, groups and staff roles. The
+	# person and history answers' own spoken shapes decline here and
+	# settle later in this chain (see the parser).
+	my $people = &voice_funnel_people_answer($text, $meta);
+	return $people if $people;
 	# Wave 2's family resolvers: travel distance/nearest/named moment, media
 	# counts/next episode, and the daily shapes. Each returns undef when it is not
 	# sure, so the natural-language Guide keeps the turn.

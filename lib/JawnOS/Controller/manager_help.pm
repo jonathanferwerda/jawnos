@@ -964,6 +964,7 @@ sub action_34818 {
 			|| &help::mail_intent_plan($question)
 			|| &help::media_intent_plan($question, app => $window_app)
 			|| &help::music_intent_plan($question)
+			|| &help::people_intent_plan($question)
 			|| &help::delayed_intent_plan($question)
 			|| &help::start_intent_plan($question)
 			|| &help::quick_reply_plan($question);
@@ -1835,7 +1836,7 @@ sub action_34818 {
 		my %GUIDE_READ_VERB = map { $_ => 1 } qw(
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
-			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query
+			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
@@ -3168,6 +3169,40 @@ sub action_37737 {
 		});
 	} || {};
 	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read the player.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
+# The people answer: the People panel as it shows it - the roster and
+# its relationship and group slices, one person read whole (saved
+# contact lines, birthday, groups, roles, till flags as set or not
+# set, appointment counts), the coming birthdays, counts, the groups
+# and their members, the staff roles, and when a person was seen.
+# "mode" picks the shape; "name", "group", "relationship", "days",
+# "period" and "which" narrow it. Spoken who-is shapes stay with the
+# person tool and last-seen shapes with the history tool; setting a
+# relationship stays with the people app actions, staged.
+# GET /manager/help/people_query
+sub action_37738 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_people_answer({
+			mode => $c->param('mode') || '',
+			name => $c->param('name') || '',
+			q => $c->param('q') || '',
+			search => $c->param('search') || '',
+			group => $c->param('group') || '',
+			relationship => $c->param('relationship') || '',
+			which => $c->param('which') || '',
+			days => $c->param('days') || '',
+			period => $c->param('period') || '',
+			app => $c->param('app') || '',
+			uuid => $c->param('uuid') || '',
+			count => $c->param('count') || '',
+			timestamp => $c->param('timestamp') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read the People list.') })
 		unless ref $r eq 'HASH' && $r->{'ok'};
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }
