@@ -217,7 +217,9 @@ ancestor of `working`, runs the
 working tip, and fast-forwards `testing`. `--no-apply` (not just `--no-restart`) is what leaves the
 primary checkout on `main`; the candidate never becomes the running app. The pass is recorded in
 `land-queue/tested-testing.json` as well as the global `tested.json`, because every working wave
-overwrites the global slot and the release step must still find the candidate's evidence.
+overwrites the global slot and the release step must still find the candidate's evidence. The shipped
+unit passes `--jobs 2 --nice 10`, so the candidate suite yields CPU to the coordinator's landing
+wave.
 
 `main` moves on a release: `jawnos-land-promote.timer` runs
 `scripts/land_promote.pl --once --trunk testing --main main` weekly (Mon 04:00 by default; Configure
@@ -233,7 +235,8 @@ an ancestor of `testing`, a `testing` that is not an ancestor of `working`, or a
 uncommitted **or untracked** files changes nothing — ignored files such as `.shots/`, `releases/` and
 the live database do not count — and the loop event says why. The first testing run creates
 `origin/testing` from `origin/main`; the release creates a missing `origin/testing` from
-`origin/main`, then reports nothing to do until the testing job advances it.
+`origin/main`, then reports nothing to do until the testing job advances it. The release unit
+passes the same `--jobs 2 --nice 10`, so a release does not starve a wave either.
 
 Both steps pin the source and destination to SHAs when they start, and test and push those SHAs. A
 wave that lands while the suite runs therefore cannot change the tree the destination receives; the

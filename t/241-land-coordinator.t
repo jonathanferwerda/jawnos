@@ -1274,14 +1274,15 @@ subtest 'the systemd units run the coordinator and point the timer at it' => sub
 	like($wtimer, qr/OnUnitActiveSec=15min/, 'the warden timer ticks every fifteen minutes');
 	my $pservice = read_file("$real/scripts/systemd/jawnos-land-promote.service");
 	my $ptimer   = read_file("$real/scripts/systemd/jawnos-land-promote.timer");
-	like($pservice, qr/^ExecStart=.*land_promote\.pl --once --trunk testing --main main$/m,
+	like($pservice, qr/^ExecStart=.*land_promote\.pl --once --trunk testing --main main --jobs 2 --nice 10$/m,
 		'the promoter releases testing');
-	unlike($pservice, qr/--jobs/, 'at the box budget rather than a fixed job count');
+	like($pservice, qr/--jobs 2 --nice 10/, 'and yields two jobs at lower priority to the landing wave');
 	like($ptimer, qr/OnCalendar=Mon 04:00:00/, 'the promotion is the weekly release by default');
 	my $tservice = read_file("$real/scripts/systemd/jawnos-land-testing.service");
 	my $ttimer   = read_file("$real/scripts/systemd/jawnos-land-testing.timer");
 	like($tservice, qr/--trunk working --main testing --no-apply --no-restart/,
 		'the testing job gates working and leaves the primary');
+	like($tservice, qr/--jobs 2 --nice 10/, 'and yields to the landing wave as well');
 	like($ttimer, qr/OnCalendar=\*-\*-\* 03:00:00/, 'the candidate is daily by default');
 	like($service, qr{--trunk working --no-apply}, 'the coordinator lands to working without touching main');
 	unlike($service, qr/^ExecStart=.*--promote-now/m, 'a drain does not release by itself');
@@ -1384,7 +1385,12 @@ subtest 'every lander asks the runner for the reserved land role' => sub {
 	for my $name (qw(land_coordinator.pl agent_land.pl land_promote.pl land_warden.pl)) {
 		my $src = read_file("$real/scripts/$name");
 		like($src, qr/JAWNOS_TEST_ROLE/, "$name sets the land role");
-		like($src, qr/'--nice', '0'/, "$name leaves its children at the caller's priority");
+		# The promotion runner takes its priority from --nice (default 0), so the
+		# shipped units can yield to the coordinator's wave; the others stay 0.
+		my $priority = $name eq 'land_promote.pl'
+			? qr/'--nice', \$opt\{'nice'\}/
+			: qr/'--nice', '0'/;
+		like($src, $priority, "$name leaves its children at the caller's priority");
 	}
 };
 

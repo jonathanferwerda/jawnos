@@ -7,6 +7,9 @@
 #   perl scripts/land_promote.pl --once --jobs 6
 #
 # --jobs defaults to the box's lander budget (see scripts/test_budget.pl).
+# The shipped units pass --jobs 2 --nice 10, so a candidate or release suite
+# yields to the coordinator's wave; a manual run keeps the full budget and the
+# caller's priority unless it passes them.
 #
 # The shipped chain is working -> testing -> main:
 #
@@ -77,6 +80,7 @@ my %opt = (
 	'trunk'   => 'working',
 	'main'    => 'main',
 	'jobs'    => LandQueue::suite_jobs(),
+	'nice'    => 0,
 	'timeout'   => 1800,
 	'lock_wait' => 180,
 	'restart'   => 1,
@@ -88,6 +92,7 @@ GetOptions(
 	'trunk|from=s' => \$opt{'trunk'},
 	'main|to=s'    => \$opt{'main'},
 	'jobs=s'      => \$opt{'jobs'},
+	'nice=s'      => \$opt{'nice'},
 	'timeout=s'   => \$opt{'timeout'},
 	'lock-wait=s' => \$opt{'lock_wait'},
 	'no-restart'  => sub { $opt{'restart'} = 0 },
@@ -98,6 +103,7 @@ GetOptions(
 ) or usage(2);
 usage(0) if $opt{'help'};
 usage(2) unless $opt{'jobs'} =~ /^\d+$/ && $opt{'jobs'} >= 1 && $opt{'jobs'} <= 8;
+usage(2) unless $opt{'nice'} =~ /^\d+$/ && $opt{'nice'} <= 19;
 usage(2) unless $opt{'timeout'} =~ /^\d+$/ && $opt{'timeout'} > 0;
 usage(2) unless $opt{'lock_wait'} =~ /^\d+$/;
 usage(2) unless $opt{'trunk'} =~ /\A[A-Za-z0-9][A-Za-z0-9._\/-]*\z/;
@@ -294,7 +300,7 @@ else {
 		eval { TestBudget::gate_write($opt{'jobs'}) };
 		($src, $sout) = LandQueue::run_in($wt,
 			'timeout', $opt{'timeout'}, $^X, "$wt/scripts/run_tests.pl",
-			'--jobs', $opt{'jobs'}, '--nice', '0', @role, @nightly, @suite_args);
+			'--jobs', $opt{'jobs'}, '--nice', $opt{'nice'}, @role, @nightly, @suite_args);
 		if ($src != 0) {
 			# One targeted retry of the named failures, as the coordinator
 			# does: a load flake (the Dec 8 cargo timing failure) must not
@@ -304,7 +310,7 @@ else {
 				print STDERR "land_promote: retrying only " . scalar(@failed) . " failed test(s)\n";
 				my ($rsrc, $rsout) = LandQueue::run_in($wt,
 					'timeout', $opt{'timeout'}, $^X, "$wt/scripts/run_tests.pl",
-					'--jobs', $opt{'jobs'}, '--nice', '0', @role, @nightly, @failed);
+					'--jobs', $opt{'jobs'}, '--nice', $opt{'nice'}, @role, @nightly, @failed);
 				if ($rsrc == 0) {
 					$src = 0;
 					$sout .= "\nland_promote: the targeted retry passed (load)\n";
@@ -472,8 +478,9 @@ sub usage {
 	print STDERR <<'USAGE';
 land_promote.pl - test a source branch and fast-forward a destination to it
   perl scripts/land_promote.pl [--once] [--trunk working] [--main main]
-                               [--jobs N] [--timeout 1800] [--lock-wait 180]
-                               [--no-restart] [--no-apply] [--dry-run]
+                               [--jobs N] [--nice N] [--timeout 1800]
+                               [--lock-wait 180] [--no-restart] [--no-apply]
+                               [--dry-run]
   --trunk (alias --from) is the source; --main (alias --to) is the
   destination. The shipped chain is working -> testing -> main:
     land_promote.pl --once --trunk working --main testing --no-apply --no-restart

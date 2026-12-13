@@ -21,7 +21,9 @@ Environment=JAWNOS_QA_ROOT=/home/jawn/jawnos-qa
 # instead of pinning six. The promoter asks for the runner's reserved land role
 # and leaves its children at the caller's priority, so the release gate is not
 # nicened behind agents.
-ExecStart=/usr/bin/perl /home/jawn/jawnos/scripts/land_promote.pl --once --trunk testing --main main
+# --jobs 2 --nice 10 leaves the coordinator's landing wave the CPU it needs;
+# a manual run without them keeps the full lander budget and priority.
+ExecStart=/usr/bin/perl /home/jawn/jawnos/scripts/land_promote.pl --once --trunk testing --main main --jobs 2 --nice 10
 # The full suite is the gate; the shared budget keeps it inside the box.
 TimeoutStartSec=2h
 StandardOutput=journal

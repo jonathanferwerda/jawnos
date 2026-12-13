@@ -18,7 +18,9 @@ Environment=JAWNOS_QA_ROOT=/home/jawn/jawnos-qa
 # per-destination promotion lock, so the release can run at the same time; it is
 # not the land lock, so a wave can keep landing on working while the candidate
 # is gated.
-ExecStart=/usr/bin/perl /home/jawn/jawnos/scripts/land_promote.pl --once --trunk working --main testing --no-apply --no-restart
+# --jobs 2 --nice 10 leaves the coordinator's landing wave the CPU it needs;
+# a manual run without them keeps the full lander budget and priority.
+ExecStart=/usr/bin/perl /home/jawn/jawnos/scripts/land_promote.pl --once --trunk working --main testing --no-apply --no-restart --jobs 2 --nice 10
 # The release-tier suite is the gate; the shared budget keeps it inside the box.
 TimeoutStartSec=2h
 StandardOutput=journal
