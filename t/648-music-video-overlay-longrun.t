@@ -34,9 +34,9 @@ like($js, qr/h\.timeupdate = function\(\) \{ musicVideoMseSync\(false\); musicVi
 	'timeupdate runs the watchdog');
 like($js, qr/m\.pruning = false;/, 'a prune in flight is tracked');
 
-like($js, qr/var MUSIC_MSE_QUEUE_MAX = 30;/, 'the pending fragment queue is bounded');
+like($js, qr/var MUSIC_MSE_QUEUE_MAX = 90;/, 'the pending fragment queue is bounded');
 like($js, qr/var MUSIC_MSE_QUEUE_BYTES = 48 \* 1024 \* 1024;/, 'and bounded by bytes, not only fragments');
-like($js, qr/if \(queued > MUSIC_MSE_QUEUE_MAX \|\| queued_bytes > MUSIC_MSE_QUEUE_BYTES\) \{/, 'a queue that deep or that large drops the run');
+like($js, qr/if \(\(m\.sb && queued > MUSIC_MSE_QUEUE_MAX\) \|\| queued_bytes > MUSIC_MSE_QUEUE_BYTES\) \{/, 'a live-append queue that deep (or any queue that large) drops the run');
 like($js, qr/m\.queue = \[\];\s*\n\s*m\.queue_bytes = 0;\s*\n\s*musicVideoMseReconnect\(\);/,
 	'and reconnects (keeping the held frame) instead of growing until the renderer is killed');
 like($js, qr/var DELAY = 3000;/, 'the montage poll backs off');

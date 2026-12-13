@@ -13589,10 +13589,13 @@ var MUSIC_VIDEO_USER_PAUSE_MS = 2000;
 // streams in real time, so a queue this deep means the picture has fallen far
 // behind. Drop the run and let it reconnect at the sound instead of letting the
 // tab's memory climb until the renderer is killed (a black window). The byte
-// cap is the one that matters at a high bitrate: thirty large fragments could
+// cap is the one that matters at a high bitrate: ninety large fragments could
 // still be minutes of encoded picture, while 48 MB covers the stream's lead
-// with room for a slow append.
-var MUSIC_MSE_QUEUE_MAX = 30;
+// with room for a slow append. The fragment cap is sized for WebKitGTK's
+// append throughput, which runs marginally below realtime after a restore --
+// at 30 the queue tripped the drop during healthy playback (laptop,
+// 2026-12-12).
+var MUSIC_MSE_QUEUE_MAX = 90;
 var MUSIC_MSE_QUEUE_BYTES = 48 * 1024 * 1024;
 
 // The prune is the normal bound, but it must not be the only one: a seek or a
@@ -15328,9 +15331,15 @@ function musicVideoMseBinary(data) {
 	// The engine streams in real time; if appends fall this far behind, the
 	// memory would keep climbing until the renderer is killed (a black window).
 	// Drop the run and reconnect at the live second, holding the presented frame.
+	// The fragment count only counts once appends are live (m.sb exists):
+	// before source-open the queue cannot drain by construction, and the
+	// startup burst alone crosses the old cap -- every reconnected run was
+	// dropped before its source buffer existed (laptop diag 2026-12-12,
+	// drops at attempts 2-7 until one source-open won the race). The byte
+	// cap always applies and bounds that startup queue.
 	var queued = m.queue.length;
 	var queued_bytes = m.queue_bytes;
-	if (queued > MUSIC_MSE_QUEUE_MAX || queued_bytes > MUSIC_MSE_QUEUE_BYTES) {
+	if ((m.sb && queued > MUSIC_MSE_QUEUE_MAX) || queued_bytes > MUSIC_MSE_QUEUE_BYTES) {
 		// Drop the run, not the picture: a reconnect holds the presented frame
 		// as the poster while it re-anchors at the live second.
 		m.drops = (m.drops || 0) + 1;

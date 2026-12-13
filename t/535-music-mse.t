@@ -188,7 +188,9 @@ like($mse, qr/m\.overlay\.parentNode\.removeChild\(m\.overlay\)/, 'the overlay i
 
 # --- the bounds are bytes, not only fragments; the night is logged ----------
 like($js, qr/var MUSIC_MSE_KEEP = 20;/, 'the played tail is 20 s');
-like($js, qr/var MUSIC_MSE_QUEUE_MAX = 30;/, 'the queue is capped at 30 fragments');
+like($js, qr/var MUSIC_MSE_QUEUE_MAX = 90;/, 'the queue is capped at 90 fragments');
+like($js, qr/\(m\.sb && queued > MUSIC_MSE_QUEUE_MAX\)/,
+	'the fragment cap only counts once appends are live (no pre-source-open startup drops)');
 like($js, qr/var MUSIC_MSE_QUEUE_BYTES = 48 \* 1024 \* 1024;/, 'and at 48 MB');
 like($js, qr/var MUSIC_MSE_BUFFER_MAX = 60;/, 'the buffered ceiling is 60 s');
 like($js, qr/m\.queue_bytes = \(m\.queue_bytes \|\| 0\) \+/, 'the queue counts bytes as it fills');

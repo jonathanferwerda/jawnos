@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5625 - Queue drop counts only live appends; fragment cap 30 to 90
 - v0.1.5624 - guide: per-character, cross-machine conversation memory
 - v0.1.5623 - Re-pin the overlay level on every landed fragment
 - v0.1.5622 - MSE reconnect budget refills only on anchor, not on stream
