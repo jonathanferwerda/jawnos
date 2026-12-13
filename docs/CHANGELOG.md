@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5661 - IDE agent mode: switching threads no longer snaps back to the running conversation
 - v0.1.5660 - Pen: mark the person's row and let a scheduled room inherit the owner
 - v0.1.5659 - Guide: relative inventory periods, anchored compares, warehouse answers
 - v0.1.5658 - Guide and Pen: make repeated answers cheaper without sharing a thread

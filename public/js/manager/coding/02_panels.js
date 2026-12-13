@@ -1010,6 +1010,12 @@ $(document).on('keydown', '.coding_chat_subagent_head', function (e) {
 var codingChatPollApplyCore = codingChatPollApply;
 codingChatPollApply = function (mount, run, r) {
 	var panel = codingChatPanel(mount);
+	// A snapshot for a run this panel no longer owns draws nothing at all -
+	// not the steps (the core check below), and not the live lines, stats or
+	// review this wrapper adds. Owner 0 counts: it is the IDE agent pane
+	// between threads, and the previous thread's next change must not pull
+	// the pane back to it.
+	if (panel.length && run && (parseInt(panel.data('coding_run'), 10) || 0) !== (parseInt(run, 10) || 0)) { return false; }
 	// A push may already have drawn a newer snapshot than this poll asked for.
 	// Draw nothing backwards: the push watchdog or the next poll catches up.
 	if (panel.length && r && r.seq) {
@@ -1361,6 +1367,8 @@ codingChatReattach = function (panel) {
 				success: function (r) {
 					var p = codingChatPanel(panel);
 					if (!p.length || !r || r.state !== 'awaiting_approval') { return; }
+					// switched away mid-flight: this run is another thread's now
+					if ((p.attr('conversation') || p.attr('mount')) !== conv) { return; }
 					var run = parseInt(r.run, 10) || parseInt(p.data('coding_run'), 10) || 0;
 					if (!run) { return; }
 					p.data('coding_run', run);

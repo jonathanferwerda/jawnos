@@ -150,6 +150,27 @@ like($panels, qr/data: \{ id: run, host: panel\.data\('coding_host'\) \|\| 'loca
 like($panels, qr/data: \{ conversation: conv, host: panel\.data\('coding_host'\) \|\| 'local' \}/, 'the awaiting-approval reattach carries the host');
 ok(index($panels, ':not([inline])') >= 0, 'the inline guard is kept');
 
+# --- switching threads must not be pulled back to the running one -------------
+# Reported: looking at another conversation (or starting a new one) while a run
+# was active was undone on that run's next change. Three guards close it:
+# ideAgentSelect retires the old poll generation, so an answer already in
+# flight cannot re-arm the old run's poller in the new thread; applying a
+# snapshot whose run the panel does not own (owner 0 included) draws nothing,
+# in the index and in the panels wrapper alike; and a reattach answer that
+# lands after a switch belongs to the thread it was asked for, not this one.
+my ($select_body) = $js =~ /(function ideAgentSelect\b.*?)\nfunction ideAgent(?:New|Send|Stop)/s;
+like($select_body // '', qr/coding_poll_gen.*parseInt\(panel\.data\('coding_poll_gen'\)/,
+	'a thread switch bumps the poll generation, retiring the old run\'s poll chain');
+like($coding_js, qr/\(parseInt\(panel\.data\('coding_run'\), 10\) \|\| 0\) !== \(parseInt\(run, 10\) \|\| 0\)\) \{ return false; \}/,
+	'the index drops a snapshot for a run the panel does not own, owner 0 included');
+my ($apply_body) = $panels =~ /(codingChatPollApply = function\b.*?)\n\tvar again = codingChatPollApplyCore/s;
+like($apply_body // '', qr/\(parseInt\(panel\.data\('coding_run'\), 10\) \|\| 0\) !== \(parseInt\(run, 10\) \|\| 0\)\) \{ return false; \}/,
+	'the panels wrapper drops it before drawing any live line of its own');
+like($coding_js, qr/\(p\.attr\('conversation'\) \|\| p\.attr\('mount'\)\) !== conv/,
+	'the index reattach refuses a run asked for another thread');
+like($panels, qr/\(p\.attr\('conversation'\) \|\| p\.attr\('mount'\)\) !== conv/,
+	'the awaiting-approval reattach refuses it too');
+
 # --- the help topic moves with the UI ---------------------------------------
 my $help = source('perl/help/topics_apps.pl');
 like($help, qr/\$topic\{'ide_agent'\}/, 'the new pane has its own help topic');

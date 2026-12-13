@@ -189,8 +189,11 @@ function codingChatPollApply(mount, run, r) {
 	var panel = codingChatPanel(mount);
 	if (!panel.length) { return false; }
 	// a send that started a newer run owns the panel now: an answer still in
-	// flight for the old one is dropped rather than drawn over it
-	if (run && panel.data('coding_run') && panel.data('coding_run') !== run) { return false; }
+	// flight for the old one is dropped rather than drawn over it. No owner
+	// (coding_run 0) is a mismatch too, not a vacancy to adopt into: the IDE
+	// agent pane resets the owner when it switches threads, and a snapshot
+	// for the thread just left must not be adopted there.
+	if (run && (parseInt(panel.data('coding_run'), 10) || 0) !== (parseInt(run, 10) || 0)) { return false; }
 	if (r.run) { panel.data('coding_run', r.run); }
 	else if (run) { panel.data('coding_run', run); }
 	var steps = r.steps || [];
@@ -282,6 +285,11 @@ function codingChatReattach(panel) {
 		success: function (r) {
 			var p = codingChatPanel(panel);
 			if (!p.length || !r) { return; }
+			// The pane may have switched threads while this answer was in
+			// flight (the IDE agent pane is one panel for every thread):
+			// the run asked for belongs to the thread it was asked for, and
+			// must not be adopted into the thread now showing.
+			if ((p.attr('conversation') || p.attr('mount')) !== conv) { return; }
 			var state = r.state || 'none';
 			var steps = r.steps || [];
 			// the run's own clock and tokens are part of what a re-opened panel

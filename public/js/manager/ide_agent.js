@@ -572,7 +572,15 @@ function ideAgentSelect(name, host, title) {
 	var panel = ideAgentPanel();
 	if (!panel.length) { return; }
 
-	// the previous conversation's poller must not draw into the new thread
+	// the previous conversation's poller must not draw into the new thread:
+	// cancelling its timer is not enough, because a poll answer already in
+	// flight would otherwise adopt the old run into this panel (coding_run is
+	// reset to 0 below, which the apply guard read as "no owner yet") and
+	// re-arm itself, pulling the person back to the running conversation on
+	// its next change. Bumping the poll generation retires that chain: its
+	// answer and its retry both check the generation and stop.
+	panel.data('coding_poll_gen', (parseInt(panel.data('coding_poll_gen'), 10) || 0) + 1);
+	panel.removeData('coding_poll_run').removeData('coding_poll_errors');
 	var waiting = panel.data('coding_poll_timer');
 	if (waiting) { clearTimeout(waiting); }
 	var watching = panel.data('coding_push_watch');
