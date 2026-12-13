@@ -438,6 +438,15 @@ function codingChatStatsPaint(panel) {
 		started ? codingChatDuration(elapsedMs) : '—',
 		started ? new Date(started).toLocaleString() : '');
 	var cacheRate = parseInt(panel.data('coding_cache_rate'), 10) || 0;
+	// A bump does not move a run in flight: the worker keeps its build until the
+	// job ends. The snapshot says when a newer build is waiting, so the line
+	// above the input names the wait instead of leaving it invisible.
+	var waiting = parseInt(panel.data('coding_restart_waiting'), 10) || 0;
+	codingChatWrite(bar.find('.coding_chat_stats_build'),
+		waiting ? codingT('new build waiting') : '',
+		waiting
+			? codingT('A build landed while this run was going: the run finishes on the build it started on, then the worker moves to the new one')
+			: '');
 	codingChatWrite(bar.find('.coding_chat_stats_in'),
 		'↑ ' + codingChatCount(tokensIn) + (cacheRate > 0 ? ' · ' + cacheRate + '%' : ''),
 		cacheRate > 0
@@ -495,6 +504,10 @@ function codingChatStatsShow(mount, r) {
 	if (r.tokens_cached !== undefined) { panel.data('coding_tokens_cached', parseInt(r.tokens_cached, 10) || 0); }
 	if (r.cache_rate !== undefined) { panel.data('coding_cache_rate', parseInt(r.cache_rate, 10) || 0); }
 	if (r.model_ms !== undefined) { panel.data('coding_model_ms', parseInt(r.model_ms, 10) || 0); }
+	// A push frame does not carry the wait (it is a build fact, not a step), so
+	// only a snapshot that names it may move it; a push must not clear a line
+	// the poll has already drawn.
+	if (r.restart_waiting !== undefined) { panel.data('coding_restart_waiting', r.restart_waiting ? 1 : 0); }
 	if (r.cost_text !== undefined) { panel.data('coding_cost_text', r.cost_text ? String(r.cost_text) : ''); }
 	if (r.cost !== undefined) { panel.data('coding_cost', parseFloat(r.cost) || 0); }
 	if (r.cost_currency !== undefined) { panel.data('coding_cost_currency', r.cost_currency || ''); }
@@ -511,6 +524,7 @@ function codingChatStatsBegin(mount) {
 	if (!panel.length) { return; }
 	panel.data('coding_started', Date.now())
 		.removeData('coding_finished')
+		.removeData('coding_restart_waiting')
 		.data('coding_tokens_in', 0)
 		.data('coding_tokens_out', 0)
 		.data('coding_model_ms', 0);
@@ -522,6 +536,7 @@ function codingChatStatsReset(mount) {
 	if (!panel.length) { return; }
 	panel.removeData('coding_started')
 		.removeData('coding_finished')
+		.removeData('coding_restart_waiting')
 		.removeData('coding_cost_text')
 		.removeData('coding_cost')
 		.removeData('coding_cost_currency')

@@ -362,6 +362,8 @@ like($domain, qr/coding-queue\.db/, 'the queue has a file the master reload does
 	like($body, qr/\-40 \.\. \-1/, 'the model context is bounded to the last 40 remembered turns');
 	like($body, qr/my \$timed_model = sub/, 'each model call is timed as it is made');
 	like($body, qr/\$step->\{'ms'\} = \$tool_ms/, 'and each step keeps how long its tool took');
+	like($body, qr/version\s*=>\s*&subs::jawn_version\(\)/,
+		'a run records the build it started on, so a bump under it can be told');
 }
 {
 	my $view = sub_body($domain, 'coding_run_view');
@@ -388,6 +390,27 @@ like($domain, qr/coding-queue\.db/, 'the queue has a file the master reload does
 		'and the conversation cost');
 	like(sub_body($domain, 'coding_run_push'), qr/coding_run_cost_text/,
 		'and the run cost beside it');
+	like($view, qr/tree_version\s*=>\s*\$tree_version/,
+		'the snapshot names the build on disk beside the one the run started on');
+	like($view, qr/restart_waiting\s*=>\s*&coding_run_restart_waiting\(\$state, \$tree_version\)/,
+		'and decides whether a newer build is waiting for this run to end');
+}
+
+# The wait note: a run finishes on the build it started on, so a newer build
+# on disk is a wait, not a fault - and only while the run can still act.
+{
+	is(&subs::coding_run_restart_waiting({ state => 'active', version => '0.1.2' }, '0.1.2'), 0,
+		'a run on the build on disk has nothing waiting');
+	is(&subs::coding_run_restart_waiting({ state => 'active', version => '0.1.2' }, '0.1.3'), 1,
+		'a bump under a live run is named');
+	is(&subs::coding_run_restart_waiting({ state => 'awaiting_approval', version => '0.1.2' }, '0.1.3'), 1,
+		'a run waiting on its review is still held');
+	is(&subs::coding_run_restart_waiting({ state => 'finished', version => '0.1.2' }, '0.1.3'), 0,
+		'a finished run has nothing to hold');
+	is(&subs::coding_run_restart_waiting({ state => 'active' }, '0.1.3'), 0,
+		'a state recorded before the field existed is not guessed at');
+	is(&subs::coding_run_restart_waiting({ state => 'active', version => '0.1.2' }, ''), 0,
+		'an unread build is not a difference');
 }
 like(source('templates/apps/coding_chat.html.ep'), qr/class="coding_chat_stats"/,
 	'the floating panel has the run stats line above its composer');
@@ -395,6 +418,10 @@ like(source('templates/apps/coding_chat.html.ep'), qr/class="coding_chat_stats_c
 	'and the conversation cost beside the tokens');
 like(source('templates/apps/coding_chat.html.ep'), qr/class="coding_chat_stats_run_cost"/,
 	'and the run cost beside the total');
+like(source('templates/apps/coding_chat.html.ep'), qr/class="coding_chat_stats_build"/,
+	'the stats line has a place for the wait a build bump causes');
+like(source('templates/apps/coding_chat.html.ep'), qr/coding_chat_stats_build[^>]*hint="/,
+	'with the wait explained in the hint, in the on-screen words');
 like(source('templates/apps/coding_chat.html.ep'), qr/coding\.run_cost/,
 	'and the run and total labels come from the core catalog');
 like(source('templates/apps/ide_agent.html.ep'), qr/class="coding_chat_stats_cost"/,
@@ -405,6 +432,11 @@ like(source('templates/apps/ide_agent.html.ep'), qr/data-run-label=.*coding\.run
 	'with the translated labels written onto the stats line');
 like(source('public/js/manager/coding/01_fixes.js'), qr/\.coding_chat_stats.*show \? 'none'/s,
 	'and the fixes view hides it along with the composer');
+my $coding_panels = source('public/js/manager/coding/02_panels.js');
+like($coding_panels, qr/coding_restart_waiting/, 'the panel reads the wait from the run snapshot');
+like($coding_panels, qr/new build waiting/, 'and names it in the line above the input');
+like($coding_panels, qr/r\.restart_waiting !== undefined/, 'and a push frame does not clear the wait the poll drew');
+like($coding_panels, qr/removeData\('coding_restart_waiting'\)/, 'a fresh run clears the last wait');
 
 # --- the live snapshot is dual-written to the durable store ------------------
 {

@@ -35,6 +35,7 @@
 	</div>
 	<div class="coding_chat_stats" data-run-label="<%= &subs::lang('coding.run_cost') %>" data-total-label="<%= &subs::lang('coding.total_cost') %>" style="display:flex;align-items:center;gap:10px;padding:4px 8px 0;font-size:11px;opacity:.65;white-space:nowrap;overflow:hidden;">
 		<span class="coding_chat_stats_elapsed" hint="Time this run has taken">—</span>
+		<span class="coding_chat_stats_build" hint="A build landed while this run was going: the run finishes on the build it started on, then the worker moves to the new one" style="font-weight:bold;"></span>
 		<span class="coding_chat_stats_in" hint="Tokens up: what the run sent to the model">↑ 0</span>
 		<span class="coding_chat_stats_out" hint="Tokens down: what the model wrote">↓ 0</span>
 		<span class="coding_chat_stats_total" hint="Tokens across this whole conversation">Σ —</span>

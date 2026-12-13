@@ -986,11 +986,28 @@ sub coding_run_calls {
 	return (&coding_run_spend($id))->{'calls'};
 }
 
+# Is this run still held on an older build? A bump does not move a run in
+# flight: the worker keeps the build it started with until the job ends, then
+# recycles. The panel says so, instead of leaving a person to wonder why a run
+# that began before the newest version is still on the old one. Only a run that
+# can still act is held; a finished one has nothing waiting on it, and both
+# versions must be known, so an older snapshot (or a run recorded before this
+# field existed) never claims a difference it cannot prove.
+sub coding_run_restart_waiting {
+	my ($state, $tree_version) = @_;
+	$state = {} unless ref $state eq 'HASH';
+	return 0 unless ($state->{'state'} // '') =~ /^(?:active|awaiting_approval)$/;
+	my $run_version = $state->{'version'} // '';
+	return 0 unless length $run_version && defined $tree_version && length $tree_version;
+	return $run_version eq $tree_version ? 0 : 1;
+}
+
 sub coding_run_view {
 	my ($id, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
 	my $state = &coding_run_state_load($id);
 	my $spend = &coding_run_spend($id, 500);
+	my $tree_version = &subs::jawn_version();
 	my $all_steps = ref $state->{'steps'} eq 'ARRAY' ? $state->{'steps'} : [];
 	# A poller already holds the steps it has drawn; `from` sends only the new
 	# tail. A long run's whole step list (a write's full content included) was
@@ -1038,6 +1055,11 @@ sub coding_run_view {
 		stop_reason  => ($state->{'stop_reason'} // ''),
 		final        => ($state->{'final'} // ''),
 		version      => ($state->{'version'} // ''),
+		tree_version => $tree_version,
+		# True while this run is deliberately finishing on the build it started
+		# on because a newer one has landed. The recycle waits for the job to
+		# end, so the panel can name the wait instead of leaving it invisible.
+		restart_waiting => &coding_run_restart_waiting($state, $tree_version),
 		title        => ($state->{'title'} // ''),
 		error        => ($state->{'error'} // ''),
 		queued       => ($state->{'queued'} // 0) + 0,
@@ -3165,6 +3187,11 @@ sub coding_run_job {
 		phase        => $phase,
 		semantic_mode => (eval { &coding_semantic_mode() } // ''),
 		( length $note_uuid ? ( note_uuid => $note_uuid ) : () ),
+		# The build this run started on. A bump does not touch it: the worker
+		# keeps its build until the run ends, so the panel can tell a held run
+		# from one that is simply slow. The finish overwrites it with the build
+		# the run ended on, and by then nothing is waiting.
+		version      => &subs::jawn_version(),
 		started      => &subs::rightNow(),
 		updated      => &subs::rightNow(),
 	};
