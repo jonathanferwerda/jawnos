@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5635 - Loader: map the emitter's coding-tool helper
+- Guide: read a spoken feeling with Health's parser and its one follow-up
 - v0.1.5634 - coding: a new ask starts quietly
 - v0.1.5633 - Guide: roll a past clock time to tomorrow and read wider spans
 - v0.1.5632 - coding agent: declare its verbs in jawncode
