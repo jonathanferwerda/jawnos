@@ -4842,6 +4842,107 @@ sub store_intent_plan {
 	};
 }
 
+# Turn a clear office create or export command into its staged office_app
+# action:
+#   "create a spreadsheet called testing budget"
+#   "make a presentation titled house plans"
+#   "export the testing budget spreadsheet as csv"
+# The returned plan is the executor's to stage - this plan never writes.
+# Editing a document's body, typing into the editor, and importing a file
+# by path stay the model's and the editor's: they need a live editor or a
+# filesystem path the spoken words do not settle, so they decline here
+# rather than staging a guess. An export stages only when the named
+# spreadsheet resolves to exactly one stored document.
+sub office_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $flat = lc "$question";
+	$flat =~ s/[\x{2018}\x{2019}]/'/g;
+	$flat =~ s/\s+/ /g;
+	$flat =~ s/^\s+|\s+$//g;
+	return undef unless length $flat;
+	# Reads never become writes, and notes and tasks are not documents.
+	return undef if $flat =~ /^(?:what|how|when|where|who|why|is|are|was|were|show|read|list|search|find)\b/;
+	return undef if $flat =~ /\b(?:notes?|tasks?|to-dos?)\b/;
+	return undef if $flat =~ /\b(?:e-?mails?|inbox|news|headlines?)\b/;
+	# Body editing and file imports stay with the model and the editor.
+	return undef if $flat =~ /\b(?:import|edit|type|write|add|put|insert|change|fix|rename|move a row|delete a row)\b.*\b(?:in|into|to|it|the document|the spreadsheet|the deck|the presentation)\b/;
+	return undef if $flat =~ /\bimport\b/;
+
+	my $kind_of = sub {
+		my ($words) = @_;
+		return 'sheet' if $words =~ /\b(?:spreadsheet|sheet)s?\b/;
+		return 'slides' if $words =~ /\b(?:decks?|presentations?|slides?)\b/;
+		return 'writer' if $words =~ /\bwriter\b/;
+		return undef;
+	};
+	my $clean_title = sub {
+		my ($text) = @_;
+		$text = '' unless defined $text;
+		$text =~ s/^\s+|\s+$//g;
+		$text =~ s/^(?:the|my|our|a|an)\s+//;
+		$text =~ s/\s+(?:please|now|today)$//;
+		$text =~ s/[.!]+$//;
+		$text =~ s/^\s+|\s+$//g;
+		return $text;
+	};
+
+	# Create a blank document of a named kind, with a named title.
+	if ($flat =~ /^(?:please\s+)?(?:create|make|new|start)(?:\s+a\s+|\s+an\s+|\s+the\s+|\s+)(.+?)\s*[.!]*$/) {
+		my $rest = $1;
+		my $kind = $kind_of->($rest);
+		if (defined $kind) {
+			my $title;
+			$title = $1 if $rest =~ /\b(?:called|titled|named)\s+(.+)$/;
+			if (!defined $title) {
+				my $scratch = $rest;
+				$scratch =~ s/^(?:blank\s+|new\s+)?(?:office\s+)?(?:writer(?:\s+documents?|\s+pages?)?|spreadsheet|sheet|deck|presentation|slides?|document)\s*//;
+				$title = $scratch if $scratch =~ /\S/;
+			}
+			return undef unless defined $title;
+			$title = $clean_title->($title);
+			return undef unless length $title;
+			return {
+				action => 'app', app => 'office_app', do => 'create',
+				params => { kind => $kind, title => $title }, final => 1,
+			};
+		}
+	}
+	# "new spreadsheet" and friends with no title stay the model's: a
+	# blank ribbon document is the editor's own New, not a guess here.
+
+	# Export one named spreadsheet as CSV or TSV text. The export route
+	# takes a uuid, so the title must resolve to exactly one stored
+	# spreadsheet; anything else declines rather than staging a guess.
+	if ($flat =~ /^(?:please\s+)?export\s+(.+?)\s*[.!]*$/) {
+		my $rest = $1;
+		my $format = 'csv';
+		$format = $1 if $rest =~ /\bas\s+(csv|tsv)\b/;
+		my $title = $rest;
+		$title =~ s/\s+as\s+(?:csv|tsv)$//;
+		$title =~ s/\s+(?:spreadsheet|sheet|document)$//;
+		$title = $clean_title->($title);
+		return undef unless length $title;
+		my $rows = eval {
+			&subs::db_query(
+				"select uuid, kind from office_document where lower(title) = lower(?) limit 2",
+				$title,
+			)->hashes;
+		} || [];
+		$rows = [@{ $rows }] if ref $rows;
+		return undef unless ref $rows eq 'ARRAY' && @{$rows} == 1;
+		return undef unless (($rows->[0]->{'kind'} // '') eq 'sheet');
+		my $uuid = $rows->[0]->{'uuid'} // '';
+		return undef unless length $uuid;
+		return {
+			action => 'app', app => 'office_app', do => 'export',
+			params => { uuid => $uuid, format => $format }, final => 1,
+		};
+	}
+
+	return undef;
+}
+
 # Turn a clear mark-mail-read command into its staged email action:
 #   "mark all my mail read"
 #   "mark the inbox read"

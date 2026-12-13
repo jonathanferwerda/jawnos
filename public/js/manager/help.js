@@ -413,6 +413,7 @@ function helpActionLabel(a) {
 	if (a.action === 'gallery_query') { return 'Looking through your photos…'; }
 	if (a.action === 'news_query') { return 'Checking the news…'; }
 	if (a.action === 'store_query') { return 'Reading the till…'; }
+	if (a.action === 'office_query') { return 'Reading your documents…'; }
 	if (a.action === 'email_query') { return 'Reading your mail…'; }
 	if (a.action === 'gallery_query') { return 'Looking through your photos…'; }
 	if (a.action === 'news_query') { return 'Checking the news…'; }
@@ -954,6 +955,13 @@ function helpDoAction(a, cb, turn, panel) {
 			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read the news.', '', { ok: false }); return; }
 			cb(r.speech || '', r.speech || '', { ok: true });
 		}).fail(function () { cb('I could not read the news.', '', { ok: false }); });
+		return;
+	}
+	if (a.action === 'office_query') {
+		$.get('/manager/help/office_query', { mode: a.mode || '', kind: a.kind || '', status: a.status || '', visibility: a.visibility || '', owner: a.owner || '', q: a.q || '', search: a.search || '', title: a.title || '', uuid: a.uuid || '', version: a.version || '', variable: a.variable || '', count: a.count || '', timestamp: a.timestamp || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read the documents.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read the documents.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'email_query') {

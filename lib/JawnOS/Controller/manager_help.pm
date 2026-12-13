@@ -959,6 +959,7 @@ sub action_34818 {
 			|| &help::bill_intent_plan($question)
 			|| &help::market_intent_plan($question)
 			|| &help::store_intent_plan($question)
+			|| &help::office_intent_plan($question)
 			|| &help::mail_intent_plan($question)
 			|| &help::mail_intent_plan($question)
 			|| &help::media_intent_plan($question, app => $window_app)
@@ -1833,7 +1834,7 @@ sub action_34818 {
 		my %GUIDE_READ_VERB = map { $_ => 1 } qw(
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
-			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query
+			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
@@ -3108,6 +3109,37 @@ sub action_37735 {
 		});
 	} || {};
 	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read the store.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
+# The office answer: what the house Office documents hold - the panel's
+# own document list and one document's cleaned text, counts, the
+# variables its text can resolve, its revision history and its embedded
+# assets. "mode" picks the shape; "kind", "q" and "uuid" narrow it.
+# Creating, importing and exporting stay with the office_app actions,
+# staged; editing body content stays with the editor.
+# GET /manager/help/office_query
+sub action_37736 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_office_answer({
+			mode => $c->param('mode') || '',
+			kind => $c->param('kind') || '',
+			status => $c->param('status') || '',
+			visibility => $c->param('visibility') || '',
+			owner => $c->param('owner') || '',
+			q => $c->param('q') || '',
+			search => $c->param('search') || '',
+			title => $c->param('title') || '',
+			uuid => $c->param('uuid') || '',
+			version => $c->param('version') || '',
+			variable => $c->param('variable') || '',
+			count => $c->param('count') || '',
+			timestamp => $c->param('timestamp') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read the documents.') })
 		unless ref $r eq 'HASH' && $r->{'ok'};
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }

@@ -68,6 +68,7 @@ sub routes {
 	[37733, 'get', '/manager/help/gallery_query', 'action_37733'],
 	[37734, 'get', '/manager/help/news_query', 'action_37734'],
 	[37735, 'get', '/manager/help/store_query', 'action_37735'],
+	[37736, 'get', '/manager/help/office_query', 'action_37736'],
 	);
 }
 

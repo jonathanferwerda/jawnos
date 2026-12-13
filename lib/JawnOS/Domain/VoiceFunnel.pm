@@ -3064,6 +3064,96 @@ sub voice_funnel_news_answer {
 	return { handled => 1, kind => 'news', mode => $params->{'mode'}, speech => $r->{'speech'} };
 }
 
+# Turn an office-shaped question into guide_office_answer arguments, or
+# undef when the shape does not settle. Notes, tasks, mail and magazine
+# shapes are not office documents however they are worded, and a bare
+# document word with no office shape around it stays the Guide's own.
+sub _voice_funnel_office_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	return undef if $low =~ /\b(?:notes?|tasks?|to-dos?|reminders?)\b/;
+	return undef if $low =~ /\b(?:e-?mails?|inbox|letters?|mailbox)\b/;
+	return undef if $low =~ /\b(?:news|headlines?|magazine|articles?)\b/;
+	return undef if $low =~ /\b(?:photos?|pictures?|gallery|albums?)\b/;
+	return undef if $low =~ /\b(?:balance|budget|spend|shopping)\b/;
+	my $trigger = $low =~ /\boffice\b/
+		|| $low =~ /\bspreadsheets?\b/
+		|| $low =~ /\b(?:decks?|presentations?)\b/
+		|| $low =~ /\bwriter\s+(?:documents?|pages?)\b/
+		|| $low =~ /\bdocuments?\b/ && $low =~ /\b(?:my|the|our|latest|newest|recent|office|writer|spreadsheet|sheet|deck|presentation|slides?)\b/;
+	return undef unless $trigger;
+
+	my $args = {};
+	my $mode;
+	if ($low =~ /\bvariables?\b/) {
+		$mode = 'variables';
+		$args->{'variable'} = $1 if $low =~ /(\$[a-z_][a-z0-9_]*(?:->[a-z0-9_]+)?)/;
+	}
+	elsif ($low =~ /\brevisions?\b|\bhistory\b/) {
+		$mode = 'revisions';
+	}
+	elsif ($low =~ /\bassets?\b|\bembedded\b|\bimages?\s+in\b|\bpictures?\s+in\b/) {
+		$mode = 'assets';
+	}
+	elsif ($low =~ /\bhow many (?:office )?(?:documents?|spreadsheets?|decks?|presentations?)\b|\bdocument counts?\b|\boffice counts?\b/) {
+		$mode = 'counts';
+	}
+	elsif ($low =~ /\bsearch\b|\bfind\b.*\b(?:documents?|spreadsheets?|office)\b/) {
+		$mode = 'search';
+		my $q;
+		$q = $1 if $low =~ /\bsearch\s+(?:my\s+|the\s+|our\s+)?(?:office\s+)?(?:documents?|spreadsheets?|decks?|presentations?)?\s*(?:for|containing|with)\s+(.+?)(?:\s*[?.!]*$)/;
+		$q = $1 if !defined $q && $low =~ /\bfind\s+(?:documents?|spreadsheets?|office documents?)\s+(?:about\s+|containing\s+|with\s+)?(.+?)(?:\s*[?.!]*$)/;
+		return undef unless defined $q && length $q;
+		$args->{'q'} = $q;
+	}
+	elsif ($low =~ /\bread\b|\bopen\b|\bwhat(?:'s| is) in\b|\bsummar/) {
+		$mode = 'document';
+		my $q;
+		$q = $1 if $low =~ /\b(?:read|open)\s+(?:me\s+)?(?:the\s+|my\s+|our\s+)?(.+?)\s+(?:documents?|spreadsheets?|decks?|presentations?|writer pages?)(?:\s*[?.!]*$)/;
+		$q = $1 if !defined $q && $low =~ /\bwhat(?:'s| is) in\s+(?:the\s+|my\s+|our\s+)?(.+?)(?:\s+(?:documents?|spreadsheet|deck|presentation))?(?:\s*[?.!]*$)/;
+		if (defined $q && length $q) {
+			$q =~ s/^(?:latest|newest|most recent)\s+//;
+			$args->{'q'} = $q if length $q && $q !~ /^(?:the|my|our|a|an)$/;
+		}
+	}
+	elsif ($low =~ /\blatest\b|\bnewest\b|\bmost recent\b/) {
+		$mode = 'latest';
+	}
+	elsif ($low =~ /\brecent\b/) {
+		$mode = 'recent';
+	}
+	else {
+		$mode = 'list';
+	}
+	$args->{'mode'} = $mode;
+
+	$args->{'kind'} = 'writer' if $low =~ /\bwriter\b/;
+	$args->{'kind'} = 'sheet' if $low =~ /\bspreadsheets?\b|\bsheet documents?\b/;
+	$args->{'kind'} = 'slides' if $low =~ /\bdecks?\b|\bpresentations?\b|\bslides?\b/;
+
+	if ($mode eq 'revisions' || $mode eq 'variables' || $mode eq 'assets' || $mode eq 'document') {
+		my $q = $args->{'q'};
+		if (!defined $q) {
+			$q = $1 if $low =~ /\b(?:of|for|in|on)\s+(?:the\s+|my\s+|our\s+)?(.+?)\s+(?:documents?|spreadsheets?|decks?|presentations?)(?:\s*[?.!]*$)/;
+			$args->{'q'} = $q if defined $q && length $q;
+		}
+	}
+	$args->{'version'} = $1 if $mode eq 'revisions' && $low =~ /\bversion\s+([0-9]+)\b/;
+
+	return $args;
+}
+
+sub voice_funnel_office_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_office_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_office_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	return { handled => 1, kind => 'office', mode => $params->{'mode'}, speech => $r->{'speech'} };
+}
+
 # ---- measures --------------------------------------------------------------
 # A measure is recorded on the person's own app: each measure appointment
 # carries an array in `measures`, and one element of that array is one reading
@@ -3622,6 +3712,11 @@ sub voice_funnel_fast($text, $meta = {}) {
 	return $gallery if $gallery;
 	my $news = &voice_funnel_news_answer($text, $meta);
 	return $news if $news;
+	# The house Office documents, after the magazine: each declines the
+	# other panels' shapes (notes and tasks ran first above; mail, news,
+	# photos and money shapes decline in the parser itself).
+	my $office = &voice_funnel_office_answer($text, $meta);
+	return $office if $office;
 	# Wave 2's family resolvers: travel distance/nearest/named moment, media
 	# counts/next episode, and the daily shapes. Each returns undef when it is not
 	# sure, so the natural-language Guide keeps the turn.
