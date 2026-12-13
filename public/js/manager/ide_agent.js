@@ -315,6 +315,41 @@ function ideAgentFolderChanged() {
 	ideAgentConfigSave({ folder: folder });
 }
 
+// Register a new project folder from beside the Folder box (the files side
+// has the same form): the registry route answers with the saved record, the
+// folder box takes its path (saving it to this thread as usual) and the
+// datalist gains it for the next picker. A refused folder says why inline.
+function ideAgentProjectAdd() {
+	var form = ideAgentPanel().find('.ide_agent_project_add_form');
+	var field = function (cls) { return form.find('.' + cls).val() || ''; };
+	$.post('/manager/coding/project', {
+		name: field('ide_agent_project_name'),
+		label: field('ide_agent_project_label'),
+		path: field('ide_agent_project_path'),
+		base_ref: field('ide_agent_project_base'),
+		kind: field('ide_agent_project_kind'),
+		test_command: field('ide_agent_project_test')
+	}, function (r) {
+		if (!r || !r.ok || !r.project) {
+			form.find('.ide_agent_project_add_error').text((r && r.error) || ideAgentT('Could not add that project.'));
+			return;
+		}
+		form.find('.ide_agent_project_add_error').text('');
+		var path = r.project.path;
+		var list = $('#ide_agent_folder_list');
+		if (!list.find('option').filter(function () { return $(this).val() === path; }).length) {
+			list.append($('<option></option>').val(path).text(r.project.label || r.project.name));
+		}
+		$('#ide_agent .ide_agent_folder').val(path);
+		ideAgentFolderChanged();
+		form.css('display', 'none');
+		ideAgentPanel().find('.ide_agent_project_add_toggle').attr('aria-expanded', 'false');
+		if (typeof jawnosUpdateNote === 'function') {
+			jawnosUpdateNote(ideAgentT('Project {0} added.', r.project.label || r.project.name));
+		}
+	});
+}
+
 function ideAgentPanel() {
 	return $('#coding_chat_ide_agent');
 }
@@ -1100,6 +1135,19 @@ function ideAgentBoot() {
 			e.preventDefault();
 			e.stopPropagation();
 			ideAgentConfigToggle();
+		});
+		root.on('click.ide_agent', '.ide_agent_project_add_toggle', function (e) {
+			e.preventDefault();
+			e.stopPropagation();
+			var form = ideAgentPanel().find('.ide_agent_project_add_form');
+			var open = form.css('display') === 'none';
+			form.css('display', open ? 'block' : 'none');
+			$(this).attr('aria-expanded', open ? 'true' : 'false');
+		});
+		root.on('click.ide_agent', '.ide_agent_project_add', function (e) {
+			e.preventDefault();
+			e.stopPropagation();
+			ideAgentProjectAdd();
 		});
 		root.on('click.ide_agent', '.ide_agent_new', function (e) {
 			e.preventDefault();

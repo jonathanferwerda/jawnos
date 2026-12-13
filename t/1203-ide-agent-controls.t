@@ -63,6 +63,7 @@ like($agent_tpl, qr/class="ide_agent_empty_open/, 'and offers a Conversations bu
 like($files_tpl, qr/<option value="\.\/">jawnos<\/option>/, 'the files side names its own tree jawnos');
 unlike($files_tpl, qr/>President</, 'and not by the old President name');
 like($files_tpl, qr/ide_project_add_toggle/, 'the files side can add a project folder');
+like($agent_tpl, qr/ide_agent_project_add_toggle/, 'and the agent side can add one beside Folder');
 like($agent_tpl, qr/class="coding_chat_stats"/, 'the inline chat has the run stats line');
 like($agent_tpl, qr/coding_chat_stats_elapsed.*coding_chat_stats_rate/s,
 	'with elapsed, tokens up and down, and the rate');

@@ -294,6 +294,7 @@
 				<label class="ide_agent_cfg ide_agent_cfg_folder" hint="Folder">Folder
 					<input class="ide_agent_folder" list="ide_agent_folder_list" placeholder="~/jawnos" spellcheck="false" autocomplete="off" hint="Folder">
 				</label>
+				<button type="button" class="ide_agent_project_add_toggle hover" aria-expanded="false" aria-controls="ide_agent_project_add_form" hint="Add a project folder" style="font:inherit;font-size:12px;padding:2px 7px;border-radius:5px;border:1px solid var(--line);background:transparent;color:inherit;opacity:.7;white-space:nowrap;cursor:var(--jawnos-cursor-pointer, pointer);"><%= &subs::ui('+ Project') %></button>
 				<datalist id="ide_agent_folder_list" class="ide_agent_folder_list"></datalist>
 				<label class="ide_agent_cfg" hint="Think">Think
 					<select class="ide_agent_think" hint="Think">
@@ -314,6 +315,16 @@
 				</label>
 				<button type="button" class="coding_chat_compact hover" aria-label="<%= &subs::ui('Compact this conversation') %>" hint="Compact this conversation's history into a short handoff note (or type /compact)" style="font:inherit;font-size:12px;padding:2px 7px;border-radius:5px;border:1px solid var(--line);background:transparent;color:inherit;opacity:.7;cursor:var(--jawnos-cursor-pointer, pointer);">compact</button>
 				<button type="button" class="coding_chat_forget ide_agent_forget hover" hint="Forget this conversation" style="font:inherit;font-size:12px;padding:2px 7px;border-radius:5px;border:1px solid var(--line);background:transparent;color:inherit;opacity:.7;cursor:var(--jawnos-cursor-pointer, pointer);">forget</button>
+			</div>
+			<div class="ide_agent_project_add_form" id="ide_agent_project_add_form" style="display:none;padding:6px 8px;border-bottom:1px solid var(--line);background:var(--panel-2);">
+				<input class="ide_agent_project_field ide_agent_project_name" placeholder="name" spellcheck="false" style="display:block;width:100%;box-sizing:border-box;margin:3px 0;padding:4px 6px;" hint="<%= &subs::ui('Project name') %>">
+				<input class="ide_agent_project_field ide_agent_project_label" placeholder="label (optional)" spellcheck="false" style="display:block;width:100%;box-sizing:border-box;margin:3px 0;padding:4px 6px;" hint="<%= &subs::ui('Project label') %>">
+				<input class="ide_agent_project_field ide_agent_project_path" placeholder="~/path/to/repo" spellcheck="false" style="display:block;width:100%;box-sizing:border-box;margin:3px 0;padding:4px 6px;" hint="<%= &subs::ui('Project folder') %>">
+				<input class="ide_agent_project_field ide_agent_project_base" placeholder="base ref (HEAD)" spellcheck="false" style="display:block;width:100%;box-sizing:border-box;margin:3px 0;padding:4px 6px;" hint="<%= &subs::ui('Base ref') %>">
+				<select class="ide_agent_project_field ide_agent_project_kind" style="display:block;width:100%;box-sizing:border-box;margin:3px 0;padding:4px 6px;" hint="<%= &subs::ui('Project kind') %>"><option value="plain">plain</option><option value="jawnos">jawnos</option></select>
+				<input class="ide_agent_project_field ide_agent_project_test" placeholder="test command (optional)" spellcheck="false" style="display:block;width:100%;box-sizing:border-box;margin:3px 0;padding:4px 6px;" hint="<%= &subs::ui('Test command') %>">
+				<button type="button" class="ide_agent_project_add hover" hint="<%= &subs::ui('Add project') %>" style="font:inherit;font-size:12px;padding:3px 9px;border-radius:5px;border:1px solid var(--line);background:transparent;color:inherit;cursor:var(--jawnos-cursor-pointer, pointer);"><%= &subs::ui('Add project') %></button>
+				<span class="ide_agent_project_add_error" style="display:block;color:#d9534f;font-size:12px;margin-top:4px;"></span>
 			</div>
 			<div class="coding_chat_log" style="flex:1;min-height:0;overflow-y:auto;padding:8px;"></div>
 			<div class="coding_chat_stats" data-run-label="<%= &subs::lang('coding.run_cost') %>" data-total-label="<%= &subs::lang('coding.total_cost') %>" style="display:flex;align-items:center;gap:10px;padding:4px 8px 0;font-size:11px;opacity:.65;white-space:nowrap;overflow:hidden;">

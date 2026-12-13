@@ -158,6 +158,11 @@ subtest 'the project route and picker plumbing' => sub {
 	like($ide_js, qr{/manager/coding/project}, 'posting to the project route from the IDE');
 	like($ide_js, qr/ide_project_add_toggle/, 'the add-project form folds away');
 	unlike($plat_tpl, qr/coding_project_add/, 'and Plat no longer carries it');
+	my $agent_tpl = source('templates/apps/ide_agent.html.ep');
+	my $agent_js = source('public/js/manager/ide_agent.js');
+	like($agent_tpl, qr/ide_agent_project_add_toggle/, 'the agent side can add a project beside Folder');
+	like($agent_js, qr/function ideAgentProjectAdd\b/, 'with its own submit');
+	like($agent_js, qr{/manager/coding/project}, 'posting to the same registry route');
 };
 
 # --- the harness bootstrapper ------------------------------------------------------
