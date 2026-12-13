@@ -2026,6 +2026,55 @@ sub guide_turn_open {
 my $GUIDE_MEMORY_PREFIX = 'guide_memory_';
 my $GUIDE_MEMORY_MAX_KEY = 80;
 
+# The conversations that are the ambient Guide chat rather than a thread the
+# person named and opened. Only these are keyed by who the person is talking to.
+my $GUIDE_AMBIENT_CONVERSATIONS = { '' => 1, thejawn_bubble => 1, help => 1 };
+
+# The character the Guide is wearing right now. The stored choice is a
+# house-wide setting; Shuffle resolves to this slot's avatar so a thread follows
+# the character the person is actually talking to.
+sub guide_active_character {
+	my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_character', device => 'all' }) };
+	my $id = eval { &subs::guide_character_normalize($raw) } // 'jawn';
+	$id = eval { &subs::guide_character_shuffle_id() } || 'jawn' if $id eq 'shuffle';
+	return $id;
+}
+
+# The canonical key for a Guide conversation. An ambient chat (the desktop
+# bubble, an acting turn with no named conversation) belongs to the character
+# and to the person, so Jawn and Strawbeery keep separate threads and two people
+# on one device do not share one. A named conversation is a thread the person
+# opened by name, so it keeps its name.
+sub guide_conversation_key {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $base = defined $opts->{'base'} ? "$opts->{'base'}" : '';
+	$base =~ s/^\s+|\s+$//g;
+	return substr($base, 0, $GUIDE_MEMORY_MAX_KEY)
+		if length $base && !$GUIDE_AMBIENT_CONVERSATIONS->{$base};
+	my $character = (defined $opts->{'character'} && !ref $opts->{'character'}
+		&& length $opts->{'character'}) ? "$opts->{'character'}" : &guide_active_character();
+	$character = lc $character;
+	$character =~ s/[^a-z0-9_]//g;
+	$character = 'jawn' unless length $character;
+	my $who = '';
+	my $person = $opts->{'person'} // '';
+	if (defined $person && !ref $person && length $person) {
+		$person =~ s/[^A-Za-z0-9_-]//g;
+		$who = 'person:' . $person if length $person;
+	}
+	unless (length $who) {
+		my $device = (defined $opts->{'device'} && !ref $opts->{'device'} && length $opts->{'device'})
+			? "$opts->{'device'}" : &subs::device_setter();
+		if (defined $device && !ref $device) {
+			$device =~ s/[^A-Za-z0-9_-]//g;
+			$who = 'device:' . $device if length $device;
+		}
+	}
+	$who = 'device:unknown' unless length $who;
+	return substr('character:' . $character . ':' . $who, 0, $GUIDE_MEMORY_MAX_KEY);
+}
+
 sub _guide_memory_conversation {
 	my ($conversation) = @_;
 	$conversation = defined $conversation ? "$conversation" : '';
@@ -2153,6 +2202,75 @@ sub guide_memory_pending_clear {
 	return $saved ? 1 : 0;
 }
 
+# Fold any synced turns this machine has not seen into its working memory, so a
+# thread picked up on another machine carries its focus and subject instead of
+# starting blank. The archive is guide_turn (synced); the working memory is a
+# per-machine setting. CPU only: it replays rows through the same focus update a
+# live turn uses, never a model call. Bounded to the newest rows.
+sub guide_memory_hydrate {
+	my ($conversation, $opts) = @_;
+	$opts ||= {};
+	my $key = _guide_memory_conversation($conversation);
+	my $rows = _guide_memory_archive_rows($key, { %{$opts}, rows_limit => 40 });
+	return 0 unless ref $rows eq 'ARRAY' && @{$rows};
+	my $lock = $_guide_memory_lock->($key);
+	my $saved = eval {
+		my $memory = guide_memory_load($key);
+		my $last_uuid = defined $memory->{'archive'}{'last_uuid'}
+			? "$memory->{'archive'}{'last_uuid'}" : '';
+		my $last_ts = 0 + ($memory->{'archive'}{'last_timestamp'} || 0);
+		my $found = -1;
+		if (length $last_uuid) {
+			for my $i (0 .. $#$rows) {
+				if (($rows->[$i]{'uuid'} // '') eq $last_uuid) { $found = $i; last; }
+			}
+		}
+		# Rows are oldest first. A known last turn means everything after it is
+		# new; an unknown last turn is an older memory, so keep the rows newer
+		# than its stamp. A fresh memory replays the fetched window.
+		my @pending;
+		if (!length $last_uuid) {
+			@pending = @$rows;
+		}
+		elsif ($found >= 0) {
+			@pending = ($found < $#$rows) ? @$rows[$found + 1 .. $#$rows] : ();
+		}
+		else {
+			@pending = grep {
+				my $ts = $_->{'timestamp'};
+				defined $ts && "$ts" =~ /^\d+$/ && (0 + $ts) > $last_ts;
+			} @$rows;
+		}
+		if (@pending) {
+			foreach my $row (@pending) {
+				next unless ref $row eq 'HASH';
+				my $ts = $row->{'timestamp'};
+				$ts = 0 + $ts if defined $ts && "$ts" =~ /^\d+$/;
+				$memory = &subs::memory_focus_update($memory, {
+					uuid => $row->{'uuid'},
+					timestamp => $ts,
+					turn => $row->{'turn'},
+					question => $row->{'question'},
+					answer => $row->{'answer'},
+					topic => $row->{'topic'},
+					window_app => $row->{'window_app'},
+					action => $row->{'action'},
+				});
+			}
+			&_guide_memory_refresh_summaries($memory);
+			guide_memory_save($key, $memory);
+			1;
+		}
+		else {
+			0;
+		}
+	};
+	my $error = $@;
+	$_guide_memory_unlock->($lock);
+	die $error if $error;
+	return $saved ? 1 : 0;
+}
+
 # Fold one completed turn into its conversation's memory. The verb and app are
 # known when the ledger row is written, so the next prompt can say what the
 # Guide just did even though the assistant JSON is dropped from the transcript.
@@ -2262,6 +2380,9 @@ sub _guide_memory_archive_rows {
 	$opts ||= {};
 	my $device = (defined $opts->{'device'} && length $opts->{'device'})
 		? $opts->{'device'} : &subs::device_setter();
+	my $limit = int($opts->{'rows_limit'} || 500);
+	$limit = 1 if $limit < 1;
+	$limit = 500 if $limit > 500;
 	my ($where, $bind) = _guide_memory_archive_query($conversation, $device);
 	my $count = eval {
 		&subs::db_query("select count(*) as n from guide_turn where $where", @$bind)
@@ -2270,7 +2391,7 @@ sub _guide_memory_archive_rows {
 	my @rows;
 	my $collection = eval {
 		&subs::db_query(
-			"select uuid, timestamp, question, answer, topic, window_app, action from guide_turn where $where order by cast(timestamp as integer) desc, rowid desc limit 500",
+			"select uuid, timestamp, question, answer, topic, window_app, action from guide_turn where $where order by cast(timestamp as integer) desc, rowid desc limit $limit",
 			@$bind,
 		)->hashes;
 	};
@@ -2283,6 +2404,28 @@ sub _guide_memory_archive_rows {
 		$i++;
 	}
 	return [ reverse @rows ];
+}
+
+# The conversation so far, as the role/content messages a prompt window reads.
+# The rows come from the synced guide_turn archive, so a phone and a laptop share
+# one thread and the browser never has to re-send it. Bounded by limit.
+sub guide_transcript_from_archive {
+	my ($conversation, $opts) = @_;
+	$opts ||= {};
+	# `limit` is the number of turns this transcript wants; the archive's own
+	# `rows_limit` is a different budget, so translate rather than overload it.
+	my %archive = %{$opts};
+	$archive{'rows_limit'} = delete $archive{'limit'} if exists $archive{'limit'};
+	my $rows = _guide_memory_archive_rows($conversation, \%archive);
+	my @out;
+	foreach my $row ( @{$rows} ) {
+		next unless ref $row eq 'HASH';
+		my $question = defined $row->{'question'} ? "$row->{'question'}" : '';
+		my $answer = defined $row->{'answer'} ? "$row->{'answer'}" : '';
+		push @out, { role => 'user', content => $question } if length $question;
+		push @out, { role => 'assistant', content => $answer } if length $answer;
+	}
+	return \@out;
 }
 
 # Turns from the archive that the newest line asks for. This fires only on an

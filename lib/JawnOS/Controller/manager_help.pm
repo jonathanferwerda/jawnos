@@ -621,6 +621,13 @@ sub action_34818 {
 	my $speaker = &subs::voice_speaker_meta_from_json($c->param('speaker'));
 	$speaker = {} unless ref $speaker eq 'HASH';
 	my $conversation = $c->param('conversation') || $c->param('conversation_uuid') || $c->param('thread') || '';
+	# The ambient Guide thread (the desktop bubble, an acting turn with no named
+	# conversation) belongs to the character and the person, so Jawn and
+	# Strawbeery keep separate threads and two people on one device do not share
+	# one. A named conversation is a thread the person opened by name.
+	$conversation = &subs::guide_conversation_key({
+		base => $conversation, person => $person, device => $device,
+	});
 	# The page agent: a window the person attached the Guide to. Its visible form
 	# is described below, keyed the way page_agent.js wrote it onto the elements, so
 	# the model names a real field rather than guessing a selector. The page verb is
@@ -642,6 +649,19 @@ sub action_34818 {
 		&& ref $controls->{'controls'} eq 'ARRAY'
 		&& @{ $controls->{'controls'} }) ? 1 : 0;
 	my $page_available = $page_on || $controls_on;
+	# The bubble sends only the turn in progress. The rest of the thread is read
+	# back from the synced guide_turn archive, so a phone and a laptop share one
+	# conversation without the browser re-sending it every step. A client that
+	# still sends its own history is left alone.
+	my $client_users = grep { ref $_ eq 'HASH' && (($_->{'role'} // '') eq 'user') } @{$transcript};
+	if ($client_users <= 1 && length $conversation) {
+		&subs::guide_memory_hydrate($conversation, { device => $device });
+		my $archived = &subs::guide_transcript_from_archive($conversation, {
+			limit => 2 * $GUIDE_MEMORY_RECENT_EXCHANGES,
+			device => $device,
+		});
+		unshift @{$transcript}, @{$archived} if ref $archived eq 'ARRAY' && @{$archived};
+	}
 	# The words this turn is about: the newest USER line plus the window and help
 	# topic in front of the person. help::actions_prompt uses them to pick out only
 	# the person's own rules that match, so the prompt never carries the whole list.

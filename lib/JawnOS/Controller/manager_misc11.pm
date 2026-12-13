@@ -459,6 +459,20 @@ sub action_37211 {
 		}
 	}
 	my $turns = $kind eq 'coding' ? coding_conversation_load($name) : guide_conversation_load($name);
+	# A Guide thread also lives in the synced guide_turn archive. When this
+	# machine's own copy is empty (a fresh device, or a thread picked up on
+	# another machine), replay the conversation from the archive instead of
+	# showing nothing. A named conversation resolves to its own name.
+	if ($kind eq 'guide' && (!ref $turns || !@{ $turns })) {
+		my $person = eval { $c->session('person_uuid') };
+		my $key = &subs::guide_conversation_key({
+			base => $name, person => $person, device => &subs::device_setter(),
+		});
+		my $archived = &subs::guide_transcript_from_archive($key, {
+			limit => 20, device => &subs::device_setter(),
+		});
+		$turns = $archived if ref $archived eq 'ARRAY' && @{$archived};
+	}
 	my ($row) = grep { ($_->{'kind'} || '') eq $kind && ($_->{'name'} || '') eq $name } @{ &agent_registry() };
 	my $config = $kind eq 'coding' ? &subs::coding_conversation_config($name) : undef;
 	$c->render(json => { kind => $kind, name => $name, title => ($row ? ($row->{'title'} || '') : ''), transcript => $turns, config => $config });

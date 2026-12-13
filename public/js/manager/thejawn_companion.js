@@ -1430,19 +1430,18 @@ var thejawnBubblePanel = {
 	removeData: function (key) { delete thejawnBubbleStore[key]; return this; }
 };
 
-/* The last twelve USER lines and everything after them, the same window the
-   associate sends, so a follow-up like "yes" still carries what it answers. */
+/* Only the turn in progress: the newest USER line and everything after it.
+   The server rebuilds the rest of the thread from the synced guide_turn
+   archive, so the bubble no longer re-sends its history on every step. The
+   act loop still carries the tool and assistant lines that belong to this
+   turn, because the next step answers what this one observed. */
 function thejawnBubbleWindow() {
-	var out = [], users = 0;
+	var start = 0;
 	for (var i = thejawnBubbleThread.length - 1; i >= 0; i--) {
 		var m = thejawnBubbleThread[i] || {};
-		if (m.role === 'user') {
-			users++;
-			if (users > 12) { break; }
-		}
-		out.unshift(m);
+		if (m.role === 'user') { start = i; break; }
 	}
-	return out;
+	return thejawnBubbleThread.slice(start);
 }
 
 function thejawnBubbleAsk(said, seq) {
