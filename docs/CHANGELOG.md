@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5643 - zoom: Ctrl+Shift+ +/- scales the front window's text; agent config names its host
 - v0.1.5642 - Guide: read "at dinner time" as the meal moment
 - v0.1.5641 - Guide: age the Help window's working memory with its archive
 - v0.1.5640 - Health Mood: a switch for the automatic spoken-feeling read

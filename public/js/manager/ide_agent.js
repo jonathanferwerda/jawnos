@@ -118,7 +118,14 @@ function ideAgentConfigSave(fields) {
 	var panel = ideAgentPanel();
 	var conversation = panel.attr('conversation') || '';
 	if (!conversation) { return; }
-	var data = { conversation: conversation };
+	var data = {
+		conversation: conversation,
+		// The host owns the run and its config, so name it here. The thread route
+		// already reads the panel's host; a config save that did not would store
+		// the choice on this gateway while the host kept its old value, and the
+		// next reload (which reads the host) would show the old one.
+		host: panel.data('coding_host') || 'local'
+	};
 	$.each(fields || {}, function (k, v) { data[k] = v; });
 	$.ajax({
 		url: '/manager/coding/config',
@@ -128,6 +135,13 @@ function ideAgentConfigSave(fields) {
 		success: function (r) {
 			var p = ideAgentPanel();
 			if (!p.length || (p.attr('conversation') || '') !== conversation) { return; }
+			if (r && r.ok === 0) {
+				if (typeof jawnosUpdateNote === 'function') {
+					var why = (r && r.error) ? String(r.error) : 'That change did not reach the host';
+					jawnosUpdateNote((typeof jawnosT === 'function') ? jawnosT(why) : why);
+				}
+				return;
+			}
 			if (r && r.config) { ideAgentConfigApply(r.config); }
 		},
 		error: function () {}

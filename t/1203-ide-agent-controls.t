@@ -122,6 +122,9 @@ like($misc_ctrl, qr/sub action_37573\b/, 'the config action exists');
 like($misc_ctrl, qr/sub action_37574\b/, 'the models action exists');
 like($misc_ctrl, qr/coding_conversation_archived/, 'the list carries the archive flag');
 like($misc_ctrl, qr/agent_host_forward\(\$host, 'post', '\/manager\/agent\/host\/config'/, 'a remote host receives the config');
+like($agent_js, qr/host: panel\.data\('coding_host'\) \|\| 'local'/, 'the config save names the host the thread runs on');
+like($misc_ctrl, qr/agent_host_resolve\(\$conversation, undef, \$c->param\('host'\)\)/, 'the config route resolves the host the panel named');
+like($misc_ctrl, qr/\$reply->\{'config'\}/, 'and answers with the host\'s own config');
 like($misc_ctrl, qr/folder => \$config->\{'folder'\}/, 'the task forwards the working folder to the host');
 
 like($host_ctrl, qr/sub action_41210\b/, 'the host archive action exists');

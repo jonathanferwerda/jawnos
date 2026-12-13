@@ -809,13 +809,24 @@ sub action_37573 {
 	}
 	my $config = &subs::coding_conversation_config_set($conversation, \%set);
 	# A remote host must run the choice too, or the next task there would use the
-	# model and thinking it held before this picker was touched.
-	my ($host, $rm) = &subs::agent_host_resolve($conversation, undef, undef);
+	# model and thinking it held before this picker was touched. The panel names
+	# the host on the save as the thread route does; resolving only the stored
+	# host let a gateway write the choice locally while the host kept the old one,
+	# and the next reload (which reads the host) put the control back.
+	my ($host, $rm) = &subs::agent_host_resolve($conversation, undef, $c->param('host'));
 	if ($host ne 'local' && $rm) {
 		my %forward = (conversation => $conversation, %set);
-		&subs::agent_host_forward($host, 'post', '/manager/agent/host/config', \%forward);
+		my $reply = &subs::agent_host_forward($host, 'post', '/manager/agent/host/config', \%forward);
+		if (ref $reply eq 'HASH' && ref $reply->{'config'} eq 'HASH') {
+			$config = $reply->{'config'};
+		}
+		else {
+			my $why = (ref $reply eq 'HASH' && $reply->{'error'}) ? $reply->{'error'} : 'the host did not take the change';
+			$c->render(json => { ok => 0, error => $why, host => $host });
+			return;
+		}
 	}
-	$c->render(json => { ok => 1, config => $config });
+	$c->render(json => { ok => 1, config => $config, host => $host });
 }
 
 # A note the nightly selected as work for the Coding agent becomes an IDE

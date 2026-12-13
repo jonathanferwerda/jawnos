@@ -1168,7 +1168,7 @@ function codingChatLandShow(mount, run, r) {
 	if (!block.length) {
 		block = $('<div class="coding_chat_land" style="margin:8px 0 0;border-top:1px solid var(--line);padding-top:6px;"></div>');
 		block.append($('<div class="coding_chat_land_status" style="font-size:12px;margin:0 0 4px;overflow-wrap:break-word;"></div>'));
-		block.append($('<button class="coding_chat_queue button" style="padding:4px 10px;border-radius:6px;border:2px solid var(--line);cursor:var(--jawnos-cursor-pointer, pointer);font-weight:bold;"></button>').text(codingT('Queue the branch')));
+		block.append($('<button class="coding_chat_queue button" hint="Queue the branch" style="padding:4px 10px;border-radius:6px;border:2px solid var(--line);cursor:var(--jawnos-cursor-pointer, pointer);font-weight:bold;"></button>').text(codingT('Queue the branch')));
 		log.append(block);
 	}
 	block.data('coding_land_run', runId || 0);

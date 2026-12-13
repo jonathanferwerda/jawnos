@@ -8,6 +8,7 @@
      05_effects.js - wobble, stretch and bounce, on the Misc Window Effects switch
      06_emerge.js  - a new window pouring out of the control that opened it
      07_prefetch.js - an idle scan that keeps a picture of an appointment never opened
+     08_zoom.js - per-window text zoom (Ctrl+Shift+ +/-), remembered per app
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 
@@ -1227,6 +1228,9 @@ function windowMaker(response, fragment, refreshWin, options) {
 	// give the reserved one back
 	windowTiledRelease(timestamp);
 	windowDimensionSetter($('#' + window_id));
+	// The window's contents wear this app's remembered text zoom from its first
+	// paint; a background refresh keeps it because the contents wrapper stays.
+	if (window_id && typeof jawnosWindowZoomApply === 'function') { jawnosWindowZoomApply($('#' + window_id)); }
 	// This render has landed; a later frame is a background refresh again.
 	if (open_stamp) { delete windowTiledOpenDesk[open_stamp]; }
 	if (windowTiledOpenDeskApp[window_app] !== undefined) { delete windowTiledOpenDeskApp[window_app]; }

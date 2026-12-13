@@ -1783,6 +1783,24 @@ body.dark_theme .top_navbar .name_text { color: var(--ink) !important; }
 }
 .wind.window_full_viewport > .top_navbar { display: none !important; }
 .wind.window_full_viewport > .window_contents { width: 100% !important; height: 100% !important; padding-top: 0 !important; }
+/* Per-window text zoom (windows/08_zoom.js). The window carries --window_zoom;
+   its contents are zoomed and their width, height and navbar tuck are divided
+   by the same factor, so the zoomed box still fills the frame instead of
+   spilling out of it. A full-viewport window has its own !important sizing
+   above, so its pair repeats the rule with the whole frame's height and no
+   tuck. At 100% the window carries no data-window-zoom and none of this runs. */
+.wind[data-window-zoom] > .window_contents {
+	zoom: var(--window_zoom, 1);
+	width: calc(100% / var(--window_zoom, 1)) !important;
+	height: calc((100% - var(--navbar_h, 36px) + 2px) / var(--window_zoom, 1)) !important;
+	padding-top: calc((var(--navbar_h, 36px) - 2px) / var(--window_zoom, 1)) !important;
+}
+.wind.window_full_viewport[data-window-zoom] > .window_contents,
+body.full_app_mode .wind.full_app_window[data-window-zoom] > .window_contents {
+	width: calc(100% / var(--window_zoom, 1)) !important;
+	height: calc(100% / var(--window_zoom, 1)) !important;
+	padding-top: 0 !important;
+}
 /* A window's z-index only orders it inside #browser; #browser itself is a
    fixed stacking context at z-index 101, below the taskbar (39998) and the
    dock (39997). Raising the window alone can never cover them, so the whole

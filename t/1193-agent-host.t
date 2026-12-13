@@ -260,6 +260,11 @@ for my $pair (
 	like($body, qr/agent_host_resolve/, "$action resolves the host");
 	like($body, qr#\Q$path\E#, "$action forwards to $path");
 }
+my $config_body = sub_body($misc11, 'action_37573');
+like($config_body, qr/agent_host_resolve\(\$conversation, undef, \$c->param\('host'\)\)/,
+	'the config save resolves the host the panel named, not only the stored one');
+like($config_body, qr/\$reply->\{'config'\}/,
+	'and answers with the host\'s own config');
 
 # --- the agents list exposes state and host -------------------------------
 my $list = sub_body($misc11, 'action_37193');
