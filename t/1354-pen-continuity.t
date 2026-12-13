@@ -16,8 +16,10 @@
 #           only the legacy fallback), and a scheduled principal room with no
 #           session inherits the house owner's person layer while an anonymous
 #           one stays anonymous; a live session person still wins. The room bar
-#           names the principal a principal room runs as (its Room owner, else
-#           the house owner) and never names anyone in an anonymous room.
+#           names the person replies address: the live session's principal when
+#           one is present, else the scheduled principal (its Room owner, else
+#           the house owner), and never names anyone in an anonymous room or
+#           raises a guest to principal.
 
 use strict;
 use warnings;
@@ -37,7 +39,7 @@ require JawnOS::Domain::Loader;
 subs::preload($_) for qw(
 	pen_message pen_person_identity pen_person_marker pen_room_person pen_room_kick pen_room_participants
 	pen_room_owner_person pen_room_owner_choices pen_room_apply_ops
-	pen_room_owner_label format_name
+	pen_room_owner_label pen_room_live_person format_name
 	memory_new memory_normalize memory_storage_form memory_focus_update
 	memory_window memory_prompt_block memory_rank memory_recall_query memory_recall_lines
 	memory_summary_should_refresh memory_segment_summary
@@ -671,6 +673,41 @@ seed_person('conv-now', [
 # ---------------------------------------------------------------- the room bar names the owner
 {
 	local *subs::db_select = \&people_db_select;
+
+	# The live session's principal is the person the replies address, so the bar
+	# names them first; the scheduled owner stays the fallback when the session
+	# carries no principal, and an anonymous room still names nobody.
+	my $live = { uuid => $JANE, name => 'Jane', relation => 'principal' };
+	is(subs::pen_room_owner_label({ pen_identity => 'principal', pen_owner => 'mara' }, $live), 'Jane',
+		'a live principal wins the bar over the scheduled room owner');
+	is(subs::pen_room_owner_label({ pen_identity => 'principal' }, $live), 'Jane',
+		'and over the house owner');
+	is(subs::pen_room_owner_label({ pen_identity => 'anonymous', pen_owner => 'mara' }, $live), '',
+		'an anonymous room still names nobody, even with a live principal');
+	is(subs::pen_room_owner_label({ pen_identity => 'principal', pen_owner => 'mara' },
+		{ uuid => 'sam-guest-uuid', name => 'Sam', relation => 'guest' }), 'Mara',
+		'a live guest never takes the bar; the scheduled owner stays');
+	is(subs::pen_room_owner_label({ pen_identity => 'principal' },
+		{ uuid => 'sam-guest-uuid', name => 'Sam', relation => 'guest' }), 'Gou',
+		'and the house owner stays for a guest with no room owner');
+	is(subs::pen_room_owner_label({ pen_identity => 'principal', pen_owner => 'mara' },
+		FakeSession->new(person_uuid => $JANE)), 'Jane',
+		'the session is derived into the live principal the bar names');
+	is(subs::pen_room_owner_label({ pen_identity => 'principal', pen_owner => 'mara' },
+		FakeSession->new(person_uuid => 'sam-guest-uuid')), 'Mara',
+		'a guest session is never named');
+	is(subs::pen_room_owner_label({ pen_identity => 'principal', pen_owner => 'mara' },
+		FakeSession->new()), 'Mara',
+		'with no session the scheduled owner is unchanged');
+
+	my $live_person = subs::pen_room_live_person(FakeSession->new(person_uuid => $JANE));
+	is($live_person->{'uuid'}, $JANE, 'the live helper resolves the session person');
+	is($live_person->{'name'}, 'Jane', 'with their name');
+	is($live_person->{'relation'}, 'principal', 'only when the relation calls them the principal');
+	ok(!defined subs::pen_room_live_person(FakeSession->new(person_uuid => 'sam-guest-uuid')),
+		'a guest is not a live principal');
+	ok(!defined subs::pen_room_live_person(FakeSession->new()),
+		'and no session is no live person');
 
 	is(subs::pen_room_owner_label({ pen_identity => 'principal', pen_owner => 'mara' }), 'Mara',
 		'a principal room bar names the principal it runs as');

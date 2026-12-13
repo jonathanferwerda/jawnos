@@ -615,14 +615,17 @@ function penRoomBarRefresh(el) {
 	var name = $.trim(block.find('input[setting="chatbot_conversation_name"]').val() || '');
 	var identity = $.trim(block.find('select[setting="pen_identity"] option:selected').text() || '');
 	var identity_val = $.trim(block.find('select[setting="pen_identity"]').val() || '');
-	// Which principal a principal room runs as. The picker's blank choice is the
-	// house owner, whose label the page hands us; an inactive or unknown key
-	// resolves to that same house owner, so its option carries the house label.
+	// Whom a principal room is addressing. The live principal the page handed us
+	// wins, because replies address that person; otherwise the picker's blank
+	// choice is the house owner, whose label the page hands us, and an inactive
+	// or unknown key resolves to that same house owner, so its option carries the
+	// house label. An anonymous room shows neither.
 	var owner_select = block.find('select[setting="pen_owner"]');
 	var owner_key = $.trim(owner_select.val() || '');
 	var owner_opt = owner_select.find('option:selected');
 	var house_owner = (typeof pen_house_owner_label === 'string' && pen_house_owner_label.length) ? pen_house_owner_label : t('House owner');
-	var owner_label = owner_key ? $.trim(owner_opt.attr('data-label') || owner_opt.text() || '') : house_owner;
+	var live_owner = (typeof pen_live_owner_label === 'string' && pen_live_owner_label.length) ? pen_live_owner_label : '';
+	var owner_label = live_owner ? live_owner : (owner_key ? $.trim(owner_opt.attr('data-label') || owner_opt.text() || '') : house_owner);
 	var people = [];
 	var roster = [];
 	block.find('.pen_participant:checked').each(function () {

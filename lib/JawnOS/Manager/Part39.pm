@@ -61,6 +61,11 @@ sub pen_checker($c) {
 	my $incoming_data = eval { return decode_json $c->param('incoming_data') } || {};
 	my $settings = &subs::pen_settings();
 	my ($mails, $conversation_uuid, $me) = &pen_thread_rows($c, $settings->{'chatbot_conversation'} || '');
+	# The live session person the bar may name, when the relation calls them the
+	# principal. The page hands the same value to the bar's label and to pen.js's
+	# live rebuild, so a guest or an unknown row is never named and the room's
+	# scheduled owner remains the fallback.
+	my $pen_live = &subs::pen_room_live_person($c);
 	my $contents = $c->render_to_string(
 		template => 'apps/pen',
 		settings => $settings,
@@ -68,6 +73,7 @@ sub pen_checker($c) {
 		incoming_data => $incoming_data,
 		me => $me,
 		conversation_uuid => $conversation_uuid,
+		pen_live => $pen_live,
 		config => &subs::config_reader(),
 		device => $device,
 	);

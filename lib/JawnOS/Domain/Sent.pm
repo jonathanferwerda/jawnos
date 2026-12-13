@@ -2754,16 +2754,43 @@ sub pen_room_person {
 	return ("$row->{'uuid'}", $name, $relation);
 }
 
-# The principal a room bar names: a principal room's `pen_owner` when it
-# resolves, else the house owner's name ("House owner" when that row cannot be
-# read). An anonymous room names nobody — the cast is told it knows the person
-# only as You, so the bar must not print a name there either. This mirrors
-# pen_room_person's fallback without its live-session arm: the bar describes the
-# room that is scheduled, not the person looking at it.
+# The live session person a room bar may name, or undef. Only a person the
+# relation calls the principal resolves: an unknown row or a guest names nobody,
+# so the bar can never raise a stranger to the principal the cast trusts. The
+# label and the page's live data share this one derivation.
+sub pen_room_live_person {
+	my ($c) = @_;
+	return undef unless ref $c && eval { $c->can('session') };
+	my ($uuid, $name, $relation) = &pen_person_identity($c);
+	return undef unless defined $uuid && !ref $uuid && length $uuid;
+	return undef unless defined $relation && !ref $relation && $relation eq 'principal';
+	$name = (defined $name && !ref $name) ? "$name" : '';
+	$name =~ s/^\s+|\s+$//g;
+	return { uuid => "$uuid", name => $name, relation => 'principal' };
+}
+
+# The principal a room bar names: the live session's principal when one is
+# present (the person the replies actually address), else a principal room's
+# `pen_owner` when it resolves, else the house owner's name ("House owner" when
+# that row cannot be read). An anonymous room names nobody — the cast is told it
+# knows the person only as You, so the bar must not print a name there either.
+# The optional second argument is the person `pen_room_live_person` resolved,
+# or the session itself; with neither the bar describes the room that is
+# scheduled, not the person looking at it, so a caller that wants the old
+# scheduled-only label can keep calling with one argument.
 sub pen_room_owner_label {
-	my ($conversation) = @_;
+	my ($conversation, $live) = @_;
 	return '' unless ref $conversation eq 'HASH';
 	return '' unless (($conversation->{'pen_identity'} // '') eq 'principal');
+	$live = &pen_room_live_person($live)
+		if ref $live && eval { $live->can('session') };
+	if (ref $live eq 'HASH'
+		&& (($live->{'relation'} // '') eq 'principal')
+		&& defined $live->{'uuid'} && !ref $live->{'uuid'} && length "$live->{'uuid'}") {
+		my $live_name = (defined $live->{'name'} && !ref $live->{'name'}) ? "$live->{'name'}" : '';
+		$live_name =~ s/^\s+|\s+$//g;
+		return &subs::format_name($live_name) if length $live_name;
+	}
 	my $key = (defined $conversation->{'pen_owner'} && !ref $conversation->{'pen_owner'}) ? "$conversation->{'pen_owner'}" : '';
 	$key =~ s/^\s+|\s+$//g;
 	if (length $key) {

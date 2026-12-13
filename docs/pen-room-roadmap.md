@@ -127,12 +127,17 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       session first, then a principal room's own owner, then the house owner;
       an anonymous room ignores the key entirely. A key stored before its
       person was revoked or removed falls back to the house owner rather than
-      breaking the kick. The room bar names the resolved principal beside
-      Principal ("as Mara", "as Gou" for the house owner), following the same
-      fallback — an inactive or unknown key shows the house owner the room
-      actually runs as — and an anonymous room's bar names nobody
-      (`pen_room_owner_label`, so the name is never printed where the cast
-      knows the person only as You).
+      breaking the kick. The room bar names the person the room is addressing
+      beside Principal: the live session's principal when one is present
+      (`pen_room_live_person`, because the replies address that person; pen.js
+      rebuilds the same label after a room/identity edit from the value the
+      controller handed the page), else the resolved scheduled principal ("as
+      Mara", "as Gou" for the house owner), following the same fallback — an
+      inactive or unknown key shows the house owner the room actually runs as
+      — and an anonymous room's bar names nobody (`pen_room_owner_label`, so
+      the name is never printed where the cast knows the person only as You).
+      A guest session is never named; the scheduled principal stays the bar's
+      fallback.
 
 - [x] Person continuity, the same layer the Guide has. A Pen turn carries the
       person behind it — the session's person, else the person its paired

@@ -1,4 +1,4 @@
-# tests-for: templates/apps/pen.html.ep public/js/manager/pen.js
+# tests-for: templates/apps/pen.html.ep public/js/manager/pen.js lib/JawnOS/Manager/Part39.pm
 # covers:    The Pen room's compact bar (topic, who is in it, the identity badge,
 #           the principal the room runs as, and the Edit door to the roster), the
 #           discoverable composer placeholder, and the citizen-only sidebar. Source
@@ -19,6 +19,7 @@ use JawnOSTest;
 my $root = root();
 my $tpl = read_file("$root/templates/apps/pen.html.ep");
 my $js  = read_file("$root/public/js/manager/pen.js");
+my $checker = read_file("$root/lib/JawnOS/Manager/Part39.pm");
 
 # ---------------------------------------------------------------- the room bar
 like($tpl, qr/id="pen_room_bar"/, 'a room renders a compact bar above the thread');
@@ -28,9 +29,11 @@ like($tpl, qr/class="pen_room_identity"/, 'and an identity badge');
 like($tpl, qr/\$pen_conversation->\{'pen_identity'\}/, 'the badge reads the conversation pen_identity field');
 like($tpl, qr/&subs::ui\('Principal'\)/, 'showing Principal when the room opts in');
 like($tpl, qr/&subs::ui\('Anonymous'\)/, 'and Anonymous by default');
-like($tpl, qr/subs::pen_room_owner_label\(\$pen_conversation\)/,
-	'the bar names the principal a principal room runs as');
+like($tpl, qr/subs::pen_room_owner_label\(\$pen_conversation, \$pen_live_person\)/,
+	'the bar names the principal a principal room runs as, live session first');
 like($tpl, qr/class="pen_room_owner"/, 'in its own owner span');
+like($tpl, qr/var pen_live_owner_label =/,
+	'and the page hands pen.js the live principal label');
 like($tpl, qr/&subs::ui\('as'\)/, 'worded like its neighbours and translated');
 like($tpl, qr/var pen_house_owner_label =/, 'the page hands pen.js the house owner label');
 like($tpl, qr/&subs::format_name\(\$_->\{'name'\}\)/, 'the cast is displayed through format_name');
@@ -75,6 +78,13 @@ like($js, qr/function penRoomPlaceholder\(/, 'pen.js can fill the placeholder fo
 like($js, qr/select\[setting="pen_owner"\]/, 'pen.js follows the Room owner picker');
 like($js, qr/pen_room_owner/, 'and updates the bar\'s owner span in place');
 like($js, qr/pen_house_owner_label/, 'using the house owner label the page rendered');
+like($js, qr/pen_live_owner_label/, 'and the live principal label when the viewer is that person');
+like($js, qr/var owner_label = live_owner \? live_owner/,
+	'preferring the live principal over the scheduled owner');
+like($checker, qr/pen_live\s*=>\s*\$pen_live/,
+	'the controller hands the live person to the page');
+like($checker, qr/pen_room_live_person\(\$c\)/,
+	'derived from the session, gated by the relation');
 like($js, qr/Message the room/, 'carrying the room wording');
 like($js, qr/Message Pen/, 'and the solo wording');
 like($js, qr/function penRoomInitialise\(force\) \{\s*penRoomPlaceholder\(\)/,
