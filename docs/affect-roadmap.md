@@ -332,6 +332,12 @@ when the person sets it. A stale legacy thread is left where it is, never delete
 replayed into every new character or device key; the new key starts clean. A named conversation never
 falls back to the old bubble, fresh or stale.
 
+**The Help window's own archive (built).** The same age rule now covers the Help window's null
+conversation: its acting turns (surface `act`, this device) are read back only while the newest is
+within 365 days, or `__president/guide_help_archive_max_days` when set. An older Help turn is left in
+the table but is not recalled or replayed into a prompt; a recent one is. Named and ambient
+conversations read their own keys and are not bounded this way.
+
 **Behaviour-only friction (built).** A run with no emotional words can still be rough. The same call
 keeps a bounded per-conversation history (`health/coding_friction`, seven days, twenty entries) of
 `failed`, `cancelled` and `retry` signals, where a retry is the same task signature after a failed or

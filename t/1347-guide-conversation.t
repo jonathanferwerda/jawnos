@@ -10,7 +10,10 @@
 #           upgrade the new ambient key reads the old thejawn_bubble turns and
 #           copies its working memory once, while a named thread never does; the
 #           carry-over expires after a year (or __president/guide_legacy_max_days),
-#           leaving a stale legacy thread in place but unread.
+#           leaving a stale legacy thread in place but unread. The Help window's
+#           own null-conversation archive expires on the same rule (365 days, or
+#           __president/guide_help_archive_max_days), so a recent acting turn is
+#           recalled and an old one is left in the table but not read back.
 
 use strict;
 use warnings;
@@ -28,8 +31,8 @@ local $ENV{HOME} = sandbox();
 
 subs::preload($_) for qw(
 	guide_active_character guide_conversation_key guide_legacy_conversation_key
-	guide_legacy_max_days
-	guide_transcript_from_archive
+	guide_legacy_max_days guide_help_archive_max_days
+	guide_transcript_from_archive guide_memory_recall
 	guide_memory_hydrate guide_memory_load guide_memory_save guide_memory_note
 	guide_turn_open guide_rows_announce_now update_database db_query db_insert
 	db_select setting_grabber setting_setter rightNow device_setter
@@ -389,6 +392,106 @@ subtest 'a named conversation is untouched by a stale legacy thread either way' 
 	is(scalar @{ subs::guide_transcript_from_archive($named, { device => 'guide-conversation-test' }) }, 0,
 		'even a fresh legacy bubble stays out of a named thread');
 	ok(scalar @{ memory_key_rows($LEGACY) }, 'while the legacy archive still has turns');
+};
+
+# --------------------------------- the Help window's archive expires too
+# Before the per-character key the Help window wrote guide_turn rows with a null
+# conversation, and a caller with no key still reads them. They are the window's
+# own history, not a named thread, so the same year rule applies: a recent acting
+# turn is recalled, an old one is left in the table but is not read back.
+my $HELP_DEVICE = 'guide-conversation-test';
+
+# Land a fresh set of unnamed acting turns on this device, aged by the caller.
+# The previous set is cleared, and every case starts from the default limit
+# unless it sets one.
+sub help_archive {
+	my (%o) = @_;
+	subs::db_query('delete from guide_turn where conversation is null and device = ?', $HELP_DEVICE);
+	subs::db_query('delete from settings where app = ? and setting = ?', '__president', 'guide_help_archive_max_days');
+	subs::setting_setter({ app => '__president', setting => 'guide_help_archive_max_days', value => "$o{'max_days'}" })
+		if defined $o{'max_days'};
+	my @uuid;
+	foreach my $turn ( @{ $o{'turns'} || [] } ) {
+		push @uuid, subs::guide_turn_open({
+			surface => 'act', conversation => undef, device => $HELP_DEVICE,
+			question => $turn->{'question'}, answer => $turn->{'answer'},
+			timestamp => $NOW - $turn->{'age'},
+		});
+	}
+	return @uuid;
+}
+
+sub help_archive_count {
+	return subs::db_query(
+		'select count(*) as n from guide_turn where conversation is null and device = ?',
+		$HELP_DEVICE,
+	)->hashes->[0]->{'n'};
+}
+
+sub help_recall {
+	return subs::guide_memory_recall(undef, 'what did I say earlier about the kettle',
+		{ device => $HELP_DEVICE, exclude_recent => 0 });
+}
+
+subtest 'the Help archive limit defaults to a year and the setting overrides it' => sub {
+	subs::db_query('delete from settings where app = ? and setting = ?', '__president', 'guide_help_archive_max_days');
+	is(subs::guide_help_archive_max_days(), 365, 'the Help archive defaults to 365 days');
+	subs::setting_setter({ app => '__president', setting => 'guide_help_archive_max_days', value => '30' });
+	is(subs::guide_help_archive_max_days(), 30, 'the setting narrows it');
+	subs::setting_setter({ app => '__president', setting => 'guide_help_archive_max_days', value => 'nonsense' });
+	is(subs::guide_help_archive_max_days(), 365, 'a value that is not a day count falls back to the default');
+	subs::setting_setter({ app => '__president', setting => 'guide_help_archive_max_days', value => '0' });
+	is(subs::guide_help_archive_max_days(), 365, 'and zero does not mean forever');
+	subs::db_query('delete from settings where app = ? and setting = ?', '__president', 'guide_help_archive_max_days');
+};
+
+subtest 'a recent Help turn is recalled and an old one is not' => sub {
+	help_archive(turns => [
+		{ question => 'the old help kettle', answer => 'an old answer', age => 400 * $DAY_MS },
+	]);
+	is(help_archive_count(), 1, 'the old Help row is in the table');
+	is_deeply(help_recall(), [], 'a year-old Help turn is not recalled');
+	is(scalar @{ subs::guide_transcript_from_archive('', { device => $HELP_DEVICE }) }, 0,
+		'and it is not replayed as the thread');
+	is(help_archive_count(), 1, 'but the row is left where it is');
+
+	help_archive(turns => [
+		{ question => 'the fresh help kettle', answer => 'a fresh answer', age => $DAY_MS },
+	]);
+	my $recalled = help_recall();
+	is(scalar @{$recalled}, 1, 'a recent Help turn is recalled');
+	is($recalled->[0]{'question'}, 'the fresh help kettle', 'and it is the recent turn');
+	my $transcript = subs::guide_transcript_from_archive('', { device => $HELP_DEVICE });
+	is(scalar @{$transcript}, 2, 'it is still the thread behind an unnamed read');
+	is($transcript->[0]{'content'}, 'the fresh help kettle', 'with the person\'s line first');
+};
+
+subtest 'the setting moves the line for the Help archive' => sub {
+	help_archive(
+		max_days => 5,
+		turns => [ { question => 'ten day help kettle', answer => 'answer', age => 10 * $DAY_MS } ],
+	);
+	is_deeply(help_recall(), [], 'ten days is stale under a five-day limit');
+	help_archive(
+		max_days => 30,
+		turns => [ { question => 'ten day help kettle', answer => 'answer', age => 10 * $DAY_MS } ],
+	);
+	is(scalar @{ help_recall() }, 1, 'the same turn is fresh under a thirty-day limit');
+	subs::db_query('delete from settings where app = ? and setting = ?', '__president', 'guide_help_archive_max_days');
+};
+
+subtest 'a named conversation is not age-bounded' => sub {
+	my $named = 'assistant_help_age_probe';
+	subs::db_query('delete from guide_turn where conversation = ?', $named);
+	subs::guide_turn_open({
+		surface => 'ask', conversation => $named, device => $HELP_DEVICE,
+		question => 'named old question', answer => 'named old answer',
+		timestamp => $NOW - 400 * $DAY_MS,
+	});
+	my $t = subs::guide_transcript_from_archive($named, { device => $HELP_DEVICE });
+	is(scalar @{$t}, 2, 'a year-old named turn still reads');
+	is($t->[0]{'content'}, 'named old question', 'under its own name');
+	subs::db_query('delete from guide_turn where conversation = ?', $named);
 };
 
 # --------------------------------------------------- the wiring this depends on

@@ -2112,14 +2112,21 @@ sub guide_legacy_max_days {
 	return $days > 0 ? $days : $GUIDE_LEGACY_MAX_DAYS;
 }
 
+# One clock for every expiry: the cutoff is the oldest stamp still inside the
+# limit. A clock that cannot be read falls back to the wall clock.
+my $_guide_day_cutoff = sub {
+	my ($days) = @_;
+	my $now = eval { &subs::rightNow() };
+	$now = int(time() * 1000) unless defined $now && $now =~ /^\d+$/;
+	return $now - $days * $GUIDE_DAY_MS;
+};
+
 # One clock for both sources: a stamp is fresh when it is no older than the
 # limit. A missing or unreadable stamp cannot prove freshness, so it is stale.
 my $_guide_legacy_fresh = sub {
 	my ($stamp) = @_;
 	return 0 unless defined $stamp && !ref $stamp && $stamp =~ /^\d+$/;
-	my $now = eval { &subs::rightNow() };
-	$now = int(time() * 1000) unless defined $now && $now =~ /^\d+$/;
-	return $stamp >= $now - guide_legacy_max_days() * $GUIDE_DAY_MS ? 1 : 0;
+	return $stamp >= $_guide_day_cutoff->(guide_legacy_max_days()) ? 1 : 0;
 };
 
 # The newest turn a legacy archive holds. Rows are oldest first, so the last
@@ -2145,6 +2152,27 @@ my $_guide_legacy_memory_fresh = sub {
 	return 0 unless ref $memory eq 'HASH';
 	return $_guide_legacy_fresh->($memory->{'updated'});
 };
+
+# The Help window has no conversation name of its own, so before the
+# per-character key its archive was the acting Guide's rows on this device with
+# a null conversation. That thread is not the conversation this person is having
+# now once it has gone quiet longer than $GUIDE_HELP_ARCHIVE_MAX_DAYS, so the
+# read stops at the limit instead of replaying a year-old Help turn into every
+# recall and prompt. The rows stay where they are (house data is never silently
+# destroyed); only the read is bounded. The limit is read from
+# __president/guide_help_archive_max_days when set so a house can narrow it and a
+# test can move the clock; a malformed or non-positive value falls back to the
+# constant. A named or ambient conversation reads its own rows by key, so this
+# never touches it.
+my $GUIDE_HELP_ARCHIVE_MAX_DAYS = 365;
+
+sub guide_help_archive_max_days {
+	my $raw = eval {
+		&subs::setting_grabber({ app => '__president', setting => 'guide_help_archive_max_days' })
+	};
+	my $days = (defined $raw && !ref $raw && $raw =~ /^\s*(\d+)\s*$/) ? int($1) : 0;
+	return $days > 0 ? $days : $GUIDE_HELP_ARCHIVE_MAX_DAYS;
+}
 
 sub _guide_memory_conversation {
 	my ($conversation) = @_;
@@ -2574,13 +2602,20 @@ sub _guide_memory_refresh_summaries {
 # The archive behind the memory: guide_turn rows for one conversation, oldest
 # first. The Help window has no conversation name, so its archive is the acting
 # Guide's rows on this device with a null conversation. Bounded, and only a
-# recall trigger reads it.
+# recall trigger reads it. That null thread is the window's own history, not a
+# named conversation, so it is read only while it is inside
+# guide_help_archive_max_days: an old Help turn is left in place but is not
+# recalled or replayed into a prompt. A named or ambient conversation is read by
+# its key with no age bound.
 sub _guide_memory_archive_query {
 	my ($conversation, $device) = @_;
 	if (defined $conversation && length $conversation) {
 		return ('conversation = ?', [ $conversation ]);
 	}
-	return ('conversation is null and surface = ? and device = ?', [ 'act', $device ]);
+	return (
+		'conversation is null and surface = ? and device = ? and cast(timestamp as integer) >= ?',
+		[ 'act', $device, $_guide_day_cutoff->(guide_help_archive_max_days()) ],
+	);
 }
 
 sub _guide_memory_archive_rows {
