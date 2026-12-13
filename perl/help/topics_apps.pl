@@ -796,8 +796,8 @@ $topic{'display'} = {
 $topic{'pen'} = {
 		title => 'Pen', category => 'apps', app => 'pen',
 		templates => [ 'templates/apps/pen.html.ep', 'templates/pen/sections.html.ep', 'templates/pen/sidebar.html.ep', 'templates/pen/conversation.html.ep', 'public/js/manager/pen.js' ],
-		controls => [ 'Menu' ],
-		verified => '2026-12-12',
+		controls => [ 'Menu', 'History' ],
+		verified => '2026-12-13',
 		summary => 'A conversation that remembers, and can make pictures, sounds and videos — or a room where the cast talks together.',
 		body => [
 			'Pen is the house\'s general chat, an app of its own: its window, its editor and its thread are Pen\'s own surfaces, and its conversations and room memory live in its own settings store. It still speaks over the house\'s mail socket, so a reply arrives in the thread in place. Each conversation keeps its own thread, so a new chat starts clean and an old one carries on where it stopped.',
@@ -806,6 +806,7 @@ $topic{'pen'} = {
 			'A room also carries read-only senses. Call the Coding agent with @Coding and it reads the code to answer how the house does something; call @Semantic and the help index names the app or topic that covers it; call @Code and the code index ranks the source symbols that match, when it is on. A character may ask them too by writing @Coding, @Semantic or @Code. They only read: they never change a file, an appointment or the house, and an unavailable sense says why instead of going silent. The room controls turn any of them off; Consult automatically lets a character ask an enabled sense on its own when it cannot answer from the room (up to two lookups a turn), and still answer in its own voice.',
 			'When a sense answer names a change, press Send to Coding agent under it: it starts a new thread in the IDE with the IDE\'s own model, thinking and host, and hands the answer and room topic to the Coding agent\'s run, which reads and changes the repo, checks it, and lands it the usual way. The room never writes; the button is the handoff. Watch this run opens that IDE thread - the rail shows it on every device, so you can watch from another window or computer. Coding thread source in the room controls picks which IDE thread\'s model, thinking and host the handoff copies; Automatic follows the IDE thread you last selected, else the newest.',
 			'The bar above a room\'s thread names its topic, who is in the room and whether you are speaking as the principal or anonymously; Edit opens the sidebar where the room is set up. A room is anonymous by default: the cast knows you only as You, and is told not to ask for or infer your name, contact details or private records. Set You are to The principal in the room controls to let the cast speak with familiarity: a principal room may name you and carry what Pen already knows about you from your other conversations, while an anonymous room gets neither. The composer hint says typing @ calls someone.',
+			'The composer keeps what you have typed but not sent. Each conversation has its own draft, so a reload, a crash or another window puts the line back when you return to that conversation, and switching rooms never carries one room\'s unsent line into another. History beside the send button lists earlier versions of the line for the conversation on screen; a version is put back in the composer only when you press Restore, and the words you had then are kept as a version first. Sending clears the draft and takes a version of the line that went.',
 			'The T-Deck\'s Pen page can talk to the Guide instead of a conversation: its target dropdown switches between Guide and Pen, and when it is Pen a second dropdown picks which conversation the next line joins.',
 			'Pen is one window. Pressing its icon while it is open brings that window back instead of starting another, and a reload restores the one window rather than adding a copy of it.',
 		],
@@ -813,6 +814,7 @@ $topic{'pen'} = {
 			'Open Pen, then the Menu to configure a conversation. The selected conversation shows its model, notes and room roster; pick another row to edit that one.',
 			'For a room: write the Topic, tick the cast who are in, set each character\'s model, media kinds and own system notes there, choose You are Anonymous or The principal, and tick the read-only Senses you want (@Coding, @Semantic, @Code). Consult automatically lets a character ask one on its own; Send to Coding agent under an answer hands the change to the Coding agent.',
 			'Write to the room with @Name, @all, or a plain message, and watch the faces answer in turn.',
+			'Leave a room mid-line and its draft is waiting when you return; History beside the send button lists earlier versions of the line for that conversation.',
 		],
 		related => [ 'assistant', 'mailbox', 'studio', 'music' ]
 	};

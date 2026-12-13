@@ -101,5 +101,7 @@
 			if (pen_message) { pen_message.setAttribute('placeholder', pen_room_placeholder); }
 		}
 		if (typeof penRoomInitialise === 'function') { penRoomInitialise(); }
+		// A draft from a reload (or an earlier visit) belongs to this room.
+		if (typeof penDraftRestore === 'function') { penDraftRestore(); }
 	} catch (e) {}
 </script>

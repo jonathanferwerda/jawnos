@@ -408,6 +408,139 @@ function penRoomPlaceholder(root) {
 
 $(function () { penRoomPlaceholder(); });
 
+// ---- the composer's unsent draft and its versions ---------------------------
+// The shared text store (public/js/manager/text_history.js) keeps one draft and
+// a capped set of versions per key. A Pen conversation is its own document, so
+// the key carries its uuid: switching rooms never moves one room's unsent line
+// into another, and a reload puts the same room's line back. Pen keeps no
+// separate model of the composer - sendIt reads and clears #message - so the
+// field is the state, and a restore sets it and runs its input handler exactly
+// as typing would.
+function penDraftKey(uuid) {
+	uuid = String(uuid || '');
+	return uuid ? ('pen:' + uuid) : '';
+}
+
+function penDraftComposer(el) {
+	var root = mailRoot(el);
+	if (!root.length) { return $(); }
+	return root.find('#message').first();
+}
+
+// The conversation the composer is writing into, from the selected row or the
+// shell's stamp - the same reading sendIt uses.
+function penDraftKeyFor(el) {
+	var uuid = (typeof penSelectedUuid === 'function') ? penSelectedUuid(el) : '';
+	return penDraftKey(uuid);
+}
+
+// force false is the typing path (a draft a beat later, a version no more
+// often than the store's gap); true is a leave or a send, whose words deserve
+// a version even if the pause never came.
+function penDraftSave(el, force) {
+	var key = penDraftKeyFor(el);
+	if (!key) { return; }
+	var text = penDraftComposer(el).val() || '';
+	if (force) {
+		if (typeof jawnosTextSnapshot === 'function') { jawnosTextSnapshot(key, text, true); }
+	}
+	else if (typeof jawnosTextNote === 'function') {
+		jawnosTextNote(key, text, '');
+	}
+}
+
+function penDraftSent(el) {
+	var key = penDraftKeyFor(el);
+	if (!key) { return; }
+	if (typeof jawnosTextDraftClear === 'function') { jawnosTextDraftClear(key); }
+}
+
+// Put a room's draft back only into an empty composer over the same room: the
+// person may have started typing, or switched conversations, while the store
+// answered. Pen's composer has no earlier text to guard against, so there is no
+// base to compare (the key already names the room).
+function penDraftRestore(win) {
+	var wins = (win && win.length) ? win : $('.wind[app="pen"]');
+	wins.each(function () {
+		var root = $(this);
+		if (!root.is('.wind[app="pen"]')) { root = root.closest('.wind[app="pen"]'); }
+		if (!root.length) { return; }
+		var composer = root.find('#message').first();
+		if (!composer.length || composer.val()) { return; }
+		var key = penDraftKeyFor(root[0]);
+		if (!key || typeof jawnosTextDraftGet !== 'function') { return; }
+		jawnosTextDraftGet(key, function (rec) {
+			if (!rec || !rec.text) { return; }
+			var live = root.find('#message').first();
+			if (!live.length || live.val()) { return; }
+			if (penDraftKeyFor(root[0]) !== key) { return; }
+			live.val(rec.text);
+			live.trigger('input');
+		});
+	});
+}
+
+function penConversationLabel(el) {
+	var name = $.trim(mailQuery(el, '.chatbot_configure.selected input[setting="chatbot_conversation_name"]').val() || '');
+	if (!name) { name = $.trim(mailQuery(el, '#pen_room_bar .pen_room_topic').text() || ''); }
+	return name || 'Pen';
+}
+
+$(document).on('input', '#message', function () {
+	if (!penMentionIsPen(this)) { return; }
+	penDraftSave(this, false);
+});
+
+$(document).on('blur', '#message', function () {
+	if (!penMentionIsPen(this)) { return; }
+	penDraftSave(this, true);
+});
+
+// A send is the mailbox's handler (public/js/mailbox.js, bound before this
+// file) on the button or on Enter. The capture pass takes the version while
+// the words are still in the field; the bubble pass, after the send has
+// emptied it, clears the draft so the sent line is not offered back.
+document.addEventListener('click', function (e) {
+	var target = e.target;
+	if (!target || !target.closest || !target.closest('#send_it')) { return; }
+	var button = target.closest('#send_it');
+	if (!penMentionIsPen(button)) { return; }
+	penDraftSave(button, true);
+}, true);
+
+document.addEventListener('keyup', function (e) {
+	if (e.keyCode != 13) { return; }
+	var field = e.target;
+	if (!field || field.id !== 'message' || !penMentionIsPen(field)) { return; }
+	if (window.__penMentionPicked && (Date.now() - window.__penMentionPicked) < 80) { return; }
+	penDraftSave(field, true);
+}, true);
+
+$(document).on('keyup', '#message', function (e) {
+	if (e.keyCode != 13 || !penMentionIsPen(this)) { return; }
+	if (window.__penMentionPicked && (Date.now() - window.__penMentionPicked) < 80) { return; }
+	penDraftSent(this);
+});
+
+// History beside the composer: the shared panel, over this room's versions.
+// Applying one goes through the composer's own input handler, so a restored
+// line is what the next send reads, mentions and all.
+$(document).on('click', '#pen_history', function () {
+	if (!penMentionIsPen(this)) { return; }
+	var key = penDraftKeyFor(this);
+	var composer = penDraftComposer(this);
+	if (!key || !composer.length || typeof jawnosTextHistoryShow !== 'function') { return; }
+	jawnosTextHistoryShow(key, this, {
+		label: penConversationLabel(this),
+		base: '',
+		current: function () { return composer.val(); },
+		apply: function (text) {
+			composer.val(text);
+			composer.trigger('input');
+		}
+	});
+});
+
 // ---- the sidebar body, fetched when the Menu first opens --------------------
 // A Pen window carries only the sidebar shell (the hidden roster the composer's
 // @ autocomplete reads and the active stamps). The conversation list, the
@@ -589,6 +722,9 @@ function penThreadReload(win) {
 			else { win.find('#mail').first().append(fresh); }
 			if (hidden) { win.find('#conversation').hide(); }
 			if (typeof penRoomPlaceholder === 'function') { penRoomPlaceholder(win); }
+			// The fresh composer belongs to the room just selected; put its
+			// unsent line back before anything is typed into it.
+			if (typeof penDraftRestore === 'function') { penDraftRestore(win); }
 			if (typeof mailScrollBottom === 'function') { mailScrollBottom('load', win); }
 			if (typeof penRoomInitialise === 'function') { penRoomInitialise(true); }
 		},
@@ -602,6 +738,9 @@ function penThreadReload(win) {
 
 function penConversationShow(win, uuid) {
 	if (!win || !win.length) { return; }
+	// Keep what was typed in the room being left: the switch replaces the
+	// composer before a blur could take a version or a draft.
+	penDraftSave(win[0], true);
 	win.find('#pen_selected_data').attr('uuid', uuid || '');
 	win.find('.chatbot_configure').removeClass('selected');
 	var block = uuid ? win.find('.chatbot_configure[uuid="' + uuid + '"]').first() : $();
@@ -667,6 +806,9 @@ $(document).on('click', '#send_it', function () {
 	var root = mailRoot(this);
 	var uuid = (typeof penSelectedUuid === 'function') ? penSelectedUuid(this) : (mailQuery(this, '.chatbot_configure.selected').attr('uuid') || '');
 	penRoomMarkWorking(root, uuid, 60000);
+	// The mailbox has sent and emptied the field by now (it is bound before
+	// this file), so the line it carried is no longer an unsent draft.
+	penDraftSent(this);
 });
 
 $(document).on('input', '#message', function () {

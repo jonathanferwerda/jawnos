@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5654 - Pen: keep an unsent draft per conversation, with version history
 - v0.1.5653 - windows: zoom the window itself, like the Display card, not its contents
 - v0.1.5652 - Pen: person continuity across conversations, for the known principal
 - v0.1.5651 - Guide: answer inventory questions from the details panel data
