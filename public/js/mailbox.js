@@ -326,6 +326,9 @@ function mailMaker(incomingData, app, el) {
 				if (typeof chatDressMessages === 'function') { chatDressMessages(fresh); }
 				if (typeof chatTransportOptions === 'function') { chatTransportOptions(fresh); }
 				if (typeof updateChatSmsCount === 'function') { updateChatSmsCount(fresh); }
+				// a rendered umbrella conversation asks the store for the words it
+				// was left with (Chat's own restore is in chat.js)
+				if (typeof mailDraftRestore === 'function') { mailDraftRestore(fresh); }
 			}
 			else {
 				var mb = $(response.contents).find('#mailbox');
@@ -994,6 +997,154 @@ $(document).on('keyup', '#message', function(e) {
 	}
 });
 
+// ---- the umbrella composer's unsent draft and its history -------------------
+// The words in Mailbox's message box outlive the window the same way Chat's do:
+// the shared store (public/js/manager/text_history.js) keeps a draft per key and
+// capped versions of it. Chat's key is not reused: the two surfaces share the
+// conversation table but not the box, and the email section's one reply box has
+// an account where Chat has a person, so the umbrella keeps its own `mail:`
+// namespace and neither composer ever offers the other's draft.
+// Chat, Pen and Email include the same partial; only the umbrella window (and
+// the standalone mailbox form, which has no `.wind`) owns this composer.
+var mailDraftSent = '';
+
+function mailUmbrellaComposer(el) {
+	var win = mailWindowFor(el);
+	if (win.length) { return (win.attr('app') || '') == 'mailbox'; }
+	return $('#mail').length > 0;
+}
+
+// The key follows what the message files on: a group MMS is the phone's thread,
+// the email section is the account's one reply box, a person is their number or
+// contact, and a room with none of those falls back to its section.
+function mailDraftKey(el) {
+	var win = mailWindowFor(el);
+	var thread = mailPick('thread', win) || '';
+	var phone = mailPick('phone', win) || '';
+	var contact = mailPick('contact', win) || '';
+	var st = mailState(win);
+	var section = mailQuery(win, '.mail_subsection.active').attr('section') || (st ? st.section : '') || '';
+	if (thread) { return 'mail:thread:' + thread; }
+	if (section == 'email') {
+		var email = localStorage.getItem('mail_email') || '';
+		return email ? ('mail:email:' + email) : 'mail:section:email';
+	}
+	if (phone) { return 'mail:phone:' + phone; }
+	if (contact) { return 'mail:contact:' + contact; }
+	return section ? ('mail:section:' + section) : '';
+}
+
+// A draft is offered only to the conversation it was typed into, so the key and
+// the box are checked again once the store has answered: the window may have
+// switched sections meanwhile, and words already in the box are never replaced.
+function mailDraftRestore(el) {
+	var win = mailWindowFor(el);
+	if (win.length && (win.attr('app') || '') != 'mailbox') { return; }
+	var key = mailDraftKey(el);
+	var box = mailQuery(el, '#message');
+	if (!key || !box.length || typeof jawnosTextDraftGet !== 'function') { return; }
+	if (String(box.val() || '') !== '') { return; }
+	jawnosTextDraftGet(key, function (rec) {
+		if (!rec || !rec.text) { return; }
+		if (String(rec.base || '') !== '') { return; }
+		if (mailDraftKey(el) !== key) { return; }
+		var live = mailQuery(el, '#message');
+		if (!live.length || String(live.val() || '') !== '') { return; }
+		live.val(rec.text).trigger('input');
+	});
+}
+
+// The press that sends is read before sendIt empties the box: mousedown for the
+// button and keydown for Enter (the umbrella's send itself is on click/keyup,
+// below). What was sent stays in History as a version, and the draft goes, so
+// coming back does not restore a delivered message. The blur the same press
+// causes is not a second snapshot.
+function mailDraftSend(el) {
+	var key = mailDraftKey(el);
+	var text = String(mailQuery(el, '#message').val() || '');
+	if (!key || !text) { return; }
+	// an ordinary press already took this text on mousedown; the click that
+	// follows must not take it twice
+	if (mailDraftSent === (key + '\n' + text)) { return; }
+	if (typeof jawnosTextSnapshot === 'function') { jawnosTextSnapshot(key, text, true); }
+	if (typeof jawnosTextDraftClear === 'function') { jawnosTextDraftClear(key); }
+	mailDraftSent = key + '\n' + text;
+}
+
+function mailDraftLabel(el) {
+	var win = mailWindowFor(el);
+	var section = $.trim(mailQuery(win, '.mail_subsection.active').text() || '');
+	var phone = mailPick('phone', win) || '';
+	var email = localStorage.getItem('mail_email') || '';
+	if (section == 'email' && email) { return section + ' · ' + email; }
+	if (phone) { return (section || 'sms') + ' · ' + phone; }
+	if (section) { return section; }
+	return (typeof jawnosT === 'function') ? jawnosT('Mailbox') : 'Mailbox';
+}
+
+$(document).on('mousedown', '#just_hit_send #send_it', function () {
+	if (!mailUmbrellaComposer(this)) { return; }
+	mailDraftSend(this);
+});
+
+// The on-screen keyboard sends by pressing the button for the person - a click
+// with no mousedown - so a capture pass reads the words there too, before the
+// bubble handler above clears the box. An ordinary press already took them.
+document.addEventListener('click', function (e) {
+	var target = e.target;
+	if (!target || !target.closest || !target.closest('#send_it')) { return; }
+	var button = target.closest('#send_it');
+	if (!$(button).closest('#just_hit_send').length) { return; }
+	if (!mailUmbrellaComposer(button)) { return; }
+	mailDraftSend(button);
+}, true);
+
+$(document).on('keydown', '#just_hit_send #message', function (e) {
+	if (e.keyCode != 13 || !mailUmbrellaComposer(this)) { return; }
+	mailDraftSend(this);
+});
+
+$(document).on('input', '#just_hit_send #message', function () {
+	if (!mailUmbrellaComposer(this)) { return; }
+	var key = mailDraftKey(this);
+	if (!key) { return; }
+	mailDraftSent = '';
+	if (typeof jawnosTextNote === 'function') { jawnosTextNote(key, this.value || ''); }
+});
+
+// A leave takes a version even if the typing pause never came; the send press
+// already took one and its blur must not repeat it (nor must the click that
+// follows the press), so the sent text stays marked until the box changes.
+$(document).on('blur', '#just_hit_send #message', function () {
+	if (!mailUmbrellaComposer(this)) { return; }
+	var key = mailDraftKey(this);
+	var text = String(this.value || '');
+	if (!key || !text) { return; }
+	if (mailDraftSent === (key + '\n' + text)) { return; }
+	if (typeof jawnosTextSnapshot === 'function') { jawnosTextSnapshot(key, text, true); }
+});
+
+// History lists this conversation's versions; a restore goes back through the
+// composer's own input event, so anything listening to the box follows the
+// words.
+$(document).on('click', '#mail_history', function () {
+	if (!mailUmbrellaComposer(this)) { return; }
+	var key = mailDraftKey(this);
+	if (!key || typeof jawnosTextHistoryShow !== 'function') { return; }
+	var win = mailWindowFor(this);
+	jawnosTextHistoryShow(key, this, {
+		label: mailDraftLabel(this),
+		base: '',
+		current: function () { return mailQuery(win, '#message').val() || ''; },
+		apply: function (text) {
+			var box = mailQuery(win, '#message');
+			if (!box.length) { return; }
+			box.val(text);
+			box.trigger('input');
+		}
+	});
+});
+
 $(document).on('click', '.mailbox_message', function(e) {
 	var b = $(this);
 	var armed = b.attr('armed');
@@ -1558,6 +1709,7 @@ $(document).on('click', '.mail_contact', function() {
 			mailQuery(fresh, '.mail_contact[uuid="' + uuid + '"]').addClass('active');
 			mailScrollBottom('load', fresh);
 			if (typeof chatRailApply === 'function') { chatRailApply(fresh); }
+			if (typeof mailDraftRestore === 'function') { mailDraftRestore(fresh); }
 		}
 	});
 });
@@ -1583,6 +1735,7 @@ $(document).on('click', '.mail_phone', function() {
 			mailScrollBottom('load', fresh);
 			if (typeof chatRailApply === 'function') { chatRailApply(fresh); }
 			mailWebSocketStop();
+			if (typeof mailDraftRestore === 'function') { mailDraftRestore(fresh); }
 		}
 	});
 });
@@ -1607,6 +1760,7 @@ $(document).on('click', '.mail_email', function() {
 			if (st) { st.topLoad = 0; }
 			mailScrollBottom('load', fresh);
 			mailWebSocketStop();
+			if (typeof mailDraftRestore === 'function') { mailDraftRestore(fresh); }
 		}
 	});
 });
@@ -1636,6 +1790,7 @@ function mailSectionOpen(email, timestamp, done) {
 			mailScrollBottom('load', fresh);
 			mailWebSocketStop();
 			if (typeof done == 'function') { done(fresh); }
+			if (typeof mailDraftRestore === 'function') { mailDraftRestore(fresh); }
 		}
 	});
 }
@@ -1741,6 +1896,7 @@ function mailDialReload(el) {
 		success: function(response) {
 			mailRoot(el).html(response).show();
 			mailWebSocketStart();
+			if (typeof mailDraftRestore === 'function') { mailDraftRestore(mailRoot(el)); }
 		}
 	});
 }

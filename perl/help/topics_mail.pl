@@ -79,8 +79,8 @@ $topic{'email'} = {
 $topic{'mailbox'} = {
 		title => 'Mailbox', category => 'apps', app => 'mailbox',
 		templates => [ 'templates/mail/mailbox.html.ep', 'templates/mail/conversation.html.ep', 'templates/mail/message.html.ep', 'public/js/mailbox.js' ],
-		controls => [ 'Configure', 'Menu', 'New file', 'Remove', 'Telephone' ],
-		verified => '2026-12-02',
+		controls => [ 'Configure', 'Menu', 'New file', 'Remove', 'Telephone', 'History' ],
+		verified => '2026-12-13',
 		summary => 'The whole mailbox in one window — email, sms, lora, the dial, the list, pass threads and the pen.',
 		body => [
 			'Mailbox speaks IMAP and SMTP directly. Mail arrives on the desktop rather than in a separate client: a new message raises the mailbox dot in the start menu and, if no mailbox is watching, a notification.',
@@ -88,12 +88,14 @@ $topic{'mailbox'} = {
 			'Sent mail is filed back onto the recipient\'s app, and its attachments are filed and sealed, so a document you emailed is still findable from the thing it belongs to. Alongside email it carries SMS, the internal message and paper-route system, and the Pen assistant — each of those sections also opens as an app of its own now, while the umbrella still carries them all.',
 			'The dial is the house\'s radio: a set of appointments picked across the social construct groups names one thread, and a tab only hears messages addressed to the set it is tuned to. Advertise opens the tuned set to guests, who may then tune the same channel from the mailbox on the public page.',
 			'A paperclip beside the composer attaches files to the next message; they ride the message on the ticket road and go as an MMS on the phone road, as one picture message with its words in it.',
+			'The composer keeps what you have not sent. The words are saved as you type, so a reload, a crash or a window reload does not lose them, and they come back into the box when you return to that conversation - a draft belongs to its conversation, whether that is a group text\'s thread, a person\'s number or the email account, and words already in the box are never replaced by it. The History button beside the box (the ↺) lists the versions taken as you type, when you leave the box and at each send: Restore puts one back into the box through its normal input, keeping the words you have now as a version first, so looking back never loses the present. A message that was sent stays in History even though the box is empty.',
 			'A letter is filed only when its sender is trusted: a citizen\'s or resident\'s words are stored and synced, while a guest\'s are heard live by whoever is tuned in and never written down — except on the guest\'s own pass thread, the one conversation the house opened for them. Room bubbles that are not kept are dashed to say so.'
 		],
 		steps => [
 			'Open Mailbox and choose a section from the sidebar — sms, email, lora, list, dial, pen or passes.',
 			'For email, pick a folder (inbox, starred, drafts, sent, outbox, archive, trash and contacts) and an address.',
 			'Compose with the new-file button; attachments are filed and sealed when you send.',
+			'Drafts and History: write a message and leave it unsent - closing the window, reloading or a crash does not lose it, and returning to that conversation puts the words back in the box. Press ↺ beside the box to list earlier versions of this conversation\'s draft and Restore one; the text you have now is kept as a version first.',
 			'On the dial, pick a set and press Advertise to open it to guests; press Advertised to close it again.',
 			'As a guest on the public page, open Mailbox, tune an advertised set from the Dial section, and write; the house\'s replies stay, and so does the pass thread — your words in the rooms are only heard.'
 		],

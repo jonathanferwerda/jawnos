@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5663 - Mailbox: an unsent draft and a History beside the umbrella composer
 - v0.1.5662 - windows: Ctrl+Shift +/- zooms the contents, not the window
 - v0.1.5661 - IDE agent mode: switching threads no longer snaps back to the running conversation
 - v0.1.5660 - Pen: mark the person's row and let a scheduled room inherit the owner

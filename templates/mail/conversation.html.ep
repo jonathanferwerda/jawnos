@@ -83,6 +83,10 @@
 			    goes as an MMS through the phone's bridge) %>
 			<img id="mail_paperclip" src="<%= &subs::icon_path('paperclip', '/images/decipherable/file.png') %>" hint="Attach a file" class="little_thumb hover">
 			<input type="file" id="mail_attachment_input" multiple style="display:none;">
+			<%# earlier drafts of this conversation: the umbrella's words are kept as
+			    they are typed and a version is taken on leaving or sending, so History
+			    can put earlier words back (public/js/mailbox.js) %>
+			<button type="button" id="mail_history" class="mail_history" hint="<%= &subs::ui('History') %>" aria-label="<%= &subs::ui('History') %>" style="vertical-align:top;">&#8634;</button>
 			<textarea id="message" style="width:70%; height:30px; vertical-align:top; border-radius:10px;"></textarea>
 			<button type="button" id="pen_stop_button" hint="Stop the room" aria-label="<%= &subs::ui('Stop') %>" style="display:none;width:auto;vertical-align:top;">&#9632;</button>
 			<button id="send_it" style="width:12%;vertical-align:top;">></button>
