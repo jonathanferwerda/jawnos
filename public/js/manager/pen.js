@@ -759,11 +759,11 @@ function penRoomBarRefresh(el) {
 			.attr('title', t('Stop the room'))
 			.hide());
 		bar.append($('<button type="button" id="pen_room_flow"></button>')
-			.attr('data-flow', 'fluid')
+			.attr('data-flow', 'round')
 			.attr('hint', t('Flow'))
 			.attr('aria-label', t('Flow'))
-			.attr('title', t('Switch between Fluid and Round-robin while the room talks'))
-			.text(t('Fluid'))
+			.attr('title', t('Switch between Round-robin and Fluid while the room talks'))
+			.text(t('Round-robin'))
 			.hide());
 		win.find('#conversation').first().before(bar);
 	}
@@ -797,7 +797,7 @@ function penRoomBarRefresh(el) {
 	// Flow: the bar is the quick switch while the room talks. Read the editor's
 	// current selects so the bar and the panel never disagree.
 	var flow_select = block.find('select[setting="pen_flow"]');
-	var flow_val = flow_select.length ? (flow_select.val() || 'fluid') : 'fluid';
+	var flow_val = flow_select.length ? (flow_select.val() || 'round') : 'round';
 	var flow_btn = bar.children('#pen_room_flow');
 	if (flow_btn.length) {
 		flow_btn.attr('data-flow', flow_val).text(flow_val === 'fluid' ? t('Fluid') : t('Round-robin'));
@@ -1140,7 +1140,7 @@ $(document).on('click', '#pen_room_flow', function () {
 	if (!uuid) { return; }
 	var win = mailWindowFor(el);
 	var t = function (text) { return (typeof jawnosT === 'function') ? jawnosT(text) : text; };
-	var next = (($(el).attr('data-flow') || 'fluid') === 'fluid') ? 'round' : 'fluid';
+	var next = (($(el).attr('data-flow') || 'round') === 'fluid') ? 'round' : 'fluid';
 	$(el).attr('data-flow', next).text(next === 'fluid' ? t('Fluid') : t('Round-robin'));
 	var flow_select = win.find('.chatbot_configure.selected select[setting="pen_flow"]');
 	if (flow_select.length) { flow_select.val(next); }

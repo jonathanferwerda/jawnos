@@ -140,7 +140,7 @@
 			<% if ($privilege eq 'citizen') { %>
 				<button type="button" id="pen_room_edit" hint="<%= &subs::ui('Edit the room') %>" aria-label="<%= &subs::ui('Edit') %>" aria-expanded="false"><%= &subs::ui('Edit') %></button>
 				<button type="button" id="pen_room_stop" hint="<%= &subs::ui('Stop the room') %>" aria-label="<%= &subs::ui('Stop') %>" title="<%= &subs::ui('Stop the room') %>"<% if (!$pen_is_running) { %> style="display:none;"<% } %>>&#9632;</button>
-				<button type="button" id="pen_room_flow" data-flow="<%= $pen_flow %>" hint="<%= &subs::ui('Flow') %>" aria-label="<%= &subs::ui('Flow') %>" title="<%= &subs::ui('Switch between Fluid and Round-robin while the room talks') %>"<% if (scalar(@$pen_participants) < 2) { %> style="display:none;"<% } %>><%= $pen_flow eq 'fluid' ? &subs::ui('Fluid') : &subs::ui('Round-robin') %></button>
+				<button type="button" id="pen_room_flow" data-flow="<%= $pen_flow %>" hint="<%= &subs::ui('Flow') %>" aria-label="<%= &subs::ui('Flow') %>" title="<%= &subs::ui('Switch between Round-robin and Fluid while the room talks') %>"<% if (scalar(@$pen_participants) < 2) { %> style="display:none;"<% } %>><%= $pen_flow eq 'fluid' ? &subs::ui('Fluid') : &subs::ui('Round-robin') %></button>
 			<% } %>
 		</div>
 	<% } %>

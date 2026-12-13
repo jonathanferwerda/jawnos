@@ -129,15 +129,16 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       scheduled room starts a free run at its cadence rather than one bounded
       round, and every turn is still ledgered.
 
-- [x] Fluid flow (`pen_flow`): a room's default orders speakers one line at a
-      time instead of a block rotation. A plain message opens with the chair's
-      own visible turn and invite; after every following line the chair
-      directs the next speaker, its control line is deleted, so the room reads
-      as characters answering each other, and that director call counts
-      toward the Free run cap. Round-robin keeps the old rotation. An explicit
-      @Name/@all still keeps the speakers the person asked for. A one-off
-      message (Free run off) uses the same order, bounded by Speakers per
-      message rather than the Free run cap.
+- [x] Fluid flow (`pen_flow`): a room may order speakers one line at a
+      time instead of a block rotation (Round-robin is the default). In Fluid,
+      a plain message opens with the chair's own visible turn and invite;
+      after every following line the chair directs the next speaker, its
+      control line is deleted, so the room reads as characters answering each
+      other, and that director call counts toward the Free run cap.
+      Round-robin keeps the old rotation. An explicit @Name/@all still keeps
+      the speakers the person asked for. A one-off message (Free run off) uses
+      the same order, bounded by Speakers per message rather than the Free run
+      cap.
 
       A character passes when the latest line is for someone else or another
       speaker already made its point; the director is told who passed and

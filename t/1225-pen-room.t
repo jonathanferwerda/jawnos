@@ -223,10 +223,10 @@ my $room = $conversations->{'room-a'};
 	is(subs::pen_room_media_cap({ pen_media_max => 0 }), 0, '0 media is a valid cap');
 	is(subs::pen_room_media_cap({ pen_media_max => 3 }), 3, 'a media cap is read from the room');
 	is(subs::pen_room_media_cap({}), 2, 'and the media default is 2');
-	is(subs::pen_room_flow({}), 'fluid', 'flow defaults to fluid');
+	is(subs::pen_room_flow({}), 'round', 'flow defaults to round-robin');
 	is(subs::pen_room_flow({ pen_flow => 'fluid' }), 'fluid', 'fluid is explicit');
-	is(subs::pen_room_flow({ pen_flow => 'round' }), 'round', 'round is the other choice');
-	is(subs::pen_room_flow({ pen_flow => 'wat' }), 'fluid', 'an unknown flow falls back to fluid');
+	is(subs::pen_room_flow({ pen_flow => 'round' }), 'round', 'round is explicit too');
+	is(subs::pen_room_flow({ pen_flow => 'wat' }), 'round', 'an unknown flow falls back to round-robin');
 	local *subs::pen_setting_get = sub {
 		return encode_json({ 'room-live' => { pen_free_turns => 6, pen_media_max => 1, pen_flow => 'round' } });
 	};

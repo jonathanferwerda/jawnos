@@ -125,11 +125,11 @@
 					<% } %>
 				</select>
 			</label>
-			<% my $flow_now = eval { &subs::pen_room_flow($con) } || 'fluid'; %>
+			<% my $flow_now = eval { &subs::pen_room_flow($con) } || 'round'; %>
 			<label><%= &subs::ui('Flow') %>
-				<select class="pen_settings" setting="pen_flow" title="<%= &subs::ui('Fluid lets the chair open a plain message and then choose the next speaker after every line, so the room answers each other; Round-robin gives every speaker in turn. Fluid spends one extra model call per reply.') %>">
-					<option value="fluid"<% if ($flow_now eq 'fluid') { %> selected<% } %>><%= &subs::ui('Fluid') %></option>
+				<select class="pen_settings" setting="pen_flow" title="<%= &subs::ui('Round-robin gives every speaker in turn; Fluid lets the chair open a plain message and then choose the next speaker after every line, so the room answers each other. Fluid spends one extra model call per reply.') %>">
 					<option value="round"<% if ($flow_now eq 'round') { %> selected<% } %>><%= &subs::ui('Round-robin') %></option>
+					<option value="fluid"<% if ($flow_now eq 'fluid') { %> selected<% } %>><%= &subs::ui('Fluid') %></option>
 				</select>
 			</label>
 			<label><%= &subs::ui('You are') %>

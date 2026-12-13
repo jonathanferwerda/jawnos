@@ -1226,11 +1226,11 @@ sub pen_room_media_cap {
 	return (defined $v && !ref $v && "$v" =~ /\A\d+\z/) ? $v + 0 : 2;
 }
 
-# How a free-run room orders its speakers. Fluid (the default) lets the chair
-# direct the next speaker after every line; round is the old block rotation.
+# How a room orders its speakers. Round-robin is the default (the old block
+# rotation); Fluid lets the chair direct the next speaker after every line.
 sub pen_room_flow {
 	my ($conversation) = @_;
-	return (ref $conversation eq 'HASH' && ($conversation->{'pen_flow'} // '') eq 'round') ? 'round' : 'fluid';
+	return (ref $conversation eq 'HASH' && ($conversation->{'pen_flow'} // '') eq 'fluid') ? 'fluid' : 'round';
 }
 
 # The live per-conversation caps for a room run: the Free run turn count and
@@ -1246,7 +1246,7 @@ sub pen_room_live_caps {
 	my $media_cap = (defined $fallback->{'media_cap'} && !ref $fallback->{'media_cap'} && "$fallback->{'media_cap'}" =~ /\A\d+\z/)
 		? $fallback->{'media_cap'} + 0 : 2;
 	my $flow = (defined $fallback->{'flow'} && !ref $fallback->{'flow'} && ($fallback->{'flow'} eq 'round' || $fallback->{'flow'} eq 'fluid'))
-		? $fallback->{'flow'} : 'fluid';
+		? $fallback->{'flow'} : 'round';
 	$uuid = (defined $uuid && !ref $uuid) ? "$uuid" : '';
 	my $blob = do {
 		local $subs::setting_memo_on = 0;
@@ -2819,7 +2819,7 @@ sub pen_room_run {
 		# A Flow edit while the room is talking switches the order for the next
 		# speaker: Fluid hands the choice to the director, Round-robin resumes
 		# the rotation after the last line. A pending sense stays queued.
-		my $live_fluid = scalar @{$participants} > 1 && (($caps->{'flow'} // 'fluid') eq 'fluid');
+		my $live_fluid = scalar @{$participants} > 1 && (($caps->{'flow'} // 'round') eq 'fluid');
 		if ($live_fluid != $fluid) {
 			$fluid = $live_fluid;
 			$director_pending = 0;
