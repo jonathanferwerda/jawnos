@@ -79,6 +79,7 @@ sub routes {
 	[37744, 'get', '/manager/help/chat_query', 'action_37744'],
 	[37745, 'get', '/manager/help/embedded_query', 'action_37745'],
 	[37746, 'get', '/manager/help/folders_query', 'action_37746'],
+	[37747, 'get', '/manager/help/network_query', 'action_37747'],
 	);
 }
 

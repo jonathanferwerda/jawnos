@@ -566,7 +566,7 @@ my %guide_program_read_verb = map { $_ => 1 } qw(
 	say ask done find lookup weather history person place note task measure
 	agenda recall travel media money records brief capabilities translate
 	translate_languages play_music open_app close_app open_gallery show_place
-	where_when help compute inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query
+	where_when help compute inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query
 );
 
 sub _guide_program_step_writes($step) {
@@ -1425,6 +1425,7 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		studio_query => { path => '/manager/help/studio_query', keys => [qw(mode name q search setting index count timestamp)] },
 		synth_query => { path => '/manager/help/synth_query', keys => [qw(mode family name preset q search control index count timestamp)] },
 		phone_query => { path => '/manager/help/phone_query', keys => [qw(mode person number q search uuid count timestamp)] },
+		network_query => { path => '/manager/help/network_query', keys => [qw(mode name q search count timestamp)] },
 		chat_query => { path => '/manager/help/chat_query', keys => [qw(mode person name phone thread uuid q search kind section count timestamp)] },
 		embedded_query => { path => '/manager/help/embedded_query', keys => [qw(mode name device chip_id edt purpose type q search count timestamp)] },
 		folders_query => { path => '/manager/help/folders_query', keys => [qw(mode id job uuid path folder dir host machine q search count timestamp)] },

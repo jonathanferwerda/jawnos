@@ -4623,6 +4623,10 @@ sub _voice_funnel_folders_params {
 	return undef if $low =~ /\bdocuments?\b/ && $low !~ /\bdocuments?\s+folder\b|\bfolder\b.*\bdocuments?\b|\bfiles?\s+in\s+(?:the\s+)?documents?\b|\bcontents?\s+of\s+(?:the\s+)?documents?\b|\bin\s+(?:the\s+)?documents?\b/;
 	return undef if $low =~ /\b(?:e-?mails?|inbox|mailbox|chats?|conversations?)\b/;
 	return undef if $low =~ /\b(?:weather|forecast|appointments?|my\s+(?:notes?|tasks?))\b/;
+	# Saved networks/profiles are the Network app's stored record, not a
+	# folder listing: "list my saved Wi-Fi networks" must not be read as
+	# listing a home folder of that name (the network seam).
+	return undef if $low =~ /\bsaved\b.*\b(?:networks?|profiles?)\b/;
 	# Commands never become reads here; a noun "copy/archive/cloud job"
 	# question is a read and does not start with the verb forms below.
 	return undef if $low =~ /^(?:please\s+)?(?:create|delete|remove|move|rename|copy|archive|cancel|stop|seal|unseal|encrypt|decrypt|shred|trash|sync|start|open|edit|play)\b/;
@@ -4711,6 +4715,139 @@ sub voice_funnel_folders_answer {
 	my $r = eval { &subs::guide_folders_answer($params) } || {};
 	return undef unless ref $r eq 'HASH' && $r->{'ok'};
 	return { handled => 1, kind => 'folders', mode => $params->{'mode'}, speech => $r->{'speech'} };
+}
+
+# Turn a network-shaped question into guide_network_answer arguments, or
+# undef when the shape does not settle. Only reads of the stored record are
+# claimed. The decline list is deliberate:
+# - embedded board radios (the Embedded app owns a board's own Wi-Fi),
+#   weather-station shapes, and phone signal/call shapes decline here;
+# - power/battery shapes decline (Power owns them);
+# - live readings with no stored source decline: internet reachability
+#   (a live probe), the full interface list, VPN/tailscale state, Wi-Fi
+#   radio and signal, and Bluetooth power/paired/scanning state - the
+#   panel shows those live, and this parser never probes;
+# - every command declines: join/connect/scan/turn/toggle shapes stay with
+#   help::network_intent_plan's staged actions. This parser only reads.
+# Claimed: the stored status, the last applied connection (address,
+# gateway, interface), the Wi-Fi name in the stored record, saved networks
+# and profiles (listed, counted, or one named), the default profile, the
+# management switch, the stored public-IP lookup, the public relay, and
+# the JawnOS Bluetooth devices lately seen.
+sub _voice_funnel_network_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	$low =~ s/\s+/ /g;
+	$low =~ s/^\s+|\s+$//g;
+	$low =~ s/[?.!]+\s*$//;
+	return undef unless length $low;
+
+	# --- declines: the neighbours' and live shapes, first ---
+	# Embedded boards have their own radios in the Embedded app.
+	return undef if $low =~ /\bembedded\b/
+		|| $low =~ /\bboard'?s?\b.*\b(?:wi-?fi|wireless|radio|bluetooth)\b/
+		|| $low =~ /\b(?:wi-?fi|wireless|radio|bluetooth)\b.*\bboard\b/;
+	# Phone signal/call shapes stay with Phone.
+	return undef if $low =~ /\b(?:phone|mobile|cell(?:ular)?)\s+signal\b/
+		|| $low =~ /\bwho\s+called\b|\bmissed\s+calls?\b|\bvoicemails?\b|\bcall\s+log\b/;
+	# Power owns power and battery.
+	return undef if $low =~ /\bbattery\b|\bcharge\b|\bpower\s+(?:level|percent|percentage)\b/
+		|| $low =~ /\bhow\s+much\s+power\b/;
+	# Weather and weather stations stay weather's.
+	return undef if $low =~ /\bweather\b|\bforecast\b|\btemperature\b|\brain\b|\bweather\s+station\b|\bstation'?s?\s+(?:radio|wi-?fi)\b/;
+	# Other panels.
+	return undef if $low =~ /\be-?mails?\b(?!\s+test\b)|\binbox\b|\bmailbox\b|\bchats?\b|\btexts?\b|\bmessages?\b|\bphotos?\b|\bappointments?\b|\bmeetings?\b|\bmusic\b|\bsongs?\b|\bnotes?\b|\btasks?\b/;
+	# VPN and tailscale state is live only - never a stored read.
+	return undef if $low =~ /\b(?:vpn|tailscale|wireguard|openvpn)\b/;
+	# Internet reachability is a live probe - declined, never run here.
+	return undef if $low =~ /\binternet\b/
+		&& $low =~ /\b(?:up|down|reachable|working|connected|have|outage|available)\b/
+		|| $low =~ /\bdo\s+(?:i|we)\s+have\s+(?:wi-?fi|internet|a\s+connection)\b/
+		|| $low =~ /\bnetwork\s+(?:working|down|up)\b/;
+	# Radio, signal, scanning and Bluetooth power state are live only.
+	return undef if $low =~ /\bradio\b|\bsignal\b|\bscan\b/;
+	return undef if $low =~ /\bbluetooth\b/
+		&& $low !~ /\bbluetooth\s+devices\b|\bjawnos\s+bluetooth\b|\bble\s+devices\b/;
+	# Every command declines in the fast path: joining, scanning, toggling.
+	return undef if $low =~ /^(?:please\s+)?(?:connect|join|turn|switch|start|stop|enable|disable|toggle|scan|disconnect|forget|look\s+up)\b/
+		|| $low =~ /\b(?:turn|switch|toggle)\b[^.]*\b(?:off|on)\b/
+		|| $low =~ /\bpassword\b|\bpassphrase\b/;
+
+	# The stored public-IP lookup (never a fresh lookup).
+	if ($low =~ /\bpublic\s+ip\b|\boutward\s+(?:address|ip)\b|\bexternal\s+ip\b/) {
+		return { mode => 'public_ip' };
+	}
+	# The public (Tailnet) relay settings.
+	if ($low =~ /\bpublic\s+relay\b|\btailnet\s+relay\b|\bderp\b/) {
+		return { mode => 'derp' };
+	}
+	# The JawnOS Bluetooth devices the bridge has lately seen.
+	if ($low =~ /\bbluetooth\s+devices\b|\bjawnos\s+bluetooth\b|\bble\s+devices\b/) {
+		return { mode => 'bluetooth_devices' };
+	}
+	# The management switch.
+	if ($low =~ /\bjawnos\s+manage[sd]?\s+networking\b|\bnetwork\s+management\b|\bmanage[sd]?\s+networking\b/) {
+		return { mode => 'manage' };
+	}
+	# The default profile.
+	if ($low =~ /\bdefault\s+(?:profile|addressing|network\s+profile)\b/) {
+		return { mode => 'default' };
+	}
+	# Saved counts before the saved list.
+	if ($low =~ /\bhow\s+many\s+saved\b|\bsaved\s+(?:networks?|profiles?)\s+counts?\b/) {
+		return { mode => 'counts' };
+	}
+	# One named saved profile.
+	my $named;
+	$named = $1 if $low =~ /\bprofile\s+for\s+(.+?)\s*$/;
+	$named = $1 if !defined $named && $low =~ /\b(?:saved\s+network|network)(?:\s+profile)?\s+(?:named|called|for)\s+(.+?)\s*$/;
+	if (defined $named) {
+		$named =~ s/^(?:the\s+)//;
+		$named =~ s/\s+(?:wifi|wi-fi|wireless|network|profile)\s*$//;
+		return { mode => 'one', name => $named } if length $named;
+	}
+	# The saved networks/profiles list.
+	if ($low =~ /\bsaved\s+(?:wi-?fi\s+)?networks?\b|\bsaved\s+profiles?\b/
+		|| $low =~ /\blist\b.*\b(?:saved\s+)?(?:wi-?fi\s+)?networks?\b/
+		|| $low =~ /\bwhich\s+networks?\b.*\bsaved\b/) {
+		return { mode => 'saved' };
+	}
+	# The Wi-Fi name in the stored record.
+	if ($low =~ /\bssid\b/
+		|| $low =~ /\bwhich\s+(?:wi-?fi|wireless(?:\s+network)?)\b/
+		|| $low =~ /\bwhat\s+(?:wi-?fi|wireless\s+network)\b.*\b(?:on|connected|using|am\s+i)\b/
+		|| $low =~ /\bwhat\s+wifi\b.*\bam\s+i\b/
+		|| $low =~ /\bcurrent\s+(?:wi-?fi|wireless)\b/) {
+		return { mode => 'wifi' };
+	}
+	# The last applied connection: address, gateway, interface.
+	if ($low =~ /\bwhich\s+interface\b|\bwhat\s+interface\b/
+		|| $low =~ /\bmy\s+(?:ip\s+address|local\s+ip|gateway|connection|address)\b/
+		|| $low =~ /\bwhat(?:'s| is)\s+(?:my|the)\s+(?:ip(?:\s+address)?|gateway)\b/
+		|| $low =~ /\bip\s+address\b|\bgateway\b/) {
+		return { mode => 'connection' };
+	}
+	# The interfaces list itself is live - decline (the applied interface
+	# was claimed just above as "which interface am I on").
+	return undef if $low =~ /\binterfaces?\b/;
+	# The whole stored status.
+	if ($low =~ /\bnetwork\s+status\b|\bconnection\s+status\b/
+		|| $low =~ /\bwhat(?:'s| is)\s+my\s+network\b/
+		|| $low =~ /^\s*(?:network|connection)\s+status\b/) {
+		return { mode => 'status' };
+	}
+	return undef;
+}
+
+sub voice_funnel_network_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_network_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_network_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	return { handled => 1, kind => 'network_query', mode => $params->{'mode'}, speech => $r->{'speech'} };
 }
 
 # ---- measures --------------------------------------------------------------
@@ -5366,6 +5503,14 @@ sub voice_funnel_fast($text, $meta = {}) {
 	# leaving the locked speech to the tool when the model calls it.
 	my $folders = &voice_funnel_folders_answer($text, $meta);
 	return $folders if $folders;
+	# The Network panel's stored record: status, the last applied
+	# connection, saved networks/profiles, the management switch, the
+	# stored public-IP lookup, the relay settings and lately seen JawnOS
+	# Bluetooth devices. Live readings (internet, interfaces, VPN,
+	# radio/signal, Bluetooth power), board radios, phone signal, power
+	# and every command decline in the parser - it only reads.
+	my $network = &voice_funnel_network_answer($text, $meta);
+	return $network if $network;
 	# Wave 2's family resolvers: travel distance/nearest/named moment, media
 	# counts/next episode, and the daily shapes. Each returns undef when it is not
 	# sure, so the natural-language Guide keeps the turn.

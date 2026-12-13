@@ -428,6 +428,7 @@ function helpActionLabel(a) {
 	if (a.action === 'folders_query') { return 'Reading your folders…'; }
 	if (a.action === 'chat_query') { return 'Reading your chats…'; }
 	if (a.action === 'embedded_query') { return 'Reading your boards…'; }
+	if (a.action === 'network_query') { return 'Reading your network…'; }
 	if (a.action === 'agenda') { return (String(a.which || '').toLowerCase() === 'next') ? 'Checking your next appointment…' : 'Reading your calendar…'; }
 	if (a.action === 'froggoli_quick') { return 'Finding the next thing…'; }
 	if (a.action === 'shrobbes_stores') { return 'Checking the stores…'; }
@@ -1101,6 +1102,13 @@ function helpDoAction(a, cb, turn, panel) {
 			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your folders.', '', { ok: false }); return; }
 			cb(r.speech || '', r.speech || '', { ok: true });
 		}).fail(function () { cb('I could not read your folders.', '', { ok: false }); });
+		return;
+	}
+	if (a.action === 'network_query') {
+		$.get('/manager/help/network_query', { mode: a.mode || '', name: a.name || '', q: a.q || '', search: a.search || '', count: a.count || '', timestamp: a.timestamp || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your network.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read your network.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'agenda') {

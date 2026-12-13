@@ -5740,6 +5740,107 @@ sub embedded_intent_plan {
 	return undef;
 }
 
+# Turn a clear network command into its staged network action:
+#   "join my saved testing-wifi network"
+#   "connect to testing-office wifi"
+#   "turn tailscale on"
+#   "turn bluetooth off"
+# The returned plan is the executor's to stage (confirm-gated by the
+# network app action itself) - this plan never writes, scans, connects,
+# probes or toggles anything.
+# A saved-network join settles only on an exact or single loose match in
+# the saved profiles (subs::network_config, read offline here); a name
+# that settles on none - or several - declines rather than guessing. A
+# new Wi-Fi password is never asked for, carried or stored through chat:
+# any password/passphrase word declines the whole plan. Only tailscale
+# on/off stages as a VPN toggle: a bare "turn the VPN on" does not say
+# which VPN, and a named WireGuard/OpenVPN unit cannot be settled from
+# any stored list, so both decline. Bluetooth stages off only - there is
+# no staged bluetooth-on action declared. Radio, scan, disconnect,
+# forget, interface, manage, relay and lookup commands decline here too.
+# Reads stay with network_query and the fast path.
+sub network_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $flat = lc "$question";
+	$flat =~ s/[\x{2018}\x{2019}]/'/g;
+	$flat =~ s/\s+/ /g;
+	$flat =~ s/^\s+|\s+$//g;
+	$flat =~ s/^(?:please\s+)//;
+	$flat =~ s/\s*(?:please|now)\s*[.!]*\s*$//;
+	$flat =~ s/[.!]\s*$//;
+	return undef unless length $flat;
+	# Reads never become writes.
+	return undef if $flat =~ /^(?:what|how|when|where|who|why|is|are|was|were|read|list|show|check|tell)\b/;
+	# A Wi-Fi password is never asked, carried or stored through chat.
+	return undef if $flat =~ /\b(?:password|passphrase)\b/;
+	# Neighbours' shapes: weather station, embedded boards, phone calls.
+	return undef if $flat =~ /\bweather\s+station\b|\bembedded\b|\bboard\b/;
+	return undef if $flat =~ /\b(?:call|dial|ring)\b|\bvoicemail\b|\bphone\s+signal\b/;
+
+	# Bluetooth off: the declared bluetooth_off (power off) action only.
+	if ($flat =~ /\bbluetooth\b/) {
+		return undef unless $flat =~ /\b(?:turn|switch|toggle)\b/ && $flat =~ /\boff\b/;
+		return {
+			action => 'app', app => 'network', do => 'bluetooth_off',
+			params => { action => 'power', state => 'off' },
+			final => 1,
+		};
+	}
+
+	# Tailscale on/off: the declared vpn toggle with no unit to settle.
+	if ($flat =~ /\btailscale\b/) {
+		my $action;
+		if ($flat =~ /\b(?:turn|switch|toggle|start|enable)\b/ && $flat =~ /\b(?:on|up|start)\b/) {
+			$action = 'tailscale_up';
+		}
+		elsif ($flat =~ /\b(?:turn|switch|toggle|stop|disable|down)\b/ && $flat =~ /\b(?:off|down|stop)\b/) {
+			$action = 'tailscale_down';
+		}
+		return undef unless defined $action;
+		return {
+			action => 'app', app => 'network', do => 'vpn',
+			params => { action => $action },
+			final => 1,
+		};
+	}
+	# A bare VPN toggle, or a named unit, does not settle unambiguously.
+	return undef if $flat =~ /\b(?:vpn|wireguard|openvpn)\b/;
+
+	# Everything else network-shaped that is not a saved-network join
+	# declines: radio, scan, disconnect, forget, interface up/down, the
+	# manage switch, the relay, a public-IP lookup, a live internet check.
+	return undef if $flat =~ /\b(?:radio|scan|disconnect|forget|interface|relay|derp|public\s+ip|internet)\b/;
+
+	# Join/connect to a named saved network. The name settles through the
+	# saved profiles only; an unsettled or ambiguous name declines.
+	my $target;
+	if ($flat =~ /^(?:connect|join)(?:\s+me)?(?:\s+to)?\s+(?:the\s+)?(?:my\s+)?(?:saved\s+)?(.+)$/) {
+		$target = $1;
+	}
+	return undef unless defined $target && length $target;
+	$target =~ s/^(?:the\s+)//;
+	$target =~ s/\s+(?:wifi|wi-fi|wireless|network|saved\s+network)\s*$//;
+	$target =~ s/\s+$//;
+	return undef unless length $target;
+	return undef if $target =~ /^(?:me|it|the\s+internet|internet)$/;
+	my $config = eval { &subs::_guide_network_config() };
+	return undef unless ref $config eq 'HASH';
+	my $profiles = eval { &subs::_guide_network_profiles($config) } || [];
+	my ($pick, $how) = eval { &subs::_guide_network_find_profile($profiles, $target) };
+	return undef unless ref $pick eq 'HASH' && ($how // '') ne 'ambiguous';
+	# A saved Wi-Fi network joins by its SSID; a wired profile by its name.
+	my $name = ($pick->{'kind'} // '') eq 'ethernet'
+		? ($pick->{'interface'} || $pick->{'name'} || '')
+		: ($pick->{'ssid'} || $pick->{'name'} || '');
+	return undef unless length $name;
+	return {
+		action => 'app', app => 'network', do => 'join_saved_wifi',
+		params => { name => $name },
+		final => 1,
+	};
+}
+
 # Turn a clear mark-mail-read command into its staged email action:
 #   "mark all my mail read"
 #   "mark the inbox read"

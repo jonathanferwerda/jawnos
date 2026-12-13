@@ -657,6 +657,19 @@ our @guide_tools_generated = (
 		},
 	},
 	{
+		name => 'network_query',
+		desc => 'answer a network question from the Network app\'s own stored record: the whole stored status (management switch, last applied connection, saved counts, default, public relay), the last applied connection in full (network, interface, method, address, prefix, gateway, DNS), the Wi-Fi name in that record and the saved Wi-Fi names, the saved networks and profiles listed (optionally matching "q") or one named in "name", the default addressing block, the management switch and cached manager reading, the stored public-IP lookup, the public relay setting and regions, the JawnOS Bluetooth devices lately seen, and saved counts. Set "mode" to status, connection, wifi, saved, one, default, manage, public_ip, derp, bluetooth_devices or counts. Live readings stay the panel\'s: internet reachability, the full interface list, VPN/tailscale state, Wi-Fi radio and signal, Bluetooth power, pairing, scanning and nearby devices have no stored source here and decline. Joining a saved Wi-Fi network, tailscale on or off and bluetooth off stay with the staged network actions (join_saved_wifi, vpn, bluetooth_off) for confirmation; a new Wi-Fi password is never asked or stored through chat. It never scans, connects, probes the network or guesses a network, and it never uses a password',
+		example => '{"action":"network_query","mode":"status"}',
+		args => {
+			'count' => '5',
+			'mode' => 'status',
+			'name' => 'testing-wifi',
+			'q' => 'testing',
+			'search' => 'testing',
+			'timestamp' => 'a moment in epoch milliseconds',
+		},
+	},
+	{
 		name => 'agenda',
 		desc => 'answer what is on the person\'s calendar: set "period" to today, tomorrow or this week to list that period\'s appointments, or set "which" to next for their next appointment. It reads only the appointments they can see, grouped by day; never guess an appointment',
 		example => '{"action":"agenda","period":"today"}',

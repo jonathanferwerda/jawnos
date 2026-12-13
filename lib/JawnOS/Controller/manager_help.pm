@@ -973,6 +973,7 @@ sub action_34818 {
 			|| &help::phone_intent_plan($question)
 			|| &help::chat_intent_plan($question)
 			|| &help::embedded_intent_plan($question)
+			|| &help::network_intent_plan($question)
 			|| &help::delayed_intent_plan($question)
 			|| &help::start_intent_plan($question)
 			|| &help::quick_reply_plan($question);
@@ -1875,7 +1876,7 @@ sub action_34818 {
 		my %GUIDE_READ_VERB = map { $_ => 1 } qw(
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
-			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query
+			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
@@ -3494,6 +3495,33 @@ sub action_37746 {
 		});
 	} || {};
 	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read your folders.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
+# The network answer: the Network app's stored record - the saved profiles
+# and default it edits, the last applied connection (network, interface,
+# method, address, gateway, DNS), the management switch with its cached
+# manager reading, the stored public-IP lookup, the public relay settings
+# and the lately seen JawnOS Bluetooth devices. "mode" picks the shape;
+# name and q narrow it. Live readings (internet reachability, interfaces,
+# VPN, radio/signal, Bluetooth) have no stored source here and decline;
+# joining or toggling stays with the staged network actions. This route
+# only reads stored rows - it never scans, connects or probes.
+# GET /manager/help/network_query
+sub action_37747 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_network_answer({
+			mode => $c->param('mode') || '',
+			name => $c->param('name') || '',
+			q => $c->param('q') || '',
+			search => $c->param('search') || '',
+			count => $c->param('count') || '',
+			timestamp => $c->param('timestamp') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read your network.') })
 		unless ref $r eq 'HASH' && $r->{'ok'};
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }

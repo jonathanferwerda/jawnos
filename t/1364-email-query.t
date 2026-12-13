@@ -316,7 +316,7 @@ like($tool->{'desc'} // '', qr/decrypted under the session key/, 'its words name
 ok($tool && ($tool->{'args'} // {})->{'folder'}, 'it takes a folder');
 my ($fallback) = grep { ($_->{'name'} // '') eq 'email_query' } @gb::guide_tools_fallback;
 ok($fallback, 'the hand-written fallback row is in step');
-is(scalar @gb::guide_tools, 87, 'the registry now holds 87 tools');
+is(scalar @gb::guide_tools, 88, 'the registry now holds 88 tools');
 is(eval { &subs::voice_verb_group('email_query') }, 'records', 'its voice group resolves to records');
 
 my %route = map { lc($_->[1]) . ' ' . $_->[2] => $_->[3] } @{ JawnOS::Routes->table };
