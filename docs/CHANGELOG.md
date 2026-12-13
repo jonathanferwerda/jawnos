@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5648 - Guide: read "around dinner time" as the meal moment
 - v0.1.5647 - coding: keep an unsent draft in IndexedDB while you type
 - v0.1.5646 - coding agent: route a search to the tool that answers it
 - v0.1.5645 - desktop: the GTK panel leaves a version restart to the page

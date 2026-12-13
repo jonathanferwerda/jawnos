@@ -16,7 +16,9 @@
 #           route as a create/start with its moment and question; a bare activity
 #           asks Now, or in a minute? and the next line, "in a minute", completes
 #           the held start without the model. The staged create asks with the
-#           plan's own question, and the bubble's bare yes promotes it.
+#           plan's own question, and the bubble's bare yes promotes it. A meal
+#           moment said "around dinner time" stages the same start as "at
+#           dinner time".
 
 use strict;
 use warnings;
@@ -778,6 +780,17 @@ sub act {
 	is($out->{'action'}{'text'}, 'Start a walk at dinner time?',
 		'and the question keeps the person\'s own words');
 	is($out->{'final'}, 1, 'the staged meal-time start is final');
+	is($calls, 0, 'the model is not called');
+}
+
+{
+	my ($out, $calls) = act('I want to take a walk around dinner time', '{"action":"say","text":"the model"}');
+	is($out->{'action'}{'action'}, 'create', 'an "around <meal> time" activity is the create action');
+	is($out->{'action'}{'app'}, 'walk', 'against the walk session app');
+	is($out->{'action'}{'when'}, 'around dinner time', 'with the meal moment the person named, "around" and all');
+	is($out->{'action'}{'text'}, 'Start a walk around dinner time?',
+		'and the question keeps the person\'s own words');
+	is($out->{'final'}, 1, 'the staged "around" meal-time start is final');
 	is($calls, 0, 'the model is not called');
 }
 

@@ -4830,8 +4830,10 @@ sub delayed_intent_plan {
 
 	my ($activity, $when, $moment) = ($rest, '', '');
 	# Read the moment from the right, so "a walk in the park in a minute" keeps
-	# the park as part of the activity.
-	if ($rest =~ /^(.*)\s+(in|after|at)\s+(.+)$/) {
+	# the park as part of the activity. "around", "about" and "near" are markers
+	# only when a meal follows ("around dinner time"), never for a span or a
+	# clock, so they join the alternation but their own branches are narrower.
+	if ($rest =~ /^(.*)\s+(in|after|at|around|about|near)\s+(.+)$/) {
 		my ($act, $marker, $tail) = ($1, $2, $3);
 		$act =~ s/^\s+|\s+$//g;
 		$tail =~ s/^\s+|\s+$//g;
@@ -4845,16 +4847,17 @@ sub delayed_intent_plan {
 			$when = length $day ? "$day at $tail" : $tail;
 			$moment = length $day ? $when : "at $tail";
 		}
-		elsif ($marker ne 'at' && _delayed_span($tail)) {
+		elsif ($marker =~ /^(?:in|after)$/ && _delayed_span($tail)) {
 			$activity = $act;
 			$when = "in $tail";
 			$moment = $when;
 		}
-		elsif ($marker =~ /^(?:after|at)$/ && $tail =~ /^(breakfast|lunch|brunch|dinner|supper)(?:\s+time)?$/) {
+		elsif ($marker =~ /^(?:after|at|around|about|near)$/ && $tail =~ /^(breakfast|lunch|brunch|dinner|supper)(?:\s+time)?$/) {
 			# a meal is a moment the house knows: today's meal, or tomorrow's
-			# once today's has passed. "after dinner", "at dinner" and "at dinner
-			# time" all name that same moment, so the walk is staged for it; the
-			# staged words keep the "time" the person said.
+			# once today's has passed. "after dinner", "at dinner", "at dinner
+			# time" and "around dinner time" all name that same moment, so the
+			# walk is staged for it; the staged words keep the person's own
+			# marker and "time".
 			$activity = $act;
 			$when = "$marker $tail";
 			$moment = $when;

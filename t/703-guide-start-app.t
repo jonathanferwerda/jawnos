@@ -19,7 +19,8 @@
 #           rolls to tomorrow, one still ahead keeps today, and a span is never
 #           rolled. The looser spans ("in half an hour", "in an hour and a
 #           half", "in a couple of hours", "in a few minutes") and a meal
-#           ("after dinner", "at dinner") resolve to the moments they name.
+#           ("after dinner", "at dinner", "around dinner time") resolve to the
+#           moments they name.
 #           guide_when_ms reads the plan's words as the moment the stage route
 #           writes.
 
@@ -233,6 +234,30 @@ is_deeply(
 		'"after <meal> time" is the same meal moment too',
 	);
 	is_deeply(
+		help::delayed_intent_plan('I want to take a walk around dinner time'),
+		{
+			action => 'create', app => 'walk', type => 'start',
+			when => 'around dinner time', text => 'Start a walk around dinner time?', final => 1,
+		},
+		'"around <meal> time" is the same meal moment, kept in the staged words',
+	);
+	is_deeply(
+		help::delayed_intent_plan('I want to take a walk about dinner time'),
+		{
+			action => 'create', app => 'walk', type => 'start',
+			when => 'about dinner time', text => 'Start a walk about dinner time?', final => 1,
+		},
+		'"about <meal> time" is the same meal moment too',
+	);
+	is_deeply(
+		help::delayed_intent_plan('I want to take a walk near lunch'),
+		{
+			action => 'create', app => 'walk', type => 'start',
+			when => 'near lunch', text => 'Start a walk near lunch?', final => 1,
+		},
+		'"near <meal>" names the meal moment with no "time" needed',
+	);
+	is_deeply(
 		help::delayed_intent_plan('I want to start sausages in 5 minutes'),
 		{
 			action => 'create', app => 'sausages', type => 'start',
@@ -373,6 +398,21 @@ is_deeply(
 			'2026-12-13 18:00', 'the time machine alone reads "at dinner time" as the meal');
 		is($house->(Manager::time_machine_resolve('after dinner time', timegm(0, 0, 21, 13, 11, 2026) * 1000)),
 			'2026-12-13 18:00', 'and "after dinner time" the same way');
+		is($resolved->('I want to take a walk around dinner time'), '2026-12-13 18:00',
+			'"around dinner time" is the house meal today when it is still ahead');
+		is($resolved->('I want to take a walk about dinner time'), '2026-12-13 18:00',
+			'"about dinner time" is the same house meal today');
+		is($resolved->('I want to take a walk near dinner'), '2026-12-13 18:00',
+			'"near dinner" is the same house meal today too');
+		is($house->(Manager::time_machine_resolve('around dinner time', timegm(0, 0, 21, 13, 11, 2026) * 1000)),
+			'2026-12-13 18:00', 'the time machine alone reads "around dinner time" as the meal');
+		is($house->(Manager::time_machine_resolve('about dinner time', timegm(0, 0, 21, 13, 11, 2026) * 1000)),
+			'2026-12-13 18:00', 'and "about dinner time" the same way');
+		my $around_clock = help::delayed_intent_plan('I want to take a walk around 3pm');
+		is($around_clock->{'action'}, 'say',
+			'"around 3pm" is a clock the meal matcher leaves alone');
+		ok(!defined $around_clock->{'when'},
+			'and it stages no meal moment, exactly as before');
 		is($resolved->('I want to take a walk at lunch'), '2026-12-14 12:00',
 			'"at lunch" rolls to tomorrow once today lunch has passed');
 	}
@@ -395,6 +435,10 @@ is_deeply(
 			'"at dinner time" rolls to tomorrow once today dinner has passed');
 		is($resolved->('I want to take a walk after dinner time'), '2026-12-14 18:00',
 			'"after dinner time" rolls to tomorrow the same way');
+		is($resolved->('I want to take a walk around dinner time'), '2026-12-14 18:00',
+			'"around dinner time" rolls to tomorrow once today dinner has passed');
+		is($resolved->('I want to take a walk about dinner time'), '2026-12-14 18:00',
+			'"about dinner time" rolls to tomorrow the same way');
 	}
 
 	# A moment said with a day word pins that day.
