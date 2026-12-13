@@ -3445,6 +3445,8 @@ my %GUIDE_FAST_PARAMS = (
 	lookup  => {},
 	task    => { mode => 'open' },
 	note    => { last => 1 },
+	inventory_query => { mode => 'statistic', display => 'occurences' },
+	warehouse_query => { mode => 'on_hand' },
 );
 my $GUIDE_FAST_SCORE = 0.75;
 my $GUIDE_FAST_MARGIN = 0.25;
@@ -3566,6 +3568,20 @@ sub guide_turn_action_rule {
 	$opts = {} unless ref $opts eq 'HASH';
 	my $question = defined $opts->{'question'} ? "$opts->{'question'}" : '';
 	return undef unless length $question;
+	# The inventory panel and the warehouse shelf, read by the voice
+	# funnel's own parsers: a question that settles on one app or item, one
+	# period and one shape ("how many hours of programming three weeks
+	# ago", "how much testing is on hand") goes straight to its tool, no
+	# labels needed. Each parser declines whatever does not settle, and
+	# both tools are reads, so no write-intent gate applies to them here -
+	# a restock question ("how much should I buy to reach 2000") is advice
+	# about a figure, not a purchase.
+	my $inventory_fast = eval { &subs::_voice_funnel_inventory_params($question, {}) };
+	return { action => 'inventory_query', params => $inventory_fast }
+		if $inventory_fast && ref $inventory_fast eq 'HASH';
+	my $warehouse_fast = eval { &subs::_voice_funnel_warehouse_params($question, {}) };
+	return { action => 'warehouse_query', params => $warehouse_fast }
+		if $warehouse_fast && ref $warehouse_fast eq 'HASH';
 	return undef if &_guide_write_intent($question);
 	my $flat = lc $question;
 	$flat =~ s/[^a-z0-9\s]//g;
@@ -3825,6 +3841,22 @@ my $guide_fast_task = sub {
 	return undef;
 };
 
+# The inventory panel and the warehouse shelf share the voice funnel's
+# parsers: once a labelled turn has taught the scorer, the same settled
+# question reaches the same tool with the same params, on the watch and on
+# the screen alike.
+my $guide_fast_inventory = sub {
+	my ($text, $flat) = @_;
+	my $params = eval { &subs::_voice_funnel_inventory_params($text, {}) };
+	return (defined $params && ref $params eq 'HASH') ? $params : undef;
+};
+
+my $guide_fast_warehouse = sub {
+	my ($text, $flat) = @_;
+	my $params = eval { &subs::_voice_funnel_warehouse_params($text, {}) };
+	return (defined $params && ref $params eq 'HASH') ? $params : undef;
+};
+
 my $guide_fast_note = sub {
 	my ($text, $flat) = @_;
 	if ($flat =~ /\b(?:read|show)\s+my\s+last\s+note\b/ || $flat =~ /\bmy\s+last\s+note\b/ || $flat =~ /^what(?:'s|s| is)\s+my\s+last\s+note\b/) {
@@ -3861,6 +3893,8 @@ sub _guide_fast_params {
 	elsif ($action eq 'lookup')  { return $guide_fast_lookup->($text, $flat) }
 	elsif ($action eq 'task')    { return $guide_fast_task->($text, $flat) }
 	elsif ($action eq 'note')    { return $guide_fast_note->($text, $flat) }
+	elsif ($action eq 'inventory_query') { return $guide_fast_inventory->($text, $flat) }
+	elsif ($action eq 'warehouse_query') { return $guide_fast_warehouse->($text, $flat) }
 	# The legacy reads keep their own flattening so the money-account extractor
 	# still sees "what's" as one word.
 	my $legacy = lc(defined $text ? "$text" : '');

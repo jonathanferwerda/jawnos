@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5668 - Guide: fast-path inventory and warehouse questions without the model
 - v0.1.5667 - Guide/Pen: count answer-cache misses, so both caches show a real hit rate
 - v0.1.5666 - Office: local copies of a sheet and a deck, with slide text history
 - v0.1.5665 - windows: per-window zoom no longer shrinks the container inside the window

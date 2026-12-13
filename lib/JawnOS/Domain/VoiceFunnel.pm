@@ -1571,6 +1571,557 @@ sub voice_funnel_task_answer($text, $meta = {}) {
 	return { handled => 1, kind => 'task', speech => $speech };
 }
 
+# ---- inventory and warehouse fast answers -----------------------------------
+# Spoken questions about the two record panels the Guide tools read
+# (guide_inventory_answer over appointments, guide_warehouse_answer over the
+# shelf): "how many hours of programming did I do three weeks ago", "compare
+# this week to last week, how many more hours", "how much testing is on
+# hand", "what is running low". The parsers below turn such a question into
+# the same argument hash those tools take, and decline (undef) the moment
+# anything - the app or item, the period, the shape itself - does not settle
+# on one reading, so the Guide keeps the turn. The Guide window's own fast
+# rule and learned extractors (Guide.pm) reuse these same parsers, so the
+# watch and the screen settle the same questions the same way.
+
+sub _voice_funnel_fast_visible {
+	my ($app, $device) = @_;
+	my $visible = eval { &Manager::help_app_visible($app, $device) };
+	return 1 if $@;
+	return defined $visible ? ($visible ? 1 : 0) : 1;
+}
+
+# A spoken app name to the one visible app it names: the recall resolver
+# first (aliases, stems, exactly-one rule), then the plain unformatted key
+# when the appointments log holds such an app. Anything else is left to the
+# Guide rather than guessed.
+sub _voice_funnel_fast_resolve_app {
+	my ($words, $device) = @_;
+	$words = '' unless defined $words;
+	$words =~ s/^\s+|\s+$//g;
+	$words =~ s/^(?:how\s+(?:many|much|long)\s+|what\s+|when\s+|did\s+i\s+|do\s+i\s+|is\s+(?:my|the)\s+|are\s+my\s+|was\s+my\s+|were\s+my\s+|kinds?\s+of\s+|kind\s+of\s+)+//;
+	$words =~ s/^(?:the|my|our)\s+//;
+	$words =~ s/\s+(?:did|do|have|has|was|were|is|are|this|last|next|today|yesterday|tomorrow|in|on|at|for|three|two|four|five|six|seven|eight|nine|ten)\b.*$//s;
+	$words =~ s/\s+(?:records?|sessions?|readings?|history|stats|time|hours?|minutes?|steps|weight|quantity|total|events?|movements?|arrivals?)\b.*$//s;
+	$words =~ s/^\s+|\s+$//g;
+	$words =~ s/\s+/ /g;
+	return undef unless length $words;
+	my $resolved = eval { &subs::_recall_resolve_app($words, $device) } // '';
+	return $resolved if length $resolved;
+	my $key = eval { &subs::unformat_name($words) } // '';
+	if (length $key) {
+		my $rows = eval {
+			&subs::db_query('select 1 as one from appointments where app = ? or model = ? limit 1', $key, $key)->hashes;
+		} || [];
+		return $key if @{$rows} && _voice_funnel_fast_visible($key, $device);
+	}
+	return undef;
+}
+
+# A spoken stock item to the one stocked item it names: an exact shelf key
+# (unformatted, or as the shelf spells it when spoken), else the recall
+# resolver restricted to items actually held.
+sub _voice_funnel_fast_resolve_item {
+	my ($words, $device) = @_;
+	$words = '' unless defined $words;
+	$words =~ s/^\s+|\s+$//g;
+	$words =~ s/^(?:how\s+(?:many|much|long)\s+|what\s+|when\s+|did\s+i\s+|do\s+i\s+|is\s+(?:my|the)\s+|are\s+my\s+|was\s+my\s+|were\s+my\s+|kinds?\s+of\s+)+//;
+	$words =~ s/^(?:the|my|our|some|more)\s+//;
+	$words =~ s/\s+(?:did|do|have|has|was|were|is|are|this|last|next|today|yesterday|tomorrow|in|on|at|for|to|three|two|four|five|six|seven|eight|nine|ten)\b.*$//s;
+	$words =~ s/\s+(?:records?|sessions?|readings?|history|stats|time|hours?|minutes?|steps|weight|quantity|total|events?|movements?|arrivals?|still|good|expired)\b.*$//s;
+	$words =~ s/^\s+|\s+$//g;
+	$words =~ s/\s+/ /g;
+	return undef unless length $words;
+	my $rows = eval {
+		&subs::db_query("select distinct item from warehouse where item is not null and item != '' and coalesce(nullif(kind,''),'stock') = 'stock'")->hashes;
+	} || [];
+	my %held = map { $_->{'item'} => 1 } @{$rows};
+	my $key = eval { &subs::unformat_name($words) } // '';
+	return $key if length $key && $held{$key};
+	foreach my $item (keys %held) {
+		my $spoken = eval { &subs::format_name($item) } // '';
+		return $item if length $spoken && lc($spoken) eq lc($words);
+	}
+	my $resolved = eval { &subs::_recall_resolve_app($words, $device) } // '';
+	return $resolved if length $resolved && $held{$resolved};
+	return $key if length $key && $held{$key} && _voice_funnel_fast_visible($key, $device);
+	return undef;
+}
+
+# The period words of a question, in the shapes the two structured answers
+# already read: a count of periods back ("three weeks ago", "in 2 months",
+# "a fortnight ago"), the last-N span ("in the last seven days"), this/last/
+# next periods, today/yesterday/tomorrow, and all time. Returns a hashref
+# with length/scope/period/count/last_n/all_time as found, or undef.
+sub _voice_funnel_fast_period {
+	my ($low) = @_;
+	my %wordnum = (a => 1, an => 1, one => 1, two => 2, three => 3, four => 4, five => 5,
+		six => 6, seven => 7, eight => 8, nine => 9, ten => 10, eleven => 11, twelve => 12);
+	my $num = qr/(?:[0-9]+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)/;
+	my $unit = qr/(minute|hour|day|week|month|year)/;
+	my $to_n = sub {
+		my ($word) = @_;
+		return $word =~ /^[0-9]+$/ ? $word + 0 : $wordnum{$word};
+	};
+	if ($low =~ /\b(?:in\s+)?(?:the\s+)?last\s+($num)\s+${unit}s?\b/) {
+		my ($n_word, $u) = ($1, $2);
+		return { length => $u, count => $to_n->($n_word), last_n => 1 };
+	}
+	if ($low =~ /\b($num)\s+${unit}s?\s+ago\b/) {
+		my ($n_word, $u) = ($1, $2);
+		my $n = $to_n->($n_word);
+		return { length => $u, scope => $n . 'last' };
+	}
+	if ($low =~ /\b(?:a|an|the)?\s*fortnight\s+ago\b/) {
+		return { length => 'week', scope => '2last' };
+	}
+	if ($low =~ /\bin\s+($num)\s+${unit}s?\b/) {
+		my ($n_word, $u) = ($1, $2);
+		my $n = $to_n->($n_word);
+		return { length => $u, scope => $n . 'next' };
+	}
+	if ($low =~ /\b(this|last|next)\s+${unit}\b/) {
+		my ($which, $u) = ($1, $2);
+		return { length => $u, scope => $which, period => $which . ' ' . $u };
+	}
+	if ($low =~ /\b(today|yesterday|tomorrow)\b/) {
+		my $word = $1;
+		my $scope = $word eq 'today' ? 'this' : $word eq 'yesterday' ? 'last' : 'next';
+		return { length => 'day', scope => $scope, period => $word };
+	}
+	if ($low =~ /\b(all time|ever)\b/) {
+		return { period => 'all time', all_time => 1 };
+	}
+	return undef;
+}
+
+# The named measures an app holds (its app_measures keys), when the question
+# speaks one of them by its spoken name.
+sub _voice_funnel_inventory_measure {
+	my ($app, $low) = @_;
+	my $defs = eval { &subs::setting_grabber({ app => $app, setting => 'app_measures' }) };
+	my $measures = eval { decode_json($defs // '') } || {};
+	my @names = sort { length($b) <=> length($a) } keys %{$measures};
+	foreach my $name (@names) {
+		my $spoken = lc $name;
+		$spoken =~ s/_/ /g;
+		return $name if $low =~ /\b\Q$spoken\E\b/;
+		return $name if $spoken =~ s/s$// && $low =~ /\b\Q$spoken\E\b/;
+	}
+	return undef;
+}
+
+# Turn an inventory-shaped question into guide_inventory_answer arguments,
+# or undef when the shape, the app or the period does not settle. The
+# structured answer then does the arithmetic; this parser only reads.
+sub _voice_funnel_inventory_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $device = $meta->{'chip_id'} // '';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	# Warehouse shapes belong to the warehouse parser below.
+	return undef if $low =~ /\b(?:on hand|in stock|on the shelf|running low|shelf life|restock)\b/;
+	# Money questions (spend, balances, bills) are the money tool's, unless
+	# the question also speaks in hours, records or a measure.
+	if ($low =~ /\b(?:spend|spent|spending|paid|pay|money|cash|balance|bills?|owe|owed)\b/
+		&& $low !~ /\b(?:hours?|minutes?|time|records?|steps|weight|quantity)\b/) {
+		return undef;
+	}
+	return undef if $low =~ /\b(?:appointments?|calendar)\b/;
+	my $trigger = $low =~ /\bhow\s+(?:many|much|long)\b/
+		|| $low =~ /\b(?:compare|versus|vs)\b/
+		|| $low =~ /\bhow\s+many\s+more\b|\bhow\s+much\s+more\b|\bhow\s+many\s+fewer\b|\bhow\s+much\s+less\b/
+		|| $low =~ /\b(?:running|streak|gap|budget|most often|usually|split|trend|rising|falling|events?|readings?|average|longest|shortest)\b/
+		|| $low =~ /\bshow (?:me|my)\b/
+		|| $low =~ /\bwhat did\b/
+		|| $low =~ /\bfirst to last\b/
+		|| $low =~ /\bwhat was my\b|\bwhat is my\b/
+		|| $low =~ /\bwhen did i (?:first|last)\b|\bwhen is my next\b/;
+	return undef unless $trigger;
+
+	my $per = _voice_funnel_fast_period($low);
+
+	# The app: worked names first (of programming, spend time on X), then the
+	# looser preposition captures; the first that resolves to one visible
+	# app with records wins, and none resolving declines the question.
+	my @candidates;
+	my @patterns = (
+		qr/how many (?:more |fewer )?(?:hours|minutes) of (.+?) did i/,
+		qr/how much (?:more |less )?time (?:did i spend|have i spent|have i been spending) (?:on |doing |with |working on )?(.+?)(?=\s+(?:this|last|next|today|yesterday|tomorrow)\b|\s*[?.!]*$)/,
+		qr/compare (?:my |the )?(.+?) (?:this|last|next|three|two|four|five|six|[0-9]+)\s+(?:week|day|month|year|hour|minute)s?\b/,
+		qr/(?:hours|minutes|time|records?|sessions?) (?:of|for|on|doing) (.+?)(?=\s+(?:this|last|next|today|yesterday|tomorrow|three|two|four|five|six|[0-9]+)\b|\s*[?.!]*$)/,
+		qr/(?:spent|spending|doing|used) (.+?)(?=\s+(?:this|last|next|today|yesterday|tomorrow|in|three|two|four|five|six|[0-9]+)\b|\s*[?.!]*$)/,
+		qr/\b(?:for|on|of|doing|using) (.+?)(?=\s+(?:this|last|next|today|yesterday|tomorrow|three|two|four|five|six|[0-9]+)\s+(?:week|day|month|year|hour|minute)s?\b|\s+(?:today|yesterday|tomorrow)\b|\s*[?.!]*$)/,
+		qr/my (.+?) (?:records|history|stats|numbers|trend|streak|session)\b/,
+		qr/my (.+?) (?:time|hours|minutes|steps|weight|quantity)\b/,
+		qr/my (?:longest|shortest|biggest|smallest|heaviest|lightest|average|last|first|next|recent) (.+?) (?:session|record|reading|one)\b/,
+		qr/how much (.+?) time\b/,
+		qr/did (.+?) (?:record|do|use|log|spend|have|total)\b/,
+		qr/what kinds? of (.+?) events?\b/,
+		qr/what readings does (.+?) hold\b/,
+		qr/does (.+?) hold\b/,
+		qr/is (?:my |the )?(.+?) (?:running|still)\b/,
+		qr/(?:record|do|use|log|spend|total) (.+?)(?=\s+(?:this|last|next|today|yesterday|tomorrow|three|two|four|five|six|[0-9]+)\b|\s*[?.!]*$)/,
+		qr/^(.+?) (?:records?|sessions?|history|stats|time|events?|readings?)\b/,
+	);
+	foreach my $pattern (@patterns) {
+		push @candidates, $1 if $low =~ $pattern;
+	}
+	my $app;
+	foreach my $candidate (@candidates) {
+		$app = _voice_funnel_fast_resolve_app($candidate, $device);
+		last if defined $app;
+	}
+	return undef unless defined $app;
+
+	my $args = { app => $app };
+
+	# The reading: spoken duration first, then a measure the app holds by
+	# name, then records, quantity and money totals.
+	my $display;
+	if ($low =~ /\bhow\s+(?:many|much)\s+(?:more\s+|fewer\s+)?(?:hours|minutes)\b/
+		|| $low =~ /\bhow long\b/ || $low =~ /\bhow much time\b/
+		|| $low =~ /\bhow (?:much|many)\b.*\btime\b/
+		|| $low =~ /\bmy\s+\S+(?:\s+\S+)?\s+time\b/
+		|| ($low =~ /\b(?:longest|shortest)\b/ && $low =~ /\bsessions?\b/)
+		|| $low =~ /\btime (?:did|have)\b/) {
+		$display = 'duration';
+	}
+	elsif (my $measure = _voice_funnel_inventory_measure($app, $low)) {
+		$display = $measure;
+	}
+	elsif ($low =~ /\b(?:records?|sessions?|workouts?)\b/ || $low =~ /\bhow many\b/) {
+		$display = 'occurences';
+	}
+	elsif ($low =~ /\bquantity\b|\bgrams?\b|\bkilos?\b|\bpounds?\b|\bml\b|\blitres?\b|\bliters?\b/) {
+		$display = 'quantity';
+	}
+	elsif ($low =~ /\btotal\b|\bamount\b|\bcost\b|\bspent\b|\bspend\b/) {
+		$display = 'total';
+	}
+	$args->{'display'} = $display if defined $display;
+
+	# The aggregation word, when one is spoken.
+	my $calc;
+	if ($low =~ /\baverage\b|\bmean\b|\bon average\b|\bper (?:record|session)\b/) {
+		$calc = 'average';
+	}
+	elsif ($low =~ /\b(?:highest|biggest|largest|heaviest|most)\b/) {
+		$calc = 'high';
+	}
+	elsif ($low =~ /\b(?:lowest|smallest|least|lightest)\b/) {
+		$calc = 'low';
+	}
+	elsif ($low =~ /\bin total\b|\baltogether\b|\ball together\b/) {
+		$calc = 'sum';
+	}
+
+	# The shape of the answer.
+	my $mode;
+	if ($low =~ /\bcompare\b|\bversus\b|\bvs\b/
+		|| $low =~ /\bhow\s+(?:many|much)\s+(?:more|less|fewer)\b/) {
+		$mode = 'compare';
+	}
+	elsif ($low =~ /\brunning\b|\bstill doing\b|\bcurrently\b/) {
+		$mode = 'running';
+	}
+	elsif ($low =~ /\bfirst to last\b/) {
+		$mode = 'span';
+	}
+	elsif ($low =~ /\bgap\b|\bhow far apart\b|\bapart are\b|\bbetween (?:my )?records\b/) {
+		$mode = 'gap';
+	}
+	elsif ($low =~ /\bstreak\b/) {
+		$mode = 'streak';
+	}
+	elsif ($low =~ /\bhow many (?:days|weeks|months) .*recorded\b|\bon how many (?:days|weeks|months)\b/) {
+		$mode = 'active';
+	}
+	elsif ($low =~ /\bwhich\b.*\bnothing recorded\b|\bnothing recorded\b.*\bwhich\b/) {
+		$mode = 'empty';
+	}
+	elsif ($low =~ /\bwhen did i first\b|\bfirst (?:record|session|entry|one)\b/) {
+		$mode = 'first';
+	}
+	elsif ($low =~ /\bwhen did i last\b|\bmost recent\b/) {
+		$mode = 'last';
+	}
+	elsif ($low =~ /\bwhen is my next\b|\bnext (?:record|session|entry|one)\b/) {
+		$mode = 'next';
+	}
+	elsif ($low =~ /\bwhat kinds of\b.*\bevents?\b|\bevent types?\b/) {
+		$mode = 'movements';
+	}
+	elsif ($low =~ /\bwhat readings\b|\bwhich measures?\b|\bwhat does\b.*\b(?:track|measure|hold)\b/) {
+		$mode = 'measures';
+	}
+	elsif ($low =~ /\bagainst (?:its|the) budget\b|\bbudget for\b/) {
+		$mode = 'budget';
+	}
+	elsif ($low =~ /\b(?:longest|shortest)\b/
+		|| (($calc || '') =~ /^(?:high|low)$/ && $low =~ /\b(?:ever|reading|session)\b/)) {
+		$mode = 'extreme';
+		$calc = 'high' if $low =~ /\blongest\b|\bhighest\b|\bbiggest\b|\bheaviest\b/;
+		$calc = 'low' if $low =~ /\bshortest\b|\blowest\b|\bsmallest\b|\blightest\b/;
+	}
+	elsif ($low =~ /\bmost often\b|\busually\b/) {
+		$mode = $low =~ /\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekday|day of the week)\b/ ? 'profile_weekday' : 'profile_hour';
+	}
+	elsif ($low =~ /\bsplit\b|\bshare\b|\bbreakdown\b/) {
+		$mode = 'share';
+	}
+	elsif ($low =~ /\btrend\b|\brising\b|\bfalling\b|\bgoing (?:up|down)\b|\bincreasing\b|\bdecreasing\b/) {
+		$mode = 'trend';
+	}
+	elsif ($low =~ /\bday by day\b|\bweek by week\b|\bmonth by month\b|\bshow me\b.*\bover the last\b/) {
+		$mode = 'series';
+	}
+	elsif ($low =~ /\bin all\b|\ball together\b|\boverall\b/) {
+		$mode = 'summary';
+	}
+	else {
+		$mode = 'statistic';
+	}
+	$args->{'mode'} = $mode;
+	$args->{'calc'} = $calc if defined $calc;
+	$args->{'calc'} = 'average' if $mode eq 'gap' && !defined $calc;
+
+	# The window: a last-N span is a total (or a per-period average when the
+	# question asks per-period), a series/trend counts its periods, and
+	# every other period phrase rides through as the structured words.
+	if ($per) {
+		if ($per->{'last_n'}) {
+			$args->{'length'} = $per->{'length'};
+			$args->{'count'} = $per->{'count'};
+			if ($mode eq 'statistic') {
+				$args->{'scope'} = ($low =~ /\bper\s+(?:week|day|month|year|hour|minute)\b.*\baverage\b|\baverage\b.*\bper\s+(?:week|day|month|year|hour|minute)\b|\bon average\b/)
+					? 'average' : 'total';
+			}
+		}
+		elsif ($per->{'all_time'}) {
+			$args->{'period'} = 'all time';
+		}
+		else {
+			$args->{'length'} = $per->{'length'} if $per->{'length'};
+			$args->{'scope'} = $per->{'scope'} if $per->{'scope'};
+			$args->{'period'} = $per->{'period'} if $mode eq 'statistic' && $per->{'period'};
+		}
+	}
+
+	# "day by day" (and its siblings) name the series length themselves,
+	# whatever the trailing period phrase says.
+	if (($mode eq 'series' || $mode eq 'trend') && $low =~ /\b(minute|hour|day|week|month|year) by (?:minute|hour|day|week|month|year)\b/) {
+		$args->{'length'} = $1;
+		delete $args->{'scope'};
+		delete $args->{'period'};
+	}
+
+	# One event type, when the question narrows to it.
+	if ($low =~ /\bonly (?:the )?(starts?|stops?|records?)\b/ || $low =~ /\b(starts|stops) only\b/) {
+		my $movement = $1;
+		$movement =~ s/s$//;
+		$args->{'movement'} = $movement;
+	}
+
+	return $args;
+}
+
+sub voice_funnel_inventory_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_inventory_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_inventory_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	return { handled => 1, kind => 'inventory', app => $params->{'app'}, mode => $params->{'mode'}, speech => $r->{'speech'} };
+}
+
+# Turn a warehouse-shaped question into guide_warehouse_answer arguments, or
+# undef when the shape, item, vendor or target does not settle.
+sub _voice_funnel_warehouse_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $device = $meta->{'chip_id'} // '';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	# A money question ("how much money do I have left") stays the money
+	# tool's unless it speaks shelf words of its own.
+	if ($low =~ /\b(?:money|cash|available|runway)\b/
+		&& $low !~ /\b(?:on hand|in stock|on the shelf|running low|restock|arrived|anchored|shelf life)\b/) {
+		return undef;
+	}
+	# Duration questions are the inventory panel's, however they end.
+	return undef if $low =~ /\bhow\s+(?:many|much)\b.*\b(?:hours|minutes|time)\b/ && $low !~ /\b(?:on hand|in stock|shelf|stock|arrived|purchases?)\b/;
+	# A live balance ("the balance of my koho account") is the money tool's;
+	# the warehouse accounts are only the anchored snapshots, so only an
+	# anchored balance question is the shelf's.
+	return undef if $low =~ /\bbalance\b/ && $low !~ /\banchored\b/;
+	my $trigger = $low =~ /\bon hand\b|\bin stock\b|\bon the shelf\b|\bshelf\b|\brunning low\b|\blow on\b|\bstock\b|\brestock\b/
+		|| $low =~ /\bwhat arrived\b|\barrivals?\b|\bcame in\b/
+		|| $low =~ /\bpurchases?\b|\bbought\b|\bspent at\b|\bbuying at\b|\bbuy at\b/
+		|| $low =~ /\baccount balances?\b|\banchored\b/
+		|| $low =~ /\bwhere\b.*\b(?:kept|stored)\b|\bwhich places\b|\bwhat places\b/
+		|| $low =~ /\bshelf life\b|\bexpired\b|\bpast (?:its|their) (?:shelf )?date\b|\bstill (?:good|fresh|in date)\b/
+		|| $low =~ /\bmovements?\b|\bwhat moved\b|\brecent movements\b|\bwhen did\b.*\bmove\b/
+		|| $low =~ /\bhistory\b|\bhow long will\b.*\blast\b|\bdays left\b/
+		|| $low =~ /\bshould i buy\b|\bhow much\b.*\bbuy\b|\bneed to buy\b|\bhow much\b.*\bleft\b/
+		|| $low =~ /\bhow\s+(?:much|many)\b.*\bin the\b/
+		|| $low =~ /\bwhat is running low\b|\bis anything\b.*\blow\b/;
+	return undef unless $trigger;
+
+	# The item, when the question names one: spoken shapes first, then the
+	# looser preposition captures; the first that resolves to a held item
+	# wins. Levels/accounts/places/low need no item.
+	my @candidates;
+	my @patterns = (
+		qr/how (?:much|many) (.+?) (?:is )?(?:on hand|in stock|left|do i have|have i got|should i buy)/,
+		qr/how long will (?:the |my )?(.+?) (?:last|take)/,
+		qr/(?:running low on|low on|out of) (.+?)(?:\s*[?.!]*$)/,
+		qr/history of (.+?)(?:\s*[?.!]*$)/,
+		qr/when did (.+?) (?:last|first)\b/,
+		qr/shelf life of (.+?)(?:\s*[?.!]*$)/,
+		qr/(?:is|does|has) (?:the |my )?(.+?) (?:still|expired|past|have)\b/,
+		qr/(?:should i buy|buy more|restock|need more) (?:of |some )?(?:more )?(.+?)(?:\s+to\b|\s*[?.!]*$)/,
+		qr/(?:for|of) (?:the |my )?(.+?)(?=\s+(?:in stock|on hand|left|last|first|today|this|to reach)\b|\s*[?.!]*$)/,
+		qr/how (?:much|many) (.+?)(?:\s+(?:is|in|at|on)\b|\s*[?.!]*$)/,
+		qr/^(.+?) (?:on hand|in stock|left|history)\b/,
+		qr/what is (.+?) history\b/,
+	);
+	foreach my $pattern (@patterns) {
+		push @candidates, $1 if $low =~ $pattern;
+	}
+	my $item;
+	foreach my $candidate (@candidates) {
+		$item = _voice_funnel_fast_resolve_item($candidate, $device);
+		last if defined $item;
+	}
+
+	# The mode, from the shape of the question.
+	my $mode;
+	if ($low =~ /\brunning low\b|\blow on\b|\brunning out\b|\balmost out\b|\bis anything\b.*\blow\b|\bwhat.*running low\b/) {
+		$mode = 'low';
+	}
+	elsif ($low =~ /\b(?:bought|spent|buying|buy|purchases?)\b.*\bat\b/ || $low =~ /\bpurchases?\b/) {
+		$mode = 'purchases';
+	}
+	elsif ($low =~ /\baccount balances?\b|\banchored\b/) {
+		$mode = 'accounts';
+	}
+	elsif ($low =~ /\bwhere\b.*\b(?:kept|stored)\b|\bwhich places\b|\bwhat places\b|\bplaces\b.*\bstock\b/) {
+		$mode = 'places';
+	}
+	elsif ($low =~ /\bshelf life\b|\bexpired\b|\bpast (?:its|their) (?:shelf )?date\b|\bstill (?:good|fresh|in date)\b/) {
+		$mode = 'expiry';
+	}
+	elsif ($low =~ /\bwhat arrived\b|\barrivals?\b|\bcame in\b/) {
+		$mode = 'arrivals';
+	}
+	elsif ($low =~ /\bmovements?\b|\bwhat moved\b|\brecent\b.*\bmove/) {
+		$mode = 'moves';
+	}
+	elsif ($low =~ /\bhistory\b|\bwhen did\b.*\b(?:move|arrive|stock)\b|\btook in\b|\bgiven out\b/) {
+		$mode = 'history';
+	}
+	elsif ($low =~ /\bshould i buy\b|\bhow much\b.*\bbuy\b|\bneed to buy\b|\brestock\b|\bto reach\b|\bget to\b/) {
+		$mode = 'restock';
+	}
+	elsif ($low =~ /\bhow long will\b.*\blast\b|\bdays left\b|\bhow many days\b.*\bleft\b/) {
+		$mode = 'days';
+	}
+	elsif (!defined $item) {
+		# An on-hand-shaped question whose item does not settle declines
+		# here rather than silently becoming a shelf listing.
+		return undef if $low =~ /\bhow\s+(?:much|many)\b.*\b(?:on hand|in stock|left)\b/;
+		$mode = 'levels';
+	}
+	else {
+		$mode = 'on_hand';
+	}
+
+	my $args = { mode => $mode };
+	$args->{'item'} = $item if defined $item;
+
+	# Modes that read one named item decline without one, so a guess is
+	# never spoken as the shelf's figure.
+	if ($mode =~ /^(?:on_hand|days|restock|history)$/ && !defined $item) {
+		return undef;
+	}
+	if ($mode eq 'expiry' && !defined $item && $low =~ /\b(?:the|my)\s+\S+\s+(?:still|expired|past)\b/) {
+		return undef;
+	}
+
+	# The place, when the shelf holds one by that spoken name.
+	if ($low !~ /\b(?:on the shelf|in stock|on hand)\b/ || defined $item) {
+		my $places = eval {
+			&subs::db_query("select distinct place from warehouse where place is not null and place != ''")->hashes;
+		} || [];
+		my @spoken_places = sort { length($b) <=> length($a) } map { $_->{'place'} } @{$places};
+		foreach my $place (@spoken_places) {
+			my $spoken = eval { &subs::format_name($place) } // $place;
+			if ($low =~ /\b\Q\L$spoken\E\b/) {
+				$args->{'place'} = $place;
+				last;
+			}
+		}
+		if (!$args->{'place'} && $mode eq 'on_hand' && $low =~ /\bin the ([a-z][a-z ]*?)(?:\s*[?.!]*$)/) {
+			my $place_words = $1;
+			$args->{'place'} = eval { &subs::unformat_name($place_words) } || $place_words;
+		}
+	}
+
+	# The vendor and period of a purchase, the restock target, the levels
+	# threshold and the movement count, each when spoken.
+	if ($mode eq 'purchases') {
+		my $vendor;
+		$vendor = $1 if $low =~ /\b(?:spent|bought|buying|buy|purchases?)(?:\s+\w+){0,4}?\s+at\s+(.+?)(?=\s+(?:this|last|today|yesterday|in)\b|\s*[?.!]*$)/;
+		$vendor = $1 if !defined $vendor && $low =~ /\bat\s+(.+?)(?=\s+(?:this month|last month|this week|last week|today|yesterday|this year|last year)\b|\s*[?.!]*$)/;
+		return undef unless defined $vendor;
+		$vendor =~ s/^(?:the|a|an)\s+//;
+		$vendor =~ s/^\s+|\s+$//g;
+		return undef unless length $vendor;
+		$args->{'vendor'} = $vendor;
+	}
+	if ($mode eq 'restock') {
+		my $target;
+		$target = $1 if $low =~ /\b(?:to reach|get(?:ting)? to|have at least|reach|up to)\s+([0-9]+(?:\.[0-9]+)?)/;
+		return undef unless defined $target;
+		$args->{'target'} = $target;
+	}
+	if ($mode eq 'levels') {
+		if ($low =~ /\b(?:below|under|less than|fewer than)\s+([0-9]+(?:\.[0-9]+)?)/) {
+			$args->{'under'} = $1;
+		}
+		elsif (!defined $item && @candidates) {
+			$args->{'search'} = $candidates[0];
+		}
+	}
+	if ($mode eq 'moves' && $low =~ /\b(?:last|recent)\s+([0-9]+)\b|\b([0-9]+)\s+movements?\b/) {
+		$args->{'count'} = $1 // $2;
+	}
+	my $per = _voice_funnel_fast_period($low);
+	if ($per && ($mode eq 'purchases' || $mode eq 'arrivals')) {
+		if ($per->{'period'}) {
+			$args->{'period'} = $per->{'period'};
+		}
+		elsif ($per->{'scope'} && $per->{'scope'} =~ /^([0-9]+)last$/) {
+			$args->{'period'} = $1 . ' ' . $per->{'length'} . 's ago';
+		}
+		elsif ($per->{'scope'} && $per->{'scope'} =~ /^(?:this|last|next)$/) {
+			$args->{'period'} = $per->{'scope'} . ' ' . $per->{'length'};
+		}
+	}
+
+	return $args;
+}
+
+sub voice_funnel_warehouse_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_warehouse_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_warehouse_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	return { handled => 1, kind => 'warehouse', mode => $params->{'mode'}, speech => $r->{'speech'} };
+}
+
 # ---- measures --------------------------------------------------------------
 # A measure is recorded on the person's own app: each measure appointment
 # carries an array in `measures`, and one element of that array is one reading
@@ -2084,6 +2635,15 @@ sub voice_funnel_fast($text, $meta = {}) {
 	# their own shapes. An ambiguous person or period stays undef here.
 	my $recall = &voice_recall_answer($text, $meta);
 	return $recall if $recall;
+	# The inventory panel and the warehouse shelf read the same appointments
+	# and stock rows recall declines: relative periods it has no words for
+	# ("three weeks ago"), anchored comparisons, and the shelf's own shapes
+	# (on hand, running low, purchases). Each declines whatever does not
+	# settle on one app or item, so the Guide keeps the turn.
+	my $inventory = &voice_funnel_inventory_answer($text, $meta);
+	return $inventory if $inventory;
+	my $warehouse = &voice_funnel_warehouse_answer($text, $meta);
+	return $warehouse if $warehouse;
 	# Wave 2's family resolvers: travel distance/nearest/named moment, media
 	# counts/next episode, and the daily shapes. Each returns undef when it is not
 	# sure, so the natural-language Guide keeps the turn.
