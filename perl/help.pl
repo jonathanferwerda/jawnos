@@ -4724,12 +4724,18 @@ sub start_intent_plan {
 # the person, so no appointment was proposed. The shape read here is one
 # lead-in ("I want to", "I'm going to", "I'll", "let's"), an activity the
 # appointment layer knows, and a moment ahead ("in a minute", "in 20 minutes",
-# "at 3pm", "after an hour"). It returns the same create start_intent_plan
-# returns, with the moment in `when` and the question the person answers in
-# `text`. A bare "I want to take a walk" has no moment yet: it asks "Now, or
-# in a minute?" and holds the two answers as the conversation's pending choice,
-# so the next line stages the walk instead of starting a new topic.
-my $DELAYED_SPAN = qr/(?:\d+(?:\.\d+)?|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty)(?:\s+and\s+a\s+half)?\s+(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?)/;
+# "in half an hour", "at 3pm", "after an hour", "after dinner"). It returns the
+# same create start_intent_plan returns, with the moment in `when` and the
+# question the person answers in `text`. A bare "I want to take a walk" has no
+# moment yet: it asks "Now, or in a minute?" and holds the two answers as the
+# conversation's pending choice, so the next line stages the walk instead of
+# starting a new topic. A clock time already behind the person means tomorrow;
+# the resolver rolls it, so "at 3pm" said at 5pm is tomorrow at 3pm.
+# A length the person says loosely counts too: "in half an hour" is 30 minutes,
+# "in an hour and a half" 90, "in a couple of hours" two hours and "in a few
+# minutes" the small five-minute default. The resolver turns each into the same
+# compact words it already reads, so this pattern only has to recognise them.
+my $DELAYED_SPAN = qr/(?:(?:half\s+an?|an?\s+half|a\s+half)\s+hour|an?\s+hour\s+and\s+a\s+half|\d+(?:\.\d+)?\s+hours?\s+and\s+a\s+half|(?:a\s+)?couple\s+(?:of\s+)?hours?|(?:a\s+)?few\s+(?:minutes?|hours?)|(?:\d+(?:\.\d+)?|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty)(?:\s+and\s+a\s+half)?\s+(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?))/;
 
 # Action nouns that name an app action or a device, never an appointment to
 # delay; "start music" and "start a timer" keep their own verbs.
@@ -4840,6 +4846,13 @@ sub delayed_intent_plan {
 		elsif ($marker ne 'at' && _delayed_span($tail)) {
 			$activity = $act;
 			$when = "in $tail";
+			$moment = $when;
+		}
+		elsif ($marker eq 'after' && $tail =~ /^(breakfast|lunch|brunch|dinner|supper)$/) {
+			# a meal is a moment the house knows: today's meal, or tomorrow's
+			# once today's has passed
+			$activity = $act;
+			$when = "after $tail";
 			$moment = $when;
 		}
 	}

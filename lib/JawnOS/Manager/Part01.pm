@@ -232,8 +232,18 @@ sub time_machine_read {
 		# a length written in words or a compact unit ("five days ago", "5m ago",
 		# "in two hours", "6 months"): a bare length points into the past, "in"
 		# into the future and "ago" into the past, the same reading the time
-		# machine's Guide makes
-		my $words = &subs::number_words_to_digits($spec);
+		# machine's Guide makes. A length said loosely is rewritten to the same
+		# counted words first: "half an hour" is thirty minutes, "an hour and a
+		# half" ninety, "a couple of hours" two, "a few minutes" the small
+		# five-minute default and "a few hours" three.
+		my $span = $spec;
+		$span =~ s/\b(?:half\s+an?|an?\s+half|a\s+half)\s+hour\b/30 minutes/gi;
+		$span =~ s/\ban?\s+hour\s+and\s+a\s+half\b/90 minutes/gi;
+		$span =~ s/\b(\d+(?:\.\d+)?)\s+hours?\s+and\s+a\s+half\b/${1}.5 hours/gi;
+		$span =~ s/\b(?:a\s+)?couple\s+(?:of\s+)?hours?\b/2 hours/gi;
+		$span =~ s/\b(?:a\s+)?few\s+minutes?\b/5 minutes/gi;
+		$span =~ s/\b(?:a\s+)?few\s+hours?\b/3 hours/gi;
+		my $words = &subs::number_words_to_digits($span);
 		if ($words =~ /^\s*(in\s+)?(\d+(?:\.\d+)?)\s*(milliseconds?|seconds?|minutes?|hours?|days?|weeks?|months?|years?|mins?|secs?|hrs?|mos?|wks?|yrs?|ms|s|m|h|d|w|M|y)(?:\s+ago)?\s*$/i) {
 			my ($ahead, $count, $unit) = ($1, $2, $3);
 			my %unit_key = (s => 's', m => 'm', h => 'h', d => 'd', w => 'w', y => 'y', ms => 'ms', M => 'M');
@@ -267,8 +277,17 @@ sub time_machine_read {
 	}
 	if (!defined $ms) {
 		# a time of day that is a habit ("breakfast", "next coffee time"): the hour
-		# the person usually does it, from their own records, else a plain hour
-		$ms = &subs::usual_ritual_time($spec, $timestamp);
+		# the person usually does it, from their own records, else a plain hour.
+		# "after dinner" means the next one - today's meal, or tomorrow's once it
+		# has passed - and both are read on the house clock, not the worker's.
+		# With no meal recorded the app's own fallback hours stand: breakfast 8am,
+		# lunch noon, dinner 6pm in the house zone.
+		my $habit = $spec;
+		$habit = "next $1" if $spec =~ /^\s*after\s+(\S.*)$/i;
+		my $zone = eval { &subs::clock_zone_house() } || '';
+		my $restore = length $zone ? eval { &subs::clock_zone_adopt($zone) } : undef;
+		$ms = &subs::usual_ritual_time($habit, $timestamp);
+		$restore->() if ref $restore eq 'CODE';
 	}
 	if (!defined $ms) {
 		# "<person>'s [Nth] birthday": a saved birthday first, then the guide, with
@@ -355,6 +374,43 @@ sub guide_when_ms {
 	my $now = &subs::rightNow();
 	return $now unless defined $when && $when =~ /\S/;
 	return $when + 0 if $when =~ /^\s*\d{12,}\s*$/;
+	# A bare clock time ("3pm", "15:30", "noon") is a moment on the person's
+	# clock today, not on the worker's, and one already behind them today means
+	# tomorrow's. The minute of grace keeps a turn that lands a few seconds past
+	# the named minute on the same day. Only a clock time rolls: a span ("in 5
+	# minutes") is a length from now, never a time of day. A day word ("tomorrow
+	# at 3pm") pins the day it names, so only its clock is read in the house
+	# zone. The fields are built here rather than read by Date::Parse, which
+	# anchors a time-only phrase to the worker's own "today", not the house's.
+	my $clock = qr/\d{1,2}(?::\d{2})?\s*(?:am|pm)|\d{1,2}:\d{2}|noon|midnight/i;
+	if ($when =~ /^\s*(?:(today|tonight|tomorrow|tom)\s+)?(?:at\s+)?(?:$clock)\s*$/i) {
+		my $dayword = $1;
+		my $spec = lc $when;
+		$spec =~ s/^\s*(?:today|tonight|tomorrow|tom)\s+//;
+		$spec =~ s/^\s*at\s+//;
+		my ($hour, $min);
+		if ($spec =~ /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/) {
+			($hour, $min) = ($1 + 0, ($2 // 0) + 0);
+			$hour += 12 if lc($3) eq 'pm' && $hour < 12;
+			$hour = 0 if lc($3) eq 'am' && $hour == 12;
+		}
+		elsif ($spec =~ /^(\d{1,2}):(\d{2})$/) { ($hour, $min) = ($1 + 0, $2 + 0); }
+		elsif ($spec eq 'noon') { ($hour, $min) = (12, 0); }
+		elsif ($spec eq 'midnight') { ($hour, $min) = (0, 0); }
+		if (defined $hour) {
+			my $zone = eval { &subs::clock_zone_house() } || '';
+			my $restore = length $zone ? eval { &subs::clock_zone_adopt($zone) } : undef;
+			my @n = localtime($now / 1000);
+			my $ahead = (defined $dayword && $dayword =~ /^(?:tomorrow|tom)$/i) ? 1 : 0;
+			my $epoch = eval { POSIX::mktime(0, $min, $hour, $n[3] + $ahead, $n[4], $n[5]) };
+			# a bare clock already past by more than a minute is tomorrow's
+			if (!defined $dayword && defined $epoch && $epoch * 1000 < $now - 60_000) {
+				$epoch = eval { POSIX::mktime(0, $min, $hour, $n[3] + 1, $n[4], $n[5]) };
+			}
+			$restore->() if ref $restore eq 'CODE';
+			return $epoch * 1000 if defined $epoch;
+		}
+	}
 	# A month-day pair the person typed ("2-27", "2/27") is a date, not a
 	# subtraction and not a length. Read it on the current house year, keeping
 	# the time of day; the update path anchors a bare year to the appointment it

@@ -15,6 +15,11 @@
 #           walk staged for the moment (delayed_intent_plan), a bare "I want to
 #           take a walk" asks Now, or in a minute? and holds the answers, and
 #           delayed_intent_answer completes the held start from "now" or a span.
+#           A clock time is read on the house clock: one already behind today
+#           rolls to tomorrow, one still ahead keeps today, and a span is never
+#           rolled. The looser spans ("in half an hour", "in an hour and a
+#           half", "in a couple of hours", "in a few minutes") and a meal
+#           ("after dinner") resolve to the moments they name.
 #           guide_when_ms reads the plan's words as the moment the stage route
 #           writes.
 
@@ -29,6 +34,7 @@ use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use File::Slurp qw(read_file);
 use Mojo::JSON qw(encode_json decode_json);
+use Time::Local qw(timegm);
 use JawnOSTest;
 
 my $root = JawnOSTest::root();
@@ -43,7 +49,7 @@ subs::preload($_) for qw(
 	unformat_name format_name setting_grabber setting_setter
 	agent_tool_active_bindings rightNow controller_builder
 	resolve_when date_leftover number_words_to_digits time_abbrev_translator
-	ago_calc usual_ritual_time clock_zone_house clock_zone_text clock_zone_adopt
+	ago_calc usual_ritual_time usual_times_for clock_zone_house clock_zone_text clock_zone_adopt
 );
 
 # A small, fixed appointment layer for the intent: "sausages" and "email test"
@@ -250,6 +256,8 @@ is_deeply(
 	}, 'a bare "in a minute" stages the held walk then');
 	my $five = help::delayed_intent_answer('in 5 minutes', $held);
 	is($five->{'when'}, 'in 5 minutes', 'any span completes the held start');
+	my $half = help::delayed_intent_answer('in half an hour', $held);
+	is($half->{'when'}, 'in half an hour', 'a looser span answers the held start too');
 	is(help::delayed_intent_answer('yes', $held), undef,
 		'a bare yes is the confirmation path, not the moment answer');
 	is(help::delayed_intent_answer('what is the weather', $held), undef,
@@ -264,7 +272,90 @@ is_deeply(
 	}
 }
 
-# ------------------------------------------------- the capabilities word plan
+# ------------------------------- the clock and the wider spans on house time
+# The house clock is the zone the person reads, not the box's: a bare "at 3pm"
+# still ahead today keeps its day, one already behind rolls to tomorrow, and a
+# span ("in 5 minutes") is a length from now that never rolls. The looser spans
+# and the meals resolve as the same words read anywhere else in the house.
+{
+	local *subs::appointment_names = sub { { walk => 1 } };
+	local *subs::unformat_name = sub {
+		my $s = lc($_[0] // '');
+		$s =~ s/[^a-z0-9]+/_/g;
+		$s =~ s/^_+|_+$//g;
+		return $s;
+	};
+	local *subs::guide_name_normalize = sub {
+		my $s = lc($_[0] // '');
+		$s =~ s/[^\p{L}\p{N}]+//g;
+		return $s;
+	};
+	local *subs::guide_aka_read = sub { {} };
+	local *subs::guide_aliases_read = sub { {} };
+	local *subs::clock_zone_house = sub { 'America/New_York' };
+	# no meal recorded, so the house's documented fallback hours stand
+	local *subs::usual_times_for = sub { return () };
+	my $house = sub {
+		return subs::clock_zone_text($_[0], 'America/New_York', '%Y-%m-%d %H:%M');
+	};
+	my $resolved = sub {
+		my $plan = help::delayed_intent_plan($_[0]);
+		return undef unless ref $plan eq 'HASH' && defined $plan->{'when'};
+		return $house->(Manager::guide_when_ms($plan->{'when'}));
+	};
+
+	# 21:00 UTC is 16:00 in the house zone.
+	{
+		local *subs::rightNow = sub { timegm(0, 0, 21, 13, 11, 2026) * 1000 };
+		is($resolved->('I want to take a walk at 3pm'), '2026-12-14 15:00',
+			'an "at" clock already behind the house rolls to tomorrow');
+		is($resolved->('I want to take a walk at 9pm'), '2026-12-13 21:00',
+			'an "at" clock still ahead today keeps today');
+		is($resolved->('I want to take a walk at noon'), '2026-12-14 12:00',
+			'a named hour already behind rolls like any clock');
+		is($resolved->('I want to take a walk in half an hour'), '2026-12-13 16:30',
+			'"in half an hour" is thirty minutes ahead');
+		is($resolved->('I want to take a walk in an hour and a half'), '2026-12-13 17:30',
+			'"in an hour and a half" is ninety minutes ahead');
+		is($resolved->('I want to take a walk in a couple of hours'), '2026-12-13 18:00',
+			'"in a couple of hours" is two hours ahead');
+		is($resolved->('I want to take a walk in a few minutes'), '2026-12-13 16:05',
+			'"in a few minutes" is the small five-minute default');
+		is($resolved->('I want to take a walk in 5 minutes'), '2026-12-13 16:05',
+			'a span is a length from now and is never rolled');
+		is($resolved->('I want to take a walk after dinner'), '2026-12-13 18:00',
+			'"after dinner" is the house meal today when it is still ahead');
+		is($resolved->('I want to take a walk after lunch'), '2026-12-14 12:00',
+			'"after lunch" rolls to tomorrow once today lunch has passed');
+	}
+
+	# The minute of grace: a clock a few seconds behind is still today's.
+	{
+		local *subs::rightNow = sub { timegm(30, 0, 20, 13, 11, 2026) * 1000 };
+		is($resolved->('I want to take a walk at 3pm'), '2026-12-13 15:00',
+			'a clock within the grace stays on its day');
+	}
+
+	# Once the meal has passed, "after dinner" is tomorrow's.
+	{
+		local *subs::rightNow = sub { timegm(0, 0, 1, 14, 11, 2026) * 1000 };
+		is($resolved->('I want to take a walk after dinner'), '2026-12-14 18:00',
+			'"after dinner" rolls to tomorrow once today dinner has passed');
+	}
+
+	# A moment said with a day word pins that day.
+	{
+		local *subs::rightNow = sub { timegm(0, 0, 21, 13, 11, 2026) * 1000 };
+		my $plan = help::delayed_intent_plan('I want to take a walk tomorrow at 3pm');
+		is($plan->{'when'}, 'tomorrow at 3pm', 'the day word stays in the staged moment');
+		is($house->(Manager::guide_when_ms($plan->{'when'})), '2026-12-14 15:00',
+			'and it is read on the house clock, not the box\'s');
+		is(help::delayed_intent_plan('tell me about dinner'), undef,
+			'a sentence about dinner is not a delayed start');
+	}
+}
+
+
 {
 	my $plan = help::capabilities_query_plan('start sausages cooking');
 	is_deeply($plan->{'terms'}, [ 'sausages', 'cooking' ],
