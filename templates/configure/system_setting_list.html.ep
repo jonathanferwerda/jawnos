@@ -229,21 +229,10 @@
 			<% } else { %>
 				<p class="cfg-note"><%= &subs::ui('No audit has run yet.') %></p>
 			<% } %>
-			<%# Both answer caches, side by side. The Guide's figures are the banked
-			   report's own window (a turn that checked the cache counts as a hit or
-			   a miss); Pen keeps its own running counter, read live here so it never
-			   waits for an audit run. %>
-			<% my $gac = (ref $ga->{'volume'} eq 'HASH' && ref $ga->{'volume'}{'cache_hit'} eq 'HASH') ? $ga->{'volume'}{'cache_hit'} : {}; %>
-			<% my $pac = $pen_answer_cache || {}; %>
-			<% my $pac_label = length($pac->{'device'} // '') ? ($machine_name{$pac->{'device'}} || $pac->{'device'}) : ''; %>
-			<p class="cfg-note">
-			<b><%= &subs::ui('Answer cache') %></b> &middot;
-			<%= &subs::ui('Guide') %> <% if ($ga->{'at'} && exists $gac->{'known'}) { %><%= $gac->{'hits'} || 0 %>/<%= $gac->{'known'} || 0 %> (<%= $gac->{'rate'} || 0 %>%)<% } else { %>&mdash;<% } %> &middot;
-			<%= &subs::ui('Pen answers') %> <%= $pac->{'hits'} || 0 %>/<%= $pac->{'known'} || 0 %> (<%= $pac->{'rate'} || 0 %>%)
-			<% if (length $pac_label) { %> &middot; <%= $pac_label %><% } %>
-			<% if ($pac->{'updated'}) { %> &middot; <%= &subs::ui('last checked') %> <span class="time" timestamp="<%= $pac->{'updated'} %>"></span><% } %>
-			<button type="button" class="button pen_cache_reset" hint="<%= &subs::ui('Clears this machine\'s Pen answer-cache count only. The Guide\'s turn ledger and the other machines\' counts are kept.') %>"><%= &subs::lang('reset') %></button>
-			</p>
+			<%# Both answer caches, in their own partial: the local headline and the
+			   per-machine Pen breakdown. The whole card stays one include so a test
+			   can render it without the rest of the Sys panel. %>
+			<%= include 'configure/answer_cache', guide_audit => $ga, pen_answer_cache => ($pen_answer_cache || {}), machine_name => \%machine_name %>
 		</div>
 	</details>
 

@@ -1,0 +1,49 @@
+<%# Both answer caches, side by side. The Guide's figures are the banked
+   report's own window (a turn that checked the cache counts as a hit or
+   a miss); Pen keeps its own running counter, read live here so it never
+   waits for an audit run. Pen's counter is a map by machine: the headline is
+   this machine's share, and the line beneath names each machine that has
+   counted, this one first, once a peer has counted too. %>
+<% my $ga = $guide_audit || {}; %>
+<% my $gac = (ref $ga->{'volume'} eq 'HASH' && ref $ga->{'volume'}{'cache_hit'} eq 'HASH') ? $ga->{'volume'}{'cache_hit'} : {}; %>
+<% my $pac = $pen_answer_cache || {}; %>
+<% my $mn = ref $machine_name eq 'HASH' ? $machine_name : {}; %>
+<% my $display_name = sub { my $d = shift; return '' unless defined $d && length $d; return $mn->{$d} || $d; }; %>
+<% my $local_device = (defined $pac->{'device'} && !ref $pac->{'device'}) ? "$pac->{'device'}" : ''; %>
+<% my $pac_label = length $local_device ? $display_name->($local_device) : ''; %>
+<p class="cfg-note pen_answer_cache_line">
+<b><%= &subs::ui('Answer cache') %></b> &middot;
+<%= &subs::ui('Guide') %> <% if ($ga->{'at'} && exists $gac->{'known'}) { %><%= $gac->{'hits'} || 0 %>/<%= $gac->{'known'} || 0 %> (<%= $gac->{'rate'} || 0 %>%)<% } else { %>&mdash;<% } %> &middot;
+<%= &subs::ui('Pen answers') %> <%= $pac->{'hits'} || 0 %>/<%= $pac->{'known'} || 0 %> (<%= $pac->{'rate'} || 0 %>%)
+<% if (length $pac_label) { %> &middot; <%= $pac_label %><% } %>
+<% if ($pac->{'updated'}) { %> &middot; <%= &subs::ui('last checked') %> <span class="time" timestamp="<%= $pac->{'updated'} %>"></span><% } %>
+<button type="button" class="button pen_cache_reset" hint="<%= &subs::ui('Clears this machine\'s Pen answer-cache count only. The Guide\'s turn ledger and the other machines\' counts are kept.') %>"><%= &subs::lang('reset') %></button>
+</p>
+<%# The per-machine breakdown: only machines that have actually counted (a
+   reset removes a machine's row, so a zero never crowds the line), the local
+   machine first, then by name. One machine's count is already the headline, so
+   the line appears only when a peer has counted too. The rate rounds like
+   pen_answer_cache_stats(), so the card and the CLI never differ by a point. %>
+<% my @machines; %>
+<% if (ref $pac->{'devices'} eq 'HASH') { %>
+	<% foreach my $device (sort keys %{ $pac->{'devices'} }) { %>
+		<% my $entry = $pac->{'devices'}{$device}; %>
+		<% next unless ref $entry eq 'HASH' && length $device; %>
+		<% my $hits = $entry->{'hits'} || 0; %>
+		<% my $misses = $entry->{'misses'} || 0; %>
+		<% my $known = $hits + $misses; %>
+		<% next unless $known > 0; %>
+		<% push @machines, {
+			device => "$device",
+			label  => $display_name->($device),
+			hits   => $hits,
+			known  => $known,
+			rate   => int(($hits * 100) / $known + 0.5),
+		}; %>
+	<% } %>
+<% } %>
+<% @machines = sort { ($b->{'device'} eq $local_device) <=> ($a->{'device'} eq $local_device) || $a->{'device'} cmp $b->{'device'} } @machines; %>
+<% my $peer_counted = grep { $_->{'device'} ne $local_device } @machines; %>
+<% if ($peer_counted) { %>
+<p class="cfg-note pen_cache_by_machine"><%= &subs::ui('by machine:') %> <%= join(', ', map { $_->{'label'} . ' ' . $_->{'hits'} . '/' . $_->{'known'} . ' (' . $_->{'rate'} . '%)' } @machines) %></p>
+<% } %>

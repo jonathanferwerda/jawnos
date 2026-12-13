@@ -75,7 +75,9 @@ carries Pen's own answer-cache counter beside it (Pen has no turn ledger, so
 that counter is not windowed). That counter is a map by machine, keyed by the
 signatorial, so one machine's hits never inflate another's; the audit prints
 this machine's share and lists each machine when more than one has counted,
-and Configure -> System's Reset button clears only the local entry.
+and Configure -> System's answer-cache card shows the same per-machine line
+beneath its headline, so the breakdown needs no terminal; Reset clears only the
+local entry.
 
 ## Completion audit
 

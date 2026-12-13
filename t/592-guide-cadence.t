@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/GuideAudit.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_configure4.pm lib/JawnOS/Routes/manager_configure4.pm templates/configure/system_setting_list.html.ep perl/jobs.pl perl/help/topics_configure.pl public/js/manager/configure.js public/js/manager/configure/14_guide_audit.js
+# tests-for: lib/JawnOS/Domain/GuideAudit.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_configure4.pm lib/JawnOS/Routes/manager_configure4.pm templates/configure/system_setting_list.html.ep templates/configure/answer_cache.html.ep perl/jobs.pl perl/help/topics_configure.pl public/js/manager/configure.js public/js/manager/configure/14_guide_audit.js
 # covers:    The Guide audit's schedule, mirroring the locator audit: enabled and
 #           cadence defaults, the interval and report window, next/due from a
 #           banked report, the read/write round-trip of the report setting, the
@@ -17,6 +17,7 @@ use File::Path qw(make_path);
 use File::Slurp qw(read_file write_file);
 use File::Temp qw(tempdir);
 use JSON::PP ();
+use Mojo::Template;
 use JawnOSTest;
 
 my $root = root();
@@ -267,6 +268,95 @@ package main;
 	is($json->{'completion_summary'}{'cap'}, 1, 'and its summary');
 }
 
+# ---- the answer-cache card: the local headline and the per-machine line ----
+# The card is its own partial so these render the real template, not a copy of
+# it. subs::ui/lang would need the language layer, so a pass-through stub keeps
+# the assertions on the markup the card builds.
+my $cache_tpl = "$root/templates/configure/answer_cache.html.ep";
+ok(-f $cache_tpl, 'the answer-cache partial is present');
+
+sub render_answer_cache {
+	my (%args) = @_;
+	no warnings 'redefine', 'once';
+	local *subs::ui   = sub { defined $_[0] ? $_[0] : '' };
+	local *subs::lang = sub { defined $_[0] ? $_[0] : '' };
+	my $out = Mojo::Template->new(auto_escape => 1, vars => 1, name => 'answer_cache')
+		->render_file($cache_tpl, { %args });
+	die "answer_cache did not render: $out\n" if ref $out;
+	return $out;
+}
+
+{
+	my $html = render_answer_cache(
+		guide_audit => { at => 1_000, volume => { cache_hit => { hits => 3, known => 4, rate => 75 } } },
+		pen_answer_cache => {
+			device => 'machine-a', hits => 7, misses => 3, known => 10, rate => 70,
+			updated => 1_000,
+			devices => {
+				'machine-a' => { hits => 7, misses => 3, updated => 1_000 },
+				'machine-b' => { hits => 2, misses => 1, updated => 1_100 },
+			},
+		},
+		machine_name => { 'machine-a' => 'dev' },
+	);
+	like($html, qr/by machine:\s*dev 7\/10 \(70%\), machine-b 2\/3 \(67%\)/,
+		'two machines: the card names each one with its own rate');
+	like($html, qr/Pen answers\s+7\/10 \(70%\)/,
+		'and still renders the local Pen headline');
+	like($html, qr/Guide\s+3\/4 \(75%\)/, 'beside the Guide cache line');
+	like($html, qr/class="button pen_cache_reset"/, 'with the Reset button');
+}
+
+{
+	my $html = render_answer_cache(
+		guide_audit => {},
+		pen_answer_cache => {
+			device => 'machine-a', hits => 7, misses => 3, known => 10, rate => 70,
+			devices => { 'machine-a' => { hits => 7, misses => 3 } },
+		},
+		machine_name => { 'machine-a' => 'dev' },
+	);
+	unlike($html, qr/pen_cache_by_machine/, 'one machine: the breakdown is hidden');
+	like($html, qr/Pen answers\s+7\/10 \(70%\)/, 'while the local headline still renders');
+	unlike($html, qr/by machine:/, 'and no by-machine label is drawn');
+}
+
+{
+	# The local machine comes first even when its name sorts after a peer's.
+	my $html = render_answer_cache(
+		guide_audit => {},
+		pen_answer_cache => {
+			device => 'machine-z', hits => 7, misses => 3, known => 10, rate => 70,
+			devices => {
+				'machine-a' => { hits => 2, misses => 1 },
+				'machine-z' => { hits => 7, misses => 3 },
+			},
+		},
+		machine_name => { 'machine-z' => 'dev' },
+	);
+	like($html, qr/by machine:\s*dev 7\/10 \(70%\), machine-a 2\/3 \(67%\)/,
+		'the local machine leads the breakdown whatever its name sorts as');
+}
+
+{
+	# A machine that has not counted is not named, and a peer with the only
+	# count still gets its line: the headline says this machine's zero.
+	my $html = render_answer_cache(
+		guide_audit => {},
+		pen_answer_cache => {
+			device => 'machine-a', hits => 0, misses => 0, known => 0, rate => 0,
+			devices => {
+				'machine-a' => { hits => 0, misses => 0 },
+				'machine-b' => { hits => 1, misses => 1 },
+			},
+		},
+		machine_name => {},
+	);
+	like($html, qr/by machine:\s*machine-b 1\/2 \(50%\)/,
+		'a peer with the only count keeps its line');
+	unlike($html, qr/by machine:[^<]*machine-a/, 'a machine with no lookups is not named');
+}
+
 # ---- the wiring: route, template, jobs, help and JS ------------------------
 my $routes = read_file("$root/lib/JawnOS/Routes/manager_configure4.pm");
 like($routes, qr#\[19401, 'post', '/manager/configure/guide_audit/run', 'action_19401'\]#,
@@ -278,12 +368,17 @@ like($tpl, qr/class="guide_audit_enabled"/, 'with the butler switch');
 like($tpl, qr/class="guide_audit_cadence"/, 'the cadence');
 like($tpl, qr/class="button guide_audit_run"/, 'and the run-now button');
 like($tpl, qr/semantic_pressure/, 'showing the semantic-pressure line');
-like($tpl, qr/Answer cache/, 'the card names the answer cache');
-like($tpl, qr/Pen answers/, 'and the Pen answer line beside the Guide\'s');
-like($tpl, qr/pen_answer_cache/, 'reading the Pen counter the controller passes in');
+my $cache_card = read_file($cache_tpl);
+like($tpl, qr/include 'configure\/answer_cache'/, 'the Sys panel includes the answer-cache card');
+like($cache_card, qr/Answer cache/, 'the card names the answer cache');
+like($cache_card, qr/Pen answers/, 'and the Pen answer line beside the Guide\'s');
+like($cache_card, qr/pen_answer_cache/, 'reading the Pen counter the controller passes in');
+like($cache_card, qr/by machine:/, 'and the per-machine breakdown line');
 like(read_file("$root/lib/JawnOS/Controller/manager_configure4.pm"),
 	qr/pen_answer_cache => &subs::pen_answer_cache_stats\(\)/,
 	'the Sys panel load reads the live Pen counter');
+like($routes, qr#/manager/configure/pen_cache/reset#,
+	'the Reset button has its own route');
 like($tpl, qr/Completion audit/, 'the Sys panel names the completion audit');
 like($tpl, qr/completion/, 'and shows the completion report');
 like($tpl, qr/repeat_failed/, 'with the repeated-failure summary');
@@ -312,6 +407,8 @@ my $js = read_file("$root/public/js/manager/configure/14_guide_audit.js");
 like($js, qr#/manager/configure/guide_audit/run#, 'the script posts the run route');
 like($js, qr/guide_audit_cadence/, 'the cadence handler writes the setting');
 like($js, qr/guide_audit_enabled/, 'and the butler switch writes its setting');
+like($js, qr/\.pen_cache_reset[\s\S]*?\/manager\/configure\/pen_cache\/reset[\s\S]*?#system_setting_lister/,
+	'the Reset handler posts the reset and reloads the Sys panel so every machine re-reads');
 like(read_file("$root/public/js/manager/configure.js"), qr/14_guide_audit\.js/,
 	'the split manifest names the new part');
 
