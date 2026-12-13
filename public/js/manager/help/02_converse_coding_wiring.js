@@ -417,6 +417,51 @@ function helpTranscriptWindow(n) {
 	return out;
 }
 
+function helpLastUserLine() {
+	var chat = jawnos_help_chat || [];
+	for (var i = chat.length - 1; i >= 0; i--) {
+		var m = chat[i] || {};
+		if ((m.role || '') === 'user') { return String(m.content || ''); }
+	}
+	return '';
+}
+
+// A request can outlive the browser's patience: the house may still be running
+// the action when this window stops waiting. Ask the turn ledger what happened
+// before calling it a failure, so a command that ran is not reported lost.
+function helpAgentFollowup(data, tries) {
+	tries = tries || 0;
+	if (tries >= 4) {
+		helpChatAdd('step', 'I lost the guide’s answer. If that was a command, it may still have run — ask me to check.');
+		return;
+	}
+	setTimeout(function () {
+		$.ajax({
+			url: '/manager/help/act',
+			type: 'POST',
+			dataType: 'json',
+			data: {
+				followup: 1,
+				since: data.since,
+				question: data.question || '',
+				conversation: data.conversation || '',
+				topic: data.topic || '',
+				context: data.context || '{}'
+			},
+			success: function (r) {
+				var a = (r && r.action) || {};
+				if (a.action === 'say' && a.text) {
+					jawnos_help_chat.push({ role: 'assistant', content: a.text });
+					helpGuideAnswer(a.text, r && r.turn);
+					return;
+				}
+				helpAgentFollowup(data, tries + 1);
+			},
+			error: function () { helpAgentFollowup(data, tries + 1); }
+		});
+	}, tries === 0 ? 1500 : 2500);
+}
+
 function helpAgentStep(n, run) {
 	// The speaker measured by the dictation that fed this turn, carried for the
 	// whole run and dropped once the first step has read it.
@@ -442,6 +487,8 @@ function helpAgentStep(n, run) {
 		topic: jawnos_help_topic_current || '',
 		conversation: helpConversationId(),
 		model: helpWindowFor().find('#help_model').val(),
+		question: helpLastUserLine(),
+		since: String(Date.now()),
 		// The front window's own media unlock, so the server can apply the
 		// same padlock to a health turn. Empty when the page is locked.
 		unlock: (helpContextNow() || {}).unlock || ''
@@ -544,7 +591,7 @@ function helpAgentStep(n, run) {
 				helpAgentStep(n + 1, { sig: sig, seen: seen, obs: obs, result: result, turn: r && r.turn, lastOk: nextOk, speaker: speaker });
 			}, r && r.turn, null);
 		},
-		error: function () { helpChatAdd('step', 'The guide could not be reached.'); }
+		error: function () { helpAgentFollowup(data, 0); }
 	});
 }
 

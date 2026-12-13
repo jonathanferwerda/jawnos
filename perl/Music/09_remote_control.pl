@@ -454,6 +454,25 @@ sub music_remote_send($c, $uuid, $path, $params = {}) {
 	});
 }
 
+# A read over the same signed rail. The peer's state routes are GETs, and their
+# answer is the only proof a command sent a moment ago actually reached that
+# machine's player. It never carries `remoted`: a read has no write to hand on.
+sub music_remote_get($c, $uuid, $path, $params = {}) {
+	return { ok => 0, error => 'that machine is not reachable' }
+		unless &music_remote_row($uuid);
+	my %form = ref $params eq 'HASH' ? %{$params} : ();
+	my $mine = eval { &subs::signatorial_designer() } || '';
+	$form{'source_signatorial'} = $mine
+		if length $mine && !defined $form{'source_signatorial'};
+	return &music_remote_relay($c, {
+		override => 'manual',
+		url => $path,
+		type => 'get',
+		remote_uuid => $uuid,
+		params => \%form,
+	});
+}
+
 Manager::app->routes->get('/music/remote_machines' => sub ($c) {
 	$c->render(json => &music_remote_picker());
 });
@@ -534,6 +553,26 @@ sub music_play_search_local($c, $query, $shuffle, $add) {
 				'musicToggle', $list, ($r->{'same_order'} ? 1 : 0)),
 		});
 	}
+	# The console command is not proof the player started: a closed browser or a
+	# track still loading answers this route and leaves the player paused. Read
+	# the player back for about a second, so the caller can say what really
+	# happened instead of trusting the command it just handed over. An add has
+	# nothing to start, so it is not read back.
+	my $playing;
+	my $playing_title = '';
+	unless ($r->{'add'}) {
+		foreach my $try (1 .. 4) {
+			my $state = eval { &music_transport_state() } || {};
+			if ($state->{'playing'}) {
+				$playing = 1;
+				$playing_title = $state->{'title'} // '';
+				$playing_title = $state->{'file'} // '' unless length $playing_title;
+				last;
+			}
+			select(undef, undef, undef, 0.25) if $try < 4;
+		}
+		$playing = 0 unless defined $playing;
+	}
 	return {
 		ok => 1,
 		query => $query,
@@ -543,6 +582,8 @@ sub music_play_search_local($c, $query, $shuffle, $add) {
 		count => scalar @{$list},
 		add => ($r->{'add'} ? 1 : 0),
 		same_order => ($r->{'same_order'} ? 1 : 0),
+		(defined $playing ? (playing => $playing) : ()),
+		(length $playing_title ? (playing_title => $playing_title) : ()),
 	};
 }
 

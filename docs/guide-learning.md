@@ -26,8 +26,12 @@ what is built, how it learns without a training job, and what the next layer is.
   the answer. A successful terminal read is labelled `verified` too, on the
   server path and when the browser shows it, so the safe reads that fill most of
   the ledger count as proven turns without waiting for a rating. A fast
-  server-side read (`money`, a named machine's play) and a cache hit are
-  labelled the same way.
+  server-side read (`money`) and a cache hit are labelled the same way. A named
+  machine's play is different: the peer reads its own player back, and only that
+  answer is `verified`; a reply that was lost or a player that had not started is
+  `unverified`, never a blind success. The Guide window and the associate also
+  ask for that turn again when the browser loses its answer, so a command that
+  ran is not reported as unreachable.
 - Outcomes only strengthen within one turn. A `verified` or `confirmed` row, and
   a `failed` or `undone` row, is never replaced by a later weak `ran` report from
   a second client callback (the browser used to post `ran` after a read-back had

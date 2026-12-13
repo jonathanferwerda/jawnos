@@ -8,8 +8,13 @@
 #            with a machine resumes that machine's /music/transport. An unknown
 #            machine is refused by name. The peer route searches its own
 #            library/archive and starts the match with the browser's own
-#            console commands. The Guide window's fast play runs a targeted
-#            play server-side instead of handing it to this browser.
+#            console commands, then reads its player back so the caller knows
+#            whether it actually started. A lost relay reply is recovered from
+#            the peer's player state; one that still cannot be confirmed is
+#            unverified, never reported as unreachable. The Guide window's fast
+#            play runs a targeted play server-side instead of handing it to this
+#            browser, and both server paths record the answer and outcome on the
+#            turn so a client that lost the response can follow up.
 
 use strict;
 use warnings;
@@ -71,6 +76,7 @@ sub render {
 	return $self;
 }
 sub req { return $_[0]{'req'} }
+sub session { return undef }
 
 package main;
 
@@ -144,7 +150,7 @@ like($tool->{'desc'} // '', qr/machine/i, 'and its description names the machine
 
 # ---- the peer route searches its own library and starts the match ----------
 {
-	my (@searches, @console, @sends);
+	my (@searches, @console, @sends, @reads);
 	local *Manager::help_music_file = sub {
 		my ($c, $q, $shuffle, $add) = @_;
 		push @searches, { q => $q, shuffle => $shuffle, add => $add };
@@ -153,6 +159,10 @@ like($tool->{'desc'} // '', qr/machine/i, 'and its description names the machine
 			file => '/music/elliott/song.mp3', files => [ '/music/elliott/song.mp3' ],
 			start => '/music/elliott/song.mp3', same_order => 1, add => ($add ? 1 : 0),
 		};
+	};
+	local *Manager::music_transport_state = sub {
+		push @reads, 1;
+		return { playing => 1, title => 'Elliott Smith', file => '/music/elliott/song.mp3' };
 	};
 	local *Websocket::console_command = sub {
 		my ($cmd, @args) = @_;
@@ -165,10 +175,52 @@ like($tool->{'desc'} // '', qr/machine/i, 'and its description names the machine
 	is($r->{'ok'}, 1, 'the peer search succeeds');
 	is($r->{'title'}, 'Elliott Smith', 'and names the match');
 	is($r->{'count'}, 1, 'with its track');
+	is($r->{'playing'}, 1, 'and reads the player back as playing');
+	is($r->{'playing_title'}, 'Elliott Smith', 'naming what the player reports');
+	is(scalar @reads, 1, 'one player read-back proves it');
 	is(scalar @searches, 1, 'the peer searched its own library');
 	is($searches[0]{'q'}, 'elliott smith', 'for the cleaned query');
 	is($console[0][0], 'musicPlayTrack', 'and sent the local player the track');
 	is(scalar @sends, 1, 'over the peer server console');
+}
+
+# ---- a peer play that never starts says so, rather than claiming playback --
+{
+	local *Manager::help_music_file = sub {
+		return {
+			found => 1, kind => 'track', title => 'Elliott Smith',
+			file => '/music/elliott/song.mp3', files => [ '/music/elliott/song.mp3' ],
+			start => '/music/elliott/song.mp3', same_order => 1, add => 0,
+		};
+	};
+	local *Manager::music_transport_state = sub { return { playing => 0 } };
+	local *Websocket::console_command = sub { return 'console' };
+	local *Websocket::send = sub { return 1; };
+
+	my $r = Manager::music_play_search_local(PlayTargetController->new, 'elliott smith', 0, 0);
+	is($r->{'ok'}, 1, 'the search still answers ok');
+	is($r->{'playing'}, 0, 'but reports that the player did not start');
+	ok(!exists $r->{'playing_title'}, 'and names no playing title');
+}
+
+# ---- an add is not read back: it has nothing to start ----------------------
+{
+	local *Manager::help_music_file = sub {
+		return {
+			found => 1, kind => 'track', title => 'Elliott Smith',
+			file => '/music/elliott/song.mp3', files => [ '/music/elliott/song.mp3' ],
+			start => '/music/elliott/song.mp3', same_order => 1, add => 1,
+		};
+	};
+	my $reads = 0;
+	local *Manager::music_transport_state = sub { $reads++; return { playing => 1 } };
+	local *Websocket::console_command = sub { return 'console' };
+	local *Websocket::send = sub { return 1; };
+
+	my $r = Manager::music_play_search_local(PlayTargetController->new, 'elliott smith', 0, 1);
+	is($r->{'ok'}, 1, 'the add answers ok');
+	is($reads, 0, 'and never reads the player back');
+	ok(!exists $r->{'playing'}, 'with no playback claim');
 }
 
 # ---- a named play resolves and relays, never playing here ------------------
@@ -296,7 +348,7 @@ like($tool->{'desc'} // '', qr/machine/i, 'and its description names the machine
 
 # ---- the Guide window's model path also runs a targeted play server-side ---
 sub run_model_act {
-	my ($question, $reply) = @_;
+	my ($question, $reply, $remote_result) = @_;
 	my @exec;
 	local $subs::device = 'guide-test';
 	local *subs::rightNow = sub { return 1_800_000_000_000 };
@@ -329,7 +381,7 @@ sub run_model_act {
 	local *Manager::remote_command_execute = sub {
 		my ($c, $action) = @_;
 		push @exec, { %{ $action || {} } };
-		return 'now playing Elliott Smith on Laptop.';
+		return defined $remote_result ? $remote_result : 'now playing Elliott Smith on Laptop.';
 	};
 
 	my $c = PlayTargetController->new(
@@ -356,6 +408,200 @@ sub run_model_act {
 	is($r->{'action'}{'action'}, 'play_music', 'a no-machine model play is still handed to the browser');
 	is($r->{'action'}{'query'}, 'elliott smith', 'with its query');
 	is(scalar @{$exec}, 0, 'and no server executor runs');
+}
+
+# ---- a server-run play records its answer and outcome on the turn ----------
+{
+	my ($r, $exec) = run_model_act(
+		'play star trek on the laptop',
+		'{"action":"play_music","query":"Star Trek","machine":"Laptop"}',
+		{ ok => 1, verified => 1, speech => 'now playing Star Trek on Laptop.' },
+	);
+	is($r->{'action'}{'action'}, 'say', 'a verified named play answers in words');
+	is(scalar @{$exec}, 1, 'the action runs server-side once');
+	my $turn = $r->{'turn'};
+	ok($turn, 'the turn is named in the answer');
+	my $row = subs::db_query(
+		'select answer, action_ok, action_app, outcome from guide_turn where uuid = ?', $turn,
+	)->hashes->[0];
+	is($row->{'answer'}, 'now playing Star Trek on Laptop.',
+		'the spoken answer is persisted for a client that lost it');
+	is($row->{'action_ok'}, '1', 'the turn records that the play worked');
+	is($row->{'action_app'}, 'music', 'and names Music');
+	is($row->{'outcome'}, 'verified', 'with the player read-back as verified');
+}
+
+{
+	my ($r, $exec) = run_model_act(
+		'play star trek on the laptop',
+		'{"action":"play_music","query":"Star Trek","machine":"Laptop"}',
+		{ ok => 1, uncertain => 1,
+			speech => 'I sent it to Laptop, but it did not confirm in time.' },
+	);
+	my $row = subs::db_query(
+		'select outcome from guide_turn where uuid = ?', $r->{'turn'},
+	)->hashes->[0];
+	is($row->{'outcome'}, 'unverified',
+		'a play that could not be confirmed is unverified, not verified');
+}
+
+# ---- the structured result parts keep a real refusal apart from a timeout --
+{
+	local *Manager::remote_command_execute = sub {
+		return { ok => 0, error => 'found nothing to play' };
+	};
+	my ($speech, $ok, $outcome, $error) =
+		Manager::_guide_remote_play_execute(PlayTargetController->new, {
+			action => 'play_music', query => 'nothing', machine => 'Laptop',
+		});
+	is($speech, 'found nothing to play', 'a real refusal is spoken');
+	is($ok, 0, 'and is not ok');
+	is($outcome, 'failed', 'a real refusal is a failed outcome');
+	is($error, 'found nothing to play', 'and lands as the named error');
+}
+
+{
+	local *Manager::remote_command_execute = sub {
+		return { ok => 1, uncertain => 1,
+			speech => 'I sent it to Laptop, but it did not confirm in time.' };
+	};
+	my ($speech, $ok, $outcome, $error) =
+		Manager::_guide_remote_play_execute(PlayTargetController->new, {
+			action => 'play_music', query => 'Star Trek', machine => 'Laptop',
+		});
+	is($ok, 1, 'a timed-out play stays ok');
+	is($outcome, 'unverified', 'but is unverified');
+	ok(!defined $error, 'with no named refusal');
+}
+
+# ---- the follow-up reads the turn the client started, not an older one -----
+{
+	subs::setting_setter({ app => '__president', setting => 'schema_version', value => 'followup-test' });
+	subs::update_database({});
+	my $conversation = 'followup-test-conversation';
+	my $started = 1_800_000_000_000;
+	my $uuid = subs::guide_turn_open({
+		surface => 'act', path => 'model', device => 'mobile',
+		conversation => $conversation,
+		question => 'Play Star Trek on the laptop.',
+		answer => 'now playing Star Trek on Laptop.',
+		action => 'play_music', action_ok => 1, outcome => 'verified',
+		timestamp => $started + 4000,
+	});
+	my $row = Manager::guide_followup_answer(
+		$conversation, $started, 'Play Star Trek on the laptop.');
+	ok($row, 'the lost turn is found');
+	is($row->{'text'}, 'now playing Star Trek on Laptop.', 'with the answer it spoke');
+	is($row->{'uuid'}, $uuid, 'and its own turn uuid');
+	is(Manager::guide_followup_answer($conversation, $started, 'A different question'),
+		undef, 'a different question never collects that answer');
+	is(Manager::guide_followup_answer('another thread', $started, 'Play Star Trek on the laptop.'),
+		undef, 'and neither does another conversation');
+}
+
+# ---- the follow-up request answers from the ledger, without a second run ---
+{
+	my $base = 'followup-branch';
+	my $key = subs::guide_conversation_key({
+		base => $base, person => undef, device => subs::device_setter(), app => '',
+	});
+	my $since = 1_800_000_100_000;
+	subs::guide_turn_open({
+		surface => 'act', path => 'model', device => 'mobile',
+		conversation => $key,
+		question => 'Play Star Trek on the laptop.',
+		answer => 'now playing Star Trek on Laptop.',
+		action => 'play_music', action_ok => 1, outcome => 'verified',
+		timestamp => $since + 3000,
+	});
+
+	my $c = PlayTargetController->new(
+		followup => 1, conversation => $base, since => $since,
+		question => 'Play Star Trek on the laptop.',
+	);
+	Manager::action_34818($c);
+	my $r = $c->{'rendered'} || {};
+	is($r->{'followup'}, 1, 'the follow-up request is answered from the ledger');
+	is($r->{'action'}{'action'}, 'say', 'as a spoken answer');
+	is($r->{'action'}{'text'}, 'now playing Star Trek on Laptop.',
+		'with the answer the lost turn recorded');
+
+	my $c2 = PlayTargetController->new(
+		followup => 1, conversation => $base, since => $since,
+		question => 'A different question.',
+	);
+	Manager::action_34818($c2);
+	is(($c2->{'rendered'} || {})->{'followup'}, 0,
+		'a different question is not answered from that turn');
+}
+
+# ---- a lost relay reply is recovered by reading the peer's player ----------
+{
+	local *Manager::remote_machine_by_words = sub { return 'uuid-laptop' };
+	local *Manager::music_remote_row = sub {
+		return { uuid => 'uuid-laptop', hostname => 'Laptop', fqdn => 'laptop.local',
+			signatorial => 'sig-laptop', connection => 'active' };
+	};
+	local *subs::signatorial_designer = sub { return 'sig-phone' };
+	local *Manager::music_remote_send = sub {
+		return { ok => 0, error => 'that machine did not answer' };
+	};
+	local *Manager::music_remote_get = sub {
+		my ($c, $uuid, $path) = @_;
+		is($path, '/music/transport_state', 'the follow-up reads the peer player');
+		return { ok => 1, playing => 1, title => 'Star Trek', file => '/music/star-trek.mp4' };
+	};
+	my $result = Manager::guide_play_music_machine_result(PlayTargetController->new,
+		{ query => 'Star Trek', machine => 'the laptop' });
+	is($result->{'ok'}, 1, 'a lost reply is not a failed play');
+	is($result->{'verified'}, 1, 'the player read-back verifies it');
+	is($result->{'recovered'}, 1, 'and says the reply was the part that was lost');
+	like($result->{'speech'}, qr/now playing Star Trek on Laptop/,
+		'speaking the track the player actually reports');
+}
+
+# ---- when the follow-up cannot confirm, the answer says so, not "unreachable"
+{
+	local *Manager::remote_machine_by_words = sub { return 'uuid-laptop' };
+	local *Manager::music_remote_row = sub {
+		return { uuid => 'uuid-laptop', hostname => 'Laptop', fqdn => 'laptop.local',
+			signatorial => 'sig-laptop', connection => 'active' };
+	};
+	local *subs::signatorial_designer = sub { return 'sig-phone' };
+	local *Manager::music_remote_send = sub {
+		return { ok => 0, error => 'that machine did not answer' };
+	};
+	local *Manager::music_remote_get = sub { return { ok => 0, error => 'no answer' } };
+	my $result = Manager::guide_play_music_machine_result(PlayTargetController->new,
+		{ query => 'Star Trek', machine => 'the laptop' });
+	is($result->{'ok'}, 1, 'an unconfirmed play is not a failure');
+	is($result->{'uncertain'}, 1, 'it is marked uncertain');
+	like($result->{'speech'}, qr/did not confirm in time/,
+		'and the speech says the confirmation was missing');
+	unlike($result->{'speech'}, qr/could not reach/i,
+		'without claiming the machine was unreachable');
+}
+
+# ---- a peer that found the track but did not start it is read back again ---
+{
+	local *Manager::remote_machine_by_words = sub { return 'uuid-laptop' };
+	local *Manager::music_remote_row = sub {
+		return { uuid => 'uuid-laptop', hostname => 'Laptop', fqdn => 'laptop.local',
+			signatorial => 'sig-laptop', connection => 'active' };
+	};
+	local *subs::signatorial_designer = sub { return 'sig-phone' };
+	local *Manager::music_remote_send = sub {
+		return { ok => 1, title => 'Star Trek', count => 1, playing => 0, add => 0 };
+	};
+	local *Manager::music_remote_get = sub {
+		return { ok => 1, playing => 1, title => 'Star Trek' };
+	};
+	my $result = Manager::guide_play_music_machine_result(PlayTargetController->new,
+		{ query => 'Star Trek', machine => 'the laptop' });
+	is($result->{'ok'}, 1, 'the play is ok');
+	is($result->{'verified'}, 1, 'and verified once the player catches up');
+	like($result->{'speech'}, qr/now playing Star Trek on Laptop/,
+		'speaking the confirmed track');
 }
 
 done_testing();

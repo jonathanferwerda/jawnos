@@ -573,6 +573,45 @@ function assistantActionSig(a) {
 	} catch (e) { return String((a && a.action) || ''); }
 }
 
+// A request can outlive the browser's patience: the house may still be running
+// the action when the phone stops listening. Ask the turn ledger for what
+// happened before calling it a failure, so a command that ran is not reported
+// lost.
+function assistantFollowup(panel, data, tries) {
+	tries = tries || 0;
+	if (tries >= 4) {
+		assistantChatAdd(panel, 'step', 'I lost the guide’s answer. If that was a command, it may still have run — ask me to check.');
+		return;
+	}
+	assistantTimeout(function () {
+		$.ajax({
+			url: '/manager/help/act',
+			type: 'POST',
+			dataType: 'json',
+			data: {
+				followup: 1,
+				since: data.since,
+				question: data.question || '',
+				conversation: data.conversation || '',
+				topic: data.topic || '',
+				context: data.context || '{}'
+			},
+			success: function (r) {
+				var a = (r && r.action) || {};
+				if (a.action === 'say' && a.text) {
+					assistantRemember(panel, 'assistant', a.text);
+					assistantGuideAnswer(panel, a.text, r && r.turn, assistantLastUserLine(panel));
+					var spoke = assistantSpeak(a.text);
+					if (assistantTalking(panel)) { assistantConversationListen(panel, spoke); }
+					return;
+				}
+				assistantFollowup(panel, data, tries + 1);
+			},
+			error: function () { assistantFollowup(panel, data, tries + 1); }
+		});
+	}, tries === 0 ? 1500 : 2500);
+}
+
 function assistantGuideStep(panel, n, run) {
 	// The speaker measured by the dictation that fed this turn, carried for the
 	// whole run and dropped once the first step has read it.
@@ -612,7 +651,9 @@ function assistantGuideStep(panel, n, run) {
 		context: JSON.stringify(ctx),
 		topic: panel.data('topic') || '',
 		conversation: assistantConversation(panel),
-		model: assistantModel(panel)
+		model: assistantModel(panel),
+		question: guide_user_line || '',
+		since: String(Date.now())
 	};
 	// A dictation just measured the voice; the same hint rides the whole run.
 	if (speaker) { data.speaker = JSON.stringify(speaker); }
@@ -711,7 +752,7 @@ function assistantGuideStep(panel, n, run) {
 				assistantGuideStep(panel, n + 1, { sig: sig, seen: seen, obs: obs, result: result, turn: r && r.turn, lastOk: nextOk, speaker: speaker });
 			}, r && r.turn, panel);
 		},
-		error: function () { assistantChatAdd(panel, 'step', 'The guide could not be reached.'); }
+		error: function () { assistantFollowup(panel, data, 0); }
 	});
 }
 

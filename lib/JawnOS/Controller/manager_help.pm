@@ -485,6 +485,82 @@ sub _guide_observation_failed {
 	return ("$observation" =~ $GUIDE_READ_FAILURE) ? 1 : 0;
 }
 
+# A server-run play returns a structured answer (ok, verified, uncertain). Turn
+# it into the four fields a ledger row keeps: the words to say, whether it ran,
+# the outcome and the refusal to remember. A caller that only speaks a sentence
+# still gets a conservative answer from its words.
+sub _guide_remote_play_result_parts {
+	my ($r) = @_;
+	my ($speech, $ok, $outcome, $error) = ('', 0, 'failed', undef);
+	if (ref $r eq 'HASH') {
+		$speech = "$r->{'speech'}"
+			if defined $r->{'speech'} && !ref $r->{'speech'} && length $r->{'speech'};
+		$speech = "$r->{'error'}"
+			if !length $speech && defined $r->{'error'} && !ref $r->{'error'} && length $r->{'error'};
+		$ok = $r->{'ok'} ? 1 : 0;
+		if ($ok) {
+			$outcome = $r->{'verified'} ? 'verified'
+				: ($r->{'uncertain'} ? 'unverified' : 'ran');
+		}
+		else {
+			$outcome = $r->{'uncertain'} ? 'unverified' : 'failed';
+			$error = $speech;
+		}
+	}
+	else {
+		$speech = defined $r ? "$r" : '';
+		$ok = ($speech =~ /^(?:I could not find a reachable machine|that machine (?:is not reachable|did not answer)|I could not reach|I could not play that)/i) ? 0 : 1;
+		$outcome = $ok ? 'ran' : 'failed';
+		$error = $speech unless $ok;
+	}
+	return ($speech, $ok, $outcome, $error);
+}
+
+# Run a named-machine play on the server and return the ledger's four fields.
+# The action is never handed to this browser, so this is the only place its
+# result can be known before the client sees anything.
+sub _guide_remote_play_execute {
+	my ($c, $action) = @_;
+	my $r = eval { &Manager::remote_command_execute($c, $action, { structured => 1 }) };
+	$r = { ok => 0, error => ($@ || 'that action did not run') }
+		if !defined $r;
+	return &_guide_remote_play_result_parts($r);
+}
+
+# A client that lost the answer to a slow action - a phone leaving the network,
+# a relay that outlives its request - asks again with the moment it started.
+# The turn ledger already holds what happened, so answer from it instead of
+# running the action a second time. A reply that has not landed yet returns
+# undef and the client asks again.
+sub guide_followup_answer {
+	my ($conversation, $since, $question) = @_;
+	return undef unless defined $conversation && length $conversation;
+	return undef unless defined $since && !ref $since && "$since" =~ /^\d{10,}$/;
+	# Ten seconds of clock slack between the browser and the house. The stored
+	# question, when the client sends it, keeps an older same-thread answer from
+	# standing in for this request.
+	my $from = int($since) - 10000;
+	my $sql = 'select uuid, answer, error, outcome from guide_turn'
+		. ' where conversation = ? and cast(timestamp as integer) >= ?';
+	my @bind = ($conversation, $from);
+	if (defined $question && !ref $question && length $question) {
+		$sql .= ' and question = ?';
+		push @bind, "$question";
+	}
+	$sql .= ' order by cast(timestamp as integer) desc, rowid desc limit 5';
+	my $rows = eval { &subs::db_query($sql, @bind) };
+	my $list = $rows ? $rows->hashes : [];
+	foreach my $row ( @{$list} ) {
+		next unless ref $row eq 'HASH';
+		my $text = defined $row->{'answer'} ? "$row->{'answer'}" : '';
+		$text = "$row->{'error'}"
+			if !length $text && defined $row->{'error'} && length "$row->{'error'}";
+		next unless length $text;
+		return { %{$row}, text => $text };
+	}
+	return undef;
+}
+
 # The verbs that say a write is already done. The executor decides whether it
 # is; this only spots the claim so it can be checked against what the run did.
 my $GUIDE_WRITE_CLAIM = qr/\b(?:created|saved|scheduled|booked|added|made|recorded|filed|logged|moved|changed|updated|deleted|removed|cancelled|canceled|stopped|started|staged|promoted|confirmed)\b/i;
@@ -666,6 +742,22 @@ sub action_34818 {
 		base => $conversation, person => $person, device => $device,
 		app => $window_app,
 	});
+	# A client that times out while the house is still working can ask for the
+	# turn it started instead of running it again. The ledger has the answer when
+	# the turn lands; until then the client is told to ask again.
+	if (($c->param('followup') // '') ne '') {
+		my $row = &guide_followup_answer($conversation, $c->param('since'), $c->param('question'));
+		if ($row) {
+			$c->render(json => {
+				action => { action => 'say', text => $row->{'text'} },
+				turn => $row->{'uuid'},
+				followup => 1,
+			});
+			return;
+		}
+		$c->render(json => { followup => 0 });
+		return;
+	}
 	# The page agent: a window the person attached the Guide to. Its visible form
 	# is described below, keyed the way page_agent.js wrote it onto the elements, so
 	# the model names a real field rather than guessing a selector. The page verb is
@@ -1405,6 +1497,7 @@ sub action_34818 {
 		if ($fast && $allowed->{ $fast->{'action'} }) {
 			my $verb = $fast->{'action'};
 			my ($answer, $reply) = ('', { action => $verb, %{ $fast->{'params'} } });
+			my ($remote_ok, $remote_outcome, $remote_error);
 			if ($verb eq 'money') {
 				# money is a server-side read over the Accounting ledger; the speech
 				# is the answer, so the browser ends the loop after one turn.
@@ -1417,11 +1510,12 @@ sub action_34818 {
 				&& length $fast->{'params'}{'machine'}) {
 				# A named machine plays on that machine's own library. The signed
 				# relay runs it server-side, so it is never handed to this browser
-				# (which would search and play here).
-				my $speech = &Manager::remote_command_execute($c, {
-					action => 'play_music', %{ $fast->{'params'} },
-				});
-				$answer = defined $speech ? "$speech" : '';
+				# (which would search and play here). The result's own verified or
+				# uncertain flag is what the ledger gets, never a blind success.
+				($answer, $remote_ok, $remote_outcome, $remote_error) =
+					&_guide_remote_play_execute($c, {
+						action => 'play_music', %{ $fast->{'params'} },
+					});
 				$reply = { action => 'say', text => $answer };
 			}
 			my $turn = &subs::guide_turn_open({
@@ -1439,11 +1533,14 @@ sub action_34818 {
 				latency_ms => &subs::rightNow() - $started,
 				action => $verb,
 				action_args => $fast->{'params'},
-				action_ok => 1,
+				action_ok => (defined $remote_ok ? $remote_ok : 1),
+				action_app => (defined $remote_ok ? 'music' : undef),
+				error => $remote_error,
 				# A server-side read (money, a named machine's play) answered
 				# here, so its observation is the read-back; a read handed to the
 				# browser reports its own outcome later.
-				outcome => (length $answer ? 'verified' : undef),
+				outcome => (defined $remote_outcome ? $remote_outcome
+					: (length $answer ? 'verified' : undef)),
 			});
 			&subs::guide_turn_prune() if int(rand(25)) == 0;
 			$c->render(json => { action => $reply, turn => $turn, learned => 1 });
@@ -2033,9 +2130,12 @@ sub action_34818 {
 			&& $allowed->{'play_music'}) {
 			# A named machine plays on that machine's own library. The signed relay
 			# runs it server-side, so it is never handed to this browser (whose
-			# helpPlayMusic ignores `machine` and would play here).
-			my $speech = &Manager::remote_command_execute($c, $action);
-			$speech = defined $speech ? "$speech" : '';
+			# helpPlayMusic ignores `machine` and would play here). The turn was
+			# opened as a read, so its result is written back here for the ledger
+			# and the next prompt.
+			my ($speech, $ok, $outcome, $error) = &_guide_remote_play_execute($c, $action);
+			&subs::guide_turn_result($turn, $ok, 'music', undef, $outcome, $speech, $error)
+				if defined $turn && length $turn;
 			my $out = { action => { action => 'say', text => $speech }, raw => $text, turn => $turn };
 			$out->{'thinking'} = $reason if length $reason;
 			$c->render(json => $out);

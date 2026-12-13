@@ -834,6 +834,32 @@ sub remote_command_run($c, $data) {
 	return { ok => 1, action => $action, observation => $obs };
 }
 
+# A relay answer can be lost while the command still lands: a phone's request
+# times out, a peer's route is slow, or the response is cut on the way back. The
+# player's own state is the proof. Read it a few times, because the browser
+# writes the cache after the transport command reaches it.
+sub guide_music_remote_playing($c, $uuid, $tries = undef) {
+	$tries = 1 unless defined $tries && $tries =~ /^\d+$/ && $tries > 0;
+	my $state;
+	foreach my $try (1 .. $tries) {
+		select(undef, undef, undef, $try == 1 ? 0.4 : 0.3);
+		my $r = eval { &music_remote_get($c, $uuid, '/music/transport_state', {}) };
+		next unless ref $r eq 'HASH' && $r->{'ok'} && $r->{'playing'};
+		my $title = $r->{'title'} // '';
+		$title = $r->{'file'} // '' unless length $title;
+		$state = { %{$r}, title => $title };
+		last;
+	}
+	return $state;
+}
+
+# A relay's own words for "the request may still be on its way". Only these
+# leave the play uncertain; a "found nothing to play" is a real answer.
+sub guide_music_remote_uncertain($error) {
+	return 0 unless defined $error && length "$error";
+	return ("$error" =~ /(?:did not answer|not reachable|no answer|no route|transport|connection|connect|timed? out|timeout|refused)/i) ? 1 : 0;
+}
+
 # A play that names another machine is one answer for both the top-level
 # executor and a program step. The structured result names what happened and
 # whether it succeeded. Returns undef when no machine was named (or the name is
@@ -863,7 +889,22 @@ sub guide_play_music_machine_result($c, $action) {
 		my $reply = eval { &music_remote_send($c, $uuid, '/music/transport', { action => 'play' }) }
 			|| { ok => 0, error => 'that machine did not answer' };
 		unless ($reply->{'ok'}) {
+			my $state = &guide_music_remote_playing($c, $uuid);
+			if ($state) {
+				return {
+					ok => 1, verified => 1, recovered => 1,
+					speech => 'The music is playing on ' . $label . '.',
+					machine => $label, target => $uuid, path => '/music/transport', action => 'play',
+					title => ($state->{'title'} // ''),
+				};
+			}
 			my $error = $reply->{'error'} || ('I could not reach ' . $label . '.');
+			if (&guide_music_remote_uncertain($error)) {
+				my $speech = 'I sent the resume to ' . $label
+					. ', but it did not confirm in time. It may still be starting.';
+				return { ok => 1, uncertain => 1, error => $error, speech => $speech,
+					machine => $label, target => $uuid, path => '/music/transport', action => 'play' };
+			}
 			return { ok => 0, error => $error, speech => $error,
 				machine => $label, target => $uuid, path => '/music/transport', action => 'play' };
 		}
@@ -880,25 +921,73 @@ sub guide_play_music_machine_result($c, $action) {
 			add => ($action->{'add'} ? 1 : 0),
 		})
 	} || { ok => 0, error => 'that machine did not answer' };
-	unless ($reply->{'ok'}) {
+	my $reply_ok = $reply->{'ok'} ? 1 : 0;
+	my $add = $reply->{'add'} ? 1 : 0;
+	my $playing = $reply->{'playing'};
+	# The peer reads its own player back before answering, so a delivered play
+	# usually carries `playing`. An unconfirmed play or a lost reply gets one
+	# more look at the player before the answer calls it a failure.
+	my $state;
+	if (!$reply_ok
+		|| (!$add && defined $playing && !$playing)) {
+		my $error = $reply->{'error'} // '';
+		$state = &guide_music_remote_playing($c, $uuid)
+			if !$reply_ok && &guide_music_remote_uncertain($error);
+		$state = &guide_music_remote_playing($c, $uuid, 2)
+			if $reply_ok && !$add && !$playing;
+	}
+	if (!$reply_ok) {
 		my $error = $reply->{'error'} || ('I could not play that on ' . $label . '.');
+		if ($state) {
+			my $title = $state->{'title'} // '';
+			return {
+				ok => 1, verified => 1, recovered => 1,
+				speech => 'now playing ' . (length $title ? $title : 'your music') . ' on ' . $label,
+				machine => $label, target => $uuid, path => '/music/play_search',
+				action => 'play_music', query => $action->{'query'},
+			};
+		}
 		$error = 'found nothing to play on ' . $label if $error eq 'found nothing to play';
+		if (&guide_music_remote_uncertain($error)) {
+			my $speech = 'I sent it to ' . $label
+				. ', but it did not confirm in time. It may still be starting.';
+			return { ok => 1, uncertain => 1, error => $error, speech => $speech,
+				machine => $label, target => $uuid, path => '/music/play_search',
+				action => 'play_music', query => $action->{'query'} };
+		}
 		return { ok => 0, error => $error, speech => $error,
 			machine => $label, target => $uuid, path => '/music/play_search',
 			action => 'play_music', query => $action->{'query'} };
 	}
 	my $title = $reply->{'title'} // '';
 	my $count = 0 + ($reply->{'count'} // 0);
-	my $speech = $reply->{'add'}
+	my $playing_title = $reply->{'playing_title'} // '';
+	my $verified = (defined $playing && $playing) ? 1 : 0;
+	if (defined $playing && !$playing && !$add) {
+		if ($state) {
+			$playing_title = $state->{'title'} // '';
+			$verified = 1;
+		}
+		else {
+			my $speech = 'I found ' . (length $title ? $title : 'it') . ' on ' . $label
+				. ', but it has not started playing yet.';
+			return { ok => 1, uncertain => 1, speech => $speech,
+				machine => $label, target => $uuid, path => '/music/play_search',
+				action => 'play_music', query => $action->{'query'},
+				title => $title, count => $count, add => $add };
+		}
+	}
+	my $shown = length $playing_title ? $playing_title : $title;
+	my $speech = $add
 		? ('added ' . $title . ' to the playlist on ' . $label)
-		: ($count > 1
+		: ($count > 1 && !length $playing_title
 			? ('now playing ' . $count . ' matches on ' . $label)
-			: ('now playing ' . $title . ' on ' . $label));
+			: ('now playing ' . (length $shown ? $shown : 'your music') . ' on ' . $label));
 	return {
-		ok => 1, speech => $speech,
+		ok => 1, speech => $speech, verified => ($verified ? 1 : 0),
 		machine => $label, target => $uuid, path => '/music/play_search', action => 'play_music',
 		query => $action->{'query'}, title => $title, count => $count,
-		add => ($reply->{'add'} ? 1 : 0),
+		add => $add,
 	};
 }
 
