@@ -1,4 +1,5 @@
 <% use Mojo::JSON qw/decode_json encode_json/; %>
+<% use Mojo::Util qw/html_unescape/; %>
 <% 	no warnings 'uninitialized'; %>
 <% if ($m->{'email'}) { %>
 		<% my $attachments = eval { return decode_json $m->{'attachments'} } || []; %>
@@ -21,7 +22,17 @@
 	<% my $sender = $incoming ? (&subs::mail_sender_picture($m, $me) || {}) : {}; %>
 	<% my $sender_label = length($sender->{'label'} || '') ? $sender->{'label'} : ($incoming ? $m->{'manager_file'} : &subs::lang('people.me')); %>
 	<% my $body_text = $m->{'decrypted'} eq 'yes' ? ($m->{'body'} || '') : ''; %>
-	<span decrypted="<%= $m->{'decrypted'} || 'no' %>" <% if ($m->{'ephemeral'}) { %>ephemeral="yes" title="A visitor's words are heard live; they are not kept"<% } %> uuid="<%= $m->{'uuid'} %>" class="mailbox_message<% if ($chat) { %> chat_bubble <%= $incoming ? 'chat_in' : 'chat_out' %><% } %>"<% if (!$chat) { %> style="font-size:20px;width:60%;"<% } %> timestamp="<%= $m->{'timestamp'} %>">
+	<% $body_text =~ s/<br\s*\/?>/\n/gi; %>
+	<%# Legacy Pen replies were filed HTML-escaped, their breaks as <br> and a
+	    made picture as an <img> tag: undo that one layer for Pen's own words
+	    (the escape below then renders them as text) - the picture rides the
+	    attachments row under the bubble. New rows are plain text already. %>
+	<% if (($m->{'contact'} // '') eq 'pen' && $incoming) { %>
+		<% $body_text =~ s/<img[^>]*\bchat-generated-img[^>]*>//gi; %>
+		<% $body_text =~ s/<a\b[^>]*chat-generated-file[^>]*>([^<]*)<\/a>/$1/gi; %>
+		<% $body_text = html_unescape($body_text); %>
+	<% } %>
+	<span decrypted="<%= $m->{'decrypted'} || 'no' %>" <% if ($m->{'ephemeral'}) { %>ephemeral="yes" title="A visitor's words are heard live; they are not kept"<% } %> uuid="<%= $m->{'uuid'} %>" class="mailbox_message<% if ($chat) { %> chat_bubble <%= $incoming ? 'chat_in' : 'chat_out' %><% } %> <%= $incoming ? 'msg_in' : 'msg_out' %>"<% if (!$chat) { %> style="font-size:20px;width:60%;"<% } %> timestamp="<%= $m->{'timestamp'} %>">
 		<% if ($chat) { %>
 			<span class="chat_bubble_inner">
 				<span class="time chat_time" timestamp="<%= $m->{'timestamp'} %>"></span>

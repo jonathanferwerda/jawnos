@@ -44,6 +44,18 @@
 	#mail .sender_picture { display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; margin-right:5px; border-radius:50%; overflow:hidden; vertical-align:middle; background:var(--panel); border:1px solid var(--line); }
 	#mail .sender_picture img { width:100%; height:100%; object-fit:cover; display:block; }
 	#mail .sender_face svg { width:26px; height:26px; display:block; }
+	/* Bubbles, as the Chat surface draws them: every row is its own line (the
+	   shared pill markup floats left or right inside an inline span, so
+	   successive rows packed side by side), Pen's and the cast's words sit
+	   left under their name, the person's own on the right, and line breaks
+	   in the words are kept (white-space:pre-wrap on the contents). */
+	.wind[app="pen"] .mailbox_message { display:block; clear:both; width:100% !important; margin:0 0 10px 0; font-size:15px !important; line-height:1.45; }
+	.wind[app="pen"] .mailbox_message > span { float:none !important; display:inline-block; width:auto !important; max-width:82%; padding:8px 12px; border-radius:18px 18px 18px 5px; text-align:left; overflow-wrap:anywhere; vertical-align:top; }
+	.wind[app="pen"] .mailbox_message.msg_out { text-align:right; }
+	.wind[app="pen"] .mailbox_message.msg_out > span { border-radius:18px 18px 5px 18px; }
+	.wind[app="pen"] .mailbox_message > span > span { float:none !important; }
+	.wind[app="pen"] .mailbox_message_contents { float:none !important; display:block; white-space:pre-wrap; }
+	.wind[app="pen"] .mailbox_message.msg_out .mail_message_attachments { text-align:right; }
 </style>
 <% my $privilege = $c->session('privilege'); %>
 <div id="mail"<% if ($privilege eq 'citizen') { %> class="pen_has_menu"<% } %> style="width:100%;background-color:var(--window,var(--panel));color:var(--ink);">

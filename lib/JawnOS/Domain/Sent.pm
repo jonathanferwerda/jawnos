@@ -1438,7 +1438,7 @@ sub pen_person_identity {
 my $PEN_ANSWER_CONTEXT = 'pen_answer';
 my $PEN_ANSWER_APP = '__president';
 my $PEN_ANSWER_TTL_MS = 45_000;
-my $PEN_ANSWER_VERSION = 'v1';
+my $PEN_ANSWER_VERSION = 'v2';
 
 # A one-way digest: a caller can compare two prompts or two memory states
 # without either text landing in a cache key.
@@ -1599,6 +1599,13 @@ sub pen_message {
 		my @tail;
 		foreach my $st ( @{ $rows || [] } ) {
 			my $old_message = &subs::note_decrypter($suds, $st->{'body'});
+			# A filed row reads as the words said: legacy escaped bodies and
+			# <br> breaks (and a made picture's tag) are undone here.
+			if (defined $old_message) {
+				$old_message =~ s/<img[^>]*\bchat-generated-img[^>]*>//gi;
+				$old_message =~ s/<br\s*\/?>/\n/gi;
+				$old_message = html_unescape($old_message);
+			}
 			next unless defined $old_message && $old_message =~ /[A-Z0-9\[\]().!?,a-z]/i;
 			my $role = (($st->{'manager_file'} // '') eq &subs::manager_file_maker('pen')) ? 'assistant' : 'user';
 			push @tail, {
@@ -1698,24 +1705,26 @@ sub pen_message {
 			}
 			$text =~ s/<br\s*\/?>/\n/gi;
 			$text =~ s/<[^>]+>//g;
+			$text = html_unescape($text);
 			$text =~ s/^\s+|\s+$//g;
-			$text = '[generated image: ' . $generated . ']' if !length($text) && length $generated;
 			# A picture made in the room rides along for a speaker who can
-			# see: its attachment src, else the img src in the body.
-			if (length $generated) {
-				my $src = '';
-				my $atts = eval { decode_json($st->{'attachments'} || '') };
-				if (ref $atts eq 'ARRAY') {
-					foreach my $a (@{$atts}) {
-						next unless ref $a eq 'HASH';
-						my $s = $a->{'src'} || $a->{'thumb'} || '';
-						if (length $s) { $src = $s; last; }
-					}
+			# see: its attachment src (a legacy row's img alt names it, a
+			# new row's attachment name does), else the img src in the body.
+			my $gen_src = '';
+			my $gen_name = '';
+			my $atts = eval { decode_json($st->{'attachments'} || '') };
+			if (ref $atts eq 'ARRAY') {
+				foreach my $a (@{$atts}) {
+					next unless ref $a eq 'HASH';
+					my $s = $a->{'src'} || $a->{'thumb'} || '';
+					if (length $s) { $gen_src = $s; $gen_name = $a->{'name'} || ''; last; }
 				}
-				my $raw = eval { &subs::note_decrypter($suds, $st->{'body'}) } || '';
-				$src = $1 if !length($src) && $raw =~ /chat-generated-img[^>]*src="([^"]+)"/i;
-				push @room_images, $src if length $src;
 			}
+			my $raw = eval { &subs::note_decrypter($suds, $st->{'body'}) } || '';
+			$gen_src = $1 if !length($gen_src) && $raw =~ /chat-generated-img[^>]*src="([^"]+)"/i;
+			push @room_images, $gen_src if length $gen_src;
+			$generated = $gen_name if !length($generated) && length $gen_name;
+			$text = '[generated image: ' . $generated . ']' if !length($text) && length $generated;
 			next unless length $text && $text =~ /[A-Za-z0-9\[\]().!?,]/;
 			my $who = (defined $st->{'person'} && !ref $st->{'person'}) ? $st->{'person'} : '';
 			my $marked_person = (defined $st->{'app'} && !ref $st->{'app'} && $st->{'app'} eq $PEN_PERSON_ROW_MARK) ? 1 : 0;
@@ -2143,6 +2152,14 @@ sub pen_message {
 		$response_text = &subs::html_text($prose_text);
 		$response_text =~ s/\n/<br>/gi;
 	}
+	# The caller files what this returns as the row's body, and the template
+	# escapes it when it draws the bubble: the words travel plain, newlines
+	# and all. The escaped, <br>-broken copy above is only for the live
+	# streaming surfaces (the mail window's .html() and the assistant's
+	# setHtml), which still show a made picture as it is made. A picture
+	# rides the attachments, so a solo media reply's words are empty and a
+	# speaker's are its prose.
+	my $plain_return = $speaker ? $prose_text : $accumulated_text;
 	if ($generating_kind && $media_allowed) {
 		if ($extracted_prompt) {
 			# name who is doing the work, before the (slow) generation call, as a
@@ -2198,6 +2215,7 @@ sub pen_message {
 		else {
 			$accumulated_text = $html;
 			$response_text = $html;
+			$plain_return = '';
 		}
 				unless ($data->{'pen_buffered'}) {
 					unless ($data->{'type'} eq 'assistant') {
@@ -2220,7 +2238,12 @@ sub pen_message {
 	# known. An image turn has no conversation and is not folded.
 	if (!$speaker && ($data->{'type'} // '') ne 'assistant' && defined $conversation_uuid && length $conversation_uuid) {
 		my $answer = length $accumulated_text ? $accumulated_text : $response_text;
-		$answer =~ s/<[^>]+>//g if length $answer;
+		if ($generating_kind && ref $attachments eq 'ARRAY' && scalar @{$attachments}) {
+			# a made picture replaced the words with its tag: the memory
+			# keeps the words that were in it, unescaped
+			$answer =~ s/<[^>]+>//g;
+			$answer = html_unescape($answer);
+		}
 		my $label = (ref $conversation eq 'HASH') ? ($conversation->{'chatbot_conversation_name'} // '') : '';
 		$_pen_memory_note->(
 			$conversation_uuid,
@@ -2253,14 +2276,14 @@ sub pen_message {
 						warranty => '-2m',
 					},
 					{
-						answer => $response_text,
+						answer => $plain_return,
 						expires => &subs::rightNow() + $PEN_ANSWER_TTL_MS,
 					}
 				);
 			};
 		}
 	}
-	return ($response_text,$attachments);
+	return ($plain_return,$attachments);
 
 }
 
@@ -2382,8 +2405,8 @@ sub pen_room_run {
 			}
 			my $text = (ref $answer eq 'HASH') ? ($answer->{'text'} // '') : '';
 			$text = 'I could not answer.' unless length $text;
-			my $html = &subs::html_text($text);
-			$html =~ s/\n/<br>/gi;
+			# filed as plain words, like every Pen row: the template escapes
+			# them when it draws the bubble
 			my $smesg = {
 				uuid => &subs::random_string_creator(25),
 				conversation_uuid => $uuid,
@@ -2393,19 +2416,19 @@ sub pen_room_run {
 				person => $speaker->{'key'},
 				subject => $speaker->{'name'} || '',
 				status => 'public',
-				body => $html,
+				body => $text,
 				contact => 'pen',
 			};
 			eval { &subs::db_query('delete from pen_messages where contact = ? and conversation_uuid is null', 'pen') };
 			eval { &subs::db_insert('pen_messages', $smesg) };
 			eval {
 				&subs::db_update('pen_messages', {
-					body => $html,
+					body => $text,
 					status => 'public',
 					server_time => &subs::rightNow(),
 				}, { uuid => $smesg->{'uuid'} });
 			};
-			$smesg->{'body'} = $html;
+			$smesg->{'body'} = $text;
 			$smesg->{'decrypted'} = 'yes';
 			push @replies, { speaker => $speaker, text => $text };
 			$budget--;
@@ -2471,7 +2494,6 @@ sub pen_room_run {
 		$media_used++ if ref $attachments eq 'ARRAY' && scalar @{$attachments};
 		my $plain = defined $response_text ? "$response_text" : '';
 		$plain =~ s/<br\s*\/?>/ /gi;
-		$plain =~ s/<[^>]+>//g;
 		$plain =~ s/^\s+|\s+$//g;
 		if (!length $plain || lc($plain) eq 'pass') {
 			eval { &subs::db_query('delete from pen_messages where uuid = ?', $mesg->{'uuid'}) };

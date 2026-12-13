@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5671 - pen: bubbles with single escaping - plain stored words, left/right rows
 - v0.1.5670 - Pen rooms: let a principal room choose its owner
 - v0.1.5669 - coding agent: price cached input, and compact a long thread from the panel
 - v0.1.5668 - Guide: fast-path inventory and warehouse questions without the model

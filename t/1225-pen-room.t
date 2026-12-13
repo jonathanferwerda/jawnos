@@ -391,8 +391,8 @@ my $room = $conversations->{'room-a'};
 	my ($reply, $attachments) = call_pen('room-a', 'Make a pond, Froggoli', speaker_key => 'froggoli', buffered => 1, media_budget => 1);
 	is($GEN_CALLS, 1, 'one generation in the turn when the budget allows');
 	like($reply, qr/Here is your pond\./, 'the prose survives as the bubble');
-	like($reply, qr/chat-generated-img/, 'the picture rides the same bubble');
-	like($reply, qr/alt="a frog by a pond"/, 'carrying its prompt as alt for the next speaker');
+	unlike($reply, qr/chat-generated-img/, 'the picture is not in the words (it rides the attachments)');
+	unlike($reply, qr/\{"action":"generate"/, 'and the action JSON is not in the words either');
 	is(scalar @{$attachments || []}, 1, 'and files its attachment');
 
 	$REPLY = 'Here is your pond. {"action":"generate","kind":"image","prompt":"a frog by a pond"}';
