@@ -84,6 +84,10 @@ is(subs::the_jawn_relation_for({ peer_rung => 'visitor' }), 'guest',
 	'a visitor peer rung is a guest');
 is(subs::the_jawn_relation_for({ person => { app => 'someone', privilege => 'resident' } }),
 	'household', 'a person row maps through its privilege');
+is(subs::the_jawn_relation_for({ person => { app => 'someone', privilege => 'guest' }, self_app => 'someone' }),
+	'principal', 'a caller may pass the house self app once for many rows');
+is(subs::the_jawn_relation_for({ person => { app => 'someone', privilege => 'guest' }, self_app => 'another' }),
+	'guest', 'a different self app leaves the privilege in charge');
 
 my $principal = subs::the_jawn_block('guide', { relation => 'principal' });
 my $unknown   = subs::the_jawn_block('guide', { relation => 'unknown' });

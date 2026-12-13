@@ -1033,7 +1033,7 @@ sub pen_extract_consult_action {
 #       current name; field 'name' renames it ('' removes it)
 #   {scope:'custom_tick', name, on}
 #   {scope:'delete_conversation'}
-my %PEN_ROOM_CONVERSATION_FIELDS = map { $_ => 1 } qw(chatbot_conversation_name chatbot_model chatbot_system_message chatbot_topic pen_max_turns pen_media_max pen_rounds pen_chair pen_schedule pen_identity pen_senses pen_consult pen_coding_source);
+my %PEN_ROOM_CONVERSATION_FIELDS = map { $_ => 1 } qw(chatbot_conversation_name chatbot_model chatbot_system_message chatbot_topic pen_max_turns pen_media_max pen_rounds pen_chair pen_schedule pen_identity pen_owner pen_senses pen_consult pen_coding_source);
 my %PEN_ROOM_CHARACTER_FIELDS = map { $_ => 1 } qw(model system_message vision media);
 
 sub pen_room_apply_ops {
@@ -1136,8 +1136,22 @@ sub pen_room_apply_ops {
 		$conv = {} unless ref $conv eq 'HASH';
 		$conversations->{$uuid} = $conv;
 		if ($scope eq 'conversation') {
-			next unless $PEN_ROOM_CONVERSATION_FIELDS{ $scalar->($op->{'field'}) };
-			$conv->{ $scalar->($op->{'field'}) } = $scalar->($op->{'value'});
+			my $field = $scalar->($op->{'field'});
+			next unless $PEN_ROOM_CONVERSATION_FIELDS{$field};
+			# A room's owner is a person key, not free text: only a key that
+			# resolves to an active principal person is kept (a stale or guest
+			# value would let a room speak as the wrong person), and an emptied
+			# control drops the key so the house owner applies again.
+			if ($field eq 'pen_owner') {
+				my $key = $trim->($op->{'value'});
+				if (!length $key) { delete $conv->{'pen_owner'}; next; }
+				my $person = &pen_room_owner_person($key);
+				next unless ref $person eq 'HASH';
+				my $app = (defined $person->{'app'} && !ref $person->{'app'}) ? "$person->{'app'}" : '';
+				$conv->{'pen_owner'} = ($app =~ /\A[a-z0-9_]{1,60}\z/) ? $app : "$person->{'uuid'}";
+				next;
+			}
+			$conv->{$field} = $scalar->($op->{'value'});
 			next;
 		}
 		if ($scope eq 'character' || $scope eq 'tick') {
@@ -2541,12 +2555,70 @@ sub pen_room_run {
 	return { turns => scalar @replies, media_used => $media_used, stopped => $stopped };
 }
 
+# The person a room's `pen_owner` names, or undef. The key is a person app
+# (the stable slug `people_index` and the Health person picker share across a
+# person's devices) or a people row uuid. Only an active row the relation calls
+# the principal resolves: an unknown key, a revoked person or a guest names
+# nobody, so the room keeps the house owner rather than speaking as a stranger.
+sub pen_room_owner_person {
+	my ($key) = @_;
+	$key = (defined $key && !ref $key) ? "$key" : '';
+	$key =~ s/^\s+|\s+$//g;
+	return undef unless length $key;
+	my $person = eval { &subs::db_select('people', undef, { uuid => $key, status => 'active' })->hash };
+	unless (ref $person eq 'HASH') {
+		$person = eval { &subs::db_select('people', undef, { app => $key, status => 'active' })->hash };
+	}
+	return undef unless ref $person eq 'HASH';
+	return undef unless defined $person->{'uuid'} && !ref $person->{'uuid'} && length "$person->{'uuid'}";
+	my $relation = eval { &subs::the_jawn_relation_for({ person => $person }) } || '';
+	return undef unless $relation eq 'principal';
+	return $person;
+}
+
+# The people a principal room may run as, for the sidebar's Room owner picker.
+# A people row carries only two relation signals, its app and its privilege, so
+# the pass reads those and the relation helper is asked once for the privilege
+# arm rather than once per row (the house's self app is also read once). The
+# house owner's own row is left out: the picker's blank choice is that owner,
+# so listing it twice would only be confusing. One entry per person — the
+# person app when the row has one, else the row uuid — because the people table
+# keeps a copy of a person per device.
+sub pen_room_owner_choices {
+	my $rows = eval { &subs::db_select('people', undef, { status => 'active' }) };
+	my @people = $rows ? @{ $rows->hashes } : ();
+	return [] unless scalar @people;
+	my $self_app = eval { &subs::voice_funnel_self_app() } || '';
+	$self_app = '' unless defined $self_app && !ref $self_app;
+	my $citizen_is_principal = (eval { &subs::the_jawn_relation_for({ privilege => 'citizen' }) } || '') eq 'principal';
+	my (@out, %seen);
+	foreach my $row (@people) {
+		next unless ref $row eq 'HASH';
+		my $uuid = (defined $row->{'uuid'} && !ref $row->{'uuid'}) ? "$row->{'uuid'}" : '';
+		next unless length $uuid;
+		next if $uuid eq $PEN_OWNER_UUID;
+		my $app = (defined $row->{'app'} && !ref $row->{'app'}) ? "$row->{'app'}" : '';
+		$app = '' unless $app =~ /\A[a-z0-9_]{1,60}\z/;
+		my $privilege = (defined $row->{'privilege'} && !ref $row->{'privilege'}) ? lc "$row->{'privilege'}" : '';
+		next unless (length $app && length $self_app && $app eq $self_app)
+			|| ($citizen_is_principal && $privilege eq 'citizen');
+		my $name = (defined $row->{'name'} && !ref $row->{'name'}) ? "$row->{'name'}" : '';
+		$name =~ s/^\s+|\s+$//g;
+		my $key = length $app ? $app : $uuid;
+		next if $seen{ length $app ? "app\x1f$app" : "name\x1f" . lc($name || $uuid) }++;
+		$name = $key unless length $name;
+		push @out, { key => $key, uuid => $uuid, app => $app, name => $name };
+	}
+	return [ sort { lc($a->{'name'}) cmp lc($b->{'name'}) || $a->{'key'} cmp $b->{'key'} } @out ];
+}
+
 # The person a room run speaks for when no live session carried one. A live
 # session's person always wins. With none, only a room that opted in to knowing
-# the principal inherits the house owner's person row; an anonymous room, a room
-# with no owner row, or an owner whom the relation does not call the principal
-# names nobody. The websocket path passes its own `pen_person_identity`, which is
-# the same live value, so this fallback is the scheduled room's only source.
+# the principal speaks as somebody: the room's own `pen_owner` when it resolves
+# to a principal person, else the house owner's person row. An anonymous room,
+# or a principal room whose owner row and key both fail to resolve, names
+# nobody. The websocket path passes its own `pen_person_identity`, which is the
+# same live value, so this fallback is the scheduled room's only source.
 sub pen_room_person {
 	my ($conversation, $c) = @_;
 	if (ref $c && eval { $c->can('session') }) {
@@ -2555,6 +2627,15 @@ sub pen_room_person {
 	}
 	return ('', '', '') unless ref $conversation eq 'HASH';
 	return ('', '', '') unless (($conversation->{'pen_identity'} // '') eq 'principal');
+	my $room_owner = $conversation->{'pen_owner'};
+	if (defined $room_owner && !ref $room_owner && length $room_owner) {
+		my $chosen = eval { &pen_room_owner_person($room_owner) };
+		if (ref $chosen eq 'HASH') {
+			my $chosen_name = (defined $chosen->{'name'} && !ref $chosen->{'name'}) ? "$chosen->{'name'}" : '';
+			$chosen_name =~ s/^\s+|\s+$//g;
+			return ("$chosen->{'uuid'}", $chosen_name, 'principal');
+		}
+	}
 	my $row = eval {
 		&subs::db_select('people', undef, { uuid => $PEN_OWNER_UUID, status => 'active' })->hash;
 	};

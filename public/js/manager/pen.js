@@ -1039,6 +1039,12 @@ $(document).on('change', '.pen_settings', function() {
 	var value = $(this).val();
 	var uuid = $(this).closest('.chatbot_configure').attr('uuid');
 	if (!uuid || !setting) { return; }
+	// The Room owner picker is meaningful only for a principal room: switching
+	// You are to Anonymous hides it at once, and back to the principal shows
+	// it again without waiting for a sidebar reload.
+	if (setting === 'pen_identity') {
+		$(this).closest('.chatbot_configure').find('.pen_owner_row').toggle(value === 'principal');
+	}
 	// Only the shared assistant role's own defaults are app settings; every
 	// conversation field rides the op into the Pen store.
 	var app_settings = (setting === 'chatbot_model' || setting === 'chatbot_system_message')

@@ -29,6 +29,9 @@
 % }
 % my $editing_uuid = $settings->{'chatbot_conversation'} || '';
 % $editing_uuid = $new_uuid unless length($editing_uuid) && $conversations->{$editing_uuid};
+%# The room owner picker's people, read once: the sidebar draws one editor, so
+%# every principal room's select (and a switch from Anonymous) shares this list.
+% my $owner_choices = eval { &subs::pen_room_owner_choices() } || [];
 <%# One catalogue for the editor's model pickers (the room model and every
     character/custom row). Each select carries only its own current choice and
     names this list; the picker reads the provider optgroups here, so the
@@ -114,6 +117,24 @@
 				<select class="pen_settings" setting="pen_identity" title="<%= &subs::ui('Who the cast thinks you are. Anonymous (the default) knows you only as You; the principal lets them be familiar.') %>">
 					<option value="anonymous" <% if (($con->{'pen_identity'} // '') ne 'principal') { %>selected<% } %>><%= &subs::ui('Anonymous') %></option>
 					<option value="principal" <% if (($con->{'pen_identity'} // '') eq 'principal') { %>selected<% } %>><%= &subs::ui('The principal') %></option>
+				</select>
+			</label>
+			<%# The room's own principal: meaningful only for a principal room, so
+			    it hides while Anonymous is chosen and the change handler in
+			    pen.js shows it again without a reload. The blank choice is the
+			    house owner, which is what a room with no pen_owner runs as. %>
+			<% my $owner_now = (defined $con->{'pen_owner'} && !ref $con->{'pen_owner'}) ? "$con->{'pen_owner'}" : '';
+			   my $owner_listed = (!length $owner_now) ? 0 : scalar grep { ($_->{'key'} // '') eq $owner_now } @{$owner_choices};
+			   my $owner_live = length($owner_now) ? eval { &subs::pen_room_owner_person($owner_now) } : undef; %>
+			<label class="pen_owner_row"<% if (($con->{'pen_identity'} // '') ne 'principal') { %> style="display:none;"<% } %>><%= &subs::ui('Room owner') %>
+				<select class="pen_settings" setting="pen_owner" title="<%= &subs::ui('Which principal a scheduled room speaks as. The blank choice is the house owner; an anonymous room ignores this.') %>">
+					<option value="" <% if (!length $owner_now) { %>selected<% } %>>— <%= &subs::ui('House owner') %> —</option>
+					<% foreach my $who ( grep { ref $_ eq 'HASH' } @{$owner_choices} ) { %>
+					<option value="<%= $who->{'key'} %>" <% if (($who->{'key'} // '') eq $owner_now) { %>selected<% } %>><%= &subs::format_name($who->{'name'}) %></option>
+					<% } %>
+					<% if (length($owner_now) && !$owner_listed) { %>
+					<option value="<%= $owner_now %>" selected><%= ref $owner_live eq 'HASH' ? &subs::format_name($owner_live->{'name'}) : &subs::ui('No longer active') . ' — ' . $owner_now %></option>
+					<% } %>
 				</select>
 			</label>
 			<label><%= &subs::ui('Senses') %>:</label>

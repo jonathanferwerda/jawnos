@@ -34,6 +34,7 @@ require JawnOS::Domain::Loader;
 
 subs::preload($_) for qw(
 	pen_message pen_person_identity pen_person_marker pen_room_person pen_room_kick pen_room_participants
+	pen_room_owner_person pen_room_owner_choices pen_room_apply_ops
 	memory_new memory_normalize memory_storage_form memory_focus_update
 	memory_window memory_prompt_block memory_rank memory_recall_query memory_recall_lines
 	memory_summary_should_refresh memory_segment_summary
@@ -110,10 +111,39 @@ my @ALLOW_FALLBACK;
 			pen_schedule => 1440,
 			participants => [ { character => 'jawn' } ],
 		},
+		'room-sched-owned' => {
+			uuid => 'room-sched-owned', chatbot_conversation_name => 'Scheduled owned room',
+			chatbot_model => 'room-model', chatbot_topic => 'The rota',
+			pen_identity => 'principal', pen_owner => 'mara', pen_schedule => 1440,
+			participants => [ { character => 'jawn' } ],
+		},
 	}),
 );
 
 my $JANE = 'janeperson0123456789abcde';
+
+# The people a room's owner can resolve against: the house owner at its fixed
+# row, the session person, a second principal with a stable person app, and a
+# guest who is a person but not the principal.
+my @PEOPLE = (
+	{ uuid => 'owner', name => 'Gou', app => '', privilege => 'citizen', status => 'active' },
+	{ uuid => $JANE, name => 'Jane', app => 'jawn', privilege => 'citizen', status => 'active' },
+	{ uuid => 'mara-uuid', name => 'Mara', app => 'mara', privilege => 'citizen', status => 'active' },
+	{ uuid => 'sam-guest-uuid', name => 'Sam', app => 'sam_guest', privilege => 'guest', status => 'active' },
+);
+
+# The people read, for the blocks that resolve a room owner. A where key the
+# test leaves out is not a filter; a status is honoured like the real select.
+sub people_db_select {
+	my ($table, $cols, $where) = @_;
+	$where ||= {};
+	my @hit = grep {
+		(!exists $where->{'uuid'} || ($_->{'uuid'} // '') eq ($where->{'uuid'} // ''))
+			&& (!exists $where->{'app'} || ($_->{'app'} // '') eq ($where->{'app'} // ''))
+			&& (!defined $where->{'status'} || ($_->{'status'} // '') eq $where->{'status'})
+	} @PEOPLE;
+	return FakeRows->new(\@hit);
+}
 
 sub row {
 	my (%a) = @_;
@@ -581,18 +611,7 @@ seed_person('conv-now', [
 
 # ---------------------------------------------------------------- a scheduled room inherits the owner
 {
-	my @people = (
-		{ uuid => 'owner', name => 'Gou', app => '', privilege => 'citizen', status => 'active' },
-		{ uuid => $JANE, name => 'Jane', app => 'jawn', privilege => 'citizen', status => 'active' },
-	);
-	local *subs::db_select = sub {
-		my ($table, $cols, $where) = @_;
-		my @hit = grep {
-			($_->{'uuid'} // '') eq ($where->{'uuid'} // '')
-				&& (!defined $where->{'status'} || ($_->{'status'} // '') eq $where->{'status'})
-		} @people;
-		return FakeRows->new(\@hit);
-	};
+	local *subs::db_select = \&people_db_select;
 
 	my @inherited = subs::pen_room_person({ pen_identity => 'principal' });
 	is_deeply(\@inherited, [ 'owner', 'Gou', 'principal' ],
@@ -607,6 +626,68 @@ seed_person('conv-now', [
 	);
 	is_deeply(\@live, [ $JANE, 'Jane', 'principal' ],
 		'a live session person wins over the derived owner');
+
+	# The room's own owner, by person app or by row uuid.
+	my @owned = subs::pen_room_person({ pen_identity => 'principal', pen_owner => 'mara' });
+	is_deeply(\@owned, [ 'mara-uuid', 'Mara', 'principal' ],
+		"a principal room's own owner wins over the house owner");
+	my @owned_uuid = subs::pen_room_person({ pen_identity => 'principal', pen_owner => 'mara-uuid' });
+	is_deeply(\@owned_uuid, [ 'mara-uuid', 'Mara', 'principal' ],
+		'a room owner stored as a row uuid resolves the same person');
+
+	my @guest_owner = subs::pen_room_person({ pen_identity => 'principal', pen_owner => 'sam_guest' });
+	is_deeply(\@guest_owner, [ 'owner', 'Gou', 'principal' ],
+		'a guest room owner falls back to the house owner');
+	my @unknown_owner = subs::pen_room_person({ pen_identity => 'principal', pen_owner => 'nobody-here' });
+	is_deeply(\@unknown_owner, [ 'owner', 'Gou', 'principal' ],
+		'an unknown room owner falls back to the house owner');
+
+	my @anonymous_owned = subs::pen_room_person({ pen_identity => 'anonymous', pen_owner => 'mara' });
+	is_deeply(\@anonymous_owned, [ '', '', '' ], 'an anonymous room ignores its owner');
+
+	my @live_owned = subs::pen_room_person(
+		{ pen_identity => 'principal', pen_owner => 'mara' },
+		FakeSession->new(person_uuid => $JANE),
+	);
+	is_deeply(\@live_owned, [ $JANE, 'Jane', 'principal' ],
+		'a live session person still wins over the room owner');
+
+	# The resolver and the picker's source.
+	is(subs::pen_room_owner_person('mara')->{'uuid'}, 'mara-uuid', 'a person app resolves the owner');
+	is(subs::pen_room_owner_person('mara-uuid')->{'uuid'}, 'mara-uuid', 'a row uuid resolves the owner');
+	is(subs::pen_room_owner_person($JANE)->{'uuid'}, $JANE, 'the session person is a principal owner');
+	ok(!defined subs::pen_room_owner_person('sam_guest'), 'a guest never resolves as an owner');
+	ok(!defined subs::pen_room_owner_person('nobody-here'), 'an unknown key never resolves');
+
+	my $choices = subs::pen_room_owner_choices();
+	is_deeply([ map { $_->{'key'} } @{$choices} ], [ 'jawn', 'mara' ],
+		'the picker lists the principals by their stable key, without the house owner');
+	is_deeply([ map { $_->{'name'} } @{$choices} ], [ 'Jane', 'Mara' ], 'with their names');
+}
+
+# ---------------------------------------------------------------- the room owner round-trips through a save
+{
+	local *subs::db_select = \&people_db_select;
+
+	my $convs = { 'room-x' => { uuid => 'room-x', pen_identity => 'principal' } };
+	subs::pen_room_apply_ops($convs, 'room-x', [ { scope => 'conversation', field => 'pen_owner', value => 'mara' } ]);
+	is($convs->{'room-x'}->{'pen_owner'}, 'mara', 'a save stores the chosen principal by its app');
+
+	subs::pen_room_apply_ops($convs, 'room-x', [ { scope => 'conversation', field => 'pen_owner', value => $JANE } ]);
+	is($convs->{'room-x'}->{'pen_owner'}, 'jawn', 'a uuid save stores the stable person app');
+
+	subs::pen_room_apply_ops($convs, 'room-x', [ { scope => 'conversation', field => 'pen_owner', value => 'sam_guest' } ]);
+	is($convs->{'room-x'}->{'pen_owner'}, 'jawn', 'a guest save is ignored and the stored owner stays');
+
+	subs::pen_room_apply_ops($convs, 'room-x', [ { scope => 'conversation', field => 'pen_owner', value => 'nobody-here' } ]);
+	is($convs->{'room-x'}->{'pen_owner'}, 'jawn', 'an unknown save is ignored too');
+
+	# The stored blob is what a later read sees: the key survives the JSON.
+	my $stored = decode_json(encode_json($convs));
+	is($stored->{'room-x'}->{'pen_owner'}, 'jawn', 'the owner survives the settings JSON round-trip');
+
+	subs::pen_room_apply_ops($convs, 'room-x', [ { scope => 'conversation', field => 'pen_owner', value => '' } ]);
+	ok(!exists $convs->{'room-x'}->{'pen_owner'}, 'an emptied control drops the owner back to the house owner');
 }
 
 # ---------------------------------------------------------------- the kicked room carries its person
@@ -628,13 +709,7 @@ seed_person('conv-now', [
 	local *subs::suds_grabber = sub { return 'test-suds' };
 	local *subs::rightNow = sub { return $CLOCK };
 	local *subs::c_maker = sub { return undef };
-	local *subs::db_select = sub {
-		my ($table, $cols, $where) = @_;
-		my @hit = grep { ($_->{'uuid'} // '') eq 'owner' } (
-			{ uuid => 'owner', name => 'Gou', app => '', privilege => 'citizen', status => 'active' },
-		);
-		return FakeRows->new(\@hit);
-	};
+	local *subs::db_select = \&people_db_select;
 
 	my $turns = subs::pen_room_kick('room-sched-open');
 	is($turns, 1, 'the scheduled principal room runs a turn');
@@ -642,6 +717,14 @@ seed_person('conv-now', [
 	is($INSERTED->{'app'}, 'person', 'and carries the explicit person marker');
 	is($RUN_OPTS->{'person'}, 'owner', 'the round is handed the owner');
 	is($RUN_OPTS->{'person_name'}, 'Gou', 'with their name');
+	is($RUN_OPTS->{'person_relation'}, 'principal', 'and the principal relation');
+
+	$INSERTED = undef;
+	$RUN_OPTS = undef;
+	subs::pen_room_kick('room-sched-owned');
+	is($INSERTED->{'person'}, 'mara-uuid', "a room with its own owner attributes that principal's opening row");
+	is($RUN_OPTS->{'person'}, 'mara-uuid', 'and the round runs as that principal');
+	is($RUN_OPTS->{'person_name'}, 'Mara', 'with their name');
 	is($RUN_OPTS->{'person_relation'}, 'principal', 'and the principal relation');
 
 	$INSERTED = undef;

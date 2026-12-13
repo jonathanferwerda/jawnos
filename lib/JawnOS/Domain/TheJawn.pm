@@ -361,7 +361,11 @@ sub the_jawn_relation_for {
 	my $person = $opts->{'person'};
 	if (ref $person eq 'HASH') {
 		my $app = (defined $person->{'app'} && !ref $person->{'app'}) ? "$person->{'app'}" : '';
-		my $self_app = eval { &voice_funnel_self_app() };
+		# The house's own app is a settings read (and a people scan); a caller
+		# that asks about many people rows passes it once instead.
+		my $self_app = $opts->{'self_app'};
+		$self_app = eval { &voice_funnel_self_app() }
+			unless defined $self_app && !ref $self_app;
 		$self_app = '' unless defined $self_app && !ref $self_app;
 		return 'principal' if length $app && length $self_app && $app eq $self_app;
 		my $by_priv = $the_jawn_relation_from_privilege->($person->{'privilege'});

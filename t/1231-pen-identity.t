@@ -231,6 +231,11 @@ sub call_pen {
 	like($src, qr/value="anonymous"/, 'with the anonymous option');
 	like($src, qr/value="principal"/, 'and the principal option');
 	like($src, qr/\$con->\{'pen_identity'\}/, 'reading the current room value');
+	like($src, qr/setting="pen_owner"/, 'and a pen_owner control beside it');
+	like($src, qr/'House owner'/, 'whose blank choice is the house owner');
+	like($src, qr/pen_room_owner_choices/, 'filled from the principal people');
+	like($src, qr/class="pen_owner_row"[^\n]*display:none/,
+		'and hidden while the room is anonymous');
 }
 
 done_testing();

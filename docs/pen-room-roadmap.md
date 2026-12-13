@@ -115,6 +115,20 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       scheduled room inherits nobody and stays anonymous. The round loop
       itself (`pen_room_run`) is shared by the websocket path and the tick.
 
+- [x] Room owner (`pen_owner`): a principal room may name the principal it
+      speaks as, so a scheduled room need not always run as the fixed house
+      owner. The picker sits beside You are (a person app or people-row uuid
+      — the key `people_index` and the Health person picker share across a
+      person's devices), its blank choice is the house owner, and it shows
+      only while the room is principal. A save accepts a key only when it
+      resolves to an active person the relation calls the principal; an
+      unknown or guest key is ignored (the stored owner stays), and an
+      emptied control drops the key. `pen_room_person` resolves the live
+      session first, then a principal room's own owner, then the house owner;
+      an anonymous room ignores the key entirely. A key stored before its
+      person was revoked or removed falls back to the house owner rather than
+      breaking the kick.
+
 - [x] Person continuity, the same layer the Guide has. A Pen turn carries the
       person behind it — the session's person, else the person its paired
       device belongs to — and new `pen_messages` rows store `person`, so the
@@ -130,8 +144,9 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       and skips the current thread. A room gets the name and the person layer
       only with `pen_identity=principal`; an anonymous room gets nothing new
       and the cast's own cross-room note stays person-free. A scheduled room
-      has no session, so a principal room takes the house owner's person row
-      for its round (the live session's person always wins when there is one);
+      has no session, so a principal room takes its own Room owner when one is
+      chosen, else the house owner's person row, for its round (the live
+      session's person always wins when there is one);
       an anonymous scheduled room stays anonymous. Bounds: 40 rows
       for the always-on block, 200 for recall, six subjects and 700 characters
       for the block; no model call for memory, and no full-archive read on a
