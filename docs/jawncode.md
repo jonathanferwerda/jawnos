@@ -2,7 +2,7 @@
 
 **Status:** the compiler, the IR, the **golden compile**, **programs**, the
 **runtime flip** and the **condition/schedule VM** have landed. All 178
-`@gb::app_actions` rows, all 82 `@gb::guide_tools` entries, the 19
+`@gb::app_actions` rows, all 83 `@gb::guide_tools` entries, the 19
 `@gb::coding_tools` verbs and the five hand-written policy rows are emitted as
 jawncode, compiled, and compared with the live contract
 (`t/628-jawncode-golden.t`). The Guide and the voice now emit a
@@ -12,7 +12,7 @@ reads them is landed and driven by an opt-in scheduler (`t/634`, `t/636`, `t/637
 `@gb::app_actions` is now built from the generated static data
 (`perl/gb/app_actions_generated.pl`), merged with the speech coderefs that stay
 in the hand-written rows (`perl/gb/14_app_actions_registry.pl`, `t/631`). The
-82 guide tools and the five policy rows are flipped the same way: the boot
+83 guide tools and the five policy rows are flipped the same way: the boot
 registry reads `perl/gb/guide_tools_generated.pl` (`t/639`) and
 `help::capability_policy` reads `perl/gb/capability_policy_generated.pl`
 (`t/640`), with their emitted jawncode checked in beside them. The app-action
@@ -658,7 +658,7 @@ and compares:
   `group` (`subs::voice_action_group`), and **speech presence**. The row's
   `speech` is a Perl coderef, so only presence is carried (one `(speech builtin)`
   marker), never the code.
-- 82 `@gb::guide_tools` entries — name, slot names vs `args`, `desc`, the voice
+- 83 `@gb::guide_tools` entries — name, slot names vs `args`, `desc`, the voice
   group (`subs::voice_verb_group`, skipped when it is the gate-only `always`),
   and effect vs the controller's read/write maps
   (`lib/JawnOS/Controller/manager_help.pm`). A tool in neither map is
@@ -744,7 +744,7 @@ module is compiled from `perl/gb/guide_tools.jawncode`, with
 `subs::voice_verb_group(name)`. `help::capability_policy` reads
 `perl/gb/capability_policy_generated.pl` and keeps `%CAPABILITY_POLICY` as the
 fallback and emitter source. `t/639` and `t/640` compare each flipped array to
-its generated source, pin the counts (82 tools, five policy rows), and refuse a
+its generated source, pin the counts (83 tools, five policy rows), and refuse a
 stale or mutated source or module.
 
 The app-action source is now the emitter's input. `perl/gb/app_actions.jawncode`
@@ -849,7 +849,7 @@ only on the surfaces it declares.
   on the checked-in module and refuses a mutated copy.
 - `t/639-jawncode-guide-tools-flip.t` — `@gb::guide_tools` is built from
   `perl/gb/guide_tools_generated.pl` and is identical to
-  `@gb::guide_tools_fallback` in count (82), order, name, args, desc, example,
+  `@gb::guide_tools_fallback` in count (83), order, name, args, desc, example,
   planned and the `peer` flag; the checked-in `perl/gb/guide_tools.jawncode`
   parses and compiles to one capability per tool; `--tools-check` and
   `--tools-module-check` pass and refuse a mutated copy of either.

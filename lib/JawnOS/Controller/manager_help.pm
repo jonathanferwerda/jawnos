@@ -968,6 +968,7 @@ sub action_34818 {
 			|| &help::travel_intent_plan($question)
 			|| &help::studio_intent_plan($question)
 			|| &help::synth_intent_plan($question)
+			|| &help::phone_intent_plan($question)
 			|| &help::delayed_intent_plan($question)
 			|| &help::start_intent_plan($question)
 			|| &help::quick_reply_plan($question);
@@ -1839,7 +1840,7 @@ sub action_34818 {
 		my %GUIDE_READ_VERB = map { $_ => 1 } qw(
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
-			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query
+			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
@@ -3335,6 +3336,34 @@ sub action_37742 {
 		});
 	} || {};
 	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read the Synth library.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
+# The phone answer: the call log as the Phone app shows it - recent and
+# missed calls, callers still waiting for a call back, calls by person or
+# number, one call in full, counts, voicemail and its filed words, screened
+# calls and their filed words, the screening switch, and whether a call is
+# up now. "mode" picks the shape; person, number, q, uuid and count narrow
+# it. Texting stays the chat lane's, who-a-person-is stays People's, and
+# last-saw stays history's; placing a call stays with the staged phone
+# actions. This route only reads - it never places a call.
+# GET /manager/help/phone_query
+sub action_37743 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_phone_answer({
+			mode => $c->param('mode') || '',
+			person => $c->param('person') || '',
+			number => $c->param('number') || '',
+			q => $c->param('q') || '',
+			search => $c->param('search') || '',
+			uuid => $c->param('uuid') || '',
+			count => $c->param('count') || '',
+			timestamp => $c->param('timestamp') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read your calls.') })
 		unless ref $r eq 'HASH' && $r->{'ok'};
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }

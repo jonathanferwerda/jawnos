@@ -4147,6 +4147,135 @@ sub voice_funnel_synth_answer {
 }
 
 
+# Turn a phone-shaped question into guide_phone_answer arguments, or undef
+# when the shape does not settle. The decline list is deliberate:
+# - chat/text shapes stay with the chat lane (its sibling subagent owns
+#   texting): send/text/message/chat/sms words decline here;
+# - who-a-person-is shapes stay with People/person: "who is X", the roster,
+#   contacts and my people decline - a person named in a calls-from/by
+#   shape is used only to find their number through the phone's own
+#   contact helper inside guide_phone_answer;
+# - last-saw shapes stay history's: "when did I last talk/call X";
+# - commands never become reads: dial/call/ring/turn on screening/arm/
+#   block/hang up stay with the staged phone actions and
+#   help::phone_intent_plan. This parser only reads, and never places a
+#   call.
+# Claimed: recent calls, who called, the call log, missed calls, callers
+# still waiting for a call back, voicemail, screened calls and the words a
+# caller left, the screening switch's state, whether a call is up now, and
+# calls from a named person or number.
+sub _voice_funnel_phone_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	$low =~ s/\s+/ /g;
+	$low =~ s/^\s+|\s+$//g;
+	$low =~ s/[?.!]+\s*$//;
+	return undef unless length $low;
+
+	# --- declines: the neighbours' exact shapes, first ---
+	# Chat texting is the chat lane's, not a phone read.
+	return undef if $low =~ /\b(?:send|sent)\b.*\b(?:text|message|sms|chat)\b/
+		|| $low =~ /\b(?:text|message|chat)\s+(?:to\s+)?[a-z0-9+]/ && $low !~ /\bvoicemail\b/
+		|| $low =~ /\bsms\b/;
+	# People owns who a person is; a phone lookup by name is only the
+	# calls-from shape below, which names no who-is question.
+	return undef if $low =~ /\bwho\s+(?:is|are)\b(?!\s+waiting\b)/
+		|| $low =~ /\broster\b|\bcontacts?\b|\bmy\s+people\b|\brelationships?\b/;
+	# History keeps last-saw / talked shapes.
+	return undef if $low =~ /\bwhen\s+did\s+(?:i|we)\s+last\b/
+		|| $low =~ /\blast\s+(?:saw|seen|talk(?:ed)?(?:\s+to)?|spoke|call(?:ed)?)\b.*\b(?:when|how long)\b/
+		|| $low =~ /\bhow\s+many\s+times\b.*\bcall/;
+	# Other panels' shapes.
+	return undef if $low =~ /\b(?:weather|forecast|temperature|rain)\b/;
+	return undef if $low =~ /\b(?:e-?mails?|inbox|mailbox|notes?|tasks?|headlines?)\b/;
+	return undef if $low =~ /\bphotos?\b|\bappointments?\b|\bmeetings?\b|\bbirthdays?\b/;
+	# Commands never become reads here. The screening-state question is a
+	# read and is claimed below before this decline can see it.
+	my $screening_read = $low =~ /\bcall\s+screening\b/
+		&& $low =~ /^\s*(?:is|are|was|were|what|how)\b/;
+	return undef if !$screening_read
+		&& $low =~ /^(?:please\s+)?(?:call|dial|ring|phone|send|turn|switch|start|stop|enable|disable|arm|block|unblock|hang\s+up|answer|reject|connect|route)\b/;
+
+	# The trigger shapes, each settling on one read mode.
+	# Callers still waiting for a call back.
+	if ($low =~ /\bwaiting\b.*\bcall\s*back\b|\bwaiting\b.*\bcallback\b/
+		|| $low =~ /\bwho\s+is\s+waiting\b/) {
+		return { mode => 'waiting' };
+	}
+	# The screening switch's state.
+	if ($low =~ /\bcall\s+screening\b/ || $low =~ /\bis\s+screening\s+(?:on|off)\b/) {
+		return { mode => 'screening' };
+	}
+	# Whether a call is up now.
+	if ($low =~ /\bam\s+(?:i|we)\s+on\s+a\s+call\b/
+		|| $low =~ /\bwho\s+am\s+(?:i|we)\s+talking\s+to\s+now\b/
+		|| $low =~ /\btalking\s+now\b/
+		|| $low =~ /\bcall\s+(?:up|ongoing|in\s+progress)\b/
+		|| $low =~ /\bis\s+anyone\s+on\s+a\s+call\b/) {
+		return { mode => 'current' };
+	}
+	# Screened calls and the words their callers left.
+	if ($low =~ /\bscreened\s+calls?\b/
+		|| $low =~ /\bwhat\s+did\s+the\s+caller\s+(?:say|said)\b/
+		|| $low =~ /\bcaller'?s?\s+(?:words|saying)\b/) {
+		return { mode => 'screened' };
+	}
+	# Voicemail.
+	if ($low =~ /\bvoicemails?\b/) {
+		return { mode => 'voicemail' };
+	}
+	# Missed calls, listed or counted.
+	if ($low =~ /\bmissed\s+calls?\b/ || $low =~ /\bunanswered\s+calls?\b/) {
+		return { mode => 'counts' } if $low =~ /\bhow\s+many\b/;
+		return { mode => 'missed' };
+	}
+	if ($low =~ /\bhow\s+many\s+calls?\b/) {
+		return { mode => 'counts' };
+	}
+	# Calls by a person or a number.
+	my $args = {};
+	my $digits;
+	$digits = $1 if $low =~ /(\+?1?[\s().-]*\d[\d\s().-]{6,}\d)\s*$/;
+	$digits = undef unless defined $digits && $digits =~ /\d/;
+	if (defined $digits) {
+		my $clean = $digits;
+		$clean =~ s/\D+//g;
+		$args->{'number'} = $clean if length $clean >= 7;
+	}
+	if (!length($args->{'number'} // '') && $low =~ /\bcalls?\s+(?:from|by|with)\s+(.+?)\s*$/) {
+		my $who = $1;
+		$who =~ s/^(?:the\s+)//;
+		$who =~ s/\s+(?:today|yesterday|tonight|this\s+week|last\s+week)$//;
+		if (length $who && $who !~ /^(?:today|yesterday|missed|voicemail)$/
+			&& $low !~ /\bhow\s+many\s+times\b/) {
+			$args->{'person'} = $who;
+		}
+	}
+	if (length($args->{'person'} // '') || length($args->{'number'} // '')) {
+		return { mode => 'search', %{ $args } };
+	}
+	# Recent calls, who called, and the call log itself.
+	if ($low =~ /\brecent\s+calls?\b/
+		|| $low =~ /\bwho\s+called\b/
+		|| $low =~ /\bcall\s+log\b/
+		|| $low =~ /\blast\s+calls?\b/
+		|| $low =~ /^\s*(?:list|show|read|check)\b.*\bcalls?\b/) {
+		return { mode => 'recent' };
+	}
+	return undef;
+}
+
+sub voice_funnel_phone_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_phone_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_phone_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	return { handled => 1, kind => 'phone_query', mode => $params->{'mode'}, speech => $r->{'speech'} };
+}
+
 # ---- measures --------------------------------------------------------------
 # A measure is recorded on the person's own app: each measure appointment
 # carries an array in `measures`, and one element of that array is one reading
@@ -4746,6 +4875,12 @@ sub voice_funnel_fast($text, $meta = {}) {
 	# command decline in the parser (see it).
 	my $synth = &voice_funnel_synth_answer($text, $meta);
 	return $synth if $synth;
+	# The call log itself: recent and missed calls, callers waiting for a
+	# call back, voicemail, screened-call words, the screening switch and
+	# live call state. Chat texting, who-a-person-is, last-saw and every
+	# command decline in the parser (see it) - it only reads.
+	my $phone = &voice_funnel_phone_answer($text, $meta);
+	return $phone if $phone;
 	# Wave 2's family resolvers: travel distance/nearest/named moment, media
 	# counts/next episode, and the daily shapes. Each returns undef when it is not
 	# sure, so the natural-language Guide keeps the turn.

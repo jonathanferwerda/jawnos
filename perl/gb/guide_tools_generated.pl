@@ -585,6 +585,21 @@ our @guide_tools_generated = (
 		},
 	},
 	{
+		name => 'phone_query',
+		desc => 'answer a phone question from the Phone app\'s own recent calls, voicemail and screening state: recent calls listed, missed calls, callers still waiting for a call back, calls by a person ("person", found only through the house\'s own contact number for them) or by "number", a word search ("q") over caller and number, one call in full ("uuid"), counts, voicemail with its filed words, screened calls and the words the phone filed for them, whether call screening is on, and whether a call is up now. Set "mode" to recent, missed, waiting, voicemail, screened, screening, current, search, one, counts or status. Texting stays with the chat lane, who a person is stays with People, and last-saw stays history\'s. Placing a call, turning screening on or off and calling a missed caller back stay with the staged phone actions (dial, start_screening, callback_missed) for confirmation. It never guesses a number or a caller, and it never places a call',
+		example => '{"action":"phone_query","mode":"recent"}',
+		args => {
+			'count' => '5',
+			'mode' => 'recent',
+			'number' => '5199188319',
+			'person' => 'testing',
+			'q' => 'testing',
+			'search' => 'testing',
+			'timestamp' => 'a moment in epoch milliseconds',
+			'uuid' => 'a call uuid',
+		},
+	},
+	{
 		name => 'agenda',
 		desc => 'answer what is on the person\'s calendar: set "period" to today, tomorrow or this week to list that period\'s appointments, or set "which" to next for their next appointment. It reads only the appointments they can see, grouped by day; never guess an appointment',
 		example => '{"action":"agenda","period":"today"}',

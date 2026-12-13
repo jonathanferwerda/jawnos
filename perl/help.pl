@@ -5426,6 +5426,108 @@ sub studio_intent_plan {
 	return undef;
 }
 
+# Turn a clear phone command into its staged phone action:
+#   "call testing"
+#   "dial 5199188319"
+#   "turn call screening on"
+#   "call back the last missed call"
+# The returned plan is the executor's to stage (confirm-gated by the phone
+# app action itself) - this plan never writes and never places a call.
+# A named person resolves only through the phone's own contact helper
+# (subs::contact_for_name); a name or number that does not settle declines
+# rather than guessing one. Texting stays with the chat lane, who a person
+# is stays with People, reads stay with phone_query and the fast path, and
+# arming the gateway for one screened call stays with its own action.
+sub phone_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $flat = lc "$question";
+	$flat =~ s/[\x{2018}\x{2019}]/'/g;
+	$flat =~ s/\s+/ /g;
+	$flat =~ s/^\s+|\s+$//g;
+	$flat =~ s/^(?:please\s+)//;
+	$flat =~ s/\s*(?:please|now)\s*[.!]*\s*$//;
+	$flat =~ s/[.!]\s*$//;
+	return undef unless length $flat;
+	# Reads never become writes.
+	return undef if $flat =~ /^(?:what|how|when|where|who|why|is|are|was|were|read|list|show|check|tell)\b/;
+	# Texting is the chat lane's, never a dial.
+	return undef if $flat =~ /\b(?:text|message|chat|sms)\b/;
+	# People owns who a person is; a dial target is not that question.
+	return undef if $flat =~ /\bwho\s+is\b|\broster\b|\bcontacts?\b/;
+	# Arming the gateway for the next call is its own staged action.
+	return undef if $flat =~ /^arm\b|\breceptionist\b|\bgateway\b/;
+
+	# The screening switch: the declared start_screening toggle, on or off.
+	if ($flat =~ /\bscreening\b/ && $flat =~ /\b(?:turn|switch|start|stop|enable|disable)\b/) {
+		my $enabled;
+		if ($flat =~ /\b(?:on|start|enable)\b/) {
+			$enabled = '1';
+		}
+		elsif ($flat =~ /\b(?:off|stop|disable)\b/) {
+			$enabled = '0';
+		}
+		return undef unless defined $enabled;
+		return {
+			action => 'app', app => 'phone', do => 'start_screening',
+			params => { enabled => $enabled },
+			final => 1,
+		};
+	}
+	return undef if $flat =~ /\bscreening\b/;
+
+	# Calling a missed caller back is a staged dial of the newest missed
+	# number the Recent rows settle on - never a guess, and no missed call
+	# means no plan.
+	if ($flat =~ /^call\s+back\b/ || $flat =~ /^return\s+(?:the\s+)?missed\s+call\b/) {
+		return undef unless $flat =~ /\bmissed\b/ || $flat =~ /^call\s+back\s+(?:him|her|them|whoever|the missed caller)?\s*$/;
+		my $rows = eval { &subs::_guide_phone_rows('') } || [];
+		my ($missed) = grep { ($_->{'type'} // '') eq 'cancel' } @{$rows};
+		return undef unless $missed && length($missed->{'account'} // '');
+		my $number = $missed->{'account'};
+		$number =~ s/[^\d+#*]//g;
+		return undef unless length $number;
+		return {
+			action => 'app', app => 'phone', do => 'dial',
+			params => { number => $number },
+			final => 1,
+		};
+	}
+
+	# Dial a named number, or a named person the house has a number for.
+	my $target;
+	if ($flat =~ /^(?:call|dial|ring|phone)\s+(.+)$/) {
+		$target = $1;
+	}
+	return undef unless defined $target && length $target;
+	$target =~ s/^(?:the\s+)//;
+	$target =~ s/\s+$//;
+	return undef if $target =~ /^(?:me|back|him|her|them|it|the phone)$/;
+	# An explicit number: digits the person actually said. Fewer than seven
+	# digits is not a number we may dial.
+	if ($target =~ /^\+?[\d\s().#*-]+$/) {
+		my $number = $target;
+		$number =~ s/[^\d+#*]//g;
+		my $digits = $number;
+		$digits =~ s/\D+//g;
+		return undef unless length $digits >= 7;
+		return {
+			action => 'app', app => 'phone', do => 'dial',
+			params => { number => $number },
+			final => 1,
+		};
+	}
+	# A person's name: only the house's own contact line settles it.
+	my $number = eval { &subs::contact_for_name($target, 'phone') } || '';
+	$number =~ s/[^\d+#*]//g;
+	return undef unless length $number;
+	return {
+		action => 'app', app => 'phone', do => 'dial',
+		params => { number => $number, person => $target },
+		final => 1,
+	};
+}
+
 # Turn a clear mark-mail-read command into its staged email action:
 #   "mark all my mail read"
 #   "mark the inbox read"
