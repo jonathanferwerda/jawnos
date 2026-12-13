@@ -538,6 +538,19 @@ function jawnosSearchOpen(app) {
 	var special_toggle = Object.prototype.hasOwnProperty.call(special, app) ? special[app] : '';
 	var toggle = special_toggle ? $(special_toggle) : $(document.getElementById(app + '_toggle'));
 	if (toggle.length) { toggle.trigger('click'); return; }
+	// A known app (the server's own gb::known_appts list, stamped into the page)
+	// still opens as the app itself: its window comes from the app's own opener,
+	// never the appointment record that shares its name. The toggles above miss
+	// a layout without the menu's button in the document, so the window opener is
+	// the last app path; a window already on screen is pressed instead of
+	// reopened, so its state stays. Only a name the house does not know is an
+	// appointment, and only then does the centre view open.
+	if (typeof jawnos_builtin_apps != 'undefined' && jawnos_builtin_apps
+		&& Object.prototype.hasOwnProperty.call(jawnos_builtin_apps, app)) {
+		var open_win = $('.wind').filter(function () { return $(this).attr('app') === app; });
+		if (open_win.length && typeof pressWindow == 'function') { pressWindow(open_win.first()); return; }
+		if (typeof jawnosOpenApp == 'function' && jawnosOpenApp(app)) { return; }
+	}
 	if (typeof appointmentGrabber == 'function') { appointmentGrabber(app, Date.now()); }
 }
 

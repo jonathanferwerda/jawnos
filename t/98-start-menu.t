@@ -365,6 +365,10 @@ unlike($menu_js, qr/if \(\$\('\.start_menu_main_display'\)\.length\)/,
 like($menu_js, qr/jawnosSearchMatches\(query\)/, 'using the global search\'s ranking');
 like($menu_js, qr/startMenuSearchHide\(\);\s*\n\s*jawnosSearchOpen\(app\)/, 'and its openers');
 like($menu_js, qr/function startMenuSearchMove\(direction\)/, 'the arrows walk the results');
+# The first arrow pressed before the index has answered is held and walked on the
+# list that lands, so a fast typist's first press already picks a row.
+like($menu_js, qr/jawnosSearchIndex\(\)\.then\(function \(\) \{[\s\S]{0,240}?startMenuSearchMove\(step\);/, 'a held arrow walks the list once it lands');
+like($menu_js, qr/startMenuSearchHide\(\);\s*\n\s*jawnosSearchOpen\(app\);/, 'Enter opens the chosen app through its opener');
 like($menu_js, qr/jawnosSearchResultsPlace\(\$\('#start_menu_filter'\), box\)/,
 	'and the dropdown hugs the header filter');
 like($css, qr/#start_menu_search_results\s*\{/, 'the dropdown has its own face');

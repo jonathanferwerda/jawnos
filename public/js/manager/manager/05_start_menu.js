@@ -720,11 +720,28 @@ $(document).on('keydown', '#start_menu_filter', function (e) {
 	var box = $('#start_menu_search_results');
 	var shown = box.is(':visible');
 	if (code == 40 || code == 38) {
+		var step = (code == 40 ? 1 : -1);
 		if (!shown) { startMenuSearchShow($(this).val()); shown = box.is(':visible'); }
-		if (!shown) { return; }
+		if (!shown) {
+			// The first list is still being fetched: the press is held and the walk
+			// runs on the list that lands, so the first arrow already picks a row
+			// instead of doing nothing.
+			var query = $(this).val();
+			if (!$.trim(query) || typeof jawnosSearchIndex != 'function') { return; }
+			if (typeof jawnosSearchApps != 'undefined' && jawnosSearchApps) { return; }
+			var field = $(this);
+			e.preventDefault();
+			e.stopImmediatePropagation();
+			jawnosSearchIndex().then(function () {
+				if (field.val() !== query) { return; }
+				startMenuSearchShow(query);
+				startMenuSearchMove(step);
+			});
+			return;
+		}
 		e.preventDefault();
 		e.stopImmediatePropagation();
-		startMenuSearchMove(code == 40 ? 1 : -1);
+		startMenuSearchMove(step);
 	}
 	else if (code == 13) {
 		// Enter opens the row the arrows walked to; with none chosen, an exact

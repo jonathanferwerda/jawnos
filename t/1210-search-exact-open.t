@@ -28,6 +28,15 @@ like($js, qr/jawnosSearchEnterConsumed = true;\s*\n\s*jawnosSearchOpen\(app\);/,
 	'opening the app owns that Enter, so timed_input does not add');
 like($js, qr/if \(app == 'display'\) \{[\s\S]{0,200}?jawnosOpenApp\('display'\)/,
 	'Display opens through its own app opener, not the centre view wrapper');
+# An app the house knows opens as the app itself: when no toggle is in the
+# document, the window opener runs (pressing a window already open) and the
+# centre view - the appointment record of the same name - is never reached.
+like($js, qr/typeof jawnos_builtin_apps != 'undefined' && jawnos_builtin_apps\s*\n\s*&& Object\.prototype\.hasOwnProperty\.call\(jawnos_builtin_apps, app\)\)/,
+	'a known app is recognised by the server\'s own catalogue');
+like($js, qr/hasOwnProperty\.call\(jawnos_builtin_apps, app\)\) \{[\s\S]{0,400}?jawnosOpenApp\(app\)/,
+	'and opens through the app window opener');
+unlike($js, qr/hasOwnProperty\.call\(jawnos_builtin_apps, app\)\) \{(?:(?!\n\t\})[\s\S])*appointmentGrabber/,
+	'never through the appointment centre view');
 
 my $menu_js = read_file("$root/public/js/manager/manager/05_start_menu.js");
 like($menu_js, qr/jawnosSearchExactApp\(\$\(this\)\.val\(\)\)/,
