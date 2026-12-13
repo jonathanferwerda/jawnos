@@ -14446,6 +14446,9 @@ function musicVideoMseAnchor() {
 	var clock = m.primary ? m.overlay : m.original;
 	if (!m.active || !m.overlay || !clock || m.anchored) { return; }
 	m.anchored = true;
+	// An anchored run is a healthy run: refill the reconnect budget here, not
+	// on the stream announcement (see the stream handler).
+	m.reconnect_attempts = 0;
 	m.held = false;
 	musicVideoMseHoldCancel();
 	var t = musicVideoMseStartTime();
@@ -15463,7 +15466,10 @@ function musicVideoMseMessage(raw) {
 		// re-encoded from the live second, so do not hold the browser's sound.
 		var was_seek = !!m.seek_pending || !!d.flush;
 		m.seek_pending = false;
-		m.reconnect_attempts = 0;
+		// Not a health reset: a run that announces a stream and dies a second
+		// later must spend the reconnect budget, or it loops forever (the
+		// 2026-12-12 storm: resets every ~1.3 s, span stuck at 0, audio stack
+		// churning). Only the anchor proves a run lives; it resets there.
 		m.awaiting = false;
 		m.anchored = false;
 		var v = m.original;
@@ -15516,7 +15522,13 @@ function musicVideoMseMessage(raw) {
 		musicVideoMseEndStream();
 		return;
 	}
-	if (d.type == 'error') { musicVideoMseReconnect(); }
+	if (d.type == 'error') {
+		// Name the relay's sentence in mse.log: it is the only record of why
+		// a run died (the Manager log never shows the websocket worker's
+		// relay lines on the laptop, 2026-12-12).
+		musicVideoMseLog('error ' + (d.error || ''));
+		musicVideoMseReconnect();
+	}
 }
 
 // True when a run the route started has no picture to show. A long pause can

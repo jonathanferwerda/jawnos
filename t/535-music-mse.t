@@ -169,7 +169,7 @@ like($mse, qr/if \(!m\.freeze && m\.last_frame\) \{ m\.freeze = m\.last_frame; \
 like($mse, qr/if \(ws\) \{ try \{ ws\.close\(\); \} catch \(e\) \{\} \}/,
 	'a missing socket still takes the full reconnect');
 like($mse, qr/musicVideoMseConnect\(\)/, 'the fallback reconnects');
-like($mse, qr/if \(d\.type == 'error'\) \{ musicVideoMseReconnect\(\); \}/, 'a server error reconnects');
+like($mse, qr/if \(d\.type == 'error'\) \{[\s\S]{0,300}?musicVideoMseReconnect\(\);/, 'a server error reconnects');
 like($js, qr/var plan = \(typeof musicVideoFxPlan == 'function'\) \? musicVideoFxPlan\(\) : null;/,
 	'an fx change on a live run builds the plan object');
 like($js, qr/plan\.time = at;/,
