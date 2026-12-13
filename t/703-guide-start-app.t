@@ -529,7 +529,7 @@ is_deeply(
 # ------------------------------------------------------ the answer cache key
 {
 	my $key = Manager::_guide_answer_key('start sausages', 'act', '', 'dev');
-	like($key, qr/\Av2\x1f/, 'the answer cache key carries the version prefix');
+	like($key, qr/\Av3\x1f/, 'the answer cache key carries the version prefix');
 	isnt($key, join("\x1f", 'start sausages', 'act', '', 'dev'),
 		'an unversioned key cannot answer the corrected turn');
 	my $sub = Manager::_guide_answer_subcontext($key);

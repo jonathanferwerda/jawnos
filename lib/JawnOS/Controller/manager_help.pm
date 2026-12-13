@@ -396,10 +396,12 @@ sub action_37715 {
 
 # The short-TTL answer cache: a repeated read question should not pay a model
 # turn again. The key folds the question to its words and binds it to the act
-# surface, the window in front and this machine. The value is the observation a
-# terminal read just produced, kept for 30 seconds. The row is already per device
-# and the key carries the device too, so a shared row can never answer for
-# another machine.
+# surface, the window in front, this machine, the person and the resolved
+# conversation. A shared device can host two people and one person can switch
+# characters, so without those two the cache could serve another thread's
+# answer. The value is the observation a terminal read just produced, kept for
+# 30 seconds. The row is already per device and the key carries the device too,
+# so a shared row can never answer for another machine.
 
 # Fold a question to the shape the cache compares: lower case, punctuation and
 # whitespace runs collapsed to one space, trimmed and bounded. Bounded so a
@@ -417,19 +419,23 @@ sub _guide_answer_norm {
 
 # Bumped when a corrected turn must not be answered by an older cached read.
 # "start sausages" was cached as a capability dump before the start intent
-# existed; the version rides in the key so no pre-fix entry can answer it.
-my $GUIDE_ANSWER_VERSION = 'v2';
+# existed; the version rides in the key so no pre-fix entry can answer it. v3
+# adds the person and the resolved conversation, so no pre-fix shared-device
+# entry can answer a different person or character.
+my $GUIDE_ANSWER_VERSION = 'v3';
 
-# The key string: version + normalized question + surface + window app + device.
-# The journal profile's updated stamp rides along: a turn answered with what
-# the Guide learned from the journal must not be served from cache after that
-# summary changes or is forgotten.
+# The key string: version + normalized question + surface + window app + device
+# + person + conversation. The journal profile's updated stamp rides along: a
+# turn answered with what the Guide learned from the journal must not be served
+# from cache after that summary changes or is forgotten. A caller that cannot
+# know the person or the conversation passes '' and keeps the key safe.
 sub _guide_answer_key {
-	my ($question, $surface, $window_app, $device) = @_;
+	my ($question, $surface, $window_app, $device, $person, $conversation) = @_;
 	my $q = &_guide_answer_norm($question);
 	return '' unless length $q;
 	my $journal_stamp = eval { &handbook_journal_profile_load()->{'updated'} } || 0;
-	return join("\x1f", $GUIDE_ANSWER_VERSION, $q, $surface // '', $window_app // '', $device // '', $journal_stamp);
+	return join("\x1f", $GUIDE_ANSWER_VERSION, $q, $surface // '', $window_app // '', $device // '',
+		$person // '', $conversation // '', $journal_stamp);
 }
 
 # The cache column is small, so the key rides as its own sha256 hex digest.
@@ -1282,9 +1288,10 @@ sub action_34818 {
 	# A repeated read question answers from the short-TTL cache the verb route
 	# fills after a terminal read, so the same question does not pay a model turn
 	# again. Only a stored answer with a future expiry is used; the key binds the
-	# words to the act surface, the window and this machine.
+	# words to the act surface, the window, this machine, the person and the
+	# resolved conversation.
 	if (length $question) {
-		my $ckey = &_guide_answer_key($question, 'act', $window_app, $device);
+		my $ckey = &_guide_answer_key($question, 'act', $window_app, $device, $person, $conversation);
 		if (length $ckey) {
 			my $cached = &subs::cache_get({
 				app => $GUIDE_ANSWER_APP,
@@ -2528,13 +2535,14 @@ sub action_36856 {
 		? $observation : undef;
 	&subs::guide_turn_result($turn, $ok, $app, $result_uuid, $outcome, undef, $turn_error)
 		if defined $turn && length $turn;
-	# The turn's own question, surface, window and device name the cache key. It
-	# is computed once so a failed read can clear the entry a previous success
-	# left, and a terminal read can store the new answer under the same key.
+	# The turn's own question, surface, window, device, person and conversation
+	# name the cache key. It is computed once so a failed read can clear the entry
+	# a previous success left, and a terminal read can store the new answer under
+	# the same key.
 	my ($cache_key, $cache_question) = ('', '');
 	if (defined $turn && length $turn) {
 		my $found = &subs::db_select_simple('guide_turn',
-			['question', 'surface', 'window_app', 'device'], { uuid => $turn });
+			['question', 'surface', 'window_app', 'device', 'person', 'conversation'], { uuid => $turn });
 		my $t = $found ? $found->hashes->[0] : undef;
 		if (ref $t eq 'HASH' && defined $t->{'question'} && length $t->{'question'}) {
 			$cache_question = $t->{'question'};
@@ -2543,6 +2551,8 @@ sub action_36856 {
 				(defined $t->{'surface'} && length $t->{'surface'}) ? $t->{'surface'} : 'act',
 				$t->{'window_app'},
 				$t->{'device'},
+				$t->{'person'},
+				$t->{'conversation'},
 			);
 			$cache_key = '' unless length $cache_key;
 		}
@@ -2557,9 +2567,10 @@ sub action_36856 {
 		});
 	}
 	# A successful terminal read is the answer: keep it for a few seconds, keyed
-	# by the turn's own question, surface, window and device, so the same read
-	# question answers without another model turn. A failed, staged or
-	# non-terminal action never lands here, and the expiry is checked on read.
+	# by the turn's own question, surface, window, device, person and
+	# conversation, so the same read question answers without another model
+	# turn. A failed, staged or non-terminal action never lands here, and the
+	# expiry is checked on read.
 	if ($ok && $terminal && defined $observation && length $observation
 		&& length $cache_key) {
 		&subs::cache_set(

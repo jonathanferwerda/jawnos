@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5658 - Guide and Pen: make repeated answers cheaper without sharing a thread
 - v0.1.5657 - Pen: give solo Pen its own one-to-one persona register
 - v0.1.5656 - Office Writer: an unsent draft and a version history in the shared text store
 - v0.1.5655 - Chat: an unsent composer draft and a History to put earlier words back

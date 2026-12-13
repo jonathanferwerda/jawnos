@@ -1397,6 +1397,73 @@ sub pen_person_identity {
 	return ($person_uuid, $name, $relation);
 }
 
+# ---- Solo Pen's short-TTL answer cache -------------------------------------
+# A repeated solo turn (the same conversation, the same newest user line, the
+# same model and the same memory) must not pay a model call again. The key is
+# ids and digests, never the words themselves; it is bound to the person and the
+# conversation so two people or two threads never share a reply. A new message
+# changes the newest user uuid, so no explicit invalidation is needed; the entry
+# also expires on its own. A room turn — several speakers and one shared
+# transcript — and any reply that generated or staged media are never stored.
+my $PEN_ANSWER_CONTEXT = 'pen_answer';
+my $PEN_ANSWER_APP = '__president';
+my $PEN_ANSWER_TTL_MS = 45_000;
+my $PEN_ANSWER_VERSION = 'v1';
+
+# A one-way digest: a caller can compare two prompts or two memory states
+# without either text landing in a cache key.
+sub _pen_answer_digest {
+	my ($text) = @_;
+	my $s = (defined $text && !ref $text) ? "$text" : '';
+	return '' unless length $s;
+	utf8::encode($s) if utf8::is_utf8($s);
+	return sha256_hex($s);
+}
+
+# The cache column is small, so the key rides as its own sha256 hex digest.
+sub _pen_answer_subcontext {
+	my ($key) = @_;
+	return '' unless defined $key && length $key;
+	my $bytes = $key;
+	utf8::encode($bytes) if utf8::is_utf8($bytes);
+	return sha256_hex($bytes);
+}
+
+# The key: version + conversation + person + newest user line (its row uuid,
+# else a digest of its words) + model + the memory stamp. No private text rides
+# in it.
+sub _pen_answer_key {
+	my ($params) = @_;
+	$params = {} unless ref $params eq 'HASH';
+	my $conv = (defined $params->{'conversation'} && !ref $params->{'conversation'})
+		? "$params->{'conversation'}" : '';
+	return '' unless length $conv;
+	my $person = (defined $params->{'person'} && !ref $params->{'person'})
+		? "$params->{'person'}" : '';
+	my $user = (defined $params->{'user'} && !ref $params->{'user'})
+		? "$params->{'user'}" : '';
+	$user = 'words:' . &_pen_answer_digest($params->{'words'}) if !length $user;
+	my $model = (defined $params->{'model'} && !ref $params->{'model'})
+		? "$params->{'model'}" : '';
+	my $stamp = (defined $params->{'stamp'} && !ref $params->{'stamp'})
+		? "$params->{'stamp'}" : '';
+	return join("\x1f", $PEN_ANSWER_VERSION, $conv, $person, $user, $model, $stamp);
+}
+
+# The memory stamp is the sealed conversation memory's own digest: the block
+# Pen reads is built from it, so a turn that folds a new memory invalidates a
+# repeat. The digest keeps the private memory itself out of the key.
+sub _pen_answer_stamp {
+	my ($conversation) = @_;
+	my $conv = (defined $conversation && !ref $conversation) ? "$conversation" : '';
+	return '' unless length $conv;
+	my $key = eval { $_pen_memory_key->($conv) };
+	return '' unless defined $key && length $key;
+	my $raw = eval { &subs::pen_setting_get($PEN_MEMORY_PREFIX . $key) };
+	return '' unless defined $raw && !ref $raw && length $raw;
+	return &_pen_answer_digest($raw);
+}
+
 sub pen_message {
 	my $data = shift;
 	my $msg = $data->{'msg'};
@@ -1448,6 +1515,10 @@ sub pen_message {
 	my $history = [];
 	my $memory_block = '';
 	my $memory_question = $msg;
+	# The newest solo user line names the answer cache's turn: its row uuid when
+	# the archive has one, else a digest of its words. A room turn never uses it.
+	my $solo_user_uuid = '';
+	my $solo_user_text = $msg;
 	unless (($data->{'type'} // '') eq 'assistant') {
 		my $rows = eval {
 			&subs::db_query(
@@ -1487,6 +1558,11 @@ sub pen_message {
 		}
 		$memory_question = $current->{'content'}
 			if $current && length($current->{'content'} // '');
+		if ($current) {
+			$solo_user_uuid = (defined $current->{'uuid'} && !ref $current->{'uuid'})
+				? "$current->{'uuid'}" : '';
+			$solo_user_text = $current->{'content'} if defined $current->{'content'};
+		}
 		my @recent = reverse @prior;
 		splice @recent, 0, @recent - $PEN_MEMORY_RECENT if @recent > $PEN_MEMORY_RECENT;
 
@@ -1777,6 +1853,47 @@ sub pen_message {
 	if (length $memory_block) {
 		$system_message = length $system_message ? $system_message . "\n\n" . $memory_block : $memory_block;
 	}
+	# Solo Pen's short-TTL answer cache. A room turn never enters it (several
+	# speakers share the transcript), and neither does an assistant/console call.
+	# The key names the conversation, the person, the newest user row (or a
+	# digest of its words), the model and the memory stamp, so a new message, a
+	# person switch, a model switch or a changed memory cannot be answered by an
+	# older reply. The stamp is taken from the memory state before this turn's
+	# fold; a store after the fold recomputes it so the repeat sees the state the
+	# first answer left behind.
+	my $pen_cache_params = {
+		conversation => $conversation_uuid,
+		person => $person_uuid,
+		user => $solo_user_uuid,
+		words => $solo_user_text,
+		model => $model,
+	};
+	my $pen_cache_ok = (!$speaker && (($data->{'type'} // '') ne 'assistant')
+		&& defined $conversation_uuid && length $conversation_uuid) ? 1 : 0;
+	my $pen_cache_key = '';
+	if ($pen_cache_ok) {
+		$pen_cache_key = &_pen_answer_key({
+			%{$pen_cache_params},
+			stamp => &_pen_answer_stamp($conversation_uuid),
+		});
+	}
+	if (length $pen_cache_key) {
+		my $cached = eval {
+			&subs::cache_get({
+				app => $PEN_ANSWER_APP,
+				context => $PEN_ANSWER_CONTEXT,
+				subcontext => &_pen_answer_subcontext($pen_cache_key),
+			});
+		};
+		if (ref $cached eq 'HASH'
+			&& defined $cached->{'answer'} && length $cached->{'answer'}
+			&& defined $cached->{'expires'}
+			&& (0 + $cached->{'expires'}) > &subs::rightNow()) {
+			# A hit is a plain solo answer: no model call, no media, no fold. The
+			# first turn already folded its memory and wrote its archive row.
+			return ($cached->{'answer'}, []);
+		}
+	}
 	# Automatic consult (per-room `pen_consult`): a character may ask a
 	# read-only sense when it cannot answer from the room. Only a room speaker
 	# uses this; solo Pen and the named @Sense turns are unchanged.
@@ -2032,6 +2149,35 @@ sub pen_message {
 			$suds,
 			$label,
 		);
+	}
+	# Store the solo answer only after the fold, so the stamp names the memory
+	# state the next identical turn will read. A media reply, a consulted sense,
+	# a room turn or a failed wire is never stored: only a plain answer is safe
+	# to answer again without the model.
+	if ($pen_cache_ok && length $pen_cache_key && !$wire_error
+		&& !$generating_kind && !$consult_used
+		&& !(ref $attachments eq 'ARRAY' && scalar @{$attachments})
+		&& length $response_text) {
+		my $store_key = &_pen_answer_key({
+			%{$pen_cache_params},
+			stamp => &_pen_answer_stamp($conversation_uuid),
+		});
+		if (length $store_key) {
+			eval {
+				&subs::cache_set(
+					{
+						app => $PEN_ANSWER_APP,
+						context => $PEN_ANSWER_CONTEXT,
+						subcontext => &_pen_answer_subcontext($store_key),
+						warranty => '-2m',
+					},
+					{
+						answer => $response_text,
+						expires => &subs::rightNow() + $PEN_ANSWER_TTL_MS,
+					}
+				);
+			};
+		}
 	}
 	return ($response_text,$attachments);
 
