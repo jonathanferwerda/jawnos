@@ -2604,6 +2604,21 @@ sub _health_feel_merge {
 	return $context . ' ' . $text;
 }
 
+# The acting Guide reads a feeling with this window's own parser and merge, so
+# the two surfaces split a description the same way and ask the same one short
+# follow-up. The pair above stays private to the window; these two names are its
+# public face for the domain layer (Domain::Feel asks for them only when they are
+# defined, and falls back to its rule list when the window is not loaded).
+sub health_feel_merge_for_guide {
+	my ($context, $text) = @_;
+	return _health_feel_merge($context, $text);
+}
+
+sub health_feel_parse_for_guide {
+	my ($text, $context) = @_;
+	return _health_feel_parse($text, $context);
+}
+
 # Split one description into the feelings it names. The model proposes; the
 # cleaning above is what decides what is written. The words may be too vague to
 # name a feeling (or the body part they point at), so the model may ask one short

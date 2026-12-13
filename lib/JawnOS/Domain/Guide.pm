@@ -2184,27 +2184,35 @@ my $_guide_memory_unlock = sub {
 	close($fh);
 };
 
-# The question the Guide asked last turn, if the person has not answered it yet.
+# Whether a stored question still belongs to this thread's newest folded turn.
 # Fresh for ten minutes, and only while it still belongs to the newest folded
-# turn: a choice the next turn did not consume expires rather than surprising a
-# later one.
+# turn: a question the next turn did not consume expires rather than surprising
+# a later one.
+sub _guide_memory_pending_fresh {
+	my ($memory, $pending) = @_;
+	$memory = {} unless ref $memory eq 'HASH';
+	return 0 unless ref $pending eq 'HASH';
+	my $asked = $pending->{'asked_at'};
+	return 0 unless defined $asked && !ref $asked && $asked =~ /^\d+$/;
+	my $now = &subs::rightNow();
+	$now = time * 1000 unless defined $now && !ref $now && $now =~ /^\d+$/;
+	return 0 if abs($now - $asked) > 600_000;
+	my $turn_uuid = defined $pending->{'turn_uuid'} ? "$pending->{'turn_uuid'}" : '';
+	if (length $turn_uuid) {
+		my $archive = ref $memory->{'archive'} eq 'HASH' ? $memory->{'archive'} : {};
+		my $last = defined $archive->{'last_uuid'} ? "$archive->{'last_uuid'}" : '';
+		return 0 unless length $last && $turn_uuid eq $last;
+	}
+	return 1;
+}
+
+# The question the Guide asked last turn, if the person has not answered it yet.
 sub guide_memory_pending_get {
 	my ($conversation) = @_;
 	return undef unless defined $conversation && length "$conversation";
 	my $memory = guide_memory_load($conversation);
 	my $pending = $memory->{'pending_choice'};
-	return undef unless ref $pending eq 'HASH';
-	my $asked = $pending->{'asked_at'};
-	return undef unless defined $asked && !ref $asked && $asked =~ /^\d+$/;
-	my $now = &subs::rightNow();
-	$now = time * 1000 unless defined $now && !ref $now && $now =~ /^\d+$/;
-	return undef if abs($now - $asked) > 600_000;
-	my $turn_uuid = defined $pending->{'turn_uuid'} ? "$pending->{'turn_uuid'}" : '';
-	if (length $turn_uuid) {
-		my $archive = ref $memory->{'archive'} eq 'HASH' ? $memory->{'archive'} : {};
-		my $last = defined $archive->{'last_uuid'} ? "$archive->{'last_uuid'}" : '';
-		return undef unless length $last && $turn_uuid eq $last;
-	}
+	return undef unless &_guide_memory_pending_fresh($memory, $pending);
 	return $pending;
 }
 
@@ -2239,6 +2247,80 @@ sub guide_memory_pending_clear {
 	$_guide_memory_unlock->($lock);
 	die $error if $error;
 	return $saved ? 1 : 0;
+}
+
+# The Health parser's one short follow-up, waiting for its answer. The shape is
+# { context, ask, asked_at, conversation, turn_uuid }: the words that raised the
+# question, the question itself, when it was asked, the thread, and the turn it
+# belongs to. The next acting turn consumes it; a turn that is never answered
+# lets it expire on the same ten-minute clock as a pending choice. It is a
+# per-machine __president setting beside the thread, never carried between
+# machines: the follow-up belongs to words just said in this window.
+sub guide_memory_pending_feel_get {
+	my ($conversation) = @_;
+	return undef unless defined $conversation && length "$conversation";
+	my $memory = guide_memory_load($conversation);
+	my $pending = $memory->{'pending_feel'};
+	return undef unless &_guide_memory_pending_fresh($memory, $pending);
+	return $pending;
+}
+
+sub guide_memory_pending_feel_set {
+	my ($conversation, $pending) = @_;
+	return 0 unless defined $conversation && length "$conversation";
+	return 0 unless ref $pending eq 'HASH';
+	my $key = _guide_memory_conversation($conversation);
+	my $lock = $_guide_memory_lock->($key);
+	my $saved = eval {
+		my $memory = guide_memory_load($key);
+		$memory->{'pending_feel'} = $pending;
+		guide_memory_save($key, $memory);
+	};
+	my $error = $@;
+	$_guide_memory_unlock->($lock);
+	die $error if $error;
+	return $saved ? 1 : 0;
+}
+
+sub guide_memory_pending_feel_clear {
+	my ($conversation) = @_;
+	return 0 unless defined $conversation && length "$conversation";
+	my $key = _guide_memory_conversation($conversation);
+	my $lock = $_guide_memory_lock->($key);
+	my $saved = eval {
+		my $memory = guide_memory_load($key);
+		delete $memory->{'pending_feel'};
+		guide_memory_save($key, $memory);
+	};
+	my $error = $@;
+	$_guide_memory_unlock->($lock);
+	die $error if $error;
+	return $saved ? 1 : 0;
+}
+
+# Read and consume in one locked pass: the next turn either answers the
+# question or is a fresh remark, and in both cases the follow-up is spent. A
+# stale question is dropped here too, so it cannot answer a much later turn.
+sub guide_memory_pending_feel_take {
+	my ($conversation) = @_;
+	return undef unless defined $conversation && length "$conversation";
+	my $key = _guide_memory_conversation($conversation);
+	my $lock = $_guide_memory_lock->($key);
+	my $taken;
+	eval {
+		my $memory = guide_memory_load($key);
+		my $pending = $memory->{'pending_feel'};
+		if (ref $pending eq 'HASH') {
+			$taken = $pending if &_guide_memory_pending_fresh($memory, $pending);
+			delete $memory->{'pending_feel'};
+			guide_memory_save($key, $memory);
+		}
+		1;
+	};
+	my $error = $@;
+	$_guide_memory_unlock->($lock);
+	die $error if $error;
+	return $taken;
 }
 
 # Fold any synced turns this machine has not seen into its working memory, so a
@@ -2387,6 +2469,19 @@ sub guide_memory_note {
 			}
 			elsif ($stamp ne $current) {
 				delete $memory->{'pending_choice'};
+			}
+		}
+		# The Health parser's follow-up follows the same rule, stamped by the
+		# turn that asked it and spent by the next.
+		my $pending_feel = $memory->{'pending_feel'};
+		if (ref $pending_feel eq 'HASH') {
+			my $stamp = defined $pending_feel->{'turn_uuid'} ? "$pending_feel->{'turn_uuid'}" : '';
+			my $current = defined $uuid ? "$uuid" : '';
+			if (!length $stamp) {
+				$pending_feel->{'turn_uuid'} = $current if length $current;
+			}
+			elsif ($stamp ne $current) {
+				delete $memory->{'pending_feel'};
 			}
 		}
 		&_guide_memory_refresh_summaries($memory);

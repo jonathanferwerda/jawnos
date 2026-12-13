@@ -526,6 +526,23 @@ sub memory_normalize {
 			};
 		}
 	}
+	# The Health parser's one short follow-up, waiting for the words that answer
+	# it. Additive and optional like a pending choice: the description that
+	# raised the question, the question, and the turn that asked it.
+	if (ref $memory->{'pending_feel'} eq 'HASH') {
+		my $pf = $memory->{'pending_feel'};
+		my $context = _memory_text($pf->{'context'}, 500);
+		my $ask = _memory_text($pf->{'ask'}, 160);
+		if (length $context && length $ask) {
+			$out->{'pending_feel'} = {
+				context => $context,
+				ask => $ask,
+				asked_at => _memory_int($pf->{'asked_at'}),
+				conversation => _memory_text($pf->{'conversation'}, 120),
+				turn_uuid => _memory_text($pf->{'turn_uuid'}, 255),
+			};
+		}
+	}
 	$out->{'_switch'} = $memory->{'_switch'} ? 1 : 0 if exists $memory->{'_switch'};
 	$out->{'_switch_prev'} = _memory_text($memory->{'_switch_prev'}, 120) if exists $memory->{'_switch_prev'};
 	# The bounded plans of the newest data turns, oldest first. Each carries the

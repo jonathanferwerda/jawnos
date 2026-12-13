@@ -689,6 +689,50 @@ sub action_34818 {
 	}
 	$rule_text .= ' ' . join(' ', grep { defined && length } map { $context->{$_} } qw/title view appointment/);
 	$rule_text .= ' ' . ($t->{'title'} // '') if $t;
+	# A feeling in the person's own words is read here, before the answer, with
+	# the Health window's own parser: the words may need its one short follow-up
+	# (the place or the side a vague ache points at), and that question must be
+	# this turn's reply. A cheap word filter keeps a neutral turn away from the
+	# model entirely. The next turn's words are merged with the ones that raised
+	# the question and written then; clear feelings are written now. The switch
+	# and the once-a-day rule live inside the reader.
+	if (length $question) {
+		my $pending_feel = eval { &subs::guide_memory_pending_feel_take($conversation) };
+		my $feel = eval { &subs::health_guide_feel_turn({
+			question => $question,
+			conversation => $conversation,
+			surface => 'act',
+			($pending_feel ? (pending => $pending_feel) : ()),
+		}) };
+		if (ref $feel eq 'HASH' && length($feel->{'ask'} // '')) {
+			my $ask = $feel->{'ask'};
+			eval { &subs::guide_memory_pending_feel_set($conversation, $feel->{'pending'}) }
+				if ref $feel->{'pending'} eq 'HASH';
+			my $turn = &subs::guide_turn_open({
+				surface => 'act',
+				path => 'feel',
+				device => $device,
+				person => $person,
+				conversation => $conversation,
+				topic => $topic,
+				window_app => $window_app,
+				question => $question,
+				answer => $ask,
+				model => 'feel',
+				latency_ms => &subs::rightNow() - $started,
+				action => 'ask',
+				action_ok => 1,
+				outcome => 'asked',
+			});
+			&subs::guide_turn_prune() if int(rand(25)) == 0;
+			$c->render(json => {
+				action => { action => 'ask', text => $ask },
+				turn => $turn,
+				final => 1,
+			});
+			return;
+		}
+	}
 	# A bare yes when this machine is holding a proposal is the second half of
 	# the turn before it, not a new question: run the held action here, through
 	# the same executor the Staged card uses, instead of asking the model to

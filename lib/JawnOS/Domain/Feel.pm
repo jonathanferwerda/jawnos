@@ -990,6 +990,13 @@ sub health_guide_feel {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
 	return { ok => 0, skipped => 'off' } unless &health_guide_feel_on();
+	# The acting Guide reads its turn with the Health parser before it answers,
+	# because the words may need that parser's one short follow-up. That read
+	# claims the turn, so this rule path stands down for it; the reader calls
+	# back here with `force` when the model read fails, and a turn nobody claimed
+	# (a voice turn, a test) still reads here exactly as before.
+	return { ok => 0, skipped => 'parser' }
+		if !$opts->{'force'} && &_guide_feel_claim_take($opts->{'conversation'}, $opts->{'question'});
 	my $question = _feel_text($opts->{'question'} // '', 1000);
 	return { ok => 0, skipped => 'empty' } unless length $question;
 	my @found;
@@ -1072,6 +1079,166 @@ sub health_guide_feel {
 		push @written, $rule->{'feeling'};
 	}
 	return { ok => @written ? 1 : 0, skipped => @written ? '' : 'already', feelings => \@written };
+}
+
+# The words that even hint at a feeling. This is a cheap gate, never a read: a
+# turn that names none of them is not handed to any model. The expressions are
+# the Guide's own rules plus the body and mood words a description in the Health
+# window uses, so "my hand is itchy" and "I am wiped out" get through while
+# "what is the weather" does not.
+my $guide_feel_hint_re = qr{
+	\b(?:
+		feel|feels|feeling|felt|
+		tire[ds]?|exhaust\w*|fatigu\w*|drain\w*|wiped|sleepy|knackered|
+		pain\w*|hurt\w*|sore|ach(?:e|es|ing|y)|
+		stiff\w*|numb\w*|
+		stress\w*|anxious|anxiety|\bnervous\w*|worr(?:y|ied|ies)|overwhelm\w*|overload\w*|
+		nause\w*|sick|unwell|dizzy|faint\w*|
+		rash\w*|itch\w*|swell\w*|swollen|lump|mole|symptom\w*|
+		headache|migraine|stomach|throat|breath\w*|
+		happy|sad|angry|frustrat\w*|depress\w*|miserable|lonely
+	)\b
+}xi;
+
+sub _guide_feel_words {
+	my ($text) = @_;
+	return 0 unless defined $text && !ref $text && length $text;
+	foreach my $rule (@guide_feel_rules) {
+		return 1 if $text =~ $rule->{'re'};
+	}
+	return $text =~ $guide_feel_hint_re ? 1 : 0;
+}
+
+# The acting Guide's reader claims the turn it read, so the completed-turn hook
+# - which runs seconds later, in the same worker, after the answer - does not
+# add the rules' coarser row for the same words. One claim per conversation and
+# question, spent by the first lookup and forgotten after two minutes. This is a
+# process handshake only, never a record: the turn's own guide_turn row carries
+# the durable truth.
+our %GUIDE_FEEL_CLAIM;
+my $GUIDE_FEEL_CLAIM_TTL = 120;
+
+sub _guide_feel_claim_key {
+	my ($conversation, $question) = @_;
+	return '' unless defined $conversation && !ref $conversation && length $conversation;
+	return '' unless defined $question && !ref $question && length $question;
+	my $words = $question;
+	$words =~ s/^\s+|\s+$//g;
+	$words =~ s/\s+/ /g;
+	return '' unless length $words;
+	return substr($conversation, 0, 120) . "\0" . $words;
+}
+
+sub _guide_feel_claim_set {
+	my ($conversation, $question) = @_;
+	my $key = _guide_feel_claim_key($conversation, $question);
+	return 0 unless length $key;
+	my $now = time();
+	foreach my $old ( keys %GUIDE_FEEL_CLAIM ) {
+		delete $GUIDE_FEEL_CLAIM{$old} if $now - (0 + $GUIDE_FEEL_CLAIM{$old}) > $GUIDE_FEEL_CLAIM_TTL;
+	}
+	$GUIDE_FEEL_CLAIM{$key} = $now;
+	return 1;
+}
+
+sub _guide_feel_claim_take {
+	my ($conversation, $question) = @_;
+	my $key = _guide_feel_claim_key($conversation, $question);
+	return 0 unless length $key;
+	my $at = $GUIDE_FEEL_CLAIM{$key};
+	return 0 unless defined $at;
+	delete $GUIDE_FEEL_CLAIM{$key};
+	return (time() - (0 + $at) <= $GUIDE_FEEL_CLAIM_TTL) ? 1 : 0;
+}
+
+# One acting turn's feeling, read the way the Health window reads one: the same
+# parser splits the words, the same merge puts a follow-up answer back beside the
+# description that raised it, and a vague description gets the same one short
+# question. `pending` carries that question's stored context, so the answer is
+# parsed against it and the reader never asks twice. Clear feelings are written
+# here through the one writer with source `guide`, one row per feeling per
+# conversation per day; the words the person said stay in the row's notes.
+# Returns { ok, feelings, skipped } and, when a question is needed,
+# { ask, pending => { context, ask, asked_at, conversation } }.
+sub health_guide_feel_turn {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $question = _feel_text($opts->{'question'} // '', 1000);
+	return { ok => 0, skipped => 'empty' } unless length $question;
+	return { ok => 0, skipped => 'off' } unless &health_guide_feel_on();
+	my $conversation = _feel_text($opts->{'conversation'} // '', 120);
+	$conversation = 'guide' unless length $conversation;
+	my $surface = _feel_text($opts->{'surface'} // 'act', 25);
+	my $pending = ref $opts->{'pending'} eq 'HASH' ? $opts->{'pending'} : undef;
+	# A stored follow-up owns this turn's words: the answer only means something
+	# against the description that raised the question. Every other turn must
+	# pass the cheap word gate before any model is called.
+	return { ok => 0, skipped => 'neutral' } unless $pending || &_guide_feel_words($question);
+	&_guide_feel_claim_set($conversation, $question);
+	my $context = $pending ? _feel_text($pending->{'context'} // '', 500) : '';
+	my $notes = $question;
+	if (length $context) {
+		my $merged = eval { &Manager::health_feel_merge_for_guide($context, $question) };
+		$notes = _feel_text($merged, 500) if defined $merged && !ref $merged && length $merged;
+	}
+	my $parse = eval { &Manager::health_feel_parse_for_guide($question, $context) };
+	# The parser is the window's model read, so it may be missing (a narrow load)
+	# or fail (no model, a bad reply). The rules are the fallback and never ask.
+	if (ref $parse ne 'HASH') {
+		my $rules = &health_guide_feel({
+			question => $notes,
+			conversation => $conversation,
+			surface => $surface,
+			force => 1,
+		});
+		$rules->{'consumed'} = 1 if $pending;
+		return $rules;
+	}
+	my $feelings = ref $parse->{'feelings'} eq 'ARRAY' ? $parse->{'feelings'} : [];
+	my $ask = _feel_text($parse->{'ask'} // '', 160);
+	my $now = &subs::rightNow();
+	$now = time * 1000 unless defined $now && "$now" =~ /^\d+$/;
+	my $day = _guide_feel_day_key($now);
+	my @written;
+	foreach my $f ( @{$feelings} ) {
+		next unless ref $f eq 'HASH';
+		my $feeling = _feel_slug($f->{'feeling'} // $f->{'kind'} // '');
+		next unless length $feeling;
+		next if &_guide_feel_day_taken($conversation, $day, $feeling);
+		my %write = (feeling => $feeling);
+		foreach my $key (qw(subtype state kind zone symptom custom part surface extent quote
+			pattern onset trend evidence certainty care treatment treatment_response
+			severity_word zone_raw onset_text duration_text)) {
+			$write{$key} = $f->{$key}
+				if defined $f->{$key} && !ref $f->{$key} && length $f->{$key};
+		}
+		foreach my $key (qw(intensity polarity started_at duration_ms)) {
+			$write{$key} = 0 + $f->{$key}
+				if defined $f->{$key} && !ref $f->{$key} && "$f->{$key}" =~ /^\d+$/;
+		}
+		$write{'notes'} = 'said to the Guide: ' . $notes;
+		$write{'source'} = 'guide';
+		$write{'signals'} = { basis => 'words', surface => $surface };
+		my $r = eval { &health_feel_write(&subs::controller_builder(), \%write) };
+		next unless ref $r eq 'HASH' && $r->{'ok'};
+		&_guide_feel_day_mark($conversation, $day, $feeling, $now);
+		push @written, $feeling;
+	}
+	my $out = { ok => @written ? 1 : 0, feelings => \@written,
+		skipped => @written ? '' : (@{$feelings} ? 'already' : 'none') };
+	if ($pending) {
+		$out->{'consumed'} = 1;
+	}
+	elsif (length $ask) {
+		$out->{'ask'} = $ask;
+		$out->{'pending'} = {
+			context => $notes,
+			ask => $ask,
+			asked_at => $now,
+			conversation => $conversation,
+		};
+	}
+	return $out;
 }
 
 my $PROSODY_LOG_MAX = 240;

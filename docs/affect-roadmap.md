@@ -299,13 +299,21 @@ The Mood panel has the switch and the chart draws the coding readings as a dashe
 valence lane.
 
 **Built (the Guide conversation).** The Guide window is the fifth input, on unless the person turns
-it off (`health/guide_feel`, the switch beside the coding one). At each completed Guide turn
-(`guide_turn_open`, surface `act`), `health_guide_feel` reads only the person's own words for a
-stated feeling — a small rule set for tired, stressed, anxious, sad, frustrated, happy and a
-physical complaint — and writes one `source=guide` feel row per feeling per conversation per day.
-It never reads the Guide's reply, never infers a mood from a task or a silence, and makes no model
-call: this is the same explicit self-report the Health window and the voice path already write.
-The Health Guide panel's portrait stays; the duplicate portrait at the top of Now is gone.
+it off (`health/guide_feel`, the switch beside the coding one). At each acting Guide turn (surface
+`act`), the Guide reads only the person's own words, before it answers: a cheap word gate (the rule
+set's own expressions plus body and mood words) keeps a neutral turn away from every model, and a
+feeling turn goes to the Health window's own parser (`health_feel_parse_for_guide`, the same
+`_health_feel_parse` the window calls). That read splits a description the same way and asks the same
+one short follow-up when the words are too vague to name a body part; the question becomes the Guide's
+reply, held as `pending_feel` in the conversation memory for ten minutes, and the next turn's words are
+merged with the description that raised it (`health_feel_merge_for_guide`) and written then. A clear
+feeling is written at once. The write is the one shared writer with `source=guide`, one row per feeling
+per conversation per day (`_guide_feel_day_taken`). It never reads the Guide's reply, never infers a
+mood from a task or a silence, and never asks twice; the pending follow-up is per machine, never
+carried between machines. When the parser is unavailable or its model call fails, the original rule
+set (tired, stressed, anxious, sad, frustrated, happy and a physical complaint) reads the turn
+instead, so the rules are the fallback and the parser is the read. The Health Guide panel's portrait
+stays; the duplicate portrait at the top of Now is gone.
 
 **Behaviour-only friction (built).** A run with no emotional words can still be rough. The same call
 keeps a bounded per-conversation history (`health/coding_friction`, seven days, twenty entries) of
