@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5762 - show IDE archive, delete and clear controls only when threads are selected
 - v0.1.5761 - identity: keep the self measure-app helper lexical
 - identity: register the self helpers in the domain loader
 - identity: the canonical self wears citizen

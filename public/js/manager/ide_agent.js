@@ -402,8 +402,11 @@ function ideAgentSelectionSync() {
 	var n = list.length;
 	$('#ide_agent .ide_agent_selected_count').text(ideAgentT('{0} selected', n));
 	var idle = !n || ide_agent_bulk_busy;
-	$('#ide_agent .ide_agent_bulk_archive').toggle(!ide_agent_trash);
-	$('#ide_agent .ide_agent_bulk_restore').toggle(!!ide_agent_trash);
+	// Archive and Restore follow the list being shown; all four stay hidden
+	// until a thread is ticked, so the bar is quiet on an untouched rail.
+	$('#ide_agent .ide_agent_bulk_archive').toggle(!ide_agent_trash && n > 0);
+	$('#ide_agent .ide_agent_bulk_restore').toggle(!!ide_agent_trash && n > 0);
+	$('#ide_agent .ide_agent_bulk_delete, #ide_agent .ide_agent_bulk_clear').toggle(n > 0);
 	$('#ide_agent .ide_agent_bulk_archive, #ide_agent .ide_agent_bulk_restore, #ide_agent .ide_agent_bulk_delete, #ide_agent .ide_agent_bulk_clear')
 		.prop('disabled', !!idle);
 	var shown = $('#ide_agent .ide_agent_row_check');

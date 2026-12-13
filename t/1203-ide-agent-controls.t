@@ -112,6 +112,8 @@ like($agent_js, qr/function ideAgentSelectionSync\b/, 'the bulk bar is kept in s
 like($agent_js, qr/function ideAgentBulkRun\b/, 'one bulk action acts on the ticked set');
 like($agent_js, qr/function ideAgentCheckedList\b/, 'the ticked set is read back as name and host pairs');
 like($agent_js, qr/ide_agent_row_check/, 'each row carries its own tick box');
+like($agent_js, qr/ide_agent_bulk_archive'\)\.toggle\([^;]*n > 0\)/, 'Archive stays hidden until a thread is ticked');
+like($agent_js, qr/ide_agent_bulk_delete, #ide_agent \.ide_agent_bulk_clear'\)\.toggle\(n > 0\)/, 'Delete and Clear stay hidden until a thread is ticked');
 like($agent_js, qr/prop\('checked', true\)/, 'a rebuilt row comes back ticked');
 like($agent_js, qr/change\.ide_agent.*ide_agent_row_check/, 'ticking a row joins the selection');
 like($agent_js, qr/change\.ide_agent.*ide_agent_check_all/, 'Select all ticks every shown row');
