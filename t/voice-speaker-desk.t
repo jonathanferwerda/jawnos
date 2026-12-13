@@ -134,8 +134,8 @@ like($act, qr/\$speaker_person = \$speaker->\{'person_uuid'\}/,
 	'the hint may name a person');
 like($act, qr/\$rank\{\$speaker_relation\}/,
 	'but a higher relation is clamped');
-like($act, qr/help::actions_prompt\(\$only, \$page_available, \$rule_text, undef, \$surface, \$prompt_app, \$relation(?:, [^)]*)?\)/,
-	'the tool list is built exactly as before');
+like($act, qr/help::actions_prompt\(\$only, \$page_available, \$rule_text, undef, \$surface, \$prompt_app, \$relation, \(\$context->\{'app'\} \/\/ ''\)\)/,
+	'the tool list keeps the persona app in front');
 
 # --------------------------------------------------------- the client's forward
 my $dict = read_file("$root/public/js/manager/soft_keyboard/01_scroll_dictate.js");

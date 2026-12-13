@@ -9,6 +9,7 @@
     sex and the body measurements rather than fixed.
     %>
 <% my $p = $profile || {}; my $d = $p->{display} || {}; my $src = $p->{sources} || {}; my $ward = $wardrobe || { articles => [], worn => [] }; %>
+<% my $guide_app_hosts_on = eval { &subs::guide_app_hosts_enabled() } ? 1 : 0; %>
 <% my @health_from;
    foreach my $health_field (qw(age height_cm weight_kg sex shoulders_cm hips_cm pant_length_cm)) {
 		push @health_from, join(' ', map { ucfirst } split /_/, $health_field =~ s/_cm$//r) if ($src->{$health_field} || '') eq 'measurement';
@@ -754,7 +755,7 @@
 			</select>
 		</label>
 		<label class="health_source_toggle" for="health_guide_app_hosts">
-			<input type="checkbox" id="health_guide_app_hosts"<% if ($guide_app_hosts) { %> checked<% } %>>
+			<input type="checkbox" id="health_guide_app_hosts"<% if ($guide_app_hosts_on) { %> checked<% } %>>
 			<%= &subs::ui('Let each app choose the Guide') %>
 		</label>
 		<div class="health_note"><%= &subs::ui('Health is the Doctor, Music is Canary, Market and Accounting are Strawbeery, the controller roster is Scarapy, and the technical windows are Leo-nard. Any app with no host belongs to Alien.') %></div>

@@ -642,7 +642,6 @@ sub action_92311 {
 		thejawn_companion => ($permissive ? _health_thejawn_companion_on() : 0),
 		thejawn_companion_size => ($permissive ? _health_thejawn_companion_size() : 'medium'),
 		guide_character => $guide_character,
-		guide_app_hosts => ($permissive ? (&subs::guide_app_hosts_enabled() ? 1 : 0) : 0),
 		guide_weather_clothes => ($permissive ? _health_guide_weather_clothes_on() : 0),
 		guide_env_pad => ($permissive ? _health_guide_env_pad_on() : 0),
 		guide_characters => &subs::guide_characters_list(),

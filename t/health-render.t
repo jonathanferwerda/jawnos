@@ -58,7 +58,6 @@ my $body = {
 	thejawn_companion => 0,
 	thejawn_companion_size => 'medium',
 	guide_character => 'jawn',
-	guide_app_hosts => 0,
 	guide_weather_clothes => 0,
 	guide_env_pad => 0,
 	guide_shuffle_minutes => [ { id => 720, name => '12 hours' } ],
