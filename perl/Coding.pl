@@ -26,6 +26,10 @@ $ENV{MOJO_HOME} ||= "$FindBin::Bin/..";
 chdir "$FindBin::Bin/.." or die "could not chdir to the tree: $!";
 # keep the process list honest for ./jawn's pid-file check and for an operator
 $0 = 'perl ./perl/Coding.pl';
+# This process's output is a log (./jawn appends it to ~/coding.log), so flush
+# each line: the recycle below prints and leaves with POSIX::_exit, which skips
+# a buffered write.
+$| = 1;
 
 require JawnOS;
 my $app = JawnOS->new;
@@ -67,18 +71,30 @@ $worker->status->{queues} = ['coding'];
 # would keep running yesterday's code after a push. It compares ./VERSION with
 # what it booted under and leaves, so the master starts the current build. The
 # check runs on 'wait', which Minion emits before every dequeue - not only when
-# every slot is free - so it must first refuse to leave under an active run: the
-# pool is `coding_workers` wide (default 2), and an exit here would take the live
-# job with it and fail it at the next boot.
+# every slot is free - so it must refuse to leave under an active run: the pool is
+# `coding_workers` wide (default 2), and an exit here would take the live job with
+# it and fail it at the next boot. Both outcomes write one line to the log.
 my $boot_version = &subs::jawn_version();
+my $hold_version;
 $worker->on(wait => sub {
-	# The worker's own job list is the only exact "am I running something" fact;
-	# status->{jobs} is the capacity, not the count in use. A finished job is
-	# pruned before this event, so an empty list really is idle.
-	return if @{ $worker->{jobs} || [] };
 	&subs::jawn_version_forget();
 	my $now = &subs::jawn_version();
 	return unless defined $now && length $now && $now ne $boot_version;
+	# The worker's own job list is the only exact "am I running something" fact;
+	# status->{jobs} is the capacity, not the count in use. A finished job is
+	# pruned before this event, so an empty list really is idle.
+	my $active = @{ $worker->{jobs} || [] };
+	if ($active) {
+		# One line per landed version, not one per poll: a run can be minutes.
+		# A silent hold is also what a renamed Minion field would look like, so
+		# this line is the operator's evidence that the guard is alive.
+		if (!defined $hold_version || $hold_version ne $now) {
+			$hold_version = $now;
+			print STDOUT "coding worker: holding the recycle under $active active run(s) (booted $boot_version, tree $now)\n";
+		}
+		return;
+	}
+	print STDOUT "coding worker: recycling (booted $boot_version, tree $now)\n";
 	POSIX::_exit(0);
 });
 

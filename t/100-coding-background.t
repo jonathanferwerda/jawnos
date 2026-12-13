@@ -321,12 +321,21 @@ like($worker, qr/jawn_version_forget/, 'and re-reads VERSION instead of its boot
 # recycle must first prove no slot holds a run - otherwise a bump lands under a
 # live job and the next boot fails it as orphaned.
 my ($wait_body) = $worker =~ /on\(wait => sub \{\n(.*?)\n\}\);/s;
-like($wait_body // '', qr/return if \@\{\s*\$worker->\{jobs\}/,
-	'the recycle refuses to leave while a run still holds a slot');
-my $guard_at = index($wait_body // '', 'return if');
-my $version_at = index($wait_body // '', 'jawn_version_forget');
-ok($guard_at >= 0 && $version_at > $guard_at,
-	'and checks for an active run before it re-reads VERSION');
+$wait_body //= '';
+like($wait_body, qr/my \$active = \@\{\s*\$worker->\{jobs\}/,
+	'the recycle counts the runs this worker holds');
+like($wait_body, qr/if \(\$active\) \{.*?return;/s,
+	'and stays put while a run still holds a slot');
+ok(index($wait_body, 'POSIX::_exit(0)') > index($wait_body, 'if ($active)'),
+	'so the version compare cannot leave under a live run');
+like($wait_body, qr/holding the recycle under \$active active run\(s\)/,
+	'a held recycle says so, with the run count');
+like($wait_body, qr/recycling \(booted \$boot_version, tree \$now\)/,
+	'and an idle one logs the build it is leaving');
+like($wait_body, qr/\$hold_version ne \$now/,
+	'the hold line is written once per landed version, not once per poll');
+like($worker, qr/^\$[|] = 1;/m,
+	'the daemon flushes each line, so the recycle line survives _exit');
 
 # --- the run record ---------------------------------------------------------
 my $domain = source('lib/JawnOS/Domain/Coding.pm');
