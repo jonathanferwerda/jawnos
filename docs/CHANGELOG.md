@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5767 - tests: pin the 84-tool Guide registry after the app-host tool
+- health: read the app-host switch on render; keep the persona app in the Guide prompt pin
+- Guide: per-app hosts, Guide chat panel list, speaker name, and Health feeling Enter
 - v0.1.5766 - Coding executor: the primary checkout refuses writes, worktree or nothing
 - Coding threads: auto-approve, batched commands, land --allow-dirty
 - v0.1.5765 - pen: a free-run room keeps talking until quiet
