@@ -5317,6 +5317,86 @@ sub travel_intent_plan {
 	};
 }
 
+# Turn a clear studio transport command into its staged studio action:
+#   "start the studio transport"
+#   "stop studio"
+#   "seek the studio transport to 12 seconds"
+#   "measure the studio latency on pipewire"
+# The returned plan is the executor's to stage - this plan never writes,
+# and every shape names the studio outright, so bare play/stop and the
+# music player's own transport stay with their lanes. Only the actions
+# the Studio already declares in app_actions.jawncode stage here
+# (transport and latency; last_song is a read): an effect or pedal
+# control command has no staged action - the panel owns the board - and
+# a tempo, gain or time-signature change declines too, because the
+# transport route's update gate requires a clips or master change
+# beside it, so a values-only tempo update would be refused. Measuring
+# the latency names its backend, as the staged action requires.
+sub studio_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $flat = lc "$question";
+	$flat =~ s/[\x{2018}\x{2019}]/'/g;
+	$flat =~ s/\s+/ /g;
+	$flat =~ s/^\s+|\s+$//g;
+	$flat =~ s/^(?:please\s+)//;
+	$flat =~ s/\s*(?:please|now)\s*[.!]*\s*$//;
+	$flat =~ s/[.!]\s*$//;
+	$flat =~ s/,\s*$//;
+	return undef unless length $flat;
+	# The studio must be named: bare transport belongs to the media and
+	# transport lanes, and the music player is music_intent_plan's.
+	return undef unless $flat =~ /\bstudio\b/;
+	# Reads never become writes.
+	return undef if $flat =~ /^(?:what|how|when|where|who|why|is|are|was|were|read|list|show|tell|load)\b/;
+	# The neighbours' shapes: volume (the sound app), the music
+	# player's queue and outputs, synth presets (the Synth panel),
+	# gallery and episode shapes, and engine-heavy panel work.
+	return undef if $flat =~ /\bvolume\b/;
+	return undef if $flat =~ /\bqueue\b|\boutputs?\b|\bspeakers?\b/;
+	return undef if $flat =~ /\bsynth\b|\bpresets?\b.*\bsynth\b|\bpatches?\b/;
+	return undef if $flat =~ /\bphotos?\b|\bgallery\b|\bepisodes?\b/;
+	return undef if $flat =~ /\b(?:record|export|bounce|render|take|drums?|save|delete)\b/;
+	# No staged effect action is declared: the pedalboard is the panel's.
+	return undef if $flat =~ /\b(?:pedalboards?|pedals?|effects?|bypass|un-?bypass|stomp)\b/;
+	# A values-only tempo, gain or signature update is refused by the
+	# transport route's own gate; the panel makes those changes.
+	return undef if $flat =~ /\b(?:bpm|tempo|gain|time\s+signature|beats?\s+(?:per|to)\s+(?:the\s+)?bar)\b/;
+
+	my $plan = sub {
+		my ($do, $params) = @_;
+		return { action => 'app', app => 'studio', do => $do, params => $params, final => 1 };
+	};
+
+	# Start and stop the studio transport.
+	if ($flat =~ /^(?:start|play|restart|resume)\s+(?:the\s+)?studio(?:\s+transport)?$/
+		|| $flat =~ /^studio\s+(?:transport\s+)?(?:start|play|restart|resume)$/) {
+		return $plan->('transport', { action => 'start' });
+	}
+	if ($flat =~ /^(?:stop|halt)\s+(?:the\s+)?studio(?:\s+transport)?$/
+		|| $flat =~ /^studio\s+(?:transport\s+)?(?:stop|halt)$/) {
+		return $plan->('transport', { action => 'stop' });
+	}
+
+	# Seek to a second on the studio timeline.
+	my $position;
+	$position = $1 if $flat =~ /^seek\s+(?:the\s+)?studio(?:\s+transport)?\s+to\s+(\d+(?:\.\d+)?)\s*(?:seconds?|secs?)?$/;
+	$position = $1 if !defined $position && $flat =~ /^studio\s+(?:transport\s+)?seek\s+to\s+(\d+(?:\.\d+)?)\s*(?:seconds?|secs?)?$/;
+	$position = $1 if !defined $position && $flat =~ /^(?:go|jump)\s+to\s+(\d+(?:\.\d+)?)\s*(?:seconds?|secs?)?\s+in\s+(?:the\s+)?studio(?:\s+transport)?$/;
+	if (defined $position) {
+		return undef unless $position >= 0;
+		return $plan->('transport', { action => 'seek', position => 0 + $position });
+	}
+
+	# Measure the round-trip latency, on a named backend only.
+	my $backend;
+	$backend = $1 if $flat =~ /^(?:measure|check|run|test)\s+(?:the\s+)?studio\s+latency(?:\s+on\s+(alsa|pipewire|jack))?$/;
+	$backend = $1 if !defined $backend && $flat =~ /^studio\s+latency\s+(?:measure|check|run|test)(?:\s+on\s+(alsa|pipewire|jack))?$/;
+	return $plan->('latency', { backend => $backend }) if defined $backend && length $backend;
+
+	return undef;
+}
+
 # Turn a clear mark-mail-read command into its staged email action:
 #   "mark all my mail read"
 #   "mark the inbox read"

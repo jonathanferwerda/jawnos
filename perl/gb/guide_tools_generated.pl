@@ -554,6 +554,21 @@ our @guide_tools_generated = (
 		},
 	},
 	{
+		name => 'studio_query',
+		desc => 'answer a studio question from the Studio window and its audio engine: the last song open, the saved songs, the transport (state, position, tempo, time signature and loop), the engine (state, backend, device, rate and buffer), an honest latency line (no round-trip is stored; measuring runs the staged latency action), the effect palette and one effect\'s controls, the saved pedalboards and one board\'s chain, the saved master racks and one rack, three settings with a real read (channel count, pedal zoom, latency hint), or a whole-studio status. Set "mode" to status, last_song, songs ("q" narrows), transport, engine, latency, effects, effect (by "index" or "name"), pedalboards, pedalboard (by "index" or "name"), master_racks, rack (by "index" or "name"), or setting ("setting" is channel_count, pedal_zoom or latency_hint). Music playback, the queue, outputs and the player equalizer stay music_query\'s, volume stays the sound app\'s, and synth presets stay the Synth panel\'s. Starting, stopping and seeking the studio transport and measuring the latency stay with the staged studio app actions. It never guesses a song, a pedalboard, a rack, an effect or a latency',
+		example => '{"action":"studio_query","mode":"status"}',
+		args => {
+			'count' => '5',
+			'index' => '1',
+			'mode' => 'status',
+			'name' => 'testing board',
+			'q' => 'testing',
+			'search' => 'testing',
+			'setting' => 'channel_count',
+			'timestamp' => 'a moment in epoch milliseconds',
+		},
+	},
+	{
 		name => 'agenda',
 		desc => 'answer what is on the person\'s calendar: set "period" to today, tomorrow or this week to list that period\'s appointments, or set "which" to next for their next appointment. It reads only the appointments they can see, grouped by day; never guess an appointment',
 		example => '{"action":"agenda","period":"today"}',

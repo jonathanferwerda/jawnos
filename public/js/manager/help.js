@@ -421,6 +421,7 @@ function helpActionLabel(a) {
 	if (a.action === 'people_query') { return 'Checking your people…'; }
 	if (a.action === 'travel_query') { return 'Checking your travel fixes…'; }
 	if (a.action === 'appointments_query') { return 'Reading your appointments…'; }
+	if (a.action === 'studio_query') { return 'Checking the studio…'; }
 	if (a.action === 'agenda') { return (String(a.which || '').toLowerCase() === 'next') ? 'Checking your next appointment…' : 'Reading your calendar…'; }
 	if (a.action === 'froggoli_quick') { return 'Finding the next thing…'; }
 	if (a.action === 'shrobbes_stores') { return 'Checking the stores…'; }
@@ -1022,6 +1023,13 @@ function helpDoAction(a, cb, turn, panel) {
 			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your appointments.', '', { ok: false }); return; }
 			cb(r.speech || '', r.speech || '', { ok: true });
 		}).fail(function () { cb('I could not read your appointments.', '', { ok: false }); });
+		return;
+	}
+	if (a.action === 'studio_query') {
+		$.get('/manager/help/studio_query', { mode: a.mode || '', name: a.name || '', q: a.q || '', search: a.search || '', setting: a.setting || '', index: a.index || '', count: a.count || '', timestamp: a.timestamp || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read the studio.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read the studio.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'agenda') {

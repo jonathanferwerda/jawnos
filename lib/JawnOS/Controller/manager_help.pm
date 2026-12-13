@@ -966,6 +966,7 @@ sub action_34818 {
 			|| &help::music_intent_plan($question)
 			|| &help::people_intent_plan($question)
 			|| &help::travel_intent_plan($question)
+			|| &help::studio_intent_plan($question)
 			|| &help::delayed_intent_plan($question)
 			|| &help::start_intent_plan($question)
 			|| &help::quick_reply_plan($question);
@@ -1837,7 +1838,7 @@ sub action_34818 {
 		my %GUIDE_READ_VERB = map { $_ => 1 } qw(
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
-			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query
+			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
@@ -3275,6 +3276,34 @@ sub action_37740 {
 		});
 	} || {};
 	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read your appointments.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
+# The studio answer: the Studio engine and its saved libraries as the
+# window shows them - the last song and the song list, the transport,
+# the engine, the latency line, the effect palette and one effect, the
+# saved pedalboards and master racks, and three settings. "mode" picks
+# the shape; name, q, setting, index and count narrow it. Music
+# playback, outputs and the queue stay music_query's, volume stays the
+# sound app's and synth presets stay the Synth panel's; writing stays
+# with the staged studio transport and latency actions.
+# GET /manager/help/studio_query
+sub action_37741 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_studio_answer({
+			mode => $c->param('mode') || '',
+			name => $c->param('name') || '',
+			q => $c->param('q') || '',
+			search => $c->param('search') || '',
+			setting => $c->param('setting') || '',
+			index => $c->param('index') || '',
+			count => $c->param('count') || '',
+			timestamp => $c->param('timestamp') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read the studio.') })
 		unless ref $r eq 'HASH' && $r->{'ok'};
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }

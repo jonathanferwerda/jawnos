@@ -3827,6 +3827,198 @@ sub voice_funnel_appointments_answer {
 	return { handled => 1, kind => 'appointments', mode => $params->{'mode'}, speech => $r->{'speech'} };
 }
 
+# Turn a studio-shaped question into guide_studio_answer arguments, or
+# undef when the shape does not settle. This parser is reads only, over
+# the Studio engine and its saved libraries: the last song and the song
+# list, the transport's state/position/tempo/loop, the engine's state,
+# the (unmeasured) latency line, the effect palette and one effect's
+# controls, the saved pedalboards and master racks, and three settings
+# with a real read. It declines, so their own lanes keep them: music
+# playback, queue, outputs and the player equalizer (music_query and
+# the media answer), volume (the sound app), synth presets and patches
+# (the Synth panel), bare and named transport (the transport and
+# play_music lanes), "load my last song" and measuring the latency
+# (the media answer's studio lanes), people, travel and appointment
+# shapes, and every command (the staged studio transport and latency
+# actions are planned on the Guide screen by studio_intent_plan; an
+# effect-control command has no staged action and declines there too).
+sub _voice_funnel_studio_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	$low =~ s/\s+/ /g;
+	$low =~ s/^\s+|\s+$//g;
+	$low =~ s/[?.!]+\s*$//;
+	return undef unless length $low;
+
+	# --- declines: the neighbours' exact shapes, first ---
+	# Volume is the sound app's.
+	return undef if $low =~ /\bvolume\b/;
+	# The Music player's own shapes: queue, outputs, now playing, and
+	# its equalizer preset.
+	return undef if $low =~ /\bqueue\b|\boutputs?\b|\bspeakers?\b|\brooms?\b/;
+	return undef if $low =~ /\bwhat(?:'s| is)\s+playing\b/
+		|| $low =~ /\bwhat\s+song\s+is\s+(?:this|that|playing)\b/
+		|| $low =~ /\bwhat(?:'s| is)\s+(?:this|that)\s+(?:song|track)\b/;
+	return undef if $low =~ /\bequali[sz]er\b/ && $low !~ /\bstudio\s+(?:effect|palette|effects?)\b/;
+	# The Synth panel owns its presets and patches.
+	return undef if $low =~ /\bsynth\b|\bpresets?\b.*\bsynth\b|\bpatches?\b/;
+	# Bare or named transport is the transport lane's imperative.
+	return undef if $low =~ /^(?:please\s+)?(?:play|pause|resume|stop|toggle|skip|next|previous|prev)\b/;
+	return undef if $low =~ /\bplay\b/ && $low !~ /\bplaying\b/;
+	# "Load my last song" and measuring the latency are the media
+	# answer's own studio lanes.
+	return undef if $low =~ /\bload\b.*\blast\s+song\b/;
+	return undef if $low =~ /^(?:please\s+)?(?:measure|check|run|test)\b.*\blatency\b/;
+	# People, travel and appointment shapes are their own parsers'.
+	return undef if $low =~ /\bbirthdays?\b|\broster\b|\bcontacts?\b|\brelationships?\b|\bmy\s+people\b/;
+	return undef if $low =~ /\bfixes\b|\bmeasured\s+places\b|\btravel(?:led|ling)\b|\btraveled\b/;
+	return undef if $low =~ /\bappointments?\b|\bcalendar\b|\bagenda\b/;
+	# Commands never become reads here.
+	return undef if $low =~ /^(?:please\s+)?(?:set|turn|switch|bypass|un-?bypass|add|remove|enable|disable|boost|cut|seek|go|send|route|start|make|change|choose)\b/;
+	return undef if $low =~ /\b(?:bypass|un-?bypass|stomp)\b/;
+	# Recording, exporting and takes are engine-heavy panel work.
+	return undef if $low =~ /\b(?:record|export|bounce|render|takes?|clips?|drums?)\b/
+		&& $low !~ /\b(?:saved|pedalboards?|master\s+racks?|transport|engine|latency)\b/;
+
+	# The trigger: an explicit studio word, or one of the saved
+	# libraries' own distinctive nouns.
+	my $studio = $low =~ /\bstudio\b/ ? 1 : 0;
+	my $library = $low =~ /\bpedalboards?\b|\bmaster\s+racks?\b/ ? 1 : 0;
+	my $engine_word = $low =~ /\baudio\s+engine\b/ ? 1 : 0;
+	return undef unless $studio || $library || $engine_word;
+
+	# Settings state, asked as a question.
+	if ($studio && $low =~ /\bchannel\s+count\b/) {
+		return { mode => 'setting', setting => 'channel_count' };
+	}
+	if ($library && $low =~ /\bpedal(?:board)?\s+zoom\b/) {
+		return { mode => 'setting', setting => 'pedal_zoom' };
+	}
+	if ($studio && $low =~ /\blatency\s+hint\b/) {
+		return { mode => 'setting', setting => 'latency_hint' };
+	}
+
+	# The last song, and the saved song list.
+	if ($studio && $low =~ /\blast\s+(?:studio\s+)?song\b/
+		|| $low =~ /\bwhat\s+song\s+was\s+(?:open|loaded)\s+last\b.*\bstudio\b/
+		|| $low =~ /\bstudio\s+song\s+that\s+was\s+open\s+last\b/) {
+		return { mode => 'last_song' };
+	}
+	if ($studio && ($low =~ /\bstudio\s+songs?\b/ || $low =~ /\bsongs?\b.*\bstudio\b/)
+		&& $low !~ /\bhow\s+far\b|\btempo\b|\bbpm\b/) {
+		my $q;
+		$q = $1 if $low =~ /\b(?:matching|search(?:ing)?\s+for|containing|named)\s+(.+?)$/;
+		my $args = { mode => 'songs' };
+		$args->{'q'} = $q if defined $q && length $q;
+		return $args;
+	}
+
+	# The transport: state, position, tempo, signature and loop.
+	if ($studio && ($low =~ /\bstudio\s+transport\b/
+		|| $low =~ /\btransport\b.*\bstudio\b/
+		|| $low =~ /\bhow\s+far\b.*\binto\b.*\bstudio\b/
+		|| $low =~ /\b(?:what\s+)?(?:bpm|tempo)\b.*\bstudio\b/
+		|| $low =~ /\bstudio\b.*\b(?:bpm|tempo|loop)\b/
+		|| $low =~ /\bis\s+(?:the\s+)?studio\s+(?:transport|song)\s+(?:playing|paused|stopped|running)\b/)) {
+		return { mode => 'transport' };
+	}
+
+	# The latency line (never a measurement: that command declined above).
+	if ($studio && $low =~ /\blatency\b/
+		&& $low =~ /\b(?:what|how|is|are|stored|delay|round[- ]trip)\b/) {
+		return { mode => 'latency' };
+	}
+
+	# The engine itself.
+	if ($low =~ /\baudio\s+engine\b/
+		|| ($studio && $low =~ /\bengine\b/ && $low =~ /\b(?:state|status|running|backend|device|what|which|is)\b/)) {
+		return { mode => 'engine' };
+	}
+
+	# One effect's controls, by name or place in the palette.
+	if ($low =~ /\beffect\s+(?:number\s+)?(\d+)\b/) {
+		return { mode => 'effect', index => $1 } if $studio || $library;
+	}
+	if ($low =~ /\b(first|second|third|fourth|fifth)\s+effect\b/) {
+		my %ordinal = (first => 1, second => 2, third => 3, fourth => 4, fifth => 5);
+		return { mode => 'effect', index => $ordinal{$1} } if $studio || $library;
+	}
+	if ($studio && $low =~ /\bcontrols?\b.*\b(?:effect|pedal)\b/
+		|| $low =~ /\b(?:effect|pedal)\s+(?:controls?|knobs?)\b.*\bstudio\b/) {
+		my $name;
+		$name = $1 if $low =~ /\b(?:the|a|an)\s+([a-z][a-z ]*?)\s+(?:effect\s+)?controls?\b/;
+		$name = $1 if !defined $name && $low =~ /\bcontrols?\s+(?:of|for)\s+(?:the\s+)?([a-z][a-z ]*?)(?:\s+effect)?(?:\s+in\s+studio)?$/;
+		$name =~ s/^\s+|\s+$//g if defined $name;
+		$name = undef if defined $name && $name =~ /^(?:the|a|an|studio|effect)$/;
+		my $args = { mode => 'effect' };
+		$args->{'name'} = $name if defined $name && length $name;
+		return $args;
+	}
+
+	# The palette as a list.
+	if (($studio && $low =~ /\b(?:effects?|palette|pedals?)\b/)
+		&& $low =~ /\b(?:which|what|list|show|available|offer|palette)\b/) {
+		return { mode => 'effects' };
+	}
+
+	# The saved libraries: one board or rack, or the list.
+	if ($low =~ /\bmaster\s+racks?\b/) {
+		if ($low =~ /\bmaster\s+rack\s+(?:number\s+)?(\d+)\b/) {
+			return { mode => 'rack', index => $1 };
+		}
+		if ($low =~ /\b(first|second|third|fourth|fifth)\s+(?:master\s+)?rack\b/) {
+			my %ordinal = (first => 1, second => 2, third => 3, fourth => 4, fifth => 5);
+			return { mode => 'rack', index => $ordinal{$1} };
+		}
+		if ($low =~ /\bmaster\s+rack\s+(?:called|named)\s+(.+?)$/
+			|| $low =~ /\bwhat(?:'s| is)\s+in\s+(?:the\s+)?(.+?)\s+master\s+rack\b/
+			|| $low =~ /\b(?:read|show|list)\b.*\b(.+?)\s+master\s+rack\b/) {
+			my $name = $1;
+			$name =~ s/^\s+|\s+$//g;
+			$name =~ s/^(?:the|a|an|saved)\s+//;
+			$name =~ s/\s+(?:chain|effects?)$//;
+			return { mode => 'rack', name => $name } if length $name;
+		}
+		return { mode => 'master_racks' };
+	}
+	if ($low =~ /\bpedalboards?\b/) {
+		if ($low =~ /\bpedalboard\s+(?:number\s+)?(\d+)\b/) {
+			return { mode => 'pedalboard', index => $1 };
+		}
+		if ($low =~ /\b(first|second|third|fourth|fifth)\s+pedalboard\b/) {
+			my %ordinal = (first => 1, second => 2, third => 3, fourth => 4, fifth => 5);
+			return { mode => 'pedalboard', index => $ordinal{$1} };
+		}
+		if ($low =~ /\bpedalboard\s+(?:called|named)\s+(.+?)$/
+			|| $low =~ /\bwhat(?:'s| is)\s+in\s+(?:the\s+)?(.+?)\s+pedalboard\b/
+			|| $low =~ /\b(?:read|show|list)\b.*\b(.+?)\s+pedalboard\b/) {
+			my $name = $1;
+			$name =~ s/^\s+|\s+$//g;
+			$name =~ s/^(?:the|a|an|saved)\s+//;
+			$name =~ s/\s+(?:chain|inserts?)$//;
+			return { mode => 'pedalboard', name => $name } if length $name;
+		}
+		return { mode => 'pedalboards' };
+	}
+
+	# The studio as a whole.
+	if ($studio && $low =~ /\bstudio\s+(?:status|state|summary)\b/) {
+		return { mode => 'status' };
+	}
+	return undef;
+}
+
+sub voice_funnel_studio_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_studio_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_studio_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	return { handled => 1, kind => 'studio', mode => $params->{'mode'}, speech => $r->{'speech'} };
+}
+
 # ---- measures --------------------------------------------------------------
 # A measure is recorded on the person's own app: each measure appointment
 # carries an array in `measures`, and one element of that array is one reading
@@ -4414,6 +4606,12 @@ sub voice_funnel_fast($text, $meta = {}) {
 	# last-saw, money and spoken free/busy decline in the parser (see it).
 	my $appointments = &voice_funnel_appointments_answer($text, $meta);
 	return $appointments if $appointments;
+	# The Studio's own engine and saved libraries: the last song and
+	# song list, the transport, the engine, the palette and one pedal,
+	# and the saved boards and racks. Music playback, volume, synth
+	# presets, measuring and every command decline in the parser.
+	my $studio = &voice_funnel_studio_answer($text, $meta);
+	return $studio if $studio;
 	# Wave 2's family resolvers: travel distance/nearest/named moment, media
 	# counts/next episode, and the daily shapes. Each returns undef when it is not
 	# sure, so the natural-language Guide keeps the turn.

@@ -467,7 +467,7 @@ like($tool->{'desc'} // '', qr/open register orders/, 'its words name the open o
 ok($tool && ($tool->{'args'} // {})->{'uuid'}, 'it takes a quote uuid');
 my ($fallback) = grep { ($_->{'name'} // '') eq 'store_query' } @gb::guide_tools_fallback;
 ok($fallback, 'the hand-written fallback row is in step');
-is(scalar @gb::guide_tools, 80, 'the registry now holds 80 tools');
+is(scalar @gb::guide_tools, 81, 'the registry now holds 81 tools');
 is(eval { &subs::voice_verb_group('store_query') }, 'records', 'its voice group resolves to records');
 
 my %route = map { lc($_->[1]) . ' ' . $_->[2] => $_->[3] } @{ JawnOS::Routes->table };
