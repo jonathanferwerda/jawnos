@@ -407,6 +407,7 @@ function helpActionLabel(a) {
 	if (a.action === 'inventory_query') { return 'Reading ' + (a.app || 'that app') + ' in the inventory…'; }
 	if (a.action === 'warehouse_query') { return 'Checking the shelf…'; }
 	if (a.action === 'budget_query') { return 'Checking ' + (a.app || 'that app') + ' against its budget…'; }
+	if (a.action === 'accounting_query') { return 'Reading the accounts…'; }
 	if (a.action === 'agenda') { return (String(a.which || '').toLowerCase() === 'next') ? 'Checking your next appointment…' : 'Reading your calendar…'; }
 	if (a.action === 'froggoli_quick') { return 'Finding the next thing…'; }
 	if (a.action === 'shrobbes_stores') { return 'Checking the stores…'; }
@@ -910,6 +911,13 @@ function helpDoAction(a, cb, turn, panel) {
 			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read that budget.', '', { ok: false }); return; }
 			cb(r.speech || '', r.speech || '', { ok: true });
 		}).fail(function () { cb('I could not read that budget.', '', { ok: false }); });
+		return;
+	}
+	if (a.action === 'accounting_query') {
+		$.get('/manager/help/accounting_query', { mode: a.mode || '', account: a.account || '', vendor: a.vendor || '', app: a.app || '', project: a.project || '', movement: a.movement || '', group: a.group || '', period: a.period || '', count: a.count || '', timestamp: a.timestamp || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read the accounts.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read the accounts.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'agenda') {

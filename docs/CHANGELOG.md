@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5688 - Guide: accounting answers, bill commands and their fast paths
 - v0.1.5687 - coding agent: splice the live answer and bound the log's layout work
 - v0.1.5686 - office: the kept-copy notice sits above the editor, not over it
 - v0.1.5685 - pen: clearer conversation choice, pinned scroll pill, senses reachable by name

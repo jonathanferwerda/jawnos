@@ -203,12 +203,53 @@ sub _daily_pay($text, $meta) {
 	}
 	$rest =~ s/\s+/ /g;
 	$rest =~ s/^\s+|\s+$//g;
+	$rest =~ s/^to\s+//;
+	$rest =~ s/^\s+|\s+$//g;
 	return undef unless length $rest;
 	my %params = (vendor => $rest);
 	$params{'account'} = $account if length $account;
 	$params{'amount'} = $amount if length $amount;
 	my $r = _daily_app_action('budget', 'pay_bill', \%params, $meta);
 	return _daily_spoken($r, 'pay');
+}
+
+# ---- record a bill ----------------------------------------------------------
+# "Add a bill from hydro for $120" / "I owe the city $40" records a payable
+# through the budget action, staged for the next utterance like pay. The
+# spoken answer names the parsed vendor and amount before the executor's
+# own confirm speech, so a yes is never given to a bill nobody named.
+sub _daily_add_bill($text, $meta) {
+	my $low = _daily_flat($text);
+	my $rest;
+	if ($low =~ /^(?:please\s+)?(?:add|record)\s+(?:a\s+|the\s+)?bill\s+(.+)$/) { $rest = $1; }
+	elsif ($low =~ /^i owe\s+(.+)$/) { $rest = $1; }
+	elsif ($low =~ /^(?:a\s+)?bill from\s+(.+)$/) { $rest = $1; }
+	return undef unless defined $rest && length $rest;
+	my $amount = '';
+	if ($rest =~ /\$?\s*([0-9]+(?:\.[0-9]+)?)/) {
+		$amount = $1;
+		$rest =~ s/\$?\s*\Q$1\E\s*(?:dollars?|bucks?)?//;
+	}
+	return undef unless length $amount && $amount > 0;
+	$rest =~ s/\b(?:the|my|our|a|an|please|now|bill|bills|from|to|for|due|on)\b//g;
+	$rest =~ s/\s+/ /g;
+	$rest =~ s/^\s+|\s+$//g;
+	return undef unless length $rest;
+	my %params = (vendor => $rest, total => sprintf('%.2f', $amount));
+	my $app = eval { &subs::unformat_name($rest) };
+	$params{'app'} = $app if defined $app && length $app;
+	if ($low =~ /\b(every\s+(?:day|week|month|year)|daily|weekly|monthly|annually|yearly)\b/) {
+		$params{'repeat'} = $1;
+	}
+	my $r = _daily_app_action('budget', 'record_payable', \%params, $meta);
+	return undef unless ref $r eq 'HASH' && ($r->{'ok'} || $r->{'confirm'});
+	my $speech = $r->{'speech'} // '';
+	return undef unless length $speech;
+	return {
+		handled => 1, kind => 'add_bill',
+		speech => 'Record a bill of $' . sprintf('%.2f', $amount) . ' from ' . $rest . ': ' . $speech,
+		($r->{'staged'} ? (staged => $r->{'staged'}) : ()),
+	};
 }
 
 # ---- 70. what was bought at a shop -----------------------------------------
@@ -483,6 +524,8 @@ sub voice_daily_answer($text, $meta = {}) {
 	$r = _daily_friend($text, $meta);
 	return $r if $r;
 	$r = _daily_pay($text, $meta);
+	return $r if $r;
+	$r = _daily_add_bill($text, $meta);
 	return $r if $r;
 	$r = _daily_purchases($text, $meta);
 	return $r if $r;

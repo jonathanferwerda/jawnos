@@ -2270,6 +2270,195 @@ sub voice_funnel_budget_answer {
 	return { handled => 1, kind => 'budget', app => $params->{'app'}, mode => $params->{'mode'}, speech => $r->{'speech'} };
 }
 
+# Turn an accounting-shaped question into guide_accounting_answer
+# arguments, or undef when the shape does not settle. The gaps the money
+# tool leaves are this parser's territory - statement lines, breakdowns,
+# income, refunds, transfers, averages, compares, open bills and their
+# schedule, payments made, receivables - while a plain balance, available
+# or spend total stays the money tool's (its Guide rule runs ahead of this
+# parser there, and the watch keeps the model turn for it), and a budget
+# question stays the budget parser's above.
+sub _voice_funnel_accounting_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	# A ledger write ("i had a transaction about 24h ago, income for a
+	# tablet...") is the ledger plan's, never this read parser's.
+	return undef if eval { &help::ledger_write_intent($text) };
+	return undef if $low =~ /\bbalance\b/ && $low !~ /\banchored\b/ && $low !~ /\btrial balance\b/;
+	return undef if $low =~ /\bbudget\b/ && $low !~ /\b(?:statement|breakdown|payable|bills?|schedule|invoices?|receivables?)\b/;
+	if ($low =~ /\b(?:available|runway|net worth)\b/
+		&& $low !~ /\b(?:statement|breakdown|income|refund|transfer|payable|bills?|schedule|invoices?|receivables?|payments?)\b/) {
+		return undef;
+	}
+	my $trigger = $low =~ /\bstatement\b|\bbreakdown\b|\bincome\b|\brefund|\btransfer/
+		|| $low =~ /\bbills?\b.*\b(?:due|owed|owe|unpaid|open)\b|\bwhat do i owe\b|\bpayables?\b/
+		|| $low =~ /\bschedule\b|\bnext bill\b|\bwhen\b.*\bdue\b|\bupcoming bills?\b/
+		|| $low =~ /\bpayments?\b.*\b(?:made|to|did i make)\b|\bpaid\b.*\bthis\s+(?:month|week)\b/
+		|| $low =~ /\breceivables?\b|\bwho owes me\b|\b owed to me\b|\bopen invoices?\b|\bunpaid invoices?\b/
+		|| $low =~ /\btrial balance\b/
+		|| $low =~ /\baverage\b.*\b(?:spend|spent|spending|income|paid)\b|\b(?:spend|spent|spending)\b.*\baverage\b|\bper day\b.*\baverage\b/
+		|| $low =~ /\bcompare\b.*\b(?:spend|spent|spending|income|money)\b/
+		|| $low =~ /\bby (?:vendor|account|category|project|item)\b/
+		|| $low =~ /\btransactions?\b.*\b(?:transactions|statement|lines)\b/
+		|| $low =~ /\bshow\b.*\btransactions?\b/ || $low =~ /\btransactions?\b.*\bfor\b/
+		|| $low =~ /\bbiggest\b.*\bexpenses?\b|\blargest\b.*\bexpenses?\b/
+		|| $low =~ /\bearned\b|\bget paid\b|\bmoney in\b/;
+	return undef unless $trigger;
+
+	my $args = {};
+
+	# The shape of the answer.
+	my $mode;
+	if ($low =~ /\btrial balance\b/) {
+		$mode = 'trial';
+	}
+	elsif ($low =~ /\breceivables?\b|\bwho owes me\b|\b owed to me\b|\binvoices?\b/) {
+		$mode = 'receivables';
+	}
+	elsif ($low =~ /\bschedule\b|\bnext bill\b|\bwhen\b.*\bdue\b|\bupcoming bills?\b|\bcoming due\b/) {
+		$mode = 'schedule';
+	}
+	elsif ($low =~ /\bbills?\b.*\b(?:due|owed|owe|unpaid|open)\b|\bwhat do i owe\b|\bpayables?\b|\bopen bills?\b/) {
+		$mode = 'bills';
+	}
+	elsif ($low =~ /\bbiggest\b.*\bexpenses?\b|\blargest\b.*\bexpenses?\b/) {
+		$mode = 'biggest';
+	}
+	elsif ($low =~ /\bcompare\b/) {
+		$mode = 'compare';
+	}
+	elsif ($low =~ /\baverage\b|\bper day\b|\bper week\b|\beach day\b/) {
+		$mode = 'average';
+	}
+	elsif ($low =~ /\bbreakdown\b|\bby (?:vendor|account|category|project|item|movement)\b|\btop vendors?\b/) {
+		$mode = 'breakdown';
+	}
+	elsif ($low =~ /\brefund/) {
+		$mode = 'refunds';
+	}
+	elsif ($low =~ /\btransfer|moved between/) {
+		$mode = 'transfers';
+	}
+	elsif ($low =~ /\bincome\b|\bearned\b|\bget paid\b|\bmoney in\b|\bpaid me\b/) {
+		$mode = 'income';
+	}
+	elsif ($low =~ /\bpayments?\b|\bpaid\b/) {
+		$mode = 'payments';
+	}
+	else {
+		$mode = 'statement';
+	}
+	$args->{'mode'} = $mode;
+
+	# The grouping for a breakdown, in the tool's own words.
+	if ($mode eq 'breakdown') {
+		my $group = 'vendor';
+		$group = 'account' if $low =~ /\bby account\b/;
+		$group = 'app' if $low =~ /\bby (?:category|app)\b/;
+		$group = 'project' if $low =~ /\bby project\b/;
+		$group = 'item' if $low =~ /\bby item\b/;
+		$group = 'movement' if $low =~ /\bby movement\b/;
+		$args->{'group'} = $group;
+	}
+
+	# The movement, when the question names one; the mode implies the rest.
+	my $movement;
+	$movement = 'income' if $mode eq 'income';
+	$movement = 'refund' if $mode eq 'refunds';
+	$movement = 'transfer' if $mode eq 'transfers';
+	$movement = 'payment' if $mode eq 'payments';
+	$movement = 'expense' if $mode eq 'breakdown';
+	$movement = 'expense' if $mode eq 'average' && $low =~ /\bspend|\bspent|\bspending|\bexpenses?\b/;
+	$movement = 'income' if $mode eq 'average' && $low =~ /\bincome\b/;
+	$movement = 'expense' if $mode eq 'compare' && $low =~ /\bspend|\bspent|\bspending|\bexpenses?\b/;
+	$movement = 'income' if $mode eq 'compare' && $low =~ /\bincome\b/;
+	$movement = 'expense' if $mode eq 'statement' && $low =~ /\bexpenses?\b/;
+	$movement = 'income' if $mode eq 'statement' && $low =~ /\bincome\b/;
+	$args->{'movement'} = $movement if defined $movement;
+
+	# The account, when the shelf of accounts holds one by that spoken
+	# name; a named-but-unknown account declines rather than reading all.
+	my $accounts = eval { &subs::_guide_accounting_accounts() } || [];
+	foreach my $acct (@{$accounts}) {
+		my $spoken = eval { &subs::format_name($acct) } // $acct;
+		if ($low =~ /\b\Q\L$spoken\E\b/ || $low =~ /\b\Q\L$acct\E\b/) {
+			$args->{'account'} = $acct;
+			last;
+		}
+	}
+	if (!$args->{'account'} && $mode =~ /^(?:statement|breakdown|payments|compare|average)$/
+		&& $low =~ /\b(?:in|on|from|to) (?:my |the )?([a-z][a-z ]*?)(?: account)?(?:\s+(?:this|last|today|yesterday)\b|\s*[?.!]*$)/) {
+		my $words = $1;
+		$words =~ s/^\s+|\s+$//g;
+		my $key = eval { &subs::unformat_name($words) } // $words;
+		return undef if grep { $_ eq $key } @{$accounts};
+	}
+
+	# The vendor, the category app and the project, as spoken.
+	my $vendor;
+	$vendor = $1 if $low =~ /\b(?:at|to|from) (?:the )?(.+?)(?=\s+(?:this|last|today|yesterday|in)\b|\s*[?.!]*$)/ && $mode =~ /^(?:statement|payments|income|refunds|schedule|bills|breakdown|compare|average|biggest)$/;
+	if (defined $vendor) {
+		$vendor =~ s/^(?:the|my|our)\s+//;
+		$vendor =~ s/^\s+|\s+$//g;
+		$args->{'vendor'} = $vendor if length $vendor;
+	}
+	if ($mode eq 'schedule' && !defined $vendor) {
+		$vendor = $1 if $low =~ /\b(?:for|of) (?:the )?(.+?)(?=\s+(?:bill|schedule)\b|\s*[?.!]*$)/;
+		if (defined $vendor) {
+			$vendor =~ s/^(?:the|my|our)\s+//;
+			$vendor =~ s/^\s+|\s+$//g;
+			$args->{'vendor'} = $vendor if length $vendor;
+		}
+	}
+	if ($low =~ /\bfor (?:the )?([a-z][a-z ]*?) project\b/) {
+		$args->{'project'} = $1;
+	}
+	elsif ($low =~ /\bproject\s+(?!(?:this|last|next|today|yesterday|tomorrow)\b)([a-z][a-z ]*?)(?:\s+(?:this|last|today|yesterday)\b|\s*[?.!]*$)/) {
+		$args->{'project'} = $1;
+	}
+
+	# The window, in the period words the structured answer reads.
+	my $per = _voice_funnel_fast_period($low);
+	if ($per) {
+		if ($per->{'last_n'}) {
+			$args->{'period'} = 'the last ' . $per->{'count'} . ' ' . $per->{'length'} . 's';
+		}
+		elsif ($per->{'all_time'}) {
+			$args->{'period'} = 'all time';
+		}
+		elsif ($per->{'scope'} && $per->{'scope'} =~ /^([0-9]+)last$/) {
+			$args->{'period'} = $1 . ' ' . $per->{'length'} . 's ago';
+		}
+		elsif ($per->{'scope'} && $per->{'scope'} =~ /^([0-9]+)next$/) {
+			$args->{'period'} = 'in ' . $1 . ' ' . $per->{'length'} . 's';
+		}
+		elsif ($per->{'period'}) {
+			$args->{'period'} = $per->{'period'};
+		}
+		elsif ($per->{'scope'}) {
+			$args->{'period'} = $per->{'scope'} . ' ' . $per->{'length'};
+		}
+	}
+
+	# How many statement lines were asked for.
+	if ($mode eq 'statement' && $low =~ /\b(?:last|latest|recent)\s+([0-9]+)\b|\b([0-9]+)\s+(?:transactions?|lines?)\b/) {
+		$args->{'count'} = $1 // $2;
+	}
+
+	return $args;
+}
+
+sub voice_funnel_accounting_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_accounting_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_accounting_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	return { handled => 1, kind => 'accounting', mode => $params->{'mode'}, speech => $r->{'speech'} };
+}
+
 # ---- measures --------------------------------------------------------------
 # A measure is recorded on the person's own app: each measure appointment
 # carries an array in `measures`, and one element of that array is one reading
@@ -2798,6 +2987,12 @@ sub voice_funnel_fast($text, $meta = {}) {
 	# budget answer, everything else falls through to them.
 	my $budget = &voice_funnel_budget_answer($text, $meta);
 	return $budget if $budget;
+	# The accounting gaps the money tool leaves: statement lines,
+	# breakdowns, income, refunds, transfers, averages, compares, open
+	# bills and schedules, payments made and receivables. A plain balance
+	# or spend total stays the money tool's and declines here.
+	my $accounting = &voice_funnel_accounting_answer($text, $meta);
+	return $accounting if $accounting;
 	# Wave 2's family resolvers: travel distance/nearest/named moment, media
 	# counts/next episode, and the daily shapes. Each returns undef when it is not
 	# sure, so the natural-language Guide keeps the turn.

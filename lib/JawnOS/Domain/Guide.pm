@@ -3483,6 +3483,7 @@ my %GUIDE_FAST_PARAMS = (
 	inventory_query => { mode => 'statistic', display => 'occurences' },
 	warehouse_query => { mode => 'on_hand' },
 	budget_query => { mode => 'status' },
+	accounting_query => { mode => 'statement' },
 );
 my $GUIDE_FAST_SCORE = 0.75;
 my $GUIDE_FAST_MARGIN = 0.25;
@@ -3621,6 +3622,11 @@ sub guide_turn_action_rule {
 	my $budget_fast = eval { &subs::_voice_funnel_budget_params($question, {}) };
 	return { action => 'budget_query', params => $budget_fast }
 		if $budget_fast && ref $budget_fast eq 'HASH';
+	# No accounting branch here: bills, biggest expense and payment-due
+	# questions are money figures the money rule below deliberately leaves
+	# to the model (t/600 pins that decline), and the accounting reads
+	# reach the screen through the learned fast path below once a labelled
+	# turn has taught them, exactly as the money figures do.
 	return undef if &_guide_write_intent($question);
 	my $flat = lc $question;
 	$flat =~ s/[^a-z0-9\s]//g;
@@ -3890,6 +3896,12 @@ my $guide_fast_inventory = sub {
 	return (defined $params && ref $params eq 'HASH') ? $params : undef;
 };
 
+my $guide_fast_accounting = sub {
+	my ($text, $flat) = @_;
+	my $params = eval { &subs::_voice_funnel_accounting_params($text, {}) };
+	return (defined $params && ref $params eq 'HASH') ? $params : undef;
+};
+
 my $guide_fast_budget = sub {
 	my ($text, $flat) = @_;
 	my $params = eval { &subs::_voice_funnel_budget_params($text, {}) };
@@ -3941,6 +3953,7 @@ sub _guide_fast_params {
 	elsif ($action eq 'inventory_query') { return $guide_fast_inventory->($text, $flat) }
 	elsif ($action eq 'warehouse_query') { return $guide_fast_warehouse->($text, $flat) }
 	elsif ($action eq 'budget_query') { return $guide_fast_budget->($text, $flat) }
+	elsif ($action eq 'accounting_query') { return $guide_fast_accounting->($text, $flat) }
 	# The legacy reads keep their own flattening so the money-account extractor
 	# still sees "what's" as one word.
 	my $legacy = lc(defined $text ? "$text" : '');

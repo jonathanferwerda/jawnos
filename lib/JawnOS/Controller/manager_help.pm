@@ -956,6 +956,7 @@ sub action_34818 {
 		}
 		my $intent = $delayed_answer
 			|| $ledger
+			|| &help::bill_intent_plan($question)
 			|| &help::media_intent_plan($question, app => $window_app)
 			|| &help::delayed_intent_plan($question)
 			|| &help::start_intent_plan($question)
@@ -1828,7 +1829,7 @@ sub action_34818 {
 		my %GUIDE_READ_VERB = map { $_ => 1 } qw(
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
-			play_music show_place where_when data inventory_query warehouse_query budget_query
+			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
@@ -2933,6 +2934,35 @@ sub action_37729 {
 		});
 	} || {};
 	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read that budget.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
+# The accounting answer: the ledger the Accounting panel shows - account
+# balances and available cash, statement lines, spend/income breakdowns,
+# refunds and transfers, averages and period compares, open bills and
+# their schedules, payments made, receivables, net worth and the trial
+# balance. "mode" picks the shape; "account", "vendor", "app" and
+# "project" narrow it; "period" the window; "timestamp" the moment it is
+# read at. Recording money stays with the budget app actions, staged.
+# GET /manager/help/accounting_query
+sub action_37730 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_accounting_answer({
+			mode => $c->param('mode') || '',
+			account => $c->param('account') || '',
+			vendor => $c->param('vendor') || '',
+			app => $c->param('app') || '',
+			project => $c->param('project') || '',
+			movement => $c->param('movement') || '',
+			group => $c->param('group') || '',
+			period => $c->param('period') || '',
+			count => $c->param('count') || '',
+			timestamp => $c->param('timestamp') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read the accounts.') })
 		unless ref $r eq 'HASH' && $r->{'ok'};
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }

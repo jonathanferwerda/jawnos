@@ -4660,6 +4660,90 @@ sub ledger_intent_plan {
 	return _ledger_action(\%parts);
 }
 
+# Turn a clear bill command into its staged budget action: pay a bill that
+# is open, or record a new bill (optionally repeating). The shapes are the
+# ones people speak:
+#   "pay the hydro bill"
+#   "pay $100 to the corner shop from cash"
+#   "add a bill from hydro for $120"
+#   "i owe the city $40"
+# The returned plan is the executor's to stage - this plan never writes,
+# and a shape without a settled vendor (or, for a new bill, an amount) is
+# left to the model rather than guessed.
+sub bill_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $flat = lc "$question";
+	$flat =~ s/[\x{2018}\x{2019}]/'/g;
+	$flat =~ s/\s+/ /g;
+	$flat =~ s/^\s+|\s+$//g;
+	return undef unless length $flat;
+	# Reads never become writes.
+	return undef if $flat =~ /^(?:what|how|when|where|who|why|is|are|was|were|did|do|does|can|show|tell)\b/;
+
+	my $clean_vendor = sub {
+		my ($text) = @_;
+		$text = '' unless defined $text;
+		$text =~ s/\$?[0-9]+(?:\.[0-9]+)?\s*(?:dollars?|bucks?)?//g;
+		$text =~ s/\b(?:the|my|our|a|an|please|now|today|bill|bills|invoice|invoices|from|to|for|due|on)\b//g;
+		$text =~ s/\s+/ /g;
+		$text =~ s/^\s+|\s+$//g;
+		return $text;
+	};
+
+	# Pay an open bill: "pay the hydro bill", "pay $100 to corner shop".
+	if ($flat =~ /^(?:please\s+)?pay\s+(.+)$/) {
+		my $rest = $1;
+		my $account_words = '';
+		if ($rest =~ /\s+(?:from|with|using)\s+(.+)$/) {
+			$account_words = $1;
+			$rest = $`;
+		}
+		my ($amount, $currency) = _ledger_amount($rest);
+		my $vendor = $clean_vendor->($rest);
+		return undef unless length $vendor;
+		my %params = (vendor => $vendor);
+		if (length $account_words) {
+			my $accounts = &ledger_accounts();
+			my $account = _ledger_named_account($account_words, $accounts);
+			return undef unless defined $account && length $account;
+			$params{'account'} = $account;
+		}
+		$params{'amount'} = sprintf('%.2f', $amount) if defined $amount && $amount > 0;
+		return {
+			action => 'app', app => 'budget', do => 'pay_bill',
+			params => \%params, final => 1,
+		};
+	}
+
+	# Record a new bill: "add a bill from hydro for $120", "i owe city $40".
+	my $rest;
+	if ($flat =~ /^(?:please\s+)?(?:add|record|put down)\s+(?:a\s+|the\s+)?bill\s*(.*)$/) {
+		$rest = $1;
+	}
+	elsif ($flat =~ /^(?:a\s+)?bill from\s+(.+)$/) {
+		$rest = $1;
+	}
+	elsif ($flat =~ /^i owe\s+(.+)$/) {
+		$rest = $1;
+	}
+	return undef unless defined $rest && length $rest;
+	my ($amount, $currency) = _ledger_amount($rest);
+	return undef unless defined $amount && $amount > 0;
+	my $vendor = $clean_vendor->($rest);
+	return undef unless length $vendor;
+	my %params = (vendor => $vendor, total => sprintf('%.2f', $amount));
+	my $app = eval { &subs::unformat_name($vendor) };
+	$params{'app'} = $app if defined $app && length $app;
+	if ($rest =~ /\b(every\s+(?:day|week|month|year)|daily|weekly|monthly|annually|yearly)\b/) {
+		$params{'repeat'} = $1;
+	}
+	return {
+		action => 'app', app => 'budget', do => 'record_payable',
+		params => \%params, final => 1,
+	};
+}
+
 # ---- starting a named thing ------------------------------------------------
 # "start sausages" names an appointment app, not a capability. The right action
 # is create with type start, which stages the session the appointment log
