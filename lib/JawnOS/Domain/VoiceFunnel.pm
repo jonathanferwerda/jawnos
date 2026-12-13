@@ -4283,7 +4283,8 @@ sub _voice_funnel_measure_number($value) {
 # The apps a self reading may have been filed under. "me" is the legacy self
 # app and the alternate spelling is the same person, so a reading written before
 # the one canonical app still counts; another person's app is never widened.
-sub _voice_funnel_self_measure_apps($app) {
+my $voice_funnel_self_measure_apps = sub {
+	my ($app) = @_;
 	my @apps = ($app);
 	my $self = eval { &self_app() } || '';
 	if (length $app && length $self && $app eq $self) {
@@ -4292,11 +4293,11 @@ sub _voice_funnel_self_measure_apps($app) {
 		}
 	}
 	return @apps;
-}
+};
 
 sub _voice_funnel_measure_entries($app, $from = undef, $to = undef) {
 	return [] unless defined $app && length $app;
-	my @apps = &_voice_funnel_self_measure_apps($app);
+	my @apps = $voice_funnel_self_measure_apps->($app);
 	my @rows;
 	foreach my $one (@apps) {
 		my $sql = 'select uuid, timestamp, measures from appointments where app = ? and measures like ?';
@@ -4343,7 +4344,7 @@ sub _voice_funnel_measure_readings($app, $measure, $from = undef, $to = undef) {
 # resolved to the key the readings are filed under.
 sub _voice_funnel_measure_keys($app) {
 	return [] unless defined $app && length $app;
-	my @apps = &_voice_funnel_self_measure_apps($app);
+	my @apps = $voice_funnel_self_measure_apps->($app);
 	my @rows;
 	foreach my $one (@apps) {
 		my $got = eval {

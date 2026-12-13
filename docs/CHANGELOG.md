@@ -5,6 +5,10 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5761 - identity: keep the self measure-app helper lexical
+- identity: register the self helpers in the domain loader
+- identity: the canonical self wears citizen
+- identity: one canonical self across Guide, Pen, People and voice enrolment
 - v0.1.5760 - open the companion status menu beside him so the pin records where he stands
 - v0.1.5759 - Cover the J under the shared weather coat
 - v0.1.5758 - Guide: phone answers, staged dial/screening commands and their fast paths
