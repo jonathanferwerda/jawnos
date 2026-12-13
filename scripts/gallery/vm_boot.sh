@@ -1,11 +1,11 @@
 #!/bin/sh
-# Table-side: boot the prepared JawnOS live image headless.
+# Demo-host side: boot the prepared JawnOS live image headless.
 #
-#   scp scripts/gallery/vm_boot.sh table:/tmp/
-#   ssh table 'sh /tmp/vm_boot.sh'
+#   scp scripts/gallery/vm_boot.sh <demo-host>:/tmp/
+#   ssh <demo-host> 'sh /tmp/vm_boot.sh'
 #
-# The image must already be prepared by table_prepare_demo.sh (sshd, tty1
-# autologin, /etc/jawnos-demo-image, the table's key in the home skeleton).
+# The image must already be prepared on the demo host (sshd, tty1
+# autologin, /etc/jawnos-demo-image, that host's key in the home skeleton).
 # Running this when the VM is already up prints "already running" and leaves it
 # alone, so it is safe to call before every capture.
 set -eu

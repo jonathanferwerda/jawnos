@@ -8,13 +8,13 @@
 #   scripts/gallery/android.sh --all --push --deploy both
 #   scripts/gallery/android.sh --shoot --only gallery
 #
-# The capture host is the table's x86_64 AVD (`table`, SSH 8022). It assumes the
+# The capture host is the demo host's x86_64 AVD (set TABLE, SSH 8022). It assumes the
 # JawnOS APK is installed and its first run has finished (dependencies are in
 # the app's tree). See scripts/gallery/README.md for the emulator setup.
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-TABLE=${TABLE:-jawn@table}
+TABLE=${TABLE:-}
 TABLE_SSH=${TABLE_SSH:-8022}
 ADB=/home/jawn/android-sdk/platform-tools/adb
 OUT=${OUT:-$ROOT/.shots/android-scenes}
@@ -52,6 +52,7 @@ for arg in "$@"; do
 done
 
 [ "$DO_SEED$DO_SHOOT$DO_PUBLISH" = "000" ] && { DO_SHOOT=1; DO_PUBLISH=1; }
+[ "$DO_SEED$DO_PUSH$DO_SHOOT" = "000" ] || [ -n "$TABLE" ] || { echo "android.sh: set TABLE=<user>@<demo-host>" >&2; exit 1; }
 
 adb() {
   # -n: the list of scenes is on this shell's stdin; an ssh that reads it

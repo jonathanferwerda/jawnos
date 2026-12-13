@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5696 - gallery/docs: retire the tablet host
 - v0.1.5695 - pen: plain full-width conversation list, configuration panel inside the chat
 - v0.1.5694 - agent store: keep the durable run snapshot compact
 - v0.1.5693 - Guide: market answers, list commands and their fast paths

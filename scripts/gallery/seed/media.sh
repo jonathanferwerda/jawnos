@@ -12,11 +12,12 @@ set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
 STAGE=${STAGE:-$ROOT/.shots/demo_media}
-TABLE=${TABLE:-jawn@table.jonathanferwerda.com}
+TABLE=${TABLE:-}
 TABLE_SSH=${TABLE_SSH:-8022}
 GUEST_SSH=${GUEST_SSH:-2222}
 STAGE_ONLY=0
 [ "${1:-}" = "--stage-only" ] && STAGE_ONLY=1
+[ "$STAGE_ONLY" = 1 ] || [ -n "$TABLE" ] || { echo "media.sh: set TABLE=<user>@<demo-host>, or use --stage-only" >&2; exit 1; }
 
 IMG=$(command -v magick || command -v convert || true)
 [ -n "$IMG" ] || { echo "media.sh: ImageMagick (magick or convert) is required" >&2; exit 1; }

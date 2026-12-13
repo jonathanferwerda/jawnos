@@ -52,7 +52,7 @@ patch cable used for the latency measurements still occupies it unless it has be
 needs and the others reflow around it (CSS grid auto-flow with spans, or a masonry of columns),
 rather than a fixed 2×2 where the transport always owns a quarter of the desk. The dock/float and
 persistence underneath already support it; what changes is how the docked cells are arranged.
-**The converter:** a **Behringer UM2** on `table.jonathanferwerda.com` — the preferred clock master.
+**The converter:** a **Behringer UM2** on the house's audio host — the preferred clock master.
 **Related:** `docs/reception.md` (the audio gateway the engine must not duplicate),
 `docs/platform-roadmap.md` (CoreAudio/WASAPI — the same device seam), `docs/stage-roadmap.md` (the
 scene/cue console that recalls the plan), `docs/transcription-roadmap.md` (the ASR binary in the same

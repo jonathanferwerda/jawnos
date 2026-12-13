@@ -54,5 +54,15 @@ like( $publish, qr/startswith\("android-"\)/,
 my $run = read_file("$root/scripts/gallery/run.sh");
 like( $run, qr/where app in \('t-watch','t-deck','studio','plein_air','portraits'\)/,
 	'the seed summary query is quoted the way the guest shell parses it' );
+like( $run, qr/TABLE=\$\{TABLE:-\}/, 'the demo VM host is not built into run.sh' );
+like( $run, qr/set TABLE=/, 'and it says how to name the host' );
+unlike( $run, qr/jawn\@table|table\.jonathanferwerda/,
+	'no retired tablet default is left in run.sh' );
+for my $script (qw(android.sh seed/media.sh)) {
+	my $body = read_file("$root/scripts/gallery/$script");
+	like( $body, qr/TABLE=\$\{TABLE:-\}/, "$script does not build the demo host in" );
+	unlike( $body, qr/jawn\@table|table\.jonathanferwerda/,
+		"$script carries no retired tablet default" );
+}
 
 done_testing();
