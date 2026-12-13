@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5699 - pen: use the shared cursor token on conversation rows
+- Guide: weather wardrobe, first-place pad, and the cap brim
 - v0.1.5698 - pen: thread says who joined or left the room
 - v0.1.5697 - coding agent: an access mode, phase-gated tools, and a hard refusal that stops the loop
 - v0.1.5696 - gallery/docs: retire the tablet host

@@ -80,7 +80,7 @@
 	.wind[app="pen"] .pen_conv_list_head { display:flex; align-items:center; gap:10px; margin:2px 2px 4px 2px; }
 	.wind[app="pen"] .pen_conv_list_title { font-size:15px; font-weight:bold; flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 	.wind[app="pen"] .pen_conv_new { flex:0 0 auto; padding:7px 14px; border-radius:999px; background:var(--accent,#4f8cff); color:var(--accent-ink,#fff); border:1px solid var(--line); font-size:13px; }
-	.wind[app="pen"] .pen_conv_row { display:flex; align-items:center; gap:11px; width:100%; box-sizing:border-box; padding:10px 12px; margin-top:8px; background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:14px; cursor:pointer; text-align:left; }
+	.wind[app="pen"] .pen_conv_row { display:flex; align-items:center; gap:11px; width:100%; box-sizing:border-box; padding:10px 12px; margin-top:8px; background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:14px; cursor: var(--jawnos-cursor-pointer, pointer); text-align:left; }
 	.wind[app="pen"] .pen_conv_row:hover { background:var(--accent-soft,var(--panel-2)); }
 	.wind[app="pen"] .pen_conv_row.selected { background:var(--accent-soft,var(--panel-2)); border-color:var(--accent-line,var(--accent,#4f8cff)); box-shadow:inset 4px 0 0 var(--accent,#4f8cff); }
 	.wind[app="pen"] .pen_conv_avatar { flex:0 0 auto; display:inline-flex; align-items:center; justify-content:center; width:38px; height:38px; border-radius:50%; background:var(--accent-soft,var(--line)); border:1px solid var(--line); font-size:17px; font-weight:bold; }
