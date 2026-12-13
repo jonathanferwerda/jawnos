@@ -230,7 +230,9 @@ close $hfh;
 
 my $out = `$node $harness "$root/public/js/office/vendor/jszip.min.js" "$root/public/js/manager/office/09_docx.js" "$fixture" "$macro_fixture" 2>&1`;
 my $code = $? >> 8;
-print $out;
+# The harness speaks its own "ok" lines; they are diagnostics here, not TAP, or
+# the parser counts them as this file's tests.
+print map { "# $_\n" } grep { length } split /\n/, $out;
 is($code, 0, 'the docx module plays out in a bare context');
 
 done_testing();

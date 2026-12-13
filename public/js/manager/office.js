@@ -10,6 +10,7 @@
    09_docx.js
    10_slides.js
    11_pptx.js
+   12_documents.js
 [[/js-split]] */
 // The Office app. Phase 1 previews Word and spreadsheet files read-only. A PDF
 // is drawn by PDF.js and can be marked up, have its form fields filled, and have
@@ -208,6 +209,17 @@ function officeReleaseSlot(slot) {
 	if (!slot) { return; }
 	if (slot.officeWriterEdit && typeof officeWriterHistorySnapshot == 'function') {
 		try { officeWriterHistorySnapshot(slot.officeWriterEdit); } catch (e) {}
+	}
+	// A window closed with edits unsaved leaves them in this browser's document
+	// store, so reopening the sheet or deck puts them back (12_documents.js).
+	if (slot.officeSheetEdit && slot.officeSheetEdit.dirty && typeof jawnosDocPut == 'function' && typeof officeSheetDocKey == 'function') {
+		try { jawnosDocPut(officeSheetDocKey(slot.officeSheetEdit), slot.officeSheetEdit.model, officeSheetDocBase(slot.officeSheetEdit)); } catch (e) {}
+	}
+	if (slot.officeSlidesEdit && typeof officeSlidesHistorySnapshot == 'function') {
+		try { officeSlidesHistorySnapshot(slot.officeSlidesEdit); } catch (e) {}
+	}
+	if (slot.officeSlidesEdit && slot.officeSlidesEdit.dirty && typeof jawnosDocPut == 'function' && typeof officeSlidesDocKey == 'function') {
+		try { jawnosDocPut(officeSlidesDocKey(slot.officeSlidesEdit), slot.officeSlidesEdit.model, officeSlidesDocBase(slot.officeSlidesEdit)); } catch (e) {}
 	}
 	if (slot.officeSheetEdit && slot.officeSheetEdit.saveTimer) { clearTimeout(slot.officeSheetEdit.saveTimer); }
 	if (slot.officeWriterEdit && slot.officeWriterEdit.saveTimer) { clearTimeout(slot.officeWriterEdit.saveTimer); }

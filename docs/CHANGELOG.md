@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5666 - Office: local copies of a sheet and a deck, with slide text history
 - v0.1.5665 - windows: per-window zoom no longer shrinks the container inside the window
 - v0.1.5664 - AI model placement: log it, do not speak it
 - v0.1.5663 - Mailbox: an unsent draft and a History beside the umbrella composer

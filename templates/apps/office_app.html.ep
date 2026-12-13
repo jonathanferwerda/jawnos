@@ -113,7 +113,12 @@
 	#office .office_slides_chart_dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; }
 	#office .office_slides_delete_shape { margin-top: 4px; border: 1px solid var(--line); background: var(--panel-2, var(--panel)); color: var(--ink); border-radius: 6px; padding: 2px 8px; font: inherit; font-size: 12px; cursor: var(--jawnos-cursor-pointer, pointer); }
 	#office .office_slides_notes { flex: 0 0 auto; }
+	#office .office_slides_notes_head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 	#office .office_slides_notes label { display: block; font-size: 12px; opacity: .72; margin-bottom: 2px; }
+	#office .office_slides_notes_head label { margin-bottom: 0; }
+	#office .office_slides_history { border: 1px solid var(--line); background: var(--panel-2, var(--panel)); color: var(--ink); border-radius: 6px; padding: 1px 7px; font: inherit; font-size: 11px; cursor: var(--jawnos-cursor-pointer, pointer); }
+	#office .office_slides_history:hover { border-color: var(--accent, #3b7ddd); }
+	#office .office_slides_shape_history { position: absolute; right: 2px; top: 2px; z-index: 7; opacity: .85; }
 	#office .office_slides_notes textarea { width: 100%; min-height: 3.5em; box-sizing: border-box; font: inherit; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); padding: 6px 8px; }
 	#office .office_slides_marker_panel { flex: 0 0 auto; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 8px; }
 	#office .office_slides_marker_panel h3 { margin: 0 0 6px; font-size: 13px; }

@@ -669,8 +669,191 @@ function officeSlidesClose() {
 	if (officeSlidesEdit && officeSlidesEdit.saveTimer) {
 		clearTimeout(officeSlidesEdit.saveTimer);
 	}
+	if (officeSlidesEdit) {
+		if (typeof officeSlidesHistorySnapshot == 'function') { officeSlidesHistorySnapshot(officeSlidesEdit); }
+		// The window is going away with edits unsaved: leave them in this
+		// browser so reopening the deck puts them back (12_documents.js).
+		if (officeSlidesEdit.dirty && typeof jawnosDocPut == 'function') {
+			jawnosDocPut(officeSlidesDocKey(officeSlidesEdit), officeSlidesEdit.model, officeSlidesDocBase(officeSlidesEdit));
+		}
+	}
 	officeSlidesPendingSaveCallbacks = [];
 	officeSlidesEdit = null;
+}
+
+// --- the local copy and the text history of a deck ---------------------------
+// The deck writes its live model into the browser's document store as it is
+// edited (12_documents.js) and puts it back over the same saved version on open.
+// The base is the document's uuid and saved version, so a deck saved again
+// elsewhere answers a different base: its newer model stays and the local copy
+// is kept rather than laid over it.
+//
+// The slide text boxes and Speaker notes also share the text store
+// (text_history.js): each box has a stable history key, its words are noted as
+// they are typed, and a version is taken on leaving the box and before a save.
+// History restores words only — a table, a chart, a picture or a shape's place
+// is structure and stays exactly where it is.
+
+function officeSlidesDocKey(state) {
+	state = state || (typeof officeSlidesEdit !== 'undefined' ? officeSlidesEdit : null);
+	return (state && state.uuid) ? ('office-slides:' + state.uuid) : '';
+}
+
+function officeSlidesDocBase(state) {
+	state = state || (typeof officeSlidesEdit !== 'undefined' ? officeSlidesEdit : null);
+	if (!state || !state.uuid) { return ''; }
+	var version = (state.version === undefined || state.version === null) ? '' : String(state.version);
+	return state.uuid + ':v' + version;
+}
+
+// A local copy is put back only over the saved version it was typed on.
+function officeSlidesDocRestore(state, win, onDone) {
+	var done = (typeof onDone == 'function') ? onDone : function () {};
+	if (!state || typeof jawnosDocGet !== 'function') { done(false); return; }
+	var key = officeSlidesDocKey(state);
+	if (!key) { done(false); return; }
+	var base = officeSlidesDocBase(state);
+	jawnosDocGet(key, function (rec) {
+		if (officeSlidesEdit !== state) { done(false); return; }
+		officeWindowBind(win);
+		if (!rec || !rec.model || !Array.isArray(rec.model.slides)) { done(false); return; }
+		if (String(rec.base || '') !== base) {
+			officeStatus(jawnosT('A local copy of this presentation from an earlier version is kept.'), false, win);
+			done(false);
+			return;
+		}
+		if (jawnosDocEqual(rec.model, state.model)) {
+			jawnosDocClear(key);
+			done(false);
+			return;
+		}
+		officeSlidesSanitize(rec.model);
+		state.model = rec.model;
+		state.activeSlide = 0;
+		officeSlidesMarkDirty();
+		officeStatus(jawnosT('Restored the local copy of this presentation.'), false, win);
+		done(true);
+	});
+}
+
+// A save that wrote the whole live deck clears the local copy; a save with
+// newer edits behind it keeps a copy of them over the saved version.
+function officeSlidesDocAfterSave(state, keep) {
+	var key = officeSlidesDocKey(state);
+	if (!key) { return; }
+	if (keep) {
+		if (typeof jawnosDocNote == 'function') { jawnosDocNote(key, state.model, officeSlidesDocBase(state)); }
+		return;
+	}
+	if (typeof jawnosDocClear == 'function') { jawnosDocClear(key); }
+}
+
+// One key per text box, so a version list belongs to the words it came from:
+// the slide's title or text shape, or the slide's Speaker notes.
+function officeSlidesHistoryKey(state, slideIndex, shapeId, notes) {
+	state = state || (typeof officeSlidesEdit !== 'undefined' ? officeSlidesEdit : null);
+	if (!state || !state.uuid) { return ''; }
+	var index = Math.max(0, Math.floor(Number(slideIndex) || 0));
+	var head = 'office-slides:' + state.uuid + ':s' + index;
+	return notes ? (head + ':notes') : (head + ':shape:' + String(shapeId || ''));
+}
+
+function officeSlidesHistoryText(state, slideIndex, shapeId, notes) {
+	state = state || (typeof officeSlidesEdit !== 'undefined' ? officeSlidesEdit : null);
+	var slide = (state && state.model && Array.isArray(state.model.slides))
+		? state.model.slides[Math.floor(Number(slideIndex))]
+		: null;
+	if (!slide) { return ''; }
+	if (notes) { return String(slide.notes || ''); }
+	var shape = officeSlidesFindShape(slide, shapeId);
+	return shape ? String(shape.text || '') : '';
+}
+
+// The words the box held when the deck was opened (or last saved): a draft is
+// only put back over the same words.
+function officeSlidesHistoryBase(state, key) {
+	state = state || officeSlidesEdit;
+	if (!state || !state.historyBases || !Object.prototype.hasOwnProperty.call(state.historyBases, key)) { return ''; }
+	return String(state.historyBases[key] === null || state.historyBases[key] === undefined ? '' : state.historyBases[key]);
+}
+
+function officeSlidesHistoryBases(state) {
+	state = state || officeSlidesEdit;
+	if (!state) { return {}; }
+	var out = {};
+	var slides = (state.model && Array.isArray(state.model.slides)) ? state.model.slides : [];
+	slides.forEach(function(slide, index) {
+		if (!slide) { return; }
+		out[officeSlidesHistoryKey(state, index, '', true)] = String(slide.notes || '');
+		(Array.isArray(slide.shapes) ? slide.shapes : []).forEach(function(shape) {
+			if (!shape || (shape.type !== 'title' && shape.type !== 'text')) { return; }
+			out[officeSlidesHistoryKey(state, index, shape.id, false)] = String(shape.text || '');
+		});
+	});
+	state.historyBases = out;
+	return out;
+}
+
+function officeSlidesHistorySnapshotField(state, slideIndex, shapeId, notes) {
+	if (!state || typeof jawnosTextSnapshot !== 'function') { return; }
+	var key = officeSlidesHistoryKey(state, slideIndex, shapeId, notes);
+	var text = officeSlidesHistoryText(state, slideIndex, shapeId, notes);
+	if (key && text) { jawnosTextSnapshot(key, text, true); }
+}
+
+function officeSlidesHistorySnapshot(state) {
+	state = state || officeSlidesEdit;
+	if (!state || !state.model) { return; }
+	var slides = Array.isArray(state.model.slides) ? state.model.slides : [];
+	slides.forEach(function(slide, index) {
+		if (!slide) { return; }
+		officeSlidesHistorySnapshotField(state, index, '', true);
+		(Array.isArray(slide.shapes) ? slide.shapes : []).forEach(function(shape) {
+			if (shape && (shape.type === 'title' || shape.type === 'text')) {
+				officeSlidesHistorySnapshotField(state, index, shape.id, false);
+			}
+		});
+	});
+}
+
+function officeSlidesHistoryClearDrafts(state) {
+	state = state || officeSlidesEdit;
+	if (!state || typeof jawnosTextDraftClear !== 'function') { return; }
+	var slides = (state.model && Array.isArray(state.model.slides)) ? state.model.slides : [];
+	slides.forEach(function(slide, index) {
+		if (!slide) { return; }
+		jawnosTextDraftClear(officeSlidesHistoryKey(state, index, '', true));
+		(Array.isArray(slide.shapes) ? slide.shapes : []).forEach(function(shape) {
+			if (shape && (shape.type === 'title' || shape.type === 'text')) {
+				jawnosTextDraftClear(officeSlidesHistoryKey(state, index, shape.id, false));
+			}
+		});
+	});
+}
+
+// Put one box's words back through the model, then re-render: the slide (and
+// the next save) hold the restored text.
+function officeSlidesHistoryApply(state, slideIndex, shapeId, notes, text) {
+	if (!state || !state.model || !Array.isArray(state.model.slides)) { return false; }
+	var slide = state.model.slides[Math.floor(Number(slideIndex))];
+	if (!slide) { return false; }
+	if (notes) { slide.notes = String(text === null || text === undefined ? '' : text); }
+	else if (!officeSlidesSetShapeText(state.model, slideIndex, shapeId, text)) { return false; }
+	officeSlidesMarkDirty();
+	officeSlidesRender();
+	return true;
+}
+
+function officeSlidesHistoryButton(field, shapeId) {
+	var button = document.createElement('button');
+	button.type = 'button';
+	button.className = 'hover office_slides_history'
+		+ (field === 'notes' ? ' office_slides_notes_history' : ' office_slides_shape_history');
+	button.textContent = jawnosT('History');
+	button.setAttribute('hint', jawnosT('History'));
+	button.setAttribute('data-field', field);
+	if (shapeId) { button.setAttribute('data-shape-id', String(shapeId)); }
+	return button;
 }
 
 function officeSlidesLoadDocument(uuid, onDone) {
@@ -719,18 +902,28 @@ function officeSlidesLoadDocument(uuid, onDone) {
 				markerLoaded: false
 			};
 			if (typeof officeRemember == 'function') { officeRemember('slides', officeSlidesEdit.uuid); }
-			officeSlidesVariables = { list: [], tokens: {} };
-			if (typeof officeFetchVariables == 'function') {
-				var loadedUuid = officeSlidesEdit.uuid;
-				officeFetchVariables(loadedUuid, function(vars) {
-					officeWindowBind(win);
-					if (officeSlidesEdit && officeSlidesEdit.uuid === loadedUuid) {
-						officeSlidesVariables = vars;
-						officeSlidesRender();
-					}
-				});
-			}
-			done(true);
+			var state = officeSlidesEdit;
+			var finishLoad = function () {
+				officeWindowBind(win);
+				if (officeSlidesEdit !== state) { return; }
+				// The words each box was opened with, for the drafts' bases.
+				officeSlidesHistoryBases(state);
+				officeSlidesVariables = { list: [], tokens: {} };
+				if (typeof officeFetchVariables == 'function') {
+					var loadedUuid = state.uuid;
+					officeFetchVariables(loadedUuid, function(vars) {
+						officeWindowBind(win);
+						if (officeSlidesEdit && officeSlidesEdit.uuid === loadedUuid) {
+							officeSlidesVariables = vars;
+							officeSlidesRender();
+						}
+					});
+				}
+				done(true);
+			};
+			// The server's deck is in place; a local copy from the same saved
+			// version may replace it before it is first drawn.
+			officeSlidesDocRestore(state, win, finishLoad);
 		},
 		error: function(xhr) {
 			var message = (xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The saved presentation could not be loaded.');
@@ -1349,7 +1542,7 @@ function officeSlidesRenderChartEditors(stageWrap, slide) {
 	});
 }
 
-function officeSlidesAppendShape(parentEl, slide, shape, editable) {
+function officeSlidesAppendShape(parentEl, slide, shape, editable, deep) {
 		if (!shape || typeof shape !== 'object') { return; }
 		if (shape.type === 'title' || shape.type === 'text') {
 			var holder = document.createElement('div');
@@ -1370,6 +1563,9 @@ function officeSlidesAppendShape(parentEl, slide, shape, editable) {
 					area.setAttribute('aria-label', jawnosT('Slide text'));
 				}
 				holder.appendChild(area);
+				// A grouped shape's words are edited through its group; History
+				// belongs to the slide's own text boxes.
+				if (!deep) { holder.appendChild(officeSlidesHistoryButton('text', shape.id)); }
 			}
 			else {
 				var para = document.createElement('p');
@@ -1444,7 +1640,7 @@ function officeSlidesAppendShape(parentEl, slide, shape, editable) {
 		var fakeSlide = { layout: slide.layout, shapes: Array.isArray(shape.children) ? shape.children : [] };
 		fakeSlide.shapes.forEach(function(child) {
 			if (child && typeof child === 'object') {
-				officeSlidesAppendShape(groupHolder, fakeSlide, child, editable);
+				officeSlidesAppendShape(groupHolder, fakeSlide, child, editable, true);
 			}
 		});
 		if (editable) {
@@ -1502,14 +1698,18 @@ function officeSlidesRenderStage(stageWrap, editable) {
 	if (editable) {
 		var notes = document.createElement('div');
 		notes.className = 'office_slides_notes';
+		var notesHead = document.createElement('div');
+		notesHead.className = 'office_slides_notes_head';
 		var label = document.createElement('label');
 		label.textContent = jawnosT('Speaker notes');
+		notesHead.appendChild(label);
+		notesHead.appendChild(officeSlidesHistoryButton('notes'));
 		var area = document.createElement('textarea');
 		area.className = 'office_slides_notes_text';
 		area.value = String(slide.notes || '');
 		area.setAttribute('hint', jawnosT('Speaker notes'));
 		area.setAttribute('aria-label', jawnosT('Speaker notes'));
-		notes.appendChild(label);
+		notes.appendChild(notesHead);
 		notes.appendChild(area);
 		stageWrap.appendChild(notes);
 	}
@@ -2292,15 +2492,56 @@ $(document).on('input', '#office_slides_mount textarea.office_slides_notes_text'
 	if (!slide) { return; }
 	slide.notes = String($(this).val() || '');
 	officeSlidesMarkDirty();
+	// The notes keep an unsent draft in the shared text store, over the words
+	// the slide was opened with.
+	if (typeof jawnosTextNote == 'function') {
+		var notesKey = officeSlidesHistoryKey(state, state.activeSlide, '', true);
+		if (notesKey) { jawnosTextNote(notesKey, slide.notes, officeSlidesHistoryBase(state, notesKey)); }
+	}
 });
 
 $(document).on('input', '#office_slides_mount textarea.office_slides_title, #office_slides_mount textarea.office_slides_text', function() {
 	var state = officeSlidesEdit;
 	if (!state) { return; }
-	if (officeSlidesSetShapeText(state.model, state.activeSlide, $(this).attr('data-shape-id'), $(this).val())) {
+	var shapeId = $(this).attr('data-shape-id');
+	if (officeSlidesSetShapeText(state.model, state.activeSlide, shapeId, $(this).val())) {
 		officeSlidesMarkDirty();
 		officeSlidesSyncRailLabel(state.activeSlide);
+		if (typeof jawnosTextNote == 'function') {
+			var textKey = officeSlidesHistoryKey(state, state.activeSlide, shapeId, false);
+			if (textKey) { jawnosTextNote(textKey, $(this).val(), officeSlidesHistoryBase(state, textKey)); }
+		}
 	}
+});
+
+// Leaving a text box takes a version of it; a save takes one of the deck's
+// words as well (officeSlidesHistorySnapshot).
+$(document).on('focusout', '#office_slides_mount textarea.office_slides_title, #office_slides_mount textarea.office_slides_text, #office_slides_mount textarea.office_slides_notes_text', function() {
+	var state = officeSlidesEdit;
+	if (!state) { return; }
+	var notes = $(this).hasClass('office_slides_notes_text');
+	officeSlidesHistorySnapshotField(state, state.activeSlide, notes ? '' : $(this).attr('data-shape-id'), notes);
+});
+
+// History for one text box: it lists that box's versions, and Restore puts one
+// back through the deck's model (words only — shapes keep their place).
+$(document).on('click', '#office_slides_mount .office_slides_history', function(e) {
+	if (e && e.preventDefault) { e.preventDefault(); }
+	if (e && e.stopPropagation) { e.stopPropagation(); }
+	var state = officeSlidesEdit;
+	if (!state || typeof jawnosTextHistoryShow !== 'function') { return; }
+	var notes = String($(this).attr('data-field') || '') === 'notes';
+	var shapeId = notes ? '' : String($(this).attr('data-shape-id') || '');
+	var slideIndex = state.activeSlide;
+	var key = officeSlidesHistoryKey(state, slideIndex, shapeId, notes);
+	if (!key) { return; }
+	var label = (notes ? jawnosT('Speaker notes') : jawnosT('Slide text')) + ' · ' + (jawnosT('Slide') + ' ' + (slideIndex + 1));
+	jawnosTextHistoryShow(key, this, {
+		label: label,
+		base: officeSlidesHistoryBase(state, key),
+		current: function () { return officeSlidesHistoryText(state, slideIndex, shapeId, notes); },
+		apply: function (text) { officeSlidesHistoryApply(state, slideIndex, shapeId, notes, text); }
+	});
 });
 
 // Document-level while presenting: re-rendering the mount drops focus to
@@ -2353,6 +2594,11 @@ function officeSlidesMarkDirty() {
 	var state = officeSlidesEdit;
 	if (!state) { return; }
 	state.dirty = true;
+	// Every edit reaches the browser's own copy a beat later, so a reload or a
+	// window closed without a save still finds the work.
+	if (typeof jawnosDocNote == 'function') {
+		jawnosDocNote(officeSlidesDocKey(state), state.model, officeSlidesDocBase(state));
+	}
 	if (state.saving) {
 		state.queued = true;
 		state.queuedDirty = true;
@@ -2426,6 +2672,9 @@ function officeSlidesSave(manual, onDone) {
 	state.saving = true;
 	state.queued = false;
 	officeSlidesSaveButton(false);
+	// The deck is going to the server: keep its words as a version first, and
+	// clear the drafts once the save is accepted.
+	officeSlidesHistorySnapshot(state);
 	$.ajax({
 		url: '/manager/office_app/document',
 		type: 'POST',
@@ -2470,11 +2719,15 @@ function officeSlidesSave(manual, onDone) {
 			if (queuedDirty) {
 				state.dirty = true;
 				officeSlidesPendingSaveCallbacks = waiting;
+				officeSlidesDocAfterSave(state, true);
 				officeSlidesScheduleSave();
 			}
 			else {
 				state.dirty = false;
 				state.dirtySince = null;
+				officeSlidesDocAfterSave(state, false);
+				officeSlidesHistoryBases(state);
+				officeSlidesHistoryClearDrafts(state);
 				officeSlidesCallSaveCallbacks(waiting, true);
 			}
 		},

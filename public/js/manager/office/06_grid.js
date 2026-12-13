@@ -583,6 +583,11 @@ function officeGridClose() {
 	if (officeSheetEdit && officeSheetEdit.saveTimer) {
 		clearTimeout(officeSheetEdit.saveTimer);
 	}
+	// The window is going away with edits unsaved: leave them in this browser
+	// so reopening the sheet puts them back (12_documents.js).
+	if (officeSheetEdit && officeSheetEdit.dirty && typeof jawnosDocPut == 'function') {
+		jawnosDocPut(officeSheetDocKey(officeSheetEdit), officeSheetEdit.model, officeSheetDocBase(officeSheetEdit));
+	}
 	officeGridCancelFrame();
 	officeGridWin = null;
 	officeGridPendingSaveCallbacks = [];
@@ -628,6 +633,88 @@ function officeGridFetchVariables(uuid) {
 	});
 }
 
+// --- the local copy of the sheet ---------------------------------------------
+// The grid writes the live model into the browser's document store as it is
+// edited (12_documents.js) and, on open, puts it back over the same saved
+// version it was typed on. The base is the document's uuid and saved version:
+// a sheet saved again from another window (or device) answers a different base,
+// so its newer model stays and the local copy waits rather than covering it.
+
+function officeSheetDocKey(state) {
+	state = state || (typeof officeSheetEdit !== 'undefined' ? officeSheetEdit : null);
+	return (state && state.uuid) ? ('office-sheet:' + state.uuid) : '';
+}
+
+function officeSheetDocBase(state) {
+	state = state || (typeof officeSheetEdit !== 'undefined' ? officeSheetEdit : null);
+	if (!state || !state.uuid) { return ''; }
+	var version = (state.version === undefined || state.version === null) ? '' : String(state.version);
+	return state.uuid + ':v' + version;
+}
+
+// A model off the wire or out of the browser store gets the same shape as one
+// the route sent: every sheet a rows array, a name, and a clean style, merge,
+// freeze and width set.
+function officeGridSanitizeModel(model) {
+	if (!model || !Array.isArray(model.sheets)) { return model; }
+	model.sheets.forEach(function(sheet, i) {
+		if (!sheet || typeof sheet !== 'object') { return; }
+		if (!Array.isArray(sheet.rows)) { sheet.rows = []; }
+		sheet.rows.forEach(function(row, r) {
+			if (!Array.isArray(row)) { sheet.rows[r] = []; }
+		});
+		if (typeof sheet.name !== 'string' || !sheet.name) {
+			sheet.name = (sheet.name !== undefined && sheet.name !== null && sheet.name !== '') ? String(sheet.name) : ('Sheet ' + (i + 1));
+		}
+		officeGridSanitizeSheet(sheet);
+	});
+	return model;
+}
+
+// Called once the server's model is in place. A local copy over the same saved
+// version replaces it and the sheet is dirty again; a copy from an older version
+// is left where it is and the person is told it is kept.
+function officeGridDocRestore(state, win, onDone) {
+	var done = (typeof onDone == 'function') ? onDone : function () {};
+	if (!state || typeof jawnosDocGet !== 'function') { done(false); return; }
+	var key = officeSheetDocKey(state);
+	if (!key) { done(false); return; }
+	var base = officeSheetDocBase(state);
+	jawnosDocGet(key, function (rec) {
+		if (officeSheetEdit !== state) { done(false); return; }
+		officeWindowBind(win);
+		if (!rec || !rec.model || !Array.isArray(rec.model.sheets) || !rec.model.sheets.length) { done(false); return; }
+		if (String(rec.base || '') !== base) {
+			officeStatus(jawnosT('A local copy of this sheet from an earlier version is kept.'), false, win);
+			done(false);
+			return;
+		}
+		if (jawnosDocEqual(rec.model, state.model)) {
+			jawnosDocClear(key);
+			done(false);
+			return;
+		}
+		state.model = officeGridSanitizeModel(rec.model);
+		state.activeSheet = 0;
+		state.activeCell = { r: 0, c: 0 };
+		officeGridMarkDirty();
+		officeStatus(jawnosT('Restored the local copy of this sheet.'), false, win);
+		done(true);
+	});
+}
+
+// A save that wrote the whole live model clears the local copy; a save with
+// newer edits waiting behind it keeps a copy of them, over the saved version.
+function officeGridDocAfterSave(state, keep) {
+	var key = officeSheetDocKey(state);
+	if (!key) { return; }
+	if (keep) {
+		if (typeof jawnosDocNote == 'function') { jawnosDocNote(key, state.model, officeSheetDocBase(state)); }
+		return;
+	}
+	if (typeof jawnosDocClear == 'function') { jawnosDocClear(key); }
+}
+
 function officeGridLoadDocument(uuid, onDone) {
 	var win = officeWindowBind();
 	var done = (typeof onDone == 'function') ? onDone : function() {};
@@ -650,17 +737,7 @@ function officeGridLoadDocument(uuid, onDone) {
 				done(false);
 				return;
 			}
-			model.sheets.forEach(function(sheet, i) {
-				if (!sheet || typeof sheet !== 'object') { return; }
-				if (!Array.isArray(sheet.rows)) { sheet.rows = []; }
-				sheet.rows.forEach(function(row, r) {
-					if (!Array.isArray(row)) { sheet.rows[r] = []; }
-				});
-				if (typeof sheet.name !== 'string' || !sheet.name) {
-					sheet.name = (sheet.name !== undefined && sheet.name !== null && sheet.name !== '') ? String(sheet.name) : ('Sheet ' + (i + 1));
-				}
-				officeGridSanitizeSheet(sheet);
-			});
+			officeGridSanitizeModel(model);
 			// A fresh document replaces any grid state (and its timers).
 			officeGridClose();
 			officeSheetEdit = {
@@ -685,19 +762,26 @@ function officeGridLoadDocument(uuid, onDone) {
 			if (picker.length) { picker.val(officeSheetEdit.uuid); }
 			var loadedState = officeSheetEdit;
 			var loadedUuid = loadedState ? loadedState.uuid : uuid;
-			var loadedModel = model;
-			officeGridFetchVariables(loadedUuid);
-			setTimeout(function() {
+			// The server's model is in place; a local copy from the same saved
+			// version may replace it before the grid is first drawn.
+			var finishLoad = function () {
 				officeWindowBind(win);
-				if (!officeSheetEdit || officeSheetEdit !== loadedState || officeSheetEdit.uuid !== loadedUuid || !loadedModel) { return; }
-				if (typeof officeFormulaRecalc != 'function') { return; }
-				var res = officeFormulaRecalc(loadedModel, officeGridWithClock({ full: true }));
-				if (res && res.changed > 0) { officeGridRender(); }
-				if (officeGridRecalcCount(res && res.errors) > 0 || officeGridRecalcCount(res && res.cycles) > 0) {
-					officeStatus(jawnosT('Some formulas do not calculate.'), true);
-				}
-			}, 0);
-			done(true);
+				if (!officeSheetEdit || officeSheetEdit !== loadedState || officeSheetEdit.uuid !== loadedUuid) { return; }
+				officeGridFetchVariables(loadedUuid);
+				var restoredModel = loadedState ? loadedState.model : null;
+				setTimeout(function() {
+					officeWindowBind(win);
+					if (!officeSheetEdit || officeSheetEdit !== loadedState || officeSheetEdit.uuid !== loadedUuid || !restoredModel) { return; }
+					if (typeof officeFormulaRecalc != 'function') { return; }
+					var res = officeFormulaRecalc(restoredModel, officeGridWithClock({ full: true }));
+					if (res && res.changed > 0) { officeGridRender(); }
+					if (officeGridRecalcCount(res && res.errors) > 0 || officeGridRecalcCount(res && res.cycles) > 0) {
+						officeStatus(jawnosT('Some formulas do not calculate.'), true);
+					}
+				}, 0);
+				done(true);
+			};
+			officeGridDocRestore(loadedState, win, finishLoad);
 		},
 		error: function(xhr) {
 			var message = (xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The saved sheet could not be loaded.');
@@ -736,6 +820,11 @@ function officeGridMarkDirty() {
 	var state = officeSheetEdit;
 	if (!state) { return; }
 	state.dirty = true;
+	// Every edit reaches the browser's own copy a beat later, so a reload or a
+	// window closed without a save still finds the work.
+	if (typeof jawnosDocNote == 'function') {
+		jawnosDocNote(officeSheetDocKey(state), state.model, officeSheetDocBase(state));
+	}
 	if (state.saving) {
 		state.queued = true;
 		state.queuedDirty = true;
@@ -854,11 +943,13 @@ function officeGridSave(manual, onDone) {
 				// callers queued behind it.
 				state.dirty = true;
 				officeGridPendingSaveCallbacks = waiting;
+				officeGridDocAfterSave(state, true);
 				officeGridScheduleSave();
 			}
 			else {
 				state.dirty = false;
 				state.dirtySince = null;
+				officeGridDocAfterSave(state, false);
 				officeGridCallSaveCallbacks(waiting, true);
 			}
 		},
