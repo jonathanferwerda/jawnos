@@ -236,6 +236,40 @@ my $slot_spec = {
 	my $w = subs::coding_consult('write a test');
 	like( $w->{'steps'}->[0]->{'observation'}, qr/consultation does not write/,
 		'a consult never writes a file' );
+
+	# A fenced stub with no action and no words is nudged back into
+	# protocol, not filed as the answer (the live failure: a fenced done).
+	@replies = (
+		"```json\ndone\n```",
+		encode_json({ action => 'done', text => 'The theatre control is music_list_view.' }),
+	);
+	$r = subs::coding_consult('how do I switch theatre mode?');
+	ok( $r->{'ok'}, 'a stub reply is recovered' );
+	like( $r->{'text'}, qr/music_list_view/, 'with the answer from the retry' );
+	is( scalar @{ $r->{'steps'} }, 1, 'the nudge itself is no step' );
+
+	# A done with no text is nudged the same way.
+	@replies = (
+		encode_json({ action => 'done', text => '' }),
+		encode_json({ action => 'done', text => 'A real answer here.' }),
+	);
+	$r = subs::coding_consult('how do I switch theatre mode?');
+	is( $r->{'text'}, 'A real answer here.', 'an empty done is nudged into giving its answer' );
+
+	# Fenced JSON is read as the action it fences.
+	@replies = (
+		"```json\n" . encode_json({ action => 'done', text => 'Fenced and answered.' }) . "\n```",
+	);
+	$r = subs::coding_consult('how do I switch theatre mode?');
+	is( $r->{'text'}, 'Fenced and answered.', 'a fenced done answers' );
+
+	# A plain answer long enough to be the reply is the reply.
+	@replies = (
+		'The theatre control is music_list_view, in the Music app toolbar.',
+	);
+	$r = subs::coding_consult('how do I switch theatre mode?');
+	like( $r->{'text'}, qr/music_list_view/, 'a plain prose answer is accepted' );
+	is( scalar @{ $r->{'steps'} }, 0, 'with no steps taken' );
 }
 
 # --------------------------------------------------------------- the client

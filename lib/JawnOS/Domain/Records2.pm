@@ -567,16 +567,30 @@ sub coding_consult {
 		}
 		my $action = eval { decode_json $text };
 		unless ($action && $action->{'action'}) {
-			if ($text =~ /(\{.*\})/s) { $action = eval { decode_json $1 }; }
+			if ($text =~ /```(?:json)?\s*(.*?)\s*```/s) { $action = eval { decode_json $1 }; }
+			if (!($action && $action->{'action'}) && $text =~ /(\{.*\})/s) { $action = eval { decode_json $1 }; }
 		}
-		unless ($action && $action->{'action'}) { $final = $text; last; }
+		unless ($action && $action->{'action'}) {
+			# A plain answer long enough to be the reply is the reply; a
+			# stub (a bare "done" in a fence) is nudged back into protocol
+			# instead of being filed as the answer.
+			my $plain = $text;
+			$plain =~ s/^```\w*\s*//;
+			$plain =~ s/\s*```$//;
+			$plain =~ s/^\s+|\s+$//g;
+			if (length($plain) >= 40) { $final = $plain; last; }
+			push @lines, 'OBSERVATION: that was not a JSON action and not an answer. Reply with the single next JSON action, or finish with {"action":"done","text":"<the short answer>"}';
+			next;
+		}
 		my $obs = &coding_propose_execute($action, \%staged, 1);
 		push @steps, { action => $action, observation => $obs };
 		push @lines, 'ACTION: ' . encode_json($action);
 		push @lines, 'OBSERVATION: ' . $obs;
 		if ($action->{'action'} eq 'done' || $action->{'action'} eq 'say') {
-			$final = $action->{'text'} // '';
-			last;
+			$final = defined $action->{'text'} && !ref $action->{'text'} ? "$action->{'text'}" : '';
+			$final =~ s/^\s+|\s+$//g;
+			last if length $final;
+			push @lines, 'OBSERVATION: done needs its answer: finish again with {"action":"done","text":"<the short answer>"}';
 		}
 		if (($ai_tokens->{'in'} + $ai_tokens->{'out'}) - ($ai_start->{'in'} + $ai_start->{'out'}) > 40000) {
 			$final = "stopped: this run's token cap";
