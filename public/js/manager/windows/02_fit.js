@@ -379,18 +379,17 @@ function jawnosWindowFullViewportBox(win) {
 	};
 }
 
-function windowFullViewportEnter(win) {
-	win = $(win);
-	if (!win.length || win.hasClass('window_full_viewport')) { return; }
-	// A launcher shell already fills the glass; the control is hidden there and
-	// a script or a queued press must not put it back over the app.
-	if (typeof jawnosLauncherShell == 'function' && jawnosLauncherShell()) { return; }
-	win.data('window-full-viewport-box', jawnosWindowFullViewportBox(win));
-	win.addClass('window_full_viewport');
-	if (typeof jawnosWindowEffect == 'function') { jawnosWindowEffect(win, 'stretch'); }
-}
+// Back leaves the whole glass. Entering pushes one history entry (the first
+// window only), so every Back reaches this page as a popstate: a phone browser
+// or the desk WebView walks its history, and the single-app activity asks
+// jawnosAppBack, which calls windowFullViewportBack below. Leaving by the
+// corner button pops that entry again (history.back), and the popstate it
+// raises is counted and ignored, so the stack stays balanced either way and a
+// second Back goes on to whatever it meant before.
+var jawnos_window_full_viewport_armed = false;
+var jawnos_window_full_viewport_quiet_pops = 0;
 
-function windowFullViewportLeave(win) {
+function jawnosWindowFullViewportRestore(win) {
 	win = $(win);
 	if (!win.length || !win.hasClass('window_full_viewport')) { return; }
 	var box = win.data('window-full-viewport-box');
@@ -403,6 +402,74 @@ function windowFullViewportLeave(win) {
 		windowFit(win);
 	}
 	if (typeof jawnosWindowEffect == 'function') { jawnosWindowEffect(win, 'stretch'); }
+}
+
+// Put every whole-glass window back. consumed is true when the Back that
+// brought us here already popped our entry (a popstate), false when the
+// caller intercepted the press before any history moved (jawnosAppBack), in
+// which case our entry is popped here. True when the press was spent: a
+// whole-glass window left, or a stale entry (its window closed while full) was
+// cleared, so the caller must not spend the same Back twice.
+function jawnosWindowFullViewportOut(consumed) {
+	var wins = $('.wind.window_full_viewport');
+	var armed = jawnos_window_full_viewport_armed;
+	jawnos_window_full_viewport_armed = false;
+	wins.each(function () { jawnosWindowFullViewportRestore($(this)); });
+	if (armed && !consumed) {
+		jawnos_window_full_viewport_quiet_pops++;
+		try { history.back(); } catch (e) {}
+	}
+	return wins.length > 0 || armed;
+}
+
+function windowFullViewportBack() {
+	return jawnosWindowFullViewportOut(false);
+}
+
+$(window).on('popstate', function () {
+	if (jawnos_window_full_viewport_quiet_pops > 0) {
+		jawnos_window_full_viewport_quiet_pops--;
+		return;
+	}
+	jawnosWindowFullViewportOut(true);
+});
+
+function windowFullViewportEnter(win) {
+	win = $(win);
+	if (!win.length || win.hasClass('window_full_viewport')) { return; }
+	// A window a launcher dealt as the whole glass (full_app_window, or a
+	// standalone controller/games page) already fills the screen: the control
+	// is hidden there and a script or a queued press must not put it back over
+	// the app. A phone's desk is not a launcher shell, though - jawnosLauncherShell
+	// reads every phone as one for the ?open= deal, and refusing here made the
+	// window menu's Full screen do nothing on a phone.
+	if (win.hasClass('full_app_window')) { return; }
+	try {
+		if (/^\/manager\/(?:controller|games)(?:\/|$)/.test(location.pathname.replace(/\/+$/, ''))) { return; }
+	} catch (e) {}
+	var first = !$('.wind.window_full_viewport').length;
+	win.data('window-full-viewport-box', jawnosWindowFullViewportBox(win));
+	win.addClass('window_full_viewport');
+	if (first && !jawnos_window_full_viewport_armed) {
+		jawnos_window_full_viewport_armed = true;
+		try {
+			history.pushState({ jawnosWindowFullViewport: true }, '', location.href);
+		} catch (e) {
+			jawnos_window_full_viewport_armed = false;
+		}
+	}
+	if (typeof jawnosWindowEffect == 'function') { jawnosWindowEffect(win, 'stretch'); }
+}
+
+function windowFullViewportLeave(win) {
+	win = $(win);
+	if (!win.length || !win.hasClass('window_full_viewport')) { return; }
+	jawnosWindowFullViewportRestore(win);
+	if (jawnos_window_full_viewport_armed && !$('.wind.window_full_viewport').length) {
+		jawnos_window_full_viewport_armed = false;
+		jawnos_window_full_viewport_quiet_pops++;
+		try { history.back(); } catch (e) {}
+	}
 }
 
 $(document).on('click', '.fullview_button', function(e) {

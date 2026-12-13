@@ -729,6 +729,11 @@ function jawnosRegisterBack(app, handler) {
 	if (app && typeof handler === 'function') { jawnosBackHandlers[app] = handler; }
 }
 function jawnosAppBack(app) {
+	// A window given the whole glass leaves it on Back before any app walks
+	// its own history: the first Back restores the window, the next one walks.
+	if (typeof windowFullViewportBack == 'function') {
+		try { if (windowFullViewportBack()) { return true; } } catch (e) {}
+	}
 	var handler = jawnosBackHandlers[app];
 	if (typeof handler !== 'function') { return false; }
 	try { return handler() === true; } catch (e) { return false; }

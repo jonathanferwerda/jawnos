@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5731 - window full screen on a phone: the desk may enter, and Back leaves it
 - v0.1.5730 - soft keyboard Enter sends where Enter sends (chat composer takes the press; soft keyboard asks the field first)
 - v0.1.5729 - shrink the window holding a field above the on-screen keyboard
 - v0.1.5727 - coding: finish the steer route and UI

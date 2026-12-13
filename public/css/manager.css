@@ -1846,6 +1846,17 @@ body.full_app_mode .wind.full_app_window[data-window-zoom] > .window_contents {
 .wind.window_full_viewport > .window_fullview_exit { display: flex; }
 .window_fullview_exit:hover,
 .window_fullview_exit:focus { opacity: 1; }
+/* A touch has no hover to reach for: on a phone the corner button simply
+   stands in the corner, over a dim patch so the picture cannot swallow it.
+   Back leaves full screen too (windows/02_fit.js), but the button is the way
+   a person can see. */
+@media (hover: none) {
+	.wind.window_full_viewport > .window_fullview_exit {
+		opacity: 1;
+		background: rgba(0,0,0,.35);
+		border-radius: 8px;
+	}
+}
 .window_fullview_exit .window_control_icon { display: block; width: 100%; height: 100%; object-fit: contain; }
 /* The Music player's restored full screen (music.js). A browser will not put a
    page back in the top layer without a press, so a reload restores the player's
@@ -1871,13 +1882,14 @@ body.full_app_mode .wind.full_app_window[data-window-zoom] > .window_contents {
 /* the frame ring is the window's, not the picture's */
 .wind.window_music_full::after { display: none; }
 #browser:has(> .wind.window_music_full:not([style*="display: none"])) { z-index: 40000 !important; }
-/* A launcher shell (the phone's home and the handheld's controller/games) is
-   already the whole glass: the full-screen control has nothing to fill, and the
-   corner restore would only put a way back over the app. A launcher-loaded app
-   wears full_app_mode and needs neither. The title-bar restore stays: on a
-   normal phone window it is the only way back from a maximize. */
-body.jawnos_launcher_shell .fullview_button,
-body.jawnos_launcher_shell .window_fullview_exit,
+/* An app a launcher dealt whole-screen (full_app_mode) already fills the
+   glass: the full-screen control has nothing to fill, and the corner restore
+   would only put a way back over the app. Standalone controller/games pages
+   hide the controls themselves (templates/controller/standalone.html.ep). A
+   phone's desk is none of that - body.jawnos_launcher_shell marks every phone
+   for the ?open= deal, and hiding here made Full screen dead on a phone. The
+   title-bar restore stays: on a normal phone window it is the only way back
+   from a maximize. */
 body.full_app_mode .fullview_button,
 body.full_app_mode .window_fullview_exit { display: none !important; }
 #mouse_shadow { z-index:1; width: 100%; position:fixed; left: 0px; bottom: 0px; display:none;}

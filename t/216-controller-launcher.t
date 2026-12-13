@@ -147,10 +147,12 @@ like($desk_js, qr/if \(\(full \|\| jawnosLauncherShell\(\)\) && id\)/,
 	'a phone or controller launcher makes its app full even without ?full=1');
 like($desk_js, qr/classList\.add\('jawnos_launcher_shell'\)/, 'the shell marks the body');
 my $launcher_css = read_file("$root/public/css/manager.css");
-like($launcher_css, qr/body\.jawnos_launcher_shell \.fullview_button/,
-	'the full-screen control is hidden on a launcher shell');
-like($launcher_css, qr/body\.jawnos_launcher_shell \.window_fullview_exit/,
+like($launcher_css, qr/body\.full_app_mode \.fullview_button/,
+	'the full-screen control is hidden on a launcher-dealt whole-glass app');
+like($launcher_css, qr/body\.full_app_mode \.window_fullview_exit/,
 	'and its corner way back');
+unlike($launcher_css, qr/body\.jawnos_launcher_shell \.fullview_button/,
+	'but a phone desk, which wears the shell class, keeps the control');
 like($page, qr/id="controller_battery"/, 'the launcher has a battery button');
 like($page, qr/id="controller_clock"/, 'the launcher has a clock to the right of Manager');
 like($page, qr/Intl\.DateTimeFormat/, 'the clock formats in the house time zone');

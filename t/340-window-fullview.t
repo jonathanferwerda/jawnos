@@ -1,8 +1,11 @@
-# tests-for: lib/JawnOS/Manager/Part22.pm public/css/manager.css public/js/manager/windows.js public/js/manager/windows/02_fit.js public/icons/sets/ perl/help/topics_features.pl perl/help/topics_apps.pl t/340-window-fullview.t
+# tests-for: lib/JawnOS/Manager/Part22.pm public/css/manager.css public/js/manager/windows.js public/js/manager/windows/02_fit.js public/js/manager/manager/09_app_back.js public/icons/sets/ perl/help/topics_features.pl perl/help/topics_apps.pl t/340-window-fullview.t
 # covers:    A window given the whole glass: a title-bar control beside the pin,
 #            the title bar put away, a corner button that reveals itself as the
 #            way back, the box saved on the way in, a fresh glyph in every set,
-#            and help that names all of it.
+#            help that names all of it, and the phone: a phone desk may enter
+#            (only a launcher-dealt whole-glass window may not), the corner
+#            button stands visible on touch, and Back - a popstate in the desk
+#            or jawnosAppBack in the single-app activity - leaves full screen.
 
 use strict;
 use warnings;
@@ -25,6 +28,7 @@ my $maker = read_file("$root/lib/JawnOS/Manager/Part22.pm");
 my $css = read_file("$root/public/css/manager.css");
 my $windows = read_file("$root/public/js/manager/windows.js");
 my $fit = read_file("$root/public/js/manager/windows/02_fit.js");
+my $app_back = read_file("$root/public/js/manager/manager/09_app_back.js");
 my $build = read_file("$root/public/icons/sets/build.js");
 my $help_features = read_file("$root/perl/help/topics_features.pl");
 my $help_apps = read_file("$root/perl/help/topics_apps.pl");
@@ -77,11 +81,37 @@ like($fit, qr/if \(!windowPhoneChecker\(\) && winTop \+ win\.height\(\) > foot\)
 	'and a piled window is clamped too, not only a free one');
 like($fit, qr/\$\(document\)\.on\('click', '\.fullview_button'/, 'the title-bar control enters full screen');
 like($fit, qr/\$\(document\)\.on\('click', '\.fullview_exit_button'/, 'the corner control leaves it');
-like($fit, qr/function windowFullViewportEnter\(win\) \{[\s\S]{0,500}jawnosLauncherShell/, 'a launcher shell cannot enter full screen');
-like($css, qr/body\.jawnos_launcher_shell \.fullview_button,[\s\S]{0,400}body\.full_app_mode \.fullview_button[\s\S]{0,200}display: none !important/s,
-	'a launcher shell hides the full-screen control');
-like($css, qr/body\.jawnos_launcher_shell \.window_fullview_exit/,
-	'and the corner way back');
+like($fit, qr/if \(win\.hasClass\('full_app_window'\)\) \{ return; \}/,
+	'a launcher-dealt whole-glass window cannot enter full screen again');
+like($fit, qr/controller\|games/,
+	'nor can a window on a standalone controller/games page');
+like($fit, qr/location\.pathname\.replace/,
+	'that refusal reads the page path, not the phone');
+unlike($fit, qr/jawnosLauncherShell\(\)/,
+	'a phone desk is not refused as a launcher shell (it read every phone as one)');
+like($css, qr/body\.full_app_mode \.fullview_button,[\s\S]{0,200}body\.full_app_mode \.window_fullview_exit \{ display: none !important; \}/s,
+	'a launcher-dealt whole-glass app hides the full-screen control');
+unlike($css, qr/body\.jawnos_launcher_shell \.fullview_button/,
+	'the shell class every phone wears no longer hides it');
+like($css, qr/\@media \(hover: none\) \{\s*\n\t\.wind\.window_full_viewport > \.window_fullview_exit \{\s*\n\t\topacity: 1;/s,
+	'on touch, with no hover to reveal it, the corner button stands visible');
+
+# --- Back leaves full screen, and the stack stays balanced -------------------
+like($fit, qr/history\.pushState\(\{ jawnosWindowFullViewport: true \}/,
+	'entering pushes one history entry, so Back reaches the page');
+like($fit, qr/var first = !\$\('\.wind\.window_full_viewport'\)\.length;/,
+	'only the first whole-glass window pushes it');
+like($fit, qr/\$\(window\)\.on\('popstate'/, 'a popstate - Back in a browser or the desk WebView - is answered');
+like($fit, qr/function windowFullViewportBack\(\).*?jawnosWindowFullViewportOut\(false\)/s,
+	'the native-Back hook pops the entry it spends');
+like($fit, qr/jawnos_window_full_viewport_quiet_pops\+\+;\s*\n\t\ttry \{ history\.back\(\); \}/,
+	'leaving by the corner button pops its own entry and counts the popstate it raises');
+like($fit, qr/if \(jawnos_window_full_viewport_quiet_pops > 0\) \{\s*\n\t\tjawnos_window_full_viewport_quiet_pops--;\s*\n\t\treturn;/s,
+	'and that counted popstate is ignored, not read as a Back');
+like($app_back, qr/function jawnosAppBack\(app\) \{\s*\n\t\/\/ A window given the whole glass leaves it on Back/s,
+	'the single-app activity\'s Back hook leaves full screen before any app history');
+like($app_back, qr/if \(windowFullViewportBack\(\)\) \{ return true; \}/,
+	'and spends the press there');
 
 # --- the single-click maximize owns the double no longer -------------------
 unlike($windows, qr/studioWindowFullSelector/, 'no window binds a full-screen double-press');
@@ -108,6 +138,7 @@ for my $set (@sets) {
 # --- and the help says so ---------------------------------------------------
 like($help_features, qr/Full screen in the window menu - the two diagonal arrows/, 'Windows names the full-screen control');
 like($help_features, qr/top right corner of the screen/, 'Windows names the corner button');
+like($help_features, qr/phone.{0,2}s Back button leaves full screen/, 'Windows names the phone Back way out');
 like($help_apps, qr/full-screen button - behind the app icon/, 'Studio points at the shared control');
 
 done_testing();
