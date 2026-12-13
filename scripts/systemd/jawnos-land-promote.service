@@ -13,8 +13,9 @@ Environment=JAWNOS_QA_ROOT=/home/jawn/jawnos-qa
 # The release source is testing, the candidate the daily testing job already
 # gated. The release reads testing's tested record and is normally a pure
 # fast-forward; a candidate moved by hand still gets the release suite. One
-# promotion at a time via the promotion lock; it is not the land lock, so a wave
-# can keep landing on working while the suite runs and the release is applied.
+# promotion at a time via the per-destination promotion lock; the testing
+# candidate can run at the same time. It is not the land lock, so a wave can keep
+# landing on working while the suite runs and the release is applied.
 # The suite's job count comes from the box's lander budget
 # (scripts/test_budget.pl), so the unit fits a box with more or fewer cores
 # instead of pinning six. The promoter asks for the runner's reserved land role

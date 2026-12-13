@@ -4,8 +4,9 @@
 #           testing without applying to the primary, records the candidate tip
 #           under testing's name, and the release promotion trusts that record
 #           after a working wave overwrites the single global slot; both steps
-#           run while a wave holds the land lock, a mid-suite source move does
-#           not reach the destination, and a hand-moved candidate is gated
+#           run while a wave holds the land lock and the other destination holds
+#           its promotion lock, a mid-suite source move does not reach the
+#           destination, and a hand-moved candidate is gated
 
 use strict;
 use warnings;
@@ -83,6 +84,19 @@ sub with_land_lock {
 	return wantarray ? @out : $out[0];
 }
 
+# Promotions lock per destination: the testing candidate and the main release
+# run together, and only two promotions of the same branch wait for each other.
+# Hold the other destination's lock and prove the promotion still proceeds.
+sub with_promote_lock {
+	my ($dest, $code) = @_;
+	open(my $fh, '>>', "$primary/.git/jawnos-promote-$dest.lock") or die "open promote lock: $!";
+	flock($fh, LOCK_EX | LOCK_NB) or die "cannot hold the $dest promotion lock";
+	my @out = $code->();
+	flock($fh, LOCK_UN);
+	close $fh;
+	return wantarray ? @out : $out[0];
+}
+
 run($tmp, 'init', '--bare', '-q', '--initial-branch=main', $origin);
 run($tmp, 'clone', '-q', $origin, $seed);
 run($seed, 'config', 'user.email', 'test@jawnos.invalid');
@@ -130,10 +144,13 @@ write_file("$primary/.git/land-queue/tested.json", JSON::PP->new->encode({
 
 # --- the candidate promotion -------------------------------------------------
 my ($rc, $out) = with_land_lock(sub {
-	return run_promote('--once', '--trunk', 'working', '--main', 'testing',
-		'--no-apply', '--no-restart', '--lock-wait', '1');
+	return with_promote_lock('main', sub {
+		return run_promote('--once', '--trunk', 'working', '--main', 'testing',
+			'--no-apply', '--no-restart', '--lock-wait', '1');
+	});
 });
-is($rc, 0, 'the candidate promotion exits 0 while a wave holds the land lock') or diag($out);
+is($rc, 0, 'the candidate exits 0 while a wave holds the land lock and main holds the release lock')
+	or diag($out);
 run($primary, 'fetch', '-q', 'origin');
 is(capture($primary, 'rev-parse', 'origin/testing'), $working_sha,
 	'testing moved to the working tip');
@@ -153,9 +170,12 @@ write_file("$primary/.git/land-queue/tested.json", JSON::PP->new->encode({
 	sha => '0' x 40, at => time, scope => 'paths', nightly => 0,
 }));
 my ($rrc, $rout) = with_land_lock(sub {
-	return run_promote('--once', '--trunk', 'testing', '--main', 'main', '--no-restart', '--lock-wait', '1');
+	return with_promote_lock('testing', sub {
+		return run_promote('--once', '--trunk', 'testing', '--main', 'main', '--no-restart', '--lock-wait', '1');
+	});
 });
-is($rrc, 0, 'the release promotion exits 0 while a wave holds the land lock') or diag($rout);
+is($rrc, 0, 'the release exits 0 while a wave holds the land lock and testing holds the candidate lock')
+	or diag($rout);
 run($primary, 'fetch', '-q', 'origin');
 is(capture($primary, 'rev-parse', 'origin/main'), $working_sha,
 	'main moved to the tested candidate');
@@ -180,7 +200,9 @@ $ADVANCE = "cd $seed && git fetch -q origin && git checkout -q -B testing origin
 	. " && echo race >> race.txt && git add race.txt"
 	. " && git commit -qm 'race: testing moved' && git push -q origin testing";
 my ($hrc, $hout) = with_land_lock(sub {
-	return run_promote('--once', '--trunk', 'testing', '--main', 'main', '--no-restart', '--lock-wait', '1');
+	return with_promote_lock('testing', sub {
+		return run_promote('--once', '--trunk', 'testing', '--main', 'main', '--no-restart', '--lock-wait', '1');
+	});
 });
 $ADVANCE = '';
 is($hrc, 0, 'the release of a hand-moved candidate exits 0') or diag($hout);

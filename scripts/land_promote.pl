@@ -22,12 +22,14 @@
 #
 # working is the coordinator's trunk: agents land their tickets there, tested.
 # testing is the release candidate: the newest working tip after the release
-# gate. main is the stable branch the app runs. This job takes the promotion
-# lock (so two promotions never overlap), rebases nothing, and only then
-# fast-forwards the destination to the pinned source tip and (unless --no-apply)
-# restarts the primary checkout. The promotion lock is separate from the land
-# lock, so a promotion never blocks the landing queue; a wave can keep landing
-# on working while the suite runs or the release is applied. The coordinator
+# gate. main is the stable branch the app runs. This job takes a per-destination
+# promotion lock (so two promotions of the same branch never overlap, while the
+# daily candidate and the weekly release run together), rebases nothing, and only
+# then fast-forwards the destination to the pinned source tip and (unless
+# --no-apply) restarts the primary checkout. The promotion lock is separate from
+# the land lock, so a promotion never blocks the landing queue; a wave can keep
+# landing on working while the suite runs or the release is applied. The
+# coordinator
 # records the tip and the scope of the suite it
 # passed; a record is trusted only when it says the tip passed the FULL suite
 # AND the nightly hardware gates. A working wave is non-nightly by design, a
@@ -115,13 +117,19 @@ my $qa_root = ($ENV{'JAWNOS_QA_ROOT'} || (($ENV{'HOME'} || '.') . '/jawnos-qa'))
 $qa_root =~ s{/+$}{};
 my $promote_root = "$qa_root/promote";
 
-# Two promotions must not overlap, but a promotion must never stop the landing
-# queue: the source tip is pinned, so a wave can keep landing on working while
-# the candidate is gated or the release is applied. Take the promotion lock for
-# the whole run; it is not the coordinator's land lock.
+# Two promotions of the same destination must not overlap, but testing and main
+# move different branches from pinned sources, so they can run at the same time:
+# the weekly release and the daily candidate never hold each other up. A
+# promotion must also never stop the landing queue, so this lock is not the
+# coordinator's land lock.
+my $promote_key = $opt{'main'};
+$promote_key =~ s/[^A-Za-z0-9_.-]+/_/g;
+$promote_key =~ s/^[._]+//;
+$promote_key = 'main' unless length $promote_key;
 my $promote_lock;
 if (!$opt{'dry_run'}) {
-	$promote_lock = acquire_lock("$common/jawnos-promote.lock", 'promotion');
+	$promote_lock = acquire_lock("$common/jawnos-promote-$promote_key.lock",
+		"$opt{'main'} promotion");
 }
 
 my ($frc, $fout) = git_in($primary, 'fetch', 'origin', '--quiet');
@@ -201,7 +209,9 @@ if (($ahead // '') eq '0') {
 	exit 0;
 }
 
-my $stamp = strftime('%Y%m%d-%H%M%S', localtime);
+# The PID keeps concurrent promotions (testing and main) out of each other's
+# worktree and log even when both start in the same second.
+my $stamp = strftime('%Y%m%d-%H%M%S', localtime) . "-$$";
 my $wt = "$promote_root/$stamp";
 my $log = "$qa_root/promote-$stamp.log";
 
@@ -429,9 +439,9 @@ sub git_in {
 	return LandQueue::run_in($cwd, 'git', @cmd);
 }
 
-# A blocking promotion lock with a deadline. It keeps two promotions apart; it
-# is not the land lock, so a promotion never blocks a wave on working.
-# --lock-wait 0 is the old instant refusal.
+# A blocking per-destination promotion lock with a deadline. It keeps two
+# promotions of the same branch apart; it is not the land lock, so a promotion
+# never blocks a wave on working. --lock-wait 0 is the old instant refusal.
 sub acquire_lock {
 	my ($path, $label) = @_;
 	open(my $fh, '>>', $path) or do {
@@ -469,9 +479,10 @@ land_promote.pl - test a source branch and fast-forward a destination to it
     land_promote.pl --once --trunk working --main testing --no-apply --no-restart
     land_promote.pl --once --trunk testing --main main
   A candidate promotion passes --no-apply so the primary checkout stays on
-  main; --no-restart alone would still fast-forward it. This job holds the
-  promotion lock (waiting up to --lock-wait seconds for another promotion),
-  promotes a tip already recorded as tested without repeating its suite, and
+  main; --no-restart alone would still fast-forward it. This job holds a
+  per-destination promotion lock (waiting up to --lock-wait seconds for another
+  promotion of the same destination; testing and main do not wait for each
+  other), promotes a tip already recorded as tested without repeating its suite, and
   otherwise runs the release-tier suite for the files changed since main (the
   full nightly suite when the picker cannot scope the delta). Only then does it
   fast-forward the destination and, unless --no-apply, the primary checkout.
