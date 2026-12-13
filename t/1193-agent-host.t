@@ -255,7 +255,6 @@ like($browser_heal, qr/agent_host_run_set/, 'a successful remote heal stores the
 # The archive and config actions reach a peer that owns the conversation.
 for my $pair (
 	[ 'action_37257', '/manager/agent/host/archive' ],
-	[ 'action_37256', '/manager/agent/host/delete' ],
 	[ 'action_37573', '/manager/agent/host/config' ],
 ) {
 	my ($action, $path) = @$pair;
@@ -263,6 +262,11 @@ for my $pair (
 	like($body, qr/agent_host_resolve/, "$action resolves the host");
 	like($body, qr#\Q$path\E#, "$action forwards to $path");
 }
+my $coding_src = source('lib/JawnOS/Domain/Coding.pm');
+$coding_src =~ s/[^\x00-\x7F]/ /g;
+my $del_body = sub_body($coding_src, 'coding_conversation_delete');
+like($del_body, qr/agent_host_resolve/, 'action_37256 resolves the host (via coding_conversation_delete)');
+like($del_body, qr{/manager/agent/host/delete}, 'action_37256 forwards to /manager/agent/host/delete');
 my $config_body = sub_body($misc11, 'action_37573');
 like($config_body, qr/agent_host_resolve\(\$conversation, undef, \$c->param\('host'\)\)/,
 	'the config save resolves the host the panel named, not only the stored one');

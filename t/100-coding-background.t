@@ -728,7 +728,9 @@ like(sub_body($controller, 'action_37582'), qr/coding_run_steer/, 'the steer rou
 like(sub_body($controller, 'action_37582'), qr{/manager/agent/host/steer}, 'and forwards it to a peer host');
 like(sub_body($controller, 'action_37338'), qr/coding_conversation_epoch_bump/,
 	'forget starts a fresh conversation cost at the same name');
-like(sub_body($controller, 'action_37256'), qr/coding_conversation_epoch_bump/,
+my $coding_src = source('lib/JawnOS/Domain/Coding.pm');
+$coding_src =~ s/[^\x00-\x7F]/ /g;
+like(sub_body($coding_src, 'coding_conversation_delete_local'), qr/coding_conversation_epoch_bump/,
 	'and a deleted thread does not price the next one under that name');
 
 require JawnOS::Routes::manager_misc11;

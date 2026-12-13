@@ -530,36 +530,10 @@ sub action_37256 {
 	my $name = $c->param('name') // '';
 	$name =~ s/[^A-Za-z0-9_-]//g;
 	return $c->render(json => { error => 'no such conversation' }) unless length $name;
-	# The row the person pressed Delete on knows its host; resolving only the
-	# stored host deleted the wrong machine's copy (or silently fell back to
-	# a local delete that changed nothing the rail shows).
-	my ($host, $rm, $host_err) = &subs::agent_host_resolve($name, undef, $c->param('host'));
-	if ($kind eq 'coding' && $host ne 'local' && $rm) {
-		my $reply = &subs::agent_host_forward($host, 'post', '/manager/agent/host/delete', { kind => $kind, name => $name });
-		&subs::agent_host_agents_forget($host) if ref $reply eq 'HASH' && $reply->{'ok'};
-		$c->render(json => $reply);
-		return;
-	}
-	return $c->render(json => { error => $host_err }) if length($host_err // '');
-	&subs::setting_setter({ app => '__president', setting => ($kind eq 'coding' ? 'coding_conversation_' : 'guide_conversation_') . $name, value => encode_json([]) });
-	# The registry row goes first: a hiccup in the settings cleanup below must
-	# never strand the thread in the rail (deleted untitled threads lingered).
-	&agent_registry_forget($kind, $name);
-	eval {
-		# The conversation is gone, so its per-conversation choices must not haunt a
-		# future thread that happens to reuse the name.
-		foreach my $key (qw(model thinking thinking_level folder access auto_approve)) {
-			&subs::setting_deleter({ app => '__president', setting => 'coding_' . $key . '_' . $name })
-				if $kind eq 'coding';
-		}
-		&subs::setting_deleter({ app => '__president', setting => 'coding_archived_' . $name, device => 'all' }) if $kind eq 'coding';
-		&subs::setting_deleter({ app => '__president', setting => 'agent_host_' . $name }) if $kind eq 'coding';
-		# A conversation deleted starts fresh if the name is ever used again; spend
-		# from the deleted thread stays in the ledger but is not the new one's.
-		&subs::coding_conversation_epoch_bump($name) if $kind eq 'coding';
-	};
-	&subs::agent_host_agents_forget($host);
-	$c->render(json => { ok => 1, kind => $kind, name => $name });
+	# The row the person pressed Delete on knows its host; the shared delete
+	# resolves it (forwarding to its owner) and surfaces resolve errors.
+	my ($ok, $error) = &subs::coding_conversation_delete($kind, $name, $c->param('host'));
+	$c->render(json => { ok => $ok ? 1 : 0, error => ($ok ? undef : $error), kind => $kind, name => $name });
 }
 
 # Put a conversation in the trash, or bring it back. The flag is house-wide so

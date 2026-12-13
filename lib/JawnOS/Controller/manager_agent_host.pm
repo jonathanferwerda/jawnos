@@ -271,19 +271,7 @@ sub action_41211 {
 	my $name = $c->param('name') // '';
 	$name =~ s/[^A-Za-z0-9_-]//g;
 	return $c->render(json => { error => 'no such conversation' }) unless length $name;
-	&subs::setting_setter({ app => '__president', setting => ($kind eq 'coding' ? 'coding_conversation_' : 'guide_conversation_') . $name, value => encode_json([]) });
-	# Registry row first, settings cleanup isolated: a hiccup there must not
-	# strand the thread in the gateway's rail.
-	&agent_registry_forget($kind, $name);
-	eval {
-		if ($kind eq 'coding') {
-			foreach my $key (qw(model thinking thinking_level folder access access_v2 auto_approve)) {
-				&subs::setting_deleter({ app => '__president', setting => 'coding_' . $key . '_' . $name });
-			}
-			&subs::setting_deleter({ app => '__president', setting => 'coding_archived_' . $name, device => 'all' });
-			&subs::setting_deleter({ app => '__president', setting => 'agent_host_' . $name });
-		}
-	};
+	&subs::coding_conversation_delete_local($kind, $name);
 	$c->render(json => { ok => 1, kind => $kind, name => $name });
 }
 

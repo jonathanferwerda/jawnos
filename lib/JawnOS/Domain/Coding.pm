@@ -598,6 +598,53 @@ sub coding_project_cloudsync_register {
 		devices => [ map { $_->{'hostname'} } @chosen ], errors => \@errors };
 }
 
+# Delete a conversation wherever it lives: on the peer that owns it when it
+# is remote (forwarded, with the gateway's peer-list memo busted so the row
+# cannot resurrect on the next refresh), else here. An unknown host is an
+# error the caller surfaces, never a silent local delete that changes
+# nothing the rail shows. Returns (ok, error).
+sub coding_conversation_delete {
+	my ($kind, $name, $explicit_host) = @_;
+	$kind = ($kind // '') eq 'coding' ? 'coding' : 'guide';
+	$name = $name // '';
+	$name =~ s/[^A-Za-z0-9_-]//g;
+	return (0, 'no such conversation') unless length $name;
+	my ($host, $rm, $host_err) = &subs::agent_host_resolve($name, undef, $explicit_host);
+	if ($kind eq 'coding' && $host ne 'local' && $rm) {
+		my $reply = &subs::agent_host_forward($host, 'post', '/manager/agent/host/delete', { kind => $kind, name => $name });
+		&subs::agent_host_agents_forget($host) if ref $reply eq 'HASH' && $reply->{'ok'};
+		return (0, ($reply->{'error'} // 'the host did not delete it'))
+			unless ref $reply eq 'HASH' && $reply->{'ok'};
+		return (1, '');
+	}
+	return (0, $host_err) if length($host_err // '');
+	&coding_conversation_delete_local($kind, $name);
+	&subs::agent_host_agents_forget($host);
+	return (1, '');
+}
+
+sub coding_conversation_delete_local {
+	my ($kind, $name) = @_;
+	&subs::setting_setter({ app => '__president', setting => ($kind eq 'coding' ? 'coding_conversation_' : 'guide_conversation_') . $name, value => encode_json([]) });
+	# The registry row goes first: a hiccup in the settings cleanup below must
+	# never strand the thread in the rail (deleted untitled threads lingered).
+	&Manager::agent_registry_forget($kind, $name);
+	eval {
+		# The conversation is gone, so its per-conversation choices must not haunt a
+		# future thread that happens to reuse the name.
+		foreach my $key (qw(model thinking thinking_level folder access auto_approve)) {
+			&subs::setting_deleter({ app => '__president', setting => 'coding_' . $key . '_' . $name })
+				if $kind eq 'coding';
+		}
+		&subs::setting_deleter({ app => '__president', setting => 'coding_archived_' . $name, device => 'all' }) if $kind eq 'coding';
+		&subs::setting_deleter({ app => '__president', setting => 'agent_host_' . $name }) if $kind eq 'coding';
+		# A conversation deleted starts fresh if the name is ever used again; spend
+		# from the deleted thread stays in the ledger but is not the new one's.
+		&subs::coding_conversation_epoch_bump($name) if $kind eq 'coding';
+	};
+	return 1;
+}
+
 # The project a folder belongs to: the longest registered path it sits in or
 # under, so a subfolder of a project still picks that project up. Undef when
 # the folder is in no project (the run then treats it as plain, in place).

@@ -59,6 +59,8 @@ use IPC::Open2 qw(open2);
 
 our ($APP, $ws_live_window, $encoder, $decoder, $tuuid, $thread_uuid, $universal_splitter, $database, $sql, $remote_input_clipboard, $config_file, $config, $logfile, $log, $environment, $random_caching_string, $duty_file, $main_process, $device, $user_agent, %time_machine_guide_cache, @media_unlock_apps, %help_search_tables, %media_type_for_ext, %file_relay_down, @appointments, @results, %market_payment_family, @manager_bundle_files, $manager_bundle_cache, $js_minifier, %app_release_sha, %folders_desk_not_app, $jg_body, $remote_input_geometry_at, $remote_input_geometry_cache, %remote_input_ua, %remote_input_ws, %remote_input_rm, %remote_input_ws_failed, $public_ip_memo, $coding_protocols, $coding_protocols_mtime, $app_schema_done, $fingerprint_checked_at, $fingerprint_ok, %padlock_time_memo, %credential_browser_app, %app_gate_shadow_seen, $ws_server, %mailws_untrusted_rate);
 
+my %agent_adopt_swept_at;
+
 # Threads from before the registry existed (the Coding agent's settings rows):
 # give each a row so the history is complete. Only threads with something said.
 sub agent_registry_adopt {
@@ -75,6 +77,23 @@ sub agent_registry_adopt {
 		next unless scalar @{$turns};
 		&agent_registry_note('coding', $name, $turns);
 		$found++;
+	}
+	# Sweep started-but-empty threads: registered on + New or first keystroke,
+	# never written in or sent from - untitled and turn-less in the store too.
+	# One attempt per name per minute in this process; a refusal (a sleeping
+	# peer) simply retries on a later listing.
+	foreach my $r (@{$rows}) {
+		next unless (($r->{'kind'} || '') eq 'coding');
+		next if length($r->{'title'} // '');
+		next if (($r->{'turns'} // 0) > 0);
+		my $name = $r->{'name'} // '';
+		next unless length $name;
+		my $last = $agent_adopt_swept_at{$name} // 0;
+		next if (time - $last) < 60;
+		$agent_adopt_swept_at{$name} = time;
+		my $turns = eval { &coding_conversation_load($name) } || [];
+		next if ref $turns eq 'ARRAY' && @{$turns};
+		eval { &subs::coding_conversation_delete('coding', $name, undef) };
 	}
 	return $found;
 }

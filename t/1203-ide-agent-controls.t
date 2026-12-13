@@ -132,10 +132,18 @@ like($agent_js, qr/data-turns/, 'rows carry their turn count for the empty check
 like($agent_js, qr/ide_agent_sent/, 'a sent message marks the thread as existing');
 like($agent_js, qr/function ideAgentRowRemove/, 'a confirmed delete takes the row out at once');
 my $del_action = sub_body($misc_ctrl, 'action_37256');
-like($del_action, qr/agent_host_resolve\(\$name, undef, \$c->param\('host'\)\)/,
+like($del_action, qr/coding_conversation_delete\(\$kind, \$name, \$c->param\('host'\)\)/,
 	'the delete route resolves the host the row names, not only the stored one');
-ok(index($del_action, 'agent_registry_forget') < index($del_action, 'coding_conversation_epoch_bump'),
+my $delete_local = sub_body($coding, 'coding_conversation_delete_local');
+ok(index($delete_local, 'agent_registry_forget') < index($delete_local, 'coding_conversation_epoch_bump'),
 	'and forgets the registry row before the settings cleanup that could strand it');
+my $part30 = source('lib/JawnOS/Manager/Part30.pm');
+$part30 =~ s/[^\x00-\x7F]/ /g;
+my $adopt = sub_body($part30, 'agent_registry_adopt');
+like($adopt, qr/coding_conversation_delete\('coding', \$name, undef\)/,
+	'the rail listing sweeps empty untitled threads');
+like($adopt, qr/agent_adopt_swept_at/, 'throttled to one attempt per name per minute');
+like($adopt, qr/coding_conversation_load\(\$name\)/, 'only when the store really has no turns for it');
 like($agent_host, qr/sub agent_host_agents_forget/, 'the peer-list memo can be busted after a delete');
 like($misc_ctrl, qr/scalar \@\{\$transcript\} \? &agent_registry_note/,
 	'an empty transcript save does not resurrect a deleted thread');
