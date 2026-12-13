@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5683 - coding agent: a sanctioned rebase, and the thread's tokens in the bar
 - v0.1.5682 - Guide/Pen: show the per-machine answer-cache breakdown on the Sys card
 - v0.1.5681 - pen: name the live session principal in the room bar
 - v0.1.5680 - zoom: re-fit windows past the unchanged-viewport short-circuit and hold the applied scale to the slider top

@@ -5694,6 +5694,11 @@ Rules:
   Commit as the subject "v<version> - <summary>" once bumped. Unless the task
   says to show the change first or not to land, finish by landing it; if it does
   say so, stop after the change and say what you would commit - do not commit.
+- When the queue refuses a rebase (its refusal names the conflicting files),
+  run perl scripts/coding_rebase.pl: it fetches origin/working and rebases this
+  worktree. A conflict names the files to resolve with read and patch, then run
+  it with --continue; --abort puts the branch back. Never run `git rebase`
+  directly - the run tool refuses it.
 - When a task adds or changes a Guide capability, try jawncode first. An app
   action or a guide tool is source-first: edit perl/gb/app_actions.jawncode or
   perl/gb/guide_tools.jawncode. A cross-cutting policy capability lives in

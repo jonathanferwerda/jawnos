@@ -382,6 +382,13 @@ function codingChatStatsPaint(panel) {
 	bar.find('.coding_chat_stats_out')
 		.text('↓ ' + codingChatCount(tokensOut))
 		.attr('title', codingT('{0} tokens down: written by the model', tokensOut));
+	var convIn = parseInt(panel.data('coding_conversation_tokens_in'), 10) || 0;
+	var convOut = parseInt(panel.data('coding_conversation_tokens_out'), 10) || 0;
+	bar.find('.coding_chat_stats_total')
+		.text((convIn || convOut) ? 'Σ ↑ ' + codingChatCount(convIn) + ' ↓ ' + codingChatCount(convOut) : 'Σ —')
+		.attr('title', (convIn || convOut)
+			? codingT('{0} tokens up and {1} down across this whole conversation', convIn, convOut)
+			: codingT('Tokens across this whole conversation: none yet'));
 	bar.find('.coding_chat_stats_rate')
 		.text(codingT('{0} tok/s', codingChatRate(rate)))
 		.attr('title', modelMs > 0 ? codingT('Output tokens against model time') : codingT('Output tokens against elapsed time'));
@@ -419,6 +426,8 @@ function codingChatStatsShow(mount, r) {
 	}
 	if (r.tokens_in !== undefined) { panel.data('coding_tokens_in', parseInt(r.tokens_in, 10) || 0); }
 	if (r.tokens_out !== undefined) { panel.data('coding_tokens_out', parseInt(r.tokens_out, 10) || 0); }
+	if (r.conversation_tokens_in !== undefined) { panel.data('coding_conversation_tokens_in', parseInt(r.conversation_tokens_in, 10) || 0); }
+	if (r.conversation_tokens_out !== undefined) { panel.data('coding_conversation_tokens_out', parseInt(r.conversation_tokens_out, 10) || 0); }
 	if (r.tokens_cached !== undefined) { panel.data('coding_tokens_cached', parseInt(r.tokens_cached, 10) || 0); }
 	if (r.cache_rate !== undefined) { panel.data('coding_cache_rate', parseInt(r.cache_rate, 10) || 0); }
 	if (r.model_ms !== undefined) { panel.data('coding_model_ms', parseInt(r.model_ms, 10) || 0); }
@@ -455,6 +464,8 @@ function codingChatStatsReset(mount) {
 		.removeData('coding_run_cost_text')
 		.removeData('coding_run_cost')
 		.removeData('coding_run_cost_currency')
+		.removeData('coding_conversation_tokens_in')
+		.removeData('coding_conversation_tokens_out')
 		.data('coding_tokens_in', 0)
 		.data('coding_tokens_out', 0)
 		.data('coding_model_ms', 0);
@@ -1475,6 +1486,8 @@ function codingChatPushApply(mount, run, f) {
 		tokens_out: parseInt(f.coding_tokens_out, 10) || 0,
 		tokens_cached: parseInt(f.coding_tokens_cached, 10) || 0,
 		cache_rate: parseInt(f.coding_cache_rate, 10) || 0,
+		conversation_tokens_in: parseInt(f.coding_conversation_tokens_in, 10) || 0,
+		conversation_tokens_out: parseInt(f.coding_conversation_tokens_out, 10) || 0,
 		cost: parseFloat(f.coding_cost) || 0,
 		cost_currency: f.coding_cost_currency || '',
 		cost_text: f.coding_cost_text || '',

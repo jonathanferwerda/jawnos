@@ -201,9 +201,15 @@ Tools:
   cached share per mode. A long thread can be compacted from the panel: the
   summary and its last two turns replace the transcript, and stop, compact and
   forget are buttons.
+- `[x]` A refused rebase has a sanctioned path: `scripts/coding_rebase.pl`
+  fetches `origin/working` and rebases the conversation worktree, stops on a
+  conflict naming the files, stages a resolved file on `--continue` (refusing
+  leftover markers) and restores the branch on `--abort`. The coding prompt
+  names it and the coordinator's refusal points at it, since `run` still
+  refuses a raw `git rebase`.
 - Touch: `perl/gb/03_engines_and_tools.pl`, `perl/gb/coding_tools.jawncode`,
   `perl/help.pl`, `lib/JawnOS/Manager/Part29.pm` (coding_execute), `t/1197`,
-  `t/1232`, `t/1259`.
+  `t/1232`, `t/1259`, `scripts/coding_rebase.pl`.
 
 Follow-ups: refresh a landed conversation's worktree branch; make `agent_step`
 an append-only stream if the snapshot is not enough; an optional ACP adapter.

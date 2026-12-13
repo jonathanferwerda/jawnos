@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Controller/manager_agent_host.pm lib/JawnOS/Routes/manager_misc11.pm lib/JawnOS/Routes/manager_agent_host.pm templates/apps/coding_chat.html.ep public/js/manager/coding.js perl/help/topics_apps.pl
+# tests-for: lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Controller/manager_agent_host.pm lib/JawnOS/Routes/manager_misc11.pm lib/JawnOS/Routes/manager_agent_host.pm templates/apps/coding_chat.html.ep public/js/manager/coding.js public/js/manager/coding/02_panels.js perl/help/topics_apps.pl
 # covers:    Compact - the thread's earlier turns become one handoff note and
 #           the last two turns stay. A live run owns the thread and is refused;
 #           a short thread is left alone; a model failure leaves the thread
@@ -107,5 +107,11 @@ like($help, qr/Compact turns the thread/, 'and says what it does');
 my $coding = read_file("$root/lib/JawnOS/Domain/Coding.pm");
 like($coding, qr/cache_rate\s+=>/, 'the run view carries the cache rate');
 like($coding, qr/tokens_cached\s+=>/, 'and the cached token count');
+like($coding, qr/coding_conversation_tokens_in\s+=>/, 'and the push frame carries the thread total');
+
+my $panels = read_file("$root/public/js/manager/coding/02_panels.js");
+like($panels, qr/coding_chat_stats_total/, 'the bar paints the conversation total');
+like($panels, qr/coding_conversation_tokens_in/, 'from the view\'s conversation fields');
+like($template, qr/coding_chat_stats_total/, 'the total has its own span');
 
 done_testing();

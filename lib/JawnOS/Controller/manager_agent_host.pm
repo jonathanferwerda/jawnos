@@ -304,7 +304,7 @@ sub action_41213 {
 		coding_relay        => 1,
 		coding_host         => $signatorial,
 	);
-	foreach my $key (qw(coding_seq coding_state coding_updated coding_step_start coding_steps_len coding_final coding_version coding_error coding_title coding_land_pending coding_worktree coding_tokens_in coding_tokens_out coding_tokens_cached coding_cache_rate)) {
+	foreach my $key (qw(coding_seq coding_state coding_updated coding_step_start coding_steps_len coding_final coding_version coding_error coding_title coding_land_pending coding_worktree coding_tokens_in coding_tokens_out coding_tokens_cached coding_cache_rate coding_conversation_tokens_in coding_conversation_tokens_out)) {
 		$frame{$key} = $in->{$key} if defined $in->{$key};
 	}
 	$frame{'coding_current'} = $in->{'coding_current'} if ref $in->{'coding_current'} eq 'HASH';

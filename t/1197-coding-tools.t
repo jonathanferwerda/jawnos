@@ -569,6 +569,8 @@ like($prompt, qr/app_actions\.jawncode or perl\/gb\/guide_tools\.jawncode/,
 like($prompt, qr/tests_for on the changed paths/, 'the scoped tests run before the commit');
 like($prompt, qr/my first move is semantic, not grep/, 'the prompt says when to use semantic');
 like($prompt, qr/finish by landing/i, 'the prompt lands unless told otherwise');
+like($prompt, qr/coding_rebase\.pl/, 'the prompt names the sanctioned rebase');
+like($prompt, qr/Never run `git rebase`/, 'and says the raw rebase is refused');
 like($prompt, qr/Batch by default/, 'the prompt teaches the read-only batch');
 like($prompt, qr/"patches":\[\{"old":"\.\.\.","new":"\.\.\."\}\]/, 'the prompt teaches the multi-hunk patch');
 like($prompt, qr/read with "symbol"/, 'the prompt teaches read-by-symbol');

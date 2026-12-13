@@ -763,7 +763,9 @@ sub integrate_ticket {
 		git_in($tmp, 'cherry-pick', '--abort');
 		my $files = @unmerged ? join(', ', @unmerged) : 'unknown files';
 		return (0, 'rebase', "the branch conflicts with the train ($files); "
-			. 'rebase it onto the new trunk and enqueue again');
+			. 'rebase it onto the new trunk and enqueue again '
+			. '(perl scripts/coding_rebase.pl fetches and rebases the worktree; resolve its named files, '
+			. 'then run it with --continue)');
 	}
 	my (undef, $train_after) = git_in($tmp, 'rev-parse', 'HEAD');
 	return (0, 'nothing', 'the branch has no commits left to land; it is already on the trunk')

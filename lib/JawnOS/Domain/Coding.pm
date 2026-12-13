@@ -2435,6 +2435,9 @@ sub coding_run_push {
 		? "$conversation" : ($state->{'conversation'} // '');
 	my $run_cost = &coding_tokens_cost(($spend->{'tokens_in'} || 0) + ($spend->{'tokens_out'} || 0));
 	my $cost = &coding_conversation_cost($conversation);
+	# The thread's whole spend, so the bar's Σ total moves on a push, not only
+	# on the poll.
+	my $conv_spend = &coding_conversation_spend($conversation);
 	my $frame = {
 		coding_run          => $id + 0,
 		coding_conversation => $conversation,
@@ -2449,6 +2452,8 @@ sub coding_run_push {
 		coding_tokens_cached => ($spend->{'tokens_cached'} // 0) + 0,
 		coding_cache_rate   => (($spend->{'tokens_in'} // 0) > 0
 			? int(100 * ($spend->{'tokens_cached'} // 0) / $spend->{'tokens_in'} + 0.5) : 0),
+		coding_conversation_tokens_in  => ($conv_spend->{'tokens_in'} // 0) + 0,
+		coding_conversation_tokens_out => ($conv_spend->{'tokens_out'} // 0) + 0,
 		coding_run_cost     => $run_cost->{'cost'} || 0,
 		coding_run_cost_currency => ($run_cost->{'cost_currency'} // ''),
 		coding_run_cost_text => ($run_cost->{'cost_text'} // ''),
