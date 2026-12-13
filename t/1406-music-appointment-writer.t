@@ -75,6 +75,14 @@ my $stop = js_function('musicPlaySessionStop');
 ok($stop, 'musicPlaySessionStop is defined');
 like($stop, qr/if \(!tree \|\| !tree\._play_session\) \{ return; \}/,
 	'stopping with no session is a no-op');
+like($stop, qr/function musicPlaySessionStop\(keep_file\)/,
+	'stopping can name the file that is still playing');
+like($stop, qr/if \(keep_file && session\.file && session\.file == keep_file\) \{ return; \}/,
+	'a replay of the same file does not end the session');
+like($writer, qr/var same_open = type == 'start' && tree\._play_session[\s\S]*?tree\._play_session\.file == filename;/,
+	'a start for the file already open is recognised');
+like($writer, qr/if \(!same_open && song != undefined && type != 'data_entry'\) \{/,
+	'and posts no second start for it');
 my $clear_at = index($stop, 'tree._play_session = null');
 my $post_at  = index($stop, '$.ajax');
 ok($clear_at >= 0 && $post_at > $clear_at,
@@ -105,8 +113,8 @@ like($this, qr/if \(key != tree\.current_track\) \{ musicPlaySessionStop\(\); \}
 like($this, qr/musicPlaySessionStop\(\);[\s\S]*?\btreeMaker\(\);/,
 	'thisTrack stops before treeMaker rewrites the queue');
 my $playing = js_function('playing_now');
-like($playing, qr/if \(movement != 'update'\) \{\s*\n\s*musicPlaySessionStop\(\);\s*\n\s*\}/,
-	'playing_now stops through the session, not a fresh writer stop');
+like($playing, qr/if \(movement != 'update'\) \{\s*\n\s*var playing_entry = musicCurrentEntry\(\) \|\| \{\};\s*\n\s*musicPlaySessionStop\(playing_entry\.file \|\| playing_entry\.filename \|\| ''\);\s*\n\s*\}/,
+	'playing_now stops through the session only when the file has changed');
 my ($onended) = $music =~ /(tree\.sound\.onended.*?)(?=\n\t\t\}\n\t\})/s;
 ok($onended, 'the onended handler is found');
 like($onended // '', qr/musicPlaySessionStop\(\);/,

@@ -10379,9 +10379,13 @@ $(document).on('click', '.music_cancel_subtitles', function (e) {
 });
 
 
-function musicPlaySessionStop() {
+// Close the open play, unless the caller names the file that is still playing:
+// the element fires play again on a resume, and the engine's parked <video>
+// does so on every re-anchor. Those are the same viewing and must not end it.
+function musicPlaySessionStop(keep_file) {
 	if (!tree || !tree._play_session) { return; }
 	var session = tree._play_session;
+	if (keep_file && session.file && session.file == keep_file) { return; }
 	// Clear before the post so a second caller (nextTrack then playing_now,
 	// onended then a gapless hand-over) cannot stop the same session twice.
 	tree._play_session = null;
@@ -10432,7 +10436,12 @@ function musicAppointmentWriter(type,mute) {
 		interface: musicPick('#interface').html(),
 
 	};
-	if (song != undefined && type != 'data_entry') {
+	// A start for the file that is already open (a pause resumed, or the
+	// engine re-anchoring its element) continues the same play: posting a
+	// second start is what wrote an appointment per glitch.
+	var same_open = type == 'start' && tree._play_session
+		&& tree._play_session.file && tree._play_session.file == filename;
+	if (!same_open && song != undefined && type != 'data_entry') {
 		// The session exists from the press, not from the reply: a skip
 		// before the start lands must still stop this play, and the tick
 		// may already have moved pos. The reply only fills in the uuid.
@@ -11458,7 +11467,8 @@ function searchMusic(data) {
 
 function playing_now(movement) {
 	if (movement != 'update') {
-		musicPlaySessionStop();
+		var playing_entry = musicCurrentEntry() || {};
+		musicPlaySessionStop(playing_entry.file || playing_entry.filename || '');
 	}
 	// Marked by key, never by #track_<number>: after a search re-render the numbers
 	// have moved on, so a number marked whichever track now sat there - or nothing

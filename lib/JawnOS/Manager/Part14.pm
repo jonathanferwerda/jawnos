@@ -170,6 +170,42 @@ sub manager_reset($c) {
 	my $capture_here = ($capture_machine eq '' || $capture_machine eq &subs::signatorial_designer()) ? 1 : 0;
 	my $source = $c->param('source');
 	my $account = $c->param('account');
+	# A media play that resumes soon after a stop is the same viewing, not a new
+	# one: a player that glitched, a page reloaded by a version bump, or a track
+	# picked again within the window continues the row it left instead of
+	# writing a second appointment. The gap is recorded as a pause, so the row's
+	# length still says how much was watched. The window matches the house's
+	# other short-gap resumes (the internet site tick and games use five minutes).
+	my $music_resume_gap = 0;
+	my $music_open_twin;
+	if ((($source // '') eq 'music')
+		&& (($type // '') eq 'start' || ($type // '') eq 'record')
+		&& !$target_uuid && !$c->param('subtype')) {
+		my $window = 5 * 60 * 1000;
+		my $at = $timestamp || &subs::rightNow();
+		my $last = eval {
+			return &subs::db_query('select uuid, type, timestamp, stop_timestamp, stop_seen from appointments where app = ? and source = ? and type in (?, ?) order by cast(timestamp as integer) DESC LIMIT 1', $app, 'music', 'start', 'stop')->hashes->[0];
+		};
+		if ($last && $last->{'uuid'}) {
+			my $opened = (($last->{'type'} // '') ne 'stop')
+				&& !(defined $last->{'stop_seen'} && length $last->{'stop_seen'});
+			if ($opened) {
+				# A player that reloaded never wrote its stop; the row is still
+				# open, so the next play simply adopts it.
+				$music_open_twin = $last;
+			}
+			elsif (defined $last->{'stop_timestamp'} && length $last->{'stop_timestamp'}
+				&& $last->{'stop_timestamp'} =~ /^\d+$/) {
+				my $gap = $at - (0 + $last->{'stop_timestamp'});
+				if ($gap >= 0 && $gap <= $window) {
+					$music_resume_gap = $gap;
+					$type = 'resume';
+					$target_uuid = $uuid = $last->{'uuid'};
+					$c->param('uuid' => $uuid);
+				}
+			}
+		}
+	}
 	# What this request writes is the person's own step: a press on the rail or on
 	# a window's button. db_insert stamps each row with this, so the clothesline
 	# can tell the person's steps from a task's checkbox or a default option.
@@ -346,10 +382,20 @@ sub manager_reset($c) {
 		my $twin = $seen eq 'yes' && $type eq 'start' && !length $subtype
 			? (&subs::session_open_near($app, $type, $timestamp, 2000))->[0]
 			: undef;
+		# A media row left open by a player that never wrote its stop (a reload
+		# on a version bump) is adopted by the next play instead of twinned.
+		$twin = $music_open_twin if !$twin && $music_open_twin;
 		if ($twin && $twin->{'uuid'}) {
 			$uuid = $twin->{'uuid'};
 			$c->param('uuid' => $uuid);
-			&subs::db_update('appointments', { server_time => $server_time, seen => $seen }, { uuid => $uuid, app => $app });
+			my $twin_update = { server_time => $server_time, seen => $seen };
+			if (($source // '') eq 'music') {
+				$twin_update->{'file'} = $file if defined $file && length $file;
+				$twin_update->{'unit'} = $unit if defined $unit && length $unit;
+				$twin_update->{'account'} = $account if defined $account && length $account;
+				$twin_update->{'data'} = $jdata if defined $jdata && length $jdata;
+			}
+			&subs::db_update('appointments', $twin_update, { uuid => $uuid, app => $app });
 		}
 		else {
 		&subs::db_insert('appointments', {
@@ -504,6 +550,10 @@ sub manager_reset($c) {
 			my $typed_duration = (($c->param('duration_typed') || '') eq 'yes')
 				&& $duration_readable
 				&& $duration;
+			# How much of this session the house set aside as a pause. It is
+			# written into the row too, so a read of the data can answer how
+			# much was watched without the cache ledger.
+			my $paused_ms = 0;
 			if (!$c->param('duration') || ($live_stop && !$typed_duration)) {
 				# A live stop with no usable duration takes its length from the press
 				# time and the row's start, exactly as a stop that carried none always
@@ -512,7 +562,17 @@ sub manager_reset($c) {
 				# A pause the site tick or the house kept is not part of the
 				# session; leave it out of a stop the person writes too.
 				my $paused = &subs::session_pause_take($o->{'uuid'});
+				$paused_ms = $paused if $paused > 0;
 				$duration += $paused if $paused > 0;
+				# A media session that merged a glitch or a reload sat out the
+				# gap without watching. Moving the stop back by that gap keeps
+				# stop - start (what every duration read and the rollup sum)
+				# equal to the time actually spent watching, on every machine
+				# and without a JSON function.
+				if ((($o->{'source'} // '') eq 'music' || ($source // '') eq 'music') && $paused > 0) {
+					$timestamp = $timestamp - $paused;
+					$duration = $timestamp1 - $timestamp;
+				}
 				if ($o->{'end_notes'}) {
 					my $n = &subs::note_decrypter(&subs::session_suds($c), $o->{'end_notes'}, $o->{'ost'});
 					$n .= "\n" . &subs::note_decrypter(&subs::session_suds($c), $notes);
@@ -532,7 +592,7 @@ sub manager_reset($c) {
 				$duration = (abs $duration) * -1;
 				# A typed length is the person's whole account; the pause ledger
 				# is not used, but it must not outlive this stop.
-				&subs::session_pause_take($o->{'uuid'});
+				$paused_ms = &subs::session_pause_take($o->{'uuid'});
 				$timestamp = $timestamp1 - $duration;
 			}
 			# A typed length that ends the session after this press schedules the stop:
@@ -562,14 +622,19 @@ sub manager_reset($c) {
 			my $pos_s = $c->param('pos_s');
 			my $dur_s = $c->param('dur_s');
 			my $stop_media_key = $c->param('media_key');
+			my $music_row = (($o->{'source'} // '') eq 'music' || ($source // '') eq 'music') ? 1 : 0;
 			if ((defined $pos_s && $pos_s =~ /\A-?\d+(?:\.\d+)?\z/)
 				|| (defined $dur_s && $dur_s =~ /\A-?\d+(?:\.\d+)?\z/)
-				|| (defined $stop_media_key && length $stop_media_key)) {
+				|| (defined $stop_media_key && length $stop_media_key)
+				|| ($music_row && $paused_ms > 0)) {
 				my $existing_data = eval { (defined $o->{'data'} && length $o->{'data'}) ? decode_json($o->{'data'}) : {} };
 				if (!$@ && ref $existing_data eq 'HASH') {
 					$existing_data->{'pos_s'} = $pos_s + 0 if defined $pos_s && $pos_s =~ /\A-?\d+(?:\.\d+)?\z/;
 					$existing_data->{'dur_s'} = $dur_s + 0 if defined $dur_s && $dur_s =~ /\A-?\d+(?:\.\d+)?\z/;
 					$existing_data->{'media_key'} = $stop_media_key if defined $stop_media_key && length $stop_media_key;
+					# The gap a merged play left out is not viewing; it is kept
+					# beside the row so a reader can say how much was watched.
+					$existing_data->{'pause_ms'} = $paused_ms if $music_row && $paused_ms > 0;
 					$stop_data = eval { encode_json($existing_data) } || $o->{'data'};
 				}
 			}
@@ -1063,6 +1128,21 @@ elsif ($type eq 'delay') {
 				unless defined $detach_source && length $detach_source;
 			$duration = $c->param('duration') =~ /[a-z0-9A-Z]/ ? (abs($duration) * -1) : $timestamp - $old->[0]->{'timestamp'};
 			$uuid = $old->[0]->{'uuid'};
+			# The media continuation's gap is a pause, not viewing: keep it in
+			# the session ledger the close paths already read, so the row's
+			# length (stop - start, minus pauses) still says how much was watched.
+			&subs::session_pause_add($uuid, $app, $music_resume_gap) if $music_resume_gap > 0;
+			my $resume_data = $old->[0]->{'data'};
+			if (($source // '') eq 'music' || ($old->[0]->{'source'} // '') eq 'music') {
+				my $resume_digest = ($file && -e $file) ? (eval { &subs::music_media_digest($file) } || '') : '';
+				my $resume_media_key = $c->param('media_key');
+				my $merged = eval { (defined $old->[0]->{'data'} && length $old->[0]->{'data'}) ? decode_json($old->[0]->{'data'}) : {} };
+				if (!$@ && ref $merged eq 'HASH') {
+					$merged->{'digest'} = $resume_digest if length $resume_digest;
+					$merged->{'media_key'} = $resume_media_key if defined $resume_media_key && length $resume_media_key;
+					$resume_data = eval { encode_json($merged) } || $old->[0]->{'data'};
+				}
+			}
 			&subs::intelligent_automation_toggle({ appt_uuid => $uuid, app => $old->[0]->{'app'}, 'state' => 'on', timestamp => $old->[0]->{'timestamp'} });
 			&subs::db_update('appointments', {
 					type => 'start',
@@ -1075,6 +1155,8 @@ elsif ($type eq 'delay') {
 					'pos' => $pos,
 					warranty => $warranty,
 					source => $source,
+					account => (defined $account && length $account ? $account : $old->[0]->{'account'}),
+					data => $resume_data,
 					seen => $seen,
 					duration => ((abs $duration) * -1),
 					stop_timestamp => $c->param('duration') =~ /[a-zA-Z0-9]/ ? $old->[0]->{'timestamp'} + abs(&duration_read($c->param('duration')) // 0) : undef,
