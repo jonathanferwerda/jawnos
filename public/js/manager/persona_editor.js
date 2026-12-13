@@ -175,11 +175,12 @@ function personaEditorRefreshFrom(state, wanted) {
 function personaEditorShowPreview(surfaces) {
 	var box = $('#persona_preview_out');
 	if (!box.length) { return; }
-	var order = ['guide', 'associate', 'voice', 'peer', 'wrist'];
+	var order = ['guide', 'associate', 'voice', 'peer', 'wrist', 'pen_solo'];
+	var labels = { pen_solo: 'Pen, one to one' };
 	var html = '';
 	for (var i = 0; i < order.length; i++) {
 		var name = order[i];
-		html += '<h4>' + healthEsc(healthT(name)) + '</h4>' + healthEsc((surfaces && surfaces[name]) || '');
+		html += '<h4>' + healthEsc(healthT(labels[name] || name)) + '</h4>' + healthEsc((surfaces && surfaces[name]) || '');
 	}
 	box.html(html).removeAttr('hidden');
 }

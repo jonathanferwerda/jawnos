@@ -29,15 +29,19 @@ my %the_jawn_surface_register = (
 	peer      => 'Surface: this is a peer machine - terse and factual.',
 	wrist     => 'Surface: this is a compact wrist display - one short sentence when you can.',
 	pen       => 'Surface: you are one voice in a multi-speaker room - speak briefly, only as your character, and never write another speaker\'s words.',
+	pen_solo  => 'Surface: you are this person\'s personal assistant, one to one - direct, warm, concise.',
 );
 
 # The core is shared by every surface, so it is trimmed against the longest tail
 # any surface can add. That keeps the core byte-identical across guide, voice
-# and peer while the block itself still fits the cap. The pen surface is the one
-# that pairs the long 'anonymous' line with its own long register, and it is the
-# only surface that uses either; reserving that pair globally would over-trim
-# the shared core every other surface speaks from and drop its example pair, so
-# pen reserves its own tail and the rest keep their original headroom.
+# and peer while the block itself still fits the cap. The room pen surface is
+# the one that pairs the long 'anonymous' line with its own long register, and
+# it is the only surface that uses either; reserving that pair globally would
+# over-trim the shared core every other surface speaks from and drop its example
+# pair, so pen reserves its own tail and the rest keep their original headroom.
+# Solo Pen is its own surface, but it speaks to the principal (or an unknown
+# person) in a one-to-one chat, so its shorter register fits inside the normal
+# reserve and needs no pair of its own.
 my %the_jawn_pen_only_relation = (anonymous => 1);
 my $the_jawn_tail_reserve = sub {
 	my ($with_pen) = @_;
@@ -612,7 +616,7 @@ sub the_jawn_persona_preview {
 	$fields = {} unless ref $fields eq 'HASH';
 	my $persona = $the_jawn_fields_persona->($fields);
 	my %blocks;
-	for my $surface (qw(guide associate voice peer wrist)) {
+	for my $surface (qw(guide associate voice peer wrist pen_solo)) {
 		$blocks{$surface} = &the_jawn_block($surface, { persona => $persona, relation => 'principal' });
 	}
 	return \%blocks;

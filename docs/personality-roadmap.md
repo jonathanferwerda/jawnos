@@ -121,8 +121,9 @@ name is a change the principal must see and approve.
   turn (the Help agent) it applies to the prose.
 - **Lensed, not duplicated.** One core, plus a small declarative register per surface: voice =
   short and spoken; guide = instructional; associate = window-specific; peer = terse; wrist =
-  compact. The register changes delivery, never the character. A golden test asserts the core is
-  byte-identical across surfaces and only the register lines differ.
+  compact; solo Pen = one-to-one, while a Pen room's cast is one voice among several. The register
+  changes delivery, never the character. A golden test asserts the core is byte-identical across
+  surfaces and only the register lines differ.
 
 The four append points are the table above: `actions_prompt` (covers guide/associate/voice/peer
 action turns), `action_34687` plain answers at `manager_help.pm:149`, the voice system prompt at

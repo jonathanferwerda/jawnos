@@ -1749,13 +1749,14 @@ sub pen_message {
 	}
 	else {
 		# Solo Pen is the person's own assistant. When the speaker is the known
-		# principal it carries the house persona (the same overlay the Guide
-		# speaks in), names them, and adds the delivery mirror; an unknown or
-		# anonymous speaker gets none of it, exactly as before. The mirror may
-		# return '' — a person with no reading just gets the voice.
+		# principal it carries the house persona on the one-to-one pen_solo
+		# register (the room's multi-speaker register would be wrong here),
+		# names them, and adds the delivery mirror; an unknown or anonymous
+		# speaker gets none of it, exactly as before. The mirror may return ''
+		# — a person with no reading just gets the voice.
 		my @parts;
 		if ($person_allowed) {
-			my $block = eval { &subs::the_jawn_block('pen', { relation => 'principal' }) };
+			my $block = eval { &subs::the_jawn_block('pen_solo', { relation => 'principal' }) };
 			push @parts, $block if defined $block && length $block;
 			push @parts, 'You are speaking with ' . $person_name . '.' if length $person_name;
 			my $mirror = eval { &subs::the_jawn_mirror({ relation => 'principal', person => $person_uuid }) };

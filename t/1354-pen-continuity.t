@@ -8,9 +8,10 @@
 #           anonymous room gets nothing new. Cross-conversation recall reads
 #           the synced pen_messages archive by person only on an explicit
 #           recall phrase or a named entity, never on a neutral turn, and the
-#           always-on block stays bounded. A new Pen row is attributable by
-#           `person`, and the session's person is derived from the session or
-#           the paired device.
+#           always-on block stays bounded. Solo Pen carries the one-to-one
+#           pen_solo register while a room keeps the multi-speaker pen register.
+#           A new Pen row is attributable by `person`, and the session's person
+#           is derived from the session or the paired device.
 
 use strict;
 use warnings;
@@ -289,7 +290,8 @@ seed_person('conv-now', [
 	unlike($system, qr/RECALLED \(from your earlier conversations/,
 		'a neutral turn recalls nothing across conversations');
 	is(scalar @{$messages}, 2, 'the wire is still a system message and the newest turn');
-	is($BLOCK_CALLS[0]{'surface'}, 'pen', 'the persona block speaks on the pen surface');
+	is($BLOCK_CALLS[0]{'surface'}, 'pen_solo',
+		'solo Pen speaks on its own one-to-one register, not the room register');
 	is($BLOCK_CALLS[0]{'relation'}, 'principal', 'as the principal');
 	is($MIRROR_CALLS[0]{'relation'}, 'principal', 'and the mirror is asked for the principal');
 	is($MIRROR_CALLS[0]{'person'}, $JANE, 'with the person whose reading it is');
@@ -425,6 +427,7 @@ seed_person('conv-now', [
 	like($system, qr/WHAT YOU KNOW ABOUT JANE/, 'and carries the person layer');
 	my ($principal_block) = grep { ($_->{'relation'} // '') eq 'principal' } @BLOCK_CALLS;
 	ok($principal_block, 'the cast voice still speaks with the principal relation');
+	is($principal_block->{'surface'}, 'pen', 'a room turn keeps the multi-speaker register');
 	my @user_lines = map { $_->{'content'} // '' } grep { ref $_ eq 'HASH' && ($_->{'role'} // '') eq 'user' } @{$messages};
 	ok((grep { /\AYou: Should we keep the rota\?/ } @user_lines),
 		'an attributed person row reads as You, not as a character');
