@@ -163,6 +163,34 @@ my $warehouse_settled = subs::sync_plan_step(
 is_deeply( [ keys %{$warehouse_settled} ], ['appointments'],
 	'and the rotation resumes once warehouse is out of the plan' );
 
+# A peer that announces a media write names appointments. The hint takes the
+# single mobile slot even when another table was reconciled longer ago, but it
+# cannot add a table the plan did not ask for.
+my $media_priority = subs::sync_plan_step(
+	{ appointments => 0, notes => 0 },
+	1,
+	{ appointments => { seen_at => 200 }, notes => { seen_at => 100 } },
+	'appointments',
+);
+is_deeply( [ keys %{$media_priority} ], ['appointments'],
+	'a media hint gives appointments the cap slot ahead of the rotation' );
+my $unknown_priority = subs::sync_plan_step(
+	{ appointments => 0, notes => 0 },
+	1,
+	{ appointments => { seen_at => 200 }, notes => { seen_at => 100 } },
+	'not_a_table',
+);
+is_deeply( [ keys %{$unknown_priority} ], ['notes'],
+	'an unknown hint falls back to the ordinary rotation' );
+my $absent_priority = subs::sync_plan_step(
+	{ appointments => 0, notes => 0 },
+	1,
+	{ appointments => { seen_at => 200 }, notes => { seen_at => 100 } },
+	'warehouse',
+);
+is_deeply( [ keys %{$absent_priority} ], ['notes'],
+	'a hint for a table outside the plan adds no work' );
+
 # A pull may claim `full` only when we hold every row the peer's band map
 # names. A peer that is merely behind does not make the pull incomplete (that
 # would re-read its bands forever), while a row it holds and we missed does.
@@ -281,7 +309,7 @@ like( $part35, qr/name => 'now me push', fork => 1/, 'the Now Me push rides a ch
 my $part36 = read_file("$root/lib/JawnOS/Manager/Part36.pm");
 like( $part36, qr/\$plan_pull && !\$gimme && \(&subs::device_setter\(\) eq 'mobile' \|\| \$mobile_peer\)/,
 	'a mobile pull caps the plan, and so does a pull from a mobile peer' );
-like( $part36, qr/sync_plan_step\(\$plan, 1, \$seen\)/, 'the mobile cap is one table per pass, rotated by seen_at' );
+like( $part36, qr/sync_plan_step\(\$plan, 1, \$seen, \$priority_table\)/, 'the mobile cap is one table per pass, rotated by seen_at' );
 # The planner and the puller must name one carry list: a table the planner
 # refuses to let trigger is a table the pull must still carry, or it stops
 # travelling altogether when it becomes carry-only.

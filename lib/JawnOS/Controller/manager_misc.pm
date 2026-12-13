@@ -111,8 +111,9 @@ sub action_832 {
 	&Websocket::send('server', { console => &Websocket::console_command('appointmentDetailGrabber', $app, $data->{'uuid'} || $uuid)});
 	# The capture is filed and sealed by the time take_picture returns. Tell the
 	# peers now, while this machine is up, instead of waiting for the next sync
-	# beat; a denial wrote nothing and stays quiet.
-	eval { &subs::remote_available_announce_action($c, { newest => &subs::rightNow() }) }
+	# beat; a denial wrote nothing and stays quiet. Naming appointments gives the
+	# photo the one capped slot a phone peer has.
+	eval { &subs::remote_available_announce_action($c, { newest => &subs::rightNow(), table => 'appointments' }) }
 		unless (($file // '') eq 'denial');
 	$c->render(json => { files => $file, ocr => $ocr, uuid => $data->{'uuid'} || $uuid });
 }

@@ -337,9 +337,10 @@ sub action_14764 {
 	&subs::file_encrypter({ app => &subs::unformat_name($app) });
 	# The media row is final now: the encrypter has renamed and re-pointed the
 	# files. Tell peers while this machine is still awake, rather than leaving a
-	# photo to the next two-minute sync beat. The uploader's own websocket push
-	# already refreshed its detail; this is the cross-machine half.
-	eval { &subs::remote_available_announce_action($c, { newest => &subs::rightNow() }); };
+	# photo to the next two-minute sync beat. Naming appointments gives it the
+	# one capped slot a phone peer has. The uploader's own websocket push already
+	# refreshed its detail; this is the cross-machine half.
+	eval { &subs::remote_available_announce_action($c, { newest => &subs::rightNow(), table => 'appointments' }); };
 	# The encrypter renames every file it seals, so the addresses handed back here
 	# are built from the row it wrote, not from the names given to it above: a
 	# caller (the magazine editor) drops the bytes and needs the URL that works

@@ -966,6 +966,13 @@ sub action_45121 {
 	my $wm = &subs::db_query('select server_time from backups where reason = ? and signatorial = ? and recipient = ? order by server_time desc limit 1',
 		'remote_upgraded', $sig, &subs::signatorial_designer())->hashes->[0] || {};
 	my $newest = ($c->param('newest') // $body->{'newest'} // 0) + 0;
+	# A write can name the table it moved. The puller caps a phone peer to one
+	# table per pass, so remember the hint; sync_plan_step honours it only when
+	# that table is genuinely in the plan.
+	my $table = $c->param('table') || $body->{'table'} || '';
+	$table = '' unless $table =~ /^[a-z_]+$/;
+	&subs::cache_set({ app => '__president', context => 'sync_priority', subcontext => $sig, warranty => '-5m' }, $table)
+		if length $table;
 	# Deliver what this machine held for that peer while it was away. A fork so
 	# the peer's wake answer is never held behind a slow peer route.
 	&subs::subprocessor(sub {
@@ -994,6 +1001,7 @@ sub action_45121 {
 						signatorial => $self,
 						peer => $sig,
 						newest => $newest,
+						table => $table,
 						relay_id => $relay_id,
 						source_signatorial => $self,
 						relay_from => $self,

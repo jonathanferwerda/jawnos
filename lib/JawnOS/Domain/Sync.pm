@@ -214,7 +214,13 @@ sub sync_plan_step {
 	# stock to move as soon as it does, so when it is in the plan it takes the
 	# slot ahead of the rotation. It leaves the plan as soon as it is reconciled,
 	# so the appointment stream resumes on the next pass.
-	my ($plan, $max, $seen) = @_;
+	#
+	# `priority` is the table a peer's announcement named (a photo write names
+	# `appointments`). It takes the slot ahead of the rotation only when it is
+	# genuinely in the plan, so a hint cannot add work the digests did not ask
+	# for. This is what keeps a photo off the second or third pass on a phone
+	# peer, where the pass is deliberately capped to one table.
+	my ($plan, $max, $seen, $priority) = @_;
 	return {} unless ref $plan eq 'HASH';
 	return $plan unless defined $max && $max > 0;
 	my $stamp = sub {
@@ -223,6 +229,8 @@ sub sync_plan_step {
 		return (ref $seen eq 'HASH' && ref $seen->{$k} eq 'HASH') ? ($seen->{$k}->{'seen_at'} || 0) : 0;
 	};
 	my %rank = ( warehouse => 0 );
+	$rank{$priority} = -1
+		if defined $priority && $priority =~ /^[a-z_]+$/ && exists $plan->{$priority};
 	my @tables = sort {
 		($rank{$a} // 1) <=> ($rank{$b} // 1)
 			|| $stamp->($a) <=> $stamp->($b)

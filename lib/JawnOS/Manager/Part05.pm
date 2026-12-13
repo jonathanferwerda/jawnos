@@ -596,8 +596,9 @@ sub appointment_writer($c,$app) {
 	# before, which left a new row waiting for its next turn. The pushes above
 	# already stay for a quiet child, so its row is announced too. A measure is a
 	# reading and writes far too often; a media write is announced by its own
-	# route after the file is sealed and the row is final.
-	eval { &subs::remote_available_announce_action($c, { newest => $app->{'server_time'} }) }
+	# route after the file is sealed and the row is final. The table hint gives
+	# the appointment the one capped slot a phone peer has.
+	eval { &subs::remote_available_announce_action($c, { newest => $app->{'server_time'}, table => 'appointments' }) }
 		unless $mirror
 			|| (($app->{'type'} || '') eq 'measure')
 			|| (($app->{'file'} // '') ne '');

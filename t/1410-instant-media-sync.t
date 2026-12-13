@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Embedded.pm lib/JawnOS/Controller/manager_misc5.pm lib/JawnOS/Controller/manager_misc.pm lib/JawnOS/Manager/Part05.pm public/js/manager/manager/06_appointment_distance.js public/js/manager/camera.js
+# tests-for: lib/JawnOS/Domain/Embedded.pm lib/JawnOS/Controller/manager_misc5.pm lib/JawnOS/Controller/manager_misc.pm lib/JawnOS/Manager/Part05.pm lib/JawnOS/Controller/manager_misc13.pm lib/JawnOS/Domain/Sync.pm lib/JawnOS/Manager/Part36.pm public/js/manager/manager/06_appointment_distance.js public/js/manager/camera.js
 # covers:    A photo write must reach the other machines while the writing one
 #            is still awake, not on the next two-minute sync beat. The upload
 #            route now announces the finished row, the action forwards the row's
@@ -124,31 +124,41 @@ is($AnnounceSubs::digest_calls, 1, 'no stamp still reads the digest');
 
 $AnnounceSubs::peers = [ { signatorial => 'c' x 32, connection => 'active', server_time => 999 } ];
 $AnnounceSubs::ua = AnnouncePeer->new;
-is(AnnounceSubs::remote_available_announce({ newest => 4242 }), 1, 'a peer that needs the rows says pull');
+is(AnnounceSubs::remote_available_announce({ newest => 4242, table => 'appointments' }), 1, 'a peer that needs the rows says pull');
 is($AnnounceSubs::ua->{'posted'}->[0]->{'json'}->{'newest'}, 4242, 'the peer hears the row stamp');
+is($AnnounceSubs::ua->{'posted'}->[0]->{'json'}->{'table'}, 'appointments', 'the peer hears which table moved');
 ok($AnnounceSubs::held, 'a peer pull holds the writing machine up');
 
 # --- the media routes and the writer announce at the right moment ----------
 my $upload = read_file("$root/lib/JawnOS/Controller/manager_misc5.pm");
 like($upload,
-	qr/file_encrypter\(\{ app => .*?remote_available_announce_action\(\$c, \{ newest => &subs::rightNow\(\) \}\).*?my \$written_row/s,
+	qr/file_encrypter\(\{ app => .*?remote_available_announce_action\(\$c, \{ newest => &subs::rightNow\(\), table => 'appointments' \}\).*?my \$written_row/s,
 	'the upload announces after the files are sealed and the row is final');
 like($upload, qr/if \(\(\$c->param\('cv'\) \|\| ''\) eq 'yes'\)/,
 	'the full window render is opt-in');
 
 my $capture = read_file("$root/lib/JawnOS/Controller/manager_misc.pm");
-like($capture, qr/remote_available_announce_action\(\$c, \{ newest => &subs::rightNow\(\) \}\)/,
+like($capture, qr/remote_available_announce_action\(\$c, \{ newest => &subs::rightNow\(\), table => 'appointments' \}\)/,
 	'a camera capture announces its finished row');
 like($capture, qr/unless \(\(\$file \/\/ ''\) eq 'denial'\)/,
 	'a refused capture announces nothing');
 
 my $writer = read_file("$root/lib/JawnOS/Manager/Part05.pm");
-like($writer, qr/remote_available_announce_action\(\$c, \{ newest => \$app->\{'server_time'\} \}\)/,
+like($writer, qr/remote_available_announce_action\(\$c, \{ newest => \$app->\{'server_time'\}, table => 'appointments' \}\)/,
 	'an ordinary appointment write announces its own stamp');
 like($writer, qr/unless \$mirror.*?'measure'.*?\$app->\{'file'\}/s,
 	'a mirror, a measure and a media row keep the announce for their own path');
-like($writer, qr/remote_available_announce_action\(\$c, \{ newest => \$app->\{'server_time'\} \}\)\s*\}\s*\n\s*unless \$mirror/,
+like($writer, qr/remote_available_announce_action\(\$c, \{ newest => \$app->\{'server_time'\}, table => 'appointments' \}\)\s*\}\s*\n\s*unless \$mirror/,
 	'a quiet child announces its row too; only its window render is skipped');
+
+my $available = read_file("$root/lib/JawnOS/Controller/manager_misc13.pm");
+like($available, qr/context => 'sync_priority'/, 'the receiving machine remembers which table moved');
+like($available, qr/table => \$table,/, 'and hands the hint on over the relay');
+my $sync = read_file("$root/lib/JawnOS/Domain/Sync.pm");
+like($sync, qr/\$rank\{\$priority\} = -1/, 'the capped pull gives the hinted table the slot');
+my $part36 = read_file("$root/lib/JawnOS/Manager/Part36.pm");
+like($part36, qr/context => 'sync_priority'/, 'the pull reads the table hint for its peer');
+like($part36, qr/sync_plan_step\(\$plan, 1, \$seen, \$priority_table\)/, 'and passes it to the plan step');
 
 # --- the uploader shows the picture before the answer ----------------------
 my $js = read_file("$root/public/js/manager/manager/06_appointment_distance.js");

@@ -612,16 +612,21 @@ sub levels_peer_announced {
 #
 # `newest` may name the stamp of the row that was just written. It skips the
 # digest scan, whose 30-second cache can predate that write and hide it from the
-# peer's `newest > watermark` test exactly when the person is watching.
+# peer's `newest > watermark` test exactly when the person is watching. `table`
+# names the table that moved; a phone peer is capped to one table per pull, so
+# the receiving machine can give that table the slot instead of rotating to
+# another one first.
 sub remote_available_announce {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
 	my $me = &signatorial_designer();
 	my $newest = ($opts->{'newest'} || 0) + 0;
+	my $table = $opts->{'table'} || '';
+	$table = '' unless $table =~ /^[a-z_]+$/;
 	unless ($newest) {
 		my $digest = &sync_digest_map();
-		foreach my $table ( values %{$digest} ) {
-			my $max = ($table->{'max'} || 0) + 0;
+		foreach my $digest_table ( values %{$digest} ) {
+			my $max = ($digest_table->{'max'} || 0) + 0;
 			$newest = $max if $max > $newest;
 		}
 	}
@@ -650,7 +655,7 @@ sub remote_available_announce {
 		my $res = eval {
 			$ua->connect_timeout(2)->inactivity_timeout(3)
 				->post($p->{'manager'} . '/manager/available?signatorial=' . $me
-					=> json => { signatorial => $me, peer => $me, newest => $newest, relay_id => $announce_id })->result;
+					=> json => { signatorial => $me, peer => $me, newest => $newest, table => $table, relay_id => $announce_id })->result;
 		};
 		# Any answer proves the peer is reachable, even a bad status; only a
 		# transport miss is the peer being away.
