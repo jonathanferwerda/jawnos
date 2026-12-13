@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5811 - appointment details: delete the whole file row, and redraw after upload
 - v0.1.5810 - pen: Round-robin is the default Flow
 - v0.1.5809 - media plays: the appointment follows the engine, not the parked element
 - v0.1.5808 - Guide: IDE answers, the save shape's honest decline and their fast paths

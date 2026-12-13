@@ -311,7 +311,7 @@ sub action_14764 {
 			uuid => $uuid,
 			app => $app
 		});
-		&Websocket::send($app, { console => &Websocket::console_command('appointmentDetailGrabber', $app, $uuid)});
+		&Websocket::send('tab', { console => &Websocket::console_command('appointmentDetailGrabber', $app, $uuid)});
 	}
 	else {
 		my $write = {

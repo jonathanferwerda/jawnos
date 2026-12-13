@@ -635,6 +635,12 @@ $(document).on('submit', "#main_upload", function(e) {
 				if (source != 'app_upload' && response && response.cv && typeof centreViewWriter === 'function') {
 					centreViewWriter(response.cv);
 				}
+				// The websocket push can land before the row is sealed, or on a
+				// channel this page did not hear. The answer names the row, so redraw
+				// the open details from it and the new picture appears here.
+				if (source == 'app_upload' && response && response.uuid && typeof appointmentDetailGrabber === 'function') {
+					appointmentDetailGrabber(response.app, response.uuid);
+				}
 				continent_record({'uuid':response['uuid'],'purpose':'app','app':response['app'],'timestamp':response['timestamp'],'navigation':navigation});
       },
       error: function () {

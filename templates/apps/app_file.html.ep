@@ -8,6 +8,10 @@
 	<% unless ( -e $f->{'file'} || $f->{'remote_uuid'} || $l->{'type'} eq 'snapshot' ) {
 		next;
 	} %>
+	<%# One wrapper per file, carrying both ids, so the Delete handler can remove
+	    the whole row - toolbox, download, palette, function selector, name and
+	    picture - not only the inner elements that happen to repeat the pair. %>
+	<div class="app_file_block" app_uuid="<%= $l->{'uuid'} %>" file_uuid="<%= $f->{'uuid'} %>" style="display:contents;">
 	<span class="app_file_toolbox" style="display:none;" uuid="<%= $f->{'uuid'} %>">
 		<img style="float:left;" src="<%= &subs::icon_for('/icons/trash.png') %>" hint="Delete" class="little_thumb delete delete_file hover" timestamp="<%= $l->{'timestamp'} %>" app="<%= $l->{'app'} %>" app_uuid="<%= $l->{'uuid'} %>" file_uuid="<%= $f->{'uuid'} %>">
 		<img src="<%= &subs::icon_for('/images/icons/download.png') %>" hint="Download" class="little_thumb download hover" timestamp="<%= $l->{'timestamp'} %>" uuid="<%= $l->{'uuid'} %>" server_time="<%= $l->{'server_time'} %>" app="<%= $l->{'app'} %>" file="<%= $f->{'file'} %>"<% if ($f->{'remote_uuid'}) { %> remote_uuid="<%= $f->{'remote_uuid'} %>"<% } %>>
@@ -87,6 +91,7 @@
 		<img src="<%= &subs::icon_for('/icons/view.png') %>" hint="View" class="little_thumb share" type="view" file="<%= $f->{'file'} %>">
 		<img src="<%= &subs::icon_for('/icons/share.png') %>" hint="Share" class="little_thumb share" type="send" file="<%= $f->{'file'} %>">
 	<% } %>
+	</div>
 
 <% } %>
 <br>

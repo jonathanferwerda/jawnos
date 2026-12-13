@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Embedded.pm lib/JawnOS/Controller/manager_misc5.pm lib/JawnOS/Controller/manager_misc.pm lib/JawnOS/Manager/Part05.pm lib/JawnOS/Controller/manager_misc13.pm lib/JawnOS/Domain/Sync.pm lib/JawnOS/Manager/Part36.pm public/js/manager/manager/06_appointment_distance.js public/js/manager/camera.js
+# tests-for: lib/JawnOS/Domain/Embedded.pm lib/JawnOS/Controller/manager_misc5.pm lib/JawnOS/Controller/manager_misc.pm lib/JawnOS/Manager/Part05.pm lib/JawnOS/Controller/manager_misc13.pm lib/JawnOS/Domain/Sync.pm lib/JawnOS/Manager/Part36.pm public/js/manager/manager/06_appointment_distance.js public/js/manager/camera.js templates/apps/app_file.html.ep
 # covers:    A photo write must reach the other machines while the writing one
 #            is still awake, not on the next two-minute sync beat. The upload
 #            route now announces the finished row, the action forwards the row's
@@ -165,6 +165,15 @@ my $js = read_file("$root/public/js/manager/manager/06_appointment_distance.js")
 like($js, qr/function jawnUploadPreviewAdd/, 'the uploader has an instant preview');
 like($js, qr/formData\.append\('cv', 'yes'\)/, 'an appointment upload asks for the window redraw');
 like($js, qr/centreViewWriter\(response\.cv\)/, 'the uploader uses the redraw it asked for');
+like($js, qr/appointmentDetailGrabber\(response\.app, response\.uuid\)/,
+	'an appointment upload redraws the row it just changed');
+like($upload, qr/&Websocket::send\('tab', \{ console => &Websocket::console_command\('appointmentDetailGrabber'/,
+	'the upload push goes on the tab channel the page listens to');
+my $app_file = read_file("$root/templates/apps/app_file.html.ep");
+like($app_file, qr/class="app_file_block".*?app_uuid=.*?file_uuid=/s,
+	'every file carries one wrapper with both ids');
+like($app_file, qr/<\/div>\s*\n\s*<% \} %>/,
+	'and the wrapper closes inside the per-file loop');
 
 my $camera = read_file("$root/public/js/manager/camera.js");
 like($camera, qr/jawnUploadPreviewAdd/, 'a webcam capture keeps its frame on screen while it uploads');
