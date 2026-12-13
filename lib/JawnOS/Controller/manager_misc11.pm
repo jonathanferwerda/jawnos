@@ -462,7 +462,11 @@ sub action_37211 {
 	# A Guide thread also lives in the synced guide_turn archive. When this
 	# machine's own copy is empty (a fresh device, or a thread picked up on
 	# another machine), replay the conversation from the archive instead of
-	# showing nothing. A named conversation resolves to its own name.
+	# showing nothing. A named conversation resolves to its own name; an ambient
+	# thread resolves to its per-character key, and the archive read carries the
+	# one fallback to the old thejawn_bubble turns (guide_legacy_conversation_key)
+	# when that key has none of its own, so a bubble re-opened after the upgrade
+	# still shows its history.
 	if ($kind eq 'guide' && (!ref $turns || !@{ $turns })) {
 		my $person = eval { $c->session('person_uuid') };
 		my $key = &subs::guide_conversation_key({

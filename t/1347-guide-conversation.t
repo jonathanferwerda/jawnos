@@ -6,7 +6,9 @@
 #           so a phone and a laptop share it and the bubble no longer re-sends
 #           its history: the browser sends only the turn in progress, the
 #           controller folds the archive into the working memory, and the archive
-#           stands in for a thread a fresh device has never saved.
+#           stands in for a thread a fresh device has never saved. After the
+#           upgrade the new ambient key reads the old thejawn_bubble turns and
+#           copies its working memory once, while a named thread never does.
 
 use strict;
 use warnings;
@@ -23,7 +25,8 @@ use JawnOSTest;
 local $ENV{HOME} = sandbox();
 
 subs::preload($_) for qw(
-	guide_active_character guide_conversation_key guide_transcript_from_archive
+	guide_active_character guide_conversation_key guide_legacy_conversation_key
+	guide_transcript_from_archive
 	guide_memory_hydrate guide_memory_load guide_memory_save guide_memory_note
 	guide_turn_open guide_rows_announce_now update_database db_query db_insert
 	db_select setting_grabber setting_setter rightNow device_setter
@@ -146,6 +149,120 @@ subtest 'a fresh machine folds the archive into its working memory' => sub {
 subtest 'the thread route falls back to the archive' => sub {
 	my $misc = read_file(root() . '/lib/JawnOS/Controller/manager_misc11.pm');
 	like($misc, qr/guide_transcript_from_archive/, 'GET /manager/agents/thread rebuilds an unsaved thread from the archive');
+};
+
+# ------------------------------------- carrying the pre-character thread over
+# Before v0.1.5624 the ambient bubble was the literal conversation
+# 'thejawn_bubble'. Its guide_turn rows and its guide_memory_ setting are still
+# there after the upgrade, so a new ambient key must read them once instead of
+# starting blank - and a named conversation must never pick them up.
+my $LEGACY = 'thejawn_bubble';
+my $UPGRADE_KEY = 'character:jawn:person:p-upgrade';
+my $LEGACY_UUID;
+
+subtest 'an upgrade carries the old bubble turns into the new ambient thread' => sub {
+	subs::db_query('delete from guide_turn where conversation = ?', $LEGACY);
+	subs::db_query('delete from guide_turn where conversation = ?', $UPGRADE_KEY);
+	$LEGACY_UUID = subs::guide_turn_open({
+		surface => 'ask', conversation => $LEGACY, device => 'guide-conversation-test',
+		question => 'old bubble question', answer => 'old bubble answer',
+		timestamp => $NOW - 10_000,
+	});
+	ok(defined $LEGACY_UUID && length $LEGACY_UUID, 'a turn lands under the old bubble name');
+	is(scalar @{ memory_key_rows($UPGRADE_KEY) }, 0, 'the new ambient key has no archive of its own');
+
+	my $routed = subs::guide_conversation_key({ base => $LEGACY, character => 'jawn', person => 'p-upgrade' });
+	is($routed, $UPGRADE_KEY, 'the bubble name resolves to the new ambient key');
+	is(subs::guide_legacy_conversation_key($UPGRADE_KEY), $LEGACY, 'whose legacy key is the old bubble');
+	is(subs::guide_legacy_conversation_key('assistant_9'), 'assistant_9', 'a named conversation has no other legacy thread');
+
+	my $transcript = subs::guide_transcript_from_archive($UPGRADE_KEY, { limit => 10, device => 'guide-conversation-test' });
+	is(scalar @{$transcript}, 2, 'the old exchange appears in the new ambient thread');
+	is($transcript->[0]{'content'}, 'old bubble question', 'the person\'s old line');
+	is($transcript->[1]{'content'}, 'old bubble answer', 'and the Guide\'s');
+
+	# The fallback is for an empty key only: once the new thread has a turn, the
+	# old turns are history behind it, not a second copy in front of it.
+	subs::guide_turn_open({
+		surface => 'ask', conversation => $UPGRADE_KEY, device => 'guide-conversation-test',
+		question => 'new bubble question', answer => 'new bubble answer',
+		timestamp => $NOW - 5_000,
+	});
+	my $own = subs::guide_transcript_from_archive($UPGRADE_KEY, { device => 'guide-conversation-test' });
+	is(scalar @{$own}, 2, 'a thread that has begun shows only its own turns');
+	is($own->[0]{'content'}, 'new bubble question', 'not the old thread');
+	subs::db_query('delete from guide_turn where conversation = ?', $UPGRADE_KEY);
+};
+
+subtest 'a named conversation does not fall back' => sub {
+	is(
+		subs::guide_conversation_key({ base => 'assistant_upgrade_probe', person => 'p-upgrade' }),
+		'assistant_upgrade_probe',
+		'a named thread keeps its name',
+	);
+	my $t = subs::guide_transcript_from_archive('assistant_upgrade_probe', { device => 'guide-conversation-test' });
+	is(scalar @{$t}, 0, 'the old ambient turns are not merged into a named thread');
+	is(subs::guide_memory_hydrate('assistant_upgrade_probe', { device => 'guide-conversation-test' }), 0, 'and hydration reads nothing for it');
+
+	# The named thread has none of its own, but the legacy archive is still
+	# there: reading it would have shown the old bubble turns, so this proves
+	# the name, not the absence of rows, is what suppressed the fallback.
+	ok(scalar @{ memory_key_rows($LEGACY) }, 'the legacy archive still has turns while the named thread stays empty');
+};
+
+subtest 'hydration folds the old turns into the new ambient memory' => sub {
+	subs::db_query('delete from settings where app = ? and setting = ?', '__president', 'guide_memory_' . $UPGRADE_KEY);
+	subs::db_query('delete from settings where app = ? and setting = ?', '__president', 'guide_memory_' . $LEGACY);
+	ok(subs::guide_memory_hydrate($UPGRADE_KEY, { device => 'guide-conversation-test' }), 'the old archive hydrates the new key');
+	my $memory = subs::guide_memory_load($UPGRADE_KEY);
+	is($memory->{'archive'}{'last_uuid'}, $LEGACY_UUID, 'the memory knows the old thread\'s newest turn');
+	my %recent = map { $_ => 1 } @{ $memory->{'recent'} || [] };
+	ok($recent{'old bubble question'}, 'and its question is in the recent window');
+	is(subs::guide_memory_hydrate($UPGRADE_KEY, { device => 'guide-conversation-test' }), 0, 'a second hydrate has nothing new');
+};
+
+subtest 'the working memory is copied once and the old row is left alone' => sub {
+	my $old = subs::memory_new('guide', $LEGACY, $NOW - 60_000);
+	$old = subs::memory_focus_update($old, {
+		uuid => $LEGACY_UUID, timestamp => $NOW - 10_000, question => 'old bubble question',
+	});
+	$old->{'summary'} = 'legacy summary marker';
+	ok(subs::guide_memory_save($LEGACY, $old), 'the old bubble working memory is stored');
+	subs::db_query('delete from settings where app = ? and setting = ?', '__president', 'guide_memory_' . $UPGRADE_KEY);
+	my $legacy_before = subs::setting_grabber({ app => '__president', setting => 'guide_memory_' . $LEGACY });
+
+	my $memory = subs::guide_memory_load($UPGRADE_KEY);
+	is($memory->{'conversation'}, $UPGRADE_KEY, 'the copy belongs to the new ambient key');
+	is($memory->{'summary'}, 'legacy summary marker', 'and keeps what the old thread had remembered');
+	is($memory->{'archive'}{'last_uuid'}, $LEGACY_UUID, 'including the turn it had reached');
+
+	ok(defined subs::setting_grabber({ app => '__president', setting => 'guide_memory_' . $UPGRADE_KEY }), 'a row is stored under the new key');
+	is(subs::setting_grabber({ app => '__president', setting => 'guide_memory_' . $LEGACY }), $legacy_before,
+		'and the old row is left exactly as it was');
+
+	# A later load must read the copy, never copy again: change the old row and
+	# the new one must not follow it.
+	my $changed = subs::guide_memory_load($LEGACY);
+	$changed->{'summary'} = 'changed after the copy';
+	ok(subs::guide_memory_save($LEGACY, $changed), 'the old row moves on independently');
+	my $again = subs::guide_memory_load($UPGRADE_KEY);
+	is($again->{'summary'}, 'legacy summary marker', 'a later load keeps the copy instead of copying again');
+	is($changed->{'conversation'}, $LEGACY, 'and the old row still belongs to the old conversation');
+};
+
+subtest 'a fresh ambient key with no old turns stays empty' => sub {
+	subs::db_query('delete from guide_turn where conversation = ?', $LEGACY);
+	subs::db_query('delete from settings where app = ? and setting = ?', '__president', 'guide_memory_' . $LEGACY);
+	my $fresh = 'character:jawn:person:p-brand-new';
+	subs::db_query('delete from settings where app = ? and setting = ?', '__president', 'guide_memory_' . $fresh);
+	is(scalar @{ subs::guide_transcript_from_archive($fresh, { device => 'guide-conversation-test' }) }, 0, 'nothing is replayed');
+	is(subs::guide_memory_hydrate($fresh, { device => 'guide-conversation-test' }), 0, 'nothing is hydrated');
+	ok(!defined subs::setting_grabber({ app => '__president', setting => 'guide_memory_' . $fresh }),
+		'no working memory row is invented');
+	my $memory = subs::guide_memory_load($fresh);
+	is($memory->{'conversation'}, $fresh, 'a plain fresh memory names its own key');
+	is_deeply($memory->{'recent'}, [], 'and carries nothing from the old thread');
+	ok(!length($memory->{'archive'}{'last_uuid'} // ''), 'with no archive turn behind it');
 };
 
 # --------------------------------------------------- the wiring this depends on

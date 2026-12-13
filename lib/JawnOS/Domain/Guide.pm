@@ -2075,6 +2075,23 @@ sub guide_conversation_key {
 	return substr('character:' . $character . ':' . $who, 0, $GUIDE_MEMORY_MAX_KEY);
 }
 
+# Before the per-character key the ambient bubble was one literal conversation,
+# thejawn_bubble: its archive rows and its working memory live under that name.
+# An ambient key minted by the upgrade therefore has an older thread behind it,
+# and the readers below carry that thread across rather than starting blank. A
+# named conversation has no legacy thread, so it is its own legacy key and they
+# never look anywhere else. The fallback is the same for every character and
+# every device, because the old thread was one conversation.
+my $GUIDE_LEGACY_AMBIENT = 'thejawn_bubble';
+
+sub guide_legacy_conversation_key {
+	my ($conversation) = @_;
+	my $key = defined $conversation ? "$conversation" : '';
+	$key =~ s/^\s+|\s+$//g;
+	return $GUIDE_LEGACY_AMBIENT if $key =~ /^character:/;
+	return $key;
+}
+
 sub _guide_memory_conversation {
 	my ($conversation) = @_;
 	$conversation = defined $conversation ? "$conversation" : '';
@@ -2090,6 +2107,28 @@ sub guide_memory_load {
 		&subs::setting_grabber({ app => '__president', setting => $GUIDE_MEMORY_PREFIX . $key })
 	};
 	my $memory = (defined $raw && length $raw) ? eval { decode_json $raw } : undef;
+	# A key minted by the per-character upgrade has no working memory of its
+	# own at first; the ambient bubble before it kept one under the old literal
+	# name. Copy that row under the new key once, so the focus the person left
+	# behind survives the upgrade, and leave the old row where an older build
+	# still looks for it. A named conversation's legacy key is itself, so this
+	# never copies another thread's memory into it, and once the new row exists
+	# every later load reads it instead of copying again.
+	if (ref $memory ne 'HASH') {
+		my $legacy = guide_legacy_conversation_key($key);
+		if ($legacy ne $key) {
+			my $old_raw = eval {
+				&subs::setting_grabber({ app => '__president', setting => $GUIDE_MEMORY_PREFIX . $legacy })
+			};
+			my $old = (defined $old_raw && length $old_raw) ? eval { decode_json $old_raw } : undef;
+			if (ref $old eq 'HASH') {
+				$old = &subs::memory_normalize($old);
+				$old->{'conversation'} = $key;
+				&guide_memory_save($key, $old);
+				$memory = $old;
+			}
+		}
+	}
 	$memory = &subs::memory_new('guide', $key, &subs::rightNow())
 		unless ref $memory eq 'HASH';
 	$memory = &subs::memory_normalize($memory);
@@ -2211,7 +2250,21 @@ sub guide_memory_hydrate {
 	my ($conversation, $opts) = @_;
 	$opts ||= {};
 	my $key = _guide_memory_conversation($conversation);
+	# Carry the pre-character working memory first, so folding the archive below
+	# continues the focus the old bubble thread had instead of building a fresh
+	# one from a bounded window. It is a no-op once the new key has its own row.
+	guide_memory_load($key);
 	my $rows = _guide_memory_archive_rows($key, { %{$opts}, rows_limit => 40 });
+	unless (ref $rows eq 'ARRAY' && @{$rows}) {
+		# An ambient key minted by the upgrade has no archive of its own yet;
+		# the turns before it are the old bubble's. Read those with the same
+		# bound, and only when the new key is empty, so a thread that has begun
+		# never gains another's turns. A named conversation's legacy key is
+		# itself, so it reads nothing extra and never merges the old thread.
+		my $legacy = guide_legacy_conversation_key($key);
+		$rows = _guide_memory_archive_rows($legacy, { %{$opts}, rows_limit => 40 })
+			if $legacy ne $key;
+	}
 	return 0 unless ref $rows eq 'ARRAY' && @{$rows};
 	my $lock = $_guide_memory_lock->($key);
 	my $saved = eval {
@@ -2417,6 +2470,16 @@ sub guide_transcript_from_archive {
 	my %archive = %{$opts};
 	$archive{'rows_limit'} = delete $archive{'limit'} if exists $archive{'limit'};
 	my $rows = _guide_memory_archive_rows($conversation, \%archive);
+	unless (ref $rows eq 'ARRAY' && @{$rows}) {
+		# After the per-character upgrade an ambient key starts with no turns
+		# of its own; the thread behind it is the old bubble's. Read that one
+		# with the same budget, and only when the new key is empty, so a thread
+		# that has begun never gains another's turns. A named conversation is
+		# its own legacy key, so it reads once and never merges the old thread.
+		my $legacy = guide_legacy_conversation_key($conversation);
+		$rows = _guide_memory_archive_rows($legacy, \%archive)
+			if $legacy ne (defined $conversation ? "$conversation" : '');
+	}
 	my @out;
 	foreach my $row ( @{$rows} ) {
 		next unless ref $row eq 'HASH';
