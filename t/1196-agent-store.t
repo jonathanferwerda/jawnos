@@ -260,7 +260,10 @@ sub fake_rows {
 	is($run->{'state'}, 'finished', 'the summary state is stored');
 	is($run->{'name'}, 'runny', 'the conversation is the run name');
 	is($run->{'version'}, '9.9.9', 'the version is stored');
-	is_deeply(decode_json($run->{'state_json'}), $state, 'the whole snapshot round-trips');
+	my $durable = decode_json($run->{'state_json'});
+	ok(!exists $durable->{'steps'}, 'the durable snapshot does not repeat the step list');
+	is($durable->{'steps_len'}, 2, 'it carries the step count');
+	is($durable->{'state'}, 'finished', 'and the summary fields');
 	my @steps = grep { $_->{'run_id'} eq '77' } @{ $TABLES{'agent_step'} };
 	is(scalar @steps, 2, 'one agent_step per step');
 	is($steps[0]{'seq'}, 0, 'steps are numbered from zero');
@@ -268,6 +271,10 @@ sub fake_rows {
 	ok(length($steps[0]{'reasoning'}) <= 4010, 'the reasoning is capped to the panel view');
 	is(decode_json($steps[0]{'action_json'})->{'path'}, 'a', 'the action is stored as JSON');
 	is(decode_json($steps[0]{'subagent_json'})->{'name'}, 'kid', 'the subagent is stored as JSON');
+	my $rebuilt = subs::agent_store_run_load(77);
+	is(scalar @{ $rebuilt->{'steps'} || [] }, 2, 'a load rebuilds the steps from agent_step');
+	is($rebuilt->{'steps'}[0]{'action'}{'path'}, 'a', 'and keeps each action');
+	ok(length($rebuilt->{'steps'}[0]{'observation'}) <= 1210, 'with the panel-capped observation');
 
 	my $writes = $INSERTS;
 	subs::agent_store_run_save(77, $state);
@@ -277,7 +284,9 @@ sub fake_rows {
 	subs::agent_store_run_save(77, $state);
 	@steps = grep { $_->{'run_id'} eq '77' } @{ $TABLES{'agent_step'} };
 	is(scalar @steps, 1, 'a second save replaces the step rows when the list shrank');
-	is_deeply(subs::agent_store_run_load(77), $state, 'the durable state loads back');
+	my $loaded = subs::agent_store_run_load(77);
+	is(scalar @{ $loaded->{'steps'} || [] }, 1, 'the compact load has the shrunken list');
+	is($loaded->{'steps_len'}, 1, 'and its new count');
 	is_deeply(subs::agent_store_run_load(999), {}, 'an unknown run is empty');
 	is(subs::agent_store_run_save('x', {}), 0, 'a non-numeric run id is refused');
 
@@ -293,6 +302,13 @@ sub fake_rows {
 		'a shrunken list is the one case that starts over');
 	like($save, qr/select count\(\*\) as n from agent_step where run_id = \?/,
 		'a fresh process starts from the rows already there');
+	like($save, qr/_agent_store_run_state_json\(\$state, \$steps_n\)/,
+		'a direct save compacts the state it stores');
+	like($store, qr/sub _agent_store_run_state_json\b/,
+		'the durable copy drops the step list and keeps the count');
+	my $load = sub_body($store, 'agent_store_run_load');
+	like($load, qr/db_select\('agent_step'/, 'a load rebuilds the steps from agent_step');
+	like($load, qr/steps_len/, 'using the count the snapshot kept');
 
 	# ---- a missing table falls back, it does not die ---------------------
 	{
@@ -377,10 +393,10 @@ sub fake_rows {
 	my $coding = source('lib/JawnOS/Domain/Coding.pm');
 	like(sub_body($coding, 'coding_run_state_save'),
 		qr/my \$json = encode_json\(\$state\)/,
-		'the run snapshot is encoded once');
+		'the live snapshot is encoded for the settings row');
 	like(sub_body($coding, 'coding_run_state_save'),
-		qr/agent_store_run_save\(\$id, \$state, \$json\)/,
-		'and handed to the durable write, so it is not encoded twice');
+		qr/agent_store_run_save\(\$id, \$state, encode_json\(\$durable\)\)/,
+		'and the durable write gets the compact copy, not a second full encode');
 	like(sub_body($coding, 'coding_run_state_load'), qr/agent_store_run_load\(\$id\)/,
 		'a missing snapshot falls back to the store');
 	like(sub_body($coding, 'coding_run_job'), qr/-40 \.\. -1/,

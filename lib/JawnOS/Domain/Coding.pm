@@ -520,9 +520,14 @@ sub coding_run_state_save {
 	});
 	# Dual-write. A missing or malformed table must never fail the live run, so
 	# the durable copy is best-effort and its own module swallows the reason. The
-	# encoded snapshot is handed over, so the durable row does not encode the
-	# whole run a second time on every step.
-	eval { &subs::agent_store_run_save($id, $state, $json) };
+	# durable row does not carry the step list: agent_step already holds every
+	# step, and writing the same list into state_json on each save doubled a
+	# long run's database work for a copy nothing reads while the live setting
+	# is there. The step count is kept so a load knows what to rebuild.
+	my $durable = { %{$state} };
+	my $steps = delete $durable->{'steps'};
+	$durable->{'steps_len'} = ref $steps eq 'ARRAY' ? scalar @{$steps} : 0;
+	eval { &subs::agent_store_run_save($id, $state, encode_json($durable)) };
 	return 1;
 }
 

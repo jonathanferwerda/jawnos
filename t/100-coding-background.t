@@ -384,8 +384,12 @@ like(source('public/js/manager/coding/01_fixes.js'), qr/\.coding_chat_stats.*sho
 # --- the live snapshot is dual-written to the durable store ------------------
 {
 	my $body = sub_body($domain, 'coding_run_state_save');
-	like($body, qr/agent_store_run_save\(\$id,\s*\$state,\s*\$json\)/,
-		'the live snapshot is dual-written to agent_run/agent_step, encoded once');
+	like($body, qr/my \$durable = \{ %\{\$state\} \}/,
+		'the live snapshot is copied for the durable row');
+	like($body, qr/delete \$durable->\{'steps'\}/,
+		'and the step list is left to agent_step, not repeated');
+	like($body, qr/agent_store_run_save\(\$id,\s*\$state,\s*encode_json\(\$durable\)\)/,
+		'the compact copy is what the store receives');
 	like($body, qr/eval \{ &subs::agent_store_run_save/,
 		'and a store failure cannot fail the live save');
 }
@@ -401,6 +405,7 @@ like(source('public/js/manager/coding/01_fixes.js'), qr/\.coding_chat_stats.*sho
 	is(scalar @stored, 1, 'the live snapshot is written to the run store too');
 	is($stored[0][0], 5, 'the durable row is keyed by the run id');
 	is($stored[0][1]{'state'}, 'active', 'and carries the snapshot');
+	like($stored[0][2] // '', qr/"steps_len":\s*0/, 'with a step count, not the step list');
 }
 {
 	local *subs::setting_grabber = sub { undef };

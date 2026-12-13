@@ -241,6 +241,18 @@ sub _agent_store_run_signature {
 		length($pending), $pending, length($land), $land);
 }
 
+# The durable copy of a run, without the step list. agent_step already holds
+# every step once; a state_json that repeats them costs a second copy of the
+# whole run on every save. The count is kept, so a load can rebuild the list
+# from the rows when the live setting is gone.
+sub _agent_store_run_state_json {
+	my ($state, $steps_n) = @_;
+	my %copy = %{ $state || {} };
+	delete $copy{'steps'};
+	$copy{'steps_len'} = $steps_n + 0;
+	return (eval { encode_json(\%copy) } // '{}');
+}
+
 sub agent_store_run_save {
 	my ($id, $state, $json) = @_;
 	return 0 unless defined $id && $id =~ /^[0-9]+$/ && ref $state eq 'HASH';
@@ -282,7 +294,7 @@ sub agent_store_run_save {
 		error      => ($state->{'error'} // ''),
 		version    => ($state->{'version'} // ''),
 		state_json => ((defined $json && !ref $json && length $json)
-			? $json : (eval { encode_json($state) } // '{}')),
+			? $json : &_agent_store_run_state_json($state, $steps_n)),
 	);
 	my $existing = eval { &subs::db_select('agent_run', undef, { id => "$id" })->hashes->[0] };
 	my $ok = eval {
@@ -339,7 +351,9 @@ sub agent_store_run_save {
 	return 1;
 }
 
-# The durable snapshot a load falls back to when the settings row is gone.
+# The durable snapshot a load falls back to when the settings row is gone. The
+# steps live once, in agent_step; the snapshot carries their count, so rebuild
+# the list here rather than storing a second copy of every action.
 sub agent_store_run_load {
 	my ($id) = @_;
 	return {} unless defined $id && $id =~ /^[0-9]+$/;
@@ -347,7 +361,30 @@ sub agent_store_run_load {
 	my $row = eval { &subs::db_select('agent_run', ['state_json'], { id => "$id" })->hashes->[0] };
 	return {} unless ref $row eq 'HASH' && defined $row->{'state_json'} && length $row->{'state_json'};
 	my $state = eval { decode_json($row->{'state_json'}) };
-	return ref $state eq 'HASH' ? $state : {};
+	return {} unless ref $state eq 'HASH';
+	my $have = ref $state->{'steps'} eq 'ARRAY' ? scalar @{$state->{'steps'}} : 0;
+	my $want = (defined $state->{'steps_len'} && $state->{'steps_len'} =~ /^\d+$/)
+		? $state->{'steps_len'} + 0 : $have;
+	if (!$have && $want > 0) {
+		my $rows = eval { &subs::db_select('agent_step', undef, { run_id => "$id" })->hashes } || [];
+		my @rows = sort { ($a->{'seq'} // 0) <=> ($b->{'seq'} // 0) } @{$rows};
+		my @steps;
+		foreach my $step ( @rows ) {
+			my $action = eval { decode_json($step->{'action_json'} || '{}') } || {};
+			my $subagent = length($step->{'subagent_json'} // '')
+				? eval { decode_json($step->{'subagent_json'}) } : undef;
+			my %one = (
+				action      => (ref $action eq 'HASH' ? $action : {}),
+				observation => ($step->{'observation'} // ''),
+				reasoning   => ($step->{'reasoning'} // ''),
+				at          => ($step->{'created_at'} // ''),
+			);
+			$one{'subagent'} = $subagent if ref $subagent eq 'HASH';
+			push @steps, \%one;
+		}
+		$state->{'steps'} = \@steps;
+	}
+	return $state;
 }
 
 # Copy the old settings into the tables once. Every row is guarded on its own: a
