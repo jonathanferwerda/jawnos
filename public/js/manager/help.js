@@ -409,6 +409,12 @@ function helpActionLabel(a) {
 	if (a.action === 'budget_query') { return 'Checking ' + (a.app || 'that app') + ' against its budget…'; }
 	if (a.action === 'accounting_query') { return 'Reading the accounts…'; }
 	if (a.action === 'market_query') { return 'Checking the shopping list…'; }
+	if (a.action === 'email_query') { return 'Reading your mail…'; }
+	if (a.action === 'gallery_query') { return 'Looking through your photos…'; }
+	if (a.action === 'news_query') { return 'Checking the news…'; }
+	if (a.action === 'email_query') { return 'Reading your mail…'; }
+	if (a.action === 'gallery_query') { return 'Looking through your photos…'; }
+	if (a.action === 'news_query') { return 'Checking the news…'; }
 	if (a.action === 'agenda') { return (String(a.which || '').toLowerCase() === 'next') ? 'Checking your next appointment…' : 'Reading your calendar…'; }
 	if (a.action === 'froggoli_quick') { return 'Finding the next thing…'; }
 	if (a.action === 'shrobbes_stores') { return 'Checking the stores…'; }
@@ -926,6 +932,48 @@ function helpDoAction(a, cb, turn, panel) {
 			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read the shopping list.', '', { ok: false }); return; }
 			cb(r.speech || '', r.speech || '', { ok: true });
 		}).fail(function () { cb('I could not read the shopping list.', '', { ok: false }); });
+		return;
+	}
+	if (a.action === 'email_query') {
+		$.get('/manager/help/email_query', { mode: a.mode || '', folder: a.folder || '', q: a.q || '', search: a.search || '', from: a.from || '', uuid: a.uuid || '', thread: a.thread || '', period: a.period || '', count: a.count || '', timestamp: a.timestamp || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your mail.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read your mail.', '', { ok: false }); });
+		return;
+	}
+	if (a.action === 'gallery_query') {
+		$.get('/manager/help/gallery_query', { mode: a.mode || '', kind: a.kind || '', album: a.album || '', search: a.search || '', period: a.period || '', count: a.count || '', timestamp: a.timestamp || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read the gallery.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read the gallery.', '', { ok: false }); });
+		return;
+	}
+	if (a.action === 'news_query') {
+		$.get('/manager/help/news_query', { mode: a.mode || '', category: a.category || '', q: a.q || '', search: a.search || '', uuid: a.uuid || '', period: a.period || '', count: a.count || '', timestamp: a.timestamp || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read the news.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read the news.', '', { ok: false }); });
+		return;
+	}
+	if (a.action === 'email_query') {
+		$.get('/manager/help/email_query', { mode: a.mode || '', folder: a.folder || '', q: a.q || '', search: a.search || '', from: a.from || '', uuid: a.uuid || '', thread: a.thread || '', period: a.period || '', count: a.count || '', timestamp: a.timestamp || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your mail.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read your mail.', '', { ok: false }); });
+		return;
+	}
+	if (a.action === 'gallery_query') {
+		$.get('/manager/help/gallery_query', { mode: a.mode || '', kind: a.kind || '', album: a.album || '', search: a.search || '', period: a.period || '', count: a.count || '', timestamp: a.timestamp || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read the gallery.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read the gallery.', '', { ok: false }); });
+		return;
+	}
+	if (a.action === 'news_query') {
+		$.get('/manager/help/news_query', { mode: a.mode || '', category: a.category || '', q: a.q || '', search: a.search || '', uuid: a.uuid || '', period: a.period || '', count: a.count || '', timestamp: a.timestamp || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read the news.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read the news.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'agenda') {

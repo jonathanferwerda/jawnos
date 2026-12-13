@@ -4822,6 +4822,87 @@ sub market_intent_plan {
 	return undef;
 }
 
+# Turn a clear mark-mail-read command into its staged email action:
+#   "mark all my mail read"
+#   "mark the inbox read"
+#   "mark everything in archive read"
+# The returned plan is the executor's to stage - this plan never writes,
+# and a read question or a send request is left to the model rather than
+# guessed at.
+sub mail_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $flat = lc "$question";
+	$flat =~ s/[\x{2018}\x{2019}]/'/g;
+	$flat =~ s/\s+/ /g;
+	$flat =~ s/^\s+|\s+$//g;
+	return undef unless length $flat;
+	# Reads and sends never become this plan.
+	return undef if $flat =~ /^(?:what|how|when|where|who|why|is|are|was|were|show|read|send|email|mail)\b.*\b(?:send|write|compose)\b/;
+	return undef if $flat =~ /^(?:what|how|when|where|who|why|is|are|was|were|show|read)\b/;
+	my $folder;
+	if ($flat =~ /^mark\s+(?:all\s+)?(?:everything|all\s+mail|all\s+email)\s+read\s*[.!]*$/) {
+		$folder = 'all';
+	}
+	elsif ($flat =~ /^mark\s+(?:all\s+)?(?:my\s+|the\s+)?(?:mail|email|inbox|letters?)\s+(?:in\s+)?(?:my\s+|the\s+)?([a-z][a-z ]*?)?\s*read\s*[.!]*$/) {
+		my $named = $1;
+		$folder = 'inbox';
+		if (defined $named && $named =~ /\S/ && $named !~ /^(?:inbox|mail|email)$/) {
+			$folder = eval { &subs::unformat_name($named) } || $named;
+		}
+	}
+	elsif ($flat =~ /^mark\s+(?:everything|all)\s+in\s+(?:my\s+|the\s+)?([a-z][a-z ]*?)\s+read\s*[.!]*$/) {
+		$folder = eval { &subs::unformat_name($1) } || $1;
+	}
+	return undef unless defined $folder && length $folder;
+	return {
+		action => 'app', app => 'email', do => 'mark_all_read',
+		params => { folder => $folder }, final => 1,
+	};
+}
+
+# Turn a clear mark-mail-read command into its staged email action:
+#   "mark all my mail read"
+#   "mark the inbox read"
+#   "mark everything read"
+# The returned plan is the executor's to stage - this plan never writes,
+# and a read question or a send request is left to the model rather than
+# guessed at.
+sub mail_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $flat = lc "$question";
+	$flat =~ s/[\x{2018}\x{2019}]/'/g;
+	$flat =~ s/\s+/ /g;
+	$flat =~ s/^\s+|\s+$//g;
+	return undef unless length $flat;
+	# Reads and sends never become this plan.
+	return undef if $flat =~ /^(?:what|how|when|where|who|why|is|are|was|were|show|read)\b/;
+	return undef if $flat =~ /\b(?:send|write|compose)\b/;
+	my $folder;
+	if ($flat =~ /^mark\s+(?:everything|all\s+(?:my\s+)?(?:mail|email))\s+read\s*[.!]*$/) {
+		$folder = 'all';
+	}
+	elsif ($flat =~ /^mark\s+(?:all\s+)?(?:my\s+|the\s+)?(?:mail|email|inbox|letters?)\s+(?:in\s+(?:my\s+|the\s+)?([a-z][a-z ]*?))?\s*read\s*[.!]*$/) {
+		my $named = $1;
+		$folder = 'inbox';
+		if (defined $named && $named =~ /\S/ && $named !~ /^(?:inbox|mail|email)$/) {
+			$folder = eval { &subs::unformat_name($named) } || $named;
+		}
+	}
+	elsif ($flat =~ /^mark\s+everything\s+in\s+(?:my\s+|the\s+)?([a-z][a-z ]*?)\s+read\s*[.!]*$/) {
+		$folder = eval { &subs::unformat_name($1) } || $1;
+	}
+	elsif ($flat =~ /^mark\s+everything\s+read\s*[.!]*$/) {
+		$folder = 'all';
+	}
+	return undef unless defined $folder && length $folder;
+	return {
+		action => 'app', app => 'email', do => 'mark_all_read',
+		params => { folder => $folder }, final => 1,
+	};
+}
+
 # ---- starting a named thing ------------------------------------------------
 # "start sausages" names an appointment app, not a capability. The right action
 # is create with type start, which stages the session the appointment log

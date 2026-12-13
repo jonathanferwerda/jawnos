@@ -566,7 +566,7 @@ my %guide_program_read_verb = map { $_ => 1 } qw(
 	say ask done find lookup weather history person place note task measure
 	agenda recall travel media money records brief capabilities translate
 	translate_languages play_music open_app close_app open_gallery show_place
-	where_when help compute inventory_query warehouse_query budget_query accounting_query market_query
+	where_when help compute inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query
 );
 
 sub _guide_program_step_writes($step) {
@@ -1413,6 +1413,9 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		budget_query => { path => '/manager/help/budget_query', keys => [qw(app mode display length scope period count movement timestamp)] },
 		accounting_query => { path => '/manager/help/accounting_query', keys => [qw(mode account vendor app project movement group period count timestamp)] },
 		market_query => { path => '/manager/help/market_query', keys => [qw(mode item search vendor list kind code category period count timestamp)] },
+		email_query => { path => '/manager/help/email_query', keys => [qw(mode folder q search from uuid thread period count timestamp)] },
+		gallery_query => { path => '/manager/help/gallery_query', keys => [qw(mode kind album search period count timestamp)] },
+		news_query => { path => '/manager/help/news_query', keys => [qw(mode category q search uuid period count timestamp)] },
 	);
 	if ($read_route{$name}) {
 		my $spec = $read_route{$name};

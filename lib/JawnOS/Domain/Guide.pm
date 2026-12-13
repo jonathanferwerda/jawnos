@@ -3485,6 +3485,9 @@ my %GUIDE_FAST_PARAMS = (
 	budget_query => { mode => 'status' },
 	accounting_query => { mode => 'statement' },
 	market_query => { mode => 'list' },
+	email_query => { mode => 'count', folder => 'inbox' },
+	gallery_query => { mode => 'list' },
+	news_query => { mode => 'latest' },
 );
 my $GUIDE_FAST_SCORE = 0.75;
 my $GUIDE_FAST_MARGIN = 0.25;
@@ -3629,6 +3632,15 @@ sub guide_turn_action_rule {
 	my $market_fast = eval { &subs::_voice_funnel_market_params($question, {}) };
 	return { action => 'market_query', params => $market_fast }
 		if $market_fast && ref $market_fast eq 'HASH';
+	my $email_fast = eval { &subs::_voice_funnel_email_params($question, {}) };
+	return { action => 'email_query', params => $email_fast }
+		if $email_fast && ref $email_fast eq 'HASH';
+	my $gallery_fast = eval { &subs::_voice_funnel_gallery_params($question, {}) };
+	return { action => 'gallery_query', params => $gallery_fast }
+		if $gallery_fast && ref $gallery_fast eq 'HASH';
+	my $news_fast = eval { &subs::_voice_funnel_news_params($question, {}) };
+	return { action => 'news_query', params => $news_fast }
+		if $news_fast && ref $news_fast eq 'HASH';
 	# No accounting branch here: bills, biggest expense and payment-due
 	# questions are money figures the money rule below deliberately leaves
 	# to the model (t/600 pins that decline), and the accounting reads
@@ -3903,6 +3915,24 @@ my $guide_fast_inventory = sub {
 	return (defined $params && ref $params eq 'HASH') ? $params : undef;
 };
 
+my $guide_fast_email = sub {
+	my ($text, $flat) = @_;
+	my $params = eval { &subs::_voice_funnel_email_params($text, {}) };
+	return (defined $params && ref $params eq 'HASH') ? $params : undef;
+};
+
+my $guide_fast_gallery = sub {
+	my ($text, $flat) = @_;
+	my $params = eval { &subs::_voice_funnel_gallery_params($text, {}) };
+	return (defined $params && ref $params eq 'HASH') ? $params : undef;
+};
+
+my $guide_fast_news = sub {
+	my ($text, $flat) = @_;
+	my $params = eval { &subs::_voice_funnel_news_params($text, {}) };
+	return (defined $params && ref $params eq 'HASH') ? $params : undef;
+};
+
 my $guide_fast_market = sub {
 	my ($text, $flat) = @_;
 	my $params = eval { &subs::_voice_funnel_market_params($text, {}) };
@@ -3968,6 +3998,9 @@ sub _guide_fast_params {
 	elsif ($action eq 'budget_query') { return $guide_fast_budget->($text, $flat) }
 	elsif ($action eq 'accounting_query') { return $guide_fast_accounting->($text, $flat) }
 	elsif ($action eq 'market_query') { return $guide_fast_market->($text, $flat) }
+	elsif ($action eq 'email_query') { return $guide_fast_email->($text, $flat) }
+	elsif ($action eq 'gallery_query') { return $guide_fast_gallery->($text, $flat) }
+	elsif ($action eq 'news_query') { return $guide_fast_news->($text, $flat) }
 	# The legacy reads keep their own flattening so the money-account extractor
 	# still sees "what's" as one word.
 	my $legacy = lc(defined $text ? "$text" : '');

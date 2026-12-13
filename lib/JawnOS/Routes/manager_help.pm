@@ -64,6 +64,9 @@ sub routes {
 	[37729, 'get', '/manager/help/budget_query', 'action_37729'],
 	[37730, 'get', '/manager/help/accounting_query', 'action_37730'],
 	[37731, 'get', '/manager/help/market_query', 'action_37731'],
+	[37732, 'get', '/manager/help/email_query', 'action_37732'],
+	[37733, 'get', '/manager/help/gallery_query', 'action_37733'],
+	[37734, 'get', '/manager/help/news_query', 'action_37734'],
 	);
 }
 

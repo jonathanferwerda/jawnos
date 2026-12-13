@@ -2629,6 +2629,299 @@ sub voice_funnel_market_answer {
 	return { handled => 1, kind => 'market', mode => $params->{'mode'}, speech => $r->{'speech'} };
 }
 
+# Turn an email-shaped question into guide_email_answer arguments, or
+# undef when the shape does not settle. Mark-read commands are staged
+# through the email app action here (the executor holds the write for the
+# next utterance, as on the other panels); every other shape is a read.
+sub _voice_funnel_email_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	return undef if $low =~ /\bbudget\b/;
+	return undef if $low =~ /\b(?:shopping|wish)\s+list\b/;
+	my $trigger = $low =~ /\be?mails?\b|\binbox\b|\bletters?\b|\bfolders?\b/
+		|| $low =~ /\bunread\b/ && $low =~ /\b(?:mail|inbox|messages?)\b/;
+	return undef unless $trigger;
+
+	my $args = {};
+	my $mode;
+	if ($low =~ /\bfolders?\b/ && $low =~ /\b(?:which|what|list|counts?)\b/) {
+		$mode = 'folders';
+	}
+	elsif ($low =~ /\bthread\b/) {
+		$mode = 'thread';
+		if ($low =~ /\bthread\s+(?:id\s+)?([a-z0-9_-]{6,})/) {
+			$args->{'thread'} = $1;
+		}
+		elsif ($low =~ /\b([0-9a-f]{16,})\b/) {
+			$args->{'uuid'} = $1;
+		}
+		else {
+			return undef;
+		}
+	}
+	elsif ($low =~ /\battachments?\b/) {
+		$mode = 'attachments';
+	}
+	elsif ($low =~ /\bstarred\b/) {
+		$mode = 'starred';
+	}
+	elsif ($low =~ /\bfrom\s+(.+?)(?=\s+(?:this|last|today|yesterday)\b|\s*[?.!]*$)/) {
+		$mode = 'from';
+		my $sender = $1;
+		return undef unless $low =~ /\b(?:mail|email|letter|latest|newest|last)\b/;
+		$sender =~ s/^\s+|\s+$//g;
+		return undef unless length $sender;
+		$args->{'from'} = $sender;
+	}
+	elsif ($low =~ /\bread\s+(?:me\s+)?(?:aloud\s+)?(?:the\s+|my\s+)?(?:latest|newest|last|that|this)\b/
+		|| $low =~ /\bopen\s+(?:the\s+)?(?:latest|last|newest)\b/
+		|| $low =~ /\b([0-9a-f]{16,})\b/) {
+		$mode = 'read';
+		$args->{'uuid'} = $1 if $low =~ /\b([0-9a-f]{16,})\b/;
+	}
+	elsif ($low =~ /\bsearch\b|\bfind\b.*\b(?:mail|email)\b|\blook for\b.*\b(?:mail|email)\b/) {
+		$mode = 'search';
+		my $q;
+		$q = $1 if $low =~ /\bsearch\s+(?:my\s+)?(?:mail|email)\s+for\s+(.+?)(?:\s*[?.!]*$)/;
+		$q = $1 if !defined $q && $low =~ /\b(?:find|look for)\s+(.+?)\s+in\s+(?:my\s+)?(?:mail|email)\b/;
+		$q = $1 if !defined $q && $low =~ /\babout\s+(.+?)(?:\s+(?:this|last|today|yesterday)\b|\s*[?.!]*$)/;
+		return undef unless defined $q && length $q;
+		$args->{'q'} = $q;
+	}
+	elsif ($low =~ /\bhow many\b/) {
+		$mode = 'count';
+	}
+	elsif ($low =~ /\bunread\b/) {
+		$mode = 'unread';
+	}
+	elsif ($low =~ /\blatest\b|\bnewest\b|\bmost recent\b/) {
+		$mode = 'latest';
+	}
+	else {
+		$mode = 'list';
+	}
+	$args->{'mode'} = $mode;
+
+	if ($low =~ /\bin\s+(?:my\s+|the\s+)?(inbox|archive|trash|drafts?|sent|outbox|starred)\b/) {
+		$args->{'folder'} = $1;
+	}
+	elsif ($mode eq 'starred') {
+		$args->{'folder'} = 'starred';
+	}
+
+	my $per = _voice_funnel_fast_period($low);
+	if ($per) {
+		if ($per->{'period'}) {
+			$args->{'period'} = $per->{'period'};
+		}
+		elsif ($per->{'scope'} && $per->{'scope'} =~ /^([0-9]+)last$/) {
+			$args->{'period'} = $1 . ' ' . $per->{'length'} . 's ago';
+		}
+		elsif ($per->{'scope'}) {
+			$args->{'period'} = $per->{'scope'} . ' ' . $per->{'length'};
+		}
+	}
+
+	return $args;
+}
+
+sub voice_funnel_email_answer {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	$low =~ s/\s+/ /g;
+	$low =~ s/^\s+|\s+$//g;
+	# Mark-read is a staged write through the declared email action: the
+	# executor holds it for the next utterance, and only an ok or a held
+	# confirm is spoken - an executor refusal declines to the Guide.
+	if ($low =~ /^mark\s+(?:all\s+)?(?:my\s+|the\s+)?(?:mail|email|inbox|letters?|everything)\b.*\bread\b/
+		|| $low =~ /^mark\s+everything\s+read\b/) {
+		my $folder = 'inbox';
+		$folder = 'all' if $low =~ /\beverything\b/;
+		$folder = $1 if $low =~ /\bin\s+(?:my\s+|the\s+)?([a-z][a-z ]*?)\s+read\b/ && $1 ne 'inbox';
+		my $c = eval { &subs::controller_builder() };
+		return undef unless $c;
+		my $r = eval {
+			&Manager::app_action_execute($c, {
+				action => 'app', app => 'email', do => 'mark_all_read',
+				params => { folder => $folder },
+			}, { voice => 1, chip_id => ($meta->{'chip_id'} // '') });
+		};
+		return undef unless ref $r eq 'HASH' && ($r->{'ok'} || $r->{'confirm'});
+		my $speech = $r->{'speech'} // '';
+		return undef unless length $speech;
+		return {
+			handled => 1, kind => 'email_mark',
+			speech => 'Mark ' . $folder . ' read: ' . $speech,
+			($r->{'staged'} ? (staged => $r->{'staged'}) : ()),
+		};
+	}
+	my $params = _voice_funnel_email_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_email_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	return { handled => 1, kind => 'email', mode => $params->{'mode'}, speech => $r->{'speech'} };
+}
+
+# Turn a gallery-shaped question into guide_gallery_answer arguments, or
+# undef when the shape does not settle. Music and drawing shapes stay the
+# media answer's (it runs later in the chain and owns them).
+sub _voice_funnel_gallery_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	return undef if $low =~ /\b(?:episode|song|track|queue|subtitles?)\b/;
+	return undef if $low =~ /\b(?:drawing|sketch|drew)\b/;
+	my $trigger = $low =~ /\bphotos?\b|\bpictures?\b|\bimages?\b|\bvideos?\b|\brecordings?\b|\bgallery\b|\balbums?\b|\bcamera pool\b|\bunclaimed\b/;
+	return undef unless $trigger;
+
+	my $args = {};
+	my $mode;
+	if ($low =~ /\balbums?\b/ && $low =~ /\b(?:which|what|list|have)\b/) {
+		$mode = 'albums';
+	}
+	elsif ($low =~ /\bunclaimed\b|\bcamera pool\b/) {
+		$mode = 'unclaimed';
+	}
+	elsif ($low =~ /\brecordings?\b|\baudio\b/) {
+		$mode = 'recordings';
+	}
+	elsif ($low =~ /\bhow many\b/) {
+		$mode = 'count';
+	}
+	elsif ($low =~ /\blatest\b|\bnewest\b|\bmost recent\b/) {
+		$mode = 'latest';
+	}
+	else {
+		$mode = 'list';
+	}
+	$args->{'mode'} = $mode;
+
+	my $kind;
+	$kind = 'image' if $low =~ /\bphotos?\b|\bpictures?\b|\bimages?\b/;
+	$kind = 'video' if $low =~ /\bvideos?\b/;
+	$kind = 'audio' if $mode eq 'recordings';
+	$args->{'kind'} = $kind if defined $kind;
+
+	my $album;
+	$album = $1 if $low =~ /\bfrom (?:the |my |our )?([a-z][a-z ]*?)(?=\s+(?:album|photos?|pictures?|images?|videos?)\b|\s*[?.!]*$)/;
+	$album = $1 if !defined $album && $low =~ /\bin (?:the |my |our )?([a-z][a-z ]*?) album\b/;
+	$album = $1 if !defined $album && $low =~ /\balbum\s+([a-z][a-z ]*?)(?:\s*[?.!]*$)/;
+	if (defined $album) {
+		$album =~ s/\s+(?:photos?|pictures?|images?|videos?)$//;
+		$album =~ s/^\s+|\s+$//g;
+		$args->{'album'} = $album if length $album && $album !~ /^(?:the|my|all|gallery)$/;
+	}
+
+	my $per = _voice_funnel_fast_period($low);
+	if ($per) {
+		if ($per->{'period'}) {
+			$args->{'period'} = $per->{'period'};
+		}
+		elsif ($per->{'scope'} && $per->{'scope'} =~ /^([0-9]+)last$/) {
+			$args->{'period'} = $1 . ' ' . $per->{'length'} . 's ago';
+		}
+		elsif ($per->{'scope'}) {
+			$args->{'period'} = $per->{'scope'} . ' ' . $per->{'length'};
+		}
+	}
+
+	return $args;
+}
+
+sub voice_funnel_gallery_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_gallery_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_gallery_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	return { handled => 1, kind => 'gallery', mode => $params->{'mode'}, speech => $r->{'speech'} };
+}
+
+# Turn a news-shaped question into guide_news_answer arguments, or undef
+# when the shape does not settle.
+sub _voice_funnel_news_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	my $trigger = $low =~ /\bnews\b|\bheadlines?\b|\barticles?\b|\bmagazine\b|\bpublished\b|\bdrafts?\b|\btop story\b|\bexpiring\b.*\barticle\b/;
+	return undef unless $trigger;
+
+	my $args = {};
+	my $mode;
+	if ($low =~ /\bcategor/) {
+		$mode = 'categories';
+	}
+	elsif ($low =~ /\bhow many articles\b|\barticle counts?\b|\bhow many drafts\b/) {
+		$mode = 'counts';
+	}
+	elsif ($low =~ /\bexpiring\b|\babout to expire\b|\bexpires soon\b/) {
+		$mode = 'expiring';
+	}
+	elsif ($low =~ /\bdrafts?\b/) {
+		$mode = 'drafts';
+	}
+	elsif ($low =~ /\bin review\b|\bunder review\b/) {
+		$mode = 'review';
+	}
+	elsif ($low =~ /\bread\s+(?:me\s+)?(?:the\s+)?(?:latest|newest|top|that|this)\b|\bopen\s+(?:the\s+)?(?:latest|newest|top)\b|\btop story\b|\bheadlines?\s+today\b|\b([0-9a-f]{16,})\b/) {
+		$mode = 'article';
+		$args->{'uuid'} = $1 if $low =~ /\b([0-9a-f]{16,})\b/;
+	}
+	elsif ($low =~ /\bsearch\b|\bfind\b.*\barticle\b|\babout\b.*\bnews\b/) {
+		$mode = 'search';
+		my $q;
+		$q = $1 if $low =~ /\bsearch\s+(?:the\s+)?news\s+for\s+(.+?)(?:\s*[?.!]*$)/;
+		$q = $1 if !defined $q && $low =~ /\babout\s+(.+?)(?:\s+(?:this|last|today|yesterday)\b|\s*[?.!]*$)/;
+		$q = $1 if !defined $q && $low =~ /\bfind\s+(?:articles?|news)\s+(?:about\s+)?(.+?)(?:\s*[?.!]*$)/;
+		return undef unless defined $q && length $q;
+		$args->{'q'} = $q;
+	}
+	elsif ($low =~ /\blatest\b|\bnewest\b|\bheadlines?\b/) {
+		$mode = 'latest';
+	}
+	else {
+		$mode = 'list';
+	}
+	$args->{'mode'} = $mode;
+
+	if ($low =~ /\bin\s+(?:the\s+)?([a-z][a-z ]*?) categor/) {
+		$args->{'category'} = $1;
+	}
+	elsif ($low =~ /\bcategory\s+([a-z][a-z ]*?)(?:\s*[?.!]*$)/) {
+		$args->{'category'} = $1;
+	}
+
+	my $per = _voice_funnel_fast_period($low);
+	if ($per) {
+		if ($per->{'period'}) {
+			$args->{'period'} = $per->{'period'};
+		}
+		elsif ($per->{'scope'} && $per->{'scope'} =~ /^([0-9]+)last$/) {
+			$args->{'period'} = $1 . ' ' . $per->{'length'} . 's ago';
+		}
+		elsif ($per->{'scope'}) {
+			$args->{'period'} = $per->{'scope'} . ' ' . $per->{'length'};
+		}
+	}
+
+	return $args;
+}
+
+sub voice_funnel_news_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_news_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_news_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	return { handled => 1, kind => 'news', mode => $params->{'mode'}, speech => $r->{'speech'} };
+}
+
 # ---- measures --------------------------------------------------------------
 # A measure is recorded on the person's own app: each measure appointment
 # carries an array in `measures`, and one element of that array is one reading
@@ -3171,6 +3464,15 @@ sub voice_funnel_fast($text, $meta = {}) {
 	# they already speak; this parser settles the rest.
 	my $market = &voice_funnel_market_answer($text, $meta);
 	return $market if $market;
+	# Mail, the gallery and the magazine in that order: each declines the
+	# others' shapes (budget words, duration shapes, music shapes) before
+	# claiming its own.
+	my $email = &voice_funnel_email_answer($text, $meta);
+	return $email if $email;
+	my $gallery = &voice_funnel_gallery_answer($text, $meta);
+	return $gallery if $gallery;
+	my $news = &voice_funnel_news_answer($text, $meta);
+	return $news if $news;
 	# Wave 2's family resolvers: travel distance/nearest/named moment, media
 	# counts/next episode, and the daily shapes. Each returns undef when it is not
 	# sure, so the natural-language Guide keeps the turn.

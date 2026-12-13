@@ -958,6 +958,8 @@ sub action_34818 {
 			|| $ledger
 			|| &help::bill_intent_plan($question)
 			|| &help::market_intent_plan($question)
+			|| &help::mail_intent_plan($question)
+			|| &help::mail_intent_plan($question)
 			|| &help::media_intent_plan($question, app => $window_app)
 			|| &help::delayed_intent_plan($question)
 			|| &help::start_intent_plan($question)
@@ -1830,7 +1832,7 @@ sub action_34818 {
 		my %GUIDE_READ_VERB = map { $_ => 1 } qw(
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
-			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query
+			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query email_query gallery_query news_query
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
@@ -2993,6 +2995,84 @@ sub action_37731 {
 		});
 	} || {};
 	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read the shopping list.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
+# The email answer: the mailbox read the panel's own way - counts by
+# folder, the latest and unread letters, search over decrypted subject and
+# body, mail from a sender, one letter read whole, folders, starred mail,
+# threads and attachments. "mode" picks the shape; "folder", "q", "from"
+# and "uuid" narrow it. Sending and filing stay with the email app
+# actions, staged.
+# GET /manager/help/email_query
+sub action_37732 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_email_answer({
+			mode => $c->param('mode') || '',
+			folder => $c->param('folder') || '',
+			q => $c->param('q') || '',
+			search => $c->param('search') || '',
+			from => $c->param('from') || '',
+			uuid => $c->param('uuid') || '',
+			thread => $c->param('thread') || '',
+			period => $c->param('period') || '',
+			count => $c->param('count') || '',
+			timestamp => $c->param('timestamp') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read your mail.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
+# The gallery answer: photos, videos and recordings as the Gallery shows
+# them - tiles newest first, by album (the appointment app), kind, search
+# words in album, path or stored OCR text, and calendar period; album
+# counts, the latest tile, recordings with their total length, and the
+# unclaimed camera pool. Opening the Gallery stays the open_gallery
+# tool's, capture the camera actions'.
+# GET /manager/help/gallery_query
+sub action_37733 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_gallery_answer({
+			mode => $c->param('mode') || '',
+			kind => $c->param('kind') || '',
+			album => $c->param('album') || '',
+			search => $c->param('search') || '',
+			period => $c->param('period') || '',
+			count => $c->param('count') || '',
+			timestamp => $c->param('timestamp') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read the gallery.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
+# The news answer: what the magazine holds - published articles in their
+# window (the homepage's own rule: publish status, in date, not expired),
+# by category, searched by their words, expiring soon, and the drafts and
+# reviews waiting in the Editor. "mode" picks the shape; "category", "q"
+# and "uuid" narrow it. Writing an article stays the Editor's own.
+# GET /manager/help/news_query
+sub action_37734 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_news_answer({
+			mode => $c->param('mode') || '',
+			category => $c->param('category') || '',
+			q => $c->param('q') || '',
+			search => $c->param('search') || '',
+			uuid => $c->param('uuid') || '',
+			period => $c->param('period') || '',
+			count => $c->param('count') || '',
+			timestamp => $c->param('timestamp') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read the news.') })
 		unless ref $r eq 'HASH' && $r->{'ok'};
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }
