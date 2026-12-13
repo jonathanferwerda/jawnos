@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5734 - the IDE root follows its window: no frozen pixel height
 - v0.1.5733 - hand the scroll back when the keys go, and shrink a whole-glass window for them
 - v0.1.5732 - shrink the floating coding panel above the soft keyboard too, and phone windows with it
 - v0.1.5731 - window full screen on a phone: the desk may enter, and Back leaves it

@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Manager/Part22.pm public/css/manager.css public/js/manager/windows.js public/js/manager/windows/02_fit.js public/js/manager/manager/09_app_back.js public/icons/sets/ perl/help/topics_features.pl perl/help/topics_apps.pl t/340-window-fullview.t
+# tests-for: lib/JawnOS/Manager/Part22.pm public/css/manager.css public/js/manager/windows.js public/js/manager/windows/02_fit.js public/js/manager/manager/09_app_back.js templates/ide.html.ep public/icons/sets/ perl/help/topics_features.pl perl/help/topics_apps.pl t/340-window-fullview.t
 # covers:    A window given the whole glass: a title-bar control beside the pin,
 #            the title bar put away, a corner button that reveals itself as the
 #            way back, the box saved on the way in, a fresh glyph in every set,
@@ -29,6 +29,7 @@ my $css = read_file("$root/public/css/manager.css");
 my $windows = read_file("$root/public/js/manager/windows.js");
 my $fit = read_file("$root/public/js/manager/windows/02_fit.js");
 my $app_back = read_file("$root/public/js/manager/manager/09_app_back.js");
+my $ide_template = read_file("$root/templates/ide.html.ep");
 my $build = read_file("$root/public/icons/sets/build.js");
 my $help_features = read_file("$root/perl/help/topics_features.pl");
 my $help_apps = read_file("$root/perl/help/topics_apps.pl");
@@ -62,6 +63,17 @@ like($css, qr/\.wind\.window_full_viewport > \.window_fullview_exit\s*\{\s*displ
 	'it is only in the layout while the window fills the screen');
 like($css, qr/\.window_fullview_exit:hover,\s*\n\.window_fullview_exit:focus\s*\{\s*opacity:\s*1/,
 	'reaching the corner reveals it');
+
+# --- the contents follow the window, IDE included ---------------------------
+# The IDE root used to take a pixel height at open (.height(windHeight)), which
+# outranked its own height:100% forever after: fullscreening or maximizing the
+# IDE left a dead band under it, the window full and the inside short.
+unlike($ide_template, qr/\.ide_root'\)\.height\(windHeight\)/,
+	'the IDE root takes no frozen pixel height at open');
+like($ide_template, qr/#ide \{[^}]*height: 100%;/s,
+	'it is height:100% of the contents, like every other app root');
+like($css, qr/\.wind\.window_full_viewport > \.window_contents\s*\{[^}]*height:\s*100% !important/s,
+	'and the contents it is a share of takes the whole glass in full screen');
 
 # --- the box is kept, and the class is the state ---------------------------
 like($fit, qr/function jawnosWindowFullViewportBox\(win\)/, 'the box is read in one place');

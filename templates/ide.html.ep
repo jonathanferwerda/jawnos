@@ -230,6 +230,9 @@
 		if (typeof ideAgentBoot === 'function') { ideAgentBoot(ideWin); }
 	}
 
-	var windHeight = ideWin.height();
-	ideWin.find('.ide_root').height(windHeight);
+	<%# No pixel height here: #ide is height:100% of .window_contents, whose own
+	    height is definite (Part22's calc, and 100% in full screen), so the IDE
+	    follows maximize, full screen and ordinary resizes. The old
+	    .height(windHeight) froze the root at its open size - fullscreening or
+	    maximizing the IDE left a dead band under it. %>
 </script>
