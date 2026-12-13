@@ -1116,13 +1116,36 @@ sub coding_run_view {
 # cancel for a job already executing; the loop reads this flag between steps.
 sub coding_run_cancel {
 	my ($id) = @_;
+	return 0 unless defined $id && $id =~ /^[0-9]+$/;
 	my $state = &coding_run_state_load($id);
 	return 0 unless ref $state eq 'HASH' && scalar keys %{$state};
+	# The request gets its own setting, not just the state blob: the worker
+	# saves the whole state after every step and every live delta, and a save
+	# prepared before this one would write the flag back to 0. The setting is a
+	# single row nothing else rewrites, so a Stop survives.
+	&subs::setting_setter({
+		app     => '__president',
+		setting => 'coding_cancel_' . $id,
+		value   => &subs::rightNow(),
+	});
 	$state->{'cancel'} = 1;
 	$state->{'updated'} = &subs::rightNow();
 	&coding_run_state_save($id, $state);
 	&coding_run_push($id, $state->{'conversation'}, $state);
 	return 1;
+}
+
+# Whether a Stop has been asked for this run: the durable setting first, then
+# the snapshot's own flag (an older run, or a request that only reached the
+# state). A worker checks this between steps, so the flag can never be lost to a
+# state save racing it.
+sub coding_run_cancel_requested {
+	my ($id) = @_;
+	return 0 unless defined $id && $id =~ /^[0-9]+$/;
+	my $v = eval { &subs::setting_grabber({ app => '__president', setting => 'coding_cancel_' . $id }) };
+	return 1 if defined $v && $v =~ /^\d+$/ && $v > 0;
+	my $state = &coding_run_state_load($id);
+	return (ref $state eq 'HASH' && $state->{'cancel'}) ? 1 : 0;
 }
 
 # Queue a settled run's branch from the panel. The run already committed; this
@@ -3537,9 +3560,9 @@ sub coding_run_job {
 				last;
 			}
 			# A Stop pressed while the model was thinking must not be erased by
-			# the save at the foot of this turn.
-			my $before = &coding_run_state_load($id);
-			if (ref $before eq 'HASH' && $before->{'cancel'}) { $final = 'Stopped at your request.'; last; }
+			# the save at the foot of this turn. The durable flag is checked, not
+			# only this snapshot's copy.
+			if (&coding_run_cancel_requested($id)) { $final = 'Stopped at your request.'; last; }
 			# The turn is over; the live line must not linger on the step that
 			# replaces it. The step keeps the reasoning the way it always has.
 			if (ref $state->{'current'} eq 'HASH') {
@@ -3866,8 +3889,7 @@ sub coding_run_job {
 			delete $state->{'current'};
 			# A Stop pressed during this turn is a fact about the run, not a stale
 			# field of this copy: carry it forward, or the save below erases it.
-			my $live = &coding_run_state_load($id);
-			$state->{'cancel'} = 1 if ref $live eq 'HASH' && $live->{'cancel'};
+			$state->{'cancel'} = 1 if &coding_run_cancel_requested($id);
 			$state->{'updated'} = &subs::rightNow();
 			&coding_run_state_save($id, $state);
 			&coding_run_push($id, $conversation, $state);
@@ -3947,6 +3969,12 @@ sub coding_run_job {
 	# the run record is durable, so a Pen failure can never cost the run; the
 	# helper is a no-op for every conversation that is not a handoff.
 	eval { &coding_pen_reply($id, $state) };
+	# The run is over; its Stop row has no more work to do.
+	&subs::setting_setter({
+		app     => '__president',
+		setting => 'coding_cancel_' . $id,
+		value   => '',
+	});
 	# A finished, failed or stopped run is the moment the work can be read as a
 	# feeling. It is off unless the person turned the source on, and it never reads
 	# the code: only the person's follow-up words, the outcome and the run history.

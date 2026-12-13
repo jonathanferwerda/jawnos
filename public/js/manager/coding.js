@@ -484,11 +484,18 @@ $(document).on('click', '.coding_chat_stop', function () {
 	var panel = $(this).closest('.coding_chat');
 	// the run stops after the step it is on, so running stays true until the poll
 	// sees it settle - a stop is a request, not an instant
+	var run = parseInt(panel.data('coding_run'), 10) || 0;
 	$.ajax({
 		url: '/manager/coding/cancel',
 		type: 'POST',
 		dataType: 'json',
-		data: { run: panel.data('coding_run') || 0, conversation: panel.attr('conversation') || panel.attr('mount'), host: panel.data('coding_host') || 'local' },
+		data: {
+			// the route reads "id"; "run" is kept for an older server
+			id: run,
+			run: run,
+			conversation: panel.attr('conversation') || panel.attr('mount'),
+			host: panel.data('coding_host') || 'local'
+		},
 		success: function () {},
 		error: function () {}
 	});

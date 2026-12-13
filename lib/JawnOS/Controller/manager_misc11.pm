@@ -747,7 +747,9 @@ sub action_37569 {
 # POST /manager/coding/cancel
 sub action_37570 {
 	my $c = shift;
-	my $id = $c->param('id') // '';
+	# The pane sends "id"; an older pane sent "run", so both are accepted. The
+	# conversation fallback below still covers a request that names neither.
+	my $id = $c->param('id') // $c->param('run') // '';
 	my $conversation = $c->param('conversation') || 'coding';
 	my ($host, $rm, $host_err) = &subs::agent_host_resolve($conversation, ($id =~ /^[0-9]+$/ ? $id : undef), $c->param('host'));
 	if (defined $host_err && length $host_err) {

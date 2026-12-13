@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5716 - coding: make Stop survive the worker's state saves
 - v0.1.5715 - pen: a Coding handoff's answer comes back into the room
 - v0.1.5714 - coding/AI: size the window from the model, on the machine making the call
 - v0.1.5713 - coding panel: say when a run is finishing on an older build

@@ -134,7 +134,8 @@ like($js, qr/ideAgentT\('nightly'\)/, 'the default row is marked in the picker')
 my $coding_js = source('public/js/manager/coding.js');
 like($coding_js, qr/data: \{ conversation: conv, host: panel\.data\('coding_host'\) \|\| 'local' \}/, 'reattach carries the host');
 like($coding_js, qr/data: \{ task: task, conversation: [^}]*host: panel\.data\('coding_host'\)/, 'a send carries the host');
-like($coding_js, qr/data: \{ run: [^}]*host: panel\.data\('coding_host'\)/, 'stop carries the host');
+like($coding_js, qr/data: \{[\s\S]*?id: run,[\s\S]*?host: panel\.data\('coding_host'\)/,
+	'stop carries the run id and the host');
 like($coding_js, qr!/manager/coding/forget', \{ conversation: [^}]*host: panel\.data\('coding_host'\)!, 'forget carries the host');
 
 # A new ask starts quietly: the person's words, then the run's real steps. The
