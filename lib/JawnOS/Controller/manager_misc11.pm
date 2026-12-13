@@ -917,6 +917,29 @@ sub action_37573 {
 	$c->render(json => { ok => 1, config => $config, host => $host });
 }
 
+# Add, replace or remove a project the IDE and its agents can work in. The
+# registry is one house setting (see coding_project_list); this machine's
+# browser writes it, and the folders it names are this machine's paths.
+# POST /manager/coding/project
+sub action_37583 {
+	my $c = shift;
+	if (($c->param('remove') || '') eq '1') {
+		my $gone = &subs::coding_project_remove($c->param('name') || '');
+		$c->render(json => { ok => $gone ? 1 : 0,
+			error => ($gone ? undef : 'no such project'),
+			projects => &subs::coding_project_list() });
+		return;
+	}
+	my $rec = &subs::coding_project_save({
+		name => $c->param('name'), label => $c->param('label'), path => $c->param('path'),
+		base_ref => $c->param('base_ref'), kind => $c->param('kind'),
+		test_command => $c->param('test_command'),
+	});
+	$c->render(json => { ok => ($rec ? 1 : 0),
+		error => ($rec ? undef : 'a project needs a name and a folder that exists'),
+		project => $rec, projects => &subs::coding_project_list() });
+}
+
 # A note the nightly selected as work for the Coding agent becomes an IDE
 # thread. The note is the JawnOS category and is still open; its conversation is
 # note-<uuid>, so the next night finds the same thread rather than making a
@@ -984,6 +1007,14 @@ sub action_37574 {
 	# has configured for this device. The input still accepts a typed path.
 	my @folders = ( { label => 'This tree', path => &subs::home('~/jawnos') } );
 	my %seen_folder = ( &subs::home('~/jawnos') => 1 );
+	# Registered projects come next (the list already folds the legacy
+	# *_location folders in as plain projects, deduped by path here).
+	foreach my $proj (@{&subs::coding_project_list()}) {
+		my $path = $proj->{'path'};
+		next unless defined $path && length $path && -d $path;
+		next if $seen_folder{$path}++;
+		push @folders, { label => ($proj->{'label'} || $proj->{'name'}), path => $path };
+	}
 	my $misc = eval { &subs::misc_setting_list() } || {};
 	my $device = &subs::device_setter();
 	my $rows = (ref $misc eq 'HASH' && ref $misc->{$device} eq 'HASH') ? $misc->{$device} : {};

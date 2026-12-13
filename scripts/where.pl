@@ -218,7 +218,7 @@ sub catalog_cell {
 # firmware's generated model/font headers are bigger than any hand-written
 # source, so a size cap keeps them out without a name blacklist to maintain.
 my @js_files = source_files(
-	dirs       => ['public/js'],
+	dirs       => ['public/js', 'js', 'src', 'app'],
 	ext        => [qw(js)],
 	skip_names => qr/^(?:jquery|jquery-ui|moment)\.js$/,
 );
@@ -227,7 +227,7 @@ my @template_files = source_files(
 	ext  => [qw(ep)],
 );
 my @embedded_files = source_files(
-	dirs      => [qw(jp jw jt)],
+	dirs      => [qw(jp jw jt firmware)],
 	ext       => [qw(ino cpp cc c h hpp py)],
 	max_bytes => 131072,
 );
@@ -240,7 +240,7 @@ my @embedded_files = source_files(
 # as well: a helper that only exists in t/ is still a real location.
 my %mapped = map { $_ => 1 } (@manager_files, @domain_files, @controller_files, @route_files);
 my @perl_extra_files = sort grep { !$mapped{$_} }
-	source_files(dirs => [qw(lib perl scripts t)], ext => [qw(pl pm t)]);
+	source_files(dirs => [qw(lib perl scripts t src app)], ext => [qw(pl pm t)]);
 # A test file is a place a sub can be declared, but its fixture strings are not
 # evidence a name exists: mention-search would find the test's own 'no such name'
 # probe and call it a hit. Definitions in t/ stay in scope.
@@ -441,7 +441,7 @@ if ($list_tools) {
 
 my %helper_part;
 {
-	my $text = slurp("$root/lib/JawnOS/Manager/Index.pm");
+	my $text = slurp("$root/lib/JawnOS/Manager/Index.pm") // '';
 	while ($text =~ /'([A-Za-z_][A-Za-z0-9_]*)'\s*=>\s*'(JawnOS\/Manager\/[^']+)'/g) {
 		$helper_part{$1} = "$root/lib/$2";
 	}
@@ -449,7 +449,7 @@ my %helper_part;
 
 my %domain_file;
 {
-	my $text = slurp("$root/lib/JawnOS/Domain/Loader.pm");
+	my $text = slurp("$root/lib/JawnOS/Domain/Loader.pm") // '';
 	while ($text =~ /'(JawnOS::Domain::[A-Za-z0-9_]+)'\s*for\s+qw\(([^)]*)\)/g) {
 		my ($module, $names) = ($1, $2);
 		my $file = join('/', "$root/lib", split /::/, $module) . '.pm';

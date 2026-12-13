@@ -181,6 +181,10 @@
 				<% foreach my $f ( sort grep { $_ =~ /location/gi } keys %{$misc_settings->{$device}} ) { %>
 					<option value="<%= &subs::home($misc_settings->{$device}->{$f}) %>" <% if ($settings->{'folder_selector'} eq &subs::home($misc_settings->{$device}->{$f})) { %>selected<% } %>><%= &subs::format_name($f) %></option>
 				<% } %>
+				<% foreach my $p (@{&subs::coding_project_list()}) { %>
+					<% next if $p->{'path'} eq &subs::home('~/jawnos'); %>
+					<option value="<%= $p->{'path'} %>" <% if ($settings->{'folder_selector'} eq $p->{'path'}) { %>selected<% } %>><%= $p->{'label'} %></option>
+				<% } %>
 			</select>
 			<input id="ide_search" class="ide_search" value="<%= $search %>" placeholder="Search">
 		</div>

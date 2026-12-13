@@ -1,0 +1,107 @@
+#!/usr/bin/perl
+
+# Give another folder the Coding agent's harness.
+#
+#   perl scripts/project_harness.pl --init DIR [--label L] [--base-ref R]
+#                                   [--no-index] [--force]
+#
+# Copies this tree's scripts/where.pl (the name locator) and
+# scripts/code_index.pl (the semantic index) into DIR/scripts/, writes a short
+# AGENTS.md there when the folder has none, and builds DIR's first semantic
+# index (run/code_index.db under DIR) unless --no-index is given. Existing
+# files are kept unless --force: a project's own where.pl and AGENTS.md are
+# never silently replaced. The agent side (project registry, worktree base
+# ref, plain instruction pack) is subs::coding_project_* in Coding.pm; this
+# script is the folder side of the same handshake.
+
+use strict;
+use warnings;
+use utf8;
+
+use Cwd qw(abs_path);
+use File::Basename qw(basename dirname);
+use File::Copy qw(copy);
+use File::Path qw(make_path);
+use FindBin ();
+use Getopt::Long qw(GetOptions);
+
+my $root = abs_path("$FindBin::Bin/..");
+my ($init, $label, $base_ref, $no_index, $force);
+GetOptions(
+	'init=s'     => \$init,
+	'label=s'    => \$label,
+	'base-ref=s' => \$base_ref,
+	'no-index'   => \$no_index,
+	'force'      => \$force,
+) or exit 2;
+
+if (!defined $init || !length $init) {
+	print "usage: $0 --init DIR [--label L] [--base-ref R] [--no-index] [--force]\n";
+	exit 2;
+}
+
+my $target = abs_path($init);
+if (!defined $target || !-d $target) {
+	print STDERR "project_harness: $init is not a folder that exists\n";
+	exit 2;
+}
+if ($target eq $root) {
+	print "project_harness: $target is this tree already; nothing to install\n";
+	exit 0;
+}
+
+$label = basename($target) unless defined $label && length $label;
+$base_ref = 'HEAD' unless defined $base_ref && $base_ref =~ /^[A-Za-z0-9][A-Za-z0-9._\/-]*$/;
+
+my $scripts = "$target/scripts";
+make_path($scripts);
+die "project_harness: cannot create $scripts\n" unless -d $scripts;
+
+foreach my $name (qw(where.pl code_index.pl)) {
+	my $from = "$root/scripts/$name";
+	my $to = "$scripts/$name";
+	die "project_harness: $from is missing (run this from the JawnOS tree)\n" unless -f $from;
+	if (-e $to && !$force) {
+		print "kept    $to\n";
+		next;
+	}
+	my $existed = -e $to ? 1 : 0;
+	copy($from, $to) or die "project_harness: cannot copy $name into $scripts: $!\n";
+	chmod 0755, $to;
+	print ($existed ? "updated $to\n" : "copied  $to\n");
+}
+
+my $agents = "$target/AGENTS.md";
+if (-e $agents && !$force) {
+	print "kept    $agents\n";
+}
+else {
+	open my $fh, '>', $agents or die "project_harness: cannot write $agents: $!\n";
+	print $fh "# AGENTS.md — $label\n\n";
+	print $fh "Worked on by the JawnOS Coding agent as a plain project (registered in\n";
+	print $fh "Configure → Plat → Coding → Projects, base ref `$base_ref`).\n\n";
+	print $fh "- Every change happens in a worktree: `git worktree add .worktrees/<task> -b agent/<task> $base_ref` from this folder. Never write in the primary checkout.\n";
+	print $fh "- Look a name up before searching: `perl scripts/where.pl <name>` prints file:line. Grep only for literals and comments.\n";
+	print $fh "- Meaning search: `perl scripts/code_index.pl --query \"<words>\"` (its index lives at run/code_index.db here).\n";
+	print $fh "- Before a commit, run this project's own tests. Finish with a commit on the branch; there is no JawnOS landing queue here.\n";
+	close $fh;
+	print "wrote   $agents\n";
+}
+
+if ($no_index) {
+	print "index   skipped (--no-index)\n";
+}
+else {
+	print "index   building for $target ...\n";
+	my $rc = system($^X, "$scripts/code_index.pl", '--build', '--repo', $target);
+	if ($rc != 0) {
+		print STDERR "project_harness: the first index build did not finish (the embedding service may be down); "
+			. "re-run perl scripts/code_index.pl --build --repo $target when it is back\n";
+	}
+	else {
+		print "index   ready at $target/run/code_index.db\n";
+	}
+}
+
+print "project_harness: $label at $target is set up (base ref $base_ref)\n";
+exit 0;

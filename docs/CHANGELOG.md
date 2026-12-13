@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5748 - Coding projects: a registry, project-aware runs, and a harness bootstrapper
 - v0.1.5747 - Guide: appointments answers, staged-tool commands and their fast path
 - v0.1.5746 - tests: pin the health onset clock and refresh the clothesline fixture
 - v0.1.5745 - Guide: travel answers, leave-duty commands and their fast paths

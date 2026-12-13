@@ -1,0 +1,195 @@
+# tests-for: scripts/project_harness.pl scripts/where.pl lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Routes/manager_misc11.pm lib/JawnOS/Manager/Part29.pm templates/apps/ide_agent.html.ep templates/ide.html.ep templates/configure/plat_setting_list.html.ep perl/help/topics_apps.pl
+# covers:    the coding project registry (saved projects, the built-in jawnos
+#            project, legacy *_location imports, longest-prefix lookup), the
+#            plain-project instruction pack in the system prompt, the project
+#            save route and picker plumbing, and project_harness.pl giving a
+#            foreign folder its own where.pl/code_index.pl/AGENTS.md.
+
+use strict;
+use warnings;
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/../lib";
+use File::Path qw(make_path);
+use File::Slurp qw(read_file write_file);
+use File::Temp qw(tempdir);
+use Test::More;
+
+my $root = "$FindBin::Bin/..";
+
+require JawnOS::Domain::Coding;
+require JawnOS::Domain::Loader;
+require './perl/help.pl';
+require "$root/lib/JawnOS/Manager/Part29.pm";
+
+{
+	no warnings 'redefine';
+	*Manager::coding_path = sub { &subs::coding_path(@_) };
+	*Manager::coding_repo = sub { $root };
+}
+
+sub source {
+	my ($rel) = @_;
+	return read_file("$root/$rel");
+}
+
+# --- the registry --------------------------------------------------------------
+subtest 'projects save, list, resolve by prefix and remove' => sub {
+	my %settings;
+	no warnings 'redefine';
+	local *subs::setting_grabber = sub { my ($o) = @_; return $settings{ $o->{'setting'} }; };
+	local *subs::setting_setter = sub {
+		my ($o) = @_;
+		$settings{ $o->{'setting'} } = $o->{'value'};
+		return 1;
+	};
+	local *subs::home = sub {
+		my ($p) = @_;
+		$p = '' unless defined $p;
+		$p =~ s{^~}{$ENV{'HOME'} // '/tmp'};
+		return $p;
+	};
+	local *subs::format_name = sub { my ($s) = @_; $s =~ s/_/ /g; return ucfirst $s; };
+	local *subs::device_setter = sub { 'local' };
+	local *subs::misc_setting_list = sub { {} };
+
+	my $list = &subs::coding_project_list();
+	is(scalar @{$list}, 1, 'with nothing saved the list is the built-in project');
+	is($list->[0]->{'name'}, 'jawnos', 'the built-in project is jawnos');
+	is($list->[0]->{'kind'}, 'jawnos', 'and it carries the house instruction pack');
+	is($list->[0]->{'base_ref'}, 'origin/working', 'branching from origin/working as before');
+
+	my $dir = tempdir(CLEANUP => 1);
+	my $rec = &subs::coding_project_save({
+		name => 'Widget App!', label => 'Widget', path => $dir,
+		base_ref => 'main', kind => 'plain', test_command => 'make test',
+	});
+	ok($rec, 'a plain project on a real folder saves');
+	is($rec->{'name'}, 'widget-app', 'its name is slugified');
+	is($rec->{'kind'}, 'plain', 'with the plain pack');
+	is($rec->{'test_command'}, 'make test', 'and its test command');
+
+	is(&subs::coding_project_save({ name => 'nope', path => "$dir/missing" }), '',
+		'a folder that does not exist will not save');
+
+	$list = &subs::coding_project_list();
+	ok((grep { $_->{'name'} eq 'widget-app' } @{$list}), 'the saved project lists');
+	my $found = &subs::coding_project_for_path("$dir/src/deep");
+	is(($found || {})->{'name'}, 'widget-app', 'a subfolder resolves to its project');
+	ok(!defined &subs::coding_project_for_path('/definitely/not/here'), 'an unrelated folder is in no project');
+
+	is(&subs::coding_project_remove('jawnos'), 0, 'the built-in project cannot be removed');
+	is(&subs::coding_project_remove('widget-app'), 1, 'a saved project removes');
+	ok(!(grep { $_->{'name'} eq 'widget-app' } @{&subs::coding_project_list()}), 'and stops listing');
+};
+
+subtest 'legacy location folders import as plain projects' => sub {
+	my %settings;
+	my $dir = tempdir(CLEANUP => 1);
+	no warnings 'redefine';
+	local *subs::setting_grabber = sub { my ($o) = @_; return $settings{ $o->{'setting'} }; };
+	local *subs::setting_setter = sub { $settings{ $_[0]->{'setting'} } = $_[0]->{'value'}; return 1; };
+	local *subs::home = sub {
+		my ($p) = @_;
+		$p = '' unless defined $p;
+		$p =~ s{^~}{$ENV{'HOME'} // '/tmp'};
+		return $p;
+	};
+	local *subs::format_name = sub { my ($s) = @_; $s =~ s/_/ /g; return ucfirst $s; };
+	local *subs::device_setter = sub { 'local' };
+	local *subs::misc_setting_list = sub { { local => { photo_location => $dir, other => 'x' } } };
+
+	my $list = &subs::coding_project_list();
+	my ($imported) = grep { $_->{'name'} eq 'photo' } @{$list};
+	ok($imported, 'a *_location row appears as a project');
+	is($imported->{'kind'}, 'plain', 'as a plain project');
+	is($imported->{'path'}, $dir, 'at its configured folder');
+};
+
+# --- the instruction pack --------------------------------------------------------
+subtest 'a plain project gets its own pack, jawnos keeps the house one' => sub {
+	my %settings;
+	my $dir = tempdir(CLEANUP => 1);
+	write_file("$dir/AGENTS.md", "PROJECTRULES fixture words.\n");
+	no warnings 'redefine';
+	local *subs::setting_grabber = sub { my ($o) = @_; return $settings{ $o->{'setting'} }; };
+	local *subs::setting_setter = sub { $settings{ $_[0]->{'setting'} } = $_[0]->{'value'}; return 1; };
+	local *subs::home = sub {
+		my ($p) = @_;
+		$p = '' unless defined $p;
+		$p =~ s{^~}{$ENV{'HOME'} // '/tmp'};
+		return $p;
+	};
+	local *subs::format_name = sub { my ($s) = @_; $s =~ s/_/ /g; return ucfirst $s; };
+	local *subs::device_setter = sub { 'local' };
+	local *subs::misc_setting_list = sub { {} };
+
+	&subs::coding_project_save({ name => 'widget-app', label => 'Widget', path => $dir,
+		base_ref => 'main', kind => 'plain', test_command => 'make test' });
+
+	my $folder = $dir;
+	local *subs::coding_conversation_folder = sub { $folder };
+	my $plain = Manager::coding_system_prompt('widget-thread', { phase => 'write' });
+	like($plain, qr/PROJECTRULES/, 'the project\'s own protocols come first');
+	unlike($plain, qr/never tests_for --staged/, 'with no house test-picker override');
+	like($plain, qr/plain \(non-JawnOS\) project/, 'saying it is a plain project');
+	like($plain, qr/make test/, 'and naming its test command');
+	like($plain, qr/scripts\/where\.pl/, 'and pointing at the project locator');
+
+	$folder = &subs::home('~/jawnos');
+	my $house = Manager::coding_system_prompt('house-thread', { phase => 'write' });
+	like($house, qr/never tests_for --staged/, 'the house project keeps the house pack');
+};
+
+# --- the route and the pickers ---------------------------------------------------
+subtest 'the project route and picker plumbing' => sub {
+	my $misc_ctrl = source('lib/JawnOS/Controller/manager_misc11.pm');
+	my $misc_rts  = source('lib/JawnOS/Routes/manager_misc11.pm');
+	my $ide_tpl   = source('templates/ide.html.ep');
+	my $plat_tpl  = source('templates/configure/plat_setting_list.html.ep');
+	like($misc_ctrl, qr/sub action_37583\b/, 'the project action exists');
+	like($misc_ctrl, qr{coding_project_save}, 'and saves through the registry');
+	like($misc_rts, qr{\[37583, 'post', '/manager/coding/project', 'action_37583'\]}, 'the project route is registered');
+	like($misc_ctrl, qr/coding_project_list\(\)/, 'the model catalogue folds projects into the folder picker');
+	like($ide_tpl, qr/coding_project_list\(\)/, 'the files side lists projects too');
+	like($plat_tpl, qr/coding_project_add/, 'Configure → Plat → Coding can add a project');
+	like($plat_tpl, qr{/manager/coding/project}, 'posting to the project route');
+};
+
+# --- the harness bootstrapper ------------------------------------------------------
+subtest 'project_harness gives a foreign folder its own harness' => sub {
+	my $dir = tempdir(CLEANUP => 1);
+	make_path("$dir/lib", "$dir/src");
+	write_file("$dir/lib/Foo.pm", "package Foo;\nsub frobnicate_xyz { return 1; }\n1;\n");
+	write_file("$dir/src/main.js", "function widgetZap() { return 2; }\n");
+
+	my $out = qx(perl $root/scripts/project_harness.pl --init $dir --label Fixture --base-ref main --no-index 2>&1);
+	is($? >> 8, 0, 'the harness installs cleanly') or diag $out;
+	ok(-x "$dir/scripts/where.pl", 'with an executable where.pl');
+	ok(-x "$dir/scripts/code_index.pl", 'and code_index.pl');
+	my $agents = read_file("$dir/AGENTS.md");
+	like($agents, qr/scripts\/where\.pl/, 'its AGENTS.md names the locator');
+	like($agents, qr/`main`/, 'and the base ref it was given');
+
+	my $found = qx(perl $dir/scripts/where.pl --no-log frobnicate_xyz 2>&1);
+	like($found, qr{lib/Foo\.pm:\d+}, 'its where.pl finds a Perl sub by name') or diag $found;
+	my $found_js = qx(perl $dir/scripts/where.pl --no-log widgetZap 2>&1);
+	like($found_js, qr{src/main\.js:\d+}, 'and a JS function in src/') or diag $found_js;
+
+	# A second run keeps what is there: marked files survive untouched.
+	write_file("$dir/scripts/where.pl", read_file("$dir/scripts/where.pl") . "\n# sentinel-keep\n");
+	write_file("$dir/AGENTS.md", "my own words\n");
+	$out = qx(perl $root/scripts/project_harness.pl --init $dir --no-index 2>&1);
+	is($? >> 8, 0, 'a second run also succeeds');
+	like(read_file("$dir/scripts/where.pl"), qr/sentinel-keep/, 'keeping the existing where.pl');
+	is(read_file("$dir/AGENTS.md"), "my own words\n", 'and the existing AGENTS.md');
+
+	$out = qx(perl $root/scripts/project_harness.pl --init $dir --no-index --force 2>&1);
+	unlike(read_file("$dir/scripts/where.pl"), qr/sentinel-keep/, '--force replaces it');
+
+	$out = qx(perl $root/scripts/project_harness.pl --init $dir/missing --no-index 2>&1);
+	ok(($? >> 8) != 0, 'a folder that does not exist is refused');
+};
+
+done_testing();

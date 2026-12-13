@@ -435,6 +435,127 @@ sub coding_conversation_folder_set {
 	return $abs;
 }
 
+# ---- the project registry ---------------------------------------------------
+# A project is a folder the IDE and its agents can work in on purpose: a name,
+# where it lives, the ref its worktrees branch from, and which instruction pack
+# a run there follows (the house's own, or the project's plain one). One house
+# setting holds the saved list. The misc *_location rows the IDE used to borrow
+# as roots import as plain projects, so nothing already configured stops
+# appearing in the files side or the agent's folder picker.
+
+sub coding_project_default {
+	return { name => 'jawnos', label => 'jawnos', path => &subs::home('~/jawnos'),
+		base_ref => 'origin/working', kind => 'jawnos', test_command => '' };
+}
+
+sub coding_project_saved_list {
+	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'coding_projects', device => 'all' }) };
+	$raw = eval { &subs::setting_grabber({ app => '__president', setting => 'coding_projects' }) }
+		unless defined $raw && length $raw;
+	my $saved = (defined $raw && length $raw) ? eval { decode_json($raw) } : undef;
+	return (ref $saved eq 'ARRAY') ? $saved : [];
+}
+
+sub coding_project_list {
+	my @out;
+	my %seen;
+	my $push = sub {
+		my ($rec) = @_;
+		return unless ref $rec eq 'HASH' && defined $rec->{'path'} && length $rec->{'path'};
+		my $path = &subs::home($rec->{'path'});
+		return if $seen{$path}++;
+		my $base = $rec->{'base_ref'} || '';
+		$base = 'HEAD' unless $base =~ /^[A-Za-z0-9][A-Za-z0-9._\/-]*$/;
+		push @out, {
+			name         => ($rec->{'name'} || ''),
+			label        => (length($rec->{'label'} || '') ? $rec->{'label'} : ($rec->{'name'} || $path)),
+			path         => $path,
+			base_ref     => $base,
+			kind         => ($rec->{'kind'} || '') eq 'jawnos' ? 'jawnos' : 'plain',
+			test_command => ($rec->{'test_command'} || ''),
+		};
+	};
+	$push->(&coding_project_default());
+	$push->($_) for @{&coding_project_saved_list()};
+	# Legacy roots: every configured *_location folder is a plain project too.
+	my $misc = eval { &subs::misc_setting_list() } || {};
+	my $device = eval { &subs::device_setter() } || '';
+	my $rows = (ref $misc eq 'HASH' && ref $misc->{$device} eq 'HASH') ? $misc->{$device} : {};
+	foreach my $key (sort keys %{$rows}) {
+		next unless $key =~ /_location$/;
+		my $path = $rows->{$key};
+		next unless defined $path && length $path;
+		my $name = $key;
+		$name =~ s/_location$//;
+		$push->({ name => $name, label => &subs::format_name($name), path => $path,
+			base_ref => 'HEAD', kind => 'plain' });
+	}
+	return \@out;
+}
+
+# Add or replace one saved project. Returns the record as listed, or '' when
+# the name or the folder will not do (the folder must exist, as the picker
+# promises only folders a run can really work in).
+sub coding_project_save {
+	my ($rec) = @_;
+	return '' unless ref $rec eq 'HASH';
+	my $name = lc($rec->{'name'} || '');
+	$name =~ s/[^a-z0-9_-]/-/g;
+	$name =~ s/^-+//;
+	$name =~ s/-+$//;
+	return '' unless length $name;
+	return '' if $name eq 'jawnos';
+	my $abs = eval { Cwd::abs_path(&subs::home($rec->{'path'} || '')) };
+	return '' unless defined $abs && length $abs && -d $abs;
+	my $label = $rec->{'label'} || '';
+	$label =~ s/^\s+|\s+$//g;
+	$label = substr($label, 0, 60);
+	my $base = $rec->{'base_ref'} || '';
+	$base =~ s/^\s+|\s+$//g;
+	$base = 'HEAD' unless $base =~ /^[A-Za-z0-9][A-Za-z0-9._\/-]*$/;
+	my $test = $rec->{'test_command'} || '';
+	$test =~ s/^\s+|\s+$//g;
+	my $clean = {
+		name => $name, label => (length $label ? $label : $name), path => $abs,
+		base_ref => $base, kind => ($rec->{'kind'} || '') eq 'jawnos' ? 'jawnos' : 'plain',
+		test_command => substr($test, 0, 200),
+	};
+	my $saved = [ grep { ($_->{'name'} || '') ne $name } @{&coding_project_saved_list()} ];
+	push @{$saved}, $clean;
+	&subs::setting_setter({ app => '__president', setting => 'coding_projects',
+		value => encode_json($saved), device => 'all' });
+	return $clean;
+}
+
+sub coding_project_remove {
+	my ($name) = @_;
+	$name = lc($name || '');
+	return 0 unless length $name && $name ne 'jawnos';
+	my $saved = &coding_project_saved_list();
+	my $kept = [ grep { ($_->{'name'} || '') ne $name } @{$saved} ];
+	return 0 if scalar @{$kept} == scalar @{$saved};
+	&subs::setting_setter({ app => '__president', setting => 'coding_projects',
+		value => encode_json($kept), device => 'all' });
+	return 1;
+}
+
+# The project a folder belongs to: the longest registered path it sits in or
+# under, so a subfolder of a project still picks that project up. Undef when
+# the folder is in no project (the run then treats it as plain, in place).
+sub coding_project_for_path {
+	my ($folder) = @_;
+	my $abs = eval { Cwd::abs_path(&subs::home($folder || '')) };
+	$abs = &subs::home($folder || '') unless defined $abs && length $abs;
+	return undef unless length $abs;
+	my $best;
+	foreach my $rec (@{&coding_project_list()}) {
+		my $path = $rec->{'path'};
+		next unless $abs eq $path || index($abs, "$path/") == 0;
+		$best = $rec if !$best || length($path) > length($best->{'path'});
+	}
+	return $best;
+}
+
 # Whether a model reasons before it answers. This mirrors Ai2's test by name,
 # kept local so reading a conversation's settings never lazy-loads the transport
 # module (a unit test may have localized the model call it replaces).
@@ -3399,8 +3520,13 @@ our $coding_conversation_repo = sub {
 	return $folder unless $is_git && length $primary && -d $primary;
 	my $default_repo = &subs::home('~/jawnos');
 	# The nightly tree branches from origin/working. Another repository has no such
-	# remote convention, so its worktree starts at the commit it is on now.
-	my $default = ($primary eq $default_repo) ? 1 : 0;
+	# remote convention, so its worktree starts at the commit it is on now --
+	# unless the project registry names its base ref, which is then fetched
+	# best-effort and used when it resolves.
+	my $project = eval { &subs::coding_project_for_path($primary) } || {};
+	my $project_base = (ref $project eq 'HASH') ? ($project->{'base_ref'} || '') : '';
+	my $default = ($primary eq $default_repo
+		|| ((($project->{'kind'} || '') eq 'jawnos') && (($project->{'path'} || '') eq $primary))) ? 1 : 0;
 	my $scope = $default ? '' : '-' . substr(Digest::SHA::sha1_hex($primary), 0, 8);
 	my $base = "$primary/.worktrees";
 	my $path = "$base/coding-$slug$scope";
@@ -3433,6 +3559,25 @@ our $coding_conversation_repo = sub {
 		# Best effort: a fetch that cannot reach the network must not stop the run.
 		$coding_git_run->('git', '-C', $primary, 'fetch', 'origin', 'working');
 		$base_ref = 'origin/working';
+	}
+	elsif (length $project_base && $project_base ne 'HEAD') {
+		my $remote_branch = $project_base;
+		$remote_branch =~ s/^origin\///;
+		$coding_git_run->('git', '-C', $primary, 'fetch', 'origin', $remote_branch);
+		my (undef, $has_ref) = $coding_git_run->('git', '-C', $primary, 'rev-parse', '--verify', '--quiet', $project_base);
+		if ($has_ref) {
+			$base_ref = $project_base;
+		}
+		else {
+			my (undef, $has_head) = $coding_git_run->('git', '-C', $primary, 'rev-parse', '--verify', 'HEAD');
+			unless ($has_head) {
+				if ($lock_fh) {
+					eval { flock($lock_fh, Fcntl::LOCK_UN()) };
+					close $lock_fh;
+				}
+				return $folder;
+			}
+		}
 	}
 	else {
 		# A repository with no commit yet has nothing to branch from; work in it in

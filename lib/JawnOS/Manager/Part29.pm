@@ -3892,12 +3892,19 @@ sub coding_system_prompt {
 	my $folder = eval { &subs::coding_conversation_folder($conversation) };
 	$folder = &subs::home('~/jawnos') unless defined $folder && length $folder;
 	my $repo = &subs::home('~/jawnos');
+	# Which project the folder belongs to decides the instruction pack: a plain
+	# project follows its own rules only (its AGENTS.md, its test command, its
+	# base ref), never this tree's picker or landing queue; the house project
+	# keeps the full protocols with this tree's as the fallback.
+	my $project = eval { &subs::coding_project_for_path($folder) } || {};
+	$project = {} unless ref $project eq 'HASH';
+	my $plain_project = (($project->{'kind'} || '') eq 'plain') ? 1 : 0;
 	# The chosen folder's own rules come first; this tree's are the fallback for
 	# a folder that keeps none, so an agent working elsewhere is still bounded by
 	# the house's protocols.
 	my $path = -f "$folder/docs/coding_agent_protocols.md" ? "$folder/docs/coding_agent_protocols.md"
 		: (-f "$folder/AGENTS.md" ? "$folder/AGENTS.md" : '');
-	unless (length $path) {
+	unless (length $path || $plain_project) {
 		$path = -f "$repo/docs/coding_agent_protocols.md" ? "$repo/docs/coding_agent_protocols.md"
 			: (-f "$repo/AGENTS.md" ? "$repo/AGENTS.md" : '');
 	}
@@ -3921,8 +3928,23 @@ sub coding_system_prompt {
 	# ("tests_for --staged"). This surface's commit action stages the files at
 	# commit time, so --staged would see nothing; the override rides after the
 	# protocols so it is the last word on the point.
-	$system .= "\nOn this surface: the commit action stages its files when it commits, so run tests_for on the changed paths - never tests_for --staged - even where the protocols above say --staged.\n"
-		if $phase eq 'write';
+	if ($phase eq 'write') {
+		if ($plain_project) {
+			my $check = ($project->{'test_command'} || '');
+			$system .= "\nOn this surface: this is a plain (non-JawnOS) project. Follow the project's own instructions above"
+				. (length $check ? "; verify with `$check`.\n" : "; verify with the project's own test or check command if it has one.\n")
+				. "There is no house test picker or landing queue here: finish with a commit on this run's branch and say so.\n";
+		}
+		else {
+			$system .= "\nOn this surface: the commit action stages its files when it commits, so run tests_for on the changed paths - never tests_for --staged - even where the protocols above say --staged.\n";
+		}
+	}
+	if (scalar keys %{$project}) {
+		$system .= "\nProject: " . ($project->{'label'} || $project->{'name'} || '') . " at " . ($project->{'path'} || $folder)
+			. " (base " . ($project->{'base_ref'} || 'HEAD') . ").";
+		$system .= "\nUse this folder's scripts/where.pl and scripts/code_index.pl when they are present; they are this project's locator and semantic index."
+			if $plain_project;
+	}
 	$system .= "\nWorking folder: $folder.";
 	$system .= "\nIf that folder is a git repository, do your work in the worktree the run made for this conversation; if it is not a repository, work in the folder directly and skip the worktree step.";
 	# No clock here: a changing line at the head of a request invalidates the
