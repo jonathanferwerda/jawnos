@@ -24,6 +24,7 @@ use File::Copy qw(copy);
 use File::Path qw(make_path);
 use FindBin ();
 use Getopt::Long qw(GetOptions);
+use JSON::PP ();
 
 my $root = abs_path("$FindBin::Bin/..");
 my ($init, $label, $base_ref, $no_index, $force);
@@ -71,6 +72,52 @@ foreach my $name (qw(where.pl code_index.pl)) {
 	print ($existed ? "updated $to\n" : "copied  $to\n");
 }
 
+my $detected_test_command;
+{
+	my ($make_test, $make_check);
+	foreach my $makefile (qw(Makefile makefile GNUmakefile)) {
+		my $path = "$target/$makefile";
+		next unless -f $path;
+		open my $mf, '<', $path or next;
+		while (my $line = <$mf>) {
+			$make_test = 1 if $line =~ /^test\s*:/;
+			$make_check = 1 if $line =~ /^check\s*:/;
+		}
+		close $mf;
+	}
+	if ($make_test) {
+		$detected_test_command = 'make test';
+	}
+	elsif ($make_check) {
+		$detected_test_command = 'make check';
+	}
+	if (!defined $detected_test_command && -f "$target/package.json") {
+		if (open my $pf, '<', "$target/package.json") {
+			local $/;
+			my $raw = <$pf>;
+			close $pf;
+			if (defined $raw && length $raw) {
+				my $decoded = eval { JSON::PP->new->decode($raw) };
+				if (!$@ && ref $decoded eq 'HASH' && ref $decoded->{'scripts'} eq 'HASH') {
+					my $script = $decoded->{'scripts'}->{'test'};
+					if (defined $script && length $script && $script !~ /no test specified/) {
+						$detected_test_command = 'npm test';
+					}
+				}
+			}
+		}
+	}
+	if (!defined $detected_test_command && (grep { -f "$target/$_" } qw(pyproject.toml pytest.ini setup.cfg tox.ini))) {
+		$detected_test_command = 'pytest';
+	}
+	if (!defined $detected_test_command && -f "$target/Cargo.toml") {
+		$detected_test_command = 'cargo test';
+	}
+}
+if (defined $detected_test_command) {
+	print "test command detected: $detected_test_command (register it in the project form)\n";
+}
+
 my $agents = "$target/AGENTS.md";
 if (-e $agents && !$force) {
 	print "kept    $agents\n";
@@ -83,7 +130,12 @@ else {
 	print $fh "- Every change happens in a worktree: `git worktree add .worktrees/<task> -b agent/<task> $base_ref` from this folder. Never write in the primary checkout.\n";
 	print $fh "- Look a name up before searching: `perl scripts/where.pl <name>` prints file:line. Grep only for literals and comments.\n";
 	print $fh "- Meaning search: `perl scripts/code_index.pl --query \"<words>\"` (its index lives at run/code_index.db here).\n";
-	print $fh "- Before a commit, run this project's own tests. Finish with a commit on the branch; there is no JawnOS landing queue here.\n";
+	if (defined $detected_test_command) {
+		print $fh "- Before a commit, run `$detected_test_command` and fix what it names. Finish with a commit on the branch; there is no JawnOS landing queue here.\n";
+	}
+	else {
+		print $fh "- Before a commit, run this project's own tests. Finish with a commit on the branch; there is no JawnOS landing queue here.\n";
+	}
 	close $fh;
 	print "wrote   $agents\n";
 }

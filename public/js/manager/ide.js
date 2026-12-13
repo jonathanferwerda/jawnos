@@ -614,6 +614,22 @@ $(document).on('click', '.ide_project_add', function() {
 	});
 });
 
+$(document).on('click', '.ide_project_remove', function() {
+	var row = $(this).closest('.ide_project_row');
+	var name = $(this).data('name') || row.data('name') || '';
+	var path = row.data('path') || '';
+	var selector = ideSelect(ideWindowOr(this), '.ide_folder_selector');
+	var wasSelected = selector.val() === path;
+	$.post('/manager/coding/project', { remove: '1', name: name }, function(r) {
+		if (!r || !r.ok) { return; }
+		row.remove();
+		selector.find('option').filter(function() { return $(this).val() === path; }).remove();
+		if (wasSelected) {
+			selector.val('./').trigger('change');
+		}
+	});
+});
+
 function ideFolderSelector(folder, search, win) {
 	var timestamp = Date.now();
 	var source = ideWind(win);

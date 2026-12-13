@@ -3134,12 +3134,30 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		$rel = '' unless defined $rel;
 		return '' if $rel eq '.shots' || index($rel, '.shots/') == 0;
 		my $repo_now = coding_repo();
-		my $primary_now = &subs::coding_real_path(&subs::home('~/jawnos'));
 		my $repo_real = &subs::coding_real_path($repo_now);
-		return '' unless length $primary_now && length $repo_real && $repo_real eq $primary_now;
+		return '' unless length $repo_real;
+		# Every registered project's primary checkout is read-only, not only
+		# ~/jawnos: writes belong in that project's own worktrees.
+		my %primary;
+		my $primary_now = &subs::coding_real_path(&subs::home('~/jawnos'));
+		$primary{$primary_now} = '' if length $primary_now;
+		my $projects = eval { &subs::coding_project_list() };
+		if (ref $projects eq 'ARRAY') {
+			foreach my $rec ( @{$projects} ) {
+				next unless ref $rec eq 'HASH' && defined $rec->{'path'} && length $rec->{'path'};
+				my $real = &subs::coding_real_path($rec->{'path'});
+				next unless length $real;
+				my $base = $rec->{'base_ref'} || '';
+				$primary{$real} = $base
+					if !exists $primary{$real} || (length $base && !length $primary{$real});
+			}
+		}
+		return '' unless exists $primary{$repo_real};
+		my $base_ref = $primary{$repo_real};
+		$base_ref = 'HEAD' unless defined $base_ref && length $base_ref;
 		my (undef, $ignored) = $subs::coding_git_run->('git', '-C', $repo_now, 'check-ignore', '-q', '--', $rel);
 		return '' if $ignored;
-		return 'refused: ' . (length $rel ? "$rel is" : 'this is') . ' in the primary checkout, which is read-only for agents at every access level - writes belong in a worktree. Make one from the repo root (git worktree add .worktrees/<task> -b agent/<task> origin/working), run the thread there (its Folder), and write there instead. (.shots/ and gitignored files are exempt.)';
+		return 'refused: ' . (length $rel ? "$rel is" : 'this is') . ' in the primary checkout, which is read-only for agents at every access level - writes belong in a worktree. Make one from the repo root (git worktree add .worktrees/<task> -b agent/<task> ' . $base_ref . '), run the thread there (its Folder), and write there instead. (.shots/ and gitignored files are exempt.)';
 	};
 	if ($a eq 'list') {
 		my $abs = coding_path($action->{'path'});
@@ -3367,6 +3385,17 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			push @abs, $abs;
 		}
 		my $repo = coding_repo();
+		unless (-f "$repo/scripts/tests_for.pl") {
+			my $proj = eval { &subs::coding_project_for_path(coding_repo()) } || {};
+			my $plain = (ref $proj eq 'HASH' && ($proj->{'kind'}//'') eq 'plain') ? 1 : 0;
+			if ($plain) {
+				return '(no test command is registered for this project - add one in the project form, or run its tests with the run/terminal tools)'
+					unless length($proj->{'test_command'} // '');
+				my $out = `cd @{[&subs::coding_shell_quote($repo)]} && timeout 300 $proj->{'test_command'} 2>&1`;
+				$out = $coding_tool_cap->($out);
+				return $out =~ /\S/ ? $out : '(no output)';
+			}
+		}
 		my ($out) = $coding_tool_run->(
 			[ $^X, "$repo/scripts/tests_for.pl", @abs ], 120, $repo);
 		$out = $coding_tool_cap->($out);
@@ -3378,6 +3407,19 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		return 'refused: test needs "files", a list of test files under t/'
 			unless ref $files eq 'ARRAY' && @{$files};
 		my $repo = coding_repo();
+		my $proj = eval { &subs::coding_project_for_path(coding_repo()) } || {};
+		my $plain = (ref $proj eq 'HASH' && ($proj->{'kind'}//'') eq 'plain') ? 1 : 0;
+		if ($plain) {
+			for my $f ( @{$files} ) {
+				my $abs = coding_path($f);
+				return 'refused: that path is outside the repo or not allowed' unless $abs;
+			}
+			return '(no test command is registered for this project - add one in the project form, or run its tests with the run/terminal tools)'
+				unless length($proj->{'test_command'} // '');
+			my $out = `cd @{[&subs::coding_shell_quote($repo)]} && timeout 300 $proj->{'test_command'} 2>&1`;
+			$out = $coding_tool_cap->($out);
+			return $out =~ /\S/ ? $out : '(no output)';
+		}
 		my $repo_real = &subs::coding_real_path($repo);
 		my @rel;
 		for my $f ( @{$files} ) {
@@ -3413,6 +3455,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $app = $action->{'app'} // '';
 		return 'refused: help needs an app name' unless $app =~ /^[a-z][a-z0-9_]*$/;
 		my $repo = coding_repo();
+		return '(no app help in this project)' unless -f "$repo/scripts/agent_help.pl";
 		my ($out) = $coding_tool_run->(
 			[ $^X, "$repo/scripts/agent_help.pl", $app ], 30, $repo);
 		$out = $coding_tool_cap->($out);
@@ -3433,7 +3476,8 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		$limit = 20 if $limit > 20;
 		# The code index ranks source symbols by meaning. Query it in process; a
 		# missing index or an embed outage is a plain answer, never a failed turn.
-		my $found = eval { &subs::code_index_query($query, { limit => $limit }) };
+		my $index_path = eval { &subs::code_index_path_for_repo(coding_repo()) };
+		my $found = eval { &subs::code_index_query($query, { limit => $limit, path => $index_path }) };
 		unless (ref $found eq 'HASH' && $found->{'ok'}) {
 			my $why = (ref $found eq 'HASH' ? ($found->{'error'} // '') : '');
 			return 'the code index is unavailable here' . (length $why ? ': ' . $why : '');
@@ -3787,6 +3831,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 	}
 	if ($a eq 'bump') {
 		my $repo = coding_repo();
+		return 'no version bump in this project - skipped' unless -f "$repo/scripts/version_bump.pl";
 		my $v = `cd "$repo" && perl scripts/version_bump.pl 2>&1`;
 		chomp $v;
 		# the commit that follows reads the version; the old number may be cached
@@ -3798,7 +3843,10 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		$msg =~ s/["`\$\\]/ /g;
 		$msg =~ s/\s+/ /g;
 		$msg =~ s/^\s+|\s+$//g;
-		my $v = &subs::jawn_version();
+		my $proj = eval { &subs::coding_project_for_path(coding_repo()) } || {};
+		my $plain = (ref $proj eq 'HASH' && ($proj->{'kind'}//'') eq 'plain') ? 1 : 0;
+		my $v = $plain ? '' : &subs::jawn_version();
+		my $commit_msg = length $v ? "v$v - $msg" : $msg;
 		my $repo = coding_repo();
 		# the change must pass the verifier before it is committed: Perl compiles,
 		# JavaScript parses, templates compile, and no file was truncated. A file that
@@ -3832,10 +3880,25 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 				if length $run_conv && eval { &subs::coding_conversation_auto_approve($run_conv) };
 		}
 		my $cmd = 'cd ' . &subs::coding_shell_quote($repo) . ' && git add -- ' . $paths . ' 2>&1'
-			. ' && ' . $auto_env . 'git commit -m ' . &subs::coding_shell_quote("v$v - $msg") . ' -- ' . $paths . ' 2>&1';
+			. ' && ' . $auto_env . 'git commit -m ' . &subs::coding_shell_quote($commit_msg) . ' -- ' . $paths . ' 2>&1';
 		my $out = `$cmd`;
 		$out = '' unless defined $out;
 		if (length $out > 4000) { $out = substr($out, 0, 4000); }
+		# A plain project keeps its index fresh on the same commit cadence, in
+		# the background: the house index ticks on landing, a plain project's
+		# own lands here, and neither holds up the commit that answers.
+		eval {
+			my $project = eval { &subs::coding_project_for_path(coding_repo()) };
+			if (ref $project eq 'HASH' && ($project->{'kind'} || '') eq 'plain'
+				&& defined $project->{'path'} && length $project->{'path'}
+				&& -f "$project->{'path'}/run/code_index.db"
+				&& -f "$project->{'path'}/scripts/code_index.pl") {
+				my $qpath = &subs::coding_shell_quote($project->{'path'});
+				my $refresh = "(cd $qpath && perl scripts/code_index.pl --build --if-due --repo $qpath >/dev/null 2>&1 &)";
+				eval { system($refresh) };
+			}
+			1;
+		};
 		return $out =~ /\S/ ? $out : '(committed)';
 	}
 	if ($a eq 'push') {

@@ -279,6 +279,9 @@ subtest 'locate and help call the repo scripts' => sub {
 # tests that observe it and a help lead, so a plain-words first move does not
 # need a follow-up read, tests_for and locate.
 subtest 'semantic ranks the code index and bundles context' => sub {
+	# Load the module before stubbing it: the semantic verb resolves
+	# code_index_path_for_repo first, and that load would redefine the stubs.
+	&subs::preload('code_index_path_for_repo');
 	local *subs::code_index_enabled = sub { 1 };
 
 	my $tmp = tempdir(CLEANUP => 1);

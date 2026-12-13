@@ -157,6 +157,9 @@ subtest 'the project route and picker plumbing' => sub {
 	like($ide_tpl, qr/ide_project_add_toggle/, 'the files side can add a project folder');
 	like($ide_js, qr{/manager/coding/project}, 'posting to the project route from the IDE');
 	like($ide_js, qr/ide_project_add_toggle/, 'the add-project form folds away');
+	like($ide_tpl, qr/ide_project_remove/, 'the files side carries a remove control for saved projects');
+	like($ide_tpl, qr/coding_project_saved_list/, 'listing only the saved projects that can be removed');
+	like($ide_js, qr/ide_project_remove/, 'and posts the removal from the IDE');
 	unlike($plat_tpl, qr/coding_project_add/, 'and Plat no longer carries it');
 	my $agent_tpl = source('templates/apps/ide_agent.html.ep');
 	my $agent_js = source('public/js/manager/ide_agent.js');
@@ -198,6 +201,16 @@ subtest 'project_harness gives a foreign folder its own harness' => sub {
 
 	$out = qx(perl $root/scripts/project_harness.pl --init $dir/missing --no-index 2>&1);
 	ok(($? >> 8) != 0, 'a folder that does not exist is refused');
+};
+
+subtest 'project_harness detects a make test command' => sub {
+	my $dir = tempdir(CLEANUP => 1);
+	write_file("$dir/Makefile", "test:\n\t\@echo marker\n");
+
+	my $out = qx(perl $root/scripts/project_harness.pl --init $dir --label Fixture --no-index 2>&1);
+	is($? >> 8, 0, 'the harness installs cleanly') or diag $out;
+	like($out, qr/test command detected: make test/, 'and reports the detected test command');
+	like(read_file("$dir/AGENTS.md"), qr/make test/, 'and names it in AGENTS.md');
 };
 
 done_testing();

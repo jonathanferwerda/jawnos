@@ -51,6 +51,20 @@ sub code_index_path {
 	return $dir . '/code_index.db';
 }
 
+# The index for $repo: a worktree under <root>/.worktrees/<name> reads the
+# index built in <root>/run, when one is there; anything else (a plain repo
+# path, an unknown root, no built index) keeps the house index.
+sub code_index_path_for_repo {
+	my ($repo) = @_;
+	$repo = '' unless defined $repo;
+	$repo =~ s{/+$}{} unless $repo eq '/';
+	my $root = $repo;
+	$root = $1 if $repo =~ m{^(.*)/\.worktrees/[^/]+$};
+	my $candidate = "$root/run/code_index.db";
+	return $candidate if length $root && -f $candidate;
+	return &code_index_path();
+}
+
 sub code_index_model {
 	my $m = eval { &setting_grabber({ app => 'mail', setting => 'code_index_model' }) };
 	return (defined $m && length $m) ? $m : $CODE_INDEX_MODEL;
@@ -855,6 +869,7 @@ sub code_index_context {
 	my $found = eval { &code_index_query($text, {
 		limit => ($opts->{'limit'} // 4),
 		min_score => (defined $opts->{'min_score'} ? $opts->{'min_score'} : 0.55),
+		path => &code_index_path_for_repo($repo),
 	}) };
 	return '' unless ref $found eq 'HASH' && $found->{'ok'};
 	my $rows = $found->{'matches'};

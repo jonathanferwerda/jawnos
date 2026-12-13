@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Coding.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Domain/Render.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Controller/manager_agent_host.pm perl/gb/03_engines_and_tools.pl perl/gb/coding_tools.jawncode perl/help.pl perl/help/topics_apps.pl templates/apps/ide_agent.html.ep templates/apps/coding_chat.html.ep public/js/manager/coding.js public/js/manager/ide_agent.js public/js/manager/coding/02_panels.js public/css/manager.css docs/AGENTS-agents.md docs/agentic-mode-roadmap.md docs/jawncode.md t/1259-jawncode-coding-tools-flip.t
+# tests-for: lib/JawnOS/Domain/Coding.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Domain/CodeIndex.pm lib/JawnOS/Domain/Render.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Controller/manager_agent_host.pm perl/gb/03_engines_and_tools.pl perl/gb/coding_tools.jawncode perl/help.pl perl/help/topics_apps.pl templates/apps/ide_agent.html.ep templates/apps/coding_chat.html.ep public/js/manager/coding.js public/js/manager/ide_agent.js public/js/manager/coding/02_panels.js public/css/manager.css docs/AGENTS-agents.md docs/agentic-mode-roadmap.md docs/jawncode.md t/1259-jawncode-coding-tools-flip.t
 # covers:    The Coding agent's per-conversation access mode. Sandbox is
 #            today's verbs and no shell; Off adds one terminal verb that runs
 #            on the machine the conversation runs on. The mode defaults to
@@ -34,6 +34,13 @@ require JawnOS::Domain::Render;
 require './perl/gb/03_engines_and_tools.pl';
 require './perl/help.pl';
 require "$root/lib/JawnOS/Manager/Part29.pm";
+
+# Preload the real coding_repo/home before any subtest stubs them: the
+# generalized primary-write guard reads the project registry, whose legacy
+# import loads Misc (coding_repo's module) on first use, and a module that
+# loads under a local stub would overwrite it (see Loader::preload).
+&subs::preload('coding_repo');
+&subs::preload('home');
 
 # The Manager wrappers are normally installed by Manager.pm; this suite loads
 # the part on its own, so stand them in.
@@ -511,6 +518,78 @@ subtest 'the primary checkout refuses writes at every access level' => sub {
 	unlink "$primary/run/probe-auto-approve.txt";
 };
 
+# --- a worktree reads its project's own code index -----------------------------
+subtest 'code_index_path_for_repo finds the index a worktree belongs to' => sub {
+	require JawnOS::Domain::CodeIndex;
+	my $tmp = tempdir(CLEANUP => 1);
+	make_path("$tmp/plain/run");
+	make_path("$tmp/plain/.worktrees/wt");
+	write_file("$tmp/plain/run/code_index.db", '');
+
+	is(&subs::code_index_path_for_repo("$tmp/plain/.worktrees/wt"),
+		"$tmp/plain/run/code_index.db",
+		'a worktree path resolves to the project root index');
+	is(&subs::code_index_path_for_repo("$tmp/plain/.worktrees/wt/"),
+		"$tmp/plain/run/code_index.db",
+		'a trailing slash does not change the answer');
+	is(&subs::code_index_path_for_repo("$tmp/nothere/.worktrees/wt"),
+		&subs::code_index_path(),
+		'with no index at the root it falls back to the house index');
+	is(&subs::code_index_path_for_repo("$tmp/elsewhere"),
+		&subs::code_index_path(),
+		'a repo with no built index falls back too');
+};
+
+# --- every registered project's primary refuses writes -------------------------
+subtest 'a plain project primary refuses writes, its worktree does not' => sub {
+	my $home = tempdir(CLEANUP => 1);
+	my $primary = "$home/jawnos";
+	my $plainproj = "$home/plainproj";
+	my $make_repo = sub {
+		my ($dir) = @_;
+		make_path($dir);
+		write_file("$dir/AGENTS.md", "# AGENTS.md fixture\n");
+		write_file("$dir/.gitignore", "run/\n");
+		my $git = sub { system('git', '-C', $dir, '-c', 'user.name=House', '-c', 'user.email=house@test', @_) == 0 };
+		return $git->('init', '-q') && $git->('add', '-A') && $git->('commit', '-qm', 'base');
+	};
+	ok($make_repo->($primary), 'the fixture jawnos primary is a git repo') or return;
+	ok($make_repo->($plainproj), 'the fixture plain primary is a git repo') or return;
+
+	no warnings 'redefine';
+	local *subs::home = sub {
+		my ($p) = @_;
+		$p = '' unless defined $p;
+		$p =~ s{^~}{$home};
+		return $p;
+	};
+	local *subs::coding_project_list = sub {
+		return [
+			{ name => 'jawnos', label => 'jawnos', path => $primary,
+				base_ref => 'origin/working', kind => 'jawnos', test_command => '' },
+			{ name => 'plainproj', label => 'plainproj', path => $plainproj,
+				base_ref => 'HEAD', kind => 'plain', test_command => '' },
+		];
+	};
+	my $repo_now = $plainproj;
+	local *Manager::coding_repo = sub { $repo_now };
+	local $subs::coding_repo_override = $plainproj;
+
+	my $before = read_file("$plainproj/AGENTS.md");
+	my $obs = Manager::coding_execute(undef, { action => 'write', path => 'AGENTS.md', content => "x\n" }, {}, {});
+	like($obs, qr/read-only for agents/, 'a write to the plain primary is refused like the house primary');
+	like($obs, qr/-b agent\/<task> HEAD/, 'and the recipe names that project\'s base ref');
+	is(read_file("$plainproj/AGENTS.md"), $before, 'and nothing was written there');
+
+	my $wt = "$plainproj/.worktrees/wt";
+	make_path($wt);
+	$repo_now = $wt;
+	$subs::coding_repo_override = $wt;
+	$obs = Manager::coding_execute(undef, { action => 'write', path => 'AGENTS.md', content => "x\n" }, {}, {});
+	like($obs, qr/^wrote/, 'a write in the plain project\'s worktree is allowed');
+	unlink "$wt/AGENTS.md";
+};
+
 # --- only the offered tools are named, and a repeat refusal stops the run ----
 subtest 'a tool that is not offered is refused hard, and a second refusal stops the run' => sub {
 	is(&subs::coding_task_phase('where is the sync cursor written?'), 'read',
@@ -636,6 +715,70 @@ subtest 'the run record and the emitted registry' => sub {
 		waitpid($pid, 0);
 		is($? >> 8, 0, 'the jawncode guard is green') or diag($log . $elog);
 	}
+};
+
+# --- a plain project falls back instead of the house scripts -------------------
+subtest 'a plain project falls back instead of the house scripts' => sub {
+	my %settings;
+	no warnings 'redefine';
+	local *subs::setting_grabber = sub { my ($o) = @_; return $settings{ $o->{'setting'} }; };
+	local *subs::setting_setter = sub {
+		my ($o) = @_;
+		$settings{ $o->{'setting'} } = $o->{'value'};
+		return 1;
+	};
+	local *subs::home = sub {
+		my ($p) = @_;
+		$p = '' unless defined $p;
+		$p =~ s{^~}{$ENV{'HOME'} // '/tmp'};
+		return $p;
+	};
+	local *subs::format_name = sub { my ($s) = @_; $s =~ s/_/ /g; return ucfirst $s; };
+	local *subs::device_setter = sub { 'local' };
+	local *subs::misc_setting_list = sub { {} };
+
+	my $dir = tempdir(CLEANUP => 1);
+	write_file("$dir/AGENTS.md", "# AGENTS.md fixture\n");
+	write_file("$dir/Makefile", "test:\n\t\@echo plain-test-ran\n");
+	write_file("$dir/x.js", "console.log('before');\n");
+	ok(system('git', '-C', $dir, 'init', '-q') == 0, 'the fixture plain project is a git repo') or return;
+	ok(system('git', '-C', $dir, 'config', 'user.name', 'Plain Test') == 0
+		&& system('git', '-C', $dir, 'config', 'user.email', 'plain@test') == 0,
+		'with a local git identity for its commit');
+	ok(system('git', '-C', $dir, 'add', '-A') == 0
+		&& system('git', '-C', $dir, 'commit', '-qm', 'base') == 0,
+		'with its tree committed');
+
+	my $rec = &subs::coding_project_save({ name => 'plainproj', path => $dir,
+		kind => 'plain', test_command => 'make test' });
+	ok($rec, 'the fixture registers as a plain project with a test command') or return;
+	is($rec->{'kind'}, 'plain', 'as a plain project');
+
+	local *Manager::coding_repo = sub { $dir };
+	local $subs::coding_repo_override = $dir;
+
+	my $out = act({ action => 'tests_for', paths => ['x.js'] });
+	like($out, qr/plain-test-ran/, 'tests_for runs the registered test command');
+	unlike($out, qr/tests_for\.pl|No such file|Can't open/, 'and not the missing house picker');
+
+	$out = act({ action => 'test', files => ['x.js'] });
+	like($out, qr/plain-test-ran/, 'test runs the registered test command');
+	unlike($out, qr/refused: test only runs files under t\//, 'and does not demand t/ files');
+
+	is(act({ action => 'help', app => 'ide' }), '(no app help in this project)',
+		'help says there is no app help here');
+	is(act({ action => 'bump' }), 'no version bump in this project - skipped',
+		'bump is skipped here');
+
+	write_file("$dir/x.js", "console.log('after');\n");
+	$out = Manager::coding_execute(undef, { action => 'commit', message => 'plain change' },
+		{ 'x.js' => 1 }, { run => undef });
+	like($out, qr/plain change/, 'the commit succeeds in the plain project');
+	my $subject = `git -C "$dir" log -1 --format=%s`;
+	$subject = '' unless defined $subject;
+	chomp $subject;
+	unlike($subject, qr/^v\d+\.\d+\.\d+ -/, 'the commit message carries no house version prefix');
+	like($subject, qr/plain change/, 'and carries the given message');
 };
 
 done_testing();

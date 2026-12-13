@@ -198,6 +198,14 @@
 			<input class="ide_project_field ide_project_test" placeholder="test command (optional)" spellcheck="false" style="display:block;width:100%;box-sizing:border-box;margin:3px 0;padding:4px 6px;" hint="<%= &subs::ui('Test command') %>">
 			<button type="button" class="ide_project_add hover" hint="<%= &subs::ui('Add project') %>" style="font:inherit;font-size:12px;padding:3px 9px;border-radius:5px;border:1px solid var(--line);background:transparent;color:inherit;cursor:var(--jawnos-cursor-pointer, pointer);"><%= &subs::ui('Add project') %></button>
 			<span class="ide_project_add_error" style="display:block;color:#d9534f;font-size:12px;margin-top:4px;"></span>
+<div class="ide_project_list" style="margin-top:6px;">
+  <% foreach my $p (@{&subs::coding_project_saved_list()}) { %>
+    <div class="ide_project_row" data-name="<%= $p->{'name'} %>" data-path="<%= $p->{'path'} %>" style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:2px 0;font-size:12px;">
+      <span><%= $p->{'label'} %> — <%= $p->{'path'} %></span>
+      <button type="button" class="ide_project_remove hover" data-name="<%= $p->{'name'} %>" hint="Remove this project" style="font:inherit;font-size:12px;padding:1px 6px;border-radius:5px;border:1px solid var(--line);background:transparent;color:inherit;cursor:var(--jawnos-cursor-pointer, pointer);">✕</button>
+    </div>
+  <% } %>
+</div>
 		</div>
 		<div id="ide_files">
 			<%== include 'apps/ide_files', files => $files %>
