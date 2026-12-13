@@ -649,7 +649,13 @@ sub run_wave {
 
 	# A working-trunk coordinator must not move the primary checkout: the app
 	# follows main, and only the promotion job moves it. --no-apply is that mode.
-	my ($applied, $apply_why) = $opt->{'apply'} ? apply_primary($primary, $opt->{'trunk'}) : (1, '');
+	# A ticket enqueued with --allow-dirty asked for exactly this: land on the
+	# trunk, but never fast-forward the primary over its uncommitted work.
+	my $wave_allow_dirty = (grep { (($_->{'ticket'} || {})->{'allow_dirty'}) } @integrated) ? 1 : 0;
+	my ($applied, $apply_why) = ($opt->{'apply'} && !$wave_allow_dirty) ? apply_primary($primary, $opt->{'trunk'}) : (1, '');
+	if ($wave_allow_dirty && $opt->{'apply'}) {
+		logit('a ticket in this wave landed with --allow-dirty: the primary is left for promotion, not fast-forwarded over its uncommitted work');
+	}
 	my $restart = 'skipped';
 	my $last = $integrated[-1];
 	my ($restart_needed, $runtime_assets) = LandQueue::landing_restart_plan(\@scope_paths);

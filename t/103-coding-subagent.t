@@ -102,7 +102,11 @@ ok(!&subs::coding_child_allowed('agent'), 'a child may not start another child')
 
 	($list, $err) = &subs::coding_batch_validate(
 		{ actions => [ { action => 'run', command => 'perl -c x.pl' } ] }, 0);
-	ok(!defined $list && $err =~ /cannot batch/, 'run never batches, even a compile check');
+	ok($list && !$err, 'run may batch in a primary run (each item still whitelist-checked)');
+
+	($list, $err) = &subs::coding_batch_validate(
+		{ actions => [ { action => 'run', command => 'perl -c x.pl' } ] }, 1);
+	ok(!defined $list && $err =~ /subagent batch/, 'but run still never batches in a subagent');
 
 	($list, $err) = &subs::coding_batch_validate(
 		{ actions => [ map { { action => 'read', path => "f$_.pl" } } 1 .. 7 ] }, 0);

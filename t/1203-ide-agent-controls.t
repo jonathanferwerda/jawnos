@@ -64,6 +64,8 @@ like($files_tpl, qr/<option value="\.\/">jawnos<\/option>/, 'the files side name
 unlike($files_tpl, qr/>President</, 'and not by the old President name');
 like($files_tpl, qr/ide_project_add_toggle/, 'the files side can add a project folder');
 like($agent_tpl, qr/ide_agent_project_add_toggle/, 'and the agent side can add one beside Folder');
+like($agent_tpl, qr/ide_agent_auto_approve/, 'the Configure row carries an Auto approve toggle');
+like($agent_js, qr/ideAgentAutoApprovePaint/, 'painted from the thread config');
 like($agent_tpl, qr/class="coding_chat_stats"/, 'the inline chat has the run stats line');
 like($agent_tpl, qr/coding_chat_stats_elapsed.*coding_chat_stats_rate/s,
 	'with elapsed, tokens up and down, and the rate');
@@ -251,7 +253,7 @@ like($panels, qr/visibilitychange/, 'and reconnects when the window comes back')
 like($panels, qr/r\.error && !r\.state/, 'and a peer error is not read as a dead run');
 
 # ---- the help topic keeps up with the controls -----------------------------
-like($help, qr/'Model', 'Access', 'Think', 'Level', 'Trash'/, 'the IDE topic names the new controls');
+like($help, qr/'Model', 'Access', 'Auto approve', 'Think', 'Level', 'Trash'/, 'the IDE topic names the new controls');
 like($help, qr/'Folder'/, 'and the working folder');
 like($help, qr/Trash beside \+ New/, 'the trash is described in the on-screen words');
 like($help, qr/'Select all', 'Archive', 'Restore', 'Delete', 'Clear'/, 'the IDE topics name the bulk bar controls');

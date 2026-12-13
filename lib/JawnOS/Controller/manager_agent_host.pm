@@ -69,7 +69,7 @@ sub action_41202 {
 	my $pen_uuid = $c->param('pen_uuid') // '';
 	$pen_uuid =~ s/[^A-Za-z0-9_-]//g;
 	my %set;
-	foreach my $key (qw(model thinking thinking_level folder access)) {
+	foreach my $key (qw(model thinking thinking_level folder access auto_approve)) {
 		my $value = $c->param($key);
 		$set{$key} = $value if defined $value;
 	}
@@ -273,7 +273,7 @@ sub action_41211 {
 	return $c->render(json => { error => 'no such conversation' }) unless length $name;
 	&subs::setting_setter({ app => '__president', setting => ($kind eq 'coding' ? 'coding_conversation_' : 'guide_conversation_') . $name, value => encode_json([]) });
 	if ($kind eq 'coding') {
-		foreach my $key (qw(model thinking thinking_level folder access access_v2)) {
+		foreach my $key (qw(model thinking thinking_level folder access access_v2 auto_approve)) {
 			&subs::setting_deleter({ app => '__president', setting => 'coding_' . $key . '_' . $name });
 		}
 		&subs::setting_deleter({ app => '__president', setting => 'coding_archived_' . $name, device => 'all' });
@@ -295,7 +295,7 @@ sub action_41212 {
 	$conversation =~ s/[^A-Za-z0-9_-]//g;
 	$conversation = 'coding' unless length $conversation;
 	my %set;
-	foreach my $key (qw(model thinking thinking_level folder access)) {
+	foreach my $key (qw(model thinking thinking_level folder access auto_approve)) {
 		my $value = $c->param($key);
 		$set{$key} = $value if defined $value;
 	}

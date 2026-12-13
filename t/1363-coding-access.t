@@ -99,6 +99,13 @@ subtest 'a conversation is sandbox until the person turns it off' => sub {
 	is(&subs::coding_conversation_config('ide')->{'access'}, 'off',
 		'the whole config carries the access mode');
 
+	is(&subs::coding_conversation_auto_approve('ide'), 0, 'auto approve starts off');
+	$config = &subs::coding_conversation_config_set('ide', { auto_approve => 'on' });
+	is($config->{'auto_approve'}, 'on', 'the setter answers with auto approve on');
+	is(&subs::coding_conversation_auto_approve('ide'), 1, 'and it reads back');
+	&subs::coding_conversation_config_set('ide', { auto_approve => 'anything' });
+	is(&subs::coding_conversation_auto_approve('ide'), 0, 'only the word on turns it on');
+
 	&subs::coding_conversation_config_set('ide', { access => 'sandbox' });
 	is(&subs::coding_conversation_access('ide'), 'sandbox', 'turning it back is sandbox');
 	&subs::coding_conversation_config_set('ide', { access => 'nonsense' });
@@ -374,6 +381,8 @@ subtest 'the bar carries an Off/Guard/Sandbox selector per conversation' => sub 
 	like($chat_config, qr/coding_chat_forget/, 'and forget is');
 	like($coding_js, qr/function codingChatConfigToggle\b/, 'Configure opens and shuts the floating settings row');
 	like($coding_js, qr/click.*coding_chat_config_toggle/, 'the floating Configure button is bound');
+	like($chat_tpl, qr/coding_chat_auto_approve/, 'the floating Configure row carries Auto approve');
+	like($coding_js, qr/function codingChatAutoApproveSave/, 'and saves it like access');
 
 	like($ide_js, qr/function ideAgentAccessPaint\b/, 'the IDE paints the selector');
 	like($ide_js, qr/select\.val\(value\)/, 'setting the selected level');
@@ -396,18 +405,38 @@ subtest 'the bar carries an Off/Guard/Sandbox selector per conversation' => sub 
 	like($panels, qr/coding_pending_terminal/, 'from the pushed frame too');
 	like($panels, qr/A command waits for your yes/, 'with the person\'s question');
 
-	like($misc_ctrl, qr/qw\(model thinking thinking_level host folder access\)/,
-		'the config route accepts access');
-	like($misc_ctrl, qr/qw\(model thinking thinking_level folder access\)/,
+	like($misc_ctrl, qr/qw\(model thinking thinking_level host folder access auto_approve\)/,
+		'the config route accepts access and auto_approve');
+	like($misc_ctrl, qr/qw\(model thinking thinking_level folder access auto_approve\)/,
 		'the heal route carries it with the task');
 	like($misc_ctrl, qr/access => \$src->\{'access'\}/, 'and a Pen handoff copies it');
-	like($host_ctrl, qr/qw\(model thinking thinking_level folder access\)/,
+	like($host_ctrl, qr/qw\(model thinking thinking_level folder access auto_approve\)/,
 		'the host stores the choice where the run happens');
 	like($host_ctrl, qr/coding_pending_terminal/, 'and relays a staged command to the gateway');
 
-	like($help, qr/'Model', 'Access', 'Think'/, 'the help topic names the control');
+	like($help, qr/'Access', 'Auto approve', 'Think'/, 'the help topic names the control');
 	like($help, qr/Access in that row is the thread\\'s own reach/,
 		'and explains the three levels in the on-screen words');
+};
+
+# --- auto approve skips the pauses; commands may batch -------------------------
+subtest 'auto approve skips the approval pauses and commands may batch' => sub {
+	my $coding = source('lib/JawnOS/Domain/Coding.pm');
+	like($coding, qr/&& !&coding_conversation_auto_approve\(\$conversation\)/,
+		'the commit review pause is skipped when the thread auto-approves');
+	like($coding, qr/length \$why && &coding_conversation_auto_approve\(\$conversation\)/,
+		'a lone destructive terminal command is confirmed when it does');
+	like($coding, qr/length \$bwhy && &coding_conversation_auto_approve\(\$conversation\)/,
+		'and so is a batched one');
+	like($coding, qr/' --allow-dirty'/, 'the land path passes --allow-dirty for such a thread');
+
+	my (undef, $err) = &subs::coding_batch_validate(
+		{ actions => [ { action => 'run', command => 'perl -c x.pl' },
+			{ action => 'terminal', command => 'echo hi' } ] }, 0, {}, 'guard');
+	is($err, undef, 'run and terminal may batch in a primary run');
+	my (undef, $cerr) = &subs::coding_batch_validate(
+		{ actions => [ { action => 'run', command => 'x' } ] }, 1, {}, 'guard');
+	like($cerr, qr/subagent batch/, 'but never in a subagent batch');
 };
 
 # --- only the offered tools are named, and a repeat refusal stops the run ----

@@ -625,6 +625,7 @@ sub coding_conversation_config {
 		host          => $house_host,
 		folder        => &coding_conversation_folder($name),
 		access        => &coding_conversation_access($name),
+		auto_approve  => (&coding_conversation_auto_approve($name) ? 'on' : 'off'),
 	};
 }
 
@@ -650,6 +651,18 @@ sub coding_conversation_access {
 	}
 	$chosen = lc("$chosen");
 	return ($chosen eq 'off' || $chosen eq 'guard') ? $chosen : 'sandbox';
+}
+
+# Whether this thread answers yes itself: a commit goes ahead without the
+# review pause, a guarded destructive command runs without waiting, and the
+# commit+land path may pass --allow-dirty (the primary's uncommitted work is
+# left for promotion, never swept in). Off unless the thread chose it in its
+# Configure row; a missing row is off, never silently on.
+sub coding_conversation_auto_approve {
+	my ($conversation) = @_;
+	my $name = &coding_conversation_key($conversation);
+	my $chosen = &coding_conv_setting('coding_auto_approve_', $name);
+	return (defined $chosen && lc("$chosen") eq 'on') ? 1 : 0;
 }
 
 # What the task is asking for, in two phases: `read` is an investigation or a
@@ -861,6 +874,10 @@ sub coding_conversation_config_set {
 		$mode =~ s/^\s+|\s+$//g;
 		$mode = ($mode eq 'off' || $mode eq 'guard') ? $mode : 'sandbox';
 		&subs::setting_setter({ app => '__president', setting => 'coding_access_v2_' . $name, value => $mode, device => 'all' });
+	}
+	if (exists $opt->{'auto_approve'}) {
+		my $on = (defined $opt->{'auto_approve'} && lc("$opt->{'auto_approve'}") eq 'on') ? 'on' : 'off';
+		&subs::setting_setter({ app => '__president', setting => 'coding_auto_approve_' . $name, value => $on, device => 'all' });
 	}
 	if (exists $opt->{'host'}) {
 		my $host = defined $opt->{'host'} ? "$opt->{'host'}" : '';
@@ -1477,7 +1494,8 @@ sub coding_land_run {
 	$ahead = 0 unless $ahead =~ /^\d+$/;
 	return { ok => 0, error => 'the branch has no commits to queue' } unless $ahead > 0;
 	my $cmd = 'cd ' . &subs::coding_shell_quote($worktree)
-		. ' && perl scripts/land_enqueue.pl --trunk working --json 2>&1';
+		. ' && perl scripts/land_enqueue.pl --trunk working --json'
+		. (&coding_conversation_auto_approve($conversation) ? ' --allow-dirty' : '') . ' 2>&1';
 	my $out = `$cmd`;
 	$out = '' unless defined $out;
 	my $row;
@@ -1585,7 +1603,7 @@ sub coding_batch_validate {
 	my ($action, $child, $located, $access) = @_;
 	return (undef, undef) unless ref $action eq 'HASH' && defined $action->{'actions'};
 	my $list = $action->{'actions'};
-	return (undef, 'a batch needs an "actions" list of read-only actions')
+	return (undef, 'a batch needs an "actions" list of batchable actions')
 		unless ref $list eq 'ARRAY' && @{$list};
 	return (undef, "a batch carries at most $coding_batch_max actions; split the rest into the next turn")
 		if @{$list} > $coding_batch_max;
@@ -1601,7 +1619,7 @@ sub coding_batch_validate {
 	}
 	my %ok = $child
 		? map { $_ => 1 } qw(list read)
-		: map { $_ => 1 } qw(list read grep git tests_for locate help semantic);
+		: map { $_ => 1 } qw(list read grep git tests_for locate help semantic run terminal);
 	# The names this batch has located so far: seeded from the run, then each
 	# locate item in order, so [locate X, grep X] is allowed while a bare
 	# grep X is not.
@@ -1617,7 +1635,7 @@ sub coding_batch_validate {
 			unless length $verb;
 		return (undef, $child
 			? "batch item " . ($i + 1) . " ($verb): a subagent batch may carry only list and read; drop $verb or send an allowed verb alone"
-			: "batch item " . ($i + 1) . " ($verb) cannot batch; batch only list, read, grep, git, tests_for, locate, help, semantic - send $verb alone next turn")
+			: "batch item " . ($i + 1) . " ($verb) cannot batch; batch only list, read, grep, git, tests_for, locate, help, semantic, run, terminal - send $verb alone next turn")
 			unless $ok{$verb};
 		if (!$child && $verb eq 'locate') {
 			my $name = $sub->{'name'} // '';
@@ -1673,7 +1691,7 @@ sub coding_batch_bounce {
 	return '' unless $ok{ $action->{'action'} // '' };
 	return $child
 		? "refused: that read can batch. Send ONE actions-batch - {\"actions\":[{...},{...}]} with up to $coding_batch_max list/read actions for every independent read you need next, and the answers come back together labelled [1/N]. Do not spend a turn per read. If this turn truly needs only this one read, send it alone again and it will run."
-		: "refused: that read can batch. Send ONE actions-batch - {\"actions\":[{...},{...}]} with up to $coding_batch_max read-only actions (list, read, git, tests_for, help) for every independent read you need next, and the answers come back together labelled [1/N]. Do not spend a turn per read. If this turn truly needs only this one read, send it alone again and it will run.";
+		: "refused: that read can batch. Send ONE actions-batch - {\"actions\":[{...},{...}]} with up to $coding_batch_max read-only actions (list, read, git, tests_for, help, run, terminal) for every independent read you need next, and the answers come back together labelled [1/N]. Do not spend a turn per read. If this turn truly needs only this one read, send it alone again and it will run.";
 }
 
 # Whether a single grep bounces, unexecuted, toward the tool that answers it.
@@ -2239,7 +2257,7 @@ sub coding_run_subagent {
 				$opt->{'model'}, $opt->{'fallback'},
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => $window_now->()->{'text'} },
-				  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
+				  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, tests, spawns an agent, or ends the turn (say/done) - those always go alone. run and terminal commands may batch: they run in order, each still checked, and a destructive one still waits for its yes unless the thread auto-approves.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
 				$opt->{'thinking'}, 'coding_assistant', { run => $opt->{'run'}, json => 1 }
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
@@ -2252,7 +2270,7 @@ sub coding_run_subagent {
 					$opt->{'model'}, $opt->{'fallback'},
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $window_now->()->{'text'} },
-					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
+					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, tests, spawns an agent, or ends the turn (say/done) - those always go alone. run and terminal commands may batch: they run in order, each still checked, and a destructive one still waits for its yes unless the thread auto-approves.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { run => $opt->{'run'}, json => 1 }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -2278,7 +2296,7 @@ sub coding_run_subagent {
 					$opt->{'model'}, $opt->{'fallback'},
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $window_now->()->{'text'} },
-					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
+					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, tests, spawns an agent, or ends the turn (say/done) - those always go alone. run and terminal commands may batch: they run in order, each still checked, and a destructive one still waits for its yes unless the thread auto-approves.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { run => $opt->{'run'}, json => 1 }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -3892,7 +3910,7 @@ sub coding_run_job {
 				$model, $fallback,
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => $window_now->()->{'text'} },
-				  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
+				  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, tests, spawns an agent, or ends the turn (say/done) - those always go alone. run and terminal commands may batch: they run in order, each still checked, and a destructive one still waits for its yes unless the thread auto-approves.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
 				$thinking, 'coding_assistant', { on_delta => $sink, run => $id, json => 1 }
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
@@ -3908,7 +3926,7 @@ sub coding_run_job {
 					$model, $fallback,
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $window_now->()->{'text'} },
-					  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
+					  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, tests, spawns an agent, or ends the turn (say/done) - those always go alone. run and terminal commands may batch: they run in order, each still checked, and a destructive one still waits for its yes unless the thread auto-approves.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { on_delta => $sink, run => $id, json => 1 }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -3934,7 +3952,7 @@ sub coding_run_job {
 					$model, $fallback,
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $window_now->()->{'text'} },
-					  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
+					  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, tests, spawns an agent, or ends the turn (say/done) - those always go alone. run and terminal commands may batch: they run in order, each still checked, and a destructive one still waits for its yes unless the thread auto-approves.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { on_delta => $sink, run => $id, json => 1 }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -4109,10 +4127,48 @@ sub coding_run_job {
 				}
 				else {
 					my @items;
+					my $batch_stop = '';
 					foreach my $batch_idx (0 .. $#{$batch_list}) {
 						my $sub = $batch_list->[$batch_idx];
 						my $item_t0 = Time::HiRes::time();
-						my $sobs = &Manager::coding_execute(undef, $sub, \%touched);
+						my $sobs;
+						if (length $batch_stop) {
+							$sobs = 'refused: not run - an earlier command in this batch stopped (' . $batch_stop . ')';
+						}
+						elsif (($sub->{'action'} // '') eq 'terminal' && $access eq 'guard') {
+							# Batched commands go through the same staging a lone
+							# terminal action does: destructive ones wait for a yes
+							# unless the thread auto-approves, then run confirmed.
+							my $bwhy = &subs::coding_terminal_destructive($sub->{'command'} // '');
+							if (length $bwhy && &coding_conversation_auto_approve($conversation)) {
+								$sobs = &Manager::coding_execute(undef, $sub, \%touched, { access => $access, run => $id, confirmed => 1 });
+							}
+							elsif (length $bwhy) {
+								$staged_turn{ $tries - 1 } = 1;
+								my $bverdict = &coding_await_terminal($id, $conversation, $sub, $bwhy);
+								if ($bverdict eq 'approved') {
+									$sobs = &Manager::coding_execute(undef, $sub, \%touched, { access => $access, run => $id, confirmed => 1 });
+								}
+								elsif ($bverdict eq 'rejected') {
+									$sobs = 'refused: the person declined that command, so nothing ran.';
+								}
+								else {
+									$sobs = 'refused: the staged command stopped (' . $bverdict . ')';
+									$batch_stop = $bverdict;
+								}
+							}
+							else {
+								$sobs = &Manager::coding_execute(undef, $sub, \%touched, { access => $access, run => $id, confirmed => $terminal_confirmed });
+							}
+						}
+						else {
+							$sobs = &Manager::coding_execute(undef, $sub, \%touched, { access => $access, run => $id, confirmed => $terminal_confirmed });
+							if (($sub->{'action'} // '') eq 'run' && defined $sobs && $sobs =~ /^refused:/) {
+								$sobs = &subs::coding_tool_run_refusal($sobs);
+								$refused_step_verb = 'run';
+								$batch_stop = 'run refused twice' if &coding_tool_gate_record(\%refused_verb, 'run');
+							}
+						}
 						my $item_ms = int((Time::HiRes::time() - $item_t0) * 1000);
 						push @items, { action => $sub, obs => (defined $sobs ? $sobs : '') };
 						# Labelled like the combined answer the model sees, so the
@@ -4146,7 +4202,10 @@ sub coding_run_job {
 				my $staged_stop = '';
 				if ($verb eq 'terminal' && $access eq 'guard') {
 					my $why = &subs::coding_terminal_destructive($action->{'command'} // '');
-					if (length $why) {
+					if (length $why && &coding_conversation_auto_approve($conversation)) {
+						$terminal_confirmed = 1;
+					}
+					elsif (length $why) {
 						$staged_turn{ $tries - 1 } = 1;
 						my $verdict = &coding_await_terminal($id, $conversation, $action, $why);
 						if ($verdict eq 'approved') { $terminal_confirmed = 1; }
@@ -4177,7 +4236,8 @@ sub coding_run_job {
 				}
 				# A commit that follows a review uses the same touched set: the
 				# diff a person approved is the one the commit stages.
-				elsif (($action->{'action'} // '') eq 'commit' && &coding_review_setting()) {
+				elsif (($action->{'action'} // '') eq 'commit' && &coding_review_setting()
+					&& !&coding_conversation_auto_approve($conversation)) {
 					my @files = &coding_review_files(\%touched);
 					$staged_turn{ $tries - 1 } = 1;
 					my $verdict = &coding_await_commit($id, $conversation, \@files);

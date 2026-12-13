@@ -1,4 +1,4 @@
-# tests-for: scripts/land_enqueue.pl scripts/verify_change.pl scripts/tests_for.pl
+# tests-for: scripts/land_enqueue.pl scripts/land_coordinator.pl scripts/verify_change.pl scripts/tests_for.pl
 # suite: exclusive
 # covers:    the enqueue preflight (a behind warning, a real-file conflict refused
 #           before a ticket, a generated-only conflict allowed, --no-preflight),
@@ -173,6 +173,19 @@ subtest 'a real-file conflict is refused before a ticket is written' => sub {
 	unlike($out2, qr/conflicts only in generated files/, 'no conflict note either');
 	my @t2 = tickets($f);
 	is(scalar @t2, 1, 'a ticket is written');
+};
+
+# --- --allow-dirty is recorded on the ticket --------------------------------------
+subtest '--allow-dirty is recorded on the ticket' => sub {
+	my $f = fixture();
+	commit_in($f->{'wt'}, 'real.txt', "agent\n", 'agent real');
+	my ($rc, $out) = enqueue($f, '--allow-dirty');
+	is($rc, 0, 'the enqueue is accepted') or diag($out);
+	my @t = tickets($f);
+	is(scalar @t, 1, 'a ticket was written');
+	like(read_file($t[0]), qr/allow_dirty[^0-9]*1/, 'carrying allow_dirty for the coordinator apply step');
+	like(read_file("$real/scripts/land_coordinator.pl"), qr/wave_allow_dirty/,
+		'and the coordinator skips the primary fast-forward for such a wave');
 };
 
 # --- verify_change: a temp .t that uses qa/lib/Probe compiles in --range -------

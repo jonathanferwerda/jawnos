@@ -3794,8 +3794,18 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		return 'nothing to commit' unless @review;
 		my @files = map { &subs::coding_shell_quote($_) } @review;
 		my $paths = join(' ', @files);
+		# A thread that auto-approves also lets its commit pass the dirty-primary
+		# guard in-process (no terminal to set the env var in): the primary's
+		# uncommitted work stays untouched and promotion waits for it.
+		my $auto_env = '';
+		if (ref $opt eq 'HASH' && defined $opt->{'run'}) {
+			my $run_state = eval { &subs::coding_run_state_load($opt->{'run'}) };
+			my $run_conv = (ref $run_state eq 'HASH') ? ($run_state->{'conversation'} // '') : '';
+			$auto_env = 'JAWNOS_ALLOW_DIRTY_PRIMARY=1 '
+				if length $run_conv && eval { &subs::coding_conversation_auto_approve($run_conv) };
+		}
 		my $cmd = 'cd ' . &subs::coding_shell_quote($repo) . ' && git add -- ' . $paths . ' 2>&1'
-			. ' && git commit -m ' . &subs::coding_shell_quote("v$v - $msg") . ' -- ' . $paths . ' 2>&1';
+			. ' && ' . $auto_env . 'git commit -m ' . &subs::coding_shell_quote("v$v - $msg") . ' -- ' . $paths . ' 2>&1';
 		my $out = `$cmd`;
 		$out = '' unless defined $out;
 		if (length $out > 4000) { $out = substr($out, 0, 4000); }

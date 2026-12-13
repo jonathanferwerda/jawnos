@@ -108,7 +108,10 @@ function codingChatAccessSync(panel) {
 	$.get('/manager/agents/thread', { kind: 'coding', name: conv, host: panel.data('coding_host') || 'local' }, function (r) {
 		var p = codingChatPanel(panel);
 		if (!p.length || (p.attr('conversation') || p.attr('mount')) !== conv) { return; }
-		if (r && r.config) { codingChatAccessApply(p, r.config.access); }
+		if (r && r.config) {
+			codingChatAccessApply(p, r.config.access);
+			codingChatAutoApproveApply(p, r.config.auto_approve);
+		}
 	});
 }
 
@@ -122,6 +125,37 @@ function codingChatConfigToggle(panel) {
 	var open = row.css('display') === 'none';
 	row.css('display', open ? 'flex' : 'none');
 	panel.find('.coding_chat_config_toggle').attr('aria-expanded', open ? 'true' : 'false');
+}
+
+// Auto approve: this thread answers yes itself (commit review skipped,
+// guarded destructive commands run confirmed). Painted from the thread's
+// config like access; the button toggles and saves through the same route.
+function codingChatAutoApproveApply(panel, mode) {
+	panel = panel && panel.length ? panel : codingChatPanel(panel);
+	if (!panel || !panel.length) { return; }
+	var on = mode === 'on';
+	panel.data('coding_auto_approve', on ? 'on' : 'off');
+	panel.find('.coding_chat_auto_approve').attr('aria-pressed', on ? 'true' : 'false');
+}
+
+function codingChatAutoApproveSave(panel, on) {
+	panel = panel && panel.length ? panel : codingChatPanel(panel);
+	if (!panel || !panel.length) { return; }
+	codingChatAutoApproveApply(panel, on ? 'on' : 'off');
+	$.ajax({
+		url: '/manager/coding/config',
+		type: 'POST',
+		dataType: 'json',
+		data: {
+			conversation: panel.attr('conversation') || panel.attr('mount'),
+			host: panel.data('coding_host') || 'local',
+			auto_approve: on ? 'on' : 'off'
+		},
+		success: function (r) {
+			if (r && r.config) { codingChatAutoApproveApply(panel, r.config.auto_approve); }
+		},
+		error: function () { codingChatAutoApproveApply(panel, 'off'); }
+	});
 }
 
 function codingChatAccessSave(panel, mode) {
@@ -571,6 +605,10 @@ $(document).on('change', '.coding_chat_access', function () {
 		return;
 	}
 	codingChatAccessSave(panel, mode);
+});
+$(document).on('click', '.coding_chat_auto_approve', function () {
+	var panel = $(this).closest('.coding_chat');
+	codingChatAutoApproveSave(panel, panel.data('coding_auto_approve') !== 'on');
 });
 $(document).on('click', '.coding_chat_stop', function () {
 	var panel = $(this).closest('.coding_chat');

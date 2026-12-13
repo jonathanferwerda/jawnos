@@ -32,6 +32,14 @@
 # refused, or for --timeout seconds to pass (default 300). The exit is then 0
 # landed, 1 refused and 2 no verdict. Without --wait the exit is 0 once the
 # ticket exists; read the verdict later with land_status.pl --branch.
+#
+# --allow-dirty records on the ticket that the primary checkout's uncommitted
+# work must not block this landing: it sets JAWNOS_ALLOW_DIRTY_PRIMARY=1 for
+# this process (and forwards the flag to a remote authority), and the
+# coordinator then lands the ticket on the trunk but skips fast-forwarding
+# the primary, leaving its uncommitted work for promotion to meet later. It
+# is how a sandboxed agent - no terminal to export the env var in - lands a
+# thread whose person turned on auto-approve.
 
 use strict;
 use warnings;
@@ -71,6 +79,7 @@ GetOptions(
 	'timeout=s'      => \$opt{'timeout'},
 	'no-kick'        => \$opt{'no_kick'},
 	'no-preflight'   => \$opt{'no_preflight'},
+	'allow-dirty'    => \$opt{'allow_dirty'},
 	'help'           => \$opt{'help'},
 ) or usage(2);
 usage(0) if $opt{'help'};
@@ -80,6 +89,11 @@ usage(2) unless $opt{'timeout'} =~ /^\d+$/ && $opt{'timeout'} > 0;
 finish(2, 'usage', '--wait and --json cannot be combined; wait without --json, '
 	. 'or read the verdict with land_status.pl --json')
 	if $opt{'wait'} && $opt{'json'};
+
+# The flag is the env var, set here so a caller with no terminal to export it
+# in (a sandboxed coding agent) gets the same deliberate escape the hook
+# names, recorded on the ticket for the coordinator's apply step.
+$ENV{'JAWNOS_ALLOW_DIRTY_PRIMARY'} = 1 if $opt{'allow_dirty'};
 
 # The authority's own half: the worker has already pushed, so there is no local
 # branch to inspect and no primary-checkout rule. Keep the same validation the
@@ -264,6 +278,7 @@ sub enqueue_on_authority {
 	);
 	push @fwd, '--json' if $opt{'json'};
 	push @fwd, '--no-preflight' if $opt{'no_preflight'};
+	push @fwd, '--allow-dirty' if $opt{'allow_dirty'};
 
 	print STDERR "land_enqueue: pushed $branch; enqueueing on $opt{'authority'}\n"
 		unless $opt{'json'} || LandQueue::is_local_host($opt{'authority'});
@@ -373,6 +388,7 @@ sub write_or_refresh {
 		$existing->{'agent'}      = agent_name();
 		$existing->{'box'}        = $w->{'box'} if defined $w->{'box'};
 		$existing->{'remote'}     = $w->{'remote'};
+		$existing->{'allow_dirty'} = $opt{'allow_dirty'} ? 1 : 0;
 		$existing->{'worktree'}   = $w->{'worktree'} if defined $w->{'worktree'};
 		$existing->{'not_before'} = 0;
 		LandQueue::write_ticket($dir, $existing);
@@ -394,6 +410,7 @@ sub write_or_refresh {
 		base         => $w->{'base'},
 		worktree     => $w->{'worktree'},
 		remote       => $w->{'remote'} ? 1 : 0,
+		allow_dirty  => $opt{'allow_dirty'} ? 1 : 0,
 		box          => $w->{'box'} // hostname(),
 		agent        => agent_name(),
 		reason       => $opt{'reason'} // '',
@@ -485,7 +502,7 @@ land_enqueue.pl - put one committed branch in the landing queue
   perl scripts/land_enqueue.pl [--branch B] [--reason TEXT] [--agent NAME]
                                [--trunk main] [--max-queue 12] [--json]
                                [--wait] [--timeout 300] [--no-kick]
-                               [--no-preflight]
+                               [--no-preflight] [--allow-dirty]
                                [--authority HOST] [--authority-root PATH]
                                [--authority-port 8022]
   --wait holds this call until the ticket lands (exit 0), is refused (exit 1)
@@ -493,6 +510,9 @@ land_enqueue.pl - put one committed branch in the landing queue
   Before writing the ticket it warns when the branch is behind the trunk and
   refuses when its merge conflicts on a real file (a generated file the lander
   regenerates does not count). --no-preflight skips both checks.
+  --allow-dirty sets JAWNOS_ALLOW_DIRTY_PRIMARY=1 here and records it on the
+  ticket: the coordinator lands it but does not fast-forward the primary over
+  its uncommitted work (promotion meets that later).
   Writing the ticket nudges the coordinator unit to start a wave now
   (sudo -n systemctl); --no-kick (or JAWNOS_LAND_NO_KICK=1) leaves that to
   the timer.

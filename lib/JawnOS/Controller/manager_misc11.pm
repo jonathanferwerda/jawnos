@@ -535,7 +535,7 @@ sub action_37256 {
 	&subs::setting_setter({ app => '__president', setting => ($kind eq 'coding' ? 'coding_conversation_' : 'guide_conversation_') . $name, value => encode_json([]) });
 	# The conversation is gone, so its per-conversation choices must not haunt a
 	# future thread that happens to reuse the name.
-	foreach my $key (qw(model thinking thinking_level folder access)) {
+	foreach my $key (qw(model thinking thinking_level folder access auto_approve)) {
 		&subs::setting_deleter({ app => '__president', setting => 'coding_' . $key . '_' . $name })
 			if $kind eq 'coding';
 	}
@@ -655,7 +655,7 @@ sub action_37291 {
 	# change is effective even if the settings write that saved it is still in
 	# flight. Only the fields present are touched.
 	my %config_set;
-	foreach my $key (qw(model thinking thinking_level folder access)) {
+	foreach my $key (qw(model thinking thinking_level folder access auto_approve)) {
 		my $value = $c->param($key);
 		$config_set{$key} = $value if defined $value;
 	}
@@ -891,7 +891,7 @@ sub action_37573 {
 	$conversation =~ s/[^A-Za-z0-9_-]//g;
 	$conversation = 'coding' unless length $conversation;
 	my %set;
-	foreach my $key (qw(model thinking thinking_level host folder access)) {
+	foreach my $key (qw(model thinking thinking_level host folder access auto_approve)) {
 		my $value = $c->param($key);
 		$set{$key} = $value if defined $value;
 	}

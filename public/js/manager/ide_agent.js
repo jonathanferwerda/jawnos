@@ -83,8 +83,10 @@ function ideAgentConfigApply(config) {
 		panel.data('coding_thinks', config.thinks ? 1 : 0);
 		panel.data('coding_folder', config.folder || '');
 		panel.data('coding_access', (config.access === 'off' || config.access === 'guard') ? config.access : 'sandbox');
+		panel.data('coding_auto_approve', config.auto_approve === 'on' ? 'on' : 'off');
 	}
 	ideAgentAccessPaint(config.access);
+	ideAgentAutoApprovePaint(config.auto_approve);
 	var model = $('#ide_agent .ide_agent_model');
 	if (model.length && config.model) {
 		if (!model.find('option').filter(function () { return $(this).val() === config.model; }).length) {
@@ -131,6 +133,23 @@ function ideAgentAccessPaint(mode) {
 			: 'Sandbox: this conversation has the repo tools only, no shell.';
 	select.val(value).attr('hint', hint).attr('title', hint);
 }
+
+// Auto approve is the thread answering yes itself: its commits skip the
+// review pause and a guarded destructive command runs without waiting. The
+// button is a press toggle; the config reply paints it back from the host.
+function ideAgentAutoApprovePaint(mode) {
+	var btn = $('#ide_agent .ide_agent_auto_approve');
+	if (!btn.length) { return; }
+	btn.attr('aria-pressed', mode === 'on' ? 'true' : 'false');
+}
+
+$(document).on('click', '#ide_agent .ide_agent_auto_approve', function () {
+	var panel = ideAgentPanel();
+	var next = panel.data('coding_auto_approve') === 'on' ? 'off' : 'on';
+	panel.data('coding_auto_approve', next);
+	ideAgentAutoApprovePaint(next);
+	ideAgentConfigSave({ auto_approve: next });
+});
 
 $(document).on('change', '#ide_agent .ide_agent_access', function () {
 	var panel = ideAgentPanel();
