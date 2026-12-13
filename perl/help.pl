@@ -5953,6 +5953,10 @@ TXT
   patch, check, run the scoped tests, bump, commit and land. Past half the
   budget, write with what you have and finish; do not survey further. If the
   budget runs out, say so; never claim the work finished.
+- A write task has a survey budget: turns that only read, run or check add up.
+  After a few, the instruction beside the turn says to stop surveying; when it
+  says the budget is spent, a read-only reply is refused. Write or patch with
+  what you have, then read again to check the change.
 - The finishing routine is: bump, then commit with a short message. A
   conversation runs in its own worktree, so after the commit ship with
   `perl scripts/land_enqueue.pl --trunk working --wait` through run; push and

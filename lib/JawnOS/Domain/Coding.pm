@@ -92,6 +92,61 @@ sub coding_turn_note {
 	return $note;
 }
 
+# The survey budget for a write task: turns that only read do not change the
+# tree, so a model can survey forever without doing the work. After this many
+# read-only turns the instruction says to stop and write; at the hard limit a
+# read-only reply is refused. A write, patch, bump or commit resets it, so the
+# agent can survey again to check a change it made.
+our $coding_survey_soft = 6;
+our $coding_survey_hard = 12;
+
+sub coding_survey_note {
+	my ($read_turns) = @_;
+	$read_turns = (defined $read_turns && "$read_turns" =~ /^\d+$/) ? $read_turns + 0 : 0;
+	return '' if $read_turns < $coding_survey_soft;
+	if ($read_turns >= $coding_survey_hard) {
+		return "Survey budget spent: $read_turns turns without a write. Read-only"
+			. " replies are refused now; write or patch with what you have, or"
+			. " answer done and say what is still missing.";
+	}
+	return "You have spent $read_turns turns reading without writing. Stop the"
+		. " broad survey: at most one more targeted read, then write or patch"
+		. " with what you have.";
+}
+
+# A reply that only looks: a read verb, a read-only batch, the shell (often a
+# survey), or a read-scope subagent. run and test are checks, not reads: they
+# are not refused, but they do not reset the survey budget either.
+our @CODING_SURVEY_READ_VERBS = qw(list read grep git tests_for locate help semantic);
+sub coding_action_read_only {
+	my ($action) = @_;
+	return 0 unless ref $action eq 'HASH';
+	return 1 if ref $action->{'actions'} eq 'ARRAY';
+	my $verb = $action->{'action'} // '';
+	return 1 if $verb eq 'terminal';
+	if ($verb eq 'agent') {
+		my $scope = $action->{'scope'} // 'read';
+		return $scope eq 'write' ? 0 : 1;
+	}
+	my %read = map { $_ => 1 } @CODING_SURVEY_READ_VERBS;
+	return $read{$verb} ? 1 : 0;
+}
+
+# A turn that changes the tree (or ships it) resets the survey budget. A failed
+# patch still counts: the attempt is the work, not another look around.
+sub coding_action_progress {
+	my ($action) = @_;
+	return 0 unless ref $action eq 'HASH';
+	return 0 if ref $action->{'actions'} eq 'ARRAY';
+	my $verb = $action->{'action'} // '';
+	return 1 if $verb =~ /^(?:write|patch|bump|commit|learn)$/;
+	if ($verb eq 'agent') {
+		my $scope = $action->{'scope'} // 'read';
+		return $scope eq 'write' ? 1 : 0;
+	}
+	return 0;
+}
+
 # Whether a thread has grown enough that its next run should compact before it
 # starts. The whole thread is re-sent on every model call, so past this size the
 # cost is paid on every turn; a compacted thread keeps the meaning in one
@@ -203,8 +258,12 @@ our @CODING_TERMINAL_RISK = (
 	[ qr/\bdrop\s+(?:table|database|index|view)\b/i, 'drops a database object (SQL drop)' ],
 	[ qr/\btruncate\s+table\b/i, 'empties a table (SQL truncate)' ],
 	[ qr/\bdelete\s+from\b/i, 'deletes database rows (SQL delete)' ],
-	[ qr/>>?\s*\/(?:etc|usr|bin|sbin|boot|dev|lib|opt|var\/lib|System)\//,
+	[ qr/>>?\s*\/(?:etc|usr|bin|sbin|boot|lib|opt|var\/lib|System)\//,
 		'redirects output into a system path' ],
+	# A redirect to /dev/null (or /dev/stdout, /dev/stderr) is a quiet
+	# diagnostic, not a write; a redirect to a disk device is the dangerous one.
+	[ qr/>>?\s*\/dev\/(?:sd|hd|nvme|disk|mmcblk|mapper)\w*/,
+		'writes to a disk device' ],
 	[ qr/\b(?:shutdown|reboot|halt|poweroff)\b/, 'stops the machine' ],
 );
 
@@ -3469,6 +3528,10 @@ sub coding_run_job {
 		}
 		my $master = $ENV{JAWNOS_MASTER_PID} || 0;
 		my $tries = 0;
+		# Consecutive turns that only read (or checked) since the last write.
+		# Past the survey budget the instruction says to write, and a read-only
+		# reply is refused rather than executed.
+		my $read_streak = 0;
 		my ($batch_bounced, $batch_seen) = (0, 0);
 		# The lookup state is per run: %lookup_state is the bounce's own memory
 		# ({once, "name:X"}), %located_name the names that have been through
@@ -3582,11 +3645,12 @@ sub coding_run_job {
 				return $w;
 			};
 			my $system = &coding_protocols_call($tries, $turn_max) eq 'digest' ? $system_digest : $system_full;
+			my $survey_note = &coding_survey_note($read_streak);
 			my ($parts, $err) = $timed_model->(
 				$model, $fallback,
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => $window_now->()->{'text'} },
-				  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
+				  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
 				$thinking, 'coding_assistant', { on_delta => $sink, run => $id, json => 1 }
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
@@ -3602,7 +3666,7 @@ sub coding_run_job {
 					$model, $fallback,
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $window_now->()->{'text'} },
-					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
+					  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { on_delta => $sink, run => $id, json => 1 }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -3628,7 +3692,7 @@ sub coding_run_job {
 					$model, $fallback,
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $window_now->()->{'text'} },
-					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
+					  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { on_delta => $sink, run => $id, json => 1 }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -3678,6 +3742,14 @@ sub coding_run_job {
 			# told to answer with done rather than ask again.
 			my ($gate_ok, $gate_verb, $gate_text) = &subs::coding_tool_gate($action, $access, $phase);
 			my $gated = $gate_ok ? 0 : 1;
+			# A write task that has spent its survey budget gets no more looks.
+			# The refusal is the turn's observation, so the next instruction
+			# says to write; a patch or write resets the budget at the foot.
+			my $survey_refused = '';
+			if (!$gated && $phase eq 'write' && $read_streak >= $coding_survey_hard
+				&& &coding_action_read_only($action)) {
+				$survey_refused = "refused: the survey budget is spent ($read_streak turns without a write). Read-only actions are closed for this task; write or patch with what you have, or reply done and say what is still missing.";
+			}
 			my $refused_step_verb = '';
 			my $stopped_verb = '';
 			if ($gated) {
@@ -3688,6 +3760,7 @@ sub coding_run_job {
 				$state->{'updated'} = &subs::rightNow();
 			}
 			if ($gated) { }
+			elsif (length $survey_refused) { $obs = $survey_refused; }
 			elsif (($action->{'action'} // '') eq 'agent') {
 				my @tasks = &coding_action_tasks($action);
 				# A reply with two hundred tasks must not fill the run state: keep
@@ -3957,6 +4030,10 @@ sub coding_run_job {
 				$step->{'ms'} = ($children[0]{'ms'} // $tool_ms) + 0 if ref $children[0] eq 'HASH';
 				push @steps, $step;
 			}
+			# A turn that changed the tree resets the survey budget; a look, a
+			# check or a shell keeps it moving. A refused look still counts: it
+			# was a turn spent not writing.
+			$read_streak = &coding_action_progress($action) ? 0 : $read_streak + 1;
 			push @lines, 'ACTION: ' . encode_json($action);
 			push @lines, 'OBSERVATION: ' . (defined $obs ? $obs : '');
 			# A branch leaves the worktree through the queue, so the run records

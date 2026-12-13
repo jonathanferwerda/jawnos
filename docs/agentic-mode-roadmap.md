@@ -206,7 +206,10 @@ Tools:
   the next run. Stop, compact and forget are buttons. Each turn's instruction
   names the turn and the budget (capped at 300), and past half it tells the
   agent to write and finish instead of surveying; with Guard or Off one
-  `terminal` call may chain a whole survey, so several reads cost one turn.
+  `terminal` call may chain a whole survey, so several reads cost one turn. A
+  write task also has a survey budget: six read-only turns earn a warning and
+  twelve refuse a read-only reply; a write, patch, bump or commit resets it.
+  A redirect to `/dev/null` is not staged as a system-path write.
 - `[x]` A refused rebase has a sanctioned path: `scripts/coding_rebase.pl`
   fetches `origin/working` and rebases the conversation worktree, stops on a
   conflict naming the files, stages a resolved file on `--continue` (refusing
