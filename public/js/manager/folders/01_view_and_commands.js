@@ -355,6 +355,7 @@ $(document).on('contextmenu', '.folders_file, #folders_contents, #desk_layer', f
 	foldersActivateFrom(this);
 	e.preventDefault();
 	var press_x = e.clientX, press_y = e.clientY;
+	var from_desk = $(this).is('#desk_layer');
 	var surface = foldersSurfaceOf(this);
 	var st = foldersState(surface);
 	st.app = undefined;
@@ -387,6 +388,10 @@ $(document).on('contextmenu', '.folders_file, #folders_contents, #desk_layer', f
 		success:function(response) {
 			var menu = $(response.html).attr('surface', surface);
 			$('body').append(menu);
+			// The empty desktop is the one place the switcher has no bar to answer
+			// from; its rows ride the Folders menu there, so a long press on the
+			// desk changes workspaces in the desktop layout too.
+			if (from_desk && typeof jawnosShellWorkspaceRows == 'function') { jawnosShellWorkspaceRows(menu); }
 			var margin = 6;
 			var left = Math.min(press_x, $(window).width() - menu.outerWidth() - margin);
 			var top = Math.min(press_y, $(window).height() - menu.outerHeight() - margin);

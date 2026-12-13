@@ -1195,6 +1195,37 @@ $(document).on('click', '.taskbar_widget[widget="workspaces"]', function () {
 	jawnosTaskbarPanelToggle('taskbar_workspaces_panel', $(this), jawnosWorkspaceWidgetPanelBuild);
 });
 
+// A press on the empty background belongs to the workspace switcher, not to a
+// window or an app. The desktop's own cover (the Folders menu) carries the same
+// rows while the desk is up; every other layout gets the switcher panel here.
+function jawnosWorkspaceBackgroundPress(e) {
+	if (e.isDefaultPrevented()) { return; }
+	var target = $(e.target);
+	if (!target.is('canvas.background, #background')) { return; }
+	if (target.closest('.wind, .jawnos_taskbar, #start_menu, .taskbar_context').length) { return; }
+	// While the desk is up its cover answers the press with the Folders menu,
+	// which now carries the workspaces rows too.
+	if ($('#desk_layer').hasClass('active')) { return; }
+	var anchor = $('<span></span>').css({
+		position: 'fixed',
+		left: (e.clientX || 0) + 'px',
+		top: (e.clientY || 0) + 'px',
+		width: '1px',
+		height: '1px',
+		pointerEvents: 'none'
+	}).appendTo('body');
+	if (typeof jawnosTaskbarPanelToggle == 'function' && typeof jawnosWorkspaceWidgetPanelBuild == 'function') {
+		jawnosTaskbarPanelToggle('taskbar_workspaces_panel', anchor, jawnosWorkspaceWidgetPanelBuild);
+	}
+	setTimeout(function () { anchor.remove(); }, 0);
+}
+$(document).on('contextmenu', 'canvas.background, #background', function (e) {
+	// The clothesline's menu on the rail draws its gems on the same canvas; let
+	// that handler claim a gem first and answer the empty paint afterwards.
+	setTimeout(function () { jawnosWorkspaceBackgroundPress(e); }, 0);
+});
+if (typeof jawnosContextMenuOn == 'function') { jawnosContextMenuOn('canvas.background, #background'); }
+
 $(document).on('click', '#taskbar_workspaces_panel [data-workspace]', function () {
 	jawnosShellWorkspaceSet($(this).attr('data-workspace'));
 	jawnosWorkspaceWidgetPanelRebuild();

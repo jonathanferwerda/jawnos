@@ -1468,6 +1468,18 @@ sub _workspace_desk_clean {
 		}
 		$clean{'bars'} = \@bars;
 	}
+	# The primary taskbar and dock belong to the machine that hosts the desk. A
+	# client that pushes an adopted desk can arrive without the flag; naming the
+	# host's own primary pair here keeps the main bars the person laid out, for
+	# every writer, rather than trusting a client copy that says primary 0.
+	my $local_sig = &subs::signatorial_designer();
+	if (defined $clean{'host'} && length $clean{'host'} && $clean{'host'} eq $local_sig && ref $clean{'bars'} eq 'ARRAY') {
+		for my $bar ( @{ $clean{'bars'} } ) {
+			next unless ref $bar eq 'HASH';
+			my $id = $bar->{'id'} // '';
+			$bar->{'primary'} = 1 if $id eq 'bar-taskbar-main' || $id eq 'bar-dock-main';
+		}
+	}
 
 	if (ref $desk->{'windows'} eq 'ARRAY') {
 		my @windows;

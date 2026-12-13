@@ -23,6 +23,8 @@ use RepoSource;
 my $root = repo_root();
 my $routes13 = read_file("$root/lib/JawnOS/Routes/manager_misc13.pm");
 my $ctrl13 = read_file("$root/lib/JawnOS/Controller/manager_misc13.pm");
+like($ctrl13, qr/primary.*bar-taskbar-main.*bar-dock-main/s,
+	'the desk host names its own primary taskbar and dock');
 my $misc = read_file("$root/lib/JawnOS/Domain/Misc.pm");
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 my $layout = read_file("$root/templates/layouts/manager.html.ep");

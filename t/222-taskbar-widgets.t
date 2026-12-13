@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/taskbar_edit.js public/js/manager/taskbar_edit/01_window_events.js public/js/manager/taskbar_power.js public/js/manager/taskbar_network.js public/js/manager/taskbar_sound.js public/js/manager/taskbar_notifications.js public/js/manager/taskbar_desktop.js public/js/manager/taskbar_panel.js public/js/manager/notifications_toast.js templates/manager.html.ep public/css/manager.css scripts/jawnos_network.pl public/icons/network.svg public/icons/notifications.svg public/icons/desktop.svg perl/help/topics_features.pl perl/help/topics_web.pl perl/help/topics_apps.pl
+# tests-for: public/js/manager/taskbar_edit.js public/js/manager/taskbar_edit/01_window_events.js public/js/manager/taskbar_power.js public/js/manager/taskbar_network.js public/js/manager/taskbar_sound.js public/js/manager/taskbar_notifications.js public/js/manager/taskbar_desktop.js public/js/manager/taskbar_panel.js public/js/manager/notifications_toast.js templates/manager.html.ep public/css/manager.css scripts/jawnos_network.pl public/icons/network.svg public/icons/notifications.svg public/icons/desktop.svg perl/help/topics_features.pl perl/help/topics_web.pl perl/help/topics_apps.pl public/js/manager/shell_workspaces.js public/js/manager/folders/01_view_and_commands.js
 # suite: slots 2
 # covers:    Taskbar widgets - the add-items list, the three display modes, the
 #            widget order, and the network widget's Wi-Fi/Ethernet reading.
@@ -56,6 +56,13 @@ like($events, qr/jawnosTaskbarWidgetContextBuild\(widget, bar\)/, 'right-clickin
 like($events, qr/act == 'widget_mode'/, 'the mode rows are handled');
 like($events, qr/jawnosTaskbarWidgetToggle\(widget\)/, 'the add-items row toggles a widget');
 like($events, qr/pin_widget/, 'the row carries the widget name');
+
+my $workspaces = read_file("$root/public/js/manager/shell_workspaces.js");
+like($workspaces, qr/function jawnosWorkspaceBackgroundPress\(/, 'a background press opens the workspace switcher');
+like($workspaces, qr/jawnosContextMenuOn\('canvas\.background, #background'\)/, 'the background long-press is bound');
+like($workspaces, qr/jawnosTaskbarPanelToggle\('taskbar_workspaces_panel', anchor, jawnosWorkspaceWidgetPanelBuild\)/, 'the press opens the workspaces panel');
+my $folders_view = read_file("$root/public/js/manager/folders/01_view_and_commands.js");
+like($folders_view, qr/jawnosShellWorkspaceRows\(menu\)/, 'the desk context menu carries the workspaces rows');
 
 # --- the pollers ------------------------------------------------------------
 my $power = read_file("$root/public/js/manager/taskbar_power.js");

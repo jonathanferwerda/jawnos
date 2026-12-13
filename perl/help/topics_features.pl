@@ -158,6 +158,7 @@ $topic{'taskbar'} = {
 			'Press the Power widget beside the clock for its panel: the battery summary and the current source\'s power profile; Open Power opens the app.',
 			'Add or remove Power, Network, Sound, Notifications, Desktop and Workspaces under Add items -> Widgets; right-click a widget for Icon, Icon and status, or Disabled.',
 			'Press the Workspaces widget for the desktop list: pick one to switch to it, Add workspace for another (up to seven), or Remove this workspace for the one in front when it is not Main.',
+			'A long press on the background opens the same Workspaces panel from every layout; in the desktop layout the desk\'s own menu carries the workspace rows.',
 			'Press the Desktop widget to put every open window away, and press it again to bring them back.',
 			'Press the network widget for its panel: scan and join Wi-Fi, read the connected Bluetooth devices, start or stop a VPN; Open Network opens the app.',
 			'Press the sound widget for its panel: output and input volume, mute, and a press on any device to make it the default; Open Sound opens the app.',
