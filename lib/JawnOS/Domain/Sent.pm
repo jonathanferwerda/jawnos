@@ -1191,8 +1191,17 @@ sub pen_extract_consult_action {
 #       current name; field 'name' renames it ('' removes it)
 #   {scope:'custom_tick', name, on}
 #   {scope:'delete_conversation'}
-my %PEN_ROOM_CONVERSATION_FIELDS = map { $_ => 1 } qw(chatbot_conversation_name chatbot_model chatbot_system_message chatbot_topic pen_max_turns pen_media_max pen_rounds pen_chair pen_schedule pen_identity pen_owner pen_senses pen_consult pen_coding_source);
+my %PEN_ROOM_CONVERSATION_FIELDS = map { $_ => 1 } qw(chatbot_conversation_name chatbot_model chatbot_system_message chatbot_topic pen_max_turns pen_media_max pen_rounds pen_chair pen_schedule pen_free pen_identity pen_owner pen_senses pen_consult pen_coding_source);
 my %PEN_ROOM_CHARACTER_FIELDS = map { $_ => 1 } qw(model system_message vision media);
+
+# A free-run room keeps talking after the first round: the chair is asked
+# again once each rotation empties, and the room stops when the chair closes
+# it, a whole rotation of speakers says PASS (nothing new), or these two
+# safety bounds are reached. They are deliberately generous but finite, so a
+# room left on can never spend without a ceiling; Stop still halts it between
+# speakers at any point.
+my $PEN_FREE_MAX_TURNS = 24;        # model calls across one free run
+my $PEN_FREE_DEADLINE_MS = 600_000; # ten minutes of wall clock
 
 sub pen_room_apply_ops {
 	my ($conversations, $uuid, $ops) = @_;
@@ -2582,20 +2591,27 @@ sub pen_message {
 # from the person before it is bought. The budget is hard: at most max_turns
 # model calls — chair turns included — and at most media_cap generations
 # across the whole message. Between rounds the chair may invite the next
-# speaker ("Invite: @Name") or close the topic ("Close."). Folds one shared
-# room-memory note per message and one cross-room note per character turn.
+# speaker ("Invite: @Name") or close the topic ("Close."). A free-run room
+# (`pen_free`) keeps asking the chair after each rotation instead of stopping
+# at the room's own caps, up to the larger safety ceiling; it ends when the
+# chair closes, a whole rotation says PASS, the ceiling or deadline is hit, or
+# the person stops it. Folds one shared room-memory note per message and one
+# cross-room note per character turn.
 # $opts: conversation_uuid, conversation, participants, targets, msg,
 # msg_uuid, start_stamp, controller (may be undef), me, max_turns, rounds,
-# chair_key, media_cap, person, person_name, person_relation. The person is the
-# session's principal, carried to each turn so a room that opted in to knowing
-# them names them and reads the person layer; an anonymous room ignores it.
-# Returns {turns, media_used, stopped}.
+# chair_key, media_cap, free (default: the conversation's `pen_free`), person,
+# person_name, person_relation. The person is the session's principal, carried
+# to each turn so a room that opted in to knowing them names them and reads the
+# person layer; an anonymous room ignores it.
+# Returns {turns, media_used, stopped, free, reason}.
 sub pen_room_run {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
 	my $uuid = (defined $opts->{'conversation_uuid'} && !ref $opts->{'conversation_uuid'}) ? "$opts->{'conversation_uuid'}" : '';
-	return { turns => 0, media_used => 0, stopped => 0 } unless length $uuid;
+	return { turns => 0, media_used => 0, stopped => 0, free => 0, reason => 'done' } unless length $uuid;
 	my $conv = ref $opts->{'conversation'} eq 'HASH' ? $opts->{'conversation'} : {};
+	my $free = exists $opts->{'free'} ? ($opts->{'free'} ? 1 : 0)
+		: ((defined $conv->{'pen_free'} && !ref $conv->{'pen_free'} && $conv->{'pen_free'} =~ /\A(?:1|on|yes|true)\z/i) ? 1 : 0);
 	my $participants = ref $opts->{'participants'} eq 'ARRAY' ? $opts->{'participants'} : [];
 	my $senses = ref $opts->{'senses'} eq 'ARRAY' ? $opts->{'senses'} : [];
 	my @active_senses = grep { ref $_ eq 'HASH' && $_->{'enabled'} && $_->{'available'} } @{$senses};
@@ -2616,6 +2632,11 @@ sub pen_room_run {
 		return (defined $v && !ref $v && "$v" =~ /\A\d+\z/ && $v > 0) ? $v + 0 : $default;
 	};
 	my $budget = $pos_int->($opts->{'max_turns'}, 6);
+	# A free run owns a larger, still finite ceiling: the room's own speaker
+	# cap would end it after the first burst, which is the behaviour free run
+	# is meant to pass. The wall clock is the second bound.
+	$budget = $PEN_FREE_MAX_TURNS if $free && $budget < $PEN_FREE_MAX_TURNS;
+	my $deadline = $free ? ((eval { &subs::rightNow() } || 0) + $PEN_FREE_DEADLINE_MS) : 0;
 	my $rounds = $pos_int->($opts->{'rounds'}, 1);
 	$rounds = 3 if $rounds > 3;
 	my $media_cap = (defined $opts->{'media_cap'} && !ref $opts->{'media_cap'} && "$opts->{'media_cap'}" =~ /\A\d+\z/) ? $opts->{'media_cap'} + 0 : 2;
@@ -2659,12 +2680,22 @@ sub pen_room_run {
 	my @replies;
 	my $media_used = 0;
 	my $stopped = 0;
+	my $reason = '';
+	my $quiet = 0;
 	my $round = 0;
 	my $chair_pending = 0;
 	while (scalar @queue && $budget > 0) {
+		# Keep the running stamp fresh so a window opened mid-run still shows
+		# the spinner and Stop; a free run can outlive the 3-minute window.
+		eval { &subs::pen_setting_set('pen_active_' . $uuid, &subs::rightNow()) } if $free;
+		if ($free && $deadline && (eval { &subs::rightNow() } || 0) > $deadline) {
+			$reason = 'deadline';
+			last;
+		}
 		my $stop_stamp = eval { &subs::pen_setting_get('pen_stop_' . $uuid) };
 		if (defined $stop_stamp && !ref $stop_stamp && "$stop_stamp" =~ /\A\d+\z/ && $stop_stamp > $start_stamp) {
 			$stopped = 1;
+			$reason = 'stop';
 			last;
 		}
 		my $newer = eval {
@@ -2675,6 +2706,7 @@ sub pen_room_run {
 		} || [];
 		if (scalar @{$newer} && ($newer->[0]->{'uuid'} || '') ne $msg_uuid) {
 			$stopped = 1;
+			$reason = 'message';
 			last;
 		}
 		my $speaker = shift @queue;
@@ -2737,7 +2769,7 @@ sub pen_room_run {
 			}
 			eval { &subs::db_query('delete from pen_messages where contact = ? and conversation_uuid is null', 'pen') };
 			# A pending round still advances once the queue clears.
-			if (!scalar @queue && $round + 1 < $rounds) {
+			if (!scalar @queue && ($free || $round + 1 < $rounds)) {
 				$round++;
 				my $chair = $chair_speaker->();
 				if (ref $chair eq 'HASH') {
@@ -2786,7 +2818,13 @@ sub pen_room_run {
 		$plain =~ s/^\s+|\s+$//g;
 		if (!length $plain || lc($plain) eq 'pass') {
 			eval { &subs::db_query('delete from pen_messages where uuid = ?', $mesg->{'uuid'}) };
-			if ($is_chair) { @queue = (); last; }
+			if ($is_chair) { @queue = (); $reason = 'quiet' unless length $reason; last; }
+			# Free run reads a full rotation of PASS as quiet: every speaker had
+			# nothing new, so the topic has run out. A real line resets it.
+			if ($free) {
+				$quiet++;
+				if ($quiet >= scalar @{$participants}) { @queue = (); $reason = 'quiet'; last; }
+			}
 			next;
 		}
 		eval {
@@ -2800,6 +2838,9 @@ sub pen_room_run {
 		$mesg->{'body'} = $response_text;
 		$mesg->{'decrypted'} = 'yes';
 		push @replies, { speaker => $speaker, text => $plain };
+		# A chair line is administrative (an invite or a ruling), so only a
+		# participant's real line clears the quiet streak.
+		$quiet = 0 if $free && !$is_chair;
 		# A cast reply may ask a sense by name; queue that one read before the
 		# next speaker, inside the same turn budget. A sense's own answer is
 		# never scanned, so the loop cannot feed itself.
@@ -2837,6 +2878,7 @@ sub pen_room_run {
 		if ($is_chair) {
 			if ($plain =~ /\bClose\.?\s*$/i) {
 				@queue = ();
+				$reason = 'close';
 				last;
 			}
 			my $invite = '';
@@ -2844,7 +2886,7 @@ sub pen_room_run {
 			@queue = @{ $rotation_from->($invite) };
 			$round++ if (!scalar @queue);
 		}
-		elsif (!scalar @queue && $round + 1 < $rounds) {
+		elsif (!scalar @queue && ($free || $round + 1 < $rounds)) {
 			$round++;
 			my $chair = $chair_speaker->();
 			if (ref $chair eq 'HASH') {
@@ -2857,13 +2899,20 @@ sub pen_room_run {
 		unshift @queue, $sense_target if $sense_target;
 	}
 	eval { &subs::pen_setting_set('pen_active_' . $uuid, '') };
+	# Tell the window the round is over, so the spinner and Stop clear at the
+	# true end rather than on a quiet timer (a free run's turns can be slow).
+	if (ref $controller) {
+		eval { &Websocket::mail_send({ type => 'pen_room_idle', conversation_uuid => $uuid }) };
+	}
 	if (scalar @replies) {
 		my $answer = join "\n", map { ($_->{'speaker'}->{'name'} || 'Pen') . ': ' . $_->{'text'} } @replies;
 		$answer = substr($answer, 0, 2000) if length($answer) > 2000;
 		my $suds = eval { &subs::suds_grabber() };
 		eval { $_pen_memory_note->($uuid, $msg, $answer, $msg_uuid, $suds, $label) } if defined $suds;
 	}
-	return { turns => scalar @replies, media_used => $media_used, stopped => $stopped };
+	$reason = 'cap' if $free && !length $reason && $budget <= 0;
+	$reason = 'done' unless length $reason;
+	return { turns => scalar @replies, media_used => $media_used, stopped => $stopped, free => $free, reason => $reason };
 }
 
 # The person a room's `pen_owner` names, or undef. The key is a person app
@@ -3020,8 +3069,9 @@ sub pen_room_owner_label {
 }
 
 # Kick one scheduled room: file the topic as the opening line and run a
-# round under the same caps and stamps as a written one. The tick owns the
-# due arithmetic; this owns the turn.
+# round under the same caps and stamps as a written one (a free-run room runs
+# its free loop instead of one bounded round). The tick owns the due
+# arithmetic; this owns the turn.
 sub pen_room_kick {
 	my ($uuid) = @_;
 	$uuid = (defined $uuid && !ref $uuid) ? "$uuid" : '';
@@ -3107,7 +3157,13 @@ sub pen_room_tick {
 		my $active = eval { &subs::pen_setting_get('pen_active_' . $uuid) };
 		next if defined $active && !ref $active && "$active" =~ /\A\d+\z/ && ($now - $active) < 180000 && ($now - $active) >= 0;
 		eval { &subs::pen_setting_set('pen_room_last_' . $uuid, $now) };
-		$kicked++ if eval { &pen_room_kick($uuid) };
+		# A free run can hold the floor for its ten-minute ceiling, so the kick
+		# goes off this shared slow-loop process; the room starts on the house
+		# dispatcher and the other jobs keep their pace.
+		$kicked++ if eval {
+			&subs::subprocessor(sub { &pen_room_kick($uuid) }, { name => 'Pen Room' });
+			1;
+		};
 	}
 	return $kicked;
 }

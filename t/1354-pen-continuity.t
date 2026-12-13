@@ -107,7 +107,7 @@ my @ALLOW_FALLBACK;
 		'room-sched-open' => {
 			uuid => 'room-sched-open', chatbot_conversation_name => 'Scheduled principal room',
 			chatbot_model => 'room-model', chatbot_topic => 'The rota',
-			pen_identity => 'principal', pen_schedule => 1440,
+			pen_identity => 'principal', pen_schedule => 1440, pen_free => 1,
 			participants => [ { character => 'jawn' } ],
 		},
 		'room-sched-shut' => {
@@ -797,6 +797,7 @@ seed_person('conv-now', [
 	is($RUN_OPTS->{'person'}, 'owner', 'the round is handed the owner');
 	is($RUN_OPTS->{'person_name'}, 'Gou', 'with their name');
 	is($RUN_OPTS->{'person_relation'}, 'principal', 'and the principal relation');
+	is($RUN_OPTS->{'conversation'}{'pen_free'}, 1, 'and the room\'s free-run switch rides the kick');
 
 	$INSERTED = undef;
 	$RUN_OPTS = undef;

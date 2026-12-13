@@ -115,6 +115,15 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       scheduled room inherits nobody and stays anonymous. The round loop
       itself (`pen_room_run`) is shared by the websocket path and the tick.
 
+- [x] Free run (`pen_free`): with the room switch on, the loop keeps asking
+      the chair after each rotation instead of stopping at the room's own
+      Speaker/Rounds caps. It ends when the chair says Close., a whole
+      rotation of speakers replies PASS (nothing new), the safety ceiling is
+      reached (24 model calls or ten minutes), or the person stops it; the
+      Stop button and a newer message are read between every speaker, as in
+      a normal round. A scheduled room starts a free run at its cadence
+      rather than one bounded round, and every turn is still ledgered.
+
 - [x] Room owner (`pen_owner`): a principal room may name the principal it
       speaks as, so a scheduled room need not always run as the fixed house
       owner. The picker sits beside You are (a person app or people-row uuid
@@ -240,8 +249,6 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
 
 ## Later — needs a decision
 
-- Free discussion until quiet: a scheduler model call per step deciding who
-  speaks next (extra call per turn; only worth it if round-robin feels stiff).
 - Guide *write* tools stay with the Guide; a room character asking for one
   should stage through the Guide, not act itself. The read-only senses are
   Phase 4 above.

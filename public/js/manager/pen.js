@@ -894,6 +894,22 @@ function penRoomMarkIdle(root, uuid) {
 	root.find('#pen_stop_button').hide();
 }
 
+// A free-run room can spend up to ten minutes in a round, with each model call
+// taking a while. Its Stop/spinner survives the whole run (the server sends
+// pen_room_idle at the end); an ordinary room keeps the shorter fallback.
+function penRoomIsFree(root, uuid) {
+	if (!root || !root.length || !uuid) { return false; }
+	var div = root.find('#pen_free_data').first();
+	if (!div.length) { div = $('#pen_free_data').first(); }
+	var map = {};
+	try { map = JSON.parse(div.text() || '{}') || {}; } catch (e) { map = {}; }
+	return !!map[uuid];
+}
+
+function penRoomQuietMs(root, uuid) {
+	return penRoomIsFree(root, uuid) ? 660000 : 60000;
+}
+
 function penRoomInitialise(force) {
 	penRoomPlaceholder();
 	$.each(document.querySelectorAll('#pen_active_data'), function (_, div) {
@@ -971,7 +987,7 @@ $(document).on('click', '#send_it', function () {
 	if (!penMentionIsPen(this)) { return; }
 	var root = mailRoot(this);
 	var uuid = (typeof penSelectedUuid === 'function') ? penSelectedUuid(this) : (mailQuery(this, '.chatbot_configure.selected').attr('uuid') || '');
-	penRoomMarkWorking(root, uuid, 60000);
+	penRoomMarkWorking(root, uuid, penRoomQuietMs(root, uuid));
 	var send_st = (typeof mailState === 'function') ? mailState(mailWindowFor(this)) : null;
 	if (send_st) { send_st.penPinned = true; }
 	penNewPillShow(mailWindowFor(this), false);
@@ -994,13 +1010,30 @@ $(document).on('penRoomMessage', function (event, detail) {
 	$('.wind[app="pen"], .wind[app="mailbox"]').each(function () {
 		var win = $(this);
 		var selected = (typeof penSelectedUuid === 'function') ? penSelectedUuid(win[0]) : '';
-		if (selected === uuid) { penRoomMarkWorking(win, uuid, 4000); }
+		if (selected === uuid) { penRoomMarkWorking(win, uuid, penRoomQuietMs(win, uuid)); }
 	});
 	$.each(document.querySelectorAll('.chatbot_configure.selected'), function (_, row) {
 		var rowUuid = $(row).attr('uuid') || '';
 		if (rowUuid !== uuid) { return; }
 		var root = $(row).closest('.wind');
-		if (root.length) { penRoomMarkWorking(root, rowUuid, 4000); }
+		if (root.length) { penRoomMarkWorking(root, rowUuid, penRoomQuietMs(root, rowUuid)); }
+	});
+});
+
+// The server closes the round with pen_room_idle (mailbox.js forwards it), so
+// the spinner and Stop clear at the real end instead of on the quiet timer.
+$(document).on('penRoomIdle', function (event, detail) {
+	var uuid = (detail && detail.conversation_uuid) || '';
+	if (!uuid) { return; }
+	$('.wind[app="pen"], .wind[app="mailbox"]').each(function () {
+		var win = $(this);
+		var selected = (typeof penSelectedUuid === 'function') ? penSelectedUuid(win[0]) : '';
+		if (selected === uuid) { penRoomMarkIdle(win, uuid); }
+	});
+	$.each(document.querySelectorAll('.chatbot_configure.selected'), function (_, row) {
+		if (($(row).attr('uuid') || '') !== uuid) { return; }
+		var root = $(row).closest('.wind');
+		if (root.length) { penRoomMarkIdle(root, uuid); }
 	});
 });
 
@@ -1214,6 +1247,18 @@ $(document).on('change', '.pen_settings', function() {
 	// it again without waiting for a sidebar reload.
 	if (setting === 'pen_identity') {
 		$(this).closest('.chatbot_configure').find('.pen_owner_row').toggle(value === 'principal');
+	}
+	// Keep the shell's free-run map in step with an edit in this window, so a
+	// message sent right after ticking Free run gets the long Stop timer.
+	if (setting === 'pen_free') {
+		try {
+			var free_div = $(this).closest('.wind').find('#pen_free_data').first();
+			if (free_div.length) {
+				var free_map = JSON.parse(free_div.text() || '{}') || {};
+				if (/^(?:1|on|yes|true)$/i.test(value)) { free_map[uuid] = 1; } else { delete free_map[uuid]; }
+				free_div.text(JSON.stringify(free_map));
+			}
+		} catch (e) {}
 	}
 	// Only the shared assistant role's own defaults are app settings; every
 	// conversation field rides the op into the Pen store.

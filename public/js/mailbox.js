@@ -1604,6 +1604,11 @@ function mailWebSocketStart() {
 				if (typeof penMailArrived === 'function') { penMailArrived(mailwsWindow, penPinned); }
 			}
 		}
+		else if (data.type == 'pen_room_idle') {
+			// The Pen round runner says it has spoken its last turn; the window
+			// clears its spinner and Stop at the true end of the round.
+			try { $(document).trigger('penRoomIdle', [{ conversation_uuid: data.conversation_uuid || '' }]); } catch (e) {}
+		}
 
 	};
 	mailws.onerror = function () {

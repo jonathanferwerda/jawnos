@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Sent.pm lib/JawnOS/Domain/People.pm lib/JawnOS/Domain/Crest.pm lib/JawnOS/Controller/mail_ws.pm lib/JawnOS/Controller/manager_pen.pm lib/JawnOS/Routes/manager_pen.pm lib/JawnOS/Manager/Part39.pm lib/JawnOS/Manager/Part30.pm lib/JawnOS/Manager/Part25.pm perl/jobs.pl templates/pen/sections.html.ep templates/pen/config.html.ep templates/pen/sidebar.html.ep templates/pen/conversation.html.ep templates/apps/pen.html.ep public/js/manager/pen.js database/schema.sql public/js/manager/windows.js perl/help/topics_apps.pl
+# tests-for: lib/JawnOS/Domain/Sent.pm lib/JawnOS/Domain/People.pm lib/JawnOS/Domain/Crest.pm lib/JawnOS/Controller/mail_ws.pm lib/JawnOS/Controller/manager_pen.pm lib/JawnOS/Routes/manager_pen.pm lib/JawnOS/Manager/Part39.pm lib/JawnOS/Manager/Part30.pm lib/JawnOS/Manager/Part25.pm perl/jobs.pl templates/pen/sections.html.ep templates/pen/config.html.ep templates/pen/sidebar.html.ep templates/pen/conversation.html.ep templates/apps/pen.html.ep public/js/manager/pen.js public/js/mailbox.js database/schema.sql public/js/manager/windows.js perl/help/topics_apps.pl
 # covers:    Pen rooms. A conversation's participants (cast characters with
 #           their own model, system notes and media kinds) normalise to one
 #           shape; @Name/@all/plain addressing schedules a bounded round; a
@@ -270,6 +270,10 @@ my $room = $conversations->{'room-a'};
 	subs::pen_room_apply_ops($convs, 'room-a', [ { scope => 'conversation', field => 'chatbot_topic', value => 'The rota?' } ]);
 	is($convs->{'room-a'}{'chatbot_topic'}, 'The rota?', 'a room field op lands');
 	is($convs->{'room-a'}{'chatbot_model'}, 'room-model', 'beside the untouched room fields');
+	subs::pen_room_apply_ops($convs, 'room-a', [ { scope => 'conversation', field => 'pen_free', value => '1' } ]);
+	is($convs->{'room-a'}{'pen_free'}, '1', 'the free-run switch is a room field');
+	subs::pen_room_apply_ops($convs, 'room-a', [ { scope => 'conversation', field => 'pen_free', value => '0' } ]);
+	is($convs->{'room-a'}{'pen_free'}, '0', 'and turns off again');
 
 	subs::pen_room_apply_ops($convs, 'room-a', [ { scope => 'tick', character => 'president', on => 0 } ]);
 	ok(!$char_entry->($convs->{'room-a'}{'participants'}, 'president'), 'ticking out leaves the room');
@@ -692,6 +696,93 @@ my $room = $conversations->{'room-a'};
 	is($SETTINGS{"pen\x1fpen_active_room-a"}, '', 'the running stamp clears at the end');
 	ok(defined $SETTINGS{"pen\x1fpen_memory_room-a"}, 'and the round folds into the room memory');
 	like(($SETTINGS{"pen\x1fpen_memory_room-a"} || ''), qr/Discuss the rota/, 'carrying the message that opened it (answers stay in the transcript recall reads)');
+
+	# A free-run room keeps the chair in the loop past the room's own caps.
+	my $free_run = sub {
+		my (%o) = @_;
+		my $parts = subs::pen_room_participants($o{'room'});
+		my $sched = subs::pen_room_schedule('Keep talking', $parts, {});
+		return subs::pen_room_run({
+			conversation_uuid => 'room-a',
+			conversation => $o{'room'},
+			participants => $parts,
+			targets => $sched->{'targets'},
+			msg => 'Keep talking',
+			msg_uuid => $o{'msg_uuid'},
+			start_stamp => $CLOCK,
+			me => 'jane',
+			max_turns => 6,
+			rounds => 1,
+			chair_key => 'president',
+			media_cap => 0,
+		});
+	};
+	my $seed_kick = sub {
+		my ($uuid) = @_;
+		@insert_people = ();
+		seed_rows('room-a', [
+			{ uuid => $uuid, body => 'Keep talking', person => '', manager_file => 'jane',
+			  timestamp => $CLOCK + 5_000, _seq => 2, contact => 'pen', conversation_uuid => 'room-a', status => 'sent' },
+		]);
+	};
+
+	# The chair closes it, after the first rotation has already been exceeded.
+	{
+		my $free_room = { %$room, pen_free => 1 };
+		$seed_kick->('u-free');
+		@run_replies = ('Froggoli one.', 'President one.', 'Alien one.', 'Froggoli two.', 'President two.', 'Alien two.');
+		@chair_replies = ('Keep going. Invite: @Froggoli', 'Close.');
+		my $free = $free_run->(room => $free_room, msg_uuid => 'u-free');
+		ok($free->{'free'}, 'the runner reads the room\'s free-run switch');
+		is($free->{'reason'}, 'close', 'and keeps talking until the chair closes it');
+		cmp_ok($free->{'turns'}, '>', 6, 'past the room\'s per-message speaker cap');
+	}
+
+	# A whole rotation of PASS is quiet: the topic has run out.
+	{
+		my $quiet_room = { %$room, pen_free => 1 };
+		$seed_kick->('u-quiet');
+		@run_replies = ('PASS', 'PASS', 'PASS');
+		@chair_replies = ('Invite: @Froggoli');
+		my $quiet = $free_run->(room => $quiet_room, msg_uuid => 'u-quiet');
+		is($quiet->{'reason'}, 'quiet', 'a rotation of PASS ends the free run');
+		is($quiet->{'turns'}, 0, 'and files no bubble for any of it');
+	}
+
+	# The safety ceiling holds even when the chair never tires.
+	{
+		my $cap_room = { %$room, pen_free => 1 };
+		$seed_kick->('u-cap');
+		@run_replies = map { "Line $_." } 1 .. 40;
+		@chair_replies = map { 'Invite: @Froggoli' } 1 .. 20;
+		my $cap = $free_run->(room => $cap_room, msg_uuid => 'u-cap');
+		is($cap->{'turns'}, 24, 'the free-run ceiling is a hard cap on model calls');
+		is($cap->{'reason'}, 'cap', 'and says it hit the ceiling');
+	}
+}
+
+# ---------------------------------------------------------------- the tick queues the kick
+{
+	my @QUEUED;
+	my $tick_convs = {
+		'room-tick' => {
+			uuid => 'room-tick', pen_schedule => 720,
+			participants => [ { character => 'froggoli' } ],
+		},
+	};
+	local *subs::pen_settings = sub { return { chatbot_conversations => encode_json($tick_convs) } };
+	local *subs::setting_grabber = sub { return undef };
+	local *subs::setting_setter = sub { return 1 };
+	local *subs::rightNow = sub { return $CLOCK };
+	local *subs::subprocessor = sub {
+		my ($code, $opts) = @_;
+		push @QUEUED, $opts->{'name'};
+		return 1;
+	};
+	local *subs::pen_room_kick = sub { die 'the kick must not block the shared slow loop' };
+	my $kicked = subs::pen_room_tick();
+	is($kicked, 1, 'a due scheduled room is handed off');
+	is_deeply(\@QUEUED, ['Pen Room'], 'on its own subprocessor, off the shared slow loop');
 }
 
 # ---------------------------------------------------------------- the wiring is present
@@ -746,15 +837,21 @@ my $room = $conversations->{'room-a'};
 	like($sections, qr/pen_custom_row/, 'plus custom participant rows');
 	like($sections, qr/pen_rounds/, 'rounds and chair controls');
 	like($sections, qr/pen_schedule/, 'and the autonomous schedule');
+	like($sections, qr/setting="pen_free"/, 'and the free-run switch');
 	like($sections, qr/pen_media_max/, 'and the room media cap');
 	my $shell = read_file("$root/templates/pen/sidebar.html.ep");
 	like($shell, qr/data-pen-sidebar="1"/, 'the window carries a shell for the room editor');
 	like($shell, qr/pen_roster_data/, 'with the roster the @ autocomplete reads before the Menu opens');
 	like($shell, qr/pen_active_data/, 'and the active stamps the spinner reads');
+	like($shell, qr/pen_free_data/, 'and the free-run rooms the Stop timer reads');
 	unlike($shell, qr/pen_cast_table|pen_model_catalogue/, 'without building the editor or its catalogue');
 
 	my $pen_js = read_file("$root/public/js/manager/pen.js");
 	like($pen_js, qr/penMentionShow/, 'the composer autocompletes @mentions');
+	like($pen_js, qr/penRoomIsFree/, 'a free-run room keeps its Stop timer alive for the round');
+	like($pen_js, qr/setting === 'pen_free'/, 'and an edit updates the free-run map at once');
+	like($pen_js, qr/penRoomIdle/, 'and clears it when the runner says the round is over');
+	like(read_file("$root/public/js/mailbox.js"), qr/data\.type == 'pen_room_idle'/, 'the idle frame reaches the Pen window');
 	like($pen_js, qr/penSidebarLoad/, 'the Menu fetches the room editor body');
 	like($pen_js, qr{/manager/pen/sidebar}, 'from its own route');
 	like($pen_js, qr/penOpsNeedBar/, 'a visible field asks for an in-place bar update');
@@ -773,6 +870,9 @@ my $room = $conversations->{'room-a'};
 	my $sent_src = read_file("$root/lib/JawnOS/Domain/Sent.pm");
 	like($sent_src, qr/pen_stop_/, 'the runner reads the Stop stamp between speakers');
 	like($sent_src, qr/pen_active_/, 'stamping the conversation while a round runs');
+	like($sent_src, qr/\$conv->\{'pen_free'\}/, 'and reads the room\'s free-run switch');
+	like($sent_src, qr/PEN_FREE_MAX_TURNS/, 'under a hard free-run ceiling');
+	like($sent_src, qr/pen_room_idle/, 'and tells the window when the round is over');
 
 	my $stop_ctl = read_file("$root/lib/JawnOS/Controller/manager_pen.pm");
 	like($stop_ctl, qr{sub action_33107}, 'the Stop action exists');
