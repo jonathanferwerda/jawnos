@@ -2303,12 +2303,60 @@ sub voice_brain {
 	$meta->{'voice_controls'} = eval { &subs::voice_controls_for($meta->{'edt'} || 'watch', $meta->{'chip_id'} || '') }
 		|| { level => 'full', types => {} };
 	my $result = &_voice_brain_turn($text, $meta);
+	# The private-unlock core (GuidePrivate.pm): a private answer (flagged
+	# needs_fingerprint/ephemeral by its module, or a private verb/kind this
+	# layer can name) never reaches the answer cache or the ledger. Locked:
+	# start the 30s episode and the padlock prompt (honest two-step spoken:
+	# the locked speech already named the fingerprint; the prompt follows
+	# it, and the next turn after unlocking proceeds with the pending
+	# question in ephemeral context). Unlocked: ephemeral context only.
+	my $priv_needs = 0;
+	my $priv_eph = 0;
+	if (ref $result eq 'HASH' && $result->{'handled'}) {
+		my $app_action = ref $result->{'app_action'} eq 'HASH' ? $result->{'app_action'} : {};
+		my $private_turn = ($result->{'needs_fingerprint'} || $app_action->{'needs_fingerprint'}
+			|| $result->{'ephemeral'} || $app_action->{'ephemeral'}
+			|| ($result->{'kind'} // '') eq 'folders'
+			|| eval { &subs::guide_private_verb($result->{'action'} // '') }) ? 1 : 0;
+		if ($private_turn) {
+			my $vdevice = $meta->{'chip_id'} // '';
+			$vdevice = eval { &subs::device_setter() } unless defined $vdevice && !ref $vdevice && "$vdevice" =~ /^[A-Za-z0-9]{8,64}$/;
+			my $vopen = eval { &subs::guide_private_open($vdevice) } ? 1 : 0;
+			if (!$vopen) {
+				$priv_needs = 1;
+				my $episode = eval {
+					&subs::guide_private_unlock_begin({
+						device => $vdevice,
+						conversation => $meta->{'conversation'} // '',
+						question => $text,
+					})
+				};
+				eval { &Manager::guide_private_unlock_prompt(undef, $vdevice, '') };
+				$result->{'needs_fingerprint'} = 1;
+				$result->{'private_unlock'} = { episode => ($episode->{'episode'} // ''), deadline => ($episode->{'deadline'} // 0) };
+			}
+			else {
+				$priv_eph = 1;
+				eval {
+					&subs::guide_private_ephemeral_store({
+						device => $vdevice,
+						conversation => $meta->{'conversation'} // '',
+						question => $text,
+						answer => ($result->{'said'} // $result->{'observation'} // ''),
+						action => $result->{'action'} // '',
+						surface => 'voice',
+					});
+				};
+				$result->{'ephemeral'} = 1;
+			}
+		}
+	}
 	# Keep the shared answer cache honest after the turn: a successful write
 	# drops every cached read answer (the house moved), a failed read drops the
 	# entry it was checking, and a terminal read keeps its answer for the next
 	# spoken repeat. This runs whether or not the ledger table exists, because the
 	# cache is a separate store.
-	if (ref $result eq 'HASH' && $result->{'handled'}) {
+	if (ref $result eq 'HASH' && $result->{'handled'} && !$priv_needs && !$priv_eph) {
 		my $cache_answer = $result->{'said'} // $result->{'observation'} // '';
 		my $cache_action = $result->{'action'} // '';
 		my $wrote = 0;
@@ -2328,7 +2376,7 @@ sub voice_brain {
 			}
 		}
 	}
-	if (ref $result eq 'HASH' && $result->{'handled'} && &_voice_turn_ledger_ok()) {
+	if (ref $result eq 'HASH' && $result->{'handled'} && !$priv_needs && !$priv_eph && &_voice_turn_ledger_ok()) {
 		my $answer = $result->{'said'} // $result->{'observation'} // '';
 		my $action = $result->{'action'} // '';
 		my $ok = 0;
@@ -2748,7 +2796,9 @@ sub _voice_brain_turn {
 		if (length $speech) {
 			$reply->($speech);
 			$log->info('voice: funnel ' . ($fast_answer->{'kind'} // 'fast') . ' "' . $speech . '"');
-			return { handled => 1, action => 'funnel', kind => ($fast_answer->{'kind'} // 'fast'), said => $speech };
+			return { handled => 1, action => 'funnel', kind => ($fast_answer->{'kind'} // 'fast'), said => $speech,
+				($fast_answer->{'ephemeral'} ? (ephemeral => 1) : ()),
+				($fast_answer->{'needs_fingerprint'} ? (needs_fingerprint => 1) : ()) };
 		}
 	}
 	# "What can I say?" is a command list, not a question for the Guide. It is

@@ -383,6 +383,24 @@ sub action_34799 {
 # POST /manager/help/outcome
 sub action_37715 {
 	my $c = shift;
+	# An ephemeral (unlocked-private) answer: store it in the ephemeral
+	# context only - no guide_turn update, no answer-cache touch, no memory
+	# note, nothing for lessons to mine. The browser sends question/answer
+	# because no ledger row was opened for this turn.
+	if ($c->param('ephemeral')) {
+		my $stored = eval {
+			&subs::guide_private_ephemeral_store({
+				device => &subs::device_setter(),
+				conversation => $c->param('conversation') || '',
+				question => $c->param('question') || '',
+				answer => $c->param('answer') || '',
+				action => $c->param('action') || '',
+				surface => 'act',
+			});
+		} ? 1 : 0;
+		$c->render(json => { ok => $stored ? 1 : 0, ephemeral => 1 });
+		return;
+	}
 	my $turn = $c->param('turn');
 	my $ok = $c->param('ok') ? 1 : 0;
 	my $updated = &subs::guide_turn_result(
@@ -589,6 +607,12 @@ sub _guide_memory_prompt {
 		)
 	};
 	$block = '' unless defined $block;
+	# Ephemeral unlocked history rides the prompt only while the private
+	# lock is open on this device; the read purges it the moment it is not.
+	my $ephemeral = eval {
+		&subs::guide_private_ephemeral_prompt(&subs::device_setter(), $conversation)
+	} || '';
+	$block .= "\n\n$ephemeral" if length $ephemeral;
 	$block .= "\n\nReply with the single next JSON action." if length $block;
 	return $block;
 }
@@ -1893,6 +1917,53 @@ sub action_34818 {
 		}
 		my $answer = ($verb =~ /^(?:say|ask|done)$/ && $action && ref $action eq 'HASH')
 			? ($action->{'text'} // $text) : '';
+		# The private-unlock interrupt (GuidePrivate.pm contract): a private
+		# read verb while locked never opens a ledger row - it starts one
+		# 30s padlock episode for mode 'private' (Manager prompt helper),
+		# asks for the fingerprint, and ends this run (honest two-step: the
+		# next turn after unlocking proceeds, pending question in the
+		# episode/ephemeral context). While unlocked the same verb runs
+		# ephemeral: no turn row, and the browser's outcome post stores
+		# ephemeral context instead of a ledger update or cache entry.
+		if (eval { &subs::guide_private_verb($verb) }) {
+			my %private_args = (device => $device, conversation => $conversation, question => $question);
+			my $open_now = eval { &subs::guide_private_open($device) } ? 1 : 0;
+			unless ($open_now) {
+				# One episode keeps its budget: a re-ask inside the window
+				# re-asks on the same deadline, and a spent episode (30s or
+				# 5 counted failures) answers only "Locked." this turn.
+				my $status = eval { &subs::guide_private_unlock_status($device) } || {};
+				if (($status->{'reason'} // '') =~ /^(?:timeout|attempts)$/) {
+					$c->render(json => {
+						action => { action => 'say', text => 'Locked.' },
+						needs_fingerprint => 1, locked_terminal => 1, final => 1,
+					});
+					return;
+				}
+				my $episode = ($status->{'state'} // '') eq 'pending'
+					? { episode => ($status->{'episode'} // ''), deadline => ($status->{'deadline'} // 0) }
+					: eval { &subs::guide_private_unlock_begin(\%private_args) };
+				my $tab = $c->param('browser_tab_id') || $c->param('tab') || '';
+				my $request_id = eval { &guide_private_unlock_prompt($c, $device, $tab) } || '';
+				$c->render(json => {
+					action => { action => 'say', text => (&subs::guide_private_unlock_ask_speech() || 'That is private. Touch your fingerprint to unlock it, and I can answer.') },
+					needs_fingerprint => 1,
+					private_unlock => {
+						episode => ($episode->{'episode'} // ''),
+						deadline => ($episode->{'deadline'} // 0),
+						request_id => $request_id,
+					},
+					final => 1,
+				});
+				return;
+			}
+			$c->render(json => {
+				action => $action,
+				ephemeral => 1,
+				thinking => $reason,
+			});
+			return;
+		}
 		my $turn = &subs::guide_turn_open({
 			surface => 'act',
 			path => 'model',
@@ -2343,6 +2414,11 @@ sub action_36856 {
 	my $app = $c->param('app');
 	$app = $action->{'app'} if !defined $app || !length $app;
 	my ($ok, $observation, $result_uuid, $outcome, $terminal);
+	# The private-unlock contract (GuidePrivate.pm): an executor result with
+	# ephemeral => 1 is stored as ephemeral context only (its ledger row is
+	# dropped below, no answer-cache entry); needs_fingerprint => 1 starts
+	# the 30s padlock episode instead of answering.
+	my ($private_ephemeral, $private_needs, $private_episode);
 	# A read-back an app write can prove: the executor reports whether it saw
 	# the change and what it saw. Only the app branch fills these; a learned
 	# verb or binding has no read-back and leaves them undefined.
@@ -2500,6 +2576,8 @@ sub action_36856 {
 	elsif (($action->{'action'} // '') eq 'app') {
 		my $r = &Manager::app_action_execute($c, $action, {});
 		$app_result = $r;
+		$private_ephemeral = 1 if ref $r eq 'HASH' && $r->{'ephemeral'};
+		$private_needs = 1 if ref $r eq 'HASH' && $r->{'needs_fingerprint'};
 		if (($r->{'confirm'} // 0) && !$r->{'ok'}) {
 			# A write held for confirmation is a successful proposal, not a
 			# failure: the app action has not run yet, and its staged id names the
@@ -2523,6 +2601,9 @@ sub action_36856 {
 	}
 	else {
 		my $r = &Manager::guide_verb_execute($c, $action, { scope_app => $app });
+		$private_ephemeral = 1 if ref $r eq 'HASH' && $r->{'ephemeral'};
+		$private_needs = 1 if ref $r eq 'HASH' && $r->{'needs_fingerprint'};
+		$app_result = $r if ref $r eq 'HASH' && !defined $app_result;
 		# A learned gesture is a page action the browser runs. Hand it back with
 		# the speech so the client can press it on the screen, rather than
 		# flattening it to a plain observation.
@@ -2576,6 +2657,42 @@ sub action_36856 {
 	# A failed turn keeps the sentence that named the failure, so a later audit
 	# reads why the verb failed instead of reconstructing it from action_args.
 	# The outcome still follows the monotonic rule in guide_turn_result.
+	if ($private_needs) {
+		my $device = &subs::device_setter();
+		my ($tq, $tconv) = ('', '');
+		if (defined $turn && length $turn) {
+			my $found = eval { &subs::db_select_simple('guide_turn', ['question', 'conversation'], { uuid => $turn }) };
+			my $t = $found ? $found->hashes->[0] : undef;
+			if (ref $t eq 'HASH') { $tq = $t->{'question'} // ''; $tconv = $t->{'conversation'} // ''; }
+		}
+		my $episode = eval { &subs::guide_private_unlock_begin({ device => $device, conversation => $tconv, question => $tq }) };
+		eval { &guide_private_unlock_prompt($c, $device, $c->param('browser_tab_id') || '') };
+		$observation = eval { &subs::guide_private_unlock_ask_speech() } || 'That is private. Touch your fingerprint to unlock it, and I can answer.';
+		$private_episode = $episode;
+	}
+	if ($private_ephemeral || $private_needs) {
+		# No ledger row survives an ephemeral/needs turn: keep the exchange
+		# (when there is data) in ephemeral context, drop the row the act
+		# opened, and let $turn be undef below so no result/cache write lands.
+		if (defined $turn && length $turn) {
+			my $found = eval { &subs::db_select_simple('guide_turn', ['question', 'conversation'], { uuid => $turn }) };
+			my $t = $found ? $found->hashes->[0] : undef;
+			if ($private_ephemeral && $ok && ref $t eq 'HASH') {
+				eval {
+					&subs::guide_private_ephemeral_store({
+						device => &subs::device_setter(),
+						conversation => $t->{'conversation'} // '',
+						question => $t->{'question'} // '',
+						answer => $observation // '',
+						action => $action->{'action'} // '',
+						surface => 'verb',
+					});
+				};
+			}
+			eval { &subs::db_delete('guide_turn', { uuid => $turn }) };
+			$turn = undef;
+		}
+	}
 	my $turn_error = (!$ok && defined $observation && !ref $observation && length $observation)
 		? $observation : undef;
 	&subs::guide_turn_result($turn, $ok, $app, $result_uuid, $outcome, undef, $turn_error)
@@ -2660,6 +2777,9 @@ sub action_36856 {
 		$json{'confirm'} = 1;
 	}
 	$json{'terminal'} = 1 if $terminal;
+	$json{'needs_fingerprint'} = 1 if $private_needs;
+	$json{'ephemeral'} = 1 if $private_ephemeral;
+	$json{'private_unlock'} = { episode => ($private_episode->{'episode'} // ''), deadline => ($private_episode->{'deadline'} // 0) } if $private_needs;
 	$json{'verified'} = 1 if $verified;
 	$json{'observed'} = $observed if defined $observed;
 	$json{'verify_miss'} = $verify_miss if defined $verify_miss && length $verify_miss;
@@ -3496,7 +3616,14 @@ sub action_37746 {
 	} || {};
 	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read your folders.') })
 		unless ref $r eq 'HASH' && $r->{'ok'};
-	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+	# The private-unlock contract (GuidePrivate.pm): markers pass through so
+	# the browser executor can interrupt on needs_fingerprint and keep an
+	# ephemeral answer out of the long-term thread.
+	$c->render(json => {
+		ok => 1, speech => ($r->{'speech'} // ''),
+		($r->{'needs_fingerprint'} ? (needs_fingerprint => 1) : ()),
+		($r->{'ephemeral'} ? (ephemeral => 1) : ()),
+	});
 }
 
 # The network answer: the Network app's stored record - the saved profiles

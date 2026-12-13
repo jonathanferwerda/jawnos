@@ -328,12 +328,12 @@ like($controller, qr/surface => 'act'/, 'the act route writes an act turn');
 like($controller, qr/guide_turn_verdict\(\$turn/, 'feedback verdicts a turn by uuid');
 like($controller, qr/turn => \$turn/, 'the answer carries the turn back');
 my $js = read_file(root() . '/public/js/manager/help.js');
-like($js, qr/function helpGuideAnswer\(text, turn\)/, 'the answer bar takes the turn');
+like($js, qr/function helpGuideAnswer\(text, turn, ephemeral\)/, 'the answer bar takes the turn');
 like($js, qr/data-turn/, 'the bar carries data-turn');
 like($js, qr/var turn = bar\.attr\('data-turn'\)/, 'the thumbs read the turn');
 like($js, qr/turn: turn/, 'the thumbs post the turn');
 my $part = read_file(root() . '/public/js/manager/help/02_converse_coding_wiring.js');
 like($part, qr/helpGuideAnswer\(text, r && r\.turn\)/, 'the act reply threads its turn');
-like($part, qr/helpGuideAnswer\(friendly, r && r\.turn\)/, 'the acted reply threads its turn');
+like($part, qr/helpGuideAnswer\(friendly, r && r\.turn, result\.ephemeral\)/, 'the acted reply threads its turn');
 
 done_testing();

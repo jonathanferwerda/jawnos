@@ -377,9 +377,18 @@ function helpActionSig(a) {
 // step actually had rides along: a read-back or a terminal read is 'verified',
 // a held write is 'staged'. The server refuses to downgrade a stronger outcome
 // it already recorded, so an older path that sends 'ran' cannot erase it.
-function helpAgentAnswer(obs, turn, outcome) {
-	jawnos_help_chat.push({ role: 'assistant', content: obs });
-	helpGuideAnswer(obs, turn);
+function helpAgentAnswer(obs, turn, outcome, ephemeral) {
+	jawnos_help_chat.push({ role: 'assistant', content: obs, ephemeral: ephemeral ? 1 : 0 });
+	helpGuideAnswer(obs, turn, ephemeral);
+	if (ephemeral) {
+		// Ephemeral context only: no ledger turn, no answer-cache entry.
+		var q0 = '';
+		for (var i = jawnos_help_chat.length - 1; i >= 0; i--) {
+			if ((jawnos_help_chat[i].role || '') === 'user') { q0 = jawnos_help_chat[i].content; break; }
+		}
+		$.post('/manager/help/outcome', { turn: '', ephemeral: 1, question: q0, answer: obs, conversation: helpConversationId() });
+		return;
+	}
 	// A terminal read's observation is the answer the person asked for; report
 	// it back so the turn ledger (and the lessons built from it) keeps what was
 	// said instead of an empty answer.
@@ -480,10 +489,27 @@ function helpAgentStep(n, run) {
 			// global to name whichever associate ran last
 			helpDoAction(a, function (obs, friendly, result) {
 				result = result || { ok: false };
-				jawnos_help_chat.push({ role: 'tool', content: obs });
+				jawnos_help_chat.push({ role: 'tool', content: obs, ephemeral: result.ephemeral ? 1 : 0 });
+				// The private-unlock interrupt: locked, so the fingerprint ask
+				// (started server-side, 30s) is the turn's answer and the run
+				// stops - the next turn after unlocking proceeds (two-step).
+				if (result.needs_fingerprint) {
+					var ask = friendly || obs || 'That is private. Touch your fingerprint to unlock it, and I can answer.';
+					jawnos_help_chat.push({ role: 'assistant', content: ask });
+					helpGuideAnswer(ask, null);
+					return;
+				}
 				if (friendly) {
-					jawnos_help_chat.push({ role: 'assistant', content: friendly });
-					helpGuideAnswer(friendly, r && r.turn);
+					jawnos_help_chat.push({ role: 'assistant', content: friendly, ephemeral: result.ephemeral ? 1 : 0 });
+					helpGuideAnswer(friendly, r && r.turn, result.ephemeral);
+					if (result.ephemeral) {
+						var q1 = '';
+						for (var i2 = jawnos_help_chat.length - 1; i2 >= 0; i2--) {
+							if ((jawnos_help_chat[i2].role || '') === 'user') { q1 = jawnos_help_chat[i2].content; break; }
+						}
+						$.post('/manager/help/outcome', { turn: '', ephemeral: 1, question: q1, answer: friendly, conversation: helpConversationId() });
+						return;
+					}
 					// A read that speaks its observation as its own friendly
 					// line (recall, records, ...) ends here; report it so the
 					// ledger turn carries the answer that was shown instead
@@ -504,7 +530,7 @@ function helpAgentStep(n, run) {
 				// for (money, records, recall, ...), so answer with it rather than
 				// asking the model for another action until the six-step cap.
 				if (result.terminal && result.ok) {
-					helpAgentAnswer(obs, r && r.turn, result.outcome || 'verified');
+					helpAgentAnswer(obs, r && r.turn, result.outcome || 'verified', result.ephemeral);
 					return;
 				}
 				// A finalized intent is the whole turn: show what it observed and stop

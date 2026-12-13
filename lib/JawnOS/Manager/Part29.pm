@@ -523,7 +523,7 @@ sub _guide_fill {
 # screen and the voice. Only a JSON `{ ok, speech }` (or `{ ok:0, error }`) is
 # accepted; anything else leaves the caller to decide. It is read-only by
 # construction - the callers are the GET read verbs.
-sub _guide_read_route($c, $method, $path, $params) {
+sub _guide_read_route_result($c, $method, $path, $params) {
 	$params ||= {};
 	require JawnOS::Routes;
 	my $route = eval { JawnOS::Routes->lookup($method, $path) };
@@ -546,10 +546,15 @@ sub _guide_read_route($c, $method, $path, $params) {
 	my $res = $sub_c->res;
 	my $data = eval { $res->json };
 	return undef unless ref $data eq 'HASH';
-	return ($data->{'speech'} // '') if $data->{'ok'} && length($data->{'speech'} // '');
-	return ($data->{'error'} // '') if length($data->{'error'} // '');
-	return ($data->{'speech'} // '') if length($data->{'speech'} // '');
-	return undef;
+	return $data;
+}
+
+# The full route result (speech plus the private-unlock contract markers
+# needs_fingerprint/ephemeral when the route carries them); the speech-only
+# helper above keeps its old shape for every other caller.
+sub _guide_read_route($c, $method, $path, $params) {
+	my $data = &_guide_read_route_result($c, $method, $path, $params);
+	return (ref $data eq 'HASH' ? ($data->{'speech'} // $data->{'error'} // '') : $data);
 }
 
 # ---- a program: one request, several actions in order ---------------------
@@ -1438,7 +1443,21 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 			next unless defined $v && !ref $v && length $v;
 			$params{$k} = $v;
 		}
-		my $speech = &_guide_read_route($c, 'get', $spec->{'path'}, \%params);
+		# Private verbs read the full result so the unlock markers survive;
+		# every other read keeps the speech-only helper (and its stub seam).
+		my $route_result = eval { &subs::guide_private_verb($name) }
+			? &_guide_read_route_result($c, 'get', $spec->{'path'}, \%params)
+			: &_guide_read_route($c, 'get', $spec->{'path'}, \%params);
+		my $speech = ref $route_result eq 'HASH' ? ($route_result->{'speech'} // $route_result->{'error'} // '') : $route_result;
+		# Carry the private-unlock markers (GuidePrivate.pm contract) so the
+		# voice/verb executor can interrupt or keep the turn ephemeral.
+		if (ref $route_result eq 'HASH' && ($route_result->{'needs_fingerprint'} || $route_result->{'ephemeral'})) {
+			return {
+				speech => (defined $speech && length $speech ? $speech : 'I could not read that.'),
+				($route_result->{'needs_fingerprint'} ? (needs_fingerprint => 1) : ()),
+				($route_result->{'ephemeral'} ? (ephemeral => 1) : ()),
+			};
+		}
 		return defined $speech && length $speech ? $speech : 'I could not read that.';
 	}
 	# Asking for an ability the Guide does not have is a proposal, never a grant:

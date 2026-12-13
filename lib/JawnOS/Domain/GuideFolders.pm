@@ -44,16 +44,10 @@ package subs;
 # than inventing a folder write here. Cancellation stays with the Folders
 # window's own job dialog.
 #
-# Phase-2 privacy note (flagged, not built here): an answer from this tool
-# enters long-term history exactly where every guide read does - the Guide
-# window opens a guide_turn row with the question and the folders_query
-# action_args (manager_help.pm action_34818's turn write; Guide.pm
-# guide_turn_open stores it, redacting only password/credential/token/
-# secret keys, so a path, host or job id arg is stored plain) and the voice
-# path opens one with the spoken answer (Ai.pm voice_brain's
-# guide_turn_open). guide_turn_lessons may then replay a good answer's
-# words into later prompts. Closing that for folders answers is the
-# private phase's ephemeral-history work, not this pass's.
+# Ephemeral history (built, GuidePrivate.pm): revealed answers gain
+# ephemeral => 1 and the locked answer gains needs_fingerprint => 1, so the
+# executor layer keeps folders answers out of guide_turn, the answer caches,
+# guide_memory_note and lessons, and vanishes them when the lock returns.
 
 use strict;
 use warnings;
@@ -424,11 +418,23 @@ sub _guide_folders_list_speech {
 # timestamp (accepted, unused). Returns {ok, speech} or {ok => 0, error}.
 sub guide_folders_answer {
 	my ($args) = @_;
+	my $r = _guide_folders_answer_inner($args);
+	# The private-unlock contract (GuidePrivate.pm): revealed answers are
+	# ephemeral history; the locked answer carries needs_fingerprint from
+	# the inner gate below. A refused (unknown mode) answer gains neither.
+	if (ref $r eq 'HASH' && $r->{'ok'} && !$r->{'needs_fingerprint'}) {
+		$r->{'ephemeral'} = 1;
+	}
+	return $r;
+}
+
+sub _guide_folders_answer_inner {
+	my ($args) = @_;
 	$args = {} unless ref $args eq 'HASH';
 
 	# The fingerprint gate comes first, before any source is read: a locked
 	# answer carries no data in any mode, known or not.
-	return { ok => 1, speech => _guide_folders_locked_speech() }
+	return { ok => 1, speech => _guide_folders_locked_speech(), needs_fingerprint => 1 }
 		unless _guide_folders_private_open($args);
 
 	my $mode = lc _guide_folders_clean($args->{'mode'});

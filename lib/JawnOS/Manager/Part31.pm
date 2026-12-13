@@ -388,6 +388,28 @@ sub padlock_mark_unlocked {
 	return 1;
 }
 
+# The Guide's fingerprint ask: store the ordinary padlock request for mode
+# 'private' naming the requesting screen, and broadcast it (relayed to peers
+# when a request context is at hand, as the browser act path provides; the
+# voice path has no $c and broadcasts locally). The grant a success mints is
+# padlock_mark_unlocked's media_unlock_store, window from me/activity_timeout.
+# Returns the request id, or '' when the device cannot be named.
+sub guide_private_unlock_prompt {
+	my ($c, $device, $tab) = @_;
+	return '' unless defined $device && $device =~ /^[A-Za-z0-9]{8,64}$/;
+	$tab = '' unless defined $tab && $tab =~ /^[A-Za-z0-9_-]{1,64}$/;
+	my $source = &subs::signatorial_designer() || '';
+	my $id = &padlock_request_store($device, 'private', $source, undef, '', $device, '', $tab);
+	return '' unless length $id;
+	if ($c) {
+		eval { &padlock_key_show_relay($c, 'private', $device, 1, 1, $id, '', $device, '') };
+	}
+	else {
+		&Websocket::send('server', { padlock_key_show => 1, prompt => 1, request_id => $id, device_name => '', source_device => $device, source => $source, source_hostname => '', house => 0, mode => 'private', target => $device, show => 1, timestamp => &subs::rightNow() });
+	}
+	return $id;
+}
+
 # --- local biometric unlock ------------------------------------------------
 # The phone's Android app keeps an EC P-256 key in the Android Keystore with
 # setUserAuthenticationRequired: the OS will not use it until the person passes

@@ -633,6 +633,8 @@ sub private_relock {
 	return 1 if $opts->{'only_if_last'} && scalar @private_open;
 	my $device = &media_unlock_device($c);
 	&media_unlock_clear($device, 'private') if length $device;
+	# The lock returning vanishes the Guide's ephemeral unlocked history.
+	eval { &subs::guide_private_ephemeral_purge($device) } if defined $device && length $device;
 	if ($opts->{'close_windows'}) {
 		foreach my $open_app ( @private_open ) {
 			&subs::window_closer($open_app, $tab);

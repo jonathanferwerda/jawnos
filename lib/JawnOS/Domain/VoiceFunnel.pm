@@ -4714,7 +4714,8 @@ sub voice_funnel_folders_answer {
 	return undef unless $params;
 	my $r = eval { &subs::guide_folders_answer($params) } || {};
 	return undef unless ref $r eq 'HASH' && $r->{'ok'};
-	return { handled => 1, kind => 'folders', mode => $params->{'mode'}, speech => $r->{'speech'} };
+	# GuidePrivate contract: a revealed folders answer is ephemeral history.
+	return { handled => 1, kind => 'folders', mode => $params->{'mode'}, speech => $r->{'speech'}, ($r->{'ephemeral'} ? (ephemeral => 1) : ()) };
 }
 
 # Turn a network-shaped question into guide_network_answer arguments, or

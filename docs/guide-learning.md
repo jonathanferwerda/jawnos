@@ -40,6 +40,35 @@ what is built, how it learns without a training job, and what the next layer is.
   device resolves to (a voice turn uses its `chip_id`) - so a turn can be
   attributed without storing a name, a secret or a credential.
 
+## Ephemeral turns (private unlock)
+
+A private answer while the fingerprint lock is open is **ephemeral**: it is
+stored only in `guide_ephemeral` cache rows (`lib/JawnOS/Domain/GuidePrivate.pm`),
+keyed by device and conversation, expiring with the ordinary `media_unlock`
+grant (whose window is `me/activity_timeout`). No `guide_turn` row is opened,
+so `guide_memory_note` never folds it, `guide_turn_lessons` never mines it,
+and neither answer cache (`guide_answer` on either surface) stores it. The
+prompt builders include it only while `private_reachable_now() &&
+private_revealed(device)`; the moment that gate shuts - inactivity expiry or
+`private_relock` - the rows are purged lazily, and the Help window purges the
+marked bubbles from the visible thread on the same relock push.
+
+The ask flow is the existing padlock: a locked private verb (or a locked
+answer carrying `needs_fingerprint => 1`) starts one 30-second episode and a
+`padlock_request` for mode `private` to the asking device. Attempts are
+counted from the biometric flow's own failure rows (`padlock_bio_fail`,
+manager_security2) plus explicit failure notes. Five counted failures or the
+30-second deadline answer exactly "Locked.". Continuation is the honest
+two-step on both surfaces: the ask ends that run, and the next turn after
+unlocking proceeds with the pending question carried in ephemeral context.
+Audit and completion reads read the ledger, so ephemeral turns are simply
+absent there - by design, not a gap.
+
+Contract for answer modules: locked => `{ ok, speech (names the fingerprint
+need), needs_fingerprint => 1 }`; revealed => `{ ok, speech (data),
+ephemeral => 1 }`. Folders already follows it; health/security answers join
+the private-verb set in `GuidePrivate.pm` when they land.
+
 ## What learns from it
 
 Three reads of the ledger are already wired into the Guide prompt:

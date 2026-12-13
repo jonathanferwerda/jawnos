@@ -285,7 +285,11 @@ $(document).on('mousemove mousedown keydown touchstart scroll wheel', function (
 
 function jawnosPrivateRefresh(opened) {
 	if (opened === 1) { jawnosPrivateIdleStart(); }
-	else if (opened === 0) { jawnosPrivateIdleStop(); }
+	else if (opened === 0) {
+		jawnosPrivateIdleStop();
+		// The lock returning vanishes the Guide's ephemeral unlocked thread.
+		if (typeof helpPrivatePurgeEphemeral === 'function') { try { helpPrivatePurgeEphemeral(); } catch (e) {} }
+	}
 	// A live private grant marks the page and every window rendered under it;
 	// the window store refuses those until the grant closes.
 	try {

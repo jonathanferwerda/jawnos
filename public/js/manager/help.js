@@ -173,20 +173,34 @@ function helpShowChat(on, el) {
 
 // One chat bubble. role: 'user' (right, green), 'guide' (left, blue) or 'step'
 // (a small, centred line reporting an action the guide took).
-function helpChatAdd(role, text) {
+function helpChatAdd(role, text, ephemeral) {
 	var log = helpChatLog();
 	if (!log.length) { return; }
 	var safe = $('<div>').text(text == null ? '' : String(text)).html().replace(/\n/g, '<br>');
+	var wrap;
 	if (role === 'step') {
-		log.append($('<div style="text-align:center;margin:6px 0;"><span style="font-size:12px;opacity:.6;font-style:italic;">' + safe + '</span></div>'));
+		wrap = $('<div style="text-align:center;margin:6px 0;"><span style="font-size:12px;opacity:.6;font-style:italic;">' + safe + '</span></div>');
 	}
 	else {
 		var mine = (role === 'user');
 		var bubble = '<span style="display:inline-block;max-width:82%;overflow-wrap:break-word;border-radius:10px;padding:7px 11px;'
 			+ (mine ? 'background:var(--chat-bubble-me);' : 'background:var(--chat-bubble-them);') + '">' + safe + '</span>';
-		log.append($('<div style="display:flex;margin:5px 0;' + (mine ? 'justify-content:flex-end;' : 'justify-content:flex-start;') + '">' + bubble + '</div>'));
+		wrap = $('<div style="display:flex;margin:5px 0;' + (mine ? 'justify-content:flex-end;' : 'justify-content:flex-start;') + '">' + bubble + '</div>');
 	}
+	// An unlocked-private exchange is marked so the lock returning can
+	// purge it from the thread (helpPrivatePurgeEphemeral).
+	if (ephemeral) { wrap.addClass('help_ephemeral'); }
+	log.append(wrap);
 	log.scrollTop(log[0].scrollHeight);
+}
+
+// The lock returned: ephemeral bubbles vanish from the visible thread, and
+// the in-page chat entries with them, so no later turn re-sends them.
+function helpPrivatePurgeEphemeral() {
+	$('.wind[app="help"] .help_ephemeral').remove();
+	if (typeof jawnos_help_chat !== 'undefined' && jawnos_help_chat && jawnos_help_chat.length) {
+		jawnos_help_chat = jawnos_help_chat.filter(function (m) { return !(m && m.ephemeral); });
+	}
 }
 
 function helpChatEnter() { helpShowChat(true); }
@@ -331,8 +345,23 @@ function helpFirstRunCheck() {
 // A guide answer, with a small good/or-not pair under it: the person's verdict
 // on the reply is the one bit of feedback we keep. It names the question it is
 // answering and the server's turn uuid, so the thumbs attach to the exact turn.
-function helpGuideAnswer(text, turn) {
-	helpChatAdd('guide', text);
+function helpGuideAnswer(text, turn, ephemeral) {
+	helpChatAdd('guide', text, ephemeral);
+	if (ephemeral) {
+		// No verdict bar (no ledger turn to rate) and the question bubble is
+		// ephemeral too: mark the newest user bubble so the purge takes it.
+		var log0 = helpChatLog();
+		var divs = log0.children('div');
+		for (var d = divs.length - 2; d >= 0; d--) {
+			if ($(divs[d]).find('span').first().css('background') || true) { $(divs[d]).addClass('help_ephemeral'); break; }
+		}
+		if (typeof jawnos_help_chat !== 'undefined' && jawnos_help_chat) {
+			for (var i = jawnos_help_chat.length - 1; i >= 0; i--) {
+				if ((jawnos_help_chat[i].role || '') === 'user') { jawnos_help_chat[i].ephemeral = 1; break; }
+			}
+		}
+		return;
+	}
 	var log = helpChatLog();
 	if (!log.length) { return; }
 	var q = '';
@@ -1100,7 +1129,9 @@ function helpDoAction(a, cb, turn, panel) {
 	if (a.action === 'folders_query') {
 		$.get('/manager/help/folders_query', { mode: a.mode || '', id: a.id || '', job: a.job || '', uuid: a.uuid || '', path: a.path || '', folder: a.folder || '', dir: a.dir || '', host: a.host || '', machine: a.machine || '', q: a.q || '', search: a.search || '', count: a.count || '', timestamp: a.timestamp || '' }, function (r) {
 			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your folders.', '', { ok: false }); return; }
-			cb(r.speech || '', r.speech || '', { ok: true });
+			// GuidePrivate contract: needs_fingerprint interrupts in the step
+			// loop; ephemeral answers stay out of the long-term thread.
+			cb(r.speech || '', r.speech || '', { ok: true, ephemeral: !!r.ephemeral, needs_fingerprint: !!r.needs_fingerprint });
 		}).fail(function () { cb('I could not read your folders.', '', { ok: false }); });
 		return;
 	}
