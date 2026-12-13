@@ -185,7 +185,8 @@ like($companion, qr/Set as number 1 position/, 'the status menu carries the pin 
 like($companion, qr/closest\('#thejawn_companion, \.thejawn_bubble, \.thejawn_companion_menu, \.wind'\)/, 'his own status menu is not an obstacle, so the pin is not dodged');
 like($companion, qr/left = box\.right \+ 8;/, 'the status menu opens beside him, not over him');
 like($companion, qr/if \(left \+ w > vw - 8\) \{ left = box\.left - w - 8; \}/, 'and flips to his left near the edge');
-like($companion, qr/data-pin/, 'the pin row is marked for the menu');
+like($companion, qr/data-menu-id/, 'the shared menu marks each row with its id');
+like($companion, qr/position:pin/, 'the pin row is in the shared menu spec');
 like($companion, qr/thejawnCompanionManualSpot = spot;/, 'a pinned spot becomes the manual spot the chooser prefers');
 like($companion, qr/list\.unshift\(\{ left: spot\.left/, 'and leads the usual spots ranking too');
 like($companion, qr/^function thejawnCompanionPinActive\s*\(/m, 'the menu can show whether this spot is the pinned one');
@@ -261,7 +262,7 @@ like($companion, qr/motion:\s*status/, 'the face is mounted with the chosen stat
 like($companion, qr{url:\s*'/manager/setting_setter'|'/manager/setting_setter'}, 'the status is saved through the shell setter');
 like($companion, qr/jawnosContextMenuOn\('#thejawn_companion'\)/, 'a long press opens the menu through the shell helper');
 like($companion, qr/'contextmenu', '#thejawn_companion'/, 'a right-click opens the menu');
-like($companion, qr/radio \? 'menuitemradio' : 'menuitem'/, 'the status rows are radio items');
+like($companion, qr/menuitemradio/, 'the status rows are radio items');
 like($companion, qr/thejawnCompanionStatus\(\) === 'idle'\) \{ return; \}/,
 	'only idle holds completely still');
 my ($track_pointer) = $companion =~ /(function thejawnCompanionTrackPointer\b.*?\n\})/s;

@@ -3101,7 +3101,6 @@ function thejawnCompanionMenuRender(spec, x, y) {
 			var row = $('<button type="button" class="thejawn_companion_menu_row"></button>')
 				.attr('role', radio ? 'menuitemradio' : 'menuitem')
 				.attr('data-menu-id', id)
-				.attr('data-pin', id === 'position:pin' ? '1' : null)
 				.attr('aria-checked', radio ? (checked ? 'true' : 'false') : null);
 			if (radio) {
 				row.append($('<span class="thejawn_companion_menu_check" aria-hidden="true"></span>')
@@ -3451,6 +3450,14 @@ function thejawnVoiceState(data) {
 	thejawnBubbleHide(true);
 }
 
+/* The shell speaks a generic `jawnos:voice` event; this feature owns what to
+   do with it. That keeps the websocket dispatcher from naming the companion. */
+if (typeof document !== 'undefined' && document.addEventListener) {
+	document.addEventListener('jawnos:voice', function (e) {
+		thejawnVoiceState(e && e.detail ? e.detail : {});
+	});
+}
+
 function thejawnVoiceCleanup() {
 	thejawnVoiceActive = false;
 	thejawnVoiceReplyAt = 0;
@@ -3733,9 +3740,4 @@ $(function () {
 			try { active.blur(); } catch (e) {}
 		}
 	}, 0);
-});
-
-/* The shell receives the voice frame; the voice state lives with the face. */
-$(document).on('jawnos:voice-state', function (e, data) {
-	thejawnVoiceState(data);
 });

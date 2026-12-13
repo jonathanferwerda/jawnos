@@ -91,6 +91,18 @@ def running():
     return WIDGET_SCRIPT in cmdline or "jawnos_desktop.widget" in cmdline
 
 
+def desktop_owner(pid):
+    """The desktop pid a widget watches, or 0 for a standalone/manual run."""
+    parts = [part for part in _cmdline(pid).split("\0") if part]
+    for index, part in enumerate(parts):
+        if part == "--desktop-pid" and index + 1 < len(parts):
+            try:
+                return int(parts[index + 1])
+            except (TypeError, ValueError):
+                return 0
+    return 0
+
+
 def _systemctl(*actions):
     if (os.environ.get("JAWNOS_NO_SYSTEMD") or "").strip() in ("1", "true", "yes"):
         return False
@@ -117,15 +129,20 @@ def start(desktop_pid=None):
     script = widget_script()
     if not os.path.isfile(script):
         return False
+    wanted = int(desktop_pid or os.getpid())
     if running():
-        return True
+        owner = desktop_owner(read_pid())
+        # A manual/unit widget has no owner and can serve this session. A
+        # widget tied to an older app would quit with that app, so replace it.
+        if owner in (0, wanted):
+            return True
+        stop()
     # A widget started by the login unit does not watch this session; retire it
     # and start one that does.
     _systemctl("stop")
-    pid = int(desktop_pid or os.getpid())
     try:
         subprocess.Popen(
-            [sys.executable, script, "--desktop-pid", str(pid)],
+            [sys.executable, script, "--desktop-pid", str(wanted)],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             start_new_session=True, close_fds=True)
     except OSError:

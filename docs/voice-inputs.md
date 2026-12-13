@@ -30,10 +30,14 @@ default output is ducked to 10% while the question is recorded, then restored be
 reply — a film or song on the speakers is not sent to whisper — with a durable volume
 marker and startup recovery. The turn runs through the spoken `voice_brain` the watch
 uses, so it can act (play/pause, appointments, notes) and ask its own confirmation.
-On an X11 desktop the `jawnos-voice-widget` service is the floating Jawn: an
-always-on-top, draggable GTK face with a listening ring/badge and a speech bubble,
-which hides the page companion on that machine while it runs. A bare pause is
-taken as the Music transport, so "pause Star Trek" does not become a search.
+On an X11 desktop the floating Jawn is the native widget the desktop app owns:
+`jawnos-desktop` starts it with its pid and stops it when the app quits, so
+closing the app does not leave him running. It is an always-on-top, draggable
+GTK face with a listening ring/badge and a speech bubble, which hides the page
+companion on that machine while it runs. Its right-click menu is the same spec
+the page companion renders (`/manager/sound/wake/menu`): status, number 1
+position, outfit, listening, open and quit live on both surfaces. A bare pause
+is taken as the Music transport, so "pause Star Trek" does not become a search.
 The page reports its in-app windows and the companion's ranked spots, so the
 floating Jawn steps to a clear usual spot instead of covering the Music player.
 Only "Hey Jawn" fires: `jawn_do` is still the same model bytes. A turn whose action

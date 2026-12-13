@@ -358,7 +358,11 @@ function wsMessageDispatch(raw) {
 			seenWsMessages.splice(10);
 		}
 		else if (data['type'] == 'voice') {
-			$(document).trigger('jawnos:voice-state', [data]);
+			/* The companion is a feature, not shell: a generic event keeps
+			   this file from naming its symbols. */
+			try {
+				document.dispatchEvent(new CustomEvent('jawnos:voice', { detail: data }));
+			} catch (e) {}
 		}
 		else if (data['type'] == 'notification') {
 			// Our own card, not the browser's Notification: the desktop showed

@@ -1587,6 +1587,10 @@ def main(argv=None):
                 self.hide()
                 event.ignore()
                 return
+            # Closing the last window is a quit: take the floating Jawn with
+            # it now, even if a hidden engine window keeps the event loop up
+            # for a moment longer.
+            companion.stop()
             super().closeEvent(event)
 
         def keyPressEvent(self, event):
@@ -2505,11 +2509,15 @@ def main(argv=None):
 
     def quit_only():
         view._save_state()
+        # The floating Jawn leaves with the app; stop it before asking Qt to
+        # quit so a lingering engine window cannot keep him on the glass.
+        companion.stop()
         app.quit()
 
     def quit_and_stop():
         view._save_state()
         view.hide()
+        companion.stop()
         with_ble = bool(settings.get("ble_with_jawn", True))
 
         def runner():

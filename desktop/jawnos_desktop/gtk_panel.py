@@ -612,6 +612,7 @@ class Dashboard(Gtk.Window):
     def _finish_quit(self, message):
         self._say(message)
         self._flush_geometry()
+        companion.stop()
         Gtk.main_quit()
         return False
 
@@ -626,6 +627,7 @@ class Dashboard(Gtk.Window):
             return
         self._quitting = True
         self._flush_geometry()
+        companion.stop()
         Gtk.main_quit()
 
     # ---- update the app itself ----

@@ -82,6 +82,23 @@ class CompanionTests(unittest.TestCase):
         self.assertFalse(companion.running())
         self.assertFalse(companion.stop(wait=0.1))
 
+    def test_a_widget_tied_to_an_older_app_is_replaced(self):
+        self.assertTrue(companion.start(1))
+        deadline = time.time() + 5
+        while time.time() < deadline and not companion.running():
+            time.sleep(0.05)
+        old = companion.read_pid()
+        self.assertEqual(companion.desktop_owner(old), 1)
+        self.assertTrue(companion.start(os.getpid()))
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            if companion.running() and companion.read_pid() != old:
+                break
+            time.sleep(0.05)
+        fresh = companion.read_pid()
+        self.assertNotEqual(fresh, old, "the stale session's widget is replaced")
+        self.assertEqual(companion.desktop_owner(fresh), os.getpid())
+
     def test_no_display_means_no_start(self):
         os.environ.pop("DISPLAY", None)
         os.environ.pop("WAYLAND_DISPLAY", None)
