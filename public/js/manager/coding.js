@@ -75,28 +75,27 @@ function codingAsk(message, yes) {
 	if (typeof jawnosConfirm === 'function') { jawnosConfirm(message, yes); }
 }
 
-// ---- access: sandbox or off ------------------------------------------------
+// ---- access: off, guard or sandbox -----------------------------------------
 // The mode belongs to the conversation, not the panel: it is stored with the
-// thread and read by the next run. Sandbox is the repo tools the agent has
-// always had; Off adds a terminal, and a command that could destroy something
-// waits for the person's yes. Turning it off is a deliberate press with one
-// question first.
+// thread and read by the next run. Off is a shell with no guard, Guard is a
+// shell where a destructive command waits for a yes, and Sandbox is the repo
+// tools only. Choosing Off is deliberate, so it is asked once.
 function codingChatAccessPaint(panel, mode) {
-	var on = (mode !== 'off');
-	var button = panel.find('.coding_chat_access');
-	if (!button.length) { return; }
-	button
-		.toggleClass('on', on)
-		.attr('aria-pressed', on ? 'true' : 'false')
-		.attr('hint', on
-			? 'Sandbox is on: this conversation has the repo tools only, no shell. Press to give it a shell (Off); a destructive command still waits for your yes.'
-			: 'Sandbox is off: this conversation has a shell. Press to turn Sandbox back on, the repo tools only.');
+	var select = panel.find('.coding_chat_access');
+	if (!select.length) { return; }
+	var value = (mode === 'off' || mode === 'guard') ? mode : 'sandbox';
+	var hint = value === 'off'
+		? 'Off: this conversation has a shell with no guard; a destructive command runs at once.'
+		: value === 'guard'
+			? 'Guard: this conversation has a shell, and a command that could destroy something waits for your yes.'
+			: 'Sandbox: this conversation has the repo tools only, no shell.';
+	select.val(value).attr('hint', hint).attr('title', hint);
 }
 
 function codingChatAccessApply(panel, mode) {
 	panel = panel && panel.length ? panel : codingChatPanel(panel);
 	if (!panel || !panel.length) { return; }
-	var value = (mode === 'off') ? 'off' : 'sandbox';
+	var value = (mode === 'off' || mode === 'guard') ? mode : 'sandbox';
 	panel.data('coding_access', value);
 	codingChatAccessPaint(panel, value);
 }
@@ -482,19 +481,22 @@ $(document).on('click', '.coding_chat_close', function () {
 	else { panel.hide(); }
 });
 $(document).on('click', '.coding_chat_send', function () { codingChatSend($(this).closest('.coding_chat')); });
-$(document).on('click', '.coding_chat_access', function () {
-	var panel = $(this).closest('.coding_chat');
+$(document).on('change', '.coding_chat_access', function () {
+	var select = $(this);
+	var panel = select.closest('.coding_chat');
 	var now = panel.data('coding_access') || 'sandbox';
-	if (now !== 'off') {
-		// Turning a shell on is the person's deliberate choice, so it is asked
-		// for once and the button stays lit until they say yes.
+	var mode = select.val();
+	if (mode === 'off') {
+		// A shell with no guard is the person's deliberate choice: ask once and
+		// leave the select where it was until they say yes.
+		select.val(now);
 		codingAsk(
-			codingT('Off gives this conversation a shell on the machine it runs on. A command that could destroy something still waits for your yes. Turn access off?'),
+			codingT('Off gives this conversation a shell with no guard: a destructive command runs without asking. Choose Off?'),
 			function () { codingChatAccessSave(panel, 'off'); }
 		);
 		return;
 	}
-	codingChatAccessSave(panel, 'sandbox');
+	codingChatAccessSave(panel, mode);
 });
 $(document).on('click', '.coding_chat_stop', function () {
 	var panel = $(this).closest('.coding_chat');

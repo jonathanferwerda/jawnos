@@ -57,14 +57,15 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   worktree left ahead of the trunk (read-only). A branch the queue refuses for a conflict is
   rebased with `scripts/coding_rebase.pl` (fetch, name the conflicted files, `--continue`/`--abort`);
   `run` still refuses a raw `git rebase`. **Compact** replaces a long thread's earlier turns
-  with a handoff note and keeps its last two; stop, compact, Sandbox and forget are buttons in its bar. The
+  with a handoff note and keeps its last two; stop, compact and forget are buttons in its bar, and Access is a dropdown. The
   per-call ledger records the cached share of the input (`ai_spend.tokens_cached`), so a run's cache
   hit rate is read from the same table. Investigates with read-only tools — path-scoped `grep`,
   `git` diff/show/blame/log, `where.pl`/`agent_help.pl` (`locate`/`help`) and `tests_for`/`test` —
-  and, when the person presses **Sandbox** off in a conversation's bar, one `terminal`
-  verb that runs a shell on the machine the conversation is on. Off is per conversation and
-  deliberate; a command that could destroy something is staged with its reason and runs only on
-  the person's yes, the run record names the mode and the command (a secret is masked), and the
+  and one `terminal` verb when the conversation's **Access** is Guard or Off. The levels are
+  **Sandbox** (the repo tools only), **Guard** (a shell on the machine the conversation runs on;
+  a command that could destroy something is staged with its reason and runs only on the person's
+  yes — the OpenCode/Zed kind) and **Off** (a shell with no guard). The choice is per conversation
+  and deliberate; the run record names the level and the command (a secret is masked), and the
   prompt still sends the agent to the repo's repair scripts and app routes before raw `sqlite3`.
   The tool list is gated by the task's phase as well: a read-only ask offers the investigation and check
   verbs only, a write task adds the write/ship set, and an unoffered verb gets one hard refusal that

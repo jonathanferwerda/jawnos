@@ -251,7 +251,7 @@ sub action_41211 {
 	return $c->render(json => { error => 'no such conversation' }) unless length $name;
 	&subs::setting_setter({ app => '__president', setting => ($kind eq 'coding' ? 'coding_conversation_' : 'guide_conversation_') . $name, value => encode_json([]) });
 	if ($kind eq 'coding') {
-		foreach my $key (qw(model thinking thinking_level folder access)) {
+		foreach my $key (qw(model thinking thinking_level folder access access_v2)) {
 			&subs::setting_deleter({ app => '__president', setting => 'coding_' . $key . '_' . $name });
 		}
 		&subs::setting_deleter({ app => '__president', setting => 'coding_archived_' . $name, device => 'all' });

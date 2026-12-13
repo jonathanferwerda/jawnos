@@ -3687,12 +3687,12 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		return $out =~ /\S/ ? $out : '(no output)';
 	}
 	if ($a eq 'terminal') {
-		# Off access is the person's deliberate choice for this conversation; a
+		# Off or Guard is the person's deliberate choice for this conversation; a
 		# sandbox run never reached the prompt with this verb, and the executor
 		# refuses it even if a model sends it anyway.
-		my $access = (ref $opt eq 'HASH' && ($opt->{'access'} // '') eq 'off') ? 'off' : 'sandbox';
-		return 'refused: this conversation is in Sandbox access, so there is no shell. The person can switch it to Off in the coding bar; until then use read, patch, run and test.'
-			unless $access eq 'off';
+		my $access = (ref $opt eq 'HASH' && ($opt->{'access'} // '') =~ /^(?:off|guard)$/) ? $opt->{'access'} : 'sandbox';
+		return 'refused: this conversation is in Sandbox access, so there is no shell. The person can switch it to Guard or Off in the coding bar; until then use read, patch, run and test.'
+			unless $access eq 'off' || $access eq 'guard';
 		my $cmd = $action->{'command'} // '';
 		$cmd = "$cmd";
 		$cmd =~ s/^\s+|\s+$//g;
@@ -3703,7 +3703,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		# the executor directly (a subagent, a test) is refused rather than
 		# trusted to have asked the person.
 		my $risk = &subs::coding_terminal_destructive($cmd);
-		if (length $risk && !(ref $opt eq 'HASH' && $opt->{'confirmed'})) {
+		if (length $risk && $access eq 'guard' && !(ref $opt eq 'HASH' && $opt->{'confirmed'})) {
 			return 'refused: that command could ' . $risk
 				. ", so it waits for the person's yes; the run stages it for them.";
 		}

@@ -27,6 +27,7 @@ use Test::More;
 my $root = "$FindBin::Bin/..";
 
 require JawnOS::Domain::Coding;
+require JawnOS::Domain::Loader;
 require JawnOS::Domain::AgentHost;
 require JawnOS::Domain::Render;
 require './perl/gb/03_engines_and_tools.pl';
@@ -91,7 +92,7 @@ subtest 'a conversation is sandbox until the person turns it off' => sub {
 
 	my $config = &subs::coding_conversation_config_set('ide', { access => 'off' });
 	is($config->{'access'}, 'off', 'the setter answers with the new mode');
-	is($settings{'coding_access_ide'}, 'off', 'and stores it with the conversation');
+	is($settings{'coding_access_v2_ide'}, 'off', 'and stores it with the conversation');
 	is($writes[-1]{'device'}, 'all', 'the mode is one value for the house');
 	is(&subs::coding_conversation_access('ide'), 'off', 'the mode reads back');
 
@@ -101,10 +102,16 @@ subtest 'a conversation is sandbox until the person turns it off' => sub {
 	&subs::coding_conversation_config_set('ide', { access => 'sandbox' });
 	is(&subs::coding_conversation_access('ide'), 'sandbox', 'turning it back is sandbox');
 	&subs::coding_conversation_config_set('ide', { access => 'nonsense' });
-	is($settings{'coding_access_ide'}, 'sandbox',
+	is($settings{'coding_access_v2_ide'}, 'sandbox',
 		'any other word is the sandbox, never a shell');
 	is(&subs::coding_conversation_access('other'), 'sandbox',
 		'one conversation does not lend its mode to another');
+
+	# A conversation that chose Off before Guard existed stored the old key;
+	# that was the guarded shell, so it reads as Guard, never unguarded.
+	$settings{'coding_access_v2_ide'} = undef;
+	$settings{'coding_access_ide'} = 'off';
+	is(&subs::coding_conversation_access('ide'), 'guard', 'an old off choice reads as guard');
 
 	# A per-device fallback still resolves on a house that has not synced.
 	$settings{'coding_access_ide'} = undef;
@@ -118,13 +125,19 @@ subtest 'sandbox does not offer the shell and refuses it' => sub {
 		'the sandbox prompt does not list the terminal');
 	like($sandbox, qr/Access is Sandbox in this conversation/, 'and says so in one rule');
 
+	my $guard = help::coding_prompt('guard');
+	like($guard, qr/\{"action":"terminal","command"/,
+		'the guard prompt lists the terminal with an example');
+	like($guard, qr/Access is Guard in this conversation/, 'and states the mode');
+	like($guard, qr/is staged: the person sees the exact command/, 'and that a destructive command stages');
+	like($guard, qr/repair scripts or the app's own routes first/, 'and prefers the repair scripts for a database');
+	like($guard, qr/Never print a secret/, 'and never print a secret');
+
 	my $off = help::coding_prompt('off');
-	like($off, qr/\{"action":"terminal","command"/,
-		'the off prompt lists the terminal with an example');
-	like($off, qr/Access is Off in this conversation/, 'and states the mode');
-	like($off, qr/is staged: the person sees the exact command/, 'and that a destructive command stages');
-	like($off, qr/repair scripts or the app's own routes first/, 'and prefers the repair scripts for a database');
-	like($off, qr/Never print a secret/, 'and never print a secret');
+	like($off, qr/\{"action":"terminal","command"/, 'the off prompt lists the terminal too');
+	like($off, qr/Access is Off in this conversation: the terminal runs any command without/,
+		'and says there is no guard');
+	unlike($off, qr/is staged: the person sees the exact command/, 'with nothing staged');
 
 	# An older caller with no argument gets the sandbox, never a shell.
 	unlike(help::coding_prompt(), qr/\{"action":"terminal"/,
@@ -209,14 +222,16 @@ subtest 'destructive commands are staged and benign ones run at once' => sub {
 	local *subs::coding_repo = sub { $root };
 	local *Manager::coding_repo = sub { $root };
 
-	like(act({ action => 'terminal', command => 'rm -rf build' }, { access => 'off' }),
+	like(act({ action => 'terminal', command => 'rm -rf build' }, { access => 'guard' }),
 		qr/^refused: that command could deletes files/,
-		'a destructive command is refused before the person said yes');
+		'a destructive command is refused in guard before the person said yes');
 	is(scalar @ran, 0, 'and nothing ran');
 
 	is(act({ action => 'terminal', command => 'rm -rf build' },
-		{ access => 'off', confirmed => 1 }), "ok\n",
-		'an approved command runs');
+		{ access => 'guard', confirmed => 1 }), "ok\n",
+		'an approved command runs in guard');
+	is(act({ action => 'terminal', command => 'rm -rf build' }, { access => 'off' }), "ok\n",
+		'off runs a destructive command without asking');
 	is($ran[0], 'rm -rf build', 'the approved text is what runs');
 
 	# The staging pause itself: a proposal is written, then the verdict decides.
@@ -327,7 +342,7 @@ subtest 'a one-off peer host names the host picker' => sub {
 };
 
 # --- the bar and the routes --------------------------------------------------
-subtest 'the bar carries a Sandbox/Off selector per conversation' => sub {
+subtest 'the bar carries an Off/Guard/Sandbox selector per conversation' => sub {
 	my $ide_tpl = source('templates/apps/ide_agent.html.ep');
 	my $chat_tpl = source('templates/apps/coding_chat.html.ep');
 	my $ide_js = js_source('public/js/manager/ide_agent.js');
@@ -337,36 +352,27 @@ subtest 'the bar carries a Sandbox/Off selector per conversation' => sub {
 	my $host_ctrl = source('lib/JawnOS/Controller/manager_agent_host.pm');
 	my $help = source('perl/help/topics_apps.pl');
 
-	like($ide_tpl, qr/<button type="button" class="ide_agent_access\b[^>]*aria-pressed="true"[^>]*>Sandbox<\/button>/,
-		'the IDE agent header has a Sandbox button, lit by default');
-	unlike($ide_tpl, qr/<select class="ide_agent_access"/, 'and no access selector');
+	like($ide_tpl, qr/<select class="ide_agent_access\b[^>]*>/,
+		'the IDE agent header has an access selector');
+	like($ide_tpl, qr/<option value="off">Off<\/option>.*<option value="guard">Guard<\/option>.*<option value="sandbox" selected>Sandbox<\/option>/s,
+		'with Off, Guard and Sandbox, sandbox by default');
 	like($ide_tpl, qr/<button type="button" class="coding_chat_stop ide_agent_stop\b/,
 		'stop is a real button');
 	like($ide_tpl, qr/<button type="button" class="coding_chat_forget ide_agent_forget\b/,
 		'forget is a real button');
-	like($chat_tpl, qr/<button type="button" class="coding_chat_access\b[^>]*aria-pressed="true"[^>]*>Sandbox<\/button>/,
-		'the floating panel carries the same lit Sandbox button');
-	unlike($chat_tpl, qr/<select class="coding_chat_access"/, 'with no access selector');
+	like($chat_tpl, qr/<select class="coding_chat_access\b[^>]*>.*<option value="guard">Guard<\/option>/s,
+		'the floating panel carries the same three levels');
 
-	like($ide_js, qr/function ideAgentAccessToggle\b/, 'the IDE toggles access on a press');
-	like($ide_js, qr/toggleClass\('on', on\)/, 'lighting the button while sandbox');
-	like($ide_js, qr/\.attr\('aria-pressed', on \? 'true' : 'false'\)/,
-		'and tracking aria-pressed');
-	like($ide_js, qr/\$\(document\)\.on\('click', '#ide_agent \.ide_agent_access'/,
-		'bound to a click');
-	unlike($ide_js, qr/\.on\('change', '#ide_agent \.ide_agent_access'/,
-		'not a change handler');
-	like($ide_js, qr/ideAgentConfigSave\(\{ access: 'off' \}\)/, 'through the conversation config');
-	like($ide_js, qr/jawnosConfirm\(ask, yes\)/, 'asking once before turning it off');
+	like($ide_js, qr/function ideAgentAccessPaint\b/, 'the IDE paints the selector');
+	like($ide_js, qr/select\.val\(value\)/, 'setting the selected level');
+	like($ide_js, qr/\.on\('change', '#ide_agent \.ide_agent_access'/,
+		'bound to a change');
+	like($ide_js, qr/ideAgentConfigSave\(\{ access: mode \}\)/, 'through the conversation config');
+	like($ide_js, qr/jawnosConfirm\(ask, save\)/, 'asking once before Off');
 	like($ide_js, qr/access: panel\.data\('coding_access'\)/, 'and the task carries the mode');
-	like($coding_js, qr/function codingChatAccessPaint\b/, 'the panel paints the button');
-	like($coding_js, qr/toggleClass\('on', on\)/, 'lighting it as well');
-	like($coding_js, qr/\.attr\('aria-pressed', on \? 'true' : 'false'\)/,
-		'and tracking aria-pressed');
-	like($coding_js, qr/\$\(document\)\.on\('click', '\.coding_chat_access'/,
-		'also on a click');
-	unlike($coding_js, qr/on\('change', '\.coding_chat_access'/,
-		'and not on a change');
+	like($coding_js, qr/function codingChatAccessPaint\b/, 'the panel paints the selector');
+	like($coding_js, qr/select\.val\(value\)/, 'setting the level');
+	like($coding_js, qr/\.on\('change', '\.coding_chat_access'/, 'also on a change');
 	like($coding_js, qr/function codingChatAccessSave\b/, 'the panel saves it');
 	like($coding_js, qr/function codingChatAccessSync\b/, 'and reads it back from the thread');
 	like($coding_js, qr{/manager/coding/config}, 'through the config route');
@@ -387,9 +393,9 @@ subtest 'the bar carries a Sandbox/Off selector per conversation' => sub {
 		'the host stores the choice where the run happens');
 	like($host_ctrl, qr/coding_pending_terminal/, 'and relays a staged command to the gateway');
 
-	like($help, qr/'Model', 'Sandbox', 'Think'/, 'the help topic names the control');
-	like($help, qr/Sandbox in the chat\\'s header is the thread\\'s own reach/,
-		'and explains it in the on-screen words');
+	like($help, qr/'Model', 'Access', 'Think'/, 'the help topic names the control');
+	like($help, qr/Access in the chat\\'s header is the thread\\'s own reach/,
+		'and explains the three levels in the on-screen words');
 };
 
 # --- only the offered tools are named, and a repeat refusal stops the run ----

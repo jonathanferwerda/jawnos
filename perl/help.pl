@@ -5849,7 +5849,7 @@ sub coding_tool_on_surface {
 # operation, so the model can never reach a shell it was not handed.
 sub coding_prompt {
 	my ($access, $phase) = @_;
-	$access = (defined $access && $access eq 'off') ? 'off' : 'sandbox';
+	$access = (defined $access && $access =~ /^(?:off|guard)$/) ? $access : 'sandbox';
 	$phase = (defined $phase && $phase eq 'read') ? 'read' : 'write';
 	my $write = ($phase eq 'write') ? 1 : 0;
 	my $offer = &subs::coding_tool_offers($access, $phase);
@@ -6012,8 +6012,8 @@ TXT
 - When the work is done, reply with done and one short sentence.
 - When AGENTS.md is quoted below, follow it: it is the map of this codebase.
 TXT
-	if ($access eq 'off') {
-		$rules .= "- Access is Off in this conversation: you may run one shell command with\n"
+	if ($access eq 'guard') {
+		$rules .= "- Access is Guard in this conversation: you may run one shell command with\n"
 			. "  terminal. A command that could destroy something - rm, mv, dd, sudo,\n"
 			. "  chmod/chown, a pipe into a shell, git reset --hard, SQL drop/delete/truncate,\n"
 			. "  a redirect into a system path - is staged: the person sees the exact command\n"
@@ -6025,10 +6025,18 @@ TXT
 			. "  with the host picker, and use ssh only as the fallback. Never print a secret (a\n"
 			. "  key, a token, a password); the record masks them, and so must your answer.\n";
 	}
+	elsif ($access eq 'off') {
+		$rules .= "- Access is Off in this conversation: the terminal runs any command without\n"
+			. "  asking. There is no guard on rm, mv, sudo or a reset, so check the exact path\n"
+			. "  before you run it and never print a secret (a key, a token, a password); the\n"
+			. "  record masks them, and so must your answer. The shell runs where the\n"
+			. "  conversation runs; to work on another machine move the conversation there with\n"
+			. "  the host picker, and use ssh only as the fallback.\n";
+	}
 	else {
 		$rules .= "- Access is Sandbox in this conversation: there is no shell. Only the verbs\n"
 			. "  listed above exist here, and anything else is refused; the person can switch\n"
-			. "  this thread to Off in the coding bar when a shell is really needed.\n";
+			. "  this thread to Guard or Off in the coding bar when a shell is really needed.\n";
 	}
 	my $sem_change = $write ? 'change' : 'report';
 	my $sem_target = $write ? 'read or patch' : 'read';
@@ -6043,7 +6051,7 @@ TXT
 	# With a shell (access off), the locator is a shortcut, not a rule: the shell
 	# can grep, find and read directly, and refusing a grep there only slows the
 	# run down. This is the last word on the point.
-	if ($access eq 'off') {
+	if ($access eq 'off' || $access eq 'guard') {
 		$rules .= "- Sandbox is off: the shell on this machine is yours. A grep is not refused and the\n"
 			. "  locator is not required; rg/grep, find and read are ordinary tools here. locate and\n"
 			. "  semantic remain shortcuts when you want a declaration or a plain-words match, not a rule.\n";

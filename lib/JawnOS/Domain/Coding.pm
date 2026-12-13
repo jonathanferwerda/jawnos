@@ -416,9 +416,19 @@ sub coding_conversation_config {
 sub coding_conversation_access {
 	my ($conversation) = @_;
 	my $name = &coding_conversation_key($conversation);
-	my $chosen = &coding_conv_setting('coding_access_', $name);
-	$chosen = defined $chosen ? lc("$chosen") : '';
-	return $chosen eq 'off' ? 'off' : 'sandbox';
+	# Three levels: off (a shell, no guard), guard (a shell, a destructive
+	# command waits for a yes - the OpenCode/Zed kind) and sandbox (the repo
+	# tools only). A conversation that chose before guard existed stored `off`,
+	# which then meant the guarded shell; read that as guard so nobody is
+	# quietly unguarded, and write the new choice under its own key.
+	my $chosen = &coding_conv_setting('coding_access_v2_', $name);
+	if (!defined $chosen || !length $chosen) {
+		my $legacy = &coding_conv_setting('coding_access_', $name);
+		$legacy = defined $legacy ? lc("$legacy") : '';
+		$chosen = $legacy eq 'off' ? 'guard' : 'sandbox';
+	}
+	$chosen = lc("$chosen");
+	return ($chosen eq 'off' || $chosen eq 'guard') ? $chosen : 'sandbox';
 }
 
 # What the task is asking for, in two phases: `read` is an investigation or a
@@ -450,11 +460,11 @@ our @CODING_WRITE_VERBS = qw(write patch agent bump commit learn);
 
 sub coding_tool_offers {
 	my ($access, $phase) = @_;
-	$access = (defined $access && $access eq 'off') ? 'off' : 'sandbox';
+	$access = (defined $access && $access =~ /^(?:off|guard)$/) ? $access : 'sandbox';
 	$phase = (defined $phase && $phase eq 'read') ? 'read' : 'write';
 	my %offer = map { $_ => 1 } @CODING_READ_VERBS;
 	if ($phase eq 'write') { $offer{$_} = 1 for @CODING_WRITE_VERBS; }
-	$offer{'terminal'} = 1 if $access eq 'off';
+	$offer{'terminal'} = 1 if $access eq 'off' || $access eq 'guard';
 	return \%offer;
 }
 
@@ -580,12 +590,13 @@ sub coding_conversation_config_set {
 		&coding_conversation_folder_set($name, $opt->{'folder'});
 	}
 	if (exists $opt->{'access'}) {
-		# Only the deliberate word `off` widens the mode; every other value is
-		# the sandbox, so a stale or garbled save cannot quietly open a shell.
+		# Only the deliberate words `off` and `guard` widen the mode; every
+		# other value is the sandbox, so a stale or garbled save cannot quietly
+		# open a shell.
 		my $mode = defined $opt->{'access'} ? lc("$opt->{'access'}") : '';
 		$mode =~ s/^\s+|\s+$//g;
-		$mode = ($mode eq 'off') ? 'off' : 'sandbox';
-		&subs::setting_setter({ app => '__president', setting => 'coding_access_' . $name, value => $mode, device => 'all' });
+		$mode = ($mode eq 'off' || $mode eq 'guard') ? $mode : 'sandbox';
+		&subs::setting_setter({ app => '__president', setting => 'coding_access_v2_' . $name, value => $mode, device => 'all' });
 	}
 	if (exists $opt->{'host'}) {
 		my $host = defined $opt->{'host'} ? "$opt->{'host'}" : '';
@@ -1321,7 +1332,7 @@ sub coding_batch_validate {
 		# too: grepping a symbol name is the declare-then-use step that locate
 		# answers in one line. [locate X, grep X] is the intended batch.
 		if (!$child && $verb eq 'grep' && ref $located eq 'HASH'
-			&& !(defined $access && $access eq 'off')) {
+			&& !(defined $access && ($access eq 'off' || $access eq 'guard'))) {
 			my $name = &coding_name_pattern($sub->{'pattern'});
 			if (length $name && !$located_so_far{$name}) {
 				return (undef, 'batch item ' . ($i + 1) . ' greps the name ' . $name
@@ -1390,7 +1401,7 @@ sub coding_locate_bounce {
 	my ($action, $state, $located, $access) = @_;
 	# With the shell (access off) grep is an ordinary tool: the locator is advice,
 	# not a gate.
-	return '' if defined $access && $access eq 'off';
+	return '' if defined $access && ($access eq 'off' || $access eq 'guard');
 	return '' unless ref $action eq 'HASH' && !defined $action->{'actions'};
 	return '' unless ($action->{'action'} // '') eq 'grep';
 	$state = {} unless ref $state eq 'HASH';
@@ -3752,7 +3763,7 @@ sub coding_run_job {
 				# runs at once. Sandbox never reaches the executor: the prompt does
 				# not list terminal there, and the executor refuses it.
 				my $staged_stop = '';
-				if ($verb eq 'terminal' && $access eq 'off') {
+				if ($verb eq 'terminal' && $access eq 'guard') {
 					my $why = &subs::coding_terminal_destructive($action->{'command'} // '');
 					if (length $why) {
 						$staged_turn{ $tries - 1 } = 1;

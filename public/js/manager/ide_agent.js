@@ -82,7 +82,7 @@ function ideAgentConfigApply(config) {
 		panel.data('coding_thinking_level', config.thinking_level || '');
 		panel.data('coding_thinks', config.thinks ? 1 : 0);
 		panel.data('coding_folder', config.folder || '');
-		panel.data('coding_access', config.access === 'off' ? 'off' : 'sandbox');
+		panel.data('coding_access', (config.access === 'off' || config.access === 'guard') ? config.access : 'sandbox');
 	}
 	ideAgentAccessPaint(config.access);
 	var model = $('#ide_agent .ide_agent_model');
@@ -116,41 +116,39 @@ function ideAgentConfigControls() {
 	$('#ide_agent .ide_agent_level_wrap').css('opacity', (!thinks || think.val() !== 'on') ? '.5' : '1');
 }
 
-// The Sandbox button is lit while the thread has the repo tools only; Off adds
-// a terminal on the machine the conversation runs on. Turning it off is
-// deliberate, so it is asked once; a command that could destroy something
-// still stages for a yes.
+// Access is the thread's reach: Off is a shell with no guard, Guard is a shell
+// where a destructive command waits for a yes (the OpenCode/Zed kind), and
+// Sandbox is the repo tools only. Choosing Off is deliberate, so it is asked
+// once and the select snaps back until the person says yes.
 function ideAgentAccessPaint(mode) {
-	var on = (mode !== 'off');
-	var button = $('#ide_agent .ide_agent_access');
-	if (!button.length) { return; }
-	button
-		.toggleClass('on', on)
-		.attr('aria-pressed', on ? 'true' : 'false')
-		.attr('hint', on
-			? 'Sandbox is on: this conversation has the repo tools only, no shell. Press to give it a shell (Off); a destructive command still waits for your yes.'
-			: 'Sandbox is off: this conversation has a shell. Press to turn Sandbox back on, the repo tools only.');
+	var select = $('#ide_agent .ide_agent_access');
+	if (!select.length) { return; }
+	var value = (mode === 'off' || mode === 'guard') ? mode : 'sandbox';
+	var hint = value === 'off'
+		? 'Off: this conversation has a shell with no guard; a destructive command runs at once.'
+		: value === 'guard'
+			? 'Guard: this conversation has a shell, and a command that could destroy something waits for your yes.'
+			: 'Sandbox: this conversation has the repo tools only, no shell.';
+	select.val(value).attr('hint', hint).attr('title', hint);
 }
 
-function ideAgentAccessToggle() {
+$(document).on('change', '#ide_agent .ide_agent_access', function () {
 	var panel = ideAgentPanel();
+	var select = $(this);
+	var mode = select.val();
 	var now = panel.data('coding_access') || 'sandbox';
-	if (now !== 'off') {
-		var ask = ideAgentT('Off gives this conversation a shell on the machine it runs on. A command that could destroy something still waits for your yes. Turn access off?');
-		var yes = function () {
-			panel.data('coding_access', 'off');
-			ideAgentAccessPaint('off');
-			ideAgentConfigSave({ access: 'off' });
-		};
-		if (typeof jawnosConfirm === 'function') { jawnosConfirm(ask, yes); }
-		return;
+	var save = function () {
+		panel.data('coding_access', mode);
+		ideAgentAccessPaint(mode);
+		ideAgentConfigSave({ access: mode });
+	};
+	if (mode === 'off') {
+		select.val(now);
+		var ask = ideAgentT('Off gives this conversation a shell with no guard: a destructive command runs without asking. Choose Off?');
+		if (typeof jawnosConfirm === 'function') { jawnosConfirm(ask, save); return; }
 	}
-	panel.data('coding_access', 'sandbox');
-	ideAgentAccessPaint('sandbox');
-	ideAgentConfigSave({ access: 'sandbox' });
-}
-
-$(document).on('click', '#ide_agent .ide_agent_access', ideAgentAccessToggle);
+	save();
+});
 
 function ideAgentConfigSave(fields) {
 	var panel = ideAgentPanel();

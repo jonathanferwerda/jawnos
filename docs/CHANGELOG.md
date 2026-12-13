@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5719 - coding: the access dropdown is Off, Guard or Sandbox
 - v0.1.5718 - coding: grep is allowed with the shell, the IDE opens the repo, and the live line is throttled
 - v0.1.5717 - coding: the run number in the title bar, and JSON mode for the model call
 - v0.1.5716 - coding: make Stop survive the worker's state saves
