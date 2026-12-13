@@ -3638,6 +3638,195 @@ sub voice_funnel_travel_answer {
 	return { handled => 1, kind => 'travel_query', mode => $params->{'mode'}, speech => $r->{'speech'} };
 }
 
+# Turn an appointments-shaped question into guide_appointments_answer
+# arguments, or undef when the shape does not settle. This parser is the
+# most collision-prone of the panel parsers, so its decline list is tight
+# and deliberate. It declines, so their own lanes keep them:
+# - agenda's spoken shapes: what's on today/tomorrow/this week, what's on
+#   my calendar, what do I have (got) today, my next appointment, what's
+#   next / after that;
+# - recall's spoken analytics: what was I doing, the longest, how (much/
+#   long) did I spend, who did I see/spend time with, who haven't I seen,
+#   pace - any "spent/spend/doing at/longest" wording;
+# - history's last-saw shapes: when did I last..., last saw/visited/talk,
+#   how many times, first saw/visited;
+# - money: balance, spend/spent (above), paid/pay/owe/bills/budget, how
+#   much money - those stay money/accounting_query's;
+# - free/busy spoken ("am I free at..."): LifeVoice's freebusy owns it;
+# - measures, weather, notes/tasks/mail/news/photos/music/store/office
+#   shapes, and every command (create/add/set/schedule/book/...): writes
+#   stay with the staged appointment tools and the start/delayed plans.
+# Claimed: appointment/meeting/event/calendar/schedule questions naming a
+# period list, a count, a word search, an app/person/place/project/club
+# filter, upcoming/recent lists, booked-time totals (never "spent"), or
+# one appointment read in full.
+sub _voice_funnel_appointments_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	$low =~ s/\s+/ /g;
+	$low =~ s/^\s+|\s+$//g;
+	$low =~ s/[?.!]+\s*$//;
+	return undef unless length $low;
+
+	# --- declines: the neighbours' exact shapes, first ---
+	# Agenda: today's/next spoken calendar.
+	return undef if $low =~ /\bwhat(?:'s| is)?\s+(?:on|happening)\b/
+		&& $low =~ /\b(?:today|tomorrow|tonight|this\s+week)\b/;
+	return undef if $low =~ /\bwhat(?:'s| is)?\s+(?:my|our)\s+(?:calendar|agenda|schedule)\b/;
+	return undef if $low =~ /\bwhat\s+(?:do|have)\s+(?:i|we)\s+(?:have|got)\b/;
+	return undef if $low =~ /\bnext\s+(?:appointment|event|meeting)\b/
+		&& $low =~ /\b(?:my|our|calendar|agenda|schedule)\b/;
+	return undef if $low =~ /\bwhat(?:'s| is)?\s+next\b|\bafter\s+that\b|\bnext\s+one\b/;
+	# Recall: doing/longest/spent/who-seen analytics.
+	return undef if $low =~ /\bwhat\s+(?:was|were)\s+(?:i|we)\s+doing\b/
+		|| $low =~ /\bdoing\s+at\b/
+		|| $low =~ /\blongest\b/
+		|| $low =~ /\bpace\b/;
+	return undef if $low =~ /\bhow\s+(?:much\s+)?(?:time|long)\b.*\b(?:spend|spent|spending)\b/
+		|| $low =~ /\b(?:spend|spent|spending)\b.*\b(?:time|hours?|minutes?)\b/
+		|| $low =~ /\btime\s+(?:did|have)\s+(?:i|we)\s+spent\b/
+		|| $low =~ /\bspent\b/;
+	return undef if $low =~ /\bwho\s+(?:did|have)\s+(?:i|we)\s+(?:see|saw|seen)\b/
+		|| $low =~ /\bwho\s+(?:did|have)\s+(?:i|we)\s+spend\b/
+		|| $low =~ /\bwho\s+haven'?t\s+(?:i|we)\s+seen\b/
+		|| $low =~ /\bwho\s+are\s+my\s+friends\b/;
+	# History: last-saw / first / count visits.
+	return undef if $low =~ /\bwhen\s+did\s+(?:i|we)\s+last\b/
+		|| $low =~ /\blast\s+(?:saw|seen|visit(?:ed)?|talk(?:ed)?(?:\s+to)?)\b/
+		|| $low =~ /\bhow\s+many\s+times\b/
+		|| $low =~ /\bfirst\s+(?:saw|seen|visited|visit)\b/
+		|| $low =~ /\bhow\s+long\s+did\b.*\b(?:last|stay|visit)\b/;
+	# Money: balances, bills and spend stay money/accounting_query's.
+	return undef if $low =~ /\b(?:balance|bills?|budget|owe|owed|pay|paid|paying)\b/
+		|| $low =~ /\bhow\s+much\s+money\b/
+		|| $low =~ /\bnet\s+worth\b/;
+	# Free/busy spoken is LifeVoice's own shape.
+	return undef if $low =~ /\bam\s+(?:i|we)\s+free\b/
+		|| $low =~ /\b(?:free|busy|available|open)\s+(?:at|on|around)\b/
+		|| $low =~ /\bconflict\b/;
+	# Other panels and measures.
+	return undef if $low =~ /\b(?:weather|forecast|temperature|rain|steps|weight|workout|heart)\b/;
+	return undef if $low =~ /\b(?:my|our)\s+(?:notes?|tasks?|to-dos?)\b/
+		|| $low =~ /\b(?:e-?mails?|inbox|mailbox|headlines?|magazine)\b/;
+	return undef if $low =~ /\b(?:photos?|pictures?|gallery|albums?)\b/
+		&& $low !~ /\bappointments?\b/;
+	return undef if $low =~ /\b(?:shopping|groceries|on hand|in stock)\b/;
+	# People and travel shapes are their own parsers' (people_query and
+	# travel_query run before this one in the funnel chain).
+	return undef if $low =~ /\bbirthdays?\b|\broster\b|\bcontacts?\b|\brelationships?\b|\bmy\s+people\b/;
+	return undef if $low =~ /\bfixes\b|\broutes?\b|\btrips?\b|\bmeasured\s+places\b|\btravel(?:led|ling)\b|\btraveled\b/;
+	# Commands never become reads here.
+	return undef if $low =~ /^(?:please\s+)?(?:create|add|set|schedule|book|make|start|begin|stop|delete|remove|cancel|update|move|delay|promote|remind|change)\b/;
+
+	# The trigger: an appointments word, or a calendar/schedule word with a
+	# question shape around it.
+	my $noun = $low =~ /\bappointments?\b/ ? 1
+		: $low =~ /\bbooked\s+time\b/ ? 1
+		: $low =~ /\b(?:meetings?|events?)\b/ ? 1
+		: $low =~ /\b(?:calendar|schedule|agenda)\b/
+			&& $low =~ /\b(?:list|show|read|search|find|how\s+many|count|upcoming|recent|total|booked)\b/ ? 1
+		: 0;
+	return undef unless $noun;
+
+	my $period = $low =~ /\bthis\s+week\b/ ? 'this week'
+		: $low =~ /\bnext\s+week\b/ ? 'next week'
+		: $low =~ /\blast\s+week\b/ ? 'last week'
+		: $low =~ /\bthis\s+month\b/ ? 'this month'
+		: $low =~ /\blast\s+month\b/ ? 'last month'
+		: $low =~ /\bnext\s+month\b/ ? 'next month'
+		: $low =~ /\btomorrow\b/ ? 'tomorrow'
+		: $low =~ /\byesterday\b/ ? 'yesterday'
+		: $low =~ /\btoday\b/ ? 'today'
+		: '';
+
+	my $args = {};
+	$args->{'period'} = $period if length $period;
+
+	# Counts.
+	if ($low =~ /\bhow\s+many\s+(?:appointments?|meetings?|events?)\b/
+		|| $low =~ /\bappointments?\s+counts?\b/) {
+		my $group = 'app';
+		$group = 'status' if $low =~ /\bby\s+status\b/;
+		$group = 'type' if $low =~ /\bby\s+type\b/;
+		$args->{'group'} = $group;
+		return { mode => 'counts', %{ $args } };
+	}
+	# Booked time (never "spent": declined above).
+	if ($low =~ /\bbooked\s+time\b|\bscheduled\s+time\b|\btotal\s+(?:time|duration)\b.*\b(?:appointments?|meetings?|events?)\b/
+		|| $low =~ /\b(?:appointments?|meetings?|events?)\b.*\btotal\s+(?:time|duration)\b/) {
+		return { mode => 'duration', %{ $args } };
+	}
+	# One appointment in full.
+	if ($low =~ /\b(?:details?|read|tell\s+me\s+about)\b.*\bappointments?\b/
+		|| $low =~ /\bappointment\s+details?\b/) {
+		my $q;
+		$q = $1 if $low =~ /\bappointment\b.*\b(?:mentioning|about|containing)\s+(.+?)$/;
+		$q = $1 if !defined $q && $low =~ /\b(?:details?\s+of|read)\s+(?:the\s+|my\s+|our\s+)?(.+?)\s+appointment\b/;
+		$args->{'q'} = $q if defined $q && length $q && $q !~ /^(?:the|my|our|a|an)$/;
+		return { mode => 'one', %{ $args } };
+	}
+	# Word search.
+	if ($low =~ /\bsearch\b.*\bappointments?\b/
+		|| $low =~ /\bfind\s+(?:appointments?|meetings?|events?)\b.*\b(?:about|mentioning|containing|for)\b/
+		|| $low =~ /\bappointments?\b.*\b(?:mentioning|containing)\b/) {
+		my $q;
+		$q = $1 if $low =~ /\b(?:search|find)\b.*?\b(?:for|about|mentioning|containing)\s+(.+?)$/;
+		$q = $1 if !defined $q && $low =~ /\bappointments?\b.*\b(?:mentioning|containing|about)\s+(.+?)$/;
+		return undef unless defined $q && length $q;
+		$q =~ s/\s+(?:today|tomorrow|yesterday|this\s+week|last\s+week|next\s+week|this\s+month|last\s+month)$//;
+		return undef unless length $q;
+		$args->{'q'} = $q;
+		return { mode => 'search', %{ $args } };
+	}
+	# Upcoming and recent lists (the single "next appointment" is agenda's).
+	if ($low =~ /\bupcoming\b|\bcoming\s+up\b/) {
+		return { mode => 'upcoming' };
+	}
+	if ($low =~ /\brecent\s+(?:appointments?|meetings?|events?)\b|\bpast\s+(?:appointments?|meetings?|events?)\b/) {
+		return { mode => 'recent' };
+	}
+	# Explicit project/club filters, then a named app/person/place filter.
+	my $filtered = 0;
+	if ($low =~ /\bproject\s+(.+?)(?:\s+(?:today|tomorrow|yesterday|this\s+week|last\s+week|next\s+week|this\s+month|last\s+month))?$/) {
+		$args->{'project'} = $1;
+		$filtered = 1;
+	}
+	elsif ($low =~ /\bclub\s+(.+?)(?:\s+(?:today|tomorrow|yesterday|this\s+week|last\s+week|next\s+week|this\s+month|last\s+month))?$/) {
+		$args->{'club'} = $1;
+		$filtered = 1;
+	}
+	elsif ($low =~ /\bappointments?\s+(?:for|with|at|under)\s+(.+?)(?:\s+(?:today|tomorrow|yesterday|this\s+week|last\s+week|next\s+week|this\s+month|last\s+month))?$/) {
+		my $who = $1;
+		$who =~ s/^(?:the\s+)//;
+		# "appointments for today" names a period, not an app.
+		if (length $who && $who !~ /^(?:today|tomorrow|yesterday|this\s+week|last\s+week|next\s+week|this\s+month|last\s+month|the\s+week)$/) {
+			$args->{'app'} = $who;
+			$filtered = 1;
+		}
+	}
+	# A status or type named in the question.
+	$args->{'status'} = $1 if $low =~ /\bstatus\s+([a-z][a-z _-]*?)(?:\s+(?:today|tomorrow|yesterday|this\s+week))?$/;
+	$args->{'type'} = $1 if $low =~ /\btype\s+([a-z][a-z _-]*?)(?:\s+(?:today|tomorrow|yesterday|this\s+week))?$/;
+	# The period list itself, and a bare filtered list.
+	if ($filtered || length $period
+		|| $low =~ /\b(?:list|show|read)\b.*\b(?:appointments?|meetings?|events?|calendar|schedule)\b/) {
+		$args->{'period'} = 'today' unless length $period;
+		return { mode => 'list', %{ $args } };
+	}
+	return undef;
+}
+
+sub voice_funnel_appointments_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_appointments_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_appointments_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	return { handled => 1, kind => 'appointments', mode => $params->{'mode'}, speech => $r->{'speech'} };
+}
+
 # ---- measures --------------------------------------------------------------
 # A measure is recorded on the person's own app: each measure appointment
 # carries an array in `measures`, and one element of that array is one reading
@@ -4219,6 +4408,12 @@ sub voice_funnel_fast($text, $meta = {}) {
 	# where/distance/nearest shapes decline in the parser (see above).
 	my $travel_query = &voice_funnel_travel_answer($text, $meta);
 	return $travel_query if $travel_query;
+	# The appointment log itself: period lists, counts, word search, a
+	# named app/person/place/project/club filter, upcoming/recent and
+	# booked time. Agenda's today/next, recall's analytics, history's
+	# last-saw, money and spoken free/busy decline in the parser (see it).
+	my $appointments = &voice_funnel_appointments_answer($text, $meta);
+	return $appointments if $appointments;
 	# Wave 2's family resolvers: travel distance/nearest/named moment, media
 	# counts/next episode, and the daily shapes. Each returns undef when it is not
 	# sure, so the natural-language Guide keeps the turn.

@@ -1837,7 +1837,7 @@ sub action_34818 {
 		my %GUIDE_READ_VERB = map { $_ => 1 } qw(
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
-			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query
+			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
@@ -3238,6 +3238,43 @@ sub action_37739 {
 		});
 	} || {};
 	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read the travel fixes.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
+# The appointments answer: the appointment log as the panels show it - a
+# period listed, the next/upcoming and recent rows, one appointment in
+# full, counts, booked time, a word search, and a free/busy window.
+# "mode" picks the shape; period, app, person, place, project, club, q,
+# type, status, uuid, group, start and end narrow it. Spoken today/next
+# stays agenda's, spoken analytics stay recall's, last-saw stays
+# history's and plain money stays money's; writing stays with the staged
+# appointment tools.
+# GET /manager/help/appointments_query
+sub action_37740 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_appointments_answer({
+			mode => $c->param('mode') || '',
+			period => $c->param('period') || '',
+			app => $c->param('app') || '',
+			person => $c->param('person') || '',
+			place => $c->param('place') || '',
+			project => $c->param('project') || '',
+			club => $c->param('club') || '',
+			q => $c->param('q') || '',
+			search => $c->param('search') || '',
+			type => $c->param('type') || '',
+			status => $c->param('status') || '',
+			uuid => $c->param('uuid') || '',
+			group => $c->param('group') || '',
+			start => $c->param('start') || '',
+			end => $c->param('end') || '',
+			count => $c->param('count') || '',
+			timestamp => $c->param('timestamp') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read your appointments.') })
 		unless ref $r eq 'HASH' && $r->{'ok'};
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }

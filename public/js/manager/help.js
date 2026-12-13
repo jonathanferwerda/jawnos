@@ -420,6 +420,7 @@ function helpActionLabel(a) {
 	if (a.action === 'music_query') { return 'Checking the player…'; }
 	if (a.action === 'people_query') { return 'Checking your people…'; }
 	if (a.action === 'travel_query') { return 'Checking your travel fixes…'; }
+	if (a.action === 'appointments_query') { return 'Reading your appointments…'; }
 	if (a.action === 'agenda') { return (String(a.which || '').toLowerCase() === 'next') ? 'Checking your next appointment…' : 'Reading your calendar…'; }
 	if (a.action === 'froggoli_quick') { return 'Finding the next thing…'; }
 	if (a.action === 'shrobbes_stores') { return 'Checking the stores…'; }
@@ -1014,6 +1015,13 @@ function helpDoAction(a, cb, turn, panel) {
 			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read the travel fixes.', '', { ok: false }); return; }
 			cb(r.speech || '', r.speech || '', { ok: true });
 		}).fail(function () { cb('I could not read the travel fixes.', '', { ok: false }); });
+		return;
+	}
+	if (a.action === 'appointments_query') {
+		$.get('/manager/help/appointments_query', { mode: a.mode || '', period: a.period || '', app: a.app || '', person: a.person || '', place: a.place || '', project: a.project || '', club: a.club || '', q: a.q || '', search: a.search || '', type: a.type || '', status: a.status || '', uuid: a.uuid || '', group: a.group || '', start: a.start || '', end: a.end || '', count: a.count || '', timestamp: a.timestamp || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your appointments.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read your appointments.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'agenda') {
