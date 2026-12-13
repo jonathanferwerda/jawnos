@@ -1000,6 +1000,7 @@ sub action_34818 {
 			|| &help::network_intent_plan($question)
 			|| &help::sound_intent_plan($question)
 			|| &help::notifications_intent_plan($question)
+			|| &help::stage_intent_plan($question)
 			|| &help::delayed_intent_plan($question)
 			|| &help::start_intent_plan($question)
 			|| &help::quick_reply_plan($question);
@@ -1903,7 +1904,7 @@ sub action_34818 {
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
 			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query sound_query
-			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query sound_query notifications_query
+			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query sound_query notifications_query stage_query
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
@@ -3798,6 +3799,36 @@ sub action_37751 {
 	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read your notifications.') })
 		unless ref $r eq 'HASH' && $r->{'ok'};
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
+# The Stage answer: the Stage panel's own stored record - the scenes
+# it lists and what one scene does step by step, the device registry
+# and one device, the mode catalogue, counts and the newest runs kept
+# on this machine. guide_stage_answer only reads those stored sources:
+# it never runs a scene, sends a device command or touches a board,
+# and a device's credential reference is never spoken. Running a
+# scene stays with the staged stage run_scene action (confirm-gated);
+# house lights and climate stay with the House app. This route only
+# passes the answer through, unchanged.
+# GET /manager/help/stage_query
+sub action_37752 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_stage_answer({
+			mode => $c->param('mode') || '',
+			name => $c->param('name') || '',
+			room => $c->param('room') || '',
+			q => $c->param('q') || '',
+			search => $c->param('search') || '',
+			count => $c->param('count') || '',
+			timestamp => $c->param('timestamp') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read your Stage scenes.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	$c->render(json => {
+		ok => 1, speech => ($r->{'speech'} // ''),
+	});
 }
 
 # The agenda answer the watch's fast resolver gives, for the Guide window and its

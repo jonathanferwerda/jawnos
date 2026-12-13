@@ -731,6 +731,20 @@ our @guide_tools_generated = (
 		},
 	},
 	{
+		name => 'stage_query',
+		desc => 'answer a Stage question from the Stage panel\'s own stored record, read-only: the whole stored status (scene and device counts, mode counts, the newest run), the stored scenes listed by name with room and mode (optionally matching "q" or narrowed by "room"), one named scene in full - its room, kind, mode, content modes, parameters and ordered steps as the panel shows them - the Stage devices listed by name with room, kind, driver and capabilities (optionally matching "q" or narrowed by "room") or one named device with any stored state, the mode catalogue, the newest run on this machine or recent runs listed, and counts. Set "mode" to status, scenes, scene, devices, device, modes, last_run, runs or counts; "name" names the one scene or device, and loose names settle only on exactly one match. Live readings decline with their reason: there is no live currently-running scene and no live device-state, mixer or IR emitter/code reading here - those stay the panel\'s. House lights and climate stay the House app\'s, music playback stays Music\'s, travel places stay Travel\'s and embedded boards stay Embedded\'s; a scene\'s music or mixer steps are only described in its scene answer. Running a scene ("run scene <name>") is a command and stays with the staged stage run_scene action for confirmation; this tool only reads, never runs a scene, sends a device command or actuates anything, and never speaks a device credential reference. It never guesses a scene or a device',
+		example => '{"action":"stage_query","mode":"status"}',
+		args => {
+			'count' => '5',
+			'mode' => 'status',
+			'name' => 'testing',
+			'q' => 'testing',
+			'room' => 'testing',
+			'search' => 'testing',
+			'timestamp' => 'a moment in epoch milliseconds',
+		},
+	},
+	{
 		name => 'agenda',
 		desc => 'answer what is on the person\'s calendar: set "period" to today, tomorrow or this week to list that period\'s appointments, or set "which" to next for their next appointment. It reads only the appointments they can see, grouped by day; never guess an appointment',
 		example => '{"action":"agenda","period":"today"}',

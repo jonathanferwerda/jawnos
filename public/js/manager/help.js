@@ -1177,6 +1177,13 @@ function helpDoAction(a, cb, turn, panel) {
 		}).fail(function () { cb('I could not read your notifications.', '', { ok: false }); });
 		return;
 	}
+	if (a.action === 'stage_query') {
+		$.get('/manager/help/stage_query', { mode: a.mode || '', name: a.name || '', room: a.room || '', q: a.q || '', search: a.search || '', count: a.count || '', timestamp: a.timestamp || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your Stage scenes.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read your Stage scenes.', '', { ok: false }); });
+		return;
+	}
 	if (a.action === 'agenda') {
 		$.get('/manager/help/agenda', { period: a.period || '', which: a.which || '' }, function (r) {
 			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your calendar.', '', { ok: false }); return; }

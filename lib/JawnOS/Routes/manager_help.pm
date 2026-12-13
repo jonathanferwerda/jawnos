@@ -84,6 +84,7 @@ sub routes {
 	[37749, 'get', '/manager/help/security_query', 'action_37749'],
 	[37750, 'get', '/manager/help/sound_query', 'action_37750'],
 	[37751, 'get', '/manager/help/notifications_query', 'action_37751'],
+	[37752, 'get', '/manager/help/stage_query', 'action_37752'],
 	);
 }
 

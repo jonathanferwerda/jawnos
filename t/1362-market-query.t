@@ -492,7 +492,7 @@ like($tool->{'desc'} // '', qr/shopping list the Market panel shows/, 'its words
 ok($tool && ($tool->{'args'} // {})->{'code'}, 'it takes a barcode code');
 my ($fallback) = grep { ($_->{'name'} // '') eq 'market_query' } @gb::guide_tools_fallback;
 ok($fallback, 'the hand-written fallback row is in step');
-is(scalar @gb::guide_tools, 92, 'the registry now holds 92 tools');
+is(scalar @gb::guide_tools, 93, 'the registry now holds 93 tools');
 is(eval { &subs::voice_verb_group('market_query') }, 'records', 'its voice group resolves to records');
 
 my %route = map { lc($_->[1]) . ' ' . $_->[2] => $_->[3] } @{ JawnOS::Routes->table };

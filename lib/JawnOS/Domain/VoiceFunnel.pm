@@ -4032,6 +4032,8 @@ sub _voice_funnel_synth_params {
 	return undef unless length $low;
 
 	# Volume is the sound app's, never a synth control read here.
+	# Stage scenes are the stage lane's, not synth presets.
+	return undef if $low =~ /\bstage\b|\bscenes?\b/;
 	return undef if $low =~ /\bvolume\b/;
 	# The Sound panel's own device reading - its outputs, inputs, speakers,
 	# microphones, house channels, named sound targets, the house level and
@@ -4471,6 +4473,9 @@ sub _voice_funnel_embedded_params {
 
 	# --- declines: the neighbours' exact shapes, first ---
 	# Paired devices are the Security panel's roster, not boards.
+	# The Stage panel's scenes and its device registry are the stage lane's,
+	# not embedded boards ("list my stage devices" must not read as boards).
+	return undef if $low =~ /\bstage\b|\bscenes?\b/;
 	return undef if $low =~ /\bpaired\s+devices?\b|\bdevices?\s+(?:is|are)\s+paired\b|\bis\s+.+?\s+paired\b/;
 	return undef if $low =~ /\b(?:laptop|computer|desktop)\b.*\bbattery\b|\bbattery\b.*\b(?:laptop|computer|desktop)\b/;
 	return undef if $low =~ /\bphone'?s?\s+battery\b|\b(?:my|the)\s+(?:laptop'?s?|computer'?s?|phone'?s?)\s+battery\b/;
@@ -4643,6 +4648,9 @@ sub _voice_funnel_folders_params {
 	# Paired devices are the Security panel's roster, not a folder
 	# listing: "list my paired devices" must not be read as listing a
 	# home folder of that name (the security seam).
+	# The Stage panel's scenes and device registry are the stage lane's,
+	# not a folder listing of that name (the stage seam).
+	return undef if $low =~ /\bstage\b|\bscenes?\b/;
 	return undef if $low =~ /\bpaired\s+devices?\b|\bdevices?\s+(?:is|are)\s+paired\b|\bis\s+.+?\s+paired\b/;
 	# The Sound panel's device reading - its outputs, inputs, speakers,
 	# microphones, targets, channels and the house level - is the sound
@@ -5035,6 +5043,8 @@ sub _voice_funnel_security_params {
 
 	# --- declines: the neighbours' shapes, first ---
 	# Embedded presence is the Embedded app's.
+	# The Stage panel's scenes and device registry are the stage lane's.
+	return undef if $low =~ /\bstage\b|\bscenes?\b/;
 	return undef if $low =~ /\bembedded\b|\bboards?\b|\bwatch(?:es)?\b|\bdecks?\b/;
 	# Box-office approvals are a different surface entirely.
 	return undef if $low =~ /\bbox[_\s-]office\b/;
@@ -5404,6 +5414,149 @@ sub voice_funnel_notifications_answer {
 	my $r = eval { &subs::guide_notifications_answer($params) } || {};
 	return undef unless ref $r eq 'HASH' && $r->{'ok'} && defined $r->{'speech'};
 	return { handled => 1, kind => 'notifications_query', mode => $params->{'mode'}, speech => $r->{'speech'} };
+}
+
+# Turn a Stage-shaped question into guide_stage_answer arguments, or
+# undef when the shape does not settle. Only reads of the stored record
+# are claimed. The decline list is deliberate:
+# - house lights and climate decline (the House app owns them);
+# - music playback declines (Music owns playing; a scene's music step
+#   is only described when the scene itself is asked about);
+# - travel places decline (Travel owns places);
+# - embedded board shapes decline (the Embedded app owns boards);
+# - every command declines: "run scene X" is a command the staged
+#   stage run_scene action owns through help::stage_intent_plan, and
+#   device commands, scene/device edits, learns and sends stay with
+#   the Stage panel. This parser only reads.
+# Claimed: the stored status, the scene list and one named scene (what
+# it drives and its steps), the device registry and one named device,
+# the mode catalogue, counts, and the newest runs kept on this machine.
+sub _voice_funnel_stage_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	$low =~ s/\s+/ /g;
+	$low =~ s/^\s+|\s+$//g;
+	$low =~ s/[?.!]+\s*$//;
+	return undef unless length $low;
+
+	# --- declines: the neighbours' shapes, first ---
+	# Embedded boards are the Embedded app's own shapes.
+	return undef if $low =~ /\bembedded\b/
+		|| $low =~ /\bboards?\b.*\b(?:batter\w*|presence|firmware|stage|device)\b/
+		|| $low =~ /\b(?:batter\w*|presence|firmware)\b.*\bboards?\b/;
+	# House lights and climate are the House app's, never Stage reads.
+	return undef if $low =~ /\b(?:lights?|climate|thermostat|heat\s*pump|hvac|air\s+conditioning|heating|cooling)\b/;
+	# Travel places are Travel's own shapes.
+	return undef if $low =~ /\btravel\b|\bplaces?\b|\bdirections?\b|\bgoing\s+to\b|\bvisit(?:ed|ing)?\b/;
+	# Music playback is Music's: a play verb never settles here.
+	return undef if $low =~ /\bplay(?:ing|s)?\b/ || $low =~ /\bnow\s+playing\b|\bqueue\b|\bnext\s+song\b/;
+	# The neighbouring panels keep their shapes.
+	return undef if $low =~ /\be-?mails?\b|\binbox\b|\bmailbox\b|\bchats?\b|\btexts?\b|\bmessages?\b/;
+	return undef if $low =~ /\bphotos?\b|\bpictures?\b|\bgallery\b|\bweather\b|\bforecast\b|\bappointments?\b|\bmeetings?\b/;
+	return undef if $low =~ /\bstudio\b|\bsynth\b|\bpedalboard\b|\beffects?\s+rack\b/;
+	return undef if $low =~ /\bwho\s+called\b|\bmissed\s+calls?\b|\bphone\s+signal\b|\bbattery\b/;
+	return undef if $low =~ /\bsaved\s+(?:networks?|profiles?)\b|\bwi-?fi\b|\binternet\b|\bbluetooth\b/;
+
+	# --- declines: every command, next ---
+	# Running a scene is a command for the staged plan lane, never a read.
+	return undef if $low =~ /^(?:please\s+)?(?:run|start|begin)\b/
+		|| $low =~ /\b(?:run|start|begin)\s+(?:the\s+)?scene\b/;
+	return undef if $low =~ /^(?:please\s+)?(?:turn|switch|set|toggle|create|delete|remove|save|edit|add|learn|send|probe|verify|import|paste|command|press)\b/
+		|| $low =~ /\b(?:turn|switch|toggle)\b[^.]*\b(?:off|on)\b/
+		|| $low =~ /\bsend\s+(?:the\s+|a\s+|one\s+)?(?:ir|code|command|button)\b/;
+
+	# Clean a captured name: trim articles, trailing question words and
+	# a trailing room phrase is kept whole (the answer's finder tries
+	# the whole name before any room split).
+	my $clean_name = sub {
+		my ($name) = @_;
+		$name = '' unless defined $name;
+		$name =~ s/^\s+|\s+$//g;
+		$name =~ s/^(?:the\s+)//;
+		$name =~ s/\s+please$//;
+		$name =~ s/\s+(?:do|steps?|contain|contains|drive|drives|use|uses)$//;
+		$name =~ s/^(?:the\s+)//;
+		$name =~ s/^\s+|\s+$//g;
+		return $name;
+	};
+
+	# One named scene: what it does, its steps, what it drives.
+	my $scene_name;
+	$scene_name = $1 if $low =~ /\bwhat\s+does\s+(?:the\s+)?scene\s+(.+?)\s+do\b/;
+	$scene_name = $1 if !defined $scene_name && $low =~ /\bwhat\s+does\s+(?:the\s+)?(.+?)\s+scene\s+do\b/;
+	$scene_name = $1 if !defined $scene_name && $low =~ /\bsteps?\b[^.]*\b(?:in|of|for)\s+(?:the\s+)?scene\s+(.+)$/;
+	$scene_name = $1 if !defined $scene_name && $low =~ /\bscene\s+(.+?)\s+steps?\b/;
+	$scene_name = $1 if !defined $scene_name && $low =~ /\b(?:describe|tell\s+me\s+about|read|show\s+me)\s+(?:the\s+)?(?:stage\s+)?scene\s+(.+)$/;
+	$scene_name = $1 if !defined $scene_name && $low =~ /\bwhat\s+(?:is|'s)\s+(?:the\s+)?(?:stage\s+)?scene\s+(.+)$/;
+	if (defined $scene_name) {
+		$scene_name = $clean_name->($scene_name);
+		return { mode => 'scene', name => $scene_name } if length $scene_name;
+	}
+
+	# One named device: what it is, what it can do.
+	my $device_name;
+	$device_name = $1 if $low =~ /\bwhat\s+(?:can|does)\s+(?:the\s+)?(.+?)\s+(?:stage\s+)?device\s+(?:do|is)\b/;
+	$device_name = $1 if !defined $device_name && $low =~ /\bwhat\s+does\s+(?:the\s+)?(?:stage\s+)?device\s+(.+?)\s+do\b/;
+	$device_name = $1 if !defined $device_name && $low =~ /\b(?:describe|tell\s+me\s+about|read|show\s+me)\s+(?:the\s+)?(?:stage\s+)?device\s+(.+)$/;
+	$device_name = $1 if !defined $device_name && $low =~ /\bwhat\s+(?:is|'s)\s+(?:the\s+)?(?:stage\s+)?device\s+(.+)$/;
+	$device_name = $1 if !defined $device_name && $low =~ /\bcapabilities?\b[^.]*\b(?:of|for)\s+(?:the\s+)?(.+?)\s+(?:stage\s+)?device\b/;
+	if (defined $device_name) {
+		$device_name = $clean_name->($device_name);
+		return { mode => 'device', name => $device_name } if length $device_name;
+	}
+
+	# The newest runs, before the bare status shapes.
+	if ($low =~ /\bwhat\s+(?:ran|last\s+ran)\b[^.]*\b(?:last|stage|scene)?\b/
+		|| $low =~ /\blast\s+(?:stage\s+)?run\b/
+		|| $low =~ /\blast\s+(?:stage\s+)?scene\s+run\b/
+		|| $low =~ /\bwhen\s+did\s+(?:a\s+)?scene\s+last\s+run\b/
+		|| $low =~ /\bmost\s+recent\s+(?:stage\s+)?run\b/
+		|| $low =~ /\brecent\s+(?:stage\s+)?runs?\b/) {
+		return { mode => $low =~ /\bruns\b|\brecent\b[^.]*\bruns\b/ ? 'runs' : 'last_run' };
+	}
+	# Counts, before the lists they count.
+	if ($low =~ /\bhow\s+many\s+(?:stage\s+)?(?:scenes?|devices?|modes?|runs?)\b/
+		|| $low =~ /\b(?:scenes?|devices?|modes?)\s+counts?\b/) {
+		return { mode => 'counts' };
+	}
+	# The mode catalogue, with Stage context only.
+	if ($low =~ /\bstage\s+modes\b|\bmodes?\b[^.]*\bstage\b|\bmode\s+catalogue\b|\bmode\s+catalog\b/) {
+		return { mode => 'modes' };
+	}
+	# The device registry.
+	if ($low =~ /\bstage\s+devices\b/
+		|| $low =~ /\bdevices?\b[^.]*\b(?:stage|registry)\b/
+		|| $low =~ /\bwhich\s+devices?\b[^.]*\bstage\b/
+		|| $low =~ /\blist\b.*\bdevices?\b[^.]*\bstage\b/) {
+		return { mode => 'devices' };
+	}
+	# The scene list.
+	if ($low =~ /\bstage\s+scenes\b/
+		|| $low =~ /\bscenes?\b[^.]*\bstage\b/
+		|| $low =~ /\bwhat\s+scenes?\b/
+		|| $low =~ /\bwhich\s+scenes?\b/
+		|| $low =~ /\blist\b.*\bscenes?\b/) {
+		return { mode => 'scenes' };
+	}
+	# The whole stored status.
+	if ($low =~ /\bstage\s+(?:status|overview|record)\b/
+		|| $low =~ /\bwhat(?:'s| is)\s+(?:on\s+)?stage\b/
+		|| $low =~ /^\s*stage\s*$/
+		|| $low =~ /\bstage\b[^.]*\b(?:status|stored|record)\b/) {
+		return { mode => 'status' };
+	}
+	return undef;
+}
+
+sub voice_funnel_stage_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_stage_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_stage_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'} && defined $r->{'speech'};
+	return { handled => 1, kind => 'stage_query', mode => $params->{'mode'}, speech => $r->{'speech'} };
 }
 
 # ---- measures --------------------------------------------------------------
@@ -6096,6 +6249,8 @@ sub voice_funnel_fast($text, $meta = {}) {
 	# nudge-volume spoken lane.
 	my $sound = &voice_funnel_sound_answer($text, $meta);
 	return $sound if $sound;
+	my $stage = &voice_funnel_stage_answer($text, $meta);
+	return $stage if $stage;
 	# The Notifications panel's own notices: the list, the latest, unread
 	# and seen, a word/tag/app search, counts and status. Reminders (the
 	# clock lane), email/chat/phone notification sources named by name,

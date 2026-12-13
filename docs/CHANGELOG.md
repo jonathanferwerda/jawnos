@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5800 - Guide: stage answers, staged run-scene commands and their fast paths
 - v0.1.5799 - pen: Flow switches from the bar while the room talks
 - v0.1.5798 - Guide: notifications answers, staged clear/seen commands and their fast paths
 - v0.1.5797 - Guide: sound answers, staged level commands and their fast paths

@@ -6076,6 +6076,55 @@ sub notifications_intent_plan {
 	};
 }
 
+# Stage: one utterance that runs a scene. The run writes, so it stays a
+# staged action the person confirms - "run scene watch_movie", "start the
+# music in the kitchen scene", "kick off the bedtime scene in the bedroom".
+# The scene settles only on exactly one stored scene (a loose name that
+# matches two declines), and the room narrows it only when the words name
+# one. Nothing here runs a scene, commands a device or actuates anything.
+sub stage_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $flat = lc "$question";
+	$flat =~ s/[\x{2018}\x{2019}]/'/g;
+	$flat =~ s/\s+/ /g;
+	$flat =~ s/^\s+|\s+$//g;
+	$flat =~ s/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)//;
+	$flat =~ s/\s*(?:please|now)\s*[.!]*\s*$//;
+	$flat =~ s/[.!]\s*$//;
+	return undef unless length $flat;
+	return undef if $flat =~ /^(?:what|how|when|where|who|why|is|are|was|were|read|list|show|check|tell|count)\b/;
+	return undef if $flat =~ /\b(?:lights?|climate|thermostat|temperature)\b/;
+	return undef if $flat =~ /\b(?:song|track|playlist|artist|album|episode|queue)\b/;
+	return undef if $flat =~ /\b(?:travel|leave\s+duty|branch|trip)\b/;
+	return undef if $flat =~ /\b(?:board|firmware|flash)\b/;
+	return undef unless $flat =~ /\b(?:run|start|begin|launch|kick\s+off|trigger)\b[^.]*\bscenes?\b/;
+	my $name = $flat;
+	$name =~ s/^.*?\b(?:run|start|begin|launch|kick\s+off|trigger)\b\s+//;
+	$name =~ s/\bscenes?\b//g;
+	$name =~ s/\b(?:in|for)\s+(?:the\s+)?[a-z0-9' _-]{2,40}\s*$//;
+	$name =~ s/\s+/ /g;
+	$name =~ s/^\s+|\s+$//g;
+	$name =~ s/^(?:the\s+)//;
+	$name =~ s/\s+(?:scene|please|now)$//;
+	$name =~ s/^\s+|\s+$//g;
+	return undef unless length $name;
+	my $scenes = eval { &subs::_guide_stage_scenes() } || [];
+	return undef unless ref $scenes eq 'ARRAY' && @{$scenes};
+	my ($pick, $how) = eval { &subs::_guide_stage_find_named($scenes, $name, '', 'scene') };
+	return undef unless ref $pick eq 'HASH' && length($how // '');
+	my $key = eval { &subs::_guide_stage_key($pick->{'name'}) } || '';
+	return undef unless length $key;
+	my %params = (scene => $key);
+	my $scene_room = eval { &subs::_guide_stage_clean($pick->{'room'}) } || '';
+	$params{'room'} = $scene_room if length $scene_room;
+	return {
+		action => 'app', app => 'stage', do => 'run_scene',
+		params => \%params,
+		final => 1,
+	};
+}
+
 # Turn a clear mark-mail-read command into its staged email action:
 #   "mark all my mail read"
 #   "mark the inbox read"
