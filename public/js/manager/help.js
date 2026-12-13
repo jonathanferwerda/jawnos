@@ -405,6 +405,7 @@ function helpActionLabel(a) {
 	if (a.action === 'note') { return 'Reading your notes…'; }
 	if (a.action === 'task') { return (String(a.mode || '').toLowerCase() === 'due') ? 'Checking what is due…' : 'Reading your tasks…'; }
 	if (a.action === 'inventory_query') { return 'Reading ' + (a.app || 'that app') + ' in the inventory…'; }
+	if (a.action === 'warehouse_query') { return 'Checking the shelf…'; }
 	if (a.action === 'agenda') { return (String(a.which || '').toLowerCase() === 'next') ? 'Checking your next appointment…' : 'Reading your calendar…'; }
 	if (a.action === 'froggoli_quick') { return 'Finding the next thing…'; }
 	if (a.action === 'shrobbes_stores') { return 'Checking the stores…'; }
@@ -894,6 +895,13 @@ function helpDoAction(a, cb, turn, panel) {
 			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read that inventory.', '', { ok: false }); return; }
 			cb(r.speech || '', r.speech || '', { ok: true });
 		}).fail(function () { cb('I could not read that inventory.', '', { ok: false }); });
+		return;
+	}
+	if (a.action === 'warehouse_query') {
+		$.get('/manager/help/warehouse_query', { mode: a.mode || '', item: a.item || '', place: a.place || '', search: a.search || '', vendor: a.vendor || '', period: a.period || '', target: a.target || '', count: a.count || '', under: a.under || '', timestamp: a.timestamp || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read the warehouse.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read the warehouse.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'agenda') {

@@ -1815,7 +1815,7 @@ sub action_34818 {
 		my %GUIDE_READ_VERB = map { $_ => 1 } qw(
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
-			play_music show_place where_when data inventory_query
+			play_music show_place where_when data inventory_query warehouse_query
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
@@ -2881,6 +2881,34 @@ sub action_37727 {
 		});
 	} || {};
 	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read that inventory.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
+# The warehouse answer: the shelf and money ledger the Warehouse app shows -
+# stock on hand by item, unit and place, what is running low, recent
+# movements, purchases at a vendor, anchored balances, shelf lives and an
+# item's history. "mode" picks the shape; "item" and "place" name the stock,
+# "vendor" and "period" the purchases. A missing item, vendor or target is
+# an error, never a guess.
+# GET /manager/help/warehouse_query
+sub action_37728 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_warehouse_answer({
+			mode => $c->param('mode') || '',
+			item => $c->param('item') || '',
+			place => $c->param('place') || '',
+			search => $c->param('search') || '',
+			vendor => $c->param('vendor') || '',
+			period => $c->param('period') || '',
+			target => $c->param('target') || '',
+			count => $c->param('count') || '',
+			under => $c->param('under') || '',
+			timestamp => $c->param('timestamp') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read that warehouse.') })
 		unless ref $r eq 'HASH' && $r->{'ok'};
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }

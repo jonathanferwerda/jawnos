@@ -347,6 +347,29 @@ sub guide_inventory_answer {
 		elsif ($periods{$period}) {
 			($length, $scope) = @{ $periods{$period} };
 		}
+		else {
+			# "three weeks ago", "2 days ago", "in 2 weeks", "a fortnight ago":
+			# a count (digits or a small word) of calendar periods from now,
+			# which is exactly the scope offsets the windows above read.
+			my %wordnum = (a => 1, an => 1, one => 1, two => 2, three => 3, four => 4, five => 5,
+				six => 6, seven => 7, eight => 8, nine => 9, ten => 10,
+				eleven => 11, twelve => 12);
+			my $count_word = qr/([0-9]+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)/;
+			my $unit_word = qr/(minute|hour|day|week|month|year)/;
+			if ($period =~ /^(?:a_|an_)?fortnight(?:_ago)?$/) {
+				($length, $scope) = ('week', '2last');
+			}
+			elsif ($period =~ /^${count_word}_${unit_word}s?_ago$/) {
+				my ($count_part, $unit_part) = ($1, $2);
+				my $n = ($count_part =~ /^[0-9]+$/) ? $count_part : $wordnum{$count_part};
+				($length, $scope) = ($unit_part, $n . 'last');
+			}
+			elsif ($period =~ /^(?:in_)?${count_word}_${unit_word}s?(?:_from_now)?$/) {
+				my ($count_part, $unit_part) = ($1, $2);
+				my $n = ($count_part =~ /^[0-9]+$/) ? $count_part : $wordnum{$count_part};
+				($length, $scope) = ($unit_part, $n . 'next');
+			}
+		}
 	}
 
 	my $count = _guide_inventory_num($args->{'count'});
@@ -598,12 +621,17 @@ sub guide_inventory_answer {
 	}
 
 	if ($mode eq 'compare') {
-		my $now_value = $window_value->(0);
-		my $last_value = $window_value->(-1);
-		my $this_label = _guide_inventory_window_label($length, 0);
-		my $last_label = _guide_inventory_window_label($length, -1);
+		# One period against the period before it. "scope" anchors the pair:
+		# this (the default) reads this period against last, 3last reads three
+		# periods ago against four, next reads next period against this one.
+		my $base_offset = _guide_inventory_scope_offset($scope);
+		$base_offset = 0 unless defined $base_offset;
+		my $now_value = $window_value->($base_offset);
+		my $last_value = $window_value->($base_offset - 1);
+		my $this_label = _guide_inventory_window_label($length, $base_offset);
+		my $last_label = _guide_inventory_window_label($length, $base_offset - 1);
 		if (!defined $now_value && !defined $last_value) {
-			return { ok => 1, speech => $name . ' has nothing recorded this ' . $length . ' or last ' . $length . '.' };
+			return { ok => 1, speech => $name . ' has nothing recorded ' . $this_label . ' or ' . $last_label . '.' };
 		}
 		if (!defined $last_value) {
 			return { ok => 1, speech => $name . ': ' . $this_label . ' ' . $label . ' is ' . $fmt->($now_value) . '; ' . $last_label . ' had nothing recorded.' };
@@ -611,14 +639,24 @@ sub guide_inventory_answer {
 		if (!defined $now_value) {
 			return { ok => 1, speech => $name . ': ' . $last_label . ' ' . $label . ' was ' . $fmt->($last_value) . '; ' . $this_label . ' has nothing recorded yet.' };
 		}
-		my $speech = $name . ': ' . $this_label . ' ' . $label . ' is ' . $fmt->($now_value) . ' vs ' . $fmt->($last_value) . ' last ' . $length;
+		my $speech = $name . ': ' . $this_label . ' ' . $label . ' is ' . $fmt->($now_value) . ' vs ' . $fmt->($last_value) . ' ' . $last_label;
+		# The difference in the reading's own units, as asked ("how many more
+		# hours"), beside the percentage.
+		my $diff = $now_value - $last_value;
 		if ($last_value != 0) {
-			my $pct = 100 * ($now_value - $last_value) / abs($last_value);
-			$speech .= sprintf(', %s %.0f%%', $pct > 0 ? 'up' : $pct < 0 ? 'down' : 'unchanged at', abs($pct));
-			$speech .= ',' if $pct == 0;
+			my $pct = 100 * $diff / abs($last_value);
+			if ($diff > 0) {
+				$speech .= sprintf(', up %.0f%% (%s more)', $pct, $fmt->($diff));
+			}
+			elsif ($diff < 0) {
+				$speech .= sprintf(', down %.0f%% (%s less)', abs($pct), $fmt->(abs($diff)));
+			}
+			else {
+				$speech .= ', unchanged (' . $fmt->(0) . ' difference)';
+			}
 		}
 		else {
-			$speech .= ', up from nothing';
+			$speech .= ', up from nothing (' . $fmt->($diff) . ' more)';
 		}
 		return { ok => 1, speech => $speech . '.' };
 	}

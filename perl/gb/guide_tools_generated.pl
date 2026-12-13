@@ -309,7 +309,7 @@ our @guide_tools_generated = (
 	},
 	{
 		name => 'inventory_query',
-		desc => 'answer a question about one app\'s inventory panel (/manager/inventory/details): its records read as occurences, duration, quantity, total or a custom measure over calendar periods. Set "app" (required, in their words). Set "mode" to summary (the panel cards: records, total and average time, first and last), statistic (one window\'s reading), compare (this period against last), series or trend (the last "count" periods, count up to 30), share (how this period splits into smaller ones), profile_hour or profile_weekday (when it usually happens), running, first, last, next, span, gap, extreme (the highest or lowest reading, with "calc" high or low), movements (event types and counts), measures (the readings the app holds), budget, streak, active (distinct periods with records) or empty (periods with nothing recorded). "display" is occurences, duration, quantity, total, amount or a measure name such as steps or weight; "calc" is sum, average, high, low or count, and a measure defaults to its remembered calc. The window is "length" (minute, hour, day, week, month or year) with "scope" (this, last, next, 2last, average or total), or "period" (today, yesterday, this week, last month, all time); "movement" narrows to one event type; "timestamp" anchors the question at a moment in epoch milliseconds. It never guesses an app, a measure or a count',
+		desc => 'answer a question about one app\'s inventory panel (/manager/inventory/details): its records read as occurences, duration, quantity, total or a custom measure over calendar periods. Set "app" (required, in their words). Set "mode" to summary (the panel cards: records, total and average time, first and last), statistic (one window\'s reading), compare (one period against the period before it, stating the difference in the reading\'s own units: set "scope" to anchor the pair - this (the default) for this period against last, 3last for three periods ago against four - so "how many more hours this week than last week" is mode compare, scope this, length week, display duration), series or trend (the last "count" periods, count up to 30), share (how this period splits into smaller ones), profile_hour or profile_weekday (when it usually happens), running, first, last, next, span, gap, extreme (the highest or lowest reading, with "calc" high or low), movements (event types and counts), measures (the readings the app holds), budget, streak, active (distinct periods with records) or empty (periods with nothing recorded). "display" is occurences, duration, quantity, total, amount or a measure name such as steps or weight; "calc" is sum, average, high, low or count, and a measure defaults to its remembered calc. The window is "length" (minute, hour, day, week, month or year) with "scope" (this, last, next, 2last, 3last for three periods ago, average or total), or "period" (today, yesterday, three weeks ago, this week, last month, all time); "movement" narrows to one event type; "timestamp" anchors the question at a moment in epoch milliseconds. It never guesses an app, a measure or a count',
 		example => '{"action":"inventory_query","app":"programming","mode":"statistic","display":"duration","period":"this week"}',
 		args => {
 			'app' => 'programming',
@@ -322,6 +322,23 @@ our @guide_tools_generated = (
 			'period' => 'this week',
 			'scope' => 'this',
 			'timestamp' => 'a moment in epoch milliseconds',
+		},
+	},
+	{
+		name => 'warehouse_query',
+		desc => 'answer a warehouse question from the shelf and money ledger the Warehouse app shows: physical stock by item, unit and place, what is running low, recent movements, purchases at a vendor, anchored account balances, shelf lives and an item\'s history. Set "mode" to on_hand (how much of "item" is on hand, optionally at "place"), levels (the shelf grouped by place, item and unit; "search" narrows by item words, "place" to one place, "under" to entries below that quantity), low (items running low and how many days they have left), days (one item\'s on-hand, total in and out, last-thirty-days draw and days left), restock (how much to buy to reach "target"), moves (recent stock, usage and money movements, "count" of them), arrivals (what came in during "period"), purchases (what "vendor" was paid in "period" and which items), accounts (anchored account balances), places (where stock is kept and how many items each place holds), expiry (items past their packaging shelf life, or with "item" that item\'s shelf life), or history (one item\'s first and last movement and its total in and out). "period" is today, yesterday, this week, last month, three weeks ago and so on. It never guesses an item, a place, a vendor or a quantity',
+		example => '{"action":"warehouse_query","mode":"low"}',
+		args => {
+			'count' => '5',
+			'item' => 'testing',
+			'mode' => 'on_hand',
+			'period' => 'this month',
+			'place' => 'pantry',
+			'search' => 'testing',
+			'target' => '2000',
+			'timestamp' => 'a moment in epoch milliseconds',
+			'under' => '2',
+			'vendor' => 'corner shop',
 		},
 	},
 	{
