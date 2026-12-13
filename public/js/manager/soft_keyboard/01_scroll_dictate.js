@@ -1,6 +1,56 @@
+// Every ancestor the keys' scrollIntoView could move to reach this field:
+// anything that overflows vertically, plus the page itself. A node that
+// cannot actually scroll (overflow visible) simply never changes position,
+// so remembering it costs nothing.
+function softKbScrollNodes(el) {
+	var out = [];
+	var node = el && el.parentElement;
+	while (node && node != document.body) {
+		if ((node.scrollHeight || 0) > (node.clientHeight || 0) + 4 && out.indexOf(node) < 0) { out.push(node); }
+		node = node.parentElement;
+	}
+	var se = document.scrollingElement;
+	if (se && out.indexOf(se) < 0 && (se.scrollHeight || 0) > (se.clientHeight || 0) + 4) { out.push(se); }
+	return out;
+}
+
+// Remember where the field's scrollers are before the keys move them. The
+// first field of a keyboard session sets `before`; a later field in the same
+// session (the keys stayed up) joins its scrollers with the position they
+// already have, so the session still returns to where the person was when
+// they first tapped in, not to wherever the previous field left them.
+function softKbScrollCapture(el) {
+	if (!jawnSoftScrollSave) { jawnSoftScrollSave = []; }
+	softKbScrollNodes(el).forEach(function (node) {
+		for (var i = 0; i < jawnSoftScrollSave.length; i++) {
+			if (jawnSoftScrollSave[i].node === node) { return; }
+		}
+		jawnSoftScrollSave.push({ node: node, before: node.scrollTop || 0, after: null });
+	});
+}
+
+// Put each remembered scroller back where it was when the keys went up -
+// unless the person scrolled it themselves meanwhile, which shows as its
+// position no longer being the `after` the keys' own scroll left. A node's
+// `after` is recorded right after that scroll; a node the keys never moved
+// has after == before and restores to the same place.
+function softKbScrollRestore() {
+	var saved = jawnSoftScrollSave;
+	jawnSoftScrollSave = null;
+	if (!saved) { return; }
+	saved.forEach(function (row) {
+		var node = row.node;
+		if (!node || (document.contains && !document.contains(node))) { return; }
+		var now = node.scrollTop || 0;
+		var after = (row.after === null || row.after === undefined) ? row.before : row.after;
+		if (Math.abs(now - after) <= 2) { node.scrollTop = row.before; }
+	});
+}
+
 function softKbScrollField(el) {
 	if (!el) { return; }
 	if (el.id == 'message' && $(el).closest('.chat_shell').length) { return; }
+	softKbScrollCapture(el);
 	setTimeout(function () {
 		var dock = $('#jawn_soft_keyboard');
 		if (!dock.is(':visible')) { return; }
@@ -9,6 +59,13 @@ function softKbScrollField(el) {
 		el.style.scrollMarginTop = '18px';
 		try { el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'auto' }); }
 		catch (err) { el.scrollIntoView(); }
+		// where the keys left each scroller: the mark the person's own
+		// scrolling is measured against when they go away
+		if (jawnSoftScrollSave) {
+			jawnSoftScrollSave.forEach(function (row) {
+				if (row.node && (!document.contains || document.contains(row.node))) { row.after = row.node.scrollTop || 0; }
+			});
+		}
 	}, 30);
 }
 

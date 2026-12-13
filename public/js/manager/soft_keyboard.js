@@ -42,6 +42,11 @@ var jawnSoftSlideAt = 0;
 // shrink, so softKbPanelFitRestore can put them back exactly. Null when no
 // panel is shrunk.
 var jawnSoftPanelFit = null;
+// The scroll positions the keys found when they scrolled the field into view:
+// [{node, before, after}]. On hide each node goes back to `before` unless the
+// person scrolled it themselves while the keys were up (its position then is
+// no longer the `after` the keys left). Null when the keys have moved nothing.
+var jawnSoftScrollSave = null;
 // A drag across a field focuses it so the selection is visible; that focus is
 // not a request for the keyboard, and neither is the click that ends the drag.
 var jawnSoftDragFocus = false;
@@ -662,6 +667,8 @@ function softKbHide() {
 	$('body').removeClass('soft_kb_open soft_kb_dock_field soft_kb_bar_field soft_kb_search_field');
 	if (document.body && document.body.style) { document.body.style.removeProperty('--soft_kb_h'); }
 	softKbPanelFitRestore();
+	$('.wind.soft_kb_shrunk_full').removeClass('soft_kb_shrunk_full');
+	if (typeof softKbScrollRestore == 'function') { softKbScrollRestore(); }
 	$('.soft_kb_search_lifted').removeClass('soft_kb_search_lifted');
 	$('.chat_shell').css('padding-bottom', '');
 	$('.soft_kb_reserved').css('padding-bottom', '').removeClass('soft_kb_reserved');

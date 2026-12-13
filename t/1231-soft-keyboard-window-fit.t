@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/windows/02_fit.js public/js/manager/soft_keyboard.js
+# tests-for: public/js/manager/windows/02_fit.js public/js/manager/soft_keyboard.js public/js/manager/soft_keyboard/01_scroll_dictate.js
 # covers:    With the on-screen keyboard up, the window holding the field gives
 #            up the band the keys cover, so the row the person types into stays
 #            above the keys. windowFit treats the keys' top edge as the foot and
@@ -14,7 +14,14 @@
 #            bottom edge for a bottom-anchored one, each handing the rest to
 #            the other at the floor or the ceiling) after saving the inline
 #            box it wore, and softKbPanelFitRestore puts that box back when
-#            the keys go or the field moves to a window.
+#            the keys go or the field moves to a window. The scroll the keys
+#            do to bring the field into view is remembered with the position
+#            each scroller held before and the place the keys left it;
+#            softKbScrollRestore (from softKbHide) puts a scroller back to
+#            its before only while it still sits where the keys left it, so
+#            a scroll of the person's own while typing is kept. A whole-glass
+#            window (window_full_viewport / full_app_window) is fitted by
+#            t/340's marker class instead.
 
 use strict;
 use warnings;
@@ -77,5 +84,20 @@ like($kb, qr/el\.style\.bottom = Math\.round\(\(parseFloat\(cs\.bottom\) \|\| 0\
 my $hide = substr($kb, index($kb, 'function softKbHide'));
 like(substr($hide, 0, 900), qr/softKbPanelFitRestore\(\);/,
 	'closing the dock restores the panel before the windows are refitted');
+
+# --- the scroll the keys do is handed back on hide ---------------------------
+my $scroll = js_source('public/js/manager/soft_keyboard/01_scroll_dictate.js');
+like($scroll, qr/\(node\.scrollHeight \|\| 0\) > \(node\.clientHeight \|\| 0\) \+ 4 && out\.indexOf\(node\) < 0\) \{ out\.push\(node\); \}/,
+	'the capture remembers every ancestor that overflows, the scrollers a scrollIntoView can move');
+like($scroll, qr/jawnSoftScrollSave\.push\(\{ node: node, before: node\.scrollTop \|\| 0, after: null \}\);/,
+	'each with the position it held before the keys scrolled');
+like($scroll, qr/if \(jawnSoftScrollSave\) \{[\s\S]{0,300}row\.after = row\.node\.scrollTop/,
+	'and where the keys left it, recorded right after their scroll');
+like($scroll, qr/if \(Math\.abs\(now - after\) <= 2\) \{ node\.scrollTop = row\.before; \}/,
+	'a scroller still where the keys left it goes back to where it was');
+like($kb, qr/if \(typeof softKbScrollRestore == 'function'\) \{ softKbScrollRestore\(\); \}/,
+	'closing the dock hands the scroll back');
+like($kb, qr/\$\('\.wind\.soft_kb_shrunk_full'\)\.removeClass\('soft_kb_shrunk_full'\);/,
+	'and a whole-glass window takes its full height back');
 
 done_testing;

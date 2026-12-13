@@ -450,6 +450,9 @@ function windowFullViewportEnter(win) {
 	var first = !$('.wind.window_full_viewport').length;
 	win.data('window-full-viewport-box', jawnosWindowFullViewportBox(win));
 	win.addClass('window_full_viewport');
+	// entered with the keys already up (their field is in this window): give
+	// up their band at once, as windowFit would on the next reserve
+	if ($('body').hasClass('soft_kb_open')) { win.addClass('soft_kb_shrunk_full'); }
 	if (first && !jawnos_window_full_viewport_armed) {
 		jawnos_window_full_viewport_armed = true;
 		try {
@@ -955,8 +958,21 @@ function windowPhoneFit(win) {
 function windowFit(win) {
 	if (win.length == 0) { return; }
 	// the whole glass already is the viewport, and a clamp here would write a
-	// fit_height the way back would inherit
-	if (win.hasClass('window_full_viewport') || win.hasClass('window_music_full')) { return; }
+	// fit_height the way back would inherit. The Music dress has no field to
+	// type in and keeps its exemption whole. A whole-glass window (the full
+	// screen button's, or a launcher-dealt full_app_window) sizes itself in
+	// the stylesheet with !important, so no inline height the shrink below
+	// writes could move it and the keys covered its input: while they are up
+	// it wears soft_kb_shrunk_full instead, and the stylesheet takes the
+	// keys' band off its height (manager.css, --soft_kb_h). Its contents are
+	// height:100%, so the composer rises with the window.
+	if (win.hasClass('window_music_full')) { return; }
+	if (win.hasClass('window_full_viewport')
+		|| (win.hasClass('full_app_window') && $('body').hasClass('full_app_mode'))) {
+		if ($('body').hasClass('soft_kb_open')) { win.addClass('soft_kb_shrunk_full'); }
+		else { win.removeClass('soft_kb_shrunk_full'); }
+		return;
+	}
 	var view = windowViewport();
 	// The page's UI zoom paints a pixel length larger than the screen pixel it
 	// counts, while the viewport is measured in screen pixels. Dividing by the

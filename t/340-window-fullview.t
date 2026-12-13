@@ -73,8 +73,16 @@ like($fit, qr/win\.removeClass\('window_full_viewport'\)\.removeData\('window-fu
 	'leaving clears the state and the saved box');
 like($fit, qr/win\.css\(\{ 'position': 'fixed', 'left': box\.left, 'top': box\.top, 'width': box\.width, 'height': box\.height \}\)/,
 	'and puts the window back where it was');
-like($fit, qr/if \(win\.hasClass\('window_full_viewport'\) \|\| win\.hasClass\('window_music_full'\)\) \{ return; \}/,
-	'a viewport fit leaves the full glass and the restored Music dress alone');
+like($fit, qr/if \(win\.hasClass\('window_music_full'\)\) \{ return; \}/,
+	'a viewport fit leaves the restored Music dress alone');
+like($fit, qr/if \(win\.hasClass\('window_full_viewport'\)[\s\S]{0,300}win\.addClass\('soft_kb_shrunk_full'\)/,
+	'a whole-glass window wears soft_kb_shrunk_full while the keys are up, instead of a fit it cannot take');
+like($css, qr/\.wind\.window_full_viewport\.soft_kb_shrunk_full \{\s*height: calc\(100% - var\(--soft_kb_h, 0px\)\) !important;/,
+	'and the stylesheet takes the keys\' band off its height, so its input stays above them');
+like($css, qr/body\.full_app_mode \.wind\.full_app_window\.soft_kb_shrunk_full \{\s*height: calc\(100vh - var\(--soft_kb_h, 0px\)\) !important;/,
+	'a launcher-dealt whole-glass window gives up the same band');
+like($fit, qr/function windowFullViewportEnter\(win\) \{[\s\S]{0,1600}win\.addClass\('soft_kb_shrunk_full'\)/,
+	'entering full screen with the keys up shrinks at once, not on the next reserve');
 like($fit, qr/var foot = viewH - \(\(typeof windowBottomClearance == 'function'\) \? windowBottomClearance\(\) : 0\)/,
 	'the fit stops above the taskbar and dock');
 like($fit, qr/if \(\(!windowPhoneChecker\(\) \|\| \$\('body'\)\.hasClass\('soft_kb_open'\)\) && winTop \+ win\.height\(\) > foot\)/,
