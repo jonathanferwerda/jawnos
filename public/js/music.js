@@ -2585,8 +2585,9 @@ $(document).on('click touchend', '.close_button[app="music"]', function() {
 	musicKeepalive(musicWindowAnyPlaying());
 	if (!musicWindowAnyPlaying() && !$('.wind[app="music"]').not($win).length) {
 		// Closing the last window gives the AudioContext (and so its Pulse stream)
-		// back to the browser.
+		// back to the browser, and ends the viewing: nothing is playing any more.
 		musicAudioClose();
+		musicPlaySessionBeacon();
 	}
 	if ($win.length) { $win.find('[data-jawnos-seek-preview]').remove(); }
 	else { document.querySelectorAll('[data-jawnos-seek-preview]').forEach(function(n) { n.remove(); }); }
@@ -2595,6 +2596,9 @@ $(window).on('pagehide', function(e) {
 	// last chance to remember the track and where it was; best effort, since the
 	// socket may already be going, but the once-a-second save covers the rest
 	try { playerCacheSaver(undefined, true); } catch (err) {}
+	// A real unload ends the viewing; a page kept in the back/forward cache
+	// (a phone putting the app away) may resume, so its play stays open.
+	if (!e.originalEvent || !e.originalEvent.persisted) { musicPlaySessionBeacon(); }
 	for (var k in musicWindows) {
 		if (Object.prototype.hasOwnProperty.call(musicWindows, k)) { musicWindowStopPlayer(k); }
 	}
@@ -10419,6 +10423,35 @@ function musicSessionReconcile(active) {
 		musicPlaySessionStop();
 		musicAppointmentWriter('start');
 	}
+}
+
+// The same close as musicPlaySessionStop, sent with a beacon: closing the
+// window (or unloading the page) ends the viewing, and an ordinary request can
+// be cut off by the very unload that should carry it.
+function musicPlaySessionBeacon() {
+	if (!tree || !tree._play_session) { return; }
+	var session = tree._play_session;
+	tree._play_session = null;
+	var fields = {
+		app: session.name,
+		type: 'stop',
+		account: 'gallery',
+		source: 'music',
+		file: session.file || '',
+		uuid: session.uuid || '',
+		pos_s: isFinite(session.pos) ? session.pos : 0,
+		dur_s: isFinite(session.dur) ? session.dur : '',
+		media_key: session.media_key || '',
+		timestamp: Date.now()
+	};
+	if (navigator.sendBeacon) {
+		try {
+			var body = new URLSearchParams();
+			$.each(fields, function (k, v) { body.append(k, v); });
+			if (navigator.sendBeacon('/manager/reset', body)) { return; }
+		} catch (e) {}
+	}
+	$.post('/manager/reset', fields).fail(function () {});
 }
 
 // Close the open play, unless the caller names the file that is still playing:
