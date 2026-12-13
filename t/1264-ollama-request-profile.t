@@ -19,6 +19,16 @@ require JawnOS::Domain::Device2;
 
 my $GB = 1024 * 1024 * 1024;
 
+# No daemon and no machine memory in this test: the model's own window is
+# unknown, so the role profile and the ceiling are what is being pinned here
+# (t/1368 covers the model's window). The memory figure is fixed, so the ceiling
+# does not depend on the box the test runs on.
+no warnings 'redefine', 'once';
+local *subs::ai_model_context_show = sub { undef };
+local %subs::ai_model_context_memo = ();
+local @subs::ai_model_context_memo_order = ();
+local *subs::ai_mem_available = sub { undef };
+
 # A logger the note test can read: the note is what the manager log gets, and
 # the point is that it is said once per profile, not once per call.
 {

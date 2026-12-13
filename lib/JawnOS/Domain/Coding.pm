@@ -1456,22 +1456,30 @@ sub coding_window_budget {
 	return $cap < $coding_window_floor ? $coding_window_floor : $cap;
 }
 
-# The window's cap for a model, resolved from the role's own context. Only a
-# local daemon's window is knowable here: the machine, the role setting and the
-# caller's choice are what decide it, and a cloud model's window is its
-# provider's business (the fixed fallback keeps the old behaviour). A :cloud id
-# runs on Ollama's hardware even through a local alias, so it keeps the
-# fallback too: its 1M window is not this machine's memory.
+# The window's cap for a model, resolved from the model's own context on the
+# machine making the call. The window is a fact about the selected model, so it
+# is known for every provider: a local daemon states it (ai_model_context_window
+# reads `/api/show` once per model), a hosted family publishes it, and a peer's
+# model is resolved here rather than asked of the peer. A local daemon's role
+# setting still applies, because that is the num_ctx the call actually sends. A
+# model whose window this house cannot know keeps the fixed fallback.
 sub coding_window_cap_for {
 	my ($model, $system_chars, $thinking) = @_;
 	$model = '' unless defined $model && !ref $model;
 	return $coding_window_cap unless length $model;
+	my $window = eval { &subs::ai_model_context_window($model) };
+	return $coding_window_cap unless defined $window && $window =~ /^\d+$/ && $window > 0;
 	my $provider = eval { &subs::ai_model_provider($model) } // '';
-	return $coding_window_cap
-		unless $provider eq 'ollama' && $model !~ /:[\w.-]*cloud\b/i;
-	my $opt = eval { &subs::ai_ollama_role_override('coding_assistant') };
-	$opt = {} unless ref $opt eq 'HASH';
-	my $num_ctx = eval { &subs::ai_ollama_num_ctx($model, &subs::ai_mem_available(), 'coding_assistant', $opt) };
+	my $opt = {};
+	my $num_ctx;
+	if ($provider eq 'ollama' && $model !~ /:[\w.-]*cloud\b/i) {
+		$opt = eval { &subs::ai_ollama_role_override('coding_assistant') };
+		$opt = {} unless ref $opt eq 'HASH';
+		$num_ctx = eval { &subs::ai_ollama_num_ctx($model, &subs::ai_mem_available(), 'coding_assistant', $opt) };
+	}
+	else {
+		$num_ctx = eval { &subs::ai_model_context_budget($model, &subs::ai_mem_available()) };
+	}
 	return $coding_window_cap unless defined $num_ctx && $num_ctx =~ /^\d+$/;
 	my $output = eval { &subs::ai_ollama_predict_budget($model, 'coding_assistant', $opt, $thinking) };
 	$output = 0 unless defined $output && $output =~ /^\d+$/;

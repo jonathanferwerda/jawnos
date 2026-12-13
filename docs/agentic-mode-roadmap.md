@@ -687,7 +687,9 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   output budget read from `ai_ollama_predict_budget`. `coding_window_cap_for`
   resolves the role's `num_ctx` through `ai_ollama_num_ctx` for a local daemon
   model and keeps the 60,000-character fallback for a cloud, remote or
-  non-Ollama model, whose window this house cannot size; a context with no room
+  non-Ollama model, whose window this house cannot size (superseded 2026-12-13:
+  see the model-context entry below, which resolves a cloud and peer model's
+  window too); a context with no room
   left gets a 4,000-character floor so the task and the newest tail still fit.
   The subagent's window is sized the same way. Each trimmed turn is counted once
   on the run (`window_trim`: `trims`, `chars_elided`, `tokens_saved` at four
@@ -696,3 +698,27 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   `Window: N trims, … chars elided (~… tok); the run record keeps every step`
   only when a trim happened. `t/1364` covers the arithmetic, the fallback, the
   counters, the view and the line.
+
+- 2026-12-13 — The window comes from the model, sized where the call is made
+  (worktree `agent/model-context-window`). `ai_model_context_window` is the one
+  resolver: a local Ollama model is read from the daemon's
+  `POST /api/show` (`model_info.<arch>.context_length`, or a `num_ctx` pinned in
+  the model's parameters), once per model with a bounded 64-model memory and a
+  fail-safe miss; a hosted model is its family's published window from a curated
+  table (OpenAI, Anthropic, Google, DeepSeek, xAI, Alibaba, Mistral, Cohere, Groq,
+  Cloudflare, and the Ollama cloud window of 1M), matched after the vendor prefix
+  so a gateway id (`openrouter:openai/gpt-4o`) answers too; an id in no family is
+  unknown and gets the caller's own fallback rather than an invented number.
+  `ai_model_context_budget` narrows the model's window to this machine's memory
+  ceiling only where the model is held here, so a cloud or peer model keeps its
+  window. `ai_ollama_num_ctx` now starts from the model's window; a caller's opt
+  or a role's stored setting still wins, and `%ai_ollama_role_defaults` is the
+  fallback only when the window is unknown. `ai_ollama_options` no longer seeds
+  num_ctx from the role profile. `ai_ollama_remote_payload` sends the window the
+  caller resolved for the selected model, not a figure derived from the peer, and
+  `coding_window_cap_for` sizes every provider the same way — local, cloud or a
+  peer's `@device/model` — keeping the pure `coding_window_budget` and the fixed
+  60,000-character fallback only for an unknown model. `t/1368` covers the family
+  table, the daemon read and its fallback with the cache bound, the model window
+  over the role profile, an override, the coding budget for cloud/local/unknown,
+  and a peer body carrying the caller's window.

@@ -155,6 +155,11 @@ is(subs::coding_window_budget(undef, 12000, 8192), 60000,
 	'an unknown context keeps the 60,000 fallback');
 is(subs::coding_window_budget(0, 0, 0), 60000, 'a context of zero is unknown too');
 is(subs::coding_window_cap_for('openai:gpt-5', 12000, ''),
+	subs::coding_window_budget(400000, 12000, 8192),
+	'a cloud model is sized from its own published window');
+cmp_ok(subs::coding_window_cap_for('openai:gpt-5', 12000, ''), '>', 60000,
+	'which is far more than the fixed fallback');
+is(subs::coding_window_cap_for('openai:my-in-house-model', 12000, ''),
 	60000, 'a model whose window this house cannot know keeps the fallback');
 is(subs::coding_window_cap_for(undef, 12000, ''), 60000, 'a run with no model keeps it too');
 

@@ -16,6 +16,13 @@ require JawnOS::Domain::Ai2;
 my @wire = ( { role => 'user', content => 'hello' } );
 my $GB = 1024 * 1024 * 1024;
 
+# No daemon read in this test: the bodies' shape is what is pinned here, and an
+# unknown model keeps the role-less fallback window (t/1368 covers a known one).
+no warnings 'redefine', 'once';
+local *subs::ai_model_context_show = sub { undef };
+local %subs::ai_model_context_memo = ();
+local @subs::ai_model_context_memo_order = ();
+
 # A prose caller (the default) is unchanged: no format field at all.
 my $plain = &subs::ai_ollama_payload('llama3.2', 'system text', \@wire, 8, 64 * $GB, undef);
 ok !exists $plain->{'format'}, 'no opt-in leaves the body without a format';
@@ -39,7 +46,7 @@ ok !exists &subs::ai_ollama_payload('m', 's', [], 4, undef, 'not a hash')->{'for
 # The wrappers the surfaces use must carry the opt down to ai_chat_parts, or it
 # never reaches the body. Mock that layer and inspect what it was handed.
 {
-	no warnings 'redefine';
+	no warnings 'redefine', 'once';
 	my $seen;
 	local *subs::ai_chat_parts = sub {
 		my (undef, undef, undef, undef, $opt) = @_;
@@ -52,7 +59,7 @@ ok !exists &subs::ai_ollama_payload('m', 's', [], 4, undef, 'not a hash')->{'for
 }
 
 {
-	no warnings 'redefine';
+	no warnings 'redefine', 'once';
 	my $seen;
 	local *subs::ai_chat_parts = sub {
 		my (undef, undef, undef, undef, $opt) = @_;
@@ -65,7 +72,7 @@ ok !exists &subs::ai_ollama_payload('m', 's', [], 4, undef, 'not a hash')->{'for
 }
 
 {
-	no warnings 'redefine';
+	no warnings 'redefine', 'once';
 	my $seen;
 	local *subs::ai_chat_parts = sub {
 		my (undef, undef, undef, undef, $opt) = @_;

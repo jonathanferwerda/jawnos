@@ -1007,13 +1007,230 @@ sub ai_trial_exhausted {
 	return $body =~ /AllocationQuota\.FreeTierOnly/i ? 1 : 0;
 }
 
+# ---- the model's context window ---------------------------------------------
+# The window is a fact about the model: not about the role that calls it, and
+# not about the peer that happens to run the daemon. A local Ollama states it
+# per model in POST /api/show (`model_info.<arch>.context_length`, or a num_ctx
+# pinned in the model's parameters). A hosted model has its provider's published
+# family window, and a gateway that resells a family (OpenCode, OpenRouter)
+# answers from the same table once its vendor prefix is stripped. An id in no
+# family is unknown, and each caller then uses its own documented fallback
+# rather than a number this house invented.
+#
+# The local read is bounded and fail-safe: one request per model per process, at
+# most $ai_model_context_memo_limit models remembered, and a daemon that is not
+# running, is slow, or does not hold the model leaves it unknown. A test that
+# must not touch a daemon stubs ai_model_context_show and localises the memo.
+our %ai_model_context_memo;         # model => window in tokens (0 = asked, unknown)
+our @ai_model_context_memo_order;
+our $ai_model_context_memo_limit = 64;
+our $ai_model_context_url = 'http://localhost:11434/api/show';
+our $ai_model_context_timeout = 3;
+
+# The hosted families this house offers, in tokens, as each provider publishes
+# them. Only a family named here has a number: a new id in a known family picks
+# up the family's row, and an id in no family is unknown. A provider that changes
+# a family's window changes its row; nothing else guesses.
+my @ai_model_context_family = (
+	[ qr/\Agpt-4\.1/,                   1047576 ],   # OpenAI GPT-4.1
+	[ qr/\Agpt-4o/,                      128000 ],   # OpenAI GPT-4o
+	[ qr/\Agpt-5/,                       400000 ],   # OpenAI GPT-5
+	[ qr/\Agpt-6/,                       400000 ],   # OpenAI GPT-6
+	[ qr/\Ao[1-9]\b/,                    200000 ],   # OpenAI o-series
+	[ qr/\Aclaude/,                      200000 ],   # Anthropic Claude
+	[ qr/\Agemini/,                     1048576 ],   # Google Gemini
+	[ qr/\Agemma/,                       131072 ],   # Google Gemma
+	[ qr/\Adeepseek/,                    131072 ],   # DeepSeek
+	[ qr/\Agrok-4/,                      256000 ],   # xAI Grok 4
+	[ qr/\Agrok/,                        131072 ],   # xAI Grok 3 and older
+	[ qr/\Aqwen-long/,                 10000000 ],   # Alibaba Qwen Long
+	[ qr/\Aqwen/,                        262144 ],   # Alibaba Qwen
+	[ qr/\Acodestral/,                   262144 ],   # Mistral Codestral
+	[ qr/\A(?:mistral|pixtral)/,         131072 ],   # Mistral
+	[ qr/\Amixtral/,                      32768 ],   # Mistral Mixtral (Groq)
+	[ qr/\Acommand/,                     256000 ],   # Cohere Command
+	[ qr/\A(?:llama-3\.[123]|llama-4)/,  131072 ],   # Meta Llama 3.1+ and 4 (Groq)
+);
+
+# A provider whose window for a family differs from the gateway row above.
+# Cloudflare's Workers AI runs smaller quantized contexts, so its Llama, Qwen,
+# Mistral, DeepSeek and Gemma rows come from Cloudflare's own model cards.
+my %ai_model_context_provider_family = (
+	cloudflare => [
+		[ qr/\Allama-3\.3/,            24000 ],
+		[ qr/\Allama-4/,              131072 ],
+		[ qr/\Aqwen/,                  32768 ],
+		[ qr/\A(?:mistral|mixtral)/,   32000 ],
+		[ qr/\Adeepseek/,             131072 ],
+		[ qr/\Agemma/,                  8192 ],
+	],
+);
+
+# The window a daemon's /api/show answer states, in tokens, or undef. Ollama
+# names it in `model_info` as `<arch>.context_length` (with
+# `general.architecture` naming the arch), and a model whose pull pinned a window
+# states it in `parameters` as `num_ctx`. A newer daemon may add a key that ends
+# in context_length, so that is read as a last resort. Pure, so the parse can be
+# tested without a daemon.
+sub ai_model_context_show_window {
+	my ($doc) = @_;
+	return undef unless ref $doc eq 'HASH';
+	my $info = $doc->{'model_info'};
+	if (ref $info eq 'HASH') {
+		my $arch = $info->{'general.architecture'};
+		$arch = '' unless defined $arch && !ref $arch;
+		foreach my $key (
+			(length $arch ? $arch . '.context_length' : ()),
+			'general.context_length',
+			(sort grep { /context_length\z/ } keys %{$info}),
+		) {
+			my $v = $info->{$key};
+			return int($v) if defined $v && !ref $v && $v =~ /^\d+$/ && $v > 0;
+		}
+	}
+	my $params = $doc->{'parameters'};
+	if (defined $params && !ref $params && $params =~ /^\s*num_ctx\s+(\d+)/m) {
+		return int($1);
+	}
+	return undef;
+}
+
+# What a local daemon says about one model, in tokens, or undef. A daemon that
+# is not running, is slow, or does not hold the model answers nothing.
+sub ai_model_context_show {
+	my ($model) = @_;
+	return undef unless defined $model && !ref $model && length $model;
+	my $ua = Mojo::UserAgent->new(
+		connect_timeout    => 1,
+		inactivity_timeout => $ai_model_context_timeout,
+		request_timeout    => $ai_model_context_timeout + 2,
+	);
+	my $tx = eval {
+		$ua->post($ai_model_context_url, { 'Content-Type' => 'application/json' },
+			encode_json({ model => $model }));
+	};
+	return undef unless $tx && !$tx->error && $tx->res->is_success;
+	my $doc = eval { decode_json($tx->res->body) };
+	return &ai_model_context_show_window($doc);
+}
+
+# Which provider a model id names, for a process that may not have loaded the
+# provider map yet (Device2 owns it). The shape is the same one ai_model_provider
+# reads, so the two agree.
+sub _ai_model_context_provider {
+	my ($model) = @_;
+	my $provider = eval { &subs::ai_model_provider($model) };
+	return $provider if defined $provider && !ref $provider && length $provider;
+	return 'cloudflare'    if $model =~ /\A\@cf\//;
+	return 'ollama_remote' if $model =~ /\A\@[^\/]+\//;
+	return 'ollama_cloud'  if $model =~ /\Aollama_cloud:/;
+	return $1 if $model =~ /\A([a-z]+):/ && grep { $_ eq $1 } qw/openai anthropic google xai mistral cohere groq openrouter deepseek opencode alibaba/;
+	return 'ollama';
+}
+
+# Whether the model is held on this machine. A cloud model and a peer's model
+# are not: their window is not this machine's memory to bound.
+sub _ai_ollama_runs_here {
+	my ($model) = @_;
+	return 0 unless defined $model && !ref $model && length $model;
+	return 0 unless &_ai_model_context_provider($model) eq 'ollama';
+	return 0 if $model =~ /:[\w.-]*cloud\b/i;
+	return 1;
+}
+
+# The published window for a hosted model id, or undef when the family is not in
+# the table. A gateway id (`openrouter:openai/gpt-4o`) is matched by its model
+# name after the last slash.
+sub _ai_model_context_family {
+	my ($provider, $id) = @_;
+	my $name = $id;
+	$name = $1 if $name =~ m{([^/]+)\z};
+	$name = lc $name;
+	foreach my $row ( @{ $ai_model_context_provider_family{$provider} || [] } ) {
+		return $row->[1] if $name =~ $row->[0];
+	}
+	foreach my $row (@ai_model_context_family) {
+		return $row->[1] if $name =~ $row->[0];
+	}
+	return undef;
+}
+
+# One model's window from the local daemon, read once per process and remembered
+# for at most $ai_model_context_memo_limit models. A miss is remembered too, so a
+# daemon that does not hold the model is not asked again before every turn.
+sub _ai_model_context_local {
+	my ($id) = @_;
+	return undef unless defined $id && !ref $id && length $id;
+	return $ai_model_context_memo{$id} || undef if exists $ai_model_context_memo{$id};
+	my $window = eval { &ai_model_context_show($id) };
+	$window = (defined $window && !ref $window && $window =~ /^\d+$/ && $window > 0) ? int($window) : 0;
+	my $limit = $ai_model_context_memo_limit > 0 ? $ai_model_context_memo_limit : 1;
+	while (@ai_model_context_memo_order >= $limit && @ai_model_context_memo_order) {
+		my $old = shift @ai_model_context_memo_order;
+		delete $ai_model_context_memo{$old} if defined $old && length $old;
+	}
+	push @ai_model_context_memo_order, $id;
+	$ai_model_context_memo{$id} = $window;
+	return $window ? $window : undef;
+}
+
+# The window a model itself publishes, in tokens, or undef when this house does
+# not know it. Every caller resolves the selected model on the machine that
+# makes the call: a `@device/model` id names a peer's daemon, but the window is
+# the model's fact and is read here, never asked of the peer. A `:cloud` id runs
+# on Ollama's hardware and keeps the 1M window its cloud family advertises.
+sub ai_model_context_window {
+	my ($model) = @_;
+	return undef unless defined $model && !ref $model;
+	$model =~ s/^\s+|\s+$//g;
+	return undef unless length $model;
+	my $id = $model;
+	$id =~ s/\A\@[^\/]+\///;
+	return undef unless length $id;
+	return 1000000 if $id =~ /:[\w.-]*cloud\b/i;
+	my $provider = &_ai_model_context_provider($model);
+	return 1000000 if $provider eq 'ollama_cloud';
+	# A hosted id carries its provider as a prefix (`openai:gpt-4o`); the family
+	# table is keyed by the model's own name. A local tag's prefix is part of the
+	# tag (`ollama:llama3.2` is the model's real name), so it stays.
+	$id =~ s/\A\Q$provider\E:// unless $provider eq 'ollama' || $provider eq 'ollama_remote' || $provider eq 'cloudflare';
+	if ($provider eq 'ollama') {
+		return &_ai_model_context_local($id);
+	}
+	# A peer's model is resolved on this machine: the local daemon's own answer
+	# when this machine holds the model, else the family's published window.
+	if ($provider eq 'ollama_remote') {
+		my $local = &_ai_model_context_local($id);
+		return $local if defined $local;
+	}
+	return &_ai_model_context_family($provider, $id);
+}
+
+# The window a model is actually given on the machine making the call: the
+# model's own, narrowed by this machine's memory ceiling only when the model is
+# held here. `undef` keeps "unknown" apart from a fallback, so each caller can
+# use its own documented number (a role default for a local request; the
+# 60,000-character cap for a coding run).
+sub ai_model_context_budget {
+	my ($model, $avail) = @_;
+	my $window = &ai_model_context_window($model);
+	return undef unless defined $window && $window =~ /^\d+$/ && $window > 0;
+	$window = int($window);
+	if (&_ai_ollama_runs_here($model)) {
+		my $ceiling = &ai_ollama_ctx_ceiling($avail);
+		$window = $ceiling if $window > $ceiling;
+	}
+	return $window;
+}
+
 # The largest window this machine may ask a local daemon for. A local window is
 # not free: it shares the machine with the model's own weights and with Ollama's
 # prompt cache. A flat 32K took a 13 GB model and the daemon down, twice, on a
 # 40 GB box that also runs the house (2026-12-05), while the same prompts ran
 # cleanly at 8K. So the window is sized from what the machine says it has free.
-# $avail is that figure in bytes; a caller that cannot know it (a peer sizes its
-# own window) passes undef and keeps the 32K ceiling.
+# $avail is that figure in bytes; a caller that cannot know it keeps the 32K
+# ceiling. This is a safety over the model's published window, never a policy of
+# its own: it applies only where the model is held (see ai_model_context_budget).
 sub ai_ollama_ctx_ceiling {
 	my ($avail) = @_;
 	return 32768 unless defined $avail;
@@ -1023,25 +1240,30 @@ sub ai_ollama_ctx_ceiling {
 	return 4096;
 }
 
-# The context window a model is given. A local model keeps a modest window:
-# a 1M window would exhaust the machine's memory. A cloud model runs on Ollama's
-# hardware and advertises a 1M window, so a long agent turn is not cut to 32K.
-# A cloud id is ":cloud" or a dated snapshot such as ":1017-cloud".
+# The context window a local daemon is handed. The base is the model's own
+# window (ai_model_context_budget), not a role's fixed default: a model that
+# really carries 8K is not asked for 32K, and one that carries 128K is used in
+# full wherever this machine can hold it. A role's own setting or a caller's opt
+# still wins, and a role default (see ai_ollama_role_defaults) is used only when
+# the model's window is unknown: the Guide's turn is one prompt and one JSON
+# action (under 10K tokens in the spend ledger, so 16K is twice what it uses),
+# while coding keeps a longer runway for a run whose history grows.
 #
-# Within the machine's ceiling a role may ask for less. The Guide's turn is one
-# prompt and one JSON action, and the largest Guide prompt in the spend ledger
-# is under 10K tokens, so 16K is already twice what it uses; coding keeps the
-# whole ceiling because its history grows through a run. A role's own setting or
-# a caller's opt can move the window, but never above the ceiling: that number
-# is this machine's, not the caller's.
+# The machine's ceiling is a safety, not a policy: a local window shares the box
+# with the model's weights and Ollama's prompt cache, so the model's published
+# window, and an override, are narrowed to what this machine can hold. A cloud
+# or peer model is not held here, so its window stands as advertised.
 sub ai_ollama_num_ctx {
 	my ($model, $avail, $role, $opt) = @_;
-	return 1000000 if defined $model && $model =~ /:[\w.-]*cloud\b/i;
-	my $ceiling = &ai_ollama_ctx_ceiling($avail);
+	my $window = &ai_model_context_budget($model, $avail);
 	my $want = (ref $opt eq 'HASH') ? $opt->{'num_ctx'} : undef;
-	$want = &ai_ollama_role_defaults($role)->{'num_ctx'} unless defined $want && $want =~ /^\d+$/ && $want > 0;
-	$want = $ceiling unless defined $want && $want =~ /^\d+$/ && $want > 0;
-	$want = $ceiling if $want > $ceiling;
+	unless (defined $want && !ref $want && $want =~ /^\d+$/ && $want > 0) {
+		$want = defined $window ? $window : &ai_ollama_role_defaults($role)->{'num_ctx'};
+	}
+	if (&_ai_ollama_runs_here($model)) {
+		my $ceiling = &ai_ollama_ctx_ceiling($avail);
+		$want = $ceiling if $want > $ceiling;
+	}
 	$want = 4096 if $want < 4096;
 	return int($want);
 }
@@ -1177,9 +1399,15 @@ sub ai_ollama_options {
 		$want{$key} = $opt->{$key}
 			if defined $opt->{$key} && !ref $opt->{$key} && length $opt->{$key};
 	}
+	# num_ctx is not seeded from the role default: the model's own window is the
+	# base, and only a caller or a stored role setting (already merged into $opt
+	# by the local path) asks for a different one.
+	my $ctx_opt = (defined $opt->{'num_ctx'} && !ref $opt->{'num_ctx'} && length $opt->{'num_ctx'})
+		? { num_ctx => $opt->{'num_ctx'} }
+		: {};
 	my %options = (
 		num_thread  => &ai_ollama_threads($nproc),
-		num_ctx     => &ai_ollama_num_ctx($model, $avail, $role, \%want),
+		num_ctx     => &ai_ollama_num_ctx($model, $avail, $role, $ctx_opt),
 		num_predict => &ai_ollama_predict_budget($model, $role, \%want, $thinking),
 	);
 	my $temperature = &ai_ollama_temperature($want{'temperature'});
@@ -1205,15 +1433,22 @@ sub ai_ollama_payload {
 	return $payload;
 }
 
-# The body a peer's local daemon is handed through its manager. The peer sizes
-# its own window; `format` is the caller's request and travels with the rest.
+# The body a peer's local daemon is handed through its manager. The window is
+# the selected model's, resolved on the machine that makes the call
+# (ai_model_context_window), not sized from the peer: the history being sent was
+# budgeted for that window, and two machines that each sized it would disagree
+# turn by turn. The peer holds the model, so this machine's memory ceiling is not
+# applied here; the model's own window stands, and an unknown model keeps the
+# role-less fallback. `format` is the caller's request and travels with the rest.
 sub ai_ollama_remote_payload {
 	my ($model, $system, $wire, $opt) = @_;
+	my $window = &ai_model_context_window($model);
+	$window = &ai_ollama_num_ctx($model) unless defined $window && $window =~ /^\d+$/ && $window > 0;
 	my $payload = {
 		model => $model,
 		messages => [ { role => 'system', content => $system }, @{ $wire || [] } ],
 		stream => \0,
-		options => { num_ctx => &ai_ollama_num_ctx($model), num_predict => $ai_ollama_num_predict },
+		options => { num_ctx => $window, num_predict => $ai_ollama_num_predict },
 	};
 	$payload->{'format'} = 'json' if ref $opt eq 'HASH' && $opt->{'json'};
 	return $payload;
@@ -1587,9 +1822,9 @@ sub ai_chat_raw {
 		return (undef, 'no machine is known for ' . $model) unless $rm;
 		my ($pua, $p) = &subs::peer_useragent($rm);
 		return (undef, 'could not reach ' . $device) unless $pua;
-		# The peer sizes its own window: this machine cannot know what the peer has
-		# free, and num_thread is that machine's fact, not ours. Sending ours ran
-		# the peer's daemon on this box's core count.
+		# The caller sizes the window from the selected model (a fact about the
+		# model, read here); num_thread is the peer's machine's fact, so it is
+		# not sent. Sending this box's core count ran the peer's daemon on it.
 		my $rp = &ai_ollama_remote_payload($real, $system, \@wire, $opt);
 		# The same thinking rule as a local daemon, so a peer's reasoning model is
 		# not left to its own default either. The plain body is kept for the retry:

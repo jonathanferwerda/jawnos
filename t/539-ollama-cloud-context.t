@@ -9,6 +9,16 @@ use lib "$FindBin::Bin/../lib";
 use Test::More;
 
 require JawnOS::Domain::Ai2;
+# ai_model_context_provider is Device2's map; the window resolver reads it.
+require JawnOS::Domain::Device2;
+
+# The local daemon's model-info read is stubbed: a test must not depend on what
+# this box happens to have pulled. Every model here is unknown to the daemon, so
+# the window falls back to the role profile and the machine ceiling.
+no warnings 'redefine', 'once';
+local *subs::ai_model_context_show = sub { undef };
+local %subs::ai_model_context_memo = ();
+local @subs::ai_model_context_memo_order = ();
 
 # Ollama runs a model in the window it is handed. A cloud model advertises 1M and
 # runs on Ollama's hardware, so a long agent turn should not be cut to 32K; a
