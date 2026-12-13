@@ -798,12 +798,10 @@ function penRoomBarRefresh(el) {
 	// current selects so the bar and the panel never disagree.
 	var flow_select = block.find('select[setting="pen_flow"]');
 	var flow_val = flow_select.length ? (flow_select.val() || 'fluid') : 'fluid';
-	var free_select = block.find('select[setting="pen_free"]');
-	var free_on = free_select.length ? /^(?:1|on|yes|true)$/i.test(free_select.val() || '') : 0;
 	var flow_btn = bar.children('#pen_room_flow');
 	if (flow_btn.length) {
 		flow_btn.attr('data-flow', flow_val).text(flow_val === 'fluid' ? t('Fluid') : t('Round-robin'));
-		flow_btn.toggle(!!free_on && people.length > 1);
+		flow_btn.toggle(people.length > 1);
 	}
 	// The bar's Stop belongs with the selected room's running state, which the
 	// list row's spinner carries when the list has been loaded; with no row,
@@ -1379,7 +1377,6 @@ $(document).on('change', '.pen_settings', function() {
 	// cap only matters while free run is on, so its row follows the switch.
 	if (setting === 'pen_free') {
 		$(this).closest('.chatbot_configure').find('.pen_free_row').toggle(/^(?:1|on|yes|true)$/i.test(value));
-		$(this).closest('.wind').find('#pen_room_flow').toggle(/^(?:1|on|yes|true)$/i.test(value));
 		try {
 			var free_div = $(this).closest('.wind').find('#pen_free_data').first();
 			if (free_div.length) {

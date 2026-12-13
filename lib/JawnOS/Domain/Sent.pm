@@ -2238,7 +2238,8 @@ sub pen_message {
 		$roster .= ' Do not ask for or infer their name, contact details, or private records.' if $identity ne 'principal';
 		$roster .= ' Speak only as ' . ($speaker->{'name'} || 'Pen') . ', briefly and in character. '
 			. 'Address the others by name, and never write another speaker\'s words. '
-			. 'If you have nothing new to add, reply with exactly the one word: PASS';
+			. 'The room is a conversation, not a queue: answer the latest line from the person or another speaker when it concerns you. '
+			. 'If the latest line concerns someone else, or another speaker has already made your point, reply with exactly the one word: PASS';
 		push @parts, $roster;
 		my @sense_names = map { $_->{'name'} } grep { ref $_ eq 'HASH' && $_->{'sense'} && length($_->{'name'} || '') }
 			@{ (ref $data->{'pen_participants'} eq 'ARRAY') ? $data->{'pen_participants'} : [] };
@@ -2255,7 +2256,8 @@ sub pen_message {
 			push @parts, "What you remember from other rooms:\n" . $remembered if defined $remembered && length $remembered;
 		}
 		if ($data->{'pen_director_turn'}) {
-			push @parts, 'You are directing this room for this step, not speaking in it. Ignore the speaking instruction above: do not write dialogue. Choose exactly one participant who should speak next and reply with only "Invite: @Name"; reply "Close." if the conversation has reached a natural pause.';
+			push @parts, 'You are directing this room for this step, not speaking in it. Ignore the speaking instruction above: do not write dialogue. Read the latest line and choose exactly one participant it most concerns; prefer someone other than the last speaker, and do not choose a participant who has passed. Reply with only "Invite: @Name", or "Close." if the line concerns nobody or the conversation has reached a natural pause.';
+			push @parts, $data->{'pen_director_note'} if defined $data->{'pen_director_note'} && length $data->{'pen_director_note'};
 		}
 		elsif ($data->{'pen_chair_turn'}) {
 			push @parts, 'You are chairing this room. After your contribution, end with exactly one of: '
@@ -2681,7 +2683,7 @@ sub pen_room_run {
 	my $free = exists $opts->{'free'} ? ($opts->{'free'} ? 1 : 0)
 		: ((defined $conv->{'pen_free'} && !ref $conv->{'pen_free'} && $conv->{'pen_free'} =~ /\A(?:1|on|yes|true)\z/i) ? 1 : 0);
 	my $participants = ref $opts->{'participants'} eq 'ARRAY' ? $opts->{'participants'} : [];
-	my $fluid = $free && scalar @{$participants} > 1 && (&pen_room_flow($conv) eq 'fluid');
+	my $fluid = scalar @{$participants} > 1 && (&pen_room_flow($conv) eq 'fluid');
 	my $senses = ref $opts->{'senses'} eq 'ARRAY' ? $opts->{'senses'} : [];
 	my @active_senses = grep { ref $_ eq 'HASH' && $_->{'enabled'} && $_->{'available'} } @{$senses};
 	# The transcript and roster a cast speaker reads name the senses too, so a
@@ -2774,6 +2776,7 @@ sub pen_room_run {
 	my $chair_pending = 0;
 	my $director_pending = 0;
 	my $last_speaker = '';
+	my @passed;
 	# Fluid flow: a plain message is opened by the chair itself (a visible
 	# contribution and invite); after each following line the chair directs
 	# the next speaker invisibly. The director's control line is deleted, so
@@ -2789,8 +2792,10 @@ sub pen_room_run {
 		return 1;
 	};
 	# A plain message in fluid flow starts with the chair opening it; an
-	# explicit @Name/@all keeps the speakers the person asked for.
-	if ($fluid && !$opts->{'addressed'}) { @queue = (); }
+	# explicit @Name/@all keeps the speakers the person asked for. A direct
+	# caller that does not say whether the line was addressed keeps its targets.
+	my $plain_message = exists $opts->{'addressed'} ? ($opts->{'addressed'} ? 0 : 1) : 0;
+	if ($fluid && $plain_message) { @queue = (); }
 	if ($fluid && !scalar @queue) {
 		my $chair = $chair_speaker->();
 		if (ref $chair eq 'HASH') { push @queue, $chair; $chair_pending = 1; }
@@ -2814,7 +2819,7 @@ sub pen_room_run {
 		# A Flow edit while the room is talking switches the order for the next
 		# speaker: Fluid hands the choice to the director, Round-robin resumes
 		# the rotation after the last line. A pending sense stays queued.
-		my $live_fluid = $free && scalar @{$participants} > 1 && (($caps->{'flow'} // 'fluid') eq 'fluid');
+		my $live_fluid = scalar @{$participants} > 1 && (($caps->{'flow'} // 'fluid') eq 'fluid');
 		if ($live_fluid != $fluid) {
 			$fluid = $live_fluid;
 			$director_pending = 0;
@@ -2945,6 +2950,13 @@ sub pen_room_run {
 		eval { &subs::db_insert('pen_messages', $mesg) };
 		my $media_room = $media_cap - $media_used;
 		$media_room = 0 if $media_room < 0;
+		my $director_note = '';
+		if ($is_director) {
+			my @notes;
+			push @notes, 'The latest line was from ' . $last_speaker . '; prefer another speaker.' if length $last_speaker;
+			push @notes, 'These participants passed on the latest line and should not be chosen: ' . join(', ', @passed) . '.' if scalar @passed;
+			$director_note = join(' ', @notes);
+		}
 		my $turn = {
 			msg => $msg,
 			uuid => $mesg->{'uuid'},
@@ -2958,6 +2970,7 @@ sub pen_room_run {
 			pen_media_budget => ($is_director ? 0 : $media_room),
 			pen_chair_turn => $is_chair,
 			pen_director_turn => $is_director,
+			pen_director_note => $director_note,
 			pen_person => $opts->{'person'},
 			pen_person_name => $opts->{'person_name'},
 			pen_person_relation => $opts->{'person_relation'},
@@ -2982,6 +2995,23 @@ sub pen_room_run {
 			my $invite = '';
 			$invite = $1 if $plain =~ /Invite:\s*\@([^\n\r]+)/i;
 			my $pick = $match_speaker->($invite);
+			# The director may name a speaker who just passed; slide to the
+			# next participant who did not pass rather than ask the same voice
+			# again.
+			if (ref $pick eq 'HASH' && scalar @passed) {
+				my $pick_name = $pick->{'name'} || $pick->{'key'} || '';
+				if (grep { lc($_) eq lc($pick_name) } @passed) {
+					my @after = @{ $rotation_from->($pick_name) };
+					shift @after;
+					foreach my $alt (@after) {
+						next unless ref $alt eq 'HASH';
+						my $alt_name = $alt->{'name'} || $alt->{'key'} || '';
+						next if grep { lc($_) eq lc($alt_name) } @passed;
+						$pick = $alt;
+						last;
+					}
+				}
+			}
 			if (!defined $pick || ref $pick ne 'HASH') {
 				my @after = @{ $rotation_from->($last_speaker) };
 				shift @after;
@@ -2996,9 +3026,13 @@ sub pen_room_run {
 			if ($is_chair) { @queue = (); $reason = 'quiet' unless length $reason; last; }
 			# Free run reads a full rotation of PASS as quiet: every speaker had
 			# nothing new, so the topic has run out. A real line resets it.
-			if ($free) {
+			if ($free || $fluid) {
 				$quiet++;
 				if ($quiet >= scalar @{$participants}) { @queue = (); $reason = 'quiet'; last; }
+			}
+			if ($fluid && !$is_chair) {
+				my $passed_name = $speaker->{'name'} || $speaker->{'key'} || '';
+				push @passed, $passed_name if length $passed_name && !grep { lc($_) eq lc($passed_name) } @passed;
 			}
 			$queue_director->() if $fluid;
 			next;
@@ -3015,9 +3049,10 @@ sub pen_room_run {
 		$mesg->{'decrypted'} = 'yes';
 		push @replies, { speaker => $speaker, text => $plain };
 		$last_speaker = $speaker->{'name'} || $speaker->{'key'} || '';
+		@passed = ();
 		# A chair line is administrative (an invite or a ruling), so only a
 		# participant's real line clears the quiet streak.
-		$quiet = 0 if $free && !$is_chair;
+		$quiet = 0 if ($free || $fluid) && !$is_chair;
 		# A cast reply may ask a sense by name; queue that one read before the
 		# next speaker, inside the same turn budget. A sense's own answer is
 		# never scanned, so the loop cannot feed itself.

@@ -623,6 +623,7 @@ my $room = $conversations->{'room-a'};
 	my @run_replies = ('Froggoli opens.', 'President rules.', 'Alien observes.', 'Alien again.', 'Froggoli follows.', 'President ends the round.');
 	my @chair_replies = ('Good debate. Invite: @Alien');
 	my @director_replies = ();
+	my @director_prompts = ();
 	# A test can raise or lower the room's cap after a reply, to prove the
 	# runner re-reads it rather than trusting the value it started with.
 	my $live_cap_after = 0;
@@ -715,6 +716,7 @@ my $room = $conversations->{'room-a'};
 		my $reply = ($system =~ /directing this room/)
 			? (shift @director_replies)
 			: (($system =~ /chairing this room/) ? (shift @chair_replies) : (shift @run_replies));
+		push @director_prompts, $system if $system =~ /directing this room/;
 		$live_replies++;
 		$bump_live->();
 		$wire_opts->{'on_delta'}->('text', $reply) if $wire_opts && $wire_opts->{'on_delta'};
@@ -907,6 +909,36 @@ my $room = $conversations->{'room-a'};
 			'after the switch the rotation follows the last speaker, not the director');
 		$live_cap_after = 0; $live_flow_to = undef;
 	}
+
+	# Flow applies to a one-off room message (Free run off).
+	{
+		my $oneoff_room = { %$room, pen_flow => 'fluid' };
+		$seed_kick->('u-oneoff');
+		$SETTINGS{"pen\x1fchatbot_conversations"} = encode_json({ 'room-a' => $oneoff_room });
+		@run_replies = ('Alien answers.', 'Froggoli follows.');
+		@chair_replies = ('Welcome. Invite: @Alien');
+		@director_replies = ('Invite: @Froggoli', 'Close.');
+		$live_cap_after = 0; $live_flow_to = undef; $live_media_to = undef;
+		my $one = $free_run->(room => $oneoff_room, msg_uuid => 'u-oneoff');
+		is($insert_people[0], 'president', 'a one-off fluid message opens with the chair');
+		is($one->{'turns'}, 3, 'and lets the room answer without free run');
+	}
+
+	# A character passes when the latest line is for someone else; the
+	# director is told and skips it.
+	{
+		my $pass_room = { %$room, pen_free => 1, pen_flow => 'fluid', pen_free_turns => 6 };
+		$seed_kick->('u-pass');
+		$SETTINGS{"pen\x1fchatbot_conversations"} = encode_json({ 'room-a' => $pass_room });
+		@run_replies = ('PASS', 'Froggoli answers.');
+		@chair_replies = ('Welcome. Invite: @Alien');
+		@director_replies = ('Invite: @Froggoli', 'Close.');
+		@director_prompts = ();
+		$live_cap_after = 0; $live_flow_to = undef; $live_media_to = undef;
+		my $pass = $free_run->(room => $pass_room, msg_uuid => 'u-pass');
+		is($pass->{'turns'}, 2, 'the passing character adds no bubble');
+		like(($director_prompts[0] || ''), qr/passed on the latest line.*Alien/is, 'the director is told who passed');
+	}
 }
 
 # ---------------------------------------------------------------- the tick queues the kick
@@ -993,6 +1025,7 @@ my $room = $conversations->{'room-a'};
 	like($sections, qr/setting="pen_free"/, 'and the free-run switch');
 	like($sections, qr/setting="pen_free_turns"/, 'with the free-run cap beside it');
 	like($sections, qr/setting="pen_flow"/, 'and the flow control');
+	like($sections, qr/<label><%= &subs::ui\('Flow'\)/, 'which is visible with free run off');
 	like($sections, qr/pen_room_flow/, 'which defaults to fluid');
 	like($sections, qr/128/, 'offering the 128-turn cap');
 	like($sections, qr/3, 6, 12, 24, 48, 96, 128/, 'and the 3/6/128 caps');
@@ -1043,6 +1076,9 @@ my $room = $conversations->{'room-a'};
 	like($sent_src, qr/PEN_FREE_TURN_CHOICES/, 'under the room\'s free-run cap');
 	like($sent_src, qr/pen_director_turn/, 'the chair can direct the next speaker');
 	like($sent_src, qr/directing this room/, 'with a director instruction');
+	like($sent_src, qr/The room is a conversation, not a queue/, 'the room prompt asks for a conversation');
+	like($sent_src, qr/another speaker has already made your point/, 'and lets a character pass when covered');
+	like($sent_src, qr/These participants passed/, 'the director is told who passed');
 	like($sent_src, qr/pen_room_idle/, 'and tells the window when the round is over');
 
 	my $stop_ctl = read_file("$root/lib/JawnOS/Controller/manager_pen.pm");
@@ -1066,6 +1102,7 @@ my $room = $conversations->{'room-a'};
 	like($pen_tpl, qr/penRoomInitialise/, 'a fresh Pen window picks up running state');
 	like($pen_tpl, qr/id="pen_room_stop"/, 'the room bar carries Stop beside Edit');
 	like($pen_tpl, qr/id="pen_room_flow"/, 'and the Flow toggle');
+	unlike($pen_tpl, qr/id="pen_room_flow"[^>]*pen_is_free/, 'not gated on free run');
 	like($pen_js, qr/#pen_room_flow/, 'pen.js toggles the flow');
 	like($pen_js, qr/field === 'pen_flow'/, 'and refreshes the bar after the save');
 	like($pen_tpl, qr/pen_setting_get\('pen_active_/, 'and reads the room running state from the Pen store');
