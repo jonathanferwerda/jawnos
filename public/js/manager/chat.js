@@ -83,6 +83,9 @@ function chatTransportOptions(el) {
 	chatMethodLabel(sel, onPerson, win);
 	if (onLora) { setTimeout(function () { chatLoraRefresh(win); }, 200); }
 	jawnChatSmsRole();
+	// the composer's words came back with the window: restore an unsent draft
+	// from this conversation (never over words already in the box)
+	chatDraftRestore(win);
 }
 
 // The messages (SMS) role. Without it Android sends texts through another app,
@@ -334,6 +337,106 @@ function updateChatSmsCount(el) {
 	var segments = Math.max(1, Math.ceil(units / per));
 	box.text((unicode ? 'Unicode' : 'GSM') + ' · ' + units + '/' + (per * segments) + ' · ' + segments + ' SMS');
 }
+
+// ---- the unsent draft and its history -------------------------------------
+// The words in the composer outlive the window: a reload, a crash, a desktop
+// view reload or a close does not take them. The shared store
+// (public/js/manager/text_history.js) keeps a draft per key and capped
+// versions of it. The key follows the conversation, not the field id: the same
+// person is one conversation however the window was opened, so it names the
+// thread the message files on - the pass thread, then the phone number, then
+// the person - and falls back to the section for a room that holds no person.
+// Chat has no document under its composer, so a draft is saved with no base and
+// only comes back into an empty box; words already typed are never replaced.
+var chatDraftSent = '';
+
+function chatHistoryKey(el) {
+	var win = mailWindowFor(el);
+	var thread = mailPick('thread', win) || '';
+	var phone = mailPick('phone', win) || '';
+	var contact = mailPick('contact', win) || '';
+	if (thread) { return 'chat:thread:' + thread; }
+	if (phone) { return 'chat:phone:' + phone; }
+	if (contact) { return 'chat:contact:' + contact; }
+	var section = mailQuery(win, '.mail_subsection.active').attr('section') || '';
+	return section ? ('chat:section:' + section) : '';
+}
+
+// A draft is offered only to the conversation that was typed into, so the two
+// reads that matter are checked again once the store answers: the window may
+// have moved on, and the box may have been typed into meanwhile.
+function chatDraftRestore(el) {
+	var win = mailWindowFor(el);
+	if (!win.length || (win.attr('app') || '') != 'chat') { return; }
+	var key = chatHistoryKey(el);
+	var box = mailQuery(el, '#message');
+	if (!key || !box.length || typeof jawnosTextDraftGet !== 'function') { return; }
+	if (String(box.val() || '') !== '') { return; }
+	jawnosTextDraftGet(key, function (rec) {
+		if (!rec || !rec.text) { return; }
+		if (String(rec.base || '') !== '') { return; }
+		if (chatHistoryKey(el) !== key) { return; }
+		var live = mailQuery(el, '#message');
+		if (!live.length || String(live.val() || '') !== '') { return; }
+		live.val(rec.text).trigger('input');
+	});
+}
+
+// The press that sends is read before mailbox.js empties the box: keydown for
+// Enter, mousedown for the button. What was sent stays in History as a version,
+// and the draft goes, so coming back does not restore a delivered message.
+// The blur that the same press causes is not a second snapshot.
+function chatDraftSend(el) {
+	var key = chatHistoryKey(el);
+	var text = String(mailQuery(el, '#message').val() || '');
+	if (!key || !text) { return; }
+	if (typeof jawnosTextSnapshot === 'function') { jawnosTextSnapshot(key, text, true); }
+	if (typeof jawnosTextDraftClear === 'function') { jawnosTextDraftClear(key); }
+	chatDraftSent = key + '\n' + text;
+}
+
+$(document).on('mousedown', '.chat_composer .chat_send', function () { chatDraftSend(this); });
+$(document).on('keydown', '.chat_composer #message', function (e) {
+	if (e.keyCode == 13) { chatDraftSend(this); }
+});
+
+$(document).on('input', '.chat_composer #message', function () {
+	var key = chatHistoryKey(this);
+	if (!key) { return; }
+	chatDraftSent = '';
+	if (typeof jawnosTextNote === 'function') { jawnosTextNote(key, $(this).val() || '', ''); }
+});
+
+// A leave takes a version even if the typing pause never came; the send press
+// already took one and its blur must not repeat it.
+$(document).on('blur', '.chat_composer #message', function () {
+	var key = chatHistoryKey(this);
+	var text = String($(this).val() || '');
+	if (!key || !text) { return; }
+	if (chatDraftSent === (key + '\n' + text)) { chatDraftSent = ''; return; }
+	if (typeof jawnosTextSnapshot === 'function') { jawnosTextSnapshot(key, text, true); }
+});
+
+// History lists the conversation's versions; a restore goes back through the
+// composer's own input event, so the counter and the draft follow the words.
+$(document).on('click', '.chat_history', function () {
+	var key = chatHistoryKey(this);
+	if (!key || typeof jawnosTextHistoryShow !== 'function') { return; }
+	var win = mailWindowFor(this);
+	var label = mailQuery(win, '#chat_method_label').attr('data-label') || '';
+	jawnosTextHistoryShow(key, this, {
+		label: label,
+		base: '',
+		current: function () { return mailQuery(win, '#message').val() || ''; },
+		apply: function (text) {
+			var box = mailQuery(win, '#message');
+			if (!box.length) { return; }
+			box.val(text);
+			box.trigger('input');
+			updateChatSmsCount(win);
+		}
+	});
+});
 
 // ---- emoji -----------------------------------------------------------------
 function chatInsertEmoji(emoji, el) {

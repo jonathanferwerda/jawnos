@@ -64,6 +64,10 @@
 			<div class="chat_composer_bar">
 				<button type="button" id="chat_soft_toggle" class="chat_tool_button" hint="On-screen keyboard" aria-label="<%= &subs::ui('On-screen keyboard') %>" aria-expanded="false">⌨</button>
 				<button type="button" id="mail_emoji_toggle" class="chat_tool_button" hint="Emoji" aria-label="<%= &subs::ui('Emoji') %>">🙂</button>
+				<%# earlier drafts of this conversation: the composer's words are kept as
+				    they are typed and a version is taken on leaving or sending, so History
+				    can put earlier words back (public/js/manager/chat.js) %>
+				<button type="button" id="chat_history" class="chat_tool_button chat_history" hint="History" aria-label="<%= &subs::ui('History') %>">↺</button>
 				<%# the paperclip: files ride the message (an attachment on the sms road
 				    goes as an MMS through the phone's bridge) %>
 				<img id="mail_paperclip" src="<%= &subs::icon_path('paperclip', '/images/decipherable/file.png') %>" hint="Attach a file" class="little_thumb hover">
