@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5750 - tests: raise the nightly agent-index ceiling to 19 KB
 - v0.1.5749 - landing: pin the tested tip by SHA in land_promote
 - v0.1.5748 - Coding projects: a registry, project-aware runs, and a harness bootstrapper
 - v0.1.5747 - Guide: appointments answers, staged-tool commands and their fast path

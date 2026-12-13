@@ -134,8 +134,10 @@ is(agent_help::brief('definitely-not-an-app'), undef, 'an unknown name has no br
 	}
 	# The Guide pill's persona editor and its source add a row to the index; the
 	# ceiling carries one more app surface. The agentic-mode store adds four
-	# conversation/run tables, so the budget carries those too.
-	cmp_ok(length $generated, '<=', 18 * 1024, 'the index fits the nightly context budget');
+	# conversation/run tables, and the coding-project registry adds its own, so
+	# the budget carries those too. This is a guard against a dump, not a target:
+	# raise it a kilobyte when the generated index is genuinely this size.
+	cmp_ok(length $generated, '<=', 19 * 1024, 'the index fits the nightly context budget');
 	unlike($generated, qr{/home/}, 'and carries no absolute home path');
 	like($generated, qr/^- appointments \(\d+\): app, timestamp/m,
 		'the tables section carries the schema, not just the names');
