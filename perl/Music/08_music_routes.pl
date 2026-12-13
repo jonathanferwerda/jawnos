@@ -278,10 +278,13 @@ sub music_appointment_name($f) {
 	return &subs::unformat_name(join(' - ', @kept));
 }
 
-# How often this track has been played. A play is a source='music' appointment;
-# the same row is found by content digest (which follows a moved file), then the
-# media key, the path, or the title the row was filed under.
-sub music_play_count($f) {
+# How often this track was played and how long it was watched. A play is a
+# source='music' appointment; the same rows are found by content digest (which
+# follows a moved file), then the media key, the path, or the title the row was
+# filed under. Watched time is each row's span, less the pause a merged
+# stop/start left in its data; an open row (playing now) is read to this moment,
+# bounded by the track's own length so a stale row cannot claim days.
+sub music_play_stats($f) {
 	my $filename = $f->{'filename'} || $f->{'file'} || '';
 	my $key = $f->{'file_uuid'} || '';
 	my $digest = ($filename && -e $filename) ? (eval { &subs::music_media_digest($filename) } || '') : '';
@@ -291,11 +294,32 @@ sub music_play_count($f) {
 	if (length $digest) { push @match, 'data like ?'; push @args, '%"digest":"' . $digest . '"%'; }
 	if (length $key) { push @match, 'data like ?'; push @args, '%"media_key":"' . $key . '"%'; }
 	if (length $app) { push @match, 'app = ?'; push @args, $app; }
-	return 0 unless scalar @match;
-	my $row = eval {
-		return &subs::db_query('select count(*) as n from appointments where source = ? and (' . join(' or ', @match) . ')', 'music', @args)->hash;
-	};
-	return $row ? (0 + ($row->{'n'} // 0)) : 0;
+	my $stats = { plays => 0, played_ms => 0 };
+	return $stats unless scalar @match;
+	my $rows = eval {
+		return &subs::db_query('select timestamp, stop_timestamp, stop_seen, type, data from appointments where source = ? and (' . join(' or ', @match) . ')', 'music', @args)->hashes;
+	} || [];
+	my $now = &subs::rightNow();
+	my $length_ms = (ref $f->{'info'} eq 'HASH' && $f->{'info'}->{'duration'}) ? int($f->{'info'}->{'duration'} * 1000) : 0;
+	foreach my $row ( @{$rows} ) {
+		my $start = int($row->{'timestamp'} // 0);
+		next unless $start > 0;
+		my $closed = (defined $row->{'stop_seen'} && length $row->{'stop_seen'});
+		my $stop = (defined $row->{'stop_timestamp'} && $row->{'stop_timestamp'} =~ /^\d+$/) ? int($row->{'stop_timestamp'}) : undef;
+		my $end = $closed ? $stop : $now;
+		next unless defined $end;
+		my $span = $end - $start;
+		if (!$closed && $length_ms > 0 && $span > $length_ms) { $span = $length_ms; }
+		next unless $span > 0;
+		if (defined $row->{'data'} && $row->{'data'} =~ /"pause_ms"/) {
+			my $dat = eval { decode_json($row->{'data'}) };
+			my $pause = (ref $dat eq 'HASH') ? int($dat->{'pause_ms'} // 0) : 0;
+			$span -= $pause if $pause > 0;
+		}
+		$stats->{'plays'}++;
+		$stats->{'played_ms'} += $span if $span > 0;
+	}
+	return $stats;
 }
 
 # The details panel for one track, drawn on first press. Same partial the list
@@ -315,7 +339,7 @@ Manager::app->routes->post('/music/details' => sub ($c) {
 		? $c->render_to_string(
 			template => 'apps/music/track_description',
 			f => $f,
-			plays => &music_play_count($f),
+			play_stats => &music_play_stats($f),
 			crate => { remote_uuid => $c->param('remote_uuid') },
 		)
 		: '';
