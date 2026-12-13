@@ -4848,11 +4848,12 @@ sub delayed_intent_plan {
 			$when = "in $tail";
 			$moment = $when;
 		}
-		elsif ($marker eq 'after' && $tail =~ /^(breakfast|lunch|brunch|dinner|supper)$/) {
+		elsif ($marker =~ /^(?:after|at)$/ && $tail =~ /^(breakfast|lunch|brunch|dinner|supper)$/) {
 			# a meal is a moment the house knows: today's meal, or tomorrow's
-			# once today's has passed
+			# once today's has passed. "after dinner" and "at dinner" both name
+			# that same moment, so the walk is staged for it either way.
 			$activity = $act;
-			$when = "after $tail";
+			$when = "$marker $tail";
 			$moment = $when;
 		}
 	}

@@ -284,6 +284,9 @@ sub time_machine_read {
 		# lunch noon, dinner 6pm in the house zone.
 		my $habit = $spec;
 		$habit = "next $1" if $spec =~ /^\s*after\s+(\S.*)$/i;
+		# "at dinner" names the same meal moment as "after dinner": today's meal,
+		# or tomorrow's once today's has passed.
+		$habit = "next $1" if $spec =~ /^\s*at\s+(breakfast|lunch|brunch|dinner|supper)\s*$/i;
 		my $zone = eval { &subs::clock_zone_house() } || '';
 		my $restore = length $zone ? eval { &subs::clock_zone_adopt($zone) } : undef;
 		$ms = &subs::usual_ritual_time($habit, $timestamp);
