@@ -519,7 +519,12 @@ sub ide_opener($data) {
 	my $settings = &subs::settings_grabber({ app => 'ide' });
 	my $search = $data->{'search'};
 	my $folder = $data->{'folder'};
-	my $root = &subs::home($folder) || &subs::home($settings->{'folder_selector'}) || './';
+	# An empty choice (a fresh window, or a selector reset) opens this repo, not
+	# the home folder: the home shows the state folders beside the tree and the
+	# old checkout's name, which is not what the Files side is for.
+	my $root = (defined $folder && length $folder) ? &subs::home($folder) : '';
+	$root = &subs::home($settings->{'folder_selector'}) unless length $root;
+	$root = &subs::home('~/jawnos') unless length $root;
 	# Opening the editor lists only the root's own children; a folder's children
 	# arrive from /manager/ide/folder_open when it unfolds. A search still has to
 	# read the whole tree - that is what the person asked for - so it keeps the

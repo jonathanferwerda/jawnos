@@ -92,4 +92,14 @@ require './perl/help.pl';
 	}
 }
 
+# --- with the shell, the locator is a shortcut, not a rule -------------------
+{
+	local *subs::code_index_enabled = sub { 1 };
+	my $off = help::coding_prompt('off', 'write');
+	like($off, qr/Sandbox is off: the shell/, 'access off says the shell is yours');
+	like($off, qr/a grep is not refused/i, 'and a grep is not refused there');
+	my $sandbox = help::coding_prompt('sandbox', 'write');
+	unlike($sandbox, qr/Sandbox is off: the shell/, 'the sandbox prompt keeps the locator rule');
+}
+
 done_testing();

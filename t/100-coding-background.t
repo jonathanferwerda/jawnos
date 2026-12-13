@@ -451,7 +451,7 @@ like($domain, qr/coding-queue\.db/, 'the queue has a file the master reload does
 	my $body = sub_body($domain, 'coding_run_job');
 	like($body, qr/coding_run_state_save\(\$id,\s*\$state\)/,
 		'the state is written as the run goes, not only at the end');
-	like($body, qr/coding_run_state_load\(\$id\)/, 'the cancel flag is read between model turns');
+	like($body, qr/coding_run_cancel_requested\(\$id\)/, "the stop flag is read between model turns");
 	like($body, qr/coding_conversation_save/, 'the finished turn joins the remembered conversation');
 	like($body, qr/agent_registry_note/, 'the agents list learns the run');
 	like($body, qr/\-40 \.\. \-1/, 'the model context is bounded to the last 40 remembered turns');

@@ -1276,7 +1276,7 @@ sub coding_looks_like_action {
 # write; a child that needs a check sends it alone, where the shipping guard
 # judges the command before it runs.
 sub coding_batch_validate {
-	my ($action, $child, $located) = @_;
+	my ($action, $child, $located, $access) = @_;
 	return (undef, undef) unless ref $action eq 'HASH' && defined $action->{'actions'};
 	my $list = $action->{'actions'};
 	return (undef, 'a batch needs an "actions" list of read-only actions')
@@ -1320,7 +1320,8 @@ sub coding_batch_validate {
 		# A batch is where most greps ride, so the name rule has to hold here
 		# too: grepping a symbol name is the declare-then-use step that locate
 		# answers in one line. [locate X, grep X] is the intended batch.
-		if (!$child && $verb eq 'grep' && ref $located eq 'HASH') {
+		if (!$child && $verb eq 'grep' && ref $located eq 'HASH'
+			&& !(defined $access && $access eq 'off')) {
 			my $name = &coding_name_pattern($sub->{'pattern'});
 			if (length $name && !$located_so_far{$name}) {
 				return (undef, 'batch item ' . ($i + 1) . ' greps the name ' . $name
@@ -1386,7 +1387,10 @@ sub coding_batch_bounce {
 # hash ({once, "name:X"}), $located the run's set of located names; '' means
 # run it.
 sub coding_locate_bounce {
-	my ($action, $state, $located) = @_;
+	my ($action, $state, $located, $access) = @_;
+	# With the shell (access off) grep is an ordinary tool: the locator is advice,
+	# not a gate.
+	return '' if defined $access && $access eq 'off';
 	return '' unless ref $action eq 'HASH' && !defined $action->{'actions'};
 	return '' unless ($action->{'action'} // '') eq 'grep';
 	$state = {} unless ref $state eq 'HASH';
@@ -3421,19 +3425,25 @@ sub coding_run_job {
 			# nobody left to report to; stop between steps rather than keep
 			# changing the tree for a house that is gone.
 			if ($master && !kill(0, $master)) { $error = 'the master that owns this worker is gone'; last; }
-			my $fresh = &coding_run_state_load($id);
-			if ($fresh->{'cancel'}) { $final = 'Stopped at your request.'; last; }
+			if (&coding_run_cancel_requested($id)) { $final = 'Stopped at your request.'; last; }
 			# What the poller shows while the model is answering.
 			$live_text = '';
 			$live_reasoning = '';
 			$last_live = undef;
+			my %live_started;
 			my $sink = sub {
 				my ($kind, $piece) = @_;
 				return unless defined $piece && length $piece;
-				if (($kind // 'text') eq 'reasoning') { $live_reasoning .= $piece }
+				my $what = (($kind // 'text') eq 'reasoning') ? 'reasoning' : 'text';
+				if ($what eq 'reasoning') { $live_reasoning .= $piece }
 				else { $live_text .= $piece }
+				# The first slice of each half shows at once; after that the live
+				# save/push is held to one every two seconds, because each one
+				# rewrites the whole state (steps included) and the panel only
+				# needs the line to move.
+				my $first = !$live_started{$what}++;
 				my $now = &subs::rightNow();
-				return if defined $last_live && ($now - $last_live) < 700;
+				return if !$first && defined $last_live && ($now - $last_live) < 2000;
 				$last_live = $now;
 				$state->{'current'} = {
 					state          => 'thinking',
@@ -3701,7 +3711,7 @@ sub coding_run_job {
 				# this turn, and hand the answers back together. The validation
 				# is all-or-nothing like a subagent batch - a batch carrying a
 				# write verb runs nothing, so half a batch is never applied.
-				my ($batch_list, $batch_err) = &coding_batch_validate($action, 0, \%located_name);
+				my ($batch_list, $batch_err) = &coding_batch_validate($action, 0, \%located_name, $access);
 				if (defined $batch_err) {
 					$obs = 'refused: ' . $batch_err;
 				}
@@ -3764,7 +3774,7 @@ sub coding_run_job {
 					last;
 				}
 				if (!defined $obs) {
-				my $lbounce = &coding_locate_bounce($action, \%lookup_state, \%located_name);
+				my $lbounce = &coding_locate_bounce($action, \%lookup_state, \%located_name, $access);
 				my $bounce = length $lbounce ? '' : &coding_batch_bounce($action, 0, $batch_bounced, $batch_seen);
 				if (length $lbounce) {
 					$obs = $lbounce;

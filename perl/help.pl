@@ -6040,6 +6040,14 @@ TXT
 		. "  nothing is a signal, not a retry: a phrase means semantic, a name means locate.\n"
 		. "  The best match semantic returns is the answer - $sem_target that range; do not\n"
 		. "  start a grep hunt for its name.\n" if $sem_on;
+	# With a shell (access off), the locator is a shortcut, not a rule: the shell
+	# can grep, find and read directly, and refusing a grep there only slows the
+	# run down. This is the last word on the point.
+	if ($access eq 'off') {
+		$rules .= "- Sandbox is off: the shell on this machine is yours. A grep is not refused and the\n"
+			. "  locator is not required; rg/grep, find and read are ordinary tools here. locate and\n"
+			. "  semantic remain shortcuts when you want a declaration or a plain-words match, not a rule.\n";
+	}
 	return $header . $lines . "\n" . $rules;
 }
 
