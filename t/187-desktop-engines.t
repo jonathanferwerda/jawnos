@@ -50,7 +50,9 @@ my $home = tempdir(CLEANUP => 1);
 my $cfg = "$home/.config/jawnos";
 make_path($cfg);
 write_file("$cfg/desktop.json", '{"engine": "webkit", "bogus_key": 1}');
-my $loaded = `cd "$root" && HOME="$home" PYTHONPATH=desktop python3 -c '
+# A hosted runner exports XDG_CONFIG_HOME=$HOME/.config, which would win over
+# this temp HOME; pin every XDG directory to the fixture.
+my $loaded = `cd "$root" && HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_STATE_HOME="$home/.local/state" XDG_DATA_HOME="$home/.local/share" PYTHONPATH=desktop python3 -c '
 from jawnos_desktop import core
 s = core.load_settings()
 print(s.get("engine"), "bogus_key" in s)

@@ -225,7 +225,9 @@ function codingChatRunning(panel) {
 	var live = !!panel.data('coding_running');
 	panel.find('.coding_chat_stop').css('display', live ? '' : 'none');
 	panel.find('.coding_chat_send').text(live ? 'Steer' : 'Send')
-		.attr('hint', live ? 'Steer the running agent: it finishes this step, then reads your note' : 'Send to the coding agent');
+		.attr('hint', live
+			? codingT('Steer the running agent') + ': it finishes this step, then reads your note'
+			: 'Send to the coding agent');
 }
 
 // A steer is the words sent into the run instead of queued as a fresh ask: the

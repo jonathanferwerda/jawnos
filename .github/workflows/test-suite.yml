@@ -94,7 +94,9 @@ jobs:
         # the rest is the command-line set the tree and its tests name (see
         # scripts/jawnos_deps.pl @tools and docs/docker.md). A test that needs
         # one of these skips when it is absent, so this widens coverage rather
-        # than gating the suite on any single tool.
+        # than gating the suite on any single tool. The SVG coder is a
+        # recommends package on Ubuntu, which --no-install-recommends skips;
+        # t/519 rasterizes an icon-set SVG, so name it explicitly.
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
@@ -104,7 +106,8 @@ jobs:
             openssl sqlite3 argon2 curl \
             openssh-client sshpass autossh rsync \
             net-tools iproute2 inotify-tools \
-            ffmpeg imagemagick tesseract-ocr qrencode zbar-tools \
+            ffmpeg imagemagick libmagickcore-6.q16-7-extra tesseract-ocr \
+            qrencode zbar-tools \
             espeak sox zip unzip tmux git
 
       - name: Perl

@@ -595,16 +595,17 @@ sub fixed_labels {
 			$h{$label} = 1 if defined $label && length $label && $label ne $key;
 		}
 		# A JavaScript file has no template helper: its on-screen text is
-		# written through jawnosT, so a fixed jawnosT literal counts too. Only
-		# a .js file is read this way - a jawnosT inside a template's hint is
-		# that expression stitched into the attribute, not a label the template
+		# written through jawnosT, or a local helper such as codingT that
+		# calls it, so a fixed literal in either is a control too. Only a .js
+		# file is read this way - a jawnosT inside a template's hint is that
+		# expression stitched into the attribute, not a label the template
 		# itself puts on screen.
 		if ($f =~ /\.js$/) {
-			while ($body =~ /jawnosT\('((?:[^'\\]|\\.)*)'\)/g) {
+			while ($body =~ /(?:jawnosT|codingT)\('((?:[^'\\]|\\.)*)'\)/g) {
 				(my $v = $1) =~ s/\\'/'/g;
 				$h{$v} = 1;
 			}
-			while ($body =~ /jawnosT\("((?:[^"\\]|\\.)*)"\)/g) {
+			while ($body =~ /(?:jawnosT|codingT)\("((?:[^"\\]|\\.)*)"\)/g) {
 				(my $v = $1) =~ s/\\"/"/g;
 				$h{$v} = 1;
 			}

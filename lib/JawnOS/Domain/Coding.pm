@@ -853,7 +853,10 @@ sub coding_status_paths {
 sub coding_worktree_touched {
 	my ($repo) = @_;
 	return {} unless defined $repo && length $repo && -d $repo;
-	my $out = `cd @{[&coding_shell_quote($repo)]} && git status --porcelain -z 2>/dev/null`;
+	# Quote first, then interpolate the variable: t/185 rejects a function call
+	# written inside backticks, and the plain variable keeps the command readable.
+	my $quoted = &coding_shell_quote($repo);
+	my $out = `cd $quoted && git status --porcelain -z 2>/dev/null`;
 	return &coding_status_paths($out);
 }
 

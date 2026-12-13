@@ -32,6 +32,11 @@ my $text = "not a png\n";
 
 # ImageMagick 7 spells the CLI `magick`; a 6 install only has `convert`.
 my $generator = $have_magick ? 'magick' : 'convert';
+# The SVG decoder is a separate ImageMagick package on some distros (Ubuntu's
+# libmagickcore-*-extra, which --no-install-recommends skips), so the SVG half
+# of the cache test skips rather than failing on a box without it.
+my $formats = `$generator -list format 2>/dev/null`;
+my $have_svg = ($formats =~ /^\s*(?:SVG|MSVG)\b/m) ? 1 : 0;
 my $status = system(
 	$generator, '-size', '64x64', 'gradient:',
 	'-define', 'png:compression-level=0', $png,
@@ -181,22 +186,25 @@ my $before_size = length $before;
 	# An icon-set SVG feeds the same cache as a 128-square raster even though the
 	# vector source is ~1 KB and the WebP is larger: the browser must decode a
 	# bitmap, not build a full SVG document per icon. The source is never rewritten.
-	make_path("$proj/public/icons/sets/gnome_dark");
-	my $svg_src = read_file("$root/public/icons/sets/gnome_dark/play.svg");
-	write_file("$proj/public/icons/sets/gnome_dark/play.svg", $svg_src);
-	my $svg_sidecar = "$cache/public/icons/sets/gnome_dark/play.svg.webp";
-	($rc, $out, $err) = run_script(
-		'--root', $proj, '--paths', 'public/icons', '--min-bytes', '0',
-		'--webp-cache', $cache, '--webp-cache-only',
-	);
-	is($rc, 0, 'the SVG cache run exits 0') or diag($err);
-	is(read_file("$proj/public/icons/sets/gnome_dark/play.svg"), $svg_src,
-		'the SVG source is untouched');
-	ok(-s $svg_sidecar, 'the SVG gets a WebP sidecar');
-	my $svg_webp = read_file($svg_sidecar, binmode => ':raw');
-	is(substr($svg_webp, 0, 4), 'RIFF', 'the SVG sidecar is a RIFF file');
-	is(substr($svg_webp, 8, 4), 'WEBP', 'and names WebP');
-	like($out, qr/^webp cache: 1\b/m, 'the summary counts the SVG raster');
+	SKIP: {
+		skip 'ImageMagick has no SVG decoder on this machine', 6 unless $have_svg;
+		make_path("$proj/public/icons/sets/gnome_dark");
+		my $svg_src = read_file("$root/public/icons/sets/gnome_dark/play.svg");
+		write_file("$proj/public/icons/sets/gnome_dark/play.svg", $svg_src);
+		my $svg_sidecar = "$cache/public/icons/sets/gnome_dark/play.svg.webp";
+		($rc, $out, $err) = run_script(
+			'--root', $proj, '--paths', 'public/icons', '--min-bytes', '0',
+			'--webp-cache', $cache, '--webp-cache-only',
+		);
+		is($rc, 0, 'the SVG cache run exits 0') or diag($err);
+		is(read_file("$proj/public/icons/sets/gnome_dark/play.svg"), $svg_src,
+			'the SVG source is untouched');
+		ok(-s $svg_sidecar, 'the SVG gets a WebP sidecar');
+		my $svg_webp = read_file($svg_sidecar, binmode => ':raw');
+		is(substr($svg_webp, 0, 4), 'RIFF', 'the SVG sidecar is a RIFF file');
+		is(substr($svg_webp, 8, 4), 'WEBP', 'and names WebP');
+		like($out, qr/^webp cache: 1\b/m, 'the summary counts the SVG raster');
+	}
 }
 
 done_testing();

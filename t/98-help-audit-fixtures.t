@@ -100,11 +100,12 @@ require "$root/perl/help.pl";
 	my $dir = tempdir(CLEANUP => 1);
 	my $js = "$dir/app.js";
 	open my $jsfh, '>', $js or die "$js: $!";
-	print {$jsfh} qq{var hint = remote ? jawnosT('Full screen on the controlled machine') : jawnosT("Fullscreen");\n};
+	print {$jsfh} qq{var hint = remote ? jawnosT('Full screen on the controlled machine') : jawnosT("Fullscreen");\nvar steer = live ? codingT('Steer the running agent') : codingT("Send");\n};
 	close $jsfh;
 	my %labels = map { $_ => 1 } help::fixed_labels($js);
 	ok($labels{'Full screen on the controlled machine'}, 'a fixed jawnosT label in a JavaScript file is a control');
 	ok($labels{'Fullscreen'}, 'a double-quoted jawnosT label is a control');
+	ok($labels{'Steer the running agent'}, 'and so is a fixed codingT label');
 
 	my $ep = "$dir/app.html.ep";
 	open my $epfh, '>', $ep or die "$ep: $!";
