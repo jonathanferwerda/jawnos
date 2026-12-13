@@ -1,0 +1,123 @@
+package gb;
+use strict;
+use warnings;
+no warnings 'once';
+
+# GENERATED FILE - do not edit by hand. Written by
+# scripts/jawncode_emit_registry.pl by compiling perl/gb/coding_tools.jawncode.
+# Data only: name, desc, surfaces and the fallback-supplied JSON example.
+# Loaded by perl/gb/03 at boot. Regenerate and verify with:
+#   perl scripts/jawncode_emit_registry.pl --coding-module-out perl/gb/coding_tools_generated.pl
+#   perl scripts/jawncode_emit_registry.pl --coding-check --coding-module-check
+our @coding_tools_generated = (
+	{
+		name => 'list',
+		desc => 'list the files in a folder inside the jawnos repo (a path relative to the repo root; "." is the root). Batchable with other independent reads',
+		example => '{"action":"list","path":"lib"}',
+		surfaces => [qw(coding watch)],
+	},
+	{
+		name => 'read',
+		desc => 'read a file inside the repo, one range of it with "offset" (first line, 1-based) and "limit" (line count, capped at 200), or one named symbol with "symbol" (the exact lines of that sub/function as the file stands now; "path" may be omitted when the name is unambiguous, and an ambiguous name answers with the candidate ranges instead). Batchable: several independent reads can ride in one actions reply',
+		example => '{"action":"read","path":"lib/JawnOS/Domain/Coding.pm","symbol":"coding_read_range"}',
+		surfaces => [qw(coding watch)],
+	},
+	{
+		name => 'grep',
+		desc => 'search the repo for a literal or a pattern; "path" defaults to the root, "glob" narrows it (for example *.pm), and "fixed":true treats the pattern as plain text. Uses rg when installed, else grep. Capped. Batchable with other independent reads',
+		example => '{"action":"grep","pattern":"coding_execute","path":"lib","glob":"*.pm","fixed":true}',
+		surfaces => [qw(coding)],
+	},
+	{
+		name => 'git',
+		desc => 'read-only git history: "sub" is diff, show, blame or log; "ref" defaults to HEAD and "path" scopes it. log takes "lines" (default 30, max 200). No write subcommands',
+		example => '{"action":"git","sub":"diff","ref":"HEAD","path":"lib/JawnOS/Manager/Part29.pm"}',
+		surfaces => [qw(coding)],
+	},
+	{
+		name => 'tests_for',
+		desc => 'ask which tests observe one or more repo paths (scripts/tests_for.pl, read-only): the answer is the tests to run',
+		example => '{"action":"tests_for","paths":["lib/JawnOS/Manager/Part29.pm"]}',
+		surfaces => [qw(coding)],
+	},
+	{
+		name => 'test',
+		desc => 'run named test files under t/ with the scoped runner (scripts/run_tests.pl --jobs 2, 300s bound); use tests_for first to pick them',
+		example => '{"action":"test","files":["t/1197-coding-tools.t"]}',
+		surfaces => [qw(coding)],
+	},
+	{
+		name => 'locate',
+		desc => 'find where a helper, route, help topic or file lives with scripts/where.pl; "body":true includes the declaration body. Ask this before grepping. Batchable with other independent reads',
+		example => '{"action":"locate","name":"coding_execute","body":true}',
+		surfaces => [qw(coding)],
+	},
+	{
+		name => 'help',
+		desc => 'an app\'s facts from scripts/agent_help.pl: its sources, routes, tables and the tests that claim them',
+		example => '{"action":"help","app":"coding"}',
+		surfaces => [qw(coding)],
+	},
+	{
+		name => 'semantic',
+		desc => 'a first move for a change described in plain words ("add a Reset row to his right-click menu"): give it that sentence and it ranks source symbols by meaning, then returns the best match\'s code, the tests that observe it, and a help lead (plus path:start-end for every match). Use locate for a name you already have and grep for a literal',
+		example => '{"action":"semantic","query":"where the companion chooses his usual desktop spot"}',
+		surfaces => [qw(coding)],
+	},
+	{
+		name => 'write',
+		desc => 'write a whole file inside the repo, replacing it; give the complete new contents, not a diff',
+		example => '{"action":"write","path":"help.pl","content":"...the whole file..."}',
+		surfaces => [qw(coding watch)],
+	},
+	{
+		name => 'patch',
+		desc => 'replace one exact block of text in a file inside the repo; "old" must appear once (include more context if it is ambiguous, or set "all":true for every match). Several hunks ride in one patch as "patches":[{"old":"...","new":"..."}] (each may name its own "path"): they are matched against the evolving text, verified once per file and restored whole on any failure. The answer names each line changed, shows the changed lines as they now stand with their neighbours, and lists the tests that observe the file; the file is checked after the edit',
+		example => '{"action":"patch","path":"help.pl","patches":[{"old":"the exact text","new":"its replacement"},{"old":"a second block","new":"its replacement"}]}',
+		surfaces => [qw(coding)],
+	},
+	{
+		name => 'run',
+		desc => 'run one checked command in the repo: perl -c <file>, perl scripts/<file>, prove, or a read-only git command (status, diff, log). Anything else is refused',
+		example => '{"action":"run","command":"perl -c perl/Manager.pl"}',
+		surfaces => [qw(coding watch)],
+	},
+	{
+		name => 'agent',
+		desc => 'hand self-contained investigations or scoped edits to subagents: "task" runs one, or "tasks" (a list of objects with "task", and optional "scope" and "paths") runs several at the same time. "scope":"read" (the default) lets a subagent list, read and run checks anywhere; "scope":"write" also needs "paths", a list of repo paths it may write within, and two write-scope tasks in one batch may not overlap. A subagent cannot ship: it never bumps, commits, pushes or restarts, and it cannot ask for another agent',
+		example => '{"action":"agent","tasks":[{"task":"where is the sync cursor written?","scope":"read"},{"task":"read the retry policy","scope":"read"}]}',
+		surfaces => [qw(coding)],
+	},
+	{
+		name => 'bump',
+		desc => 'bump the patch version in ./VERSION (the normal step before a commit)',
+		example => '{"action":"bump"}',
+		surfaces => [qw(coding)],
+	},
+	{
+		name => 'commit',
+		desc => 'stage every change and commit it as "v<version> - <message>"',
+		example => '{"action":"commit","message":"fix the help header"}',
+		surfaces => [qw(coding)],
+	},
+	{
+		name => 'learn',
+		desc => 'teach the Guide a new runtime command: a name, a description, and a primitive (say, open_app, set_setting, run_command, toggle, stage, find, play_music) with its params; saved to the shared setting so every machine learns it',
+		example => '{"action":"learn","name":"house_lights_off","desc":"turn the house lights off","primitive":"set_setting","params":{"app":"house","setting":"toggle","value":"off"}}',
+		surfaces => [qw(coding)],
+	},
+	{
+		name => 'say',
+		desc => 'answer or report in words, then stop',
+		example => '{"action":"say","text":"..."}',
+		surfaces => [qw(coding watch)],
+	},
+	{
+		name => 'done',
+		desc => 'you have finished; say briefly what changed (and the new version)',
+		example => '{"action":"done","text":"..."}',
+		surfaces => [qw(coding watch)],
+	},
+);
+
+1;

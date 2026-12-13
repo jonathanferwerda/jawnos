@@ -182,13 +182,15 @@ Tools:
   that table instead of keeping their own lists. `push` and `restart` are gone
   from the list: a conversation's worktree lands through the queue, so the rows
   only spent a turn being refused.
-- `[ ]` Move the declaration itself into jawncode: a `coding_tools.jawncode`
-  with a `:coding` surface, an `example` property, and the emitter writing
-  `coding_tools_generated.pl`, so a verb is authored once beside the Guide's.
-  The table and the surface filter above are the interim; the prompt split is
-  already pinned by `t/1232`.
-- Touch: `perl/gb/03_engines_and_tools.pl`, `perl/help.pl`,
-  `lib/JawnOS/Manager/Part29.pm` (coding_execute), `t/1197`, `t/1232`.
+- `[x]` The declaration itself is jawncode: `perl/gb/coding_tools.jawncode`
+  carries the `:coding`/`:watch` surfaces and each verb's description, the
+  emitter writes `perl/gb/coding_tools_generated.pl`, and the fallback keeps
+  the JSON example (the language's example form is a grounded utterance).
+  `--coding-out`/`--coding-check` and `--coding-module-check` pin the chain;
+  `t/1259` proves the source bootstraps byte-for-byte and the runtime matches it.
+- Touch: `perl/gb/03_engines_and_tools.pl`, `perl/gb/coding_tools.jawncode`,
+  `perl/help.pl`, `lib/JawnOS/Manager/Part29.pm` (coding_execute), `t/1197`,
+  `t/1232`, `t/1259`.
 
 Follow-ups: refresh a landed conversation's worktree branch; make `agent_step`
 an append-only stream if the snapshot is not enough; an optional ACP adapter.

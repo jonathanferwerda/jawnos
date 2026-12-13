@@ -414,7 +414,14 @@ our @app_actions_fallback = (
 # scripts/land_enqueue.pl, so a row advertising them only spent a turn being
 # refused. The executor keeps those branches as backstops for a caller outside
 # a conversation (lib/JawnOS/Manager/Part29.pm).
-our @coding_tools = (
+# These rows are the hand-written fallback and the emitter's source, exactly as
+# @guide_tools_fallback is for the Guide: @coding_tools is built from
+# perl/gb/coding_tools_generated.pl, the static data compiled from
+# perl/gb/coding_tools.jawncode. The JSON `example` and the `surfaces` a verb is
+# offered on stay here, because the language's example form is a grounded
+# utterance rather than a JSON object. t/1259 compares the loaded array to these
+# rows in name, order, description, surfaces and example.
+our @coding_tools_fallback = (
 	{ name => 'list', surfaces => [qw(coding watch)], example => '{"action":"list","path":"lib"}',
 		desc => 'list the files in a folder inside the jawnos repo (a path relative to the repo root; "." is the root). Batchable with other independent reads' },
 	{ name => 'read', surfaces => [qw(coding watch)], example => '{"action":"read","path":"lib/JawnOS/Domain/Coding.pm","symbol":"coding_read_range"}',
@@ -452,3 +459,24 @@ our @coding_tools = (
 	{ name => 'done', surfaces => [qw(coding watch)], example => '{"action":"done","text":"..."}',
 		desc => 'you have finished; say briefly what changed (and the new version)' },
 );
+
+# Build @coding_tools from the generated data when it is present, keeping these
+# rows as the fallback so a checkout that has not run the emitter still boots.
+# Data only: name, desc, surfaces and example.
+our @coding_tools_generated;
+our @coding_tools;
+our $coding_tools_source = 'fallback';
+
+{
+	my $generated_file = './perl/gb/coding_tools_generated.pl';
+	if (-f $generated_file) {
+		require $generated_file;
+	}
+	if (@coding_tools_generated) {
+		@coding_tools = @coding_tools_generated;
+		$coding_tools_source = 'generated';
+	}
+	else {
+		@coding_tools = @coding_tools_fallback;
+	}
+}

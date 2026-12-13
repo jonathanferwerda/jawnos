@@ -66,10 +66,12 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   Self-healing): reads `~/pty.log`, `manager.log` and browser fatals, stages a proposed fix, and only
   writes on Apply (or auto-Apply). One watch per house; the first machine with a model takes each error.
 
-**The vocabulary, and the outside agent.** The Coding agent's verbs are one
-table, `@gb::coding_tools` (`perl/gb/03_engines_and_tools.pl`), filtered by
-surface: a row with no `surfaces` belongs to a conversation, and the error watch
-lists only the rows that name `watch`. An agent working under `AGENTS.md` has a
+**The vocabulary, and the outside agent.** The Coding agent's verbs are declared
+once in `perl/gb/coding_tools.jawncode`, compiled to
+`perl/gb/coding_tools_generated.pl` and loaded into `@gb::coding_tools`
+(`perl/gb/03_engines_and_tools.pl`); both prompts filter it by surface: a row
+with no `surfaces` belongs to a conversation, and the error watch lists only the
+rows that name `watch`. An agent working under `AGENTS.md` has a
 different harness, so its equivalent is a command rather than a verb; this table
 is how the two stay parallel, and a verb added to one side gets its row here in
 the same change.

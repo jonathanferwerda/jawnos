@@ -173,14 +173,16 @@ translatable in the same change:
   landing's fail-safe) - except the queue's working gate, which asks with `--gate` (registry pins,
   sibling fallback, audits deferred to promotion, unmapped pinned to `t/00-load.t`): promotion to
   `main` and `agent_land.pl` run the release tier (audits and claimed nightly tests included) regardless.
-- **A Guide capability is declared in jawncode.** A new or changed app action or guide tool edits
-  `perl/gb/app_actions.jawncode` or `perl/gb/guide_tools.jawncode`; a cross-cutting policy capability
-  edits `%CAPABILITY_POLICY` in `perl/help.pl`, and the emitter writes its
-  `perl/gb/capability_policy.jawncode`. Keep the matching hand-written fallback row
-  (`@gb::app_actions_fallback`, `@gb::guide_tools_fallback`) in step. Regenerate in the same change:
+- **A capability is declared in jawncode.** A new or changed app action, guide tool or Coding-agent
+  verb edits `perl/gb/app_actions.jawncode`, `perl/gb/guide_tools.jawncode` or
+  `perl/gb/coding_tools.jawncode`; a cross-cutting policy capability edits `%CAPABILITY_POLICY` in
+  `perl/help.pl`, and the emitter writes its `perl/gb/capability_policy.jawncode`. Keep the matching
+  hand-written fallback row (`@gb::app_actions_fallback`, `@gb::guide_tools_fallback`,
+  `@gb::coding_tools_fallback`) in step. Regenerate in the same change:
   `perl scripts/jawncode_emit_registry.pl --out t/fixtures/jawncode-app-actions.json --module-out
-  --tools-module-out --policy-out --policy-module-out`, prove it with `--guard`, and update the counts
-  `t/628`, `t/631` and `t/639` pin. `docs/jawncode.md` has the full form.
+  --tools-module-out --coding-module-out --policy-out --policy-module-out`, prove it with `--guard`,
+  and update the counts `t/628`, `t/631`, `t/639` and `t/1259` pin. `docs/jawncode.md` has the full
+  form.
 - **A file no test claims is debt.** `t/99-untested.t` lists every tracked source file no `tests-for:`
   claims; a new one fails the push. Its `%owed` list may shrink — remove an entry when its test lands.
 - **A new Manager helper goes in the map in the same change** — its name in

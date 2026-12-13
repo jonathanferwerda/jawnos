@@ -2,9 +2,10 @@
 
 **Status:** the compiler, the IR, the **golden compile**, **programs**, the
 **runtime flip** and the **condition/schedule VM** have landed. All 178
-`@gb::app_actions` rows, all 66 `@gb::guide_tools` entries and the five
-hand-written policy rows are emitted as jawncode, compiled, and compared with
-the live contract (`t/628-jawncode-golden.t`). The Guide and the voice now emit a
+`@gb::app_actions` rows, all 66 `@gb::guide_tools` entries, the 18
+`@gb::coding_tools` verbs and the five hand-written policy rows are emitted as
+jawncode, compiled, and compared with the live contract
+(`t/628-jawncode-golden.t`). The Guide and the voice now emit a
 `program`, and the executor runs its steps in order (`t/629`). A capability or
 program may also carry a declarative `when`/`every`; the closed term VM that
 reads them is landed and driven by an opt-in scheduler (`t/634`, `t/636`, `t/637`). The runtime
@@ -76,7 +77,8 @@ Clauses:
   effect from the expanded body and keeps the greater of the two, so a label can
   never lower a real effect.
 - `group` — `:records`, `:apps`, `:media`, `:comms`, `:house`, `:system`,
-  `:generate`, `:remote`. The same grouping `voice_action_group` uses.
+  `:generate`, `:remote`, `:coding`. The same grouping `voice_action_group`
+  uses; `:coding` groups the Coding agent's own prompt verbs.
 - `confirm` — the sentence a write is proposed with.
 - `desc`, `route`, `method`, `function`, `returns`, `answers`, `cost`, `scope`,
   `permission` — the contract fields the Guide's prompt carries. `answers` is a
@@ -95,8 +97,11 @@ Clauses:
   only the marker (`(speech builtin)`); the code itself never crosses into data.
   In `perl/gb/app_actions.jawncode` the marker is generated for every row whose
   coderef stays in `perl/gb/03` and `09..13`.
-- `surfaces` — `:voice`, `:guide`, `:associate`, `:peer`, `:script`. Default
-  `:guide :associate :script`.
+- `surfaces` — `:voice`, `:guide`, `:associate`, `:peer`, `:script`, `:coding`,
+  `:watch`. Default `:guide :associate :script`. `:coding` is the Coding
+  agent's conversation prompt and `:watch` the error watch's narrower share of
+  it; neither has a capability executor, because the Coding agent reads the
+  verb's name.
 - `slots` — typed parameters:
   `(name type ["description"] [required ["required text"]] [(values a b c)]
   [(range min max)] [(default value)])`.
@@ -692,6 +697,12 @@ is the input too:
   that is an array, hash, number or empty string (a slot form carries prose
   only). `--tools-check` compiles the source and compares its module to the
   checked-in one; `--tools-module-check` does the same explicitly.
+- coding tools: `perl/gb/coding_tools.jawncode` compiles to
+  `perl/gb/coding_tools_generated.pl` (name, desc, surfaces and the fallback's
+  JSON example). The body is a `tool` marker, not an executor term: the Coding
+  agent's prompt lists the verbs and its own executor runs them. `--coding-out`
+  bootstraps the source from `@gb::coding_tools_fallback`; `--coding-check` and
+  `--coding-module-check` pin the source and the module (`t/1259`).
 - policy: `--policy-out`/`--policy-check` pin
   `perl/gb/capability_policy.jawncode` (the five rows in
   `@CAPABILITY_POLICY_ORDER`); `--policy-module-out`/`--policy-module-check` pin

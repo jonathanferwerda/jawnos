@@ -58,7 +58,7 @@ my %CAP_PRIM_SURFACE = (
 	open_app    => { map { $_ => 1 } qw(voice guide associate peer script) },
 	play_music  => { map { $_ => 1 } qw(voice guide associate peer script) },
 	app         => { map { $_ => 1 } qw(voice guide associate script) },
-	tool        => { map { $_ => 1 } qw(voice guide associate script) },
+	tool        => { map { $_ => 1 } qw(voice guide associate script coding watch) },
 	set_setting => { map { $_ => 1 } qw(guide associate script) },
 	toggle      => { map { $_ => 1 } qw(guide associate script) },
 	stage       => { map { $_ => 1 } qw(guide associate script) },
@@ -66,8 +66,11 @@ my %CAP_PRIM_SURFACE = (
 	compute     => { map { $_ => 1 } qw(guide associate script) },
 );
 
-my %CAP_GROUPS = map { $_ => 1 } qw(records apps media comms house system generate remote);
-my %CAP_SURFACES = map { $_ => 1 } qw(voice guide associate peer script);
+my %CAP_GROUPS = map { $_ => 1 } qw(records apps media comms house system generate remote coding);
+# `coding` is the Coding agent's prompt vocabulary; `watch` is the error watch's
+# narrower share of it. Both are declared here so the one language can carry the
+# verbs, but no capability executor runs them: the Coding agent reads the name.
+my %CAP_SURFACES = map { $_ => 1 } qw(voice guide associate peer script coding watch);
 
 # The machine kinds a capability may declare it applies to, matching the house's
 # device types (@all_device_types in perl/gb/06_movements_and_inputs.pl). An
@@ -1884,6 +1887,29 @@ sub capability_lang_emit_guide_tool {
 		$src .= ' (' . $sym . ' $' . $sym . ')';
 	}
 	$src .= "))\n)\n";
+	return $src;
+}
+
+# One coding tool (the Coding agent's prompt vocabulary) as a define-capability
+# form. The body is the generic `tool` marker; the Coding agent's own executor
+# reads the name, so the form carries the description, the surfaces the verb is
+# offered on, and nothing the capability executor would run. The JSON example
+# stays in the fallback row, as it does for a guide tool.
+sub capability_lang_emit_coding_tool {
+	my ($row) = @_;
+	return '' unless ref $row eq 'HASH';
+	my $name = &_cap_lang_sym($row->{name} // '');
+	return '' unless length $name;
+	my $desc = $row->{desc} // $name;
+	my $words = $row->{words} // $desc;
+	my @surfaces = @{ ref $row->{surfaces} eq 'ARRAY' && @{ $row->{surfaces} }
+		? $row->{surfaces} : ['coding'] };
+	my $src = "(define-capability ($name)\n";
+	$src .= '  (words "' . &_cap_lang_quote($words) . "\")\n";
+	$src .= '  (desc "' . &_cap_lang_quote($desc) . "\")\n";
+	$src .= "  (group :coding)\n";
+	$src .= '  (surfaces' . join('', map { ' :' . &_cap_lang_sym($_) } @surfaces) . ")\n";
+	$src .= '  (does (tool "' . &_cap_lang_quote($name) . "\"))\n)\n";
 	return $src;
 }
 

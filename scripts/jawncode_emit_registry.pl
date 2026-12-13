@@ -37,6 +37,8 @@ my $MODULE = "$ROOT/perl/gb/app_actions_generated.pl";
 my $SOURCE = "$ROOT/perl/gb/app_actions.jawncode";
 my $TOOLS_SOURCE = "$ROOT/perl/gb/guide_tools.jawncode";
 my $TOOLS_MODULE = "$ROOT/perl/gb/guide_tools_generated.pl";
+my $CODING_SOURCE = "$ROOT/perl/gb/coding_tools.jawncode";
+my $CODING_MODULE = "$ROOT/perl/gb/coding_tools_generated.pl";
 my $POLICY_SOURCE = "$ROOT/perl/gb/capability_policy.jawncode";
 my $POLICY_MODULE = "$ROOT/perl/gb/capability_policy_generated.pl";
 
@@ -47,6 +49,8 @@ GetOptions(
 	'source-out:s', 'source-check', 'source=s',
 	'tools-out:s', 'tools-check', 'tools=s',
 	'tools-module-out:s', 'tools-module-check', 'tools-module=s',
+	'coding-out:s', 'coding-check', 'coding=s',
+	'coding-module-out:s', 'coding-module-check', 'coding-module=s',
 	'policy-out:s', 'policy-check', 'policy=s',
 	'policy-module-out:s', 'policy-module-check', 'policy-module=s',
 	'guard',
@@ -64,6 +68,10 @@ usage(2) if $opt{'tools-check'} && defined $opt{'tools-out'};
 usage(2) if defined $opt{'tools-out'} && defined $opt{tools};
 usage(2) if $opt{'tools-module'} && !$opt{'tools-module-check'};
 usage(2) if defined $opt{'tools-module-out'} && $opt{'tools-module-check'};
+usage(2) if $opt{'coding-check'} && defined $opt{'coding-out'};
+usage(2) if defined $opt{'coding-out'} && defined $opt{coding};
+usage(2) if $opt{'coding-module'} && !$opt{'coding-module-check'};
+usage(2) if defined $opt{'coding-module-out'} && $opt{'coding-module-check'};
 usage(2) if $opt{'policy-check'} && defined $opt{'policy-out'};
 usage(2) if $opt{policy} && !$opt{'policy-check'};
 usage(2) if $opt{'policy-module'} && !$opt{'policy-module-check'};
@@ -74,13 +82,16 @@ usage(2) if defined $opt{'policy-module-out'} && $opt{'policy-module-check'};
 # after regenerating a declaration, and what CI runs before a push.
 if ($opt{guard}) {
 	usage(2) if grep { defined $opt{$_} }
-		qw(out fixture module-out module source-out tools-out tools-module-out tools-module policy-out policy-module-out policy-module);
+		qw(out fixture module-out module source-out tools-out tools-module-out tools-module
+		   coding-out coding-module-out coding-module policy-out policy-module-out policy-module);
 	usage(2) if defined $opt{policy};
 	$opt{check} = 1;
 	$opt{'source-check'} = 1;
 	$opt{'module-check'} = 1;
 	$opt{'tools-check'} = 1;
 	$opt{'tools-module-check'} = 1;
+	$opt{'coding-check'} = 1;
+	$opt{'coding-module-check'} = 1;
 	$opt{'policy-check'} = 1;
 	$opt{'policy-module-check'} = 1;
 }
@@ -277,6 +288,62 @@ if (!@{ $tools_compiled->{capabilities} || [] }) {
 my @tool_module_rows = @{ _compiled_guide_tool_rows($tools_compiled, \%tool_fallback) };
 my $tools_module_document = _guide_tools_module_document(\@tool_module_rows);
 
+# ---- coding tools ----------------------------------------------------------
+# The same shape as the guide tools, on its own surfaces. The source is the
+# input; the fallback rows bootstrap --coding-out and carry the JSON `example`,
+# which the language's grounded-utterance example cannot express.
+my @coding_rows = grep { ref $_ eq 'HASH' } @gb::coding_tools_fallback;
+my %coding_fallback = map { ($_->{name} // '') => $_ }
+	grep { length($_->{name} // '') } @coding_rows;
+my $coding_source_all = '';
+my %seen_coding;
+foreach my $tool (@coding_rows) {
+	my $name = $tool->{name} // '';
+	if (!length $name) {
+		print STDERR "jawncode_emit_registry: coding tool without a name\n";
+		exit 1;
+	}
+	if ($seen_coding{$name}++) {
+		print STDERR "jawncode_emit_registry: duplicate coding tool $name\n";
+		exit 1;
+	}
+	my $source = subs::capability_lang_emit_coding_tool($tool);
+	if (!length $source) {
+		print STDERR "jawncode_emit_registry: coding tool $name emitted nothing\n";
+		exit 1;
+	}
+	$coding_source_all .= $source;
+}
+
+my $coding_source_path = (defined $opt{coding} && length $opt{coding}) ? $opt{coding} : $CODING_SOURCE;
+my $checked_coding_source = -f $coding_source_path ? _slurp($coding_source_path) : undef;
+my $coding_compile_source;
+if (defined $opt{'coding-out'} && !$opt{'coding-check'}) {
+	$coding_compile_source = $coding_source_all;
+}
+elsif (defined $checked_coding_source) {
+	$coding_compile_source = $checked_coding_source;
+}
+elsif (length $coding_source_all) {
+	$coding_compile_source = $coding_source_all;
+}
+else {
+	print STDERR "jawncode_emit_registry: the coding-tool source is missing\n";
+	exit 1;
+}
+my $coding_compiled = subs::capability_lang_compile($coding_compile_source);
+if (!$coding_compiled->{ok}) {
+	print STDERR "jawncode_emit_registry: the coding-tool source does not compile:\n";
+	print STDERR "  - $_\n" for @{ $coding_compiled->{errors} || [] };
+	exit 1;
+}
+if (!@{ $coding_compiled->{capabilities} || [] }) {
+	print STDERR "jawncode_emit_registry: the coding-tool source is empty\n";
+	exit 1;
+}
+my @coding_module_rows = @{ _compiled_coding_tool_rows($coding_compiled, \%coding_fallback) };
+my $coding_module_document = _coding_tools_module_document(\@coding_module_rows);
+
 # ---- capability policy -----------------------------------------------------
 # The five cross-cutting rows, in @CAPABILITY_POLICY_ORDER, emitted as atomic
 # route/function capabilities. The runtime rows come from the data module built
@@ -401,6 +468,27 @@ if (defined $opt{'tools-module-out'} && !$opt{'tools-module-check'}) {
 	_write_file($path, $tools_module_document, 'guide-tool module');
 }
 
+# ---- coding-tool source and data module ------------------------------------
+my $coding_source_document = _coding_tools_source_document($coding_source_all);
+
+if ($opt{'coding-check'}) {
+	my $path = (defined $opt{coding} && length $opt{coding}) ? $opt{coding} : $CODING_SOURCE;
+	push @failures, 1 if _compare_file($path, $coding_source_document, 'coding-tool source');
+}
+if ($opt{'coding-module-check'}) {
+	my $path = (defined $opt{'coding-module'} && length $opt{'coding-module'})
+		? $opt{'coding-module'} : $CODING_MODULE;
+	push @failures, 1 if _compare_file($path, $coding_module_document, 'coding-tool module');
+}
+if (defined $opt{'coding-out'} && !$opt{'coding-check'}) {
+	my $path = length $opt{'coding-out'} ? $opt{'coding-out'} : $CODING_SOURCE;
+	_write_file($path, $coding_source_document, 'coding-tool source');
+}
+if (defined $opt{'coding-module-out'} && !$opt{'coding-module-check'}) {
+	my $path = length $opt{'coding-module-out'} ? $opt{'coding-module-out'} : $CODING_MODULE;
+	_write_file($path, $coding_module_document, 'coding-tool module');
+}
+
 # ---- policy source and data module -----------------------------------------
 my $policy_source_document = _policy_source_document($policy_source_all);
 my @policy_order_rows = map { $help::CAPABILITY_POLICY{$_} } @help::CAPABILITY_POLICY_ORDER;
@@ -436,6 +524,8 @@ elsif (!$opt{check} && !$opt{'module-check'} && !defined $opt{'module-out'}
 	&& !$opt{'source-check'} && !defined $opt{'source-out'}
 	&& !$opt{'tools-check'} && !defined $opt{'tools-out'}
 	&& !$opt{'tools-module-check'} && !defined $opt{'tools-module-out'}
+	&& !$opt{'coding-check'} && !defined $opt{'coding-out'}
+	&& !$opt{'coding-module-check'} && !defined $opt{'coding-module-out'}
 	&& !$opt{'policy-check'} && !defined $opt{'policy-out'}
 	&& !$opt{'policy-module-check'} && !defined $opt{'policy-module-out'}) {
 	binmode STDOUT, ':raw';
@@ -446,7 +536,7 @@ if ($opt{guard}) {
 	if (@failures) {
 		print STDERR "\njawncode source guard: the checked-in artifacts are stale.\n"
 			. "Regenerate them from the sources, then run the guard again:\n"
-			. "  perl scripts/jawncode_emit_registry.pl --out t/fixtures/jawncode-app-actions.json --module-out --tools-module-out --policy-out --policy-module-out\n"
+			. "  perl scripts/jawncode_emit_registry.pl --out t/fixtures/jawncode-app-actions.json --module-out --tools-module-out --coding-module-out --policy-out --policy-module-out\n"
 			. "  perl scripts/jawncode_emit_registry.pl --guard\n";
 	}
 	else {
@@ -641,6 +731,35 @@ sub _compiled_guide_tool_rows {
 	return \@rows;
 }
 
+# Derive the runtime coding-tool rows from the compiled source. The source
+# carries the name, the description and the surfaces; the fallback supplies the
+# JSON example and must still be declared. Order is the source's order, which is
+# the order the prompt lists the verbs in.
+sub _compiled_coding_tool_rows {
+	my ($compiled, $fallback_by_name) = @_;
+	my (@rows, %seen);
+	foreach my $cap (@{ $compiled->{capabilities} || [] }) {
+		next unless ref $cap eq 'HASH';
+		my $name = $cap->{name} // '';
+		next unless length $name;
+		my $fb = $fallback_by_name->{$name} || {};
+		my @surfaces = @{ ref $cap->{surfaces} eq 'ARRAY' ? $cap->{surfaces} : [] };
+		my %row = (
+			name     => $name,
+			desc     => $cap->{desc} // '',
+			surfaces => \@surfaces,
+		);
+		$row{'example'} = $fb->{'example'} if exists $fb->{'example'};
+		push @rows, \%row;
+		$seen{$name} = 1;
+	}
+	foreach my $name (sort keys %$fallback_by_name) {
+		die "jawncode_emit_registry: the coding-tool source has no capability for $name\n"
+			unless $seen{$name};
+	}
+	return \@rows;
+}
+
 # One data row: the fields the runtime reads, plus a `speaks` marker for the
 # coderef. Speech itself never crosses into data. A row that already carries
 # `speaks` (from the compiled source) keeps it; otherwise the marker is the
@@ -776,6 +895,40 @@ HEAD
 	return $out;
 }
 
+sub _coding_tool_module_row {
+	my ($tool) = @_;
+	my $out = "\t{\n";
+	foreach my $field (qw(name desc example)) {
+		$out .= "\t\t$field => " . _perl_quote($tool->{$field}) . ",\n";
+	}
+	$out .= "\t\tsurfaces => [qw(" . join(' ', @{ $tool->{'surfaces'} || [] }) . ")],\n";
+	$out .= "\t},\n";
+	return $out;
+}
+
+# The coding-tool data module, in the source's own order so @coding_tools keeps
+# the prompt's order.
+sub _coding_tools_module_document {
+	my ($rows) = @_;
+	my $out = <<'HEAD';
+package gb;
+use strict;
+use warnings;
+no warnings 'once';
+
+# GENERATED FILE - do not edit by hand. Written by
+# scripts/jawncode_emit_registry.pl by compiling perl/gb/coding_tools.jawncode.
+# Data only: name, desc, surfaces and the fallback-supplied JSON example.
+# Loaded by perl/gb/03 at boot. Regenerate and verify with:
+#   perl scripts/jawncode_emit_registry.pl --coding-module-out perl/gb/coding_tools_generated.pl
+#   perl scripts/jawncode_emit_registry.pl --coding-check --coding-module-check
+our @coding_tools_generated = (
+HEAD
+	$out .= _coding_tool_module_row($_) for @{$rows};
+	$out .= ");\n\n1;\n";
+	return $out;
+}
+
 # One policy row, all fields kept (the emitted source carries the contract facts,
 # not the parameter prose).
 sub _policy_module_row {
@@ -835,6 +988,23 @@ sub _tools_source_document {
 ; GENERATED FILE - do not edit by hand. Written by scripts/jawncode_emit_registry.pl
 ; from @gb::guide_tools_fallback; checked by --tools-check, loaded at boot from
 ; perl/gb/guide_tools_generated.pl.
+
+HEAD
+	return $header . $source;
+}
+
+sub _coding_tools_source_document {
+	my ($source) = @_;
+	my $header = <<'HEAD';
+; The Coding agent's tools as jawncode: one define-capability form per
+; @gb::coding_tools row, in declaration order, each on its own surface.
+; GENERATED FILE - do not edit by hand. Written by scripts/jawncode_emit_registry.pl
+; from @gb::coding_tools_fallback; checked by --coding-check, loaded at boot from
+; perl/gb/coding_tools_generated.pl.
+;
+; The body is a `tool` marker: the Coding agent's executor reads the name, and
+; the surfaces say which prompt offers it (`coding` for a conversation, `watch`
+; for the error watch). The JSON example lives in the fallback row.
 
 HEAD
 	return $header . $source;
@@ -911,6 +1081,8 @@ usage: jawncode_emit_registry.pl [--out PATH | --check [--fixture PATH]]
                                 [--source-out [PATH] | --source-check [--source PATH]]
                                 [--tools-out [PATH] | --tools-check [--tools PATH]]
                                 [--tools-module-out [PATH] | --tools-module-check [--tools-module PATH]]
+                                [--coding-out [PATH] | --coding-check [--coding PATH]]
+                                [--coding-module-out [PATH] | --coding-module-check [--coding-module PATH]]
                                 [--policy-out [PATH] | --policy-check [--policy PATH]]
                                 [--policy-module-out [PATH] | --policy-module-check [--policy-module PATH]]
                                 [--guard]
@@ -930,6 +1102,12 @@ usage: jawncode_emit_registry.pl [--out PATH | --check [--fixture PATH]]
   --tools-module-out    write the guide-tool data module (default perl/gb/guide_tools_generated.pl)
   --tools-module-check  compare the guide-tool module to the checked-in one
   --tools-module PATH   compare against PATH instead of perl/gb/guide_tools_generated.pl
+  --coding-out          bootstrap the coding-tool source from the fallback rows (default perl/gb/coding_tools.jawncode)
+  --coding-check        compile the source and compare it to the checked-in one
+  --coding PATH         compile PATH instead of the checked-in coding-tool source
+  --coding-module-out   write the coding-tool data module (default perl/gb/coding_tools_generated.pl)
+  --coding-module-check compare the coding-tool module to the checked-in one
+  --coding-module PATH  compare against PATH instead of perl/gb/coding_tools_generated.pl
   --policy-out          write the policy jawncode source (default perl/gb/capability_policy.jawncode)
   --policy-check        compare the policy source to the checked-in one
   --policy PATH         compare against PATH instead of perl/gb/capability_policy.jawncode
