@@ -771,6 +771,17 @@ sub act {
 }
 
 {
+	my ($out, $calls) = act('I want to take a walk at dinner time', '{"action":"say","text":"the model"}');
+	is($out->{'action'}{'action'}, 'create', 'a meal-time activity is the create action');
+	is($out->{'action'}{'app'}, 'walk', 'against the walk session app');
+	is($out->{'action'}{'when'}, 'at dinner time', 'with the meal moment the person named, "time" and all');
+	is($out->{'action'}{'text'}, 'Start a walk at dinner time?',
+		'and the question keeps the person\'s own words');
+	is($out->{'final'}, 1, 'the staged meal-time start is final');
+	is($calls, 0, 'the model is not called');
+}
+
+{
 	my ($ask, $calls) = act('I want to take a walk', '{"action":"say","text":"the model"}');
 	is($ask->{'action'}{'action'}, 'say', 'a bare activity asks instead of guessing a time');
 	is($ask->{'action'}{'text'}, 'Now, or in a minute?', 'and offers the two answers');

@@ -283,10 +283,15 @@ sub time_machine_read {
 		# With no meal recorded the app's own fallback hours stand: breakfast 8am,
 		# lunch noon, dinner 6pm in the house zone.
 		my $habit = $spec;
-		$habit = "next $1" if $spec =~ /^\s*after\s+(\S.*)$/i;
+		# "at dinner time" and "after dinner time" name the same meal as "at
+		# dinner" and "after dinner"; the trailing "time" is not part of the
+		# meal's name, so it is dropped before the habit is read.
+		$habit =~ s/\s+time\s*$//i
+			if $habit =~ /^\s*(?:at|after)\s+(?:breakfast|lunch|brunch|dinner|supper)\s+time\s*$/i;
+		$habit = "next $1" if $habit =~ /^\s*after\s+(\S.*)$/i;
 		# "at dinner" names the same meal moment as "after dinner": today's meal,
 		# or tomorrow's once today's has passed.
-		$habit = "next $1" if $spec =~ /^\s*at\s+(breakfast|lunch|brunch|dinner|supper)\s*$/i;
+		$habit = "next $1" if $habit =~ /^\s*at\s+(breakfast|lunch|brunch|dinner|supper)\s*$/i;
 		my $zone = eval { &subs::clock_zone_house() } || '';
 		my $restore = length $zone ? eval { &subs::clock_zone_adopt($zone) } : undef;
 		$ms = &subs::usual_ritual_time($habit, $timestamp);
