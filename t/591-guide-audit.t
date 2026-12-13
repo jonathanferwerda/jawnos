@@ -294,6 +294,46 @@ like($cache_text, qr/guide answer cache: 2 hit\(s\) of 4 turn\(s\) that checked 
 like($cache_text, qr/pen answer cache:\s+7 hit\(s\) of 10 solo turn\(s\) \(70%\)/,
 	'the Pen line carries its own counter and rate');
 
+# The Pen counter is per machine now: the local figures are the line, and the
+# map beside them names each machine when more than one has counted.
+my $per_device = guide_audit_report(\@rows, $now,
+	days => 7, limit => 10,
+	pen_answer_cache => {
+		hits => 4, misses => 1, known => 5, rate => 80,
+		device => 'machine-a',
+		devices => {
+			'machine-a' => { hits => 4, misses => 1, updated => 1_900_000_000_100 },
+			'machine-b' => { hits => 2, misses => 2, updated => 1_900_000_000_200 },
+		},
+	});
+my $pd = $per_device->{'pen_answer_cache'};
+is($pd->{'device'}, 'machine-a', 'the report names the machine whose figures it shows');
+is(scalar @{ $pd->{'devices'} || [] }, 2, 'and carries one block per machine');
+is($pd->{'devices'}[0]{'device'}, 'machine-a', 'sorted, the local machine first');
+is($pd->{'devices'}[1]{'known'}, 4, 'a peer\'s known count is its own hits plus misses');
+is($pd->{'devices'}[1]{'rate'}, 50, 'with its own rate');
+
+my $device_text = '';
+{
+	local *STDOUT;
+	open(STDOUT, '>', \$device_text) or die "capture stdout: $!";
+	guide_audit_print($per_device);
+}
+like($device_text, qr/pen answer cache:\s+4 hit\(s\) of 5 solo turn\(s\) \(80%\) on machine-a/,
+	'the print names the local machine');
+like($device_text, qr/by machine: machine-a 4\/5 \(80%\), machine-b 2\/4 \(50%\)/,
+	'and lists each machine when more than one has counted');
+
+# A voice turn that checked the cache is in the same known denominator as the
+# screen's turns: the fixture's voice row carries an explicit zero.
+my $voice_report = guide_audit_report(
+	[ { timestamp => $at->(1), surface => 'voice', path => 'model', question => 'what is the weather', cache_hit => '0' },
+	  { timestamp => $at->(2), surface => 'voice', path => 'model', question => 'what is the weather', cache_hit => '1' } ],
+	$now, days => 7, limit => 10);
+is($voice_report->{'volume'}{'cache_hit'}{'known'}, 2,
+	'a voice miss and a voice hit both count in the denominator');
+is($voice_report->{'volume'}{'cache_hit'}{'hits'}, 1, 'and the hit is the one hit');
+
 # --------------------------------------------------------------- JSON shape
 my $json = encode_json($report);
 my $decoded = decode_json($json);

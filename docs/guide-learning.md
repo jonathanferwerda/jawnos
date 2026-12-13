@@ -66,8 +66,16 @@ repeats and the rule candidates. It now tallies `verified` and `unverified`
 outcomes beside the other outcome states, so a write the executor read back is
 visible even without a thumbs-up. Its cache line counts a turn that checked the
 short answer cache and missed as well as a hit, so the rate has a real
-denominator, and the report carries Pen's own answer-cache counter beside it
-(Pen has no turn ledger, so that counter is not windowed).
+denominator. The voice turn checks the same 30-second cache under its own
+surface, person, device and conversation (`voice_answer_cache_check` in
+`Ai.pm`), records the hit or miss on its `guide_turn` row, and keeps a terminal
+read's answer for the next spoken repeat with the Guide's own key and TTL; a
+successful write drops the entries as the screen's verb route does. The report
+carries Pen's own answer-cache counter beside it (Pen has no turn ledger, so
+that counter is not windowed). That counter is a map by machine, keyed by the
+signatorial, so one machine's hits never inflate another's; the audit prints
+this machine's share and lists each machine when more than one has counted,
+and Configure -> System's Reset button clears only the local entry.
 
 ## Completion audit
 

@@ -913,6 +913,24 @@ sub action_19407 {
 	});
 }
 
+# POST /manager/configure/pen_cache/reset
+# Clear this machine's Pen answer-cache count and only that one: the settings row
+# is a map by machine, and the Guide's turn ledger is a different store that this
+# action never reads or writes. The card re-reads the figures on the reload.
+sub action_19408 {
+	my $c = shift;
+	my $stats = &subs::pen_answer_cache_reset();
+	return $c->render(json => {
+		ok     => ($stats->{'ok'} ? 1 : 0),
+		hits   => $stats->{'hits'} || 0,
+		misses => $stats->{'misses'} || 0,
+		known  => $stats->{'known'} || 0,
+		rate   => $stats->{'rate'} || 0,
+		device => $stats->{'device'} || '',
+		error  => ($stats->{'ok'} ? '' : 'the counter could not be written'),
+	});
+}
+
 # POST /manager/configure/semantic_index/run
 # Queue the rebuild for the slow loop and return at once. A first model build
 # can take many minutes; holding the request open let a browser timeout or a

@@ -1499,36 +1499,120 @@ sub _pen_answer_stamp {
 # no ids and no per-conversation detail, so it stays bounded and carries no
 # private data. It exists because Pen has no turn ledger: without it the audit
 # could say the cache exists but never whether it earns its keep.
+#
+# The count is per machine, not per device class. A laptop and a table are both
+# 'computer', and two servers share 'server', so one machine's hits used to
+# inflate another's rate - and Pen's settings row itself is keyed by the class.
+# The row now carries a map keyed by the machine's signatorial (the same identity
+# the settings layer uses to tell two machines apart); the local figures are the
+# entry for this machine. A row written before this rule is a flat counter and is
+# read as this machine's own, so an upgrade keeps its history, and the first
+# count rewrites it in the map shape. A count lost to two machines racing costs
+# one number, never correctness, and the row is rewritten whole so it cannot grow.
 my $PEN_ANSWER_STATS_SETTING = 'answer_cache_stats';
 
-sub pen_answer_cache_stats {
+sub _pen_answer_stats_clean {
+	my ($entry) = @_;
+	$entry = {} unless ref $entry eq 'HASH';
+	my $out = { hits => 0, misses => 0 };
+	foreach my $kind (qw(hits misses)) {
+		my $value = $entry->{$kind};
+		$out->{$kind} = (defined $value && !ref $value && "$value" =~ /^\d+$/) ? 0 + $value : 0;
+	}
+	my $updated = $entry->{'updated'};
+	$out->{'updated'} = 0 + $updated
+		if defined $updated && !ref $updated && "$updated" =~ /^\d+$/;
+	return $out;
+}
+
+# The whole map of machines, with a legacy flat row read as this machine's own.
+sub _pen_answer_stats_devices {
 	my $raw = eval { &subs::pen_setting_get($PEN_ANSWER_STATS_SETTING) };
 	my $stats = {};
 	if (defined $raw && !ref $raw && length $raw) {
 		my $decoded = eval { decode_json($raw) };
 		$stats = $decoded if ref $decoded eq 'HASH';
 	}
-	my $out = { hits => 0, misses => 0 };
-	foreach my $kind (qw(hits misses)) {
-		my $value = $stats->{$kind};
-		$out->{$kind} = (defined $value && !ref $value && "$value" =~ /^\d+$/) ? 0 + $value : 0;
+	my $devices = {};
+	if (ref $stats->{'devices'} eq 'HASH') {
+		foreach my $device ( sort keys %{ $stats->{'devices'} } ) {
+			next unless length $device;
+			my $entry = $stats->{'devices'}{$device};
+			next unless ref $entry eq 'HASH';
+			$devices->{$device} = &_pen_answer_stats_clean($entry);
+		}
 	}
-	my $updated = $stats->{'updated'};
-	$out->{'updated'} = 0 + $updated
-		if defined $updated && !ref $updated && "$updated" =~ /^\d+$/;
-	return $out;
+	elsif (exists $stats->{'hits'} || exists $stats->{'misses'}) {
+		my $device = &subs::setting_machine_device();
+		$devices->{$device} = &_pen_answer_stats_clean($stats) if defined $device && length $device;
+	}
+	return $devices;
 }
 
-# Count one lookup. A read-modify-write is enough here: a count lost to two
-# turns racing costs one number, never correctness, and the row is rewritten
-# whole so it cannot grow.
+# The rate a person reads: hits over every lookup that checked the cache.
+sub _pen_answer_stats_rate {
+	my ($hits, $misses) = @_;
+	my $known = ($hits || 0) + ($misses || 0);
+	return 0 unless $known;
+	# Same rounding the audit's _guide_audit_pct uses, so the card and the CLI
+	# never disagree by a point.
+	return int(($hits * 100) / $known + 0.5);
+}
+
+# This machine's figures, with the whole per-machine map carried beside them so
+# the audit can name each machine's share. $device names another machine when a
+# caller asks for one; the panel and the audit ask for the local machine.
+sub pen_answer_cache_stats {
+	my ($device) = @_;
+	$device = &subs::setting_machine_device()
+		unless defined $device && length $device;
+	my $devices = &_pen_answer_stats_devices();
+	my $mine = $devices->{$device} || { hits => 0, misses => 0 };
+	my %out = (
+		hits => $mine->{'hits'} || 0,
+		misses => $mine->{'misses'} || 0,
+		known => ($mine->{'hits'} || 0) + ($mine->{'misses'} || 0),
+		rate => &_pen_answer_stats_rate($mine->{'hits'}, $mine->{'misses'}),
+		device => $device,
+		devices => $devices,
+	);
+	$out{'updated'} = $mine->{'updated'} if defined $mine->{'updated'};
+	return \%out;
+}
+
+# Count one lookup on the machine that ran it. A read-modify-write is enough
+# here: a count lost to two turns racing costs one number, never correctness, and
+# the row is rewritten whole so it cannot grow.
 sub pen_answer_cache_count {
-	my ($kind) = @_;
+	my ($kind, $device) = @_;
+	$device = &subs::setting_machine_device()
+		unless defined $device && length $device;
 	my $which = (defined $kind && $kind eq 'miss') ? 'misses' : 'hits';
-	my $stats = &subs::pen_answer_cache_stats();
-	$stats->{$which} = ($stats->{$which} || 0) + 1;
-	$stats->{'updated'} = &subs::rightNow();
-	eval { &subs::pen_setting_set($PEN_ANSWER_STATS_SETTING, encode_json($stats)) };
+	my $devices = &_pen_answer_stats_devices();
+	my $mine = $devices->{$device} || { hits => 0, misses => 0 };
+	$mine->{$which} = ($mine->{$which} || 0) + 1;
+	$mine->{'updated'} = &subs::rightNow();
+	$devices->{$device} = $mine;
+	eval { &subs::pen_setting_set($PEN_ANSWER_STATS_SETTING, encode_json({ devices => $devices })) };
+	return &subs::pen_answer_cache_stats($device);
+}
+
+# Clear this machine's counter and only this machine's: the map keeps every other
+# machine's figures, and the Guide's turn ledger (a different store) is never
+# touched. Removing the entry, rather than zeroing it, keeps the map from
+# collecting a row for every machine that ever ran a solo turn.
+sub pen_answer_cache_reset {
+	my ($device) = @_;
+	$device = &subs::setting_machine_device()
+		unless defined $device && length $device;
+	my $devices = &_pen_answer_stats_devices();
+	delete $devices->{$device};
+	my $ok = eval {
+		&subs::pen_setting_set($PEN_ANSWER_STATS_SETTING, encode_json({ devices => $devices }));
+		1;
+	} ? 1 : 0;
+	my $stats = &subs::pen_answer_cache_stats($device);
+	$stats->{'ok'} = $ok;
 	return $stats;
 }
 

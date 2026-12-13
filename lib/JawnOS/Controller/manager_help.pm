@@ -438,6 +438,12 @@ sub _guide_answer_key {
 		$person // '', $conversation // '', $journal_stamp);
 }
 
+# The voice turn shares this cache and needs the same expiry; one accessor keeps
+# the TTL from being copied into a second module.
+sub _guide_answer_ttl_ms {
+	return $GUIDE_ANSWER_TTL_MS;
+}
+
 # The cache column is small, so the key rides as its own sha256 hex digest.
 sub _guide_answer_subcontext {
 	my ($key) = @_;
@@ -2220,25 +2226,6 @@ sub action_36839 {
 	$c->render(json => { ok => 1, count => scalar @clean });
 }
 
-# Reads whose observation *is* the answer: once one of these succeeds the client
-# stops its step loop and speaks the observation instead of asking the model for
-# another action. `find`, `lookup`, `open_app`, `play_music`, `show_place`,
-# `media`, `page` and `capabilities` may need a following step, and every write
-# does, so none of them is terminal. `capabilities` is a lookup: the model reads
-# its catalogue and then answers in its own words or runs the action it found;
-# marking it terminal spoke the raw tool list and cut off that second step.
-my %guide_terminal_read = map { $_ => 1 } qw(
-	money records recall travel weather history person place measure agenda task note brief where_when data
-);
-
-# The verbs that change the house. A successful one drops every cached read
-# answer, since the house the answer spoke about just moved. A read is never
-# here; `app` covers a write through an app action (a read through one is rare and
-# dropping the cache for it only costs a model turn).
-my %guide_write_action = map { $_ => 1 } qw(
-	app create update delete promote discard stop page remote remind schedule
-	generate undo request_tool program
-);
 
 # A model's `data` plan may carry the common mistakes a small model makes:
 # `duration` with a column (the metric names its own two columns), a single
@@ -2522,7 +2509,7 @@ sub action_36856 {
 			# loop; a failed read never does, and a staged/gesture read returned
 			# above.
 			$terminal = 1
-				if $ok && $outcome eq 'ran' && $guide_terminal_read{$action->{'action'} // ''};
+				if $ok && $outcome eq 'ran' && &subs::guide_terminal_read($action->{'action'} // '');
 		}
 	}
 	# A read that reports a failure in its own words was never an answer. Force
@@ -2598,7 +2585,7 @@ sub action_36856 {
 	}
 	# A successful write moved the house, so every cached read answer is stale.
 	# The 30s expiry would retire them anyway; this drops them at once.
-	if ($ok && $guide_write_action{ $action->{'action'} // '' }) {
+	if ($ok && &subs::guide_write_action($action->{'action'} // '')) {
 		&subs::cache_delete({ app => $GUIDE_ANSWER_APP, context => $GUIDE_ANSWER_CONTEXT });
 	}
 	unless ($ok) {

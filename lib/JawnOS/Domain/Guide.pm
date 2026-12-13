@@ -1926,6 +1926,41 @@ sub guide_rows_announce_now {
 	return $forked ? 1 : 0;
 }
 
+# The verbs whose observation *is* the answer: once one of these succeeds the
+# client stops its step loop and speaks the observation instead of asking the
+# model for another action. `find`, `lookup`, `open_app`, `play_music`,
+# `show_place`, `media`, `page` and `capabilities` may need a following step, and
+# every write does, so none of them is terminal. `capabilities` is a lookup: the
+# model reads its catalogue and then answers in its own words or runs the action
+# it found; marking it terminal spoke the raw tool list and cut off that second
+# step. The screen's verb route and the voice turn both need the same judgement -
+# the voice turn caches a terminal read answer the way the screen does - so the
+# list has one home here rather than a copy in each caller.
+my %GUIDE_TERMINAL_READ = map { $_ => 1 } qw(
+	money records recall travel weather history person place measure agenda task note brief where_when data
+);
+
+sub guide_terminal_read {
+	my ($verb) = @_;
+	return 0 unless defined $verb && !ref $verb && length $verb;
+	return $GUIDE_TERMINAL_READ{$verb} ? 1 : 0;
+}
+
+# The verbs that change the house. A successful one drops every cached read
+# answer, since the house the answer spoke about just moved. A read is never
+# here; `app` covers a write through an app action (a read through one is rare and
+# dropping the cache for it only costs a model turn).
+my %GUIDE_WRITE_ACTION = map { $_ => 1 } qw(
+	app create update delete promote discard stop page remote remind schedule
+	generate undo request_tool program
+);
+
+sub guide_write_action {
+	my ($verb) = @_;
+	return 0 unless defined $verb && !ref $verb && length $verb;
+	return $GUIDE_WRITE_ACTION{$verb} ? 1 : 0;
+}
+
 # Insert one completed turn and return its uuid. `action_args` is stored with
 # every value that could be a private payload removed: a page fill or a lookup
 # query keeps only its keys, and a value under a key that names a credential is

@@ -14,6 +14,21 @@ $(document).on('click', '.guide_audit_run', function() {
 	});
 });
 
+// The Pen answer-cache count is per machine. Reset clears this machine's share
+// only; the Guide's turn ledger is a different store and the other machines keep
+// their figures. The card reloads from the server so it shows the new count.
+$(document).on('click', '.pen_cache_reset', function() {
+	var b = $(this);
+	var text = b.text();
+	b.prop('disabled', true).text('... ' + text);
+	$.post('/manager/configure/pen_cache/reset', function() {
+		b.prop('disabled', false).text(text);
+		$('#system_setting_lister').trigger('click');
+	}).fail(function() {
+		b.prop('disabled', false).text(text);
+	});
+});
+
 $(document).on('change', '.guide_audit_cadence', function() {
 	var pick = $(this);
 	settingSetter({ app: '__president', setting: 'guide_audit_cadence', value: pick.val() });

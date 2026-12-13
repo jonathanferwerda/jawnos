@@ -2202,6 +2202,94 @@ sub _voice_turn_ledger_ok {
 	return $VOICE_TURN_LEDGER_OK ? 1 : 0;
 }
 
+# The voice turn's view of the Guide's short answer cache. A spoken read is the
+# same read the screen asked: it uses the same cache row, the same key shape (the
+# surface is 'voice', and the key still binds the person, the device and the
+# resolved conversation) and the same 30-second expiry. The caller checks only a
+# turn that would otherwise reach the model, after every deterministic intent, so
+# a held write, a funnel answer and a ledger plan never look here. A hit is the
+# whole turn; a miss leaves `_answer_cache_checked` on the meta so the ledger row
+# says the cache was consulted - the audit's known denominator then includes the
+# voice surface instead of the screen alone.
+sub voice_answer_cache_check {
+	my ($text, $meta, $window_app, $person) = @_;
+	$meta ||= {};
+	return undef unless defined $text && !ref $text && length $text;
+	my $conversation = defined $meta->{'conversation'} && !ref $meta->{'conversation'}
+		? "$meta->{'conversation'}" : '';
+	my $device = eval { &subs::device_setter() } || '';
+	my $key = eval {
+		&Manager::_guide_answer_key($text, 'voice', $window_app // '', $device,
+			(defined $person && !ref $person) ? "$person" : '', $conversation)
+	} || '';
+	return undef unless length $key;
+	my $subcontext = eval { &Manager::_guide_answer_subcontext($key) } || '';
+	return undef unless length $subcontext;
+	$meta->{'_answer_cache_checked'} = 1;
+	$meta->{'_answer_cache_subcontext'} = $subcontext;
+	$meta->{'_answer_cache_question'} = $text;
+	# A caller may hand back the same meta for another turn; a stale hit must
+	# never make a fresh miss read as one.
+	delete $meta->{'_answer_cache_hit'};
+	my $row = eval { &subs::cache_get({
+		app => '__president', context => 'guide_answer', subcontext => $subcontext,
+	}) };
+	my $now = eval { &subs::rightNow() };
+	return undef unless ref $row eq 'HASH'
+		&& defined $row->{'answer'} && !ref $row->{'answer'} && length $row->{'answer'}
+		&& defined $row->{'expires'} && !ref $row->{'expires'} && "$row->{'expires'}" =~ /^\d+$/
+		&& defined $now && (0 + $row->{'expires'}) > $now;
+	$meta->{'_answer_cache_hit'} = 1;
+	return "$row->{'answer'}";
+}
+
+# Keep a terminal read's answer for the next spoken repeat. Same rule as the
+# screen's verb route: only a successful terminal read lands here, and the entry
+# expires after the Guide's own short TTL.
+sub voice_answer_cache_store {
+	my ($meta, $answer) = @_;
+	$meta ||= {};
+	return 0 unless length($meta->{'_answer_cache_subcontext'} // '');
+	return 0 unless defined $answer && !ref $answer && length $answer;
+	my $ttl = eval { &Manager::_guide_answer_ttl_ms() } || 30_000;
+	my $now = eval { &subs::rightNow() } || 0;
+	return eval {
+		&subs::cache_set({
+			app => '__president', context => 'guide_answer',
+			subcontext => $meta->{'_answer_cache_subcontext'},
+		}, {
+			answer => "$answer",
+			question => ($meta->{'_answer_cache_question'} // ''),
+			expires => $now + $ttl,
+		});
+		1;
+	} ? 1 : 0;
+}
+
+# A failed read must not leave the answer a previous success stored behind.
+sub voice_answer_cache_forget {
+	my ($meta) = @_;
+	$meta ||= {};
+	return 0 unless length($meta->{'_answer_cache_subcontext'} // '');
+	return eval {
+		&subs::cache_delete({
+			app => '__president', context => 'guide_answer',
+			subcontext => $meta->{'_answer_cache_subcontext'},
+		});
+		1;
+	} ? 1 : 0;
+}
+
+# A successful write moved the house, so every cached read answer is stale. The
+# 30s expiry would retire them anyway; this drops them at once, exactly as the
+# screen's verb route does.
+sub voice_answer_cache_drop {
+	return eval {
+		&subs::cache_delete({ app => '__president', context => 'guide_answer' });
+		1;
+	} ? 1 : 0;
+}
+
 sub voice_brain {
 	# The spoken turn is wrapped so every handled answer lands in the Guide's
 	# turn ledger (guide_turn): the conversation then carries history, the
@@ -2215,6 +2303,31 @@ sub voice_brain {
 	$meta->{'voice_controls'} = eval { &subs::voice_controls_for($meta->{'edt'} || 'watch', $meta->{'chip_id'} || '') }
 		|| { level => 'full', types => {} };
 	my $result = &_voice_brain_turn($text, $meta);
+	# Keep the shared answer cache honest after the turn: a successful write
+	# drops every cached read answer (the house moved), a failed read drops the
+	# entry it was checking, and a terminal read keeps its answer for the next
+	# spoken repeat. This runs whether or not the ledger table exists, because the
+	# cache is a separate store.
+	if (ref $result eq 'HASH' && $result->{'handled'}) {
+		my $cache_answer = $result->{'said'} // $result->{'observation'} // '';
+		my $cache_action = $result->{'action'} // '';
+		my $wrote = 0;
+		$wrote = 1 if ref $result->{'app_action'} eq 'HASH' && $result->{'app_action'}{'ok'}
+			&& (($result->{'app_action'}{'kind'} // 'read') eq 'write');
+		$wrote = 1 if $result->{'saved'} || $result->{'resumed'};
+		$wrote = 1 if ($cache_action eq 'undo' || $cache_action eq 'stop') && !$result->{'error'};
+		if ($wrote) {
+			&subs::voice_answer_cache_drop();
+		}
+		elsif ($meta->{'_answer_cache_checked'}) {
+			if ($result->{'error'}) {
+				&subs::voice_answer_cache_forget($meta);
+			}
+			elsif (&subs::guide_terminal_read($cache_action) && length $cache_answer) {
+				&subs::voice_answer_cache_store($meta, $cache_answer);
+			}
+		}
+	}
 	if (ref $result eq 'HASH' && $result->{'handled'} && &_voice_turn_ledger_ok()) {
 		my $answer = $result->{'said'} // $result->{'observation'} // '';
 		my $action = $result->{'action'} // '';
@@ -2278,6 +2391,11 @@ sub voice_brain {
 				action_result_uuid => $result_uuid,
 				outcome => $outcome,
 				model => $meta->{'voice_model'},
+				# Only a turn that actually looked at the shared answer cache
+				# says hit or miss; a deterministic funnel, a held write or a
+				# greeting leaves the column empty and stays out of the rate.
+				cache_hit => $meta->{'_answer_cache_checked'}
+					? ($meta->{'_answer_cache_hit'} ? 1 : 0) : undef,
 				latency_ms => &subs::rightNow() - $started,
 				rescue => ($meta->{'_choice_rescue'} ? 'choice' : undef),
 				error => $result->{'error'},
@@ -2911,6 +3029,22 @@ sub _voice_brain_turn {
 		return { handled => 1, action => 'ask', said => $ask };
 	}
 	$verbs->{'app'} = 1 if ref $ledger_plan eq 'HASH';
+	# A spoken question the Guide answered in the last 30 seconds is answered
+	# from its short cache without another model call. The check sits after every
+	# deterministic intent, so a held write, a funnel answer, a greeting or a
+	# ledger plan never looks here; a miss is recorded on the turn ledger so the
+	# audit's cache denominator includes the voice surface.
+	if (ref $ledger_plan ne 'HASH') {
+		my $speaker_person = (ref $jawn_person eq 'HASH' && defined $jawn_person->{'uuid'})
+			? $jawn_person->{'uuid'} : '';
+		my $cached = &subs::voice_answer_cache_check($text, $meta,
+			($scope && $scope->{'ok'}) ? ($scope->{'app'} // '') : '', $speaker_person);
+		if (defined $cached && length $cached) {
+			$reply->($cached);
+			$log->info('voice: answer cache hit "' . $cached . '"');
+			return { handled => 1, action => 'say', said => $cached, cache_hit => 1 };
+		}
+	}
 	my $brain_started = &subs::rightNow();
 	my $out;
 	if (ref $ledger_plan eq 'HASH') {

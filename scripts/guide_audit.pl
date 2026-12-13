@@ -499,12 +499,35 @@ sub guide_audit_report {
 
 	# Pen's counter is handed in as an option, which keeps this function pure and
 	# testable; a caller that passes nothing gets a zero block rather than a guess.
+	# It is per machine: the local figures ride on top, and the whole map is
+	# normalized into one block per machine so the report can name each one.
 	my $pen_cache = ref $opts{'pen_answer_cache'} eq 'HASH' ? $opts{'pen_answer_cache'} : {};
 	my $pen_hits = (defined $pen_cache->{'hits'} && "$pen_cache->{'hits'}" =~ /^\d+$/)
 		? 0 + $pen_cache->{'hits'} : 0;
 	my $pen_misses = (defined $pen_cache->{'misses'} && "$pen_cache->{'misses'}" =~ /^\d+$/)
 		? 0 + $pen_cache->{'misses'} : 0;
 	my $pen_known = $pen_hits + $pen_misses;
+	my $pen_device = (defined $pen_cache->{'device'} && !ref $pen_cache->{'device'}
+		&& length $pen_cache->{'device'}) ? "$pen_cache->{'device'}" : '';
+	my @pen_devices;
+	if (ref $pen_cache->{'devices'} eq 'HASH') {
+		foreach my $device ( sort keys %{ $pen_cache->{'devices'} } ) {
+			next unless length $device;
+			my $entry = $pen_cache->{'devices'}{$device};
+			next unless ref $entry eq 'HASH';
+			my $hits = (defined $entry->{'hits'} && "$entry->{'hits'}" =~ /^\d+$/) ? 0 + $entry->{'hits'} : 0;
+			my $misses = (defined $entry->{'misses'} && "$entry->{'misses'}" =~ /^\d+$/) ? 0 + $entry->{'misses'} : 0;
+			push @pen_devices, {
+				device => "$device",
+				hits => $hits,
+				misses => $misses,
+				known => $hits + $misses,
+				rate => _guide_audit_pct($hits, $hits + $misses),
+				(defined $entry->{'updated'} && "$entry->{'updated'}" =~ /^\d+$/
+					? (updated => 0 + $entry->{'updated'}) : ()),
+			};
+		}
+	}
 
 	my $report = {
 		generated_at => $now,
@@ -531,6 +554,8 @@ sub guide_audit_report {
 			rate => _guide_audit_pct($pen_hits, $pen_known),
 			(defined $pen_cache->{'updated'} && "$pen_cache->{'updated'}" =~ /^\d+$/
 				? (updated => 0 + $pen_cache->{'updated'}) : ()),
+			(length $pen_device ? (device => $pen_device) : ()),
+			(@pen_devices ? (devices => \@pen_devices) : ()),
 		},
 		speed => {
 			count => scalar @latency,
@@ -630,18 +655,29 @@ sub guide_audit_print {
 	print 'surfaces: ', (@surfaces ? join(', ', @surfaces) : '(none)'), "\n";
 	print 'paths:    ', (@paths ? join(', ', @paths) : '(none)'), "\n";
 	# Name the scope: the Guide's figure counts the turns that actually checked
-	# the cache, hit and miss alike, so the rate has a real denominator instead
-	# of the hits alone. Pen's own counter sits on the next line because it has
-	# no turn ledger to window.
+	# the cache, hit and miss alike - the screen's act path and, since the voice
+	# turn checks the same cache, the spoken turns too - so the rate has a real
+	# denominator instead of the hits alone. Pen's own counter sits on the next
+	# line because it has no turn ledger to window, and it is this machine's share
+	# of a per-machine map, not a house total.
 	printf "guide answer cache: %d hit(s) of %d turn(s) that checked it (%d%%)\n",
 		$v->{'cache_hit'}{'hits'}, $v->{'cache_hit'}{'known'}, $v->{'cache_hit'}{'rate'};
 	my $pen_cache = $r->{'pen_answer_cache'} || {};
+	my $pen_device = $pen_cache->{'device'} || '';
 	if (($pen_cache->{'known'} || 0) > 0) {
-		printf "pen answer cache:   %d hit(s) of %d solo turn(s) (%d%%)\n",
-			$pen_cache->{'hits'} || 0, $pen_cache->{'known'} || 0, $pen_cache->{'rate'} || 0;
+		printf "pen answer cache:   %d hit(s) of %d solo turn(s) (%d%%) on %s\n",
+			$pen_cache->{'hits'} || 0, $pen_cache->{'known'} || 0, $pen_cache->{'rate'} || 0,
+			(length $pen_device ? $pen_device : 'this machine');
 	}
 	else {
 		print "pen answer cache:   no solo turn has checked it yet\n";
+	}
+	my @pen_machines = ref $pen_cache->{'devices'} eq 'ARRAY' ? @{ $pen_cache->{'devices'} } : ();
+	if (scalar @pen_machines > 1) {
+		print '  by machine: ', join(', ', map {
+			sprintf('%s %d/%d (%d%%)', $_->{'device'} // '?', $_->{'hits'} || 0,
+				$_->{'known'} || 0, $_->{'rate'} || 0)
+		} @pen_machines), "\n";
 	}
 
 	my $sp = $r->{'speed'};
@@ -798,7 +834,9 @@ guide_audit.pl - the Guide's turn ledger, measured over the last N days (read-on
   --help      this text
 
 Reads guide_turn and prints volume (surface, path, the Guide's answer-cache hit
-rate with its misses, Pen's own answer-cache counter), speed (avg/p50/p95,
+rate with its misses - screen and voice turns alike - Pen's own answer-cache
+counter for this machine, with each machine listed when more than one has
+counted), speed (avg/p50/p95,
 by path, fast share), quality (verdict, outcome, action_ok), what people ask
 (topics, verbs, repeated questions), the misses, a memory/recall check (bare
 pronoun misses, explicit recall success, choice rescues and their trend), a semantic-pressure

@@ -7,6 +7,9 @@
 #           user row, model and a digest of the memory stamp; a repeat within
 #           45s avoids the model call, a new message misses, a reply that
 #           generated media is never stored, and an expired entry falls through.
+#           The Pen counter is kept per machine in a map, so one machine's hits
+#           never inflate another's, and the reset clears only the local entry -
+#           never the Guide's turn ledger.
 
 use strict;
 use warnings;
@@ -33,10 +36,11 @@ subs::preload($_) for qw(
 	guide_conversation_key guide_active_character
 	cache_get cache_set cache_delete
 	db_select_simple db_query update_database
-	setting_setter setting_grabber rightNow device_setter
+	setting_setter setting_grabber rightNow device_setter setting_machine_device
 	voice_funnel_resolve clock_zone_house clock_zone_text
 	ai_role_thinking_effective render_in_subprocess json_from_model ago_calc
 	settings_grabber pen_settings pen_setting_get pen_setting_set
+	pen_answer_cache_stats pen_answer_cache_count pen_answer_cache_reset
 	note_encrypter note_decrypter
 	ai_generation_instruction ai_first_json_object ai_extract_generation_action
 	memory_new memory_normalize memory_storage_form memory_focus_update
@@ -370,7 +374,12 @@ sub pen_counter {
 	my $raw = $SETTINGS{ 'pen' . "\x1f" . 'answer_cache_stats' };
 	return {} unless defined $raw && length $raw;
 	my $stats = eval { decode_json($raw) };
-	return ref $stats eq 'HASH' ? $stats : {};
+	return {} unless ref $stats eq 'HASH';
+	# The count is a map by machine now. These calls run one machine, so its
+	# entry is the one the old flat assertions read.
+	my $devices = ref $stats->{'devices'} eq 'HASH' ? $stats->{'devices'} : {};
+	my ($device) = sort keys %{$devices};
+	return $device ? ($devices->{$device} || {}) : {};
 }
 
 # A repeated solo turn answers from cache without the model.
@@ -521,6 +530,59 @@ sub pen_counter {
 		ok(!$room_stats->{'hits'}, 'a room turn never counts a Pen answer-cache hit');
 		ok(!$room_stats->{'misses'}, 'or a miss');
 	}
+}
+
+# ---- the Pen counter is per machine, and reset clears only this one --------
+{
+	my %store;
+	my $machine = 'machine-a';
+	local *subs::setting_machine_device = sub { $machine };
+	local *subs::setting_grabber = sub {
+		my ($h) = @_;
+		$h ||= {};
+		return $store{ ($h->{'app'} // '') . "\x1f" . ($h->{'setting'} // '') };
+	};
+	local *subs::setting_setter = sub {
+		my ($h) = @_;
+		$h ||= {};
+		$store{ ($h->{'app'} // '') . "\x1f" . ($h->{'setting'} // '') } = $h->{'value'};
+		return { app => $h->{'app'}, setting => $h->{'setting'}, value => $h->{'value'} };
+	};
+	local *subs::rightNow = sub { $CLOCK };
+
+	subs::pen_answer_cache_count('hit');
+	subs::pen_answer_cache_count('miss');
+	my $a = subs::pen_answer_cache_stats();
+	is($a->{'device'}, 'machine-a', 'the counter names the machine it belongs to');
+	is($a->{'hits'}, 1, 'machine A keeps its hit');
+	is($a->{'misses'}, 1, 'and its miss');
+	is($a->{'known'}, 2, 'so both denominate its rate');
+
+	$machine = 'machine-b';
+	subs::pen_answer_cache_count('hit');
+	my $b = subs::pen_answer_cache_stats();
+	is($b->{'hits'}, 1, 'machine B counts its own hit');
+	is($b->{'misses'}, 0, 'and does not inherit machine A\'s miss');
+	is(scalar keys %{ $b->{'devices'} }, 2, 'the row keeps both machines apart');
+
+	$machine = 'machine-a';
+	my $a_again = subs::pen_answer_cache_stats();
+	is($a_again->{'hits'}, 1, 'machine A\'s figures survive machine B\'s turn');
+	is($a_again->{'misses'}, 1, 'including its miss');
+
+	# The Guide's ledger is a different store. Reset must not touch it.
+	subs::db_query('delete from guide_turn');
+	subs::guide_turn_open({ surface => 'voice', question => 'what is on my agenda', answer => 'Two things.' });
+	my $turns_before = subs::db_query('select count(*) as c from guide_turn')->hashes->[0]{'c'} + 0;
+
+	my $reset = subs::pen_answer_cache_reset();
+	is($reset->{'ok'}, 1, 'the reset writes');
+	is($reset->{'hits'}, 0, 'and clears this machine\'s hits');
+	is($reset->{'known'}, 0, 'and its total');
+	my $b_after = subs::pen_answer_cache_stats('machine-b');
+	is($b_after->{'hits'}, 1, 'machine B keeps its figures');
+	my $turns_after = subs::db_query('select count(*) as c from guide_turn')->hashes->[0]{'c'} + 0;
+	is($turns_after, $turns_before, 'the reset never touches the Guide turn ledger');
 }
 
 done_testing();
