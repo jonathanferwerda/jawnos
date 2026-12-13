@@ -60,6 +60,8 @@ like($agent_tpl, qr/id="ide_agent_folder_list"/, 'the folder box offers the conf
 like($agent_tpl, qr/class="ide_agent_trash[ "]/s, 'the rail has a trash button');
 like($agent_tpl, qr/Choose a conversation, or start a new one/, 'an empty pane still points at the rail');
 like($agent_tpl, qr/class="ide_agent_empty_open/, 'and offers a Conversations button for a phone');
+like($files_tpl, qr/<option value="\.\/">jawnos<\/option>/, 'the files side names its own tree jawnos');
+unlike($files_tpl, qr/>President</, 'and not by the old President name');
 like($agent_tpl, qr/class="coding_chat_stats"/, 'the inline chat has the run stats line');
 like($agent_tpl, qr/coding_chat_stats_elapsed.*coding_chat_stats_rate/s,
 	'with elapsed, tokens up and down, and the rate');

@@ -112,6 +112,18 @@ function codingChatAccessSync(panel) {
 	});
 }
 
+// The thread's choices (access, compact, forget) live in a row under the
+// title bar, shut until Configure opens it: the panel keeps its height.
+// Each panel owns its row, so several floating agents fold independently.
+function codingChatConfigToggle(panel) {
+	panel = panel && panel.length ? panel : codingChatPanel(panel);
+	if (!panel || !panel.length) { return; }
+	var row = panel.find('.coding_chat_config_row');
+	var open = row.css('display') === 'none';
+	row.css('display', open ? 'flex' : 'none');
+	panel.find('.coding_chat_config_toggle').attr('aria-expanded', open ? 'true' : 'false');
+}
+
 function codingChatAccessSave(panel, mode) {
 	panel = panel && panel.length ? panel : codingChatPanel(panel);
 	if (!panel || !panel.length) { return; }
@@ -630,6 +642,9 @@ function codingChatCompact(panel, button) {
 
 $(document).on('click', '.coding_chat_compact', function () {
 	codingChatCompact($(this).closest('.coding_chat'), $(this));
+});
+$(document).on('click', '.coding_chat_config_toggle', function () {
+	codingChatConfigToggle($(this).closest('.coding_chat'));
 });
 $(document).on('keydown', '.coding_chat_input', function (e) {
 	if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); codingChatSendOrSteer($(this).closest('.coding_chat')); }

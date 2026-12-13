@@ -362,6 +362,18 @@ subtest 'the bar carries an Off/Guard/Sandbox selector per conversation' => sub 
 		'forget is a real button');
 	like($chat_tpl, qr/<select class="coding_chat_access\b[^>]*>.*<option value="guard">Guard<\/option>/s,
 		'the floating panel carries the same three levels');
+	like($chat_tpl, qr/class="coding_chat_config_toggle/, 'the floating panel carries a Configure button on its title row');
+	like($chat_tpl, qr/class="coding_chat_config_row".*?display:none/s, 'and its settings row starts shut');
+	my ($chat_header) = $chat_tpl =~ /(coding_chat_header.*?)(?=<div class="coding_chat_config_row)/s;
+	unlike($chat_header, qr/coding_chat_compact/, 'compact moved off the floating title row');
+	unlike($chat_header, qr/coding_chat_access/, 'guard moved off the floating title row');
+	unlike($chat_header, qr/coding_chat_forget/, 'forget moved off the floating title row');
+	my $chat_config = substr($chat_tpl, index($chat_tpl, 'class="coding_chat_config_row"'));
+	like($chat_config, qr/class="coding_chat_access/, 'guard is in the floating Configure row');
+	like($chat_config, qr/coding_chat_compact/, 'and compact is');
+	like($chat_config, qr/coding_chat_forget/, 'and forget is');
+	like($coding_js, qr/function codingChatConfigToggle\b/, 'Configure opens and shuts the floating settings row');
+	like($coding_js, qr/click.*coding_chat_config_toggle/, 'the floating Configure button is bound');
 
 	like($ide_js, qr/function ideAgentAccessPaint\b/, 'the IDE paints the selector');
 	like($ide_js, qr/select\.val\(value\)/, 'setting the selected level');

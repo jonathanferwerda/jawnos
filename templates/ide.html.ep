@@ -177,7 +177,7 @@
 	<div id="ide_list" class="ide_list">
 		<div class="ide_list_head">
 			<select id="ide_folder_selector" class="ide_folder_selector" value="<%= $settings->{'folder_selector'} %>">
-				<option value="./">President</option>
+				<option value="./">jawnos</option>
 				<% foreach my $f ( sort grep { $_ =~ /location/gi } keys %{$misc_settings->{$device}} ) { %>
 					<option value="<%= &subs::home($misc_settings->{$device}->{$f}) %>" <% if ($settings->{'folder_selector'} eq &subs::home($misc_settings->{$device}->{$f})) { %>selected<% } %>><%= &subs::format_name($f) %></option>
 				<% } %>
