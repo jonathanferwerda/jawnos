@@ -579,6 +579,41 @@ $(document).on('change', '#ide_folder_selector', function() {
 	ideFolderSelector(folder, undefined, ideWindowOr(this));
 });
 
+$(document).on('click', '.ide_project_add_toggle', function() {
+	var form = $(this).closest('.ide_list').find('.ide_project_add_form');
+	var open = form.css('display') === 'none';
+	form.css('display', open ? 'block' : 'none');
+	$(this).attr('aria-expanded', open ? 'true' : 'false');
+});
+
+$(document).on('click', '.ide_project_add', function() {
+	var win = ideWindowOr(this);
+	var form = $(this).closest('.ide_project_add_form');
+	var selector = ideSelect(win, '.ide_folder_selector');
+	var field = function(cls) { return form.find('.' + cls).val() || ''; };
+	$.post('/manager/coding/project', {
+		name: field('ide_project_name'),
+		label: field('ide_project_label'),
+		path: field('ide_project_path'),
+		base_ref: field('ide_project_base'),
+		kind: field('ide_project_kind'),
+		test_command: field('ide_project_test')
+	}, function(r) {
+		if (!r || !r.ok || !r.project) {
+			form.find('.ide_project_add_error').text((r && r.error) || 'Could not add that project.');
+			return;
+		}
+		form.find('.ide_project_add_error').text('');
+		var path = r.project.path;
+		if (!selector.find('option').filter(function() { return $(this).val() === path; }).length) {
+			selector.append($('<option></option>').val(path).text(r.project.label || r.project.name));
+		}
+		// The change rebuilds this window from the server, with the new
+		// project among its roots and already chosen.
+		selector.val(path).trigger('change');
+	});
+});
+
 function ideFolderSelector(folder, search, win) {
 	var timestamp = Date.now();
 	var source = ideWind(win);

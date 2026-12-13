@@ -153,8 +153,11 @@ subtest 'the project route and picker plumbing' => sub {
 	like($misc_rts, qr{\[37583, 'post', '/manager/coding/project', 'action_37583'\]}, 'the project route is registered');
 	like($misc_ctrl, qr/coding_project_list\(\)/, 'the model catalogue folds projects into the folder picker');
 	like($ide_tpl, qr/coding_project_list\(\)/, 'the files side lists projects too');
-	like($plat_tpl, qr/coding_project_add/, 'Configure → Plat → Coding can add a project');
-	like($plat_tpl, qr{/manager/coding/project}, 'posting to the project route');
+	my $ide_js = source('public/js/manager/ide.js');
+	like($ide_tpl, qr/ide_project_add_toggle/, 'the files side can add a project folder');
+	like($ide_js, qr{/manager/coding/project}, 'posting to the project route from the IDE');
+	like($ide_js, qr/ide_project_add_toggle/, 'the add-project form folds away');
+	unlike($plat_tpl, qr/coding_project_add/, 'and Plat no longer carries it');
 };
 
 # --- the harness bootstrapper ------------------------------------------------------

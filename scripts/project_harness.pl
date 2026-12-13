@@ -79,7 +79,7 @@ else {
 	open my $fh, '>', $agents or die "project_harness: cannot write $agents: $!\n";
 	print $fh "# AGENTS.md — $label\n\n";
 	print $fh "Worked on by the JawnOS Coding agent as a plain project (registered in\n";
-	print $fh "Configure → Plat → Coding → Projects, base ref `$base_ref`).\n\n";
+	print $fh "the IDE with + Project on the files side, base ref `$base_ref`).\n\n";
 	print $fh "- Every change happens in a worktree: `git worktree add .worktrees/<task> -b agent/<task> $base_ref` from this folder. Never write in the primary checkout.\n";
 	print $fh "- Look a name up before searching: `perl scripts/where.pl <name>` prints file:line. Grep only for literals and comments.\n";
 	print $fh "- Meaning search: `perl scripts/code_index.pl --query \"<words>\"` (its index lives at run/code_index.db here).\n";

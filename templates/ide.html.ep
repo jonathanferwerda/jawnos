@@ -186,7 +186,18 @@
 					<option value="<%= $p->{'path'} %>" <% if ($settings->{'folder_selector'} eq $p->{'path'}) { %>selected<% } %>><%= $p->{'label'} %></option>
 				<% } %>
 			</select>
+			<button type="button" class="ide_project_add_toggle hover" aria-expanded="false" aria-controls="ide_project_add_form" hint="Add a project folder" style="font:inherit;font-size:12px;padding:2px 7px;border-radius:5px;border:1px solid var(--line);background:transparent;color:inherit;white-space:nowrap;cursor:var(--jawnos-cursor-pointer, pointer);"><%= &subs::ui('+ Project') %></button>
 			<input id="ide_search" class="ide_search" value="<%= $search %>" placeholder="Search">
+		</div>
+		<div class="ide_project_add_form" id="ide_project_add_form" style="display:none;padding:6px 8px;border-bottom:1px solid var(--line);">
+			<input class="ide_project_field ide_project_name" placeholder="name" spellcheck="false" style="display:block;width:100%;box-sizing:border-box;margin:3px 0;padding:4px 6px;" hint="<%= &subs::ui('Project name') %>">
+			<input class="ide_project_field ide_project_label" placeholder="label (optional)" spellcheck="false" style="display:block;width:100%;box-sizing:border-box;margin:3px 0;padding:4px 6px;" hint="<%= &subs::ui('Project label') %>">
+			<input class="ide_project_field ide_project_path" placeholder="~/path/to/repo" spellcheck="false" style="display:block;width:100%;box-sizing:border-box;margin:3px 0;padding:4px 6px;" hint="<%= &subs::ui('Project folder') %>">
+			<input class="ide_project_field ide_project_base" placeholder="base ref (HEAD)" spellcheck="false" style="display:block;width:100%;box-sizing:border-box;margin:3px 0;padding:4px 6px;" hint="<%= &subs::ui('Base ref') %>">
+			<select class="ide_project_field ide_project_kind" style="display:block;width:100%;box-sizing:border-box;margin:3px 0;padding:4px 6px;" hint="<%= &subs::ui('Project kind') %>"><option value="plain">plain</option><option value="jawnos">jawnos</option></select>
+			<input class="ide_project_field ide_project_test" placeholder="test command (optional)" spellcheck="false" style="display:block;width:100%;box-sizing:border-box;margin:3px 0;padding:4px 6px;" hint="<%= &subs::ui('Test command') %>">
+			<button type="button" class="ide_project_add hover" hint="<%= &subs::ui('Add project') %>" style="font:inherit;font-size:12px;padding:3px 9px;border-radius:5px;border:1px solid var(--line);background:transparent;color:inherit;cursor:var(--jawnos-cursor-pointer, pointer);"><%= &subs::ui('Add project') %></button>
+			<span class="ide_project_add_error" style="display:block;color:#d9534f;font-size:12px;margin-top:4px;"></span>
 		</div>
 		<div id="ide_files">
 			<%== include 'apps/ide_files', files => $files %>

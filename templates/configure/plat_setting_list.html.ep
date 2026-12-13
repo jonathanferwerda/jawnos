@@ -280,46 +280,6 @@
 						<label><%= &subs::ui('Turns per run') %></label>
 						<input type="number" min="8" max="300" class="configure_input" data-reading="configure.plat.coding_turns" app="mail" setting="coding_turns" value="<%= $turns %>" hint="<%= &subs::ui('How many model turns one coding run gets before it stops; the default is 60 and the most is 300') %>">
 					</div>
-					<div class="cfg-row coding_projects_row">
-						<label><%= &subs::ui('Projects') %></label>
-						<div class="coding_projects_list">
-							<% foreach my $p (@{&subs::coding_project_list()}) { %>
-								<div class="coding_project_row">
-									<span><%= $p->{'label'} %> — <%= $p->{'path'} %> (<%= $p->{'kind'} %>, base <%= $p->{'base_ref'} %>)</span>
-									<% if (($p->{'name'} || '') ne 'jawnos') { %><button type="button" class="coding_project_remove hover" data-name="<%= $p->{'name'} %>" hint="<%= &subs::ui('Remove this project') %>"><%= &subs::ui('Remove') %></button><% } %>
-								</div>
-							<% } %>
-						</div>
-					</div>
-					<div class="cfg-row coding_project_add_row">
-						<label><%= &subs::ui('Add project') %></label>
-						<input class="coding_project_field coding_project_name" placeholder="name" spellcheck="false" hint="<%= &subs::ui('Project name') %>">
-						<input class="coding_project_field coding_project_label" placeholder="label" spellcheck="false" hint="<%= &subs::ui('Project label') %>">
-						<input class="coding_project_field coding_project_path" placeholder="~/path/to/repo" spellcheck="false" hint="<%= &subs::ui('Project folder') %>">
-						<input class="coding_project_field coding_project_base" placeholder="base ref (HEAD)" spellcheck="false" hint="<%= &subs::ui('Base ref') %>">
-						<select class="coding_project_field coding_project_kind" hint="<%= &subs::ui('Project kind') %>"><option value="plain">plain</option><option value="jawnos">jawnos</option></select>
-						<input class="coding_project_field coding_project_test" placeholder="test command (optional)" spellcheck="false" hint="<%= &subs::ui('Test command') %>">
-						<button type="button" class="coding_project_add hover" hint="<%= &subs::ui('Add project') %>"><%= &subs::ui('Add project') %></button>
-					</div>
-					<script>
-					if (!window.__codingProjectsBound) {
-						window.__codingProjectsBound = 1;
-						$(document).on('click', '.coding_project_add', function () {
-							var row = $(this).closest('.coding_project_add_row');
-							$.post('/manager/coding/project', {
-								name: row.find('.coding_project_name').val(),
-								label: row.find('.coding_project_label').val(),
-								path: row.find('.coding_project_path').val(),
-								base_ref: row.find('.coding_project_base').val(),
-								kind: row.find('.coding_project_kind').val(),
-								test_command: row.find('.coding_project_test').val()
-							}, function () { window.location.reload(); });
-						});
-						$(document).on('click', '.coding_project_remove', function () {
-							$.post('/manager/coding/project', { remove: '1', name: $(this).attr('data-name') }, function () { window.location.reload(); });
-						});
-					}
-					</script>
 					<% if ($setting eq 'coding_assistant') {
 						my $review = &subs::setting_grabber({ app => 'mail', setting => 'coding_review' });
 						$review = 'on' unless defined $review && length $review;

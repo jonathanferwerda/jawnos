@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5753 - IDE: add project folders from the files side, not Plat
 - v0.1.5752 - landing: keep promotions off the land lock
 - v0.1.5751 - Guide: studio answers, transport commands and their fast paths
 - v0.1.5750 - tests: raise the nightly agent-index ceiling to 19 KB
