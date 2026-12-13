@@ -210,7 +210,8 @@ checkout.
 
 `testing` is the release candidate between them. `jawnos-land-testing.timer` runs
 `scripts/land_promote.pl --once --trunk working --main testing --no-apply --no-restart` daily (03:00
-by default): it takes the land lock, requires `testing` to be an ancestor of `working`, runs the
+by default): it takes the promotion lock (two promotions never overlap), requires `testing` to be an
+ancestor of `working`, runs the
 **release tier** over the files changed since `main` when `testing` has no tested record for the
 working tip, and fast-forwards `testing`. `--no-apply` (not just `--no-restart`) is what leaves the
 primary checkout on `main`; the candidate never becomes the running app. The pass is recorded in
@@ -221,7 +222,7 @@ overwrites the global slot and the release step must still find the candidate's 
 `scripts/land_promote.pl --once --trunk testing --main main` weekly (Mon 04:00 by default; Configure
 → Plat → QA sets the cadence through a drop-in, from hourly to a phrase such as "every third friday
 of the month"), and the same command releases by hand whenever the owner wants. The release takes
-the land lock (waiting up to `--lock-wait` 180 s for a wave or the testing job to finish) and
+the promotion lock (waiting up to `--lock-wait` 180 s for another promotion to finish) and
 fast-forwards `main` to the testing tip, then fast-forwards the primary checkout and restarts the
 app. It reads `tested-testing.json` first and runs the **release tier** only when that record does
 not match the testing tip (a hand-moved candidate, or one landed by an older coordinator): the audits
@@ -235,7 +236,9 @@ the live database do not count — and the loop event says why. The first testin
 
 Both steps pin the source and destination to SHAs when they start, and test and push those SHAs. A
 wave that lands while the suite runs therefore cannot change the tree the destination receives; the
-next run picks up the newer tip.
+next run picks up the newer tip. The suite and the apply run without the land lock, so a wave can
+keep landing on `working` while a candidate is gated or a release is applied; the only promotion
+lock is separate from the landing queue.
 
 `--promote-now` on the coordinator is the opt-in for a box that should move the candidate as each
 drain lands; it runs the same `--trunk working --main testing --no-apply --no-restart` step. The

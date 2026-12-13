@@ -22,10 +22,13 @@
 #
 # working is the coordinator's trunk: agents land their tickets there, tested.
 # testing is the release candidate: the newest working tip after the release
-# gate. main is the stable branch the app runs. This job takes the land lock
-# (so a wave is never half-landed), rebases nothing, and only then fast-forwards
-# the destination to the source tip and (unless --no-apply) restarts the primary
-# checkout. The coordinator records the tip and the scope of the suite it
+# gate. main is the stable branch the app runs. This job takes the promotion
+# lock (so two promotions never overlap), rebases nothing, and only then
+# fast-forwards the destination to the pinned source tip and (unless --no-apply)
+# restarts the primary checkout. The promotion lock is separate from the land
+# lock, so a promotion never blocks the landing queue; a wave can keep landing
+# on working while the suite runs or the release is applied. The coordinator
+# records the tip and the scope of the suite it
 # passed; a record is trusted only when it says the tip passed the FULL suite
 # AND the nightly hardware gates. A working wave is non-nightly by design, a
 # scoped wave and a hand push are not full, so the candidate promotion normally
@@ -46,7 +49,7 @@
 # missing middle tier from main (testing on its first run). Both tips are pinned
 # by SHA when the run starts, so a wave that lands while the suite runs cannot
 # change what the destination receives; the next run picks up the newer tip. One
-# promotion at a time; a held land lock is a later look, not a failure.
+# promotion at a time; a held promotion lock is a later look, not a failure.
 
 use strict;
 use warnings;
@@ -112,26 +115,13 @@ my $qa_root = ($ENV{'JAWNOS_QA_ROOT'} || (($ENV{'HOME'} || '.') . '/jawnos-qa'))
 $qa_root =~ s{/+$}{};
 my $promote_root = "$qa_root/promote";
 
-# The coordinator's lock is the wave lock. A promotion that runs while a wave
-# is integrating would read a trunk that is about to move. The timer is
-# weekly, so refusing instantly on a busy lock loses the promotion for a
-# week (the Dec 7 tick did exactly that); wait out a wave instead. A wave
-# is minutes now, and --lock-wait 0 restores the old instant refusal.
-my $lock;
+# Two promotions must not overlap, but a promotion must never stop the landing
+# queue: the source tip is pinned, so a wave can keep landing on working while
+# the candidate is gated or the release is applied. Take the promotion lock for
+# the whole run; it is not the coordinator's land lock.
+my $promote_lock;
 if (!$opt{'dry_run'}) {
-	open($lock, '>>', "$common/jawnos-land.lock") or do {
-		print STDERR "land_promote: cannot open the land lock: $!\n";
-		exit 2;
-	};
-	$lock->autoflush(1);
-	my $deadline = time + $opt{'lock_wait'};
-	while (!flock($lock, LOCK_EX | LOCK_NB)) {
-		if (time >= $deadline) {
-			print STDERR "land_promote: a landing wave holds the lock; nothing to do\n";
-			exit 0;
-		}
-		sleep 1;
-	}
+	$promote_lock = acquire_lock("$common/jawnos-promote.lock", 'promotion');
 }
 
 my ($frc, $fout) = git_in($primary, 'fetch', 'origin', '--quiet');
@@ -342,12 +332,16 @@ $subject = '' unless defined $subject;
 $subject =~ s/^\s*v?\d+\.\d+\.\d+\s*-\s*//;
 $subject =~ s/\s+$//;
 
+# The suite ran on a pinned snapshot, so the landing queue was free to keep
+# landing. The push moves the destination only; it needs no land lock, and a
+# promotion must never hold up a wave on working.
 my ($prc, $pout) = push_tested($primary, "$working_sha:refs/heads/$opt{'main'}");
 if ($prc != 0) {
 	git_in($primary, 'worktree', 'remove', '--force', $wt) if $worktree_made;
 	print STDERR "land_promote: the $opt{'main'} push was refused: $pout\n";
 	event('push_rejected', from => $opt{'trunk'}, to => $opt{'main'},
 		working => $working_sha, main => $main_sha, version => $version);
+	release_lock($promote_lock);
 	exit 0;
 }
 
@@ -374,6 +368,7 @@ event('promoted',
 	apply => $opt{'apply'} ? ($applied ? 'ok' : 'blocked') : 'skipped', restart => $restart,
 );
 git_in($primary, 'worktree', 'remove', '--force', $wt) if $worktree_made;
+release_lock($promote_lock);
 exit 0;
 
 # The pre-push hook is the gate for a hand push. This job already ran the suite
@@ -434,6 +429,34 @@ sub git_in {
 	return LandQueue::run_in($cwd, 'git', @cmd);
 }
 
+# A blocking promotion lock with a deadline. It keeps two promotions apart; it
+# is not the land lock, so a promotion never blocks a wave on working.
+# --lock-wait 0 is the old instant refusal.
+sub acquire_lock {
+	my ($path, $label) = @_;
+	open(my $fh, '>>', $path) or do {
+		print STDERR "land_promote: cannot open the $label lock: $!\n";
+		exit 2;
+	};
+	$fh->autoflush(1);
+	my $deadline = time + $opt{'lock_wait'};
+	while (!flock($fh, LOCK_EX | LOCK_NB)) {
+		if (time >= $deadline) {
+			print STDERR "land_promote: a $label holds the lock; nothing to do\n";
+			exit 0;
+		}
+		sleep 1;
+	}
+	return $fh;
+}
+
+sub release_lock {
+	my ($fh) = @_;
+	return unless $fh;
+	flock($fh, LOCK_UN);
+	close($fh);
+}
+
 sub usage {
 	my ($code) = @_;
 	print STDERR <<'USAGE';
@@ -447,14 +470,15 @@ land_promote.pl - test a source branch and fast-forward a destination to it
     land_promote.pl --once --trunk testing --main main
   A candidate promotion passes --no-apply so the primary checkout stays on
   main; --no-restart alone would still fast-forward it. This job holds the
-  land lock (waiting up to --lock-wait seconds for a wave to finish), promotes
-  a tip already recorded as tested without repeating its suite, and otherwise
-  runs the release-tier suite for the files changed since main (the full
-  nightly suite when the picker cannot scope the delta). Only then does it
+  promotion lock (waiting up to --lock-wait seconds for another promotion),
+  promotes a tip already recorded as tested without repeating its suite, and
+  otherwise runs the release-tier suite for the files changed since main (the
+  full nightly suite when the picker cannot scope the delta). Only then does it
   fast-forward the destination and, unless --no-apply, the primary checkout.
   Both tips are pinned by SHA at the start, so a wave landing during the suite
-  cannot change what the destination receives. It never rebases or integrates a
-  ticket.
+  cannot change what the destination receives. The promotion lock is not the
+  land lock, so a wave can keep landing on working while the suite runs or the
+  release is applied. It never rebases or integrates a ticket.
 USAGE
 	exit $code;
 }

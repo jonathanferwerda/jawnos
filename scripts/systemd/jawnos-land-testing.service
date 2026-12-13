@@ -15,7 +15,8 @@ Environment=JAWNOS_QA_ROOT=/home/jawn/jawnos-qa
 # under testing, so the release job that follows is a fast-forward.
 # --no-apply keeps the primary checkout on main (--no-restart alone would still
 # fast-forward it), and --no-restart keeps the app off a candidate. It takes the
-# same land lock as the coordinator and the release, so none of them overlap.
+# promotion lock so two promotions never overlap; it is not the land lock, so a
+# wave can keep landing on working while the candidate is gated.
 ExecStart=/usr/bin/perl /home/jawn/jawnos/scripts/land_promote.pl --once --trunk working --main testing --no-apply --no-restart
 # The release-tier suite is the gate; the shared budget keeps it inside the box.
 TimeoutStartSec=2h
