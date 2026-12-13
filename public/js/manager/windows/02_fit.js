@@ -943,6 +943,16 @@ function windowFit(win) {
 	var foot = viewH - ((typeof windowBottomClearance == 'function') ? windowBottomClearance() : 0);
 	if (foot < 240) { foot = 240; }
 	if (half_box) { foot = Math.max(240, half_box.top + half_box.height); }
+	// The on-screen keyboard is a bar on the foot too: while its keys are up,
+	// their top edge is the lowest a window may reach, or the chat the person
+	// is typing into sits under the keys and they cannot see what they type.
+	// The height a window gives up here is saved as fit_height, so the same
+	// window takes it back when the keys go away.
+	if (typeof softKbLift == 'function' && $('body').hasClass('soft_kb_open')) {
+		var keys = softKbLift($('#jawn_soft_keyboard')) || 0;
+		if (keys > 0) { foot = Math.min(foot, viewH - keys); }
+		if (foot < 240) { foot = 240; }
+	}
 	if (!windowPhoneChecker() && winTop + win.height() > foot) {
 		if (win.attr('fit_shrunk') != 'yes') {
 			win.attr('fit_height', win.height()).attr('fit_shrunk', 'yes');

@@ -655,6 +655,7 @@ function softKbHide() {
 	$('#soft_kb_layout_button').attr('aria-expanded', 'false').removeClass('active');
 	softKbSlideDown($('#jawn_soft_keyboard'));
 	$('body').removeClass('soft_kb_open soft_kb_dock_field soft_kb_bar_field soft_kb_search_field');
+	if (document.body && document.body.style) { document.body.style.removeProperty('--soft_kb_h'); }
 	$('.soft_kb_search_lifted').removeClass('soft_kb_search_lifted');
 	$('.chat_shell').css('padding-bottom', '');
 	$('.soft_kb_reserved').css('padding-bottom', '').removeClass('soft_kb_reserved');
@@ -669,6 +670,8 @@ function softKbHide() {
 	jawnSoftField = null;
 	if (typeof jawnosSearchResultsPlace === 'function') { setTimeout(jawnosSearchResultsPlace, 0); }
 	$('#chat_soft_toggle').removeClass('active').attr('aria-expanded', 'false');
+	// the band the keys took goes back to every window they shrank
+	if (typeof windowFitAllSoon == 'function') { windowFitAllSoon(1); }
 }
 
 function softKbVisible() {
@@ -861,12 +864,22 @@ function softKbReserve() {
 	$('.chat_shell').css('padding-bottom', '');
 	$('.soft_kb_reserved').css('padding-bottom', '').removeClass('soft_kb_reserved');
 	var dock = $('#jawn_soft_keyboard');
-	if (!dock.is(':visible') || !jawnSoftField) { return; }
+	if (!dock.is(':visible') || !jawnSoftField) {
+		// the keys are away: no window owes them room, and the notes page that
+		// pads itself by the lift must get none
+		if (document.body && document.body.style) { document.body.style.removeProperty('--soft_kb_h'); }
+		return;
+	}
 	// the dock and taskbar rules lift themselves by this much
 	var lift = softKbLift(dock);
 	if (document.body && document.body.style) {
 		document.body.style.setProperty('--soft_kb_h', lift + 'px');
 	}
+	// The window holding the field gives up the band the keys cover, so the row
+	// the person types in stays above them; windowFit saves its height and
+	// hands it back when the keys close.
+	var holder = $(jawnSoftField).closest('.wind');
+	if (holder.length && typeof windowFit == 'function') { windowFit(holder); }
 	// the search dropdown lives in the space above the keys, and the keys just
 	// changed height
 	if (typeof jawnosSearchResultsPlace === 'function') { jawnosSearchResultsPlace(); }
