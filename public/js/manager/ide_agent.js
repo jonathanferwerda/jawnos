@@ -595,6 +595,9 @@ function ideAgentSelect(name, host, title) {
 	panel.attr('conversation', name).data('coding_host', host);
 	panel.find('.coding_chat_log').empty();
 	panel.find('.coding_chat_input').val('');
+	// The inline chat changes threads in one panel; its draft is keyed by the
+	// conversation, so the one typed here comes back after a reload.
+	if (typeof codingChatDraftRestore === 'function') { codingChatDraftRestore(panel); }
 	// a fresh thread starts with an empty stats line; the reattach fills it in
 	if (typeof codingChatStatsReset === 'function') { codingChatStatsReset(panel); }
 	$('#ide_agent .ide_agent_empty').hide();
@@ -663,6 +666,9 @@ function ideAgentSend() {
 	if (!task) { return; }
 	var host = panel.data('coding_host') || 'local';
 	input.val('');
+	if (typeof jawnosDraftClear === 'function' && typeof codingChatDraftKey === 'function') {
+		jawnosDraftClear(codingChatDraftKey(panel));
+	}
 
 	// a new ask is a new run: forget the last one's count and any poller still
 	// waiting on it, so its steps never land in the new answer

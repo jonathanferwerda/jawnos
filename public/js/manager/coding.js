@@ -101,6 +101,9 @@ function codingChatSend(mount) {
 	var task = $.trim(input.val() || '');
 	if (!task) { return; }
 	input.val('');
+	if (typeof jawnosDraftClear === 'function' && typeof codingChatDraftKey === 'function') {
+		jawnosDraftClear(codingChatDraftKey(panel));
+	}
 	// a new ask is a new run: forget the last one's count and any poller still
 	// waiting on it, so its steps never land in the new answer
 	var waiting = panel.data('coding_poll_timer');
