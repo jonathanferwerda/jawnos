@@ -200,14 +200,38 @@ sub metrics_path {
 # is a tested whole. The promoter reads this record and fast-forwards main to it
 # without running the suite again; a tip that does not match (a hand push, a
 # ticket landed by an older coordinator) still gets the full gate.
+#
+# `tested.json` is one slot: every wave overwrites it, which is fine for the
+# working->main step while working and main are the only two branches. A middle
+# candidate branch (testing) needs its own record, or the next wave erases the
+# proof the release step would trust. The branch form is a second file named for
+# the destination branch; a caller that asks for it reads that file first and
+# falls back to the one slot when the branch has no record yet.
 sub tested_path {
 	my ($dir) = @_;
 	return "$dir/tested.json";
 }
 
+# A branch name made safe for a filename. Branch names here are simple, but a
+# slash or a dot must never turn the record into a path outside the queue dir.
+sub tested_branch_path {
+	my ($dir, $branch) = @_;
+	return undef unless defined $branch && length $branch;
+	my $key = $branch;
+	$key =~ s/[^A-Za-z0-9_.-]+/_/g;
+	$key =~ s/^[._]+//;
+	return undef unless length $key;
+	return "$dir/tested-$key.json";
+}
+
 sub tested_read {
-	my ($dir) = @_;
-	open(my $fh, '<', tested_path($dir)) or return undef;
+	my ($dir, $branch) = @_;
+	my $path = tested_path($dir);
+	if (defined $branch && length $branch) {
+		my $bpath = tested_branch_path($dir, $branch);
+		$path = $bpath if defined $bpath && -e $bpath;
+	}
+	open(my $fh, '<', $path) or return undef;
 	local $/;
 	my $text = <$fh>;
 	close $fh;
@@ -218,7 +242,17 @@ sub tested_read {
 sub tested_write {
 	my ($dir, $sha, %a) = @_;
 	return 0 unless defined $sha && $sha =~ /^[0-9a-f]{7,64}$/;
-	my $path = tested_path($dir);
+	my $branch = delete $a{'branch'};
+	my $ok = _tested_write_file(tested_path($dir), $sha, %a);
+	if (defined $branch && length $branch) {
+		my $bpath = tested_branch_path($dir, $branch);
+		$ok = _tested_write_file($bpath, $sha, %a) && $ok if defined $bpath;
+	}
+	return $ok;
+}
+
+sub _tested_write_file {
+	my ($path, $sha, %a) = @_;
 	my $tmp = "$path.$$.tmp";
 	open(my $fh, '>', $tmp) or return 0;
 	print $fh json()->encode({ sha => $sha, at => time, %a });

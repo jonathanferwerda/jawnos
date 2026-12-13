@@ -264,6 +264,24 @@ like($out, qr/Queue to working/, 'and sends the work to working');
 );
 is($code, 0, "the owner's hand-land marker lets main move") or diag($out);
 
+# testing is the release candidate the chain promotes from, so it is
+# promoter-owned too: a hand commit there breaks main<-testing<-working.
+($code, $out) = &run_hook(
+	home => tempdir(CLEANUP => 1),
+	probe => "1;\n",
+	no_main_marker => 1,
+	remote_ref => 'refs/heads/testing',
+);
+isnt($code, 0, 'a push to testing without the promoter marker is refused');
+like($out, qr/release candidate/, 'the refusal names the candidate');
+like($out, qr/Queue to working/, 'and sends the work to working');
+($code, $out) = &run_hook(
+	home => tempdir(CLEANUP => 1),
+	probe => "1;\n",
+	remote_ref => 'refs/heads/testing',
+);
+is($code, 0, 'the promoter marker lets testing move') or diag($out);
+
 # 9. a branch push is untouched by the main rule
 ($code, $out) = &run_hook(
 	home => tempdir(CLEANUP => 1),

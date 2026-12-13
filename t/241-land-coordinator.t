@@ -1,4 +1,4 @@
-# tests-for: scripts/land_lib.pl scripts/land_enqueue.pl scripts/land_status.pl scripts/land_coordinator.pl scripts/land_warden.pl scripts/land_promote.pl scripts/systemd/jawnos-land-coordinator.service scripts/systemd/jawnos-land-coordinator.timer scripts/systemd/jawnos-land-warden.service scripts/systemd/jawnos-land-warden.timer scripts/systemd/jawnos-land-promote.service scripts/systemd/jawnos-land-promote.timer
+# tests-for: scripts/land_lib.pl scripts/land_enqueue.pl scripts/land_status.pl scripts/land_coordinator.pl scripts/land_warden.pl scripts/land_promote.pl scripts/systemd/jawnos-land-coordinator.service scripts/systemd/jawnos-land-coordinator.timer scripts/systemd/jawnos-land-warden.service scripts/systemd/jawnos-land-warden.timer scripts/systemd/jawnos-land-promote.service scripts/systemd/jawnos-land-promote.timer scripts/systemd/jawnos-land-testing.service scripts/systemd/jawnos-land-testing.timer
 # suite: slots 4
 # covers:    the landing queue - enqueue validation and the backup push, the
 #           coordinator's waves, one suite and one restart per wave, the hot-file
@@ -975,7 +975,7 @@ subtest 'an ignored file in the primary does not block the apply' => sub {
 	is($head, $work, 'the primary took the fast-forward beside an ignored file');
 };
 
-subtest 'the working coordinator promotes the tip; the release gate adds the nightly tests' => sub {
+subtest 'the working coordinator moves the tip to testing; the release gate adds the nightly tests' => sub {
 	my $f = fixture();
 	make_working($f);
 	git($f->{'wt1'}, 'checkout', '-B', 'agent/one', 'origin/working');
@@ -988,19 +988,28 @@ subtest 'the working coordinator promotes the tip; the release gate adds the nig
 	is($crc, 0, 'the working coordinator drains') or diag($cout);
 	my (undef, $work) = git($f->{'primary'}, 'show', 'origin/working:one.txt');
 	is($work, 'one', 'the work is on working');
-	my (undef, $promoted) = git($f->{'primary'}, 'show', 'origin/main:one.txt');
-	is($promoted, 'one', 'the end of the drain promoted it to main');
+	my (undef, $promoted) = git($f->{'primary'}, 'show', 'origin/testing:one.txt');
+	is($promoted, 'one', 'the end of the drain moved the candidate to testing');
 	my (undef, $head) = git($f->{'primary'}, 'rev-parse', 'HEAD');
 	my (undef, $main) = git($f->{'primary'}, 'rev-parse', 'main');
-	is($head, $main, 'the primary stays on main and follows it');
+	is($head, $main, 'the primary stays on main, not the candidate');
 
 	my @suite = lines("$f->{'marker'}/suite");
-	is(scalar @suite, 2, 'the release gate repeats the suite with the nightly tests');
+	is(scalar @suite, 2, 'the candidate gate repeats the suite with the nightly tests');
 	like($suite[-1], qr/--nightly/, 'the promoter asks for the nightly gates the wave skipped');
 
+	# The release is the second step: it reads the candidate's record and is a
+	# fast-forward, so the suite is not repeated.
 	my ($prc, $pout) = promoter($f);
-	is($prc, 0, 'a second promoter run is quiet') or diag($pout);
-	like($pout, qr/nothing new/, 'main already has the tip');
+	is($prc, 0, 'the release promotes the candidate') or diag($pout);
+	like($pout, qr/promoted main/, 'and moves main') or diag($pout);
+	my (undef, $released) = git($f->{'primary'}, 'show', 'origin/main:one.txt');
+	is($released, 'one', 'main now has the candidate work');
+	is(scalar(lines("$f->{'marker'}/suite")), 2, 'the release did not repeat the suite');
+
+	my ($prc2, $pout2) = promoter($f);
+	is($prc2, 0, 'a second release run is quiet') or diag($pout2);
+	like($pout2, qr/nothing new/, 'main already has the tip');
 };
 
 subtest 'a full nightly record is trusted, so the suite is not repeated' => sub {
@@ -1265,9 +1274,15 @@ subtest 'the systemd units run the coordinator and point the timer at it' => sub
 	like($wtimer, qr/OnUnitActiveSec=15min/, 'the warden timer ticks every fifteen minutes');
 	my $pservice = read_file("$real/scripts/systemd/jawnos-land-promote.service");
 	my $ptimer   = read_file("$real/scripts/systemd/jawnos-land-promote.timer");
-	like($pservice, qr/^ExecStart=.*land_promote\.pl --once$/m, 'the promoter runs the suite gate');
+	like($pservice, qr/^ExecStart=.*land_promote\.pl --once --trunk testing --main main$/m,
+		'the promoter releases testing');
 	unlike($pservice, qr/--jobs/, 'at the box budget rather than a fixed job count');
 	like($ptimer, qr/OnCalendar=Mon 04:00:00/, 'the promotion is the weekly release by default');
+	my $tservice = read_file("$real/scripts/systemd/jawnos-land-testing.service");
+	my $ttimer   = read_file("$real/scripts/systemd/jawnos-land-testing.timer");
+	like($tservice, qr/--trunk working --main testing --no-apply --no-restart/,
+		'the testing job gates working and leaves the primary');
+	like($ttimer, qr/OnCalendar=\*-\*-\* 03:00:00/, 'the candidate is daily by default');
 	like($service, qr{--trunk working --no-apply}, 'the coordinator lands to working without touching main');
 	unlike($service, qr/^ExecStart=.*--promote-now/m, 'a drain does not release by itself');
 	unlike($service, qr/^Nice=/m, 'the drain is not nicened below the agents');

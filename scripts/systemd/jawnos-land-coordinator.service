@@ -12,9 +12,10 @@ Environment=HOME=/home/jawn
 Environment=JAWNOS_QA_ROOT=/home/jawn/jawnos-qa
 # One drain at a time. The script also holds land-coordinator.lock, so a manual
 # run and the timer cannot both drain. The coordinator lands the tested waves on
-# the working branch; the primary checkout follows main, which only the promotion
-# job moves. That job is its own weekly timer (or `land_promote.pl --once` by
-# hand); add --promote-now here only to release as each drain lands.
+# the working branch; testing then takes the gated candidate and main follows
+# testing, which only the promotion jobs move. Those are their own timers (or
+# `land_promote.pl --once` by hand); add --promote-now here only to move the
+# candidate with each drain.
 # The suite job count is not pinned here: the coordinator sizes it from the
 # box's cores via scripts/test_budget.pl (the lander's share of the pool, more
 # on a bigger box), so this tracked unit works on any machine and must not pin

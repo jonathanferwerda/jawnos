@@ -19,9 +19,10 @@ plan skip_all => 'git is not installed' unless $have_git;
 subs::preload($_) for qw(git_repo_update git_origin_has_tree sync_update_branch_get git_watcher_check git_peer_update_best);
 
 # --- the setting -------------------------------------------------------------
-# A machine's branch is a setting like its cadence: main is the released code
-# and working is the newest tested code. An unset or unknown value must fall
-# back to main, never to a branch nobody publishes.
+# A machine's branch is a setting like its cadence: main is the released code,
+# testing is the release candidate and working is the newest tested code. An
+# unset or unknown value must fall back to main, never to a branch nobody
+# publishes.
 sub with_setting {
 	my ($value, $code) = @_;
 	local *subs::setting_grabber = sub {
@@ -38,18 +39,21 @@ is(with_setting('main', sub { subs::sync_update_branch_get('test') }), 'main',
 	'main is kept as chosen');
 is(with_setting('working', sub { subs::sync_update_branch_get('test') }), 'working',
 	'working is accepted');
+is(with_setting('testing', sub { subs::sync_update_branch_get('test') }), 'testing',
+	'testing is accepted');
 is(with_setting('feature/x', sub { subs::sync_update_branch_get('test') }), 'main',
 	'an unknown branch falls back to main');
 
 # --- the pull ----------------------------------------------------------------
-# The watcher must fetch and fast-forward the branch this machine chose. Both
-# branches exist on origin; a clone of main learns nothing from working unless
-# the branch is named.
+# The watcher must fetch and fast-forward the branch this machine chose. All
+# three branches exist on origin; a clone of main learns nothing from testing or
+# working unless the branch is named.
 my $tmp    = tempdir(CLEANUP => 1);
 my $origin = "$tmp/origin.git";
 my $seed   = "$tmp/seed";
 my $dev    = "$tmp/dev";
 my $dev2   = "$tmp/dev2";
+my $dev3   = "$tmp/dev3";
 
 sub run {
 	my ($cwd, @args) = @_;
@@ -75,7 +79,14 @@ run($seed, 'add', '-A');
 run($seed, 'commit', '-qm', 'v0.1.1 - one');
 run($seed, 'push', '-q', 'origin', 'main');
 
-run($seed, 'checkout', '-q', '-b', 'working');
+run($seed, 'checkout', '-q', '-b', 'testing', 'main');
+write_file("$seed/VERSION", "0.1.1.1\n");
+write_file("$seed/code.txt", "candidate\n");
+run($seed, 'add', '-A');
+run($seed, 'commit', '-qm', 'v0.1.1.1 - candidate');
+run($seed, 'push', '-q', 'origin', 'testing');
+
+run($seed, 'checkout', '-q', '-b', 'working', 'testing');
 write_file("$seed/VERSION", "0.1.2\n");
 write_file("$seed/code.txt", "two\n");
 run($seed, 'add', '-A');
@@ -85,6 +96,7 @@ run($seed, 'checkout', '-q', 'main');
 
 run($tmp, 'clone', '-q', $origin, $dev);
 run($tmp, 'clone', '-q', $origin, $dev2);
+run($tmp, 'clone', '-q', $origin, $dev3);
 
 my ($st, $out) = subs::git_repo_update({ repo => $dev, branch => 'working' });
 is($st, 'updated', 'the chosen branch is the one it fast-forwards') or diag($out);
@@ -96,6 +108,11 @@ is($main_st, 'current', 'a machine on main is already current, though working is
 	or diag($main_out);
 is(capture($dev2, 'rev-parse', 'HEAD'), capture($seed, 'rev-parse', 'main'),
 	'and it stays on the main tip');
+
+my ($test_st, $test_out) = subs::git_repo_update({ repo => $dev3, branch => 'testing' });
+is($test_st, 'updated', 'a machine on testing fast-forwards the candidate') or diag($test_out);
+is(capture($dev3, 'rev-parse', 'HEAD'), capture($seed, 'rev-parse', 'testing'),
+	'HEAD is the testing tip, between main and working');
 
 my $working_tree = capture($seed, 'rev-parse', 'working^{tree}');
 is(subs::git_origin_has_tree($dev2, $working_tree, 'working'), 1,
@@ -198,6 +215,7 @@ like($body, qr/id="update_branch_select"[^>]*class="update_branch_select"/,
 	'the Dev panel has the branch select');
 like($body, qr/class="update_branch_select"[^>]*data-device=/, 'it is saved for this machine');
 like($body, qr/value="working"/, 'working is offered');
+like($body, qr/value="testing"/, 'testing is offered');
 like($body, qr/value="main"/, 'and main is offered');
 like(read_file("$FindBin::Bin/../templates/configure/device_lister.html.ep"),
 	qr/sync_update_branch_get/, 'the page reads the setting');

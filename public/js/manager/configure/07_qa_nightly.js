@@ -399,7 +399,7 @@ $(function() {
 	if ($('#plat_qa').length && $('#plat_qa').is(':visible')) { qaRefresh(); qaScheduleRefresh(); qaReportsRefresh(); releaseScheduleRefresh(); }
 });
 
-// ---- release schedule (when working is promoted to main) ---------------------
+// ---- release schedule (when testing is promoted to main) --------------------
 // The promoter's timer ships weekly; this card rewrites its schedule through a
 // drop-in on this machine. A preset sends "weekly at 04:00"; Custom sends the
 // phrase itself, so "every third friday of the month" is translated server-side.

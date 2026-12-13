@@ -762,8 +762,9 @@ sub sync_update_interval_get {
 }
 
 # Which branch this machine's code watcher follows. A per-machine setting, like
-# its cadence: a house box can ride `working` (the newest landed, tested code)
-# while a release candidate stays on `main`. `main` is the fallback, which is
+# its cadence: a test device can ride `testing` (the release candidate the full
+# gate has passed), a house box can ride `working` (the newest landed, tested
+# code), and a released build stays on `main`. `main` is the fallback, which is
 # what every machine followed before this control existed, and an unknown value
 # must never point the watcher at a branch nobody publishes.
 sub sync_update_branch_get {
@@ -774,7 +775,7 @@ sub sync_update_branch_get {
 	my $v = &subs::setting_grabber(\%q);
 	$v = &subs::setting_grabber({ app => 'sync', setting => 'update_branch' })
 		unless defined $v && length $v;
-	return 'main' unless defined $v && $v =~ /^(?:main|working)$/;
+	return 'main' unless defined $v && $v =~ /^(?:main|working|testing)$/;
 	return $v;
 }
 

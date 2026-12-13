@@ -1,6 +1,6 @@
 #!/usr/bin/perl
 
-# Promote the working branch to main, after testing it.
+# Promote one tested branch to another.
 #
 #   perl scripts/land_promote.pl --once
 #   perl scripts/land_promote.pl --once --dry-run
@@ -8,26 +8,43 @@
 #
 # --jobs defaults to the box's lander budget (see scripts/test_budget.pl).
 #
-# The working branch is the coordinator's trunk: agents land their tickets
-# there, tested. main is the stable branch the app runs. This job takes the land
-# lock (so a wave is never half-landed), rebases nothing, and only then
-# fast-forwards main to the working tip and restarts the primary checkout. The
-# coordinator records the tip and the scope of the suite it passed; a record is
-# trusted only when it says the tip passed the FULL suite AND the nightly
-# hardware gates. A working wave is non-nightly by design, a scoped wave and a
-# hand push are not full, so the release branch normally runs the suite itself.
+# The shipped chain is working -> testing -> main:
+#
+#   perl scripts/land_promote.pl --once --trunk working --main testing \
+#        --no-apply --no-restart
+#   perl scripts/land_promote.pl --once --trunk testing --main main
+#
+# --trunk is the source branch and --main is the destination (--from/--to are
+# aliases). A candidate promotion (destination is not main) passes --no-apply:
+# it moves the candidate branch and leaves the primary checkout on main, so a
+# candidate never becomes the running app. --no-restart is redundant with
+# --no-apply but the unit passes it explicitly.
+#
+# working is the coordinator's trunk: agents land their tickets there, tested.
+# testing is the release candidate: the newest working tip after the release
+# gate. main is the stable branch the app runs. This job takes the land lock
+# (so a wave is never half-landed), rebases nothing, and only then fast-forwards
+# the destination to the source tip and (unless --no-apply) restarts the primary
+# checkout. The coordinator records the tip and the scope of the suite it
+# passed; a record is trusted only when it says the tip passed the FULL suite
+# AND the nightly hardware gates. A working wave is non-nightly by design, a
+# scoped wave and a hand push are not full, so the candidate promotion normally
+# runs the release suite itself and records the tip under the candidate branch's
+# name. The release promotion reads that record and is a pure fast-forward; a
+# candidate moved by hand falls back to running the suite.
 # That release suite is the picker's release tier over the files changed
 # since main (audits and claimed nightly tests included; a t/lib change, no
 # picker or an older picker falls back to the full nightly suite), under the
 # gate lease and with one targeted retry of the failed files - the full
 # 1,200-test run took ~10 minutes under load and lost whole promotions to
 # one timing flake. A passing release suite is recorded, so a promote that
-# then fails to push does not re-run it for the same tip. If main is not an
-# ancestor of working, or the suite is red, nothing moves; the event log
-# says why.
+# then fails to push does not re-run it for the same tip. If the destination is
+# not an ancestor of the source, or the suite is red, nothing moves; the event
+# log says why.
 #
-# It bootstraps origin/working from origin/main when the branch does not exist
-# yet. One promotion at a time; a held land lock is a later look, not a failure.
+# It bootstraps a missing source from the destination (working from main), and a
+# missing middle tier from main (testing on its first run). One promotion at a
+# time; a held land lock is a later look, not a failure.
 
 use strict;
 use warnings;
@@ -56,24 +73,29 @@ my %opt = (
 	'timeout'   => 1800,
 	'lock_wait' => 180,
 	'restart'   => 1,
+	'apply'     => 1,
 	'once'    => 0,
 	'dry_run' => 0,
 );
 GetOptions(
-	'trunk=s'    => \$opt{'trunk'},
-	'main=s'     => \$opt{'main'},
-	'jobs=s'     => \$opt{'jobs'},
+	'trunk|from=s' => \$opt{'trunk'},
+	'main|to=s'    => \$opt{'main'},
+	'jobs=s'      => \$opt{'jobs'},
 	'timeout=s'   => \$opt{'timeout'},
 	'lock-wait=s' => \$opt{'lock_wait'},
-	'no-restart' => sub { $opt{'restart'} = 0 },
-	'once'       => \$opt{'once'},
-	'dry-run'    => \$opt{'dry_run'},
-	'help'       => \$opt{'help'},
+	'no-restart'  => sub { $opt{'restart'} = 0 },
+	'no-apply'    => sub { $opt{'apply'} = 0 },
+	'once'        => \$opt{'once'},
+	'dry-run'     => \$opt{'dry_run'},
+	'help'        => \$opt{'help'},
 ) or usage(2);
 usage(0) if $opt{'help'};
 usage(2) unless $opt{'jobs'} =~ /^\d+$/ && $opt{'jobs'} >= 1 && $opt{'jobs'} <= 8;
 usage(2) unless $opt{'timeout'} =~ /^\d+$/ && $opt{'timeout'} > 0;
 usage(2) unless $opt{'lock_wait'} =~ /^\d+$/;
+usage(2) unless $opt{'trunk'} =~ /\A[A-Za-z0-9][A-Za-z0-9._\/-]*\z/;
+usage(2) unless $opt{'main'}  =~ /\A[A-Za-z0-9][A-Za-z0-9._\/-]*\z/;
+usage(2) if $opt{'trunk'} eq $opt{'main'};
 
 my ($root, $common) = eval { LandQueue::repo() };
 if (!$root) {
@@ -118,6 +140,29 @@ if ($frc != 0) {
 
 my $working = "origin/$opt{'trunk'}";
 my $main = "origin/$opt{'main'}";
+# A middle tier starts at main, the common released ancestor. The original
+# bootstrap below covers a missing source (working from main); this covers the
+# other side, testing on its first working->testing run. Creating it at main
+# means the first run sees the whole candidate delta and gates it, rather than
+# silently creating testing at the working tip and waiting for a wave.
+if (!ref_exists($main) && $opt{'main'} ne 'main') {
+	if ($opt{'dry_run'}) {
+		print "land_promote: would create $main from origin/main\n";
+		exit 0;
+	}
+	my ($crc, $cout) = push_tested($primary, "origin/main:refs/heads/$opt{'main'}");
+	if ($crc != 0) {
+		print STDERR "land_promote: could not create $main from origin/main: $cout\n";
+		event('create_failed', working => '', main => '');
+		exit 0;
+	}
+	git_in($primary, 'fetch', 'origin', '--quiet');
+	if (!ref_exists($main)) {
+		print STDERR "land_promote: $main still does not exist after the create\n";
+		event('create_failed', working => '', main => '');
+		exit 0;
+	}
+}
 if (!ref_exists($working)) {
 	if ($opt{'dry_run'}) {
 		print "land_promote: would create $working from $main\n";
@@ -157,11 +202,21 @@ my $log = "$qa_root/promote-$stamp.log";
 
 # The coordinator records the tip and the scope of the suite it passed before it
 # pushes. Only a tip it tested with the FULL suite is promoted without another
-# run: a scoped working gate is the fast gate, and main is the release branch,
-# so a release always runs everything. A hand push (no record) is the same.
+# run: a scoped working gate is the fast gate, so a candidate or a release
+# always runs everything. A hand push (no record) is the same.
+#
+# The candidate promotion writes its record under the candidate branch's name
+# (tested-testing.json) as well as the global slot, because every wave
+# overwrites the slot. The release promotion reads the source branch's record
+# first and only then the slot, so a working wave after the candidate promotion
+# cannot erase the evidence the release trusts.
 my $working_sha = ref_sha($working);
 my $main_sha = ref_sha($main);
-my $tested = LandQueue::tested_read($dir);
+my $tested = LandQueue::tested_read($dir, $opt{'trunk'});
+if (!$tested || ($tested->{'sha'} // '') ne $working_sha) {
+	my $global = LandQueue::tested_read($dir);
+	$tested = $global if $global && ($global->{'sha'} // '') eq $working_sha;
+}
 my $recorded = ($tested && ($tested->{'sha'} // '') eq $working_sha) ? 1 : 0;
 my $trusted = ($recorded
 	&& (($tested->{'scope'} // '') eq 'full' || ($tested->{'scope'} // '') eq 'release')
@@ -178,6 +233,15 @@ if ($trusted) {
 	print "land_promote: $working is the tip tested with the "
 		. (($tested->{'scope'} // '') eq 'release' ? 'release' : 'full nightly')
 		. " suite; the suite is not repeated\n";
+	# The evidence may have come from the global slot for the source; pin it
+	# under the destination as well, so a later wave cannot erase it before the
+	# next promotion in the chain reads it.
+	if ($opt{'main'} ne 'main') {
+		LandQueue::tested_write($dir, $working_sha,
+			trunk => $opt{'trunk'}, size => ($tested->{'size'} // 0),
+			scope => ($tested->{'scope'} // 'release'), nightly => 1, release => 1,
+			branch => $opt{'main'});
+	}
 }
 else {
 	make_path($promote_root) unless -d $promote_root;
@@ -247,10 +311,12 @@ else {
 		exit 0;
 	}
 	# Record the pass for this exact tip: if the push below is refused, the
-	# next promoter run trusts the record instead of re-running the suite.
+	# next promoter run trusts the record instead of re-running the suite. A
+	# candidate also gets its own named record for the next step in the chain.
 	LandQueue::tested_write($dir, $working_sha,
 		trunk => $opt{'trunk'}, size => scalar(@delta),
-		scope => ($scope eq 'full' ? 'full' : 'release'), nightly => 1, release => 1);
+		scope => ($scope eq 'full' ? 'full' : 'release'), nightly => 1, release => 1,
+		($opt{'main'} ne 'main' ? (branch => $opt{'main'}) : ()));
 }
 
 my $version_at = $worktree_made ? $wt : $primary;
@@ -266,12 +332,19 @@ $subject =~ s/\s+$//;
 my ($prc, $pout) = push_tested($primary, "$working:refs/heads/$opt{'main'}");
 if ($prc != 0) {
 	git_in($primary, 'worktree', 'remove', '--force', $wt) if $worktree_made;
-	print STDERR "land_promote: the main push was refused: $pout\n";
-	event('push_rejected', working => $working_sha, main => $main_sha, version => $version);
+	print STDERR "land_promote: the $opt{'main'} push was refused: $pout\n";
+	event('push_rejected', from => $opt{'trunk'}, to => $opt{'main'},
+		working => $working_sha, main => $main_sha, version => $version);
 	exit 0;
 }
 
-my ($applied, $apply_why, $restart) = apply_primary($primary, $opt{'main'}, $opt{'restart'} ? $version : '', $subject);
+# A candidate promotion leaves the primary checkout on main: --no-apply is what
+# keeps the soak branch off the running app. --no-restart alone is not enough,
+# because apply_primary would still fast-forward the primary to the candidate.
+my ($applied, $apply_why, $restart) = (1, '', 'skipped');
+if ($opt{'apply'}) {
+	($applied, $apply_why, $restart) = apply_primary($primary, $opt{'main'}, $opt{'restart'} ? $version : '', $subject);
+}
 if (!$applied) {
 	print STDERR "land_promote: promoted $working_sha, but the primary checkout did not take it: $apply_why\n";
 }
@@ -282,9 +355,10 @@ else {
 	print "land_promote: promoted $opt{'main'} to $working_sha" . (length $version ? " (v$version)" : '') . "\n";
 }
 event('promoted',
+	from => $opt{'trunk'}, to => $opt{'main'},
 	working => $working_sha, main => $main_sha, version => $version,
 	suite => $trusted ? 'recorded' : 'ran',
-	apply => $applied ? 'ok' : 'blocked', restart => $restart,
+	apply => $opt{'apply'} ? ($applied ? 'ok' : 'blocked') : 'skipped', restart => $restart,
 );
 git_in($primary, 'worktree', 'remove', '--force', $wt) if $worktree_made;
 exit 0;
@@ -350,17 +424,22 @@ sub git_in {
 sub usage {
 	my ($code) = @_;
 	print STDERR <<'USAGE';
-land_promote.pl - test working and fast-forward main to it
+land_promote.pl - test a source branch and fast-forward a destination to it
   perl scripts/land_promote.pl [--once] [--trunk working] [--main main]
                                [--jobs N] [--timeout 1800] [--lock-wait 180]
-                               [--no-restart] [--dry-run]
-  The working branch is the coordinator's trunk. This job holds the land lock
-  (waiting up to --lock-wait seconds for a wave to finish), promotes a tip
-  already recorded as tested without repeating its suite, and otherwise runs
-  the release-tier suite for the files changed since main (the full nightly
-  suite when the picker cannot scope the delta). Only then does it
-  fast-forward main and restart the primary checkout. It never rebases or
-  integrates a ticket.
+                               [--no-restart] [--no-apply] [--dry-run]
+  --trunk (alias --from) is the source; --main (alias --to) is the
+  destination. The shipped chain is working -> testing -> main:
+    land_promote.pl --once --trunk working --main testing --no-apply --no-restart
+    land_promote.pl --once --trunk testing --main main
+  A candidate promotion passes --no-apply so the primary checkout stays on
+  main; --no-restart alone would still fast-forward it. This job holds the
+  land lock (waiting up to --lock-wait seconds for a wave to finish), promotes
+  a tip already recorded as tested without repeating its suite, and otherwise
+  runs the release-tier suite for the files changed since main (the full
+  nightly suite when the picker cannot scope the delta). Only then does it
+  fast-forward the destination and, unless --no-apply, the primary checkout.
+  It never rebases or integrates a ticket.
 USAGE
 	exit $code;
 }

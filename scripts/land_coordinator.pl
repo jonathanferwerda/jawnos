@@ -702,10 +702,15 @@ sub promote_now {
 	my ($primary, $opt) = @_;
 	my $script = "$primary/scripts/land_promote.pl";
 	if (!-f $script) {
-		logit("promote now: $script is missing; the promoter timer will get it");
+		logit("promote now: $script is missing; the testing timer will get it");
 		return;
 	}
-	my ($rc, $out) = LandQueue::run_cmd($^X, $script, '--once', '--jobs', $opt->{'jobs'});
+	# Move the candidate, never main: the release is the weekly timer's job, and
+	# skipping testing would put main ahead of the tier it promotes from. The
+	# candidate promotion must not apply to the primary (--no-apply) or restart.
+	my ($rc, $out) = LandQueue::run_cmd($^X, $script, '--once',
+		'--trunk', 'working', '--main', 'testing',
+		'--no-apply', '--no-restart', '--jobs', $opt->{'jobs'});
 	for my $line (split /\n/, $out // '') {
 		next unless length $line;
 		logit("promote now: $line");
@@ -1103,10 +1108,11 @@ land_coordinator.pl - drain the landing queue in waves
   --coalesce-quiet N is the quiet window (default 2), so a lone ticket
   waits about N seconds and a burst waits for its last arrival (0 disables the
   wait). --no-reuse-tested-tree makes a moved trunk re-run the wave's suite
-  even when its new commits miss every tested path. --promote-now promotes
-  when a drain lands (the release timer and land_promote.pl --once are the other
-  ways to move main). --jobs defaults to the box's lander budget from
-  scripts/test_budget.pl.
+  even when its new commits miss every tested path. --promote-now moves the
+  tested wave to testing when a drain lands (the testing timer is the safety
+  net; the release timer and
+  land_promote.pl --once --trunk testing --main main are the ways to move main).
+  --jobs defaults to the box's lander budget from scripts/test_budget.pl.
 USAGE
 	exit $code;
 }

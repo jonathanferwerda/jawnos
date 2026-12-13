@@ -1,0 +1,158 @@
+# tests-for: scripts/land_promote.pl scripts/land_lib.pl scripts/systemd/jawnos-land-testing.service scripts/systemd/jawnos-land-testing.timer scripts/systemd/jawnos-land-promote.service scripts/systemd/jawnos-land-promote.timer
+# suite: slots 1
+# covers:    the working -> testing -> main chain: a candidate promotion moves
+#           testing without applying to the primary, records the candidate tip
+#           under testing's name, and the release promotion trusts that record
+#           after a working wave overwrites the single global slot
+
+use strict;
+use warnings;
+
+use Cwd qw(abs_path getcwd);
+use File::Path qw(make_path);
+use File::Slurp qw(read_file write_file);
+use File::Temp qw(tempdir);
+use FindBin;
+use IPC::Open3 qw(open3);
+use JSON::PP ();
+use Test::More;
+
+my $real = abs_path("$FindBin::Bin/..");
+my $have_git = `git --version 2>/dev/null`;
+plan skip_all => 'git is not installed' unless $have_git;
+
+my $tmp     = tempdir(CLEANUP => 1);
+my $origin  = "$tmp/origin.git";
+my $seed    = "$tmp/seed";
+my $primary = "$tmp/primary";
+my $qa      = "$tmp/qa";
+my $marker  = "$tmp/suite-ran";
+
+sub run {
+	my ($cwd, @args) = @_;
+	system('git', '-C', $cwd, @args) == 0
+		or die "git -C $cwd @args failed\n";
+}
+
+sub capture {
+	my ($cwd, @args) = @_;
+	my $out = `git -C "$cwd" @args 2>&1`;
+	chomp $out;
+	return $out;
+}
+
+# Run the real promoter against the fixture with the fixture as cwd. The script
+# lives in the worktree, so FindBin finds the real land_lib.pl and test_budget.pl;
+# every git operation follows LandQueue::repo() from the cwd.
+sub run_promote {
+	my (@args) = @_;
+	my $old = getcwd();
+	chdir($primary) or die "chdir primary: $!";
+	local $ENV{'JAWNOS_QA_ROOT'} = $qa;
+	local $ENV{'JAWNOS_TEST_SLOTS_DIR'} = "$tmp/slots";
+	local $ENV{'HOME'} = $tmp;
+	my ($wtr, $rdr);
+	# The same handle for the child's stdout and stderr merges the two, so one
+	# read cannot deadlock on a pipe the other side is waiting to drain.
+	my $pid = open3($wtr, $rdr, $rdr, $^X, "$real/scripts/land_promote.pl", @args);
+	close $wtr;
+	my $out = do { local $/; <$rdr> } // '';
+	waitpid($pid, 0);
+	my $rc = $? >> 8;
+	chdir($old) or die "chdir back: $!";
+	return ($rc, $out);
+}
+
+run($tmp, 'init', '--bare', '-q', '--initial-branch=main', $origin);
+run($tmp, 'clone', '-q', $origin, $seed);
+run($seed, 'config', 'user.email', 'test@jawnos.invalid');
+run($seed, 'config', 'user.name', 'JawnOS test');
+
+write_file("$seed/VERSION", "0.1.1\n");
+write_file("$seed/code.txt", "one\n");
+run($seed, 'add', '-A');
+run($seed, 'commit', '-qm', 'v0.1.1 - one');
+run($seed, 'push', '-q', 'origin', 'main');
+
+# The working branch carries a fake suite so the test can prove the trusted
+# promotions do not run it and a hand-moved candidate does.
+make_path("$seed/scripts");
+write_file("$seed/scripts/run_tests.pl", <<"PL");
+#!/usr/bin/perl
+open(my \$fh, '>>', '$marker') or die \$!;
+print \$fh "ran\\n";
+close \$fh;
+exit 0;
+PL
+chmod 0755, "$seed/scripts/run_tests.pl";
+run($seed, 'checkout', '-q', '-b', 'working', 'main');
+write_file("$seed/VERSION", "0.1.2\n");
+write_file("$seed/code.txt", "two\n");
+run($seed, 'add', '-A');
+run($seed, 'commit', '-qm', 'v0.1.2 - two');
+run($seed, 'push', '-q', 'origin', 'working');
+run($seed, 'checkout', '-q', 'main');
+
+# No origin/testing yet: the first candidate run must create it at main.
+run($tmp, 'clone', '-q', $origin, $primary);
+run($primary, 'config', 'user.email', 'test@jawnos.invalid');
+run($primary, 'config', 'user.name', 'JawnOS test');
+
+my $working_sha = capture($primary, 'rev-parse', 'origin/working');
+my $main_sha = capture($primary, 'rev-parse', 'origin/main');
+make_path("$primary/.git/land-queue");
+write_file("$primary/.git/land-queue/tested.json", JSON::PP->new->encode({
+	sha => $working_sha, at => time, scope => 'release', nightly => 1, release => 1,
+}));
+
+# --- the candidate promotion -------------------------------------------------
+my ($rc, $out) = run_promote('--once', '--trunk', 'working', '--main', 'testing',
+	'--no-apply', '--no-restart');
+is($rc, 0, 'the candidate promotion exits 0') or diag($out);
+run($primary, 'fetch', '-q', 'origin');
+is(capture($primary, 'rev-parse', 'origin/testing'), $working_sha,
+	'testing moved to the working tip');
+is(capture($primary, 'rev-parse', 'HEAD'), $main_sha,
+	'--no-apply leaves the primary on main');
+ok(!-e $marker, 'a recorded tip does not re-run the suite');
+is(read_file("$primary/code.txt"), "one\n", 'the primary tree still carries main, not the candidate');
+
+my $candidate_record = eval { JSON::PP->new->decode(read_file("$primary/.git/land-queue/tested-testing.json")) };
+ok(ref $candidate_record eq 'HASH', 'the candidate wrote a record named for testing');
+is($candidate_record->{'sha'} // '', $working_sha, 'and it names the candidate tip');
+
+# --- the release promotion ---------------------------------------------------
+# A working wave overwrites the single global slot after the candidate moved.
+# The release must still find testing's own record and skip the suite.
+write_file("$primary/.git/land-queue/tested.json", JSON::PP->new->encode({
+	sha => '0' x 40, at => time, scope => 'paths', nightly => 0,
+}));
+my ($rrc, $rout) = run_promote('--once', '--trunk', 'testing', '--main', 'main', '--no-restart');
+is($rrc, 0, 'the release promotion exits 0') or diag($rout);
+run($primary, 'fetch', '-q', 'origin');
+is(capture($primary, 'rev-parse', 'origin/main'), $working_sha,
+	'main moved to the tested candidate');
+is(capture($primary, 'rev-parse', 'HEAD'), $working_sha,
+	'the primary fast-forwarded to main');
+ok(!-e $marker, 'the release trusts testing\'s record after the global slot changed');
+is(read_file("$primary/code.txt"), "two\n", 'the primary carries the candidate tree');
+
+# --- a hand-moved candidate is not trusted -----------------------------------
+# Move testing by hand (no matching record) and prove the release runs the
+# suite instead of promoting an untested tip.
+run($seed, 'fetch', '-q', 'origin');
+run($seed, 'checkout', '-q', '-B', 'testing', 'origin/testing');
+write_file("$seed/code.txt", "three\n");
+run($seed, 'add', '-A');
+run($seed, 'commit', '-qm', 'v0.1.3 - hand moved');
+run($seed, 'push', '-q', 'origin', 'testing');
+my $hand_sha = capture($seed, 'rev-parse', 'testing');
+my ($hrc, $hout) = run_promote('--once', '--trunk', 'testing', '--main', 'main', '--no-restart');
+is($hrc, 0, 'the release of a hand-moved candidate exits 0') or diag($hout);
+run($primary, 'fetch', '-q', 'origin');
+ok(-e $marker, 'an untrusted candidate runs the suite');
+is(capture($primary, 'rev-parse', 'origin/main'), $hand_sha,
+	'and only a green suite moves main');
+is(read_file("$primary/code.txt"), "three\n", 'the primary carries the hand-moved tree');
+
+done_testing();

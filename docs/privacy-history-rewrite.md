@@ -84,11 +84,11 @@ git remote add origin https://github.com/OWNER/REPO.git
 git push --force --mirror origin
 ```
 
-`--mirror` updates `main`, `working`, every `agent/*` branch, and every tag, and **deletes remote refs the mirror does not have**. Confirm the mirror holds every ref you intend to keep. If branch protection blocks force-pushes, lift it for this push and restore it immediately.
+`--mirror` updates `main`, `testing`, `working`, every `agent/*` branch, and every tag, and **deletes remote refs the mirror does not have**. Confirm the mirror holds every ref you intend to keep. If branch protection blocks force-pushes, lift it for this push and restore it immediately.
 
-The pre-push hook (`.githooks/pre-push`, enabled with `core.hooksPath .githooks`) blocks `refs/heads/main` unless `JAWNOS_LAND_PROMOTE=1` or `JAWNOS_OWNER_HAND_LAND=1` is set, and also runs the parse guard, help audit, and full suite. A mirror clone has no hooks installed; a push from a normal clone needs the owner flag or `--no-verify`. For this one push `--no-verify` is acceptable: the content is the already-tested tree minus the redactions — say so in the handoff.
+The pre-push hook (`.githooks/pre-push`, enabled with `core.hooksPath .githooks`) blocks `refs/heads/main` and `refs/heads/testing` unless `JAWNOS_LAND_PROMOTE=1` or `JAWNOS_OWNER_HAND_LAND=1` is set, and also runs the parse guard, help audit, and full suite. A mirror clone has no hooks installed; a push from a normal clone needs the owner flag or `--no-verify`. For this one push `--no-verify` is acceptable: the content is the already-tested tree minus the redactions — say so in the handoff.
 
-`land_promote.pl` fast-forwards `main` to `working`, and `agent_land.pl` rebases and bumps `VERSION` on the current tip. After a rewrite both see a different history: pause the queue, empty in-flight tickets, and rebase or recreate every agent branch onto the new `working` before landing resumes. Never enqueue a branch that still contains the old base. The owner performs the force-push; agents must not run these commands by hand.
+`land_promote.pl` fast-forwards `testing` to `working` and `main` to `testing`, and `agent_land.pl` rebases and bumps `VERSION` on the current tip. After a rewrite both see a different history: pause the queue, empty in-flight tickets, recreate `testing` from the new `main`, and rebase or recreate every agent branch onto the new `working` before landing resumes. Never enqueue a branch that still contains the old base. The owner performs the force-push; agents must not run these commands by hand.
 
 ## 6. After the rewrite
 

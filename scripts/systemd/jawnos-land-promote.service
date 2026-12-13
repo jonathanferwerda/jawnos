@@ -1,5 +1,5 @@
 [Unit]
-Description=JawnOS land promotion (test working, fast-forward main)
+Description=JawnOS land release (test testing, fast-forward main)
 Documentation=file:/home/jawn/jawnos/docs/AGENTS-concurrency.md
 After=network-online.target
 Wants=network-online.target
@@ -10,13 +10,16 @@ User=jawn
 WorkingDirectory=/home/jawn/jawnos
 Environment=HOME=/home/jawn
 Environment=JAWNOS_QA_ROOT=/home/jawn/jawnos-qa
-# One promotion at a time, and never while the working coordinator is integrating
-# a wave: the job takes the same land lock. The suite's job count comes from the
-# box's lander budget (scripts/test_budget.pl), so the unit fits a box with more
-# or fewer cores instead of pinning six. The promoter asks for the runner's
-# reserved land role and leaves its children at the caller's priority, so the
-# release gate is not nicened behind agents.
-ExecStart=/usr/bin/perl /home/jawn/jawnos/scripts/land_promote.pl --once
+# The release source is testing, the candidate the daily testing job already
+# gated. The release reads testing's tested record and is normally a pure
+# fast-forward; a candidate moved by hand still gets the release suite. One
+# promotion at a time, and never while the working coordinator or the testing
+# job holds the lock. The suite's job count comes from the box's lander budget
+# (scripts/test_budget.pl), so the unit fits a box with more or fewer cores
+# instead of pinning six. The promoter asks for the runner's reserved land role
+# and leaves its children at the caller's priority, so the release gate is not
+# nicened behind agents.
+ExecStart=/usr/bin/perl /home/jawn/jawnos/scripts/land_promote.pl --once --trunk testing --main main
 # The full suite is the gate; the shared budget keeps it inside the box.
 TimeoutStartSec=2h
 StandardOutput=journal

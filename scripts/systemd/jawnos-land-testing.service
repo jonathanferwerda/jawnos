@@ -1,0 +1,26 @@
+[Unit]
+Description=JawnOS testing candidate (test working, fast-forward testing)
+Documentation=file:/home/jawn/jawnos/docs/AGENTS-concurrency.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=jawn
+WorkingDirectory=/home/jawn/jawnos
+Environment=HOME=/home/jawn
+Environment=JAWNOS_QA_ROOT=/home/jawn/jawnos-qa
+# The middle tier: promote the newest landed, tested working tip to testing, the
+# release candidate. It runs the release-tier suite once and records the tip
+# under testing, so the release job that follows is a fast-forward.
+# --no-apply keeps the primary checkout on main (--no-restart alone would still
+# fast-forward it), and --no-restart keeps the app off a candidate. It takes the
+# same land lock as the coordinator and the release, so none of them overlap.
+ExecStart=/usr/bin/perl /home/jawn/jawnos/scripts/land_promote.pl --once --trunk working --main testing --no-apply --no-restart
+# The release-tier suite is the gate; the shared budget keeps it inside the box.
+TimeoutStartSec=2h
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

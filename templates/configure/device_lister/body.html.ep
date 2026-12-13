@@ -99,6 +99,7 @@
 				<label for="update_branch_select"><%= &subs::ui('Update branch') %></label>
 				<select id="update_branch_select" class="update_branch_select" data-reading="configure.device.update_branch" data-device="<%= $signatorial %>">
 					<option value="main" <% if ($update_branch eq 'main') { %>selected<% } %>><%= &subs::ui('main — released code') %></option>
+					<option value="testing" <% if ($update_branch eq 'testing') { %>selected<% } %>><%= &subs::ui('testing — release candidate') %></option>
 					<option value="working" <% if ($update_branch eq 'working') { %>selected<% } %>><%= &subs::ui('working — newest tested code') %></option>
 				</select>
 				<span id="update_branch_status" class="device_when"></span>

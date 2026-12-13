@@ -47,8 +47,11 @@ which is the authority. Run it by hand with `perl scripts/db_integrity.pl` (or
 
 ## jawnos-land-*
 
-The landing coordinator, promotion and warden units. Their install and
-authority rules are in `docs/AGENTS-concurrency.md`. The coordinator is
-timer-driven, but `land_enqueue.pl` nudges it so a new ticket starts a wave
-now; the timer is the safety net and the trigger on a box that cannot start
-the unit.
+The landing coordinator, testing candidate, release and warden units. Their
+install and authority rules are in `docs/AGENTS-concurrency.md`. The chain is
+`working -> testing -> main`: the coordinator lands tested waves on `working`,
+`jawnos-land-testing` gates the newest working tip and moves `testing` (daily,
+leaving the primary on main), and `jawnos-land-promote` releases `testing` to
+`main` on the weekly timer. The coordinator is timer-driven, but
+`land_enqueue.pl` nudges it so a new ticket starts a wave now; the timer is the
+safety net and the trigger on a box that cannot start the unit.

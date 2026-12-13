@@ -109,8 +109,9 @@ user for the exact file/folder/name. A wrong guess costs far more tokens than a 
 ## Many agents at once
 
 Branch from `origin/working` and queue it with `scripts/land_enqueue.pl --trunk working --wait`
-— sole agent or not: agents never land on `main`. `main` moves only through the promoter
-(`scripts/land_promote.pl`). **Never run `scripts/agent_land.pl`** — it pushes `main` directly,
+— sole agent or not: agents never land on `main` or `testing`. The promoter
+(`scripts/land_promote.pl`) moves `working` to `testing` daily and `testing` to `main` on a release;
+a test machine can follow `testing` in Dev → Update branch. **Never run `scripts/agent_land.pl`** — it pushes `main` directly,
 bypassing the queue and the coordinator, and holding the shared landing lock starves every
 queued ticket — **unless the human owner has explicitly expressed permission for that specific
 landing**, and then only with `--owner-permission` (the script refuses without the flag; a
@@ -119,8 +120,8 @@ and the queue does too: queueing works for a sole agent, the coordinator drains
 even when the box looks quiet, and `agent_land` needs the owner's express word
 (`perl ~/jawnos/scripts/agent_land.pl --owner-permission`, only when the owner has explicitly
 expressed permission for that landing), not your judgement that the coast is clear. No expressed
-permission, no `agent_land`, however lone you believe you are. The pre-push hook refuses a `main` push
-neither tool marked. The primary-checkout recipe is the human owner's. Never push or restart
+permission, no `agent_land`, however lone you believe you are. The pre-push hook refuses a `main` or
+`testing` push neither tool marked. The primary-checkout recipe is the human owner's. Never push or restart
 by hand. Doc: `docs/AGENTS-concurrency.md`.
 
 ## Crash-resilient agent work

@@ -201,37 +201,48 @@ action belong in `.shots/AGENT-CHECKPOINT.md`. After the one repair attempt, rep
 "Done" for the task is "refused and reported", not "landed"; nothing else is owed, and the next
 attempt is a deliberate one.
 
-## The working branch and main
+## The working, testing and main branches
 
 `main` is the stable branch the app runs. Agents do not land on it. They fetch `origin/working`, branch
 from it, and queue with `scripts/land_enqueue.pl --trunk working --wait`. The coordinator lands the
 tested waves on `working` and runs with `--trunk working --no-apply`, so it never moves the primary
 checkout.
 
-`main` moves on a release: `jawnos-land-promote.timer` runs `scripts/land_promote.pl --once` weekly
-(Mon 04:00 by default; Configure → Plat → QA sets the cadence through a drop-in, from hourly to a
-phrase such as "every third friday of the month"), and the same command promotes by hand whenever the
-owner wants. `--promote-now` on the coordinator is
-the opt-in for a box that should release as each drain lands; the shipped unit does not pass it, so
-`working` can carry changes for days without the app moving. The promoter takes the land lock
-(waiting up to `--lock-wait` 180 s for a wave to finish, so a busy minute does not lose a weekly
-promotion) and fast-forwards `main` to the working tip, then fast-forwards the primary checkout and
-restarts the app. It runs the **release tier** first (`tests_for.pl --release` over the files changed
-since `main`: the audits and claimed nightly tests included, under the gate lease, one targeted
-retry of the failed files): `land-queue/tested.json` records the tip and the scope the coordinator
-tested, and only a `full` or `release` record with the nightly gates for the same tip is promoted
-without repeating it — the promoter writes that record itself after a pass, so a push refused after
-a green suite does not re-run it. A normally scoped working wave, a hand push to `working`, or a
-branch landed by an older coordinator all get the release suite here (the full nightly suite when
-the picker cannot scope the delta), so main is never gated only by the path-scoped working gate. A
-red suite, a main
-that is not an ancestor of working, or a primary with uncommitted **or untracked** files changes
-nothing — ignored files such as `.shots/`, `releases/` and the live database do not count — and the
-loop event says why. The first run creates `origin/working` from `origin/main`.
+`testing` is the release candidate between them. `jawnos-land-testing.timer` runs
+`scripts/land_promote.pl --once --trunk working --main testing --no-apply --no-restart` daily (03:00
+by default): it takes the land lock, requires `testing` to be an ancestor of `working`, runs the
+**release tier** over the files changed since `main` when `testing` has no tested record for the
+working tip, and fast-forwards `testing`. `--no-apply` (not just `--no-restart`) is what leaves the
+primary checkout on `main`; the candidate never becomes the running app. The pass is recorded in
+`land-queue/tested-testing.json` as well as the global `tested.json`, because every working wave
+overwrites the global slot and the release step must still find the candidate's evidence.
 
-A direct commit to main (or `agent_land.pl`) breaks the fast-forward promotion: main must stay an
-ancestor of working. The hand-land path is the owner's emergency route — gated on
-`--owner-permission` so a mistaken agent run refuses outright — not the normal one.
+`main` moves on a release: `jawnos-land-promote.timer` runs
+`scripts/land_promote.pl --once --trunk testing --main main` weekly (Mon 04:00 by default; Configure
+→ Plat → QA sets the cadence through a drop-in, from hourly to a phrase such as "every third friday
+of the month"), and the same command releases by hand whenever the owner wants. The release takes
+the land lock (waiting up to `--lock-wait` 180 s for a wave or the testing job to finish) and
+fast-forwards `main` to the testing tip, then fast-forwards the primary checkout and restarts the
+app. It reads `tested-testing.json` first and runs the **release tier** only when that record does
+not match the testing tip (a hand-moved candidate, or one landed by an older coordinator): the audits
+and claimed nightly tests included, under the gate lease, one targeted retry of the failed files. A
+normally gated candidate is promoted without repeating the suite. A red suite, a `main` that is not
+an ancestor of `testing`, a `testing` that is not an ancestor of `working`, or a primary with
+uncommitted **or untracked** files changes nothing — ignored files such as `.shots/`, `releases/` and
+the live database do not count — and the loop event says why. The first testing run creates
+`origin/testing` from `origin/main`; the release creates a missing `origin/testing` from
+`origin/main`, then reports nothing to do until the testing job advances it.
+
+`--promote-now` on the coordinator is the opt-in for a box that should move the candidate as each
+drain lands; it runs the same `--trunk working --main testing --no-apply --no-restart` step. The
+shipped unit does not pass it, so `working` can carry changes for days without the candidate or the
+app moving.
+
+A direct commit to main or testing (or `agent_land.pl`) breaks the fast-forward chain: main must stay
+an ancestor of testing, and testing an ancestor of working. The pre-push hook refuses a hand push to
+either tier unless the promoter (or the owner's hand-land) marks it. The hand-land path is the
+owner's emergency route — gated on `--owner-permission` so a mistaken agent run refuses outright —
+not the normal one.
 
 ## The landing queue and the train
 
