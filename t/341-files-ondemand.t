@@ -119,7 +119,7 @@ is(subs::media_fetch_on_demand(undef, { remote_f => '/x' }), 0,
 my $merge = read_file("$root/lib/JawnOS/Manager/Part17.pm");
 like($merge, qr/if \(&subs::files_on_demand\(\)\) \{\s*\n\s*\$fi->\{\$file_type\} = \$dest;\s*\n\s*\$fi->\{'remote_f'\} = \$file;/,
 	'the merge keeps the entry and the path on the machine that has the file');
-like($merge, qr/\$fi->\{'remote_peer'\} = \(\$configuration->\{'remote'\}->\{'signatorial'\} \/\/ ''\)/,
+like($merge, qr/\$fi->\{'remote_peer'\}[ ]*=[ ]*\(\$configuration->\{'remote'\}->\{'signatorial'\}[ ]*\/\/[ ]*\$configuration->\{'signatorial'\}[ ]*\/\/[ ]*''\)/,
 	'and names that machine');
 unlike($merge, qr/unless \(-e \$dest && !&subs::file_sentinel_stub\(\$dest\)\) \{\s*\n\s*`mkdir -p \$destination`;/,
 	'the eager copy no longer runs, so on-demand has its own branch');

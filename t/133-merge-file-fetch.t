@@ -44,6 +44,14 @@ ok( index($src, "\$fi->{'remote_f'} = \$file;") >= 0,
 	'and keeps the path on the machine that has the file');
 ok( index($src, "\$fi->{'remote_peer'} = (") >= 0,
 	'and that machine\'s name');
+ok( index($src, "\$fi->{'remote_uuid'} = \$fi->{'remote_peer'};") >= 0,
+	'the on-demand entry also names the peer the browser must ask');
+ok( index($src, "my \$peer_sig = \$configuration->{'remote'}->{'signatorial'}") >= 0,
+	'a direct fetch that cannot copy the bytes still names the source peer');
+ok( index($src, "\$fi->{'remote_uuid'} = \$peer_sig;") >= 0,
+	'so the image and its thumb can be fetched through the signed relay');
+ok( index($src, "\$fi->{'remote_f'} = \$file if \$file_type eq 'f';") >= 0,
+	'and the full-file reference is not overwritten by the thumb path');
 
 # A peer file list can carry bare strings (legacy paths, or uuids left by a
 # machine that has gone): the merge dereferences every entry, so one string

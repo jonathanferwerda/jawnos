@@ -657,7 +657,8 @@ sub merge_table_rows {
 												if (&subs::files_on_demand()) {
 													$fi->{$file_type} = $dest;
 													$fi->{'remote_f'} = $file;
-													$fi->{'remote_peer'} = ($configuration->{'remote'}->{'signatorial'} // '');
+													$fi->{'remote_peer'} = ($configuration->{'remote'}->{'signatorial'} // $configuration->{'signatorial'} // '');
+												$fi->{'remote_uuid'} = $fi->{'remote_peer'};
 													$fi->{'remote_at'} = &subs::rightNow();
 													# The local path is the cache row, so a request that names
 													# only the path (the Gallery's, the music shelf's) can still
@@ -705,6 +706,18 @@ sub merge_table_rows {
 														}
 													}
 												}
+											}
+											# The direct fetch above uses as_is and is not the signed peer
+											# rail; when it cannot copy the bytes, name the source peer so
+											# the browser's /file_open can fetch the file through the relay.
+											my $peer_sig = $configuration->{'remote'}->{'signatorial'} // $configuration->{'signatorial'} // '';
+											if ((!-e $dest || &subs::file_sentinel_stub($dest)) && length $peer_sig) {
+												$fi->{'remote_uuid'} = $peer_sig;
+												$fi->{'remote_f'} = $file if $file_type eq 'f';
+												$fi->{'remote_peer'} = $peer_sig;
+												$fi->{'remote_at'} = &subs::rightNow();
+												$fi->{$file_type} = $file;
+												next;
 											}
 											$file = length $kept_path ? $kept_path : $dest;
 											$fi->{$file_type} = $file;
