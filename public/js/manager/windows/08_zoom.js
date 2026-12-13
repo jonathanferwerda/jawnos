@@ -3,9 +3,11 @@
 // window at once. This is the other half: Ctrl+Shift+plus/minus scales the
 // contents of the window in front, and the rest of the desk stays put. The
 // window keeps its frame, position and size: the CSS in manager.css zooms the
-// .window_contents and counter-sizes its width, height and navbar tuck by the
-// same factor (carried on the window as --window_zoom / --window_zoom_inv), so
-// the zoomed box still fills the frame instead of spilling out of it. The
+// .window_contents and counters only its pixel lengths (the navbar tuck) by
+// the reciprocal factor, carried on the window as --window_zoom /
+// --window_zoom_inv. Percentages resolve against the unzoomed window, so the
+// contents - and every container inside them - keep their painted size while
+// their words and pixel-sized chrome scale. The
 // choice is remembered per app in this browser's localStorage.
 //
 // A full-viewport window is sized against the glass; its own 100% is the window,

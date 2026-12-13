@@ -63,14 +63,14 @@ like($zoom, qr/w\.removeAttr\('data-window-zoom'\)\.css\('zoom', ''\)/,
 	'100% leaves the window exactly as the server sized it');
 like($css, qr/\.wind\[data-window-zoom\] > \.window_contents \{\s*zoom: var\(--window_zoom, 1\);/,
 	'the contents carry the zoom, not the window');
-like($css, qr/width: calc\(100% \* var\(--window_zoom_inv, 1\)\) !important;/,
-	'the zoomed contents are counter-sized back into the frame');
-like($css, qr/height: calc\(\(100% - var\(--navbar_h, 36px\) \+ 2px\) \* var\(--window_zoom_inv, 1\)\) !important;/,
-	'their height is divided by the same factor');
+like($css, qr/height: calc\(100% - \(var\(--navbar_h, 36px\) - 2px\) \* var\(--window_zoom_inv, 1\)\) !important;/,
+	'only the pixel part of the contents height is countered by the reciprocal');
+unlike($css, qr/width: calc\(100% \* var\(--window_zoom_inv/,
+	'the width percentage is not countered - percentages resolve against the unzoomed window, so countering them shrank the painted container');
 like($css, qr/padding-top: calc\(\(var\(--navbar_h, 36px\) - 2px\) \* var\(--window_zoom_inv, 1\)\) !important;/,
-	'and the navbar tuck is divided with it, so no gap opens under the bar');
+	'and the navbar tuck is countered with it, so no gap opens under the bar');
 like($css, qr/\.wind\.window_full_viewport\[data-window-zoom\] > \.window_contents/,
-	'a window given the whole glass keeps the counter-size over its own sizing');
+	'a window given the whole glass keeps its whole-frame sizing over the zoom rule');
 like($css, qr/\.wind\.window_music_full\[data-window-zoom\] > \.window_contents/,
 	'and so does the music window given the whole glass');
 like($zoom, qr/window_full_viewport/, 'a full-viewport window is skipped');
