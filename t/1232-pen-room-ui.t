@@ -63,6 +63,10 @@ like($tpl, qr/\.wind\[app="pen"\] #pen_room_bar \{[^}]*flex:1 1 auto/,
 	'the bar fills the space beside the hamburger');
 like($tpl, qr/\.wind\[app="pen"\] #conversation \{[^}]*height:auto !important[^}]*min-height:0/,
 	'the conversation shares the leftover height instead of claiming 100%');
+like($tpl, qr/\.wind\[app="pen"\] #conversation \{[^}]*width:100% !important[^}]*border-radius:20px !important/,
+	'and wears the list container: full width and the same rounded border');
+like($tpl, qr/\.wind\[app="pen"\] #conversation #mailbox \{[^}]*border:0 !important/,
+	'with no second border inside the pane');
 like($tpl, qr/\.wind\[app="pen"\] #mail_sidebar \{[^}]*height:auto !important[^}]*min-height:0/,
 	'and the sidebar shares it too');
 like($tpl, qr/\.wind\[app="pen"\] #pen_top_row #mail_hamburger \{ position:static/,

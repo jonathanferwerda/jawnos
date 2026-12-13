@@ -1191,7 +1191,7 @@ sub pen_extract_consult_action {
 #       current name; field 'name' renames it ('' removes it)
 #   {scope:'custom_tick', name, on}
 #   {scope:'delete_conversation'}
-my %PEN_ROOM_CONVERSATION_FIELDS = map { $_ => 1 } qw(chatbot_conversation_name chatbot_model chatbot_system_message chatbot_topic pen_max_turns pen_media_max pen_rounds pen_chair pen_schedule pen_free pen_free_turns pen_identity pen_owner pen_senses pen_consult pen_coding_source);
+my %PEN_ROOM_CONVERSATION_FIELDS = map { $_ => 1 } qw(chatbot_conversation_name chatbot_model chatbot_system_message chatbot_topic pen_max_turns pen_media_max pen_rounds pen_chair pen_schedule pen_free pen_free_turns pen_flow pen_identity pen_owner pen_senses pen_consult pen_coding_source);
 my %PEN_ROOM_CHARACTER_FIELDS = map { $_ => 1 } qw(model system_message vision media);
 
 # A free-run room keeps talking after the first round: the chair is asked
@@ -1224,6 +1224,13 @@ sub pen_room_media_cap {
 	return 2 unless ref $conversation eq 'HASH';
 	my $v = $conversation->{'pen_media_max'};
 	return (defined $v && !ref $v && "$v" =~ /\A\d+\z/) ? $v + 0 : 2;
+}
+
+# How a free-run room orders its speakers. Fluid (the default) lets the chair
+# direct the next speaker after every line; round is the old block rotation.
+sub pen_room_flow {
+	my ($conversation) = @_;
+	return (ref $conversation eq 'HASH' && ($conversation->{'pen_flow'} // '') eq 'round') ? 'round' : 'fluid';
 }
 
 # The live per-conversation caps for a room run: the Free run turn count and
@@ -2244,7 +2251,10 @@ sub pen_message {
 			my $remembered = eval { &pen_char_memory_block($speaker->{'character'}) };
 			push @parts, "What you remember from other rooms:\n" . $remembered if defined $remembered && length $remembered;
 		}
-		if ($data->{'pen_chair_turn'}) {
+		if ($data->{'pen_director_turn'}) {
+			push @parts, 'You are directing this room for this step, not speaking in it. Ignore the speaking instruction above: do not write dialogue. Choose exactly one participant who should speak next and reply with only "Invite: @Name"; reply "Close." if the conversation has reached a natural pause.';
+		}
+		elsif ($data->{'pen_chair_turn'}) {
 			push @parts, 'You are chairing this room. After your contribution, end with exactly one of: '
 				. '"Invite: @Name" naming who should speak next, or "Close." if the topic is settled.';
 		}
@@ -2665,6 +2675,7 @@ sub pen_room_run {
 	my $free = exists $opts->{'free'} ? ($opts->{'free'} ? 1 : 0)
 		: ((defined $conv->{'pen_free'} && !ref $conv->{'pen_free'} && $conv->{'pen_free'} =~ /\A(?:1|on|yes|true)\z/i) ? 1 : 0);
 	my $participants = ref $opts->{'participants'} eq 'ARRAY' ? $opts->{'participants'} : [];
+	my $fluid = $free && scalar @{$participants} > 1 && (&pen_room_flow($conv) eq 'fluid');
 	my $senses = ref $opts->{'senses'} eq 'ARRAY' ? $opts->{'senses'} : [];
 	my @active_senses = grep { ref $_ eq 'HASH' && $_->{'enabled'} && $_->{'available'} } @{$senses};
 	# The transcript and roster a cast speaker reads name the senses too, so a
@@ -2741,6 +2752,25 @@ sub pen_room_run {
 	my $quiet = 0;
 	my $round = 0;
 	my $chair_pending = 0;
+	my $director_pending = 0;
+	my $last_speaker = '';
+	# Fluid flow: after each line (and to open a plain message) the chair is
+	# asked to direct the next speaker. Its control line is deleted, so the
+	# room reads as characters answering each other rather than a moderator
+	# speaking between them. It spends a model call and therefore the Free run
+	# cap, exactly like a visible turn.
+	my $queue_director = sub {
+		return 0 unless $fluid;
+		my $chair = $chair_speaker->();
+		return 0 unless ref $chair eq 'HASH';
+		push @queue, $chair;
+		$director_pending = 1;
+		return 1;
+	};
+	# A plain message in fluid flow starts with the director choosing the first
+	# responder; an explicit @Name/@all keeps the speakers the person asked for.
+	if ($fluid && !$opts->{'addressed'}) { @queue = (); }
+	$queue_director->() if $fluid && !scalar @queue;
 	while (scalar @queue) {
 		# Both caps are per-conversation and are read again here, so a sidebar
 		# edit lands on the turns still to come.
@@ -2842,7 +2872,8 @@ sub pen_room_run {
 			}
 			eval { &subs::db_query('delete from pen_messages where contact = ? and conversation_uuid is null', 'pen') };
 			# A pending round still advances once the queue clears.
-			if (!scalar @queue && ($free || $round + 1 < $rounds)) {
+			if ($fluid) { $queue_director->() unless scalar @queue; }
+			elsif (!scalar @queue && ($free || $round + 1 < $rounds)) {
 				$round++;
 				my $chair = $chair_speaker->();
 				if (ref $chair eq 'HASH') {
@@ -2852,7 +2883,9 @@ sub pen_room_run {
 			}
 			next;
 		}
-		my $is_chair = $chair_pending ? 1 : 0;
+		my $is_director = $director_pending ? 1 : 0;
+		$director_pending = 0;
+		my $is_chair = $is_director ? 0 : ($chair_pending ? 1 : 0);
 		$chair_pending = 0;
 		my $mesg = {
 			uuid => &subs::random_string_creator(25),
@@ -2879,8 +2912,9 @@ sub pen_room_run {
 			pen_speaker => $speaker,
 			pen_participants => \@roster,
 			pen_buffered => 1,
-			pen_media_budget => $media_room,
+			pen_media_budget => ($is_director ? 0 : $media_room),
 			pen_chair_turn => $is_chair,
+			pen_director_turn => $is_director,
 			pen_person => $opts->{'person'},
 			pen_person_name => $opts->{'person_name'},
 			pen_person_relation => $opts->{'person_relation'},
@@ -2888,10 +2922,40 @@ sub pen_room_run {
 		my ($response_text, $attachments) = eval { &subs::pen_message($turn) };
 		$budget--;
 		$spent++;
-		$media_used++ if ref $attachments eq 'ARRAY' && scalar @{$attachments};
+		$media_used++ if !$is_director && ref $attachments eq 'ARRAY' && scalar @{$attachments};
 		my $plain = defined $response_text ? "$response_text" : '';
 		$plain =~ s/<br\s*\/?>/ /gi;
 		$plain =~ s/^\s+|\s+$//g;
+		if ($is_director) {
+			# The director's control line is never a bubble: delete its row,
+			# then take the one speaker it names (or the next after the last
+			# speaker when it gives no usable name).
+			eval { &subs::db_query('delete from pen_messages where uuid = ?', $mesg->{'uuid'}) };
+			if (!length $plain || lc($plain) eq 'pass' || $plain =~ /\bClose\.?\s*$/i) {
+				@queue = ();
+				$reason = 'quiet';
+				last;
+			}
+			my $invite = '';
+			$invite = $1 if $plain =~ /Invite:\s*\@([^\n\r]+)/i;
+			my $pick;
+			if (length $invite) {
+				my @long = sort { length($b->{'name'} || $b->{'key'} || '') <=> length($a->{'name'} || $a->{'key'} || '') } @{$participants};
+				foreach my $p (@long) {
+					my $name = $p->{'name'} || '';
+					my $key = $p->{'key'} || '';
+					if ((length $name && $invite =~ /\Q$name\E/i) || (length $key && $invite =~ /\Q$key\E/i)) { $pick = $p; last; }
+				}
+			}
+			if (!defined $pick || ref $pick ne 'HASH') {
+				my @after = @{ $rotation_from->($last_speaker) };
+				shift @after;
+				$pick = $after[0] || $participants->[0];
+			}
+			if (ref $pick eq 'HASH') { @queue = ($pick); }
+			else { @queue = (); $reason = 'quiet'; }
+			next;
+		}
 		if (!length $plain || lc($plain) eq 'pass') {
 			eval { &subs::db_query('delete from pen_messages where uuid = ?', $mesg->{'uuid'}) };
 			if ($is_chair) { @queue = (); $reason = 'quiet' unless length $reason; last; }
@@ -2901,6 +2965,7 @@ sub pen_room_run {
 				$quiet++;
 				if ($quiet >= scalar @{$participants}) { @queue = (); $reason = 'quiet'; last; }
 			}
+			$queue_director->() if $fluid;
 			next;
 		}
 		eval {
@@ -2914,6 +2979,7 @@ sub pen_room_run {
 		$mesg->{'body'} = $response_text;
 		$mesg->{'decrypted'} = 'yes';
 		push @replies, { speaker => $speaker, text => $plain };
+		$last_speaker = $speaker->{'name'} || $speaker->{'key'} || '' unless $is_chair;
 		# A chair line is administrative (an invite or a ruling), so only a
 		# participant's real line clears the quiet streak.
 		$quiet = 0 if $free && !$is_chair;
@@ -2961,6 +3027,11 @@ sub pen_room_run {
 			$invite = $1 if $plain =~ /Invite:\s*\@([^\n\r]+)/i;
 			@queue = @{ $rotation_from->($invite) };
 			$round++ if (!scalar @queue);
+		}
+		elsif ($fluid) {
+			# A sense the speaker asked runs before the director, so only ask
+			# the director here when nothing else is already queued for it.
+			$queue_director->() unless $sense_target || scalar @queue;
 		}
 		elsif (!scalar @queue && ($free || $round + 1 < $rounds)) {
 			$round++;
@@ -3196,6 +3267,7 @@ sub pen_room_kick {
 		participants => $participants,
 		senses => $senses,
 		targets => $schedule->{'targets'},
+		addressed => $schedule->{'addressed'},
 		msg => $text,
 		msg_uuid => $row_uuid,
 		start_stamp => $stamp,

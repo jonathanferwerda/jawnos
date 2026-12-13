@@ -35,7 +35,12 @@
 	.wind[app="pen"] #pen_room_edit { flex:0 0 auto; margin-left:auto; }
 	/* The bar takes its height first; the thread and the sidebar share what is
 	   left, so neither claims the whole window and pushes the composer out. */
-	.wind[app="pen"] #conversation { flex:1 1 auto; height:auto !important; min-height:0; box-sizing:border-box; display:flex; flex-direction:column; }
+	/* The thread pane wears the same container as the conversation list: full
+	   width, the same 3px border and 20px radius, and the panel colour. The
+	   inner mailbox loses its own border so the two panes do not show two
+	   different edges. */
+	.wind[app="pen"] #conversation { flex:1 1 auto; height:auto !important; min-height:0; box-sizing:border-box; display:flex; flex-direction:column; width:100% !important; border-width:3px !important; border-radius:20px !important; background-color:var(--panel); overflow:hidden; padding:8px 12px 12px 12px; }
+	.wind[app="pen"] #conversation #mailbox { width:100% !important; border:0 !important; border-radius:0 !important; background:transparent !important; padding-top:0; }
 	.wind[app="pen"] #mailbox { flex:1 1 auto; height:auto !important; min-height:0; box-sizing:border-box; padding-top:8px; }
 	.wind[app="pen"] #mail_sidebar { flex:1 1 auto; height:auto !important; min-height:0; box-sizing:border-box; padding-top:8px; }
 	.mailbox_message[ephemeral="yes"] > span { border-style: dashed; }

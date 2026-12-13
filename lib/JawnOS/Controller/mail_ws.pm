@@ -332,6 +332,7 @@ sub action_45571 {
 							participants => $room_participants,
 							senses => $room_senses,
 							targets => $schedule->{'targets'},
+							addressed => $schedule->{'addressed'},
 							msg => ($m->{'body'} || $m->{'msg'} || ''),
 							msg_uuid => $round_msg_uuid,
 							start_stamp => $round_started,

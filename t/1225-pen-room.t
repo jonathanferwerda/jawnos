@@ -26,7 +26,7 @@ require JawnOS::Domain::Loader;
 
 subs::preload($_) for qw(
 	pen_message pen_room_participants pen_room_schedule pen_room_media_kinds pen_room_apply_ops pen_room_roster_diff pen_room_auto_name
-	pen_room_run pen_room_free_turns pen_room_media_cap pen_room_live_caps pen_room_kick pen_room_tick pen_room_schedule_minutes pen_room_chair_key
+	pen_room_run pen_room_free_turns pen_room_media_cap pen_room_flow pen_room_live_caps pen_room_kick pen_room_tick pen_room_schedule_minutes pen_room_chair_key
 	pen_setting_get pen_setting_set
 	pen_char_memory_note pen_char_memory_block random_string_creator
 	ai_generation_instruction ai_first_json_object
@@ -79,6 +79,7 @@ my %MAIL_SETTINGS = (
 			chatbot_system_message => 'Be kind.',
 			pen_rounds => 2,
 			pen_chair => 'president',
+			pen_flow => 'round',
 			participants => [
 				{ character => 'froggoli' },
 				{ character => 'president', model => 'pres-model', media => ['image'] },
@@ -222,6 +223,10 @@ my $room = $conversations->{'room-a'};
 	is(subs::pen_room_media_cap({ pen_media_max => 0 }), 0, '0 media is a valid cap');
 	is(subs::pen_room_media_cap({ pen_media_max => 3 }), 3, 'a media cap is read from the room');
 	is(subs::pen_room_media_cap({}), 2, 'and the media default is 2');
+	is(subs::pen_room_flow({}), 'fluid', 'flow defaults to fluid');
+	is(subs::pen_room_flow({ pen_flow => 'fluid' }), 'fluid', 'fluid is explicit');
+	is(subs::pen_room_flow({ pen_flow => 'round' }), 'round', 'round is the other choice');
+	is(subs::pen_room_flow({ pen_flow => 'wat' }), 'fluid', 'an unknown flow falls back to fluid');
 	local *subs::pen_setting_get = sub {
 		return encode_json({ 'room-live' => { pen_free_turns => 6, pen_media_max => 1 } });
 	};
@@ -297,6 +302,8 @@ my $room = $conversations->{'room-a'};
 	is($convs->{'room-a'}{'pen_free'}, '0', 'and turns off again');
 	subs::pen_room_apply_ops($convs, 'room-a', [ { scope => 'conversation', field => 'pen_free_turns', value => '12' } ]);
 	is($convs->{'room-a'}{'pen_free_turns'}, '12', 'the free-run cap is a room field too');
+	subs::pen_room_apply_ops($convs, 'room-a', [ { scope => 'conversation', field => 'pen_flow', value => 'round' } ]);
+	is($convs->{'room-a'}{'pen_flow'}, 'round', 'and the flow is one');
 
 	subs::pen_room_apply_ops($convs, 'room-a', [ { scope => 'tick', character => 'president', on => 0 } ]);
 	ok(!$char_entry->($convs->{'room-a'}{'participants'}, 'president'), 'ticking out leaves the room');
@@ -614,6 +621,7 @@ my $room = $conversations->{'room-a'};
 	my @insert_people;
 	my @run_replies = ('Froggoli opens.', 'President rules.', 'Alien observes.', 'Alien again.', 'Froggoli follows.', 'President ends the round.');
 	my @chair_replies = ('Good debate. Invite: @Alien');
+	my @director_replies = ();
 	# A test can raise or lower the room's cap after a reply, to prove the
 	# runner re-reads it rather than trusting the value it started with.
 	my $live_cap_after = 0;
@@ -701,7 +709,9 @@ my $room = $conversations->{'room-a'};
 	local *subs::ai_chat_parts_with_fallback = sub {
 		my ($model, $fallback, $messages, $thinking, $role, $wire_opts) = @_;
 		my $system = $messages->[0]{'content'} || '';
-		my $reply = ($system =~ /chairing this room/) ? (shift @chair_replies) : (shift @run_replies);
+		my $reply = ($system =~ /directing this room/)
+			? (shift @director_replies)
+			: (($system =~ /chairing this room/) ? (shift @chair_replies) : (shift @run_replies));
 		$live_replies++;
 		$bump_live->();
 		$wire_opts->{'on_delta'}->('text', $reply) if $wire_opts && $wire_opts->{'on_delta'};
@@ -747,6 +757,7 @@ my $room = $conversations->{'room-a'};
 			conversation => $o{'room'},
 			participants => $parts,
 			targets => $sched->{'targets'},
+			addressed => $sched->{'addressed'},
 			msg => 'Keep talking',
 			msg_uuid => $o{'msg_uuid'},
 			start_stamp => $CLOCK,
@@ -861,6 +872,22 @@ my $room = $conversations->{'room-a'};
 		is($media_budgets[2], 0, 'and a mid-run edit lowers the cap for later turns');
 		$live_cap_after = 0; $live_media_to = undef;
 	}
+
+	# Fluid flow: the invisible director picks one speaker at a time.
+	{
+		my $fluid_room = { %$room, pen_free => 1, pen_flow => 'fluid', pen_free_turns => 6 };
+		$seed_kick->('u-fluid');
+		$SETTINGS{"pen\x1fchatbot_conversations"} = encode_json({ 'room-a' => $fluid_room });
+		@run_replies = ('Alien answers.', 'Froggoli follows.');
+		@chair_replies = ();
+		@director_replies = ('Invite: @Alien', 'Invite: @Froggoli', 'Close.');
+		my $fluid = $free_run->(room => $fluid_room, msg_uuid => 'u-fluid');
+		is($fluid->{'turns'}, 2, 'fluid flow shows two character lines');
+		is($fluid->{'reason'}, 'quiet', 'and the director closes the thread');
+		is_deeply(\@insert_people, [qw(president alien president froggoli president)],
+			'the director speaks invisibly between the two');
+		@director_replies = ();
+	}
 }
 
 # ---------------------------------------------------------------- the tick queues the kick
@@ -946,6 +973,8 @@ my $room = $conversations->{'room-a'};
 	like($sections, qr/pen_schedule/, 'and the autonomous schedule');
 	like($sections, qr/setting="pen_free"/, 'and the free-run switch');
 	like($sections, qr/setting="pen_free_turns"/, 'with the free-run cap beside it');
+	like($sections, qr/setting="pen_flow"/, 'and the flow control');
+	like($sections, qr/pen_room_flow/, 'which defaults to fluid');
 	like($sections, qr/128/, 'offering the 128-turn cap');
 	like($sections, qr/3, 6, 12, 24, 48, 96, 128/, 'and the 3/6/128 caps');
 	like($sections, qr/pen_free_row/, 'which hides while free run is off');
@@ -993,6 +1022,8 @@ my $room = $conversations->{'room-a'};
 	like($sent_src, qr/sub pen_room_live_caps/, 'and one live per-conversation caps read');
 	like($sent_src, qr/pen_setting_get\('chatbot_conversations'\)/, 'which the run re-reads live');
 	like($sent_src, qr/PEN_FREE_TURN_CHOICES/, 'under the room\'s free-run cap');
+	like($sent_src, qr/pen_director_turn/, 'the chair can direct the next speaker');
+	like($sent_src, qr/directing this room/, 'with a director instruction');
 	like($sent_src, qr/pen_room_idle/, 'and tells the window when the round is over');
 
 	my $stop_ctl = read_file("$root/lib/JawnOS/Controller/manager_pen.pm");
@@ -1021,6 +1052,8 @@ my $room = $conversations->{'room-a'};
 	like($pen_tpl, qr/id="pen_top_row"/, 'which wraps the hamburger and the bar together');
 	like($pen_tpl, qr/\.wind\[app="pen"\] #mail \{ position:relative; height:100%/, 'the Pen mail fills the window contents');
 	like($pen_tpl, qr/\.wind\[app="pen"\] #conversation \{[^}]*height:auto !important[^}]*min-height:0/, 'and the conversation shares the window height rather than the partials 89 percent');
+	like($pen_tpl, qr/\.wind\[app="pen"\] #conversation \{[^}]*width:100% !important[^}]*border-radius:20px !important/, 'and wears the conversation-list container');
+	like($pen_tpl, qr/\.wind\[app="pen"\] #conversation #mailbox \{[^}]*border:0 !important/, 'without a second border inside');
 	like($pen_tpl, qr/\.wind\[app="pen"\] #mail_sidebar \{[^}]*height:auto !important[^}]*min-height:0/, 'and the sidebar shares the window height, scrolling inside it');
 	unlike($pen_tpl, qr/background-color:pink/, 'and the Pen shell follows the theme, not pink');
 	like($pen_tpl, qr/var\(--window/, 'on the theme\'s window colour');
