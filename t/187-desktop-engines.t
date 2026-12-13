@@ -111,6 +111,16 @@ like($gtk_panel, qr/A moved version is the page's own to take/,
 like($gtk_panel, qr/if disk_version and disk_version != self\._view_version:\n\s*self\._view_version = disk_version\n(?!\s*GLib\.idle_add\(self\._reload_web_view\))/,
 	'it records the version instead of reloading the view');
 
+# A version-mismatch restart is the page's to follow as well: the socket
+# reconnects and the revision handler offers the press-to-update note, so a
+# person who asked to stay on a build is not taken away. Only a start from a
+# down tree (no page to follow) reloads the view.
+like($gtk_panel, qr/The page's own revision handler follows the new/,
+	'the version restart leaves the view to the page');
+my @view_reloads = ($gtk_panel =~ /GLib\.timeout_add_seconds\(6, self\._reload_web_view\)/g);
+is(scalar(@view_reloads), 1,
+	'one scheduled view reload remains, and only for a start from a down tree');
+
 # --- the GTK shell ------------------------------------------------------------
 like($gtk_shell, qr/require_version\("WebKit2", "4\.1"\)/, 'the view loads WebKitGTK 4.1');
 like($gtk_shell, qr/enable-webrtc/, 'and asks the build for WebRTC where it has it');

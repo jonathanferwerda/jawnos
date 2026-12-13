@@ -934,10 +934,12 @@ class Dashboard(Gtk.Window):
                             GLib.idle_add(self._say, ("restarted %s -> %s" % (running, disk))
                                           if ok else ("restart failed: %s" % message))
                             jawn = core.jawn_up(settings["jawn_dir"])
-                            # The embedded view keeps the bundle it loaded; a manager
-                            # restart for new code does not touch it. Reload it once the
-                            # tree is answering, so a page is never left on old JS.
-                            GLib.timeout_add_seconds(6, self._reload_web_view)
+                            # The page's own revision handler follows the new
+                            # build when its socket reconnects, and a page that
+                            # asked to stay on its build (the IDE's Detach) keeps
+                            # its place. The Qt shell leaves this restart to the
+                            # page too; only a start from a down tree reloads the
+                            # view (above), where there was no page to follow.
                     # The dashboard's own copy follows the repo's desktop tree,
                     # but only a VERSION bump may restart it: a working-tree
                     # edit changes the stamp without shipping anything, and
