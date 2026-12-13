@@ -77,8 +77,8 @@ like($fit, qr/if \(win\.hasClass\('window_full_viewport'\) \|\| win\.hasClass\('
 	'a viewport fit leaves the full glass and the restored Music dress alone');
 like($fit, qr/var foot = viewH - \(\(typeof windowBottomClearance == 'function'\) \? windowBottomClearance\(\) : 0\)/,
 	'the fit stops above the taskbar and dock');
-like($fit, qr/if \(!windowPhoneChecker\(\) && winTop \+ win\.height\(\) > foot\)/,
-	'and a piled window is clamped too, not only a free one');
+like($fit, qr/if \(\(!windowPhoneChecker\(\) \|\| \$\('body'\)\.hasClass\('soft_kb_open'\)\) && winTop \+ win\.height\(\) > foot\)/,
+	'and a piled window is clamped too, not only a free one (a phone window too while the keys are up)');
 like($fit, qr/\$\(document\)\.on\('click', '\.fullview_button'/, 'the title-bar control enters full screen');
 like($fit, qr/\$\(document\)\.on\('click', '\.fullview_exit_button'/, 'the corner control leaves it');
 like($fit, qr/if \(win\.hasClass\('full_app_window'\)\) \{ return; \}/,

@@ -37,6 +37,11 @@ var jawnSoftKeyAt = 0;
 var jawnSoftHideTimer = null;
 var jawnSoftSlideTimer = null;
 var jawnSoftSlideAt = 0;
+// A floating panel (the Coding agent, the Guide associate) holding the field
+// while the keys are up: the inline height/top/bottom it wore before the
+// shrink, so softKbPanelFitRestore can put them back exactly. Null when no
+// panel is shrunk.
+var jawnSoftPanelFit = null;
 // A drag across a field focuses it so the selection is visible; that focus is
 // not a request for the keyboard, and neither is the click that ends the drag.
 var jawnSoftDragFocus = false;
@@ -656,6 +661,7 @@ function softKbHide() {
 	softKbSlideDown($('#jawn_soft_keyboard'));
 	$('body').removeClass('soft_kb_open soft_kb_dock_field soft_kb_bar_field soft_kb_search_field');
 	if (document.body && document.body.style) { document.body.style.removeProperty('--soft_kb_h'); }
+	softKbPanelFitRestore();
 	$('.soft_kb_search_lifted').removeClass('soft_kb_search_lifted');
 	$('.chat_shell').css('padding-bottom', '');
 	$('.soft_kb_reserved').css('padding-bottom', '').removeClass('soft_kb_reserved');
@@ -856,6 +862,67 @@ function softKbLift(dock) {
 	return Math.round(h);
 }
 
+// Put back the inline box a floating panel wore before softKbPanelShrink
+// moved it: its own height, top and bottom, exactly as they were (a panel the
+// person resized keeps that height; one sized by the stylesheet gets the
+// stylesheet back).
+function softKbPanelFitRestore() {
+	var fit = jawnSoftPanelFit;
+	if (!fit || !fit.el) { return; }
+	jawnSoftPanelFit = null;
+	var el = fit.el;
+	el.style.height = fit.height;
+	el.style.top = fit.top;
+	el.style.bottom = fit.bottom;
+}
+
+// Shrink (or lift) a floating panel holding the field - the Coding agent and
+// the Guide associate live on their own over the desk, detached to the body,
+// so they are no .wind for windowFit to fit and their composer sat under the
+// keys. The panel's foot is brought to the keys' top edge: a top-anchored
+// panel gives up height, a bottom-anchored one is raised by its bottom edge,
+// and whichever runs out of room (the 160px floor, or the top of the screen)
+// hands the rest to the other. Re-entering first restores the saved box, so a
+// second call after the keys change height re-measures from the panel's own
+// size, never from an already-shrunk one.
+function softKbPanelShrink(panel, lift) {
+	softKbPanelFitRestore();
+	var el = panel && panel[0];
+	if (!el || !el.getBoundingClientRect || !el.style) { return; }
+	var dockTop = window.innerHeight - lift;
+	var rect = el.getBoundingClientRect();
+	var overlap = Math.min(rect.bottom, window.innerHeight) - dockTop;
+	if (!(overlap > 0)) { return; }
+	var cs = window.getComputedStyle(el);
+	var extra = 0;
+	if (cs.boxSizing != 'border-box') {
+		extra = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0)
+			+ (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+	}
+	jawnSoftPanelFit = { el: el, height: el.style.height || '', top: el.style.top || '', bottom: el.style.bottom || '' };
+	var ceiling = (typeof panelTopLimit == 'function') ? panelTopLimit() : 0;
+	if (!isFinite(ceiling) || ceiling < 0) { ceiling = 0; }
+	var floor = 160 + extra;
+	if (cs.top != 'auto') {
+		// anchored by its top: give up height first, then climb
+		var want = rect.height - overlap;
+		var climb = 0;
+		if (want < floor) { climb = floor - want; want = floor; }
+		if (climb > 0 && rect.top - climb < ceiling) { climb = Math.max(0, rect.top - ceiling); }
+		if (climb > 0) { el.style.top = Math.round(rect.top - climb) + 'px'; }
+		el.style.height = Math.round(want - extra) + 'px';
+	}
+	else {
+		// anchored by its bottom: rise by the bottom edge, and shrink only
+		// what would otherwise run through the ceiling
+		var rise = overlap;
+		if (rect.top - rise < ceiling) { rise = Math.max(0, rect.top - ceiling); }
+		if (rise > 0) { el.style.bottom = Math.round((parseFloat(cs.bottom) || 0) + rise) + 'px'; }
+		var rest = overlap - rise;
+		if (rest > 0) { el.style.height = Math.round(Math.max(floor, rect.height - rest) - extra) + 'px'; }
+	}
+}
+
 // Keep the field's own scrolling area above the keys: the Chat shell gives up
 // the overlap at its foot, and an appointment (or any other window) gives it up
 // in its scroll area, so its lower fields and buttons stay reachable. The window
@@ -868,6 +935,7 @@ function softKbReserve() {
 		// the keys are away: no window owes them room, and the notes page that
 		// pads itself by the lift must get none
 		if (document.body && document.body.style) { document.body.style.removeProperty('--soft_kb_h'); }
+		softKbPanelFitRestore();
 		return;
 	}
 	// the dock and taskbar rules lift themselves by this much
@@ -877,9 +945,15 @@ function softKbReserve() {
 	}
 	// The window holding the field gives up the band the keys cover, so the row
 	// the person types in stays above them; windowFit saves its height and
-	// hands it back when the keys close.
+	// hands it back when the keys close. A field in a floating panel has no
+	// window: the panel itself gives up the band instead.
 	var holder = $(jawnSoftField).closest('.wind');
+	softKbPanelFitRestore();
 	if (holder.length && typeof windowFit == 'function') { windowFit(holder); }
+	else {
+		var panel = $(jawnSoftField).closest('.coding_chat, .assistant_view');
+		if (panel.length) { softKbPanelShrink(panel, lift); }
+	}
 	// the search dropdown lives in the space above the keys, and the keys just
 	// changed height
 	if (typeof jawnosSearchResultsPlace === 'function') { jawnosSearchResultsPlace(); }

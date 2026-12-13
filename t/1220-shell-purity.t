@@ -108,6 +108,10 @@ my %ALLOWED = (
 		[ qr/\Aassistant_view\z/, 'fit and measure the associate tile' ],
 		[ qr/\A\.studio_window_grip\z/, 'studio window drag handle (pre-existing)' ],
 	],
+	'public/js/manager/soft_keyboard.js' => [
+		[ qr/\Aassistant_view\z/, 'a field in the associate panel shrinks the panel clear of the keys' ],
+		[ qr/\A\.coding_chat\z/, 'a field in the coding panel shrinks the panel clear of the keys' ],
+	],
 	'public/js/manager/windows/03_stack.js' => [
 		[ qr/\AtravelMap\z/, 'window teardown destroys the travel map (guarded)' ],
 		[ qr/\A\.transaction_autocomplete\z/, 'transaction autocomplete lives in the window' ],

@@ -5,7 +5,16 @@
 #            saves the height it took as fit_height, so the same window takes it
 #            back when the keys go. The keys' own edge is published as
 #            --soft_kb_h while they are up and removed when the dock closes,
-#            and closing the dock refits every window.
+#            and closing the dock refits every window. A phone window shrinks
+#            while the keys are up too (its deck is only spared the desk fit),
+#            and a field in a floating panel - the Coding agent, the Guide
+#            associate, which codingChatFloat detaches to the body so no .wind
+#            ever held it - shrinks the panel itself: softKbPanelShrink brings
+#            its foot to the keys' top edge (height for a top-anchored panel,
+#            bottom edge for a bottom-anchored one, each handing the rest to
+#            the other at the floor or the ceiling) after saving the inline
+#            box it wore, and softKbPanelFitRestore puts that box back when
+#            the keys go or the field moves to a window.
 
 use strict;
 use warnings;
@@ -31,6 +40,8 @@ like($fit, qr/win\.attr\('fit_height', win\.height\(\)\)\.attr\('fit_shrunk', 'y
 	'the height it gives up is saved as fit_height');
 like($fit, qr/if \(win\.attr\('fit_shrunk'\) == 'yes' && wanted && winTop \+ wanted <= viewH\) \{/,
 	'and handed back once the wanted height fits the viewport again');
+like($fit, qr/if \(\(!windowPhoneChecker\(\) \|\| \$\('body'\)\.hasClass\('soft_kb_open'\)\) && winTop \+ win\.height\(\) > foot\) \{/,
+	'a phone window is spared the desk fit but not the band the keys cover: it shrinks while they are up');
 
 # --- the keyboard raises its own edge and refits the holder ----------------
 like($kb, qr/document\.body\.style\.setProperty\('--soft_kb_h', lift \+ 'px'\);/,
@@ -45,5 +56,26 @@ like($kb, qr/if \(typeof windowFitAllSoon == 'function'\) \{ windowFitAllSoon\(1
 	'closing the dock refits every window with the band restored');
 like($kb, qr/document\.body\.style\.removeProperty\('--soft_kb_h'\);/,
 	'the closed dock leaves no keyboard edge behind');
+
+# --- a floating panel holding the field shrinks itself -----------------------
+like($kb, qr/var panel = \$\(jawnSoftField\)\.closest\('\.coding_chat, \.assistant_view'\);/,
+	'with no window to refit, the reserve finds the floating panel holding the field');
+like($kb, qr/if \(panel\.length\) \{ softKbPanelShrink\(panel, lift\); \}/,
+	'and shrinks the panel against the keys');
+like($kb, qr/var overlap = Math\.min\(rect\.bottom, window\.innerHeight\) - dockTop;/,
+	'the shrink is the part of the panel the keys cover, measured to their top edge');
+like($kb, qr/jawnSoftPanelFit = \{ el: el, height: el\.style\.height \|\| '', top: el\.style\.top \|\| '', bottom: el\.style\.bottom \|\| '' \};/,
+	'the inline box the panel wore is saved before it moves');
+like($kb, qr/el\.style\.height = fit\.height;\s*el\.style\.top = fit\.top;\s*el\.style\.bottom = fit\.bottom;/,
+	'and put back exactly when the keys go');
+like($kb, qr/function softKbPanelShrink\(panel, lift\) \{\s*softKbPanelFitRestore\(\);/,
+	're-measuring first restores the panel\'s own box, so a taller dock shrinks it from full size');
+like($kb, qr/if \(cs\.top != 'auto'\) \{[\s\S]*?el\.style\.height = Math\.round\(want - extra\)/,
+	'a top-anchored panel gives up height');
+like($kb, qr/el\.style\.bottom = Math\.round\(\(parseFloat\(cs\.bottom\) \|\| 0\) \+ rise\) \+ 'px';/,
+	'a bottom-anchored panel rises by its bottom edge rather than shrinking');
+my $hide = substr($kb, index($kb, 'function softKbHide'));
+like(substr($hide, 0, 900), qr/softKbPanelFitRestore\(\);/,
+	'closing the dock restores the panel before the windows are refitted');
 
 done_testing;

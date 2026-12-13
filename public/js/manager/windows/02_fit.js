@@ -1020,7 +1020,10 @@ function windowFit(win) {
 		if (keys > 0) { foot = Math.min(foot, viewH - keys); }
 		if (foot < 240) { foot = 240; }
 	}
-	if (!windowPhoneChecker() && winTop + win.height() > foot) {
+	// A phone's deck is not squeezed for the desk, but while the keys are up
+	// the band they cover is not desk at all: the window holding the field
+	// gives it up there too, and takes it back when the keys close.
+	if ((!windowPhoneChecker() || $('body').hasClass('soft_kb_open')) && winTop + win.height() > foot) {
 		if (win.attr('fit_shrunk') != 'yes') {
 			win.attr('fit_height', win.height()).attr('fit_shrunk', 'yes');
 		}

@@ -91,8 +91,8 @@ like($fit, qr/var piled = \(typeof windowTiledSlot == 'function' && windowTiledS
 	'a piled window, on a desk or in a phone deck, is not squeezed to fit');
 like($fit, qr/var foot = viewH - \(\(typeof windowBottomClearance == 'function'\) \? windowBottomClearance\(\) : 0\)/,
 	'but the taskbar strip is a hard edge for every desktop window');
-like($fit, qr/if \(!windowPhoneChecker\(\) && winTop \+ win\.height\(\) > foot\)/,
-	'and a piled window is clamped too, so a saved height cannot run off the bottom');
+like($fit, qr/if \(\(!windowPhoneChecker\(\) \|\| \$\('body'\)\.hasClass\('soft_kb_open'\)\) && winTop \+ win\.height\(\) > foot\)/,
+	'and a piled window is clamped too, so a saved height cannot run off the bottom (a phone window too while the keys are up)');
 like($windows, qr/var limit = .*typeof headerHeight.*reservedSpots.*header/, 'the top line comes from the measured bar, not a printer-only reserve');
 like($windows, qr/if \(typeof clothesLineHeight != 'undefined' && clothesLineHeight > 0\)/,
 	'the rail band is reserved from its setting, not from its first paint');
