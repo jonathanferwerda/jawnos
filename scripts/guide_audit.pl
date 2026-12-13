@@ -236,6 +236,8 @@ sub _guide_audit_memory_miss {
 #   limit      cap on each top list and the miss list (default 10)
 #   candidates guide_rule_candidates() output passed through (optional)
 #   database   the path the CLI read, echoed into the report (optional)
+#   local_device  this machine's guide_turn device, put first in the per-device
+#              cache cut so the report and the card lead with it (optional)
 sub guide_audit_report {
 	my ($rows, $now, %opts) = @_;
 	$rows = [] unless ref $rows eq 'ARRAY';
@@ -255,6 +257,9 @@ sub guide_audit_report {
 	my (%outcome, %topics, %verbs);
 	$outcome{$_} = 0 for qw(confirmed verified unverified undone failed repeated ignored staged ran worked);
 	my ($total, $cache_hits, $cache_known) = (0, 0, 0);
+	# The same window, cut by the device that checked the cache. A row with no
+	# device still counts in the house total; it just cannot name a machine.
+	my %cache_by_device;
 	my (@latency, %latency_by_path);
 	my ($verdict_good, $verdict_bad, $verdict_unrated) = (0, 0, 0);
 	my ($action_yes, $action_no, $action_unknown) = (0, 0, 0);
@@ -292,8 +297,16 @@ sub guide_audit_report {
 
 		my $cache = $row->{'cache_hit'};
 		if (defined $cache && length "$cache") {
+			my $hit = ("$cache" eq '1') ? 1 : 0;
 			$cache_known++;
-			$cache_hits++ if "$cache" eq '1';
+			$cache_hits++ if $hit;
+			my $device = (defined $row->{'device'} && !ref $row->{'device'}) ? "$row->{'device'}" : '';
+			$device =~ s/^\s+|\s+$//g;
+			if (length $device) {
+				my $entry = ($cache_by_device{$device} ||= { device => $device, hits => 0, known => 0 });
+				$entry->{'known'}++;
+				$entry->{'hits'}++ if $hit;
+			}
 		}
 
 		my $lat = $row->{'latency_ms'};
@@ -529,6 +542,24 @@ sub guide_audit_report {
 		}
 	}
 
+	# The per-device cut of the Guide's cache. Only a device that actually
+	# checked the cache is listed (a zero would be noise), the local machine
+	# first when the caller names it, then by name so two runs agree on order.
+	my $local_device = (defined $opts{'local_device'} && !ref $opts{'local_device'})
+		? "$opts{'local_device'}" : '';
+	my @cache_devices = map {
+		{
+			device => $cache_by_device{$_}{'device'},
+			hits   => $cache_by_device{$_}{'hits'},
+			known  => $cache_by_device{$_}{'known'},
+			rate   => _guide_audit_pct($cache_by_device{$_}{'hits'}, $cache_by_device{$_}{'known'}),
+		}
+	} grep { $cache_by_device{$_}{'known'} > 0 } keys %cache_by_device;
+	@cache_devices = sort {
+		(length $local_device ? (($b->{'device'} eq $local_device) ? 1 : 0) <=> (($a->{'device'} eq $local_device) ? 1 : 0) : 0)
+			|| $a->{'device'} cmp $b->{'device'}
+	} @cache_devices;
+
 	my $report = {
 		generated_at => $now,
 		days => $days,
@@ -541,6 +572,8 @@ sub guide_audit_report {
 				hits => $cache_hits,
 				known => $cache_known,
 				rate => _guide_audit_pct($cache_hits, $cache_known),
+				(length $local_device ? (local_device => $local_device) : ()),
+				(@cache_devices ? (by_device => \@cache_devices) : ()),
 			},
 		},
 		# Pen has no turn ledger, so its solo answer cache keeps its own small
@@ -662,6 +695,18 @@ sub guide_audit_print {
 	# of a per-machine map, not a house total.
 	printf "guide answer cache: %d hit(s) of %d turn(s) that checked it (%d%%)\n",
 		$v->{'cache_hit'}{'hits'}, $v->{'cache_hit'}{'known'}, $v->{'cache_hit'}{'rate'};
+	# The same figures cut by the device that checked the cache, under the Guide's
+	# own line. One device's share is already the line above, so the breakdown
+	# appears only when more than one has counted; the report lists the local
+	# machine first and leaves out a device with no lookups.
+	my @guide_machines = ref $v->{'cache_hit'}{'by_device'} eq 'ARRAY'
+		? @{ $v->{'cache_hit'}{'by_device'} } : ();
+	if (scalar @guide_machines > 1) {
+		print '  by machine: ', join(', ', map {
+			sprintf('%s %d/%d (%d%%)', $_->{'device'} // '?', $_->{'hits'} || 0,
+				$_->{'known'} || 0, $_->{'rate'} || 0)
+		} @guide_machines), "\n";
+	}
 	my $pen_cache = $r->{'pen_answer_cache'} || {};
 	my $pen_device = $pen_cache->{'device'} || '';
 	if (($pen_cache->{'known'} || 0) > 0) {
@@ -834,7 +879,8 @@ guide_audit.pl - the Guide's turn ledger, measured over the last N days (read-on
   --help      this text
 
 Reads guide_turn and prints volume (surface, path, the Guide's answer-cache hit
-rate with its misses - screen and voice turns alike - Pen's own answer-cache
+rate with its misses - screen and voice turns alike - cut by device when more
+than one has counted - Pen's own answer-cache
 counter for this machine, with each machine listed when more than one has
 counted), speed (avg/p50/p95,
 by path, fast share), quality (verdict, outcome, action_ok), what people ask
@@ -884,6 +930,7 @@ USAGE
 		candidates => $candidates,
 		pen_answer_cache => $pen_answer_cache,
 		database => $db_path,
+		local_device => (eval { &subs::device_setter() } || ''),
 		zone => (eval { &subs::clock_zone_house() } || 'UTC'),
 	);
 

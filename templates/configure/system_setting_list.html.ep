@@ -230,9 +230,10 @@
 				<p class="cfg-note"><%= &subs::ui('No audit has run yet.') %></p>
 			<% } %>
 			<%# Both answer caches, in their own partial: the local headline and the
-			   per-machine Pen breakdown. The whole card stays one include so a test
-			   can render it without the rest of the Sys panel. %>
-			<%= include 'configure/answer_cache', guide_audit => $ga, pen_answer_cache => ($pen_answer_cache || {}), machine_name => \%machine_name %>
+			   per-machine Guide and Pen breakdowns. The whole card stays one include
+			   so a test can render it without the rest of the Sys panel. The Guide's
+			   cut is keyed by guide_turn.device, so the panel's own device leads. %>
+			<%= include 'configure/answer_cache', guide_audit => $ga, pen_answer_cache => ($pen_answer_cache || {}), machine_name => \%machine_name, local_device => $device %>
 		</div>
 	</details>
 

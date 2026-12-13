@@ -77,7 +77,12 @@ signatorial, so one machine's hits never inflate another's; the audit prints
 this machine's share and lists each machine when more than one has counted,
 and Configure -> System's answer-cache card shows the same per-machine line
 beneath its headline, so the breakdown needs no terminal; Reset clears only the
-local entry.
+local entry. The Guide's own line gets the same cut: the report's
+`volume.cache_hit.by_device` groups the window's turns by the `guide_turn.device`
+the turn recorded (a signatorial, or the device class when the turn had none
+better), the audit lists that cut under the Guide line, local device first,
+only when more than one device checked the cache, and the card draws it as its
+own `Guide by machine:` line from the same banked report.
 
 ## Completion audit
 

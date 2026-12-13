@@ -298,12 +298,15 @@ sub render_answer_cache {
 			},
 		},
 		machine_name => { 'machine-a' => 'dev' },
+		local_device => 'machine-a',
 	);
 	like($html, qr/by machine:\s*dev 7\/10 \(70%\), machine-b 2\/3 \(67%\)/,
 		'two machines: the card names each one with its own rate');
 	like($html, qr/Pen answers\s+7\/10 \(70%\)/,
 		'and still renders the local Pen headline');
 	like($html, qr/Guide\s+3\/4 \(75%\)/, 'beside the Guide cache line');
+	unlike($html, qr/guide_cache_by_machine/,
+		'an older report with no per-device cut draws no Guide breakdown');
 	like($html, qr/class="button pen_cache_reset"/, 'with the Reset button');
 }
 
@@ -315,6 +318,7 @@ sub render_answer_cache {
 			devices => { 'machine-a' => { hits => 7, misses => 3 } },
 		},
 		machine_name => { 'machine-a' => 'dev' },
+		local_device => 'machine-a',
 	);
 	unlike($html, qr/pen_cache_by_machine/, 'one machine: the breakdown is hidden');
 	like($html, qr/Pen answers\s+7\/10 \(70%\)/, 'while the local headline still renders');
@@ -333,6 +337,7 @@ sub render_answer_cache {
 			},
 		},
 		machine_name => { 'machine-z' => 'dev' },
+		local_device => 'machine-z',
 	);
 	like($html, qr/by machine:\s*dev 7\/10 \(70%\), machine-a 2\/3 \(67%\)/,
 		'the local machine leads the breakdown whatever its name sorts as');
@@ -351,10 +356,82 @@ sub render_answer_cache {
 			},
 		},
 		machine_name => {},
+		local_device => 'machine-a',
 	);
 	like($html, qr/by machine:\s*machine-b 1\/2 \(50%\)/,
 		'a peer with the only count keeps its line');
 	unlike($html, qr/by machine:[^<]*machine-a/, 'a machine with no lookups is not named');
+}
+
+# The Guide's own cut by device comes from the banked report. Two devices name
+# each one with the report's rate, the local device leads whatever its name
+# sorts as, and a peer keeps its slot beside the local one.
+{
+	my $html = render_answer_cache(
+		guide_audit => {
+			at => 1_000,
+			volume => { cache_hit => {
+				hits => 4, known => 7, rate => 57, local_device => 'machine-z',
+				by_device => [
+					{ device => 'machine-z', hits => 3, known => 4, rate => 75 },
+					{ device => 'machine-a', hits => 1, known => 3, rate => 33 },
+				],
+			} },
+		},
+		pen_answer_cache => {
+			device => 'machine-a', hits => 7, misses => 3, known => 10, rate => 70,
+			devices => {
+				'machine-a' => { hits => 7, misses => 3 },
+				'machine-b' => { hits => 2, misses => 1 },
+			},
+		},
+		machine_name => { 'machine-z' => 'dev' },
+		local_device => 'machine-z',
+	);
+	like($html, qr/Guide by machine:\s*dev 3\/4 \(75%\), machine-a 1\/3 \(33%\)/,
+		'two devices: the Guide cut names each one, the local device first');
+	like($html, qr/Pen answers\s+7\/10 \(70%\)/, 'the Pen headline still renders');
+	like($html, qr/by machine:\s*machine-a 7\/10 \(70%\), machine-b 2\/3 \(67%\)/,
+		'and Pen\'s own per-machine line stays beneath the Guide cut');
+	like($html, qr/class="button pen_cache_reset"/, 'with the Reset button still there');
+}
+
+# One Guide device's share is already the headline, so its cut is hidden; a
+# device with no lookups adds no row and is never named.
+{
+	my $html = render_answer_cache(
+		guide_audit => {
+			at => 1_000,
+			volume => { cache_hit => {
+				hits => 3, known => 4, rate => 75,
+				by_device => [ { device => 'machine-a', hits => 3, known => 4, rate => 75 } ],
+			} },
+		},
+		pen_answer_cache => { device => 'machine-a', hits => 0, misses => 0, known => 0, rate => 0 },
+		machine_name => {},
+		local_device => 'machine-a',
+	);
+	unlike($html, qr/guide_cache_by_machine/, 'one Guide device: its breakdown is hidden');
+	like($html, qr/Guide\s+3\/4 \(75%\)/, 'while the Guide headline still renders');
+}
+{
+	my $html = render_answer_cache(
+		guide_audit => {
+			at => 1_000,
+			volume => { cache_hit => {
+				hits => 1, known => 1, rate => 100,
+				by_device => [
+					{ device => 'machine-a', hits => 1, known => 1, rate => 100 },
+					{ device => 'machine-c', hits => 0, known => 0, rate => 0 },
+				],
+			} },
+		},
+		pen_answer_cache => {},
+		machine_name => {},
+		local_device => 'machine-a',
+	);
+	unlike($html, qr/guide_cache_by_machine/, 'a zero device does not add a Guide line');
+	unlike($html, qr/machine-c/, 'and is never named');
 }
 
 # ---- the wiring: route, template, jobs, help and JS ------------------------
@@ -374,6 +451,9 @@ like($cache_card, qr/Answer cache/, 'the card names the answer cache');
 like($cache_card, qr/Pen answers/, 'and the Pen answer line beside the Guide\'s');
 like($cache_card, qr/pen_answer_cache/, 'reading the Pen counter the controller passes in');
 like($cache_card, qr/by machine:/, 'and the per-machine breakdown line');
+like($cache_card, qr/Guide by machine:/, 'the Guide gets its own per-device breakdown line');
+like($tpl, qr/local_device => \$device/,
+	'the Sys panel hands the card this machine\'s device so it leads');
 like(read_file("$root/lib/JawnOS/Controller/manager_configure4.pm"),
 	qr/pen_answer_cache => &subs::pen_answer_cache_stats\(\)/,
 	'the Sys panel load reads the live Pen counter');

@@ -10,7 +10,11 @@
 #           through. A verified outcome is counted and printed; an unverified one
 #           gets its own count and line but is not a failed/undone miss. The JSON shape carries the same report, and --help exits 0
 #           without opening a database. The Pen answer-cache counter rides beside
-#           the Guide's windowed cache-hit block, printed as its own line.
+#           the Guide's windowed cache-hit block, printed as its own line. The
+#           Guide's cache-hit block is also cut by the device that checked the
+#           cache (volume.cache_hit.by_device), local machine first when the
+#           caller names it, printed as a by-machine line only when more than
+#           one device has counted.
 
 use strict;
 use warnings;
@@ -34,13 +38,13 @@ my $old = $now - 8 * 86400 * 1000 - 1000;
 
 my @rows = (
 	{   # 1 - a fast cached ask, good, and the first "play music" repeat
-		timestamp => $at->(1), surface => 'ask', path => 'fast',
+		timestamp => $at->(1), surface => 'ask', path => 'fast', device => 'machine-a',
 		topic => 'music', question => 'How do I play music?',
 		latency_ms => 100, cache_hit => '1', verdict => '1', outcome => 'confirmed',
 		answer => 'SECRETANSWER', action_args => '{"password":"SECRETARGS"}',
 	},
-	{   # 2 - the same question, uncached, unrated
-		timestamp => $at->(2), surface => 'ask', path => 'fast',
+	{   # 2 - the same question, uncached, unrated, on another machine
+		timestamp => $at->(2), surface => 'ask', path => 'fast', device => 'machine-b',
 		topic => 'music', question => 'how do I play music',
 		latency_ms => 200, cache_hit => '0',
 	},
@@ -51,7 +55,7 @@ my @rows = (
 		action_ok => '1', outcome => 'ran',
 	},
 	{   # 4 - a voice ask with a bad verdict and a "weather today" repeat
-		timestamp => $at->(4), surface => 'voice', path => 'fast',
+		timestamp => $at->(4), surface => 'voice', path => 'fast', device => 'machine-b',
 		topic => 'weather', question => 'what is the weather today?',
 		latency_ms => 400, cache_hit => '0', verdict => '0',
 	},
@@ -72,7 +76,7 @@ my @rows = (
 		latency_ms => '', verdict => '1',
 	},
 	{   # 8 - a remote turn with a repeated outcome and a "weather today" repeat
-		timestamp => $at->(8), surface => 'remote', path => 'remote',
+		timestamp => $at->(8), surface => 'remote', path => 'remote', device => 'machine-b',
 		topic => 'weather', question => 'what is the weather today',
 		latency_ms => 700, cache_hit => '1', outcome => 'repeated',
 	},
@@ -108,6 +112,42 @@ is($report->{'volume'}{'paths'}{'legacy'}, 1, 'one legacy turn');
 is($report->{'volume'}{'cache_hit'}{'hits'}, 2, 'two cache hits');
 is($report->{'volume'}{'cache_hit'}{'known'}, 4, 'four turns say whether they hit');
 is($report->{'volume'}{'cache_hit'}{'rate'}, 50, 'the cache-hit rate is 50 percent');
+
+# The same window cut by the device that checked the cache. One row with no
+# device (none in this fixture) would count in the total but name no machine.
+my $guide_by_device = $report->{'volume'}{'cache_hit'}{'by_device'};
+is(ref $guide_by_device, 'ARRAY', 'the Guide cache carries a per-device cut');
+is(scalar @{ $guide_by_device || [] }, 2, 'one entry per device that checked the cache');
+is($guide_by_device->[0]{'device'}, 'machine-a', 'sorted by name without a local hint');
+is($guide_by_device->[0]{'hits'}, 1, 'the first device has one hit');
+is($guide_by_device->[0]{'known'}, 1, 'of one turn that checked the cache');
+is($guide_by_device->[0]{'rate'}, 100, 'so its rate is 100 percent');
+is($guide_by_device->[1]{'device'}, 'machine-b', 'the second device follows');
+is($guide_by_device->[1]{'hits'}, 1, 'with its own hit');
+is($guide_by_device->[1]{'known'}, 3, 'of three turns');
+is($guide_by_device->[1]{'rate'}, 33, 'and its own rounded rate');
+my $device_known = 0;
+$device_known += $_->{'known'} for @{ $guide_by_device };
+is($device_known, $report->{'volume'}{'cache_hit'}{'known'},
+	'the device rows add up to the house total, so no turn is lost or double-counted');
+
+# The local machine leads the cut when the caller names it, whatever its name
+# sorts as; the report echoes the name it led with.
+my $local_first = guide_audit_report(\@rows, $now, days => 7, limit => 10, local_device => 'machine-b');
+is($local_first->{'volume'}{'cache_hit'}{'local_device'}, 'machine-b',
+	'the report names the local device it ordered by');
+is($local_first->{'volume'}{'cache_hit'}{'by_device'}[0]{'device'}, 'machine-b',
+	'and the local device leads the cut');
+
+# A turn with no device still counts in the house total; it just cannot name a
+# machine, and one machine alone does not earn a breakdown line.
+my $no_device = guide_audit_report(
+	[ { timestamp => $at->(1), cache_hit => '1' },
+	  { timestamp => $at->(2), cache_hit => '0', device => 'machine-a' } ],
+	$now, days => 7, limit => 10, local_device => 'machine-a');
+is($no_device->{'volume'}{'cache_hit'}{'known'}, 2, 'a row with no device still counts in the total');
+is(scalar @{ $no_device->{'volume'}{'cache_hit'}{'by_device'} }, 1,
+	'but only the named device appears in the cut');
 
 # ---- the Pen answer cache rides beside the Guide's figures -----------------
 is($report->{'pen_answer_cache'}{'hits'}, 7, 'the Pen answer-cache hits are carried');
@@ -291,8 +331,27 @@ my $cache_text = '';
 }
 like($cache_text, qr/guide answer cache: 2 hit\(s\) of 4 turn\(s\) that checked it \(50%\)/,
 	'the Guide line counts the hits of the turns that checked the cache');
+like($cache_text, qr/by machine: machine-a 1\/1 \(100%\), machine-b 1\/3 \(33%\)/,
+	'and is cut by machine when more than one has checked the cache');
 like($cache_text, qr/pen answer cache:\s+7 hit\(s\) of 10 solo turn\(s\) \(70%\)/,
 	'the Pen line carries its own counter and rate');
+
+# One device's share is already the Guide's line, so the cut is omitted; a
+# device with no lookups never earns a row of its own.
+my $single_text = '';
+{
+	my $single = guide_audit_report(
+		[ { timestamp => $at->(1), cache_hit => '1', device => 'machine-a' },
+		  { timestamp => $at->(2), cache_hit => '0', device => 'machine-a' } ],
+		$now, days => 7, limit => 10, local_device => 'machine-a');
+	local *STDOUT;
+	open(STDOUT, '>', \$single_text) or die "capture stdout: $!";
+	guide_audit_print($single);
+}
+like($single_text, qr/guide answer cache: 1 hit\(s\) of 2 turn\(s\) that checked it \(50%\)/,
+	'the single-device Guide line still prints');
+unlike($single_text, qr/by machine: machine-a/,
+	'but a single device gets no breakdown line');
 
 # The Pen counter is per machine now: the local figures are the line, and the
 # map beside them names each machine when more than one has counted.
@@ -347,6 +406,10 @@ is(ref $decoded->{'misses'}{'semantic_pressure'}, 'HASH', 'misses carries the pr
 is(ref $decoded->{'candidates'}, 'ARRAY', 'the learned signal passes through JSON');
 is($decoded->{'speed'}{'p95'}, 700, 'the percentiles survive the JSON round trip');
 is($decoded->{'volume'}{'cache_hit'}{'rate'}, 50, 'the cache rate survives the JSON round trip');
+is(ref $decoded->{'volume'}{'cache_hit'}{'by_device'}, 'ARRAY',
+	'the Guide\'s per-device cut survives the JSON round trip');
+is($decoded->{'volume'}{'cache_hit'}{'by_device'}[1]{'device'}, 'machine-b',
+	'with each device named');
 is($decoded->{'pen_answer_cache'}{'rate'}, 70, 'the Pen answer-cache rate survives too');
 unlike($json, qr/SECRETANSWER/, 'an answer never reaches the report');
 unlike($json, qr/SECRETARGS/, 'action_args never reach the report');
