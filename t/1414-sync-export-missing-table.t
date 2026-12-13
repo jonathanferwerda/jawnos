@@ -27,6 +27,10 @@ my $d_guards = () = $backup =~ /eval \{ \$tdb->query\('DROP TABLE ' \. \$d\) \};
 is($d_guards, 2, 'both per-table drops are guarded');
 like($backup, qr/eval \{ \$tdb->query\('DROP TABLE ' \. \$t\) \};/,
 	'the forbidden-table drop is guarded');
+like($backup, qr/select name from sqlite_master where type = 'trigger'/, 
+	'the snapshot builder reads its triggers');
+like($backup, qr/eval \{ \$tdb->query\('DROP TRIGGER ' \. \$tr->\{'name'\}\) \};/,
+	'and drops each trigger so a missing FTS table cannot fire on insert');
 
 # The exact forbidden-table loop, run against a snapshot that refuses the drop.
 my ($loop) = $backup =~ /(\t\tforeach my \$t \( \@\{\$gb::forbidden->\{'tables'\}\} \).*?\n\t\t\})/s;

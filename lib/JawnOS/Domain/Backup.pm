@@ -983,6 +983,17 @@ sub backup_now {
 		my $tsql = Mojo::SQLite->new('sqlite:' . $temporary_path);
 		my $tdb = $tsql->db;
 
+		# The snapshot is a row copy, not a live database: its triggers are index
+		# furniture. A source whose sqlite3 cannot create the FTS5 virtual tables
+		# still imports their triggers, and the first insert into appointments
+		# then dies on "no such table: appointments_fts" - the same failure that
+		# kept a photo on the phone. Drop every trigger from the snapshot; the
+		# tables and rows are what the peer reads.
+		my $snapshot_triggers = eval { $tdb->query("select name from sqlite_master where type = 'trigger'")->hashes } || [];
+		foreach my $tr ( @{$snapshot_triggers} ) {
+			eval { $tdb->query('DROP TRIGGER ' . $tr->{'name'}) };
+		}
+
 		foreach my $t ( @{$gb::forbidden->{'tables'}} ) {
 			@tables = grep { $_ ne $t } @tables;
 			# A source whose schema dump could not recreate a virtual table (an
