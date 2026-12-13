@@ -1,0 +1,195 @@
+# tests-for: lib/JawnOS/Domain/Ai2.pm
+# covers:    the local Ollama request profile - the per-role window and output
+#            budget, the temperature pinned on the JSON surfaces, keep_alive,
+#            the caller/role override chain, the stall timeout, and the bounded
+#            note line that says what the daemon was asked for.
+
+use strict;
+use warnings;
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/../lib";
+use Test::More;
+
+require JawnOS::Domain::Ai2;
+# ai_model_thinks reads the provider list; the test loads the part that holds it
+# rather than relying on the server's lazy Loader.
+require JawnOS::Domain::Device2;
+
+my $GB = 1024 * 1024 * 1024;
+
+# A logger the note test can read: the note is what the manager log gets, and
+# the point is that it is said once per profile, not once per call.
+{
+	package TestLog;
+	sub new { bless { lines => [] }, shift }
+	sub info { my ($self, $line) = @_; push @{ $self->{lines} }, $line; return 1 }
+}
+
+# ---- the built-in per-role profile -----------------------------------------
+
+is( subs::ai_ollama_role_defaults('help_assistant')->{'num_ctx'}, 16384,
+	'the Guide asks for a smaller window than the machine ceiling' );
+is( subs::ai_ollama_role_defaults('help_assistant')->{'num_predict'}, 2048,
+	'the Guide gets a short output budget for one action' );
+is( subs::ai_ollama_role_defaults('help_assistant')->{'temperature'}, 0.2,
+	'the Guide pins a low temperature for its JSON action' );
+is( subs::ai_ollama_role_defaults('coding_assistant')->{'num_predict'}, 8192,
+	'coding keeps the long runway a patch needs' );
+is( subs::ai_ollama_role_defaults('coding_assistant')->{'num_ctx'}, 32768,
+	'coding keeps the full ceiling' );
+ok( !exists subs::ai_ollama_role_defaults('chatbot_model')->{'temperature'},
+	'a prose surface is left to the daemon sampling' );
+is( subs::ai_ollama_role_defaults('unknown_role')->{'num_predict'}, 8192,
+	'an unknown role keeps the old global budget' );
+
+# A roomy box lets a role ask for less than its ceiling, but the memory ceiling
+# still wins on a small one.
+is( subs::ai_ollama_num_ctx('llama3.2', 64 * $GB, 'help_assistant'), 16384,
+	'a roomy box gives the Guide its 16K profile window' );
+is( subs::ai_ollama_num_ctx('llama3.2', 64 * $GB, 'coding_assistant'), 32768,
+	'a roomy box gives coding the full 32K' );
+is( subs::ai_ollama_num_ctx('llama3.2', 7 * $GB, 'coding_assistant'), 8192,
+	'the machine ceiling still wins over a role on a small box' );
+is( subs::ai_ollama_num_ctx('llama3.2', 64 * $GB, undef), 32768,
+	'no role keeps the old machine-sized window' );
+is( subs::ai_ollama_num_ctx('gemma4:cloud', 2 * $GB, 'help_assistant'), 1000000,
+	'a cloud model still gets its 1M window whatever the role' );
+
+is_deeply(
+	subs::ai_ollama_options('llama3.2', 8, 64 * $GB, 'help_assistant'),
+	{ num_thread => 7, num_ctx => 16384, num_predict => 2048, temperature => 0.2 },
+	'the Guide body carries the role profile'
+);
+is_deeply(
+	subs::ai_ollama_options('llama3.2', 8, 64 * $GB),
+	{ num_thread => 7, num_ctx => 32768, num_predict => 8192 },
+	'a caller that names no role sends exactly the old options'
+);
+
+# ---- a caller's override wins ----------------------------------------------
+
+is_deeply(
+	subs::ai_ollama_options('llama3.2', 8, 64 * $GB, 'help_assistant',
+		{ num_ctx => 8192, num_predict => 512, temperature => 0.9 }),
+	{ num_thread => 7, num_ctx => 8192, num_predict => 512, temperature => 0.9 },
+	'a per-call opt wins over the role profile'
+);
+is( subs::ai_ollama_num_ctx('llama3.2', 7 * $GB, 'help_assistant', { num_ctx => 65536 }), 8192,
+	'an override can never ask for more than the machine ceiling' );
+is( subs::ai_ollama_num_ctx('llama3.2', 64 * $GB, 'help_assistant', { num_ctx => 512 }), 4096,
+	'a window smaller than the floor is raised to 4K' );
+is( subs::ai_ollama_temperature(3), 2, 'a temperature above 2 is clamped' );
+is( subs::ai_ollama_temperature(-1), 0, 'a negative temperature is clamped' );
+is( subs::ai_ollama_temperature('warm'), undef, 'a non-number is dropped' );
+ok( !exists subs::ai_ollama_options('llama3.2', 8, 64 * $GB, 'help_assistant',
+	{ temperature => 'warm' })->{'temperature'},
+	'a bad temperature does not reach the body' );
+
+# ---- thinking raises the budget, and only for a thinking model -------------
+
+is( subs::ai_ollama_predict_budget('deepseek-v4.1-flash:1017', 'help_assistant', {}, 'high'),
+	8192, 'a thinking Guide turn keeps room for the answer after the reasoning' );
+is( subs::ai_ollama_predict_budget('llama3.2', 'help_assistant', {}, 'high'),
+	2048, 'a model that does not think keeps the short budget even with a level set' );
+is( subs::ai_ollama_predict_budget('deepseek-v4.1-flash:1017', 'help_assistant', {}, ''),
+	2048, 'a reasoning model with no level is told not to think, so it keeps the short budget' );
+
+# ---- keep_alive ------------------------------------------------------------
+
+is( subs::ai_ollama_keep_alive('help_assistant', {}), '15m',
+	'a local call asks the daemon to hold the model past the default five minutes' );
+is( subs::ai_ollama_keep_alive('help_assistant', { keep_alive => '30m' }), '30m',
+	'a caller can ask for a different hold' );
+is( subs::ai_ollama_keep_alive('help_assistant', { keep_alive => 0 }), '0',
+	'a zero hold (unload when done) is honoured' );
+is( subs::ai_ollama_keep_alive('help_assistant', { keep_alive => 'forever' }), '15m',
+	'a nonsense hold falls back to the default' );
+
+my @wire = ( { role => 'user', content => 'hello' } );
+my $payload = subs::ai_ollama_payload('llama3.2', 'system text', \@wire, 8, 64 * $GB, undef,
+	'help_assistant');
+is( $payload->{'keep_alive'}, '15m', 'the local body carries keep_alive' );
+is( $payload->{'options'}{'num_ctx'}, 16384, 'the local body carries the role window' );
+is( $payload->{'options'}{'num_predict'}, 2048, 'the local body carries the role budget' );
+is( $payload->{'options'}{'temperature'}, 0.2, 'the local body carries the pinned temperature' );
+is( $payload->{'messages'}[0]{'content'}, 'system text', 'the system prompt still leads' );
+
+# ---- a role's own setting is the middle rung ------------------------------
+
+{
+	no warnings 'redefine';
+	local *subs::settings_grabber = sub {
+		my ($ask) = @_;
+		my %got = (
+			'ollama_help_assistant_num_ctx'     => '8192',
+			'ollama_help_assistant_num_predict' => '1024',
+			'ollama_help_assistant_temperature' => '0.4',
+			'ollama_help_assistant_keep_alive'  => '5m',
+		);
+		my %out = (app => 'mail');
+		foreach my $key ( @{ $ask->{'settings'} || [] } ) {
+			$out{$key} = $got{$key} if exists $got{$key};
+		}
+		return \%out;
+	};
+	local %subs::ai_ollama_override_memo = ();
+
+	my $over = subs::ai_ollama_role_override('help_assistant');
+	is( $over->{'num_ctx'}, 8192, 'a role setting is read' );
+	is( $over->{'keep_alive'}, '5m', 'the keep_alive setting is read too' );
+
+	my %merged = ( %{$over} );
+	my $opts = subs::ai_ollama_options('llama3.2', 8, 64 * $GB, 'help_assistant', \%merged);
+	is( $opts->{'num_ctx'}, 8192, 'the role setting wins over the built-in window' );
+	is( $opts->{'num_predict'}, 1024, 'the role setting wins over the built-in budget' );
+	is( $opts->{'temperature'}, 0.4, 'the role setting wins over the built-in temperature' );
+
+	# A per-turn opt is closer than the stored setting.
+	my %over_then_opt = ( %{$over}, num_predict => 256 );
+	is( subs::ai_ollama_options('llama3.2', 8, 64 * $GB, 'help_assistant', \%over_then_opt)->{'num_predict'},
+		256, 'a per-call opt still wins over the role setting' );
+}
+
+# ---- the prompt estimate and the bounded note -----------------------------
+
+my $tokens = subs::ai_ollama_prompt_tokens('x' x 4000, [ { role => 'user', content => 'y' x 4000 } ]);
+ok( $tokens >= 2000 && $tokens <= 2100,
+	'the estimate is about four bytes a token plus message framing (' . $tokens . ')' );
+
+{
+	no warnings 'redefine';
+	my $log = TestLog->new;
+	local $subs::log = $log;
+	local %subs::ai_ollama_note_seen = ();
+	my $opts = { num_ctx => 16384, num_predict => 2048, temperature => 0.2 };
+	is( subs::ai_ollama_note('llama3.2', 'help_assistant', $opts, '15m', 4000), 1,
+		'the first call for a profile is noted' );
+	is( subs::ai_ollama_note('llama3.2', 'help_assistant', $opts, '15m', 4100), 0,
+		'a second call on the same profile is not repeated' );
+	is( scalar @{ $log->{lines} }, 1, 'one line, not one per call' );
+	like( $log->{lines}[0], qr/ctx=16384 predict=2048 prompt~4000 tok .*keep_alive=15m/,
+		'the line names the window, budget and prompt size' );
+
+	# Prompt + budget past the window is the silent truncation warning.
+	my $tight = { num_ctx => 8192, num_predict => 4096 };
+	is( subs::ai_ollama_note('llama3.2', 'help_assistant', $tight, '15m', 6000), 1,
+		'a tight window is noted' );
+	like( join("\n", @{ $log->{lines} }), qr/exceed the 8192 window/,
+		'the note says the daemon will drop the oldest tokens' );
+}
+
+# ---- fail fast -------------------------------------------------------------
+
+is_deeply( subs::ai_ollama_timeout('coding_assistant'),
+	{ connect => 5, inactivity => 300, request => 600 },
+	'a coding turn keeps the long silence ceiling for a large-window prompt eval' );
+is_deeply( subs::ai_ollama_timeout('help_assistant'),
+	{ connect => 5, inactivity => 120, request => 600 },
+	'a Guide turn is declared stalled after two minutes of silence' );
+is_deeply( subs::ai_ollama_timeout(undef),
+	{ connect => 5, inactivity => 120, request => 600 },
+	'an unnamed role gets the short stall ceiling' );
+
+done_testing();

@@ -1007,25 +1007,43 @@ sub ai_trial_exhausted {
 	return $body =~ /AllocationQuota\.FreeTierOnly/i ? 1 : 0;
 }
 
-# The context window a model is given. A local model keeps a modest window:
-# a 1M window would exhaust the machine's memory. A cloud model runs on Ollama's
-# hardware and advertises a 1M window, so a long agent turn is not cut to 32K.
-# A cloud id is ":cloud" or a dated snapshot such as ":1017-cloud".
-#
-# A local window is not free: it shares the machine with the model's own weights
-# and with Ollama's prompt cache. A flat 32K took a 13 GB model and the daemon
-# down, twice, on a 40 GB box that also runs the house (2026-12-05), while the
-# same prompts ran cleanly at 8K. So the window is sized from what the machine
-# says it has free. $avail is that figure in bytes; a caller that cannot know it
-# (a peer sizes its own window) passes undef and keeps the 32K ceiling.
-sub ai_ollama_num_ctx {
-	my ($model, $avail) = @_;
-	return 1000000 if defined $model && $model =~ /:[\w.-]*cloud\b/i;
+# The largest window this machine may ask a local daemon for. A local window is
+# not free: it shares the machine with the model's own weights and with Ollama's
+# prompt cache. A flat 32K took a 13 GB model and the daemon down, twice, on a
+# 40 GB box that also runs the house (2026-12-05), while the same prompts ran
+# cleanly at 8K. So the window is sized from what the machine says it has free.
+# $avail is that figure in bytes; a caller that cannot know it (a peer sizes its
+# own window) passes undef and keeps the 32K ceiling.
+sub ai_ollama_ctx_ceiling {
+	my ($avail) = @_;
 	return 32768 unless defined $avail;
 	return 32768 if $avail >= 32 * 1024 * 1024 * 1024;
 	return 16384 if $avail >= 12 * 1024 * 1024 * 1024;
 	return 8192  if $avail >= 6 * 1024 * 1024 * 1024;
 	return 4096;
+}
+
+# The context window a model is given. A local model keeps a modest window:
+# a 1M window would exhaust the machine's memory. A cloud model runs on Ollama's
+# hardware and advertises a 1M window, so a long agent turn is not cut to 32K.
+# A cloud id is ":cloud" or a dated snapshot such as ":1017-cloud".
+#
+# Within the machine's ceiling a role may ask for less. The Guide's turn is one
+# prompt and one JSON action, and the largest Guide prompt in the spend ledger
+# is under 10K tokens, so 16K is already twice what it uses; coding keeps the
+# whole ceiling because its history grows through a run. A role's own setting or
+# a caller's opt can move the window, but never above the ceiling: that number
+# is this machine's, not the caller's.
+sub ai_ollama_num_ctx {
+	my ($model, $avail, $role, $opt) = @_;
+	return 1000000 if defined $model && $model =~ /:[\w.-]*cloud\b/i;
+	my $ceiling = &ai_ollama_ctx_ceiling($avail);
+	my $want = (ref $opt eq 'HASH') ? $opt->{'num_ctx'} : undef;
+	$want = &ai_ollama_role_defaults($role)->{'num_ctx'} unless defined $want && $want =~ /^\d+$/ && $want > 0;
+	$want = $ceiling unless defined $want && $want =~ /^\d+$/ && $want > 0;
+	$want = $ceiling if $want > $ceiling;
+	$want = 4096 if $want < 4096;
+	return int($want);
 }
 
 # What this machine says it still has to give, in bytes. Linux and Termux both
@@ -1053,29 +1071,135 @@ sub ai_ollama_threads {
 
 our $ai_ollama_num_predict = 8192;
 
+# What a local role is asked for when neither the caller's opt nor the role's
+# own setting says otherwise. These are ceilings: the machine's ceiling below
+# still wins on a small box.
+#
+# num_predict is the output runway. An action answer is short - the Guide's
+# largest reply in the spend ledger is ~1.4K tokens - so 2048 is room enough,
+# while coding keeps the long budget a patch needs. A reasoning turn is raised
+# to the long budget in ai_ollama_predict_budget, because its thinking spends
+# the same tokens before the answer starts.
+#
+# temperature pins the surfaces that must answer in one JSON shape; a prose
+# surface (chatbot_model) is left to the daemon's own sampling. The daemon's
+# repeat_penalty (1.1) and top_p (0.9) are sane for every role here and are not
+# sent: restating a default buys nothing and a future default may be better.
+my %ai_ollama_role_defaults = (
+	help_assistant   => { num_ctx => 16384, num_predict => 2048, temperature => 0.2 },
+	eval_assistant   => { num_ctx => 16384, num_predict => 4096, temperature => 0.1 },
+	chatbot_model    => { num_ctx => 16384, num_predict => 4096 },
+	coding_assistant => { num_ctx => 32768, num_predict => 8192, temperature => 0.2 },
+);
+my %ai_ollama_role_default = ( num_ctx => 32768, num_predict => 8192 );
+
+sub ai_ollama_role_defaults {
+	my ($role) = @_;
+	$role = '' unless defined $role;
+	return { %ai_ollama_role_default, %{ $ai_ollama_role_defaults{$role} || {} } };
+}
+
+our %ai_ollama_override_memo;
+
+# A role's own overrides, read from the settings a person can edit:
+# ollama_<role>_num_ctx, ..._num_predict, ..._temperature, ..._keep_alive. This
+# runs on a local call and a setting write is rare, so the answer is kept for a
+# minute per role; a database that cannot answer falls back to the built-in
+# defaults rather than taking the call down.
+sub ai_ollama_role_override {
+	my ($role) = @_;
+	return {} unless defined $role && length $role;
+	my $now = time;
+	my $memo = $ai_ollama_override_memo{$role};
+	return $memo->{'values'} if $memo && ($memo->{'at'} // 0) > $now - 60;
+	my @keys = qw(num_ctx num_predict temperature keep_alive);
+	my $rows = eval {
+		&subs::settings_grabber({ app => 'mail', settings => [ map { 'ollama_' . $role . '_' . $_ } @keys ] });
+	};
+	my %values;
+	foreach my $key (@keys) {
+		my $v = ref $rows eq 'HASH' ? $rows->{'ollama_' . $role . '_' . $key} : undef;
+		next unless defined $v && length $v && !ref $v;
+		$values{$key} = $v;
+	}
+	$ai_ollama_override_memo{$role} = { at => $now, values => \%values };
+	return \%values;
+}
+
+# How long a daemon is asked to keep the model loaded after the call. Ollama's
+# own default is five minutes, which is shorter than the gap between most turns
+# on this box: the next turn then pays the model's load again. Fifteen minutes
+# covers a working session without holding the weights all night.
+our $ai_ollama_keep_alive = '15m';
+
+sub ai_ollama_keep_alive {
+	my ($role, $opt) = @_;
+	my $v = (ref $opt eq 'HASH') ? $opt->{'keep_alive'} : undef;
+	return $v if defined $v && !ref $v && $v =~ /^(?:-?\d+|\d+[smh])$/;
+	return $ai_ollama_keep_alive;
+}
+
+# The output budget. A role's number is a ceiling, not a floor: a caller or a
+# setting can lower it or raise it, and the machine's total is still bounded.
+sub ai_ollama_predict_budget {
+	my ($model, $role, $opt, $thinking) = @_;
+	$opt = {} unless ref $opt eq 'HASH';
+	my $n = $opt->{'num_predict'};
+	$n = &ai_ollama_role_defaults($role)->{'num_predict'} unless defined $n && $n =~ /^\d+$/ && $n > 0;
+	$n = $ai_ollama_num_predict unless defined $n && $n =~ /^\d+$/ && $n > 0;
+	# A reasoning turn's thinking rides the same budget; the short role budget
+	# would otherwise be spent before the answer begins.
+	$n = 8192 if $n < 8192 && &ai_model_thinks($model) && length(&ai_thinking_level($thinking));
+	$n = 32768 if $n > 32768;
+	return int($n);
+}
+
+# Ollama takes temperature in 0..2. Anything else is not a sane pin and is
+# dropped rather than refused, so a bad setting cannot take a call down.
+sub ai_ollama_temperature {
+	my ($v) = @_;
+	return undef unless defined $v && !ref $v && $v =~ /^-?\d+(?:\.\d+)?$/;
+	my $t = $v + 0;
+	$t = 0 if $t < 0;
+	$t = 2 if $t > 2;
+	return $t;
+}
+
 # The options a local daemon is handed. num_thread and num_ctx are facts about
 # the machine that runs the model, so both are worked out here from that machine
-# and never from a caller's idea of another one.
+# and never from a caller's idea of another one. $role and $opt are optional:
+# with neither the body is exactly the one the old call sent.
 sub ai_ollama_options {
-	my ($model, $nproc, $avail) = @_;
-	return {
+	my ($model, $nproc, $avail, $role, $opt, $thinking) = @_;
+	$opt = {} unless ref $opt eq 'HASH';
+	my %want = %{ &ai_ollama_role_defaults($role) };
+	foreach my $key (qw(num_ctx num_predict temperature)) {
+		$want{$key} = $opt->{$key}
+			if defined $opt->{$key} && !ref $opt->{$key} && length $opt->{$key};
+	}
+	my %options = (
 		num_thread  => &ai_ollama_threads($nproc),
-		num_ctx     => &ai_ollama_num_ctx($model, $avail),
-		num_predict => $ai_ollama_num_predict,
-	};
+		num_ctx     => &ai_ollama_num_ctx($model, $avail, $role, \%want),
+		num_predict => &ai_ollama_predict_budget($model, $role, \%want, $thinking),
+	);
+	my $temperature = &ai_ollama_temperature($want{'temperature'});
+	$options{'temperature'} = $temperature if defined $temperature;
+	return \%options;
 }
 
 # The body a local Ollama daemon is handed. `format: json` constrains the reply
 # to one valid JSON value, for a caller whose prompt asks for exactly one action
-# object; it is opt-in because most callers want prose. A peer and the cloud API
-# build their own bodies, so this changes the local daemon only.
+# object; it is opt-in because most callers want prose. `keep_alive` is how long
+# the daemon holds the model after this answer. A peer and the cloud API build
+# their own bodies, so this changes the local daemon only.
 sub ai_ollama_payload {
-	my ($model, $system, $wire, $nproc, $avail, $opt) = @_;
+	my ($model, $system, $wire, $nproc, $avail, $opt, $role, $thinking) = @_;
 	my $payload = {
 		model => $model,
 		messages => [ { role => 'system', content => $system }, @{ $wire || [] } ],
 		stream => \0,
-		options => &ai_ollama_options($model, $nproc, $avail),
+		options => &ai_ollama_options($model, $nproc, $avail, $role, $opt, $thinking),
+		keep_alive => &ai_ollama_keep_alive($role, $opt),
 	};
 	$payload->{'format'} = 'json' if ref $opt eq 'HASH' && $opt->{'json'};
 	return $payload;
@@ -1311,6 +1435,72 @@ sub ai_ollama_think {
 	return ($level eq 'max' ? 'high' : $level);
 }
 
+# A rough token count for a local prompt: English and source code run about four
+# bytes to a token, and every message adds a few tokens of framing. It is
+# deliberately a little high, because it decides whether the daemon will drop
+# the oldest words at the window's edge. It is not a meter: the reply carries the
+# daemon's own prompt_eval_count, and that is what ai_spend_note banks.
+sub ai_ollama_prompt_tokens {
+	my ($system, $wire) = @_;
+	my $bytes = length(defined $system ? $system : '');
+	my $messages = 1;
+	foreach my $m ( ref $wire eq 'ARRAY' ? @{$wire} : () ) {
+		next unless ref $m eq 'HASH';
+		my $c = $m->{'content'};
+		$bytes += ref $c eq 'ARRAY' ? length(encode_json($c)) : length(defined $c ? $c : '');
+		$messages++;
+	}
+	return int(($bytes + 3) / 4) + $messages * 4;
+}
+
+our %ai_ollama_note_seen;
+
+# One line per (model, role, window, budget, temperature) per process, and one
+# warning when the prompt plus the output budget will not fit the window. This
+# is the line that makes "why is the local model slow / why did it forget the
+# top of the prompt" answerable after a run. A coding run makes thirty calls, so
+# the note is said once per profile, not once per call; the window and profile
+# are what a person can change.
+sub ai_ollama_note {
+	my ($model, $role, $options, $keep_alive, $tokens) = @_;
+	return 0 unless ref $options eq 'HASH';
+	$model = '' unless defined $model;
+	$role = '' unless defined $role;
+	$tokens = 0 unless defined $tokens && $tokens =~ /^\d+$/;
+	my $ctx = (defined $options->{'num_ctx'} && $options->{'num_ctx'} =~ /^\d+$/) ? $options->{'num_ctx'} : 0;
+	my $budget = (defined $options->{'num_predict'} && $options->{'num_predict'} =~ /^\d+$/) ? $options->{'num_predict'} : 0;
+	my $tight = ($ctx > 0 && $tokens > $ctx - $budget) ? 1 : 0;
+	my $key = join('|', $model, $role,
+		map { defined $options->{$_} ? $options->{$_} : '' } qw(num_ctx num_predict temperature),
+		($tight ? 'tight' : 'ok'));
+	return 0 if $ai_ollama_note_seen{$key}++;
+	my $who = ($role ne '' ? $role . ' on ' : '') . $model;
+	if ($log) {
+		my $line = 'AI: ollama ' . $who . ' ctx=' . $ctx . ' predict=' . $budget
+			. ' prompt~' . $tokens . ' tok';
+		$line .= ' temperature=' . $options->{'temperature'} if defined $options->{'temperature'};
+		$line .= ' keep_alive=' . $keep_alive if defined $keep_alive && length $keep_alive;
+		$log->info($line);
+		$log->info('AI: ollama ' . $who . ': the prompt (~' . $tokens
+			. ' tok) and the output budget (' . $budget . ') exceed the ' . $ctx
+			. ' window; the daemon will drop the oldest tokens') if $tight;
+	}
+	return 1;
+}
+
+# How long a local daemon gets. A call that has sent nothing for minutes is not
+# generating: the daemon is gone, the GPU is wedged, or the model never loaded.
+# A coding turn keeps the long ceiling because evaluating a 32K prompt on a CPU
+# can itself take minutes before the first token; a Guide turn's window is small
+# enough that silence past two minutes is a stall, and the turn can fall back
+# then instead of after five. The request ceiling stays long so a legitimate
+# long answer is not cut.
+sub ai_ollama_timeout {
+	my ($role) = @_;
+	my $inactivity = (defined $role && $role eq 'coding_assistant') ? 300 : 120;
+	return { connect => 5, inactivity => $inactivity, request => 600 };
+}
+
 # What a peer's answer to a model call means, in one sentence. A peer relays the
 # call through its manager, so an answer that is not the model's own JSON is the
 # Gate or app-required page (a 200 with HTML), and a JSON answer carrying `error`
@@ -1474,9 +1664,27 @@ sub ai_chat_raw {
 	elsif ($provider eq 'ollama') {
 		$url = 'http://localhost:11434/api/chat';
 		$headers = { 'Authorization' => 'Bearer ' . $secret->($settings->{'ollama_key'}), 'Content-Type' => 'application/json' };
+		# A local daemon is on this machine, so a dead one is known in seconds;
+		# the inactivity ceiling is the stall detector (see ai_ollama_timeout).
+		my $timeout = &ai_ollama_timeout($role);
+		$ua->connect_timeout($timeout->{'connect'})
+			->inactivity_timeout($timeout->{'inactivity'})
+			->request_timeout($timeout->{'request'});
 		my $nproc = 4;
 		if (open(my $fh, "-|", "nproc")) { $nproc = <$fh>; chomp($nproc); close($fh); }
-		$payload = &ai_ollama_payload($real, $system, \@wire, $nproc, &ai_mem_available(), $opt);
+		# A role's own setting is the middle rung: the caller's opt (which may
+		# carry a per-turn choice) wins over it, and both win over the built-in
+		# role profile.
+		my $local_opt = $opt;
+		if (defined $role && length $role) {
+			my $role_opt = &ai_ollama_role_override($role);
+			if (ref $role_opt eq 'HASH' && %{$role_opt}) {
+				$local_opt = { %{$role_opt}, (ref $opt eq 'HASH' ? %{$opt} : ()) };
+			}
+		}
+		$payload = &ai_ollama_payload($real, $system, \@wire, $nproc, &ai_mem_available(), $local_opt, $role, $thinking);
+		&ai_ollama_note($real, $role, $payload->{'options'}, $payload->{'keep_alive'},
+			&ai_ollama_prompt_tokens($system, \@wire));
 	}
 	elsif ($provider eq 'ollama_cloud') {
 		# Ollama's cloud API takes the same body as the local daemon but the
@@ -1627,7 +1835,19 @@ sub ai_chat_raw {
 		});
 	}
 	$ua->start($tx);
-	return (undef, 'could not reach the model: ' . $tx->error->{'message'}) if $tx->error;
+	if ($tx->error) {
+		my $why = $tx->error->{'message'} // 'no answer';
+		if ($provider eq 'ollama') {
+			# A local stall is named as one: the caller's next step is to look at
+			# the daemon, not at a key or a network, and the turn should fall back
+			# now rather than after the old five-minute silence.
+			my $timeout = &ai_ollama_timeout($role);
+			return (undef, $why =~ /timeout|timed out/i
+				? 'the local model stalled (no answer within ' . $timeout->{'inactivity'} . 's): ' . $why
+				: 'the local model did not answer: ' . $why);
+		}
+		return (undef, 'could not reach the model: ' . $why);
+	}
 	# A provider that closes without the final blank line would leave its last
 	# frame in the buffer; flush it once before reading the result.
 	if ($streamed && length $stream_buffer) {
