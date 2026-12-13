@@ -128,6 +128,10 @@ $(document).on('click', '#lorawan_copy_webhook', function () {
 // initial render already wears. With no root, dress the window in front.
 function chatDressMessages(root) {
 	var win = (root === undefined || root === null) ? mailFrontWindow() : mailWind(root);
+	// Chat only: dressing strips the shared template's inline bubble styles,
+	// which the Pen window's pills still wear (their fill and border live
+	// there), so a dressed Pen message arrives with no bubble at all.
+	if (win.length && !mailRoot(win).hasClass('chat_shell')) { return; }
 	var scope = win.length ? win : $('#mail');
 	scope.find('.mailbox_message').each(function () {
 		var b = $(this);

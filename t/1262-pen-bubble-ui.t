@@ -1,4 +1,4 @@
-# tests-for: templates/mail/message.html.ep templates/apps/pen.html.ep lib/JawnOS/Domain/Sent.pm lib/JawnOS/Controller/manager_pen.pm
+# tests-for: templates/mail/message.html.ep templates/apps/pen.html.ep lib/JawnOS/Domain/Sent.pm lib/JawnOS/Controller/manager_pen.pm public/js/manager/chat/01_lorawan.js
 # covers:    Pen's bubbles and single escaping. A Pen reply is filed as plain
 #           words and escaped once by the template (a legacy escaped body is
 #           decoded once, its <br> breaks become newlines, a made picture's
@@ -131,6 +131,19 @@ like($sent, qr/return \(\$plain_return,\$attachments\);/,
 unlike($sent, qr/body => \$html,/, 'sense rows are filed plain, not escaped HTML');
 like($sent, qr/my \$PEN_ANSWER_VERSION = 'v2';/,
 	'and the short answer cache drops its escaped v1 answers');
+
+# ---------------------------------------------------------------- live arrivals
+# A message arriving over the socket was dressed for Chat (inline styles
+# stripped, chat classes added whose CSS only applies in the chat shell),
+# so Pen bubbles lost their fill and border on arrival while reloads kept
+# them. Dressing is Chat-only now, and the pill carries its own fill.
+like($pen, qr/\.mailbox_message > span \{[^}]*background:var\(--chat-bubble-them/,
+	'the pill wears its fill in CSS, not only in the inline style');
+like($pen, qr/\.msg_out > span \{[^}]*background:var\(--chat-bubble-me/,
+	'and my side wears its own');
+my $lorawan = read_file("$root/public/js/manager/chat/01_lorawan.js");
+like($lorawan, qr/if \(win\.length && !mailRoot\(win\)\.hasClass\('chat_shell'\)\) \{ return; \}/,
+	'chat dressing leaves a non-Chat window (Pen) undressed');
 
 # ---------------------------------------------------------------- headless kink
 # A field save whose incoming_data decodes to a non-hash (a bare ops array)

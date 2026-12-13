@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5709 - pen: live messages keep their bubbles - chat dressing is Chat-only
 - v0.1.5708 - Guide: email, gallery and news answers with their fast paths
 - v0.1.5707 - coding panel: wait out a version bump instead of calling the run lost
 - v0.1.5706 - coding worker: never recycle under an active run
