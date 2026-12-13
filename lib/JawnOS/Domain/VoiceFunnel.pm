@@ -2755,6 +2755,14 @@ sub _voice_funnel_email_params {
 	$low =~ s/[\x{2018}\x{2019}]/'/g;
 	return undef if $low =~ /\bbudget\b/;
 	return undef if $low =~ /\b(?:shopping|wish)\s+list\b/;
+	# Folders-app shapes with no mail word are the folders tool's: its queue,
+	# free space, and a named home folder's listing ("what's in the
+	# Documents folder?"), never a mail folder list. A plain "which folders
+	# do I have, with counts" (no mail word, no named folder) stays email's.
+	return undef if $low !~ /\b(?:e?mails?|inbox|letters?|mailbox)\b/
+		&& ( $low =~ /\barchive\s+queue\b|\bfolders?\s+queue\b|\bfree\s+space\b/
+			|| $low =~ /\bwhat(?:'s|\s+is)\s+in\s+(?:the\s+)?(?!inbox\b|archive\b|trash\b|drafts?\b|sent\b|mail\b)[a-z0-9 _-]+?\bfolder\b/
+			|| $low =~ /\bfiles?\s+in\s+(?:the\s+)?[a-z0-9 _-]+?\bfolder\b/ );
 	my $trigger = $low =~ /\be?mails?\b|\binbox\b|\bletters?\b|\bfolders?\b/
 		|| $low =~ /\bunread\b/ && $low =~ /\b(?:mail|inbox|messages?)\b/;
 	return undef unless $trigger;
@@ -3051,6 +3059,11 @@ sub _voice_funnel_office_params {
 	return undef if $low =~ /\b(?:news|headlines?|magazine|articles?)\b/;
 	return undef if $low =~ /\b(?:photos?|pictures?|gallery|albums?)\b/;
 	return undef if $low =~ /\b(?:balance|budget|spend|shopping)\b/;
+	# a named folder's listing ("what's in the Documents folder?") is the
+	# Folders app's listing, however the folder is named; office documents
+	# are not a folder listing.
+	return undef if $low =~ /\bdocuments?\s+folder\b/
+		|| ($low =~ /\bfolder\b/ && $low =~ /\bwhat(?:'s|\s+is)\s+in\b|\bfiles?\s+in\b/);
 	my $trigger = $low =~ /\boffice\b/
 		|| $low =~ /\bspreadsheets?\b/
 		|| $low =~ /\b(?:decks?|presentations?)\b/
@@ -3149,6 +3162,10 @@ sub _voice_funnel_music_params {
 	return undef unless length $low;
 	# Volume is the sound app's; a normalization question may say the word.
 	return undef if $low =~ /\bvolume\b/ && $low !~ /\bnormali[sz]/;
+	# Folders-app shapes are the folders tool's: an archive/folders queue,
+	# copy/archive/cloud jobs waiting, and free space never settle here.
+	# A plain player queue question ("what is in the queue?") stays music's.
+	return undef if $low =~ /\barchive\s+queue\b|\bfolders?\s+queue\b|\bqueue\b[^.]*\b(?:archive|folders?)\b|\b(?:copy|archive|cloud)\s+(?:sync\s+)?jobs?\b|\bfree\s+space\b/;
 	return undef if $low =~ /\bphotos?\b|\bimages?\b|\bgallery\b|\brecordings?\b|\bdrawings?\b|\bepisodes?\b|\blibrary\b/;
 	return undef if $low =~ /\bpictures?\b/ && $low !~ /\bpicture\s+(?:preset|quality)\b/ && $low !~ /\bfull\s*-?\s*screen\b/;
 	# Bare or named transport is an imperative the transport lane owns.
@@ -4569,6 +4586,133 @@ sub voice_funnel_embedded_answer {
 	return { handled => 1, kind => 'embedded', mode => $params->{'mode'}, speech => $r->{'speech'} };
 }
 
+# Turn a folders-shaped question into guide_folders_answer arguments, or
+# undef when the shape does not settle. Declines, first:
+# - gallery and music media shapes (photos, pictures, albums, songs,
+#   tracks, playing music): those private apps have their own tools and
+#   this sibling phase, and a "music folder" question stays theirs;
+# - file-sealing business: seal/unseal/encrypt/decrypt/reseal/shred as a
+#   verb stays with the Folders window's own commands (a "sealed file"
+#   named in a listing question is still a listing);
+# - office documents: spreadsheet/slides/writer shapes, and a document
+#   question that is not plainly a folder listing, stay office_query's;
+# - every command: create/delete/remove/move/rename/copy/archive/cancel/
+#   stop/open shapes. There is no staged folders write action (job, queue
+#   and space are reads), so no command is invented here;
+# - the locked state: when subs::private_reachable_now() together with
+#   subs::private_revealed($device) is not open, this parser declines even
+#   a plainly folders-shaped question, leaving the spoken locked answer to
+#   the tool when the model calls it. It never answers data while locked.
+# Claimed: a job by id, the waiting queue, recent jobs, free space here or
+# on a named machine, one home folder's listing, and a folders status.
+sub _voice_funnel_folders_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	$low =~ s/\s+/ /g;
+	$low =~ s/^\s+|\s+$//g;
+	$low =~ s/[?.!]+\s*$//;
+	return undef unless length $low;
+
+	# --- declines: the neighbours' and every command shape, first ---
+	return undef if $low =~ /\b(?:gallery|photos?|pictures?|albums?)\b/;
+	return undef if $low =~ /\b(?:music|songs?|tracks?|singers?|now\s+playing)\b|\bplay\s+(?:music|a\s+song|some\s+music)\b/;
+	return undef if $low =~ /\b(?:seal|unseal|encrypt|decrypt|reseal|shred)\b/;
+	return undef if $low =~ /\b(?:office|spreadsheets?|slides?)\b/;
+	return undef if $low =~ /\bdocuments?\b/ && $low !~ /\bdocuments?\s+folder\b|\bfolder\b.*\bdocuments?\b|\bfiles?\s+in\s+(?:the\s+)?documents?\b|\bcontents?\s+of\s+(?:the\s+)?documents?\b|\bin\s+(?:the\s+)?documents?\b/;
+	return undef if $low =~ /\b(?:e-?mails?|inbox|mailbox|chats?|conversations?)\b/;
+	return undef if $low =~ /\b(?:weather|forecast|appointments?|my\s+(?:notes?|tasks?))\b/;
+	# Commands never become reads here; a noun "copy/archive/cloud job"
+	# question is a read and does not start with the verb forms below.
+	return undef if $low =~ /^(?:please\s+)?(?:create|delete|remove|move|rename|copy|archive|cancel|stop|seal|unseal|encrypt|decrypt|shred|trash|sync|start|open|edit|play)\b/;
+	return undef if $low =~ /\b(?:delete|remove|move|rename|cancel|archive)\b[^.]*\b(?:folder|file|job)s?\b/;
+	return undef if $low =~ /\bcancel\b[^.]*\bjob\b|\bstop\b[^.]*\b(?:job|sync|copy|archive)\b/;
+	return undef if $low =~ /\bopen\b[^.]*\b(?:folders?|files?)\s+(?:app|window)\b/;
+
+	# Locked: decline the data shape to the tool/model (see the header).
+	my $device = $meta->{'chip_id'};
+	$device = undef if defined $device && (!length $device || ref $device);
+	my $private_open = eval { (&subs::private_reachable_now() && &subs::private_revealed($device)) ? 1 : 0 } || 0;
+	return undef unless $private_open;
+
+	# Free space, here or on a named machine.
+	if ($low =~ /\bhow\s+much\s+(?:free\s+)?(?:space|room)\b.*\b(?:on|does|has|for)\s+(.+?)(?:\s+have|\s+got)?$/
+		|| $low =~ /\b(?:free\s+space|disk\s+space|space|room)\s+(?:left\s+)?(?:on|for)\s+(.+?)$/
+		|| $low =~ /\bspace\s+left\s+on\s+(.+?)$/) {
+		my $host = $1;
+		$host =~ s/^(?:the\s+machine\s+(?:called\s+)?|the\s+computer\s+(?:called\s+)?|machine\s+|computer\s+)//;
+		$host =~ s/^(?:the\s+)//;
+		$host =~ s/\s+(?:machine|computer|host)$//;
+		return { mode => 'space', host => $host } if length $host;
+		return { mode => 'space' };
+	}
+	if ($low =~ /\bhow\s+much\s+(?:free\s+)?(?:space|room)\b|\bfree\s+space\b|\bdisk\s+space\b/) {
+		return { mode => 'space' };
+	}
+
+	# One job by id: "job <id>", "status of job <id>", "how is job <id>".
+	if ($low =~ /\bjob\s+([A-Za-z0-9][A-Za-z0-9_-]{1,})$/
+		|| $low =~ /\bjob\s+([A-Za-z0-9][A-Za-z0-9_-]{1,})(?:\s+(?:going|doing|status|progress)\b|\s*$)/) {
+		my $id = $1;
+		my %generic = map { $_ => 1 } qw(queue status list recent waiting going doing progress state jobs);
+		return { mode => 'job', id => $id } if !$generic{ lc $id };
+	}
+	if ($low =~ /\b(?:copy|archive|cloud)(?:\s+sync)?\s+job\s+([A-Za-z0-9][A-Za-z0-9_-]{1,})$/) {
+		my $id = $1;
+		my %generic = map { $_ => 1 } qw(queue status list recent waiting going doing progress state jobs);
+		return { mode => 'job', id => $id } if !$generic{ lc $id };
+	}
+
+	# The waiting queue, then the recent job list.
+	if ($low =~ /\bqueue\b|\bpending\s+jobs?\b|\bqueued\s+jobs?\b|\bwhat\s+(?:is|jobs?\s+are)\s+(?:waiting|queued|pending)\b|\bjobs?\s+(?:are\s+)?waiting\b/) {
+		return { mode => 'queue' };
+	}
+	if ($low =~ /\b(?:recent|latest|all|my)\s+(?:copy|archive|cloud\s+sync|sync)?\s*jobs?\b|\bjobs?\s+list\b/) {
+		return { mode => 'jobs' };
+	}
+	if ($low =~ /\b(?:copy|archive|cloud)\s+(?:sync\s+)?jobs?\b/) {
+		return { mode => 'jobs' };
+	}
+
+	# One folder's listing, named or the home folder.
+	my $path;
+	if ($low =~ /\bwhat(?:'s|\s+is)\s+in\s+(?:the\s+)?(.+?)$/
+		|| $low =~ /\bshow\s+(?:me\s+)?(?:the\s+)?(?:contents\s+of\s+|files\s+in\s+|folders?\s+in\s+)?(.+?)$/
+		|| $low =~ /\blist\s+(?:the\s+)?(?:contents\s+of\s+|files\s+in\s+|folders?\s+in\s+)?(.+?)$/
+		|| $low =~ /\b(?:files?|folders?|contents)\s+in\s+(?:the\s+)?(.+?)$/) {
+		$path = $1;
+	}
+	if (defined $path) {
+		$path =~ s/^(?:my\s+|the\s+)//;
+		$path =~ s/\s+folder$//;
+		$path =~ s/\s+on\s+this\s+machine$//;
+		$path =~ s/\s+please$//;
+		if ($path =~ /^(?:folders?|files?|home|home\s+folder|contents)$/) {
+			return { mode => 'list' };
+		}
+		return { mode => 'list', path => $path } if length $path && $path !~ /^(?:queue|jobs?|space)$/ && $path !~ /\b(?:queue|jobs?|space|status)\b/;
+	}
+
+	# A folders status question with no narrower shape above.
+	if ($low =~ /\bfolders?\b/ && $low =~ /\b(?:status|happening|going|jobs?|queue|space|waiting|sync)\b/) {
+		return { mode => 'status' };
+	}
+	if ($low =~ /^(?:what|show|list|how)\b.*\bmy\s+folders?\b/) {
+		return { mode => 'status' };
+	}
+	return undef;
+}
+
+sub voice_funnel_folders_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_folders_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_folders_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	return { handled => 1, kind => 'folders', mode => $params->{'mode'}, speech => $r->{'speech'} };
+}
+
 # ---- measures --------------------------------------------------------------
 # A measure is recorded on the person's own app: each measure appointment
 # carries an array in `measures`, and one element of that array is one reading
@@ -5216,6 +5360,12 @@ sub voice_funnel_fast($text, $meta = {}) {
 	# the parser (see it) - it only reads.
 	my $embedded = &voice_funnel_embedded_answer($text, $meta);
 	return $embedded if $embedded;
+	# The Folders jobs, queue, space and one folder's listing. Gallery and
+	# music media, sealing business, office documents and every command
+	# decline in the parser, and a locked folders shape declines there too,
+	# leaving the locked speech to the tool when the model calls it.
+	my $folders = &voice_funnel_folders_answer($text, $meta);
+	return $folders if $folders;
 	# Wave 2's family resolvers: travel distance/nearest/named moment, media
 	# counts/next episode, and the daily shapes. Each returns undef when it is not
 	# sure, so the natural-language Guide keeps the turn.

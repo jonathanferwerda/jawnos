@@ -425,6 +425,7 @@ function helpActionLabel(a) {
 	if (a.action === 'studio_query') { return 'Checking the studio…'; }
 	if (a.action === 'synth_query') { return 'Checking the Synth sounds…'; }
 	if (a.action === 'phone_query') { return 'Reading your calls…'; }
+	if (a.action === 'folders_query') { return 'Reading your folders…'; }
 	if (a.action === 'chat_query') { return 'Reading your chats…'; }
 	if (a.action === 'embedded_query') { return 'Reading your boards…'; }
 	if (a.action === 'agenda') { return (String(a.which || '').toLowerCase() === 'next') ? 'Checking your next appointment…' : 'Reading your calendar…'; }
@@ -1093,6 +1094,13 @@ function helpDoAction(a, cb, turn, panel) {
 			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your boards.', '', { ok: false }); return; }
 			cb(r.speech || '', r.speech || '', { ok: true });
 		}).fail(function () { cb('I could not read your boards.', '', { ok: false }); });
+		return;
+	}
+	if (a.action === 'folders_query') {
+		$.get('/manager/help/folders_query', { mode: a.mode || '', id: a.id || '', job: a.job || '', uuid: a.uuid || '', path: a.path || '', folder: a.folder || '', dir: a.dir || '', host: a.host || '', machine: a.machine || '', q: a.q || '', search: a.search || '', count: a.count || '', timestamp: a.timestamp || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your folders.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read your folders.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'agenda') {
