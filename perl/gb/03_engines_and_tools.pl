@@ -406,10 +406,18 @@ our @app_actions_fallback = (
 # action per turn, exactly like the Guide's. Unlike the Guide, these run on the
 # server (files, git, the release routine) so a spoken or typed request can
 # change the code and ship it - the self-healing half of the pair.
+#
+# A row with no "surfaces" is offered to the Coding conversation. "watch" is the
+# error watch's narrower surface (it only diagnoses and stages a file); both
+# prompts filter this one table instead of keeping their own lists. There is no
+# push or restart row: a conversation runs in a worktree that must land through
+# scripts/land_enqueue.pl, so a row advertising them only spent a turn being
+# refused. The executor keeps those branches as backstops for a caller outside
+# a conversation (lib/JawnOS/Manager/Part29.pm).
 our @coding_tools = (
-	{ name => 'list', example => '{"action":"list","path":"lib"}',
+	{ name => 'list', surfaces => [qw(coding watch)], example => '{"action":"list","path":"lib"}',
 		desc => 'list the files in a folder inside the jawnos repo (a path relative to the repo root; "." is the root). Batchable with other independent reads' },
-	{ name => 'read', example => '{"action":"read","path":"lib/JawnOS/Domain/Coding.pm","symbol":"coding_read_range"}',
+	{ name => 'read', surfaces => [qw(coding watch)], example => '{"action":"read","path":"lib/JawnOS/Domain/Coding.pm","symbol":"coding_read_range"}',
 		desc => 'read a file inside the repo, one range of it with "offset" (first line, 1-based) and "limit" (line count, capped at 200), or one named symbol with "symbol" (the exact lines of that sub/function as the file stands now; "path" may be omitted when the name is unambiguous, and an ambiguous name answers with the candidate ranges instead). Batchable: several independent reads can ride in one actions reply' },
 	{ name => 'grep', example => '{"action":"grep","pattern":"coding_execute","path":"lib","glob":"*.pm","fixed":true}',
 		desc => 'search the repo for a literal or a pattern; "path" defaults to the root, "glob" narrows it (for example *.pm), and "fixed":true treats the pattern as plain text. Uses rg when installed, else grep. Capped. Batchable with other independent reads' },
@@ -425,11 +433,11 @@ our @coding_tools = (
 		desc => 'an app\'s facts from scripts/agent_help.pl: its sources, routes, tables and the tests that claim them' },
 	{ name => 'semantic', example => '{"action":"semantic","query":"where the companion chooses his usual desktop spot"}',
 		desc => 'a first move for a change described in plain words ("add a Reset row to his right-click menu"): give it that sentence and it ranks source symbols by meaning, then returns the best match\'s code, the tests that observe it, and a help lead (plus path:start-end for every match). Use locate for a name you already have and grep for a literal' },
-	{ name => 'write', example => '{"action":"write","path":"help.pl","content":"...the whole file..."}',
+	{ name => 'write', surfaces => [qw(coding watch)], example => '{"action":"write","path":"help.pl","content":"...the whole file..."}',
 		desc => 'write a whole file inside the repo, replacing it; give the complete new contents, not a diff' },
 	{ name => 'patch', example => '{"action":"patch","path":"help.pl","patches":[{"old":"the exact text","new":"its replacement"},{"old":"a second block","new":"its replacement"}]}',
 		desc => 'replace one exact block of text in a file inside the repo; "old" must appear once (include more context if it is ambiguous, or set "all":true for every match). Several hunks ride in one patch as "patches":[{"old":"...","new":"..."}] (each may name its own "path"): they are matched against the evolving text, verified once per file and restored whole on any failure. The answer names each line changed, shows the changed lines as they now stand with their neighbours, and lists the tests that observe the file; the file is checked after the edit' },
-	{ name => 'run', example => '{"action":"run","command":"perl -c perl/Manager.pl"}',
+	{ name => 'run', surfaces => [qw(coding watch)], example => '{"action":"run","command":"perl -c perl/Manager.pl"}',
 		desc => 'run one checked command in the repo: perl -c <file>, perl scripts/<file>, prove, or a read-only git command (status, diff, log). Anything else is refused' },
 	{ name => 'agent', example => '{"action":"agent","tasks":[{"task":"where is the sync cursor written?","scope":"read"},{"task":"read the retry policy","scope":"read"}]}',
 		desc => 'hand self-contained investigations or scoped edits to subagents: "task" runs one, or "tasks" (a list of objects with "task", and optional "scope" and "paths") runs several at the same time. "scope":"read" (the default) lets a subagent list, read and run checks anywhere; "scope":"write" also needs "paths", a list of repo paths it may write within, and two write-scope tasks in one batch may not overlap. A subagent cannot ship: it never bumps, commits, pushes or restarts, and it cannot ask for another agent' },
@@ -437,14 +445,10 @@ our @coding_tools = (
 		desc => 'bump the patch version in ./VERSION (the normal step before a commit)' },
 	{ name => 'commit', example => '{"action":"commit","message":"fix the help header"}',
 		desc => 'stage every change and commit it as "v<version> - <message>"' },
-	{ name => 'push', example => '{"action":"push"}',
-		desc => 'push the commits to GitHub (origin)' },
-	{ name => 'restart', example => '{"action":"restart"}',
-		desc => 'restart the jawn tree so the changed Perl and JS go live' },
 	{ name => 'learn', example => '{"action":"learn","name":"house_lights_off","desc":"turn the house lights off","primitive":"set_setting","params":{"app":"house","setting":"toggle","value":"off"}}',
 		desc => 'teach the Guide a new runtime command: a name, a description, and a primitive (say, open_app, set_setting, run_command, toggle, stage, find, play_music) with its params; saved to the shared setting so every machine learns it' },
-	{ name => 'say', example => '{"action":"say","text":"..."}',
+	{ name => 'say', surfaces => [qw(coding watch)], example => '{"action":"say","text":"..."}',
 		desc => 'answer or report in words, then stop' },
-	{ name => 'done', example => '{"action":"done","text":"..."}',
+	{ name => 'done', surfaces => [qw(coding watch)], example => '{"action":"done","text":"..."}',
 		desc => 'you have finished; say briefly what changed (and the new version)' },
 );

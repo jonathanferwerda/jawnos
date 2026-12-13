@@ -47,4 +47,37 @@ require './perl/help.pl';
 		'it states the same division of labour as the rule');
 }
 
+# --- one table, two surfaces -------------------------------------------------
+# The error watch used to keep its own %allowed list, which is how a verb the
+# watch does not implement kept being advertised. Both prompts now filter the
+# one table, and neither offers a verb a worktree conversation refuses.
+{
+	my $watch = help::coding_propose_prompt();
+	like($watch, qr/\{"action":"list"/, 'the watch advertises list');
+	like($watch, qr/\{"action":"read"/, 'and read');
+	like($watch, qr/\{"action":"write"/, 'and the staged whole-file write');
+	unlike($watch, qr/\{"action":"grep"/, 'the watch does not advertise grep');
+	unlike($watch, qr/\{"action":"agent"/, 'nor a subagent');
+}
+
+{
+	local *subs::code_index_enabled = sub { 1 };
+	my $prompt = help::coding_prompt();
+	unlike($prompt, qr/\{"action":"push"/, 'the conversation does not advertise push');
+	unlike($prompt, qr/\{"action":"restart"/, 'nor restart');
+	like($prompt, qr/finish by landing/i, 'it still lands the branch it committed');
+}
+
+{
+	require Mojo::JSON;
+	foreach my $t ( @gb::coding_tools ) {
+		my $ex = eval { Mojo::JSON::decode_json($t->{'example'} // '') };
+		is(ref $ex eq 'HASH' ? ($ex->{'action'} // '') : '', $t->{'name'},
+			"the $t->{name} example names the same action");
+		my $s = ref $t->{'surfaces'} eq 'ARRAY' ? $t->{'surfaces'} : ['coding'];
+		ok(scalar(grep { $_ eq 'coding' || $_ eq 'watch' } @$s),
+			"$t->{name} names a surface the prompts filter");
+	}
+}
+
 done_testing();

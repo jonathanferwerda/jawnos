@@ -85,6 +85,23 @@ by hand. Doc: `docs/AGENTS-concurrency.md`.
 One thread = one task; checkpoint in `.shots/AGENT-CHECKPOINT.md`. Rules: `docs/AGENTS-agent-work.md`.
 
 
+## Languages and translation
+
+JawnOS ships English plus fifteen interface languages (listed in `language.pl`); core labels have
+hand-written translations for all sixteen, everything else is translated **on demand**. Make text
+translatable in the same change:
+
+- Perl/templates: `subs::lang('key')` for a core label, `subs::ui('English text')` for a sentence; JS:
+  `jawnosT('English text')`. A **new core label** gets a key in `language.pl` in **all sixteen**
+  languages; help text goes in the help topic (translated on demand).
+- **Names accept every printable character.** Use `subs::path_name()` for a filesystem component,
+  `subs::html_name()`/`http_name()` for a DOM id/class or URL — never concatenate `$app` into a path
+  without it.
+- A button/hint rename updates the help topic; `translate.js` only swaps exact text and the
+  `hint`/`placeholder`/`title`/`alt`/`aria-label` attributes, so dynamic labels need `jawnosT`/`subs::ui`.
+- The 107-language engine, bulk catalogs and `translate_page`: `docs/AGENTS-translation.md`.
+
+
 ## Rules
 
 
@@ -183,3 +200,34 @@ One thread = one task; checkpoint in `.shots/AGENT-CHECKPOINT.md`. Rules: `docs/
   The commit identity: `docs/AGENTS-concurrency.md`.
 
 ---
+
+
+## Help system (keep it accurate)
+
+The in-app guide is served by the `help` app (`templates/apps/help.html.ep`,
+`public/js/manager/help.js`, routes `/manager/help`, `/manager/help/body`, `/manager/help/ask`).
+
+- **Tier 1 — the user** is hand-written: `perl/help/topics_*.pl`, audited by `t/11-help.t` and
+  `scripts/help_audit.pl`. **When you change an app's UI, update its topic in the same commit**, in the
+  on-screen words.
+- **Tier 2 — the agent** is generated: `perl scripts/agent_help.pl <app>` (sources, routes, tables, tests,
+  notes; `--schema[=table]`, `--routes`). `qa/coding_night/agent-index.md` is the nightly index
+  (`--write-index`; `t/97` pins it).
+- **Never hand-write a tier-2 fact and never translate it.** Rationale stays in source comments. Binding
+  lists and audit checks: `docs/help-workflow.md`.
+
+---
+
+
+## Splitting a file (index + parts)
+
+A manager script over ~550 lines, a firmware sketch and a big template page take the same shape: an
+index keeping the first contiguous segment and naming the parts, the rest in `NN_<slug>` files.
+**Read `docs/AGENTS-splitting.md` before splitting anything** — JS boundary rules, the
+`js_parts_check.pl` gate, the three lazy-app maps and the PlatformIO sketch rules. Two facts that matter
+on a normal task:
+
+- A split JS file needs **no** `@manager_bundle_files` edit; a new lazy app does need its files, entry
+  functions and toggle id/class in the three maps in `lib/JawnOS/Manager/Core1_tables_hooks.pm` (`t/63`).
+- `lib/JawnOS/Manager/Index.pm` and `lib/JawnOS/Domain/Loader.pm` are name → file maps. **Do not read
+  them to find one function** — `perl scripts/where.pl <name>` prints `file:line`.

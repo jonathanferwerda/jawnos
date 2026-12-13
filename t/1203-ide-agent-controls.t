@@ -165,6 +165,8 @@ unlike($system, qr/Right now it is/, 'the system prompt no longer carries a cloc
 like($part29, qr/Working folder:/, 'it names the folder the run is in');
 like($part29, qr/coding_conversation_folder/, 'read from the conversation');
 
+like($system, qr/never tests_for --staged/,
+	'the system prompt overrides the baked --staged rule for this surface');
 my $job = sub_body($coding, 'coding_run_job');
 like($job, qr/my \$system = &Manager::coding_system_prompt\(\$conversation\)/, 'one system prompt is built for the run');
 like($job, qr/\{ role => 'user', content => join\("\\n", \@lines\) \}/, 'the history is its own message so it can be cached');

@@ -3776,6 +3776,11 @@ sub coding_system_prompt {
 		}
 		$system .= "\n\nCodebase protocols (follow these):\n" . $hit->{'text'} . "\n";
 	}
+	# The protocols are baked from AGENTS.md and repeat the generic picker rule
+	# ("tests_for --staged"). This surface's commit action stages the files at
+	# commit time, so --staged would see nothing; the override rides after the
+	# protocols so it is the last word on the point.
+	$system .= "\nOn this surface: the commit action stages its files when it commits, so run tests_for on the changed paths - never tests_for --staged - even where the protocols above say --staged.\n";
 	$system .= "\nWorking folder: $folder.";
 	$system .= "\nIf that folder is a git repository, do your work in the worktree the run made for this conversation; if it is not a repository, work in the folder directly and skip the worktree step.";
 	# No clock here: a changing line at the head of a request invalidates the

@@ -46,6 +46,18 @@ Checkpoint the work, commit it, and start a fresh thread after a crash.
 
 SECRET-LOCAL-ONLY: /home/somebody/private/path
 
+## Help system (keep it accurate)
+
+**When you change an app's UI, update its topic in the same commit.**
+
+## Languages and translation
+
+Make text translatable in the same change: `jawnosT('English text')`.
+
+## Splitting a file (index + parts)
+
+Read `docs/AGENTS-splitting.md` before splitting anything.
+
 ## Rules
 
 - **Every behaviour change ships with a test.**
@@ -87,6 +99,13 @@ like($baked, qr/^## Worktree per task$/m, 'the worktree rule travels, so a fresh
 like($baked, qr/Every source write happens in a worktree/, 'with its instruction, not just its heading');
 like($baked, qr/^## Rules$/m, 'and the Rules');
 like($baked, qr/Every behaviour change ships with a test/, 'with their content, not just their headings');
+like($baked, qr/^## Help system \(keep it accurate\)$/m, 'the help-topic rule travels');
+like($baked, qr/update its topic in the same commit/, 'so a UI change updates the words the person reads');
+like($baked, qr/^## Languages and translation$/m, 'so does the translation rule');
+like($baked, qr/jawnosT\('English text'\)/, 'naming the JS helper a new label needs');
+like($baked, qr/^## Splitting a file \(index \+ parts\)$/m, 'and the split-file gate');
+like($baked, qr/Read `docs\/AGENTS-splitting\.md` before splitting anything/,
+	'with the gate a split must pass');
 
 # --- and the map does not ---------------------------------------------------
 unlike($baked, qr/^## Look it up/m, 'the locator section is not protocol');

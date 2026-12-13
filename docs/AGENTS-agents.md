@@ -63,6 +63,35 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   Self-healing): reads `~/pty.log`, `manager.log` and browser fatals, stages a proposed fix, and only
   writes on Apply (or auto-Apply). One watch per house; the first machine with a model takes each error.
 
+**The vocabulary, and the outside agent.** The Coding agent's verbs are one
+table, `@gb::coding_tools` (`perl/gb/03_engines_and_tools.pl`), filtered by
+surface: a row with no `surfaces` belongs to a conversation, and the error watch
+lists only the rows that name `watch`. An agent working under `AGENTS.md` has a
+different harness, so its equivalent is a command rather than a verb; this table
+is how the two stay parallel, and a verb added to one side gets its row here in
+the same change.
+
+| Coding agent | Outside agent (`AGENTS.md`) |
+|---|---|
+| `list`, `read` (range or symbol) | `read`/`glob`, `perl scripts/where.pl --body` |
+| `grep` | `grep` |
+| `git` (diff/show/blame/log) | `git` through the shell |
+| `tests_for`, `test` | `perl scripts/tests_for.pl`, `perl scripts/run_tests.pl` |
+| `locate`, `help` | `perl scripts/where.pl`, `perl scripts/agent_help.pl` |
+| `semantic` | `perl scripts/code_index.pl --query` |
+| `write`, `patch` | `write`, `edit` |
+| `run` (closed whitelist) | the shell (unrestricted) |
+| `agent` | `subagent` |
+| `bump`, `commit` | edit `VERSION`, `git commit` |
+| `learn` | edit `perl/gb/*.jawncode` and regenerate |
+| `land_enqueue` through `run` | `perl scripts/land_enqueue.pl --trunk working --wait` |
+| `push`, `restart` | not a verb: the queue, and `perl scripts/restart.pl` under the rules in `AGENTS.md` |
+
+Not shared on purpose: web fetch/search, image and video generation, scheduling
+and the person's Search app. Those belong to the harness, Pen and the Guide; the
+Coding agent is a code surface, and widening it there would widen the blast
+radius of the one agent that writes and ships code.
+
 **Default host and the shared rail.** A coding conversation runs on the machine it
 names, and a new one defaults to the house's nightly coding box
 (`__president/qa_nightly_device`, a device `all` setting) — `subs::agent_host_default()`

@@ -30,11 +30,15 @@ my $text = read_file($src);
 
 # The sections that are protocol, not map: the worktree rule, the stop rule, how to
 # run/restart, the concurrent-agent landing protocol, the crash-resilient work
-# protocol, and the Rules (which carry the finishing routine). Matched by heading
-# prefix.
+# protocol, and the Rules (which carry the finishing routine). The help,
+# translation and splitting sections are protocol too: they are the rules a UI
+# change has to follow in the same commit, and leaving them out let a change
+# pass its own checks while its topic, its translations or the bundle gate
+# broke. Matched by heading prefix.
 my @keep = ( qr/^Worktree\s+per\s+task/i, qr/^RULE\s*1\b/i, qr/^Run\s*&\s*restart/i,
 	qr/^Many\s+agents\b/i,
-	qr/^Crash-resilient\b/i, qr/^Rules\b/i );
+	qr/^Crash-resilient\b/i, qr/^Help\s+system\b/i, qr/^Languages\s+and\s+translation/i,
+	qr/^Splitting\s+a\s+file/i, qr/^Rules\b/i );
 
 my @sections;
 my ($head, @body);

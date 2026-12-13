@@ -5373,6 +5373,17 @@ TXT
 	return $prompt;
 }
 
+# One table, more than one surface: a row with no "surfaces" belongs to the
+# Coding conversation; the error watch lists only the rows that name its own
+# surface. Both prompts read this filter, so a verb that exists on one surface
+# cannot quietly be advertised on the other.
+sub coding_tool_on_surface {
+	my ($t, $surface) = @_;
+	return 0 unless ref $t eq 'HASH' && defined $surface && length $surface;
+	my $s = ref $t->{'surfaces'} eq 'ARRAY' ? $t->{'surfaces'} : ['coding'];
+	return scalar grep { $_ eq $surface } @$s;
+}
+
 # The Coding agent's prompt: the JawnOS Guide's self-healing half. It reads and
 # writes the repo, runs the release routine and ships - one JSON object per turn
 # (one action, or one batch of read-only actions), from @gb::coding_tools. Kept
@@ -5385,7 +5396,7 @@ sub coding_prompt {
 		. "Choose an actions-batch of the independent reads you need next, or one single action:\n\n";
 	my $sem_on = eval { &subs::code_index_enabled() } ? 1 : 0;
 	my $lines = '';
-	foreach my $t ( @gb::coding_tools ) {
+	foreach my $t ( grep { &coding_tool_on_surface($_, 'coding') } @gb::coding_tools ) {
 		next if ($t->{'name'} // '') eq 'semantic' && !$sem_on;
 		my $ex = $t->{'example'} || ('{"action":"' . $t->{'name'} . '"}');
 		my $gap = ' ' x (length($ex) < 62 ? (62 - length($ex)) : 2);
@@ -5522,11 +5533,10 @@ sub coding_propose_prompt {
 		. "Reply with EXACTLY ONE JSON object and nothing else - no prose around it.\n"
 		. "Choose one action:\n\n";
 	my $lines = '';
-	# Only what coding_propose_execute implements: advertising grep/locate/
-	# test here sent the model turns into an 'unknown action' answer.
-	my %allowed = map { $_ => 1 } qw/list read run write say done/;
-	foreach my $t ( @gb::coding_tools ) {
-		next unless $allowed{ $t->{'name'} };
+	# Only the rows the table declares for the watch: advertising a verb the
+	# watch's own executor does not implement sent the model into an
+	# 'unknown action' answer.
+	foreach my $t ( grep { &coding_tool_on_surface($_, 'watch') } @gb::coding_tools ) {
 		my $ex = $t->{'example'} || ('{"action":"' . $t->{'name'} . '"}');
 		my $gap = ' ' x (length($ex) < 62 ? (62 - length($ex)) : 2);
 		$lines .= '  ' . $ex . $gap . $t->{'desc'} . "\n";
