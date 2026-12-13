@@ -353,7 +353,7 @@ subtest 'the bar carries an Off/Guard/Sandbox selector per conversation' => sub 
 	my $help = source('perl/help/topics_apps.pl');
 
 	like($ide_tpl, qr/<select class="ide_agent_access\b[^>]*>/,
-		'the IDE agent header has an access selector');
+		'the IDE agent Configure row has an access selector');
 	like($ide_tpl, qr/<option value="off">Off<\/option>.*<option value="guard">Guard<\/option>.*<option value="sandbox" selected>Sandbox<\/option>/s,
 		'with Off, Guard and Sandbox, sandbox by default');
 	like($ide_tpl, qr/<button type="button" class="coding_chat_stop ide_agent_stop\b/,
@@ -394,7 +394,7 @@ subtest 'the bar carries an Off/Guard/Sandbox selector per conversation' => sub 
 	like($host_ctrl, qr/coding_pending_terminal/, 'and relays a staged command to the gateway');
 
 	like($help, qr/'Model', 'Access', 'Think'/, 'the help topic names the control');
-	like($help, qr/Access in the chat\\'s header is the thread\\'s own reach/,
+	like($help, qr/Access in that row is the thread\\'s own reach/,
 		'and explains the three levels in the on-screen words');
 };
 

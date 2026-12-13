@@ -66,6 +66,25 @@ like($agent_tpl, qr/coding_chat_stats_elapsed.*coding_chat_stats_rate/s,
 ok(index($agent_tpl, 'coding_chat_stats') < index($agent_tpl, 'coding_chat_composer'),
 	'and it sits right above the input panel');
 
+# ---- Configure folds the settings row away -----------------------------------
+like($agent_tpl, qr/class="ide_agent_config_toggle/, 'the name row carries a Configure button');
+like($agent_tpl, qr/class="ide_agent_config closed"/, 'the settings row starts shut to save the thread height');
+my ($agent_header) = $agent_tpl =~ /(coding_chat_header.*?)(?=<div class="ide_agent_config)/s;
+like($agent_header, qr/ide_agent_config_toggle/, 'Configure sits on the row with the thread name');
+unlike($agent_header, qr/coding_chat_compact/, 'compact moved off the name row');
+unlike($agent_header, qr/ide_agent_access/, 'guard moved off the name row');
+unlike($agent_header, qr/ide_agent_forget/, 'forget moved off the name row');
+my $agent_config_row = substr($agent_tpl, index($agent_tpl, 'id="ide_agent_config_row"'));
+like($agent_config_row, qr/class="ide_agent_model"/, 'the Configure row carries the model picker');
+like($agent_config_row, qr/class="ide_agent_think"/, 'and the thinking switch');
+like($agent_config_row, qr/class="ide_agent_think_level"/, 'and the thinking level');
+like($agent_config_row, qr/coding_chat_compact/, 'and compact');
+like($agent_config_row, qr/class="ide_agent_access/, 'and guard');
+like($agent_config_row, qr/ide_agent_forget/, 'and forget');
+like($agent_js, qr/function ideAgentConfigToggle\b/, 'Configure opens and shuts the settings row');
+like($agent_js, qr/click\.ide_agent.*ide_agent_config_toggle/, 'the Configure button is bound');
+like($help, qr/'Configure'/, 'the help topic names the Configure control');
+
 like($agent_js, qr/function ideAgentModelsShow\b/, 'the model catalogue renders into the picker');
 like($agent_js, qr/function ideAgentConfigSave\b/, 'a change is saved against the conversation');
 like($agent_js, qr/function ideAgentFolderChanged\b/, 'the working folder has its own save');

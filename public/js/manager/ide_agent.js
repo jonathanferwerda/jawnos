@@ -296,6 +296,16 @@ function ideAgentLevelChanged() {
 	ideAgentConfigSave({ thinking_level: level });
 }
 
+// The settings row (model, thinking, access, compact, forget) starts shut
+// to save the thread's height; Configure on the name row opens it. The row
+// is the panel's own, so the choice stands while threads switch.
+function ideAgentConfigToggle() {
+	var row = $('#ide_agent .ide_agent_config');
+	var open = row.hasClass('closed');
+	row.toggleClass('closed', !open);
+	$('#ide_agent .ide_agent_config_toggle').attr('aria-expanded', open ? 'true' : 'false');
+}
+
 // The folder is typed or picked from the configured locations. A path that does
 // not exist leaves the previous choice in place; the config reply carries the
 // folder the next run will really use, so the box settles on the truth.
@@ -1085,6 +1095,11 @@ function ideAgentBoot() {
 		root.on('change.ide_agent', '.ide_agent_folder', function () { ideAgentFolderChanged(); });
 		root.on('keydown.ide_agent', '.ide_agent_folder', function (e) {
 			if (e.key === 'Enter') { e.preventDefault(); ideAgentFolderChanged(); }
+		});
+		root.on('click.ide_agent', '.ide_agent_config_toggle', function (e) {
+			e.preventDefault();
+			e.stopPropagation();
+			ideAgentConfigToggle();
 		});
 		root.on('click.ide_agent', '.ide_agent_new', function (e) {
 			e.preventDefault();
