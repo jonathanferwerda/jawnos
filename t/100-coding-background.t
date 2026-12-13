@@ -718,6 +718,8 @@ my $controller = source('lib/JawnOS/Controller/manager_misc11.pm');
 like(sub_body($controller, 'action_37569'), qr/coding_run_view|coding_run_current/,
 	'the run route reads the record');
 like(sub_body($controller, 'action_37570'), qr/coding_run_cancel/, 'the cancel route exists');
+like(sub_body($controller, 'action_37581'), qr/coding_run_steer/, 'the steer route hands a live run the note');
+like(sub_body($controller, 'action_37581'), qr{/manager/agent/host/steer}, 'and forwards it to a peer host');
 like(sub_body($controller, 'action_37338'), qr/coding_conversation_epoch_bump/,
 	'forget starts a fresh conversation cost at the same name');
 like(sub_body($controller, 'action_37256'), qr/coding_conversation_epoch_bump/,
@@ -731,11 +733,16 @@ is($run_route->[1], 'get', 'the panel polls it with GET');
 is($run_route->[3], 'action_37569', 'it names its action');
 my ($cancel_route) = grep { ($_->[2] // '') eq '/manager/coding/cancel' } @$routes;
 ok($cancel_route && $cancel_route->[1] eq 'post', 'the cancel route is a POST');
+my ($steer_route) = grep { ($_->[2] // '') eq '/manager/coding/steer' } @$routes;
+ok($steer_route && $steer_route->[1] eq 'post', 'the steer route is a POST');
 
 # --- the browser -------------------------------------------------------------
 my $coding_js = js_source('public/js/manager/coding.js');
 like($coding_js, qr{/manager/coding/run}, 'the panel polls the run');
 like($coding_js, qr{/manager/coding/cancel}, 'the panel can stop');
+like($coding_js, qr{/manager/coding/steer}, 'the panel can steer a live run');
+like($coding_js, qr/function codingChatSteer\b/, 'the steer call exists');
+like($coding_js, qr/text\(live \? 'Steer' : 'Send'\)/, 'the button reads Steer while the run is going');
 like($coding_js, qr/function codingChatPoll\b/, 'the poller exists');
 like($coding_js, qr/function codingChatReattach\b/, 'a reload reattaches to the run');
 like($coding_js, qr/run:\s*panel\.data\('coding_run'\)/, 'the run id rides the reload');

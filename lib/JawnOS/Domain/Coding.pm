@@ -1309,6 +1309,30 @@ sub coding_run_cancel_requested {
 	return (ref $state eq 'HASH' && $state->{'cancel'}) ? 1 : 0;
 }
 
+# A person's word to a run that is already going. The run finishes the step it
+# is on, then the loop reads this between steps and joins it to the conversation
+# as a user turn before the next model call - so a steer changes course without
+# losing the run's place. Notes are queued, so two in one step both land, in order.
+sub coding_run_steer {
+	my ($id, $text) = @_;
+	return 0 unless defined $id && $id =~ /^[0-9]+$/;
+	$text = defined $text ? "$text" : '';
+	$text =~ s/^\s+|\s+$//g;
+	return 0 unless length $text;
+	my $state = &coding_run_state_load($id);
+	return 0 unless ref $state eq 'HASH' && scalar keys %{$state};
+	# a stopped or settled run has nobody left to read the note
+	my $run_state = $state->{'state'} // '';
+	return 0 if $state->{'cancel'} || $run_state =~ /^(?:finished|failed|stale|none)$/;
+	my $notes = ref $state->{'steer'} eq 'ARRAY' ? $state->{'steer'} : [];
+	push @{$notes}, { text => $text, at => &subs::rightNow() };
+	$state->{'steer'} = $notes;
+	$state->{'updated'} = &subs::rightNow();
+	&coding_run_state_save($id, $state);
+	&coding_run_push($id, $state->{'conversation'}, $state);
+	return 1;
+}
+
 # Queue a settled run's branch from the panel. The run already committed; this
 # is the step a spent turn budget or a stray done can leave out, and it used to
 # leave a branch nobody queued. It enqueues without --wait, so the request
@@ -3618,6 +3642,27 @@ sub coding_run_job {
 			# changing the tree for a house that is gone.
 			if ($master && !kill(0, $master)) { $error = 'the master that owns this worker is gone'; last; }
 			if (&coding_run_cancel_requested($id)) { $final = 'Stopped at your request.'; last; }
+			my $fresh = &coding_run_state_load($id);
+			# A steer waits for the step to finish, then joins the conversation
+			# as a user turn: the model reads it on its next call and the run
+			# keeps its place instead of starting over. @lines is the history
+			# the next request sends, so appending here is what a turn does.
+			if (ref $fresh->{'steer'} eq 'ARRAY' && @{$fresh->{'steer'}}) {
+				my @notes = @{$fresh->{'steer'}};
+				$fresh->{'steer'} = [];
+				# the local copy is cleared too, so a later save of $state does
+				# not put these notes back and have the run read them twice
+				$state->{'steer'} = [];
+				foreach my $note (@notes) {
+					my $word = ref $note eq 'HASH' ? ($note->{'text'} // '') : "$note";
+					next unless length $word;
+					push @lines, 'USER: ' . $word;
+					push @lines, 'INSTRUCTION: That message arrived while you were working. Read it, change what you are doing to match it, and carry on the same task in this run; do not start over.';
+					$state->{'steers'} = ($state->{'steers'} || 0) + 1;
+				}
+				&coding_run_state_save($id, $fresh);
+				&coding_run_push($id, $conversation, $fresh);
+			}
 			# What the poller shows while the model is answering.
 			$live_text = '';
 			$live_reasoning = '';

@@ -231,5 +231,9 @@ like($help, qr/'Folder'/, 'and the working folder');
 like($help, qr/Trash beside \+ New/, 'the trash is described in the on-screen words');
 like($help, qr/'Select all', 'Archive', 'Restore', 'Delete', 'Clear'/, 'the IDE topics name the bulk bar controls');
 like($help, qr/Select all to tick every conversation shown/, 'and explain that Select all covers the shown rows');
+like($help, qr/'Steer the running agent'/, 'the IDE topic names the steer control');
+like($help, qr/reads Steer while that run is going/, 'and says the compose button reads Steer during a run');
+like($help, qr/While a run is going the button reads Steer/, 'the steps explain Enter steering a live run');
+like(source('lib/JawnOS/Routes/manager_agent_host.pm'), qr{/manager/agent/host/steer}, 'the peer rail carries a steer route');
 
 done_testing();

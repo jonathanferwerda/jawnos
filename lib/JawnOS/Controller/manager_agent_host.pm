@@ -16,6 +16,28 @@ no warnings 'experimental::signatures';
 no warnings 'uninitialized';
 no warnings 'once';
 
+# POST /manager/agent/host/steer
+# A word to a run the host is already working. The note waits for the step in
+# progress, then the run's own loop reads it as a user turn before the next
+# model call - the peer half of POST /manager/coding/steer.
+sub action_41216 {
+	my $c = shift;
+	my $signatorial = $c->param('signatorial');
+	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
+	my $id = $c->param('id') // '';
+	my $text = $c->param('text') // '';
+	unless ($id =~ /^[0-9]+$/) {
+		my $current = &subs::coding_run_current($c->param('conversation') || 'coding');
+		$id = $current->{'run'} // '';
+	}
+	unless ($id =~ /^[0-9]+$/ && &subs::coding_run_steer($id, $text)) {
+		$c->render(json => { ok => 0, error => 'no run to steer' });
+		return;
+	}
+	$c->render(json => { ok => 1, run => $id + 0 });
+}
+
 # GET /manager/agent/host/hosts
 sub action_41201 {
 	my $c = shift;

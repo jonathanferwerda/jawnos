@@ -24,6 +24,7 @@ sub routes {
 	[41213, 'post', '/manager/agent/host/relay', 'action_41213'],
 	[41214, 'post', '/manager/agent/host/land', 'action_41214'],
 	[41215, 'post', '/manager/agent/host/compact', 'action_41215'],
+	[41216, 'post', '/manager/agent/host/steer', 'action_41216'],
 	);
 }
 

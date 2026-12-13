@@ -773,6 +773,41 @@ sub action_37570 {
 	$c->render(json => { ok => 1, run => $id + 0 });
 }
 
+# A word to a run that is already going. The run finishes the step it is on,
+# then reads the note as a new user turn and keeps going - it does not start
+# over. POST /manager/coding/steer
+sub action_37581 {
+	my $c = shift;
+	my $id = $c->param('id') // '';
+	my $text = $c->param('text') // '';
+	$text =~ s/^\s+|\s+$//g;
+	my $conversation = $c->param('conversation') || 'coding';
+	if (!length $text) {
+		$c->render(json => { ok => 0, error => 'nothing to steer with' });
+		return;
+	}
+	my ($host, $rm, $host_err) = &subs::agent_host_resolve($conversation, ($id =~ /^[0-9]+$/ ? $id : undef), $c->param('host'));
+	if (defined $host_err && length $host_err) {
+		$c->render(json => { ok => 0, error => $host_err });
+		return;
+	}
+	if ($host ne 'local' && $rm) {
+		my %params = (conversation => $conversation, text => $text);
+		$params{'id'} = $id if $id =~ /^[0-9]+$/;
+		$c->render(json => &subs::agent_host_forward($host, 'post', '/manager/agent/host/steer', \%params));
+		return;
+	}
+	unless ($id =~ /^[0-9]+$/) {
+		my $current = &subs::coding_run_current($conversation);
+		$id = $current->{'run'} // '';
+	}
+	unless ($id =~ /^[0-9]+$/ && &subs::coding_run_steer($id, $text)) {
+		$c->render(json => { ok => 0, error => 'no run to steer' });
+		return;
+	}
+	$c->render(json => { ok => 1, run => $id + 0 });
+}
+
 # Queue a settled run's branch on the trunk. A run that used its turn budget
 # after the commit leaves the branch in its worktree; this is the press that
 # puts it in the landing queue. The run may live on a peer, so the request
