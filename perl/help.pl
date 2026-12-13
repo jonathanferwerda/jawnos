@@ -6194,6 +6194,150 @@ sub ide_intent_plan {
 # The returned plan is the executor's to stage - this plan never writes,
 # and a read question or a send request is left to the model rather than
 # guessed at.
+
+# Turn a clear power command into its staged power action. Only the two
+# declared writes this lane can settle from words are staged:
+# - the saved charge ceiling (the declared power_charge action, end in the
+#   pack's own 50..100 range; a value outside it declines rather than
+#   clamping a spoken number);
+# - a source's saved plan and CPU limit (the declared power_plan action; a
+#   named mains/battery source settles, a bare plan applies to the live
+#   source exactly as the panel's Save does, and a limit-only command reads
+#   the saved plan for the named source before it stages).
+# A plan word settles only on auto, saver, balanced or performance; the
+# declared action's limit is 25..100, so 0..24 declines rather than clamping.
+# This plan never writes: it returns {action => 'app', app => 'power', ...}
+# for the executor to stage behind confirmation, and nothing here invokes a
+# power route or a helper.
+#
+# Declines, deliberately:
+# - every read question, the live CPU/thermal readings, brightness, embedded
+#   boards, a phone's battery and the clock/agenda sleep shapes;
+# - every machine power action - sleep now, suspend, hibernate, shut down,
+#   restart, power off. The declared power actions have no sleep_now, suspend
+#   or shutdown verb (the Power window's System power row and Sleep now button
+#   own those), so staging one from words would invent an action that does not
+#   exist; this lane refuses however the sentence is worded.
+# - enabling, disabling or toggling a plan or the management switch: no
+#   declared staged action exposes that switch (power_manage_set is a route,
+#   not an app action), so it stays in the Power window.
+# - saving a sleep/display block: the declared power_sleep action exists, but
+#   a sleep command is refused here by the same rule as the machine power
+#   actions; the Sleep and display card owns it.
+# Reads stay with power_query and its fast path.
+sub power_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $flat = lc "$question";
+	$flat =~ s/[\x{2018}\x{2019}]/'/g;
+	$flat =~ s/\s+/ /g;
+	$flat =~ s/^\s+|\s+$//g;
+	$flat =~ s/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)//;
+	$flat =~ s/\s*(?:please|now)\s*[.!]*\s*$//;
+	$flat =~ s/[.!]\s*$//;
+	return undef unless length $flat;
+	# Reads never become writes.
+	return undef if $flat =~ /^(?:what|how|when|where|who|why|is|are|was|were|read|list|show|check|tell|count)\b/;
+	# Neighbours: embedded boards/watches/decks, a phone's battery, Display.
+	return undef if $flat =~ /\b(?:watch|watches|deck|decks|teletype|boards?|pico|microcontroller|sensor|sensors|spare)\b/
+		&& $flat =~ /\bbatter|charge\b/;
+	return undef if $flat =~ /\bphone'?s?\s+battery\b|\b(?:mobile|handset)\b[^.]*\bbattery\b|\bbattery\b[^.]*\b(?:phone|mobile|handset)\b/;
+	return undef if $flat =~ /\bbrightness\b|\bdim\b|\bbrighten\b/;
+	# Clock/agenda rest shapes and appointments are not a power write.
+	return undef if $flat =~ /\bappointments?\b|\bmeetings?\b|\bnaps?\b|\bbed\s*time\b|\bbedtime\b/;
+	return undef if $flat =~ /\bsleep\b/
+		&& $flat =~ /\b(?:last\s+night|slept|diary|schedule|hours?|how\s+(?:long|much)|when|timer|alarm|wake|bed|rest)\b/;
+	# Live CPU/thermal readings, the daemon probe and uptime are never writes.
+	# A CPU limit is a saved plan setting, so only the reading words decline.
+	return undef if $flat =~ /\b(?:governor|frequency|mhz|ghz|temperature|temp|thermal|fan|sensor|uptime)\b/;
+	return undef if $flat =~ /\b(?:cpu|processor)\b[^.]*\b(?:speed|frequency|governor|temperature|temp|fan|usage|load)\b/;
+	return undef if $flat =~ /\b(?:who|what)\b[^.]*\b(?:manages?|managing|writes?)\b[^.]*\bpower\b/
+		|| $flat =~ /\bpower\s+(?:daemons?|manager)\b/
+		|| $flat =~ /\b(?:tlp|auto-?cpufreq|power-profiles-daemon)\b/;
+	# Never stage a machine power action from words. There is no declared
+	# sleep_now/suspend/hibernate/shutdown/restart app action; the Power
+	# window's System power row and Sleep now button are the only doors.
+	return undef if $flat =~ /\b(?:sleep|suspend|hibernate|hybrid[\s-]?sleep)\b/
+		&& $flat =~ /\b(?:now|machine|computer|laptop|this|put|go|enter|close|lid|button|shut|power)\b/;
+	return undef if $flat =~ /\b(?:shut\s*down|shutdown|power\s*off|poweroff|reboot|restart)\b/;
+	# The management switch has no declared app action.
+	return undef if $flat =~ /\b(?:enable|disable|turn\s+(?:on|off)|toggle)\b[^.]*\b(?:plan|profile|power\s+management|management\s+switch|charge\s+limit|charge\s+ceiling)\b/;
+
+	# The saved charge ceiling. The declared action stores 50..100; a spoken
+	# value outside that range (or outside 0..100 at all) declines.
+	if ($flat =~ /\b(?:charge|charging)\b/
+		&& $flat =~ /\b(?:set|change|put|make|stop|cap|limit|threshold|ceiling|to|at)\b/) {
+		my $end;
+		$end = $1 if $flat =~ /\b(?:to|at|@)\s*(\d{1,3})(?:\s*(?:%|percent))?(?![a-z0-9])/;
+		$end = $1 if !defined $end && $flat =~ /\b(\d{1,3})\s*(?:%|percent)\b/;
+		return undef unless defined $end;
+		$end += 0;
+		return undef unless $end >= 0 && $end <= 100;
+		return undef unless $end >= 50 && $end <= 100;
+		return {
+			action => 'app', app => 'power', do => 'charge',
+			params => { end => "$end" },
+			final => 1,
+		};
+	}
+
+	# A saved plan and CPU limit. A plan word settles the plan; a named source
+	# settles the card; a limit-only command reads the saved plan for the
+	# source it names.
+	my $plan;
+	$plan = 'performance' if $flat =~ /\bperformance\b/;
+	$plan = 'balanced'    if !defined $plan && $flat =~ /\bbalanced\b/;
+	$plan = 'saver'       if !defined $plan && $flat =~ /\b(?:power\s+saver|powersaver|saver)\b/;
+	$plan = 'auto'        if !defined $plan && $flat =~ /\bauto\b/;
+	my $source;
+	$source = 'ac' if $flat =~ /\b(?:on\s+)?(?:mains|ac|wall|plugged(?:\s+in)?)\b/;
+	$source = 'battery' if $flat =~ /\b(?:on\s+)?battery\b/;
+	my $limit;
+	$limit = $1 if $flat =~ /\b(?:limit|cap|ceiling)\b[^.]*?(\d{1,3})(?:\s*(?:%|percent))?(?![a-z0-9])/;
+	$limit = $1 if !defined $limit && $flat =~ /\b(\d{1,3})\s*(?:%|percent)\s*(?:limit|cap|ceiling)\b/;
+	$limit = $1 if !defined $limit && $flat =~ /\b(\d{1,3})\s*%\b/;
+	my $is_plan = $flat =~ /\b(?:power\s+)?(?:plan|profile)\b/ || $flat =~ /\bcpu\s+limit\b/ || defined $limit;
+	return undef unless $is_plan;
+	return undef unless defined $plan || defined $source;
+	if (defined $limit) {
+		$limit += 0;
+		return undef unless $limit >= 0 && $limit <= 100;
+		return undef unless $limit >= 25 && $limit <= 100;
+	}
+	# A limit-only command needs a named source; reading the live source here
+	# would be a probe, and the action needs a plan to name.
+	if (!defined $plan && !defined $source) { return undef; }
+	if (!defined $plan) {
+		my $config = eval { &subs::power_config() };
+		my $entry = ref $config eq 'HASH' && ref $config->{$source} eq 'HASH' ? $config->{$source} : {};
+		$plan = $entry->{'plan'} if eval { &subs::power_plan_valid($entry->{'plan'}) };
+		return undef unless defined $plan;
+	}
+	my %params = (plan => $plan);
+	$params{'source'} = $source if defined $source;
+	$params{'limit'} = "$limit" if defined $limit;
+	return {
+		action => 'app', app => 'power', do => 'plan',
+		params => \%params,
+		final => 1,
+	};
+}
+
+# Turn a clear mark-mail-read command into its staged email action:
+#   "mark all my mail read"
+#   "mark the inbox read"
+#   "mark everything in archive read"
+# The returned plan is the executor's to stage - this plan never writes,
+# and a read question or a send request is left to the model rather than
+# guessed at.
+
+# Turn a clear mark-mail-read command into its staged email action:
+#   "mark all my mail read"
+#   "mark the inbox read"
+#   "mark everything in archive read"
+# The returned plan is the executor's to stage - this plan never writes,
+# and a read question or a send request is left to the model rather than
+# guessed at.
 sub mail_intent_plan {
 	my ($question) = @_;
 	return undef unless defined $question && length "$question";

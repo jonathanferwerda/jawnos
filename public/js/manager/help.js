@@ -461,6 +461,7 @@ function helpActionLabel(a) {
 	if (a.action === 'network_query') { return 'Reading your network…'; }
 	if (a.action === 'security_query') { return 'Checking your security…'; }
 	if (a.action === 'sound_query') { return 'Reading your sound…'; }
+	if (a.action === 'power_query') { return 'Reading your power…'; }
 	if (a.action === 'notifications_query') { return 'Reading your notifications…'; }
 	if (a.action === 'stage_query') { return 'Reading your Stage scenes…'; }
 	if (a.action === 'ide_query') { return 'Reading your IDE…'; }
@@ -1191,6 +1192,13 @@ function helpDoAction(a, cb, turn, panel) {
 			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your IDE.', '', { ok: false }); return; }
 			cb(r.speech || '', r.speech || '', { ok: true });
 		}).fail(function () { cb('I could not read your IDE.', '', { ok: false }); });
+		return;
+	}
+	if (a.action === 'power_query') {
+		$.get('/manager/help/power_query', { mode: a.mode || '', name: a.name || '', q: a.q || '', search: a.search || '', count: a.count || '', timestamp: a.timestamp || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your power.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read your power.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'agenda') {

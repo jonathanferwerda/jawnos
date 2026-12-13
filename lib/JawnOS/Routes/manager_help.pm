@@ -86,6 +86,7 @@ sub routes {
 	[37751, 'get', '/manager/help/notifications_query', 'action_37751'],
 	[37752, 'get', '/manager/help/stage_query', 'action_37752'],
 	[37753, 'get', '/manager/help/ide_query', 'action_37753'],
+	[37754, 'get', '/manager/help/power_query', 'action_37754'],
 	);
 }
 

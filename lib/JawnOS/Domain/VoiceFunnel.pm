@@ -5711,6 +5711,135 @@ sub voice_funnel_ide_answer {
 	return { handled => 1, kind => 'ide_query', mode => $params->{'mode'}, speech => $r->{'speech'} };
 }
 
+# Turn a power-shaped question into guide_power_answer arguments, or undef
+# when the shape does not settle. This parser only reads the Power panel's
+# stored record: the battery sample the panel caches (percent, charging, AC),
+# the saved plan and CPU limit for mains and battery, the saved charge
+# ceiling, the sleep and display blocks, the last plan applied, and counts.
+# It declines, so their own lanes keep them:
+# - embedded board, watch and deck batteries (Embedded's);
+# - a phone's own battery (Phone's) and screen brightness (Display's);
+# - sleep and rest shapes (last night, a diary, a schedule, a timer), alarms
+#   and appointments (the Clock's and the agenda's); only the stored Power
+#   sleep settings settle here;
+# - the live CPU/thermal/fan readings, the sleep-state list and the daemon
+#   probe (the Power window reads those live, so a spoken read declines);
+# - uptime (no cached source), and every command: setting a plan, the charge
+#   ceiling or a sleep block, sleeping, suspending, shutting down and
+#   restarting all stay with the staged power actions or the panel itself.
+sub _voice_funnel_power_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	$low =~ s/\s+/ /g;
+	$low =~ s/^\s+|\s+$//g;
+	$low =~ s/[?.!]+\s*$//;
+	return undef unless length $low;
+
+	# --- declines: the neighbours' shapes, then live probes and commands ---
+	# Commands never become reads here; the staged power plans own the writes,
+	# and sleep/suspend/shutdown are the Power window's own buttons.
+	return undef if $low =~ /^(?:please\s+)?(?:turn|set|change|switch|put|enable|disable|stop|start|charge|recharge|make|boost|cap|raise|lower|increase|decrease|dim|brighten|shut|reboot|restart|suspend|hibernate|sleep)\b/;
+	# Embedded boards, watches and decks: their battery is Embedded's.
+	return undef if $low =~ /\b(?:watch|watches|deck|decks|teletype|boards?|pico|microcontroller|sensor|sensors|spare)\b/
+		&& $low =~ /\bbatter|charge\b/;
+	return undef if $low =~ /\b(?:watch|deck|board|pico|teletype)'?s?\s+battery\b/;
+	# A phone's own battery is Phone's; this machine's battery is ours only
+	# when the question is about this machine.
+	return undef if $low =~ /\bphone'?s?\s+battery\b|\b(?:mobile|handset)\b[^.]*\bbattery\b|\bbattery\b[^.]*\b(?:phone|mobile|handset)\b/;
+	# Screen brightness is Display's, not a Power setting.
+	return undef if $low =~ /\bbrightness\b|\bdim\b|\bbrighten\b/
+		|| $low =~ /\bdisplay\b[^.]*\b(?:bright|dim)\b/
+		|| $low =~ /\bscreen\b[^.]*\b(?:brightness|bright|dim)\b/;
+	# Sleep and rest shapes, alarms and appointments belong to their lanes.
+	return undef if $low =~ /\bappointments?\b|\bmeetings?\b|\bnaps?\b|\bbed\s*time\b|\bbedtime\b/;
+	return undef if $low =~ /\bsleep\b/
+		&& $low =~ /\b(?:last\s+night|slept|diary|schedule|hours?|how\s+(?:long|much)|when|timer|alarm|wake|bed|rest)\b/;
+	return undef if $low =~ /\b(?:alarm|timer|wake\s+me|remind\s+me)\b/;
+	# The live CPU, thermal and fan readings have no cached source here. A CPU
+	# limit is a saved plan setting, not a live CPU reading, so only the
+	# reading words decline.
+	return undef if $low =~ /\b(?:governor|frequency|mhz|ghz|temperature|temp|thermal|fan|sensor)\b/;
+	return undef if $low =~ /\b(?:cpu|processor)\b[^.]*\b(?:speed|frequency|governor|temperature|temp|fan|usage|load)\b/;
+	# Who writes the power knobs is a live helper probe.
+	return undef if $low =~ /\b(?:who|what)\b[^.]*\b(?:manages?|managing|writes?)\b[^.]*\bpower\b/
+		|| $low =~ /\bpower\s+(?:daemons?|manager)\b/
+		|| $low =~ /\b(?:tlp|auto-?cpufreq|power-profiles-daemon)\b/;
+	# Uptime is a live clock with no cached Power source.
+	return undef if $low =~ /\buptime\b/;
+
+	# The question must carry a power word and ask rather than command.
+	my $has_power_word = $low =~ /\b(?:battery|batteries|charge|charging|charged|power|mains|ac|plugged|unplugged|cable|plan|profile|sleep|screen|lid|suspend|hibernate|hibernation)\b/;
+	return undef unless $has_power_word;
+	my $is_question = $low =~ /^(?:what|how|which|who|when|where|why|is|are|am|was|were|do|does|can|could|tell|show|list|read|give)\b/
+		|| $low =~ /\b(?:status|level|percentage|percent|settings?|timeout|limit|ceiling|threshold|saved|configured|applied|active|in\s+use)\b/;
+	return undef unless $is_question;
+
+	# Counts of the stored plans and profiles.
+	if ($low =~ /\bhow\s+many\b[^.]*\b(?:power\s+)?(?:plans?|profiles?|sources?|slots?)\b/
+		|| $low =~ /\bcount\b[^.]*\b(?:plans?|profiles?|sources?)\b/) {
+		return { mode => 'counts' };
+	}
+	# The saved charge ceiling before the current charge/charging shapes.
+	if ($low =~ /\bcharge\b[^.]*\b(?:limit|ceiling|threshold|cap)\b/
+		|| $low =~ /\b(?:limit|ceiling|threshold)\b[^.]*\bcharge\b/
+		|| $low =~ /\bhow\s+(?:full|high)\b[^.]*\bcharge\b/) {
+		return { mode => 'charge' };
+	}
+	# The applied/current profile before the saved plans.
+	if ($low =~ /\b(?:applied|active|in\s+use|current|effective|running)\b[^.]*\b(?:plan|profile)\b/
+		|| $low =~ /\b(?:plan|profile)\b[^.]*\b(?:applied|active|in\s+use|current|effective|running)\b/
+		|| $low =~ /\bwhat\s+(?:power\s+)?profile\b/) {
+		return { mode => 'profile' };
+	}
+	# The stored sleep and display settings, never a rest question above.
+	if ($low =~ /\bsleep\s+(?:settings?|timeout|state|block|profile)\b/
+		|| $low =~ /\b(?:screen|display)\s+(?:timeout|off|sleep)\b/
+		|| $low =~ /\bscreen\s+off\s+after\b/
+		|| $low =~ /\blid\b/
+		|| $low =~ /\bsuspend\s+(?:depth|type)\b/
+		|| $low =~ /\bwhen\s+(?:does|will)\s+the\s+screen\b/) {
+		return { mode => 'sleep' };
+	}
+	# The saved plan and CPU limit, optionally for one source.
+	if ($low =~ /\b(?:power\s+)?plan\b/ || $low =~ /\bpower\s+profile\b/ || $low =~ /\bcpu\s+limit\b/)
+	{
+		my $args = { mode => 'plan' };
+		if ($low =~ /\b(?:on\s+)?(?:mains|ac|wall|plugged)\b/) { $args->{'name'} = 'ac'; }
+		elsif ($low =~ /\b(?:on\s+)?battery\b/) { $args->{'name'} = 'battery'; }
+		return $args;
+	}
+	# Charging and the power source.
+	if ($low =~ /\b(?:charging|plugged(?:\s+in)?|unplugged|cable|mains|ac|power\s+source)\b/) {
+		return { mode => 'charging' };
+	}
+	# The battery's own charge.
+	if ($low =~ /\b(?:battery|batteries)\b/
+		|| $low =~ /\bcharge\s+(?:level|left|remaining)\b/
+		|| $low =~ /\bhow\s+much\s+(?:battery|power|charge)\b/
+		|| $low =~ /\b(?:power|battery)\s+(?:level|percentage|percent)\b/) {
+		return { mode => 'battery' };
+	}
+	# The whole stored status.
+	if ($low =~ /\bpower\s+status\b|\bstatus\s+of\s+(?:the\s+)?power\b|\bhow\s+is\s+(?:the\s+)?power\b|\bpower\s+(?:summary|overview|setup)\b/) {
+		return { mode => 'status' };
+	}
+	if ($low =~ /\bmy\s+power\b|\bthe\s+power\b/) {
+		return { mode => 'status' };
+	}
+	return undef;
+}
+
+sub voice_funnel_power_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_power_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_power_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'} && defined $r->{'speech'};
+	return { handled => 1, kind => 'power_query', mode => $params->{'mode'}, speech => $r->{'speech'} };
+}
+
 # ---- measures --------------------------------------------------------------
 # A measure is recorded on the person's own app: each measure appointment
 # carries an array in `measures`, and one element of that array is one reading
@@ -6411,6 +6540,14 @@ sub voice_funnel_fast($text, $meta = {}) {
 	# command decline in the parser - it only reads.
 	my $ide = &voice_funnel_ide_answer($text, $meta);
 	return $ide if $ide;
+	# The Power panel's own stored record: the cached battery sample, the
+	# saved plan and CPU limit for each source, the charge ceiling, the
+	# sleep and display blocks, the last plan applied, and counts. Embedded
+	# board, watch and deck batteries, a phone's battery, screen brightness,
+	# sleep/rest and appointment shapes, the live CPU/thermal/fan readings,
+	# the daemon probe, uptime and every command decline in the parser.
+	my $power = &voice_funnel_power_answer($text, $meta);
+	return $power if $power;
 	# The Notifications panel's own notices: the list, the latest, unread
 	# and seen, a word/tag/app search, counts and status. Reminders (the
 	# clock lane), email/chat/phone notification sources named by name,

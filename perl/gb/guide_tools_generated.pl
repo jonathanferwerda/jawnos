@@ -759,6 +759,17 @@ our @guide_tools_generated = (
 		},
 	},
 	{
+		name => 'power_query',
+		desc => 'answer a power question from the Power panel\'s own stored record on this machine, read-only: the cached battery sample (charge percent, charging/discharging/full, on mains or on battery, and how old the cached reading is), the saved plan and CPU limit for mains and battery, the saved charge ceiling, the low-battery guard and thermal guard settings, the sleep and display blocks each power profile keeps (screen and sleep timeouts, lid and power-button actions, sleep type and suspend depth), the last plan applied, and counts. Set "mode" to status, battery, charging, plan, charge, sleep, profile or counts; "name" picks a source (ac or battery) for plan/profile or a power profile for sleep. Live readings decline with their reason: the present battery read when no cached sample exists, the CPU speed/governor and thermal/fan sensors, the kernel\'s sleep-state list, the pack\'s real charge-threshold support, the daemon probe and uptime are read live by the Power window and have no cached source here. Embedded board, watch and deck batteries stay Embedded\'s, a phone\'s own battery stays Phone\'s, screen brightness stays Display\'s, and sleep/rest shapes stay the Clock\'s and the agenda\'s. Setting a plan or the charge ceiling stays with the staged power actions (plan, charge) for confirmation; sleeping, suspending, shutting down and restarting stay with the Power window\'s own System power row and Sleep now button, never with words. It never runs a helper, sleeps, suspends, shuts down or restarts a machine',
+		example => '{"action":"power_query","mode":"status"}',
+		args => {
+			'count' => '5',
+			'mode' => 'status',
+			'name' => 'testing',
+			'timestamp' => 'a moment in epoch milliseconds',
+		},
+	},
+	{
 		name => 'agenda',
 		desc => 'answer what is on the person\'s calendar: set "period" to today, tomorrow or this week to list that period\'s appointments, or set "which" to next for their next appointment. It reads only the appointments they can see, grouped by day; never guess an appointment',
 		example => '{"action":"agenda","period":"today"}',

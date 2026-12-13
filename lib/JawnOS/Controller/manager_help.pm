@@ -1094,6 +1094,7 @@ sub action_34818 {
 			|| &help::notifications_intent_plan($question)
 			|| &help::stage_intent_plan($question)
 			|| &help::ide_intent_plan($question)
+			|| &help::power_intent_plan($question)
 			|| &help::delayed_intent_plan($question)
 			|| &help::start_intent_plan($question)
 			|| &help::quick_reply_plan($question);
@@ -2001,7 +2002,7 @@ sub action_34818 {
 		my %GUIDE_READ_VERB = map { $_ => 1 } qw(
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
-			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query sound_query notifications_query stage_query ide_query
+			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query sound_query notifications_query stage_query ide_query power_query
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
@@ -3954,6 +3955,33 @@ sub action_37753 {
 		});
 	} || {};
 	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read your IDE.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
+# The power answer: the Power panel's own stored record on this machine - the
+# battery sample its readers cache, the saved plan and CPU limit for each
+# source, the saved charge ceiling, the low-battery and thermal guard settings,
+# the sleep and display blocks, the last plan applied, and counts. Read-only
+# like the sound answer: it only reads through guide_power_answer, and changing
+# a plan or the charge ceiling stays with the staged power app actions. The
+# live probes (the present battery read, CPU/thermal sensors, the sleep-state
+# list, the daemon probe) are declined by the domain; this route never runs a
+# power helper, sleeps, suspends or shuts anything down.
+# GET /manager/help/power_query
+sub action_37754 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_power_answer({
+			mode => $c->param('mode') || '',
+			name => $c->param('name') || '',
+			q => $c->param('q') || '',
+			search => $c->param('search') || '',
+			count => $c->param('count') || '',
+			timestamp => $c->param('timestamp') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read your power.') })
 		unless ref $r eq 'HASH' && $r->{'ok'};
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }
