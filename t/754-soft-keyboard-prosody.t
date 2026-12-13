@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/soft_keyboard/01_scroll_dictate.js public/js/manager/soft_keyboard.js lib/JawnOS/Controller/manager_misc10.pm
+# tests-for: public/js/manager/soft_keyboard/01_scroll_dictate.js public/js/manager/soft_keyboard/02_ime_input.js public/js/manager/soft_keyboard.js lib/JawnOS/Controller/manager_misc10.pm
 # covers:    The soft keyboard's dictation prefers the browser recorder, whose
 #            clip carries the audio (and so prosody) and posts to /manager/dictate
 #            with the chosen language. When that recorder cannot start it tries
@@ -118,6 +118,27 @@ like(
 	$dict,
 	qr/function softKbDictateNativeReady\(\) \{[\s\S]*?window\.JawnRecorder[\s\S]*?typeof window\.JawnRecorder\.available === 'function'[\s\S]*?window\.JawnRecorder\.available\(\)/,
 	'the bridge is ready only when the app says it can record'
+);
+
+# --- the soft keyboard's Enter is a send where Enter sends -------------------
+# The bubble, the chat box and the guide all send on Enter by answering the
+# keydown and taking the default; the dock's Enter must reach that handler
+# rather than quietly typing a line break into the composer.
+my $ime = js_source('public/js/manager/soft_keyboard/02_ime_input.js');
+like(
+	$ime,
+	qr/var press = \$\.Event\('keydown', \{ key: 'Enter', keyCode: 13, which: 13 \}\);\s*\$\(el\)\.trigger\(press\);[\s\S]*?if \(press\.isDefaultPrevented\(\)\) \{ return; \}/,
+	'Enter asks the field first, and a handler that takes the default sends without a newline'
+);
+like(
+	$ime,
+	qr/if \(press\.isDefaultPrevented\(\)\) \{ return; \}\s*if \(el\.tagName == 'TEXTAREA' \|\| el\.isContentEditable\) \{ softKbInsert\('\\n'\); return; \}/,
+	'a field with no Enter handler still gets its ordinary line break'
+);
+like(
+	$ime,
+	qr/\$\(el\)\.trigger\(press\);\s*\$\(el\)\.trigger\(\$\.Event\('keyup', \{ key: 'Enter', keyCode: 13, which: 13 \}\)\);/,
+	'the keyup follows the keydown so a field that listens on keyup still hears the send'
 );
 like(
 	$dict,

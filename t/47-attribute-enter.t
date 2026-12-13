@@ -49,8 +49,12 @@ like($js, qr/att\.data\('att_saving'\) \|\| att\.data\('att_saved'\)/,
 	'a save in flight, or a row already added, cannot be inserted twice');
 like($js, qr/ac\.data\('char_saving'\) \|\| ac\.data\('char_saved'\)/,
 	'a characteristic is guarded the same way');
-like($soft, qr/\$\(el\)\.trigger\(\$\.Event\('keydown', \{ key: 'Enter', keyCode: 13/,
+like($soft, qr/\$\(el\)\.trigger\(press\)/,
 	'the soft keyboard sends Enter through the same handler');
+like($soft, qr/if \(press\.isDefaultPrevented\(\)\) \{ return; \}/,
+	'a composer that takes Enter as send gets no newline after it');
+like($soft, qr/\$\(el\)\.trigger\(\$\.Event\('keyup', \{ key: 'Enter', keyCode: 13/,
+	'the release follows the press, as a keyboard does');
 
 # --- the container is labeled and themed ------------------------------------
 like($template, qr/attribute_label/, 'fields carry a visible label, not only a placeholder');

@@ -265,9 +265,16 @@ function softKbEnter() {
 	}
 	var el = softKbLiveField();
 	if (!el) { return; }
-	if (el.tagName == 'TEXTAREA' || el.isContentEditable) { softKbInsert('\n'); return; }
-	$(el).trigger($.Event('keydown', { key: 'Enter', keyCode: 13, which: 13 }));
+	// Enter in a composer that sends on Enter (the bubble, the chat box, the
+	// guide, the coding chat) is a send, not a line break: its own keydown
+	// handler answers the press and takes the default. A field with no such
+	// handler has nothing prevent it, so a plain textarea still gets its
+	// newline, exactly as typing Enter there would.
+	var press = $.Event('keydown', { key: 'Enter', keyCode: 13, which: 13 });
+	$(el).trigger(press);
 	$(el).trigger($.Event('keyup', { key: 'Enter', keyCode: 13, which: 13 }));
+	if (press.isDefaultPrevented()) { return; }
+	if (el.tagName == 'TEXTAREA' || el.isContentEditable) { softKbInsert('\n'); return; }
 }
 
 // ---- calculator ------------------------------------------------------------

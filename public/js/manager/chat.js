@@ -395,7 +395,10 @@ function chatDraftSend(el) {
 
 $(document).on('mousedown', '.chat_composer .chat_send', function () { chatDraftSend(this); });
 $(document).on('keydown', '.chat_composer #message', function (e) {
-	if (e.keyCode == 13) { chatDraftSend(this); }
+	/* Enter sends. The press is taken with it so no newline follows the send,
+	   and so the soft keyboard's own Enter key sends rather than only
+	   breaking the line. */
+	if (e.keyCode == 13 || e.key === 'Enter') { e.preventDefault(); chatDraftSend(this); }
 });
 
 $(document).on('input', '.chat_composer #message', function () {
