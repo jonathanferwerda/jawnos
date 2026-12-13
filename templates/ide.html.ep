@@ -196,8 +196,15 @@
 			<input class="ide_project_field ide_project_base" placeholder="base ref (HEAD)" spellcheck="false" style="display:block;width:100%;box-sizing:border-box;margin:3px 0;padding:4px 6px;" hint="<%= &subs::ui('Base ref') %>">
 			<select class="ide_project_field ide_project_kind" style="display:block;width:100%;box-sizing:border-box;margin:3px 0;padding:4px 6px;" hint="<%= &subs::ui('Project kind') %>"><option value="plain">plain</option><option value="jawnos">jawnos</option></select>
 			<input class="ide_project_field ide_project_test" placeholder="test command (optional)" spellcheck="false" style="display:block;width:100%;box-sizing:border-box;margin:3px 0;padding:4px 6px;" hint="<%= &subs::ui('Test command') %>">
+			<label style="display:block;margin:3px 0;font-size:12px;"><input type="checkbox" class="ide_project_cloudsync" hint="Cloudsync"> <%= &subs::ui('Cloudsync: mirror to my other devices') %></label>
 			<button type="button" class="ide_project_add hover" hint="<%= &subs::ui('Add project') %>" style="font:inherit;font-size:12px;padding:3px 9px;border-radius:5px;border:1px solid var(--line);background:transparent;color:inherit;cursor:var(--jawnos-cursor-pointer, pointer);"><%= &subs::ui('Add project') %></button>
 			<span class="ide_project_add_error" style="display:block;color:#d9534f;font-size:12px;margin-top:4px;"></span>
+			<div class="ide_project_create_prompt" style="display:none;margin-top:6px;padding:6px;border:1px solid var(--line);border-radius:6px;font-size:12px;">
+				<span class="ide_project_create_text"></span>
+				<label style="display:block;margin:4px 0;"><input type="checkbox" class="ide_project_create_cloudsync"> <%= &subs::ui('Cloudsync: mirror to my other devices') %></label>
+				<button type="button" class="ide_project_create_yes hover" hint="Create folder" style="font:inherit;font-size:12px;padding:3px 9px;border-radius:5px;border:1px solid var(--line);background:transparent;color:inherit;cursor:var(--jawnos-cursor-pointer, pointer);"><%= &subs::ui('Create folder') %></button>
+				<button type="button" class="ide_project_create_no hover" hint="Cancel" style="font:inherit;font-size:12px;padding:3px 9px;border-radius:5px;border:1px solid var(--line);background:transparent;color:inherit;cursor:var(--jawnos-cursor-pointer, pointer);"><%= &subs::ui('Cancel') %></button>
+			</div>
 <div class="ide_project_list" style="margin-top:6px;">
   <% foreach my $p (@{&subs::coding_project_saved_list()}) { %>
     <div class="ide_project_row" data-name="<%= $p->{'name'} %>" data-path="<%= $p->{'path'} %>" style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:2px 0;font-size:12px;">

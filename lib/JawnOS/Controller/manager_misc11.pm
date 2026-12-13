@@ -921,6 +921,10 @@ sub action_37573 {
 # registry is one house setting (see coding_project_list); this machine's
 # browser writes it, and the folders it names are this machine's paths.
 # POST /manager/coding/project
+# Add, replace or remove a project folder. A path that is not there yet is
+# answered needs_create first (the form asks, with its Cloudsync checkbox);
+# create=1 makes the folder (plain, no git init - a non-git folder is worked
+# in place) and cloudsync=1 then mirrors it to the house devices.
 sub action_37583 {
 	my $c = shift;
 	if (($c->param('remove') || '') eq '1') {
@@ -930,14 +934,47 @@ sub action_37583 {
 			projects => &subs::coding_project_list() });
 		return;
 	}
+	my $path = &subs::home($c->param('path') || '');
+	$path =~ s{/+$}{} unless $path eq '/';
+	if (length $path && !-d $path) {
+		if (($c->param('create') || '') ne '1') {
+			$c->render(json => { ok => 0, needs_create => 1, path => $path,
+				error => 'folder does not exist yet',
+				projects => &subs::coding_project_list() });
+			return;
+		}
+		my $made = eval { require File::Path; File::Path::make_path($path); 1 };
+		if (!$made || !-d $path) {
+			$c->render(json => { ok => 0, error => 'could not create that folder',
+				projects => &subs::coding_project_list() });
+			return;
+		}
+	}
 	my $rec = &subs::coding_project_save({
-		name => $c->param('name'), label => $c->param('label'), path => $c->param('path'),
+		name => $c->param('name'), label => $c->param('label'), path => $path,
 		base_ref => $c->param('base_ref'), kind => $c->param('kind'),
 		test_command => $c->param('test_command'),
 	});
-	$c->render(json => { ok => ($rec ? 1 : 0),
-		error => ($rec ? undef : 'a project needs a name and a folder that exists'),
-		project => $rec, projects => &subs::coding_project_list() });
+	if (!$rec) {
+		$c->render(json => { ok => 0,
+			error => 'a project needs a name and a folder that exists',
+			projects => &subs::coding_project_list() });
+		return;
+	}
+	my $cloud;
+	if (($c->param('cloudsync') || '') eq '1') {
+		$cloud = eval { &subs::coding_project_cloudsync_register($path) }
+			|| { ok => 0, error => 'cloudsync failed' };
+		if (!$cloud->{'ok'}) {
+			$c->render(json => { ok => 0,
+				error => 'project saved, but CloudSync failed: ' . ($cloud->{'error'} || ''),
+				project => $rec, cloudsync => $cloud,
+				projects => &subs::coding_project_list() });
+			return;
+		}
+	}
+	$c->render(json => { ok => 1, project => $rec, cloudsync => $cloud,
+		projects => &subs::coding_project_list() });
 }
 
 # A note the nightly selected as work for the Coding agent becomes an IDE

@@ -338,22 +338,32 @@ function ideAgentFolderChanged() {
 // has the same form): the registry route answers with the saved record, the
 // folder box takes its path (saving it to this thread as usual) and the
 // datalist gains it for the next picker. A refused folder says why inline.
-function ideAgentProjectAdd() {
+function ideAgentProjectAdd(extra) {
 	var form = ideAgentPanel().find('.ide_agent_project_add_form');
 	var field = function (cls) { return form.find('.' + cls).val() || ''; };
-	$.post('/manager/coding/project', {
+	var data = {
 		name: field('ide_agent_project_name'),
 		label: field('ide_agent_project_label'),
 		path: field('ide_agent_project_path'),
 		base_ref: field('ide_agent_project_base'),
 		kind: field('ide_agent_project_kind'),
-		test_command: field('ide_agent_project_test')
-	}, function (r) {
+		test_command: field('ide_agent_project_test'),
+		cloudsync: form.find('.ide_agent_project_cloudsync').prop('checked') ? '1' : '0'
+	};
+	$.each(extra || {}, function (k, v) { data[k] = v; });
+	$.post('/manager/coding/project', data, function (r) {
+		if (r && r.needs_create) {
+			form.find('.ide_agent_project_create_text').text(ideAgentT('Folder {0} does not exist yet. Create it?', r.path));
+			form.find('.ide_agent_project_create_prompt').css('display', 'block');
+			form.find('.ide_agent_project_add_error').text('');
+			return;
+		}
 		if (!r || !r.ok || !r.project) {
 			form.find('.ide_agent_project_add_error').text((r && r.error) || ideAgentT('Could not add that project.'));
 			return;
 		}
 		form.find('.ide_agent_project_add_error').text('');
+		form.find('.ide_agent_project_create_prompt').css('display', 'none');
 		var path = r.project.path;
 		var list = $('#ide_agent_folder_list');
 		if (!list.find('option').filter(function () { return $(this).val() === path; }).length) {
@@ -1169,7 +1179,21 @@ function ideAgentBoot() {
 		root.on('click.ide_agent', '.ide_agent_project_add', function (e) {
 			e.preventDefault();
 			e.stopPropagation();
-			ideAgentProjectAdd();
+			ideAgentProjectAdd({});
+		});
+		root.on('click.ide_agent', '.ide_agent_project_create_yes', function (e) {
+			e.preventDefault();
+			e.stopPropagation();
+			var form = ideAgentPanel().find('.ide_agent_project_add_form');
+			ideAgentProjectAdd({
+				create: '1',
+				cloudsync: form.find('.ide_agent_project_create_cloudsync').prop('checked') ? '1' : '0'
+			});
+		});
+		root.on('click.ide_agent', '.ide_agent_project_create_no', function (e) {
+			e.preventDefault();
+			e.stopPropagation();
+			ideAgentPanel().find('.ide_agent_project_create_prompt').css('display', 'none');
 		});
 		root.on('click.ide_agent', '.ide_agent_new', function (e) {
 			e.preventDefault();

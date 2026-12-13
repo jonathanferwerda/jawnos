@@ -64,6 +64,8 @@ like($files_tpl, qr/<option value="\.\/">jawnos<\/option>/, 'the files side name
 unlike($files_tpl, qr/>President</, 'and not by the old President name');
 like($files_tpl, qr/ide_project_add_toggle/, 'the files side can add a project folder');
 like($agent_tpl, qr/ide_agent_project_add_toggle/, 'and the agent side can add one beside Folder');
+like($files_tpl, qr/ide_project_create_prompt/, 'a missing folder is asked about before it is made');
+like($agent_tpl, qr/ide_agent_project_create_prompt/, 'on the agent side too');
 like($agent_tpl, qr/ide_agent_auto_approve/, 'the Configure row carries an Auto approve toggle');
 like($agent_js, qr/ideAgentAutoApprovePaint/, 'painted from the thread config');
 like($agent_tpl, qr/class="coding_chat_stats"/, 'the inline chat has the run stats line');

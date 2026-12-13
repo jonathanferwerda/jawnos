@@ -1,4 +1,4 @@
-# tests-for: scripts/project_harness.pl scripts/where.pl lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Routes/manager_misc11.pm lib/JawnOS/Manager/Part29.pm templates/apps/ide_agent.html.ep templates/ide.html.ep templates/configure/plat_setting_list.html.ep perl/help/topics_apps.pl
+# tests-for: scripts/project_harness.pl scripts/where.pl lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Routes/manager_misc11.pm lib/JawnOS/Manager/Part29.pm templates/apps/ide_agent.html.ep templates/ide.html.ep templates/configure/plat_setting_list.html.ep perl/help/topics_apps.pl public/js/manager/ide.js public/js/manager/ide_agent.js
 # covers:    the coding project registry (saved projects, the built-in jawnos
 #            project, legacy *_location imports, longest-prefix lookup), the
 #            plain-project instruction pack in the system prompt, the project
@@ -107,6 +107,46 @@ subtest 'legacy location folders import as plain projects' => sub {
 	is($imported->{'path'}, $dir, 'at its configured folder');
 };
 
+# --- cloudsync registration ------------------------------------------------------
+subtest 'a project folder registers with CloudSync for the roomy devices' => sub {
+	my $dir = tempdir(CLEANUP => 1);
+	make_path("$dir/jawnos");
+	my @regs;
+	my @peer_calls;
+	eval 'package FakeMinion1398; sub enqueue { shift; $FakeMinion1398::args = [@_]; return 42; }';
+	no warnings 'redefine';
+	local *subs::cloud_sync_base_for = sub { 'projects/x' };
+	local *subs::cloud_sync_totals = sub { { bytes => 0 } };
+	local *subs::cloud_sync_space_rows = sub {
+		[ { uuid => 'd1', hostname => 'laptop', signatorial => 's1', ok => 1 },
+			{ uuid => 'd2', hostname => 'phone', signatorial => 's2', ok => 0, error => 'no room' } ];
+	};
+	local *subs::cloud_sync_self_row = sub { { uuid => 'self', signatorial => 'me', hostname => 'dev' } };
+	local *subs::cloud_sync_register_peer = sub { push @peer_calls, [@_]; return { status => 'ok' }; };
+	local *subs::cloud_sync_registrations_modify = sub { my $code = shift; $code->(\@regs); return 1; };
+	local *subs::minion_grabber = sub { bless {}, 'FakeMinion1398' };
+
+	my $res = &subs::coding_project_cloudsync_register($dir);
+	is($res->{'ok'}, 1, 'the folder registers') or diag explain $res;
+	is($res->{'base'}, 'projects/x', 'under its home-relative base');
+	is_deeply($res->{'devices'}, ['laptop'], 'for the device with room');
+	like($res->{'errors'}[0], qr/phone: no room/, 'refusing the full one by name');
+	is(scalar @regs, 1, 'one registration is kept');
+	is($regs[0]{'path'}, $dir, 'for the folder path');
+	is($regs[0]{'devices'}[0]{'hostname'}, 'laptop', 'naming the chosen device');
+	is(scalar @peer_calls, 1, 'the peer was told to hold it');
+	is($peer_calls[0][1], 'projects/x', 'under the same base there');
+	is($FakeMinion1398::args->[1][0]{'collect'}, 1, 'and the first collect pass is queued');
+
+	{
+		no warnings 'redefine';
+		local *subs::cloud_sync_base_for = sub { '' };
+		my $bad = &subs::coding_project_cloudsync_register($dir);
+		is($bad->{'ok'}, 0, 'a folder with no base does not register');
+		like($bad->{'error'}, qr/inside your home/, 'saying only a home folder can sync');
+	}
+};
+
 # --- the instruction pack --------------------------------------------------------
 subtest 'a plain project gets its own pack, jawnos keeps the house one' => sub {
 	my %settings;
@@ -166,6 +206,13 @@ subtest 'the project route and picker plumbing' => sub {
 	like($agent_tpl, qr/ide_agent_project_add_toggle/, 'the agent side can add a project beside Folder');
 	like($agent_js, qr/function ideAgentProjectAdd\b/, 'with its own submit');
 	like($agent_js, qr{/manager/coding/project}, 'posting to the same registry route');
+	like($misc_ctrl, qr/needs_create/, 'a missing folder is answered needs_create, not refused outright');
+	like($misc_ctrl, qr/make_path/, 'and create=1 makes it (plain, no git init)');
+	like($misc_ctrl, qr/coding_project_cloudsync_register/, 'and cloudsync=1 registers the mesh');
+	like($ide_tpl, qr/ide_project_create_prompt/, 'the files form asks before creating, with its Cloudsync checkbox');
+	like($ide_js, qr/needs_create/, 'and handles the ask');
+	like($agent_tpl, qr/ide_agent_project_create_prompt/, 'the agent form asks the same');
+	like($agent_js, qr/needs_create/, 'and handles it there too');
 };
 
 # --- the harness bootstrapper ------------------------------------------------------

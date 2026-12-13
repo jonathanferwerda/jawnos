@@ -586,24 +586,33 @@ $(document).on('click', '.ide_project_add_toggle', function() {
 	$(this).attr('aria-expanded', open ? 'true' : 'false');
 });
 
-$(document).on('click', '.ide_project_add', function() {
-	var win = ideWindowOr(this);
-	var form = $(this).closest('.ide_project_add_form');
+function ideProjectSubmit(form, extra) {
+	var win = ideWindowOr(form);
 	var selector = ideSelect(win, '.ide_folder_selector');
 	var field = function(cls) { return form.find('.' + cls).val() || ''; };
-	$.post('/manager/coding/project', {
+	var data = {
 		name: field('ide_project_name'),
 		label: field('ide_project_label'),
 		path: field('ide_project_path'),
 		base_ref: field('ide_project_base'),
 		kind: field('ide_project_kind'),
-		test_command: field('ide_project_test')
-	}, function(r) {
+		test_command: field('ide_project_test'),
+		cloudsync: form.find('.ide_project_cloudsync').prop('checked') ? '1' : '0'
+	};
+	$.each(extra || {}, function(k, v) { data[k] = v; });
+	$.post('/manager/coding/project', data, function(r) {
+		if (r && r.needs_create) {
+			form.find('.ide_project_create_text').text('Folder ' + r.path + ' does not exist yet. Create it?');
+			form.find('.ide_project_create_prompt').css('display', 'block');
+			form.find('.ide_project_add_error').text('');
+			return;
+		}
 		if (!r || !r.ok || !r.project) {
 			form.find('.ide_project_add_error').text((r && r.error) || 'Could not add that project.');
 			return;
 		}
 		form.find('.ide_project_add_error').text('');
+		form.find('.ide_project_create_prompt').css('display', 'none');
 		var path = r.project.path;
 		if (!selector.find('option').filter(function() { return $(this).val() === path; }).length) {
 			selector.append($('<option></option>').val(path).text(r.project.label || r.project.name));
@@ -612,6 +621,22 @@ $(document).on('click', '.ide_project_add', function() {
 		// project among its roots and already chosen.
 		selector.val(path).trigger('change');
 	});
+}
+
+$(document).on('click', '.ide_project_add', function() {
+	ideProjectSubmit($(this).closest('.ide_project_add_form'), {});
+});
+
+$(document).on('click', '.ide_project_create_yes', function() {
+	var form = $(this).closest('.ide_project_add_form');
+	ideProjectSubmit(form, {
+		create: '1',
+		cloudsync: form.find('.ide_project_create_cloudsync').prop('checked') ? '1' : '0'
+	});
+});
+
+$(document).on('click', '.ide_project_create_no', function() {
+	$(this).closest('.ide_project_add_form').find('.ide_project_create_prompt').css('display', 'none');
 });
 
 $(document).on('click', '.ide_project_remove', function() {

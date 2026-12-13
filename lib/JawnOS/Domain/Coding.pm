@@ -539,6 +539,65 @@ sub coding_project_remove {
 	return 1;
 }
 
+# Mirror a project folder to the house devices: the same home-relative base
+# on every device, registered with each peer and given its first collect
+# pass - the Folders app's CloudSync start, minus its dialog. Only a folder
+# inside home can sync (the base is how a peer names the same place).
+sub coding_project_cloudsync_register {
+	my ($path) = @_;
+	$path = &subs::home($path || '');
+	$path =~ s{/+$}{} unless $path eq '/';
+	return { ok => 0, error => 'folder is not there' } unless -d $path;
+	my $base = eval { &subs::cloud_sync_base_for($path) } // '';
+	return { ok => 0, error => 'only a folder inside your home can sync' }
+		unless length $base;
+	my $totals = eval { &subs::cloud_sync_totals($path) } || {};
+	my $rows = eval { &subs::cloud_sync_space_rows($base, $totals->{'bytes'} // 0) } || [];
+	my (@chosen, @refused);
+	foreach my $row (@{$rows}) {
+		next unless ref $row eq 'HASH';
+		if ($row->{'ok'}) {
+			push @chosen, { uuid => $row->{'uuid'}, signatorial => $row->{'signatorial'},
+				hostname => $row->{'hostname'} };
+		}
+		else {
+			push @refused, ($row->{'hostname'} || 'a device') . ': ' . ($row->{'error'} || 'no room');
+		}
+	}
+	return { ok => 0, error => 'no device can take it (' . join('; ', @refused) . ')' }
+		unless @chosen;
+	&subs::cloud_sync_registrations_modify(sub {
+		my $list = shift;
+		my @keep = grep { (($_->{'path'} || '') ne $path) } @{$list};
+		push @keep, { path => $path, base => $base, devices => \@chosen,
+			added => &subs::rightNow(), starting => &subs::rightNow() };
+		@{$list} = @keep;
+		return 1;
+	});
+	my @members = (eval { &subs::cloud_sync_self_row() } || {},
+		map { { uuid => $_->{'uuid'}, signatorial => $_->{'signatorial'}, hostname => $_->{'hostname'} } } @chosen);
+	my @errors = @refused;
+	foreach my $device (@chosen) {
+		my $reg = eval { &subs::cloud_sync_register_peer($device, $base, \@members) } || {};
+		push @errors, ($device->{'hostname'} || 'a device') . ': ' . ($reg->{'error'} || 'the device did not register the folder')
+			if $reg->{'error'};
+	}
+	my $job_id = eval { &subs::minion_grabber()->enqueue(cloud_sync => [ {
+		path => $path, base => $base, devices => \@chosen, collect => 1,
+	} ] => { retries => 1 }) };
+	&subs::cloud_sync_registrations_modify(sub {
+		my $list = shift;
+		foreach my $row (@{$list}) {
+			next unless (($row->{'path'} || '') eq $path);
+			$row->{'job'} = $job_id;
+			delete $row->{'starting'};
+		}
+		return 1;
+	});
+	return { ok => 1, base => $base,
+		devices => [ map { $_->{'hostname'} } @chosen ], errors => \@errors };
+}
+
 # The project a folder belongs to: the longest registered path it sits in or
 # under, so a subfolder of a project still picks that project up. Undef when
 # the folder is in no project (the run then treats it as plain, in place).
