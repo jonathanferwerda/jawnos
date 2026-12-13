@@ -408,6 +408,7 @@ function helpActionLabel(a) {
 	if (a.action === 'warehouse_query') { return 'Checking the shelf…'; }
 	if (a.action === 'budget_query') { return 'Checking ' + (a.app || 'that app') + ' against its budget…'; }
 	if (a.action === 'accounting_query') { return 'Reading the accounts…'; }
+	if (a.action === 'market_query') { return 'Checking the shopping list…'; }
 	if (a.action === 'agenda') { return (String(a.which || '').toLowerCase() === 'next') ? 'Checking your next appointment…' : 'Reading your calendar…'; }
 	if (a.action === 'froggoli_quick') { return 'Finding the next thing…'; }
 	if (a.action === 'shrobbes_stores') { return 'Checking the stores…'; }
@@ -918,6 +919,13 @@ function helpDoAction(a, cb, turn, panel) {
 			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read the accounts.', '', { ok: false }); return; }
 			cb(r.speech || '', r.speech || '', { ok: true });
 		}).fail(function () { cb('I could not read the accounts.', '', { ok: false }); });
+		return;
+	}
+	if (a.action === 'market_query') {
+		$.get('/manager/help/market_query', { mode: a.mode || '', item: a.item || '', search: a.search || '', vendor: a.vendor || '', list: a.list || '', kind: a.kind || '', code: a.code || '', category: a.category || '', period: a.period || '', count: a.count || '', timestamp: a.timestamp || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read the shopping list.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read the shopping list.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'agenda') {

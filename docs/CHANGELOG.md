@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5693 - Guide: market answers, list commands and their fast paths
 - v0.1.5692 - profile: guard the face's frame writes, and send only new run steps
 - v0.1.5691 - ollama: size the local request per role and fail a stall fast
 - v0.1.5690 - Guide: name each answer-cache device by its machine

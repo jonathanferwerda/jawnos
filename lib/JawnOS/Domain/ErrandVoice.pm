@@ -99,6 +99,15 @@ sub _errand_market_answer($low, $meta) {
 		&& $low =~ /\b(?:wish\s*list|wishlist|wants?|want)\b/) {
 		return &_errand_market_move_answer($low, $meta);
 	}
+	# Add or remove one item, staged through the same executor. The parsed
+	# item is echoed before the executor's confirm speech, so a yes is
+	# never given to an unnamed change.
+	if ($low =~ /\b(?:add|put)\b/ && $low =~ /\blist\b/ && $low !~ /\bwish\b/) {
+		return &_errand_market_add_answer($low, $meta);
+	}
+	if ($low =~ /\b(?:remove|delete|take)\b/ && $low =~ /\blist\b/) {
+		return &_errand_market_remove_answer($low, $meta);
+	}
 	# The wish list is the wants on the same Market list.
 	if ($low =~ /\b(?:wish\s*list|wishlist|want\s+list)\b/
 		|| $low =~ /\bwhat\b.*\bwant\b.*\b(?:buy|store|shop)\b/) {
@@ -117,6 +126,59 @@ sub _errand_market_answer($low, $meta) {
 		return &_errand_spoken($r, 'market_needs');
 	}
 	return undef;
+}
+
+sub _errand_market_add_answer($low, $meta) {
+	my $item;
+	my $list;
+	if ($low =~ /\b(?:add|put)\s+(?:the\s+|my\s+|a\s+|an\s+)?(.+?)\s+(?:to|on|onto)\s+(?:my\s+|the\s+)?(.+?)\s+list\b/) {
+		$item = $1;
+		$list = $2;
+	}
+	elsif ($low =~ /\b(?:add|put)\s+(?:the\s+|my\s+|a\s+|an\s+)?(.+?)\s+(?:to|on|onto)\s+(?:my\s+|the\s+)?(?:shopping\s+)?list\b/) {
+		$item = $1;
+	}
+	return undef unless defined $item;
+	$item =~ s/\s+/ /g;
+	$item =~ s/^\s+|\s+$//g;
+	$item =~ s/\s+(?:please|now|today)$//;
+	return undef unless length $item;
+	return undef if $item =~ /^(?:it|them|that|this|these|those)\b/;
+	my %params = (text => $item);
+	if (defined $list && $list =~ /\S/ && $list ne 'shopping' && $list ne 'wish') {
+		my $key = eval { &subs::unformat_name($list) };
+		$params{'list'} = $key if defined $key && length $key;
+	}
+	my $r = _errand_app_action('market', 'add_item', \%params, $meta);
+	return undef unless ref $r eq 'HASH' && ($r->{'ok'} || $r->{'confirm'});
+	my $speech = $r->{'speech'} // '';
+	return undef unless length $speech;
+	return {
+		handled => 1, kind => 'market_add',
+		speech => 'Add ' . $item . ' to the shopping list: ' . $speech,
+		($r->{'staged'} ? (staged => $r->{'staged'}) : ()),
+	};
+}
+
+sub _errand_market_remove_answer($low, $meta) {
+	my $item;
+	if ($low =~ /\b(?:remove|delete|take)\s+(?:the\s+|my\s+|a\s+|an\s+)?(.+?)\s+(?:from|off)\s+(?:my\s+|the\s+)?(?:shopping\s+)?(?:\w+\s+)?list\b/) {
+		$item = $1;
+	}
+	return undef unless defined $item;
+	$item =~ s/\s+/ /g;
+	$item =~ s/^\s+|\s+$//g;
+	return undef unless length $item;
+	return undef if $item =~ /^(?:it|them|that|this|these|those)\b/;
+	my $r = _errand_app_action('market', 'remove_item', { text => $item }, $meta);
+	return undef unless ref $r eq 'HASH' && ($r->{'ok'} || $r->{'confirm'});
+	my $speech = $r->{'speech'} // '';
+	return undef unless length $speech;
+	return {
+		handled => 1, kind => 'market_remove',
+		speech => 'Remove ' . $item . ' from the shopping list: ' . $speech,
+		($r->{'staged'} ? (staged => $r->{'staged'}) : ()),
+	};
 }
 
 sub _errand_market_move_answer($low, $meta) {

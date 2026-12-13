@@ -4744,6 +4744,84 @@ sub bill_intent_plan {
 	};
 }
 
+# Turn a clear shopping-list command into its staged market action:
+#   "add milk to my shopping list"
+#   "add bread to my grocery list"
+#   "remove soap from my list"
+#   "move testing to my wish list"
+# The returned plan is the executor's to stage - this plan never writes,
+# and a shape without a settled item (or a wish-list add, whose kind the
+# add route decides by due test rather than by asking) is left to the
+# model rather than guessed.
+sub market_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $flat = lc "$question";
+	$flat =~ s/[\x{2018}\x{2019}]/'/g;
+	$flat =~ s/\s+/ /g;
+	$flat =~ s/^\s+|\s+$//g;
+	return undef unless length $flat;
+	# Reads never become writes.
+	return undef if $flat =~ /^(?:what|how|when|where|who|why|is|are|was|were|show|read|list)\b/;
+
+	my $clean_item = sub {
+		my ($text) = @_;
+		$text = '' unless defined $text;
+		$text =~ s/^\s+|\s+$//g;
+		$text =~ s/^(?:the|my|our|a|an|some)\s+//;
+		$text =~ s/\s+(?:please|now|today)$//;
+		$text =~ s/^\s+|\s+$//g;
+		return $text;
+	};
+
+	# Move between the needs and the wish list.
+	if ($flat =~ /\b(?:move|put|switch|change)\s+(.+?)\s+(?:to|onto|on)\s+(?:my\s+|the\s+|our\s+)?(wish\s*list|wishlist|need\s*list|needs|wants)\b/
+		|| $flat =~ /\b(?:make|mark)\s+(.+?)\s+(?:a|as\s+a|as)\s+(want|need)\b/) {
+		my $text = $clean_item->($1);
+		my $kind = $2;
+		return undef unless length $text;
+		$kind = 'want' if $kind =~ /wish|want/;
+		$kind = 'need' if $kind =~ /need/;
+		return undef unless $kind =~ /^(?:need|want)$/;
+		return {
+			action => 'app', app => 'market', do => 'set_kind',
+			params => { text => $text, kind => $kind }, final => 1,
+		};
+	}
+
+	# An explicit wish-list add is left to the model: the add route decides
+	# the kind by the due test, so a plan here could not honour the wish.
+	return undef if $flat =~ /\bwish\s*list\b|\bwishlist\b/;
+
+	# Add to the list (auto-classified need or want by the due test).
+	if ($flat =~ /^(?:please\s+)?(?:add|put)\s+(.+?)\s+(?:to|on|onto)\s+(?:my\s+|the\s+|our\s+)?(?:(.+?)\s+)?(?:shopping\s+)?list\s*[.!]*$/) {
+		my $text = $clean_item->($1);
+		return undef unless length $text;
+		my %params = (text => $text);
+		my $list = $2;
+		if (defined $list && $list =~ /\S/ && $list ne 'shopping') {
+			my $key = eval { &subs::unformat_name($list) };
+			$params{'list'} = $key if defined $key && length $key;
+		}
+		return {
+			action => 'app', app => 'market', do => 'add_item',
+			params => \%params, final => 1,
+		};
+	}
+
+	# Remove from the list.
+	if ($flat =~ /^(?:please\s+)?(?:remove|delete|take)\s+(.+?)\s+(?:from|off)\s+(?:my\s+|the\s+|our\s+)?(?:shopping\s+)?(?:\w+\s+)?list\s*[.!]*$/) {
+		my $text = $clean_item->($1);
+		return undef unless length $text;
+		return {
+			action => 'app', app => 'market', do => 'remove_item',
+			params => { text => $text }, final => 1,
+		};
+	}
+
+	return undef;
+}
+
 # ---- starting a named thing ------------------------------------------------
 # "start sausages" names an appointment app, not a capability. The right action
 # is create with type start, which stages the session the appointment log

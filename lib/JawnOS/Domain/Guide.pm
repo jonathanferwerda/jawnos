@@ -3484,6 +3484,7 @@ my %GUIDE_FAST_PARAMS = (
 	warehouse_query => { mode => 'on_hand' },
 	budget_query => { mode => 'status' },
 	accounting_query => { mode => 'statement' },
+	market_query => { mode => 'list' },
 );
 my $GUIDE_FAST_SCORE = 0.75;
 my $GUIDE_FAST_MARGIN = 0.25;
@@ -3613,15 +3614,21 @@ sub guide_turn_action_rule {
 	# both tools are reads, so no write-intent gate applies to them here -
 	# a restock question ("how much should I buy to reach 2000") is advice
 	# about a figure, not a purchase.
+	# Budget before inventory: the inventory panel's own budget mode speaks
+	# only value, full target and status, so a settled budget question
+	# belongs to budget_query wherever both parsers could read it.
+	my $budget_fast = eval { &subs::_voice_funnel_budget_params($question, {}) };
+	return { action => 'budget_query', params => $budget_fast }
+		if $budget_fast && ref $budget_fast eq 'HASH';
 	my $inventory_fast = eval { &subs::_voice_funnel_inventory_params($question, {}) };
 	return { action => 'inventory_query', params => $inventory_fast }
 		if $inventory_fast && ref $inventory_fast eq 'HASH';
 	my $warehouse_fast = eval { &subs::_voice_funnel_warehouse_params($question, {}) };
 	return { action => 'warehouse_query', params => $warehouse_fast }
 		if $warehouse_fast && ref $warehouse_fast eq 'HASH';
-	my $budget_fast = eval { &subs::_voice_funnel_budget_params($question, {}) };
-	return { action => 'budget_query', params => $budget_fast }
-		if $budget_fast && ref $budget_fast eq 'HASH';
+	my $market_fast = eval { &subs::_voice_funnel_market_params($question, {}) };
+	return { action => 'market_query', params => $market_fast }
+		if $market_fast && ref $market_fast eq 'HASH';
 	# No accounting branch here: bills, biggest expense and payment-due
 	# questions are money figures the money rule below deliberately leaves
 	# to the model (t/600 pins that decline), and the accounting reads
@@ -3896,6 +3903,12 @@ my $guide_fast_inventory = sub {
 	return (defined $params && ref $params eq 'HASH') ? $params : undef;
 };
 
+my $guide_fast_market = sub {
+	my ($text, $flat) = @_;
+	my $params = eval { &subs::_voice_funnel_market_params($text, {}) };
+	return (defined $params && ref $params eq 'HASH') ? $params : undef;
+};
+
 my $guide_fast_accounting = sub {
 	my ($text, $flat) = @_;
 	my $params = eval { &subs::_voice_funnel_accounting_params($text, {}) };
@@ -3954,6 +3967,7 @@ sub _guide_fast_params {
 	elsif ($action eq 'warehouse_query') { return $guide_fast_warehouse->($text, $flat) }
 	elsif ($action eq 'budget_query') { return $guide_fast_budget->($text, $flat) }
 	elsif ($action eq 'accounting_query') { return $guide_fast_accounting->($text, $flat) }
+	elsif ($action eq 'market_query') { return $guide_fast_market->($text, $flat) }
 	# The legacy reads keep their own flattening so the money-account extractor
 	# still sees "what's" as one word.
 	my $legacy = lc(defined $text ? "$text" : '');

@@ -1615,6 +1615,12 @@ sub _voice_funnel_fast_resolve_app {
 			&subs::db_query('select 1 as one from appointments where app = ? or model = ? limit 1', $key, $key)->hashes;
 		} || [];
 		return $key if @{$rows} && _voice_funnel_fast_visible($key, $device);
+		# An app known only by its settings (a budget-only app with no
+		# appointments yet) still settles on its key.
+		my $srows = eval {
+			&subs::db_query('select 1 as one from settings where app = ? limit 1', $key)->hashes;
+		} || [];
+		return $key if @{$srows} && _voice_funnel_fast_visible($key, $device);
 	}
 	return undef;
 }
@@ -2459,6 +2465,170 @@ sub voice_funnel_accounting_answer {
 	return { handled => 1, kind => 'accounting', mode => $params->{'mode'}, speech => $r->{'speech'} };
 }
 
+# Turn a market-shaped question into guide_market_answer arguments, or
+# undef when the shape or the named item does not settle. Budget shapes
+# stay the budget parser's, accounting shapes the accounting parser's
+# above, and duration questions the inventory panel's.
+sub _voice_funnel_market_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	return undef if $low =~ /\bbudget\b/;
+	return undef if $low =~ /\b(?:statement|breakdown|trial balance|receivables?)\b/;
+	return undef if $low =~ /\bbalance\b/ && $low !~ /\banchored\b/;
+	if ($low =~ /\bhow\s+(?:many|much)\b.*\b(?:hours|minutes|time)\b/
+		&& $low !~ /\blist\b/) {
+		return undef;
+	}
+	my $trigger = $low =~ /\bshopping list\b|\bwish\s*list\b|\bwishlist\b/
+		|| $low =~ /\bwhat\b.*\bwant\b.*\b(?:buy|store|shop)\b/
+		|| $low =~ /\bneed\b.*\b(?:store|shop|shopping|buy|grocer|list)\b/
+		|| $low =~ /\bwhat\s+(?:should|shall|do|does)\s+(?:i|we)\s+(?:buy|get)\b/
+		|| $low =~ /\bon my list\b|\bin my cart\b|\bpicked off\b|\bin the cart\b/
+		|| $low =~ /\bdue to buy\b|\brunning low\b.*\blist\b|\bbelow keep level\b/
+		|| $low =~ /\breceipts?\b|\bbarcode\b|\bcode\s*[0-9]{8,}\b/
+		|| $low =~ /\bvendors?\b.*\b(?:shop|store|buy)\b|\bwhich shops\b|\bwhat shops\b/
+		|| $low =~ /\bwhich lists\b|\bwhat lists\b|\bnamed lists\b/
+		|| $low =~ /\bwhen did i (?:last )?buy\b|\blast bought\b|\bhow many\b.*\blist items\b/
+		|| $low =~ /\b(?:my|the)\s+(?:[a-z][a-z ]*?\s+)?list\b/ && $low !~ /\b(?:task|to-?do)\b/
+		|| $low =~ /\bneeds\b.*\blist\b/ || $low =~ /\blist\b.*\bneeds\b/;
+	return undef unless $trigger;
+
+	my $args = {};
+	my $rows = eval { &subs::_guide_market_rows() } || [];
+
+	# The shape of the answer.
+	my $mode;
+	if ($low =~ /\bbarcode\b|\bcode\s*[0-9]{8,}\b|\bcode is\b/) {
+		$mode = 'barcode';
+		my $code = $1 if $low =~ /\bcode\s*([0-9]{8,14})\b/;
+		$code = $1 if !defined $code && $low =~ /\bbarcode\s*([0-9]{8,14})\b/;
+		return undef unless defined $code;
+		$args->{'code'} = $code;
+	}
+	elsif ($low =~ /\breceipts?\b/) {
+		$mode = 'receipts';
+		if ($low =~ /\bfrom (?:the )?(.+?)(?=\s*[?.!]*$)/) {
+			my $vendor = $1;
+			$vendor =~ s/\s+(?:receipts?|this|last).*$//;
+			$vendor =~ s/^\s+|\s+$//g;
+			$args->{'vendor'} = $vendor if length $vendor;
+		}
+	}
+	elsif ($low =~ /\bwhen did i (?:last )?buy\b|\blast bought\b/) {
+		$mode = 'purchases';
+		my $words;
+		$words = $1 if $low =~ /\bwhen did i (?:last )?buy\s+(.+?)(?:\s+(?:this|last|today|yesterday)\b|\s*[?.!]*$)/;
+		$words = $1 if !defined $words && $low =~ /\blast bought\s+(.+?)(?:\s+(?:this|last|today|yesterday)\b|\s*[?.!]*$)/;
+		return undef unless defined $words && length $words;
+		$args->{'item'} = $words;
+	}
+	elsif ($low =~ /\bin my cart\b|\bpicked off\b|\bin the cart\b/) {
+		$mode = 'cart';
+	}
+	elsif ($low =~ /\bhow many\b.*\b(?:things|items)\b.*\blist\b|\bhow many (?:needs|wants)\b/) {
+		$mode = 'counts';
+	}
+	elsif ($low =~ /\bdue to buy\b|\bbelow keep level\b|\brunning low\b/) {
+		$mode = 'due';
+	}
+	elsif ($low =~ /\bvendors?\b.*\b(?:shop|store|buy)\b|\bwhich shops\b|\bwhat shops\b/) {
+		$mode = 'vendors';
+	}
+	elsif ($low =~ /\bwhich lists\b|\bwhat lists\b|\bnamed lists\b/) {
+		$mode = 'lists';
+	}
+	elsif ($low =~ /\bwish\s*list\b|\bwishlist\b|\bwant\b.*\bbuy\b/) {
+		$mode = 'wants';
+	}
+	elsif ($low =~ /\bneeds?\b/) {
+		$mode = 'needs';
+	}
+	else {
+		$mode = 'list';
+	}
+
+	# One named item: its words must settle on list rows (exactly, or a
+	# unique substring), or the question declines rather than guessing
+	# which row was meant.
+	if ($mode eq 'list' || $mode eq 'due' || $mode eq 'cart') {
+		my $words;
+		$words = $1 if $low =~ /\bis (?:the |my\s+|our\s+)?(.+?) (?:on my list|in my cart|due)\b/;
+		$words = $1 if !defined $words && $low =~ /\bis (.+?) (?:running low|due to buy)\b/;
+		if (defined $words) {
+			$words =~ s/^\s+|\s+$//g;
+			my @exact = &subs::_guide_market_match($rows, $words);
+			my @sub = @exact ? @exact : &subs::_guide_market_match($rows, $words, 1);
+			if (@sub == 1) {
+				$args->{'item'} = $sub[0]->{'text'};
+				$mode = 'item' if $low =~ /\bon my list\b|\bin my cart\b|\bdue\b/;
+			}
+			elsif ($mode eq 'due') {
+				$args->{'search'} = $words;
+			}
+			else {
+				return undef;
+			}
+		}
+	}
+	if ($mode eq 'item' && !$args->{'item'}) {
+		return undef;
+	}
+	$args->{'mode'} = $mode;
+
+	# The vendor, when spoken; the named list, when it is not the shopping
+	# list itself.
+	if ($mode ne 'barcode') {
+		my $vendor;
+		$vendor = $1 if $low =~ /\bfrom (?:the )?(.+?)(?=\s+(?:list|this|last|today|yesterday)\b|\s*[?.!]*$)/;
+		if (defined $vendor) {
+			$vendor =~ s/^\s+|\s+$//g;
+			$args->{'vendor'} = $vendor if length $vendor && $vendor !~ /^(?:list|store|shop)$/;
+		}
+		my $list_words;
+		if ($low =~ /\bwhat ([a-z][a-z ]*?) list\b/) {
+			my $candidate = $1;
+			$list_words = $candidate
+				if $candidate ne 'shopping' && $candidate ne 'wish'
+				&& $candidate !~ /\b(?:is|are|was|were|on|my|the|shopping|wish)\b/
+				&& (split /\s+/, $candidate) <= 2;
+		}
+		if (!defined $list_words && $low =~ /\b(?:my|the) ([a-z][a-z ]*?) list\b/) {
+			my $candidate = $1;
+			$list_words = $candidate if $candidate ne 'shopping' && $candidate ne 'wish';
+		}
+		$args->{'list'} = $list_words if defined $list_words && $list_words ne '';
+	}
+
+	# The purchase window, when spoken.
+	if ($mode eq 'purchases') {
+		my $per = _voice_funnel_fast_period($low);
+		if ($per) {
+			if ($per->{'period'}) {
+				$args->{'period'} = $per->{'period'};
+			}
+			elsif ($per->{'scope'} && $per->{'scope'} =~ /^([0-9]+)last$/) {
+				$args->{'period'} = $1 . ' ' . $per->{'length'} . 's ago';
+			}
+			elsif ($per->{'scope'}) {
+				$args->{'period'} = $per->{'scope'} . ' ' . $per->{'length'};
+			}
+		}
+	}
+
+	return $args;
+}
+
+sub voice_funnel_market_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_market_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_market_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	return { handled => 1, kind => 'market', mode => $params->{'mode'}, speech => $r->{'speech'} };
+}
+
 # ---- measures --------------------------------------------------------------
 # A measure is recorded on the person's own app: each measure appointment
 # carries an array in `measures`, and one element of that array is one reading
@@ -2977,22 +3147,30 @@ sub voice_funnel_fast($text, $meta = {}) {
 	# ("three weeks ago"), anchored comparisons, and the shelf's own shapes
 	# (on hand, running low, purchases). Each declines whatever does not
 	# settle on one app or item, so the Guide keeps the turn.
+	# How an app is doing against the budgets it has set, before the
+	# inventory panel's own budget mode (which speaks only value, target
+	# and status) and before the life answers' remaining line (which
+	# speaks every reading as money and cannot read a duration entry):
+	# settled budget questions go to the budget answer, everything else
+	# falls through to them.
+	my $budget = &voice_funnel_budget_answer($text, $meta);
+	return $budget if $budget;
 	my $inventory = &voice_funnel_inventory_answer($text, $meta);
 	return $inventory if $inventory;
 	my $warehouse = &voice_funnel_warehouse_answer($text, $meta);
 	return $warehouse if $warehouse;
-	# How an app is doing against the budgets it has set, before the life
-	# answers' remaining line (which speaks every reading as money and
-	# cannot read a duration entry): settled budget questions go to the
-	# budget answer, everything else falls through to them.
-	my $budget = &voice_funnel_budget_answer($text, $meta);
-	return $budget if $budget;
 	# The accounting gaps the money tool leaves: statement lines,
 	# breakdowns, income, refunds, transfers, averages, compares, open
 	# bills and schedules, payments made and receivables. A plain balance
 	# or spend total stays the money tool's and declines here.
 	my $accounting = &voice_funnel_accounting_answer($text, $meta);
 	return $accounting if $accounting;
+	# The shopping list itself: what is on it, what is needed or wanted,
+	# what is due to buy and why, one item's place, receipts and barcodes.
+	# The errand market reads below still own the plain needs/wants shapes
+	# they already speak; this parser settles the rest.
+	my $market = &voice_funnel_market_answer($text, $meta);
+	return $market if $market;
 	# Wave 2's family resolvers: travel distance/nearest/named moment, media
 	# counts/next episode, and the daily shapes. Each returns undef when it is not
 	# sure, so the natural-language Guide keeps the turn.

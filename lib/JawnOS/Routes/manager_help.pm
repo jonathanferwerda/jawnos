@@ -63,6 +63,7 @@ sub routes {
 	[37728, 'get', '/manager/help/warehouse_query', 'action_37728'],
 	[37729, 'get', '/manager/help/budget_query', 'action_37729'],
 	[37730, 'get', '/manager/help/accounting_query', 'action_37730'],
+	[37731, 'get', '/manager/help/market_query', 'action_37731'],
 	);
 }
 

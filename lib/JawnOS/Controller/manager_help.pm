@@ -957,6 +957,7 @@ sub action_34818 {
 		my $intent = $delayed_answer
 			|| $ledger
 			|| &help::bill_intent_plan($question)
+			|| &help::market_intent_plan($question)
 			|| &help::media_intent_plan($question, app => $window_app)
 			|| &help::delayed_intent_plan($question)
 			|| &help::start_intent_plan($question)
@@ -1829,7 +1830,7 @@ sub action_34818 {
 		my %GUIDE_READ_VERB = map { $_ => 1 } qw(
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
-			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query
+			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
@@ -2963,6 +2964,35 @@ sub action_37730 {
 		});
 	} || {};
 	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read the accounts.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
+# The market answer: the shopping list the Market panel shows - needs and
+# wants, what is due to buy and why, one item's place on the list and its
+# last purchase, counts, kept receipts, purchase history, cart and picked
+# flags, vendors, named lists and barcode lookups. "mode" picks the shape;
+# "item", "search", "vendor" and "list" narrow it. Adding, removing and
+# moving items stays with the market app actions, staged.
+# GET /manager/help/market_query
+sub action_37731 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_market_answer({
+			mode => $c->param('mode') || '',
+			item => $c->param('item') || '',
+			search => $c->param('search') || '',
+			vendor => $c->param('vendor') || '',
+			list => $c->param('list') || '',
+			kind => $c->param('kind') || '',
+			code => $c->param('code') || '',
+			category => $c->param('category') || '',
+			period => $c->param('period') || '',
+			count => $c->param('count') || '',
+			timestamp => $c->param('timestamp') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read the shopping list.') })
 		unless ref $r eq 'HASH' && $r->{'ok'};
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }

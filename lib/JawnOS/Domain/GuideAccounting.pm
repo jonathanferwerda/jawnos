@@ -108,7 +108,7 @@ sub _guide_accounting_rows {
 			push @args, @movements;
 		}
 	}
-	foreach my $key (qw(account app project)) {
+	foreach my $key (qw(account app project item)) {
 		if (defined $filters->{$key} && length $filters->{$key}) {
 			$where .= " and $key = ?";
 			push @args, $filters->{$key};
