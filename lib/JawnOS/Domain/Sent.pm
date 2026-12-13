@@ -1218,6 +1218,40 @@ sub pen_room_free_turns {
 	return $PEN_FREE_DEFAULT_TURNS;
 }
 
+# The room's media cap: a non-negative count, default 2 (0 = no media).
+sub pen_room_media_cap {
+	my ($conversation) = @_;
+	return 2 unless ref $conversation eq 'HASH';
+	my $v = $conversation->{'pen_media_max'};
+	return (defined $v && !ref $v && "$v" =~ /\A\d+\z/) ? $v + 0 : 2;
+}
+
+# The live per-conversation caps for a room run: the Free run turn count and
+# the media count, read from the conversation entry the sidebar saves. When the
+# entry is missing or unreadable, the run's current values stand. The settings
+# memo is bypassed because a subprocessor can inherit it and would then never
+# see a save made after the run started.
+sub pen_room_live_caps {
+	my ($uuid, $fallback) = @_;
+	$fallback = {} unless ref $fallback eq 'HASH';
+	my $free_turns = (defined $fallback->{'free_turns'} && !ref $fallback->{'free_turns'} && "$fallback->{'free_turns'}" =~ /\A\d+\z/)
+		? $fallback->{'free_turns'} + 0 : $PEN_FREE_DEFAULT_TURNS;
+	my $media_cap = (defined $fallback->{'media_cap'} && !ref $fallback->{'media_cap'} && "$fallback->{'media_cap'}" =~ /\A\d+\z/)
+		? $fallback->{'media_cap'} + 0 : 2;
+	$uuid = (defined $uuid && !ref $uuid) ? "$uuid" : '';
+	my $blob = do {
+		local $subs::setting_memo_on = 0;
+		eval { &subs::pen_setting_get('chatbot_conversations') } || '';
+	};
+	my $convs = eval { decode_json($blob) } || {};
+	my $c = (ref $convs eq 'HASH' && length $uuid) ? $convs->{$uuid} : undef;
+	return { free_turns => $free_turns, media_cap => $media_cap } unless ref $c eq 'HASH';
+	return {
+		free_turns => &pen_room_free_turns($c),
+		media_cap => &pen_room_media_cap($c),
+	};
+}
+
 sub pen_room_apply_ops {
 	my ($conversations, $uuid, $ops) = @_;
 	$conversations = {} unless ref $conversations eq 'HASH';
@@ -2658,22 +2692,11 @@ sub pen_room_run {
 	my $free_started = eval { &subs::rightNow() } || 0;
 	my $deadline = $free ? ($free_started + $free_turns * $PEN_FREE_MS_PER_TURN) : 0;
 	my $spent = 0;
-	# Re-read the live cap between turns. The settings memo is request-scoped
-	# and can be inherited by this subprocessor, so it is turned off here: the
-	# point is to see a sidebar save made after the run started.
-	my $live_free_turns = sub {
-		my $blob = do {
-			local $subs::setting_memo_on = 0;
-			eval { &subs::pen_setting_get('chatbot_conversations') } || '';
-		};
-		my $convs = eval { decode_json($blob) } || {};
-		my $c = (ref $convs eq 'HASH' && length $uuid) ? $convs->{$uuid} : undef;
-		return ref $c eq 'HASH' ? &pen_room_free_turns($c) : $free_turns;
-	};
 	$budget = $free_turns if $free && $budget < $free_turns;
 	my $rounds = $pos_int->($opts->{'rounds'}, 1);
 	$rounds = 3 if $rounds > 3;
-	my $media_cap = (defined $opts->{'media_cap'} && !ref $opts->{'media_cap'} && "$opts->{'media_cap'}" =~ /\A\d+\z/) ? $opts->{'media_cap'} + 0 : 2;
+	my $media_cap = (defined $opts->{'media_cap'} && !ref $opts->{'media_cap'} && "$opts->{'media_cap'}" =~ /\A\d+\z/)
+		? $opts->{'media_cap'} + 0 : &pen_room_media_cap($conv);
 	my $label = (defined $conv->{'chatbot_topic'} && length $conv->{'chatbot_topic'}) ? "$conv->{'chatbot_topic'}"
 		: (defined $conv->{'chatbot_conversation_name'} ? "$conv->{'chatbot_conversation_name'}" : '');
 
@@ -2719,10 +2742,13 @@ sub pen_room_run {
 	my $round = 0;
 	my $chair_pending = 0;
 	while (scalar @queue) {
+		# Both caps are per-conversation and are read again here, so a sidebar
+		# edit lands on the turns still to come.
+		my $caps = &pen_room_live_caps($uuid, { free_turns => $free_turns, media_cap => $media_cap });
+		$media_cap = $caps->{'media_cap'};
 		if ($free) {
-			my $live = $live_free_turns->();
-			if ($live != $free_turns) {
-				$free_turns = $live;
+			if ($caps->{'free_turns'} != $free_turns) {
+				$free_turns = $caps->{'free_turns'};
 				$deadline = $free_started + $free_turns * $PEN_FREE_MS_PER_TURN;
 			}
 			$budget = $free_turns - $spent;
@@ -2841,6 +2867,8 @@ sub pen_room_run {
 		};
 		eval { &subs::db_query('delete from pen_messages where contact = ? and conversation_uuid is null', 'pen') };
 		eval { &subs::db_insert('pen_messages', $mesg) };
+		my $media_room = $media_cap - $media_used;
+		$media_room = 0 if $media_room < 0;
 		my $turn = {
 			msg => $msg,
 			uuid => $mesg->{'uuid'},
@@ -2851,7 +2879,7 @@ sub pen_room_run {
 			pen_speaker => $speaker,
 			pen_participants => \@roster,
 			pen_buffered => 1,
-			pen_media_budget => $media_cap - $media_used,
+			pen_media_budget => $media_room,
 			pen_chair_turn => $is_chair,
 			pen_person => $opts->{'person'},
 			pen_person_name => $opts->{'person_name'},

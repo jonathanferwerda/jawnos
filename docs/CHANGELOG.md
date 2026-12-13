@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5776 - pen: the room media cap is read live too
 - v0.1.5775 - Coding harness gaps: per-project semantic, plain-project fallbacks, project removal
 - v0.1.5774 - Guide: embedded answers, staged board commands and their fast path
 - v0.1.5773 - pen: a free run's cap follows the room in flight

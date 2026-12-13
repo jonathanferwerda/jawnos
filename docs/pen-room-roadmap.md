@@ -57,6 +57,8 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       (intersection with the configured image/audio/video agents), at most one
       generation in its turn, and at most `pen_media_max` generations per
       person message (default 2, 0 = off) across the whole room round. The
+      cap is per conversation and is re-read between turns with the Free run
+      cap, so a sidebar edit applies to the turns still to come. The
       speaker's prose survives as its bubble; the media rides the same bubble.
       Solo Pen keeps today's one-generation behaviour.
 - [x] `PASS` convention: a character with nothing new replies `PASS` and its

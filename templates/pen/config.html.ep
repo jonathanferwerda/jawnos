@@ -80,7 +80,7 @@
 				</select>
 			</label>
 			<label><%= &subs::ui('Media per message') %>
-				<select class="pen_settings" setting="pen_media_max">
+				<select class="pen_settings" setting="pen_media_max" title="<%= &subs::ui('How many pictures, sounds or videos the room may make for one message. Changing it while the room is talking applies to the turns still to come.') %>">
 					<% foreach my $cap (0, 1, 2, 4) { my $cur = (defined $con->{'pen_media_max'} && "$con->{'pen_media_max'}" =~ /\A\d+\z/) ? $con->{'pen_media_max'} + 0 : 2; %>
 					<option value="<%= $cap %>" <% if ($cap == $cur) { %>selected<% } %>><%= $cap %></option>
 					<% } %>

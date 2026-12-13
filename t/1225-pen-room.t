@@ -26,7 +26,7 @@ require JawnOS::Domain::Loader;
 
 subs::preload($_) for qw(
 	pen_message pen_room_participants pen_room_schedule pen_room_media_kinds pen_room_apply_ops pen_room_roster_diff pen_room_auto_name
-	pen_room_run pen_room_free_turns pen_room_kick pen_room_tick pen_room_schedule_minutes pen_room_chair_key
+	pen_room_run pen_room_free_turns pen_room_media_cap pen_room_live_caps pen_room_kick pen_room_tick pen_room_schedule_minutes pen_room_chair_key
 	pen_setting_get pen_setting_set
 	pen_char_memory_note pen_char_memory_block random_string_creator
 	ai_generation_instruction ai_first_json_object
@@ -219,6 +219,17 @@ my $room = $conversations->{'room-a'};
 	is(subs::pen_room_free_turns({ pen_free_turns => 128 }), 128, '128 is a free-run cap');
 	is(subs::pen_room_free_turns({ pen_free_turns => 7 }), 24, 'an unlisted cap falls back to 24');
 	is(subs::pen_room_free_turns({}), 24, 'and a room with no cap keeps the default');
+	is(subs::pen_room_media_cap({ pen_media_max => 0 }), 0, '0 media is a valid cap');
+	is(subs::pen_room_media_cap({ pen_media_max => 3 }), 3, 'a media cap is read from the room');
+	is(subs::pen_room_media_cap({}), 2, 'and the media default is 2');
+	local *subs::pen_setting_get = sub {
+		return encode_json({ 'room-live' => { pen_free_turns => 6, pen_media_max => 1 } });
+	};
+	my $caps = subs::pen_room_live_caps('room-live', { free_turns => 24, media_cap => 2 });
+	is($caps->{'free_turns'}, 6, 'the live read takes the conversation free cap');
+	is($caps->{'media_cap'}, 1, 'and its media cap');
+	my $fallback = subs::pen_room_live_caps('room-missing', { free_turns => 12, media_cap => 4 });
+	is_deeply($fallback, { free_turns => 12, media_cap => 4 }, 'a missing room keeps the run values');
 }
 
 # ----------------------------------------------------------------- field saves
@@ -607,6 +618,7 @@ my $room = $conversations->{'room-a'};
 	# runner re-reads it rather than trusting the value it started with.
 	my $live_cap_after = 0;
 	my $live_cap_to = 0;
+	my $live_media_to;
 	my $live_replies = 0;
 	seed_rows('room-a', [
 		{ uuid => 'u0', body => 'Discuss the rota', person => '', manager_file => 'jane',
@@ -677,18 +689,21 @@ my $room = $conversations->{'room-a'};
 		return FakeRows->new(\@rows);
 	};
 	local *subs::ai_role_thinking_effective = sub { return 0 };
+	my $bump_live = sub {
+		return unless $live_cap_after && $live_replies == $live_cap_after;
+		my $convs = eval { decode_json($SETTINGS{"pen\x1fchatbot_conversations"} || '{}') } || {};
+		if (ref $convs eq 'HASH' && ref $convs->{'room-a'} eq 'HASH') {
+			$convs->{'room-a'}{'pen_free_turns'} = $live_cap_to if $live_cap_to;
+			$convs->{'room-a'}{'pen_media_max'} = $live_media_to if defined $live_media_to;
+			$SETTINGS{"pen\x1fchatbot_conversations"} = encode_json($convs);
+		}
+	};
 	local *subs::ai_chat_parts_with_fallback = sub {
 		my ($model, $fallback, $messages, $thinking, $role, $wire_opts) = @_;
 		my $system = $messages->[0]{'content'} || '';
 		my $reply = ($system =~ /chairing this room/) ? (shift @chair_replies) : (shift @run_replies);
 		$live_replies++;
-		if ($live_cap_after && $live_replies == $live_cap_after) {
-			my $convs = eval { decode_json($SETTINGS{"pen\x1fchatbot_conversations"} || '{}') } || {};
-			if (ref $convs eq 'HASH' && ref $convs->{'room-a'} eq 'HASH') {
-				$convs->{'room-a'}{'pen_free_turns'} = $live_cap_to;
-				$SETTINGS{"pen\x1fchatbot_conversations"} = encode_json($convs);
-			}
-		}
+		$bump_live->();
 		$wire_opts->{'on_delta'}->('text', $reply) if $wire_opts && $wire_opts->{'on_delta'};
 		return ([], undef);
 	};
@@ -736,7 +751,7 @@ my $room = $conversations->{'room-a'};
 			msg_uuid => $o{'msg_uuid'},
 			start_stamp => $CLOCK,
 			me => 'jane',
-			max_turns => 6,
+			max_turns => $o{'max_turns'} || 6,
 			rounds => 1,
 			chair_key => 'president',
 			media_cap => 0,
@@ -822,6 +837,29 @@ my $room = $conversations->{'room-a'};
 		is($down->{'turns'}, 6, 'lowering the cap mid-run shortens it');
 		is($down->{'reason'}, 'cap', 'and it stops at the new cap');
 		$live_cap_after = 0;
+	}
+
+	# The media cap comes from the same conversation and follows an edit too.
+	{
+		my $media_room = { %$room, pen_free => 1, pen_free_turns => 6, pen_media_max => 4 };
+		$seed_kick->('u-media');
+		$SETTINGS{"pen\x1fchatbot_conversations"} = encode_json({ 'room-a' => $media_room });
+		@run_replies = ('One', 'Two', 'Three', 'Four', 'Five', 'Six');
+		@chair_replies = ('Invite: @Froggoli');
+		$live_replies = 0; $live_cap_after = 2; $live_cap_to = 6; $live_media_to = 0;
+		my @media_budgets;
+		local *subs::pen_message = sub {
+			my ($turn) = @_;
+			push @media_budgets, $turn->{'pen_media_budget'};
+			$live_replies++;
+			$bump_live->();
+			return (($turn->{'pen_chair_turn'} ? 'Invite: @Froggoli' : 'Line'), undef);
+		};
+		my $media = $free_run->(room => $media_room, msg_uuid => 'u-media');
+		is($media->{'turns'}, 6, 'the media room takes six turns');
+		is($media_budgets[0], 4, 'the first turn sees the room media cap');
+		is($media_budgets[2], 0, 'and a mid-run edit lowers the cap for later turns');
+		$live_cap_after = 0; $live_media_to = undef;
 	}
 }
 
@@ -942,6 +980,8 @@ my $room = $conversations->{'room-a'};
 	like($sent_src, qr/\$conv->\{'pen_free'\}/, 'and reads the room\'s free-run switch');
 	like($sent_src, qr/\{'pen_free_turns'\}/, 'and its cap');
 	like($sent_src, qr/sub pen_room_free_turns/, 'through one cap helper');
+	like($sent_src, qr/sub pen_room_media_cap/, 'with a media cap helper');
+	like($sent_src, qr/sub pen_room_live_caps/, 'and one live per-conversation caps read');
 	like($sent_src, qr/pen_setting_get\('chatbot_conversations'\)/, 'which the run re-reads live');
 	like($sent_src, qr/PEN_FREE_TURN_CHOICES/, 'under the room\'s free-run cap');
 	like($sent_src, qr/pen_room_idle/, 'and tells the window when the round is over');
