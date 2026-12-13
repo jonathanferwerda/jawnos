@@ -1,15 +1,13 @@
-// ---- per-window text zoom ---------------------------------------------------
+// ---- per-window zoom --------------------------------------------------------
 // The whole-manager zoom (Display -> Zoom, `html { zoom: N% }`) scales every
-// window at once. This is the other half: Ctrl+Shift+plus/minus scales the text
-// of the window in front, and the rest of the desk stays put. The window keeps
-// its frame and position; its contents are zoomed and compensated so they still
-// fill it. The choice is remembered per app in this browser's localStorage, so
-// the IDE can be large on a laptop while a small dialog stays small.
+// window at once. This is the other half: Ctrl+Shift+plus/minus scales the
+// window in front the same way, and the rest of the desk stays put. The window
+// is the element that carries the zoom, so its words, controls and frame scale
+// together exactly as the Display card scales the page. The choice is remembered
+// per app in this browser's localStorage.
 //
-// The CSS does the work: the window carries --window_zoom and data-window-zoom,
-// and .window_contents divides its width, height and navbar tuck by the same
-// factor (manager.css). At 100% the attribute is removed and the server's own
-// inline sizing stands exactly as it was.
+// A full-viewport window is sized against the glass; its own 100% is the window,
+// so it is left to the Display zoom, which scales everything.
 
 var jawnos_window_zoom_min = 60;
 var jawnos_window_zoom_max = 200;
@@ -30,7 +28,12 @@ function jawnosWindowZoomEligible(win) {
 	if (!win || !win.length) { return false; }
 	var app = String(win.attr('app') || '');
 	// A dialog is a transient card, not an app with a remembered size.
-	return app !== '' && app !== 'dialog';
+	if (app === '' || app === 'dialog') { return false; }
+	// A full-viewport window is measured against the glass; scaling it would put
+	// its edges off screen. The Display zoom still scales it with the page.
+	if (win.hasClass('window_full_viewport') || win.hasClass('window_music_full')) { return false; }
+	if (document.body.classList.contains('full_app_mode') && win.hasClass('full_app_window')) { return false; }
+	return true;
 }
 
 function jawnosWindowZoomApply(win) {
@@ -40,10 +43,10 @@ function jawnosWindowZoomApply(win) {
 	if (!app) { return; }
 	var pct = jawnosWindowZoomGet(app);
 	if (pct === 100 || !jawnosWindowZoomEligible(w)) {
-		w.removeAttr('data-window-zoom').css('--window_zoom', '');
+		w.removeAttr('data-window-zoom').css('zoom', '');
 		return;
 	}
-	w.attr('data-window-zoom', pct).css('--window_zoom', pct / 100);
+	w.attr('data-window-zoom', pct).css('zoom', pct / 100);
 }
 
 function jawnosWindowZoomSet(app, pct) {
@@ -102,7 +105,7 @@ $(document).on('keydown.jawnos_window_zoom', function (e) {
 	if (next === now) { return; }
 	jawnosWindowZoomSet(app, next);
 	if (typeof jawnosUpdateNote === 'function') {
-		var say = 'Text ' + next + '%';
+		var say = 'Window ' + next + '%';
 		jawnosUpdateNote((typeof jawnosT === 'function') ? jawnosT(say) : say);
 	}
 });

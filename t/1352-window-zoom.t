@@ -1,9 +1,9 @@
 # tests-for: public/js/manager/windows/08_zoom.js public/js/manager/windows.js public/css/manager.css perl/help.pl perl/help/topics_apps.pl docs/KEYBOARD-SHORTCUTS.md
-# covers:    Ctrl+Shift+plus/minus scales the text of the window in front and
-#            leaves the rest of the desk alone; the choice is remembered per app
-#            and Ctrl+Shift+0 resets it. The window keeps its frame: the
-#            contents are zoomed and their width, height and navbar tuck are
-#            divided by the same factor, including a full-viewport window.
+# covers:    Ctrl+Shift+plus/minus zooms the window in front the way the Display
+#            card zooms the page - the window element carries the zoom, so its
+#            words, controls and frame scale together - and leaves the rest of
+#            the desk alone; the choice is remembered per app and Ctrl+Shift+0
+#            resets it. A full-viewport window is left to the page zoom.
 
 use strict;
 use warnings;
@@ -17,7 +17,6 @@ my $root = "$FindBin::Bin/..";
 
 my $zoom = read_file("$root/public/js/manager/windows/08_zoom.js");
 my $wins = read_file("$root/public/js/manager/windows.js");
-my $css  = read_file("$root/public/css/manager.css");
 my $help = read_file("$root/perl/help.pl");
 my $topics = read_file("$root/perl/help/topics_apps.pl");
 my $doc  = read_file("$root/docs/KEYBOARD-SHORTCUTS.md");
@@ -50,31 +49,26 @@ like($zoom, qr/e\.preventDefault\(\);/, 'the browser\'s own zoom does not also f
 like($zoom, qr/e\.stopPropagation\(\);/, 'and the key does not reach the page');
 like($zoom, qr/jawnosWindowZoomSet\(app, next\)/, 'the shortcut saves and applies the new value');
 
-# --- the frame is kept: the contents are compensated -------------------------
-like($css, qr/\.wind\[data-window-zoom\] > \.window_contents \{/,
-	'the stylesheet zooms the contents of a zoomed window');
-like($css, qr/zoom: var\(--window_zoom, 1\);/, 'by the window\'s own factor');
-like($css, qr/width: calc\(100% \/ var\(--window_zoom, 1\)\) !important;/,
-	'its width is divided by the factor');
-like($css, qr/height: calc\(\(100% - var\(--navbar_h, 36px\) \+ 2px\) \/ var\(--window_zoom, 1\)\) !important;/,
-	'its height too, navbar tuck included');
-like($css, qr/padding-top: calc\(\(var\(--navbar_h, 36px\) - 2px\) \/ var\(--window_zoom, 1\)\) !important;/,
-	'and the tuck under the title bar');
-like($css, qr/\.wind\.window_full_viewport\[data-window-zoom\] > \.window_contents,/,
-	'a full-viewport window gets a pair with no tuck');
-like($css, qr/body\.full_app_mode \.wind\.full_app_window\[data-window-zoom\] > \.window_contents/,
-	'and so does an app dealt by a launcher');
-like($zoom, qr/w\.removeAttr\('data-window-zoom'\)/, '100% leaves the server\'s own sizing alone');
-like($zoom, qr/app !== 'dialog'/, 'a dialog is not an app with a remembered size');
+# --- the window itself carries the zoom, as the Display card does -------------
+like($zoom, qr/w\.attr\('data-window-zoom', pct\)/, 'the window records its zoom');
+like($zoom, qr/\.css\('zoom', pct \/ 100\)/,
+	'the window element carries the zoom itself');
+like($zoom, qr/w\.removeAttr\('data-window-zoom'\)\.css\('zoom', ''\)/,
+	'100% leaves the window exactly as the server sized it');
+like($zoom, qr/window_full_viewport/, 'a full-viewport window is skipped');
+like($zoom, qr/window_music_full/, 'and so is a full-viewport music window');
+like($zoom, qr/full_app_mode/, 'and an app dealt by a launcher');
+like($zoom, qr/app === 'dialog'/, 'a dialog is not an app with a remembered size');
+like($zoom, qr/'Window ' \+ next \+ '%'/, 'the corner note names the window scale');
 
 # --- the shortcut is in the sheet and the Display help -----------------------
 like($help, qr/'Ctrl\+Shift\+\+ \/ Ctrl\+Shift\+-'/, 'the keyboard sheet names the zoom keys');
 like($help, qr/'Ctrl\+Shift\+0'/, 'and the reset');
-like($doc, qr/\| `Ctrl\+Shift\+\+ \/ Ctrl\+Shift\+-` \| Zoom the text in the front window in or out/,
-	'the generated sheet carries the row');
-like($doc, qr/\| `Ctrl\+Shift\+0` \| Reset the front window's text zoom/,
+like($doc, qr/\| `Ctrl\+Shift\+\+ \/ Ctrl\+Shift\+-` \| Zoom the front window in or out \(its words, controls and frame\)/,
+	'the generated sheet carries the window zoom row');
+like($doc, qr/\| `Ctrl\+Shift\+0` \| Reset the front window's zoom to 100%/,
 	'and the reset row');
-like($topics, qr/Ctrl\+Shift\+plus or minus zooms the text in the window in front/,
+like($topics, qr/Ctrl\+Shift\+plus or minus zooms the window in front instead/,
 	'the Display topic explains the per-window zoom');
 
 done_testing();
