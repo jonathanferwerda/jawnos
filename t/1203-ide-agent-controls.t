@@ -207,6 +207,9 @@ like($misc_ctrl, qr/local_at/, 'a local rail row keeps its peer data');
 like($misc_ctrl, qr/\$local->\{'host'\}/, 'when it points at that peer');
 like($panels, qr/function codingChatPollRetry\b/, 'a transient poll error retries');
 like($panels, qr/coding_poll_errors/, 'with a bounded failure count');
+like($panels, qr/errors <= 40/, 'a version-bump restart gets a longer retry window');
+like($panels, qr/keeps going in its own process/, 'the panel says the run survives the restart');
+like($panels, qr/visibilitychange/, 'and reconnects when the window comes back');
 like($panels, qr/r\.error && !r\.state/, 'and a peer error is not read as a dead run');
 
 # ---- the help topic keeps up with the controls -----------------------------

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5707 - coding panel: wait out a version bump instead of calling the run lost
 - v0.1.5706 - coding worker: never recycle under an active run
 - v0.1.5705 - coding/ide: drop the browser-confirm fallback
 - Guide: clip the cat's cardigan, and honor a per-machine Shuffle

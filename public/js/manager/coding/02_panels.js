@@ -1213,18 +1213,36 @@ function codingChatPollRetry(mount, run, gen, why) {
 	if ((parseInt(now.data('coding_poll_gen'), 10) || 0) !== gen) { return; }
 	var errors = (parseInt(now.data('coding_poll_errors'), 10) || 0) + 1;
 	now.data('coding_poll_errors', errors);
-	if (errors <= 6) {
+	// A version bump restarts the manager in about a minute; the coding worker
+	// is its own process and keeps the run. Six quick retries (~48 s) declared
+	// the run dead mid-restart and cleared the panel, which read as a
+	// disconnection. Wait it out, say why once, and keep the last look.
+	if (errors === 7) {
+		codingChatAdd(mount, 'guide', codingT('The manager is not answering (a version bump restarts it in about a minute). The run keeps going in its own process; this panel will reconnect.'));
+	}
+	if (errors <= 40) {
 		now.data('coding_poll_timer', setTimeout(function () { codingChatPoll(mount, run); }, Math.min(15000, 1000 + errors * 2000)));
 		return;
 	}
-	codingChatAdd(mount, 'guide', why || 'The coding agent could not be reached.');
-	now.data('coding_running', 0);
-	codingChatRunning(now);
-	codingChatNow(mount, null);
-	codingChatLive(mount, null);
-	codingChatSubagents(mount, null);
+	codingChatAdd(mount, 'guide', why || codingT('The coding agent could not be reached. Reload to reconnect; the run keeps going in its own process.'));
 	now.removeData('coding_poll_timer');
 }
+
+// A panel that gave up during a restart gets another look when the window comes
+// back: the tab may have been hidden through the whole version bump.
+function codingChatReconnectPanels() {
+	$('.coding_chat').each(function () {
+		var panel = $(this);
+		var run = parseInt(panel.data('coding_run'), 10) || 0;
+		if (!run || !(parseInt(panel.data('coding_poll_errors'), 10) || 0)) { return; }
+		panel.data('coding_poll_errors', 0);
+		codingChatPoll(panel, run);
+	});
+}
+$(document).on('visibilitychange', function () {
+	if (document.visibilityState === 'visible') { codingChatReconnectPanels(); }
+});
+$(window).on('focus', codingChatReconnectPanels);
 
 codingChatPoll = function (mount, run) {
 	var panel = codingChatPanel(mount);
