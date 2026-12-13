@@ -219,6 +219,11 @@
 <% } %>
 		</g>
 
+		<%# 6b. The weather wardrobe, shared by every character: persona_face.js
+		    fills it with the raincoat and umbrella, the parka, or the sun hat
+		    when Health's Guide pill has the weather switch on. %>
+		<g id="thejawn-weather" style="display:none" aria-hidden="true"></g>
+
 		<%# 7. Accessories, one worn by the day. The first is drawn on a still
 		    surface; the apply step picks the calendar day's. %>
 		<g id="thejawn-accessories">

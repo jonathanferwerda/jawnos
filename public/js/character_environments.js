@@ -13,7 +13,7 @@
 //     palette becomes CSS variables, the first props stand at its edges.
 //
 // An environment is { id, name, kind, particles, orb, sky, sky2, hill, hill2,
-// ground, ground2, accent, props, landmark }:
+// ground, ground2, accent, props, landmark, pad }:
 //   kind       the painter family: outdoors, house, cave or underwater
 //   particles  what drifts: clouds, bubbles, motes or none (the kind's own
 //              set when omitted)
@@ -26,6 +26,10 @@
 //              folders the screensaver scenes use: make, deci, jbutton, cards
 //   landmark   [folder, file, x, z, y, size, sky?] - the 3d thing worth
 //              turning toward; it also rides in the side view's prop pool
+//   pad        chair, table or window: the piece of furniture that belongs in
+//              a character's first place. Health's Guide stage draws it when
+//              its pad switch is on, sized against the character; the
+//              screensaver ignores it.
 //
 // Jawn's three are the worlds he already had: his room, the underground and
 // the outdoors. The day's environment for a character is picked by calendar
@@ -35,7 +39,7 @@ var JAWN_CHARACTER_ENVIRONMENTS = {
 	jawn: {
 		character: ['jbutton', 'logo2.png'],
 		environments: [
-			{ id: 'his-room', name: 'His room', kind: 'house', particles: 'none',
+			{ id: 'his-room', pad: 'table', name: 'His room', kind: 'house', particles: 'none',
 				sky: '#d9cdb6', sky2: '#d9cdb6', ground: '#9c6d3f', ground2: '#6d4728', accent: '#ffe9a6',
 				props: [['deci', 'computer.png'], ['deci', 'phone.png'], ['deci', 'piano.png'], ['deci', 'clothesline.png'], ['deci', 'envelope.png'], ['deci', 'watch.png'], ['deci', 'nightlight.png'], ['deci', 'speaker.png'], ['deci', 'keyboard.png'], ['jbutton', 'logo3.png'], ['jbutton', 'doctor.png'], ['cards', 'the sun.png']],
 				landmark: ['cards', 'the sun.png', 46, -14, 3.2, 2.2, 1] },
@@ -52,7 +56,7 @@ var JAWN_CHARACTER_ENVIRONMENTS = {
 	froggoli: {
 		character: ['make', 'Froggoli.png'],
 		environments: [
-			{ id: 'pond-bank', name: 'Pond bank', kind: 'outdoors', particles: 'clouds', orb: 'sun',
+			{ id: 'pond-bank', pad: 'chair', name: 'Pond bank', kind: 'outdoors', particles: 'clouds', orb: 'sun',
 				sky: '#6fc3d8', sky2: '#d8f2e8', hill: '#7fc98a', hill2: '#57a86b', ground: '#5cab8a', ground2: '#2c6e4e', accent: '#ffe86b',
 				props: [['make', 'water.png'], ['make', 'clover.png'], ['make', 'poppy.png'], ['make', 'boot.png'], ['make', 'bowl.png'], ['make', 'heart.png'], ['make', 'eye.png'], ['deci', 'the bird.png'], ['cards', 'ace of cups.png'], ['cards', 'king of cups.png']],
 				landmark: ['make', 'water.png', 40, -16, 0, 3.4] },
@@ -69,7 +73,7 @@ var JAWN_CHARACTER_ENVIRONMENTS = {
 	shrobbes: {
 		character: ['make', 'Shrobbes.png'],
 		environments: [
-			{ id: 'the-pantry', name: 'The pantry', kind: 'house', particles: 'none',
+			{ id: 'the-pantry', pad: 'table', name: 'The pantry', kind: 'house', particles: 'none',
 				sky: '#e8d3ae', sky2: '#e8d3ae', ground: '#8a5a33', ground2: '#5d3c22', accent: '#f2a03c',
 				props: [['deci', 'shoppe.png'], ['make', 'bowl.png'], ['make', 'burger.png'], ['deci', 'cake.png'], ['deci', 'cash.png'], ['make', 'inventory.png'], ['deci', 'list.png'], ['deci', 'folder.png'], ['deci', 'feeder.png'], ['deci', 'gift.png']],
 				landmark: ['deci', 'shoppe.png', 34, -12, 0, 2.2] },
@@ -86,7 +90,7 @@ var JAWN_CHARACTER_ENVIRONMENTS = {
 	pillow: {
 		character: ['make', 'Pillow.png'],
 		environments: [
-			{ id: 'the-bedroom', name: 'The bedroom', kind: 'house', particles: 'none',
+			{ id: 'the-bedroom', pad: 'window', name: 'The bedroom', kind: 'house', particles: 'none',
 				sky: '#5a5a7d', sky2: '#5a5a7d', ground: '#6b4a5a', ground2: '#45303c', accent: '#ffe9a6',
 				props: [['deci', 'nightlight.png'], ['deci', 'headphones.png'], ['deci', 'speaker.png'], ['deci', 'watch.png'], ['deci', 'clothesline.png'], ['jbutton', 'home.png'], ['make', 'Pillow.png'], ['cards', 'the moon.png'], ['cards', 'ace of cups.png'], ['deci', 'gift.png']],
 				landmark: ['cards', 'the moon.png', 48, -16, 3.4, 2.6, 1] },
@@ -103,7 +107,7 @@ var JAWN_CHARACTER_ENVIRONMENTS = {
 	president: {
 		character: ['make', 'Mr. President.png'],
 		environments: [
-			{ id: 'the-office', name: 'The office', kind: 'house', particles: 'none',
+			{ id: 'the-office', pad: 'table', name: 'The office', kind: 'house', particles: 'none',
 				sky: '#cbb894', sky2: '#cbb894', ground: '#6d4a2b', ground2: '#453014', accent: '#b8232f',
 				props: [['deci', 'computer.png'], ['deci', 'keyboard.png'], ['deci', 'diskette.png'], ['deci', 'list.png'], ['deci', 'folder.png'], ['deci', 'register.png'], ['deci', 'phone.png'], ['deci', 'watch.png'], ['jbutton', 'appts.png'], ['make', 'badge.png']],
 				landmark: ['deci', 'computer.png', 36, -12, 0, 2.2] },
@@ -120,7 +124,7 @@ var JAWN_CHARACTER_ENVIRONMENTS = {
 	sun: {
 		character: ['make', 'new sun.png'],
 		environments: [
-			{ id: 'sunrise-hill', name: 'Sunrise hill', kind: 'outdoors', particles: 'clouds', orb: 'sun',
+			{ id: 'sunrise-hill', pad: 'chair', name: 'Sunrise hill', kind: 'outdoors', particles: 'clouds', orb: 'sun',
 				sky: '#ff9d6b', sky2: '#ffd9a8', hill: '#c9a45c', hill2: '#9a8a44', ground: '#a8ad4f', ground2: '#6d7030', accent: '#ffd21e',
 				props: [['make', 'Mr. Sun.png'], ['make', 'new sun.png'], ['make', 'tractor.png'], ['make', 'road ahead.png'], ['make', 'house.png'], ['deci', 'the bird.png'], ['make', 'poppy.png'], ['make', 'clover.png'], ['deci', 'church.png'], ['cards', 'the sun.png']],
 				landmark: ['make', 'Mr. Sun.png', 55, -26, 7.5, 5, 1] },
@@ -137,7 +141,7 @@ var JAWN_CHARACTER_ENVIRONMENTS = {
 	strawbeery: {
 		character: ['make', 'strawbeery.png'],
 		environments: [
-			{ id: 'the-kitchen', name: 'The kitchen', kind: 'house', particles: 'none',
+			{ id: 'the-kitchen', pad: 'table', name: 'The kitchen', kind: 'house', particles: 'none',
 				sky: '#f0dcc0', sky2: '#f0dcc0', ground: '#9c6d3f', ground2: '#6d4728', accent: '#e86a5a',
 				props: [['deci', 'cake.png'], ['make', 'bowl.png'], ['make', 'burger.png'], ['make', 'eat.png'], ['deci', 'feeder.png'], ['deci', 'gift.png'], ['deci', 'shoppe.png'], ['deci', 'list.png'], ['make', 'hat.png'], ['make', 'shoe.png']],
 				landmark: ['deci', 'cake.png', 34, -12, 0, 2.0] },
@@ -154,7 +158,7 @@ var JAWN_CHARACTER_ENVIRONMENTS = {
 	leonard: {
 		character: ['make', 'Leo-nard.png'],
 		environments: [
-			{ id: 'sunny-rock', name: 'Sunny rock', kind: 'outdoors', particles: 'clouds', orb: 'sun',
+			{ id: 'sunny-rock', pad: 'chair', name: 'Sunny rock', kind: 'outdoors', particles: 'clouds', orb: 'sun',
 				sky: '#a8d8f8', sky2: '#fdf3d0', hill: '#c2b06b', hill2: '#9a8a44', ground: '#b3a45c', ground2: '#77683a', accent: '#ffd76b',
 				props: [['make', 'house.png'], ['make', 'clover.png'], ['make', 'poppy.png'], ['make', 'boot.png'], ['make', 'hat.png'], ['make', 'shoe.png'], ['deci', 'the bird.png'], ['deci', 'church.png'], ['make', 'road ahead.png']],
 				landmark: ['make', 'house.png', 52, -20, 0, 3.0] },
@@ -171,7 +175,7 @@ var JAWN_CHARACTER_ENVIRONMENTS = {
 	appetite_advocate: {
 		character: ['make', 'appetite advocate.png'],
 		environments: [
-			{ id: 'snack-bar', name: 'Snack bar', kind: 'house', particles: 'none',
+			{ id: 'snack-bar', pad: 'table', name: 'Snack bar', kind: 'house', particles: 'none',
 				sky: '#f2d8a0', sky2: '#f2d8a0', ground: '#7a4a33', ground2: '#4f2e20', accent: '#d6503a',
 				props: [['make', 'burger.png'], ['deci', 'cake.png'], ['make', 'bowl.png'], ['make', 'eat.png'], ['deci', 'gift.png'], ['deci', 'feeder.png'], ['deci', 'shoppe.png'], ['jbutton', 'sale.png'], ['make', 'hat.png'], ['deci', 'envelope.png']],
 				landmark: ['make', 'burger.png', 34, -12, 0, 2.0] },
@@ -188,7 +192,7 @@ var JAWN_CHARACTER_ENVIRONMENTS = {
 	alien: {
 		character: ['make', 'alien.png'],
 		environments: [
-			{ id: 'outside-looking-in', name: 'Outside looking in', kind: 'outdoors', particles: 'motes', orb: 'moon',
+			{ id: 'outside-looking-in', pad: 'window', name: 'Outside looking in', kind: 'outdoors', particles: 'motes', orb: 'moon',
 				sky: '#16264d', sky2: '#2a4a7a', hill: '#2c4a3a', hill2: '#1e362a', ground: '#2c5038', ground2: '#12241a', accent: '#ffe9a6',
 				props: [['make', 'house.png'], ['deci', 'church.png'], ['deci', 'stop sign.png'], ['jbutton', 'home.png'], ['make', 'road ahead.png'], ['deci', 'the bird.png'], ['make', 'eye.png'], ['make', 'space.png'], ['cards', 'the star.png'], ['cards', 'the moon.png']],
 				landmark: ['make', 'space.png', 54, -22, 6, 4, 1] },
@@ -205,7 +209,7 @@ var JAWN_CHARACTER_ENVIRONMENTS = {
 	canary: {
 		character: ['make', 'canary.png'],
 		environments: [
-			{ id: 'song-post', name: 'Song post', kind: 'outdoors', particles: 'clouds', orb: 'sun',
+			{ id: 'song-post', pad: 'chair', name: 'Song post', kind: 'outdoors', particles: 'clouds', orb: 'sun',
 				sky: '#ffab8a', sky2: '#ffe8c8', hill: '#a8b86b', hill2: '#7d9b4f', ground: '#8fae52', ground2: '#4c702c', accent: '#ff8a3c',
 				props: [['deci', 'the bird.png'], ['deci', 'church.png'], ['make', 'house.png'], ['make', 'poppy.png'], ['make', 'clover.png'], ['make', 'road ahead.png'], ['deci', 'stop sign.png'], ['make', 'telephone line.png'], ['make', 'music.png'], ['make', 'canary.png']],
 				landmark: ['deci', 'church.png', 54, -22, 0, 3.2] },
@@ -222,7 +226,7 @@ var JAWN_CHARACTER_ENVIRONMENTS = {
 	squirrelly: {
 		character: ['make', 'Squirrelly.png'],
 		environments: [
-			{ id: 'hollow-tree', name: 'Hollow tree', kind: 'outdoors', particles: 'clouds', orb: 'sun',
+			{ id: 'hollow-tree', pad: 'chair', name: 'Hollow tree', kind: 'outdoors', particles: 'clouds', orb: 'sun',
 				sky: '#a8dcff', sky2: '#fff3c8', hill: '#b39a5c', hill2: '#8a6d3c', ground: '#9c7a44', ground2: '#5d4826', accent: '#ffb35a',
 				props: [['make', 'acorn.png'], ['make', 'house.png'], ['make', 'clover.png'], ['make', 'poppy.png'], ['make', 'boot.png'], ['make', 'key.png'], ['make', 'heart.png'], ['deci', 'church.png'], ['make', 'Squirrelly.png']],
 				landmark: ['make', 'acorn.png', 40, -14, 0, 2.6] },
@@ -239,7 +243,7 @@ var JAWN_CHARACTER_ENVIRONMENTS = {
 	madam_withdrawal: {
 		character: ['make', 'Madam Withdrawal.png'],
 		environments: [
-			{ id: 'quiet-corner', name: 'Quiet corner', kind: 'house', particles: 'none',
+			{ id: 'quiet-corner', pad: 'window', name: 'Quiet corner', kind: 'house', particles: 'none',
 				sky: '#cbb4c0', sky2: '#cbb4c0', ground: '#6b4a56', ground2: '#45303a', accent: '#e86aa8',
 				props: [['deci', 'nightlight.png'], ['jbutton', 'home.png'], ['deci', 'clothesline.png'], ['deci', 'watch.png'], ['deci', 'headphones.png'], ['deci', 'speaker.png'], ['make', 'heart.png'], ['deci', 'gift.png'], ['deci', 'home.png']],
 				landmark: ['jbutton', 'home.png', 36, -12, 0, 2.0] },
@@ -256,7 +260,7 @@ var JAWN_CHARACTER_ENVIRONMENTS = {
 	doctor: {
 		character: ['jbutton', 'doctor.png'],
 		environments: [
-			{ id: 'the-surgery', name: 'The surgery', kind: 'house', particles: 'none',
+			{ id: 'the-surgery', pad: 'table', name: 'The surgery', kind: 'house', particles: 'none',
 				sky: '#dcebe8', sky2: '#dcebe8', ground: '#5f7a72', ground2: '#3c504a', accent: '#35b6e8',
 				props: [['deci', 'computer.png'], ['deci', 'measures.png'], ['deci', 'watch.png'], ['make', 'microphone.png'], ['deci', 'list.png'], ['deci', 'folder.png'], ['make', 'heart.png'], ['make', 'eye.png'], ['deci', 'register.png'], ['deci', 'speaker.png']],
 				landmark: ['make', 'heart.png', 36, -12, 0, 2.0] },
@@ -273,7 +277,7 @@ var JAWN_CHARACTER_ENVIRONMENTS = {
 	scarapy: {
 		character: ['make', 'Scarapy.png'],
 		environments: [
-			{ id: 'winding-path', name: 'Winding path', kind: 'outdoors', particles: 'none', orb: 'moon',
+			{ id: 'winding-path', pad: 'chair', name: 'Winding path', kind: 'outdoors', particles: 'none', orb: 'moon',
 				sky: '#3a2a4a', sky2: '#7d5a8a', hill: '#4a3a56', hill2: '#33263e', ground: '#4a5a44', ground2: '#26301f', accent: '#ff8ad8',
 				props: [['make', 'road ahead.png'], ['make', 'detour.png'], ['deci', 'tunnel.png'], ['deci', 'stop sign.png'], ['deci', 'church.png'], ['make', 'boot.png'], ['make', 'tire.png'], ['make', 'gps.png'], ['make', 'left arrow.png'], ['make', 'right arrow.png']],
 				landmark: ['make', 'detour.png', 46, -16, 0, 2.6] },
@@ -290,7 +294,7 @@ var JAWN_CHARACTER_ENVIRONMENTS = {
 	lilys_boyfriend: {
 		character: ['make', "Lily's boyfriend.png"],
 		environments: [
-			{ id: 'under-the-cap', name: 'Under the cap', kind: 'outdoors', particles: 'clouds', orb: 'sun',
+			{ id: 'under-the-cap', pad: 'chair', name: 'Under the cap', kind: 'outdoors', particles: 'clouds', orb: 'sun',
 				sky: '#ffc98a', sky2: '#fff0c8', hill: '#c2a45c', hill2: '#9a7d38', ground: '#a8883c', ground2: '#6d5426', accent: '#ff9d3c',
 				props: [['make', 'acorn.png'], ['make', 'house.png'], ['make', 'clover.png'], ['make', 'poppy.png'], ['make', 'mailbox.png'], ['jbutton', 'home.png'], ['make', 'heart.png'], ['deci', 'the bird.png'], ['make', 'boot.png'], ['make', "Lily's boyfriend.png"]],
 				landmark: ['make', 'acorn.png', 42, -14, 0, 2.8] },
@@ -307,7 +311,7 @@ var JAWN_CHARACTER_ENVIRONMENTS = {
 	disoriented_cat: {
 		character: ['make', 'disoriented cat.png'],
 		environments: [
-			{ id: 'the-tilting-room', name: 'The tilting room', kind: 'house', particles: 'none',
+			{ id: 'the-tilting-room', pad: 'window', name: 'The tilting room', kind: 'house', particles: 'none',
 				sky: '#cfd6b8', sky2: '#cfd6b8', ground: '#7a6a4a', ground2: '#52462e', accent: '#7ec8e8',
 				props: [['make', 'bowl.png'], ['deci', 'watch.png'], ['deci', 'nightlight.png'], ['deci', 'clothesline.png'], ['jbutton', 'home.png'], ['deci', 'speaker.png'], ['deci', 'question mark.png'], ['make', 'bad.png'], ['deci', 'envelope.png']],
 				landmark: ['deci', 'question mark.png', 36, -12, 1.0, 1.8] },

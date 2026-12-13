@@ -22,6 +22,7 @@ sub routes {
 		[52332, 'get', '/manager/weather/precipitation', 'action_52332'],
 		[52333, 'get', '/manager/weather/radar_frames', 'action_52333'],
 		[52334, 'get', '/manager/weather/radar_forecast', 'action_52334'],
+		[52335, 'get', '/manager/weather/guide', 'action_52335'],
 		[52023, 'post', '/manager/weather/sources', 'action_52023'],
 	);
 }

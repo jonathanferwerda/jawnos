@@ -255,6 +255,27 @@ like($health_js, qr/thejawnCompanionMountFace/, 'the desktop companion is re-mou
 like($health_js, qr/#health_guide_speaking_name/, 'the picker updates the speaking name');
 like($health_js, qr/r\.role/, 'and the role line');
 
+# --- the Guide's weather wardrobe and first-place pad -----------------------
+like($health, qr/id="health_guide_weather_clothes"/, 'the Guide pill offers the weather switch');
+like($health, qr/id="health_guide_env_pad"/, 'and the pad switch');
+like($health, qr/Dress them for the weather/, 'the weather switch is named');
+like($health, qr/Give them a pad in their own place/, 'the pad switch is named');
+like($controller, qr/sub _health_guide_weather_clothes_on\b/, 'the controller reads the weather switch');
+like($controller, qr/sub _health_guide_env_pad_on\b/, 'and the pad switch');
+like($controller, qr/op eq 'guide_weather_clothes'/, 'the weather switch saves through the wellness route');
+like($controller, qr/op eq 'guide_env_pad'/, 'and the pad switch too');
+like($controller, qr/setting => 'guide_weather_clothes'[^\n]*device => 'all'/, 'the weather switch is house-wide');
+like($controller, qr/setting => 'guide_env_pad'[^\n]*device => 'all'/, 'and the pad switch is house-wide');
+like($health_js, qr/#health_guide_weather_clothes/, 'the weather switch has its change handler');
+like($health_js, qr/#health_guide_env_pad/, 'and the pad switch has one');
+like($health_js, qr/op: 'guide_weather_clothes'/, 'the handler posts the weather choice');
+like($health_js, qr/op: 'guide_env_pad'/, 'and the pad choice');
+like($health_js, qr/thejawnWeatherLoad/, 'the weather switch refreshes the faces at once');
+like($health_js, qr/data-guide-pad/, 'the pad switch updates the stage');
+my $manager_layout = read_file("$root/templates/layouts/manager.html.ep");
+like($manager_layout, qr/jawnos_guide_weather/, 'the manager shell carries the weather switch to the companion');
+like($manager_layout, qr/setting => 'guide_weather_clothes'[^\n]*device => 'all'/, 'read house-wide');
+
 my $manager = read_file("$root/templates/manager.html.ep");
 like($manager, qr/companion_part/, 'the companion resolves the chosen partial');
 like($manager, qr/include \$companion_part/, 'and renders that character');
@@ -281,6 +302,18 @@ like($face_js, qr/dizzy:\s*\{/, 'and dizzy');
 like($face_js, qr/act\.name === 'rage'/, 'the rage act reaches every character');
 like($face_js, qr/act\.name === 'dizzy'/, 'and dizzy');
 like($face_js, qr/act\.name === 'puke'/, 'and puke');
+like($face_js, qr/function thejawnWeatherMarkup/, 'the weather wardrobe is one shared layer');
+like($face_js, qr/data-weather-piece="rain"/, 'it paints a raincoat and umbrella');
+like($face_js, qr/kind === 'snow' \|\| kind === 'cold'/, 'a parka for snow and cold');
+like($face_js, qr/data-weather-piece="' \+ kind \+ '"/, 'the parka names the weather it answers');
+like($face_js, qr/data-weather-piece="hot"/, 'a sun hat for a hot day');
+like($face_js, qr#/manager/weather/guide#, 'the page asks the weather route');
+like($face_js, qr/jawnos_guide_weather/, 'the manager shell carries the switch');
+like($face_js, qr/thejawnWeatherRefresh/, 'a switch change repaints every mounted face');
+like($face, qr/id="thejawn-weather"/, "Jawn's rig carries the weather layer");
+my $character = read_file("$root/templates/persona/character.html.ep");
+like($character, qr/id="thejawn-weather"/, 'and every data character carries it too');
+like($character, qr/shared by every character/, 'the layer is shared, not per-character art');
 
 my $editor = read_file("$root/public/js/manager/persona_editor.js");
 like($editor, qr/data-character/, 'the Guide faces read their character');
@@ -317,6 +350,10 @@ ok(-f "$root/docs/guide-characters.md", 'the authoring guide is committed');
 my $guide_doc = read_file("$root/docs/guide-characters.md");
 like($guide_doc, qr/## Voice and part/, 'the guide documents the voice overlay');
 like($guide_doc, qr/## Arms/, 'and the per-character arms');
+like($help, qr/Dress them for the weather/, 'the Health topic names the weather switch');
+like($help, qr/Give them a pad in their own place/, 'and the pad switch');
+like($guide_doc, qr/## Weather wardrobe and the pad/, 'the authoring guide documents both switches');
+like($guide_doc, qr/guide_weather_kind/, 'and the weather classification');
 like($guide_doc, qr/mouth_fill/, 'and the filled mouths, Jawn hole excepted');
 ok(-f "$root/scripts/guide_character_check.pl", 'the art check script is committed');
 like(read_file("$root/scripts/guide_character_check.pl"), qr/--t=SECONDS|--t/, 'the art check can render a motion frame');

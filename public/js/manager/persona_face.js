@@ -136,6 +136,173 @@ var THEJAWN_OUTFIT_ACCESSORIES = {
    from data-accessories instead; see thejawnFaceAccessoriesFor. */
 var THEJAWN_DAILY_ACCESSORIES = ['bowtie', 'medal'];
 
+/* The weather wardrobe. One shared layer dresses every character for the
+   house's weather when Health's Guide pill has the switch on (the setting is
+   house-wide): a raincoat with an umbrella, a parka for snow or cold, or a sun
+   hat and shades for a hot day. The server's /manager/weather/guide answers
+   the kind; this file only paints it, so no character data needs a weather
+   outfit and a new cast member inherits the wardrobe. */
+var THEJAWN_WEATHER_KINDS = { rain: 1, snow: 1, cold: 1, hot: 1 };
+var thejawnWeatherState = { enabled: 0, kind: '', at: 0, loading: 0 };
+
+function thejawnWeatherSettingOn() {
+	if (typeof window === 'undefined') { return false; }
+	return window.jawnos_guide_weather === 1 || window.jawnos_guide_weather === true
+		|| window.JAWNOS_GUIDE_WEATHER_ENABLED === 1 || window.JAWNOS_GUIDE_WEATHER_ENABLED === true;
+}
+
+function thejawnWeatherKind() {
+	return (thejawnWeatherState.enabled && THEJAWN_WEATHER_KINDS[thejawnWeatherState.kind])
+		? thejawnWeatherState.kind : '';
+}
+
+function thejawnWeatherColor(svg, name, fallback) {
+	var value = '';
+	try {
+		if (typeof getComputedStyle === 'function') {
+			value = getComputedStyle(svg).getPropertyValue(name) || '';
+		}
+	} catch (e) { value = ''; }
+	if (!value && svg && svg.style && svg.style.getPropertyValue) {
+		value = svg.style.getPropertyValue(name) || '';
+	}
+	value = String(value).replace(/^\s+|\s+$/g, '');
+	return /^#[0-9a-fA-F]{3,8}$/.test(value) ? value : fallback;
+}
+
+/* One shared markup function: the three weather coats sit over the torso with
+   a V opening that keeps the mouth clear, and every extra (umbrella, beanie,
+   shades) is drawn above or beside the face rather than over it. */
+function thejawnWeatherMarkup(kind, accent, ink, white) {
+	var raincoat = '<path d="M 30 156 L 62 152 L 78 190 L 100 200 L 122 190 L 138 152 L 170 156 '
+		+ 'C 180 188 176 220 158 234 L 42 234 C 24 220 20 188 30 156 Z" '
+		+ 'fill="#f2c230" stroke="' + ink + '" stroke-width="2.4" stroke-linejoin="round"/>'
+		+ '<path d="M 62 152 Q 66 164 70 176 M 138 152 Q 134 164 130 176" fill="none" '
+		+ 'stroke="' + ink + '" stroke-width="1.8" stroke-linecap="round" opacity="0.7"/>'
+		+ '<path d="M 36 204 Q 52 198 68 204 M 132 204 Q 148 198 164 204" fill="none" '
+		+ 'stroke="#d9a91f" stroke-width="3" stroke-linecap="round"/>'
+		+ '<circle cx="44" cy="194" r="2.6" fill="' + accent + '" stroke="' + ink + '" stroke-width="1.2"/>'
+		+ '<circle cx="156" cy="194" r="2.6" fill="' + accent + '" stroke="' + ink + '" stroke-width="1.2"/>';
+	var umbrella = '<path d="M 184 44 L 184 202 Q 184 216 172 216 Q 164 216 164 206" '
+		+ 'fill="none" stroke="' + ink + '" stroke-width="3.4" stroke-linecap="round"/>'
+		+ '<path d="M 150 48 Q 184 4 198 48 Q 190 42 182 48 Q 174 40 166 48 Q 158 40 150 48 Z" '
+		+ 'fill="' + accent + '" stroke="' + ink + '" stroke-width="2.4" stroke-linejoin="round"/>'
+		+ '<path d="M 184 8 L 184 48" fill="none" stroke="' + ink + '" stroke-width="2.2"/>'
+		+ '<g stroke="' + accent + '" stroke-width="2" stroke-linecap="round" opacity="0.8">'
+		+ '<path d="M 28 76 L 24 92 M 44 66 L 40 82 M 20 108 L 16 124"/>'
+		+ '</g>';
+	if (kind === 'rain') {
+		return '<g data-weather-piece="rain">' + umbrella + raincoat + '</g>';
+	}
+	var hat = '<path d="M 58 72 C 56 40 76 24 100 24 C 124 24 144 40 142 72 Z" '
+		+ 'fill="' + accent + '" stroke="' + ink + '" stroke-width="2.4" stroke-linejoin="round"/>'
+		+ '<path d="M 56 68 Q 100 82 144 68 L 144 78 Q 100 92 56 78 Z" '
+		+ 'fill="' + white + '" stroke="' + ink + '" stroke-width="2.2" stroke-linejoin="round"/>'
+		+ '<circle cx="100" cy="18" r="6" fill="' + white + '" stroke="' + ink + '" stroke-width="2"/>';
+	var parka = '<path d="M 30 156 L 62 152 L 78 190 L 100 200 L 122 190 L 138 152 L 170 156 '
+		+ 'C 180 188 176 220 158 234 L 42 234 C 24 220 20 188 30 156 Z" '
+		+ 'fill="' + accent + '" stroke="' + ink + '" stroke-width="2.6" stroke-linejoin="round"/>'
+		+ '<path d="M 28 158 Q 42 148 62 152 L 68 168 Q 48 172 32 166 Z" '
+		+ 'fill="' + white + '" stroke="' + ink + '" stroke-width="2.2" stroke-linejoin="round"/>'
+		+ '<path d="M 172 158 Q 158 148 138 152 L 132 168 Q 152 172 168 166 Z" '
+		+ 'fill="' + white + '" stroke="' + ink + '" stroke-width="2.2" stroke-linejoin="round"/>'
+		+ '<path d="M 34 210 Q 100 200 166 210 L 166 220 Q 100 210 34 220 Z" '
+		+ 'fill="' + ink + '" opacity="0.72"/>'
+		+ '<path d="M 140 182 L 158 184 L 160 224 L 144 220 Z" '
+		+ 'fill="#c94f3d" stroke="' + ink + '" stroke-width="2" stroke-linejoin="round"/>';
+	var flakes = (kind === 'snow')
+		? '<g stroke="' + white + '" stroke-width="2.2" stroke-linecap="round" opacity="0.95">'
+			+ '<path d="M 22 64 L 22 82 M 14 73 L 30 73 M 16 67 L 28 79 M 28 67 L 16 79"/>'
+			+ '<path d="M 176 70 L 176 88 M 168 79 L 184 79 M 170 73 L 182 85 M 182 73 L 170 85"/>'
+			+ '<path d="M 48 104 L 48 116 M 42 110 L 54 110"/>'
+			+ '</g>'
+		: '';
+	if (kind === 'snow' || kind === 'cold') {
+		return '<g data-weather-piece="' + kind + '">' + hat + parka + flakes + '</g>';
+	}
+	if (kind === 'hot') {
+		return '<g data-weather-piece="hot">'
+			+ '<path d="M 40 70 Q 70 56 100 56 Q 130 56 160 70 Q 170 78 158 84 Q 140 74 130 72 '
+			+ 'Q 116 66 100 66 Q 84 66 70 72 Q 60 74 42 84 Q 30 78 40 70 Z" '
+			+ 'fill="#e6c46a" stroke="' + ink + '" stroke-width="2.4" stroke-linejoin="round"/>'
+			+ '<path d="M 78 66 C 78 40 86 26 100 22 C 114 26 122 40 122 66 Z" '
+			+ 'fill="#e6c46a" stroke="' + ink + '" stroke-width="2.4" stroke-linejoin="round"/>'
+			+ '<path d="M 78 58 Q 100 54 122 58 L 122 66 Q 100 62 78 66 Z" '
+			+ 'fill="' + accent + '" stroke="' + ink + '" stroke-width="1.6"/>'
+			+ '<g fill="' + ink + '" opacity="0.86">'
+			+ '<path d="M 75 99 L 95 99 L 93 110 Q 85 115 79 110 Z"/>'
+			+ '<path d="M 105 99 L 125 99 L 121 110 Q 115 115 107 110 Z"/>'
+			+ '<path d="M 95 101 L 105 101 L 105 105 L 95 105 Z"/>'
+			+ '</g>'
+			+ '<path d="M 72 100 L 68 98 M 128 100 L 132 98" stroke="' + ink + '" stroke-width="2" stroke-linecap="round"/>'
+			+ '</g>';
+	}
+	return '';
+}
+
+function thejawnWeatherPaint(svg, kind) {
+	var layer = thejawnFaceById(svg, 'thejawn-weather');
+	if (!layer) { return; }
+	if (!kind) {
+		thejawnFaceShow(layer, false);
+		if (svg.getAttribute('data-weather') !== null) { svg.removeAttribute('data-weather'); }
+		return;
+	}
+	/* The palette is fixed for the life of this SVG (a character swap brings
+	   a new one), so one build per kind is enough; the frame loop only flips
+	   the visibility. */
+	if (layer.getAttribute('data-weather') === kind && layer.getAttribute('data-weather-key')) {
+		thejawnFaceShow(layer, true);
+		thejawnFaceSet(svg, 'data-weather', kind);
+		return;
+	}
+	var accent = thejawnWeatherColor(svg, '--accent', '#2a7fa0');
+	var ink = thejawnWeatherColor(svg, '--thejawn-ink', '#141414');
+	var white = thejawnWeatherColor(svg, '--thejawn-white', '#ffffff');
+	var key = kind + '|' + accent + '|' + ink + '|' + white;
+	layer.innerHTML = thejawnWeatherMarkup(kind, accent, ink, white);
+	thejawnFaceSet(layer, 'data-weather', kind);
+	thejawnFaceSet(layer, 'data-weather-key', key);
+	thejawnFaceShow(layer, true);
+	thejawnFaceSet(svg, 'data-weather', kind);
+}
+
+function thejawnWeatherRefresh() {
+	if (typeof document === 'undefined' || !document.querySelectorAll) { return; }
+	var kind = thejawnWeatherKind();
+	var faces = document.querySelectorAll('svg.thejawn-face');
+	for (var i = 0; i < faces.length; i++) {
+		var face = faces[i];
+		thejawnWeatherPaint(face, kind);
+		var state = face.__thejawnFace;
+		if (state && typeof state.wake === 'function') { state.wake(); }
+	}
+}
+
+function thejawnWeatherLoad(force) {
+	if (typeof window === 'undefined' || typeof fetch !== 'function') { return; }
+	if (!thejawnWeatherSettingOn()) {
+		thejawnWeatherState = { enabled: 0, kind: '', at: Date.now(), loading: 0 };
+		thejawnWeatherRefresh();
+		return;
+	}
+	if (thejawnWeatherState.loading) { return; }
+	if (!force && thejawnWeatherState.enabled && Date.now() - thejawnWeatherState.at < 600000) { return; }
+	thejawnWeatherState.loading = 1;
+	fetch('/manager/weather/guide', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+		.then(function (reply) { return reply && reply.ok ? reply.json() : null; })
+		.then(function (data) {
+			thejawnWeatherState = {
+				enabled: data && data.enabled ? 1 : 0,
+				kind: (data && THEJAWN_WEATHER_KINDS[data.kind]) ? data.kind : '',
+				at: Date.now(),
+				loading: 0
+			};
+			thejawnWeatherRefresh();
+		})
+		.catch(function () { thejawnWeatherState.loading = 0; });
+}
+
 function thejawnOutfitForDay(dayIndex) {
 	var n = Number(dayIndex);
 	if (!isFinite(n)) { return 'plain'; }
@@ -808,14 +975,23 @@ function thejawnFaceApply(svg, params, opts) {
 	}
 
 	var outfit = opts.outfit || params.outfit || 'doctor';
+	var weather = thejawnWeatherKind();
+	/* An older cached face may not carry the layer; keep its own outfit rather
+	   than hiding everything behind a layer that is not there. */
+	if (!thejawnFaceById(svg, 'thejawn-weather')) { weather = ''; }
+	thejawnWeatherPaint(svg, weather);
 	thejawnFaceSet(svg, 'data-outfit', outfit);
+	/* A weather day replaces the calendar outfit in the same slot: the layer
+	   already carries the coat, so the daily panels and hat are hidden rather
+	   than layered under it. */
+	var visibleOutfit = weather ? '' : outfit;
 	var outfits = svg.querySelectorAll ? svg.querySelectorAll('g[data-outfit]') : [];
 	for (var o = 0; o < outfits.length; o++) {
-		thejawnFaceShow(outfits[o], outfits[o].getAttribute('data-outfit') === outfit);
+		thejawnFaceShow(outfits[o], outfits[o].getAttribute('data-outfit') === visibleOutfit);
 	}
 
-	var accessories = opts.accessories || params.accessories || [];
-	if (!accessories.length) {
+	var accessories = weather ? [] : (opts.accessories || params.accessories || []);
+	if (!weather && !accessories.length) {
 		accessories = thejawnFaceAccessoriesFor(svg, outfit);
 	}
 	var props = svg.querySelectorAll ? svg.querySelectorAll('[data-accessory]') : [];
@@ -1661,4 +1837,20 @@ function thejawnFaceSetMood(svg, mood) {
 	svg.setAttribute('data-mood', name);
 	thejawnFaceApply(svg, thejawnFaceState(name, 0, { reducedMotion: true }), {});
 	return name;
+}
+
+/* The weather switch is read from the manager shell's head (or set live by
+   Health's checkbox). Ask once on load, then on a ten-minute tick so a change
+   in the forecast reaches an open desktop; a still surface is painted even
+   when no animation loop is running. */
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+	if (document.readyState === 'loading') {
+		document.addEventListener('DOMContentLoaded', function () { thejawnWeatherLoad(false); });
+	}
+	else {
+		thejawnWeatherLoad(false);
+	}
+	if (typeof window.setInterval === 'function') {
+		window.setInterval(function () { thejawnWeatherLoad(false); }, 600000);
+	}
 }

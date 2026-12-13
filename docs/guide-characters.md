@@ -267,6 +267,36 @@ starts again at that day's place). With no environments file loaded, the screens
 its four older shared scenes and the stage keeps Jawn's room.
 `t/1224-character-environments.t` pins the shape: three valid places per
 character, every picture real, no two prop lists alike.
+## Weather wardrobe and the pad
+
+Two Guide switches in **Health → Guide** dress the cast beyond the calendar
+rotation. Both are house-wide, so every Health face and the desktop companion
+agree.
+
+**Dress them for the weather** replaces the day's outfit with one shared
+weather layer (`#thejawn-weather` in both rig templates, painted by
+`thejawnWeatherMarkup` in `persona_face.js`): a yellow raincoat and umbrella
+for rain, a parka, beanie and scarf for snow or cold, and a straw sun hat with
+shades for a hot day. The layer is one drawing for every character, coloured
+from its palette, so a new cast member inherits the wardrobe without a data
+file change; the daily outfit and accessory are hidden while it is on. The
+kind comes from `GET /manager/weather/guide`, which reads the house's own
+ground through `guide_weather_snapshot` and classifies it with
+`guide_weather_kind`: snow outranks rain, a wet forecast at or below freezing
+is snow, cold is a low at 4 °C or a high at 7 °C, hot is a high at 29 °C, and
+clear keeps the calendar outfit. The page checks once on load and every ten
+minutes, so a change in the forecast reaches an open desktop. The Now portrait
+and the editor preview wear the same weather layer; with the switch off they
+keep their own outfits (Now the doctor coat).
+
+**Give them a pad in their own place** draws the `pad` field on each
+character's first environment in `character_environments.js` (a chair, table
+or window). The Guide stage draws it behind the character with the place's own
+colours, sized against the drawn rig and capped at twice its width and height;
+the switch puts the stage on that first place, and **Next place** still steps
+through the other two, where no pad is drawn. The screensaver ignores the
+field.
+
 ## Transitions
 
 Changing the character never needs a reload. The Health picker already

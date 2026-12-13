@@ -1272,6 +1272,84 @@ sub weather_device_fixes($window_ms) {
 	return \@out;
 }
 
+# The Guide's weather wardrobe reads one snapshot of the house's own ground.
+# The forecast's own words are enough for the clothing rule (rain, snow, cold,
+# hot): no second provider, no coordinates on a page, and the 10-minute cache
+# weather_fetch already keeps. A house without a home plate falls back to this
+# device's fix, exactly as the spoken weather answer does.
+sub guide_weather_snapshot {
+	my $home = eval { &weather_home_place() };
+	my ($lat, $lon, $label);
+	if (ref $home eq 'HASH' && defined $home->{'lat'} && defined $home->{'lon'}) {
+		($lat, $lon, $label) = ($home->{'lat'}, $home->{'lon'}, ($home->{'name'} // 'home'));
+	}
+	else {
+		my $fix = eval { &weather_device_fix(&signatorial_designer()) };
+		if (ref $fix eq 'HASH' && defined $fix->{'lat'} && defined $fix->{'lon'}) {
+			($lat, $lon, $label) = ($fix->{'lat'}, $fix->{'lon'}, 'here');
+		}
+	}
+	return { error => 'I do not have a recent location for the weather.' }
+		unless defined $lat && defined $lon;
+	my $weather = eval { &weather_fetch($lat, $lon, {}) };
+	return { error => 'Weather is unavailable right now.' }
+		unless ref $weather eq 'HASH' && !$weather->{'error'};
+	my @daily = @{ $weather->{'daily'} || [] };
+	@daily = @daily[0 .. 2] if @daily > 3;
+	my $now = &rightNow();
+	my @hourly = grep {
+		ref $_ eq 'HASH' && defined $_->{'time'}
+			&& $_->{'time'} >= $now - 3600000 && $_->{'time'} <= $now + 18 * 3600000
+	} @{ $weather->{'hourly'} || [] };
+	return {
+		location => $label,
+		current  => $weather->{'current'} || {},
+		daily    => \@daily,
+		hourly   => \@hourly,
+	};
+}
+
+# Which weather garment a forecast asks for, or '' for the day's own outfit.
+# Snow outranks rain, and a wet forecast at or below freezing is snow even when
+# the provider's word is plain "rain". Cold is the day's low at 4 C or a high at
+# 7 C; hot is a high at 29 C. Everything else keeps the calendar wardrobe.
+sub guide_weather_kind($weather) {
+	return '' unless ref $weather eq 'HASH';
+	my $current = ref $weather->{'current'} eq 'HASH' ? $weather->{'current'} : {};
+	my $today = (ref $weather->{'daily'} eq 'ARRAY' && @{ $weather->{'daily'} })
+		? $weather->{'daily'}[0] : {};
+	$today = {} unless ref $today eq 'HASH';
+	my $text = lc(join(' ', map { defined $_ ? $_ : '' }
+		$today->{'condition'}, $today->{'glyph'},
+		$current->{'condition'}, $current->{'glyph'}));
+	my $snow = $text =~ /snow|flurr|sleet|ice|freez/ ? 1 : 0;
+	my $rain = $text =~ /rain|driz|shower|thunder|storm/ ? 1 : 0;
+	my $precip = (defined $today->{'precip_prob'} && $today->{'precip_prob'} =~ /^-?\d+(?:\.\d+)?$/)
+		? 0 + $today->{'precip_prob'} : 0;
+	my $now = &rightNow();
+	for my $hour ( @{ $weather->{'hourly'} || [] } ) {
+		next unless ref $hour eq 'HASH';
+		my $at = $hour->{'time'};
+		next unless defined $at && $at =~ /^\d+$/ && $at >= $now - 3600000 && $at <= $now + 12 * 3600000;
+		my $hour_text = lc(join(' ', $hour->{'condition'} // '', $hour->{'glyph'} // ''));
+		$snow = 1 if $hour_text =~ /snow|flurr|sleet|ice|freez/;
+		$rain = 1 if $hour_text =~ /rain|driz|shower|thunder|storm/;
+		my $p = $hour->{'precip_prob'};
+		$precip = 0 + $p if defined $p && $p =~ /^-?\d+(?:\.\d+)?$/ && $p > $precip;
+	}
+	return 'snow' if $snow;
+	return 'rain' if $rain;
+	my $low = (defined $today->{'low'} && $today->{'low'} =~ /^-?\d+(?:\.\d+)?$/) ? 0 + $today->{'low'} : undef;
+	my $high = (defined $today->{'high'} && $today->{'high'} =~ /^-?\d+(?:\.\d+)?$/) ? 0 + $today->{'high'} : undef;
+	if ($precip >= 50) {
+		return (defined $low && $low <= 1) ? 'snow' : 'rain';
+	}
+	return 'cold' if defined $low && $low <= 4;
+	return 'cold' if defined $high && $high <= 7;
+	return 'hot' if defined $high && $high >= 29;
+	return 'clear';
+}
+
 sub weather_device_fix($signatorial) {
 	$signatorial = &signatorial_designer() if !defined $signatorial || !length $signatorial || $signatorial eq 'me';
 	my $row = eval {

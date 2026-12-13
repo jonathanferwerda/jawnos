@@ -177,6 +177,26 @@ sub _health_guide_character {
 	return &subs::guide_character_normalize($value);
 }
 
+# The Guide's weather wardrobe is house-wide: every face and the desktop
+# companion wear the same raincoat, parka or sun hat. The fallback row keeps a
+# machine that wrote a local copy before the switch became house data.
+sub _health_guide_weather_clothes_on {
+	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_weather_clothes', device => 'all' }) };
+	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_weather_clothes' }) }
+		unless defined $value && !ref $value && length $value;
+	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
+}
+
+# A pad - a chair, a table or a window - in each character's first place. The
+# switch is house-wide like the weather one, so the stage says the same thing
+# everywhere.
+sub _health_guide_env_pad_on {
+	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_env_pad', device => 'all' }) };
+	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_env_pad' }) }
+		unless defined $value && !ref $value && length $value;
+	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
+}
+
 # The once-a-day hint's machine choice per person: a house-wide JSON map of
 # person app -> machine name. Absent, or an empty entry, means any speaker
 # machine. The save is house data, so read that row first and fall back to a
@@ -563,6 +583,8 @@ sub action_92311 {
 		thejawn_companion => ($permissive ? _health_thejawn_companion_on() : 0),
 		thejawn_companion_size => ($permissive ? _health_thejawn_companion_size() : 'medium'),
 		guide_character => $guide_character,
+		guide_weather_clothes => ($permissive ? _health_guide_weather_clothes_on() : 0),
+		guide_env_pad => ($permissive ? _health_guide_env_pad_on() : 0),
 		guide_characters => &subs::guide_characters_list(),
 		guide_shuffle_minutes => &subs::guide_character_shuffle_minutes_list(),
 		guide_shuffle_minutes_value => &subs::guide_character_shuffle_minutes(),
@@ -1214,6 +1236,23 @@ sub action_92331 {
 		$value = 'medium' unless $value eq 'small' || $value eq 'medium' || $value eq 'large' || $value eq 'xl'
 			|| $value eq 'gigantic' || $value eq 'humungous';
 		&subs::setting_setter({ app => 'health', setting => 'thejawn_companion_size', value => $value });
+		$c->render(json => { ok => 1, value => $value });
+		return;
+	}
+	# The Guide's clothes can follow the house's weather. House-wide, so the
+	# companion and every Health face wear the same garment; persona_face.js
+	# asks /manager/weather/guide for it once the switch is on.
+	if ($op eq 'guide_weather_clothes') {
+		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
+		&subs::setting_setter({ app => 'health', setting => 'guide_weather_clothes', value => $value, device => 'all' });
+		$c->render(json => { ok => 1, value => $value });
+		return;
+	}
+	# A pad in each character's first place. House-wide; the stage draws it for
+	# the first environment only, so it stays that character's own spot.
+	if ($op eq 'guide_env_pad') {
+		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
+		&subs::setting_setter({ app => 'health', setting => 'guide_env_pad', value => $value, device => 'all' });
 		$c->render(json => { ok => 1, value => $value });
 		return;
 	}

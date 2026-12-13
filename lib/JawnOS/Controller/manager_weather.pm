@@ -436,6 +436,44 @@ sub action_52334 {
 	});
 }
 
+# GET /manager/weather/guide
+# The Guide's weather wardrobe. The setting is house-wide, so every surface
+# agrees; the snapshot is the house's own ground, never a page's coordinates.
+# The page asks only when the switch is on, and the 10-minute forecast cache
+# keeps a cold page from paying for a fresh call on every mount.
+sub action_52335 {
+	my $c = shift;
+	my $on = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_weather_clothes', device => 'all' }) };
+	$on = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_weather_clothes' }) }
+		unless defined $on && !ref $on && length $on;
+	unless (defined $on && !ref $on && $on eq 'on') {
+		$c->render(json => { enabled => 0, kind => '' });
+		return;
+	}
+	my $snapshot = eval { &subs::guide_weather_snapshot() };
+	unless (ref $snapshot eq 'HASH' && !$snapshot->{'error'}) {
+		$c->render(json => {
+			enabled => 1,
+			kind => '',
+			error => (ref $snapshot eq 'HASH' && $snapshot->{'error'})
+				|| &subs::ui('Weather is unavailable right now.'),
+		});
+		return;
+	}
+	my $kind = eval { &subs::guide_weather_kind($snapshot) } || '';
+	my $today = (ref $snapshot->{'daily'} eq 'ARRAY' && @{ $snapshot->{'daily'} })
+		? $snapshot->{'daily'}[0] : {};
+	$c->render(json => {
+		enabled => 1,
+		kind => $kind,
+		location => $snapshot->{'location'},
+		condition => $today->{'condition'},
+		high => $today->{'high'},
+		low => $today->{'low'},
+		precip_prob => $today->{'precip_prob'},
+	});
+}
+
 # POST /manager/weather/sources
 sub action_52023 {
 	my $c = shift;

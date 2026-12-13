@@ -2801,4 +2801,40 @@ like($loader, qr/weather_pws_pick/, 'the domain loader maps the station picker')
 like($loader, qr/weather_alert_report_parse/, 'and the alert report parser');
 like($loader_auto, qr/weather_sources_save/, 'and the source writer');
 
+# --- the Guide's weather wardrobe reads the same forecast --------------------
+{
+	local *subs::rightNow = sub { return 1_800_000_000_000 };
+	my $base = {
+		current => { condition => 'Clear' },
+		daily => [ { condition => 'Clear', high => 20, low => 10, precip_prob => 0 } ],
+		hourly => [],
+	};
+	is(subs::guide_weather_kind($base), 'clear', 'a mild clear day keeps the calendar outfit');
+	my $rain = { %{$base}, daily => [ { condition => 'Light rain', high => 14, low => 8, precip_prob => 80 } ] };
+	is(subs::guide_weather_kind($rain), 'rain', 'rain asks for the raincoat and umbrella');
+	my $snow = { %{$base}, daily => [ { condition => 'Light snow', high => 2, low => -4, precip_prob => 80 } ] };
+	is(subs::guide_weather_kind($snow), 'snow', 'snow asks for the parka');
+	my $cold = { %{$base}, daily => [ { condition => 'Clear', high => 9, low => 2, precip_prob => 0 } ] };
+	is(subs::guide_weather_kind($cold), 'cold', 'a low at 4 C or below is a parka day');
+	my $cold_high = { %{$base}, daily => [ { condition => 'Clear', high => 7, low => 8, precip_prob => 0 } ] };
+	is(subs::guide_weather_kind($cold_high), 'cold', 'a high at 7 C is cold even when the night is mild');
+	my $hot = { %{$base}, daily => [ { condition => 'Sunny', high => 30, low => 18, precip_prob => 0 } ] };
+	is(subs::guide_weather_kind($hot), 'hot', 'a hot day asks for the sun hat');
+	my $wet = { %{$base}, daily => [ { condition => 'Overcast', high => 4, low => 0, precip_prob => 60 } ] };
+	is(subs::guide_weather_kind($wet), 'snow', 'a wet forecast at freezing is snow');
+	my $wet_mild = { %{$base}, daily => [ { condition => 'Overcast', high => 12, low => 5, precip_prob => 60 } ] };
+	is(subs::guide_weather_kind($wet_mild), 'rain', 'a wet forecast above freezing is rain');
+	my $hourly_rain = { %{$base}, hourly => [ { time => 1_800_000_000_000 + 3600000, condition => 'Drizzle', precip_prob => 20 } ] };
+	is(subs::guide_weather_kind($hourly_rain), 'rain', 'an hourly drizzle inside twelve hours is rain');
+	my $hourly_snow = { %{$base}, hourly => [ { time => 1_800_000_000_000 + 3600000, condition => 'Snow', precip_prob => 10 } ] };
+	is(subs::guide_weather_kind($hourly_snow), 'snow', 'an hourly snow word wins over a clear daily line');
+	my $late = { %{$base}, hourly => [ { time => 1_800_000_000_000 + 20 * 3600000, condition => 'Rain', precip_prob => 90 } ] };
+	is(subs::guide_weather_kind($late), 'clear', 'rain twenty hours away is not today\'s coat');
+}
+like($routes_auto, qr{/manager/weather/guide\b}, 'the Guide weather route exists');
+like($controller_auto, qr/sub action_52335\b/, 'and its GET action');
+like($controller_auto, qr/guide_weather_snapshot/, 'the action reads the house snapshot');
+like($controller_auto, qr/guide_weather_kind/, 'and classifies it for the wardrobe');
+like($controller_auto, qr/setting => 'guide_weather_clothes'[^\n]*device => 'all'/, 'the weather switch is house-wide');
+
 done_testing();

@@ -2636,6 +2636,91 @@ function healthZoomUp(win) {
 	healthZoomTo(r && r.parent ? r.parent : '', w);
 }
 
+// The pad that belongs in a character's first place. It is drawn here rather
+// than shipped as a picture so it can take the place's own palette, and it is
+// sized against the drawn character: the stage sets a hard ceiling of twice
+// his width and height, and each kind stays comfortably inside it.
+function healthGuidePadColor(env, key, fallback) {
+	var value = env && env[key];
+	return (typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)) ? value : fallback;
+}
+
+function healthGuidePadSvg(kind, env) {
+	var accent = healthGuidePadColor(env, 'accent', '#ffe9a6');
+	var wood = healthGuidePadColor(env, 'ground2', '#6d4728');
+	var light = healthGuidePadColor(env, 'ground', '#9c6d3f');
+	var sky = healthGuidePadColor(env, 'sky', '#35558a');
+	var sky2 = healthGuidePadColor(env, 'sky2', '#122245');
+	var ink = '#2a2118';
+	if (kind === 'chair') {
+		return '<svg viewBox="0 0 200 180" role="presentation" xmlns="http://www.w3.org/2000/svg">'
+			+ '<rect x="42" y="24" width="116" height="78" rx="12" fill="' + wood + '" stroke="' + ink + '" stroke-width="3"/>'
+			+ '<rect x="48" y="34" width="104" height="52" rx="8" fill="' + light + '" opacity="0.55"/>'
+			+ '<rect x="46" y="86" width="108" height="26" rx="9" fill="' + accent + '" stroke="' + ink + '" stroke-width="3"/>'
+			+ '<rect x="34" y="108" width="132" height="18" rx="7" fill="' + light + '" stroke="' + ink + '" stroke-width="3"/>'
+			+ '<rect x="44" y="124" width="12" height="44" rx="4" fill="' + wood + '" stroke="' + ink + '" stroke-width="2.4"/>'
+			+ '<rect x="144" y="124" width="12" height="44" rx="4" fill="' + wood + '" stroke="' + ink + '" stroke-width="2.4"/>'
+			+ '<path d="M 34 110 Q 26 118 32 128 L 44 126" fill="' + wood + '" stroke="' + ink + '" stroke-width="2.4"/>'
+			+ '<path d="M 166 110 Q 174 118 168 128 L 156 126" fill="' + wood + '" stroke="' + ink + '" stroke-width="2.4"/>'
+			+ '</svg>';
+	}
+	if (kind === 'table') {
+		return '<svg viewBox="0 0 220 150" role="presentation" xmlns="http://www.w3.org/2000/svg">'
+			+ '<rect x="18" y="48" width="184" height="18" rx="8" fill="' + light + '" stroke="' + ink + '" stroke-width="3"/>'
+			+ '<rect x="18" y="64" width="184" height="9" fill="' + wood + '" stroke="' + ink + '" stroke-width="2.4"/>'
+			+ '<rect x="34" y="72" width="12" height="64" rx="4" fill="' + wood + '" stroke="' + ink + '" stroke-width="2.4"/>'
+			+ '<rect x="174" y="72" width="12" height="64" rx="4" fill="' + wood + '" stroke="' + ink + '" stroke-width="2.4"/>'
+			+ '<rect x="46" y="86" width="128" height="8" rx="3" fill="' + wood + '" opacity="0.7"/>'
+			+ '<rect x="132" y="26" width="28" height="22" rx="4" fill="' + accent + '" stroke="' + ink + '" stroke-width="2.4"/>'
+			+ '<path d="M 160 32 Q 172 34 168 44 Q 164 50 158 46" fill="none" stroke="' + ink + '" stroke-width="2.4"/>'
+			+ '<path d="M 56 42 Q 62 24 72 42 M 68 42 Q 74 28 82 42" fill="none" stroke="#5aa832" stroke-width="2.4" stroke-linecap="round"/>'
+			+ '<rect x="52" y="40" width="36" height="10" rx="3" fill="' + wood + '" stroke="' + ink + '" stroke-width="2"/>'
+			+ '</svg>';
+	}
+	if (kind === 'window') {
+		return '<svg viewBox="0 0 180 200" role="presentation" xmlns="http://www.w3.org/2000/svg">'
+			+ '<rect x="26" y="16" width="128" height="148" rx="9" fill="' + wood + '" stroke="' + ink + '" stroke-width="3"/>'
+			+ '<rect x="38" y="28" width="104" height="124" fill="' + sky2 + '"/>'
+			+ '<rect x="38" y="28" width="104" height="124" fill="url(#health_pad_sky)"/>'
+			+ '<defs><linearGradient id="health_pad_sky" x1="0" y1="0" x2="0" y2="1">'
+			+ '<stop offset="0" stop-color="' + sky2 + '"/><stop offset="1" stop-color="' + sky + '"/>'
+			+ '</linearGradient></defs>'
+			+ '<circle cx="120" cy="54" r="12" fill="' + accent + '"/>'
+			+ '<path d="M 38 130 Q 66 112 90 128 Q 114 142 142 122 L 142 152 L 38 152 Z" fill="' + light + '" opacity="0.55"/>'
+			+ '<rect x="87" y="28" width="6" height="124" fill="' + wood + '" stroke="' + ink + '" stroke-width="1.6"/>'
+			+ '<rect x="38" y="86" width="104" height="6" fill="' + wood + '" stroke="' + ink + '" stroke-width="1.6"/>'
+			+ '<rect x="16" y="158" width="148" height="12" rx="5" fill="' + light + '" stroke="' + ink + '" stroke-width="2.4"/>'
+			+ '</svg>';
+	}
+	return '';
+}
+
+function healthGuidePadApply(w, env, index) {
+	var room = healthSelect(w, '#health_guide_room');
+	var pad = healthSelect(w, '#health_guide_pad');
+	if (!room.length || !room[0] || !pad.length) { return; }
+	var on = room.attr('data-guide-pad') === '1';
+	var roomHeight = room.height() || 0;
+	var charH = roomHeight * 0.88;
+	var charW = charH * (200 / 240);
+	/* The ceiling is the character's own box, doubled. The stage keeps it as
+	   CSS variables so the rule is visible in the stylesheet too. */
+	room[0].style.setProperty('--guide-pad-max-w', Math.round(charW * 2) + 'px');
+	room[0].style.setProperty('--guide-pad-max-h', Math.round(charH * 2) + 'px');
+	if (!on || index !== 0 || !env || !env.pad || charH < 24) {
+		pad.attr('hidden', 'hidden').empty();
+		return;
+	}
+	var dims = { chair: [0.86, 0.92], table: [1.35, 0.62], window: [1.12, 1.0] }[env.pad];
+	if (!dims) { pad.attr('hidden', 'hidden').empty(); return; }
+	var width = Math.min(charW * dims[0], charW * 2);
+	var height = Math.min(charH * dims[1], charH * 2);
+	pad.removeAttr('hidden');
+	pad.toggleClass('is_window', env.pad === 'window');
+	pad.css({ width: Math.round(width) + 'px', height: Math.round(height) + 'px' });
+	pad.html(healthGuidePadSvg(env.pad, env));
+}
+
 // Dress the Guide pill's stage as the drawn character's place: one of its
 // three environments (public/js/character_environments.js, the same data
 // the cartoon screensaver walks through), picked by calendar day like the
@@ -2663,9 +2748,13 @@ function healthGuideStageEnvironment(win, advance) {
 		? (window.JawnCharacterEnvironments[id] || window.JawnCharacterEnvironments.jawn) : null;
 	var count = (cast && cast.environments && cast.environments.length) ? cast.environments.length : 3;
 	var st = healthState(w) || healthScratchState();
+	var padOn = room.attr('data-guide-pad') === '1';
 	var index = (st.healthGuidePlaceId === id && st.healthGuidePlaceIndex >= 0)
 		? st.healthGuidePlaceIndex % count
 		: Math.abs(Math.floor(day)) % count;
+	/* The pad belongs to the first place, so switching it on puts the stage
+	   there unless the person is stepping with Next place. */
+	if (padOn && !advance) { index = 0; }
 	if (advance) { index = (index + 1) % count; }
 	var env = envFor(id, index);
 	if (!env) { return; }
@@ -2694,6 +2783,7 @@ function healthGuideStageEnvironment(win, advance) {
 		var right = JawnCharacterEnvironmentPropUrl(rightProp);
 		if (right) { healthSelect(w, '#health_guide_room .health_guide_prop_right').attr('src', right); }
 	}
+	healthGuidePadApply(w, env, index);
 }
 
 // Next place on the stage: step the drawn character through its other
@@ -2845,6 +2935,32 @@ $(document).on('change', '#health_thejawn_size', function() {
 	healthWellnessPost({ op: 'thejawn_companion_size', value: size }, function(r) {
 		if (r && r.ok && typeof thejawnCompanionSize === 'function') { thejawnCompanionSize(r.value || size); }
 	}, healthWindowFor(this));
+});
+
+// The Guide's clothes can follow the weather. House-wide; this tab updates
+// the shell's switch and asks persona_face.js for the new garment at once.
+$(document).on('change', '#health_guide_weather_clothes', function() {
+	var on = $(this).is(':checked');
+	healthWellnessPost({ op: 'guide_weather_clothes', value: on ? 'on' : 'off' }, function(r) {
+		var value = (r && r.value === 'on') || (on && (!r || r.ok));
+		window.jawnos_guide_weather = value ? 1 : 0;
+		if (typeof thejawnWeatherLoad === 'function') { thejawnWeatherLoad(true); }
+	}, healthWindowFor(this));
+});
+
+// A pad in each character's first place. House-wide; this tab resets the
+// stage to that place so the pad is visible as soon as the switch is on.
+$(document).on('change', '#health_guide_env_pad', function() {
+	var on = $(this).is(':checked');
+	var win = healthWindowFor(this);
+	healthWellnessPost({ op: 'guide_env_pad', value: on ? 'on' : 'off' }, function(r) {
+		var value = (r && r.value === 'on') || (on && (!r || r.ok));
+		var w = healthWind(win);
+		healthSelect(w, '#health_guide_room').attr('data-guide-pad', value ? '1' : '0');
+		var st = healthState(w);
+		if (st) { st.healthGuidePlaceId = ''; st.healthGuidePlaceIndex = -1; }
+		healthGuideStageEnvironment(win);
+	}, win);
 });
 
 // The Guide's avatar. The choice is house-wide, so this tab swaps the two

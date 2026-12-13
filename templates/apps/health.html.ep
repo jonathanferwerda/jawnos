@@ -141,6 +141,20 @@
 #health .health_guide_prop { position: absolute; width: 44px; height: 44px; object-fit: contain; opacity: 0.92; }
 #health .health_guide_prop_left { left: 5%; bottom: 9%; }
 #health .health_guide_prop_right { right: 5%; bottom: 9%; }
+/* The pad: the piece of furniture that belongs in a character's first place.
+   health.js sizes it against the drawn character (no more than twice his
+   width or height) and fills it with the place's own colours. A window hangs
+   in the background on the far side; a chair or table stands at the right. */
+#health .health_guide_pad {
+	position: absolute;
+	right: 7%; bottom: 6%;
+	pointer-events: none;
+	max-width: var(--guide-pad-max-w, 280px);
+	max-height: var(--guide-pad-max-h, 420px);
+}
+#health .health_guide_pad.is_window { right: 6%; top: 20%; bottom: auto; }
+#health .health_guide_pad[hidden] { display: none; }
+#health .health_guide_pad svg { display: block; width: 100%; height: 100%; }
 #health .health_guide_rug {
 	position: absolute;
 	left: 50%; bottom: 3%;
@@ -497,12 +511,13 @@
 		</div>
 		<svg id="health_body" viewBox="0 0 220 460" preserveAspectRatio="xMidYMid meet" aria-label="<%= &subs::ui('Body') %>"></svg>
 		<button type="button" id="health_zoom_back" class="health_chip health_zoom_back" hidden><%= &subs::ui('Zoom out') %></button>
-		<div id="health_guide_room" class="health_guide_room" data-kind="house" hidden>
+		<div id="health_guide_room" class="health_guide_room" data-kind="house" data-guide-pad="<%= $guide_env_pad ? 1 : 0 %>" hidden>
 			<div class="health_guide_window"></div>
 			<div class="health_guide_lamp"></div>
 			<img class="health_guide_prop health_guide_prop_left" src="<%= &subs::icon_for('/images/decipherable/clothesline.png') %>" alt="">
 			<img class="health_guide_prop health_guide_prop_right" src="<%= &subs::icon_for('/images/decipherable/watch.png') %>" alt="">
 			<div class="health_guide_rug"></div>
+			<div id="health_guide_pad" class="health_guide_pad" aria-hidden="true" hidden></div>
 			<div id="health_guide_room_face" class="health_guide_room_face" data-mood="calm" data-character-choice="<%= (defined $guide_character && !ref $guide_character && length $guide_character) ? $guide_character : 'jawn' %>" data-shuffle-minutes="<%= $guide_shuffle_minutes_value || 720 %>">
 <% if (defined $guide_face_html && length $guide_face_html) { %><%== $guide_face_html %><% } else { %><%= include 'persona/face' %><% } %>
 			</div>
@@ -752,6 +767,16 @@
 				<option value="humungous"<% if (($thejawn_companion_size || 'medium') eq 'humungous') { %> selected<% } %>><%= &subs::ui('Humungous') %></option>
 			</select>
 		</label>
+		<label class="health_source_toggle" for="health_guide_weather_clothes">
+			<input type="checkbox" id="health_guide_weather_clothes"<% if ($guide_weather_clothes) { %> checked<% } %>>
+			<%= &subs::ui('Dress them for the weather') %>
+		</label>
+		<div class="health_note"><%= &subs::ui('Rain brings an umbrella, snow or cold a parka, and a hot day a sun hat. The whole cast changes together.') %></div>
+		<label class="health_source_toggle" for="health_guide_env_pad">
+			<input type="checkbox" id="health_guide_env_pad"<% if ($guide_env_pad) { %> checked<% } %>>
+			<%= &subs::ui('Give them a pad in their own place') %>
+		</label>
+		<div class="health_note"><%= &subs::ui('A chair, a table or a window in each character\'s first place.') %></div>
 		<div class="health_note"><%= &subs::ui('Recognise your voice') %></div>
 		<div class="health_note"><%= &subs::ui('A voice profile is a measurement of your voice, not a password: it never unlocks anything and never answers for you. The Guide uses it only to guess who is speaking, and you can forget it here at any time. The recording is measured and dropped.') %></div>
 <% if (!$voice_ready) { %>

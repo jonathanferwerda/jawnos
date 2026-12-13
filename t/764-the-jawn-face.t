@@ -106,6 +106,15 @@ ok($at{'body'} < $at{'mouth rim'}, 'the body paints before its mouth rim');
 ok($at{'mouth rim'} < $at{'eyes'}, 'the mouth paints before the eyes');
 ok($at{'eyes'} < $at{'outfit'}, 'the eyes paint before the outfit');
 ok($at{'outfit'} < $at{'accessories'}, 'the outfit paints before accessories');
+like($rendered, qr/id="thejawn-weather"/, 'the rig carries the weather wardrobe layer');
+like($rendered, qr/id="thejawn-weather"[^>]*style="display:none"/, 'and it starts hidden');
+
+# The cap brim stays inside the 200-wide canvas; the old ellipse ran to
+# x 202.8 and was cut flat by the SVG box on the right.
+like($rendered, qr/<ellipse cx="168" cy="52" rx="28" ry="9"/, 'the cap brim is drawn inside the canvas');
+my ($cap_cx, $cap_rx) = $rendered =~ /<ellipse cx="([0-9.]+)" cy="52" rx="([0-9.]+)" ry="9"/;
+ok(defined $cap_cx && defined $cap_rx && $cap_cx + $cap_rx + 1.25 <= 200,
+	'the cap brim and its stroke stay within x 200');
 
 # --- depth and the attentive pose -------------------------------------------
 like($rendered, qr/id="thejawn-shade"/, 'the body carries a depth shade');

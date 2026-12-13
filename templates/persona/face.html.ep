@@ -209,7 +209,9 @@
 			<g data-outfit="cap" data-motion="hat" data-pivot="112 58" data-swing="5" data-speed="0.65" style="display:none">
 				<path d="M 60 54 C 82 24 130 20 162 42 L 158 54 C 128 36 92 38 64 62 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<ellipse cx="172" cy="52" rx="30" ry="9" transform="rotate(-10 172 52)"
+				<%# The brim stops inside the 200-wide canvas: the old ellipse ran to
+				    x 202.8 and was cut flat by the SVG box on the right. %>
+				<ellipse cx="168" cy="52" rx="28" ry="9" transform="rotate(-10 168 52)"
 				         fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5"/>
 				<circle cx="112" cy="30" r="6" fill="var(--thejawn-yellow, #fbea00)"
 				        stroke="var(--thejawn-ink)" stroke-width="2"/>
@@ -335,6 +337,12 @@
 				      fill="#493a99" stroke="var(--thejawn-ink)" stroke-width="1.8" stroke-linejoin="round"/>
 			</g>
 		</g>
+
+		<%# 4b. The weather wardrobe. persona_face.js fills this group with the
+		    raincoat and umbrella, the parka, or the sun hat the house's weather
+		    asks for when Health's Guide pill has the weather switch on. It is
+		    one layer for every character, so a new cast member inherits it. %>
+		<g id="thejawn-weather" style="display:none" aria-hidden="true"></g>
 
 		<%# 5. Optional accessories. persona_face.js shows a group when its name
 		    is in the accessory list; a new prop is another group here. %>

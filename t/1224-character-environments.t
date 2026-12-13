@@ -136,6 +136,19 @@ if (ref $data eq 'HASH') {
 	is($data->{day}{froggoli3}, $froggoli->[0], 'the rotation wraps after the third day');
 	is($data->{day}{unknown}, 'his-room', 'an unknown character falls back to Jawn places');
 	is($data->{day}{jawn2}, 'the-outdoors', "Jawn's third day is his outdoors");
+
+	# --- the pad in each character's first place -----------------------------
+	my %first_seen;
+	my @pad_kinds;
+	for my $scene (@{$scenes}) {
+		next if $first_seen{ $scene->{character} }++;
+		my $pad = $scene->{pad} || '';
+		ok($pad =~ /\A(?:chair|table|window)\z/, "$scene->{character} first place has a chair, table or window");
+		push @pad_kinds, $pad;
+	}
+	is(scalar keys %first_seen, 17, 'every character has a first-place pad');
+	ok((grep { $_ eq 'chair' } @pad_kinds) && (grep { $_ eq 'table' } @pad_kinds)
+		&& (grep { $_ eq 'window' } @pad_kinds), 'the cast uses all three pad kinds');
 }
 
 # --- the screensaver runs both views from the data ---------------------------
@@ -237,6 +250,18 @@ like($healthjs, qr/\$\(document\)\.on\('click', '#health_guide_place_next'/, 'th
 like($healthjs, qr/healthGuideStageEnvironment\(healthWindowFor\(this\), true\)/, '... stepping the stage by hand');
 like($healthjs, qr/healthGuidePlaceIndex/, 'the stepped place is remembered per window and character');
 like($healthjs, qr/\(index \+ 1\) % count/, '... and wraps through the character\'s places');
+like($healthep, qr/id="health_guide_pad"/, 'the stage carries a pad element');
+like($healthep, qr/data-guide-pad/, 'and the pad switch reaches the room');
+like($healthep, qr/--guide-pad-max-w/, 'the pad has a width ceiling in CSS');
+like($healthep, qr/--guide-pad-max-h/, 'and a height ceiling in CSS');
+like($healthjs, qr/function healthGuidePadApply/, 'health.js draws the pad');
+like($healthjs, qr/charW \* 2/, 'the width ceiling is twice the drawn character');
+like($healthjs, qr/charH \* 2/, 'and the height ceiling too');
+like($healthjs, qr/chair: \[0\.86, 0\.92\]/, 'a chair stays well inside the ceiling');
+like($healthjs, qr/table: \[1\.35, 0\.62\]/, 'a table stays well inside the ceiling');
+like($healthjs, qr/window: \[1\.12, 1\.0\]/, 'and a window does too');
+like($healthjs, qr/padOn && !advance/, 'the pad puts the stage on the first place');
+like($healthjs, qr/healthGuidePadApply\(w, env, index\)/, 'the stage applies the pad after the environment palette');
 
 # --- the data rides with the screensaver, gate and all -----------------------
 for my $layout (qw(templates/layouts/manager.html.ep templates/layouts/locked.html.ep)) {
