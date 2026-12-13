@@ -65,7 +65,9 @@ function displayZoomInit(win) {
 			jawnosZoomApply(value);
 			// the window fit measures the desk it is drawn on, so it re-reads
 			// the new scale instead of the one the page loaded with
-			if (typeof windowFitAllSoon === 'function') { windowFitAllSoon(); }
+			// forced: a page zoom moves no viewport pixel, so the "unchanged
+			// viewport" short-circuit would otherwise skip every window
+			if (typeof windowFitAllSoon === 'function') { windowFitAllSoon(1); }
 		});
 	});
 	// Opening Accessibility shows the scale in force, not a stale saved row.

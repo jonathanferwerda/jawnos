@@ -961,14 +961,19 @@ function windowFit(win) {
 
 var windowFitTimer;
 var windowFitLast = { width: 0, height: 0 };
-function windowFitAllSoon() {
+function windowFitAllSoon(force) {
 	clearTimeout(windowFitTimer);
 	windowFitTimer = setTimeout(function () {
 		var view = windowViewport();
 		// ignore a viewport that moved but did not really change (the browser's
-		// collapsing bar nudges it on every scroll)
-		if (Math.abs(view.width - windowFitLast.width) < 2 && Math.abs(view.height - windowFitLast.height) < 2) { return; }
-		var keyboard = windowPhoneChecker() && view.width === windowFitLast.width && view.height < windowFitLast.height;
+		// collapsing bar nudges it on every scroll). A page zoom moves no viewport
+		// pixel at all - the viewport counts screen pixels - so the zoom change
+		// that asks for this fit forces it through; otherwise no window would be
+		// re-fitted to the new desk and each would keep its pixel height and lose
+		// its foot.
+		var same = Math.abs(view.width - windowFitLast.width) < 2 && Math.abs(view.height - windowFitLast.height) < 2;
+		if (same && !force) { return; }
+		var keyboard = !force && windowPhoneChecker() && view.width === windowFitLast.width && view.height < windowFitLast.height;
 		windowFitLast = view;
 		// A height-only shrink is the on-screen keyboard. Only the window being
 		// typed in needs the room; fitting every window made the whole page

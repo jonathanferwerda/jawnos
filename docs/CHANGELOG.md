@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5680 - zoom: re-fit windows past the unchanged-viewport short-circuit and hold the applied scale to the slider top
+- v0.1.5670 - zoom: apply on release, show the live scale on open, and fit windows, the half snap and the backdrop to the page zoom
+- v0.1.5666 - fit windows, the half snap and the backdrop to the page zoom; apply the zoom on release
 - v0.1.5679 - mailbox/office: name the email account in History; let the Writer discard a kept draft
 - v0.1.5678 - Guide: budget answers and their fast path
 - v0.1.5677 - pen: field route empties a non-hash payload instead of 500ing

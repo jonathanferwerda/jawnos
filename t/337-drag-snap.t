@@ -581,6 +581,14 @@ like($fit, qr/var viewW = view\.width \/ zoom;/, 'the window fit does too');
 like($stack, qr/var half_share = Math\.round\(5000 \/ zoom\) \/ 100;/, 'the backdrop half is a zoom-correct share');
 unlike($stack, qr/\$\(window\)\.width\(\) \/ 2/, 'not a pixel half of the viewport');
 
+# A page zoom moves no viewport pixel, so the fit it asks for is forced past the
+# "viewport did not really change" short-circuit; without that, every window
+# would keep its pixel height and lose its foot at a scale above 100%.
+like($fit, qr/function windowFitAllSoon\(force\)/, 'the re-fit takes a force flag');
+like($fit, qr/if \(same && !force\) \{ return; \}/, 'a forced fit skips the unchanged-viewport return');
+like($fit, qr/var keyboard = !force && windowPhoneChecker\(\)/, 'and a forced fit is not read as the on-screen keyboard');
+like($layout, qr/if \(pct > 200\) \{ pct = 200; \}/, 'the applied scale is held to the slider top');
+
 SKIP: {
 	skip 'node is needed to play a zoomed half', 1 unless $node && -x $node;
 

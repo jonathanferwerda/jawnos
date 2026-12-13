@@ -445,7 +445,7 @@ like($zoom_card_js, qr/value < 20 \|\| value > 200/,
 like($zoom_card_js, qr/displaySave\(self, s\.device, \{ ui_zoom: value \}, function\(response\)/,
 	'the release saves the chosen scale for the device');
 like($zoom_card_js, qr/jawnosZoomApply\(value\);/, 'and this machine wears it at once');
-like($zoom_card_js, qr/windowFitAllSoon\(\);/, 'the windows are re-fitted to the new desk');
+like($zoom_card_js, qr/windowFitAllSoon\(1\);/, 'the windows are re-fitted to the new desk, past the unchanged-viewport short-circuit');
 like($zoom_card_js, qr/if \(local\) \{ displayDeviceApply\(self, s\.device\); \}/,
 	'a refused save puts the reading back on the saved value');
 my $display_topics = read_file("$repo/perl/help/topics_apps.pl");

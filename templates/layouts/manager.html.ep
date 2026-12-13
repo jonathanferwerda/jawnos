@@ -43,7 +43,28 @@
 			function jawnosZoomApply(pct) {
 				pct = parseInt(pct, 10);
 				if (isNaN(pct) || pct < 1) { pct = 100; }
+				// the slider runs 20% to 200% and the server clamps a save to it, so
+				// a stored scale from elsewhere is drawn at the same edge
+				if (pct > 200) { pct = 200; }
 				document.documentElement.style.zoom = pct + '%';
+			}
+			// The factor every measurement of the desk divides by. `zoom` scales
+			// each pixel length painted inside the page but leaves the viewport
+			// (window.innerWidth, $(window).width()) in real screen pixels, so a
+			// fit or a half computed from the viewport is too wide when zoomed:
+			// a window keeps its pixel size and runs off the bottom, and the
+			// left/right split lands past the visual middle. Read once, cached by
+			// the setting string, so a drag does not parse a style per frame.
+			var jawnos_zoom_factor_memo = null;
+			var jawnos_zoom_factor_raw = null;
+			function jawnosZoomFactor() {
+				var raw = (document.documentElement.style.zoom || '') + '';
+				if (raw === jawnos_zoom_factor_raw && jawnos_zoom_factor_memo !== null) { return jawnos_zoom_factor_memo; }
+				var pct = parseFloat(raw);
+				if (!isFinite(pct) || pct <= 0) { pct = 100; }
+				jawnos_zoom_factor_memo = pct / 100;
+				jawnos_zoom_factor_raw = raw;
+				return jawnos_zoom_factor_memo;
 			}
 			var paperboy_url = '<%= $paperboy_url %>';
 			var ws_url = '<%= $ws_url %>';
