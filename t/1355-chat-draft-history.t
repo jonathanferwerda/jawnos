@@ -28,10 +28,14 @@ like($tpl, qr/&subs::ui\('History'\)/, 'and its accessible label is translatable
 
 # --- one stable key per conversation -----------------------------------------
 like($chat, qr/function chatHistoryKey\(el\)/, 'the composer names its conversation');
-like($chat, qr/'chat:thread:' \+ thread/, 'the pass thread first');
-like($chat, qr/'chat:phone:' \+ phone/, 'then the phone number');
-like($chat, qr/'chat:contact:' \+ contact/, 'then the person');
-like($chat, qr/'chat:section:' \+ section/, 'and the section for a room without a person');
+like($chat, qr/jawnosDraftConversationKey\('chat', \{/,
+	'through the shared walk in Chat\'s own namespace');
+like($chat, qr/thread: mailPick\('thread', win\) \|\| ''/, 'the pass thread first');
+like($chat, qr/phone: mailPick\('phone', win\) \|\| ''/, 'then the phone number');
+like($chat, qr/contact: mailPick\('contact', win\) \|\| ''/, 'then the person');
+like($chat, qr/section: mailQuery\(win, '\.mail_subsection\.active'\)\.attr\('section'\)/,
+	'and the section for a room without a person');
+unlike($chat, qr/return \{ kind:/, 'Chat adds no surface step of its own');
 
 # --- the draft is saved, restored and cleared ---------------------------------
 like($chat, qr/function chatDraftRestore\(el\)/, 'a draft is offered back to the composer');

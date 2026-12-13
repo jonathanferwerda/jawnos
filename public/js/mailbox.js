@@ -1019,19 +1019,19 @@ function mailUmbrellaComposer(el) {
 // contact, and a room with none of those falls back to its section.
 function mailDraftKey(el) {
 	var win = mailWindowFor(el);
-	var thread = mailPick('thread', win) || '';
-	var phone = mailPick('phone', win) || '';
-	var contact = mailPick('contact', win) || '';
 	var st = mailState(win);
-	var section = mailQuery(win, '.mail_subsection.active').attr('section') || (st ? st.section : '') || '';
-	if (thread) { return 'mail:thread:' + thread; }
-	if (section == 'email') {
+	return jawnosDraftConversationKey('mail', {
+		thread: mailPick('thread', win) || '',
+		phone: mailPick('phone', win) || '',
+		contact: mailPick('contact', win) || '',
+		section: mailQuery(win, '.mail_subsection.active').attr('section') || (st ? st.section : '') || ''
+	}, function (section) {
+		// The email section is the account's one reply box; with no account it
+		// is still that room, never the thread a person happens to open it over.
+		if (section != 'email') { return null; }
 		var email = localStorage.getItem('mail_email') || '';
-		return email ? ('mail:email:' + email) : 'mail:section:email';
-	}
-	if (phone) { return 'mail:phone:' + phone; }
-	if (contact) { return 'mail:contact:' + contact; }
-	return section ? ('mail:section:' + section) : '';
+		return email ? { kind: 'email', value: email } : 'section';
+	});
 }
 
 // A draft is offered only to the conversation it was typed into, so the key and

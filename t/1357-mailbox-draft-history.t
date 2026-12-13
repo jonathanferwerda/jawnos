@@ -31,11 +31,17 @@ unlike($tpl, qr/id="mail_history"[^>]*href/, 'the control is a button, not a lin
 
 # --- one stable key per conversation, in the umbrella's own namespace ---------
 like($mailbox, qr/function mailDraftKey\(el\)/, 'the umbrella names its conversation');
-like($mailbox, qr/'mail:thread:' \+ thread/, 'the group text\'s thread first');
-like($mailbox, qr/'mail:email:' \+ email/, 'the email account for the email section');
-like($mailbox, qr/'mail:phone:' \+ phone/, 'then the phone number');
-like($mailbox, qr/'mail:contact:' \+ contact/, 'then the person');
-like($mailbox, qr/'mail:section:' \+ section/, 'and the section for a room without a person');
+like($mailbox, qr/jawnosDraftConversationKey\('mail', \{/,
+	'through the shared walk in Mailbox\'s own namespace');
+like($mailbox, qr/thread: mailPick\('thread', win\) \|\| ''/, 'the group text\'s thread first');
+like($mailbox, qr/if \(section != 'email'\) \{ return null; \}/,
+	'the email section is the account\'s own rung');
+like($mailbox, qr/return email \? \{ kind: 'email', value: email \} : 'section';/,
+	'and with no account it is still that room');
+like($mailbox, qr/phone: mailPick\('phone', win\) \|\| ''/, 'then the phone number');
+like($mailbox, qr/contact: mailPick\('contact', win\) \|\| ''/, 'then the person');
+like($mailbox, qr/section: mailQuery\(win, '\.mail_subsection\.active'\)\.attr\('section'\)/,
+	'and the section for a room without a person');
 unlike($mailbox, qr/'chat:/, 'never Chat\'s namespace, so neither composer offers the other\'s draft');
 
 # --- the draft is saved, restored and cleared ---------------------------------

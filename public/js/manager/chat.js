@@ -352,14 +352,12 @@ var chatDraftSent = '';
 
 function chatHistoryKey(el) {
 	var win = mailWindowFor(el);
-	var thread = mailPick('thread', win) || '';
-	var phone = mailPick('phone', win) || '';
-	var contact = mailPick('contact', win) || '';
-	if (thread) { return 'chat:thread:' + thread; }
-	if (phone) { return 'chat:phone:' + phone; }
-	if (contact) { return 'chat:contact:' + contact; }
-	var section = mailQuery(win, '.mail_subsection.active').attr('section') || '';
-	return section ? ('chat:section:' + section) : '';
+	return jawnosDraftConversationKey('chat', {
+		thread: mailPick('thread', win) || '',
+		phone: mailPick('phone', win) || '',
+		contact: mailPick('contact', win) || '',
+		section: mailQuery(win, '.mail_subsection.active').attr('section') || ''
+	});
 }
 
 // A draft is offered only to the conversation that was typed into, so the two

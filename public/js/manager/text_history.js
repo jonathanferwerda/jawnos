@@ -43,6 +43,33 @@ function jawnosTextOpen(cb) {
 	} catch (e) { done(null); }
 }
 
+// ---- the conversation a composer's draft belongs to --------------------------
+// A draft outlives the window, so it is filed against the conversation, not the
+// field: the same person is one conversation however the window was opened.
+// Chat and Mailbox walk the same ladder - the pass thread, the surface's own
+// step, the phone number, the person, the room - so the walk lives here and
+// each composer supplies its own facts.
+//
+// `surface` is the namespace ('chat', 'mail'), kept in the key so a draft never
+// crosses surfaces. `parts` is { thread, phone, contact, section }, already read
+// off the window. `step` is the surface's own rung, asked after the thread and
+// before the phone: it returns { kind, value } to make that the conversation,
+// 'section' when the room files on its own section and must not fall through to
+// a person, or nothing to keep walking.
+function jawnosDraftConversationKey(surface, parts, step) {
+	if (!surface) { return ''; }
+	parts = parts || {};
+	var section = parts.section || '';
+	var at = function (kind, value) { return surface + ':' + kind + ':' + value; };
+	if (parts.thread) { return at('thread', parts.thread); }
+	var own = (typeof step === 'function') ? step(section) : null;
+	if (own === 'section') { return section ? at('section', section) : ''; }
+	if (own && own.kind && own.value) { return at(own.kind, own.value); }
+	if (parts.phone) { return at('phone', parts.phone); }
+	if (parts.contact) { return at('contact', parts.contact); }
+	return section ? at('section', section) : '';
+}
+
 // ---- the unsent draft --------------------------------------------------------
 function jawnosTextDraftPut(key, text, base) {
 	if (!key) { return; }
