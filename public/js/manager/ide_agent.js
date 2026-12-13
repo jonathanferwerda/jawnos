@@ -445,7 +445,11 @@ function ideAgentRow(agent) {
 		row.addClass('checked');
 	}
 	row.append(check);
-	row.append($('<div class="ide_agent_row_title"></div>').text(agent.title || name || ideAgentT('Untitled conversation')));
+	// A thread gets its rail row as soon as it is started, before its first task
+	// names it; the name it was handed is not a title anyone wants to read.
+	var row_title = agent.title || name || '';
+	if (row_title === name && !(agent.turns || 0)) { row_title = ideAgentT('Untitled conversation'); }
+	row.append($('<div class="ide_agent_row_title"></div>').text(row_title));
 	if (agent.preview) {
 		row.append($('<div class="ide_agent_row_preview"></div>').text(agent.preview));
 	}
@@ -723,6 +727,31 @@ function ideAgentNew() {
 	// The thread route answers a brand-new name with the house defaults and a
 	// local host; persist the host chosen beside + New so the two agree.
 	ideAgentConfigSave({ host: host });
+	// Give the thread its row now, so it is in the rail before the first task.
+	ideAgentRegister(name, host);
+}
+
+// The rail is the registry, and a conversation only gets a registry row when
+// its first task is sent - so a thread started here (and a draft typed into it
+// before the page is reloaded) would have no row to come back to. This gives a
+// new thread its row as soon as it is started, with no turns and an Untitled
+// title; the first task still names it as it always did.
+function ideAgentRegister(conversation, host) {
+	conversation = String(conversation || '');
+	if (!conversation) { return; }
+	$.ajax({
+		url: '/manager/agents/open',
+		type: 'POST',
+		dataType: 'json',
+		data: { conversation: conversation, host: host || 'local' },
+		success: function (r) {
+			if (!r || !r.ok) { return; }
+			// The person may have moved on to another thread while this was in
+			// flight; the rail still gets the row either way.
+			ideAgentRefresh();
+		},
+		error: function () {}
+	});
 }
 
 // The words go to the same route the floating panel uses; `host` is carried so
@@ -1096,6 +1125,25 @@ function ideAgentBoot() {
 				e.stopPropagation();
 				ideAgentSend();
 			}
+		});
+		// A conversation that has no rail row yet gets one the moment a prompt
+		// is typed into its composer, not only when it is sent: a reload then
+		// finds the thread (and its draft) instead of losing both.
+		root.on('input.ide_agent', '.coding_chat_input', function () {
+			var panel = ideAgentPanel();
+			if (!panel.length) { return; }
+			var conversation = panel.attr('conversation') || '';
+			if (!conversation) { return; }
+			var known = $('#ide_agent .ide_agent_row').filter(function () {
+				return ($(this).attr('data-name') || '') === conversation;
+			}).length;
+			if (known) {
+				panel.removeData('ide_agent_registering');
+				return;
+			}
+			if (panel.data('ide_agent_registering')) { return; }
+			panel.data('ide_agent_registering', 1);
+			ideAgentRegister(conversation, panel.data('coding_host') || 'local');
 		});
 	}
 

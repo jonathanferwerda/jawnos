@@ -120,6 +120,19 @@ like($host_rts, qr{/manager/agent/host/config}, 'and receive the gateway\'s choi
 like($misc_ctrl, qr/sub action_37257\b/, 'the archive action exists');
 like($misc_ctrl, qr/sub action_37573\b/, 'the config action exists');
 like($misc_ctrl, qr/sub action_37574\b/, 'the models action exists');
+
+# ---- a new thread is in the rail before its first task ---------------------
+like($misc_rts, qr{\[37581, 'post', '/manager/agents/open', 'action_37581'\]}, 'the open-a-thread route is registered');
+like($misc_ctrl, qr/sub action_37581\b/, 'the open action exists');
+my $open = sub_body($misc_ctrl, 'action_37581');
+like($open, qr/agent_registry_note\('coding', \$conversation, \[\]\)/, 'it gives a new thread its rail row with no turns yet');
+like($open, qr/if \(\$existing\)/, 'a thread that already has a row is left alone');
+like($agent_js, qr/function ideAgentRegister\b/, 'the rail registers a new conversation');
+like($agent_js, qr{/manager/agents/open}, 'through the open route');
+like($agent_js, qr/ideAgentRegister\(name, host\)/, '+ New registers the thread it starts');
+like($agent_js, qr/on\('input\.ide_agent', '\.coding_chat_input'/, 'and the first prompt typed into an unlisted thread registers it');
+like($agent_js, qr/ideAgentT\('Untitled conversation'\)/, 'a thread with no title yet reads as Untitled conversation');
+like($help, qr/appears in the rail as soon as it is started/, 'the topic says a new thread is listed as soon as it is started');
 like($misc_ctrl, qr/coding_conversation_archived/, 'the list carries the archive flag');
 like($misc_ctrl, qr/agent_host_forward\(\$host, 'post', '\/manager\/agent\/host\/config'/, 'a remote host receives the config');
 like($agent_js, qr/host: panel\.data\('coding_host'\) \|\| 'local'/, 'the config save names the host the thread runs on');

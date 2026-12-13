@@ -824,6 +824,28 @@ sub action_37580 {
 	$c->render(json => &subs::coding_conversation_compact($conversation));
 }
 
+# Give a conversation its row in the rail before its first task. The rail is the
+# registry, and a thread only got a row when a task was sent, so a thread started
+# with + New - and the draft typed into it - was missing from the list (and from
+# the reload that reads it) until then. A row that already exists keeps the
+# title, turns and preview its runs wrote.
+# POST /manager/agents/open
+sub action_37581 {
+	my $c = shift;
+	my $conversation = $c->param('conversation') || '';
+	$conversation =~ s/[^A-Za-z0-9_-]//g;
+	return $c->render(json => { ok => 0, error => 'a conversation name is required' }) unless length $conversation;
+	my ($existing) = grep { ($_->{'kind'} || '') eq 'coding' && ($_->{'name'} || '') eq $conversation } @{ &agent_registry() };
+	if ($existing) {
+		$c->render(json => { ok => 1, conversation => $conversation, existing => 1 });
+		return;
+	}
+	# The panel's config save names the machine the thread runs on; this note only
+	# puts the row in the list, with no turns and no title yet.
+	my $row = &agent_registry_note('coding', $conversation, []);
+	$c->render(json => { ok => 1, conversation => $conversation, title => ($row->{'title'} || '') });
+}
+
 # Remember a conversation's host, model, thinking switch or thinking level. The
 # agent pane sends only what changed, so one picker cannot reset another. The run
 # reads these settings when it starts; a change mid-run waits for the next task.
