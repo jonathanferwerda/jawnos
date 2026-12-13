@@ -231,7 +231,7 @@ my @vectors = (
 	[ 'Compare email_test time this week with last.', qa('email_test', { mode => 'compare', display => 'duration', length => 'week' }), qr/2h 30m \(overkill\) vs 1h last week \(budgeted\), up 150% \(1h 30m more\)/ ],
 	[ 'Compare testingser time this week with last, no budget.', qa('testingser', { mode => 'compare', display => 'duration', length => 'week' }), qr/has no budget set/ ],
 	[ 'Compare testing time last week with the week before.', qa('testing', { mode => 'compare', display => 'duration', length => 'week', scope => 'last' }), qr/up from nothing \(2h more\)/ ],
-	# goals (77-80)
+	# goals (79-80)
 	[ 'Where is testing weight against its goal?', qa('testing', { mode => 'goal', display => 'weight' }), qr/goal for weight: 181\.25 lb against 175 lb - reached/ ],
 	[ 'Where is email_tester weight against its goal?', qa('email_tester', { mode => 'goal', display => 'weight' }), qr/not trending toward it/ ],
 	[ 'What is the testing time goal?', qa('testing', { mode => 'goal', display => 'duration' }), qr/no time goal set/ ],
@@ -276,7 +276,7 @@ like($tool->{'desc'} // '', qr/floor or ceiling/, 'its words name floor and ceil
 ok($tool && ($tool->{'args'} // {})->{'display'}, 'it takes a display');
 my ($fallback) = grep { ($_->{'name'} // '') eq 'budget_query' } @gb::guide_tools_fallback;
 ok($fallback, 'the hand-written fallback row is in step');
-is(scalar @gb::guide_tools, 78, 'the registry now holds 78 tools');
+is(scalar @gb::guide_tools, 79, 'the registry now holds 79 tools');
 is(eval { &subs::voice_verb_group('budget_query') }, 'records', 'its voice group resolves to records');
 
 my %route = map { lc($_->[1]) . ' ' . $_->[2] => $_->[3] } @{ JawnOS::Routes->table };

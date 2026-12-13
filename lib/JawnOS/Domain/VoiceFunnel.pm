@@ -3310,6 +3310,8 @@ sub _voice_funnel_people_params {
 	return undef if $low =~ /\bhealth\b|\bfeelings?\b|\bmood\b|\brelational\b|\bboard\b|\bhow am i feeling\b|\bhow do i feel\b/;
 	# Other panels' shapes keep their own parsers.
 	return undef if $low =~ /\b(?:unread|inbox|mailbox|headlines?|magazine|photos?|gallery|pictures?|agenda|calendar|checklist|weather|forecast|balance|budget|money)\b/;
+	# Travel shapes are travel_query's, which runs after this parser.
+	return undef if $low =~ /\bmeasured\s+places\b|\bfixes\b|\broute\b|\btrips?\b|\bhome[-\s]?plate\b|\bbranches\b|\btravelled?\b|\btraveling\b/;
 	return undef if $low =~ /\b[\w']+\s+(?:note|notes|task|tasks)\b/ && $low !~ /\bwith notes\b/;
 	return undef if $low =~ /\bnext\s+appointment\b|\bappointments?\b.*\bwith\b|\bon\s+my\s+(?:calendar|agenda)\b/;
 	# Commands never become reads here.
@@ -3508,6 +3510,132 @@ sub voice_funnel_people_answer {
 	my $r = eval { &subs::guide_people_answer($params) } || {};
 	return undef unless ref $r eq 'HASH' && $r->{'ok'};
 	return { handled => 1, kind => 'people', mode => $params->{'mode'}, speech => $r->{'speech'} };
+}
+
+# Turn a travel-shaped question into guide_travel_answer arguments, or
+# undef when the shape does not settle. This parser is reads only, over
+# the travel ground the place and TravelVoice lanes do not speak: the
+# measured places as a list, a period's visited places, the day's route
+# in order, the trips and their fixes, the cached branch searches, the
+# home-plate duties, the counts, the distance travelled and the most
+# visited list. It declines, so their own lanes keep them: the place
+# funnel's "where am I", "where did I go <period>" and "which place do I
+# visit most", TravelVoice's named-moment where, drive distance, nearest
+# place, named place-to-place distance and last-leave-home shapes,
+# where_when's bare moment, show_place's open-the-map commands,
+# weather at a place (weather), a person's last-seen or visits
+# (history), and every command (the staged leave_duty action, planned
+# on the Guide screen by travel_intent_plan).
+sub _voice_funnel_travel_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	$low =~ s/\s+/ /g;
+	$low =~ s/^\s+|\s+$//g;
+	$low =~ s/[?.!]+\s*$//;
+	return undef unless length $low;
+	# Weather at a place is weather's, a person's visits are history's.
+	return undef if $low =~ /\bweather\b|\bforecast\b|\btemperature\b|\brain\b|\bsnow\b|\bovercast\b|\bsunny\b|\bwindy\b/;
+	return undef if $low =~ /\bwhen did i last (?:see|seen|visit)\b|\blast seen\b|\bvisited? (?:by|with)\s+\w+\b|\bwhere (?:is|was) (?:he|she|they)\b/;
+	# The place funnel's own shapes, verbatim.
+	return undef if $low =~ /\bwhere\s+(?:am|are)\s+(?:i|we)\b/;
+	return undef if $low =~ /\b(?:which|what)\s+place\b/ && $low =~ /\bmost\b/;
+	return undef if $low =~ /\bwhere\b/
+		&& $low =~ /\b(?:go|went|gone|going|been|visited?|visiting|travel(?:led|ed|ing)?|stayed?|staying)\b/
+		&& $low =~ /\b(?:today|yesterday|this\s+week|last\s+week)\b/;
+	# TravelVoice's own shapes, verbatim: a named moment, a drive, the
+	# nearest place, a named place-to-place distance, leaving home.
+	return undef if $low =~ /\bwhere\b/ && $low =~ /\b(?:i|we)\b/
+		&& ($low =~ /\b(?:was|were)\b/ || $low =~ /\b(?:did|do)\s+(?:i|we)\s+(?:end|wind)\s+up\b/);
+	return undef if $low =~ /\bhow\s+far\b/ && $low =~ /\b(?:drive|drove|drives|driving|driven|walk|walked|walking)\b/;
+	return undef if $low =~ /\bhow\s+far\s+is\s+it\s+(?:from\s+.+?\s+)?to\s+.+$/
+		|| $low =~ /\bhow\s+far\s+is\s+.+?\s+from\s+.+$/;
+	return undef if $low =~ /\b(?:nearest|closest)\b/ && $low =~ /\bplace\b/;
+	return undef if $low =~ /\bwhen\b/
+		&& ($low =~ /\bleav(?:e|es|ing|t)\b/ || $low =~ /\bleft\b/)
+		&& $low =~ /\b(?:home|house)\b/;
+	# Commands never become reads here: open the map is show_place's, a
+	# leave duty is the staged travel action's.
+	return undef if $low =~ /^(?:please\s+)?(?:show|open|bring up|display)\b.*\b(?:map|place|travel)\b/;
+	return undef if $low =~ /^(?:please\s+)?(?:set|stop|start|record|turn|switch|make|add)\b/;
+	return undef if $low =~ /\bwhen i (?:leave|arrive)\b/;
+
+	my $period = $low =~ /\bthis\s+week\b/ ? 'this_week'
+		: $low =~ /\blast\s+week\b/ ? 'last_week'
+		: $low =~ /\bthis\s+month\b/ ? 'this_month'
+		: $low =~ /\blast\s+month\b/ ? 'last_month'
+		: $low =~ /\byesterday\b/ ? 'yesterday'
+		: $low =~ /\btoday\b/ ? 'today'
+		: '';
+
+	# The day's route, in the order the places were reached.
+	if ($low =~ /\broute\b/
+		&& $low =~ /\b(?:my|the|today|yesterday|this\s+week|what|show|read)\b/) {
+		my $args = { mode => 'route' };
+		$args->{'period'} = length $period ? $period : 'today';
+		return $args;
+	}
+	# Home-plate duties and cached branch searches: the lists the map reads.
+	if ($low =~ /\bhome[-\s]?plate\s+duties\b|\bduties\b.*\b(?:leave|arrive|home)\b/) {
+		return { mode => 'duties' };
+	}
+	if ($low =~ /\bbranch(?:es)?\b/
+		&& $low =~ /\b(?:cached|looked up|searched|found|list|what|which|show|read)\b/
+		&& $low !~ /\bfind\b/) {
+		return { mode => 'branches' };
+	}
+	# Trips: the appointments a track was filed under.
+	if ($low =~ /\btrips?\b/
+		&& $low =~ /\b(?:how many|list|show|what|read|did i take|have i taken)\b/) {
+		my $args = { mode => 'trips' };
+		$args->{'period'} = $period if length $period;
+		if ($low =~ /\bhow\s+many\s+trips?\b/) { $args->{'mode'} = 'trips'; }
+		return $args;
+	}
+	# The most-visited list (the singular "which place most" is the place
+	# funnel's, declined above).
+	if ($low =~ /\blist\b.*\bmost\s+visited\b|\bmost\s+visited\s+places\b|\bplaces\b.*\bvisit\s+most\b/) {
+		return { mode => 'most_visited' };
+	}
+	# Distance travelled in a period, without the drive/walk words
+	# TravelVoice owns.
+	if ($low =~ /\bhow\s+(?:far|many\s+(?:km|kilomet(?:er|re)s?|miles?))\b/
+		&& $low =~ /\b(?:travel(?:led|ed|ing)|gone|covered|journey)\b/
+		&& length $period) {
+		return { mode => 'travelled', period => $period };
+	}
+	# The measured places as a list, and a period's visited places.
+	if ($low =~ /\bmeasured\s+places\b|\bplaces\b.*\bmeasured\b/) {
+		my $args = { mode => 'places' };
+		$args->{'period'} = $period if length $period;
+		return $args;
+	}
+	if ($low =~ /\bwhat\s+places\b.*\b(?:visit(?:ed)?|been to|gone to)\b/ && length $period) {
+		return { mode => 'places', period => $period };
+	}
+	if ($low =~ /\blist\b.*\bplaces\b/) {
+		my $args = { mode => 'places' };
+		$args->{'period'} = $period if length $period;
+		return $args;
+	}
+	# Counts: fixes, measured places and trips in a period.
+	if ($low =~ /\bhow\s+many\b/
+		&& $low =~ /\b(?:fixes|places|trips|duties)\b/) {
+		my $args = { mode => 'counts' };
+		$args->{'period'} = $period if length $period;
+		return $args;
+	}
+	return undef;
+}
+
+sub voice_funnel_travel_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_travel_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_travel_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	return { handled => 1, kind => 'travel_query', mode => $params->{'mode'}, speech => $r->{'speech'} };
 }
 
 # ---- measures --------------------------------------------------------------
@@ -4085,6 +4213,12 @@ sub voice_funnel_fast($text, $meta = {}) {
 	# settle later in this chain (see the parser).
 	my $people = &voice_funnel_people_answer($text, $meta);
 	return $people if $people;
+	# The travel lists TravelVoice and the place funnel do not speak: the
+	# measured places, the day's route in order, the trips, the cached
+	# branch searches, the home-plate duties and the counts. Their own
+	# where/distance/nearest shapes decline in the parser (see above).
+	my $travel_query = &voice_funnel_travel_answer($text, $meta);
+	return $travel_query if $travel_query;
 	# Wave 2's family resolvers: travel distance/nearest/named moment, media
 	# counts/next episode, and the daily shapes. Each returns undef when it is not
 	# sure, so the natural-language Guide keeps the turn.

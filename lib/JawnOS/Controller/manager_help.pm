@@ -965,6 +965,7 @@ sub action_34818 {
 			|| &help::media_intent_plan($question, app => $window_app)
 			|| &help::music_intent_plan($question)
 			|| &help::people_intent_plan($question)
+			|| &help::travel_intent_plan($question)
 			|| &help::delayed_intent_plan($question)
 			|| &help::start_intent_plan($question)
 			|| &help::quick_reply_plan($question);
@@ -1836,7 +1837,7 @@ sub action_34818 {
 		my %GUIDE_READ_VERB = map { $_ => 1 } qw(
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
-			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query
+			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
@@ -3203,6 +3204,40 @@ sub action_37738 {
 		});
 	} || {};
 	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read the People list.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
+# The travel answer: the recorded fixes and measured places the Travel
+# window shows - where the latest fix puts the person, where they were at
+# a moment, a named place's ground, the distance between places, the
+# distance travelled in a period, the nearest measured place, the places
+# list and the most visited, the day's route, the trips, the cached
+# branch searches, the home-plate duties, the counts and the last
+# departure from home. "mode" picks the shape; "place", "from", "q",
+# "period", "when" and "timestamp" narrow it. The place funnel and
+# TravelVoice keep their spoken where/distance/nearest shapes, weather
+# at a place stays weather's, a person's visits stay history's, and
+# setting a duty stays with the travel leave_duty action, staged.
+# GET /manager/help/travel_query
+sub action_37739 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_travel_answer({
+			mode => $c->param('mode') || '',
+			place => $c->param('place') || '',
+			from => $c->param('from') || '',
+			q => $c->param('q') || '',
+			search => $c->param('search') || '',
+			period => $c->param('period') || '',
+			when => $c->param('when') || '',
+			count => $c->param('count') || '',
+			timestamp => $c->param('timestamp') || '',
+			app => $c->param('app') || '',
+			brand => $c->param('brand') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read the travel fixes.') })
 		unless ref $r eq 'HASH' && $r->{'ok'};
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }

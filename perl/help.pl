@@ -5170,6 +5170,153 @@ sub people_intent_plan {
 	};
 }
 
+# Turn a clear leave/arrive duty command into its staged travel action:
+#   "stop the music when I leave home"
+#   "when I leave the house, turn the music off"
+#   "start the testing app when I arrive at testing"
+# The returned plan is the executor's to stage - this plan never writes,
+# and every shape the older lanes already own is left to them: reads
+# (travel_query and the voice funnel parsers), open-the-map commands
+# (show_place), weather at a place, a person's visits, and any duty whose
+# app, verb or ground does not settle on the house's own rows. The ground
+# is a measured place's own plate, read from its settings row - never an
+# invented fix - with the route's own 200 m reach when none is named.
+sub travel_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $flat = lc "$question";
+	$flat =~ s/[\x{2018}\x{2019}]/'/g;
+	$flat =~ s/\s+/ /g;
+	$flat =~ s/^\s+|\s+$//g;
+	$flat =~ s/^(?:please\s+)//;
+	$flat =~ s/\s*(?:please|now)\s*[.!]*\s*$//;
+	$flat =~ s/[.!]\s*$//;
+	$flat =~ s/,\s*$//;
+	return undef unless length $flat;
+	# Reads never become writes.
+	return undef if $flat =~ /^(?:what|how|where|who|why|is|are|was|were|read|list|show|open)\b/;
+	return undef if $flat =~ /^when did\b/;
+	return undef if $flat =~ /\bweather\b|\bforecast\b|\btemperature\b|\brain\b|\bsnow\b/;
+	return undef if $flat =~ /\bwhen did i last (?:see|seen|visit)\b|\blast seen\b/;
+	# A departure or arrival must be named: without one there is no ground
+	# for a duty, and an ordinary app command keeps its own lane.
+	return undef unless $flat =~ /\b(?:leave|leaving|arrive|arriving|get home|head out|go out)\b/;
+
+	# The trigger clause and the place it names, if any.
+	my $placement;
+	my $ground;
+	if ($flat =~ /\b(?:when|if|after|as soon as)\s+i\s+(leave|leaving|arrive|arriving)(?:\s+(?:the|my)\s+(house|home))?(?:\s+(?:at\s+)?(.+?))?(?:\s*,?\s+(?:please\s+)?(?:stop|start|record|turn|play|switch)\b.*|$)/) {
+		my ($trigger_kind, undef, $named_ground) = ($1, $2, $3);
+		$placement = ($trigger_kind =~ /^leav/ ? 'outside' : 'within');
+		$ground = $named_ground;
+	}
+	elsif ($flat =~ /\b(?:stop|start|record|turn|play|switch)\b.*\bwhen\s+i\s+(leave|leaving|arrive|arriving)(?:\s+(?:the|my)\s+(house|home))?(?:\s+(?:at\s+)?(.+?))?\s*$/) {
+		my ($trigger_kind, undef, $named_ground) = ($1, $2, $3);
+		$placement = ($trigger_kind =~ /^leav/ ? 'outside' : 'within');
+		$ground = $named_ground;
+	}
+	elsif ($flat =~ /\bhead(?:ing|s)?\s+out\b|\bgo(?:es|ing)?\s+out\b|\bget\s+home\b/) {
+		$placement = $flat =~ /\bget\s+home\b/ ? 'within' : 'outside';
+	}
+	return undef unless defined $placement && length $placement;
+	$ground = '' unless defined $ground;
+	$ground =~ s/\s+(?:stop|start|record|turn|play|switch)\b.*$//;
+	$ground =~ s/^(?:the|a|an)\s+//;
+	$ground =~ s/^\s+|\s+$//g;
+	$ground = '' if $ground =~ /^(?:home|house)$/;
+
+	# The app and its verb, read the way the spoken duty lane reads them.
+	my ($action, $noun) = ('', '');
+	if ($flat =~ /\b(?:turn|switch)\s+(?:the\s+|my\s+)?(.+?)\s+(off|on)\b/) {
+		$noun = $1;
+		$action = ($2 eq 'on') ? 'start' : 'stop';
+	}
+	elsif ($flat =~ /\bstop\s+(?:the\s+|my\s+)?(.+?)(?:\s+when|\s+if|\s+after|\s+as\s+soon|,|$)/) {
+		($action, $noun) = ('stop', $1);
+	}
+	elsif ($flat =~ /\b(?:start|play)\s+(?:the\s+|my\s+)?(.+?)(?:\s+when|\s+if|\s+after|\s+as\s+soon|,|$)/) {
+		($action, $noun) = ('start', $1);
+	}
+	elsif ($flat =~ /\brecord\s+(?:the\s+|my\s+)?(.+?)(?:\s+when|\s+if|\s+after|\s+as\s+soon|,|$)/) {
+		($action, $noun) = ('record', $1);
+	}
+	return undef unless length $action && defined $noun;
+	$noun = '' unless defined $noun;
+	$noun =~ s/\bwhen i\b.*$//;
+	$noun =~ s/\s+$//;
+	$noun = '' if $noun =~ /^(?:home|house|it)$/;
+	return undef unless length $noun;
+	my $app = eval { &subs::unformat_name($noun) } || '';
+	$app =~ s/\s+/_/g;
+	return undef unless length $app && $app =~ /^[a-z][a-z0-9_]*$/;
+	return undef if $app eq 'volume';
+
+	# The ground: the named measured place's own plate, else the house's.
+	# A name that settles on no plate, or on two, declines rather than
+	# guessing a fix.
+	my $plate;
+	if (length $ground) {
+		my $rows = eval {
+			&subs::db_query("select app, value from settings where setting = 'home_plate' and value like '%latitude%' limit 400")->hashes;
+		} || [];
+		my @candidates;
+		foreach my $row (@{$rows}) {
+			next unless ref $row eq 'HASH' && defined $row->{'app'} && length $row->{'app'};
+			my $candidate = eval { Mojo::JSON::decode_json($row->{'value'} // '') } || {};
+			next unless ref $candidate eq 'HASH';
+			my $anchor = eval { &subs::plate_anchor($candidate) };
+			next unless $anchor && defined $anchor->{'lat'} && defined $anchor->{'lon'};
+			push @candidates, { app => $row->{'app'}, plate => $candidate, lat => $anchor->{'lat'}, lon => $anchor->{'lon'} };
+		}
+		my $key = lc $ground;
+		$key =~ s/[^a-z0-9]+/ /g;
+		$key =~ s/^\s+|\s+$//g;
+		my @hits;
+		foreach my $candidate (@candidates) {
+			my $name = lc((eval { &subs::format_name($candidate->{'app'}) }) || $candidate->{'app'});
+			$name =~ s/[^a-z0-9]+/ /g;
+			$name =~ s/^\s+|\s+$//g;
+			my $appkey = lc $candidate->{'app'};
+			$appkey =~ s/[^a-z0-9]+/ /g;
+			$appkey =~ s/^\s+|\s+$//g;
+			push @hits, $candidate if $name eq $key || $appkey eq $key;
+		}
+		if (!@hits) {
+			foreach my $candidate (@candidates) {
+				my $name = lc((eval { &subs::format_name($candidate->{'app'}) }) || $candidate->{'app'});
+				$name =~ s/[^a-z0-9]+/ /g;
+				$name =~ s/^\s+|\s+$//g;
+				push @hits, $candidate if length $name && length $key && (index($name, $key) >= 0 || index($key, $name) >= 0);
+			}
+		}
+		return undef unless @hits == 1;
+		$plate = { latitude => 0 + $hits[0]->{'lat'}, longitude => 0 + $hits[0]->{'lon'} };
+	}
+	else {
+		my $row = eval {
+			&subs::db_query(
+				"select value from settings where setting = 'home_plate' and app in ('home','me','house') and value is not null and value != '' order by case app when 'home' then 0 when 'me' then 1 else 2 end, cast(server_time as integer) desc limit 1"
+			)->hashes->[0];
+		};
+		return undef unless $row && defined $row->{'value'} && length $row->{'value'};
+		my $candidate = eval { Mojo::JSON::decode_json($row->{'value'}) };
+		return undef unless ref $candidate eq 'HASH' && %{$candidate};
+		my $anchor = eval { &subs::plate_anchor($candidate) };
+		return undef unless $anchor && defined $anchor->{'lat'} && defined $anchor->{'lon'};
+		$plate = { latitude => 0 + $anchor->{'lat'}, longitude => 0 + $anchor->{'lon'} };
+	}
+
+	return {
+		action => 'app', app => 'travel', do => 'leave_duty',
+		params => {
+			app => $app, action => $action, placement => $placement,
+			latitude => $plate->{'latitude'}, longitude => $plate->{'longitude'},
+			radius => 200,
+		},
+		final => 1,
+	};
+}
+
 # Turn a clear mark-mail-read command into its staged email action:
 #   "mark all my mail read"
 #   "mark the inbox read"

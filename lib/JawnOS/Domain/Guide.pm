@@ -3492,6 +3492,7 @@ my %GUIDE_FAST_PARAMS = (
 	office_query => { mode => 'list' },
 	music_query => { mode => 'status' },
 	people_query => { mode => 'list' },
+	travel_query => { mode => 'counts' },
 );
 my $GUIDE_FAST_SCORE = 0.75;
 my $GUIDE_FAST_MARGIN = 0.25;
@@ -3657,6 +3658,9 @@ sub guide_turn_action_rule {
 	my $people_fast = eval { &subs::_voice_funnel_people_params($question, {}) };
 	return { action => 'people_query', params => $people_fast }
 		if $people_fast && ref $people_fast eq 'HASH';
+	my $travel_fast = eval { &subs::_voice_funnel_travel_params($question, {}) };
+	return { action => 'travel_query', params => $travel_fast }
+		if $travel_fast && ref $travel_fast eq 'HASH';
 	# No accounting branch here: bills, biggest expense and payment-due
 	# questions are money figures the money rule below deliberately leaves
 	# to the model (t/600 pins that decline), and the accounting reads
@@ -3967,6 +3971,12 @@ my $guide_fast_people = sub {
 	return (defined $params && ref $params eq 'HASH') ? $params : undef;
 };
 
+my $guide_fast_travel = sub {
+	my ($text, $flat) = @_;
+	my $params = eval { &subs::_voice_funnel_travel_params($text, {}) };
+	return (defined $params && ref $params eq 'HASH') ? $params : undef;
+};
+
 my $guide_fast_market = sub {
 	my ($text, $flat) = @_;
 	my $params = eval { &subs::_voice_funnel_market_params($text, {}) };
@@ -4045,6 +4055,7 @@ sub _guide_fast_params {
 	elsif ($action eq 'office_query') { return $guide_fast_office->($text, $flat) }
 	elsif ($action eq 'music_query') { return $guide_fast_music->($text, $flat) }
 	elsif ($action eq 'people_query') { return $guide_fast_people->($text, $flat) }
+	elsif ($action eq 'travel_query') { return $guide_fast_travel->($text, $flat) }
 	# The legacy reads keep their own flattening so the money-account extractor
 	# still sees "what's" as one word.
 	my $legacy = lc(defined $text ? "$text" : '');
