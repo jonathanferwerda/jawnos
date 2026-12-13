@@ -32,7 +32,7 @@ my $help_people = source('perl/help/topics_people.pl');
 
 # --- the store ---------------------------------------------------------------
 like($boot, qr{/js/manager/text_history\.js}, 'the store is in the core bundle');
-like($store, qr/indexedDB\.open\('jawnos_text', 1\)/, 'its database');
+like($store, qr/jawnosIdbOpen\('jawnos_text', jawnos_text_schema/, 'its database');
 like($store, qr/createObjectStore\('drafts'\)/, 'a drafts store');
 like($store, qr/createObjectStore\('versions'\)/, 'and a versions store');
 like($store, qr/function jawnosTextDraftPut\(key, text, base\)/, 'the draft keeps its base');

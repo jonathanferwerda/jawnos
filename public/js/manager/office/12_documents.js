@@ -15,6 +15,11 @@ var jawnos_doc_db = null;
 var jawnos_doc_waiting = [];
 var jawnos_doc_timers = {};
 var jawnos_doc_delay = 800;
+var jawnos_documents_schema = 1;
+// A model-shape change is a new step here (see idb.js); it backfills the stored
+// JSON before the first read of the new build. Never clear the store on an
+// upgrade.
+var jawnos_doc_steps = [];
 
 function jawnosDocOpen(cb) {
 	if (jawnos_doc_db) { cb(jawnos_doc_db); return; }
@@ -26,16 +31,15 @@ function jawnosDocOpen(cb) {
 		jawnos_doc_waiting = [];
 		list.forEach(function (fn) { try { fn(jawnos_doc_db); } catch (e) { /* one caller's loss */ } });
 	};
-	try {
-		var req = indexedDB.open('jawnos_documents', 1);
-		req.onupgradeneeded = function () {
-			var db = req.result;
+	if (typeof jawnosIdbOpen !== 'function') { done(null); return; }
+	jawnosIdbOpen('jawnos_documents', jawnos_documents_schema, {
+		migrate: function (db) {
 			if (!db || !db.objectStoreNames) { return; }
 			if (!db.objectStoreNames.contains('models')) { db.createObjectStore('models'); }
-		};
-		req.onsuccess = function () { done(req.result); };
-		req.onerror = function () { done(null); };
-	} catch (e) { done(null); }
+		},
+		steps: jawnos_doc_steps,
+		onVersionChange: function () { jawnos_doc_db = null; }
+	}, done);
 }
 
 // The model as plain data. A function or a DOM node in it is dropped (or makes

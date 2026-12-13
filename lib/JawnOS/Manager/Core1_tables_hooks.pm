@@ -130,6 +130,7 @@ our @manager_bundle_files = qw(
 	/js/manager/keyboard.js
 	/js/manager/remote_input.js
 	/js/manager/text_editor_variables.js
+	/js/manager/idb.js
 	/js/manager/text_history.js
 	/js/manager/texture.js
 	/js/manager/clothesline.js

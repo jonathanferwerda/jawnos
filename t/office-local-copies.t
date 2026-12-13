@@ -29,9 +29,9 @@ my $help   = source('perl/help/topics_apps.pl');
 my $templ  = source('templates/apps/office_app.html.ep');
 
 # --- the document-model store is its own database ----------------------------
-like($docs, qr/indexedDB\.open\('jawnos_documents', 1\)/, 'the models live in jawnos_documents');
+like($docs, qr/jawnosIdbOpen\('jawnos_documents', jawnos_documents_schema/, 'the models live in jawnos_documents');
 like($docs, qr/createObjectStore\('models'\)/, 'in a models store');
-unlike($docs, qr/indexedDB\.open\('jawnos_text'/, 'the text store is left alone');
+unlike($docs, qr/jawnosIdbOpen\('jawnos_text'/, 'the text store is left alone');
 like($docs, qr/function jawnosDocPut\(key, model, base\)/, 'a put takes the model and its base');
 like($docs, qr/function jawnosDocGet\(key, cb\)/, 'a get answers a callback');
 like($docs, qr/function jawnosDocClear\(key\)/, 'a clear removes one copy');

@@ -76,6 +76,8 @@ function codingChatDraftKey(panel) {
 var jawnos_draft_db = null;
 var jawnos_draft_waiting = [];
 var jawnos_draft_timers = {};
+var jawnos_drafts_schema = 1;
+var jawnos_drafts_steps = [];
 
 function jawnosDraftOpen(cb) {
 	if (jawnos_draft_db) { cb(jawnos_draft_db); return; }
@@ -87,17 +89,16 @@ function jawnosDraftOpen(cb) {
 		jawnos_draft_waiting = [];
 		list.forEach(function (fn) { try { fn(jawnos_draft_db); } catch (e) { /* one caller's loss */ } });
 	};
-	try {
-		var req = indexedDB.open('jawnos_drafts', 1);
-		req.onupgradeneeded = function () {
-			var db = req.result;
+	if (typeof jawnosIdbOpen !== 'function') { done(null); return; }
+	jawnosIdbOpen('jawnos_drafts', jawnos_drafts_schema, {
+		migrate: function (db) {
 			if (db && db.objectStoreNames && !db.objectStoreNames.contains('drafts')) {
 				db.createObjectStore('drafts');
 			}
-		};
-		req.onsuccess = function () { done(req.result); };
-		req.onerror = function () { done(null); };
-	} catch (e) { done(null); }
+		},
+		steps: jawnos_drafts_steps,
+		onVersionChange: function () { jawnos_draft_db = null; }
+	}, done);
 }
 
 function jawnosDraftPut(key, text) {

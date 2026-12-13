@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5673 - idb: a schema version separate from the build, with ordered migrations and a compatible open
 - v0.1.5672 - Chat and Mailbox share one draft-key walk
 - v0.1.5671 - pen: bubbles with single escaping - plain stored words, left/right rows
 - v0.1.5670 - Pen rooms: let a principal room choose its owner

@@ -20,6 +20,13 @@ var jawnos_text_days = 30;
 var jawnos_text_note_delay = 1200;
 var jawnos_text_snap_gap = 15000;
 
+var jawnos_text_schema = 1;
+// A store or record change is a new step here, never a new database:
+//   { version: 2, up: function (db, tx) { jawnosIdbBackfill(tx, 'drafts', function (rec) { rec.base = rec.base || ''; return rec; }); } }
+// The step runs inside the upgrade transaction, so old records are backfilled
+// before the first read of the new build.
+var jawnos_text_steps = [];
+
 function jawnosTextOpen(cb) {
 	if (jawnos_text_db) { cb(jawnos_text_db); return; }
 	jawnos_text_waiting.push(cb);
@@ -30,17 +37,16 @@ function jawnosTextOpen(cb) {
 		jawnos_text_waiting = [];
 		list.forEach(function (fn) { try { fn(jawnos_text_db); } catch (e) { /* one caller's loss */ } });
 	};
-	try {
-		var req = indexedDB.open('jawnos_text', 1);
-		req.onupgradeneeded = function () {
-			var db = req.result;
+	if (typeof jawnosIdbOpen !== 'function') { done(null); return; }
+	jawnosIdbOpen('jawnos_text', jawnos_text_schema, {
+		migrate: function (db) {
 			if (!db || !db.objectStoreNames) { return; }
 			if (!db.objectStoreNames.contains('drafts')) { db.createObjectStore('drafts'); }
 			if (!db.objectStoreNames.contains('versions')) { db.createObjectStore('versions'); }
-		};
-		req.onsuccess = function () { done(req.result); };
-		req.onerror = function () { done(null); };
-	} catch (e) { done(null); }
+		},
+		steps: jawnos_text_steps,
+		onVersionChange: function () { jawnos_text_db = null; }
+	}, done);
 }
 
 // ---- the conversation a composer's draft belongs to --------------------------

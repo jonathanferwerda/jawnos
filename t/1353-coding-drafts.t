@@ -30,7 +30,7 @@ my $agent  = source('public/js/manager/ide_agent.js');
 my $help   = source('perl/help/topics_apps.pl');
 
 # --- the store ---------------------------------------------------------------
-like($coding, qr/indexedDB\.open\('jawnos_drafts', 1\)/,
+like($coding, qr/jawnosIdbOpen\('jawnos_drafts', jawnos_drafts_schema/,
 	'the draft store is its own IndexedDB database');
 like($coding, qr/createObjectStore\('drafts'\)/,
 	'with one object store');
@@ -39,7 +39,7 @@ like($coding, qr/function jawnosDraftPut\(key, text\)/, 'a writer');
 like($coding, qr/function jawnosDraftGet\(key, cb\)/, 'a reader');
 like($coding, qr/function jawnosDraftClear\(key\)/, 'and a clearer');
 like($coding, qr/7 \* 24 \* 3600 \* 1000/, 'a week old draft is not a draft');
-like($coding, qr/indexedDB\.open/, 'IndexedDB is opened without a failure path throwing');
+like($coding, qr/typeof jawnosIdbOpen !== 'function'/, 'the store uses the shared opener, with a no-store path');
 
 # --- saved while typing ------------------------------------------------------
 like($coding, qr/\$\(document\)\.on\('input\.jawnos_draft', '\.coding_chat_input'/,
