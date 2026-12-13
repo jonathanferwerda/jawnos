@@ -3117,6 +3117,23 @@ sub coding_execute($c, $action, $touched) {
 		return join("\n", @names);
 	}
 	if ($a eq 'read') {
+		# The outline: a file's declarations with their line numbers, one step
+		# that maps a large file. The probes read a 3000-line file in ten
+		# windows; where.pl already knows every declaration in it.
+		if ($action->{'outline'}) {
+			my $given = $action->{'path'} // '';
+			my $abs = coding_path($given);
+			return 'refused: outline needs a file path inside the repo'
+				unless $abs && -f $abs;
+			my ($out) = $coding_tool_run->(
+				[ $^X, 'scripts/where.pl', '--outline', $abs ], 30, coding_repo());
+			$out = &subs::coding_text_chars($out);
+			my $rel = coding_rel($given);
+			return 'no declarations found in ' . $rel
+				unless defined $out && $out =~ /\S/;
+			$out = $coding_tool_cap->($out);
+			return 'declarations in ' . $rel . " (line, kind, name):\n" . $out;
+		}
 		# Read by symbol: {"action":"read","symbol":"coding_read_range"} with
 		# an optional "path". The chunker runs on the live text, so the range
 		# is always the file as it stands in this run - never the code
@@ -3253,7 +3270,18 @@ sub coding_execute($c, $action, $touched) {
 		my ($out) = $coding_tool_run->(\@args, 30);
 		$out = &subs::coding_text_chars($out);
 		$out = $coding_tool_cap->($out);
-		return $out =~ /\S/ ? $out : '(no matches)';
+		if ($out =~ /\S/) { return $out; }
+		# A miss is the signal for the next move. A name-shaped pattern is a
+		# declaration where.pl answers; a phrase is the person's words, which
+		# the code index answers. Saying so here is cheaper than the model
+		# guessing at another grep (a third of its greps came back empty).
+		my $name = &subs::coding_name_pattern($pattern);
+		return '(no matches) ' . $name . ' is a name, not a literal: ask locate '
+			. $name . ' (scripts/where.pl) for its declaration, or semantic for the words it comes from.'
+			if length $name;
+		return "(no matches) Those look like the person's words, not the code's: ask semantic with the same sentence - it ranks source symbols by meaning."
+			if $pattern =~ /\s/;
+		return '(no matches)';
 	}
 	if ($a eq 'git') {
 		my $sub = $action->{'sub'} // '';
@@ -3403,6 +3431,10 @@ sub coding_execute($c, $action, $touched) {
 						$code = substr($code, 0, 2000) . "\n... [trimmed]";
 					}
 					$out .= "\nbest match (" . $top_path . "):\n" . $code . "\n";
+					$out .= "\nThe best match is the answer: read or patch this range; do not grep for its name.\n";
+					$out .= 'next: {"action":"read","path":"' . $top_path . '","offset":'
+						. $start . ',"limit":' . $limit . "}\n"
+						if defined $start && $start =~ /^\d+$/ && defined $limit && $limit =~ /^\d+$/;
 				}
 			}
 			my $repo = coding_repo();

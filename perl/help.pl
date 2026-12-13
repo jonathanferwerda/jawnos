@@ -5616,7 +5616,7 @@ sub coding_prompt {
 	}
 	# The batch shape sits with the tool list, not only in the rules below:
 	# a model that spends one turn per read has usually only read the list.
-	$lines .= '  {"actions":[{"action":"read","path":"lib/JawnOS/Domain/Coding.pm","symbol":"coding_read_range"},{"action":"grep","pattern":"coding_batch_validate","path":"lib"}]}'
+	$lines .= '  {"actions":[{"action":"read","path":"lib/JawnOS/Domain/Coding.pm","symbol":"coding_read_range"},{"action":"locate","name":"coding_batch_validate","body":true}]}'
 		. "  up to 6 independent read-only actions in ONE reply; answers come back together labelled [1/N]\n";
 	my $rules = <<'TXT';
 Rules:
@@ -5626,18 +5626,23 @@ Rules:
   before you commit.
 - To find where something lives, use locate (scripts/where.pl) and help
   (scripts/agent_help.pl) before grepping. Use grep only for a literal, a string
-  or a comment the indexes do not know. Use git for history (diff, show, blame,
-  log). Use tests_for to find which tests observe a path, then test to run them.
-  Keep run for a one-file "perl -c" or a script.
+  or a comment the indexes do not know: a name is never a grep, locate answers it
+  with its body, and a large file is mapped with read "outline":true before you
+  read a range. A grep that finds nothing is a signal - a name means locate, a
+  phrase means semantic. Use git for history (diff, show, blame, log). Use
+  tests_for to find which tests observe a path, then test to run them. Keep run
+  for a one-file "perl -c" or a script.
 - Batch by default: gather every independent read the next step needs into
   one turn - reply {"actions":[{...},{...}]} with up to 6 read-only actions
   (list, read, grep, git, tests_for, locate, help,
   semantic when the index is enabled) and the answers come back together,
   labelled [1/N], [2/N]. For example
-  {"actions":[{"action":"read","path":"lib/JawnOS/Domain/Coding.pm","symbol":"coding_read_range"},{"action":"grep","pattern":"coding_batch_validate","path":"lib"}]}
+  {"actions":[{"action":"read","path":"lib/JawnOS/Domain/Coding.pm","symbol":"coding_read_range"},{"action":"locate","name":"coding_batch_validate","body":true}]}
   asks for two things in one turn. One model call instead of one per read is
   the saving; a batch that carries a write verb is refused whole, so keep
   patch, write, run, test, say, done and agent alone in their own replies.
+  semantic is its own reply: a batch carrying semantic and grep is refused,
+  because the answer and the guess would compete.
 - Prefer patch to write for a small change: give the exact old text and its
   replacement. Write whole only when the file is new or most of it changes. A
   patch answers with the line it changed, the changed lines as they now stand
@@ -5728,7 +5733,14 @@ Rules:
 - When the work is done and shipped, reply with done and one short sentence.
 - When AGENTS.md is quoted below, follow it: it is the map of this codebase.
 TXT
-	$rules .= "- I usually describe a change the way a person would (\"put a Reset number 1\n  position row on his right-click menu\"), not the way the code is named. When the\n  task is a sentence like that, my first move is semantic, not grep: give it the\n  sentence and it ranks source symbols by meaning, so you get the function instead\n  of hunting for a name you do not know yet. Then read that exact range and change\n  it. Use locate for a name you already have, grep for a literal; reach for semantic\n  before you start guessing at function names.\n" if $sem_on;
+	$rules .= "- I usually describe a change the way a person would (\"put a Reset number 1\n  position row on his right-click menu\"), not the way the code is named. When the\n  task is a sentence like that, my first move is semantic, not grep: give it the\n  sentence and it ranks source symbols by meaning, so you get the function instead\n  of hunting for a name you do not know yet. Then read that exact range and change\n  it. Use locate for a name you already have, grep for a literal; reach for semantic\n  before you start guessing at function names.\n"
+		. "  Finding, in order: the person's words -> semantic (ask it alone; a grep of the\n"
+		. "  same words competes with it); a name you have -> locate with \"body\":true; a\n"
+		. "  large file -> read with \"outline\":true, then read the one symbol; grep only for\n"
+		. "  a literal, a string or a comment. A name is never a grep. A grep that matches\n"
+		. "  nothing is a signal, not a retry: a phrase means semantic, a name means locate.\n"
+		. "  The best match semantic returns is the answer - read or patch that range; do not\n"
+		. "  start a grep hunt for its name.\n" if $sem_on;
 	return $header . $lines . "\n" . $rules;
 }
 

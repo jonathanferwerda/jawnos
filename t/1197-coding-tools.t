@@ -85,12 +85,80 @@ subtest 'grep searches the repo without a shell' => sub {
 	unlike($got, qr/^refused:/, 'and the search is not refused');
 
 	my $none = act({ action => 'grep', pattern => 'zzz_not_here_zzz', fixed => 1 });
-	is($none, '(no matches)', 'an empty search answers (no matches)');
+	like($none, qr/^\(no matches\)/, 'an empty search answers (no matches)');
+	my $name_miss = act({ action => 'grep', pattern => 'zzzMissingName', fixed => 1 });
+	like($name_miss, qr/ask locate zzzMissingName/, 'a missed name points at locate');
+	my $phrase_miss = act({ action => 'grep', pattern => 'a phrase no file has', fixed => 1 });
+	like($phrase_miss, qr/ask semantic/, 'a missed phrase points at semantic');
 
 	like(act({ action => 'grep', pattern => 'x', path => '../etc' }), qr/^refused:/,
 		'grep refuses an escaping path');
 	like(act({ action => 'grep', pattern => 'x', glob => '*.pm;id' }), qr/^refused:/,
 		'grep refuses a glob with a metacharacter');
+};
+
+# --- names, the bounce and the batch rules -----------------------------------
+# The probes grepped 25-33 identifier-shaped names per run while locate ran
+# 0-1 times: a name is a declaration, and where.pl answers it in one step. The
+# bounce is per name now, and a batch that greps a name is refused unless the
+# same batch locates it first.
+subtest 'a name is bounced to locate, a literal is not' => sub {
+	is(&subs::coding_name_pattern('thejawnCompanionAreas'), 'thejawnCompanionAreas',
+		'a CamelCase name is a name');
+	is(&subs::coding_name_pattern('pin_first'), 'pin_first', 'a snake_case name is a name');
+	is(&subs::coding_name_pattern('pin'), '', 'one lowercase word is not a name');
+	is(&subs::coding_name_pattern('number 1 position'), '', 'a phrase is not a name');
+	is(&subs::coding_name_pattern('stored.manual'), '', 'a property path is not a bare name');
+
+	my %state;
+	my %located;
+	my $bounce = &subs::coding_locate_bounce(
+		{ action => 'grep', pattern => 'thejawnCompanionPinFirst' }, \%state, \%located);
+	like($bounce, qr/"thejawnCompanionPinFirst" is a name/, 'a name grep bounces to locate');
+	like($bounce, qr/\{"action":"locate","name":"thejawnCompanionPinFirst","body":true\}/,
+		'and names the exact locate action');
+	is(&subs::coding_locate_bounce(
+		{ action => 'grep', pattern => 'thejawnCompanionPinFirst' }, \%state, \%located), '',
+		'the resend executes (the model may still want a literal)');
+	$located{'thejawnCompanionPinFirst'} = 1;
+	is(&subs::coding_locate_bounce(
+		{ action => 'grep', pattern => 'thejawnCompanionPinFirst' }, {}, \%located), '',
+		'after locate the same name greps freely');
+	is(&subs::coding_locate_bounce(
+		{ action => 'grep', pattern => 'number 1 position' }, { seen => 1 }, {}), '',
+		'a phrase is not bounced as a name once the first-grep bounce is used');
+};
+
+subtest 'a batch cannot grep a name or mix semantic with grep' => sub {
+	my ($list, $err) = &subs::coding_batch_validate(
+		{ actions => [ { action => 'grep', pattern => 'coding_read_range' } ] }, 0, {});
+	ok(!defined $list && $err =~ /greps the name coding_read_range/, 'a name grep is refused');
+
+	($list, $err) = &subs::coding_batch_validate(
+		{ actions => [ { action => 'locate', name => 'coding_read_range' },
+			{ action => 'grep', pattern => 'coding_read_range' } ] }, 0, {});
+	ok($list && !$err, 'locate then grep in one batch is allowed');
+
+	($list, $err) = &subs::coding_batch_validate(
+		{ actions => [ { action => 'semantic', query => 'the pin menu' },
+			{ action => 'grep', pattern => 'pin' } ] }, 0, {});
+	ok(!defined $list && $err =~ /semantic and grep together/,
+		'semantic and grep cannot share a batch');
+
+	($list, $err) = &subs::coding_batch_validate(
+		{ actions => [ { action => 'grep', pattern => 'number 1 position' } ] }, 0, {});
+	ok($list && !$err, 'a phrase grep still batches');
+};
+
+# --- the outline -------------------------------------------------------------
+subtest 'read outline maps a file in one step' => sub {
+	local *subs::coding_repo = sub { $root };
+	local *Manager::coding_repo = sub { $root };
+	my $out = act({ action => 'read', path => 'lib/JawnOS/Domain/Coding.pm', outline => 1 });
+	like($out, qr/declarations in lib\/JawnOS\/Domain\/Coding\.pm/, 'the outline names the file');
+	like($out, qr/^\d+\tsub coding_read_range$/m, 'and lists a declaration with its line');
+	like(act({ action => 'read', path => 'no/such/file.pm', outline => 1 }), qr/^refused:/,
+		'an outline outside the repo is refused');
 };
 
 # --- git history -------------------------------------------------------------

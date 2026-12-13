@@ -914,16 +914,30 @@ sub coding_looks_like_action {
 # write; a child that needs a check sends it alone, where the shipping guard
 # judges the command before it runs.
 sub coding_batch_validate {
-	my ($action, $child) = @_;
+	my ($action, $child, $located) = @_;
 	return (undef, undef) unless ref $action eq 'HASH' && defined $action->{'actions'};
 	my $list = $action->{'actions'};
 	return (undef, 'a batch needs an "actions" list of read-only actions')
 		unless ref $list eq 'ARRAY' && @{$list};
 	return (undef, "a batch carries at most $coding_batch_max actions; split the rest into the next turn")
 		if @{$list} > $coding_batch_max;
+	# semantic is the answer to the person's words; a grep of those same words
+	# in the same reply competes with it, and the model followed the grep in the
+	# measured probes. Keep the two in separate turns, and let semantic's best
+	# match be read or patched.
+	if (!$child && @{$list} >= 2) {
+		my @verbs = map { ref $_ eq 'HASH' ? ($_->{'action'} // '') : '' } @{$list};
+		if ((grep { $_ eq 'semantic' } @verbs) && (grep { $_ eq 'grep' } @verbs)) {
+			return (undef, 'a batch cannot carry semantic and grep together: ask semantic alone, read or patch its best match (it carries the code and the tests), then grep only for a literal you still need. A grep of the same words competes with the answer.');
+		}
+	}
 	my %ok = $child
 		? map { $_ => 1 } qw(list read)
 		: map { $_ => 1 } qw(list read grep git tests_for locate help semantic);
+	# The names this batch has located so far: seeded from the run, then each
+	# locate item in order, so [locate X, grep X] is allowed while a bare
+	# grep X is not.
+	my %located_so_far = ref $located eq 'HASH' ? %{$located} : ();
 	foreach my $i (0 .. $#{$list}) {
 		my $sub = $list->[$i];
 		return (undef, 'batch item ' . ($i + 1) . ' is not an action object')
@@ -937,8 +951,36 @@ sub coding_batch_validate {
 			? "batch item " . ($i + 1) . " ($verb): a subagent batch may carry only list and read; drop $verb or send an allowed verb alone"
 			: "batch item " . ($i + 1) . " ($verb) cannot batch; batch only list, read, grep, git, tests_for, locate, help, semantic - send $verb alone next turn")
 			unless $ok{$verb};
+		if (!$child && $verb eq 'locate') {
+			my $name = $sub->{'name'} // '';
+			$located_so_far{$name} = 1 if length $name;
+		}
+		# A batch is where most greps ride, so the name rule has to hold here
+		# too: grepping a symbol name is the declare-then-use step that locate
+		# answers in one line. [locate X, grep X] is the intended batch.
+		if (!$child && $verb eq 'grep' && ref $located eq 'HASH') {
+			my $name = &coding_name_pattern($sub->{'pattern'});
+			if (length $name && !$located_so_far{$name}) {
+				return (undef, 'batch item ' . ($i + 1) . ' greps the name ' . $name
+					. '; ask locate ' . $name . ' ("body":true) first - it gives the declaration and its body, '
+					. 'then batch the grep for its uses. A name is not a literal.');
+			}
+		}
 	}
 	return ($list, undef);
+}
+
+# A grep pattern that is really a code name: one bare identifier carrying an
+# uppercase letter or an underscore. It is the shape where.pl answers with the
+# declaration (and its body), so a grep for it is a turn spent rediscovering
+# the file. Lowercase words, phrases, patterns and paths are not this.
+sub coding_name_pattern {
+	my ($pattern) = @_;
+	$pattern = '' unless defined $pattern;
+	$pattern =~ s/^\s+|\s+$//g;
+	return '' unless $pattern =~ /^[A-Za-z_][A-Za-z0-9_]*$/;
+	return '' unless $pattern =~ /[A-Z_]/;
+	return $pattern;
 }
 
 # Whether a single batchable read is bounced back once, unexecuted, so the
@@ -953,29 +995,51 @@ sub coding_batch_bounce {
 	my ($action, $child, $bounced, $batched) = @_;
 	return '' if $bounced || $batched;
 	return '' unless ref $action eq 'HASH' && !defined $action->{'actions'};
+	# locate, semantic and grep stay out of the batch bounce: the first two are
+	# first moves whose answer the next read or patch follows, and a grep after
+	# one of them is a deliberate literal, not a read to gather.
 	my %ok = $child
 		? map { $_ => 1 } qw(list read)
-		: map { $_ => 1 } qw(list read grep git tests_for locate help semantic);
+		: map { $_ => 1 } qw(list read git tests_for help);
 	return '' unless $ok{ $action->{'action'} // '' };
 	return $child
 		? "refused: that read can batch. Send ONE actions-batch - {\"actions\":[{...},{...}]} with up to $coding_batch_max list/read actions for every independent read you need next, and the answers come back together labelled [1/N]. Do not spend a turn per read. If this turn truly needs only this one read, send it alone again and it will run."
-		: "refused: that read can batch. Send ONE actions-batch - {\"actions\":[{...},{...}]} with up to $coding_batch_max read-only actions (list, read, grep, git, tests_for, locate, help, semantic) for every independent read you need next, and the answers come back together labelled [1/N]. Do not spend a turn per read. If this turn truly needs only this one read, send it alone again and it will run.";
+		: "refused: that read can batch. Send ONE actions-batch - {\"actions\":[{...},{...}]} with up to $coding_batch_max read-only actions (list, read, git, tests_for, help) for every independent read you need next, and the answers come back together labelled [1/N]. Do not spend a turn per read. If this turn truly needs only this one read, send it alone again and it will run.";
 }
 
-# Whether a first single grep bounces once, unexecuted, until the run has
-# used locate or semantic: grep is the reliable literal search, but as a
-# first move it spends turns rediscovering what where.pl (by name, route or
-# file) and the code index (by plain words) answer directly - the coding
-# agent used locate about 0-1 times per run across the edit probes while
-# grep ran 22-100. One bounce per run, none once locate/semantic has run
-# (alone or in a batch); a grep for a literal the indexes cannot know
-# resends alone and executes. Parent only: a child may not locate or
-# semantic. $bounced/$seen are the loop's flags; '' means run it.
+# Whether a single grep bounces, unexecuted, toward the tool that answers it.
+#
+# Two rules, both measured: the probes used locate about 0-1 times per run
+# while grep ran 22-100, and a quarter to a third of those greps were a bare
+# name where.pl declares in one line. So:
+#
+# - A pattern that is a name (coding_name_pattern) bounces once per name until
+#   that name has been through locate in this run; the same name greps freely
+#   after that, because "where is it used" is a real grep.
+# - Any other first grep still bounces once per run until locate or semantic
+#   has run, as before.
+#
+# A resend executes, so a literal the indexes cannot know is never blocked for
+# long. Parent only: a child may not locate or semantic. $state is the loop's
+# hash ({once, "name:X"}), $located the run's set of located names; '' means
+# run it.
 sub coding_locate_bounce {
-	my ($action, $bounced, $seen) = @_;
-	return '' if $bounced || $seen;
+	my ($action, $state, $located) = @_;
 	return '' unless ref $action eq 'HASH' && !defined $action->{'actions'};
 	return '' unless ($action->{'action'} // '') eq 'grep';
+	$state = {} unless ref $state eq 'HASH';
+	$located = {} unless ref $located eq 'HASH';
+	my $name = &coding_name_pattern($action->{'pattern'});
+	if (length $name) {
+		return '' if $located->{$name};
+		return '' if $state->{'name:' . $name};
+		$state->{'name:' . $name} = 1;
+		return 'refused: "' . $name . '" is a name, not a literal. Ask locate first: '
+			. '{"action":"locate","name":"' . $name . '","body":true} - it gives the declaration and its body in one step. '
+			. 'After that, send this grep again if you need where it is used, and it will run.';
+	}
+	return '' if $state->{'once'} || $state->{'seen'};
+	$state->{'once'} = 1;
 	return 'refused: before grepping for where something lives, use locate (scripts/where.pl) for a name, route or file, or semantic for a plain-words description - they answer in one step what grep takes several to find. Grep is for a literal, a string or a comment the indexes do not know. If this grep is for such a literal, send it alone again and it will run.';
 }
 
@@ -2543,7 +2607,12 @@ sub coding_run_job {
 		my $master = $ENV{JAWNOS_MASTER_PID} || 0;
 		my $tries = 0;
 		my ($batch_bounced, $batch_seen) = (0, 0);
-		my ($locate_bounced, $locate_seen) = (0, 0);
+		# The lookup state is per run: %lookup_state is the bounce's own memory
+		# ({once, "name:X"}), %located_name the names that have been through
+		# locate. They replace the old once-per-run flag, which one locate
+		# satisfied before a hundred greps.
+		my %lookup_state;
+		my %located_name;
 		# The live answer is for the wait, not for the record: each turn starts
 		# it empty, the sink below rewrites `current` while the model writes, and
 		# the step that follows replaces it.
@@ -2791,7 +2860,7 @@ sub coding_run_job {
 				# this turn, and hand the answers back together. The validation
 				# is all-or-nothing like a subagent batch - a batch carrying a
 				# write verb runs nothing, so half a batch is never applied.
-				my ($batch_list, $batch_err) = &coding_batch_validate($action, 0);
+				my ($batch_list, $batch_err) = &coding_batch_validate($action, 0, \%located_name);
 				if (defined $batch_err) {
 					$obs = 'refused: ' . $batch_err;
 				}
@@ -2811,14 +2880,23 @@ sub coding_run_job {
 					}
 					$obs = &coding_batch_combine(\@items);
 					$batch_seen = 1 if @{$batch_list} >= 2;
-					$locate_seen = 1 if grep { ($_->{'action'} // '') eq 'locate' || ($_->{'action'} // '') eq 'semantic' } @{$batch_list};
+					foreach my $sub (@{$batch_list}) {
+						my $verb = $sub->{'action'} // '';
+						if ($verb eq 'locate') {
+							my $name = $sub->{'name'} // '';
+							$located_name{$name} = 1 if length $name;
+							$lookup_state{'seen'} = 1;
+						}
+						elsif ($verb eq 'semantic') {
+							$lookup_state{'seen'} = 1;
+						}
+					}
 				}
 			}
 			else {
-				my $lbounce = &coding_locate_bounce($action, $locate_bounced, $locate_seen);
+				my $lbounce = &coding_locate_bounce($action, \%lookup_state, \%located_name);
 				my $bounce = length $lbounce ? '' : &coding_batch_bounce($action, 0, $batch_bounced, $batch_seen);
 				if (length $lbounce) {
-					$locate_bounced = 1;
 					$obs = $lbounce;
 				}
 				elsif (length $bounce) {
@@ -2853,7 +2931,15 @@ sub coding_run_job {
 					}
 				}
 				if (!length $lbounce && !length $bounce) {
-					$locate_seen = 1 if ($action->{'action'} // '') eq 'locate' || ($action->{'action'} // '') eq 'semantic';
+					my $verb = $action->{'action'} // '';
+					if ($verb eq 'locate') {
+						my $name = $action->{'name'} // '';
+						$located_name{$name} = 1 if length $name;
+						$lookup_state{'seen'} = 1;
+					}
+					elsif ($verb eq 'semantic') {
+						$lookup_state{'seen'} = 1;
+					}
 					$obs = &Manager::coding_execute(undef, $action, \%touched);
 				}
 			}

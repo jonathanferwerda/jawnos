@@ -188,6 +188,12 @@ Tools:
   the JSON example (the language's example form is a grounded utterance).
   `--coding-out`/`--coding-check` and `--coding-module-check` pin the chain;
   `t/1259` proves the source bootstraps byte-for-byte and the runtime matches it.
+- `[x]` A search has a next move. A name-shaped grep bounces per name to
+  `locate` (in a batch too, where `[locate X, grep X]` is the intended pair),
+  a missed grep names semantic for a phrase and locate for a name, `semantic`
+  cannot share a batch with `grep`, and `read` with `"outline":true` maps a
+  file in one step. `scripts/coding_tools_audit.pl` prices identifier greps,
+  empty greps and reads per patch so the next probe measures it.
 - Touch: `perl/gb/03_engines_and_tools.pl`, `perl/gb/coding_tools.jawncode`,
   `perl/help.pl`, `lib/JawnOS/Manager/Part29.pm` (coding_execute), `t/1197`,
   `t/1232`, `t/1259`.

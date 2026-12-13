@@ -72,6 +72,13 @@ foreach my $run (@{$runs}) {
 		next unless length $verb;
 		$tools{$verb}++;
 		$tools{'symread'}++ if $verb eq 'read' && defined $a->{'symbol'} && length "$a->{'symbol'}";
+		# The two ways a search is wasted: grepping a name where.pl declares
+		# (locate answers it in one line) and a grep that matched nothing.
+		if ($verb eq 'grep') {
+			my $p = $a->{'pattern'} // '';
+			$tools{'idgrep'}++ if $p =~ /^[A-Za-z_][A-Za-z0-9_]*$/ && $p =~ /[A-Z_]/;
+			$tools{'nomatch'}++ if ($step->{'observation'} // '') =~ /\(no matches\)/;
+		}
 		if ($verb eq 'test') {
 			$test_any++;
 			$test_pass = 1 if ($step->{'observation'} // '') =~ /Result: PASS/;
@@ -113,9 +120,10 @@ foreach my $mode (sort keys %by_mode) {
 	my $finished_n = grep { $_->{'finished'} } @{$rows};
 	my $testpass_n = grep { $_->{'test_pass'} } @{$rows};
 	my %tools;
-	foreach my $k (qw(grep locate semantic read symread patch)) {
+	foreach my $k (qw(grep idgrep nomatch locate semantic read symread patch)) {
 		$tools{$k} = mean([ map { $_->{'tools'}{$k} // 0 } @{$rows} ]);
 	}
+	my $reads_per_patch = $tools{'patch'} > 0 ? $tools{'read'} / $tools{'patch'} : 0;
 	$report{$mode} = {
 		runs        => scalar @{$rows},
 		finished    => 0 + $finished_n,
@@ -126,6 +134,7 @@ foreach my $mode (sort keys %by_mode) {
 		tin_med     => med([ map { $_->{'tin'} } @{$rows} ]),
 		wall_med_s  => med([ map { $_->{'wall'} } @{$rows} ]),
 		tools_mean  => \%tools,
+		reads_per_patch => $reads_per_patch,
 	};
 }
 
@@ -140,8 +149,10 @@ foreach my $mode (sort keys %report) {
 	printf "%-9s %5d %5d/%-3d %8.0f %9.0f %8.0f %7.0fs\n",
 		$mode, $r->{'runs'}, $r->{'finished'}, $r->{'runs'},
 		$r->{'steps_med'}, $r->{'calls_med'}, $r->{'tin_med'} / 1000, $r->{'wall_med_s'};
-	printf "  tests %d/%d PASS; mean tools/run: grep %.1f locate %.1f semantic %.1f read %.1f (symbol %.1f) patch %.1f\n",
+	printf "  tests %d/%d PASS; mean tools/run: grep %.1f (identifier %.1f, no match %.1f) locate %.1f semantic %.1f read %.1f (symbol %.1f) patch %.1f, reads/patch %.1f\n",
 		$r->{'test_pass'}, $r->{'test_runs'},
-		$r->{'tools_mean'}{'grep'}, $r->{'tools_mean'}{'locate'}, $r->{'tools_mean'}{'semantic'},
-		$r->{'tools_mean'}{'read'}, $r->{'tools_mean'}{'symread'}, $r->{'tools_mean'}{'patch'};
+		$r->{'tools_mean'}{'grep'}, $r->{'tools_mean'}{'idgrep'}, $r->{'tools_mean'}{'nomatch'},
+		$r->{'tools_mean'}{'locate'}, $r->{'tools_mean'}{'semantic'},
+		$r->{'tools_mean'}{'read'}, $r->{'tools_mean'}{'symread'}, $r->{'tools_mean'}{'patch'},
+		$r->{'reads_per_patch'};
 }

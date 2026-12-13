@@ -25,6 +25,11 @@ require './perl/help.pl';
 		'the rule gives the kind of sentence a person actually writes');
 	like($prompt, qr/Use locate for a name you already have, grep for a literal/,
 		'and says when locate and grep are the right tool');
+	like($prompt, qr/ask it alone; a grep of the/, 'semantic is asked alone, not beside a grep');
+	like($prompt, qr/large file -> read with "outline":true/, 'a large file is mapped by its outline first');
+	like($prompt, qr/A name is never a grep/, 'a name is never a grep');
+	like($prompt, qr/is a signal, not a retry/, 'a zero-match grep is a signal, not a retry');
+	like($prompt, qr/best match semantic returns is the answer/, 'the semantic best match is the answer');
 	unlike($prompt, qr/cannot name the symbol/,
 		'the old "only when you cannot name it" escape hatch is gone');
 }
@@ -66,6 +71,13 @@ require './perl/help.pl';
 	unlike($prompt, qr/\{"action":"push"/, 'the conversation does not advertise push');
 	unlike($prompt, qr/\{"action":"restart"/, 'nor restart');
 	like($prompt, qr/finish by landing/i, 'it still lands the branch it committed');
+}
+
+{
+	my ($read) = grep { ($_->{'name'} // '') eq 'read' } @gb::coding_tools;
+	like($read->{'desc'}, qr/"outline":true/, 'the read tool advertises the outline');
+	my ($grep) = grep { ($_->{'name'} // '') eq 'grep' } @gb::coding_tools;
+	like($grep->{'desc'}, qr/A name is not a literal/, 'grep says a name is not a literal');
 }
 
 {

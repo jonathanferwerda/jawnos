@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5646 - coding agent: route a search to the tool that answers it
 - v0.1.5645 - desktop: the GTK panel leaves a version restart to the page
 - v0.1.5644 - Health Mood: one Sources control for the automatic feeling reads
 - v0.1.5643 - zoom: Ctrl+Shift+ +/- scales the front window's text; agent config names its host

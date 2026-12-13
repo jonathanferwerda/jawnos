@@ -150,15 +150,16 @@ ok(!&subs::coding_child_allowed('agent'), 'a child may not start another child')
 	is(&subs::coding_batch_bounce({ action => 'grep', pattern => 'x' }, 1, 0, 0), '',
 		'a child grep does not bounce: it cannot batch alone');
 
-	like(&subs::coding_locate_bounce({ action => 'grep', pattern => 'x', path => 'lib' }, 0, 0),
+	my %state;
+	like(&subs::coding_locate_bounce({ action => 'grep', pattern => 'x', path => 'lib' }, \%state, {}),
 		qr/before grepping for where something lives/, 'a first single grep bounces to locate/semantic');
-	is(&subs::coding_locate_bounce({ action => 'grep', pattern => 'x' }, 1, 0), '',
+	is(&subs::coding_locate_bounce({ action => 'grep', pattern => 'x' }, { once => 1 }, {}), '',
 		'no second locate bounce in one run');
-	is(&subs::coding_locate_bounce({ action => 'grep', pattern => 'x' }, 0, 1), '',
+	is(&subs::coding_locate_bounce({ action => 'grep', pattern => 'x' }, { seen => 1 }, {}), '',
 		'no locate bounce once locate/semantic has run');
-	is(&subs::coding_locate_bounce({ action => 'read', path => 'a.pl' }, 0, 0), '',
+	is(&subs::coding_locate_bounce({ action => 'read', path => 'a.pl' }, {}, {}), '',
 		'a first read does not bounce');
-	is(&subs::coding_locate_bounce({ actions => [ { action => 'grep', pattern => 'x' } ] }, 0, 0), '',
+	is(&subs::coding_locate_bounce({ actions => [ { action => 'grep', pattern => 'x' } ] }, {}, {}), '',
 		'a batched grep does not bounce');
 
 	{
@@ -412,18 +413,21 @@ sub run_fake_job {
 	ok($job->{'done'} && !$job->{'error'}, 'the Minion job is finished');
 }
 
-# A first single grep bounces to locate/semantic once; the run then proceeds.
+# A first single grep bounces to locate/semantic once; semantic is asked on its
+# own (a batch with semantic and grep is refused), then the literal grep runs.
 {
 	my ($state, $job, $calls, $executed) = run_fake_job(sub {
 		my $n = shift;
 		return ('{"action":"grep","pattern":"needle","path":"lib"}', undef) if $n == 1;
-		return ('{"actions":[{"action":"semantic","query":"where the needle lives"},{"action":"grep","pattern":"needle","path":"lib"}]}', undef) if $n == 2;
+		return ('{"action":"semantic","query":"where the needle lives"}', undef) if $n == 2;
+		return ('{"action":"grep","pattern":"needle","path":"lib"}', undef) if $n == 3;
 		return ('{"action":"done","text":"located"}', undef);
 	});
-	is($calls, 3, 'the bounced grep, the batch and done take three calls');
+	is($calls, 4, 'the bounced grep, semantic, the literal and done take four calls');
 	like($state->{'steps'}[0]{'observation'}, qr/^refused: before grepping/, 'the first single grep bounces');
-	is($state->{'steps'}[1]{'action'}{'action'}, 'semantic', 'the batch answers semantic first');
-	is_deeply($executed, [ 'semantic', 'grep', 'done' ], 'the bounced grep never executes; the batched one does');
+	is($state->{'steps'}[1]{'action'}{'action'}, 'semantic', 'semantic is its own reply');
+	is($state->{'steps'}[2]{'action'}{'action'}, 'grep', 'the literal grep follows it');
+	is_deeply($executed, [ 'semantic', 'grep', 'done' ], 'the bounced grep never executes; the resent one does');
 	ok($job->{'done'} && !$job->{'error'}, 'the Minion job is finished');
 }
 

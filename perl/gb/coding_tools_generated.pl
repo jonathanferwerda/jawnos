@@ -18,13 +18,13 @@ our @coding_tools_generated = (
 	},
 	{
 		name => 'read',
-		desc => 'read a file inside the repo, one range of it with "offset" (first line, 1-based) and "limit" (line count, capped at 200), or one named symbol with "symbol" (the exact lines of that sub/function as the file stands now; "path" may be omitted when the name is unambiguous, and an ambiguous name answers with the candidate ranges instead). Batchable: several independent reads can ride in one actions reply',
+		desc => 'read a file inside the repo, one range of it with "offset" (first line, 1-based) and "limit" (line count, capped at 200), one named symbol with "symbol" (the exact lines of that sub/function as the file stands now; "path" may be omitted when the name is unambiguous, and an ambiguous name answers with the candidate ranges instead), or the file\'s declaration map with "outline":true (one line per function, sub or variable, with its line number). Use outline before reading a large file in windows, then read one symbol. Batchable: several independent reads can ride in one actions reply',
 		example => '{"action":"read","path":"lib/JawnOS/Domain/Coding.pm","symbol":"coding_read_range"}',
 		surfaces => [qw(coding watch)],
 	},
 	{
 		name => 'grep',
-		desc => 'search the repo for a literal or a pattern; "path" defaults to the root, "glob" narrows it (for example *.pm), and "fixed":true treats the pattern as plain text. Uses rg when installed, else grep. Capped. Batchable with other independent reads',
+		desc => 'search the repo for a literal or a pattern; "path" defaults to the root, "glob" narrows it (for example *.pm), and "fixed":true treats the pattern as plain text. Uses rg when installed, else grep. Capped. A name is not a literal: locate answers a declaration in one step, and semantic answers the person\'s words. Batchable with other independent reads',
 		example => '{"action":"grep","pattern":"coding_execute","path":"lib","glob":"*.pm","fixed":true}',
 		surfaces => [qw(coding)],
 	},

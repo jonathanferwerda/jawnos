@@ -39,21 +39,29 @@ ok($? != 0, 'a non-numeric --days is refused');
 # runs above never reach the aggregation the first live run crashed in).
 {
 	my $now = time() * 1000;
-	my $state = JSON::PP->new->encode({ semantic_mode => 'block', steps => [] });
+	my $state = JSON::PP->new->encode({ semantic_mode => 'audit', steps => [] });
 	$dbh->do('insert into agent_run (id, kind, name, state, started, finished, state_json) values (?,?,?,?,?,?,?)',
 		undef, '990001', 'coding', 'audit-fixture', 'finished', "$now", "$now", $state);
 	$dbh->do('insert into agent_step (uuid, run_id, seq, action_json, observation) values (?,?,?,?,?)',
 		undef, 'audit-fixture-1', '990001', 0, '{"action":"grep","pattern":"x"}', '');
 	$dbh->do('insert into agent_step (uuid, run_id, seq, action_json, observation) values (?,?,?,?,?)',
 		undef, 'audit-fixture-2', '990001', 1, '{"action":"read","path":"a.pl","symbol":"foo"}', '');
+	$dbh->do('insert into agent_step (uuid, run_id, seq, action_json, observation) values (?,?,?,?,?)',
+		undef, 'audit-fixture-3', '990001', 2, '{"action":"grep","pattern":"coding_read_range"}', '');
+	$dbh->do('insert into agent_step (uuid, run_id, seq, action_json, observation) values (?,?,?,?,?)',
+		undef, 'audit-fixture-4', '990001', 3, '{"action":"grep","pattern":"a phrase"}', '(no matches)');
 	$dbh->do('insert into ai_spend (uuid, run, tokens_in, tokens_out, calls, metered) values (?,?,?,?,?,?)',
-		undef, 'audit-fixture-3', '990001', 1234, 10, 1, 1);
+		undef, 'audit-fixture-5', '990001', 1234, 10, 1, 1);
 	my $out = `perl "$script" --days 1 --json 2>/dev/null`;
 	my $data = eval { JSON::PP->new->decode($out) };
-	ok(ref $data->{'modes'}{'block'} eq 'HASH', 'a block-mode run groups under block');
-	cmp_ok($data->{'modes'}{'block'}{'runs'} + 0, '>=', 1, '...as a counted run');
-	cmp_ok($data->{'modes'}{'block'}{'finished'} + 0, '>=', 1, '...counted finished');
-	is($data->{'modes'}{'block'}{'tin_med'} + 0, 1234, '...with its banked tokens');
+	ok(ref $data->{'modes'}{'audit'} eq 'HASH', 'a run groups under its mode');
+	cmp_ok($data->{'modes'}{'audit'}{'runs'} + 0, '>=', 1, '...as a counted run');
+	cmp_ok($data->{'modes'}{'audit'}{'finished'} + 0, '>=', 1, '...counted finished');
+	is($data->{'modes'}{'audit'}{'tin_med'} + 0, 1234, '...with its banked tokens');
+	is($data->{'modes'}{'audit'}{'tools_mean'}{'grep'} + 0, 3, '...counting every grep');
+	is($data->{'modes'}{'audit'}{'tools_mean'}{'idgrep'} + 0, 1, '...the identifier-shaped one');
+	is($data->{'modes'}{'audit'}{'tools_mean'}{'nomatch'} + 0, 1, '...and the empty one');
+	is($data->{'modes'}{'audit'}{'reads_per_patch'} + 0, 0, 'reads/patch is 0 when nothing patched');
 	$dbh->do('delete from ai_spend where run = ?', undef, '990001');
 	$dbh->do('delete from agent_step where run_id = ?', undef, '990001');
 	$dbh->do('delete from agent_run where id = ?', undef, '990001');
