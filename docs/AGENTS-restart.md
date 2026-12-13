@@ -80,7 +80,9 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   parts (js/css/views/shell) and leaves the frozen `server` part, commit and fingerprint alone, while
   `subs::jawn_version` forgets its cache so cached renders and the `?string=` buster follow the new `VERSION`.
   The websocket worker notices the parts moved on its next beat and sends them, so an open page follows a
-  script change without a boot; a CSS/template change is applied in place. A prose-only landing has no asset
+  script change without a boot; a CSS/template change is applied in place. A page can also pin itself to
+  the build it loaded (the IDE's Detach): a script change then waits as the press-to-update note, even on
+  a hidden tab, while CSS, templates, widgets and chunks still land. A prose-only landing has no asset
   part to move, but its `VERSION` did, so it touches the marker too - that is what keeps `jawn_version` in
   step and stops the desktop supervisor from seeing a mismatch and restarting the tree. A `.pl`/`.pm`,
   `database/`, `jawn` or `config.json` change still restarts, as does any path the classifier does not

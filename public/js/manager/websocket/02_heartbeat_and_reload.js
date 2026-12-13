@@ -565,6 +565,19 @@ function jawnosUpdateAutoReload() {
 	try { return localStorage.getItem('jawnos_update_autoreload') === 'on'; } catch (e) { return false; }
 }
 
+// A page can be pinned to the build it loaded, from the IDE's Detach. It is a
+// per-screen choice like Auto-reload: a script or shell move then waits for the
+// press in every case, while stylesheets, templates, widgets and chunks still
+// land live. The update note stays as the deliberate way to take the scripts,
+// so a pinned page is never stuck without one.
+function jawnosUpdateHold() {
+	try { return localStorage.getItem('jawnos_update_hold') === 'on'; } catch (e) { return false; }
+}
+
+function jawnosUpdateHoldSet(on) {
+	try { localStorage.setItem('jawnos_update_hold', on ? 'on' : 'off'); } catch (e) {}
+}
+
 // A script (or the shell) changed: one reload is the only safe answer. Off
 // waits for the press even when the window is covered or otherwise unfocused;
 // On takes a hidden tab at once. Either way a waiting page is still holding the
@@ -580,8 +593,9 @@ function jawnosUpdateQuietReload(parts, version) {
 	window.jawnos_update_requested = sig;
 	var save = function () { if (typeof jawnosCodingChatSave === 'function') { jawnosCodingChatSave(); } };
 	save();
+	// Pinned to this build: the press is the only way, even on a hidden tab.
 	var auto = jawnosUpdateAutoReload();
-	if (auto && document.hidden) { jawnosReloadWhenReady(); return; }
+	if (auto && !jawnosUpdateHold() && document.hidden) { jawnosReloadWhenReady(); return; }
 	if ($('#jawnos_update_pill').length) { return; }
 	// The page is going to wait: drop the old build's sockets now, so its
 	// connection pool is free for the app while the press is pending.
@@ -593,12 +607,12 @@ function jawnosUpdateQuietReload(parts, version) {
 	pill.on('click', function () { save(); jawnosReloadWhenReady(); });
 	$('body').append(pill);
 	// A note shown in view waits for the press, but a tab that becomes hidden
-	// takes it at once - if Auto-reload is on now. The switch is read when the
-	// event fires, not when the pill was raised, so turning it off after the
-	// pill appeared really does stop the hidden-tab reload, and turning it on
-	// after the pill appeared arms it.
+	// takes it at once - if Auto-reload is on now and the page is not pinned.
+	// The switches are read when the event fires, not when the pill was raised,
+	// so turning either off after the pill appeared really does stop the
+	// hidden-tab reload, and turning it on after the pill appeared arms it.
 	$(document).off('visibilitychange.jawnos_update_pill').on('visibilitychange.jawnos_update_pill', function () {
-		if (document.hidden && $('#jawnos_update_pill').length && jawnosUpdateAutoReload()) { save(); jawnosReloadWhenReady(); }
+		if (document.hidden && $('#jawnos_update_pill').length && jawnosUpdateAutoReload() && !jawnosUpdateHold()) { save(); jawnosReloadWhenReady(); }
 	});
 }
 

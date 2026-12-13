@@ -90,6 +90,10 @@ change is a stylesheet edit applied in place.
    so a tuning change lands as CSS (already applied in place) instead of JS.
 6. **The gate** — a test that fails when a shell file grows a reference to app logic, and a rate
    report that makes the number visible on a cadence.
+7. **A pinned page** — the IDE's **Detach** holds the build the page loaded: a script or shell move
+   waits as the press-to-update note even on a hidden tab, while CSS, templates, widgets and chunks
+   still land. It changes no landing's classification, but it keeps a review session on `working`
+   stable, so the probe sees a wait rather than a refresh.
 
 ## Stages
 

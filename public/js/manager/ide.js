@@ -387,6 +387,36 @@ function ideContentSet(text, file, win) {
 
 
 
+// ---- Detach: stay on this build while reviewing ---------------------------
+// The switch is per screen (localStorage, beside Auto-reload), so every IDE
+// window on this browser shows the same state. It pins the manager's scripts:
+// the editor, the tree and the chat still call the running server, so the code
+// under review stays current, while a landed script change waits as the update
+// note instead of taking the window away.
+function ideHoldPaint(win) {
+	var w = ideWind(win);
+	if (!w.length) { return; }
+	var on = (typeof jawnosUpdateHold === 'function') ? jawnosUpdateHold() : false;
+	w.find('.ide_hold').toggleClass('active', on).attr('aria-pressed', on ? 'true' : 'false');
+}
+
+function ideHoldToggle(win) {
+	if (typeof jawnosUpdateHoldSet !== 'function') { return; }
+	var on = !jawnosUpdateHold();
+	jawnosUpdateHoldSet(on);
+	$('.wind[app="ide"]').each(function () { ideHoldPaint($(this)); });
+	if (typeof jawnosUpdateNote === 'function') {
+		var say = on ? 'Staying on this build' : 'Following new builds again';
+		jawnosUpdateNote((typeof jawnosT === 'function') ? jawnosT(say) : say);
+	}
+}
+
+$(document).on('click', '.ide_hold', function() {
+	ideHoldToggle(ideWindowOr(this));
+});
+
+
+
 $(document).on('click', '#ide_toggle', function() {
 	ideFolderSelector(undefined, undefined, ideWind(this));
 });

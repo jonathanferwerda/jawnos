@@ -49,6 +49,22 @@
 	#ide_navbar .ide_mode_button + .ide_mode_button { border-left: 1px solid var(--line); }
 	#ide_navbar .ide_mode_button:hover { background: var(--panel); color: var(--ink); }
 	#ide_navbar .ide_mode_button.active { background: var(--panel); color: var(--ink); font-weight: 600; }
+	#ide_navbar .ide_hold {
+		flex: 0 0 auto;
+		box-sizing: border-box;
+		height: 30px;
+		padding: 0 10px;
+		border: 1px solid var(--line);
+		border-radius: 9px;
+		background: transparent;
+		color: var(--ink-muted);
+		font-family: inherit;
+		font-size: 12px;
+		line-height: 1;
+		cursor: var(--jawnos-cursor-pointer, pointer);
+	}
+	#ide_navbar .ide_hold:hover { background: var(--panel); color: var(--ink); }
+	#ide_navbar .ide_hold.active { background: var(--panel); color: var(--ink); border-color: var(--ide-accent); font-weight: 600; }
 
 	#ide_open_tabs {
 		display: flex; align-items: center; gap: 6px;
@@ -149,6 +165,7 @@
 				<% } %>
 			<% } %>
 		</span>
+		<button type="button" class="ide_hold" aria-pressed="false" hint="<%= &subs::ui('Stay on this build while you work: a landed script change waits as the update note instead of reloading, while styles and templates still land. Press again to follow new builds.') %>"><%= &subs::ui('Detach') %></button>
 		<span class="ide_mode_switch" role="group" aria-label="Mode">
 			<button type="button" class="ide_mode_button<%= $ide_mode eq 'files' ? ' active' : '' %>" data-mode="files" hint="Files">Files</button>
 			<button type="button" class="ide_mode_button<%= $ide_mode eq 'agent' ? ' active' : '' %>" data-mode="agent" hint="Agent">Agent</button>
@@ -195,6 +212,7 @@
 	var ideCwd = '<%= &subs::home($settings->{'folder_selector'}) %>';
 	ideStateCwd(ideWin, ideCwd);
 	ideStateView(ideWin, <%== $view_json %>);
+	if (typeof ideHoldPaint === 'function') { ideHoldPaint(ideWin); }
 	if (ideMode === 'files') {
 		var ideS = ideStateFor(ideWin);
 		ideS.searchActive = (ideWin.find('.ide_search').val() || '') !== '';

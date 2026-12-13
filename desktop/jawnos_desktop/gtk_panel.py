@@ -953,13 +953,17 @@ class Dashboard(Gtk.Window):
                             self._update_pending_at = now
                     else:
                         self._update_pending = None
-                    # The page loads the bundle once. When the manager's version
-                    # changes (a push plus a restart, ours or another agent's),
-                    # reload the view so it is never left on old JS.
+                    # A moved version is the page's own to take, exactly as the
+                    # Qt shell's supervisor leaves it: the socket reconnects,
+                    # the revision handler offers the press-to-update note, and
+                    # a page that asked to stay on its build (the IDE's Detach)
+                    # is not taken away mid-review. Record the move so the next
+                    # restart's baseline is current; do not reload the view
+                    # from here. Only a restart this panel performed (above)
+                    # reloads it, because the tree was down under the page.
                     disk_version = self._manager_version()
-                    if self._web_panel is not None and disk_version and disk_version != self._view_version:
+                    if disk_version and disk_version != self._view_version:
                         self._view_version = disk_version
-                        GLib.idle_add(self._reload_web_view)
                 finally:
                     self._guard_lock.release()
             GLib.idle_add(self._render, jawn, ble, tail)

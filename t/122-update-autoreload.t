@@ -1,10 +1,12 @@
-# tests-for: perl/help/topics_configure.pl public/js/manager/configure/03_platform_misc.js public/js/manager/configure/01_update_controls.js public/js/manager/websocket/02_heartbeat_and_reload.js public/js/manager/websocket/01_message_handler.js lib/JawnOS/Manager/Part35.pm lib/JawnOS/Controller/manager_ws.pm lib/JawnOS/Domain/Generate.pm lib/JawnOS/Domain/Loader.pm templates/configure/device_lister/body.html.ep templates/layouts/manager.html.ep
+# tests-for: perl/help/topics_configure.pl perl/help/topics_apps.pl public/js/manager/configure/03_platform_misc.js public/js/manager/configure/01_update_controls.js public/js/manager/websocket/02_heartbeat_and_reload.js public/js/manager/websocket/01_message_handler.js public/js/manager/ide.js templates/ide.html.ep lib/JawnOS/Manager/Part35.pm lib/JawnOS/Controller/manager_ws.pm lib/JawnOS/Domain/Generate.pm lib/JawnOS/Domain/Loader.pm templates/configure/device_lister/body.html.ep templates/layouts/manager.html.ep
 # covers:    Auto-reload on update is a per-device choice, off by default. Off
 #            means pill only: a shipped script change waits for the press even
 #            when the window is covered or otherwise unfocused, and the waiting
 #            page drops the old build's sockets so its connection pool stays
 #            free. A hidden tab takes the update at once only when Auto-reload
-#            is on.
+#            is on. Detach (the IDE toolbar) pins a page to the build it
+#            loaded: the hidden-tab path is refused too, while stylesheets,
+#            templates, widgets and chunks still land in place.
 
 use strict;
 use warnings;
@@ -33,8 +35,8 @@ like($reload, qr/localStorage\.getItem\('jawnos_update_autoreload'\) === 'on'/,
 # --- off waits for the press; hidden takes it only with Auto-reload --------
 like($reload, qr/var auto = jawnosUpdateAutoReload\(\);/,
 	'the quiet-reload path asks the reader');
-like($reload, qr/if \(auto && document\.hidden\) \{ jawnosReloadWhenReady\(\); return; \}/,
-	'only Auto-reload plus a hidden tab takes the update without a press');
+like($reload, qr/if \(auto && !jawnosUpdateHold\(\) && document\.hidden\) \{ jawnosReloadWhenReady\(\); return; \}/,
+	'only Auto-reload plus a hidden tab, with the page not pinned, takes the update without a press');
 unlike($reload, qr/!document\.hasFocus\(\)/,
 	'a covered or unfocused page is not a reason to reload on its own');
 
@@ -74,8 +76,39 @@ like($reload, qr/tries >= 4/, 'and a tree held at two builds stops reloading in 
 # hidden-tab reload, and turning it on after the pill appeared arms it.
 like($reload, qr/\$\(document\)\.off\('visibilitychange\.jawnos_update_pill'\)\.on\('visibilitychange\.jawnos_update_pill'/,
 	'the hidden-tab listener is armed once, replacing any earlier copy');
-like($reload, qr/document\.hidden && \$\('#jawnos_update_pill'\)\.length && jawnosUpdateAutoReload\(\)/,
-	'and it re-checks the switch at fire time');
+like($reload, qr/document\.hidden && \$\('#jawnos_update_pill'\)\.length && jawnosUpdateAutoReload\(\) && !jawnosUpdateHold\(\)/,
+	'and it re-checks both switches at fire time');
+
+# --- Detach pins the page to the build it loaded ---------------------------
+# The IDE's Detach is the review switch: a landed script change waits for the
+# press in every case, while stylesheets, templates, widgets and chunks still
+# land live. It is per screen, like Auto-reload.
+like($reload, qr/function jawnosUpdateHold\(\)/,
+	'a single reader answers whether the page is pinned');
+like($reload, qr/localStorage\.getItem\('jawnos_update_hold'\) === 'on'/,
+	'it reads the namespaced per-screen key');
+like($reload, qr/function jawnosUpdateHoldSet\(on\)/,
+	'and a setter writes it');
+like($reload, qr/localStorage\.setItem\('jawnos_update_hold', on \? 'on' : 'off'\)/,
+	'as on or off');
+like($reload, qr/if \(auto && !jawnosUpdateHold\(\) && document\.hidden\)/,
+	'a pinned page never takes a hidden tab on its own');
+like($reload, qr/if \(what\.css \|\| what\.views \|\| what\.server\) \{/,
+	'stylesheets and templates still land in place while pinned');
+
+# The switch rides the IDE navbar, in Files and Agent alike, and the IDE help
+# explains what it holds.
+my $ide_tpl  = read_file("$root/templates/ide.html.ep");
+my $ide_js   = read_file("$root/public/js/manager/ide.js");
+my $ide_help = read_file("$root/perl/help/topics_apps.pl");
+like($ide_tpl, qr/class="ide_hold"/, 'the IDE navbar carries the Detach switch');
+like($ide_tpl, qr/&subs::ui\('Detach'\)/, 'its label goes through subs::ui so it is translatable');
+like($ide_tpl, qr/ideHoldPaint\(ideWin\)/, 'the window paints the remembered state at boot');
+like($ide_js, qr/function ideHoldPaint\(win\)/, 'the IDE has one painter for the switch');
+like($ide_js, qr/function ideHoldToggle\(win\)/, 'and one toggle');
+like($ide_js, qr/jawnosUpdateHoldSet\(on\)/, 'the toggle writes the per-screen choice');
+like($ide_help, qr/Detach in the toolbar pins this window to the build it loaded/,
+	'the IDE help explains the switch and its scope');
 
 # --- the checkbox writes the choice ----------------------------------------
 like($misc, qr/function jawnosUpdateAutoreloadPaint\(\)/,

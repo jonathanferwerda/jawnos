@@ -101,6 +101,16 @@ like($gtk_panel, qr/start_now=not args\.url and not args\.no_start/,
 like($gtk_panel, qr/if start_now and not jawn:\s*\n(?:\s*#[^\n]*\n)*\s*core\.start_all/,
 	'from the first tick, before the status is painted');
 
+# --- a moved version is the page's own to take -------------------------------
+# The panel used to reload the embedded view whenever VERSION on disk moved,
+# including landings that never touched the client. The Qt shell deliberately
+# leaves it to the page's revision handler; the GTK panel now does the same, so
+# the press-to-update note (and the IDE's Detach) decide.
+like($gtk_panel, qr/A moved version is the page's own to take/,
+	'the GTK panel leaves a moved version to the page');
+like($gtk_panel, qr/if disk_version and disk_version != self\._view_version:\n\s*self\._view_version = disk_version\n(?!\s*GLib\.idle_add\(self\._reload_web_view\))/,
+	'it records the version instead of reloading the view');
+
 # --- the GTK shell ------------------------------------------------------------
 like($gtk_shell, qr/require_version\("WebKit2", "4\.1"\)/, 'the view loads WebKitGTK 4.1');
 like($gtk_shell, qr/enable-webrtc/, 'and asks the build for WebRTC where it has it');
