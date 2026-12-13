@@ -154,11 +154,15 @@ like($writer, qr/remote_available_announce_action\(\$c, \{ newest => \$app->\{'s
 my $available = read_file("$root/lib/JawnOS/Controller/manager_misc13.pm");
 like($available, qr/context => 'sync_priority'/, 'the receiving machine remembers which table moved');
 like($available, qr/table => \$table,/, 'and hands the hint on over the relay');
+like($available, qr/context => 'sync_row'/, 'the announce also remembers the row time');
+like($available, qr/my \$hinted = \(length \$table && \$newest > 0\)/, 'and nudges a pull even below the watermark');
 my $sync = read_file("$root/lib/JawnOS/Domain/Sync.pm");
 like($sync, qr/\$rank\{\$priority\} = -1/, 'the capped pull gives the hinted table the slot');
+like($sync, qr/sub sync_row_hint/, 'and can add the row cut to the plan');
 my $part36 = read_file("$root/lib/JawnOS/Manager/Part36.pm");
 like($part36, qr/context => 'sync_priority'/, 'the pull reads the table hint for its peer');
 like($part36, qr/sync_plan_step\(\$plan, 1, \$seen, \$priority_table\)/, 'and passes it to the plan step');
+like($part36, qr/sync_row_hint\(\$plan, \$row_hint\)/, 'the pull reads the row cut too');
 
 # --- the uploader shows the picture before the answer ----------------------
 my $js = read_file("$root/public/js/manager/manager/06_appointment_distance.js");

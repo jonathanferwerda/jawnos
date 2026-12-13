@@ -18,6 +18,7 @@ use File::Temp qw(tempdir);
 my $root = root();
 
 ok( subs::provides('sync_plan_step'), 'the domain loader maps sync_plan_step' );
+ok( subs::provides('sync_row_hint'), 'and the row hint that can force a band' );
 ok( subs::provides('sync_bucket_gaps'), 'the domain loader maps sync_bucket_gaps' );
 ok( subs::provides('sync_bucket_band_for'), 'the domain loader maps sync_bucket_band_for' );
 require JawnOS::Domain::Sync;
@@ -86,6 +87,22 @@ is_deeply( subs::sync_plan_step($plan, 9), $plan, 'a plan already inside the cap
 is_deeply( subs::sync_plan_step({}, 1), {}, 'an empty plan stays empty' );
 is_deeply( subs::sync_plan_step($plan, 0), $plan, 'a non-positive cap means no cap' );
 is_deeply( subs::sync_plan_step(undef, 1), {}, 'a missing plan is an empty plan' );
+
+# A media announce names the row's own write time. It must add that cut to the
+# plan even when the table was not divergent, so a row below the watermark is
+# still read; the cap then gives it the slot through the priority table.
+{
+	my ($hinted, $applied) = subs::sync_row_hint({ notes => 100 }, "appointments\t1797197605000");
+	is($applied, 1, 'a row hint applies');
+	is($hinted->{'appointments'}, 1797197604999, 'and adds a cut just below the row');
+	is($hinted->{'notes'}, 100, 'leaving the other plan entries alone');
+	my ($kept, $kept_applied) = subs::sync_row_hint({ appointments => 100 }, "appointments\t1797197605000");
+	is($kept_applied, 1, 'a row hint still applies when the table is already in the plan');
+	is($kept->{'appointments'}, 100, 'but never moves an earlier cut forward');
+	my ($invalid, $invalid_applied) = subs::sync_row_hint({}, "appointments\tnot-a-time");
+	is($invalid_applied, 0, 'a malformed hint is ignored');
+	is_deeply($invalid, {}, 'and adds nothing');
+}
 
 # Carry-only streams never start a pull. A machine's own ai_house row differs
 # from every peer's by design, so it stayed divergent forever; because a capped

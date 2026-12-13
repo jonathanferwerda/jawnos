@@ -242,6 +242,23 @@ sub sync_plan_step {
 	return \%step;
 }
 
+# A media write announces the row's own server_time and table. If that row sits
+# below the puller's watermark, the normal forward delta and the band-union test
+# can both skip it. The announce turns into a small cut just below the row, so
+# the next pull reads that band even when the table's newest row is older than
+# the puller's. Returns the plan and whether the hint applied.
+sub sync_row_hint {
+	my ($plan, $hint) = @_;
+	$plan = {} unless ref $plan eq 'HASH';
+	return ($plan, 0) unless defined $hint && length $hint;
+	my ($table, $at) = split /\t/, $hint, 2;
+	return ($plan, 0) unless defined $table && $table =~ /^[a-z_]+$/
+		&& defined $at && $at =~ /^\d+$/ && $at > 0;
+	my $cut = $at - 1;
+	$plan->{$table} = $cut if !defined $plan->{$table} || $plan->{$table} > $cut;
+	return ($plan, 1);
+}
+
 sub sync_map_encode {
 	my ($map) = @_;
 	return '' unless ref $map eq 'HASH';

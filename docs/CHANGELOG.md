@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5822 - sync: pull the announced row's band, and pin the image editor's stamp
 - v0.1.5821 - media stops: an unreadable length cannot schedule or backdate, and media stops always measure from the press
 - v0.1.5819 - music: the Plays row also says how long the track was watched
 - v0.1.5817 - Guide: clock answers, staged timer/snooze commands and their fast paths

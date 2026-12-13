@@ -279,6 +279,21 @@ sub remote_machine_reconnector($c) {
 						my $plan = &subs::sync_plan($my_digest, $rj->{'digest'}, $rj->{'above'} || {}, $seen, $bands);
 						my $plan_differs = (ref $plan eq 'HASH' && scalar keys %{$plan}) ? 1 : 0;
 						my $plan_pull = $plan_differs ? 1 : 0;
+						# A media write announces the row's own write time. If it sits
+						# below our watermark, neither the forward delta nor the band
+						# union sees it; add that exact cut so this pass reads the band.
+						my $row_hint = &subs::cache_get({
+							app => '__president',
+							context => 'sync_row',
+							subcontext => ($rj->{'signatorial'} || $rm->{'signatorial'} || ''),
+						}) || '';
+						my ($hint_table) = split /\t/, $row_hint, 2;
+						my ($hinted_plan, $hinted) = &subs::sync_row_hint($plan, $row_hint);
+						if ($hinted) {
+							$plan = $hinted_plan;
+							$plan_differs = 1;
+							$plan_pull = 1;
+						}
 						# Apply the peer's queued deletions and its durable tombstones in
 						# one place; a row pull also asks for them (see sync_rows_pull).
 						&apply_peer_tombstones($rj, $rj->{'signatorial'});
@@ -395,6 +410,7 @@ sub remote_machine_reconnector($c) {
 									subcontext => ($rj->{'signatorial'} || $rm->{'signatorial'} || ''),
 								}) || '';
 								$priority_table = '' unless $priority_table =~ /^[a-z_]+$/;
+								$priority_table = $hint_table if defined $hint_table && $hint_table =~ /^[a-z_]+$/;
 								my $capped = &subs::sync_plan_step($plan, 1, $seen, $priority_table);
 								my $before = scalar keys %{$plan};
 								my $after = scalar keys %{$capped};

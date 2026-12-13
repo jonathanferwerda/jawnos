@@ -971,8 +971,14 @@ sub action_45121 {
 	# that table is genuinely in the plan.
 	my $table = $c->param('table') || $body->{'table'} || '';
 	$table = '' unless $table =~ /^[a-z_]+$/;
+	my $hinted = (length $table && $newest > 0) ? 1 : 0;
 	&subs::cache_set({ app => '__president', context => 'sync_priority', subcontext => $sig, warranty => '-5m' }, $table)
 		if length $table;
+	# A row's own write time can sit below the puller's watermark. Remember that
+	# exact cut so the next pull reads the band instead of trusting the table's
+	# newest row, and nudge that pass even though `newest > watermark` is false.
+	&subs::cache_set({ app => '__president', context => 'sync_row', subcontext => $sig, warranty => '-5m' }, $table . "\t" . $newest)
+		if $hinted;
 	# Deliver what this machine held for that peer while it was away. A fork so
 	# the peer's wake answer is never held behind a slow peer route.
 	&subs::subprocessor(sub {
@@ -1010,7 +1016,7 @@ sub action_45121 {
 			}, { name => 'available relay', fork => 1 });
 		}
 	}
-	my $need = $newest > ($wm->{'server_time'} || 0) ? 1 : 0;
+	my $need = ($newest > ($wm->{'server_time'} || 0) || $hinted) ? 1 : 0;
 	if ($need) {
 		my $now = &subs::rightNow();
 		my $pending = &subs::cache_get({ app => '__president', context => 'remote_nudge', subcontext => 'pending' }) || 0;
