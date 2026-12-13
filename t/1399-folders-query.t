@@ -341,7 +341,7 @@ ok($tool && ($tool->{'args'} // {})->{'host'}, 'it takes a host');
 ok($tool && ($tool->{'args'} // {})->{'path'}, 'it takes a path');
 my ($fallback) = grep { ($_->{'name'} // '') eq 'folders_query' } @gb::guide_tools_fallback;
 ok($fallback, 'the hand-written fallback row is in step');
-is(scalar @gb::guide_tools, 95, 'the registry now holds 95 tools');
+is(scalar @gb::guide_tools, 96, 'the registry now holds 96 tools');
 is(eval { &subs::voice_verb_group('folders_query') }, 'records', 'its voice group resolves to records');
 
 my %route = map { lc($_->[1]) . ' ' . $_->[2] => $_->[3] } @{ JawnOS::Routes->table };

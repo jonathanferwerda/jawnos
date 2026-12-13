@@ -770,6 +770,20 @@ our @guide_tools_generated = (
 		},
 	},
 	{
+		name => 'clock_query',
+		desc => 'answer a Clock question from the Clock panel\'s own stored state, read-only: the whole status and counts, the running timers on this machine and the shared Reminders with the time left, the house alarms listed with their time, days, on/off, next ring and snooze, one named alarm in full (its linked app, sound, volume, ramp, snooze length and sharing), the next alarm to ring, a snoozed alarm until when, the clock\'s 24/12 format and house time zone, the stored chime choice on each alarm and the chime/say-it/mute flags on a timer, and the finished and cancelled timers the list keeps. Set "mode" to status, timers, reminders, remaining, alarms, alarm, next, snooze, settings, chimes, history or counts; "name" or "uuid" names the one alarm, and "q" narrows a list. Reminders and alarms are created by the remind/schedule lanes and the Clock window; the agenda and its free/busy window own appointments; the world-clock list and the stopwatch live in this browser and decline by name; the notifications app\'s notices are their own tool. Starting or stopping a timer and snoozing a ringing alarm stay with the staged clock actions through help::clock_intent_plan; this tool only reads, never starts, stops, snoozes, rings or writes anything, and it never guesses an alarm',
+		example => '{"action":"clock_query","mode":"status"}',
+		args => {
+			'count' => '5',
+			'mode' => 'status',
+			'name' => 'testing',
+			'q' => 'testing',
+			'search' => 'testing',
+			'timestamp' => 'a moment in epoch milliseconds',
+			'uuid' => 'a clock alarm uuid',
+		},
+	},
+	{
 		name => 'agenda',
 		desc => 'answer what is on the person\'s calendar: set "period" to today, tomorrow or this week to list that period\'s appointments, or set "which" to next for their next appointment. It reads only the appointments they can see, grouped by day; never guess an appointment',
 		example => '{"action":"agenda","period":"today"}',

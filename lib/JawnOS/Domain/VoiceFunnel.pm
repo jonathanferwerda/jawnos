@@ -5840,6 +5840,160 @@ sub voice_funnel_power_answer {
 	return { handled => 1, kind => 'power_query', mode => $params->{'mode'}, speech => $r->{'speech'} };
 }
 
+# Turn a Clock-shaped question into guide_clock_answer arguments, or undef when
+# the shape does not settle. The Clock panel's own stored state is the only
+# source: the running timers and the shared Reminders, the house alarms and the
+# next ring, a snoozed alarm, the stored format and house time zone, the chime
+# choice and the finished timers. Only reads settle:
+# - creating a reminder or an alarm declines: remind/schedule and the Clock
+#   window own those writes, and the staged clock plan never makes one;
+# - every command declines (start/stop/cancel a timer, snooze/dismiss an alarm,
+#   set/wake me/remind me): help::clock_intent_plan stages the safe clock
+#   writes and this parser only reads;
+# - the agenda and a free/busy window decline (the appointment log owns them);
+# - the world-clock list and the stopwatch decline: this browser keeps them in
+#   localStorage, not in a server row;
+# - the notifications app's notices, mail/chat/phone sources, music and the
+#   weather keep their own lanes.
+# Claimed: the whole status and counts, the running timers and reminders, the
+# time left, the alarm list and one named alarm, the next alarm, the snooze
+# state, the clock's format and time zone, and the stored chimes.
+sub _voice_funnel_clock_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	$low =~ s/\s+/ /g;
+	$low =~ s/^\s+|\s+$//g;
+	$low =~ s/[?.!]+\s*$//;
+	return undef unless length $low;
+
+	# --- declines: the neighbours' shapes, first ---
+	# The notifications app's own notices (a Clock notification is a reminder,
+	# claimed below), the named mail/chat/phone sources and the agenda.
+	return undef if $low =~ /\bnotificat\w*\b|\bnotices?\b/;
+	return undef if $low =~ /\b(?:e-?mails?|inbox|mailbox|chats?|texts?|sms|voicemail)\b/;
+	return undef if $low =~ /\b(?:agenda|calendar|appointments?|meetings?)\b/;
+	return undef if $low =~ /\b(?:free|busy)\b/ && $low =~ /\b(?:am|is|are|was|were|when|what|which)\b/;
+	# Music, weather and the other rooms keep their shapes.
+	return undef if $low =~ /\b(?:music|song|track|playlist|weather|forecast)\b/;
+	# The world-clock list and the stopwatch belong to this browser, and a time
+	# in another city is the world clock's shape, not a stored row here.
+	return undef if $low =~ /\bworld\s*-?\s*clocks?\b|\bstop\s*-?\s*watch\b/;
+	return undef if $low =~ /\bwhat\s+time\s+is\s+it\b/;
+	return undef if $low =~ /\btime\s*zone\b[^.]*\b(?:in|at)\s+(?!my\b|the\b|this\b|our\b)\w+/;
+	return undef if $low =~ /\btime\s+in\s+[a-z]/;
+
+	# --- declines: every command, next ---
+	return undef if $low =~ /^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+)?(?:set|start|create|add|make|schedule|book|stop|cancel|end|kill|snooze|unsnooze|dismiss|turn|switch|toggle|delete|remove|clear|reset|restart|pause|resume|ring|test|wake|remind|change|move|adjust|enable|disable)\b/;
+	return undef if $low =~ /\b(?:remind|wake)\s+me\b/;
+	return undef if $low =~ /\b(?:start|stop|cancel|delete|remove|clear|reset|restart|pause|resume)\b[^.]*\b(?:timers?|countdowns?|alarms?|reminders?)\b/;
+	return undef if $low =~ /\b(?:snooze|dismiss|toggle|enable|disable|ring|test)\b[^.]*\b(?:alarms?|timers?)\b/;
+
+	# The clock itself must be named by a timer, alarm, reminder, clock or zone
+	# word; without one, "what did I miss" and the like stay ambiguous.
+	my $has_timer = $low =~ /\btimers?\b|\bcountdowns?\b/;
+	my $has_alarm = $low =~ /\balarms?\b/;
+	my $has_reminder = $low =~ /\breminders?\b/;
+	my $has_clock = $low =~ /\bclocks?\b/;
+	my $has_zone = $low =~ /\btime\s*zone\b|\btimezone\b|\btz\b/;
+	return undef unless $has_timer || $has_alarm || $has_reminder || $has_clock || $has_zone;
+
+	# A settled question or a list request; "my timer" alone is a command's
+	# leftover, not a read.
+	my $is_question = $low =~ /^(?:what|how|when|where|which|who|why|is|are|was|were|do|does|did|can|could|tell|show|list|read|give)\b/
+		|| $low =~ /\b(?:status|overview|summary|history|left|remaining)\b/;
+	return undef unless $is_question;
+
+	my $clean_capture = sub {
+		my ($v) = @_;
+		$v = '' unless defined $v;
+		$v =~ s/^\s+|\s+$//g;
+		$v =~ s/^(?:the|my|an?)\s+//;
+		$v =~ s/\s+(?:please|now)$//;
+		$v =~ s/[?.!]+\s*$//;
+		return (length $v && length $v <= 60) ? $v : '';
+	};
+
+	# Counts, before the lists they count.
+	if ($low =~ /\bhow\s+many\b[^.]*\b(?:alarms?|timers?|reminders?)\b/
+		|| $low =~ /\b(?:alarms?|timers?|reminders?)\b[^.]*\bcount\b/) {
+		return { mode => 'counts' };
+	}
+	# The clock's own display settings: format and house time zone.
+	if ($low =~ /\b(?:clock\s+)?format\b/
+		|| $low =~ /\b(?:12|24)[\s-]*(?:hour|hr)\b/
+		|| $has_zone
+		|| $low =~ /\bclock\s+(?:settings?|set\s+to)\b/) {
+		return { mode => 'settings' };
+	}
+	# The stored chime choice: an alarm's sound, or a timer's chime flags.
+	if ($low =~ /\bchimes?\b|\bringtone\b|\balarm\s+(?:sound|tune)\b/
+		|| $low =~ /\bwhat\s+sound\b[^.]*\b(?:alarm|timer|reminder)\b/) {
+		return { mode => 'chimes' };
+	}
+	# The finished and cancelled rows the list keeps.
+	if ($low =~ /\b(?:finish(?:ed|es)?|completed|past|cancelled|canceled|history)\b[^.]*\b(?:timers?|reminders?)\b/
+		|| $low =~ /\b(?:timers?|reminders?)\b[^.]*\b(?:finish(?:ed|es)?|completed|cancelled|canceled|history)\b/) {
+		return { mode => 'history' };
+	}
+	# How long is left on a timer or reminder (not an alarm: its answer is next).
+	if (($has_timer || $has_reminder) && $low !~ /\balarms?\b/) {
+		if ($low =~ /\bhow\s+(?:much\s+)?(?:time|long)\b/
+			|| $low =~ /\btime\s+left\b|\bleft\s+on\b|\bremaining\b|\bcountdown\b/) {
+			my $name = '';
+			$name = $clean_capture->($1)
+				if $low =~ /\b(?:timer|reminder)\s+(?:for|named|called)\s+(.+)$/;
+			return { mode => 'remaining', ($name ? (q => $name) : ()) };
+		}
+	}
+	# The snooze state, before the alarm list: "which alarm is snoozed".
+	if ($low =~ /\bsnooz(?:e|ed|es|ing)\b/) {
+		return { mode => 'snooze' };
+	}
+	# The next alarm to ring.
+	if ($low =~ /\bnext\b[^.]*\balarm\b/
+		|| $low =~ /\balarm\b[^.]*\bnext\b/
+		|| $low =~ /\bwhen\b[^.]*\balarm\b[^.]*\b(?:go(?:es)?\s+off|ring|fire)\b/
+		|| $low =~ /\bwhat\s+time\b[^.]*\balarm\b[^.]*\b(?:go(?:es)?\s+off|ring|fire)\b/
+		|| $low =~ /\bhow\s+long\b[^.]*\balarm\b/
+		|| $low =~ /\bwhat\s+alarm\b[^.]*\b(?:is\s+)?next\b/) {
+		return { mode => 'next' };
+	}
+	# One named alarm: "what is the wake alarm", "tell me about the nap alarm".
+	if ($low =~ /\b(?:what\s+is|what's|tell\s+me\s+about|read|show|describe)\s+(?:me\s+)?(?:the\s+|my\s+)?(.+?)\s+alarm\b/) {
+		my $name = $clean_capture->($1);
+		return { mode => 'alarm', name => $name }
+			if length $name
+			&& $name !~ /^(?:next|first|last|any|all|this|that|it|time|clock|sound|chime|snoozed|ringing|set|off|on|status|list)$/;
+	}
+	# The reminders, then the timers, then the alarm list.
+	if ($has_reminder && !$has_alarm) {
+		return { mode => 'reminders' };
+	}
+	if ($has_timer && !$has_alarm) {
+		return { mode => 'timers' };
+	}
+	if ($has_alarm) {
+		return { mode => 'alarms' };
+	}
+	# The whole stored status, asked of the clock itself.
+	if ($has_clock) {
+		return { mode => 'status' };
+	}
+	return undef;
+}
+
+sub voice_funnel_clock_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_clock_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_clock_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'} && defined $r->{'speech'};
+	return { handled => 1, kind => 'clock_query', mode => $params->{'mode'}, speech => $r->{'speech'} };
+}
+
+
 # ---- measures --------------------------------------------------------------
 # A measure is recorded on the person's own app: each measure appointment
 # carries an array in `measures`, and one element of that array is one reading
@@ -6548,6 +6702,16 @@ sub voice_funnel_fast($text, $meta = {}) {
 	# the daemon probe, uptime and every command decline in the parser.
 	my $power = &voice_funnel_power_answer($text, $meta);
 	return $power if $power;
+	# The Clock panel's own stored state: the running timers and shared
+	# Reminders, the time left, the house alarms and the next ring, a snoozed
+	# alarm, the clock's format and house time zone, the stored chimes and the
+	# finished timers. Creating a reminder or an alarm declines to the
+	# remind/schedule lanes and the Clock window, the agenda/free-busy window,
+	# the browser's own world clock/stopwatch and every command decline in the
+	# parser - starting/stopping a timer and snoozing stage through
+	# help::clock_intent_plan.
+	my $clock = &voice_funnel_clock_answer($text, $meta);
+	return $clock if $clock;
 	# The Notifications panel's own notices: the list, the latest, unread
 	# and seen, a word/tag/app search, counts and status. Reminders (the
 	# clock lane), email/chat/phone notification sources named by name,

@@ -1092,6 +1092,7 @@ sub action_34818 {
 			|| &help::network_intent_plan($question)
 			|| &help::sound_intent_plan($question)
 			|| &help::notifications_intent_plan($question)
+			|| &help::clock_intent_plan($question)
 			|| &help::stage_intent_plan($question)
 			|| &help::ide_intent_plan($question)
 			|| &help::power_intent_plan($question)
@@ -2002,7 +2003,7 @@ sub action_34818 {
 		my %GUIDE_READ_VERB = map { $_ => 1 } qw(
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
-			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query sound_query notifications_query stage_query ide_query power_query
+			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query sound_query notifications_query stage_query ide_query power_query clock_query
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
@@ -3982,6 +3983,34 @@ sub action_37754 {
 		});
 	} || {};
 	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read your power.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+# The Clock answer: the Clock panel's own stored state - the running timers
+# and shared Reminders, the time left, the house alarms and the next ring, a
+# snoozed alarm, the clock's format and house time zone, the stored chimes and
+# the finished timers. guide_clock_answer reads the panel's own rows and
+# settings directly (the clock/alarms house row, this machine's timers, the
+# house reminders, misc/clock_format and misc/clock_timezone) and never
+# starts, stops, snoozes or rings anything. Creating a reminder or an alarm
+# stays with the remind/schedule lanes and the Clock window; the safe
+# commands stay with the staged clock actions through help::clock_intent_plan.
+# This route only reads and passes the answer through.
+# GET /manager/help/clock_query
+sub action_37755 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_clock_answer({
+			mode => $c->param('mode') || '',
+			name => $c->param('name') || '',
+			uuid => $c->param('uuid') || '',
+			q => $c->param('q') || '',
+			search => $c->param('search') || '',
+			count => $c->param('count') || '',
+			timestamp => $c->param('timestamp') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read your clock.') })
 		unless ref $r eq 'HASH' && $r->{'ok'};
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }

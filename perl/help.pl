@@ -6076,6 +6076,124 @@ sub notifications_intent_plan {
 	};
 }
 
+# Clock: the safe commands the panel's own timer and alarm rows settle.
+# The Clock window and the remind/schedule lanes create reminders and alarms;
+# this plan never makes one. It stages only:
+#   "start a timer for 5 minutes"  -> clock/timer action start, the duration
+#                                     the words settle (seconds on the route)
+#   "stop the timer"               -> clock/timer action stop, when exactly one
+#                                     plain timer is running on this machine
+#   "snooze the alarm"             -> clock/alarm action snooze, when exactly
+#                                     one alarm is ringing (the route's own
+#                                     unqualified target), with the minutes
+#                                     the words name
+# Reads never become writes. Reminder/alarm creation, the agenda and free/busy
+# window, the notifications app's notices, the browser's world clock and
+# stopwatch, music/weather words, every other alarm command (set, dismiss,
+# toggle, delete) and a mixed duration ("a 5 minute tea timer") decline. The
+# plan only builds the staged action: nothing starts, stops, snoozes or rings.
+sub clock_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $flat = lc "$question";
+	$flat =~ s/[\x{2018}\x{2019}]/'/g;
+	$flat =~ s/\s+/ /g;
+	$flat =~ s/^\s+|\s+$//g;
+	$flat =~ s/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+)?//;
+	$flat =~ s/\s*(?:please|now)\s*[.!]*\s*$//;
+	$flat =~ s/[.!]\s*$//;
+	return undef unless length $flat;
+	# Reads never become writes.
+	return undef if $flat =~ /^(?:what|how|when|where|who|why|which|is|are|was|were|read|list|show|check|tell|count)\b/;
+	# Reminders and alarms are created by the remind/schedule lanes and the
+	# Clock window, never here. A snooze is the one alarm command claimed.
+	return undef if $flat =~ /\bremind(?:er|ers|ed|s)?\b/;
+	return undef if $flat =~ /\balarms?\b/ && $flat !~ /\bsnooze\b/;
+	# The neighbours: the calendar and free/busy window, the notifications
+	# app's notices, the browser's world clock/stopwatch, music and weather.
+	return undef if $flat =~ /\b(?:appointments?|calendar|agenda|meetings?)\b/;
+	return undef if $flat =~ /\bfree\b|\bbusy\b/;
+	return undef if $flat =~ /\bnotificat\w*\b|\bnotices?\b/;
+	return undef if $flat =~ /\bworld\s*-?\s*clock\b|\bstop\s*-?\s*watch\b/;
+	return undef if $flat =~ /\bmusic\b|\bweather\b|\bforecast\b/;
+
+	# Snooze the ringing alarm. The route's own spoken rule picks the one
+	# ringing alarm; here that is what settles the uuid, and two ringing alarms
+	# (or none) decline rather than guessing.
+	if ($flat =~ /\bsnooze\b/) {
+		return undef unless $flat =~ /^snooze\b/;
+		my $minutes;
+		if ($flat =~ /\bfor\s+(\d{1,2})\s*(?:minutes?|mins?)\b/) {
+			$minutes = 0 + $1;
+			return undef if $minutes < 1 || $minutes > 60;
+		}
+		my $alarms = eval { &subs::_guide_clock_alarms() } || [];
+		my @ringing = grep { ref $_ eq 'HASH' && $_->{'ringing'} } @{$alarms};
+		return undef unless scalar @ringing == 1;
+		return {
+			action => 'app', app => 'clock', do => 'alarm',
+			params => {
+				action => 'snooze',
+				uuid => ($ringing[0]->{'uuid'} // ''),
+				(defined $minutes ? (minutes => "$minutes") : ()),
+			},
+			final => 1,
+		};
+	}
+
+	# Stop or cancel the one running timer. A timer stays on this machine, so
+	# the panel's own timer row list is the source; two running timers, or none,
+	# decline rather than stopping the wrong countdown. A reminder is not a
+	# timer here.
+	if ($flat =~ /^(?:stop|cancel|end|kill)\s+(?:the\s+|my\s+|a\s+)?(?:timer|countdown)$/) {
+		my $timers = eval { &subs::clock_timers_read() } || [];
+		my @running = grep { ref $_ eq 'HASH' && ($_->{'state'} || '') eq 'running' } @{$timers};
+		return undef unless scalar @running == 1;
+		return {
+			action => 'app', app => 'clock', do => 'timer',
+			params => { action => 'stop', uuid => ($running[0]->{'uuid'} // '') },
+			final => 1,
+		};
+	}
+
+	# Start a timer whose duration the words settle. Anything but a duration
+	# and the clock's own words declining keeps a named activity ("a 5 minute
+	# tea timer") out.
+	my $timer_shape = $flat =~ /\btimer\b|\bcountdown\b/;
+	return undef unless $timer_shape;
+	return undef unless $flat =~ /^(?:start|set|begin|add|make|create)\b/;
+	my %word = (
+		one => 1, two => 2, three => 3, four => 4, five => 5, six => 6,
+		seven => 7, eight => 8, nine => 9, ten => 10, eleven => 11, twelve => 12,
+		fifteen => 15, twenty => 20, thirty => 30, forty => 40, fifty => 50,
+		sixty => 60, ninety => 90,
+	);
+	my $rest = $flat;
+	my $total = 0;
+	my $found = 0;
+	while ($rest =~ /\b(\d{1,6}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|ninety)\s*(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b/g) {
+		my ($amount, $unit) = ($1, $2);
+		my $n = exists $word{$amount} ? $word{$amount} : 0 + $amount;
+		next unless $n > 0;
+		my $seconds = $unit =~ /^h/ ? $n * 3600 : $unit =~ /^m/ ? $n * 60 : $n;
+		$total += $seconds;
+		$found = 1;
+	}
+	return undef unless $found;
+	return undef if $total < 1 || $total > 359999;
+	# Nothing but the duration, the clock's words and joining words may be left.
+	my $leftover = $rest;
+	$leftover =~ s/\b(?:\d{1,6}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|ninety)\s*(?:hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b//g;
+	$leftover =~ s/\b(?:start|set|begin|add|make|create|a|an|the|timer|countdown|for|of|and|duration|long|length|please)\b//g;
+	$leftover =~ s/[\s,]+//g;
+	return undef if length $leftover;
+	return {
+		action => 'app', app => 'clock', do => 'timer',
+		params => { action => 'start', seconds => "$total" },
+		final => 1,
+	};
+}
+
 # Stage: one utterance that runs a scene. The run writes, so it stays a
 # staged action the person confirms - "run scene watch_movie", "start the
 # music in the kitchen scene", "kick off the bedtime scene in the bedroom".

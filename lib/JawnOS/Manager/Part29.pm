@@ -571,7 +571,7 @@ my %guide_program_read_verb = map { $_ => 1 } qw(
 	say ask done find lookup weather history person place note task measure
 	agenda recall travel media money records brief capabilities translate
 	translate_languages play_music open_app close_app open_gallery show_place
-	where_when help compute inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query sound_query notifications_query stage_query ide_query power_query
+	where_when help compute inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query sound_query notifications_query stage_query ide_query power_query clock_query
 );
 
 sub _guide_program_step_writes($step) {
@@ -1437,6 +1437,7 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		ide_query => { path => '/manager/help/ide_query', keys => [qw(mode name file q search count timestamp)] },
 		notifications_query => { path => '/manager/help/notifications_query', keys => [qw(mode tag app q search uuid period count timestamp)] },
 		power_query => { path => '/manager/help/power_query', keys => [qw(mode name q search count timestamp)] },
+		clock_query => { path => '/manager/help/clock_query', keys => [qw(mode name uuid q search count timestamp)] },
 		chat_query => { path => '/manager/help/chat_query', keys => [qw(mode person name phone thread uuid q search kind section count timestamp)] },
 		embedded_query => { path => '/manager/help/embedded_query', keys => [qw(mode name device chip_id edt purpose type q search count timestamp)] },
 		folders_query => { path => '/manager/help/folders_query', keys => [qw(mode id job uuid path folder dir host machine q search count timestamp)] },

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5817 - Guide: clock answers, staged timer/snooze commands and their fast paths
 - v0.1.5816 - music: never file a NaN length, which closed a play as it opened
 - v0.1.5814 - music: a track's details show how often it was played
 - v0.1.5813 - sync: drop snapshot triggers, not just missing tables
