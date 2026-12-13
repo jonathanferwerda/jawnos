@@ -5295,6 +5295,117 @@ sub voice_funnel_sound_answer {
 	return $out;
 }
 
+# Turn a notifications-shaped question into guide_notifications_answer
+# arguments, or undef when the shape does not settle. The notifications
+# word itself must settle the channel: a bare "what did I miss" could be
+# mail, chat or calls, so it declines here to the tool/model even though
+# "what did I miss in my notifications" is claimed. Only reads settle:
+# - reminders are the Clock lane's future timers, never this table's
+#   notices, however they are worded;
+# - a named source (email, chat, text, phone/call) keeps its own lane:
+#   "email notifications" is not claimed here;
+# - the agenda and every command decline: clearing notices and marking
+#   them seen stay with help::notifications_intent_plan's staged actions,
+#   and turning announcement notifications on or off for an appointment
+#   stays with that appointment's own setting.
+# Claimed: the notice list, the latest notice, unread (including missed,
+# when the notifications word settles it) and seen notices, a search by
+# words, a tag or the announcing app, counts, and the whole status.
+sub _voice_funnel_notifications_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	$low =~ s/\s+/ /g;
+	$low =~ s/^\s+|\s+$//g;
+	$low =~ s/[?.!]+\s*$//;
+	return undef unless length $low;
+
+	# --- declines: the neighbours' shapes, first ---
+	# Reminders are the clock/remind lane's, not notices already landed.
+	return undef if $low =~ /\bremind(?:er|ers|ed|s)?\b|\btimers?\b/;
+	# A named source keeps its own lane.
+	return undef if $low =~ /\b(?:e-?mails?|inbox|mailbox|chats?|texts?|sms|phone|voicemail)\b/
+		|| $low =~ /\bcalls?\b[^.]*\bnotificat/;
+	# The agenda is the calendar's.
+	return undef if $low =~ /\bagenda\b|\bcalendar\b|\bappointments?\b|\bmeetings?\b/;
+	# Commands never become reads here: clearing, deleting, dismissing,
+	# marking seen/read, and turning announcements on or off all stage
+	# elsewhere (or stay with the appointment's own setting).
+	return undef if $low =~ /^(?:please\s+)?(?:clear|delete|remove|dismiss|mark|turn|switch|toggle|stop|start|enable|disable)\b/
+		|| $low =~ /\b(?:clear|delete|remove|dismiss)\b[^.]*\bnotificat/
+		|| $low =~ /\bmark\b[^.]*\b(?:seen|read)\b/
+		|| $low =~ /\bturn\b[^.]*\b(?:off|on)\b[^.]*\bnotificat/;
+
+	# The notifications word settles the channel; without it a shape like
+	# "what did I miss" stays ambiguous and declines.
+	return undef unless $low =~ /\bnotificat\w*\b|\bnotices?\b/;
+
+	my $clean_capture = sub {
+		my ($v) = @_;
+		$v = '' unless defined $v;
+		$v =~ s/^\s+|\s+$//g;
+		$v =~ s/^the\s+//;
+		$v =~ s/\s+(?:please|now)$//;
+		$v =~ s/[?.!]+\s*$//;
+		return (length $v && length $v <= 60) ? $v : '';
+	};
+
+	# Counts, before the broader unread list: "how many unread" is a count.
+	if ($low =~ /\bhow\s+many\b[^.]*\bnotificat/ || $low =~ /\bnotificat\w*\b[^.]*\bcount/) {
+		return { mode => 'counts' };
+	}
+	# Tagged notices.
+	if ($low =~ /\btagged\s+(\S+)/ || $low =~ /\btag\s+(\S+)/) {
+		my $tag = $clean_capture->($1);
+		return { mode => 'list', tag => $tag } if length $tag;
+	}
+	# Notices from one announcing app.
+	if ($low =~ /\bnotificat\w*\b[^.]*\bfrom\s+(.+)$/) {
+		my $app = $clean_capture->($1);
+		return { mode => 'list', app => $app }
+			if length $app && $app !~ /\b(?:me|us|them|him|her|now|today|yesterday)\b/;
+	}
+	# A word search over title and message.
+	if ($low =~ /\bnotificat\w*\b[^.]*\b(?:about|matching|containing)\s+(.+)$/) {
+		my $q = $clean_capture->($1);
+		return { mode => 'search', q => $q } if length $q;
+	}
+	# The seen notices, before the plain list ("read my notifications"
+	# alone is a list request, not the seen pool).
+	if ($low =~ /\bseen\b/
+		|| ($low =~ /\bnotificat\w*\b[^.]*\b(?:read|opened)\b/
+			&& $low !~ /^(?:please\s+)?(?:read|show|list)\b/)) {
+		return { mode => 'seen' };
+	}
+	# Unread notices - including "missed", now the word has settled it.
+	if ($low =~ /\bunread\b|\bunseen\b|\bnew\s+notificat/
+		|| ($low =~ /\bnotificat/ && $low =~ /\bmiss(?:ed|ing)?\b/)) {
+		return { mode => 'unread' };
+	}
+	# The newest notice.
+	if ($low =~ /\b(?:latest|newest|most\s+recent|last)\b[^.]*\bnotificat/
+		|| $low =~ /\bnotificat\w*\b[^.]*\b(?:latest|newest)\b/) {
+		return { mode => 'latest' };
+	}
+	# The whole status.
+	if ($low =~ /\bnotificat\w*\b[^.]*\b(?:status|looking)\b/
+		|| $low =~ /\bhow\s+are\s+(?:my|the)\s+notificat/) {
+		return { mode => 'status' };
+	}
+	# Any other settled notifications question reads the list.
+	return { mode => 'list' };
+}
+
+sub voice_funnel_notifications_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_notifications_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_notifications_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'} && defined $r->{'speech'};
+	return { handled => 1, kind => 'notifications_query', mode => $params->{'mode'}, speech => $r->{'speech'} };
+}
+
 # ---- measures --------------------------------------------------------------
 # A measure is recorded on the person's own app: each measure appointment
 # carries an array in `measures`, and one element of that array is one reading
@@ -5985,6 +6096,14 @@ sub voice_funnel_fast($text, $meta = {}) {
 	# nudge-volume spoken lane.
 	my $sound = &voice_funnel_sound_answer($text, $meta);
 	return $sound if $sound;
+	# The Notifications panel's own notices: the list, the latest, unread
+	# and seen, a word/tag/app search, counts and status. Reminders (the
+	# clock lane), email/chat/phone notification sources named by name,
+	# the agenda and every command decline in the parser - clearing and
+	# marking seen stage through notifications_intent_plan, and a bare
+	# "what did I miss" with no notifications word stays ambiguous.
+	my $notifications = &voice_funnel_notifications_answer($text, $meta);
+	return $notifications if $notifications;
 	# Wave 2's family resolvers: travel distance/nearest/named moment, media
 	# counts/next episode, and the daily shapes. Each returns undef when it is not
 	# sure, so the natural-language Guide keeps the turn.

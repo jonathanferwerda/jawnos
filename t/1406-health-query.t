@@ -387,7 +387,7 @@ ok($tool && ($tool->{'args'} // {})->{'symptom'}, 'it takes a symptom');
 ok($tool && ($tool->{'args'} // {})->{'person'}, 'it takes a person');
 my ($fallback) = grep { ($_->{'name'} // '') eq 'health_query' } @gb::guide_tools_fallback;
 ok($fallback, 'the hand-written fallback row is in step');
-is(scalar @gb::guide_tools, 91, 'the registry now holds 91 tools');
+is(scalar @gb::guide_tools, 92, 'the registry now holds 92 tools');
 is(eval { &subs::voice_verb_group('health_query') }, 'records', 'its voice group resolves to records');
 ok(eval { &subs::guide_private_verb('health_query') }, 'health_query is registered as a private verb (GuidePrivate core)');
 ok(eval { &subs::guide_private_verb('folders_query') }, 'folders_query stays a private verb alongside it');

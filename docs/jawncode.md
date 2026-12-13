@@ -2,7 +2,7 @@
 
 **Status:** the compiler, the IR, the **golden compile**, **programs**, the
 **runtime flip** and the **condition/schedule VM** have landed. All 178
-`@gb::app_actions` rows, all 91 `@gb::guide_tools` entries, the 19
+`@gb::app_actions` rows, all 92 `@gb::guide_tools` entries, the 19
 `@gb::coding_tools` verbs and the five hand-written policy rows are emitted as
 jawncode, compiled, and compared with the live contract
 (`t/628-jawncode-golden.t`). The Guide and the voice now emit a
@@ -12,7 +12,7 @@ reads them is landed and driven by an opt-in scheduler (`t/634`, `t/636`, `t/637
 `@gb::app_actions` is now built from the generated static data
 (`perl/gb/app_actions_generated.pl`), merged with the speech coderefs that stay
 in the hand-written rows (`perl/gb/14_app_actions_registry.pl`, `t/631`). The
-91 guide tools and the five policy rows are flipped the same way: the boot
+92 guide tools and the five policy rows are flipped the same way: the boot
 registry reads `perl/gb/guide_tools_generated.pl` (`t/639`) and
 `help::capability_policy` reads `perl/gb/capability_policy_generated.pl`
 (`t/640`), with their emitted jawncode checked in beside them. The app-action
@@ -744,7 +744,7 @@ module is compiled from `perl/gb/guide_tools.jawncode`, with
 `subs::voice_verb_group(name)`. `help::capability_policy` reads
 `perl/gb/capability_policy_generated.pl` and keeps `%CAPABILITY_POLICY` as the
 fallback and emitter source. `t/639` and `t/640` compare each flipped array to
-its generated source, pin the counts (91 tools, five policy rows), and refuse a
+its generated source, pin the counts (92 tools, five policy rows), and refuse a
 stale or mutated source or module.
 
 The app-action source is now the emitter's input. `perl/gb/app_actions.jawncode`
@@ -849,7 +849,7 @@ only on the surfaces it declares.
   on the checked-in module and refuses a mutated copy.
 - `t/639-jawncode-guide-tools-flip.t` — `@gb::guide_tools` is built from
   `perl/gb/guide_tools_generated.pl` and is identical to
-  `@gb::guide_tools_fallback` in count (91), order, name, args, desc, example,
+  `@gb::guide_tools_fallback` in count (92), order, name, args, desc, example,
   planned and the `peer` flag; the checked-in `perl/gb/guide_tools.jawncode`
   parses and compiles to one capability per tool; `--tools-check` and
   `--tools-module-check` pass and refuse a mutated copy of either.

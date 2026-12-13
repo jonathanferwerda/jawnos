@@ -436,7 +436,7 @@ sub guide_phone_answer {
 
 	my $list_speech = sub {
 		my ($title, $pool) = @_;
-		return 'No ' . lc $title . $filter_phrase . '.' unless @{$pool};
+		return 'No ' . lc($title) . $filter_phrase . '.' unless @{$pool};
 		my @spoken = map { _guide_phone_line($_) }
 			@{$pool}[0 .. (@{$pool} < $count ? $#{$pool} : $count - 1)];
 		my $speech = $title . $filter_phrase . ' (' . scalar(@{$pool}) . '): ' . join('; ', @spoken);

@@ -5989,6 +5989,93 @@ sub sound_intent_plan {
 	return $volume;
 }
 
+# Turn a clear notifications command into its staged notifications action:
+#   "clear all notifications"
+#   "remove the latest notification"
+#   "mark all notifications as read"
+# The returned plan is the executor's to stage (confirm-gated by the
+# notifications app actions themselves) - this plan never writes, never
+# clears a row and never moves the seen mark. Only what the actions'
+# route params settle stages: clearing every notice (scope all), removing
+# the one newest notice by the timestamp/title/uuid triple its row
+# carries, and marking the house notices seen (the route's one watermark
+# covers every notice, so a single notice cannot be marked seen alone).
+# Clearing by tag, by announcing app or anything older than a moment has
+# no route param that settles it and declines, as do reminders (the clock
+# lane), email/chat/phone notification sources named by name, reads, and
+# turning announcement notifications on or off.
+sub notifications_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $flat = lc "$question";
+	$flat =~ s/[\x{2018}\x{2019}]/'/g;
+	$flat =~ s/\s+/ /g;
+	$flat =~ s/^\s+|\s+$//g;
+	$flat =~ s/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)//;
+	$flat =~ s/\s*(?:please|now)\s*[.!]*\s*$//;
+	$flat =~ s/[.!]\s*$//;
+	return undef unless length $flat;
+	# Reads never become writes.
+	return undef if $flat =~ /^(?:what|how|when|where|who|why|is|are|was|were|read|list|show|check|tell|count)\b/;
+	# The neighbouring lanes: reminders are the clock's, and a named
+	# email/chat/phone source is that lane's own notices.
+	return undef if $flat =~ /\bremind(?:er|ers|ed|s)?\b|\btimers?\b/;
+	return undef if $flat =~ /\b(?:e-?mails?|inbox|mailbox|chats?|texts?|sms|phone|voicemail)\b|\bcalls?\b/;
+	# Turning announcements on or off is an appointment's own setting.
+	return undef if $flat =~ /\b(?:turn|switch|toggle|enable|disable)\b[^.]*\bnotificat/;
+	return undef unless $flat =~ /\bnotificat\w*\b|\bnotices?\b/;
+
+	# Marking seen: the route's watermark is the house's one mark, so it
+	# stages only for every notice - one named notice, or notices from
+	# one app, cannot be marked seen alone and decline.
+	if ($flat =~ /\bmark\b/ && $flat =~ /\b(?:seen|read)\b/) {
+		return undef if $flat =~ /\b(?:latest|newest|last|most\s+recent|one|this|that)\s+(?:notification|notice)\b/;
+		# One named notice ("mark the roof notification seen") has no
+		# watermark of its own, so it declines like the other singulars.
+		return undef if $flat =~ /\bthe\s+[a-z0-9'_-]+\s+(?:notification|notice)\b/;
+		return undef if $flat =~ /\bfrom\s+\S+/;
+		return {
+			action => 'app', app => 'notifications', do => 'seen',
+			params => { seen => &subs::rightNow() },
+			final => 1,
+		};
+	}
+	return undef unless $flat =~ /^(?:clear|remove|delete|dismiss)\b/;
+	# Clearing by tag, by app, or older than a moment settles on no route
+	# param (the tag travels only to a phone, and scope all ignores the
+	# rest) - decline rather than clear the wrong notices.
+	return undef if $flat =~ /\bolder\b|\bbefore\b|\btagged\b|\btag\b|\bfrom\s+\S+/;
+
+	# Removing the newest notice: the row itself settles the single
+	# removal's timestamp, title and uuid, and no row means no plan.
+	if ($flat =~ /\b(?:latest|newest|last|most\s+recent)\s+(?:notification|notice)\b/) {
+		my $rows = eval { &subs::_guide_notifications_rows() } || [];
+		return undef unless ref $rows eq 'ARRAY' && @{$rows};
+		my $row = $rows->[0];
+		return undef unless length($row->{'uuid'} // '') && length($row->{'title'} // '');
+		return {
+			action => 'app', app => 'notifications', do => 'clear',
+			params => {
+				scope => 'one',
+				timestamp => ($row->{'timestamp'} // ''),
+				title => ($row->{'title'} // ''),
+				uuid => ($row->{'uuid'} // ''),
+				server_time => ($row->{'server_time'} // ''),
+			},
+			final => 1,
+		};
+	}
+	# A bare singular ("clear the notification") does not settle which.
+	return undef if $flat =~ /\bnotification\b/ && $flat !~ /\bnotifications\b|\ball\b|\bevery\b/;
+
+	# Clearing every notice.
+	return {
+		action => 'app', app => 'notifications', do => 'clear',
+		params => { scope => 'all' },
+		final => 1,
+	};
+}
+
 # Turn a clear mark-mail-read command into its staged email action:
 #   "mark all my mail read"
 #   "mark the inbox read"

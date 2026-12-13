@@ -715,6 +715,22 @@ our @guide_tools_generated = (
 		},
 	},
 	{
+		name => 'notifications_query',
+		desc => 'answer a notifications question from the Notifications panel\'s own notices: the newest notices listed newest first, by tag ("tag") or by the announcing app ("app"), a word search ("q") over title and message, the latest notice, unread and seen notices told apart by the house seen mark, one notice in full ("uuid"), counts by app and tag (optionally narrowed to a "period"), and the whole status. Set "mode" to list, latest, unread, seen, search, one, counts or status. Reminders stay with the clock lane, and email, chat and phone notification sources named by name stay with their own lanes. Clearing notices and marking them seen stay with the staged notifications actions (clear, seen) for confirmation. It never guesses a notice, and it never clears or marks anything',
+		example => '{"action":"notifications_query","mode":"list"}',
+		args => {
+			'app' => 'testing',
+			'count' => '5',
+			'mode' => 'list',
+			'period' => 'this week',
+			'q' => 'testing',
+			'search' => 'testing',
+			'tag' => 'testing',
+			'timestamp' => 'a moment in epoch milliseconds',
+			'uuid' => 'a notification uuid',
+		},
+	},
+	{
 		name => 'agenda',
 		desc => 'answer what is on the person\'s calendar: set "period" to today, tomorrow or this week to list that period\'s appointments, or set "which" to next for their next appointment. It reads only the appointments they can see, grouped by day; never guess an appointment',
 		example => '{"action":"agenda","period":"today"}',

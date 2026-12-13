@@ -292,7 +292,7 @@ like($tool->{'desc'} // '', qr/not read here/, 'its words name the window-local 
 ok($tool && ($tool->{'args'} // {})->{'control'}, 'it takes a control');
 my ($fallback) = grep { ($_->{'name'} // '') eq 'synth_query' } @gb::guide_tools_fallback;
 ok($fallback, 'the hand-written fallback row is in step');
-is(scalar @gb::guide_tools, 91, 'the registry now holds 91 tools');
+is(scalar @gb::guide_tools, 92, 'the registry now holds 92 tools');
 is(eval { &subs::voice_verb_group('synth_query') }, 'records', 'its voice group resolves to records');
 
 my %route = map { lc($_->[1]) . ' ' . $_->[2] => $_->[3] } @{ JawnOS::Routes->table };

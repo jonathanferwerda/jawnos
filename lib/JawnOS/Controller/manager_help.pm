@@ -999,6 +999,7 @@ sub action_34818 {
 			|| &help::embedded_intent_plan($question)
 			|| &help::network_intent_plan($question)
 			|| &help::sound_intent_plan($question)
+			|| &help::notifications_intent_plan($question)
 			|| &help::delayed_intent_plan($question)
 			|| &help::start_intent_plan($question)
 			|| &help::quick_reply_plan($question);
@@ -1902,6 +1903,7 @@ sub action_34818 {
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
 			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query sound_query
+			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query sound_query notifications_query
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
@@ -3765,6 +3767,35 @@ sub action_37750 {
 		});
 	} || {};
 	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read your sound.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
+# The notifications answer: the Notifications panel's own notices - the
+# newest first, by tag, by the announcing app or by searched words, the
+# unread ones told from the seen ones by the house seen mark, one notice
+# in full, and counts by app, tag and period. "mode" picks the shape;
+# tag, app, q, uuid and period narrow it. Reminders stay the Clock's,
+# email/chat/phone notification sources stay theirs, and clearing a
+# notice or marking them seen stays with the staged notifications
+# actions. This route only reads - it never clears or marks.
+# GET /manager/help/notifications_query
+sub action_37751 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_notifications_answer({
+			mode => $c->param('mode') || '',
+			tag => $c->param('tag') || '',
+			app => $c->param('app') || '',
+			q => $c->param('q') || '',
+			search => $c->param('search') || '',
+			uuid => $c->param('uuid') || '',
+			period => $c->param('period') || '',
+			count => $c->param('count') || '',
+			timestamp => $c->param('timestamp') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read your notifications.') })
 		unless ref $r eq 'HASH' && $r->{'ok'};
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }
