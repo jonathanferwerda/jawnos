@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5706 - coding worker: never recycle under an active run
 - v0.1.5705 - coding/ide: drop the browser-confirm fallback
 - Guide: clip the cat's cardigan, and honor a per-machine Shuffle
 - v0.1.5704 - Coding access: a lit Sandbox button beside Stop and Forget

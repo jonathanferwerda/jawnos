@@ -56,20 +56,26 @@ sub coding_worker_count {
 # Up to `coding_workers` runs at a time (config.json, clamped 1..4, default 2).
 # Each run has its own worktree, so two writers no longer share the checkout.
 $worker->status->{jobs} = coding_worker_count();
-# No spare slot: the count is the capacity, and Minion would otherwise keep room
-# for another job beside it and never reach 'wait' while a run is going.
+# No spare slot: the count is the hard capacity, not a soft one with a slot kept
+# in reserve beside it.
 $worker->status->{spare} = 0;
 # Only the queue a coding run is enqueued on. The tree's own Minion worker
 # keeps the default queue, so neither can pick up the other's work.
 $worker->status->{queues} = ['coding'];
 
 # This process outlives the tree on purpose, so it is also the one thing that
-# would keep running yesterday's code after a push. Between jobs - never while
-# one is active - it compares ./VERSION with what it booted under and leaves, so
-# the master starts the current build. (Minion emits 'wait' only when none of its
-# slots holds a job; 'busy' is an active-job state.)
+# would keep running yesterday's code after a push. It compares ./VERSION with
+# what it booted under and leaves, so the master starts the current build. The
+# check runs on 'wait', which Minion emits before every dequeue - not only when
+# every slot is free - so it must first refuse to leave under an active run: the
+# pool is `coding_workers` wide (default 2), and an exit here would take the live
+# job with it and fail it at the next boot.
 my $boot_version = &subs::jawn_version();
 $worker->on(wait => sub {
+	# The worker's own job list is the only exact "am I running something" fact;
+	# status->{jobs} is the capacity, not the count in use. A finished job is
+	# pruned before this event, so an empty list really is idle.
+	return if @{ $worker->{jobs} || [] };
 	&subs::jawn_version_forget();
 	my $now = &subs::jawn_version();
 	return unless defined $now && length $now && $now ne $boot_version;

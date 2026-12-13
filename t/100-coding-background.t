@@ -317,6 +317,16 @@ unlike($worker, qr/status->\{jobs\}\s*=\s*1\b/, 'one run at a time is no longer 
 like($worker, qr/status->\{spare\}\s*=\s*0/, 'no spare slot, so the count really is the capacity');
 like($worker, qr/on\(wait => sub/, 'the worker checks for new code between jobs');
 like($worker, qr/jawn_version_forget/, 'and re-reads VERSION instead of its boot cache');
+# 'wait' fires before every dequeue, not only when the pool is empty, so the
+# recycle must first prove no slot holds a run - otherwise a bump lands under a
+# live job and the next boot fails it as orphaned.
+my ($wait_body) = $worker =~ /on\(wait => sub \{\n(.*?)\n\}\);/s;
+like($wait_body // '', qr/return if \@\{\s*\$worker->\{jobs\}/,
+	'the recycle refuses to leave while a run still holds a slot');
+my $guard_at = index($wait_body // '', 'return if');
+my $version_at = index($wait_body // '', 'jawn_version_forget');
+ok($guard_at >= 0 && $version_at > $guard_at,
+	'and checks for an active run before it re-reads VERSION');
 
 # --- the run record ---------------------------------------------------------
 my $domain = source('lib/JawnOS/Domain/Coding.pm');
