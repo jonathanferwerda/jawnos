@@ -1693,8 +1693,17 @@ sub coding_batch_snapshot {
 					my $t = <$fh>;
 					close $fh;
 					$t // '';
-				} // '';
-				$backup{$rel} = { abs => $abs, exists => 1, text => $text };
+				};
+				# An unreadable file is skipped, never recorded as empty:
+				# rollback must not truncate what it could not snapshot.
+				$backup{$rel} = defined $text
+					? { abs => $abs, exists => 1, text => $text }
+					: { abs => $abs, skip => 1 };
+			}
+			elsif (-e $abs) {
+				# Too large to snapshot: rollback leaves it alone rather than
+				# mistaking it for a file the batch created.
+				$backup{$rel} = { abs => $abs, skip => 1 };
 			}
 			else {
 				$backup{$rel} = { abs => $abs, exists => 0, text => '' };
@@ -1711,6 +1720,7 @@ sub coding_batch_rollback {
 	foreach my $rel (keys %{$backup}) {
 		my $rec = $backup->{$rel};
 		next unless ref $rec eq 'HASH' && defined $rec->{'abs'} && length $rec->{'abs'};
+		next if $rec->{'skip'};
 		if ($rec->{'exists'}) {
 			&coding_write_file($rec->{'abs'}, $rec->{'text'} // '');
 			$n++;

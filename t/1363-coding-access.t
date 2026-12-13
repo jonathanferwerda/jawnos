@@ -463,6 +463,14 @@ subtest 'a refused batch rolls its writes back from the snapshot' => sub {
 	is(read_file("$dir/a.txt"), "one\n", 'the overwritten write is back');
 	is(read_file("$dir/b.txt"), "two\n", 'the deleted patch target is back');
 	ok(!-e "$dir/c.txt", 'and the batch-created file is gone');
+
+	# A file too large to snapshot is skipped whole: rollback neither
+	# truncates nor deletes what it never read.
+	write_file("$dir/big.txt", ('x' x 1_000_001) . "\n");
+	my $big = &subs::coding_batch_snapshot([ { action => 'write', path => 'big.txt', content => 'y' } ]);
+	write_file("$dir/big.txt", "changed\n");
+	is(&subs::coding_batch_rollback($big), 0, 'an oversize file is skipped, not deleted');
+	is(read_file("$dir/big.txt"), "changed\n", 'and left exactly as the batch left it');
 };
 
 # --- the primary checkout refuses writes -----------------------------------------
