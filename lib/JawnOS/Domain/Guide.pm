@@ -2174,6 +2174,21 @@ sub guide_help_archive_max_days {
 	return $days > 0 ? $days : $GUIDE_HELP_ARCHIVE_MAX_DAYS;
 }
 
+# The Help window's working memory follows its archive's clock. Its null
+# conversation defaults to the literal key 'help', so the row stored there is the
+# window's own focus, not a named thread. It is read only while its `updated` is
+# inside the same guide_help_archive_max_days limit as the archive; an older row
+# is left exactly where it is (never written over, never deleted) and the caller
+# gets a fresh empty memory instead. A missing or unreadable stamp cannot prove
+# freshness, so it is treated as stale, matching the legacy carry-over.
+my $_guide_help_memory_fresh = sub {
+	my ($memory) = @_;
+	return 0 unless ref $memory eq 'HASH';
+	my $stamp = $memory->{'updated'};
+	return 0 unless defined $stamp && !ref $stamp && $stamp =~ /^\d+$/;
+	return $stamp >= $_guide_day_cutoff->(guide_help_archive_max_days()) ? 1 : 0;
+};
+
 sub _guide_memory_conversation {
 	my ($conversation) = @_;
 	$conversation = defined $conversation ? "$conversation" : '';
@@ -2189,6 +2204,15 @@ sub guide_memory_load {
 		&subs::setting_grabber({ app => '__president', setting => $GUIDE_MEMORY_PREFIX . $key })
 	};
 	my $memory = (defined $raw && length $raw) ? eval { decode_json $raw } : undef;
+	# The Help window's working memory is the archive's companion: its 'help' key
+	# is the null-conversation default, not a named thread. An old row would
+	# otherwise keep surfacing a year-old focus under every fresh Help turn, so it
+	# is not read past guide_help_archive_max_days. The stored row is left intact -
+	# house data is never silently destroyed - and a caller (or the next turn's
+	# save) starts clean. Named and ambient keys are not judged by age.
+	if ($key eq 'help' && ref $memory eq 'HASH' && !$_guide_help_memory_fresh->($memory)) {
+		return &subs::memory_normalize(&subs::memory_new('guide', $key, &subs::rightNow()));
+	}
 	# A key minted by the per-character upgrade has no working memory of its
 	# own at first; the ambient bubble before it kept one under the old literal
 	# name. Copy that row under the new key once, so the focus the person left

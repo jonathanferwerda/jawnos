@@ -338,6 +338,12 @@ within 365 days, or `__president/guide_help_archive_max_days` when set. An older
 the table but is not recalled or replayed into a prompt; a recent one is. Named and ambient
 conversations read their own keys and are not bounded this way.
 
+The Help window's working memory ages with that archive. Its null conversation defaults to the
+literal `help` memory key, so on load an `updated` older than the same limit (365 days, or
+`__president/guide_help_archive_max_days`) is not read: the caller gets a fresh empty memory and the
+stored row is left exactly where it is, never written or deleted. A recent memory is used as before,
+and a named or ambient conversation is not judged by age.
+
 **Behaviour-only friction (built).** A run with no emotional words can still be rough. The same call
 keeps a bounded per-conversation history (`health/coding_friction`, seven days, twenty entries) of
 `failed`, `cancelled` and `retry` signals, where a retry is the same task signature after a failed or

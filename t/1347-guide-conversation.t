@@ -13,7 +13,10 @@
 #           leaving a stale legacy thread in place but unread. The Help window's
 #           own null-conversation archive expires on the same rule (365 days, or
 #           __president/guide_help_archive_max_days), so a recent acting turn is
-#           recalled and an old one is left in the table but not read back.
+#           recalled and an old one is left in the table but not read back. The
+#           Help window's 'help' working memory ages with that archive: an old
+#           row is not read but is left exactly where it is, and a named
+#           conversation's memory is never judged by age.
 
 use strict;
 use warnings;
@@ -492,6 +495,63 @@ subtest 'a named conversation is not age-bounded' => sub {
 	is(scalar @{$t}, 2, 'a year-old named turn still reads');
 	is($t->[0]{'content'}, 'named old question', 'under its own name');
 	subs::db_query('delete from guide_turn where conversation = ?', $named);
+};
+
+# --------------------------- the Help window's working memory ages with it
+# The Help window's null conversation stores its focus under the literal 'help'
+# memory key. That row is the window's own memory, so it follows the archive's
+# clock: an old one is not read back into a fresh Help turn, and the row itself
+# is left where it is. A named conversation's memory is never judged by age.
+sub help_memory_store {
+	my (%o) = @_;
+	subs::db_query('delete from settings where app = ? and setting = ?', '__president', 'guide_memory_help');
+	my $memory = subs::memory_new('guide', 'help', $NOW - $o{'age'});
+	$memory->{'summary'} = $o{'summary'};
+	ok(subs::guide_memory_save('help', $memory), 'the Help working memory is stored');
+	return subs::setting_grabber({ app => '__president', setting => 'guide_memory_help' });
+}
+
+sub help_memory_row {
+	return subs::setting_grabber({ app => '__president', setting => 'guide_memory_help' });
+}
+
+subtest 'an old Help working memory is not read and its row is left intact' => sub {
+	my $stored = help_memory_store(age => 400 * $DAY_MS, summary => 'old help focus marker');
+	my $memory = subs::guide_memory_load(undef);
+	is($memory->{'conversation'}, 'help', 'the null conversation still names the help key');
+	is($memory->{'summary'}, '', 'a year-old Help focus is not read back');
+	is_deeply($memory->{'recent'}, [], 'and no recent line is carried');
+	ok($memory->{'updated'} >= $NOW - 1_000, 'the caller gets a fresh memory instead');
+	is(subs::guide_memory_load('help')->{'summary'}, '', 'naming the key explicitly reads the same fresh memory');
+	is(help_memory_row(), $stored, 'the stale row is left exactly as it was');
+};
+
+subtest 'a recent Help working memory is used as before' => sub {
+	help_memory_store(age => $DAY_MS, summary => 'fresh help focus marker');
+	is(subs::guide_memory_load(undef)->{'summary'}, 'fresh help focus marker', 'a recent Help focus is read');
+	is(subs::guide_memory_load('help')->{'summary'}, 'fresh help focus marker', 'for the named key too');
+};
+
+subtest 'the Help archive setting moves the line for the working memory' => sub {
+	help_memory_store(age => 10 * $DAY_MS, summary => 'ten day help focus marker');
+	subs::setting_setter({ app => '__president', setting => 'guide_help_archive_max_days', value => '5' });
+	is(subs::guide_memory_load(undef)->{'summary'}, '', 'ten days is stale under a five-day limit');
+	subs::setting_setter({ app => '__president', setting => 'guide_help_archive_max_days', value => '30' });
+	is(subs::guide_memory_load(undef)->{'summary'}, 'ten day help focus marker',
+		'the same memory is fresh under a thirty-day limit');
+	subs::db_query('delete from settings where app = ? and setting = ?', '__president', 'guide_help_archive_max_days');
+	subs::db_query('delete from settings where app = ? and setting = ?', '__president', 'guide_memory_help');
+};
+
+subtest 'a named conversation memory is not judged by age' => sub {
+	my $named = 'assistant_help_memory_age_probe';
+	subs::db_query('delete from settings where app = ? and setting = ?', '__president', 'guide_memory_' . $named);
+	my $memory = subs::memory_new('guide', $named, $NOW - 400 * $DAY_MS);
+	$memory->{'summary'} = 'named old focus marker';
+	ok(subs::guide_memory_save($named, $memory), 'a year-old named memory is stored');
+	is(subs::guide_memory_load($named)->{'summary'}, 'named old focus marker',
+		'a named conversation still reads its old memory');
+	subs::db_query('delete from settings where app = ? and setting = ?', '__president', 'guide_memory_' . $named);
 };
 
 # --------------------------------------------------- the wiring this depends on

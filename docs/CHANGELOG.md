@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5641 - Guide: age the Help window's working memory with its archive
 - v0.1.5640 - Health Mood: a switch for the automatic spoken-feeling read
 - v0.1.5639 - Guide: expire the Help window's old null-conversation archive
 - v0.1.5638 - Relay clock clears outlast the seek they must unpin
