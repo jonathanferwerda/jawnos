@@ -186,6 +186,37 @@ sub file_entry_merge_verdict {
 	return 'keep';
 }
 
+# An appointment update that carries no file must not erase the files the row
+# already holds. A later Start/Stop - or a peer that never received the media -
+# carries `file` as an empty string or `[]`; without this, newest-wins replaced
+# the row that held the photo and the picture vanished from every machine that
+# merged it. Media rows may legitimately carry an empty file, so only the
+# non-media types are protected. A file tombstone still removes the named
+# entries, so deleting a photo is not undone here.
+sub appointment_file_survives {
+	my ($held_file, $incoming_file, $incoming_type, $tombstone, $deletions, $uuid) = @_;
+	$incoming_file = '' unless defined $incoming_file;
+	return $incoming_file unless defined $held_file && length $held_file
+		&& ($incoming_file eq '' || $incoming_file eq '[]')
+		&& ($incoming_type // '') !~ /^(?:image|video|audio|upload|scan|software|document|file)$/;
+	my $held = eval { return decode_json($held_file) } || [];
+	$held = [ $held ] if ref $held eq 'HASH' && $held->{'f'};
+	$held = [] unless ref $held eq 'ARRAY';
+	my %tomb = %{ ref $tombstone eq 'HASH' ? $tombstone : {} };
+	if (ref $deletions eq 'ARRAY') {
+		foreach my $del ( @{$deletions} ) {
+			next unless ref $del eq 'HASH'
+				&& ($del->{'table'} || '') eq 'appointments'
+				&& ($del->{'scope'} || '') eq 'file'
+				&& ($del->{'uuid'} || '') eq ($uuid || '');
+			my $extra = eval { return decode_json($del->{'additional'}) } || {};
+			$tomb{ $extra->{'file_uuid'} } = 1 if $extra->{'file_uuid'};
+		}
+	}
+	my @keep = grep { ref $_ eq 'HASH' && !$tomb{ $_->{'uuid'} // '' } } @{$held};
+	return @keep ? encode_json(\@keep) : $incoming_file;
+}
+
 # Record a stored file's size on its entry, and the event that changed it. The
 # manifest is the history a receiving machine reads before it believes a
 # smaller file, so every writer that changes a file records here.

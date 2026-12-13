@@ -775,6 +775,19 @@ sub merge_table_rows {
 											my $held = $h->{'autostop'} // '';
 											my $incoming = $r->{'autostop'} // '';
 											$r->{'autostop'} = $held if length $held && !length $incoming;
+											# A later Start/Stop or a peer that never got the media
+											# carries `file` empty. Newest-wins used to replace
+											# the row that held the picture with that copy, and
+											# the photo vanished. Keep the held entries unless a
+											# file tombstone names them. Only write the column when
+											# there is a real value to carry; a table without a
+											# `file` column must not gain one here.
+											my $surviving_file = &subs::appointment_file_survives(
+												$h->{'file'}, $r->{'file'}, $r->{'type'},
+												$tombstone_file{$r->{'uuid'} // ''}, $deletions, $r->{'uuid'}
+											);
+											$r->{'file'} = $surviving_file
+												if defined $surviving_file && length $surviving_file;
 										}
 										$rows_updated++ if $local_time < $peer_time;
 										unless ($local_time >= $peer_time) {

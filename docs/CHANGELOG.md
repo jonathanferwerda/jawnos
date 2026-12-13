@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5807 - sync: keep a row's files when a later update carries none
 - v0.1.5806 - downloads: the app release names 0.118.410 (jawnos-app-1408-0.118.410.apk)
 - v0.1.5805 - sync: give a media write's appointments table the capped pull slot
 - v0.1.5804 - pen: Flow works for one-off messages and characters can pass
