@@ -1598,10 +1598,12 @@ sub _voice_funnel_fast_resolve_app {
 	my ($words, $device) = @_;
 	$words = '' unless defined $words;
 	$words =~ s/^\s+|\s+$//g;
-	$words =~ s/^(?:how\s+(?:many|much|long)\s+|what\s+|when\s+|did\s+i\s+|do\s+i\s+|is\s+(?:my|the)\s+|are\s+my\s+|was\s+my\s+|were\s+my\s+|kinds?\s+of\s+|kind\s+of\s+)+//;
-	$words =~ s/^(?:the|my|our)\s+//;
-	$words =~ s/\s+(?:did|do|have|has|was|were|is|are|this|last|next|today|yesterday|tomorrow|in|on|at|for|three|two|four|five|six|seven|eight|nine|ten)\b.*$//s;
-	$words =~ s/\s+(?:records?|sessions?|readings?|history|stats|time|hours?|minutes?|steps|weight|quantity|total|events?|movements?|arrivals?)\b.*$//s;
+	for (1 .. 6) {
+		last unless $words =~ s/^(?:how|many|much|long|what|when|where|is|are|was|were|did|do|does|compare|against|its|the|my|our|me|am|i|doing|over|under|left|spent|spend|used|in|on|at|for|of|kinds?|kind)\s+//;
+	}
+	$words =~ s/\s+(?:did|do|have|has|was|were|is|are|this|last|next|today|yesterday|tomorrow|in|on|at|for|doing|over|under|three|two|four|five|six|seven|eight|nine|ten)\b.*$//s;
+	$words =~ s/\s+(?:records?|sessions?|readings?|history|stats|time|hours?|minutes?|steps|weight|quantity|total|events?|movements?|arrivals?|spend|spent|against)\b.*$//s;
+	$words =~ s/'s$//;
 	$words =~ s/^\s+|\s+$//g;
 	$words =~ s/\s+/ /g;
 	return undef unless length $words;
@@ -1624,10 +1626,12 @@ sub _voice_funnel_fast_resolve_item {
 	my ($words, $device) = @_;
 	$words = '' unless defined $words;
 	$words =~ s/^\s+|\s+$//g;
-	$words =~ s/^(?:how\s+(?:many|much|long)\s+|what\s+|when\s+|did\s+i\s+|do\s+i\s+|is\s+(?:my|the)\s+|are\s+my\s+|was\s+my\s+|were\s+my\s+|kinds?\s+of\s+)+//;
-	$words =~ s/^(?:the|my|our|some|more)\s+//;
+	for (1 .. 6) {
+		last unless $words =~ s/^(?:how|many|much|long|what|when|is|are|was|were|did|do|does|compare|against|its|the|my|our|me|am|i|doing|over|under|left|some|more|kinds?|kind)\s+//;
+	}
 	$words =~ s/\s+(?:did|do|have|has|was|were|is|are|this|last|next|today|yesterday|tomorrow|in|on|at|for|to|three|two|four|five|six|seven|eight|nine|ten)\b.*$//s;
 	$words =~ s/\s+(?:records?|sessions?|readings?|history|stats|time|hours?|minutes?|steps|weight|quantity|total|events?|movements?|arrivals?|still|good|expired)\b.*$//s;
+	$words =~ s/'s$//;
 	$words =~ s/^\s+|\s+$//g;
 	$words =~ s/\s+/ /g;
 	return undef unless length $words;
@@ -1721,6 +1725,7 @@ sub _voice_funnel_inventory_params {
 	$low =~ s/[\x{2018}\x{2019}]/'/g;
 	# Warehouse shapes belong to the warehouse parser below.
 	return undef if $low =~ /\b(?:on hand|in stock|on the shelf|running low|shelf life|restock)\b/;
+	return undef if $low =~ /\b(?:should i buy|need to buy|buy more)\b/;
 	# Money questions (spend, balances, bills) are the money tool's, unless
 	# the question also speaks in hours, records or a measure.
 	if ($low =~ /\b(?:spend|spent|spending|paid|pay|money|cash|balance|bills?|owe|owed)\b/
@@ -1783,6 +1788,7 @@ sub _voice_funnel_inventory_params {
 		|| $low =~ /\bhow long\b/ || $low =~ /\bhow much time\b/
 		|| $low =~ /\bhow (?:much|many)\b.*\btime\b/
 		|| $low =~ /\bmy\s+\S+(?:\s+\S+)?\s+time\b/
+		|| ($low =~ /\btypical\b/ && $low =~ /\btime\b/)
 		|| ($low =~ /\b(?:longest|shortest)\b/ && $low =~ /\bsessions?\b/)
 		|| $low =~ /\btime (?:did|have)\b/) {
 		$display = 'duration';
@@ -2120,6 +2126,148 @@ sub voice_funnel_warehouse_answer {
 	my $r = eval { &subs::guide_warehouse_answer($params) } || {};
 	return undef unless ref $r eq 'HASH' && $r->{'ok'};
 	return { handled => 1, kind => 'warehouse', mode => $params->{'mode'}, speech => $r->{'speech'} };
+}
+
+# Turn a budget-shaped question into guide_budget_answer arguments, or undef
+# when the shape, the app or the period does not settle. A live balance is
+# the money tool's question and declines here (only anchored balances are
+# the warehouse's, and only a budget word - or an on-track question about an
+# app that has budgets set - opens this parser).
+sub _voice_funnel_budget_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $device = $meta->{'chip_id'} // '';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	return undef if $low =~ /\bbalance\b/ && $low !~ /\banchored\b/;
+	my $has_budget_word = $low =~ /\bbudget\b/ ? 1 : 0;
+	my $on_track = $low =~ /\bon track\b|\bon pace\b/ ? 1 : 0;
+	my $soft_trigger = $low =~ /\bgoal\b|\btypical\b|\bautocalc\b/ || $low =~ /\bhow far\b.*\b(?:level|limit|target)\b/;
+	return undef unless $has_budget_word || $on_track || $soft_trigger;
+
+	# The app: the words before "budget" first (cleaned of the question's
+	# own scaffolding by the resolver), then the looser captures.
+	my @candidates;
+	my @patterns = (
+		qr/(.+?) budget\b/,
+		qr/how much time has (.+?) used\b/,
+		qr/did (.+?) (?:spend|record|do|use|total)\b/,
+		qr/(.+?) against (?:its|the) goal\b/,
+		qr/(.+?) goal\b/,
+		qr/typical (.+?) (?:time|records?|steps|weight|quantity|total)\b/,
+		qr/(?:far is|far was) (.+?) from\b/,
+		qr/(.+?) from (?:its|the) (?:level|limit|target)\b/,
+		qr/budget for (.+?)(?=\s+(?:this|last|next|today|yesterday|tomorrow)\b|\s*[?.!]*$)/,
+		qr/(?:on track|on pace) for (.+?)(?:\s+budget\b|\s*[?.!]*$)/,
+		qr/am i (?:on track|on pace) (?:for )?(.+?)(?:\s*[?.!]*$)/,
+		qr/(?:against|under|over) (?:its|the) budget.*\bfor (.+?)(?:\s*[?.!]*$)/,
+	);
+	foreach my $pattern (@patterns) {
+		push @candidates, $1 if $low =~ $pattern;
+	}
+	my $app;
+	foreach my $candidate (@candidates) {
+		$app = _voice_funnel_fast_resolve_app($candidate, $device);
+		last if defined $app;
+	}
+	return undef unless defined $app;
+
+	my $entries_raw = eval { &subs::setting_grabber({ app => $app, setting => 'budget' }) } // '';
+	my $has_budgets = ($entries_raw // '') =~ /\S/ ? 1 : 0;
+	# An on-track question with no budget word only settles on an app that
+	# actually has budgets (or goals) set.
+	if (!$has_budget_word) {
+		my $goals_raw = eval { &subs::setting_grabber({ app => $app, setting => 'goals' }) } // '';
+		return undef unless $has_budgets || (($goals_raw // '') =~ /\S/);
+	}
+
+	my $args = { app => $app };
+
+	# The shape of the answer.
+	my $mode;
+	if (($low =~ /\bwhat budgets?\b|\bwhich budgets?\b|\bbudget entries\b|\bset budgets?\b/
+		|| $low =~ /\bwhat\b.*\bbudget\b/)
+		&& $low !~ /\bleft\b|\bover\b|\bunder\b|\bpace\b|\bon track\b|\bdoing\b|\bagainst\b|\bspend\b|\bspent\b|\bused\b/) {
+		$mode = 'budgets';
+	}
+	elsif ($low =~ /\bgoal\b/) {
+		$mode = 'goal';
+	}
+	elsif ($low =~ /\btypical\b|\bautocalc\b/) {
+		$mode = 'autocalc';
+	}
+	elsif ($low =~ /\bcompare\b|\bversus\b|\bvs\b/ || $low =~ /\bhow many more\b|\bhow much more\b/) {
+		$mode = 'compare';
+	}
+	elsif ($low =~ /\bby scope\b|\beach scope\b|\bscope by scope\b/) {
+		$mode = 'scopes';
+	}
+	elsif ($low =~ /\bpace\b|\bon track\b|\bdue by now\b|\bbehind pace\b|\bahead of pace\b/) {
+		$mode = 'pace';
+	}
+	elsif ($low =~ /\bleft\b|\bremaining\b|\bover\b.*\bbudget\b|\bunder\b.*\bbudget\b|\bhow far over\b|\bhow far under\b/) {
+		$mode = 'remaining';
+	}
+	elsif ($low =~ /\bhow far\b.*\b(?:level|limit|target)\b|\bfrom its (?:level|limit)\b|\bagainst (?:its|the) (?:level|limit)\b/) {
+		$mode = 'target';
+	}
+	else {
+		$mode = 'status';
+	}
+	$args->{'mode'} = $mode;
+
+	# The reading: spoken duration first, then a measure the app holds by
+	# name, then records, quantity and money totals.
+	my $display;
+	if ($low =~ /\bhow (?:many|much)\s+(?:more\s+)?(?:hours|minutes)\b/
+		|| $low =~ /\bhow long\b/ || $low =~ /\bhow much time\b/
+		|| $low =~ /\bhow (?:much|many)\b.*\btime\b/
+		|| ($low =~ /\btypical\b/ && $low =~ /\btime\b/)
+		|| $low =~ /\btime\b.*\bbudget\b/) {
+		$display = 'duration';
+	}
+	elsif (my $measure = _voice_funnel_inventory_measure($app, $low)) {
+		$display = $measure;
+	}
+	elsif ($low =~ /\brecords?\b|\bhow many\b/) {
+		$display = 'occurences';
+	}
+	elsif ($low =~ /\bquantity\b|\bgrams?\b|\bkilos?\b|\bpounds?\b|\bml\b/) {
+		$display = 'quantity';
+	}
+	elsif ($low =~ /\btotal\b|\bmoney\b|\bspent\b|\bspend\b|\bcost\b|\$/) {
+		$display = 'total';
+	}
+	$args->{'display'} = $display if defined $display;
+
+	# The window, in the structured words the budget answer reads.
+	my $per = _voice_funnel_fast_period($low);
+	if ($per) {
+		if ($per->{'last_n'}) {
+			$args->{'length'} = $per->{'length'};
+			$args->{'count'} = $per->{'count'};
+			$args->{'scope'} = $low =~ /\bper\s+(?:week|day|month|year|hour|minute)\b.*\baverage\b|\bon average\b/ ? 'average' : 'total';
+		}
+		elsif ($per->{'all_time'}) {
+			$args->{'period'} = 'all time';
+		}
+		else {
+			$args->{'length'} = $per->{'length'} if $per->{'length'};
+			$args->{'scope'} = $per->{'scope'} if $per->{'scope'};
+			$args->{'period'} = $per->{'period'} if $mode eq 'status' && $per->{'period'};
+		}
+	}
+
+	return $args;
+}
+
+sub voice_funnel_budget_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_budget_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_budget_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	return { handled => 1, kind => 'budget', app => $params->{'app'}, mode => $params->{'mode'}, speech => $r->{'speech'} };
 }
 
 # ---- measures --------------------------------------------------------------
@@ -2644,6 +2792,12 @@ sub voice_funnel_fast($text, $meta = {}) {
 	return $inventory if $inventory;
 	my $warehouse = &voice_funnel_warehouse_answer($text, $meta);
 	return $warehouse if $warehouse;
+	# How an app is doing against the budgets it has set, before the life
+	# answers' remaining line (which speaks every reading as money and
+	# cannot read a duration entry): settled budget questions go to the
+	# budget answer, everything else falls through to them.
+	my $budget = &voice_funnel_budget_answer($text, $meta);
+	return $budget if $budget;
 	# Wave 2's family resolvers: travel distance/nearest/named moment, media
 	# counts/next episode, and the daily shapes. Each returns undef when it is not
 	# sure, so the natural-language Guide keeps the turn.

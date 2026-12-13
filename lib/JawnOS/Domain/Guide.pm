@@ -3482,6 +3482,7 @@ my %GUIDE_FAST_PARAMS = (
 	note    => { last => 1 },
 	inventory_query => { mode => 'statistic', display => 'occurences' },
 	warehouse_query => { mode => 'on_hand' },
+	budget_query => { mode => 'status' },
 );
 my $GUIDE_FAST_SCORE = 0.75;
 my $GUIDE_FAST_MARGIN = 0.25;
@@ -3617,6 +3618,9 @@ sub guide_turn_action_rule {
 	my $warehouse_fast = eval { &subs::_voice_funnel_warehouse_params($question, {}) };
 	return { action => 'warehouse_query', params => $warehouse_fast }
 		if $warehouse_fast && ref $warehouse_fast eq 'HASH';
+	my $budget_fast = eval { &subs::_voice_funnel_budget_params($question, {}) };
+	return { action => 'budget_query', params => $budget_fast }
+		if $budget_fast && ref $budget_fast eq 'HASH';
 	return undef if &_guide_write_intent($question);
 	my $flat = lc $question;
 	$flat =~ s/[^a-z0-9\s]//g;
@@ -3886,6 +3890,12 @@ my $guide_fast_inventory = sub {
 	return (defined $params && ref $params eq 'HASH') ? $params : undef;
 };
 
+my $guide_fast_budget = sub {
+	my ($text, $flat) = @_;
+	my $params = eval { &subs::_voice_funnel_budget_params($text, {}) };
+	return (defined $params && ref $params eq 'HASH') ? $params : undef;
+};
+
 my $guide_fast_warehouse = sub {
 	my ($text, $flat) = @_;
 	my $params = eval { &subs::_voice_funnel_warehouse_params($text, {}) };
@@ -3930,6 +3940,7 @@ sub _guide_fast_params {
 	elsif ($action eq 'note')    { return $guide_fast_note->($text, $flat) }
 	elsif ($action eq 'inventory_query') { return $guide_fast_inventory->($text, $flat) }
 	elsif ($action eq 'warehouse_query') { return $guide_fast_warehouse->($text, $flat) }
+	elsif ($action eq 'budget_query') { return $guide_fast_budget->($text, $flat) }
 	# The legacy reads keep their own flattening so the money-account extractor
 	# still sees "what's" as one word.
 	my $legacy = lc(defined $text ? "$text" : '');

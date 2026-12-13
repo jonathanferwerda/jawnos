@@ -1828,7 +1828,7 @@ sub action_34818 {
 		my %GUIDE_READ_VERB = map { $_ => 1 } qw(
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
-			play_music show_place where_when data inventory_query warehouse_query
+			play_music show_place where_when data inventory_query warehouse_query budget_query
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
@@ -2906,6 +2906,33 @@ sub action_37728 {
 		});
 	} || {};
 	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read that warehouse.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
+# The budget answer: how one app is doing against the budgets it has set -
+# its floor or ceiling entries read over calendar periods, with pace,
+# remaining, fixed levels, typical (autocalc) amounts and goals. "mode"
+# picks the shape; "display" the reading (occurences, duration, total,
+# quantity or a measure), "length"/"scope" (or "period") the window. No
+# app is an error, never a guess.
+# GET /manager/help/budget_query
+sub action_37729 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_budget_answer({
+			app => $c->param('app') || '',
+			mode => $c->param('mode') || '',
+			display => $c->param('display') || '',
+			length => $c->param('length') || '',
+			scope => $c->param('scope') || '',
+			period => $c->param('period') || '',
+			count => $c->param('count') || '',
+			movement => $c->param('movement') || '',
+			timestamp => $c->param('timestamp') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read that budget.') })
 		unless ref $r eq 'HASH' && $r->{'ok'};
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }

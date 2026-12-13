@@ -32,7 +32,7 @@ require './perl/help.pl';
 my %READ = map { $_ => 1 } qw(
 	records brief recall agenda note task measure history person place travel
 	weather media translate translate_page translate_languages find lookup
-	play_music show_place where_when inventory_query warehouse_query );
+	play_music show_place where_when inventory_query warehouse_query budget_query );
 my %WRITE = map { $_ => 1 } qw(
 	create update delete promote discard stop app page remote remind schedule
 	generate undo request_tool );

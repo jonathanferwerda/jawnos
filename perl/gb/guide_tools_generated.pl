@@ -342,6 +342,22 @@ our @guide_tools_generated = (
 		},
 	},
 	{
+		name => 'budget_query',
+		desc => 'answer how one app is doing against the budgets it has set: its floor or ceiling entries (per hour, day, week, month or year, or as a fixed level) read over calendar periods, with pace, remaining, typical amounts and goals. Set "app" (required). Set "mode" to status (the reading against its target, with its status word), pace (due by now against done, and the pace projection), remaining (how much is left, or how far over), budgets (the entries themselves), scopes (the reading at its own scope and the next two larger), compare (one period against the period before it, with each status), autocalc (the typical amount banked for its scope), goal (the goal entry, where it stands and when its trend reaches it), or target (a fixed level against its target or limit). "display" is occurences, duration, total, quantity or a measure name; it defaults to the first budget entry\'s reading. The window is "length" (minute, hour, day, week, month or year) with "scope" (this, last, next, 3last, average or total), or "period" (today, yesterday, three weeks ago, this week, last month, all time); it defaults to the entry\'s own scope. It never guesses an app, a reading or a count, and a live account balance is the money tool\'s question, not this one\'s',
+		example => '{"action":"budget_query","app":"programming","mode":"status","display":"duration","period":"this week"}',
+		args => {
+			'app' => 'programming',
+			'count' => '7',
+			'display' => 'duration',
+			'length' => 'week',
+			'mode' => 'status',
+			'movement' => 'stop',
+			'period' => 'this week',
+			'scope' => 'this',
+			'timestamp' => 'a moment in epoch milliseconds',
+		},
+	},
+	{
 		name => 'agenda',
 		desc => 'answer what is on the person\'s calendar: set "period" to today, tomorrow or this week to list that period\'s appointments, or set "which" to next for their next appointment. It reads only the appointments they can see, grouped by day; never guess an appointment',
 		example => '{"action":"agenda","period":"today"}',

@@ -61,6 +61,7 @@ sub routes {
 	[37725, 'post', '/manager/thejawn/presence', 'action_37725'],
 	[37727, 'get', '/manager/help/inventory_query', 'action_37727'],
 	[37728, 'get', '/manager/help/warehouse_query', 'action_37728'],
+	[37729, 'get', '/manager/help/budget_query', 'action_37729'],
 	);
 }
 
