@@ -157,6 +157,19 @@ sub action_45571 {
 			# the one thread a guest was invited into - their ticket - is filed
 			# like correspondence, while the rooms stay heard-not-kept (below)
 			my $filed = $trusted || ($c->session('privilege') eq 'guest' && $m->{'mail_contact'} && $m->{'mail_contact'} eq $c->session('ticket_uuid'));
+			# The person behind a Pen turn: the session's person, else the
+			# person its paired device belongs to. Only a trusted session can
+			# reach a Pen conversation, so a guest's line never carries one.
+			# The uuid attributes the row and scopes the person layer; the name
+			# and relation let solo Pen speak to a known principal and let a
+			# room that opted in do the same (see pen_message).
+			my ($pen_person_uuid, $pen_person_name, $pen_person_relation) = ('', '', '');
+			if ($trusted && (($m->{'mail_contact'} // '') eq 'pen')) {
+				($pen_person_uuid, $pen_person_name, $pen_person_relation) =
+					eval { &subs::pen_person_identity($c) };
+				($pen_person_uuid, $pen_person_name, $pen_person_relation) = ('', '', '')
+					unless defined $pen_person_uuid && defined $pen_person_name && defined $pen_person_relation;
+			}
 			if (!$trusted) {
 				# a guest's words are not filed, so they are bounded: a length
 				# cap and a per-ticket pace that a flood cannot pass
@@ -238,6 +251,7 @@ sub action_45571 {
 					my %pen_msg = map { $_ => $msg->{$_} }
 						grep { exists $msg->{$_} }
 						qw(uuid timestamp server_time body manager_file status contact conversation_uuid attachments cc);
+					$pen_msg{'person'} = $pen_person_uuid if length $pen_person_uuid;
 					&subs::db_insert('pen_messages', \%pen_msg);
 				}
 				else {
@@ -326,6 +340,9 @@ sub action_45571 {
 							rounds => (ref $room_conv eq 'HASH' ? $room_conv->{'pen_rounds'} : undef),
 							chair_key => (ref $room_conv eq 'HASH' ? $room_conv->{'pen_chair'} : undef),
 							media_cap => (ref $room_conv eq 'HASH' ? $room_conv->{'pen_media_max'} : undef),
+							person => $pen_person_uuid,
+							person_name => $pen_person_name,
+							person_relation => $pen_person_relation,
 						});
 					}, { name => 'Mail Room' });
 				}
@@ -339,12 +356,16 @@ sub action_45571 {
 					status => 'public',
 					contact => 'pen'
 				};
+				$mesg->{'person'} = $pen_person_uuid if length $pen_person_uuid;
 				&subs::db_query('delete from pen_messages where contact = ? and conversation_uuid is null', 'pen');
 				&subs::db_insert('pen_messages', $mesg);
 				&subs::subprocessor(sub {
 					eval { &subs::pen_setting_set('pen_active_' . $mesg->{'conversation_uuid'}, &subs::rightNow()) } if length($mesg->{'conversation_uuid'} || '');
 					$m->{'msg_data'} = $mesg;
 					$m->{'uuid'} = $mesg->{'uuid'};
+					$m->{'pen_person'} = $pen_person_uuid;
+					$m->{'pen_person_name'} = $pen_person_name;
+					$m->{'pen_person_relation'} = $pen_person_relation;
 					my ($response_text,$attachments) = &subs::pen_message($m);
 					&subs::db_update('pen_messages', {
 						body => $response_text,

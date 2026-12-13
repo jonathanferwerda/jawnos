@@ -1,0 +1,519 @@
+# tests-for: lib/JawnOS/Domain/Sent.pm lib/JawnOS/Controller/mail_ws.pm lib/JawnOS/Domain/Loader.pm perl/help/topics_apps.pl docs/pen-room-roadmap.md
+# covers:    Pen's person continuity. When the session person is the principal,
+#           solo Pen names them, carries the house persona block and the
+#           delivery mirror, and adds a bounded "what you know about" block
+#           built from the person's own turns in other conversations. An
+#           unknown speaker or a guest gets none of it; a room gets the name
+#           and the person layer only with pen_identity=principal, and an
+#           anonymous room gets nothing new. Cross-conversation recall reads
+#           the synced pen_messages archive by person only on an explicit
+#           recall phrase or a named entity, never on a neutral turn, and the
+#           always-on block stays bounded. A new Pen row is attributable by
+#           `person`, and the session's person is derived from the session or
+#           the paired device.
+
+use strict;
+use warnings;
+use utf8;
+no warnings 'once';
+no warnings 'redefine';
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use Test::More;
+use Mojo::JSON qw(encode_json decode_json);
+use File::Slurp qw(read_file);
+use JawnOSTest;
+
+require JawnOS::Domain::Loader;
+
+subs::preload($_) for qw(
+	pen_message pen_person_identity pen_room_participants
+	memory_new memory_normalize memory_storage_form memory_focus_update
+	memory_window memory_prompt_block memory_rank memory_recall_query memory_recall_lines
+	memory_summary_should_refresh memory_segment_summary
+	setting_grabber setting_setter settings_grabber
+	db_query database_grabber db_select person_for_device
+	suds_grabber note_encrypter note_decrypter
+	manager_file_maker rightNow unix_socket_sender
+	ai_role_thinking_effective ai_chat_parts_with_fallback html_text
+	ai_generation_instruction ai_extract_generation_action
+	the_jawn_block the_jawn_mirror the_jawn_relation_for
+	guide_character_normalize guide_character_name
+);
+
+package TestLog;
+sub info { }
+package FakeRows;
+sub new { return bless { rows => $_[1] }, $_[0] }
+sub hashes { return $_[0]->{'rows'} }
+sub hash { return $_[0]->{'rows'}->[0] }
+package main;
+
+my $CLOCK = 1_800_000_000_000;
+my $ROOT = root();
+my @ALL_ROWS;      # every archived Pen row, any conversation
+my %SETTINGS;
+my %MAIL_SETTINGS;
+my @MAIL_SENT;
+my $CAPTURED;
+my $CAPTURED_MODEL;
+my $REPLY = 'A calm answer.';
+my $DECRYPT_CALLS = 0;
+my @SQL;
+my @BLOCK_CALLS;
+my @MIRROR_CALLS;
+my @ALLOW_FALLBACK;
+
+%MAIL_SETTINGS = (
+	chatbot_conversation => 'conv-now',
+	chatbot_model => 'test-model',
+	chatbot_model_fallback => 'fallback-model',
+	visual_assistant => 'vision-model',
+	chatbot_conversations => encode_json({
+		'conv-now' => {
+			uuid => 'conv-now', chatbot_conversation_name => 'Around the house',
+			chatbot_model => 'test-model', chatbot_system_message => 'House notes.',
+		},
+		'conv-old' => { uuid => 'conv-old', chatbot_conversation_name => 'Star Trek', chatbot_model => 'test-model' },
+		'conv-money' => { uuid => 'conv-money', chatbot_conversation_name => 'Money', chatbot_model => 'test-model' },
+		'room-open' => {
+			uuid => 'room-open', chatbot_conversation_name => 'Open room',
+			chatbot_model => 'room-model', chatbot_topic => 'The rota',
+			pen_identity => 'principal', participants => [ { character => 'jawn' } ],
+		},
+		'room-shut' => {
+			uuid => 'room-shut', chatbot_conversation_name => 'Shut room',
+			chatbot_model => 'room-model', chatbot_topic => 'The rota',
+			participants => [ { character => 'jawn' } ],
+		},
+	}),
+);
+
+my $JANE = 'janeperson0123456789abcde';
+
+sub row {
+	my (%a) = @_;
+	my $seq = scalar @ALL_ROWS;
+	return {
+		uuid => $a{'uuid'} // ('r' . $seq),
+		body => $a{'body'} // '',
+		manager_file => $a{'manager_file'} // 'jane',
+		person => (exists $a{'person'} ? $a{'person'} : ''),
+		timestamp => $a{'timestamp'} // ($CLOCK - ($seq * 60_000)),
+		contact => 'pen',
+		conversation_uuid => $a{'conversation_uuid'} // '',
+		status => $a{'status'} // 'sent',
+		_seq => $seq,
+	};
+}
+
+sub seed_person {
+	my ($conv, $pairs) = @_;
+	my $i = 0;
+	my $base = $CLOCK - (scalar(@{$pairs}) * 120_000) - 60_000;
+	foreach my $p (@{$pairs}) {
+		my ($u, $a) = @{$p};
+		push @ALL_ROWS, row(
+			uuid => "$conv-u$i", body => $u, manager_file => 'jane',
+			conversation_uuid => $conv, person => $JANE,
+			timestamp => $base + $i * 120_000,
+		);
+		if (defined $a) {
+			push @ALL_ROWS, row(
+				uuid => "$conv-a$i", body => $a, manager_file => 'pen-reply',
+				conversation_uuid => $conv, person => $JANE,
+				timestamp => $base + $i * 120_000 + 1_000,
+			);
+		}
+		$i++;
+	}
+}
+
+sub reset_rows { @ALL_ROWS = (); }
+
+# The one harness for a Pen turn with the person contract. Every stub the real
+# code reaches is local, so a test can call it repeatedly.
+sub call_pen {
+	my (%opts) = @_;
+	$CAPTURED = undef;
+	$CAPTURED_MODEL = undef;
+	@MAIL_SENT = ();
+	@SQL = ();
+	$DECRYPT_CALLS = 0;
+	$CLOCK += 10_000;
+
+	local $subs::log = bless {}, 'TestLog';
+	local *subs::settings_grabber = sub { return { %MAIL_SETTINGS } };
+	local *subs::setting_grabber = sub {
+		my ($h) = @_;
+		$h ||= {};
+		return $SETTINGS{ ($h->{'app'} // '') . "\x1f" . ($h->{'setting'} // '') };
+	};
+	local *subs::setting_setter = sub {
+		my ($h) = @_;
+		$h ||= {};
+		$SETTINGS{ ($h->{'app'} // '') . "\x1f" . ($h->{'setting'} // '') } = $h->{'value'};
+		return { app => $h->{'app'}, setting => $h->{'setting'}, value => $h->{'value'} };
+	};
+	local *subs::database_grabber = sub { return () };
+	local *subs::suds_grabber = sub { return 'test-suds' };
+	local *subs::rightNow = sub { return $CLOCK };
+	local *subs::unix_socket_sender = sub { return 1 };
+	local *subs::manager_file_maker = sub { return $_[0] eq 'pen' ? 'pen-reply' : 'jane' };
+	local *subs::html_text = sub { return defined $_[0] ? $_[0] : '' };
+	local *subs::note_encrypter = sub { return defined $_[1] ? 'SEALED:' . $_[1] : undef };
+	local *subs::note_decrypter = sub {
+		$DECRYPT_CALLS++;
+		my $c = $_[1];
+		return '' unless defined $c && length $c;
+		$c =~ s/^SEALED://;
+		return $c;
+	};
+	# Two query shapes reach here: the conversation's own tail (conversation_uuid
+	# = ?) and the person's archive (person = ?). The person archive's LIMIT is
+	# the bound under test, so the stub honours it exactly like SQLite.
+	local *subs::db_query = sub {
+		my ($sql, @bind) = @_;
+		push @SQL, $sql;
+		return FakeRows->new([]) if $sql =~ /^\s*delete\b/i;
+		my ($limit) = $sql =~ /limit\s+(\d+)/i;
+		my @rows;
+		if ($sql =~ /person\s*=\s*\?/) {
+			my ($contact, $person) = @bind;
+			@rows = grep {
+				($_->{'contact'} // '') eq ($contact // '')
+					&& ($_->{'person'} // '') eq ($person // '')
+			} @ALL_ROWS;
+		}
+		elsif ($sql =~ /conversation_uuid\s*=\s*\?/ && $sql =~ /status\s*=\s*\?/) {
+			my ($contact, $conv, $status, $since) = @bind;
+			@rows = grep {
+				($_->{'contact'} // '') eq ($contact // '')
+					&& ($_->{'conversation_uuid'} // '') eq ($conv // '')
+					&& ($_->{'status'} // '') eq ($status // '')
+					&& (($_->{'timestamp'} // 0) > ($since // 0))
+			} @ALL_ROWS;
+		}
+		elsif ($sql =~ /conversation_uuid\s*=\s*\?/) {
+			my ($contact, $conv) = @bind;
+			@rows = grep {
+				($_->{'contact'} // '') eq ($contact // '')
+					&& ($_->{'conversation_uuid'} // '') eq ($conv // '')
+			} @ALL_ROWS;
+		}
+		@rows = sort { ($b->{'timestamp'} // 0) <=> ($a->{'timestamp'} // 0) } @rows;
+		splice @rows, $limit if defined $limit && @rows > $limit;
+		return FakeRows->new(\@rows);
+	};
+	local *subs::ai_role_thinking_effective = sub { return 0 };
+	local *subs::ai_chat_parts_with_fallback = sub {
+		my ($model, $fallback, $messages, $thinking, $role, $wire_opts) = @_;
+		$CAPTURED = $messages;
+		$CAPTURED_MODEL = $model;
+		if ($wire_opts && $wire_opts->{'on_delta'}) {
+			$wire_opts->{'on_delta'}->('text', $REPLY);
+			return ([], undef);
+		}
+		return ([ { type => 'text', text => $REPLY } ], undef);
+	};
+	local *subs::generate_ai_media = sub { return (undef, undef) };
+	local *Websocket::mail_send = sub { push @MAIL_SENT, { %{ $_[0] || {} } }; return 1 };
+	local *Websocket::send = sub { return 1 };
+	local *Websocket::console_command = sub { return 'console' };
+	local *subs::the_jawn_block = sub {
+		my ($surface, $opts) = @_;
+		push @BLOCK_CALLS, { surface => $surface, %{ $opts || {} } };
+		return 'PERSONA-BLOCK';
+	};
+	local *subs::the_jawn_mirror = sub {
+		my ($opts) = @_;
+		push @MIRROR_CALLS, { %{ $opts || {} } };
+		return (($opts || {})->{'relation'} // '') eq 'principal' ? 'MIRROR-NOTE' : '';
+	};
+
+	my ($reply) = subs::pen_message({
+		msg => $opts{'msg'},
+		uuid => $opts{'uuid'} // 'turn-uuid',
+		msg_data => $opts{'msg_data'},
+		conversation_uuid => $opts{'conversation_uuid'},
+		type => $opts{'type'} // 'chat',
+		pen_speaker => $opts{'pen_speaker'},
+		pen_participants => $opts{'pen_participants'},
+		pen_buffered => $opts{'pen_buffered'},
+		pen_chair_turn => $opts{'pen_chair_turn'},
+		pen_person => $opts{'pen_person'},
+		pen_person_name => $opts{'pen_person_name'},
+		pen_person_relation => $opts{'pen_person_relation'},
+		mail_contact => 'pen',
+	});
+	return ($reply, $CAPTURED);
+}
+
+sub system_of { return (ref $_[0] eq 'ARRAY' && @{$_[0]}) ? ($_[0]->[0]{'content'} // '') : ''; }
+
+# ---------------------------------------------------------------- fixtures
+reset_rows();
+seed_person('conv-old', [
+	[ 'talk about Star Trek', 'The original series is the one.' ],
+]);
+seed_person('conv-money', [
+	[ 'how much did I spend on cigarettes', '$285.73 in 2026' ],
+]);
+seed_person('conv-now', [
+	[ 'the kettle is on', 'Let it steep.' ],
+	[ 'what should I cook tonight', 'Something simple.' ],
+]);
+
+# ---------------------------------------------------------------- solo principal
+{
+	@BLOCK_CALLS = ();
+	@MIRROR_CALLS = ();
+	my ($reply, $messages) = call_pen(
+		conversation_uuid => 'conv-now',
+		msg => 'tell me something nice',
+		pen_person => $JANE,
+		pen_person_name => 'Jane',
+		pen_person_relation => 'principal',
+	);
+	my $system = system_of($messages);
+	like($system, qr/\QYou are speaking with Jane.\E/,
+		'a known principal is named in solo Pen');
+	like($system, qr/\QHouse notes.\E/, 'the conversation notes still ride along');
+	like($system, qr/\QPERSONA-BLOCK\E/, 'the house persona block is present');
+	like($system, qr/\QMIRROR-NOTE\E/, 'and the delivery mirror');
+	like($system, qr/WHAT YOU KNOW ABOUT JANE \(from your earlier Pen conversations\):/,
+		'with a bounded what-you-know block');
+	like($system, qr/\Q[Star Trek] talk about Star Trek\E/,
+		'carrying a subject from another conversation');
+	unlike($system, qr/RECALLED \(from your earlier conversations/,
+		'a neutral turn recalls nothing across conversations');
+	is(scalar @{$messages}, 2, 'the wire is still a system message and the newest turn');
+	is($BLOCK_CALLS[0]{'surface'}, 'pen', 'the persona block speaks on the pen surface');
+	is($BLOCK_CALLS[0]{'relation'}, 'principal', 'as the principal');
+	is($MIRROR_CALLS[0]{'relation'}, 'principal', 'and the mirror is asked for the principal');
+	is($MIRROR_CALLS[0]{'person'}, $JANE, 'with the person whose reading it is');
+}
+
+# ---------------------------------------------------------------- no person: unchanged
+{
+	@BLOCK_CALLS = ();
+	@MIRROR_CALLS = ();
+	my ($reply, $messages) = call_pen(
+		conversation_uuid => 'conv-now',
+		msg => 'tell me something nice',
+	);
+	my $system = system_of($messages);
+	unlike($system, qr/You are speaking with/, 'an unknown speaker gets no name line');
+	unlike($system, qr/PERSONA-BLOCK/, 'no house persona block');
+	unlike($system, qr/MIRROR-NOTE/, 'no delivery mirror');
+	unlike($system, qr/WHAT YOU KNOW ABOUT/, 'and no person block');
+	is(scalar @BLOCK_CALLS, 0, 'the persona is not even asked for');
+	is(scalar @MIRROR_CALLS, 0, 'nor the mirror');
+	like($system, qr/\QHouse notes.\E/, 'the conversation notes are unchanged');
+}
+
+# ---------------------------------------------------------------- a named guest is not the principal
+{
+	@BLOCK_CALLS = ();
+	@MIRROR_CALLS = ();
+	my ($reply, $messages) = call_pen(
+		conversation_uuid => 'conv-now',
+		msg => 'tell me something nice',
+		pen_person => 'guest-uuid',
+		pen_person_name => 'Sam',
+		pen_person_relation => 'guest',
+	);
+	my $system = system_of($messages);
+	unlike($system, qr/You are speaking with Sam/, 'a guest is never named');
+	unlike($system, qr/PERSONA-BLOCK|MIRROR-NOTE|WHAT YOU KNOW ABOUT/,
+		'and gets none of the principal material');
+	is(scalar @BLOCK_CALLS, 0, 'the persona is not asked for either');
+}
+
+# ---------------------------------------------------------------- cross-conversation recall
+{
+	# The live path files the person's line before the turn, so the newest user
+	# row is the recall phrase.
+	push @ALL_ROWS, row(
+		uuid => 'conv-now-recall',
+		body => 'what did I say about cigarettes earlier',
+		manager_file => 'jane',
+		conversation_uuid => 'conv-now',
+		person => $JANE,
+		timestamp => $CLOCK + 5_000,
+	);
+	my ($reply, $messages) = call_pen(
+		conversation_uuid => 'conv-now',
+		msg => 'what did I say about cigarettes earlier',
+		pen_person => $JANE,
+		pen_person_name => 'Jane',
+		pen_person_relation => 'principal',
+	);
+	my $system = system_of($messages);
+	like($system, qr/RECALLED \(from your earlier conversations with Jane\):/,
+		'an explicit recall adds the person RECALLED block');
+	my ($recalled) = $system =~ /RECALLED \(from your earlier conversations with Jane\):\n(.*?)(?:\n\n|\z)/s;
+	like($recalled // '', qr/\Qcigarettes\E/, 'with the old question');
+	like($recalled // '', qr/\$285\.73 in 2026/, 'and its answer');
+	unlike($recalled // '', qr/\Qkettle\E/,
+		'the current thread is deduped, not repeated');
+	my @wide = grep { /person\s*=\s*\?/ && /limit\s+200/ } @SQL;
+	ok(scalar @wide, 'a recall turn reads the bounded person archive');
+}
+
+# ---------------------------------------------------------------- bounded always-on block
+{
+	reset_rows();
+	my @pairs;
+	for my $i (1 .. 120) {
+		push @pairs, [ "note $i about the same thing", 'Noted.' ];
+	}
+	seed_person('conv-many', \@pairs);
+	seed_person('conv-now', [ [ 'the kettle is on', 'Let it steep.' ] ]);
+
+	my ($reply, $messages) = call_pen(
+		conversation_uuid => 'conv-now',
+		msg => 'tell me something nice',
+		pen_person => $JANE,
+		pen_person_name => 'Jane',
+		pen_person_relation => 'principal',
+	);
+	my $system = system_of($messages);
+	my ($block) = $system =~ /(WHAT YOU KNOW ABOUT JANE.*?)(?:\n\n|\z)/s;
+	ok(defined $block && length $block, 'the person block is present on a neutral turn');
+	my @lines = grep { /^- / } split /\n/, ($block // '');
+	cmp_ok(scalar @lines, '<=', 6, 'it carries at most six subjects');
+	cmp_ok(length($block // ''), '<=', 700, 'and stays inside its character cap');
+	my @block_sql = grep { /person\s*=\s*\?/ && /limit\s+40/ } @SQL;
+	ok(scalar @block_sql, 'the block query carries its own bound');
+	my @wide = grep { /person\s*=\s*\?/ && /limit\s+200/ } @SQL;
+	is(scalar @wide, 0, 'a neutral turn never scans the wider person archive');
+	cmp_ok($DECRYPT_CALLS, '<', 70, 'and decrypts only the bounded tails');
+	unlike($system, qr/RECALLED \(from your earlier conversations/,
+		'with nothing recalled');
+}
+
+# ---------------------------------------------------------------- a principal room, and a shut room
+{
+	push @ALL_ROWS, row(
+		uuid => 'room-open-u0', body => 'Should we keep the rota?', manager_file => 'jane',
+		conversation_uuid => 'room-open', person => $JANE, timestamp => $CLOCK + 1_000,
+	);
+	push @ALL_ROWS, row(
+		uuid => 'room-shut-u0', body => 'Should we keep the rota?', manager_file => 'jane',
+		conversation_uuid => 'room-shut', person => $JANE, timestamp => $CLOCK + 1_000,
+	);
+	my @roster = (
+		{ key => 'jawn', character => 'jawn', name => 'Jawn', model => '', system_message => '', media => [], vision => 0 },
+	);
+	@BLOCK_CALLS = ();
+	my ($reply, $messages) = call_pen(
+		conversation_uuid => 'room-open',
+		msg => 'Should we keep the rota?',
+		type => 'chat',
+		pen_speaker => $roster[0],
+		pen_participants => \@roster,
+		pen_buffered => 1,
+		pen_person => $JANE,
+		pen_person_name => 'Jane',
+		pen_person_relation => 'principal',
+	);
+	my $system = system_of($messages);
+	like($system, qr/\QYou are speaking with Jane.\E/,
+		'a room that opted in names the principal');
+	like($system, qr/WHAT YOU KNOW ABOUT JANE/, 'and carries the person layer');
+	my ($principal_block) = grep { ($_->{'relation'} // '') eq 'principal' } @BLOCK_CALLS;
+	ok($principal_block, 'the cast voice still speaks with the principal relation');
+	my @user_lines = map { $_->{'content'} // '' } grep { ref $_ eq 'HASH' && ($_->{'role'} // '') eq 'user' } @{$messages};
+	ok((grep { /\AYou: Should we keep the rota\?/ } @user_lines),
+		'an attributed person row reads as You, not as a character');
+	ok(!(grep { /\AJawn: Should we keep the rota\?/ } @user_lines),
+		'and never takes a cast name');
+
+	@BLOCK_CALLS = ();
+	my ($shut, $shut_messages) = call_pen(
+		conversation_uuid => 'room-shut',
+		msg => 'Should we keep the rota?',
+		type => 'chat',
+		pen_speaker => $roster[0],
+		pen_participants => \@roster,
+		pen_buffered => 1,
+		pen_person => $JANE,
+		pen_person_name => 'Jane',
+		pen_person_relation => 'principal',
+	);
+	my $shut_system = system_of($shut_messages);
+	unlike($shut_system, qr/You are speaking with Jane/,
+		'an anonymous room never learns the name, even with a principal session');
+	unlike($shut_system, qr/WHAT YOU KNOW ABOUT JANE/,
+		'and never sees the private person block');
+	unlike($shut_system, qr/\QJane\E/, 'the name does not leak in another form');
+}
+
+# ---------------------------------------------------------------- the archive row is attributable
+{
+	my $ws = read_file($ROOT . '/lib/JawnOS/Controller/mail_ws.pm');
+	like($ws, qr/\$pen_msg\{'person'\}\s*=\s*\$pen_person_uuid/,
+		'the person\'s own Pen row stores its person');
+	like($ws, qr/\$mesg->\{'person'\}\s*=\s*\$pen_person_uuid/,
+		'and the solo reply row is attributable too');
+	like($ws, qr/person\s*=>\s*\$pen_person_uuid/, 'the room run is handed the person');
+	like($ws, qr/pen_person_identity\(\$c\)/, 'from one derivation of the session person');
+
+	my $sent = read_file($ROOT . '/lib/JawnOS/Domain/Sent.pm');
+	like($sent, qr/pen_person_name\s*=>\s*\$opts->\{'person_name'\}/,
+		'the runner carries the person into every turn');
+}
+
+# ---------------------------------------------------------------- the person is derived once
+{
+	package FakeSession;
+	sub new { my ($class, %s) = @_; return bless { %s }, $class }
+	sub session { my ($self, $key) = @_; return $self->{$key} }
+	package main;
+
+	my @people = (
+		{ uuid => $JANE, name => 'Jane', app => 'jawn', privilege => 'citizen' },
+		{ uuid => 'guest-uuid', name => 'Sam', app => '', privilege => 'guest' },
+	);
+	local *subs::db_select = sub {
+		my ($table, $cols, $where) = @_;
+		my @hit = grep { ($_->{'uuid'} // '') eq ($where->{'uuid'} // '') } @people;
+		return FakeRows->new(\@hit);
+	};
+	local *subs::person_for_device = sub {
+		my ($device) = @_;
+		return undef unless $device eq 'dev-jane';
+		return { uuid => $JANE, name => 'Jane', app => 'jawn', privilege => 'citizen' };
+	};
+
+	my ($uuid, $name, $relation) = subs::pen_person_identity(FakeSession->new(person_uuid => $JANE));
+	is($uuid, $JANE, 'the session person is the person');
+	is($name, 'Jane', 'with their name');
+	is($relation, 'principal', 'and the principal relation');
+
+	($uuid, $name, $relation) = subs::pen_person_identity(FakeSession->new(device_uuid => 'dev-jane'));
+	is($uuid, $JANE, 'a session with no person falls back to its paired device');
+	is($name, 'Jane', 'and still finds the name');
+	is($relation, 'principal', 'as the principal');
+
+	($uuid, $name, $relation) = subs::pen_person_identity(FakeSession->new());
+	is($uuid, '', 'no person, no device: nothing is carried');
+	is($name, '', 'and no name is invented');
+	is($relation, '', 'and no relation is guessed');
+
+	($uuid, $name, $relation) = subs::pen_person_identity(FakeSession->new(person_uuid => 'guest-uuid'));
+	is($relation, 'guest', 'a guest stays a guest');
+	is($name, 'Sam', 'with their own name');
+}
+
+# ---------------------------------------------------------------- bounded by construction
+{
+	my $source = read_file($ROOT . '/lib/JawnOS/Domain/Sent.pm');
+	like($source, qr/\$PEN_PERSON_BLOCK_SCAN\s*=\s*\d+/, 'the block scan is a constant');
+	like($source, qr/\$PEN_PERSON_RECALL_SCAN\s*=\s*\d+/, 'the recall scan is a constant');
+	like($source, qr/\$PEN_PERSON_BLOCK_CAP\s*=\s*\d+/, 'the block has a character cap');
+}
+
+done_testing();

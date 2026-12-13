@@ -108,6 +108,23 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       one. The round loop itself (`pen_room_run`) is shared by the
       websocket path and the tick.
 
+- [x] Person continuity, the same layer the Guide has. A Pen turn carries the
+      person behind it — the session's person, else the person its paired
+      device belongs to — and new `pen_messages` rows store `person`, so the
+      archive is attributable. Solo Pen with a known principal names them,
+      carries the house persona block and the delivery mirror, and adds a
+      bounded “what you know about <name>” block from that person's own turns
+      in other conversations; cross-conversation recall reads the synced
+      archive only on an explicit recall phrase or a named entity, pairs rows
+      per conversation (never one thread's question with another's answer),
+      and skips the current thread. A room gets the name and the person layer
+      only with `pen_identity=principal`; an anonymous room gets nothing new
+      and the cast's own cross-room note stays person-free. Bounds: 40 rows
+      for the always-on block, 200 for recall, six subjects and 700 characters
+      for the block; no model call for memory, and no full-archive read on a
+      neutral turn. Because `pen_messages` syncs, a phone and a laptop share
+      one person — the archive is the source of truth, not a per-machine copy.
+
 ## The cast table
 
 - [x] Even-spaced table (`pen_cast_table`): fixed columns In / Character /
@@ -192,4 +209,6 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
 - Serial turns only: each character sees the previous character's latest line.
 - Every model call is ledgered (`app => pen`, as solo Pen today), so a room
   round's cost is visible in Configure → Plat.
-- Solo Pen behaviour is the fallback everywhere: no participants, no change.
+- Solo Pen behaviour is the fallback everywhere: no participants, no change
+  (a known principal adds only the identity line, the house persona and the
+  person layer; an unknown or anonymous speaker is unchanged).

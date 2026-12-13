@@ -338,6 +338,20 @@ my $PEN_MEMORY_KEY_CAP = 80;
 my $PEN_MEMORY_RECENT = 10;         # messages kept verbatim in RECENT
 my $PEN_MEMORY_ARCHIVE_SCAN = 200;  # rows read on a recall turn, never on a normal one
 
+# The person layer sits beside the conversation memory. It is what Pen knows
+# about the person across conversations, so it reads the person's own turns in
+# other threads from the synced pen_messages archive. Both reads are bounded:
+# the always-on block takes a small tail, and only a recall phrase or a named
+# entity reaches the wider scan, which is still a cap and never the whole
+# archive. The block is capped in topics and characters so a busy person cannot
+# crowd out the conversation's own memory and rules.
+my $PEN_PERSON_BLOCK_SCAN = 40;     # rows read for "what you know", every turn
+my $PEN_PERSON_BLOCK_TOPICS = 6;    # distinct subjects carried
+my $PEN_PERSON_BLOCK_CAP = 700;     # characters of block
+my $PEN_PERSON_RECALL_SCAN = 200;   # rows read on a person recall turn only
+my $PEN_PERSON_RECALL_LIMIT = 5;    # turns ranked into RECALLED
+my $PEN_PERSON_TOTAL_CAP = 1600;    # block plus recalled lines together
+
 my $_pen_memory_key = sub {
 	my ($conversation) = @_;
 	$conversation = defined $conversation ? "$conversation" : '';
@@ -392,6 +406,73 @@ my $_pen_memory_refresh = sub {
 	}
 };
 
+# The archive rows, paired question -> answer. Rows arrive newest first and a
+# room answers one line with several speakers in a row, so consecutive assistant
+# lines accumulate into the one answer rather than all but the first being
+# dropped. With $group true the rows are bucketed by conversation first, so a
+# person-wide recall never pairs one thread's question with another thread's
+# answer.
+my $_pen_pairs_from_rows = sub {
+	my ($rows, $exclude, $suds, $group) = @_;
+	$exclude ||= {};
+	my $pen_file = eval { &subs::manager_file_maker('pen') } || '';
+	my @buckets;
+	if ($group) {
+		my (%by, @order);
+		foreach my $st ( @{ $rows || [] } ) {
+			next unless ref $st eq 'HASH';
+			my $conv = defined $st->{'conversation_uuid'} ? "$st->{'conversation_uuid'}" : '';
+			push @order, $conv unless exists $by{$conv};
+			push @{ $by{$conv} }, $st;
+		}
+		@buckets = map { $by{$_} } @order;
+	}
+	else {
+		@buckets = ( $rows || [] );
+	}
+	my @pairs;
+	foreach my $bucket (@buckets) {
+		my @older;
+		foreach my $st ( @{ $bucket || [] } ) {
+			my $uuid = $st->{'uuid'} // '';
+			next if length $uuid && $exclude->{$uuid};
+			my $text = &subs::note_decrypter($suds, $st->{'body'});
+			next unless defined $text && $text =~ /[A-Z0-9\[\]().!?,a-z]/i;
+			my $role = (($st->{'manager_file'} // '') eq $pen_file) ? 'assistant' : 'user';
+			push @older, { role => $role, content => $text, uuid => $uuid, timestamp => $st->{'timestamp'} };
+		}
+		# @older is newest first; reverse to chronological, then take user ->
+		# following assistant lines.
+		@older = reverse @older;
+		my $pending;
+		foreach my $m (@older) {
+			if ($m->{'role'} eq 'user') {
+				if ($pending && @{ $pending->{'answers'} || [] }) {
+					push @pairs, {
+						uuid => $pending->{'uuid'},
+						timestamp => $pending->{'timestamp'},
+						question => $pending->{'content'},
+						answer => join("\n", @{ $pending->{'answers'} }),
+					};
+				}
+				$pending = { %{$m}, answers => [] };
+			}
+			elsif ($pending) {
+				push @{ $pending->{'answers'} }, $m->{'content'};
+			}
+		}
+		if ($pending && @{ $pending->{'answers'} || [] }) {
+			push @pairs, {
+				uuid => $pending->{'uuid'},
+				timestamp => $pending->{'timestamp'},
+				question => $pending->{'content'},
+				answer => join("\n", @{ $pending->{'answers'} }),
+			};
+		}
+	}
+	return \@pairs;
+};
+
 # Older turns the newest line asks for. Only an explicit recall phrase or a
 # named entity gets here, so a normal turn never reads past its window. The
 # working window is already verbatim in the prompt and its rows are skipped
@@ -411,50 +492,103 @@ my $_pen_memory_recall = sub {
 			'pen', $conversation,
 		)->hashes;
 	} || [];
-	my @older;
-	foreach my $st ( @{ $rows || [] } ) {
-		my $uuid = $st->{'uuid'} // '';
-		next if length $uuid && $exclude->{$uuid};
-		my $text = &subs::note_decrypter($suds, $st->{'body'});
-		next unless defined $text && $text =~ /[A-Z0-9\[\]().!?,a-z]/i;
-		my $role = (($st->{'manager_file'} // '') eq &subs::manager_file_maker('pen')) ? 'assistant' : 'user';
-		push @older, { role => $role, content => $text, uuid => $uuid, timestamp => $st->{'timestamp'} };
-	}
-	# Pair each user line with the answer that followed it. @older is newest
-	# first, so reverse to chronological, then take user -> following
-	# assistant lines. A room answers one line with several speakers in a
-	# row, so consecutive assistant lines accumulate into the one answer
-	# rather than all but the first being dropped.
-	@older = reverse @older;
-	my (@pairs, $pending);
-	foreach my $m (@older) {
-		if ($m->{'role'} eq 'user') {
-			if ($pending && @{ $pending->{'answers'} || [] }) {
-				push @pairs, {
-					uuid => $pending->{'uuid'},
-					timestamp => $pending->{'timestamp'},
-					question => $pending->{'content'},
-					answer => join("\n", @{ $pending->{'answers'} }),
-				};
-			}
-			$pending = { %{$m}, answers => [] };
-		}
-		elsif ($pending) {
-			push @{ $pending->{'answers'} }, $m->{'content'};
-		}
-	}
-	if ($pending && @{ $pending->{'answers'} || [] }) {
-		push @pairs, {
-			uuid => $pending->{'uuid'},
-			timestamp => $pending->{'timestamp'},
-			question => $pending->{'content'},
-			answer => join("\n", @{ $pending->{'answers'} }),
-		};
-	}
-	return [] unless @pairs;
-	return &subs::memory_rank(\@pairs, $query, {
+	my $pairs = $_pen_pairs_from_rows->($rows, $exclude, $suds, 0);
+	return [] unless @{$pairs};
+	return &subs::memory_rank($pairs, $query, {
 		now => &subs::rightNow(),
 		limit => 5,
+	});
+};
+
+# What Pen already knows about the person, across conversations: the newest
+# subjects from their own turns in other threads. Deterministic and bounded —
+# no model call, no summary — so a turn cannot stall on it. The current thread
+# is left out because its RECENT window already carries it; the block is
+# additive, never a duplicate.
+my $_pen_person_block = sub {
+	my ($person, $name, $opts, $suds) = @_;
+	$person = (defined $person && !ref $person) ? "$person" : '';
+	return '' unless length $person;
+	$opts ||= {};
+	my $conversation = (defined $opts->{'conversation'} && !ref $opts->{'conversation'}) ? "$opts->{'conversation'}" : '';
+	my $conversations = ref $opts->{'conversations'} eq 'HASH' ? $opts->{'conversations'} : {};
+	my $rows = eval {
+		&subs::db_query(
+			'select uuid, body, manager_file, timestamp, conversation_uuid from pen_messages '
+			. 'where contact = ? and person = ? '
+			. 'order by cast(timestamp as integer) desc, rowid desc limit ' . $PEN_PERSON_BLOCK_SCAN,
+			'pen', $person,
+		)->hashes;
+	} || [];
+	my $pen_file = eval { &subs::manager_file_maker('pen') } || '';
+	my (@lines, %seen);
+	foreach my $st ( @{ $rows || [] } ) {
+		next unless ref $st eq 'HASH';
+		my $thread = defined $st->{'conversation_uuid'} ? "$st->{'conversation_uuid'}" : '';
+		next if length $conversation && $thread eq $conversation;
+		# The person's own lines: the answer rows belong to Pen.
+		next if (($st->{'manager_file'} // '') eq $pen_file);
+		my $text = &subs::note_decrypter($suds, $st->{'body'});
+		next unless defined $text && length $text;
+		$text =~ s/<[^>]+>//g;
+		$text =~ s/\s+/ /g;
+		$text =~ s/^\s+|\s+$//g;
+		next unless length $text;
+		# Dedupe on the named subject when the line has one, else on its own
+		# opening, so six lines from one thread do not crowd out the others.
+		my $query = &subs::memory_recall_query($text);
+		my @entities = @{ $query->{'entities'} || [] };
+		my $key = lc(@entities ? $entities[0] : substr($text, 0, 60));
+		next if $seen{$key}++;
+		my $label = '';
+		my $conv = (ref $conversations->{$thread} eq 'HASH') ? $conversations->{$thread} : {};
+		$label = (defined $conv->{'chatbot_conversation_name'} && !ref $conv->{'chatbot_conversation_name'})
+			? "$conv->{'chatbot_conversation_name'}" : '';
+		$label =~ s/<[^>]+>//g;
+		$label =~ s/\s+/ /g;
+		$label =~ s/^\s+|\s+$//g;
+		push @lines, '- ' . (length $label ? '[' . $label . '] ' : '') . substr($text, 0, 140);
+		last if @lines >= $PEN_PERSON_BLOCK_TOPICS;
+	}
+	return '' unless @lines;
+	my $who = (defined $name && !ref $name && length $name) ? "$name" : 'this person';
+	my $block = 'WHAT YOU KNOW ABOUT ' . uc($who) . ' (from your earlier Pen conversations):'
+		. "\n" . join("\n", @lines);
+	$block = substr($block, 0, $PEN_PERSON_BLOCK_CAP) if length($block) > $PEN_PERSON_BLOCK_CAP;
+	return $block;
+};
+
+# Earlier turns from this person's other conversations. Same rule as the
+# conversation recall: only an explicit recall phrase or a named entity reaches
+# the archive, and the current thread is skipped entirely so a recalled line can
+# never duplicate what RECENT already shows. Pairing is per conversation, since
+# the person's archive is the synced Pen table across machines.
+my $_pen_person_recall = sub {
+	my ($person, $query, $opts, $suds) = @_;
+	$person = (defined $person && !ref $person) ? "$person" : '';
+	return [] unless length $person;
+	return [] unless ref $query eq 'HASH';
+	return [] unless $query->{'explicit'} || @{ $query->{'entities'} || [] };
+	$opts ||= {};
+	my $conversation = (defined $opts->{'conversation'} && !ref $opts->{'conversation'}) ? "$opts->{'conversation'}" : '';
+	my $rows = eval {
+		&subs::db_query(
+			'select uuid, body, manager_file, timestamp, conversation_uuid from pen_messages '
+			. 'where contact = ? and person = ? '
+			. 'order by cast(timestamp as integer) desc, rowid desc limit ' . $PEN_PERSON_RECALL_SCAN,
+			'pen', $person,
+		)->hashes;
+	} || [];
+	my @rows = grep {
+		ref $_ eq 'HASH'
+			&& (!length $conversation || (($_->{'conversation_uuid'} // '') ne $conversation))
+	} @{ $rows || [] };
+	return [] unless @rows;
+	my $pairs = $_pen_pairs_from_rows->(\@rows, {}, $suds, 1);
+	return [] unless @{$pairs};
+	return &subs::memory_rank($pairs, $query, {
+		now => &subs::rightNow(),
+		limit => $PEN_PERSON_RECALL_LIMIT,
 	});
 };
 
@@ -1229,6 +1363,40 @@ sub pen_char_memory_block {
 	return $block;
 }
 
+# The person behind a turn. The session knows them; a paired device that has
+# been claimed knows them too. Only the uuid travels into pen_messages and the
+# prompt window; the name is used for the identity line and the person block,
+# and a room gets either only when it opted in to knowing the principal. The
+# relation decides whether the person layer may speak at all: an unknown row or
+# a guest is not the principal, so solo Pen adds nothing.
+sub pen_person_identity {
+	my ($c) = @_;
+	return ('', '', '') unless ref $c && eval { $c->can('session') };
+	my $person_uuid = eval { $c->session('person_uuid') };
+	$person_uuid = '' if !defined $person_uuid || ref $person_uuid;
+	my $row;
+	if (length $person_uuid) {
+		$row = eval { &subs::db_select('people', undef, { uuid => $person_uuid, status => 'active' })->hash };
+	}
+	else {
+		my $paired = eval { $c->session('app_device') || $c->session('device_uuid') };
+		if (defined $paired && !ref $paired && length $paired) {
+			$row = eval { &subs::person_for_device($paired) };
+			if (ref $row eq 'HASH' && defined $row->{'uuid'} && !ref $row->{'uuid'} && length $row->{'uuid'}) {
+				$person_uuid = "$row->{'uuid'}";
+			}
+		}
+	}
+	my $name = (ref $row eq 'HASH' && defined $row->{'name'} && !ref $row->{'name'}) ? "$row->{'name'}" : '';
+	$name =~ s/^\s+|\s+$//g;
+	my $relation = '';
+	if (length $person_uuid) {
+		my $for = (ref $row eq 'HASH') ? $row : { uuid => $person_uuid };
+		$relation = eval { &subs::the_jawn_relation_for({ person => $for }) } || '';
+	}
+	return ($person_uuid, $name, $relation);
+}
+
 sub pen_message {
 	my $data = shift;
 	my $msg = $data->{'msg'};
@@ -1246,6 +1414,23 @@ sub pen_message {
 	# character's own model wins over the room model, and the rest of this
 	# call — prompt, transcript mapping, media limits — follows the speaker.
 	my $speaker = (ref $data->{'pen_speaker'} eq 'HASH') ? $data->{'pen_speaker'} : undef;
+	# The person behind the turn, when the caller knows them (`pen_person_*`
+	# from the websocket session, or the room run that carried it). Solo Pen is
+	# the person's own assistant: a known principal gets the identity line, the
+	# house persona and the person layer. A room opts in with
+	# `pen_identity=principal`; an anonymous room gets nothing from this layer.
+	my $person_uuid = (defined $data->{'pen_person'} && !ref $data->{'pen_person'}) ? "$data->{'pen_person'}" : '';
+	$person_uuid =~ s/[^A-Za-z0-9_-]//g;
+	my $person_name = (defined $data->{'pen_person_name'} && !ref $data->{'pen_person_name'}) ? "$data->{'pen_person_name'}" : '';
+	$person_name =~ s/^\s+|\s+$//g;
+	my $person_relation = (defined $data->{'pen_person_relation'} && !ref $data->{'pen_person_relation'})
+		? lc "$data->{'pen_person_relation'}" : '';
+	($person_name, $person_relation) = ('', '') unless $person_relation eq 'principal';
+	my $room_identity = (ref $conversation eq 'HASH' && ($conversation->{'pen_identity'} // '') eq 'principal')
+		? 'principal' : 'anonymous';
+	my $person_allowed = ($person_relation eq 'principal' && length $person_uuid)
+		? (($speaker) ? ($room_identity eq 'principal' ? 1 : 0) : 1)
+		: 0;
 	if ($speaker && defined $speaker->{'model'} && length $speaker->{'model'}) {
 		$model = $speaker->{'model'};
 	}
@@ -1393,6 +1578,13 @@ sub pen_message {
 			if (length $who && $who eq ($speaker->{'key'} || '')) {
 				($role, $content) = ('assistant', $text);
 			}
+			elsif (length $who && !$speaker_name{$who} && $who =~ /\A[A-Za-z0-9]{20,}\z/) {
+				# A person uuid (this session's, or someone else's newer row):
+				# the person's own line, the same voice as the older
+				# un-attributed "You:" rows. A cast key is never this shape.
+				($role, $content) = ('user', 'You: ' . $text);
+				$latest_user = $text;
+			}
 			elsif (length $who) {
 				my $name = $speaker_name{$who} || (eval { &subs::guide_character_name($who) }) || $who;
 				($role, $content) = ('user', $name . ': ' . $text);
@@ -1451,6 +1643,41 @@ sub pen_message {
 		}
 	}
 
+	# The person layer: what Pen already knows about this person across
+	# conversations. It is additive to the conversation memory above. The block
+	# is always-on but reads a bounded tail of the person's own turns in other
+	# threads; the wider archive is read only when the newest line asks to
+	# recall something or names an entity. The rows live in the synced
+	# pen_messages table, so a phone and a laptop share one person — the archive
+	# is the source of truth, never a per-machine copy.
+	my $person_block = '';
+	if ($person_allowed && (($data->{'type'} // '') ne 'assistant')) {
+		my $block = eval {
+			$_pen_person_block->($person_uuid, $person_name, {
+				conversation => $conversation_uuid,
+				conversations => $conversations,
+			}, $suds)
+		} || '';
+		my $query = eval { &subs::memory_recall_query($memory_question) } || {};
+		my $recalled = [];
+		if (ref $query eq 'HASH' && ($query->{'explicit'} || @{ $query->{'entities'} || [] })) {
+			$recalled = eval {
+				$_pen_person_recall->($person_uuid, $query, { conversation => $conversation_uuid }, $suds)
+			} || [];
+		}
+		my @parts;
+		push @parts, $block if length $block;
+		if (ref $recalled eq 'ARRAY' && scalar @{$recalled}) {
+			my @lines = &subs::memory_recall_lines($recalled, { now => &subs::rightNow() });
+			if (@lines) {
+				my $who = length $person_name ? $person_name : 'this person';
+				push @parts, 'RECALLED (from your earlier conversations with ' . $who . '):' . "\n" . join("\n", @lines);
+			}
+		}
+		$person_block = join "\n\n", @parts;
+		$person_block = substr($person_block, 0, $PEN_PERSON_TOTAL_CAP) if length($person_block) > $PEN_PERSON_TOTAL_CAP;
+	}
+
 	my $response_text = '';
 
 
@@ -1472,14 +1699,19 @@ sub pen_message {
 		# The person is anonymous unless the room explicitly opts in to
 		# knowing them as the principal; the cast then learns a name and
 		# private context only when the room says so.
-		my $identity = (ref $conversation eq 'HASH' && ($conversation->{'pen_identity'} // '') eq 'principal')
-			? 'principal' : 'anonymous';
+		my $identity = $room_identity;
 		my @parts;
 		if (length($speaker->{'character'} || '')) {
 			my $block = eval { &subs::the_jawn_block('pen', { character => $speaker->{'character'}, relation => $identity }) };
 			push @parts, $block if defined $block && length $block;
 		}
 		push @parts, 'CHARACTER - you are ' . ($speaker->{'name'} || 'Pen') . '.' unless scalar @parts;
+		# A principal room may name the person and hand its cast the person
+		# layer; an anonymous room is told nothing about them, and the block
+		# above is the only voice it hears.
+		push @parts, 'You are speaking with ' . $person_name . '.'
+			if $person_allowed && length $person_name;
+		push @parts, $person_block if $person_allowed && length $person_block;
 		if (ref $conversation eq 'HASH' && defined $conversation->{'chatbot_topic'} && length $conversation->{'chatbot_topic'}) {
 			push @parts, 'Room topic: ' . $conversation->{'chatbot_topic'};
 		}
@@ -1516,10 +1748,30 @@ sub pen_message {
 		$system_message = join "\n\n", @parts;
 	}
 	else {
-		$system_message = $data->{'system_msg'} || $conversation->{'chatbot_system_message'} || '';
+		# Solo Pen is the person's own assistant. When the speaker is the known
+		# principal it carries the house persona (the same overlay the Guide
+		# speaks in), names them, and adds the delivery mirror; an unknown or
+		# anonymous speaker gets none of it, exactly as before. The mirror may
+		# return '' — a person with no reading just gets the voice.
+		my @parts;
+		if ($person_allowed) {
+			my $block = eval { &subs::the_jawn_block('pen', { relation => 'principal' }) };
+			push @parts, $block if defined $block && length $block;
+			push @parts, 'You are speaking with ' . $person_name . '.' if length $person_name;
+			my $mirror = eval { &subs::the_jawn_mirror({ relation => 'principal', person => $person_uuid }) };
+			push @parts, $mirror if defined $mirror && length $mirror;
+		}
+		my $own = $data->{'system_msg'} || $conversation->{'chatbot_system_message'} || '';
+		push @parts, $own if length $own;
+		$system_message = join "\n\n", @parts;
 		if (my $gen_hint = &ai_generation_instruction($settings)) {
 			$system_message .= $gen_hint;
 		}
+	}
+	# The person layer sits before the conversation memory block, so the
+	# memory's own rules and final guard stay last.
+	if (length $person_block && !$speaker) {
+		$system_message = length $system_message ? $system_message . "\n\n" . $person_block : $person_block;
 	}
 	if (length $memory_block) {
 		$system_message = length $system_message ? $system_message . "\n\n" . $memory_block : $memory_block;
@@ -1794,7 +2046,10 @@ sub pen_message {
 # room-memory note per message and one cross-room note per character turn.
 # $opts: conversation_uuid, conversation, participants, targets, msg,
 # msg_uuid, start_stamp, controller (may be undef), me, max_turns, rounds,
-# chair_key, media_cap. Returns {turns, media_used, stopped}.
+# chair_key, media_cap, person, person_name, person_relation. The person is the
+# session's principal, carried to each turn so a room that opted in to knowing
+# them names them and reads the person layer; an anonymous room ignores it.
+# Returns {turns, media_used, stopped}.
 sub pen_room_run {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -1979,6 +2234,9 @@ sub pen_room_run {
 			pen_buffered => 1,
 			pen_media_budget => $media_cap - $media_used,
 			pen_chair_turn => $is_chair,
+			pen_person => $opts->{'person'},
+			pen_person_name => $opts->{'person_name'},
+			pen_person_relation => $opts->{'person_relation'},
 		};
 		my ($response_text, $attachments) = eval { &subs::pen_message($turn) };
 		$budget--;
