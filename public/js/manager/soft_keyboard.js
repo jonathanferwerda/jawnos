@@ -42,6 +42,11 @@ var jawnSoftSlideAt = 0;
 // shrink, so softKbPanelFitRestore can put them back exactly. Null when no
 // panel is shrunk.
 var jawnSoftPanelFit = null;
+// The .wind the reserve last fitted for the field. When the field moves to a
+// different window while the keys stay up, the previous holder is fitted
+// again first - it is no longer the holder, so windowFit hands back the
+// height (and pile place) it climbed for the keys.
+var jawnSoftHolderWin = null;
 // The scroll positions the keys found when they scrolled the field into view:
 // [{node, before, after}]. On hide each node goes back to `before` unless the
 // person scrolled it themselves while the keys were up (its position then is
@@ -667,6 +672,7 @@ function softKbHide() {
 	$('body').removeClass('soft_kb_open soft_kb_dock_field soft_kb_bar_field soft_kb_search_field');
 	if (document.body && document.body.style) { document.body.style.removeProperty('--soft_kb_h'); }
 	softKbPanelFitRestore();
+	jawnSoftHolderWin = null;
 	$('.wind.soft_kb_shrunk_full').removeClass('soft_kb_shrunk_full');
 	if (typeof softKbScrollRestore == 'function') { softKbScrollRestore(); }
 	$('.soft_kb_search_lifted').removeClass('soft_kb_search_lifted');
@@ -956,7 +962,11 @@ function softKbReserve() {
 	// window: the panel itself gives up the band instead.
 	var holder = $(jawnSoftField).closest('.wind');
 	softKbPanelFitRestore();
-	if (holder.length && typeof windowFit == 'function') { windowFit(holder); }
+	if (holder.length && typeof windowFit == 'function') {
+		if (jawnSoftHolderWin && jawnSoftHolderWin !== holder[0]) { windowFit($(jawnSoftHolderWin)); }
+		jawnSoftHolderWin = holder[0];
+		windowFit(holder);
+	}
 	else {
 		var panel = $(jawnSoftField).closest('.coding_chat, .assistant_view');
 		if (panel.length) { softKbPanelShrink(panel, lift); }

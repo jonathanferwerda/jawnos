@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5736 - a piled card holding the field climbs its pile above the keys
 - v0.1.5735 - downloads: the app release names 0.118.409 (jawnos-app-1407-0.118.409.apk)
 - v0.1.5734 - the IDE root follows its window: no frozen pixel height
 - v0.1.5733 - hand the scroll back when the keys go, and shrink a whole-glass window for them

@@ -21,7 +21,12 @@
 #            its before only while it still sits where the keys left it, so
 #            a scroll of the person's own while typing is kept. A whole-glass
 #            window (window_full_viewport / full_app_window) is fitted by
-#            t/340's marker class instead.
+#            t/340's marker class instead. A piled or decked card holding the
+#            field climbs to the top of its pile while the keys are up - over
+#            the clothesline band when one hangs there, never over a top
+#            taskbar or dock, which stay permanent - saving its place as
+#            fit_top beside fit_height, and the reserve fits the previous
+#            holder again when the field moves windows so it comes back down.
 
 use strict;
 use warnings;
@@ -45,8 +50,10 @@ like($fit, qr/var keys = softKbLift[\s\S]*?if \(win\.attr\('fit_shrunk'\) != 'ye
 	'the keys are counted before a window is told to shrink');
 like($fit, qr/win\.attr\('fit_height', win\.height\(\)\)\.attr\('fit_shrunk', 'yes'\);/,
 	'the height it gives up is saved as fit_height');
-like($fit, qr/if \(win\.attr\('fit_shrunk'\) == 'yes' && wanted && winTop \+ wanted <= viewH\) \{/,
-	'and handed back once the wanted height fits the viewport again');
+like($fit, qr/winTop \+ wanted <= viewH[\s\S]{0,160}win\.attr\('fit_top'\) !== undefined && !\$\('body'\)\.hasClass\('soft_kb_open'\)/,
+	'and handed back once the wanted height fits the viewport again - or, for a card that climbed, as soon as the keys close');
+like($fit, qr/if \(win\.attr\('fit_top'\) !== undefined\) \{ win\.css\('top', win\.attr\('fit_top'\) \+ 'px'\); \}/,
+	'the place in its pile is handed back with the height');
 like($fit, qr/if \(\(!windowPhoneChecker\(\) \|\| \$\('body'\)\.hasClass\('soft_kb_open'\)\) && winTop \+ win\.height\(\) > foot\) \{/,
 	'a phone window is spared the desk fit but not the band the keys cover: it shrinks while they are up');
 
@@ -55,8 +62,10 @@ like($kb, qr/document\.body\.style\.setProperty\('--soft_kb_h', lift \+ 'px'\);/
 	'the keys publish their lift as --soft_kb_h');
 like($kb, qr/var holder = \$\(jawnSoftField\)\.closest\('\.wind'\);/,
 	'the reserve finds the window holding the field');
-like($kb, qr/if \(holder\.length && typeof windowFit == 'function'\) \{ windowFit\(holder\); \}/,
+like($kb, qr/if \(holder\.length && typeof windowFit == 'function'\) \{/,
 	'and refits it against the keys');
+like($kb, qr/if \(jawnSoftHolderWin && jawnSoftHolderWin !== holder\[0\]\) \{ windowFit\(\$\(jawnSoftHolderWin\)\); \}/,
+	'a previous holder is fitted again first, so it comes back down when the field moves windows');
 like($kb, qr/if \(!dock\.is\(':visible'\) \|\| !jawnSoftField\) \{[\s\S]*?removeProperty\('--soft_kb_h'\)/,
 	'a dock that is away takes its edge back');
 like($kb, qr/if \(typeof windowFitAllSoon == 'function'\) \{ windowFitAllSoon\(1\); \}/,
@@ -99,5 +108,17 @@ like($kb, qr/if \(typeof softKbScrollRestore == 'function'\) \{ softKbScrollRest
 	'closing the dock hands the scroll back');
 like($kb, qr/\$\('\.wind\.soft_kb_shrunk_full'\)\.removeClass\('soft_kb_shrunk_full'\);/,
 	'and a whole-glass window takes its full height back');
+
+# --- a piled card holding the field climbs its pile ---------------------------
+like($fit, qr/if \(piled && !half_box && \$\('body'\)\.hasClass\('soft_kb_open'\)/,
+	'only a piled or decked card climbs, and a half window (whose rail moved away) never does');
+like($fit, qr/jawnSoftField\.closest && jawnSoftField\.closest\('\.wind'\) === win\[0\]/,
+	'and only the card holding the field: the others keep their places');
+like($fit, qr/kb_top = Math\.max\(0, top_limit - clothesLineHeight[\s\S]{0,160}clothesLinePos\['bordersize'\]/,
+	'the climb stops under a top taskbar or dock but covers the clothesline band');
+like($fit, qr/win\.attr\('fit_height', win\.height\(\)\)\.attr\('fit_shrunk', 'yes'\)\.attr\('fit_top', winTop\);/,
+	'the place it climbed from is saved beside its height');
+like($fit, qr/win\.css\('top', kb_top \+ 'px'\);/,
+	'and it climbs there, covering the cards under it until the keys go');
 
 done_testing;

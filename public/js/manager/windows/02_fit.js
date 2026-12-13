@@ -1007,11 +1007,15 @@ function windowFit(win) {
 		win.width(Math.max(240, viewW - winLeft));
 	}
 	var wanted = parseFloat(win.attr('fit_height')) || 0;
-	if (win.attr('fit_shrunk') == 'yes' && wanted && winTop + wanted <= viewH) {
+	if (win.attr('fit_shrunk') == 'yes' && wanted
+		&& (winTop + wanted <= viewH
+			|| (win.attr('fit_top') !== undefined && !$('body').hasClass('soft_kb_open')))) {
 		// the keyboard is gone (or the screen grew back): return the window to
-		// the size it had before the shrink
+		// the size it had before the shrink, and to its place in its pile when
+		// the shrink below climbed it (fit_top)
 		win.height(wanted);
-		win.removeAttr('fit_shrunk').removeAttr('fit_height');
+		if (win.attr('fit_top') !== undefined) { win.css('top', win.attr('fit_top') + 'px'); }
+		win.removeAttr('fit_shrunk').removeAttr('fit_height').removeAttr('fit_top');
 	}
 	// A window in a pile or a phone's deck is not squeezed to fit the desk: the
 	// cascade stops short of that, and a full pile or deck starts a new one. A
@@ -1035,6 +1039,33 @@ function windowFit(win) {
 		var keys = softKbLift($('#jawn_soft_keyboard')) || 0;
 		if (keys > 0) { foot = Math.min(foot, viewH - keys); }
 		if (foot < 240) { foot = 240; }
+	}
+	// While the keys are up, a piled or decked card holding the field takes
+	// the whole height it can: it climbs to the top of its pile, over the
+	// cards under it, and stays there until the keys go. The climb stops at
+	// the top bar: where a clothesline hangs its band is given up too (the
+	// card covers the rail), but a taskbar or dock on the top edge is
+	// permanent - covering it is what full screen is for. The place it
+	// climbed from is saved as fit_top beside fit_height and handed back by
+	// the restore above. Only the holder climbs (the field's own window, by
+	// the keyboard's record of it); every other card keeps its place, and a
+	// half window's rail has moved away, so there is no band to take.
+	if (piled && !half_box && $('body').hasClass('soft_kb_open')
+		&& typeof softKbLift == 'function' && (softKbLift($('#jawn_soft_keyboard')) || 0) > 0
+		&& typeof jawnSoftField != 'undefined' && jawnSoftField
+		&& jawnSoftField.closest && jawnSoftField.closest('.wind') === win[0]) {
+		var kb_top = top_limit;
+		if (typeof clothesLineHeight != 'undefined' && clothesLineHeight > 0) {
+			kb_top = Math.max(0, top_limit - clothesLineHeight
+				- ((typeof clothesLinePos != 'undefined' && clothesLinePos['bordersize']) || 0));
+		}
+		if (winTop > kb_top) {
+			if (win.attr('fit_shrunk') != 'yes') {
+				win.attr('fit_height', win.height()).attr('fit_shrunk', 'yes').attr('fit_top', winTop);
+			}
+			win.css('top', kb_top + 'px');
+			winTop = kb_top;
+		}
 	}
 	// A phone's deck is not squeezed for the desk, but while the keys are up
 	// the band they cover is not desk at all: the window holding the field
