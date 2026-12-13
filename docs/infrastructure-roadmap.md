@@ -294,7 +294,7 @@ therefore exists on the `house` container only.
 **D9 was not implementable as written (found during P5, 2026-11-02).** Headscale v0.29.5 refuses a
 `server_url` that sits inside `base_domain` while MagicDNS is on — MagicDNS could shadow the
 control plane. `base_domain` must stay `jonathanferwerda.com` because the house names
-(`phone.`, `laptop.jonathanferwerda.com`) are resolved by MagicDNS, so
+(`phone.`, `laptop.`, `table.jonathanferwerda.com`) are resolved by MagicDNS, so
 `headscale.jonathanferwerda.com` cannot be the control URL. The name used instead is
 **`headscale.jonferwerda.com`** — a separate apex, so it is outside `base_domain` — served from ks5
 with its own certificate (issued 2026-11-11, expires 2027-02-09) and renewed by

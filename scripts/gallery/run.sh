@@ -2,7 +2,7 @@
 # One command for the jawnos.ca screenshot gallery.
 #
 #   scripts/gallery/run.sh                 capture the live guest + publish the site
-#   scripts/gallery/run.sh --boot          start the demo VM on the demo host first
+#   scripts/gallery/run.sh --boot          start the demo VM on the table first
 #   scripts/gallery/run.sh --all           reseed the guest first, then do both
 #   scripts/gallery/run.sh --sync          fast-forward the guest tree to origin/main
 #   scripts/gallery/run.sh --seed          only rebuild the guest's demo database
@@ -15,21 +15,20 @@
 # loopback alone is a resident session, which leaves the citizen-only apps
 # (People) empty.
 #
-# SAFETY: every write goes to the QEMU guest on the demo host, reached as the
-# demo host's SSH client -> 127.0.0.1:2222 -> guest. The demo host's own
+# SAFETY: every write goes to the QEMU guest on the table, reached as the
+# table's SSH client -> 127.0.0.1:2222 -> guest. The table host's own
 # ~/jawnos/database/jawnos.db is never opened or written. The seed step refuses
 # unless the guest carries /etc/jawnos-demo-image.
 #
 # The capture uses the live image's loopback exemption: the guest's own sshd
 # opens the last hop to 127.0.0.1:45545, so the manager sees "someone at the
-# machine" and needs no ticket or gate. The demo host's existing tunnel on 14646
+# machine" and needs no ticket or gate. The table's existing tunnel on 14646
 # may be left alone; this script uses its own ports and cleans them up.
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-TABLE=${TABLE:-}
+TABLE=${TABLE:-jawn@table.jonathanferwerda.com}
 TABLE_SSH=${TABLE_SSH:-8022}
-[ -n "$TABLE" ] || { echo "run.sh: set TABLE=<user>@<demo-host> (the demo VM's host is not built in)" >&2; exit 1; }
 GUEST_SSH=${GUEST_SSH:-2222}
 LOCAL_PORT=${LOCAL_PORT:-14650}
 TABLE_PORT=${TABLE_PORT:-14651}

@@ -25,7 +25,7 @@ is subs::device_hostname_from_domain('phone.jonathanferwerda.com'), 'Phone',
 	'and the phone';
 is subs::device_hostname_from_domain('https://tablet.jonathanferwerda.com:45545/manager'), 'Tablet',
 	'a manager url is reduced to its machine label';
-is subs::device_hostname_from_domain('gou.jonathanferwerda.com'), 'Gou',
+is subs::device_hostname_from_domain('table.jonathanferwerda.com'), 'Table',
 	'and a desktop';
 
 foreach my $not_a_name ('', 'localhost', '127.0.0.1', '192.168.1.142', '100.64.0.6', '::1', 'tablet') {

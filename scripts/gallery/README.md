@@ -1,6 +1,6 @@
 # Screenshot gallery
 
-One command captures the JawnOS UI from the demo VM on its host and rebuilds
+One command captures the JawnOS UI from the demo VM on the table and rebuilds
 the `#screenshots` wall on jawnos.ca.
 
 ## Hosts (current)
@@ -67,12 +67,11 @@ Note that `--push` swaps the phone database through the admin panel and sets
 `"live": true` in the app's `config.json`; it is for the emulator's throwaway
 tree only.
 
-The rest of this file describes the original demo-VM pipeline; `run.sh` still
-uses it when the VM is reprovisioned. Set `TABLE=<user>@<demo-host>` first.
+The rest of this file describes the original table pipeline and is still the
+reference for `run.sh` if the table is reprovisioned.
 
 ```sh
-export TABLE=<user>@<demo-host>
-scripts/gallery/run.sh --boot --sync --all --deploy-both   # from a cold demo host
+scripts/gallery/run.sh --boot --sync --all --deploy-both   # from a cold table
 scripts/gallery/run.sh --all --sync            # update the guest, reseed, capture, publish
 scripts/gallery/run.sh                         # capture + publish only
 scripts/gallery/run.sh --shoot --only 14-clock # one scene, for a quick check
@@ -84,15 +83,15 @@ scripts/gallery/run.sh --publish --deploy-both
 ## What it touches
 
 ```
-$TABLE (SSH 8022)
+table.jonathanferwerda.com (SSH 8022)
   qemu-system-x86_64  JawnOS-Demo     <- the live USB image, KVM, headless
-    sshd 127.0.0.1:2222               <- the demo host relays; the guest sees its own loopback
+    sshd 127.0.0.1:2222               <- the table relays; the guest sees its own loopback
       https://127.0.0.1:45545/manager <- the manager the capture drives
 ```
 
-`run.sh` opens two SSH forwards (laptop -> the demo host -> guest sshd -> guest
+`run.sh` opens two SSH forwards (laptop -> table -> guest sshd -> guest
 loopback). The guest manager sees a loopback caller, so the app gate is off.
-No ticket is exposed beyond the two loopbacks, and the demo host's own
+No ticket is exposed beyond the two loopbacks, and the table host's own
 `~/jawnos/database/jawnos.db` is never opened.
 
 The guest's loopback session is a **resident**. The shoot phase mints a
@@ -102,10 +101,10 @@ makes the citizen-only apps (People) render; without it they are empty.
 
 ## Stages
 
-- `--boot` — copies `vm_boot.sh` to the demo host and starts QEMU if it is not
+- `--boot` — copies `vm_boot.sh` to the table and starts QEMU if it is not
   already running, then waits for the guest's sshd on port 2222. The image must
   be the prepared demo image (`/etc/jawnos-demo-image`, sshd, tty1 autologin);
-  the one-time demo-host preparation is described beside it.
+  `table_prepare_demo.sh` is the one-time preparation.
 - `--sync` — `git reset --hard origin/main` in the guest's `~/jawnos`, then
   restart the tree. Use it whenever the UI has moved since the image was built.
   The guest's database and `config.json` are gitignored and survive.
