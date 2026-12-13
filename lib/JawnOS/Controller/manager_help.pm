@@ -1900,7 +1900,7 @@ sub action_34818 {
 		my %GUIDE_READ_VERB = map { $_ => 1 } qw(
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
-			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query
+			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
@@ -3689,6 +3689,48 @@ sub action_37748 {
 		});
 	} || {};
 	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read your health record.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	# The private-unlock contract (GuidePrivate.pm): markers pass through so
+	# the browser executor can interrupt on needs_fingerprint and keep an
+	# ephemeral answer out of the long-term thread (as action_37746 does).
+	$c->render(json => {
+		ok => 1, speech => ($r->{'speech'} // ''),
+		($r->{'needs_fingerprint'} ? (needs_fingerprint => 1) : ()),
+		($r->{'ephemeral'} ? (ephemeral => 1) : ()),
+	});
+}
+
+# The security answer: the Security panel's own readable state as
+# counts, booleans and panel-visible names - whether the house is
+# locked on this device, a lockdown, paired devices, waiting and
+# lately decided device requests, padlock contexts and gate mode,
+# recovery/share/rotation booleans, share counts and overall counts.
+# Security is fingerprint-gated at the answer, exactly like folders
+# (action_37746) and health (action_37748): guide_security_answer returns
+# needs_fingerprint with the locked speech (and no data read) until the
+# private lock is open on this device, and ephemeral on a revealed
+# answer. The private core (GuidePrivate.pm) owns the interrupt:
+# security_query is a private verb there, so a locked turn starts the
+# fingerprint episode at the executor and a revealed turn stays
+# ephemeral - this route only passes the markers through, unchanged,
+# and passes no device of its own, so a query cannot name another
+# device's grant. It only reads: no key material is ever spoken, and
+# locking, unlocking, approving, revoking, rotating or restarting stay
+# with the Security window.
+# GET /manager/help/security_query
+sub action_37749 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_security_answer({
+			mode => $c->param('mode') || '',
+			name => $c->param('name') || '',
+			q => $c->param('q') || '',
+			search => $c->param('search') || '',
+			count => $c->param('count') || '',
+			timestamp => $c->param('timestamp') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read your security.') })
 		unless ref $r eq 'HASH' && $r->{'ok'};
 	# The private-unlock contract (GuidePrivate.pm): markers pass through so
 	# the browser executor can interrupt on needs_fingerprint and keep an

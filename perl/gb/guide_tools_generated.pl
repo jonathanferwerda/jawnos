@@ -688,6 +688,19 @@ our @guide_tools_generated = (
 		},
 	},
 	{
+		name => 'security_query',
+		desc => 'answer a security question from the Security panel\'s own state, read-only, spoken as counts, booleans and panel-visible names only: whether the house is locked on this device, whether a lockdown is active, the paired devices by name (one named in "name", optionally matching "q"), the device requests waiting and those lately approved or denied, which padlock contexts are configured and whether the gate enforces, whether a recovery code is set and whether recovery or the shares are marked stale after a rotation, the share split configured (k of n), how many shares devices hold, any open share requests, a pending key rotation and the last completed one, and overall counts. Set "mode" to status, devices, requests, padlock, key_status, shares, lockdown, recent or counts. Security is fingerprint-gated: until the private lock is open on this device it answers only that security needs the fingerprint unlock and reads no device, request, padlock, key or share data. It never reads or speaks secret material - no keys, recovery codes, share values, wrapped shares, PINs, padlock sealed values, request codes or tokens - only presence, counts and panel-visible names. Box-office ticket approvals stay box office\'s, Configure settings stay Configure\'s, and locking, unlocking, approving, revoking, rotating, replacing or restarting stay with the Security window and its staged actions; this tool only reads. It never guesses a device or a request',
+		example => '{"action":"security_query","mode":"status"}',
+		args => {
+			'count' => '5',
+			'mode' => 'status',
+			'name' => 'testing',
+			'q' => 'testing',
+			'search' => 'testing',
+			'timestamp' => 'a moment in epoch milliseconds',
+		},
+	},
+	{
 		name => 'agenda',
 		desc => 'answer what is on the person\'s calendar: set "period" to today, tomorrow or this week to list that period\'s appointments, or set "which" to next for their next appointment. It reads only the appointments they can see, grouped by day; never guess an appointment',
 		example => '{"action":"agenda","period":"today"}',

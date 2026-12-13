@@ -4173,6 +4173,9 @@ sub _voice_funnel_phone_params {
 	# calls-from shape below, which names no who-is question.
 	return undef if $low =~ /\bwho\s+(?:is|are)\b(?!\s+waiting\b)/
 		|| $low =~ /\broster\b|\bcontacts?\b|\bmy\s+people\b|\brelationships?\b/;
+	# Devices waiting to join the house are the Security lane's, not
+	# callers waiting for a call back.
+	return undef if $low =~ /\bwaiting\s+to\s+join\b/;
 	# History keeps last-saw / talked shapes.
 	return undef if $low =~ /\bwhen\s+did\s+(?:i|we)\s+last\b/
 		|| $low =~ /\blast\s+(?:saw|seen|talk(?:ed)?(?:\s+to)?|spoke|call(?:ed)?)\b.*\b(?:when|how long)\b/
@@ -4459,6 +4462,8 @@ sub _voice_funnel_embedded_params {
 	my $has_board_word = $low =~ /\b(?:watch|watches|deck|decks|teletype|boards?|pico|microcontroller|firmware|ota)\b/ ? 1 : 0;
 
 	# --- declines: the neighbours' exact shapes, first ---
+	# Paired devices are the Security panel's roster, not boards.
+	return undef if $low =~ /\bpaired\s+devices?\b|\bdevices?\s+(?:is|are)\s+paired\b|\bis\s+.+?\s+paired\b/;
 	return undef if $low =~ /\b(?:laptop|computer|desktop)\b.*\bbattery\b|\bbattery\b.*\b(?:laptop|computer|desktop)\b/;
 	return undef if $low =~ /\bphone'?s?\s+battery\b|\b(?:my|the)\s+(?:laptop'?s?|computer'?s?|phone'?s?)\s+battery\b/;
 	return undef if $low =~ /\bthis\s+(?:machine|computer|pc|laptop)\b.*\bbattery\b/;
@@ -4627,6 +4632,10 @@ sub _voice_funnel_folders_params {
 	# folder listing: "list my saved Wi-Fi networks" must not be read as
 	# listing a home folder of that name (the network seam).
 	return undef if $low =~ /\bsaved\b.*\b(?:networks?|profiles?)\b/;
+	# Paired devices are the Security panel's roster, not a folder
+	# listing: "list my paired devices" must not be read as listing a
+	# home folder of that name (the security seam).
+	return undef if $low =~ /\bpaired\s+devices?\b|\bdevices?\s+(?:is|are)\s+paired\b|\bis\s+.+?\s+paired\b/;
 	# Commands never become reads here; a noun "copy/archive/cloud job"
 	# question is a read and does not start with the verb forms below.
 	return undef if $low =~ /^(?:please\s+)?(?:create|delete|remove|move|rename|copy|archive|cancel|stop|seal|unseal|encrypt|decrypt|shred|trash|sync|start|open|edit|play)\b/;
@@ -4971,6 +4980,140 @@ sub voice_funnel_health_answer {
 	my $r = eval { &subs::guide_health_answer($params) } || {};
 	return undef unless ref $r eq 'HASH' && $r->{'ok'} && defined $r->{'speech'};
 	my $out = { handled => 1, kind => 'health', mode => $params->{'mode'}, speech => $r->{'speech'} };
+	$out->{'ephemeral'} = 1 if $r->{'ephemeral'};
+	$out->{'needs_fingerprint'} = 1 if $r->{'needs_fingerprint'};
+	return $out;
+}
+
+# Turn a security-shaped question into guide_security_answer arguments,
+# or undef when the shape does not settle. This parser only reads, and
+# Security is the highest-sensitivity surface, so it declines more than
+# its neighbours:
+# - box_office approvals (a different surface, its own window), the
+#   Configure app's settings, and embedded presence (boards, watches
+#   and decks are the Embedded app's);
+# - every command: lock/unlock of the house or a screen, approve,
+#   revoke, rotate, replace, restart, enrol, pair, release, create -
+#   the Security window's own actions, behind their fresh-fingerprint
+#   rule, stay the only way. A lock/unlock command never becomes a
+#   read here, and the core's fingerprint flow owns unlocking;
+# - asking for secret material itself: a recovery code, house key,
+#   share codes, PIN, password or wrapped share named as something to
+#   read out. Presence questions ("is a recovery code set") settle;
+#   value questions never do;
+# - the locked state: when subs::private_reachable_now() together with
+#   subs::private_revealed($device) is not open, this parser declines
+#   even a plainly security-shaped question, leaving the spoken locked
+#   answer to the tool when the model calls it (the private-core
+#   contract). It never answers data while locked.
+# Claimed: the house lock status, paired devices (listed, counted or
+# one named), device requests waiting or lately decided, the padlock
+# contexts and gate, recovery/share/rotation key status, share counts,
+# and a lockdown.
+sub _voice_funnel_security_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	$low =~ s/\s+/ /g;
+	$low =~ s/^\s+|\s+$//g;
+	$low =~ s/[?.!]+\s*$//;
+	return undef unless length $low;
+
+	# --- declines: the neighbours' shapes, first ---
+	# Embedded presence is the Embedded app's.
+	return undef if $low =~ /\bembedded\b|\bboards?\b|\bwatch(?:es)?\b|\bdecks?\b/;
+	# Box-office approvals are a different surface entirely.
+	return undef if $low =~ /\bbox[_\s-]office\b/;
+	# The Configure app owns settings.
+	return undef if $low =~ /\bconfigure\b|\bsettings?\b/;
+	# The neighbouring panels keep their shapes.
+	return undef if $low =~ /\be-?mails?\b|\binbox\b|\bmailbox\b|\bchats?\b|\btexts?\b|\bmessages?\b/;
+	return undef if $low =~ /\bphotos?\b|\bpictures?\b|\bgallery\b|\bmusic\b|\bsongs?\b|\bmedia\b/;
+	return undef if $low =~ /\bweather\b|\bforecast\b|\bappointments?\b|\bmeetings?\b|\bnotes?\b|\btasks?\b/;
+	return undef if $low =~ /\bwifi\b|\bwi-fi\b|\binternet\b|\bbluetooth\b|\bsaved\s+(?:networks?|profiles?)\b/;
+	return undef if $low =~ /\bwho\s+called\b|\bmissed\s+calls?\b|\bphone\s+signal\b|\bbattery\b/;
+	return undef if $low =~ /\bfolders?\s+(?:jobs?|queue)\b|\barchive\s+queue\b|\bfree\s+space\b/;
+
+	# --- declines: commands and secret-value asks, next ---
+	# Locking or unlocking the house or a screen is never a read here:
+	# the core fingerprint flow owns unlocking, and remaining lock
+	# commands decline to the Security window.
+	return undef if $low =~ /^(?:please\s+)?(?:lock|unlock)\b/
+		|| $low =~ /\b(?:lock|unlock)\s+(?:the\s+|my\s+|this\s+)?(?:house|screen|device|phone|padlock)\b/;
+	# Every other Security command stays with the Security window's
+	# own staged actions and their fresh-fingerprint rule.
+	return undef if $low =~ /^(?:please\s+)?(?:approve|revoke|deny|rotate|replace|restart|enrol|enroll|pair|release|create|delete|remove|disable|enable|turn|switch|toggle|add)\b/
+		|| $low =~ /\b(?:approve|revoke|rotate|replace|restart)\b[^.]*\b(?:device|request|house|key|shares?|recovery|rotation)\b/
+		|| $low =~ /\bturn\b[^.]*\b(?:off|on)\b|\bswitch\b[^.]*\b(?:off|on)\b|\btoggle\b/;
+	# Asking for the secret value itself never settles: presence is
+	# answerable, the material is not.
+	return undef if $low =~ /\bwhat(?:'s| is)\s+(?:the|my|our)\s+(?:recovery code|house key|pin|password|passphrase|share codes?)\b/
+		|| $low =~ /\b(?:read|show|tell|say|give|print|recite)\b[^.]*\b(?:recovery code|house key|share codes?|paper shares?|pins?|password|passphrase|wrapped shares?|tokens?|sealed values?)\b/
+		|| $low =~ /\b(?:find|fetch|get)\b[^.]*\b(?:recovery code|house key)\b/;
+
+	# Locked: decline the data shape to the tool/model (see the header).
+	my $device = $meta->{'chip_id'};
+	$device = undef if defined $device && (!length $device || ref $device);
+	my $private_open = eval { (&subs::private_reachable_now() && &subs::private_revealed($device)) ? 1 : 0 } || 0;
+	return undef unless $private_open;
+
+	# A lockdown question.
+	if ($low =~ /\blockdown\b/) {
+		return { mode => 'lockdown' };
+	}
+	# Share counts and the split, before the broader key status.
+	if ($low =~ /\bshares?\b/ && $low =~ /\b(?:how|what|many|configured|held|split|status|count|are|is)\b/
+		|| $low =~ /\bhow is the (?:house )?key split\b|\bkey split\b/) {
+		return { mode => 'shares' };
+	}
+	# Recovery, rotation and stale markers: the key's public perimeter.
+	if ($low =~ /\brecovery\b|\bhouse\s+key\b|\bkey\s+rotation\b|\brotation\b|\bshamir\b/) {
+		return { mode => 'key_status' };
+	}
+	# Recently decided device requests, before the waiting list.
+	if ($low =~ /\brecent\b[^.]*\brequests?\b|\b(?:approv|deni)ed\b[^.]*\brecent|\bapproved or denied\b/) {
+		return { mode => 'recent' };
+	}
+	# Device requests waiting for a decision.
+	if ($low =~ /\bdevice\s+requests?\b|\brequests?\s+(?:waiting|pending)\b|\bwaiting\s+to\s+join\b|\bpending\s+devices?\b|\bwho\s+is\s+waiting\b/) {
+		return { mode => 'requests' };
+	}
+	# One named paired device.
+	if ($low =~ /\bis\s+(.+?)\s+(?:a\s+)?paired\b/) {
+		my $name = $1;
+		$name =~ s/^(?:the\s+)//;
+		$name =~ s/\s+please$//;
+		return { mode => 'devices', name => $name }
+			if length $name && length $name <= 40 && $name !~ /\bhouse\b|\bdevice\b|\bdevices\b/;
+	}
+	# The paired devices, listed or counted.
+	if ($low =~ /\bpaired\s+devices?\b|\bwhich\s+devices?\b|\bdevices?\s+(?:paired|registered)\b|\blist\b[^.]*\bdevices?\b|\bhow\s+many\s+devices?\b/) {
+		return { mode => 'devices' };
+	}
+	# The padlock contexts and its gate mode.
+	if ($low =~ /\bpadlock\b/
+		|| ($low =~ /\bgate\b/ && $low =~ /\b(?:is|what|enforc\w*|shadow|mode|on)\b/)) {
+		return { mode => 'padlock' };
+	}
+	# The whole security status: house lock state first.
+	if ($low =~ /\bsecurity\s+(?:status|overview)\b/
+		|| $low =~ /\bis\s+the\s+house\s+(?:locked|open)\b/
+		|| $low =~ /\bhouse\s+(?:locked|open)\b/
+		|| $low =~ /\bsecurity\b[^.]*\b(?:status|locked|open|secure)\b/
+		|| $low =~ /\bhow\s+(?:secure|locked)\b/) {
+		return { mode => 'status' };
+	}
+	return undef;
+}
+
+sub voice_funnel_security_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_security_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_security_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'} && defined $r->{'speech'};
+	my $out = { handled => 1, kind => 'security_query', mode => $params->{'mode'}, speech => $r->{'speech'} };
 	$out->{'ephemeral'} = 1 if $r->{'ephemeral'};
 	$out->{'needs_fingerprint'} = 1 if $r->{'needs_fingerprint'};
 	return $out;
@@ -5645,6 +5788,17 @@ sub voice_funnel_fast($text, $meta = {}) {
 	# the fingerprint ask) to the tool and the private core.
 	my $health = &voice_funnel_health_answer($text, $meta);
 	return $health if $health;
+	# The Security panel's readable state: house lock status, paired
+	# devices, waiting device requests, padlock contexts and gate,
+	# recovery/share/rotation booleans, share counts and a lockdown.
+	# Box-office approvals, Configure settings, embedded presence,
+	# secret-value asks and every command (lock/unlock the house,
+	# approve, revoke, rotate, restart) decline in the parser - it
+	# only reads, and a locked shape declines there too, leaving the
+	# locked speech (and the fingerprint ask) to the tool and the
+	# private core.
+	my $security = &voice_funnel_security_answer($text, $meta);
+	return $security if $security;
 	# Wave 2's family resolvers: travel distance/nearest/named moment, media
 	# counts/next episode, and the daily shapes. Each returns undef when it is not
 	# sure, so the natural-language Guide keeps the turn.

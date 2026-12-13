@@ -60,7 +60,7 @@ my $EPHEMERAL_MAX = 50;
 # add their verbs here (one line) and their answer modules follow the
 # contract above; the executor interrupt keys off this set.
 my %PRIVATE_VERB = map { $_ => 1 } qw(
-	folders_query gallery_query music_query appointments_query health_query
+	folders_query gallery_query music_query appointments_query health_query security_query
 );
 
 sub guide_private_verb {
