@@ -1,4 +1,4 @@
-# tests-for: public/js/mailbox.js public/js/manager/office.js public/js/manager/office/08_writer.js perl/help/topics_apps.pl perl/help/topics_mail.pl
+# tests-for: public/js/mailbox.js public/js/manager/office.js public/js/manager/office/08_writer.js templates/apps/office_app.html.ep perl/help/topics_apps.pl perl/help/topics_mail.pl
 # covers:    the mailbox History label names the email account in every interface
 #            language (the section attribute, not its translated words), and the
 #            Writer's kept unsaved text offers Discard on the same notice the
@@ -21,6 +21,7 @@ my $office = source('public/js/manager/office.js');
 my $writer = source('public/js/manager/office/08_writer.js');
 my $help_apps = source('perl/help/topics_apps.pl');
 my $help_mail = source('perl/help/topics_mail.pl');
+my $office_tpl = source('templates/apps/office_app.html.ep');
 
 # --- the mailbox label names the account ------------------------------------
 like($mailbox, qr/function mailDraftLabel\(el\)/, 'the composer has one History label');
@@ -43,5 +44,13 @@ like($writer, qr/jawnosTextDraftClear\(key\)/, 'whose Discard clears the text dr
 like($writer, qr/officeLocalCopyNotice\('', '', null\)/, 'and a successful save takes it away');
 like($help_apps, qr/Discard on the notice throws that kept draft away/,
 	'the Office help explains the Writer Discard');
+
+# --- the notice sits above the editor, not over it ---------------------------
+like($office_tpl, qr/#office #office_local_notice \{\s*position: static;/,
+	'the kept-copy notice is in the flow, not an overlay');
+my $notice_at = index($office_tpl, 'id="office_local_notice"');
+my $preview_at = index($office_tpl, 'id="office_preview"');
+ok($notice_at >= 0 && $preview_at >= 0 && $notice_at < $preview_at,
+	'and the markup places it above the preview, so a short window cannot cover the editor');
 
 done_testing();

@@ -143,10 +143,9 @@
 	#office .office_status { padding: 10px; font-size: 13px; opacity: .8; }
 	#office .office_status.office_error { color: var(--danger, #b3261e); opacity: 1; }
 	#office #office_local_notice {
-		position: absolute; left: 10px; right: 10px; bottom: 10px; z-index: 9;
-		display: flex; align-items: center; gap: 10px; box-sizing: border-box;
+		position: static; display: flex; align-items: center; gap: 10px; box-sizing: border-box;
 		padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
-		background: var(--panel); color: var(--ink); box-shadow: 0 2px 10px rgba(0,0,0,.25);
+		background: var(--panel); color: var(--ink); box-shadow: 0 2px 10px rgba(0,0,0,.18);
 		font-size: 13px;
 	}
 	#office #office_local_notice[hidden] { display: none; }
@@ -340,9 +339,9 @@
 				<strong id="office_file_name"><%= $has_file ? ($sel->{'name'} || '') : &subs::ui('No document chosen') %></strong>
 				<span id="office_file_meta"><%= $has_file ? (($surface_label{$sel->{'surface'}} || &subs::ui('Office document')) . ' · ' . $size_label->($sel->{'size'})) : '' %></span>
 			</div>
+			<div id="office_local_notice" hidden></div>
 			<div id="office_preview" class="office_preview">
 				<div id="office_preview_status" class="office_status"><%= $has_file ? &subs::ui('Loading preview...') : &subs::ui('Choose a document below, or open one from Folders.') %></div>
-				<div id="office_local_notice" hidden></div>
 				<div id="office_preview_body" class="office_preview_body"></div>
 			</div>
 		</div>
