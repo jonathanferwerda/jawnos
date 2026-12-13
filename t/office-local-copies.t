@@ -65,8 +65,10 @@ like($grid, qr/officeLocalCopyNotice\('', '', null\)/, 'a save or a close takes 
 # --- the kept copy is the person's to discard --------------------------------
 # The notice beside the status carries an explicit Discard, which clears the
 # browser's copy (jawnosDocClear) so the newer saved document stands.
-like($office, qr/function officeLocalCopyNotice\(message, key, win\)/, 'one helper shows the kept-copy notice');
-like($office, qr/if \(key && typeof jawnosDocClear == 'function'\) \{ jawnosDocClear\(key\); \}/,
+like($office, qr/function officeLocalCopyNotice\(message, key, win, clear\)/, 'one helper shows the kept-copy notice');
+like($office, qr/if \(typeof clear === 'function'\) \{ clear\(\); \}/,
+	'a caller may bring its own clear');
+like($office, qr/else if \(key && typeof jawnosDocClear == 'function'\) \{ jawnosDocClear\(key\); \}/,
 	'its Discard clears that copy');
 like($office, qr/officeLocalCopyNotice\('', '', win\);/, 'and takes the notice away with it');
 like($office, qr/class="office_notice_discard" hint="Discard"/, 'the notice carries an explicit Discard control');

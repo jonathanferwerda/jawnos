@@ -177,7 +177,14 @@ function officeWriterDraftRestore(state, win) {
 		officeWindowBind(win);
 		if (!rec || !rec.text || String(rec.text) === base) { return; }
 		if (String(rec.base || '') !== base) {
-			officeStatus(jawnosT('Unsaved text from an earlier version is kept in History.'), false, win);
+			officeLocalCopyNotice(
+				jawnosT('Unsaved text from an earlier version is kept in History.'),
+				key,
+				win,
+				function () {
+					if (typeof jawnosTextDraftClear === 'function') { jawnosTextDraftClear(key); }
+				}
+			);
 			return;
 		}
 		state.model.blocks = officeWriterHistoryBlocks(state.model, rec.text);
@@ -1594,6 +1601,7 @@ function officeWriterSave(manual, onDone) {
 				state.dirtySince = null;
 				state.historyBase = officeWriterHistoryText(state.model);
 				if (typeof jawnosTextDraftClear == 'function') { jawnosTextDraftClear(officeWriterHistoryKey(state)); }
+				if (typeof officeLocalCopyNotice == 'function') { officeLocalCopyNotice('', '', null); }
 				officeWriterCallSaveCallbacks(waiting, true);
 			}
 		},

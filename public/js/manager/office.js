@@ -1200,7 +1200,7 @@ function officeStatus(text, is_error, win) {
 // carries Discard, which drops this browser's copy (12_documents.js) so the
 // saved document stands, and takes the notice away with it. An empty message
 // clears the notice.
-function officeLocalCopyNotice(message, key, win) {
+function officeLocalCopyNotice(message, key, win, clear) {
 	var w = officeWindowResolve(win);
 	if (!w.length) { return; }
 	var notice = $(w[0].querySelectorAll('#office_local_notice'));
@@ -1216,7 +1216,8 @@ function officeLocalCopyNotice(message, key, win) {
 	discard.on('click', function (e) {
 		if (e && e.preventDefault) { e.preventDefault(); }
 		if (e && e.stopPropagation) { e.stopPropagation(); }
-		if (key && typeof jawnosDocClear == 'function') { jawnosDocClear(key); }
+		if (typeof clear === 'function') { clear(); }
+		else if (key && typeof jawnosDocClear == 'function') { jawnosDocClear(key); }
 		officeLocalCopyNotice('', '', win);
 	});
 	notice.append(discard);

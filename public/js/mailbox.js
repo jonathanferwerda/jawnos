@@ -1073,10 +1073,14 @@ function mailDraftSend(el) {
 
 function mailDraftLabel(el) {
 	var win = mailWindowFor(el);
-	var section = $.trim(mailQuery(win, '.mail_subsection.active').text() || '');
+	var active = mailQuery(win, '.mail_subsection.active');
+	var sectionKey = (active.attr('section') || '') || '';
+	var section = $.trim(active.text() || '');
 	var phone = mailPick('phone', win) || '';
 	var email = localStorage.getItem('mail_email') || '';
-	if (section == 'email' && email) { return section + ' · ' + email; }
+	// The section attribute, not its translated words: the label must name the
+	// account in every interface language.
+	if (sectionKey == 'email' && email) { return (section || 'email') + ' · ' + email; }
 	if (phone) { return (section || 'sms') + ' · ' + phone; }
 	if (section) { return section; }
 	return (typeof jawnosT === 'function') ? jawnosT('Mailbox') : 'Mailbox';
