@@ -1,0 +1,562 @@
+package JawnOS::Domain::Voice;
+
+# The desktop wake listener's settings and its one small state file.
+#
+# The listener itself is the desktop's normal user process
+# (desktop/jawnos-voice-daemon); this module does not own audio or duplicate
+# it. It reads the same `voice.json` the listener watches, reads the
+# `voice-state.json` the listener writes, and starts/stops the service through
+# the desktop's own `jawnosctl` or its systemd --user unit. That keeps the
+# Sound app and the taskbar useful over SSH (where there is no browser mic) and
+# keeps one process in charge of the microphone.
+#
+# `input` may be a PipeWire/PulseAudio source name, an ALSA device, empty for
+# the machine's default, or `engine`, which follows the audio engine's patched
+# input node (the `plan.inputs` entry its status reports).
+
+use strict;
+use warnings;
+
+use JSON::PP ();
+use File::Path qw(make_path);
+use File::Basename qw(dirname);
+use File::Spec;
+
+use JawnOS::Platform::Paths ();
+
+my @MODES = (
+	{ value => 'off',      label => 'Off' },
+	{ value => 'hey_jawn', label => 'Hey Jawn' },
+	{ value => 'jawn_do',  label => 'Jawn Do' },
+	{ value => 'vad',      label => 'Any speech' },
+);
+
+my %MODE_LABEL = map { $_->{'value'} => $_->{'label'} } @MODES;
+
+my %DEFAULTS = (
+	enabled              => 0,
+	mode                 => 'hey_jawn',
+	cutoff               => undef,
+	input                => '',
+	speak                => 1,
+	voice                => '',
+	follow_up            => 1,
+	follow_up_seconds    => 8,
+	duck                 => 1,
+	duck_percent         => 10,
+	silence_ms           => 1000,
+	max_utterance_ms     => 12000,
+	conversation_minutes => 5,
+	notify               => 1,
+);
+
+sub voice_settings_path {
+	return File::Spec->catfile(JawnOS::Platform::Paths::config_dir(), 'voice.json');
+}
+
+sub voice_state_path {
+	return File::Spec->catfile(JawnOS::Platform::Paths::state_dir(), 'voice-state.json');
+}
+
+sub voice_widget_pid_path {
+	return File::Spec->catfile(JawnOS::Platform::Paths::state_dir(), 'voice-widget.pid');
+}
+
+# The open manager page reports the in-app windows and the companion's ranked
+# spots here. The native widget cannot see inside the page, so this file is how
+# it knows the music player is under it and where its usual clear spots are.
+sub voice_widget_layout_path {
+	return File::Spec->catfile(JawnOS::Platform::Paths::state_dir(), 'voice-widget-layout.json');
+}
+
+sub voice_widget_layout_read {
+	my $data = _read_json(voice_widget_layout_path());
+	return ref $data eq 'HASH' ? $data : {};
+}
+
+sub voice_widget_layout_save {
+	my ($data) = @_;
+	return 0 unless ref $data eq 'HASH';
+	my $path = voice_widget_layout_path();
+	eval { make_path(dirname($path)); 1 } or return 0;
+	my $text = eval { JSON::PP::encode_json($data) };
+	return 0 unless defined $text;
+	my $tmp = $path . '.tmp';
+	my $ok = eval {
+		open my $fh, '>:raw', $tmp or die "$!\n";
+		print $fh $text;
+		close $fh;
+		1;
+	};
+	return 0 unless $ok;
+	eval { chmod 0600, $tmp; 1 };
+	my $renamed = rename $tmp, $path;
+	return $renamed ? 1 : 0;
+}
+
+# The native floating Jawn (XFCE/GTK) writes its pid. While it is alive the
+# manager page does not also show its in-page companion: one Jawn on the glass.
+sub voice_widget_running {
+	my $path = voice_widget_pid_path();
+	return 0 unless -f $path;
+	my $pid = 0;
+	eval {
+		open my $fh, '<:raw', $path or die "$!\n";
+		local $/;
+		my $text = <$fh>;
+		close $fh;
+		$pid = int($text || 0);
+	};
+	return 0 unless $pid > 0 && kill 0, $pid;
+	if (open my $fh, '<:raw', "/proc/$pid/cmdline") {
+		local $/;
+		my $cmdline = <$fh>;
+		close $fh;
+		return 0 if defined $cmdline
+			&& index($cmdline, 'jawnos-voice-widget') < 0
+			&& index($cmdline, 'jawnos_desktop.widget') < 0;
+	}
+	return 1;
+}
+
+sub voice_helper_path {
+	my $pin = $ENV{'JAWNOS_WAKEWORD'};
+	return $pin if defined $pin && length $pin;
+	return File::Spec->catfile(JawnOS::Platform::Paths::state_dir(), 'jawnos-wakeword');
+}
+
+sub _read_json {
+	my ($path) = @_;
+	return {} unless defined $path && -f $path;
+	my $raw = eval {
+		open my $fh, '<:raw', $path or die "$!\n";
+		local $/;
+		my $text = <$fh>;
+		close $fh;
+		$text;
+	};
+	return {} unless defined $raw && length $raw;
+	my $data = eval { JSON::PP::decode_json($raw) };
+	return ref $data eq 'HASH' ? $data : {};
+}
+
+sub _write_json {
+	my ($path, $data) = @_;
+	my $dir = dirname($path);
+	make_path($dir) unless -d $dir;
+	my $tmp = $path . '.tmp';
+	my $json = JSON::PP->new->canonical->pretty->encode($data);
+	open my $fh, '>:raw', $tmp or return { ok => 0, error => "the file could not be written: $!" };
+	print {$fh} $json;
+	print {$fh} "\n";
+	close $fh;
+	chmod 0600, $tmp;
+	unless (rename $tmp, $path) {
+		unlink $tmp;
+		return { ok => 0, error => "the file could not be replaced: $!" };
+	}
+	return { ok => 1 };
+}
+
+sub voice_settings {
+	my $stored = _read_json(voice_settings_path());
+	my %settings = %DEFAULTS;
+	foreach my $key (keys %DEFAULTS) {
+		next unless exists $stored->{$key};
+		$settings{$key} = $stored->{$key};
+	}
+	$settings{'enabled'} = $settings{'enabled'} ? 1 : 0;
+	$settings{'speak'} = $settings{'speak'} ? 1 : 0;
+	$settings{'follow_up'} = $settings{'follow_up'} ? 1 : 0;
+	$settings{'notify'} = $settings{'notify'} ? 1 : 0;
+	$settings{'duck'} = $settings{'duck'} ? 1 : 0;
+	$settings{'mode'} = 'hey_jawn' unless defined $settings{'mode'}
+		&& length $settings{'mode'} && exists $MODE_LABEL{$settings{'mode'}} && $settings{'mode'} ne 'off';
+	return \%settings;
+}
+
+sub voice_state {
+	my $state = _read_json(voice_state_path());
+	$state->{'engine'} = {} unless ref $state->{'engine'} eq 'HASH';
+	return $state;
+}
+
+sub voice_save {
+	my ($changes) = @_;
+	$changes = {} unless ref $changes eq 'HASH';
+	my $settings = voice_settings();
+	my $error;
+
+	if (defined $changes->{'mode'} && length $changes->{'mode'}) {
+		my $mode = $changes->{'mode'};
+		if ($mode eq 'off') {
+			$settings->{'enabled'} = 0;
+		}
+		elsif (exists $MODE_LABEL{$mode}) {
+			$settings->{'enabled'} = 1;
+			$settings->{'mode'} = $mode;
+		}
+		else {
+			$error = "unknown wake mode '$mode'";
+		}
+	}
+	if (exists $changes->{'input'}) {
+		my $input = $changes->{'input'};
+		$input = '' unless defined $input;
+		$input = "$input";
+		$error = 'the microphone name is too long' if length($input) > 240;
+		$settings->{'input'} = $input unless $error;
+	}
+	if (exists $changes->{'cutoff'}) {
+		my $cutoff = $changes->{'cutoff'};
+		if (!defined $cutoff || $cutoff eq '') {
+			$settings->{'cutoff'} = undef;
+		}
+		elsif ($cutoff =~ /\A(?:0(?:\.\d+)?|1(?:\.0+)?)\z/ && $cutoff > 0 && $cutoff < 1) {
+			$settings->{'cutoff'} = 0 + $cutoff;
+		}
+		else {
+			$error = 'the cutoff must be between 0 and 1';
+		}
+	}
+	if (exists $changes->{'enabled'}) {
+		$settings->{'enabled'} = $changes->{'enabled'} ? 1 : 0;
+	}
+	foreach my $flag (qw(speak follow_up notify duck)) {
+		next unless exists $changes->{$flag};
+		$settings->{$flag} = $changes->{$flag} ? 1 : 0;
+	}
+	if (exists $changes->{'duck_percent'}) {
+		my $percent = $changes->{'duck_percent'};
+		if (defined $percent && $percent =~ /\A\d{1,3}\z/ && $percent >= 0 && $percent <= 100) {
+			$settings->{'duck_percent'} = 0 + $percent;
+		}
+		else {
+			$error = 'the ducking volume must be 0 to 100';
+		}
+	}
+	if (exists $changes->{'voice'}) {
+		my $voice = defined $changes->{'voice'} ? "$changes->{'voice'}" : '';
+		$error = 'the voice name is too long' if length($voice) > 200;
+		$settings->{'voice'} = $voice unless $error;
+	}
+	return { ok => 0, error => $error } if $error;
+	my $saved = _write_json(voice_settings_path(), $settings);
+	return $saved unless $saved->{'ok'};
+	return { ok => 1, settings => $settings };
+}
+
+sub voice_modes {
+	return [ map { { %$_ } } @MODES ];
+}
+
+# One context menu for both Jawns: the page companion and the native floating
+# widget render these rows in this order, and each surface maps an `id` to its
+# own action. Keeping the labels and the order here is the whole point -- a
+# row added for one surface shows up on the other without a second list.
+#
+# `kind` is `radio` (a checked choice) or `item` (a command). The clients fill
+# in the current check mark (the page and the widget each know their own
+# position), so the server never has to guess a local spot. `listening` lets a
+# surface label the toggle the same way the other one does.
+sub voice_companion_menu {
+	my $listening = 0;
+	eval { $listening = voice_status({ inputs => [] })->{'listening'} ? 1 : 0; };
+	return {
+		ok => 1,
+		listening => $listening,
+		groups => [
+			{
+				head => 'Status',
+				items => [
+					{ id => 'status:active', label => 'Active', kind => 'radio' },
+					{ id => 'status:calm',   label => 'Calm',   kind => 'radio' },
+					{ id => 'status:idle',   label => 'Idle',   kind => 'radio' },
+				],
+			},
+			{
+				head => 'Position',
+				items => [
+					{ id => 'position:pin', label => 'Set as number 1 position', kind => 'radio' },
+				],
+			},
+			{
+				head => undef,
+				items => [
+					{ id => 'outfit:next', label => 'Next outfit', kind => 'item' },
+					{ id => 'listen:toggle',
+					  label => $listening ? 'Stop listening' : 'Start listening',
+					  kind => 'item' },
+					{ id => 'open:ui',   label => 'Open JawnOS', kind => 'item' },
+					{ id => 'quit:jawn', label => 'Quit the floating Jawn', kind => 'item' },
+				],
+			},
+		],
+	};
+}
+
+sub _pid_alive {
+	my ($pid) = @_;
+	return 0 unless defined $pid && $pid =~ /\A[1-9][0-9]*\z/;
+	return 0 unless kill 0, $pid;
+	# A reused pid is not the listener; its command line names it.
+	if (open my $fh, '<:raw', "/proc/$pid/cmdline") {
+		local $/;
+		my $cmdline = <$fh>;
+		close $fh;
+		return 0 if defined $cmdline
+			&& index($cmdline, 'jawnos-voice') < 0
+			&& index($cmdline, 'jawnos_desktop.voice') < 0;
+	}
+	return 1;
+}
+
+sub _input_rows {
+	my ($opt) = @_;
+	my $devices = $opt->{'inputs'};
+	if (ref $devices ne 'ARRAY') {
+		eval { require JawnOS::Domain::Sound; 1 } or undef;
+		my $reading = eval { JawnOS::Domain::Sound::sound_devices() };
+		$devices = (ref $reading eq 'HASH' && ref $reading->{'inputs'} eq 'ARRAY')
+			? $reading->{'inputs'} : [];
+	}
+	my @rows = (
+		{ value => '', label => 'System default' },
+		{ value => 'engine', label => "The engine's input" },
+	);
+	foreach my $device ( @{$devices} ) {
+		next unless ref $device eq 'HASH';
+		my $id = $device->{'id'};
+		next unless defined $id && length "$id";
+		push @rows, {
+			value => "$id",
+			label => $device->{'name'} ? "$device->{'name'}" : "$id",
+		};
+	}
+	return \@rows;
+}
+
+sub voice_status {
+	my ($opt) = @_;
+	$opt = {} unless ref $opt eq 'HASH';
+	my $settings = voice_settings();
+	my $state = voice_state();
+	my $running = $state->{'running'} ? 1 : 0;
+	$running = 0 if $running && defined $state->{'pid'} && !_pid_alive($state->{'pid'});
+	my $listening = ($running && $settings->{'enabled'} && $state->{'gate_ready'}) ? 1 : 0;
+	my $input_rows = _input_rows($opt);
+	my $engine = $state->{'engine'};
+	$engine = {} unless ref $engine eq 'HASH';
+	my $input = $state->{'input'};
+	$input = '' unless defined $input;
+	my $input_label = $settings->{'input'} eq 'engine'
+		? ($engine->{'patching'}
+			? "The engine's input" . ($engine->{'input'} ? " ($engine->{'input'})" : '')
+			: "The engine's input (no patch; system default)")
+		: ($settings->{'input'} ? $settings->{'input'} : 'System default');
+	if ($settings->{'input'} ne 'engine') {
+		foreach my $row ( @{$input_rows} ) {
+			if ("$row->{'value'}" eq "$settings->{'input'}") {
+				$input_label = $row->{'label'};
+				last;
+			}
+		}
+	}
+	return {
+		ok => 1,
+		enabled => $settings->{'enabled'} ? 1 : 0,
+		running => $running,
+		listening => $listening,
+		mode => $settings->{'mode'},
+		mode_label => $MODE_LABEL{$settings->{'mode'}} || $settings->{'mode'},
+		input => $input,
+		input_setting => $settings->{'input'},
+		input_label => $input_label,
+		inputs => $input_rows,
+		modes => voice_modes(),
+		cutoff => $settings->{'cutoff'},
+		speak => $settings->{'speak'} ? 1 : 0,
+		follow_up => $settings->{'follow_up'} ? 1 : 0,
+		duck => $settings->{'duck'} ? 1 : 0,
+		duck_percent => $settings->{'duck_percent'},
+		gate_ready => $state->{'gate_ready'} ? 1 : 0,
+		capturing => $state->{'capturing'} ? 1 : 0,
+		busy => $state->{'busy'} ? 1 : 0,
+		widget_running => voice_widget_running() ? 1 : 0,
+		built => (-x voice_helper_path()) ? 1 : 0,
+		helper => voice_helper_path(),
+		last_wake => $state->{'last_wake'} || 0,
+		last_heard => defined $state->{'last_heard'} ? "$state->{'last_heard'}" : '',
+		last_reply => defined $state->{'last_reply'} ? "$state->{'last_reply'}" : '',
+		prob => $state->{'prob'} || 0,
+		error => defined $state->{'error'} ? "$state->{'error'}" : '',
+		updated => $state->{'updated'} || 0,
+		engine => {
+			ok => $engine->{'ok'} ? 1 : 0,
+			input => defined $engine->{'input'} ? "$engine->{'input'}" : '',
+			patching => $engine->{'patching'} ? 1 : 0,
+			mode => defined $engine->{'mode'} ? "$engine->{'mode'}" : '',
+			inputs => $engine->{'inputs'} || 0,
+			error => defined $engine->{'error'} ? "$engine->{'error'}" : '',
+		},
+	};
+}
+
+sub _voice_cli {
+	my $home = JawnOS::Platform::Paths::home();
+	my $tree = JawnOS::Platform::Paths::tree_dir();
+	my @candidates = (
+		$ENV{'JAWNOSCTL'},
+		defined $home ? File::Spec->catfile($home, '.local', 'share', 'jawnos', 'desktop', 'jawnosctl') : undef,
+		defined $tree ? File::Spec->catfile($tree, 'desktop', 'jawnosctl') : undef,
+		defined $tree ? File::Spec->catfile($tree, 'jawnosctl') : undef,
+		JawnOS::Platform::Paths::tool_path('jawnosctl'),
+	);
+	foreach my $path (@candidates) {
+		next unless defined $path && length $path;
+		return $path if -x $path;
+	}
+	return '';
+}
+
+sub _voice_unit {
+	my $xdg = $ENV{'XDG_CONFIG_HOME'};
+	my $home = JawnOS::Platform::Paths::home();
+	my $base = defined $xdg && length $xdg ? $xdg
+		: (defined $home && length $home ? File::Spec->catdir($home, '.config') : '.config');
+	return File::Spec->catfile($base, 'systemd', 'user', 'jawnos-voice.service');
+}
+
+sub _run {
+	my ($timeout, @cmd) = @_;
+	my $rc;
+	my $ok = eval {
+		local $SIG{ALRM} = sub { die "timeout\n" };
+		alarm $timeout;
+		$rc = system(@cmd);
+		alarm 0;
+		1;
+	};
+	alarm 0;
+	return (1, 'timed out') unless $ok;
+	return (0, '') if $rc == 0;
+	my $code = $rc > 0 ? ($rc >> 8) : 255;
+	my $why = length $! ? "$!" : '';
+	return (1, "exited $code" . (length $why ? " ($why)" : ''));
+}
+
+sub _voice_start {
+	my $unit = _voice_unit();
+	if (-f $unit) {
+		_run(8, 'systemctl', '--user', 'enable', '--no-block', 'jawnos-voice.service');
+		my ($failed) = _run(8, 'systemctl', '--user', 'start', '--no-block', 'jawnos-voice.service');
+		return { ok => 1, via => 'systemd' } unless $failed;
+	}
+	my $cli = _voice_cli();
+	return { ok => 0, error => 'the desktop listener is not installed; run jawnosctl voice enable' }
+		unless length $cli;
+	my ($failed, $why) = _run(15, $cli, 'voice', 'enable');
+	return { ok => 0, error => "the listener could not start ($why)" } if $failed;
+	return { ok => 1, via => 'jawnosctl' };
+}
+
+sub _voice_stop {
+	my $cli = _voice_cli();
+	if (length $cli) {
+		my ($failed, $why) = _run(15, $cli, 'voice', 'disable');
+		return { ok => 0, error => "the listener could not stop ($why)" } if $failed;
+		return { ok => 1, via => 'jawnosctl' };
+	}
+	my $unit = _voice_unit();
+	if (-f $unit) {
+		my ($failed) = _run(8, 'systemctl', '--user', 'disable', '--now', 'jawnos-voice.service');
+		return { ok => 1, via => 'systemd' } unless $failed;
+	}
+	my $state = voice_state();
+	if (_pid_alive($state->{'pid'})) {
+		kill 15, $state->{'pid'};
+		return { ok => 1, via => 'signal' };
+	}
+	return { ok => 1, via => 'already stopped' };
+}
+
+sub _voice_test {
+	my $cli = _voice_cli();
+	return { ok => 0, error => 'jawnosctl is not installed on this machine' }
+		unless length $cli;
+	my $pid = open my $fh, '-|';
+	return { ok => 0, error => "the microphone test could not run: $!" } unless defined $pid;
+	if (!$pid) {
+		exec($cli, 'voice', 'test', '--seconds', '4') or exit 127;
+	}
+	my $output = '';
+	my $ok = eval {
+		local $SIG{ALRM} = sub { die "timeout\n" };
+		alarm 15;
+		local $/;
+		$output = <$fh>;
+		alarm 0;
+		1;
+	};
+	alarm 0;
+	close $fh;
+	$output = '' unless defined $output;
+	my ($peak, $wakes) = $output =~ /peak score over\s+\d+s:\s*(\d+)\/255\s+wakes:\s*(\d+)/;
+	my $failed = $? >> 8;
+	return {
+		ok => (!$ok || $failed) ? 0 : 1,
+		error => !$ok ? 'the microphone test timed out'
+			: ($failed ? 'the microphone test failed' : ''),
+		peak => defined $peak ? 0 + $peak : undef,
+		wakes => defined $wakes ? 0 + $wakes : undef,
+		output => $output,
+	};
+}
+
+sub voice_control {
+	my ($action, $changes) = @_;
+	$action = 'save' unless defined $action && length $action;
+	$changes = {} unless ref $changes eq 'HASH';
+	my $status = voice_status($changes);
+
+	if ($action eq 'test') {
+		return _voice_test();
+	}
+	if ($action eq 'build') {
+		my $cli = _voice_cli();
+		return { ok => 0, error => 'jawnosctl is not installed' } unless length $cli;
+		my ($failed, $why) = _run(300, $cli, 'voice', 'build');
+		return { ok => 0, error => "the gate did not build ($why)" } if $failed;
+		return { ok => 1, built => (-x voice_helper_path()) ? 1 : 0 };
+	}
+	if ($action eq 'disable' || $action eq 'stop') {
+		$changes = { %$changes, mode => 'off' };
+	}
+	if ($action eq 'enable' || $action eq 'start') {
+		$changes = { %$changes, enabled => 1 };
+	}
+	my $saved = voice_save($changes);
+	return $saved unless $saved->{'ok'};
+	my $settings = $saved->{'settings'};
+	if ($settings->{'enabled'} && !-x voice_helper_path()) {
+		return {
+			ok => 0,
+			error => 'the wake-word gate is not built; run jawnosctl voice build',
+			settings => $settings,
+		};
+	}
+	my $running = voice_status($changes)->{'running'};
+	my $result = { ok => 1, settings => $settings };
+	if (!$settings->{'enabled'}) {
+		$result = { %$result, %{ _voice_stop() } };
+		return $result;
+	}
+	if (!$running) {
+		my $started = _voice_start();
+		return $started unless $started->{'ok'};
+		$result->{'via'} = $started->{'via'};
+	}
+	return $result;
+}
+
+1;

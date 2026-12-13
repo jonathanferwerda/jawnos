@@ -5,6 +5,9 @@
 <% my $output_volume = defined $output->{'volume'} ? $output->{'volume'} : 0; %>
 <% my $input_volume = defined $input->{'volume'} ? $input->{'volume'} : 0; %>
 <% my $input_supported = (ref($status) eq 'HASH' && exists $status->{'input_supported'}) ? $status->{'input_supported'} : 1; %>
+<% my $wake = (ref($status) eq 'HASH' && ref($status->{'wake'}) eq 'HASH') ? $status->{'wake'} : {}; %>
+<% my $wake_modes = (ref($wake->{'modes'}) eq 'ARRAY') ? $wake->{'modes'} : []; %>
+<% my $wake_inputs = (ref($wake->{'inputs'}) eq 'ARRAY') ? $wake->{'inputs'} : []; %>
 <style>
 #sound { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: 14px; overflow: hidden; font-size: 16px; }
 #sound .sound_note { min-height: 1.2em; opacity: .78; }
@@ -100,12 +103,19 @@
 #sound .sound_apps_row .sound_control { flex: 1 1 240px; }
 #sound .sound_apps_value { min-width: 4.5em; text-align: right; opacity: .78; }
 #sound .sound_apps_rows { max-height: 240px; overflow-y: auto; }
+#sound .sound_voice_row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 8px 0; }
+#sound .sound_voice_row label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#sound .sound_voice_row select { max-width: 260px; }
+#sound .sound_voice_state { opacity: .78; }
+#sound .sound_voice_last { margin-top: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: calc(var(--jawnos-corner, 12px) * .5); background: var(--panel-2, var(--panel)); white-space: pre-wrap; }
+#sound .sound_voice_last:empty { display: none; }
 </style>
 <div id="sound" app="sound">
 	<div class="sound_note" id="sound_note"></div>
 	<div class="sound_section_tabs" role="tablist" aria-label="<%= &subs::ui('Sound sections') %>">
 		<button type="button" class="sound_section_pill is-active" role="tab" data-section="patchbay" aria-selected="true" aria-controls="sound_section_patchbay" hint="<%= &subs::ui('Show this section') %>"><%= &subs::ui('Patchbay') %></button>
 		<button type="button" class="sound_section_pill" role="tab" data-section="io" aria-selected="false" aria-controls="sound_section_io" hint="<%= &subs::ui('Show this section') %>"><%= &subs::ui('IO') %></button>
+		<button type="button" class="sound_section_pill" role="tab" data-section="voice" aria-selected="false" aria-controls="sound_section_voice" hint="<%= &subs::ui('Wake word and the microphone that listens for it') %>"><%= &subs::ui('Voice') %></button>
 		<button type="button" class="sound_section_pill" role="tab" data-section="remote" aria-selected="false" aria-controls="sound_section_remote" hint="<%= &subs::ui('Show this section') %>"><%= &subs::ui('Remote') %></button>
 		<button type="button" class="sound_section_pill" role="tab" data-section="profiles" aria-selected="false" aria-controls="sound_section_profiles" hint="<%= &subs::ui('Show this section') %>"><%= &subs::lang('sound_profiles') %></button>
 		<button type="button" class="sound_section_pill" role="tab" data-section="apps" aria-selected="false" aria-controls="sound_section_apps" hint="<%= &subs::ui('Show this section') %>"><%= &subs::lang('sound_apps') %></button>
@@ -230,6 +240,38 @@
 				</section>
 				<%= include 'apps/sound/media' %>
 			</div>
+		</div>
+	</section>
+	<section id="sound_section_voice" class="sound_section sound_voice_section" data-section="voice" role="tabpanel">
+		<div class="sound_section_head"><h3><%= &subs::ui('Voice') %></h3></div>
+		<div class="sound_section_body">
+			<p class="sound_level_hint"><%= &subs::ui('The Guide listens for the same wake phrase the watch does. The gate is the watch\'s own model; whisper runs only after it fires, and the answer is spoken here with the house voice. Choose the engine\'s input to follow the microphone the patchbay already captures.') %></p>
+			<div class="sound_voice_row">
+				<label><%= &subs::ui('Wake word') %>
+					<select id="sound_wake_mode" hint="<%= &subs::ui('Off, the trained wake phrase, or any speech') %>">
+% foreach my $mode (@{$wake_modes}) {
+						<option value="<%= $mode->{'value'} %>"<% if (($wake->{'enabled'} ? $wake->{'mode'} : 'off') eq $mode->{'value'}) { %> selected<% } %>><%= $mode->{'label'} %></option>
+% }
+					</select>
+				</label>
+				<label><%= &subs::ui('Microphone') %>
+					<select id="sound_wake_input" hint="<%= &subs::ui('The source the wake gate listens to; the engine\'s input follows the patchbay') %>">
+% foreach my $entry (@{$wake_inputs}) {
+						<option value="<%= $entry->{'value'} %>"<% if (($wake->{'input_setting'} // '') eq $entry->{'value'}) { %> selected<% } %>><%= $entry->{'label'} %></option>
+% }
+					</select>
+				</label>
+				<button type="button" id="sound_wake_apply" hint="<%= &subs::ui('Save the wake word and microphone') %>"><%= &subs::ui('Apply') %></button>
+				<button type="button" id="sound_wake_toggle" hint="<%= &subs::ui('Start or stop the listener') %>"><%= $wake->{'listening'} ? &subs::ui('Stop listening') : &subs::ui('Start listening') %></button>
+				<button type="button" id="sound_wake_test" hint="<%= &subs::ui('Record four seconds and report the wake score') %>"><%= &subs::ui('Test the microphone') %></button>
+			</div>
+			<div class="sound_voice_row">
+				<label><input type="checkbox" id="sound_wake_duck" hint="<%= &subs::ui('Turn the speakers down while the question is recorded, then put the volume back') %>"> <%= &subs::ui('Turn the sound down while listening') %></label>
+			</div>
+			<div class="sound_voice_row">
+				<span class="sound_voice_state" id="sound_wake_state"></span>
+			</div>
+			<div class="sound_voice_last" id="sound_wake_last"></div>
 		</div>
 	</section>
 	<section id="sound_section_remote" class="sound_section sound_remote_section" data-section="remote" role="tabpanel">

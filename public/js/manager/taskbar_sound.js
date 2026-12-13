@@ -143,8 +143,11 @@ function jawnosSoundTaskbarRender(status) {
 		$(this).toggleClass('on', !muted && pct > (index + 1) * 18);
 	});
 	widget.find('.taskbar_sound_text').text(muted ? jawnosT('sound_muted') : pct + '%');
+	var wake = (status && status.wake) || {};
+	widget.attr('wake', wake.listening ? 'on' : 'off');
 	var title = jawnosT('sound') + ' — ' + (muted ? jawnosT('sound_muted') : pct + '%');
 	if (output.name) { title += ' — ' + output.name; }
+	if (wake.listening) { title += ' — ' + jawnosT('listening for') + ' ' + (wake.mode_label || 'Hey Jawn'); }
 	widget.attr('title', title).removeAttr('hidden').show();
 	jawnosSoundTaskbarPanelSync();
 }
@@ -711,6 +714,63 @@ function jawnosSoundTaskbarMusicQueueCurrent() {
 	});
 }
 
+function jawnosSoundTaskbarWakeSection(status) {
+	var wake = (status && status.wake) || {};
+	if (!wake.modes) { return $(); }
+	var section = $('<div class="taskbar_panel_section"></div>').attr('data-sound-section', 'wake');
+	var head = $('<h4></h4>').text(jawnosT('Wake word'));
+	if (wake.listening) { head.append($('<span class="taskbar_panel_value"></span>').text(' ' + jawnosT('listening'))); }
+	section.append(head);
+	var row = $('<div class="taskbar_panel_row"></div>');
+	var select = $('<select class="taskbar_sound_wake_select"></select>')
+		.attr('data-sound-wake-mode', '1');
+	$.each(wake.modes || [], function(i, mode) {
+		select.append($('<option></option>').attr('value', mode.value).text(mode.label));
+	});
+	select.val(wake.enabled ? wake.mode : 'off');
+	row.append(select);
+	var toggle = $('<button type="button"></button>')
+		.attr('data-sound-wake-toggle', '1')
+		.text(wake.listening ? jawnosT('Stop') : jawnosT('Listen'));
+	if (wake.listening) { toggle.addClass('taskbar_panel_active'); }
+	row.append(toggle);
+	section.append(row);
+	var note = [];
+	if (!wake.built) { note.push(jawnosT('Gate not built') + ' · jawnosctl voice build'); }
+	else if (wake.error) { note.push(wake.error); }
+	else if (wake.listening) { note.push(wake.input_label || jawnosT('Listening')); }
+	else { note.push(jawnosT('Off')); }
+	var line = $('<p class="taskbar_panel_empty"></p>').text(note.join(' · '));
+	section.append(line);
+	if (wake.last_heard) {
+		section.append($('<p class="taskbar_panel_note"></p>').text(jawnosT('Heard') + ': ' + wake.last_heard));
+	}
+	return section;
+}
+
+function jawnosSoundTaskbarWakePost(data, done) {
+	jawnosSoundTaskbarNote('');
+	$.ajax({
+		url: '/manager/sound/wake',
+		type: 'POST',
+		data: data,
+		success: function(answer) {
+			answer = answer || {};
+			if (!answer.ok && answer.error) { jawnosSoundTaskbarFail(answer.error); }
+			if (answer.peak !== undefined && answer.peak !== null) {
+				jawnosSoundTaskbarNote(jawnosT('Peak') + ': ' + answer.peak + '/255 · ' + jawnosT('Wakes') + ': ' + (answer.wakes || 0));
+			}
+			jawnosSoundTaskbarPanelStale = true;
+			jawnosSoundTaskbarLoad();
+			if (done) { done(answer); }
+		},
+		error: function() {
+			jawnosSoundTaskbarFail(jawnosT('The wake listener did not answer.'));
+			if (done) { done({ ok: 0 }); }
+		}
+	});
+}
+
 function jawnosSoundTaskbarPanelFooter() {
 	var footer = $('<div class="taskbar_panel_footer"></div>');
 	footer.append($('<button type="button" class="taskbar_panel_open"></button>')
@@ -765,6 +825,9 @@ function jawnosSoundTaskbarPanelBuild(panel) {
 	}
 	var inputs = jawnosSoundTaskbarDeviceList('input', status.inputs);
 	if (inputs) { panel.append(inputs); }
+
+	var wake = jawnosSoundTaskbarWakeSection(status);
+	if (wake.length) { panel.append(wake); }
 
 	panel.append(note).append(footer);
 }
@@ -880,6 +943,25 @@ $(document).on('change', '.taskbar_sound_slider[data-sound-volume]', function() 
 	var device = jawnosSoundTaskbarSelected(kind);
 	if (!device) { return; }
 	jawnosSoundTaskbarPostVolume(kind, device.id, jawnosSoundTaskbarPercent($(this).val()));
+});
+
+$(document).on('change', '#taskbar_sound_panel [data-sound-wake-mode]', function() {
+	var status = jawnosSoundTaskbarData || {};
+	var wake = status.wake || {};
+	var mode = $(this).val() || 'off';
+	jawnosSoundTaskbarWakePost({ action: 'save', mode: mode, input: wake.input_setting || '' });
+});
+
+$(document).on('click', '#taskbar_sound_panel [data-sound-wake-toggle]', function() {
+	var status = jawnosSoundTaskbarData || {};
+	var wake = status.wake || {};
+	if (wake.listening || wake.enabled) {
+		jawnosSoundTaskbarWakePost({ action: 'disable' });
+		return;
+	}
+	var mode = $('#taskbar_sound_panel [data-sound-wake-mode]').val() || 'off';
+	if (mode == 'off') { jawnosSoundTaskbarFail(jawnosT('Choose a wake word first.')); return; }
+	jawnosSoundTaskbarWakePost({ action: 'enable', mode: mode, input: wake.input_setting || '' });
 });
 
 $(document).on('click', '#taskbar_sound_panel [data-sound-mute]', function() {

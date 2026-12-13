@@ -1,0 +1,1262 @@
+"""The floating Jawn on an XFCE (or any X11) desktop.
+
+This is the native half of the wake listener. The manager page's companion
+cannot leave the JawnOS window, so this process owns a small always-on-top,
+frameless GTK window: Jawn's face, a listening ring and badge, and a speech
+bubble for what he heard and the answer. It is draggable, remembers where it was
+left, and posts the listener's own disable action when its close badge is
+pressed. The web page hides its companion while this process is running (a pid
+file the manager reads), so there is only one Jawn on the desktop.
+
+The face is the same `persona/face` SVG the manager renders, fetched over the
+authenticated manager client and rasterized with librsvg. The state is the same
+`/manager/sound/wake` reading the Sound app and taskbar use.
+"""
+
+import cairo
+import datetime
+import gi
+import json
+import logging
+import os
+import random
+import re
+import signal
+import subprocess
+import threading
+import time
+import urllib.parse
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("Rsvg", "2.0")
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Rsvg  # noqa: E402
+
+from . import core, core_paths, placement, usage  # noqa: E402
+
+FACE_W = 104
+FACE_H = 125
+MARGIN = 18
+
+# Same order as persona_face.js; one outfit a day, like the web companion.
+OUTFITS = ["plain", "sweater", "doctor", "cap", "scarf", "suit", "jeans",
+           "leather_jacket", "top_hat", "ballcap", "toque", "cowboy_hat",
+           "hoodie"]
+
+GAZE = 2.5
+GAZE_OFFSETS = [(0, 0), (-GAZE, 0), (GAZE, 0), (0, -GAZE), (0, GAZE),
+                (-GAZE, -GAZE), (GAZE, -GAZE), (-GAZE, GAZE), (GAZE, GAZE)]
+
+_CSS = """
+window { background-color: transparent; }
+#jawn_portrait { padding: 3px; border-radius: 52px; border: 3px solid transparent; }
+#jawn_portrait.listening { border-color: #ffd400; }
+#jawn_portrait.listening.pulse { border-color: #fff27a; }
+#jawn_portrait.hearing { border-color: #6fd3ff; }
+#jawn_badge { background: #ffd400; color: #111; border-radius: 999px;
+              padding: 0 7px; font-size: 10px; font-weight: 600; }
+#jawn_bubble { background: rgba(22,22,22,0.96); color: #ededed;
+               border: 1px solid #555; border-radius: 12px;
+               padding: 8px 10px; font-size: 13px; }
+#jawn_close { background: rgba(24,24,24,0.95); color: #ededed;
+              border: 1px solid #555; border-radius: 50%;
+              min-width: 22px; min-height: 22px; padding: 0;
+              font-size: 15px; }
+#jawn_close:hover { background: #333; }
+"""
+
+_SVG_VARS = {
+    "thejawn-yellow": "#fbea00",
+    "thejawn-ink": "#141414",
+    "thejawn-white": "#ffffff",
+    "accent": "#2a7fa0",
+    "line": "#3a3f47",
+}
+
+
+def plain_svg(svg):
+    """Resolve the face's CSS variables for librsvg.
+
+    librsvg's CSS support is uneven for custom properties; the template's
+    fallbacks are the house colours, so substituting them keeps the face right
+    in the native widget.
+    """
+    text = str(svg or "")
+    for name, value in _SVG_VARS.items():
+        text = re.sub(r"var\(--%s(?:\s*,[^)]*)?\)" % re.escape(name),
+                      value, text)
+    return text
+
+
+def day_index():
+    now = datetime.datetime.now()
+    return int(datetime.datetime(now.year, now.month, now.day,
+                                 tzinfo=datetime.timezone.utc).timestamp() // 86400)
+
+
+def svg_outfits(svg):
+    """The wardrobe the face itself names; Jawn's template omits data-outfits."""
+    match = re.search(r'<svg[^>]*\bdata-outfits="([^"]*)"', str(svg or ""))
+    if match:
+        names = [name.strip() for name in match.group(1).split(",") if name.strip()]
+        if names:
+            return names
+    return OUTFITS
+
+
+def outfit_today(svg=None):
+    outfits = svg_outfits(svg) if svg else OUTFITS
+    return outfits[day_index() % len(outfits)]
+
+
+def outfit_svg(svg, outfit):
+    """Show one wardrobe group and hide the rest, as persona_face.js does."""
+    outfits = svg_outfits(svg)
+    chosen = outfit if outfit in outfits else (outfits[0] if outfits else "plain")
+
+    def one(match):
+        name = match.group(1)
+        rest = re.sub(r"\s*style=\"[^\"]*\"", "", match.group(2) or "")
+        if name != chosen:
+            rest += ' style="display:none"'
+        return "<g data-outfit=\"%s\"%s>" % (name, rest)
+
+    return re.sub(r'<g data-outfit="([^"]+)"([^>]*)>', one, str(svg or ""))
+
+
+def blink_svg(svg):
+    return str(svg or "").replace('transform="translate(0 -34)"',
+                                  'transform="translate(0 0)"')
+
+
+def gaze_svg(svg, dx, dy):
+    """Slide both pupils in the same direction, as the web rig's gaze does."""
+    if not dx and not dy:
+        return str(svg or "")
+    shift = ' transform="translate(%s %s)"' % (dx, dy)
+    text = str(svg or "")
+    for name in ("thejawn-pupil-left", "thejawn-pupil-right"):
+        text = text.replace('<g id="%s">' % name,
+                            '<g id="%s"%s>' % (name, shift))
+    return text
+
+
+def hearing_svg(svg):
+    # Wide pupils and raised brows: the "I heard you" pose.
+    text = str(svg or "").replace('r="4.5"', 'r="5.8"')
+    text = text.replace('d="M 79 88 Q 86 84 93 88"', 'd="M 79 86 Q 86 81 93 86"')
+    text = text.replace('d="M 97 88 Q 104 84 111 88"', 'd="M 97 86 Q 104 81 111 86"')
+    return text
+
+
+def face_pixbuf(svg, width=FACE_W, height=FACE_H):
+    handle = Rsvg.Handle.new_from_data(plain_svg(svg).encode("utf-8"))
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
+    ctx = cairo.Context(surface)
+    ctx.scale(width / 200.0, height / 240.0)
+    handle.render_cairo(ctx)
+    surface.flush()
+    return Gdk.pixbuf_get_from_surface(surface, 0, 0, width, height)
+
+
+def position_path():
+    return os.path.join(core_paths.config_dir(), "voice-widget.json")
+
+
+def pid_path():
+    return os.path.join(core_paths.state_dir(), "voice-widget.pid")
+
+
+def log_path():
+    return os.path.join(core_paths.state_dir(), "voice-widget.log")
+
+
+def face_cache_path():
+    return os.path.join(core_paths.state_dir(), "voice-widget-face.svg")
+
+
+def read_text(path):
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def write_text(path, text):
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(str(text))
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def svg_character(svg):
+    match = re.search(r'<svg[^>]*\bdata-character="([^"]+)"', str(svg or ""))
+    return match.group(1) if match else ""
+
+
+def pid_alive(pid):
+    """True when the pid names a process that is still alive."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    try:
+        with open("/proc/%d/stat" % pid, "r", encoding="utf-8") as fh:
+            state = fh.read().rsplit(")", 1)[-1].split()
+        if state and state[0] == "Z":
+            return False
+    except (OSError, IndexError):
+        pass
+    return True
+
+
+def pid_is_widget(pid):
+    """True when the pid is a floating Jawn, not a recycled pid."""
+    if not pid_alive(pid):
+        return False
+    try:
+        with open("/proc/%d/cmdline" % int(pid), "rb") as fh:
+            cmdline = fh.read().decode("utf-8", "replace")
+    except OSError:
+        return True
+    return ("jawnos-voice-widget" in cmdline
+            or "jawnos_desktop.widget" in cmdline)
+
+
+def write_pid():
+    os.makedirs(os.path.dirname(pid_path()), exist_ok=True)
+    with open(pid_path(), "w", encoding="utf-8") as fh:
+        fh.write(str(os.getpid()) + "\n")
+    os.chmod(pid_path(), 0o600)
+
+
+def clear_pid():
+    try:
+        os.unlink(pid_path())
+    except OSError:
+        pass
+
+
+def read_layout():
+    try:
+        with open(position_path(), "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        left = int(data.get("left"))
+        top = int(data.get("top"))
+        spots = data.get("spots") if isinstance(data.get("spots"), list) else []
+        return left, top, spots, bool(data.get("manual"))
+    except (OSError, ValueError, TypeError):
+        return None, None, [], False
+
+
+def save_layout(left, top, spots=None, manual=False):
+    try:
+        os.makedirs(os.path.dirname(position_path()), exist_ok=True)
+        tmp = position_path() + ".tmp"
+        payload = {
+            "left": int(left),
+            "top": int(top),
+            "spots": list(spots or []),
+            "manual": bool(manual),
+        }
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, position_path())
+    except OSError:
+        pass
+
+
+class FloatingJawn:
+    def __init__(self, log, desktop_pid=0):
+        self.log = log
+        self.desktop_pid = int(desktop_pid or 0)
+        self.desktop_timer = 0
+        # A shell that just forked us may not have written its pid marker yet;
+        # give it a moment before deciding it is gone.
+        self.desktop_grace = time.time() + 4.0
+        self.client = usage.ManagerClient(logger=log)
+        self.face_client = usage.ManagerClient(logger=log)
+        self.window = None
+        self.face = None
+        self.portrait = None
+        self.badge = None
+        self.close = None
+        self.bubble = None
+        self.listening = False
+        self.was_listening = False
+        self.status = "active"
+        self.mode_label = "Hey Jawn"
+        self.last_heard = ""
+        self.last_reply = ""
+        self.last_error = ""
+        self.state_loaded = False
+        self.bubble_timer = 0
+        self.drag = None
+        self.drag_moved = False
+        self.stop_event = threading.Event()
+        self.layout_lock = threading.Lock()
+        self.layout = {}
+        self.layout_at = 0.0
+        self.spots = []
+        self.manual_spot = None
+        self.avoid_timer = 0
+        self.blocked_since = 0.0
+        self.avoid_last_move = 0.0
+        self.quitting = False
+        self.face_loaded = False
+        self.svg_text = ""
+        self.face_character = ""
+        self.face_requested = ""
+        self.front_app = ""
+        self.app_character = ""
+        self.outfit = ""
+        self.pix_normal = None
+        self.pix_blink = None
+        self.pix_hearing = None
+        self.pix_gaze = {}
+        self.gaze_x = 0
+        self.gaze_y = 0
+        self.blinking = False
+        self.pointer_timer = 0
+        self.capturing = False
+        self.was_capturing = False
+        self.was_busy = False
+        self.blink_timer = 0
+        self.pulse_timer = 0
+        self.pulse_on = False
+
+    # ---- construction ----------------------------------------------------
+
+    def build(self):
+        window = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+        window.set_title("Jawn")
+        window.set_decorated(False)
+        window.set_resizable(False)
+        window.set_keep_above(True)
+        window.set_skip_taskbar_hint(True)
+        window.set_skip_pager_hint(True)
+        window.set_type_hint(Gdk.WindowTypeHint.UTILITY)
+        # A desk ornament, not a dialog: mapping him, or rebuilding him on a
+        # page reload, must never take the keyboard away from another window.
+        window.set_accept_focus(False)
+        window.set_focus_on_map(False)
+        window.set_can_focus(False)
+        window.set_app_paintable(True)
+        window.stick()
+        screen = window.get_screen()
+        visual = screen.get_rgba_visual()
+        if visual and screen.is_composited():
+            window.set_visual(visual)
+        window.connect("destroy", self._on_destroy)
+        window.connect("button-press-event", self._on_window_press)
+
+        provider = Gtk.CssProvider()
+        provider.load_from_data(_CSS.encode("utf-8"))
+        Gtk.StyleContext.add_provider_for_screen(
+            screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        window.add(outer)
+
+        self.bubble = Gtk.Label()
+        self.bubble.set_name("jawn_bubble")
+        self.bubble.set_line_wrap(True)
+        self.bubble.set_max_width_chars(20)
+        self.bubble.set_xalign(0)
+        self.bubble.set_no_show_all(True)
+        self.bubble.hide()
+        outer.pack_start(self.bubble, False, False, 0)
+
+        overlay = Gtk.Overlay()
+        outer.pack_start(overlay, False, False, 0)
+
+        self.portrait = Gtk.EventBox()
+        self.portrait.set_visible_window(False)
+        self.portrait.set_name("jawn_portrait")
+        self.portrait.set_size_request(FACE_W + 6, FACE_H + 6)
+        self.portrait.add_events(
+            Gdk.EventMask.BUTTON_PRESS_MASK
+            | Gdk.EventMask.BUTTON_RELEASE_MASK
+            | Gdk.EventMask.POINTER_MOTION_MASK)
+        self.portrait.connect("button-press-event", self._on_face_press)
+        self.portrait.connect("button-release-event", self._on_face_release)
+        self.portrait.connect("motion-notify-event", self._on_face_motion)
+        self.face = Gtk.Image()
+        self.face.set_size_request(FACE_W, FACE_H)
+        self.portrait.add(self.face)
+        overlay.add(self.portrait)
+
+        self.badge = Gtk.Label(label="● Listening")
+        self.badge.set_name("jawn_badge")
+        self.badge.set_halign(Gtk.Align.START)
+        self.badge.set_valign(Gtk.Align.START)
+        self.badge.set_margin_start(2)
+        self.badge.set_margin_top(2)
+        self.badge.set_no_show_all(True)
+        self.badge.hide()
+        overlay.add_overlay(self.badge)
+
+        self.close = Gtk.Button(label="×")
+        self.close.set_name("jawn_close")
+        self.close.set_relief(Gtk.ReliefStyle.NONE)
+        self.close.set_halign(Gtk.Align.END)
+        self.close.set_valign(Gtk.Align.START)
+        self.close.set_margin_end(0)
+        self.close.set_margin_top(0)
+        self.close.set_tooltip_text("Close the floating Jawn")
+        self.close.set_no_show_all(True)
+        self.close.hide()
+        self.close.connect("clicked", self._on_close)
+        overlay.add_overlay(self.close)
+
+        self.window = window
+        left, top, self.spots, manual = read_layout()
+        self.manual_spot = (left, top) if manual and left is not None else None
+        self._place()
+        window.show_all()
+        GLib.idle_add(self._place)
+        self.bubble.hide()
+        self.badge.hide()
+        self.close.hide()
+        self._load_face_async()
+        self.avoid_timer = GLib.timeout_add(500, self._avoid_tick)
+        if self.desktop_pid:
+            self.desktop_timer = GLib.timeout_add(2000, self._watch_desktop)
+        threading.Thread(target=self._poll_loop, daemon=True).start()
+
+    def _place(self):
+        screen = self.window.get_screen()
+        width = screen.get_width()
+        height = screen.get_height()
+        saved, saved_top, _spots, _manual = read_layout()
+        if saved is None:
+            left = max(0, width - FACE_W - MARGIN)
+            top = max(0, height - FACE_H - 90)
+        else:
+            left, top = saved, saved_top
+        left = max(0, min(left, max(0, width - FACE_W - 8)))
+        top = max(0, min(top, max(0, height - FACE_H - 8)))
+        self.window.move(left, top)
+
+    def _load_face_async(self, character=""):
+        character = str(character or "")
+        if not self.svg_text:
+            cached = read_text(face_cache_path())
+            if not cached:
+                cached = read_text(os.path.join(os.path.dirname(__file__),
+                                                "face.svg"))
+            if cached:
+                self.svg_text = cached
+                self.face_character = svg_character(cached)
+                GLib.idle_add(self._render_variants)
+
+        def work():
+            path = "/manager/sound/wake/face"
+            if character:
+                path += "?character=" + urllib.parse.quote(character, safe="")
+            for _ in range(20):
+                svg = None
+                try:
+                    svg = self.face_client.get_text(path, timeout=8, limit=2000000)
+                except Exception:
+                    self.face_client.reset_session()
+                    svg = None
+                if svg and "<svg" not in svg[:300].lower():
+                    svg = None
+                if svg:
+                    self.log.info("wearing the %s face", character or "house")
+                    self.svg_text = svg
+                    self.face_character = character or svg_character(svg)
+                    write_text(face_cache_path(), svg)
+                    self.outfit = ""
+                    GLib.idle_add(self._render_variants)
+                    return
+                time.sleep(2)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _render_variants(self):
+        if not self.svg_text:
+            return False
+        try:
+            outfits = svg_outfits(self.svg_text)
+            if self.outfit not in outfits:
+                self.outfit = outfits[day_index() % len(outfits)]
+            svg = outfit_svg(self.svg_text, self.outfit)
+            self.pix_normal = face_pixbuf(svg)
+            self.pix_blink = face_pixbuf(blink_svg(svg))
+            self.pix_hearing = face_pixbuf(hearing_svg(svg))
+            self.pix_gaze = {
+                (dx, dy): face_pixbuf(gaze_svg(svg, dx, dy))
+                for dx, dy in GAZE_OFFSETS
+            }
+            self.face_loaded = True
+            self.log.info("dressed as %s in %s",
+                          self.face_character or "jawn", self.outfit)
+            self._apply_face()
+            self._stop_animation_timers()
+            self._start_animation_timers()
+            self.show_bubble("Say \u201cHey Jawn\u201d.", 20)
+        except Exception as exc:
+            self.log.warning("could not render the face: %s", exc)
+        return False
+
+    def _apply_face(self):
+        if self.capturing:
+            pix = self.pix_hearing
+        elif self.blinking:
+            pix = self.pix_blink
+        else:
+            pix = self.pix_gaze.get((self.gaze_x, self.gaze_y), self.pix_normal)
+        if pix is not None:
+            self.face.set_from_pixbuf(pix)
+
+    def _track_pointer(self):
+        if self.stop_event.is_set() or not self.window or self.status == "idle":
+            self.pointer_timer = 0
+            return False
+        try:
+            _screen, px, py, _mask = self.window.get_display().get_pointer()
+            wx, wy = self.window.get_position()
+        except Exception:
+            return True
+        dx = px - (wx + FACE_W / 2.0)
+        dy = py - (wy + FACE_H / 2.0)
+        gx = 0 if abs(dx) < 40 else (GAZE if dx > 0 else -GAZE)
+        gy = 0 if abs(dy) < 30 else (GAZE if dy > 0 else -GAZE)
+        if (gx, gy) != (self.gaze_x, self.gaze_y):
+            self.gaze_x, self.gaze_y = gx, gy
+            if not self.blinking and not self.capturing:
+                self._apply_face()
+        return True
+
+    def _pointer_ms(self):
+        if self.status == "calm":
+            return 1500
+        if self.status == "idle":
+            return 0
+        return 500
+
+    def _blink_range(self):
+        if self.status == "calm":
+            return 12000, 24000
+        if self.status == "idle":
+            return 0, 0
+        return 5000, 10000
+
+    def _start_animation_timers(self):
+        if self.status == "idle":
+            return
+        self._schedule_blink()
+        ms = self._pointer_ms()
+        if ms:
+            self.pointer_timer = GLib.timeout_add(ms, self._track_pointer)
+        if self.status == "active" and self.listening:
+            self._start_pulse()
+
+    def _stop_animation_timers(self):
+        if self.blink_timer:
+            GLib.source_remove(self.blink_timer)
+            self.blink_timer = 0
+        if self.pointer_timer:
+            GLib.source_remove(self.pointer_timer)
+            self.pointer_timer = 0
+        self._stop_pulse()
+        self.blinking = False
+
+    def _apply_status(self, status):
+        status = status if status in ("active", "calm", "idle") else "active"
+        if status == self.status:
+            return False
+        self.status = status
+        self._stop_animation_timers()
+        self._apply_face()
+        self._start_animation_timers()
+        return False
+
+    def _schedule_blink(self):
+        if self.stop_event.is_set() or self.status == "idle":
+            return False
+        low, high = self._blink_range()
+        if high <= 0:
+            return False
+        self.blink_timer = GLib.timeout_add(
+            random.randint(low, high), self._blink)
+        return False
+
+    def _blink(self):
+        self.blink_timer = 0
+        if (self.pix_blink is not None and not self.capturing
+                and self.status != "idle"):
+            self.blinking = True
+            self.face.set_from_pixbuf(self.pix_blink)
+            GLib.timeout_add(140, self._blink_open)
+        self._schedule_blink()
+        return False
+
+    def _blink_open(self):
+        self.blinking = False
+        if not self.capturing:
+            self._apply_face()
+        return False
+
+    def _pulse(self):
+        if (not self.listening or not self.window
+                or self.status != "active"):
+            self.pulse_timer = 0
+            return False
+        if self.capturing:
+            self.pulse_on = False
+            self.portrait.get_style_context().remove_class("pulse")
+            return True
+        self.pulse_on = not self.pulse_on
+        if self.pulse_on:
+            self.portrait.get_style_context().add_class("pulse")
+        else:
+            self.portrait.get_style_context().remove_class("pulse")
+        return True
+
+    def _start_pulse(self):
+        if self.status != "active":
+            return
+        if not self.pulse_timer:
+            self.pulse_timer = GLib.timeout_add(900, self._pulse)
+
+    def _stop_pulse(self):
+        if self.pulse_timer:
+            GLib.source_remove(self.pulse_timer)
+            self.pulse_timer = 0
+        self.pulse_on = False
+        if self.portrait:
+            self.portrait.get_style_context().remove_class("pulse")
+
+    # ---- drag and clicks -------------------------------------------------
+
+    def _on_face_press(self, _widget, event):
+        if event.button == 3:
+            self._menu(event)
+            return True
+        if event.button != 1:
+            return False
+        x, y = self.window.get_position()
+        self.drag = (event.x_root, event.y_root, x, y)
+        self.drag_moved = False
+        return True
+
+    def _on_face_motion(self, _widget, event):
+        if not self.drag:
+            return False
+        sx, sy, ox, oy = self.drag
+        dx = int(event.x_root - sx)
+        dy = int(event.y_root - sy)
+        if abs(dx) + abs(dy) > 3:
+            self.drag_moved = True
+        self.window.move(ox + dx, oy + dy)
+        return True
+
+    def _on_face_release(self, _widget, _event):
+        if self.drag and self.drag_moved:
+            left, top = self.window.get_position()
+            screen = self.window.get_screen()
+            left = max(0, min(left, max(0, screen.get_width() - FACE_W - 8)))
+            top = max(0, min(top, max(0, screen.get_height() - FACE_H - 8)))
+            self.window.move(left, top)
+            self.spots = placement.remember_spot(
+                self.spots, left, top, time.time())
+            self.manual_spot = (left, top)
+            save_layout(left, top, self.spots, manual=True)
+        elif self.drag:
+            self._status_bubble()
+        self.drag = None
+        return True
+
+    def _status_bubble(self):
+        if not self.listening:
+            self.show_bubble("I am not listening.")
+        elif self.capturing:
+            self.show_bubble("I heard you\u2026")
+        elif self.last_reply:
+            self.show_bubble(self.last_reply)
+        else:
+            self.show_bubble('Listening for \u201c%s\u201d.' % self.mode_label)
+
+    def _menu_spec(self):
+        """The shared menu the page companion reads too.
+
+        The manager owns the rows (labels, order, radio vs command) so the
+        native widget and the in-page Jawn cannot drift apart. If the manager
+        is asleep, a local copy keeps the menu usable while it wakes.
+        """
+        spec = None
+        try:
+            raw = self.client.get_text("/manager/sound/wake/menu",
+                                       timeout=3, limit=120000)
+            spec = json.loads(raw) if raw else None
+        except Exception:
+            spec = None
+        if (isinstance(spec, dict) and isinstance(spec.get("groups"), list)
+                and spec.get("groups")):
+            return spec
+        return self._menu_fallback()
+
+    def _menu_fallback(self):
+        return {
+            "listening": 1 if self.listening else 0,
+            "groups": [
+                {"head": "Status", "items": [
+                    {"id": "status:active", "label": "Active", "kind": "radio"},
+                    {"id": "status:calm", "label": "Calm", "kind": "radio"},
+                    {"id": "status:idle", "label": "Idle", "kind": "radio"},
+                ]},
+                {"head": "Position", "items": [
+                    {"id": "position:pin",
+                     "label": "Set as number 1 position", "kind": "radio"},
+                ]},
+                {"head": None, "items": [
+                    {"id": "outfit:next", "label": "Next outfit", "kind": "item"},
+                    {"id": "listen:toggle",
+                     "label": "Stop listening" if self.listening else "Start listening",
+                     "kind": "item"},
+                    {"id": "open:ui", "label": "Open JawnOS", "kind": "item"},
+                    {"id": "quit:jawn", "label": "Quit the floating Jawn",
+                     "kind": "item"},
+                ]},
+            ],
+        }
+
+    def _menu_checked(self, row_id):
+        if row_id.startswith("status:"):
+            return row_id.split(":", 1)[1] == self.status
+        if row_id == "position:pin":
+            return self._pin_active()
+        return False
+
+    def _menu(self, event):
+        spec = self._menu_spec()
+        menu = Gtk.Menu()
+        groups = spec.get("groups") or []
+        for index, group in enumerate(groups):
+            group = group if isinstance(group, dict) else {}
+            head = group.get("head")
+            if head:
+                title = Gtk.MenuItem(label=str(head))
+                title.set_sensitive(False)
+                menu.append(title)
+            radio_group = None
+            for item in group.get("items") or []:
+                item = item if isinstance(item, dict) else {}
+                row_id = str(item.get("id") or "")
+                if not row_id:
+                    continue
+                text = str(item.get("label") or row_id)
+                if item.get("kind") == "radio":
+                    if radio_group is None:
+                        row = Gtk.RadioMenuItem(label=text)
+                        radio_group = row
+                    else:
+                        row = Gtk.RadioMenuItem.new_with_label_from_widget(
+                            radio_group, text)
+                    row.set_active(self._menu_checked(row_id))
+                else:
+                    row = Gtk.MenuItem(label=text)
+                row.connect("activate",
+                            lambda _w, action=row_id: self._menu_act(action))
+                menu.append(row)
+            if index < len(groups) - 1:
+                menu.append(Gtk.SeparatorMenuItem())
+        menu.show_all()
+        menu.popup_at_pointer(event)
+        return True
+
+    def _menu_act(self, row_id):
+        if not row_id:
+            return
+        if row_id.startswith("status:"):
+            self._set_status(row_id.split(":", 1)[1])
+            return
+        if row_id == "position:pin":
+            self._pin_position()
+            return
+        if row_id == "outfit:next":
+            self._next_outfit()
+            return
+        if row_id == "listen:toggle":
+            self._toggle_listening()
+            return
+        if row_id == "open:ui":
+            self._open_ui()
+            return
+        if row_id == "quit:jawn":
+            self._quit()
+
+    def _set_status(self, status):
+        self._apply_status(status)
+        # The page companion reads the same house setting, so the choice made
+        # here survives a quit and a reload.
+        try:
+            self.client.post_form("/manager/setting_setter", {
+                "app": "health",
+                "setting": "thejawn_companion_status",
+                "value": status,
+                "timestamp": int(time.time() * 1000),
+            })
+        except Exception:
+            pass
+        self.show_bubble("Status: " + status.capitalize() + ".")
+
+    def _pin_active(self):
+        if not self.manual_spot or not self.window:
+            return False
+        try:
+            left, top = self.window.get_position()
+        except Exception:
+            return False
+        return (abs(self.manual_spot[0] - left) <= 2
+                and abs(self.manual_spot[1] - top) <= 2)
+
+    def _pin_position(self):
+        if not self.window:
+            return
+        try:
+            left, top = self.window.get_position()
+        except Exception:
+            return
+        self.manual_spot = (left, top)
+        spots = []
+        for spot in self.spots:
+            try:
+                if (abs(float(spot.get("left")) - left) <= 2
+                        and abs(float(spot.get("top")) - top) <= 2):
+                    continue
+            except (TypeError, ValueError, AttributeError):
+                pass
+            spots.append(spot)
+        spots.insert(0, {"left": left, "top": top, "count": 999,
+                         "last": time.time()})
+        self.spots = spots[:3]
+        save_layout(left, top, self.spots, manual=True)
+        self.show_bubble("This is the number 1 position.")
+
+    def _toggle_listening(self):
+        action = "disable" if self.listening else "enable"
+        result = None
+        try:
+            result = self.client.post_form("/manager/sound/wake",
+                                           {"action": action})
+        except Exception:
+            result = None
+        result = result if isinstance(result, dict) else {}
+        if result.get("ok"):
+            wake = result.get("wake") if isinstance(result.get("wake"), dict) else {}
+            listening = bool(wake.get("listening"))
+            self.set_state(listening, bool(wake.get("capturing")),
+                           bool(wake.get("busy")))
+            if listening:
+                self.show_bubble('Listening for \u201c%s\u201d.' % self.mode_label)
+            else:
+                self.show_bubble("I am not listening.")
+        else:
+            self.show_bubble(str(result.get("error")
+                                 or "I could not change the listener."))
+
+    def _open_ui(self):
+        try:
+            port = core.jawn_working_port(self.client.jawn_dir)
+        except Exception:
+            port = 45545
+        os.system("xdg-open 'https://127.0.0.1:%d/manager' >/dev/null 2>&1 &" % port)
+
+    def _on_window_press(self, _widget, event):
+        if event.button == 3:
+            self._menu(event)
+            return True
+        return False
+
+    def _next_outfit(self):
+        outfits = svg_outfits(self.svg_text) or OUTFITS
+        if self.outfit in outfits:
+            index = (outfits.index(self.outfit) + 1) % len(outfits)
+        else:
+            index = 0
+        self.outfit = outfits[index]
+        self._render_variants()
+        self.show_bubble("Wearing the " + self.outfit.replace("_", " ") + ".")
+
+    def _on_close(self, *_args):
+        # The × is the way off the glass: close the floating Jawn and let the
+        # page companion take the listening indicator back over. The daemon
+        # keeps listening. The right-click menu's Stop listening row is how the
+        # listener itself is stopped.
+        self._quit()
+
+    def _quit(self):
+        self.quitting = True
+        self.window.destroy()
+
+    # ---- state -----------------------------------------------------------
+
+    def set_state(self, listening, capturing, busy):
+        self.listening = bool(listening)
+        self.capturing = bool(capturing) if self.listening else False
+        self._apply_face()
+        if not self.listening:
+            self.portrait.get_style_context().remove_class("listening")
+            self.portrait.get_style_context().remove_class("hearing")
+            self.badge.hide()
+            self.close.hide()
+            self._stop_pulse()
+            return
+        self.portrait.get_style_context().add_class("listening")
+        self._start_pulse()
+        if self.capturing:
+            self.portrait.get_style_context().add_class("hearing")
+            self.badge.set_text("\u25cf I heard you")
+        elif busy:
+            self.portrait.get_style_context().remove_class("hearing")
+            self.badge.set_text("\u25cf Thinking")
+        else:
+            self.portrait.get_style_context().remove_class("hearing")
+            self.badge.set_text("\u25cf Listening")
+        self.badge.show()
+        self.close.show()
+
+    def show_bubble(self, text, seconds=12):
+        text = str(text or "").strip()
+        if not text:
+            self.bubble.hide()
+            return
+        self.bubble.set_text(text)
+        self.bubble.show()
+        if self.bubble_timer:
+            GLib.source_remove(self.bubble_timer)
+        self.bubble_timer = GLib.timeout_add_seconds(seconds, self._hide_bubble)
+
+    def _hide_bubble(self):
+        self.bubble_timer = 0
+        self.bubble.hide()
+        return False
+
+    def _apply(self, data):
+        if not isinstance(data, dict):
+            return False
+        listening = bool(data.get("listening"))
+        capturing = bool(data.get("capturing"))
+        busy = bool(data.get("busy"))
+        self.mode_label = str(data.get("mode_label") or self.mode_label or "Hey Jawn")
+        self.set_state(listening, capturing, busy)
+        if listening and not self.was_listening and not self.bubble.get_visible():
+            self.show_bubble('Listening for \u201c%s\u201d.' % self.mode_label, 10)
+        self.was_listening = listening
+        if capturing and not self.was_capturing:
+            self.show_bubble("I heard you\u2026")
+        elif busy and not self.was_busy and not capturing:
+            self.show_bubble("Thinking\u2026")
+        self.was_capturing = capturing
+        self.was_busy = busy
+        heard = str(data.get("last_heard") or "")
+        reply = str(data.get("last_reply") or "")
+        error = str(data.get("error") or "")
+        text = ""
+        if reply and reply != self.last_reply:
+            text = reply
+        elif heard and heard != self.last_heard:
+            text = "Heard: " + heard
+        elif error and error != self.last_error:
+            text = error
+        if text and not capturing and self.state_loaded:
+            self.show_bubble(text)
+        self.last_heard = heard
+        self.last_reply = reply
+        self.last_error = error
+        self.state_loaded = True
+        return False
+
+    def _poll_loop(self):
+        ticks = 0
+        failures = 0
+        while not self.stop_event.is_set():
+            data = None
+            try:
+                raw = self.client.get_text("/manager/sound/wake", timeout=5,
+                                           limit=200000)
+                data = json.loads(raw) if raw else None
+            except Exception:
+                data = None
+            if data is None:
+                # A locked house or a manager restart is not a reason to mint a
+                # fresh ticket every second. Back off, and retry the session
+                # only a few times, so the widget sleeps through a lock.
+                failures += 1
+                if failures in (1, 3, 10):
+                    self.client.reset_session()
+                time.sleep(min(30, 2 ** min(failures, 5)))
+                continue
+            failures = 0
+            GLib.idle_add(self._apply, data)
+            ticks += 1
+            if self.status == "idle":
+                every, pause = 4, 1.5
+            elif self.status == "calm":
+                every, pause = 2, 1.0
+            else:
+                every, pause = 2, 1.0
+            if ticks % every == 0:
+                try:
+                    raw = self.client.get_text("/manager/sound/wake/layout",
+                                               timeout=5, limit=500000)
+                    layout = json.loads(raw) if raw else {}
+                except Exception:
+                    layout = None
+                if isinstance(layout, dict):
+                    with self.layout_lock:
+                        self.layout = layout
+                        self.layout_at = time.time()
+                    GLib.idle_add(
+                        self._apply_status,
+                        str(layout.get("status") or "active"))
+                    front = str(layout.get("front") or "")
+                    character = ""
+                    if front:
+                        if front != self.front_app:
+                            self.front_app = front
+                            try:
+                                raw = self.client.get_text(
+                                    "/manager/wellness?app_host="
+                                    + urllib.parse.quote(front, safe=""),
+                                    timeout=5, limit=200000)
+                                info = json.loads(raw) if raw else {}
+                                self.app_character = str(
+                                    (info or {}).get("character") or "")
+                            except Exception:
+                                self.client.reset_session()
+                                self.app_character = ""
+                        character = self.app_character
+                    else:
+                        self.front_app = ""
+                        self.app_character = ""
+                        character = str(layout.get("character") or "")
+                    if (character and character != self.face_character
+                            and character != self.face_requested):
+                        self.face_requested = character
+                        self._load_face_async(character)
+            time.sleep(pause)
+
+    def _layout_geometry(self):
+        with self.layout_lock:
+            layout = dict(self.layout)
+            at = self.layout_at
+        if not layout or time.time() - at > 8:
+            return None
+        screen = layout.get("screen") or {}
+        try:
+            sx = float(screen.get("x") or 0) + max(
+                0.0, float(screen.get("chrome_x") or 0)) / 2.0
+            sy = float(screen.get("y") or 0) + max(
+                0.0, float(screen.get("chrome_y") or 0))
+        except (TypeError, ValueError):
+            return None
+        obstacles = []
+        front = str(layout.get("front") or "")
+        for window in layout.get("windows") or []:
+            try:
+                left = float(window.get("left")) + sx
+                top = float(window.get("top")) + sy
+                right = float(window.get("right")) + sx
+                bottom = float(window.get("bottom")) + sy
+            except (TypeError, ValueError, AttributeError):
+                continue
+            if right <= left or bottom <= top:
+                continue
+            app = str(window.get("app") or "")
+            obstacles.append({
+                "left": left, "top": top, "right": right, "bottom": bottom,
+                "weight": 2,
+                "active": bool(app) and app == front,
+            })
+        return sx, sy, obstacles
+
+    def _layout_spots(self, sx, sy, vw, vh, width, height):
+        with self.layout_lock:
+            layout = dict(self.layout)
+        spots = []
+        if self.manual_spot:
+            spots.append({"left": self.manual_spot[0],
+                          "top": self.manual_spot[1], "count": 999})
+        page = layout.get("spots") if isinstance(layout.get("spots"), dict) else {}
+        manual = page.get("manual") if isinstance(page.get("manual"), dict) else None
+        if not manual and page.get("left") is not None and page.get("top") is not None:
+            manual = page
+        if manual:
+            try:
+                spots.append({"left": float(manual.get("left")) + sx,
+                              "top": float(manual.get("top")) + sy,
+                              "count": 998})
+            except (TypeError, ValueError):
+                pass
+        for area in page.get("areas") or []:
+            try:
+                spots.append({
+                    "left": float(area.get("left")) + sx,
+                    "top": float(area.get("top")) + sy,
+                    "count": int(area.get("count") or 0),
+                    "last": float(area.get("last") or 0),
+                })
+            except (TypeError, ValueError, AttributeError):
+                continue
+        for spot in self.spots:
+            spots.append(dict(spot))
+        if not spots:
+            spots = placement.default_spots(vw, vh, width, height)
+        return spots
+
+    def _avoid_tick(self):
+        if self.stop_event.is_set() or self.drag or not self.portrait:
+            return True
+        geometry = self._layout_geometry()
+        if geometry is None:
+            return True
+        sx, sy, obstacles = geometry
+        if not obstacles:
+            return True
+        alloc = self.portrait.get_allocation()
+        wx, wy = self.window.get_position()
+        current = {"left": wx + alloc.x, "top": wy + alloc.y}
+        width = max(1, alloc.width)
+        height = max(1, alloc.height)
+        screen = self.window.get_screen()
+        vw, vh = screen.get_width(), screen.get_height()
+        box = placement.box(current["left"], current["top"], width, height)
+        if not any(placement.overlaps(box, obstacle, 2) for obstacle in obstacles):
+            self.blocked_since = 0.0
+            return True
+        now = time.time()
+        if not self.blocked_since:
+            # The page can flicker while it switches apps; wait for the next
+            # tick before hauling him across the desk.
+            self.blocked_since = now
+            return True
+        if now - self.blocked_since < 0.6 or now - self.avoid_last_move < 1.0:
+            return True
+        plan = placement.choose_spot(
+            current, self._layout_spots(sx, sy, vw, vh, width, height),
+            obstacles, vw, vh, width, height,
+            top=placement.DEFAULT_TOP, bottom=placement.DEFAULT_BOTTOM,
+            step=placement.DEFAULT_STEP, margin=placement.DEFAULT_MARGIN)
+        if not plan:
+            return True
+        target_left = int(round(plan["left"] - alloc.x))
+        target_top = int(round(plan["top"] - alloc.y))
+        target_left = max(0, min(target_left, max(0, vw - width - 8)))
+        target_top = max(0, min(target_top, max(0, vh - height - 8)))
+        if abs(target_left - wx) < 4 and abs(target_top - wy) < 4:
+            return True
+        self.log.info("stepping off a window to %d,%d", target_left, target_top)
+        self.window.move(target_left, target_top)
+        self.avoid_last_move = now
+        self.blocked_since = 0.0
+        self.manual_spot = None
+        save_layout(target_left, target_top, self.spots, manual=False)
+        return True
+
+    def _watch_desktop(self):
+        """Quit when the desktop app that owns this floating Jawn is gone."""
+        if not self.desktop_pid:
+            self.desktop_timer = 0
+            return False
+        if time.time() < self.desktop_grace:
+            return True
+        if pid_alive(self.desktop_pid):
+            return True
+        self.log.info("the desktop app left; closing the floating Jawn")
+        self.desktop_timer = 0
+        self._quit()
+        return False
+
+    def _on_destroy(self, *_args):
+        self.stop_event.set()
+        if self.blink_timer:
+            GLib.source_remove(self.blink_timer)
+            self.blink_timer = 0
+        if self.pointer_timer:
+            GLib.source_remove(self.pointer_timer)
+            self.pointer_timer = 0
+        if self.avoid_timer:
+            GLib.source_remove(self.avoid_timer)
+            self.avoid_timer = 0
+        if self.desktop_timer:
+            GLib.source_remove(self.desktop_timer)
+            self.desktop_timer = 0
+        self._stop_pulse()
+        clear_pid()
+        # A close from the face is a deliberate quit of the standalone widget.
+        # When the desktop app owns us it stops the unit/process itself, so a
+        # Restart= policy cannot put him straight back on the glass.
+        if self.quitting and not self.desktop_pid:
+            try:
+                subprocess.Popen(
+                    ["systemctl", "--user", "stop", "--no-block",
+                     "jawnos-voice-widget.service"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    start_new_session=True)
+            except OSError:
+                pass
+        Gtk.main_quit()
+
+
+def main(argv=None):
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="jawnos-voice-widget")
+    parser.add_argument("--desktop-pid", type=int, default=0,
+                        help="exit when this desktop-app pid goes away")
+    args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
+
+    logging.basicConfig(level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(message)s")
+    log = logging.getLogger("jawnos.widget")
+    os.makedirs(core_paths.state_dir(), exist_ok=True)
+    fh = logging.FileHandler(log_path(), encoding="utf-8")
+    fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    log.addHandler(fh)
+
+    if os.path.exists(pid_path()):
+        try:
+            pid = int(open(pid_path()).read().strip())
+        except (OSError, ValueError):
+            pid = 0
+        if pid_is_widget(pid):
+            log.info("the floating Jawn is already running (pid %d)", pid)
+            return 0
+    write_pid()
+    app = FloatingJawn(log, desktop_pid=args.desktop_pid)
+
+    def stop(*_args):
+        GLib.idle_add(app._quit)
+
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        try:
+            signal.signal(signum, stop)
+        except (OSError, ValueError):
+            pass
+    app.build()
+    try:
+        Gtk.main()
+    finally:
+        clear_pid()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5829 - voice: the desktop voice daemon and widget, the sound room, and the companion's listening face
 - v0.1.5827 - workspaces: a long press on the background opens the switcher in every layout
 - v0.1.5826 - pen: a room only talks while a Pen window is on screen
 - v0.1.5825 - sync: keep a fetchable peer reference for a phone-local photo

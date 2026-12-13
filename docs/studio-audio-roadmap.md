@@ -37,6 +37,16 @@ when the engine binary is staged, so the switch needs no terminal work. What is
 still network work: another machine's engine is not driven yet (P3), so the switch applies to
 the engine on the server.
 
+**The voice gate follows the patchbay.** The desktop wake listener
+(`desktop/jawnos-voice-daemon`) can name its microphone `engine`, in the Sound
+app's Voice pill or `voice.json`; it reads the engine's status, takes the first
+bound `input` node from `plan.inputs` (preferring a source named mic/voice/talk),
+and reopens its own `parec` stream when the plan changes. The engine stays the
+owner of the card and the plan; the gate is a second PipeWire client on the same
+source, and a machine whose plan is not armed falls back to the system default.
+The reading is one line on the engine socket, cached by the daemon for five
+seconds, so a busy engine is simply "keep the last input", not a restart.
+
 **Where a guitar stands, 2026-11-17.** Everything below the browser works: capture at 2.7 ms on
 `table`, one to N tracks, the inserts, playback through the strips, overdub with a measured start
 offset, a control socket and a supervisor. The **live monitoring path** — input → its strip → the

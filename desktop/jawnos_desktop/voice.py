@@ -1,0 +1,1621 @@
+"""The desktop wake-word listener.
+
+The watch already has the shape this wants: a cheap microWakeWord gate that is
+always on, and whisper only on the utterance after it fires. This module is the
+desktop half of that design (docs/voice-inputs.md):
+
+    mic (parec/arecord) -> jawnos-wakeword (the watch's model + front-end)
+                        -> endpoint the question here
+                        -> /manager/help/listen (whisper)
+                        -> /manager/help/act (the Guide)
+                        -> piper, locally
+
+It is stdlib only: the audio comes from PipeWire/PulseAudio/ALSA command-line
+tools, the gate is a small native helper built from ~/jawnos-fw, and the manager
+client is the ticket-backed one the usage reporter already uses. Nothing here
+runs unless the person turns the listener on (`jawnosctl voice enable`).
+"""
+
+import errno
+import json
+import logging
+import math
+import os
+import re
+import select
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+import uuid
+
+from . import core, core_paths, usage
+
+RATE = 16000
+FRAME_SAMPLES = 160
+FRAME_BYTES = FRAME_SAMPLES * 2
+FRAME_MS = 10
+
+MODES = {
+    "hey_jawn": "Hey Jawn",
+    "jawn_do": "Jawn Do",
+    "vad": "Any speech",
+}
+
+DEFAULTS = {
+    "enabled": False,
+    "mode": "hey_jawn",
+    "cutoff": None,           # None: the model's own cutoff
+    "input": "",              # a source/ALSA device, or "engine" for the patchbay input
+    "speak": True,
+    "voice": "",              # a piper voice name or an .onnx path
+    "follow_up": True,
+    "follow_up_seconds": 8,
+    "duck": True,
+    "duck_percent": 10,
+    "silence_ms": 1000,
+    "max_utterance_ms": 12000,
+    "conversation_minutes": 5,
+    "notify": True,
+}
+
+
+class VoiceError(RuntimeError):
+    pass
+
+
+# --------------------------------------------------------------------------
+# paths and settings
+# --------------------------------------------------------------------------
+
+def settings_path():
+    return os.path.join(core_paths.config_dir(), "voice.json")
+
+
+def log_path():
+    return os.path.join(core_paths.state_dir(), "jawnos-voice.log")
+
+
+def pid_path():
+    return os.path.join(core_paths.state_dir(), "jawnos-voice.pid")
+
+
+def lock_path():
+    return os.path.join(core_paths.state_dir(), "jawnos-voice.lock")
+
+
+def helper_path():
+    return os.environ.get("JAWNOS_WAKEWORD") or os.path.join(
+        core_paths.state_dir(), "jawnos-wakeword")
+
+
+def state_path():
+    return os.path.join(core_paths.state_dir(), "voice-state.json")
+
+
+def duck_state_path():
+    return os.path.join(core_paths.state_dir(), "voice-duck.json")
+
+
+_STATE_LOCK = threading.Lock()
+
+
+def write_state(state):
+    """The one file the Sound app and the taskbar read (0600, atomic)."""
+    data = dict(state)
+    data["updated"] = int(time.time())
+    with _STATE_LOCK:
+        os.makedirs(os.path.dirname(state_path()), exist_ok=True)
+        tmp = state_path() + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2, sort_keys=True)
+            fh.write("\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, state_path())
+    return data
+
+
+def read_state():
+    try:
+        with open(state_path(), "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def audio_engine_socket():
+    return os.environ.get("JAWNOS_AUDIO_SOCKET") or os.path.join(
+        os.path.expanduser("~"), ".president", "audio.sock")
+
+
+def audio_engine_status(timeout=1.0):
+    """The engine's one-line status, or None when it is not serving.
+
+    The engine takes one client at a time and answers with one JSON object; a
+    busy engine is simply "no answer" here, and the caller keeps its last
+    reading rather than treating that as a stopped engine.
+    """
+    path = audio_engine_socket()
+    if not path or not os.path.exists(path):
+        return None
+    sock = None
+    try:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(timeout)
+        sock.connect(path)
+        sock.sendall(b'{"cmd":"status"}\n')
+        raw = b""
+        while b"\n" not in raw and len(raw) < 1048576:
+            chunk = sock.recv(65536)
+            if not chunk:
+                break
+            raw += chunk
+    except (OSError, ValueError):
+        return None
+    finally:
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
+    line = raw.split(b"\n", 1)[0]
+    try:
+        answer = json.loads(line.decode("utf-8", "replace"))
+    except ValueError:
+        return None
+    return answer if isinstance(answer, dict) else None
+
+
+def engine_input_node(status=None):
+    """The patchbay's first bound input node, or ''.
+
+    A plan's `input` source is already the microphone the engine captures; the
+    wake listener can share that exact node instead of guessing at the default
+    source. `@DEFAULT_SOURCE@` is the engine's own alias, not a usable parec
+    device name, so it falls through to the system default.
+    """
+    status = status if status is not None else audio_engine_status()
+    plan = (status or {}).get("plan") if isinstance(status, dict) else None
+    if not isinstance(plan, dict):
+        return ""
+    rows = plan.get("inputs")
+    if not isinstance(rows, list):
+        return ""
+    usable = []
+    fallback = ""
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        node = str(row.get("node") or "")
+        if not node:
+            continue
+        if node == "@DEFAULT_SOURCE@":
+            fallback = node
+            continue
+        usable.append((str(row.get("id") or ""), node))
+    # A plan may carry the guitar first; the room microphone is the one the
+    # house names mic/voice/talk, and otherwise the first bound input.
+    for name, node in usable:
+        if any(word in name.lower() for word in ("mic", "voice", "talk")):
+            return node
+    if usable:
+        return usable[0][1]
+    return "" if fallback else ""
+
+
+def engine_usable(status):
+    """True when a status answer actually describes the running engine.
+
+    The engine serves one client at a time; a `a client is already connected`
+    refusal is not an engine with no plan, so the last reading is kept.
+    """
+    if not isinstance(status, dict):
+        return False
+    if status.get("ok"):
+        return True
+    return "already connected" not in str(status.get("error") or "")
+
+
+def engine_summary(status=None):
+    status = status if status is not None else audio_engine_status()
+    plan = (status or {}).get("plan") if isinstance(status, dict) else None
+    plan = plan if isinstance(plan, dict) else {}
+    return {
+        "ok": bool(isinstance(status, dict) and status.get("ok")),
+        "input": engine_input_node(status),
+        "patching": bool(plan),
+        "mode": str(plan.get("mode") or ""),
+        "inputs": len(plan.get("inputs") or []) if isinstance(plan.get("inputs"), list) else 0,
+        "error": str((status or {}).get("error") or "") if isinstance(status, dict) else "",
+    }
+
+
+def resolve_input(settings, engine=None):
+    """The device the mic command should open.
+
+    `input` may name a system source/ALSA device, be empty for the system
+    default, or be `engine`, which follows the patchbay's bound input until it
+    changes.
+    """
+    choice = str(settings.get("input") or "")
+    if choice != "engine":
+        return choice
+    summary = engine if isinstance(engine, dict) else engine_summary()
+    return str(summary.get("input") or "")
+
+
+def load_settings():
+    data = dict(DEFAULTS)
+    try:
+        with open(settings_path(), "r", encoding="utf-8") as fh:
+            stored = json.load(fh)
+        if isinstance(stored, dict):
+            data.update({k: v for k, v in stored.items() if k in DEFAULTS})
+    except (OSError, ValueError):
+        pass
+    return data
+
+
+def save_settings(settings):
+    data = dict(DEFAULTS)
+    data.update(settings)
+    os.makedirs(os.path.dirname(settings_path()), exist_ok=True)
+    tmp = settings_path() + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, settings_path())
+    return data
+
+
+# --------------------------------------------------------------------------
+# small pure pieces (the tests drive these)
+# --------------------------------------------------------------------------
+
+_WAKE_PHRASE = re.compile(
+    r"^\s*(?:(?:hey|ok|okay|hi)[\s,]+(?:jawn|john|jahn|jaunt)"
+    r"|(?:jawn|john)\s+do)\b[\s,!.?:;\-]*",
+    re.IGNORECASE)
+
+
+def strip_wake_phrase(text):
+    """Drop the phrase that opened the mic; keep the question after it."""
+    said = str(text or "").strip()
+    return _WAKE_PHRASE.sub("", said, count=1).strip()
+
+
+def clean_transcript(text):
+    """Remove the tail of a wake phrase whisper caught ("on", "and") and pauses."""
+    said = str(text or "").strip()
+    said = re.sub(r"^(?:on|and|uh|um|er|ah)[\s,.;:!\-]+", "", said,
+                  flags=re.IGNORECASE)
+    return said.strip()
+
+
+_WAKE_ANY = re.compile(r"\b(?:jawn|john|jahn|jaunt)\b", re.IGNORECASE)
+
+_BYE = re.compile(
+    r"^(?:bye|goodbye|good\s*night|that'?s all|that is all|we'?re done)"
+    r"[,!. ]+jawn\b", re.IGNORECASE)
+
+
+def is_bye(text):
+    return bool(_BYE.search(str(text or "").strip()))
+
+
+_NEW_TOPIC = re.compile(
+    r"^(?:(?:ok|okay|alright|hey jawn|jawn) )?(?:(?:let'?s|lets) )?"
+    r"(?:new (?:topic|conversation|thread)|start (?:over|fresh|again)|"
+    r"fresh (?:start|conversation)|forget (?:that|this|it))"
+    r"(?: (?:please|now))?$", re.IGNORECASE)
+
+
+def _plain_words(text):
+    said = str(text or "").lower()
+    said = said.replace("\u2018", "'").replace("\u2019", "'")
+    said = re.sub(r"[^a-z0-9' ]+", " ", said)
+    return re.sub(r"\s+", " ", said).strip()
+
+
+def is_new_topic(text):
+    return bool(_NEW_TOPIC.match(_plain_words(text)))
+
+
+def rms(frame):
+    """Root-mean-square of one little-endian s16 frame."""
+    if not frame:
+        return 0.0
+    count = len(frame) // 2
+    if not count:
+        return 0.0
+    total = 0
+    for (sample,) in struct.iter_unpack("<h", frame[:count * 2]):
+        total += sample * sample
+    return math.sqrt(total / count)
+
+
+def wav_bytes(pcm, rate=RATE):
+    """A 44-byte mono s16 WAV header in front of raw PCM."""
+    size = len(pcm)
+    return b"".join((
+        b"RIFF", struct.pack("<I", 36 + size), b"WAVE",
+        b"fmt ", struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16),
+        b"data", struct.pack("<I", size),
+    )) + pcm
+
+
+_MODEL_SELECT = re.compile(
+    r'id="help_model"[^>]*>(.*?)</select>', re.IGNORECASE | re.DOTALL)
+_MODEL_SELECTED = re.compile(
+    r'<option\s+value="([^"]*)"[^>]*\bselected\b', re.IGNORECASE)
+
+
+def parse_help_model(html):
+    """The Guide model the Help window has selected, or ''.
+
+    The daemon has no browser to read #help_model from, so it reads the same
+    rendered page. A page with no selection means the person has not chosen a
+    model yet, which the server answers with 'No model is selected'."""
+    block = _MODEL_SELECT.search(str(html or ""))
+    if not block:
+        return ""
+    found = _MODEL_SELECTED.search(block.group(1))
+    return found.group(1).strip() if found else ""
+
+
+# --------------------------------------------------------------------------
+# audio plumbing
+# --------------------------------------------------------------------------
+
+def media_playing():
+    """True when the sound server has at least one playback stream.
+
+    Used only to keep a conversation's follow-up mic from opening onto a film
+    or a song; the wake gate itself stays armed either way.
+    """
+    if not shutil.which("pactl"):
+        return False
+    try:
+        done = subprocess.run(["pactl", "list", "short", "sink-inputs"],
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return bool(done.stdout.strip()) if done.returncode == 0 else False
+
+
+def capture_commands(device=""):
+    """Every way this machine can write 16 kHz mono s16le PCM to stdout.
+
+    More than one can be installed; a `parec` with no PulseAudio/PipeWire
+    server exits at once, so the daemon tries them in order rather than
+    trusting `which` alone."""
+    cmds = []
+    if shutil.which("parec"):
+        cmd = ["parec", "--format=s16le", "--rate=%d" % RATE,
+               "--channels=1", "--latency-msec=100"]
+        if device:
+            cmd.append("--device=" + device)
+        cmds.append(cmd)
+    if shutil.which("pw-record"):
+        cmd = ["pw-record", "--format=s16", "--rate=%d" % RATE,
+               "--channels=1"]
+        if device:
+            cmd += ["--target", device]
+        cmds.append(cmd + ["-"])
+    if shutil.which("arecord"):
+        cmd = ["arecord", "-q", "-t", "raw", "-f", "S16_LE",
+               "-r", str(RATE), "-c", "1"]
+        if device:
+            cmd += ["-D", device]
+        cmds.append(cmd)
+    return cmds
+
+
+def capture_command(device=""):
+    """The first microphone command for this machine, or None."""
+    cmds = capture_commands(device)
+    return cmds[0] if cmds else None
+
+
+def play_commands(rate=RATE, raw=True):
+    """Every audio player that can take the reply on stdin, best first."""
+    cmds = []
+    if shutil.which("pw-play"):
+        cmd = ["pw-play", "--channels=1"]
+        if raw:
+            # pw-play reads a raw stream only with --raw; without it "-" is
+            # handed to libsndfile, which calls the PCM a broken audio file.
+            cmd += ["--raw", "--format=s16", "--rate=%d" % rate, "-"]
+        else:
+            cmd += ["-"]
+        cmds.append(cmd)
+    if shutil.which("paplay"):
+        cmd = ["paplay"]
+        if raw:
+            cmd += ["--raw", "--format=s16le", "--rate=%d" % rate,
+                    "--channels=1"]
+        cmds.append(cmd)
+    if shutil.which("aplay"):
+        cmd = ["aplay", "-q"]
+        if raw:
+            cmd += ["-t", "raw", "-f", "S16_LE", "-r", str(rate), "-c", "1"]
+        cmds.append(cmd)
+    return cmds
+
+
+def play_command(rate=RATE, raw=True):
+    """The first audio player for this machine, or None."""
+    cmds = play_commands(rate, raw=raw)
+    return cmds[0] if cmds else None
+
+
+def play_bytes(data, rate=RATE, raw=True, log=None):
+    cmds = play_commands(rate, raw=raw)
+    if not cmds:
+        if log:
+            log.warning("no audio player (pw-play, paplay or aplay) found")
+        return False
+    for cmd in cmds:
+        try:
+            done = subprocess.run(cmd, input=data, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.PIPE, timeout=120)
+        except (OSError, subprocess.SubprocessError) as exc:
+            if log:
+                log.warning("could not play the reply with %s: %s", cmd[0], exc)
+            continue
+        if done.returncode == 0:
+            return True
+        if log:
+            log.warning("%s exited %s: %s", cmd[0], done.returncode,
+                        done.stderr.decode("utf-8", "replace").strip())
+    return False
+
+
+class Speaker:
+    """Piper on this machine, with espeak as the last resort."""
+
+    def __init__(self, settings, log):
+        self.settings = settings
+        self.log = log
+        self.jawn_dir = core.load_settings().get("jawn_dir") or ""
+
+    def _piper(self):
+        for path in (
+            os.path.expanduser("~/.local/share/jawnos/piper/piper"),
+            shutil.which("piper"),
+            os.path.join(self.jawn_dir, "voices", "piper", "piper"),
+        ):
+            if path and os.access(path, os.X_OK):
+                return path
+        return None
+
+    def _voice_roots(self):
+        return [
+            os.path.join(self.jawn_dir, "voices") if self.jawn_dir else "",
+            os.path.expanduser("~/.local/share/jawnos/voices"),
+        ]
+
+    def _voice_model(self):
+        pick = str(self.settings.get("voice") or "").strip()
+        if pick.endswith(".onnx") and os.path.isfile(os.path.expanduser(pick)):
+            return os.path.expanduser(pick)
+        names = []
+        if pick:
+            names += [pick, "en_US-%s-medium" % pick, "en_US-%s" % pick]
+        names.append("en_US-ljspeech-medium")
+        for root in self._voice_roots():
+            if not root:
+                continue
+            for name in names:
+                path = os.path.join(root, name + ".onnx")
+                if os.path.isfile(path):
+                    return path
+        return ""
+
+    def _model_rate(self, model):
+        try:
+            with open(model + ".json", "r", encoding="utf-8") as fh:
+                meta = json.load(fh)
+            rate = int((meta.get("audio") or {}).get("sample_rate") or 0)
+            return rate if 4000 < rate < 96000 else 22050
+        except (OSError, ValueError, TypeError):
+            return 22050
+
+    def speak(self, text):
+        said = str(text or "").strip()
+        if not said:
+            return False
+        piper = self._piper()
+        model = self._voice_model()
+        if piper and model:
+            rate = self._model_rate(model)
+            cmd = [piper, "--model", model, "--output_raw", "-q"]
+            try:
+                done = subprocess.run(cmd, input=said.encode("utf-8"),
+                                      stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE, timeout=60)
+            except (OSError, subprocess.SubprocessError) as exc:
+                self.log.warning("piper failed: %s", exc)
+                done = None
+            if done and done.returncode == 0 and done.stdout:
+                return play_bytes(done.stdout, rate=rate, raw=True,
+                                  log=self.log)
+            if done:
+                self.log.warning("piper said: %s",
+                                 done.stderr.decode("utf-8", "replace").strip())
+        espeak = shutil.which("espeak-ng") or shutil.which("espeak")
+        if espeak:
+            try:
+                done = subprocess.run([espeak, "--stdout", "-s", "165", said],
+                                      stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE, timeout=30)
+            except (OSError, subprocess.SubprocessError) as exc:
+                self.log.warning("espeak failed: %s", exc)
+                return False
+            if done.returncode == 0 and done.stdout:
+                return play_bytes(done.stdout, raw=False, log=self.log)
+        self.log.warning("no piper voice or espeak available to speak")
+        return False
+
+
+# --------------------------------------------------------------------------
+# ducking the room while the question is recorded
+# --------------------------------------------------------------------------
+
+class Ducker:
+    """Lower the default output for the capture, then put it back.
+
+    A laptop microphone hears the laptop's own speakers. The show/music is
+    turned down only while the question is being recorded; the reply is spoken
+    at the volume the person had before.
+    """
+
+    def __init__(self, log, percent=10):
+        self.log = log
+        try:
+            self.percent = max(0, min(100, int(percent)))
+        except (TypeError, ValueError):
+            self.percent = 10
+        self.saved = None
+
+    def _run(self, *args):
+        try:
+            return subprocess.run(args, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, text=True,
+                                  timeout=3)
+        except (OSError, subprocess.SubprocessError):
+            return None
+
+    def _pactl_volume(self, sink):
+        done = self._run("pactl", "get-sink-volume", sink)
+        if not done or done.returncode != 0:
+            return None, False
+        found = re.search(r"(\d+)%", done.stdout or "")
+        volume = int(found.group(1)) if found else None
+        mute = self._run("pactl", "get-sink-mute", sink)
+        muted = bool(mute and mute.returncode == 0
+                     and "yes" in (mute.stdout or "").lower())
+        return volume, muted
+
+    def _marker(self, backend, sink, volume, muted):
+        try:
+            os.makedirs(os.path.dirname(duck_state_path()), exist_ok=True)
+            tmp = duck_state_path() + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump({"backend": backend, "sink": sink, "volume": volume,
+                           "muted": bool(muted), "at": int(time.time())}, fh)
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, duck_state_path())
+        except OSError:
+            pass
+
+    def _clear_marker(self):
+        try:
+            os.unlink(duck_state_path())
+        except OSError:
+            pass
+
+    @classmethod
+    def recover(cls, log):
+        """Put back a volume a crashed daemon left ducked."""
+        try:
+            with open(duck_state_path(), "r", encoding="utf-8") as fh:
+                saved = json.load(fh)
+        except (OSError, ValueError):
+            return False
+        if not isinstance(saved, dict):
+            cls._clear_marker(cls)
+            return False
+        age = time.time() - int(saved.get("at") or 0)
+        cls._clear_marker(cls)
+        if age > 300:
+            return False
+        volume = int(saved.get("volume") or 0)
+        backend = str(saved.get("backend") or "")
+        sink = str(saved.get("sink") or "")
+        muted = bool(saved.get("muted"))
+        if backend == "pactl" and shutil.which("pactl"):
+            subprocess.run(["pactl", "set-sink-volume", sink or "@DEFAULT_SINK@",
+                            "%d%%" % volume], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=3)
+            if muted:
+                subprocess.run(["pactl", "set-sink-mute", sink or "@DEFAULT_SINK@", "1"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               timeout=3)
+        elif backend == "wpctl" and shutil.which("wpctl"):
+            subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@",
+                            "%.2f" % (volume / 100.0)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=3)
+            if muted:
+                subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               timeout=3)
+        else:
+            return False
+        log.info("restored a volume left ducked by an earlier run")
+        return True
+
+    def duck(self):
+        if self.saved is not None:
+            return True
+        if shutil.which("pactl"):
+            sink = self._run("pactl", "get-default-sink")
+            sink = (sink.stdout or "").strip() if sink and sink.returncode == 0 else ""
+            sink = sink or "@DEFAULT_SINK@"
+            volume, muted = self._pactl_volume(sink)
+            if volume is not None:
+                target = min(volume, self.percent)
+                if target < volume:
+                    done = self._run("pactl", "set-sink-volume", sink,
+                                     "%d%%" % target)
+                    if done and done.returncode == 0:
+                        self.saved = ("pactl", sink, volume, muted)
+                        self._marker("pactl", sink, volume, muted)
+                        self.log.info("ducked %s to %d%% while capturing",
+                                      sink, target)
+                        return True
+                else:
+                    self.saved = ("pactl", sink, volume, muted)
+                    self._marker("pactl", sink, volume, muted)
+                    return True
+        if shutil.which("wpctl"):
+            done = self._run("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@")
+            if done and done.returncode == 0:
+                found = re.search(r"Volume:\s*([0-9.]+)", done.stdout or "")
+                if found:
+                    volume = max(0, min(100, int(round(float(found.group(1)) * 100))))
+                    muted = "[MUTED]" in (done.stdout or "")
+                    target = min(volume, self.percent) / 100.0
+                    if target < volume / 100.0:
+                        setter = self._run("wpctl", "set-volume",
+                                           "@DEFAULT_AUDIO_SINK@", "%.2f" % target)
+                        if setter and setter.returncode == 0:
+                            self.saved = ("wpctl", "", volume, muted)
+                            self._marker("wpctl", "", volume, muted)
+                            self.log.info("ducked the output to %d%% while capturing",
+                                          int(round(target * 100)))
+                            return True
+                    else:
+                        self.saved = ("wpctl", "", volume, muted)
+                        self._marker("wpctl", "", volume, muted)
+                        return True
+        return False
+
+    def restore(self):
+        if self.saved is None:
+            return
+        kind, sink, volume, muted = self.saved
+        self.saved = None
+        if kind == "pactl":
+            self._run("pactl", "set-sink-volume", sink, "%d%%" % volume)
+            if muted:
+                self._run("pactl", "set-sink-mute", sink, "1")
+        else:
+            self._run("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@",
+                      "%.2f" % (volume / 100.0))
+            if muted:
+                self._run("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1")
+        self._clear_marker()
+        self.log.info("restored the output volume")
+
+
+# --------------------------------------------------------------------------
+# the wake gate
+# --------------------------------------------------------------------------
+
+class WakeGate:
+    """The native helper, spoken to over stdin/stdout."""
+
+    def __init__(self, path, mode, cutoff, log):
+        self.path = path
+        self.mode = mode
+        self.cutoff = cutoff
+        self.log = log
+        self.proc = None
+        self.ready = threading.Event()
+        self.events = []
+        self.prob = 0
+        self._read_thread = None
+        self._err_thread = None
+
+    def start(self):
+        cmd = [self.path, "--mode", self.mode]
+        if self.cutoff is not None:
+            cmd += ["--cutoff", "%.3f" % float(self.cutoff)]
+        self.proc = subprocess.Popen(
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, bufsize=0)
+        self._read_thread = threading.Thread(target=self._read, daemon=True)
+        self._read_thread.start()
+        self._err_thread = threading.Thread(target=self._drain_errors, daemon=True)
+        self._err_thread.start()
+        if not self.ready.wait(5.0):
+            self.stop()
+            raise VoiceError("the wake-word helper did not become ready")
+        return True
+
+    def _read(self):
+        for raw in self.proc.stdout:
+            line = raw.decode("utf-8", "replace").strip()
+            if not line:
+                continue
+            parts = line.split()
+            if parts[0] == "READY":
+                self.ready.set()
+            elif parts[0] == "PROB" and len(parts) > 1:
+                try:
+                    self.prob = int(parts[1])
+                except ValueError:
+                    pass
+            elif parts[0] == "WAKE" and len(parts) > 1:
+                try:
+                    self.events.append(int(parts[1]))
+                except ValueError:
+                    self.events.append(0)
+            elif parts[0] == "ERROR":
+                self.log.error("wake gate: %s", line[6:])
+        self.ready.clear()
+
+    def _drain_errors(self):
+        for raw in self.proc.stderr:
+            text = raw.decode("utf-8", "replace").strip()
+            if text:
+                self.log.warning("wake gate: %s", text)
+
+    def feed(self, frame):
+        if not self.proc or self.proc.poll() is not None:
+            return False
+        try:
+            self.proc.stdin.write(frame)
+            return True
+        except (OSError, ValueError):
+            return False
+
+    def alive(self):
+        return bool(self.proc and self.proc.poll() is None)
+
+    def stop(self):
+        proc = self.proc
+        self.proc = None
+        if not proc:
+            return
+        try:
+            proc.terminate()
+            proc.wait(timeout=2)
+        except (OSError, subprocess.SubprocessError):
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+
+# --------------------------------------------------------------------------
+# the daemon
+# --------------------------------------------------------------------------
+
+class Daemon:
+    def __init__(self, log=None):
+        self.log = log or logging.getLogger("jawnos.voice")
+        self.stop_event = threading.Event()
+        self.settings = load_settings()
+        self.client = usage.ManagerClient(logger=self.log)
+        self.gate = None
+        self.mic = None
+        self.floor = 50.0
+        self.pre_roll = []
+        self.speech_run = 0
+        self.capture = None
+        self.capture_started = 0.0
+        self.capture_speech = False
+        self.capture_silence = 0.0
+        self.busy = False
+        self.speaking = False
+        self.follow_until = 0.0
+        self.follow_not_before = 0.0
+        self.conversation = "help"
+        self.conversation_active = False
+        self.last_turn = 0.0
+        self.last_reply = ""
+        self.model = ""
+        self.model_at = 0.0
+        self.settings_mtime = self._settings_mtime()
+        self.announced = False
+        self.notified_on = False
+        self.ducker = None
+        self.duck_started = 0.0
+        self.resolved_input = ""
+        self.engine = {}
+        self.engine_at = 0.0
+        self.state_at = 0.0
+        self.state = {
+            "ok": True, "running": False, "enabled": False, "mode": "",
+            "input": "", "input_setting": "", "gate_ready": False,
+            "listening": False, "prob": 0, "engine": {},
+            "last_wake": 0, "last_heard": "", "last_reply": "", "error": "",
+        }
+        self._lock = threading.Lock()
+
+    # ---- lifecycle -------------------------------------------------------
+
+    def _settings_mtime(self):
+        try:
+            return os.path.getmtime(settings_path())
+        except OSError:
+            return 0.0
+
+    def _reload(self):
+        self.settings = load_settings()
+        self.settings_mtime = self._settings_mtime()
+        if self.settings.get("enabled"):
+            self.log.info("voice listener on (%s)",
+                          MODES.get(self.settings.get("mode"), self.settings.get("mode")))
+        else:
+            self.log.info("voice listener off")
+
+    def _publish(self, **changes):
+        """Write the state the Sound app and taskbar read."""
+        self.state.update(changes)
+        self.state.update({
+            "ok": True,
+            "running": True,
+            "pid": os.getpid(),
+            "enabled": bool(self.settings.get("enabled")),
+            "mode": str(self.settings.get("mode") or ""),
+            "input": self.resolved_input,
+            "input_setting": str(self.settings.get("input") or ""),
+            "gate_ready": bool(self.gate and self.gate.alive()),
+            "listening": bool(self.settings.get("enabled")
+                              and self.gate and self.gate.alive()),
+            "prob": self.gate.prob if self.gate else 0,
+            "engine": self.engine or {},
+            "busy": bool(self.busy),
+            "capturing": self.capture is not None,
+            "speaking": bool(self.speaking),
+            "conversation_active": bool(self.conversation_active),
+        })
+        try:
+            self.state = write_state(self.state)
+        except OSError as exc:
+            self.log.debug("could not write the voice state: %s", exc)
+
+    def run(self):
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            try:
+                signal.signal(sig, lambda *_: self.stop_event.set())
+            except (OSError, ValueError):
+                pass
+        self.log.info("voice daemon starting")
+        Ducker.recover(self.log)
+        self._publish(running=True, error="")
+        while not self.stop_event.is_set():
+            if not self.settings.get("enabled"):
+                self._close_audio()
+                if self.notified_on:
+                    self.notified_on = False
+                    self._notice("off", "Jawn is not listening.", persistent=False)
+                self._publish(gate_ready=False, listening=False,
+                              enabled=False, error="")
+                if not self._wait(1.0):
+                    break
+                continue
+            try:
+                self._ensure_audio()
+                self._loop()
+                self._close_audio()
+                if not self._wait(0.5):
+                    break
+            except VoiceError as exc:
+                self.log.error("%s", exc)
+                self._notice("error", str(exc), persistent=True)
+                self._publish(error=str(exc), gate_ready=False, listening=False)
+                self._close_audio()
+                if not self._wait(3.0):
+                    break
+            except Exception as exc:
+                self.log.exception("voice daemon stumbled; restarting the audio")
+                self._notice("error", str(exc), persistent=False)
+                self._publish(error=str(exc), gate_ready=False, listening=False)
+                self._close_audio()
+                if not self._wait(3.0):
+                    break
+        self._unduck()
+        self._close_audio()
+        self._publish(running=False, listening=False, gate_ready=False)
+        if self.notified_on:
+            self.notified_on = False
+            self._notice("off", "Jawn is not listening.", persistent=False)
+        self.log.info("voice daemon stopped")
+
+    def _wait(self, seconds):
+        """Sleep a little, reloading the setting so enable/disable is live."""
+        if self.stop_event.wait(seconds * 0.25):
+            return False
+        if self._settings_mtime() != self.settings_mtime:
+            self._reload()
+        if self.stop_event.wait(seconds * 0.75):
+            return False
+        return True
+
+    def _ensure_audio(self):
+        if self.mic is not None and self.mic.poll() is not None:
+            self.mic = None
+        if self.mic is None:
+            status = audio_engine_status()
+            if engine_usable(status):
+                self.engine = engine_summary(status)
+            self.engine_at = time.monotonic()
+            self.resolved_input = resolve_input(self.settings, self.engine)
+            candidates = capture_commands(self.resolved_input)
+            if not candidates:
+                raise VoiceError(
+                    "no microphone tool found (install pipewire-utils, "
+                    "pulseaudio-utils or alsa-utils)")
+            for cmd in candidates:
+                self.log.info("listening on %s", cmd[0])
+                mic = subprocess.Popen(
+                    cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    bufsize=0)
+                try:
+                    ready, _, _ = select.select([mic.stdout], [], [], 1.5)
+                except (OSError, ValueError):
+                    ready = []
+                if ready:
+                    # A `parec` with no server writes nothing and exits; give
+                    # the status a beat to settle before trusting the handle.
+                    time.sleep(0.02)
+                if ready and mic.poll() is None:
+                    self.mic = mic
+                    threading.Thread(target=self._drain_mic_errors,
+                                     daemon=True).start()
+                    break
+                self.log.warning("%s produced no audio; trying the next input",
+                                 cmd[0])
+                try:
+                    mic.terminate()
+                    mic.wait(timeout=2)
+                except (OSError, subprocess.SubprocessError):
+                    mic.kill()
+            else:
+                raise VoiceError(
+                    "no microphone produced audio; check the input setting "
+                    "(`jawnosctl voice status`)")
+        if self.gate is None or not self.gate.alive():
+            if self.gate is not None:
+                self.gate.stop()
+                self.gate = None
+            path = helper_path()
+            if not os.access(path, os.X_OK):
+                raise VoiceError(
+                    "the wake-word helper is not built; run "
+                    "`jawnosctl voice build`")
+            cutoff = self.settings.get("cutoff")
+            self.gate = WakeGate(path, self.settings.get("mode", "hey_jawn"),
+                                 cutoff, self.log)
+            self.gate.start()
+            self.log.info("wake gate ready (%s, input %s)",
+                          self.settings.get("mode"),
+                          self.resolved_input or "(system default)")
+            self._publish(gate_ready=True, listening=True, error="")
+            if not self.announced:
+                self.announced = True
+                self.notified_on = True
+                self._notice("listening", 'Listening for "%s".' % MODES.get(
+                    self.settings.get("mode"), "the wake word"), persistent=True)
+
+    def _drain_mic_errors(self):
+        mic = self.mic
+        if not mic or not mic.stderr:
+            return
+        for raw in mic.stderr:
+            text = raw.decode("utf-8", "replace").strip()
+            if text:
+                self.log.debug("mic: %s", text)
+
+    def _close_audio(self):
+        self._unduck()
+        gate, self.gate = self.gate, None
+        if gate:
+            gate.stop()
+        mic, self.mic = self.mic, None
+        if mic:
+            try:
+                mic.terminate()
+                mic.wait(timeout=2)
+            except (OSError, subprocess.SubprocessError):
+                try:
+                    mic.kill()
+                except OSError:
+                    pass
+        if self.state.get("gate_ready"):
+            self._publish(gate_ready=False, listening=False)
+
+    # ---- the frame loop --------------------------------------------------
+
+    def _loop(self):
+        buf = b""
+        while not self.stop_event.is_set():
+            if not self.settings.get("enabled"):
+                return
+            if self._settings_mtime() != self.settings_mtime:
+                before = (self.settings.get("mode"), self.settings.get("input"),
+                          self.settings.get("cutoff"), self.settings.get("enabled"))
+                self._reload()
+                after = (self.settings.get("mode"), self.settings.get("input"),
+                         self.settings.get("cutoff"), self.settings.get("enabled"))
+                if before != after:
+                    self._close_audio()
+                    return
+            if self.gate is None or not self.gate.alive():
+                self.log.warning("the wake gate stopped; restarting it")
+                return
+            now = time.monotonic()
+            if now - self.state_at >= 5.0:
+                self.state_at = now
+                self._publish()
+            if (str(self.settings.get("input") or "") == "engine"
+                    and now - self.engine_at >= 5.0):
+                self.engine_at = now
+                status = audio_engine_status()
+                if engine_usable(status):
+                    summary = engine_summary(status)
+                    node = str(summary.get("input") or "")
+                    if node != self.resolved_input:
+                        self.log.info("the engine's input changed to %s; reopening the mic",
+                                      node or "(system default)")
+                        self.engine = summary
+                        self._close_audio()
+                        return
+                    self.engine = summary
+            try:
+                ready, _, _ = select.select([self.mic.stdout], [], [], 0.5)
+            except (OSError, ValueError):
+                return
+            if not ready:
+                if self.stop_event.is_set():
+                    return
+                continue
+            try:
+                chunk = os.read(self.mic.stdout.fileno(), FRAME_BYTES - len(buf))
+            except OSError as exc:
+                if exc.errno in (errno.EAGAIN, errno.EINTR):
+                    continue
+                self.log.warning("microphone read failed: %s", exc)
+                return
+            if not chunk:
+                self.log.warning("the microphone stream ended")
+                return
+            buf += chunk
+            if len(buf) < FRAME_BYTES:
+                continue
+            frame, buf = buf[:FRAME_BYTES], buf[FRAME_BYTES:]
+            self._on_frame(frame)
+
+    def _on_frame(self, frame):
+        # A capture or a turn that has wedged must not leave the show quiet.
+        if self.ducker is not None and time.monotonic() - self.duck_started > 25.0:
+            self.log.warning("the capture overran; putting the volume back")
+            self._unduck()
+        level = rms(frame)
+        self._learn_floor(level)
+        self._remember(frame)
+        if self.gate:
+            self.gate.feed(frame)
+            if self.gate.events:
+                self.gate.events.clear()
+                if (not self.busy and not self.speaking
+                        and self.capture is None):
+                    self._start_capture("wake")
+                    return
+        if self.capture is not None:
+            self._capture_frame(frame, level)
+            return
+        if self.busy or self.speaking:
+            return
+        now = time.monotonic()
+        if self.conversation_active and now - self.last_turn > self._conversation_seconds():
+            self.conversation_active = False
+        if self.follow_until and now < self.follow_until and now >= self.follow_not_before:
+            if self._speech(level):
+                self.speech_run += 1
+                if self.speech_run >= 5:
+                    self._start_capture("follow")
+            else:
+                self.speech_run = 0
+        else:
+            self.speech_run = 0
+        if self.follow_until and now >= self.follow_until:
+            self.follow_until = 0.0
+
+    def _conversation_seconds(self):
+        try:
+            return max(60, int(self.settings.get("conversation_minutes") or 5) * 60)
+        except (TypeError, ValueError):
+            return 300
+
+    def _learn_floor(self, level):
+        if self.capture is not None or self.busy or self.speaking:
+            return
+        if self.floor is None or level < self.floor:
+            self.floor = float(level)
+        else:
+            self.floor += (level - self.floor) * 0.002
+
+    def _speech(self, level):
+        floor = self.floor if self.floor is not None else 50.0
+        return level > floor + max(200.0, floor * 0.8)
+
+    def _remember(self, frame):
+        # Half a second before the gate fires is enough to carry the phrase's
+        # tail (and a command said in the same breath) into the clip.
+        self.pre_roll.append(frame)
+        if len(self.pre_roll) > 50:
+            del self.pre_roll[:-50]
+
+    # ---- capture and endpointing ----------------------------------------
+
+    def _start_capture(self, reason):
+        self.capture = bytearray()
+        for frame in self.pre_roll:
+            self.capture.extend(frame)
+        self.capture_started = time.monotonic()
+        self.capture_speech = False
+        self.capture_silence = 0.0
+        self.capture_phrase_until = self.capture_started + 0.9
+        self.speech_run = 0
+        self.follow_until = 0.0
+        self.log.info("capture started (%s)", reason)
+        self._duck()
+        self._notice("wake", "Listening…", persistent=True)
+        self._publish(last_wake=int(time.time()))
+
+    def _capture_frame(self, frame, level):
+        self.capture.extend(frame)
+        elapsed = time.monotonic() - self.capture_started
+        # The wake phrase itself rides in the pre-roll. Give its tail a moment
+        # to pass before counting speech, or "hey jawn" alone would look like a
+        # command and the pause before the real question would end the clip.
+        if elapsed >= 0.9:
+            if self._speech(level):
+                self.capture_speech = True
+                self.capture_silence = 0.0
+            else:
+                self.capture_silence += FRAME_MS / 1000.0
+        silence = max(200, int(self.settings.get("silence_ms") or 1000)) / 1000.0
+        longest = max(2000, int(self.settings.get("max_utterance_ms") or 12000)) / 1000.0
+        if self.capture_speech and self.capture_silence >= silence:
+            self._finish_capture()
+        elif elapsed >= longest:
+            self._finish_capture()
+        elif not self.capture_speech and elapsed >= 2.5:
+            self.log.info("no speech after the gate; dropping the capture")
+            self.capture = None
+            self._unduck()
+            self._notice("listening", 'Listening for "%s".' % MODES.get(
+                self.settings.get("mode"), "the wake word"), persistent=True)
+            self._publish()
+
+    def _finish_capture(self):
+        pcm = bytes(self.capture or b"")
+        self.capture = None
+        self._unduck()
+        if len(pcm) < RATE // 4 or not self.capture_speech:
+            self.log.info("capture too short; nothing to send")
+            return
+        self.log.info("capture finished (%.1f s); sending the question",
+                      len(pcm) / 2.0 / RATE)
+        self.busy = True
+        self._publish()
+        threading.Thread(target=self._turn, args=(pcm,), daemon=True).start()
+
+    # ---- one turn --------------------------------------------------------
+
+    def _turn(self, pcm):
+        try:
+            wav = wav_bytes(pcm)
+            answer = self.client.post_bytes("/manager/help/listen", wav, timeout=90)
+            if not answer or not answer.get("text"):
+                error = (answer or {}).get("error") or "no transcript"
+                self.log.info("listen: %s", error)
+                self._publish(error=str(error))
+                return
+            raw_text = str(answer.get("text") or "")
+            text = clean_transcript(strip_wake_phrase(raw_text))
+            if not text:
+                # The phrase is the door, not the question. Keep the mic open
+                # for the command rather than making the person say it again.
+                self.conversation_active = True
+                self.last_turn = time.monotonic()
+                self.log.info("heard only the wake phrase; listening for the command")
+                return
+            plain = re.sub(r"[^a-z' ]+", " ", text.lower())
+            plain = re.sub(r"\s+", " ", plain).strip()
+            if plain in {"huh", "hugh", "uh", "um", "queue", "q",
+                         "thank you", "thanks for watching"}:
+                self.log.info("ignored a fragment: %s", text)
+                return
+            self.log.info("heard: %s", text)
+            self._notice("heard", "Heard: " + text, persistent=False)
+            self._publish(last_heard=text, error="")
+            if is_bye(text):
+                self.conversation_active = False
+                self.follow_until = 0.0
+                self._say("Okay.")
+                return
+            if is_new_topic(text):
+                self.conversation = "voice-" + uuid.uuid4().hex[:8]
+                self.conversation_active = True
+                self.last_turn = time.monotonic()
+                self.log.info("new voice conversation %s", self.conversation)
+                return
+            self.conversation_active = True
+            self.last_turn = time.monotonic()
+            reply = self._ask(text)
+            if reply:
+                self.last_reply = reply
+                self._publish(last_reply=reply)
+                self._notice("reply", reply, persistent=False)
+                self._say(reply)
+            else:
+                self.log.info("the Guide had no spoken answer")
+        finally:
+            with self._lock:
+                self.busy = False
+                if (self.settings.get("follow_up") and self.conversation_active
+                        and not self.stop_event.is_set()
+                        and not media_playing()):
+                    seconds = max(2, int(self.settings.get("follow_up_seconds") or 8))
+                    self.follow_until = time.monotonic() + seconds
+                    self.follow_not_before = time.monotonic() + 0.8
+                    self.speech_run = 0
+                    self._notice("listening", "Listening for your follow-up.",
+                                 persistent=True)
+                elif self.settings.get("enabled"):
+                    self._notice("listening", 'Listening for "%s".' % MODES.get(
+                        self.settings.get("mode"), "the wake word"),
+                        persistent=True)
+                self._publish()
+
+    def _help_model(self):
+        now = time.monotonic()
+        if self.model and now - self.model_at < 60:
+            return self.model
+        html = self.client.get_text("/manager/help", timeout=30)
+        self.model = parse_help_model(html)
+        self.model_at = now
+        return self.model
+
+    def _ask(self, text):
+        # A pause/stop while a show or song is playing is the player's
+        # transport, not a search: "pause Star Trek" must not play 92 matches.
+        fast = self._transport_intent(text)
+        if fast is not None:
+            return fast
+        # The spoken Guide's brain is the same one the watch and the Pen page
+        # use: it can act (play, pause, make an appointment) and ask its own
+        # confirmation, with the answer returned here instead of played on a
+        # device. The Help window's act loop is the fallback for a question the
+        # spoken brain does not claim.
+        brain = self.client.post_form("/manager/sound/wake/ask",
+                                      {"text": text}, timeout=180)
+        if brain is None:
+            # The manager may have restarted while the listener kept running.
+            self.client.reset_session()
+            brain = self.client.post_form("/manager/sound/wake/ask",
+                                          {"text": text}, timeout=180)
+        if brain:
+            said = str(brain.get("said") or "").strip()
+            if said:
+                self.log.info("brain action: %s", brain.get("action") or "say")
+                return said
+            if brain.get("handled"):
+                return "Done."
+        return self._ask_help(text)
+
+    def _transport_intent(self, text):
+        # Pause is the one command the media tools kept turning into a search
+        # ("pause Star Trek" played 92 matches). It is the player's transport
+        # regardless of how the film was started; "stop" stays with the Guide
+        # because it can also mean an app.
+        match = re.match(r"^pause\b", str(text or "").strip(), re.I)
+        if not match:
+            return None
+        answer = self.client.post_form("/manager/music/transport",
+                                       {"action": "pause"}, timeout=30)
+        if isinstance(answer, dict) and answer.get("ok"):
+            return "Paused."
+        return None
+
+    def _ask_help(self, text):
+        model = self._help_model()
+        if not model:
+            return "Choose a model in the Guide window first."
+        form = {
+            "transcript": json.dumps([{"role": "user", "content": text}]),
+            "context": "{}",
+            "topic": "",
+            "conversation": self.conversation,
+            "model": model,
+        }
+        answer = self.client.post_form("/manager/help/act", form, timeout=120)
+        if not answer:
+            self.log.warning("the Guide did not answer (manager unreachable?)")
+            return ""
+        if answer.get("error"):
+            return str(answer.get("error"))
+        action = answer.get("action") or {}
+        kind = action.get("action") or ""
+        if kind in ("say", "ask", "done"):
+            return str(action.get("text") or "").strip()
+        if kind:
+            self.log.info("guide action needs the window: %s", kind)
+            return "I can do that in the Guide window, but not by voice yet."
+        return ""
+
+    def _say(self, text):
+        if not text or not self.settings.get("speak"):
+            return
+        self.speaking = True
+        try:
+            Speaker(self.settings, self.log).speak(text)
+        finally:
+            self.speaking = False
+
+    def _notice(self, kind, text, persistent=False, title="Jawn"):
+        """A listening/answer card over the desk and a system notification."""
+        if not self.settings.get("notify"):
+            return
+        body = re.sub(r"\s+", " ", str(text or "")).strip()
+        if not body:
+            return
+        threading.Thread(target=self._notice_once,
+                         args=(kind, title, body, persistent),
+                         daemon=True).start()
+
+    def _notice_once(self, kind, title, body, persistent):
+        if len(body) > 240:
+            body = body[:237] + "..."
+        # The floating Jawn is the indicator now; no OS notification card.
+        try:
+            self.client.post_form("/manager/sound/wake/notice",
+                                  {"title": title, "text": body, "kind": kind},
+                                  timeout=5)
+        except Exception:
+            pass
+
+    def _duck(self):
+        if not self.settings.get("duck") or self.ducker is not None:
+            return
+        self.ducker = Ducker(self.log, self.settings.get("duck_percent", 10))
+        self.ducker.duck()
+        self.duck_started = time.monotonic()
+
+    def _unduck(self):
+        ducker, self.ducker = self.ducker, None
+        self.duck_started = 0.0
+        if ducker is not None:
+            ducker.restore()
+
+
+# --------------------------------------------------------------------------
+# entry points used by the CLI
+# --------------------------------------------------------------------------
+
+def status():
+    settings = load_settings()
+    pid = read_pid()
+    state = read_state()
+    helper = helper_path()
+    return {
+        "enabled": bool(settings.get("enabled")),
+        "running": pid is not None,
+        "pid": pid,
+        "mode": settings.get("mode"),
+        "mode_label": MODES.get(settings.get("mode"), settings.get("mode")),
+        "input": settings.get("input") or "(default)",
+        "helper": helper,
+        "helper_ready": os.access(helper, os.X_OK),
+        "mic_tool": (capture_command(settings.get("input") or "") or [None])[0],
+        "player": (play_command() or [None])[0],
+        "settings": settings_path(),
+        "log": log_path(),
+        "state": state,
+        "listening": bool(state.get("listening")),
+        "last_heard": state.get("last_heard") or "",
+        "last_reply": state.get("last_reply") or "",
+        "engine": state.get("engine") or {},
+    }
+
+
+def read_pid():
+    try:
+        with open(pid_path(), "r", encoding="utf-8") as fh:
+            pid = int(fh.read().strip())
+    except (OSError, ValueError):
+        return None
+    try:
+        os.kill(pid, 0)
+    except OSError as exc:
+        if exc.errno == errno.EPERM:
+            return pid
+        return None
+    # A stale pid file must not make `voice disable` signal whatever reused the
+    # number. The daemon's own command line names it.
+    try:
+        with open("/proc/%d/cmdline" % pid, "rb") as fh:
+            cmdline = fh.read()
+        if b"jawnos-voice" not in cmdline and b"jawnos_desktop.voice" not in cmdline:
+            return None
+    except OSError:
+        pass
+    return pid
+
+
+def write_pid():
+    os.makedirs(os.path.dirname(pid_path()), exist_ok=True)
+    with open(pid_path(), "w", encoding="utf-8") as fh:
+        fh.write(str(os.getpid()) + "\n")
+    os.chmod(pid_path(), 0o600)
+
+
+def clear_pid():
+    try:
+        os.unlink(pid_path())
+    except OSError:
+        pass
+
+
+def build_helper(force=False):
+    """Build the native gate from the watch's model and front-end."""
+    out = helper_path()
+    if os.access(out, os.X_OK) and not force:
+        return out
+    script = os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "wakeword", "build.sh")
+    if not os.path.isfile(script):
+        raise VoiceError("wakeword/build.sh is missing from the desktop tree")
+    env = dict(os.environ)
+    try:
+        jawn_dir = str(core.load_settings().get("jawn_dir") or "")
+        if jawn_dir:
+            env.setdefault("JAWNOS_DIR", jawn_dir)
+    except Exception:
+        pass
+    done = subprocess.run([script, "--out", out], env=env)
+    if done.returncode != 0 or not os.access(out, os.X_OK):
+        raise VoiceError("the wake-word gate did not build")
+    return out
+
+
+def test_capture(seconds=4):
+    """Read the mic for a few seconds and report the gate's highest score."""
+    settings = load_settings()
+    helper = helper_path()
+    if not os.access(helper, os.X_OK):
+        raise VoiceError("the wake-word helper is not built; run `jawnosctl voice build`")
+    engine = engine_summary(audio_engine_status())
+    device = resolve_input(settings, engine)
+    candidates = capture_commands(device)
+    if not candidates:
+        raise VoiceError("no microphone tool found")
+    gate = WakeGate(helper, settings.get("mode", "hey_jawn"),
+                    settings.get("cutoff"), logging.getLogger("jawnos.voice"))
+    mic = None
+    for cmd in candidates:
+        probe = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, bufsize=0)
+        try:
+            ready, _, _ = select.select([probe.stdout], [], [], 1.5)
+        except (OSError, ValueError):
+            ready = []
+        if ready:
+            time.sleep(0.02)
+        if ready and probe.poll() is None:
+            mic = probe
+            break
+        try:
+            probe.terminate()
+            probe.wait(timeout=2)
+        except (OSError, subprocess.SubprocessError):
+            probe.kill()
+    if mic is None:
+        raise VoiceError("no microphone produced audio")
+    try:
+        gate.start()
+        peak = 0
+        fired = 0
+        deadline = time.monotonic() + max(1, seconds)
+        buf = b""
+        while time.monotonic() < deadline:
+            ready, _, _ = select.select([mic.stdout], [], [], 0.5)
+            if not ready:
+                continue
+            chunk = os.read(mic.stdout.fileno(), FRAME_BYTES)
+            if not chunk:
+                break
+            buf += chunk
+            while len(buf) >= FRAME_BYTES:
+                frame, buf = buf[:FRAME_BYTES], buf[FRAME_BYTES:]
+                gate.feed(frame)
+                peak = max(peak, gate.prob)
+                fired += len(gate.events)
+                gate.events.clear()
+        return {"peak": peak, "fired": fired, "seconds": seconds}
+    finally:
+        gate.stop()
+        try:
+            mic.terminate()
+            mic.wait(timeout=2)
+        except (OSError, subprocess.SubprocessError):
+            mic.kill()
+
+
+def main(argv=None):
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S")
+    log = logging.getLogger("jawnos.voice")
+    os.makedirs(core_paths.state_dir(), exist_ok=True)
+    core.cap_log(log_path())
+    fh = logging.FileHandler(log_path(), encoding="utf-8")
+    fh.setFormatter(logging.Formatter(
+        "%(asctime)s %(levelname)s %(message)s", "%Y-%m-%d %H:%M:%S"))
+    log.addHandler(fh)
+
+    # One daemon: the lock is held for the process's life.
+    lock = None
+    try:
+        import fcntl
+    except ImportError:
+        if read_pid() and read_pid() != os.getpid():
+            log.info("voice daemon is already running (pid %s)", read_pid())
+            return 0
+    else:
+        lock = open(lock_path(), "w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            log.info("voice daemon is already running (pid %s)", read_pid())
+            lock.close()
+            return 0
+
+    write_pid()
+    try:
+        Daemon(log).run()
+    finally:
+        clear_pid()
+        if lock:
+            lock.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

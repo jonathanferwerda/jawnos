@@ -310,6 +310,105 @@ function soundRender(status, win) {
 		st.profiles = profile_signature;
 		soundProfilesRender(status, w);
 	}
+	soundWakeRender(status && status.wake, w);
+}
+
+// ---- the wake listener ----------------------------------------------------
+// The listener is the desktop process, not this page. The window shows the
+// same settings and state the taskbar reads, and the two buttons are the same
+// start/stop and four-second mic test the CLI has.
+function soundWakeRender(wake, win) {
+	var w = soundResolveWindow(win);
+	if (!w.length) { return; }
+	wake = wake || {};
+	var mode = wake.enabled ? (wake.mode || 'hey_jawn') : 'off';
+	var mode_select = soundPick(w, '#sound_wake_mode');
+	if (mode_select.length && !mode_select.is(':focus')) { mode_select.val(mode); }
+	var input_select = soundPick(w, '#sound_wake_input');
+	if (input_select.length && !input_select.is(':focus')) {
+		input_select.val(wake.input_setting || '');
+	}
+	soundPick(w, '#sound_wake_duck').prop('checked', !!wake.duck);
+	var toggle = soundPick(w, '#sound_wake_toggle');
+	toggle.text(wake.listening ? jawnosT('Stop listening') : jawnosT('Start listening'));
+	toggle.prop('disabled', !wake.built && !wake.listening);
+	var state = [];
+	if (!wake.built) { state.push(jawnosT('The wake-word gate is not built.') + ' jawnosctl voice build'); }
+	else if (wake.error) { state.push(wake.error); }
+	else if (wake.listening) { state.push(jawnosT('Listening')); }
+	else if (wake.enabled) { state.push(jawnosT('Starting…')); }
+	else { state.push(jawnosT('Off')); }
+	if (wake.input_label) { state.push(jawnosT('Microphone') + ': ' + wake.input_label); }
+	if (wake.engine && wake.engine.ok) {
+		state.push(jawnosT('Engine') + ': ' + (wake.engine.patching
+			? (wake.engine.input || jawnosT('patched'))
+			: jawnosT('no patch')));
+	}
+	soundPick(w, '#sound_wake_state').text(state.join(' · '));
+	var last = [];
+	if (wake.last_heard) { last.push(jawnosT('Heard') + ': ' + wake.last_heard); }
+	if (wake.last_reply) { last.push(jawnosT('Guide') + ': ' + wake.last_reply); }
+	soundPick(w, '#sound_wake_last').text(last.join('\n'));
+}
+
+function soundWakePost(data, win, done) {
+	var w = soundResolveWindow(win);
+	$.ajax({
+		url: '/manager/sound/wake',
+		type: 'POST',
+		data: data,
+		success: function(answer) {
+			answer = answer || {};
+			if (answer.wake) {
+				if (soundStatusData) { soundStatusData.wake = answer.wake; }
+				soundWakeRender(answer.wake, w);
+			}
+			if (!answer.ok && answer.error) { soundNote(answer.error, w); }
+			else if (answer.peak !== undefined && answer.peak !== null) {
+				soundNote(jawnosT('Peak') + ': ' + answer.peak + '/255 · ' + jawnosT('Wakes') + ': ' + (answer.wakes || 0), w);
+			}
+			else if (answer.error) { soundNote(answer.error, w); }
+			if (done) { done(answer); }
+		},
+		error: function() {
+			soundNote(jawnosT('The wake listener did not answer.'), w);
+			if (done) { done({ ok: 0 }); }
+		}
+	});
+}
+
+function soundWakeApply(win) {
+	var w = soundResolveWindow(win);
+	soundWakePost({
+		action: 'save',
+		mode: soundPick(w, '#sound_wake_mode').val() || 'off',
+		input: soundPick(w, '#sound_wake_input').val() || '',
+		duck: soundPick(w, '#sound_wake_duck').is(':checked') ? 1 : 0
+	}, w);
+}
+
+function soundWakeToggle(win) {
+	var w = soundResolveWindow(win);
+	var wake = (soundStatusData && soundStatusData.wake) || {};
+	if (wake.listening || wake.enabled) {
+		soundWakePost({ action: 'disable' }, w);
+		return;
+	}
+	var mode = soundPick(w, '#sound_wake_mode').val() || 'off';
+	if (mode == 'off') {
+		soundNote(jawnosT('Choose a wake word first.'), w);
+		return;
+	}
+	soundWakePost({ action: 'enable', mode: mode, input: soundPick(w, '#sound_wake_input').val() || '' }, w);
+}
+
+function soundWakeTest(win) {
+	var w = soundResolveWindow(win);
+	var button = soundPick(w, '#sound_wake_test');
+	button.prop('disabled', true).text(jawnosT('Testing…'));
+	soundWakePost({ action: 'test' }, w, function() {
+		button.prop('disabled', false).text(jawnosT('Test the microphone'));
+	});
 }
 
 // The house level and the per-app profiles. The labels are the same core
@@ -536,6 +635,15 @@ function soundBind(win) {
 	});
 	window_box.on('change', '#sound_manage', function() {
 		soundPatchManage(this.checked, window_box);
+	});
+	window_box.on('click', '#sound_wake_apply', function() {
+		soundWakeApply(window_box);
+	});
+	window_box.on('click', '#sound_wake_toggle', function() {
+		soundWakeToggle(window_box);
+	});
+	window_box.on('click', '#sound_wake_test', function() {
+		soundWakeTest(window_box);
 	});
 	window_box.on('click', '#sound_engine_device_apply', function() {
 		soundPatchDeviceApply(window_box);

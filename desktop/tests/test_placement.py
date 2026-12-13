@@ -1,0 +1,76 @@
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+
+from jawnos_desktop import placement
+
+
+class PlacementTest(unittest.TestCase):
+    def test_overlap_and_gap(self):
+        a = placement.box(0, 0, 10, 10)
+        b = placement.box(5, 5, 10, 10)
+        c = placement.box(20, 0, 5, 5)
+        self.assertTrue(placement.overlaps(a, b))
+        self.assertFalse(placement.overlaps(a, c))
+        self.assertEqual(placement.gap(a, b), 0)
+        self.assertEqual(placement.gap(a, c), 10)
+
+    def test_clear_saved_spot_is_the_number_two(self):
+        obstacles = [dict(placement.box(500, 500, 300, 300), active=True)]
+        spots = [
+            {"left": 600, "top": 600, "count": 9},
+            {"left": 20, "top": 700, "count": 4},
+        ]
+        plan = placement.choose_spot(
+            {"left": 600, "top": 600}, spots, obstacles,
+            800, 800, 100, 100, top=0, bottom=0)
+        self.assertTrue(plan["free"])
+        self.assertEqual((plan["left"], plan["top"]), (20, 700))
+        self.assertEqual(plan["source"], "spot")
+
+    def test_nearest_clear_grid_cell(self):
+        obstacles = [placement.box(0, 0, 500, 500)]
+        plan = placement.choose_spot(
+            {"left": 450, "top": 450}, [], obstacles,
+            800, 800, 100, 100, top=0, bottom=0, step=20)
+        self.assertTrue(plan["free"])
+        self.assertFalse(placement.overlaps(
+            placement.box(plan["left"], plan["top"], 100, 100), obstacles[0]))
+
+    def test_active_window_is_the_last_resort(self):
+        # Two windows fill the desk. With no free cell, the quieter one (not
+        # the active front window) wins even though it still overlaps.
+        active = dict(placement.box(0, 0, 300, 800), active=True, weight=3)
+        quiet = placement.box(300, 0, 300, 800)
+        plan = placement.choose_spot(
+            {"left": 0, "top": 0}, [], [active, quiet],
+            600, 800, 100, 100, top=0, bottom=0, step=20)
+        self.assertFalse(plan["free"])
+        self.assertGreaterEqual(plan["left"], 300)
+
+    def test_remember_spot_ranks_and_caps(self):
+        import time
+        now = time.time()
+        spots = [{"left": 10, "top": 10, "count": 5, "last": now - 10}]
+        spots = placement.remember_spot(spots, 12, 12, now)
+        self.assertEqual(len(spots), 1)
+        self.assertEqual(spots[0]["count"], 6)
+        for i in range(5):
+            spots = placement.remember_spot(
+                spots, 200 + i * 100, 300, now + i, limit=3)
+        self.assertEqual(len(spots), 3)
+        self.assertEqual(spots[0]["left"], 12.0)
+        self.assertIn(600.0, [spot["left"] for spot in spots])
+
+    def test_default_spots_are_corners(self):
+        spots = placement.default_spots(800, 600, 100, 100)
+        self.assertEqual((spots[0]["left"], spots[0]["top"]), (700, 492))
+        self.assertEqual((spots[1]["left"], spots[1]["top"]), (0, 492))
+        self.assertEqual((spots[2]["left"], spots[2]["top"]), (700, 40))
+        self.assertEqual((spots[3]["left"], spots[3]["top"]), (0, 40))
+
+
+if __name__ == "__main__":
+    unittest.main()

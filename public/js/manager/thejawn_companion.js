@@ -1147,9 +1147,10 @@ function thejawnCompanionMountFace(el, force) {
 		   rotates his wardrobe; another character rotates its own outfits
 		   (persona_face.js thejawnFaceOutfitFor). */
 		var character = svg.getAttribute('data-character') || 'jawn';
-		var outfit = (character === 'jawn' && typeof thejawnOutfitForDay == 'function')
+		var lockedOutfit = String(el.attr('data-outfit-lock') || '');
+		var outfit = lockedOutfit || ((character === 'jawn' && typeof thejawnOutfitForDay == 'function')
 			? thejawnOutfitForDay(thejawnDayIndex())
-			: ((typeof thejawnFaceOutfitFor == 'function') ? thejawnFaceOutfitFor(svg) : (svg.getAttribute('data-default-outfit') || undefined));
+			: ((typeof thejawnFaceOutfitFor == 'function') ? thejawnFaceOutfitFor(svg) : (svg.getAttribute('data-default-outfit') || undefined)));
 		/* What is mounted (an app host's face, or the house choice) lives in
 		   data-face-choice; data-character-choice stays the house setting.
 		   The house row is only the seed. */
@@ -1254,6 +1255,8 @@ function thejawnCompanionArmDrag(el) {
 	el.on('pointerdown', function (e) {
 		/* The bubble's own buttons press; they never start a drag. */
 		if ($(e.target).closest('.thejawn_bubble').length) { return; }
+		/* The listening close badge is a press, not a grip. */
+		if ($(e.target).closest('.thejawn_voice_close').length) { return; }
 		/* A hiding or peeking companion is not there to be grabbed. */
 		if (thejawnCompanionHideState) { return; }
 		if (e.button !== undefined && e.button !== 0) { return; }
@@ -2982,51 +2985,143 @@ function thejawnCompanionMenuClose() {
 	if (thejawnCompanionMenu) { thejawnCompanionMenu.remove(); thejawnCompanionMenu = null; }
 }
 
-function thejawnCompanionMenuShow(x, y) {
-	thejawnCompanionMenuClose();
+/* The one menu both Jawns show. The server owns the rows (labels, order,
+   which are radio choices); this surface only fills in the local check marks
+   and maps each id to a page action. The native GTK widget reads the same
+   endpoint, so a row added here appears there too. */
+var thejawnCompanionMenuFallbackSpec = {
+	listening: 0,
+	groups: [
+		{ head: 'Status', items: [
+			{ id: 'status:active', label: 'Active', kind: 'radio' },
+			{ id: 'status:calm', label: 'Calm', kind: 'radio' },
+			{ id: 'status:idle', label: 'Idle', kind: 'radio' }
+		] },
+		{ head: 'Position', items: [
+			{ id: 'position:pin', label: 'Set as number 1 position', kind: 'radio' }
+		] },
+		{ head: null, items: [
+			{ id: 'outfit:next', label: 'Next outfit', kind: 'item' },
+			{ id: 'listen:toggle', label: 'Start listening', kind: 'item' },
+			{ id: 'open:ui', label: 'Open JawnOS', kind: 'item' },
+			{ id: 'quit:jawn', label: 'Quit the floating Jawn', kind: 'item' }
+		] }
+	]
+};
+
+function thejawnCompanionMenuChecked(id, el) {
+	if (id.indexOf('status:') === 0) { return id.slice(7) === thejawnCompanionStatus(); }
+	if (id === 'position:pin') { return thejawnCompanionPinActive(el); }
+	return false;
+}
+
+function thejawnVoiceListening() {
+	var el = thejawnCompanionEl();
+	return !!(thejawnVoiceActive
+		|| (el.length && el.attr('data-voice-on') === '1')
+		|| (el.length && el.hasClass('thejawn_companion_listening')));
+}
+
+function thejawnVoiceStart() {
+	var el = thejawnCompanionEl();
+	$.ajax({
+		url: '/manager/sound/wake', type: 'POST',
+		data: { action: 'enable' }, dataType: 'json',
+		success: function (r) {
+			if (r && r.ok) {
+				el.attr('data-voice-on', '1');
+				thejawnVoiceShow();
+			}
+			else {
+				thejawnBubbleShowLocal((r && r.error) || 'I could not start listening.', false);
+			}
+		},
+		error: function () {
+			thejawnBubbleShowLocal('I could not start listening.', false);
+		}
+	});
+}
+
+/* The same rotation the native menu offers: step to the next coat, in the
+   house's wardrobe order, and hold it on the mounted face. */
+function thejawnCompanionNextOutfit() {
+	var el = thejawnCompanionEl();
+	var svg = el.length ? el.find('svg')[0] : null;
+	if (!svg || typeof thejawnFaceMount != 'function') { return; }
+	var list = (typeof THEJAWN_OUTFITS !== 'undefined' && THEJAWN_OUTFITS.length) ? THEJAWN_OUTFITS : [];
+	if (!list.length) { return; }
+	var current = String(el.attr('data-outfit-lock') || '');
+	if (!current) {
+		var character = svg.getAttribute('data-character') || 'jawn';
+		current = (character === 'jawn' && typeof thejawnOutfitToday == 'function')
+			? thejawnOutfitToday()
+			: (svg.getAttribute('data-default-outfit') || 'plain');
+	}
+	var index = list.indexOf(current);
+	index = (index < 0) ? 0 : ((index + 1) % list.length);
+	el.attr('data-outfit-lock', list[index]);
+	thejawnCompanionMountFace(el, true);
+	thejawnCompanionNoteActivity();
+}
+
+function thejawnCompanionMenuAct(id) {
+	if (!id) { return; }
+	if (id.indexOf('status:') === 0) { thejawnCompanionSetStatus(id.slice(7)); return; }
+	if (id === 'position:pin') { thejawnCompanionPinFirst(); return; }
+	if (id === 'outfit:next') { thejawnCompanionNextOutfit(); return; }
+	if (id === 'listen:toggle') {
+		if (thejawnVoiceListening()) { thejawnVoiceStop(); }
+		else { thejawnVoiceStart(); }
+		return;
+	}
+	if (id === 'open:ui') { thejawnCompanionConverse(); return; }
+	if (id === 'quit:jawn') { thejawnCompanionSet(false); return; }
+}
+
+function thejawnCompanionMenuRender(spec, x, y) {
 	var el = thejawnCompanionEl();
 	if (!el.length || !el[0]) { return; }
-	if (!isFinite(x) || !isFinite(y)) {
-		var box = el[0].getBoundingClientRect();
-		x = box.right;
-		y = box.bottom;
-	}
-	var current = thejawnCompanionStatus();
+	thejawnCompanionMenuClose();
+	var groups = (spec && spec.groups && spec.groups.length)
+		? spec.groups : thejawnCompanionMenuFallbackSpec.groups;
 	var menu = $('<div class="thejawn_companion_menu" role="menu"></div>');
-	menu.append($('<div class="thejawn_companion_menu_head"></div>').text(thejawnCompanionMenuLabel('Status')));
-	var rows = [ [ 'active', 'Active' ], [ 'calm', 'Calm' ], [ 'idle', 'Idle' ] ];
-	for (var i = 0; i < rows.length; i++) {
-		var key = rows[i][0];
-		var row = $('<button type="button" class="thejawn_companion_menu_row" role="menuitemradio"></button>')
-			.attr('data-status', key)
-			.attr('aria-checked', key === current ? 'true' : 'false');
-		row.append($('<span class="thejawn_companion_menu_check" aria-hidden="true"></span>')
-			.text(key === current ? '\u2713' : ''));
-		row.append($('<span class="thejawn_companion_menu_name"></span>').text(thejawnCompanionMenuLabel(rows[i][1])));
-		row.on('click', function (e) {
-			e.preventDefault();
-			e.stopPropagation();
-			thejawnCompanionSetStatus($(this).attr('data-status'));
-			thejawnCompanionMenuClose();
-		});
-		menu.append(row);
+	for (var g = 0; g < groups.length; g++) {
+		var group = groups[g] || {};
+		if (group.head) {
+			menu.append($('<div class="thejawn_companion_menu_head"></div>')
+				.text(thejawnCompanionMenuLabel(group.head)));
+		}
+		var items = group.items || [];
+		for (var i = 0; i < items.length; i++) {
+			var item = items[i] || {};
+			var id = String(item.id || '');
+			if (!id) { continue; }
+			var radio = item.kind === 'radio';
+			var checked = radio && thejawnCompanionMenuChecked(id, el);
+			var row = $('<button type="button" class="thejawn_companion_menu_row"></button>')
+				.attr('role', radio ? 'menuitemradio' : 'menuitem')
+				.attr('data-menu-id', id)
+				.attr('data-pin', id === 'position:pin' ? '1' : null)
+				.attr('aria-checked', radio ? (checked ? 'true' : 'false') : null);
+			if (radio) {
+				row.append($('<span class="thejawn_companion_menu_check" aria-hidden="true"></span>')
+					.text(checked ? '\u2713' : ''));
+			}
+			row.append($('<span class="thejawn_companion_menu_name"></span>')
+				.text(thejawnCompanionMenuLabel(item.label || id)));
+			menu.append(row);
+		}
+		if (g < groups.length - 1) {
+			menu.append($('<div class="thejawn_companion_menu_sep" role="separator"></div>'));
+		}
 	}
-	/* Pin number 1: make where he stands now his first position, so the
-	   ranking prefers it even when he is not dropped there very often. */
-	menu.append($('<div class="thejawn_companion_menu_head"></div>').text(thejawnCompanionMenuLabel('Position')));
-	var pinned = thejawnCompanionPinActive(el);
-	var pinRow = $('<button type="button" class="thejawn_companion_menu_row" role="menuitemradio"></button>')
-		.attr('data-pin', '1')
-		.attr('aria-checked', pinned ? 'true' : 'false');
-	pinRow.append($('<span class="thejawn_companion_menu_check" aria-hidden="true"></span>').text(pinned ? '\u2713' : ''));
-	pinRow.append($('<span class="thejawn_companion_menu_name"></span>').text(thejawnCompanionMenuLabel('Set as number 1 position')));
-	pinRow.on('click', function (ev) {
-		ev.preventDefault();
-		ev.stopPropagation();
-		thejawnCompanionPinFirst();
+	menu.on('click', '.thejawn_companion_menu_row', function (e) {
+		e.preventDefault();
+		e.stopPropagation();
+		var id = $(this).attr('data-menu-id');
 		thejawnCompanionMenuClose();
+		thejawnCompanionMenuAct(id);
 	});
-	menu.append(pinRow);
 	$('body').append(menu);
 	var w = menu.outerWidth() || 160;
 	var h = menu.outerHeight() || 160;
@@ -3052,7 +3147,29 @@ function thejawnCompanionMenuShow(x, y) {
 	/* Put the keyboard on the current row, so the menu is usable without a
 	   pointer once it is open. */
 	var checked = menu.find('.thejawn_companion_menu_row[aria-checked="true"]').first();
+	if (!checked.length) { checked = menu.find('.thejawn_companion_menu_row').first(); }
 	if (checked.length && checked[0].focus) { try { checked[0].focus(); } catch (e) {} }
+}
+
+function thejawnCompanionMenuShow(x, y) {
+	thejawnCompanionMenuClose();
+	var el = thejawnCompanionEl();
+	if (!el.length || !el[0]) { return; }
+	if (!isFinite(x) || !isFinite(y)) {
+		var box = el[0].getBoundingClientRect();
+		x = box.right;
+		y = box.bottom;
+	}
+	if (typeof $ !== 'undefined' && $.get) {
+		$.get('/manager/sound/wake/menu', function (spec) {
+			thejawnCompanionMenuRender(spec, x, y);
+		}, 'json').fail(function () {
+			thejawnCompanionMenuRender(thejawnCompanionMenuFallbackSpec, x, y);
+		});
+	}
+	else {
+		thejawnCompanionMenuRender(thejawnCompanionMenuFallbackSpec, x, y);
+	}
 }
 
 $(function () {
@@ -3072,7 +3189,7 @@ var thejawnCompanionDoubleMs = 320;
 
 $(document).on('click', '#thejawn_companion', function (e) {
 	/* A bubble button already handled its own press. */
-	if ($(e.target).closest('.thejawn_bubble').length) { return; }
+	if ($(e.target).closest('.thejawn_bubble, .thejawn_voice_close').length) { return; }
 	/* A hiding or peeking corner is not a button. */
 	if (thejawnCompanionHideState) { return; }
 	/* A drag never opens the bubble, even when a phone synthesises a click at
@@ -3244,3 +3361,381 @@ if (typeof jawnosWindowStackAddLayer == 'function' && !window.thejawnCompanionSt
 	window.thejawnCompanionStackLayerProvider = thejawnCompanionStackLayers;
 	jawnosWindowStackAddLayer(window.thejawnCompanionStackLayerProvider);
 }
+
+/* ---- the voice listener on the desk ---------------------------------------
+   The desktop wake listener publishes its state over the manager socket
+   (`type: voice`, from POST /manager/sound/wake/notice). While it is on, Jawn
+   is shown even if the companion setting is off; his face wears a listening
+   ring and a close button, and his speech bubble carries what he heard and the
+   answer. The × in the bubble and the close badge on his shoulder stop the
+   listener, so it is not necessary to say "bye jawn". */
+var thejawnVoiceActive = false;
+var thejawnVoiceWasOn = false;
+var thejawnVoiceReplyAt = 0;
+var thejawnVoiceCloseTimer = null;
+
+function thejawnVoiceShow() {
+	var el = thejawnCompanionEl();
+	if (!el.length) { return; }
+	/* The native XFCE widget owns the floating Jawn on this machine. */
+	if (el.attr('data-voice-native') === '1') { return; }
+	if (!thejawnVoiceActive) {
+		thejawnVoiceActive = true;
+		thejawnVoiceWasOn = el.attr('data-on') === 'on';
+	}
+	if (el.css('display') === 'none' || el.attr('data-voice-armed') !== '1') {
+		thejawnCompanionSet(true);
+		el.attr('data-voice-armed', '1');
+	}
+	/* The initiative poll speaks for the character too; while the voice has
+	   the floor, it must not replace the listening bubble. */
+	thejawnBubbleStop();
+	el.addClass('thejawn_companion_listening');
+	if (!el.find('.thejawn_voice_close').length) {
+		el.append($('<button type="button" class="thejawn_voice_close"></button>')
+			.attr('aria-label', 'Stop listening')
+			.attr('title', 'Stop listening')
+			.text('\u00d7'));
+	}
+	thejawnCompanionRefreshAttentive();
+}
+
+function thejawnVoiceState(data) {
+	data = data || {};
+	var state = String(data.state || '');
+	var text = String(data.text || '');
+	if (state === 'off' || state === 'idle' || state === 'test') {
+		if (state !== 'test') { thejawnVoiceCleanup(); }
+		return;
+	}
+	var el = thejawnCompanionEl();
+	if (!el.length) { return; }
+	if (el.attr('data-voice-native') === '1') { return; }
+	thejawnVoiceShow();
+	var bubble = el.find('.thejawn_bubble');
+	if (state === 'reply') {
+		thejawnVoiceReplyAt = Date.now();
+		el.removeClass('thejawn_companion_hearing');
+		bubble.attr('data-voice', 'reply');
+		thejawnBubbleShowLocal(text || '', false);
+		el.find('.thejawn_bubble_close').attr('title', 'Stop listening')
+			.attr('aria-label', 'Stop listening');
+		return;
+	}
+	if (state === 'error') {
+		el.removeClass('thejawn_companion_hearing');
+		bubble.attr('data-voice', 'error');
+		thejawnBubbleShowLocal(text || 'I could not listen.', false);
+		return;
+	}
+	if (state === 'wake' || state === 'heard') {
+		el.addClass('thejawn_companion_hearing');
+		bubble.attr('data-voice', state);
+		thejawnBubbleShowLocal(text || (state === 'wake' ? 'Listening…' : 'I heard you.'), false);
+		thejawnBubblePlace(el);
+		if (state === 'heard') {
+			clearTimeout(thejawnVoiceCloseTimer);
+			thejawnVoiceCloseTimer = setTimeout(function () {
+				el.removeClass('thejawn_companion_hearing');
+			}, 8000);
+		}
+		return;
+	}
+	/* listening: the ring and badge carry it; a fresh answer stays readable
+	   for a few seconds before the bubble settles back to the face. */
+	el.removeClass('thejawn_companion_hearing');
+	if (thejawnVoiceReplyAt && Date.now() - thejawnVoiceReplyAt < 8000
+			&& bubble.attr('data-voice') === 'reply') {
+		return;
+	}
+	thejawnBubbleHide(true);
+}
+
+function thejawnVoiceCleanup() {
+	thejawnVoiceActive = false;
+	thejawnVoiceReplyAt = 0;
+	clearTimeout(thejawnVoiceCloseTimer);
+	var el = thejawnCompanionEl();
+	el.attr('data-voice-on', '0');
+	el.removeClass('thejawn_companion_listening thejawn_companion_hearing');
+	el.removeAttr('data-voice-armed');
+	el.find('.thejawn_voice_close').remove();
+	el.find('.thejawn_bubble').removeAttr('data-voice');
+	thejawnBubbleHide(true);
+	if (thejawnVoiceWasOn) {
+		thejawnBubbleStart();
+	}
+	else {
+		thejawnCompanionSet(false);
+	}
+	thejawnVoiceWasOn = false;
+}
+
+function thejawnVoiceStop() {
+	thejawnVoiceActive = false;
+	var el = thejawnCompanionEl();
+	el.removeClass('thejawn_companion_listening thejawn_companion_hearing');
+	el.removeAttr('data-voice-armed');
+	el.find('.thejawn_voice_close').remove();
+	el.find('.thejawn_bubble').removeAttr('data-voice');
+	thejawnBubbleHide(true);
+	$.ajax({
+		url: '/manager/sound/wake',
+		type: 'POST',
+		data: { action: 'disable' },
+		dataType: 'json',
+		error: function () {
+			thejawnBubbleShowLocal('I could not stop listening.', false);
+		}
+	});
+	setTimeout(function () {
+		if (!thejawnVoiceActive) { thejawnVoiceCleanup(); }
+	}, 5000);
+}
+
+$(document).on('click', '.thejawn_voice_close', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	thejawnVoiceStop();
+});
+
+$(document).on('click', '.thejawn_bubble_close', function (e) {
+	if (!thejawnVoiceActive) { return; }
+	e.preventDefault();
+	e.stopPropagation();
+	thejawnVoiceStop();
+});
+
+/* A fresh page while the listener is already armed still shows him: the
+   socket's voice frames are events, and this page was not there for the last
+   one. One read on load is enough; the frames carry every change after it. */
+var thejawnVoiceNativeTimer = null;
+var thejawnVoiceLayoutTimer = null;
+
+/* The page owns the in-app windows the native widget floats over. Once a
+   second or two, tell the manager where the music player (and any other open
+   window) is, plus the companion's ranked spots, so the widget can step to its
+   number 2 instead of covering the player. */
+function thejawnVoiceLayoutWindows() {
+	var out = [];
+	if (typeof document === 'undefined' || !document.querySelectorAll) { return out; }
+	var nodes = document.querySelectorAll('.wind');
+	for (var i = 0; i < nodes.length; i++) {
+		var n = nodes[i];
+		if (!n || !n.getBoundingClientRect) { continue; }
+		var style = window.getComputedStyle ? window.getComputedStyle(n) : null;
+		if (style && (style.display === 'none' || style.visibility === 'hidden'
+				|| Number(style.opacity) === 0)) { continue; }
+		var r = n.getBoundingClientRect();
+		if (!r || r.width < 2 || r.height < 2) { continue; }
+		if (r.right < 0 || r.bottom < 0 || r.left > window.innerWidth || r.top > window.innerHeight) { continue; }
+		out.push({
+			left: r.left, top: r.top, right: r.right, bottom: r.bottom,
+			app: String(n.getAttribute('app') || '')
+		});
+	}
+	return out;
+}
+
+function thejawnVoiceLayoutPayload() {
+	var el = thejawnCompanionEl();
+	var raw = (typeof jawnosPanelSpotGet == 'function')
+		? jawnosPanelSpotGet('thejawn_companion') : null;
+	var spots = null;
+	if (raw) {
+		try {
+			var full = JSON.parse(raw);
+			if (full && typeof full === 'object') {
+				var areas = [];
+				var list = full.areas || [];
+				for (var i = 0; i < list.length; i++) {
+					var a = list[i] || {};
+					areas.push({ left: a.left, top: a.top, count: a.count, last: a.last });
+				}
+				spots = {
+					left: full.left, top: full.top,
+					manual: (full.manual && typeof full.manual === 'object')
+						? { left: full.manual.left, top: full.manual.top } : null,
+					areas: areas
+				};
+			}
+		} catch (e) { spots = null; }
+	}
+	return {
+		screen: {
+			x: window.screenX || 0,
+			y: window.screenY || 0,
+			chrome_x: Math.max(0, (window.outerWidth || 0) - (window.innerWidth || 0)),
+			chrome_y: Math.max(0, (window.outerHeight || 0) - (window.innerHeight || 0)),
+			w: window.innerWidth || 0,
+			h: window.innerHeight || 0
+		},
+		windows: thejawnVoiceLayoutWindows(),
+		spots: spots,
+		character: (function () {
+			var svg = el.length ? el.find('svg')[0] : null;
+			var mounted = svg ? String(svg.getAttribute('data-character') || '') : '';
+			return mounted || (el.length
+				? String(el.attr('data-face-choice') || el.attr('data-character-choice') || '')
+				: '');
+		})(),
+		status: el.length ? String(el.attr('data-status') || 'active') : 'active',
+		front: (typeof topWindow == 'function') ? String(topWindow() || '') : ''
+	};
+}
+
+var thejawnVoiceLayoutLast = "";
+var thejawnVoiceLayoutPostedAt = 0;
+
+function thejawnVoiceLayoutReport() {
+	var el = thejawnCompanionEl();
+	if (!el.length || el.attr('data-voice-native') !== '1') {
+		thejawnVoiceLayoutTimer = null;
+		return;
+	}
+	var payload = thejawnVoiceLayoutPayload();
+	var key = JSON.stringify(payload);
+	var now = Date.now();
+	/* The windows only move sometimes; a still desk needs a heartbeat, not a
+	   write every second. A change posts at once, an unchanged desk every 5s. */
+	if (key !== thejawnVoiceLayoutLast || now - thejawnVoiceLayoutPostedAt >= 5000) {
+		thejawnVoiceLayoutLast = key;
+		thejawnVoiceLayoutPostedAt = now;
+		$.post('/manager/sound/wake/layout', { layout: key }, null, 'json');
+	}
+	var status = String(el.attr('data-status') || 'active');
+	var delay = status === 'idle' ? 5000 : (status === 'calm' ? 2000 : 1000);
+	thejawnVoiceLayoutTimer = setTimeout(thejawnVoiceLayoutReport, delay);
+}
+
+var thejawnVoiceWidgetStartTimer = null;
+
+/* The native widget can come back while this page is already open. Take the
+   page companion off the glass again and resume the layout report, without a
+   reload and without moving the caret. */
+function thejawnVoiceAdoptNative() {
+	clearTimeout(thejawnVoiceWidgetStartTimer);
+	thejawnVoiceWidgetStartTimer = null;
+	var el = thejawnCompanionEl();
+	if (!el.length) { return; }
+	el.attr('data-voice-native', '1');
+	el.attr('data-on', 'off');
+	el.removeClass('thejawn_companion_listening thejawn_companion_hearing');
+	el.removeAttr('data-voice-armed');
+	el.find('.thejawn_voice_close').remove();
+	el.find('.thejawn_bubble').removeAttr('data-voice');
+	thejawnBubbleHide(true);
+	if (typeof thejawnCompanionSet === 'function') { thejawnCompanionSet(false); }
+	thejawnVoiceLayoutReport();
+	thejawnVoiceNativeWatch();
+}
+
+function thejawnVoiceWidgetStartWatch() {
+	var el = thejawnCompanionEl();
+	if (!el.length || el.attr('data-voice-native') === '1') {
+		thejawnVoiceWidgetStartTimer = null;
+		return;
+	}
+	clearTimeout(thejawnVoiceWidgetStartTimer);
+	thejawnVoiceWidgetStartTimer = setTimeout(function () {
+		$.get('/manager/sound/wake', function (w) {
+			var now = thejawnCompanionEl();
+			if (!now.length || now.attr('data-voice-native') === '1') {
+				thejawnVoiceWidgetStartTimer = null;
+				return;
+			}
+			if (w && w.widget_running) { thejawnVoiceAdoptNative(); return; }
+			thejawnVoiceWidgetStartWatch();
+		}, 'json').fail(function () {
+			thejawnVoiceWidgetStartWatch();
+		});
+	}, 2000);
+}
+
+/* The native widget owns the floating Jawn, but it can be quit while this page
+   is still open. Watch its pid through the same wake reading; when it goes
+   away, take the page companion back over so the desk still has a Jawn (and
+   the listening indicator) without a reload. */
+function thejawnVoiceNativeWatch() {
+	var el = thejawnCompanionEl();
+	if (!el.length || el.attr('data-voice-native') !== '1') { return; }
+	clearTimeout(thejawnVoiceNativeTimer);
+	thejawnVoiceNativeTimer = setTimeout(function () {
+		var current = thejawnCompanionEl();
+		if (!current.length || current.attr('data-voice-native') !== '1') { return; }
+		$.get('/manager/sound/wake', function (w) {
+			var now = thejawnCompanionEl();
+			if (!now.length || now.attr('data-voice-native') !== '1') { return; }
+			if (w && w.widget_running) {
+				thejawnVoiceNativeWatch();
+				return;
+			}
+			now.removeAttr('data-voice-native');
+			clearTimeout(thejawnVoiceLayoutTimer);
+			thejawnVoiceLayoutTimer = null;
+			var wasOn = now.attr('data-companion-on') === 'on';
+			now.attr('data-on', wasOn ? 'on' : 'off');
+			if (w && w.listening) {
+				thejawnVoiceState({
+					state: 'listening',
+					text: 'Listening for "' + (w.mode_label || 'Hey Jawn') + '".'
+				});
+			}
+			else if (wasOn) {
+				thejawnCompanionSet(true);
+			}
+			thejawnVoiceWidgetStartWatch();
+		}, 'json').fail(function () {
+			/* The manager is restarting; try again. */
+			thejawnVoiceNativeWatch();
+		});
+	}, 3000);
+}
+
+$(function () {
+	var el = thejawnCompanionEl();
+	if (el.attr('data-voice-native') === '1') {
+		thejawnVoiceNativeWatch();
+		thejawnVoiceLayoutReport();
+		return;
+	}
+	thejawnVoiceWidgetStartWatch();
+	if (el.attr('data-voice-on') === '1') {
+		thejawnVoiceState({
+			state: 'listening',
+			text: 'Listening for "' + (el.attr('data-voice-label') || 'Hey Jawn') + '".'
+		});
+		return;
+	}
+	$.get('/manager/sound/wake', function (w) {
+		if (w && w.widget_running) {
+			thejawnVoiceAdoptNative();
+			return;
+		}
+		if (w && w.listening) {
+			thejawnVoiceState({
+				state: 'listening',
+				text: 'Listening for "' + (w.mode_label || 'Hey Jawn') + '".'
+			});
+		}
+	}, 'json');
+});
+
+/* A reload can restore focus to the companion because it carries tabindex=0.
+   He is a desk ornament, not the page's first field: if the browser put the
+   caret on him (or in his bubble) during load, give it back to the page. */
+$(function () {
+	setTimeout(function () {
+		var el = document.getElementById('thejawn_companion');
+		var active = document.activeElement;
+		if (!el || !active) { return; }
+		if (active === el || (el.contains && el.contains(active))) {
+			try { active.blur(); } catch (e) {}
+		}
+	}, 0);
+});
+
+/* The shell receives the voice frame; the voice state lives with the face. */
+$(document).on('jawnos:voice-state', function (e, data) {
+	thejawnVoiceState(data);
+});

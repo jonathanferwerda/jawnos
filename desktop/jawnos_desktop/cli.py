@@ -8,7 +8,9 @@ liveness probe and ``ble`` drives the bridge on either machine.
 import argparse
 import json
 import os
+import shutil
 import socket
+import subprocess
 import sys
 import time
 
@@ -174,6 +176,136 @@ def cmd_autostart(args):
     return 0
 
 
+def _voice_unit_path():
+    return os.path.join(os.path.expanduser("~/.config/systemd/user"),
+                        "jawnos-voice.service")
+
+
+def _voice_systemctl(*actions):
+    tool = shutil.which("systemctl")
+    if not tool or not os.path.isfile(_voice_unit_path()):
+        return False
+    try:
+        done = subprocess.run([tool, "--user"] + list(actions) +
+                              ["jawnos-voice.service"],
+                              stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
+
+
+def cmd_voice(args):
+    from . import voice
+
+    if args.action == "status":
+        info = voice.status()
+        print("voice listener: %s (%s)" % (
+            "running" if info["running"] else "stopped",
+            "enabled" if info["enabled"] else "disabled"))
+        print("  mode:   %s" % info.get("mode_label"))
+        print("  listen: %s" % ("listening" if info.get("listening") else "not listening"))
+        if info.get("last_heard"):
+            print("  heard:  %s" % info.get("last_heard"))
+        if (info.get("state") or {}).get("error"):
+            print("  error:  %s" % info["state"]["error"])
+        engine = info.get("engine") or {}
+        if engine:
+            print("  engine: %s%s" % (
+                engine.get("input") or "(no patched input)",
+                "  (patching)" if engine.get("patching") else "  (idle)"))
+        print("  gate:   %s%s" % (
+            info["helper"], "" if info["helper_ready"]
+            else "  (not built: jawnosctl voice build)"))
+        print("  mic:    %s (%s)" % (info.get("mic_tool") or "none",
+                                     info.get("input")))
+        if not info.get("mic_tool"):
+            print("          install pipewire-utils, pulseaudio-utils or alsa-utils")
+        print("  player: %s" % (info.get("player") or "none"))
+        print("  log:    %s" % info["log"])
+        return 0
+
+    if args.action == "build":
+        try:
+            path = voice.build_helper(force=args.force)
+        except voice.VoiceError as exc:
+            print("voice: %s" % exc)
+            return 1
+        print("wake-word gate: %s" % path)
+        return 0
+
+    if args.action == "test":
+        try:
+            result = voice.test_capture(args.seconds)
+        except voice.VoiceError as exc:
+            print("voice: %s" % exc)
+            return 1
+        print("peak score over %ds: %d/255   wakes: %d" % (
+            result["seconds"], result["peak"], result["fired"]))
+        print("(say the wake phrase while it runs; a real 'Hey Jawn' peaks near 255)")
+        return 0
+
+    if args.action == "enable":
+        settings = voice.load_settings()
+        settings["enabled"] = True
+        if getattr(args, "mode", None):
+            settings["mode"] = args.mode
+        if getattr(args, "input", None) is not None:
+            settings["input"] = args.input
+        if getattr(args, "cutoff", None) is not None:
+            if not 0.0 < args.cutoff < 1.0:
+                print("voice: --cutoff must be between 0 and 1")
+                return 2
+            settings["cutoff"] = args.cutoff
+        if getattr(args, "voice", None):
+            settings["voice"] = args.voice
+        voice.save_settings(settings)
+        if _voice_systemctl("enable", "--now"):
+            print("voice listener enabled (systemd --user)")
+        elif _voice_systemctl("start"):
+            print("voice listener enabled")
+        else:
+            daemon = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                  os.pardir, "jawnos-voice-daemon")
+            daemon = os.path.abspath(daemon)
+            try:
+                subprocess.Popen([sys.executable, daemon],
+                                 stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL,
+                                 start_new_session=True)
+            except OSError as exc:
+                print("voice: could not start the daemon: %s" % exc)
+                return 1
+            print("voice listener enabled (daemon started)")
+        if not os.access(voice.helper_path(), os.X_OK):
+            print("  build the gate first: jawnosctl voice build")
+        return 0
+
+    if args.action == "disable":
+        settings = voice.load_settings()
+        settings["enabled"] = False
+        voice.save_settings(settings)
+        _voice_systemctl("disable", "--now")
+        pid = voice.read_pid()
+        if pid:
+            try:
+                os.kill(pid, 15)
+            except OSError:
+                pass
+        print("voice listener disabled")
+        return 0
+
+    if args.action == "log":
+        path = voice.log_path()
+        if args.follow:
+            return _follow(path, args.lines)
+        text = core.tail_log(path, args.lines)
+        sys.stdout.write(text + ("\n" if text and not text.endswith("\n") else ""))
+        return 0
+
+    return 0
+
+
 def cmd_ticket(args):
     from . import secrets
     if args.action == "import":
@@ -321,6 +453,19 @@ def build_parser():
     p.add_argument("--mtu", type=int, default=0)
     p.add_argument("--message")
     p.set_defaults(func=cmd_ble, default_ble=True)
+
+    p = sub.add_parser("voice", help="the desktop wake-word listener")
+    p.add_argument("action", choices=["status", "enable", "disable", "build", "test", "log"])
+    p.add_argument("--force", action="store_true", help="build even when the gate exists")
+    p.add_argument("--seconds", type=int, default=4, help="seconds for test")
+    p.add_argument("--mode", choices=["hey_jawn", "jawn_do", "vad"],
+                   help="the gate to use on enable")
+    p.add_argument("--input", help="microphone source for enable (default: system)")
+    p.add_argument("--cutoff", type=float, help="model cutoff for enable (0-1)")
+    p.add_argument("--voice", help="piper voice for enable (a name or .onnx path)")
+    p.add_argument("-n", "--lines", type=int, default=100)
+    p.add_argument("-f", "--follow", action="store_true")
+    p.set_defaults(func=cmd_voice)
 
     return parser
 

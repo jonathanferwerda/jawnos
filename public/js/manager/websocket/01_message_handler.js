@@ -357,7 +357,10 @@ function wsMessageDispatch(raw) {
 		if (seenWsMessages.length > 10) {
 			seenWsMessages.splice(10);
 		}
-		if (data['type'] == 'notification') {
+		else if (data['type'] == 'voice') {
+			$(document).trigger('jawnos:voice-state', [data]);
+		}
+		else if (data['type'] == 'notification') {
 			// Our own card, not the browser's Notification: the desktop showed
 			// the browser's only sometimes, and it cannot be themed, searched or
 			// reached from the taskbar.

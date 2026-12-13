@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+"""jawnos-voice-daemon -- the desktop's wake-word listener.
+
+It reads the microphone through PipeWire/PulseAudio/ALSA, gates on the watch's
+own microWakeWord model, sends the utterance after "hey jawn" to the Guide, and
+speaks the answer with the house's Piper voice. Off until `jawnosctl voice
+enable`; see desktop/README.md.
+"""
+import os
+import sys
+
+_here = os.path.dirname(os.path.realpath(__file__))
+if _here not in sys.path:
+    sys.path.insert(0, _here)
+
+from jawnos_desktop.voice import main  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(main())

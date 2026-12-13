@@ -48,7 +48,7 @@ import threading
 import time
 from urllib.parse import urljoin, urlparse
 
-from . import bridge, core, engine, errorpage, gps, gpu, theme, trust, webauthn
+from . import bridge, companion, core, engine, errorpage, gps, gpu, theme, trust, webauthn
 from .core_paths import config_dir, data_dir, state_dir
 from .core_process import spawn_detached
 from .core_secrets import manager_host
@@ -1524,6 +1524,10 @@ def main(argv=None):
         pass
 
     settings = core.load_settings()
+    # The floating Jawn belongs to this app session: he goes away when the
+    # window does. A probe or the RTC sidecar is not a desktop session.
+    if not args.probe and not args.call:
+        companion.start(os.getpid())
     # The certificate anchors live under this tree; record it before any
     # page exists so every certificate signal can consult them.
     trust.set_tree(settings.get("jawn_dir"))
@@ -3091,6 +3095,7 @@ def main(argv=None):
     code = app.exec()
     closing["now"] = True
     _close_shell_pages()
+    companion.stop()
     return code
 
 

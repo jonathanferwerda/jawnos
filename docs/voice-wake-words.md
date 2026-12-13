@@ -187,12 +187,17 @@ watch, deck, laptop, and Pico.
 
 ## Next steps
 
-1. Train the other phrases (`sup jawn`, `jawnski`, `sup ya hoser`) the same way;
+1. **Desktop wake word landed.** `desktop/jawnos-voice-daemon` compiles this file's
+   `hey_jawn` model and the same `micro_features` front-end for the host and gates the
+   Guide's microphone on it (see `docs/voice-inputs.md`, "Desktop listener (landed)").
+   It consumes `jw/hey_jawn_model.h` directly, so a retrained phrase reaches the
+   desktop by rebuilding the gate (`jawnosctl voice build --force`).
+2. Train the other phrases (`sup jawn`, `jawnski`, `sup ya hoser`) the same way;
    embed each as another `*_model.h` and add a `voice_words[]` row.
-2. Tune each model's `probability_cutoff` from its `tflite_streaming_roc.txt`
+3. Tune each model's `probability_cutoff` from its `tflite_streaming_roc.txt`
    (was 0.90 and hey jawn did not fire on a walk; lowered to 0.75 for both wake
    words. The hey jawn ROC file was lost, so 0.75 is still a guess - retrain for
    the curve, or lower further if it still misses).
-3. **Deck parity (`jt/`).** Bring the deck up to the watch — see **T-Deck parity**
+4. **Deck parity (`jt/`).** Bring the deck up to the watch — see **T-Deck parity**
    above for the full checklist (it already has `esp_vad` and an ES7210 mic, so this
    is the wiring, not new research).

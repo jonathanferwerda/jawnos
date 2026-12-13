@@ -1,0 +1,14 @@
+[Unit]
+Description=JawnOS desktop wake-word listener
+Documentation=https://github.com/jonathanferwerda/jawnos
+After=sound.target
+
+[Service]
+Type=simple
+UMask=0077
+ExecStart=@PYTHON@ @DESKTOP@/jawnos-voice-daemon
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

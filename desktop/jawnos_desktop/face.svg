@@ -1,0 +1,330 @@
+
+<svg id="thejawn-face" class="thejawn-face" viewBox="0 0 200 240"
+     role="img" aria-label="Jawn" data-mood="calm"
+     data-outfit="doctor" data-character="jawn" data-default-outfit="doctor"
+     preserveAspectRatio="xMidYMid meet"
+     xmlns="http://www.w3.org/2000/svg"
+     style="--thejawn-yellow:#fbea00;--thejawn-ink:#141414;--thejawn-white:#ffffff">
+	<defs>
+		
+		<path id="thejawn-body-path"
+		      d="M 145.9 4.0 L 150.9 4.0 L 155.0 4.4 L 158.5 5.3 L 162.9 7.4 L 168.3 10.9 L 173.0 15.3 L 177.1 20.7 L 179.8 25.5 L 181.1 29.8 L 181.8 34.4 L 182.0 39.4 L 181.7 43.7 L 180.8 47.3 L 179.7 50.6 L 178.2 53.3 L 176.3 56.2 L 174.2 59.3 L 170.7 63.0 L 166.0 67.5 L 158.1 72.9 L 146.9 79.1 L 134.7 84.8 L 121.6 90.0 L 114.2 94.0 L 112.5 96.8 L 112.0 100.1 L 112.9 104.0 L 114.2 106.7 L 115.9 108.2 L 120.4 108.5 L 127.7 107.6 L 134.5 107.3 L 140.7 107.5 L 145.0 108.2 L 147.4 109.2 L 149.5 110.6 L 151.2 112.4 L 152.8 114.8 L 154.3 118.1 L 155.3 121.6 L 155.7 125.5 L 155.4 129.1 L 154.3 132.6 L 150.5 137.5 L 144.1 144.0 L 140.9 148.0 L 140.9 149.5 L 141.9 153.2 L 144.1 159.2 L 145.3 165.5 L 145.5 171.9 L 145.2 177.8 L 144.3 183.2 L 142.9 188.9 L 141.0 194.9 L 139.2 199.7 L 137.7 203.1 L 134.5 208.3 L 129.6 215.1 L 124.5 220.9 L 119.4 225.7 L 114.4 229.2 L 109.7 231.6 L 104.5 233.4 L 98.9 234.7 L 93.0 235.6 L 86.8 236.0 L 79.5 235.8 L 71.1 234.9 L 63.4 233.5 L 56.6 231.6 L 49.1 228.4 L 41.2 223.9 L 34.3 218.3 L 28.5 211.6 L 24.0 204.9 L 20.8 198.3 L 18.8 193.2 L 18.2 189.8 L 18.0 185.8 L 18.2 181.3 L 18.8 177.1 L 19.9 173.2 L 21.7 168.9 L 24.3 164.2 L 30.4 157.7 L 40.1 149.6 L 47.6 144.1 L 53.0 141.3 L 58.1 138.2 L 62.8 134.7 L 66.9 131.2 L 70.3 127.5 L 72.4 124.0 L 73.0 120.5 L 73.0 117.8 L 72.4 115.9 L 71.2 114.2 L 69.5 112.7 L 66.5 112.2 L 62.2 112.6 L 57.3 113.8 L 51.9 115.7 L 47.9 116.7 L 45.1 116.7 L 41.5 115.5 L 37.2 113.1 L 33.2 109.6 L 29.6 104.8 L 27.2 100.9 L 26.1 97.6 L 25.5 94.2 L 25.3 90.5 L 26.0 85.7 L 27.8 79.7 L 30.6 73.3 L 34.4 66.7 L 37.5 62.1 L 39.9 59.5 L 44.4 55.6 L 51.1 50.4 L 58.2 45.6 L 65.7 41.1 L 70.4 38.1 L 72.4 36.6 L 73.2 35.6 L 73.0 35.2 L 75.0 33.6 L 79.0 30.8 L 84.4 27.3 L 91.1 23.2 L 100.3 18.2 L 112.1 12.2 L 120.6 8.4 L 125.8 6.9 L 132.1 5.6 L 139.7 4.5 Z"/>
+		
+		<mask id="thejawn-mouth-mask" maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse"
+		      x="0" y="0" width="200" height="240" color-interpolation="sRGB">
+			<rect x="0" y="0" width="200" height="240" fill="#fff"/>
+			<path id="thejawn-mouth" data-cx="93" data-cy="170"
+			      d="M 73 170 Q 93 156 113 170 Q 93 184 73 170 Z" fill="#000"/>
+		</mask>
+		
+		<clipPath id="thejawn-body-clip" clipPathUnits="userSpaceOnUse">
+			<use href="#thejawn-body-path"/>
+		</clipPath>
+		
+		<clipPath id="thejawn-eye-clip-left" clipPathUnits="userSpaceOnUse">
+			<ellipse cx="86" cy="103" rx="8" ry="11"/>
+		</clipPath>
+		<clipPath id="thejawn-eye-clip-right" clipPathUnits="userSpaceOnUse">
+			<ellipse cx="104" cy="103" rx="8" ry="11"/>
+		</clipPath>
+		
+		<linearGradient id="thejawn-body-shade" x1="0" y1="0" x2="1" y2="1">
+			<stop offset="0" stop-color="#000000" stop-opacity="0"/>
+			<stop offset="0.52" stop-color="#000000" stop-opacity="0"/>
+			<stop offset="1" stop-color="#000000" stop-opacity="0.30"/>
+		</linearGradient>
+		<radialGradient id="thejawn-body-sheen" cx="0.30" cy="0.18" r="0.48">
+			<stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/>
+			<stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+		</radialGradient>
+		<radialGradient id="thejawn-ground-shade" cx="0.5" cy="0.5" r="0.5">
+			<stop offset="0" stop-color="#000000" stop-opacity="0.26"/>
+			<stop offset="1" stop-color="#000000" stop-opacity="0"/>
+		</radialGradient>
+	</defs>
+
+	
+	<ellipse id="thejawn-ground" cx="100" cy="232" rx="54" ry="7"
+	         fill="url(#thejawn-ground-shade)" pointer-events="none"/>
+
+	<g id="thejawn-rig">
+		
+		<use id="thejawn-body" href="#thejawn-body-path"
+		     fill="var(--thejawn-yellow, #fbea00)"
+		     stroke="var(--thejawn-ink)"
+		     stroke-width="3"
+		     stroke-linejoin="round"
+		     mask="url(#thejawn-mouth-mask)"/>
+		
+		<use id="thejawn-warm" href="#thejawn-body-path" fill="var(--accent, #2a7fa0)"
+		     stroke="none" mask="url(#thejawn-mouth-mask)" opacity="0" pointer-events="none"/>
+		<use id="thejawn-cool" href="#thejawn-body-path" fill="var(--line, #3a3f47)"
+		     stroke="none" mask="url(#thejawn-mouth-mask)" opacity="0" pointer-events="none"/>
+		
+		<use id="thejawn-shade" href="#thejawn-body-path" fill="url(#thejawn-body-shade)"
+		     stroke="none" mask="url(#thejawn-mouth-mask)" pointer-events="none"/>
+		<use id="thejawn-sheen" href="#thejawn-body-path" fill="url(#thejawn-body-sheen)"
+		     stroke="none" mask="url(#thejawn-mouth-mask)" pointer-events="none"/>
+		
+		<path id="thejawn-mouth-rim" data-cx="93" data-cy="170"
+		      d="M 73 170 Q 93 156 113 170 Q 93 184 73 170 Z"
+		      fill="none" stroke="var(--thejawn-ink)" stroke-width="3" stroke-linejoin="round"/>
+
+		
+		<g id="thejawn-eyes">
+			<g class="thejawn-eye" id="thejawn-eye-left">
+				<ellipse id="thejawn-sclera-left" class="thejawn-sclera" cx="86" cy="103" rx="8" ry="11"
+				         fill="var(--thejawn-white, #fff)"/>
+				<g clip-path="url(#thejawn-eye-clip-left)">
+					<g id="thejawn-pupil-left">
+						<circle id="thejawn-pupil-dot-left" cx="86" cy="103" r="4.5" fill="var(--thejawn-ink)"/>
+						<circle cx="84" cy="100.5" r="1.5" fill="var(--thejawn-white, #fff)"/>
+					</g>
+					<rect id="thejawn-lid-left" x="76" y="81" width="20" height="34"
+					      fill="var(--thejawn-yellow, #fbea00)" transform="translate(0 -34)"/>
+				</g>
+				<ellipse id="thejawn-sclera-outline-left" class="thejawn-sclera-outline" cx="86" cy="103" rx="8" ry="11"
+				         fill="none" stroke="var(--thejawn-ink)" stroke-width="2"/>
+				<path id="thejawn-brow-left" d="M 79 88 Q 86 84 93 88"
+				      fill="none" stroke="var(--thejawn-ink)" stroke-width="2.5"
+				      stroke-linecap="round" opacity="0.5"/>
+			</g>
+			<g class="thejawn-eye" id="thejawn-eye-right">
+				<ellipse id="thejawn-sclera-right" class="thejawn-sclera" cx="104" cy="103" rx="8" ry="11"
+				         fill="var(--thejawn-white, #fff)"/>
+				<g clip-path="url(#thejawn-eye-clip-right)">
+					<g id="thejawn-pupil-right">
+						<circle id="thejawn-pupil-dot-right" cx="104" cy="103" r="4.5" fill="var(--thejawn-ink)"/>
+						<circle cx="102" cy="100.5" r="1.5" fill="var(--thejawn-white, #fff)"/>
+					</g>
+					<rect id="thejawn-lid-right" x="94" y="81" width="20" height="34"
+					      fill="var(--thejawn-yellow, #fbea00)" transform="translate(0 -34)"/>
+				</g>
+				<ellipse id="thejawn-sclera-outline-right" class="thejawn-sclera-outline" cx="104" cy="103" rx="8" ry="11"
+				         fill="none" stroke="var(--thejawn-ink)" stroke-width="2"/>
+				<path id="thejawn-brow-right" d="M 97 88 Q 104 84 111 88"
+				      fill="none" stroke="var(--thejawn-ink)" stroke-width="2.5"
+				      stroke-linecap="round" opacity="0.5"/>
+			</g>
+		</g>
+
+		
+		<g id="thejawn-face-detail" pointer-events="none">
+			<path id="thejawn-nose" d="M 97 121 C 101 126 102 131 99 135 C 97 137 94 136 93 134"
+			      fill="none" stroke="var(--thejawn-ink)" stroke-width="2"
+			      stroke-linecap="round" opacity="0.6"/>
+			<ellipse cx="74" cy="134" rx="8" ry="4.4" fill="#ff7f8a" opacity="0.32"/>
+			<ellipse cx="126" cy="134" rx="8" ry="4.4" fill="#ff7f8a" opacity="0.32"/>
+		</g>
+
+		
+		<g id="thejawn-outfit">
+			
+			<g data-outfit="plain" style="display:none"></g>
+			
+			<g data-outfit="sweater" clip-path="url(#thejawn-body-clip)" style="display:none">
+				<path d="M 24 166 C 12 196 24 228 54 235 L 78 235 C 65 219 63 198 70 180 C 55 187 37 181 24 166 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 145 166 C 146 186 138 204 128 216 C 120 224 112 230 106 233 L 102 235 C 115 219 117 198 110 180 C 125 187 143 181 145 166 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 78 190 C 74 204 76 218 82 230 M 112 190 C 116 204 114 218 108 230"
+				      fill="none" stroke="var(--thejawn-white, #fff)" stroke-width="2.5" stroke-linecap="round" opacity="0.85"/>
+				<path d="M 48 214 L 66 214 L 65 228 L 49 228 Z"
+				      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="1.6" stroke-linejoin="round" opacity="0.92"/>
+			</g>
+			
+			<g data-outfit="doctor">
+				<path d="M 68 190 L 84 186 L 94 197 L 104 186 L 130 190 C 130 208 124 226 108 236 L 94 240 L 80 236 C 64 226 58 208 68 190 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
+				<path d="M 28 162 C 10 194 24 228 58 238 L 88 235 C 75 219 73 198 80 180 C 60 184 42 176 28 162 Z"
+				      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 145 166 C 146 186 138 204 128 216 C 120 224 112 230 106 235 L 112 235 C 125 219 127 198 120 180 C 135 187 143 181 145 166 Z"
+				      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 74 182 L 86 208 M 114 182 L 102 208"
+				      fill="none" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linecap="round"/>
+				<circle cx="70" cy="208" r="2.2" fill="var(--thejawn-ink)"/>
+				<circle cx="70" cy="219" r="2.2" fill="var(--thejawn-ink)"/>
+				<path d="M 46 212 L 62 212 L 61 227 L 47 227 Z"
+				      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="1.6" stroke-linejoin="round"/>
+				<path d="M 54 216 L 54 223 M 50.5 219.5 L 57.5 219.5"
+				      stroke="#c23b47" stroke-width="2.4" stroke-linecap="round"/>
+				<path d="M 56 52 C 84 34 126 31 156 44"
+				      fill="none" stroke="var(--accent, #2a7fa0)" stroke-width="7" stroke-linecap="round"/>
+				<circle cx="68" cy="50" r="12.5" fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5"/>
+				<circle cx="68" cy="50" r="5" fill="#dff2f8" stroke="var(--thejawn-ink)" stroke-width="1.8"/>
+				<path d="M 64 45 L 68 55" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" opacity="0.8"/>
+				<g data-motion="stethoscope" data-pivot="94 214" data-swing="3" data-speed="0.7">
+					<path d="M 80 198 C 81 218 86 230 94 233 C 102 230 107 218 108 198"
+					      fill="none" stroke="var(--thejawn-ink)" stroke-width="7" stroke-linecap="round"/>
+					<path d="M 80 198 C 81 218 86 230 94 233 C 102 230 107 218 108 198"
+					      fill="none" stroke="var(--accent, #2a7fa0)" stroke-width="4" stroke-linecap="round"/>
+					<circle cx="78" cy="196" r="3.2" fill="var(--thejawn-ink)"/>
+					<circle cx="110" cy="196" r="3.2" fill="var(--thejawn-ink)"/>
+					<circle cx="94" cy="234" r="7" fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.2"/>
+					<circle cx="94" cy="234" r="2.6" fill="#dff2f8" stroke="var(--thejawn-ink)" stroke-width="1.4"/>
+				</g>
+			</g>
+			
+			<g data-outfit="cap" data-motion="hat" data-pivot="112 58" data-swing="5" data-speed="0.65" style="display:none">
+				<path d="M 60 54 C 82 24 130 20 162 42 L 158 54 C 128 36 92 38 64 62 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				
+				<ellipse cx="168" cy="52" rx="28" ry="9" transform="rotate(-10 168 52)"
+				         fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5"/>
+				<circle cx="112" cy="30" r="6" fill="var(--thejawn-yellow, #fbea00)"
+				        stroke="var(--thejawn-ink)" stroke-width="2"/>
+			</g>
+			
+			<g data-outfit="scarf" clip-path="url(#thejawn-body-clip)" style="display:none">
+				<path d="M 52 198 C 84 189 118 189 148 198 L 146 214 C 118 206 84 206 54 214 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 58 207 C 88 200 116 200 144 207"
+				      fill="none" stroke="var(--thejawn-white, #fff)" stroke-width="2.4" stroke-linecap="round" opacity="0.75"/>
+				<g data-motion="scarf" data-pivot="132 206" data-swing="7" data-speed="0.9">
+					<path d="M 122 204 L 146 208 L 148 234 L 124 228 Z"
+					      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+					<path d="M 130 230 L 131 236 M 140 232 L 141 238" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linecap="round"/>
+				</g>
+			</g>
+			
+			<g data-outfit="suit" clip-path="url(#thejawn-body-clip)" style="display:none">
+				<path d="M 21 165 C 4 172 2 210 2 228 L 76 228 L 74 196 L 64 178 Z"
+				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 147 167 C 196 172 196 203 196 233 L 106 233 L 112 228 L 114 196 L 124 178 Z"
+				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 76 188 L 112 188 L 106 210 L 94 216 L 82 210 Z"
+				      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
+				<path d="M 88 190 L 100 190 L 98 200 L 90 200 Z M 90 200 L 98 200 L 101 224 L 94 232 L 87 224 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="1.8" stroke-linejoin="round"/>
+				<path d="M 112 224 L 118 214 L 124 223 Z"
+				      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="1.3" stroke-linejoin="round"/>
+				<path d="M 110 225 L 126 225" stroke="var(--thejawn-ink)" stroke-width="1.6" stroke-linecap="round"/>
+			</g>
+			
+			<g data-outfit="jeans" clip-path="url(#thejawn-body-clip)" style="display:none">
+				<path d="M 20 202 L 92 204 L 90 236 L 62 236 C 30 232 10 218 12 200 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 96 204 L 168 204 C 178 218 160 232 140 236 L 98 236 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 8 194 Q 94 188 190 194 L 190 208 Q 94 202 8 208 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 94 204 L 94 218" fill="none" stroke="var(--thejawn-ink)" stroke-width="1.6" stroke-linecap="round"/>
+				<circle cx="94" cy="199" r="2" fill="var(--thejawn-yellow, #fbea00)" stroke="var(--thejawn-ink)" stroke-width="1.2"/>
+				<path d="M 62 199 Q 70 205 78 200 M 126 199 Q 118 205 110 200"
+				      fill="none" stroke="var(--thejawn-yellow, #fbea00)" stroke-width="1.5" stroke-dasharray="3 2" stroke-linecap="round"/>
+				<path d="M 57 224 L 91 224 M 97 224 C 110 228 122 228 130 222"
+				      fill="none" stroke="var(--thejawn-ink)" stroke-width="1.5" stroke-linecap="round" opacity="0.6"/>
+			</g>
+			
+			<g data-outfit="leather_jacket" clip-path="url(#thejawn-body-clip)" style="display:none">
+				<path d="M 22 165 C 4 172 2 210 2 224 L 78 224 L 76 196 L 68 180 Z"
+				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 147 167 C 196 172 196 202 196 231 L 104 231 L 110 224 L 112 196 L 120 180 Z"
+				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 68 180 L 48 167 L 66 173 L 66 185 Z M 120 180 L 140 167 L 122 173 L 122 185 Z"
+				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
+				<path d="M 94 184 L 94 224" fill="none" stroke="var(--accent, #2a7fa0)" stroke-width="2.5" stroke-linecap="round"/>
+				<circle cx="94" cy="187" r="2.6" fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="1.5"/>
+				<path d="M 56 214 Q 94 208 126 214 L 126 222 Q 94 216 56 222 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
+			</g>
+			
+			<g data-outfit="top_hat" data-motion="hat" data-pivot="100 58" data-swing="5" data-speed="0.65" style="display:none">
+				<path d="M 62 54 Q 100 46 138 54 Q 146 60 138 64 Q 100 58 62 64 Q 54 60 62 54 Z"
+				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 82 54 C 82 30 86 12 100 8 C 114 12 118 30 118 54 Z"
+				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 82 46 Q 100 42 118 46 L 118 54 Q 100 50 82 54 Z"
+				      fill="var(--thejawn-yellow, #fbea00)" stroke="var(--thejawn-ink)" stroke-width="1.5"/>
+			</g>
+			
+			<g data-outfit="cowboy_hat" data-motion="hat" data-pivot="100 60" data-swing="5" data-speed="0.65" style="display:none">
+				<path d="M 48 58 Q 70 44 100 44 Q 130 44 152 58 Q 162 66 150 72 Q 140 66 130 64 Q 116 60 100 60 Q 84 60 70 64 Q 60 66 50 72 Q 38 66 48 58 Z"
+				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 82 52 C 82 34 86 18 100 12 C 114 18 118 34 118 52 Z"
+				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 82 44 Q 100 40 118 44 L 118 52 Q 100 48 82 52 Z"
+				      fill="var(--thejawn-yellow, #fbea00)" stroke="var(--thejawn-ink)" stroke-width="1.5"/>
+				<rect x="97" y="44" width="6" height="6" rx="1" fill="var(--thejawn-yellow, #fbea00)" stroke="var(--thejawn-ink)" stroke-width="1.5"/>
+			</g>
+			
+			<g data-outfit="ballcap" data-motion="hat" data-pivot="106 60" data-swing="5" data-speed="0.65" style="display:none">
+				<path d="M 66 60 C 68 34 86 22 108 24 C 130 26 146 40 148 58 L 144 64 C 126 50 100 46 78 58 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 144 58 Q 176 66 164 80 Q 150 72 138 66 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<circle cx="106" cy="26" r="4.5" fill="var(--thejawn-yellow, #fbea00)" stroke="var(--thejawn-ink)" stroke-width="2"/>
+				<path d="M 108 24 Q 104 44 100 62" fill="none" stroke="var(--thejawn-ink)" stroke-width="1.5" opacity="0.6"/>
+			</g>
+			
+			<g data-outfit="toque" data-motion="hat" data-pivot="104 62" data-swing="5" data-speed="0.65" style="display:none">
+				<path d="M 68 62 C 66 36 84 22 104 22 C 124 22 142 36 140 62 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 66 60 Q 104 72 142 60 L 142 70 Q 104 82 66 70 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 84 30 L 82 60 M 96 26 L 95 58 M 112 26 L 113 58 M 124 30 L 126 60"
+				      fill="none" stroke="var(--thejawn-ink)" stroke-width="1.3" opacity="0.5"/>
+				<circle cx="104" cy="18" r="6" fill="var(--thejawn-yellow, #fbea00)" stroke="var(--thejawn-ink)" stroke-width="2"/>
+			</g>
+			
+			<g data-outfit="hoodie" clip-path="url(#thejawn-body-clip)" style="display:none">
+				<path d="M 21 164 C 4 172 2 210 2 230 L 78 230 C 66 216 64 196 72 180 C 56 187 40 180 21 164 Z"
+				      fill="#5b4bb8" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 147 167 C 196 172 196 202 196 230 L 110 230 L 110 228 L 112 196 L 122 180 Z"
+				      fill="#5b4bb8" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 78 184 C 86 190 104 190 112 184 L 110 194 C 103 199 85 199 80 194 Z"
+				      fill="#493a99" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
+				<path d="M 86 194 L 82 210 M 104 194 L 108 210"
+				      fill="none" stroke="var(--thejawn-white, #fff)" stroke-width="2.2" stroke-linecap="round"/>
+				<path d="M 72 212 Q 94 206 116 212 L 116 224 Q 94 218 72 224 Z"
+				      fill="#493a99" stroke="var(--thejawn-ink)" stroke-width="1.8" stroke-linejoin="round"/>
+			</g>
+		</g>
+
+		
+		<g id="thejawn-weather" data-weather-coat-nudge="-8" style="display:none" aria-hidden="true"></g>
+
+		
+		<g id="thejawn-accessories">
+			<g data-accessory="bowtie" style="display:none">
+				<path d="M 96 204 L 82 196 L 82 212 Z M 96 204 L 110 196 L 110 212 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
+			</g>
+			
+			<g data-accessory="tie" data-motion="tie" data-pivot="94 190" data-swing="5" data-speed="0.8" style="display:none">
+				<path d="M 89 186 L 99 186 L 102 219 L 94 227 L 86 219 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
+				<path d="M 89 186 L 99 186 L 96 194 L 92 194 Z"
+				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="1.5" stroke-linejoin="round"/>
+			</g>
+			
+			<g data-accessory="medal" style="display:none">
+				<path d="M 84 188 L 92 188 L 96 202 L 88 206 L 80 202 Z"
+				      fill="#b8232f" stroke="var(--thejawn-ink)" stroke-width="1.5" stroke-linejoin="round"/>
+				<circle cx="88" cy="206" r="6" fill="var(--thejawn-yellow, #fbea00)" stroke="var(--thejawn-ink)" stroke-width="1.8"/>
+				<path d="M 88 202 L 88 210 M 84 206 L 92 206"
+				      stroke="var(--thejawn-ink)" stroke-width="1.2" stroke-linecap="round"/>
+			</g>
+		</g>
+
+		
+		<g id="thejawn-arms" opacity="0" pointer-events="none">
+			<g id="thejawn-arm-left" data-arm-pivot="58 166" data-arm-open="145">
+				<path d="M 58 166 C 46 178 42 192 46 204" fill="none"
+				      stroke="var(--thejawn-ink)" stroke-width="19" stroke-linecap="round"/>
+				<path d="M 58 166 C 46 178 42 192 46 204" fill="none"
+				      stroke="var(--thejawn-yellow, #fbea00)" stroke-width="15" stroke-linecap="round"/>
+				<circle cx="46" cy="204" r="9" fill="var(--thejawn-yellow, #fbea00)"
+				        stroke="var(--thejawn-ink)" stroke-width="3"/>
+			</g>
+			<g id="thejawn-arm-right" data-arm-pivot="142 166" data-arm-open="145">
+				<path d="M 142 166 C 154 178 158 192 154 204" fill="none"
+				      stroke="var(--thejawn-ink)" stroke-width="19" stroke-linecap="round"/>
+				<path d="M 142 166 C 154 178 158 192 154 204" fill="none"
+				      stroke="var(--thejawn-yellow, #fbea00)" stroke-width="15" stroke-linecap="round"/>
+				<circle cx="154" cy="204" r="9" fill="var(--thejawn-yellow, #fbea00)"
+				        stroke="var(--thejawn-ink)" stroke-width="3"/>
+			</g>
+		</g>
+	</g>
+</svg>

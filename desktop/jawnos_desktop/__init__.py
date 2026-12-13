@@ -7,7 +7,9 @@ two things on a desktop:
     jawnos_desktop.core   the supervisor (start/stop/restart, ports, settings)
     jawnos_desktop.bridge the toolkit-neutral page bridge (app key, scripts)
     jawnos_desktop.ble    the BLE bridge (BlueZ over D-Bus)
+    jawnos_desktop.voice  the desktop wake-word listener (opt-in)
     jawnos_desktop.cli    the ``jawnosctl`` command line
+    jawnos_desktop.companion  start/stop the floating Jawn with the app
     jawnos_desktop.qt_shell  the default ``jawnos-desktop`` view (Qt WebEngine)
     jawnos_desktop.qt_panel  the Qt control panel (the admin window)
     jawnos_desktop.engine    the engine registry (availability + capabilities)
@@ -39,5 +41,6 @@ PKG_DIR = os.path.dirname(os.path.abspath(__file__))
 # .../desktop/
 DESKTOP_DIR = os.path.dirname(PKG_DIR)
 
-__all__ = ["core", "bridge", "ble", "cli", "engine", "gtk_shell", "gtk_panel",
-           "qt_shell", "qt_panel", "shell", "__version__", "PKG_DIR", "DESKTOP_DIR"]
+__all__ = ["core", "bridge", "ble", "cli", "companion", "engine", "gtk_shell", "gtk_panel",
+           "qt_shell", "qt_panel", "shell", "voice", "usage", "__version__",
+           "PKG_DIR", "DESKTOP_DIR"]

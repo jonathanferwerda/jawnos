@@ -7,6 +7,38 @@ input sources matter — the checklist lives in `docs/voice-wake-words.md` under
 "T-Deck parity" below); the other sources here are still a design, and the decision
 points are still open.
 
+## Desktop listener (landed)
+
+The Linux desktop now has the piece this file designed: `desktop/jawnos-voice-daemon`
+(turned on with `jawnosctl voice enable`). It captures 16 kHz mono from
+PipeWire/PulseAudio/ALSA, gates on the **same** `hey_jawn` microWakeWord model and
+`micro_features` front-end the watch uses (`desktop/wakeword/` compiles them for the
+host from `~/jawnos-fw`), endpoints the question on the room's own floor, sends the clip
+to `/manager/help/listen`, runs the turn through `/manager/help/act` in the Help thread,
+and speaks the answer with the house Piper voice. The wake phrase is stripped before the
+Guide sees it; a follow-up window mirrors the Help window's Converse mode.
+
+The gate is off by default and is an explicit opt-in (`jawnosctl voice enable`), which is
+the privacy default this file asked for. Mic selection is the `input` setting in
+`~/.config/jawnos/voice.json` (`jawnosctl voice enable --input NAME`), also exposed by
+the Sound app's **Voice** pill and the taskbar's Sound panel. The setting may name
+`engine`, which follows the `jawnos-audio` patchbay's bound input node (`plan.inputs`)
+and reopens the mic when the plan changes. While the gate is armed the draggable Jawn
+on the desktop wears a listening ring and badge; his speech bubble carries the transcript
+and the answer, and its × (or the close badge on his shoulder) stops the listener. The
+default output is ducked to 10% while the question is recorded, then restored before the
+reply — a film or song on the speakers is not sent to whisper — with a durable volume
+marker and startup recovery. The turn runs through the spoken `voice_brain` the watch
+uses, so it can act (play/pause, appointments, notes) and ask its own confirmation.
+On an X11 desktop the `jawnos-voice-widget` service is the floating Jawn: an
+always-on-top, draggable GTK face with a listening ring/badge and a speech bubble,
+which hides the page companion on that machine while it runs. A bare pause is
+taken as the Music transport, so "pause Star Trek" does not become a search.
+The page reports its in-app windows and the companion's ranked spots, so the
+floating Jawn steps to a clear usual spot instead of covering the Music player.
+Only "Hey Jawn" fires: `jawn_do` is still the same model bytes. A turn whose action
+needs the browser (pressing a window control) is refused rather than run blind.
+
 ## T-Deck parity
 
 The deck's spoken checklist is kept in `docs/voice-wake-words.md` ("T-Deck parity").
@@ -30,7 +62,8 @@ ship, acks and the serial tools — is still the deck's gap.
 **Native, in the app, handled behind the scenes** — not the browser:
 
 - **Desktop app (Linux):** no OS restriction on a background mic; a "voice listener"
-  service fits beside the existing BT-bridge daemon. Straightforward.
+  service fits beside the existing BT-bridge daemon. Straightforward. *Built:* see
+  "Desktop listener (landed)" above.
 - **Termux fork (Android):** needs a real **foreground service** (persistent
   notification + `RECORD_AUDIO`, and the `microphone` FGS type on Android 14+). Termux
   alone gets killed in the background — which is why `termux-tts` / `termux-dialog
@@ -133,9 +166,9 @@ copy arrives first (`lib/JawnOS/Domain/Ai.pm`, `docs/transcription-roadmap.md`).
 
 1. **Pico mic + gain spec, and the SDK port** (same models).
 2. **Far-field augmentation** for the wake-word training notebook.
-3. **Desktop/phone always-on listener** — native daemon reusing the watch's models +
-   `micro_features`, POSTing to the existing `/watch/voice` (everything downstream works).
-   Then the Android foreground service.
+3. **Phone always-on listener** — the desktop half is built (above); the Android
+   foreground service and the Pico port remain. The desktop daemon's clip and
+   endpoint code is the reference. `jawn_do` still needs its own trained model.
 4. **ES7210 mic-gain** on the watch (helps the close/whisper case actually used today).
 5. **WiFi-join verification** on the watch (creds are in the DB; just needs the join).
 6. **A spoken reply on a machine with no piper.** The Android app runtime runs no glibc

@@ -295,27 +295,70 @@ class ManagerClient:
         self._base = None
         self._last_attempt = time.time()
 
+    def reset_session(self):
+        """Throw away the cookie and mint a fresh one on the next request.
+
+        The manager restarts often while the desktop keeps running; the old
+        cookie then answers with the gate page and every voice turn would be
+        lost until the process restarted.
+        """
+        with self._lock:
+            self._jar.clear()
+            self._base = None
+            self._last_attempt = 0.0
+
     # ---- requests --------------------------------------------------------
 
-    def _request(self, path, data=None):
+    def _send(self, path, body=None, content_type=None, limit=65536, timeout=None):
+        """One authenticated request. Returns the raw bytes, or None."""
         with self._lock:
             self._ensure_locked()
             base = self._base or ("https://127.0.0.1:%d"
                                   % core.jawn_working_port(self.jawn_dir))
             url = base + path
-            body = urllib.parse.urlencode(data).encode("utf-8") if data else None
             headers = {"X-Requested-With": "jawnos-usage"}
             if body is not None:
-                headers["Content-Type"] = "application/x-www-form-urlencoded"
+                headers["Content-Type"] = content_type or "application/octet-stream"
             request = urllib.request.Request(url, data=body, headers=headers)
             try:
-                with self._opener.open(request, timeout=self.timeout) as response:
-                    return json.loads(response.read(65536).decode("utf-8", "replace"))
+                with self._opener.open(request, timeout=timeout or self.timeout) as response:
+                    return response.read(limit)
             except urllib.error.HTTPError as exc:
                 self.log.debug("manager answered %s for %s", exc.code, path)
             except Exception as exc:
                 self.log.debug("manager request %s failed: %s", path, exc)
             return None
+
+    def _request(self, path, data=None, timeout=None):
+        body = urllib.parse.urlencode(data).encode("utf-8") if data else None
+        raw = self._send(path, body, "application/x-www-form-urlencoded",
+                         timeout=timeout)
+        if raw is None:
+            return None
+        try:
+            return json.loads(raw.decode("utf-8", "replace"))
+        except ValueError:
+            return None
+
+    def post_form(self, path, data=None, timeout=None):
+        """POST urlencoded fields, returning the parsed JSON answer."""
+        return self._request(path, data, timeout=timeout)
+
+    def post_bytes(self, path, body, content_type="application/octet-stream",
+                   timeout=None):
+        """POST a raw body (a clip), returning the parsed JSON answer."""
+        raw = self._send(path, body, content_type, timeout=timeout)
+        if raw is None:
+            return None
+        try:
+            return json.loads(raw.decode("utf-8", "replace"))
+        except ValueError:
+            return None
+
+    def get_text(self, path, limit=1048576, timeout=None):
+        """GET a page as text (the Help window's model list lives in one)."""
+        raw = self._send(path, None, None, limit=limit, timeout=timeout)
+        return raw.decode("utf-8", "replace") if raw is not None else None
 
     def post_session(self, record):
         """POST one finished span. Returns True when the manager accepted it."""

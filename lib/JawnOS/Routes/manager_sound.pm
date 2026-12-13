@@ -22,6 +22,14 @@ sub routes {
 		[53037, 'post', '/manager/sound/monitor', 'action_53037'],
 		[53038, 'get',  '/manager/sound/targets', 'action_53038'],
 		[53039, 'post', '/manager/sound/target',  'action_53039'],
+		[53050, 'get',  '/manager/sound/wake',    'action_53050'],
+		[53051, 'post', '/manager/sound/wake',    'action_53051'],
+		[53052, 'post', '/manager/sound/wake/notice', 'action_53052'],
+		[53053, 'post', '/manager/sound/wake/ask',    'action_53053'],
+		[53054, 'get',  '/manager/sound/wake/face', 'action_53054'],
+		[53055, 'get',  '/manager/sound/wake/layout', 'action_53055'],
+		[53056, 'post', '/manager/sound/wake/layout', 'action_53056'],
+		[53057, 'get',  '/manager/sound/wake/menu',   'action_53057'],
 	);
 }
 

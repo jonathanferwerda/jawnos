@@ -1,0 +1,188 @@
+# tests-for: lib/JawnOS/Domain/Voice.pm lib/JawnOS/Controller/manager_sound.pm lib/JawnOS/Routes/manager_sound.pm templates/apps/sound.html.ep templates/manager.html.ep public/js/manager/sound.js public/js/manager/taskbar_sound.js public/js/manager/thejawn_companion.js public/css/manager.css desktop/jawnos_desktop/voice.py desktop/jawnos_desktop/widget.py desktop/jawnos_desktop/placement.py desktop/jawnos_desktop/companion.py desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/gtk_panel.py desktop/install.sh
+# covers:    the wake word in Sound - its one settings/state pair, the route,
+#            the window's dropdown and the taskbar's row
+
+use strict;
+use warnings;
+
+use FindBin;
+use File::Path qw(make_path);
+use File::Temp qw(tempdir);
+use Test::More;
+
+use lib "$FindBin::Bin/../lib";
+
+my $root = "$FindBin::Bin/..";
+
+my $tmp = tempdir(CLEANUP => 1);
+local $ENV{XDG_CONFIG_HOME} = "$tmp/config";
+local $ENV{XDG_STATE_HOME} = "$tmp/state";
+local $ENV{JAWNOS_WAKEWORD} = "$tmp/jawnos-wakeword";
+
+require JawnOS::Domain::Voice;
+
+my $saved = JawnOS::Domain::Voice::voice_save({
+	mode => 'vad',
+	input => 'engine',
+	cutoff => 0.4,
+	duck => 0,
+});
+ok($saved->{ok}, 'the settings save');
+is($saved->{settings}{mode}, 'vad', 'the mode is stored');
+is($saved->{settings}{input}, 'engine', 'the engine input is stored');
+is($saved->{settings}{cutoff}, 0.4, 'the cutoff is stored');
+is($saved->{settings}{duck}, 0, 'the ducking choice is stored');
+my $mode = (stat(JawnOS::Domain::Voice::voice_settings_path()))[2] & 07777;
+is(sprintf('%o', $mode), '600', 'the settings file is private');
+
+my $status = JawnOS::Domain::Voice::voice_status({
+	inputs => [ { id => 'mic0', name => 'Built-in Mic' } ],
+});
+ok($status->{ok}, 'the reading answers');
+ok($status->{enabled}, 'the mode turns the listener on');
+is($status->{mode_label}, 'Any speech', 'the dropdown label is the house label');
+is(scalar(@{ $status->{modes} }), 4, 'four wake choices');
+my @values = map { $_->{value} } @{ $status->{modes} };
+is_deeply(\@values, [qw(off hey_jawn jawn_do vad)], 'off, Hey Jawn, Jawn Do, any speech');
+my @inputs = map { $_->{value} } @{ $status->{inputs} };
+is_deeply(\@inputs, ['', 'engine', 'mic0'], 'default, engine input, then the devices');
+
+# The control path talks to the desktop's own CLI. A fake records the two
+# words instead of starting a listener or a service on the test box.
+my $cli_log = "$tmp/cli.log";
+my $cli = "$tmp/jawnosctl";
+open my $cli_fh, '>', $cli or die $!;
+print {$cli_fh} "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> '$cli_log'\nexit 0\n";
+close $cli_fh;
+chmod 0755, $cli;
+local $ENV{JAWNOSCTL} = $cli;
+open my $helper_fh, '>', "$tmp/jawnos-wakeword" or die $!;
+print {$helper_fh} "#!/bin/sh\nexit 0\n";
+close $helper_fh;
+chmod 0755, "$tmp/jawnos-wakeword";
+my $enabled = JawnOS::Domain::Voice::voice_control('enable', { mode => 'hey_jawn' });
+ok($enabled->{ok}, 'enable starts the listener through the CLI');
+ok(JawnOS::Domain::Voice::voice_settings()->{enabled}, 'and leaves it enabled');
+my $disabled = JawnOS::Domain::Voice::voice_control('disable', {});
+ok($disabled->{ok}, 'disable stops it');
+ok(!JawnOS::Domain::Voice::voice_settings()->{enabled}, 'and leaves it off');
+my $logged = do { open my $fh, '<', $cli_log or die $!; local $/; <$fh> };
+like($logged, qr/voice enable/, 'the CLI was asked to enable');
+like($logged, qr/voice disable/, 'the CLI was asked to disable');
+
+# The state file the listener writes is what the window reads back.
+my $state_path = JawnOS::Domain::Voice::voice_state_path();
+make_path("$tmp/state/jawnos");
+open my $state_fh, '>', $state_path or die $!;
+print {$state_fh} '{"running":0,"enabled":1,"gate_ready":0,"last_heard":"hello there","engine":{"ok":1,"patching":1,"input":"alsa_input.usb-Mic"},"updated":1}';
+close $state_fh;
+my $heard = JawnOS::Domain::Voice::voice_status({ inputs => [ { id => 'mic0', name => 'Built-in Mic' } ] });
+is($heard->{last_heard}, 'hello there', 'the last heard line rides the reading');
+is($heard->{engine}{input}, 'alsa_input.usb-Mic', 'the engine input rides the reading');
+
+my $off = JawnOS::Domain::Voice::voice_save({ mode => 'off' });
+ok($off->{ok}, 'off saves');
+ok(!$off->{settings}{enabled}, 'off disables the listener');
+my $bad = JawnOS::Domain::Voice::voice_save({ cutoff => 2 });
+ok(!$bad->{ok}, 'a cutoff above one is refused');
+
+my $routes = do { open my $fh, '<', "$root/lib/JawnOS/Routes/manager_sound.pm" or die $!; local $/; <$fh> };
+like($routes, qr{/manager/sound/wake}, 'the wake route is registered');
+like($routes, qr{/manager/sound/wake/notice}, 'the notice route is registered');
+my $controller = do { open my $fh, '<', "$root/lib/JawnOS/Controller/manager_sound.pm" or die $!; local $/; <$fh> };
+like($controller, qr{sub action_53050}, 'the reading route');
+like($controller, qr{sub action_53051}, 'the write route');
+like($controller, qr{sub action_53052}, 'the notice route');
+like($controller, qr{JawnOS::Domain::Voice::voice_status}, 'the reading is carried in sound_status');
+
+my $template = do { open my $fh, '<', "$root/templates/apps/sound.html.ep" or die $!; local $/; <$fh> };
+like($template, qr{id="sound_section_voice"}, 'the Voice section');
+like($template, qr{id="sound_wake_mode"}, 'the wake-word dropdown');
+like($template, qr{id="sound_wake_input"}, 'the microphone dropdown');
+like($template, qr{id="sound_wake_duck"}, 'the ducking switch');
+
+my $sound = do { open my $fh, '<', "$root/public/js/manager/sound.js" or die $!; local $/; <$fh> };
+like($sound, qr{function soundWakeRender}, 'the window renders the reading');
+like($sound, qr{/manager/sound/wake}, 'the window posts the route');
+my $taskbar = do { open my $fh, '<', "$root/public/js/manager/taskbar_sound.js" or die $!; local $/; <$fh> };
+like($taskbar, qr{function jawnosSoundTaskbarWakeSection}, 'the taskbar has a wake row');
+like($taskbar, qr{data-sound-wake-mode}, 'the taskbar has the dropdown');
+
+my $shell = do { open my $fh, '<', "$root/templates/manager.html.ep" or die $!; local $/; <$fh> };
+like($shell, qr{thejawn_companion_listening}, 'the companion has a listening state');
+like($shell, qr{thejawn_voice_close}, 'the companion has a click-to-close badge');
+my $companion = do { open my $fh, '<', "$root/public/js/manager/thejawn_companion.js" or die $!; local $/; <$fh> };
+like($companion, qr{function thejawnVoiceState}, 'the companion handles the voice state');
+like($companion, qr{function thejawnVoiceStop}, 'the companion can stop the listener');
+my $wshandler = do { open my $fh, '<', "$root/public/js/manager/websocket/01_message_handler.js" or die $!; local $/; <$fh> };
+like($wshandler, qr{type.*voice}, 'the page receives the voice state frame');
+
+my $widget = do { open my $fh, '<', "$root/desktop/jawnos_desktop/widget.py" or die $!; local $/; <$fh> };
+like($widget, qr{class FloatingJawn}, 'the native floating Jawn exists');
+like($widget, qr{set_keep_above\(True\)}, 'it floats above other windows');
+like($widget, qr{def show_bubble}, 'it has a speech bubble');
+like($widget, qr{def outfit_svg}, 'it wears the same daily outfits as the page');
+like($widget, qr{def gaze_svg}, 'its eyes follow the pointer');
+like($widget, qr{def hearing_svg}, 'it has an I-heard-you pose');
+like($widget, qr{def set_state\(self, listening, capturing, busy\)}, 'the widget shows heard and thinking states');
+like($widget, qr{was_capturing}, 'the heard pose is edge-triggered');
+like($widget, qr{def _avoid_tick}, 'the widget steps off an in-app window');
+like($widget, qr{set_accept_focus\(False\)}, 'the widget never takes keyboard focus');
+like($widget, qr{def _apply_status}, 'the widget honours calm and idle status');
+like($widget, qr{def _load_face_async}, 'the widget follows the front app character');
+like($widget, qr{face_cache_path}, 'the widget keeps a face for a locked house');
+ok(-s "$root/desktop/jawnos_desktop/face.svg", 'a fallback face ships with the widget');
+my $placement = do { open my $fh, '<', "$root/desktop/jawnos_desktop/placement.py" or die $!; local $/; <$fh> };
+like($placement, qr{def choose_spot}, 'placement ranks a clear usual spot first');
+like($placement, qr{def remember_spot}, 'a person\'s drop is remembered as a usual spot');
+my $routes = do { open my $fh, '<', "$root/lib/JawnOS/Routes/manager_sound.pm" or die $!; local $/; <$fh> };
+like($routes, qr{/manager/sound/wake/layout}, 'the page can report its layout to the manager');
+my $domain = do { open my $fh, '<', "$root/lib/JawnOS/Domain/Voice.pm" or die $!; local $/; <$fh> };
+like($domain, qr{sub voice_widget_running}, 'the manager can tell the widget is running');
+like($domain, qr{sub voice_widget_layout_save}, 'the manager keeps the reported page layout');
+like($domain, qr{widget_running =>}, 'the wake reading says whether the widget owns the desk');
+like($companion, qr{widget_running}, 'the page watches the native widget through the wake reading');
+like($companion, qr{thejawnVoiceNativeWatch}, 'the page takes its companion back when the widget quits');
+like($companion, qr{thejawnVoiceLayoutReport}, 'the page reports the windows under the floating Jawn');
+my $manager = do { open my $fh, '<', "$root/templates/manager.html.ep" or die $!; local $/; <$fh> };
+like($manager, qr{data-companion-on}, 'the page remembers the companion setting the widget overrode');
+like($manager, qr{thejawn_companion_menu_sep}, 'the merged menu can draw a separator');
+
+# One shared context menu: the page and the native widget read the same rows
+# and map each id to their own action.
+my $menu = JawnOS::Domain::Voice::voice_companion_menu();
+ok(ref $menu eq 'HASH' && ref $menu->{groups} eq 'ARRAY', 'the one companion menu exists');
+my @menu_ids = map { map { $_->{id} } @{ $_->{items} || [] } } @{ $menu->{groups} || [] };
+is_deeply(\@menu_ids,
+	[qw(status:active status:calm status:idle position:pin outfit:next listen:toggle open:ui quit:jawn)],
+	'status and position from the page, the commands from the widget, all on both');
+like($routes, qr{/manager/sound/wake/menu}, 'the shared menu has a route');
+like($controller, qr{sub action_53057}, 'the shared menu action');
+like($companion, qr{/manager/sound/wake/menu}, 'the page menu reads the shared spec');
+like($companion, qr{function thejawnCompanionMenuAct}, 'the page maps a menu id to an action');
+like($companion, qr{function thejawnVoiceStart}, 'the page menu can start listening');
+like($companion, qr{function thejawnCompanionNextOutfit}, 'the page menu can change the outfit');
+like($widget, qr{def _menu_act}, 'the native menu maps a menu id to an action');
+like($widget, qr{def _pin_position}, 'the native menu pins the number 1 position');
+like($widget, qr{/manager/sound/wake/menu}, 'the native menu reads the shared spec');
+like($widget, qr{--desktop-pid}, 'the widget can be tied to the desktop app');
+like($widget, qr{def _watch_desktop}, 'the widget quits when the desktop app does');
+my $companion_mod = do { open my $fh, '<', "$root/desktop/jawnos_desktop/companion.py" or die $!; local $/; <$fh> };
+like($companion_mod, qr{def start\(}, 'the app starts the floating Jawn');
+like($companion_mod, qr{def stop\(}, 'the app stops the floating Jawn');
+like($companion_mod, qr{def running\(}, 'the app can tell he is already running');
+my $qt = do { open my $fh, '<', "$root/desktop/jawnos_desktop/qt_shell.py" or die $!; local $/; <$fh> };
+like($qt, qr{companion\.start\(os\.getpid\(\)\)}, 'the Qt shell starts him with the app');
+like($qt, qr{companion\.stop\(\)}, 'the Qt shell stops him on the way out');
+my $gtk = do { open my $fh, '<', "$root/desktop/jawnos_desktop/gtk_panel.py" or die $!; local $/; <$fh> };
+like($gtk, qr{companion\.start\(os\.getpid\(\)\)}, 'the GTK shell starts him with the app');
+like($gtk, qr{companion\.stop\(\)}, 'the GTK shell stops him on the way out');
+my $widget_unit = do { open my $fh, '<', "$root/desktop/systemd/jawnos-voice-widget.service.in" or die $!; local $/; <$fh> };
+like($widget_unit, qr{jawnos-voice-widget}, 'the widget has a user service');
+like($widget_unit, qr{normally started by jawnos-desktop}, 'the unit says the app owns the normal run');
+my $installer = do { open my $fh, '<', "$root/desktop/install.sh" or die $!; local $/; <$fh> };
+like($installer, qr{jawnos-voice-widget}, 'the installer knows the widget');
+unlike($installer, qr{enable --now jawnos-voice-widget}, 'the widget is not a login service');
+like($installer, qr{starts with jawnos-desktop and stops when it quits}, 'the installer says who owns the widget');
+
+done_testing();

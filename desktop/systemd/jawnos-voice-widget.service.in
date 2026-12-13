@@ -1,0 +1,13 @@
+[Unit]
+Description=JawnOS floating Jawn (manual run; normally started by jawnos-desktop)
+Documentation=https://github.com/jonathanferwerda/jawnos
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=@PYTHON@ @DESKTOP@/jawnos-voice-widget
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

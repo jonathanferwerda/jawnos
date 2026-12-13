@@ -169,6 +169,12 @@
 	<% my $companion_character = eval {
 		&subs::guide_character_normalize(&subs::guide_character_setting('guide_character'));
 	} || 'jawn'; %>
+	<% my $voice_listening = 0;
+	   eval { require JawnOS::Domain::Voice; $voice_listening = JawnOS::Domain::Voice::voice_status({ inputs => [] })->{'listening'} ? 1 : 0; }; %>
+	<% my $voice_label = eval { JawnOS::Domain::Voice::voice_status({ inputs => [] })->{'mode_label'} } || 'Hey Jawn'; %>
+	<% my $voice_native = eval { JawnOS::Domain::Voice::voice_widget_running() } || 0;
+	   my $companion_setting_on = $companion_on;
+	   if ($voice_native) { $voice_listening = 0; $companion_on = 0; } %>
 	<% my $companion_shuffle_minutes = eval { &subs::guide_character_shuffle_minutes() } || 720; %>
 	<% my $companion_part = eval { &subs::guide_character_partial($companion_character) } || 'persona/face'; %>
 	<% my $companion_data = eval { &subs::guide_character_data($companion_character) }; %>
@@ -205,6 +211,7 @@
 	.thejawn_companion_menu_row:focus { background: var(--panel-2); outline: none; }
 	.thejawn_companion_menu_row[aria-checked="true"] { font-weight: 600; }
 	.thejawn_companion_menu_check { width: 1em; text-align: center; opacity: .85; }
+	.thejawn_companion_menu_sep { height: 0; margin: 4px 2px; border-top: 1px solid var(--line); opacity: .7; }
 	/* His speech bubble: the unprompted line, with quick replies. It rides
 	   beside the face when it can, otherwise above or below, and never starts
 	   a drag. */
@@ -276,6 +283,42 @@
 		cursor: var(--jawnos-cursor-pointer, pointer);
 	}
 
+	/* The voice listener on the desk: a ring and a small badge while it is
+	   armed, a faster ring while the question is recorded, and a close badge
+	   that stops the listener without saying "bye jawn". */
+	#thejawn_companion.thejawn_companion_listening::before {
+		content: "● Listening"; position: absolute; left: 50%; top: -19px; bottom: auto;
+		transform: translateX(-50%); padding: 1px 7px; border-radius: 999px;
+		background: #ffd400; color: #111; font-size: 10px; font-weight: 600;
+		letter-spacing: .02em; white-space: nowrap; pointer-events: none;
+		box-shadow: 0 2px 8px rgba(0,0,0,.28);
+	}
+	#thejawn_companion.thejawn_companion_listening::after {
+		content: ""; position: absolute; top: -7px; right: -7px; bottom: -7px; left: -7px;
+		border: 2px solid #ffd400; border-radius: 50%;
+		box-shadow: 0 0 14px rgba(255,212,0,.85);
+		animation: thejawn_voice_pulse 1.8s ease-in-out infinite;
+		pointer-events: none;
+	}
+	#thejawn_companion.thejawn_companion_listening.thejawn_companion_hearing::after {
+		border-color: #ff8c00; box-shadow: 0 0 20px rgba(255,140,0,.9);
+		animation-duration: .55s;
+	}
+	@keyframes thejawn_voice_pulse {
+		0%, 100% { opacity: .4; transform: scale(.98); }
+		50% { opacity: 1; transform: scale(1.04); }
+	}
+	.thejawn_voice_close {
+		position: absolute; top: -10px; right: -10px; z-index: 990002;
+		display: none; width: 22px; height: 22px; padding: 0; line-height: 20px;
+		border: 1px solid var(--line); border-radius: 50%;
+		background: var(--panel); color: var(--ink); font: inherit; font-size: 15px;
+		cursor: var(--jawnos-cursor-pointer, pointer);
+	}
+	#thejawn_companion.thejawn_companion_listening .thejawn_voice_close { display: block; }
+	#thejawn_companion .thejawn_bubble[data-voice] .thejawn_bubble_row,
+	#thejawn_companion .thejawn_bubble[data-voice] .thejawn_bubble_actions { display: none; }
+
 	/* Near the top of the glass the bubble hangs below him, tail up. */
 	#thejawn_companion .thejawn_bubble.thejawn_bubble_below { bottom: auto; top: calc(100% + 12px); }
 	#thejawn_companion .thejawn_bubble.thejawn_bubble_below::before,
@@ -333,11 +376,14 @@
 	}
 	</style>
 	<div id="thejawn_companion" role="button" tabindex="0" aria-label="<%= $companion_name %>"
+		class="<%= $voice_listening ? 'thejawn_companion_listening' : '' %>"
 		data-character-choice="<%= $companion_character %>" data-face-choice="<%= $companion_character %>"
 		data-shuffle-minutes="<%= $companion_shuffle_minutes %>"
-		data-on="<%= $companion_on ? 'on' : 'off' %>" data-mood="<%= $companion_mood %>" data-size="<%= $companion_size %>"
+		data-on="<%= $companion_on ? 'on' : 'off' %>" data-voice-on="<%= $voice_listening ? '1' : '0' %>" data-voice-native="<%= $voice_native ? '1' : '0' %>" data-companion-on="<%= $companion_setting_on ? 'on' : 'off' %>" data-voice-label="<%= $voice_label %>"
+		data-mood="<%= $companion_mood %>" data-size="<%= $companion_size %>"
 		data-status="<%= $companion_status %>" data-compact="<%= $companion_compact %>"
-		style="position:fixed;right:16px;bottom:64px;width:<%= $companion_dim->[0] %>px;height:<%= $companion_dim->[1] %>px;z-index:990000;display:<%= $companion_on ? '' : 'none' %>;">
+		style="position:fixed;right:16px;bottom:64px;width:<%= $companion_dim->[0] %>px;height:<%= $companion_dim->[1] %>px;z-index:990000;display:<%= ($companion_on || $voice_listening) ? '' : 'none' %>;">
+		<% if ($voice_listening) { %><button type="button" class="thejawn_voice_close" aria-label="<%= &subs::ui('Stop listening') %>" title="<%= &subs::ui('Stop listening') %>" onclick="fetch('/manager/sound/wake',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'action=disable'}).then(function(){location.reload();});return false;">×</button><% } %>
 		<%= include $companion_part, %companion_face_args %>
 		<div class="thejawn_bubble" hidden>
 			<div class="thejawn_bubble_top">

@@ -1,7 +1,7 @@
 # JawnOS for Linux (and the desktop)
 
-This is the desktop port of the JawnOS Android app: the same two jobs, on a
-normal Linux desktop.
+This is the desktop port of the JawnOS Android app: the same jobs, on a normal
+Linux desktop.
 
 1. **A supervisor** — start, stop and restart the jawn Perl tree, open its UI or
    its log, and report whether it is up. This mirrors the phone's dashboard.
@@ -10,6 +10,9 @@ normal Linux desktop.
    board and relays the same JSON the rest of jawn already speaks. The wire
    protocol is identical, so `scripts/jawn-bt` and jawn's own Perl listener work
    against it with no changes.
+3. **A wake-word listener** (opt-in) — the desktop half of the watch's voice
+   path: the same microWakeWord gate, whisper on the utterance after it, and the
+   Guide's answer spoken with the house voice. See "Wake word" below.
 
 It runs on any distribution: the only requirements are `python3`, BlueZ, and —
 for the GUI — PySide6 with **Qt WebEngine** (Chromium: the manager view, the
@@ -28,6 +31,7 @@ desktop/
   jawnos-qt              the Qt WebEngine view directly
   jawnos-browse          the native Browse window (Qt WebEngine)
   jawnos-bt-daemon       the BLE bridge daemon (127.0.0.1:45999)
+  jawnos-voice-daemon    the wake-word listener (off until `jawnosctl voice enable`)
   jawnos_desktop/        the Python package behind the three tools
     core.py              the portable supervisor (ports, start/stop, settings)
     engine.py            engine registry: availability + capabilities
@@ -35,11 +39,13 @@ desktop/
     gtk_shell.py         the WebKitGTK view (opt-in engine)
     gtk_panel.py         the GTK control panel + view for that engine
     ble.py               the BlueZ BLE bridge
+    voice.py             the wake-word listener: mic -> gate -> Guide -> Piper
     cli.py               jawnosctl
     qt_shell.py          the JawnOS view (Qt WebEngine / Chromium)
     browser.py           the Browse window (Qt WebEngine, own profile)
     shell.py             the session bar (Qt)
     secrets.py           encrypted storage for the login ticket
+  wakeword/              the native gate: the watch's model + front-end for the host
   systemd/               optional systemd --user units
   udev/                  the all-input rule for the desk
   jawnos.desktop.in      the application-menu entry
@@ -123,6 +129,112 @@ does that automatically when a display is present).
 
 Every system also needs the **VA-API driver for its GPU** (below), or video
 decodes in software.
+
+## Wake word ("Hey Jawn")
+
+The desktop can listen for the same wake phrase the watch does. It is off until
+you turn it on, and it runs as a normal user service:
+
+```sh
+./jawnosctl voice build          # compile the gate once (needs jawnos-fw + g++)
+./jawnosctl voice test           # 4 seconds of mic; say "Hey Jawn"
+./jawnosctl voice enable         # start now (and at login if --systemd was used)
+./jawnosctl voice status
+./jawnosctl voice log -f
+./jawnosctl voice disable
+```
+
+`voice build` looks for the firmware checkout at `~/jawnos-fw` (or
+`JAWNOS_FW=/path/to/jawnos-fw`).
+
+What happens on a wake: the gate fires, the listener records until the room
+falls quiet, sends the clip to the manager's whisper route, strips the phrase,
+asks the Guide in the Help thread, and speaks the answer with the house Piper
+voice. It keeps the microphone open for a follow-up for a few seconds (the same
+`Converse` behaviour), until "bye jawn" or the quiet window ends it.
+
+**The gate is the watch's model, not a second one.** `desktop/wakeword/` compiles
+the `hey_jawn` (or `vad`/`jawn_do`) model from `jw/*_model.h` with the same
+`micro_features` front-end the firmware uses, so the phrase and the cutoff are
+the ones already trained. `jawn_do` is still the same model bytes as `hey_jawn`
+(see `docs/voice-wake-words.md`), so only "Hey Jawn" fires today.
+
+Settings live in `~/.config/jawnos/voice.json` (mode, cutoff, microphone source,
+voice, follow-up). For a non-default mic, set `input` to a `pactl list short
+sources` name (or an ALSA device) — `jawnosctl voice enable --input NAME` writes
+it; the daemon uses `parec`, `pw-record` or `arecord`, whichever is installed.
+
+The Sound app's **Voice** pill carries the same dropdowns — Off, Hey Jawn, Jawn
+Do or Any speech, and System default, a named source, or **The engine's input** —
+with Apply, Start/Stop, a four-second Test, and **Turn the sound down while
+listening** (on by default). The engine option follows the patchbay's bound input
+node (`plan.inputs` in `jawnos-audio` status), so the wake gate listens to the
+microphone the engine already captures and follows it when the plan changes.
+The taskbar's Sound panel has a compact wake row, and the speaker glyph carries a
+small green dot while the gate is listening.
+
+While the listener is on, the draggable **Jawn** on the desktop wears a yellow
+listening ring and a **● Listening** badge, and a persistent system notification
+says what it is doing. When he hears something his speech bubble carries the
+transcript, then the answer; the bubble's × and the close badge on his shoulder
+stop the listener without saying "bye jawn". The default output is turned down
+(10% by default) for the few seconds the question is recorded, then restored
+before the reply is spoken, so a film or a song is not transcribed back into the
+microphone. A durable volume marker and a startup recovery put the volume back
+even if the daemon is restarted mid-capture.
+
+The spoken turn goes to the same `voice_brain` the watch and Pen page use, so it
+can act — play/pause, appointments, notes — and ask its own confirmation, not
+only answer in prose.
+
+### Floating Jawn on XFCE
+
+`desktop/jawnos-voice-widget` is the native floating Jawn for an X11 desktop
+(XFCE first). It is a frameless, always-on-top, sticky GTK window: the same
+`persona/face` Jawn, a yellow listening ring and **● Listening** badge, and a
+speech bubble for what he heard and the answer. Drag him anywhere; the position
+is remembered in `~/.config/jawnos/voice-widget.json`. The bubble shows his
+status when clicked. He never takes keyboard focus, so a reload or a restart
+cannot pull the caret out of another window.
+
+The desktop app owns him: `jawnos-desktop` starts the widget with its own pid
+and stops it on every way out (the window, the tray's **Quit**, or **Quit and
+stop jawn**). The widget watches that pid too, so a crash takes him with it. A
+widget started by hand, or by the `jawnos-voice-widget.service` unit, is not
+tied to an app session and keeps its old behaviour; the installer no longer
+enables the unit at login, because the app is the normal owner.
+
+The × on his shoulder closes the floating Jawn and the page companion takes the
+indicator back over; the menu's **Stop listening** row stops the listener
+itself (the daemon keeps running until then).
+
+The right-click menu is the same one the page companion shows: the manager
+serves the rows (`/manager/sound/wake/menu`), and both surfaces render them and
+map each row to their own action. Status (Active, Calm, Idle), **Set as number
+1 position**, **Next outfit**, **Start/Stop listening**, **Open JawnOS** and
+**Quit the floating Jawn** are therefore present on both, instead of each
+surface carrying half the menu.
+
+While this process is running its pid file makes the manager hide the in-page
+companion on that machine, so there is one Jawn on the glass; a phone or tablet
+without the widget keeps the page companion. The OS notification card is no
+longer used — the floating Jawn is the indicator.
+
+The floating Jawn also steps aside. The open manager page reports its in-app
+windows and the companion's ranked spots to `/manager/sound/wake/layout`; a
+poll of that layout tells the native widget when it covers the Music player (or
+another window). It then tries the person's spot first, then the ranked usual
+spots in order (the number 2 and number 3 positions), and finally the nearest
+clear cell. A drag records a new usual spot, so the next move is back to a place
+the person chose.
+
+A voice turn can speak a plain answer or a question. An action that needs the
+Help window's page (pressing an app control, reading a form) is refused with "I
+can do that in the Guide window, but not by voice yet" rather than run blind.
+
+While the listener is enabled the microphone is held open (that is what an
+always-on gate is), so the desktop's own microphone indicator stays lit; `voice
+disable` releases it and stops the service.
 
 ## Hardware wallet (Sparrow)
 

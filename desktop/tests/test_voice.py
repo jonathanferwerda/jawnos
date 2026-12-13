@@ -1,0 +1,280 @@
+"""Unit tests for the desktop wake-word listener's pure pieces.
+
+The audio and the gate want a real microphone and the native helper; these
+cover the parts that can be wrong without either:
+`python3 -m unittest discover -s desktop/tests -p 'test_voice.py'`.
+"""
+
+import json
+import os
+import socket
+import struct
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+
+from jawnos_desktop import voice  # noqa: E402
+
+
+class PhraseTests(unittest.TestCase):
+    def test_wake_phrase_is_dropped(self):
+        self.assertEqual(voice.strip_wake_phrase("hey jawn, what time is it"),
+                         "what time is it")
+        self.assertEqual(voice.strip_wake_phrase("Hey Jawn: play music"),
+                         "play music")
+        self.assertEqual(voice.strip_wake_phrase("okay jawn what is this"),
+                         "what is this")
+        self.assertEqual(voice.strip_wake_phrase("jawn do, turn it off"),
+                         "turn it off")
+        self.assertEqual(voice.strip_wake_phrase("hey, jawn, play music"),
+                         "play music")
+        self.assertEqual(voice.strip_wake_phrase("Hey John, play music"),
+                         "play music")
+
+    def test_the_phrase_alone_is_empty(self):
+        self.assertEqual(voice.strip_wake_phrase("Hey Jawn."), "")
+        self.assertEqual(voice.strip_wake_phrase("jawn do!"), "")
+
+    def test_a_sentence_that_starts_with_jawn_is_kept(self):
+        self.assertEqual(voice.strip_wake_phrase("Jawn's birthday is in May"),
+                         "Jawn's birthday is in May")
+
+    def test_bye_and_new_topic(self):
+        self.assertTrue(voice.is_bye("bye jawn"))
+        self.assertTrue(voice.is_bye("That's all, jawn."))
+        self.assertFalse(voice.is_bye("goodbye"))
+        self.assertTrue(voice.is_new_topic("new topic"))
+        self.assertTrue(voice.is_new_topic("hey jawn, start over"))
+        self.assertFalse(voice.is_new_topic("forget that rule"))
+
+
+class AudioTests(unittest.TestCase):
+    def test_rms(self):
+        silence = struct.pack("<160h", *([0] * 160))
+        self.assertEqual(voice.rms(silence), 0.0)
+        loud = struct.pack("<160h", *([1000] * 160))
+        self.assertAlmostEqual(voice.rms(loud), 1000.0, places=3)
+
+    def test_wav_header(self):
+        wav = voice.wav_bytes(b"\x00\x01" * 100)
+        self.assertEqual(len(wav), 44 + 200)
+        self.assertEqual(wav[:4], b"RIFF")
+        self.assertEqual(wav[8:12], b"WAVE")
+        self.assertEqual(struct.unpack("<I", wav[4:8])[0], 36 + 200)
+        self.assertEqual(struct.unpack("<I", wav[24:28])[0], voice.RATE)
+        self.assertEqual(struct.unpack("<I", wav[40:44])[0], 200)
+
+
+class ModelChoiceTests(unittest.TestCase):
+    def test_selected_model_is_read(self):
+        html = """<select id="help_model" class="x">
+            <option value="">Choose a model…</option>
+            <option value="deepseek">DeepSeek</option>
+            <option value="local-fast" selected>Local fast</option>
+        </select>"""
+        self.assertEqual(voice.parse_help_model(html), "local-fast")
+
+    def test_no_selection(self):
+        html = '<select id="help_model"><option value="a">A</option></select>'
+        self.assertEqual(voice.parse_help_model(html), "")
+
+    def test_missing_control(self):
+        self.assertEqual(voice.parse_help_model("<html></html>"), "")
+
+
+class SettingsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old = {k: os.environ.get(k) for k in
+                    ("XDG_CONFIG_HOME", "XDG_STATE_HOME")}
+        os.environ["XDG_CONFIG_HOME"] = os.path.join(self.tmp.name, "config")
+        os.environ["XDG_STATE_HOME"] = os.path.join(self.tmp.name, "state")
+
+    def tearDown(self):
+        for key, value in self.old.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        self.tmp.cleanup()
+
+    def test_defaults_and_roundtrip(self):
+        settings = voice.load_settings()
+        self.assertFalse(settings["enabled"])
+        self.assertEqual(settings["mode"], "hey_jawn")
+        settings["enabled"] = True
+        settings["mode"] = "vad"
+        voice.save_settings(settings)
+        again = voice.load_settings()
+        self.assertTrue(again["enabled"])
+        self.assertEqual(again["mode"], "vad")
+        mode = oct(os.stat(voice.settings_path()).st_mode & 0o777)
+        self.assertEqual(mode, "0o600")
+
+    def test_unknown_keys_are_ignored(self):
+        os.makedirs(os.path.dirname(voice.settings_path()), exist_ok=True)
+        with open(voice.settings_path(), "w", encoding="utf-8") as fh:
+            json.dump({"enabled": True, "nonsense": 1}, fh)
+        settings = voice.load_settings()
+        self.assertTrue(settings["enabled"])
+        self.assertNotIn("nonsense", settings)
+
+
+class EndpointTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old_state = os.environ.get("XDG_STATE_HOME")
+        self.old_config = os.environ.get("XDG_CONFIG_HOME")
+        os.environ["XDG_STATE_HOME"] = os.path.join(self.tmp.name, "state")
+        os.environ["XDG_CONFIG_HOME"] = os.path.join(self.tmp.name, "config")
+        self.daemon = voice.Daemon()
+        self.daemon.settings = dict(voice.DEFAULTS)
+
+    def tearDown(self):
+        for key, value in (("XDG_STATE_HOME", self.old_state),
+                           ("XDG_CONFIG_HOME", self.old_config)):
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        self.tmp.cleanup()
+
+    def test_speech_threshold_tracks_the_room(self):
+        self.daemon.floor = 100.0
+        self.assertTrue(self.daemon._speech(500))
+        self.assertFalse(self.daemon._speech(150))
+
+    def test_the_floor_drops_at_once_and_climbs_slowly(self):
+        self.daemon.floor = 300.0
+        self.daemon._learn_floor(80)
+        self.assertEqual(self.daemon.floor, 80.0)
+        self.daemon._learn_floor(1000)
+        self.assertLess(self.daemon.floor, 100.0)
+
+    def test_capture_includes_the_pre_roll(self):
+        self.daemon.settings["silence_ms"] = 800
+        frame = struct.pack("<160h", *([0] * 160))
+        self.daemon._remember(frame)
+        self.daemon._start_capture("wake")
+        self.assertEqual(bytes(self.daemon.capture), frame)
+
+    def test_a_wake_event_opens_a_capture(self):
+        class Gate:
+            events = [200]
+            prob = 200
+
+            def feed(self, frame):
+                return True
+
+            def alive(self):
+                return True
+
+        self.daemon.gate = Gate()
+        self.daemon.floor = 10.0
+        frame = struct.pack("<160h", *([0] * 160))
+        self.daemon._on_frame(frame)
+        self.assertIsNotNone(self.daemon.capture)
+
+    def test_a_finished_capture_starts_one_turn(self):
+        self.daemon.capture = bytearray(
+            struct.pack("<160h", *([900] * 160)) * 30)
+        self.daemon.capture_speech = True
+        self.daemon.capture_silence = 1.0
+        with mock.patch.object(self.daemon, "_turn") as turn:
+            self.daemon._finish_capture()
+            for _ in range(50):
+                if turn.called:
+                    break
+                time.sleep(0.01)
+            turn.assert_called_once()
+        self.assertTrue(self.daemon.busy)
+
+
+class EngineTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old = {k: os.environ.get(k) for k in
+                    ("JAWNOS_AUDIO_SOCKET", "XDG_STATE_HOME", "XDG_CONFIG_HOME")}
+        self.sock_path = os.path.join(self.tmp.name, "audio.sock")
+        os.environ["JAWNOS_AUDIO_SOCKET"] = self.sock_path
+        os.environ["XDG_STATE_HOME"] = os.path.join(self.tmp.name, "state")
+        os.environ["XDG_CONFIG_HOME"] = os.path.join(self.tmp.name, "config")
+
+    def tearDown(self):
+        for key, value in self.old.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        self.tmp.cleanup()
+
+    def _serve(self, payload):
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(self.sock_path)
+        server.listen(1)
+
+        def work():
+            try:
+                conn, _ = server.accept()
+                conn.recv(4096)
+                conn.sendall(json.dumps(payload).encode() + b"\n")
+                conn.close()
+            finally:
+                server.close()
+
+        thread = threading.Thread(target=work, daemon=True)
+        thread.start()
+        self.addCleanup(lambda: thread.join(timeout=2))
+        return thread
+
+    def test_the_patchbay_input_is_read(self):
+        self._serve({"ok": True, "plan": {"mode": "playback", "inputs": [
+            {"id": "mic", "node": "alsa_input.usb-Mic"},
+            {"id": "guitar", "node": "alsa_input.usb-Guitar"},
+        ]}})
+        status = voice.audio_engine_status()
+        self.assertTrue(status["ok"])
+        self.assertEqual(voice.engine_input_node(status), "alsa_input.usb-Mic")
+        summary = voice.engine_summary(status)
+        self.assertEqual(voice.resolve_input({"input": "engine"}, summary),
+                         "alsa_input.usb-Mic")
+
+    def test_a_microphone_source_wins_over_the_guitar(self):
+        self._serve({"ok": True, "plan": {"inputs": [
+            {"id": "guitar", "node": "alsa_input.usb-Guitar"},
+            {"id": "room_mic", "node": "alsa_input.usb-Mic"},
+        ]}})
+        status = voice.audio_engine_status()
+        self.assertEqual(voice.engine_input_node(status), "alsa_input.usb-Mic")
+
+    def test_the_default_source_alias_is_not_a_device(self):
+        self._serve({"ok": True, "plan": {"inputs": [
+            {"id": "mic", "node": "@DEFAULT_SOURCE@"},
+        ]}})
+        status = voice.audio_engine_status()
+        self.assertEqual(voice.engine_input_node(status), "")
+        self.assertEqual(voice.resolve_input({"input": "engine"},
+                                              voice.engine_summary(status)), "")
+
+    def test_no_engine_is_not_an_error(self):
+        self.assertIsNone(voice.audio_engine_status(timeout=0.2))
+        self.assertEqual(voice.engine_input_node(None), "")
+        self.assertEqual(voice.resolve_input({"input": "engine"}), "")
+
+    def test_state_roundtrip(self):
+        voice.write_state({"running": True, "last_heard": "hello"})
+        state = voice.read_state()
+        self.assertTrue(state["running"])
+        self.assertEqual(state["last_heard"], "hello")
+        self.assertIn("updated", state)
+        mode = oct(os.stat(voice.state_path()).st_mode & 0o777)
+        self.assertEqual(mode, "0o600")
+
+
+if __name__ == "__main__":
+    unittest.main()

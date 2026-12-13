@@ -19,6 +19,7 @@ use warnings;
 use utf8;
 
 use Mojo::JSON qw(decode_json);
+use JawnOS::Domain::Voice ();
 
 # The device reading plus the levels the house resolves from it. One shape, so
 # the widget's poll and the window's render never disagree. `level` is the house
@@ -39,6 +40,11 @@ sub sound_reading {
 		last;
 	}
 	$status->{'override'} = $override;
+	# The wake listener's settings and its one state file. It rides the same
+	# reading so the taskbar's two-a-minute poll and the window never disagree.
+	$status->{'wake'} = eval {
+		JawnOS::Domain::Voice::voice_status({ inputs => $status->{'inputs'} })
+	} || { ok => 0, error => 'the wake listener reading failed' };
 	return $status;
 }
 
@@ -389,6 +395,132 @@ sub action_53038 {
 	$result = { ok => 0, supported => 0, error => 'the sound targets could not be read', targets => [], devices => [] }
 		unless ref $result eq 'HASH';
 	$c->render(json => $result);
+}
+
+# GET /manager/sound/wake - the listener's own reading, without the devices
+sub action_53050 {
+	my $c = shift;
+	my $reading = &sound_reading();
+	$c->render(json => $reading->{'wake'} || { ok => 0 });
+}
+
+# POST /manager/sound/wake - save the dropdown, start/stop, test the mic
+sub action_53051 {
+	my $c = shift;
+	my $action = $c->param('action') || 'save';
+	my %changes;
+	$changes{'mode'} = $c->param('mode') if defined $c->param('mode');
+	$changes{'input'} = $c->param('input') if defined $c->param('input');
+	$changes{'cutoff'} = $c->param('cutoff') if defined $c->param('cutoff');
+	$changes{'voice'} = $c->param('voice') if defined $c->param('voice');
+	$changes{'duck_percent'} = $c->param('duck_percent') if defined $c->param('duck_percent');
+	foreach my $flag (qw(speak follow_up notify duck)) {
+		$changes{$flag} = $c->param($flag) if defined $c->param($flag);
+	}
+	my $result = eval { JawnOS::Domain::Voice::voice_control($action, \%changes) }
+		|| { ok => 0, error => 'the wake listener could not be changed' };
+	$result->{'wake'} = eval { (&sound_reading())->{'wake'} } || { ok => 0 };
+	$c->render(json => $result);
+}
+
+# POST /manager/sound/wake/ask - the spoken Guide's own brain, with the
+# answer returned instead of played on a watch. This is the same voice_brain
+# the watch and the Pen page use, so a spoken request can act (play, pause,
+# make an appointment) and ask its confirmation, not only answer in prose.
+sub action_53053 {
+	my $c = shift;
+	my $text = $c->param('text') // '';
+	$text =~ s/^\s+|\s+$//g;
+	my $reply = '';
+	my $meta = {
+		edt => 'desktop',
+		chip_id => 'desktop-' . (&subs::machine_hostname() || 'local'),
+		ts => time(),
+		source => 'voice',
+		reply_sink => sub { $reply = $_[0] if defined $_[0] },
+	};
+	my $brain = eval { &subs::voice_brain($text, $meta) };
+	my $error = $@ ? "$@" : '';
+	my $said = length $reply ? $reply
+		: (ref $brain eq 'HASH' ? ($brain->{'said'} // $brain->{'observation'} // '') : '');
+	$c->render(json => {
+		ok => 1,
+		handled => (ref $brain eq 'HASH' && $brain->{'handled'}) ? 1 : 0,
+		said => "$said",
+		action => (ref $brain eq 'HASH' ? ($brain->{'action'} // '') : ''),
+		error => "$error",
+	});
+}
+
+# GET /manager/sound/wake/face - the floating desktop widget's face.
+# The same character Health's Guide pill selected is drawn by the same partial
+# the manager page companion uses, so the native Jawn and the page never wear
+# different faces or clothes.
+sub action_53054 {
+	my $c = shift;
+	my $asked = $c->param('character') // '';
+	my $character = length $asked
+		? eval { &subs::guide_character_normalize($asked) }
+		: eval { &subs::guide_character_normalize(&subs::guide_character_setting('guide_character')) };
+	$character ||= 'jawn';
+	my $part = eval { &subs::guide_character_partial($character) } || 'persona/face';
+	my $data = eval { &subs::guide_character_data($character) };
+	my %args = ($part eq 'persona/character' && $data) ? (character => $data) : ();
+	$c->res->headers->content_type('image/svg+xml');
+	$c->render(text => $c->render_to_string(template => $part, %args));
+}
+
+# GET /manager/sound/wake/layout - the open page's in-app windows and the
+# companion's ranked spots, for the floating widget's own avoidance.
+sub action_53055 {
+	my $c = shift;
+	my $layout = eval { JawnOS::Domain::Voice::voice_widget_layout_read() } || {};
+	$c->render(json => $layout);
+}
+
+# POST /manager/sound/wake/layout - the page reports that layout when the
+# native widget owns the desk.
+sub action_53056 {
+	my $c = shift;
+	my $text = $c->param('layout') // '';
+	my $layout = eval { decode_json($text) };
+	if (ref $layout ne 'HASH') {
+		$c->render(json => { ok => 0, error => 'the layout could not be read' });
+		return;
+	}
+	my $ok = eval { JawnOS::Domain::Voice::voice_widget_layout_save($layout) };
+	$c->render(json => { ok => $ok ? 1 : 0 });
+}
+
+# POST /manager/sound/wake/notice - the listener's card over the desk. The
+# desktop notification is the listener's own fallback; this frame is what the
+# open manager pages show even when the system notification daemon is quiet.
+sub action_53052 {
+	my $c = shift;
+	my $text = $c->param('text') // '';
+	my $title = $c->param('title') // 'Jawn';
+	my $kind = $c->param('kind') // 'notice';
+	my $uuid = 'jawn-voice-' . time() . '-' . int(rand(1_000_000));
+	&Websocket::send('server', {
+		type => 'voice',
+		uuid => "$uuid-voice",
+		state => "$kind",
+		title => "$title",
+		text => "$text",
+		timestamp => time(),
+	});
+	$c->render(json => { ok => 1 });
+}
+
+# GET /manager/sound/wake/menu - the one context menu both Jawns show. The
+# page companion and the native floating widget render the same rows; each
+# maps a row id to its own action. Keeping the spec here is what stops the two
+# menus from drifting apart.
+sub action_53057 {
+	my $c = shift;
+	my $menu = eval { JawnOS::Domain::Voice::voice_companion_menu() }
+		|| { ok => 0, groups => [] };
+	$c->render(json => $menu);
 }
 
 # POST /manager/sound/target - one target change from the Guide. A successful

@@ -147,7 +147,7 @@ for entry in "$DESKTOP_SRC"/* "$DESKTOP_SRC"/.[!.]*; do
 done
 rm -rf "$DEST/mkosi"
 find "$DEST" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
-chmod +x "$DEST/jawnosctl" "$DEST/jawnos-desktop" "$DEST/jawnos-qt" "$DEST/jawnos-bt-daemon" "$DEST/install-wallet.sh" "$DEST/jawnos-browse" "$DEST/jawnos-shell" "$DEST/jawnos-usage"
+chmod +x "$DEST/jawnosctl" "$DEST/jawnos-desktop" "$DEST/jawnos-qt" "$DEST/jawnos-bt-daemon" "$DEST/jawnos-voice-daemon" "$DEST/jawnos-voice-widget" "$DEST/install-wallet.sh" "$DEST/jawnos-browse" "$DEST/jawnos-shell" "$DEST/jawnos-usage" "$DEST/wakeword/build.sh"
 # Record what was installed, so the app's own Update button offers only a newer
 # repo tree - a plain install is "up to date" from the start.
 "$PYTHON" -c "import sys; sys.path.insert(0, r'$DEST'); from jawnos_desktop import core; core.apply_update(dict(jawn_dir=r'$JAWN_DIR'))" >/dev/null 2>&1 || true
@@ -158,10 +158,10 @@ if [ "$WITH_HEADLESS" -eq 1 ]; then
 	ln -sf "$DEST/jawnosctl" "$BIN/jawnosctl"
 	echo "Linked jawnosctl into $BIN"
 else
-	for tool in jawnosctl jawnos-desktop jawnos-qt jawnos-bt-daemon jawnos-browse jawnos-shell jawnos-usage; do
+	for tool in jawnosctl jawnos-desktop jawnos-qt jawnos-bt-daemon jawnos-voice-daemon jawnos-voice-widget jawnos-browse jawnos-shell jawnos-usage; do
 		ln -sf "$DEST/$tool" "$BIN/$tool"
 	done
-	echo "Linked jawnosctl, jawnos-desktop, jawnos-qt, jawnos-bt-daemon, jawnos-browse, jawnos-shell, jawnos-usage into $BIN"
+	echo "Linked jawnosctl, jawnos-desktop, jawnos-qt, jawnos-bt-daemon, jawnos-voice-daemon, jawnos-voice-widget, jawnos-browse, jawnos-shell, jawnos-usage into $BIN"
 fi
 
 # --- icon and desktop entry -------------------------------------------------
@@ -257,14 +257,14 @@ fi
 # --- systemd --user units (a desktop, not a server) -------------------------
 if [ "$WITH_SYSTEMD" -eq 1 ] && [ "$WITH_HEADLESS" -eq 0 ]; then
 	mkdir -p "$UNITS"
-	for unit in jawnos-bt jawnos jawnos-watch; do
+	for unit in jawnos-bt jawnos jawnos-watch jawnos-voice jawnos-voice-widget; do
 		sed -e "s|@PYTHON@|$PYTHON|g" \
 			-e "s|@PERL@|${PERL:-/usr/bin/perl}|g" \
 			-e "s|@DESKTOP@|$DEST|g" \
 			-e "s|@JAWN_DIR@|$JAWN_DIR|g" \
 			"$DESKTOP_SRC/systemd/$unit.service.in" > "$UNITS/$unit.service"
 	done
-	echo "Wrote $UNITS/jawnos-bt.service, jawnos.service and jawnos-watch.service"
+	echo "Wrote $UNITS/jawnos-bt.service, jawnos.service, jawnos-watch.service, jawnos-voice.service and jawnos-voice-widget.service"
 	if command -v systemctl >/dev/null 2>&1; then
 		systemctl --user daemon-reload || true
 		systemctl --user enable --now jawnos-bt.service 2>/dev/null \
@@ -273,6 +273,21 @@ if [ "$WITH_SYSTEMD" -eq 1 ] && [ "$WITH_HEADLESS" -eq 0 ]; then
 		systemctl --user enable --now jawnos-watch.service 2>/dev/null \
 			&& echo "Enabled jawnos-watch.service (starts jawn when down, restarts it when stale)" \
 			|| echo "Enable it with: systemctl --user enable --now jawnos-watch.service"
+		# The wake-word listener is opt-in: the unit exists, but only a
+		# person who ran `jawnosctl voice enable` starts at login.
+		if VOICE_JSON="${XDG_CONFIG_HOME:-$HOME/.config}/jawnos/voice.json" \
+			"$PYTHON" -c 'import json,os,sys; p=os.environ["VOICE_JSON"]; sys.exit(0 if os.path.exists(p) and json.load(open(p)).get("enabled") else 1)' 2>/dev/null; then
+			systemctl --user enable --now jawnos-voice.service 2>/dev/null \
+				&& echo "Enabled jawnos-voice.service" \
+				|| echo "Enable it with: systemctl --user enable --now jawnos-voice.service"
+		else
+			echo "The wake-word listener is off; turn it on with: jawnosctl voice enable"
+		fi
+		# The floating Jawn is owned by the desktop app, not a login service:
+		# it starts with jawnos-desktop and goes away when that quits. Keep
+		# the unit for a manual run, but never start it at login.
+		systemctl --user disable jawnos-voice-widget.service >/dev/null 2>&1 || true
+		echo "The floating Jawn starts with jawnos-desktop and stops when it quits"
 		if systemctl --user is-enabled jawnos.service >/dev/null 2>&1; then
 			echo "Note: jawnos.service is also enabled. The watcher already starts"
 			echo "jawn; to keep one supervisor: systemctl --user disable --now jawnos.service"
@@ -339,6 +354,15 @@ fi
 # --- XDG autostart ----------------------------------------------------------
 if [ "$WITH_AUTOSTART" -eq 1 ]; then
 	"$DEST/jawnosctl" autostart enable
+fi
+
+# A listener that was on before the install stays on. Without --systemd this
+# starts it for this session; with it, the unit is enabled above.
+if [ "$WITH_HEADLESS" -eq 0 ]; then
+	if VOICE_JSON="${XDG_CONFIG_HOME:-$HOME/.config}/jawnos/voice.json" \
+		"$PYTHON" -c 'import json,os,sys; p=os.environ["VOICE_JSON"]; sys.exit(0 if os.path.exists(p) and json.load(open(p)).get("enabled") else 1)' 2>/dev/null; then
+		"$DEST/jawnosctl" voice enable >/dev/null 2>&1 || true
+	fi
 fi
 
 # --- final verdict -----------------------------------------------------------

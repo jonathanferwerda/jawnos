@@ -261,7 +261,7 @@ like($companion, qr/motion:\s*status/, 'the face is mounted with the chosen stat
 like($companion, qr{url:\s*'/manager/setting_setter'|'/manager/setting_setter'}, 'the status is saved through the shell setter');
 like($companion, qr/jawnosContextMenuOn\('#thejawn_companion'\)/, 'a long press opens the menu through the shell helper');
 like($companion, qr/'contextmenu', '#thejawn_companion'/, 'a right-click opens the menu');
-like($companion, qr/role="menuitemradio"/, 'the status rows are radio items');
+like($companion, qr/radio \? 'menuitemradio' : 'menuitem'/, 'the status rows are radio items');
 like($companion, qr/thejawnCompanionStatus\(\) === 'idle'\) \{ return; \}/,
 	'only idle holds completely still');
 my ($track_pointer) = $companion =~ /(function thejawnCompanionTrackPointer\b.*?\n\})/s;

@@ -26,7 +26,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # noqa: E402
 
-from . import DESKTOP_DIR, core  # noqa: E402
+from . import DESKTOP_DIR, core, companion  # noqa: E402
 from . import engine as engines  # noqa: E402
 
 LOGO = os.path.join(DESKTOP_DIR, "icons", "jawnos.png")
@@ -1244,7 +1244,13 @@ def run_dashboard(settings=None, tray=True, show_web=False, start_url=None,
     if want_fullscreen:
         window.fullscreen()
     window.finish_restore()
-    Gtk.main()
+    # The floating Jawn is this session's: closing the dashboard takes him
+    # with it, and the panel's plain Quit does too.
+    companion.start(os.getpid())
+    try:
+        Gtk.main()
+    finally:
+        companion.stop()
     return window
 
 
