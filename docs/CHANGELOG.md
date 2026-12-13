@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5634 - coding: a new ask starts quietly
 - v0.1.5633 - Guide: roll a past clock time to tomorrow and read wider spans
 - v0.1.5632 - coding agent: declare its verbs in jawncode
 - v0.1.5631 - guide: let the old thejawn_bubble thread expire instead of haunting every new key

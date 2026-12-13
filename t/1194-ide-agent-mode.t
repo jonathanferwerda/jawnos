@@ -137,6 +137,13 @@ like($coding_js, qr/data: \{ task: task, conversation: [^}]*host: panel\.data\('
 like($coding_js, qr/data: \{ run: [^}]*host: panel\.data\('coding_host'\)/, 'stop carries the host');
 like($coding_js, qr!/manager/coding/forget', \{ conversation: [^}]*host: panel\.data\('coding_host'\)!, 'forget carries the host');
 
+# A new ask starts quietly: the person's words, then the run's real steps. The
+# old placeholder said the same thing on every ask and pushed the first step down.
+unlike($js, qr/codingChatAdd\('ide_agent', 'step',[^\n]*reading and changing/,
+	'the IDE chat starts without a placeholder line');
+unlike($coding_js, qr/codingChatAdd\(mount, 'step',[^\n]*reading and changing/,
+	'and the floating panel does too');
+
 my $panels = source('public/js/manager/coding/02_panels.js');
 like($panels, qr/data: \{ id: run, host: p\.data\('coding_host'\) \|\| 'local' \}/, 'the poll carries the host');
 like($panels, qr/data: \{ id: run, host: panel\.data\('coding_host'\) \|\| 'local' \}/, 'a review post carries the host');

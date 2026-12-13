@@ -660,7 +660,9 @@ function ideAgentSend() {
 	panel.data('coding_queued_shown', 0);
 	panel.removeData('coding_seq');
 	codingChatAdd('ide_agent', 'user', task);
-	codingChatAdd('ide_agent', 'step', ideAgentT('Coding — reading and changing the repo…'));
+	// A new ask starts quietly: the person's words, then the run's real steps.
+	// The old placeholder ("Coding — reading and changing the repo…") said the
+	// same thing on every ask and pushed the first real step down.
 	// the clock and the token counts start with this ask, not the queue's reply
 	if (typeof codingChatStatsBegin === 'function') { codingChatStatsBegin(panel); }
 	panel.data('coding_running', 1);

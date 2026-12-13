@@ -111,7 +111,9 @@ function codingChatSend(mount) {
 	panel.data('coding_queued_shown', 0);
 	panel.removeData('coding_seq');
 	codingChatAdd(mount, 'user', task);
-	codingChatAdd(mount, 'step', 'Coding — reading and changing the repo…');
+	// A new ask starts quietly: the person's words, then the run's real steps.
+	// The old placeholder ("Coding — reading and changing the repo…") said the
+	// same thing on every ask and pushed the first real step down.
 	panel.data('coding_running', 1);
 	codingChatRunning(panel);
 	$.ajax({
