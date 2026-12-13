@@ -404,11 +404,15 @@ function penRoomPlaceholder(root) {
 		if (!win.length) { return; }
 		var composer = win.find('#message');
 		if (!composer.length || composer.attr('placeholder')) { return; }
-		var text = win.find('#pen_room_bar').length
-			? 'Message the room — type @ to call someone'
-			: 'Message Pen';
+		var room = win.find('#pen_room_bar').length;
+		var text = room ? 'Message the room…' : 'Message Pen';
 		if (typeof jawnosT === 'function') { text = jawnosT(text); }
 		composer.attr('placeholder', text);
+		if (room) {
+			var hint_text = 'Type @ to call someone';
+			if (typeof jawnosT === 'function') { hint_text = jawnosT(hint_text); }
+			composer.attr('hint', hint_text);
+		}
 	});
 }
 

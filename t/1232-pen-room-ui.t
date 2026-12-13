@@ -70,7 +70,7 @@ like($tpl, qr/\.wind\[app="pen"\] #mail_hamburger \{ position:absolute/,
 
 # ---------------------------------------------------------------- composer hint
 like($tpl, qr/Message the room/, 'a room composer explains @addressing');
-like($tpl, qr/type \@ to call someone/, 'and invites @addressing');
+like($tpl, qr/Type \@ to call someone/, 'and its hint invites @addressing');
 like($tpl, qr/Message Pen/, 'solo Pen names the assistant');
 like($tpl, qr/document\.querySelectorAll\('\.wind\[app="pen"\]'\)/,
 	'the placeholder is scoped to the Pen window');

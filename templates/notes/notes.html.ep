@@ -311,7 +311,7 @@ body.soft_kb_open .wind[app="notes"] #notes_input_row {
 				<% } %>
 			</select>
 		</div>
-		<textarea id="notes_input" rows="2" placeholder="<%= &subs::ui('Write a note... (Enter saves, Shift+Enter makes a line)') %>"></textarea>
+		<textarea id="notes_input" rows="2" placeholder="<%= &subs::ui('Write a note…') %>" hint="<%= &subs::ui('Enter saves, Shift+Enter makes a line') %>"></textarea>
 		<button id="notes_save" hint="<%= &subs::ui('Save the note under the chosen category') %>"><%= &subs::lang('save') %></button>
 	</div>
 	<%# The note's own screen. Back returns to the list without writing; Save is

@@ -603,8 +603,8 @@ $(document).on('change', '#help_model', function () {
 $(document).on('change', '#help_coding', function () {
 	jawnos_help_coding = $(this).is(':checked');
 	helpWindowFor(this).find('.help_question').attr('placeholder', jawnos_help_coding
-		? 'Tell the Coding agent what to change or fix…'
-		: 'Ask the guide — or tell it what you want to do…');
+		? 'Tell the coding agent what to change…'
+		: 'Ask the guide…');
 });
 
 var help_search_timer = null;

@@ -138,7 +138,7 @@ function helpBody(topic, search, el) {
 		body.scrollTop(search ? 0 : body_scroll);
 		jawnos_help_topic_current = topic || null;
 		var def = $r.find('#help_question').attr('data-default') || '';
-		if (def) { win.find('.help_question').attr('placeholder', 'Ask the guide — or tell it what you want to do…').val(def); }
+		if (def) { win.find('.help_question').attr('placeholder', 'Ask the guide…').val(def); }
 		helpRefreshContext(win);
 	});
 }

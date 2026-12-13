@@ -154,7 +154,8 @@
 	try {
 		// The shared composer has no placeholder for the pen's non-chat render;
 		// a room explains @addressing, and solo Pen says who it is talking to.
-		var pen_room_placeholder = <%== encode_json( @$pen_participants ? &subs::ui('Message the room — type @ to call someone') : &subs::ui('Message Pen') ) %>;
+		var pen_room_placeholder = <%== encode_json( @$pen_participants ? &subs::ui('Message the room…') : &subs::ui('Message Pen') ) %>;
+		var pen_room_hint = <%== encode_json( @$pen_participants ? &subs::ui('Type @ to call someone') : '' ) %>;
 		// The house owner's display label, for a bar pen.js builds after a
 		// sidebar edit (the first cast tick turns solo Pen into a room). A
 		// principal room with no owner key is exactly the house owner.
@@ -166,7 +167,10 @@
 		var pen_room_windows = document.querySelectorAll('.wind[app="pen"]');
 		for (var pen_i = 0; pen_i < pen_room_windows.length; pen_i++) {
 			var pen_message = pen_room_windows[pen_i].querySelector('#message');
-			if (pen_message) { pen_message.setAttribute('placeholder', pen_room_placeholder); }
+			if (pen_message) {
+				pen_message.setAttribute('placeholder', pen_room_placeholder);
+				if (pen_room_hint) { pen_message.setAttribute('hint', pen_room_hint); }
+			}
 		}
 		if (typeof penRoomInitialise === 'function') { penRoomInitialise(); }
 		// A draft from a reload (or an earlier visit) belongs to this room.

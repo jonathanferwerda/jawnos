@@ -45,7 +45,7 @@
 		<span class="coding_chat_stats_cost" hint="Estimated cost of the whole conversation"><%= &subs::lang('coding.total_cost') %> —</span>
 	</div>
 	<div class="coding_chat_composer" style="display:flex;gap:6px;align-items:flex-end;padding:6px;border-top:1px solid var(--line);">
-		<textarea class="coding_chat_input" rows="1" placeholder="Tell the coding agent what to change… (/compact compacts)" style="flex:1;box-sizing:border-box;height:34px;min-height:34px;max-height:34px;resize:none;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:6px 8px;font-family:inherit;"></textarea>
+		<textarea class="coding_chat_input" rows="1" placeholder="Tell the coding agent what to change…" hint="Type /compact to compact the conversation" style="flex:1;box-sizing:border-box;height:34px;min-height:34px;max-height:34px;resize:none;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:6px 8px;font-family:inherit;"></textarea>
 		<button class="coding_chat_send button" hint="Send to the coding agent" style="padding:7px 12px;border-radius:8px;border:2px solid var(--line);cursor:var(--jawnos-cursor-pointer, pointer);font-weight:bold;">Send</button>
 	</div>
 </div>

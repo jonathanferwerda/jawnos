@@ -115,8 +115,10 @@ like($ide_js, qr/codingChatCompact\(panel\)/, 'and calls the same helper');
 
 like(source('templates/apps/ide_agent.html.ep'), qr/class="coding_chat_compact\b/,
 	'the IDE bar carries the compact button');
-like(source('templates/apps/coding_chat.html.ep'), qr#/compact compacts#,
+like(source('templates/apps/coding_chat.html.ep'), qr/hint="Type \/compact/,
 	'the composer hint names /compact');
+unlike(source('templates/apps/coding_chat.html.ep'), qr/placeholder="[^"]*\/compact/,
+	'and the placeholder itself stays short');
 like(source('templates/configure/plat_setting_list.html.ep'), qr/max="300"/,
 	'Plat offers at most 300 turns');
 
