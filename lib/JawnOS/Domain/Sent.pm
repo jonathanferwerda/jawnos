@@ -758,6 +758,40 @@ sub pen_settings {
 	return $pen;
 }
 
+# A name for a conversation that has none: its topic (capped at a row's
+# worth), else who's in it ("Froggoli", "Jawn & Froggoli", "A, B & 2 more"),
+# else Solo Pen. $taken is the set of names already in use; a collision gets
+# a numbered suffix so list rows stay tellable apart. '' when the
+# conversation already has a name.
+sub pen_room_auto_name {
+	my ($conv, $taken) = @_;
+	return '' unless ref $conv eq 'HASH';
+	my $name = $conv->{'chatbot_conversation_name'} // '';
+	return '' if !ref $name && "$name" =~ /\S/;
+	my $base = $conv->{'chatbot_topic'} // '';
+	$base = '' if ref $base;
+	$base =~ s/^\s+|\s+$//g;
+	$base =~ s/\s+/ /g;
+	if (length($base) > 48) {
+		my $cut = substr($base, 0, 48);
+		$cut =~ s/\s*\S*$//;
+		$base = $cut if length $cut;
+	}
+	if (!length $base) {
+		my $parts = eval { &pen_room_participants($conv) } || [];
+		my @names = grep { length $_ } map { $_->{'name'} || $_->{'key'} } grep { ref $_ eq 'HASH' } @{$parts};
+		if (scalar @names == 1) { $base = $names[0]; }
+		elsif (scalar @names == 2) { $base = join(' & ', @names); }
+		elsif (scalar @names > 2) { $base = join(', ', @names[0, 1]) . ' & ' . (scalar(@names) - 2) . ' more'; }
+	}
+	$base = 'Solo Pen' unless length $base;
+	$taken ||= {};
+	my $candidate = $base;
+	my $n = 1;
+	while ($taken->{$candidate}) { $n++; $candidate = $base . ' (' . $n . ')'; }
+	return $candidate;
+}
+
 # Who joined or left a room between two snapshots of it, in roster order
 # (joins in the new roster's order, then leaves in the old one's). The merge
 # below turns these into the thread's "X has joined the room" lines.
@@ -804,6 +838,25 @@ sub pen_room_merge_ops {
 		$before{$uuid} = eval { decode_json(encode_json($conversations->{$uuid} || {})) } || {}
 			unless exists $before{$uuid};
 		&pen_room_apply_ops($conversations, $uuid, $batch->{'ops'});
+	}
+	# Every conversation carries a name: fill any that has none (a legacy
+	# room, or one whose name was cleared) from its topic or its roster.
+	my %taken_names;
+	foreach my $c ( values %{$conversations} ) {
+		next unless ref $c eq 'HASH';
+		my $n = $c->{'chatbot_conversation_name'} // '';
+		$n = '' if ref $n;
+		$n =~ s/^\s+|\s+$//g;
+		$taken_names{$n} = 1 if length $n;
+	}
+	foreach my $u ( sort keys %{$conversations} ) {
+		my $c = $conversations->{$u};
+		next unless ref $c eq 'HASH';
+		my $auto = &pen_room_auto_name($c, \%taken_names);
+		if (length $auto) {
+			$c->{'chatbot_conversation_name'} = $auto;
+			$taken_names{$auto} = 1;
+		}
 	}
 	&pen_setting_set('chatbot_conversations', encode_json($conversations));
 	flock($lock, LOCK_UN) if $lock;

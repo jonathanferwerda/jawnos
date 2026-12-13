@@ -25,7 +25,7 @@ use JawnOSTest;
 require JawnOS::Domain::Loader;
 
 subs::preload($_) for qw(
-	pen_message pen_room_participants pen_room_schedule pen_room_media_kinds pen_room_apply_ops pen_room_roster_diff
+	pen_message pen_room_participants pen_room_schedule pen_room_media_kinds pen_room_apply_ops pen_room_roster_diff pen_room_auto_name
 	pen_room_run pen_room_kick pen_room_tick pen_room_schedule_minutes pen_room_chair_key
 	pen_char_memory_note pen_char_memory_block random_string_creator
 	ai_generation_instruction ai_first_json_object
@@ -311,6 +311,24 @@ my $room = $conversations->{'room-a'};
 	my $custom = { participants => [ { character => 'president' }, { name => 'Moon Guest' } ] };
 	$ev = subs::pen_room_roster_diff($before, $custom);
 	is($ev->[0]{'name'}, 'Moon Guest', 'a custom tick joins under its own name');
+}
+
+# ------------------------------------------------------------ automatic names
+{
+	is(subs::pen_room_auto_name({ chatbot_conversation_name => 'jonversation' }, {}), '',
+		'a named conversation keeps its name');
+	is(subs::pen_room_auto_name({}, {}), 'Solo Pen', 'an unnamed solo room is Solo Pen');
+	is(subs::pen_room_auto_name({ participants => [ { character => 'froggoli' } ] }, {}), 'Froggoli',
+		'an unnamed room is named for who is in it');
+	my $pair_name = subs::pen_room_auto_name(
+		{ participants => [ { character => 'froggoli' }, { character => 'president' } ] }, {});
+	like($pair_name, qr/Froggoli/, 'two in the room: the first is named');
+	like($pair_name, qr/Mr\. President/, 'and so is the second');
+	is(subs::pen_room_auto_name(
+		{ chatbot_topic => '  this is to discuss jawnos, and come up with ideas to make it better.  ' }, {}),
+		'this is to discuss jawnos, and come up with', 'a topic names the room, capped at a row\'s worth');
+	is(subs::pen_room_auto_name({}, { 'Solo Pen' => 1 }), 'Solo Pen (2)',
+		'a collision gets a number so rows stay tellable apart');
 }
 
 # ---------------------------------------------------------------- the scheduler
@@ -698,6 +716,7 @@ my $room = $conversations->{'room-a'};
 	my $sent_pen = read_file("$root/lib/JawnOS/Domain/Sent.pm");
 	like($sent_pen, qr/sub pen_room_merge_ops/, 'the Pen store merges ops in one place');
 	like($sent_pen, qr/sub pen_room_roster_diff/, 'and can tell who joined or left by a merge');
+	like($sent_pen, qr/sub pen_room_auto_name/, 'naming any conversation that has no name');
 	like($sent_pen, qr/has joined the room/, 'filing the joined line in the thread');
 	like($sent_pen, qr/has left the room/, 'and the left line');
 	like($sent_pen, qr/pen_room_apply_ops\(\$conversations, \$uuid, \$batch->\{'ops'\}\)/,

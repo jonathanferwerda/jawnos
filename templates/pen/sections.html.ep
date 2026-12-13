@@ -23,11 +23,11 @@
 		% next unless ref $conversations->{$uuid} eq 'HASH';
 		% my $con = $conversations->{$uuid};
 		% my $is_current = ($uuid eq $current_uuid) ? 1 : 0;
-		% my $display_name = $con->{'chatbot_conversation_name'} // '';
-		% $display_name =~ s/^\s+|\s+$//g;
-		% if (!length $display_name) { my $t = $con->{'chatbot_topic'} // ''; $t =~ s/^\s+|\s+$//g; $display_name = length($t) ? $t : &subs::ui('Untitled'); }
 		% my $parts = eval { &subs::pen_room_participants($con) } || [];
 		% my $meta = scalar(@{$parts}) ? join(', ', map { &subs::format_name($_->{'name'}) } grep { ref $_ eq 'HASH' } @{$parts}) : &subs::ui('Solo');
+		% my $display_name = $con->{'chatbot_conversation_name'} // '';
+		% $display_name =~ s/^\s+|\s+$//g;
+		% if (!length $display_name) { my $t = $con->{'chatbot_topic'} // ''; $t =~ s/^\s+|\s+$//g; $display_name = length($t) ? $t : (scalar(@{$parts}) ? $meta : &subs::ui('Solo Pen')); }
 		% my $active_ts = eval { &subs::setting_grabber({ app => 'mail', setting => 'pen_active_' . $uuid }) } || '';
 		% my $is_running = (defined $active_ts && !ref $active_ts && "$active_ts" =~ /\A\d+\z/ && ((&subs::rightNow() + 0) - $active_ts) < 180000 && ((&subs::rightNow() + 0) - $active_ts) >= 0) ? 1 : 0;
 		<div class="pen_conv_row<% if ($is_current) { %> selected<% } %>" uuid="<%= $uuid %>" role="button" tabindex="0" aria-current="<%= $is_current ? 'true' : 'false' %>">

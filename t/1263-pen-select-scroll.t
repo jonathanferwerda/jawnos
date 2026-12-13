@@ -41,6 +41,10 @@ like($pen_tpl, qr/\.pen_conv_row\.selected \{[^}]*box-shadow:inset 4px 0 0/,
 	'and the selected row carries an edge bar in the Pen panel');
 like($pen_tpl, qr/\.pen_conv_row \{ display:flex;/,
 	'with each row a full-width flex line (avatar, name and meta, badge, delete)');
+like($pen_tpl, qr/#mail_sidebar \{[^}]*padding-top:8px;/,
+	'and the list sits right under the top bar, no dead gap above Conversations');
+like($sections, qr/&subs::ui\('Solo Pen'\)/,
+	'an unnamed room falls back to an automatic name in the list');
 like($pen_js, qr/\$\(document\)\.on\('click', '\.pen_conv_row'/,
 	'pressing a row opens its conversation');
 like($pen_js, qr/closest\('\.pen_conv_delete'\)/,
