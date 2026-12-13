@@ -707,6 +707,14 @@ function ideAgentEmptyShow() {
 		if (polling) { clearTimeout(polling); }
 		panel.removeData('coding_poll_timer');
 		panel.data('coding_running', 0);
+		// Forget the conversation itself, not just its display: a lingering
+		// name here re-registers (input handler) or re-saves (transcript
+		// debounce) the just-deleted thread back into the rail.
+		if (typeof jawnosDraftClear === 'function' && typeof codingChatDraftKey === 'function') {
+			jawnosDraftClear(codingChatDraftKey(panel));
+		}
+		panel.attr('conversation', '').removeData('ide_agent_registering').removeData('ide_agent_sent');
+		panel.find('.coding_chat_input').val('');
 		panel.css('display', 'none');
 	}
 	$('#ide_agent .ide_agent_empty').show();

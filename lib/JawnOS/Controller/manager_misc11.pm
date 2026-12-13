@@ -515,7 +515,10 @@ sub action_37223 {
 		foreach my $m ( @{$transcript} ) { $m->{'warranty'} = $warranty; }
 		guide_conversation_save($name, $transcript);
 	}
-	my $row = &agent_registry_note($kind, $name, $transcript);
+	# Only a save with turns names the thread in the rail: an empty save (a
+	# debounce outliving its thread, e.g. after a delete) must not resurrect
+	# a registry row for a conversation nobody holds any more.
+	my $row = scalar @{$transcript} ? &agent_registry_note($kind, $name, $transcript) : {};
 	$c->render(json => { ok => 1, title => ($row->{'title'} || ''), name => $name, kind => $kind });
 }
 

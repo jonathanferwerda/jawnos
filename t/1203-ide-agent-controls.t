@@ -137,6 +137,10 @@ like($del_action, qr/agent_host_resolve\(\$name, undef, \$c->param\('host'\)\)/,
 ok(index($del_action, 'agent_registry_forget') < index($del_action, 'coding_conversation_epoch_bump'),
 	'and forgets the registry row before the settings cleanup that could strand it');
 like($agent_host, qr/sub agent_host_agents_forget/, 'the peer-list memo can be busted after a delete');
+like($misc_ctrl, qr/scalar \@\{\$transcript\} \? &agent_registry_note/,
+	'an empty transcript save does not resurrect a deleted thread');
+like($agent_js, qr/ideAgentEmptyShow[\s\S]{0,600}attr\('conversation', ''\)/,
+	'emptying the panel forgets its conversation so it cannot re-register');
 like($agent_js, qr/indeterminate/, 'Select all shows a partly-ticked list as indeterminate');
 like($agent_js, qr/closest\('\.ide_agent_row_menu, \.ide_agent_row_delete, \.ide_agent_row_check'\)/, 'ticking a row does not open that thread');
 

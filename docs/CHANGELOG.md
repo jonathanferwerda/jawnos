@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5786 - Delete resurrection: empty saves and stale panels no longer re-register a thread
 - v0.1.5785 - pen: fluid room flow and a matching conversation pane
 - v0.1.5784 - Threads: delete actually deletes, and empty threads discard themselves
 - v0.1.5783 - Guide private unlock core: fingerprint ask flow + ephemeral unlocked history
