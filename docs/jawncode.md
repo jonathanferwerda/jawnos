@@ -2,7 +2,7 @@
 
 **Status:** the compiler, the IR, the **golden compile**, **programs**, the
 **runtime flip** and the **condition/schedule VM** have landed. All 178
-`@gb::app_actions` rows, all 71 `@gb::guide_tools` entries, the 18
+`@gb::app_actions` rows, all 71 `@gb::guide_tools` entries, the 19
 `@gb::coding_tools` verbs and the five hand-written policy rows are emitted as
 jawncode, compiled, and compared with the live contract
 (`t/628-jawncode-golden.t`). The Guide and the voice now emit a

@@ -61,7 +61,15 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   per-call ledger records the cached share of the input (`ai_spend.tokens_cached`), so a run's cache
   hit rate is read from the same table. Investigates with read-only tools — path-scoped `grep`,
   `git` diff/show/blame/log, `where.pl`/`agent_help.pl` (`locate`/`help`) and `tests_for`/`test` —
-  never a raw shell. The IDE's **Agent** mode
+  and, when the person turns a conversation's **Access** from Sandbox to Off, one `terminal`
+  verb that runs a shell on the machine the conversation is on. Off is per conversation and
+  deliberate; a command that could destroy something is staged with its reason and runs only on
+  the person's yes, the run record names the mode and the command (a secret is masked), and the
+  prompt still sends the agent to the repo's repair scripts and app routes before raw `sqlite3`.
+  The tool list is gated by the task's phase as well: a read-only ask offers the investigation and check
+  verbs only, a write task adds the write/ship set, and an unoffered verb gets one hard refusal that
+  names the allowed verbs; the same verb twice ends the run with `stop_reason: refused twice: <verb>`
+  instead of looping. The IDE's **Agent** mode
   (`templates/apps/ide_agent.html.ep`, `public/js/manager/ide_agent.js`) is the
   whole-window surface for the same run: a conversation rail and inline chat,
   with a machine picker. A conversation names a host (`local` or a peer
@@ -91,6 +99,7 @@ the same change.
 | `semantic` | `perl scripts/code_index.pl --query` |
 | `write`, `patch` | `write`, `edit` |
 | `run` (closed whitelist) | the shell (unrestricted) |
+| `terminal` (Off access only; a destructive command is staged) | the shell (unrestricted) |
 | `agent` | `subagent` |
 | `bump`, `commit` | edit `VERSION`, `git commit` |
 | `learn` | edit `perl/gb/*.jawncode` and regenerate |

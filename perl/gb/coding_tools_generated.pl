@@ -83,6 +83,12 @@ our @coding_tools_generated = (
 		surfaces => [qw(coding watch)],
 	},
 	{
+		name => 'terminal',
+		desc => 'run one shell command on the machine this conversation runs on; Off access only, and sandbox refuses it. "command" is required, "timeout" is seconds (default 60, max 300), "host" defaults to local. A command that could destroy something (rm, mv, dd, mkfs, sudo, chmod/chown, a pipe to a shell, git reset --hard, SQL drop/delete/truncate, a redirect into a system path) is staged for the person to approve; a benign command runs at once. For a database repair use the repo\'s repair scripts or the app routes first; raw sqlite3 is a confirmed last resort, then re-read. Never print secrets',
+		example => '{"action":"terminal","command":"git status --short","timeout":60}',
+		surfaces => [qw(coding)],
+	},
+	{
 		name => 'agent',
 		desc => 'hand self-contained investigations or scoped edits to subagents: "task" runs one, or "tasks" (a list of objects with "task", and optional "scope" and "paths") runs several at the same time. "scope":"read" (the default) lets a subagent list, read and run checks anywhere; "scope":"write" also needs "paths", a list of repo paths it may write within, and two write-scope tasks in one batch may not overlap. A subagent cannot ship: it never bumps, commits, pushes or restarts, and it cannot ask for another agent',
 		example => '{"action":"agent","tasks":[{"task":"where is the sync cursor written?","scope":"read"},{"task":"read the retry policy","scope":"read"}]}',

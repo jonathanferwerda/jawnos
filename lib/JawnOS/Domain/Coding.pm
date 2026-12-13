@@ -127,6 +127,55 @@ sub coding_tool_counts {
 	return \%counts;
 }
 
+# What a terminal command could destroy, in the person's words, or '' for a
+# command that only reads or runs something ordinary. The list is deliberately
+# concrete: the tool description names the same shapes, and the run stages any
+# match for the person's yes rather than trusting the model to ask by itself.
+# A match is a proposal, not a verdict on the command's intent.
+our @CODING_TERMINAL_RISK = (
+	[ qr/(?:^|[;&|(]\s*)rm\s/, 'deletes files (rm)' ],
+	[ qr/(?:^|[;&|(]\s*)mv\s/, 'moves or overwrites files (mv)' ],
+	[ qr/(?:^|[;&|(]\s*)(?:dd|mkfs(?:\.\w+)?|shred|wipefs|fdisk|parted)\b/,
+		'writes to a disk or destroys its contents' ],
+	[ qr/(?:^|[;&|(]\s*)truncate\s/, 'empties a file (truncate)' ],
+	[ qr/(?:^|[;&|(]\s*)sudo\b|\bdoas\b/, 'runs as root (sudo)' ],
+	[ qr/(?:^|[;&|(]\s*)chmod\s|\bchown\s/, 'changes ownership or permissions (chmod/chown)' ],
+	[ qr/\|\s*(?:sudo\s+)?(?:ba|da|z|k|fi)?sh\b/, 'pipes into a shell' ],
+	[ qr/\bgit\s+reset\s+--hard\b/, 'discards uncommitted work (git reset --hard)' ],
+	[ qr/\bgit\s+clean\s+-[A-Za-z]*f/, 'deletes untracked files (git clean -f)' ],
+	[ qr/\bgit\s+(?:push\s+(?:--force|-f)\b|branch\s+-D\b)/,
+		'rewrites or deletes remote branch history' ],
+	[ qr/\bdrop\s+(?:table|database|index|view)\b/i, 'drops a database object (SQL drop)' ],
+	[ qr/\btruncate\s+table\b/i, 'empties a table (SQL truncate)' ],
+	[ qr/\bdelete\s+from\b/i, 'deletes database rows (SQL delete)' ],
+	[ qr/>>?\s*\/(?:etc|usr|bin|sbin|boot|dev|lib|opt|var\/lib|System)\//,
+		'redirects output into a system path' ],
+	[ qr/\b(?:shutdown|reboot|halt|poweroff)\b/, 'stops the machine' ],
+);
+
+sub coding_terminal_destructive {
+	my ($command) = @_;
+	$command = defined $command ? "$command" : '';
+	return '' unless length $command;
+	foreach my $row ( @CODING_TERMINAL_RISK ) {
+		return $row->[1] if $command =~ $row->[0];
+	}
+	return '';
+}
+
+# The audit record keeps what ran, never a secret it carried. Obvious secret
+# shapes are masked: a --password/token argument, a KEY=value whose name says
+# secret, and a bearer token. The panel shows the same masked text, so the log
+# and the person's screen never hold the value.
+sub coding_terminal_redact {
+	my ($command) = @_;
+	my $text = defined $command ? "$command" : '';
+	$text =~ s{((?:--?(?:password|passwd|token|secret|api[-_]?key|authorization)\b(?:=|\s+)))("[^"]*"|'[^']*'|\S+)}{$1 . '***'}gie;
+	$text =~ s{\b((?:PASSWORD|PASSWD|TOKEN|SECRET|API_KEY|AUTHORIZATION|AWS_SECRET_ACCESS_KEY)\s*=\s*)("[^"]*"|'[^']*'|\S+)}{$1 . '***'}gie;
+	$text =~ s{\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}}{$1 . '***'}gie;
+	return $text;
+}
+
 # How many turns a child one parent hands a task to may take, and how many
 # children one run may use. A subagent is bounded on purpose: it is an
 # investigation, not a second run that can go on spending tokens by itself.
@@ -339,7 +388,140 @@ sub coding_conversation_config {
 		house_thinking_level => &coding_thinking_level($house_level),
 		host          => $house_host,
 		folder        => &coding_conversation_folder($name),
+		access        => &coding_conversation_access($name),
 	};
+}
+
+# How much of the machine this conversation's runs may touch. `sandbox` is the
+# only mode until the person deliberately turns it off per thread: the agent has
+# the repo tools and no shell. `off` adds the terminal verb, and a command that
+# could destroy something is still staged for the person's yes. One value for
+# the house, like the model, so a thread picked up on the phone carries the same
+# access as the laptop that started it.
+sub coding_conversation_access {
+	my ($conversation) = @_;
+	my $name = &coding_conversation_key($conversation);
+	my $chosen = &coding_conv_setting('coding_access_', $name);
+	$chosen = defined $chosen ? lc("$chosen") : '';
+	return $chosen eq 'off' ? 'off' : 'sandbox';
+}
+
+# What the task is asking for, in two phases: `read` is an investigation or a
+# question, `write` is a change. The phase picks the tool list: a read-only run
+# is not offered write, patch, agent, bump, commit or learn, so the prompt never
+# names a tool it may not use (and the prefix is smaller). A task that names any
+# change verb is a write task even when it also says "check".
+our @CODING_WRITE_WORDS = qw(fix change add remove rename update implement make write patch commit ship land refactor move delete create bump repair set install enable disable revert correct replace);
+our @CODING_READ_WORDS = qw(where what which who when why how explain tell show list find locate read review investigate summarise summarize describe check inspect look search trace);
+
+sub coding_task_phase {
+	my ($task) = @_;
+	$task = defined $task ? "$task" : '';
+	return 'write' unless length $task;
+	my $word = qr/\b(?:${\ join('|', @CODING_WRITE_WORDS)})\b/i;
+	return 'write' if $task =~ $word;
+	my $ask = qr/\b(?:${\ join('|', @CODING_READ_WORDS)})\b/i;
+	return 'read' if $task =~ $ask;
+	return 'read' if $task =~ /\?\s*$/;
+	return 'write';
+}
+
+# The verbs a phase offers, in the order the prompt has always listed them.
+# Read runs keep every investigation and check tool; the write and ship set
+# appears only when the task asks for a change. `terminal` is off-access only.
+our @CODING_VERB_ORDER = qw(list read grep git tests_for test locate help semantic write patch run terminal agent bump commit learn say done);
+our @CODING_READ_VERBS = qw(list read grep git tests_for test locate help semantic run say done);
+our @CODING_WRITE_VERBS = qw(write patch agent bump commit learn);
+
+sub coding_tool_offers {
+	my ($access, $phase) = @_;
+	$access = (defined $access && $access eq 'off') ? 'off' : 'sandbox';
+	$phase = (defined $phase && $phase eq 'read') ? 'read' : 'write';
+	my %offer = map { $_ => 1 } @CODING_READ_VERBS;
+	if ($phase eq 'write') { $offer{$_} = 1 for @CODING_WRITE_VERBS; }
+	$offer{'terminal'} = 1 if $access eq 'off';
+	return \%offer;
+}
+
+sub coding_tool_offered {
+	my ($verb, $access, $phase) = @_;
+	return 0 unless defined $verb && length $verb;
+	my $offer = &coding_tool_offers($access, $phase);
+	return $offer->{$verb} ? 1 : 0;
+}
+
+# The offered verbs, in the prompt's own order, for a refusal to name.
+sub coding_tool_order {
+	my ($offer) = @_;
+	$offer = {} unless ref $offer eq 'HASH';
+	my @order = grep { $offer->{$_} } @CODING_VERB_ORDER;
+	my %seen = map { $_ => 1 } @order;
+	push @order, sort grep { $offer->{$_} && !$seen{$_} } keys %{$offer};
+	return @order;
+}
+
+# The one-line hard stop a run gets when it keeps naming a tool it was not
+# offered. It is the run's final answer, not another observation.
+sub coding_tool_stop_text {
+	my ($verb) = @_;
+	$verb = 'that tool' unless defined $verb && length $verb;
+	return "I stopped: $verb is not available in this conversation's access mode and phase, so I cannot do that here. Tell me to change the task (a fix is a write task) or turn Access to Off if a shell is needed.";
+}
+
+# A tool the run must not use. The refusal is terminal for the step - it names
+# the tools that may be used and tells the model not to resend it - because a
+# soft refusal is what produced the retry loop.
+sub coding_tool_refusal_text {
+	my ($verb, $access, $phase, $offer) = @_;
+	$offer = &coding_tool_offers($access, $phase) unless ref $offer eq 'HASH';
+	my $mode = (defined $access && $access eq 'off') ? 'Off' : 'Sandbox';
+	my $when = (defined $phase && $phase eq 'read') ? 'read-only' : 'write';
+	my $allowed = join(', ', &coding_tool_order($offer));
+	return "STOP: $verb is not offered in this run ($mode access, $when task). You may use only: $allowed. "
+		. "Do not send $verb again in this run; continue with one of those tools, or reply with done and say what you cannot do.";
+}
+
+# Check one action (or a whole actions-batch) against the offered set. Returns
+# (ok, verb, refusal_text); a batch is refused whole when any item is unoffered.
+sub coding_tool_gate {
+	my ($action, $access, $phase) = @_;
+	return (1, '', '') unless ref $action eq 'HASH';
+	my $offer = &coding_tool_offers($access, $phase);
+	my @verbs;
+	if (ref $action->{'actions'} eq 'ARRAY') {
+		push @verbs, map { ref $_ eq 'HASH' ? ($_->{'action'} // '') : '' } @{ $action->{'actions'} };
+	}
+	else {
+		push @verbs, ($action->{'action'} // '');
+	}
+	my @bad = grep { length && !$offer->{$_} } @verbs;
+	return (1, '', '') unless @bad;
+	my $verb = $bad[0];
+	return (0, $verb, &coding_tool_refusal_text($verb, $access, $phase, $offer));
+}
+
+# Count a refused verb for the run. The second refusal of one verb is the stop:
+# the agent would otherwise keep asking for the same off-limits tool.
+sub coding_tool_gate_record {
+	my ($seen, $verb) = @_;
+	return 0 unless ref $seen eq 'HASH' && defined $verb && length $verb;
+	$seen->{$verb} = ($seen->{$verb} // 0) + 1;
+	return $seen->{$verb} >= 2 ? 1 : 0;
+}
+
+# A `run` command that missed its whitelist is the same loop in another shape:
+# the executor's soft refusal invites a resend. Turn it into the hard text and
+# let the caller count it.
+sub coding_tool_run_refusal {
+	my ($obs) = @_;
+	$obs = defined $obs ? "$obs" : '';
+	return '' unless $obs =~ /^refused:/;
+	my $why = $obs;
+	$why =~ s/^refused:\s*//;
+	return 'STOP: that run command is not allowed here (' . $why . '). The only shapes are '
+		. 'perl -c <file>, perl scripts/<file>, prove, and a read-only git command '
+		. '(status, diff, log, show, rev-parse, branch, remote -v). Do not resend it; '
+		. 'pick an allowed shape or reply with done.';
 }
 
 # The level the next turn actually carries: nothing when thinking is off or the
@@ -381,6 +563,14 @@ sub coding_conversation_config_set {
 		# An unusable path leaves the stored choice as it was; the config the route
 		# answers with still reports the folder the next run will really use.
 		&coding_conversation_folder_set($name, $opt->{'folder'});
+	}
+	if (exists $opt->{'access'}) {
+		# Only the deliberate word `off` widens the mode; every other value is
+		# the sandbox, so a stale or garbled save cannot quietly open a shell.
+		my $mode = defined $opt->{'access'} ? lc("$opt->{'access'}") : '';
+		$mode =~ s/^\s+|\s+$//g;
+		$mode = ($mode eq 'off') ? 'off' : 'sandbox';
+		&subs::setting_setter({ app => '__president', setting => 'coding_access_' . $name, value => $mode, device => 'all' });
 	}
 	if (exists $opt->{'host'}) {
 		my $host = defined $opt->{'host'} ? "$opt->{'host'}" : '';
@@ -817,6 +1007,11 @@ sub coding_run_view {
 		children     => ($state->{'children'} // 0) + 0,
 		current      => (ref $state->{'current'} eq 'HASH' ? $state->{'current'} : {}),
 		pending_commit => (ref $state->{'pending_commit'} eq 'HASH' ? $state->{'pending_commit'} : {}),
+		pending_terminal => (ref $state->{'pending_terminal'} eq 'HASH' ? $state->{'pending_terminal'} : {}),
+		access       => ($state->{'access'} // 'sandbox'),
+		phase        => ($state->{'phase'} // 'write'),
+		refused_tools => (ref $state->{'refused_tools'} eq 'HASH' ? $state->{'refused_tools'} : {}),
+		stop_reason  => ($state->{'stop_reason'} // ''),
 		final        => ($state->{'final'} // ''),
 		version      => ($state->{'version'} // ''),
 		title        => ($state->{'title'} // ''),
@@ -2322,6 +2517,7 @@ sub coding_await_resume {
 	my $state = &coding_run_state_load($id);
 	$state = {} unless ref $state eq 'HASH';
 	delete $state->{'pending_commit'};
+	delete $state->{'pending_terminal'};
 	$state->{'state'} = 'active';
 	$state->{'current'} = { state => 'active', at => &subs::rightNow() };
 	$state->{'updated'} = &subs::rightNow();
@@ -2416,6 +2612,55 @@ sub coding_await_commit {
 	}
 }
 
+# Pause before a terminal command that could destroy something and wait for
+# approve/reject/cancel. Returns `approved` (run it), `rejected`, `cancelled`,
+# `timeout` or `orphaned`; only the first lets the command run. The proposal is
+# the exact command (masked where it carries a secret) and the reason, so the
+# person answers the thing they were shown.
+sub coding_await_terminal {
+	my ($id, $conversation, $action, $why, $deadline) = @_;
+	$action = {} unless ref $action eq 'HASH';
+	my $command = &coding_terminal_redact($action->{'command'} // '');
+	my $host = ($action->{'host'} // '') =~ /\S/ ? "$action->{'host'}" : 'local';
+	&coding_verdict_set($id, '');
+	my $now = &subs::rightNow();
+	$deadline = $now + $coding_approve_timeout * 1000 unless defined $deadline;
+	my $state = &coding_run_state_load($id);
+	$state = {} unless ref $state eq 'HASH';
+	$state->{'state'} = 'awaiting_approval';
+	$state->{'pending_terminal'} = {
+		command => $command,
+		host    => $host,
+		why     => ($why // ''),
+		at      => $now,
+	};
+	$state->{'current'} = { state => 'awaiting_terminal', at => $now };
+	$state->{'updated'} = $now;
+	&coding_run_state_save($id, $state);
+	&coding_run_push($id, $conversation, $state);
+	my $master = $ENV{JAWNOS_MASTER_PID} || 0;
+	while (1) {
+		select(undef, undef, undef, $coding_approve_poll);
+		if ($master && !kill(0, $master)) { return 'orphaned'; }
+		my $verdict = &coding_verdict_take($id);
+		if ($verdict eq 'approve') {
+			&coding_await_resume($id, $conversation);
+			return 'approved';
+		}
+		if ($verdict eq 'reject') {
+			&coding_await_resume($id, $conversation);
+			return 'rejected';
+		}
+		my $fresh = &coding_run_state_load($id);
+		if (ref $fresh eq 'HASH' && $fresh->{'cancel'}) {
+			return 'cancelled';
+		}
+		if (&subs::rightNow() > $deadline) {
+			return 'timeout';
+		}
+	}
+}
+
 # Tell an open panel that a run it may be watching just changed. The worker has
 # Websocket.pl loaded; a test or a process without the socket must never have a
 # save fail because of it, so the send is wrapped.
@@ -2492,6 +2737,10 @@ sub coding_run_push {
 		coding_error        => ($state->{'error'} // ''),
 		coding_title        => ($state->{'title'} // ''),
 		coding_pending_commit => (ref $state->{'pending_commit'} eq 'HASH' ? $state->{'pending_commit'} : {}),
+		coding_pending_terminal => (ref $state->{'pending_terminal'} eq 'HASH' ? $state->{'pending_terminal'} : {}),
+		coding_access       => ($state->{'access'} // 'sandbox'),
+		coding_phase        => ($state->{'phase'} // 'write'),
+		coding_stop_reason  => ($state->{'stop_reason'} // ''),
 	};
 	eval { &Websocket::send('server', $frame); };
 	# A gateway watching this run from another machine hears this machine's
@@ -2634,12 +2883,16 @@ sub coding_run_job {
 	my $task = $data->{'task'} // '';
 	my $note_uuid = $data->{'note_uuid'} // '';
 	$note_uuid =~ s/[^A-Za-z0-9_-]//g;
+	my $access = &subs::coding_conversation_access($conversation);
+	my $phase = &subs::coding_task_phase($task);
 	my $state = {
 		run          => $id + 0,
 		conversation => $conversation,
 		task         => $task,
 		state        => 'active',
 		steps        => [],
+		access       => $access,
+		phase        => $phase,
 		semantic_mode => (eval { &coding_semantic_mode() } // ''),
 		( length $note_uuid ? ( note_uuid => $note_uuid ) : () ),
 		started      => &subs::rightNow(),
@@ -2668,7 +2921,7 @@ sub coding_run_job {
 		# The system prompt is built once for the run. Its only changing line used
 		# to be the clock; that moved to the instruction beside the history, so the
 		# prefix every turn sends is byte-identical and a provider can cache it.
-		my $system = &Manager::coding_system_prompt($conversation) . $child_note;
+		my $system = &Manager::coding_system_prompt($conversation, { phase => $phase }) . $child_note;
 		# The prior thread tells us whether this is a first ask or a follow-up. A
 		# follow-up already has the context, so the hint is for a vague first ask.
 		my $remembered = &Manager::coding_conversation_load($conversation);
@@ -2712,6 +2965,9 @@ sub coding_run_job {
 		# satisfied before a hundred greps.
 		my %lookup_state;
 		my %located_name;
+		# Refused verbs per run, so a second refusal of the same tool ends the
+		# run instead of being retried.
+		my %refused_verb;
 		# The live answer is for the wait, not for the record: each turn starts
 		# it empty, the sink below rewrites `current` while the model writes, and
 		# the step that follows replaces it.
@@ -2855,11 +3111,30 @@ sub coding_run_job {
 			my @children;
 			my @batch_steps;
 			my $stop_after = '';
+			# Set when the person said yes to a staged terminal command, so the
+			# step's audit record says it was approved rather than run silently.
+			my $terminal_confirmed = 0;
 			# How long the tool ran, for the frame's foot. Each batch item carries
 			# its own time; a single action (or a subagent batch) uses the whole
 			# block's.
 			my $tool_t0 = Time::HiRes::time();
-			if (($action->{'action'} // '') eq 'agent') {
+			# Only the tools this run offers may be used. A name outside the
+			# list is refused for the step with the allowed verbs named, and the
+			# same refusal twice ends the run instead of looping: the model is
+			# told to answer with done rather than ask again.
+			my ($gate_ok, $gate_verb, $gate_text) = &subs::coding_tool_gate($action, $access, $phase);
+			my $gated = $gate_ok ? 0 : 1;
+			my $refused_step_verb = '';
+			my $stopped_verb = '';
+			if ($gated) {
+				$refused_step_verb = $gate_verb;
+				$obs = $gate_text;
+				$stopped_verb = $gate_verb if &subs::coding_tool_gate_record(\%refused_verb, $gate_verb);
+				$state->{'refused_tools'} = { %refused_verb };
+				$state->{'updated'} = &subs::rightNow();
+			}
+			if ($gated) { }
+			elsif (($action->{'action'} // '') eq 'agent') {
 				my @tasks = &coding_action_tasks($action);
 				# A reply with two hundred tasks must not fill the run state: keep
 				# only what the run could ever start, and say what was not tried.
@@ -2993,6 +3268,34 @@ sub coding_run_job {
 				}
 			}
 			else {
+				my $verb = $action->{'action'} // '';
+				# A terminal command that could destroy something is staged: the
+				# person sees the exact command (masked where it carries a secret)
+				# and the reason, and it runs only on their yes. A benign command
+				# runs at once. Sandbox never reaches the executor: the prompt does
+				# not list terminal there, and the executor refuses it.
+				my $staged_stop = '';
+				if ($verb eq 'terminal' && $access eq 'off') {
+					my $why = &subs::coding_terminal_destructive($action->{'command'} // '');
+					if (length $why) {
+						my $verdict = &coding_await_terminal($id, $conversation, $action, $why);
+						if ($verdict eq 'approved') { $terminal_confirmed = 1; }
+						elsif ($verdict eq 'rejected') {
+							$obs = 'refused: the person declined that command, so nothing ran. Say what you meant to do and ask, or choose a command that only reads.';
+						}
+						else { $staged_stop = $verdict; }
+					}
+				}
+				if (length $staged_stop) {
+					if ($staged_stop eq 'cancelled') { $final = 'Stopped at your request.'; }
+					else {
+						$error = $staged_stop eq 'timeout'
+							? 'the staged command waited more than 30 minutes for a yes'
+							: 'the master that owns this worker is gone';
+					}
+					last;
+				}
+				if (!defined $obs) {
 				my $lbounce = &coding_locate_bounce($action, \%lookup_state, \%located_name);
 				my $bounce = length $lbounce ? '' : &coding_batch_bounce($action, 0, $batch_bounced, $batch_seen);
 				if (length $lbounce) {
@@ -3030,7 +3333,6 @@ sub coding_run_job {
 					}
 				}
 				if (!length $lbounce && !length $bounce) {
-					my $verb = $action->{'action'} // '';
 					if ($verb eq 'locate') {
 						my $name = $action->{'name'} // '';
 						$located_name{$name} = 1 if length $name;
@@ -3039,7 +3341,19 @@ sub coding_run_job {
 					elsif ($verb eq 'semantic') {
 						$lookup_state{'seen'} = 1;
 					}
-					$obs = &Manager::coding_execute(undef, $action, \%touched);
+					$obs = &Manager::coding_execute(undef, $action, \%touched,
+						{ access => $access, run => $id, confirmed => $terminal_confirmed });
+					# A run command that missed its whitelist is the same loop
+					# in another shape: harden it and count it like any other
+					# refused tool. The second one ends the run.
+					if ($verb eq 'run' && defined $obs && $obs =~ /^refused:/) {
+						$obs = &subs::coding_tool_run_refusal($obs);
+						$refused_step_verb = 'run';
+						$stopped_verb = 'run' if &subs::coding_tool_gate_record(\%refused_verb, 'run');
+						$state->{'refused_tools'} = { %refused_verb };
+						$state->{'updated'} = &subs::rightNow();
+					}
+				}
 				}
 			}
 			my $tool_ms = int((Time::HiRes::time() - $tool_t0) * 1000);
@@ -3068,6 +3382,20 @@ sub coding_run_job {
 			else {
 				my $step = { action => $action, observation => &coding_step_view($obs) };
 				$step->{'ms'} = $tool_ms;
+				# A refused tool is in the record with the verb, so a run that
+				# kept asking for a tool it was not offered can be read back.
+				$step->{'refused_tool'} = $refused_step_verb if length $refused_step_verb;
+				# The audit record: which mode ran it, where, the command as it
+				# ran (masked where it carries a secret), and whether a person
+				# said yes before it ran.
+				if (($action->{'action'} // '') eq 'terminal') {
+					$step->{'terminal'} = {
+						mode      => $access,
+						host      => (defined $action->{'host'} && "$action->{'host'}" =~ /\S/ ? "$action->{'host'}" : 'local'),
+						command   => &subs::coding_terminal_redact($action->{'command'} // ''),
+						confirmed => $terminal_confirmed ? 1 : 0,
+					};
+				}
 				$step->{'reasoning'} = &coding_reasoning_view($reasoning) if length $reasoning;
 				$step->{'subagent'} = $children[0] if ref $children[0] eq 'HASH';
 				$step->{'ms'} = ($children[0]{'ms'} // $tool_ms) + 0 if ref $children[0] eq 'HASH';
@@ -3097,6 +3425,18 @@ sub coding_run_job {
 			$state->{'updated'} = &subs::rightNow();
 			&coding_run_state_save($id, $state);
 			&coding_run_push($id, $conversation, $state);
+			# The same off-limits tool asked for twice ends the run: the stop
+			# is recorded on the run and the answer says what it cannot do,
+			# instead of the loop asking a third time.
+			if (length $stopped_verb) {
+				$state->{'stop_reason'} = 'refused twice: ' . $stopped_verb;
+				$state->{'refused_tools'} = { %refused_verb };
+				$state->{'updated'} = &subs::rightNow();
+				&coding_run_state_save($id, $state);
+				&coding_run_push($id, $conversation, $state);
+				$final = &subs::coding_tool_stop_text($stopped_verb);
+				last;
+			}
 			if ($stop_after eq 'cancelled') { $final = 'Stopped at your request.'; last; }
 			if ($stop_after eq 'orphaned') { $error = 'the master that owns this worker is gone'; last; }
 			if (($action->{'action'} || '') eq 'done' || ($action->{'action'} || '') eq 'say') {

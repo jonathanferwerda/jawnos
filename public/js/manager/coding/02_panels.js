@@ -1371,38 +1371,59 @@ function codingChatReviewShow(mount, run, r) {
 	var runId = parseInt(run, 10) || mine;
 	if (mine && runId && mine !== runId) { return; }
 	var pending = (r && r.pending_commit && typeof r.pending_commit === 'object') ? r.pending_commit : null;
+	var term = (r && r.pending_terminal && typeof r.pending_terminal === 'object'
+		&& String(r.pending_terminal.command || '').length) ? r.pending_terminal : null;
 	var block = log.find('.coding_chat_review').first();
-	if (!pending) { block.remove(); return; }
-	var diff = String(pending.diff == null ? '' : pending.diff);
-	var files = Array.isArray(pending.files) ? pending.files : [];
-	var names = files.map(function (f) { return String(f == null ? '' : f); }).join(' · ');
+	if (!pending && !term) { block.remove(); return; }
+	// A commit's diff and a staged terminal command use the same offer: one
+	// question, the thing itself in the box, and a yes or a no. Which one it is
+	// rides on the block so the buttons say the right words.
+	var kind = term ? 'terminal' : 'commit';
+	var before = term
+		? codingT('A command waits for your yes')
+		: codingT('review_before_commit');
+	var diff = term
+		? String(term.command == null ? '' : term.command)
+		: String(pending.diff == null ? '' : pending.diff);
+	var files = (!term && Array.isArray(pending.files)) ? pending.files : [];
+	var names = term
+		? [String(term.host || 'local'), String(term.why || '')].filter(function (s) { return s.length; }).join(' · ')
+		: files.map(function (f) { return String(f == null ? '' : f); }).join(' · ');
 	if (!block.length) {
 		block = $('<div class="coding_chat_review" style="margin:8px 0 0;border-top:1px solid var(--line);padding-top:6px;"></div>');
 		block.append($('<div class="coding_chat_review_status" style="font-size:12px;font-weight:bold;margin:0 0 2px;"></div>'));
 		block.append($('<div class="coding_chat_review_files" style="font-size:11px;opacity:.6;overflow-wrap:break-word;margin:0 0 4px;"></div>'));
 		block.append($('<pre class="coding_chat_review_diff" style="max-height:240px;overflow:auto;white-space:pre-wrap;font-size:12px;background:rgba(0,0,0,.05);border-radius:5px;padding:4px 6px;margin:0 0 6px;"></pre>'));
 		var row = $('<div style="display:flex;gap:6px;"></div>');
-		row.append($('<button class="coding_chat_approve button" style="padding:4px 10px;border-radius:6px;border:2px solid var(--line);cursor:var(--jawnos-cursor-pointer, pointer);font-weight:bold;"></button>').text(codingT('approve')));
-		row.append($('<button class="coding_chat_reject button" style="padding:4px 10px;border-radius:6px;border:2px solid var(--line);cursor:var(--jawnos-cursor-pointer, pointer);"></button>').text(codingT('reject')));
+		row.append($('<button class="coding_chat_approve button" style="padding:4px 10px;border-radius:6px;border:2px solid var(--line);cursor:var(--jawnos-cursor-pointer, pointer);font-weight:bold;"></button>'));
+		row.append($('<button class="coding_chat_reject button" style="padding:4px 10px;border-radius:6px;border:2px solid var(--line);cursor:var(--jawnos-cursor-pointer, pointer);"></button>'));
 		block.append(row);
 		log.append(block);
+	}
+	var kindWas = block.data('coding_review_kind');
+	if (kindWas !== kind) {
+		block.data('coding_review_kind', kind);
+		block.removeData('coding_review_answer');
+		block.find('.coding_chat_approve').text(term ? codingT('run it') : codingT('approve'));
+		block.find('.coding_chat_reject').text(term ? codingT("don't run") : codingT('reject'));
+		block.find('.coding_chat_approve, .coding_chat_reject').prop('disabled', false).css('opacity', '');
 	}
 	block.data('coding_review_run', runId || 0);
 	// a second review in the same run is a new question: the old press would leave
 	// both buttons dead under its word, so the review's own stamp starts it over
-	var at = (pending.at == null) ? '' : String(pending.at);
+	var at = (term ? term.at : pending.at) == null ? '' : String(term ? term.at : pending.at);
 	var was = block.data('coding_review_at');
 	if (was !== undefined && was !== at) {
 		block.removeData('coding_review_answer');
 		block.find('.coding_chat_approve, .coding_chat_reject').prop('disabled', false).css('opacity', '');
-		block.find('.coding_chat_review_status').first().text(codingT('review_before_commit'));
+		block.find('.coding_chat_review_status').first().text(before);
 	}
 	block.data('coding_review_at', at);
 	// the file line also carries the word that the diff was cut, so a shortened
 	// diff is not read as the whole of it
 	var bits = [];
 	if (names) { bits.push(names); }
-	if (pending.truncated) { bits.push(codingT('diff_truncated')); }
+	if (!term && pending.truncated) { bits.push(codingT('diff_truncated')); }
 	var filesText = bits.join(' · ');
 	var filesEl = block.find('.coding_chat_review_files').first();
 	if (filesEl.text() !== filesText) { filesEl.text(filesText); }
@@ -1410,8 +1431,8 @@ function codingChatReviewShow(mount, run, r) {
 	if (diffEl.text() !== diff) { diffEl.text(diff); }
 	// a press already answered keeps its word until the run moves on
 	var status = block.find('.coding_chat_review_status').first();
-	if (!block.data('coding_review_answer') && status.text() !== codingT('review_before_commit')) {
-		status.text(codingT('review_before_commit'));
+	if (!block.data('coding_review_answer') && status.text() !== before) {
+		status.text(before);
 	}
 	// a step appended below it leaves the offer above: bring it back down
 	if (block.next().length) { log.append(block); }
@@ -1423,16 +1444,22 @@ function codingChatReviewShow(mount, run, r) {
 // Both buttons go dead the moment one is pressed: the answer is on its way, and
 // a second press would be a second verdict on the same commit.
 function codingChatReviewAnswer(block, approved) {
+	var term = block.data('coding_review_kind') === 'terminal';
 	block.data('coding_review_answer', approved ? 'approved' : 'rejected');
 	block.find('.coding_chat_approve, .coding_chat_reject').prop('disabled', true).css('opacity', '.55');
 	block.find('.coding_chat_review_status').first()
-		.text(codingT(approved ? 'approved_committing' : 'rejected_stopped'));
+		.text(term
+			? codingT(approved ? 'Running it now…' : 'Not run')
+			: codingT(approved ? 'approved_committing' : 'rejected_stopped'));
 }
 
 function codingChatReviewUndo(block, why) {
 	block.removeData('coding_review_answer');
 	block.find('.coding_chat_approve, .coding_chat_reject').prop('disabled', false).css('opacity', '');
-	block.find('.coding_chat_review_status').first().text(why ? String(why) : codingT('review_before_commit'));
+	block.find('.coding_chat_review_status').first().text(why ? String(why)
+		: (block.data('coding_review_kind') === 'terminal'
+			? codingT('A command waits for your yes')
+			: codingT('review_before_commit')));
 }
 
 function codingChatReviewPost(button, url, approved) {
@@ -1627,6 +1654,10 @@ function codingChatPushApply(mount, run, f) {
 		tools: f.coding_tools || null,
 		title: f.coding_title || '',
 		pending_commit: f.coding_pending_commit || {},
+		pending_terminal: f.coding_pending_terminal || {},
+		access: f.coding_access || 'sandbox',
+		phase: f.coding_phase || 'write',
+		stop_reason: f.coding_stop_reason || '',
 		land: f.coding_land || {},
 		land_pending: parseInt(f.coding_land_pending, 10) || 0,
 		worktree: f.coding_worktree || '',

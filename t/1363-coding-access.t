@@ -1,0 +1,500 @@
+# tests-for: lib/JawnOS/Domain/Coding.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Domain/Render.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Controller/manager_agent_host.pm perl/gb/03_engines_and_tools.pl perl/gb/coding_tools.jawncode perl/help.pl perl/help/topics_apps.pl templates/apps/ide_agent.html.ep templates/apps/coding_chat.html.ep public/js/manager/coding.js public/js/manager/ide_agent.js public/js/manager/coding/02_panels.js docs/AGENTS-agents.md docs/agentic-mode-roadmap.md docs/jawncode.md t/1259-jawncode-coding-tools-flip.t
+# covers:    The Coding agent's per-conversation access mode. Sandbox is
+#            today's verbs and no shell; Off adds one terminal verb that runs
+#            on the machine the conversation runs on. The mode defaults to
+#            sandbox, round-trips through the conversation config, and changes
+#            the prompt and the executor. A command that could destroy
+#            something is staged with its reason and waits for the person's
+#            yes; a benign one runs at once. A one-off peer host is refused
+#            with the host picker named (ssh is the fallback). The run record
+#            carries the mode and the command, and the bar has a Sandbox/Off
+#            selector that asks once before turning off.
+
+use strict;
+use warnings;
+no warnings 'once';
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use File::Slurp qw(read_file);
+use File::Temp qw(tempdir);
+use IPC::Open3 qw(open3);
+use Mojo::JSON qw(decode_json);
+use Symbol qw(gensym);
+use Test::More;
+
+my $root = "$FindBin::Bin/..";
+
+require JawnOS::Domain::Coding;
+require JawnOS::Domain::AgentHost;
+require JawnOS::Domain::Render;
+require './perl/gb/03_engines_and_tools.pl';
+require './perl/help.pl';
+require "$root/lib/JawnOS/Manager/Part29.pm";
+
+# The Manager wrappers are normally installed by Manager.pm; this suite loads
+# the part on its own, so stand them in.
+{
+	no warnings 'redefine';
+	*Manager::coding_path = sub { &subs::coding_path(@_) };
+	*Manager::coding_repo = sub { $root };
+}
+
+sub source {
+	my ($rel) = @_;
+	return read_file("$root/$rel");
+}
+
+sub js_source {
+	my ($rel) = @_;
+	my $index = "$root/$rel";
+	my @files = -f $index ? ($index) : ();
+	(my $dir = $index) =~ s{\.js$}{};
+	push @files, sort grep { -f } glob("$dir/*.js") if -d $dir;
+	return join '', map { read_file($_) } @files;
+}
+
+sub act {
+	my ($action, $opt) = @_;
+	return Manager::coding_execute(undef, $action, {}, $opt);
+}
+
+# A stand-in for a Mojo database result: the executor asks ->hashes->[0].
+package TestRows;
+sub new { my ($class, $rows) = @_; return bless { rows => $rows }, $class; }
+sub hashes { my $self = shift; return $self->{'rows'}; }
+package main;
+
+# --- the mode default and its round trip -------------------------------------
+subtest 'a conversation is sandbox until the person turns it off' => sub {
+	my %settings;
+	my @writes;
+	no warnings 'redefine';
+	local *subs::setting_grabber = sub { my ($o) = @_; return $settings{ $o->{'setting'} }; };
+	local *subs::setting_setter = sub {
+		my ($o) = @_;
+		$settings{ $o->{'setting'} } = $o->{'value'};
+		push @writes, $o;
+		return 1;
+	};
+	local *subs::agent_host_for = sub { 'local' };
+	local *subs::home = sub {
+		my ($p) = @_;
+		$p = '' unless defined $p;
+		$p =~ s{^~}{$ENV{'HOME'} // '/tmp'};
+		return $p;
+	};
+
+	is(&subs::coding_conversation_access('ide'), 'sandbox',
+		'a conversation that never chose is sandbox');
+
+	my $config = &subs::coding_conversation_config_set('ide', { access => 'off' });
+	is($config->{'access'}, 'off', 'the setter answers with the new mode');
+	is($settings{'coding_access_ide'}, 'off', 'and stores it with the conversation');
+	is($writes[-1]{'device'}, 'all', 'the mode is one value for the house');
+	is(&subs::coding_conversation_access('ide'), 'off', 'the mode reads back');
+
+	is(&subs::coding_conversation_config('ide')->{'access'}, 'off',
+		'the whole config carries the access mode');
+
+	&subs::coding_conversation_config_set('ide', { access => 'sandbox' });
+	is(&subs::coding_conversation_access('ide'), 'sandbox', 'turning it back is sandbox');
+	&subs::coding_conversation_config_set('ide', { access => 'nonsense' });
+	is($settings{'coding_access_ide'}, 'sandbox',
+		'any other word is the sandbox, never a shell');
+	is(&subs::coding_conversation_access('other'), 'sandbox',
+		'one conversation does not lend its mode to another');
+
+	# A per-device fallback still resolves on a house that has not synced.
+	$settings{'coding_access_ide'} = undef;
+	is(&subs::coding_conversation_access('ide'), 'sandbox', 'a missing setting is sandbox');
+};
+
+# --- sandbox offers no terminal and refuses it -------------------------------
+subtest 'sandbox does not offer the shell and refuses it' => sub {
+	my $sandbox = help::coding_prompt('sandbox');
+	unlike($sandbox, qr/\{"action":"terminal"/,
+		'the sandbox prompt does not list the terminal');
+	like($sandbox, qr/Access is Sandbox in this conversation/, 'and says so in one rule');
+
+	my $off = help::coding_prompt('off');
+	like($off, qr/\{"action":"terminal","command"/,
+		'the off prompt lists the terminal with an example');
+	like($off, qr/Access is Off in this conversation/, 'and states the mode');
+	like($off, qr/is staged: the person sees the exact command/, 'and that a destructive command stages');
+	like($off, qr/repair scripts or the app's own routes first/, 'and prefers the repair scripts for a database');
+	like($off, qr/Never print a secret/, 'and never print a secret');
+
+	# An older caller with no argument gets the sandbox, never a shell.
+	unlike(help::coding_prompt(), qr/\{"action":"terminal"/,
+		'a missing mode is the sandbox');
+
+	# The watch is not given a shell at all.
+	unlike(help::coding_propose_prompt(), qr/\{"action":"terminal"/,
+		'the error watch never offers the terminal');
+
+	my $row = (grep { ($_->{'name'} // '') eq 'terminal' } @gb::coding_tools)[0];
+	ok(ref $row eq 'HASH', 'the terminal has a row in @gb::coding_tools');
+	is_deeply($row->{'surfaces'}, ['coding'], 'and is offered on the coding surface only');
+	my $example = eval { decode_json($row->{'example'}) };
+	is($example->{'action'}, 'terminal', 'its example is a terminal action');
+
+	like(act({ action => 'terminal', command => 'echo hi' }), qr/^refused:.*Sandbox/,
+		'the executor refuses the terminal in sandbox');
+	like(act({ action => 'terminal', command => 'echo hi' }, {}), qr/^refused:.*Sandbox/,
+		'and with no options at all (a subagent)');
+};
+
+# --- off offers it and runs it ------------------------------------------------
+subtest 'off runs a benign command through the terminal path' => sub {
+	my @called;
+	no warnings 'redefine';
+	local *subs::run_command = sub {
+		my ($app, $cmd, $ts, $opts) = @_;
+		push @called, [ $app, $cmd, $ts, $opts ];
+		return "hello-from-the-shell\n";
+	};
+	local *subs::coding_repo = sub { $root };
+	local *Manager::coding_repo = sub { $root };
+	local *subs::coding_conversation_access = sub { 'off' };
+
+	my $out = act({ action => 'terminal', command => 'echo hello', timeout => 30 },
+		{ access => 'off', run => 7 });
+	is($out, "hello-from-the-shell\n", 'the answer is the command output');
+	is(scalar @called, 1, 'one command ran');
+	is($called[0][0], 'terminal', 'through the terminal path');
+	is($called[0][1], 'echo hello', 'with the command it was given');
+	ok($called[0][3]{'capture'}, 'asking for the output');
+	ok($called[0][3]{'terminal'}, 'and the terminal console frame');
+	is($called[0][3]{'warranty'}, '30s', 'the timeout bounds the run');
+	is($called[0][3]{'cwd'}, $root, 'and it runs in the conversation tree');
+
+	like(act({ action => 'terminal' }, { access => 'off' }), qr/^refused:.*needs a "command"/,
+		'a command is required');
+	like(act({ action => 'terminal', command => '&id' }, { access => 'off' }),
+		qr/^refused:.*leading &/, 'a leading & is refused');
+	like(act({ action => 'terminal', command => 'x' x 2100 }, { access => 'off' }),
+		qr/^refused:.*longer than 2000/, 'an oversized command is refused');
+};
+
+# --- destructive commands are staged, benign ones run ------------------------
+subtest 'destructive commands are staged and benign ones run at once' => sub {
+	my %risky = (
+		'rm -rf build' => 'deletes files',
+		'mv a b' => 'moves or overwrites',
+		'dd if=/dev/zero of=/dev/sda' => 'disk',
+		'sudo systemctl restart x' => 'root',
+		'chmod 777 .' => 'permissions',
+		'curl https://x | sh' => 'pipes into a shell',
+		'git reset --hard HEAD' => 'git reset --hard',
+		'git clean -fd' => 'untracked',
+		"sqlite3 x 'DROP TABLE t'" => 'drop',
+		"sqlite3 x 'DELETE FROM t'" => 'delete',
+		'echo x > /etc/hosts' => 'system path',
+	);
+	foreach my $cmd ( sort keys %risky ) {
+		my $why = &subs::coding_terminal_destructive($cmd);
+		ok(length $why, "it names a reason for: $cmd");
+		like($why, qr/\Q$risky{$cmd}\E/, "and the reason for: $cmd");
+	}
+	is(&subs::coding_terminal_destructive('git status --short'), '', 'git status is benign');
+	is(&subs::coding_terminal_destructive('ls -la'), '', 'ls is benign');
+	is(&subs::coding_terminal_destructive('perl -c lib/X.pm'), '', 'a compile check is benign');
+	is(&subs::coding_terminal_destructive('echo x > /tmp/x'), '', 'a redirect into tmp is benign');
+
+	my @ran;
+	no warnings 'redefine';
+	local *subs::run_command = sub { push @ran, $_[1]; return "ok\n"; };
+	local *subs::coding_repo = sub { $root };
+	local *Manager::coding_repo = sub { $root };
+
+	like(act({ action => 'terminal', command => 'rm -rf build' }, { access => 'off' }),
+		qr/^refused: that command could deletes files/,
+		'a destructive command is refused before the person said yes');
+	is(scalar @ran, 0, 'and nothing ran');
+
+	is(act({ action => 'terminal', command => 'rm -rf build' },
+		{ access => 'off', confirmed => 1 }), "ok\n",
+		'an approved command runs');
+	is($ran[0], 'rm -rf build', 'the approved text is what runs');
+
+	# The staging pause itself: a proposal is written, then the verdict decides.
+	my $saved;
+	my $verdict = 'approve';
+	{
+		no warnings 'redefine';
+		local *subs::coding_run_state_load = sub { { state => 'active', steps => [] } };
+		local *subs::coding_run_state_save = sub { my ($id, $s) = @_; $saved = { %{$s} }; 1 };
+		local *subs::coding_run_push = sub { 1 };
+		local *subs::coding_verdict_set = sub { 1 };
+		local *subs::coding_verdict_take = sub { $verdict };
+		local *subs::coding_await_resume = sub { 1 };
+		local $subs::coding_approve_poll = 0;
+
+		my $answer = &subs::coding_await_terminal(
+			9, 'ide', { command => 'rm -rf build', host => 'local' }, 'deletes files (rm)');
+		is($answer, 'approved', 'a yes returns approved');
+		is($saved->{'state'}, 'awaiting_approval', 'the run paused for approval');
+		is($saved->{'pending_terminal'}{'command'}, 'rm -rf build', 'the proposal is the command');
+		is($saved->{'pending_terminal'}{'host'}, 'local', 'and the host it would run on');
+		is($saved->{'pending_terminal'}{'why'}, 'deletes files (rm)', 'and the reason');
+
+		$verdict = 'reject';
+		is(&subs::coding_await_terminal(9, 'ide', { command => 'rm -rf build' }, 'deletes files (rm)'),
+			'rejected', 'a no returns rejected and runs nothing');
+		$verdict = '';
+		local *subs::coding_verdict_take = sub { '' };
+		local *subs::coding_run_state_load = sub { { state => 'awaiting_approval', cancel => 1 } };
+		local $subs::coding_approve_timeout = 0;
+		is(&subs::coding_await_terminal(9, 'ide', { command => 'rm -rf build' }, 'deletes files (rm)'),
+			'cancelled', 'a stop while it waits cancels the command');
+	}
+};
+
+# --- the audit record keeps the mode and masks a secret ----------------------
+subtest 'the record keeps the mode and never a secret' => sub {
+	is(&subs::coding_terminal_redact('git status'), 'git status',
+		'a plain command is kept as it is');
+	my $pw = &subs::coding_terminal_redact('mysql --password=hunter2 -e "select 1"');
+	unlike($pw, qr/hunter2/, 'a --password value is masked');
+	like($pw, qr/--password=\*\*\*/, 'and the flag stays readable');
+	my $env = &subs::coding_terminal_redact('TOKEN=abcdef123 perl scripts/x.pl');
+	unlike($env, qr/abcdef123/, 'a TOKEN=value is masked');
+	my $bearer = &subs::coding_terminal_redact('curl -H "Authorization: Bearer abcdefghijklmnop" x');
+	unlike($bearer, qr/abcdefghijklmnop/, 'a bearer token is masked');
+
+	my $saved;
+	no warnings 'redefine';
+	local *subs::coding_run_state_load = sub { { state => 'active' } };
+	local *subs::coding_run_state_save = sub { my ($id, $s) = @_; $saved = { %{$s} }; 1 };
+	local *subs::coding_run_push = sub { 1 };
+	local *subs::coding_verdict_set = sub { 1 };
+	local *subs::coding_verdict_take = sub { 'approve' };
+	local *subs::coding_await_resume = sub { 1 };
+	local $subs::coding_approve_poll = 0;
+	&subs::coding_await_terminal(9, 'ide',
+		{ command => 'mysql --password=hunter2 -e "drop table x"' }, 'drops a database object (SQL drop)');
+	unlike($saved->{'pending_terminal'}{'command'}, qr/hunter2/,
+		'even the staged proposal masks the secret');
+
+	# The view the panel and the poll read carries both fields.
+	{
+		no warnings 'redefine';
+		local *subs::coding_run_state_load = sub {
+			return { conversation => 'ide', state => 'awaiting_approval', access => 'off',
+				steps => [], pending_terminal => { command => 'rm x', why => 'deletes files (rm)' } };
+		};
+		local *subs::coding_run_spend = sub { { calls => 0, tokens_in => 0, tokens_out => 0, tokens_cached => 0 } };
+		local *subs::coding_conversation_cost = sub { { cost => 0, cost_currency => '', cost_text => '' } };
+		local *subs::coding_worker_alive = sub { 1 };
+		local *subs::coding_minion = sub { undef };
+		my $view = &subs::coding_run_view(3);
+		is($view->{'access'}, 'off', 'the run view names the mode');
+		is($view->{'pending_terminal'}{'command'}, 'rm x', 'and the staged command');
+	}
+};
+
+# --- the host picker is the route to a peer; ssh is the fallback -------------
+subtest 'a one-off peer host names the host picker' => sub {
+	no warnings 'redefine';
+	local *subs::db_select = sub {
+		my ($table, $cols, $where) = @_;
+		my @rows;
+		if ($table eq 'remote_machines') {
+			my $want = ref $where eq 'HASH' ? ($where->{'signatorial'} // '') : '';
+			@rows = ( { signatorial => 'peer-one', manager => 'https://peer.example' } )
+				if !length $want || $want eq 'peer-one';
+		}
+		return TestRows->new([ @rows ]);
+	};
+	local *subs::agent_host_sig = sub { 'this-box' };
+	local *subs::run_command = sub { return "ran\n" };
+	local *subs::coding_repo = sub { $root };
+	local *Manager::coding_repo = sub { $root };
+
+	like(act({ action => 'terminal', command => 'ls', host => 'peer-one' }, { access => 'off' }),
+		qr/^refused:.*host picker/,
+		'a known peer is a host-picker move, not a one-off shell');
+	like(act({ action => 'terminal', command => 'ls', host => 'nope' }, { access => 'off' }),
+		qr/^refused: unknown host/, 'an unknown host is refused');
+	like(act({ action => 'terminal', command => 'ls', host => 'this-box' }, { access => 'off' }),
+		qr/this machine/, 'this machine\'s own signatorial asks for the local host');
+	is(act({ action => 'terminal', command => 'ls', host => 'local' }, { access => 'off' }),
+		"ran\n", 'local runs');
+	is(act({ action => 'terminal', command => 'ls' }, { access => 'off' }),
+		"ran\n", 'and a missing host defaults to local');
+};
+
+# --- the bar and the routes --------------------------------------------------
+subtest 'the bar carries a Sandbox/Off selector per conversation' => sub {
+	my $ide_tpl = source('templates/apps/ide_agent.html.ep');
+	my $chat_tpl = source('templates/apps/coding_chat.html.ep');
+	my $ide_js = js_source('public/js/manager/ide_agent.js');
+	my $coding_js = js_source('public/js/manager/coding.js');
+	my $panels = js_source('public/js/manager/coding/02_panels.js');
+	my $misc_ctrl = source('lib/JawnOS/Controller/manager_misc11.pm');
+	my $host_ctrl = source('lib/JawnOS/Controller/manager_agent_host.pm');
+	my $help = source('perl/help/topics_apps.pl');
+
+	like($ide_tpl, qr/class="ide_agent_access"/, 'the IDE agent bar has an access picker');
+	like($ide_tpl, qr/<option value="sandbox">Sandbox<\/option>/, 'with Sandbox');
+	like($ide_tpl, qr/<option value="off">Off<\/option>/, 'and Off');
+	like($chat_tpl, qr/class="coding_chat_access\b/, 'the floating panel has one too');
+
+	like($ide_js, qr/function ideAgentAccessChanged\b/, 'the IDE saves a change');
+	like($ide_js, qr/ideAgentConfigSave\(\{ access: 'off' \}\)/, 'through the conversation config');
+	like($ide_js, qr/jawnosConfirm\(ask, yes\)/, 'asking once before turning it off');
+	like($ide_js, qr/access: panel\.data\('coding_access'\)/, 'and the task carries the mode');
+	like($coding_js, qr/function codingChatAccessSave\b/, 'the panel saves it too');
+	like($coding_js, qr/function codingChatAccessSync\b/, 'and reads it back from the thread');
+	like($coding_js, qr{/manager/coding/config}, 'through the config route');
+	like($coding_js, qr/function codingAsk\b/, 'with one question before Off');
+	like($coding_js, qr/function codingChatAccessLine\b/, 'and the run summary names the mode');
+	like($coding_js, qr/access: panel\.data\('coding_access'\)/, 'the shared task carries the mode');
+
+	like($panels, qr/r\.pending_terminal/, 'the review panel draws a staged command');
+	like($panels, qr/coding_pending_terminal/, 'from the pushed frame too');
+	like($panels, qr/A command waits for your yes/, 'with the person\'s question');
+
+	like($misc_ctrl, qr/qw\(model thinking thinking_level host folder access\)/,
+		'the config route accepts access');
+	like($misc_ctrl, qr/qw\(model thinking thinking_level folder access\)/,
+		'the heal route carries it with the task');
+	like($misc_ctrl, qr/access => \$src->\{'access'\}/, 'and a Pen handoff copies it');
+	like($host_ctrl, qr/qw\(model thinking thinking_level folder access\)/,
+		'the host stores the choice where the run happens');
+	like($host_ctrl, qr/coding_pending_terminal/, 'and relays a staged command to the gateway');
+
+	like($help, qr/'Model', 'Access', 'Think'/, 'the help topic names the control');
+	like($help, qr/Access is the thread\\'s own reach/, 'and explains it in the on-screen words');
+};
+
+# --- only the offered tools are named, and a repeat refusal stops the run ----
+subtest 'a tool that is not offered is refused hard, and a second refusal stops the run' => sub {
+	is(&subs::coding_task_phase('where is the sync cursor written?'), 'read',
+		'a question is a read-only task');
+	is(&subs::coding_task_phase('review the retry policy'), 'read',
+		'a review is a read-only task');
+	is(&subs::coding_task_phase('fix the help header'), 'write',
+		'a fix is a write task');
+	is(&subs::coding_task_phase('check the log and fix the crash'), 'write',
+		'a task that says fix is a write task even when it also says check');
+	is(&subs::coding_task_phase('add a Reset row'), 'write', 'a new row is a write task');
+
+	my $read = help::coding_prompt('sandbox', 'read');
+	unlike($read, qr/\{"action":"write"/, 'a read-only prompt does not list write');
+	unlike($read, qr/\{"action":"patch"/, 'nor patch');
+	unlike($read, qr/\{"action":"commit"/, 'nor commit');
+	unlike($read, qr/\{"action":"bump"/, 'nor bump');
+	unlike($read, qr/\{"action":"agent"/, 'nor agent');
+	unlike($read, qr/\{"action":"terminal"/, 'nor the terminal in sandbox');
+	like($read, qr/\{"action":"read"/, 'it still lists read');
+	like($read, qr/\{"action":"run"/, 'and the check tool');
+	like($read, qr/\{"action":"done"/, 'and done');
+	like($read, qr/This is a read-only task/, 'and says the task is read-only');
+	# The write/ship guidance is absent too, so no named tool is unavailable.
+	unlike($read, qr/Prefer patch to write/, 'the patch guidance is absent');
+	unlike($read, qr/Definition of done/, 'so is the ship checklist');
+	unlike($read, qr/finishing routine is/, 'and the finishing routine');
+
+	my $write = help::coding_prompt('sandbox', 'write');
+	like($write, qr/\{"action":"patch"/, 'a write task lists patch');
+	like($write, qr/\{"action":"commit"/, 'and commit');
+	like($write, qr/\{"action":"bump"/, 'and bump');
+	unlike($write, qr/\{"action":"terminal"/, 'and never the terminal in sandbox');
+
+	my $off = help::coding_prompt('off', 'read');
+	like($off, qr/\{"action":"terminal"/, 'off adds the terminal even to a read-only task');
+
+	# The refusal itself is terminal: it names what may be used and says not to
+	# resend the verb, because a soft refusal is what produced the retry loop.
+	my ($ok, $verb, $why) = &subs::coding_tool_gate({ action => 'write', path => 'x' },
+		'sandbox', 'read');
+	is($ok, 0, 'write is gated out of a read-only sandbox run');
+	is($verb, 'write', 'the gate names the verb');
+	like($why, qr/^STOP: write is not offered/, 'the refusal is hard');
+	like($why, qr/You may use only: .*read/, 'and names the tools that may be used');
+	like($why, qr/Do not send write again/, 'and tells the model not to resend it');
+	unlike($why, qr/\bretry\b/i, 'it is not phrased as something to retry');
+
+	($ok, $verb, $why) = &subs::coding_tool_gate({ action => 'read', path => 'x' },
+		'sandbox', 'read');
+	is($ok, 1, 'read is offered');
+
+	($ok, $verb, $why) = &subs::coding_tool_gate(
+		{ actions => [ { action => 'read' }, { action => 'patch' } ] }, 'sandbox', 'read');
+	is($ok, 0, 'a batch with an unoffered verb is refused whole');
+	is($verb, 'patch', 'and names the offending verb');
+
+	is_deeply([ sort keys %{ &subs::coding_tool_offers('sandbox', 'write') } ],
+		[ sort qw(list read grep git tests_for test locate help semantic write patch run
+			agent bump commit learn say done) ],
+		'sandbox write offers the repo tools, never the terminal');
+	ok(!&subs::coding_tool_offers('sandbox', 'read')->{'write'}, 'read offers no write');
+	ok(&subs::coding_tool_offers('off', 'read')->{'terminal'}, 'off offers the terminal');
+	ok(!&subs::coding_tool_offers('off', 'read')->{'commit'}, 'read offers no commit even off');
+
+	# The repeat guard: the same disallowed verb twice ends the run.
+	my %seen;
+	is(&subs::coding_tool_gate_record(\%seen, 'write'), 0, 'the first refusal counts');
+	is($seen{'write'}, 1, 'once');
+	is(&subs::coding_tool_gate_record(\%seen, 'write'), 1, 'the second refusal is the stop');
+	like(&subs::coding_tool_stop_text('write'), qr/^I stopped: write is not available/,
+		'the stop text says what it cannot do');
+	like(&subs::coding_tool_stop_text('write'), qr/turn Access to Off/,
+		'and names the way forward');
+
+	# A refused `run` command (a whitelist miss) is the same loop in another
+	# shape: it gets the hard text and counts.
+	my $run_why = &subs::coding_tool_run_refusal(
+		'refused: only perl -c, perl scripts/*, prove and read-only git are allowed here');
+	like($run_why, qr/^STOP: that run command is not allowed/, 'a refused run command is hard');
+	like($run_why, qr/Do not resend it/, 'and says not to resend it');
+	is(&subs::coding_tool_run_refusal('wrote 12 bytes'), '', 'a normal answer is not a refusal');
+
+	# The run loop wires the gate before dispatch, records the refusal and ends
+	# the run on the second one.
+	my $coding = source('lib/JawnOS/Domain/Coding.pm');
+	like($coding, qr/&subs::coding_tool_gate\(\$action, \$access, \$phase\)/,
+		'the run gates each action against the mode and phase');
+	like($coding, qr/&subs::coding_tool_gate_record\(\\%refused_verb, \$gate_verb\)/,
+		'it counts the refused verb');
+	like($coding, qr/&subs::coding_tool_gate_record\(\\%refused_verb, 'run'\)/,
+		'and a refused run command counts the same way');
+	like($coding, qr/my \$stopped_verb = '';/, 'each turn starts with no stop');
+	like($coding, qr/\$stopped_verb = \$gate_verb if &subs::coding_tool_gate_record/,
+		'the second refusal of the verb is the stop');
+	like($coding, qr/\$step->\{'refused_tool'\}/, 'the step records the refused tool');
+	like($coding, qr/\$state->\{'stop_reason'\} = 'refused twice: '/, 'the stop is on the run');
+	like($coding, qr/\$final = &subs::coding_tool_stop_text\(\$stopped_verb\)/,
+		'and the answer says what it cannot do');
+	like($coding, qr/phase        => \$phase,/, 'the run record carries the phase');
+};
+
+# --- the run records the mode and the jawncode guard -----------------------
+subtest 'the run record and the emitted registry' => sub {
+	my $coding = source('lib/JawnOS/Domain/Coding.pm');
+	like($coding, qr/access\s+=> \$access,/, 'the run snapshot carries the mode');
+	like($coding, qr/coding_await_terminal\(\$id, \$conversation, \$action, \$why\)/,
+		'a destructive terminal step pauses the run');
+	like($coding, qr/\$step->\{'terminal'\}/, 'the step keeps its terminal audit');
+	like($coding, qr/command\s+=> &subs::coding_terminal_redact/, 'with the command masked');
+	like($coding, qr/confirmed => \$terminal_confirmed \? 1 : 0/, 'and whether a person said yes');
+
+	is(scalar @gb::coding_tools, 19, 'the coding-tool registry holds 19 rows');
+
+	my $err = gensym;
+	my ($in, $out);
+	my $pid = eval { open3($in, $out, $err, $^X, "$root/scripts/jawncode_emit_registry.pl", '--guard') };
+	ok($pid, 'the emitter runs');
+	if ($pid) {
+		close $in;
+		my $log = do { local $/; <$out> } // '';
+		my $elog = do { local $/; <$err> } // '';
+		waitpid($pid, 0);
+		is($? >> 8, 0, 'the jawncode guard is green') or diag($log . $elog);
+	}
+};
+
+done_testing();

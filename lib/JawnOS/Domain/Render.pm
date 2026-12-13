@@ -780,24 +780,33 @@ sub run_command {
 	my $command = shift;
 	my $timestamp = shift;
 	my $opts = shift || {};
+	# capture runs the command in this process and hands back its text, for a
+	# caller that needs the answer before it can reply (the Coding agent's
+	# terminal step). The default stays the terminal's fire-and-report path.
+	my $capture = $opts->{'capture'} ? 1 : 0;
 	my $exec = 'none';
 	my $whoami = `whoami`;
 	chomp $whoami;
 	my $hostname = &subs::machine_hostname();
-	&subs::subprocessor(sub {
-		Mojo::IOLoop->reset;
+	my $body = sub {
+		# A capture runs inside the caller's process, whose loop is not this
+		# body's to reset.
+		Mojo::IOLoop->reset unless $capture;
 		# A leading & used to be Perl eval. Nothing calls it that way, and the
 		# strings reachable here come from requests, settings and automations, so
 		# the branch turned data into code inside this worker. Refuse it instead.
 		if ($command =~ /^&/) {
 			my $json = { type => 'command', whoami => $whoami, hostname => $hostname, uuid => &subs::random_string_creator(), command => $command, 'return' => 'refused: a leading & is not a command', timestamp => $timestamp };
 			&Websocket::send('server', $json);
-			return 'refused';
+			return $capture ? 'refused: a leading & is not a command' : 'refused';
 		}
 		# A command is a grandchild of this wrapper. The tracked helper gives it
 		# its own warranty, so a hung command is killed instead of extending this
 		# wrapper's deadline forever.
-		my $run = eval { &subs::subprocessor_command($command, { name => 'run command', stderr => 'inherit' }) };
+		my %cparams = (name => 'run command', stderr => 'inherit');
+		$cparams{'warranty'} = $opts->{'warranty'} if defined $opts->{'warranty'} && length $opts->{'warranty'};
+		$cparams{'cwd'} = $opts->{'cwd'} if defined $opts->{'cwd'} && length $opts->{'cwd'};
+		my $run = eval { &subs::subprocessor_command($command, \%cparams) };
 		$exec = ref $run eq 'HASH' ? ($run->{'error'} // $run->{'output'} // '') : '';
 		my $json = { type => 'command', whoami => $whoami, hostname => $hostname, uuid => &subs::random_string_creator(), command => $command, 'return' => $exec, timestamp => $timestamp };
 
@@ -817,8 +826,21 @@ sub run_command {
 			my $msg = { app => $app, whoami => $whoami, hostname => $hostname, uuid => &subs::random_string_creator(25), console => $console };
 			&Websocket::send('server', $msg);
 		}
-		return 'done';
-	}, { name => 'run command' });
+		return 'done' unless $capture;
+		my $text = '';
+		if (ref $run eq 'HASH') {
+			$text .= ($run->{'error'} // '') . "\n" if defined $run->{'error'} && length $run->{'error'};
+			$text .= ($run->{'output'} // '');
+			$text .= "\n[exit " . ($run->{'exit'} // 0) . ']'
+				if ($run->{'exit'} // 0) && !$run->{'timed_out'};
+		}
+		return $text;
+	};
+	if ($capture) {
+		return &subs::subprocessor($body, { name => 'run command', sync => 1 });
+	}
+	&subs::subprocessor($body, { name => 'run command' });
+	return 'done';
 }
 
 sub rightNow {

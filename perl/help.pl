@@ -5767,6 +5767,11 @@ sub coding_tool_on_surface {
 # deliberately narrow: every verb is a fixed, safe
 # operation, so the model can never reach a shell it was not handed.
 sub coding_prompt {
+	my ($access, $phase) = @_;
+	$access = (defined $access && $access eq 'off') ? 'off' : 'sandbox';
+	$phase = (defined $phase && $phase eq 'read') ? 'read' : 'write';
+	my $write = ($phase eq 'write') ? 1 : 0;
+	my $offer = &subs::coding_tool_offers($access, $phase);
 	my $header = "You are the JawnOS Coding agent. You fix and ship the JawnOS code itself.\n"
 		. "The working folder is named in the system prompt below; every path you give is relative to it. It is usually ~/jawnos.\n"
 		. "Reply with EXACTLY ONE JSON object and nothing else - no prose around it.\n"
@@ -5775,6 +5780,10 @@ sub coding_prompt {
 	my $lines = '';
 	foreach my $t ( grep { &coding_tool_on_surface($_, 'coding') } @gb::coding_tools ) {
 		next if ($t->{'name'} // '') eq 'semantic' && !$sem_on;
+		# The list is exactly what this run may use: the shell only when the
+		# person turned access off, and the write/ship verbs only in a write
+		# task. A tool that is not offered is never named here.
+		next unless &subs::coding_tool_offered($t->{'name'}, $access, $phase);
 		my $ex = $t->{'example'} || ('{"action":"' . $t->{'name'} . '"}');
 		my $gap = ' ' x (length($ex) < 62 ? (62 - length($ex)) : 2);
 		$lines .= '  ' . $ex . $gap . $t->{'desc'} . "\n";
@@ -5783,12 +5792,24 @@ sub coding_prompt {
 	# a model that spends one turn per read has usually only read the list.
 	$lines .= '  {"actions":[{"action":"read","path":"lib/JawnOS/Domain/Coding.pm","symbol":"coding_read_range"},{"action":"locate","name":"coding_batch_validate","body":true}]}'
 		. "  up to 6 independent read-only actions in ONE reply; answers come back together labelled [1/N]\n";
-	my $rules = <<'TXT';
-Rules:
+	my $rules = '';
+	# Each rule names only tools this run is offered, so a read-only task is
+	# never told to patch, commit or bump. The write and ship guidance rides
+	# after the common rules only for a write task.
+	if ($write) {
+		$rules .= <<'TXT';
 - Work in small steps: read the file (or just the range where the symbol is:
   read with "symbol" and optionally "path" gives exactly that sub, as the file
   stands now), patch it, then run "perl -c <file>" (or a test) to check it
   before you commit.
+TXT
+	}
+	else {
+		$rules .= "- This is a read-only task: answer from the code with the tools listed\n"
+			. "  above. Do not plan to change anything or to ship; report what you found\n"
+			. "  with say or done, and say what a fix would look like.\n";
+	}
+	$rules .= <<'TXT';
 - To find where something lives, use locate (scripts/where.pl) and help
   (scripts/agent_help.pl) before grepping. Use grep only for a literal, a string
   or a comment the indexes do not know: a name is never a grep, locate answers it
@@ -5797,17 +5818,27 @@ Rules:
   phrase means semantic. Use git for history (diff, show, blame, log). Use
   tests_for to find which tests observe a path, then test to run them. Keep run
   for a one-file "perl -c" or a script.
-- Batch by default: gather every independent read the next step needs into
-  one turn - reply {"actions":[{...},{...}]} with up to 6 read-only actions
-  (list, read, grep, git, tests_for, locate, help,
-  semantic when the index is enabled) and the answers come back together,
-  labelled [1/N], [2/N]. For example
-  {"actions":[{"action":"read","path":"lib/JawnOS/Domain/Coding.pm","symbol":"coding_read_range"},{"action":"locate","name":"coding_batch_validate","body":true}]}
-  asks for two things in one turn. One model call instead of one per read is
-  the saving; a batch that carries a write verb is refused whole, so keep
-  patch, write, run, test, say, done and agent alone in their own replies.
-  semantic is its own reply: a batch carrying semantic and grep is refused,
-  because the answer and the guess would compete.
+- When you act on a where.pl hit, report it: `perl scripts/where.pl --report
+  <name> right --at <path:line>`, or `wrong --at <path:line> --found
+  <path:line>` when it was the wrong place. If it missed, say what worked and
+  report `miss --found <path:line>`. Before changing the locator, run
+  `perl scripts/where_audit.pl --prompt` and fix what it names.
+TXT
+	# The batch paragraph's "send these alone" list is built from the offer, so
+	# it names no tool this run cannot use.
+	my @alone = grep { $offer->{$_} } qw(patch write run test say done agent terminal commit bump learn);
+	$rules .= "- Batch by default: gather every independent read the next step needs into\n"
+		. "  one turn - reply {\"actions\":[{...},{...}]} with up to 6 read-only actions\n"
+		. "  (list, read, grep, git, tests_for, locate, help"
+		. ($sem_on ? ",\n  semantic when the index is enabled" : '') . ") and the answers come back together,\n"
+		. "  labelled [1/N], [2/N]. For example\n"
+		. "  {\"actions\":[{\"action\":\"read\",\"path\":\"lib/JawnOS/Domain/Coding.pm\",\"symbol\":\"coding_read_range\"},{\"action\":\"locate\",\"name\":\"coding_batch_validate\",\"body\":true}]}\n"
+		. "  asks for two things in one turn. One model call instead of one per read is\n"
+		. "  the saving; a batch that carries a verb outside that list is refused whole, so keep\n"
+		. "  " . join(', ', @alone) . " alone in their own replies.\n"
+		. ($sem_on ? "  semantic is its own reply: a batch carrying semantic and grep is refused,\n  because the answer and the guess would compete.\n" : '');
+	if ($write) {
+		$rules .= <<'TXT';
 - Prefer patch to write for a small change: give the exact old text and its
   replacement. Write whole only when the file is new or most of it changes. A
   patch answers with the line it changed, the changed lines as they now stand
@@ -5816,11 +5847,6 @@ Rules:
   "patches":[{"old":"...","new":"..."}] (each hunk may name its own path;
   max 20 hunks): they are matched in memory, written and verified once, and
   restored whole if any hunk or check fails.
-- When you act on a where.pl hit, report it: `perl scripts/where.pl --report
-  <name> right --at <path:line>`, or `wrong --at <path:line> --found
-  <path:line>` when it was the wrong place. If it missed, say what worked and
-  report `miss --found <path:line>`. Before changing the locator, run
-  `perl scripts/where_audit.pl --prompt` and fix what it names.
 - Use agent for a self-contained investigation or a scoped edit. When a task
   spans files or layers you will not yourself edit, delegate the reading:
   subagents investigate in parallel on their own turns and hand back one
@@ -5894,22 +5920,44 @@ Rules:
 - To give the Guide a runtime phrase without editing jawncode, use learn: it
   saves a runtime verb to the shared setting, so the Guide and every machine
   pick it up at once.
+TXT
+	}
+	$rules .= <<'TXT';
 - If you cannot find a file, or the right place for one, after three attempts,
   stop and say what you tried; never invent a path or keep guessing.
-- Only ever change the files the task needs. A commit stages only the files you
-  wrote, so never sweep in unrelated work that was already in the tree.
+- Only ever change the files the task needs.
 - Treat the person's data as private; never print secrets (keys, tokens).
 - Write plain, everyday, factual text. Do not narrate; act.
-- When the work is done and shipped, reply with done and one short sentence.
+- When the work is done, reply with done and one short sentence.
 - When AGENTS.md is quoted below, follow it: it is the map of this codebase.
 TXT
-	$rules .= "- I usually describe a change the way a person would (\"put a Reset number 1\n  position row on his right-click menu\"), not the way the code is named. When the\n  task is a sentence like that, my first move is semantic, not grep: give it the\n  sentence and it ranks source symbols by meaning, so you get the function instead\n  of hunting for a name you do not know yet. Then read that exact range and change\n  it. Use locate for a name you already have, grep for a literal; reach for semantic\n  before you start guessing at function names.\n"
+	if ($access eq 'off') {
+		$rules .= "- Access is Off in this conversation: you may run one shell command with\n"
+			. "  terminal. A command that could destroy something - rm, mv, dd, sudo,\n"
+			. "  chmod/chown, a pipe into a shell, git reset --hard, SQL drop/delete/truncate,\n"
+			. "  a redirect into a system path - is staged: the person sees the exact command\n"
+			. "  and the reason, and it runs only on their yes. A benign command runs at once.\n"
+			. "  Reach for the shell only when the repo tools cannot do the job: for a database\n"
+			. "  repair use the repo's repair scripts or the app's own routes first, and raw\n"
+			. "  sqlite3 is a confirmed last resort followed by a re-read. The shell runs where\n"
+			. "  the conversation runs; to work on another machine move the conversation there\n"
+			. "  with the host picker, and use ssh only as the fallback. Never print a secret (a\n"
+			. "  key, a token, a password); the record masks them, and so must your answer.\n";
+	}
+	else {
+		$rules .= "- Access is Sandbox in this conversation: there is no shell. Only the verbs\n"
+			. "  listed above exist here, and anything else is refused; the person can switch\n"
+			. "  this thread to Off in the coding bar when a shell is really needed.\n";
+	}
+	my $sem_change = $write ? 'change' : 'report';
+	my $sem_target = $write ? 'read or patch' : 'read';
+	$rules .= "- I usually describe a change the way a person would (\"put a Reset number 1\n  position row on his right-click menu\"), not the way the code is named. When the\n  task is a sentence like that, my first move is semantic, not grep: give it the\n  sentence and it ranks source symbols by meaning, so you get the function instead\n  of hunting for a name you do not know yet. Then read that exact range and $sem_change\n  it. Use locate for a name you already have, grep for a literal; reach for semantic\n  before you start guessing at function names.\n"
 		. "  Finding, in order: the person's words -> semantic (ask it alone; a grep of the\n"
 		. "  same words competes with it); a name you have -> locate with \"body\":true; a\n"
 		. "  large file -> read with \"outline\":true, then read the one symbol; grep only for\n"
 		. "  a literal, a string or a comment. A name is never a grep. A grep that matches\n"
 		. "  nothing is a signal, not a retry: a phrase means semantic, a name means locate.\n"
-		. "  The best match semantic returns is the answer - read or patch that range; do not\n"
+		. "  The best match semantic returns is the answer - $sem_target that range; do not\n"
 		. "  start a grep hunt for its name.\n" if $sem_on;
 	return $header . $lines . "\n" . $rules;
 }

@@ -43,7 +43,7 @@ sub action_41202 {
 	$conversation =~ s/[^A-Za-z0-9_-]//g;
 	$conversation = 'coding' unless length $conversation;
 	my %set;
-	foreach my $key (qw(model thinking thinking_level folder)) {
+	foreach my $key (qw(model thinking thinking_level folder access)) {
 		my $value = $c->param($key);
 		$set{$key} = $value if defined $value;
 	}
@@ -247,7 +247,7 @@ sub action_41211 {
 	return $c->render(json => { error => 'no such conversation' }) unless length $name;
 	&subs::setting_setter({ app => '__president', setting => ($kind eq 'coding' ? 'coding_conversation_' : 'guide_conversation_') . $name, value => encode_json([]) });
 	if ($kind eq 'coding') {
-		foreach my $key (qw(model thinking thinking_level folder)) {
+		foreach my $key (qw(model thinking thinking_level folder access)) {
 			&subs::setting_deleter({ app => '__president', setting => 'coding_' . $key . '_' . $name });
 		}
 		&subs::setting_deleter({ app => '__president', setting => 'coding_archived_' . $name, device => 'all' });
@@ -269,7 +269,7 @@ sub action_41212 {
 	$conversation =~ s/[^A-Za-z0-9_-]//g;
 	$conversation = 'coding' unless length $conversation;
 	my %set;
-	foreach my $key (qw(model thinking thinking_level folder)) {
+	foreach my $key (qw(model thinking thinking_level folder access)) {
 		my $value = $c->param($key);
 		$set{$key} = $value if defined $value;
 	}
@@ -304,11 +304,13 @@ sub action_41213 {
 		coding_relay        => 1,
 		coding_host         => $signatorial,
 	);
-	foreach my $key (qw(coding_seq coding_state coding_updated coding_step_start coding_steps_len coding_final coding_version coding_error coding_title coding_land_pending coding_worktree coding_tokens_in coding_tokens_out coding_tokens_cached coding_cache_rate coding_conversation_tokens_in coding_conversation_tokens_out)) {
+	foreach my $key (qw(coding_seq coding_state coding_updated coding_step_start coding_steps_len coding_final coding_version coding_error coding_title coding_land_pending coding_worktree coding_tokens_in coding_tokens_out coding_tokens_cached coding_cache_rate coding_conversation_tokens_in coding_conversation_tokens_out coding_phase coding_stop_reason coding_access)) {
 		$frame{$key} = $in->{$key} if defined $in->{$key};
 	}
 	$frame{'coding_current'} = $in->{'coding_current'} if ref $in->{'coding_current'} eq 'HASH';
 	$frame{'coding_pending_commit'} = $in->{'coding_pending_commit'} if ref $in->{'coding_pending_commit'} eq 'HASH';
+	$frame{'coding_pending_terminal'} = $in->{'coding_pending_terminal'} if ref $in->{'coding_pending_terminal'} eq 'HASH';
+	$frame{'coding_access'} = $in->{'coding_access'} if defined $in->{'coding_access'};
 	$frame{'coding_land'} = $in->{'coding_land'} if ref $in->{'coding_land'} eq 'HASH';
 	if (ref $in->{'coding_steps'} eq 'ARRAY') {
 		my @steps = @{ $in->{'coding_steps'} };

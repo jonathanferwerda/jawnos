@@ -82,7 +82,9 @@ function ideAgentConfigApply(config) {
 		panel.data('coding_thinking_level', config.thinking_level || '');
 		panel.data('coding_thinks', config.thinks ? 1 : 0);
 		panel.data('coding_folder', config.folder || '');
+		panel.data('coding_access', config.access === 'off' ? 'off' : 'sandbox');
 	}
+	$('#ide_agent .ide_agent_access').val(config.access === 'off' ? 'off' : 'sandbox');
 	var model = $('#ide_agent .ide_agent_model');
 	if (model.length && config.model) {
 		if (!model.find('option').filter(function () { return $(this).val() === config.model; }).length) {
@@ -113,6 +115,33 @@ function ideAgentConfigControls() {
 	level.prop('disabled', !thinks || think.val() !== 'on');
 	$('#ide_agent .ide_agent_level_wrap').css('opacity', (!thinks || think.val() !== 'on') ? '.5' : '1');
 }
+
+// Sandbox is the repo tools the agent has always had; Off adds a terminal on
+// the machine the conversation runs on. Turning it on is deliberate, so it is
+// asked once; a command that could destroy something still stages for a yes.
+function ideAgentAccessChanged() {
+	var pick = $('#ide_agent .ide_agent_access');
+	var panel = ideAgentPanel();
+	var want = pick.val() === 'off' ? 'off' : 'sandbox';
+	var now = panel.data('coding_access') || 'sandbox';
+	if (want === now) { return; }
+	if (want === 'off') {
+		pick.val(now);
+		var ask = ideAgentT('Off gives this conversation a shell on the machine it runs on. A command that could destroy something still waits for your yes. Turn access off?');
+		var yes = function () {
+			panel.data('coding_access', 'off');
+			pick.val('off');
+			ideAgentConfigSave({ access: 'off' });
+		};
+		if (typeof jawnosConfirm === 'function') { jawnosConfirm(ask, yes); }
+		else if (window.confirm(ask)) { yes(); }
+		return;
+	}
+	panel.data('coding_access', 'sandbox');
+	ideAgentConfigSave({ access: 'sandbox' });
+}
+
+$(document).on('change', '#ide_agent .ide_agent_access', ideAgentAccessChanged);
 
 function ideAgentConfigSave(fields) {
 	var panel = ideAgentPanel();
@@ -735,6 +764,7 @@ function ideAgentSend() {
 			thinking: panel.data('coding_thinking') || '',
 			thinking_level: panel.data('coding_thinking_level') || '',
 			folder: panel.data('coding_folder') || '',
+			access: panel.data('coding_access') || 'sandbox',
 		},
 		success: function (r) {
 			var p = ideAgentPanel();

@@ -19,6 +19,10 @@
 		<span class="coding_fixes_toggle hover" hint="Errors caught in the tree's log, and fixes staged for your word" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:12px;opacity:.6;">fixes <b class="coding_fixes_count" data-reading="coding.fixes.count">0</b></span>
 		<button type="button" class="coding_chat_stop hover" hint="Stop after the step it is on" style="display:none;font:inherit;font-size:12px;padding:2px 7px;border-radius:5px;border:1px solid var(--line);background:transparent;color:inherit;opacity:.7;cursor:var(--jawnos-cursor-pointer, pointer);">stop</button>
 		<button type="button" class="coding_chat_compact hover" aria-label="<%= &subs::ui('Compact this conversation') %>" hint="Compact this conversation's history into a short handoff note" style="font:inherit;font-size:12px;padding:2px 7px;border-radius:5px;border:1px solid var(--line);background:transparent;color:inherit;opacity:.7;cursor:var(--jawnos-cursor-pointer, pointer);">compact</button>
+		<select class="coding_chat_access hover" hint="Access: Sandbox has the repo tools only; Off adds a terminal, and a destructive command waits for your yes" style="font:inherit;font-size:11px;padding:1px 4px;border-radius:5px;border:1px solid var(--line);background:var(--panel);color:inherit;opacity:.75;">
+			<option value="sandbox">Sandbox</option>
+			<option value="off">Off</option>
+		</select>
 		<button type="button" class="coding_chat_forget hover" hint="Forget this conversation" style="font:inherit;font-size:12px;padding:2px 7px;border-radius:5px;border:1px solid var(--line);background:transparent;color:inherit;opacity:.7;cursor:var(--jawnos-cursor-pointer, pointer);">forget</button>
 		<span class="coding_chat_close hover" hint="Close" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:14px;opacity:.7;padding:0 4px;">✕</span>
 	</div>

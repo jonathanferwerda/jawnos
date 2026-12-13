@@ -69,13 +69,85 @@ function codingChatAdd(mount, role, text) {
 	if (typeof codingChatTrim === 'function') { codingChatTrim(mount); }
 }
 
+// Ask before something irreversible; a page without the dialog falls back to
+// the browser's own confirm.
+function codingAsk(message, yes) {
+	if (typeof jawnosConfirm === 'function') { jawnosConfirm(message, yes); return; }
+	if (window.confirm(message)) { yes(); }
+}
+
+// ---- access: sandbox or off ------------------------------------------------
+// The mode belongs to the conversation, not the panel: it is stored with the
+// thread and read by the next run. Sandbox is the repo tools the agent has
+// always had; Off adds a terminal, and a command that could destroy something
+// waits for the person's yes. Turning it off is a deliberate press with one
+// question first.
+function codingChatAccessApply(panel, mode) {
+	panel = panel && panel.length ? panel : codingChatPanel(panel);
+	if (!panel || !panel.length) { return; }
+	var value = (mode === 'off') ? 'off' : 'sandbox';
+	panel.data('coding_access', value);
+	var pick = panel.find('.coding_chat_access');
+	if (pick.length) { pick.val(value); }
+}
+
+function codingChatAccessSync(panel) {
+	panel = panel && panel.length ? panel : codingChatPanel(panel);
+	if (!panel || !panel.length) { return; }
+	var conv = panel.attr('conversation') || panel.attr('mount');
+	if (!conv) { return; }
+	$.get('/manager/agents/thread', { kind: 'coding', name: conv, host: panel.data('coding_host') || 'local' }, function (r) {
+		var p = codingChatPanel(panel);
+		if (!p.length || (p.attr('conversation') || p.attr('mount')) !== conv) { return; }
+		if (r && r.config) { codingChatAccessApply(p, r.config.access); }
+	});
+}
+
+function codingChatAccessSave(panel, mode) {
+	panel = panel && panel.length ? panel : codingChatPanel(panel);
+	if (!panel || !panel.length) { return; }
+	codingChatAccessApply(panel, mode);
+	$.ajax({
+		url: '/manager/coding/config',
+		type: 'POST',
+		dataType: 'json',
+		data: {
+			conversation: panel.attr('conversation') || panel.attr('mount'),
+			host: panel.data('coding_host') || 'local',
+			access: mode
+		},
+		success: function (r) {
+			if (r && r.ok === 0) {
+				codingChatAdd(panel, 'step', (r && r.error) ? String(r.error) : codingT('That change did not reach the host.'));
+				codingChatAccessApply(panel, (r.config && r.config.access) || 'sandbox');
+			}
+			else if (r && r.config) { codingChatAccessApply(panel, r.config.access); }
+		},
+		error: function () { codingChatAccessApply(panel, 'sandbox'); }
+	});
+}
+
+// The run summary names the mode, so a step log says what the agent could reach.
+function codingChatAccessLine(mount, run, access, phase) {
+	var panel = codingChatPanel(mount);
+	if (!panel.length) { return; }
+	var n = parseInt(run, 10) || parseInt(panel.data('coding_run'), 10) || 0;
+	if (n && parseInt(panel.data('coding_access_shown'), 10) === n) { return; }
+	if (n) { panel.data('coding_access_shown', n); }
+	var off = (access === 'off');
+	var task = (phase === 'read') ? codingT('read-only task') : codingT('write task');
+	codingChatAdd(mount, 'step', (off
+		? codingT('Access: Off — the agent may open a shell; a destructive command waits for your yes.')
+		: codingT('Access: Sandbox — the repo tools only, no shell.')) + ' · ' + task);
+}
+
 function codingChatToggle(mount) {
 	var panel = codingChatPanel(mount);
 	if (!panel.length) { return; }
 	panel.css('display', panel.is(':visible') ? 'none' : 'flex');
 	var input = panel.find('.coding_chat_input');
 	if (panel.is(':visible') && input.length) { input.focus(); }
-	if (panel.is(':visible')) { codingFixesFetch(mount); codingChatRestoreScroll(mount); }
+	if (panel.is(':visible')) { codingFixesFetch(mount); codingChatRestoreScroll(mount); codingChatAccessSync(panel); }
 }
 
 // Draw the run's steps that have not been drawn yet. Callers pass only the steps
@@ -123,7 +195,7 @@ function codingChatSend(mount) {
 		url: '/manager/coding/heal',
 		type: 'POST',
 		dataType: 'json',
-		data: { task: task, conversation: panel.attr('conversation') || mount, host: panel.data('coding_host') || 'local' },
+		data: { task: task, conversation: panel.attr('conversation') || mount, host: panel.data('coding_host') || 'local', access: panel.data('coding_access') || 'sandbox' },
 		success: function (r) {
 			if (!r || r.error) {
 				codingChatAdd(mount, 'guide', (r && r.error) || 'The coding agent failed.');
@@ -213,6 +285,7 @@ function codingChatPollApply(mount, run, r) {
 	if (state === 'finished') {
 		codingChatAdd(mount, 'guide', r.final || codingT('Done — now at version {0}.', (r.version || '?')));
 		codingChatBatchLine(mount, run || r.run, r.calls, total || r.batch_steps, r.semantic_mode, r.tools);
+		codingChatAccessLine(mount, run || r.run, r.access, r.phase);
 		if (r.title) { panel.data('title', r.title); if (panel.attr('spawned')) { codingChatTitleShow(panel); } }
 		codingFixesFetch(mount);
 		panel.data('coding_running', 0);
@@ -222,6 +295,7 @@ function codingChatPollApply(mount, run, r) {
 	if (state === 'failed') {
 		codingChatAdd(mount, 'guide', r.error || codingT('The coding run failed.'));
 		codingChatBatchLine(mount, run || r.run, r.calls, (r.steps || []).length || r.batch_steps, r.semantic_mode, r.tools);
+		codingChatAccessLine(mount, run || r.run, r.access, r.phase);
 		panel.data('coding_running', 0);
 		codingChatRunning(panel);
 		return false;
@@ -301,6 +375,7 @@ function codingChatReattach(panel) {
 			var start = parseInt(r.step_start, 10) || 0;
 			var total = parseInt(r.steps_len, 10);
 			if (!isFinite(total) || total < start + steps.length) { total = start + steps.length; }
+			codingChatAccessApply(p, r.access);
 			// the run's own clock and tokens are part of what a re-opened panel
 			// shows; a conversation that never ran keeps an empty line
 			if (typeof codingChatStatsShow === 'function') {
@@ -333,6 +408,7 @@ function codingChatReattach(panel) {
 					p.data('coding_run', r.run || 0);
 					codingChatAdd(p, 'guide', r.final || codingT('Done — now at version {0}.', (r.version || '?')));
 					codingChatBatchLine(p, r.run, r.calls, total, r.semantic_mode, r.tools);
+					codingChatAccessLine(p, r.run, r.access, r.phase);
 					if (r.title) { p.data('title', r.title); }
 				}
 			}
@@ -359,6 +435,24 @@ $(document).on('click', '.coding_chat_close', function () {
 	else { panel.hide(); }
 });
 $(document).on('click', '.coding_chat_send', function () { codingChatSend($(this).closest('.coding_chat')); });
+$(document).on('change', '.coding_chat_access', function () {
+	var pick = $(this);
+	var panel = pick.closest('.coding_chat');
+	var now = panel.data('coding_access') || 'sandbox';
+	var want = pick.val() === 'off' ? 'off' : 'sandbox';
+	if (want === now) { return; }
+	if (want === 'off') {
+		// Turning a shell on is the person's deliberate choice, so it is asked
+		// for once and the picker shows what is still in force until they say yes.
+		pick.val(now);
+		codingAsk(
+			codingT('Off gives this conversation a shell on the machine it runs on. A command that could destroy something still waits for your yes. Turn access off?'),
+			function () { codingChatAccessSave(panel, 'off'); }
+		);
+		return;
+	}
+	codingChatAccessSave(panel, 'sandbox');
+});
 $(document).on('click', '.coding_chat_stop', function () {
 	var panel = $(this).closest('.coding_chat');
 	// the run stops after the step it is on, so running stays true until the poll

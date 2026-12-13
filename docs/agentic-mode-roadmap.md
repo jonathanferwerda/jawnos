@@ -34,8 +34,10 @@ working with no proxy in the path.
    `codingChatThoughtShow`, `codingChatSubagentShow`, `codingChatNow` and
    `codingChatLive` already render steps, thinking and subagents. The mode is a
    new surface for them, not a new chat implementation.
-6. **No arbitrary shell.** The tool allowlist stays; new tools (`grep`/`rg`,
-   read-only git, the locator) are added deliberately.
+6. **No arbitrary shell by default.** The tool allowlist stays; new tools
+   (`grep`/`rg`, read-only git, the locator) are added deliberately. A shell is
+   a per-conversation opt-in (`Access: Off`), and a command that could destroy
+   something still stages for the person's yes.
 
 ## Phases
 
@@ -649,3 +651,27 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   without FTS5 records `fts=0` and is not retriggered. `t/1229` covers the
   mirror, the exact-name rank, the fallback after a drop, and the due check.
   Phase 6 stays `[ ]`.
+
+- 2026-12-13 — Access mode (worktree `agent/coding-access-mode`). A
+  conversation now carries `coding_access` (`sandbox` by default, or `off`), set
+  from the IDE's Agent bar or the floating panel's bar, read by the run, and
+  passed into the prompt and tool list: sandbox is exactly today's verbs, while
+  off adds `terminal` (`perl/gb/coding_tools.jawncode`, 19 rows). A command that
+  could destroy something (`rm`, `mv`, `dd`, `sudo`, `chmod`/`chown`, a pipe into
+  a shell, `git reset --hard`, SQL drop/delete/truncate, a redirect into a system
+  path) is staged in the review panel with its reason and runs only on the
+  person's yes; a benign one runs at once through the terminal path
+  (`subs::run_command('terminal', ..., { capture => 1 })`). The run record keeps
+  the mode and each terminal command with secrets masked, the host picker stays
+  the way to another machine (an `ssh` command is the fallback), and a subagent
+  never gets a shell.
+
+  The tool list is also gated by the task's **phase**: a read-only ask (and the
+  first half of the prompt) offers the investigation and check verbs only, while
+  a write task adds `write`, `patch`, `agent`, `bump`, `commit` and `learn`. The
+  prompt names no tool the run cannot use, and an unoffered verb (or a `run`
+  command that misses its whitelist) gets one hard refusal that names the allowed
+  verbs; the same verb refused twice ends the run with a `done`-style answer and
+  `stop_reason: refused twice: <verb>` on the run instead of looping. Still open
+  from this slice: trimming the protocols block on a follow-up run, and eliding
+  old observations from the model window while the run record keeps them.

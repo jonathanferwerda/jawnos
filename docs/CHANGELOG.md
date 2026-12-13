@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5697 - coding agent: an access mode, phase-gated tools, and a hard refusal that stops the loop
 - v0.1.5696 - gallery/docs: retire the tablet host
 - v0.1.5695 - pen: plain full-width conversation list, configuration panel inside the chat
 - v0.1.5694 - agent store: keep the durable run snapshot compact

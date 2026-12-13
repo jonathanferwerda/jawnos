@@ -171,7 +171,7 @@ like($part29, qr/coding_conversation_folder/, 'read from the conversation');
 like($system, qr/never tests_for --staged/,
 	'the system prompt overrides the baked --staged rule for this surface');
 my $job = sub_body($coding, 'coding_run_job');
-like($job, qr/my \$system = &Manager::coding_system_prompt\(\$conversation\)/, 'one system prompt is built for the run');
+like($job, qr/my \$system = &Manager::coding_system_prompt\(\$conversation, \{ phase => \$phase \}\)/, 'one system prompt is built for the run');
 like($job, qr/\{ role => 'user', content => join\("\\n", \@lines\) \}/, 'the history is its own message so it can be cached');
 like($job, qr/Reply with one actions-batch of every independent read/, 'the instruction is the volatile tail');
 like($job, qr/coding_time_line\(\)/, 'the clock rides the tail, not the prefix');
@@ -203,7 +203,7 @@ like($panels, qr/coding_poll_errors/, 'with a bounded failure count');
 like($panels, qr/r\.error && !r\.state/, 'and a peer error is not read as a dead run');
 
 # ---- the help topic keeps up with the controls -----------------------------
-like($help, qr/'Model', 'Think', 'Level', 'Trash'/, 'the IDE topic names the new controls');
+like($help, qr/'Model', 'Access', 'Think', 'Level', 'Trash'/, 'the IDE topic names the new controls');
 like($help, qr/'Folder'/, 'and the working folder');
 like($help, qr/Trash beside \+ New/, 'the trash is described in the on-screen words');
 like($help, qr/'Select all', 'Archive', 'Restore', 'Delete', 'Clear'/, 'the IDE topics name the bulk bar controls');

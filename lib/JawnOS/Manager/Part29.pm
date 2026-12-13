@@ -3108,7 +3108,7 @@ our $coding_which = sub {
 
 # Run one coding action and hand back its observation as plain text. The verbs
 # are the same ones help::coding_prompt offers (gb::coding_tools).
-sub coding_execute($c, $action, $touched) {
+sub coding_execute($c, $action, $touched, $opt = undef) {
 	my $a = $action->{'action'} // '';
 	if ($a eq 'list') {
 		my $abs = coding_path($action->{'path'});
@@ -3683,6 +3683,66 @@ sub coding_execute($c, $action, $touched) {
 		if (length $out > 8000) { $out = substr($out, 0, 8000) . "\n... [trimmed]"; }
 		return $out =~ /\S/ ? $out : '(no output)';
 	}
+	if ($a eq 'terminal') {
+		# Off access is the person's deliberate choice for this conversation; a
+		# sandbox run never reached the prompt with this verb, and the executor
+		# refuses it even if a model sends it anyway.
+		my $access = (ref $opt eq 'HASH' && ($opt->{'access'} // '') eq 'off') ? 'off' : 'sandbox';
+		return 'refused: this conversation is in Sandbox access, so there is no shell. The person can switch it to Off in the coding bar; until then use read, patch, run and test.'
+			unless $access eq 'off';
+		my $cmd = $action->{'command'} // '';
+		$cmd = "$cmd";
+		$cmd =~ s/^\s+|\s+$//g;
+		return 'refused: terminal needs a "command"' unless length $cmd;
+		return 'refused: that command is longer than 2000 characters' if length $cmd > 2000;
+		return 'refused: a leading & is not a command' if $cmd =~ /^&/;
+		# A destructive command is staged by the run loop. A caller that reaches
+		# the executor directly (a subagent, a test) is refused rather than
+		# trusted to have asked the person.
+		my $risk = &subs::coding_terminal_destructive($cmd);
+		if (length $risk && !(ref $opt eq 'HASH' && $opt->{'confirmed'})) {
+			return 'refused: that command could ' . $risk
+				. ", so it waits for the person's yes; the run stages it for them.";
+		}
+		# The host picker is how work reaches a peer: the run happens there and
+		# its own shell and database are local. A one-off host here names that
+		# route instead; ssh is the fallback.
+		my $host = $action->{'host'} // '';
+		$host = "$host";
+		$host =~ s/^\s+|\s+$//g;
+		if (length $host && lc($host) ne 'local') {
+			my $me = &subs::agent_host_sig();
+			return 'refused: that is this machine, so send the command with the local host'
+				if length $me && $host eq $me;
+			my $peer = eval { &subs::db_select('remote_machines', undef, { signatorial => $host })->hashes->[0] };
+			return 'refused: unknown host ' . $host . '; the host is local or a known remote_machines peer'
+				unless $peer;
+			return 'refused: a terminal runs where the conversation runs. Move this conversation to '
+				. $host . ' with the host picker beside + New, and its own shell is local there; '
+				. 'use ssh for a one-off on another machine.';
+		}
+		my $timeout = $action->{'timeout'} // 60;
+		$timeout = 60 unless defined $timeout && "$timeout" =~ /^\d+$/;
+		$timeout += 0;
+		$timeout = 300 if $timeout > 300;
+		$timeout = 1 if $timeout < 1;
+		my $cwd = eval { coding_repo() } // '';
+		# The same terminal path the person's own shell uses: run_command sends
+		# the frame the terminal console shows and, asked to capture, hands the
+		# output back to the agent. The worktree is the working folder.
+		my $out = eval {
+			&subs::run_command('terminal', $cmd, undef, {
+				terminal => 1,
+				capture  => 1,
+				cwd      => (length $cwd ? $cwd : undef),
+				warranty => $timeout . 's',
+			});
+		};
+		$out = '' unless defined $out;
+		$out = &subs::coding_text_chars($out);
+		if (length $out > 8000) { $out = substr($out, 0, 8000) . "\n... [trimmed]"; }
+		return $out =~ /\S/ ? $out : '(no output)';
+	}
 	if ($a eq 'bump') {
 		my $repo = coding_repo();
 		my $v = `cd "$repo" && perl scripts/version_bump.pl 2>&1`;
@@ -3788,8 +3848,15 @@ sub coding_execute($c, $action, $touched) {
 our %coding_protocols_cache;
 
 sub coding_system_prompt {
-	my ($conversation) = @_;
-	my $system = &help::coding_prompt();
+	my ($conversation, $opt) = @_;
+	$opt = {} unless ref $opt eq 'HASH';
+	my $phase = (defined $opt->{'phase'} && $opt->{'phase'} eq 'read') ? 'read' : 'write';
+	# The access mode and phase change the tool list and the rule blocks: the
+	# prompt is built once per run, so reading them here is what makes them
+	# effective.
+	my $access = eval { &subs::coding_conversation_access($conversation) };
+	$access = 'sandbox' unless defined $access && $access eq 'off';
+	my $system = &help::coding_prompt($access, $phase);
 	my $folder = eval { &subs::coding_conversation_folder($conversation) };
 	$folder = &subs::home('~/jawnos') unless defined $folder && length $folder;
 	my $repo = &subs::home('~/jawnos');
@@ -3817,7 +3884,8 @@ sub coding_system_prompt {
 	# ("tests_for --staged"). This surface's commit action stages the files at
 	# commit time, so --staged would see nothing; the override rides after the
 	# protocols so it is the last word on the point.
-	$system .= "\nOn this surface: the commit action stages its files when it commits, so run tests_for on the changed paths - never tests_for --staged - even where the protocols above say --staged.\n";
+	$system .= "\nOn this surface: the commit action stages its files when it commits, so run tests_for on the changed paths - never tests_for --staged - even where the protocols above say --staged.\n"
+		if $phase eq 'write';
 	$system .= "\nWorking folder: $folder.";
 	$system .= "\nIf that folder is a git repository, do your work in the worktree the run made for this conversation; if it is not a repository, work in the folder directly and skip the worktree step.";
 	# No clock here: a changing line at the head of a request invalidates the
