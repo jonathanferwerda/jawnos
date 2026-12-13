@@ -4412,6 +4412,163 @@ sub voice_funnel_chat_answer {
 	return { handled => 1, kind => 'chat', mode => $params->{'mode'}, speech => $r->{'speech'} };
 }
 
+# Turn an embedded-shaped question into guide_embedded_answer arguments, or
+# undef when the shape does not settle. Its decline list is the boundaries:
+# - host battery: laptop/computer/phone/this-machine battery shapes (and a
+#   bare battery question with no board word) stay the power app's - this
+#   tool reads watches, decks and boards;
+# - house rooms: temperature/climate/humidity/lights shapes stay the house
+#   app's - the rooms guessed here are only the grids a watch or deck shows;
+# - people presence: who/where-is-X, is-X-home and last-saw shapes stay
+#   people's and travel's, with or without an online word;
+# - every command: turn the flashlight on, start an NFC scan, set a room
+#   count, pair a device - writes stay with embedded_intent_plan's staged
+#   actions, and firmware sends decline there outright (status only here);
+# - a bare "is it online / how is its battery" with no board word: the
+#   device does not settle, so it declines rather than guessing.
+# Claimed: board/watch/deck/pico battery (one named, all, or the lowest),
+# online presence of a named board, room counts, firmware status, the
+# honest no-state answers for the torch and NFC, and board lists/counts.
+sub _voice_funnel_embedded_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	$low =~ s/\s+/ /g;
+	$low =~ s/^\s+|\s+$//g;
+	$low =~ s/[?.!]+\s*$//;
+	return undef unless length $low;
+
+	my $has_board_word = $low =~ /\b(?:watch|watches|deck|decks|teletype|boards?|pico|microcontroller|firmware|ota)\b/ ? 1 : 0;
+
+	# --- declines: the neighbours' exact shapes, first ---
+	return undef if $low =~ /\b(?:laptop|computer|desktop)\b.*\bbattery\b|\bbattery\b.*\b(?:laptop|computer|desktop)\b/;
+	return undef if $low =~ /\bphone'?s?\s+battery\b|\b(?:my|the)\s+(?:laptop'?s?|computer'?s?|phone'?s?)\s+battery\b/;
+	return undef if $low =~ /\bthis\s+(?:machine|computer|pc|laptop)\b.*\bbattery\b/;
+	return undef if $low =~ /\b(?:temperature|degrees?|climate|humidity|thermostat)\b/;
+	return undef if $low =~ /\blights?\b.*\b(?:room|kitchen|bedroom|hall|house)\b|\broom\s+lights?\b/;
+	return undef if $low =~ /\bwho\s+is\b|\bwhere\s+is\b|\bwho'?s\s+(?:home|online|there|awake)\b/;
+	return undef if $low =~ /\bis\s+(?!the\s+(?:watch|deck|board|pico|teletype)\b).+\bhome\b/;
+	return undef if $low =~ /\bwhen\s+did\s+(?:i|we)\s+(?:last|see|last\s+see)\b|\blast\s+(?:saw|seen)\b/;
+	return undef if $low =~ /\bhow\s+old\s+is\b|\bbirthdays?\b|\broster\b/;
+	return undef if $low =~ /\bweather|forecast|my\s+(?:notes?|tasks?)\b|\bappointments?\s+(?:today|tomorrow)\b/;
+	# Commands never become reads here, and a firmware send never becomes
+	# anything here: status questions claim ota below, sends decline.
+	return undef if $low =~ /\b(?:update|upgrade|flash|install|push|send)\b[^.]*\b(?:firmware|ota)\b/;
+	return undef if $low =~ /\b(?:firmware|ota)\b[^.]*\b(?:update|upgrade|flash|install|push|send)\b/;
+	return undef if $low =~ /^(?:please\s+)?(?:can\s+you\s+|could\s+you\s+|would\s+you\s+)?(?:turn|switch|set|send|update|upgrade|install|flash|push|pair|start|stop|put|enable|disable|restart|reboot)\b/;
+	return undef if $low =~ /\b(?:turn|switch|set)\b[^.]*\b(?:flashlight|torch|nfc|rooms?)\b.*\b(?:on|off)\b|\bset\b[^.]*\bshow\s+\d+\s+rooms?\b/;
+
+	my $clean_name = sub {
+		my ($n) = @_;
+		return undef unless defined $n;
+		$n =~ s/^\s+|\s+$//g;
+		$n =~ s/^(?:the|my)\s+//;
+		$n =~ s/^(?:is|are|was|were|does|do|what|how|which)\s+//;
+		$n =~ s/\s+(?:battery|online|firmware|ota|show|shows|have|has|running|on|off|awake|up|there)\s*$//;
+		$n =~ s/\s+(?:please|now)\s*$//;
+		$n =~ s/^\s+|\s+$//g;
+		return length $n ? $n : undef;
+	};
+
+	# The torch and NFC hold no state to read; a state question settles on
+	# the honest answer, a command declined above.
+	if ($low =~ /\b(?:flashlight|flash\s+light|torch)\b/) {
+		return { mode => 'flashlight' };
+	}
+	if ($low =~ /\bnfc\b/) {
+		return { mode => 'nfc' };
+	}
+
+	# Firmware status, never a send (sends declined above).
+	if ($low =~ /\b(?:firmware|ota)\b/) {
+		my $name;
+		$name = $1 if $low =~ /\b(?:is|does)\s+(.+?)'s\s+(?:firmware|ota)\b/;
+		$name = $1 if !defined $name && $low =~ /\b(?:firmware|ota)\s+(?:on|for|of)\s+(.+?)$/;
+		$name = $1 if !defined $name && $low =~ /\b(.+?)(?:'s)?\s+(?:firmware|ota)\b/;
+		$name = $clean_name->($name);
+		my $args = { mode => 'ota' };
+		$args->{'name'} = $name if defined $name && $name !~ /^(?:the|my|what|which|is|does)$/;
+		return $args;
+	}
+	if ($low =~ /\bwhat\s+version\b|\bwhich\s+version\b|\bup\s+to\s+date\b/) {
+		return undef unless $has_board_word;
+		my $name;
+		$name = $1 if $low =~ /\b(?:is|does)\s+(.+?)\s+(?:running|on)\b/;
+		$name = $1 if !defined $name && $low =~ /\bversion\s+(?:is|of|on)\s+(?:the\s+|my\s+)?(.+?)(?:\s+running)?$/;
+		$name = $clean_name->($name);
+		my $args = { mode => 'ota' };
+		$args->{'name'} = $name if defined $name;
+		return $args;
+	}
+
+	# How many rooms a watch or deck shows (the room grids, not house rooms).
+	if ($low =~ /\bhow\s+many\s+rooms?\b/) {
+		return undef unless $has_board_word;
+		my $name;
+		$name = $1 if $low =~ /\b(?:does|do|is|are)\s+(.+?)\s+show\b/;
+		$name = $1 if !defined $name && $low =~ /\bon\s+(.+?)(?:\s+show.*|$)/;
+		$name = $1 if !defined $name && $low =~ /\brooms?\s+(?:on|for)\s+(.+?)$/;
+		$name = $clean_name->($name);
+		my $args = { mode => 'rooms' };
+		$args->{'name'} = $name if defined $name;
+		return $args;
+	}
+
+	# Battery: the lowest, one named board, or every battery reading.
+	if ($low =~ /\blowest\s+battery\b|\bwhich\b.*\blowest\b.*\bbattery\b|\bmost\s+flat\b/) {
+		return { mode => 'lowest' };
+	}
+	if ($low =~ /\bbatter(?:y|ies)\b|\bcharge\s+left\b/) {
+		return undef unless $has_board_word;
+		my $name;
+		$name = $1 if $low =~ /\b(.+?)'s\s+battery\b/;
+		$name = $1 if !defined $name && $low =~ /\bbattery\s+(?:of|in|on|for)\s+(.+?)$/;
+		$name = $1 if !defined $name && $low =~ /\b(?:does|do|is|has|have)\s+(?:the\s+|my\s+)?(.+?)\s+(?:have|has)\b/;
+		$name = $1 if !defined $name && $low =~ /\bbattery\s+(?:is\s+)?(?:on\s+)?(?:the\s+|my\s+)?(.+?)$/;
+		$name = $clean_name->($name);
+		$name = undef if defined $name && ($name =~ /^(?:the\s+)?(?:watch|deck|board|pico|teletype)$/ || $name =~ /^(?:what|which|how|is|does)$/);
+		my $args = { mode => 'battery' };
+		$args->{'name'} = $name if defined $name;
+		return $args;
+	}
+
+	# Presence: a named board online, or which boards are online.
+	if ($low =~ /\bonline\b|\bawake\b|\breachable\b/) {
+		return undef unless $has_board_word;
+		my $name;
+		$name = $1 if $low =~ /\bis\s+(.+?)\s+(?:online|awake|reachable|there|up)\b/;
+		$name = $clean_name->($name);
+		$name = undef if defined $name && $name =~ /^(?:any|anyone|anybody|everyone|everybody|all)$/;
+		my $args = { mode => 'presence' };
+		$args->{'name'} = $name if defined $name;
+		return $args;
+	}
+
+	# Board lists and counts.
+	if ($low =~ /\bhow\s+many\s+(?:boards?|watches|decks?|devices?)\b/) {
+		return { mode => 'counts' };
+	}
+	if (($low =~ /\b(?:list|show|display)\b.*\b(?:boards?|watches|decks?|devices?)\b/)
+		|| $low =~ /\bmy\s+(?:boards?|watches|decks?)\b/
+		|| $low =~ /\bwhat\s+(?:boards?|watches|decks?)\b.*\b(?:have\s+i|do\s+i)\b/) {
+		return { mode => 'list' };
+	}
+	if ($low =~ /\b(?:board|watch|deck|pico|device)\s+status\b/) {
+		return { mode => 'status' };
+	}
+	return undef;
+}
+
+sub voice_funnel_embedded_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_embedded_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_embedded_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	return { handled => 1, kind => 'embedded', mode => $params->{'mode'}, speech => $r->{'speech'} };
+}
+
 # ---- measures --------------------------------------------------------------
 # A measure is recorded on the person's own app: each measure appointment
 # carries an array in `measures`, and one element of that array is one reading
@@ -5053,6 +5210,12 @@ sub voice_funnel_fast($text, $meta = {}) {
 	# call, who-is-person and command shapes decline in the parser.
 	my $chat = &voice_funnel_chat_answer($text, $meta);
 	return $chat if $chat;
+	# The Embedded boards: batteries, presence, shown rooms and firmware
+	# status. Host-computer battery, house climate/lights, people
+	# presence and every command (firmware sends outright) decline in
+	# the parser (see it) - it only reads.
+	my $embedded = &voice_funnel_embedded_answer($text, $meta);
+	return $embedded if $embedded;
 	# Wave 2's family resolvers: travel distance/nearest/named moment, media
 	# counts/next episode, and the daily shapes. Each returns undef when it is not
 	# sure, so the natural-language Guide keeps the turn.

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5774 - Guide: embedded answers, staged board commands and their fast path
 - v0.1.5773 - pen: a free run's cap follows the room in flight
 - v0.1.5772 - companion: put the bubble controls on top and give the tail a voice
 - v0.1.5771 - pen: the free-run cap is a room control

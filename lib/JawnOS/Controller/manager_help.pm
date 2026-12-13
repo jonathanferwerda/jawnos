@@ -972,6 +972,7 @@ sub action_34818 {
 			|| &help::synth_intent_plan($question)
 			|| &help::phone_intent_plan($question)
 			|| &help::chat_intent_plan($question)
+			|| &help::embedded_intent_plan($question)
 			|| &help::delayed_intent_plan($question)
 			|| &help::start_intent_plan($question)
 			|| &help::quick_reply_plan($question);
@@ -1874,7 +1875,7 @@ sub action_34818 {
 		my %GUIDE_READ_VERB = map { $_ => 1 } qw(
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
-			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query
+			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
@@ -3428,6 +3429,37 @@ sub action_37744 {
 		});
 	} || {};
 	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read your chats.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
+# The embedded answer: the boards, watches and decks the Embedded panel
+# shows, from the levels caches and operator doors the panel reads - board
+# status and counts, batteries (and the lowest), who is online, how many
+# rooms a watch or deck shows, firmware status, and the torch/NFC no-state
+# answers. "mode" picks the shape; name, chip_id, edt and count narrow it.
+# The host computer's battery stays the power app's and a person's
+# whereabouts stay people's; firmware is status only here - sending an
+# update stays with the Embedded panel's OTA button.
+# GET /manager/help/embedded_query
+sub action_37745 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_embedded_answer({
+			mode => $c->param('mode') || '',
+			name => $c->param('name') || '',
+			device => $c->param('device') || '',
+			chip_id => $c->param('chip_id') || '',
+			edt => $c->param('edt') || '',
+			purpose => $c->param('purpose') || '',
+			type => $c->param('type') || '',
+			q => $c->param('q') || '',
+			search => $c->param('search') || '',
+			count => $c->param('count') || '',
+			timestamp => $c->param('timestamp') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read your boards.') })
 		unless ref $r eq 'HASH' && $r->{'ok'};
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }

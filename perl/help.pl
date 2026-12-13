@@ -5632,6 +5632,114 @@ sub chat_intent_plan {
 	};
 }
 
+# Turn a clear embedded command into its staged embedded action:
+#   "turn the flashlight on"            (this phone's torch)
+#   "set Testing Watch to show 3 rooms" (a watch/deck room count)
+#   "start an NFC scan"
+# The returned plan is the executor's to stage - this plan never writes,
+# flashes or scans: it only returns the staged app action for the
+# executor to confirm and run through its route, and the tests assert
+# the plan hashes only (no route is ever executed). A flashlight stages
+# only bare: the declared flashlight action carries a state and nothing
+# else, and its route turns this machine's phone torch - it cannot
+# target a named board, so "turn on Testing Watch's flashlight"
+# declines rather than guessing which torch was meant. Rooms stage only
+# when the named device settles on exactly one watch or deck (a board
+# has no rooms to show) and the count is 0-100. Firmware sends decline
+# outright, however they are worded: staging an OTA update from words
+# is out of scope - embedded_query reports firmware status only, and
+# sending an image stays with the Embedded panel's OTA button. Pairing
+# (Now Me) likewise stays in the panel. Reads decline here.
+sub embedded_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $raw = "$question";
+	$raw =~ s/\s+/ /g;
+	$raw =~ s/^\s+|\s+$//g;
+	$raw =~ s/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)//i;
+	$raw =~ s/\s*(?:please|now)\s*[.!]*\s*$//i;
+	my $flat = lc $raw;
+	$flat =~ s/[\x{2018}\x{2019}]/'/g;
+	$flat =~ s/[.!]+\s*$//;
+	return undef unless length $flat;
+	# House climate/lights and people shapes are not this lane.
+	return undef if $flat =~ /\b(?:temperature|degrees?|climate|humidity|thermostat)\b/;
+	return undef if $flat =~ /\blights?\b.*\b(?:room|kitchen|bedroom|hall|house)\b|\broom\s+lights?\b/;
+	# A firmware send is never staged from words, however it is worded.
+	return undef if $flat =~ /\b(?:firmware|ota)\b[^.]*\b(?:update|upgrade|flash|install|push|send)\b/;
+	return undef if $flat =~ /\b(?:update|upgrade|flash|install|push|send)\b[^.]*\b(?:firmware|ota)\b/;
+	# Pairing a device (Now Me) stays in the Embedded panel.
+	return undef if $flat =~ /^(?:pair|now\s+me)\b|\bsend\b[^.]*\bsettings\b[^.]*\b(?:to|pair)\b/;
+
+	# A staged room count: the named watch or deck must settle on exactly
+	# one device row, and a board has no rooms to show.
+	my ($room_name, $room_count);
+	if ($raw =~ /^show\s+(\d{1,3})\s+rooms?\s+(?:on|for)\s+(.+)$/i) {
+		($room_count, $room_name) = ($1, $2);
+	}
+	elsif ($raw =~ /^(?:set|make|put|change|show)?\s*(.+?)\s+(?:to\s+)?show\s+(\d{1,3})\s+rooms?$/i) {
+		($room_name, $room_count) = ($1, $2);
+	}
+	elsif ($raw =~ /^(?:set|change)\s+(?:the\s+)?rooms?\s+(?:on|for)\s+(.+?)\s+to\s+(\d{1,3})$/i) {
+		($room_name, $room_count) = ($1, $2);
+	}
+	if (defined $room_name && defined $room_count) {
+		return undef if $room_count !~ /^\d+$/ || $room_count < 0 || $room_count > 100;
+		$room_name =~ s/^\s+|\s+$//g;
+		$room_name =~ s/^the\s+//i;
+		return undef unless length $room_name;
+		return undef if $room_name =~ /^(?:all|everyone|everybody|them|all\s+devices?)$/i;
+		my $devices = eval { &subs::_guide_embedded_devices() };
+		return undef unless ref $devices eq 'ARRAY' && @{$devices};
+		my ($device) = eval { &subs::_guide_embedded_resolve($room_name, $devices) };
+		return undef unless ref $device eq 'HASH';
+		return undef if ($device->{'purpose'} // '') eq 'microcontroller';
+		return undef unless length($device->{'chip_id'} // '') && length($device->{'purpose'} // '');
+		return {
+			action => 'app', app => 'embedded', do => 'rooms',
+			params => { chip_id => $device->{'chip_id'}, edt => $device->{'purpose'}, room_count => "$room_count" },
+			final => 1,
+		};
+	}
+	# Reads never become writes ("show me Testing Watch's rooms" is a
+	# question for embedded_query, not a set).
+	return undef if $flat =~ /^(?:what|how|when|where|who|why|is|are|was|were|show\s+me|list|tell\s+me)\b/;
+
+	# The phone torch, bare only. The declared action takes a state and
+	# nothing else and acts on this machine's torch, so a board named in
+	# the command cannot settle and the plan declines.
+	if ($flat =~ /\b(?:flashlight|flash\s+light|torch)\b/) {
+		my $state;
+		if ($flat =~ /\bturn\s+(?:the\s+|my\s+)?(?:phone'?s\s+)?(?:flashlight|flash\s+light|torch)\s+(on|off)\b/
+			|| $flat =~ /\bturn\s+(on|off)\s+(?:the\s+|my\s+)?(?:phone'?s\s+)?(?:flashlight|flash\s+light|torch)\b/
+			|| $flat =~ /\b(?:switch|put)\s+(?:the\s+|my\s+)?(?:phone'?s\s+)?(?:flashlight|flash\s+light|torch)\s+(on|off)\b/
+			|| $flat =~ /\b(?:switch|put)\s+(on|off)\s+(?:the\s+|my\s+)?(?:phone'?s\s+)?(?:flashlight|flash\s+light|torch)\b/) {
+			$state = $1;
+		}
+		return undef unless defined $state;
+		return undef if $flat =~ /\b(?:watch|deck|teletype|board|pico|microcontroller)\b/;
+		return undef if $flat =~ /\b\w+'s\s+(?:flashlight|flash\s+light|torch)\b/
+			&& $flat !~ /\bphone'?s\s+(?:flashlight|flash\s+light|torch)\b/;
+		return {
+			action => 'app', app => 'embedded', do => 'flashlight',
+			params => { state => $state },
+			final => 1,
+		};
+	}
+
+	# Starting the phone's Web NFC reader for one tag: the declared nfc
+	# action takes no params, so a bare start/scan settles.
+	if ($flat =~ /^(?:start|begin)\s+(?:an?\s+|the\s+)?nfc\s*(?:scan|reader|read)?$/
+		|| $flat =~ /^scan\s+(?:an?\s+|the\s+)?nfc\s+tag$/) {
+		return {
+			action => 'app', app => 'embedded', do => 'nfc',
+			params => {},
+			final => 1,
+		};
+	}
+	return undef;
+}
+
 # Turn a clear mark-mail-read command into its staged email action:
 #   "mark all my mail read"
 #   "mark the inbox read"
