@@ -10452,7 +10452,15 @@ function musicPlaySessionStop(keep_file) {
 function musicAppointmentWriter(type,mute) {
 	// the appointment names the queue's track, mounted or not
 	var entry = musicCurrentEntry() || {};
+	// The engine-primary path parks #video, whose duration is NaN. A length
+	// that is not a number must not be written: the house reads "NaN" as a
+	// one-millisecond schedule, which closes the appointment as it opens.
+	// Ask the engine for the real length, and send none when neither knows it.
 	var duration = tree.sound.duration;
+	if (!(typeof duration == 'number' && isFinite(duration))) {
+		duration = (typeof musicVideoDuration == 'function') ? musicVideoDuration() : NaN;
+	}
+	var duration_known = isFinite(duration);
 	var song = entry.display_track || entry.song || '';
 	// the appointment's words are the same cleaned name the title carries
 	var words = musicTitleMaker();
@@ -10464,16 +10472,16 @@ function musicAppointmentWriter(type,mute) {
 		type: type, 
 		account: 'gallery',
 		source: 'music',
-		unit: tree.sound.duration + 's',
+		unit: duration_known ? duration + 's' : '',
 		file: filename,
 		media_key: entry.file_uuid || '',
 		notes: musicTitleMaker(),
 		mute: mute,
 		words: words,
-		duration: '-' + duration + 's',
+		duration: duration_known ? '-' + duration + 's' : '',
 		source: 'music',
 		currentTime: tree.sound.currentTime,
-		total_time: duration,
+		total_time: duration_known ? duration : '',
 		title: musicTitleMaker('object'),
 		interface: musicPick('#interface').html(),
 

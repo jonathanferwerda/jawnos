@@ -348,6 +348,12 @@ sub warranty_resolve {
 sub duration_read {
 	my ($spec) = @_;
 	return undef unless defined $spec && $spec =~ /\S/;
+	# "NaN" and "Infinity" reach here from a player whose element has no
+	# length (the engine's parked video). time_abbrev_translator answers that
+	# shape with 1 for the old text readers, which a start would take as a
+	# one-millisecond schedule and close the row at once; a length that is not
+	# a number is no length at all.
+	return undef if $spec =~ /(?:nan|inf(?:inity)?)/i;
 	return $spec + 0 if $spec =~ /^\s*\d{12,}\s*$/;
 	my $ms = &guide_duration_ms($spec, '');
 	return $ms if defined $ms;
