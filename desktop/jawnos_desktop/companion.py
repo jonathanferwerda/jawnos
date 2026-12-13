@@ -18,7 +18,7 @@ import subprocess
 import sys
 import time
 
-from . import DESKTOP_DIR, core_paths
+from . import DESKTOP_DIR, core_paths, session, voice_service
 
 WIDGET_UNIT = "jawnos-voice-widget.service"
 WIDGET_SCRIPT = "jawnos-voice-widget"
@@ -148,6 +148,28 @@ def start(desktop_pid=None):
     except OSError:
         return False
     return True
+
+
+def session_start(desktop_pid=None):
+    """Begin one desktop-app session: the marker, the listener, then the face.
+
+    The marker is written first: a listener started by the login unit or by
+    `jawnosctl voice enable` reads it and becomes tied to this app. The widget
+    gets the pid directly, but the marker is what a crash leaves for the
+    listener's watchdog.
+    """
+    pid = int(desktop_pid or os.getpid())
+    session.mark(pid)
+    voice_service.start()
+    return start(pid)
+
+
+def session_stop():
+    """End the session: stop the microphone, then the face, then drop the marker."""
+    voice_service.stop()
+    stopped = stop()
+    session.clear()
+    return stopped
 
 
 def stop(wait=4.0):

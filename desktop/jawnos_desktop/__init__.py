@@ -10,6 +10,8 @@ two things on a desktop:
     jawnos_desktop.voice  the desktop wake-word listener (opt-in)
     jawnos_desktop.cli    the ``jawnosctl`` command line
     jawnos_desktop.companion  start/stop the floating Jawn with the app
+    jawnos_desktop.voice_service  start/stop the wake listener with the app
+    jawnos_desktop.session  the desktop-app pid marker the listener watches
     jawnos_desktop.qt_shell  the default ``jawnos-desktop`` view (Qt WebEngine)
     jawnos_desktop.qt_panel  the Qt control panel (the admin window)
     jawnos_desktop.engine    the engine registry (availability + capabilities)
@@ -41,6 +43,6 @@ PKG_DIR = os.path.dirname(os.path.abspath(__file__))
 # .../desktop/
 DESKTOP_DIR = os.path.dirname(PKG_DIR)
 
-__all__ = ["core", "bridge", "ble", "cli", "companion", "engine", "gtk_shell", "gtk_panel",
-           "qt_shell", "qt_panel", "shell", "voice", "usage", "__version__",
-           "PKG_DIR", "DESKTOP_DIR"]
+__all__ = ["core", "bridge", "ble", "cli", "companion", "session", "voice_service",
+           "engine", "gtk_shell", "gtk_panel", "qt_shell", "qt_panel", "shell",
+           "voice", "usage", "__version__", "PKG_DIR", "DESKTOP_DIR"]

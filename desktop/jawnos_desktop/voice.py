@@ -33,7 +33,7 @@ import threading
 import time
 import uuid
 
-from . import core, core_paths, usage
+from . import core, core_paths, session, usage
 
 RATE = 16000
 FRAME_SAMPLES = 160
@@ -912,6 +912,10 @@ class Daemon:
                 signal.signal(sig, lambda *_: self.stop_event.set())
             except (OSError, ValueError):
                 pass
+        # The listener is part of the desktop-app session. The app's marker is
+        # written before this process starts; if that pid goes away, the
+        # microphone must not outlive it.
+        threading.Thread(target=self._watch_desktop, daemon=True).start()
         self.log.info("voice daemon starting")
         Ducker.recover(self.log)
         self._publish(running=True, error="")
@@ -953,6 +957,14 @@ class Daemon:
             self.notified_on = False
             self._notice("off", "Jawn is not listening.", persistent=False)
         self.log.info("voice daemon stopped")
+
+    def _watch_desktop(self):
+        """Stop when the desktop app that owns this session is gone."""
+        while not self.stop_event.wait(2.0):
+            if session.app_left():
+                self.log.info("the desktop app left; stopping the voice listener")
+                self.stop_event.set()
+                return
 
     def _wait(self, seconds):
         """Sleep a little, reloading the setting so enable/disable is live."""

@@ -138,7 +138,7 @@ you turn it on, and it runs as a normal user service:
 ```sh
 ./jawnosctl voice build          # compile the gate once (needs jawnos-fw + g++)
 ./jawnosctl voice test           # 4 seconds of mic; say "Hey Jawn"
-./jawnosctl voice enable         # start now (and at login if --systemd was used)
+./jawnosctl voice enable         # turn it on; it starts with jawnos-desktop
 ./jawnosctl voice status
 ./jawnosctl voice log -f
 ./jawnosctl voice disable
@@ -146,6 +146,13 @@ you turn it on, and it runs as a normal user service:
 
 `voice build` looks for the firmware checkout at `~/jawnos-fw` (or
 `JAWNOS_FW=/path/to/jawnos-fw`).
+
+The listener is part of the desktop app session. When `voice.json` says it is
+enabled, `jawnos-desktop` starts it after writing its session marker and stops
+it on every way out, so quitting the app releases the microphone. The daemon
+watches the same marker: if the app crashes, the listener sees a dead pid and
+stops itself. The systemd unit is not enabled at login; `jawnosctl voice enable`
+on a machine with no app is still a standalone run.
 
 What happens on a wake: the gate fires, the listener records until the room
 falls quiet, sends the clip to the manager's whisper route, strips the phrase,

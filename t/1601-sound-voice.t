@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Voice.pm lib/JawnOS/Controller/manager_sound.pm lib/JawnOS/Routes/manager_sound.pm templates/apps/sound.html.ep templates/manager.html.ep public/js/manager/sound.js public/js/manager/taskbar_sound.js public/js/manager/thejawn_companion.js public/css/manager.css desktop/jawnos_desktop/voice.py desktop/jawnos_desktop/widget.py desktop/jawnos_desktop/placement.py desktop/jawnos_desktop/companion.py desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/gtk_panel.py desktop/install.sh
+# tests-for: lib/JawnOS/Domain/Voice.pm lib/JawnOS/Controller/manager_sound.pm lib/JawnOS/Routes/manager_sound.pm templates/apps/sound.html.ep templates/manager.html.ep public/js/manager/sound.js public/js/manager/taskbar_sound.js public/js/manager/thejawn_companion.js public/css/manager.css desktop/jawnos_desktop/voice.py desktop/jawnos_desktop/widget.py desktop/jawnos_desktop/placement.py desktop/jawnos_desktop/companion.py desktop/jawnos_desktop/voice_service.py desktop/jawnos_desktop/session.py desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/gtk_panel.py desktop/install.sh
 # covers:    the wake word in Sound - its one settings/state pair, the route,
 #            the window's dropdown and the taskbar's row
 
@@ -171,12 +171,24 @@ my $companion_mod = do { open my $fh, '<', "$root/desktop/jawnos_desktop/compani
 like($companion_mod, qr{def start\(}, 'the app starts the floating Jawn');
 like($companion_mod, qr{def stop\(}, 'the app stops the floating Jawn');
 like($companion_mod, qr{def running\(}, 'the app can tell he is already running');
+like($companion_mod, qr{def session_start\(}, 'one call starts the whole app session');
+like($companion_mod, qr{def session_stop\(}, 'one call ends the whole app session');
+my $voice_service = do { open my $fh, '<', "$root/desktop/jawnos_desktop/voice_service.py" or die $!; local $/; <$fh> };
+like($voice_service, qr{def start\(}, 'the app can start the listener');
+like($voice_service, qr{def stop\(}, 'the app can stop the listener');
+like($voice_service, qr{jawnos-voice\.service}, 'the listener service is known');
+my $session = do { open my $fh, '<', "$root/desktop/jawnos_desktop/session.py" or die $!; local $/; <$fh> };
+like($session, qr{def app_left\(}, 'the marker can say the app is gone');
+like($session, qr{desktop-app\.pid}, 'the marker has one path');
+my $voice_py = do { open my $fh, '<', "$root/desktop/jawnos_desktop/voice.py" or die $!; local $/; <$fh> };
+like($voice_py, qr{def _watch_desktop\(}, 'the listener watches the desktop app');
+like($voice_py, qr{session\.app_left\(\)}, 'and stops when its app is gone');
 my $qt = do { open my $fh, '<', "$root/desktop/jawnos_desktop/qt_shell.py" or die $!; local $/; <$fh> };
-like($qt, qr{companion\.start\(os\.getpid\(\)\)}, 'the Qt shell starts him with the app');
-like($qt, qr{companion\.stop\(\)}, 'the Qt shell stops him on the way out');
+like($qt, qr{companion\.session_start\(os\.getpid\(\)\)}, 'the Qt shell starts the session');
+like($qt, qr{companion\.session_stop\(\)}, 'the Qt shell ends the session on the way out');
 my $gtk = do { open my $fh, '<', "$root/desktop/jawnos_desktop/gtk_panel.py" or die $!; local $/; <$fh> };
-like($gtk, qr{companion\.start\(os\.getpid\(\)\)}, 'the GTK shell starts him with the app');
-like($gtk, qr{companion\.stop\(\)}, 'the GTK shell stops him on the way out');
+like($gtk, qr{companion\.session_start\(os\.getpid\(\)\)}, 'the GTK shell starts the session');
+like($gtk, qr{companion\.session_stop\(\)}, 'the GTK shell ends the session on the way out');
 my $widget_unit = do { open my $fh, '<', "$root/desktop/systemd/jawnos-voice-widget.service.in" or die $!; local $/; <$fh> };
 like($widget_unit, qr{jawnos-voice-widget}, 'the widget has a user service');
 like($widget_unit, qr{normally started by jawnos-desktop}, 'the unit says the app owns the normal run');
@@ -184,5 +196,7 @@ my $installer = do { open my $fh, '<', "$root/desktop/install.sh" or die $!; loc
 like($installer, qr{jawnos-voice-widget}, 'the installer knows the widget');
 unlike($installer, qr{enable --now jawnos-voice-widget}, 'the widget is not a login service');
 like($installer, qr{starts with jawnos-desktop and stops when it quits}, 'the installer says who owns the widget');
+unlike($installer, qr{enable --now jawnos-voice\.service}, 'the listener is not a login service either');
+like($installer, qr{starts and stops with jawnos-desktop}, 'the installer says the app owns the listener');
 
 done_testing();

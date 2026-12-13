@@ -273,13 +273,13 @@ if [ "$WITH_SYSTEMD" -eq 1 ] && [ "$WITH_HEADLESS" -eq 0 ]; then
 		systemctl --user enable --now jawnos-watch.service 2>/dev/null \
 			&& echo "Enabled jawnos-watch.service (starts jawn when down, restarts it when stale)" \
 			|| echo "Enable it with: systemctl --user enable --now jawnos-watch.service"
-		# The wake-word listener is opt-in: the unit exists, but only a
-		# person who ran `jawnosctl voice enable` starts at login.
+		# The wake-word listener belongs to the desktop app session: the unit
+		# exists, but the app starts it when voice.json is enabled and stops
+		# it on the way out. Never start the microphone at login.
+		systemctl --user disable jawnos-voice.service >/dev/null 2>&1 || true
 		if VOICE_JSON="${XDG_CONFIG_HOME:-$HOME/.config}/jawnos/voice.json" \
 			"$PYTHON" -c 'import json,os,sys; p=os.environ["VOICE_JSON"]; sys.exit(0 if os.path.exists(p) and json.load(open(p)).get("enabled") else 1)' 2>/dev/null; then
-			systemctl --user enable --now jawnos-voice.service 2>/dev/null \
-				&& echo "Enabled jawnos-voice.service" \
-				|| echo "Enable it with: systemctl --user enable --now jawnos-voice.service"
+			echo "The wake-word listener is on; it starts and stops with jawnos-desktop"
 		else
 			echo "The wake-word listener is off; turn it on with: jawnosctl voice enable"
 		fi
@@ -356,14 +356,9 @@ if [ "$WITH_AUTOSTART" -eq 1 ]; then
 	"$DEST/jawnosctl" autostart enable
 fi
 
-# A listener that was on before the install stays on. Without --systemd this
-# starts it for this session; with it, the unit is enabled above.
-if [ "$WITH_HEADLESS" -eq 0 ]; then
-	if VOICE_JSON="${XDG_CONFIG_HOME:-$HOME/.config}/jawnos/voice.json" \
-		"$PYTHON" -c 'import json,os,sys; p=os.environ["VOICE_JSON"]; sys.exit(0 if os.path.exists(p) and json.load(open(p)).get("enabled") else 1)' 2>/dev/null; then
-		"$DEST/jawnosctl" voice enable >/dev/null 2>&1 || true
-	fi
-fi
+# A listener that was on before the install stays on in voice.json; the next
+# jawnos-desktop launch starts it and quitting ends it. Do not start the
+# microphone from the installer.
 
 # --- final verdict -----------------------------------------------------------
 # Everything the window needs must be present before this says Done.: a clean

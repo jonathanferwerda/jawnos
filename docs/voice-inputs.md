@@ -19,7 +19,10 @@ and speaks the answer with the house Piper voice. The wake phrase is stripped be
 Guide sees it; a follow-up window mirrors the Help window's Converse mode.
 
 The gate is off by default and is an explicit opt-in (`jawnosctl voice enable`), which is
-the privacy default this file asked for. Mic selection is the `input` setting in
+the privacy default this file asked for. When it is on, the desktop app owns its lifetime:
+`jawnos-desktop` starts it with the session and stops it on quit; a crash is caught by the
+desktop-pid marker the daemon watches, so the microphone does not outlive the window. A
+`jawnosctl voice enable` on a machine with no app is a standalone run. Mic selection is the `input` setting in
 `~/.config/jawnos/voice.json` (`jawnosctl voice enable --input NAME`), also exposed by
 the Sound app's **Voice** pill and the taskbar's Sound panel. The setting may name
 `engine`, which follows the `jawnos-audio` patchbay's bound input node (`plan.inputs`)

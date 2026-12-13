@@ -612,7 +612,7 @@ class Dashboard(Gtk.Window):
     def _finish_quit(self, message):
         self._say(message)
         self._flush_geometry()
-        companion.stop()
+        companion.session_stop()
         Gtk.main_quit()
         return False
 
@@ -627,7 +627,7 @@ class Dashboard(Gtk.Window):
             return
         self._quitting = True
         self._flush_geometry()
-        companion.stop()
+        companion.session_stop()
         Gtk.main_quit()
 
     # ---- update the app itself ----
@@ -1248,11 +1248,11 @@ def run_dashboard(settings=None, tray=True, show_web=False, start_url=None,
     window.finish_restore()
     # The floating Jawn is this session's: closing the dashboard takes him
     # with it, and the panel's plain Quit does too.
-    companion.start(os.getpid())
+    companion.session_start(os.getpid())
     try:
         Gtk.main()
     finally:
-        companion.stop()
+        companion.session_stop()
     return window
 
 
