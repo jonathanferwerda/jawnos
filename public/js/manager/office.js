@@ -206,6 +206,9 @@ function officeWindowSeed(id, w) {
 // keep their editors, mounts and dirty state.
 function officeReleaseSlot(slot) {
 	if (!slot) { return; }
+	if (slot.officeWriterEdit && typeof officeWriterHistorySnapshot == 'function') {
+		try { officeWriterHistorySnapshot(slot.officeWriterEdit); } catch (e) {}
+	}
 	if (slot.officeSheetEdit && slot.officeSheetEdit.saveTimer) { clearTimeout(slot.officeSheetEdit.saveTimer); }
 	if (slot.officeWriterEdit && slot.officeWriterEdit.saveTimer) { clearTimeout(slot.officeWriterEdit.saveTimer); }
 	if (slot.officeSlidesEdit && slot.officeSlidesEdit.saveTimer) { clearTimeout(slot.officeSlidesEdit.saveTimer); }

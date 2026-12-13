@@ -41,12 +41,151 @@ function officeWriterLinkAllowed(href) {
 }
 
 function officeWriterClose() {
+	if (officeWriterEditing) { officeWriterCommitActive(); }
+	officeWriterHistorySnapshot();
 	if (officeWriterEdit && officeWriterEdit.saveTimer) {
 		clearTimeout(officeWriterEdit.saveTimer);
 	}
 	officeWriterEditing = null;
 	officeWriterPendingSaveCallbacks = [];
 	officeWriterEdit = null;
+}
+
+// --- the unsent draft and the version history --------------------------------
+// The Writer body shares the store the IDE and the text-editor upgrader use
+// (text_history.js): a draft as it is typed, a version on a pause, on blur, and
+// before a save or close, all in IndexedDB. A saved page is named by its uuid,
+// so its draft follows the document to any window and survives a reload.
+//
+// The store is text. The page's paragraphs, headings, quotes and code are its
+// words; a list, table, picture or page break is structure, left in place by a
+// restore and not carried in the words. A draft is put back only over the same
+// body text the page was opened with: a page changed elsewhere keeps the saved
+// text, and the draft waits in History rather than overwriting the change.
+
+function officeWriterHistoryKey(state) {
+	state = state || officeWriterEdit;
+	return (state && state.uuid) ? ('office:' + state.uuid) : '';
+}
+
+function officeWriterRunsText(runs) {
+	var out = '';
+	(Array.isArray(runs) ? runs : []).forEach(function(run) {
+		if (run && run.t !== undefined && run.t !== null) { out += String(run.t); }
+	});
+	return out;
+}
+
+// A block the history can carry: one that is only words. Lists, tables,
+// pictures, page breaks and placeholders are structure and answer ''.
+function officeWriterTextBlock(block) {
+	if (!block || typeof block !== 'object') { return false; }
+	var type = String(block.type || 'p');
+	return type !== 'list' && type !== 'table' && type !== 'image' && type !== 'break' && type !== 'placeholder';
+}
+
+function officeWriterBlockText(block, active) {
+	if (!officeWriterTextBlock(block)) { return ''; }
+	if (active && String(active.blockId) === String(block.id)) {
+		return String(active.text == null ? '' : active.text);
+	}
+	return officeWriterRunsText(block.runs);
+}
+
+// The body's words, one line a block. `active` carries the block being typed in
+// (its runs are still in the DOM, not yet committed to the model).
+function officeWriterHistoryText(model, active) {
+	var blocks = (model && Array.isArray(model.blocks)) ? model.blocks : [];
+	return blocks.filter(officeWriterTextBlock).map(function(block) {
+		return officeWriterBlockText(block, active);
+	}).join('\n');
+}
+
+// Put words back into the model. A line keeps the block it came from (and so
+// its style and inline runs) when the body's shape did not change; otherwise an
+// unchanged line finds its old block by its words, and a new line becomes a
+// paragraph. Structural blocks stay where they were, so a restore never drops a
+// table or a picture.
+function officeWriterHistoryBlocks(model, text) {
+	var old = (model && Array.isArray(model.blocks)) ? model.blocks : [];
+	var lines = String(text == null ? '' : text).replace(/\r\n?/g, '\n').split('\n');
+	var sources = old.filter(officeWriterTextBlock);
+	var sameShape = sources.length === lines.length;
+	var byText = {};
+	sources.forEach(function(block) {
+		var key = officeWriterBlockText(block);
+		if (!Object.prototype.hasOwnProperty.call(byText, key)) { byText[key] = block; }
+	});
+	var generated = lines.map(function(line, idx) {
+		var source = sameShape ? sources[idx] : byText[line];
+		if (!source) { return { type: 'p', runs: line ? [{ t: line }] : [] }; }
+		var block = {};
+		Object.keys(source).forEach(function(key) { block[key] = source[key]; });
+		if (officeWriterBlockText(source) !== line) { block.runs = line ? [{ t: line }] : []; }
+		return block;
+	});
+	var max = 0;
+	old.concat(generated).forEach(function(block) {
+		var m = /^b(\d+)$/.exec(String((block && block.id) || ''));
+		if (m) { max = Math.max(max, parseInt(m[1], 10) || 0); }
+	});
+	var used = {};
+	generated.forEach(function(block) {
+		var id = block.id ? String(block.id) : '';
+		if (id && !used[id]) { used[id] = true; return; }
+		max += 1;
+		block.id = 'b' + max;
+		used[block.id] = true;
+	});
+	var out = [];
+	var cursor = 0;
+	old.forEach(function(block) {
+		if (!officeWriterTextBlock(block)) { out.push(block); return; }
+		if (cursor < generated.length) { out.push(generated[cursor]); cursor += 1; }
+	});
+	while (cursor < generated.length) { out.push(generated[cursor]); cursor += 1; }
+	return out;
+}
+
+function officeWriterHistorySnapshot(state) {
+	state = state || officeWriterEdit;
+	if (!state || typeof jawnosTextSnapshot !== 'function') { return; }
+	var key = officeWriterHistoryKey(state);
+	var text = officeWriterHistoryText(state.model);
+	if (key && text) { jawnosTextSnapshot(key, text, true); }
+}
+
+function officeWriterHistoryApply(text) {
+	var state = officeWriterEdit;
+	if (!state) { return; }
+	officeWriterCommitActive();
+	state.model.blocks = officeWriterHistoryBlocks(state.model, text);
+	state.activeBlockId = null;
+	officeWriterMarkDirty();
+	officeWriterRender();
+}
+
+// A draft from an earlier visit fills the page only over the same body text it
+// was typed on. A page whose words moved keeps the saved text and says where
+// the draft went.
+function officeWriterDraftRestore(state, win) {
+	var key = officeWriterHistoryKey(state);
+	if (!key || typeof jawnosTextDraftGet !== 'function') { return; }
+	var base = state.historyBase || '';
+	jawnosTextDraftGet(key, function(rec) {
+		if (officeWriterEdit !== state) { return; }
+		officeWindowBind(win);
+		if (!rec || !rec.text || String(rec.text) === base) { return; }
+		if (String(rec.base || '') !== base) {
+			officeStatus(jawnosT('Unsaved text from an earlier version is kept in History.'), false, win);
+			return;
+		}
+		state.model.blocks = officeWriterHistoryBlocks(state.model, rec.text);
+		state.activeBlockId = null;
+		state.dirty = true;
+		officeWriterRender();
+		officeStatus(jawnosT('Restored unsaved text.'), false, win);
+	});
 }
 
 function officeWriterLoadDocument(uuid, onDone) {
@@ -95,6 +234,7 @@ function officeWriterLoadDocument(uuid, onDone) {
 			if (picker.length) { picker.val(officeWriterEdit.uuid); }
 			if (typeof officeRemember == 'function') { officeRemember('writer', officeWriterEdit.uuid); }
 			officeWriterVariables = { list: [], tokens: {} };
+			officeWriterEdit.historyBase = officeWriterHistoryText(officeWriterEdit.model);
 			if (typeof officeFetchVariables == 'function') {
 				var loadedUuid = officeWriterEdit.uuid;
 				officeFetchVariables(loadedUuid, function(vars) {
@@ -105,6 +245,7 @@ function officeWriterLoadDocument(uuid, onDone) {
 					}
 				});
 			}
+			officeWriterDraftRestore(officeWriterEdit, win);
 			done(true);
 		},
 		error: function(xhr) {
@@ -490,6 +631,7 @@ function officeWriterRenderToolbar() {
 	bar.appendChild(officeWriterToolbarButton('office_writer_italic', jawnosT('Italic')));
 	bar.appendChild(officeWriterToolbarButton('office_writer_underline', jawnosT('Underline')));
 	bar.appendChild(officeWriterToolbarButton('office_writer_save', jawnosT('Save')));
+	bar.appendChild(officeWriterToolbarButton('office_writer_history', jawnosT('History')));
 	var reload = officeWriterToolbarButton('office_writer_reload', jawnosT('Reload'));
 	if (!(officeWriterEdit && officeWriterEdit.conflict)) { reload.style.display = 'none'; }
 	bar.appendChild(reload);
@@ -864,8 +1006,27 @@ $(document).on('click', '#office_writer_mount [data-editable="1"]', function(e) 
 	officeWriterBeginEdit(this);
 });
 
+// Typing keeps an unsent draft a beat after the last key. The block being
+// typed in lives in the DOM until the blur commits it, so its words ride along.
+$(document).on('input', '#office_writer_mount [contenteditable="true"]', function() {
+	var state = officeWriterEdit;
+	if (!state || typeof jawnosTextNote !== 'function') { return; }
+	var key = officeWriterHistoryKey(state);
+	if (!key) { return; }
+	var active = null;
+	if (officeWriterEditing && officeWriterEditing.el === this) {
+		active = {
+			blockId: officeWriterEditing.blockId,
+			itemIndex: officeWriterEditing.itemIndex,
+			text: officeWriterRunsText(officeWriterRunsFromElement(this))
+		};
+	}
+	jawnosTextNote(key, officeWriterHistoryText(state.model, active), state.historyBase || '');
+});
+
 $(document).on('focusout', '#office_writer_mount [contenteditable="true"]', function() {
 	if (officeWriterEditing && officeWriterEditing.el === this) { officeWriterCommitActive(); }
+	officeWriterHistorySnapshot();
 });
 
 // --- Enter: split the block at the caret ---------------------------------------
@@ -1234,6 +1395,22 @@ $(document).on('click', '#office_writer_mount .office_writer_save', function() {
 	officeWriterSave(true);
 });
 
+// The History button lists this page's versions; Restore goes back through the
+// model and re-renders, so the page (and the next save) hold the restored words.
+$(document).on('click', '#office_writer_mount .office_writer_history', function() {
+	var state = officeWriterEdit;
+	if (!state || typeof jawnosTextHistoryShow !== 'function') { return; }
+	officeWriterCommitActive();
+	var key = officeWriterHistoryKey(state);
+	if (!key) { return; }
+	jawnosTextHistoryShow(key, this, {
+		label: state.title || '',
+		base: state.historyBase || '',
+		current: function () { return officeWriterHistoryText(state.model); },
+		apply: function (text) { officeWriterHistoryApply(text); }
+	});
+});
+
 $(document).on('click', '#office_writer_mount .office_writer_reload', function() {
 	officeWriterCommitActive();
 	officeWriterReload();
@@ -1344,6 +1521,7 @@ function officeWriterSave(manual, onDone) {
 		return;
 	}
 	if (!manual && !state.dirty) { done(true); return; }
+	officeWriterHistorySnapshot(state);
 	officeAdoptSavedHead(state);
 	var callbacks = officeWriterPendingSaveCallbacks;
 	officeWriterPendingSaveCallbacks = [];
@@ -1414,6 +1592,8 @@ function officeWriterSave(manual, onDone) {
 			else {
 				state.dirty = false;
 				state.dirtySince = null;
+				state.historyBase = officeWriterHistoryText(state.model);
+				if (typeof jawnosTextDraftClear == 'function') { jawnosTextDraftClear(officeWriterHistoryKey(state)); }
 				officeWriterCallSaveCallbacks(waiting, true);
 			}
 		},
