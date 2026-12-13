@@ -1,238 +1,47 @@
-<%# The Pen's room editor: the conversation picker and the selected room's
-    model, notes and roster, plus the shared model catalogue those pickers
-    read. The shell (pen/sidebar) is what a window carries at first; this body
-    is fetched from /manager/pen/sidebar when the Menu opens. Expects: settings
-    (the app's 'pen' row plus the assistant role defaults), chatbot_models
-    (pen_sidebar_models). %>
+<%# The Pen conversation list: a plain full-width list of the person's
+    conversations, fetched from /manager/pen/sidebar when the Menu (the
+    hamburger) opens. Pressing a row opens that conversation in the chat;
+    pressing the current row just returns to it. The selected room's editor
+    is no longer in here: it lives in the in-chat configuration panel
+    (pen/config, the bar's Edit button). Expects: settings (the app's 'pen'
+    row). %>
 <% use Mojo::JSON qw/decode_json encode_json/; %>
 <% no warnings 'uninitialized'; %>
 % my $conversations = eval { return decode_json $settings->{'chatbot_conversations'} } || {};
-% my $sense_available = { map { $_->{'key'} => $_->{'available'} } @{ &subs::pen_room_senses({}, {}) } };
-% my @coding_threads = @{ &subs::pen_coding_threads() };
-% my $new_uuid = &subs::random_string_creator(35);
-% unshift @{$chatbot_models}, {};
-% $conversations->{$new_uuid} = { uuid => $new_uuid, model => $settings->{'chatbot_model'}, system_message => $settings->{'chatbot_system_message'}, server_time => &subs::rightNow() };
-%# The model catalogue is grouped once, not once per conversation: each
-%# conversation used to carry its own full cast table and model select, so a
-%# Pen window with a few rooms embedded the whole catalogue a dozen times.
-%# Only the conversation being edited draws its editor; the rest are compact
-%# picker rows, which keeps the window's render (and every save that re-renders
-%# it) in proportion to the room in front of the person.
-% my (%pgroups, @porder, %model_label);
-% foreach my $cm ( @{$chatbot_models || []} ) {
-%     my $mid = $cm->{'model'} // '';
-%     next unless length $mid;
-%     my $g = $cm->{'group'} || '';
-%     push @porder, $g unless exists $pgroups{$g};
-%     push @{$pgroups{$g}}, $cm;
-%     $model_label{$mid} ||= $cm->{'short'} || $cm->{'name'} || $mid;
-% }
-% my $editing_uuid = $settings->{'chatbot_conversation'} || '';
-% $editing_uuid = $new_uuid unless length($editing_uuid) && $conversations->{$editing_uuid};
-%# The room owner picker's people, read once: the sidebar draws one editor, so
-%# every principal room's select (and a switch from Anonymous) shares this list.
-% my $owner_choices = eval { &subs::pen_room_owner_choices() } || [];
-%# The label the room bar shows for a blank (house owner) choice, and for a
-%# stored key that no longer resolves — the room really runs as the house
-%# owner then. pen.js reads it from each owner option's data-label.
-% my $owner_house_label = eval { &subs::pen_room_owner_label({ pen_identity => 'principal' }) } || '';
-<%# One catalogue for the editor's model pickers (the room model and every
-    character/custom row). Each select carries only its own current choice and
-    names this list; the picker reads the provider optgroups here, so the
-    catalogue is not repeated once per select. It is hidden and never a form
-    value. %>
-<select class="pen_model_catalogue" style="display:none;" aria-hidden="true" tabindex="-1">
-	<% foreach my $g ( @porder ) { %>
-	<optgroup label="<%= length($g) ? $g : 'Models' %>">
-		<% foreach my $cm ( @{$pgroups{$g} || []} ) { my $mid = $cm->{'model'} // ''; next unless length $mid; %>
-		<option value="<%= $mid %>"><%= $cm->{'short'} || $cm->{'name'} || $mid %><% if ($cm->{'trial'}) { %> · <%= &subs::ui('free trial') %><% } %></option>
-		<% } %>
-	</optgroup>
-	<% } %>
-</select>
-<% foreach my $uuid ( sort { $conversations->{$a}{'chatbot_conversation_name'} cmp $conversations->{$b}{'chatbot_conversation_name'} } keys %{$conversations} ) { %>
-	% next unless $conversations->{$uuid};
-	% my $con = $conversations->{$uuid};
-
-	<div class="chatbot_configure <% if ($uuid eq $settings->{'chatbot_conversation'}) { %> selected<% }%>" uuid="<%= $uuid %>">
-		<% my $active_ts = eval { &subs::setting_grabber({ app => 'mail', setting => 'pen_active_' . $uuid }) } || '';
-		   my $is_running = (defined $active_ts && !ref $active_ts && "$active_ts" =~ /\A\d+\z/ && ((&subs::rightNow() + 0) - $active_ts) < 180000 && ((&subs::rightNow() + 0) - $active_ts) >= 0) ? 1 : 0;
-		   my $editing = ($uuid eq $editing_uuid) ? 1 : 0; %>
-		<span class="pen_spinner" title="<%= &subs::ui('Running') %>"<% if (!$is_running) { %> style="display:none;"<% } %>></span>
-		<input class="pen_settings" setting="chatbot_conversation_name" value="<%= &subs::format_name($con->{'chatbot_conversation_name'}) %>">
-		<% if ($uuid ne $new_uuid) { %>
-			<input class="chatbot_conversation_select" type="checkbox" <% if ($uuid eq $settings->{'chatbot_conversation'}) { %>checked="checked"<% } %> style="vertical-align:bottom;">
-			<% if ($uuid eq $settings->{'chatbot_conversation'}) { %><span class="pen_current_badge"><%= &subs::ui('Current') %></span><% } else { %><button type="button" class="pen_conversation_open"><%= &subs::ui('Open') %></button><% } %>
-			<img src="<%= &subs::icon_for('/icons/trash.png') %>" hint="Delete" class="chatbot_conversation_delete little_thumb hover" style="vertical-align:bottom;">
-		<% } %>
-		<% if ($editing) { %>
-	    <select class="pen_settings jawnos_model_select" setting="chatbot_model" value="<%= $con->{'chatbot_model'} // '' %>" data-model-catalogue="pen">
-	      <option value="" <% if (!length($con->{'chatbot_model'} // '')) { %>selected<% } %>>— none —</option>
-	      <% my $cur_model = $con->{'chatbot_model'} // ''; if (length $cur_model) { %>
-	      <option value="<%= $cur_model %>" data-model-current="1" selected="selected"><%= $model_label{$cur_model} || $cur_model %></option>
-	      <% } %>
-	    </select>
-		<br>
-		<textarea style="width:98%;" class="pen_settings" setting="chatbot_system_message" placeholder="<%= &subs::ui('Room notes (group conversations)') %>"><%= $con->{'chatbot_system_message'} %></textarea>
-		<div class="pen_room_controls" style="font-size:12px;border:1px solid var(--line);border-radius:6px;padding:6px;margin-top:6px;line-height:1.5;background:var(--panel);color:var(--ink);">
-			<b><%= &subs::ui('Room') %></b><br>
-			<textarea style="width:98%;" class="pen_settings" setting="chatbot_topic" placeholder="<%= &subs::ui('Topic for the room to discuss') %>"><%= $con->{'chatbot_topic'} %></textarea>
-			<% my $parts = eval { &subs::pen_room_participants($con) } || [];
-			   my %part_by_key = map { ($_->{'key'} => $_) } grep { ref $_ eq 'HASH' } @{$parts};
-			   my %preset_by_char = map { ($_->{'character'} => $_) } grep { ref $_ eq 'HASH' && length($_->{'character'} || '') } @{ (ref $con->{'participant_presets'} eq 'ARRAY') ? $con->{'participant_presets'} : [] };
-			   my $chair_now = eval { &subs::pen_room_chair_key($con, $parts) } || ''; %>
-			<label><%= &subs::ui('Speakers per message') %>
-				<select class="pen_settings" setting="pen_max_turns">
-					<% foreach my $cap (2, 4, 6, 8, 12) { my $cur = (defined $con->{'pen_max_turns'} && "$con->{'pen_max_turns'}" =~ /\A\d+\z/) ? $con->{'pen_max_turns'} + 0 : 6; %>
-					<option value="<%= $cap %>" <% if ($cap == $cur) { %>selected<% } %>><%= $cap %></option>
-					<% } %>
-				</select>
-			</label>
-			<label><%= &subs::ui('Media per message') %>
-				<select class="pen_settings" setting="pen_media_max">
-					<% foreach my $cap (0, 1, 2, 4) { my $cur = (defined $con->{'pen_media_max'} && "$con->{'pen_media_max'}" =~ /\A\d+\z/) ? $con->{'pen_media_max'} + 0 : 2; %>
-					<option value="<%= $cap %>" <% if ($cap == $cur) { %>selected<% } %>><%= $cap %></option>
-					<% } %>
-				</select>
-			</label>
-			<label><%= &subs::ui('Rounds') %>
-				<select class="pen_settings" setting="pen_rounds">
-					<% foreach my $cap (1, 2, 3) { my $cur = (defined $con->{'pen_rounds'} && "$con->{'pen_rounds'}" =~ /\A\d+\z/) ? $con->{'pen_rounds'} + 0 : 1; %>
-					<option value="<%= $cap %>" <% if ($cap == $cur) { %>selected<% } %>><%= $cap %></option>
-					<% } %>
-				</select>
-			</label>
-			<label><%= &subs::ui('Chair') %>
-				<select class="pen_settings" setting="pen_chair">
-					<option value="" <% if (!length $chair_now) { %>selected<% } %>>— <%= &subs::ui('none') %> —</option>
-					<% foreach my $p0 ( grep { ref $_ eq 'HASH' } @{$parts} ) { %>
-					<option value="<%= $p0->{'key'} %>" <% if ($chair_now eq $p0->{'key'}) { %>selected<% } %>><%= &subs::format_name($p0->{'name'}) %></option>
-					<% } %>
-				</select>
-			</label>
-			<label><%= &subs::ui('Schedule') %>
-				<select class="pen_settings" setting="pen_schedule">
-					<% my $sched_now = eval { &subs::pen_room_schedule_minutes($con) } || 0;
-					   foreach my $opt ([0, 'Never'], [720, 'Every 12 hours'], [1440, 'Daily'], [10080, 'Weekly']) { %>
-					<option value="<%= $opt->[0] %>" <% if ($sched_now == $opt->[0]) { %>selected<% } %>><%= &subs::ui($opt->[1]) %></option>
-					<% } %>
-				</select>
-			</label>
-			<label><%= &subs::ui('You are') %>
-				<select class="pen_settings" setting="pen_identity" title="<%= &subs::ui('Who the cast thinks you are. Anonymous (the default) knows you only as You; the principal lets them be familiar.') %>">
-					<option value="anonymous" <% if (($con->{'pen_identity'} // '') ne 'principal') { %>selected<% } %>><%= &subs::ui('Anonymous') %></option>
-					<option value="principal" <% if (($con->{'pen_identity'} // '') eq 'principal') { %>selected<% } %>><%= &subs::ui('The principal') %></option>
-				</select>
-			</label>
-			<%# The room's own principal: meaningful only for a principal room, so
-			    it hides while Anonymous is chosen and the change handler in
-			    pen.js shows it again without a reload. The blank choice is the
-			    house owner, which is what a room with no pen_owner runs as. %>
-			<% my $owner_now = (defined $con->{'pen_owner'} && !ref $con->{'pen_owner'}) ? "$con->{'pen_owner'}" : '';
-			   my $owner_listed = (!length $owner_now) ? 0 : scalar grep { ($_->{'key'} // '') eq $owner_now } @{$owner_choices};
-			   my $owner_live = length($owner_now) ? eval { &subs::pen_room_owner_person($owner_now) } : undef; %>
-			<label class="pen_owner_row"<% if (($con->{'pen_identity'} // '') ne 'principal') { %> style="display:none;"<% } %>><%= &subs::ui('Room owner') %>
-				<select class="pen_settings" setting="pen_owner" title="<%= &subs::ui('Which principal a scheduled room speaks as. The blank choice is the house owner; an anonymous room ignores this.') %>">
-					<option value="" data-label="<%= $owner_house_label %>" <% if (!length $owner_now) { %>selected<% } %>>— <%= &subs::ui('House owner') %> —</option>
-					<% foreach my $who ( grep { ref $_ eq 'HASH' } @{$owner_choices} ) { %>
-					<option value="<%= $who->{'key'} %>" data-label="<%= &subs::format_name($who->{'name'}) %>" <% if (($who->{'key'} // '') eq $owner_now) { %>selected<% } %>><%= &subs::format_name($who->{'name'}) %></option>
-					<% } %>
-					<% if (length($owner_now) && !$owner_listed) { %>
-					<option value="<%= $owner_now %>" data-label="<%= $owner_house_label %>" selected><%= ref $owner_live eq 'HASH' ? &subs::format_name($owner_live->{'name'}) : &subs::ui('No longer active') . ' — ' . $owner_now %></option>
-					<% } %>
-				</select>
-			</label>
-			<label><%= &subs::ui('Senses') %>:</label>
-			<% my $sense_rows = eval { &subs::pen_room_senses($con, { available => $sense_available }) } || []; %>
-			<% foreach my $sense ( grep { ref $_ eq 'HASH' } @{$sense_rows} ) { %>
-			<label title="<%= $sense->{'why'} || &subs::ui('Read-only: it answers, it never changes anything.') %>"><input type="checkbox" class="pen_sense" sense="<%= $sense->{'key'} %>" <% if ($sense->{'enabled'}) { %>checked="checked"<% } %><% if (!$sense->{'available'}) { %> disabled="disabled"<% } %>> <%= &subs::format_name($sense->{'name'}) %></label>
-			<% } %>
-			<br>
-			<%= &subs::ui('Read-only senses: call one with @Name, and a character may ask it too; it answers, it never changes anything.') %><br>
-			<label><%= &subs::ui('Consult automatically') %>
-				<select class="pen_settings" setting="pen_consult">
-					<option value="" <% if (!length($con->{'pen_consult'} // '')) { %>selected<% } %>><%= &subs::ui('Off') %></option>
-					<option value="1" <% if (length($con->{'pen_consult'} // '')) { %>selected<% } %>><%= &subs::ui('On') %></option>
-				</select>
-			</label><br>
-			<%= &subs::ui('When on, a character may ask an enabled, available sense on its own; it still answers in its own voice.') %><br>
-			<label><%= &subs::ui('Coding thread source') %>
-				<select class="pen_settings" setting="pen_coding_source">
-					<option value="" <% if (!length($con->{'pen_coding_source'} // '')) { %>selected<% } %>><%= &subs::ui('Automatic - the IDE thread you last selected, else the newest') %></option>
-					<% foreach my $thread ( @coding_threads ) { %>
-					<option value="<%= $thread->{'name'} %>" <% if (($con->{'pen_coding_source'} // '') eq $thread->{'name'}) { %>selected<% } %>><%= $thread->{'title'} %><% if (length $thread->{'model'}) { %> — <%= $thread->{'model'} %><% } %><% if (length $thread->{'level'}) { %> · <%= $thread->{'level'} %><% } %></option>
-					<% } %>
-				</select>
-			</label><br>
-			<%= &subs::ui('The IDE thread whose model, thinking and host the Send to Coding agent handoff copies.') %><br>
-			<%= &subs::ui('Tick who is in this room. An unticked room is solo Pen. Call them with @Name, or @all. The header row selects for the whole table: the room-model picker applies to every character, and the Image/Audio/Video/See boxes set that column for everyone.') %><br>
-			<table class="pen_cast_table">
-				<colgroup><col class="pen_cast_c_in"><col class="pen_cast_c_name"><col class="pen_cast_c_model"><col class="pen_cast_c_kind"><col class="pen_cast_c_kind"><col class="pen_cast_c_kind"><col class="pen_cast_c_kind"></colgroup>
-				<thead><tr>
-					<th><input type="checkbox" class="pen_cast_all_in" title="<%= &subs::ui('Everyone in') %>"></th>
-					<th class="pen_cast_h_name"><%= &subs::ui('Character') %></th>
-					<th><select class="pen_cast_model_all" title="<%= &subs::ui('Apply this model to every character (empty follows the room model)') %>" data-model-catalogue="pen">
-						<option value="">— <%= &subs::ui('All: room model') %> —</option>
-					</select></th>
-					<th><label><input type="checkbox" class="pen_cast_all_media" kind="image" title="<%= &subs::ui('All can make images') %>"> <%= &subs::ui('Image') %></label></th>
-					<th><label><input type="checkbox" class="pen_cast_all_media" kind="audio" title="<%= &subs::ui('All can make audio') %>"> <%= &subs::ui('Audio') %></label></th>
-					<th><label><input type="checkbox" class="pen_cast_all_media" kind="video" title="<%= &subs::ui('All can make video') %>"> <%= &subs::ui('Video') %></label></th>
-					<th><label><input type="checkbox" class="pen_cast_all_vision" title="<%= &subs::ui('All can see pictures made in the room') %>"> <%= &subs::ui('See') %></label></th>
-				</tr></thead>
-				<tbody>
-				<% my $cast = eval { &subs::guide_characters_list() } || [];
-				   foreach my $who ( grep { ($_->{'id'} || '') ne 'shuffle' } @{ ref $cast eq 'ARRAY' ? $cast : [] } ) {
-					   my $cid = $who->{'id'} || '';
-					   next unless length $cid;
-					   my $part = $part_by_key{$cid};
-					   my $cfg = $part || $preset_by_char{$cid} || {};
-					   my @media_have = (ref $cfg eq 'HASH' && ref $cfg->{'media'} eq 'ARRAY') ? @{ $cfg->{'media'} } : ();
-					   my $media_listed = (ref $cfg eq 'HASH' && ref $cfg->{'media'} eq 'ARRAY') ? 1 : 0;
-				%>
-				<tr class="pen_participant_row">
-					<td><input type="checkbox" class="pen_participant" character="<%= $cid %>" <% if ($part) { %>checked="checked"<% } %>></td>
-					<td class="pen_cast_name"><%= &subs::format_name($who->{'name'} || $cid) %></td>
-					<td><select class="pen_participant_model jawnos_model_select" character="<%= $cid %>" title="<%= &subs::ui('Model for this character (empty follows the room model)') %>" data-model-catalogue="pen">
-						<option value="" <% if (!length($cfg->{'model'} // '')) { %>selected<% } %>>— <%= &subs::ui('room model') %> —</option>
-						<% my $cur_model = $cfg->{'model'} // ''; if (length $cur_model) { %>
-						<option value="<%= $cur_model %>" data-model-current="1" selected="selected"><%= $model_label{$cur_model} || $cur_model %></option>
-						<% } %>
-					</select></td>
-					<% foreach my $kind (qw(image audio video)) { %>
-					<td><input type="checkbox" class="pen_participant_media" character="<%= $cid %>" kind="<%= $kind %>" <% if (!$media_listed || grep { $_ eq $kind } @media_have) { %>checked="checked"<% } %>></td>
-					<% } %>
-					<td><input type="checkbox" class="pen_participant_vision" character="<%= $cid %>" <% if ($cfg && $cfg->{'vision'}) { %>checked="checked"<% } %>></td>
-				</tr>
-				<tr class="pen_participant_notes_row"><td colspan="7"><textarea style="width:98%;" class="pen_participant_text" character="<%= $cid %>" rows="1" placeholder="<%= &subs::ui('Own system notes for this character') %>"><%= $cfg->{'system_message'} %></textarea></td></tr>
-				<% } %>
-				<% my @customs = grep { ref $_ eq 'HASH' && !length($_->{'character'} || '') } @{$parts};
-				   push @customs, undef;
-				   foreach my $custom ( @customs ) {
-					   my @media_have = (ref $custom eq 'HASH' && ref $custom->{'media'} eq 'ARRAY') ? @{ $custom->{'media'} } : ();
-					   my $custom_media_listed = (ref $custom eq 'HASH' && ref $custom->{'media'} eq 'ARRAY') ? 1 : 0;
-				%>
-				<tr class="pen_custom_row">
-					<td><input type="checkbox" class="pen_custom_on" <% if ($custom) { %>checked="checked"<% } %>></td>
-					<td class="pen_cast_name"><input class="pen_custom_name" style="width:92%;" data-pen-custom-name="<%= ref $custom eq 'HASH' ? &subs::format_name($custom->{'name'}) : '' %>" value="<%= ref $custom eq 'HASH' ? &subs::format_name($custom->{'name'}) : '' %>" placeholder="<%= &subs::ui('Custom name') %>"></td>
-					<td><select class="pen_custom_model jawnos_model_select" title="<%= &subs::ui('Model for this participant (empty follows the room model)') %>" data-model-catalogue="pen">
-						<option value="" <% if (!length($custom->{'model'} // '')) { %>selected<% } %>>— <%= &subs::ui('room model') %> —</option>
-						<% my $cur_model = $custom->{'model'} // ''; if (length $cur_model) { %>
-						<option value="<%= $cur_model %>" data-model-current="1" selected="selected"><%= $model_label{$cur_model} || $cur_model %></option>
-						<% } %>
-					</select></td>
-					<% foreach my $kind (qw(image audio video)) { %>
-					<td><input type="checkbox" class="pen_custom_media" kind="<%= $kind %>" <% if (!$custom_media_listed || grep { $_ eq $kind } @media_have) { %>checked="checked"<% } %>></td>
-					<% } %>
-					<td><input type="checkbox" class="pen_custom_vision" <% if ($custom && $custom->{'vision'}) { %>checked="checked"<% } %>></td>
-				</tr>
-				<tr class="pen_custom_notes_row"><td colspan="7"><textarea style="width:98%;" class="pen_custom_text" rows="1" placeholder="<%= &subs::ui('Own system notes for this participant') %>"><%= ref $custom eq 'HASH' ? $custom->{'system_message'} : '' %></textarea></td></tr>
-				<% } %>
-				</tbody>
-			</table>
-		</div>
-		<% } %>
+% $conversations = {} unless ref $conversations eq 'HASH';
+% my $current_uuid = $settings->{'chatbot_conversation'} || '';
+<div class="pen_conv_list">
+	<div class="pen_conv_list_head">
+		<span class="pen_conv_list_title"><%= &subs::ui('Conversations') %></span>
+		<button type="button" id="pen_new_conversation" class="pen_conv_new">+ <%= &subs::ui('New conversation') %></button>
 	</div>
-<% } %>
-<div style="font-size:12px;opacity:.75;border:solid;border-radius:6px;padding:8px;margin-top:8px;line-height:1.4;">
-	Model choices and provider keys have moved to <b>Configure → Plat</b>, so every assistant is set in one place.
+	<% foreach my $uuid ( sort {
+		my $an = ($conversations->{$a}{'chatbot_conversation_name'} || $conversations->{$a}{'chatbot_topic'} || '');
+		my $bn = ($conversations->{$b}{'chatbot_conversation_name'} || $conversations->{$b}{'chatbot_topic'} || '');
+		lc($an) cmp lc($bn)
+	} keys %{$conversations} ) { %>
+		% next unless ref $conversations->{$uuid} eq 'HASH';
+		% my $con = $conversations->{$uuid};
+		% my $is_current = ($uuid eq $current_uuid) ? 1 : 0;
+		% my $display_name = $con->{'chatbot_conversation_name'} // '';
+		% $display_name =~ s/^\s+|\s+$//g;
+		% if (!length $display_name) { my $t = $con->{'chatbot_topic'} // ''; $t =~ s/^\s+|\s+$//g; $display_name = length($t) ? $t : &subs::ui('Untitled'); }
+		% my $parts = eval { &subs::pen_room_participants($con) } || [];
+		% my $meta = scalar(@{$parts}) ? join(', ', map { &subs::format_name($_->{'name'}) } grep { ref $_ eq 'HASH' } @{$parts}) : &subs::ui('Solo');
+		% my $active_ts = eval { &subs::setting_grabber({ app => 'mail', setting => 'pen_active_' . $uuid }) } || '';
+		% my $is_running = (defined $active_ts && !ref $active_ts && "$active_ts" =~ /\A\d+\z/ && ((&subs::rightNow() + 0) - $active_ts) < 180000 && ((&subs::rightNow() + 0) - $active_ts) >= 0) ? 1 : 0;
+		<div class="pen_conv_row<% if ($is_current) { %> selected<% } %>" uuid="<%= $uuid %>" role="button" tabindex="0" aria-current="<%= $is_current ? 'true' : 'false' %>">
+			<span class="pen_conv_avatar" aria-hidden="true"><%= substr(&subs::format_name($display_name), 0, 1) %></span>
+			<span class="pen_conv_text">
+				<span class="pen_conv_name"><%= &subs::format_name($display_name) %></span>
+				<span class="pen_conv_meta"><%= $meta %></span>
+			</span>
+			<span class="pen_spinner" title="<%= &subs::ui('Running') %>"<% if (!$is_running) { %> style="display:none;"<% } %>></span>
+			<% if ($is_current) { %><span class="pen_current_badge"><%= &subs::ui('Current') %></span><% } %>
+			<img src="<%= &subs::icon_for('/icons/trash.png') %>" hint="Delete" class="pen_conv_delete chatbot_conversation_delete little_thumb hover" style="vertical-align:bottom;">
+		</div>
+	<% } %>
+	<% if (!scalar keys %{$conversations}) { %>
+		<div class="pen_conv_empty"><%= &subs::ui('No conversations yet. Start one above.') %></div>
+	<% } %>
 </div>

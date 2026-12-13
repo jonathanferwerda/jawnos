@@ -147,7 +147,7 @@ like($pen_models, qr/ai_catalogue_available/,
 my $help_tpl = read_file("$root/templates/apps/help.html.ep");
 like($help_tpl, qr/<optgroup label=/, 'the Guide picker groups models by provider');
 like($help_tpl, qr/\$cm->\{'trial'\}/, 'and marks a free-trial row');
-my $pen_tpl = read_file("$root/templates/pen/sections.html.ep");
+my $pen_tpl = read_file("$root/templates/pen/config.html.ep");
 like($pen_tpl, qr/<optgroup label=/, 'the Pen picker groups models by provider');
 like($pen_tpl, qr/\$cm->\{'trial'\}/, 'and marks a free-trial row');
 my $plat_tpl = read_file("$root/templates/configure/plat_setting_list.html.ep");

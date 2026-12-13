@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/TheJawn.pm lib/JawnOS/Domain/Sent.pm templates/pen/sections.html.ep
+# tests-for: lib/JawnOS/Domain/TheJawn.pm lib/JawnOS/Domain/Sent.pm templates/pen/config.html.ep
 # covers:    Per-room Pen identity. The House persona carries an `anonymous`
 #           relation (know the person only as You: no name, contact details or
 #           private records asked for, guessed or used) and a `pen` surface
@@ -226,7 +226,7 @@ sub call_pen {
 
 # --------------------------------------------------------- the sidebar control
 {
-	my $src = read_file(root() . '/templates/pen/sections.html.ep');
+	my $src = read_file(root() . '/templates/pen/config.html.ep');
 	like($src, qr/setting="pen_identity"/, 'the room sidebar has a pen_identity control');
 	like($src, qr/value="anonymous"/, 'with the anonymous option');
 	like($src, qr/value="principal"/, 'and the principal option');

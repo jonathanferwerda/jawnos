@@ -74,12 +74,12 @@ like($pen, qr/data\[uuid\] = roster/, 'rewriting the @ roster for the edited con
 like($pen, qr/pen_room_with'\)\.text\(.*\)\.toggle\(!!people\.length\)/,
 	'and a solo conversation keeps the bar, naming it without the cast');
 like($pen, qr/#pen_room_bar'\)\.remove\(\)/, 'taking the bar away only when no conversation is selected');
-like($pen, qr/function penConversationSelect\(el, uuid\)/,
+like($pen, qr/function penConversationSelect\(el, uuid, after\)/,
 	'selecting a conversation shows the new thread in place');
 like($pen, qr/function penConversationDelete\(el, uuid\)/,
 	'and a delete picks the next conversation before it shows it');
 like($pen, qr/function penThreadReload\(win\)/, 'the thread is re-read without a window render');
-like($pen, qr/function penConversationShow\(win, uuid\)/, 'and the shell and picker follow the choice');
+like($pen, qr/function penConversationShow\(win, uuid, after\)/, 'and the list and panel follow the choice');
 unlike($mailbox, qr/mailMaker\(incoming, appArg, elArg, finish\)/,
 	'so no sidebar save replaces the window');
 like($pen, qr/function penWindowReload\(win\)/,

@@ -380,11 +380,11 @@ $(document).on('keydown', '#message', function (e) {
 });
 
 // ---- the room bar -----------------------------------------------------------
-// The bar (templates/apps/pen.html.ep) is the room's front door: Edit opens the
-// same roster sidebar the hamburger toggles, in this window only.
+// The bar (templates/apps/pen.html.ep) is the room's front door: Edit toggles
+// the configuration panel inside the chat, in this window only. The
+// hamburger toggles the conversation list instead.
 $(document).on('click', '#pen_room_edit', function () {
-	var hamburger = mailQuery(this, '#mail_hamburger');
-	if (hamburger.length) { hamburger.trigger('click'); }
+	if (typeof penConfigToggle === 'function') { penConfigToggle(this); }
 });
 
 // The shared composer has no placeholder for the pen's non-chat render. The
@@ -596,6 +596,71 @@ function penSidebarReloadById(key) {
 	if (win) { penSidebarReload(win); }
 }
 
+// ---- the configuration panel, inside the chat --------------------------------
+// The panel (templates/apps/pen.html.ep) carries the selected conversation's
+// editor (pen/config) in the chat's own space. It and the conversation list
+// never show together: Edit opens the panel, the hamburger opens the list,
+// and switching conversations always lands back on the thread.
+function penConfigPanel(el) {
+	var win = mailWindowFor(el);
+	if (!win || !win.length) { return $(); }
+	return win.find('#pen_config_panel').first();
+}
+
+function penConfigLoad(el, after, force) {
+	var panel = penConfigPanel(el);
+	if (!panel.length) { return; }
+	if (!force && panel.attr('data-loaded') === '1') { if (after) { after(); } return; }
+	if (panel.attr('data-loading') === '1') { if (after) { after(); } return; }
+	panel.attr('data-loading', '1');
+	var body = panel.find('.pen_config_body').first();
+	$.ajax({
+		url: '/manager/pen/config',
+		type: 'GET',
+		dataType: 'html',
+		data: { timestamp: Date.now() },
+		success: function (html) {
+			panel.removeAttr('data-loading').attr('data-loaded', '1');
+			body.html(html);
+			if (typeof jawnosModelPickerScan === 'function') { jawnosModelPickerScan(body[0]); }
+			if (after) { after(); }
+		},
+		error: function () {
+			panel.removeAttr('data-loading');
+			if (after) { after(); }
+		}
+	});
+}
+
+function penConfigShow(el, show) {
+	var win = mailWindowFor(el);
+	if (!win || !win.length) { return; }
+	var panel = penConfigPanel(el);
+	if (!panel.length) { return; }
+	win.find('#pen_room_edit').attr('aria-expanded', show ? 'true' : 'false');
+	if (show) {
+		var ml = win.find('#mail_sidebar');
+		if (ml.length) { ml.hide(); }
+		var st = (typeof mailState === 'function') ? mailState(win) : null;
+		if (st) { st.sidebar = false; }
+		win.find('#conversation').first().hide();
+		panel.show();
+		penConfigLoad(el);
+	}
+	else {
+		panel.hide();
+		if (!win.find('#mail_sidebar').is(':visible')) {
+			win.find('#conversation').first().show();
+		}
+	}
+}
+
+function penConfigToggle(el) {
+	var panel = penConfigPanel(el);
+	if (!panel.length) { return; }
+	penConfigShow(el, !panel.is(':visible'));
+}
+
 // ---- the room bar, updated in place ----------------------------------------
 // A visible-field save (a tick, a custom name, the room name/topic/identity or
 // the senses) changes only the bar above the thread and the roster the @
@@ -659,6 +724,12 @@ function penRoomBarRefresh(el) {
 		try { data = JSON.parse(roster_div.text() || '{}') || {}; } catch (e) { data = {}; }
 		data[uuid] = roster;
 		roster_div.text(JSON.stringify(data));
+	}
+	// a rename in the panel lands in the list row at once, not on the next
+	// time the list is fetched
+	if (uuid) {
+		var label_row = win.find('.pen_conv_row[uuid="' + uuid + '"] .pen_conv_name').first();
+		if (label_row.length) { label_row.text(name || topic || t('Untitled')); }
 	}
 	// the compact bar exists only in the Pen app; the Mailbox umbrella's pen
 	// section has no bar to update.
@@ -753,21 +824,30 @@ function penThreadReload(win) {
 	});
 }
 
-function penConversationShow(win, uuid) {
+function penConversationShow(win, uuid, after) {
 	if (!win || !win.length) { return; }
 	// Keep what was typed in the room being left: the switch replaces the
 	// composer before a blur could take a version or a draft.
 	penDraftSave(win[0], true);
 	win.find('#pen_selected_data').attr('uuid', uuid || '');
-	win.find('.chatbot_configure').removeClass('selected');
-	var block = uuid ? win.find('.chatbot_configure[uuid="' + uuid + '"]').first() : $();
-	if (block.length) { block.addClass('selected'); }
-	win.find('.chatbot_conversation_select').prop('checked', false);
-	if (block.length) { block.find('.chatbot_conversation_select').prop('checked', true); }
+	// A switch lands on the thread itself: the list closes, and the
+	// configuration panel closes with it.
+	var ml = win.find('#mail_sidebar');
+	if (ml.length) { ml.hide(); }
+	var st = (typeof mailState === 'function') ? mailState(win) : null;
+	if (st) { st.sidebar = false; }
+	if (typeof penConfigShow === 'function') { penConfigShow(win, false); }
+	win.find('#conversation').first().show();
+	win.find('.pen_conv_row').removeClass('selected');
+	if (uuid) { win.find('.pen_conv_row[uuid="' + uuid + '"]').addClass('selected'); }
 	penThreadReload(win);
-	// The editor belongs to the selected conversation; fetch it for the new
-	// choice, then rebuild the bar from it.
-	penSidebarReload(win, function () { penRoomBarRefresh(win); });
+	// The list and (once opened) the editor belong to the selected
+	// conversation; refetch both, then rebuild the bar from the editor.
+	penSidebarReload(win, function () {
+		penRoomBarRefresh(win);
+		if (typeof penConfigLoad === 'function') { penConfigLoad(win, after, true); }
+		else if (after) { after(); }
+	});
 }
 
 $(document).on('click', '#mail_hamburger', function () {
@@ -777,6 +857,7 @@ $(document).on('click', '#mail_hamburger', function () {
 	// file); only a sidebar that is now open needs its body fetched.
 	var sidebar = shell.closest('#mail_sidebar');
 	if (!sidebar.length || !sidebar.is(':visible')) { return; }
+	if (typeof penConfigShow === 'function') { penConfigShow(this, false); }
 	penSidebarLoad(this, shell);
 });
 
@@ -789,7 +870,7 @@ $(document).on('click', '#mail_hamburger', function () {
 function penRoomMarkWorking(root, uuid, quietMs) {
 	if (!root || !root.length || !uuid) { return; }
 	root.data('penWorkingUuid', uuid);
-	root.find('.chatbot_configure[uuid="' + uuid + '"] .pen_spinner').css('display', 'inline-block');
+	root.find('.pen_conv_row[uuid="' + uuid + '"] .pen_spinner, .chatbot_configure[uuid="' + uuid + '"] .pen_spinner').css('display', 'inline-block');
 	root.find('#pen_stop_button').show();
 	var timer = root.data('penRoomTimer');
 	if (timer) { clearTimeout(timer); }
@@ -799,7 +880,7 @@ function penRoomMarkWorking(root, uuid, quietMs) {
 function penRoomMarkIdle(root, uuid) {
 	if (!root || !root.length) { return; }
 	root.removeData('penWorkingUuid');
-	if (uuid) { root.find('.chatbot_configure[uuid="' + uuid + '"] .pen_spinner').hide(); }
+	if (uuid) { root.find('.pen_conv_row[uuid="' + uuid + '"] .pen_spinner, .chatbot_configure[uuid="' + uuid + '"] .pen_spinner').hide(); }
 	root.find('#pen_stop_button').hide();
 }
 
@@ -1053,7 +1134,7 @@ function penRoomFieldFlush(key) {
 
 // A conversation select posts the chosen conversation, then swaps the thread
 // and the editor in place. The sidebar never replaces the window.
-function penConversationSelect(el, uuid) {
+function penConversationSelect(el, uuid, after) {
 	if (!uuid) { return; }
 	var win = mailWindowFor(el);
 	$.ajax({
@@ -1062,7 +1143,8 @@ function penConversationSelect(el, uuid) {
 		dataType: 'json',
 		data: { conversation_uuid: uuid },
 		success: function () {
-			if (typeof penConversationShow === 'function') { penConversationShow(win, uuid); }
+			if (typeof penConversationShow === 'function') { penConversationShow(win, uuid, after); }
+			else if (after) { after(); }
 		},
 		error: function () {
 			if (typeof penSidebarReload === 'function') { penSidebarReload(win); }
@@ -1075,14 +1157,14 @@ function penConversationSelect(el, uuid) {
 // row was not the selected one the selection stays put.
 function penConversationDelete(el, uuid) {
 	var win = mailWindowFor(el);
-	var row = $(el).closest('.chatbot_configure');
+	var row = $(el).closest('.pen_conv_row').first();
+	if (!row.length) { row = $(el).closest('.chatbot_configure'); }
 	var current = penSelectedUuid(el);
 	var selected = current === uuid || row.hasClass('selected');
-	var isReal = function (node) { return $(node).find('.chatbot_conversation_select').length > 0; };
 	var next = $();
 	if (selected) {
-		next = row.nextAll('.chatbot_configure').filter(function () { return isReal(this); }).first();
-		if (!next.length) { next = row.prevAll('.chatbot_configure').filter(function () { return isReal(this); }).first(); }
+		next = row.nextAll('.pen_conv_row').first();
+		if (!next.length) { next = row.prevAll('.pen_conv_row').first(); }
 	}
 	var next_uuid = selected ? (next.length ? (next.attr('uuid') || '') : '') : current;
 	$.ajax({
@@ -1130,31 +1212,40 @@ $(document).on('change', '.pen_settings', function() {
 	penRoomFieldSave(uuid, [{ scope: 'conversation', field: setting, value: value }], this, app_settings);
 });
 
-$(document).on('change', '.chatbot_conversation_select', function() {
-	var configure = $(this).closest('.chatbot_configure');
-	var uuid = configure.attr('uuid');
+// Opening a conversation is pressing its list row (the current row wears
+// Current; pressing it again just returns to the thread). New starts one
+// named conversation, selects it, and opens its configuration panel so it
+// can be named and set up at once.
+$(document).on('click', '.pen_conv_row', function(e) {
+	if ($(e.target).closest('.pen_conv_delete').length) { return; }
+	var uuid = $(this).attr('uuid') || '';
+	if (!uuid) { return; }
+	if ($(this).hasClass('selected')) {
+		penConversationShow(mailWindowFor(this), uuid);
+		return;
+	}
 	penConversationSelect(this, uuid);
 });
 
-// Opening a conversation is pressing its Open button (the selected row
-// wears Current instead), or pressing anywhere on its row that is not one
-// of its controls: the checkbox alone was a mystery.
-$(document).on('click', '.pen_conversation_open', function() {
-	var configure = $(this).closest('.chatbot_configure');
-	var uuid = configure.attr('uuid');
-	penConversationSelect(this, uuid);
+$(document).on('click', '#pen_new_conversation', function() {
+	var el = this;
+	if (typeof penFieldPost !== 'function') { return; }
+	var chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+	var uuid = '';
+	for (var i = 0; i < 35; i++) { uuid += chars.charAt(Math.floor(Math.random() * chars.length)); }
+	var t = function (text) { return (typeof jawnosT === 'function') ? jawnosT(text) : text; };
+	penFieldPost({
+		pen_room_ops: [{ uuid: uuid, ops: [{ scope: 'conversation', field: 'chatbot_conversation_name', value: t('New conversation') }] }]
+	}, function (ok) {
+		penConversationSelect(el, uuid, function () {
+			if (typeof penConfigShow === 'function') { penConfigShow(el, true); }
+		});
+	});
 });
 
-$(document).on('click', '.chatbot_configure', function(e) {
-	if (!$(this).closest('.wind[app="pen"]').length) { return; }
-	if ($(e.target).closest('input, select, textarea, button, img, label').length) { return; }
-	if ($(this).hasClass('selected')) { return; }
-	if (!$(this).find('.chatbot_conversation_select').length) { return; }
-	penConversationSelect(this, $(this).attr('uuid') || '');
-});
-
-$(document).on('click', '.chatbot_conversation_delete', function() {
-	var configure = $(this).closest('.chatbot_configure');
+$(document).on('click', '.pen_conv_delete, .chatbot_conversation_delete', function() {
+	var configure = $(this).closest('.pen_conv_row').first();
+	if (!configure.length) { configure = $(this).closest('.chatbot_configure'); }
 	var uuid = configure.attr('uuid');
 	var a = $(this);
 	if (a.attr('armed') == 'yes') {

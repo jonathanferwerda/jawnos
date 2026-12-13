@@ -20,14 +20,26 @@ sub action_33100 {
 }
 
 # GET /manager/pen/sidebar
-# The room editor body, fetched the first time the Menu opens. The window
-# carries only the shell; the conversation list, the model catalogue and the
-# cast tables are built here.
+# The conversation list body, fetched the first time the Menu opens. The
+# window carries only the shell; the plain list is built here.
 sub action_33101 {
 	my $c = shift;
 	return $c->render(status => 403, text => '') unless $c->session('privilege') eq 'citizen';
 	my $html = $c->render_to_string(
 		template => 'pen/sections',
+		settings => &subs::pen_settings(),
+	);
+	$c->render(text => $html);
+}
+
+# GET /manager/pen/config
+# The selected conversation's editor, fetched when the in-chat
+# configuration panel opens (and re-fetched on a switch once opened).
+sub action_33108 {
+	my $c = shift;
+	return $c->render(status => 403, text => '') unless $c->session('privilege') eq 'citizen';
+	my $html = $c->render_to_string(
+		template => 'pen/config',
 		settings => &subs::pen_settings(),
 		chatbot_models => &pen_sidebar_models(),
 	);

@@ -40,7 +40,7 @@
 	.wind[app="pen"] #mail_sidebar { flex:1 1 auto; height:auto !important; min-height:0; box-sizing:border-box; padding-top:44px; }
 	/* the bar already clears the hamburger, so a room's thread need not repeat
 	   that gap above its first message */
-	.wind[app="pen"] #pen_room_bar + #conversation #mailbox { padding-top:6px; }
+	.wind[app="pen"] #pen_room_bar ~ #conversation #mailbox { padding-top:6px; }
 	.mailbox_message[ephemeral="yes"] > span { border-style: dashed; }
 	/* a room character's animated face / a crest photo at the head of their pill (the chat shell carries the same rules in chat.css) */
 	#mail .sender_picture { display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; margin-right:5px; border-radius:50%; overflow:hidden; vertical-align:middle; background:var(--panel); border:1px solid var(--line); }
@@ -59,8 +59,8 @@
 	.wind[app="pen"] .mailbox_message_contents { float:none !important; display:block; white-space:pre-wrap; }
 	.wind[app="pen"] .mailbox_message.msg_out .mail_message_attachments { text-align:right; }
 	/* which conversation is showing, at a glance: the bar above the thread
-	   always names it, the editor row wears a Current badge and a bar down
-	   its left edge, and every other row carries an Open button */
+	   always names it, and in the list the current row wears a Current
+	   badge and a bar down its left edge */
 	.wind[app="pen"] .chatbot_configure.selected { box-shadow: inset 4px 0 0 var(--accent,#4f8cff); }
 	.wind[app="pen"] .pen_current_badge { padding:1px 7px; border-radius:999px; background:var(--accent,#4f8cff); color:var(--accent-ink,#fff); font-size:11px; white-space:nowrap; vertical-align:bottom; }
 	.wind[app="pen"] .pen_conversation_open { margin-left:4px; vertical-align:bottom; }
@@ -70,6 +70,25 @@
 	.wind[app="pen"] #conversation { position:relative; }
 	.wind[app="pen"] .pen_new_pill { position:absolute; right:16px; bottom:78px; z-index:8; padding:6px 14px; border-radius:999px; background:var(--accent,#4f8cff); color:var(--accent-ink,#fff); border:1px solid var(--line); font-size:13px; }
 	.wind[app="pen"] .pen_new_pill[hidden] { display:none !important; }
+	/* The conversation list (the hamburger's panel): a plain full-width
+	   list, one row per conversation, the current one filled and barred.
+	   The configuration panel replaces the thread inside the chat when the
+	   bar's Edit button opens it; the list and the panel never show at
+	   once (pen.js). */
+	.wind[app="pen"] #mail_sidebar { width:100% !important; }
+	.wind[app="pen"] .pen_conv_list { width:100%; box-sizing:border-box; padding:12px 12px 20px 12px; }
+	.wind[app="pen"] .pen_conv_list_head { display:flex; align-items:center; gap:10px; margin:2px 2px 4px 2px; }
+	.wind[app="pen"] .pen_conv_list_title { font-size:15px; font-weight:bold; flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+	.wind[app="pen"] .pen_conv_new { flex:0 0 auto; padding:7px 14px; border-radius:999px; background:var(--accent,#4f8cff); color:var(--accent-ink,#fff); border:1px solid var(--line); font-size:13px; }
+	.wind[app="pen"] .pen_conv_row { display:flex; align-items:center; gap:11px; width:100%; box-sizing:border-box; padding:10px 12px; margin-top:8px; background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:14px; cursor:pointer; text-align:left; }
+	.wind[app="pen"] .pen_conv_row:hover { background:var(--accent-soft,var(--panel-2)); }
+	.wind[app="pen"] .pen_conv_row.selected { background:var(--accent-soft,var(--panel-2)); border-color:var(--accent-line,var(--accent,#4f8cff)); box-shadow:inset 4px 0 0 var(--accent,#4f8cff); }
+	.wind[app="pen"] .pen_conv_avatar { flex:0 0 auto; display:inline-flex; align-items:center; justify-content:center; width:38px; height:38px; border-radius:50%; background:var(--accent-soft,var(--line)); border:1px solid var(--line); font-size:17px; font-weight:bold; }
+	.wind[app="pen"] .pen_conv_text { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; }
+	.wind[app="pen"] .pen_conv_name { font-size:15px; font-weight:bold; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+	.wind[app="pen"] .pen_conv_meta { font-size:12px; opacity:.75; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+	.wind[app="pen"] .pen_conv_empty { padding:16px 6px; font-size:13px; opacity:.8; }
+	.wind[app="pen"] #pen_config_panel { flex:1 1 auto; min-height:0; overflow:auto; box-sizing:border-box; padding:10px 12px 18px 12px; }
 </style>
 <% my $privilege = $c->session('privilege'); %>
 <div id="mail"<% if ($privilege eq 'citizen') { %> class="pen_has_menu"<% } %> style="width:100%;background-color:var(--window,var(--panel));color:var(--ink);">
@@ -110,12 +129,17 @@
 			<% my @pen_senses_on = grep { ref $_ eq 'HASH' && $_->{'enabled'} && $_->{'available'} } @{$pen_sense_rows}; %>
 			<% if (@$pen_participants && @pen_senses_on) { %><span class="pen_room_senses" title="<%= &subs::ui('Read-only senses: they answer, they never change anything') %>"><%= join(" \x{00b7} ", map { &subs::format_name($_->{'name'}) } @pen_senses_on) %></span><% } %>
 			<% if ($privilege eq 'citizen') { %>
-				<button type="button" id="pen_room_edit" hint="<%= &subs::ui('Edit the room') %>" aria-label="<%= &subs::ui('Edit') %>"><%= &subs::ui('Edit') %></button>
+				<button type="button" id="pen_room_edit" hint="<%= &subs::ui('Edit the room') %>" aria-label="<%= &subs::ui('Edit') %>" aria-expanded="false"><%= &subs::ui('Edit') %></button>
 			<% } %>
 		</div>
 	<% } %>
 	<%# a visitor has no sidebar, so never render the thread hidden waiting for it %>
 	<% $incoming_data->{'sidebar'} = 0 if $privilege ne 'citizen'; %>
+	<%# The configuration panel: the selected conversation's editor, in the
+	    chat's own space when the bar's Edit button opens it (pen.js loads
+	    pen/config into it); the hamburger's list takes the whole window
+	    instead. %>
+	<div id="pen_config_panel" style="display:none;"><div class="pen_config_body"></div></div>
 	<%= include 'pen/conversation', mail => $mail, incoming_data => $incoming_data, me => $me %>
 	<%# only a citizen edits the room; the visitor branch used to carry a dead
 	    disabled "Dial" button left over from the mailbox %>

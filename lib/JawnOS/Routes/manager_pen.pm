@@ -16,6 +16,7 @@ sub routes {
 	[33105, 'post', '/manager/pen/delete',  'action_33105'],
 	[33106, 'post', '/manager/pen/ask',     'action_33106'],
 	[33107, 'post', '/manager/pen/stop',    'action_33107'],
+	[33108, 'get',  '/manager/pen/config',  'action_33108'],
 	);
 }
 

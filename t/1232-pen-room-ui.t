@@ -78,8 +78,8 @@ like($tpl, qr/document\.querySelectorAll\('\.wind\[app="pen"\]'\)/,
 # ---------------------------------------------------------------- pen.js wiring
 like($js, qr/\$\(document\)\.on\('click', '#pen_room_edit'/,
 	'pen.js handles the Edit press');
-like($js, qr/mailQuery\(this, '#mail_hamburger'\)/,
-	'and triggers the window hamburger rather than editing the mailbox');
+like($js, qr/penConfigToggle\(this\)/,
+	'and toggles the in-chat configuration panel rather than the hamburger list');
 like($js, qr/function penRoomPlaceholder\(/, 'pen.js can fill the placeholder for a reused window');
 like($js, qr/select\[setting="pen_owner"\]/, 'pen.js follows the Room owner picker');
 like($js, qr/pen_room_owner/, 'and updates the bar\'s owner span in place');

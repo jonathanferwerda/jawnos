@@ -1,12 +1,13 @@
-# tests-for: templates/pen/sections.html.ep templates/pen/sidebar.html.ep
-# covers:    The Pen sidebar draws the full model/room editor only for the
-#           conversation being edited; every other conversation is a compact
-#           picker row, and the editor's pickers share one hidden model
-#           catalogue. A window with several rooms therefore does not embed
-#           the catalogue once per room. The window itself carries only the
-#           shell (roster and active stamps); the editor body is fetched when
-#           the Menu opens. Renders both real partials through Mojo::Template
-#           with a stub domain layer.
+# tests-for: templates/pen/sections.html.ep templates/pen/config.html.ep templates/pen/sidebar.html.ep
+# covers:    The Pen sidebar is a plain conversation list: one compact row
+#           per conversation and no editor at all. The full model/room
+#           editor for the selected conversation is pen/config, fetched
+#           when the in-chat configuration panel opens, and its pickers
+#           share one hidden model catalogue however many rooms exist.
+#           The window itself carries only the shell (roster and active
+#           stamps); the list body is fetched when the Menu opens. Renders
+#           the real partials through Mojo::Template with a stub domain
+#           layer.
 
 use strict;
 use warnings;
@@ -45,6 +46,9 @@ use RepoSource;
 	}
 	sub pen_room_chair_key { return '' }
 	sub pen_room_schedule_minutes { return 0 }
+	sub pen_room_owner_choices { return [] }
+	sub pen_room_owner_label { return 'House owner' }
+	sub pen_room_owner_person { return undef }
 }
 
 my $root = repo_root();
@@ -103,17 +107,37 @@ sub render_shell {
 my $one = render_sidebar(conversations(1));
 my $six = render_sidebar(conversations(6));
 
-my $one_options = () = $one =~ /<option/g;
-my $six_options = () = $six =~ /<option/g;
-is($six_options, $one_options, 'six conversations cost the same model options as one');
-cmp_ok($six_options, '<', 120, 'the pickers carry only their own choice, not the whole list');
+is(scalar(() = $six =~ /class="pen_conv_row/g), 6, 'the list draws one plain row per conversation');
+is(scalar(() = $one =~ /class="pen_conv_row/g), 1, 'and one row for one conversation');
+is(scalar(() = $six =~ /<option/g), 0, 'with no model pickers in the list at all');
+is(scalar(() = $six =~ /pen_model_catalogue|pen_cast_table|chatbot_configure/g), 0,
+	'and no editor, catalogue or roster in the list');
+is(scalar(() = $six =~ /class="pen_current_badge"/g), 1, 'the selected conversation wears the one Current badge');
+like($six, qr/>Conv5</, 'and every conversation is named in its row');
 
-is(scalar(() = $six =~ /class="pen_model_catalogue"/g), 1, 'one shared catalogue is rendered for the room editor');
-like($six, qr/data-model-catalogue="pen"/, 'and every model picker names it');
-is(scalar(() = $six =~ /class="pen_cast_table"/g), 1, 'one roster table is drawn');
-is(scalar(() = $six =~ /class="pen_room_controls"/g), 1, 'one room editor is drawn');
-is(scalar(() = $six =~ /class="chatbot_configure/g), 7, 'while every conversation still gets its picker row (plus the new one)');
-is(scalar(() = $one =~ /class="chatbot_configure/g), 2, 'one conversation renders its row plus the new one');
+# The selected conversation's editor (the in-chat configuration panel).
+sub render_config {
+	my ($conversations) = @_;
+	my $settings = {
+		chatbot_conversation => 'conv0',
+		chatbot_model => 'model-1-1',
+		chatbot_system_message => 'House notes.',
+		chatbot_conversations => encode_json($conversations),
+	};
+	my $out = Mojo::Template->new(auto_escape => 1, vars => 1, name => 'pen_config')
+		->render_file("$root/templates/pen/config.html.ep", { settings => $settings, chatbot_models => \@models });
+	die "pen_config did not render\n" if ref $out;
+	return $out;
+}
+
+my $config = render_config(conversations(6));
+cmp_ok(scalar(() = $config =~ /<option/g), '<', 120, 'the pickers carry only their own choice, not the whole list');
+is(scalar(() = $config =~ /class="pen_model_catalogue"/g), 1, 'one shared catalogue is rendered for the room editor');
+like($config, qr/data-model-catalogue="pen"/, 'and every model picker names it');
+is(scalar(() = $config =~ /class="pen_cast_table"/g), 1, 'one roster table is drawn');
+is(scalar(() = $config =~ /class="pen_room_controls"/g), 1, 'one room editor is drawn');
+is(scalar(() = $config =~ /class="chatbot_configure/g), 1, 'for the selected conversation only');
+like($config, qr/setting="chatbot_conversation_name"/, 'and it owns the conversation name');
 
 # The window carries only the shell until the Menu asks for the editor.
 my $shell = render_shell(conversations(6));

@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Sent.pm lib/JawnOS/Controller/mail_ws.pm templates/pen/sections.html.ep templates/pen/sidebar.html.ep templates/apps/pen.html.ep public/js/manager/pen.js lib/JawnOS/Domain/Loader.pm
+# tests-for: lib/JawnOS/Domain/Sent.pm lib/JawnOS/Controller/mail_ws.pm templates/pen/config.html.ep templates/pen/sidebar.html.ep templates/apps/pen.html.ep public/js/manager/pen.js lib/JawnOS/Domain/Loader.pm
 # covers:    Pen room senses. The three read-only senses (Coding agent, semantic
 #           index, code index) are available when configured and on unless a
 #           room lists otherwise in pen_senses; a leading @Name schedules one
@@ -366,7 +366,7 @@ my $SENSES = [
 	like(read_file("$root/lib/JawnOS/Controller/mail_ws.pm"), qr/senses => \$room_senses/,
 		'and passes them to the runner');
 
-	my $sections = read_file("$root/templates/pen/sections.html.ep");
+	my $sections = read_file("$root/templates/pen/config.html.ep");
 	like($sections, qr/pen_sense/, 'the sidebar has a sense control');
 	like($sections, qr/pen_room_senses/, 'and asks which senses are available');
 	like($sections, qr/'Senses'/, 'under a Senses label');

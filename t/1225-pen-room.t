@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Sent.pm lib/JawnOS/Domain/People.pm lib/JawnOS/Domain/Crest.pm lib/JawnOS/Controller/mail_ws.pm lib/JawnOS/Controller/manager_pen.pm lib/JawnOS/Routes/manager_pen.pm lib/JawnOS/Manager/Part39.pm lib/JawnOS/Manager/Part30.pm lib/JawnOS/Manager/Part25.pm perl/jobs.pl templates/pen/sections.html.ep templates/pen/sidebar.html.ep templates/pen/conversation.html.ep templates/apps/pen.html.ep public/js/manager/pen.js database/schema.sql public/js/manager/windows.js perl/help/topics_apps.pl
+# tests-for: lib/JawnOS/Domain/Sent.pm lib/JawnOS/Domain/People.pm lib/JawnOS/Domain/Crest.pm lib/JawnOS/Controller/mail_ws.pm lib/JawnOS/Controller/manager_pen.pm lib/JawnOS/Routes/manager_pen.pm lib/JawnOS/Manager/Part39.pm lib/JawnOS/Manager/Part30.pm lib/JawnOS/Manager/Part25.pm perl/jobs.pl templates/pen/sections.html.ep templates/pen/config.html.ep templates/pen/sidebar.html.ep templates/pen/conversation.html.ep templates/apps/pen.html.ep public/js/manager/pen.js database/schema.sql public/js/manager/windows.js perl/help/topics_apps.pl
 # covers:    Pen rooms. A conversation's participants (cast characters with
 #           their own model, system notes and media kinds) normalise to one
 #           shape; @Name/@all/plain addressing schedules a bounded round; a
@@ -659,7 +659,7 @@ my $room = $conversations->{'room-a'};
 	like($msg_tpl, qr/face_html/, 'the pill renders the mini rig HTML from mail_sender_picture');
 	unlike($msg_tpl, qr/include 'persona\/mini'/, 'with no nested include the bare-template renderers cannot parse');
 
-	my $sections = read_file("$root/templates/pen/sections.html.ep");
+	my $sections = read_file("$root/templates/pen/config.html.ep");
 	like($sections, qr/pen_participant_model/, 'the sidebar offers each character its own model');
 	like($sections, qr/participant_presets/, 'unticked rows render from their saved presets, so edits stick');
 	like(read_file("$root/public/js/manager/pen.js"), qr/penRoomFieldSave\(uuid, ops, el\)/,
@@ -684,13 +684,10 @@ my $room = $conversations->{'room-a'};
 	like(read_file("$root/public/js/manager/pen.js"), qr/pen_custom_on'\)\.prop\('checked', true\)/,
 		'a named custom row ticks itself in');
 	like($sections, qr/pen_cast_table/, 'the roster is an even-spaced table');
-	my $editing_at = index($sections, '<% if ($editing) { %>');
-	my $controls_at = index($sections, 'class="pen_room_controls"');
-	ok($editing_at >= 0 && $controls_at > $editing_at,
-		'only the conversation being edited draws its model and room editor, not every room in the list');
+	unlike($sections, qr/if \(\$editing\)/, 'the panel editor has no per-conversation gate: it draws the selected room only');
+	like($sections, qr/class="pen_room_controls"/, 'and draws its room editor');
 	my $pgroups_at = index($sections, 'my (%pgroups');
-	my $conversation_loop_at = index($sections, 'foreach my $uuid');
-	ok($pgroups_at >= 0 && $pgroups_at < $conversation_loop_at,
+	ok($pgroups_at >= 0 && index($sections, 'foreach my $uuid') < 0,
 		'and the model catalogue is grouped once, not once per conversation');
 	like($sections, qr/pen_cast_all_media/, 'with header select-alls per media column');
 	like($sections, qr/pen_cast_model_all/, 'and a room-model picker applied to every character');
@@ -736,13 +733,14 @@ my $room = $conversations->{'room-a'};
 	like($stop_ctl, qr{sub action_33107}, 'the Stop action exists');
 	my $routes = read_file("$root/lib/JawnOS/Routes/manager_pen.pm");
 	like($routes, qr{33107,\s*'post',\s*'/manager/pen/stop'}, 'and its route is registered');
-	like($routes, qr{33101,\s*'get',\s*'/manager/pen/sidebar'}, 'the room editor body has its own route');
+	like($routes, qr{33101,\s*'get',\s*'/manager/pen/sidebar'}, 'the conversation list body has its own route');
+	like($routes, qr{33108,\s*'get',\s*'/manager/pen/config'}, 'and the configuration panel body has its own route');
 	like($routes, qr{33103,\s*'post',\s*'/manager/pen/field'}, 'and a sidebar-only field save route');
 	like($routes, qr{33102,\s*'get',\s*'/manager/pen/thread'}, 'the thread has its own route');
 	like($routes, qr{33104,\s*'post',\s*'/manager/pen/select'}, 'a conversation select has its own route');
 	like($routes, qr{33105,\s*'post',\s*'/manager/pen/delete'}, 'and a conversation delete');
 	like($stop_ctl, qr/sub action_33101/, 'the sidebar action exists');
-	like($stop_ctl, qr/render_to_string\(\s*template => 'pen\/sections'/, 'and renders only the editor partial');
+	like($stop_ctl, qr/render_to_string\(\s*template => 'pen\/sections'/, 'and renders only the list partial');
 	like($stop_ctl, qr/sub action_33103/, 'the field action exists');
 	like($stop_ctl, qr/db_delete\('pen_messages'/, 'a delete removes the conversation from Pen\'s own table');
 	like($sent_pen, qr/sub pen_room_merge_ops/, 'Pen stores its own conversation, not the mailbox blob');
