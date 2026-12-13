@@ -371,6 +371,37 @@ $(document).on('click', '.coding_chat_forget', function () {
 		codingChatAdd(panel, 'step', 'Conversation forgotten.');
 	});
 });
+$(document).on('click', '.coding_chat_compact', function () {
+	var panel = $(this).closest('.coding_chat');
+	var button = $(this);
+	if (!panel.length) { return; }
+	button.prop('disabled', true).css('opacity', '.5');
+	codingChatAdd(panel, 'step', codingT('Compacting the conversation into a handoff note…'));
+	$.ajax({
+		url: '/manager/coding/compact',
+		type: 'POST',
+		dataType: 'json',
+		data: {
+			conversation: panel.attr('conversation') || panel.attr('mount'),
+			host: panel.data('coding_host') || 'local'
+		},
+		success: function (r) {
+			if (r && r.ok) {
+				panel.find('.coding_chat_log').empty();
+				codingChatAdd(panel, 'step', codingT('Compacted {0} turns into {1}.', r.before, r.after));
+			}
+			else {
+				codingChatAdd(panel, 'step', (r && r.error) ? String(r.error) : codingT('The conversation could not be compacted.'));
+			}
+		},
+		error: function () {
+			codingChatAdd(panel, 'step', codingT('The conversation could not be compacted.'));
+		},
+		complete: function () {
+			button.prop('disabled', false).css('opacity', '');
+		}
+	});
+});
 $(document).on('keydown', '.coding_chat_input', function (e) {
 	if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); codingChatSend($(this).closest('.coding_chat')); }
 });

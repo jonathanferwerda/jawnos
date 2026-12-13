@@ -403,6 +403,72 @@ sub coding_conversation_config_set {
 # The archive flag. Unlike the model/host choices this is one value for the
 # house, not one per device: an archived thread is archived on the phone that
 # pressed Archive and on the laptop that opens the rail next.
+# Compact a conversation into a handoff note plus its last two turns. A long
+# coding thread re-sends every earlier turn on each run; a compacted thread keeps
+# the meaning and drops the transcript. The summary is the thread's own model, so
+# it reads the same words the next run will. Refused while a run is live: the
+# worker owns the thread until it settles.
+sub coding_conversation_compact {
+	my ($conversation) = @_;
+	$conversation = &coding_conversation_key($conversation);
+	my $turns = &Manager::coding_conversation_load($conversation);
+	return { ok => 0, error => 'this conversation is empty' }
+		unless ref $turns eq 'ARRAY' && @{$turns};
+	return { ok => 0, error => 'this conversation is already short' }
+		if @{$turns} < 6;
+	my $current = &coding_run_current($conversation);
+	my $state = $current->{'state'} // '';
+	return { ok => 0, error => 'stop the run before compacting this conversation' }
+		if $state =~ /^(?:queued|active|thinking|subagents|awaiting_approval)$/;
+	my $config = &coding_conversation_config($conversation);
+	my $model = $config->{'model'} // '';
+	my $fallback = $config->{'fallback'} // '';
+	return { ok => 0, error => 'no Coding model is set (Configure -> Platform)' }
+		unless length $model;
+	# The tail of the thread, bounded: the summary is about the work in hand,
+	# not a transcript of everything ever said.
+	my @recent = @{$turns};
+	splice(@recent, 0, @recent - 40) if @recent > 40;
+	my $transcript = '';
+	foreach my $m (@recent) {
+		next unless ref $m eq 'HASH';
+		my $role = ($m->{'role'} // '') eq 'assistant' ? 'AGENT' : 'USER';
+		my $text = $m->{'content'} // '';
+		$text = substr($text, 0, 4000);
+		$transcript .= $role . ': ' . $text . "\n\n";
+	}
+	$transcript = substr($transcript, 0, 60000);
+	my $system = "You are compacting a coding conversation for the next turn. "
+		. "Write a plain handoff note under 400 words: the task, what was changed and where, "
+		. "what was tried and failed, what remains, and any command or setting the next turn needs. "
+		. "Keep names, routes and file paths exact. Do not greet, do not use headings, and do not invent anything.";
+	my ($parts, $err) = &subs::ai_chat_parts_with_fallback(
+		$model, $fallback,
+		[ { role => 'system', content => $system },
+		  { role => 'user', content => $transcript } ],
+		0, 'coding_assistant', { app => 'coding' },
+	);
+	return { ok => 0, error => ($err || 'the model returned nothing') } if $err;
+	my $summary = &subs::ai_parts_text($parts, 'text');
+	$summary = '' unless defined $summary;
+	$summary =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'the model returned an empty summary' } unless length $summary;
+	my @keep = @{$turns};
+	splice(@keep, 0, @keep - 2) if @keep > 2;
+	my @next = (
+		{ role => 'assistant', content => "Compacted earlier context:\n" . $summary },
+		@keep,
+	);
+	&Manager::coding_conversation_save($conversation, \@next);
+	return {
+		ok        => 1,
+		compacted => 1,
+		before    => scalar @{$turns},
+		after     => scalar @next,
+		summary_chars => length $summary,
+	};
+}
+
 sub coding_conversation_archived {
 	my ($conversation) = @_;
 	my $name = &coding_conversation_key($conversation);
@@ -597,7 +663,7 @@ sub coding_worker_alive {
 our %coding_run_spend_cache;
 sub coding_run_spend {
 	my ($id, $ttl) = @_;
-	my $empty = { calls => 0, tokens_in => 0, tokens_out => 0 };
+	my $empty = { calls => 0, tokens_in => 0, tokens_out => 0, tokens_cached => 0 };
 	return $empty unless defined $id && $id =~ /^[0-9]+$/;
 	my $now = Time::HiRes::time() * 1000;
 	my $cached = $coding_run_spend_cache{$id};
@@ -608,14 +674,16 @@ sub coding_run_spend {
 		&subs::db_query(
 			'select count(*) as n,'
 			. ' coalesce(sum(tokens_in), 0) as tokens_in,'
-			. ' coalesce(sum(tokens_out), 0) as tokens_out'
+			. ' coalesce(sum(tokens_out), 0) as tokens_out,'
+			. ' coalesce(sum(tokens_cached), 0) as tokens_cached'
 			. ' from ai_spend where run = ?', "$id")->hashes->[0];
 	};
 	my $spend = { at => $now, %{$empty} };
 	if (ref $row eq 'HASH') {
-		$spend->{'calls'}      = ($row->{'n'} // 0) + 0;
-		$spend->{'tokens_in'}  = ($row->{'tokens_in'} // 0) + 0;
-		$spend->{'tokens_out'} = ($row->{'tokens_out'} // 0) + 0;
+		$spend->{'calls'}         = ($row->{'n'} // 0) + 0;
+		$spend->{'tokens_in'}     = ($row->{'tokens_in'} // 0) + 0;
+		$spend->{'tokens_out'}    = ($row->{'tokens_out'} // 0) + 0;
+		$spend->{'tokens_cached'} = ($row->{'tokens_cached'} // 0) + 0;
 	}
 	$coding_run_spend_cache{$id} = $spend;
 	if (keys %coding_run_spend_cache > 200) {
@@ -718,6 +786,9 @@ sub coding_run_view {
 		calls        => $spend->{'calls'},
 		tokens_in    => $spend->{'tokens_in'},
 		tokens_out   => $spend->{'tokens_out'},
+		tokens_cached => ($spend->{'tokens_cached'} // 0) + 0,
+		cache_rate   => (($spend->{'tokens_in'} // 0) > 0
+			? int(100 * ($spend->{'tokens_cached'} // 0) / $spend->{'tokens_in'} + 0.5) : 0),
 		started      => ($state->{'started'} // 0) + 0,
 		model_ms     => ($state->{'model_ms'} // 0) + 0,
 		semantic_mode => ($state->{'semantic_mode'} // ''),
@@ -2375,6 +2446,9 @@ sub coding_run_push {
 		coding_calls        => $spend->{'calls'},
 		coding_tokens_in    => $spend->{'tokens_in'},
 		coding_tokens_out   => $spend->{'tokens_out'},
+		coding_tokens_cached => ($spend->{'tokens_cached'} // 0) + 0,
+		coding_cache_rate   => (($spend->{'tokens_in'} // 0) > 0
+			? int(100 * ($spend->{'tokens_cached'} // 0) / $spend->{'tokens_in'} + 0.5) : 0),
 		coding_run_cost     => $run_cost->{'cost'} || 0,
 		coding_run_cost_currency => ($run_cost->{'cost_currency'} // ''),
 		coding_run_cost_text => ($run_cost->{'cost_text'} // ''),

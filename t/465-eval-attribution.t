@@ -188,21 +188,21 @@ my $root = root();
 	my $ai2 = read_file($root . '/lib/JawnOS/Domain/Ai2.pm');
 	like $ai2, qr/\$stream_in = \$in if defined \$in;/,
 		'the streamed usage merges each defined half';
-	like $ai2, qr/\(\$stream_in, \$stream_out\) = \(undef, undef\);/,
+	like $ai2, qr/\(\$stream_in, \$stream_out, \$stream_cached, \$stream_write\) = \(undef, undef, undef, undef\);/,
 		'and is forgotten when the thinking retry replaces the attempt';
 	like $ai2, qr/\{'stream_options'\} = \{ include_usage => Mojo::JSON::true\(\) \}/,
 		'the streaming request asks for usage';
 	like $ai2, qr/\$provider =~ \/\\A\(\?:openai\|deepseek\|openrouter\|opencode\)\\z\//,
 		'only the providers known to accept it are asked';
-	like $ai2, qr/ai_spend_note\(\$provider, \$in, \$out, \$real, \$role, \$opt\)/,
-		'the provider path banks the call under the caller opt';
-	like $ai2, qr/ai_spend_note\('ollama_remote', \$in, \$out, \$model, \$role, \$opt\)/,
+	like $ai2, qr/ai_spend_note\(\$provider, \$in, \$out, \$real, \$role, \\%spend_opt\)/,
+		'the provider path banks the call under the caller opt and its cache counts';
+	like $ai2, qr/ai_spend_note\('ollama_remote', \$in, \$out, \$model, \$role, \\%bank\)/,
 		'the peer path banks under the full @device/model id and the opt';
 	like $ai2, qr/ai_stream_feed\(\$provider, \\\$stream_buffer, \$bytes, \$usage_take\)/,
 		'NDJSON frames feed the usage hook';
-	like $ai2, qr/my \(\$stream_in, \$stream_out\);/,
+	like $ai2, qr/my \(\$stream_in, \$stream_out, \$stream_cached, \$stream_write\);/,
 		'captured usage is held beside the deltas';
-	like $ai2, qr/if \(\$streamed\) \{\n\t\t\(\$in, \$out\) = \(\$stream_in, \$stream_out\);/,
+	like $ai2, qr/if \(\$streamed\) \{\n\t\t\(\$in, \$out, \$cached, \$cache_write\) = \(\$stream_in, \$stream_out, \$stream_cached, \$stream_write\);/,
 		'a streamed reply takes the captured usage instead of an empty body';
 	like $ai2, qr/\$in = \$body_in unless defined \$in;/,
 		'and falls back to the body for a missing half';

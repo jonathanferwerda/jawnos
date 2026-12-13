@@ -194,6 +194,13 @@ Tools:
   cannot share a batch with `grep`, and `read` with `"outline":true` maps a
   file in one step. `scripts/coding_tools_audit.pl` prices identifier greps,
   empty greps and reads per patch so the next probe measures it.
+- `[x]` The ledger records what caching bought: `ai_spend.tokens_cached` (and
+  the cache write where a provider reports it) is parsed from Anthropic,
+  OpenAI/DeepSeek and Gemini usage, the run view carries the rate and the panel
+  shows it on the input count, and `scripts/coding_tools_audit.pl` prices the
+  cached share per mode. A long thread can be compacted from the panel: the
+  summary and its last two turns replace the transcript, and stop, compact and
+  forget are buttons.
 - Touch: `perl/gb/03_engines_and_tools.pl`, `perl/gb/coding_tools.jawncode`,
   `perl/help.pl`, `lib/JawnOS/Manager/Part29.pm` (coding_execute), `t/1197`,
   `t/1232`, `t/1259`.

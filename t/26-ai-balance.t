@@ -621,13 +621,13 @@ is &subs::ai_balance_bars({ buckets => [] }, 320, 48), '', 'no bars draws nothin
 
 # ---- the token counts a reply reports ---------------------------------------
 is_deeply [ &subs::ai_usage_tokens({ usage => { prompt_tokens => 12, completion_tokens => 5 } }) ],
-	[ 12, 5 ], 'an OpenAI-style usage is read';
+	[ 12, 5, 0, 0 ], 'an OpenAI-style usage is read';
 is_deeply [ &subs::ai_usage_tokens({ result => { usage => { input_tokens => 7, output_tokens => 3 } } }) ],
-	[ 7, 3 ], "and Cloudflare's nested one";
+	[ 7, 3, 0, 0 ], "and Cloudflare's nested one";
 is_deeply [ &subs::ai_usage_tokens({ prompt_eval_count => 40, eval_count => 9 }) ],
-	[ 40, 9 ], "and an Ollama's own counters, local or a peer's";
+	[ 40, 9, 0, 0 ], "and an Ollama's own counters, local or a peer's";
 is_deeply [ &subs::ai_usage_tokens({ message => { content => 'x' } }) ],
-	[ undef, undef ], 'a reply with no counts is unmetered, not free';
+	[ undef, undef, 0, 0 ], 'a reply with no counts is unmetered, not free';
 
 my $report = {
 	at => $now,

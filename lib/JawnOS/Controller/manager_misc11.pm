@@ -793,6 +793,26 @@ sub action_37579 {
 	$c->render(json => &subs::coding_land_run($id));
 }
 
+# Compact a conversation into a handoff note and its last two turns, so the next
+# run sends less history. A live run owns the thread, so the helper refuses
+# until it settles; the pane may live on a peer, so the press forwards.
+# POST /manager/coding/compact
+sub action_37580 {
+	my $c = shift;
+	my $conversation = $c->param('conversation') || 'coding';
+	my ($host, $rm, $host_err) = &subs::agent_host_resolve($conversation, undef, $c->param('host'));
+	if (defined $host_err && length $host_err) {
+		$c->render(json => { ok => 0, error => $host_err });
+		return;
+	}
+	if ($host ne 'local' && $rm) {
+		$c->render(json => &subs::agent_host_forward($host, 'post', '/manager/agent/host/compact',
+			{ conversation => $conversation }));
+		return;
+	}
+	$c->render(json => &subs::coding_conversation_compact($conversation));
+}
+
 # Remember a conversation's host, model, thinking switch or thinking level. The
 # agent pane sends only what changed, so one picker cannot reset another. The run
 # reads these settings when it starts; a change mid-run waits for the next task.

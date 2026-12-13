@@ -304,7 +304,7 @@ sub action_41213 {
 		coding_relay        => 1,
 		coding_host         => $signatorial,
 	);
-	foreach my $key (qw(coding_seq coding_state coding_updated coding_step_start coding_steps_len coding_final coding_version coding_error coding_title coding_land_pending coding_worktree)) {
+	foreach my $key (qw(coding_seq coding_state coding_updated coding_step_start coding_steps_len coding_final coding_version coding_error coding_title coding_land_pending coding_worktree coding_tokens_in coding_tokens_out coding_tokens_cached coding_cache_rate)) {
 		$frame{$key} = $in->{$key} if defined $in->{$key};
 	}
 	$frame{'coding_current'} = $in->{'coding_current'} if ref $in->{'coding_current'} eq 'HASH';
@@ -338,6 +338,18 @@ sub action_41214 {
 		return;
 	}
 	$c->render(json => &subs::coding_land_run($id));
+}
+
+# POST /manager/agent/host/compact
+# The thread lives here, so its transcript does too: the local pane forwards the
+# press and the summary is written on the machine that owns the conversation.
+sub action_41215 {
+	my $c = shift;
+	my $signatorial = $c->param('signatorial');
+	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
+	my $conversation = $c->param('conversation') || 'coding';
+	$c->render(json => &subs::coding_conversation_compact($conversation));
 }
 
 1;

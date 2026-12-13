@@ -54,7 +54,10 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   compiles, bumps/commits/pushes, restarts. A conversation runs in its own worktree and lands
   through `scripts/land_enqueue.pl`; a finished run records how many commits the worktree still
   holds, the panel offers **Queue the branch**, and `scripts/coding_land_audit.pl` reports any
-  worktree left ahead of the trunk (read-only). Investigates with read-only tools — path-scoped `grep`,
+  worktree left ahead of the trunk (read-only). **Compact** replaces a long thread's earlier turns
+  with a handoff note and keeps its last two; stop, compact and forget are buttons in its bar. The
+  per-call ledger records the cached share of the input (`ai_spend.tokens_cached`), so a run's cache
+  hit rate is read from the same table. Investigates with read-only tools — path-scoped `grep`,
   `git` diff/show/blame/log, `where.pl`/`agent_help.pl` (`locate`/`help`) and `tests_for`/`test` —
   never a raw shell. The IDE's **Agent** mode
   (`templates/apps/ide_agent.html.ep`, `public/js/manager/ide_agent.js`) is the

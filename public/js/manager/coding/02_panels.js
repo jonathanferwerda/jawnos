@@ -373,9 +373,12 @@ function codingChatStatsPaint(panel) {
 	bar.find('.coding_chat_stats_elapsed')
 		.text(started ? codingChatDuration(elapsedMs) : '—')
 		.attr('title', started ? new Date(started).toLocaleString() : '');
+	var cacheRate = parseInt(panel.data('coding_cache_rate'), 10) || 0;
 	bar.find('.coding_chat_stats_in')
-		.text('↑ ' + codingChatCount(tokensIn))
-		.attr('title', codingT('{0} tokens up: sent to the model', tokensIn));
+		.text('↑ ' + codingChatCount(tokensIn) + (cacheRate > 0 ? ' · ' + cacheRate + '%' : ''))
+		.attr('title', cacheRate > 0
+			? codingT('{0} tokens up; {1}% came from the provider cache', tokensIn, cacheRate)
+			: codingT('{0} tokens up: sent to the model', tokensIn));
 	bar.find('.coding_chat_stats_out')
 		.text('↓ ' + codingChatCount(tokensOut))
 		.attr('title', codingT('{0} tokens down: written by the model', tokensOut));
@@ -416,6 +419,8 @@ function codingChatStatsShow(mount, r) {
 	}
 	if (r.tokens_in !== undefined) { panel.data('coding_tokens_in', parseInt(r.tokens_in, 10) || 0); }
 	if (r.tokens_out !== undefined) { panel.data('coding_tokens_out', parseInt(r.tokens_out, 10) || 0); }
+	if (r.tokens_cached !== undefined) { panel.data('coding_tokens_cached', parseInt(r.tokens_cached, 10) || 0); }
+	if (r.cache_rate !== undefined) { panel.data('coding_cache_rate', parseInt(r.cache_rate, 10) || 0); }
 	if (r.model_ms !== undefined) { panel.data('coding_model_ms', parseInt(r.model_ms, 10) || 0); }
 	if (r.cost_text !== undefined) { panel.data('coding_cost_text', r.cost_text ? String(r.cost_text) : ''); }
 	if (r.cost !== undefined) { panel.data('coding_cost', parseFloat(r.cost) || 0); }
@@ -1468,6 +1473,8 @@ function codingChatPushApply(mount, run, f) {
 		calls: parseInt(f.coding_calls, 10) || 0,
 		tokens_in: parseInt(f.coding_tokens_in, 10) || 0,
 		tokens_out: parseInt(f.coding_tokens_out, 10) || 0,
+		tokens_cached: parseInt(f.coding_tokens_cached, 10) || 0,
+		cache_rate: parseInt(f.coding_cache_rate, 10) || 0,
 		cost: parseFloat(f.coding_cost) || 0,
 		cost_currency: f.coding_cost_currency || '',
 		cost_text: f.coding_cost_text || '',

@@ -497,6 +497,11 @@ sub update_database($data) {
 			hour VARCHAR(25),
 			tokens_in INT,
 			tokens_out INT,
+			-- the cached share of tokens_in (input the provider served from its
+			-- prefix cache) and the input written into the cache, where the
+			-- provider reports them; 0 is "unknown or none", never a promise
+			tokens_cached INT,
+			tokens_cache_write INT,
 			calls INT,
 			-- 1 when the provider reported usage, 0 for a call that could not
 			-- report it, so a zero-token row is never mistaken for a free call
@@ -524,6 +529,8 @@ sub update_database($data) {
 		'alter table ai_spend add column app VARCHAR(100)',
 		'alter table ai_spend add column run VARCHAR(100)',
 		'alter table ai_spend add column metered INT',
+		'alter table ai_spend add column tokens_cached INT',
+		'alter table ai_spend add column tokens_cache_write INT',
 		'drop index if exists idx_ai_spend',
 		'create index if not exists idx_ai_spend_minute on ai_spend (minute)',
 		'create index if not exists idx_ai_spend_provider on ai_spend (provider, minute)',

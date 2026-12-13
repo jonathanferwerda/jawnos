@@ -84,14 +84,16 @@ foreach my $run (@{$runs}) {
 			$test_pass = 1 if ($step->{'observation'} // '') =~ /Result: PASS/;
 		}
 	}
-	my ($calls, $tin) = $dbh->selectrow_array(
-		'select count(*), coalesce(sum(tokens_in),0) from ai_spend where run = ?', undef, "$id");
+	my ($calls, $tin, $tcached) = $dbh->selectrow_array(
+		'select count(*), coalesce(sum(tokens_in),0), coalesce(sum(tokens_cached),0)'
+		. ' from ai_spend where run = ?', undef, "$id");
 	my $wall = (($run->{'finished'} // 0) && ($run->{'started'} // 0))
 		? ($run->{'finished'} - $run->{'started'}) / 1000 : 0;
 	my $finished = (($run->{'state'} // '') eq 'finished' && !(($run->{'error'} // '') =~ /\S/)
 		&& !(($run->{'final'} // '') =~ $FAIL)) ? 1 : 0;
 	push @{ $by_mode{$mode} }, {
-		steps => scalar @{$steps}, calls => $calls + 0, tin => $tin + 0, wall => $wall,
+		steps => scalar @{$steps}, calls => $calls + 0, tin => $tin + 0,
+		tcached => $tcached + 0, wall => $wall,
 		tools => \%tools, finished => $finished,
 		test_any => $test_any, test_pass => $test_pass,
 	};
@@ -119,6 +121,12 @@ foreach my $mode (sort keys %by_mode) {
 	# the following hash entries as its own list.
 	my $finished_n = grep { $_->{'finished'} } @{$rows};
 	my $testpass_n = grep { $_->{'test_pass'} } @{$rows};
+	my ($tin_sum, $cached_sum) = (0, 0);
+	foreach my $row (@{$rows}) {
+		$tin_sum += $row->{'tin'} // 0;
+		$cached_sum += $row->{'tcached'} // 0;
+	}
+	my $cache_pct = $tin_sum > 0 ? int(100 * $cached_sum / $tin_sum + 0.5) : 0;
 	my %tools;
 	foreach my $k (qw(grep idgrep nomatch locate semantic read symread patch)) {
 		$tools{$k} = mean([ map { $_->{'tools'}{$k} // 0 } @{$rows} ]);
@@ -135,6 +143,8 @@ foreach my $mode (sort keys %by_mode) {
 		wall_med_s  => med([ map { $_->{'wall'} } @{$rows} ]),
 		tools_mean  => \%tools,
 		reads_per_patch => $reads_per_patch,
+		cached_mean => mean([ map { $_->{'tcached'} // 0 } @{$rows} ]),
+		cache_pct   => $cache_pct,
 	};
 }
 
@@ -149,7 +159,8 @@ foreach my $mode (sort keys %report) {
 	printf "%-9s %5d %5d/%-3d %8.0f %9.0f %8.0f %7.0fs\n",
 		$mode, $r->{'runs'}, $r->{'finished'}, $r->{'runs'},
 		$r->{'steps_med'}, $r->{'calls_med'}, $r->{'tin_med'} / 1000, $r->{'wall_med_s'};
-	printf "  tests %d/%d PASS; mean tools/run: grep %.1f (identifier %.1f, no match %.1f) locate %.1f semantic %.1f read %.1f (symbol %.1f) patch %.1f, reads/patch %.1f\n",
+	printf "  cache %d%% of input (%.0f cached/run); tests %d/%d PASS; mean tools/run: grep %.1f (identifier %.1f, no match %.1f) locate %.1f semantic %.1f read %.1f (symbol %.1f) patch %.1f, reads/patch %.1f\n",
+		$r->{'cache_pct'}, $r->{'cached_mean'},
 		$r->{'test_pass'}, $r->{'test_runs'},
 		$r->{'tools_mean'}{'grep'}, $r->{'tools_mean'}{'idgrep'}, $r->{'tools_mean'}{'nomatch'},
 		$r->{'tools_mean'}{'locate'}, $r->{'tools_mean'}{'semantic'},

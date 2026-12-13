@@ -744,12 +744,26 @@ sub ai_usage_tokens {
 	$out = $body->{'eval_count'} unless defined $out;
 	# Anthropic bills the cached prompt separately from the new input: the prompt
 	# was read (cache_read) plus whatever was newly written to the cache
-	# (cache_creation). Both were input work, so the ledger counts them together;
+	# (cache_creation). Both were input work, so tokens_in is the whole input;
 	# otherwise a cached turn looks almost free. Harmless where the fields are
 	# absent.
 	$in += ($usage->{'cache_creation_input_tokens'} // 0) + ($usage->{'cache_read_input_tokens'} // 0)
 		if defined $usage->{'input_tokens'};
-	return ($in, $out);
+	# The cached share, where a provider reports it. `tokens_in` stays the whole
+	# input (which includes it); these two are the subset served from the cache
+	# and the subset written into it, so the ledger can say what caching bought
+	# instead of guessing. OpenAI-compatible bodies put the hit under
+	# prompt_tokens_details; DeepSeek names it directly; Gemini counts the cached
+	# part of promptTokenCount.
+	my $cached = $usage->{'cache_read_input_tokens'};
+	$cached = $usage->{'prompt_tokens_details'}{'cached_tokens'}
+		if !defined $cached && ref $usage->{'prompt_tokens_details'} eq 'HASH';
+	$cached = $usage->{'prompt_cache_hit_tokens'} unless defined $cached;
+	$cached = $usage->{'cachedContentTokenCount'} unless defined $cached;
+	my $cache_write = $usage->{'cache_creation_input_tokens'};
+	$cached = 0 unless defined $cached && $cached =~ /^\d+$/;
+	$cache_write = 0 unless defined $cache_write && $cache_write =~ /^\d+$/;
+	return ($in, $out, $cached + 0, $cache_write + 0);
 }
 
 # The provider's prompt-cache marker, where it has to be said out loud. A stable
@@ -882,8 +896,10 @@ sub ai_stream_frame {
 # when the request asked for it), Anthropic splits it over message_start (the
 # input) and message_delta (the output), Gemini repeats usageMetadata as the
 # counts grow, and Ollama stamps prompt_eval_count/eval_count on its last chunk.
-# Returns (in, out), either undef where the frame does not carry it, so the
-# caller can merge the halves the way each provider sends them.
+# Returns (in, out, cached, cache_write), each undef where the frame does not
+# carry it, so the caller can merge the halves the way each provider sends them.
+# The cached pair is the share of `in` the provider served from its prefix cache
+# and the share it wrote into it (Anthropic only, today).
 sub ai_stream_usage {
 	my ($provider, $obj) = @_;
 	return () unless ref $obj eq 'HASH';
@@ -896,13 +912,15 @@ sub ai_stream_usage {
 			my $in = $usage->{'input_tokens'};
 			return () unless defined $in;
 			# cached prompt work is input work too, exactly as ai_usage_tokens reads it
-			$in += ($usage->{'cache_creation_input_tokens'} // 0) + ($usage->{'cache_read_input_tokens'} // 0);
-			return ($in, $usage->{'output_tokens'});
+			my $cached = $usage->{'cache_read_input_tokens'} // 0;
+			my $write = $usage->{'cache_creation_input_tokens'} // 0;
+			$in += $cached + $write;
+			return ($in, $usage->{'output_tokens'}, $cached, $write);
 		}
 		if ($type eq 'message_delta') {
 			my $usage = $obj->{'usage'};
 			return () unless ref $usage eq 'HASH';
-			return (undef, $usage->{'output_tokens'}) if defined $usage->{'output_tokens'};
+			return (undef, $usage->{'output_tokens'}, undef, undef) if defined $usage->{'output_tokens'};
 		}
 		return ();
 	}
@@ -912,14 +930,15 @@ sub ai_stream_usage {
 		# promptTokenCount already includes cachedContentTokenCount, so the cached
 		# count is a fallback for a reply that reports only that half - never added
 		my $in = $usage->{'promptTokenCount'};
-		$in = $usage->{'cachedContentTokenCount'} unless defined $in;
-		return ($in, $usage->{'candidatesTokenCount'});
+		my $cached = $usage->{'cachedContentTokenCount'};
+		$in = $cached unless defined $in;
+		return ($in, $usage->{'candidatesTokenCount'}, $cached, 0);
 	}
 	if ($provider eq 'ollama') {
 		my $in = $obj->{'prompt_eval_count'};
 		my $out = $obj->{'eval_count'};
 		return () unless defined $in || defined $out;
-		return ($in, $out);
+		return ($in, $out, 0, 0);
 	}
 	# the OpenAI-compatible crowd states it once, in the final chunk
 	my $usage = $obj->{'usage'};
@@ -929,7 +948,12 @@ sub ai_stream_usage {
 	my $out = $usage->{'completion_tokens'};
 	$out = $usage->{'output_tokens'} unless defined $out;
 	return () unless defined $in || defined $out;
-	return ($in, $out);
+	my $cached = $usage->{'cache_read_input_tokens'};
+	$cached = $usage->{'prompt_tokens_details'}{'cached_tokens'}
+		if !defined $cached && ref $usage->{'prompt_tokens_details'} eq 'HASH';
+	$cached = $usage->{'prompt_cache_hit_tokens'} unless defined $cached;
+	my $write = $usage->{'cache_creation_input_tokens'} // 0;
+	return ($in, $out, defined $cached ? $cached : 0, $write);
 }
 
 # Feed one chunk of a streaming reply into the provider's framing and return the
@@ -1418,8 +1442,11 @@ sub ai_chat_raw {
 			# anywhere. The peer does not record this call itself, so it is not
 			# counted twice. The ledger names the full @device/model id, so a peer's
 			# machine stays visible; the reply's own model name is for display.
-			my ($in, $out) = &ai_usage_tokens($rbody);
-			eval { &subs::ai_spend_note('ollama_remote', $in, $out, $model, $role, $opt) };
+			my ($in, $out, $cached, $cache_write) = &ai_usage_tokens($rbody);
+			my %bank = (ref $opt eq 'HASH' ? %{$opt} : ());
+			$bank{'cached'} = $cached;
+			$bank{'cache_write'} = $cache_write;
+			eval { &subs::ai_spend_note('ollama_remote', $in, $out, $model, $role, \%bank) };
 			return ($rbody, undef);
 		}
 		return (undef, &ai_peer_reply_error($device, $rres->code, $raw, $rbody));
@@ -1562,12 +1589,14 @@ sub ai_chat_raw {
 	# frames as they pass: each frame carries one half (Anthropic), the running
 	# total (Gemini), or the only copy at the very end (OpenAI and Ollama). The
 	# newest defined value of each half wins; nothing else about the deltas moves.
-	my ($stream_in, $stream_out);
+	my ($stream_in, $stream_out, $stream_cached, $stream_write);
 	my $usage_take = sub {
 		my ($obj) = @_;
-		my ($in, $out) = &ai_stream_usage($provider, $obj);
+		my ($in, $out, $cached, $write) = &ai_stream_usage($provider, $obj);
 		$stream_in = $in if defined $in;
 		$stream_out = $out if defined $out;
+		$stream_cached = $cached if defined $cached;
+		$stream_write = $write if defined $write;
 	};
 	if ($wants_stream) {
 		# Mojo parses text/event-stream before the generic body path, so for SSE
@@ -1615,7 +1644,7 @@ sub ai_chat_raw {
 		# The retry is a fresh plain reply; forget whatever the first attempt fed,
 		# usage included, or its half-counted frame would be banked beside this one.
 		($streamed, $stream_sse, $stream_raw, $stream_text, $stream_reasoning, $stream_buffer) = (0, 0, '', '', '', '');
-		($stream_in, $stream_out) = (undef, undef);
+		($stream_in, $stream_out, $stream_cached, $stream_write) = (undef, undef, undef, undef);
 		$res = $tx2->res unless $tx2->error;
 		$log->info('AI: ' . $model . ' answered 400 to the thinking knob (' . (length $level ? $level : 'off') . '); the call was retried without it') if defined $log;
 	}
@@ -1657,14 +1686,16 @@ sub ai_chat_raw {
 	# usage came out of the frames above; a whole reply is read from the body.
 	# Providers differ in shape - an OpenAI-style usage, Cloudflare's own, a bare
 	# Ollama's counters - so the parse lives in one place that knows all of them.
-	my ($in, $out);
+	my ($in, $out, $cached, $cache_write);
 	if ($streamed) {
-		($in, $out) = ($stream_in, $stream_out);
-		my ($body_in, $body_out) = &ai_usage_tokens($body);
+		($in, $out, $cached, $cache_write) = ($stream_in, $stream_out, $stream_cached, $stream_write);
+		my ($body_in, $body_out, $body_cached, $body_write) = &ai_usage_tokens($body);
 		$in = $body_in unless defined $in;
 		$out = $body_out unless defined $out;
+		$cached = $body_cached unless defined $cached;
+		$cache_write = $body_write unless defined $cache_write;
 	}
-	else { ($in, $out) = &ai_usage_tokens($body); }
+	else { ($in, $out, $cached, $cache_write) = &ai_usage_tokens($body); }
 	$ai_tokens->{'calls'}++;
 	$ai_tokens->{'in'} += ($in // 0);
 	$ai_tokens->{'out'} += ($out // 0);
@@ -1675,7 +1706,10 @@ sub ai_chat_raw {
 	# than banked as zero, so "no tokens" stays distinguishable from "not metered".
 	# The caller's $opt names the app and run this call served (and may carry a
 	# sink), so a streamed turn's usage is filed under the same case.
-	&subs::ai_spend_note($provider, $in, $out, $real, $role, $opt);
+	my %spend_opt = (ref $opt eq 'HASH' ? %{$opt} : ());
+	$spend_opt{'cached'} = $cached // 0;
+	$spend_opt{'cache_write'} = $cache_write // 0;
+	&subs::ai_spend_note($provider, $in, $out, $real, $role, \%spend_opt);
 	return ($body, undef);
 }
 

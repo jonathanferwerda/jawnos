@@ -90,4 +90,39 @@ my ($anthropic_in, $anthropic_out) = &subs::ai_usage_tokens({ usage => { input_t
 is $anthropic_in, 100, 'an Anthropic usage without cache fields is unchanged';
 is $anthropic_out, 5, 'and its output count is unchanged';
 
+# ---- usage: the cached share is counted, not guessed ------------------------
+my ($a_in, $a_out, $a_cached, $a_write) = &subs::ai_usage_tokens({
+	usage => { input_tokens => 100, cache_creation_input_tokens => 20, cache_read_input_tokens => 30, output_tokens => 5 },
+});
+is $a_in, 150, 'Anthropic input is new plus cache write plus cache read';
+is $a_cached, 30, 'the cache read is reported as the cached share';
+is $a_write, 20, 'and the cache creation as the write';
+
+my ($o_in, $o_out, $o_cached) = &subs::ai_usage_tokens({
+	usage => { prompt_tokens => 100, completion_tokens => 5, prompt_tokens_details => { cached_tokens => 64 } },
+});
+is $o_in, 100, 'an OpenAI prompt_tokens already includes the cached share';
+is $o_cached, 64, 'and prompt_tokens_details names it';
+
+my ($d_in, $d_out, $d_cached) = &subs::ai_usage_tokens({
+	usage => { prompt_tokens => 100, completion_tokens => 5, prompt_cache_hit_tokens => 40 },
+});
+is $d_cached, 40, 'DeepSeek names the cache hit directly';
+
+my ($plain_in2, $plain_out2, $plain_cached) = &subs::ai_usage_tokens({ usage => { prompt_tokens => 100, completion_tokens => 5 } });
+is $plain_cached, 0, 'a provider that says nothing about cache reports 0';
+
+my ($s_in, $s_out, $s_cached, $s_write) = &subs::ai_stream_usage('anthropic', {
+	type => 'message_start',
+	message => { usage => { input_tokens => 100, cache_read_input_tokens => 30, cache_creation_input_tokens => 20, output_tokens => 1 } },
+});
+is $s_in, 150, 'a streamed Anthropic start adds its cache halves to the input';
+is $s_cached, 30, 'and reports the read share';
+is $s_write, 20, 'and the write share';
+
+my ($g_in, $g_out, $g_cached) = &subs::ai_stream_usage('google', {
+	usageMetadata => { promptTokenCount => 100, candidatesTokenCount => 5, cachedContentTokenCount => 35 },
+});
+is $g_cached, 35, 'Gemini names the cached part of promptTokenCount';
+
 done_testing();

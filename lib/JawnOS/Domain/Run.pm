@@ -1265,6 +1265,13 @@ sub ai_spend_note {
 	$opt = {} unless ref $opt eq 'HASH';
 	$in = (defined $in && $in =~ /^\d+$/) ? ($in + 0) : 0;
 	$out = (defined $out && $out =~ /^\d+$/) ? ($out + 0) : 0;
+	# The cached share of the input and the input written into the cache, where
+	# the provider reports them. They are counts, not a promise: a provider that
+	# says nothing banks 0 and the audit reads it as "not reported".
+	my $cached = $opt->{'cached'};
+	my $cache_write = $opt->{'cache_write'};
+	$cached = (defined $cached && $cached =~ /^\d+$/) ? ($cached + 0) : 0;
+	$cache_write = (defined $cache_write && $cache_write =~ /^\d+$/) ? ($cache_write + 0) : 0;
 	my $metered = ($in || $out) ? 1 : 0;
 	return 0 unless $metered || $opt->{'count_unmetered'};
 	$provider = '' unless defined $provider;
@@ -1285,6 +1292,8 @@ sub ai_spend_note {
 			minute => $minute,
 			tokens_in => $in,
 			tokens_out => $out,
+			tokens_cached => $cached,
+			tokens_cache_write => $cache_write,
 			calls => 1,
 			metered => $metered,
 			server_time => &subs::rightNow(),
