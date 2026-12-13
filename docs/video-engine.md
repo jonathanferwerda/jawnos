@@ -734,6 +734,7 @@ Reuse the existing signatorial/remote model; do not invent a second one.
 | --- | --- | --- |
 | No Rust toolchain / no `jawn-video` | The manager does not start a video engine | Browser `<video>`, `MediaRecorder` and the current ffmpeg MJPEG pump (§2) |
 | Engine crashes | The supervisor respawns it; receivers keep the last frame and show “stopped” | Browser path; the existing overlay already says “The picture stopped” (`public/js/music.js:7255-7265`) |
+| Engine wedged (answers `status`, no frames) | The supervisor polls the live stream run's `frames`; a run that has produced none for 10 s is stopped and a fresh engine started (`perl/Video.pl`) | The viewer's relay closes and reconnects to the new run; a pause or a named `last_error` is not a wedge and is left alone |
 | Codec unsupported | The engine refuses the file by name, not a crash | Transcode/remux on request, or hand the file back to the browser |
 | No GPU | CPU effects and CPU encode | Lower size/fps; MJPEG |
 | Network loss / backpressure | Drop the oldest frame, keep audio, request a keyframe on recovery | Hold the last frame; do not grow an unbounded queue |

@@ -40,6 +40,11 @@
 #            after every start and every exit, so --status never reads half a
 #            file. The child's pid is null while it is down, so --check is 1
 #            during a backoff even though the supervisor is alive.
+#   wedge    a started stream run that reports no frame for ten seconds is a
+#            wedged engine, not a slow one: it still answers status, so adoption
+#            and --check cannot see it (the laptop's ran that way for thirteen
+#            hours on 2026-12-13). The supervisor stops that engine and starts a
+#            fresh one; a Music viewer reconnects and rebuilds its run.
 #   signals  TERM and INT set a flag; the loop stops the child (TERM, then KILL
 #            after a grace), reaps it, unlinks the status file and exits 0. A
 #            clean exit leaves no detached engine behind.
@@ -81,6 +86,20 @@ my $PROBE_TIMEOUT  = 1;
 # module's smallest bounded read: a slow engine costs a poll, never the loop.
 my $CLOCK_POLL    = 0.2;
 my $CLOCK_TIMEOUT = 1;
+
+# A started stream run must produce a frame. A wedged engine goes on answering
+# status (the laptop's did for thirteen hours, adopted at that), so status alone
+# cannot see it; a run that names a stream sink, is not paused and reports zero
+# frames for this long is replaced. The window is generous: a start's first
+# frame is a fraction of a second and a seek is under three. A run that names a
+# `last_error` is a known source fault, not a wedge, and is left to the route.
+# JAWNOS_VIDEO_STREAM_STALL shortens the window so a test need not wait ten
+# seconds; the health poll is the same interval the adopt probe uses.
+my $HEALTH_POLL  = 2;
+my $STREAM_STALL = (defined $ENV{'JAWNOS_VIDEO_STREAM_STALL'}
+	&& $ENV{'JAWNOS_VIDEO_STREAM_STALL'} =~ /\A\d+(?:\.\d+)?\z/
+	&& $ENV{'JAWNOS_VIDEO_STREAM_STALL'} > 0)
+	? 0 + $ENV{'JAWNOS_VIDEO_STREAM_STALL'} : 10;
 
 my $script     = abs_path(__FILE__) // __FILE__;
 my $script_dir = dirname($script);
@@ -310,6 +329,8 @@ my $adopted;
 my $adopted_since;
 my $next_probe           = 0;
 my $next_clock           = 0;
+my $next_health          = 0;
+my $health_since;
 my $clock_state          = '';
 
 sub write_status {
@@ -598,13 +619,14 @@ sub adopted_engine_is_stale {
 	return ($running[0] == $disk[0] && $running[1] == $disk[1]) ? 0 : 1;
 }
 
-# Stop an engine this supervisor did not start, because its file is gone. The
-# protocol has no quit command, so TERM then KILL, the same order a child gets.
-sub stop_stale_engine {
-	my ($pid) = @_;
+# Stop an engine process this supervisor did not start. The protocol has no quit
+# command, so TERM then KILL, the same order a child gets. `$why` is the one
+# printed sentence; the caller knows whether the file was replaced or the run
+# stopped producing frames.
+sub stop_engine_pid {
+	my ($pid, $why) = @_;
 	return 0 unless defined $pid && $pid =~ /\A[0-9]+\z/ && pid_alive($pid);
-	print "video supervisor: the engine on $socket runs a replaced binary;"
-		. " stopping it and starting the staged one\n";
+	print "video supervisor: $why\n" if defined $why && length $why;
 	signal_engine('TERM', $pid);
 	my $deadline = time + $STOP_GRACE;
 	while (time < $deadline) {
@@ -618,6 +640,13 @@ sub stop_stale_engine {
 		sleep 0.1;
 	}
 	return 0;
+}
+
+# Stop an engine this supervisor did not start, because its file is gone.
+sub stop_stale_engine {
+	my ($pid) = @_;
+	return stop_engine_pid($pid, "the engine on $socket runs a replaced binary;"
+		. " stopping it and starting the staged one");
 }
 
 # Run before the signal handlers are installed: a TERM during this first probe
@@ -726,6 +755,74 @@ sub feed_clock {
 	$clock_state = 'clock';
 }
 
+# --- a stream run that never produces a frame ---------------------------------
+#
+# A Music (or Studio) stream run decodes frames continuously; a wedged engine can
+# keep answering `status` while its worker delivers none (the laptop, 2026-12-13:
+# adopted for thirteen hours, `running` true, `frames` 0, every sink closing at
+# once). Adoption and --check only prove the socket answers, so watch the frame
+# count of a live stream run instead. The first sample starts the clock; a
+# healthy run leaves the zero-frame state on its first frame (a start's first
+# frame is a fraction of a second), and anything that is not a live stream run
+# resets it.
+
+sub stream_run_wedged {
+	my $now = time;
+	my $reply = load_engine()
+		? JawnOS::Video::Engine::video_engine_command(
+			{ cmd => 'video', action => 'status' }, $CLOCK_TIMEOUT)
+		: undef;
+	my $stream = 0;
+	if (ref $reply eq 'HASH' && ref $reply->{'sinks'} eq 'ARRAY') {
+		for my $sink (@{ $reply->{'sinks'} }) {
+			$stream = 1 if ref $sink eq 'HASH' && ($sink->{'name'} // '') eq 'stream';
+		}
+	}
+	my $live = ref $reply eq 'HASH' && $reply->{'ok'}
+		&& $reply->{'running'}
+		&& !$reply->{'paused'}
+		&& $stream
+		&& defined $reply->{'frames'} && $reply->{'frames'} == 0
+		&& !(defined $reply->{'last_error'} && length $reply->{'last_error'});
+	unless ($live) {
+		$health_since = undef;
+		return 0;
+	}
+	$health_since = $now unless defined $health_since;
+	return 0 if $now - $health_since < $STREAM_STALL;
+	# One restart per wedge: forget the clock before the stop so a slow reap
+	# cannot fire a second stop on the same run.
+	$health_since = undef;
+	return 1;
+}
+
+# Replace a wedged engine. A child is TERMed and the loop's own waitpid/reap
+# starts its replacement through the ordinary backoff ladder; an adopted engine
+# is found by its socket (it is not our child) and stopped by pid, then the loop
+# spawns the staged binary. Either way the route's relay closes and its viewer
+# reconnects to the fresh engine.
+sub restart_wedged_engine {
+	print "video supervisor: the stream run produced no frame for "
+		. int($STREAM_STALL) . "s; replacing the engine\n";
+	$last_error = 'the video engine stopped producing frames';
+	if (defined $child_pid && pid_alive($child_pid)) {
+		signal_engine('TERM', $child_pid);
+		write_status();
+		return 1;
+	}
+	if ($adopted) {
+		my $owner = socket_owner_pid($socket);
+		stop_engine_pid($owner, "the engine on $socket stopped producing frames;"
+			. " stopping it and starting a fresh one") if defined $owner;
+		$adopted       = 0;
+		$adopted_since = undef;
+		$next_start    = 0;
+		write_status();
+		return 1;
+	}
+	return 0;
+}
+
 # --- supervise ----------------------------------------------------------------
 
 $SIG{'TERM'} = sub { $stop = 1 };
@@ -736,6 +833,10 @@ print "video supervisor: supervising $socket (binary $binary)\n";
 
 while (!$stop) {
 	feed_clock() if time >= $next_clock;
+	if (time >= $next_health) {
+		$next_health = time + $HEALTH_POLL;
+		restart_wedged_engine() if stream_run_wedged();
+	}
 	if ($adopted) {
 		if (time >= $next_probe) {
 			if (video_answers()) {

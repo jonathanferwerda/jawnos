@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5764 - video supervisor: replace an engine whose stream run never produces a frame
 - v0.1.5763 - music: a stream that never carried a fragment is a failed start, not the end of the film
 - v0.1.5762 - show IDE archive, delete and clear controls only when threads are selected
 - v0.1.5761 - identity: keep the self measure-app helper lexical

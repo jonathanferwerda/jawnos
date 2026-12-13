@@ -8,7 +8,11 @@
 #            twice. An adopted engine running a binary that was replaced on
 #            disk is stopped and the staged binary started in its place; one
 #            that does not stop is adopt-polled instead of spawning a second
-#            engine beside it.
+#            engine beside it. A live stream run that reports no frame at all
+#            while the engine still answers status is a wedge: the spawned
+#            engine is TERMed and replaced, and an adopted one is stopped by its
+#            socket and replaced; a paused run and a run naming a last_error are
+#            left alone.
 
 use strict;
 use warnings;
@@ -460,6 +464,214 @@ ENGINE
 	kill 'KILL', $engine;
 	waitpid($engine, 0);
 	$children[-1] = undef if @children && $children[-1] == $engine;
+}
+
+# --- a spawned stream run that never produces a frame is replaced ------------
+# The engine answers status (so --check and adoption see a live engine) but its
+# stream run reports zero frames: a wedge, not a slow start. The supervisor must
+# stop it and let its own ladder start it again.
+{
+	my ($dir, $home, $status) = sandbox();
+	local $ENV{HOME}                      = $home;
+	local $ENV{JAWNOS_VIDEO_SOCKET}       = "$dir/video.sock";
+	local $ENV{JAWNOS_VIDEO_STREAM_STALL} = 1;
+	local $ENV{VIDEO_TEST_SOCKET}         = "$dir/video.sock";
+	local $ENV{VIDEO_TEST_STARTS}         = "$dir/starts";
+	my $engine_bin = write_script("$dir/jawn-video", <<'ENGINE');
+use IO::Socket::UNIX;
+use Socket qw(SOCK_STREAM);
+use POSIX ();
+open(my $starts, '>>', $ENV{'VIDEO_TEST_STARTS'}) or POSIX::_exit(1);
+print {$starts} "$$\n";
+close $starts;
+my $wedged = 0;
+if (open(my $in, '<', $ENV{'VIDEO_TEST_STARTS'})) {
+	my @lines = <$in>;
+	close $in;
+	$wedged = 1 if @lines <= 1;
+}
+my $listener = IO::Socket::UNIX->new(
+	Local => $ENV{'VIDEO_TEST_SOCKET'}, Type => SOCK_STREAM, Listen => 5,
+) or POSIX::_exit(1);
+$SIG{'TERM'} = sub { close $listener; unlink $ENV{'VIDEO_TEST_SOCKET'}; POSIX::_exit(0); };
+my $wedge = '{"ok":1,"running":true,"paused":false,"frames":0,"source":"ffmpeg",'
+	. '"sinks":[{"name":"stream","port":1}],"inserts":[],"controls":[],"last_error":null}';
+my $idle = '{"ok":1,"running":false,"frames":0,"source":null,"sinks":[],'
+	. '"inserts":[],"controls":[],"last_error":null}';
+while (my $client = $listener->accept) {
+	$client->autoflush(1);
+	<$client>;
+	print {$client} ($wedged ? $wedge : $idle) . "\n";
+	close $client;
+}
+close $listener;
+unlink $ENV{'VIDEO_TEST_SOCKET'};
+POSIX::_exit(0);
+ENGINE
+	local $ENV{JAWNOS_VIDEO_BINARY} = $engine_bin;
+	my $log = "$dir/supervisor.log";
+	my $sup = start_supervisor(args => [], log => $log, status => $status);
+
+	my $first = wait_for(sub {
+		my $got = read_status($status);
+		return 0 unless $got && $got->{'pid'};
+		return $got->{'pid'};
+	}, 10);
+	ok($first, 'the supervisor starts the zero-frame stand-in');
+
+	# The first start reports the wedge; the replacement reports an idle engine
+	# and stays.
+	my $second;
+	my $replaced = wait_for(sub {
+		my @pids = grep { /\A\d+\z/ } split /\n/, read_text("$dir/starts");
+		return 0 unless @pids >= 2;
+		$second = $pids[1];
+		return 1;
+	}, 20);
+	ok($replaced, 'a spawned run that never produces a frame is replaced');
+	ok(!kill(0, $first), 'the wedged engine is stopped');
+	isnt($second, $first, 'and the replacement is a new process');
+
+	my $stopped = stop_supervisor($sup);
+	is($stopped, 0, 'the supervisor stops cleanly after replacing the wedge');
+	like(read_text($log), qr/produced no frame for/,
+		'and the log says why the engine was replaced');
+}
+
+# --- an adopted stream run that never produces a frame is stopped ------------
+# The adopted engine is not our child: the supervisor must find it by its socket
+# and stop it, then start its own. The stand-in's parent exits so the serving
+# child is reparented, as a real adopted engine is.
+{
+	my ($dir, $home, $status) = sandbox();
+	local $ENV{HOME}                      = $home;
+	local $ENV{JAWNOS_VIDEO_SOCKET}       = "$dir/video.sock";
+	local $ENV{JAWNOS_VIDEO_STREAM_STALL} = 1;
+	my $engine_bin    = "$dir/jawn-video";
+	my $engine_script = "$dir/engine.pl";
+
+	# The running engine executes a copy of perl under the name jawn-video, so
+	# its /proc exe matches the staged binary and it is adopted, not replaced.
+	copy(abs_path($^X), $engine_bin) or die "copy perl: $!";
+	chmod 0755, $engine_bin or die "chmod $engine_bin: $!";
+	open(my $fh, '>', $engine_script) or die "$engine_script: $!";
+	print {$fh} <<'ENGINE';
+use strict;
+use warnings;
+use IO::Socket::UNIX;
+use Socket qw(SOCK_STREAM);
+use POSIX ();
+my $pid = fork();
+POSIX::_exit(0) if $pid;    # the serving child is reparented, like an adopted engine
+my $listener = IO::Socket::UNIX->new(
+    Local => $ENV{'VIDEO_TEST_SOCKET'}, Type => SOCK_STREAM, Listen => 5,
+) or POSIX::_exit(1);
+open(my $ready, '>', $ENV{'VIDEO_TEST_READY'}) or POSIX::_exit(1);
+print {$ready} "$$\n";
+close $ready;
+$SIG{'TERM'} = sub { close $listener; unlink $ENV{'VIDEO_TEST_SOCKET'}; POSIX::_exit(0); };
+while (my $client = $listener->accept) {
+    $client->autoflush(1);
+    <$client>;
+    print {$client} '{"ok":1,"running":true,"paused":false,"frames":0,"source":"ffmpeg",'
+        . '"sinks":[{"name":"stream","port":1}],"inserts":[],"controls":[],"last_error":null}' . "\n";
+    close $client;
+}
+close $listener;
+unlink $ENV{'VIDEO_TEST_SOCKET'};
+POSIX::_exit(0);
+ENGINE
+	close $fh;
+
+	local $ENV{VIDEO_TEST_SOCKET} = "$dir/video.sock";
+	local $ENV{VIDEO_TEST_READY}  = "$dir/engine.ready";
+	my $parent = start_engine_from($engine_bin, $engine_script);
+	ok(wait_for(sub { -s "$dir/engine.ready" }, 5), 'the adopted stand-in listens');
+	my $server = 0 + read_text("$dir/engine.ready");
+	ok($server > 0, 'the serving child names its pid');
+	waitpid($parent, 0);
+	$children[-1] = undef if @children && $children[-1] == $parent;
+
+	local $ENV{JAWNOS_VIDEO_BINARY} = $engine_bin;
+	my $log = "$dir/supervisor.log";
+	my $sup = start_supervisor(args => [], log => $log, status => $status);
+	my $adopted = wait_for(sub {
+		my $got = read_status($status);
+		return 0 unless $got && $got->{'adopted'};
+		return 1;
+	}, 10);
+	ok($adopted, 'the supervisor adopts the zero-frame engine');
+
+	# Reap the serving child as soon as it dies: kill(0) on a zombie still
+	# answers, and the supervisor's stop waits on exactly that answer.
+	my $gone = wait_for(sub {
+		return 1 if waitpid($server, POSIX::WNOHANG()) == $server;
+		return 1 unless kill(0, $server);
+		return 0;
+	}, 20);
+	ok($gone, 'an adopted run that never produces a frame is stopped');
+
+	my $stopped = stop_supervisor($sup);
+	is($stopped, 0, 'the supervisor stops cleanly after replacing the adopted wedge');
+	like(read_text($log), qr/stopped producing frames/,
+		'and the log says the adopted engine was stopped');
+}
+
+# --- a paused run and a failing run are not a wedge --------------------------
+# Only a run that claims to be playing and produces no frame is restarted: a
+# paused run has no frames by design, and a run that names a source error is a
+# file fault the route reports, not an engine to kill under it.
+for my $case (
+	[ 'paused', '{"ok":1,"running":true,"paused":true,"frames":0,"source":"ffmpeg",'
+		. '"sinks":[{"name":"stream","port":1}],"inserts":[],"controls":[],"last_error":null}' ],
+	[ 'failing', '{"ok":1,"running":true,"paused":false,"frames":0,"source":"ffmpeg",'
+		. '"sinks":[{"name":"stream","port":1}],"inserts":[],"controls":[],'
+		. '"last_error":"source error: cannot decode"}' ],
+) {
+	my ($name, $reply) = @$case;
+	my ($dir, $home, $status) = sandbox();
+	local $ENV{HOME}                      = $home;
+	local $ENV{JAWNOS_VIDEO_SOCKET}       = "$dir/video.sock";
+	local $ENV{JAWNOS_VIDEO_STREAM_STALL} = 1;
+	local $ENV{VIDEO_TEST_SOCKET}         = "$dir/video.sock";
+	local $ENV{VIDEO_TEST_STATUS}         = $reply;
+	local $ENV{VIDEO_TEST_STARTS}         = "$dir/starts";
+	my $engine_bin = write_script("$dir/jawn-video", <<'ENGINE');
+use IO::Socket::UNIX;
+use Socket qw(SOCK_STREAM);
+use POSIX ();
+open(my $starts, '>>', $ENV{'VIDEO_TEST_STARTS'}) or POSIX::_exit(1);
+print {$starts} "$$\n";
+close $starts;
+my $listener = IO::Socket::UNIX->new(
+	Local => $ENV{'VIDEO_TEST_SOCKET'}, Type => SOCK_STREAM, Listen => 5,
+) or POSIX::_exit(1);
+$SIG{'TERM'} = sub { close $listener; unlink $ENV{'VIDEO_TEST_SOCKET'}; POSIX::_exit(0); };
+while (my $client = $listener->accept) {
+	$client->autoflush(1);
+	<$client>;
+	print {$client} $ENV{'VIDEO_TEST_STATUS'} . "\n";
+	close $client;
+}
+close $listener;
+unlink $ENV{'VIDEO_TEST_SOCKET'};
+POSIX::_exit(0);
+ENGINE
+	local $ENV{JAWNOS_VIDEO_BINARY} = $engine_bin;
+	my $log = "$dir/supervisor.log";
+	my $sup = start_supervisor(args => [], log => $log, status => $status);
+	ok(wait_for(sub {
+		my $got = read_status($status);
+		return $got && $got->{'pid'};
+	}, 10), "$name: the zero-frame stand-in starts");
+
+	# Longer than the stall window and two health polls.
+	sleep 4;
+	my @pids = grep { /\A\d+\z/ } split /\n/, read_text("$dir/starts");
+	is(scalar(@pids), 1, "$name: the run is left alone");
+
+	my $stopped = stop_supervisor($sup);
+	is($stopped, 0, "$name: the supervisor stops cleanly");
 }
 
 # --- an engine running a replaced binary is replaced, not adopted -----------
