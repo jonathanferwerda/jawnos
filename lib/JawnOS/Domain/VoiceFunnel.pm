@@ -4249,6 +4249,169 @@ sub voice_funnel_phone_answer {
 	return { handled => 1, kind => 'phone_query', mode => $params->{'mode'}, speech => $r->{'speech'} };
 }
 
+# Turn a chat-shaped question into guide_chat_answer arguments, or undef
+# when the shape does not settle. Its decline list is the boundaries:
+# - email: any e-mail/inbox/mailbox/letter shape stays email_query's;
+# - pen: pen, persona, character and room shapes stay pen's (the Chat
+#   panel's Rooms/dial sections are not this tool's conversations);
+# - phone calls: call/called/calling/dial/voicemail/ring shapes stay
+#   phone's - a "text" is chat, a "call" never is;
+# - who-is-person: who is X, what's X's phone/birthday, how old - the
+#   person and history tools keep those, even with a name in them;
+# - history last-saw and people roster/birthday shapes;
+# - every command: send/text X saying..., read X's texts aloud (on/off),
+#   mark... - writes stay with chat_intent_plan's staged actions;
+# - a bare "what did X send me" with no chat/text/message word anywhere:
+#   the channel is ambiguous, so it declines rather than guessing chat.
+# Claimed: chats/conversations/messages/texts questions naming a list,
+# the latest, unread counts, a word search, one conversation with a named
+# person read whole, "what did X send/say ... by chat/text", and whether
+# a named person's texts are read aloud.
+sub _voice_funnel_chat_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	$low =~ s/\s+/ /g;
+	$low =~ s/^\s+|\s+$//g;
+	$low =~ s/[?.!]+\s*$//;
+	return undef unless length $low;
+
+	# --- declines: the neighbours' exact shapes, first ---
+	# (The word "email" in the person name Email Test is not the email lane.)
+	return undef if $low =~ /\be-?mails?\b(?!\s+test\b)|\binbox\b|\bmailbox\b|\bletters?\b/;
+	return undef if $low =~ /\bpen\b|\bpersona\b|\bpersonas\b|\bcharacters?\b|\brooms?\b/;
+	return undef if $low =~ /\bvoicemail\b|\bphone\s+call\b|\bcall(?:ed|ing|s)?\b.*\b(?:him|her|them|phone)\b/;
+	return undef if $low =~ /^(?:please\s+)?(?:call|dial|ring)\b/;
+	return undef if $low =~ /\bwhen\s+did\s+(?:i|we)\s+(?:last|call)\b|\blast\s+(?:saw|seen|spoke|talk(?:ed)?)\b/;
+	return undef if $low =~ /\bwho\s+is\b|\bwho\s+was\b/;
+	return undef if $low =~ /\bwhat(?:'s| is)\s+.+?'s\s+(?:phone|number|birthday|email|age)\b/;
+	return undef if $low =~ /\bhow\s+old\s+is\b|\bbirthdays?\b|\broster\b|\brelationship\b/;
+	return undef if $low =~ /\bwhat\s+(?:do|have)\s+(?:i|we)\s+(?:have|got)\b.*\b(?:today|tomorrow)\b/;
+	return undef if $low =~ /\b(?:weather|forecast|temperature|rain|steps|weight)\b/;
+	return undef if $low =~ /\b(?:my|our)\s+(?:notes?|tasks?)\b|\bappointments?\s+(?:today|tomorrow)\b/;
+	return undef if $low =~ /\b(?:photos?|pictures?|gallery|albums?|songs?|music|singers?)\b/;
+	# Commands never become reads here.
+	return undef if $low =~ /^(?:please\s+)?(?:send|text|message)\b.*\b(?:saying|say|that\s+says)\b/;
+	return undef if $low =~ /^(?:please\s+)?(?:send|text|message)\s+(?:a\s+|an\s+|the\s+)?(?:chat|text|message|sms)\b/;
+	return undef if $low =~ /\bread\b.*\btexts?\s+aloud\b|\btexts?\s+aloud\b.*\b(?:on|off|when)\b|\bturn\s+(?:on|off)\b.*\baloud\b/;
+	return undef if $low =~ /^(?:please\s+)?(?:stop|start|turn|don'?t|do\s+not)\b.*\baloud\b/;
+	return undef if $low =~ /\breading\b.*\btexts?\s+aloud\b/ && $low !~ /^(?:are|is|whose|what)\b/;
+	return undef if $low =~ /^(?:please\s+)?(?:mark|delete|remove|clear)\b.*\b(?:chat|chats|messages?|texts?)\b/;
+
+	# The read-aloud state question is a read, with or without a person.
+	if ($low =~ /\btexts?\b[^.]*\baloud\b|\baloud\b.*\btexts?\b|\bread\s+aloud\b/) {
+		my $person;
+		$person = $1 if $low =~ /\b(?:are|is)\s+(.+?)'s\s+(?:incoming\s+)?texts?\s+(?:read\s+)?aloud\b/;
+		$person = $1 if !defined $person && $low =~ /\b(?:does|do)\s+(?:i|we)\s+read\s+(.+?)'s\s+texts?\s+aloud\b/;
+		my $args = { mode => 'read_aloud' };
+		if (defined $person && length $person) {
+			$person =~ s/^(?:the\s+)//;
+			$args->{'person'} = $person;
+		}
+		return $args;
+	}
+
+	my $has_chat_word = $low =~ /\b(?:chats?|conversations?|texts?|messages?|sms)\b/ ? 1 : 0;
+
+	# "what did X send/say me by chat" - chat context must settle it.
+	my $person;
+	if ($low =~ /\bwhat\s+(?:did|has|have)\s+(.+?)\s+(?:send|say|text|message|write)\b/) {
+		return undef unless $has_chat_word;
+		$person = $1;
+		$person =~ s/^(?:the\s+)//;
+		$person =~ s/\s+(?:to\s+)?(?:me|us)$//;
+		return { mode => 'person', person => $person };
+	}
+	if ($low =~ /\b(?:anything|what)\s+(?:did|has)\s+(.+?)\s+(?:send|say)\s+(?:me|us)\b/) {
+		return undef unless $has_chat_word;
+		$person = $1;
+		$person =~ s/^(?:the\s+)//;
+		return { mode => 'person', person => $person };
+	}
+
+	# Word search over chats.
+	if ($low =~ /\bsearch\b.*\b(?:chats?|conversations?|texts?|messages?)\b/
+		|| $low =~ /\bfind\b.*\b(?:chats?|messages?|texts?)\b.*\b(?:about|mentioning|saying|for)\b/
+		|| $low =~ /\bwhich\s+(?:chat|message|text)\b.*\b(?:mentions?|says?|about)\b/) {
+		my $q;
+		$q = $1 if $low =~ /\b(?:search|find)\b.*?\b(?:for|about|mentioning|saying)\s+(.+?)$/;
+		$q = $1 if !defined $q && $low =~ /\b(?:mentions?|says?|about)\s+(.+?)$/;
+		return undef unless defined $q && length $q;
+		$q =~ s/^(?:the\s+words?\s+)//;
+		$q =~ s/\s+in\s+(?:my\s+|the\s+)?(?:chats?|texts?|messages?|conversations?)\s*$//;
+		$q =~ s/\s+(?:by|in|on)\s+(?:chat|text|sms)\s*$//;
+		return undef unless length $q;
+		return { mode => 'search', q => $q };
+	}
+
+	# Unread.
+	if ($low =~ /\bunread\s+(?:chats?|conversations?|messages?|texts?)\b/
+		|| $low =~ /\bhow\s+many\s+unread\b.*\b(?:chats?|messages?|texts?)\b/) {
+		my $args = { mode => 'unread' };
+		if ($low =~ /\bwith\s+(.+?)(?:\s+(?:by|in|on)\s+(?:chat|text|sms).*|$)/) {
+			my $who = $1;
+			$who =~ s/^(?:the\s+)//;
+			$args->{'person'} = $who if length $who && $who !~ /^(?:unread|any|a|the)$/;
+		}
+		return $args;
+	}
+
+	# Counts.
+	if ($low =~ /\bhow\s+many\s+(?:chats?|conversations?|messages?|texts?)\b/
+		|| $low =~ /\bchats?\s+counts?\b/) {
+		return { mode => 'counts' };
+	}
+
+	# One conversation with a named person, read whole.
+	if ($low =~ /\bread\b.*\b(?:chat|conversation)\b.*\bwith\b\s+(.+?)(?:\s+(?:by|in|on)\s+(?:chat|text|sms).*|$)/) {
+		my $who = $1;
+		$who =~ s/^(?:the\s+)//;
+		return { mode => 'read', person => $who } if length $who;
+	}
+	if ($low =~ /\b(?:chat|conversation|thread)\s+with\s+(.+?)(?:\s+(?:by|in|on)\s+(?:chat|text|sms).*|$)/) {
+		my $who = $1;
+		$who =~ s/^(?:the\s+)//;
+		return { mode => 'person', person => $who } if length $who;
+	}
+	if ($low =~ /\bchats?\s+with\s+(.+?)(?:\s+(?:by|in|on)\s+(?:chat|text|sms).*|$)/) {
+		my $who = $1;
+		$who =~ s/^(?:the\s+)//;
+		return { mode => 'person', person => $who } if length $who;
+	}
+
+	# The latest chat/message/text, overall or with/from a person.
+	if ($low =~ /\blatest\s+(?:chat|message|text|conversation)\b/) {
+		my $args = { mode => 'latest' };
+		my $who;
+		$who = $1 if $low =~ /\bwith\s+(.+?)(?:\s+(?:by|in|on)\s+(?:chat|text|sms).*|$)/;
+		$who = $1 if !defined $who && $low =~ /\bfrom\s+(.+?)(?:\s+(?:by|in|on)\s+(?:chat|text|sms).*|$)/;
+		if (defined $who && length $who) {
+			$who =~ s/^(?:the\s+)//;
+			$args->{'person'} = $who;
+		}
+		return $args;
+	}
+
+	# The conversation list.
+	if ($low =~ /\b(?:list|show|read)\b.*\b(?:chats?|conversations?)\b/
+		|| $low =~ /\bmy\s+(?:chats?|conversations?|recent\s+chats?|recent\s+conversations?)\b/
+		|| $low =~ /\brecent\s+(?:chats?|conversations?)\b/
+		|| $low =~ /\bwhat\s+chats?\b.*\b(?:have\s+i|do\s+i)\b/) {
+		return { mode => 'list' };
+	}
+	return undef;
+}
+
+sub voice_funnel_chat_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_chat_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_chat_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	return { handled => 1, kind => 'chat', mode => $params->{'mode'}, speech => $r->{'speech'} };
+}
+
 # ---- measures --------------------------------------------------------------
 # A measure is recorded on the person's own app: each measure appointment
 # carries an array in `measures`, and one element of that array is one reading
@@ -4885,6 +5048,11 @@ sub voice_funnel_fast($text, $meta = {}) {
 	# command decline in the parser (see it) - it only reads.
 	my $phone = &voice_funnel_phone_answer($text, $meta);
 	return $phone if $phone;
+	# The Chat panel's conversations: lists, the latest, unread, a word
+	# search and one conversation named by person. Email, pen-room, phone
+	# call, who-is-person and command shapes decline in the parser.
+	my $chat = &voice_funnel_chat_answer($text, $meta);
+	return $chat if $chat;
 	# Wave 2's family resolvers: travel distance/nearest/named moment, media
 	# counts/next episode, and the daily shapes. Each returns undef when it is not
 	# sure, so the natural-language Guide keeps the turn.

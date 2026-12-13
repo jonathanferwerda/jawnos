@@ -5528,6 +5528,110 @@ sub phone_intent_plan {
 	};
 }
 
+# Turn a clear chat command into its staged chat action:
+#   "send Testing a text saying hello there"
+#   "text Testing saying see you at noon"
+#   "send a chat to Testingser saying on my way"
+#   "read Testings's texts aloud"
+#   "stop reading Testings's texts aloud"
+# The returned plan is the executor's to stage - this plan never writes
+# and never sends: it only returns the staged app action for the executor
+# to confirm and run through its route. A send stages only when the named
+# person settles on exactly one roster entry with a phone line and the
+# words are carried in the command; an ambiguous or unknown recipient, or
+# missing words, declines. Email, pen-room and phone-call shapes are not
+# this lane (email_query/mail, pen, and the phone app own them), and read
+# questions stay with chat_query.
+sub chat_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $raw = "$question";
+	$raw =~ s/\s+/ /g;
+	$raw =~ s/^\s+|\s+$//g;
+	$raw =~ s/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)//i;
+	$raw =~ s/\s*(?:please|now)\s*[.!]*\s*$//i;
+	my $flat = lc $raw;
+	$flat =~ s/[\x{2018}\x{2019}]/'/g;
+	$flat =~ s/[.!]+\s*$//;
+	return undef unless length $flat;
+	# Reads never become writes. ("read X's texts aloud" is a rule command
+	# below, not a read, so "read" itself is not declined here.)
+	return undef if $flat =~ /^(?:what|how|when|where|who|why|is|are|was|were|show|list|tell\s+me)\b/;
+	# The neighbours' lanes: email, pen rooms/personas, and phone calls.
+	# The word "email" naming the person Email Test is not the email lane.
+	return undef if $flat =~ /\be-?mails?\b(?!\s+test\b)|\binbox\b|\bmailbox\b|\bletters?\b/;
+	return undef if $flat =~ /\bpen\b|\bpersona\b|\bcharacters?\b|\brooms?\b/;
+	return undef if $flat =~ /\bvoicemail\b|\bphone\s+call\b/;
+	return undef if $flat =~ /^(?:please\s+)?(?:call|dial|ring)\b/;
+
+	# The read-aloud rule toggle: the staged chat read_aloud_rule action.
+	# "read Testing's texts aloud", "turn off reading Testing's texts aloud",
+	# "stop reading Testing's texts aloud".
+	my ($who, $onoff);
+	if ($raw =~ /^(?:turn\s+)?(on|off)\s+reading\s+(.+?)'s\s+(?:incoming\s+)?texts?\s+aloud$/i
+		|| $raw =~ /^(start|stop)\s+reading\s+(.+?)'s\s+(?:incoming\s+)?texts?\s+aloud$/i) {
+		my $verb = lc $1;
+		$who = $2;
+		$onoff = ($verb eq 'on' || $verb eq 'start') ? 'on' : 'off';
+	}
+	elsif ($raw =~ /^read\s+(.+?)'s\s+(?:incoming\s+)?texts?\s+aloud$/i) {
+		($who, $onoff) = ($1, 'on');
+	}
+	elsif ($raw =~ /^(?:don'?t|do\s+not)\s+read\s+(.+?)'s\s+(?:incoming\s+)?texts?\s+aloud$/i) {
+		($who, $onoff) = ($1, 'off');
+	}
+	if (defined $who && defined $onoff) {
+		$who =~ s/^\s+|\s+$//g;
+		$who =~ s/^the\s+//i;
+		return undef unless length $who;
+		return undef if $who =~ /^(?:me|us|them|him|her|everyone|everybody)$/i;
+		my $entry = eval { &subs::_guide_people_find_one($who) };
+		return undef unless ref $entry eq 'HASH' && length($entry->{'app'} // '');
+		return {
+			action => 'app', app => 'chat', do => 'read_aloud_rule',
+			params => { person => ($entry->{'name'} || $entry->{'app'}), on => $onoff },
+			final => 1,
+		};
+	}
+
+	# A staged text: the words must be carried by a saying/say/that-says
+	# clause, in the speaker's own case, and the person must settle.
+	my ($name, $words);
+	if ($raw =~ /^(?:send|text|message)(?:\s+a)?(?:\s+(?:chat|text|message|sms))?\s+to\s+(.+?)\s+(?:saying|say|that\s+says?)\s+(.+)$/i
+		|| $raw =~ /^(?:send|text|message)\s+(.+?)\s+(?:a\s+)?(?:chat|text|message|sms)?\s*(?:saying|say|that\s+says?)\s+(.+)$/i
+		|| $raw =~ /^(?:send|text|message)\s+(?:a\s+)?(?:chat|text|message|sms)\s+(.+?)\s+(?:saying|say|that\s+says?)\s+(.+)$/i) {
+		($name, $words) = ($1, $2);
+	}
+	return undef unless defined $name && defined $words;
+	$name =~ s/^\s+|\s+$//g;
+	$name =~ s/^the\s+//i;
+	$name =~ s/\s+(?:a|an)$//i;
+	$words =~ s/^\s+|\s+$//g;
+	$words =~ s/^["']|["']$//g;
+	$words =~ s/\s*(?:please|now)\s*$//i;
+	$words =~ s/[.!]\s*$//;
+	$words =~ s/^\s+|\s+$//g;
+	return undef unless length $name && length $words;
+	return undef if $name =~ /^(?:me|us|them|him|her|everyone|everybody|all)$/i;
+	return undef if $name =~ /\b(?:group|everyone|everybody)\b/i;
+	my $entry = eval { &subs::_guide_people_find_one($name) };
+	return undef unless ref $entry eq 'HASH' && length($entry->{'app'} // '');
+	my $lines = eval { &subs::contact_lines('phone', $entry->{'app'}) } || {};
+	my $mine = (ref $lines eq 'HASH' && ref $lines->{ $entry->{'app'} } eq 'ARRAY') ? $lines->{ $entry->{'app'} } : [];
+	my ($primary) = grep { ref $_ eq 'HASH' && $_->{'primary'} } @{$mine};
+	$primary = $mine->[0] unless $primary;
+	return undef unless ref $primary eq 'HASH' && length($primary->{'value'} // '');
+	my $digits = "$primary->{'value'}";
+	$digits =~ s/\D+//g;
+	$digits =~ s/^1(?=\d{10}$)//;
+	return undef unless length $digits;
+	return {
+		action => 'app', app => 'chat', do => 'send_text',
+		params => { person => ($entry->{'name'} || $entry->{'app'}), digits => $digits, message => $words },
+		final => 1,
+	};
+}
+
 # Turn a clear mark-mail-read command into its staged email action:
 #   "mark all my mail read"
 #   "mark the inbox read"

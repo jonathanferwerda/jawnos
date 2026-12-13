@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5769 - Guide: chat answers, staged-text plan and their fast path
 - v0.1.5768 - Coding batches: write and patch may batch, rolled back whole on refusal
 - v0.1.5767 - tests: pin the 84-tool Guide registry after the app-host tool
 - health: read the app-host switch on render; keep the persona app in the Guide prompt pin

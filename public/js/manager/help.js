@@ -425,6 +425,7 @@ function helpActionLabel(a) {
 	if (a.action === 'studio_query') { return 'Checking the studio…'; }
 	if (a.action === 'synth_query') { return 'Checking the Synth sounds…'; }
 	if (a.action === 'phone_query') { return 'Reading your calls…'; }
+	if (a.action === 'chat_query') { return 'Reading your chats…'; }
 	if (a.action === 'agenda') { return (String(a.which || '').toLowerCase() === 'next') ? 'Checking your next appointment…' : 'Reading your calendar…'; }
 	if (a.action === 'froggoli_quick') { return 'Finding the next thing…'; }
 	if (a.action === 'shrobbes_stores') { return 'Checking the stores…'; }
@@ -1077,6 +1078,13 @@ function helpDoAction(a, cb, turn, panel) {
 			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your calls.', '', { ok: false }); return; }
 			cb(r.speech || '', r.speech || '', { ok: true });
 		}).fail(function () { cb('I could not read your calls.', '', { ok: false }); });
+		return;
+	}
+	if (a.action === 'chat_query') {
+		$.get('/manager/help/chat_query', { mode: a.mode || '', person: a.person || '', name: a.name || '', phone: a.phone || '', thread: a.thread || '', uuid: a.uuid || '', q: a.q || '', search: a.search || '', kind: a.kind || '', section: a.section || '', count: a.count || '', timestamp: a.timestamp || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your chats.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read your chats.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'agenda') {

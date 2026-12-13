@@ -76,6 +76,7 @@ sub routes {
 	[37741, 'get', '/manager/help/studio_query', 'action_37741'],
 	[37742, 'get', '/manager/help/synth_query', 'action_37742'],
 	[37743, 'get', '/manager/help/phone_query', 'action_37743'],
+	[37744, 'get', '/manager/help/chat_query', 'action_37744'],
 	);
 }
 
