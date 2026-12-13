@@ -155,6 +155,7 @@
 			<img class="ide_icon hover" src="<%= &subs::icon_for('/images/decipherable/file.png') %>" hint="New file" id="ide_new">
 			<img class="ide_icon hover" src="<%= &subs::icon_for('/images/decipherable/diskette.png') %>" hint="Save" id="ide_save">
 			<% if ($ide_mode eq 'files') { %>
+				<button type="button" class="ide_history" hint="<%= &subs::ui('History') %>">↺</button>
 				<img class="ide_icon hover coding_chat_toggle" mount="ide" src="<%= &subs::icon_for('/images/decipherable/code.png') %>" hint="Coding agent">
 			<% } %>
 		</span>

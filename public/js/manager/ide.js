@@ -385,6 +385,58 @@ function ideContentSet(text, file, win) {
 	ideEditorScrollApply(file || '', w);
 }
 
+// ---- the unsent text and its history --------------------------------------
+// The editor's own textarea is not upgraded (it is a code surface), so it uses
+// the shared text store directly: a draft as it is typed, a version every few
+// seconds of work, and a History button in the navbar. The base is the text the
+// file had when it was opened, so a draft is only put back over the same file
+// it was typed on; a file that moved underneath keeps the server text and the
+// draft waits in History.
+var ideDraftBases = {};
+
+function ideDraftRestore(win, file, serverText) {
+	if (!file) { return; }
+	ideDraftBases[file] = String(serverText == null ? '' : serverText);
+	if (typeof jawnosTextDraftGet !== 'function') { return; }
+	var key = 'ide:' + file;
+	jawnosTextDraftGet(key, function (rec) {
+		if (!rec || !rec.text || rec.text === serverText) { return; }
+		var w = ideWind(win);
+		var content = ideSelect(w, '.ide_content');
+		if ((content.attr('file') || '') !== file) { return; }
+		var say = function (text) {
+			if (typeof jawnosUpdateNote === 'function') {
+				jawnosUpdateNote((typeof jawnosT === 'function') ? jawnosT(text) : text);
+			}
+		};
+		if (String(rec.base || '') !== String(serverText || '')) {
+			say('Unsaved text from an earlier version is kept in History');
+			return;
+		}
+		ideContentSet(rec.text, file, w);
+		say('Restored unsaved text');
+	});
+}
+
+$(document).on('click', '.ide_history', function() {
+	var win = ideWindowOr(this);
+	var content = ideSelect(win, '.ide_content');
+	var file = content.attr('file') || '';
+	if (!file || typeof jawnosTextHistoryShow !== 'function') { return; }
+	var key = 'ide:' + file;
+	jawnosTextHistoryShow(key, this, {
+		label: file,
+		base: ideDraftBases[file] || '',
+		current: function () { return content.val(); },
+		apply: function (text) {
+			ideContentSet(text, file, win);
+			if (typeof jawnosTextDraftPut === 'function') {
+				jawnosTextDraftPut(key, text, ideDraftBases[file] || '');
+			}
+		}
+	});
+});
+
 
 
 // ---- Detach: stay on this build while reviewing ---------------------------
@@ -512,6 +564,7 @@ function ideFileOpen(data) {
 					sel.attr('status', 'active');
 				}
 				st.files[response['file']] = response;
+				ideDraftRestore(win, response['file'], response.content);
 				// the server's active_tab names the file a future open should restore;
 				// two windows share that one record, not this window's tab strip
 				settingSetter({ 'app': 'ide', 'setting': 'active_tab', 'value': file });
@@ -626,6 +679,17 @@ $(document).on('input', '#ide_content', function() {
 	if (typeof st.files[file] != "undefined") {
 		st.files[file]["content"] = t;
 	}
+	if (file && typeof jawnosTextNote === 'function') {
+		jawnosTextNote('ide:' + file, t, ideDraftBases[file] || '');
+	}
+});
+
+// A leave takes a version even if the typing pause never came.
+$(document).on('blur', '#ide_content', function() {
+	var file = $(this).attr('file') || '';
+	if (file && typeof jawnosTextSnapshot === 'function') {
+		jawnosTextSnapshot('ide:' + file, $(this).val(), true);
+	}
 });
 
 $(document).on('click', '#ide_new', function() {
@@ -679,7 +743,12 @@ function ideSaveFile(file, content, done) {
 		type: 'POST',
 		data: { timestamp: Date.now(), file: file, content: content },
 		success: function(response) {
-			if (response.status == 'success' && typeof done === 'function') { done(); }
+			if (response.status == 'success' && typeof done === 'function') {
+				if (typeof jawnosTextDraftClear === 'function') { jawnosTextDraftClear('ide:' + file); }
+				if (typeof jawnosTextSnapshot === 'function') { jawnosTextSnapshot('ide:' + file, content, true); }
+				ideDraftBases[file] = String(content == null ? '' : content);
+				done();
+			}
 		}
 	});
 }

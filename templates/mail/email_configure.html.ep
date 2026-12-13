@@ -38,7 +38,7 @@
 			<input id="email_template_subject" class="email_template_field" field="subject" style="width:100%;" value="<%= $st->{'subject'} %>" magic_vars="<%= $template_magic_vars %>"><br>
 			<%= include 'text_editor_legend', variables => $subject_variables, source_id => '', target => 'email_template_subject' %>
 			<b>Body</b><br>
-			<textarea class="email_template_field" field="body" style="width:100%;height:60%;" upgradeable="yes" magic_vars="<%= $template_magic_vars %>"><%= $st->{'body'} %></textarea>
+			<textarea id="email_template_body" class="email_template_field" field="body" style="width:100%;height:60%;" upgradeable="yes" history_key="email_template:<%= $st->{'purpose'} || 'new' %>" magic_vars="<%= $template_magic_vars %>"><%= $st->{'body'} %></textarea>
 		</span>
 	<% } else { %>
 		<% my $email_server = eval { return decode_json $settings->{'email_config'} } || [{}]; %>

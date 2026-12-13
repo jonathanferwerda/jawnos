@@ -60,6 +60,7 @@ function notesEditOpen(uuid, node) {
 	r.win.find('#notes_edit_category').val(note.attr('category') || 'uncategorized');
 	r.win.find('#notes_edit_status').val(note.attr('status') || 'open');
 	r.win.find('#notes_edit_input').val(text);
+	r.win.find('#notes_edit_input').attr('history_key', 'note:' + uuid);
 	r.root.addClass('edit_open');
 	if (typeof textareaUpgrader == 'function') { textareaUpgrader(); }
 	notesEditFill(uuid, text, 0, r.win);

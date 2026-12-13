@@ -11,6 +11,17 @@ $(document).on('mousemove', '#pseudonym_home', function(m) {
 	pseudonymHomeShower(x,y);
 });
 
+// The history key of an upgraded field: the author's own key when the app can
+// name the document (an email, a note), else the field's id, which the upgrader
+// gives it when it has none. Read at the press, not cached: the Notes editor
+// reuses one textarea for every note and changes the key as the note changes.
+function textEditorHistoryKey(ta) {
+	var key = ta.attr('history_key') || '';
+	if (key) { return key; }
+	var id = ta.attr('id') || '';
+	return id ? ('field:' + id) : '';
+}
+
 function textareaUpgrader() {
 	$('textarea[upgradeable="yes"]').each(function(i,v) {
 		if ($(v).attr('upgraded') != 'yes') {
@@ -91,6 +102,8 @@ function textareaUpgrader() {
 					$(document).on('keyup', '#' + p_id, function(e) {
 						var box = $('#' + p_id);
 						$('#' + id).val(box.text());
+						var hk = textEditorHistoryKey(ta);
+						if (hk && typeof jawnosTextNote === 'function') { jawnosTextNote(hk, box.text()); }
 						if (e.keyCode != 186) { return; }
 						// ${vape}->duration; names the variable outright, so it is eaten
 						// without the wand; anything else waits to be asked for
@@ -107,6 +120,43 @@ function textareaUpgrader() {
 		}
 	});
 }
+
+// The toolbox's History button: the same panel the IDE uses, over the rich
+// editor. A version is put back through the hidden textarea and the editor's own
+// processor, so the words and their formatting stay in step.
+$(document).on('click', '.teb_history', function(e) {
+	e.preventDefault();
+	var tb = $(this).closest('.text_editor_toolbox');
+	var source = tb.attr('source_id') || '';
+	var ta = $('#' + source);
+	if (!ta.length || typeof jawnosTextHistoryShow !== 'function') { return; }
+	var key = textEditorHistoryKey(ta);
+	if (!key) { return; }
+	var box = $('#' + tb.attr('t_id'));
+	jawnosTextHistoryShow(key, this, {
+		label: ta.attr('placeholder') || '',
+		base: '',
+		current: function () { return ta.val(); },
+		apply: function (text) {
+			ta.val(text);
+			if (box.length) {
+				box.html((typeof textEditorProcessor === 'function')
+					? textEditorProcessor(ta)
+					: $('<div>').text(text).html().replace(/\n/g, '<br>'));
+			}
+		}
+	});
+});
+
+// A leave from the rich editor takes a version even if the typing pause never
+// came; the toolbox hides on the same blur.
+$(document).on('blur', '.text_editor', function() {
+	var source = $(this).attr('source_id') || '';
+	var ta = $('#' + source);
+	if (!ta.length || typeof jawnosTextSnapshot !== 'function') { return; }
+	var key = textEditorHistoryKey(ta);
+	if (key) { jawnosTextSnapshot(key, ta.val(), true); }
+});
 
 // The toolbox is shown once the editor is being used, not on hover: a toolbar
 // that appears under a moving pointer is a button pressed by accident.

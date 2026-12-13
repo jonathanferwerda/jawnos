@@ -208,7 +208,7 @@
 					<span class="main_input_preview warranty_preview" app="<%= $a %>"></span>
 				</span>
 			</div>
-			<textarea class="timed_input notes" rows="1" app="<%= $a %>" text="notes" placeholder="<%= &subs::ui('Note') %>" upgradeable="yes" magic_vars="appointment:<%= $a %>"></textarea>
+			<textarea class="timed_input notes" rows="1" app="<%= $a %>" text="notes" placeholder="<%= &subs::ui('Note') %>" upgradeable="yes" history_key="appt_note:<%= $a %>" magic_vars="appointment:<%= $a %>"></textarea>
 			<br>
 			<div class="re_measures" app="<%= $a %>" style="display:none;vertical-align:top;width:100%">
 				<%# fetched by appSectionGrabber() the first time the measures are opened %>
