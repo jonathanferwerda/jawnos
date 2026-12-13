@@ -2149,8 +2149,12 @@ sub ai_chat_parts_with_fallback {
 			my ($placed, $why) = eval { &crew::resolve_model($want) };
 			return $want if $@ || !defined $placed || !length $placed;
 			if ($placed ne $want) {
-				eval { &subs::say_it(($role || 'AI') . ': ' . $want . ' placed as ' . $placed . ' (' . ($why || 'resolved') . ')') }
-					unless $ai_resolve_logged{$want}++;
+				# Logged, not spoken: this runs on the first model call of
+				# every Coding run (and Guide turn), and announcing the
+				# resolved model aloud on each Enter lent the house voice
+				# to a routing detail nobody asked to hear.
+				$log->info('AI: ' . ($role || 'AI') . ': ' . $want . ' placed as ' . $placed . ' (' . ($why || 'resolved') . ')')
+					if $log && !$ai_resolve_logged{$want}++;
 			}
 			return $placed;
 		};

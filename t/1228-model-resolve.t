@@ -203,6 +203,10 @@ my $ai2 = read_file("$root/lib/JawnOS/Domain/Ai2.pm");
 like($ai2, qr/crew::resolve_model/, 'the chat wrapper loads the resolver');
 like($ai2, qr/resolve_model\(\$want\)/, 'and resolves a stored model before the call');
 like($ai2, qr/placed as/, 'and notes a placement that changed the model');
+unlike($ai2, qr/say_it\(\(\$role \|\| 'AI'\) \. ': ' \. \$want \. ' placed as '/,
+	'but does not speak the placement: a Coding run\'s first call used to announce the resolved model aloud');
+like($ai2, qr/\$log->info\('AI: ' \. \(\$role \|\| 'AI'\) \. ': ' \. \$want \. ' placed as '/,
+	'the placement is logged instead, once per wanted model');
 like($ai2, qr/crew::peer_machine_row/, 'and dials the peer through the advert-aware roster lookup');
 
 done_testing();
