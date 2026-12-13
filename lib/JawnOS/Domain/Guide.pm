@@ -3485,6 +3485,7 @@ my %GUIDE_FAST_PARAMS = (
 	budget_query => { mode => 'status' },
 	accounting_query => { mode => 'statement' },
 	market_query => { mode => 'list' },
+	store_query => { mode => 'open' },
 	email_query => { mode => 'count', folder => 'inbox' },
 	gallery_query => { mode => 'list' },
 	news_query => { mode => 'latest' },
@@ -3632,6 +3633,9 @@ sub guide_turn_action_rule {
 	my $market_fast = eval { &subs::_voice_funnel_market_params($question, {}) };
 	return { action => 'market_query', params => $market_fast }
 		if $market_fast && ref $market_fast eq 'HASH';
+	my $store_fast = eval { &subs::_voice_funnel_store_params($question, {}) };
+	return { action => 'store_query', params => $store_fast }
+		if $store_fast && ref $store_fast eq 'HASH';
 	my $email_fast = eval { &subs::_voice_funnel_email_params($question, {}) };
 	return { action => 'email_query', params => $email_fast }
 		if $email_fast && ref $email_fast eq 'HASH';
@@ -3939,6 +3943,12 @@ my $guide_fast_market = sub {
 	return (defined $params && ref $params eq 'HASH') ? $params : undef;
 };
 
+my $guide_fast_store = sub {
+	my ($text, $flat) = @_;
+	my $params = eval { &subs::_voice_funnel_store_params($text, {}) };
+	return (defined $params && ref $params eq 'HASH') ? $params : undef;
+};
+
 my $guide_fast_accounting = sub {
 	my ($text, $flat) = @_;
 	my $params = eval { &subs::_voice_funnel_accounting_params($text, {}) };
@@ -4001,6 +4011,7 @@ sub _guide_fast_params {
 	elsif ($action eq 'email_query') { return $guide_fast_email->($text, $flat) }
 	elsif ($action eq 'gallery_query') { return $guide_fast_gallery->($text, $flat) }
 	elsif ($action eq 'news_query') { return $guide_fast_news->($text, $flat) }
+	elsif ($action eq 'store_query') { return $guide_fast_store->($text, $flat) }
 	# The legacy reads keep their own flattening so the money-account extractor
 	# still sees "what's" as one word.
 	my $legacy = lc(defined $text ? "$text" : '');

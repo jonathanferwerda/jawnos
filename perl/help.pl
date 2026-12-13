@@ -4822,6 +4822,26 @@ sub market_intent_plan {
 	return undef;
 }
 
+# Turn a clear till command into its staged store action:
+#   "ring up testing"
+#   "ring up 2 testing for $5"
+#   "complete the sale cash $20"
+# The returned plan is the executor's to stage - this plan never writes.
+# The item must settle on one catalogue row (or carry a spoken price) and
+# a read question never becomes a plan, so an ambiguous ring is left to
+# the model rather than rung at a guessed price.
+sub store_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $parsed = eval { &subs::_guide_store_command_parse("$question") };
+	return undef unless ref $parsed eq 'HASH' && length($parsed->{'do'} // '');
+	return {
+		action => 'app', app => 'store', do => $parsed->{'do'},
+		params => (ref $parsed->{'params'} eq 'HASH' ? $parsed->{'params'} : {}),
+		final => 1,
+	};
+}
+
 # Turn a clear mark-mail-read command into its staged email action:
 #   "mark all my mail read"
 #   "mark the inbox read"

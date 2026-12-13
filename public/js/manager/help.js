@@ -412,6 +412,7 @@ function helpActionLabel(a) {
 	if (a.action === 'email_query') { return 'Reading your mail…'; }
 	if (a.action === 'gallery_query') { return 'Looking through your photos…'; }
 	if (a.action === 'news_query') { return 'Checking the news…'; }
+	if (a.action === 'store_query') { return 'Reading the till…'; }
 	if (a.action === 'email_query') { return 'Reading your mail…'; }
 	if (a.action === 'gallery_query') { return 'Looking through your photos…'; }
 	if (a.action === 'news_query') { return 'Checking the news…'; }
@@ -974,6 +975,13 @@ function helpDoAction(a, cb, turn, panel) {
 			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read the news.', '', { ok: false }); return; }
 			cb(r.speech || '', r.speech || '', { ok: true });
 		}).fail(function () { cb('I could not read the news.', '', { ok: false }); });
+		return;
+	}
+	if (a.action === 'store_query') {
+		$.get('/manager/help/store_query', { mode: a.mode || '', item: a.item || '', search: a.search || '', q: a.q || '', order: a.order || '', customer: a.customer || '', cx: a.cx || '', uuid: a.uuid || '', period: a.period || '', group: a.group || '', type: a.type || '', category: a.category || '', count: a.count || '', timestamp: a.timestamp || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read the store.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read the store.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'agenda') {

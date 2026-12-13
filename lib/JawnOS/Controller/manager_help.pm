@@ -958,6 +958,7 @@ sub action_34818 {
 			|| $ledger
 			|| &help::bill_intent_plan($question)
 			|| &help::market_intent_plan($question)
+			|| &help::store_intent_plan($question)
 			|| &help::mail_intent_plan($question)
 			|| &help::mail_intent_plan($question)
 			|| &help::media_intent_plan($question, app => $window_app)
@@ -1832,7 +1833,7 @@ sub action_34818 {
 		my %GUIDE_READ_VERB = map { $_ => 1 } qw(
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
-			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query email_query gallery_query news_query
+			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
@@ -3073,6 +3074,40 @@ sub action_37734 {
 		});
 	} || {};
 	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read the news.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
+# The store answer: the till read the panel's own way - open register
+# orders and their totals, catalogue items and prices, what the till sold
+# in a period and its breakdowns, who is on shift and what the drawer
+# should hold, customers and their documents, quotes, categories, the
+# floor plan and its taken seats, and the store printers. "mode" picks
+# the shape; "item"/"search", "customer"/"cx", "uuid" and "period"
+# narrow it. Ringing an item up and completing a sale stay with the
+# staged store app actions.
+# GET /manager/help/store_query
+sub action_37735 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_store_answer({
+			mode => $c->param('mode') || '',
+			item => $c->param('item') || '',
+			search => $c->param('search') || '',
+			q => $c->param('q') || '',
+			order => $c->param('order') || '',
+			customer => $c->param('customer') || '',
+			cx => $c->param('cx') || '',
+			uuid => $c->param('uuid') || '',
+			period => $c->param('period') || '',
+			group => $c->param('group') || '',
+			type => $c->param('type') || '',
+			category => $c->param('category') || '',
+			count => $c->param('count') || '',
+			timestamp => $c->param('timestamp') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read the store.') })
 		unless ref $r eq 'HASH' && $r->{'ok'};
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }

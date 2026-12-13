@@ -2629,6 +2629,148 @@ sub voice_funnel_market_answer {
 	return { handled => 1, kind => 'market', mode => $params->{'mode'}, speech => $r->{'speech'} };
 }
 
+# Turn a store-shaped question into guide_store_answer arguments, or undef
+# when the shape does not settle. Money, budget and inventory shapes stay
+# theirs (balance/budget words decline, and on-hand questions stay the
+# warehouse's), shopping-list shapes stay market's above, and till commands
+# (ring up, complete the sale) decline here for the daily voice mirror,
+# which stages them through the store app actions.
+sub _voice_funnel_store_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	$low =~ s/\s+/ /g;
+	$low =~ s/^\s+|\s+$//g;
+	return undef if $low =~ /\b(?:budget|balance|statement|trial balance|receivables?)\b/;
+	return undef if $low =~ /\bhow\s+(?:many|much)\b.*\b(?:hours|minutes|time)\b/;
+	return undef if $low =~ /\bon hand\b|\brunning low\b.*\bshelf\b|\bshopping list\b|\bwish\s*list\b/;
+	return undef if $low =~ /^(?:please\s+)?(?:ring|sell|complete|finish|close out|checkout|check out|settle)\b/;
+	return undef if $low =~ /\badd\b.+?\b(?:order|till|register)\b/;
+
+	my $args = {};
+	my $mode;
+
+	# The period, when spoken, in the shared period words.
+	my $per = _voice_funnel_fast_period($low);
+	if ($per) {
+		if ($per->{'period'}) {
+			$args->{'period'} = $per->{'period'};
+		}
+		elsif ($per->{'scope'} && $per->{'scope'} =~ /^([0-9]+)last$/) {
+			$args->{'period'} = $1 . ' ' . $per->{'length'} . 's ago';
+		}
+		elsif ($per->{'scope'}) {
+			$args->{'period'} = $per->{'scope'} . ' ' . $per->{'length'};
+		}
+	}
+
+	if ($low =~ /\bopen orders?\b|\borders?\b.*\b(?:open|till|register|counter)\b|\bon (?:the|my) (?:order|till|register|counter)\b|\bwhat(?:'s| is) on (?:the|my) (?:till|register|order|counter)\b|\bwhere.*\border\b.*\b(?:till|register|counter)\b/) {
+		$mode = 'open';
+		if ($low =~ /\bfor\s+(.+?)(?:\s*[?.!]*$)/ && $low !~ /\bopen orders?\b/) {
+			$args->{'order'} = $1;
+		}
+	}
+	elsif ($low =~ /\bwhich (?:printers?|receipt printers?)\b|\bwhat printers?\b.*\b(?:store|receipt|print|till)\b|\bprinters?\b.*\bdefault\b|\bdefault printer\b/) {
+		$mode = 'printers';
+	}
+	elsif ($low =~ /\bfloor\s*plan\b|\bseats?\b.*\bfloor\b|\bwhich tables?\b.*\bfree\b|\bfree tables?\b|\bwhich seats?\b.*\bfree\b|\bhow many (?:seats|tables)\b/) {
+		$mode = 'floor';
+	}
+	elsif ($low =~ /\bwho(?:'s| is)\b.*\b(?:till|shift|register|working)\b|\bon shift\b|\bwho.*\bworking\b.*\btill\b|\bshift\b.*\b(?:today|open|now)\b|\bwho opened (?:a |the )?till\b/
+		|| $low =~ /\b(?:till|drawer)\b.*\bexpected\b|\bdrawer\b.*\bhold\b|\bshift report\b|\bopened_at\b/) {
+		$mode = $low =~ /\b(?:expected|drawer|report|float|cash sales)\b/ ? 'shift' : 'shifts';
+	}
+	elsif ($low =~ /\bquotes?\b/ && $low =~ /\b(?:store|till|register|customer|load|read|show|what|which|latest|newest)\b/) {
+		$mode = $low =~ /\bload\b|\bread\b.*\bquote\b|\bquote\s+[a-z0-9-]{4,}\b/ ? 'quote' : 'quotes';
+		if ($low =~ /\bfor\s+(.+?)(?:\s*[?.!]*$)/) {
+			$args->{'customer'} = $1;
+		}
+	}
+	elsif ($low =~ /\b(?:find|search for|look up|lookup)\b.*\bcustomer\b|\bcustomers?\b.*\b(?:search|find|match|called|named)\b/) {
+		$mode = 'customers';
+		my $words;
+		$words = $1 if $low =~ /\bcustomer\s+(?:called|named)?\s*(.+?)(?:\s*[?.!]*$)/;
+		$words = $1 if !defined $words && $low =~ /\b(?:find|search for|look up)\s+(.+?)(?:\s+customer\b|\s*[?.!]*$)/;
+		return undef unless defined $words && length $words;
+		$words =~ s/^(?:called|named)\s+//;
+		$words =~ s/^\s+|\s+$//g;
+		return undef unless length $words;
+		$args->{'customer'} = $words;
+	}
+	elsif ($low =~ /\bcustomer\b/ && $low =~ /\b(?:how much|balance|total|documents|journal|register|ou?es)\b|\bshow me\b.*\bcustomer\b|\bread\b.*\bcustomer\b/) {
+		$mode = 'customer';
+		my $words;
+		$words = $1 if $low =~ /\bcustomer\s+(.+?)(?:\s*[?.!]*$)/;
+		$words = $1 if !defined $words && $low =~ /\b(?:for|of)\s+(.+?)(?:\s*[?.!]*$)/;
+		$words = $1 if !defined $words && $low =~ /\bshow me\s+(.+?)(?:\s*[?.!]*$)/;
+		return undef unless defined $words && length $words;
+		$words =~ s/^\s+|\s+$//g;
+		$words =~ s/\s+(?:customer|register|journal)$//;
+		return undef unless length $words;
+		$args->{'customer'} = $words;
+	}
+	elsif ($low =~ /\bwhat did (?:we|the till|the store) sell\b|\bhow much (?:did|has) (?:we|the till|the store) (?:sell|sold)\b|\bhow much (?:has|did) the till (?:made|taken|sold)\b|\bsales today\b|\btill (?:sales|total|takings)\b|\bwhat.*\bsold\b.*\b(?:today|this week|this month|this year|yesterday)\b|\bhow many sales\b|\bstore sales\b|\btodays sales\b|\btoday'?s sales\b/) {
+		$mode = 'sales';
+	}
+	elsif ($low =~ /\b(?:sell|sells|sold|stock)\b.*\b(?:in the store|at the store|store|till)\b|\bprice of\b|\bhow much\b.*\b(?:in the store|at the store|at the till)\b|\bfind\b.*\b(?:in the store|at the store)\b|\bis\b.+\b(?:in the store|in the catalogue|on the register)\b|\bdo (?:we|you) sell\b|\bdo we stock\b|\bwhat (?:do we|does the store) (?:sell|stock)\b|\bcategories\b.*\bstore\b|\bstore categories\b/) {
+		$mode = 'find';
+		my $words;
+		$words = $1 if $low =~ /\bprice of\s+(?:the\s+)?(.+?)(?:\s+(?:in|at)\s+(?:the\s+)?(?:store|till|register)\b|\s*[?.!]*$)/;
+		$words = $1 if !defined $words && $low =~ /\bhow much (?:is|does)\s+(?:the\s+)?(.+?)(?:\s+(?:in|at)\s+(?:the\s+)?(?:store|till|register)\b|\s*[?.!]*$)/;
+		$words = $1 if !defined $words && $low =~ /\b(?:find|look for|search for)\s+(?:the\s+)?(.+?)(?:\s+(?:in|at)\s+(?:the\s+)?(?:store|till|register)\b|\s*[?.!]*$)/;
+		$words = $1 if !defined $words && $low =~ /\bdo (?:we|you) (?:sell|stock)\s+(?:the\s+)?(.+?)(?:\s*[?.!]*$)/;
+		$words = $1 if !defined $words && $low =~ /\bis\s+(?:the\s+)?(.+?)\s+(?:in the store|in the catalogue|on the register)\b/;
+		$words = $1 if !defined $words && $low =~ /\bwhat (?:do we|does the store) (?:sell|stock)\s+(.+?)(?:\s*[?.!]*$)/;
+		if (!defined $words && $low =~ /\bcategor/) {
+			$mode = 'categories';
+		}
+		else {
+			return undef unless defined $words && length $words;
+			$words =~ s/^\s+|\s+$//g;
+			$words =~ s/\s+(?:in|at)\s+(?:the\s+)?(?:store|till|register)$//;
+			return undef unless length $words;
+			$args->{'search'} = $words;
+			$mode = 'item' if $low =~ /\bprice of\b|\bhow much\b|\bis\b.+\b(?:store|catalogue|register)\b|\bdo (?:we|you) sell\b|\bdo we stock\b/;
+		}
+	}
+	elsif ($low =~ /\bhow many\b.*\b(?:open orders?|sales)\b/) {
+		$mode = $low =~ /\bsales\b/ ? 'sales' : 'open';
+	}
+	elsif ($low =~ /\bopen orders?\b|\bregister\b.*\btotal\b|\border total\b/) {
+		$mode = 'open';
+	}
+	else {
+		return undef;
+	}
+
+	# A named item must settle on one catalogue row for a find/item read;
+	# an unsettled name declines rather than guessing the price.
+	if (($mode eq 'find' || $mode eq 'item') && length($args->{'search'} // '')) {
+		my $hit = eval { &subs::_guide_store_match_one($args->{'search'}) };
+		return undef unless $hit;
+		$args->{'item'} = $hit->{'app'};
+		$args->{'search'} = $hit->{'name'} // $args->{'search'};
+	}
+	if ($mode eq 'customer' || $mode eq 'customers') {
+		my $words = $args->{'customer'} // '';
+		my $hits = eval { &subs::_guide_store_customers_search($words, 5) } || [];
+		return undef unless @{$hits};
+	}
+
+	$args->{'mode'} = $mode;
+	return $args;
+}
+
+sub voice_funnel_store_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_store_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_store_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	return { handled => 1, kind => 'store', mode => $params->{'mode'}, speech => $r->{'speech'} };
+}
+
 # Turn an email-shaped question into guide_email_answer arguments, or
 # undef when the shape does not settle. Mark-read commands are staged
 # through the email app action here (the executor holds the write for the
@@ -3464,6 +3606,13 @@ sub voice_funnel_fast($text, $meta = {}) {
 	# they already speak; this parser settles the rest.
 	my $market = &voice_funnel_market_answer($text, $meta);
 	return $market if $market;
+	# The till itself: open orders and their totals, catalogue prices,
+	# what sold in a period, who is on shift, customers, quotes, the
+	# floor and the printers. Money, budget and on-hand shapes decline
+	# above (their own parsers ran first), and till commands decline to
+	# the daily voice mirror below.
+	my $store = &voice_funnel_store_answer($text, $meta);
+	return $store if $store;
 	# Mail, the gallery and the magazine in that order: each declines the
 	# others' shapes (budget words, duration shapes, music shapes) before
 	# claiming its own.

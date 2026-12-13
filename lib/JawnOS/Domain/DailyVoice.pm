@@ -252,6 +252,31 @@ sub _daily_add_bill($text, $meta) {
 	};
 }
 
+# ---- the till ----------------------------------------------------------------
+# "Ring up testing" and "complete the sale" at the counter, spoken from the
+# watch: the same settled parse the Guide screen uses (the item must settle
+# on one catalogue row, or carry a spoken price), staged through the store
+# app actions like pay. The parsed item is echoed before the executor's
+# confirm speech, so a yes is never given to a ring nobody named.
+sub _daily_store($text, $meta) {
+	my $parsed = eval { &subs::_guide_store_command_parse($text) };
+	return undef unless ref $parsed eq 'HASH' && length($parsed->{'do'} // '');
+	my $params = ref $parsed->{'params'} eq 'HASH' ? $parsed->{'params'} : {};
+	my $r = _daily_app_action('store', $parsed->{'do'}, $params, $meta);
+	return undef unless ref $r eq 'HASH' && ($r->{'ok'} || $r->{'confirm'});
+	my $speech = $r->{'speech'} // '';
+	return undef unless length $speech;
+	my $label = $parsed->{'label'} // ($parsed->{'do'} eq 'sale' ? 'complete the sale' : 'ring that up');
+	$label = ucfirst($label);
+	$label .= ' x' . $params->{'quantity'} if ($parsed->{'do'} // '') eq 'sell' && ($params->{'quantity'} // 1) != 1;
+	return {
+		handled => 1,
+		kind => $parsed->{'do'} eq 'sale' ? 'store_sale' : 'store_sell',
+		speech => $label . ': ' . $speech,
+		($r->{'staged'} ? (staged => $r->{'staged'}) : ()),
+	};
+}
+
 # ---- 70. what was bought at a shop -----------------------------------------
 # "What did I buy at Costco last month" reads the money ledger's expense rows for
 # one vendor and period. The item is often blank on an imported receipt, so the
@@ -526,6 +551,8 @@ sub voice_daily_answer($text, $meta = {}) {
 	$r = _daily_pay($text, $meta);
 	return $r if $r;
 	$r = _daily_add_bill($text, $meta);
+	return $r if $r;
+	$r = _daily_store($text, $meta);
 	return $r if $r;
 	$r = _daily_purchases($text, $meta);
 	return $r if $r;
