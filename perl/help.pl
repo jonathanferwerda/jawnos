@@ -4718,6 +4718,201 @@ sub start_intent_plan {
 	return { action => 'create', app => $app, type => 'start', final => 1 };
 }
 
+# ---- a start the person put off a little ----------------------------------
+# "I want to take a walk in a minute" is not a wish, it is a walk staged to
+# begin in a minute. The model read the want as conversation and well-wished
+# the person, so no appointment was proposed. The shape read here is one
+# lead-in ("I want to", "I'm going to", "I'll", "let's"), an activity the
+# appointment layer knows, and a moment ahead ("in a minute", "in 20 minutes",
+# "at 3pm", "after an hour"). It returns the same create start_intent_plan
+# returns, with the moment in `when` and the question the person answers in
+# `text`. A bare "I want to take a walk" has no moment yet: it asks "Now, or
+# in a minute?" and holds the two answers as the conversation's pending choice,
+# so the next line stages the walk instead of starting a new topic.
+my $DELAYED_SPAN = qr/(?:\d+(?:\.\d+)?|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty)(?:\s+and\s+a\s+half)?\s+(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?)/;
+
+# Action nouns that name an app action or a device, never an appointment to
+# delay; "start music" and "start a timer" keep their own verbs.
+my %DELAYED_NOT_APPOINTMENT = map { $_ => 1 } qw(
+	timer countdown music game games screening screen vpn recording record
+	notification alarm
+);
+
+sub _delayed_span {
+	my ($text) = @_;
+	return 0 unless defined $text && !ref $text && length $text;
+	my $t = lc "$text";
+	$t =~ s/^\s+|\s+$//g;
+	return $t =~ /^$DELAYED_SPAN(?:\s+from\s+now)?$/ ? 1 : 0;
+}
+
+sub _delayed_clock {
+	my ($text) = @_;
+	return 0 unless defined $text && !ref $text && length $text;
+	my $t = lc "$text";
+	$t =~ s/^\s+|\s+$//g;
+	return 1 if $t =~ /^\d{1,2}(?::\d{2})?\s*(?:am|pm)$/;
+	return 1 if $t =~ /^\d{1,2}:\d{2}$/;
+	return 1 if $t =~ /^(?:noon|midnight)$/;
+	return 0;
+}
+
+# The activity word or phrase, resolved the way a start is: a walk or a drive
+# names the SESSION app its start is filed under, and any other appointment app
+# the house knows resolves by its own name. A trailing activity word is dropped
+# once, as start_intent_plan does, so "sausages cooking" still finds sausages.
+sub _delayed_activity_app {
+	my ($text) = @_;
+	my $a = lc(defined $text ? "$text" : '');
+	$a =~ s/[\x{2018}\x{2019}]/'/g;
+	$a =~ s/^\s+|\s+$//g;
+	$a =~ s/[.!?]+$//;
+	$a =~ s/^(?:go|going|take|taking|have|having|do|doing|get|getting|start|starting|begin|beginning)\s+//;
+	$a =~ s/^(?:for|on|out\s+for|out\s+on)\s+//;
+	$a =~ s/^(?:a|an|the|my|our|your|some)\s+//;
+	$a =~ s/\s+(?:please|for\s+me)$//;
+	$a =~ s/^\s+|\s+$//g;
+	return undef unless length $a;
+	return undef if $DELAYED_NOT_APPOINTMENT{$a};
+	my ($first) = split ' ', $a;
+	if (defined $first && length $first && exists $DATA_PLAN_SESSION_WORD{$first}) {
+		my $session = $DATA_PLAN_SESSION_WORD{$first};
+		my $app = _data_plan_app_resolve($session);
+		$app = _data_plan_app_resolve_word($session) unless defined $app && length $app;
+		return $app if defined $app && length $app;
+	}
+	my $app = _data_plan_app_resolve($a);
+	$app = _data_plan_app_resolve_word($a) unless defined $app && length $app;
+	if ((!defined $app || !length $app) && $a =~ /\s/) {
+		my $trimmed = $a;
+		if ($trimmed =~ s/\s+(?:cooking|running|walking|driving|playing|working|recording|studying|reading|eating|drinking|sleeping|programming|exercising)$//) {
+			$app = _data_plan_app_resolve($trimmed);
+			$app = _data_plan_app_resolve_word($trimmed) unless defined $app && length $app;
+		}
+	}
+	return $app;
+}
+
+sub _delayed_start_text {
+	my ($app, $moment) = @_;
+	my $label = eval { &subs::format_name($app) };
+	$label = $app unless defined $label && !ref $label && length $label;
+	$label = lc $label;
+	# the appointment app "driving" is the person's drive; a walk, a drive or
+	# a run reads with an article, another app by its own name
+	$label = 'drive' if $label eq 'driving';
+	my $article = ($label =~ /^(?:walk|walking|drive|driving|run|running|ride|swim)$/) ? 'a ' : '';
+	$moment = 'now' unless defined $moment && length $moment;
+	return 'Start ' . $article . $label . ' ' . $moment . '?';
+}
+
+sub delayed_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $raw = lc "$question";
+	$raw =~ s/[\x{2018}\x{2019}]/'/g;
+	$raw =~ s/^\s+|\s+$//g;
+	$raw =~ s/[.!?]+$//;
+	$raw =~ s/\s+/ /g;
+	# the lead-in: a want, an intention, or an invitation
+	return undef unless $raw =~ /^(?:i\s+want\s+to|i\s+would\s+like\s+to|i\s*'?d\s+like\s+to|i\s*'?m\s+going\s+to|i\s+am\s+going\s+to|i\s*'?ll|i\s+will|let\s*'?s|lets)\s+(.+)$/;
+	my $rest = $1;
+	$rest =~ s/^\s+|\s+$//g;
+	return undef unless length $rest;
+
+	my ($activity, $when, $moment) = ($rest, '', '');
+	# Read the moment from the right, so "a walk in the park in a minute" keeps
+	# the park as part of the activity.
+	if ($rest =~ /^(.*)\s+(in|after|at)\s+(.+)$/) {
+		my ($act, $marker, $tail) = ($1, $2, $3);
+		$act =~ s/^\s+|\s+$//g;
+		$tail =~ s/^\s+|\s+$//g;
+		if ($marker eq 'at' && _delayed_clock($tail)) {
+			my $day = '';
+			if ($act =~ /\s+(tomorrow|tonight|today)$/) {
+				$day = $1;
+				$act =~ s/\s+(?:tomorrow|tonight|today)$//;
+			}
+			$activity = $act;
+			$when = length $day ? "$day at $tail" : $tail;
+			$moment = length $day ? $when : "at $tail";
+		}
+		elsif ($marker ne 'at' && _delayed_span($tail)) {
+			$activity = $act;
+			$when = "in $tail";
+			$moment = $when;
+		}
+	}
+	elsif ($rest =~ /^(.*)\s+(now|right\s+now)$/) {
+		$activity = $1;
+		$activity =~ s/^\s+|\s+$//g;
+		$when = 'now';
+		$moment = 'now';
+	}
+
+	my $app = _delayed_activity_app($activity);
+	return undef unless defined $app && length $app;
+
+	# No moment: ask the one question the two answers finish, and hold them.
+	if (!length $when) {
+		return {
+			action => 'say',
+			text => 'Now, or in a minute?',
+			pending_choice => {
+				action => { action => 'create', app => $app, type => 'start' },
+				candidates => [
+					{ label => 'Now' },
+					{ label => 'In a minute' },
+				],
+				single => 0,
+			},
+			final => 1,
+		};
+	}
+
+	return {
+		action => 'create', app => $app, type => 'start',
+		when => $when, text => _delayed_start_text($app, $moment), final => 1,
+	};
+}
+
+# The answer to the delayed start's question. "Now" stages it at once; a span
+# ("in a minute", "in 5 minutes", "after an hour") stages it at that moment.
+# Anything else is a new request, not an answer, and returns undef so the turn
+# keeps its own reading.
+sub delayed_intent_answer {
+	my ($question, $pending) = @_;
+	return undef unless ref $pending eq 'HASH';
+	my $action = ref $pending->{'action'} eq 'HASH' ? $pending->{'action'} : {};
+	return undef unless ($action->{'action'} // '') eq 'create';
+	return undef unless (($action->{'type'} // '') eq 'start');
+	my $app = $action->{'app'};
+	return undef unless defined $app && !ref $app && length $app;
+	my $raw = lc(defined $question ? "$question" : '');
+	$raw =~ s/[\x{2018}\x{2019}]/'/g;
+	$raw =~ s/^\s+|\s+$//g;
+	$raw =~ s/[.!?]+$//;
+	$raw =~ s/\s+/ /g;
+	$raw =~ s/\s+(?:please|thanks)$//;
+	return undef unless length $raw;
+	my ($when, $moment) = ('', '');
+	if ($raw =~ /^(?:right\s+)?now$/) {
+		$moment = 'now';
+	}
+	elsif ($raw =~ /^(?:in|after)\s+(.+)$/ && _delayed_span($1)) {
+		$when = "in $1";
+		$moment = $when;
+	}
+	else {
+		return undef;
+	}
+	return {
+		action => 'create', app => $app, type => 'start',
+		(length $when ? (when => $when) : ()),
+		text => _delayed_start_text($app, $moment), final => 1,
+	};
+}
+
 # ---- completion acknowledgments --------------------------------------------
 # "You did complete it successfully" is the person closing the loop on the turn
 # before, not a new request; answering it re-ran the write. These exact shapes

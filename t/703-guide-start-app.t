@@ -1,4 +1,4 @@
-# tests-for: perl/help.pl lib/JawnOS/Manager/Part29.pm lib/JawnOS/Controller/manager_help.pm
+# tests-for: perl/help.pl lib/JawnOS/Manager/Part01.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Controller/manager_help.pm
 # covers:    Starting a named appointment app. start_intent_plan turns "start
 #           sausages" into the Guide's create with type start (the session the
 #           appointment log records) instead of a capability search; "start a
@@ -11,6 +11,12 @@
 #           "what can you do" still lists. The guide-answer cache key is versioned
 #           so the pre-fix "start sausages" dump can never answer the corrected
 #           turn, and the prompt hands capabilities the person's object words.
+#           The delayed start reads "I want to take a walk in a minute" as that
+#           walk staged for the moment (delayed_intent_plan), a bare "I want to
+#           take a walk" asks Now, or in a minute? and holds the answers, and
+#           delayed_intent_answer completes the held start from "now" or a span.
+#           guide_when_ms reads the plan's words as the moment the stage route
+#           writes.
 
 use strict;
 use warnings;
@@ -30,11 +36,14 @@ require JawnOS::Domain::Loader;
 require "$root/perl/gb.pl";
 require "$root/perl/help.pl";
 require 'JawnOS/Manager/Part29.pm';
+require 'JawnOS/Manager/Part01.pm';
 require "$root/lib/JawnOS/Controller/manager_help.pm";
 
 subs::preload($_) for qw(
 	unformat_name format_name setting_grabber setting_setter
 	agent_tool_active_bindings rightNow controller_builder
+	resolve_when date_leftover number_words_to_digits time_abbrev_translator
+	ago_calc usual_ritual_time clock_zone_house clock_zone_text clock_zone_adopt
 );
 
 # A small, fixed appointment layer for the intent: "sausages" and "email test"
@@ -114,6 +123,145 @@ is_deeply(
 	{ action => 'say', text => 'What would you like me to start?', final => 1 },
 	'a bare "start" asks what to start instead of dumping the catalogue',
 );
+}
+
+# ----------------------------------------------------- the delayed start
+# "I want to take a walk in a minute" is a walk staged to begin in a minute,
+# not a wish: the plan is the same create/start with the moment in `when`. A
+# bare activity has no moment yet, so it asks the one question the next line
+# finishes and holds the answers as the conversation's pending choice.
+{
+	local *subs::appointment_names = sub { { walk => 1, driving => 1, sausages => 1, music => 1 } };
+	local *subs::unformat_name = sub {
+		my $s = lc($_[0] // '');
+		$s =~ s/[^a-z0-9]+/_/g;
+		$s =~ s/^_+|_+$//g;
+		return $s;
+	};
+	local *subs::guide_name_normalize = sub {
+		my $s = lc($_[0] // '');
+		$s =~ s/[^\p{L}\p{N}]+//g;
+		return $s;
+	};
+	local *subs::guide_aka_read = sub { {} };
+	local *subs::guide_aliases_read = sub { {} };
+
+	is_deeply(
+		help::delayed_intent_plan('I want to take a walk in a minute'),
+		{
+			action => 'create', app => 'walk', type => 'start',
+			when => 'in a minute', text => 'Start a walk in a minute?', final => 1,
+		},
+		'"I want to take a walk in a minute" stages a walk one minute from now',
+	);
+	is_deeply(
+		help::delayed_intent_plan("I'm going to take a walk in a minute"),
+		{
+			action => 'create', app => 'walk', type => 'start',
+			when => 'in a minute', text => 'Start a walk in a minute?', final => 1,
+		},
+		'"I am going to" is the same delayed start',
+	);
+	is_deeply(
+		help::delayed_intent_plan("I'll walk in 20 minutes"),
+		{
+			action => 'create', app => 'walk', type => 'start',
+			when => 'in 20 minutes', text => 'Start a walk in 20 minutes?', final => 1,
+		},
+		"a contraction and a number of minutes both read",
+	);
+	is_deeply(
+		help::delayed_intent_plan("let's go for a drive in an hour"),
+		{
+			action => 'create', app => 'driving', type => 'start',
+			when => 'in an hour', text => 'Start a drive in an hour?', final => 1,
+		},
+		'a drive resolves to the driving session and reads as a drive',
+	);
+	is_deeply(
+		help::delayed_intent_plan('I want to take a walk at 3pm'),
+		{
+			action => 'create', app => 'walk', type => 'start',
+			when => '3pm', text => 'Start a walk at 3pm?', final => 1,
+		},
+		'an "at <clock>" moment is the staged time, said back with "at"',
+	);
+	is_deeply(
+		help::delayed_intent_plan('I want to take a walk after 20 minutes'),
+		{
+			action => 'create', app => 'walk', type => 'start',
+			when => 'in 20 minutes', text => 'Start a walk in 20 minutes?', final => 1,
+		},
+		'"after <span>" is the same forward moment',
+	);
+	is_deeply(
+		help::delayed_intent_plan('I want to start sausages in 5 minutes'),
+		{
+			action => 'create', app => 'sausages', type => 'start',
+			when => 'in 5 minutes', text => 'Start sausages in 5 minutes?', final => 1,
+		},
+		'any known appointment app takes the same delayed start',
+	);
+	is_deeply(
+		help::delayed_intent_plan('I want to take a walk now'),
+		{
+			action => 'create', app => 'walk', type => 'start',
+			when => 'now', text => 'Start a walk now?', final => 1,
+		},
+		'a trailing now stages it at once instead of asking again',
+	);
+
+	# A bare activity asks, and the ask carries what the answers finish.
+	my $ask = help::delayed_intent_plan('I want to take a walk');
+	is($ask->{'action'}, 'say', 'a bare activity is a question, not a staged write');
+	is($ask->{'text'}, 'Now, or in a minute?', 'the question offers the two answers');
+	is($ask->{'final'}, 1, 'the question is final so the model is not asked');
+	my $held = $ask->{'pending_choice'};
+	is($held->{'action'}{'action'}, 'create', 'the held request is a create');
+	is($held->{'action'}{'app'}, 'walk', 'for the activity the person named');
+	is($held->{'action'}{'type'}, 'start', 'as a start');
+	is_deeply([ map { $_->{'label'} } @{ $held->{'candidates'} || [] } ],
+		[ 'Now', 'In a minute' ], 'with the two answers the question offered');
+	ok(!$held->{'single'}, 'two answers, not a yes/no');
+
+	# "in the park" is not a moment: it is still a bare walk, so it asks.
+	my $park = help::delayed_intent_plan('I want to take a walk in the park');
+	is($park->{'action'}, 'say', 'a place, not a moment, still asks');
+
+	is(help::delayed_intent_plan('tell me a story about the weather'), undef,
+		'an unrelated sentence is not captured');
+	is(help::delayed_intent_plan('I want to buy milk'), undef,
+		'a want with no known activity is left to the model');
+	is(help::delayed_intent_plan('I want to start a timer'), undef,
+		'a timer keeps its own start, not an appointment');
+	is(help::delayed_intent_plan('I want to start music'), undef,
+		'music keeps its own transport, not an appointment');
+
+	# The answer to the question, read from the held request.
+	my $now = help::delayed_intent_answer('now', $held);
+	is_deeply($now, {
+		action => 'create', app => 'walk', type => 'start',
+		text => 'Start a walk now?', final => 1,
+	}, 'a bare "now" stages the held walk at once');
+	my $later = help::delayed_intent_answer('in a minute', $held);
+	is_deeply($later, {
+		action => 'create', app => 'walk', type => 'start',
+		when => 'in a minute', text => 'Start a walk in a minute?', final => 1,
+	}, 'a bare "in a minute" stages the held walk then');
+	my $five = help::delayed_intent_answer('in 5 minutes', $held);
+	is($five->{'when'}, 'in 5 minutes', 'any span completes the held start');
+	is(help::delayed_intent_answer('yes', $held), undef,
+		'a bare yes is the confirmation path, not the moment answer');
+	is(help::delayed_intent_answer('what is the weather', $held), undef,
+		'an unrelated line does not consume the held start');
+
+	# The stage route resolves the plan's words the way the clock does, so the
+	# walk is staged a minute ahead, not at the moment the person typed it.
+	{
+		local *subs::rightNow = sub { 1800000000000 };
+		is(Manager::guide_when_ms('in a minute'), 1800000000000 + 60_000,
+			'the staged "in a minute" lands one minute ahead');
+	}
 }
 
 # ------------------------------------------------- the capabilities word plan

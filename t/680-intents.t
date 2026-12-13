@@ -1,4 +1,4 @@
-# tests-for: perl/help.pl lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Domain/Guide.pm lib/JawnOS/Domain/Loader.pm public/js/manager/help/02_converse_coding_wiring.js
+# tests-for: perl/help.pl lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Domain/Guide.pm lib/JawnOS/Domain/Loader.pm public/js/manager/help.js public/js/manager/help/02_converse_coding_wiring.js public/js/manager/thejawn_companion.js
 # covers:    The deterministic intents that replaced the model on the confounded
 #           live turns. media_intent_plan turns "open music and play X" into one
 #           play_music action (never open_app alone) and "next/previous chapter,
@@ -12,7 +12,11 @@
 #           weekday/weekend row, and says the verb back; a missing table, an
 #           unknown app or an empty read stays with the model. POST /manager/help/act answers a recognised intent
 #           without calling the model and marks the reply final, and the browser
-#           wiring stops after a final action.
+#           wiring stops after a final action. A delayed start reaches the act
+#           route as a create/start with its moment and question; a bare activity
+#           asks Now, or in a minute? and the next line, "in a minute", completes
+#           the held start without the model. The staged create asks with the
+#           plan's own question, and the bubble's bare yes promotes it.
 
 use strict;
 use warnings;
@@ -650,6 +654,8 @@ subs::db_query('delete from guide_turn');
 	}
 }
 
+my %act_settings;
+
 sub act {
 	my ($question, $model_text) = @_;
 	my $model_calls = 0;
@@ -663,7 +669,20 @@ sub act {
 	{
 		local *subs::rightNow = sub { 1800000000000 };
 		local *subs::device_setter = sub { 'intents-test' };
-		local *subs::setting_grabber = sub { undef };
+		# The Guide's working memory is a setting; keep it in this hash so the
+		# two turns of a delayed start see each other, and leave every other
+		# setting absent as before.
+		local *subs::setting_grabber = sub {
+			my ($o) = @_;
+			return undef unless ref $o eq 'HASH';
+			return $act_settings{ ($o->{'app'} // '') . "\x1f" . ($o->{'setting'} // '') };
+		};
+		local *subs::setting_setter = sub {
+			my ($o) = @_;
+			return 0 unless ref $o eq 'HASH';
+			$act_settings{ ($o->{'app'} // '') . "\x1f" . ($o->{'setting'} // '') } = $o->{'value'};
+			return 1;
+		};
 		local *subs::ai_role_thinking_effective = sub { 0 };
 		local *subs::guide_turn_prune = sub { 0 };
 		local *subs::voice_funnel_resolve = sub { { ok => 0 } };
@@ -680,7 +699,7 @@ sub act {
 			$cb->($cc, { text => $model_text, thinking => '' });
 		};
 		# The start-time read needs the catalog and a row.
-		local *subs::appointment_names = sub { { dinner => 1, music => 1, sausages => 1 } };
+		local *subs::appointment_names = sub { { dinner => 1, music => 1, sausages => 1, walk => 1, driving => 1 } };
 		local *subs::unformat_name = sub { lc $_[0] };
 		local *subs::guide_name_normalize = sub { lc $_[0] };
 		local *subs::guide_aka_read = sub { {} };
@@ -740,6 +759,33 @@ sub act {
 }
 
 {
+	my ($out, $calls) = act('I want to take a walk in a minute', '{"action":"say","text":"the model"}');
+	is($out->{'action'}{'action'}, 'create', 'a delayed activity is the create action');
+	is($out->{'action'}{'app'}, 'walk', 'against the walk session app');
+	is($out->{'action'}{'type'}, 'start', 'as a start');
+	is($out->{'action'}{'when'}, 'in a minute', 'with the moment the person named');
+	is($out->{'action'}{'text'}, 'Start a walk in a minute?',
+		'and the question the person answers');
+	is($out->{'final'}, 1, 'the staged start is final');
+	is($calls, 0, 'the model is not called');
+}
+
+{
+	my ($ask, $calls) = act('I want to take a walk', '{"action":"say","text":"the model"}');
+	is($ask->{'action'}{'action'}, 'say', 'a bare activity asks instead of guessing a time');
+	is($ask->{'action'}{'text'}, 'Now, or in a minute?', 'and offers the two answers');
+	is($ask->{'final'}, 1, 'the question is final');
+	is($calls, 0, 'the model is not called for the question');
+
+	my ($out, $answers) = act('in a minute', '{"action":"say","text":"the model"}');
+	is($out->{'action'}{'action'}, 'create', 'the answer completes the held start');
+	is($out->{'action'}{'app'}, 'walk', 'for the activity asked about');
+	is($out->{'action'}{'when'}, 'in a minute', 'at the moment the answer named');
+	is($out->{'final'}, 1, 'and the completed start is final');
+	is($answers, 0, 'the model is not called for the answer');
+}
+
+{
 	my ($out, $calls) = act('you did complete it successfully', '{"action":"say","text":"the model"}');
 	is($out->{'action'}{'action'}, 'say', 'a completion acknowledgment is a plain say');
 	is($out->{'action'}{'text'}, 'Done.', 'and says Done');
@@ -772,6 +818,18 @@ sub act {
 		'and stops after a successful final action');
 	like($js, qr/helpAgentAnswer\(obs, r && r\.turn, result\.outcome \|\| 'ran'\)/,
 		'answering with the final observation and the outcome it had');
+}
+
+# The staged create the delayed start hands the browser asks with the plan's
+# own question, and the bubble's bare yes promotes it through the same staged
+# path every proposal uses.
+{
+	my $help_js = read_file(root() . '/public/js/manager/help.js');
+	like($help_js, qr/typeof a\.text === 'string' && a\.text\.length/,
+		'the create asks the plan question when it carries one');
+	my $bubble_js = read_file(root() . '/public/js/manager/thejawn_companion.js');
+	like($bubble_js, qr/thejawnBubbleAffirmative\(said\)\) \{ thejawnBubbleResolveStaged\('promote'/,
+		'a bare yes in the bubble promotes the staged proposal');
 }
 
 done_testing();

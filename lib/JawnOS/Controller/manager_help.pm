@@ -885,13 +885,37 @@ sub action_34818 {
 			});
 			return;
 		}
-		my $intent = $ledger
+		# A bare activity ("I want to take a walk") was answered with "Now, or
+		# in a minute?"; the next line is that answer, not a new question, and
+		# completes the same staged start. A line that names neither is left
+		# alone, and the pending choice stays for the model to read.
+		my $delayed_answer;
+		if (length $conversation) {
+			my $pending = eval { &subs::guide_memory_pending_get($conversation) };
+			if (ref $pending eq 'HASH' && $allowed->{'create'}) {
+				$delayed_answer = &help::delayed_intent_answer($question, $pending);
+				eval { &subs::guide_memory_pending_clear($conversation) }
+					if ref $delayed_answer eq 'HASH';
+			}
+		}
+		my $intent = $delayed_answer
+			|| $ledger
 			|| &help::media_intent_plan($question, app => $window_app)
+			|| &help::delayed_intent_plan($question)
 			|| &help::start_intent_plan($question)
 			|| &help::quick_reply_plan($question);
 		if (ref $intent eq 'HASH' && length($intent->{'action'} // '')
 			&& $allowed->{ $intent->{'action'} }) {
 			my %out = %{$intent};
+			# A delayed start with no moment holds its two answers as this
+			# conversation's pending choice; only a surface that may write
+			# holds it, so a read-only turn never stages the next one.
+			my $held_choice = delete $out{'pending_choice'};
+			if (ref $held_choice eq 'HASH' && $allowed->{'create'} && length $conversation) {
+				$held_choice->{'question'} = $question;
+				$held_choice->{'asked_at'} = &subs::rightNow();
+				eval { &subs::guide_memory_pending_set($conversation, $held_choice) };
+			}
 			my $is_final = $out{'final'} ? 1 : 0;
 			delete $out{'final'};
 			my $verb = delete $out{'action'};

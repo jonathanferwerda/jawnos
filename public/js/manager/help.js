@@ -642,7 +642,8 @@ function helpDoAction(a, cb, turn, panel) {
 			}
 			helpStagedSet(panel, r.staged);
 			cb('Staged a "' + who + '" appointment' + when_text + '. It is NOT saved yet.',
-				'I have staged it - say yes and I will save it.', { ok: true, staged: true, outcome: 'staged' });
+				(typeof a.text === 'string' && a.text.length) ? a.text : 'I have staged it - say yes and I will save it.',
+				{ ok: true, staged: true, outcome: 'staged' });
 		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not stage that.', '', { ok: false }); });
 		return;
 	}

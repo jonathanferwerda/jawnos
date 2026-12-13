@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5628 - guide: stage a walk the person asked for in a minute
 - v0.1.5627 - guide: carry the old thejawn_bubble thread into the per-character key
 - v0.1.5626 - coding agent: surface an unqueued branch and offer the landing press
 - coding agent: one tool table with surfaces, no dead verbs, current protocols
