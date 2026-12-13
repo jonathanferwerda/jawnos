@@ -11,7 +11,8 @@
 #            seek that keeps the run and the relay (no re-dial), a close that stops
 #            the engine, a clean end that sends `end`, a clean end after a recovered
 #            decoder restart that keeps a stale `last_error` (only `end_reason` tells
-#            it apart), a lost relay that sends an error, a busy engine that is left
+#            it apart), a close that carried no fragment (a wedged start) that sends
+#            an error and never an `end`, a lost relay that sends an error, a busy engine that is left
 #            alone, a stale stream run that is replaced, a live replan that keeps
 #            the run, relay and stream id (read-ahead off), a read-ahead replan that
 #            flushes the lead with an
@@ -1212,6 +1213,11 @@ for my $case (
 	}), 'the run starts before it ends');
 	my $conn = accept_stream($listener);
 	if ($conn) { binmode $conn; $conn->autoflush(1); }
+	# A clean end only follows a picture: give the relay one fragment before the
+	# sink closes, or the route rightly calls the close a failed start.
+	if ($conn) { print $conn 'fragment'; $conn->flush; }
+	ok(pump_until(sub { scalar(sent_binaries($c)) }),
+		'a fragment reaches the browser before the end');
 
 	close($conn) if $conn;
 	ok(pump_until(sub {
@@ -1222,6 +1228,36 @@ for my $case (
 	ok(!$c->{'finished'}, 'the browser keeps its socket to play the tail out');
 
 	$c->{'handlers'}{'finish'}->($c);
+}
+
+# --- a run that closes without a fragment is a fault, not an end -------------
+# A wedged engine answers status and start but closes its sink at once (laptop,
+# 2026-12-13). That is a failed start, so the player must reconnect or stop - a
+# clean `end` there made it skip to the next episode.
+{
+	my $listener = start_stream_server();
+	my $port = $listener->sockport;
+	my ($path, $log) = start_engine(mode => 'ends', port => $port);
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+	local *subs::media_path_allowed = sub { 1 };
+
+	my $c = MseFakeController->new(auth => 'approved');
+	$route->($c);
+	$c->{'handlers'}{'text'}->($c, hello_json());
+	$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'start' }));
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	}), 'the wedged run answers with a stream');
+	my $conn = accept_stream($listener);
+	if ($conn) { binmode $conn; $conn->autoflush(1); }
+
+	close($conn) if $conn;
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'error' } sent_texts($c));
+	}), 'a relay that carried no fragment sends an error');
+	is(scalar(grep { ($_->{'type'} // '') eq 'end' } sent_texts($c)), 0,
+		'and never a clean end that would skip the episode');
+	ok($c->{'finished'}, 'the browser socket closes to reconnect');
 }
 
 # --- a clean end after a recovered restart still ends the episode ------------
@@ -1244,6 +1280,10 @@ for my $case (
 	}), 'the recovered run starts before it ends');
 	my $conn = accept_stream($listener);
 	if ($conn) { binmode $conn; $conn->autoflush(1); }
+	# The clean end still needs a picture on the wire first.
+	if ($conn) { print $conn 'fragment'; $conn->flush; }
+	ok(pump_until(sub { scalar(sent_binaries($c)) }),
+		'a fragment reaches the browser before the recovered end');
 
 	close($conn) if $conn;
 	ok(pump_until(sub {

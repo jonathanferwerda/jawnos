@@ -1367,8 +1367,11 @@ start, and a clean finish also clears a stale `last_error` left by a recovered d
 route polls status over a short grace (10 ticks of 50 ms) for `eof`, or for a stopped run with no
 error as the fallback an older engine without the field still needs, then tells the browser, which
 calls `endOfStream` and plays the tail out, so an episode advances from its real end instead of
-reconnecting there. A relay that closes while the run still lives keeps the error-and-reconnect
-path.
+reconnecting there. The relay must also have carried at least one fragment: a started run whose sink
+closes without a byte is a failed start, not the end of the film (a wedged engine on the laptop,
+2026-12-13, answered status and start but closed its sink at once, and the `end` made the player skip
+to the next episode). A relay that closes while the run still lives, or before it carried a fragment,
+keeps the error-and-reconnect path.
 
 ### Phase 2 — a queued next program (2026-12-07)
 

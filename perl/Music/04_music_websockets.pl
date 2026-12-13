@@ -1487,6 +1487,13 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 				# `last_error` set, so an older engine without the field still works
 				# through the finished-and-no-error fallback. A run still going after
 				# the grace is a lost relay and reconnects.
+				#
+				# The relay must have carried at least one fragment before its close
+				# can be the end of the file. A started run whose sink closes without
+				# a byte was never a picture: a wedged engine (adopted for a day on the
+				# laptop, 2026-12-13) answered status and start but closed the sink at
+				# once, and calling that a clean end made the player treat a failed
+				# start as a finished episode and skip to the next one.
 				my $gen = $st->{'gen'};
 				my $tries = 10;
 				my $tick;
@@ -1494,7 +1501,8 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 					return if $st->{'closed'} || $gen != $st->{'gen'};
 					my $status = eval { &JawnOS::Video::Engine::video_engine_status() };
 					my $clean =
-						ref $status eq 'HASH'
+						$st->{'relay_read'}
+						&& ref $status eq 'HASH'
 						&& ((($status->{'end_reason'} // '') eq 'eof')
 							|| (!$status->{'running'}
 								&& !(defined $status->{'last_error'} && length $status->{'last_error'})));
@@ -1511,8 +1519,11 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 					eval { $c->app->log->warn('music video: relay lost running='
 						. ((ref $status eq 'HASH' && defined $status->{'running'}) ? ($status->{'running'} ? 1 : 0) : '?')
 						. ' end=' . ((ref $status eq 'HASH') ? ($status->{'end_reason'} // '?') : '?')
-						. ' err=' . ((ref $status eq 'HASH') ? ($status->{'last_error'} // '?') : '?')); };
-					$error->('the video stream stopped');
+						. ' err=' . ((ref $status eq 'HASH') ? ($status->{'last_error'} // '?') : '?')
+						. ' read=' . ($st->{'relay_read'} ? 1 : 0)); };
+					$error->($st->{'relay_read'}
+						? 'the video stream stopped'
+						: 'the video stream produced no picture');
 					$st->{'closed'} = 1;
 					$stop_engine->();
 					eval { $c->finish; };
