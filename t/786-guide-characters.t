@@ -350,6 +350,12 @@ like($face, qr/id="thejawn-weather"/, "Jawn's rig carries the weather layer");
 my $character = read_file("$root/templates/persona/character.html.ep");
 like($character, qr/id="thejawn-weather"/, 'and every data character carries it too');
 like($character, qr/shared by every character/, 'the layer is shared, not per-character art');
+like($face, qr/id="thejawn-weather"[^>]*data-weather-coat-nudge="-8"/,
+	"Jawn nudges the shared coat left, because the J's torso sits left of the drawn centre");
+unlike($character, qr/data-weather-coat-nudge/, 'a centred character keeps the coat as drawn');
+like($face_js, qr/data-weather-coat-nudge/, 'the paint step reads the coat nudge');
+like($face_js, qr/coat\(raincoat\)/, 'the raincoat carries the nudge');
+like($face_js, qr/coat\(parka\)/, 'and so does the parka');
 
 my $editor = read_file("$root/public/js/manager/persona_editor.js");
 like($editor, qr/data-character/, 'the Guide faces read their character');

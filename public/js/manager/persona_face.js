@@ -172,8 +172,15 @@ function thejawnWeatherColor(svg, name, fallback) {
 
 /* One shared markup function: the three weather coats sit over the torso with
    a V opening that keeps the mouth clear, and every extra (umbrella, beanie,
-   shades) is drawn above or beside the face rather than over it. */
-function thejawnWeatherMarkup(kind, accent, ink, white) {
+   shades) is drawn above or beside the face rather than over it. A rig can
+   ask for its coat to sit left or right of the drawn centre (Jawn's J does,
+   through data-weather-coat-nudge); the nudge moves the coat alone, never the
+   hat, umbrella or flakes. */
+function thejawnWeatherMarkup(kind, accent, ink, white, nudge) {
+	var dx = Number(nudge) || 0;
+	var coat = function (markup) {
+		return dx ? '<g transform="translate(' + dx + ' 0)">' + markup + '</g>' : markup;
+	};
 	var raincoat = '<path d="M 30 156 L 62 152 L 78 190 L 100 200 L 122 190 L 138 152 L 170 156 '
 		+ 'C 180 188 176 220 158 234 L 42 234 C 24 220 20 188 30 156 Z" '
 		+ 'fill="#f2c230" stroke="' + ink + '" stroke-width="2.4" stroke-linejoin="round"/>'
@@ -192,7 +199,7 @@ function thejawnWeatherMarkup(kind, accent, ink, white) {
 		+ '<path d="M 28 76 L 24 92 M 44 66 L 40 82 M 20 108 L 16 124"/>'
 		+ '</g>';
 	if (kind === 'rain') {
-		return '<g data-weather-piece="rain">' + umbrella + raincoat + '</g>';
+		return '<g data-weather-piece="rain">' + umbrella + coat(raincoat) + '</g>';
 	}
 	var hat = '<path d="M 58 72 C 56 40 76 24 100 24 C 124 24 144 40 142 72 Z" '
 		+ 'fill="' + accent + '" stroke="' + ink + '" stroke-width="2.4" stroke-linejoin="round"/>'
@@ -218,7 +225,7 @@ function thejawnWeatherMarkup(kind, accent, ink, white) {
 			+ '</g>'
 		: '';
 	if (kind === 'snow' || kind === 'cold') {
-		return '<g data-weather-piece="' + kind + '">' + hat + parka + flakes + '</g>';
+		return '<g data-weather-piece="' + kind + '">' + hat + coat(parka) + flakes + '</g>';
 	}
 	if (kind === 'hot') {
 		return '<g data-weather-piece="hot">'
@@ -259,8 +266,9 @@ function thejawnWeatherPaint(svg, kind) {
 	var accent = thejawnWeatherColor(svg, '--accent', '#2a7fa0');
 	var ink = thejawnWeatherColor(svg, '--thejawn-ink', '#141414');
 	var white = thejawnWeatherColor(svg, '--thejawn-white', '#ffffff');
+	var nudge = Number(layer.getAttribute('data-weather-coat-nudge')) || 0;
 	var key = kind + '|' + accent + '|' + ink + '|' + white;
-	layer.innerHTML = thejawnWeatherMarkup(kind, accent, ink, white);
+	layer.innerHTML = thejawnWeatherMarkup(kind, accent, ink, white, nudge);
 	thejawnFaceSet(layer, 'data-weather', kind);
 	thejawnFaceSet(layer, 'data-weather-key', key);
 	thejawnFaceShow(layer, true);

@@ -341,8 +341,12 @@
 		<%# 4b. The weather wardrobe. persona_face.js fills this group with the
 		    raincoat and umbrella, the parka, or the sun hat the house's weather
 		    asks for when Health's Guide pill has the weather switch on. It is
-		    one layer for every character, so a new cast member inherits it. %>
-		<g id="thejawn-weather" style="display:none" aria-hidden="true"></g>
+		    one layer for every character, so a new cast member inherits it.
+		    The coat nudge keeps that shared coat on the J: Jawn's torso sits
+		    left of the canvas centre the other characters are drawn on, so the
+		    coat alone is drawn 8 units left here (the hat, umbrella and flakes
+		    stay centred on the face). %>
+		<g id="thejawn-weather" data-weather-coat-nudge="-8" style="display:none" aria-hidden="true"></g>
 
 		<%# 5. Optional accessories. persona_face.js shows a group when its name
 		    is in the accessory list; a new prop is another group here. %>

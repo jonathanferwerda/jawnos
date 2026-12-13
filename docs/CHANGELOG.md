@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5759 - Cover the J under the shared weather coat
 - v0.1.5758 - Guide: phone answers, staged dial/screening commands and their fast paths
 - v0.1.5757 - landing: yield promotion suites to the landing wave
 - v0.1.5756 - IDE agent: add project folders beside Folder too

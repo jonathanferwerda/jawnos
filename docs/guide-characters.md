@@ -299,7 +299,11 @@ weather layer (`#thejawn-weather` in both rig templates, painted by
 for rain, a parka, beanie and scarf for snow or cold, and a straw sun hat with
 shades for a hot day. The layer is one drawing for every character, coloured
 from its palette, so a new cast member inherits the wardrobe without a data
-file change; the daily outfit and accessory are hidden while it is on. The
+file change; the daily outfit and accessory are hidden while it is on. Jawn's
+rig asks for the coat alone to sit 8 units left (`data-weather-coat-nudge`),
+because his J torso is drawn left of the canvas centre the other characters
+use, so the shared coat would otherwise leave a strip of bare J showing at his
+left edge; the beanie, umbrella and flakes stay centred on the face. The
 kind comes from `GET /manager/weather/guide`, which reads the house's own
 ground through `guide_weather_snapshot` and classifies it with
 `guide_weather_kind`: snow outranks rain, a wet forecast at or below freezing

@@ -713,6 +713,48 @@ for my $pair ([ sweater => 'sweater' ], [ suit => 'suit' ], [ leather_jacket => 
 	}
 }
 
+# The weather coat is one shared drawing, so Jawn's rig nudges it left
+# (data-weather-coat-nudge) to sit on his J, which is drawn left of the canvas
+# centre every other character uses. Sample the parka's outer left edge with and
+# without that nudge: the nudged edge must run past the J, and the shared edge
+# without it must not, or the bare J shows beside the coat like the first cut of
+# the hoodie did.
+my $coat_nudge = ($face =~ /id="thejawn-weather"[^>]*data-weather-coat-nudge="(-?[\d.]+)"/)
+	? 0 + $1 : undef;
+ok(defined $coat_nudge && $coat_nudge < 0, "Jawn's weather layer nudges the shared coat left");
+my $parka_d = ($js =~ /var parka = '<path d="([^"]+)"/) ? $1 : '';
+ok(length $parka_d, 'the weather parka declares its outer path');
+my ($lc1x, $lc1y, $lc2x, $lc2y, $lex, $ley) = $parka_d =~
+	/L\s*42\s+234\s+C\s*(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)/;
+ok(defined $ley, "the parka's left edge is the cubic that curves out from the hem");
+
+sub _parka_left_worst {
+	my ($nudge) = @_;
+	return undef unless defined $lex;
+	my ($px, $py) = (42, 234);
+	my $worst = 0;
+	for my $k (0 .. 40) {
+		my $t = $k / 40;
+		my $u = 1 - $t;
+		my $x = $u**3 * $px + 3 * $u**2 * $t * $lc1x + 3 * $u * $t**2 * $lc2x + $t**3 * $lex + $nudge;
+		my $y = $u**3 * $py + 3 * $u**2 * $t * $lc1y + 3 * $u * $t**2 * $lc2y + $t**3 * $ley;
+		next unless _in_j($x, $y);
+		my $d = _edge_dist($x, $y);
+		$worst = $d if $d > $worst;
+	}
+	return $worst;
+}
+
+if (defined $coat_nudge) {
+	my $nudged = _parka_left_worst($coat_nudge);
+	ok(defined $nudged, 'the parka left edge can be sampled');
+	cmp_ok($nudged, '<=', 1.5,
+		"the nudged weather coat runs past the J's left edge, so no bare J shows beside it");
+	my $shared = _parka_left_worst(0);
+	cmp_ok($shared, '>', 1.5,
+		'the shared coat without the nudge leaves a strip of bare J on Jawn');
+}
+
 # The jeans are a band and two legs, so their outer edges are straight corners
 # rather than curves. Each piece's outermost point must still sit outside the J,
 # or the clip has nothing to trim and a hip stays bare.
