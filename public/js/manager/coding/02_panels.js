@@ -1262,6 +1262,7 @@ $(window).on('focus', codingChatReconnectPanels);
 codingChatPoll = function (mount, run) {
 	var panel = codingChatPanel(mount);
 	if (!panel.length) { return; }
+	codingChatRunNumber(panel, run);
 	// a chain for a new run starts its failure count over
 	if (panel.data('coding_poll_run') !== run) {
 		panel.data('coding_poll_run', run);

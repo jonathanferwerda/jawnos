@@ -663,6 +663,7 @@ function ideAgentSelect(name, host, title) {
 	panel.data('coding_steps_shown', 0);
 	panel.data('coding_queued_shown', 0);
 	panel.data('coding_running', 0);
+	codingChatRunNumber(panel, 0);
 	codingChatRunning(panel);
 
 	panel.attr('conversation', name).data('coding_host', host);
@@ -752,6 +753,7 @@ function ideAgentSend() {
 	panel.data('coding_steps_shown', 0);
 	panel.data('coding_queued_shown', 0);
 	panel.removeData('coding_seq');
+	codingChatRunNumber(panel, 0);
 	codingChatAdd('ide_agent', 'user', task);
 	// A new ask starts quietly: the person's words, then the run's real steps.
 	// The old placeholder ("Coding — reading and changing the repo…") said the

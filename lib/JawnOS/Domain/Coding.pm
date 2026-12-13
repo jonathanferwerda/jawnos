@@ -1930,7 +1930,7 @@ sub coding_run_subagent {
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => $window_now->()->{'text'} },
 				  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_time_line() } ],
-				$opt->{'thinking'}, 'coding_assistant', { run => $opt->{'run'} }
+				$opt->{'thinking'}, 'coding_assistant', { run => $opt->{'run'}, json => 1 }
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
 			my $reasoning = &subs::ai_parts_text($parts, 'reasoning');
@@ -1943,7 +1943,7 @@ sub coding_run_subagent {
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $window_now->()->{'text'} },
 					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_time_line() } ],
-					'', 'coding_assistant', { run => $opt->{'run'} }
+					'', 'coding_assistant', { run => $opt->{'run'}, json => 1 }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
 				$reasoning = &subs::ai_parts_text($parts, 'reasoning');
@@ -1969,7 +1969,7 @@ sub coding_run_subagent {
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $window_now->()->{'text'} },
 					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_time_line() } ],
-					'', 'coding_assistant', { run => $opt->{'run'} }
+					'', 'coding_assistant', { run => $opt->{'run'}, json => 1 }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
 				$reasoning = &subs::ai_parts_text($parts, 'reasoning');
@@ -3500,7 +3500,7 @@ sub coding_run_job {
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => $window_now->()->{'text'} },
 				  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_time_line() } ],
-				$thinking, 'coding_assistant', { on_delta => $sink, run => $id }
+				$thinking, 'coding_assistant', { on_delta => $sink, run => $id, json => 1 }
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
 			my $reasoning = &subs::ai_parts_text($parts, 'reasoning');
@@ -3516,7 +3516,7 @@ sub coding_run_job {
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $window_now->()->{'text'} },
 					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_time_line() } ],
-					'', 'coding_assistant', { on_delta => $sink, run => $id }
+					'', 'coding_assistant', { on_delta => $sink, run => $id, json => 1 }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
 				$reasoning = &subs::ai_parts_text($parts, 'reasoning');
@@ -3542,7 +3542,7 @@ sub coding_run_job {
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $window_now->()->{'text'} },
 					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_time_line() } ],
-					'', 'coding_assistant', { on_delta => $sink, run => $id }
+					'', 'coding_assistant', { on_delta => $sink, run => $id, json => 1 }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
 				$reasoning = &subs::ai_parts_text($parts, 'reasoning');

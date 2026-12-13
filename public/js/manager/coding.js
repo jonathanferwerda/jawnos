@@ -177,6 +177,20 @@ function codingChatRunning(panel) {
 	panel.find('.coding_chat_stop').css('display', panel.data('coding_running') ? '' : 'none');
 }
 
+// The run number in the title bar: the ledger names a run by this number, so a
+// panel, a step and a line in the audit can be matched without a search.
+function codingChatRunNumber(panel, run) {
+	if (!panel || !panel.length) { return; }
+	var n = parseInt(run, 10) || parseInt(panel.data('coding_run'), 10) || 0;
+	var conv = panel.attr('conversation') || panel.attr('mount') || '';
+	var label = n ? '#' + n : '#—';
+	var hint = n ? ('Run ' + n + (conv ? ' · ' + conv : '')) : codingT('No run yet');
+	panel.find('.coding_chat_run, .ide_agent_chat_run')
+		.text(label)
+		.attr('title', hint)
+		.attr('hint', hint);
+}
+
 function codingChatSend(mount) {
 	var panel = codingChatPanel(mount);
 	var input = panel.find('.coding_chat_input');
@@ -216,6 +230,7 @@ function codingChatSend(mount) {
 			if (r.run) {
 				// the run is a background job now: poll it until it settles
 				panel.data('coding_run', r.run);
+				codingChatRunNumber(panel, r.run);
 				codingChatPoll(mount, r.run);
 				return;
 			}
@@ -296,6 +311,7 @@ function codingChatPollApply(mount, run, r) {
 	if (run && (parseInt(panel.data('coding_run'), 10) || 0) !== (parseInt(run, 10) || 0)) { return false; }
 	if (r.run) { panel.data('coding_run', r.run); }
 	else if (run) { panel.data('coding_run', run); }
+	codingChatRunNumber(panel, r.run || run);
 	var steps = r.steps || [];
 	// The poll asks from the step it already holds; the answer is that tail and
 	// where it starts, so a long run is not re-drawn or re-sent every second.
@@ -506,6 +522,7 @@ $(document).on('click', '.coding_chat_forget', function () {
 	$.post('/manager/coding/forget', { conversation: panel.attr('conversation') || panel.attr('mount'), host: panel.data('coding_host') || 'local' }, function () {
 		panel.find('.coding_chat_log').empty();
 		if (typeof codingChatStatsReset === 'function') { codingChatStatsReset(panel); }
+		codingChatRunNumber(panel, 0);
 		codingChatAdd(panel, 'step', 'Conversation forgotten.');
 	});
 });
