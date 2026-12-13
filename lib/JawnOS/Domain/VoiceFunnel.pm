@@ -4851,6 +4851,131 @@ sub voice_funnel_network_answer {
 	return { handled => 1, kind => 'network_query', mode => $params->{'mode'}, speech => $r->{'speech'} };
 }
 
+# Turn a health-shaped question into guide_health_answer arguments, or undef
+# when the shape does not settle. Only reads of the Health record are claimed.
+# The decline list is deliberate:
+# - feeling logging ("I feel ...", "log my feeling") and check-in answers
+#   ("still there", "a little better", "gone") stay with the Health window's
+#   own feel follow-up and its staged feel action - this parser never writes;
+# - doctor/check-up shapes stay with the doctor_check cast, sleep/rest/nap
+#   shapes with the pillow_rest cast and the measure tool's sleep reading;
+# - measure shapes (weight, height, steps, body profile) stay with the
+#   measure tool and its spoken shapes;
+# - people roster / who-is shapes, travel shapes and the appointment agenda
+#   (what's on, next appointment) stay with their own panels;
+# - every command declines: log/record/add/edit/delete/remove/update shapes.
+# The locked state: when subs::private_reachable_now() together with
+# subs::private_revealed($device) is not open, this parser declines even a
+# plainly health-shaped question, leaving the spoken locked answer (and the
+# fingerprint ask) to the tool and the private core when the model calls it.
+# It never answers data while locked.
+# Claimed: a health status, today's feelings/symptoms, recent feelings listed
+# or searched by words, one named symptom's record, and a period's history.
+sub _voice_funnel_health_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	$low =~ s/\s+/ /g;
+	$low =~ s/^\s+|\s+$//g;
+	$low =~ s/[?.!]+\s*$//;
+	return undef unless length $low;
+
+	# --- declines: logging, the neighbours' shapes and every command, first ---
+	# Spoken feeling logging and check-in answers are the Health follow-up's.
+	# A question that merely contains "I feel" ("what did I feel today") is a
+	# read, not a log, and settles below.
+	my $is_question = $low =~ /^(?:what|how|when|show|list|tell|search|find)\b/ ? 1 : 0;
+	return undef if !$is_question && $low =~ /\bi feel\b|\bi'?m feeling\b|\bi am feeling\b|\bi have been feeling\b/;
+	return undef if $low =~ /^(?:still there|a little better|better|gone|it'?s back|not right now)\b/;
+	return undef if $low =~ /\bcheck-?in\b/;
+	return undef if $low =~ /\bmy\s+[\w\s]{1,30}?\b(?:hurts|aching|aches)\b/;
+	# Doctor and pillow casts keep their own spoken shapes.
+	return undef if $low =~ /\bdoctor\b|\bcheck-?up\b/;
+	return undef if $low =~ /\bsleep\w*\b|\bslept\b|\brest\b|\bnap\b/;
+	# Measures keep their own spoken shapes (the measure tool claimed them
+	# earlier in this chain besides).
+	return undef if $low =~ /\bweigh\w*\b|\bweight\b|\bheight\b|\bhow tall\b|\bsteps?\b|\bbmi\b|\bbody\s+(?:profile|measures?)\b|\bmeasurements?\b/;
+	# People, travel and the agenda stay with their panels.
+	return undef if $low =~ /\bwho is\b|\bpeople\b|\broster\b|\bbirthdays?\b/;
+	return undef if $low =~ /\bwhere did i go\b|\btrips?\b|\btravel\b/;
+	return undef if $low =~ /\bwhat'?s on\b|\bnext appointment\b|\bcalendar\b|\bagenda\b|\bappointments?\s+(?:today|tomorrow)\b/;
+	# Other panels.
+	return undef if $low =~ /\bweather\b|\bforecast\b/;
+	return undef if $low =~ /\bphotos?\b|\bpictures?\b|\bmusic\b|\bsongs?\b/;
+	return undef if $low =~ /\bnotes?\b|\btasks?\b/;
+	return undef if $low =~ /\be-?mails?\b|\binbox\b|\bchats?\b|\btexts?\b/;
+	# Commands never become reads here.
+	return undef if $low =~ /^(?:please\s+)?(?:log|record|add|save|delete|remove|edit|update|change|create|set)\b/;
+	return undef if $low =~ /\b(?:log|record|add|save|delete|remove|edit|update|change)\b[^.]*\b(?:feelings?|symptoms?|experiences?|check-?in)s?\b/;
+
+	# Locked: decline the data shape to the tool/model (see the header).
+	my $device = $meta->{'chip_id'};
+	$device = undef if defined $device && (!length $device || ref $device);
+	my $private_open = eval { (&subs::private_reachable_now() && &subs::private_revealed($device)) ? 1 : 0 } || 0;
+	return undef unless $private_open;
+
+	# A word search over the feelings record.
+	if ($low =~ /\b(?:search|find|look for)\b.*\b(?:feelings?|symptoms?)\b(?:.*\bfor\b\s+(.+?))?\s*$/
+		|| $low =~ /\bfeelings?\s+(?:about|matching|with)\s+(.+?)\s*$/) {
+		my $q = $1 // '';
+		$q =~ s/^(?:the\s+)//;
+		$q =~ s/\s+(?:today|this week|please)$//;
+		return { mode => 'feelings', q => $q } if length $q;
+		return { mode => 'feelings' };
+	}
+
+	# One named symptom or body kind: "how has my headache been", "tell me
+	# about my back pain".
+	if ($low =~ /\bhow (?:has|have)\b.*\bmy\s+(.+?)\s+been\b/
+		|| $low =~ /\b(?:tell me about|what about)\s+my\s+(.+?)(?:\s+(?:today|this week))?\s*$/) {
+		my $want = $1 // '';
+		$want =~ s/\s+(?:today|this week|please)$//;
+		if (length $want && $want =~ /\b(?:pain|ache|itch|rash|fever|cold|flu|swelling|stiffness|numbness|weakness|sore|headache|backache|tiredness|anxiety|knee|back|head|neck|shoulder|arm|leg|hand|foot|stomach|throat|eye|ear|skin)\b/) {
+			$want =~ s/_/ /g;
+			return { mode => 'symptom', q => $want };
+		}
+	}
+
+	# A period's history: feelings/symptoms this week, health history.
+	if ($low =~ /\b(?:feelings?|symptoms?|health)\b.*\b(?:this week|last week|past week)\b/
+		|| $low =~ /\b(?:this week|last week|past week)\b.*\b(?:feelings?|symptoms?)\b/
+		|| $low =~ /\bhealth (?:history|trend)\b|\bfeelings? (?:history|trend)\b/) {
+		return { mode => 'history' };
+	}
+
+	# Today's feelings and symptoms.
+	if ($low =~ /\btoday\b/ && $low =~ /\b(?:feel\w*|symptoms?|health)\b/) {
+		return { mode => 'today' };
+	}
+	if ($low =~ /\bwhat symptoms\b|\bcurrent symptoms\b|\bsymptoms? (?:do i have|now|currently)\b/) {
+		return { mode => 'today' };
+	}
+
+	# Recent feelings listed.
+	if ($low =~ /\b(?:recent|latest|my)\s+feelings?\b|\blist\b.*\bfeelings?\b|\bshow\b.*\bfeelings?\b|\bfeelings?\s+(?:list|record)\b/) {
+		return { mode => 'feelings' };
+	}
+
+	# The health status, with no narrower shape above.
+	if ($low =~ /\bhealth (?:status|summary)\b|\bhow is my health\b|\bhow'?s my health\b|\bhow am i feeling\b|\bhow do i feel\b|\bmy health status\b/) {
+		return { mode => 'status' };
+	}
+	return undef;
+}
+
+sub voice_funnel_health_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_health_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_health_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'} && defined $r->{'speech'};
+	my $out = { handled => 1, kind => 'health', mode => $params->{'mode'}, speech => $r->{'speech'} };
+	$out->{'ephemeral'} = 1 if $r->{'ephemeral'};
+	$out->{'needs_fingerprint'} = 1 if $r->{'needs_fingerprint'};
+	return $out;
+}
+
 # ---- measures --------------------------------------------------------------
 # A measure is recorded on the person's own app: each measure appointment
 # carries an array in `measures`, and one element of that array is one reading
@@ -5512,6 +5637,14 @@ sub voice_funnel_fast($text, $meta = {}) {
 	# and every command decline in the parser - it only reads.
 	my $network = &voice_funnel_network_answer($text, $meta);
 	return $network if $network;
+	# The Health record: status, today's feelings and symptoms, recent
+	# feelings listed or searched, one named symptom and a period's history.
+	# Feeling logging and check-in answers, doctor/rest/sleep shapes, measure
+	# shapes, people, travel and agenda shapes decline in the parser, and a
+	# locked health shape declines there too, leaving the locked speech (and
+	# the fingerprint ask) to the tool and the private core.
+	my $health = &voice_funnel_health_answer($text, $meta);
+	return $health if $health;
 	# Wave 2's family resolvers: travel distance/nearest/named moment, media
 	# counts/next episode, and the daily shapes. Each returns undef when it is not
 	# sure, so the natural-language Guide keeps the turn.

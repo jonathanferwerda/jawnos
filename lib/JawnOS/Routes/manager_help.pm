@@ -80,6 +80,7 @@ sub routes {
 	[37745, 'get', '/manager/help/embedded_query', 'action_37745'],
 	[37746, 'get', '/manager/help/folders_query', 'action_37746'],
 	[37747, 'get', '/manager/help/network_query', 'action_37747'],
+	[37748, 'get', '/manager/help/health_query', 'action_37748'],
 	);
 }
 

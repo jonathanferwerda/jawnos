@@ -36,8 +36,8 @@ my @live = map { $_->{name} } @gb::guide_tools;
 for my $name (@cast_tools) {
 	ok(scalar(grep { $_ eq $name } @live), "$name is a live guide tool");
 }
-is(scalar @gb::guide_tools, 88, 'the registry grew from 48 to 88 guide tools');
-is(scalar @gb::guide_tools_fallback, 88, 'the hand-written fallback keeps pace');
+is(scalar @gb::guide_tools, 89, 'the registry grew from 48 to 89 guide tools');
+is(scalar @gb::guide_tools_fallback, 89, 'the hand-written fallback keeps pace');
 
 # --- one domain function, every tool ---------------------------------------
 for my $name (@cast_tools) {

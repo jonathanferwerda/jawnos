@@ -1900,7 +1900,7 @@ sub action_34818 {
 		my %GUIDE_READ_VERB = map { $_ => 1 } qw(
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
-			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query
+			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
@@ -3651,6 +3651,53 @@ sub action_37747 {
 	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read your network.') })
 		unless ref $r eq 'HASH' && $r->{'ok'};
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
+# The health answer: today's feelings and current symptoms, recent feelings
+# listed or searched by words, one symptom's record, a period's counts with
+# recurring patterns, whether rest is suggested this week, and the body
+# profile fields actually recorded. Health is fingerprint-gated at the
+# answer, exactly like folders (action_37746): guide_health_answer requires
+# the private lock (private_reachable_now together with private_revealed on
+# this device) before reading anything, and this route passes no device of
+# its own, so a query cannot name another device's grant. The private core
+# (GuidePrivate.pm) owns the interrupt: health_query is a private verb there,
+# so a locked turn starts the fingerprint episode at the executor and a
+# revealed turn stays ephemeral - this route only passes the
+# needs_fingerprint/ephemeral markers through, unchanged. (An unlock token
+# may still ride along as a controller param for the panel's padlock
+# contexts; it is never a tool slot and the answer does not require it.)
+# Logging a feeling stays with the Health window's own feel follow-up;
+# sleep, weight and height readings stay with the measure tool, and
+# doctor/rest casts stay with theirs.
+# GET /manager/help/health_query
+sub action_37748 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_health_answer({
+			mode => $c->param('mode') || '',
+			q => $c->param('q') || '',
+			search => $c->param('search') || '',
+			symptom => $c->param('symptom') || '',
+			kind => $c->param('kind') || '',
+			zone => $c->param('zone') || '',
+			person => $c->param('person') || '',
+			period => $c->param('period') || '',
+			days => $c->param('days') || '',
+			count => $c->param('count') || '',
+			timestamp => $c->param('timestamp') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read your health record.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	# The private-unlock contract (GuidePrivate.pm): markers pass through so
+	# the browser executor can interrupt on needs_fingerprint and keep an
+	# ephemeral answer out of the long-term thread (as action_37746 does).
+	$c->render(json => {
+		ok => 1, speech => ($r->{'speech'} // ''),
+		($r->{'needs_fingerprint'} ? (needs_fingerprint => 1) : ()),
+		($r->{'ephemeral'} ? (ephemeral => 1) : ()),
+	});
 }
 
 # The agenda answer the watch's fast resolver gives, for the Guide window and its

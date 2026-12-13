@@ -3513,6 +3513,7 @@ my %GUIDE_FAST_PARAMS = (
 	embedded_query => { mode => 'status' },
 	folders_query => { mode => 'status' },
 	network_query => { mode => 'status' },
+	health_query => { mode => 'status' },
 );
 my $GUIDE_FAST_SCORE = 0.75;
 my $GUIDE_FAST_MARGIN = 0.25;
@@ -3705,6 +3706,9 @@ sub guide_turn_action_rule {
 	my $network_fast = eval { &subs::_voice_funnel_network_params($question, {}) };
 	return { action => 'network_query', params => $network_fast }
 		if $network_fast && ref $network_fast eq 'HASH';
+	my $health_fast = eval { &subs::_voice_funnel_health_params($question, {}) };
+	return { action => 'health_query', params => $health_fast }
+		if $health_fast && ref $health_fast eq 'HASH';
 	# No accounting branch here: bills, biggest expense and payment-due
 	# questions are money figures the money rule below deliberately leaves
 	# to the model (t/600 pins that decline), and the accounting reads
@@ -4069,6 +4073,12 @@ my $guide_fast_network = sub {
 	return (defined $params && ref $params eq 'HASH') ? $params : undef;
 };
 
+my $guide_fast_health = sub {
+	my ($text, $flat) = @_;
+	my $params = eval { &subs::_voice_funnel_health_params($text, {}) };
+	return (defined $params && ref $params eq 'HASH') ? $params : undef;
+};
+
 my $guide_fast_market = sub {
 	my ($text, $flat) = @_;
 	my $params = eval { &subs::_voice_funnel_market_params($text, {}) };
@@ -4156,6 +4166,7 @@ sub _guide_fast_params {
 	elsif ($action eq 'embedded_query') { return $guide_fast_embedded->($text, $flat) }
 	elsif ($action eq 'folders_query') { return $guide_fast_folders->($text, $flat) }
 	elsif ($action eq 'network_query') { return $guide_fast_network->($text, $flat) }
+	elsif ($action eq 'health_query') { return $guide_fast_health->($text, $flat) }
 	# The legacy reads keep their own flattening so the money-account extractor
 	# still sees "what's" as one word.
 	my $legacy = lc(defined $text ? "$text" : '');

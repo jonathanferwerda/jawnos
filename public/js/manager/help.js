@@ -455,6 +455,7 @@ function helpActionLabel(a) {
 	if (a.action === 'synth_query') { return 'Checking the Synth sounds…'; }
 	if (a.action === 'phone_query') { return 'Reading your calls…'; }
 	if (a.action === 'folders_query') { return 'Reading your folders…'; }
+	if (a.action === 'health_query') { return 'Reading your health record…'; }
 	if (a.action === 'chat_query') { return 'Reading your chats…'; }
 	if (a.action === 'embedded_query') { return 'Reading your boards…'; }
 	if (a.action === 'network_query') { return 'Reading your network…'; }
@@ -1140,6 +1141,13 @@ function helpDoAction(a, cb, turn, panel) {
 			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your network.', '', { ok: false }); return; }
 			cb(r.speech || '', r.speech || '', { ok: true });
 		}).fail(function () { cb('I could not read your network.', '', { ok: false }); });
+		return;
+	}
+	if (a.action === 'health_query') {
+		$.get('/manager/help/health_query', { mode: a.mode || '', q: a.q || '', search: a.search || '', symptom: a.symptom || '', kind: a.kind || '', zone: a.zone || '', person: a.person || '', period: a.period || '', days: a.days || '', count: a.count || '', timestamp: a.timestamp || '', unlock: a.unlock || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your health record.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true, ephemeral: !!r.ephemeral, needs_fingerprint: !!r.needs_fingerprint });
+		}).fail(function () { cb('I could not read your health record.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'agenda') {
