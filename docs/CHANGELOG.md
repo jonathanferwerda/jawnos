@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5726 - coding: a resumed worktree keeps its uncommitted files
 - v0.1.5725 - coding: the survey cap names terminal as a read
 - v0.1.5724 - coding: a compile check carries -Ilib
 - v0.1.5723 - coding: a write run gets a survey budget, and /dev/null is not a system write

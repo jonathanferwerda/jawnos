@@ -634,6 +634,36 @@ sub coding_tool_gate_record {
 	return $seen->{$verb} >= 2 ? 1 : 0;
 }
 
+# The paths a conversation worktree already has modified or untracked when a
+# run starts. `git status --porcelain -z` is NUL-separated; a rename carries the
+# new path first and the old path as the next entry, which is skipped.
+sub coding_status_paths {
+	my ($out) = @_;
+	my %paths;
+	my @entries = split /\0/, (defined $out ? "$out" : '');
+	for (my $i = 0; $i < @entries; $i++) {
+		my $entry = $entries[$i];
+		next unless length $entry >= 4;
+		my $xy = substr($entry, 0, 2);
+		my $path = substr($entry, 3);
+		$i++ if $xy =~ /[RC]/ && $i + 1 < @entries;
+		$paths{$path} = 1 if length $path;
+	}
+	return \%paths;
+}
+
+# A resumed conversation inherits the previous run's uncommitted work. The
+# commit action stages only the files the run touched, so without this the
+# branch is left half-committed and the queue refuses it. Only a linked
+# worktree (its .git is a file) seeds: the primary checkout and a person's own
+# git repo keep their work-in-progress out of a commit.
+sub coding_worktree_touched {
+	my ($repo) = @_;
+	return {} unless defined $repo && length $repo && -d $repo;
+	my $out = `cd @{[&coding_shell_quote($repo)]} && git status --porcelain -z 2>/dev/null`;
+	return &coding_status_paths($out);
+}
+
 # A compile check of a module that `use`s a sibling needs -Ilib, and the run
 # tool refuses the flag when the model adds it. Add it here for a plain
 # `perl -c <file>`; an explicit -I from the model is left alone.
@@ -3533,6 +3563,14 @@ sub coding_run_job {
 		# final note retries the name when the run ends.
 		eval { &Manager::agent_registry_note('coding', $conversation, $remembered) };
 		my %touched;
+		# A conversation worktree can already hold a previous run's uncommitted
+		# files; they belong to this conversation, so the verifier, the review
+		# and the commit see them. A linked worktree only (its .git is a file):
+		# the primary checkout and a person's own repo keep their WIP out.
+		if (defined $subs::coding_repo_override && length $subs::coding_repo_override
+			&& -f "$subs::coding_repo_override/.git") {
+			%touched = %{ &coding_worktree_touched($subs::coding_repo_override) };
+		}
 		my @steps;
 		if (length $auto_compact) {
 			push @steps, {

@@ -209,7 +209,10 @@ Tools:
   `terminal` call may chain a whole survey, so several reads cost one turn. A
   write task also has a survey budget: six read-only turns earn a warning and
   twelve refuse a read-only reply (a shell survey included); a write, patch, bump or commit resets it.
-  A redirect to `/dev/null` is not staged as a system-path write.
+  A redirect to `/dev/null` is not staged as a system-path write. A resumed
+  conversation's linked worktree seeds the run's touched set with its
+  uncommitted files, so the commit includes the prior run's work instead of
+  stranding it.
 - `[x]` A refused rebase has a sanctioned path: `scripts/coding_rebase.pl`
   fetches `origin/working` and rebases the conversation worktree, stops on a
   conflict naming the files, stages a resolved file on `--continue` (refusing

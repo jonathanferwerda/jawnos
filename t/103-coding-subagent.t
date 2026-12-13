@@ -587,6 +587,9 @@ sub run_fake_job {
 		no warnings 'redefine';
 		local *subs::coding_repo = sub { $root };
 		local $subs::coding_conversation_repo = sub { $root };
+		# This fake job has no conversation worktree of its own; the seed would
+		# otherwise pick up the test run's own uncommitted source.
+		local *subs::coding_worktree_touched = sub { {} };
 		local *subs::rightNow = sub { 1000 };
 		local *subs::setting_grabber = sub {
 			my ($arg) = @_;

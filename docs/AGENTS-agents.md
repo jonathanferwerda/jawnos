@@ -66,7 +66,9 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   A write task also has a **survey budget**: after six turns that only read, run or check, the
   instruction says to stop surveying; after twelve, a read-only reply (including a shell survey) is refused. A write, patch,
   bump or commit resets it. A redirect to `/dev/null` is a quiet diagnostic, not a destructive
-  system-path write, and does not stage in Guard.
+  system-path write, and does not stage in Guard. A resumed conversation's linked worktree seeds the
+  run's touched set with its uncommitted files, so the verifier and the commit include work a
+  previous run left behind; the primary checkout and a person's own repo are not swept in.
   per-call ledger records the cached share of the input (`ai_spend.tokens_cached`), so a run's cache
   hit rate is read from the same table. Investigates with read-only tools — path-scoped `grep`,
   `git` diff/show/blame/log, `where.pl`/`agent_help.pl` (`locate`/`help`) and `tests_for`/`test` —
