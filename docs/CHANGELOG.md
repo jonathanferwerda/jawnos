@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5701 - t/97: re-pin the Configure route count at 147
 - v0.1.5700 - Revert "gallery/docs: retire the tablet host"
 - v0.1.5699 - pen: use the shared cursor token on conversation rows
 - Guide: weather wardrobe, first-place pad, and the cap brim
