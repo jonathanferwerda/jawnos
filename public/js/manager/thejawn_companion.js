@@ -2120,7 +2120,10 @@ function thejawnCompanionObstacles(force) {
 			   Skip the sheet's contents and let its box (thejawnCompanionWindows)
 			   stand for the menu. */
 			if (n.closest && n.closest('#start_menu')) { continue; }
-			if (n.closest && n.closest('#thejawn_companion, .thejawn_bubble, .wind')) { continue; }
+			/* His own status menu is not an obstacle: its rows are buttons, and
+			   reading them as clickables stepped him off the spot he had just
+			   right-clicked, so "Set as number 1 position" pinned the dodge. */
+			if (n.closest && n.closest('#thejawn_companion, .thejawn_bubble, .thejawn_companion_menu, .wind')) { continue; }
 			var matches = n.matches || n.msMatchesSelector || n.webkitMatchesSelector;
 			if (!matches) { continue; }
 			var clickable = matches.call(n, thejawnCompanionClickSelector);
@@ -2792,8 +2795,21 @@ function thejawnCompanionMenuShow(x, y) {
 	var h = menu.outerHeight() || 160;
 	var vw = (typeof window !== 'undefined' && window.innerWidth) ? window.innerWidth : $(window).width();
 	var vh = (typeof window !== 'undefined' && window.innerHeight) ? window.innerHeight : $(window).height();
-	var left = Math.max(8, Math.min(x, vw - w - 8));
-	var top = Math.max(8, Math.min(y, vh - h - 8));
+	/* Beside him, never over him: at the pointer the menu covered his face, so
+	   the person choosing a row could not see the spot being pinned. It goes
+	   to his right, flips to his left when the edge is near, and only the
+	   clamped result can touch him on a very narrow screen. */
+	var box = el[0].getBoundingClientRect ? el[0].getBoundingClientRect() : null;
+	var left = NaN, top = NaN;
+	if (box && box.width > 0) {
+		left = box.right + 8;
+		if (left + w > vw - 8) { left = box.left - w - 8; }
+		top = box.top;
+	}
+	if (!isFinite(left)) { left = x; }
+	if (!isFinite(top)) { top = y; }
+	left = Math.max(8, Math.min(left, vw - w - 8));
+	top = Math.max(8, Math.min(top, vh - h - 8));
 	menu.css({ left: left + 'px', top: top + 'px' });
 	thejawnCompanionMenu = menu;
 	/* Put the keyboard on the current row, so the menu is usable without a

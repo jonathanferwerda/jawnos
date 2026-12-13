@@ -177,6 +177,9 @@ like($companion, qr/var plan = thejawnCompanionHomeTarget\(thejawnCompanionManua
 like($companion, qr/^function thejawnCompanionPinFirst\s*\(/m, 'the menu can pin a number 1 position');
 like($companion, qr/for \(var d = 0; d < thejawnCompanionDropsMax; d\+\+\)/, 'a pin outranks a few hand drops');
 like($companion, qr/Set as number 1 position/, 'the status menu carries the pin row');
+like($companion, qr/closest\('#thejawn_companion, \.thejawn_bubble, \.thejawn_companion_menu, \.wind'\)/, 'his own status menu is not an obstacle, so the pin is not dodged');
+like($companion, qr/left = box\.right \+ 8;/, 'the status menu opens beside him, not over him');
+like($companion, qr/if \(left \+ w > vw - 8\) \{ left = box\.left - w - 8; \}/, 'and flips to his left near the edge');
 like($companion, qr/data-pin/, 'the pin row is marked for the menu');
 like($companion, qr/thejawnCompanionManualSpot = spot;/, 'a pinned spot becomes the manual spot the chooser prefers');
 like($companion, qr/list\.unshift\(\{ left: spot\.left/, 'and leads the usual spots ranking too');
