@@ -480,6 +480,19 @@ our @guide_tools_generated = (
 		},
 	},
 	{
+		name => 'music_query',
+		desc => 'answer a music question from the player the Music panel shows: now playing, playback state and position, the queue and what comes next, the output (speaker or room) the sound goes through, the effects rack and one effect in it, and the player settings with a real read. Set "mode" to now_playing, playback (playing or paused, how far in and how much is left), queue (the list around the playing track, "count" of them), next, outputs, output (the current speaker or room), effects, effect (one effect by "index" or "name"), setting ("setting" is subtitles, normalize, fullscreen, theatre, equalizer or video), or status (one line over the whole player). Named-track search and play stays the play_music tool, library and episode shapes stay the media tool, and changing any of this stays with the music app actions, staged for confirmation. It never guesses a track, a speaker or a setting',
+		example => '{"action":"music_query","mode":"now_playing"}',
+		args => {
+			'count' => '5',
+			'index' => '1',
+			'mode' => 'now_playing',
+			'name' => 'reverb',
+			'setting' => 'subtitles',
+			'timestamp' => 'a moment in epoch milliseconds',
+		},
+	},
+	{
 		name => 'agenda',
 		desc => 'answer what is on the person\'s calendar: set "period" to today, tomorrow or this week to list that period\'s appointments, or set "which" to next for their next appointment. It reads only the appointments they can see, grouped by day; never guess an appointment',
 		example => '{"action":"agenda","period":"today"}',

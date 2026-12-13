@@ -3154,6 +3154,135 @@ sub voice_funnel_office_answer {
 	return { handled => 1, kind => 'office', mode => $params->{'mode'}, speech => $r->{'speech'} };
 }
 
+# Turn a player-shaped question into guide_music_answer arguments, or
+# undef when the shape does not settle. This parser is reads only, over
+# the player state the media lane does not speak: playback position and
+# state, the queue as a list, the output, the effects rack and the
+# settings' current state. It declines, so their own lanes keep them:
+# bare and named-track play/pause/stop/skip (the transport and
+# play_music lanes), volume (the sound app), gallery and media-library
+# shapes including episodes (gallery_query and the media answer), the
+# exact now-playing and next-in-queue shapes the media answer already
+# speaks, and every command (the staged music app actions, planned on
+# the Guide screen by music_intent_plan, spoken on the watch by the
+# media answer's own command rows).
+sub _voice_funnel_music_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	$low =~ s/\s+/ /g;
+	$low =~ s/^\s+|\s+$//g;
+	return undef unless length $low;
+	# Volume is the sound app's; a normalization question may say the word.
+	return undef if $low =~ /\bvolume\b/ && $low !~ /\bnormali[sz]/;
+	return undef if $low =~ /\bphotos?\b|\bimages?\b|\bgallery\b|\brecordings?\b|\bdrawings?\b|\bepisodes?\b|\blibrary\b/;
+	return undef if $low =~ /\bpictures?\b/ && $low !~ /\bpicture\s+(?:preset|quality)\b/ && $low !~ /\bfull\s*-?\s*screen\b/;
+	# Bare or named transport is an imperative the transport lane owns.
+	return undef if $low =~ /^(?:please\s+)?(?:play|pause|resume|stop|toggle|skip|next|previous|prev)\b/;
+	return undef if $low =~ /\bplay\b/ && $low !~ /\bplaying\b/;
+	# The media answer's own now-playing and queue-next shapes, verbatim.
+	return undef if $low =~ /\bwhat(?:'s| is)\s+playing\b/
+		|| $low =~ /\bwhat\s+song\s+is\s+(?:this|that|playing)\b/
+		|| $low =~ /\bwhat(?:'s| is)\s+(?:this|that)\s+(?:song|track)\b/
+		|| $low =~ /\bwhat\s+are\s+we\s+listening\s+to\b/;
+	return undef if $low =~ /\bwhat(?:'s| is)\s+next\s+in\s+(?:the\s+)?queue\b/
+		|| $low =~ /\bwhat(?:'s| is)\s+(?:coming\s+up|after\s+this|next)\b/
+		|| $low =~ /\bnext\s+(?:song|track)\s+in\s+(?:the\s+)?queue\b/;
+	# Commands never become reads here.
+	return undef if $low =~ /^(?:please\s+)?(?:turn|put|set|switch|enable|disable|hide|send|route|pipe|stream|bypass|add|remove|seek|go|make|change|choose|boost|cut|fill)\b/;
+
+	my $args = {};
+	# Settings state, asked as a question. A command form declined above
+	# (or the media answer's own subtitles/normalize/fullscreen rows).
+	if ($low =~ /\b(?:subtitles?|captions?)\b/
+		&& $low =~ /\b(?:are|is|do|does|were|was|what|whether)\b/) {
+		return { mode => 'setting', setting => 'subtitles' };
+	}
+	if ($low =~ /\bnormali[sz]\w*\b/
+		&& $low =~ /\b(?:are|is|do|does|was|what|whether|on|off)\b/) {
+		return { mode => 'setting', setting => 'normalize' };
+	}
+	if ($low =~ /\bequali[sz]er\b/
+		&& $low =~ /\b(?:preset|what|which|is|are|on|set to)\b/) {
+		return { mode => 'setting', setting => 'equalizer' };
+	}
+	if (($low =~ /\bvideo\s+(?:enhancement|preset|quality)\b/ || $low =~ /\bpicture\s+(?:preset|quality)\b/)
+		&& $low =~ /\b(?:what|which|is|are|on|quality|preset)\b/) {
+		return { mode => 'setting', setting => 'video' };
+	}
+	if ($low =~ /\btheatr[ea]\b/
+		&& $low =~ /\b(?:is|are|was|what|whether|on|off)\b/) {
+		return { mode => 'setting', setting => 'theatre' };
+	}
+	if ($low =~ /\bfull\s*-?\s*screen\b/
+		&& $low =~ /^(?:is|are|was|were|what|whether)\b/) {
+		return { mode => 'setting', setting => 'fullscreen' };
+	}
+	# The effects rack and one effect in it.
+	if ($low =~ /\beffects?\s+rack\b|\baudio\s+effects?\b|\bwhich\s+effects?\b|\beffects?\s+(?:are|is)\s+(?:in|on)\b|\bpalette\b.*\beffects?\b|\beffect\s+(?:number\s+)?\d+\b|\b(?:first|second|third|fourth|fifth)\s+effect\b/) {
+		if ($low =~ /\beffect\s+(?:number\s+)?(\d+)\b/) {
+			$args->{'index'} = $1;
+			return { mode => 'effect', %{ $args } };
+		}
+		if ($low =~ /\b(first|second|third|fourth|fifth)\s+effect\b/) {
+			my %ordinal = (first => 1, second => 2, third => 3, fourth => 4, fifth => 5);
+			$args->{'index'} = $ordinal{$1};
+			return { mode => 'effect', %{ $args } };
+		}
+		return { mode => 'effects' };
+	}
+	# The output: the current one, or the list of them.
+	if ($low =~ /\bthrough\s+what\b/
+		|| $low =~ /\bwhich\s+(?:speaker|output|room)\b.*\b(?:through|playing|using|sound|music)\b/
+		|| $low =~ /\bwhere\s+(?:is|does)\b.*\b(?:music|sound)\b.*\bthrough\b/
+		|| $low =~ /\bcurrent\s+(?:speaker|output)\b/) {
+		return { mode => 'output' };
+	}
+	if ($low =~ /\bwhich\s+(?:speakers|outputs|rooms)\b/
+		|| $low =~ /\bwhat\s+(?:speakers|outputs)\b/
+		|| $low =~ /\bavailable\s+(?:speakers|outputs)\b/
+		|| $low =~ /\blist\s+(?:the\s+)?(?:speakers|outputs)\b/) {
+		return { mode => 'outputs' };
+	}
+	# Playback state and position.
+	if ($low =~ /\bhow\s+far\b.*\binto\b/
+		|| $low =~ /\bhow\s+much\s+(?:is\s+)?left\b.*\b(?:song|track|music|playing)\b/
+		|| $low =~ /\bremaining\b.*\b(?:song|track|time)\b/
+		|| $low =~ /\bleft\s+in\s+(?:the\s+)?(?:song|track)\b/
+		|| $low =~ /\bis\s+(?:it|the\s+music|the\s+song|the\s+track|the\s+player)\s+(?:playing|paused|stopped)\b/
+		|| $low =~ /\bplayback\s+(?:state|status)\b/) {
+		return { mode => 'playback' };
+	}
+	# The queue as a list (what comes next is the media answer's, above).
+	if ($low =~ /\bqueue\b/
+		&& $low =~ /\b(?:what|show|list|how\s+many|read|in\s+the\s+queue)\b/) {
+		return { mode => 'queue' };
+	}
+	# Now playing, in the album/artist words the media answer declines.
+	if ($low =~ /\bwhat\s+album\b/
+		|| $low =~ /\bwho\s+(?:sings|is\s+singing|sang|performed|plays)\b.*\b(?:this|that|playing)\b/
+		|| $low =~ /\bartist\b.*\b(?:playing|this\s+song|current)\b/
+		|| $low =~ /\bname\s+of\s+(?:this|that|the\s+current)\s+(?:song|track)\b/) {
+		return { mode => 'now_playing' };
+	}
+	# The player's state as a whole.
+	if ($low =~ /\b(?:music\s+)?player\s+(?:state|status)\b/
+		|| $low =~ /\bmusic\s+(?:status|state)\b/) {
+		return { mode => 'status' };
+	}
+	return undef;
+}
+
+sub voice_funnel_music_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_music_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_music_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	return { handled => 1, kind => 'music', mode => $params->{'mode'}, speech => $r->{'speech'} };
+}
+
 # ---- measures --------------------------------------------------------------
 # A measure is recorded on the person's own app: each measure appointment
 # carries an array in `measures`, and one element of that array is one reading
@@ -3717,6 +3846,12 @@ sub voice_funnel_fast($text, $meta = {}) {
 	# photos and money shapes decline in the parser itself).
 	my $office = &voice_funnel_office_answer($text, $meta);
 	return $office if $office;
+	# The player itself: where it is in the track, the queue as a list,
+	# the speaker it plays through, the effects rack and the settings'
+	# current state. Bare transport, named play, volume and the media
+	# answer's own now-playing/next shapes decline here (see the parser).
+	my $music = &voice_funnel_music_answer($text, $meta);
+	return $music if $music;
 	# Wave 2's family resolvers: travel distance/nearest/named moment, media
 	# counts/next episode, and the daily shapes. Each returns undef when it is not
 	# sure, so the natural-language Guide keeps the turn.

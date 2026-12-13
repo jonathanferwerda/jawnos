@@ -417,6 +417,7 @@ function helpActionLabel(a) {
 	if (a.action === 'email_query') { return 'Reading your mail…'; }
 	if (a.action === 'gallery_query') { return 'Looking through your photos…'; }
 	if (a.action === 'news_query') { return 'Checking the news…'; }
+	if (a.action === 'music_query') { return 'Checking the player…'; }
 	if (a.action === 'agenda') { return (String(a.which || '').toLowerCase() === 'next') ? 'Checking your next appointment…' : 'Reading your calendar…'; }
 	if (a.action === 'froggoli_quick') { return 'Finding the next thing…'; }
 	if (a.action === 'shrobbes_stores') { return 'Checking the stores…'; }
@@ -990,6 +991,13 @@ function helpDoAction(a, cb, turn, panel) {
 			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read the store.', '', { ok: false }); return; }
 			cb(r.speech || '', r.speech || '', { ok: true });
 		}).fail(function () { cb('I could not read the store.', '', { ok: false }); });
+		return;
+	}
+	if (a.action === 'music_query') {
+		$.get('/manager/help/music_query', { mode: a.mode || '', setting: a.setting || '', index: a.index || '', name: a.name || '', count: a.count || '', timestamp: a.timestamp || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read the player.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read the player.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'agenda') {

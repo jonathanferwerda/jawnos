@@ -963,6 +963,7 @@ sub action_34818 {
 			|| &help::mail_intent_plan($question)
 			|| &help::mail_intent_plan($question)
 			|| &help::media_intent_plan($question, app => $window_app)
+			|| &help::music_intent_plan($question)
 			|| &help::delayed_intent_plan($question)
 			|| &help::start_intent_plan($question)
 			|| &help::quick_reply_plan($question);
@@ -1834,7 +1835,7 @@ sub action_34818 {
 		my %GUIDE_READ_VERB = map { $_ => 1 } qw(
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
-			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query
+			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
@@ -3140,6 +3141,33 @@ sub action_37736 {
 		});
 	} || {};
 	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read the documents.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
+# The music answer: the player as the Music window shows it - now
+# playing, playback state and position, the queue and what comes next,
+# the output the sound goes through, the effects rack, and the player
+# settings with a real read (subtitles, normalization, full screen,
+# theatre, the equalizer preset, the video enhancement preset and
+# quality). "mode" picks the shape; "setting", "index" and "name" narrow
+# it. Named-track play stays play_music, library and episode shapes stay
+# the media tool, and changing any of this stays with the music app
+# actions, staged.
+# GET /manager/help/music_query
+sub action_37737 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_music_answer({
+			mode => $c->param('mode') || '',
+			setting => $c->param('setting') || '',
+			index => $c->param('index') || '',
+			name => $c->param('name') || '',
+			count => $c->param('count') || '',
+			timestamp => $c->param('timestamp') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read the player.') })
 		unless ref $r eq 'HASH' && $r->{'ok'};
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }

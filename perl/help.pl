@@ -4943,6 +4943,181 @@ sub office_intent_plan {
 	return undef;
 }
 
+# Turn a clear player command into its staged music action:
+#   "set the output to the kitchen speaker"
+#   "set the equalizer preset to rock"
+#   "bypass effect 2"
+#   "seek to 50 percent"
+# The returned plan is the executor's to stage - this plan never writes,
+# and every shape the older lanes already own is left to them: bare and
+# named transport, time and delta seeks (media_intent_plan), volume
+# (the sound app), gallery and episode shapes (the media tool), and any
+# read question (music_query and the voice funnel parsers). An output or
+# effect that does not settle on the house's own list declines rather
+# than guessing.
+sub music_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $flat = lc "$question";
+	$flat =~ s/[\x{2018}\x{2019}]/'/g;
+	$flat =~ s/\s+/ /g;
+	$flat =~ s/^\s+|\s+$//g;
+	$flat =~ s/^(?:please\s+)//;
+	$flat =~ s/\s*(?:please|now)\s*[.!]*\s*$//;
+	$flat =~ s/[.!]\s*$//;
+	return undef unless length $flat;
+	# Reads never become writes.
+	return undef if $flat =~ /^(?:what|how|when|where|who|why|is|are|was|were|read|list)\b/;
+	# "Show the captions" is the one show shape that is a command.
+	return undef if $flat =~ /^show\b/ && $flat !~ /\b(?:subtitles?|captions?)\b/;
+	# Volume is the sound app's; a normalization command may say the word.
+	return undef if $flat =~ /\bvolume\b/ && $flat !~ /\bnormali[sz]/;
+	return undef if $flat =~ /\bphotos?\b|\bgallery\b|\bepisodes?\b|\bdrawings?\b/;
+	return undef if $flat =~ /\bpictures?\b/ && $flat !~ /\bpicture\s+(?:preset|quality)\b/;
+	# Bare and named transport belong to the transport and play_music
+	# lanes; the time and delta seeks belong to media_intent_plan above.
+	return undef if $flat =~ /^(?:play|pause|resume|stop|toggle|next|previous|prev)\b/
+		&& $flat !~ /\b(?:through|to)\b.*\bspeakers?\b/;
+	return undef if $flat =~ /\bseek\b/ && $flat !~ /\bpercent\b/;
+
+	my $plan = sub {
+		my ($do, $params) = @_;
+		return { action => 'app', app => 'music', do => $do, params => $params, final => 1 };
+	};
+
+	# Seek to a percent of the track: the one absolute form the transport
+	# intent above does not speak.
+	if ($flat =~ /^(?:seek|jump|go)\s+(?:to\s+)?(\d+(?:\.\d+)?)\s*(?:percent|%)\s*(?:through|of|into)?\s*(?:the\s+)?(?:music|track|song|video|player)?$/) {
+		my $percent = $1;
+		return undef unless $percent >= 0 && $percent <= 100;
+		return $plan->('transport', { action => 'seek_percent', percent => 0 + $percent });
+	}
+
+	# The output: the place must settle on exactly one listed output.
+	if ($flat =~ /^(?:set|switch|change)\s+(?:the\s+)?(?:output|speaker)\s+to\s+(.+)$/
+		|| $flat =~ /^(?:play|send|route|pipe|put)\s+(?:the\s+)?(?:music|sound|audio|song|track)?\s*(?:through|to|on|into)\s+(?:the\s+)?(.+?)(?:\s+speakers?|\s+sound|\s+stereo|\s+audio)?$/
+		|| $flat =~ /^use\s+(?:the\s+)?(.+?)(?:\s+speakers?)?$/) {
+		my $place = $1;
+		$place =~ s/\s+(?:speakers?|sound|stereo|audio|system|room)$//;
+		$place =~ s/^the\s+//;
+		$place =~ s/^\s+|\s+$//g;
+		return undef unless length $place;
+		# The Music window's own output catalogue, from its sources: this
+		# machine, the server, and every peer row (t/49 keeps this file
+		# from calling the Manager helpers that read the same list).
+		my $catalogue = eval {
+			my @rows;
+			my $me = eval { &subs::machine_name() } || 'This machine';
+			push @rows, { key => 'me', label => $me . ' (internal speaker)' };
+			push @rows, { key => 'srv', label => 'Server' };
+			my $self = eval { &subs::signatorial_designer() } || '';
+			my $peers = eval { &subs::remote_machine_lister() } || [];
+			$peers = [] unless ref $peers eq 'ARRAY';
+			foreach my $rm (@{$peers}) {
+				next unless ref $rm eq 'HASH';
+				next if (($rm->{'hostname'} || '') eq 'me' && ($rm->{'ip'} || '') eq '127.0.0.1');
+				next if $self && (($rm->{'signatorial'} || '') eq $self);
+				my $key = $rm->{'fqdn'} || $rm->{'ip'} || '';
+				next unless length $key;
+				next if $key =~ /^(?:127\.|localhost$|\[?::1\]?$)/i;
+				my $label = eval { &subs::device_hostname_better($rm->{'hostname'}, '', $rm->{'fqdn'}) } || $rm->{'hostname'} || $key;
+				push @rows, { key => $key, label => $label };
+			}
+			return \@rows;
+		};
+		my $want = lc $place;
+		$want =~ s/[^a-z0-9]+/ /g;
+		$want =~ s/^\s+|\s+$//g;
+		my @hits;
+		foreach my $out (@{$catalogue}) {
+			next unless ref $out eq 'HASH' && length($out->{'key'} // '');
+			foreach my $word (($out->{'key'} // ''), ($out->{'label'} // '')) {
+				my $key = lc $word;
+				$key =~ s/[^a-z0-9]+/ /g;
+				$key =~ s/^\s+|\s+$//g;
+				if (length $key && ($key eq $want || index($key, $want) >= 0)) {
+					push @hits, $out->{'key'};
+					last;
+				}
+			}
+		}
+		my %seen;
+		@hits = grep { !$seen{$_}++ } @hits;
+		return undef unless @hits == 1;
+		return $plan->('output', { output => $hits[0] });
+	}
+
+	# Subtitles and normalization.
+	if ($flat =~ /\bsubtitles?\b|\bcaptions?\b/) {
+		return undef unless $flat =~ /^(?:turn|put|show|switch|enable|disable|hide|get)\b/;
+		my $on = $flat =~ /\b(?:off|disable|hide|without|no)\b/ ? 0 : 1;
+		return $plan->('subtitles', { setting => 'subtitles', value => ($on ? 'showing' : 'hidden') });
+	}
+	if ($flat =~ /\bnormali[sz]\w*\b/) {
+		return undef unless $flat =~ /^(?:turn|switch|enable|disable|make|set)\b/;
+		my $on = $flat =~ /\b(?:off|disable|without)\b/ ? 0 : 1;
+		return $plan->('normalize', { setting => 'normalize', value => ($on ? 'mild' : 'off') });
+	}
+
+	# Full screen and theatre.
+	if ($flat =~ /\bfull\s*-?\s*screen\b|\bfill\s+the\s+screen\b/) {
+		return undef unless $flat =~ /^(?:go|enter|make|put|switch|exit|leave|take|bring)\b/ || $flat =~ /^full\s*-?\s*screen\b/;
+		my $on = $flat =~ /\b(?:exit|leave|off|out\s+of)\b/ ? 0 : 1;
+		return $plan->('fullscreen', { value => ($on ? '1' : '0') });
+	}
+	if ($flat =~ /\btheatr[ea]\b/) {
+		# "Theatre mode" is the Music window's list-view control wording,
+		# a page press when controls are attached, not this command.
+		return undef if $flat =~ /\btheatr[ea]\s+mode\b/;
+		return undef unless $flat =~ /^(?:switch|put|turn|enter|go|leave|exit|bring|take)\b/;
+		my $on = $flat =~ /\b(?:off|leave|exit|out)\b/ ? 0 : 1;
+		return $plan->('theatre', { value => ($on ? 'on' : 'off') });
+	}
+
+	# The video enhancement preset and picture quality.
+	if ($flat =~ /^(?:set|switch|change)\s+(?:the\s+)?(?:video|picture)(?:\s+(?:enhancement|preset))?\s+to\s+(off|clean|hd|cinema)\b/) {
+		return $plan->('video_enhance', { preset => $1 });
+	}
+	if ($flat =~ /^(?:set|switch|change)\s+(?:the\s+)?(?:picture\s+)?quality\s+to\s+(720p|1080p|2160p|4320p)\b/) {
+		return $plan->('video_enhance', { quality => $1 });
+	}
+
+	# The equalizer: a preset, or one band boosted or cut.
+	if ($flat =~ /^(?:set|switch|change)\s+(?:the\s+)?equali[sz]er(?:\s+preset)?\s+to\s+(flat|rock|pop|jazz|classical|vocal|bass)\b/) {
+		return $plan->('equalizer', { preset => $1 });
+	}
+	if ($flat =~ /^(?:boost|raise|increase)\s+(?:the\s+)?(\d+)\s*(?:hz|khz)?(?:\s+band)?\s+(?:by\s+)?([+-]?\d+(?:\.\d+)?)\s*(?:db)?$/
+		|| $flat =~ /^(?:cut|lower|decrease)\s+(?:the\s+)?(\d+)\s*(?:hz|khz)?(?:\s+band)?\s+(?:by\s+)?(\d+(?:\.\d+)?)\s*(?:db)?$/) {
+		my ($band, $gain) = ($1, $2);
+		$gain = '-' . $gain if $flat =~ /^cut\b/ && $gain !~ /^-/;
+		$band = 0 + $band;
+		$band *= 1000 if $flat =~ /\d\s*khz\b/;
+		return $plan->('equalizer', { band => $band, gain => 0 + $gain });
+	}
+
+	# The effects rack: bypass, un-bypass, remove, add, or set a control.
+	if ($flat =~ /^(?:bypass|disable)\s+(?:effect\s+)?(\d+)$/) {
+		return $plan->('effect', { mode => 'bypass', index => 0 + $1, bypass => '1' });
+	}
+	if ($flat =~ /^(?:un-?bypass|enable)\s+(?:effect\s+)?(\d+)$/) {
+		return $plan->('effect', { mode => 'bypass', index => 0 + $1, bypass => '0' });
+	}
+	if ($flat =~ /^remove\s+(?:effect\s+)?(\d+)$/) {
+		return $plan->('effect', { mode => 'remove', index => 0 + $1 });
+	}
+	if ($flat =~ /^add\s+(?:a\s+|an\s+|the\s+)?([a-z][a-z ]*?)\s+effect$/) {
+		my $name = $1;
+		$name =~ s/^\s+|\s+$//g;
+		return undef unless length $name;
+		return $plan->('effect', { mode => 'add', name => $name });
+	}
+	if ($flat =~ /^set\s+(?:effect\s+)?(\d+)\s+([a-z][a-z ]*?)\s+to\s+(\d+(?:\.\d+)?)$/) {
+		return $plan->('effect', { mode => 'set', index => 0 + $1, control => $2, value => 0 + $3 });
+	}
+
+	return undef;
+}
+
 # Turn a clear mark-mail-read command into its staged email action:
 #   "mark all my mail read"
 #   "mark the inbox read"
