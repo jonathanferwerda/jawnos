@@ -815,6 +815,7 @@ $topic{'pen'} = {
 			'New messages follow you to the foot of the thread while you are down there; scroll up to read and a New message pill waits at the bottom instead — press it to jump to the latest.',
 			'For a room: write the Topic, tick the cast who are in, set each character\'s model, media kinds and own system notes there, choose You are Anonymous or The principal (and, for a principal room, which principal it speaks as under Room owner), and tick the read-only Senses you want (@Coding, @Semantic, @Code). Consult automatically lets a character ask one on its own; Send to Coding agent under an answer hands the change to the Coding agent.',
 			'Write to the room with @Name, @all, or a plain message, and watch the faces answer in turn.',
+			'Tick someone in or out in Edit and the thread says so — X has joined the room, X has left the room — so the cast and you can follow who came and went.',
 			'Leave a room mid-line and its draft is waiting when you return; History beside the send button lists earlier versions of the line for that conversation.',
 		],
 		related => [ 'assistant', 'mailbox', 'studio', 'music' ]

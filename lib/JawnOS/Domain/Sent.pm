@@ -758,10 +758,36 @@ sub pen_settings {
 	return $pen;
 }
 
+# Who joined or left a room between two snapshots of it, in roster order
+# (joins in the new roster's order, then leaves in the old one's). The merge
+# below turns these into the thread's "X has joined the room" lines.
+sub pen_room_roster_diff {
+	my ($before_conv, $after_conv) = @_;
+	my $parts = sub {
+		my ($conv) = @_;
+		return [] unless ref $conv eq 'HASH';
+		my $list = eval { &pen_room_participants($conv) } || [];
+		return [ grep { ref $_ eq 'HASH' && length($_->{'key'} || '') } @{$list} ];
+	};
+	my @before = @{ $parts->($before_conv) };
+	my @after  = @{ $parts->($after_conv) };
+	my %before_keys = map { $_->{'key'} => 1 } @before;
+	my %after_keys  = map { $_->{'key'} => 1 } @after;
+	my @events;
+	push @events, { key => $_->{'key'}, name => ($_->{'name'} || $_->{'key'}), joined => 1 }
+		for grep { !$before_keys{$_->{'key'}} } @after;
+	push @events, { key => $_->{'key'}, name => ($_->{'name'} || $_->{'key'}), joined => 0 }
+		for grep { !$after_keys{$_->{'key'}} } @before;
+	return \@events;
+}
+
 # Merge one Pen field-op batch into the current conversation store. The read,
 # merge and write are one critical section: the manager is pre-forked, so two
 # windows saving at once would otherwise drop each other's field. Shared by the
-# Pen field route and the room's own writes.
+# Pen field route and the room's own writes. A tick (or a custom row) that
+# changes who's in the room files a "has joined/left the room" line in the
+# thread and pushes it live, like a sense answer; a bulk change (the cast
+# header's select-all) collapses to one grouped line per direction.
 sub pen_room_merge_ops {
 	my ($batches) = @_;
 	return 0 unless ref $batches eq 'ARRAY' && scalar @{$batches};
@@ -771,13 +797,75 @@ sub pen_room_merge_ops {
 	my $settings = &pen_settings();
 	my $conversations = eval { decode_json($settings->{'chatbot_conversations'} || '{}') } || {};
 	$conversations = {} unless ref $conversations eq 'HASH';
+	my %before;
 	foreach my $batch ( @{$batches} ) {
 		next unless ref $batch eq 'HASH' && defined $batch->{'uuid'} && !ref $batch->{'uuid'} && length $batch->{'uuid'};
-		&pen_room_apply_ops($conversations, $batch->{'uuid'}, $batch->{'ops'});
+		my $uuid = $batch->{'uuid'};
+		$before{$uuid} = eval { decode_json(encode_json($conversations->{$uuid} || {})) } || {}
+			unless exists $before{$uuid};
+		&pen_room_apply_ops($conversations, $uuid, $batch->{'ops'});
 	}
 	&pen_setting_set('chatbot_conversations', encode_json($conversations));
 	flock($lock, LOCK_UN) if $lock;
 	close($lock) if $lock;
+	eval {
+		my $join_names = sub {
+			my (@names) = @_;
+			return $names[0] if scalar @names == 1;
+			return join(' and ', @names) if scalar @names == 2;
+			return join(', ', @names[0 .. $#names - 1]) . ' and ' . $names[-1];
+		};
+		my $post_one = sub {
+			my ($uuid, $key, $name, $body) = @_;
+			my $row = {
+				uuid => &subs::random_string_creator(25),
+				conversation_uuid => $uuid,
+				timestamp => &subs::rightNow(),
+				server_time => &subs::rightNow(),
+				manager_file => &subs::manager_file_maker('pen'),
+				person => $key,
+				subject => $name,
+				status => 'public',
+				body => $body,
+				contact => 'pen',
+			};
+			&subs::db_insert('pen_messages', $row);
+			my $controller = eval { &subs::c_maker() };
+			return unless ref $controller;
+			my %env = %{$row};
+			$env{'decrypted'} = 'yes';
+			my $envelope = eval {
+				$controller->render_to_string(
+					template => 'mail/message',
+					'm' => \%env,
+					'me' => (eval { &subs::manager_file_maker('') } || 'me'),
+				);
+			};
+			return unless defined $envelope && length $envelope;
+			$env{'envelope'} = $envelope;
+			$env{'type'} = 'message';
+			eval { &Websocket::mail_send(\%env) };
+		};
+		foreach my $uuid ( sort keys %before ) {
+			next unless ref $conversations->{$uuid} eq 'HASH';
+			my $events = &pen_room_roster_diff($before{$uuid}, $conversations->{$uuid});
+			next unless scalar @{$events};
+			my @joined = grep { $_->{'joined'} } @{$events};
+			my @left   = grep { !$_->{'joined'} } @{$events};
+			if (scalar @joined == 1) {
+				$post_one->($uuid, $joined[0]{'key'}, $joined[0]{'name'}, $joined[0]{'name'} . ' has joined the room.');
+			}
+			elsif (scalar @joined > 1) {
+				$post_one->($uuid, 'pen-room', 'Room', $join_names->(map { $_->{'name'} } @joined) . ' have joined the room.');
+			}
+			if (scalar @left == 1) {
+				$post_one->($uuid, $left[0]{'key'}, $left[0]{'name'}, $left[0]{'name'} . ' has left the room.');
+			}
+			elsif (scalar @left > 1) {
+				$post_one->($uuid, 'pen-room', 'Room', $join_names->(map { $_->{'name'} } @left) . ' have left the room.');
+			}
+		}
+	};
 	return 1;
 }
 
