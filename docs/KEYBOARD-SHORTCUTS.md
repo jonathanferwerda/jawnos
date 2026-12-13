@@ -17,7 +17,7 @@ Windows move with **Super** - the Windows key on a PC, Command on a Mac. An app'
 | `Super+Ctrl+Left / Right / Up / Down` | Nudge the front window a little in that direction |
 | `Super+Shift` | Open the app switcher, which shows a picture of each open window; keep Super held, press Left or Right to choose, then release Super |
 | `Ctrl+Alt` | Open or close the start menu |
-| `Ctrl+Shift++ / Ctrl+Shift+-` | Zoom the front window in or out (its words, controls and frame), remembered per app |
+| `Ctrl+Shift++ / Ctrl+Shift+-` | Zoom the contents of the front window in or out (the window itself stays the same size), remembered per app |
 | `Ctrl+Shift+0` | Reset the front window's zoom to 100% |
 | `F1` | Open Help for the window in focus, or for the control under the pointer |
 | `Alt+Shift+L` | Show or hide labels on the front window, naming each control and what it does |

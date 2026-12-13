@@ -1,10 +1,12 @@
 // ---- per-window zoom --------------------------------------------------------
 // The whole-manager zoom (Display -> Zoom, `html { zoom: N% }`) scales every
 // window at once. This is the other half: Ctrl+Shift+plus/minus scales the
-// window in front the same way, and the rest of the desk stays put. The window
-// is the element that carries the zoom, so its words, controls and frame scale
-// together exactly as the Display card scales the page. The choice is remembered
-// per app in this browser's localStorage.
+// contents of the window in front, and the rest of the desk stays put. The
+// window keeps its frame, position and size: the CSS in manager.css zooms the
+// .window_contents and counter-sizes its width, height and navbar tuck by the
+// same factor (carried on the window as --window_zoom / --window_zoom_inv), so
+// the zoomed box still fills the frame instead of spilling out of it. The
+// choice is remembered per app in this browser's localStorage.
 //
 // A full-viewport window is sized against the glass; its own 100% is the window,
 // so it is left to the Display zoom, which scales everything.
@@ -44,9 +46,20 @@ function jawnosWindowZoomApply(win) {
 	var pct = jawnosWindowZoomGet(app);
 	if (pct === 100 || !jawnosWindowZoomEligible(w)) {
 		w.removeAttr('data-window-zoom').css('zoom', '');
+		if (w[0] && w[0].style && w[0].style.setProperty) {
+			w[0].style.setProperty('--window_zoom', '');
+			w[0].style.setProperty('--window_zoom_inv', '');
+		}
 		return;
 	}
-	w.attr('data-window-zoom', pct).css('zoom', pct / 100);
+	// The window itself is never zoomed - that would resize it. It carries the
+	// factor for its contents (see manager.css); setProperty keeps the custom
+	// properties unitless numbers.
+	w.attr('data-window-zoom', pct).css('zoom', '');
+	if (w[0] && w[0].style && w[0].style.setProperty) {
+		w[0].style.setProperty('--window_zoom', String(pct / 100));
+		w[0].style.setProperty('--window_zoom_inv', String(100 / pct));
+	}
 }
 
 function jawnosWindowZoomSet(app, pct) {
@@ -105,7 +118,7 @@ $(document).on('keydown.jawnos_window_zoom', function (e) {
 	if (next === now) { return; }
 	jawnosWindowZoomSet(app, next);
 	if (typeof jawnosUpdateNote === 'function') {
-		var say = 'Window ' + next + '%';
+		var say = 'Contents ' + next + '%';
 		jawnosUpdateNote((typeof jawnosT === 'function') ? jawnosT(say) : say);
 	}
 });
