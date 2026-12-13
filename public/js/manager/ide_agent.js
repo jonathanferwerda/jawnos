@@ -465,6 +465,7 @@ function ideAgentBulkRun(action) {
 	var run = function () {
 		ide_agent_bulk_busy = 1;
 		ideAgentSelectionSync();
+		var bulk_errors = [];
 		var idx = 0;
 		var step = function () {
 			if (idx >= list.length) {
@@ -473,6 +474,9 @@ function ideAgentBulkRun(action) {
 				// it ran is not wiped with them.
 				$.each(list, function (i, it) { delete ide_agent_checked[ideAgentCheckKey(it.name, it.host)]; });
 				ideAgentSelectionSync();
+				if (bulk_errors.length && typeof jawnosUpdateNote === 'function') {
+					jawnosUpdateNote(bulk_errors[0]);
+				}
 				if (action === 'delete') {
 					var panel = ideAgentPanel();
 					var open = panel.length ? (panel.attr('conversation') || '') : '';
@@ -489,6 +493,15 @@ function ideAgentBulkRun(action) {
 			if (action !== 'delete') { data.archived = (action === 'restore') ? 0 : 1; }
 			$.ajax({
 				url: url, type: 'POST', dataType: 'json', data: data,
+				success: function (r) {
+					if (r && (r.ok === 0 || r.error)) {
+						bulk_errors.push(String(r.error || 'failed'));
+					}
+					else {
+						ideAgentRowRemove(item.name, item.host);
+					}
+				},
+				error: function () { bulk_errors.push('request failed'); },
 				complete: function () { step(); }
 			});
 		};
@@ -510,7 +523,7 @@ function ideAgentRow(agent) {
 	var host = agent.host || 'local';
 	var state = agent.state || 'none';
 	var archived = agent.archived ? 1 : 0;
-	var row = $('<div class="ide_agent_row hover"></div>').attr('data-name', name).attr('data-host', host).attr('data-archived', archived ? '1' : '0');
+	var row = $('<div class="ide_agent_row hover"></div>').attr('data-name', name).attr('data-host', host).attr('data-archived', archived ? '1' : '0').attr('data-turns', agent.turns || 0);
 	if (archived) { row.addClass('archived'); }
 	if (ide_agent_selected && ide_agent_selected.name === name && (ide_agent_selected.host || 'local') === host) {
 		row.addClass('active');
@@ -716,6 +729,21 @@ function ideAgentSelect(name, host, title) {
 	var panel = ideAgentPanel();
 	if (!panel.length) { return; }
 
+	// Leaving a thread that was started but never written in (or was typed
+	// in and backspaced empty) discards it: capture its state before the
+	// panel is reset for the new thread below.
+	var prevName = panel.attr('conversation') || '';
+	if (prevName && prevName !== name) {
+		var prevRow = $('#ide_agent .ide_agent_row').filter(function () {
+			return ($(this).attr('data-name') || '') === prevName;
+		});
+		ideAgentDiscardEmpty(prevName, panel.data('coding_host') || 'local',
+			panel.find('.coding_chat_input').val() || '',
+			panel.data('ide_agent_sent'),
+			panel.data('coding_running') || parseInt(panel.data('coding_run'), 10) > 0,
+			prevRow.length ? (prevRow.attr('data-turns') === undefined ? 1 : (parseInt(prevRow.attr('data-turns'), 10) || 0)) : 0, panel);
+	}
+
 	// the previous conversation's poller must not draw into the new thread:
 	// cancelling its timer is not enough, because a poll answer already in
 	// flight would otherwise adopt the old run into this panel (coding_run is
@@ -739,6 +767,7 @@ function ideAgentSelect(name, host, title) {
 		.removeData('coding_seq')
 		.removeData('coding_last_push_at');
 	panel.data('coding_run', 0);
+	panel.data('ide_agent_sent', 0);
 	panel.data('coding_steps_shown', 0);
 	panel.data('coding_queued_shown', 0);
 	panel.data('coding_running', 0);
@@ -869,6 +898,7 @@ function ideAgentSend() {
 	panel.data('coding_queued_shown', 0);
 	panel.removeData('coding_seq');
 	codingChatRunNumber(panel, 0);
+	panel.data('ide_agent_sent', 1);
 	codingChatAdd('ide_agent', 'user', task);
 	// A new ask starts quietly: the person's words, then the run's real steps.
 	// The old placeholder ("Coding — reading and changing the repo…") said the
@@ -992,13 +1022,57 @@ function ideAgentMenuShow(x, y, name, host, archived) {
 	ide_agent_menu = menu;
 }
 
+// Take a row out of the rail now, on the server's confirmed word - the next
+// refresh then agrees with what the person already sees, instead of the row
+// lingering until the poll catches up (or forever, if the answer was an error
+// the old success handler never read).
+function ideAgentRowRemove(name, host) {
+	host = host || 'local';
+	$('#ide_agent .ide_agent_row').filter(function () {
+		return ($(this).attr('data-name') || '') === name && ($(this).attr('data-host') || 'local') === host;
+	}).remove();
+	delete ide_agent_checked[ideAgentCheckKey(name, host)];
+	ideAgentSelectionSync();
+}
+
+function ideAgentNoteError(r, fallback) {
+	if (typeof jawnosUpdateNote !== 'function') { return; }
+	jawnosUpdateNote(String((r && r.error) || fallback || 'That did not go through.'));
+}
+
+// A thread exists only once it holds writing or a sent message. Started and
+// left empty - never typed in, or typed then backspaced - it is discarded on
+// the way out instead of lingering as an Untitled row nobody asked for. The
+// caller captures the draft/sent/running state before the panel switches.
+function ideAgentDiscardEmpty(name, host, draft, sent, running, turns, panel) {
+	if (!name || sent || running || turns > 0) { return; }
+	if (typeof draft === 'string' && $.trim(draft).length) { return; }
+	if (panel && typeof jawnosDraftClear === 'function' && typeof codingChatDraftKey === 'function') {
+		jawnosDraftClear(codingChatDraftKey(panel));
+	}
+	$.ajax({
+		url: '/manager/agents/delete', type: 'POST', dataType: 'json',
+		data: { kind: 'coding', name: name, host: host || 'local' },
+		success: function (r) {
+			if (r && (r.ok === 0 || r.error)) { return; }
+			ideAgentRowRemove(name, host);
+		},
+		error: function () {}
+	});
+	ideAgentRowRemove(name, host);
+}
+
 function ideAgentArchive(name, host, archived) {
 	$.ajax({
 		url: '/manager/agents/archive',
 		type: 'POST',
 		dataType: 'json',
 		data: { kind: 'coding', name: name, host: host, archived: archived ? 1 : 0 },
-		success: function () { ideAgentRefresh(); },
+		success: function (r) {
+			if (r && (r.ok === 0 || r.error)) { ideAgentNoteError(r, 'That did not go through.'); return; }
+			ideAgentRowRemove(name, host);
+			ideAgentRefresh();
+		},
 		error: function () {}
 	});
 }
@@ -1011,9 +1085,11 @@ function ideAgentDelete(name, host) {
 			type: 'POST',
 			dataType: 'json',
 			data: { kind: 'coding', name: name, host: host },
-			success: function () {
+			success: function (r) {
+				if (r && (r.ok === 0 || r.error)) { ideAgentNoteError(r, 'That did not go through.'); return; }
 				var panel = ideAgentPanel();
 				if (panel.length && (panel.attr('conversation') || '') === name) { ideAgentEmptyShow(); }
+				ideAgentRowRemove(name, host);
 				ideAgentRefresh();
 			},
 			error: function () {}

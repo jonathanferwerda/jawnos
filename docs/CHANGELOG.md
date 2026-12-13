@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5784 - Threads: delete actually deletes, and empty threads discard themselves
 - v0.1.5783 - Guide private unlock core: fingerprint ask flow + ephemeral unlocked history
 - v0.1.5782 - ci: repair the four failing GitHub runner suite tests
 - v0.1.5781 - pen: put the hamburger in a top row beside the room bar

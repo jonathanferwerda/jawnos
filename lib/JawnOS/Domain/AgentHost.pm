@@ -355,6 +355,15 @@ our $agent_host_agents_fetch = sub {
 	return $rows;
 };
 
+# Drop a host's memoised agent list (a delete or archive just changed it, so
+# the next rail refresh must not resurrect the row from the memo).
+sub agent_host_agents_forget {
+	my ($host) = @_;
+	my $host_name = &_agent_host_name($host);
+	delete $agent_host_agents_memo{$host_name} if length $host_name;
+	return 1;
+}
+
 # A conversation name keyed the same way coding_run_current keys it, so the
 # host setting and the run setting always name the same thread.
 sub _agent_host_clean {

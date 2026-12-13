@@ -127,6 +127,16 @@ like($agent_js, qr/ideAgentBulkRun\('restore'\)/, 'in the trash the bulk bar res
 like($agent_js, qr/\/manager\/agents\/archive/, 'bulk archive reuses the per-thread archive route');
 like($agent_js, qr/\/manager\/agents\/delete/, 'bulk delete reuses the per-thread delete route');
 like($agent_js, qr/Delete \{0\} conversations for good/, 'bulk delete asks once, with the count');
+like($agent_js, qr/function ideAgentDiscardEmpty/, 'leaving an empty started thread discards it');
+like($agent_js, qr/data-turns/, 'rows carry their turn count for the empty check');
+like($agent_js, qr/ide_agent_sent/, 'a sent message marks the thread as existing');
+like($agent_js, qr/function ideAgentRowRemove/, 'a confirmed delete takes the row out at once');
+my $del_action = sub_body($misc_ctrl, 'action_37256');
+like($del_action, qr/agent_host_resolve\(\$name, undef, \$c->param\('host'\)\)/,
+	'the delete route resolves the host the row names, not only the stored one');
+ok(index($del_action, 'agent_registry_forget') < index($del_action, 'coding_conversation_epoch_bump'),
+	'and forgets the registry row before the settings cleanup that could strand it');
+like($agent_host, qr/sub agent_host_agents_forget/, 'the peer-list memo can be busted after a delete');
 like($agent_js, qr/indeterminate/, 'Select all shows a partly-ticked list as indeterminate');
 like($agent_js, qr/closest\('\.ide_agent_row_menu, \.ide_agent_row_delete, \.ide_agent_row_check'\)/, 'ticking a row does not open that thread');
 
