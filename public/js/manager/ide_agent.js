@@ -143,7 +143,6 @@ function ideAgentAccessToggle() {
 			ideAgentConfigSave({ access: 'off' });
 		};
 		if (typeof jawnosConfirm === 'function') { jawnosConfirm(ask, yes); }
-		else if (window.confirm(ask)) { yes(); }
 		return;
 	}
 	panel.data('coding_access', 'sandbox');

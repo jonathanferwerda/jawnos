@@ -69,11 +69,10 @@ function codingChatAdd(mount, role, text) {
 	if (typeof codingChatTrim === 'function') { codingChatTrim(mount); }
 }
 
-// Ask before something irreversible; a page without the dialog falls back to
-// the browser's own confirm.
+// Ask before something irreversible. The manager bundles the house dialog on
+// every scripted page, so there is no browser-confirm fallback to drift in.
 function codingAsk(message, yes) {
-	if (typeof jawnosConfirm === 'function') { jawnosConfirm(message, yes); return; }
-	if (window.confirm(message)) { yes(); }
+	if (typeof jawnosConfirm === 'function') { jawnosConfirm(message, yes); }
 }
 
 // ---- access: sandbox or off ------------------------------------------------
