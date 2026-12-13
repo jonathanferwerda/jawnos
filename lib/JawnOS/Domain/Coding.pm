@@ -633,6 +633,19 @@ sub coding_tool_gate_record {
 	return $seen->{$verb} >= 2 ? 1 : 0;
 }
 
+# A compile check of a module that `use`s a sibling needs -Ilib, and the run
+# tool refuses the flag when the model adds it. Add it here for a plain
+# `perl -c <file>`; an explicit -I from the model is left alone.
+sub coding_run_command {
+	my ($cmd) = @_;
+	$cmd = defined $cmd ? "$cmd" : '';
+	$cmd =~ s/^\s+|\s+$//g;
+	if ($cmd =~ /^perl\s+(?:-I\S+\s+)*-c\s+(?:-I\S+\s+)*\S+$/) {
+		$cmd =~ s/^perl\s+/perl -Ilib / unless $cmd =~ /^perl\s+-I/ || $cmd =~ /\s-I\S+/;
+	}
+	return $cmd;
+}
+
 # A `run` command that missed its whitelist is the same loop in another shape:
 # the executor's soft refusal invites a resend. Turn it into the hard text and
 # let the caller count it.
@@ -643,7 +656,7 @@ sub coding_tool_run_refusal {
 	my $why = $obs;
 	$why =~ s/^refused:\s*//;
 	return 'STOP: that run command is not allowed here (' . $why . '). The only shapes are '
-		. 'perl -c <file>, perl scripts/<file>, prove, and a read-only git command '
+		. 'perl -c <file> (the executor adds -Ilib), perl scripts/<file>, prove, and a read-only git command '
 		. '(status, diff, log, show, rev-parse, branch, remote -v). Do not resend it; '
 		. 'pick an allowed shape or reply with done.';
 }

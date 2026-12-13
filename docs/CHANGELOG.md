@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5724 - coding: a compile check carries -Ilib
 - v0.1.5723 - coding: a write run gets a survey budget, and /dev/null is not a system write
 - v0.1.5722 - IDE agent: a new thread is in the rail as soon as it is started, so a reload finds it with its draft
 - v0.1.5720 - coding: the run sees its turn budget, a long thread compacts, and /compact works

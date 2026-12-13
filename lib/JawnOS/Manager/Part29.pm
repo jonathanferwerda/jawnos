@@ -3653,7 +3653,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $cmd = $action->{'command'} // '';
 		$cmd =~ s/^\s+|\s+$//g;
 		return 'refused: only perl -c, perl scripts/*, prove and read-only git are allowed here'
-			unless $cmd =~ m{^(?:perl\s+-c\s+[\w./-]+|perl\s+scripts/[\w./-]+(?:\s+[^\n;|&]*)?|prove(?:\s+[^\n;|&]*)?|git\s+(?:status|diff|log|show|rev-parse|branch|remote)(?:\s+[^\n;|&]*)?)$};
+			unless $cmd =~ m{^(?:perl\s+(?:-I[\w./-]+\s+)*-c\s+(?:-I[\w./-]+\s+)*[\w./-]+|perl\s+scripts/[\w./-]+(?:\s+[^\n;|&]*)?|prove(?:\s+[^\n;|&]*)?|git\s+(?:status|diff|log|show|rev-parse|branch|remote)(?:\s+[^\n;|&]*)?)$};
 		# The command still runs through a shell: `$(...)`, a backtick or a quote
 		# in an argument would run as code, so no metacharacter may survive.
 		return 'refused: a shell metacharacter in a run command'
@@ -3679,6 +3679,9 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 				. 'permission for this landing'
 				unless grep { $_ eq '--owner-permission' || /^--owner-permission=/ } @words;
 		}
+		# A plain compile check carries -Ilib so a module can load its siblings;
+		# the run whitelist refuses the model adding the flag itself.
+		$cmd = &subs::coding_run_command($cmd);
 		my $repo = coding_repo();
 		my $out = `cd "$repo" && $cmd 2>&1`;
 		$out = '' unless defined $out;

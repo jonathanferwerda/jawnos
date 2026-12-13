@@ -78,7 +78,7 @@ our @coding_tools_generated = (
 	},
 	{
 		name => 'run',
-		desc => 'run one checked command in the repo: perl -c <file>, perl scripts/<file>, prove, or a read-only git command (status, diff, log). Anything else is refused',
+		desc => 'run one checked command in the repo: perl -c <file> (the executor adds -Ilib), perl scripts/<file>, prove, or a read-only git command (status, diff, log). Anything else is refused',
 		example => '{"action":"run","command":"perl -c perl/Manager.pl"}',
 		surfaces => [qw(coding watch)],
 	},
