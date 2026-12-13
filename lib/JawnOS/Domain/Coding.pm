@@ -1594,11 +1594,12 @@ sub coding_looks_like_action {
 	return 0;
 }
 
-# The read-only verbs one {"actions":[...]} batch may carry, parent and child.
-# A child gets the narrower pair it may already use without a scope check:
-# list and read. `run` stays out of every batch because a script it names can
-# write; a child that needs a check sends it alone, where the shipping guard
-# judges the command before it runs.
+# The verbs one {"actions":[...]} batch may carry, parent and child. A child
+# gets only list and read. A parent may also batch the checked commands (run,
+# terminal) and the writes (write, patch, test): items run in order through
+# the same gates as lone actions, and the batch loop snapshots a write's
+# targets first so a refused item rolls the whole batch back. commit, bump,
+# learn and the turn-ending verbs stay lone - they are the run's own finish.
 sub coding_batch_validate {
 	my ($action, $child, $located, $access) = @_;
 	return (undef, undef) unless ref $action eq 'HASH' && defined $action->{'actions'};
@@ -1619,7 +1620,7 @@ sub coding_batch_validate {
 	}
 	my %ok = $child
 		? map { $_ => 1 } qw(list read)
-		: map { $_ => 1 } qw(list read grep git tests_for locate help semantic run terminal);
+		: map { $_ => 1 } qw(list read grep git tests_for locate help semantic run terminal write patch test);
 	# The names this batch has located so far: seeded from the run, then each
 	# locate item in order, so [locate X, grep X] is allowed while a bare
 	# grep X is not.
@@ -1635,7 +1636,7 @@ sub coding_batch_validate {
 			unless length $verb;
 		return (undef, $child
 			? "batch item " . ($i + 1) . " ($verb): a subagent batch may carry only list and read; drop $verb or send an allowed verb alone"
-			: "batch item " . ($i + 1) . " ($verb) cannot batch; batch only list, read, grep, git, tests_for, locate, help, semantic, run, terminal - send $verb alone next turn")
+			: "batch item " . ($i + 1) . " ($verb) cannot batch; batch only list, read, grep, git, tests_for, locate, help, semantic, run, terminal, write, patch, test - send $verb alone next turn")
 			unless $ok{$verb};
 		if (!$child && $verb eq 'locate') {
 			my $name = $sub->{'name'} // '';
@@ -1655,6 +1656,71 @@ sub coding_batch_validate {
 		}
 	}
 	return ($list, undef);
+}
+
+# Snapshot every file a batch's write/patch items will touch, before item one
+# runs: its path, whether it existed, and its text (small files only - a file
+# past the cap is recorded as absent-sized and skipped by the rollback, which
+# is still better than no batch). coding_batch_rollback puts them all back,
+# so a refused item mid-batch leaves nothing from the batch behind.
+sub coding_batch_snapshot {
+	my ($list) = @_;
+	my %backup;
+	return \%backup unless ref $list eq 'ARRAY';
+	foreach my $sub (@{$list}) {
+		next unless ref $sub eq 'HASH';
+		my $verb = $sub->{'action'} // '';
+		next unless $verb eq 'write' || $verb eq 'patch';
+		my @paths;
+		if ($verb eq 'patch' && ref $sub->{'patches'} eq 'ARRAY') {
+			push @paths, map { (ref $_ eq 'HASH') ? ($_->{'path'} // $sub->{'path'}) : undef } @{ $sub->{'patches'} };
+		}
+		else {
+			push @paths, $sub->{'path'};
+		}
+		foreach my $p (@paths) {
+			next unless defined $p && length $p;
+			my $rel = $p;
+			$rel =~ s{^\./+}{};
+			$rel =~ s{^/+}{};
+			next if exists $backup{$rel};
+			my $abs = &coding_path($p);
+			next unless defined $abs && length $abs;
+			if (-f $abs && (-s $abs // 0) < 1_000_000) {
+				my $text = eval {
+					open my $fh, '<', $abs or die $!;
+					local $/;
+					my $t = <$fh>;
+					close $fh;
+					$t // '';
+				} // '';
+				$backup{$rel} = { abs => $abs, exists => 1, text => $text };
+			}
+			else {
+				$backup{$rel} = { abs => $abs, exists => 0, text => '' };
+			}
+		}
+	}
+	return \%backup;
+}
+
+sub coding_batch_rollback {
+	my ($backup) = @_;
+	return 0 unless ref $backup eq 'HASH';
+	my $n = 0;
+	foreach my $rel (keys %{$backup}) {
+		my $rec = $backup->{$rel};
+		next unless ref $rec eq 'HASH' && defined $rec->{'abs'} && length $rec->{'abs'};
+		if ($rec->{'exists'}) {
+			&coding_write_file($rec->{'abs'}, $rec->{'text'} // '');
+			$n++;
+		}
+		elsif (-e $rec->{'abs'}) {
+			unlink $rec->{'abs'};
+			$n++;
+		}
+	}
+	return $n;
 }
 
 # A grep pattern that is really a code name: one bare identifier carrying an
@@ -1691,7 +1757,7 @@ sub coding_batch_bounce {
 	return '' unless $ok{ $action->{'action'} // '' };
 	return $child
 		? "refused: that read can batch. Send ONE actions-batch - {\"actions\":[{...},{...}]} with up to $coding_batch_max list/read actions for every independent read you need next, and the answers come back together labelled [1/N]. Do not spend a turn per read. If this turn truly needs only this one read, send it alone again and it will run."
-		: "refused: that read can batch. Send ONE actions-batch - {\"actions\":[{...},{...}]} with up to $coding_batch_max read-only actions (list, read, git, tests_for, help, run, terminal) for every independent read you need next, and the answers come back together labelled [1/N]. Do not spend a turn per read. If this turn truly needs only this one read, send it alone again and it will run.";
+		: "refused: that read can batch. Send ONE actions-batch - {\"actions\":[{...},{...}]} with up to $coding_batch_max read-only actions (list, read, git, tests_for, help, run, terminal, write, patch, test) for every independent read you need next, and the answers come back together labelled [1/N]. Do not spend a turn per read. If this turn truly needs only this one read, send it alone again and it will run.";
 }
 
 # Whether a single grep bounces, unexecuted, toward the tool that answers it.
@@ -2257,7 +2323,7 @@ sub coding_run_subagent {
 				$opt->{'model'}, $opt->{'fallback'},
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => $window_now->()->{'text'} },
-				  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, tests, spawns an agent, or ends the turn (say/done) - those always go alone. run and terminal commands may batch: they run in order, each still checked, and a destructive one still waits for its yes unless the thread auto-approves.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
+				  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
 				$opt->{'thinking'}, 'coding_assistant', { run => $opt->{'run'}, json => 1 }
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
@@ -2270,7 +2336,7 @@ sub coding_run_subagent {
 					$opt->{'model'}, $opt->{'fallback'},
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $window_now->()->{'text'} },
-					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, tests, spawns an agent, or ends the turn (say/done) - those always go alone. run and terminal commands may batch: they run in order, each still checked, and a destructive one still waits for its yes unless the thread auto-approves.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
+					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { run => $opt->{'run'}, json => 1 }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -2296,7 +2362,7 @@ sub coding_run_subagent {
 					$opt->{'model'}, $opt->{'fallback'},
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $window_now->()->{'text'} },
-					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, tests, spawns an agent, or ends the turn (say/done) - those always go alone. run and terminal commands may batch: they run in order, each still checked, and a destructive one still waits for its yes unless the thread auto-approves.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
+					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { run => $opt->{'run'}, json => 1 }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -3910,7 +3976,7 @@ sub coding_run_job {
 				$model, $fallback,
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => $window_now->()->{'text'} },
-				  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, tests, spawns an agent, or ends the turn (say/done) - those always go alone. run and terminal commands may batch: they run in order, each still checked, and a destructive one still waits for its yes unless the thread auto-approves.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
+				  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
 				$thinking, 'coding_assistant', { on_delta => $sink, run => $id, json => 1 }
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
@@ -3926,7 +3992,7 @@ sub coding_run_job {
 					$model, $fallback,
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $window_now->()->{'text'} },
-					  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, tests, spawns an agent, or ends the turn (say/done) - those always go alone. run and terminal commands may batch: they run in order, each still checked, and a destructive one still waits for its yes unless the thread auto-approves.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
+					  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { on_delta => $sink, run => $id, json => 1 }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -3952,7 +4018,7 @@ sub coding_run_job {
 					$model, $fallback,
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $window_now->()->{'text'} },
-					  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, tests, spawns an agent, or ends the turn (say/done) - those always go alone. run and terminal commands may batch: they run in order, each still checked, and a destructive one still waits for its yes unless the thread auto-approves.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
+					  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { on_delta => $sink, run => $id, json => 1 }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -4117,10 +4183,11 @@ sub coding_run_job {
 				}
 			}
 			elsif (defined $action->{'actions'}) {
-				# Independent read-only actions in one reply: run them here, in
-				# this turn, and hand the answers back together. The validation
-				# is all-or-nothing like a subagent batch - a batch carrying a
-				# write verb runs nothing, so half a batch is never applied.
+				# Independent actions in one reply: run them here, in order, in
+				# this turn, and hand the answers back together. Validation is
+				# all-or-nothing before anything runs (an unbatchable verb
+				# refuses the whole batch), and a refused item after writes
+				# rolls those writes back from the pre-batch snapshot.
 				my ($batch_list, $batch_err) = &coding_batch_validate($action, 0, \%located_name, $access);
 				if (defined $batch_err) {
 					$obs = 'refused: ' . $batch_err;
@@ -4128,6 +4195,8 @@ sub coding_run_job {
 				else {
 					my @items;
 					my $batch_stop = '';
+					my $batch_backup = &coding_batch_snapshot($batch_list);
+					my %touched_before = %touched;
 					foreach my $batch_idx (0 .. $#{$batch_list}) {
 						my $sub = $batch_list->[$batch_idx];
 						my $item_t0 = Time::HiRes::time();
@@ -4168,6 +4237,10 @@ sub coding_run_job {
 								$refused_step_verb = 'run';
 								$batch_stop = 'run refused twice' if &coding_tool_gate_record(\%refused_verb, 'run');
 							}
+							if ((($sub->{'action'} // '') eq 'write' || ($sub->{'action'} // '') eq 'patch')
+								&& defined $sobs && $sobs =~ /^refused:/) {
+								$batch_stop = 'a write was refused';
+							}
 						}
 						my $item_ms = int((Time::HiRes::time() - $item_t0) * 1000);
 						push @items, { action => $sub, obs => (defined $sobs ? $sobs : '') };
@@ -4178,6 +4251,14 @@ sub coding_run_job {
 						push @batch_steps, { action => $sub, observation => '[' . ($batch_idx + 1) . '/' . scalar(@{$batch_list}) . '] ' . &coding_batch_label($sub) . "\n" . &coding_step_view($sobs), ms => $item_ms };
 					}
 					$obs = &coding_batch_combine(\@items);
+					if ((length $batch_stop
+						|| grep { (($_->{'action'}->{'action'} // '') =~ /^(?:write|patch|run|terminal|test)$/
+							&& (($_->{'obs'} // '') =~ /^refused:/)) } @items)
+						&& scalar keys %{$batch_backup}) {
+						my $rolled = &coding_batch_rollback($batch_backup);
+						%touched = %touched_before;
+						$obs .= "\n[batch rolled back: $rolled file(s) restored - nothing from this batch was kept]";
+					}
 					$batch_seen = 1 if @{$batch_list} >= 2;
 					foreach my $sub (@{$batch_list}) {
 						my $verb = $sub->{'action'} // '';

@@ -68,8 +68,14 @@ is_deeply(
 
 is_deeply(
 	&subs::coding_parse_action('{"action":"read","path":"a"}{"action":"patch","path":"b","old":"x","new":"y"}'),
+	{ actions => [ { action => 'read', path => 'a' }, { action => 'patch', path => 'b', old => 'x', new => 'y' } ] },
+	'a reply mixing a patch now batches whole (writes roll back on refusal)'
+);
+
+is_deeply(
+	&subs::coding_parse_action('{"action":"read","path":"a"}{"action":"commit","message":"m"}'),
 	{ action => 'read', path => 'a' },
-	'a reply mixing a write verb still takes its first action alone'
+	'a reply mixing commit still takes its first action alone'
 );
 
 is_deeply(

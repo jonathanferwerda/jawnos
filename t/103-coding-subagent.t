@@ -98,7 +98,11 @@ ok(!&subs::coding_child_allowed('agent'), 'a child may not start another child')
 
 	($list, $err) = &subs::coding_batch_validate(
 		{ actions => [ { action => 'read', path => 'a.pl' }, { action => 'patch', path => 'a.pl' } ] }, 0);
-	ok(!defined $list && $err =~ /cannot batch/, 'a batch carrying a write verb is refused whole');
+	ok($list && !$err, 'a parent batch may carry a patch with its reads (writes roll back on refusal)');
+
+	($list, $err) = &subs::coding_batch_validate(
+		{ actions => [ { action => 'patch', path => 'a.pl', old => 'x', new => 'y' }, { action => 'commit', message => 'm' } ] }, 0);
+	ok(!defined $list && $err =~ /cannot batch/, 'a batch carrying commit is still refused whole');
 
 	($list, $err) = &subs::coding_batch_validate(
 		{ actions => [ { action => 'run', command => 'perl -c x.pl' } ] }, 0);

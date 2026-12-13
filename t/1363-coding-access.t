@@ -438,6 +438,31 @@ subtest 'auto approve skips the approval pauses and commands may batch' => sub {
 	my (undef, $cerr) = &subs::coding_batch_validate(
 		{ actions => [ { action => 'run', command => 'x' } ] }, 1, {}, 'guard');
 	like($cerr, qr/subagent batch/, 'but never in a subagent batch');
+
+	my (undef, $werr) = &subs::coding_batch_validate(
+		{ actions => [ { action => 'write', path => 'a.pl', content => 'x' },
+			{ action => 'patch', path => 'a.pl', old => 'x', new => 'y' },
+			{ action => 'test', path => 'a.pl' } ] }, 0, {}, 'guard');
+	is($werr, undef, 'write, patch and test may batch too');
+};
+
+subtest 'a refused batch rolls its writes back from the snapshot' => sub {
+	my $dir = tempdir(CLEANUP => 1);
+	write_file("$dir/a.txt", "one\n");
+	write_file("$dir/b.txt", "two\n");
+	local $subs::coding_repo_override = $dir;
+	my $backup = &subs::coding_batch_snapshot([
+		{ action => 'write', path => 'a.txt', content => 'x' },
+		{ action => 'patch', path => 'b.txt', old => 'two', new => '2' },
+		{ action => 'write', path => 'c.txt', content => 'new' },
+	]);
+	write_file("$dir/a.txt", "changed\n");
+	unlink "$dir/b.txt";
+	write_file("$dir/c.txt", "created\n");
+	is(&subs::coding_batch_rollback($backup), 3, 'rollback restored every touched file');
+	is(read_file("$dir/a.txt"), "one\n", 'the overwritten write is back');
+	is(read_file("$dir/b.txt"), "two\n", 'the deleted patch target is back');
+	ok(!-e "$dir/c.txt", 'and the batch-created file is gone');
 };
 
 # --- the primary checkout refuses writes -----------------------------------------
