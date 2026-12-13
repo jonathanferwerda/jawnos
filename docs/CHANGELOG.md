@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5814 - music: a track's details show how often it was played
 - v0.1.5813 - sync: drop snapshot triggers, not just missing tables
 - v0.1.5812 - Guide: power answers, staged plan/charge commands and their fast paths
 - v0.1.5811 - appointment details: delete the whole file row, and redraw after upload

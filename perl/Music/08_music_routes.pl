@@ -260,6 +260,44 @@ Manager::app->routes->post('/music/window' => sub ($c) {
 	$c->render(json => { html => $html, rows => $payload->{'rows'}, offset => $offset });
 });
 
+# The appointment name the player files a track under: the same cleaned
+# artist - album - track join musicTitleMaker writes, so a count can find rows
+# recorded before the digest existed.
+sub music_appointment_name($f) {
+	my $song = $f->{'display_track'} // '';
+	my $drop_album = ($song =~ /^S\d{1,3}[EXM]\d{1,3}$/i) ? 1 : 0;
+	my @kept;
+	my @parts = ($f->{'display_artist'}, $f->{'display_album'}, $f->{'display_track'});
+	for my $i (0 .. 2) {
+		my $part = $parts[$i];
+		next if !defined $part || $part eq '';
+		next if $i == 1 && $drop_album;
+		next if scalar @kept && lc($part) eq lc($kept[-1]);
+		push @kept, $part;
+	}
+	return &subs::unformat_name(join(' - ', @kept));
+}
+
+# How often this track has been played. A play is a source='music' appointment;
+# the same row is found by content digest (which follows a moved file), then the
+# media key, the path, or the title the row was filed under.
+sub music_play_count($f) {
+	my $filename = $f->{'filename'} || $f->{'file'} || '';
+	my $key = $f->{'file_uuid'} || '';
+	my $digest = ($filename && -e $filename) ? (eval { &subs::music_media_digest($filename) } || '') : '';
+	my $app = &music_appointment_name($f);
+	my (@match, @args);
+	if (length $filename) { push @match, 'file = ?'; push @args, $filename; }
+	if (length $digest) { push @match, 'data like ?'; push @args, '%"digest":"' . $digest . '"%'; }
+	if (length $key) { push @match, 'data like ?'; push @args, '%"media_key":"' . $key . '"%'; }
+	if (length $app) { push @match, 'app = ?'; push @args, $app; }
+	return 0 unless scalar @match;
+	my $row = eval {
+		return &subs::db_query('select count(*) as n from appointments where source = ? and (' . join(' or ', @match) . ')', 'music', @args)->hash;
+	};
+	return $row ? (0 + ($row->{'n'} // 0)) : 0;
+}
+
 # The details panel for one track, drawn on first press. Same partial the list
 # used to include in every card, so the labels are still settled on the server
 # and the words can never drift between the card and the panel.
@@ -277,6 +315,7 @@ Manager::app->routes->post('/music/details' => sub ($c) {
 		? $c->render_to_string(
 			template => 'apps/music/track_description',
 			f => $f,
+			plays => &music_play_count($f),
 			crate => { remote_uuid => $c->param('remote_uuid') },
 		)
 		: '';

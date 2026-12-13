@@ -30,6 +30,7 @@
 				<tr><td><b><%= &subs::format_name($t) %></b>:</td> <td data-reading="music.track.<%= $f->{'file_uuid'} %>.<%= $t %>"><%= $value %></td></tr>
 			<% } %>
 		<% } %>
+		<tr><td><b><%= &subs::ui('Plays') %></b>:</td> <td data-reading="music.track.<%= $f->{'file_uuid'} %>.plays"><%= $plays %></td></tr>
 	</tbody></table>
 	<% if ($f->{'info'}->{'chapters'}) { %>
 		<% foreach my $ch ( @{$f->{'info'}->{'chapters'}} ) { %>
