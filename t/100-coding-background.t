@@ -718,8 +718,8 @@ my $controller = source('lib/JawnOS/Controller/manager_misc11.pm');
 like(sub_body($controller, 'action_37569'), qr/coding_run_view|coding_run_current/,
 	'the run route reads the record');
 like(sub_body($controller, 'action_37570'), qr/coding_run_cancel/, 'the cancel route exists');
-like(sub_body($controller, 'action_37581'), qr/coding_run_steer/, 'the steer route hands a live run the note');
-like(sub_body($controller, 'action_37581'), qr{/manager/agent/host/steer}, 'and forwards it to a peer host');
+like(sub_body($controller, 'action_37582'), qr/coding_run_steer/, 'the steer route hands a live run the note');
+like(sub_body($controller, 'action_37582'), qr{/manager/agent/host/steer}, 'and forwards it to a peer host');
 like(sub_body($controller, 'action_37338'), qr/coding_conversation_epoch_bump/,
 	'forget starts a fresh conversation cost at the same name');
 like(sub_body($controller, 'action_37256'), qr/coding_conversation_epoch_bump/,

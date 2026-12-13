@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5727 - coding: finish the steer route and UI
+- v0.1.5724 - steer a running coding agent without starting it over
 - v0.1.5726 - coding: a resumed worktree keeps its uncommitted files
 - v0.1.5725 - coding: the survey cap names terminal as a read
 - v0.1.5724 - coding: a compile check carries -Ilib

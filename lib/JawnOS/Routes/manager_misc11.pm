@@ -51,6 +51,7 @@ sub routes {
 	[37579, 'post', '/manager/coding/land', 'action_37579'],
 	[37580, 'post', '/manager/coding/compact', 'action_37580'],
 	[37581, 'post', '/manager/agents/open', 'action_37581'],
+	[37582, 'post', '/manager/coding/steer', 'action_37582'],
 	[37578, 'post', '/manager/js_error', 'action_37578'],
 
 	[40591, 'get', '/manager/telephony', 'action_40591'],

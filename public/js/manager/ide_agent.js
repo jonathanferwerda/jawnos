@@ -1094,6 +1094,12 @@ function ideAgentBoot() {
 		root.on('click.ide_agent', '.ide_agent_send', function (e) {
 			e.preventDefault();
 			e.stopPropagation();
+			// Send steers a live run; codingChatRunning puts the word on the button
+			var p = ideAgentPanel();
+			if (p.data('coding_running') && typeof codingChatSendOrSteer === 'function') {
+				codingChatSendOrSteer(p);
+				return;
+			}
 			ideAgentSend();
 		});
 		root.on('click.ide_agent', '.ide_agent_stop', function (e) {
@@ -1123,6 +1129,12 @@ function ideAgentBoot() {
 			if (e.key === 'Enter' && !e.shiftKey) {
 				e.preventDefault();
 				e.stopPropagation();
+				// Enter steers a live run, and asks a new one when nothing is going
+				var p = ideAgentPanel();
+				if (p.data('coding_running') && typeof codingChatSendOrSteer === 'function') {
+					codingChatSendOrSteer(p);
+					return;
+				}
 				ideAgentSend();
 			}
 		});

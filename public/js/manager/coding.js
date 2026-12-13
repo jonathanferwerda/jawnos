@@ -170,10 +170,61 @@ function codingChatStepsShow(mount, steps) {
 	});
 }
 
-// The stop control follows the run: it is only there while one is going.
+// The stop control follows the run: it is only there while one is going. So
+// does the send button's word - while a run is live that button steers it, and
+// it says Steer so the person knows what Enter will do. When the run settles
+// the word goes back to Send.
 function codingChatRunning(panel) {
 	if (!panel || !panel.length) { return; }
-	panel.find('.coding_chat_stop').css('display', panel.data('coding_running') ? '' : 'none');
+	var live = !!panel.data('coding_running');
+	panel.find('.coding_chat_stop').css('display', live ? '' : 'none');
+	panel.find('.coding_chat_send').text(live ? 'Steer' : 'Send')
+		.attr('hint', live ? 'Steer the running agent: it finishes this step, then reads your note' : 'Send to the coding agent');
+}
+
+// A steer is the words sent into the run instead of queued as a fresh ask: the
+// run finishes the step it is on and reads the note before its next model call.
+// The words join this run's log as your turn, and the input empties.
+function codingChatSteer(mount) {
+	var panel = codingChatPanel(mount);
+	if (!panel || !panel.length) { return; }
+	var input = panel.find('.coding_chat_input');
+	var text = $.trim(input.val() || '');
+	if (!text) { return; }
+	var run = parseInt(panel.data('coding_run'), 10) || 0;
+	var conv = panel.attr('conversation') || panel.attr('mount');
+	input.val('');
+	if (typeof jawnosDraftClear === 'function' && typeof codingChatDraftKey === 'function') {
+		jawnosDraftClear(codingChatDraftKey(panel));
+	}
+	codingChatAdd(panel, 'user', text);
+	$.ajax({
+		url: '/manager/coding/steer',
+		type: 'POST',
+		dataType: 'json',
+		data: { id: run || '', text: text, conversation: conv, host: panel.data('coding_host') || 'local' },
+		success: function (r) {
+			var p = codingChatPanel(mount);
+			if (!p.length) { return; }
+			if (r && r.ok) {
+				codingChatAdd(p, 'step', codingT('Steer queued: the run reads it when this step finishes.'));
+				return;
+			}
+			codingChatAdd(p, 'step', (r && r.error) ? String(r.error) : codingT('The steer did not reach the run.'));
+		},
+		error: function () {
+			var p = codingChatPanel(mount);
+			if (p.length) { codingChatAdd(p, 'step', codingT('The steer did not reach the run.')); }
+		}
+	});
+}
+
+// Send is a steer while a run is live, and Enter with it. A settled run (or one
+// that never started) sends as before.
+function codingChatSendOrSteer(mount) {
+	var panel = codingChatPanel(mount);
+	if (panel.length && panel.data('coding_running')) { codingChatSteer(panel); return; }
+	codingChatSend(mount);
 }
 
 // The run number in the title bar: the ledger names a run by this number, so a
@@ -491,7 +542,7 @@ $(document).on('click', '.coding_chat_close', function () {
 	}
 	else { panel.hide(); }
 });
-$(document).on('click', '.coding_chat_send', function () { codingChatSend($(this).closest('.coding_chat')); });
+$(document).on('click', '.coding_chat_send', function () { codingChatSendOrSteer($(this).closest('.coding_chat')); });
 $(document).on('change', '.coding_chat_access', function () {
 	var select = $(this);
 	var panel = select.closest('.coding_chat');
@@ -581,5 +632,5 @@ $(document).on('click', '.coding_chat_compact', function () {
 	codingChatCompact($(this).closest('.coding_chat'), $(this));
 });
 $(document).on('keydown', '.coding_chat_input', function (e) {
-	if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); codingChatSend($(this).closest('.coding_chat')); }
+	if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); codingChatSendOrSteer($(this).closest('.coding_chat')); }
 });
