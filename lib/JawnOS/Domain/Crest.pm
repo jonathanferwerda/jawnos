@@ -786,7 +786,15 @@ sub person_for_device {
 # has claimed it. A device with no person is never a citizen.
 sub person_privilege {
 	my ($person) = @_;
-	return ($person && ref $person eq 'HASH' && $person->{'privilege'}) ? $person->{'privilege'} : 'guest';
+	if ($person && ref $person eq 'HASH') {
+		# The canonical self is the house principal even when its construct row
+		# carries no privilege column (a person app is not normally a login row).
+		my $app = $person->{'app'} // '';
+		my $self_app = eval { &self_app() } || '';
+		return 'citizen' if length $app && length $self_app && $app eq $self_app;
+		return $person->{'privilege'} if $person->{'privilege'};
+	}
+	return 'guest';
 }
 
 # The privilege a path needs, or '' when no tier claims it.

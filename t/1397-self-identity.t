@@ -25,7 +25,7 @@ subs::preload($_) for qw(
 	self_identity self_person self_app self_name self_uuid self_aliases
 	self_person_for_session self_is_device_person self_identity_prompt
 	voice_funnel_identity voice_funnel_identity_prompt voice_funnel_self_app
-	format_name unformat_name setting_grabber db_select
+	format_name unformat_name setting_grabber db_select person_privilege
 );
 
 package FakeRows;
@@ -116,5 +116,12 @@ like(&subs::voice_funnel_identity_prompt(), qr/Jonathan Ferwerda/,
 	is(&subs::self_identity()->{'app'}, 'jon_ferwerda',
 		'the old me/my_name spelling still resolves the person');
 }
+
+# A person construct row is not normally a login row, but the canonical self is
+# the principal even with no privilege column; a guest stays a guest.
+is(&subs::person_privilege({ uuid => 'jon-old', app => 'jon_ferwerda' }), 'citizen',
+	'the canonical self wears citizen');
+is(&subs::person_privilege({ uuid => 'guest-1', app => '', privilege => 'guest' }), 'guest',
+	'a guest row is not raised');
 
 done_testing();
