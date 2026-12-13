@@ -185,7 +185,43 @@ $(document).on('mousedown', '.coding_chat', function () {
 });
 
 $(document).ready(function () { codingChatArmAll(document); });
-new MutationObserver(function () { codingChatReap(); codingChatArmAll(document); }).observe(document.documentElement, { childList: true, subtree: true });
+
+// A panel can arrive with its app's window, and goes when that window does, so
+// the document is watched - but not re-scanned on every DOM write. A live run
+// writes the log (a step, the streaming answer, the clock) several times a
+// second, and each write used to run a full-document query for panels. Only a
+// node that is (or holds) a window or a coding panel can change what is armed,
+// and the scan is coalesced, so ordinary chat writes cost nothing.
+var coding_chat_scan_timer = null;
+
+function codingChatNodeCouldMatter(node) {
+	if (!node || node.nodeType !== 1) { return false; }
+	if (node.classList && (node.classList.contains('coding_chat') || node.classList.contains('wind'))) { return true; }
+	return !!(node.querySelector && node.querySelector('.coding_chat, .wind'));
+}
+
+function codingChatScanSoon() {
+	if (coding_chat_scan_timer) { return; }
+	coding_chat_scan_timer = setTimeout(function () {
+		coding_chat_scan_timer = null;
+		codingChatReap();
+		codingChatArmAll(document);
+	}, 120);
+}
+
+new MutationObserver(function (records) {
+	for (var i = 0; i < records.length; i++) {
+		var rec = records[i];
+		var added = rec.addedNodes || [];
+		for (var a = 0; a < added.length; a++) {
+			if (codingChatNodeCouldMatter(added[a])) { codingChatScanSoon(); return; }
+		}
+		var removed = rec.removedNodes || [];
+		for (var r = 0; r < removed.length; r++) {
+			if (codingChatNodeCouldMatter(removed[r])) { codingChatScanSoon(); return; }
+		}
+	}
+}).observe(document.documentElement, { childList: true, subtree: true });
 
 // ---- the run while it is happening ------------------------------------------
 // coding.js is the split's index and keeps its first segment, so the live part
@@ -353,6 +389,34 @@ $(document).on('mousedown', '.coding_chat_frame_grip', function (e) {
 	$(document).on('mousemove.codingFrameGrip', move).on('mouseup.codingFrameGrip', up);
 });
 
+// Write a field only when it changed, and grow a streaming field by appending
+// its new tail rather than replacing the whole block. The per-second clock used
+// to repaint every stat span even when nothing moved, and every live tick
+// rewrote the whole (up to 4 KB) answer; both are DOM mutations that dirty
+// layout. A splice keeps the answer's own scroll position while it streams.
+// An optional title is written only when it differs.
+function codingChatWrite(el, text, title) {
+	if (!el || !el.length) { return; }
+	text = (text == null) ? '' : String(text);
+	var node = el[0];
+	var first = node && node.firstChild;
+	if (first && first.nodeType === 3 && node.childNodes.length === 1) {
+		var have = first.data;
+		if (have !== text) {
+			if (text.length > have.length && text.slice(0, have.length) === have) {
+				first.appendData(text.slice(have.length));
+			}
+			else {
+				el.text(text);
+			}
+		}
+	}
+	else if (first || text) {
+		el.text(text);
+	}
+	if (title !== undefined && el.attr('title') !== title) { el.attr('title', title); }
+}
+
 // The stats line above the composer: total elapsed, tokens up (what was sent)
 // and down (what the model wrote), and the generation rate. It is painted from
 // the run snapshot (poll or push) and re-painted once a second so the clock
@@ -370,40 +434,40 @@ function codingChatStatsPaint(panel) {
 	var elapsedMs = started ? Math.max(0, end - started) : 0;
 	var secs = modelMs > 0 ? (modelMs / 1000) : (elapsedMs / 1000);
 	var rate = (secs > 0 && tokensOut > 0) ? (tokensOut / secs) : 0;
-	bar.find('.coding_chat_stats_elapsed')
-		.text(started ? codingChatDuration(elapsedMs) : '—')
-		.attr('title', started ? new Date(started).toLocaleString() : '');
+	codingChatWrite(bar.find('.coding_chat_stats_elapsed'),
+		started ? codingChatDuration(elapsedMs) : '—',
+		started ? new Date(started).toLocaleString() : '');
 	var cacheRate = parseInt(panel.data('coding_cache_rate'), 10) || 0;
-	bar.find('.coding_chat_stats_in')
-		.text('↑ ' + codingChatCount(tokensIn) + (cacheRate > 0 ? ' · ' + cacheRate + '%' : ''))
-		.attr('title', cacheRate > 0
+	codingChatWrite(bar.find('.coding_chat_stats_in'),
+		'↑ ' + codingChatCount(tokensIn) + (cacheRate > 0 ? ' · ' + cacheRate + '%' : ''),
+		cacheRate > 0
 			? codingT('{0} tokens up; {1}% came from the provider cache', tokensIn, cacheRate)
 			: codingT('{0} tokens up: sent to the model', tokensIn));
-	bar.find('.coding_chat_stats_out')
-		.text('↓ ' + codingChatCount(tokensOut))
-		.attr('title', codingT('{0} tokens down: written by the model', tokensOut));
+	codingChatWrite(bar.find('.coding_chat_stats_out'),
+		'↓ ' + codingChatCount(tokensOut),
+		codingT('{0} tokens down: written by the model', tokensOut));
 	var convIn = parseInt(panel.data('coding_conversation_tokens_in'), 10) || 0;
 	var convOut = parseInt(panel.data('coding_conversation_tokens_out'), 10) || 0;
-	bar.find('.coding_chat_stats_total')
-		.text((convIn || convOut) ? 'Σ ↑ ' + codingChatCount(convIn) + ' ↓ ' + codingChatCount(convOut) : 'Σ —')
-		.attr('title', (convIn || convOut)
+	codingChatWrite(bar.find('.coding_chat_stats_total'),
+		(convIn || convOut) ? 'Σ ↑ ' + codingChatCount(convIn) + ' ↓ ' + codingChatCount(convOut) : 'Σ —',
+		(convIn || convOut)
 			? codingT('{0} tokens up and {1} down across this whole conversation', convIn, convOut)
 			: codingT('Tokens across this whole conversation: none yet'));
-	bar.find('.coding_chat_stats_rate')
-		.text(codingT('{0} tok/s', codingChatRate(rate)))
-		.attr('title', modelMs > 0 ? codingT('Output tokens against model time') : codingT('Output tokens against elapsed time'));
+	codingChatWrite(bar.find('.coding_chat_stats_rate'),
+		codingT('{0} tok/s', codingChatRate(rate)),
+		modelMs > 0 ? codingT('Output tokens against model time') : codingT('Output tokens against elapsed time'));
 	var cost = String(panel.data('coding_cost_text') || '');
 	var totalLabel = String(bar.attr('data-total-label') || 'Total');
-	bar.find('.coding_chat_stats_cost')
-		.text(cost ? totalLabel + ' ' + cost : totalLabel + ' —')
-		.attr('title', cost
+	codingChatWrite(bar.find('.coding_chat_stats_cost'),
+		cost ? totalLabel + ' ' + cost : totalLabel + ' —',
+		cost
 			? codingT('Estimated cost of the whole conversation: {0}', cost)
 			: codingT('Cost is estimated from the provider balance; this conversation has no priced spend yet.'));
 	var runCost = String(panel.data('coding_run_cost_text') || '');
 	var runLabel = String(bar.attr('data-run-label') || 'Run');
-	bar.find('.coding_chat_stats_run_cost')
-		.text(runCost ? runLabel + ' ' + runCost : runLabel + ' —')
-		.attr('title', runCost
+	codingChatWrite(bar.find('.coding_chat_stats_run_cost'),
+		runCost ? runLabel + ' ' + runCost : runLabel + ' —',
+		runCost
 			? codingT('Estimated cost of this run: {0}', runCost)
 			: codingT('Cost is estimated from the provider balance; this run has no priced spend yet.'));
 }
@@ -480,12 +544,10 @@ setInterval(function () {
 		var panel = $(this);
 		if (panel.data('coding_started') || panel.data('coding_finished')) { codingChatStatsPaint(panel); }
 		var line = panel.find('.coding_chat_now').first();
-		if (line.length) {
+		if (line.length && line.data('coding_now_acting')) {
 			var since = parseInt(line.data('coding_now_since'), 10) || 0;
-			var foot = line.find('.coding_chat_now_ms').first();
-			if (foot.length && foot.is(':visible') && since) {
-				foot.text(codingChatDuration(Date.now() - since));
-			}
+			codingChatWrite(line.find('.coding_chat_now_ms').first(),
+				since ? codingChatDuration(Date.now() - since) : '');
 		}
 	});
 }, 1000);
@@ -497,7 +559,16 @@ setInterval(function () {
 // sees; the full run stays on the server (and in the transcript) either way.
 var coding_chat_window = 220;
 var coding_chat_trim_batch = 60;
+var coding_chat_min_nodes = 40;
+var coding_chat_text_budget = 160000;
 var coding_step_uid = 0;
+
+// Near the live end, where new work is appended, so the window can follow it.
+function codingChatAtBottom(log) {
+	var node = log && log[0];
+	if (!node) { return true; }
+	return (node.scrollHeight - node.scrollTop - node.clientHeight) < 120;
+}
 
 // A fold's label survives a trip through outerHTML (the window trim) because it
 // is also an attribute. jQuery data alone was lost when a node was re-inserted.
@@ -518,9 +589,37 @@ function codingChatTrim(mount) {
 	if (!log.length) { return; }
 	// The "Show earlier" control lives at the top and must not be trimmed away.
 	var nodes = log.children().not('.coding_chat_earlier');
-	if (nodes.length <= coding_chat_window) { return; }
-	var remove = nodes.length - coding_chat_window;
-	if (remove < coding_chat_trim_batch) { remove = coding_chat_trim_batch; }
+	if (nodes.length <= coding_chat_min_nodes) { return; }
+	var remove = 0;
+	if (nodes.length > coding_chat_window) {
+		remove = nodes.length - coding_chat_window;
+		if (remove < coding_chat_trim_batch) { remove = coding_chat_trim_batch; }
+	}
+	// A node count does not say how much the log has to lay out: each step's
+	// thinking is up to 4 KB of wrapped text under its fold. While following the
+	// live end, cap the rendered characters too - but not above someone reading
+	// history, where taking the oldest away would move the page under them. The
+	// scan runs at most a few times a second: a snapshot calls this once per
+	// renderer below.
+	var now = Date.now();
+	var last = parseInt(panel.data('coding_trim_at'), 10) || 0;
+	if (now - last >= 400) {
+		panel.data('coding_trim_at', now);
+		if (codingChatAtBottom(log)) {
+			var chars = 0;
+			var keep = 0;
+			for (var i = nodes.length - 1; i >= 0; i--) {
+				chars += (nodes[i].textContent || '').length;
+				keep++;
+				if (chars >= coding_chat_text_budget) { break; }
+			}
+			if (chars >= coding_chat_text_budget) {
+				remove = Math.max(remove, nodes.length - keep);
+			}
+		}
+	}
+	if (remove > nodes.length - coding_chat_min_nodes) { remove = nodes.length - coding_chat_min_nodes; }
+	if (remove <= 0) { return; }
 	var trimmed = panel.data('coding_trimmed_html') || [];
 	nodes.slice(0, remove).each(function () {
 		trimmed.push(this.outerHTML);
@@ -746,8 +845,8 @@ codingChatStepsShow = function (mount, steps) {
 		}
 	});
 	panel.data('coding_steps', store);
-	if (typeof codingChatTrim === 'function') { codingChatTrim(mount); }
 	log.scrollTop(log[0].scrollHeight);
+	if (typeof codingChatTrim === 'function') { codingChatTrim(mount); }
 };
 
 // The live line at the foot of the log: what the run is doing now. Created once,
@@ -789,20 +888,23 @@ function codingChatNow(mount, current) {
 		log.append(line);
 		scroll = true;
 	}
-	line.css(acting ? {
-		margin: '6px 0', border: '1px solid var(--line)', borderRadius: '7px',
-		background: 'rgba(0,0,0,.035)', padding: '5px 8px', textAlign: 'left',
-		fontSize: '13px', opacity: '1', fontStyle: 'normal'
-	} : {
-		margin: '4px 0', border: '0', borderRadius: '0', background: 'transparent',
-		padding: '0', textAlign: 'center', fontSize: '12px', opacity: '.6', fontStyle: 'italic'
-	});
+	var wasActing = line.data('coding_now_acting');
+	if (wasActing === undefined || wasActing !== acting) {
+		line.css(acting ? {
+			margin: '6px 0', border: '1px solid var(--line)', borderRadius: '7px',
+			background: 'rgba(0,0,0,.035)', padding: '5px 8px', textAlign: 'left',
+			fontSize: '13px', opacity: '1', fontStyle: 'normal'
+		} : {
+			margin: '4px 0', border: '0', borderRadius: '0', background: 'transparent',
+			padding: '0', textAlign: 'center', fontSize: '12px', opacity: '.6', fontStyle: 'italic'
+		});
+		line.find('.coding_chat_now_ms').first().css('display', acting ? '' : 'none');
+		line.data('coding_now_acting', acting);
+	}
 	line.data('coding_now_text', text).data('coding_now_since', since);
-	var head = line.find('.coding_chat_now_head').first();
-	if (head.text() !== text) { head.text(text); }
-	var foot = line.find('.coding_chat_now_ms').first();
-	foot.css('display', acting ? '' : 'none')
-		.text(acting && since ? codingChatDuration(Date.now() - since) : '');
+	codingChatWrite(line.find('.coding_chat_now_head').first(), text);
+	codingChatWrite(line.find('.coding_chat_now_ms').first(),
+		acting && since ? codingChatDuration(Date.now() - since) : '');
 	if (node && !scroll) { scroll = (node.scrollHeight - node.scrollTop - node.clientHeight) < 60; }
 	if (scroll && node) { node.scrollTop = node.scrollHeight; }
 	if (typeof codingChatTrim === 'function') { codingChatTrim(mount); }
@@ -846,18 +948,37 @@ function codingChatLive(mount, current) {
 	var whyToggle = block.find('.coding_chat_live_reasoning_toggle').first();
 	var whyEl = block.find('.coding_chat_live_reasoning').first();
 	var saidEl = block.find('.coding_chat_live_text').first();
-	if (whyEl.text() !== why) { whyEl.text(why); }
-	if (saidEl.text() !== said) { saidEl.text(said); }
+	// splice: the answer and the thinking grow by a tail between snapshots, so
+	// only the new suffix is written (and an inner scroll keeps its place)
+	codingChatWrite(whyEl, why);
+	codingChatWrite(saidEl, said);
 	// open until a person closes it: the thinking is part of the turn
 	var whyOpen = block.data('coding_live_reasoning_open');
 	if (whyOpen === undefined) { whyOpen = true; }
 	whyOpen = !!whyOpen;
-	whyFrameEl.css('display', why ? '' : 'none');
-	whyToggle.css('display', why ? 'block' : 'none');
-	whyEl.css('display', (why && whyOpen) ? '' : 'none');
-	whyToggle.attr('aria-expanded', (why && whyOpen) ? 'true' : 'false')
-		.text((whyOpen ? '▾ ' : '▸ ') + (codingChatLabel(whyToggle) || codingT('thinking')));
-	saidEl.css('display', said ? '' : 'none');
+	// touch the style only when a half appeared, went, or was folded: these
+	// values do not move between snapshots, and a write here dirties layout
+	var flags = block.data('coding_live_flags') || {};
+	var whyShown = !!why;
+	var openShown = !!(why && whyOpen);
+	if (flags.why !== whyShown) {
+		whyFrameEl.css('display', why ? '' : 'none');
+		whyToggle.css('display', why ? 'block' : 'none');
+		flags.why = whyShown;
+	}
+	if (flags.open !== openShown) {
+		whyEl.css('display', openShown ? '' : 'none');
+		flags.open = openShown;
+	}
+	if (flags.said !== !!said) {
+		saidEl.css('display', said ? '' : 'none');
+		flags.said = !!said;
+	}
+	block.data('coding_live_flags', flags);
+	codingChatWrite(whyToggle, (whyOpen ? '▾ ' : '▸ ') + (codingChatLabel(whyToggle) || codingT('thinking')));
+	if (whyToggle.attr('aria-expanded') !== (openShown ? 'true' : 'false')) {
+		whyToggle.attr('aria-expanded', openShown ? 'true' : 'false');
+	}
 	codingChatFrameSync(whyFrameEl);
 	// a step appended below it leaves the live block above: bring it back down
 	if (block.next().length) { log.append(block); }

@@ -478,6 +478,29 @@ function ideAgentHostsShow(hosts, defaultHost) {
 	pick.val(want);
 }
 
+// Paint the "updated" stamp in place. It is the one field that moves while a
+// run streams; doing this instead of rebuilding the rail keeps a running
+// conversation from re-creating every row on each five-second refresh.
+function ideAgentUpdatedSync(shown) {
+	var byKey = {};
+	(shown || []).forEach(function (a) {
+		byKey[ideAgentCheckKey(a.name, a.host || 'local')] = a;
+	});
+	$('#ide_agent .ide_agent_row').each(function () {
+		var row = $(this);
+		var a = byKey[ideAgentCheckKey(row.attr('data-name') || '', row.attr('data-host') || 'local')];
+		if (!a) { return; }
+		var when = ideAgentWhen(a.updated);
+		var el = row.find('.ide_agent_row_updated').first();
+		if (!el.length) {
+			if (!when) { return; }
+			el = $('<span class="ide_agent_row_updated"></span>');
+			row.find('.ide_agent_row_meta').append(el);
+		}
+		if (el.text() !== when) { el.text(when); }
+	});
+}
+
 function ideAgentRefresh() {
 	var rows = $('#ide_agent .ide_agent_rows');
 	// A list that is waiting on a sleeping peer must not let the 5s timer stack
@@ -515,11 +538,15 @@ function ideAgentRefresh() {
 			}
 		}
 		var shown = agents.slice(0, ide_agent_rail_limit);
+		// The row signature deliberately leaves out the "updated" stamp: a live
+		// run rewrites it every few hundred milliseconds, and rebuilding the whole
+		// rail for a moving clock is wasted work. The stamp is painted in place
+		// below when the list has not moved.
 		var sig = (ide_agent_trash ? 't' : 'w') + ':' + ide_agent_rail_limit + ':' + total + ':'
 			+ shown.map(function (a) {
-				return [a.name, a.host, a.state, a.updated, a.title, a.preview, a.archived ? '1' : '0'].join('\u0001');
+				return [a.name, a.host, a.state, a.title, a.preview, a.archived ? '1' : '0'].join('\u0001');
 			}).join('\n');
-		if (rows.data('ide_agent_sig') === sig) { return; }
+		if (rows.data('ide_agent_sig') === sig) { ideAgentUpdatedSync(shown); return; }
 		rows.data('ide_agent_sig', sig);
 		rows.empty();
 		if (ide_agent_trash) {

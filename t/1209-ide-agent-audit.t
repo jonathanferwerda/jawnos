@@ -257,10 +257,27 @@ like($panels, qr/coding_chat_earlier/, 'with Show earlier');
 like($panels, qr/coding_chat_step_group/, 'a step and its folds are one group');
 like($panels, qr/function codingChatLabel\b/, 'a fold label survives a trim');
 like($coding_js, qr/codingChatTrim/, 'every message append trims the window');
+like($panels, qr/coding_chat_text_budget/, 'the window caps the rendered text, not only the node count');
+like($panels, qr/function codingChatAtBottom\b/, 'and only trims above a reader who is following the live end');
 like($agent_js, qr/ide_agent_rail_limit/, 'the rail is a window too');
 like($agent_js, qr/ide_agent_sig/, 'and skips a rebuild that changes nothing');
+like($agent_js, qr/function ideAgentUpdatedSync\b/, 'a moving timestamp is painted in place instead of rebuilding the rail');
 like($agent_js, qr/ide_agent_more_button/, 'with Show more');
 like($agent_js, qr/ide_agent_host_sig/, 'the host picker is not rebuilt every poll');
+
+# ---- a live run writes a field only when it changed -------------------------
+like($panels, qr/function codingChatWrite\b/, 'one writer compares before it touches the DOM');
+like($panels, qr/first\.appendData\(text\.slice\(have\.length\)\)/,
+	'a streaming field grows by its new tail, not a whole-block rewrite');
+like($panels, qr/codingChatWrite\(whyEl, why\)/, 'the live thinking is spliced');
+like($panels, qr/codingChatWrite\(saidEl, said\)/, 'and so is the live answer');
+like($panels, qr/codingChatWrite\(bar\.find\('\.coding_chat_stats_elapsed'\)/,
+	'the one-second clock writes only when its text changes');
+like($panels, qr/coding_chat_scan_timer/, 'the panel watcher coalesces its scan');
+like($panels, qr/function codingChatNodeCouldMatter\b/,
+	'and scans only when a window or a panel was added or removed');
+unlike($panels, qr/new MutationObserver\(function \(\) \{ codingChatReap/,
+	'a chat write no longer re-queries the whole document');
 
 # ---- the stats line above the composer --------------------------------------
 like($panels, qr/function codingChatStatsShow\b/, 'a run snapshot feeds the stats line');
