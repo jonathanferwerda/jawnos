@@ -760,6 +760,10 @@ function penRoomBarRefresh(el) {
 			.hide());
 		win.find('#conversation').first().before(bar);
 	}
+	// The bar lives beside the hamburger in the top row; a dynamically built
+	// bar joins that row rather than taking a line of its own.
+	var top_row = win.find('#pen_top_row').first();
+	if (top_row.length && bar.parent()[0] !== top_row[0]) { top_row.append(bar); }
 	bar.children('.pen_room_topic').text(topic || name || (people.length ? t('Room') : t('Pen')));
 	bar.children('.pen_room_with').text(t('with') + ' ' + people.join(', ')).toggle(!!people.length);
 	bar.children('.pen_room_identity').text(identity || t('Anonymous')).toggle(!!people.length);

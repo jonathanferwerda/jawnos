@@ -59,14 +59,14 @@ unlike($tpl, qr/Solo Pen has no\s+participants and so renders no bar/, 'and not 
 # ---------------------------------------------------------------- flex layout
 like($tpl, qr/\.wind\[app="pen"\] #mail \{[^}]*display:flex; flex-direction:column/,
 	'the Pen mail is a flex column so the bar can take its own height');
-like($tpl, qr/\.wind\[app="pen"\] #pen_room_bar \{[^}]*flex:0 0 auto/,
-	'the bar does not grow or shrink');
+like($tpl, qr/\.wind\[app="pen"\] #pen_room_bar \{[^}]*flex:1 1 auto/,
+	'the bar fills the space beside the hamburger');
 like($tpl, qr/\.wind\[app="pen"\] #conversation \{[^}]*height:auto !important[^}]*min-height:0/,
 	'the conversation shares the leftover height instead of claiming 100%');
 like($tpl, qr/\.wind\[app="pen"\] #mail_sidebar \{[^}]*height:auto !important[^}]*min-height:0/,
 	'and the sidebar shares it too');
-like($tpl, qr/\.wind\[app="pen"\] #mail_hamburger \{ position:absolute/,
-	'the hamburger keeps its absolute spot');
+like($tpl, qr/\.wind\[app="pen"\] #pen_top_row #mail_hamburger \{ position:static/,
+	'the hamburger sits in the top row with the room bar');
 
 # ---------------------------------------------------------------- composer hint
 like($tpl, qr/Message the room/, 'a room composer explains @addressing');

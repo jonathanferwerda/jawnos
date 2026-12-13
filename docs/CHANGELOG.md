@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5781 - pen: put the hamburger in a top row beside the room bar
 - v0.1.5780 - Projects: ask to create a missing folder, optionally Cloudsynced
 - v0.1.5779 - pen: Stop on the list and bar, an edit pencil, and a following thread
 - v0.1.5778 - Guide: network answers, staged join/tailscale/bluetooth-off commands and their fast paths
