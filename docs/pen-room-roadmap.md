@@ -130,12 +130,12 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       round, and every turn is still ledgered.
 
 - [x] Fluid flow (`pen_flow`): a free-run room's default orders speakers one
-      line at a time instead of a block rotation. After every line (and to
-      open a plain message) the chair directs the next speaker; its control
-      line is deleted, so the room reads as characters answering each other,
-      and that director call counts toward the Free run cap. Round-robin keeps
-      the old rotation. An explicit @Name/@all still keeps the speakers the
-      person asked for.
+      line at a time instead of a block rotation. A plain message opens with
+      the chair's own visible turn and invite; after every following line the
+      chair directs the next speaker, its control line is deleted, so the room
+      reads as characters answering each other, and that director call counts
+      toward the Free run cap. Round-robin keeps the old rotation. An explicit
+      @Name/@all still keeps the speakers the person asked for.
 
 - [x] Room owner (`pen_owner`): a principal room may name the principal it
       speaks as, so a scheduled room need not always run as the fixed house

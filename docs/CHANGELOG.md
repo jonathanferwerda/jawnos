@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5796 - pen: the chair opens a fluid room, so the President speaks first
 - v0.1.5795 - media: announce a finished photo while the writer is awake
 - v0.1.5794 - media digest backfill: file historic music plays by content digest
 - v0.1.5792 - Sweep probe threads too: titled-but-empty artifacts leave the rail

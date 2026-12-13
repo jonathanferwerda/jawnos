@@ -2656,7 +2656,10 @@ sub pen_message {
 # proportional wall-clock bound); the cap is re-read between turns, so a
 # sidebar edit extends or shortens the run in flight. It ends when the chair
 # closes, a whole rotation says PASS, the cap or deadline is hit, or the
-# person stops it.
+# person stops it. In Fluid flow (`pen_flow`) a plain message opens with the
+# chair's own visible turn; after each following line the chair directs one
+# next speaker invisibly (its control row is deleted), so the characters
+# answer each other. A single-participant room stays round.
 # Folds one shared room-memory note per message and one cross-room note per
 # character turn.
 # $opts: conversation_uuid, conversation, participants, targets, msg,
@@ -2742,6 +2745,20 @@ sub pen_room_run {
 		}
 		return [ @{ $participants }[$start .. $#{$participants}], @{ $participants }[0 .. $start - 1] ];
 	};
+	# The participant a control line names, longest name first so "@Mr.
+	# President" wins over a shorter name it starts with. Used by the
+	# director and by the chair's own opening invite.
+	my $match_speaker = sub {
+		my ($text) = @_;
+		return undef unless defined $text && length $text;
+		my @long = sort { length($b->{'name'} || $b->{'key'} || '') <=> length($a->{'name'} || $a->{'key'} || '') } @{$participants};
+		foreach my $p (@long) {
+			my $name = $p->{'name'} || '';
+			my $key = $p->{'key'} || '';
+			return $p if (length $name && $text =~ /\Q$name\E/i) || (length $key && $text =~ /\Q$key\E/i);
+		}
+		return undef;
+	};
 
 	eval { &subs::pen_setting_set('pen_active_' . $uuid, &subs::rightNow()) };
 	my @queue = grep { ref $_ eq 'HASH' } @{ (ref $opts->{'targets'} eq 'ARRAY') ? $opts->{'targets'} : [] };
@@ -2754,11 +2771,12 @@ sub pen_room_run {
 	my $chair_pending = 0;
 	my $director_pending = 0;
 	my $last_speaker = '';
-	# Fluid flow: after each line (and to open a plain message) the chair is
-	# asked to direct the next speaker. Its control line is deleted, so the
-	# room reads as characters answering each other rather than a moderator
-	# speaking between them. It spends a model call and therefore the Free run
-	# cap, exactly like a visible turn.
+	# Fluid flow: a plain message is opened by the chair itself (a visible
+	# contribution and invite); after each following line the chair directs
+	# the next speaker invisibly. The director's control line is deleted, so
+	# the room reads as characters answering each other rather than a
+	# moderator speaking between them. Both the opening chair turn and every
+	# director call are model calls and spend the Free run cap.
 	my $queue_director = sub {
 		return 0 unless $fluid;
 		my $chair = $chair_speaker->();
@@ -2767,10 +2785,13 @@ sub pen_room_run {
 		$director_pending = 1;
 		return 1;
 	};
-	# A plain message in fluid flow starts with the director choosing the first
-	# responder; an explicit @Name/@all keeps the speakers the person asked for.
+	# A plain message in fluid flow starts with the chair opening it; an
+	# explicit @Name/@all keeps the speakers the person asked for.
 	if ($fluid && !$opts->{'addressed'}) { @queue = (); }
-	$queue_director->() if $fluid && !scalar @queue;
+	if ($fluid && !scalar @queue) {
+		my $chair = $chair_speaker->();
+		if (ref $chair eq 'HASH') { push @queue, $chair; $chair_pending = 1; }
+	}
 	while (scalar @queue) {
 		# Both caps are per-conversation and are read again here, so a sidebar
 		# edit lands on the turns still to come.
@@ -2938,15 +2959,7 @@ sub pen_room_run {
 			}
 			my $invite = '';
 			$invite = $1 if $plain =~ /Invite:\s*\@([^\n\r]+)/i;
-			my $pick;
-			if (length $invite) {
-				my @long = sort { length($b->{'name'} || $b->{'key'} || '') <=> length($a->{'name'} || $a->{'key'} || '') } @{$participants};
-				foreach my $p (@long) {
-					my $name = $p->{'name'} || '';
-					my $key = $p->{'key'} || '';
-					if ((length $name && $invite =~ /\Q$name\E/i) || (length $key && $invite =~ /\Q$key\E/i)) { $pick = $p; last; }
-				}
-			}
+			my $pick = $match_speaker->($invite);
 			if (!defined $pick || ref $pick ne 'HASH') {
 				my @after = @{ $rotation_from->($last_speaker) };
 				shift @after;
@@ -2979,7 +2992,7 @@ sub pen_room_run {
 		$mesg->{'body'} = $response_text;
 		$mesg->{'decrypted'} = 'yes';
 		push @replies, { speaker => $speaker, text => $plain };
-		$last_speaker = $speaker->{'name'} || $speaker->{'key'} || '' unless $is_chair;
+		$last_speaker = $speaker->{'name'} || $speaker->{'key'} || '';
 		# A chair line is administrative (an invite or a ruling), so only a
 		# participant's real line clears the quiet streak.
 		$quiet = 0 if $free && !$is_chair;
@@ -3025,8 +3038,23 @@ sub pen_room_run {
 			}
 			my $invite = '';
 			$invite = $1 if $plain =~ /Invite:\s*\@([^\n\r]+)/i;
-			@queue = @{ $rotation_from->($invite) };
-			$round++ if (!scalar @queue);
+			if ($fluid) {
+				# The chair opens with one invited speaker; the invisible
+				# director takes over after that line. If the invite names
+				# nobody, start after the chair rather than back at the first
+				# roster name.
+				my $pick = $match_speaker->($invite);
+				if (!defined $pick || ref $pick ne 'HASH') {
+					my @after = @{ $rotation_from->($speaker->{'name'} || '') };
+					shift @after;
+					$pick = $after[0] || $participants->[0];
+				}
+				@queue = ref $pick eq 'HASH' ? ($pick) : ();
+			}
+			else {
+				@queue = @{ $rotation_from->($invite) };
+				$round++ if (!scalar @queue);
+			}
 		}
 		elsif ($fluid) {
 			# A sense the speaker asked runs before the director, so only ask

@@ -873,19 +873,19 @@ my $room = $conversations->{'room-a'};
 		$live_cap_after = 0; $live_media_to = undef;
 	}
 
-	# Fluid flow: the invisible director picks one speaker at a time.
+	# Fluid flow: the chair opens, then the invisible director picks one speaker at a time.
 	{
 		my $fluid_room = { %$room, pen_free => 1, pen_flow => 'fluid', pen_free_turns => 6 };
 		$seed_kick->('u-fluid');
 		$SETTINGS{"pen\x1fchatbot_conversations"} = encode_json({ 'room-a' => $fluid_room });
 		@run_replies = ('Alien answers.', 'Froggoli follows.');
-		@chair_replies = ();
-		@director_replies = ('Invite: @Alien', 'Invite: @Froggoli', 'Close.');
+		@chair_replies = ('Welcome. Invite: @Alien');
+		@director_replies = ('Invite: @Froggoli', 'Close.');
 		my $fluid = $free_run->(room => $fluid_room, msg_uuid => 'u-fluid');
-		is($fluid->{'turns'}, 2, 'fluid flow shows two character lines');
+		is($fluid->{'turns'}, 3, 'fluid flow opens with the chair and shows two replies');
 		is($fluid->{'reason'}, 'quiet', 'and the director closes the thread');
 		is_deeply(\@insert_people, [qw(president alien president froggoli president)],
-			'the director speaks invisibly between the two');
+			'the chair opens, then the director speaks invisibly between the replies');
 		@director_replies = ();
 	}
 }
