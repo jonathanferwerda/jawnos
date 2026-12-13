@@ -42,13 +42,17 @@ sub action_41202 {
 	my $conversation = $c->param('conversation') || 'coding';
 	$conversation =~ s/[^A-Za-z0-9_-]//g;
 	$conversation = 'coding' unless length $conversation;
+	# A Pen handoff carries the room its answer belongs in; the run's worker
+	# files the finished answer back there (the row syncs to the other devices).
+	my $pen_uuid = $c->param('pen_uuid') // '';
+	$pen_uuid =~ s/[^A-Za-z0-9_-]//g;
 	my %set;
 	foreach my $key (qw(model thinking thinking_level folder access)) {
 		my $value = $c->param($key);
 		$set{$key} = $value if defined $value;
 	}
 	&subs::coding_conversation_config_set($conversation, \%set) if scalar keys %set;
-	my $run = eval { &subs::coding_run_enqueue($task, $conversation) };
+	my $run = eval { &subs::coding_run_enqueue($task, $conversation, undef, $pen_uuid) };
 	unless ($run) {
 		my $why = $@ || 'the coding queue could not be written';
 		$why =~ s/\s+/ /g;

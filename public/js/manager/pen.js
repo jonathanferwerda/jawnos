@@ -226,7 +226,7 @@ $(document).on('click', '.pen_send_coding', function () {
 		url: '/manager/coding/heal',
 		type: 'POST',
 		dataType: 'json',
-		data: { task: task, conversation: 'pen-' + (uuid || 'room'), source: source },
+		data: { task: task, conversation: 'pen-' + (uuid || 'room'), source: source, pen_uuid: uuid || '' },
 		success: function (r) {
 			if (!r || r.error) {
 				btn.prop('disabled', false).text(label);
@@ -243,6 +243,12 @@ $(document).on('click', '.pen_send_coding', function () {
 				penWatchRun(conv, host);
 			});
 			btn.after(watch);
+			// The run finishes in the Coding worker, not in this window; its
+			// answer is filed back into the room, so say so instead of leaving
+			// the person to guess whether it will ever arrive.
+			watch.after($('<span class="pen_send_coding_note"></span>').text(
+				(typeof jawnosT === 'function' ? jawnosT('Its answer will come back here when the run finishes.')
+					: 'Its answer will come back here when the run finishes.')));
 		},
 		error: function () {
 			btn.prop('disabled', false).text(label);

@@ -612,6 +612,10 @@ sub action_37291 {
 	my $conversation = $c->param('conversation') || 'coding';
 	$conversation =~ s/[^A-Za-z0-9_-]//g;
 	$conversation = 'coding' unless length $conversation;
+	# A Pen handoff names the room it came from, so the finished run can file
+	# its answer back there instead of only in the IDE thread.
+	my $pen_uuid = $c->param('pen_uuid') // '';
+	$pen_uuid =~ s/[^A-Za-z0-9_-]//g;
 	# A Pen handoff runs like the IDE thread the person is watching: copy that
 	# thread's model, thinking switch and level, folder and host into the new
 	# thread before the run is queued. The Pen sends the IDE's selected thread in
@@ -672,6 +676,7 @@ sub action_37291 {
 			thinking => $config->{'thinking'},
 			thinking_level => $config->{'thinking_level'},
 			folder => $config->{'folder'},
+			( length $pen_uuid ? ( pen_uuid => $pen_uuid ) : () ),
 		});
 		if (ref $reply eq 'HASH' && !($reply->{'error'} // '')) {
 			&subs::agent_host_set($conversation, $host);
@@ -695,7 +700,7 @@ sub action_37291 {
 	my $config = &subs::coding_conversation_config($conversation);
 	my $model = $config->{'model'};
 	unless (length($model // '')) { $c->render(json => { error => "No Coding model is set (Configure \x{2192} Platform)." }); return; }
-	my $run = eval { &subs::coding_run_enqueue($task, $conversation) };
+	my $run = eval { &subs::coding_run_enqueue($task, $conversation, undef, $pen_uuid) };
 	unless ($run) {
 		my $why = $@ || 'the coding queue could not be written';
 		$why =~ s/\s+/ /g;

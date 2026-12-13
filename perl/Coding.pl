@@ -122,6 +122,9 @@ sub coding_fail_orphaned_runs {
 			delete $state->{'pending_commit'};
 			eval { &subs::coding_run_state_save($id, $state) };
 			eval { &subs::coding_run_push($id, $state->{'conversation'}) };
+			# A Pen handoff this worker never got to finish still owes the room
+			# an answer: file the reason there, like a failed run's finish does.
+			eval { &subs::coding_pen_reply($id, $state) };
 		}
 		eval { $minion->job($id)->fail($why) };
 		$failed++;

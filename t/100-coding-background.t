@@ -134,14 +134,28 @@ like($why, qr/…$/, 'the reasoning trim is marked');
 	sub finish { $_[0]->{'done'} = 1; $_[0]->{'result'} = $_[1]; 1 }
 	sub fail { $_[0]->{'done'} = 1; $_[0]->{'error'} = $_[1]; 1 }
 }
+{
+	package EmptyRow;
+	sub new { my ($class, $has) = @_; return bless { has => $has ? 1 : 0 }, $class }
+	sub hash { return $_[0]->{'has'} ? { uuid => 'x' } : {} }
+}
+{
+	package FakeController;
+	sub new { bless {}, shift }
+	sub render_to_string {
+		my %args = @_[1 .. $#_];
+		return '<span class="mailbox_message">' . ($args{'m'}{'body'} // '') . '</span>';
+	}
+}
 
 sub run_fake_job {
-	my ($responder, $execute, $remembered, $turn_max, $note_uuid) = @_;
+	my ($responder, $execute, $remembered, $turn_max, $note_uuid, $pen_uuid) = @_;
 	my %state;
 	my $calls = 0;
 	my $prompt = '';
 	my $note_seen = '';
 	my $run_seen = '';
+	my $pen_seen = '';
 	my $job = FakeJob->new;
 	{
 		no warnings 'redefine';
@@ -176,6 +190,12 @@ sub run_fake_job {
 		local *subs::coding_run_state_save = sub { $state{ $_[0] } = $_[1]; 1 };
 		local *subs::coding_run_state_load = sub { $state{ $_[0] } || {} };
 		local *subs::coding_run_push = sub { 1 };
+		# The write-back is exercised on its own below; here it records that a
+		# finished handoff offers its answer to the room.
+		local *subs::coding_pen_reply = sub {
+			$pen_seen = $_[0] . ':' . ($_[1]->{'pen_uuid'} // '');
+			return 1;
+		};
 		local *subs::coding_review_setting = sub { 0 };
 		local *subs::jawn_version = sub { '9.9.9' };
 		# The job sets the repo override from this helper; a real worktree would
@@ -188,10 +208,72 @@ sub run_fake_job {
 		local *Manager::agent_registry_note = sub { { title => 'A title' } };
 		my %data = ( task => 'do it', conversation => 'selftest' );
 	$data{'note_uuid'} = $note_uuid if defined $note_uuid && length $note_uuid;
+	$data{'pen_uuid'} = $pen_uuid if defined $pen_uuid && length $pen_uuid;
 	&subs::coding_run_job($job, \%data);
 		}
-		return ( $state{999} || {}, $job, $calls, $prompt, $note_seen, $run_seen );
+		return ( $state{999} || {}, $job, $calls, $prompt, $note_seen, $run_seen, $pen_seen );
 	}
+
+# --- the room hears the run's answer ---------------------------------------
+{
+	my (@inserted, @sent);
+	local *subs::db_select = sub { EmptyRow->new(0) };
+	local *subs::db_insert = sub { push @inserted, { %{ $_[1] } }; 1 };
+	local *subs::db_update = sub { 1 };
+	local *subs::manager_file_maker = sub { return $_[0] eq 'pen' ? 'pen-reply' : 'jane' };
+	local *subs::rightNow = sub { 777 };
+	local *subs::c_maker = sub { FakeController->new };
+	local *Websocket::mail_send = sub { push @sent, { %{ $_[0] } }; 1 };
+	my $ok = &subs::coding_pen_reply(9, {
+		conversation => 'pen-room-1', pen_uuid => 'room-1',
+		state => 'finished', final => 'All fixed.',
+	});
+	is($ok, 1, 'a finished handoff writes back');
+	is(scalar @inserted, 1, 'one bubble is filed');
+	is($inserted[0]{'conversation_uuid'}, 'room-1', 'in the room it was asked from');
+	is($inserted[0]{'person'}, 'coding', 'from the Coding agent');
+	is($inserted[0]{'subject'}, 'Coding agent', 'wearing its name');
+	is($inserted[0]{'status'}, 'public', 'as a public row the room seals on read');
+	is($inserted[0]{'body'}, 'All fixed.', 'with the run\'s answer as the words');
+	is(scalar @sent, 1, 'and the live frame is pushed');
+	is($sent[0]{'type'}, 'message', 'as a message');
+	is($sent[0]{'conversation_uuid'}, 'room-1', 'for the room');
+	like($sent[0]{'envelope'}, qr/All fixed/, 'carrying the rendered bubble');
+}
+{
+	# No room id: a conversation that is not a handoff writes nothing.
+	my @inserted;
+	local *subs::db_insert = sub { push @inserted, { %{ $_[1] } }; 1 };
+	is(&subs::coding_pen_reply(9, { conversation => 'ide_agent_1', final => 'x' }), 0,
+		'a non-Pen run writes no bubble');
+	is(&subs::coding_pen_reply(9, { conversation => 'pen-room', final => 'x' }), 0,
+		'the client\'s no-conversation fallback is not a room');
+	is(scalar @inserted, 0, 'and inserts nothing');
+}
+{
+	# A handoff from an older client names the room only in the conversation.
+	my @inserted;
+	local *subs::db_select = sub { EmptyRow->new(0) };
+	local *subs::db_insert = sub { push @inserted, { %{ $_[1] } }; 1 };
+	local *subs::manager_file_maker = sub { return 'pen-reply' };
+	local *subs::rightNow = sub { 777 };
+	local *subs::c_maker = sub { undef };
+	&subs::coding_pen_reply(9, { conversation => 'pen-room-2', state => 'failed', error => 'boom' });
+	is($inserted[0]{'conversation_uuid'}, 'room-2', 'the room id is read from the conversation');
+	like($inserted[0]{'body'}, qr/failed: boom/, 'and a failed run says why');
+}
+{
+	# The same run always derives the same bubble, so a retried finish updates.
+	my @uuids;
+	local *subs::db_select = sub { EmptyRow->new(0) };
+	local *subs::db_insert = sub { push @uuids, $_[1]{'uuid'}; 1 };
+	local *subs::manager_file_maker = sub { return 'pen-reply' };
+	local *subs::rightNow = sub { 777 };
+	local *subs::c_maker = sub { undef };
+	&subs::coding_pen_reply(9, { conversation => 'pen-room-3', pen_uuid => 'room-3', final => 'a' });
+	&subs::coding_pen_reply(9, { conversation => 'pen-room-3', pen_uuid => 'room-3', final => 'a' });
+	is($uuids[0], $uuids[1], 'a retried finish derives the same bubble uuid');
+}
 
 {
 	my $n = 0;
@@ -234,6 +316,19 @@ sub run_fake_job {
 		return (undef, 'the model answered 500');
 	}, undef, undef, undef, 'note-fail');
 	is($note_seen, '', 'a failed run leaves the note open');
+}
+
+# --- a Pen handoff's answer comes back to its room --------------------------
+{
+	my ($state, $job, $calls, $prompt, $note_seen, $run_seen, $pen_seen) = run_fake_job(
+		sub { ('{"action":"done","text":"all done"}', undef) }, undef, undef, undef, undef, 'room-123');
+	is($state->{'pen_uuid'}, 'room-123', 'the run carries the Pen room it was asked from');
+	is($pen_seen, '999:room-123', 'a finished handoff hands its answer back to that room');
+}
+{
+	my ($state, $job, $calls, $prompt, $note_seen, $run_seen, $pen_seen) = run_fake_job(
+		sub { (undef, 'the model answered 500') }, undef, undef, undef, undef, 'room-err');
+	is($pen_seen, '999:room-err', 'a failed handoff still answers the room');
 }
 
 {
@@ -524,6 +619,11 @@ like($domain, qr/never falls back to the primary checkout|It never falls back/,
 	sub enqueue { 42 }
 }
 {
+	# A handoff names its room on the job, so the worker can answer it.
+	package CaptureMinion;
+	sub enqueue { push @main::QUEUED, $_[2]; return 77 }
+}
+{
 	no warnings 'redefine';
 	local *subs::coding_run_current = sub { { state => 'active' } };
 	my $queued = eval { &subs::coding_run_enqueue('t', 'guard'); 1 };
@@ -538,6 +638,19 @@ like($domain, qr/never falls back to the primary checkout|It never falls back/,
 	local *subs::setting_setter = sub { 1 };
 	local *subs::rightNow = sub { 123 };
 	is(&subs::coding_run_enqueue('t', 'guard'), 42, 'a finished run may start a new one');
+}
+{
+	no warnings 'redefine';
+	my %saved;
+	@main::QUEUED = ();
+	local *subs::coding_run_current = sub { { state => 'finished' } };
+	local *subs::coding_minion = sub { bless {}, 'CaptureMinion' };
+	local *subs::coding_run_state_save = sub { $saved{ $_[0] } = $_[1]; 1 };
+	local *subs::setting_setter = sub { 1 };
+	local *subs::rightNow = sub { 123 };
+	is(&subs::coding_run_enqueue('t', 'pen-room-9', undef, 'room-9'), 77, 'a Pen handoff enqueues');
+	is($main::QUEUED[0][0]{'pen_uuid'}, 'room-9', 'the job carries the room id');
+	is($saved{77}{'pen_uuid'}, 'room-9', 'and the queued state records it');
 }
 
 # --- push and restart do not leave a worktree ---------------------------------
@@ -595,6 +708,12 @@ my $controller = source('lib/JawnOS/Controller/manager_misc11.pm');
 	like($heal, qr/coding_run_enqueue/, 'heal queues a run');
 	unlike($heal, qr/coding_execute\(/, 'heal no longer runs the loop inside the request');
 	like($heal, qr/queued\s*=>\s*1/, 'heal answers with the run, not the answer');
+	like($heal, qr/pen_uuid/, 'and a Pen handoff carries the room its answer belongs in');
+}
+{
+	my $host_route = source('lib/JawnOS/Controller/manager_agent_host.pm');
+	like(sub_body($host_route, 'action_41202'), qr/pen_uuid/,
+		'a remote host carries the room id to the worker that finishes the run');
 }
 like(sub_body($controller, 'action_37569'), qr/coding_run_view|coding_run_current/,
 	'the run route reads the record');

@@ -1459,10 +1459,20 @@ function mailAddressGrabber(el) {
 	return address;
 }
 
+// A Pen socket carries every conversation on the contact, so a row from a long
+// outside-agent run can arrive while the person is reading another room. It
+// belongs to the room it was asked in; the row is filed, so leaving it off this
+// thread only means it shows when that conversation is opened.
+function penMessageForAnotherRoom(contact, conversation_uuid) {
+	if (contact !== 'pen' || !conversation_uuid) { return false; }
+	if (!mailwsWindow || typeof penSelectedUuid !== 'function') { return false; }
+	var shown = penSelectedUuid(mailwsWindow);
+	return !!(shown && shown !== conversation_uuid);
+}
+
 // One socket serves the page (step 4 of the recipe): it follows the window in
 // front, and the messages and people it carries are server records, shared.
 function mailWebSocketStart() {
-
 	var timestamp = Date.now();
 	var address = mailAddressGrabber();
 	// the socket serves the window in front; the extraction harness runs this
@@ -1528,8 +1538,9 @@ function mailWebSocketStart() {
 		mailwsLastAnswer = Date.now();
 		var data = JSON.parse(event.data);
 		if (data.type == 'message') {
-			var penPinned = (typeof penIsPinned === 'function') ? penIsPinned(mailwsWindow) : null;
-			if (data.envelope) {
+			var penElsewhere = penMessageForAnotherRoom(data.contact || data.mail_contact || '', data.conversation_uuid);
+			var penPinned = penElsewhere ? null : ((typeof penIsPinned === 'function') ? penIsPinned(mailwsWindow) : null);
+			if (data.envelope && !penElsewhere) {
 				// the pen's reply arrives after its placeholder, so a uuid already
 				// on screen is replaced instead of doubled. A delivery that carries
 				// no top-level uuid (a depublicizer pass, say) still names the
@@ -1547,10 +1558,12 @@ function mailWebSocketStart() {
 					mailQuery(mailwsWindow, '#mailbox').append(data.envelope);
 				}
 			}
-			if (typeof chatDressMessages === 'function') { chatDressMessages(mailwsWindow); }
-			if (penPinned !== false) { mailScrollBottom(undefined, mailwsWindow); }
-			if (typeof chatKeepPinned === 'function') { chatKeepPinned(mailwsWindow); }
-			if (typeof penMailArrived === 'function') { penMailArrived(mailwsWindow, penPinned); }
+			if (!penElsewhere) {
+				if (typeof chatDressMessages === 'function') { chatDressMessages(mailwsWindow); }
+				if (penPinned !== false) { mailScrollBottom(undefined, mailwsWindow); }
+				if (typeof chatKeepPinned === 'function') { chatKeepPinned(mailwsWindow); }
+				if (typeof penMailArrived === 'function') { penMailArrived(mailwsWindow, penPinned); }
+			}
 			last_mail_message = Date.now();
 			if ((data.contact || data.mail_contact || '') === 'pen') {
 				try { $(document).trigger('penRoomMessage', [{ conversation_uuid: data.conversation_uuid || '' }]); } catch (e) {}
@@ -1561,16 +1574,21 @@ function mailWebSocketStart() {
 			var penPinned = (typeof penIsPinned === 'function') ? penIsPinned(mailwsWindow) : null;
 			// messages that arrived while the socket was down, each with its own
 			// envelope rendered by the server
+			var penAny = false;
 			$.each(data.messages, function(i,v) {
-				if (v.envelope) {
+				var elsewhere = penMessageForAnotherRoom(v.contact || '', v.conversation_uuid);
+				if (!elsewhere) { penAny = true; }
+				if (v.envelope && !elsewhere) {
 					mailQuery(mailwsWindow, '#mailbox').append(v.envelope);
 				}
 				last_mail_message = Date.now();
 			});
-			if (typeof chatDressMessages === 'function') { chatDressMessages(mailwsWindow); }
-			if (penPinned !== false) { mailScrollBottom(undefined, mailwsWindow); }
-			if (typeof chatKeepPinned === 'function') { chatKeepPinned(mailwsWindow); }
-			if (typeof penMailArrived === 'function' && data.messages && data.messages.length) { penMailArrived(mailwsWindow, penPinned); }
+			if (penAny) {
+				if (typeof chatDressMessages === 'function') { chatDressMessages(mailwsWindow); }
+				if (penPinned !== false) { mailScrollBottom(undefined, mailwsWindow); }
+				if (typeof chatKeepPinned === 'function') { chatKeepPinned(mailwsWindow); }
+				if (typeof penMailArrived === 'function' && data.messages && data.messages.length) { penMailArrived(mailwsWindow, penPinned); }
+			}
 			appointment_chron();
 		}
 		else if (data.type == 'writing') {

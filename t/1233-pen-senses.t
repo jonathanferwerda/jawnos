@@ -386,6 +386,8 @@ my $SENSES = [
 	like($js, qr/ideAgentSelect\(conv, host\)/, 'selecting the new thread in the IDE');
 	like($js, qr/sessionStorage.setItem\('ide_agent_selected'/, 'remembering the IDE thread for the boot');
 	like($js, qr/source: source/, 'naming the IDE thread as the handoff settings source');
+	like($js, qr/pen_uuid: uuid/, 'and naming the Pen room its answer comes back to');
+	like($js, qr/will come back here/, 'telling the person the answer returns to the room');
 	like($js, qr/select\[setting="pen_coding_source"\]/, 'pen.js reads the room picker before the IDE fallback');
 	like(read_file("$root/lib/JawnOS/Controller/manager_misc11.pm"), qr/host => \$host/,
 		'the heal route returns the host the run was queued on');

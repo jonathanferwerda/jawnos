@@ -76,6 +76,10 @@ my $arrived = () = $mail_js =~ /penMailArrived\(mailwsWindow, penPinned\)/g;
 cmp_ok($arrived, '>=', 3, 'and reports the arrival after (message, refresher, streaming)');
 my $gated = () = $mail_js =~ /penPinned !== false\) \{ mailScrollBottom/g;
 cmp_ok($gated, '>=', 3, 'so autoscroll holds only while pinned, on every arrival road');
+like($mail_js, qr/function penMessageForAnotherRoom\(/,
+	'the socket keeps another room\'s row out of the thread in front');
+like($mail_js, qr/penSelectedUuid\(mailwsWindow\)/,
+	'by comparing the row\'s conversation with the room on screen');
 
 # ---------------------------------------------------------------- helpers told
 like($sent, qr/Read-only helpers in this room: /,

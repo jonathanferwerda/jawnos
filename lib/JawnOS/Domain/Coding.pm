@@ -751,13 +751,18 @@ sub coding_run_state_load {
 # Queue a run and remember it against the conversation, so a panel that opens
 # later finds the newest run without knowing its id.
 sub coding_run_enqueue {
-	my ($task, $conversation, $note_uuid) = @_;
+	my ($task, $conversation, $note_uuid, $pen_uuid) = @_;
 	$task = '' unless defined $task;
 	$conversation = 'coding' unless defined $conversation && length $conversation;
 	$conversation =~ s/[^A-Za-z0-9_-]//g;
 	$conversation = 'coding' unless length $conversation;
 	$note_uuid = '' unless defined $note_uuid;
 	$note_uuid =~ s/[^A-Za-z0-9_-]//g;
+	# A Pen handoff names the room its answer belongs back in; the worker
+	# carries the id (it is not derivable once the conversation is named
+	# something else) and files the finished run there.
+	$pen_uuid = '' unless defined $pen_uuid;
+	$pen_uuid =~ s/[^A-Za-z0-9_-]//g;
 	# One writer per conversation: a second ask while a run is in flight would
 	# race the first for the worktree, so it is refused before it is queued. A
 	# finished, failed or stale run does not block a new one.
@@ -769,6 +774,7 @@ sub coding_run_enqueue {
 	my $minion = &coding_minion();
 	my %job_data = ( task => $task, conversation => $conversation );
 	$job_data{'note_uuid'} = $note_uuid if length $note_uuid;
+	$job_data{'pen_uuid'} = $pen_uuid if length $pen_uuid;
 	my $id = $minion->enqueue(
 		coding_run => [ \%job_data ],
 		{ queue => 'coding', attempts => 1 }
@@ -780,6 +786,7 @@ sub coding_run_enqueue {
 		state        => 'queued',
 		steps        => [],
 		( length $note_uuid ? ( note_uuid => $note_uuid ) : () ),
+		( length $pen_uuid ? ( pen_uuid => $pen_uuid ) : () ),
 		queued       => &subs::rightNow(),
 		updated      => &subs::rightNow(),
 	});
@@ -3051,6 +3058,80 @@ sub coding_run_push {
 	return 1;
 }
 
+# A Pen handoff asked the run from a room, so its answer belongs back in that
+# room as well as in the IDE thread: a person who pressed "Send to Coding agent"
+# should not have to open another window to learn what it said. The row is a
+# plain, public message (Pen's own render seals it on the way out, exactly like
+# a sense's) attributed to the Coding agent, and the live frame carries the
+# envelope the mail socket already delivers. The uuid is derived from the run,
+# so a retried finish updates the one bubble instead of appending a second.
+# Best effort: a Pen write must never fail the run.
+sub coding_pen_reply {
+	my ($id, $state) = @_;
+	$state = &coding_run_state_load($id) unless ref $state eq 'HASH';
+	return 0 unless ref $state eq 'HASH' && scalar keys %{$state};
+	my $uuid = (defined $state->{'pen_uuid'} && !ref $state->{'pen_uuid'}) ? "$state->{'pen_uuid'}" : '';
+	# A handoff from before the room id rode the job still names it in the
+	# conversation, so an older queued run answers too.
+	if (!length $uuid) {
+		my $conversation = defined $state->{'conversation'} ? "$state->{'conversation'}" : '';
+		# `pen-room` is the client's fallback name when it knows no conversation;
+		# there is no room to answer, so it is not one.
+		$uuid = $1 if $conversation =~ /\Apen-([A-Za-z0-9_-]{1,80})\z/ && $1 ne 'room';
+	}
+	$uuid =~ s/[^A-Za-z0-9_-]//g;
+	return 0 unless length $uuid;
+	my $final = (defined $state->{'final'} && !ref $state->{'final'}) ? "$state->{'final'}" : '';
+	my $error = (defined $state->{'error'} && !ref $state->{'error'}) ? "$state->{'error'}" : '';
+	# The same words the IDE thread files as the run's answer, so the room and
+	# the panel never disagree about what the run said.
+	my $text = length $final ? $final
+		: (length $error ? 'The run failed: ' . $error : 'The run finished.');
+	my $now = &subs::rightNow();
+	my $row = {
+		uuid => substr(Digest::SHA::sha1_hex('coding-pen-reply:' . $state->{'conversation'} . ':' . $id), 0, 40),
+		conversation_uuid => $uuid,
+		timestamp => $now,
+		server_time => $now,
+		manager_file => &subs::manager_file_maker('pen'),
+		person => 'coding',
+		subject => 'Coding agent',
+		status => 'public',
+		body => $text,
+		contact => 'pen',
+	};
+	# Upsert: a deterministic uuid means a second finish (a retry, a repaired
+	# job) refreshes the bubble rather than doubling it.
+	my $existing = eval { &subs::db_select('pen_messages', undef, { uuid => $row->{'uuid'} })->hash } || {};
+	if (ref $existing eq 'HASH' && scalar keys %{$existing}) {
+		eval { &subs::db_update('pen_messages', { body => $text, status => 'public', server_time => $now }, { uuid => $row->{'uuid'} }) };
+	}
+	else {
+		eval { &subs::db_insert('pen_messages', $row) };
+	}
+	# Push the finished bubble to the windows watching Pen, the road a sense
+	# answer takes. A worker with no live window still filed the row; the next
+	# render draws it from the store.
+	$row->{'decrypted'} = 'yes';
+	my $controller = eval { &subs::c_maker() };
+	my $me = eval { &subs::manager_file_maker('') } || '';
+	if (ref $controller) {
+		my $envelope = eval {
+			$controller->render_to_string(
+				template => 'mail/message',
+				'm' => $row,
+				'me' => $me,
+			);
+		};
+		if (defined $envelope && length $envelope) {
+			$row->{'envelope'} = $envelope;
+			$row->{'type'} = 'message';
+			eval { &Websocket::mail_send($row) };
+		}
+	}
+	return 1;
+}
+
 # Run one git command with an argument list - never a shell - and hand back its
 # merged output and whether it succeeded. The worktree name is sanitised below,
 # but the list form means a name can never become a command even if that changes.
@@ -3183,6 +3264,8 @@ sub coding_run_job {
 	my $task = $data->{'task'} // '';
 	my $note_uuid = $data->{'note_uuid'} // '';
 	$note_uuid =~ s/[^A-Za-z0-9_-]//g;
+	my $pen_uuid = $data->{'pen_uuid'} // '';
+	$pen_uuid =~ s/[^A-Za-z0-9_-]//g;
 	my $access = &subs::coding_conversation_access($conversation);
 	my $phase = &subs::coding_task_phase($task);
 	my $state = {
@@ -3200,6 +3283,7 @@ sub coding_run_job {
 		# from one that is simply slow. The finish overwrites it with the build
 		# the run ended on, and by then nothing is waiting.
 		version      => &subs::jawn_version(),
+		( length $pen_uuid ? ( pen_uuid => $pen_uuid ) : () ),
 		started      => &subs::rightNow(),
 		updated      => &subs::rightNow(),
 	};
@@ -3859,6 +3943,10 @@ sub coding_run_job {
 	$state->{'updated'} = &subs::rightNow();
 	&coding_run_state_save($id, $state);
 	&coding_run_push($id, $conversation, $state);
+	# A Pen handoff gets its answer back in the room it was asked from. After
+	# the run record is durable, so a Pen failure can never cost the run; the
+	# helper is a no-op for every conversation that is not a handoff.
+	eval { &coding_pen_reply($id, $state) };
 	# A finished, failed or stopped run is the moment the work can be read as a
 	# feeling. It is off unless the person turned the source on, and it never reads
 	# the code: only the person's follow-up words, the outcome and the run history.

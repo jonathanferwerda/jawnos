@@ -225,6 +225,11 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       Coding agent's own run queue (`POST /manager/coding/heal`); the room
       never writes itself. A **Watch this run** link opens that thread in the
       IDE's agent surface (the rail shows it on every device).
+      When the run finishes, its answer is filed back into the room it was
+      asked from as a bubble from the Coding agent (one deterministic row per
+      run, so a retried finish updates it rather than doubling), and pushed
+      over the mail socket; a failed or orphaned run says why. A live frame
+      for another room is not appended to the thread in front.
       The room's Coding thread source picker (`pen_coding_source`) names the
       IDE thread to copy from; Automatic follows the IDE thread last selected,
       else the newest.
