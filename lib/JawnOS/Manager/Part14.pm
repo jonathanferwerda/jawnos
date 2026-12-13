@@ -374,7 +374,10 @@ sub manager_reset($c) {
 		my $source_link = &subs::source_parent_link($app, $timestamp);
 		my $source_uuid = $source_link ? $source_link->{'parent_uuid'} : undef;
 
-		my $stop_timestamp = $c->param('duration') =~ /[a-zA-Z0-9]/ ? $timestamp - ((abs $duration) * -1) : undef;
+		# Only a length the reader understood may schedule a stop. A player
+		# whose element has no length sends "NaNs"; read as "present", that
+		# used to schedule a stop one millisecond after the start.
+		my $stop_timestamp = ($duration_readable && $c->param('duration') =~ /[a-zA-Z0-9]/) ? $timestamp - ((abs $duration) * -1) : undef;
 		# A live start that is already here (a replay delivered twice) is the same
 		# press, not a second session: reuse the open row and refresh it instead of
 		# minting a twin uuid the stop will never name. Only a live start is deduped;
@@ -550,11 +553,18 @@ sub manager_reset($c) {
 			my $typed_duration = (($c->param('duration_typed') || '') eq 'yes')
 				&& $duration_readable
 				&& $duration;
+			# The player sends the track's length on every press, never a typed
+			# session length, so a media stop always measures from the press -
+			# even one that arrives late - instead of placing its end at the
+			# start plus a track length (which read as a zero-length play).
+			my $music_stop = (($o->{'source'} // '') eq 'music' || ($source // '') eq 'music') ? 1 : 0;
 			# How much of this session the house set aside as a pause. It is
 			# written into the row too, so a read of the data can answer how
 			# much was watched without the cache ledger.
 			my $paused_ms = 0;
-			if (!$c->param('duration') || ($live_stop && !$typed_duration)) {
+			# A duration the reader did not understand is no duration: take the
+			# live stop rather than backdating from the app's usual length.
+			if (!$duration_readable || ($music_stop && !$typed_duration) || ($live_stop && !$typed_duration)) {
 				# A live stop with no usable duration takes its length from the press
 				# time and the row's start, exactly as a stop that carried none always
 				# did; the average below learns from it.

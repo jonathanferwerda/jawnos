@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5821 - media stops: an unreadable length cannot schedule or backdate, and media stops always measure from the press
 - v0.1.5819 - music: the Plays row also says how long the track was watched
 - v0.1.5817 - Guide: clock answers, staged timer/snooze commands and their fast paths
 - v0.1.5816 - music: never file a NaN length, which closed a play as it opened

@@ -46,8 +46,8 @@ like($typed_guard, qr/duration_typed/,
 unlike($typed_guard, qr/rightNow/,
 	'a typed length is taken whatever moment it names, behind or ahead of the press');
 
-like($stop_branch, qr/if \(!\$c->param\('duration'\) \|\| \(\$live_stop && !\$typed_duration\)\)/,
-	'a live stop still ignores the duration unless the person typed it');
+like($stop_branch, qr/if \(!\$duration_readable \|\| \(\$music_stop && !\$typed_duration\) \|\| \(\$live_stop && !\$typed_duration\)\)/,
+	'a live stop still ignores the duration unless the person typed it, and a media stop always does');
 like($stop_branch, qr/\$duration = \$timestamp1 - \$timestamp;/,
 	'a live stop measures the session from the press time');
 like($stop_branch, qr/&subs::session_pause_take\(\$o->\{'uuid'\}\)/, 'a stop takes the pause ledger');

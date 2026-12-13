@@ -36,4 +36,10 @@ ok($reader, 'the duration reader is found');
 like($reader, qr/return undef if \$spec =~ \/\(\?:nan\|inf\(\?:inity\)\?\)\/i;/,
 	'the reader refuses NaN and Infinity outright, before the fallback turns them into 1');
 
+my $part14 = read_file("$root/lib/JawnOS/Manager/Part14.pm");
+like($part14, qr/my \$stop_timestamp = \(\$duration_readable && \$c->param\('duration'\) =~ \/\[a-zA-Z0-9\]\/\) \?/,
+	'a start only schedules a stop from a length the reader understood');
+like($part14, qr/if \(!\$duration_readable \|\| \(\$music_stop && !\$typed_duration\) \|\| \(\$live_stop && !\$typed_duration\)\) \{/,
+	'a stop carrying an unreadable length, or any media stop, takes the live path');
+
 done_testing();
