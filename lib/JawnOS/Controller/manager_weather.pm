@@ -115,19 +115,49 @@ sub action_52321 {
 		$location_key = 'dev:' . $sig;
 	}
 	my $source = eval { &subs::weather_source_for($location_key) } || { mode => 'closest' };
-	my $weather = eval { &subs::weather_fetch($use_lat, $use_lon, { force => ($c->param('force') ? 1 : 0), source => $source }) };
-	unless ($weather && ref $weather eq 'HASH' && !$weather->{'error'}) {
-		my $why = (ref $weather eq 'HASH' && $weather->{'error'}) || &subs::ui('Weather is unavailable right now.');
-		$log->warn("weather data: fetch for $location_key at $use_lat,$use_lon failed: $why") if $log;
-		$c->render(json => {
-			error => $why,
-			devices => $fixes,
-		});
-		return;
+	# A browser coordinate has no place key of its own, so its last answer is
+	# kept under the coordinate the forecast cache itself is keyed by.
+	my $peek_key = $browser ? sprintf('browser:%.2f_%.2f', $use_lat, $use_lon) : $location_key;
+	my $want_cached = $c->param('cached') ? 1 : 0;
+	my $weather;
+	# The last reading kept for this place, with no provider or station call:
+	# the whole last answer first, then the forecast cache the hourly pass
+	# keeps. It is drawn at once and marked stale; the page then asks again
+	# for the newest reading, and a stale answer is never recorded or judged.
+	my $last_kept = sub {
+		my $kept = eval { &subs::weather_last_data_get($peek_key) }
+			|| eval { &subs::weather_fetch($use_lat, $use_lon, { cached_only => 1, source => $source }) };
+		return (ref $kept eq 'HASH' && !$kept->{'error'}) ? $kept : undef;
+	};
+	if ($want_cached) {
+		$weather = $last_kept->();
+		unless ($weather) {
+			$c->render(json => { cached_miss => 1, devices => $fixes });
+			return;
+		}
 	}
+	else {
+		$weather = eval { &subs::weather_fetch($use_lat, $use_lon, { force => ($c->param('force') ? 1 : 0), source => $source }) };
+		unless ($weather && ref $weather eq 'HASH' && !$weather->{'error'}) {
+			my $why = (ref $weather eq 'HASH' && $weather->{'error'}) || &subs::ui('Weather is unavailable right now.');
+			if (my $kept = $last_kept->()) {
+				$log->warn("weather data: fetch for $location_key at $use_lat,$use_lon failed: $why; serving the last reading instead") if $log;
+				$weather = $kept;
+			}
+			else {
+				$log->warn("weather data: fetch for $location_key at $use_lat,$use_lon failed: $why") if $log;
+				$c->render(json => {
+					error => $why,
+					devices => $fixes,
+				});
+				return;
+			}
+		}
+	}
+	my $stale = ($want_cached || $weather->{'stale'}) ? 1 : 0;
 	$log->info("weather data: no hourly for $location_key from " . ($weather->{'provider'} // ''))
-		if $log && !@{ $weather->{'hourly'} || [] };
-	eval { &subs::weather_alert_enrich($weather) };
+		if $log && !$stale && !@{ $weather->{'hourly'} || [] };
+	eval { &subs::weather_alert_enrich($weather) } unless $stale;
 	# The moon is arithmetic, not a feed: no scraper, no key, and it works on a
 	# new install. The hemisphere only decides which limb is drawn lit.
 	$weather->{'moon'} = eval { &subs::moon_current({ timestamp => &subs::rightNow(), lat => $use_lat }) } || {};
@@ -137,7 +167,7 @@ sub action_52321 {
 	$weather->{'source_location'} = $location_key;
 	# A saved place gets the nearest airport's present weather too; the rule
 	# check below reads it before the forecast's condition word.
-	if (($location_key // '') =~ /^loc:/) {
+	if (!$stale && ($location_key // '') =~ /^loc:/) {
 		$weather->{'metar'} = eval { &subs::weather_metar_near($use_lat, $use_lon) } || {};
 	}
 	# The pass keeps the home plate; looking at a place must not quietly save a
@@ -150,12 +180,15 @@ sub action_52321 {
 	}
 	# Opening the page is the person looking: a dry reading stops a held app at
 	# once, the same as Check now, without recording a second observation.
-	if (($location_key // '') =~ /^loc:/ && &subs::weather_observe_leader()) {
+	if (!$stale && ($location_key // '') =~ /^loc:/ && &subs::weather_observe_leader()) {
 		eval {
 			my $values = &subs::weather_measure_values($weather);
 			&subs::weather_measure_rule_evaluate($values, [], '', &subs::rightNow(), $location_key, '', { manual => 1 });
 		};
 	}
+	# Keep this answer as the place's last reading, so the next open draws it
+	# at once while the fresh one loads.
+	eval { &subs::weather_last_data_save($peek_key, $weather) } unless $stale;
 	$c->render(json => $weather);
 }
 

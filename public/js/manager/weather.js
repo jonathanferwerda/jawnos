@@ -26,6 +26,7 @@ function weatherNewState() {
 		weatherHistoryLoaded: false,
 		weatherAccuracyLoaded: false,
 		weatherLoading: false,
+		weatherRenderedKey: '',
 		weatherAlertOpen: {},
 		weatherSpaceAt: 0,
 		weatherHistoryPrecipSeq: 0,
@@ -308,16 +309,69 @@ function weatherLoad(force, el) {
 		data.lon = lon;
 		data.source = $w.find('#weather_source').val() || 'Browser location';
 	}
+	// Show the last reading kept for this place first, then ask again for the
+	// newest one: a reopened page reads at once instead of sitting on
+	// "Loading…" while the provider answers. The peek is the server's cache
+	// only (no provider call), is keyed to this very place, and is drawn
+	// marked stale with its own updated time; the fresh answer replaces it,
+	// and if that fails the stale card stays with the failure in its status.
+	var shownStale = false;
+	var staleStatus = '';
+	var loadKey = (data.device || '') + '|' + (data.lat || '') + '|' + (data.lon || '');
 	$w.find('#weather_status').text(jawnosT('Loading…'));
 	$w.find('#weather_error').hide();
+	function weatherLoadFresh() {
+		if (!shownStale) { $w.find('#weather_status').text(jawnosT('Loading…')); }
+		$.ajax({
+			url: '/manager/weather/data',
+			type: 'GET',
+			data: data,
+			dataType: 'json',
+			timeout: 20000,
+			success: function(response) {
+				st.weatherLoading = false;
+				st.weatherRenderedKey = loadKey;
+				if (shownStale && response && response.error) {
+					$w.find('#weather_status').text(staleStatus + ' · ' + jawnosT('Weather is unavailable right now.'));
+					return;
+				}
+				weatherRender(response, $w);
+			},
+			error: function() {
+				st.weatherLoading = false;
+				if (shownStale) {
+					$w.find('#weather_status').text(staleStatus + ' · ' + jawnosT('Weather is unavailable right now.'));
+				}
+				else {
+					weatherError(jawnosT('Weather is unavailable right now.'), $w);
+				}
+			}
+		});
+	}
+	// A window already showing this place's reading needs no peek: its card
+	// is the last reading, and the fresh answer replaces it in place. The
+	// peek is for a fresh window, or a place-the-picker-just-changed-to.
+	if (st.weatherRenderedKey === loadKey) { weatherLoadFresh(); return; }
+	var peekData = $.extend({}, data, { cached: 1 });
+	delete peekData.force;
 	$.ajax({
 		url: '/manager/weather/data',
 		type: 'GET',
-		data: data,
+		data: peekData,
 		dataType: 'json',
-		timeout: 20000,
-		success: function(response) { st.weatherLoading = false; weatherRender(response, $w); },
-		error: function() { st.weatherLoading = false; weatherError(jawnosT('Weather is unavailable right now.'), $w); }
+		timeout: 6000,
+		success: function(response) {
+			if (response && response.stale && response.current) {
+				shownStale = true;
+				weatherRender(response, $w, true);
+				staleStatus = $w.find('#weather_status').text();
+				if (staleStatus) {
+					$w.find('#weather_status').text(staleStatus + ' · ' + jawnosT('Updating…'));
+				}
+			}
+			weatherLoadFresh();
+		},
+		error: function() { weatherLoadFresh(); }
 	});
 }
 
@@ -411,7 +465,7 @@ function weatherPlaceText(data) {
 	return source ? (place ? (place + ' · ' + source) : source) : place;
 }
 
-function weatherRender(data, el) {
+function weatherRender(data, el, peek) {
 	var w = weatherWindow(el);
 	var $w = w.win, st = w.state;
 	if (!$w.length || !st) { return; }
@@ -420,13 +474,14 @@ function weatherRender(data, el) {
 		return;
 	}
 	$w.find('#weather_error').hide();
+	$w.find('#weather_now').toggleClass('weather_stale', !!data.stale);
 	var cur = data.current || {};
 	if (data.lat !== undefined && data.lon !== undefined) {
 		st.weatherLastLocation = { lat: data.lat, lon: data.lon, city: data.location_name || '', region: data.location_region || data.region || '', location: data.source_location || '' };
 		if (typeof weatherRadarRecenter === 'function') { weatherRadarRecenter(data.lat, data.lon, $w); }
 		// The History tab is scoped to the place on screen: when it is open, its
 		// charts and rainfall follow the new place instead of staying behind.
-		if (typeof weatherHistoryLoad === 'function' && $w.find('#weather_history_panel').is(':visible')) {
+		if (!peek && typeof weatherHistoryLoad === 'function' && $w.find('#weather_history_panel').is(':visible')) {
 			weatherHistoryLoad(undefined, $w);
 		}
 	}
@@ -478,12 +533,15 @@ function weatherRender(data, el) {
 		if (data.provider === 'closest' && data.location_name) { status += ' (' + data.location_name + ')'; }
 	}
 	if (data.location_distance_km) { status += ' · ' + Math.round(data.location_distance_km) + ' km'; }
+	if (data.stale) { status += ' · ' + jawnosT('Last reading'); }
 	status += ' · ' + jawnosT('Updated') + ' ' + weatherTime(data.fetched_at || Date.now());
 	if (data.hourly_provider) { status += ' · ' + jawnosT('Hourly from') + ' ' + (data.hourly_provider_label || data.hourly_provider); }
 	if (data.daily_provider) { status += ' · ' + jawnosT('Later days from') + ' ' + (data.daily_provider_label || data.daily_provider); }
 	$w.find('#weather_status').text(status);
 	weatherMoonRender(data.moon, $w);
-	weatherSpaceLoad(false, $w);
+	// The peek is a picture of the last answer; its side requests (space
+	// weather, a history reload) belong to the fresh answer that follows it.
+	if (!peek) { weatherSpaceLoad(false, $w); }
 }
 
 // The moon's phase is a shape, not a glyph: the illuminated limb and the

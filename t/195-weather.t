@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Weather.pm lib/JawnOS/Domain/WeatherHistory.pm lib/JawnOS/Domain/WeatherAutomation.pm lib/JawnOS/Controller/manager_weather.pm lib/JawnOS/Routes/manager_weather.pm lib/JawnOS/Manager/Core1_tables_hooks.pm lib/JawnOS/Manager/Part15.pm templates/apps/weather.html.ep templates/apps/weather/automations.html.ep templates/apps/weather/map.html.ep templates/apps/weather/radar.html.ep public/js/manager/weather.js public/js/manager/weather_history.js public/js/manager/weather_automation.js public/js/manager/weather_map.js public/js/manager/weather_radar.js public/js/manager/weather_sources.js public/js/manager/mapengine/01_engine.js perl/utility_jobs.pl
+# tests-for: lib/JawnOS/Domain/Weather.pm lib/JawnOS/Domain/WeatherHistory.pm lib/JawnOS/Domain/WeatherAutomation.pm lib/JawnOS/Controller/manager_weather.pm lib/JawnOS/Routes/manager_weather.pm lib/JawnOS/Manager/Core1_tables_hooks.pm lib/JawnOS/Manager/Part15.pm templates/apps/weather.html.ep templates/apps/weather/style.html.ep templates/apps/weather/automations.html.ep templates/apps/weather/map.html.ep templates/apps/weather/radar.html.ep public/js/manager/weather.js public/js/manager/weather_history.js public/js/manager/weather_automation.js public/js/manager/weather_map.js public/js/manager/weather_radar.js public/js/manager/weather_sources.js public/js/manager/mapengine/01_engine.js perl/utility_jobs.pl
 # suite: slots 2
 # covers:    The Weather app's pure parsers for Environment Canada and Open-Meteo,
 #            the country-to-provider choice, and the app's route/menu/help wiring.
@@ -274,6 +274,63 @@ is($mo->{'daily'}[0]{'high'}, 11, 'Open-Meteo reads the high');
 	ok(!$snap->{ &subs::weather_day_key($now) }, 'today has no lead time to score');
 }
 
+# --- the last kept reading is drawn at once, without a provider call ---------
+{
+	my %store;
+	my $now = Time::Piece::gmtime()->epoch * 1000;
+	my $calls = 0;
+	no warnings 'redefine';
+	local *subs::rightNow = sub { $now };
+	local *subs::cache_get = sub {
+		my ($q) = @_;
+		return $store{ join('|', $q->{'app'}, $q->{'context'}, $q->{'subcontext'} // '') };
+	};
+	local *subs::cache_set = sub {
+		my ($q, $value) = @_;
+		$store{ join('|', $q->{'app'}, $q->{'context'}, $q->{'subcontext'} // '') } = $value;
+		return 1;
+	};
+	local *subs::weather_http_get = sub { $calls++; return (undef, 'no network follows a peek'); };
+	# Two hours past the ten-minute cache, the forecast the hourly pass kept
+	# is still the last reading for the place.
+	$store{'weather|forecast|51.50_-0.10_openmeteo'} = {
+		fetched_at => $now - 2 * 3600000, provider => 'openmeteo',
+		current => { temperature => 8 }, hourly => [], daily => [],
+	};
+	my $kept = subs::weather_cached_forecast(51.5, -0.1, {});
+	ok($kept && $kept->{'stale'}, 'a forecast past the ten-minute cache is kept as the last reading');
+	is($kept->{'current'}{'temperature'}, 8, 'and it carries the last temperature');
+	is($kept->{'stale_at'}, $now - 2 * 3600000, 'and says when it was fetched');
+	my $peek = subs::weather_fetch(51.5, -0.1, { cached_only => 1, source => { mode => 'openmeteo' } });
+	ok($peek && $peek->{'stale'}, 'a cached-only fetch answers from the cache alone');
+	is($calls, 0, 'and no provider is asked for either');
+	$store{'weather|forecast|51.50_-0.10_openmeteo'}{'fetched_at'} = $now - 13 * 3600000;
+	ok(!subs::weather_cached_forecast(51.5, -0.1, {}), 'a forecast older than twelve hours is not shown as the last reading');
+	my $miss = subs::weather_fetch(51.5, -0.1, { cached_only => 1, source => { mode => 'openmeteo' } });
+	ok($miss->{'error'}, 'a cached-only fetch with nothing kept says so');
+	is($calls, 0, 'and still asks nobody');
+	$store{'weather|forecast|44.10_-80.10_ec'} = {
+		fetched_at => $now - 3600000, provider => 'ec',
+		current => { temperature => 3 }, hourly => [], daily => [],
+	};
+	ok(!subs::weather_cached_forecast(44.10, -80.10, { provider => 'ec' }), 'an untrusted cached payload is not served as the last reading');
+
+	ok(subs::weather_last_data_save('loc:demo', {
+		fetched_at => $now, provider => 'ec', stale => 1,
+		current => { temperature => 5 }, hourly => [ { temperature => 6 } ],
+	}), 'the last answer for a place is kept');
+	my $last = subs::weather_last_data_get('loc:demo');
+	ok($last && $last->{'stale'}, 'and it is handed back marked stale');
+	is($last->{'current'}{'temperature'}, 5, 'with the reading it kept');
+	$last->{'stale_at'} = 0;
+	is(subs::weather_last_data_get('loc:demo')->{'stale_at'}, $now, 'the kept copy is not the copy handed out');
+	ok(!subs::weather_last_data_save('loc:demo', { fetched_at => $now, error => 'x', current => {} }), 'a failed answer is not kept as the last reading');
+	ok(!subs::weather_last_data_save('loc:demo', { fetched_at => $now, current => undef }), 'an answer with no reading is not kept either');
+	subs::weather_last_data_save('loc:old', { fetched_at => $now - 13 * 3600000, current => { temperature => 1 } });
+	ok(!subs::weather_last_data_get('loc:old'), 'a last answer older than twelve hours is not drawn');
+	ok(!subs::weather_last_data_get('loc:never-seen'), 'a place never read has no last reading to draw');
+}
+
 # --- provider choice ---------------------------------------------------------
 is(subs::weather_provider_default(44.1, -80.1), 'ec', 'Canada uses Environment Canada');
 is(subs::weather_provider_default(40.7, -74.0), 'nws', 'the US uses the National Weather Service');
@@ -322,6 +379,7 @@ cmp_ok(subs::weather_distance_km(44.10, -80.10, 45.20, -80.20), '<', 150, 'and n
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 like($loader, qr/JawnOS::Domain::Weather' for qw\([^)]*weather_fetch/, 'the domain loader maps weather_fetch');
 like($loader, qr/JawnOS::Domain::Weather' for qw\([^)]*weather_device_fixes/, 'and the GPS helper');
+like($loader, qr/weather_cached_forecast weather_last_data_get weather_last_data_save/, 'and the last-reading helpers the page peeks at');
 
 my $route_index = read_file("$root/lib/JawnOS/Routes.pm");
 like($route_index, qr/\bmanager_weather\b/, 'the route group is registered');
@@ -331,6 +389,15 @@ like($routes, qr{/manager/weather/data\b}, 'the data route exists');
 my $controller = read_file("$root/lib/JawnOS/Controller/manager_weather.pm");
 like($controller, qr/sub action_52320\b/, 'the page action exists');
 like($controller, qr/sub action_52321\b/, 'the data action exists');
+like($controller, qr/weather_last_data_get/, 'the data route reads the last reading kept for a place');
+like($controller, qr/weather_last_data_save/, 'and keeps each fresh answer as that reading');
+like($controller, qr/cached_only/, 'the peek asks the cache alone, with no provider call');
+my $weather_js = read_file("$root/public/js/manager/weather.js");
+like($weather_js, qr/cached:\s*1/, 'opening the page peeks at the last reading before asking again');
+like($weather_js, qr/Last reading/, 'the peeked card says it is the last reading');
+like($weather_js, qr/weather_stale/, 'and is drawn dimmed until the fresh answer lands');
+like(read_file("$root/templates/apps/weather/style.html.ep"), qr/#weather_now\.weather_stale/, 'the stale card has its dimmed style');
+like(read_file("$root/perl/help/topics_apps.pl"), qr/Last reading with the time it was updated/, 'the help topic explains the last reading shown while the fresh one loads');
 
 my $known = read_file("$root/perl/gb/02_labels_and_collectives.pl");
 like($known, qr/weather\s*=>\s*\{\s*icon/, 'the app has an icon entry');

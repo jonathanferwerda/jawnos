@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5788 - Weather: show the last reading while the fresh one loads
 - v0.1.5787 - Guide: health answers, fingerprint gate and their fast paths
 - v0.1.5786 - Delete resurrection: empty saves and stale panels no longer re-register a thread
 - v0.1.5785 - pen: fluid room flow and a matching conversation pane

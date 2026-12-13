@@ -1136,8 +1136,77 @@ sub weather_pws_merge($base, $pick) {
 	return $out;
 }
 
+# A cached forecast is trusted on the same terms the ten-minute cache is:
+# Open-Meteo answers in full, while a national service must carry hourly
+# periods and a fortnight (or the short horizon it really has).
+sub weather_forecast_trusted($cached, $provider) {
+	return 0 unless ref $cached eq 'HASH' && !$cached->{'error'};
+	return 1 if ($provider // '') eq 'openmeteo';
+	return (@{ $cached->{'hourly'} || [] }
+		&& (@{ $cached->{'daily'} || [] } >= 14 || $cached->{'daily_short'})) ? 1 : 0;
+}
+
+# The last forecast kept for a coordinate, however old the ten-minute cache
+# has gone past it. Only the cache table is read: no provider, no station, so
+# the page can draw it at once and say when it was fetched. Twelve hours is
+# the limit: beyond that the daily dates are history, not a forecast.
+sub weather_cached_forecast($lat, $lon, $opts = {}) {
+	$opts ||= {};
+	return undef unless defined $lat && defined $lon;
+	my $provider = &weather_provider_for($lat, $lon, $opts->{'provider'});
+	my $key = sprintf('%.2f_%.2f_%s', $lat, $lon, $provider);
+	my $cached = eval { &cache_get({ app => 'weather', context => 'forecast', subcontext => $key }) };
+	return undef unless &weather_forecast_trusted($cached, $provider);
+	my $fetched = $cached->{'fetched_at'} || 0;
+	my $max = $opts->{'max_age_ms'} || 12 * 60 * 60 * 1000;
+	return undef unless $fetched && $fetched >= &rightNow() - $max;
+	my $out = { %{$cached} };
+	$out->{'stale'} = 1;
+	$out->{'stale_at'} = $fetched;
+	return $out;
+}
+
+# The last whole answer the Weather page drew for one place (its location
+# key), kept so a reopened page shows that reading at once instead of a
+# loading shell. It is a picture of the last answer, moon and sources and
+# all; it is never recorded as a new observation.
+sub weather_last_data_get($key, $opts = {}) {
+	$opts ||= {};
+	return undef unless defined $key && length $key;
+	my $saved = eval { &cache_get({ app => 'weather', context => 'last_data', subcontext => $key }) };
+	return undef unless ref $saved eq 'HASH' && !$saved->{'error'} && ref $saved->{'current'} eq 'HASH';
+	my $fetched = $saved->{'fetched_at'} || 0;
+	my $max = $opts->{'max_age_ms'} || 12 * 60 * 60 * 1000;
+	return undef unless $fetched && $fetched >= &rightNow() - $max;
+	my $out = { %{$saved} };
+	$out->{'stale'} = 1;
+	$out->{'stale_at'} = $fetched;
+	return $out;
+}
+
+sub weather_last_data_save($key, $weather) {
+	return 0 unless defined $key && length $key
+		&& ref $weather eq 'HASH' && !$weather->{'error'}
+		&& ref $weather->{'current'} eq 'HASH' && ($weather->{'fetched_at'} || 0);
+	my $copy = { %{$weather} };
+	delete $copy->{'stale'};
+	delete $copy->{'stale_at'};
+	eval { &cache_set({ app => 'weather', context => 'last_data', subcontext => $key, warranty => '-1d' }, $copy) };
+	return $@ ? 0 : 1;
+}
+
 sub weather_fetch($lat, $lon, $opts) {
 	$opts ||= {};
+	# A peek reads only what is already kept (see weather_cached_forecast);
+	# the choice of station comes from the provider's own forecast here, and
+	# the page's per-place last answer is read by the caller first.
+	if ($opts->{'cached_only'}) {
+		my $mode = ref $opts->{'source'} eq 'HASH' ? lc($opts->{'source'}{'mode'} // '') : '';
+		my $provider = $mode =~ /^(?:ec|nws|openmeteo)$/ ? $mode : $opts->{'provider'};
+		my $hit = &weather_cached_forecast($lat, $lon, { provider => $provider });
+		return $hit if $hit;
+		return { error => &subs::ui('No cached weather is kept for this place yet.') };
+	}
 	my $source = $opts->{'source'};
 	$source = { mode => $source } if defined $source && !ref $source;
 	if (ref $source eq 'HASH' && !$opts->{'raw'}) {
@@ -1175,10 +1244,8 @@ sub weather_fetch_raw($lat, $lon, $opts) {
 	my $provider = &weather_provider_for($lat, $lon, $opts->{'provider'});
 	my $key = sprintf('%.2f_%.2f_%s', $lat, $lon, $provider);
 	my $cached = eval { &cache_get({ app => 'weather', context => 'forecast', subcontext => $key }) };
-	if (!$opts->{'force'} && ref $cached eq 'HASH' && !$cached->{'error'} && ($cached->{'fetched_at'} || 0) > &rightNow() - 600000
-		&& (($provider eq 'openmeteo')
-			|| (@{ $cached->{'hourly'} || [] }
-				&& (@{ $cached->{'daily'} || [] } >= 14 || $cached->{'daily_short'})))) {
+	if (!$opts->{'force'} && ($cached->{'fetched_at'} || 0) > &rightNow() - 600000
+		&& &weather_forecast_trusted($cached, $provider)) {
 		return $cached;
 	}
 	my $ua = Mojo::UserAgent->new(connect_timeout => 6, inactivity_timeout => 10, request_timeout => 15);

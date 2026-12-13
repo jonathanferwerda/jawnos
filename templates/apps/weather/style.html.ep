@@ -39,6 +39,7 @@
 	align-items: flex-start;
 	gap: 12px;
 }
+.wind[app="weather"] #weather_now.weather_stale { opacity: .72; }
 .wind[app="weather"] #weather_now_main { flex: 1 1 240px; min-width: 0; }
 .wind[app="weather"] #weather_place { font-size: 15px; opacity: .78; }
 .wind[app="weather"] #weather_temp { font-size: 54px; font-weight: 700; line-height: 1; margin: 2px 0; }
