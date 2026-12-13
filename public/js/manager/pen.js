@@ -614,6 +614,15 @@ function penRoomBarRefresh(el) {
 	var topic = $.trim(block.find('textarea[setting="chatbot_topic"]').val() || '');
 	var name = $.trim(block.find('input[setting="chatbot_conversation_name"]').val() || '');
 	var identity = $.trim(block.find('select[setting="pen_identity"] option:selected').text() || '');
+	var identity_val = $.trim(block.find('select[setting="pen_identity"]').val() || '');
+	// Which principal a principal room runs as. The picker's blank choice is the
+	// house owner, whose label the page hands us; an inactive or unknown key
+	// resolves to that same house owner, so its option carries the house label.
+	var owner_select = block.find('select[setting="pen_owner"]');
+	var owner_key = $.trim(owner_select.val() || '');
+	var owner_opt = owner_select.find('option:selected');
+	var house_owner = (typeof pen_house_owner_label === 'string' && pen_house_owner_label.length) ? pen_house_owner_label : t('House owner');
+	var owner_label = owner_key ? $.trim(owner_opt.attr('data-label') || owner_opt.text() || '') : house_owner;
 	var people = [];
 	var roster = [];
 	block.find('.pen_participant:checked').each(function () {
@@ -658,7 +667,7 @@ function penRoomBarRefresh(el) {
 	}
 	if (!bar.length) {
 		bar = $('<div id="pen_room_bar"></div>');
-		bar.append('<span class="pen_room_topic"></span><span class="pen_room_with"></span><span class="pen_room_identity"></span>');
+		bar.append('<span class="pen_room_topic"></span><span class="pen_room_with"></span><span class="pen_room_identity"></span><span class="pen_room_owner"></span>');
 		bar.append($('<button type="button" id="pen_room_edit"></button>')
 			.text(t('Edit'))
 			.attr('hint', t('Edit the room'))
@@ -668,6 +677,15 @@ function penRoomBarRefresh(el) {
 	bar.children('.pen_room_topic').text(topic || name || t('Room'));
 	bar.children('.pen_room_with').text(t('with') + ' ' + people.join(', '));
 	bar.children('.pen_room_identity').text(identity || t('Anonymous'));
+	var owner_span = bar.children('.pen_room_owner');
+	if (identity_val === 'principal' && owner_label) {
+		if (!owner_span.length) {
+			owner_span = $('<span class="pen_room_owner"></span>');
+			bar.children('.pen_room_identity').after(owner_span);
+		}
+		owner_span.text(t('as') + ' ' + owner_label);
+	}
+	else if (owner_span.length) { owner_span.remove(); }
 	var sense_span = bar.children('.pen_room_senses');
 	if (senses.length) {
 		if (!sense_span.length) {

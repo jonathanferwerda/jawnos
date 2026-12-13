@@ -127,7 +127,12 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       session first, then a principal room's own owner, then the house owner;
       an anonymous room ignores the key entirely. A key stored before its
       person was revoked or removed falls back to the house owner rather than
-      breaking the kick.
+      breaking the kick. The room bar names the resolved principal beside
+      Principal ("as Mara", "as Gou" for the house owner), following the same
+      fallback — an inactive or unknown key shows the house owner the room
+      actually runs as — and an anonymous room's bar names nobody
+      (`pen_room_owner_label`, so the name is never printed where the cast
+      knows the person only as You).
 
 - [x] Person continuity, the same layer the Guide has. A Pen turn carries the
       person behind it — the session's person, else the person its paired

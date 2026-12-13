@@ -25,6 +25,8 @@
 	.wind[app="pen"] #pen_room_bar .pen_room_topic { font-weight:bold; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 	.wind[app="pen"] #pen_room_bar .pen_room_with { flex:1 1 8em; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; opacity:.85; }
 	.wind[app="pen"] #pen_room_bar .pen_room_identity { flex:0 0 auto; padding:1px 7px; border-radius:999px; background:var(--accent-soft,var(--line)); color:var(--ink); font-size:11px; white-space:nowrap; }
+	/* which principal a principal room runs as; absent in an anonymous room */
+	.wind[app="pen"] #pen_room_bar .pen_room_owner { flex:0 0 auto; max-width:14em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; opacity:.85; }
 	.wind[app="pen"] #pen_room_bar .pen_room_senses { flex:0 0 auto; font-size:11px; opacity:.8; }
 	.wind[app="pen"] .pen_send_coding { margin-top:6px; font-size:11px; }
 	.wind[app="pen"] .pen_watch_run { margin:6px 0 0 6px; font-size:11px; }
@@ -82,6 +84,9 @@
 			<span class="pen_room_topic"><%= $pen_title %></span>
 			<span class="pen_room_with"><%= &subs::ui('with') %> <%= join(', ', map { &subs::format_name($_->{'name'}) } @$pen_participants) %></span>
 			<span class="pen_room_identity"><%= (($pen_conversation->{'pen_identity'} // '') eq 'principal') ? &subs::ui('Principal') : &subs::ui('Anonymous') %></span>
+			<%# which principal a principal room runs as; an anonymous room names nobody %>
+			<% my $pen_owner_label = eval { &subs::pen_room_owner_label($pen_conversation) } || ''; %>
+			<% if (length $pen_owner_label) { %><span class="pen_room_owner"><%= &subs::ui('as') %> <%= $pen_owner_label %></span><% } %>
 			<% my $pen_sense_rows = eval { &subs::pen_room_senses($pen_conversation) } || []; %>
 			<% my @pen_senses_on = grep { ref $_ eq 'HASH' && $_->{'enabled'} && $_->{'available'} } @{$pen_sense_rows}; %>
 			<% if (@pen_senses_on) { %><span class="pen_room_senses" title="<%= &subs::ui('Read-only senses: they answer, they never change anything') %>"><%= join(" \x{00b7} ", map { &subs::format_name($_->{'name'}) } @pen_senses_on) %></span><% } %>
@@ -107,6 +112,10 @@
 		// The shared composer has no placeholder for the pen's non-chat render;
 		// a room explains @addressing, and solo Pen says who it is talking to.
 		var pen_room_placeholder = <%== encode_json( @$pen_participants ? &subs::ui('Message the room — type @ to call someone') : &subs::ui('Message Pen') ) %>;
+		// The house owner's display label, for a bar pen.js builds after a
+		// sidebar edit (the first cast tick turns solo Pen into a room). A
+		// principal room with no owner key is exactly the house owner.
+		var pen_house_owner_label = <%== encode_json( eval { &subs::pen_room_owner_label({ pen_identity => 'principal' }) } || &subs::ui('House owner') ) %>;
 		var pen_room_windows = document.querySelectorAll('.wind[app="pen"]');
 		for (var pen_i = 0; pen_i < pen_room_windows.length; pen_i++) {
 			var pen_message = pen_room_windows[pen_i].querySelector('#message');

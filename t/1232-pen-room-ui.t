@@ -1,10 +1,10 @@
 # tests-for: templates/apps/pen.html.ep public/js/manager/pen.js
-# covers:    The Pen room's compact bar (topic, who is in it, identity badge and
-#           the Edit door to the roster), the discoverable composer placeholder,
-#           and the citizen-only sidebar. Source assertions, not a Mojo render:
-#           the wiring is the change, and t/1225 already exercises the domain
-#           side this UI sits on. A full render would need the whole mail
-#           scaffold for one template.
+# covers:    The Pen room's compact bar (topic, who is in it, the identity badge,
+#           the principal the room runs as, and the Edit door to the roster), the
+#           discoverable composer placeholder, and the citizen-only sidebar. Source
+#           assertions, not a Mojo render: the wiring is the change, and t/1225
+#           already exercises the domain side this UI sits on. A full render would
+#           need the whole mail scaffold for one template.
 
 use strict;
 use warnings;
@@ -28,6 +28,11 @@ like($tpl, qr/class="pen_room_identity"/, 'and an identity badge');
 like($tpl, qr/\$pen_conversation->\{'pen_identity'\}/, 'the badge reads the conversation pen_identity field');
 like($tpl, qr/&subs::ui\('Principal'\)/, 'showing Principal when the room opts in');
 like($tpl, qr/&subs::ui\('Anonymous'\)/, 'and Anonymous by default');
+like($tpl, qr/subs::pen_room_owner_label\(\$pen_conversation\)/,
+	'the bar names the principal a principal room runs as');
+like($tpl, qr/class="pen_room_owner"/, 'in its own owner span');
+like($tpl, qr/&subs::ui\('as'\)/, 'worded like its neighbours and translated');
+like($tpl, qr/var pen_house_owner_label =/, 'the page hands pen.js the house owner label');
 like($tpl, qr/&subs::format_name\(\$_->\{'name'\}\)/, 'the cast is displayed through format_name');
 like($tpl, qr/id="pen_room_edit"/, 'and an Edit button opens the roster');
 like($tpl, qr/if \(\$privilege eq 'citizen'\) \{ %>\s*<button[^>]*id="pen_room_edit"/s,
@@ -67,6 +72,9 @@ like($js, qr/\$\(document\)\.on\('click', '#pen_room_edit'/,
 like($js, qr/mailQuery\(this, '#mail_hamburger'\)/,
 	'and triggers the window hamburger rather than editing the mailbox');
 like($js, qr/function penRoomPlaceholder\(/, 'pen.js can fill the placeholder for a reused window');
+like($js, qr/select\[setting="pen_owner"\]/, 'pen.js follows the Room owner picker');
+like($js, qr/pen_room_owner/, 'and updates the bar\'s owner span in place');
+like($js, qr/pen_house_owner_label/, 'using the house owner label the page rendered');
 like($js, qr/Message the room/, 'carrying the room wording');
 like($js, qr/Message Pen/, 'and the solo wording');
 like($js, qr/function penRoomInitialise\(force\) \{\s*penRoomPlaceholder\(\)/,

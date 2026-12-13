@@ -32,6 +32,10 @@
 %# The room owner picker's people, read once: the sidebar draws one editor, so
 %# every principal room's select (and a switch from Anonymous) shares this list.
 % my $owner_choices = eval { &subs::pen_room_owner_choices() } || [];
+%# The label the room bar shows for a blank (house owner) choice, and for a
+%# stored key that no longer resolves — the room really runs as the house
+%# owner then. pen.js reads it from each owner option's data-label.
+% my $owner_house_label = eval { &subs::pen_room_owner_label({ pen_identity => 'principal' }) } || '';
 <%# One catalogue for the editor's model pickers (the room model and every
     character/custom row). Each select carries only its own current choice and
     names this list; the picker reads the provider optgroups here, so the
@@ -128,12 +132,12 @@
 			   my $owner_live = length($owner_now) ? eval { &subs::pen_room_owner_person($owner_now) } : undef; %>
 			<label class="pen_owner_row"<% if (($con->{'pen_identity'} // '') ne 'principal') { %> style="display:none;"<% } %>><%= &subs::ui('Room owner') %>
 				<select class="pen_settings" setting="pen_owner" title="<%= &subs::ui('Which principal a scheduled room speaks as. The blank choice is the house owner; an anonymous room ignores this.') %>">
-					<option value="" <% if (!length $owner_now) { %>selected<% } %>>— <%= &subs::ui('House owner') %> —</option>
+					<option value="" data-label="<%= $owner_house_label %>" <% if (!length $owner_now) { %>selected<% } %>>— <%= &subs::ui('House owner') %> —</option>
 					<% foreach my $who ( grep { ref $_ eq 'HASH' } @{$owner_choices} ) { %>
-					<option value="<%= $who->{'key'} %>" <% if (($who->{'key'} // '') eq $owner_now) { %>selected<% } %>><%= &subs::format_name($who->{'name'}) %></option>
+					<option value="<%= $who->{'key'} %>" data-label="<%= &subs::format_name($who->{'name'}) %>" <% if (($who->{'key'} // '') eq $owner_now) { %>selected<% } %>><%= &subs::format_name($who->{'name'}) %></option>
 					<% } %>
 					<% if (length($owner_now) && !$owner_listed) { %>
-					<option value="<%= $owner_now %>" selected><%= ref $owner_live eq 'HASH' ? &subs::format_name($owner_live->{'name'}) : &subs::ui('No longer active') . ' — ' . $owner_now %></option>
+					<option value="<%= $owner_now %>" data-label="<%= $owner_house_label %>" selected><%= ref $owner_live eq 'HASH' ? &subs::format_name($owner_live->{'name'}) : &subs::ui('No longer active') . ' — ' . $owner_now %></option>
 					<% } %>
 				</select>
 			</label>

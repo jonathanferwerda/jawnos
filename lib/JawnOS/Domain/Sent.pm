@@ -2670,6 +2670,38 @@ sub pen_room_person {
 	return ("$row->{'uuid'}", $name, $relation);
 }
 
+# The principal a room bar names: a principal room's `pen_owner` when it
+# resolves, else the house owner's name ("House owner" when that row cannot be
+# read). An anonymous room names nobody — the cast is told it knows the person
+# only as You, so the bar must not print a name there either. This mirrors
+# pen_room_person's fallback without its live-session arm: the bar describes the
+# room that is scheduled, not the person looking at it.
+sub pen_room_owner_label {
+	my ($conversation) = @_;
+	return '' unless ref $conversation eq 'HASH';
+	return '' unless (($conversation->{'pen_identity'} // '') eq 'principal');
+	my $key = (defined $conversation->{'pen_owner'} && !ref $conversation->{'pen_owner'}) ? "$conversation->{'pen_owner'}" : '';
+	$key =~ s/^\s+|\s+$//g;
+	if (length $key) {
+		my $chosen = eval { &pen_room_owner_person($key) };
+		if (ref $chosen eq 'HASH') {
+			my $chosen_name = (defined $chosen->{'name'} && !ref $chosen->{'name'}) ? "$chosen->{'name'}" : '';
+			$chosen_name =~ s/^\s+|\s+$//g;
+			return &subs::format_name($chosen_name) if length $chosen_name;
+			return &subs::format_name($key);
+		}
+	}
+	my $row = eval {
+		&subs::db_select('people', undef, { uuid => $PEN_OWNER_UUID, status => 'active' })->hash;
+	};
+	if (ref $row eq 'HASH') {
+		my $name = (defined $row->{'name'} && !ref $row->{'name'}) ? "$row->{'name'}" : '';
+		$name =~ s/^\s+|\s+$//g;
+		return &subs::format_name($name) if length $name;
+	}
+	return &subs::ui('House owner');
+}
+
 # Kick one scheduled room: file the topic as the opening line and run a
 # round under the same caps and stamps as a written one. The tick owns the
 # due arithmetic; this owns the turn.

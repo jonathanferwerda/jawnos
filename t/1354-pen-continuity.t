@@ -15,7 +15,9 @@
 #           row carries an explicit `app = 'person'` marker (the uuid shape is
 #           only the legacy fallback), and a scheduled principal room with no
 #           session inherits the house owner's person layer while an anonymous
-#           one stays anonymous; a live session person still wins.
+#           one stays anonymous; a live session person still wins. The room bar
+#           names the principal a principal room runs as (its Room owner, else
+#           the house owner) and never names anyone in an anonymous room.
 
 use strict;
 use warnings;
@@ -35,6 +37,7 @@ require JawnOS::Domain::Loader;
 subs::preload($_) for qw(
 	pen_message pen_person_identity pen_person_marker pen_room_person pen_room_kick pen_room_participants
 	pen_room_owner_person pen_room_owner_choices pen_room_apply_ops
+	pen_room_owner_label format_name
 	memory_new memory_normalize memory_storage_form memory_focus_update
 	memory_window memory_prompt_block memory_rank memory_recall_query memory_recall_lines
 	memory_summary_should_refresh memory_segment_summary
@@ -663,6 +666,45 @@ seed_person('conv-now', [
 	is_deeply([ map { $_->{'key'} } @{$choices} ], [ 'jawn', 'mara' ],
 		'the picker lists the principals by their stable key, without the house owner');
 	is_deeply([ map { $_->{'name'} } @{$choices} ], [ 'Jane', 'Mara' ], 'with their names');
+}
+
+# ---------------------------------------------------------------- the room bar names the owner
+{
+	local *subs::db_select = \&people_db_select;
+
+	is(subs::pen_room_owner_label({ pen_identity => 'principal', pen_owner => 'mara' }), 'Mara',
+		'a principal room bar names the principal it runs as');
+	is(subs::pen_room_owner_label({ pen_identity => 'principal', pen_owner => 'mara-uuid' }), 'Mara',
+		'a row uuid resolves to the same name');
+	is(subs::pen_room_owner_label({ pen_identity => 'principal' }), 'Gou',
+		'with no owner chosen it names the house owner');
+	is(subs::pen_room_owner_label({ pen_identity => 'anonymous', pen_owner => 'mara' }), '',
+		'an anonymous room never names its stored owner');
+	is(subs::pen_room_owner_label({ pen_identity => 'anonymous' }), '',
+		'and an anonymous room with no owner names nobody');
+	is(subs::pen_room_owner_label({ pen_identity => 'principal', pen_owner => 'sam_guest' }), 'Gou',
+		'a guest key names the house owner the room falls back to');
+	is(subs::pen_room_owner_label({}), '', 'a plain conversation names nobody');
+	is(eval { subs::pen_room_owner_label() }, '', 'a missing conversation is not fatal');
+
+	# The stored owner went inactive: the room runs as the house owner, so the
+	# bar shows the principal it actually speaks as, never the revoked name.
+	my @saved_people = @PEOPLE;
+	my @inactive = map { { %$_, ($_->{'uuid'} eq 'mara-uuid' ? (status => 'inactive') : ()) } } @PEOPLE;
+	@PEOPLE = @inactive;
+	is(subs::pen_room_owner_label({ pen_identity => 'principal', pen_owner => 'mara' }), 'Gou',
+		'an inactive owner shows the house owner the room actually runs as');
+	is(subs::pen_room_owner_label({ pen_identity => 'principal', pen_owner => 'nobody-here' }), 'Gou',
+		'an unknown owner shows the same safe fallback');
+
+	# With no house owner row either, the choice is named instead of nothing.
+	my @no_owner = grep { $_->{'uuid'} ne 'owner' } @PEOPLE;
+	@PEOPLE = @no_owner;
+	is(subs::pen_room_owner_label({ pen_identity => 'principal' }), 'House owner',
+		'with no house owner row the bar says House owner rather than nothing');
+	is(subs::pen_room_owner_label({ pen_identity => 'anonymous', pen_owner => 'mara' }), '',
+		'and an anonymous room still names nobody when the rows are gone');
+	@PEOPLE = @saved_people;
 }
 
 # ---------------------------------------------------------------- the room owner round-trips through a save
