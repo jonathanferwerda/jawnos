@@ -27,11 +27,13 @@ like(&subs::coding_survey_note(6), qr/Stop the\s+broad survey/,
 	'six says to stop surveying');
 like(&subs::coding_survey_note(6), qr/one more targeted read/,
 	'with one targeted read allowed');
+like(&subs::coding_survey_note(6), qr/a terminal survey\s+counts as a read/,
+	'and a shell survey counts as that read');
 like(&subs::coding_survey_note(11), qr/Stop the\s+broad survey/, 'eleven still warns');
 like(&subs::coding_survey_note(12), qr/Survey budget spent: 12 turns without a write/,
 	'twelve says the budget is spent');
-like(&subs::coding_survey_note(12), qr/Read-only\s+replies are refused/,
-	'and that reads are refused');
+like(&subs::coding_survey_note(12), qr/Read-only\s+replies \(a batch, a terminal survey, a read\) are refused/,
+	'and that reads, including a terminal survey, are refused');
 
 # --- which actions count as a look, and which reset the budget ---------------
 ok(&subs::coding_action_read_only({ action => 'read' }), 'a read is a look');
@@ -63,6 +65,8 @@ like($coding, qr/\$read_streak >= \$coding_survey_hard/,
 	'and the hard limit is checked');
 like($coding, qr/refused: the survey budget is spent/,
 	'with a refusal that says why');
+like($coding, qr/Read-only actions \(including terminal\) are closed/,
+	'and names the shell as closed too');
 like($coding, qr/\$read_streak = &coding_action_progress\(\$action\) \? 0 : \$read_streak \+ 1/,
 	'a progress turn resets the counter, a look advances it');
 
@@ -72,8 +76,8 @@ like($coding, qr/\$read_streak = &coding_action_progress\(\$action\) \? 0 : \$re
 	my $write = help::coding_prompt('guard', 'write');
 	like($write, qr/A write task has a survey budget/,
 		'a write prompt states the survey budget');
-	like($write, qr/a read-only reply is refused/,
-		'and that a read is refused when it is spent');
+	like($write, qr/a read-only reply \(including a terminal survey\) is\s+refused/,
+		'and that a read, including a shell survey, is refused when it is spent');
 	my $read = help::coding_prompt('guard', 'read');
 	unlike($read, qr/A write task has a survey budget/,
 		'a read-only task has no such budget');

@@ -106,12 +106,13 @@ sub coding_survey_note {
 	return '' if $read_turns < $coding_survey_soft;
 	if ($read_turns >= $coding_survey_hard) {
 		return "Survey budget spent: $read_turns turns without a write. Read-only"
-			. " replies are refused now; write or patch with what you have, or"
-			. " answer done and say what is still missing.";
+			. " replies (a batch, a terminal survey, a read) are refused now;"
+			. " write or patch with what you have, or answer done and say what"
+			. " is still missing.";
 	}
 	return "You have spent $read_turns turns reading without writing. Stop the"
-		. " broad survey: at most one more targeted read, then write or patch"
-		. " with what you have.";
+		. " broad survey: at most one more targeted read (a terminal survey"
+		. " counts as a read), then write or patch with what you have.";
 }
 
 # A reply that only looks: a read verb, a read-only batch, the shell (often a
@@ -3761,7 +3762,7 @@ sub coding_run_job {
 			my $survey_refused = '';
 			if (!$gated && $phase eq 'write' && $read_streak >= $coding_survey_hard
 				&& &coding_action_read_only($action)) {
-				$survey_refused = "refused: the survey budget is spent ($read_streak turns without a write). Read-only actions are closed for this task; write or patch with what you have, or reply done and say what is still missing.";
+				$survey_refused = "refused: the survey budget is spent ($read_streak turns without a write). Read-only actions (including terminal) are closed for this task; write or patch with what you have, or reply done and say what is still missing.";
 			}
 			my $refused_step_verb = '';
 			my $stopped_verb = '';

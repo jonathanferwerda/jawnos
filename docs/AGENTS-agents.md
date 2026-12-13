@@ -64,7 +64,7 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   finish rather than survey; **Guard** and **Off** let one `terminal` call chain a whole survey
   (`rg …; sed …; git log …`), which replaces several turns. The configured budget is capped at 300.
   A write task also has a **survey budget**: after six turns that only read, run or check, the
-  instruction says to stop surveying; after twelve, a read-only reply is refused. A write, patch,
+  instruction says to stop surveying; after twelve, a read-only reply (including a shell survey) is refused. A write, patch,
   bump or commit resets it. A redirect to `/dev/null` is a quiet diagnostic, not a destructive
   system-path write, and does not stage in Guard.
   per-call ledger records the cached share of the input (`ai_spend.tokens_cached`), so a run's cache
